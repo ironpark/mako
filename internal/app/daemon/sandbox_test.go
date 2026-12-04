@@ -391,11 +391,9 @@ func TestASandboxedSessionReadsItsOwnHookTokenOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.hookRun = run
-	if err := os.MkdirAll(filepath.Join(run, hookTokenDir), 0o700); err != nil {
+	if err := d.bindHookTokenDir(run); err != nil {
 		t.Fatal(err)
 	}
-	d.hookSecret = []byte("secret")
 	for _, id := range []string{"s1", "s2"} {
 		if err := d.giveHookToken(id); err != nil {
 			t.Fatal(err)
@@ -684,7 +682,32 @@ exec sleep 30
 		}
 	}
 
-	// Restarting listenAgentMCP / listenLive wipes stale token files.
+	// bindTokenDir / bindLiveTokenDir preserve existing token files, while
+	// selective gcTokenDir keeps only referenced sessions and Phase 0 startup
+	// listeners (keepSessionIDs == nil) clean stale tokens.
+	if err := d.giveLiveToken("keep-me"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.giveLiveToken("drop-me"); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.bindLiveTokenDir(run); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(liveTokenFile(run, "keep-me")); err != nil {
+		t.Errorf("bindLiveTokenDir wiped existing token file: %v", err)
+	}
+	if err := gcTokenDir(run, liveTokenDir, map[string]bool{"keep-me": true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(liveTokenFile(run, "keep-me")); err != nil {
+		t.Errorf("gcTokenDir removed kept session token: %v", err)
+	}
+	if _, err := os.Stat(liveTokenFile(run, "drop-me")); !os.IsNotExist(err) {
+		t.Errorf("gcTokenDir left stale session token behind (err=%v)", err)
+	}
+
+	// Phase 0 startup listeners call gcTokenDir(..., nil) and wipe stale token files.
 	if err := d.listenAgentMCP(t.Context(), run); err != nil {
 		t.Fatal(err)
 	}

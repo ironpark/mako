@@ -1,11 +1,9 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -20,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/dev/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/sys/secretref"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -39,11 +38,7 @@ import (
 const agentMCPExecArg = protocol.ArgAgentMCPExec
 
 // mcpExecSpec is the server an agent-mcp-exec launcher becomes.
-type mcpExecSpec struct {
-	Path string            `json:"path"`
-	Args []string          `json:"args,omitempty"`
-	Env  map[string]string `json:"env,omitempty"`
-}
+type mcpExecSpec = agentcli.MCPExecSpec
 
 // secretGrants are the grants of the daemon's configuration directory.
 func (d *Daemon) secretGrants() (*secretref.Grants, error) {
@@ -77,21 +72,6 @@ var (
 		"ANTHROPIC_BASE_URL": true, "OPENAI_BASE_URL": true,
 	}
 	secretLaunchDeniedPrefixes = []string{"LD_", "DYLD_", "BASH_FUNC_", "GIT_CONFIG"}
-
-	// mcpInheritedDeniedEnv / Prefixes are code-injection loader variables
-	// and Mako session credentials stripped from an agent's environment
-	// before exec'ing an MCP server, unless explicitly configured in spec.Env.
-	mcpInheritedDeniedEnv = map[string]bool{
-		"MAKO_SESSION": true, "AGENT_MAKO_SESSION": true, agentMCPTokenEnv: true,
-		"ENV": true, "BASH_ENV": true, "ZDOTDIR": true, "PROMPT_COMMAND": true,
-		"FPATH": true, "SHELLOPTS": true, "IFS": true, "PS4": true,
-		"NODE_OPTIONS": true, "NODE_PATH": true, "PYTHONPATH": true, "PYTHONSTARTUP": true,
-		"PYTHONHOME": true, "PERL5OPT": true, "PERL5LIB": true, "PERLLIB": true,
-		"RUBYOPT": true, "RUBYLIB": true, "JAVA_TOOL_OPTIONS": true, "_JAVA_OPTIONS": true,
-		"JDK_JAVA_OPTIONS": true, "ELECTRON_RUN_AS_NODE": true,
-		"OPENSSL_CONF": true, "OPENSSL_ENGINES": true, "GCONV_PATH": true, "GLIBC_TUNABLES": true,
-	}
-	mcpInheritedDeniedPrefixes = []string{"LD_", "DYLD_", "BASH_FUNC_"}
 )
 
 // secretLaunchDeniedVar is the first variable, by name, of env that
@@ -336,62 +316,6 @@ func resolveDaemonExecPath(name, specPath string) (string, bool) {
 		return found, true
 	}
 	return "", false
-}
-
-// runAgentMCPExec is the agent-mcp-exec launcher: <socket> <server-id>.
-// It runs as the agent's MCP server, so it writes nothing to its stdout,
-// which is the server's protocol stream.
-func runAgentMCPExec(args []string, stderr io.Writer) error {
-	if len(args) != 2 || args[0] == "" || args[1] == "" {
-		return errors.New("usage: agent-mcp-exec <agent-cli.sock> <server-id>")
-	}
-	socket, id := args[0], args[1]
-	session := cmp.Or(os.Getenv("MAKO_SESSION"), os.Getenv("AGENT_MAKO_SESSION"))
-	token := cmp.Or(os.Getenv(agentMCPTokenEnv), readAgentToken(socket, session))
-	if session == "" || token == "" {
-		return errors.New("missing the session's credentials")
-	}
-	resp, err := dialAgentCLI(socket, agentCLIRequest{Session: session, Token: token, Op: "mcp_exec", Server: id})
-	if err != nil {
-		return err
-	}
-	if !resp.OK || resp.Exec == nil {
-		return errors.New(cmp.Or(resp.Error, "the daemon did not give the server"))
-	}
-	return execMCPServer(resp.Exec, stderr)
-}
-
-// mcpServerEnv is this process's environment with spec's on top, stripping
-// Mako session credentials and code-injection loader variables inherited
-// from the agent unless explicitly configured in spec.Env.
-func mcpServerEnv(spec *mcpExecSpec) []string {
-	env := os.Environ()
-	out := make([]string, 0, len(env)+len(spec.Env))
-	for _, kv := range env {
-		k, _, _ := strings.Cut(kv, "=")
-		if _, over := spec.Env[k]; over {
-			continue
-		}
-		upper := strings.ToUpper(k)
-		if mcpInheritedDeniedEnv[upper] {
-			continue
-		}
-		denied := false
-		for _, p := range mcpInheritedDeniedPrefixes {
-			if strings.HasPrefix(upper, p) {
-				denied = true
-				break
-			}
-		}
-		if denied {
-			continue
-		}
-		out = append(out, kv)
-	}
-	for _, k := range slices.Sorted(maps.Keys(spec.Env)) {
-		out = append(out, k+"="+spec.Env[k])
-	}
-	return out
 }
 
 // removeStaleMCPConfigs removes the MCP configurations a daemon that

@@ -1,16 +1,13 @@
 package session
 
 import (
-	"cmp"
 	"errors"
 	"os"
-	"path/filepath"
-	"slices"
-	"strings"
 	"sync"
 	"time"
 	"unsafe"
 
+	"github.com/ironpark/mako/internal/agent/procscope"
 	"golang.org/x/sys/windows"
 )
 
@@ -175,39 +172,12 @@ func (p *proc) wait() int64 {
 // counts as idle.
 func (p *proc) idle() bool { return false }
 
-// commandLine is argv as Windows passes a command line. A batch file, as
-// npm's shims are, runs only in cmd, which takes the line after /c whole.
+// commandLine is argv as Windows passes a command line.
 func commandLine(argv []string, comspec string) string {
-	line := windows.ComposeCommandLine(argv)
-	switch strings.ToLower(filepath.Ext(argv[0])) {
-	case ".cmd", ".bat":
-		return windows.EscapeArg(cmp.Or(comspec, "cmd.exe")) + ` /d /s /c "` + line + `"`
-	}
-	return line
+	return procscope.FormatWindowsCommandLine(argv, comspec)
 }
 
-// envBlock is env as CreateProcess takes it: each variable ended by a
-// NUL, the whole by another, sorted by name, case aside.
+// envBlock is env as CreateProcess takes it.
 func envBlock(env []string) (*uint16, error) {
-	env = slices.Clone(env)
-	slices.SortStableFunc(env, func(a, b string) int {
-		return strings.Compare(strings.ToUpper(name(a)), strings.ToUpper(name(b)))
-	})
-	var block []uint16
-	for _, kv := range env {
-		if strings.ContainsRune(kv, 0) {
-			return nil, windows.ERROR_BAD_ENVIRONMENT
-		}
-		block = append(block, windows.StringToUTF16(kv)...)
-	}
-	block = append(block, 0)
-	return &block[0], nil
-}
-
-// name is a variable's name, "=C:" for the drive variables cmd keeps.
-func name(kv string) string {
-	if i := strings.IndexByte(kv[min(1, len(kv)):], '='); i >= 0 {
-		return kv[:i+1]
-	}
-	return kv
+	return procscope.BuildWindowsEnvBlock(env)
 }

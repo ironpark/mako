@@ -1,7 +1,8 @@
-package daemon
+package helper
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
@@ -25,40 +26,25 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/secretseal"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/pkg/fsutil"
 )
 
-// mako-secret, in every session's PATH, is how an agent asks the user for
-// a secret from its shell and hands one it was given to a command
-// (docs/agent-mcp.md). It runs in the session, in its sandbox if it has
-// one, and reads the secret on agent-cli.sock with the session's token:
-// the command it runs is its own child, never the daemon's.
-
 const (
-	agentSecretArg        = protocol.ArgAgentSecret
-	agentSecretAskpassArg = protocol.ArgAgentSecretAskpass
-	// secretAskpassEnv and secretAskpassTokenEnv tell the askpass
-	// mako-secret exec gives its command where to ask, and with what.
 	secretAskpassEnv      = "MAKO_SECRET_ASKPASS"
 	secretAskpassTokenEnv = "MAKO_SECRET_ASKPASS_TOKEN"
-	// redacted stands in a command's output for a secret it handed on.
-	redacted = "[REDACTED]"
-	// minScrubbed is the shortest secret masked in output: a shorter one
-	// would mask what is not it.
-	minScrubbed = 4
-	// maxAskpassPrompt is the most of a prompt the askpass passes on, and
-	// maxAskpassUser the longest --askpass-user.
-	maxAskpassPrompt = 1024
-	maxAskpassUser   = 256
-	// askpassAnswer and askpassRefused begin the askpass socket's reply:
-	// the answer follows the one, why the prompt is not answered the
-	// other.
-	askpassAnswer  = '='
-	askpassRefused = '!'
+	Redacted              = "[REDACTED]"
+	redacted              = Redacted
+	minScrubbed           = 4
+	maxAskpassPrompt      = 1024
+	maxAskpassUser        = 256
+	askpassAnswer         = '='
+	askpassRefused        = '!'
+	SecretFileDirPrefix   = "mako-secret-"
+	secretFileDirPrefix   = SecretFileDirPrefix
 )
 
 const agentSecretUsage = `usage:
@@ -67,25 +53,79 @@ const agentSecretUsage = `usage:
   mako-secret drop <id>
 `
 
-// writeAgentSecretTool writes the `mako-secret` helper script into dir,
-// beside mako-msg.
-func writeAgentSecretTool(dir, program, socket string) error {
-	if dir == "" || program == "" || socket == "" {
-		return nil
+var (
+	secretEnvPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
+	secretEnvDenied  = map[string]bool{
+		"PATH": true, "HOME": true, "USER": true, "LOGNAME": true, "SHELL": true, "TMPDIR": true,
+		"TMP": true, "TEMP": true, "PWD": true, "OLDPWD": true, "IFS": true, "ENV": true,
+		"BASH_ENV": true, "PROMPT_COMMAND": true, "GIT_ASKPASS": true, "GIT_EXEC_PATH": true,
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
+	secretEnvDeniedPrefixes = []string{"LD_", "DYLD_", "SSH_", "GIT_SSH", "GIT_CONFIG", "SUDO_", "MAKO_", "AGENT_MAKO_", "BASH_FUNC_"}
+
+	sessionScopedEnvKeys = map[string]bool{
+		"MAKO_SESSION":                  true,
+		"MAKO_SCOPE":                    true,
+		"MAKO_LIVE_SOCKET":              true,
+		"MAKO_LIVE_TOKEN":               true,
+		"MAKO_AGENT_MCP_TOKEN":          true,
+		"MAKO_CODEX_WS_TOKEN":           true,
+		"AGENT_MAKO_SESSION":            true,
+		"AGENT_MAKO_PROJECT":            true,
+		"AGENT_MAKO_MODE":               true,
+		"AGENT_MAKO_NODE":               true,
+		"AGENT_MAKO_PROFILE":            true,
+		"AGENT_MAKO_PARENT":             true,
+		"AGENT_MAKO_PARENT_NODE":        true,
+		"AGENT_MAKO_SOCKET":             true,
+		"CODEX_THREAD_ID":               true,
+		"CLAUDECODE":                    true,
+		"CLAUDE_CODE_ENTRYPOINT":        true,
+		"CLAUDE_CODE_SESSION_ID":        true,
+		"CLAUDE_SESSION_ID":             true,
+		"CLAUDE_CODE_PARENT_SESSION_ID": true,
+		"CLAUDE_CODE_SSE_PORT":          true,
+		"ANTIGRAVITY_AGENT":             true,
+		"ANTIGRAVITY_AGENTAPI_EXE":      true,
+		"ANTIGRAVITY_APP_DATA_DIR":      true,
+		"ANTIGRAVITY_CONVERSATION_ID":   true,
+		"ANTIGRAVITY_CSRF_TOKEN":        true,
+		"ANTIGRAVITY_LS_ADDRESS":        true,
+		"ANTIGRAVITY_LS_VERSION":        true,
+		"ANTIGRAVITY_PROJECT_ID":        true,
+		"ANTIGRAVITY_SOURCE_METADATA":   true,
+		"ANTIGRAVITY_TRAJECTORY_ID":     true,
 	}
-	if runtime.GOOS == "windows" {
-		script := fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" %%*\r\n", program, agentSecretArg, socket)
-		return fsutil.WriteMode(filepath.Join(dir, "mako-secret.cmd"), []byte(script), 0o700)
+)
+
+func isSessionScopedEnv(key string) bool {
+	if key == "" {
+		return false
 	}
-	script := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentSecretArg, socket}) + " \"$@\"\n"
-	return fsutil.WriteMode(filepath.Join(dir, "mako-secret"), []byte(script), 0o700)
+	upper := strings.ToUpper(key)
+	if sessionScopedEnvKeys[upper] {
+		return true
+	}
+	const prefix = "MAKO_MCP_TOKEN_"
+	return strings.HasPrefix(upper, prefix) && len(upper) > len(prefix)
 }
 
-// runAgentSecret is `mako-secret`: <socket> <request|exec|drop> ...
-func runAgentSecret(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+func checkSecretEnvName(name string) error {
+	if !secretEnvPattern.MatchString(name) {
+		return fmt.Errorf("%q is not a variable a secret may be put in: letters, digits and _, not beginning with a digit, at most 64", name)
+	}
+	upper := strings.ToUpper(name)
+	denied := secretEnvDenied[upper] || isSessionScopedEnv(name)
+	for _, p := range secretEnvDeniedPrefixes {
+		denied = denied || strings.HasPrefix(upper, p)
+	}
+	if denied {
+		return fmt.Errorf("a secret may not be put in %s, which changes how programs run or whose they are", name)
+	}
+	return nil
+}
+
+// RunAgentSecret implements the `mako-secret` CLI (`request`, `exec`, `drop`).
+func RunAgentSecret(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) < 2 || slices.Contains([]string{"help", "-h", "--help"}, args[1]) {
 		fmt.Fprint(stderr, agentSecretUsage)
 		return 2
@@ -96,11 +136,11 @@ func runAgentSecret(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 		fmt.Fprintln(stderr, "mako-secret: missing AGENT_MAKO_SESSION or session token")
 		return 1
 	}
-	call := func(req agentCLIRequest) (agentCLIResponse, error) {
+	call := func(req agentcli.Request) (agentcli.Response, error) {
 		req.Session, req.Token = session, token
 		resp, err := dialAgentCLI(socket, req)
 		if err == nil && !resp.OK {
-			err = errors.New(cmpStr(resp.Error, "the daemon refused"))
+			err = errors.New(cmp.Or(resp.Error, "the daemon refused"))
 		}
 		return resp, err
 	}
@@ -108,7 +148,7 @@ func runAgentSecret(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	case "request":
 		fs := flag.NewFlagSet("mako-secret request", flag.ContinueOnError)
 		fs.SetOutput(stderr)
-		var in requestSecretArgs
+		var in agentcli.RequestSecretArgs
 		fs.StringVar(&in.Name, "name", "", "what the secret is, shown to the user")
 		fs.StringVar(&in.Prompt, "prompt", "", "why it is needed, shown to the user")
 		fs.StringVar(&in.Env, "env", "", "the variable the command reads it from, as a hint")
@@ -121,7 +161,7 @@ func runAgentSecret(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 			fmt.Fprint(stderr, agentSecretUsage)
 			return 2
 		}
-		resp, err := call(agentCLIRequest{Op: "secret_request", SecretRequest: &in})
+		resp, err := call(agentcli.Request{Op: "secret_request", SecretRequest: &in})
 		if err != nil {
 			fmt.Fprintln(stderr, "mako-secret request:", err)
 			return 1
@@ -135,15 +175,15 @@ func runAgentSecret(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 			fmt.Fprint(stderr, agentSecretUsage)
 			return 2
 		}
-		if _, err := call(agentCLIRequest{Op: "secret_drop", SecretID: rest[0]}); err != nil {
+		if _, err := call(agentcli.Request{Op: "secret_drop", SecretID: rest[0]}); err != nil {
 			fmt.Fprintln(stderr, "mako-secret drop:", err)
 			return 1
 		}
 		return 0
 
 	case "exec":
-		return runSecretExec(rest, stdin, stdout, stderr, func(id string) ([]byte, error) {
-			resp, err := call(agentCLIRequest{Op: "secret_get", SecretID: id})
+		return RunSecretExec(rest, stdin, stdout, stderr, func(id string) ([]byte, error) {
+			resp, err := call(agentcli.Request{Op: "secret_get", SecretID: id})
 			return resp.SecretValue, err
 		})
 	}
@@ -151,14 +191,6 @@ func runAgentSecret(args []string, stdin io.Reader, stdout, stderr io.Writer) in
 	return 2
 }
 
-func cmpStr(s, or string) string {
-	if s != "" {
-		return s
-	}
-	return or
-}
-
-// secretBinding is NAME=<id>, as --file and --env take it.
 type secretBinding struct{ name, id string }
 
 type secretBindings []secretBinding
@@ -177,9 +209,8 @@ func (b *secretBindings) Set(v string) error {
 	return nil
 }
 
-// runSecretExec is `mako-secret exec`: it reads each secret named with
-// get, once, and runs the command with them, its output masked.
-func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get func(id string) ([]byte, error)) int {
+// RunSecretExec implements `mako-secret exec`, exposed for test harnesses.
+func RunSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get func(id string) ([]byte, error)) int {
 	fs := flag.NewFlagSet("mako-secret exec", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	stdinID := fs.String("stdin", "", "give the secret <id> on the command's stdin")
@@ -208,15 +239,10 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		}
 	}
 
-	// A signal that would end mako-secret goes to the command instead, or
-	// ends it before the command starts, so that what it was given is
-	// cleaned up after: a hang-up's default would leave a --file behind.
-	// Stopped last, once every cleanup has run.
 	sigs := make(chan os.Signal, 4)
 	signal.Notify(sigs, secretExecSignals...)
 	defer signal.Stop(sigs)
 
-	// Each secret is read once, for a single-use one gives itself once.
 	values := map[string][]byte{}
 	defer func() {
 		for _, v := range values {
@@ -309,9 +335,6 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		return 1
 	default:
 	}
-	// mako-secret exec is a foreground CLI helper run inside an interactive
-	// terminal/PTY: preflight the command without setting CREATE_NO_WINDOW so
-	// Windows console Ctrl+C signals still reach the child cleanly.
 	if err := safeexec.Preflight(cmd); err != nil {
 		fmt.Fprintln(stderr, "mako-secret exec:", err)
 		return 127
@@ -320,10 +343,6 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 		fmt.Fprintln(stderr, "mako-secret exec:", err)
 		return 127
 	}
-	// A signal goes to the command, which ends first: what it was given
-	// is cleaned up after. On Windows, Process.Signal(os.Interrupt) is
-	// unsupported, so fall back to Kill so cancellation still tears down
-	// the child and releases temporary secret files / askpass services.
 	stopSigs := make(chan struct{})
 	go func() {
 		for {
@@ -355,7 +374,6 @@ func runSecretExec(args []string, stdin io.Reader, stdout, stderr io.Writer, get
 	return 0
 }
 
-// setEnv is env with k set to v, in place of any it had.
 func setEnv(env []string, k, v string) []string {
 	out := env[:0:0]
 	for _, kv := range env {
@@ -368,26 +386,14 @@ func setEnv(env []string, k, v string) []string {
 	return append(out, k+"="+v)
 }
 
-// secretFileDirPrefix begins the name of the folder, in the session's
-// temporary folder, of one mako-secret exec's --file secrets: followed by
-// the session's id, which the daemon removes what a killed run left of
-// by when the session ends (removeSessionSecretFiles).
-const secretFileDirPrefix = "mako-secret-"
-
-// makeSecretFileDir makes the folder of one run's --file secrets, only
-// the user's, in the session's temporary folder; the caller removes it
-// with all it holds.
 func makeSecretFileDir() (string, error) {
 	prefix := secretFileDirPrefix
 	if id := os.Getenv("AGENT_MAKO_SESSION"); isSecretFileSession(id) {
 		prefix += id + "-"
 	}
-	// os.MkdirTemp makes it 0700, under a name of its own.
 	return os.MkdirTemp(os.TempDir(), prefix)
 }
 
-// isSecretFileSession is whether id may name a folder: a session's id is
-// hex.
 func isSecretFileSession(id string) bool {
 	if id == "" || len(id) > 64 {
 		return false
@@ -400,11 +406,9 @@ func isSecretFileSession(id string) bool {
 	return true
 }
 
-// removeSessionSecretFiles removes what a mako-secret exec of session id
-// that was killed left of its --file secrets in this node's temporary
-// folder, which an unsandboxed session shares; a sandboxed session's
-// temporary folder goes whole.
-func removeSessionSecretFiles(id string) {
+// RemoveSessionSecretFiles removes leftover temporary --file secret directories
+// for session id after an unclean termination.
+func RemoveSessionSecretFiles(id string) {
 	if !isSecretFileSession(id) {
 		return
 	}
@@ -414,8 +418,6 @@ func removeSessionSecretFiles(id string) {
 	}
 }
 
-// writeSecretFile writes value to a new file of a random name in dir,
-// only the user's to read, and returns its path.
 func writeSecretFile(dir string, value []byte) (string, error) {
 	var b [12]byte
 	if _, err := rand.Read(b[:]); err != nil {
@@ -438,14 +440,6 @@ func writeSecretFile(dir string, value []byte) (string, error) {
 	return path, nil
 }
 
-// withoutGitCredentialHelpers adds to env a git configuration of the
-// command's that empties credential.helper, after the entries
-// GIT_CONFIG_COUNT already has: git, when its askpass's answer lets it in,
-// would otherwise hand the user name and the secret to every helper it is
-// configured with (Apple's git has osxkeychain, system-wide; store writes
-// ~/.git-credentials) to keep past the run, and read what one keeps in its
-// place. An empty value resets git's list of helpers. A -c the command
-// itself gives is read after it, as the command asked.
 func withoutGitCredentialHelpers(env []string) []string {
 	n := 0
 	for _, kv := range env {
@@ -460,12 +454,6 @@ func withoutGitCredentialHelpers(env []string) []string {
 	return setEnv(env, "GIT_CONFIG_COUNT", strconv.Itoa(n+1))
 }
 
-// askpass answers the password prompts of one mako-secret exec's command
-// (sudo -A, git, ssh) with its secret: on a socket in a folder of its own,
-// to an askpass that brings the token made for this run and the prompt,
-// until the command ends. A prompt for a user name is answered with the
-// user name the run was given, or refused, never with the secret
-// (askpassPromptKind).
 type askpass struct {
 	dir   string
 	ln    net.Listener
@@ -480,10 +468,6 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 	if err != nil {
 		return nil, err
 	}
-	// A socket's path is short (103 bytes on macOS): keep it inside TMPDIR
-	// (including macOS Seatbelt's ~78-byte sandbox TMPDIR) by using a short
-	// prefix, falling back to /tmp only when base+/ms-XXXXXXXXXX/s would
-	// exceed sun_path.
 	base := os.TempDir()
 	if runtime.GOOS != "windows" && len(base) > 84 {
 		base = "/tmp"
@@ -504,19 +488,16 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 		return nil, err
 	}
 	token := hex.EncodeToString(tok[:])
-	// Keep the bearer token in a 0600 file inside the 0700 folder and pass
-	// its path in the 0700 wrapper script rather than exporting it in
-	// cmd.Env, where same-user processes or child env dumps could read it.
 	tokFile := filepath.Join(dir, "t")
 	if err := os.WriteFile(tokFile, []byte(token), 0o600); err != nil {
 		a.close()
 		return nil, err
 	}
 	script := filepath.Join(dir, "askpass")
-	body := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentSecretAskpassArg, sock, tokFile}) + " \"$@\"\n"
+	body := "#!/bin/sh\nexec " + spec.JoinArgs([]string{program, protocol.ArgAgentSecretAskpass, sock, tokFile}) + " \"$@\"\n"
 	if runtime.GOOS == "windows" {
 		script += ".cmd"
-		body = fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" \"%s\" %%*\r\n", program, agentSecretAskpassArg, sock, tokFile)
+		body = fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" \"%s\" %%*\r\n", program, protocol.ArgAgentSecretAskpass, sock, tokFile)
 	}
 	if err := os.WriteFile(script, []byte(body), 0o700); err != nil {
 		a.close()
@@ -539,10 +520,6 @@ func startAskpass(value []byte, user string) (*askpass, error) {
 	return a, nil
 }
 
-// serve answers one askpass: its token, then the prompt it was run
-// with, each a line. What the prompt asks is decided here, where the
-// secret is, so that no askpass is given the secret for a prompt it may
-// not have.
 func (a *askpass) serve(conn net.Conn, token string) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
@@ -564,16 +541,12 @@ func (a *askpass) serve(conn net.Conn, token string) {
 	case askpassForConfirm:
 		_, _ = fmt.Fprintf(conn, "%c%q asks a yes/no question, which the secret does not answer: answer it beforehand (as ssh's -o StrictHostKeyChecking=accept-new does a new host key)", askpassRefused, prompt)
 	default:
-		// Two writes, not one of a copy, which the run would not wipe.
 		if _, err := conn.Write([]byte{askpassAnswer}); err == nil {
 			_, _ = conn.Write(a.value)
 		}
 	}
 }
 
-// readAskpassLine reads a line of at most max bytes from conn, a byte at
-// a time so as to read no further: whether it ended, by a newline or the
-// connection's end, within max.
 func readAskpassLine(conn net.Conn, max int) ([]byte, bool) {
 	line := make([]byte, 0, 80)
 	var b [1]byte
@@ -591,7 +564,6 @@ func readAskpassLine(conn net.Conn, max int) ([]byte, bool) {
 	}
 }
 
-// What an askpass's prompt asks for, as askpassPromptKind tells it.
 const (
 	askpassForSecret = iota
 	askpassForUser
@@ -599,28 +571,14 @@ const (
 )
 
 var (
-	// askpassUserWords name a user name, as git's "Username for
-	// 'https://host': " does; askpassUserPrompts are prompts that are one
-	// ("User:", "Login:").
 	askpassUserWords      = regexp.MustCompile(`(?i)user[ _-]?name`)
 	askpassLocalUserWords = regexp.MustCompile(`(?i)사용자|ユーザー|benutzername|nom d'utilisateur|nombre de usuario|nome de usuário|nome utente|имя пользователя|用户名|使用者名稱`)
 	askpassUserPrompts    = regexp.MustCompile(`(?i)^\s*(user|login)( ?id)?\s*:\s*$`)
-	// askpassURLNoUser matches git's quoted HTTP(S) URL prompt when no
-	// user name is embedded in the URL, catching localized git username
-	// prompts that do not contain English "username".
-	askpassURLNoUser = regexp.MustCompile(`(?i)'https?://[^'@\s]+'`)
-	// askpassSecretWords name what the secret answers.
-	askpassSecretWords = regexp.MustCompile(`(?i)pass(word|phrase|code)|\bpin\b|token|secret`)
-	// askpassConfirms are the yes/no questions ssh asks its askpass, as
-	// of a new host's key: the secret, no answer to one, would be asked
-	// for again and again.
-	askpassConfirms = regexp.MustCompile(`(?i)\(yes/no\b`)
+	askpassURLNoUser      = regexp.MustCompile(`(?i)'https?://[^'@\s]+'`)
+	askpassSecretWords    = regexp.MustCompile(`(?i)pass(word|phrase|code)|\bpin\b|token|secret`)
+	askpassConfirms       = regexp.MustCompile(`(?i)\(yes/no\b`)
 )
 
-// askpassPromptKind is what prompt asks for: a user name when it names
-// one before, or without, a password, passphrase or the like, which a
-// prompt for the password of a user names after it ("Password for
-// 'https://user@host'"); a yes/no question; or else the secret.
 func askpassPromptKind(prompt string) int {
 	if askpassConfirms.MatchString(prompt) {
 		return askpassForConfirm
@@ -644,7 +602,6 @@ func askpassPromptKind(prompt string) int {
 	return askpassForSecret
 }
 
-// checkAskpassUser refuses a user name that would not pass as one line.
 func checkAskpassUser(name string) error {
 	if len(name) > maxAskpassUser {
 		return fmt.Errorf("longer than %d bytes", maxAskpassUser)
@@ -665,12 +622,8 @@ func (a *askpass) close() {
 	_ = os.RemoveAll(a.dir)
 }
 
-// runAgentSecretAskpass is the askpass of a mako-secret exec, run with the
-// prompt in args: it asks the socket the run gave it to answer the prompt
-// and prints the answer, as sudo, git and ssh read an askpass's, or
-// fails, which ends the command's asking, when the run does not answer it
-// (askpass.serve).
-func runAgentSecretAskpass(args []string, stdout, stderr io.Writer) int {
+// RunAgentSecretAskpass implements the askpass helper invoked by `mako-secret exec --askpass`.
+func RunAgentSecretAskpass(args []string, stdout, stderr io.Writer) int {
 	var sock, token string
 	if len(args) >= 2 {
 		sock = args[0]
@@ -696,7 +649,6 @@ func runAgentSecretAskpass(args []string, stdout, stderr io.Writer) int {
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-	// The prompt on a line of its own, cut short: ssh's may have several.
 	prompt := strings.Join(args, " ")
 	prompt = strings.NewReplacer("\r\n", " ", "\n", " ", "\r", " ").Replace(prompt)
 	if len(prompt) > maxAskpassPrompt {
@@ -719,31 +671,31 @@ func runAgentSecretAskpass(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "mako-secret askpass: no answer")
 		return 1
 	}
-	// Two writes, not append(reply, '\n'), which may copy the secret
-	// where the clear above does not reach.
 	_, _ = stdout.Write(reply[1:])
 	_, _ = io.WriteString(stdout, "\n")
 	return 0
 }
 
-// scrubWriter passes on what a command writes with each secret, and its
-// base64 and URL encodings, masked. A write that ends in what may begin
-// one is held back until the next shows whether it does.
+// ScrubWriter masks secrets written to an underlying io.Writer.
+type ScrubWriter = scrubWriter
+
 type scrubWriter struct {
 	mu       sync.Mutex
 	w        io.Writer
-	patterns [][]byte // longest first
+	patterns [][]byte
 	held     []byte
-	covered  int // leading bytes of held already covered by an emitted [REDACTED]
+	covered  int
 }
 
-// newScrubWriter masks secrets, those at least minScrubbed long, in what
-// it passes on to w.
-func newScrubWriter(w io.Writer, secrets [][]byte) *scrubWriter {
+// NewScrubWriter returns a ScrubWriter that masks secrets in w.
+func NewScrubWriter(w io.Writer, secrets [][]byte) *ScrubWriter {
 	return &scrubWriter{w: w, patterns: scrubPatterns(secrets)}
 }
 
-// scrubPatterns are the forms of each secret a command may print.
+func newScrubWriter(w io.Writer, secrets [][]byte) *scrubWriter {
+	return NewScrubWriter(w, secrets)
+}
+
 func scrubPatterns(secrets [][]byte) [][]byte {
 	var out [][]byte
 	add := func(p []byte) {
@@ -787,8 +739,6 @@ func (s *scrubWriter) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-// Flush passes on what is held back: the command ended without it
-// becoming a secret.
 func (s *scrubWriter) Flush() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -805,8 +755,8 @@ func (s *scrubWriter) Flush() error {
 	return err
 }
 
-// wipe forgets what is held back, and the patterns.
-func (s *scrubWriter) wipe() {
+// Wipe zeroes any held secret material and patterns.
+func (s *scrubWriter) Wipe() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	clear(s.held)
@@ -816,12 +766,10 @@ func (s *scrubWriter) wipe() {
 	s.held, s.patterns, s.covered = nil, nil, 0
 }
 
+func (s *scrubWriter) wipe() { s.Wipe() }
+
 type scrubSpan struct{ start, end int }
 
-// scrubCovered masks all (including overlapping) matches of patterns in buf.
-// covered is the number of leading bytes of buf already covered by a
-// previously emitted [REDACTED]; those bytes remain available for matching
-// overlapping patterns across chunks, but are never emitted as plaintext.
 func scrubCovered(buf []byte, covered int, patterns [][]byte, final bool) (out, held []byte, nextCovered int) {
 	if covered < 0 {
 		covered = 0

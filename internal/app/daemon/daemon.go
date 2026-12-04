@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/rand"
 	"errors"
 	"fmt"
 	"io"
@@ -52,7 +51,7 @@ type Daemon struct {
 	live           liveHub        // the replies streaming, by session
 	sideForks      sideForks      // the side questions waiting on the sessions' mods
 	liveSocket     string         // where they are posted; "" before it listens
-	liveSecret     []byte         // what each session's posts are signed by
+	liveTokens     sessionTokens  // per-session 256-bit random tokens for live socket auth
 	liveRun        string         // the folder of the live socket and live token files; "" before it listens
 
 	sessionMu   sync.Mutex // protects saved launches and activation
@@ -178,9 +177,8 @@ type Daemon struct {
 
 	hookBinary  string // the program agents run as their hook; see HookMain
 	hookCommand string // the shell command agents run as their hook; "" for none
-	// hookSecret is what each session's hook token is made from, new each
-	// time the daemon starts; see hookToken.
-	hookSecret   []byte
+	// hookTokens holds each session's 256-bit random hook token; see hookToken.
+	hookTokens   sessionTokens
 	hookRun      string       // the folder of the hook socket and the sessions' token files; "" before it listens
 	hookRefusals hookRefusals // the hook connections refused, logged now and then
 	// statusCommand is the one Claude runs as its status line, which
@@ -238,9 +236,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		staticWake:        make(chan struct{}),
 
 		hookBinary: hookProgram,
-		hookSecret: make([]byte, 32),
 	}
-	_, _ = rand.Read(d.hookSecret) // never fails: it crashes the program instead
 	d.cfgSnap.Store(snap)
 	d.ssh = newSSHManager(d)
 	d.agentUI = agentstore.New(d.changes.fireAgentBlocks)

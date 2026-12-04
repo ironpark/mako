@@ -67,6 +67,9 @@ type Spec struct {
 	// OnClose, if set on a Headless session, is called once when Close begins
 	// to tear down the protocol bridge before the session exits.
 	OnClose func() error
+	// OnDetach, if set on a Headless session, is called once when Detach begins
+	// instead of OnClose so the protocol bridge can detach non-destructively.
+	OnDetach func() error
 }
 
 type restartRequest struct {
@@ -82,10 +85,12 @@ type Session struct {
 	headless       bool            // true when started via StartHeadless (no PTY process)
 	exitOnce       sync.Once       // ensures ExitHeadless finishes once
 	closeHookOnce  sync.Once       // ensures Spec.OnClose runs at most once
+	detachHookOnce sync.Once       // ensures Spec.OnDetach runs at most once
+	detached       atomic.Bool     // true once Detach begins teardown
 	env            []string        // the process's environment; guarded by mu
 	scope          string          // scopeEnv's value, which every process it starts inherits; guarded by mu
-	closing        bool            // Close was called; guarded by mu
-	closeCh        chan struct{}   // closed once when Close begins
+	closing        bool            // Close or Detach was called; guarded by mu
+	closeCh        chan struct{}   // closed once when Close or Detach begins
 	pendingRestart *restartRequest // in-place PTY replacement handed to pump; guarded by mu
 	restarting     bool            // true while pump is executing runRestart; guarded by mu
 
@@ -1444,13 +1449,63 @@ func (s *Session) Restart(prepare func(ctx context.Context) (argv []string, envO
 	return <-req.done
 }
 
+// Detached reports whether the session was torn down via Detach rather than Close.
+func (s *Session) Detached() bool { return s.detached.Load() }
+
+// Detach disconnects from the session non-destructively without killing the
+// agent process or sweeping its descendants. On a Headless session, OnDetach is
+// invoked once instead of OnClose. No-op if Close or Detach has already begun
+// or the session has exited.
+func (s *Session) Detach() error {
+	s.mu.Lock()
+	if s.closing || s.state == protocol.StateExited {
+		s.mu.Unlock()
+		return nil
+	}
+	s.detached.Store(true)
+	s.closing = true
+	if s.closeCh != nil {
+		close(s.closeCh)
+	}
+	p := s.proc
+	s.mu.Unlock()
+
+	if s.headless {
+		var err error
+		s.detachHookOnce.Do(func() {
+			if s.spec.OnDetach != nil {
+				err = s.spec.OnDetach()
+			}
+		})
+		s.ExitHeadless(0)
+		<-s.done
+		return err
+	}
+
+	var err error
+	if p != nil {
+		if err = p.Close(); errors.Is(err, os.ErrClosed) {
+			err = nil
+		}
+	}
+	<-s.done
+	return err
+}
+
 // Close terminates the agent, and every process it started that runs
 // still, and releases the terminal.
 func (s *Session) Close() error {
 	s.mu.Lock()
+	if s.detached.Load() {
+		s.mu.Unlock()
+		<-s.done
+		return nil
+	}
 	if !s.closing {
 		s.closing = true
-		close(s.closeCh)
+		if s.closeCh != nil {
+			close(s.closeCh)
+		}
 	}
 	p := s.proc
 	s.mu.Unlock()
@@ -1502,7 +1557,9 @@ func (s *Session) pump() {
 		exited := make(chan int64, 1)
 		go func(p *proc, scope string) {
 			code := p.wait()
-			sweep(scope, p.pid())
+			if !s.Detached() {
+				sweep(scope, p.pid())
+			}
 			p.endOutput(outputGrace)
 			exited <- code
 		}(p, scope)

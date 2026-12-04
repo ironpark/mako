@@ -759,18 +759,14 @@ func (d *Daemon) resolveACPMCPServers(ctx context.Context, launch *agentspec.Lau
 	defer cancel()
 	servers := d.resolveExternalServers(rctx, launch.ContextServers)
 	release := func() {}
-	hasAgentMCP := d.projectAgents.url != "" || d.projectAgents.socket != ""
+	hasAgentMCP := d.projectAgents.socket != ""
 	if hasAgentMCP {
 		var builtin agent.Server
 		builtin, release = d.projectAgents.server(d.ctx, d.hookBinary, sessionID, parent)
-		// Always prefer the stdio bridge for Mako's built-in MCP server on ACP
-		// so session bearer tokens stay in the 0600 token file rather than HTTP
-		// headers or process environments.
-		if builtin.Command != "" {
-			builtin.URL, builtin.BearerToken = "", ""
-		}
 		if d.agentMCPEnabled(launch.ContextServers) {
-			servers = append(servers, builtin)
+			if builtin.Command != "" {
+				servers = append(servers, builtin)
+			}
 			if d.projectAgents.cliSocket != "" {
 				launch.SetEnv("AGENT_MAKO_SOCKET", d.projectAgents.cliSocket)
 			}
@@ -989,6 +985,9 @@ func (d *Daemon) startACPSession(
 	go func() {
 		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()
+		if s.Detached() {
+			return
+		}
 		if launch.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)
 		}

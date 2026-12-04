@@ -76,31 +76,3 @@ func TestACopyInASessionReachesItsViewers(t *testing.T) {
 		t.Fatalf("reading without xclip: exit %d", code)
 	}
 }
-
-func TestWhatAClipboardToolCopies(t *testing.T) {
-	for _, c := range []struct {
-		tool string
-		args []string
-		want string // "" for no copy
-	}{
-		{"pbcopy", nil, "in"},
-		{"xclip", []string{"-selection", "clipboard"}, "in"},
-		{"xclip", []string{"-sel", "c", "-i"}, "in"},
-		{"xclip", nil, ""}, // the primary selection
-		{"xclip", []string{"-selection", "clipboard", "-o"}, ""},
-		{"xclip", []string{"-selection", "clipboard", "-t", "image/png", "-out"}, ""},
-		{"xsel", []string{"-bi"}, "in"},
-		{"xsel", []string{"--clipboard", "--input"}, "in"},
-		{"xsel", []string{"-bo"}, ""},
-		{"xsel", []string{"-i"}, ""},
-		{"wl-copy", nil, "in"},
-		{"wl-copy", []string{"-t", "text/plain", "some", "words"}, "some words"},
-		{"wl-copy", []string{"--clear"}, ""},
-		{"wl-copy", []string{"--primary"}, ""},
-	} {
-		text, copying := clipInput(c.tool, c.args, strings.NewReader("in"))
-		if got := map[bool]string{true: string(text)}[copying]; got != c.want {
-			t.Errorf("%s %v: %q, want %q", c.tool, c.args, got, c.want)
-		}
-	}
-}

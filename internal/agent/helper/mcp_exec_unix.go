@@ -1,6 +1,6 @@
 //go:build !windows
 
-package daemon
+package helper
 
 import (
 	"io"
@@ -9,15 +9,13 @@ import (
 	"syscall"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 )
 
-// execMCPServer becomes the server spec names: its process is the one
-// the agent started, its stdio the agent's.
-func execMCPServer(spec *mcpExecSpec, _ io.Writer) error {
+func execMCPServer(spec *agentcli.MCPExecSpec, _ io.Writer) error {
 	env := mcpServerEnv(spec)
 	path := spec.Path
 	if !strings.ContainsRune(path, '/') {
-		// As the agent would have found it, on the PATH it gave.
 		found, err := exec.LookPath(path)
 		if err != nil {
 			return err

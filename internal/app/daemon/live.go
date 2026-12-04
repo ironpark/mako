@@ -2,10 +2,6 @@ package daemon
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -62,8 +58,7 @@ const liveTokenDir = "live-tokens"
 
 // liveTokenFile is the file of session's live token under run.
 func liveTokenFile(run, session string) string {
-	sum := sha256.Sum256([]byte(session))
-	return filepath.Join(run, liveTokenDir, hex.EncodeToString(sum[:16]))
+	return filepath.Join(run, liveTokenDir, tokenFileKey(session))
 }
 
 // readLiveToken reads session's live token from the file beside socket.
@@ -507,27 +502,28 @@ func (h *liveHub) forget(session string) {
 // livePostLimit bounds one post.
 const livePostLimit = 1 << 20
 
+func (d *Daemon) bindLiveTokenDir(dir string) error {
+	if err := ensureTokenDir(dir, liveTokenDir); err != nil {
+		return err
+	}
+	d.liveRun = dir
+	return nil
+}
+
 // listenLive serves the live socket in dir until ctx ends, setting
 // liveSocket once it listens.
 func (d *Daemon) listenLive(ctx context.Context, dir string) {
-	d.liveSecret = make([]byte, 32)
-	if _, err := rand.Read(d.liveSecret); err != nil {
-		d.log.Warn("live replies: no secret", "err", err)
-		return
-	}
 	ln, path, err := listenUnix(dir, "live.sock")
 	if err != nil {
 		d.log.Warn("live replies: not listening", "err", err)
 		return
 	}
-	tokens := filepath.Join(dir, liveTokenDir)
-	_ = os.RemoveAll(tokens)
-	if err := os.Mkdir(tokens, 0o700); err != nil {
+	if err := d.bindLiveTokenDir(dir); err != nil {
 		d.log.Warn("live replies: no folder for the sessions' tokens", "err", err)
 		_ = ln.Close()
 		return
 	}
-	d.liveRun = dir
+	_ = gcTokenDir(dir, liveTokenDir, nil)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/live", d.serveLive)
 	mux.HandleFunc("/suggestion", d.serveLiveSuggestion)
@@ -833,15 +829,14 @@ func (d *Daemon) serveLive(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// liveToken is what session's posts carry: its own, of this daemon's
-// secret, so a process of another session cannot post as it.
+// liveToken returns session's 256-bit random live token, generating and
+// storing one if not yet issued.
 func (d *Daemon) liveToken(session string) string {
-	return sessionMAC(d.liveSecret, session)
+	return d.liveTokens.getOrCreate(session)
 }
 
 func (d *Daemon) liveProven(session, token string) bool {
-	return session != "" && token != "" && len(d.liveSecret) > 0 &&
-		hmac.Equal([]byte(token), []byte(d.liveToken(session)))
+	return d.liveTokens.match(session, token)
 }
 
 func (d *Daemon) giveLiveToken(session string) error {
@@ -852,6 +847,7 @@ func (d *Daemon) giveLiveToken(session string) error {
 }
 
 func (d *Daemon) removeLiveToken(session string) {
+	d.liveTokens.delete(session)
 	if d.liveRun != "" && session != "" {
 		_ = os.Remove(liveTokenFile(d.liveRun, session))
 	}

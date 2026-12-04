@@ -19,18 +19,48 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 const (
-	agentMsgArg     = protocol.ArgAgentMsg
-	agentPluginArg  = protocol.ArgAgentPlugin
-	agentProjectArg = protocol.ArgAgentProject
-	agySidecarArg   = protocol.ArgAgySidecar
-	agentCLISock    = "agent-cli.sock"
+	agentMsgArg           = protocol.ArgAgentMsg
+	agentPluginArg        = protocol.ArgAgentPlugin
+	agentProjectArg       = protocol.ArgAgentProject
+	agentSecretArg        = protocol.ArgAgentSecret
+	agentSecretAskpassArg = protocol.ArgAgentSecretAskpass
+	agySidecarArg         = protocol.ArgAgySidecar
+	agentCLISock          = "agent-cli.sock"
 )
+
+// writeAgentSecretTool writes the `mako-secret` helper script into dir,
+// beside mako-msg.
+func writeAgentSecretTool(dir, program, socket string) error {
+	if dir == "" || program == "" || socket == "" {
+		return nil
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if runtime.GOOS == "windows" {
+		script := fmt.Sprintf("@echo off\r\n\"%s\" %s \"%s\" %%*\r\n", program, agentSecretArg, socket)
+		return fsutil.WriteMode(filepath.Join(dir, "mako-secret.cmd"), []byte(script), 0o700)
+	}
+	script := "#!/bin/sh\nexec " + agentspec.JoinArgs([]string{program, agentSecretArg, socket}) + " \"$@\"\n"
+	return fsutil.WriteMode(filepath.Join(dir, "mako-secret"), []byte(script), 0o700)
+}
+
+// toolUsableInScope reports whether a contributed tool declaring scope can be
+// invoked by a session whose resolved ScopeContext is sc.
+func toolUsableInScope(scope string, sc plugin.ScopeContext) bool {
+	return agentcli.ToolUsableInScope(scope, agentcli.ScopeContext{
+		SessionID: sc.SessionID,
+		ProjectID: sc.ProjectID,
+		SpaceID:   sc.SpaceID,
+	})
+}
 
 // writeAgentMsgTool writes the `mako-msg` helper script into dir (alongside
 // clipboard shims, which are prepended to every session's PATH).
@@ -206,7 +236,6 @@ func (d *Daemon) listenAgentCLI(ctx context.Context, dir string) error {
 	}
 	context.AfterFunc(ctx, func() {
 		_ = ln.Close()
-		_ = os.Remove(tokenPath)
 		d.projectAgents.mu.Lock()
 		if d.projectAgents.sidecarToken == tok {
 			d.projectAgents.sidecarToken = ""

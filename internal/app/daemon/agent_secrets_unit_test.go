@@ -335,7 +335,7 @@ func TestScrubWriter(t *testing.T) {
 	if out.String() != "progress 10%\nabc " {
 		t.Fatalf("passed on %q", out.String())
 	}
-	w.wipe()
+	w.Wipe()
 
 	// A short secret masks nothing; one with surrounding space is masked
 	// trimmed too.

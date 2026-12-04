@@ -55,9 +55,6 @@ func startSideForkSession(t *testing.T, d *Daemon, id string) *session.Session {
 	if runtime.GOOS == "windows" {
 		t.Skip("PTY shell script test is POSIX-only")
 	}
-	if len(d.liveSecret) == 0 {
-		d.liveSecret = []byte("side-fork-test-secret")
-	}
 	s, err := session.Start(session.Spec{
 		ID:       id,
 		NodeID:   d.config().NodeID,

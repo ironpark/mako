@@ -215,6 +215,30 @@ func TestHookTokensAreNewEachTimeTheDaemonStarts(t *testing.T) {
 	if got := readHookToken(socket, "../../s"); got != "" {
 		t.Fatalf("a daemon started again kept the old one's token %q", got)
 	}
+
+	// bindHookTokenDir creates/keeps the 0700 directory without wiping existing tokens,
+	// while gcTokenDir selectively keeps only live sessions.
+	if err := second.giveHookToken("keep-hook"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.giveHookToken("drop-hook"); err != nil {
+		t.Fatal(err)
+	}
+	if err := second.bindHookTokenDir(run); err != nil {
+		t.Fatal(err)
+	}
+	if got := readHookToken(socket, "keep-hook"); got != second.hookToken("keep-hook") {
+		t.Fatalf("bindHookTokenDir wiped existing token: got %q", got)
+	}
+	if err := gcTokenDir(run, hookTokenDir, map[string]bool{"keep-hook": true}); err != nil {
+		t.Fatal(err)
+	}
+	if got := readHookToken(socket, "keep-hook"); got != second.hookToken("keep-hook") {
+		t.Fatalf("gcTokenDir removed kept session token: got %q", got)
+	}
+	if got := readHookToken(socket, "drop-hook"); got != "" {
+		t.Fatalf("gcTokenDir kept stale session token: got %q", got)
+	}
 }
 
 // TestHookProcess is the daemon's program run as an agent's hook, for the

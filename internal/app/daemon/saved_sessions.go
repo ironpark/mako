@@ -1039,6 +1039,9 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	go func() {
 		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()
+		if s.Detached() {
+			return
+		}
 		if launch.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)
 		}
