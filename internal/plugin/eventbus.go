@@ -1,0 +1,646 @@
+package plugin
+
+import (
+	"cmp"
+	"errors"
+	"math"
+	"path"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+)
+
+// The descriptor owns the public topic contract. The mailbox adds the local
+// queue family and the operation used to combine pending payloads.
+type DeliveryClass = v2.DeliveryClass
+
+const (
+	DeliveryGuaranteed = v2.DeliveryClass_DELIVERY_GUARANTEED
+	DeliveryOrdered    = v2.DeliveryClass_DELIVERY_ORDERED
+	DeliveryMerged     = v2.DeliveryClass_DELIVERY_MERGED
+
+	orderedFamilyLimit = 32
+	mergedKeyLimit     = 64
+	mergedByteLimit    = 256 << 10
+)
+
+type BusTopicSpec struct {
+	Topic, Permission, Family string
+	DeliveryClass             DeliveryClass
+	WakeAllowed               bool
+	CoalesceKey               func(BusEvent) string
+	Merge                     func(first, next BusEvent) BusEvent
+	payload                   protoreflect.MessageType
+}
+
+var busTopics = func() map[string]BusTopicSpec {
+	topics := make(map[string]BusTopicSpec, len(v2.Topics))
+	fields := (&v2.PluginEvent{}).ProtoReflect().Descriptor().Fields()
+	for name, meta := range v2.Topics {
+		descriptor := fields.ByName(protoreflect.Name(meta.Field)).Message()
+		// The generated arm and its linked Go type must agree.
+		payload, err := protoregistry.GlobalTypes.FindMessageByName(descriptor.FullName())
+		if err != nil {
+			panic(err)
+		}
+		s := BusTopicSpec{
+			Topic: name, Permission: meta.Permission, Family: name, DeliveryClass: meta.DeliveryClass, WakeAllowed: meta.WakeAllowed,
+			payload: payload,
+		}
+		switch name {
+		case TopicSessionStarted, TopicSessionEnded, TopicSessionSlept:
+			s.Family = "session.lifecycle"
+		case TopicSessionStatus:
+			s.CoalesceKey = func(e BusEvent) string { return e.Session }
+			s.Merge = mergeStatus
+		case "db.synced":
+			s.CoalesceKey = func(e BusEvent) string { return e.Scope }
+			s.Merge = mergeDB
+		case "git.changed":
+			s.CoalesceKey = func(e BusEvent) string { return e.Path }
+			s.Merge = mergeGit
+		case "settings.changed":
+			// The bucket already includes the envelope scope.
+			s.CoalesceKey = func(e BusEvent) string { return e.Payload.(*v2.SettingsChanged).GetKey() }
+			s.Merge = func(_, next BusEvent) BusEvent { return next }
+		}
+		topics[name] = s
+	}
+	return topics
+}()
+
+type BusFilter struct {
+	Scopes, Nodes, Projects, Sessions, PathGlobs []string
+}
+
+func (f BusFilter) Match(e BusEvent) bool {
+	matches := func(values []string, value string) bool { return len(values) == 0 || slices.Contains(values, value) }
+	if !matches(f.Scopes, e.Scope) || !matches(f.Nodes, e.Node) || !matches(f.Projects, e.Project) || !matches(f.Sessions, e.Session) {
+		return false
+	}
+	if len(f.PathGlobs) == 0 {
+		return true
+	}
+	if e.Path == "" {
+		return false
+	}
+	for _, pattern := range f.PathGlobs {
+		if ok, _ := path.Match(pattern, e.Path); ok {
+			return true
+		}
+		// A literal directory (also spelled dir/**) matches its subtree.
+		dir := strings.TrimSuffix(pattern, "/**")
+		if dir != "" && !strings.ContainsAny(dir, `*?[\`) && strings.HasPrefix(e.Path, strings.TrimSuffix(dir, "/")+"/") {
+			return true
+		}
+	}
+	return false
+}
+
+// Payload is the generated protobuf message for the topic. Producers transfer
+// immutable snapshots to the mailbox. A delayed producer supplies the install
+// and auth generation captured when its work began.
+type BusEvent struct {
+	ID, Topic, SubscriptionID           string
+	Scope, Node, Project, Session, Path string
+	Resync                              bool
+	Origin                              *v2.EventOrigin
+	EntityKind, EntityID                string
+	InstallID, AuthEpoch, Seq           uint64
+	Payload                             proto.Message
+
+	v1SessionEvent *hostapi.SessionEvent
+	dbSync         *dbSyncPending
+}
+
+func mergeStatus(first, next BusEvent) BusEvent {
+	n := proto.CloneOf(next.Payload.(*v2.SessionStatusChange))
+	n.PreviousStatus = first.Payload.(*v2.SessionStatusChange).PreviousStatus
+	next.Payload = n
+	return next
+}
+
+func mergedStrings(a, b []string) []string {
+	out := append(slices.Clone(a), b...)
+	slices.Sort(out)
+	return slices.Compact(out)
+}
+
+func mergeDB(first, next BusEvent) BusEvent {
+	a, b := first.Payload.(*v2.DbSynced), next.Payload.(*v2.DbSynced)
+	rows := uint64(a.Rows) + uint64(b.Rows)
+	n := &v2.DbSynced{Tables: mergedStrings(a.Tables, b.Tables), Rows: uint32(min(rows, math.MaxUint32))}
+	next.Resync = next.Resync || rows > math.MaxUint32
+	next.Payload = n
+	if next.dbSync != nil {
+		next.dbSync = n
+	}
+	return next
+}
+
+func mergeGit(first, next BusEvent) BusEvent {
+	next.Payload = &v2.GitChanged{Paths: mergedStrings(first.Payload.(*v2.GitChanged).Paths, next.Payload.(*v2.GitChanged).Paths)}
+	return next
+}
+
+func (e BusEvent) size() int {
+	return 64 + len(e.ID) + len(e.Topic) + len(e.SubscriptionID) + len(e.Scope) + len(e.Node) + len(e.Project) + len(e.Session) + len(e.Path) + len(e.EntityKind) + len(e.EntityID) + proto.Size(e.Origin) + proto.Size(e.Payload) + proto.Size(e.v1SessionEvent)
+}
+
+// The v1 snapshot feed can lag the authoritative lifecycle stream. Its
+// restarts cannot reopen an entity completed by the authoritative producer.
+type entityKey struct {
+	node, kind, id string
+	legacy         bool
+}
+type terminalEvent struct{ topic, id string }
+
+func (e BusEvent) entity() entityKey {
+	return entityKey{e.Node, e.EntityKind, e.EntityID, e.v1SessionEvent != nil}
+}
+
+type handlerKey struct{ topic, subscription string }
+type bucketKey struct {
+	handlerKey
+	entityKey
+	scope, key string
+}
+type mailboxItem struct {
+	event  BusEvent
+	spec   BusTopicSpec
+	wake   bool
+	handle func(BusEvent) error
+	bucket bucketKey
+	bytes  int
+}
+
+// QueuedCount is the current depth. The remaining counters are cumulative.
+type mailboxStats struct{ MergedCount, DroppedCount, ResyncCount, QueuedCount uint64 }
+
+func (b *pluginMailbox) snapshotStats() mailboxStats {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.stats
+}
+
+// Each handler has a FIFO. Picking the smallest ingress sequence among ready
+// heads preserves ordering across classes while a suspended handler can retain
+// its guaranteed head. Ordered capacity is charged to the family across all
+// subscriptions. Both sealed and open merge buckets count against the caps.
+type pluginMailbox struct {
+	mu                      sync.Mutex
+	wakeCh                  chan struct{}
+	generation, seq         uint64
+	install, auth           uint64
+	queues                  map[handlerKey][]*mailboxItem
+	ordered                 map[string]int
+	open                    map[bucketKey]*mailboxItem
+	mergedKeys, mergedBytes int
+	terminal                map[entityKey]terminalEvent
+	resync                  map[string]bool
+	failures                map[handlerKey]int
+	controls                []func()
+	subs                    map[string]busSubscription
+	stats                   mailboxStats
+}
+
+func newPluginMailbox() *pluginMailbox {
+	return &pluginMailbox{
+		wakeCh:   make(chan struct{}, 1),
+		queues:   make(map[handlerKey][]*mailboxItem),
+		ordered:  make(map[string]int),
+		open:     make(map[bucketKey]*mailboxItem),
+		terminal: make(map[entityKey]terminalEvent),
+		resync:   make(map[string]bool),
+		failures: make(map[handlerKey]int),
+		subs:     make(map[string]busSubscription),
+	}
+}
+
+func (b *pluginMailbox) signal() {
+	select {
+	case b.wakeCh <- struct{}{}:
+	default:
+	}
+}
+
+func (b *pluginMailbox) purge() {
+	b.generation++
+	clear(b.queues)
+	clear(b.ordered)
+	clear(b.open)
+	clear(b.terminal)
+	clear(b.resync)
+	clear(b.failures)
+	b.mergedKeys, b.mergedBytes = 0, 0
+	b.stats.QueuedCount = 0
+}
+
+// Controls are host cleanup and survive permission changes. Removal ends the
+// actor and releases the mailbox, including any remaining controls.
+func (p *plugin) purgeMailbox() {
+	b := p.mailbox
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p.syncMailboxFenceLocked()
+	b.purge()
+}
+
+func (p *plugin) resetMailboxHandlers() {
+	b := p.mailbox
+	b.mu.Lock()
+	clear(b.failures)
+	b.mu.Unlock()
+	b.signal()
+}
+
+func (p *plugin) syncMailboxFenceLocked() {
+	b := p.mailbox
+	i, a := p.currentInstallID(), p.currentAuthEpoch()
+	if b.install != i || b.auth != a {
+		b.purge()
+		if b.install != i {
+			clear(b.subs)
+			b.controls = nil
+		}
+		b.install, b.auth = i, a
+	}
+}
+
+func (p *plugin) enqueueControl(fn func()) {
+	b := p.mailbox
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	select {
+	case <-p.done:
+		return
+	default:
+	}
+	p.syncMailboxFenceLocked()
+	b.controls = append(b.controls, fn)
+	b.signal()
+}
+
+func (p *plugin) enqueueMailboxEvent(ev BusEvent, wake bool, handle func(BusEvent) error) bool {
+	return p.routeMailboxEvent(ev, &busSubscription{ID: ev.SubscriptionID, Wake: wake, Handle: handle})
+}
+
+// prepare resolves the generated payload arm and its canonical entity before
+// entering the mailbox lock. The legacy stream keeps its own delivery contract.
+func (ev *BusEvent) prepare() (BusTopicSpec, bool) {
+	spec, ok := busTopics[ev.Topic]
+	if !ok {
+		return BusTopicSpec{}, false
+	}
+	if ev.v1SessionEvent != nil {
+		if kind, known := v1SessionEvents[ev.Topic]; !known || kind != ev.v1SessionEvent.GetKind() {
+			return BusTopicSpec{}, false
+		}
+		// v1 on.sessionStatus observes each transition. In particular the
+		// bundled Auto-fix handler uses working then idle to detect a turn.
+		spec.DeliveryClass = DeliveryOrdered
+	} else if ev.Payload == nil || !ev.Payload.ProtoReflect().IsValid() || ev.Payload.ProtoReflect().Type() != spec.payload {
+		return BusTopicSpec{}, false
+	}
+	if ev.EntityKind == "" {
+		switch v2.Topics[ev.Topic].EntityKey {
+		case "session":
+			ev.EntityKind, ev.EntityID = "session", cmp.Or(ev.EntityID, ev.Session)
+		case "scope":
+			ev.EntityKind, ev.EntityID = "scope", cmp.Or(ev.EntityID, ev.Scope)
+		case "path":
+			ev.EntityKind, ev.EntityID = "path", cmp.Or(ev.EntityID, ev.Path)
+		case "payload.job_id":
+			ev.EntityKind, ev.EntityID = "job", cmp.Or(ev.EntityID, ev.Payload.(*v2.Job).GetJobId())
+		}
+	}
+	return spec, true
+}
+
+// Stamp once and fan out under one lock so a competing producer cannot put a
+// terminal event between two deliveries of the same logical transition.
+func (p *plugin) routeMailboxEvent(ev BusEvent, direct *busSubscription) bool {
+	spec, ok := ev.prepare()
+	if !ok {
+		return false
+	}
+	if ev.InstallID == 0 {
+		ev.InstallID, ev.AuthEpoch = p.currentInstallID(), p.currentAuthEpoch()
+	}
+	if !p.hasGrant(spec.Permission) {
+		return false
+	}
+	state, _ := p.state()
+	running := state == protocol.PluginRunning
+	parkedGuarantee := spec.DeliveryClass == DeliveryGuaranteed && (state == protocol.PluginFailed || state == protocol.PluginDisabled)
+	if !running && state != protocol.PluginReady && !parkedGuarantee {
+		return false
+	}
+	b := p.mailbox
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p.syncMailboxFenceLocked()
+	select {
+	case <-p.done:
+		return false
+	default:
+	}
+	if !p.fencedAuth(ev.InstallID, ev.AuthEpoch) {
+		return false
+	}
+
+	b.seq++
+	ev.Seq = b.seq
+	if ev.ID == "" {
+		ev.ID = strconv.FormatUint(ev.InstallID, 36) + "-" + strconv.FormatUint(ev.Seq, 36)
+	}
+	admit := func(sub busSubscription) bool {
+		ev.SubscriptionID = sub.ID
+		return sub.Handle != nil && b.admit(ev, spec, sub.Wake && spec.WakeAllowed, running, p.m.lim.Failures, sub.Handle)
+	}
+	if direct != nil {
+		return admit(*direct)
+	}
+	accepted := false
+	for _, s := range b.subs {
+		if slices.Contains(s.Topics, ev.Topic) && s.Filter.Match(ev) && admit(s) {
+			accepted = true
+		}
+	}
+	return accepted
+}
+
+func (b *pluginMailbox) loss(sub string) {
+	b.stats.DroppedCount++
+	if !b.resync[sub] {
+		b.stats.ResyncCount++
+	}
+	b.resync[sub] = true
+}
+
+func (b *pluginMailbox) admit(ev BusEvent, spec BusTopicSpec, wake, running bool, limit int, handle func(BusEvent) error) bool {
+
+	entity := ev.entity()
+	key := handlerKey{ev.Topic, ev.SubscriptionID}
+	if ev.Topic == TopicSessionStarted {
+		delete(b.terminal, entity) // Explicit start of a new session lifetime.
+	} else if end, done := b.terminal[entity]; done && end != (terminalEvent{ev.Topic, ev.ID}) {
+		b.stats.DroppedCount++
+		return false
+	}
+	if spec.DeliveryClass != DeliveryMerged {
+		// The old bucket keeps its position and capacity charge, but no
+		// subsequent event can find it to merge across this boundary.
+		for k := range b.open {
+			if k.entityKey == entity {
+				delete(b.open, k)
+			}
+		}
+		switch ev.Topic {
+		case TopicSessionEnded, "job.completed", "job.failed":
+			b.terminal[entity] = terminalEvent{ev.Topic, ev.ID}
+		}
+	}
+	if spec.DeliveryClass != DeliveryGuaranteed && b.failures[key] >= limit {
+		b.loss(ev.SubscriptionID)
+		return false
+	}
+
+	item := &mailboxItem{event: ev, spec: spec, wake: wake, handle: handle}
+	switch spec.DeliveryClass {
+	case DeliveryOrdered:
+		if (!running && !wake) || b.ordered[spec.Family] >= orderedFamilyLimit {
+			b.loss(ev.SubscriptionID)
+			return false
+		}
+		b.ordered[spec.Family]++
+	case DeliveryMerged:
+		item.bucket = bucketKey{key, entity, ev.Scope, spec.CoalesceKey(ev)}
+		item.bytes = ev.size()
+		if item.bytes > mergedByteLimit {
+			b.loss(ev.SubscriptionID)
+			return false
+		}
+		if prev := b.open[item.bucket]; prev != nil {
+			merged := spec.Merge(prev.event, ev)
+			merged.Seq, merged.ID = prev.event.Seq, prev.event.ID
+			merged.Resync = merged.Resync || prev.event.Resync
+			size := merged.size()
+			if b.mergedBytes-prev.bytes+size > mergedByteLimit {
+				b.loss(ev.SubscriptionID)
+				return false
+			}
+			b.mergedBytes += size - prev.bytes
+			prev.event, prev.bytes, prev.handle = merged, size, handle
+			if wake && !prev.wake {
+				prev.wake = true
+				b.signal()
+			}
+			b.stats.MergedCount++
+			return true
+		}
+		if b.mergedKeys >= mergedKeyLimit || b.mergedBytes+item.bytes > mergedByteLimit {
+			b.loss(ev.SubscriptionID)
+			return false
+		}
+		b.mergedKeys++
+		b.mergedBytes += item.bytes
+		b.open[item.bucket] = item
+	}
+	b.queues[key] = append(b.queues[key], item)
+	b.stats.QueuedCount++
+	if b.failures[key] < limit {
+		b.signal()
+	}
+	return true
+}
+
+func (b *pluginMailbox) removeHead(k handlerKey) {
+	q := b.queues[k]
+	item := q[0]
+	q[0] = nil
+	if len(q) == 1 {
+		delete(b.queues, k)
+	} else {
+		b.queues[k] = q[1:]
+	}
+	switch item.spec.DeliveryClass {
+	case DeliveryOrdered:
+		b.ordered[item.spec.Family]--
+	case DeliveryMerged:
+		if b.open[item.bucket] == item {
+			delete(b.open, item.bucket)
+		}
+		b.mergedKeys--
+		b.mergedBytes -= item.bytes
+	}
+	b.stats.QueuedCount--
+}
+
+// A guaranteed head stays in the queue through invocation, until finish sees
+// its acknowledgement. Others detach before guest entry so a concurrent merge
+// can never mutate an in-flight event.
+func (b *pluginMailbox) next(limit int) *mailboxItem {
+	var head *mailboxItem
+	var key handlerKey
+	for k, q := range b.queues {
+		if b.failures[k] >= limit {
+			continue
+		}
+		if head == nil || q[0].event.Seq < head.event.Seq {
+			head, key = q[0], k
+		}
+	}
+	if head == nil {
+		return nil
+	}
+	if b.resync[key.subscription] {
+		head.event.Resync = true
+		delete(b.resync, key.subscription)
+	}
+	if head.spec.DeliveryClass != DeliveryGuaranteed {
+		b.removeHead(key)
+	}
+	return head
+}
+
+func (b *pluginMailbox) finish(item *mailboxItem, err error, limit int) {
+	key := handlerKey{item.event.Topic, item.event.SubscriptionID}
+	if err == nil {
+		delete(b.failures, key)
+		if item.spec.DeliveryClass == DeliveryGuaranteed {
+			b.removeHead(key)
+		}
+	} else {
+		if item.spec.DeliveryClass != DeliveryGuaranteed {
+			b.loss(key.subscription)
+		}
+		b.failures[key]++
+		if b.failures[key] >= limit && item.spec.DeliveryClass != DeliveryGuaranteed {
+			for len(b.queues[key]) > 0 {
+				b.loss(key.subscription)
+				b.removeHead(key)
+			}
+		}
+	}
+	b.signal()
+}
+
+// One event per turn leaves ordinary actor work and shutdown selectable.
+func (p *plugin) drainMailbox() {
+	b := p.mailbox
+	b.mu.Lock()
+	p.syncMailboxFenceLocked()
+	if len(b.controls) > 0 {
+		fn := b.controls[0]
+		b.controls[0] = nil
+		b.controls = b.controls[1:]
+		b.signal()
+		b.mu.Unlock()
+		fn()
+		return
+	}
+	canRun := false
+	for k, q := range b.queues {
+		if b.failures[k] >= p.m.lim.Failures {
+			continue
+		}
+		// A non-waking ordered subscription can also lose its runtime
+		// after admission but before the actor takes the event.
+		for len(q) > 0 && p.rt == nil && !q[0].wake && (q[0].spec.DeliveryClass == DeliveryOrdered || q[0].event.dbSync != nil) {
+			b.loss(k.subscription)
+			b.removeHead(k)
+			q = b.queues[k]
+		}
+		if len(q) > 0 && (p.rt != nil || slices.ContainsFunc(q, func(item *mailboxItem) bool { return item.wake })) {
+			canRun = true
+		}
+	}
+	b.mu.Unlock()
+	if !canRun || p.ensure() != nil {
+		return
+	}
+
+	b.mu.Lock()
+	p.syncMailboxFenceLocked()
+	generation := b.generation
+	item := b.next(p.m.lim.Failures)
+	b.mu.Unlock()
+	if item == nil {
+		return
+	}
+	ev := item.event
+	var err error
+	if p.fencedAuth(ev.InstallID, ev.AuthEpoch) && p.hasGrant(item.spec.Permission) {
+		err = item.handle(ev)
+	}
+	var over *limitError
+	if errors.As(err, &over) && p.rt != nil {
+		p.kill(over.msg)
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p.syncMailboxFenceLocked()
+	if generation == b.generation {
+		b.finish(item, err, p.m.lim.Failures)
+	}
+}
+
+// Mailbox handlers have their own breaker. invoke applies a plugin-wide
+// failure counter to the v1 sessionEvent method for its other callers.
+func (p *plugin) invokeMailboxHandler(method string, args ...any) (string, error) {
+	b, finish := p.newInvocationBudget(false)
+	out, err := p.rt.invoke(b, method, args...)
+	finish()
+	if !p.isInBackground() {
+		p.lastUsed = time.Now()
+	}
+	err = classify(b, err)
+	var over *limitError
+	if errors.As(err, &over) {
+		p.kill(over.msg)
+	}
+	return out, err
+}
+
+// busSubscription is a host-side route. The same event ID is shared by
+// matching subscriptions. The v1 snapshot adapter is registered separately
+// through the existing persistent subscriptions store.
+type busSubscription struct {
+	ID     string
+	Topics []string
+	Filter BusFilter
+	Wake   bool
+	Handle func(BusEvent) error
+}
+
+func (p *plugin) subscribeBus(s busSubscription) {
+	b := p.mailbox
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p.syncMailboxFenceLocked()
+	b.subs[s.ID] = s
+}
+
+func (p *plugin) busWanted(topic string) bool {
+	b := p.mailbox
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, s := range b.subs {
+		if slices.Contains(s.Topics, topic) {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *plugin) publishBusEvent(ev BusEvent) { p.routeMailboxEvent(ev, nil) }

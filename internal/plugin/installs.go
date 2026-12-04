@@ -190,19 +190,13 @@ func (p *plugin) disown() error {
 	p.db.closeAll()
 	p.dataMu.Unlock()
 	p.saved = map[string]string{}
-	p.dbSyncMu.Lock()
-	p.dbSyncPend = nil
-	p.dbSyncMu.Unlock()
-	select {
-	case <-p.dbSyncCh:
-	default:
-	}
 	err := p.m.forget(p.id)
 	p.store.reset()
 	p.settings.reset()
 	p.vault.reset()
 	p.datafs.reset()
 	p.subs.reset()
+	p.purgeMailbox()
 	p.bg.reset()
 	p.m.subsChanged()
 	p.status(func() { p.running = false })
@@ -240,6 +234,7 @@ func (m *Manager) Recheck() {
 // restand is a Recheck on the plugin's actor.
 func (p *plugin) restand() {
 	if p.enableReset.Swap(false) {
+		p.resetMailboxHandlers()
 		p.failures, p.renderFailures = 0, 0
 		p.status(func() { p.failErr = "" })
 	}

@@ -1,0 +1,483 @@
+package plugin
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"path"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"google.golang.org/protobuf/proto"
+)
+
+// Use a real manager and grants, leaving scheduling under the test's control.
+func mailboxPlugin(t *testing.T) *plugin {
+	t.Helper()
+	m := New(Config{DataDir: t.TempDir()})
+	t.Cleanup(m.stop)
+	p := newPlugin(m, "listener")
+	m.plugins[p.id] = p
+	perms := []string{hostapi.PermSessionsRead, hostapi.PermDbSync, hostapi.PermGitRead}
+	p.v = &version{man: &Manifest{Permissions: perms}}
+	if err := m.grant.update(p.id, func(g *grantEntry) { g.Granted = perms }); err != nil {
+		t.Fatal(err)
+	}
+	p.rt = mailboxRuntime{}
+	p.running = true
+	return p
+}
+
+type mailboxRuntime struct{ call func(string) error }
+
+func (r mailboxRuntime) invoke(_ context.Context, method string, _ ...any) (string, error) {
+	if r.call != nil {
+		return "", r.call(method)
+	}
+	return "", nil
+}
+func (mailboxRuntime) close() {}
+
+func recordBus(out *[]BusEvent) func(BusEvent) error {
+	return func(ev BusEvent) error { *out = append(*out, ev); return nil }
+}
+
+func sessionUpdate(topic, session string, payload proto.Message) BusEvent {
+	return BusEvent{Topic: topic, Node: "local", Session: session, SubscriptionID: "events", Payload: payload}
+}
+
+func statusChange(id string, previous, status v2.SessionStatus) BusEvent {
+	return sessionUpdate(TopicSessionStatus, id, &v2.SessionStatusChange{PreviousStatus: previous.Enum(), Status: status})
+}
+
+func TestMailboxSealsEntityAtIngress(t *testing.T) {
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	handle := recordBus(&got)
+	idle, working, waiting := sessionStatusV2("idle"), sessionStatusV2("working"), sessionStatusV2("waiting")
+	for _, ev := range []BusEvent{
+		statusChange("s", idle, working), statusChange("s", working, waiting),
+		sessionUpdate(TopicSessionSlept, "s", &v2.Session{}),
+		statusChange("s", waiting, working), sessionUpdate(TopicSessionEnded, "s", &v2.Session{}),
+	} {
+		if !p.enqueueMailboxEvent(ev, true, handle) {
+			t.Fatal("refused", ev.Topic)
+		}
+	}
+	if p.enqueueMailboxEvent(statusChange("s", working, idle), true, handle) {
+		t.Fatal("accepted post-terminal update")
+	}
+	other := statusChange("s", idle, working)
+	other.Node = "peer"
+	if !p.enqueueMailboxEvent(other, true, handle) {
+		t.Fatal("end on local node affected peer")
+	}
+	for range 5 {
+		p.drainMailbox()
+	}
+	want := []string{TopicSessionStatus, TopicSessionSlept, TopicSessionStatus, TopicSessionEnded, TopicSessionStatus}
+	if len(got) != len(want) {
+		t.Fatalf("received %d events, want %d", len(got), len(want))
+	}
+	for i, e := range got {
+		if e.Topic != want[i] || (i > 0 && got[i-1].Seq >= e.Seq) {
+			t.Fatalf("event %d = %s seq %d", i, e.Topic, e.Seq)
+		}
+	}
+	first, last := got[0].Payload.(*v2.SessionStatusChange), got[2].Payload.(*v2.SessionStatusChange)
+	if first.GetPreviousStatus() != idle || first.Status != waiting || last.GetPreviousStatus() != waiting || last.Status != working {
+		t.Fatalf("unexpected sealed transitions %v then %v", first, last)
+	}
+}
+
+func TestMailboxOrderedFamilyOverflowAndSleep(t *testing.T) {
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	handle := recordBus(&got)
+	msg := sessionUpdate(TopicSessionMessage, "s", &v2.AgentMessage{})
+	for i := range orderedFamilyLimit + 20 {
+		if p.enqueueMailboxEvent(msg, true, handle) != (i < orderedFamilyLimit) {
+			t.Fatalf("message %d admission", i)
+		}
+	}
+	end := sessionUpdate(TopicSessionEnded, "s", &v2.Session{})
+	end.SubscriptionID = "ends"
+	if !p.enqueueMailboxEvent(end, true, handle) {
+		t.Fatal("message flood consumed lifecycle capacity")
+	}
+	for range orderedFamilyLimit + 1 {
+		p.drainMailbox()
+	}
+	if len(got) != orderedFamilyLimit+1 || !got[0].Resync || got[len(got)-1].Topic != TopicSessionEnded || got[len(got)-1].Resync {
+		t.Fatalf("wrong family isolation or resync: %v", got)
+	}
+	p.running, p.rt = false, nil
+	asleep := sessionUpdate(TopicSessionSlept, "b", &v2.Session{})
+	if p.enqueueMailboxEvent(asleep, false, handle) || !p.mailbox.resync[asleep.SubscriptionID] || p.mailbox.stats.QueuedCount != 0 {
+		t.Fatal("sleeping non-waking subscription retained an ordered payload or lost resync")
+	}
+	p.running, p.rt = true, mailboxRuntime{}
+	if !p.enqueueMailboxEvent(asleep, false, handle) {
+		t.Fatal("refused after wake")
+	}
+	p.drainMailbox()
+	if !got[len(got)-1].Resync || p.mailbox.stats.ResyncCount != 2 || p.mailbox.stats.DroppedCount != 21 {
+		t.Fatalf("resync after natural wake: %+v", p.mailbox.stats)
+	}
+}
+
+func TestMailboxMergedCapsAndDBSummary(t *testing.T) {
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	handle := recordBus(&got)
+	ev := BusEvent{Topic: "db.synced", SubscriptionID: "db", Payload: &v2.DbSynced{Tables: []string{"a", "b"}, Rows: 2}}
+	if !p.enqueueMailboxEvent(ev, true, handle) {
+		t.Fatal("initial DB event refused")
+	}
+	ev.Payload = &v2.DbSynced{Tables: []string{"c", "a"}, Rows: 3}
+	p.enqueueMailboxEvent(ev, true, handle)
+	ev.Payload = &v2.DbSynced{Tables: []string{strings.Repeat("x", mergedByteLimit)}, Rows: 5}
+	if p.enqueueMailboxEvent(ev, true, handle) {
+		t.Fatal("oversize merge accepted")
+	}
+	ev.Payload = &v2.DbSynced{Tables: []string{"x"}, Rows: 1}
+	for i := 1; i <= mergedKeyLimit; i++ {
+		ev.Scope = fmt.Sprintf("project:%d", i)
+		if p.enqueueMailboxEvent(ev, true, handle) != (i < mergedKeyLimit) {
+			t.Fatalf("scope %s capacity", ev.Scope)
+		}
+	}
+	p.drainMailbox()
+	summary := got[0].Payload.(*v2.DbSynced)
+	if !got[0].Resync || summary.Rows != 5 || !slices.Equal(summary.Tables, []string{"a", "b", "c"}) {
+		t.Fatalf("summary %v, resync %v", summary, got[0].Resync)
+	}
+	for range mergedKeyLimit - 1 {
+		p.drainMailbox()
+	}
+	b := p.mailbox
+	if b.stats != (mailboxStats{MergedCount: 1, DroppedCount: 2, ResyncCount: 1}) || b.mergedBytes != 0 || b.mergedKeys != 0 {
+		t.Fatalf("after drain %+v", b.stats)
+	}
+}
+
+func TestMailboxGrowingBucketRespectsSharedByteBudget(t *testing.T) {
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	handle := recordBus(&got)
+	chunk := mergedByteLimit / 3
+	ev := BusEvent{Topic: "git.changed", SubscriptionID: "git", Path: "repo-a", Payload: &v2.GitChanged{Paths: []string{strings.Repeat("a", chunk)}}}
+	if !p.enqueueMailboxEvent(ev, true, handle) {
+		t.Fatal("first bucket refused")
+	}
+	ev.Path = "repo-b"
+	if !p.enqueueMailboxEvent(ev, true, handle) {
+		t.Fatal("second bucket refused")
+	}
+	ev.Payload = &v2.GitChanged{Paths: []string{strings.Repeat("b", chunk)}}
+	if p.enqueueMailboxEvent(ev, true, handle) {
+		t.Fatal("growing second bucket exceeded owner byte cap")
+	}
+	p.drainMailbox()
+	p.drainMailbox()
+	if !got[0].Resync || len(got[1].Payload.(*v2.GitChanged).Paths) != 1 || p.mailbox.mergedBytes != 0 {
+		t.Fatal("overflow corrupted a retained bucket or lost resync")
+	}
+}
+
+func TestMailboxTargetAndSettingKeyIsolation(t *testing.T) {
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	handle := recordBus(&got)
+	ev := BusEvent{Topic: "settings.changed", Scope: "project:a", SubscriptionID: "ui", Payload: &v2.SettingsChanged{Key: "theme"}}
+	for _, sc := range []string{"project:a", "project:b", "project:a"} {
+		ev.Scope = sc
+		p.enqueueMailboxEvent(ev, true, handle)
+	}
+	ev.Payload = &v2.SettingsChanged{Key: "size"}
+	p.enqueueMailboxEvent(ev, true, handle)
+	ev = BusEvent{Topic: "git.changed", Path: "repo", Payload: &v2.GitChanged{Paths: []string{"a"}}}
+	p.enqueueMailboxEvent(ev, true, handle)
+	ev.Path = "other"
+	p.enqueueMailboxEvent(ev, true, handle)
+	ev.Path, ev.Payload = "repo", &v2.GitChanged{Paths: []string{"b"}}
+	p.enqueueMailboxEvent(ev, true, handle)
+	if p.mailbox.stats.QueuedCount != 5 {
+		t.Fatalf("targets or settings crossed: %+v", p.mailbox.stats)
+	}
+	for range 5 {
+		p.drainMailbox()
+	}
+	if !slices.Equal(got[3].Payload.(*v2.GitChanged).Paths, []string{"a", "b"}) || !slices.Equal(got[4].Payload.(*v2.GitChanged).Paths, []string{"a"}) {
+		t.Fatal("git paths crossed targets")
+	}
+}
+
+func TestMailboxDenyRegrantPurgesPending(t *testing.T) {
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	handle := recordBus(&got)
+	ev := sessionUpdate(TopicSessionStarted, "old", &v2.Session{})
+	ev.InstallID, ev.AuthEpoch = p.currentInstallID(), p.currentAuthEpoch()
+	p.enqueueMailboxEvent(ev, true, handle)
+	if _, err := p.m.Act(t.Context(), &protocol.PluginAction{PluginId: p.id, Op: protocol.PluginDeny}); err != nil {
+		t.Fatal(err)
+	}
+	if p.mailbox.stats.QueuedCount != 0 {
+		t.Fatal("revocation left pending data while actor stalled")
+	}
+	if _, err := p.m.Act(t.Context(), &protocol.PluginAction{PluginId: p.id, Op: protocol.PluginGrant}); err != nil {
+		t.Fatal(err)
+	}
+	if p.enqueueMailboxEvent(ev, true, handle) {
+		t.Fatal("regrant accepted stale producer")
+	}
+	ev = sessionUpdate(TopicSessionStarted, "new", &v2.Session{})
+	if !p.enqueueMailboxEvent(ev, true, handle) {
+		t.Fatal("fresh event refused")
+	}
+	p.drainMailbox()
+	if len(got) != 1 || got[0].Session != "new" || got[0].AuthEpoch != p.currentAuthEpoch() {
+		t.Fatalf("unexpected deliveries %v", got)
+	}
+}
+
+func TestMailboxDisownFencesLateCompletions(t *testing.T) {
+	p := mailboxPlugin(t)
+	ev := BusEvent{Topic: "job.completed", Payload: &v2.Job{JobId: "old"}, InstallID: p.currentInstallID(), AuthEpoch: p.currentAuthEpoch()}
+	var got []BusEvent
+	if !p.enqueueMailboxEvent(ev, true, recordBus(&got)) {
+		t.Fatal("initial completion refused")
+	}
+	p.subscribeBus(busSubscription{ID: "old", Topics: []string{TopicSessionEnded}, Handle: recordBus(&got)})
+	if err := p.disown(); err != nil {
+		t.Fatal(err)
+	}
+	if p.mailbox.snapshotStats().QueuedCount != 0 || p.busWanted(TopicSessionEnded) {
+		t.Fatal("retained disowned events or routes")
+	}
+	if _, err := p.m.Act(t.Context(), &protocol.PluginAction{PluginId: p.id, Op: protocol.PluginGrant}); err != nil {
+		t.Fatal(err)
+	}
+	if p.enqueueMailboxEvent(ev, true, recordBus(&got)) {
+		t.Fatal("late completion reached replacement installation")
+	}
+}
+
+func TestMailboxDormantMergePrecedesWakingBoundary(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	r.write("wake", listener("wake", `["sessionEnded"]`))
+	r.state("wake", protocol.PluginWaiting)
+	r.grant("wake")
+	p, _ := r.m.plugin("wake")
+	got := make(chan BusEvent, 2)
+	handle := func(ev BusEvent) error { got <- ev; return nil }
+	if !p.enqueueMailboxEvent(statusChange("s", sessionStatusV2("idle"), sessionStatusV2("working")), false, handle) {
+		t.Fatal("dormant merge refused")
+	}
+	// An actor barrier gives the non-waking bucket a turn before the end.
+	if err := p.do(t.Context(), func() error {
+		p.drainMailbox()
+		if p.rt != nil {
+			return errors.New("status woke the plugin")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !p.enqueueMailboxEvent(sessionUpdate(TopicSessionEnded, "s", &v2.Session{}), true, handle) {
+		t.Fatal("end refused")
+	}
+	for _, want := range []string{TopicSessionStatus, TopicSessionEnded} {
+		select {
+		case e := <-got:
+			if e.Topic != want {
+				t.Fatalf("received %s, want %s", e.Topic, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("missing", want)
+		}
+	}
+}
+
+func TestMailboxGuaranteedRetryAndBreaker(t *testing.T) {
+	p := mailboxPlugin(t)
+	var tries []string
+	broken := true
+	handle := func(ev BusEvent) error {
+		tries = append(tries, ev.ID)
+		if broken {
+			return errors.New("broken handler")
+		}
+		return nil
+	}
+	for i := range orderedFamilyLimit + 1 {
+		id := fmt.Sprint(i)
+		ev := BusEvent{ID: id, Topic: "job.completed", SubscriptionID: "jobs", Payload: &v2.Job{JobId: id}}
+		if !p.enqueueMailboxEvent(ev, true, handle) {
+			t.Fatal("guaranteed FIFO dropped", id)
+		}
+	}
+	for range p.m.lim.Failures + 2 {
+		p.drainMailbox()
+	}
+	if len(tries) != p.m.lim.Failures || p.rt == nil || p.mailbox.stats.QueuedCount != orderedFamilyLimit+1 {
+		t.Fatalf("tries=%v stats=%+v", tries, p.mailbox.stats)
+	}
+	for _, id := range tries {
+		if id != "0" {
+			t.Fatal("unacknowledged head overtaken")
+		}
+	}
+	var got []BusEvent
+	ev := BusEvent{Topic: "job.completed", SubscriptionID: "healthy", Payload: &v2.Job{JobId: "healthy"}}
+	p.enqueueMailboxEvent(ev, true, recordBus(&got))
+	p.drainMailbox()
+	if len(got) != 1 || p.rt == nil {
+		t.Fatal("one breaker stopped another handler")
+	}
+	broken = false
+	// A corrected version resumes the retained guaranteed FIFO.
+	p.status(func() { p.v = &version{man: p.v.man} })
+	for range orderedFamilyLimit + 1 {
+		p.drainMailbox()
+	}
+	for i, id := range tries[p.m.lim.Failures:] {
+		if fmt.Sprint(i) != id {
+			t.Fatalf("retry order %v", tries)
+		}
+	}
+	if p.mailbox.stats.QueuedCount != 0 {
+		t.Fatal("acknowledged events retained")
+	}
+}
+
+func TestMailboxV1HandlerFailureIsolationAndLimit(t *testing.T) {
+	p := mailboxPlugin(t)
+	mockErr := error(errors.New("bad script"))
+	calls := 0
+	p.rt = mailboxRuntime{call: func(method string) error {
+		if method == "sessionEvent" {
+			calls++
+			return mockErr
+		}
+		return nil
+	}}
+	if _, err := p.subs.change([]string{EventAgentMessage, EventSessionStarted}, true); err != nil {
+		t.Fatal(err)
+	}
+	for range p.m.lim.Failures + 1 {
+		p.m.AgentMessage(1, "a", "b", "text", false)
+		p.drainMailbox()
+	}
+	if calls != p.m.lim.Failures || p.rt == nil || p.failErr != "" {
+		t.Fatal("session handler escaped its breaker", calls, p.failErr)
+	}
+	mockErr = &limitError{msg: "CPU budget exceeded"}
+	p.m.publish(&hostapi.SessionEvent{Kind: EventSessionStarted, Session: &hostapi.Session{Id: "fresh"}})
+	p.drainMailbox()
+	if calls != p.m.lim.Failures+1 || p.rt != nil || !strings.Contains(p.failErr, "CPU budget exceeded") {
+		t.Fatalf("limit error did not stop runtime: calls=%d failure=%q", calls, p.failErr)
+	}
+}
+
+func TestMailboxLifecycleFanoutAndEnvelopeFilters(t *testing.T) {
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	for _, id := range []string{"a", "b", "unmatched"} {
+		sub := busSubscription{ID: id, Topics: []string{TopicSessionEnded}, Filter: BusFilter{Nodes: []string{"n"}, Sessions: []string{"x", "s"}}, Wake: true, Handle: recordBus(&got)}
+		if id == "unmatched" {
+			sub.Filter.Projects = []string{"unrelated"}
+		}
+		p.subscribeBus(sub)
+	}
+	if !p.m.TopicWanted(TopicSessionEnded) || p.m.TopicWanted(TopicSessionStarted) {
+		t.Fatal("incorrect bus topic interest")
+	}
+	p.m.OnSessionLifecycle(SessionLifecycleEvent{Topic: TopicSessionEnded, Session: sess("s", protocol.StateExited, "done")})
+	p.drainMailbox()
+	p.drainMailbox()
+	if len(got) != 2 || got[0].ID != got[1].ID || got[0].SubscriptionID == got[1].SubscriptionID || got[0].SubscriptionID == "unmatched" || got[1].SubscriptionID == "unmatched" {
+		t.Fatalf("fanout %v", got)
+	}
+	e := got[0]
+	if e.Scope != "session:s" || e.Session != "s" || e.Node != "n" || e.Payload.(*v2.Session).Status != sessionStatusV2("done") {
+		t.Fatalf("bad envelope %v", e)
+	}
+}
+
+func TestMailboxControlSurvivesFullActorQueueAndPurge(t *testing.T) {
+	p := mailboxPlugin(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); p.run(ctx) }()
+	defer func() { cancel(); <-done }()
+	started, release := make(chan struct{}), make(chan struct{})
+	p.post(func() { close(started); <-release })
+	<-started
+	for p.post(func() {}) {
+	}
+	control := make(chan int, 3)
+	for i := range 3 {
+		p.enqueueControl(func() { control <- i })
+	}
+	p.purgeMailbox()
+	close(release)
+	for i := range 3 {
+		select {
+		case n := <-control:
+			if n != i {
+				t.Fatalf("control %d arrived at %d", n, i)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("lost control with full job queue")
+		}
+	}
+}
+
+func FuzzEventFilterMatch(f *testing.F) {
+	f.Add("work/*.go", "work/go.go", "local", uint8(0))
+	f.Add("work", "work/sub/a", "peer", uint8(15))
+	f.Add("[", "file", "", uint8(7))
+	f.Add("work/**", "work/nested/file", "node", uint8(16))
+	f.Fuzz(func(t *testing.T, pattern, file, node string, mask uint8) {
+		e := BusEvent{Scope: "global", Node: node, Project: "p", Session: "s", Path: file}
+		filter := BusFilter{Scopes: []string{"unused", "global"}, Nodes: []string{node}, Projects: []string{"p"}, Sessions: []string{"unused", "s"}, PathGlobs: []string{pattern}}
+		if mask&1 != 0 {
+			filter.Scopes = []string{"other"}
+		}
+		if mask&2 != 0 {
+			filter.Nodes = []string{node + "!"}
+		}
+		if mask&4 != 0 {
+			filter.Projects = []string{"q"}
+		}
+		if mask&8 != 0 {
+			filter.Sessions = []string{"wrong"}
+		}
+		matched, _ := path.Match(pattern, file)
+		dir := strings.TrimSuffix(pattern, "/**")
+		prefix := dir != "" && !strings.ContainsAny(dir, `*?[\`) && strings.HasPrefix(file, strings.TrimSuffix(dir, "/")+"/")
+		pathMatch := file != "" && (matched || prefix)
+		if mask&16 != 0 {
+			filter.PathGlobs = nil
+			pathMatch = true
+		}
+		want := mask&15 == 0 && pathMatch
+		if filter.Match(e) != want {
+			t.Fatalf("Match(%+v,%+v) != %t", filter, e, want)
+		}
+		e.Payload = &v2.AgentMessage{Text: pattern, ToSessionId: "wrong"}
+		if filter.Match(e) != want {
+			t.Fatal("payload changed envelope match")
+		}
+		if !(BusFilter{}).Match(e) {
+			t.Fatal("empty filter rejected an event")
+		}
+	})
+}

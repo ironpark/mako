@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/binary"
@@ -9,8 +10,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 
+	"google.golang.org/protobuf/proto"
+
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -43,12 +46,10 @@ type lifecycleSink struct {
 
 // A manager has one authoritative consumer. Its registration ends when the
 // manager stops or the consumer unregisters.
-var lifecycleSinks sync.Map // *Manager -> *lifecycleSink
-
 func (m *Manager) RegisterSessionLifecycleSink(topics []string, receive func(SessionLifecycleEvent)) (unregister func()) {
 	sink := &lifecycleSink{topics: slices.Clone(topics), receive: receive}
-	lifecycleSinks.Store(m, sink)
-	remove := func() { lifecycleSinks.CompareAndDelete(m, sink) }
+	m.lifecycleSink.Store(sink)
+	remove := func() { m.lifecycleSink.CompareAndSwap(sink, nil) }
 	stop := context.AfterFunc(m.ctx, remove)
 	return func() {
 		stop()
@@ -65,14 +66,13 @@ var v1SessionEvents = map[string]string{
 }
 
 func (m *Manager) TopicWanted(topic string) bool {
-	if sink, ok := lifecycleSinks.Load(m); ok && slices.Contains(sink.(*lifecycleSink).topics, topic) {
+	if sink := m.lifecycleSink.Load(); sink != nil && slices.Contains(sink.topics, topic) {
 		return true
 	}
-	if kind, ok := v1SessionEvents[topic]; ok {
-		for _, p := range m.all() {
-			if p.subs.has(kind) {
-				return true
-			}
+	kind := v1SessionEvents[topic]
+	for _, p := range m.all() {
+		if p.busWanted(topic) || (kind != "" && p.subs.has(kind)) {
+			return true
 		}
 	}
 	return false
@@ -81,12 +81,59 @@ func (m *Manager) TopicWanted(topic string) bool {
 // OnSessionLifecycle feeds the authoritative stream. The v1 stream retains
 // its own snapshot baseline and delivery semantics in SessionsChanged.
 func (m *Manager) OnSessionLifecycle(ev SessionLifecycleEvent) {
-	if current, ok := lifecycleSinks.Load(m); ok {
-		sink := current.(*lifecycleSink)
-		if slices.Contains(sink.topics, ev.Topic) {
-			sink.receive(ev)
-		}
+	if sink := m.lifecycleSink.Load(); sink != nil && slices.Contains(sink.topics, ev.Topic) {
+		sink.receive(ev)
 	}
+	var event BusEvent
+	for _, p := range m.all() {
+		if !p.busWanted(ev.Topic) {
+			continue
+		}
+		if event.Topic == "" {
+			event = m.lifecycleBusEvent(ev)
+			if event.Topic == "" {
+				return
+			}
+		}
+		p.publishBusEvent(event)
+	}
+}
+
+func sessionStatusV2(raw string) v2.SessionStatus {
+	return v2.SessionStatus(v2.SessionStatus_value["SESSION_STATUS_"+strings.ToUpper(raw)])
+}
+
+func (m *Manager) lifecycleBusEvent(ev SessionLifecycleEvent) BusEvent {
+	if ev.Session == nil {
+		return BusEvent{}
+	}
+	s := ev.Session
+	var payload proto.Message
+	switch ev.Topic {
+	case TopicSessionStarted, TopicSessionEnded, TopicSessionSlept:
+		s := m.sessionProto(s)
+		payload = &v2.Session{
+			Id: s.Id, Name: s.Name, Agent: s.Agent, Project: s.Project, NodeId: s.NodeId,
+			State:  v2.SessionState(v2.SessionState_value["SESSION_STATE_"+strings.ToUpper(s.State)]),
+			Status: sessionStatusV2(s.Status), ParentSessionId: s.ParentSessionId, ParentNodeId: s.ParentNodeId,
+			Branch: s.Branch, Profile: s.Profile, ApprovalTool: s.ApprovalTool, StartedAt: s.StartedAt,
+			LastActivityAt: s.LastActivityAt, Yolo: s.Yolo, Sandbox: s.Sandbox,
+		}
+	case TopicSessionStatus:
+		change := &v2.SessionStatusChange{Status: sessionStatusV2(s.GetStatus())}
+		if ev.PreviousStatus != "" {
+			change.PreviousStatus = sessionStatusV2(ev.PreviousStatus).Enum()
+		}
+		payload = change
+	case TopicSessionTurnCompleted:
+		payload = &v2.TurnCompleted{TurnId: ev.TurnID}
+	case TopicSessionApprovalRequested:
+		payload = &v2.ApprovalRequested{ApprovalId: ev.ApprovalID, Tool: ev.ApprovalTool}
+	default:
+		return BusEvent{}
+	}
+	return BusEvent{ID: nonce(), Topic: ev.Topic, Node: cmp.Or(s.GetNodeId(), m.cfg.NodeID), Project: s.GetProject(),
+		Session: s.GetId(), Scope: "session:" + s.GetId(), Payload: payload}
 }
 
 // ParentOfInstall encodes a plugin owner for a child. A zero generation

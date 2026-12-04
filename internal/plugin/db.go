@@ -23,6 +23,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/crdt"
 )
@@ -1150,7 +1151,11 @@ func (m *Manager) MergeSyncBundle(bundle *protocol.PluginSyncBundle) bool {
 			continue
 		}
 		p, ok := m.plugin(pid)
-		if !ok || !p.hasGrant(hostapi.PermDbSync) {
+		if !ok {
+			continue
+		}
+		ev := p.dbSyncEnvelope(bucket.GetScope())
+		if !p.hasGrant(hostapi.PermDbSync) {
 			continue
 		}
 		tables, count, err := p.db.mergeBucket(pid, bucket)
@@ -1160,7 +1165,7 @@ func (m *Manager) MergeSyncBundle(bundle *protocol.PluginSyncBundle) bool {
 		}
 		if count > 0 {
 			anyChanged = true
-			p.deliverDBSync(bucket.GetScope(), tables, count)
+			p.publishDBSync(ev, tables, count)
 		}
 	}
 	if anyChanged {
@@ -1169,95 +1174,53 @@ func (m *Manager) MergeSyncBundle(bundle *protocol.PluginSyncBundle) bool {
 	return anyChanged
 }
 
-type dbSyncPending struct {
-	tables map[string]struct{}
-	rows   int
+type dbSyncPending = v2.DbSynced
+
+func (p *plugin) dbSyncEnvelope(scope string) BusEvent {
+	return BusEvent{Topic: "db.synced", Scope: scope, Node: p.m.cfg.NodeID, InstallID: p.currentInstallID(), AuthEpoch: p.currentAuthEpoch()}
 }
 
-// deliverDBSync coalesces merged remote rows per scopeKey and signals the
-// plugin's actor via a non-droppable cap-1 channel.
-func (p *plugin) deliverDBSync(scopeKey string, tables []string, count int) {
+func (p *plugin) deliverDBSync(scope string, tables []string, count int) {
+	p.publishDBSync(p.dbSyncEnvelope(scope), tables, count)
+}
+
+func (p *plugin) publishDBSync(ev BusEvent, tables []string, count int) {
 	if count <= 0 {
 		return
 	}
-	select {
-	case <-p.done:
-		return
-	default:
+	payload := &dbSyncPending{Tables: mergedStrings(nil, tables), Rows: uint32(count)}
+	ev.Payload = payload
+	if p.busWanted(ev.Topic) {
+		p.publishBusEvent(ev)
 	}
-	p.dbSyncMu.Lock()
-	if p.dbSyncPend == nil {
-		p.dbSyncPend = map[string]*dbSyncPending{}
-	}
-	pend, ok := p.dbSyncPend[scopeKey]
-	if !ok {
-		pend = &dbSyncPending{tables: map[string]struct{}{}}
-		p.dbSyncPend[scopeKey] = pend
-	}
-	for _, t := range tables {
-		if t != "" {
-			pend.tables[t] = struct{}{}
-		}
-	}
-	pend.rows += count
-	p.dbSyncMu.Unlock()
-
-	select {
-	case p.dbSyncCh <- struct{}{}:
-	default:
+	ev.SubscriptionID, ev.dbSync = "v1:dbSync", payload
+	// v1 only invokes on.dbSync for a live runtime or a watched block.
+	p.mu.Lock()
+	running := p.running
+	p.mu.Unlock()
+	watched := p.watched()
+	if running || watched {
+		p.enqueueMailboxEvent(ev, watched, p.deliverV1DBSync)
 	}
 }
 
-func (p *plugin) flushDBSync() {
-	p.dbSyncMu.Lock()
-	pend := p.dbSyncPend
-	p.dbSyncPend = nil
-	p.dbSyncMu.Unlock()
-	if len(pend) == 0 {
-		return
+func (p *plugin) deliverV1DBSync(ev BusEvent) error {
+	scopeKind := protocol.ScopeGlobal
+	if k, _, err := parseScopeKey(ev.Scope); err == nil {
+		scopeKind = k
 	}
-	keys := make([]string, 0, len(pend))
-	for k := range pend {
-		keys = append(keys, k)
+	payload, err := json.Marshal(struct {
+		Scope    string   `json:"scope"`
+		ScopeKey string   `json:"scopeKey"`
+		Tables   []string `json:"tables"`
+		Rows     uint32   `json:"rows"`
+	}{scopeKind, ev.Scope, ev.dbSync.Tables, ev.dbSync.Rows})
+	if err != nil {
+		return err
 	}
-	slices.Sort(keys)
-	for _, scopeKey := range keys {
-		item := pend[scopeKey]
-		if item == nil || item.rows <= 0 {
-			continue
-		}
-		if !p.watched() && p.rt == nil {
-			continue
-		}
-		if err := p.ensure(); err != nil {
-			return
-		}
-		tables := make([]string, 0, len(item.tables))
-		for t := range item.tables {
-			tables = append(tables, t)
-		}
-		slices.Sort(tables)
-		scopeKind := protocol.ScopeGlobal
-		if k, _, err := parseScopeKey(scopeKey); err == nil {
-			scopeKind = k
-		}
-		payload, err := json.Marshal(struct {
-			Scope    string   `json:"scope"`
-			ScopeKey string   `json:"scopeKey"`
-			Tables   []string `json:"tables"`
-			Rows     int      `json:"rows"`
-		}{
-			Scope:    scopeKind,
-			ScopeKey: scopeKey,
-			Tables:   tables,
-			Rows:     item.rows,
-		})
-		if err != nil {
-			continue
-		}
-		_, _ = p.invoke("dbSyncEvent", false, string(payload))
-		p.reloadWatchedScope(scopeKey)
-	}
+	_, err = p.invokeMailboxHandler("dbSyncEvent", string(payload))
+	p.reloadWatchedScope(ev.Scope)
+	return err
 }
 
 // reloadWatchedScope runs load+render for watched block instances matching

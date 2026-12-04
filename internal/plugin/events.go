@@ -1,6 +1,7 @@
 package plugin
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
@@ -257,9 +259,18 @@ func (m *Manager) SessionsChanged(list []*protocol.SessionInfo) {
 // this node's.
 func (m *Manager) AgentMessage(id uint64, from, to, text string, note bool) {
 	text, _ = cut(text, maxEventText)
-	m.publish(&hostapi.SessionEvent{Kind: EventAgentMessage,
+	ev := &hostapi.SessionEvent{Kind: EventAgentMessage,
 		Session: m.sessionOf(to),
-		Message: &hostapi.AgentMessage{Id: strconv.FormatUint(id, 10), FromSessionId: from, ToSessionId: to, Text: text, Note: note}})
+		Message: &hostapi.AgentMessage{Id: strconv.FormatUint(id, 10), FromSessionId: from, ToSessionId: to, Text: text, Note: note}}
+	m.publish(ev)
+	msg := ev.Message
+	event := m.sessionEnvelope(TopicSessionMessage, ev)
+	event.Payload = &v2.AgentMessage{Id: msg.Id, FromSessionId: from, ToSessionId: to, Text: text, Note: note}
+	for _, p := range m.all() {
+		if p.busWanted(event.Topic) {
+			p.publishBusEvent(event)
+		}
+	}
 }
 
 func (m *Manager) sessionOf(id string) *hostapi.Session {
@@ -271,18 +282,46 @@ func (m *Manager) sessionOf(id string) *hostapi.Session {
 	return nil
 }
 
+func (m *Manager) sessionEnvelope(topic string, ev *hostapi.SessionEvent) BusEvent {
+	id := cmp.Or(ev.Session.GetId(), ev.Message.GetToSessionId())
+	return BusEvent{Topic: topic, Node: cmp.Or(ev.Session.GetNodeId(), m.cfg.NodeID), Project: ev.Session.GetProject(), Session: id, Scope: "session:" + id}
+}
+
 // publish hands the event to each plugin subscribed to its kind that may
 // read sessions, within its rate: on its actor, started if need be.
 func (m *Manager) publish(ev *hostapi.SessionEvent) {
+	var event BusEvent
+	for topic, kind := range v1SessionEvents {
+		if ev.GetKind() == kind {
+			event = m.sessionEnvelope(topic, ev)
+			event.SubscriptionID, event.v1SessionEvent = "v1:"+kind, ev
+			break
+		}
+	}
 	for _, p := range m.all() {
+		// A persisted v1 subscription may observe ends or status alone.
+		// A new start from the snapshot feed reopens that session ID even
+		// when the guest did not ask to be called on start.
+		if ev.Kind == EventSessionStarted {
+			b := p.mailbox
+			b.mu.Lock()
+			delete(b.terminal, entityKey{event.Node, "session", event.Session, true})
+			b.mu.Unlock()
+		}
 		if !p.subs.has(ev.GetKind()) || !p.hasGrant(hostapi.PermSessionsRead) {
 			continue
 		}
-		if !p.subRate.take() {
+		// Keep the aggregate v1 budget, reserving a slot for an end
+		// notification when a listener also receives message bursts.
+		messageFlood := event.Topic == TopicSessionMessage && p.subs.has(EventSessionEnded) && !p.subMsgRate.take()
+		if messageFlood || !p.subRate.take() {
+			p.mailbox.mu.Lock()
+			p.mailbox.loss(event.SubscriptionID)
+			p.mailbox.mu.Unlock()
 			p.dropped()
 			continue
 		}
-		if !p.post(func() { p.deliver(ev, hostapi.PermSessionsRead) }) {
+		if !p.enqueueMailboxEvent(event, true, p.deliverV1Session) {
 			p.dropped()
 		}
 	}
@@ -302,15 +341,23 @@ func (p *plugin) deliver(ev *hostapi.SessionEvent, perm string) {
 	if !p.hasGrant(perm) || p.ensure() != nil {
 		return
 	}
+	p.dispatchSession(ev, func(method string, args ...any) (string, error) { return p.invoke(method, false, args...) })
+}
+
+func (p *plugin) deliverV1Session(ev BusEvent) error {
+	return p.dispatchSession(ev.v1SessionEvent, p.invokeMailboxHandler)
+}
+
+func (p *plugin) dispatchSession(ev *hostapi.SessionEvent, invoke func(string, ...any) (string, error)) error {
 	b, err := protojson.MarshalOptions{EmitUnpopulated: true}.Marshal(ev)
 	if err != nil {
-		return
+		return err
 	}
 	bg := !p.watched()
 	prevBg := p.setInBackground(bg)
 	defer p.setInBackground(prevBg)
 	p.resetBgDispatches()
-	_, err = p.invoke("sessionEvent", false, string(b))
+	_, err = invoke("sessionEvent", string(b))
 	dispatches := p.takeBgDispatches()
 	done := p.drainEffects()
 	if err != nil {
@@ -321,9 +368,10 @@ func (p *plugin) deliver(ev *hostapi.SessionEvent, perm string) {
 	}
 	if !p.watched() {
 		p.syncBackground()
-		return
+		return err
 	}
 	p.afterCall("")
+	return err
 }
 
 func (h *host) SessionsSubscribe(_ context.Context, req *hostapi.SubscribeRequest) (*hostapi.SubscribeResponse, error) {

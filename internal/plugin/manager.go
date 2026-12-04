@@ -23,6 +23,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
@@ -191,10 +192,11 @@ type Manager struct {
 	// Remove, one at a time.
 	scanMu sync.Mutex
 
-	mu      sync.Mutex
-	plugins map[string]*plugin
-	wg      sync.WaitGroup
-	events  eventFeed
+	mu            sync.Mutex
+	plugins       map[string]*plugin
+	wg            sync.WaitGroup
+	events        eventFeed
+	lifecycleSink atomic.Pointer[lifecycleSink]
 
 	syncClock       *syncClock
 	syncDigestMu    sync.Mutex

@@ -56,10 +56,8 @@ type plugin struct {
 	denyClose     atomic.Bool   // PluginDeny requested immediate runtime teardown
 	enableReset   atomic.Bool   // PluginEnable requested clearing failErr on fallback
 	installID     atomic.Uint64 // owner generation, advanced on disown
-	permSeq       atomic.Uint64 // monotonic counter ordering PluginGrant/PluginDeny inside grantStore.mu
-	dbSyncMu      sync.Mutex
-	dbSyncPend    map[string]*dbSyncPending
-	dbSyncCh      chan struct{} // coalesced DB sync delivery signal (cap 1)
+	permSeq       atomic.Uint64 // authority generation, advanced on grant, deny, or manifest revocation
+	mailbox       *pluginMailbox
 	done          chan struct{}
 	exited        chan struct{} // closed once the actor has stopped
 	quitOnce      sync.Once
@@ -84,6 +82,7 @@ type plugin struct {
 	forgeRunRate  *rateLimit
 	forgeSem      chan struct{}
 	subRate       *rateLimit
+	subMsgRate    *rateLimit
 	dropLog       *rateLimit
 	subs          *subscriptions
 	bg            *backgroundSchedule
@@ -258,7 +257,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		m: m, id: id,
 		jobs:          make(chan func(), 32),
 		recheck:       make(chan struct{}, 1),
-		dbSyncCh:      make(chan struct{}, 1),
+		mailbox:       newPluginMailbox(),
 		done:          make(chan struct{}),
 		exited:        make(chan struct{}),
 		settings:      newSettingsStore(filepath.Join(data, "settings.json"), v),
@@ -282,6 +281,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		forgeRunRate:  newRateLimit(forgeRunsPerMin, time.Minute),
 		forgeSem:      make(chan struct{}, maxConcurrentForgeCalls),
 		subRate:       newRateLimit(eventsPerSecond, time.Second),
+		subMsgRate:    newRateLimit(eventsPerSecond-1, time.Second),
 		dropLog:       newRateLimit(1, time.Minute),
 		msgRate:       newRateLimit(messagesPerMin, time.Minute),
 		startRate:     newRateLimit(agentStartsPerHr, time.Hour),
@@ -328,8 +328,8 @@ func (p *plugin) run(ctx context.Context) {
 			job()
 		case <-p.recheck:
 			p.restand()
-		case <-p.dbSyncCh:
-			p.flushDBSync()
+		case <-p.mailbox.wakeCh:
+			p.drainMailbox()
 		case <-tick.C:
 			p.tick()
 		case <-p.done:
@@ -342,6 +342,10 @@ func (p *plugin) run(ctx context.Context) {
 
 // signalRecheck nudges the actor via its non-droppable cap-1 recheck channel.
 func (p *plugin) signalRecheck() {
+	// Deny commits its epoch before signaling, even if the actor is busy.
+	p.mailbox.mu.Lock()
+	p.syncMailboxFenceLocked()
+	p.mailbox.mu.Unlock()
 	select {
 	case <-p.done:
 		return
@@ -397,6 +401,7 @@ func (p *plugin) quit() {
 		p.rotateInstallID()
 		p.cancelPending("the plugin was removed")
 		close(p.done)
+		p.purgeMailbox()
 		p.bump()
 	})
 }
@@ -424,10 +429,31 @@ func (p *plugin) bump() {
 // the front-ends are told.
 func (p *plugin) status(fn func()) {
 	p.mu.Lock()
+	wasRunning, previousVersion := p.running, p.v
 	fn()
+	started := !wasRunning && p.running
+	reloaded := previousVersion != p.v
+	// Dropping a manifest permission revokes work captured by that version,
+	// even if a subsequent reload declares the permission again.
+	revoked := reloaded && previousVersion != nil && slices.ContainsFunc(previousVersion.man.Permissions, func(perm string) bool {
+		return p.v == nil || !slices.Contains(p.v.man.Permissions, perm)
+	})
+	if revoked {
+		p.permSeq.Add(1)
+	}
 	close(p.changed)
 	p.changed = make(chan struct{})
 	p.mu.Unlock()
+	if revoked {
+		p.mailbox.mu.Lock()
+		p.syncMailboxFenceLocked()
+		p.mailbox.mu.Unlock()
+	}
+	if reloaded {
+		p.resetMailboxHandlers()
+	} else if started {
+		p.mailbox.signal()
+	}
 	p.m.cfg.Changed()
 }
 
