@@ -788,7 +788,10 @@ func (g *fakeGitScenarioHost) Status(_ context.Context, _ plugin.GitTarget, base
 func (g *fakeGitScenarioHost) Log(_ context.Context, _ plugin.GitTarget, _ int, _ string) (*protocol.GitHistory, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.history, nil
+	if g.history == nil {
+		return nil, nil
+	}
+	return proto.Clone(g.history).(*protocol.GitHistory), nil
 }
 func (g *fakeGitScenarioHost) Show(_ context.Context, _ plugin.GitTarget, hash string) (*protocol.GitCommitInfo, error) {
 	return &protocol.GitCommitInfo{Commit: &protocol.GitCommit{Hash: hash, Subject: "Init"}}, nil

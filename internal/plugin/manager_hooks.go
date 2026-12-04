@@ -116,6 +116,38 @@ func ParseParentInstall(parent string) (pluginID string, installID uint64, hasIn
 	return id, n, true
 }
 
+func newRandomInstallID(exclude uint64) uint64 {
+	var b [8]byte
+	for {
+		_, _ = rand.Read(b[:])
+		if id := binary.BigEndian.Uint64(b[:]); id != 0 && id != exclude {
+			return id
+		}
+	}
+}
+
+func loadInstallID(dataDir, pluginID string) uint64 {
+	if dataDir != "" && pluginID != "" {
+		path := filepath.Join(dataDir, pluginID, "install-id")
+		if b, err := os.ReadFile(path); err == nil && len(b) == 8 {
+			if id := binary.BigEndian.Uint64(b); id != 0 {
+				return id
+			}
+		}
+	}
+	return newRandomInstallID(0)
+}
+
+func (p *plugin) rotateInstallID() uint64 {
+	for {
+		prev := p.installID.Load()
+		next := newRandomInstallID(prev)
+		if p.installID.CompareAndSwap(prev, next) {
+			return next
+		}
+	}
+}
+
 // CurrentInstallID identifies the installation that owns a plugin's children.
 // Updates preserve its private data directory. Remove, Forget and Disown
 // clear it, so a new installation cannot inherit the previous one's children.
@@ -127,25 +159,30 @@ func (m *Manager) CurrentInstallID(pluginID string) uint64 {
 		return installs.CurrentInstallID(pluginID)
 	}
 	p, ok := m.plugin(pluginID)
-	if !ok || m.cfg.DataDir == "" {
+	if !ok {
 		return 0
+	}
+	id := p.currentInstallID()
+	if id == 0 {
+		id = p.rotateInstallID()
+	}
+	if m.cfg.DataDir == "" {
+		return id
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// Re-read under lock so a concurrent disown/rotate never writes a stale ID.
+	id = p.currentInstallID()
 	dir := filepath.Join(m.cfg.DataDir, p.id)
 	path := filepath.Join(dir, "install-id")
-	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		b = make([]byte, 8)
-		for binary.BigEndian.Uint64(b) == 0 {
-			_, _ = rand.Read(b)
-		}
-		if err = os.MkdirAll(dir, 0o700); err == nil {
-			err = fsutil.Write(path, b)
-		}
+	var b [8]byte
+	binary.BigEndian.PutUint64(b[:], id)
+	if existing, err := os.ReadFile(path); err == nil && len(existing) == 8 && binary.BigEndian.Uint64(existing) == id {
+		return id
 	}
-	if err != nil || len(b) != 8 {
-		return 0
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return id
 	}
-	return binary.BigEndian.Uint64(b)
+	_ = fsutil.Write(path, b[:])
+	return id
 }

@@ -298,7 +298,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		changed:       make(chan struct{}),
 		saved:         map[string]string{},
 	}
-	p.installID.Store(1)
+	p.installID.Store(loadInstallID(m.cfg.DataDir, id))
 	return p
 }
 
@@ -394,7 +394,7 @@ func (p *plugin) do(ctx context.Context, job func() error) error {
 
 func (p *plugin) quit() {
 	p.quitOnce.Do(func() {
-		p.installID.Add(1)
+		p.rotateInstallID()
 		p.cancelPending("the plugin was removed")
 		close(p.done)
 		p.bump()
