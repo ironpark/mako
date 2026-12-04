@@ -170,9 +170,27 @@ func (m *muxClient) Dial(ctx context.Context) (net.Conn, error) {
 	m.streams[id] = st
 	m.mu.Unlock()
 
-	if err := m.sendFrame(muxOpOpen, id, 0, nil); err != nil {
+	openSent := make(chan error, 1)
+	go func() {
+		openSent <- m.sendFrame(muxOpOpen, id, 0, nil)
+	}()
+	select {
+	case err := <-openSent:
+		if err != nil {
+			m.removeStream(id)
+			return nil, err
+		}
+	case <-m.done:
 		m.removeStream(id)
-		return nil, err
+		return nil, errMuxClosed
+	case <-ctx.Done():
+		m.removeStream(id)
+		go func() {
+			if err := <-openSent; err == nil {
+				_ = m.sendFrame(muxOpClose, id, 0, nil)
+			}
+		}()
+		return nil, ctx.Err()
 	}
 
 	select {
@@ -187,7 +205,7 @@ func (m *muxClient) Dial(ctx context.Context) (net.Conn, error) {
 		return nil, errMuxClosed
 	case <-ctx.Done():
 		m.removeStream(id)
-		_ = m.sendFrame(muxOpClose, id, 0, nil)
+		go func() { _ = m.sendFrame(muxOpClose, id, 0, nil) }()
 		return nil, ctx.Err()
 	}
 }

@@ -1289,7 +1289,7 @@ cannot keep it alive. A daemon never adds itself.
 ## The mesh over IVNP
 
 Daemons link to each other over [IVNP](https://gosuda.org/ivnp)
-(`gosuda.org/ivnp v0.10.11`). Each daemon has an Ed25519 destination
+(`gosuda.org/ivnp v0.12.0`). Each daemon has an Ed25519 destination
 identity kept as `ivnp.key` (`0600`) in its configuration directory, whose
 peer ID is its 52-character `.b32.i2p` address. Router state is persisted
 under `ivnp/` with exclusive file locking (`PersistenceExclusive`) and a
@@ -1413,9 +1413,10 @@ manual relay configuration is needed.
 }
 ```
 
-`p2p.participation` accepts `"off"`, `"light"` (default, capped at 32
-transit tunnels and 1 MiB/s per overlay network), `"warm"`, or
-`"contributor"`. `p2p.disabled` leaves a daemon without peers. Legacy
+`p2p.participation` applies to `ivnp_net` only and accepts `"off"`, `"light"`
+(default, capped at 32 transit tunnels and 1 MiB/s), `"warm"`, or
+`"contributor"`; the public `i2p` fallback never contributes transit or
+floodfill (`ParticipationOnDemand` on desktops, `ParticipationClient` on mobile). `p2p.disabled` leaves a daemon without peers. Legacy
 `p2p.relay` (`true`, when `p2p.participation` is unset) maps to
 `"contributor"`; legacy `p2p.relays` entries are ignored with a startup
 warning.

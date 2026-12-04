@@ -532,6 +532,7 @@ func (d *Daemon) watchState(ctx context.Context) {
 	var last *protocol.NodeState
 	var lastRoutes map[string]route
 	var lastRelayed []*protocol.SessionInfo
+	var lastRemGen uint64
 	var sent time.Time
 	// sentDigest is the digest of the workspace last sent whole. A peer
 	// is sent the workspace whole when it changes, and its digest alone
@@ -549,14 +550,23 @@ func (d *Daemon) watchState(ctx context.Context) {
 			st := d.state()
 			// A route that changed goes on at once, as do the sessions of the
 			// nodes reached, so they travel a chain a hop a tick.
+			expiredSessions, expiredRoutes := d.remote.pruneExpired()
+			remGen := d.remote.gen()
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
-			routesChanged := !maps.Equal(routes, lastRoutes) || !sameSessions(relayed, lastRelayed)
-			lastRoutes, lastRelayed = routes, relayed
+			routesOnlyChanged := !maps.Equal(routes, lastRoutes)
+			relayedChanged := !sameSessions(relayed, lastRelayed)
+			routesChanged := routesOnlyChanged || relayedChanged
+			remoteChangedLocally := remGen == lastRemGen
+			lastRoutes, lastRelayed, lastRemGen = routes, relayed, remGen
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
 			sessionsChanged := last != nil && !sameSessions(st.GetSessions(), last.GetSessions())
-			if nodesChanged || sessionsChanged {
-				d.changes.fire(nodesChanged, sessionsChanged)
+			if last != nil {
+				fireNodes := nodesChanged || expiredRoutes || (routesOnlyChanged && remoteChangedLocally)
+				fireSessions := sessionsChanged || expiredSessions || (relayedChanged && remoteChangedLocally)
+				if fireNodes || fireSessions {
+					d.changes.fire(fireNodes, fireSessions)
+				}
 			}
 			changed := last == nil || nodesChanged || sessionsChanged || routesChanged || st.GetWatchingApprovals() != last.GetWatchingApprovals() ||
 				st.GetWatchingSecrets() != last.GetWatchingSecrets() ||

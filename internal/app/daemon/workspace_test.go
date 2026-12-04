@@ -289,10 +289,14 @@ func TestWorkspacesMergeAcrossNodesThatTrustEachOther(t *testing.T) {
 		}
 	}
 	for _, d := range []*Daemon{a, b} {
-		waitForWithin(t, 15*time.Second, d.config().Name+" holds both's spaces", func() bool {
-			return len(workspace.Spaces(d.workspace.get(true).GetState())) == 2
+		waitForWithin(t, 15*time.Second, d.config().Name+" holds both's spaces and projects", func() bool {
+			st := d.workspace.get(true).GetState()
+			return len(workspace.Spaces(st)) == 2 && len(st.GetProjects()) == 2
 		})
 	}
+	waitForWithin(t, 15*time.Second, "a and b converge to same workspace digest", func() bool {
+		return bytes.Equal(a.workspace.get(true).GetDigest(), b.workspace.get(true).GetDigest())
+	})
 	for heard := false; !heard; {
 		select {
 		case ch := <-changes:

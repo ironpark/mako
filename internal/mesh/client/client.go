@@ -82,29 +82,50 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 		return nil, net.ErrClosed
 	}
 	hello := &protocol.Hello{Name: "mako-cli", Version: config.Version}
+	dialCtx, cancelDial := context.WithCancel(ctx)
+	stopClientWatch := context.AfterFunc(c.ctx, cancelDial)
+	defer func() {
+		stopClientWatch()
+		cancelDial()
+	}()
 	var (
 		s    *transport.Stream
 		node *protocol.Node
 		err  error
 	)
 	if c.dial != nil {
-		conn, derr := c.dial(ctx)
+		conn, derr := c.dial(dialCtx)
 		if derr != nil {
+			if c.ctx.Err() != nil {
+				return nil, net.ErrClosed
+			}
 			return nil, derr
 		}
 		s = transport.NewStream(conn)
-		if deadline, ok := ctx.Deadline(); ok {
+		if deadline, ok := dialCtx.Deadline(); ok {
 			_ = conn.SetDeadline(deadline)
 		}
+		stopGreet := context.AfterFunc(dialCtx, func() { _ = conn.Close() })
 		node, err = transport.Greet(s, hello)
+		greetStopped := stopGreet()
+		if !greetStopped {
+			conn.Close()
+			if c.ctx.Err() != nil {
+				return nil, net.ErrClosed
+			}
+			return nil, ctx.Err()
+		}
 		_ = conn.SetDeadline(time.Time{})
 		if err != nil {
 			conn.Close()
 			return nil, err
 		}
 	} else {
-		s, node, err = transport.Dial(ctx, c.path, hello)
+		s, node, err = transport.Dial(dialCtx, c.path, hello)
 		if err != nil {
+			if c.ctx.Err() != nil {
+				return nil, net.ErrClosed
+			}
 			return nil, err
 		}
 	}
@@ -361,6 +382,8 @@ func (c *Client) Attach(ctx context.Context, req *protocol.Attach) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	stopAttach := context.AfterFunc(ctx, func() { _ = a.Close() })
+	defer stopAttach()
 
 	go c.forwardWinch(ctx, a)
 	go c.forwardInput(ctx, a, cancel)
@@ -493,7 +516,10 @@ func followSending[M, R proto.Message](ctx context.Context, c *Client, typ proto
 		go func() {
 			for {
 				select {
-				case m := <-more:
+				case m, ok := <-more:
+					if !ok {
+						return
+					}
 					if s.Send(typ, "", m) != nil {
 						return // the stream's end says why
 					}
