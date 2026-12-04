@@ -216,6 +216,21 @@ func (d *Daemon) handleListPlugins(ctx context.Context, stream *transport.Stream
 	return stream.Send(protocol.TypePlugins, env.GetId(), &protocol.Plugins{Plugins: d.plugins.List(), Secrets: store, SecretsNote: note})
 }
 
+func (d *Daemon) handleInspectPlugin(stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if fromPeer || d.plugins == nil {
+		return errPluginPeer
+	}
+	req, err := protocol.Body[*protocol.InspectPluginRequest](env)
+	if err != nil {
+		return err
+	}
+	inspection, err := d.plugins.Inspect(req.GetPluginId())
+	if err != nil {
+		return err
+	}
+	return stream.Send(protocol.TypePluginInspection, env.GetId(), inspection)
+}
+
 func (d *Daemon) handlePluginAction(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	if fromPeer || d.plugins == nil {
 		return errPluginPeer

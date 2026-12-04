@@ -3,11 +3,16 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"text/tabwriter"
+	"time"
+
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/plugin/pack"
@@ -19,40 +24,17 @@ import (
 // for the user: allowing what it asks for is the user's to do, from the
 // window or from here.
 func plugins(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) == 0 {
+	if len(args) == 0 || (len(args) == 1 && args[0] == "--json") {
 		list, err := c.Plugins(ctx)
 		if err != nil {
 			return err
 		}
-		w := tabwriter.NewWriter(os.Stdout, 0, 4, 2, ' ', 0)
-		fmt.Fprintln(w, "ID\tVERSION\tSTATE\tASKS FOR\tGRANTED\tFROM\tUPDATE\tERROR")
-		for _, p := range list.GetPlugins() {
-			from := "folder"
-			if p.GetInstalled() {
-				from = p.GetSource() + " " + pack.Fingerprint(p.GetKey())
-			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.GetId(), p.GetVersion(), p.GetState(),
-				strings.Join(p.GetAsked(), ","), strings.Join(p.GetGranted(), ","), from, p.GetUpdate(), p.GetError())
-		}
-		if err := w.Flush(); err != nil {
-			return err
-		}
-		for _, p := range list.GetPlugins() {
-			if a := p.GetAgentAsk(); a != nil {
-				fmt.Printf("\n%s asks to start %s in %s (%s): %s\n  mako plugins allow-agent %s once|always, or deny-agent %s\n",
-					p.GetId(), a.GetAgent(), a.GetProject(), a.GetRoot(), oneLine(a.GetPrompt(), 200), p.GetId(), p.GetId())
-			}
-		}
-		switch store := list.GetSecrets(); store {
-		case "":
-		case "file":
-			fmt.Printf("\nSecrets: kept in a file of each plugin's that only you can read; this node has no keychain (%s).\n", list.GetSecretsNote())
-		default:
-			fmt.Printf("\nSecrets: kept in %s.\n", store)
-		}
-		return nil
+		return printPlugins(os.Stdout, list, len(args) == 1)
 	}
 	op, rest := args[0], args[1:]
+	if op == "inspect" {
+		return inspectPlugin(ctx, c.InspectPlugin, rest, os.Stdout)
+	}
 	if op == "init" {
 		return initPlugin(rest)
 	}
@@ -119,6 +101,155 @@ func plugins(ctx context.Context, c *client.Client, args []string) error {
 		fmt.Println(done.GetToast())
 	}
 	return nil
+}
+
+func printPlugins(out io.Writer, list *protocol.Plugins, asJSON bool) error {
+	if asJSON {
+		return printPluginJSON(out, list)
+	}
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "ID\tVERSION\tSTATE\tASKS FOR\tGRANTED\tFROM\tUPDATE\tERROR")
+	for _, p := range list.GetPlugins() {
+		from := "folder"
+		if p.GetInstalled() {
+			from = p.GetSource() + " " + pack.Fingerprint(p.GetKey())
+		}
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", p.GetId(), p.GetVersion(), p.GetState(),
+			strings.Join(p.GetAsked(), ","), strings.Join(p.GetGranted(), ","), from, p.GetUpdate(), protocol.PrintableLine(p.GetError()))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, p := range list.GetPlugins() {
+		if legacy := p.GetLegacyApi(); legacy != nil {
+			fmt.Fprintf(out, "\n%s: %s\n", p.GetId(), legacyDiagnostic(legacy))
+		}
+		if a := p.GetAgentAsk(); a != nil {
+			fmt.Fprintf(out, "\n%s asks to start %s in %s (%s): %s\n  mako plugins allow-agent %s once|always, or deny-agent %s\n",
+				p.GetId(), a.GetAgent(), a.GetProject(), a.GetRoot(), oneLine(a.GetPrompt(), 200), p.GetId(), p.GetId())
+		}
+	}
+	switch store := list.GetSecrets(); store {
+	case "":
+	case "file":
+		fmt.Fprintf(out, "\nSecrets: kept in a file of each plugin's that only you can read; this node has no keychain (%s).\n", list.GetSecretsNote())
+	default:
+		fmt.Fprintf(out, "\nSecrets: kept in %s.\n", store)
+	}
+	return nil
+}
+
+func printPluginJSON(out io.Writer, message proto.Message) error {
+	opts := protojson.MarshalOptions{UseProtoNames: true, EmitDefaultValues: true, Indent: "  "}
+	data, err := opts.Marshal(message)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, string(data))
+	return err
+}
+
+func legacyDiagnostic(legacy *protocol.PluginLegacyApi) string {
+	return fmt.Sprintf("Legacy API %d (requires %d). %s", legacy.Got, legacy.Want, legacy.MigrationHint)
+}
+
+func inspectPlugin(ctx context.Context, inspect func(context.Context, string) (*protocol.PluginInspection, error), args []string, out io.Writer) error {
+	var id string
+	var asJSON bool
+	for _, arg := range args {
+		switch {
+		case arg == "--json" && !asJSON:
+			asJSON = true
+		case id == "" && arg != "" && !strings.HasPrefix(arg, "-"):
+			id = arg
+		default:
+			return fmt.Errorf("usage: mako plugins inspect <id> [--json]")
+		}
+	}
+	if id == "" {
+		return fmt.Errorf("usage: mako plugins inspect <id> [--json]")
+	}
+	snapshot, err := inspect(ctx, id)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		return printPluginJSON(out, snapshot)
+	}
+	return printPluginInspection(out, snapshot)
+}
+
+func printPluginInspection(out io.Writer, snapshot *protocol.PluginInspection) error {
+	// A field can contain a path, job error, or plugin-supplied text. Keep it
+	// on its own line even when an instance ID contains a mailbox separator.
+	line := protocol.PrintableLine
+	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
+	p := snapshot.GetPlugin()
+	fmt.Fprintf(w, "Status\n  Plugin\t%s %s\n  State\t%s\n  Install ID\t%d\n  Auth epoch\t%d\n", line(p.GetId()), line(p.GetVersion()), p.GetState(), p.GetInstallId(), p.GetAuthEpoch())
+	fmt.Fprintf(w, "  Permissions\t%s\n  Granted\t%s\n  Asked\t%s\n", line(strings.Join(p.GetPermissions(), ", ")), line(strings.Join(p.GetGranted(), ", ")), line(strings.Join(p.GetAsked(), ", ")))
+	if p.GetStale() {
+		fmt.Fprintln(w, "  Stale\tyes")
+	}
+	if p.GetError() != "" {
+		fmt.Fprintf(w, "  Error\t%s\n", line(p.GetError()))
+	}
+	if legacy := p.GetLegacyApi(); legacy != nil {
+		fmt.Fprintf(w, "  %s\n", line(legacyDiagnostic(legacy)))
+	}
+
+	fmt.Fprintln(w, "\nSubscriptions")
+	if len(snapshot.Subscriptions) == 0 {
+		fmt.Fprintln(w, "  None")
+	}
+	for _, s := range snapshot.Subscriptions {
+		fmt.Fprintf(w, "  %s (%s)\t%s\n", line(s.Id), s.Source, line(strings.Join(s.Topics, ", ")))
+		fmt.Fprintf(w, "    enabled=%t optional=%t wake=%t\n", s.Enabled, s.Optional, s.Wake)
+		if s.Block != "" {
+			fmt.Fprintf(w, "    block=%s instance=%s\n", line(s.Block), line(s.InstanceKey))
+		}
+		f := s.GetFilter()
+		for _, dimension := range []struct {
+			name   string
+			values []string
+		}{
+			{"scopes", f.GetScopes()}, {"nodes", f.GetNodes()}, {"projects", f.GetProjects()}, {"sessions", f.GetSessions()}, {"path globs", f.GetPathGlobs()},
+		} {
+			if len(dimension.values) > 0 {
+				fmt.Fprintf(w, "    %s\t%s\n", dimension.name, line(strings.Join(dimension.values, ", ")))
+			}
+		}
+	}
+	b := snapshot.GetMailbox()
+	fmt.Fprintf(w, "\nMailbox Stats\n  Queued\t%d guaranteed, %d ordered, %d merged\n  Merged\t%d\n  Dropped\t%d\n  Resync\t%d\n  Broken handlers\t%d\n", b.GetQueuedGuaranteed(), b.GetQueuedOrdered(), b.GetQueuedMerged(), b.GetMergedCount(), b.GetDroppedCount(), b.GetResyncCount(), b.GetBrokenHandlers())
+	fmt.Fprintln(w, "\nActive Watchers")
+	if len(snapshot.Watchers) == 0 {
+		fmt.Fprintln(w, "  None")
+	} else {
+		fmt.Fprintln(w, "  KIND\tNODE\tPATH\tINSTANCE\tSTARTED")
+		for _, watch := range snapshot.Watchers {
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\n", watch.Kind, line(watch.Node), line(watch.Path), line(watch.InstanceKey), pluginTime(watch.StartedAtMs))
+		}
+	}
+	fmt.Fprintln(w, "\nJobs")
+	if len(snapshot.Jobs) == 0 {
+		fmt.Fprintln(w, "  None")
+	} else {
+		fmt.Fprintln(w, "  ID\tKIND\tSTATUS\tSTORE\tTAG\tBLOCK\tSCOPE\tCREATED\tFINISHED")
+		for _, j := range snapshot.Jobs {
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", line(j.JobId), j.Kind, j.Status, j.Store, line(j.Tag), line(j.OriginBlock), line(j.OriginScope), pluginTime(j.CreatedAtMs), pluginTime(j.FinishedAtMs))
+			if j.ErrorCode != "" || j.ErrorMessage != "" {
+				fmt.Fprintf(w, "    %s: %s\n", line(j.ErrorCode), line(j.ErrorMessage))
+			}
+		}
+	}
+	return w.Flush()
+}
+
+func pluginTime(ms int64) string {
+	if ms == 0 {
+		return "-"
+	}
+	return time.UnixMilli(ms).Format(time.RFC3339)
 }
 
 // listPluginTools lists tools contributed by this node's plugins.

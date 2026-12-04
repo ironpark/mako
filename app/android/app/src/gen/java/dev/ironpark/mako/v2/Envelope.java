@@ -192,6 +192,8 @@ public  final class Envelope extends
     PROMOTE_TO_WORKTREE_RESULT(207),
     SHUTDOWN_DAEMON(208),
     SHUTDOWN_DAEMON_RESULT(209),
+    INSPECT_PLUGIN(210),
+    PLUGIN_INSPECTION(211),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -373,6 +375,8 @@ public  final class Envelope extends
         case 207: return PROMOTE_TO_WORKTREE_RESULT;
         case 208: return SHUTDOWN_DAEMON;
         case 209: return SHUTDOWN_DAEMON_RESULT;
+        case 210: return INSPECT_PLUGIN;
+        case 211: return PLUGIN_INSPECTION;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -9486,6 +9490,106 @@ public  final class Envelope extends
     }
   }
 
+  public static final int INSPECT_PLUGIN_FIELD_NUMBER = 210;
+  /**
+   * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+   */
+  @java.lang.Override
+  public boolean hasInspectPlugin() {
+    return bodyCase_ == 210;
+  }
+  /**
+   * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.InspectPluginRequest getInspectPlugin() {
+    if (bodyCase_ == 210) {
+       return (dev.ironpark.mako.v2.InspectPluginRequest) body_;
+    }
+    return dev.ironpark.mako.v2.InspectPluginRequest.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+   */
+  private void setInspectPlugin(dev.ironpark.mako.v2.InspectPluginRequest value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 210;
+  }
+  /**
+   * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+   */
+  private void mergeInspectPlugin(dev.ironpark.mako.v2.InspectPluginRequest value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 210 &&
+        body_ != dev.ironpark.mako.v2.InspectPluginRequest.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.InspectPluginRequest.newBuilder((dev.ironpark.mako.v2.InspectPluginRequest) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 210;
+  }
+  /**
+   * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+   */
+  private void clearInspectPlugin() {
+    if (bodyCase_ == 210) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int PLUGIN_INSPECTION_FIELD_NUMBER = 211;
+  /**
+   * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+   */
+  @java.lang.Override
+  public boolean hasPluginInspection() {
+    return bodyCase_ == 211;
+  }
+  /**
+   * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.PluginInspection getPluginInspection() {
+    if (bodyCase_ == 211) {
+       return (dev.ironpark.mako.v2.PluginInspection) body_;
+    }
+    return dev.ironpark.mako.v2.PluginInspection.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+   */
+  private void setPluginInspection(dev.ironpark.mako.v2.PluginInspection value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 211;
+  }
+  /**
+   * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+   */
+  private void mergePluginInspection(dev.ironpark.mako.v2.PluginInspection value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 211 &&
+        body_ != dev.ironpark.mako.v2.PluginInspection.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.PluginInspection.newBuilder((dev.ironpark.mako.v2.PluginInspection) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 211;
+  }
+  /**
+   * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+   */
+  private void clearPluginInspection() {
+    if (bodyCase_ == 211) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -18499,6 +18603,102 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+     */
+    @java.lang.Override
+    public boolean hasInspectPlugin() {
+      return instance.hasInspectPlugin();
+    }
+    /**
+     * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.InspectPluginRequest getInspectPlugin() {
+      return instance.getInspectPlugin();
+    }
+    /**
+     * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+     */
+    public Builder setInspectPlugin(dev.ironpark.mako.v2.InspectPluginRequest value) {
+      copyOnWrite();
+      instance.setInspectPlugin(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+     */
+    public Builder setInspectPlugin(
+        dev.ironpark.mako.v2.InspectPluginRequest.Builder builderForValue) {
+      copyOnWrite();
+      instance.setInspectPlugin(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+     */
+    public Builder mergeInspectPlugin(dev.ironpark.mako.v2.InspectPluginRequest value) {
+      copyOnWrite();
+      instance.mergeInspectPlugin(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+     */
+    public Builder clearInspectPlugin() {
+      copyOnWrite();
+      instance.clearInspectPlugin();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+     */
+    @java.lang.Override
+    public boolean hasPluginInspection() {
+      return instance.hasPluginInspection();
+    }
+    /**
+     * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.PluginInspection getPluginInspection() {
+      return instance.getPluginInspection();
+    }
+    /**
+     * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+     */
+    public Builder setPluginInspection(dev.ironpark.mako.v2.PluginInspection value) {
+      copyOnWrite();
+      instance.setPluginInspection(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+     */
+    public Builder setPluginInspection(
+        dev.ironpark.mako.v2.PluginInspection.Builder builderForValue) {
+      copyOnWrite();
+      instance.setPluginInspection(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+     */
+    public Builder mergePluginInspection(dev.ironpark.mako.v2.PluginInspection value) {
+      copyOnWrite();
+      instance.mergePluginInspection(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+     */
+    public Builder clearPluginInspection() {
+      copyOnWrite();
+      instance.clearPluginInspection();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -18685,9 +18885,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.PromoteToWorktreeResult.class,
             dev.ironpark.mako.v2.ShutdownDaemon.class,
             dev.ironpark.mako.v2.ShutdownDaemonResult.class,
+            dev.ironpark.mako.v2.InspectPluginRequest.class,
+            dev.ironpark.mako.v2.PluginInspection.class,
           };
           java.lang.String info =
-              "\u0000\u00a8\u0001\u0000\u0001\u00d1\u00a8\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00aa\u0001\u0000\u0001\u00d3\u00aa\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -18709,7 +18911,7 @@ public  final class Envelope extends
               "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
               "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
               "<\u0000\u00c5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000" +
-              "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000";
+              "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

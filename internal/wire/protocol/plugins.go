@@ -2,13 +2,15 @@ package protocol
 
 // The messages of plugins, a node's own (plugins.proto).
 const (
-	TypeListPlugins  Type = "list_plugins"
-	TypePlugins      Type = "plugins"
-	TypePluginAction Type = "plugin_action"
-	TypePluginDone   Type = "plugin_done"
-	TypeWatchBlock   Type = "watch_block"
-	TypeBlockUpdate  Type = "block_update"
-	TypeBlockEvent   Type = "block_event"
+	TypeListPlugins      Type = "list_plugins"
+	TypePlugins          Type = "plugins"
+	TypeInspectPlugin    Type = "inspect_plugin"
+	TypePluginInspection Type = "plugin_inspection"
+	TypePluginAction     Type = "plugin_action"
+	TypePluginDone       Type = "plugin_done"
+	TypeWatchBlock       Type = "watch_block"
+	TypeBlockUpdate      Type = "block_update"
+	TypeBlockEvent       Type = "block_event"
 
 	TypeListAgentBlocks Type = "list_agent_blocks"
 	TypeAgentBlocks     Type = "agent_blocks"

@@ -208,6 +208,8 @@ type Envelope struct {
 	//	*Envelope_PromoteToWorktreeResult
 	//	*Envelope_ShutdownDaemon
 	//	*Envelope_ShutdownDaemonResult
+	//	*Envelope_InspectPlugin
+	//	*Envelope_PluginInspection
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1758,6 +1760,24 @@ func (x *Envelope) GetShutdownDaemonResult() *ShutdownDaemonResult {
 	return nil
 }
 
+func (x *Envelope) GetInspectPlugin() *InspectPluginRequest {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_InspectPlugin); ok {
+			return x.InspectPlugin
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetPluginInspection() *PluginInspection {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_PluginInspection); ok {
+			return x.PluginInspection
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2462,6 +2482,14 @@ type Envelope_ShutdownDaemonResult struct {
 	ShutdownDaemonResult *ShutdownDaemonResult `protobuf:"bytes,209,opt,name=shutdown_daemon_result,json=shutdownDaemonResult,proto3,oneof"`
 }
 
+type Envelope_InspectPlugin struct {
+	InspectPlugin *InspectPluginRequest `protobuf:"bytes,210,opt,name=inspect_plugin,json=inspectPlugin,proto3,oneof"`
+}
+
+type Envelope_PluginInspection struct {
+	PluginInspection *PluginInspection `protobuf:"bytes,211,opt,name=plugin_inspection,json=pluginInspection,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2794,6 +2822,10 @@ func (*Envelope_ShutdownDaemon) isEnvelope_Body() {}
 
 func (*Envelope_ShutdownDaemonResult) isEnvelope_Body() {}
 
+func (*Envelope_InspectPlugin) isEnvelope_Body() {}
+
+func (*Envelope_PluginInspection) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -2863,7 +2895,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x9fO\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xb3P\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3058,7 +3090,9 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x13promote_to_worktree\x18\xce\x01 \x01(\v2\x1a.mako.v2.PromoteToWorktreeH\x00R\x11promoteToWorktree\x12`\n" +
 	"\x1apromote_to_worktree_result\x18\xcf\x01 \x01(\v2 .mako.v2.PromoteToWorktreeResultH\x00R\x17promoteToWorktreeResult\x12C\n" +
 	"\x0fshutdown_daemon\x18\xd0\x01 \x01(\v2\x17.mako.v2.ShutdownDaemonH\x00R\x0eshutdownDaemon\x12V\n" +
-	"\x16shutdown_daemon_result\x18\xd1\x01 \x01(\v2\x1d.mako.v2.ShutdownDaemonResultH\x00R\x14shutdownDaemonResultB\x06\n" +
+	"\x16shutdown_daemon_result\x18\xd1\x01 \x01(\v2\x1d.mako.v2.ShutdownDaemonResultH\x00R\x14shutdownDaemonResult\x12G\n" +
+	"\x0einspect_plugin\x18\xd2\x01 \x01(\v2\x1d.mako.v2.InspectPluginRequestH\x00R\rinspectPlugin\x12I\n" +
+	"\x11plugin_inspection\x18\xd3\x01 \x01(\v2\x19.mako.v2.PluginInspectionH\x00R\x10pluginInspectionB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3246,6 +3280,8 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*PromoteToWorktreeResult)(nil),  // 164: mako.v2.PromoteToWorktreeResult
 	(*ShutdownDaemon)(nil),           // 165: mako.v2.ShutdownDaemon
 	(*ShutdownDaemonResult)(nil),     // 166: mako.v2.ShutdownDaemonResult
+	(*InspectPluginRequest)(nil),     // 167: mako.v2.InspectPluginRequest
+	(*PluginInspection)(nil),         // 168: mako.v2.PluginInspection
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3414,11 +3450,13 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	164, // 163: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
 	165, // 164: mako.v2.Envelope.shutdown_daemon:type_name -> mako.v2.ShutdownDaemon
 	166, // 165: mako.v2.Envelope.shutdown_daemon_result:type_name -> mako.v2.ShutdownDaemonResult
-	166, // [166:166] is the sub-list for method output_type
-	166, // [166:166] is the sub-list for method input_type
-	166, // [166:166] is the sub-list for extension type_name
-	166, // [166:166] is the sub-list for extension extendee
-	0,   // [0:166] is the sub-list for field type_name
+	167, // 166: mako.v2.Envelope.inspect_plugin:type_name -> mako.v2.InspectPluginRequest
+	168, // 167: mako.v2.Envelope.plugin_inspection:type_name -> mako.v2.PluginInspection
+	168, // [168:168] is the sub-list for method output_type
+	168, // [168:168] is the sub-list for method input_type
+	168, // [168:168] is the sub-list for extension type_name
+	168, // [168:168] is the sub-list for extension extendee
+	0,   // [0:168] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3610,6 +3648,8 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_PromoteToWorktreeResult)(nil),
 		(*Envelope_ShutdownDaemon)(nil),
 		(*Envelope_ShutdownDaemonResult)(nil),
+		(*Envelope_InspectPlugin)(nil),
+		(*Envelope_PluginInspection)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

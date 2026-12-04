@@ -901,6 +901,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 
 	case protocol.TypeListPlugins:
 		return d.handleListPlugins(ctx, stream, env, fromPeer)
+	case protocol.TypeInspectPlugin:
+		return d.handleInspectPlugin(stream, env, fromPeer)
 	case protocol.TypePluginAction:
 		return d.handlePluginAction(ctx, stream, env, fromPeer)
 	case protocol.TypeWatchBlock:

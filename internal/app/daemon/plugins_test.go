@@ -121,6 +121,42 @@ title = "Hello"
 	wait("Taps 1")
 }
 
+func TestPluginInspectOverTheSocket(t *testing.T) {
+	d := meshDaemon(t, "a")
+	c := dialDaemon(t, d)
+	ctx := t.Context()
+	if _, err := c.InspectPlugin(ctx, "absent"); !protocol.HasCode(err, protocol.CodeNoPlugin) {
+		t.Fatalf("missing plugin: %v", err)
+	}
+	// Check authorization before even looking up the requested ID.
+	env, err := protocol.Encode(protocol.TypeInspectPlugin, "1", &protocol.InspectPluginRequest{PluginId: "absent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.dispatch(ctx, nil, env, true); !errors.Is(err, errPluginPeer) {
+		t.Fatalf("peer inspection: %v", err)
+	}
+
+	writePlugin(t, d, "old", map[string]string{"plugin.toml": "api = 1"})
+	var listed *protocol.PluginInfo
+	waitFor(t, "legacy plugin did not appear in list", func() bool {
+		list, err := c.Plugins(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed = findPlugin(list.GetPlugins(), "old")
+		return listed != nil
+	})
+	snapshot, err := c.InspectPlugin(ctx, "old")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := snapshot.GetPlugin()
+	if !proto.Equal(listed, info) || info.GetState() != protocol.PluginFailed || info.GetLegacyApi().GetGot() != 1 || info.GetLegacyApi().GetWant() != 2 || !strings.Contains(info.GetLegacyApi().GetMigrationHint(), "//migrate plugin old") || info.GetInstallId() == 0 || snapshot.GetMailbox() == nil {
+		t.Fatalf("list: %v, inspect: %v", listed, snapshot)
+	}
+}
+
 func findPlugin(list []*protocol.PluginInfo, id string) *protocol.PluginInfo {
 	for _, p := range list {
 		if p.GetId() == id {

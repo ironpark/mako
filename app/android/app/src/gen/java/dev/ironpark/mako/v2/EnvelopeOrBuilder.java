@@ -2140,5 +2140,27 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.ShutdownDaemonResult getShutdownDaemonResult();
 
+  /**
+   * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+   * @return Whether the inspectPlugin field is set.
+   */
+  boolean hasInspectPlugin();
+  /**
+   * <code>.mako.v2.InspectPluginRequest inspect_plugin = 210 [json_name = "inspectPlugin"];</code>
+   * @return The inspectPlugin.
+   */
+  dev.ironpark.mako.v2.InspectPluginRequest getInspectPlugin();
+
+  /**
+   * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+   * @return Whether the pluginInspection field is set.
+   */
+  boolean hasPluginInspection();
+  /**
+   * <code>.mako.v2.PluginInspection plugin_inspection = 211 [json_name = "pluginInspection"];</code>
+   * @return The pluginInspection.
+   */
+  dev.ironpark.mako.v2.PluginInspection getPluginInspection();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

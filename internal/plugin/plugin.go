@@ -582,7 +582,13 @@ func (p *plugin) info() *protocol.PluginInfo {
 	state, err := p.stateLocked(g, st)
 	out := &protocol.PluginInfo{Id: p.id, State: state, Error: err, Stale: p.stale,
 		Installed: st.Installed, Source: st.Source, Key: st.Key, Update: st.Update, Blocked: st.Blocked,
-		Bundled: p.bundled}
+		Bundled: p.bundled, InstallId: p.currentInstallID(), AuthEpoch: p.currentAuthEpoch()}
+	if legacy, ok := errors.AsType[*LegacyAPIError](p.loadErr); ok {
+		out.LegacyApi = &protocol.PluginLegacyApi{
+			Got: uint32(legacy.Got), Want: uint32(legacy.Want),
+			MigrationHint: "See docs/plugins.md or run //migrate plugin " + p.id,
+		}
+	}
 	if p.stale && err == "" && p.loadErr != nil {
 		out.Error = p.loadErr.Error()
 	}

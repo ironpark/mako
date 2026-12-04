@@ -1813,6 +1813,125 @@ public  final class PluginInfo extends
     bundled_ = false;
   }
 
+  public static final int LEGACY_API_FIELD_NUMBER = 27;
+  private dev.ironpark.mako.v2.PluginLegacyApi legacyApi_;
+  /**
+   * <pre>
+   * Present when the latest manifest requires migration, including a stale reload.
+   * </pre>
+   *
+   * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+   */
+  @java.lang.Override
+  public boolean hasLegacyApi() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <pre>
+   * Present when the latest manifest requires migration, including a stale reload.
+   * </pre>
+   *
+   * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.PluginLegacyApi getLegacyApi() {
+    return legacyApi_ == null ? dev.ironpark.mako.v2.PluginLegacyApi.getDefaultInstance() : legacyApi_;
+  }
+  /**
+   * <pre>
+   * Present when the latest manifest requires migration, including a stale reload.
+   * </pre>
+   *
+   * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+   */
+  private void setLegacyApi(dev.ironpark.mako.v2.PluginLegacyApi value) {
+    java.util.Objects.requireNonNull(value);
+    legacyApi_ = value;
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <pre>
+   * Present when the latest manifest requires migration, including a stale reload.
+   * </pre>
+   *
+   * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeLegacyApi(dev.ironpark.mako.v2.PluginLegacyApi value) {
+    java.util.Objects.requireNonNull(value);
+    if (legacyApi_ != null &&
+        legacyApi_ != dev.ironpark.mako.v2.PluginLegacyApi.getDefaultInstance()) {
+      legacyApi_ =
+        dev.ironpark.mako.v2.PluginLegacyApi.newBuilder(legacyApi_).mergeFrom(value).buildPartial();
+    } else {
+      legacyApi_ = value;
+    }
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <pre>
+   * Present when the latest manifest requires migration, including a stale reload.
+   * </pre>
+   *
+   * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+   */
+  private void clearLegacyApi() {
+    legacyApi_ = null;
+    bitField0_ = (bitField0_ & ~0x00000002);
+  }
+
+  public static final int INSTALL_ID_FIELD_NUMBER = 28;
+  private long installId_;
+  /**
+   * <code>uint64 install_id = 28 [json_name = "installId"];</code>
+   * @return The installId.
+   */
+  @java.lang.Override
+  public long getInstallId() {
+    return installId_;
+  }
+  /**
+   * <code>uint64 install_id = 28 [json_name = "installId"];</code>
+   * @param value The installId to set.
+   */
+  private void setInstallId(long value) {
+    
+    installId_ = value;
+  }
+  /**
+   * <code>uint64 install_id = 28 [json_name = "installId"];</code>
+   */
+  private void clearInstallId() {
+
+    installId_ = 0L;
+  }
+
+  public static final int AUTH_EPOCH_FIELD_NUMBER = 29;
+  private long authEpoch_;
+  /**
+   * <code>uint64 auth_epoch = 29 [json_name = "authEpoch"];</code>
+   * @return The authEpoch.
+   */
+  @java.lang.Override
+  public long getAuthEpoch() {
+    return authEpoch_;
+  }
+  /**
+   * <code>uint64 auth_epoch = 29 [json_name = "authEpoch"];</code>
+   * @param value The authEpoch to set.
+   */
+  private void setAuthEpoch(long value) {
+    
+    authEpoch_ = value;
+  }
+  /**
+   * <code>uint64 auth_epoch = 29 [json_name = "authEpoch"];</code>
+   */
+  private void clearAuthEpoch() {
+
+    authEpoch_ = 0L;
+  }
+
   public static dev.ironpark.mako.v2.PluginInfo parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -3774,6 +3893,133 @@ public  final class PluginInfo extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Present when the latest manifest requires migration, including a stale reload.
+     * </pre>
+     *
+     * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+     */
+    @java.lang.Override
+    public boolean hasLegacyApi() {
+      return instance.hasLegacyApi();
+    }
+    /**
+     * <pre>
+     * Present when the latest manifest requires migration, including a stale reload.
+     * </pre>
+     *
+     * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.PluginLegacyApi getLegacyApi() {
+      return instance.getLegacyApi();
+    }
+    /**
+     * <pre>
+     * Present when the latest manifest requires migration, including a stale reload.
+     * </pre>
+     *
+     * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+     */
+    public Builder setLegacyApi(dev.ironpark.mako.v2.PluginLegacyApi value) {
+      copyOnWrite();
+      instance.setLegacyApi(value);
+      return this;
+      }
+    /**
+     * <pre>
+     * Present when the latest manifest requires migration, including a stale reload.
+     * </pre>
+     *
+     * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+     */
+    public Builder setLegacyApi(
+        dev.ironpark.mako.v2.PluginLegacyApi.Builder builderForValue) {
+      copyOnWrite();
+      instance.setLegacyApi(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Present when the latest manifest requires migration, including a stale reload.
+     * </pre>
+     *
+     * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+     */
+    public Builder mergeLegacyApi(dev.ironpark.mako.v2.PluginLegacyApi value) {
+      copyOnWrite();
+      instance.mergeLegacyApi(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Present when the latest manifest requires migration, including a stale reload.
+     * </pre>
+     *
+     * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+     */
+    public Builder clearLegacyApi() {  copyOnWrite();
+      instance.clearLegacyApi();
+      return this;
+    }
+
+    /**
+     * <code>uint64 install_id = 28 [json_name = "installId"];</code>
+     * @return The installId.
+     */
+    @java.lang.Override
+    public long getInstallId() {
+      return instance.getInstallId();
+    }
+    /**
+     * <code>uint64 install_id = 28 [json_name = "installId"];</code>
+     * @param value The installId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setInstallId(long value) {
+      copyOnWrite();
+      instance.setInstallId(value);
+      return this;
+    }
+    /**
+     * <code>uint64 install_id = 28 [json_name = "installId"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearInstallId() {
+      copyOnWrite();
+      instance.clearInstallId();
+      return this;
+    }
+
+    /**
+     * <code>uint64 auth_epoch = 29 [json_name = "authEpoch"];</code>
+     * @return The authEpoch.
+     */
+    @java.lang.Override
+    public long getAuthEpoch() {
+      return instance.getAuthEpoch();
+    }
+    /**
+     * <code>uint64 auth_epoch = 29 [json_name = "authEpoch"];</code>
+     * @param value The authEpoch to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAuthEpoch(long value) {
+      copyOnWrite();
+      instance.setAuthEpoch(value);
+      return this;
+    }
+    /**
+     * <code>uint64 auth_epoch = 29 [json_name = "authEpoch"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAuthEpoch() {
+      copyOnWrite();
+      instance.clearAuthEpoch();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.PluginInfo)
   }
   @java.lang.Override
@@ -3822,13 +4068,16 @@ public  final class PluginInfo extends
             "dbUsed_",
             "dbQuota_",
             "bundled_",
+            "legacyApi_",
+            "installId_",
+            "authEpoch_",
           };
           java.lang.String info =
-              "\u0000\u001a\u0000\u0001\u0001\u001a\u001a\u0000\b\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u001d\u0000\u0001\u0001\u001d\u001d\u0000\b\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0007\u0007\u021a\b\u021a\t\u021a\n\u001b" +
               "\u000b\u001b\f\u001b\r\u0007\u000e\u0208\u000f\u0208\u0010\u0208\u0011\u0208\u0012" +
               "\u1009\u0000\u0013\u0007\u0014\u001b\u0015\u001b\u0016\u0002\u0017\u0002\u0018\u0002" +
-              "\u0019\u0002\u001a\u0007";
+              "\u0019\u0002\u001a\u0007\u001b\u1009\u0001\u001c\u0003\u001d\u0003";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

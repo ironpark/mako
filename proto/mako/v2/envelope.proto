@@ -277,6 +277,9 @@ message Envelope {
     // Graceful local daemon shutdown (revision 67).
     ShutdownDaemon shutdown_daemon = 208;
     ShutdownDaemonResult shutdown_daemon_result = 209;
+
+    InspectPluginRequest inspect_plugin = 210;
+    PluginInspection plugin_inspection = 211;
   }
 }
 

@@ -31,7 +31,10 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 68
+const Revision = 69
+
+// RevisionPluginInspection adds InspectPlugin and structured legacy API diagnostics.
+const RevisionPluginInspection = 69
 
 // RevisionProgramStatus adds Program Status Protocol (OSC 7501) support:
 // SessionInfo.program_status (field 47), Snapshot.program_status (field 8),

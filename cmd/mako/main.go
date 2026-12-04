@@ -131,7 +131,8 @@ secret, which is read only as the process that takes it starts):
                                      changed, which read no secret until then
 
 Plugins (docs/plugins.md; each a folder of plugins/ in the configuration directory):
-  mako plugins                      list this node's plugins and how they stand
+  mako plugins [--json]             list this node's plugins and how they stand
+  mako plugins inspect <id> [--json] show a plugin's state, subscriptions, watchers and jobs
   mako plugins grant <id>           allow what a plugin asks for
   mako plugins deny <id>            refuse it, and stop the plugin
   mako plugins enable|disable|reload <id>

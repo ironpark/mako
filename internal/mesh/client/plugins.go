@@ -11,6 +11,11 @@ func (c *Client) Plugins(ctx context.Context) (*protocol.Plugins, error) {
 	return request[*protocol.Plugins](ctx, c, protocol.TypeListPlugins, &protocol.ListPlugins{})
 }
 
+// InspectPlugin returns a snapshot of the local plugin's state and activity.
+func (c *Client) InspectPlugin(ctx context.Context, id string) (*protocol.PluginInspection, error) {
+	return request[*protocol.PluginInspection](ctx, c, protocol.TypeInspectPlugin, &protocol.InspectPluginRequest{PluginId: id})
+}
+
 // PluginAction acts on a plugin for the user: allows what it asks for,
 // runs a command, sets a setting, ...; see protocol.PluginAction.
 func (c *Client) PluginAction(ctx context.Context, req *protocol.PluginAction) (*protocol.PluginDone, error) {

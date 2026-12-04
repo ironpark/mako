@@ -445,4 +445,35 @@ public interface PluginInfoOrBuilder extends
    * @return The bundled.
    */
   boolean getBundled();
+
+  /**
+   * <pre>
+   * Present when the latest manifest requires migration, including a stale reload.
+   * </pre>
+   *
+   * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+   * @return Whether the legacyApi field is set.
+   */
+  boolean hasLegacyApi();
+  /**
+   * <pre>
+   * Present when the latest manifest requires migration, including a stale reload.
+   * </pre>
+   *
+   * <code>.mako.v2.PluginLegacyApi legacy_api = 27 [json_name = "legacyApi"];</code>
+   * @return The legacyApi.
+   */
+  dev.ironpark.mako.v2.PluginLegacyApi getLegacyApi();
+
+  /**
+   * <code>uint64 install_id = 28 [json_name = "installId"];</code>
+   * @return The installId.
+   */
+  long getInstallId();
+
+  /**
+   * <code>uint64 auth_epoch = 29 [json_name = "authEpoch"];</code>
+   * @return The authEpoch.
+   */
+  long getAuthEpoch();
 }

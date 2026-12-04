@@ -84,6 +84,84 @@ message PluginInfo {
   int64 db_quota = 25;
   // bundled says the plugin ships inside mako itself (revision 46).
   bool bundled = 26;
+  // Present when the latest manifest requires migration, including a stale reload.
+  PluginLegacyApi legacy_api = 27;
+  uint64 install_id = 28;
+  uint64 auth_epoch = 29;
+}
+
+message PluginLegacyApi {
+  uint32 got = 1;
+  uint32 want = 2;
+  string migration_hint = 3;
+}
+
+// Inspection is available to front-ends on the plugin's own node.
+message InspectPluginRequest {
+  string plugin_id = 1;
+}
+
+message PluginInspection {
+  PluginInfo plugin = 1;
+  repeated PluginSubscriptionInspection subscriptions = 2;
+  PluginMailboxStats mailbox = 3;
+  repeated PluginWatcherInspection watchers = 4;
+  repeated PluginJobInspection jobs = 5;
+}
+
+message PluginSubscriptionInspection {
+  string id = 1;
+  string source = 2; // "manifest" or "block"
+  repeated string topics = 3;
+  bool enabled = 4;
+  bool optional = 5;
+  bool wake = 6;
+  PluginSubscriptionFilter filter = 7; // effective filter after narrowing
+  string block = 8;
+  string instance_key = 9;
+}
+
+message PluginSubscriptionFilter {
+  repeated string scopes = 1;
+  repeated string nodes = 2;
+  repeated string projects = 3;
+  repeated string sessions = 4;
+  repeated string path_globs = 5;
+}
+
+message PluginMailboxStats {
+  // Current depths, including guaranteed events awaiting acknowledgement.
+  uint64 queued_guaranteed = 1;
+  uint64 queued_ordered = 2;
+  uint64 queued_merged = 3;
+  // Cumulative event counters.
+  uint64 merged_count = 4;
+  uint64 dropped_count = 5;
+  uint64 resync_count = 6;
+  // Number of handlers currently suspended by their circuit breaker.
+  uint64 broken_handlers = 7;
+}
+
+message PluginWatcherInspection {
+  string kind = 1;
+  string node = 2;
+  string path = 3;
+  string instance_key = 4;
+  int64 started_at_ms = 5; // zero until the watch starts or while retrying
+}
+
+message PluginJobInspection {
+  string job_id = 1;
+  string kind = 2;
+  string status = 3;
+  string store = 4; // "active", "undelivered" or "history"
+  string tag = 5;
+  string origin_block = 6;
+  string origin_scope = 7;
+  int64 created_at_ms = 8;
+  int64 finished_at_ms = 9; // zero until terminal
+  string error_code = 10;
+  string error_message = 11;
 }
 
 // PluginTool is an MCP tool a plugin contributes to running agents.
