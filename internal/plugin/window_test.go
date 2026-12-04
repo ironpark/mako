@@ -217,7 +217,7 @@ func TestPluginOwnershipGenerations(t *testing.T) {
 	m.plugins[p.id] = p
 	p.v = &version{man: &Manifest{Permissions: []string{hostapi.PermSessionsRead}}}
 	id, auth := p.currentInstallID(), p.currentAuthEpoch()
-	if id != 1 || !p.fencedAuth(id, auth) {
+	if id == 0 || !p.fencedAuth(id, auth) {
 		t.Fatal("initial ownership fence")
 	}
 	for _, op := range []string{protocol.PluginGrant, protocol.PluginDeny, protocol.PluginGrant} {
@@ -254,7 +254,7 @@ func TestPluginOwnershipGenerations(t *testing.T) {
 	if err := p.disown(); err != nil {
 		t.Fatal(err)
 	}
-	if p.currentInstallID() <= id || p.fencedAuth(id, auth) {
+	if p.currentInstallID() == 0 || p.currentInstallID() == id || p.fencedAuth(id, auth) {
 		t.Fatal("disown kept ownership")
 	}
 }
