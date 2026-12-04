@@ -11,14 +11,14 @@ import (
 
 // opensshAgentPipe is the pipe Windows' own OpenSSH agent serves, which
 // sets no SSH_AUTH_SOCK.
-const opensshAgentPipe = `\.\pipe\openssh-ssh-agent`
+const opensshAgentPipe = `\\.\pipe\openssh-ssh-agent`
 
 // dialSSHAgent connects to the SSH agent: the pipe or socket SSH_AUTH_SOCK
 // names, else Windows' own.
 func dialSSHAgent() (net.Conn, error) {
 	timeout := 2 * time.Second
 	sock := os.Getenv("SSH_AUTH_SOCK")
-	if strings.HasPrefix(sock, `\.\pipe\`) || strings.HasPrefix(sock, `//./pipe/`) {
+	if strings.HasPrefix(sock, `\\.\pipe\`) || strings.HasPrefix(sock, `//./pipe/`) {
 		return winio.DialPipe(sock, &timeout)
 	}
 	if sock != "" {

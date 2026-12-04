@@ -194,12 +194,17 @@ func (k *Keys) read() bool {
 // with options.
 func parseAuthorizedKeys(data []byte, plain bool) []AuthorizedKey {
 	var keys []AuthorizedKey
-	for len(data) > 0 {
-		key, comment, options, rest, err := ssh.ParseAuthorizedKey(data)
-		if err != nil {
-			break
+	sc := bufio.NewScanner(bytes.NewReader(data))
+	sc.Buffer(make([]byte, 0, 64*1024), 1024*1024)
+	for sc.Scan() {
+		line := bytes.TrimSpace(sc.Bytes())
+		if len(line) == 0 || line[0] == '#' {
+			continue
 		}
-		data = rest
+		key, comment, options, _, err := ssh.ParseAuthorizedKey(line)
+		if err != nil {
+			continue
+		}
 		if restricted(options) || plain && len(options) > 0 {
 			continue
 		}

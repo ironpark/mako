@@ -125,12 +125,26 @@ func (t *Tailscale) scan(ctx context.Context, out chan<- Found) {
 				return
 			}
 			t.found(host, res.ID.String())
+			multiaddrs := addrs
+			if res.RemoteIP.IsValid() && p2p.IsPermittedLocalIP(res.RemoteIP.AsSlice()) {
+				ipAddr := net.JoinHostPort(res.RemoteIP.String(), fmt.Sprint(t.port()))
+				seen := false
+				for _, a := range multiaddrs {
+					if a == ipAddr {
+						seen = true
+						break
+					}
+				}
+				if !seen {
+					multiaddrs = append([]string{ipAddr}, multiaddrs...)
+				}
+			}
 			select {
 			case out <- Found{
 				Addr:       addr,
 				Source:     "tailscale",
 				PeerID:     res.ID.String(),
-				Multiaddrs: addrs,
+				Multiaddrs: multiaddrs,
 				RouterInfo: res.RouterInfo,
 				RemoteIP:   res.RemoteIP,
 			}:
