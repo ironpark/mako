@@ -1,15 +1,8 @@
 package gui
 
 import (
-	"bytes"
-	"encoding/json"
-	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
-	"slices"
-	"strconv"
-	"strings"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -92,45 +85,6 @@ func meshRouterHash(p config.P2P) (hash, path string) {
 	return rec.RouterHash, filepath.Join(dir, config.MeshRouterFile)
 }
 
-// diskP2P is the p2p section, its mesh with it, config.json holds now, and
-// whether there is a config.json; one there that does not read is an
-// error.
-func diskP2P() (config.P2P, bool, error) {
-	path, err := config.Path()
-	if err != nil {
-		return config.P2P{}, false, err
-	}
-	body, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return config.P2P{}, false, nil
-	}
-	if err != nil {
-		return config.P2P{}, false, err
-	}
-	var disk config.Config
-	if err := json.Unmarshal(body, &disk); err != nil {
-		return config.P2P{}, false, fmt.Errorf("parse %s: %w", path, err)
-	}
-	return disk.P2P, true, nil
-}
-
-// withP2POnDisk is next to save with the p2p section config.json holds now.
-// A save of anything but it writes it back as the file has it, though it
-// was changed there since the window read it (the mesh made exclusive,
-// removed, or written so it no longer reads; the listen address it
-// advertises from set), rather than as the window read it; a config.json
-// that does not read is not written over.
-func withP2POnDisk(next config.Config) (config.Config, error) {
-	disk, ok, err := diskP2P()
-	if err != nil {
-		return next, err
-	}
-	if ok {
-		next.P2P = disk
-	}
-	return next, nil
-}
-
 // withP2P is d with the p2p fields of from: IVNP, the listen address, the
 // LAN, the fallback, relaying, participation, and the dedicated mesh.
 func (d hostDraft) withP2P(from hostDraft) hostDraft {
@@ -139,78 +93,15 @@ func (d hostDraft) withP2P(from hostDraft) hostDraft {
 	return d.withMesh(from)
 }
 
-// mergedP2P is page with its p2p fields merged with disk's as they differ
-// from read's, what the page was read from: each the page edited keeps the
-// page's, each it did not takes the file's now.
-func mergedP2P(page, read, disk hostDraft) hostDraft {
-	page = p2pAsRead(page, read)
-	return page.withP2P(mergedFields(page, read, disk))
-}
-
-// p2pAsRead is page with each p2p text field as read when it reads the
-// same: the listen address, the network ID and the advertised address,
-// spaces about them aside; the lists, blank lines and spaces about each
-// entry aside. Spaces or blank lines typed into one are no edit, to be
-// merged as one or taken for the mesh edited.
-func p2pAsRead(page, read hostDraft) hostDraft {
-	for _, f := range []struct{ page, read *string }{
-		{&page.Listen, &read.Listen}, {&page.MeshNetID, &read.MeshNetID}, {&page.MeshAdvertise, &read.MeshAdvertise},
-	} {
-		if strings.TrimSpace(*f.page) == strings.TrimSpace(*f.read) {
-			*f.page = *f.read
-		}
-	}
-	// Network IDs that read as numbers are the same number however
-	// written (042 for 42), as the save writes them; a blank one, or one
-	// that does not read, is told as written.
-	if a, err := strconv.ParseUint(strings.TrimSpace(page.MeshNetID), 10, 32); err == nil {
-		if b, err := strconv.ParseUint(strings.TrimSpace(read.MeshNetID), 10, 32); err == nil && a == b {
-			page.MeshNetID = read.MeshNetID
-		}
-	}
-	for _, f := range []struct{ page, read *string }{
-		{&page.MeshFloodfills, &read.MeshFloodfills}, {&page.MeshReseedURLs, &read.MeshReseedURLs},
-		{&page.MeshReseedCerts, &read.MeshReseedCerts},
-	} {
-		if slices.Equal(lines(*f.page), lines(*f.read)) {
-			*f.page = *f.read
-		}
-	}
-	// Router hashes as the page writes them, one line of I2P base64,
-	// however pasted.
-	if slices.Equal(routerHashLines(lines(page.MeshAllowed)), routerHashLines(lines(read.MeshAllowed))) {
-		page.MeshAllowed = read.MeshAllowed
-	}
-	return page
-}
-
-// mergedFields is draft with each field it has as base has it taken from
-// disk: a three-way merge of a struct of comparable fields.
-func mergedFields[T any](draft, base, disk T) T {
-	d, b, k := reflect.ValueOf(&draft).Elem(), reflect.ValueOf(base), reflect.ValueOf(disk)
-	for i := range d.NumField() {
-		if d.Field(i).CanSet() && d.Field(i).Equal(b.Field(i)) {
-			d.Field(i).Set(k.Field(i))
-		}
-	}
-	return draft
-}
-
 // sameMeshWritten reports whether two meshes are written the same: a mesh
 // that does not read is told from another that does not by what it says.
 func sameMeshWritten(a, b config.Mesh) bool {
-	// As a p2p section writes them: a mesh written twice as two mesh keys,
-	// not as the list it is kept as.
-	ja, errA := json.Marshal(config.P2P{Mesh: a})
-	jb, errB := json.Marshal(config.P2P{Mesh: b})
-	return errA == nil && errB == nil && bytes.Equal(ja, jb)
+	return config.SameMeshWritten(a, b)
 }
 
 // stillHeld reports whether page still holds any of the mesh edits held,
 // field by field: a field held (held otherwise than from, what the sync
-// read) not yet back to what the sync read. Another field edited since,
-// or the field edited further over the user's own text, lifts none of
-// them: what the file holds there is seen only by a revert.
+// read) not yet back to what the sync read.
 func stillHeld(page, held, from hostDraft) bool {
 	p, h, f := reflect.ValueOf(page), reflect.ValueOf(held), reflect.ValueOf(from)
 	for i := range h.NumField() {

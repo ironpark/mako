@@ -2543,4 +2543,11 @@ var catalogKo = map[string]string{
 	"Could not load lightweight text model settings: %s":                                                         "경량 텍스트 모델 설정을 불러오지 못했습니다: %s",
 	"Lightweight text model settings are unavailable on this daemon.":                                            "이 데몬에서는 경량 텍스트 모델 설정을 사용할 수 없습니다.",
 	"Retry loading text model": "텍스트 모델 다시 불러오기",
+
+	// 3-way config merge & env quoting (configsave.go, agents.go).
+	"line %d: unterminated %c quote":                                 "%d번째 줄: 닫히지 않은 %c 따옴표가 있습니다",
+	"Cannot rename %s:%s to %s: %s:%s already exists in config.json": "%s:%s 프로파일을 %s(으)로 바꿀 수 없습니다: config.json에 %s:%s 프로파일이 이미 있습니다",
+	"Cannot rename agent %s to %s: %s already exists in config.json": "에이전트 %s의 이름을 %s(으)로 바꿀 수 없습니다: config.json에 %s 에이전트가 이미 있습니다",
+	"Kept because config.json modified them meanwhile: %s.":          "삭제하는 동안 config.json에서 수정되어 유지했습니다: %s.",
+	"Restored with your edits after removal in config.json: %s.":     "config.json에서 삭제되었으나 편집한 내용으로 다시 만들었습니다: %s.",
 }

@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"encoding/json"
 	"maps"
 
 	"github.com/ironpark/ggui"
@@ -29,25 +30,27 @@ type extState struct {
 	Kind  *ggui.StateValue[string]
 	// MCPServers mirrors cfg.ContextServers for the settings page, and
 	// MCPInfo is what the extensions say about setting each up.
-	MCPServers *ggui.StateValue[map[string]mcp.Server]
-	MCPInfo    *ggui.StateValue[map[string]mcpInfo]
-	MCPNote    *ggui.StateValue[string]
-	mcpTexts   map[string]*ggui.StateValue[string]
+	MCPServers  *ggui.StateValue[map[string]mcp.Server]
+	MCPInfo     *ggui.StateValue[map[string]mcpInfo]
+	MCPNote     *ggui.StateValue[string]
+	mcpTexts    map[string]*ggui.StateValue[string]
+	mcpTextBase map[string]json.RawMessage
 }
 
 func newExtState(cfg *config.Config) *extState {
 	return &extState{
-		Installed:  ggui.State([]zed.Extension(nil)).WithEqual(deepEqual),
-		Open:       ggui.State(false),
-		Results:    ggui.State(extSearch{}).WithEqual(deepEqual),
-		Busy:       ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		Err:        ggui.State(""),
-		Query:      ggui.State(""),
-		Show:       ggui.State(extShowAll),
-		Kind:       ggui.State(""),
-		MCPServers: ggui.State(maps.Clone(cfg.ContextServers)).WithEqual(deepEqual),
-		MCPInfo:    ggui.State(map[string]mcpInfo(nil)).WithEqual(deepEqual),
-		MCPNote:    ggui.State(""),
-		mcpTexts:   map[string]*ggui.StateValue[string]{},
+		Installed:   ggui.State([]zed.Extension(nil)).WithEqual(deepEqual),
+		Open:        ggui.State(false),
+		Results:     ggui.State(extSearch{}).WithEqual(deepEqual),
+		Busy:        ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		Err:         ggui.State(""),
+		Query:       ggui.State(""),
+		Show:        ggui.State(extShowAll),
+		Kind:        ggui.State(""),
+		MCPServers:  ggui.State(maps.Clone(cfg.ContextServers)).WithEqual(deepEqual),
+		MCPInfo:     ggui.State(map[string]mcpInfo(nil)).WithEqual(deepEqual),
+		MCPNote:     ggui.State(""),
+		mcpTexts:    map[string]*ggui.StateValue[string]{},
+		mcpTextBase: map[string]json.RawMessage{},
 	}
 }

@@ -1224,8 +1224,9 @@ func TestSaveHostChecksTheListenAgainstTheMeshOnDisk(t *testing.T) {
 	}
 }
 
-// A config.json that does not read is not written over by a save of
-// anything else.
+// A config.json with invalid JSON syntax is not written over by any save; a
+// section with a wrong type ("name": 5) stays untouched as written while an
+// unrelated section saves cleanly alongside it, and refuses a save of itself.
 func TestASaveOverAConfigThatDoesNotReadIsRefused(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	cfg := config.Default()
@@ -1235,8 +1236,10 @@ func TestASaveOverAConfigThatDoesNotReadIsRefused(t *testing.T) {
 	}
 	m := newModel(cfg, "")
 	path, _ := config.Path()
-	broken := []byte(`{"name": 5, "p2p": {"mesh": {"net_id": 42, "exclusive": true}}}`)
-	if err := os.WriteFile(path, broken, 0o600); err != nil {
+
+	// 1) Syntax-corrupt config.json refuses every save and stays byte-identical.
+	corrupt := []byte(`{"name": "mbp", "p2p": {corrupt`)
+	if err := os.WriteFile(path, corrupt, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	d := ggui.Peek(m.Host)
@@ -1245,8 +1248,32 @@ func TestASaveOverAConfigThatDoesNotReadIsRefused(t *testing.T) {
 	m.saveHost()
 	m.setHandoffBudget(8000)
 	m.persistIsolateHome(true)
-	if body, _ := os.ReadFile(path); !bytes.Equal(body, broken) {
-		t.Fatalf("written over:\n%s", body)
+	if body, _ := os.ReadFile(path); !bytes.Equal(body, corrupt) {
+		t.Fatalf("syntax-corrupt file written over:\n%s", body)
+	}
+
+	// 2) A single undecodable section ("name": 5) is preserved as written when
+	// saving unrelated sections, while editing Name itself is refused.
+	brokenName := []byte(`{"name": 5, "p2p": {"mesh": {"net_id": 42, "exclusive": true}}}`)
+	if err := os.WriteFile(path, brokenName, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	m.saveHost() // saves ShellArgs = "-l"
+	m.setHandoffBudget(8000)
+	m.persistIsolateHome(true)
+	afterUnrelated, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Contains(afterUnrelated, []byte(`"name": 5`)) || !bytes.Contains(afterUnrelated, []byte(`"exclusive": true`)) || !bytes.Contains(afterUnrelated, []byte(`"-l"`)) {
+		t.Fatalf("broken name or exclusive mesh not preserved alongside unrelated saves:\n%s", afterUnrelated)
+	}
+	d = ggui.Peek(m.Host)
+	d.Name = "overwrite-broken"
+	m.Host.Set(d)
+	m.saveHost()
+	if body, _ := os.ReadFile(path); !bytes.Equal(body, afterUnrelated) {
+		t.Fatalf("edit of broken name section overwrote file:\n%s", body)
 	}
 }
 

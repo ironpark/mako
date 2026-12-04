@@ -166,21 +166,17 @@ func (m *model) applyHomeMigration(migrate bool) {
 }
 
 func (m *model) persistIsolateHome(isolate bool) {
-	next := *m.cfg
-	next.IsolateHome = isolate
-	// The p2p section is written as the file has it, the window's left as
-	// it read it, for the page's draft to be compared with.
-	saved, err := withP2POnDisk(next)
-	if err == nil {
-		err = config.Save(&saved)
-	}
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.IsolateHome = isolate
+		doc.MarkSection("isolate_home")
+		return config.MergeReport{}, nil
+	})
 	if err != nil {
 		m.HostNote.Set(Tf("Could not save: %v", err))
 		return
 	}
-	*m.cfg = next
-	m.IsolateHome.Set(isolate)
-	if m.link != nil {
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
 	for agentName := range ggui.Peek(m.AgentCatalogs) {

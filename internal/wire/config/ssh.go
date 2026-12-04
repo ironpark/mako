@@ -2,6 +2,7 @@ package config
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -210,8 +211,8 @@ func NormalizeSSHHosts(hosts []SSHHost) []SSHHost {
 			h.Name = h.Host
 		}
 		if h.ID == "" || seen[h.ID] {
-			for {
-				id := NewSSHHostID()
+			for seq := 0; ; seq++ {
+				id := deterministicSSHHostID(h, seq)
 				if !seen[id] {
 					h.ID = id
 					break
@@ -237,4 +238,20 @@ func CloneSSHHosts(hosts []SSHHost) []SSHHost {
 		out[i] = h.Clone()
 	}
 	return out
+}
+
+func deterministicSSHHostID(h SSHHost, seq int) string {
+	sum := sha256.New()
+	sum.Write([]byte("mako-ssh-host\x00"))
+	sum.Write([]byte(strings.ToLower(h.Host)))
+	sum.Write([]byte{0})
+	sum.Write([]byte(h.User))
+	sum.Write([]byte{0})
+	sum.Write([]byte(strconv.Itoa(h.Port)))
+	sum.Write([]byte{0})
+	sum.Write([]byte(h.Name))
+	sum.Write([]byte{0})
+	sum.Write([]byte(strconv.Itoa(seq)))
+	var digest [32]byte
+	return hex.EncodeToString(sum.Sum(digest[:0])[:8])
 }

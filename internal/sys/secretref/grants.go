@@ -61,6 +61,14 @@ func (c Consumer) Digest() string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
+// SameExec reports whether a and b hand the same secret references to the same
+// command and flags, independent of auxiliary policy fields.
+func (c Consumer) SameExec(other Consumer) bool {
+	return slices.Equal(c.Command, other.Command) &&
+		slices.Equal(c.Args, other.Args) &&
+		maps.Equal(c.Refs, other.Refs)
+}
+
 // ErrNotGranted is a consumer a peer's sync changed since the user last
 // had it as it is: its references are not read until the user does again.
 // Saving the configuration as it is does not grant it: only an edit of
@@ -240,6 +248,24 @@ func (g *Grants) Approve(key string, c Consumer) error {
 		return nil
 	}
 	return g.grantLocked(doc, key, c.Digest())
+}
+
+// IsHeld reports whether consumer key is currently held back as c by a peer's
+// sync without user approval.
+func (g *Grants) IsHeld(key string, c Consumer) (bool, error) {
+	unlock, err := g.lock()
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	doc, err := g.load()
+	if err != nil {
+		return false, err
+	}
+	if doc.Granted[key] == c.Digest() {
+		return false, nil
+	}
+	return doc.isSyncedConsumer(key, c), nil
 }
 
 // ApproveLocalEdit grants consumer key as c when the user saves a local

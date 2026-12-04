@@ -57,6 +57,24 @@ func TestSSHHostValidateAndNormalize(t *testing.T) {
 	if !IsSSHNodeID(norm[0].NodeID()) || IsSSHNodeID("plain-node") || IsSSHNodeID(SSHNodePrefix) {
 		t.Fatalf("IsSSHNodeID check failed for %q", norm[0].NodeID())
 	}
+
+	// Hand-edited entries without explicit IDs must normalize deterministically
+	// across independent calls and processes.
+	handEdited := []SSHHost{
+		{Name: "GPU Box", Host: "gpu.local", User: "dev", Port: 2222},
+		{Name: "GPU Box", Host: "gpu.local", User: "dev", Port: 2222},
+	}
+	first := NormalizeSSHHosts(handEdited)
+	second := NormalizeSSHHosts(handEdited)
+	if len(first) != 2 || len(second) != 2 {
+		t.Fatalf("deterministic NormalizeSSHHosts len = %d, %d", len(first), len(second))
+	}
+	if first[0].ID == "" || first[0].ID == first[1].ID {
+		t.Fatalf("expected distinct non-empty IDs, got %q and %q", first[0].ID, first[1].ID)
+	}
+	if first[0].ID != second[0].ID || first[1].ID != second[1].ID {
+		t.Fatalf("NormalizeSSHHosts is not deterministic: %+v vs %+v", first, second)
+	}
 }
 
 func TestSSHHostsRoundtrip(t *testing.T) {

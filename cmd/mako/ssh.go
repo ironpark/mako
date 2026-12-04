@@ -99,15 +99,18 @@ func sshAdd(args []string) error {
 	if err := h.Validate(); err != nil {
 		return err
 	}
-	cfg, err := config.Load()
+	var added config.SSHHost
+	res, err := config.Edit(config.EditOptions{}, func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.SSHHosts = config.NormalizeSSHHosts(append(doc.Config.SSHHosts, h))
+		doc.MarkSection("ssh_hosts")
+		added = doc.Config.SSHHosts[len(doc.Config.SSHHosts)-1]
+		return config.MergeReport{}, nil
+	})
 	if err != nil {
 		return err
 	}
-	cfg.SSHHosts = config.NormalizeSSHHosts(append(cfg.SSHHosts, h))
-	if err := config.Save(cfg); err != nil {
-		return err
-	}
-	fmt.Printf("Added SSH host %s (%s) as %s\n", h.DisplayName(), h.DisplayAddr(), h.NodeID())
+	_ = res
+	fmt.Printf("Added SSH host %s (%s) as %s\n", added.DisplayName(), added.DisplayAddr(), added.NodeID())
 	return nil
 }
 
@@ -129,17 +132,17 @@ func sshRemove(args []string) error {
 	if len(args) != 1 {
 		return errors.New("ssh remove takes one host ID or name")
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	idx, err := matchSSHHost(cfg.SSHHosts, args[0])
-	if err != nil {
-		return err
-	}
-	removed := cfg.SSHHosts[idx]
-	cfg.SSHHosts = slices.Delete(cfg.SSHHosts, idx, idx+1)
-	if err := config.Save(cfg); err != nil {
+	var removed config.SSHHost
+	if _, err := config.Edit(config.EditOptions{}, func(doc *config.Document) (config.MergeReport, error) {
+		idx, err := matchSSHHost(doc.Config.SSHHosts, args[0])
+		if err != nil {
+			return config.MergeReport{}, err
+		}
+		removed = doc.Config.SSHHosts[idx]
+		doc.Config.SSHHosts = slices.Delete(doc.Config.SSHHosts, idx, idx+1)
+		doc.MarkSection("ssh_hosts")
+		return config.MergeReport{}, nil
+	}); err != nil {
 		return err
 	}
 	fmt.Printf("Removed SSH host %s (%s)\n", removed.DisplayName(), removed.NodeID())
@@ -150,23 +153,24 @@ func sshSetDisabled(args []string, disabled bool) error {
 	if len(args) != 1 {
 		return errors.New("expected one host ID or name")
 	}
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-	idx, err := matchSSHHost(cfg.SSHHosts, args[0])
-	if err != nil {
-		return err
-	}
-	cfg.SSHHosts[idx].Disabled = disabled
-	if err := config.Save(cfg); err != nil {
+	var updated config.SSHHost
+	if _, err := config.Edit(config.EditOptions{}, func(doc *config.Document) (config.MergeReport, error) {
+		idx, err := matchSSHHost(doc.Config.SSHHosts, args[0])
+		if err != nil {
+			return config.MergeReport{}, err
+		}
+		doc.Config.SSHHosts[idx].Disabled = disabled
+		updated = doc.Config.SSHHosts[idx]
+		doc.MarkSection("ssh_hosts")
+		return config.MergeReport{}, nil
+	}); err != nil {
 		return err
 	}
 	verb := "Enabled"
 	if disabled {
 		verb = "Disabled"
 	}
-	fmt.Printf("%s SSH host %s (%s)\n", verb, cfg.SSHHosts[idx].DisplayName(), cfg.SSHHosts[idx].NodeID())
+	fmt.Printf("%s SSH host %s (%s)\n", verb, updated.DisplayName(), updated.NodeID())
 	return nil
 }
 

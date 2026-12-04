@@ -20,8 +20,11 @@ func TestServerOn(t *testing.T) {
 
 func TestParseSettings(t *testing.T) {
 	for in, want := range map[string]string{
-		"":         "",
-		`{"a": 1}`: `{"a":1}`,
+		"":                                "",
+		"null":                            "",
+		"/* c */ null":                    "",
+		`{"a": 1}`:                        `{"a":1}`,
+		`{"snowflake": 9007199254740993}`: `{"snowflake":9007199254740993}`,
 		"{\n  /// key\n  \"k\": \"v//x\", // note\n}": `{"k":"v//x"}`,
 		"{ /* c */ \"l\": [1, 2,], }":                 `{"l":[1,2]}`,
 		"{\"a\": 1, // last\n}":                       `{"a":1}`,
@@ -31,8 +34,31 @@ func TestParseSettings(t *testing.T) {
 			t.Errorf("ParseSettings(%q) = %s, %v; want %s", in, got, err, want)
 		}
 	}
-	if _, err := ParseSettings("{oops"); err == nil {
-		t.Error("ParseSettings took {oops")
+	for _, bad := range []string{"{oops", `{"a":1}{"b":2}`} {
+		if _, err := ParseSettings(bad); err == nil {
+			t.Errorf("ParseSettings took %q", bad)
+		}
+	}
+}
+
+func TestSameAndMergeSettings(t *testing.T) {
+	if !SameSettings(nil, []byte("null")) || !SameSettings([]byte(`{"b":2,"a":1,"x":null}`), []byte(`{"a": 1, "b": 2}`)) {
+		t.Fatal("SameSettings failed on null/key-order equivalence")
+	}
+	if SameSettings([]byte(`{"id":9007199254740992}`), []byte(`{"id":9007199254740993}`)) {
+		t.Fatal("SameSettings lost 64-bit integer precision")
+	}
+	merged, overrode := MergeSettings(
+		[]byte(`{"a":1,"shared":"v0"}`),
+		[]byte(`{"a":2,"shared":"v0"}`),
+		[]byte(`{"a":1,"shared":"v1","disk_only":9007199254740993}`),
+	)
+	if len(overrode) != 0 {
+		t.Fatalf("unexpected override: %v", overrode)
+	}
+	want := []byte(`{"a":2,"disk_only":9007199254740993,"shared":"v1"}`)
+	if !SameSettings(merged, want) {
+		t.Fatalf("merged = %s, want %s", merged, want)
 	}
 }
 

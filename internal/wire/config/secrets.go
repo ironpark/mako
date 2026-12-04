@@ -1,10 +1,7 @@
 package config
 
 import (
-	"encoding/json"
-	"errors"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -246,26 +243,76 @@ func (h HeldSecretConsumer) Approve(grants *secretref.Grants) error {
 // marked synced by a peer are never auto-approved here, and read/parse
 // errors leave grants untouched.
 func approveLocalEdits(path string, next *Config) {
+	doc, err := ReadDocument(path)
+	if err != nil {
+		return
+	}
+	updateSecretGrants(filepath.Dir(path), doc, next, nil, nil)
+}
+
+// updateSecretGrants updates secret-grants.json after merging or saving next
+// over beforeDoc. When beforeDoc held a peer-synced consumer, the hold is
+// carried forward onto next's consumer unless the user saw the held command
+// (in baseCfg, when given) and edited its executable command, flags, or secret
+// references directly.
+func updateSecretGrants(dir string, beforeDoc *Document, next *Config, baseCfg *Config, renamedConsumers map[string]string) {
+	if next == nil {
+		return
+	}
 	after := next.SecretConsumers()
 	if len(after) == 0 {
 		return
 	}
-	prev := &Config{}
-	body, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return
-	default:
-		if json.Unmarshal(body, prev) != nil {
-			return
+	// Track whether any secret-bearing section on disk failed to decode as a
+	// whole; when one did, never auto-approve edits, only propagate holds.
+	unreadableBefore := false
+	if beforeDoc != nil {
+		for _, sec := range []string{"agents", "shell", "context_servers"} {
+			if beforeDoc.SectionError(sec) != nil {
+				unreadableBefore = true
+				break
+			}
 		}
-		prev.TakeShell()
 	}
-	before := prev.SecretConsumers()
-	grants := secretref.OpenGrants(filepath.Dir(path))
+
+	var before map[string]secretref.Consumer
+	if beforeDoc != nil && beforeDoc.Exists {
+		before = beforeDoc.Config.SecretConsumers()
+	}
+	var base map[string]secretref.Consumer
+	if baseCfg != nil {
+		base = baseCfg.SecretConsumers()
+	}
+
+	grants := secretref.OpenGrants(dir)
 	for key, c := range after {
-		if b, ok := before[key]; ok && b.Digest() == c.Digest() {
+		beforeKey := key
+		if orig, ok := renamedConsumers[key]; ok && orig != "" {
+			beforeKey = orig
+		}
+		b, hadBefore := before[beforeKey]
+		if hadBefore && b.Digest() == c.Digest() && beforeKey == key {
+			continue
+		}
+		if hadBefore {
+			held, err := grants.IsHeld(beforeKey, b)
+			if err != nil {
+				continue
+			}
+			if held {
+				canApprove := false
+				if baseCfg == nil {
+					canApprove = !c.SameExec(b)
+				} else if baseC, hadBase := base[beforeKey]; hadBase {
+					canApprove = baseC.SameExec(b) && !c.SameExec(b)
+				}
+				if !canApprove {
+					_ = grants.MarkSynced(key, c)
+					continue
+				}
+			}
+		}
+		if unreadableBefore {
 			continue
 		}
 		_ = grants.ApproveLocalEdit(key, c)

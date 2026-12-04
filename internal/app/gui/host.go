@@ -3,7 +3,6 @@ package gui
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -86,7 +85,7 @@ func draftFrom(cfg *config.Config) hostDraft {
 		MeshExclusive:   cfg.P2P.Mesh.Exclusive,
 		ShellCommand:    agentspec.JoinArgs(cfg.Shell.Command),
 		ShellArgs:       agentspec.JoinArgs(cfg.Shell.Args),
-		ShellEnv:        envText(cfg.Shell.Env),
+		ShellEnv:        agentspec.FormatEnv(cfg.Shell.Env),
 	}
 }
 
@@ -193,7 +192,7 @@ func (d hostDraft) applyEdited(cfg config.Config, meshEdited, netIDEdited bool) 
 	if cfg.Shell.Args, err = agentspec.SplitArgs(d.ShellArgs); err != nil {
 		return cfg, fmt.Errorf(T("the shell's flags: %v"), err)
 	}
-	if cfg.Shell.Env, err = parseEnv(d.ShellEnv); err != nil {
+	if cfg.Shell.Env, err = parseEnvLocalized(d.ShellEnv); err != nil {
 		return cfg, fmt.Errorf(T("the shell's environment: %v"), err)
 	}
 	return cfg, nil
@@ -204,12 +203,7 @@ func (d hostDraft) applyEdited(cfg config.Config, meshEdited, netIDEdited bool) 
 // that saving the page never opens a mesh that was meant to be closed: the
 // switch shows what will be saved, and turning it off is the user's call.
 func meshAllowlistShown(admission string) bool {
-	switch strings.ToLower(strings.TrimSpace(admission)) {
-	case "", config.MeshAdmissionOpen:
-		return false
-	default:
-		return true
-	}
+	return config.MeshAllowlistShown(admission)
 }
 
 // mesh is the draft's dedicated mesh, checked with the listen address it
@@ -265,50 +259,19 @@ func (d hostDraft) mesh(listen string, readFiles bool, floodfills []string) (con
 // sameP2P reports whether two p2p settings start the daemon's IVNP alike:
 // equal once the defaults left out are spelled out, as a save spells them.
 func sameP2P(a, b config.P2P) bool {
-	// Entries are compared as the daemon reads them: trimmed, a
-	// floodfill's wrapped base64 joined, and a blank one kept, as the
-	// daemon fails on it. Reseed URLs, which it takes only exactly, are
-	// compared as written.
-	list := func(s []string, each func(string) string) []string {
-		var out []string
-		for _, v := range s {
-			out = append(out, each(v))
-		}
-		return out
-	}
-	norm := func(p config.P2P) config.P2P {
-		lan, i2p := p.LANEnabled(), p.I2PFallbackEnabled()
-		p.LAN, p.I2PFallback = &lan, &i2p
-		p.Participation, p.Relay = p.EffectiveParticipation(), false
-		m := p.Mesh.Clone()
-		// An admission the switch shows is saved as the switch writes it;
-		// one it cannot name is kept apart, so settling it counts.
-		if !meshAllowlistShown(m.Admission) || strings.EqualFold(strings.TrimSpace(m.Admission), config.MeshAdmissionAllowlist) {
-			m.Admission = m.AdmissionPolicy()
-		}
-		m.Advertise = strings.TrimSpace(m.Advertise)
-		m.Floodfills, m.ReseedCerts = list(m.Floodfills, config.OneLineFloodfill), list(m.ReseedCerts, strings.TrimSpace)
-		if len(m.AllowRouters) > 0 {
-			m.AllowRouters = routerHashLines(m.AllowRouters)
-		} else {
-			m.AllowRouters = nil
-		}
-		if len(m.ReseedURLs) == 0 {
-			m.ReseedURLs = nil
-		}
-		p.Mesh = m
-		return p
-	}
-	return reflect.DeepEqual(norm(a), norm(b))
+	return config.SameP2P(a, b)
 }
 
-// withoutP2P is the draft without its p2p fields, which sameP2P compares as
-// the daemon reads them.
-func (d hostDraft) withoutP2P() hostDraft {
-	d.Listen, d.P2P, d.LAN, d.I2PFallback, d.RelayedOnly, d.Participation = "", false, false, false, false, 0
-	d.MeshNetID, d.MeshAdvertise, d.MeshFloodfills, d.MeshReseedURLs, d.MeshReseedCerts, d.MeshAllowed = "", "", "", "", "", ""
-	d.MeshAllowlist, d.MeshExclusive = false, false
-	return d
+func (d hostDraft) p2pPart() hostDraft {
+	return (hostDraft{}).withP2P(d)
+}
+
+func (d hostDraft) shellPart() hostDraft {
+	return hostDraft{
+		ShellCommand: d.ShellCommand,
+		ShellArgs:    d.ShellArgs,
+		ShellEnv:     d.ShellEnv,
+	}
 }
 
 // withMesh is d with the mesh fields of from.
@@ -331,21 +294,11 @@ func (d hostDraft) meshPart() hostDraft {
 // routerHash is a router hash as the page writes it, one line of I2P
 // base64, or the entry trimmed when it is none.
 func routerHash(entry string) string {
-	if h, err := config.ParseRouterHash(entry); err == nil {
-		return config.EncodeRouterHash(h)
-	}
-	return strings.TrimSpace(entry)
+	return config.RouterHashCanonical(entry)
 }
 
-// routerHashLines is the allowed routers each on one line, for the page's
-// one-entry-per-line list: a hash written across lines, which the daemon
-// reads whole, stays one entry.
 func routerHashLines(entries []string) []string {
-	out := make([]string, len(entries))
-	for i, e := range entries {
-		out[i] = routerHash(e)
-	}
-	return out
+	return config.RouterHashLines(entries)
 }
 
 // oneLineFloodfills is the floodfills each on one line, for the page's
@@ -369,95 +322,15 @@ func lines(s string) []string {
 	return out
 }
 
-// saveHost writes the drafts to config.json. The daemon follows the agents
-// in it as they change but reads the rest when it starts, so the note says
-// which.
+// saveHost merges the edited sections of the Host, Shell, and Agents drafts
+// into config.json on disk.
 func (m *model) saveHost() {
-	read := draftFrom(m.cfg)
-	page := p2pAsRead(ggui.Peek(m.Host), read)
-	// The p2p section is saved into config.json's as it is now: each of
-	// its fields the page did not edit takes what the file holds, though
-	// it was changed there since the window read it (the mesh made
-	// exclusive, removed, or written so it no longer reads; the listen
-	// address it advertises from set), and the save is checked with it.
-	base, d := *m.cfg, page
-	disk, ok, err := diskP2P()
-	if err != nil {
-		m.HostNote.Set(Tf("Could not save: %v", err))
-		return
-	}
-	meshEdited := page.meshPart() != read.meshPart()
-	if ok {
-		// A mesh that came not to read in the file since the window read
-		// it is not written over by the page's edits of it, which the page
-		// shows over a mesh that read: what the file holds is to be seen
-		// first, as a revert shows it. Clearing its network ID, to leave
-		// the mesh, is the user's to do whatever the file holds.
-		leaving := netIDEdited(page, read) && strings.TrimSpace(page.MeshNetID) == ""
-		brokenSinceRead := disk.Mesh.DecodeError() != nil && !sameMeshWritten(disk.Mesh, m.cfg.P2P.Mesh)
-		heldOverABreak := m.meshEditsOverABreak && stillHeld(p2pAsRead(page, m.meshHeldFrom).meshPart(), m.meshHeld, m.meshHeldFrom)
-		if meshEdited && !leaving && disk.Mesh.DecodeError() != nil && (brokenSinceRead || heldOverABreak) {
-			m.HostNote.Set(T("p2p.mesh in config.json no longer reads since Settings read it: revert to see it, then edit it again"))
-			return
-		}
-		base.P2P = disk
-		d = mergedP2P(page, read, draftFrom(&base))
-	}
-	next, err := d.applyEdited(base, meshEdited, netIDEdited(page, read))
-	if err != nil {
-		m.HostNote.Set(err.Error())
-		return
-	}
-	if next.Agents, err = applyAgents(ggui.Peek(m.AgentDraft)); err != nil {
-		m.HostNote.Set(err.Error())
-		return
-	}
-	if err := config.Save(&next); err != nil {
-		m.HostNote.Set(Tf("Could not save: %v", err))
-		return
-	}
-	// The daemon follows only agents and the shell as config.json changes:
-	// a save that changes anything else of the file, even what the page
-	// shows unchanged (a mistyped admission settled as the allowlist),
-	// needs it restarted.
-	agentsOnly := draftFrom(&next).live().withoutP2P() == draftFrom(&base).live().withoutP2P() && sameP2P(next.P2P, base.P2P)
-	*m.cfg = next
-	clear(m.catalogAsked)
-	m.meshEditsOverABreak = false
-	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
-	// The page shows what was saved, as config.json reads it back: a
-	// network ID of 042 as 42, a pasted list without its last newline.
-	m.Host.Set(draftFrom(m.cfg))
-	m.Agents.Set(agentspec.Targets(next.Agents))
-	m.AgentDraft.Set(draftAgents(next.Agents))
-	if m.link != nil {
-		m.link.pollNow()
-	}
-	if agentsOnly {
-		m.HostNote.Set(T("Saved. Sessions started from now on use it."))
-		return
-	}
-	m.HostNote.Set(T("Saved. Restart makod for the daemon to use it."))
+	m.saveHostMerged()
 }
 
-// revertHost drops the draft's edits.
+// revertHost drops the draft's edits and reloads readable sections from disk.
 func (m *model) revertHost() {
-	// The p2p section shown is the file's now, as a refused save asks the
-	// user to revert to see it. A file that does not read leaves the
-	// window's, the drafts put back all the same, and says so; a save is
-	// refused until it reads.
-	disk, ok, err := diskP2P()
-	if ok {
-		m.cfg.P2P = disk
-	}
-	m.meshEditsOverABreak = false
-	m.Host.Set(draftFrom(m.cfg))
-	m.AgentDraft.Set(draftAgents(m.cfg.Agents))
-	m.HostNote.Set("")
-	if err != nil {
-		m.HostNote.Set(Tf("Could not read config.json: %v", err))
-	}
-	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
+	m.revertHostFromDisk()
 }
 
 // shellSettings is how this node starts its shell, which is not an agent:

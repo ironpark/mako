@@ -80,6 +80,7 @@ type model struct {
 	Page       *ggui.StateValue[string] // "workspace" or "settings"
 	Section    *ggui.StateValue[string] // the settings page shown
 	Host       *ggui.StateValue[hostDraft]
+	formBase   hostFormBase
 	// WorkspaceSync, PluginSync, and AgentSync control whether this node
 	// shares workspace, plugin config, and agent config with mutually trusted
 	// peers (config.Workspace), editable in Settings.
@@ -392,6 +393,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		Page:                ggui.State("workspace"),
 		Section:             ggui.State("general"),
 		Host:                ggui.State(draftFrom(cfg)),
+		formBase:            newHostFormBase(cfg, nil),
 		WorkspaceSync:       ggui.State(workspaceSyncs(cfg)),
 		PluginSync:          ggui.State(cfg.Workspace.PluginsEnabled()),
 		AgentSync:           ggui.State(cfg.Workspace.AgentsEnabled()),
@@ -1091,7 +1093,17 @@ func (m *model) openSettings(section string) {
 	if section != "" {
 		m.Section.Set(canonicalSettingsSection(section))
 	}
-	m.Host.Set(draftFrom(m.cfg))
+	if path, err := config.Path(); err == nil {
+		if doc, rerr := config.ReadDocument(path); rerr == nil && doc.Exists {
+			m.applyLoadedDocument(doc)
+		} else {
+			m.formBase = newHostFormBase(m.cfg, nil)
+		}
+	} else {
+		m.formBase = newHostFormBase(m.cfg, nil)
+	}
+	m.Host.Set(draftFrom(&m.formBase.Config))
+	m.AgentDraft.Set(draftAgents(m.formBase.Config.Agents))
 	// The draft is put back to what the window holds: no mesh edits are
 	// held over a break any more, the page showing the mesh as read.
 	m.meshEditsOverABreak = false

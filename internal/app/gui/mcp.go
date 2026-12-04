@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"log"
-	"maps"
 	"strings"
 	"time"
 
@@ -90,35 +89,110 @@ func (m *model) loadMCPInfo(exts []zed.Extension) {
 	}()
 }
 
-// saveMCPServer writes a server's configuration to config.json, where the
+// saveMCPServer merges a server's configuration into config.json, where the
 // daemon reads it for the next session.
 func (m *model) saveMCPServer(id string, s mcp.Server) {
-	next := *m.cfg
-	next.ContextServers = maps.Clone(m.cfg.ContextServers)
-	if next.ContextServers == nil {
-		next.ContextServers = map[string]mcp.Server{}
-	}
-	if s.Enabled == nil && len(s.Settings) == 0 && s.Command == nil {
-		delete(next.ContextServers, id) // at its defaults, it needs no entry
-	} else {
-		next.ContextServers[id] = s
-	}
-	// The p2p section is written as the file has it, the window's left as
-	// it read it, for the page's draft to be compared with.
-	saved, err := withP2POnDisk(next)
-	if err == nil {
-		err = config.Save(&saved)
-	}
+	baseSrv, hadBase := m.cfg.ContextServers[id]
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		var rep config.MergeReport
+		diskSrv, hadDisk := doc.Config.ContextServers[id]
+		hasOurs := !(s.Enabled == nil && len(bytes.TrimSpace(s.Settings)) == 0 && s.Command == nil)
+		merged, keep := config.MergeMCPServer(id, baseSrv, s, diskSrv, hadBase, hasOurs, hadDisk, &rep)
+		if keep {
+			if doc.Config.ContextServers == nil {
+				doc.Config.ContextServers = map[string]mcp.Server{}
+			}
+			doc.Config.ContextServers[id] = merged
+		} else {
+			delete(doc.Config.ContextServers, id)
+		}
+		doc.MarkServer(id)
+		return rep, nil
+	})
 	if err != nil {
 		m.ext.MCPNote.Set(Tf("Could not save: %v", err))
 		return
 	}
-	*m.cfg = next
-	m.ext.MCPServers.Set(maps.Clone(next.ContextServers))
-	if m.link != nil {
+	m.applyImmediateSave(res)
+	if _, open := m.ext.mcpTexts[id]; open {
+		m.ext.mcpTextBase[id] = bytes.Clone(res.Saved.ContextServers[id].Settings)
+	}
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
+	m.ext.MCPNote.Set(formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
+}
+
+func (m *model) setMCPServerEnabled(id string, on bool) {
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		cur := doc.Config.ContextServers[id]
+		if on {
+			cur.Enabled = nil
+		} else {
+			off := false
+			cur.Enabled = &off
+		}
+		if cur.Enabled == nil && len(bytes.TrimSpace(cur.Settings)) == 0 && cur.Command == nil {
+			delete(doc.Config.ContextServers, id)
+		} else {
+			if doc.Config.ContextServers == nil {
+				doc.Config.ContextServers = map[string]mcp.Server{}
+			}
+			doc.Config.ContextServers[id] = cur
+		}
+		doc.MarkServer(id)
+		return config.MergeReport{}, nil
+	})
+	if err != nil {
+		m.ext.MCPNote.Set(Tf("Could not save: %v", err))
+		return
+	}
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
 	m.ext.MCPNote.Set(T("Saved. Sessions of agents that take MCP servers use it from now on."))
+}
+
+func (m *model) saveMCPServerSettings(id string, settings json.RawMessage) {
+	baseRaw := m.ext.mcpTextBase[id]
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		var rep config.MergeReport
+		cur := doc.Config.ContextServers[id]
+		mergedSettings, ov := mcp.MergeSettings(baseRaw, settings, cur.Settings)
+		for _, sub := range ov {
+			p := "context_servers." + id + ".settings"
+			if sub != "" {
+				p += "." + sub
+			}
+			rep.Overrode = append(rep.Overrode, p)
+		}
+		cur.Settings = mergedSettings
+		if cur.Enabled == nil && len(bytes.TrimSpace(cur.Settings)) == 0 && cur.Command == nil {
+			delete(doc.Config.ContextServers, id)
+		} else {
+			if doc.Config.ContextServers == nil {
+				doc.Config.ContextServers = map[string]mcp.Server{}
+			}
+			doc.Config.ContextServers[id] = cur
+		}
+		doc.MarkServer(id)
+		return rep, nil
+	})
+	if err != nil {
+		m.ext.MCPNote.Set(Tf("Could not save: %v", err))
+		return
+	}
+	m.applyImmediateSave(res)
+	savedSettings := res.Saved.ContextServers[id].Settings
+	m.ext.mcpTextBase[id] = bytes.Clone(savedSettings)
+	if t, ok := m.ext.mcpTexts[id]; ok {
+		t.Set(settingsText(savedSettings))
+	}
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
+	m.ext.MCPNote.Set(formatMergeNote(T("Saved. Sessions of agents that take MCP servers use it from now on."), res.Report))
 }
 
 // mcpText is the settings field of a server, kept across the section's
@@ -127,8 +201,10 @@ func (m *model) mcpText(id string) *ggui.StateValue[string] {
 	if t, ok := m.ext.mcpTexts[id]; ok {
 		return t
 	}
-	t := ggui.State(settingsText(m.cfg.ContextServers[id].Settings))
+	raw := m.cfg.ContextServers[id].Settings
+	t := ggui.State(settingsText(raw))
 	m.ext.mcpTexts[id] = t
+	m.ext.mcpTextBase[id] = bytes.Clone(raw)
 	return t
 }
 
@@ -152,12 +228,7 @@ func mcpServerCard(m *model, id, ext string) ggui.Widget {
 		conf := m.ext.MCPServers.Get()[id]
 		i := m.ext.MCPInfo.Get()[id]
 		on := ggui.Bind(func() bool { return ggui.Peek(m.ext.MCPServers)[id].On() }, func(v bool) {
-			next := ggui.Peek(m.ext.MCPServers)[id]
-			next.Enabled = nil
-			if !v {
-				next.Enabled = &v
-			}
-			m.saveMCPServer(id, next)
+			m.setMCPServerEnabled(id, v)
 		})
 		rows := []ggui.Widget{row(id, ext, ui.Switch(on, "").Name(Tf("%s enabled", id)))}
 		if conf.Command != nil {
@@ -185,9 +256,7 @@ func mcpServerCard(m *model, id, ext string) ggui.Widget {
 					m.ext.MCPNote.Set(Tf("%s: the settings are not JSON: %v", id, err))
 					return
 				}
-				next := ggui.Peek(m.ext.MCPServers)[id]
-				next.Settings = settings
-				m.saveMCPServer(id, next)
+				m.saveMCPServerSettings(id, settings)
 			}).Outline(),
 		}
 		if defaults != "" {

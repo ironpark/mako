@@ -468,18 +468,21 @@ func (d *Daemon) keepAddr(addr string) {
 	if addr == "" {
 		return
 	}
-	cfg, err := config.Load()
-	if err != nil {
+	changedOnDisk := false
+	if _, err := config.Edit(config.EditOptions{Fallback: d.config()}, func(doc *config.Document) (config.MergeReport, error) {
+		nextPeers, changed, _ := upsertPeerSpec(doc.Config.Peers, addr)
+		if !changed {
+			return config.MergeReport{}, nil
+		}
+		changedOnDisk = true
+		doc.Config.Peers = nextPeers
+		doc.MarkSection("peers")
+		return config.MergeReport{}, nil
+	}); err != nil {
 		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
 		return
 	}
-	nextPeers, changed, _ := upsertPeerSpec(cfg.Peers, addr)
-	if !changed {
-		return
-	}
-	cfg.Peers = nextPeers
-	if err := config.Save(cfg); err != nil {
-		d.log.Warn("could not keep a joined node's address", "addr", addr, "err", err)
+	if !changedOnDisk {
 		return
 	}
 	existed := false

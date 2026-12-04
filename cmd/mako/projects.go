@@ -40,12 +40,19 @@ func cleanLocalPath(p string) string {
 // projectsDirs handles `mako projects dirs [add <path>|remove <path>|default <path>]`
 // directly on config.json (no daemon required).
 func projectsDirs(args []string) error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
 	if len(args) == 0 || (len(args) == 1 && (args[0] == "--json" || args[0] == "-json")) {
-		dirs := config.NormalizeProjectDirs(cfg.ProjectDirs)
+		path, err := config.Path()
+		if err != nil {
+			return err
+		}
+		doc, err := config.ReadDocument(path)
+		if err != nil {
+			return err
+		}
+		if serr := doc.SectionError("project_dirs"); serr != nil {
+			return serr
+		}
+		dirs := config.NormalizeProjectDirs(doc.Config.ProjectDirs)
 		if len(args) == 1 {
 			if dirs == nil {
 				dirs = []string{}
@@ -76,12 +83,16 @@ func projectsDirs(args []string) error {
 		if len(rest) < 1 {
 			return errors.New("projects dirs add takes one or more folder paths")
 		}
-		next := append(slices.Clone(cfg.ProjectDirs), rest...)
-		cfg.ProjectDirs = config.NormalizeProjectDirs(next)
-		if err := config.Save(cfg); err != nil {
+		res, err := config.Edit(config.EditOptions{}, func(doc *config.Document) (config.MergeReport, error) {
+			next := append(slices.Clone(doc.Config.ProjectDirs), rest...)
+			doc.Config.ProjectDirs = config.NormalizeProjectDirs(next)
+			doc.MarkSection("project_dirs")
+			return config.MergeReport{}, nil
+		})
+		if err != nil {
 			return err
 		}
-		for i, d := range cfg.ProjectDirs {
+		for i, d := range res.Saved.ProjectDirs {
 			if i == 0 {
 				fmt.Printf("%s (default)\n", d)
 			} else {
@@ -95,20 +106,23 @@ func projectsDirs(args []string) error {
 			return errors.New("projects dirs remove takes a folder path")
 		}
 		target := filepath.Clean(expandHome(strings.TrimSpace(rest[0])))
-		var kept []string
-		removed := false
-		for _, d := range config.NormalizeProjectDirs(cfg.ProjectDirs) {
-			if filepath.Clean(expandHome(d)) == target || d == strings.TrimSpace(rest[0]) {
-				removed = true
-				continue
+		if _, err := config.Edit(config.EditOptions{}, func(doc *config.Document) (config.MergeReport, error) {
+			var kept []string
+			removed := false
+			for _, d := range config.NormalizeProjectDirs(doc.Config.ProjectDirs) {
+				if filepath.Clean(expandHome(d)) == target || d == strings.TrimSpace(rest[0]) {
+					removed = true
+					continue
+				}
+				kept = append(kept, d)
 			}
-			kept = append(kept, d)
-		}
-		if !removed {
-			return fmt.Errorf("project storage directory %q not found", rest[0])
-		}
-		cfg.ProjectDirs = kept
-		if err := config.Save(cfg); err != nil {
+			if !removed {
+				return config.MergeReport{}, fmt.Errorf("project storage directory %q not found", rest[0])
+			}
+			doc.Config.ProjectDirs = kept
+			doc.MarkSection("project_dirs")
+			return config.MergeReport{}, nil
+		}); err != nil {
 			return err
 		}
 		fmt.Printf("Removed %s\n", rest[0])
@@ -119,12 +133,16 @@ func projectsDirs(args []string) error {
 			return errors.New("projects dirs default takes a folder path")
 		}
 		want := strings.TrimSpace(rest[0])
-		next := append([]string{want}, cfg.ProjectDirs...)
-		cfg.ProjectDirs = config.NormalizeProjectDirs(next)
-		if err := config.Save(cfg); err != nil {
+		res, err := config.Edit(config.EditOptions{}, func(doc *config.Document) (config.MergeReport, error) {
+			next := append([]string{want}, doc.Config.ProjectDirs...)
+			doc.Config.ProjectDirs = config.NormalizeProjectDirs(next)
+			doc.MarkSection("project_dirs")
+			return config.MergeReport{}, nil
+		})
+		if err != nil {
 			return err
 		}
-		fmt.Printf("Default project storage directory set to %s\n", cfg.ProjectDirs[0])
+		fmt.Printf("Default project storage directory set to %s\n", res.Saved.ProjectDirs[0])
 		return nil
 
 	default:

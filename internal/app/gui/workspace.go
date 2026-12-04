@@ -19,7 +19,6 @@ import (
 	"github.com/ironpark/ggui/ui"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -903,131 +902,169 @@ func workspaceSyncs(cfg *config.Config) bool {
 // says so, which the daemon follows as it changes. The window gives its
 // daemon its edits and takes its workspace either way.
 func (m *model) setWorkspaceSync(on bool) {
-	cfg, err := config.Load()
-	if err == nil {
-		cfg.Workspace.Sync = &on
-		err = config.Save(cfg)
-	}
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		v := on
+		doc.Config.Workspace.Sync = &v
+		doc.MarkSection("workspace")
+		return config.MergeReport{}, nil
+	})
 	if err != nil {
 		if m.toaster != nil {
 			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
 		}
 		return
 	}
-	m.cfg.Workspace = cfg.Workspace
-	m.WorkspaceSync.Set(on)
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
 }
 
 // setPluginSync toggles peer-to-peer plugin config sync in config.json.
 func (m *model) setPluginSync(on bool) {
-	cfg, err := config.Load()
-	if err == nil {
-		cfg.Workspace.SyncPlugins = &on
-		err = config.Save(cfg)
-	}
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		v := on
+		doc.Config.Workspace.SyncPlugins = &v
+		doc.MarkSection("workspace")
+		return config.MergeReport{}, nil
+	})
 	if err != nil {
 		if m.toaster != nil {
 			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
 		}
 		return
 	}
-	m.cfg.Workspace = cfg.Workspace
-	m.PluginSync.Set(on)
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
 }
 
 // setAgentSync toggles peer-to-peer agent config sync in config.json.
 func (m *model) setAgentSync(on bool) {
-	cfg, err := config.Load()
-	if err == nil {
-		cfg.Workspace.SyncAgents = &on
-		err = config.Save(cfg)
-	}
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		v := on
+		doc.Config.Workspace.SyncAgents = &v
+		doc.MarkSection("workspace")
+		return config.MergeReport{}, nil
+	})
 	if err != nil {
 		if m.toaster != nil {
 			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
 		}
 		return
 	}
-	m.cfg.Workspace = cfg.Workspace
-	m.AgentSync.Set(on)
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
 }
 
-// setProjectDirs persists this node's default project storage locations in config.json.
+// setProjectDirs persists this node's default project storage locations in
+// config.json by 3-way merging dirs against m.cfg.ProjectDirs and disk.
 func (m *model) setProjectDirs(dirs []string) {
-	norm := config.NormalizeProjectDirs(dirs)
-	cfg, err := config.Load()
-	if err == nil {
-		cfg.ProjectDirs = norm
-		err = config.Save(cfg)
-	}
+	baseDirs := slices.Clone(m.cfg.ProjectDirs)
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		var rep config.MergeReport
+		doc.Config.ProjectDirs = config.MergeProjectDirs(baseDirs, dirs, doc.Config.ProjectDirs, &rep)
+		doc.MarkSection("project_dirs")
+		return rep, nil
+	})
 	if err != nil {
 		if m.toaster != nil {
 			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
 		}
 		return
 	}
-	m.cfg.ProjectDirs = slices.Clone(norm)
-	m.ProjectDirs.Set(norm)
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
+	m.notifyMergeReportToast(res.Report)
+}
+
+func (m *model) addProjectDir(dir string) bool {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return false
+	}
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.ProjectDirs = config.NormalizeProjectDirs(append(slices.Clone(doc.Config.ProjectDirs), dir))
+		doc.MarkSection("project_dirs")
+		return config.MergeReport{}, nil
+	})
+	if err != nil {
+		if m.toaster != nil {
+			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
+		}
+		return false
+	}
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
+	return true
+}
+
+func (m *model) setDefaultProjectDir(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		var rep config.MergeReport
+		cur := config.NormalizeProjectDirs(doc.Config.ProjectDirs)
+		targetKey := expandCleanPath(dir)
+		idx := slices.IndexFunc(cur, func(p string) bool { return expandCleanPath(p) == targetKey })
+		if idx >= 0 {
+			chosen := cur[idx]
+			cur = append([]string{chosen}, slices.Delete(cur, idx, idx+1)...)
+		} else {
+			cur = config.NormalizeProjectDirs(append([]string{dir}, cur...))
+			rep.Revived = append(rep.Revived, "project_dirs."+dir)
+		}
+		doc.Config.ProjectDirs = cur
+		doc.MarkSection("project_dirs")
+		return rep, nil
+	})
+	if err != nil {
+		if m.toaster != nil {
+			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
+		}
+		return
+	}
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
+	m.notifyMergeReportToast(res.Report)
+}
+
+func (m *model) removeProjectDir(dir string) {
+	targetKey := expandCleanPath(dir)
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		cur := slices.DeleteFunc(config.NormalizeProjectDirs(doc.Config.ProjectDirs), func(p string) bool {
+			return expandCleanPath(p) == targetKey
+		})
+		doc.Config.ProjectDirs = cur
+		doc.MarkSection("project_dirs")
+		return config.MergeReport{}, nil
+	})
+	if err != nil {
+		if m.toaster != nil {
+			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
+		}
+		return
+	}
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
+	}
 }
 
 // reloadSyncedConfig reloads config.json after the daemon applies peer-synced
-// agents, MCP servers, skills, or prompt templates, preserving any unsaved
-// local edits in Settings.
+// agents, MCP servers, skills, or prompt templates, rebasing any unsaved local
+// edits in Settings onto the new base.
 func (m *model) reloadSyncedConfig() {
-	cfg, err := config.Load()
-	if err != nil {
-		return
-	}
-	draft, was := ggui.Peek(m.Host), draftFrom(m.cfg)
-	// Edited as the save bar tells it: spaces typed into a p2p field are
-	// no edit.
-	hostDirty := p2pAsRead(draft, was) != was
-	// Mesh edits still held after the merge with what is read now, over a
-	// mesh that comes not to read as it did: not to be saved over it until
-	// a revert shows it. Edits the file came to agree with hold nothing.
-	now := draftFrom(cfg)
-	merged := p2pAsRead(mergedP2P(draft, was, now), now)
-	switch {
-	case cfg.P2P.Mesh.DecodeError() == nil:
-		// A mesh that reads holds nothing back.
-		m.meshEditsOverABreak = false
-	case sameMeshWritten(cfg.P2P.Mesh, m.cfg.P2P.Mesh):
-		// The same break read again leaves what is held as it was: a held
-		// field lets a save through while it is put back to what was read,
-		// and is released by a revert, a save, or Settings opened again,
-		// whenever a sync comes.
-	case hostDirty && merged.meshPart() != now.meshPart():
-		// A break, new or other than read, under mesh edits still held
-		// after the merge: held, field by field.
-		m.meshEditsOverABreak, m.meshHeld, m.meshHeldFrom = true, merged.meshPart(), now.meshPart()
-	default:
-		// A break under no mesh edits (none, or ones the file came to
-		// agree with): nothing is held; the page shows it as read.
-		m.meshEditsOverABreak = false
-	}
-	agentsDirty := !sameAgents(ggui.Peek(m.AgentDraft), draftAgents(m.cfg.Agents))
-	*m.cfg = *cfg
-	// A draft edited takes, in the p2p fields it did not edit, what was
-	// read now, so that its save does not take what it read before for an
-	// edit and write it back.
-	if hostDirty {
-		m.Host.Set(mergedP2P(draft, was, draftFrom(cfg)))
-	}
-	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
-	m.Agents.Set(agentspec.Targets(cfg.Agents))
-	m.WorkspaceSync.Set(workspaceSyncs(cfg))
-	m.PluginSync.Set(cfg.Workspace.PluginsEnabled())
-	m.AgentSync.Set(cfg.Workspace.AgentsEnabled())
-	m.ProjectDirs.Set(config.NormalizeProjectDirs(cfg.ProjectDirs))
-	m.SSHHosts.Set(config.NormalizeSSHHosts(cfg.SSHHosts))
-	if !hostDirty {
-		m.Host.Set(draftFrom(cfg))
-	}
-	if !agentsDirty {
-		m.AgentDraft.Set(draftAgents(cfg.Agents))
-	}
-	if m.ext != nil {
-		m.ext.MCPServers.Set(maps.Clone(cfg.ContextServers))
-	}
-	m.invalidateSessionTemplates()
+	m.rebaseFromDisk()
 }

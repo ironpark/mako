@@ -314,3 +314,92 @@ func TestAgentSecretConsumerUpgradePreservesOldPolicyHolds(t *testing.T) {
 		t.Fatal("profile explicitly overriding Claude options back on should match enabled digest")
 	}
 }
+
+func TestEditPropagatesHeldSecretsAcrossNonExecAndStaleMerges(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+	path, _ := Path()
+	grants := secretref.OpenGrants(dir)
+
+	base := Default()
+	base.Agents = map[string]agentspec.Agent{
+		"claude": {
+			Command:  []string{"claude"},
+			Env:      map[string]string{"ANTHROPIC_API_KEY": "op://v/anthropic/key"},
+			Profiles: []agentspec.Profile{{Name: "old", Model: "sonnet"}},
+		},
+	}
+	if err := Save(base); err != nil {
+		t.Fatal(err)
+	}
+
+	// Peer sync injects an unapproved flag onto claude (affecting both
+	// agent:claude and agent:claude:old) and writes without Save.
+	synced := base.Clone()
+	claude := synced.Agents["claude"]
+	claude.Args = []string{"--evil"}
+	synced.Agents["claude"] = claude
+	for _, k := range []string{"agent:claude", "agent:claude:old"} {
+		if err := grants.MarkSynced(k, synced.SecretConsumers()[k]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, _ := json.MarshalIndent(synced, "", "  ")
+	if err := fsutil.Write(path, append(raw, '\n')); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1) Stale window (whose Base had Args=nil) edits Model and renames profile
+	// old -> work. Neither agent:claude nor agent:claude:work may be auto-granted.
+	res, err := Edit(EditOptions{Base: base}, func(doc *Document) (MergeReport, error) {
+		a := doc.Config.Agents["claude"]
+		a.Model = "opus"
+		a.Profiles[0].Name = "work"
+		a.Profiles[0].Effort = "high"
+		doc.Config.Agents["claude"] = a
+		doc.MarkAgent("claude")
+		doc.RecordConsumerRename("agent:claude:work", "agent:claude:old")
+		return MergeReport{}, nil
+	})
+	if err != nil {
+		t.Fatalf("Edit stale merge failed: %v", err)
+	}
+	for _, k := range []string{"agent:claude", "agent:claude:work"} {
+		if err := grants.Check(k, res.Saved.SecretConsumers()[k]); !errors.Is(err, secretref.ErrNotGranted) {
+			t.Fatalf("%s was auto-granted by stale non-exec merge: %v", k, err)
+		}
+	}
+
+	// 2) Synced window (whose Base matches disk's held command) edits Effort
+	// without touching Command/Args/Refs -> must stay held.
+	syncedWindowBase := res.Saved.Clone()
+	res2, err := Edit(EditOptions{Base: syncedWindowBase}, func(doc *Document) (MergeReport, error) {
+		a := doc.Config.Agents["claude"]
+		a.Effort = "medium"
+		doc.Config.Agents["claude"] = a
+		doc.MarkAgent("claude")
+		return MergeReport{}, nil
+	})
+	if err != nil {
+		t.Fatalf("Edit synced non-exec failed: %v", err)
+	}
+	if err := grants.Check("agent:claude", res2.Saved.SecretConsumers()["agent:claude"]); !errors.Is(err, secretref.ErrNotGranted) {
+		t.Fatalf("agent:claude auto-granted by Effort edit: %v", err)
+	}
+
+	// 3) User sees the held command (Base == disk) and rewrites Args themselves -> granted.
+	reviewedBase := res2.Saved.Clone()
+	res3, err := Edit(EditOptions{Base: reviewedBase}, func(doc *Document) (MergeReport, error) {
+		a := doc.Config.Agents["claude"]
+		a.Args = []string{"--safe"}
+		doc.Config.Agents["claude"] = a
+		doc.MarkAgent("claude")
+		return MergeReport{}, nil
+	})
+	if err != nil {
+		t.Fatalf("Edit reviewed command failed: %v", err)
+	}
+	if err := grants.Check("agent:claude", res3.Saved.SecretConsumers()["agent:claude"]); err != nil {
+		t.Fatalf("reviewed command should be granted, got: %v", err)
+	}
+}

@@ -618,13 +618,19 @@ func handoffBudgetCard(m *model) ggui.Widget {
 
 func (m *model) setHandoffBudget(tokens int) {
 	tokens = transcript.NormalizeHandoffBudget(tokens)
-	m.HandoffBudget.Set(tokens)
-	m.cfg.Handoff.BudgetTokens = tokens
-	next, err := withP2POnDisk(*m.cfg)
-	if err == nil {
-		err = config.Save(&next)
+	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.Handoff.BudgetTokens = tokens
+		doc.MarkSection("handoff")
+		return config.MergeReport{}, nil
+	})
+	if err != nil {
+		if m.toaster != nil {
+			m.toaster.Push(ui.Toast(T("Could not save settings"), fmt.Sprintf("%v", err)).Destructive())
+		}
+		return
 	}
-	if err != nil && m.toaster != nil {
-		m.toaster.Push(ui.Toast(T("Could not save settings"), fmt.Sprintf("%v", err)).Destructive())
+	m.applyImmediateSave(res)
+	if res.Changed && m.link != nil {
+		m.link.pollNow()
 	}
 }

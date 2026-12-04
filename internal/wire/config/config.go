@@ -700,25 +700,23 @@ func saveConfig(cfg *Config, preserveDaemonOwned bool) error {
 	}
 	defer unlock()
 
+	beforeDoc, err := ReadDocument(path)
+	if err != nil {
+		if preserveDaemonOwned {
+			return fmt.Errorf("parse existing %s: %w", path, err)
+		}
+		beforeDoc = nil
+	}
+
 	toWrite := cfg
-	if preserveDaemonOwned && cfg != nil {
-		existing, err := os.ReadFile(path)
-		if err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("read existing %s: %w", path, err)
+	if preserveDaemonOwned && cfg != nil && beforeDoc != nil && beforeDoc.Exists {
+		if derr := beforeDoc.SectionError("decision"); derr != nil {
+			return fmt.Errorf("parse existing %s: %w", path, derr)
 		}
-		if err == nil {
-			var onDisk struct {
-				Decision  Decision  `json:"decision"`
-				TextModel TextModel `json:"text_model"`
-			}
-			if uerr := json.Unmarshal(existing, &onDisk); uerr != nil {
-				return fmt.Errorf("parse existing %s: %w", path, uerr)
-			}
-			cp := *cfg
-			cp.Decision = onDisk.Decision
-			cp.TextModel = onDisk.TextModel.Clone()
-			toWrite = &cp
-		}
+		cp := *cfg
+		cp.Decision = cloneDecisionValue(beforeDoc.Config.Decision)
+		cp.TextModel = beforeDoc.Config.TextModel.Clone()
+		toWrite = &cp
 	}
 	body, err := json.MarshalIndent(toWrite, "", "  ")
 	if err != nil {
@@ -726,8 +724,19 @@ func saveConfig(cfg *Config, preserveDaemonOwned bool) error {
 	}
 	// A save is the user's: what it changes of a consumer of secret
 	// references is theirs to grant, whatever a peer's sync did before.
-	approveLocalEdits(path, toWrite)
+	updateSecretGrants(filepath.Dir(path), beforeDoc, toWrite, nil, nil)
 	return fsutil.Write(path, append(body, '\n'))
+}
+
+func cloneDecisionValue(d Decision) Decision {
+	if len(d.Models) > 0 {
+		m := make(map[string]string, len(d.Models))
+		for k, v := range d.Models {
+			m[k] = v
+		}
+		d.Models = m
+	}
+	return d
 }
 
 func newNodeID() string {

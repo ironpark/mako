@@ -397,9 +397,9 @@ func projectDirsSection(m *model) ggui.Widget {
 		if p == "" {
 			return
 		}
-		cur := slices.Clone(ggui.Peek(m.ProjectDirs))
-		m.setProjectDirs(append(cur, p))
-		draft.Set("")
+		if m.addProjectDir(p) {
+			draft.Set("")
+		}
 	}
 	browseAdd := ui.Button(T("Browse…"), func() {
 		start := ""
@@ -427,19 +427,11 @@ func projectDirsSection(m *model) ggui.Widget {
 					Pad(1, 6).Border(1, skin.BorderAccent).Radius(4))
 			} else {
 				cells = append(cells, ui.Button(T("Set default"), func() {
-					cur := slices.Clone(ggui.Peek(m.ProjectDirs))
-					if idx < len(cur) {
-						chosen := cur[idx]
-						cur = append([]string{chosen}, slices.Delete(cur, idx, idx+1)...)
-						m.setProjectDirs(cur)
-					}
+					m.setDefaultProjectDir(d)
 				}).Ghost().Pad(2, 6).Radius(5))
 			}
 			cells = append(cells, iconButton("x", Tf("Remove %s", prettyPath(d)), func() {
-				cur := slices.Clone(ggui.Peek(m.ProjectDirs))
-				if idx < len(cur) {
-					m.setProjectDirs(slices.Delete(cur, idx, idx+1))
-				}
+				m.removeProjectDir(d)
 			}))
 			rows = append(rows, widget.Box(widget.Row(cells...).Gap(8).Align(widget.AlignCenter)).
 				Pad(6, 10).Radius(7).Fill(skin.Surface2))
@@ -705,6 +697,6 @@ func aboutSettings(m *model) ggui.Widget {
 
 // hostDirty reports whether the drafts hold anything to save, or revert.
 func (m *model) hostDirty(host hostDraft, agents []agentDraft) bool {
-	read := draftFrom(m.cfg)
-	return p2pAsRead(host, read) != read || !sameAgents(agents, draftAgents(m.cfg.Agents))
+	read := draftFrom(&m.formBase.Config)
+	return hostAsRead(host, read) != read || !sameAgentsAgainstBase(agents, draftAgents(m.formBase.Config.Agents))
 }

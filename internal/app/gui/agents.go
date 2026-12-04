@@ -32,11 +32,12 @@ import (
 // stays comparable. ID keeps a row's editor in place while its name is
 // typed.
 type agentDraft struct {
-	ID                 int
-	Agent, Profile     string
-	Description        string
-	Command, Args, Env string
-	ReplaceArgs        bool // profile: overwrite agent base flags instead of appending
+	ID                     int
+	Agent, Profile         string
+	OrigAgent, OrigProfile string // identity read from base ("" for newly added rows)
+	Description            string
+	Command, Args, Env     string
+	ReplaceArgs            bool // profile: overwrite agent base flags instead of appending
 	// Enabled is "on" or "off" as the user set it, or "" for while the
 	// program is installed.
 	Enabled   string
@@ -82,8 +83,8 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			agentPerm = agentspec.PermissionYOLO
 		}
 		d := agentDraft{
-			ID: len(out) + 1, Agent: name,
-			Command: agentspec.JoinArgs(a.Command), Args: agentspec.JoinArgs(agentArgs), Env: envText(a.Env),
+			ID: len(out) + 1, Agent: name, OrigAgent: name,
+			Command: agentspec.JoinArgs(a.Command), Args: agentspec.JoinArgs(agentArgs), Env: agentspec.FormatEnv(a.Env),
 			Model: a.Model, Effort: a.Effort, Fast: boolOptionString(a.Fast), Permission: agentPerm,
 			AllowAgent: a.AgentAllowed(), AllowTemplate: a.TemplateAllowed(),
 			ClaudeCommitSignature:  a.Claude.CommitSignature,
@@ -123,8 +124,8 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 				}
 			}
 			d := agentDraft{
-				ID: len(out) + 1, Agent: name, Profile: p.Name, IsProfile: true,
-				Description: p.Description, Args: agentspec.JoinArgs(pArgs), ReplaceArgs: p.ReplaceArgs, Env: envText(p.Env),
+				ID: len(out) + 1, Agent: name, OrigAgent: name, Profile: p.Name, OrigProfile: p.Name, IsProfile: true,
+				Description: p.Description, Args: agentspec.JoinArgs(pArgs), ReplaceArgs: p.ReplaceArgs, Env: agentspec.FormatEnv(p.Env),
 				Model: p.Model, Effort: p.Effort, Fast: boolOptionString(p.Fast), Permission: profPerm,
 				AllowAgent: p.AgentAllowed(), AllowTemplate: p.TemplateAllowed(),
 				ClaudeCommitSignature:  p.Claude.CommitSignature,
@@ -141,41 +142,74 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 	return out
 }
 
-// sameAgents compares two drafts by what they say, not by their rows' IDs.
+// sameAgents compares two drafts by what they say, not by their rows' IDs or
+// origin markers.
 func sameAgents(a, b []agentDraft) bool {
 	return slices.EqualFunc(a, b, func(x, y agentDraft) bool {
-		x.ID, y.ID = 0, 0
-		return x == y
+		return canonicalAgentRow(x) == canonicalAgentRow(y)
 	})
+}
+
+// sameAgentsAgainstBase reports whether rows hold no edits or renames relative
+// to baseRows.
+func sameAgentsAgainstBase(rows, baseRows []agentDraft) bool {
+	if len(rows) != len(baseRows) {
+		return false
+	}
+	for i := range rows {
+		r := rows[i]
+		if !r.IsProfile && r.OrigAgent != "" && strings.TrimSpace(r.Agent) != r.OrigAgent {
+			return false
+		}
+		if r.IsProfile && r.OrigProfile != "" && strings.TrimSpace(r.Profile) != r.OrigProfile {
+			return false
+		}
+		if canonicalAgentRow(r) != canonicalAgentRow(baseRows[i]) {
+			return false
+		}
+	}
+	return true
 }
 
 // applyAgents reads a draft back into agents, or names the first field it
 // cannot read.
 func applyAgents(rows []agentDraft) (map[string]agentspec.Agent, error) {
+	out, _, err := applyAgentsWithRenames(rows)
+	return out, err
+}
+
+func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, config.AgentsMergeOptions, error) {
 	out := map[string]agentspec.Agent{}
+	opts := config.AgentsMergeOptions{
+		ProfileRenames: map[string][]config.Rename{},
+	}
 	for _, r := range rows {
 		if r.IsProfile {
 			continue
 		}
-		if !agentspec.ValidName(r.Agent) {
-			return nil, fmt.Errorf(T("agent %q: a name has no spaces or colons"), r.Agent)
+		agentName := strings.TrimSpace(r.Agent)
+		if !agentspec.ValidName(agentName) {
+			return nil, opts, fmt.Errorf(T("agent %q: a name has no spaces or colons"), r.Agent)
+		}
+		if r.OrigAgent != "" && r.OrigAgent != agentName {
+			opts.AgentRenames = append(opts.AgentRenames, config.Rename{From: r.OrigAgent, To: agentName})
 		}
 		command, err := agentspec.SplitArgs(r.Command)
 		if err != nil {
-			return nil, fmt.Errorf(T("%s, command: %v"), r.Agent, err)
+			return nil, opts, fmt.Errorf(T("%s, command: %v"), agentName, err)
 		}
-		if _, builtin := agentspec.Builtin[r.Agent]; len(command) == 0 && !builtin {
-			return nil, fmt.Errorf(T("%s needs a command"), r.Agent)
+		if _, builtin := agentspec.Builtin[agentName]; len(command) == 0 && !builtin {
+			return nil, opts, fmt.Errorf(T("%s needs a command"), agentName)
 		}
 		args, err := agentspec.SplitArgs(r.Args)
 		if err != nil {
-			return nil, fmt.Errorf(T("%s, flags: %v"), r.Agent, err)
+			return nil, opts, fmt.Errorf(T("%s, flags: %v"), agentName, err)
 		}
-		env, err := parseEnv(r.Env)
+		env, err := parseEnvLocalized(r.Env)
 		if err != nil {
-			return nil, fmt.Errorf(T("%s, environment: %v"), r.Agent, err)
+			return nil, opts, fmt.Errorf(T("%s, environment: %v"), agentName, err)
 		}
-		args, lifted := agentspec.LiftYoloArgs(r.Agent, args)
+		args, lifted := agentspec.LiftYoloArgs(agentName, args)
 		perm := strings.TrimSpace(r.Permission)
 		if perm == agentspec.PermissionDefault {
 			perm = ""
@@ -212,7 +246,7 @@ func applyAgents(rows []agentDraft) (map[string]agentspec.Agent, error) {
 			}
 		}
 		if err := a.ValidateProtocol(); err != nil {
-			return nil, fmt.Errorf(T("%s, protocol: %v"), r.Agent, err)
+			return nil, opts, fmt.Errorf(T("%s, protocol: %v"), agentName, err)
 		}
 		if a.Sandbox == agentspec.SandboxOff {
 			a.Sandbox = ""
@@ -229,35 +263,43 @@ func applyAgents(rows []agentDraft) (map[string]agentspec.Agent, error) {
 			off := false
 			a.AllowTemplate = &off
 		}
-		out[r.Agent] = a
+		out[agentName] = a
 	}
 	for _, r := range rows {
 		if !r.IsProfile {
 			continue
 		}
-		where := r.Agent + ":" + r.Profile
-		if !agentspec.ValidName(r.Profile) {
-			return nil, fmt.Errorf(T("%s has a profile named %q: a name has no spaces or colons"), r.Agent, r.Profile)
+		agentName := strings.TrimSpace(r.Agent)
+		profName := strings.TrimSpace(r.Profile)
+		where := agentName + ":" + profName
+		if !agentspec.ValidName(profName) {
+			return nil, opts, fmt.Errorf(T("%s has a profile named %q: a name has no spaces or colons"), agentName, r.Profile)
 		}
-		a := out[r.Agent]
-		if _, dup := a.Profile(r.Profile); dup {
-			return nil, fmt.Errorf(T("%s has two profiles named %s"), r.Agent, r.Profile)
+		a := out[agentName]
+		if _, dup := a.Profile(profName); dup {
+			return nil, opts, fmt.Errorf(T("%s has two profiles named %s"), agentName, profName)
+		}
+		if r.OrigProfile != "" && r.OrigProfile != profName {
+			opts.ProfileRenames[agentName] = append(opts.ProfileRenames[agentName], config.Rename{
+				From: r.OrigProfile,
+				To:   profName,
+			})
 		}
 		args, err := agentspec.SplitArgs(r.Args)
 		if err != nil {
-			return nil, fmt.Errorf(T("%s, flags: %v"), where, err)
+			return nil, opts, fmt.Errorf(T("%s, flags: %v"), where, err)
 		}
-		env, err := parseEnv(r.Env)
+		env, err := parseEnvLocalized(r.Env)
 		if err != nil {
-			return nil, fmt.Errorf(T("%s, environment: %v"), where, err)
+			return nil, opts, fmt.Errorf(T("%s, environment: %v"), where, err)
 		}
-		args, lifted := agentspec.LiftYoloArgs(r.Agent, args)
+		args, lifted := agentspec.LiftYoloArgs(agentName, args)
 		perm := strings.TrimSpace(r.Permission)
 		if perm == "" && lifted {
 			perm = agentspec.PermissionYOLO
 		}
 		p := agentspec.Profile{
-			Name:        r.Profile,
+			Name:        profName,
 			Description: r.Description,
 			Args:        args,
 			ReplaceArgs: r.ReplaceArgs,
@@ -295,39 +337,24 @@ func applyAgents(rows []agentDraft) (map[string]agentspec.Agent, error) {
 			p.ContextServers = &ids
 		}
 		a.Profiles = append(a.Profiles, p)
-		out[r.Agent] = a
+		out[agentName] = a
 	}
-	return out, nil
+	return out, opts, nil
 }
 
-// envText writes an environment as NAME=value lines, sorted.
-func envText(env map[string]string) string {
-	var b strings.Builder
-	for _, k := range slices.Sorted(maps.Keys(env)) {
-		fmt.Fprintf(&b, "%s=%s\n", k, env[k])
+func parseEnvLocalized(s string) (map[string]string, error) {
+	env, err := agentspec.ParseEnv(s)
+	if err == nil {
+		return env, nil
 	}
-	return strings.TrimSuffix(b.String(), "\n")
-}
-
-// parseEnv reads NAME=value lines; blank lines and # comments are skipped.
-func parseEnv(s string) (map[string]string, error) {
-	var env map[string]string
-	for i, line := range strings.Split(s, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
+	var perr *agentspec.EnvParseError
+	if errors.As(err, &perr) {
+		if perr.Unclosed != 0 {
+			return nil, fmt.Errorf(T("line %d: unterminated %c quote"), perr.Line, perr.Unclosed)
 		}
-		k, v, ok := strings.Cut(line, "=")
-		k = strings.TrimSpace(k)
-		if !ok || k == "" || strings.ContainsAny(k, " \t") {
-			return nil, fmt.Errorf(T("line %d: write it as NAME=value"), i+1)
-		}
-		if env == nil {
-			env = map[string]string{}
-		}
-		env[k] = v
+		return nil, fmt.Errorf(T("line %d: write it as NAME=value"), perr.Line)
 	}
-	return env, nil
+	return nil, err
 }
 
 // targetLabel shows a launch target as the pickers and tabs name it.
@@ -440,7 +467,7 @@ func (m *model) addProfile(agent string) {
 	for n := 2; taken[name]; n++ {
 		name = "profile" + strconv.Itoa(n)
 	}
-	row := agentDraft{ID: m.nextAgentID(), Agent: agent, Profile: name, IsProfile: true, AllowAgent: true, AllowTemplate: true}
+	row := agentDraft{ID: m.nextAgentID(), Agent: agent, OrigAgent: agent, Profile: name, IsProfile: true, AllowAgent: true, AllowTemplate: true}
 	m.AgentDraft.Set(slices.Insert(rows, at, row))
 }
 
@@ -582,12 +609,7 @@ func builtinMCPCard(m *model) ggui.Widget {
 	on := ggui.Bind(func() bool {
 		return m.ext.MCPServers.Get()["mako"].On()
 	}, func(v bool) {
-		next := ggui.Peek(m.ext.MCPServers)["mako"]
-		next.Enabled = nil
-		if !v {
-			next.Enabled = &v
-		}
-		m.saveMCPServer("mako", next)
+		m.setMCPServerEnabled("mako", v)
 	})
 	return card(row(
 		T("Built-in Mako MCP"),
