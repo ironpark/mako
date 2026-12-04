@@ -351,7 +351,9 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	info := e.Info
 	spec := session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(), Project: info.GetProject(), WorkDir: e.WorkDir, Worktree: info.GetWorktree(),
 		Env: pty.meta.TranscriptEnv, RunID: e.RunID, OnChange: d.pokeStatus,
-		OnResumeHint: func(h *resume.Hint) { d.persistResumeHint(id, h) }, InitialResumeHint: e.ResumeHint.Clone(), Restored: e.Restored}
+		LifecycleEventWanted: d.pluginLifecycleWanted,
+		OnLifecycleEvent:     d.pluginLifecycleEvent,
+		OnResumeHint:         func(h *resume.Hint) { d.persistResumeHint(id, h) }, InitialResumeHint: e.ResumeHint.Clone(), Restored: e.Restored}
 	if d.coreBinary != "" {
 		spec.Spawner = d.sessionSpawner(run)
 	}
@@ -448,6 +450,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	release := d.restoreSessionTokens(run, e, launch, pty.meta)
 	done := d.wireLiveSessionLocked(s, e)
 	d.sessionMu.Unlock()
+	d.pluginSessionStarted(s)
 	d.postWireLiveSession(s, e, func() {
 		if bridge != nil {
 			bridge.Close()
@@ -723,7 +726,9 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		b.coreMeta = *e.ACP
 	}
 	b.protoVersion, b.acpSessionID = b.coreMeta.ProtocolVersion, b.coreMeta.AgentSessionID
-	s, err := session.StartHeadless(session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: b.agentName, Profile: b.profile, Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus, OnClose: b.Close, OnDetach: b.Detach})
+	s, err := session.StartHeadless(session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: b.agentName, Profile: b.profile, Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
+		LifecycleEventWanted: d.pluginLifecycleWanted,
+		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach})
 	if err != nil {
 		b.cancel()
 		return false, err
@@ -790,6 +795,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 	d.setACPBridge(id, b)
 	done := d.wireLiveSessionLocked(s, e)
 	d.sessionMu.Unlock()
+	d.pluginSessionStarted(s)
 	d.postWireLiveSession(s, e, func() {
 		_ = b.Close()
 		d.removeACPBridge(id, b)

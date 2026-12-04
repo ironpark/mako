@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -49,6 +50,49 @@ func (d *Daemon) pluginTranscript(_ context.Context, id string, before int64) (*
 	return chat, before, err
 }
 
+var lifecycleTopics = map[session.LifecycleEventKind]string{
+	session.LifecycleStatus:            plugin.TopicSessionStatus,
+	session.LifecycleTurnCompleted:     plugin.TopicSessionTurnCompleted,
+	session.LifecycleApprovalRequested: plugin.TopicSessionApprovalRequested,
+}
+
+func (d *Daemon) pluginLifecycleWanted(kind session.LifecycleEventKind) bool {
+	return d.plugins != nil && d.plugins.TopicWanted(lifecycleTopics[kind])
+}
+
+// Session calls this after accepting the report and checking interest.
+func (d *Daemon) pluginLifecycleEvent(ev session.LifecycleEvent) {
+	d.plugins.OnSessionLifecycle(plugin.SessionLifecycleEvent{
+		Topic: lifecycleTopics[ev.Kind], Session: ev.Session, PreviousStatus: ev.PreviousStatus,
+		TurnID: ev.TurnID, ApprovalID: ev.ApprovalID, ApprovalTool: ev.ApprovalTool,
+	})
+}
+
+// Registration, exit and sleep have their own commit points in the daemon.
+// Take a snapshot only while a consumer is interested in that topic.
+func (d *Daemon) publishPluginSession(topic string, snapshot func() *protocol.SessionInfo) {
+	if d.plugins != nil && d.plugins.TopicWanted(topic) {
+		d.plugins.OnSessionLifecycle(plugin.SessionLifecycleEvent{Topic: topic, Session: snapshot()})
+	}
+}
+
+func (d *Daemon) pluginSessionStarted(s *session.Session) {
+	d.publishPluginSession(plugin.TopicSessionStarted, func() *protocol.SessionInfo {
+		info := s.Info()
+		// A short-lived child can exit before registration finishes.
+		info.State, info.ExitCode = protocol.StateRunning, nil
+		return info
+	})
+}
+
+func (d *Daemon) pluginSessionExited(s *session.Session) {
+	// Sleep and in-place handoff unregister the live generation before
+	// closing it. Only the registered session's exit ends that session.
+	if registered, _ := d.sessions.get(s.ID()); registered == s {
+		d.publishPluginSession(plugin.TopicSessionEnded, s.Info)
+	}
+}
+
 // feedPluginEvents tells the plugins what happens to this node's sessions,
 // while one is subscribed: their listing each time the notifier says the
 // sessions changed, as it tells the front-ends, and a message for an
@@ -86,7 +130,7 @@ func (d *Daemon) feedPluginEvents(ctx context.Context) {
 
 // pluginMessage tells the plugins of a message left for an agent.
 func (d *Daemon) pluginMessage(msg agentMessage) {
-	if d.plugins != nil {
+	if d.plugins != nil && d.plugins.TopicWanted(plugin.TopicSessionMessage) {
 		d.plugins.AgentMessage(msg.ID, msg.From, msg.To, msg.Text, msg.Note)
 	}
 }

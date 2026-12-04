@@ -83,9 +83,9 @@ func (d *Daemon) blockSource(name string) (blockSource, error) {
 	return nil, fmt.Errorf("%q is no plugin's or agent's block", name)
 }
 
-// startPlugins makes the manager of the plugins in dir, and runs it until
-// ctx ends.
-func (d *Daemon) startPlugins(ctx context.Context, dir string) (done <-chan struct{}) {
+// configurePlugins creates the manager before any restored session can
+// report a lifecycle event. Plugin execution starts after core recovery.
+func (d *Daemon) configurePlugins(dir string) {
 	d.pluginsDir = filepath.Join(dir, "plugins")
 	pluginDataDir := filepath.Join(dir, "plugin-data")
 	prompttmpl.SetCacheDir(filepath.Join(pluginDataDir, ".compiled", "_qngg"))
@@ -131,6 +131,12 @@ func (d *Daemon) startPlugins(ctx context.Context, dir string) (done <-chan stru
 		NetTest:  testhooks.NetTest(),
 	})
 	d.store.Attach(d.plugins)
+}
+
+func (d *Daemon) startPlugins(ctx context.Context, dir string) (done <-chan struct{}) {
+	if d.plugins == nil {
+		d.configurePlugins(dir)
+	}
 	// What a daemon stopped midway through an install left is settled
 	// before the folder is first read.
 	d.store.Reconcile()

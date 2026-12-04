@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -796,6 +797,7 @@ func (d *Daemon) startACPSession(
 	previous savedSession,
 	existed bool,
 	parent, parentNode, pluginID string,
+	installID uint64,
 	pinnedRepo, pinnedRemote *string,
 	extraDirs []string,
 	sandboxHome string,
@@ -856,19 +858,21 @@ func (d *Daemon) startACPSession(
 
 	var bridgeRef atomic.Pointer[acpBridge]
 	s, err := session.StartHeadless(session.Spec{
-		ID:       id,
-		NodeID:   d.config().NodeID,
-		Agent:    req.GetAgent(),
-		Profile:  req.GetProfile(),
-		Project:  req.GetProject(),
-		Command:  launch.Command,
-		Shown:    launch.Shown,
-		Env:      launch.Env,
-		Cols:     uint16(req.GetCols()),
-		Rows:     uint16(req.GetRows()),
-		Worktree: req.GetWorktree(),
-		OnChange: d.pokeStatus,
-		Caps:     acp.Caps,
+		ID:                   id,
+		NodeID:               d.config().NodeID,
+		Agent:                req.GetAgent(),
+		Profile:              req.GetProfile(),
+		Project:              req.GetProject(),
+		Command:              launch.Command,
+		Shown:                launch.Shown,
+		Env:                  launch.Env,
+		Cols:                 uint16(req.GetCols()),
+		Rows:                 uint16(req.GetRows()),
+		Worktree:             req.GetWorktree(),
+		OnChange:             d.pokeStatus,
+		LifecycleEventWanted: d.pluginLifecycleWanted,
+		OnLifecycleEvent:     d.pluginLifecycleEvent,
+		Caps:                 acp.Caps,
 		OnDetach: func() error {
 			if b := bridgeRef.Load(); b != nil {
 				return b.Detach()
@@ -897,10 +901,12 @@ func (d *Daemon) startACPSession(
 	// ACP agents that initialize MCP servers synchronously during session/new
 	// can complete the handshake immediately.
 	d.sessions.add(s)
+	d.pluginSessionStarted(s)
 	peer := d.projectAgents.activate(s)
 	rollbackSession := func() {
 		d.sessions.remove(id)
 		_ = s.Close()
+		d.publishPluginSession(plugin.TopicSessionEnded, s.Info)
 		cleanup()
 	}
 
@@ -909,7 +915,8 @@ func (d *Daemon) startACPSession(
 	entry.Info, entry.Request = s.Info(), req
 	entry.Info.Command = nil
 	entry.TranscriptPath = transcriptPath
-	entry.ParentID, entry.ParentNodeID, entry.PluginID = parent, parentNode, pluginID
+	entry.ParentID, entry.ParentNodeID = parent, parentNode
+	entry.PluginID, entry.PluginInstallID = pluginID, installID
 	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
 	if d.coreBinary != "" {
 		entry.Intent = "starting"

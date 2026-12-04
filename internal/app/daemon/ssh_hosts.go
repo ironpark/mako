@@ -1242,22 +1242,24 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	defer d.endStart(id)
 
 	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	s, err := session.Start(session.Spec{
-		ID:       id,
-		NodeID:   nodeID,
-		Agent:    req.GetAgent(),
-		Profile:  req.GetProfile(),
-		Project:  req.GetProject(),
-		Command:  argv,
-		Shown:    shown,
-		Cols:     uint16(req.GetCols()),
-		Rows:     uint16(req.GetRows()),
-		Worktree: req.GetWorktree(),
-		Remote:   true,
-		OnChange: d.pokeStatus,
+		ID:                   id,
+		NodeID:               nodeID,
+		Agent:                req.GetAgent(),
+		Profile:              req.GetProfile(),
+		Project:              req.GetProject(),
+		Command:              argv,
+		Shown:                shown,
+		Cols:                 uint16(req.GetCols()),
+		Rows:                 uint16(req.GetRows()),
+		Worktree:             req.GetWorktree(),
+		Remote:               true,
+		OnChange:             d.pokeStatus,
+		LifecycleEventWanted: d.pluginLifecycleWanted,
+		OnLifecycleEvent:     d.pluginLifecycleEvent,
 	})
 	if err != nil {
+		d.sessionMu.Unlock()
 		return nil, err
 	}
 	prev, existed := d.saved[id]
@@ -1286,6 +1288,16 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	if err := d.saveSessionsLocked(); err != nil {
 		d.log.Warn("save ssh session failed", "id", id, "err", err)
 	}
+	done := d.registerSessionCleanup(s)
+	d.sessionMu.Unlock()
+	d.pluginSessionStarted(s)
+	go func() {
+		defer d.finishSessionCleanup(s, done)
+		<-s.Done()
+		if !s.Detached() && !s.TransportLost() {
+			d.pluginSessionExited(s)
+		}
+	}()
 	return s, nil
 }
 

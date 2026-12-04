@@ -436,6 +436,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.projectAgents.bindTokenDir(run); err != nil {
 		return err
 	}
+	d.configurePlugins(dir)
 	// Stage 3. Recover controllers before collecting any credentials.
 	// Also scan the pre-unification $TMPDIR fallback directory if it already
 	// exists and is user-owned, so upgrading a running daemon with a long

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -41,6 +42,10 @@ func (a pluginAgents) Send(id, sessionID, text string) (uint64, error) {
 
 func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStart) (string, error) {
 	d := a.d
+	installID := d.plugins.CurrentInstallID(id)
+	if d.plugins != nil && installID == 0 {
+		return "", fmt.Errorf("cannot identify installation of plugin %q", id)
+	}
 	if req.Background {
 		if err := d.checkRepoTrustForBackground(req.Root); err != nil {
 			return "", err
@@ -116,7 +121,7 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 			d.sessionMu.Unlock()
 		}()
 	}
-	child, err := d.startSessionAs(ctx, sid, open, parent)
+	child, err := d.startSessionWithOwner(ctx, sid, open, parent, "", plugin.ParentOfInstall(id, installID))
 	if err != nil {
 		return "", err
 	}
@@ -128,13 +133,6 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 			}
 		}
 	}
-	d.sessionMu.Lock()
-	if entry, ok := d.saved[child.ID()]; ok {
-		entry.PluginID = id
-		d.saved[child.ID()] = entry
-		_ = d.saveSessionsLocked()
-	}
-	d.sessionMu.Unlock()
 	if req.Name != "" {
 		if _, err := d.renameSession(child.ID(), req.Name); err != nil {
 			d.log.Warn("plugin's agent not named", "plugin", id, "session", child.ID(), "err", err)
@@ -218,8 +216,14 @@ func (a pluginAgents) SessionSecurity(sessionID string) (yolo bool, sandbox stri
 	return yolo, sandbox
 }
 
-func isPluginOwned(saved savedSession, pluginID string) bool {
-	return saved.PluginID == pluginID || saved.ParentID == plugin.ParentOf(pluginID)
+func isPluginOwned(saved savedSession, pluginID string, installID uint64) bool {
+	parent, parentInstall, _ := plugin.ParseParentInstall(saved.ParentID)
+	owner := cmp.Or(saved.PluginID, parent)
+	generation := saved.PluginInstallID
+	if generation == 0 && parent == owner {
+		generation = parentInstall
+	}
+	return owner != "" && owner == pluginID && (generation == 0 || generation == installID)
 }
 
 func (a pluginAgents) Stop(id, sessionID string) error {
@@ -227,7 +231,7 @@ func (a pluginAgents) Stop(id, sessionID string) error {
 	d.sessionMu.Lock()
 	saved, ok := d.saved[sessionID]
 	d.sessionMu.Unlock()
-	if !ok || !isPluginOwned(saved, id) {
+	if !ok || !isPluginOwned(saved, id, d.plugins.CurrentInstallID(id)) {
 		return errors.New("a plugin stops only the agents it started")
 	}
 	return d.closeSession(sessionID)
@@ -235,11 +239,12 @@ func (a pluginAgents) Stop(id, sessionID string) error {
 
 func (a pluginAgents) Running(id string) int {
 	d := a.d
+	installID := d.plugins.CurrentInstallID(id)
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
 	n := 0
 	for sid, saved := range d.saved {
-		if !isPluginOwned(saved, id) {
+		if !isPluginOwned(saved, id, installID) {
 			continue
 		}
 		if s, ok := d.sessions.get(sid); ok && s.Info().GetState() != protocol.StateExited {

@@ -25,6 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
@@ -43,17 +44,18 @@ type savedSession struct {
 	Intent     string `json:"intent,omitempty"`
 	AgentPID   int    `json:"agent_pid,omitempty"`
 
-	Info           *protocol.SessionInfo
-	Request        *protocol.OpenSession
-	TranscriptPath string
-	ACPSessionID   string
-	ACP            *corewire.ACPMeta
-	ACPInit        json.RawMessage
-	ParentID       string
-	ParentNodeID   string
-	PluginID       string
-	PinnedRepo     *string
-	PinnedRemote   *string
+	Info            *protocol.SessionInfo
+	Request         *protocol.OpenSession
+	TranscriptPath  string
+	ACPSessionID    string
+	ACP             *corewire.ACPMeta
+	ACPInit         json.RawMessage
+	ParentID        string
+	ParentNodeID    string
+	PluginID        string
+	PluginInstallID uint64
+	PinnedRepo      *string
+	PinnedRemote    *string
 	// Sandbox is the sandbox the session ran in, which it runs in again
 	// whatever its agent's configuration says now: its agent's settings
 	// and conversations are in its sandbox home, and those of what it
@@ -125,6 +127,7 @@ type savedJSON struct {
 	ParentID         string               `json:"parent_session,omitempty"`
 	ParentNodeID     string               `json:"parent_node,omitempty"`
 	PluginID         string               `json:"plugin_id,omitempty"`
+	PluginInstallID  uint64               `json:"plugin_install_id,omitempty"`
 	PinnedRepo       *string              `json:"pinned_repo,omitempty"`
 	PinnedRemote     *string              `json:"pinned_remote,omitempty"`
 	Sandbox          string               `json:"sandbox,omitempty"`
@@ -154,7 +157,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 	return json.Marshal(savedJSON{
 		RunID: e.RunID, CodexRunID: e.CodexRunID, Intent: e.Intent, AgentPID: e.AgentPID,
 		Info: info, Request: req, TranscriptPath: e.TranscriptPath, ACPSessionID: e.ACPSessionID, ACP: e.ACP, ACPInit: e.ACPInit,
-		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID,
+		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID, PluginInstallID: e.PluginInstallID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox, Segments: e.Segments,
 		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
@@ -173,7 +176,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.ACPSessionID, e.ACP, e.ACPInit = raw.ACPSessionID, raw.ACP, raw.ACPInit
 	e.ParentID = raw.ParentID
 	e.ParentNodeID = raw.ParentNodeID
-	e.PluginID = raw.PluginID
+	e.PluginID, e.PluginInstallID = raw.PluginID, raw.PluginInstallID
 	e.PinnedRepo = raw.PinnedRepo
 	e.PinnedRemote = raw.PinnedRemote
 	e.Sandbox = raw.Sandbox
@@ -622,6 +625,11 @@ func (d *Daemon) startSessionAs(ctx context.Context, id string, req *protocol.Op
 }
 
 func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *protocol.OpenSession, parent, parentNode string) (_ *session.Session, err error) {
+	return d.startSessionWithOwner(ctx, id, req, parent, parentNode, "")
+}
+
+// owner is the spawning installation, independent of the visible session parent.
+func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *protocol.OpenSession, parent, parentNode, owner string) (_ *session.Session, err error) {
 	// Wait for any previous exited/slept session with the same ID to finish
 	// its exit cleanup (temp files, MCP peer, leased devices) before starting
 	// a replacement, or return the session if a concurrent caller already
@@ -832,14 +840,14 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 
 	d.sessionMu.Lock()
 	previous, existed := d.saved[id]
-	var pluginID string
+	pluginID, installID, _ := plugin.ParseParentInstall(owner)
 	var pinnedRepo, pinnedRemote *string
 	var parentProject string
 	var parentPinnedRepo, parentPinnedRemote *string
 	if existed {
 		parent = previous.ParentID
 		parentNode = previous.ParentNodeID
-		pluginID = previous.PluginID
+		pluginID, installID = previous.PluginID, previous.PluginInstallID
 		pinnedRepo = cloneStringPtr(previous.PinnedRepo)
 		pinnedRemote = cloneStringPtr(previous.PinnedRemote)
 	} else if parent != "" && parentNode == "" {
@@ -895,7 +903,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		return nil, err
 	}
 	if launch.IsACP() {
-		s, err := d.startACPSession(ctx, id, req, &launch, previous, existed, parent, parentNode, pluginID, pinnedRepo, pinnedRemote, extraDirs, sandboxHome)
+		s, err := d.startACPSession(ctx, id, req, &launch, previous, existed, parent, parentNode, pluginID, installID, pinnedRepo, pinnedRemote, extraDirs, sandboxHome)
 		if err != nil {
 			return nil, err
 		}
@@ -987,7 +995,8 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	entry.Info = &protocol.SessionInfo{Id: id, NodeId: spec.NodeID, Project: spec.Project, Agent: spec.Agent, Profile: spec.Profile, Worktree: spec.Worktree,
 		Name: previous.Info.GetName(), AutoTitle: previous.Info.GetAutoTitle(), Title: previous.Info.GetTitle(), ConversationId: conversationID, State: protocol.StateStopped}
 	entry.Request, entry.TranscriptPath = req, transcriptPath
-	entry.ParentID, entry.ParentNodeID, entry.PluginID = parent, parentNode, pluginID
+	entry.ParentID, entry.ParentNodeID = parent, parentNode
+	entry.PluginID, entry.PluginInstallID = pluginID, installID
 	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
 	entry.ForceFresh = false
 	if d.coreBinary != "" {
@@ -1070,6 +1079,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	spec.Command, spec.Shown, spec.Env = launch.Command, launch.Shown, launch.Env
 	spec.WorkDir = resumeWorkDir
 	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(id, h) }
+	spec.LifecycleEventWanted, spec.OnLifecycleEvent = d.pluginLifecycleWanted, d.pluginLifecycleEvent
 	spec.OnUsageReport = d.sessionUsageReporter(req.GetAgent(), launch.Env, launch.Sandbox)
 	spec.InitialResumeHint = appliedHint.Clone()
 	spec.Restored = appliedHint != nil
@@ -1121,6 +1131,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	// Strictly OUTSIDE d.sessionMu: post-start notifications, worktree hooks,
 	// and lifecycle hooks may call back into plugin/session readers that take
 	// d.sessionMu.
+	d.pluginSessionStarted(s)
 	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
 	d.postWireLiveSession(s, entry, cleanup, cleanupDone)
 	if pendingSetup != nil && launch.Sandbox == "" {
@@ -1170,6 +1181,7 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 			d.sessions.removeIf(id, s)
 			return
 		}
+		d.pluginSessionExited(s)
 		if entry.Sandbox == "" && s.EndUntold() {
 			d.sessionEndHooks(s)
 		}
@@ -1613,6 +1625,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	}
 	d.endSessionSecrets(id)
 	d.live.forget(id)
+	d.publishPluginSession(plugin.TopicSessionSlept, func() *protocol.SessionInfo { return proto.CloneOf(next.Info) })
 	d.log.Info("session asleep", "id", id, "agent", info.GetAgent())
 	return proto.CloneOf(next.Info), nil
 }
@@ -1627,16 +1640,21 @@ func (d *Daemon) resumeSession(ctx context.Context, id string) (*session.Session
 		return nil, err
 	}
 	defer release()
-	d.sessionMu.Lock()
 	s, live := d.sessions.get(id)
+	var info *protocol.SessionInfo
+	if live {
+		info = s.Info()
+		if info.GetState() != protocol.StateExited {
+			return s, nil
+		}
+		// Let the exited generation finish its journal and lifecycle
+		// notifications before removing it. switchGuard serializes resumes.
+		d.waitSessionCleanup(s)
+	}
+	d.sessionMu.Lock()
 	entry, kept := d.saved[id]
 	transitionedToStopped := false
 	if live {
-		info := s.Info()
-		if info.GetState() != protocol.StateExited {
-			d.sessionMu.Unlock()
-			return s, nil
-		}
 		if !kept {
 			d.sessionMu.Unlock()
 			return nil, fmt.Errorf("session %q has no saved launch to resume", id)
