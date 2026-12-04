@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v gofmt >/dev/null 2>&1; then
+  echo "pre-commit: gofmt not found on PATH; skipping Go formatting" >&2
+  exit 0
+fi
+
+reformatted=()
+partial_unformatted=()
+
+while IFS= read -r -d '' file; do
+  [ -f "$file" ] || continue
+
+  if git diff --quiet -- "$file"; then
+    # Working tree matches the staged index: safe to auto-format and re-stage.
+    if [ -n "$(gofmt -l "$file")" ]; then
+      gofmt -w "$file"
+      git add -- "$file"
+      reformatted+=("$file")
+    fi
+  else
+    # File has unstaged edits: verify the staged blob without auto-staging
+    # unstaged working-tree hunks.
+    if ! diff -q <(git show ":$file") <(git show ":$file" | gofmt) >/dev/null 2>&1; then
+      partial_unformatted+=("$file")
+    fi
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACM -z -- '*.go')
+
+if [ "${#reformatted[@]}" -gt 0 ]; then
+  printf 'pre-commit: formatted and re-staged %d Go file(s):\n' "${#reformatted[@]}" >&2
+  printf '  %s\n' "${reformatted[@]}" >&2
+fi
+
+if [ "${#partial_unformatted[@]}" -gt 0 ]; then
+  echo "pre-commit: partially staged Go file(s) need gofmt (refusing to auto-stage unstaged hunks):" >&2
+  printf '  %s\n' "${partial_unformatted[@]}" >&2
+  echo "Run 'gofmt -w <file>' and re-stage, or commit the whole file." >&2
+  exit 1
+fi
