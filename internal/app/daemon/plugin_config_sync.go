@@ -467,9 +467,7 @@ func (d *Daemon) applyPendingPluginSettings() {
 	if d.ctx == nil || d.ctx.Err() != nil || d.plugins == nil || d.store == nil || !d.syncsPlugins() {
 		return
 	}
-	if !d.pluginConfigSync.applyMu.TryLock() {
-		return
-	}
+	d.pluginConfigSync.applyMu.Lock()
 	defer d.pluginConfigSync.applyMu.Unlock()
 	if d.ctx.Err() != nil {
 		return
