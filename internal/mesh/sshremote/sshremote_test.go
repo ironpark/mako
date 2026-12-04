@@ -478,6 +478,7 @@ func TestEnsureRemoteMakodPreservesSocketAndAppendsLogs(t *testing.T) {
 	fakeMakod := filepath.Join(t.TempDir(), "fake-makod")
 	pidFile := filepath.Join(home, "fake.pid")
 	fakeBody := `#!/bin/sh
+[ "${1:-}" = "-print-paths" ] && exit 2
 echo "started-new-makod" >&2
 exec python3 -c 'import os,signal,socket,sys,time
 open(sys.argv[1], "w").write(str(os.getpid()))
@@ -578,6 +579,7 @@ func TestEnsureRemoteMakodLongHomeMatchesMakoenv(t *testing.T) {
 	fakeMakod := filepath.Join(t.TempDir(), "fake-makod")
 	pidFile := filepath.Join(base, "fake.pid")
 	fakeBody := `#!/bin/sh
+[ "${1:-}" = "-print-paths" ] && exit 2
 exec python3 -c 'import hashlib,os,signal,socket,sys
 open(sys.argv[1], "w").write(str(os.getpid()))
 d = os.environ["MAKO_HOME"]
@@ -686,6 +688,7 @@ func writeFakeMakodScript(t *testing.T, pidFile string) string {
 	t.Helper()
 	fakeMakod := filepath.Join(t.TempDir(), "fake-makod")
 	fakeBody := `#!/bin/sh
+[ "${1:-}" = "-print-paths" ] && exit 2
 exec python3 -c 'import hashlib,os,signal,socket,sys
 open(sys.argv[1], "w").write(str(os.getpid()))
 d = os.path.normpath(os.environ["MAKO_HOME"])
@@ -1188,4 +1191,138 @@ func TestStartDaemonTunnelStdioBridge(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestEnsureRemoteMakodHardeningAndParity(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell test")
+	}
+	if _, err := exec.LookPath("python3"); err != nil {
+		t.Skip("python3 required for fake unix socket listener")
+	}
+
+	t.Run("non_canonical_long_MAKO_HOME_matches_makoenv", func(t *testing.T) {
+		base, err := os.MkdirTemp("/tmp", "mako-nc-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(base) })
+		rawCfg := filepath.Join(base, strings.Repeat("n", 75)) + "//./sub"
+		wantSock, err := makoenv.SocketPath(rawCfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(filepath.Dir(wantSock)) })
+
+		pidFile := filepath.Join(base, "nc.pid")
+		fakeMakod := writeFakeMakodScript(t, pidFile)
+		cleanupFakePID(t, pidFile)
+
+		cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
+		cmd.Env = append(envWithout(os.Environ(), "MAKO_HOME", "TMPDIR"), "HOME="+base, "MAKO_HOME="+rawCfg)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("ensureRemoteMakodScript failed: %v\nout=%s", err, out)
+		}
+		if !strings.Contains(string(out), "SOCK="+wantSock) {
+			t.Fatalf("output = %q, want SOCK=%s", string(out), wantSock)
+		}
+	})
+
+	t.Run("symlink_MAKO_HOME_rejected_without_chmod_target", func(t *testing.T) {
+		base, err := os.MkdirTemp("/tmp", "mako-symcfg-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(base) })
+		victim := filepath.Join(base, "victim")
+		if err := os.MkdirAll(victim, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(victim, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		linkCfg := filepath.Join(base, "linkcfg")
+		if err := os.Symlink(victim, linkCfg); err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript("/usr/bin/true"))
+		cmd.Env = append(envWithout(os.Environ(), "MAKO_HOME", "TMPDIR"), "HOME="+base, "MAKO_HOME="+linkCfg)
+		if out, err := cmd.CombinedOutput(); err == nil {
+			t.Fatalf("expected error on symlinked MAKO_HOME, got out=%s", out)
+		}
+		fi, err := os.Stat(victim)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o755 {
+			t.Fatalf("symlink target mode changed to %o, want 0755", fi.Mode().Perm())
+		}
+	})
+
+	t.Run("existing_MAKO_HOME_permissions_preserved", func(t *testing.T) {
+		base, err := os.MkdirTemp("/tmp", "mako-perm-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(base) })
+		cfgDir := filepath.Join(base, "shared")
+		if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(cfgDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		pidFile := filepath.Join(base, "perm.pid")
+		fakeMakod := writeFakeMakodScript(t, pidFile)
+		cleanupFakePID(t, pidFile)
+
+		cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
+		cmd.Env = append(envWithout(os.Environ(), "MAKO_HOME", "TMPDIR"), "HOME="+base, "MAKO_HOME="+cfgDir)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("ensureRemoteMakodScript failed: %v\nout=%s", err, out)
+		}
+		fi, err := os.Stat(cfgDir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o755 {
+			t.Fatalf("existing MAKO_HOME mode changed to %o, want 0755", fi.Mode().Perm())
+		}
+	})
+
+	t.Run("legacy_sanbo_migrated_before_start", func(t *testing.T) {
+		base, err := os.MkdirTemp("/tmp", "mako-sanbo-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(base) })
+		cfgDir := defaultRemoteConfigDir(base)
+		sanboDir := filepath.Join(filepath.Dir(cfgDir), "sanbo")
+		if err := os.MkdirAll(sanboDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(sanboDir, "config.json"), []byte(`{"node_id":"legacy"}`), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		pidFile := filepath.Join(base, "sanbo.pid")
+		fakeMakod := writeFakeMakodScript(t, pidFile)
+		cleanupFakePID(t, pidFile)
+
+		cmd := exec.Command("/bin/sh", "-c", ensureRemoteMakodScript(fakeMakod))
+		cmd.Env = append(envWithout(os.Environ(), "MAKO_HOME", "TMPDIR"), "HOME="+base, "XDG_CONFIG_HOME="+filepath.Join(base, ".config"))
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("ensureRemoteMakodScript failed: %v\nout=%s", err, out)
+		}
+		if _, err := os.Stat(filepath.Join(cfgDir, "config.json")); err != nil {
+			t.Fatalf("expected legacy sanbo config migrated to %s: %v", cfgDir, err)
+		}
+	})
+
+	t.Run("probe_guards_macos_bundle_by_darwin_os", func(t *testing.T) {
+		script := probeScript("")
+		if !strings.Contains(script, `[ "$_os" = "Darwin" ]`) {
+			t.Fatalf("probeScript must guard macOS .app bundle search by Darwin OS:\n%s", script)
+		}
+	})
 }

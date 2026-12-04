@@ -8,7 +8,6 @@ import (
 	"io"
 	"log/slog"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -532,46 +531,57 @@ func TestWorktreeSessionWithoutBranchGetsOneNamedAfterRepo(t *testing.T) {
 	}
 }
 
-// bearer sends a session's token with every request, as Claude Code and
-// Codex do with the server mako gives them.
-type bearer string
-
-func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
-	r = r.Clone(r.Context())
-	r.Header.Set("Authorization", "Bearer "+string(b))
-	return http.DefaultTransport.RoundTrip(r)
-}
-
-func projectMCPHTTPClient(t *testing.T, d *Daemon, token string) (*sdk.ClientSession, error) {
+func projectMCPSocketClient(t *testing.T, d *Daemon, session, token string, onToolsChanged func()) (*sdk.ClientSession, error) {
 	t.Helper()
-	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, nil)
-	cs, err := client.Connect(t.Context(), &sdk.StreamableClientTransport{Endpoint: d.projectAgents.url, HTTPClient: &http.Client{Transport: bearer(token)}}, nil)
-	if err == nil {
-		t.Cleanup(func() { cs.Close() })
+	conn, err := net.Dial("unix", d.projectAgents.socket)
+	if err != nil {
+		return nil, err
 	}
-	return cs, err
+	if err := json.NewEncoder(conn).Encode(agentMCPHello{Session: session, Token: token}); err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	var opts *sdk.ClientOptions
+	if onToolsChanged != nil {
+		opts = &sdk.ClientOptions{
+			ToolListChangedHandler: func(context.Context, *sdk.ToolListChangedRequest) {
+				onToolsChanged()
+			},
+		}
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "test", Version: "1"}, opts)
+	cs, err := client.Connect(t.Context(), &sdk.IOTransport{Reader: conn, Writer: conn}, nil)
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	t.Cleanup(func() {
+		cs.Close()
+		conn.Close()
+	})
+	return cs, nil
 }
 
-// An agent that speaks HTTP reaches its session's server on loopback, with
-// no process of its own: as the session its token names, and no longer
-// once the session ends. A token that names none is turned away.
-func TestProjectMCPOverHTTP(t *testing.T) {
+// An agent reaches its session's server over agents.sock via stdio bridge,
+// with per-session token files rather than loopback HTTP: as the session its
+// token names, and no longer once the session ends. A forged token is rejected.
+func TestProjectMCPOverSocket(t *testing.T) {
 	d, s := projectMCPDaemon(t)
-	if !strings.HasPrefix(d.projectAgents.url, "http://127.0.0.1:") {
-		t.Fatalf("server at %q", d.projectAgents.url)
+	if d.projectAgents.socket == "" {
+		t.Fatal("projectAgents.socket is empty")
 	}
 	config, err := os.ReadFile(filepath.Join(filepath.Dir(d.projectAgents.socket), "mcp-"+s.ID()+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	peer := d.projectAgents.peer(s.ID())
-	if !strings.Contains(string(config), `"type": "http"`) || !strings.Contains(string(config), d.projectAgents.url) || !strings.Contains(string(config), "Bearer "+peer.token) {
-		t.Fatalf("Claude Code was not given the server over HTTP:\n%s", config)
+	if !strings.Contains(string(config), `"type": "stdio"`) || !strings.Contains(string(config), d.projectAgents.socket) || strings.Contains(string(config), `"type": "http"`) || strings.Contains(string(config), peer.token) {
+		t.Fatalf("Claude Code was not given the stdio bridge without bearer secret:\n%s", config)
 	}
-	if _, err := projectMCPHTTPClient(t, d, "forged"); err == nil {
+	if _, err := projectMCPSocketClient(t, d, s.ID(), "forged", nil); err == nil {
 		t.Fatal("a forged token was accepted")
 	}
-	cs, err := projectMCPHTTPClient(t, d, peer.token)
+	cs, err := projectMCPSocketClient(t, d, s.ID(), peer.token, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -583,16 +593,16 @@ func TestProjectMCPOverHTTP(t *testing.T) {
 	}
 	waitFor(t, "credential was not revoked", func() bool { return peer.ctx.Err() != nil })
 	if _, err := cs.ListTools(t.Context(), nil); err == nil {
-		t.Fatal("an ended session kept its MCP session over HTTP")
+		t.Fatal("an ended session kept its MCP session over socket")
 	}
-	if _, err := projectMCPHTTPClient(t, d, peer.token); err == nil {
+	if _, err := projectMCPSocketClient(t, d, s.ID(), peer.token, nil); err == nil {
 		t.Fatal("an ended session's token was accepted")
 	}
 }
 
 func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
-	d, httpSess := projectMCPDaemon(t)
-	stdioSess, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: httpSess.Info().GetProject()})
+	d, firstSess := projectMCPDaemon(t)
+	stdioSess, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: firstSess.Info().GetProject()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -617,35 +627,23 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	writeConfig("Initial security review", true)
 	d.FollowAgents(cfgPath)
 
-	httpPeer := d.projectAgents.peer(httpSess.ID())
-	httpClient, err := projectMCPHTTPClient(t, d, httpPeer.token)
+	firstPeer := d.projectAgents.peer(firstSess.ID())
+	firstClient, err := projectMCPSocketClient(t, d, firstSess.ID(), firstPeer.token, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	toolChanged := make(chan struct{}, 8)
 	stdioPeer := d.projectAgents.peer(stdioSess.ID())
-	conn, err := net.Dial("unix", d.projectAgents.socket)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { conn.Close() })
-	if err := json.NewEncoder(conn).Encode(agentMCPHello{Session: stdioSess.ID(), Token: stdioPeer.token}); err != nil {
-		t.Fatal(err)
-	}
-	stdioSDK := sdk.NewClient(&sdk.Implementation{Name: "test-stdio", Version: "1"}, &sdk.ClientOptions{
-		ToolListChangedHandler: func(context.Context, *sdk.ToolListChangedRequest) {
-			select {
-			case toolChanged <- struct{}{}:
-			default:
-			}
-		},
+	stdioClient, err := projectMCPSocketClient(t, d, stdioSess.ID(), stdioPeer.token, func() {
+		select {
+		case toolChanged <- struct{}{}:
+		default:
+		}
 	})
-	stdioClient, err := stdioSDK.Connect(t.Context(), &sdk.IOTransport{Reader: conn, Writer: conn}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { stdioClient.Close() })
 
 	// 1. Update profile description without touching mtime; existing MCP connections update live.
 	writeConfig("Updated race detection", true)
@@ -655,9 +653,9 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("existing stdio MCP connection did not receive tools/list_changed on config reload")
 	}
-	tools, err := httpClient.ListTools(t.Context(), nil)
+	tools, err := firstClient.ListTools(t.Context(), nil)
 	if err != nil || len(tools.Tools) != 18 {
-		t.Fatalf("http tools before disable: %+v, %v", tools, err)
+		t.Fatalf("tools before disable: %+v, %v", tools, err)
 	}
 	findAvail := func(list []availableAgent, name string) (availableAgent, bool) {
 		i := slices.IndexFunc(list, func(a availableAgent) bool { return a.Name == name })
@@ -666,9 +664,9 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 		}
 		return list[i], true
 	}
-	listed := callProjectTool[listAgentsResult](t, httpClient, "list_agents", struct{}{})
+	listed := callProjectTool[listAgentsResult](t, firstClient, "list_agents", struct{}{})
 	if cl, ok := findAvail(listed.Available, "claude"); !ok || len(cl.Profiles) == 0 || cl.Profiles[0].Description != "Updated race detection" {
-		t.Fatalf("http session did not reflect live profile edit: %+v", listed.Available)
+		t.Fatalf("first session did not reflect live profile edit: %+v", listed.Available)
 	}
 	for _, tl := range tools.Tools {
 		if (tl.Name == "list_agents" || tl.Name == "list_agent_profiles") && !strings.Contains(tl.Description, "Updated race detection") {
@@ -681,7 +679,7 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 		<-toolChanged
 	}
 	writeConfig("Updated race detection", false)
-	if d.takesMessages(httpSess.Info()) || d.takesMessages(stdioSess.Info()) {
+	if d.takesMessages(firstSess.Info()) || d.takesMessages(stdioSess.Info()) {
 		t.Fatal("running sessions still accepted messages after mako MCP was disabled")
 	}
 	select {
@@ -692,14 +690,14 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	if gotTools, err := stdioClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 0 {
 		t.Fatalf("stdio tools after disable = %d (err=%v), want 0", len(gotTools.Tools), err)
 	}
-	if gotTools, err := httpClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 0 {
-		t.Fatalf("http tools after disable = %d (err=%v), want 0", len(gotTools.Tools), err)
+	if gotTools, err := firstClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 0 {
+		t.Fatalf("first session tools after disable = %d (err=%v), want 0", len(gotTools.Tools), err)
 	}
-	if res, err := httpClient.CallTool(t.Context(), &sdk.CallToolParams{Name: "list_agents"}); err == nil && !res.IsError {
-		t.Fatal("http client called tool while mako MCP was disabled")
+	if res, err := firstClient.CallTool(t.Context(), &sdk.CallToolParams{Name: "list_agents"}); err == nil && !res.IsError {
+		t.Fatal("client called tool while mako MCP was disabled")
 	}
 	runDir := filepath.Dir(d.projectAgents.socket)
-	mcpCfgBody, err := os.ReadFile(filepath.Join(runDir, "mcp-"+httpSess.ID()+".json"))
+	mcpCfgBody, err := os.ReadFile(filepath.Join(runDir, "mcp-"+firstSess.ID()+".json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -710,7 +708,7 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 		t.Fatal(err)
 	}
 	if mcpFile.Servers["mako"] != nil {
-		t.Fatalf("mcp-%s.json retained mako after disable: %s", httpSess.ID(), mcpCfgBody)
+		t.Fatalf("mcp-%s.json retained mako after disable: %s", firstSess.ID(), mcpCfgBody)
 	}
 
 	// 3. Re-enable built-in mako MCP; existing sessions recover all 18 tools and config without restart.
@@ -718,7 +716,7 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 		<-toolChanged
 	}
 	writeConfig("Re-enabled specialist", true)
-	if !d.takesMessages(httpSess.Info()) || !d.takesMessages(stdioSess.Info()) {
+	if !d.takesMessages(firstSess.Info()) || !d.takesMessages(stdioSess.Info()) {
 		t.Fatal("running sessions did not recover messaging after mako MCP was re-enabled")
 	}
 	select {
@@ -726,8 +724,8 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("existing stdio MCP connection did not receive tools/list_changed when re-enabled")
 	}
-	if gotTools, err := httpClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 18 {
-		t.Fatalf("http tools after re-enable = %d (err=%v), want 18", len(gotTools.Tools), err)
+	if gotTools, err := firstClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 18 {
+		t.Fatalf("first session tools after re-enable = %d (err=%v), want 18", len(gotTools.Tools), err)
 	}
 	if res := callProjectTool[listAgentsResult](t, stdioClient, "list_agents", struct{}{}); func() bool {
 		cl, ok := findAvail(res.Available, "claude")
@@ -735,9 +733,9 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	}() {
 		t.Fatalf("stdio session did not recover updated state: %+v", res.Available)
 	}
-	mcpCfgBody, err = os.ReadFile(filepath.Join(runDir, "mcp-"+httpSess.ID()+".json"))
+	mcpCfgBody, err = os.ReadFile(filepath.Join(runDir, "mcp-"+firstSess.ID()+".json"))
 	if err != nil || !strings.Contains(string(mcpCfgBody), `"mako"`) {
-		t.Fatalf("mcp-%s.json did not restore mako on re-enable: %s (%v)", httpSess.ID(), mcpCfgBody, err)
+		t.Fatalf("mcp-%s.json did not restore mako on re-enable: %s (%v)", firstSess.ID(), mcpCfgBody, err)
 	}
 }
 

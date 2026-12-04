@@ -214,6 +214,8 @@ func ProbeInfoWithControl(ctx context.Context, addr string, control func(network
 		return ProbeResult{}, err
 	}
 	defer conn.Close()
+	stop := context.AfterFunc(ctx, func() { _ = conn.Close() })
+	defer stop()
 	var remoteIP netip.Addr
 	if ta, ok := conn.RemoteAddr().(*net.TCPAddr); ok {
 		if ip, ok := netip.AddrFromSlice(ta.IP); ok {

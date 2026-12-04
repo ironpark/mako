@@ -17,17 +17,52 @@ import (
 // connection to its daemon's socket, or an IVNP stream from a peer.
 type Stream struct {
 	io.ReadWriteCloser
-	mu        sync.Mutex
-	closed    bool
-	pack      bool             // frames that compress well go compressed
-	packer    *protocol.Packer // frames go packed as one stream, once asked
-	hailed    bool             // a hello was sent whose welcome is not read yet
-	closeOnce sync.Once
-	closeErr  error
+	mu         sync.Mutex
+	closed     bool
+	pack       bool             // frames that compress well go compressed
+	packer     *protocol.Packer // frames go packed as one stream, once asked
+	hailed     bool             // a hello was sent whose welcome is not read yet
+	closeOnce  sync.Once
+	closeErr   error
+	peekMu     sync.Mutex
+	peeked     bool
+	peekByte   byte
+	peekClosed bool
 }
 
 // NewStream carries frames over rw.
 func NewStream(rw io.ReadWriteCloser) *Stream { return &Stream{ReadWriteCloser: rw} }
+
+// Read drains any unread peek byte before reading from the underlying stream.
+func (s *Stream) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	s.peekMu.Lock()
+	if s.peeked && !s.peekClosed {
+		p[0] = s.peekByte
+		s.peeked = false
+		s.peekMu.Unlock()
+		return 1, nil
+	}
+	s.peekMu.Unlock()
+	return s.ReadWriteCloser.Read(p)
+}
+
+// PushBackByte pushes a single peeked byte back so the next Read consumes it first.
+func (s *Stream) PushBackByte(b byte) error {
+	s.peekMu.Lock()
+	defer s.peekMu.Unlock()
+	if s.peekClosed {
+		return io.ErrClosedPipe
+	}
+	if s.peeked {
+		return errors.New("transport: peek buffer already full")
+	}
+	s.peekByte = b
+	s.peeked = true
+	return nil
+}
 
 // Packs reports whether the stream's frames go compressed: whether it is
 // between daemons.
@@ -50,6 +85,10 @@ func (s *Stream) PackStream() {
 }
 
 func (s *Stream) closeCodecs() error {
+	s.peekMu.Lock()
+	s.peeked = false
+	s.peekClosed = true
+	s.peekMu.Unlock()
 	s.mu.Lock()
 	s.closed = true
 	p := s.packer
@@ -61,12 +100,35 @@ func (s *Stream) closeCodecs() error {
 	return nil
 }
 
+func unwrapRW(rw io.ReadWriteCloser) io.ReadWriteCloser {
+	for {
+		u, ok := rw.(interface{ unwrap() io.ReadWriteCloser })
+		if !ok {
+			return rw
+		}
+		rw = u.unwrap()
+	}
+}
+
+func stopRWWatch(rw io.ReadWriteCloser) {
+	for rw != nil {
+		if w, ok := rw.(interface{ stopWatch() }); ok {
+			w.stopWatch()
+		}
+		u, ok := rw.(interface{ unwrap() io.ReadWriteCloser })
+		if !ok {
+			return
+		}
+		rw = u.unwrap()
+	}
+}
+
 // Close closes any stream packer, unblocks concurrent readers where CloseRead
 // is supported, and closes the underlying stream. Safe to call repeatedly.
 func (s *Stream) Close() error {
 	s.closeOnce.Do(func() {
 		packErr := s.closeCodecs()
-		if r, ok := s.ReadWriteCloser.(interface{ CloseRead() error }); ok {
+		if r, ok := unwrapRW(s.ReadWriteCloser).(interface{ CloseRead() error }); ok {
 			_ = r.CloseRead()
 		}
 		rwErr := s.ReadWriteCloser.Close()
@@ -85,12 +147,11 @@ func (s *Stream) Close() error {
 // Hangup stops reading the stream as well as writing it, so a reader
 // blocked on it returns at once.
 func (s *Stream) Hangup() error {
-	switch rw := s.ReadWriteCloser.(type) {
-	case interface{ CloseRead() error }:
-		_ = rw.CloseRead()
+	switch rw := unwrapRW(s.ReadWriteCloser).(type) {
 	case interface{ Reset() error }:
 		s.closeOnce.Do(func() {
 			packErr := s.closeCodecs()
+			stopRWWatch(s.ReadWriteCloser)
 			rwErr := rw.Reset()
 			switch {
 			case packErr == nil:
@@ -102,6 +163,8 @@ func (s *Stream) Hangup() error {
 			}
 		})
 		return s.closeErr
+	case interface{ CloseRead() error }:
+		_ = rw.CloseRead()
 	}
 	return s.Close()
 }

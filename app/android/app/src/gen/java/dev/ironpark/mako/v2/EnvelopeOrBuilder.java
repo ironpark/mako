@@ -2110,5 +2110,35 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.PromoteToWorktreeResult getPromoteToWorktreeResult();
 
+  /**
+   * <pre>
+   * Graceful local daemon shutdown (revision 67).
+   * </pre>
+   *
+   * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+   * @return Whether the shutdownDaemon field is set.
+   */
+  boolean hasShutdownDaemon();
+  /**
+   * <pre>
+   * Graceful local daemon shutdown (revision 67).
+   * </pre>
+   *
+   * <code>.mako.v2.ShutdownDaemon shutdown_daemon = 208 [json_name = "shutdownDaemon"];</code>
+   * @return The shutdownDaemon.
+   */
+  dev.ironpark.mako.v2.ShutdownDaemon getShutdownDaemon();
+
+  /**
+   * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+   * @return Whether the shutdownDaemonResult field is set.
+   */
+  boolean hasShutdownDaemonResult();
+  /**
+   * <code>.mako.v2.ShutdownDaemonResult shutdown_daemon_result = 209 [json_name = "shutdownDaemonResult"];</code>
+   * @return The shutdownDaemonResult.
+   */
+  dev.ironpark.mako.v2.ShutdownDaemonResult getShutdownDaemonResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

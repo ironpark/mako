@@ -128,6 +128,7 @@ type trustState struct {
 	started     bool
 	done        chan struct{}
 	err         error
+	settledOK   bool // true once initial introduction settled with err == nil; preserved across re-intro errors
 	peer        Peer
 	certExpires int64  // Unix seconds when peer's SSH cert expires; 0 if none
 	localGen    uint64 // highest local t.gen applied to peer.Trusts
@@ -240,7 +241,7 @@ func (t *trust) forgetWithNotify(p PeerID, sess *ctrlSession, notify bool) {
 	wasSettledOK := false
 	select {
 	case <-st.done:
-		wasSettledOK = st.err == nil
+		wasSettledOK = st.settledOK
 	default:
 		st.err = errGone
 		close(st.done)
@@ -724,6 +725,9 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 	}
 
 	st.err = err
+	if err == nil {
+		st.settledOK = true
+	}
 	select {
 	case <-st.done:
 	default:
@@ -749,10 +753,19 @@ func (t *trust) settle(p PeerID, sess *ctrlSession, st *trustState, gen uint64, 
 			t.host.closePeerSession(p, sess)
 			if t.host.getControl(p) == nil {
 				t.mu.Lock()
+				var (
+					wasSettledOK bool
+					dropped      func(string)
+				)
 				if t.peers[p] == st {
+					wasSettledOK = st.settledOK
+					dropped = t.dropped
 					delete(t.peers, p)
 				}
 				t.mu.Unlock()
+				if wasSettledOK && dropped != nil && !t.host.isClosed() {
+					go dropped(p.String())
+				}
 			}
 		}
 		return

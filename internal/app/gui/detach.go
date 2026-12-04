@@ -3,21 +3,19 @@ package gui
 import (
 	"context"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"testing"
 
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
-	"github.com/ironpark/mako/internal/sys/safeexec"
 )
+
+type daemonStopper func(context.Context, daemonctl.StopOptions) error
 
 var (
 	detachedMu            sync.RWMutex
 	detachedDaemonSpawner func(ctx context.Context, addr string) error
-	detachedDaemonStopper func(ctx context.Context, addr string) error
+	detachedDaemonStopper daemonStopper
 
 	errTestDetachedDaemonSpawnBlocked = errors.New("gui: detached daemon spawn blocked in tests without SetDetachedDaemonSpawner")
 	errTestDetachedDaemonStopBlocked  = errors.New("gui: detached daemon stop blocked in tests without SetDetachedDaemonStopper")
@@ -44,7 +42,7 @@ func getDetachedDaemonSpawner() func(ctx context.Context, addr string) error {
 // SetDetachedDaemonStopper sets the terminator used when stopping a local
 // detached/external daemon from Settings, returning the previous stopper so
 // tests can restore it.
-func SetDetachedDaemonStopper(fn func(ctx context.Context, addr string) error) func(ctx context.Context, addr string) error {
+func SetDetachedDaemonStopper(fn daemonStopper) daemonStopper {
 	detachedMu.Lock()
 	prev := detachedDaemonStopper
 	detachedDaemonStopper = fn
@@ -52,11 +50,10 @@ func SetDetachedDaemonStopper(fn func(ctx context.Context, addr string) error) f
 	return prev
 }
 
-func getDetachedDaemonStopper() func(ctx context.Context, addr string) error {
+func getDetachedDaemonStopper() daemonStopper {
 	detachedMu.RLock()
-	fn := detachedDaemonStopper
-	detachedMu.RUnlock()
-	return fn
+	defer detachedMu.RUnlock()
+	return detachedDaemonStopper
 }
 
 func startDetachedDaemonWith(ctx context.Context, addr string, spawner func(ctx context.Context, addr string) error) error {
@@ -70,18 +67,19 @@ func startDetachedDaemonWith(ctx context.Context, addr string, spawner func(ctx 
 	return err
 }
 
-func stopDetachedDaemon(ctx context.Context, addr string) error {
-	return stopDetachedDaemonWith(ctx, addr, getDetachedDaemonStopper())
+func stopDetachedDaemon(ctx context.Context, addr string, killSessions bool) error {
+	return stopDetachedDaemonWith(ctx, addr, killSessions, getDetachedDaemonStopper())
 }
 
-func stopDetachedDaemonWith(ctx context.Context, addr string, stopper func(ctx context.Context, addr string) error) error {
+func stopDetachedDaemonWith(ctx context.Context, addr string, killSessions bool, stopper daemonStopper) error {
+	opts := daemonctl.StopOptions{Addr: addr, KillSessions: killSessions}
 	if stopper != nil {
-		return stopper(ctx, addr)
+		return stopper(ctx, opts)
 	}
 	if testing.Testing() {
 		return errTestDetachedDaemonStopBlocked
 	}
-	_, err := daemonctl.Stop(ctx, daemonctl.StopOptions{Addr: addr})
+	_, err := daemonctl.Stop(ctx, opts)
 	return err
 }
 
@@ -123,45 +121,14 @@ func spawnDetachedDaemonProcess(ctx context.Context, selfExe, addr string) (int,
 	return res.PID, nil
 }
 
-// daemonCommand locates the standalone makod binary to launch: first beside
-// selfExe (e.g. Contents/MacOS/makod in a macOS bundle or bin/makod), then in
-// ~/.mako/bin/makod, on PATH, and on macOS inside installed Mako.app / mako.app
-// bundles.
+// daemonCommand locates the standalone makod binary to launch by delegating to
+// daemonctl.FindExecutable so GUI and CLI share one discovery implementation.
 func daemonCommand(selfExe string) (string, []string) {
-	exeSuffix := ""
-	if runtime.GOOS == "windows" {
-		exeSuffix = ".exe"
+	prog, args, err := daemonctl.FindExecutable(daemonctl.StartOptions{SelfExe: selfExe})
+	if err != nil {
+		return "", nil
 	}
-	makodName := "makod" + exeSuffix
-
-	if selfExe != "" {
-		resolved := selfExe
-		if r, err := filepath.EvalSymlinks(selfExe); err == nil {
-			resolved = r
-		}
-		cand := filepath.Join(filepath.Dir(resolved), makodName)
-		if safeexec.CheckExecutable(cand) == nil {
-			return cand, nil
-		}
-	}
-	home, _ := os.UserHomeDir()
-	if home != "" {
-		cand := filepath.Join(home, ".mako", "bin", makodName)
-		if safeexec.CheckExecutable(cand) == nil {
-			return cand, nil
-		}
-	}
-	if lp, err := exec.LookPath(makodName); err == nil {
-		return lp, nil
-	}
-	if runtime.GOOS == "darwin" {
-		for _, cand := range daemonctl.MacOSAppBundleMakodPaths(home) {
-			if safeexec.CheckExecutable(cand) == nil {
-				return cand, nil
-			}
-		}
-	}
-	return "", nil
+	return prog, args
 }
 
 // cleanDaemonEnv strips GUI viewer/session-only variables that must not leak

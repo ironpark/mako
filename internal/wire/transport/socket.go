@@ -88,7 +88,12 @@ func Dial(ctx context.Context, path string, hello *protocol.Hello) (*Stream, *pr
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	stopGreet := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	node, err := Greet(s, hello)
+	if !stopGreet() {
+		conn.Close()
+		return nil, nil, ctx.Err()
+	}
 	_ = conn.SetDeadline(time.Time{})
 	if err != nil {
 		conn.Close()
@@ -111,7 +116,18 @@ func CloseWith(s *Stream, ctx context.Context) {
 	// The hang-up closes the connection as it is now, not s's field, which
 	// is written below while a ctx done already may be closing.
 	rw := s.ReadWriteCloser
-	stop := context.AfterFunc(ctx, func() { _ = rw.Close() })
+	stop := context.AfterFunc(ctx, func() {
+		stopRWWatch(rw)
+		switch c := unwrapRW(rw).(type) {
+		case interface{ Reset() error }:
+			_ = c.Reset()
+		case interface{ CloseRead() error }:
+			_ = c.CloseRead()
+			_ = rw.Close()
+		default:
+			_ = rw.Close()
+		}
+	})
 	s.ReadWriteCloser = &closing{rw, stop}
 }
 
@@ -127,11 +143,18 @@ func (c *closing) Close() error {
 	return c.ReadWriteCloser.Close()
 }
 
-func (c *closing) CloseRead() error {
-	if r, ok := c.ReadWriteCloser.(interface{ CloseRead() error }); ok {
-		return r.CloseRead()
+func (c *closing) unwrap() io.ReadWriteCloser {
+	return c.ReadWriteCloser
+}
+
+func (c *closing) stopWatch() {
+	c.stop()
+}
+func (c *closing) SetWriteDeadline(t time.Time) error {
+	if r, ok := c.ReadWriteCloser.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		return r.SetWriteDeadline(t)
 	}
-	return c.Close()
+	return errors.ErrUnsupported
 }
 
 func (c *closing) SetReadDeadline(t time.Time) error {

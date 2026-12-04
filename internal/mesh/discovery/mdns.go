@@ -229,16 +229,18 @@ const (
 )
 
 func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
-	candidates := f.Multiaddrs
-	if len(candidates) == 0 && f.Addr != "" {
-		candidates = []string{f.Addr}
+	raw := f.Multiaddrs
+	if len(raw) == 0 && f.Addr != "" {
+		raw = []string{f.Addr}
 	}
-	budgetCtx, budgetCancel := context.WithTimeout(ctx, mdnsTotalProbeBudget)
-	defer budgetCancel()
-	tried := 0
-	for _, addr := range candidates {
-		if tried >= maxMDNSProbeCandidates || budgetCtx.Err() != nil {
-			return f
+	candidates := make([]string, 0, maxMDNSProbeCandidates)
+	seen := make(map[string]struct{}, maxMDNSProbeCandidates)
+	for _, addr := range raw {
+		if len(candidates) >= maxMDNSProbeCandidates {
+			break
+		}
+		if _, dup := seen[addr]; dup {
+			continue
 		}
 		host, _, err := net.SplitHostPort(addr)
 		if err != nil {
@@ -247,23 +249,66 @@ func (m *MDNS) enrichWithProbe(ctx context.Context, f Found) Found {
 		if ip := net.ParseIP(host); ip == nil || !p2p.IsPermittedLocalIP(ip) {
 			continue
 		}
-		tried++
-		probeCtx, cancel := context.WithTimeout(budgetCtx, mdnsProbeTimeout)
-		res, err := p2p.ProbeInfoWithControl(probeCtx, addr, m.SocketControl)
-		cancel()
-		if err != nil {
-			continue
-		}
-		if f.PeerID != "" && res.ID.String() != f.PeerID {
-			continue
-		}
-		f.PeerID = res.ID.String()
-		f.RouterInfo = res.RouterInfo
-		f.RemoteIP = res.RemoteIP
-		f.Addr = addr
+		seen[addr] = struct{}{}
+		candidates = append(candidates, addr)
+	}
+	if len(candidates) == 0 {
 		return f
 	}
-	return f
+	budgetCtx, budgetCancel := context.WithTimeout(ctx, mdnsTotalProbeBudget)
+	defer budgetCancel()
+
+	type probeHit struct {
+		addr string
+		res  p2p.ProbeResult
+	}
+	expectedPeerID := f.PeerID
+	hitCh := make(chan probeHit, 1)
+	var wg sync.WaitGroup
+	for _, addr := range candidates {
+		wg.Add(1)
+		go func(addr string) {
+			defer wg.Done()
+			probeCtx, cancel := context.WithTimeout(budgetCtx, mdnsProbeTimeout)
+			res, err := p2p.ProbeInfoWithControl(probeCtx, addr, m.SocketControl)
+			cancel()
+			if err != nil {
+				return
+			}
+			if expectedPeerID != "" && res.ID.String() != expectedPeerID {
+				return
+			}
+			select {
+			case hitCh <- probeHit{addr: addr, res: res}:
+				budgetCancel()
+			default:
+			}
+		}(addr)
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case hit := <-hitCh:
+		<-done
+		f.PeerID = hit.res.ID.String()
+		f.RouterInfo = hit.res.RouterInfo
+		f.RemoteIP = hit.res.RemoteIP
+		f.Addr = hit.addr
+		return f
+	case <-done:
+		select {
+		case hit := <-hitCh:
+			f.PeerID = hit.res.ID.String()
+			f.RouterInfo = hit.res.RouterInfo
+			f.RemoteIP = hit.res.RemoteIP
+			f.Addr = hit.addr
+		default:
+		}
+		return f
+	}
 }
 
 func (m *MDNS) convert(entry *zeroconf.ServiceEntry) (Found, bool) {

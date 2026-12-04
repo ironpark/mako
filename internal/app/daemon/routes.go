@@ -28,8 +28,9 @@ const maxHops = meshroute.MaxHops
 // its state: the sessions it sent, its own and those of the nodes it
 // reaches, and how far it reaches each node.
 type peerReports struct {
-	mu   sync.Mutex
-	from map[string]peerReport // by the peer's node ID
+	mu     sync.Mutex
+	from   map[string]peerReport // by the peer's node ID
+	putGen uint64
 }
 
 type peerReport struct {
@@ -49,7 +50,38 @@ func (r *peerReports) put(peer string, sessions []*protocol.SessionInfo, hops ma
 	prev, ok := r.from[peer]
 	r.from[peer] = peerReport{sessions: sessions, hops: hops, at: time.Now()}
 	fresh := ok && time.Since(prev.at) <= stateFresh
-	return !fresh || !sameSessions(prev.sessions, sessions), !fresh || !maps.Equal(prev.hops, hops)
+	sessionsChanged = !fresh || !sameSessions(prev.sessions, sessions)
+	hopsChanged = !fresh || !maps.Equal(prev.hops, hops)
+	if sessionsChanged || hopsChanged {
+		r.putGen++
+	}
+	return sessionsChanged, hopsChanged
+}
+
+func (r *peerReports) gen() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.putGen
+}
+
+// pruneExpired removes reports older than stateFresh and reports whether any
+// expired entry carried sessions or hop routes.
+func (r *peerReports) pruneExpired() (sessionsExpired, routesExpired bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	for peer, p := range r.from {
+		if now.Sub(p.at) > stateFresh {
+			if len(p.sessions) > 0 {
+				sessionsExpired = true
+			}
+			if len(p.hops) > 0 {
+				routesExpired = true
+			}
+			delete(r.from, peer)
+		}
+	}
+	return sessionsExpired, routesExpired
 }
 
 // drop forgets what the peer said, and reports whether it had said

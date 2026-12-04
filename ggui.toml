@@ -16,6 +16,10 @@ output = "bin"
 name = "makod"
 package = "./cmd/makod"
 
+[[build.binaries]]
+name = "mako-core"
+package = "./cmd/mako-core"
+
 [macos]
 category = "public.app-category.developer-tools"
 

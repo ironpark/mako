@@ -482,7 +482,7 @@ func saveBar(m *model) ggui.Widget {
 	return widget.Row(
 		widget.Expanded(note),
 		ggui.If(canRestart, func() ggui.Widget {
-			return ui.Button(T("Restart daemon"), func() { m.guardStop(m.restartLocalDaemon) }).Outline()
+			return ui.Button(T("Restart daemon"), m.restartLocalDaemon).Outline()
 		}),
 		ui.Button(T("Revert"), m.revertHost).Outline().BindDisabled(ggui.Not(dirty)),
 		ui.Button(T("Save"), m.saveHost).BindDisabled(ggui.Not(dirty)),
@@ -529,8 +529,8 @@ func daemonSettings(m *model) ggui.Widget {
 		if localExt && !s.Starting {
 			if conn.OK && !s.Stopped {
 				actions = widget.Row(
-					ui.Button(T("Restart"), func() { m.guardStop(m.restartExternal) }).Outline(),
-					ui.Button(T("Stop"), func() { m.guardStop(m.stopExternal) }).Outline(),
+					ui.Button(T("Restart"), m.restartExternal).Outline(),
+					ui.Button(T("Stop"), m.guardStop).Outline(),
 				).Gap(8)
 			} else {
 				actions = ui.Button(T("Start"), m.startExternal)
@@ -579,7 +579,7 @@ func daemonSettings(m *model) ggui.Widget {
 		card(
 			row(T("Link over IVNP"), T("Daemons link to each other over IVNP (LAN direct, IVNP overlay, optional I2P fallback, and an optional dedicated mesh) and let in those whose keys they have (Settings ▸ Access). Off, this node has no peers."),
 				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.P2P }), "").Name(T("Link over IVNP"))),
-			row(T("Network participation"), T("How much this node contributes to the IVNP and I2P overlays: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill)."),
+			row(T("Network participation"), T("How much this node contributes to the IVNP overlay: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill)."),
 				widget.Row(
 					widget.Box(ui.Slider(participationBinding, 0, 3).Step(1).Name(T("Network participation"))).Width(150),
 					widget.Box(ggui.View(m.Host, func(d hostDraft) ggui.Widget {

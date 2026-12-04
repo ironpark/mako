@@ -20,7 +20,6 @@ type Agent struct {
 }
 
 var (
-	_ agent.StdioMCP               = (*Agent)(nil)
 	_ agent.SandboxArgCleaner      = (*Agent)(nil)
 	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 )
@@ -53,11 +52,6 @@ func (*Agent) EffortArgs(effort string) []string {
 func (*Agent) WithFast(l *agent.Launch, enabled bool) {
 	l.Command = append(slices.Clone(l.Command), "-c", "service_tier="+jsonString(ServiceTierForFastMode(enabled)))
 }
-
-// PrefersStdioMCP implements agent.StdioMCP for Codex. Codex passes HTTP bearer
-// tokens via process environment variables (readable across sessions on macOS
-// via KERN_PROCARGS2), so the stdio bridge reading its 0600 token file is preferred.
-func (*Agent) PrefersStdioMCP() bool { return true }
 
 // WithServers gives the servers as -c overrides of Codex's mcp_servers
 // table, each value TOML, which a JSON string or array of strings also is.

@@ -15,6 +15,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -97,9 +98,18 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 	// runs code from or signs in with: the agents' isolated homes, which
 	// hold their settings and sign-ins, the other agents' sandbox homes,
 	// and the user's SSH keys.
+	shimsDir := filepath.Join(run, "shims")
 	hidden := []string{makoDir}
 	if !pathscope.Within(run, makoDir) {
 		hidden = append(hidden, run)
+	}
+	if !slices.Contains(hidden, shimsDir) {
+		hidden = append(hidden, shimsDir)
+	}
+	if shimSockDir := makoenv.ShimSocketDir(run); !slices.ContainsFunc(hidden, func(h string) bool {
+		return pathscope.Within(shimSockDir, h)
+	}) {
+		hidden = append(hidden, shimSockDir)
 	}
 	for _, base := range []func() (string, error){agentspec.IsolatedHomeBase, agentspec.SandboxHomeBase} {
 		if dir, err := base(); err == nil && !pathscope.Within(dir, makoDir) {
@@ -118,6 +128,7 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 	// sidecar would take the messages of every agy session.
 	readable := []string{
 		filepath.Join(run, "clip"),
+		filepath.Join(shimsDir, "bin"),
 		filepath.Join(run, "mako-live"),
 		filepath.Join(run, "mcp-"+id+".json"),
 		filepath.Join(run, "pi-mcp-"+id+".js"),

@@ -460,18 +460,28 @@ func (d *Daemon) watchState(ctx context.Context) {
 	var last *protocol.NodeState
 	var lastRoutes map[string]route
 	var lastRelayed []*protocol.SessionInfo
+	var lastRemGen uint64
 	var sent time.Time
 	var sentDigest []byte
 	for {
 		if d.p2p != nil || d.changes.watched() {
 			st := d.state()
+			expiredSessions, expiredRoutes := d.remote.pruneExpired()
+			remGen := d.remote.gen()
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
-			routesChanged := !maps.Equal(routes, lastRoutes) || !sameSessions(relayed, lastRelayed)
-			lastRoutes, lastRelayed = routes, relayed
+			routesOnlyChanged := !maps.Equal(routes, lastRoutes)
+			relayedChanged := !sameSessions(relayed, lastRelayed)
+			routesChanged := routesOnlyChanged || relayedChanged
+			remoteChangedLocally := remGen == lastRemGen
+			lastRoutes, lastRelayed, lastRemGen = routes, relayed, remGen
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
-			if nodesChanged {
-				d.changes.fire(true, false)
+			if last != nil {
+				fireNodes := nodesChanged || expiredRoutes || (routesOnlyChanged && remoteChangedLocally)
+				fireSessions := expiredSessions || (relayedChanged && remoteChangedLocally)
+				if fireNodes || fireSessions {
+					d.changes.fire(fireNodes, fireSessions)
+				}
 			}
 			changed := last == nil || nodesChanged || routesChanged ||
 				st.GetWatchingApprovals() != last.GetWatchingApprovals() ||
@@ -771,8 +781,9 @@ type route struct {
 }
 
 type peerReports struct {
-	mu   sync.Mutex
-	from map[string]peerReport
+	mu     sync.Mutex
+	from   map[string]peerReport
+	putGen uint64
 }
 
 type peerReport struct {
@@ -790,7 +801,36 @@ func (r *peerReports) put(peer string, sessions []*protocol.SessionInfo, hops ma
 	prev, ok := r.from[peer]
 	r.from[peer] = peerReport{sessions: sessions, hops: hops, at: time.Now()}
 	fresh := ok && time.Since(prev.at) <= stateFresh
-	return !fresh || !sameSessions(prev.sessions, sessions), !fresh || !maps.Equal(prev.hops, hops)
+	sessionsChanged = !fresh || !sameSessions(prev.sessions, sessions)
+	hopsChanged = !fresh || !maps.Equal(prev.hops, hops)
+	if sessionsChanged || hopsChanged {
+		r.putGen++
+	}
+	return sessionsChanged, hopsChanged
+}
+
+func (r *peerReports) gen() uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.putGen
+}
+
+func (r *peerReports) pruneExpired() (sessionsExpired, routesExpired bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	for peer, p := range r.from {
+		if now.Sub(p.at) > stateFresh {
+			if len(p.sessions) > 0 {
+				sessionsExpired = true
+			}
+			if len(p.hops) > 0 {
+				routesExpired = true
+			}
+			delete(r.from, peer)
+		}
+	}
+	return sessionsExpired, routesExpired
 }
 
 func (r *peerReports) drop(peer string) bool {

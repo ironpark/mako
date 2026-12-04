@@ -48,7 +48,8 @@ Usage:
 Daemon (local background daemon lifecycle):
   mako daemon [status]              show local daemon status, PID, socket, and log path
   mako daemon start                 start the local daemon in the background
-  mako daemon stop [-force]         stop the local daemon gracefully
+  mako daemon stop [-kill-sessions] [-force]
+                                     stop the local daemon gracefully (or close live sessions with -kill-sessions)
   mako daemon restart [-force]      restart the local daemon
   mako daemon logs [-n 100] [-f]    show or follow the local daemon log (makod.log)
 

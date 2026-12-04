@@ -206,6 +206,8 @@ type Envelope struct {
 	//	*Envelope_GitDiffSearchResult
 	//	*Envelope_PromoteToWorktree
 	//	*Envelope_PromoteToWorktreeResult
+	//	*Envelope_ShutdownDaemon
+	//	*Envelope_ShutdownDaemonResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1738,6 +1740,24 @@ func (x *Envelope) GetPromoteToWorktreeResult() *PromoteToWorktreeResult {
 	return nil
 }
 
+func (x *Envelope) GetShutdownDaemon() *ShutdownDaemon {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ShutdownDaemon); ok {
+			return x.ShutdownDaemon
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetShutdownDaemonResult() *ShutdownDaemonResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ShutdownDaemonResult); ok {
+			return x.ShutdownDaemonResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2433,6 +2453,15 @@ type Envelope_PromoteToWorktreeResult struct {
 	PromoteToWorktreeResult *PromoteToWorktreeResult `protobuf:"bytes,207,opt,name=promote_to_worktree_result,json=promoteToWorktreeResult,proto3,oneof"`
 }
 
+type Envelope_ShutdownDaemon struct {
+	// Graceful local daemon shutdown (revision 67).
+	ShutdownDaemon *ShutdownDaemon `protobuf:"bytes,208,opt,name=shutdown_daemon,json=shutdownDaemon,proto3,oneof"`
+}
+
+type Envelope_ShutdownDaemonResult struct {
+	ShutdownDaemonResult *ShutdownDaemonResult `protobuf:"bytes,209,opt,name=shutdown_daemon_result,json=shutdownDaemonResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2761,6 +2790,10 @@ func (*Envelope_PromoteToWorktree) isEnvelope_Body() {}
 
 func (*Envelope_PromoteToWorktreeResult) isEnvelope_Body() {}
 
+func (*Envelope_ShutdownDaemon) isEnvelope_Body() {}
+
+func (*Envelope_ShutdownDaemonResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -2830,7 +2863,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x82N\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\x9fO\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3023,7 +3056,9 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\x0fgit_diff_search\x18\xca\x01 \x01(\v2\x16.mako.v2.GitDiffSearchH\x00R\rgitDiffSearch\x12T\n" +
 	"\x16git_diff_search_result\x18\xcb\x01 \x01(\v2\x1c.mako.v2.GitDiffSearchResultH\x00R\x13gitDiffSearchResult\x12M\n" +
 	"\x13promote_to_worktree\x18\xce\x01 \x01(\v2\x1a.mako.v2.PromoteToWorktreeH\x00R\x11promoteToWorktree\x12`\n" +
-	"\x1apromote_to_worktree_result\x18\xcf\x01 \x01(\v2 .mako.v2.PromoteToWorktreeResultH\x00R\x17promoteToWorktreeResultB\x06\n" +
+	"\x1apromote_to_worktree_result\x18\xcf\x01 \x01(\v2 .mako.v2.PromoteToWorktreeResultH\x00R\x17promoteToWorktreeResult\x12C\n" +
+	"\x0fshutdown_daemon\x18\xd0\x01 \x01(\v2\x17.mako.v2.ShutdownDaemonH\x00R\x0eshutdownDaemon\x12V\n" +
+	"\x16shutdown_daemon_result\x18\xd1\x01 \x01(\v2\x1d.mako.v2.ShutdownDaemonResultH\x00R\x14shutdownDaemonResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3209,6 +3244,8 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*GitDiffSearchResult)(nil),      // 162: mako.v2.GitDiffSearchResult
 	(*PromoteToWorktree)(nil),        // 163: mako.v2.PromoteToWorktree
 	(*PromoteToWorktreeResult)(nil),  // 164: mako.v2.PromoteToWorktreeResult
+	(*ShutdownDaemon)(nil),           // 165: mako.v2.ShutdownDaemon
+	(*ShutdownDaemonResult)(nil),     // 166: mako.v2.ShutdownDaemonResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3375,11 +3412,13 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	162, // 161: mako.v2.Envelope.git_diff_search_result:type_name -> mako.v2.GitDiffSearchResult
 	163, // 162: mako.v2.Envelope.promote_to_worktree:type_name -> mako.v2.PromoteToWorktree
 	164, // 163: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
-	164, // [164:164] is the sub-list for method output_type
-	164, // [164:164] is the sub-list for method input_type
-	164, // [164:164] is the sub-list for extension type_name
-	164, // [164:164] is the sub-list for extension extendee
-	0,   // [0:164] is the sub-list for field type_name
+	165, // 164: mako.v2.Envelope.shutdown_daemon:type_name -> mako.v2.ShutdownDaemon
+	166, // 165: mako.v2.Envelope.shutdown_daemon_result:type_name -> mako.v2.ShutdownDaemonResult
+	166, // [166:166] is the sub-list for method output_type
+	166, // [166:166] is the sub-list for method input_type
+	166, // [166:166] is the sub-list for extension type_name
+	166, // [166:166] is the sub-list for extension extendee
+	0,   // [0:166] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3569,6 +3608,8 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_GitDiffSearchResult)(nil),
 		(*Envelope_PromoteToWorktree)(nil),
 		(*Envelope_PromoteToWorktreeResult)(nil),
+		(*Envelope_ShutdownDaemon)(nil),
+		(*Envelope_ShutdownDaemonResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

@@ -369,3 +369,13 @@ message SSHHostInstallEvent {
   string version = 4;
   string method = 5;
 }
+
+// ShutdownDaemon requests graceful local daemon shutdown (Revision 67).
+// Accepted on local front-end streams only (!fromPeer).
+message ShutdownDaemon {
+  bool kill_sessions = 1; // false: Detach live sessions; true: Close all local sessions before exit
+}
+
+message ShutdownDaemonResult {
+  uint32 closed_sessions = 1;
+}

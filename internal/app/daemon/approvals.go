@@ -32,11 +32,12 @@ const approvalWatch = 15 * time.Second
 const maxApprovalInput = 16 << 10
 
 type approvals struct {
-	mu      sync.Mutex
-	watched time.Time                   // the last listing by a front-end showing approvals, here or on a peer
-	here    time.Time                   // the last such listing by a front-end of this daemon
-	held    int                         // the front-ends of this daemon's watching for approvals on a watch stream
-	pending map[string]*pendingApproval // by approval ID
+	mu             sync.Mutex
+	watched        time.Time                   // the last listing by a front-end showing approvals, here or on a peer
+	here           time.Time                   // the last such listing by a front-end of this daemon
+	held           int                         // the front-ends of this daemon's watching for approvals on a watch stream
+	pending        map[string]*pendingApproval // by approval ID
+	bootWatchGrace time.Time                   // deadline for front-ends to resubscribe after reattachment
 	// sessions are the sessions a subscriber of their host shows the
 	// approvals of, and until when, after the last left, they still count
 	// as shown: a front-end that hands a session to another is not one
@@ -63,6 +64,25 @@ type pendingApproval struct {
 	session      *session.Session
 	reply        chan *protocol.AnswerApproval
 	hasQuestions bool
+}
+
+func (a *approvals) setBootWatchGrace(until time.Time) {
+	a.mu.Lock()
+	a.bootWatchGrace = until
+	a.mu.Unlock()
+}
+
+func (a *approvals) keepHookPending(id string, questions bool) bool {
+	a.mu.Lock()
+	inGrace := time.Now().Before(a.bootWatchGrace)
+	a.mu.Unlock()
+	if inGrace {
+		return true
+	}
+	if questions {
+		return a.watchingQuestions(id)
+	}
+	return a.watchingSession(id)
 }
 
 // watch notes a listing by a front-end that shows approvals: one of this
@@ -297,12 +317,11 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 			return hookReply{}
 		}
 	}
-	if questions != nil {
-		if !a.watchingQuestions(s.ID()) {
-			return hookReply{}
-		}
-	} else if !a.watchingSession(s.ID()) {
-		return hookReply{}
+	// Detach withdraws the card before closing Done. Shutdown can also
+	// coincide with a watcher leaving or an already superseded request.
+	withdrawn := func() hookReply { return hookReply{Retry: ctx.Err() != nil || s.Detached()} }
+	if !a.keepHookPending(s.ID(), questions != nil) {
+		return withdrawn()
 	}
 	var options []*protocol.ApprovalOption
 	optioner, _ := agentreg.As[agent.ApprovalOptions](name)
@@ -330,7 +349,7 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 		s.FinishApproval(seq, id, status)
 	}()
 	if !current {
-		return hookReply{}
+		return withdrawn()
 	}
 
 	tick := time.NewTicker(time.Second)
@@ -364,16 +383,16 @@ func (a *approvals) ask(ctx context.Context, s *session.Session, name string, ev
 			status = protocol.AgentWorking
 			return reply
 		case <-tick.C:
-			if (questions != nil && !a.watchingQuestions(s.ID())) || (questions == nil && !a.watchingSession(s.ID())) {
+			if !a.keepHookPending(s.ID(), questions != nil) {
 				status = protocol.AgentWaiting
-				return hookReply{}
+				return withdrawn()
 			}
 		case <-s.Done():
-			return hookReply{}
+			return hookReply{Retry: s.Detached()}
 		case <-changed:
-			return hookReply{}
+			return withdrawn()
 		case <-ctx.Done():
-			return hookReply{}
+			return hookReply{Retry: true}
 		}
 	}
 }

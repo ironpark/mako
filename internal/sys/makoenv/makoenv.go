@@ -19,6 +19,11 @@ const EnvHome = "MAKO_HOME"
 // Dir returns the mako configuration directory, honoring MAKO_HOME.
 func Dir() (string, error) {
 	if custom := os.Getenv(EnvHome); custom != "" {
+		if !filepath.IsAbs(custom) {
+			if abs, err := filepath.Abs(custom); err == nil {
+				return abs, nil
+			}
+		}
 		return filepath.Clean(custom), nil
 	}
 	base, err := os.UserConfigDir()
@@ -72,24 +77,51 @@ func RunDir(dir string) (string, error) {
 			run = filepath.Join("/tmp", name)
 		}
 	}
-	if err := os.MkdirAll(run, 0o700); err != nil {
-		return "", err
-	}
-	fi, err := os.Lstat(run)
-	if err != nil {
-		return "", err
-	}
-	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
-		return "", fmt.Errorf("makoenv: run dir %q must be a real directory", run)
-	}
-	if err := verifyRunDirOwner(run, fi); err != nil {
-		return "", err
-	}
-	// One that someone else made first is refused above; enforce private mode.
-	if err := os.Chmod(run, 0o700); err != nil {
+	if err := ensureSecureDir(run, "run dir"); err != nil {
 		return "", err
 	}
 	return run, nil
+}
+
+// LegacyRunDir returns the pre-unification $TMPDIR fallback run directory for
+// dir when a desktop Unix host previously stored sockets/shims under os.TempDir()
+// instead of /tmp. It returns "" when dir does not need a fallback, when
+// os.TempDir() is already /tmp, or when the legacy path would have exceeded
+// maxSocketPath (in which case previous versions already used /tmp).
+func LegacyRunDir(dir string) string {
+	if runtime.GOOS == "windows" || runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		return ""
+	}
+	if dir == "" {
+		var err error
+		if dir, err = Dir(); err != nil {
+			return ""
+		}
+	}
+	dir = filepath.Clean(dir)
+	if len(filepath.Join(dir, "run")) <= maxSocketPath {
+		return ""
+	}
+	tmp := filepath.Clean(os.TempDir())
+	if tmp == "/tmp" || tmp == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(dir))
+	name := fmt.Sprintf("mako-%d-%s", os.Getuid(), hex.EncodeToString(sum[:6]))
+	legacy := filepath.Join(tmp, name)
+	if len(legacy) > maxSocketPath {
+		return ""
+	}
+	return legacy
+}
+
+// IsSecureExistingDir reports whether dir already exists as a real directory
+// (not a symlink) owned by the current user on Unix. It never creates dir.
+func IsSecureExistingDir(dir string) bool {
+	if dir == "" {
+		return false
+	}
+	return isSecureExistingDir(dir)
 }
 
 // SocketPath is the socket the daemon whose configuration directory is
@@ -100,4 +132,44 @@ func SocketPath(dir string) (string, error) {
 		return "", err
 	}
 	return filepath.Join(run, "daemon.sock"), nil
+}
+
+// maxShimSocketBytes is the maximum path length (including a 32-hex ".sock"
+// filename) permitted inside run/shims before falling back to a short
+// user-owned /tmp directory on Unix.
+const maxShimSocketBytes = 96
+
+// ShimSocketDir returns the directory where per-shim Unix domain sockets live
+// for runDir: filepath.Join(runDir, "shims") when a 32-hex socket path fits
+// within 96 bytes (or on Windows where Named Pipes are used), otherwise a short
+// user-scoped fallback "/tmp/mako-s-<uid>-<sha256(runDir)[:6]>".
+func ShimSocketDir(runDir string) string {
+	cleanRun := filepath.Clean(runDir)
+	shimsDir := filepath.Join(cleanRun, "shims")
+	if runtime.GOOS == "windows" {
+		return shimsDir
+	}
+	sample := filepath.Join(shimsDir, "0123456789abcdef0123456789abcdef.sock")
+	if len(sample) <= maxShimSocketBytes {
+		return shimsDir
+	}
+	sum := sha256.Sum256([]byte(cleanRun))
+	return filepath.Join("/tmp", fmt.Sprintf("mako-s-%d-%s", os.Getuid(), hex.EncodeToString(sum[:3])))
+}
+
+// EnsureShimSocketDir creates and validates the shim socket directory for
+// runDir, rejecting symlinks, non-directories, or directories not owned by the
+// current user with 0700 permissions on Unix.
+func EnsureShimSocketDir(runDir string) (string, error) {
+	dir := ShimSocketDir(runDir)
+	if runtime.GOOS == "windows" {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
+			return "", err
+		}
+		return dir, nil
+	}
+	if err := ensureSecureDir(dir, "shim socket dir"); err != nil {
+		return "", err
+	}
+	return dir, nil
 }
