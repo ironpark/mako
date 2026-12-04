@@ -1,7 +1,7 @@
 id = "wasm-inspector"
 version = "0.1.0"
 publisher = "ironpark"
-api = 1
+api = 2
 entry = "plugin.wasm"
 permissions = ["storage"]
 
