@@ -30,6 +30,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/activity"
 	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/agent/kitty"
+	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -112,6 +113,10 @@ type Session struct {
 	started        time.Time
 	done           chan struct{}
 	progress       activity.Progress // guarded by mu
+	progScanner   osc7501.Scanner         // guarded by mu
+	progTracker   osc7501.Tracker         // guarded by mu
+	progStatus    *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
+	progStatusSeq uint64                  // monotonic sequence for progStatus changes, guarded by mu
 	outputs        atomic.Uint64
 	lastOutput     atomic.Int64 // unix nanoseconds
 	lastInput      atomic.Int64 // unix nanoseconds
@@ -231,6 +236,7 @@ func Start(spec Spec) (*Session, error) {
 		done:    make(chan struct{}),
 		replies: make(chan []byte, replyQueue),
 	}
+	s.initProgramScanner()
 	if d, ok := registry.As[agent.Screen](spec.Agent); ok {
 		s.screen = &screenWatch{rules: d.ScreenRules()}
 		go s.watchScreen()
@@ -327,6 +333,7 @@ func (s *Session) ExitHeadless(code int64) {
 		exitCode := code
 		s.exitCode = &exitCode
 		s.progress = activity.Progress{}
+		s.resetProgramStatusLocked()
 		for id, sub := range s.subs {
 			delete(s.subs, id)
 			sub.closeLocked()
@@ -395,7 +402,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		Rows:           uint32(s.spec.Rows),
 		StartedAt:      protocol.Time(s.started),
 		ExitCode:       s.exitCode,
-		Busy:           s.state != protocol.StateExited && s.progress.Busy(time.Now()),
+		Busy:           s.state != protocol.StateExited && (s.progress.Busy(time.Now()) || s.pub.programStatus.GetState() == osc7501.StateWorking),
 		Idle:           idle,
 		Status:         status,
 		StatusAt:       protocol.Time(statusAt),
@@ -415,6 +422,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		AuthError:      proto.CloneOf(s.pub.authError),
 		Goal:           s.goalLocked(),
 		FastMode:       s.state != protocol.StateExited && s.fastMode,
+		ProgramStatus:  proto.CloneOf(s.pub.programStatus),
 	}
 }
 
@@ -1252,6 +1260,7 @@ func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 		Styled:    styled,
 		Title:     s.title,
 		Progress:  s.progress.Snapshot(time.Now()),
+		ProgramStatus: proto.CloneOf(s.pub.programStatus),
 	}, nil
 }
 
@@ -1540,6 +1549,7 @@ func (s *Session) pump() {
 			s.dynamicModelVariants = nil
 			s.exitCode = &exitCode
 			s.progress = activity.Progress{}
+			s.resetProgramStatusLocked()
 			for id, sub := range s.subs {
 				delete(s.subs, id)
 				sub.closeLocked()
@@ -1571,6 +1581,7 @@ func (s *Session) pump() {
 			s.dynamicModelVariants = nil
 			s.exitCode = &exitCode
 			s.progress = activity.Progress{}
+			s.resetProgramStatusLocked()
 			for id, sub := range s.subs {
 				delete(s.subs, id)
 				sub.closeLocked()
@@ -1646,6 +1657,7 @@ func (s *Session) runRestart(req *restartRequest) error {
 	s.env = newEnv
 	s.spec.Command = slices.Clone(argv)
 	s.progress = activity.Progress{}
+	s.resetProgramStatusLocked()
 	if s.screen != nil {
 		s.screen.state = detect.Unknown
 		s.screen.visible = false
@@ -1707,6 +1719,7 @@ func (s *Session) feed(chunk []byte) {
 	stream := s.term.Stream()
 	s.queueRepliesLocked(stream)
 	now := time.Now()
+	s.scanProgramStatusLocked(chunk, now)
 	for ev, err := range stream.EventValues() {
 		if err != nil {
 			break
@@ -1732,6 +1745,81 @@ func (s *Session) feed(chunk []byte) {
 	}
 	s.pushLocked(chunk)
 	s.mu.Unlock()
+}
+
+func (s *Session) initProgramScanner() {
+	s.progScanner.OnQuery = func() {
+		if s.headless || s.replies == nil {
+			return
+		}
+		select {
+		case s.replies <- []byte(osc7501.QueryReply):
+		default:
+		}
+	}
+}
+
+func (s *Session) scanProgramStatusLocked(chunk []byte, now time.Time) {
+	if s.progScanner.OnQuery == nil {
+		s.initProgramScanner()
+	}
+	s.progScanner.OnReport = func(rep osc7501.Report) {
+		s.applyProgramStatusLocked(rep, now)
+	}
+	s.progScanner.Feed(chunk)
+}
+
+func (s *Session) resetProgramStatusLocked() {
+	s.progScanner.Reset()
+	s.progTracker.Reset()
+	s.progStatus = nil
+}
+
+func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {
+	if s.state == protocol.StateExited {
+		return
+	}
+	s.progTracker.Apply(rep, now)
+	eff, ok := s.progTracker.Effective()
+	var next *protocol.ProgramStatus
+	if ok {
+		next = &protocol.ProgramStatus{
+			State:     eff.State,
+			Id:        eff.ID,
+			Kind:      eff.Kind,
+			App:       eff.App,
+			Title:     eff.Title,
+			Message:   eff.Message,
+			Progress:  int32(eff.Progress),
+			UpdatedAt: protocol.Time(eff.UpdatedAt),
+		}
+	}
+	if programStatusEqual(next, s.progStatus) {
+		if next != nil && s.progStatus != nil {
+			s.progStatus.UpdatedAt = next.UpdatedAt
+		}
+		return
+	}
+	if next != nil {
+		s.progStatusSeq++
+		next.Seq = s.progStatusSeq
+	}
+	s.progStatus = next
+	s.recomputeLocked(now)
+}
+
+// hasAgentDriverLocked reports whether this session is driven by a dedicated
+// coding agent driver (hooks or screen rules), as opposed to a plain shell or
+// general terminal session.
+func (s *Session) hasAgentDriverLocked() bool {
+	if s.screen != nil {
+		return true
+	}
+	caps := s.spec.Caps | registry.Caps(s.spec.Agent)
+	if s.spec.Remote {
+		caps &^= protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents
+	}
+	return caps&protocol.CapHooks != 0
 }
 
 // replyQueue is how many batches of replies may wait for a program that

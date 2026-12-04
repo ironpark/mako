@@ -30,7 +30,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 66
+const Revision = 67
+
+// RevisionProgramStatus adds Program Status Protocol (OSC 7501) support:
+// SessionInfo.program_status (field 47), Snapshot.program_status (field 8),
+// ProgramStatus message, and AgentError status.
+const RevisionProgramStatus = 67
 
 // RevisionDiffScopes adds per-turn diff scopes and cross-file diff search:
 // GitScopedChanges / GitScopedChangesResult (Envelope 200-201), GitDiffSearch /
@@ -382,6 +387,8 @@ const (
 	AgentDone    AgentStatus = "done"    // finished its turn
 	// AgentCompacting is at work compacting its conversation.
 	AgentCompacting AgentStatus = "compacting"
+	// AgentError is a program-reported failure (e.g. OSC 7501 state=error).
+	AgentError AgentStatus = "error"
 )
 
 // AtWork reports whether an agent of status is at work: on a turn, or

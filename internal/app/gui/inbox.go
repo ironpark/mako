@@ -30,6 +30,7 @@ type inboxKind int
 const (
 	inboxApproval inboxKind = iota
 	inboxAuthError
+	inboxProgramError
 	inboxWaiting
 	inboxUnread
 )
@@ -63,6 +64,8 @@ func collectInboxItems(sessions []*protocol.SessionInfo, unread map[string]bool)
 			kind = inboxApproval
 		case s.GetState() == protocol.StateRunning && s.GetAuthError() != nil:
 			kind = inboxAuthError
+		case s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentError && (!numbered(s) || s.GetAttentionSeq() > s.GetSeenSeq() || unread[s.GetId()]):
+			kind = inboxProgramError
 		case s.GetState() == protocol.StateRunning && (s.GetDialog() != nil || s.GetStatus() == protocol.AgentWaiting):
 			kind = inboxWaiting
 		case unread[s.GetId()]:
@@ -98,7 +101,7 @@ func filterInboxItems(items []inboxItem, f inboxFilter) []inboxItem {
 				out = append(out, it)
 			}
 		case inboxFilterWaiting:
-			if it.Kind == inboxAuthError || it.Kind == inboxWaiting {
+			if it.Kind == inboxAuthError || it.Kind == inboxProgramError || it.Kind == inboxWaiting {
 				out = append(out, it)
 			}
 		case inboxFilterUnread:
@@ -633,6 +636,10 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 		borderCol = skin.DotDown
 		badgeText = T("Auth error")
 		badgeCol = skin.DotDown
+	case inboxProgramError:
+		borderCol = skin.DotDown
+		badgeText = T("Error")
+		badgeCol = skin.DotDown
 	case inboxWaiting:
 		borderCol = skin.DotWaiting
 		badgeText = T("Waiting")
@@ -759,6 +766,14 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				}).Outline(),
 			).Gap(8).RunGap(8).Align(widget.AlignCenter))
 		}
+	case inboxProgramError:
+		summary := cmp.Or(programStatusSummary(s.GetProgramStatus()), T("Command failed"))
+		rows = append(rows,
+			widget.Text(summary).Size(13).Color(skin.DotDown).Selectable(),
+			widget.Row(
+				ui.Button(T("Dismiss"), func() { m.markSessionSeen(id) }).Ghost(),
+			).Gap(8).Align(widget.AlignCenter),
+		)
 	case inboxWaiting:
 		if d := s.GetDialog(); d != nil {
 			rows = append(rows, muted(widget.Text(T("The agent waits in its terminal")).Size(13)))
@@ -781,7 +796,11 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				rows = append(rows, widget.Wrap(options...).Gap(8).RunGap(8))
 			}
 		} else {
-			rows = append(rows, muted(widget.Text(T("Waiting for your answer")).Size(13)))
+			waitingText := T("Waiting for your answer")
+			if ps := s.GetProgramStatus(); ps != nil && ps.GetState() == "blocked" {
+				waitingText = programStatusSummary(ps)
+			}
+			rows = append(rows, muted(widget.Text(waitingText).Size(13)))
 			reply := m.inboxReplyState(id)
 			send := func() {
 				txt := strings.TrimSpace(ggui.Peek(reply))
@@ -808,13 +827,17 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				parts = append(parts, body)
 			}
 			bodyText = strings.Join(parts, " — ")
+		} else if ps := s.GetProgramStatus(); ps != nil && ps.GetState() == "done" {
+			bodyText = programStatusSummary(ps)
 		}
+		actions := make([]ggui.Widget, 0, 2)
+		if s.GetCaps()&protocol.CapChat != 0 {
+			actions = append(actions, ui.Button(T("Review in Chat"), openChat).Outline())
+		}
+		actions = append(actions, ui.Button(T("Dismiss"), func() { m.markSessionSeen(id) }).Ghost())
 		rows = append(rows,
 			muted(widget.Text(bodyText).Size(13)),
-			widget.Row(
-				ui.Button(T("Review in Chat"), openChat).Outline(),
-				ui.Button(T("Dismiss"), func() { m.markSessionSeen(id) }).Ghost(),
-			).Gap(8).Align(widget.AlignCenter),
+			widget.Row(actions...).Gap(8).Align(widget.AlignCenter),
 		)
 	}
 

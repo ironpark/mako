@@ -44,6 +44,7 @@ internal fun SessionInfo.noticeKind(): NoticeKind? = when {
     hasApproval() && approval.id.isNotEmpty() -> NoticeKind.Approval
     hasAuthError() && state == "running" -> NoticeKind.Waiting
     status == "waiting" -> NoticeKind.Waiting
+    status == "error" && state == "running" -> NoticeKind.Waiting
     status == "done" -> NoticeKind.Done
     else -> null
 }

@@ -206,7 +206,7 @@ class MeshService : Service() {
         return NotificationCompat.Builder(this, AGENTS)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(
-                getString(if (s.status == "waiting") R.string.notice_waiting else R.string.notice_done, sessionLabel(s))
+                getString(if (s.status == "waiting" || s.status == "error") R.string.notice_waiting else R.string.notice_done, sessionLabel(s))
             )
             .setContentText(s.title.ifEmpty { s.project })
             .setContentIntent(MainActivity.openSession(this, s))

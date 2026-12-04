@@ -1,0 +1,160 @@
+//go:build unix
+
+package session
+
+import (
+	"encoding/base64"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ironpark/mako/internal/agent/osc7501"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+func b64Enc(s string) string {
+	return base64.StdEncoding.EncodeToString([]byte(s))
+}
+
+func TestProgramStatusLifecycleOnPlainShell(t *testing.T) {
+	s, err := Start(Spec{
+		ID:      "prog-shell",
+		Agent:   "shell",
+		Command: []string{"/bin/sh", "-c", "sleep 10"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	// 1. Working with progress (split across two chunks to test streaming framing).
+	seqWork := "\x1b]7501;state=working:progress=40:app=terraform:msg=" + b64Enc("Refreshing state") + "\x1b\\"
+	s.feed([]byte("plan output\r\n" + seqWork[:15]))
+	s.feed([]byte(seqWork[15:]))
+
+	info := s.Info()
+	if info.GetStatus() != protocol.AgentWorking || !info.GetBusy() {
+		t.Fatalf("after working: status=%q busy=%v", info.GetStatus(), info.GetBusy())
+	}
+	if info.GetAttentionSeq() != 0 {
+		t.Fatalf("working bumped attention_seq=%d", info.GetAttentionSeq())
+	}
+	ps := info.GetProgramStatus()
+	if ps == nil || ps.GetState() != osc7501.StateWorking || ps.GetProgress() != 40 || ps.GetApp() != "terraform" || ps.GetMessage() != "Refreshing state" {
+		t.Fatalf("unexpected ProgramStatus: %+v", ps)
+	}
+	snap, err := s.Snapshot(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(snap.GetText(), "plan output") || snap.GetProgramStatus().GetApp() != "terraform" {
+		t.Fatalf("snapshot text=%q program_status=%+v", snap.GetText(), snap.GetProgramStatus())
+	}
+
+	// 2. Blocked transitions status to AgentWaiting and bumps AttentionSeq.
+	seqBlocked := "\x1b]7501;state=blocked:kind=permission:app=terraform:msg=" + b64Enc("Apply 3 to add?") + "\x07"
+	s.feed([]byte(seqBlocked))
+	info = s.Info()
+	if info.GetStatus() != protocol.AgentWaiting || info.GetAttentionSeq() == 0 {
+		t.Fatalf("after blocked: status=%q att=%d", info.GetStatus(), info.GetAttentionSeq())
+	}
+	blockedSeq, blockedAtt := info.GetStateSeq(), info.GetAttentionSeq()
+
+	// 3. Duplicate identical blocked report must not advance StateSeq or AttentionSeq.
+	s.feed([]byte(seqBlocked))
+	info = s.Info()
+	if info.GetStateSeq() != blockedSeq || info.GetAttentionSeq() != blockedAtt {
+		t.Fatalf("duplicate blocked bumped seqs: got (%d,%d), want (%d,%d)", info.GetStateSeq(), info.GetAttentionSeq(), blockedSeq, blockedAtt)
+	}
+
+	// 4. Done transitions to AgentDone, increments Turns, and bumps AttentionSeq.
+	s.feed([]byte("\x1b]7501;state=done:app=terraform:msg=" + b64Enc("Apply complete!") + "\x1b\\"))
+	info = s.Info()
+	if info.GetStatus() != protocol.AgentDone || info.GetTurns() != 1 || info.GetAttentionSeq() <= blockedAtt {
+		t.Fatalf("after done: status=%q turns=%d att=%d (prev=%d)", info.GetStatus(), info.GetTurns(), info.GetAttentionSeq(), blockedAtt)
+	}
+	doneAtt := info.GetAttentionSeq()
+
+	// 5. Error transitions to AgentError and bumps AttentionSeq.
+	s.feed([]byte("\x1b]7501;state=error:app=terraform:msg=" + b64Enc("Lock failed") + "\x1b\\"))
+	info = s.Info()
+	if info.GetStatus() != protocol.AgentError || info.GetAttentionSeq() <= doneAtt {
+		t.Fatalf("after error: status=%q att=%d (prev=%d)", info.GetStatus(), info.GetAttentionSeq(), doneAtt)
+	}
+	errAtt := info.GetAttentionSeq()
+
+	// 6. Clear removes ProgramStatus and clears Status without bumping AttentionSeq.
+	s.feed([]byte("\x1b]7501;state=clear\x1b\\"))
+	info = s.Info()
+	if info.GetStatus() != "" || info.GetProgramStatus() != nil || info.GetAttentionSeq() != errAtt {
+		t.Fatalf("after clear: status=%q ps=%v att=%d (prev=%d)", info.GetStatus(), info.GetProgramStatus(), info.GetAttentionSeq(), errAtt)
+	}
+}
+
+func TestProgramStatusDoesNotInterfereWithAgentDriver(t *testing.T) {
+	s, err := Start(Spec{
+		ID:      "agent-driver",
+		Agent:   "claude",
+		Caps:    protocol.CapHooks,
+		Command: []string{"/bin/sh", "-c", "sleep 10"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	s.SetStatus(protocol.AgentWorking)
+	before := s.Info()
+	if before.GetStatus() != protocol.AgentWorking || before.GetAttentionSeq() != 0 {
+		t.Fatalf("initial agent status=%q att=%d", before.GetStatus(), before.GetAttentionSeq())
+	}
+
+	// Emitting OSC 7501 blocked/error must surface ProgramStatus without overriding
+	// the coding agent driver's status or bumping AttentionSeq.
+	s.feed([]byte("\x1b]7501;state=blocked:kind=permission:app=claude-code:msg=" + b64Enc("Allow Bash?") + "\x1b\\"))
+	after := s.Info()
+	if after.GetStatus() != protocol.AgentWorking {
+		t.Fatalf("OSC 7501 overrode agent driver status: got %q, want %q", after.GetStatus(), protocol.AgentWorking)
+	}
+	if after.GetAttentionSeq() != 0 {
+		t.Fatalf("OSC 7501 bumped agent driver attention_seq=%d", after.GetAttentionSeq())
+	}
+	if after.GetProgramStatus().GetState() != osc7501.StateBlocked || after.GetProgramStatus().GetApp() != "claude-code" {
+		t.Fatalf("ProgramStatus not surfaced on agent session: %+v", after.GetProgramStatus())
+	}
+}
+
+func TestProgramStatusFeatureDetectionQueryReply(t *testing.T) {
+	got := strings.ReplaceAll(replies(t, `printf '\033]7501;?\033\\'`, func(s *Session) {}), "\n", "")
+	want := strings.ReplaceAll(osc7501.QueryReply, "\x1b", "E")
+	if !strings.Contains(got, want) {
+		t.Fatalf("OSC 7501 query reply = %q, want %q", got, want)
+	}
+}
+
+func TestProgramStatusClearedOnProcessExit(t *testing.T) {
+	s, err := Start(Spec{
+		ID:      "prog-exit",
+		Agent:   "shell",
+		Command: []string{"/bin/sh", "-c", `printf '\033]7501;state=working:app=make\033\\'`},
+		Cols:    40,
+		Rows:    5,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	select {
+	case <-s.Done():
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for exit")
+	}
+	info := s.Info()
+	if info.GetState() != protocol.StateExited || info.GetProgramStatus() != nil || info.GetStatus() != "" {
+		t.Fatalf("exited session retained program status: state=%q status=%q ps=%+v", info.GetState(), info.GetStatus(), info.GetProgramStatus())
+	}
+}
