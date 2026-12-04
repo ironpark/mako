@@ -86,19 +86,25 @@ func TestPluginChildOwnershipSurvivesReloadAndEndsOnDisown(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ci", "plugin.toml"), []byte(`id = "ci"
 version = "1.0.0"
 publisher = "tests"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["sessions:read", "sessions:write"]
+
+[[contributes.events]]
+id = "sessions"
+topics = ["session.started", "session.message"]
+optional = true
+wake = true
 `), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "ci", "main.js"), []byte("export default {}"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "ci", "main.js"), []byte("export default { activate() {} }"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(filepath.Join(data, "ci"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(data, "ci", "subscriptions.json"), []byte(`["sessionStarted","agentMessage"]`), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(data, "ci", "event-subscriptions.json"), []byte(`{"sessions":{}}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	newManager := func() (*plugin.Manager, func()) {
@@ -106,7 +112,10 @@ permissions = ["sessions:read", "sessions:write"]
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan struct{})
 		go func() { defer close(done); m.Run(ctx) }()
-		waitFor(t, "ci plugin", func() bool { return m.CurrentInstallID("ci") != 0 })
+		waitFor(t, "ci plugin", func() bool {
+			info := findPlugin(m.List(), "ci")
+			return info != nil && info.GetState() == protocol.PluginWaiting
+		})
 		return m, func() { cancel(); <-done }
 	}
 	m, stop := newManager()
@@ -114,7 +123,7 @@ permissions = ["sessions:read", "sessions:write"]
 	if !m.TopicWanted(plugin.TopicSessionStarted) || !m.TopicWanted(plugin.TopicSessionMessage) ||
 		m.TopicWanted(plugin.TopicSessionEnded) || m.TopicWanted(plugin.TopicSessionTurnCompleted) {
 		stop()
-		t.Fatal("v1 topic interest does not match subscriptions")
+		t.Fatal("topic interest does not match the saved subscription")
 	}
 	stop()
 	m, stop = newManager()

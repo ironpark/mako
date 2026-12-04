@@ -358,7 +358,7 @@ func TestPluginTier2Boundaries(t *testing.T) {
 					plugin.ManifestName: `id = "denyprobe"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage", "fs:data"]
 
@@ -391,7 +391,7 @@ export default {
       },
       render: (s, ui) => ui.button("ticks:" + s.ticks, { onTap: ["tap"] }),
     });
-    mako.commands.register("ping", () => ({ toast: "pong:" + memCount }));
+    mako.commands.register("ping", ctx => ctx.toast("pong:" + memCount));
     mako.tools.register("bump", () => {
       memCount += 1;
       return { memCount };
@@ -544,7 +544,7 @@ export default {
 			plugin.ManifestName: `id = "binfs"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["fs:data"]
 
@@ -617,7 +617,7 @@ export default {
 			plugin.ManifestName: `id = "sleeper"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 
 [[contributes.block]]

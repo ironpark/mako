@@ -3,11 +3,9 @@
 package e2e
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -117,7 +115,7 @@ func t4InstallJSBlock(t *testing.T, rig *PluginRig, id, perms, blockID, js strin
 	toml := fmt.Sprintf(`id = %q
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = [%s]
 
@@ -274,14 +272,13 @@ export default {
         ], { fill: true });
       },
       on: {
-        async openTarget(_state, sid) {
-          const ctx = mako.blocks.context("map");
-          await ctx.ui.openSession(String(sid).replace(/^sess:/, ""));
+        async openTarget(_state, ctx, sid) {
+          await ctx.window.openSession({ sessionId: String(sid).replace(/^sess:/, "") });
         },
-        async pingTarget(_state, sid) {
+        async pingTarget(_state, _ctx, sid) {
           await mako.messages.sendMessage({ sessionId: String(sid), text: "approved bash check" });
         },
-        async spawnChild(state, sid) {
+        async spawnChild(state, _ctx, sid) {
           const res = await mako.messages.startAgent({
             agent: "claude",
             project: "proj-app",
@@ -290,7 +287,7 @@ export default {
             name: "Verifier Sub",
             parentSessionId: String(sid)
           });
-          state.spawned = res.requestId || "ok";
+          state.spawned = res.jobId;
         }
       }
     });
@@ -432,8 +429,7 @@ export default {
         ], { fill: true });
       },
       on: {
-        async persistDrop(state, pos) {
-          const ctx = mako.blocks.context("layout");
+        async persistDrop(state, ctx, pos) {
           state.positions[pos.id] = { x: pos.x, y: pos.y };
           await ctx.storage.setItem("positions", JSON.stringify(state.positions));
         }
@@ -523,7 +519,7 @@ func TestScenario_04_KeyboardOnlyTopologyNavigationAndWorkspaceReturn(t *testing
 	dr.InstallPlugin(t, "t4-kbd-map", `id = "t4-kbd-map"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["sessions:read"]
 
@@ -555,10 +551,9 @@ export default {
         ], { fill: true });
       },
       on: {
-        sel(state, id) { state.selected = String(id || ""); },
-        async open(_state, id) {
-          const ctx = mako.blocks.context("map");
-          await ctx.ui.openSession(String(id).replace(/^sess:/, ""));
+        sel(state, _ctx, id) { state.selected = String(id || ""); },
+        async open(_state, ctx, id) {
+          await ctx.window.openSession({ sessionId: String(id).replace(/^sess:/, "") });
         }
       }
     });
@@ -652,7 +647,7 @@ export default {
         ], { fill: true, gap: 10 });
       },
       on: {
-        inspectSpan(state, spanId) { state.activeSpan = String(spanId || "turn-plan"); }
+        inspectSpan(state, _ctx, spanId) { state.activeSpan = String(spanId || "turn-plan"); }
       }
     });
   }
@@ -732,8 +727,8 @@ export default {
         ], { fill: true, gap: 8 });
       },
       on: {
-        focusNode(state, hitId) { state.focused = String(hitId || "gateway"); },
-        injectBad(state, tone) { state.badTone = String(tone); }
+        focusNode(state, _ctx, hitId) { state.focused = String(hitId || "gateway"); },
+        injectBad(state, _ctx, tone) { state.badTone = String(tone); }
       }
     });
   }
@@ -886,8 +881,7 @@ export default {
 }
 
 // Scenario 8: Live Session Lifecycle Streaming
-// sessionStarted -> working -> agentMessage active edge -> waiting approval ->
-// sessionEnded reflected live via WatchTree + protocol.ApplyUi.
+// WatchTree applies live session start, message, status and exit events to the graph.
 func TestScenario_08_LiveSessionLifecycleStreaming(t *testing.T) {
 	proj := t.TempDir()
 	sLead := &protocol.SessionInfo{
@@ -909,16 +903,8 @@ func TestScenario_08_LiveSessionLifecycleStreaming(t *testing.T) {
 		return t4HasGraphNode(FindNodeByKind(n, "graph"), "sess:s-lead")
 	})
 
-	// Seed the initial session baseline after Grant + activate() subscribe() so
-	// Manager.SessionsChanged (which treats the first post-subscribe listing as baseline)
-	// emits sessionStarted when s-sub arrives next.
-	rig.SetSessions([]*protocol.SessionInfo{sLead})
-
-	// 1. Subagent starts working.
-	rig.SetSessions([]*protocol.SessionInfo{
-		sLead,
-		{Id: "s-sub", Name: "SubWorker", Agent: "codex", Project: proj, ParentSessionId: "s-lead", State: protocol.StateRunning, Status: "working"},
-	})
+	sub := &protocol.SessionInfo{Id: "s-sub", Name: "SubWorker", Agent: "codex", Project: proj, ParentSessionId: "s-lead", State: protocol.StateRunning, Status: "working"}
+	rig.SessionLifecycle(plugin.SessionLifecycleEvent{Topic: plugin.TopicSessionStarted, Session: sub})
 	w.WaitFor(t, 10*time.Second, func(n *protocol.UiNode) bool {
 		return t4HasGraphNode(FindNodeByKind(n, "graph"), "sess:s-sub")
 	})
@@ -930,14 +916,9 @@ func TestScenario_08_LiveSessionLifecycleStreaming(t *testing.T) {
 	})
 
 	// 3. Subagent enters waiting approval state.
-	rig.SetSessions([]*protocol.SessionInfo{
-		{Id: "s-lead", Name: "Lead", Agent: "claude", Project: proj, State: protocol.StateRunning, Status: "working"},
-		{
-			Id: "s-sub", Name: "SubWorker", Agent: "codex", Project: proj,
-			ParentSessionId: "s-lead", State: protocol.StateRunning, Status: "waiting",
-			Approval: &protocol.Approval{Id: "apr-1", Tool: "Bash"},
-		},
-	})
+	sub.Status = "waiting"
+	sub.Approval = &protocol.Approval{Id: "apr-1", Tool: "Bash"}
+	rig.SessionLifecycle(plugin.SessionLifecycleEvent{Topic: plugin.TopicSessionStatus, Session: sub, PreviousStatus: "working"})
 	treeWaiting := w.WaitFor(t, 10*time.Second, func(n *protocol.UiNode) bool {
 		nd := t4FindGraphNode(FindNodeByKind(n, "graph"), "sess:s-sub")
 		return nd != nil && nd.GetTone() == "warning"
@@ -949,10 +930,8 @@ func TestScenario_08_LiveSessionLifecycleStreaming(t *testing.T) {
 	p.Frame()
 
 	// 4. Subagent exits -> state reflected as exited/muted.
-	rig.SetSessions([]*protocol.SessionInfo{
-		{Id: "s-lead", Name: "Lead", Agent: "claude", Project: proj, State: protocol.StateRunning, Status: "idle"},
-		{Id: "s-sub", Name: "SubWorker", Agent: "codex", Project: proj, ParentSessionId: "s-lead", State: protocol.StateExited, Status: "done"},
-	})
+	sub.State, sub.Status, sub.Approval = protocol.StateExited, "done", nil
+	rig.SessionLifecycle(plugin.SessionLifecycleEvent{Topic: plugin.TopicSessionEnded, Session: sub})
 	w.WaitFor(t, 10*time.Second, func(n *protocol.UiNode) bool {
 		nd := t4FindGraphNode(FindNodeByKind(n, "graph"), "sess:s-sub")
 		return nd != nil && nd.GetTone() == "muted"
@@ -1080,13 +1059,9 @@ func TestScenario_09_UiWorkbenchMultiSurfaceExplorerAndViewerTabWorkflow(t *test
 }
 
 // Scenario 10: Installed AppSupport Plugin Parity & Smoke Execution
-// Verifies /Users/ironpark/Library/Application Support/mako/plugins/ matches
-// examples/plugins/ and boots & renders every synced plugin cleanly in PluginRig.
+// Verifies the installed files match the examples and renders each installed block.
 func TestScenario_10_InstalledAppSupportPluginParityAndSmokeExecution(t *testing.T) {
-	appSupportDir, err := AppSupportPluginsDir()
-	if err != nil {
-		t.Fatalf("AppSupportPluginsDir: %v", err)
-	}
+	appSupportDir := AppSupportPluginsDir(t)
 	entries, err := os.ReadDir(appSupportDir)
 	if err != nil {
 		t.Fatalf("read AppSupport plugins dir %q: %v", appSupportDir, err)
@@ -1107,35 +1082,12 @@ func TestScenario_10_InstalledAppSupportPluginParityAndSmokeExecution(t *testing
 	}
 
 	for _, id := range synced {
-		srcDir := DemoPluginDir(t, id)
-		dstDir := filepath.Join(appSupportDir, id)
-		err := filepath.WalkDir(srcDir, func(srcPath string, d fs.DirEntry, walkErr error) error {
-			if walkErr != nil {
-				return walkErr
-			}
-			rel, err := filepath.Rel(srcDir, srcPath)
-			if err != nil || rel == "." {
-				return err
-			}
-			if d.IsDir() || d.Type()&os.ModeSymlink != 0 || d.Name() == ".DS_Store" {
-				return nil
-			}
-			dstPath := filepath.Join(dstDir, rel)
-			wantBytes, err := os.ReadFile(srcPath)
-			if err != nil {
-				return fmt.Errorf("read example %s: %w", srcPath, err)
-			}
-			gotBytes, err := os.ReadFile(dstPath)
-			if err != nil {
-				return fmt.Errorf("read appsupport %s: %w", dstPath, err)
-			}
-			if !bytes.Equal(wantBytes, gotBytes) {
-				return fmt.Errorf("parity mismatch in %s/%s (example=%dB, appsupport=%dB)", id, rel, len(wantBytes), len(gotBytes))
-			}
-			return nil
-		})
+		diffs, err := primTestComparePluginDirs(DemoPluginDir(t, id), filepath.Join(appSupportDir, id))
 		if err != nil {
-			t.Fatalf("plugin parity check failed for %q: %v", id, err)
+			t.Fatal(err)
+		}
+		if len(diffs) != 0 {
+			t.Fatalf("installed %s differs from the example:\n%s", id, strings.Join(diffs, "\n"))
 		}
 	}
 

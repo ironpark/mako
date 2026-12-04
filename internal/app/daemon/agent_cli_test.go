@@ -396,7 +396,7 @@ func TestAgentPluginCLI(t *testing.T) {
 	manifest := `id = "echo"
 version = "0.1.0"
 publisher = "local"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 

@@ -139,7 +139,7 @@ func files(id, version string, perms ...string) map[string][]byte {
 		"plugin.toml": []byte(`id = "` + id + `"
 version = "` + version + `"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = [` + strings.Join(q, ", ") + `]
 
@@ -167,9 +167,9 @@ func build(t *testing.T, f map[string][]byte, priv ed25519.PrivateKey) []byte {
 func (r *rig) publish(name string, data []byte, perms ...string) *registry.Version {
 	r.t.Helper()
 	pkg, err := pack.Open(data)
-	version := "1.0.0"
+	api, version := plugin.APIVersion, "1.0.0"
 	if err == nil {
-		version = pkg.Manifest.Version
+		api, version = pkg.Manifest.API, pkg.Manifest.Version
 		if perms == nil {
 			perms = pkg.Manifest.Permissions
 		}
@@ -180,7 +180,7 @@ func (r *rig) publish(name string, data []byte, perms ...string) *registry.Versi
 	if perms == nil {
 		perms = []string{}
 	}
-	return &registry.Version{Version: version, API: 1, URL: r.url(path), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Permissions: perms}
+	return &registry.Version{Version: version, API: api, URL: r.url(path), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)), Permissions: perms}
 }
 
 // index serves a registry's index.

@@ -167,7 +167,7 @@ func TestANodeLetInTapsAPluginsBlock(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, content := range map[string]string{
-		"plugin.toml": "id = \"hello\"\nversion = \"1.0.0\"\npublisher = \"test\"\napi = 1\nentry = \"main.js\"\npermissions = [\"storage\"]\n\n[[contributes.block]]\nid = \"hi\"\ntitle = \"Hello\"\n",
+		"plugin.toml": "id = \"hello\"\nversion = \"1.0.0\"\npublisher = \"test\"\napi = 2\nentry = \"main.js\"\npermissions = [\"storage\"]\n\n[[contributes.block]]\nid = \"hi\"\ntitle = \"Hello\"\n",
 		"main.js": `export default { activate(m) { m.blocks.register("hi", { state: { n: 0 },
 			render: (s, ui) => ui.column([ui.button("Taps " + s.n, { key: "b", onTap: ["tap"] })]),
 			on: { tap(s) { s.n++ } } }) } }`,
@@ -282,7 +282,7 @@ func TestANodeLetInWatchesScopedPluginBlock(t *testing.T) {
 		"plugin.toml": `id = "rscope"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 

@@ -36,7 +36,7 @@ func hostTestManifest(id string, perms []string, extra string) string {
 	return fmt.Sprintf(`id = %q
 version = "0.1.0"
 publisher = "e2e-test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = [%s]
 
@@ -778,6 +778,11 @@ export default {
     mako = m;
     m.blocks.register("ui", {
       state: { status: "idle" },
+      subscribes: [{ topic: "job.completed" }],
+      onEvent(s, _ctx, ev) {
+        if (ev.payload.result?.kind !== "agent-start") return;
+        s.status = "started:" + ev.payload.result.value.sessionId;
+      },
       render: (s, ui) => ui.column([
         ui.text(s.status),
         ui.button("Spawn", { key: "spawn", onTap: ["spawn"] }),
@@ -792,16 +797,10 @@ export default {
             name: "Sub Worker",
             parentSessionId: "sess-parent-1",
           });
-          s.status = "asked:" + resp.requestId;
+          s.status = "asked:" + resp.jobId;
         },
       },
     });
-  },
-  on: {
-    agentStarted(ev) {
-      mako.blocks.state("ui").status = "started:" + ev.session.id;
-      mako.blocks.reload("ui");
-    },
   },
 };`
 	w := hostTestInstallAndWatch(t, r, "f23-spawn", []string{"sessions:write", "sessions:read"}, js)
@@ -866,6 +865,11 @@ export default {
     mako = m;
     m.blocks.register("ui", {
       state: { msg: "ready" },
+      subscribes: [{ topic: "job.completed" }],
+      onEvent(s, _ctx, ev) {
+        if (ev.payload.result?.kind !== "agent-start") return;
+        s.msg = "child:" + ev.payload.result.value.sessionId;
+      },
       render: (s, ui) => ui.column([
         ui.text(s.msg),
         ui.button("Spawn", { key: "spawn", onTap: ["spawn"] }),
@@ -880,16 +884,10 @@ export default {
             name: "Child Agent",
             parentSessionId: %q,
           });
-          s.msg = "pending:" + r.requestId;
+          s.msg = "pending:" + r.jobId;
         },
       },
     });
-  },
-  on: {
-    agentStarted(ev) {
-      mako.blocks.state("ui").msg = "child:" + ev.session.id;
-      mako.blocks.reload("ui");
-    },
   },
 };`, projDir, parent.GetId())
 
@@ -996,6 +994,12 @@ export default {
     mako = m;
     m.blocks.register("ui", {
       state: { sid: "", status: "init" },
+      subscribes: [{ topic: "job.completed" }],
+      onEvent(s, _ctx, ev) {
+        if (ev.payload.result?.kind !== "agent-start") return;
+        s.sid = ev.payload.result.value.sessionId;
+        s.status = "running:" + ev.payload.result.value.sessionId;
+      },
       render: (s, ui) => ui.column([
         ui.text(s.status),
         ui.button("Start", { key: "start", onTap: ["start"] }),
@@ -1011,14 +1015,6 @@ export default {
         },
       },
     });
-  },
-  on: {
-    agentStarted(ev) {
-      const st = mako.blocks.state("ui");
-      st.sid = ev.session.id;
-      st.status = "running:" + ev.session.id;
-      mako.blocks.reload("ui");
-    },
   },
 };`
 	w := hostTestInstallAndWatch(t, r, "f23-stop", []string{"sessions:write"}, js)
@@ -1074,9 +1070,8 @@ func TestHostAPI_T1_F2_3_OpenSessionProducesPluginOpenIntent(t *testing.T) {
       state: {},
       render: (s, ui) => ui.column([ui.button("Open", { key: "open", onTap: ["open", "s-open-1"] })]),
       on: {
-        async open(_s, sid) {
-          const ctx = m.blocks.context("ui");
-          await ctx.ui.openSession(sid);
+        async open(_s, ctx, sid) {
+          await ctx.window.openSession({ sessionId: sid });
         },
       },
     });
@@ -1111,9 +1106,8 @@ func TestHostAPI_T1_F2_3_OpenSessionRemoteNodeTargeting(t *testing.T) {
       state: {},
       render: (s, ui) => ui.column([ui.button("Open Remote", { key: "open-rem", onTap: ["openRemote"] })]),
       on: {
-        async openRemote() {
-          const ctx = m.blocks.context("ui");
-          await ctx.ui.openSession({ sessionId: "remote-s-99", node: "linux-worker-2" });
+        async openRemote(_state, ctx) {
+          await ctx.window.openSession({ sessionId: "remote-s-99", node: "linux-worker-2" });
         },
       },
     });
@@ -1555,7 +1549,7 @@ export default {
           await mako.mesh.listNodes();
           s.out = "unexpected-allow";
         } catch (e) {
-          s.out = "denied:" + e.message;
+          s.out = e.code;
         }
       },
       render: (s, ui) => ui.text(s.out),
@@ -1564,7 +1558,7 @@ export default {
 };`
 	w := hostTestDaemonInstallAndWatch(t, rig, "t2-f22-deny", []string{"storage"}, js)
 	w.WaitFor(t, defaultWaitTimeout, func(n *protocol.UiNode) bool {
-		return HasTreeText(n, "denied:") && HasTreeText(n, "not granted")
+		return HasTreeText(n, "permission-denied")
 	})
 }
 
@@ -1809,12 +1803,12 @@ func TestHostAPI_T2_F2_3_OpenSessionWithoutUserGestureRejected(t *testing.T) {
   activate(m) {
     m.blocks.register("ui", {
       state: { out: "" },
-      async load(s, ctx) {
+      async load(s) {
         try {
-          await ctx.ui.openSession("s1");
+          await m.window.openSession({ sessionId: "s1" });
           s.out = "unexpected-ok";
         } catch (e) {
-          s.out = "err:" + e.message;
+          s.out = e.code;
         }
       },
       render: (s, ui) => ui.text(s.out),
@@ -1823,7 +1817,7 @@ func TestHostAPI_T2_F2_3_OpenSessionWithoutUserGestureRejected(t *testing.T) {
 };`
 	w := hostTestInstallAndWatch(t, r, "t2-f23-gesture", []string{"sessions:read"}, js)
 	w.WaitFor(t, defaultWaitTimeout, func(n *protocol.UiNode) bool {
-		return HasTreeText(n, "err:") && HasTreeText(n, "only in answer to")
+		return HasTreeText(n, "gesture-required")
 	})
 }
 

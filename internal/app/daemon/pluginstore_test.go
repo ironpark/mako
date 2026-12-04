@@ -27,8 +27,8 @@ func TestPluginStoreOverTheSocket(t *testing.T) {
 	testRegistries = true
 	t.Cleanup(func() { testRegistries = false })
 	_, priv, _ := ed25519.GenerateKey(rand.Reader)
-	data, _, err := pack.Build(map[string][]byte{
-		"plugin.toml": []byte("id = \"hello\"\nversion = \"1.0.0\"\npublisher = \"test\"\napi = 1\nentry = \"main.js\"\npermissions = [\"storage\"]\n\n[[contributes.block]]\nid = \"hi\"\ntitle = \"Hello\"\n"),
+	data, pkg, err := pack.Build(map[string][]byte{
+		"plugin.toml": []byte("id = \"hello\"\nversion = \"1.0.0\"\npublisher = \"test\"\napi = 2\nentry = \"main.js\"\npermissions = [\"storage\"]\n\n[[contributes.block]]\nid = \"hi\"\ntitle = \"Hello\"\n"),
 		"main.js":     []byte(`export default { activate(m) { m.blocks.register("hi", { state: {}, render: (s, ui) => ui.text("hi") }) } }`),
 	}, priv)
 	if err != nil {
@@ -40,7 +40,7 @@ func TestPluginStoreOverTheSocket(t *testing.T) {
 	sum := sha256.Sum256(data)
 	idx := &pluginregistry.Index{Format: pluginregistry.Format, Name: "test", Plugins: []*pluginregistry.Entry{{
 		ID: "hello", Publisher: "test", Key: pack.PublicKey(priv),
-		Versions: []*pluginregistry.Version{{Version: "1.0.0", API: 1, URL: srv.URL + "/hello.makoplugin", SHA256: hex.EncodeToString(sum[:]),
+		Versions: []*pluginregistry.Version{{Version: "1.0.0", API: pkg.Manifest.API, URL: srv.URL + "/hello.makoplugin", SHA256: hex.EncodeToString(sum[:]),
 			Size: int64(len(data)), Permissions: []string{"storage"}}},
 	}}}
 	index, err := idx.Marshal(true)

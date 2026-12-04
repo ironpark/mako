@@ -118,7 +118,7 @@ func graphT1InstallAndWatch(t *testing.T, id, js string) (*PluginRig, *TreeWatch
 id = %q
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -736,7 +736,7 @@ func TestTier1_F1_4_LayoutModes(t *testing.T) {
 						], { fill: true });
 					},
 					on: {
-						setMode(state, mode) { state.mode = String(mode || "force"); },
+						setMode(state, _ctx, mode) { state.mode = String(mode || "force"); },
 					},
 				});
 			}
@@ -926,7 +926,7 @@ func TestTier1_F1_5_TweenAndCameraFocus(t *testing.T) {
 						], { fill: true });
 					},
 					on: {
-						pick(state, id) { state.sel = String(id || ""); },
+						pick(state, _ctx, id) { state.sel = String(id || ""); },
 					},
 				});
 			}
@@ -1569,11 +1569,10 @@ func TestTier1_F1_8_PanVsNodeDragDrop(t *testing.T) {
 						});
 					},
 					on: {
-						async savePos(state, raw) {
+						async savePos(state, ctx, raw) {
 							const pos = typeof raw === "string" ? JSON.parse(raw) : raw;
 							if (pos && pos.id) {
 								state.positions[pos.id] = { x: Number(pos.x), y: Number(pos.y) };
-								const ctx = mako.blocks.context("main");
 								await ctx.storage.setItem("positions", JSON.stringify(state.positions));
 							}
 						},
@@ -1727,7 +1726,7 @@ func TestTier1_F1_9_InteractionsAndHover(t *testing.T) {
 							key: "g", variant: "cards", value: state.selected, caption: "Click", onChange: ["select"],
 						});
 					},
-					on: { select(state, id) { state.selected = String(id || ""); } },
+					on: { select(state, _ctx, id) { state.selected = String(id || ""); } },
 				});
 			}
 		};`
@@ -1777,7 +1776,7 @@ func TestTier1_F1_9_InteractionsAndHover(t *testing.T) {
 					},
 					on: {
 						select() {},
-						jump(state, id) { state.jumped = String(id || ""); },
+						jump(state, _ctx, id) { state.jumped = String(id || ""); },
 					},
 				});
 			}
@@ -1840,7 +1839,7 @@ func TestTier1_F1_9_InteractionsAndHover(t *testing.T) {
 					},
 					on: {
 						sel() {},
-						ctxAction(state, op, nodeId) { state.lastAction = op + ":" + nodeId; },
+						ctxAction(state, _ctx, op, nodeId) { state.lastAction = op + ":" + nodeId; },
 					},
 				});
 			}

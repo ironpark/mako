@@ -23,7 +23,7 @@ func TestIndexListsTheManifestsPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	data, pkg, err := pack.Build(map[string][]byte{
-		"plugin.toml": []byte("id = \"hello\"\nversion = \"0.1.0\"\npublisher = \"test\"\napi = 1\nentry = \"main.js\"\n" +
+		"plugin.toml": []byte("id = \"hello\"\nversion = \"0.1.0\"\npublisher = \"test\"\napi = 2\nentry = \"main.js\"\n" +
 			"permissions = [\"storage\", \"net:api.example.com\"]\n"),
 		"main.js": []byte("export default { activate() {} }"),
 	}, priv)

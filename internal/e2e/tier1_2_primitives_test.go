@@ -134,7 +134,7 @@ func primTestMinimalToml(id, block string) string {
 	return fmt.Sprintf(`id = %q
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -176,11 +176,11 @@ func primTestShouldIgnoreParityRel(rel string) bool {
 	slash := filepath.ToSlash(rel)
 	base := filepath.Base(slash)
 	switch base {
-	case "mako-signature.json", ".DS_Store":
+	case "mako-signature.json":
 		return true
 	}
 	for _, seg := range strings.Split(slash, "/") {
-		if seg == ".git" || seg == "node_modules" {
+		if strings.HasPrefix(seg, ".") || seg == "node_modules" {
 			return true
 		}
 	}
@@ -459,7 +459,7 @@ func TestPrimT1CanvasHitIdClickDispatchesEvent(t *testing.T) {
         ], { key: "root", gap: 8 });
       },
       on: {
-        pick(s, hit) { s.selected = String(hit || ""); }
+        pick(s, _ctx, hit) { s.selected = String(hit || ""); }
       }
     });
   }
@@ -627,7 +627,7 @@ func TestPrimT1CanvasFillGrowMaxHeightSizing(t *testing.T) {
 	toml := `id = "canvas-size"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -768,7 +768,7 @@ func TestPrimT1TimelineSpanClickEmitsId(t *testing.T) {
         ], { key: "root", gap: 8 });
       },
       on: {
-        inspect(s, spanId) { s.inspected = String(spanId || ""); }
+        inspect(s, _ctx, spanId) { s.inspected = String(spanId || ""); }
       }
     });
   }
@@ -1015,7 +1015,7 @@ func TestPrimT1ChartMaxHeightAndGrowSizing(t *testing.T) {
 	toml := `id = "ch-size"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -1069,8 +1069,8 @@ func TestPrimT1ChartClickPointAndHeatmapCellEmitsOnChange(t *testing.T) {
         ], { key: "root", gap: 8 });
       },
       on: {
-        pickArea(s, v) { s.lastArea = typeof v === "string" ? v : JSON.stringify(v); },
-        pickHeat(s, v) { s.lastHeat = typeof v === "string" ? v : JSON.stringify(v); }
+        pickArea(s, _ctx, v) { s.lastArea = typeof v === "string" ? v : JSON.stringify(v); },
+        pickHeat(s, _ctx, v) { s.lastHeat = typeof v === "string" ? v : JSON.stringify(v); }
       }
     });
   }
@@ -1271,10 +1271,7 @@ func TestPrimT1DemoAgentMapLoadAndUpdatedGraph(t *testing.T) {
 // --- F4.2: AppSupport Plugin Sync (5 Tier 1 tests) ---
 
 func TestPrimT1AppSupportPluginsDirExists(t *testing.T) {
-	dir, err := AppSupportPluginsDir()
-	if err != nil {
-		t.Fatalf("AppSupportPluginsDir: %v", err)
-	}
+	dir := AppSupportPluginsDir(t)
 	info, err := os.Stat(dir)
 	if err != nil {
 		t.Fatalf("stat %q: %v", dir, err)
@@ -1285,10 +1282,7 @@ func TestPrimT1AppSupportPluginsDirExists(t *testing.T) {
 }
 
 func TestPrimT1AppSupportAgentMapByteParity(t *testing.T) {
-	appDir, err := AppSupportPluginsDir()
-	if err != nil {
-		t.Fatalf("AppSupportPluginsDir: %v", err)
-	}
+	appDir := AppSupportPluginsDir(t)
 	diffs, err := primTestComparePluginDirs(DemoPluginDir(t, "agent-map"), filepath.Join(appDir, "agent-map"))
 	if err != nil {
 		t.Fatalf("compare agent-map: %v", err)
@@ -1299,10 +1293,7 @@ func TestPrimT1AppSupportAgentMapByteParity(t *testing.T) {
 }
 
 func TestPrimT1AppSupportUIWorkbenchByteParity(t *testing.T) {
-	appDir, err := AppSupportPluginsDir()
-	if err != nil {
-		t.Fatalf("AppSupportPluginsDir: %v", err)
-	}
+	appDir := AppSupportPluginsDir(t)
 	diffs, err := primTestComparePluginDirs(DemoPluginDir(t, "ui-workbench"), filepath.Join(appDir, "ui-workbench"))
 	if err != nil {
 		t.Fatalf("compare ui-workbench: %v", err)
@@ -1313,10 +1304,7 @@ func TestPrimT1AppSupportUIWorkbenchByteParity(t *testing.T) {
 }
 
 func TestPrimT1AppSupportOtherExamplePluginsParity(t *testing.T) {
-	appDir, err := AppSupportPluginsDir()
-	if err != nil {
-		t.Fatalf("AppSupportPluginsDir: %v", err)
-	}
+	appDir := AppSupportPluginsDir(t)
 	for _, id := range []string{"wasm-inspector", "okf"} {
 		srcToml, err := os.ReadFile(filepath.Join(DemoPluginDir(t, id), plugin.ManifestName))
 		if err != nil {
@@ -1340,10 +1328,7 @@ func TestPrimT1AppSupportOtherExamplePluginsParity(t *testing.T) {
 }
 
 func TestPrimT1AppSupportSyncedPluginsLoadAndRender(t *testing.T) {
-	appDir, err := AppSupportPluginsDir()
-	if err != nil {
-		t.Fatalf("AppSupportPluginsDir: %v", err)
-	}
+	appDir := AppSupportPluginsDir(t)
 	rig := NewPluginRig(t, PluginRigOpts{
 		Sessions: []*protocol.SessionInfo{
 			{Id: "s-app-1", Name: "Synced Session", Agent: "claude", Project: "/tmp/proj", State: protocol.StateRunning, Status: protocol.AgentWorking},
@@ -1557,7 +1542,7 @@ func TestPrimT2TimelineEmptyLanesAndSpansRendersCleanly(t *testing.T) {
 	toml := `id = "tl-empty"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -2105,10 +2090,7 @@ func TestPrimT2PluginLoaderInvalidManifestFailsGracefully(t *testing.T) {
 }
 
 func TestPrimT2AppSupportCheckNeverMutatesAppSupport(t *testing.T) {
-	appDir, err := AppSupportPluginsDir()
-	if err != nil {
-		t.Fatalf("AppSupportPluginsDir: %v", err)
-	}
+	appDir := AppSupportPluginsDir(t)
 	if _, err := os.Stat(appDir); errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("AppSupport plugins dir missing: %q", appDir)
 	}

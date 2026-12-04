@@ -61,7 +61,7 @@ func t3SetupJSBlock(t *testing.T, rig *PluginRig, id, perms, blockID, js string)
 	toml := fmt.Sprintf(`id = %q
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = [%s]
 
@@ -158,7 +158,7 @@ export default {
         ], { fill: true });
       },
       on: {
-        pick(state, id) { state.selected = String(id || ""); }
+        pick(state, _ctx, id) { state.selected = String(id || ""); }
       }
     });
   }
@@ -235,7 +235,7 @@ export default {
         ], { fill: true });
       },
       on: {
-        select(state, id) { state.selected = String(id || ""); }
+        select(state, _ctx, id) { state.selected = String(id || ""); }
       }
     });
   }
@@ -376,7 +376,7 @@ export default {
       },
       on: {
         onSel() {},
-        onNodeDrop(state, pos) { state.dropped = pos; }
+        onNodeDrop(state, _ctx, pos) { state.dropped = pos; }
       }
     });
   }
@@ -481,8 +481,7 @@ export default {
         ], { fill: true });
       },
       on: {
-        async savePos(state, pos) {
-          const ctx = mako.blocks.context("persist");
+        async savePos(state, ctx, pos) {
           state.coords[pos.id] = { x: pos.x, y: pos.y };
           await ctx.storage.setItem("graph_coords", JSON.stringify(state.coords));
         }
@@ -532,7 +531,7 @@ export default {
 }
 
 // TestPairwise_F1_9_F1_10_F2_3_DoubleTapOpenSessionAndCrossfade verifies
-// ui.graph onDoubleTap (F1.9) firing ctx.ui.openSession (F2.3) and switching the
+// ui.graph onDoubleTap (F1.9) firing ctx.window.openSession (F2.3) and switching the
 // workspaceCenterView crossfade back to the selected session (F1.10).
 func TestPairwise_F1_9_F1_10_F2_3_DoubleTapOpenSessionAndCrossfade(t *testing.T) {
 	dr := NewDaemonRig(t, DaemonRigOpts{Name: "t3-dtap-node"})
@@ -541,7 +540,7 @@ func TestPairwise_F1_9_F1_10_F2_3_DoubleTapOpenSessionAndCrossfade(t *testing.T)
 	dr.InstallPlugin(t, "t3-dtap", `id = "t3-dtap"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["sessions:read"]
 
@@ -567,10 +566,9 @@ export default {
         ], { fill: true });
       },
       on: {
-        async jump(_state, nodeId) {
-          const ctx = mako.blocks.context("map");
+        async jump(_state, ctx, nodeId) {
           const sid = String(nodeId || "").replace(/^sess:/, "");
-          if (sid) await ctx.ui.openSession(sid);
+          if (sid) await ctx.window.openSession({ sessionId: sid });
         }
       }
     });
@@ -828,11 +826,12 @@ func TestPairwise_F2_2_F1_3_MeshNodesSessionsAndMultiMachineClusterHulls(t *test
 
 	sessA := nodeA.OpenShellSession(t, t.TempDir())
 	sessB := nodeB.OpenShellSession(t, t.TempDir())
+	hostTestWaitDaemonSession(t, nodeA, sessB.GetId())
 
 	nodeA.InstallPlugin(t, "t3-mesh-hulls", `id = "t3-mesh-hulls"
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["sessions:read"]
 
@@ -953,7 +952,7 @@ export default {
         ], { fill: true });
       },
       on: {
-        async spawnSub(state, parentSid) {
+        async spawnSub(state, _ctx, parentSid) {
           const res = await mako.messages.startAgent({
             agent: "claude",
             project: "proj-1",
@@ -962,7 +961,7 @@ export default {
             name: "Child Verifier",
             parentSessionId: String(parentSid || "")
           });
-          state.spawned = res.requestId || "ok";
+          state.spawned = res.jobId;
         }
       }
     });
@@ -1061,7 +1060,7 @@ export default {
         ], { fill: true, gap: 8 });
       },
       on: {
-        focusZone(state, hitId) {
+        focusZone(state, _ctx, hitId) {
           state.activeZone = String(hitId || "ingress");
         }
       }
@@ -1157,7 +1156,7 @@ export default {
         ], { fill: true, gap: 10 });
       },
       on: {
-        inspect(state, spanId) { state.selectedSpan = String(spanId || "turn-1"); }
+        inspect(state, _ctx, spanId) { state.selectedSpan = String(spanId || "turn-1"); }
       }
     });
   }
@@ -1238,7 +1237,7 @@ export default {
         ], { fill: true, gap: 6 });
       },
       on: {
-        filterByIdx(state, payload) {
+        filterByIdx(state, _ctx, payload) {
           state.laneFilter = String(payload).includes("1") ? "Tester" : "Coder";
         }
       }
@@ -1423,10 +1422,7 @@ func TestPairwise_F2_4_DaemonRig_AgentMapLiveSessionAndBlockEvent(t *testing.T) 
 // TestPairwise_F4_1_F4_2_UiWorkbenchAndAppSupportParity verifies examples/plugins/
 // ui-workbench (F4.1) and its AppSupport mirror (F4.2) match and render cleanly.
 func TestPairwise_F4_1_F4_2_UiWorkbenchAndAppSupportParity(t *testing.T) {
-	appSupportDir, err := AppSupportPluginsDir()
-	if err != nil {
-		t.Fatalf("AppSupportPluginsDir: %v", err)
-	}
+	appSupportDir := AppSupportPluginsDir(t)
 
 	for _, id := range []string{"ui-workbench", "agent-map"} {
 		srcDir := DemoPluginDir(t, id)
@@ -1584,7 +1580,7 @@ export default {
         ]);
       },
       on: {
-        setBad(state, tone) { state.fillTone = String(tone); }
+        setBad(state, _ctx, tone) { state.fillTone = String(tone); }
       }
     });
   }
@@ -1644,15 +1640,15 @@ export default {
         ], { fill: true });
       },
       on: {
-        async msg(_state, sid) {
+        async msg(_state, _ctx, sid) {
           await mako.messages.sendMessage({ sessionId: String(sid), text: "status check" });
         },
-        async halt(_state, sid) {
+        async halt(_state, _ctx, sid) {
           const started = await mako.messages.startAgent({
             agent: "claude", project: "p1", root: %q, prompt: "temp child", name: "temp"
           });
           // stopAgent stops plugin-owned sessions; verified below after allow_agent.
-          mako.log.write({ level: "info", message: "requested:" + started.requestId + ":" + sid });
+          await mako.log.write({ level: "info", message: "requested:" + started.jobId + ":" + sid });
         }
       }
     });

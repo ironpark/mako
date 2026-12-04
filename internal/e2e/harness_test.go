@@ -5,6 +5,8 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"image"
@@ -28,6 +30,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/uiblock"
@@ -313,9 +316,6 @@ func NewPluginRig(t *testing.T, opts PluginRigOpts) *PluginRig {
 		defer close(done)
 		r.Mgr.Run(ctx)
 	}()
-	if len(opts.Sessions) > 0 {
-		r.Mgr.SessionsChanged(r.sessions)
-	}
 	t.Cleanup(func() {
 		cancel()
 		<-done
@@ -331,7 +331,7 @@ func (r *PluginRig) Logs() string {
 	return r.logs.String()
 }
 
-// SetSessions replaces the in-memory session list and notifies subscribed plugins.
+// SetSessions replaces the in-memory session list.
 func (r *PluginRig) SetSessions(list []*protocol.SessionInfo) {
 	r.mu.Lock()
 	r.sessions = make([]*protocol.SessionInfo, len(list))
@@ -339,7 +339,21 @@ func (r *PluginRig) SetSessions(list []*protocol.SessionInfo) {
 		r.sessions[i] = proto.CloneOf(s)
 	}
 	r.mu.Unlock()
-	r.Mgr.SessionsChanged(list)
+}
+
+// SessionLifecycle updates the listing before publishing the transition, so
+// a block reloading in its handler sees the same snapshot as the event.
+func (r *PluginRig) SessionLifecycle(ev plugin.SessionLifecycleEvent) {
+	r.mu.Lock()
+	next := proto.CloneOf(ev.Session)
+	i := slices.IndexFunc(r.sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == next.GetId() })
+	if i < 0 {
+		r.sessions = append(r.sessions, next)
+	} else {
+		r.sessions[i] = next
+	}
+	r.mu.Unlock()
+	r.Mgr.OnSessionLifecycle(ev)
 }
 
 // SetProjects replaces the in-memory project roots list.
@@ -971,7 +985,7 @@ func OpenAppProbeBlock(t *testing.T, id, title, js string, sz ggui.Size) (*Daemo
 	toml := fmt.Sprintf(`id = %q
 version = "0.1.0"
 publisher = "e2e"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -1177,14 +1191,32 @@ func DemoPluginDir(t *testing.T, id string) string {
 	return filepath.Join(RepoRoot(t), "examples", "plugins", id)
 }
 
-// AppSupportPluginsDir returns the user's deployed plugins directory
-// (e.g. ~/Library/Application Support/mako/plugins on macOS).
-func AppSupportPluginsDir() (string, error) {
-	cfgDir, err := os.UserConfigDir()
-	if err != nil {
-		return "", err
+// AppSupportPluginsDir installs the example packages into a temporary plugin
+// directory. Set MAKO_E2E_PLUGINS_DIR to check an existing installation.
+func AppSupportPluginsDir(t *testing.T) string {
+	t.Helper()
+	if dir := os.Getenv("MAKO_E2E_PLUGINS_DIR"); dir != "" {
+		return dir
 	}
-	return filepath.Join(cfgDir, "mako", "plugins"), nil
+	dir := t.TempDir()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"agent-map", "ui-workbench", "okf", "wasm-inspector"} {
+		files, err := pack.ReadFolder(DemoPluginDir(t, id))
+		if err != nil {
+			t.Fatalf("read example %s: %v", id, err)
+		}
+		_, pkg, err := pack.Build(files, key)
+		if err != nil {
+			t.Fatalf("pack example %s: %v", id, err)
+		}
+		if err := pkg.WriteTo(filepath.Join(dir, id)); err != nil {
+			t.Fatalf("install example %s: %v", id, err)
+		}
+	}
+	return dir
 }
 
 func pluginIDFromBlock(block string) (string, bool) {

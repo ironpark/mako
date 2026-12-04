@@ -32,7 +32,7 @@ func TestANodeLetInListsTheComputersPanels(t *testing.T) {
 	server := p.server
 	plugin := func(id, title string) map[string]string {
 		return map[string]string{
-			"plugin.toml": "id = \"" + id + "\"\nversion = \"1.0.0\"\npublisher = \"test\"\napi = 1\nentry = \"main.js\"\npermissions = [\"storage\"]\n\n[[contributes.block]]\nid = \"ui\"\ntitle = \"" + title + "\"\n",
+			"plugin.toml": "id = \"" + id + "\"\nversion = \"1.0.0\"\npublisher = \"test\"\napi = 2\nentry = \"main.js\"\npermissions = [\"storage\"]\n\n[[contributes.block]]\nid = \"ui\"\ntitle = \"" + title + "\"\n",
 			"main.js":     `export default { activate(m) { m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("x") }) } }`,
 		}
 	}

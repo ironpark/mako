@@ -35,7 +35,7 @@ func TestPluginConfigSyncAcrossMesh(t *testing.T) {
 	manifest := `id = "hello"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -51,7 +51,7 @@ label = "Greeting"
 type = "secret"
 label = "API Token"
 `
-	data, _, err := pack.Build(map[string][]byte{
+	data, pkg, err := pack.Build(map[string][]byte{
 		"plugin.toml": []byte(manifest),
 		"main.js":     []byte(`export default { activate(m) { m.blocks.register("hi", { state: {}, render: (s, ui) => ui.text("hi") }) } }`),
 	}, priv)
@@ -72,7 +72,7 @@ label = "API Token"
 			Key:       pack.PublicKey(priv),
 			Versions: []*pluginregistry.Version{{
 				Version:     "1.0.0",
-				API:         1,
+				API:         pkg.Manifest.API,
 				URL:         srv.URL + "/hello.makoplugin",
 				SHA256:      hex.EncodeToString(sum[:]),
 				Size:        int64(len(data)),

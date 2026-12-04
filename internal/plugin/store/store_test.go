@@ -171,7 +171,7 @@ func TestPackagesThatDoNotCheckAreRefused(t *testing.T) {
 	exec := files("pkg", "1.0.0")
 	exec["plugin.toml"] = []byte(strings.Replace(string(exec["plugin.toml"]), "permissions = []", `permissions = ["exec"]`, 1))
 	setVersion(r.publish("exec.makoplugin", signedRaw(t, a, "pkg", "1.0.0", exec)))
-	r.refused(protocol.InstallOp, "pkg", "reg", "exec is not granted")
+	r.refused(protocol.InstallOp, "pkg", "reg", `permission "exec" is not one mako knows`)
 
 	slip := files("pkg", "1.0.0")
 	slip["../../escape.js"] = []byte("x")

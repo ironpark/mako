@@ -452,7 +452,7 @@ func TestTier2_F1_4_LayoutModeBoundaries(t *testing.T) {
 						], { fill: true });
 					},
 					on: {
-						setMode(state, v) { state.mode = String(v || "force"); },
+						setMode(state, _ctx, v) { state.mode = String(v || "force"); },
 					},
 				});
 			}

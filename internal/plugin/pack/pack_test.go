@@ -21,7 +21,7 @@ import (
 const testManifest = `id = "hello"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -199,7 +199,7 @@ func TestHostilePackagesAreRefused(t *testing.T) {
 		{"too many", signed(t, priv, "hello", "0.1.0", many), "more than 256"},
 		{"unsigned", rawZip(t, entry{name: "plugin.toml", data: files["plugin.toml"]}, entry{name: "main.js", data: files["main.js"]}), "not signed"},
 		{"not a zip", []byte("PK\x03\x04 not really"), "not a zip"},
-		{"exec", signed(t, priv, "hello", "0.1.0", with("plugin.toml", []byte(strings.Replace(testManifest, `["storage"]`, `["exec"]`, 1)))), "exec is not granted"},
+		{"exec", signed(t, priv, "hello", "0.1.0", with("plugin.toml", []byte(strings.Replace(testManifest, `["storage"]`, `["exec"]`, 1)))), `permission "exec" is not one mako knows`},
 		{"other id", signed(t, priv, "other", "0.1.0", files), "signature is for other"},
 		{"no manifest", signed(t, priv, "hello", "0.1.0", map[string][]byte{"main.js": files["main.js"]}), "no plugin.toml"},
 		{"no entry", signed(t, priv, "hello", "0.1.0", map[string][]byte{"plugin.toml": files["plugin.toml"]}), "entry main.js is not in"},
@@ -255,7 +255,7 @@ func TestWasmPluginBuildsAndOpens(t *testing.T) {
 id = "wasm-pkg"
 version = "0.1.0"
 publisher = "tester"
-api = 1
+api = 2
 entry = "plugin.wasm"
 permissions = []
 
@@ -291,7 +291,7 @@ func TestTypeScriptPluginBuildsAndOpens(t *testing.T) {
 id = "ts-pkg"
 version = "0.1.0"
 publisher = "tester"
-api = 1
+api = 2
 entry = "main.ts"
 permissions = []
 

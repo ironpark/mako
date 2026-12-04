@@ -35,8 +35,8 @@ func goodIndex(t *testing.T) *Index {
 	return &Index{Format: Format, Name: "test", Plugins: []*Entry{{
 		ID: "hello", Publisher: "someone", Key: key(t), Name: "Hello", Description: "says hello",
 		Versions: []*Version{
-			{Version: "0.1.0", API: 1, URL: "https://example.com/hello-0.1.0.makoplugin", SHA256: strings.Repeat("a", 64), Size: 100, Permissions: []string{}},
-			{Version: "0.2.0", API: 1, URL: "https://example.com/hello-0.2.0.makoplugin", SHA256: strings.Repeat("b", 64), Size: 100, Permissions: []string{"storage"}},
+			{Version: "0.1.0", API: 2, URL: "https://example.com/hello-0.1.0.makoplugin", SHA256: strings.Repeat("a", 64), Size: 100, Permissions: []string{}},
+			{Version: "0.2.0", API: 2, URL: "https://example.com/hello-0.2.0.makoplugin", SHA256: strings.Repeat("b", 64), Size: 100, Permissions: []string{"storage"}},
 		},
 	}}, Blocklist: []*Block{{ID: "evil", Reason: "steals"}}}
 }
@@ -51,13 +51,13 @@ func TestIndexRoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if v := got.Find("hello").Newest(1); v.Version != "0.2.0" {
+	if v := got.Find("hello").Newest(2); v.Version != "0.2.0" {
 		t.Fatalf("newest %v", v)
 	}
 	if got.Find("hello").Versions[0].Version != "0.2.0" {
 		t.Fatal("versions are not written newest first")
 	}
-	if got.Find("hello").Newest(2) != nil {
+	if got.Find("hello").Newest(1) != nil {
 		t.Fatal("a version for another api")
 	}
 }
@@ -92,7 +92,7 @@ func TestIndexesThatDoNotCheckAreRefused(t *testing.T) {
 		{"file", mutate(func(i *Index) { i.Plugins[0].Versions[0].URL = "file:///etc/passwd" }), "not an https URL"},
 		{"loopback", mutate(func(i *Index) { i.Plugins[0].Versions[0].URL = "https://127.0.0.1/x" }), "IP address"},
 		{"port", mutate(func(i *Index) { i.Plugins[0].Versions[0].URL = "https://example.com:8443/x" }), "port"},
-		{"exec", mutate(func(i *Index) { i.Plugins[0].Versions[0].Permissions = []string{"exec"} }), "exec is not granted"},
+		{"exec", mutate(func(i *Index) { i.Plugins[0].Versions[0].Permissions = []string{"exec"} }), `permission "exec" is not one mako knows`},
 		{"huge size", mutate(func(i *Index) { i.Plugins[0].Versions[0].Size = 1 << 40 }), "is not of a package"},
 		{"no versions", mutate(func(i *Index) { i.Plugins[0].Versions = nil }), "1 to 64 versions"},
 		{"spoofing", mutate(func(i *Index) { i.Plugins[0].Name = "Hello\u202e" }), "reordering"},

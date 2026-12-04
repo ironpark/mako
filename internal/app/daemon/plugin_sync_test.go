@@ -27,7 +27,7 @@ func TestPluginDBSyncAcrossMesh(t *testing.T) {
 		"plugin.toml": `id = "syncboard"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["db", "db:sync"]
 
@@ -36,17 +36,16 @@ id = "board"
 title = "Sync Board"
 scope = "project"
 `,
-		"main.js": `let mako;
-async function listItems(ctx) {
+		"main.js": `async function listItems(ctx) {
   await ctx.db.syncEnable("cards");
   const q = await ctx.db.query("SELECT id, json_extract(doc, '$.title') AS title FROM cards WHERE deleted = 0 ORDER BY id");
   return q.rows;
 }
 export default {
   activate(m) {
-    mako = m;
     m.blocks.register("board", {
       state: { cards: [] },
+      subscribes: [{ topic: "db.synced", reload: true }],
       async load(s, ctx) {
         s.cards = await listItems(ctx);
       },
@@ -55,8 +54,7 @@ export default {
         ...s.cards.map((c) => ui.text(c.id + ":" + c.title, { key: c.id })),
       ]),
       on: {
-        async add(s) {
-          const ctx = mako.blocks.context("board");
+        async add(s, ctx) {
           await ctx.db.syncEnable("cards");
           await ctx.db.syncPut("cards", "card-1", { title: "Synced over IVNP" });
           s.cards = await listItems(ctx);

@@ -42,7 +42,7 @@ func navTestSidebarManifest(id, blockID, title string) string {
 	return fmt.Sprintf(`id = %q
 version = "0.1.0"
 publisher = "e2e-nav"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["sessions:read"]
 
@@ -267,7 +267,7 @@ func TestNavigationTier1ArrowKeysCycleGraphNodes(t *testing.T) {
         ], { fill: true, gap: 8 });
       },
       on: {
-        selectNode(state, nodeId) {
+        selectNode(state, _ctx, nodeId) {
           state.selected = String(nodeId ?? "");
         },
       },
@@ -404,14 +404,13 @@ func TestNavigationTier1EnterOpensSelectedGraphSession(t *testing.T) {
         ], { fill: true, gap: 8 });
       },
       on: {
-        selectNode(state, nodeId) {
+        selectNode(state, _ctx, nodeId) {
           state.selected = String(nodeId ?? "");
         },
-        async openNode(state, nodeId) {
-          const ctx = mako.blocks.context("view");
+        async openNode(state, ctx, nodeId) {
           const target = String(nodeId || state.selected || "");
           if (target) {
-            await ctx.ui.openSession(target);
+            await ctx.window.openSession({ sessionId: target });
           }
         },
       },
@@ -461,9 +460,8 @@ func TestNavigationTier1OpenSessionIntentClearsSidebarPageWithCrossfade(t *testi
         ], { fill: true, gap: 8 });
       },
       on: {
-        async jump() {
-          const ctx = mako.blocks.context("view");
-          await ctx.ui.openSession(%q);
+        async jump(_state, ctx) {
+          await ctx.window.openSession({ sessionId: %q });
         },
       },
     });
@@ -545,11 +543,11 @@ func TestNavigationTier2EscapeCapturedByInputAndDialog(t *testing.T) {
         return ui.column(children, { fill: true, gap: 8 });
       },
       on: {
-        setQ(state, v) { state.q = String(v ?? ""); },
-        setNote(state, v) { state.note = String(v ?? ""); },
+        setQ(state, _ctx, v) { state.q = String(v ?? ""); },
+        setNote(state, _ctx, v) { state.note = String(v ?? ""); },
         openModal(state) { state.modal = true; },
         closeModal(state) { state.modal = false; },
-        onDlg(state, v) {
+        onDlg(state, _ctx, v) {
           if (v === "dismiss") state.modal = false;
         },
       },
@@ -789,12 +787,11 @@ func TestNavigationTier2EnterWithNoSelectionDoesNotOpenSession(t *testing.T) {
         ], { fill: true, gap: 8 });
       },
       on: {
-        onSel(state, v) { state.selected = String(v ?? ""); },
-        async onDbl(state, v) {
+        onSel(state, _ctx, v) { state.selected = String(v ?? ""); },
+        async onDbl(state, ctx, v) {
           state.dblCount += 1;
-          const ctx = mako.blocks.context("view");
           if (v) {
-            await ctx.ui.openSession(String(v));
+            await ctx.window.openSession({ sessionId: String(v) });
           }
         },
       },

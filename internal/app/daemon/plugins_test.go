@@ -39,7 +39,7 @@ func TestPluginsOverTheSocket(t *testing.T) {
 		"plugin.toml": `id = "hello"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -238,9 +238,15 @@ func TestPluginEventsAreOfThisNodesSessions(t *testing.T) {
 		"plugin.toml": `id = "ears"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["sessions:read", "storage"]
+
+[[contributes.events]]
+id = "feed"
+topics = ["session.started", "session.message"]
+optional = true
+wake = true
 
 [[contributes.command]]
 id = "go"
@@ -252,10 +258,11 @@ async function note(line) {
   await mako.storage.setItem({ key: "seen", value: (kept.found ? kept.value + ";" : "") + line });
 }
 export default {
-  activate(m) { mako = m; m.commands.register("go", () => mako.sessions.subscribe({ events: ["sessionStarted", "agentMessage"] })); },
-  on: {
-    sessionStarted: (e) => note("started " + e.session.id + "@" + e.session.nodeId),
-    agentMessage: (e) => note("message " + e.message.toSessionId + " " + e.message.text),
+  activate(m) {
+    mako = m;
+    m.commands.register("go", () => m.events.enable("feed"));
+    m.events.on("session.started", e => note("started " + e.session + "@" + e.node));
+    m.events.on("session.message", e => note("message " + e.payload.toSessionId + " " + e.payload.text));
   },
 };`,
 	})
@@ -276,15 +283,24 @@ export default {
 		return kv["seen"]
 	}
 	// A peer's session, which a lists, is not a's to tell of.
-	addSession(t, b, "peer-session")
-	waitForWithin(t, 20*time.Second, "a to list b's session", func() bool { return lists(ctx, ca, "peer-session") })
-	addSession(t, a, "own-session")
-	waitForWithin(t, 10*time.Second, "the plugin to hear of a's session", func() bool { return strings.Contains(seen(), "started own-session@") })
-	if _, err := a.projectAgents.messages.send("someone", "own-session", "hello there", ""); err != nil {
+	openShell := func(d *Daemon) string {
+		t.Helper()
+		info, err := dialDaemon(t, d).Open(ctx, &protocol.OpenSession{Agent: "shell", Project: t.TempDir(), Cols: 40, Rows: 6})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = d.closeSession(info.GetId()) })
+		return info.GetId()
+	}
+	peer := openShell(b)
+	waitForWithin(t, 20*time.Second, "a to list b's session", func() bool { return lists(ctx, ca, peer) })
+	own := openShell(a)
+	waitForWithin(t, 10*time.Second, "the plugin to hear of a's session", func() bool { return strings.Contains(seen(), "started "+own+"@"+a.config().NodeID) })
+	if _, err := a.projectAgents.messages.send("someone", own, "hello there", ""); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, "the plugin to hear of the message", func() bool { return strings.Contains(seen(), "message own-session hello there") })
-	if strings.Contains(seen(), "peer-session") {
+	waitFor(t, "the plugin to hear of the message", func() bool { return strings.Contains(seen(), "message "+own+" hello there") })
+	if strings.Contains(seen(), peer) {
 		t.Fatalf("the plugin heard of a peer's session: %s", seen())
 	}
 }
@@ -303,7 +319,7 @@ func TestPluginHostReachesTheDaemon(t *testing.T) {
 		"plugin.toml": `id = "wired"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["sessions:read", "sessions:write", "fs:project", "storage"]
 
@@ -355,7 +371,7 @@ func TestPluginContributedMCPTools(t *testing.T) {
 		"plugin.toml": `id = "helper"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -460,7 +476,7 @@ func TestScopedWatchBlockAndEventIsolation(t *testing.T) {
 		"plugin.toml": `id = "scoped"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -481,8 +497,7 @@ scope = "project"
         ui.button(ctx.projectName + ":" + s.count + ":" + ctx.spaceName, { key: "inc", onTap: ["inc"] }),
       ]),
       on: {
-        async inc(s) {
-          const ctx = m.blocks.context("board");
+        async inc(s, ctx) {
           s.count += 1;
           await ctx.storage.setItem("count", String(s.count));
         },
@@ -657,7 +672,7 @@ func TestAgentMCPPluginToolStrictScopeBinding(t *testing.T) {
 		"plugin.toml": `id = "scopedtools"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -965,7 +980,7 @@ func TestWatchBlockStandaloneView(t *testing.T) {
 		"plugin.toml": `id = "viewmode"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
