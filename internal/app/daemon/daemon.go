@@ -391,7 +391,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	defer d.uiWatched.stopAndWait()
 	defer d.sessions.closeAll()
-	defer d.captureSessionsForShutdown()
 	defer d.closeAllCodexBridges()
 	defer d.closeAllACPBridges()
 
@@ -467,6 +466,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 
 	<-ctx.Done()
+	d.shuttingDown.Store(true)
+	d.captureSessionsForShutdown()
 	ahpWG.Wait()
 	_ = d.ln.Close()
 	wg.Wait()

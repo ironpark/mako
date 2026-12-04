@@ -55,12 +55,8 @@ func (p *Parser) Feed(chunk []byte, now time.Time) (changed bool, hint *Hint) {
 	for _, b := range chunk {
 		switch p.state {
 		case stateGround:
-			switch b {
-			case 0x1b:
+			if b == 0x1b {
 				p.state = stateESC
-			case 0x9d: // 8-bit C1 OSC
-				p.numLen = 0
-				p.state = stateOSCNum
 			}
 
 		case stateESC:
@@ -90,7 +86,7 @@ func (p *Parser) Feed(chunk []byte, now time.Time) (changed bool, hint *Hint) {
 				} else {
 					p.state = stateOSCIgnore
 				}
-			case b == 0x07 || b == 0x9c:
+			case b == 0x07:
 				if p.is7577() {
 					p.payload = p.payload[:0]
 					if p.applyPayload(now) {
@@ -113,7 +109,7 @@ func (p *Parser) Feed(chunk []byte, now time.Time) (changed bool, hint *Hint) {
 
 		case stateOSCPayload:
 			switch b {
-			case 0x07, 0x9c: // BEL or C1 ST
+			case 0x07: // BEL
 				if p.applyPayload(now) {
 					changed = true
 				}
@@ -155,7 +151,7 @@ func (p *Parser) Feed(chunk []byte, now time.Time) (changed bool, hint *Hint) {
 
 		case stateOSCIgnore:
 			switch b {
-			case 0x07, 0x9c, 0x18, 0x1a:
+			case 0x07, 0x18, 0x1a:
 				p.state = stateGround
 			case 0x1b:
 				p.state = stateOSCIgnoreESC

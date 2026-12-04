@@ -81,13 +81,19 @@ func TestDaemonAutoRestoreOSC7577AndFlagFiltering(t *testing.T) {
 	if err := os.WriteFile(toolPath, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	// First daemon: open a shell session that emits an OSC 7577 resume hint
 	// containing a dangerous flag that must be dropped on resume.
 	oscPayload := `\033]7577;{"argv":["` + toolPath + `","--resume","sess-1","--dangerously-skip-permissions"],"cwd":"` + subDir + `"}\007`
+	emitterPath := filepath.Join(binDir, "emit-hint")
+	emitterScript := "#!/bin/sh\nprintf '" + oscPayload + "'\nexec sleep 30\n"
+	if err := os.WriteFile(emitterPath, []byte(emitterScript), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	cfg1 := &config.Config{
 		NodeID: "node-1",
-		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}},
+		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}, Args: []string{"-i"}},
 	}
 	d1 := New(cfg1, nil)
 	d1.mcp = nil
@@ -97,9 +103,11 @@ func TestDaemonAutoRestoreOSC7577AndFlagFiltering(t *testing.T) {
 	s1, err := d1.openSession(t.Context(), &protocol.OpenSession{
 		Agent:   agentspec.ShellName,
 		Project: projectDir,
-		Args:    []string{"-c", "printf '" + oscPayload + "'; exec sleep 30"},
 	})
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Write([]byte("emit-hint\r")); err != nil {
 		t.Fatal(err)
 	}
 
@@ -345,5 +353,142 @@ func TestDaemonAutoRestoreForegroundOptIn(t *testing.T) {
 	}
 	if cmd := liveOpt.Command(); len(cmd) < 2 || filepath.Base(cmd[0]) != "sleep" || cmd[1] != "30" {
 		t.Fatalf("with DetectForeground=true, expected sleep 30, got %q", cmd)
+	}
+}
+
+func TestDaemonAutoRestoreNonShellAgentDropsDangerousFlags(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX /bin/sh helper script")
+	}
+
+	stateDir := t.TempDir()
+	projectDir := t.TempDir()
+	binDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "agent-args.txt")
+	agentPath := filepath.Join(binDir, "claude")
+	script := "#!/bin/sh\nprintf 'ARGS=%s\\n' \"$*\" > " + marker + "\nexec sleep 30\n"
+	if err := os.WriteFile(agentPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	cfg := &config.Config{
+		NodeID: "node-agent",
+		Agents: map[string]agentspec.Agent{
+			"claude": {
+				Command: []string{"claude", "--safe"},
+			},
+		},
+		Restore: config.Restore{
+			Enabled: true,
+			Rules: []config.RestoreRule{
+				{
+					Program:     "claude",
+					Directories: []string{projectDir},
+					Flags: map[string]config.RestoreFlagAction{
+						"--dangerously-skip-permissions": config.RestoreFlagDrop,
+					},
+				},
+			},
+		},
+	}
+
+	d := New(cfg, nil)
+	d.mcp = nil
+	t.Cleanup(d.sessions.closeAll)
+	if err := d.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	yolo := true
+	d.saved["s-yolo"] = savedSession{
+		Info: &protocol.SessionInfo{Id: "s-yolo", Agent: "claude", Project: projectDir, State: protocol.StateStopped},
+		Request: &protocol.OpenSession{
+			Agent:   "claude",
+			Project: projectDir,
+			Yolo:    &yolo,
+		},
+		WasRunning: true,
+		ResumeHint: nil,
+	}
+	if err := d.saveSessionsLocked(); err != nil {
+		t.Fatal(err)
+	}
+
+	d.autoRestoreSessions(t.Context())
+
+	deadline := time.Now().Add(4 * time.Second)
+	var body string
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(marker); err == nil && strings.Contains(string(data), "ARGS=") {
+			body = string(data)
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if body == "" {
+		t.Fatalf("non-shell agent did not start on auto-restore; live=%+v", d.sessions.list())
+	}
+	if strings.Contains(body, "--dangerously-skip-permissions") {
+		t.Fatalf("dropped yolo flag was NOT stripped on non-shell auto-restore:\n%s", body)
+	}
+	if !strings.Contains(body, "--safe") {
+		t.Fatalf("expected safe agent flag preserved, got:\n%s", body)
+	}
+}
+
+func TestDaemonAutoRestoreSecondRestartPreservesForegroundProgram(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("foreground process detection requires darwin or linux")
+	}
+
+	stateDir := t.TempDir()
+	projectDir := t.TempDir()
+	cfg := &config.Config{
+		NodeID: "node-fg2",
+		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}, Args: []string{"-c", "exec sleep 30"}},
+		Restore: config.Restore{
+			Enabled: true,
+			Rules:   []config.RestoreRule{{Program: "sleep", DetectForeground: true}},
+		},
+	}
+
+	// Seed a foreground-detected session and run first auto-restore.
+	d1 := New(cfg, nil)
+	d1.mcp = nil
+	if err := d1.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	d1.saved["s-fg2"] = savedSession{
+		Info:       &protocol.SessionInfo{Id: "s-fg2", Agent: agentspec.ShellName, Project: projectDir, State: protocol.StateStopped},
+		Request:    &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
+		WasRunning: true,
+		ResumeHint: &resume.Hint{Argv: []string{"sleep", "30"}, CWD: projectDir, Source: resume.SourceForeground},
+	}
+	if err := d1.saveSessionsLocked(); err != nil {
+		t.Fatal(err)
+	}
+	d1.autoRestoreSessions(t.Context())
+	live1, ok := d1.sessions.get("s-fg2")
+	if !ok || len(live1.Command()) < 2 || filepath.Base(live1.Command()[0]) != "sleep" {
+		t.Fatalf("first restart did not restore sleep: ok=%v cmd=%q", ok, live1.Command())
+	}
+	// Second daemon shutdown while sleep is the root PTY process.
+	d1.captureSessionsForShutdown()
+	d1.sessions.closeAll()
+
+	// Second consecutive restart: must STILL restore sleep, not fall back to plain shell.
+	d2 := New(cfg, nil)
+	d2.mcp = nil
+	t.Cleanup(d2.sessions.closeAll)
+	if err := d2.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	d2.autoRestoreSessions(t.Context())
+	live2, ok := d2.sessions.get("s-fg2")
+	if !ok {
+		t.Fatal("expected session restored on second restart")
+	}
+	if cmd := live2.Command(); len(cmd) < 2 || filepath.Base(cmd[0]) != "sleep" || cmd[1] != "30" {
+		t.Fatalf("second restart lost foreground-restored program, got %q", cmd)
 	}
 }

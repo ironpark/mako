@@ -7,6 +7,7 @@ package session
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -74,6 +75,10 @@ type Spec struct {
 	// OnResumeHint, if set, is invoked outside s.mu whenever OSC 7577 updates
 	// or clears the session's program resume hint.
 	OnResumeHint func(*resume.Hint)
+	// Restored marks a shell session whose root PTY process was replaced by a
+	// resumed program via restore policy (so pgrp == root pid means the resumed
+	// program itself is running, not an idle shell prompt).
+	Restored bool
 }
 
 type restartRequest struct {
@@ -1780,7 +1785,7 @@ func (s *Session) ForegroundHint() *resume.Hint {
 		return nil
 	}
 	p := s.proc
-	fallbackDir := s.spec.Project
+	fallbackDir := cmp.Or(s.spec.WorkDir, s.spec.Project)
 	s.mu.Unlock()
 
 	argv, cwd, ok := p.foregroundProcess()
@@ -1798,9 +1803,42 @@ func (s *Session) ForegroundHint() *resume.Hint {
 	}
 }
 
+// Restored reports whether this session was started by replacing a shell with
+// a trusted resumed program.
+func (s *Session) Restored() bool {
+	return s.spec.Restored
+}
+
 // EffectiveResumeHint returns the session's active OSC 7577 hint if present,
-// falling back to foreground process inspection otherwise.
+// falling back to foreground process inspection otherwise. For non-restored
+// shell sessions currently at an idle shell prompt (p.idle() == true), any
+// stale OSC 7577 hint is cleared and nil is returned.
 func (s *Session) EffectiveResumeHint() *resume.Hint {
+	s.mu.Lock()
+	isShell := s.spec.Agent == "" || s.spec.Agent == "shell"
+	restored := s.spec.Restored
+	p := s.proc
+	headless := s.headless
+	running := s.state == protocol.StateRunning
+	s.mu.Unlock()
+
+	if isShell && !restored && !headless && running && p != nil && p.idle() {
+		s.mu.Lock()
+		var onResumeHint func(*resume.Hint)
+		cleared := false
+		if s.resumeHint != nil {
+			s.resumeHint = nil
+			s.resumeParser.Reset()
+			cleared = true
+			onResumeHint = s.spec.OnResumeHint
+		}
+		s.mu.Unlock()
+		if cleared && onResumeHint != nil {
+			onResumeHint(nil)
+		}
+		return nil
+	}
+
 	if hint := s.ResumeHint(); hint != nil {
 		return hint
 	}

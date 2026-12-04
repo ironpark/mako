@@ -2,14 +2,31 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/resume"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
+
+type autoRestoreCtxKey struct{}
+
+func withAutoRestore(ctx context.Context) context.Context {
+	return context.WithValue(ctx, autoRestoreCtxKey{}, true)
+}
+
+func isAutoRestoring(ctx context.Context) bool {
+	v, _ := ctx.Value(autoRestoreCtxKey{}).(bool)
+	return v
+}
+
+func isShellAgent(agent string) bool {
+	return agent == "" || agent == agentspec.ShellName
+}
 
 // persistResumeHint saves the latest OSC 7577 resume hint for session id into
 // sessions.json so it survives both graceful restarts and unexpected crashes.
@@ -66,9 +83,10 @@ func (d *Daemon) captureSessionsForShutdown() {
 		return
 	}
 	type snapshot struct {
-		id      string
-		running bool
-		hint    *resume.Hint
+		id       string
+		running  bool
+		restored bool
+		hint     *resume.Hint
 	}
 	snaps := make([]snapshot, 0, len(live))
 	for _, s := range live {
@@ -77,9 +95,10 @@ func (d *Daemon) captureSessionsForShutdown() {
 			continue
 		}
 		snaps = append(snaps, snapshot{
-			id:      s.ID(),
-			running: true,
-			hint:    s.EffectiveResumeHint(),
+			id:       s.ID(),
+			running:  true,
+			restored: s.Restored(),
+			hint:     s.EffectiveResumeHint(),
 		})
 	}
 	if len(snaps) == 0 {
@@ -98,8 +117,13 @@ func (d *Daemon) captureSessionsForShutdown() {
 			cur.WasRunning = true
 			changed = true
 		}
-		if snap.hint != nil && !cur.ResumeHint.Equal(snap.hint) {
-			cur.ResumeHint = snap.hint.Clone()
+		if snap.hint != nil {
+			if !cur.ResumeHint.Equal(snap.hint) {
+				cur.ResumeHint = snap.hint.Clone()
+				changed = true
+			}
+		} else if !snap.restored && cur.ResumeHint != nil {
+			cur.ResumeHint = nil
 			changed = true
 		}
 		d.saved[snap.id] = cur
@@ -111,14 +135,51 @@ func (d *Daemon) captureSessionsForShutdown() {
 	}
 }
 
-// applyResumeHint evaluates a saved session's persisted ResumeHint against the
-// daemon's declarative restore trust policy. When allowed, launch.Command and
-// launch.Shown are replaced with the filtered argv and any valid reported cwd
-// is returned. When refused or untrusted, launch is left unchanged (e.g.
-// falling back to a plain shell).
-func (d *Daemon) applyResumeHint(id string, req *protocol.OpenSession, launch *agentspec.Launch, previous savedSession, existed bool) (workDir string) {
-	if !existed || previous.ResumeHint == nil || launch.IsACP() {
-		return ""
+// filterAutoRestoreAgentLaunch applies declarative restore flag filtering to a
+// non-shell native agent's resolved launch command during auto-restore, before
+// MCP, live, Codex bridge, and conversation wiring are appended. This ensures
+// dropped flags (such as --dangerously-skip-permissions) are stripped without
+// clobbering daemon-managed agent setup.
+func (d *Daemon) filterAutoRestoreAgentLaunch(ctx context.Context, id string, req *protocol.OpenSession, launch *agentspec.Launch, previous savedSession) error {
+	if !isAutoRestoring(ctx) || isShellAgent(req.GetAgent()) || len(launch.Command) == 0 {
+		return nil
+	}
+	cfg := d.followed().restore
+	dec := resume.Evaluate(cfg, &resume.Hint{
+		Argv:   launch.Command,
+		CWD:    req.GetProject(),
+		Source: resume.SourceOSC7577,
+	}, req.GetProject())
+	if !dec.Allowed {
+		d.log.Info("auto-restore blocked untrusted agent launch",
+			"id", id,
+			"agent", req.GetAgent(),
+			"program", firstArg(launch.Command),
+			"reason", dec.Reason,
+		)
+		return fmt.Errorf("auto-restore refused for agent %q: %s", req.GetAgent(), dec.Reason)
+	}
+	launch.Command = slices.Clone(dec.Argv)
+	if len(dec.DroppedFlags) > 0 {
+		d.log.Info("filtered auto-restore agent flags",
+			"id", id,
+			"agent", req.GetAgent(),
+			"rule", dec.MatchedRule,
+			"dropped_flags", dec.DroppedFlags,
+		)
+	}
+	return nil
+}
+
+// applyResumeHint evaluates a saved shell session's persisted ResumeHint
+// against the daemon's declarative restore trust policy. Command replacement is
+// restricted to shell sessions so native-agent MCP, Codex bridge, and
+// conversation wiring are never clobbered. When sandboxed (box != nil), any
+// reported cwd must stay within sbRoots. When refused or untrusted, launch is
+// left unchanged (falling back to a plain shell).
+func (d *Daemon) applyResumeHint(id string, req *protocol.OpenSession, launch *agentspec.Launch, previous savedSession, existed bool, box *sandbox.Spec, sbRoots []string) (workDir string, appliedHint *resume.Hint) {
+	if !existed || previous.ResumeHint == nil || launch.IsACP() || !isShellAgent(req.GetAgent()) {
+		return "", nil
 	}
 	cfg := d.followed().restore
 	dec := resume.Evaluate(cfg, previous.ResumeHint, req.GetProject())
@@ -129,14 +190,33 @@ func (d *Daemon) applyResumeHint(id string, req *protocol.OpenSession, launch *a
 			"source", previous.ResumeHint.Source,
 			"reason", dec.Reason,
 		)
-		return ""
+		return "", nil
+	}
+	if dec.CWD != "" {
+		fi, err := os.Stat(dec.CWD)
+		if err != nil || !fi.IsDir() {
+			d.log.Info("skipping resume hint with non-existent working directory",
+				"id", id,
+				"cwd", dec.CWD,
+			)
+			return "", nil
+		}
+		if box != nil && !withinAnySandboxRoot(dec.CWD, sbRoots) {
+			d.log.Warn("skipping resume hint with working directory outside sandbox roots",
+				"id", id,
+				"cwd", dec.CWD,
+			)
+			return "", nil
+		}
+		workDir = dec.CWD
 	}
 	launch.Command = slices.Clone(dec.Argv)
 	launch.Shown = slices.Clone(dec.Argv)
-	if dec.CWD != "" {
-		if fi, err := os.Stat(dec.CWD); err == nil && fi.IsDir() {
-			workDir = dec.CWD
-		}
+	appliedHint = &resume.Hint{
+		Argv:      slices.Clone(dec.Argv),
+		CWD:       workDir,
+		Source:    previous.ResumeHint.Source,
+		UpdatedAt: previous.ResumeHint.UpdatedAt,
 	}
 	d.log.Info("resuming trusted program",
 		"id", id,
@@ -145,7 +225,7 @@ func (d *Daemon) applyResumeHint(id string, req *protocol.OpenSession, launch *a
 		"source", previous.ResumeHint.Source,
 		"dropped_flags", dec.DroppedFlags,
 	)
-	return workDir
+	return workDir, appliedHint
 }
 
 // autoRestoreSessions automatically restarts sessions that were running prior
@@ -194,7 +274,7 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 		if !d.shouldAutoRestore(cfg, c.id, c.entry, configured) {
 			continue
 		}
-		if _, err := d.startSession(ctx, c.id, c.entry.Request); err != nil {
+		if _, err := d.startSession(withAutoRestore(ctx), c.id, c.entry.Request); err != nil {
 			d.log.Warn("auto-restore session failed", "id", c.id, "agent", c.entry.Request.GetAgent(), "err", err)
 		}
 	}

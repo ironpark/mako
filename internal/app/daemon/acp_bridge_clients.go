@@ -949,6 +949,7 @@ func (d *Daemon) startACPSession(
 		Segments:         slices.Clone(curPrev.Segments),
 		PendingHandoff:   curPrev.PendingHandoff,
 		PendingPromotion: curPrev.PendingPromotion,
+		WasRunning:       true,
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		if existed {
@@ -997,6 +998,7 @@ func (d *Daemon) startACPSession(
 		d.live.resetSuggestion(id)
 		cleanup()
 		d.releaseSession(id)
+		d.markSessionStopped(id)
 	}()
 	return s, nil
 }

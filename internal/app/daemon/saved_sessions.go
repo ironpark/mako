@@ -858,6 +858,9 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	if existed && previous.ForceFresh {
 		ctx = switching(ctx)
 	}
+	if err := d.filterAutoRestoreAgentLaunch(ctx, id, req, &launch, previous); err != nil {
+		return nil, err
+	}
 	if launch.IsACP() {
 		s, err := d.startACPSession(ctx, id, req, &launch, previous, existed, parent, parentNode, pluginID, pinnedRepo, pinnedRemote, extraDirs, sandboxHome)
 		if err != nil {
@@ -946,7 +949,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			prevCleanup()
 		}
 	}
-	resumeWorkDir := d.applyResumeHint(id, req, &launch, previous, existed)
+	resumeWorkDir, appliedHint := d.applyResumeHint(id, req, &launch, previous, existed, box, sandboxRoots(req.GetProject(), extraDirs))
 	if box != nil {
 		wrapped, err := sandbox.Command(*box, launch.Command)
 		if err != nil {
@@ -972,7 +975,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 	s, err := session.Start(session.Spec{ID: id, NodeID: d.config().NodeID, Agent: req.GetAgent(), Profile: req.GetProfile(),
 		Project: req.GetProject(), WorkDir: resumeWorkDir, Command: launch.Command, Shown: launch.Shown, Env: launch.Env, Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()), Worktree: req.GetWorktree(), OnChange: d.pokeStatus,
-		OnResumeHint: func(h *resume.Hint) { d.persistResumeHint(id, h) }})
+		OnResumeHint: func(h *resume.Hint) { d.persistResumeHint(id, h) }, Restored: appliedHint != nil})
 	if err != nil {
 		d.sessionMu.Unlock()
 		cleanup()
@@ -999,6 +1002,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		PendingHandoff:   pendingHandoff,
 		PendingPromotion: previous.PendingPromotion,
 		WasRunning:       true,
+		ResumeHint:       appliedHint,
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		if existed {

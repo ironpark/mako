@@ -2,6 +2,8 @@ package resume
 
 import (
 	"fmt"
+	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"strings"
@@ -39,15 +41,27 @@ func Evaluate(cfg config.Restore, hint *Hint, fallbackCWD string) Decision {
 		return Decision{Reason: "no restore trust rules configured"}
 	}
 
-	cwd := strings.TrimSpace(hint.CWD)
-	if cwd == "" {
-		cwd = strings.TrimSpace(fallbackCWD)
+	hintCWD := strings.TrimSpace(hint.CWD)
+	fbCWD := strings.TrimSpace(fallbackCWD)
+	var (
+		cwd        string
+		fbResolved string
+		fbOK       bool
+	)
+	if fbCWD != "" {
+		fbResolved, fbOK = resolveExistingDir(fbCWD)
 	}
-	if cwd != "" {
-		if hasControlChars(cwd) {
-			return Decision{Reason: "invalid resume working directory"}
+	if hintCWD != "" {
+		resolved, ok := resolveExistingDir(hintCWD)
+		if !ok {
+			return Decision{Reason: "invalid or non-existent resume working directory"}
 		}
-		cwd = filepath.Clean(fsutil.ExpandHome(cwd))
+		cwd = resolved
+	} else if fbCWD != "" {
+		if !fbOK {
+			return Decision{Reason: "invalid or non-existent fallback working directory"}
+		}
+		cwd = fbResolved
 	}
 
 	source := hint.Source
@@ -64,12 +78,18 @@ func Evaluate(cfg config.Restore, hint *Hint, fallbackCWD string) Decision {
 		if source == SourceForeground && !rule.DetectForeground {
 			continue
 		}
-		if !matchProgram(rule.Program, hint.Argv[0]) {
+		resolvedExe, ok := matchProgram(rule.Program, hint.Argv[0])
+		if !ok {
 			continue
 		}
 		matchedProgram = true
-		if !matchDirectories(rule.Directories, cwd) {
-			continue
+		if len(rule.Directories) > 0 {
+			if !matchDirectories(rule.Directories, cwd) {
+				continue
+			}
+			if source == SourceOSC7577 && fbCWD != "" && (!fbOK || !matchDirectories(rule.Directories, fbResolved)) {
+				continue
+			}
 		}
 		filtered, dropped, err := evaluateFlags(rule, hint.Argv[1:])
 		if err != nil {
@@ -82,7 +102,7 @@ func Evaluate(cfg config.Restore, hint *Hint, fallbackCWD string) Decision {
 			}
 		}
 		argv := make([]string, 0, 1+len(filtered))
-		argv = append(argv, hint.Argv[0])
+		argv = append(argv, resolvedExe)
 		argv = append(argv, filtered...)
 		return Decision{
 			Allowed:      true,
@@ -99,39 +119,105 @@ func Evaluate(cfg config.Restore, hint *Hint, fallbackCWD string) Decision {
 	return Decision{Reason: fmt.Sprintf("no trust rule matched program %q (source=%s)", hint.Argv[0], source)}
 }
 
-// matchProgram matches rulePattern against an executable name or path.
-// Patterns containing a path separator match the full cleaned path; bare names
-// match the executable basename. Glob metacharacters (*, ?, []) are supported.
-func matchProgram(rulePattern, exe string) bool {
+// matchProgram matches rulePattern against an executable name or path and
+// returns the trusted resolved executable path on match.
+//
+// For bare program rules (no path separator), relative paths are rejected
+// unconditionally; bare names must resolve via exec.LookPath, and absolute
+// paths must resolve via EvalSymlinks to the exact same target as LookPath.
+// For path-based rules, ExpandHome is never called on untrusted exe, exe must
+// be absolute, and symlinks are resolved fail-closed on both sides.
+func matchProgram(rulePattern, exe string) (string, bool) {
 	pat := strings.TrimSpace(rulePattern)
 	if pat == "" || exe == "" {
-		return false
+		return "", false
 	}
 	if strings.ContainsAny(pat, `/\`) {
-		pat = filepath.ToSlash(filepath.Clean(fsutil.ExpandHome(pat)))
-		target := filepath.ToSlash(filepath.Clean(fsutil.ExpandHome(exe)))
-		if hasGlobMeta(pat) {
-			ok, err := path.Match(pat, target)
-			return err == nil && ok
+		if !filepath.IsAbs(exe) {
+			return "", false
 		}
-		return pat == target
+		resolvedExe, err := filepath.EvalSymlinks(exe)
+		if err != nil || resolvedExe == "" {
+			return "", false
+		}
+		expandedPat := filepath.Clean(fsutil.ExpandHome(pat))
+		if hasGlobMeta(expandedPat) {
+			patSlash, ok := canonicalGlobPrefix(expandedPat)
+			if !ok {
+				return "", false
+			}
+			ok, err := path.Match(patSlash, filepath.ToSlash(resolvedExe))
+			if err != nil || !ok {
+				return "", false
+			}
+			return resolvedExe, true
+		}
+		resolvedPat, err := filepath.EvalSymlinks(expandedPat)
+		if err != nil || resolvedPat == "" {
+			return "", false
+		}
+		if filepath.ToSlash(resolvedPat) != filepath.ToSlash(resolvedExe) {
+			return "", false
+		}
+		return resolvedExe, true
 	}
-	base := filepath.Base(exe)
-	if hasGlobMeta(pat) {
-		ok, err := path.Match(pat, base)
-		return err == nil && ok
+
+	if strings.ContainsAny(exe, `/\`) {
+		if !filepath.IsAbs(exe) {
+			return "", false
+		}
+		base := filepath.Base(exe)
+		if !matchBareName(pat, base) {
+			return "", false
+		}
+		resolvedExe, err := filepath.EvalSymlinks(exe)
+		if err != nil || resolvedExe == "" {
+			return "", false
+		}
+		trustedPath, err := exec.LookPath(base)
+		if err != nil || trustedPath == "" {
+			return "", false
+		}
+		resolvedTrusted, err := filepath.EvalSymlinks(trustedPath)
+		if err != nil || resolvedTrusted == "" {
+			return "", false
+		}
+		if filepath.ToSlash(resolvedExe) != filepath.ToSlash(resolvedTrusted) {
+			return "", false
+		}
+		return resolvedTrusted, true
 	}
-	return pat == base
+
+	if !matchBareName(pat, exe) {
+		return "", false
+	}
+	trustedPath, err := exec.LookPath(exe)
+	if err != nil || trustedPath == "" {
+		return "", false
+	}
+	resolvedTrusted, err := filepath.EvalSymlinks(trustedPath)
+	if err != nil || resolvedTrusted == "" {
+		return "", false
+	}
+	return resolvedTrusted, true
 }
 
-func matchDirectories(patterns []string, cwd string) bool {
+func matchBareName(pat, name string) bool {
+	if hasGlobMeta(pat) {
+		ok, err := path.Match(pat, name)
+		return err == nil && ok
+	}
+	return pat == name
+}
+
+func matchDirectories(patterns []string, resolvedCWD string) bool {
 	if len(patterns) == 0 {
 		return true
 	}
-	if cwd == "" {
+	if resolvedCWD == "" {
 		return false
 	}
-	cleanCWD := canonicalDir(cwd)
+	cleanCWD := filepath.ToSlash(resolvedCWD)
 	for _, raw := range patterns {
 		pat := strings.TrimSpace(raw)
 		if pat == "" {
@@ -150,10 +236,17 @@ func matchDirectoryPattern(pattern, cleanCWD string) bool {
 	}
 	expanded := filepath.Clean(fsutil.ExpandHome(pattern))
 	if hasGlobMeta(expanded) {
-		patSlash := canonicalGlobPrefix(expanded)
+		patSlash, ok := canonicalGlobPrefix(expanded)
+		if !ok {
+			return false
+		}
 		return matchGlobPath(patSlash, cleanCWD)
 	}
-	patClean := canonicalDir(expanded)
+	patDir, ok := resolveExistingDir(expanded)
+	if !ok {
+		return false
+	}
+	patClean := filepath.ToSlash(patDir)
 	if cleanCWD == patClean {
 		return true
 	}
@@ -163,18 +256,27 @@ func matchDirectoryPattern(pattern, cleanCWD string) bool {
 	return strings.HasPrefix(cleanCWD, patClean+"/")
 }
 
-func canonicalDir(p string) string {
-	clean := filepath.Clean(fsutil.ExpandHome(p))
-	if resolved, err := filepath.EvalSymlinks(clean); err == nil && resolved != "" {
-		clean = resolved
+func resolveExistingDir(p string) (string, bool) {
+	p = strings.TrimSpace(p)
+	if p == "" || hasControlChars(p) || !filepath.IsAbs(p) {
+		return "", false
 	}
-	return filepath.ToSlash(clean)
+	resolved, err := filepath.EvalSymlinks(p)
+	if err != nil || resolved == "" {
+		return "", false
+	}
+	fi, err := os.Stat(resolved)
+	if err != nil || !fi.IsDir() {
+		return "", false
+	}
+	return filepath.Clean(resolved), true
 }
 
 // canonicalGlobPrefix resolves symlinks on the static prefix before the first
 // glob metacharacter so patterns like /var/folders/.../** match resolved
-// /private/var/folders/... paths on macOS.
-func canonicalGlobPrefix(pattern string) string {
+// /private/var/folders/... paths on macOS. Fails closed if the static prefix
+// cannot be resolved.
+func canonicalGlobPrefix(pattern string) (string, bool) {
 	slash := filepath.ToSlash(pattern)
 	segs := strings.Split(slash, "/")
 	firstGlob := len(segs)
@@ -185,25 +287,27 @@ func canonicalGlobPrefix(pattern string) string {
 		}
 	}
 	if firstGlob == 0 {
-		return slash
+		return slash, true
 	}
 	prefix := strings.Join(segs[:firstGlob], "/")
 	if prefix == "" && strings.HasPrefix(slash, "/") {
 		prefix = "/"
 	}
 	if prefix != "" {
-		if resolved, err := filepath.EvalSymlinks(filepath.FromSlash(prefix)); err == nil && resolved != "" {
-			prefix = filepath.ToSlash(resolved)
+		resolved, err := filepath.EvalSymlinks(filepath.FromSlash(prefix))
+		if err != nil || resolved == "" {
+			return "", false
 		}
+		prefix = filepath.ToSlash(resolved)
 	}
 	rest := strings.Join(segs[firstGlob:], "/")
 	if rest == "" {
-		return prefix
+		return prefix, true
 	}
 	if prefix == "/" {
-		return "/" + rest
+		return "/" + rest, true
 	}
-	return prefix + "/" + rest
+	return prefix + "/" + rest, true
 }
 
 func hasGlobMeta(s string) bool {
@@ -285,8 +389,38 @@ func evaluateFlags(rule config.RestoreRule, args []string) (filtered []string, d
 			continue
 		}
 
+		// Combined POSIX short flags (e.g. -tA, -toForwardAgent=yes) without an
+		// exact rule match: evaluate each flag character left-to-right so no
+		// dropped or refused short flag can hide inside a cluster.
+		if len(arg) > 2 && arg[0] == '-' && arg[1] != '-' && arg[2] != '=' {
+			if _, exact := normalizedFlags[arg]; !exact {
+				rebuilt, tokenDropped, consumeNext, err := evaluateShortCluster(rule, arg, args, i, normalizedFlags, defaultAction)
+				if err != nil {
+					return nil, nil, err
+				}
+				dropped = append(dropped, tokenDropped...)
+				if rebuilt != "" {
+					filtered = append(filtered, rebuilt)
+					if consumeNext && i+1 < len(args) {
+						i++
+						filtered = append(filtered, args[i])
+					}
+				} else if consumeNext && i+1 < len(args) && args[i+1] != "--" {
+					// Dropped value-taking short flag at the end of the cluster.
+					i++
+				}
+				continue
+			}
+		}
+
 		action, matchedKey, attachedVal := lookupFlagAction(arg, normalizedFlags, rule.FlagValues, defaultAction)
 		takesValue := !attachedVal && rule.FlagValues[matchedKey]
+		// Check exact "flag=value" rule when value is passed as a separate next token.
+		if takesValue && i+1 < len(args) && args[i+1] != "--" {
+			if act, exact := normalizedFlags[arg+"="+args[i+1]]; exact {
+				action = act
+			}
+		}
 
 		switch action {
 		case config.RestoreFlagKeep:
@@ -310,6 +444,98 @@ func evaluateFlags(rule config.RestoreRule, args []string) (filtered []string, d
 	return filtered, dropped, nil
 }
 
+func evaluateShortCluster(
+	rule config.RestoreRule,
+	arg string,
+	args []string,
+	idx int,
+	flags map[string]config.RestoreFlagAction,
+	def config.RestoreFlagAction,
+) (rebuilt string, dropped []string, consumeNext bool, err error) {
+	var kept strings.Builder
+	for j := 1; j < len(arg); j++ {
+		short := "-" + arg[j:j+1]
+		if rule.FlagValues[short] {
+			val := arg[j+1:]
+			if val != "" {
+				action := lookupShortWithValue(short, val, flags, def)
+				switch action {
+				case config.RestoreFlagKeep:
+					kept.WriteString(arg[j:])
+				case config.RestoreFlagDrop:
+					dropped = append(dropped, short+val)
+				case config.RestoreFlagRefuse:
+					return "", nil, false, fmt.Errorf("flag %q refused by rule %q", short+val, rule.Program)
+				default:
+					return "", nil, false, fmt.Errorf("flag %q refused by unknown policy %q", short+val, action)
+				}
+				break
+			}
+			// Value-taking flag is the last character in the cluster; its value is args[idx+1].
+			var nextVal string
+			hasNext := idx+1 < len(args) && args[idx+1] != "--"
+			if hasNext {
+				nextVal = args[idx+1]
+			}
+			action := def
+			if hasNext {
+				if act, ok := flags[short+"="+nextVal]; ok {
+					action = act
+				} else if act, ok := flags[short]; ok {
+					action = act
+				}
+			} else if act, ok := flags[short]; ok {
+				action = act
+			}
+			switch action {
+			case config.RestoreFlagKeep:
+				kept.WriteByte(arg[j])
+				consumeNext = hasNext
+			case config.RestoreFlagDrop:
+				dropped = append(dropped, short)
+				if hasNext {
+					dropped = append(dropped, nextVal)
+					consumeNext = true
+				}
+			case config.RestoreFlagRefuse:
+				return "", nil, false, fmt.Errorf("flag %q refused by rule %q", short, rule.Program)
+			default:
+				return "", nil, false, fmt.Errorf("flag %q refused by unknown policy %q", short, action)
+			}
+			break
+		}
+
+		action, ok := flags[short]
+		if !ok {
+			action = def
+		}
+		switch action {
+		case config.RestoreFlagKeep:
+			kept.WriteByte(arg[j])
+		case config.RestoreFlagDrop:
+			dropped = append(dropped, short)
+		case config.RestoreFlagRefuse:
+			return "", nil, false, fmt.Errorf("flag %q refused by rule %q", short, rule.Program)
+		default:
+			return "", nil, false, fmt.Errorf("flag %q refused by unknown policy %q", short, action)
+		}
+	}
+	if kept.Len() > 0 {
+		rebuilt = "-" + kept.String()
+	}
+	return rebuilt, dropped, consumeNext, nil
+}
+
+func lookupShortWithValue(short, val string, flags map[string]config.RestoreFlagAction, def config.RestoreFlagAction) config.RestoreFlagAction {
+	if act, ok := flags[short+"="+val]; ok {
+		return act
+	}
+	if act, ok := flags[short]; ok {
+		return act
+	}
+	return def
+}
+
 func isFlagToken(arg string) bool {
 	return len(arg) > 1 && arg[0] == '-'
 }
@@ -329,10 +555,7 @@ func lookupFlagAction(arg string, flags map[string]config.RestoreFlagAction, fla
 	if len(arg) > 2 && arg[0] == '-' && arg[1] != '-' {
 		short := arg[:2]
 		if flagValues[short] {
-			if act, ok := flags[short]; ok {
-				return act, short, true
-			}
-			return def, short, true
+			return lookupShortWithValue(short, arg[2:], flags, def), short, true
 		}
 	}
 	if name, _, hasEq := strings.Cut(arg, "="); hasEq && name != "" {

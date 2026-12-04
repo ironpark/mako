@@ -6,13 +6,22 @@ import (
 	"bytes"
 	"encoding/binary"
 	"os"
+	"unsafe"
 
 	"golang.org/x/sys/unix"
 )
 
+const (
+	procInfoCallPidInfo  = 2
+	procPidVnodePathInfo = 9
+	vnodePathInfoSize    = 2352
+	vnodeCdirPathOffset  = 152
+	vnodePathMaxLen      = 1024
+)
+
 func procArgvCWD(pgrp int) (argv []string, cwd string, ok bool) {
 	if args, found := darwinProcArgv(pgrp); found {
-		return args, "", true
+		return args, darwinProcCWD(pgrp), true
 	}
 	// If the process group leader exited while another member still holds the
 	// foreground process group, fall back to scanning this user's processes.
@@ -25,11 +34,33 @@ func procArgvCWD(pgrp int) (argv []string, cwd string, ok bool) {
 		if kp.Eproc.Ucred.Uid != uid || int(kp.Eproc.Pgid) != pgrp {
 			continue
 		}
-		if args, found := darwinProcArgv(int(kp.Proc.P_pid)); found {
-			return args, "", true
+		pid := int(kp.Proc.P_pid)
+		if args, found := darwinProcArgv(pid); found {
+			return args, darwinProcCWD(pid), true
 		}
 	}
 	return nil, "", false
+}
+
+func darwinProcCWD(pid int) string {
+	var buf [vnodePathInfoSize]byte
+	r1, _, errno := unix.Syscall6(
+		unix.SYS_PROC_INFO,
+		procInfoCallPidInfo,
+		uintptr(pid),
+		procPidVnodePathInfo,
+		0,
+		uintptr(unsafe.Pointer(&buf[0])),
+		uintptr(len(buf)),
+	)
+	if errno != 0 || int(r1) < vnodeCdirPathOffset+1 {
+		return ""
+	}
+	raw := buf[vnodeCdirPathOffset : vnodeCdirPathOffset+vnodePathMaxLen]
+	if nul := bytes.IndexByte(raw, 0); nul >= 0 {
+		raw = raw[:nul]
+	}
+	return string(raw)
 }
 
 func darwinProcArgv(pid int) ([]string, bool) {
@@ -69,13 +100,12 @@ func parseDarwinProcArgs2(raw []byte) ([]string, bool) {
 	for len(argv) < argc && len(rest) > 0 {
 		end := bytes.IndexByte(rest, 0)
 		if end < 0 {
-			argv = append(argv, string(rest))
-			break
+			return nil, false
 		}
 		argv = append(argv, string(rest[:end]))
 		rest = rest[end+1:]
 	}
-	if len(argv) == 0 || argv[0] == "" {
+	if len(argv) != argc || len(argv) == 0 || argv[0] == "" {
 		return nil, false
 	}
 	return argv, true

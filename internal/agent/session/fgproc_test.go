@@ -104,3 +104,73 @@ func TestSessionOSC7577AndForegroundDetection(t *testing.T) {
 		t.Fatalf("EffectiveResumeHint = %+v, want OSC 7577 hint", eff)
 	}
 }
+
+func TestSessionIdleShellClearsStaleOSC7577Hint(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("foreground process detection requires darwin or linux")
+	}
+	dir := t.TempDir()
+	clearedCh := make(chan struct{}, 4)
+	s, err := Start(Spec{
+		ID:      "idle-clear-test",
+		Agent:   "shell",
+		Project: dir,
+		Command: []string{"/bin/sh", "-i"},
+		OnResumeHint: func(h *resume.Hint) {
+			if h == nil {
+				select {
+				case clearedCh <- struct{}{}:
+				default:
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	// Start foreground sleep so shell is not idle.
+	if _, err := s.Write([]byte("sleep 30\r")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if h := s.ForegroundHint(); h != nil && len(h.Argv) >= 2 && filepath.Base(h.Argv[0]) == "sleep" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if h := s.ForegroundHint(); h == nil {
+		t.Fatal("foreground sleep not detected")
+	}
+
+	// Emit OSC 7577 while foreground program is running.
+	s.feed([]byte("\x1b]7577;{\"argv\":[\"nvim\",\"-S\",\"s.vim\"],\"cwd\":\"" + dir + "\"}\x07"))
+	if eff := s.EffectiveResumeHint(); eff == nil || eff.Source != resume.SourceOSC7577 {
+		t.Fatalf("expected active OSC 7577 hint while program runs, got %+v", eff)
+	}
+
+	// Interrupt sleep so control returns to the idle shell prompt.
+	if _, err := s.Write([]byte{0x03}); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if s.EffectiveResumeHint() == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if eff := s.EffectiveResumeHint(); eff != nil {
+		t.Fatalf("expected stale OSC 7577 hint cleared at idle shell, got %+v", eff)
+	}
+	if h := s.ResumeHint(); h != nil {
+		t.Fatalf("expected stored ResumeHint cleared, got %+v", h)
+	}
+	select {
+	case <-clearedCh:
+	case <-time.After(2 * time.Second):
+		t.Fatal("expected OnResumeHint(nil) callback when stale hint cleared")
+	}
+}

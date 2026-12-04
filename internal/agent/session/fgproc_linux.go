@@ -39,7 +39,7 @@ func linuxProcArgvCWD(pid int) ([]string, string, bool) {
 	if err != nil || len(raw) == 0 {
 		return nil, "", false
 	}
-	raw = bytes.TrimRight(raw, "\x00")
+	raw = bytes.TrimSuffix(raw, []byte{0})
 	if len(raw) == 0 {
 		return nil, "", false
 	}

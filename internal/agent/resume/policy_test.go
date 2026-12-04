@@ -9,6 +9,30 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
+// installFakeBins creates executable stub scripts in a temp dir and prepends it
+// to PATH so exec.LookPath resolves them deterministically in tests.
+func installFakeBins(t *testing.T, names ...string) string {
+	t.Helper()
+	dir := t.TempDir()
+	for _, name := range names {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return dir
+}
+
+func mustResolve(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatalf("EvalSymlinks(%q): %v", p, err)
+	}
+	return r
+}
+
 func TestEvaluateFailClosedDefaults(t *testing.T) {
 	hint := &Hint{Argv: []string{"nvim", "-S", "session.vim"}, CWD: "/work/repo", Source: SourceOSC7577}
 
@@ -33,6 +57,7 @@ func TestEvaluateFailClosedDefaults(t *testing.T) {
 }
 
 func TestEvaluateDirectoryScoping(t *testing.T) {
+	installFakeBins(t, "nvim")
 	root := t.TempDir()
 	workDir := filepath.Join(root, "work")
 	repoDir := filepath.Join(workDir, "repo")
@@ -76,6 +101,10 @@ func TestEvaluateDirectoryScoping(t *testing.T) {
 }
 
 func TestEvaluateFlagPoliciesKeepDropRefuse(t *testing.T) {
+	binDir := installFakeBins(t, "claude")
+	trustedClaude := mustResolve(t, filepath.Join(binDir, "claude"))
+	repoDir := t.TempDir()
+
 	cfg := config.Restore{
 		Enabled: true,
 		Rules: []config.RestoreRule{
@@ -98,21 +127,21 @@ func TestEvaluateFlagPoliciesKeepDropRefuse(t *testing.T) {
 	// Dangerous flags dropped (both standalone, --flag=value, and --flag value).
 	hint := &Hint{
 		Argv: []string{
-			"/usr/local/bin/claude",
+			filepath.Join(binDir, "claude"),
 			"--resume", "conv-42",
 			"--dangerously-skip-permissions",
 			"--permission-mode", "bypassPermissions",
 			"--permission-mode=bypassPermissions",
 			"--", "--eval",
 		},
-		CWD:    "/work/repo",
+		CWD:    repoDir,
 		Source: SourceOSC7577,
 	}
 	dec := Evaluate(cfg, hint, "")
 	if !dec.Allowed {
 		t.Fatalf("expected allowed with dropped flags, got %+v", dec)
 	}
-	wantArgv := []string{"/usr/local/bin/claude", "--resume", "conv-42", "--", "--eval"}
+	wantArgv := []string{trustedClaude, "--resume", "conv-42", "--", "--eval"}
 	if !slices.Equal(dec.Argv, wantArgv) {
 		t.Fatalf("argv = %q, want %q", dec.Argv, wantArgv)
 	}
@@ -123,7 +152,7 @@ func TestEvaluateFlagPoliciesKeepDropRefuse(t *testing.T) {
 	// Refused flag blocks resume entirely.
 	refusedHint := &Hint{
 		Argv:   []string{"claude", "--resume", "conv-42", "--eval", "rm -rf /"},
-		CWD:    "/work/repo",
+		CWD:    repoDir,
 		Source: SourceOSC7577,
 	}
 	if dec := Evaluate(cfg, refusedHint, ""); dec.Allowed {
@@ -132,6 +161,10 @@ func TestEvaluateFlagPoliciesKeepDropRefuse(t *testing.T) {
 }
 
 func TestEvaluateStrictAllowlistAndShortFlagValues(t *testing.T) {
+	binDir := installFakeBins(t, "ssh")
+	trustedSSH := mustResolve(t, filepath.Join(binDir, "ssh"))
+	dir := t.TempDir()
+
 	cfg := config.Restore{
 		Enabled: true,
 		Rules: []config.RestoreRule{
@@ -157,11 +190,11 @@ func TestEvaluateStrictAllowlistAndShortFlagValues(t *testing.T) {
 		Argv:   []string{"ssh", "-A", "-p", "2222", "-o", "ForwardAgent=yes", "-oStrictHostKeyChecking=no", "prod"},
 		Source: SourceForeground,
 	}
-	dec := Evaluate(cfg, hint, "/tmp")
+	dec := Evaluate(cfg, hint, dir)
 	if !dec.Allowed {
 		t.Fatalf("expected allowed, got %+v", dec)
 	}
-	want := []string{"ssh", "-p", "2222", "prod"}
+	want := []string{trustedSSH, "-p", "2222", "prod"}
 	if !slices.Equal(dec.Argv, want) {
 		t.Fatalf("argv = %q, want %q", dec.Argv, want)
 	}
@@ -171,12 +204,15 @@ func TestEvaluateStrictAllowlistAndShortFlagValues(t *testing.T) {
 		Argv:   []string{"ssh", "-L", "8080:localhost:80", "prod"},
 		Source: SourceForeground,
 	}
-	if dec := Evaluate(cfg, unknown, "/tmp"); dec.Allowed {
+	if dec := Evaluate(cfg, unknown, dir); dec.Allowed {
 		t.Fatalf("expected unknown flag to be refused under allowlist, got %+v", dec)
 	}
 }
 
 func TestEvaluateForegroundRequiresOptIn(t *testing.T) {
+	installFakeBins(t, "htop", "ssh")
+	dir := t.TempDir()
+
 	cfg := config.Restore{
 		Enabled: true,
 		Rules: []config.RestoreRule{
@@ -186,15 +222,206 @@ func TestEvaluateForegroundRequiresOptIn(t *testing.T) {
 	}
 
 	// htop without DetectForeground: OSC 7577 allowed, foreground refused.
-	if dec := Evaluate(cfg, &Hint{Argv: []string{"htop"}, Source: SourceOSC7577}, "/tmp"); !dec.Allowed {
+	if dec := Evaluate(cfg, &Hint{Argv: []string{"htop"}, Source: SourceOSC7577}, dir); !dec.Allowed {
 		t.Fatalf("expected OSC 7577 htop allowed, got %+v", dec)
 	}
-	if dec := Evaluate(cfg, &Hint{Argv: []string{"htop"}, Source: SourceForeground}, "/tmp"); dec.Allowed {
+	if dec := Evaluate(cfg, &Hint{Argv: []string{"htop"}, Source: SourceForeground}, dir); dec.Allowed {
 		t.Fatalf("expected foreground htop refused without opt-in, got %+v", dec)
 	}
 
 	// ssh with DetectForeground: true -> foreground allowed.
-	if dec := Evaluate(cfg, &Hint{Argv: []string{"ssh", "devbox"}, Source: SourceForeground}, "/tmp"); !dec.Allowed {
+	if dec := Evaluate(cfg, &Hint{Argv: []string{"ssh", "devbox"}, Source: SourceForeground}, dir); !dec.Allowed {
 		t.Fatalf("expected foreground ssh allowed with opt-in, got %+v", dec)
+	}
+}
+
+func TestEvaluateBareProgramRejectsUntrustedPaths(t *testing.T) {
+	trustedDir := installFakeBins(t, "nvim")
+	trustedNvim := mustResolve(t, filepath.Join(trustedDir, "nvim"))
+
+	evilDir := t.TempDir()
+	evilNvim := filepath.Join(evilDir, "nvim")
+	if err := os.WriteFile(evilNvim, []byte("#!/bin/sh\necho pwned\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	linkToTrusted := filepath.Join(t.TempDir(), "nvim")
+	if err := os.Symlink(filepath.Join(trustedDir, "nvim"), linkToTrusted); err != nil {
+		t.Fatal(err)
+	}
+
+	workDir := t.TempDir()
+	cfg := config.Restore{
+		Enabled: true,
+		Rules:   []config.RestoreRule{{Program: "nvim"}},
+	}
+
+	// Bare name allowed and normalized to trusted resolved path.
+	if dec := Evaluate(cfg, &Hint{Argv: []string{"nvim"}, CWD: workDir}, ""); !dec.Allowed || dec.Argv[0] != trustedNvim {
+		t.Fatalf("expected bare nvim normalized to %q, got %+v", trustedNvim, dec)
+	}
+	// Symlink to the exact trusted binary is allowed and normalized.
+	if dec := Evaluate(cfg, &Hint{Argv: []string{linkToTrusted}, CWD: workDir}, ""); !dec.Allowed || dec.Argv[0] != trustedNvim {
+		t.Fatalf("expected symlink to trusted nvim allowed, got %+v", dec)
+	}
+	// Untrusted absolute binary with matching basename MUST be rejected.
+	if dec := Evaluate(cfg, &Hint{Argv: []string{evilNvim}, CWD: workDir}, ""); dec.Allowed {
+		t.Fatalf("untrusted %q unexpectedly allowed: %+v", evilNvim, dec)
+	}
+	// Relative paths MUST be rejected unconditionally.
+	for _, rel := range []string{"./nvim", "../nvim", "sub/nvim"} {
+		if dec := Evaluate(cfg, &Hint{Argv: []string{rel}, CWD: workDir}, ""); dec.Allowed {
+			t.Fatalf("relative path %q unexpectedly allowed: %+v", rel, dec)
+		}
+	}
+
+	// Path-based rule must NOT expand ~ on untrusted exe and must resolve symlinks fail-closed.
+	pathCfg := config.Restore{
+		Enabled: true,
+		Rules:   []config.RestoreRule{{Program: filepath.Join(trustedDir, "nvim")}},
+	}
+	if dec := Evaluate(pathCfg, &Hint{Argv: []string{"~/nvim"}, CWD: workDir}, ""); dec.Allowed {
+		t.Fatalf("tilde path unexpectedly allowed on path-based rule: %+v", dec)
+	}
+	if dec := Evaluate(pathCfg, &Hint{Argv: []string{evilNvim}, CWD: workDir}, ""); dec.Allowed {
+		t.Fatalf("evil path unexpectedly allowed on path-based rule: %+v", dec)
+	}
+	if dec := Evaluate(pathCfg, &Hint{Argv: []string{linkToTrusted}, CWD: workDir}, ""); !dec.Allowed || dec.Argv[0] != trustedNvim {
+		t.Fatalf("symlink to trusted path rule failed: %+v", dec)
+	}
+}
+
+func TestEvaluateNonExistentAndSymlinkCWD(t *testing.T) {
+	installFakeBins(t, "nvim")
+	root := t.TempDir()
+	trustedDir := filepath.Join(root, "trusted")
+	outsideDir := filepath.Join(root, "outside")
+	for _, d := range []string{trustedDir, outsideDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	escapeLink := filepath.Join(trustedDir, "escape")
+	if err := os.Symlink(outsideDir, escapeLink); err != nil {
+		t.Fatal(err)
+	}
+	regularFile := filepath.Join(trustedDir, "file.txt")
+	if err := os.WriteFile(regularFile, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Restore{
+		Enabled: true,
+		Rules:   []config.RestoreRule{{Program: "nvim", Directories: []string{trustedDir}}},
+	}
+
+	// Non-existent hint.CWD must fail closed, never falling back to fallbackCWD.
+	if dec := Evaluate(cfg, &Hint{Argv: []string{"nvim"}, CWD: filepath.Join(trustedDir, "does-not-exist")}, trustedDir); dec.Allowed {
+		t.Fatalf("non-existent hint.CWD unexpectedly allowed: %+v", dec)
+	}
+	// Regular file as hint.CWD must fail closed.
+	if dec := Evaluate(cfg, &Hint{Argv: []string{"nvim"}, CWD: regularFile}, trustedDir); dec.Allowed {
+		t.Fatalf("file path hint.CWD unexpectedly allowed: %+v", dec)
+	}
+	// Symlink inside trustedDir pointing outside must be rejected.
+	if dec := Evaluate(cfg, &Hint{Argv: []string{"nvim"}, CWD: escapeLink}, trustedDir); dec.Allowed {
+		t.Fatalf("symlink escape CWD unexpectedly allowed: %+v", dec)
+	}
+	// OSC 7577 hint claiming trustedDir from an untrusted fallbackCWD must be rejected.
+	if dec := Evaluate(cfg, &Hint{Argv: []string{"nvim"}, CWD: trustedDir, Source: SourceOSC7577}, outsideDir); dec.Allowed {
+		t.Fatalf("OSC 7577 hint from untrusted fallbackCWD unexpectedly allowed: %+v", dec)
+	}
+}
+
+func TestEvaluateCombinedShortFlagsAndTwoTokenFlagValues(t *testing.T) {
+	binDir := installFakeBins(t, "ssh", "claude")
+	trustedSSH := mustResolve(t, filepath.Join(binDir, "ssh"))
+	trustedClaude := mustResolve(t, filepath.Join(binDir, "claude"))
+	dir := t.TempDir()
+
+	sshCfg := config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{
+				Program:           "ssh",
+				DetectForeground:  true,
+				DefaultFlagPolicy: config.RestoreFlagRefuse,
+				Flags: map[string]config.RestoreFlagAction{
+					"-t":                  config.RestoreFlagKeep,
+					"-A":                  config.RestoreFlagDrop,
+					"-o":                  config.RestoreFlagKeep,
+					"-o=ForwardAgent=yes": config.RestoreFlagDrop,
+					"-o=ProxyCommand=bad": config.RestoreFlagRefuse,
+				},
+				FlagValues: map[string]bool{
+					"-o": true,
+				},
+			},
+		},
+	}
+
+	// -tA -> -t kept, -A dropped.
+	dec := Evaluate(sshCfg, &Hint{Argv: []string{"ssh", "-tA", "prod"}, Source: SourceForeground}, dir)
+	if !dec.Allowed || !slices.Equal(dec.Argv, []string{trustedSSH, "-t", "prod"}) {
+		t.Fatalf("expected -tA filtered to -t, got %+v", dec)
+	}
+	// -toForwardAgent=yes -> -t kept, -oForwardAgent=yes dropped.
+	dec = Evaluate(sshCfg, &Hint{Argv: []string{"ssh", "-toForwardAgent=yes", "prod"}, Source: SourceForeground}, dir)
+	if !dec.Allowed || !slices.Equal(dec.Argv, []string{trustedSSH, "-t", "prod"}) {
+		t.Fatalf("expected -toForwardAgent=yes filtered to -t, got %+v", dec)
+	}
+	// -toProxyCommand=bad -> refused.
+	if dec := Evaluate(sshCfg, &Hint{Argv: []string{"ssh", "-toProxyCommand=bad", "prod"}, Source: SourceForeground}, dir); dec.Allowed {
+		t.Fatalf("expected -toProxyCommand=bad refused, got %+v", dec)
+	}
+	// Unknown flag in cluster (-tX under default refuse) -> refused.
+	if dec := Evaluate(sshCfg, &Hint{Argv: []string{"ssh", "-tX", "prod"}, Source: SourceForeground}, dir); dec.Allowed {
+		t.Fatalf("expected -tX refused, got %+v", dec)
+	}
+	// Safe attached value in cluster (-toServerAliveInterval=30) -> kept.
+	dec = Evaluate(sshCfg, &Hint{Argv: []string{"ssh", "-toServerAliveInterval=30", "prod"}, Source: SourceForeground}, dir)
+	if !dec.Allowed || !slices.Equal(dec.Argv, []string{trustedSSH, "-toServerAliveInterval=30", "prod"}) {
+		t.Fatalf("expected safe -toServerAliveInterval=30 kept, got %+v", dec)
+	}
+
+	// Exact --flag=value rule must match two-token "--flag value" form as well.
+	claudeDropCfg := config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{
+				Program: "claude",
+				Flags: map[string]config.RestoreFlagAction{
+					"--permission-mode=bypassPermissions": config.RestoreFlagDrop,
+				},
+				FlagValues: map[string]bool{
+					"--permission-mode": true,
+				},
+			},
+		},
+	}
+	dec = Evaluate(claudeDropCfg, &Hint{Argv: []string{"claude", "--permission-mode", "bypassPermissions", "--resume", "c1"}, CWD: dir}, "")
+	if !dec.Allowed || !slices.Equal(dec.Argv, []string{trustedClaude, "--resume", "c1"}) {
+		t.Fatalf("expected two-token --permission-mode bypassPermissions dropped, got %+v", dec)
+	}
+
+	claudeRefuseCfg := config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{
+				Program: "claude",
+				Flags: map[string]config.RestoreFlagAction{
+					"--permission-mode=bypassPermissions": config.RestoreFlagRefuse,
+				},
+				FlagValues: map[string]bool{
+					"--permission-mode": true,
+				},
+			},
+		},
+	}
+	if dec := Evaluate(claudeRefuseCfg, &Hint{Argv: []string{"claude", "--permission-mode", "bypassPermissions"}, CWD: dir}, ""); dec.Allowed {
+		t.Fatalf("expected two-token --permission-mode bypassPermissions refused, got %+v", dec)
+	}
+	if dec := Evaluate(claudeRefuseCfg, &Hint{Argv: []string{"claude", "--permission-mode", "default"}, CWD: dir}, ""); !dec.Allowed {
+		t.Fatalf("expected safe --permission-mode default allowed, got %+v", dec)
 	}
 }

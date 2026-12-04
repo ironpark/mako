@@ -29,12 +29,6 @@ func TestParserOSC7577FormatsAndTerminators(t *testing.T) {
 			wantCWD:  "/work/app",
 		},
 		{
-			name:     "json_c1_st",
-			seq:      "\x1b]7577;{\"command\":\"nvim -S main.vim\",\"dir\":\"/tmp/proj\"}\x9c",
-			wantArgv: []string{"nvim", "-S", "main.vim"},
-			wantCWD:  "/tmp/proj",
-		},
-		{
 			name:     "kv_cmd_and_cwd",
 			seq:      "\x1b]7577;v=1;cwd=/work/repo;cmd=nvim -S \"my session.vim\"\x07",
 			wantArgv: []string{"nvim", "-S", "my session.vim"},
@@ -176,5 +170,32 @@ func TestParserRejectsUnsafeAndOverlongPayloads(t *testing.T) {
 	p.Reset()
 	if changed, _ := p.Feed([]byte("\x1b]7577;nvim\x18\x07"), now); changed {
 		t.Fatal("CAN should abort OSC 7577")
+	}
+}
+
+func TestParserUTF8WithC1ContinuationBytes(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+
+	// UTF-8 sequences containing raw 0x9c and 0x9d continuation bytes:
+	//   “ = E2 80 9C, ” = E2 80 9D, ✓ = E2 9C 93, Korean words.
+	var p Parser
+	prefix := "“작업” ✓ "
+	seq := "\x1b]7577;{\"argv\":[\"nvim\",\"“문서”✓.txt\"],\"cwd\":\"/work/“한글”\"}\x07"
+	changed, hint := p.Feed([]byte(prefix+seq+"”완료"), now)
+	if !changed || hint == nil {
+		t.Fatalf("expected OSC 7577 hint after UTF-8 containing 0x9c/0x9d, got changed=%v hint=%+v", changed, hint)
+	}
+	if !slices.Equal(hint.Argv, []string{"nvim", "“문서”✓.txt"}) {
+		t.Fatalf("argv = %q, want UTF-8 preserved", hint.Argv)
+	}
+	if hint.CWD != "/work/“한글”" {
+		t.Fatalf("cwd = %q, want UTF-8 preserved", hint.CWD)
+	}
+
+	// Raw 8-bit C1 0x9d / 0x9c must NOT be treated as OSC start/terminator.
+	var p2 Parser
+	changed, hint = p2.Feed([]byte("\x9d7577;{\"argv\":[\"nvim\"]}\x9c"), now)
+	if changed || hint != nil {
+		t.Fatalf("raw 8-bit C1 sequence unexpectedly parsed: changed=%v hint=%+v", changed, hint)
 	}
 }
