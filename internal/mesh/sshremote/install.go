@@ -156,7 +156,7 @@ func InstallMakod(ctx context.Context, h config.SSHHost, opts InstallOptions) (I
 	// upload or remote build never leaves the host without a runnable daemon.
 	if coreUploadPath != "" {
 		progress(fmt.Sprintf("Uploading mako-core to %s…", remoteCoreDest))
-		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, coreUploadPath, remoteCoreDest, `"$HOME/mako-core"`, false); err != nil {
+		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, coreUploadPath, remoteCoreDest, `"$HOME/mako-core"`); err != nil {
 			return InstallResult{}, fmt.Errorf("upload mako-core: %w", err)
 		}
 	}
@@ -175,7 +175,7 @@ func InstallMakod(ctx context.Context, h config.SSHHost, opts InstallOptions) (I
 	}
 	if uploadPath != "" {
 		progress(fmt.Sprintf("Uploading makod to %s…", dest))
-		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, uploadPath, expandedDest, `"$HOME/makod"`, true); err != nil {
+		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, uploadPath, expandedDest, `"$HOME/makod"`); err != nil {
 			return InstallResult{}, fmt.Errorf("upload makod: %w", err)
 		}
 	}
@@ -330,35 +330,25 @@ func crossCompileBinaries(ctx context.Context, goBin, srcDir, targetOS, targetAr
 	return makodPath, corePath, cleanup, nil
 }
 
-func uploadRemoteBinary(ctx context.Context, h config.SSHHost, controlPath, localPath, remoteDest, tildeDefault string, stopDaemon bool) error {
+func uploadRemoteBinary(ctx context.Context, h config.SSHHost, controlPath, localPath, remoteDest, tildeDefault string) error {
 	f, err := os.Open(localPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
 
-	stopSnippet := ""
-	if stopDaemon {
-		// Stop any older ~/.mako-ssh daemon so replacing the binary is clean and the
-		// next reconnect starts the updated binary, then stream atomically into place.
-		stopSnippet = `if [ -S "$HOME/.mako-ssh/run/daemon.sock" ]; then
-  pkill -f "$_dst" >/dev/null 2>&1 || true
-  rm -f "$HOME/.mako-ssh/run/daemon.sock"
-fi
-`
-	}
-
+	// Stream the binary to a sibling temp file and atomically replace it via mv.
 	script := fmt.Sprintf(`set -e
 _dst=%s
 %s
 _dir="$(dirname -- "$_dst")"
 mkdir -p -- "$_dir"
-%s_tmp="${_dst}.tmp.$$"
+_tmp="${_dst}.tmp.$$"
 trap 'rm -f "$_tmp"' EXIT
 cat > "$_tmp"
 chmod 755 "$_tmp"
 mv -f -- "$_tmp" "$_dst"
-trap - EXIT`, ShellQuote(remoteDest), ShellExpandRemotePath("_dst", tildeDefault), stopSnippet)
+trap - EXIT`, ShellQuote(remoteDest), ShellExpandRemotePath("_dst", tildeDefault))
 
 	_, err = RunSSHStdin(ctx, h, controlPath, script, f)
 	return err

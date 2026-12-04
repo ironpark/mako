@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"syscall"
@@ -398,5 +399,38 @@ func TestCleanEnv(t *testing.T) {
 	got := CleanEnv([]string{"PATH=/usr/bin", "GGUI_REMOTE=/tmp/x", "GGUI_RECORD=1", "HOME=/tmp"})
 	if !slices.Equal(got, []string{"PATH=/usr/bin", "HOME=/tmp"}) {
 		t.Fatalf("CleanEnv = %v", got)
+	}
+}
+
+func TestMacOSAppBundleMakodPathsAndFindExecutable(t *testing.T) {
+	paths := MacOSAppBundleMakodPaths("/Users/tester")
+	want := []string{
+		filepath.Join("/Users/tester", "Applications", "Mako.app", "Contents", "MacOS", "makod"),
+		filepath.Join("/Users/tester", "Applications", "mako.app", "Contents", "MacOS", "makod"),
+		"/Applications/Mako.app/Contents/MacOS/makod",
+		"/Applications/mako.app/Contents/MacOS/makod",
+	}
+	if !slices.Equal(paths, want) {
+		t.Fatalf("MacOSAppBundleMakodPaths = %v, want %v", paths, want)
+	}
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	home := t.TempDir()
+	bundleMakod := filepath.Join(home, "Applications", "Mako.app", "Contents", "MacOS", "makod")
+	if err := os.MkdirAll(filepath.Dir(bundleMakod), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(bundleMakod, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", t.TempDir())
+	got, args, err := FindExecutable(StartOptions{})
+	if err != nil {
+		t.Fatalf("FindExecutable: %v", err)
+	}
+	if got != bundleMakod || len(args) != 0 {
+		t.Fatalf("FindExecutable = (%q, %v), want (%q, nil)", got, args, bundleMakod)
 	}
 }

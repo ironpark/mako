@@ -49,7 +49,7 @@ const RemotePathPrelude = `export PATH="$HOME/.local/bin:$HOME/.mako/bin:$HOME/g
 func probeScript(remoteBinary string) string {
 	var b strings.Builder
 	b.WriteString(RemotePathPrelude)
-	b.WriteString("; printf 'OS=%s\\n' \"$(uname -s 2>/dev/null)\"; ")
+	b.WriteString(`; _os="$(uname -s 2>/dev/null)"; printf 'OS=%s\n' "$_os"; `)
 	b.WriteString("printf 'ARCH=%s\\n' \"$(uname -m 2>/dev/null)\"; ")
 	b.WriteString("printf 'HOSTNAME=%s\\n' \"$(hostname 2>/dev/null)\"; ")
 	b.WriteString("printf 'HOME=%s\\n' \"$HOME\"; ")
@@ -57,9 +57,9 @@ func probeScript(remoteBinary string) string {
 	if bin := strings.TrimSpace(remoteBinary); bin != "" {
 		fmt.Fprintf(&b, "_mb=%s; %s; [ -f \"$_mb\" ] && [ -x \"$_mb\" ] && printf 'MAKOD=%%s\\n' \"$_mb\"; ", ShellQuote(bin), ShellExpandRemotePath("_mb", `"$HOME"`))
 	} else {
-		b.WriteString("_mb=\"$(command -v makod 2>/dev/null || true)\"; ")
-		b.WriteString("[ -n \"$_mb\" ] || { [ -f \"$HOME/.mako/bin/makod\" ] && [ -x \"$HOME/.mako/bin/makod\" ] && _mb=\"$HOME/.mako/bin/makod\"; }; ")
-		b.WriteString("[ -n \"$_mb\" ] && printf 'MAKOD=%s\\n' \"$_mb\"; ")
+		b.WriteString(`_mb="$(command -v makod 2>/dev/null || true)"; `)
+		b.WriteString(`if [ -z "$_mb" ]; then if [ -f "$HOME/.mako/bin/makod" ] && [ -x "$HOME/.mako/bin/makod" ]; then _mb="$HOME/.mako/bin/makod"; elif [ "$_os" = "Darwin" ]; then for _cand in "$HOME/Applications/Mako.app/Contents/MacOS/makod" "$HOME/Applications/mako.app/Contents/MacOS/makod" "/Applications/Mako.app/Contents/MacOS/makod" "/Applications/mako.app/Contents/MacOS/makod"; do if [ -f "$_cand" ] && [ -x "$_cand" ]; then _mb="$_cand"; break; fi; done; fi; fi; `)
+		b.WriteString(`[ -n "$_mb" ] && printf 'MAKOD=%s\n' "$_mb"; `)
 	}
 	// Check candidate agents.
 	b.WriteString("_ag=''; for _a in claude codex agy pi omp omo opencode; do command -v \"$_a\" >/dev/null 2>&1 && _ag=\"${_ag}${_ag:+,}$_a\"; done; printf 'AGENTS=%s\\n' \"$_ag\"")

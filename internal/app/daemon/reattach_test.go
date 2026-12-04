@@ -5,6 +5,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 
@@ -212,5 +213,96 @@ func TestReattachCodexPairAndRestart(t *testing.T) {
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestReattachShimsWithLegacyRunDir(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("desktop Unix legacy $TMPDIR migration test")
+	}
+	core, hash, _, _, _ := buildTestMakoCoreAndFakeCodex(t)
+	dir := t.TempDir()
+	legacyRun, err := os.MkdirTemp("/tmp", "ml-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = shimwire.CloseAllInDir(context.Background(), legacyRun, time.Second)
+		_ = os.RemoveAll(legacyRun)
+	})
+	newRun, err := os.MkdirTemp("/tmp", "mn-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = shimwire.CloseAllInDir(context.Background(), newRun, time.Second)
+		_ = os.RemoveAll(newRun)
+	})
+
+	cfg := config.Default()
+	d1 := New(cfg, nil)
+	d1.dir, d1.shimBinary, d1.shimBuildHash = dir, core, hash
+	if err := d1.loadSessions(dir); err != nil {
+		t.Fatal(err)
+	}
+	// Spawn a live shim in the pre-unification legacyRun directory.
+	id := "0123456789abcdef"
+	runID := "aabbccddeeff0011"
+	project := t.TempDir()
+	d1.sessionMu.Lock()
+	d1.saved[id] = savedSession{
+		Info:    &protocol.SessionInfo{Id: id, Project: project},
+		Request: &protocol.OpenSession{Project: project},
+		Intent:  "starting",
+		RunID:   runID,
+	}
+	if err := d1.saveSessionsLocked(); err != nil {
+		d1.sessionMu.Unlock()
+		t.Fatal(err)
+	}
+	d1.sessionMu.Unlock()
+	spawner := d1.sessionSpawner(legacyRun)
+	s, err := session.Start(session.Spec{
+		ID:      id,
+		Project: project,
+		Command: []string{"/bin/sh", "-c", "sleep 30"},
+		RunID:   runID,
+		Spawner: spawner,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d1.sessionMu.Lock()
+	entry1 := d1.saved[id]
+	entry1.Info = s.Info()
+	entry1.Intent = "live"
+	d1.saved[id] = entry1
+	if err := d1.saveSessionsLocked(); err != nil {
+		d1.sessionMu.Unlock()
+		t.Fatal(err)
+	}
+	d1.sessionMu.Unlock()
+	if err := s.Detach(); err != nil {
+		t.Fatal(err)
+	}
+
+	// Boot a new daemon using newRun + legacyRun and verify the shim is recovered.
+	d2 := New(cfg, nil)
+	d2.dir, d2.shimBinary, d2.shimBuildHash = dir, core, hash
+	if err := d2.loadSessions(dir); err != nil {
+		t.Fatal(err)
+	}
+	live, metas, q, err := d2.reattachShimsWithLegacy(t.Context(), newRun, legacyRun)
+	if err != nil || !live[id] || len(metas) != 1 || len(q) != 0 {
+		t.Fatalf("reattachShimsWithLegacy: live=%v metas=%d q=%d err=%v", live, len(metas), len(q), err)
+	}
+	recovered, ok := d2.sessions.get(id)
+	if !ok {
+		t.Fatal("expected recovered session in registry")
+	}
+	defer func() { _ = recovered.Close() }()
+	entry, ok := d2.savedEntry(id)
+	if !ok || entry.RunID != runID || entry.Intent != "live" {
+		t.Fatalf("saved entry lost RunID or Intent: %+v", entry)
 	}
 }

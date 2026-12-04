@@ -42,6 +42,10 @@ import (
 // reattachShims groups the two Codex controllers under one durable owner.
 // Stale generations have independent deadlines, as do unrelated sessions.
 func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool, []shimwire.Metadata, []shimwire.Metadata, error) {
+	return d.reattachShimsWithLegacy(ctx, run, "")
+}
+
+func (d *Daemon) reattachShimsWithLegacy(ctx context.Context, run, legacyRun string) (map[string]bool, []shimwire.Metadata, []shimwire.Metadata, error) {
 	d.sessionMu.Lock()
 	entries := maps.Clone(d.saved)
 	d.sessionMu.Unlock()
@@ -50,42 +54,61 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 	}
 	owned := make(map[string][]shimwire.Metadata)
 	corruptFiles := make(map[string]error)
+	metaRun := make(map[string]string)
 	var orphans []shimwire.Metadata
-	paths, err := os.ReadDir(filepath.Join(run, "shims"))
-	if err != nil && !os.IsNotExist(err) {
+	metaKey := func(sessionID, runID string) string { return sessionID + "\x00" + runID }
+	scanDir := func(scanRun string, ignoreMissing bool) error {
+		paths, err := os.ReadDir(filepath.Join(scanRun, "shims"))
+		if err != nil {
+			if os.IsNotExist(err) || ignoreMissing {
+				return nil
+			}
+			return err
+		}
+		for _, path := range paths {
+			if !path.Type().IsRegular() || filepath.Ext(path.Name()) != ".json" {
+				continue
+			}
+			raw, err := os.ReadFile(filepath.Join(scanRun, "shims", path.Name()))
+			if os.IsNotExist(err) {
+				continue
+			}
+			if err != nil {
+				corruptFiles[path.Name()] = err
+				d.log.Warn("ignoring unreadable shim metadata during boot", "file", path.Name(), "err", err)
+				continue
+			}
+			var m shimwire.Metadata
+			if err := json.Unmarshal(raw, &m); err != nil {
+				corruptFiles[path.Name()] = err
+				d.log.Warn("ignoring corrupt shim metadata during boot", "file", path.Name(), "err", err)
+				continue
+			}
+			key, err := shimwire.FileKey(m.SessionID, m.RunID)
+			if err != nil || key+".json" != path.Name() {
+				corruptFiles[path.Name()] = fmt.Errorf("shim identity mismatch: %s", path.Name())
+				d.log.Warn("ignoring mismatched shim metadata during boot", "file", path.Name(), "session", m.SessionID, "run", m.RunID)
+				continue
+			}
+			mk := metaKey(m.SessionID, m.RunID)
+			if _, seen := metaRun[mk]; seen {
+				continue
+			}
+			metaRun[mk] = scanRun
+			e := entries[m.SessionID]
+			if e.Intent != "" && (m.RunID == e.RunID || m.RunID == e.CodexRunID) {
+				owned[m.SessionID] = append(owned[m.SessionID], m)
+			} else {
+				orphans = append(orphans, m)
+			}
+		}
+		return nil
+	}
+	if err := scanDir(run, false); err != nil {
 		return nil, nil, nil, err
 	}
-	for _, path := range paths {
-		if !path.Type().IsRegular() || filepath.Ext(path.Name()) != ".json" {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(run, "shims", path.Name()))
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			corruptFiles[path.Name()] = err
-			d.log.Warn("ignoring unreadable shim metadata during boot", "file", path.Name(), "err", err)
-			continue
-		}
-		var m shimwire.Metadata
-		if err := json.Unmarshal(raw, &m); err != nil {
-			corruptFiles[path.Name()] = err
-			d.log.Warn("ignoring corrupt shim metadata during boot", "file", path.Name(), "err", err)
-			continue
-		}
-		key, err := shimwire.FileKey(m.SessionID, m.RunID)
-		if err != nil || key+".json" != path.Name() {
-			corruptFiles[path.Name()] = fmt.Errorf("shim identity mismatch: %s", path.Name())
-			d.log.Warn("ignoring mismatched shim metadata during boot", "file", path.Name(), "session", m.SessionID, "run", m.RunID)
-			continue
-		}
-		e := entries[m.SessionID]
-		if e.Intent != "" && (m.RunID == e.RunID || m.RunID == e.CodexRunID) {
-			owned[m.SessionID] = append(owned[m.SessionID], m)
-		} else {
-			orphans = append(orphans, m)
-		}
+	if legacyRun != "" && legacyRun != run && makoenv.IsSecureExistingDir(legacyRun) && makoenv.IsSecureExistingDir(filepath.Join(legacyRun, "shims")) {
+		_ = scanDir(legacyRun, true)
 	}
 
 	liveIDs := make(map[string]bool)
@@ -98,7 +121,7 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 		wg.Go(func() {
 			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
-			running, err := d.recoverShimSession(probeCtx, run, id, e, metas)
+			running, err := d.recoverShimSession(probeCtx, run, metaRun, id, e, metas)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
@@ -161,6 +184,9 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 	for _, id := range finished {
 		if !protected[id] {
 			journalErr = errors.Join(journalErr, cleanupRecoveredFiles(run, id, entries[id], owned[id]))
+			if legacyRun != "" && legacyRun != run {
+				journalErr = errors.Join(journalErr, cleanupRecoveredFiles(legacyRun, id, entries[id], owned[id]))
+			}
 		}
 	}
 	return liveIDs, live, quarantine, errors.Join(journalErr, ctx.Err())
@@ -168,6 +194,7 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 
 type bootController struct {
 	meta        shimwire.Metadata
+	runDir      string
 	client      *shim.Client
 	stopTimeout func() bool
 }
@@ -179,7 +206,7 @@ func (b *bootController) release() {
 	}
 }
 
-func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e savedSession, metas []shimwire.Metadata) (bool, error) {
+func (d *Daemon) recoverShimSession(ctx context.Context, run string, metaRun map[string]string, id string, e savedSession, metas []shimwire.Metadata) (bool, error) {
 	var pty, server, acpPeer *bootController
 	var controllers []*bootController
 	defer func() {
@@ -192,7 +219,11 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 		if m.ProtoVersion != shimwire.ProtoVersion || (m.Mode != shimwire.ModePTY && m.Mode != shimwire.ModeExec && m.Mode != shimwire.ModeStdio) {
 			return false, fmt.Errorf("unsupported shim version %d or mode %q", m.ProtoVersion, m.Mode)
 		}
-		addr, err := shimwire.SocketAddr(run, id, m.RunID)
+		mRun := run
+		if r := metaRun[m.SessionID+"\x00"+m.RunID]; r != "" {
+			mRun = r
+		}
+		addr, err := shimwire.SocketAddr(mRun, id, m.RunID)
 		if err != nil {
 			return false, err
 		}
@@ -206,7 +237,7 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 			}
 			return false, err
 		}
-		b := &bootController{meta: m, client: c, stopTimeout: context.AfterFunc(ctx, func() { _ = c.Detach() })}
+		b := &bootController{meta: m, runDir: mRun, client: c, stopTimeout: context.AfterFunc(ctx, func() { _ = c.Detach() })}
 		controllers = append(controllers, b)
 		h := c.Hello()
 		if h.ProtoVersion != shimwire.ProtoVersion || h.Mode != m.Mode {
@@ -273,7 +304,7 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 		}
 		if b.meta.Role == "acp" {
 			if key, err := shimwire.FileKey(id, b.meta.RunID); err == nil {
-				if err = os.Remove(filepath.Join(run, "shims", key+".acp-state")); err != nil && !os.IsNotExist(err) {
+				if err = os.Remove(filepath.Join(b.runDir, "shims", key+".acp-state")); err != nil && !os.IsNotExist(err) {
 					return false, err
 				}
 			}
@@ -311,7 +342,11 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	if launchErr == nil && len(launch.Command) > 0 {
 		spec.Shown = launch.Command[:1]
 	}
-	shimAddr, _ := shimwire.SocketAddr(run, id, pty.meta.RunID)
+	ptyRun := pty.runDir
+	if ptyRun == "" {
+		ptyRun = run
+	}
+	shimAddr, _ := shimwire.SocketAddr(ptyRun, id, pty.meta.RunID)
 	s, err := session.AttachShimClientWithSpec(session.AttachSpec{Spec: spec, Scope: pty.meta.Scope, StartedAt: protocol.TimeOf(info.GetStartedAt()),
 		ConversationID: info.GetConversationId(), TranscriptPath: e.TranscriptPath, Name: info.GetName(), AutoTitle: info.GetAutoTitle(),
 		ShimAddr: shimAddr, ShimToken: pty.meta.Token}, pty.client)
@@ -325,7 +360,11 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	pty.client = nil // the Session owns the connection now
 	var bridge *codexBridge
 	if server != nil {
-		if !validCodexEndpoint(run, e, server.meta.Codex) {
+		serverRun := server.runDir
+		if serverRun == "" {
+			serverRun = run
+		}
+		if !validCodexEndpoint(serverRun, e, server.meta.Codex) {
 			_ = s.Detach()
 			return false, fmt.Errorf("invalid saved Codex endpoint")
 		}
@@ -475,7 +514,7 @@ func (d *Daemon) closeUnattachedShims(id string, e savedSession) error {
 		if m.SessionID != id || m.RunID != runID {
 			return fmt.Errorf("shim identity mismatch: %s", path)
 		}
-		if _, err = d.recoverShimSession(ctx, run, id, savedSession{}, []shimwire.Metadata{m}); err != nil {
+		if _, err = d.recoverShimSession(ctx, run, nil, id, savedSession{}, []shimwire.Metadata{m}); err != nil {
 			return err
 		}
 	}

@@ -32,6 +32,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/store"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/sys/secretref"
@@ -430,7 +431,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 	// Stage 3. Recover controllers before collecting any credentials.
-	liveIDs, liveMetas, quarantine, err := d.reattachShims(ctx, run)
+	// Also scan the pre-unification $TMPDIR fallback directory if it already
+	// exists and is user-owned, so upgrading a running daemon with a long
+	// MAKO_HOME never strands live shims.
+	legacyRun := ""
+	if cand := makoenv.LegacyRunDir(dir); cand != "" && cand != run && makoenv.IsSecureExistingDir(cand) {
+		legacyRun = cand
+	}
+	liveIDs, liveMetas, quarantine, err := d.reattachShimsWithLegacy(ctx, run, legacyRun)
 	if err != nil {
 		return err
 	}
@@ -439,6 +447,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 	plan := newShimGCPlan(d.shimBuildHash, slices.Collect(maps.Keys(liveIDs)), liveMetas, quarantine)
 	if err := plan.run(run); err != nil {
 		d.log.Warn("shim artifact GC had errors", "err", err)
+	}
+	if legacyRun != "" {
+		if err := plan.run(legacyRun); err != nil {
+			d.log.Warn("legacy shim artifact GC had errors", "err", err)
+		}
 	}
 	d.sweepPendingPromotions(ctx)
 

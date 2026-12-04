@@ -15,9 +15,10 @@ The configuration directory holds `config.json` and the token file `ahp-token` o
 | makod | Configuration directory |
 |---|---|
 | Started with `MAKO_HOME` set | `$MAKO_HOME` |
-| The Mako app on macOS | `~/Library/Application Support/mako` |
-| The Mako app on Linux | `~/.config/mako` |
-| Started by the Mako app on an SSH host that had no makod | `~/.mako-ssh` on that host |
+| The Mako app or SSH daemon on macOS | `~/Library/Application Support/mako` |
+| The Mako app or SSH daemon on Linux | `~/.config/mako` |
+
+> **Upgrading from older versions:** Earlier releases launched SSH-managed `makod` instances under `~/.mako-ssh`. Current versions unify SSH and local daemons under the default configuration directory above. If an older `~/.mako-ssh` daemon is still running on a remote host, stop it (`MAKO_HOME=~/.mako-ssh mako daemon stop`) and copy any custom `config.json` settings to the default directory.
 
 ## Connect from the same machine
 

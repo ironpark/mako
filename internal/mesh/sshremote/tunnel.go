@@ -227,11 +227,15 @@ func stdioBridgeScript(makodPath, remoteSock string) string {
 // ensureRemoteMakodScript starts makod in the background on the remote host if
 // its daemon socket is not already listening, then prints the daemon socket path.
 func ensureRemoteMakodScript(makodPath string) string {
-	// Resolve remote config/run dir the same way internal/config does on Linux/macOS:
-	// macOS: ~/Library/Application Support/mako/run/daemon.sock (or /tmp/mako-... if long)
-	// Linux: ${XDG_CONFIG_HOME:-$HOME/.config}/mako/run/daemon.sock
-	// When no running makod is found, launch makod with MAKO_HOME="$HOME/.mako-ssh"
-	// so its socket path is always short (< 100 bytes) and predictable.
+	// Resolve remote config/run dir the same way internal/sys/makoenv does on
+	// Linux/macOS:
+	// - MAKO_HOME when explicitly set in the remote environment
+	// - macOS: ~/Library/Application Support/mako
+	// - Linux: ${XDG_CONFIG_HOME:-$HOME/.config}/mako
+	// Long run directories (> 88 bytes) fall back to /tmp/mako-<uid>-<hash>,
+	// matching makoenv.RunDir regardless of $TMPDIR.
+	// Launch makod under the same default MAKO_HOME so local GUI/CLI and remote
+	// SSH clients always share a single daemon and session list.
 	// Never unlink an existing socket before starting makod: makod itself holds an
 	// exclusive lock on MAKO_HOME and replaces dead sockets inside transport.Listen.
 	var b strings.Builder
@@ -239,13 +243,33 @@ func ensureRemoteMakodScript(makodPath string) string {
 	b.WriteString("; ")
 	fmt.Fprintf(&b, "_bin=%s; ", ShellQuote(makodPath))
 	b.WriteString(`_os="$(uname -s 2>/dev/null)"; `)
-	b.WriteString(`if [ "$_os" = "Darwin" ]; then _cfg="$HOME/Library/Application Support/mako"; else _cfg="${XDG_CONFIG_HOME:-$HOME/.config}/mako"; fi; `)
-	b.WriteString(`_sock_of() { _r="$1/run"; if [ "${#_r}" -gt 88 ] && command -v python3 >/dev/null 2>&1; then python3 -c 'import hashlib,os,sys,tempfile; d=sys.argv[1]; name=f"mako-{os.getuid()}-{hashlib.sha256(d.encode()).hexdigest()[:12]}"; r=os.path.join(tempfile.gettempdir(),name); r=f"/tmp/{name}" if len(r)>88 else r; print(r+"/daemon.sock")' "$1" 2>/dev/null && return 0; fi; printf '%s/daemon.sock\n' "$_r"; }; `)
-	// _sock_try reports whether a makod socket is present and takes a
+	b.WriteString(`_trim_slash() { _p="$1"; while [ "$_p" != "/" ] && [ "${_p%/}" != "$_p" ]; do _p="${_p%/}"; done; printf '%s' "$_p"; }; `)
+	b.WriteString(`_norm_path() { if command -v python3 >/dev/null 2>&1; then python3 -c 'import os,sys; print(os.path.normpath(os.path.abspath(sys.argv[1])))' "$1" 2>/dev/null && return 0; fi; _p="$1"; case "$_p" in /*) ;; *) _p="$PWD/$_p" ;; esac; _p="$(printf '%s' "$_p" | sed -e 's#//*#/#g' -e 's#/\./#/#g' -e 's#/\.$##')"; _trim_slash "$_p"; }; `)
+	b.WriteString(`_hash12() { if command -v sha256sum >/dev/null 2>&1; then printf '%s' "$1" | sha256sum | cut -c1-12; elif command -v shasum >/dev/null 2>&1; then printf '%s' "$1" | shasum -a 256 | cut -c1-12; elif command -v sha256 >/dev/null 2>&1; then printf '%s' "$1" | sha256 -q | cut -c1-12; elif command -v openssl >/dev/null 2>&1; then printf '%s' "$1" | openssl dgst -sha256 2>/dev/null | sed 's/^.*= //' | cut -c1-12; elif command -v python3 >/dev/null 2>&1; then python3 -c 'import hashlib,sys; print(hashlib.sha256(sys.argv[1].encode()).hexdigest()[:12])' "$1" 2>/dev/null; fi; }; `)
+	b.WriteString(`_sock_of() { if [ "$1" = "/" ]; then _r="/run"; else _r="$1/run"; fi; _rlen="$(printf '%s' "$_r" | LC_ALL=C wc -c | tr -d '[:space:]')"; if [ "$_rlen" -gt 88 ]; then _h="$(_hash12 "$1")"; if [ -z "$_h" ]; then echo "cannot hash long MAKO_HOME without sha256sum, shasum, sha256, openssl, or python3" >&2; return 1; fi; printf '/tmp/mako-%s-%s/daemon.sock\n' "$(id -u)" "$_h"; return 0; fi; printf '%s/daemon.sock\n' "$_r"; }; `)
+	b.WriteString(`_cfg=""; _sock=""; _lsock=""; `)
+	b.WriteString(`if _pout="$("$_bin" -print-paths 2>/dev/null)"; then _cfg="$(printf '%s\n' "$_pout" | sed -n 's/^HOME=//p' | head -n 1)"; _sock="$(printf '%s\n' "$_pout" | sed -n 's/^SOCK=//p' | head -n 1)"; _lsock="$(printf '%s\n' "$_pout" | sed -n 's/^LEGACY_SOCK=//p' | head -n 1)"; fi; `)
+	b.WriteString(`if [ -z "$_cfg" ] || [ -z "$_sock" ]; then `)
+	b.WriteString(`if [ -n "${MAKO_HOME:-}" ]; then _cfg="$(_norm_path "$MAKO_HOME")"; elif [ "$_os" = "Darwin" ]; then _h="$(_trim_slash "$HOME")"; [ "$_h" = "/" ] && _h=""; _cfg="$(_norm_path "$_h/Library/Application Support/mako")"; else if [ -n "${XDG_CONFIG_HOME:-}" ]; then _x="$(_trim_slash "$XDG_CONFIG_HOME")"; else _h="$(_trim_slash "$HOME")"; [ "$_h" = "/" ] && _h=""; _x="$_h/.config"; fi; [ "$_x" = "/" ] && _x=""; _cfg="$(_norm_path "$_x/mako")"; fi; `)
+	b.WriteString(`_sock="$(_sock_of "$_cfg")" || exit 1; `)
+	b.WriteString(`if [ -n "${TMPDIR:-}" ]; then _td="$(_trim_slash "$TMPDIR")"; if [ "$_td" != "/tmp" ] && [ "$_sock" != "$_cfg/run/daemon.sock" ]; then _bn="$(basename -- "$(dirname -- "$_sock")")"; _cand="$_td/$_bn"; _clen="$(printf '%s' "$_cand" | LC_ALL=C wc -c | tr -d '[:space:]')"; [ "$_clen" -le 88 ] && _lsock="$_cand/daemon.sock"; fi; fi; `)
+	b.WriteString(`fi; `)
+	// _sock_try reports whether a makod socket owned by the current user (in a
+	// real directory owned by the current user) is present and takes a
 	// connection, in $2 attempts of $3 seconds each.
-	b.WriteString(`_sock_try() { [ -S "$1" ] || return 1; `)
-	b.WriteString(`if command -v python3 >/dev/null 2>&1; then python3 -c 'import socket,sys,time
+	b.WriteString(`_sock_try() { _dir="$(dirname -- "$1")"; [ -d "$_dir" ] && [ ! -L "$_dir" ] && [ -O "$_dir" ] || return 1; [ -S "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || return 1; `)
+	b.WriteString(`if command -v python3 >/dev/null 2>&1; then python3 -c 'import os,socket,stat,sys,time
 p, tries, wait = sys.argv[1], int(sys.argv[2]), float(sys.argv[3])
+uid = os.getuid()
+try:
+    ds = os.lstat(os.path.dirname(p))
+    ss = os.lstat(p)
+except OSError:
+    sys.exit(1)
+if not stat.S_ISDIR(ds.st_mode) or ds.st_uid != uid:
+    sys.exit(1)
+if not stat.S_ISSOCK(ss.st_mode) or ss.st_uid != uid:
+    sys.exit(1)
 for i in range(tries):
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(wait)
@@ -268,7 +292,7 @@ sys.exit(1)
 	b.WriteString(`_sock_probe() { _sock_try "$1" 1 1; }; `)
 	// _lock_held reports whether a makod holds the lock of the MAKO_HOME $1, as
 	// one does from before it reads the login shell's environment until it exits.
-	b.WriteString(`_lock_held() { command -v python3 >/dev/null 2>&1 || return 1; python3 -c 'import fcntl,sys
+	b.WriteString(`_lock_held() { [ -f "$1/makod.lock" ] || return 1; if command -v python3 >/dev/null 2>&1; then python3 -c 'import fcntl,sys
 try:
     f = open(sys.argv[1], "r+")
 except OSError:
@@ -278,23 +302,27 @@ try:
 except OSError:
     sys.exit(0)
 sys.exit(1)
-' "$1/makod.lock" >/dev/null 2>&1; }; `)
-	b.WriteString(`_sock="$(_sock_of "$_cfg")"; `)
+' "$1/makod.lock" >/dev/null 2>&1; return $?; fi; if command -v flock >/dev/null 2>&1; then ! flock -n "$1/makod.lock" true >/dev/null 2>&1; return $?; fi; return 1; }; `)
+	b.WriteString(`_sdir="$(dirname -- "$_sock")"; `)
 	b.WriteString(`if _sock_alive "$_sock"; then printf 'SOCK=%s\n' "$_sock"; exit 0; fi; `)
-	b.WriteString(`_alt="$HOME/.mako-ssh"; _altsock="$(_sock_of "$_alt")"; `)
-	b.WriteString(`if _sock_alive "$_altsock"; then printf 'SOCK=%s\n' "$_altsock"; exit 0; fi; `)
-	b.WriteString(`mkdir -p "$_alt" "$(dirname "$_altsock")" && chmod 700 "$_alt" "$(dirname "$_altsock")"; `)
-	b.WriteString(`MAKO_HOME="$_alt" nohup "$_bin" >>"$_alt/makod.log" 2>&1 </dev/null & _pid=$!; `)
+	b.WriteString(`if [ -n "$_lsock" ] && _sock_alive "$_lsock"; then printf 'SOCK=%s\n' "$_lsock"; exit 0; fi; `)
+	b.WriteString(`if [ -z "${MAKO_HOME:-}" ] && [ ! -e "$_cfg" ]; then _sanbo="$(dirname -- "$_cfg")/sanbo"; [ -d "$_sanbo" ] && [ ! -L "$_sanbo" ] && mv -- "$_sanbo" "$_cfg" 2>/dev/null || true; fi; `)
+	b.WriteString(`if [ ! -e "$_cfg" ] && [ ! -L "$_cfg" ]; then (umask 077 && mkdir -p -- "$_cfg") || exit 1; fi; `)
+	b.WriteString(`[ -d "$_cfg" ] && [ ! -L "$_cfg" ] || { echo "unsafe config dir: $_cfg" >&2; exit 1; }; `)
+	b.WriteString(`if [ ! -e "$_sdir" ] && [ ! -L "$_sdir" ]; then (umask 077 && mkdir -p -- "$_sdir") || exit 1; fi; `)
+	b.WriteString(`[ -d "$_sdir" ] && [ ! -L "$_sdir" ] && [ -O "$_sdir" ] || { echo "unsafe run dir: $_sdir" >&2; exit 1; }; `)
+	b.WriteString(`chmod 700 "$_sdir" || exit 1; `)
+	b.WriteString(`MAKO_HOME="$_cfg" nohup env -u SSH_AUTH_SOCK -u SSH_CONNECTION -u SSH_CLIENT -u SSH_TTY "$_bin" >>"$_cfg/makod.log" 2>&1 </dev/null & _pid=$!; `)
 	// The wait is 15 seconds by the clock, not by a count of probes, which a
 	// slow probe would stretch past the caller's timeout. A makod that exits
 	// because another holds the lock is not a failure: two connections started
 	// one each, and the other is still on its way to opening the socket.
 	b.WriteString(`_end=$(( $(date +%s) + 15 )); _gone=0; while [ "$(date +%s)" -lt "$_end" ]; do `)
-	b.WriteString(`_sock_probe "$_altsock" && { printf 'SOCK=%s\n' "$_altsock"; exit 0; }; `)
+	b.WriteString(`_sock_probe "$_sock" && { printf 'SOCK=%s\n' "$_sock"; exit 0; }; `)
 	b.WriteString(`if [ "$_gone" = 0 ] && ! kill -0 "$_pid" 2>/dev/null; then _gone=1; `)
-	b.WriteString(`_lock_held "$_alt" || { _sock_probe "$_altsock" && { printf 'SOCK=%s\n' "$_altsock"; exit 0; }; break; }; fi; `)
+	b.WriteString(`_lock_held "$_cfg" || { _sock_probe "$_sock" && { printf 'SOCK=%s\n' "$_sock"; exit 0; }; break; }; fi; `)
 	b.WriteString(`sleep 0.1; done; `)
-	b.WriteString(`echo "remote makod did not open its socket" >&2; [ -f "$_alt/makod.log" ] && tail -n 5 "$_alt/makod.log" >&2; exit 1`)
+	b.WriteString(`echo "remote makod did not open its socket" >&2; [ -f "$_cfg/makod.log" ] && tail -n 5 "$_cfg/makod.log" >&2; exit 1`)
 	return b.String()
 }
 

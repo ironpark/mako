@@ -51,6 +51,7 @@ type StartOptions struct {
 	Dir     string   // configuration directory (default: config.Dir())
 	Addr    string   // daemon socket path (default: config.SocketPath(Dir))
 	Binary  string   // explicit daemon executable (empty: discover makod / mako-gui)
+	SelfExe string   // caller executable path to check beside before os.Executable()
 	Args    []string // arguments for Binary (used only when Binary != "")
 	Environ []string // environment override (nil: CleanEnv(os.Environ()))
 }
@@ -141,10 +142,28 @@ func Inspect(ctx context.Context, dir, addr string) (Status, error) {
 	return st, nil
 }
 
+// MacOSAppBundleMakodPaths returns standard macOS .app bundle locations where
+// makod may be installed when not on PATH or in ~/.mako/bin.
+func MacOSAppBundleMakodPaths(home string) []string {
+	var paths []string
+	if home != "" {
+		paths = append(paths,
+			filepath.Join(home, "Applications", "Mako.app", "Contents", "MacOS", "makod"),
+			filepath.Join(home, "Applications", "mako.app", "Contents", "MacOS", "makod"),
+		)
+	}
+	paths = append(paths,
+		"/Applications/Mako.app/Contents/MacOS/makod",
+		"/Applications/mako.app/Contents/MacOS/makod",
+	)
+	return paths
+}
+
 // FindExecutable locates a standalone makod executable to launch. If
 // opts.Binary is set, it is returned directly with opts.Args. Otherwise
 // FindExecutable searches for makod beside the current binary (e.g.
-// Contents/MacOS/makod or bin/makod), in ~/.mako/bin, and on PATH.
+// Contents/MacOS/makod or bin/makod), in ~/.mako/bin, on PATH, and on macOS
+// inside installed Mako.app / mako.app bundles.
 func FindExecutable(opts StartOptions) (string, []string, error) {
 	if opts.Binary != "" {
 		return opts.Binary, opts.Args, nil
@@ -155,7 +174,11 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 	}
 	makodName := "makod" + exeSuffix
 
-	if self, err := os.Executable(); err == nil && self != "" {
+	self := opts.SelfExe
+	if self == "" {
+		self, _ = os.Executable()
+	}
+	if self != "" {
 		if resolved, err := filepath.EvalSymlinks(self); err == nil {
 			self = resolved
 		}
@@ -164,7 +187,8 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 			return cand, nil, nil
 		}
 	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
+	home, _ := os.UserHomeDir()
+	if home != "" {
 		cand := filepath.Join(home, ".mako", "bin", makodName)
 		if safeexec.CheckExecutable(cand) == nil {
 			return cand, nil, nil
@@ -172,6 +196,14 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 	}
 	if lp, err := exec.LookPath(makodName); err == nil {
 		return lp, nil, nil
+	}
+	if runtime.GOOS == "darwin" {
+		for _, cand := range MacOSAppBundleMakodPaths(home) {
+			if safeexec.CheckExecutable(cand) == nil {
+				return cand, nil, nil
+			}
+		}
+		return "", nil, errors.New("could not find makod executable beside this app, in ~/.mako/bin, on PATH, or in ~/Applications/Mako.app or /Applications/Mako.app")
 	}
 	return "", nil, errors.New("could not find makod executable beside this app, in ~/.mako/bin, or on PATH")
 }
