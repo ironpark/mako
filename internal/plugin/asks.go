@@ -22,7 +22,6 @@ const (
 	maxAskPromptBytes = 96 << 10
 	maxAskSchema      = 16 << 10
 	maxAskOutput      = 64 << 10
-	maxAskTagBytes    = 512
 	maxAskTitleBytes  = 200
 	maxPluginAsks     = 2
 	asksPerHour       = 30
@@ -131,8 +130,8 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 		return nil, hostErrorf(ErrInvalidArgument, "a title is at most %d bytes, without control or reordering characters", maxAskTitleBytes)
 	}
 	tag := req.GetTag()
-	if len(tag) > maxAskTagBytes || !utf8.ValidString(tag) {
-		return nil, hostErrorf(ErrInvalidArgument, "a tag is UTF-8 of at most %d bytes", maxAskTagBytes)
+	if err := validateJobTag(tag); err != nil {
+		return nil, err
 	}
 	timeout := askDefaultFor
 	if ms := req.GetTimeoutMs(); ms > 0 {

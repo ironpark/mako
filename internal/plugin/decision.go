@@ -17,7 +17,6 @@ import (
 const (
 	maxDecisionRequestBytes = 256 << 10
 	maxDecisionQuestions    = 32
-	maxDecisionTagBytes     = 512
 	decisionsPerMin         = 60
 	decisionEvalDefault     = 15 * time.Second
 	decisionEvalMax         = 20 * time.Second
@@ -101,8 +100,8 @@ func (h *host) DecisionSubmit(ctx context.Context, req *hostapi.SubmitRequest) (
 		return nil, hostErrorf(ErrUnavailable, "%w: this node has no decision model for plugins", ErrDecisionUnavailable)
 	}
 	tag := req.GetTag()
-	if len(tag) > maxDecisionTagBytes || !utf8.ValidString(tag) {
-		return nil, hostErrorf(ErrInvalidArgument, "a tag is UTF-8 of at most %d bytes", maxDecisionTagBytes)
+	if err := validateJobTag(tag); err != nil {
+		return nil, err
 	}
 	if ok, retry := p.decisionRate.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin called decision more than %d times a minute", decisionsPerMin))

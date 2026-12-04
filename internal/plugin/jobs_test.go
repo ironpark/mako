@@ -358,7 +358,7 @@ func TestJobServicesUnderBackpressure(t *testing.T) {
 	p, r := newJobTestPlugin(t, Config{Git: git, Forge: &fakeForgeActions{}, Asks: &fakeAsks{choices: []AgentChoice{{Agent: "a", Askable: true}}},
 		Agents: &fakeAgents{}, Decisions: &fakeDecisions{status: DecisionStatus{Available: true}}, Layout: layout,
 		Projects: func() []ProjectRoots { return []ProjectRoots{{ID: "p", Roots: []string{"/repo"}}} }})
-	ctx := t.Context()
+	p.read = true
 	h := &host{p: p}
 	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
 	defer revoke()
@@ -366,39 +366,48 @@ func TestJobServicesUnderBackpressure(t *testing.T) {
 		p.jobs <- func() {}
 	}
 	target := &hostapi.GitTarget{Path: "/repo"}
-	g, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: target, Op: hostapi.GitOperation_GIT_OPERATION_FETCH})
+	g, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: target, Tag: "git", Op: hostapi.GitOperation_GIT_OPERATION_FETCH})
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: &hostapi.ForgeServiceRunRequest_RunRerun{RunRerun: &hostapi.ForgeRunRerun{RunId: "46100334498"}}})
+	f, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Tag: "forge", Op: &hostapi.ForgeServiceRunRequest_RunRerun{RunRerun: &hostapi.ForgeRunRerun{RunId: "46100334498"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	a, err := h.AgentsAskAgent(ctx, &hostapi.AskAgentRequest{Agent: "a", Project: "p", Prompt: "ask", Tag: "tag"})
+	a, err := h.AgentsAskAgent(ctx, &hostapi.AskAgentRequest{Agent: "a", Project: "p", Prompt: "ask", Tag: "agent-ask"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = p.answerAgent(a.JobId, protocol.PluginAllowAgent, protocol.AgentOnce); err != nil {
 		t.Fatal(err)
 	}
-	s, err := h.MessagesStartAgent(ctx, &hostapi.StartAgentRequest{Agent: "a", Project: "p", Root: "/repo", Prompt: "start"})
+	s, err := h.MessagesStartAgent(ctx, &hostapi.StartAgentRequest{Agent: "a", Project: "p", Root: "/repo", Prompt: "start", Tag: "agent-start"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err = p.answerAgent(s.JobId, protocol.PluginAllowAgent, protocol.AgentOnce); err != nil {
 		t.Fatal(err)
 	}
-	d, err := h.DecisionSubmit(ctx, &hostapi.SubmitRequest{RequestJson: "{}"})
+	d, err := h.DecisionSubmit(ctx, &hostapi.SubmitRequest{RequestJson: "{}", Tag: "decision"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	l, err := h.LayoutPatchLayout(ctx, &hostapi.PatchLayoutRequest{Ops: "[]"})
+	l, err := h.LayoutPatchLayout(ctx, &hostapi.PatchLayoutRequest{Ops: "[]", Tag: "layout"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	lj, err := r.GetJob(ctx, l.JobId)
 	if err != nil || lj.Status != JobPendingApproval {
 		t.Fatal("layout marked running before approval", lj, err)
+	}
+	jobs := inspectForTest(t, p).GetJobs()
+	if len(jobs) != 6 {
+		t.Fatalf("inspected %d jobs, want 6", len(jobs))
+	}
+	for _, j := range jobs {
+		if j.Tag != j.Kind {
+			t.Errorf("inspected %s job with tag %q, want %q", j.Kind, j.Tag, j.Kind)
+		}
 	}
 	layout.answer <- nil
 
@@ -578,22 +587,23 @@ func (a *canceledStartHost) Start(ctx context.Context, _ string, _ AgentStart) (
 	return "child-late", nil
 }
 func TestCanceledStartStopsChild(t *testing.T) {
-	agents := &canceledStartHost{starting: make(chan struct{})}
-	p, r := newJobTestPlugin(t, Config{Agents: agents})
-	ask := &agentAsk{id: "start"}
-	if err := p.admitAgentJob(t.Context(), ask, JobKindAgentStart); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan struct{})
-	go func() { defer close(done); p.startAgent(ask) }()
-	<-agents.starting
-	if _, err := r.CancelJob(t.Context(), ask.id); err != nil {
-		t.Fatal(err)
-	}
-	<-done
-	if !slices.Equal(agents.stopped, []string{p.id + ":child-late"}) {
-		t.Fatalf("stopped children %v", agents.stopped)
-	}
+	synctest.Test(t, func(t *testing.T) {
+		agents := &canceledStartHost{starting: make(chan struct{})}
+		p, r := newJobTestPlugin(t, Config{Agents: agents})
+		ask := &agentAsk{id: "start"}
+		if err := p.admitAgentJob(t.Context(), ask, JobKindAgentStart); err != nil {
+			t.Fatal(err)
+		}
+		p.startApprovedAgent(ask)
+		<-agents.starting
+		if _, err := r.CancelJob(t.Context(), ask.id); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		if !slices.Equal(agents.stopped, []string{p.id + ":child-late"}) {
+			t.Fatalf("stopped children %v", agents.stopped)
+		}
+	})
 }
 
 func TestJobWorkerParksUntilPluginAvailable(t *testing.T) {

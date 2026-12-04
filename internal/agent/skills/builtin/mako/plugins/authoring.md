@@ -79,12 +79,13 @@ id = "activity"
 topics = ["session.status"]
 optional = true
 wake = false
-filter = { projects = ["alpha", "beta"] }
+filter = { projects = ["/work/alpha", "/work/beta"] }
 ```
 
 During activation register `mako.events.on("session.status", (ev, ctx) => ...)`.
 Read `ev.payload` and routing fields such as `ev.session`. Enable an optional
-route with `await mako.events.enable("activity", { filter: { projects: ["alpha"] } })`.
+route with `await mako.events.enable("activity", { filter: { projects: ["/work/alpha"] } })`.
+For session events, `projects` matches `ev.project`, the session’s working folder path.
 Runtime filters can only narrow the declaration. Inspect `(await mako.events.list()).subscriptions`
 or call `mako.events.disable("activity")`. Required routes are always enabled.
 A manifest can declare up to 32 routes. Missing topic permissions fail validation

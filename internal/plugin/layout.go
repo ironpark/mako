@@ -53,6 +53,10 @@ func (h *host) LayoutPatchLayout(ctx context.Context, req *hostapi.PatchLayoutRe
 	if lh == nil {
 		return nil, hostErrorf(ErrUnavailable, "this node's layout is not a plugin's to change")
 	}
+	tag := req.GetTag()
+	if err := validateJobTag(tag); err != nil {
+		return nil, err
+	}
 	if ok, retry := p.layoutRate.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin changed the layout more than %d times a minute", layoutPatchesPerMin))
 	}
@@ -68,7 +72,7 @@ func (h *host) LayoutPatchLayout(ctx context.Context, req *hostapi.PatchLayoutRe
 	}
 	id := "l" + nonce()
 	jobCtx, cancel := context.WithTimeout(p.m.ctx, layoutChangeFor)
-	if err := jobRegistryFor(p).admit(ctx, id, JobKindLayout, JobPendingApproval, "", cancel); err != nil {
+	if err := jobRegistryFor(p).admit(ctx, id, JobKindLayout, JobPendingApproval, tag, cancel); err != nil {
 		cancel()
 		p.layoutBusy.Store(false)
 		return nil, err

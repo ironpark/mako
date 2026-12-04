@@ -24,7 +24,10 @@ import (
 // for the user: allowing what it asks for is the user's to do, from the
 // window or from here.
 func plugins(ctx context.Context, c *client.Client, args []string) error {
-	if len(args) == 0 || (len(args) == 1 && args[0] == "--json") {
+	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
+		if len(args) > 0 && (len(args) != 1 || !pluginJSONFlag(args[0])) {
+			return fmt.Errorf("usage: mako plugins [--json]")
+		}
 		list, err := c.Plugins(ctx)
 		if err != nil {
 			return err
@@ -33,7 +36,7 @@ func plugins(ctx context.Context, c *client.Client, args []string) error {
 	}
 	op, rest := args[0], args[1:]
 	if op == "inspect" {
-		return inspectPlugin(ctx, c.InspectPlugin, rest, os.Stdout)
+		return inspectPlugin(ctx, c.Node().GetRevision(), c.InspectPlugin, rest, os.Stdout)
 	}
 	if op == "init" {
 		return initPlugin(rest)
@@ -153,12 +156,16 @@ func legacyDiagnostic(legacy *protocol.PluginLegacyApi) string {
 	return fmt.Sprintf("Legacy API %d (requires %d). %s", legacy.Got, legacy.Want, legacy.MigrationHint)
 }
 
-func inspectPlugin(ctx context.Context, inspect func(context.Context, string) (*protocol.PluginInspection, error), args []string, out io.Writer) error {
+func pluginJSONFlag(arg string) bool {
+	return arg == "--json" || arg == "-json"
+}
+
+func inspectPlugin(ctx context.Context, revision int64, inspect func(context.Context, string) (*protocol.PluginInspection, error), args []string, out io.Writer) error {
 	var id string
 	var asJSON bool
 	for _, arg := range args {
 		switch {
-		case arg == "--json" && !asJSON:
+		case pluginJSONFlag(arg) && !asJSON:
 			asJSON = true
 		case id == "" && arg != "" && !strings.HasPrefix(arg, "-"):
 			id = arg
@@ -168,6 +175,9 @@ func inspectPlugin(ctx context.Context, inspect func(context.Context, string) (*
 	}
 	if id == "" {
 		return fmt.Errorf("usage: mako plugins inspect <id> [--json]")
+	}
+	if revision > 0 && revision < protocol.RevisionPluginInspection {
+		return fmt.Errorf("local daemon runs protocol revision %d (need >= %d for plugin inspection); upgrade and restart makod", revision, protocol.RevisionPluginInspection)
 	}
 	snapshot, err := inspect(ctx, id)
 	if err != nil {
@@ -185,7 +195,11 @@ func printPluginInspection(out io.Writer, snapshot *protocol.PluginInspection) e
 	line := protocol.PrintableLine
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	p := snapshot.GetPlugin()
-	fmt.Fprintf(w, "Status\n  Plugin\t%s %s\n  State\t%s\n  Install ID\t%d\n  Auth epoch\t%d\n", line(p.GetId()), line(p.GetVersion()), p.GetState(), p.GetInstallId(), p.GetAuthEpoch())
+	label := line(p.GetId())
+	if version := p.GetVersion(); version != "" {
+		label += " " + line(version)
+	}
+	fmt.Fprintf(w, "Status\n  Plugin\t%s\n  State\t%s\n  Install ID\t%d\n  Auth epoch\t%d\n", label, p.GetState(), p.GetInstallId(), p.GetAuthEpoch())
 	fmt.Fprintf(w, "  Permissions\t%s\n  Granted\t%s\n  Asked\t%s\n", line(strings.Join(p.GetPermissions(), ", ")), line(strings.Join(p.GetGranted(), ", ")), line(strings.Join(p.GetAsked(), ", ")))
 	if p.GetStale() {
 		fmt.Fprintln(w, "  Stale\tyes")
@@ -234,12 +248,13 @@ func printPluginInspection(out io.Writer, snapshot *protocol.PluginInspection) e
 	if len(snapshot.Jobs) == 0 {
 		fmt.Fprintln(w, "  None")
 	} else {
-		fmt.Fprintln(w, "  ID\tKIND\tSTATUS\tSTORE\tTAG\tBLOCK\tSCOPE\tCREATED\tFINISHED")
+		fmt.Fprintln(w, "  ID\tKIND\tSTATUS\tSTORE\tTAG\tBLOCK\tSCOPE\tCREATED\tFINISHED\tERROR")
 		for _, j := range snapshot.Jobs {
-			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", line(j.JobId), j.Kind, j.Status, j.Store, line(j.Tag), line(j.OriginBlock), line(j.OriginScope), pluginTime(j.CreatedAtMs), pluginTime(j.FinishedAtMs))
+			detail := "-"
 			if j.ErrorCode != "" || j.ErrorMessage != "" {
-				fmt.Fprintf(w, "    %s: %s\n", line(j.ErrorCode), line(j.ErrorMessage))
+				detail = line(j.ErrorCode + ": " + j.ErrorMessage)
 			}
+			fmt.Fprintf(w, "  %s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", line(j.JobId), j.Kind, j.Status, j.Store, line(j.Tag), line(j.OriginBlock), line(j.OriginScope), pluginTime(j.CreatedAtMs), pluginTime(j.FinishedAtMs), detail)
 		}
 	}
 	return w.Flush()

@@ -6,11 +6,13 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/mako/internal/plugin/apigen"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// Inspect reports the same status as List and snapshots each activity store
-// under its own lock. Inspection never starts the guest or a watcher or job worker.
+// Inspect reports the same status as List and snapshots live activity without
+// starting the guest, watchers, or job workers. It applies install and authority
+// fences to the mailbox and job registry and trims expired job history.
 func (m *Manager) Inspect(id string) (*protocol.PluginInspection, error) {
 	p, ok := m.plugin(id)
 	if !ok || !p.listed() {
@@ -18,7 +20,6 @@ func (m *Manager) Inspect(id string) (*protocol.PluginInspection, error) {
 	}
 	out := &protocol.PluginInspection{Plugin: p.info()}
 	out.Mailbox, out.Subscriptions = p.inspectMailbox()
-	out.Subscriptions = append(out.Subscriptions, p.subs.inspect()...)
 	slices.SortFunc(out.Subscriptions, func(a, b *protocol.PluginSubscriptionInspection) int {
 		return strings.Compare(a.Id, b.Id)
 	})
@@ -29,20 +30,6 @@ func (m *Manager) Inspect(id string) (*protocol.PluginInspection, error) {
 	return out, nil
 }
 
-func (s *subscriptions) inspect() []*protocol.PluginSubscriptionInspection {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []*protocol.PluginSubscriptionInspection
-	for _, sub := range s.current {
-		out = append(out, &protocol.PluginSubscriptionInspection{
-			Id: sub.Id, Source: "manifest", Topics: slices.Clone(sub.Topics),
-			Enabled: sub.Enabled, Optional: sub.Optional, Wake: sub.Wake,
-			Filter: inspectFilter(toBusFilter(sub.Filter)),
-		})
-	}
-	return out
-}
-
 func inspectFilter(f BusFilter) *protocol.PluginSubscriptionFilter {
 	return &protocol.PluginSubscriptionFilter{
 		Scopes: slices.Clone(f.Scopes), Nodes: slices.Clone(f.Nodes), Projects: slices.Clone(f.Projects),
@@ -51,11 +38,22 @@ func inspectFilter(f BusFilter) *protocol.PluginSubscriptionFilter {
 }
 
 func (p *plugin) inspectMailbox() (*protocol.PluginMailboxStats, []*protocol.PluginSubscriptionInspection) {
+	s := p.subs
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	b := p.mailbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	p.syncMailboxFenceLocked()
 	var subs []*protocol.PluginSubscriptionInspection
+	for id, sub := range s.current {
+		_, enabled := b.subs[id]
+		subs = append(subs, &protocol.PluginSubscriptionInspection{
+			Id: id, Source: "manifest", Topics: slices.Clone(sub.Topics),
+			Enabled: enabled, Optional: sub.Optional, Wake: sub.Wake,
+			Filter: inspectFilter(toBusFilter(sub.Filter)),
+		})
+	}
 	for _, route := range b.subs {
 		if route.block != nil {
 			in := route.block.instance
@@ -108,13 +106,14 @@ func (r *jobRegistry) inspect() []*protocol.PluginJobInspection {
 	var out []*protocol.PluginJobInspection
 	add := func(j *JobRecord, store string) {
 		job := &protocol.PluginJobInspection{
-			JobId: j.ID, Kind: strings.ToLower(strings.TrimPrefix(j.Kind.String(), "JOB_KIND_")),
-			Status: strings.ToLower(strings.TrimPrefix(j.Status.String(), "JOB_STATUS_")), Store: store, Tag: j.Tag,
+			JobId: j.ID, Kind: apigen.EnumCase("JobKind", j.Kind.String()),
+			Status: apigen.EnumCase("JobStatus", j.Status.String()), Store: store, Tag: protocol.Printable(j.Tag),
 			OriginBlock: j.Origin.BlockID, OriginScope: j.Origin.Scope,
 			CreatedAtMs: inspectTime(j.CreatedAt), FinishedAtMs: inspectTime(j.FinishedAt),
 		}
 		if j.Err != nil {
-			job.ErrorCode, job.ErrorMessage = string(j.Err.Code), j.Err.Error()
+			job.ErrorCode = strings.ReplaceAll(string(j.Err.Code), "_", "-")
+			job.ErrorMessage = protocol.Printable(j.Err.Error())
 		}
 		out = append(out, job)
 	}

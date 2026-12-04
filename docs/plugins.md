@@ -111,7 +111,7 @@ Plugins and in its blocks' places.
 | `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (bundled Lucide icon name, revision 49), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), and optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias). |
 | `contributes.events` | Up to 32 plugin-wide subscriptions (`maxEvents`). Each has a unique `id`, nonempty `topics`, and optional `filter`, `wake` and `optional` fields. See [Transcripts and events](#transcripts-and-events). |
 | `contributes.command` | At most 32: `id`, `title`, and `hidden`, for a bundled plugin's command the window runs itself, never listed in its palette (revision 57). A command's handler is `run(ctx, arg)`: `arg` is the text the window ran it with, `""` from the palette (revision 57). |
-| `contributes.tool` | At most 16: `id`, `description` (at most 240 characters), optional `scope` (`global` default, `space`, `project`, or `session`; `folder` is not supported for tools), and optional `params` map (`[contributes.tool.params]` with `type` `string`/`number`/`boolean`, `description`, `required`, at most 16). Exposed to running agents via Mako's built-in MCP server as `plugin_<id>_<tool>`. |
+| `contributes.tool` | At most 16: `id`, `description` (at most 300 characters), optional `scope` (`global` default, `space`, `project`, or `session`; `folder` is not supported for tools), and optional `params` map (`[contributes.tool.params]` with `type` `string`/`number`/`boolean`, `description`, `required`, at most 16). Exposed to running agents via Mako's built-in MCP server as `plugin_<id>_<tool>`. |
 | `contributes.settings` | At most 32, by key (lowercase letters, digits, `_`): `type` (`string`, `secret`, `boolean`, `number`, `select`), `label`, `description`, `options` (a select's, and only a select's), `default` (of the type; none for a secret), and optional `scope` (`global` default, `space`, `project`, `session`, or `folder`). A secret's value is kept in the system's keychain ([Secrets](#secrets)), at most 2 048 bytes. |
 
 Titles, labels and options may not hold control characters or the Unicode
@@ -520,10 +520,13 @@ it come back to the agent as messages.
 
 ## The Host API
 
-The table lists the host method names used on the wire. The JavaScript SDK
-also provides scoped and shorthand helpers, including `mako.events.enable`
-and `mako.jobs.get`. Host methods take a request object and return a promise. A rejected host call
-throws `mako.Error` (`MakoError`). Its `code` is a stable error category,
+The table lists the host method names used on the wire. Host methods take a
+request object and return a promise. In JavaScript, `mako.events`, `mako.jobs`
+and `mako.decision` replace their raw wire methods with SDK helpers such as
+`mako.events.enable(id, opts)`, `mako.jobs.get(jobId)` and
+`mako.decision.submit(req, opts)`.
+
+A rejected host call throws `mako.Error` (`MakoError`). Its `code` is a stable error category,
 `reason` gives a more specific reason, and `retryAfterMs` can indicate how
 long to wait after a rate limit. The human-readable `message` can be shown
 to the user. See the [v2 schema](../proto/mako/plugin/v2) and the
@@ -641,7 +644,7 @@ permissions, including on optional declarations. Session topics require
 [[contributes.events]]
 id = "activity"
 topics = ["session.status"]
-filter = { projects = ["alpha", "beta"] }
+filter = { projects = ["/work/alpha", "/work/beta"] }
 wake = true
 optional = true
 ```
@@ -653,7 +656,8 @@ optional choices and their filters across runtime restarts.
 
 Filters match envelope fields (`scopes`, `nodes`, `projects`, `sessions`,
 `path_globs` in TOML or `pathGlobs` in JS). Populated fields combine with
-AND, values within a field with OR. Runtime filters must stay within the
+AND, values within a field with OR. For session events, `projects` matches
+`ev.project`, the session’s working folder path. Runtime filters must stay within the
 manifest: omitted or empty fields inherit the declaration, populated fields
 may select a subset of its values or constrain a previously unrestricted
 field. For declared globs, select literal members of the declared list.
@@ -665,7 +669,7 @@ export default {
     mako.events.on("session.status", (ev) => {
       console.info(ev.session, ev.payload.status);
     });
-    await mako.events.enable("activity", { filter: { projects: ["alpha"] } });
+    await mako.events.enable("activity", { filter: { projects: ["/work/alpha"] } });
   },
 };
 ```
@@ -978,15 +982,14 @@ shows status and grants, subscriptions and their filters, mailbox counts
 panel, open the block, check its mounted subscriptions and inspect the watcher’s
 node and repository path.
 For a missing outcome, check the job’s status and origin. Append `--json` to
-capture machine-readable diagnostics.
+capture machine-readable diagnostics. ProtoJSON encodes 64-bit IDs, timestamps
+and counters as decimal strings.
 
 ## Migrating from API v1 to API v2
 
 A v2 host detects `api = 1` before compiling or running the entry module.
 In the inspection JSON, `plugin.legacy_api` reports `got: 1`,
-`want: 2` and a `migration_hint`. Issue #74 tracks the `//migrate plugin <id>` helper.
-On hosts that provide it, invoke the helper in Mako chat with the installed
-plugin ID. The same migration can be made by hand.
+`want: 2` and a `migration_hint` pointing to this guide.
 
 1. **Inventory the plugin.** Inspect its manifest, entry, imported helpers and
    any generated Wasm. Identify which events update a mounted view, which need
@@ -1212,12 +1215,12 @@ and the package; the URL may redirect, to https, 3 times at most.
 | `internal/plugin/hostapi` | Generated: the messages, the dispatcher that checks a permission before reading a call (`dispatch_gen.go`), `mako.js`, `mako.d.ts`, `mako.wit`, and the schema kept (`hostapi.binpb`), from which a test generates everything again and fails on a difference. |
 | `internal/plugin` | Manifests, the runtimes (qngg for JS, `wasm_component.go` via `wasmtime-pure-go` for `.wasm`), limits, the Host API's handlers (including `git.go`, `githost.go`, `bundled.go`), trees and the folder's reading. |
 | `internal/plugin/builtin` | Embedded bundled first-party plugins (`mako-git`), overridable from disk during development with `MAKO_DEV_BUNDLED_PLUGINS=<path>` (e.g. `MAKO_DEV_BUNDLED_PLUGINS=$PWD/internal/plugin/builtin`) for live hot-reload. |
-| `internal/daemon/plugins.go` | The requests of [protocol.md](protocol.md#plugins), plus `plugin_git.go` for local and peer-forwarded Git/Forge hosts. |
-| `internal/gui/plugin*.go`, `sidebarpages.go` | The blocks' frames and trees (`pluginui.go`, `pluginui_extra.go`), left sidebar plugin pages (`sidebarpages.go`), custom workspace plugin tabs (`plugintab.go`), the bar asking, Settings ▸ Plugins, the store (`pluginstore*.go`) and the placeholder offering to install (`pluginmissing.go`). |
+| `internal/app/daemon/plugins.go` | The requests of [protocol.md](protocol.md#plugins), plus `plugin_git.go` for local and peer-forwarded Git/Forge hosts. |
+| `internal/app/gui/plugin*.go`, `sidebarpages.go` | The blocks' frames and trees (`pluginui.go`, `pluginui_extra.go`), left sidebar plugin pages (`sidebarpages.go`), custom workspace plugin tabs (`plugintab.go`), the bar asking, Settings ▸ Plugins, the store (`pluginstore*.go`) and the placeholder offering to install (`pluginmissing.go`). |
 | `internal/plugin/pack` | The `.makoplugin` package: packing, signing, opening, keys. |
 | `internal/plugin/registry` | A registry's index, its URL, and the fetcher of indexes and packages. |
 | `internal/plugin/store` | Registries, installs, pins and blocklists on a node (`plugin.Installs`). |
-| `internal/daemon/pluginstore.go` | The store's requests of [protocol.md](protocol.md#the-plugin-store). |
+| `internal/app/daemon/pluginstore.go` | The store's requests of [protocol.md](protocol.md#the-plugin-store). |
 
 To add a method: add it to the schema with its permission, run `make
 proto`, and implement it on the handler (`internal/plugin/host.go`); the

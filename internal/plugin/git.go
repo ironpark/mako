@@ -665,6 +665,10 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 	if err := checkGesture(ctx, GestureAny); err != nil {
 		return nil, fmt.Errorf("git.run %w", err)
 	}
+	tag := req.GetTag()
+	if err := validateJobTag(tag); err != nil {
+		return nil, err
+	}
 	if ok, retry := h.p.gitRunRate.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin ran git operations more than %d times a minute", gitRunsPerMin))
 	}
@@ -723,7 +727,7 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 		timeout = max(timeout, gitops.RemoveWorktreeTimeout)
 	}
 	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, timeout)
-	if err := jobRegistryFor(h.p).admit(ctx, jobID, JobKindGit, JobRunning, req.Tag, cancel); err != nil {
+	if err := jobRegistryFor(h.p).admit(ctx, jobID, JobKindGit, JobRunning, tag, cancel); err != nil {
 		cancel()
 		return nil, err
 	}

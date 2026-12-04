@@ -269,6 +269,10 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	if !ok {
 		return nil, hostErrorf(ErrNotFound, "this node knows no project %q with the folder %q: see files.listProjects", req.GetProject(), req.GetRoot())
 	}
+	tag := req.GetTag()
+	if err := validateJobTag(tag); err != nil {
+		return nil, err
+	}
 	if n := agents.Running(p.id); n >= maxPluginAgents {
 		return nil, hostErrorf(ErrQuotaExceeded, "%d agents the plugin started run: stop one first", n)
 	}
@@ -318,14 +322,14 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	if inspector, ok := agents.(SandboxInspector); ok {
 		minSandbox = combineSandboxFloor(minSandbox, inspector.FolderSandbox(req.GetRoot()))
 	}
-	ask := &agentAsk{id: "a" + nonce(), name: project.Name, since: time.Now(), background: unattended,
+	ask := &agentAsk{id: "a" + nonce(), tag: tag, name: project.Name, since: time.Now(), background: unattended,
 		req: AgentStart{Agent: req.GetAgent(), Profile: req.GetProfile(), Project: req.GetProject(), Root: req.GetRoot(), Prompt: prompt, Name: name,
 			ParentSessionID: parentID, ExpectedBranch: expectedBranch, MinSandbox: minSandbox, NoYolo: req.GetNoYolo(), Background: unattended}}
 	if err := p.admitAgentJob(ctx, ask, JobKindAgentStart); err != nil {
 		return nil, err
 	}
 	if p.m.grant.get(p.id).AgentsAllowed {
-		go p.startAgent(ask)
+		p.startApprovedAgent(ask)
 		return &hostapi.StartAgentResponse{JobId: ask.id}, nil
 	}
 	if err := p.asks.offer(ask); err != nil {
@@ -449,6 +453,13 @@ func (m *Manager) project(id, root string) (ProjectRoots, bool) {
 	return ProjectRoots{}, false
 }
 
+// Record approval before returning the job ID or acknowledging the user's answer.
+func (p *plugin) startApprovedAgent(ask *agentAsk) {
+	if jobRegistryFor(p).markRunning(ask.id) {
+		go p.startAgent(ask)
+	}
+}
+
 // startAgent starts what ask asks for, off the plugin's actor, and tells
 // the plugin how it went.
 func (p *plugin) startAgent(ask *agentAsk) {
@@ -461,12 +472,9 @@ func (p *plugin) startAgent(ask *agentAsk) {
 	select {
 	case <-p.done:
 		return
-	case <-p.m.ctx.Done():
+	case <-ask.ctx.Done():
 		return
 	default:
-	}
-	if !jobRegistryFor(p).markRunning(ask.id) {
-		return
 	}
 	ctx, cancel := context.WithTimeout(ask.ctx, agentStartFor)
 	defer cancel()
@@ -573,7 +581,7 @@ func (p *plugin) answerAgent(id, op, value string) error {
 			return err
 		}
 	}
-	go p.startAgent(ask)
+	p.startApprovedAgent(ask)
 	return nil
 }
 

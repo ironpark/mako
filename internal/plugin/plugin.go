@@ -586,7 +586,7 @@ func (p *plugin) info() *protocol.PluginInfo {
 	if legacy, ok := errors.AsType[*LegacyAPIError](p.loadErr); ok {
 		out.LegacyApi = &protocol.PluginLegacyApi{
 			Got: uint32(legacy.Got), Want: uint32(legacy.Want),
-			MigrationHint: "See docs/plugins.md or run //migrate plugin " + p.id,
+			MigrationHint: "See docs/plugins.md#migrating-from-api-v1-to-api-v2",
 		}
 	}
 	if p.stale && err == "" && p.loadErr != nil {

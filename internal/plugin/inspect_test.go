@@ -3,7 +3,6 @@ package plugin
 import (
 	"errors"
 	"slices"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -72,6 +71,12 @@ func TestInspectSubscriptionsAndWatchers(t *testing.T) {
 		if len(after.Subscriptions) != 2 || len(after.Watchers) != 0 || len(got.Watchers) != 1 {
 			t.Fatalf("after removing subscriptions: %v", after)
 		}
+
+		p.rotateInstallID()
+		fenced := inspectForTest(t, p)
+		if len(fenced.Subscriptions) != 2 || fenced.Subscriptions[1].Id != "lifecycle" || fenced.Subscriptions[1].Enabled {
+			t.Fatalf("after install fence: %v", fenced.Subscriptions)
+		}
 	})
 }
 
@@ -113,12 +118,12 @@ func TestInspectJobStores(t *testing.T) {
 		return len(r.history) == 1
 	})
 	admitGit(t, r, "undelivered", JobRunning)
-	if !r.commitTerminal("undelivered", JobFailed, nil, &HostError{Code: ErrTimeout, Message: "timed out"}) {
+	if !r.commitTerminal("undelivered", JobFailed, nil, &HostError{Code: ErrPermissionDenied, Message: "denied\x1b"}) {
 		t.Fatal("terminal refused")
 	}
 	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{MountKey: instanceKeyOf("panel", "project:p", "tab")})
 	defer revoke()
-	if err := r.admit(ctx, "active", JobKindGit, JobPendingApproval, "refresh", func() {}); err != nil {
+	if err := r.admit(ctx, "active", JobKindGit, JobPendingApproval, "refresh\u202e", func() {}); err != nil {
 		t.Fatal(err)
 	}
 	got := inspectForTest(t, p)
@@ -131,11 +136,11 @@ func TestInspectJobStores(t *testing.T) {
 		}
 		switch job.Store {
 		case "active":
-			if job.Tag != "refresh" || job.OriginBlock != "panel" || job.OriginScope != "project:p" || job.Status != "pending_approval" || job.FinishedAtMs != 0 {
+			if job.Tag != `refresh\u202e` || job.OriginBlock != "panel" || job.OriginScope != "project:p" || job.Status != "pending-approval" || job.FinishedAtMs != 0 {
 				t.Fatal(job)
 			}
 		case "undelivered":
-			if job.Status != "failed" || job.ErrorCode != "timeout" || job.ErrorMessage != "timed out" || job.FinishedAtMs < job.CreatedAtMs {
+			if job.Status != "failed" || job.ErrorCode != "permission-denied" || job.ErrorMessage != `denied\x1b` || job.FinishedAtMs < job.CreatedAtMs {
 				t.Fatal(job)
 			}
 		case "history":
@@ -160,7 +165,7 @@ func TestInspectLegacyAPI(t *testing.T) {
 		t.Fatalf("snapshot: %v", got)
 	}
 	legacy := listed.GetLegacyApi()
-	if legacy.GetGot() != 1 || legacy.GetWant() != 2 || !strings.Contains(legacy.GetMigrationHint(), "docs/plugins.md") || !strings.Contains(legacy.GetMigrationHint(), "//migrate plugin old") {
+	if legacy.GetGot() != 1 || legacy.GetWant() != 2 || legacy.GetMigrationHint() != "See docs/plugins.md#migrating-from-api-v1-to-api-v2" {
 		t.Fatalf("diagnostic: %v", legacy)
 	}
 }

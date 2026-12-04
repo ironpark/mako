@@ -333,6 +333,10 @@ func (h *host) ForgeRun(ctx context.Context, req *hostapi.ForgeServiceRunRequest
 		return nil, fmt.Errorf("forge.run %w", err)
 	}
 
+	tag := req.GetTag()
+	if err := validateJobTag(tag); err != nil {
+		return nil, err
+	}
 	run, err := forgeRunRequest(req)
 	if err != nil {
 		return nil, err
@@ -351,7 +355,7 @@ func (h *host) ForgeRun(ctx context.Context, req *hostapi.ForgeServiceRunRequest
 	run.Root = t.Path
 	jobID := "f" + nonce()
 	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, timeout)
-	if err := jobRegistryFor(h.p).admit(ctx, jobID, JobKindForge, JobRunning, req.Tag, cancel); err != nil {
+	if err := jobRegistryFor(h.p).admit(ctx, jobID, JobKindForge, JobRunning, tag, cancel); err != nil {
 		cancel()
 		return nil, err
 	}

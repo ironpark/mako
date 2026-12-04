@@ -6,6 +6,7 @@ import (
 	"sort"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 
@@ -28,6 +29,15 @@ const (
 	JobCompleted       = hostapi.JobStatus_JOB_STATUS_COMPLETED
 	JobFailed          = hostapi.JobStatus_JOB_STATUS_FAILED
 )
+
+const maxJobTagBytes = 512
+
+func validateJobTag(tag string) error {
+	if len(tag) > maxJobTagBytes || !utf8.ValidString(tag) {
+		return hostErrorf(ErrInvalidArgument, "a tag is UTF-8 of at most %d bytes", maxJobTagBytes)
+	}
+	return nil
+}
 
 var jobPermissions = map[JobKind]string{
 	JobKindGit: hostapi.PermGitWrite, JobKindForge: hostapi.PermForgeWrite,

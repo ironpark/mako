@@ -152,7 +152,7 @@ func TestPluginInspectOverTheSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	info := snapshot.GetPlugin()
-	if !proto.Equal(listed, info) || info.GetState() != protocol.PluginFailed || info.GetLegacyApi().GetGot() != 1 || info.GetLegacyApi().GetWant() != 2 || !strings.Contains(info.GetLegacyApi().GetMigrationHint(), "//migrate plugin old") || info.GetInstallId() == 0 || snapshot.GetMailbox() == nil {
+	if !proto.Equal(listed, info) || info.GetState() != protocol.PluginFailed || info.GetLegacyApi().GetGot() != 1 || info.GetLegacyApi().GetWant() != 2 || info.GetLegacyApi().GetMigrationHint() != "See docs/plugins.md#migrating-from-api-v1-to-api-v2" || info.GetInstallId() == 0 || snapshot.GetMailbox() == nil {
 		t.Fatalf("list: %v, inspect: %v", listed, snapshot)
 	}
 }
