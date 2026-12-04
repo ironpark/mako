@@ -551,12 +551,14 @@ func (d *Daemon) watchState(ctx context.Context) {
 			// nodes reached, so they travel a chain a hop a tick.
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
-			routesChanged := !maps.Equal(routes, lastRoutes) || !sameSessions(relayed, lastRelayed)
+			routesOnlyChanged := !maps.Equal(routes, lastRoutes)
+			relayedChanged := !sameSessions(relayed, lastRelayed)
+			routesChanged := routesOnlyChanged || relayedChanged
 			lastRoutes, lastRelayed = routes, relayed
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
 			sessionsChanged := last != nil && !sameSessions(st.GetSessions(), last.GetSessions())
-			if nodesChanged || sessionsChanged {
-				d.changes.fire(nodesChanged, sessionsChanged)
+			if last != nil && (nodesChanged || routesOnlyChanged || sessionsChanged || relayedChanged) {
+				d.changes.fire(nodesChanged || routesOnlyChanged, sessionsChanged || relayedChanged)
 			}
 			changed := last == nil || nodesChanged || sessionsChanged || routesChanged || st.GetWatchingApprovals() != last.GetWatchingApprovals() ||
 				st.GetWatchingSecrets() != last.GetWatchingSecrets() ||

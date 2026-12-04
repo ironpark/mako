@@ -467,11 +467,13 @@ func (d *Daemon) watchState(ctx context.Context) {
 			st := d.state()
 			routes := d.routing()
 			relayed := d.meshSessions(routes)
-			routesChanged := !maps.Equal(routes, lastRoutes) || !sameSessions(relayed, lastRelayed)
+			routesOnlyChanged := !maps.Equal(routes, lastRoutes)
+			relayedChanged := !sameSessions(relayed, lastRelayed)
+			routesChanged := routesOnlyChanged || relayedChanged
 			lastRoutes, lastRelayed = routes, relayed
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
-			if nodesChanged {
-				d.changes.fire(true, false)
+			if last != nil && (nodesChanged || routesOnlyChanged || relayedChanged) {
+				d.changes.fire(nodesChanged || routesOnlyChanged, relayedChanged)
 			}
 			changed := last == nil || nodesChanged || routesChanged ||
 				st.GetWatchingApprovals() != last.GetWatchingApprovals() ||

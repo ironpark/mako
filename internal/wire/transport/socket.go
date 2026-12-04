@@ -88,8 +88,14 @@ func Dial(ctx context.Context, path string, hello *protocol.Hello) (*Stream, *pr
 	if deadline, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(deadline)
 	}
+	stopGreet := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	node, err := Greet(s, hello)
+	stopped := stopGreet()
 	_ = conn.SetDeadline(time.Time{})
+	if !stopped {
+		conn.Close()
+		return nil, nil, ctx.Err()
+	}
 	if err != nil {
 		conn.Close()
 		return nil, nil, err
@@ -130,6 +136,10 @@ func (c *closing) Close() error {
 func (c *closing) CloseRead() error {
 	if r, ok := c.ReadWriteCloser.(interface{ CloseRead() error }); ok {
 		return r.CloseRead()
+	}
+	if r, ok := c.ReadWriteCloser.(interface{ Reset() error }); ok {
+		c.stop()
+		return r.Reset()
 	}
 	return c.Close()
 }

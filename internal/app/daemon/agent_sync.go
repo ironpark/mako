@@ -780,8 +780,8 @@ func (d *Daemon) syncAgentConfigOnce(nodeID string) bool {
 	return true
 }
 
-func (d *Daemon) handleSyncAgentConfig(_ context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
-	if !fromPeer || !d.syncsAgents() {
+func (d *Daemon) handleSyncAgentConfig(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if !fromPeer || !d.syncsAgents() || !d.isMutuallyTrustedPeer(ctx) {
 		return errAgentSyncPeer
 	}
 	req, err := protocol.Body[*protocol.SyncAgentConfig](env)

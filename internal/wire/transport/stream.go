@@ -24,11 +24,38 @@ type Stream struct {
 	hailed    bool             // a hello was sent whose welcome is not read yet
 	closeOnce sync.Once
 	closeErr  error
+	peekMu   sync.Mutex
+	peeked   bool
+	peekByte byte
 }
 
 // NewStream carries frames over rw.
 func NewStream(rw io.ReadWriteCloser) *Stream { return &Stream{ReadWriteCloser: rw} }
 
+
+// Read drains any unread peek byte before reading from the underlying stream.
+func (s *Stream) Read(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	s.peekMu.Lock()
+	if s.peeked {
+		p[0] = s.peekByte
+		s.peeked = false
+		s.peekMu.Unlock()
+		return 1, nil
+	}
+	s.peekMu.Unlock()
+	return s.ReadWriteCloser.Read(p)
+}
+
+// UnreadByte pushes a single peeked byte back so the next Read consumes it first.
+func (s *Stream) UnreadByte(b byte) {
+	s.peekMu.Lock()
+	s.peekByte = b
+	s.peeked = true
+	s.peekMu.Unlock()
+}
 // Packs reports whether the stream's frames go compressed: whether it is
 // between daemons.
 func (s *Stream) Packs() bool { return s.pack }

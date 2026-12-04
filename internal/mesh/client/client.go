@@ -96,8 +96,14 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 		if deadline, ok := ctx.Deadline(); ok {
 			_ = conn.SetDeadline(deadline)
 		}
+		stopGreet := context.AfterFunc(ctx, func() { _ = conn.Close() })
 		node, err = transport.Greet(s, hello)
+		stopped := stopGreet()
 		_ = conn.SetDeadline(time.Time{})
+		if !stopped {
+			conn.Close()
+			return nil, ctx.Err()
+		}
 		if err != nil {
 			conn.Close()
 			return nil, err
@@ -353,6 +359,8 @@ func (c *Client) Attach(ctx context.Context, req *protocol.Attach) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	stopAttach := context.AfterFunc(ctx, func() { _ = a.Close() })
+	defer stopAttach()
 
 	go c.forwardWinch(ctx, a)
 	go c.forwardInput(ctx, a, cancel)
@@ -485,7 +493,10 @@ func followSending[M, R proto.Message](ctx context.Context, c *Client, typ proto
 		go func() {
 			for {
 				select {
-				case m := <-more:
+				case m, ok := <-more:
+					if !ok {
+						return
+					}
 					if s.Send(typ, "", m) != nil {
 						return // the stream's end says why
 					}

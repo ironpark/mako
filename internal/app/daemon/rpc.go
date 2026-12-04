@@ -199,6 +199,9 @@ func requestContext(ctx context.Context, stream *transport.Stream, env *protocol
 				return
 			}
 			n, err := stream.Read(buf[:])
+			if n > 0 {
+				stream.UnreadByte(buf[0])
+			}
 			if stopping.Load() {
 				return
 			}
