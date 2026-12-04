@@ -63,8 +63,10 @@ func (p *plugin) count(n *int, what string, err error) {
 // evictInstances removes LRU-evicted (block, scope, instID) states from both
 // saved state and the live plugin runtime.
 func (p *plugin) evictInstances(keys []string) {
+	p.mu.Lock()
+	p.releaseEvictedWatchesLocked(keys)
+	p.mu.Unlock()
 	for _, key := range keys {
-		p.stopGitWatchesForInstance(key)
 		delete(p.saved, key)
 		if p.rt != nil {
 			blockID, scopeKey, instID := splitInstanceFull(key)

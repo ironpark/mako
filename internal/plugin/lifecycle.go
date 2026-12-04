@@ -230,7 +230,6 @@ func (p *plugin) openRuntimeData() uint64 {
 }
 
 func (p *plugin) closeRuntime() {
-	p.stopAllGitWatches()
 	if p.rt != nil {
 		p.rt.close()
 		p.rt = nil
@@ -239,6 +238,7 @@ func (p *plugin) closeRuntime() {
 	// and invalidate its generation so late async arrivals abort cleanly.
 	p.dataMu.Lock()
 	p.dataGen++
+	p.stopAllGitWatches()
 	p.dataMu.Unlock()
 }
 

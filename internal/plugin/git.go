@@ -9,7 +9,6 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -158,11 +157,9 @@ type gitWatchKey struct {
 	path        string
 }
 
-type gitWatch struct {
-	cancel  context.CancelFunc
-	root    string
-	started time.Time
-}
+// The v1 per-plugin index also supplies watchedSince with the start of
+// uninterrupted coverage. The registry owns the subscriptions themselves.
+type gitWatch = watcherSubscription
 
 type gitDoneEvent struct {
 	Job      string `json:"job"`
@@ -565,7 +562,7 @@ func (h *host) GitShowCommit(ctx context.Context, req *hostapi.GitServiceShowCom
 	return resp, nil
 }
 
-func (h *host) GitWatch(_ context.Context, req *hostapi.GitServiceWatchRequest) (*hostapi.GitServiceWatchResponse, error) {
+func (h *host) GitWatch(ctx context.Context, req *hostapi.GitServiceWatchRequest) (*hostapi.GitServiceWatchResponse, error) {
 	gh := h.p.m.cfg.Git
 	if gh == nil {
 		return nil, ErrGitUnavailable
@@ -574,37 +571,14 @@ func (h *host) GitWatch(_ context.Context, req *hostapi.GitServiceWatchRequest) 
 	if instKey == "" {
 		return nil, errors.New("git.watch must be called from a block instance")
 	}
-	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
+	p := h.p
+	sub := &watcherSubscription{plugin: p, instanceKey: instKey}
+	sub.onChange, sub.onResync = sub.scheduleInstanceReload, sub.scheduleInstanceReload
+	sub, err := p.m.watcherRegistry().watchGit(ctx, sub, req.GetTarget())
 	if err != nil {
 		return nil, err
 	}
-	key := gitWatchKey{
-		instanceKey: instKey,
-		node:        canonicalNode(t.Node),
-		path:        cleanSlashPath(t.Path),
-	}
-
-	h.p.gitWatchMu.Lock()
-	if existing, ok := h.p.gitWatches[key]; ok {
-		root := existing.root
-		h.p.gitWatchMu.Unlock()
-		return &hostapi.GitServiceWatchResponse{Root: root}, nil
-	}
-	if len(h.p.gitWatches) >= maxGitWatches {
-		h.p.gitWatchMu.Unlock()
-		return nil, fmt.Errorf("the plugin watches %d repositories, its most", maxGitWatches)
-	}
-	if !h.p.gitReadRate.take() {
-		h.p.gitWatchMu.Unlock()
-		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
-	}
-	wctx, cancel := context.WithCancel(h.p.m.ctx)
-	w := &gitWatch{cancel: cancel, root: t.Path, started: time.Now()}
-	h.p.gitWatches[key] = w
-	h.p.gitWatchMu.Unlock()
-
-	go h.p.runGitWatch(wctx, key, t, w)
-	return &hostapi.GitServiceWatchResponse{Root: w.root}, nil
+	return &hostapi.GitServiceWatchResponse{Root: sub.target.Path}, nil
 }
 
 func (h *host) GitUnwatch(_ context.Context, req *hostapi.GitServiceUnwatchRequest) (*hostapi.GitServiceUnwatchResponse, error) {
@@ -634,12 +608,7 @@ func (h *host) GitUnwatch(_ context.Context, req *hostapi.GitServiceUnwatchReque
 		node:        canonicalNode(node),
 		path:        cleanSlashPath(folder),
 	}
-	h.p.gitWatchMu.Lock()
-	if w, ok := h.p.gitWatches[key]; ok {
-		delete(h.p.gitWatches, key)
-		w.cancel()
-	}
-	h.p.gitWatchMu.Unlock()
+	h.p.m.watcherRegistry().unwatchGit(h.p, key)
 	return &hostapi.GitServiceUnwatchResponse{}, nil
 }
 
@@ -1077,60 +1046,44 @@ func (p *plugin) deliverGitDone(ev gitDoneEvent) {
 	p.afterCall(ev.ScopeKey)
 }
 
-func (p *plugin) runGitWatch(ctx context.Context, key gitWatchKey, t GitTarget, w *gitWatch) {
-	var mu sync.Mutex
-	var timer *time.Timer
-	trigger := func() {
-		// What was read of the repository is read again, from now.
-		p.gitCache.changed(gitCacheRepo{node: key.node, path: key.path})
-		mu.Lock()
-		defer mu.Unlock()
-		if ctx.Err() != nil {
-			return
-		}
-		if timer == nil {
-			timer = time.AfterFunc(gitWatchDebounce, func() {
-				if ctx.Err() != nil {
-					return
-				}
-				p.scheduleInstanceReload(key.instanceKey)
-			})
-		} else {
-			timer.Reset(gitWatchDebounce)
-		}
-	}
-	defer func() {
-		mu.Lock()
-		if timer != nil {
-			timer.Stop()
-		}
-		mu.Unlock()
-		p.gitWatchMu.Lock()
-		if cur, ok := p.gitWatches[key]; ok && cur == w {
-			delete(p.gitWatches, key)
-		}
-		p.gitWatchMu.Unlock()
-	}()
-	if err := p.m.cfg.Git.Watch(ctx, t, trigger); err != nil && ctx.Err() == nil {
-		p.m.cfg.Log.Warn("plugin git watch stopped", "plugin", p.id, "path", t.Path, "err", err)
-	}
-}
-
-func (p *plugin) scheduleInstanceReload(instKey string) {
+func (sub *watcherSubscription) scheduleInstanceReload() {
+	p, instKey := sub.plugin, sub.instanceKey
 	p.mu.Lock()
-	in, ok := p.inst[instKey]
-	if !ok || in.subs <= 0 {
+	in := p.inst[instKey]
+	key := gitWatchKey{instanceKey: instKey, node: sub.id.key.Node, path: sub.id.key.Path}
+	p.gitWatchMu.Lock()
+	active := p.gitWatches[key] == sub
+	p.gitWatchMu.Unlock()
+	if !active || in == nil || in.mountGen != sub.mountGen || !p.fencedAuth(sub.installID, sub.authEpoch) {
 		p.mu.Unlock()
 		return
 	}
-	if in.loading || in.dirty {
+	if in.subs == 0 || in.loading || in.dirty {
 		in.dirty = true
 		p.mu.Unlock()
 		return
 	}
 	in.dirty = true
 	p.mu.Unlock()
-	if !p.post(func() { p.reloadInstance(instKey) }) {
+	if !p.post(func() {
+		// Teardown may have run on the actor while this job was queued.
+		// A second watch on the same mount may also have marked it dirty.
+		p.mu.Lock()
+		if p.inst[instKey] != in || in.mountGen != sub.mountGen {
+			p.mu.Unlock()
+			return
+		}
+		p.gitWatchMu.Lock()
+		watched := p.hasInstanceGitWatchLocked(in)
+		p.gitWatchMu.Unlock()
+		if !watched && in.subs > 0 {
+			in.dirty = false
+		}
+		p.mu.Unlock()
+		if watched {
+			p.reloadInstance(instKey)
+		}
+	}) {
 		p.mu.Lock()
 		if cur, ok := p.inst[instKey]; ok && cur == in {
 			cur.dirty = false
@@ -1158,30 +1111,9 @@ func (p *plugin) reloadInstance(instKey string) {
 }
 
 func (p *plugin) stopGitWatchesForInstance(instKey string) bool {
-	p.gitWatchMu.Lock()
-	var cancels []context.CancelFunc
-	for k, w := range p.gitWatches {
-		if k.instanceKey == instKey {
-			cancels = append(cancels, w.cancel)
-			delete(p.gitWatches, k)
-		}
-	}
-	p.gitWatchMu.Unlock()
-	for _, c := range cancels {
-		c()
-	}
-	return len(cancels) > 0
+	return p.m.watcherRegistry().ReleaseInstance(p.id, instKey)
 }
 
 func (p *plugin) stopAllGitWatches() {
-	p.gitWatchMu.Lock()
-	cancels := make([]context.CancelFunc, 0, len(p.gitWatches))
-	for k, w := range p.gitWatches {
-		cancels = append(cancels, w.cancel)
-		delete(p.gitWatches, k)
-	}
-	p.gitWatchMu.Unlock()
-	for _, c := range cancels {
-		c()
-	}
+	p.m.watcherRegistry().ReleasePlugin(p.id)
 }

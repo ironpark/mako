@@ -73,12 +73,17 @@ func (p *plugin) blockChrome(block string) string {
 	return ""
 }
 
+// unmountGracePeriod keeps instance-owned watches across stream reconnects.
+var unmountGracePeriod = 250 * time.Millisecond
+
 func (p *plugin) subscribe(block, scopeKey, locale string, view View) (string, []string, bool) {
 	p.mu.Lock()
-	in, evicted, paramsChanged := p.getOrCreateInstanceLocked(block, scopeKey, view.Instance, view.Params)
+	in, evicted, needsLoad := p.getOrCreateInstanceLocked(block, scopeKey, view.Instance, view.Params)
 	if in.subs == 0 {
-		p.nextMountGen++
-		in.mountGen = p.nextMountGen
+		p.m.watcherRegistry().mount(p, in)
+		// A change during the gap, or loss of watch coverage, requires a
+		// fresh load when the stream shows the instance again.
+		needsLoad = needsLoad || in.dirty
 	}
 	in.subs++
 	if view.Standalone {
@@ -86,8 +91,9 @@ func (p *plugin) subscribe(block, scopeKey, locale string, view View) (string, [
 	}
 	in.locale = normalizeLocale(locale)
 	key := in.key
+	p.releaseEvictedWatchesLocked(evicted)
 	p.mu.Unlock()
-	return key, evicted, paramsChanged
+	return key, evicted, needsLoad
 }
 
 func (p *plugin) unsubscribe(key string, view View) {
@@ -95,7 +101,7 @@ func (p *plugin) unsubscribe(key string, view View) {
 	var evicted []string
 	var flipped bool
 	var stillWatched bool
-	if in, ok := p.inst[key]; ok {
+	if in, ok := p.inst[key]; ok && in.subs > 0 {
 		wasSolo := in.standaloneLocked()
 		in.subs--
 		if view.Standalone && in.solo > 0 {
@@ -104,29 +110,16 @@ func (p *plugin) unsubscribe(key string, view View) {
 		flipped = wasSolo != in.standaloneLocked()
 		stillWatched = in.subs > 0
 		in.lastUsed = time.Now()
+		if !stillWatched {
+			p.m.watcherRegistry().pauseMount(p, in)
+		}
 		evicted = p.trimBlockInstancesLocked(in.id, "")
+		p.releaseEvictedWatchesLocked(evicted)
 	}
 	p.mu.Unlock()
-	stoppedWatches := false
-	if !stillWatched {
-		stoppedWatches = p.stopGitWatchesForInstance(key)
-	}
 	p.post(func() {
 		p.lastUsed = time.Now()
 		p.evictInstances(evicted)
-		if stoppedWatches {
-			p.mu.Lock()
-			in, ok := p.inst[key]
-			resubscribed := ok && in.subs > 0
-			p.mu.Unlock()
-			if ok {
-				in.loaded = false
-			}
-			if resubscribed {
-				p.show(key)
-				return
-			}
-		}
 		if flipped && stillWatched {
 			p.show(key)
 		}
@@ -185,11 +178,11 @@ func (m *Manager) WatchScopedView(ctx context.Context, name, scope, locale strin
 	if !ok {
 		return noPlugin(id)
 	}
-	key, evicted, paramsChanged := p.subscribe(block, scope, locale, view)
+	key, evicted, needsLoad := p.subscribe(block, scope, locale, view)
 	defer p.unsubscribe(key, view)
 	if !p.post(func() {
 		p.evictInstances(evicted)
-		if paramsChanged {
+		if needsLoad {
 			p.mu.Lock()
 			in := p.inst[key]
 			p.mu.Unlock()
