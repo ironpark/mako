@@ -155,7 +155,7 @@ func (p *picker) dialog() ggui.Widget {
 		}
 		return widget.Column(out...).Gap(0).Stretch()
 	})
-	scroll := widget.Scroll(widget.Padding(list, 6)).BindOffset(p.offset).Bar(skin.Surface3)
+	scroll := widget.Scroll(widget.Padding(list, 6, 0, 6, 6)).BindOffset(p.offset).Bar(skin.Surface3).Gutter()
 	footer := widget.Row(widget.Spacer(),
 		widget.Text(p.Action).Size(12.5).Color(skin.Fg).NoWrap(),
 		widget.Text("↵").Size(12.5).Color(skin.Muted).NoWrap(),

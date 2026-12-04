@@ -459,13 +459,13 @@ func browserView(b *browser) ggui.Widget {
 		widget.Expanded(columnButton(b, T("Name"), sortName, 0)),
 		widget.Box(columnButton(b, T("Size"), sortSize, 1)).Width(sizeColumn),
 		widget.Box(columnButton(b, T("Modified"), sortMod, 0)).Width(modColumn),
-	).Gap(8)).Pad(3, 15, 3, 37)
+	).Gap(8)).Pad(3, 17, 3, 37)
 	// A folder with nothing in it, or nothing the filter matches, says so.
 	empty := ggui.Map(rows, func(r []fileItem) bool { return len(r) == 0 })
 	content := ggui.If(empty, func() ggui.Widget {
 		return emptyFolder(ggui.Peek(b.Query) != "" && len(ggui.Peek(all)) > 0)
 	}).Else(func() ggui.Widget {
-		return widget.Scroll(widget.Padding(tree, 4, 8)).Bar(skin.Surface3)
+		return widget.Scroll(widget.Padding(tree, 4, 0, 4, 8)).Bar(skin.Surface3).Gutter()
 	})
 	var list ggui.Widget = widget.Column(columns, hline(), widget.Expanded(content)).Stretch()
 	// A drop over the list says where it goes.

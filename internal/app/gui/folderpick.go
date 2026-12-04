@@ -332,8 +332,8 @@ func pickerList(m *model) ggui.Widget {
 	head := widget.Box(widget.Row(
 		widget.Expanded(columnHead(T("Name"), 0)),
 		widget.Box(columnHead(T("Modified"), 0)).Width(modColumn),
-	).Gap(12)).Pad(6, 14)
-	return widget.Column(head, hline(), widget.Expanded(widget.Scroll(widget.Padding(tree, 4, 6)).Bar(skin.Surface3))).Stretch()
+	).Gap(12)).Pad(6, 18, 6, 14)
+	return widget.Column(head, hline(), widget.Expanded(widget.Scroll(widget.Padding(tree, 4, 0, 4, 6)).Bar(skin.Surface3).Gutter())).Stretch()
 }
 
 // pickerFooter is New Folder on the left, and Cancel and Choose on the

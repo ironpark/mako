@@ -609,7 +609,7 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 	src := r.segmentsText(n.Lines())
 	block := func() ggui.Widget {
 		text := r.host.Code(src, lang)
-		return widget.Box(widget.Scroll(widget.Padding(text, 12, 14)).Horizontal().Bar(skin.Surface3)).
+		return widget.Box(widget.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Bar(skin.Surface3).Gutter()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
 	}
 	if lang == "" {

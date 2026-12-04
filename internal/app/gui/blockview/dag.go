@@ -361,7 +361,8 @@ func (v *treeView) dagNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	var out ggui.Widget = widget.Scroll(widget.Padding(list, 0, 0, 4, 0)).
 		Key(v.block + "\x00" + v.scope + "\x00dag\x00" + id).
 		BindOffset(ds.offset).
-		Bar(skin.Surface3)
+		Bar(skin.Surface3).
+		Gutter()
 	if h := n.GetMaxHeight(); h > 0 {
 		out = widget.Box(out).MaxHeight(h)
 	}
@@ -427,14 +428,14 @@ func (v *treeView) dagRowWidget(n *protocol.UiNode, e dagRowEntry, sel *ggui.Sta
 		var body ggui.Widget
 		if len(kids) == 0 {
 			body = ui.ButtonWith(
-				widget.Box(widget.Row(cell, widget.Expanded(textCol)).Gap(8).Align(widget.AlignStart)).Pad(0, 12, 0, 14),
+				widget.Box(widget.Row(cell, widget.Expanded(textCol)).Gap(8).Align(widget.AlignStart)).Pad(0, 4, 0, 14),
 				choose).Ghost().Pad(0).Radius(0).Name(rowName)
 		} else {
 			// The detail is the row's own, under its text: the graph's lines
 			// run on beside it, and its controls are theirs, not the row's.
 			head := ui.ButtonWith(textCol, choose).Ghost().Pad(0).Radius(0).Name(rowName)
 			right := widget.Column(head, widget.Padding(widget.Column(kids...).Gap(6).Stretch(), 0, 0, 10, 0)).Stretch()
-			body = widget.Box(widget.Row(cell, widget.Expanded(right)).Gap(8).Stretch()).Pad(0, 12, 0, 14)
+			body = widget.Box(widget.Row(cell, widget.Expanded(right)).Gap(8).Stretch()).Pad(0, 4, 0, 14)
 		}
 		box := widget.Box(body)
 		if on {

@@ -441,7 +441,7 @@ func projectsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	head := ggui.Reactive(func() ggui.Widget {
 		return projectMachineBar(m, m.spaceSections(st, i), m.Nodes.Get(), st.projectMachine.Get())
 	})
-	tree := widget.Scroll(widget.Padding(projectTree(m, st, i), 6, 8, 10, 8)).Bar(skin.Surface3).Key(projectTreeScrollKey{i})
+	tree := widget.Scroll(widget.Padding(projectTree(m, st, i), 6, 0, 10, 8)).Bar(skin.Surface3).Gutter().Key(projectTreeScrollKey{i})
 	return widget.Column(head, widget.Expanded(tree)).Stretch()
 }
 

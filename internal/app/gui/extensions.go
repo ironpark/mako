@@ -209,7 +209,7 @@ const extSearchDelay = 300 * time.Millisecond
 // the palette opens it: the search and filters stay as the list scrolls.
 func extensionsDialog(m *model) ggui.Widget {
 	content := ggui.If(m.ext.Open, func() ggui.Widget {
-		list := widget.Scroll(widget.Padding(extensionsList(m), 0, 12, 0, 0)).Bar(skin.Surface3)
+		list := widget.Scroll(extensionsList(m)).Bar(skin.Surface3).Gutter()
 		return widget.Box(widget.Column(extensionsHeader(m), widget.Expanded(list)).Gap(16).Stretch()).Height(600)
 	})
 	return ui.Dialog(m.ext.Open, content).Title(T("Extensions")).Width(880)

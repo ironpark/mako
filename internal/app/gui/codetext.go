@@ -9,13 +9,26 @@ import (
 
 const defaultTab = 4
 
-// codeText is src as selectable lines of code, highlighted in l when has
-// is true, its tabs stopping as in the editor.
-func codeText(m *model, src string, l language, has bool, size float64) *widget.RichTextWidget {
+// codeLineRange is the byte range [start, end) of one line inside expanded src.
+type codeLineRange struct {
+	start, end int
+}
+
+// codeLine is one line of highlighted code: its byte offset in src, its text
+// (excluding the line break), and the normalized style spans overlapping it.
+type codeLine struct {
+	start  int
+	text   string
+	styles []styleSpan
+}
+
+// codeText is src as selectable, virtualized lines of code, highlighted in l
+// when has is true, its tabs stopping as in the editor.
+func codeText(m *model, src string, l language, has bool, size float64) *widget.LinesWidget[codeLine, int] {
 	tab := defaultTab
 	var hl *docSyntax
 	ready := ggui.State(0) // counts the highlights the worker has found
-	if has {
+	if has && m != nil {
 		hl = m.syntaxFor(l)
 		hl.wake = func() {
 			if post := m.post; post != nil {
@@ -25,35 +38,124 @@ func codeText(m *model, src string, l language, has bool, size float64) *widget.
 		tab = pick(l.TabSize > 0, l.TabSize, tab)
 	}
 	src = strings.TrimSuffix(expandTabs(src, tab), "\n")
-	spans := ggui.Derived(func() []widget.TextSpan {
-		ready.Get()
-		if hl == nil {
-			return []widget.TextSpan{widget.Span(src)}
-		}
-		return colorSpans(src, hl.colors(src, m.themePalette()))
+	ranges := splitCodeRanges(src)
+	var lines ggui.Readable[[]codeLine]
+	if hl == nil {
+		lines = ggui.Const(splitCodeLines(src, ranges, nil))
+	} else {
+		lines = ggui.Derived(func() []codeLine {
+			ready.Get()
+			return splitCodeLines(src, ranges, hl.colors(src, m.themePalette()))
+		})
+	}
+	lineHeight := 1.2
+	if m != nil && m.Prefs != nil {
+		lineHeight = max(ggui.Peek(m.Prefs).LineHeight, 1.2)
+	}
+	return widget.Lines(lines, codeLineSpans).Style(ggui.TextStyle{
+		Font:       ggui.DefaultMonoFont(),
+		Size:       size,
+		LineHeight: lineHeight,
 	})
-	return widget.RichText().BindSpans(spans).NoWrap().Selectable().
-		Font(ggui.DefaultMonoFont()).Size(size).LineHeight(max(ggui.Peek(m.Prefs).LineHeight, 1.2))
 }
 
-// colorSpans is src as spans coloured by styles, in order, and the text
-// between them in the paragraph's colour.
-func colorSpans(src string, styles []styleSpan) []widget.TextSpan {
+// splitCodeRanges returns the byte range [start, end) of each '\n'-separated
+// line in src.
+func splitCodeRanges(src string) []codeLineRange {
+	out := make([]codeLineRange, 0, strings.Count(src, "\n")+1)
+	start := 0
+	for i := 0; i < len(src); i++ {
+		if src[i] == '\n' {
+			out = append(out, codeLineRange{start: start, end: i})
+			start = i + 1
+		}
+	}
+	out = append(out, codeLineRange{start: start, end: len(src)})
+	return out
+}
+
+// normalizeStyleSpans clips or drops overlapping spans so the result is
+// strictly disjoint and ordered by both Start and End, matching colorSpans.
+// When styles are already disjoint it returns styles without allocating.
+func normalizeStyleSpans(styles []styleSpan) []styleSpan {
+	at := 0
+	clean := true
+	for _, s := range styles {
+		if s.Start < at || s.Start >= s.End {
+			clean = false
+			break
+		}
+		at = s.End
+	}
+	if clean {
+		return styles
+	}
+	out := make([]styleSpan, 0, len(styles))
+	at = 0
+	for _, s := range styles {
+		start, end := max(s.Start, at), s.End
+		if start >= end {
+			continue
+		}
+		out = append(out, styleSpan{Start: start, End: end, Color: s.Color})
+		at = end
+	}
+	return out
+}
+
+// splitCodeLines attaches each line's overlapping sub-slice of styles in a
+// single linear pass, supporting multi-line spans without allocating per line.
+func splitCodeLines(src string, ranges []codeLineRange, styles []styleSpan) []codeLine {
+	styles = normalizeStyleSpans(styles)
+	out := make([]codeLine, len(ranges))
+	lo := 0
+	for i, r := range ranges {
+		for lo < len(styles) && styles[lo].End <= r.start {
+			lo++
+		}
+		hi := lo
+		for hi < len(styles) && styles[hi].Start < r.end {
+			hi++
+		}
+		var lineStyles []styleSpan
+		if lo < hi {
+			lineStyles = styles[lo:hi]
+		}
+		out[i] = codeLine{
+			start:  r.start,
+			text:   src[r.start:r.end],
+			styles: lineStyles,
+		}
+	}
+	return out
+}
+
+// codeLineSpans renders one codeLine as colored TextSpans, clipping multi-line
+// style spans to the line's bounds.
+func codeLineSpans(ln codeLine) []widget.TextSpan {
+	if len(ln.styles) == 0 || len(ln.text) == 0 {
+		return []widget.TextSpan{widget.Span(ln.text)}
+	}
 	var out []widget.TextSpan
 	at := 0
-	for _, s := range styles {
-		start, end := max(s.Start, at), min(s.End, len(src))
+	endOfLine := len(ln.text)
+	for _, s := range ln.styles {
+		start := max(s.Start-ln.start, at)
+		end := min(s.End-ln.start, endOfLine)
 		if start >= end {
 			continue
 		}
 		if start > at {
-			out = append(out, widget.Span(src[at:start]))
+			out = append(out, widget.Span(ln.text[at:start]))
 		}
-		out = append(out, widget.Span(src[start:end]).Color(s.Color))
+		out = append(out, widget.Span(ln.text[start:end]).Color(s.Color))
 		at = end
 	}
-	if at < len(src) {
-		out = append(out, widget.Span(src[at:]))
+	if at < endOfLine {
+		out = append(out, widget.Span(ln.text[at:]))
+	}
+	if len(out) == 0 {
+		return []widget.TextSpan{widget.Span(ln.text)}
 	}
 	return out
 }

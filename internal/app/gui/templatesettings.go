@@ -522,7 +522,7 @@ func templateReference(m *model, open *ggui.StateValue[bool]) ggui.Widget {
 		} else {
 			page = mdview.Column(mdview.Base{}, prompttmpl.Reference())
 		}
-		scroll := widget.Scroll(widget.Padding(page, 0, 14, 0, 0)).Bar(skin.Surface3)
+		scroll := widget.Scroll(page).Bar(skin.Surface3).Gutter()
 		return widget.Box(widget.SelectionArea(scroll)).Height(600)
 	})
 	return keyedDialog(open, content).

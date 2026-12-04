@@ -128,7 +128,7 @@ func settingsSidebar(m *model) ggui.Widget {
 	cols := []ggui.Widget{
 		header,
 		hline(),
-		widget.Expanded(widget.Scroll(widget.Padding(nav, 4, 8))),
+		widget.Expanded(widget.Scroll(widget.Padding(nav, 4, 0, 4, 8)).Gutter()),
 	}
 	if len(bottom) > 0 {
 		cols = append(cols, hline(), widget.Padding(settingsNavFooter(m, bottom), 8, 8))
@@ -625,12 +625,15 @@ func daemonSettings(m *model) ggui.Widget {
 		),
 	)
 
-	logs := ggui.View(m.DaemonLog, func(lines []string) ggui.Widget {
-		if len(lines) == 0 {
-			return muted(widget.Text(T("Nothing logged yet.")).Size(12))
-		}
-		mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5}
-		return widget.Text(strings.Join(lines, "\n")).Style(mono).Color(skin.Muted).Selectable()
+	hasLogs := ggui.Map(m.DaemonLog, func(lines []string) bool { return len(lines) > 0 })
+	logLines := keyedDaemonLog(m.DaemonLog)
+	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5, Color: skin.Muted}
+	logs := ggui.If(hasLogs, func() ggui.Widget {
+		return widget.LinesKeyed(logLines, func(l daemonLogLine) int { return l.seq }, func(l daemonLogLine) []widget.TextSpan {
+			return []widget.TextSpan{widget.Span(l.text)}
+		}).Style(mono).Wrap(true)
+	}).Else(func() ggui.Widget {
+		return muted(widget.Text(T("Nothing logged yet.")).Size(12))
 	})
 	showLog := ggui.Map(m.DaemonState, func(s daemonState) bool { return canControlExternal(s) })
 	logPath, _ := daemonctl.LogPath("")
@@ -653,7 +656,7 @@ func daemonSettings(m *model) ggui.Widget {
 		saveBar(m),
 		ggui.If(showLog, func() ggui.Widget {
 			rows := []ggui.Widget{
-				widget.Box(widget.Scroll(widget.Padding(logs, 12, 14)).FollowEnd().Bar(skin.Surface3)).
+				widget.Box(widget.Scroll(widget.Padding(logs, 12, 4, 12, 14)).FollowEnd().Bar(skin.Surface3).Gutter()).
 					Height(320).Fill(skin.Surface1).Border(1, skin.Border).Radius(10),
 			}
 			if logPath != "" {
@@ -662,6 +665,55 @@ func daemonSettings(m *model) ggui.Widget {
 			return section(T("Log"), rows...)
 		}),
 	)
+}
+
+type daemonLogLine struct {
+	seq  int
+	text string
+}
+
+// keyedDaemonLog assigns monotonic sequence IDs to the sliding tail of daemon
+// log lines so widget.LinesKeyed keeps selections pinned to the same log lines
+// as older lines roll off the front, and safely distinguishes duplicate lines.
+func keyedDaemonLog(src ggui.Readable[[]string]) ggui.Readable[[]daemonLogLine] {
+	var prev []daemonLogLine
+	nextSeq := 0
+	return ggui.Derived(func() []daemonLogLine {
+		lines := src.Get()
+		if len(lines) == 0 {
+			prev = nil
+			return nil
+		}
+		if len(prev) > 0 {
+			for drop := max(0, len(prev)-len(lines)); drop < len(prev); drop++ {
+				n := len(prev) - drop
+				match := true
+				for i := range n {
+					if prev[drop+i].text != lines[i] {
+						match = false
+						break
+					}
+				}
+				if match {
+					out := make([]daemonLogLine, len(lines))
+					copy(out, prev[drop:])
+					for i := n; i < len(lines); i++ {
+						out[i] = daemonLogLine{seq: nextSeq, text: lines[i]}
+						nextSeq++
+					}
+					prev = out
+					return out
+				}
+			}
+		}
+		out := make([]daemonLogLine, len(lines))
+		for i, text := range lines {
+			out[i] = daemonLogLine{seq: nextSeq, text: text}
+			nextSeq++
+		}
+		prev = out
+		return out
+	})
 }
 
 // Mesh ------------------------------------------------------------------------

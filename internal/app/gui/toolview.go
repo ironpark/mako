@@ -233,7 +233,7 @@ func codeView(m *model, path, src string) ggui.Widget {
 		src = strings.Join(lines[:maxToolLines], "\n")
 	}
 	l, ok := m.hl.languageFor(path, src)
-	rows := []ggui.Widget{widget.Scroll(widget.Padding(codeText(m, src, l, ok, 12), 8, 10)).Horizontal().Bar(skin.Surface3)}
+	rows := []ggui.Widget{widget.Scroll(widget.Padding(codeText(m, src, l, ok, 12), 8, 10, 0, 10)).Horizontal().Bar(skin.Surface3).Gutter()}
 	if cut {
 		rows = append(rows, widget.Box(muted(widget.Text(Tf("%d more lines", len(lines)-maxToolLines)).Size(11.5))).Pad(4, 10, 8, 10))
 	}
@@ -243,23 +243,8 @@ func codeView(m *model, path, src string) ggui.Widget {
 // scrolled caps w at maxToolHeight, scrolling what is over; shorter, it
 // is as tall as it is.
 func scrolled(w ggui.Widget) ggui.Widget {
-	return &capHeight{content: w, scroll: widget.Scroll(w).Bar(skin.Surface3), max: maxToolHeight}
+	return widget.Box(widget.Scroll(w).Shrink().Bar(skin.Surface3)).MaxHeight(maxToolHeight)
 }
-
-// capHeight is content as tall as it is up to max, and scroll, which
-// holds it, at max beyond. A Scroll alone takes all the height it may.
-type capHeight struct {
-	content, scroll ggui.Widget
-	max             float64
-}
-
-func (c *capHeight) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
-	natural := c.content.Layout(ggui.Constraints{MaxW: cs.MaxW, MaxH: ggui.Unbounded}, env)
-	h := min(natural.H, c.max, cs.MaxH)
-	return c.scroll.Layout(ggui.Constraints{MinW: cs.MinW, MaxW: cs.MaxW, MinH: h, MaxH: h}, env)
-}
-
-func (c *capHeight) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(c.scroll, r) }
 
 // editDiff is an edit's change as diff lines, the words that differ marked.
 func editDiff(old, cur string) ggui.Widget {

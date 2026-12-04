@@ -307,7 +307,7 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	rows := ggui.Reactive(func() ggui.Widget { return agentRows(m, st.view.Get(), list.Get()) })
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
-	body := &bottomFade{child: widget.Scroll(widget.Padding(rows, 0, 8, 44, 8)).Bar(skin.Surface3), width: 56}
+	body := &bottomFade{child: widget.Scroll(widget.Padding(rows, 0, 0, 44, 8)).Bar(skin.Surface3).Gutter(), width: 56}
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 
