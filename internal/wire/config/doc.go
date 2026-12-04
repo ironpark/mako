@@ -37,6 +37,7 @@ var knownSections = []string{
 	"handoff",
 	"project_dirs",
 	"ssh_hosts",
+	"restore",
 }
 
 var knownSectionRank = func() map[string]int {
@@ -440,6 +441,13 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 			return
 		}
 		doc.Config.SSHHosts = hosts
+	case "restore":
+		var r Restore
+		if err := json.Unmarshal(val, &r); err != nil {
+			doc.sectionErr[sec] = err
+			return
+		}
+		doc.Config.Restore = r
 	}
 }
 
@@ -731,6 +739,10 @@ func (doc *Document) marshalSectionValue(sec string) (json.RawMessage, bool, err
 		return marshalWrappedField(struct {
 			V []SSHHost `json:"ssh_hosts,omitempty"`
 		}{NormalizeSSHHosts(c.SSHHosts)})
+	case "restore":
+		return marshalWrappedField(struct {
+			V Restore `json:"restore,omitzero"`
+		}{c.Restore})
 	default:
 		return nil, false, fmt.Errorf("unknown config section %q", sec)
 	}
@@ -947,6 +959,7 @@ func (cfg *Config) Clone() *Config {
 	out.TextModel = cfg.TextModel.Clone()
 	out.ProjectDirs = slices.Clone(cfg.ProjectDirs)
 	out.SSHHosts = CloneSSHHosts(cfg.SSHHosts)
+	out.Restore = cfg.Restore.Clone()
 	return &out
 }
 

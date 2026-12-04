@@ -31,6 +31,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/agent/kitty"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -41,6 +42,9 @@ type Spec struct {
 	Agent   string
 	Profile string
 	Project string
+	// WorkDir overrides Project as the initial working directory for the
+	// launched process when non-empty (e.g. a resumed program's reported cwd).
+	WorkDir string
 	Command []string
 	// Shown is Command as Info reports it, nil for Command itself.
 	Shown []string
@@ -67,6 +71,9 @@ type Spec struct {
 	// OnClose, if set on a Headless session, is called once when Close begins
 	// to tear down the protocol bridge before the session exits.
 	OnClose func() error
+	// OnResumeHint, if set, is invoked outside s.mu whenever OSC 7577 updates
+	// or clears the session's program resume hint.
+	OnResumeHint func(*resume.Hint)
 }
 
 type restartRequest struct {
@@ -112,6 +119,8 @@ type Session struct {
 	started        time.Time
 	done           chan struct{}
 	progress       activity.Progress // guarded by mu
+	resumeParser   resume.Parser // guarded by mu
+	resumeHint     *resume.Hint  // latest OSC 7577 hint, guarded by mu
 	outputs        atomic.Uint64
 	lastOutput     atomic.Int64 // unix nanoseconds
 	lastInput      atomic.Int64 // unix nanoseconds
@@ -208,7 +217,10 @@ func Start(spec Spec) (*Session, error) {
 	scope := hex.EncodeToString(token[:])
 	env := sessionEnv(os.Environ(), spec.ID, scope, spec.Env)
 
-	workDir := spec.Project
+	workDir := spec.WorkDir
+	if workDir == "" {
+		workDir = spec.Project
+	}
 	if spec.Remote {
 		workDir = ""
 	}
@@ -1646,6 +1658,8 @@ func (s *Session) runRestart(req *restartRequest) error {
 	s.env = newEnv
 	s.spec.Command = slices.Clone(argv)
 	s.progress = activity.Progress{}
+	s.resumeParser.Reset()
+	s.resumeHint = nil
 	if s.screen != nil {
 		s.screen.state = detect.Unknown
 		s.screen.visible = false
@@ -1730,8 +1744,67 @@ func (s *Session) feed(chunk []byte) {
 			s.recomputeLocked(now)
 		}
 	}
+	var (
+		resumeChanged bool
+		resumeHint    *resume.Hint
+		onResumeHint  func(*resume.Hint)
+	)
+	if changed, hint := s.resumeParser.Feed(chunk, now); changed {
+		s.resumeHint = hint.Clone()
+		resumeChanged = true
+		resumeHint = hint
+		onResumeHint = s.spec.OnResumeHint
+	}
 	s.pushLocked(chunk)
 	s.mu.Unlock()
+	if resumeChanged && onResumeHint != nil {
+		onResumeHint(resumeHint)
+	}
+}
+
+// ResumeHint returns a copy of the latest OSC 7577 resume hint reported by
+// this session's terminal output, or nil when none is active.
+func (s *Session) ResumeHint() *resume.Hint {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.resumeHint.Clone()
+}
+
+// ForegroundHint inspects the session's PTY foreground process group and
+// returns a resume hint with SourceForeground when a child program is actively
+// running in the foreground. Returns nil for headless, exited, or idle sessions.
+func (s *Session) ForegroundHint() *resume.Hint {
+	s.mu.Lock()
+	if s.headless || s.state != protocol.StateRunning || s.proc == nil {
+		s.mu.Unlock()
+		return nil
+	}
+	p := s.proc
+	fallbackDir := s.spec.Project
+	s.mu.Unlock()
+
+	argv, cwd, ok := p.foregroundProcess()
+	if !ok || len(argv) == 0 {
+		return nil
+	}
+	if cwd == "" {
+		cwd = fallbackDir
+	}
+	return &resume.Hint{
+		Argv:      argv,
+		CWD:       cwd,
+		Source:    resume.SourceForeground,
+		UpdatedAt: time.Now(),
+	}
+}
+
+// EffectiveResumeHint returns the session's active OSC 7577 hint if present,
+// falling back to foreground process inspection otherwise.
+func (s *Session) EffectiveResumeHint() *resume.Hint {
+	if hint := s.ResumeHint(); hint != nil {
+		return hint
+	}
+	return s.ForegroundHint()
 }
 
 // replyQueue is how many batches of replies may wait for a program that

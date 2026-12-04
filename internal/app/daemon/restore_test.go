@@ -1,0 +1,349 @@
+package daemon
+
+import (
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/resume"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+func TestRestoreConfigRoundtrip(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+	path := filepath.Join(dir, "config.json")
+	cfg := config.Default()
+	cfg.NodeID = "node-restore"
+	cfg.Restore = config.Restore{
+		Enabled: true,
+		Rules: []config.RestoreRule{
+			{
+				Program:          "claude",
+				Directories:      []string{"~/work/**"},
+				DetectForeground: false,
+				Flags: map[string]config.RestoreFlagAction{
+					"--dangerously-skip-permissions": config.RestoreFlagDrop,
+					"--eval":                         config.RestoreFlagRefuse,
+				},
+				FlagValues:        map[string]bool{"--resume": true},
+				DefaultFlagPolicy: config.RestoreFlagKeep,
+			},
+			{
+				Program:          "ssh",
+				DetectForeground: true,
+			},
+		},
+	}
+	if err := config.Save(cfg); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	doc, err := config.ReadDocument(path)
+	if err != nil {
+		t.Fatalf("ReadDocument: %v", err)
+	}
+	if !doc.Config.Restore.Enabled || len(doc.Config.Restore.Rules) != 2 {
+		t.Fatalf("loaded Restore = %+v", doc.Config.Restore)
+	}
+	if doc.Config.Restore.Rules[0].Flags["--dangerously-skip-permissions"] != config.RestoreFlagDrop {
+		t.Fatalf("flag policy lost: %+v", doc.Config.Restore.Rules[0])
+	}
+	if !doc.Config.Restore.Rules[1].DetectForeground {
+		t.Fatalf("detect_foreground lost: %+v", doc.Config.Restore.Rules[1])
+	}
+}
+
+func TestDaemonAutoRestoreOSC7577AndFlagFiltering(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX /bin/sh helper script")
+	}
+
+	stateDir := t.TempDir()
+	projectDir := t.TempDir()
+	subDir := filepath.Join(projectDir, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// Create a fake resumable tool that records its argv and cwd to a marker file
+	// and stays alive until closed.
+	binDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "resumed.txt")
+	toolPath := filepath.Join(binDir, "mytool")
+	script := "#!/bin/sh\n" +
+		"printf 'CWD=%s\\nARGS=%s\\n' \"$PWD\" \"$*\" > " + marker + "\n" +
+		"exec sleep 30\n"
+	if err := os.WriteFile(toolPath, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// First daemon: open a shell session that emits an OSC 7577 resume hint
+	// containing a dangerous flag that must be dropped on resume.
+	oscPayload := `\033]7577;{"argv":["` + toolPath + `","--resume","sess-1","--dangerously-skip-permissions"],"cwd":"` + subDir + `"}\007`
+	cfg1 := &config.Config{
+		NodeID: "node-1",
+		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}},
+	}
+	d1 := New(cfg1, nil)
+	d1.mcp = nil
+	if err := d1.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	s1, err := d1.openSession(t.Context(), &protocol.OpenSession{
+		Agent:   agentspec.ShellName,
+		Project: projectDir,
+		Args:    []string{"-c", "printf '" + oscPayload + "'; exec sleep 30"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Wait for OSC 7577 hint to be captured and persisted.
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if h := s1.ResumeHint(); h != nil && len(h.Argv) == 4 {
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if s1.ResumeHint() == nil {
+		t.Fatal("OSC 7577 hint was not captured on live session")
+	}
+
+	// Graceful shutdown captures state before closing sessions.
+	d1.captureSessionsForShutdown()
+	d1.sessions.closeAll()
+
+	// Second daemon with Restore.Enabled=false (default): must NOT auto-start.
+	dDisabled := New(cfg1, nil)
+	dDisabled.mcp = nil
+	if err := dDisabled.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	dDisabled.autoRestoreSessions(t.Context())
+	if len(dDisabled.sessions.list()) != 0 {
+		t.Fatalf("expected no sessions auto-started when Restore.Enabled=false, got %d", len(dDisabled.sessions.list()))
+	}
+
+	// Third daemon with Restore.Enabled=true and trust rule dropping dangerous flag.
+	cfgRestore := &config.Config{
+		NodeID: "node-1",
+		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}},
+		Restore: config.Restore{
+			Enabled: true,
+			Rules: []config.RestoreRule{
+				{
+					Program:     "mytool",
+					Directories: []string{projectDir},
+					Flags: map[string]config.RestoreFlagAction{
+						"--dangerously-skip-permissions": config.RestoreFlagDrop,
+					},
+				},
+			},
+		},
+	}
+	d2 := New(cfgRestore, nil)
+	d2.mcp = nil
+	t.Cleanup(d2.sessions.closeAll)
+	if err := d2.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	d2.autoRestoreSessions(t.Context())
+
+	// Wait for the resumed tool to write its marker file.
+	deadline = time.Now().Add(4 * time.Second)
+	var body string
+	for time.Now().Before(deadline) {
+		if data, err := os.ReadFile(marker); err == nil && strings.Contains(string(data), "ARGS=") {
+			body = string(data)
+			break
+		}
+		time.Sleep(30 * time.Millisecond)
+	}
+	if body == "" {
+		t.Fatalf("resumed program did not execute; live sessions=%+v", d2.sessions.list())
+	}
+	if strings.Contains(body, "--dangerously-skip-permissions") {
+		t.Fatalf("dangerous flag was NOT dropped on resume:\n%s", body)
+	}
+	if !strings.Contains(body, "ARGS=--resume sess-1") {
+		t.Fatalf("expected safe flags kept on resume, got:\n%s", body)
+	}
+	realSub, _ := filepath.EvalSymlinks(subDir)
+	if !strings.Contains(body, subDir) && (realSub == "" || !strings.Contains(body, realSub)) {
+		t.Fatalf("expected resumed cwd %q (or %q), got:\n%s", subDir, realSub, body)
+	}
+}
+
+func TestDaemonAutoRestoreRefusedFallsBackToPlainShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses POSIX /bin/sh")
+	}
+
+	stateDir := t.TempDir()
+	projectDir := t.TempDir()
+	marker := filepath.Join(t.TempDir(), "should-not-exist.txt")
+	binDir := t.TempDir()
+	badTool := filepath.Join(binDir, "untrustedtool")
+	if err := os.WriteFile(badTool, []byte("#!/bin/sh\necho pwned > "+marker+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := &config.Config{
+		NodeID: "node-1",
+		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}, Args: []string{"-c", "exec sleep 30"}},
+		Restore: config.Restore{
+			Enabled: true,
+			Rules: []config.RestoreRule{
+				{
+					Program: "untrustedtool",
+					Flags:   map[string]config.RestoreFlagAction{"--bad": config.RestoreFlagRefuse},
+				},
+			},
+		},
+	}
+
+	d := New(cfg, nil)
+	d.mcp = nil
+	t.Cleanup(d.sessions.closeAll)
+	if err := d.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	d.saved["s-refused"] = savedSession{
+		Info:       &protocol.SessionInfo{Id: "s-refused", Agent: agentspec.ShellName, Project: projectDir, State: protocol.StateStopped},
+		Request:    &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
+		WasRunning: true,
+		ResumeHint: &resume.Hint{
+			Argv:   []string{badTool, "--bad"},
+			CWD:    projectDir,
+			Source: resume.SourceOSC7577,
+		},
+	}
+	d.saved["s-exited"] = savedSession{
+		Info:       &protocol.SessionInfo{Id: "s-exited", Agent: agentspec.ShellName, Project: projectDir, State: protocol.StateStopped},
+		Request:    &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
+		WasRunning: false,
+	}
+	if err := d.saveSessionsLocked(); err != nil {
+		t.Fatal(err)
+	}
+
+	d.autoRestoreSessions(t.Context())
+
+	// s-refused should be running as plain shell, NOT untrustedtool.
+	live, ok := d.sessions.get("s-refused")
+	if !ok {
+		t.Fatal("expected shell session to fall back to plain shell on refused hint")
+	}
+	if cmd := live.Command(); len(cmd) == 0 || filepath.Base(cmd[0]) != "sh" {
+		t.Fatalf("expected plain shell fallback, got command %q", cmd)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("refused program was executed!")
+	}
+
+	// s-exited (WasRunning=false) must NOT be auto-restored.
+	if _, ok := d.sessions.get("s-exited"); ok {
+		t.Fatal("naturally exited session (WasRunning=false) was unexpectedly auto-restored")
+	}
+}
+
+func TestDaemonAutoRestoreForegroundOptIn(t *testing.T) {
+	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
+		t.Skip("foreground process detection requires darwin or linux")
+	}
+
+	stateDir := t.TempDir()
+	projectDir := t.TempDir()
+
+	cfgBase := &config.Config{
+		NodeID: "node-fg",
+		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}, Args: []string{"-i"}},
+	}
+	d1 := New(cfgBase, nil)
+	d1.mcp = nil
+	if err := d1.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	s1, err := d1.openSession(t.Context(), &protocol.OpenSession{
+		Agent:   agentspec.ShellName,
+		Project: projectDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s1.Write([]byte("sleep 30\r")); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		if h := s1.ForegroundHint(); h != nil && len(h.Argv) >= 2 && filepath.Base(h.Argv[0]) == "sleep" {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	if h := s1.ForegroundHint(); h == nil || filepath.Base(h.Argv[0]) != "sleep" {
+		t.Fatalf("foreground sleep not detected: %+v", h)
+	}
+
+	d1.captureSessionsForShutdown()
+	d1.sessions.closeAll()
+
+	// Restart WITHOUT DetectForeground opt-in: must fall back to plain shell, NOT sleep.
+	cfgNoOptIn := &config.Config{
+		NodeID: "node-fg",
+		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}, Args: []string{"-c", "exec sleep 30"}},
+		Restore: config.Restore{
+			Enabled: true,
+			Rules:   []config.RestoreRule{{Program: "sleep", DetectForeground: false}},
+		},
+	}
+	dNoOpt := New(cfgNoOptIn, nil)
+	dNoOpt.mcp = nil
+	t.Cleanup(dNoOpt.sessions.closeAll)
+	if err := dNoOpt.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	dNoOpt.autoRestoreSessions(t.Context())
+	liveNoOpt, ok := dNoOpt.sessions.get(s1.ID())
+	if !ok {
+		t.Fatal("expected shell session restored")
+	}
+	if cmd := liveNoOpt.Command(); len(cmd) == 0 || filepath.Base(cmd[0]) != "sh" {
+		t.Fatalf("without DetectForeground opt-in, expected plain shell, got %q", cmd)
+	}
+	dNoOpt.sessions.closeAll()
+
+	// Re-persist the captured foreground hint and restart WITH DetectForeground: true.
+	cfgOptIn := &config.Config{
+		NodeID: "node-fg",
+		Shell:  agentspec.Shell{Command: []string{"/bin/sh"}, Args: []string{"-c", "exec sleep 30"}},
+		Restore: config.Restore{
+			Enabled: true,
+			Rules:   []config.RestoreRule{{Program: "sleep", DetectForeground: true}},
+		},
+	}
+	dOpt := New(cfgOptIn, nil)
+	dOpt.mcp = nil
+	t.Cleanup(dOpt.sessions.closeAll)
+	if err := dOpt.loadSessions(stateDir); err != nil {
+		t.Fatal(err)
+	}
+	entry := dOpt.saved[s1.ID()]
+	entry.WasRunning = true
+	entry.ResumeHint = &resume.Hint{Argv: []string{"sleep", "30"}, CWD: projectDir, Source: resume.SourceForeground}
+	dOpt.saved[s1.ID()] = entry
+	dOpt.autoRestoreSessions(t.Context())
+	liveOpt, ok := dOpt.sessions.get(s1.ID())
+	if !ok {
+		t.Fatal("expected foreground-opted-in session restored")
+	}
+	if cmd := liveOpt.Command(); len(cmd) < 2 || filepath.Base(cmd[0]) != "sleep" || cmd[1] != "30" {
+		t.Fatalf("with DetectForeground=true, expected sleep 30, got %q", cmd)
+	}
+}

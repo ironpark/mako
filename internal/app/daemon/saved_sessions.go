@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/dev/gitops"
@@ -66,6 +67,12 @@ type savedSession struct {
 	// (including failures/no-worktree) so daemon restarts never fall back to an
 	// older turn's checkpoint ref.
 	TurnCheckpoint *savedTurnCheckpoint
+	// ResumeHint persists the latest OSC 7577 or foreground-detected program
+	// resume hint for this session across daemon restarts.
+	ResumeHint *resume.Hint
+	// WasRunning records whether the session was actively running before a
+	// daemon restart (false for naturally exited or slept sessions).
+	WasRunning bool
 }
 
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
@@ -105,6 +112,8 @@ type savedJSON struct {
 	ForceFresh       bool                 `json:"force_fresh,omitempty"`
 	PendingPromotion *pendingPromotion    `json:"pending_promotion,omitempty"`
 	TurnCheckpoint   *savedTurnCheckpoint `json:"turn_checkpoint,omitempty"`
+	ResumeHint       *resume.Hint         `json:"resume_hint,omitempty"`
+	WasRunning       bool                 `json:"was_running,omitempty"`
 }
 
 var (
@@ -128,6 +137,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		Sandbox: e.Sandbox, Segments: e.Segments,
 		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
 		TurnCheckpoint: e.TurnCheckpoint,
+		ResumeHint: e.ResumeHint, WasRunning: e.WasRunning,
 	})
 }
 
@@ -149,6 +159,8 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.ForceFresh = raw.ForceFresh
 	e.PendingPromotion = raw.PendingPromotion
 	e.TurnCheckpoint = raw.TurnCheckpoint
+	e.ResumeHint = raw.ResumeHint
+	e.WasRunning = raw.WasRunning
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
 			return fmt.Errorf("info: %w", err)
@@ -934,6 +946,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			prevCleanup()
 		}
 	}
+	resumeWorkDir := d.applyResumeHint(id, req, &launch, previous, existed)
 	if box != nil {
 		wrapped, err := sandbox.Command(*box, launch.Command)
 		if err != nil {
@@ -958,7 +971,8 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		return nil, fmt.Errorf("conversation %s already belongs to another session", conversationID)
 	}
 	s, err := session.Start(session.Spec{ID: id, NodeID: d.config().NodeID, Agent: req.GetAgent(), Profile: req.GetProfile(),
-		Project: req.GetProject(), Command: launch.Command, Shown: launch.Shown, Env: launch.Env, Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()), Worktree: req.GetWorktree(), OnChange: d.pokeStatus})
+		Project: req.GetProject(), WorkDir: resumeWorkDir, Command: launch.Command, Shown: launch.Shown, Env: launch.Env, Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()), Worktree: req.GetWorktree(), OnChange: d.pokeStatus,
+		OnResumeHint: func(h *resume.Hint) { d.persistResumeHint(id, h) }})
 	if err != nil {
 		d.sessionMu.Unlock()
 		cleanup()
@@ -984,6 +998,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		Sandbox: launch.Sandbox, Segments: slices.Clone(previous.Segments),
 		PendingHandoff:   pendingHandoff,
 		PendingPromotion: previous.PendingPromotion,
+		WasRunning:       true,
 	}
 	if err := d.saveSessionsLocked(); err != nil {
 		if existed {
@@ -1044,6 +1059,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 		}
 		d.live.resetSuggestion(id)
 		cleanup()
+		d.markSessionStopped(id)
 		d.releaseSession(id)
 	}()
 	return s, nil
@@ -1367,6 +1383,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
 	next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
 	next.Info.Tasks, next.Info.Dialog, next.Info.AuthError = nil, nil, nil
+	next.WasRunning = false
 	d.saved[id] = next
 	if err := d.saveSessionsLocked(); err != nil {
 		d.saved[id] = entry

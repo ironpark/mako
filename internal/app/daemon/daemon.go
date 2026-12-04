@@ -59,6 +59,7 @@ type Daemon struct {
 	saved       map[string]savedSession
 	sessionPath string
 	hosts       hostHub // the sessions' hosts, for their subscribers
+	shuttingDown atomic.Bool // set on graceful shutdown before closing sessions
 	// starting are the sessions whose launch is being made ready, each
 	// closed as its start ends; guarded by sessionMu.
 	starting map[string]chan struct{}
@@ -390,6 +391,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	defer d.uiWatched.stopAndWait()
 	defer d.sessions.closeAll()
+	defer d.captureSessionsForShutdown()
 	defer d.closeAllCodexBridges()
 	defer d.closeAllACPBridges()
 
@@ -458,6 +460,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	wg.Go(func() { d.maintain(ctx) })
 	wg.Go(func() { d.watchState(ctx) })
 	wg.Go(func() { d.runRoutines(ctx) })
+	wg.Go(func() { d.autoRestoreSessions(ctx) })
 	var ahpWG sync.WaitGroup
 	if cfg.AHP.Listen != "" {
 		ahpWG.Go(func() { d.serveAHP(ctx, dir, run, cfg.AHP) })
