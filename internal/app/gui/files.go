@@ -633,12 +633,20 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 			}
 			var row ggui.Widget = widget.Row(lead, widget.Expanded(label)).Gap(7)
 			if it.Dir {
-				row = folderDrop(m, row, it)
+				if m.onThisMachine(it.Node) {
+					row = litDrop(row, func(d pathDrag) { m.dropInto(d, it) }, func(paths []string) {
+						m.copyInto(it.Node, it.Path, filterLocalDropPaths(paths, it.Path))
+					})
+				} else {
+					row = folderDrop(m, row, it)
+				}
 			}
-			// Dragged to a terminal or the message box, it is typed as
-			// its path; to a folder, it moves there. A project's folder
-			// stays put, and its menu does not rename or delete it.
-			drag := widget.DragSource(row, pathDrag{Node: it.Node, Path: it.Path, Dir: it.Dir})
+			// Local-node rows promote at the drag threshold into a native OS
+			// outbound file drag so they can be dragged out to Finder/Explorer
+			// as well as dropped onto in-app targets (composer, terminal,
+			// folders). Remote-node rows carry an in-app pathDrag because their
+			// paths do not exist on this machine's disk.
+			drag := fileRowDrag(m, row, it)
 			return fileMenu(m, drag, it)
 		}).
 		RowName(func(it fileItem) string { return it.Name }).
@@ -675,7 +683,11 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 	// desktop and from the tab; a right click there makes or pastes there.
 	root := dirItem(r.Node, r.Path)
 	var list ggui.Widget = widget.Pointer(widget.Scroll(widget.Padding(tree, 4, 4)).Bar(skin.Surface3)).OnDrop(func(ev ggui.DropEvent) {
-		m.copyInto(r.Node, r.Path, ev.Paths())
+		paths := ev.Paths()
+		if m.onThisMachine(r.Node) {
+			paths = filterLocalDropPaths(paths, r.Path)
+		}
+		m.copyInto(r.Node, r.Path, paths)
 	})
 	list = widget.DropZone(list, func(d widget.Dropped[pathDrag]) { m.dropInto(d.Value, root) })
 	list = ui.ContextMenuFunc(list, func() []ggui.Widget {
@@ -694,6 +706,41 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 	).Stretch()
 	return treeOverPane(header, list,
 		hasPreview, 0.55, func() ggui.Widget { return previewPane(m) }, T("Preview divider"))
+}
+
+// fileRowDrag wraps a file-tree row as a drag source. Local-node rows pass a
+// ggui.FileDrag value so widget.DragSource promotes past the drag threshold
+// directly into a native OS outbound file drag (Window.StartFileDrag /
+// ggui.StartFileDrag). Remote-node rows keep an in-app pathDrag because their
+// paths are not on this machine's filesystem.
+func fileRowDrag(m *model, row ggui.Widget, it fileItem) ggui.Widget {
+	if m.onThisMachine(it.Node) && it.Path != "" {
+		return widget.DragSource(row, ggui.FileDrag{Paths: []string{it.Path}})
+	}
+	return widget.DragSource(row, pathDrag{Node: it.Node, Path: it.Path, Dir: it.Dir})
+}
+
+// filterLocalDropPaths removes local paths that are destDir itself, already a
+// direct child of destDir, or an ancestor of destDir so a local outbound file
+// drag landing back on its own folder never duplicates or copies a directory
+// into itself.
+func filterLocalDropPaths(paths []string, destDir string) []string {
+	if len(paths) == 0 || destDir == "" {
+		return nil
+	}
+	out := make([]string, 0, len(paths))
+	for _, p := range paths {
+		if p == "" {
+			continue
+		}
+		if sameRealOrClean(p, destDir, true) ||
+			sameRealOrClean(parentDir(p), destDir, true) ||
+			pathWithin(destDir, p, true) {
+			continue
+		}
+		out = append(out, p)
+	}
+	return out
 }
 
 func previewPane(m *model) ggui.Widget {

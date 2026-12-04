@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/platform"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/sys/secretseal"
@@ -471,5 +472,209 @@ func TestSecretHardeningPlainTextTrustedBadgeAndDraftRetention(t *testing.T) {
 	m.retainSecretDrafts(nil)
 	if len(m.secretDrafts) != 0 || ggui.Peek(d.text) != "" {
 		t.Fatalf("retainSecretDrafts did not clear/drop draft: len=%d text=%q", len(m.secretDrafts), ggui.Peek(d.text))
+	}
+}
+
+type blockingTestAuthenticator struct {
+	started chan struct{}
+	release chan error
+	mu      sync.Mutex
+	calls   []string
+}
+
+func (b *blockingTestAuthenticator) CanAuthenticate() bool { return true }
+
+func (b *blockingTestAuthenticator) Authenticate(ctx context.Context, reason string) error {
+	b.mu.Lock()
+	b.calls = append(b.calls, reason)
+	b.mu.Unlock()
+	select {
+	case b.started <- struct{}{}:
+	default:
+	}
+	select {
+	case err := <-b.release:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func (b *blockingTestAuthenticator) recordedCalls() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return slices.Clone(b.calls)
+}
+
+func TestSecretApprovalAuthenticatesBeforeSending(t *testing.T) {
+	key, _ := secretseal.NewKey()
+	fd := startFakeSecretDaemon(t, func(*protocol.AnswerApproval) error { return nil })
+	m := secretModel(t, fd, secretApproval(t, "a1", key))
+	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "studio"}})
+
+	stub := &platform.StubAuthenticator{Available: true}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
+	p.SetAuthenticator(stub)
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
+	d.text.Set("hunter22")
+	p.Frame()
+	p.Tap("Send secret")
+
+	frameUntil(t, p, func() bool {
+		s, _ := m.session("s")
+		return len(fd.gotAnswers()) == 1 && s.GetApproval() == nil
+	})
+	calls := stub.RecordedCalls()
+	if len(calls) != 1 {
+		t.Fatalf("authenticator calls = %v, want 1", calls)
+	}
+	if !strings.Contains(calls[0], "GitHub token") || !strings.Contains(calls[0], "studio") {
+		t.Fatalf("unexpected auth reason %q", calls[0])
+	}
+	if strings.Contains(calls[0], "hunter22") {
+		t.Fatalf("auth reason leaked secret: %q", calls[0])
+	}
+	got := fd.gotAnswers()[0]
+	plain, err := secretseal.Open(key, "s", "a1", got.GetSecret())
+	if err != nil || string(plain) != "hunter22" {
+		t.Fatalf("opened %q, %v", plain, err)
+	}
+	if d.text.Get() != "" {
+		t.Fatal("draft secret was not cleared after send")
+	}
+}
+
+func TestSecretApprovalAuthRefusalKeepsSecretAndDoesNotSend(t *testing.T) {
+	cases := []struct {
+		name    string
+		err     error
+		wantMsg string
+	}{
+		{name: "canceled", err: platform.ErrCanceled, wantMsg: "Authentication canceled. Secret not sent."},
+		{name: "failed", err: platform.ErrAuthFailed, wantMsg: "Authentication failed. Secret not sent."},
+		{name: "busy", err: platform.ErrAuthBusy, wantMsg: "Authentication is already in progress. Try again."},
+		{name: "unavailable_race", err: platform.ErrAuthUnavailable, wantMsg: "Authentication is not available. Secret not sent."},
+		{name: "custom_scrubs_secret", err: errors.New("bad hunter22 attempt"), wantMsg: "Authentication failed: bad … attempt"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			key, _ := secretseal.NewKey()
+			fd := startFakeSecretDaemon(t, func(*protocol.AnswerApproval) error { return nil })
+			m := secretModel(t, fd, secretApproval(t, "a1", key))
+
+			stub := &platform.StubAuthenticator{Available: true, Err: tc.err}
+			p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
+			p.SetAuthenticator(stub)
+			defer p.Close()
+			m.post = p.Post
+			p.Frame()
+
+			d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
+			d.text.Set("hunter22")
+			p.Frame()
+			p.Tap("Send secret")
+
+			frameUntil(t, p, func() bool { return d.err.Get() != "" })
+			if got := fd.gotAnswers(); len(got) != 0 {
+				t.Fatalf("secret was sent despite auth refusal: %v", got)
+			}
+			if d.text.Get() != "hunter22" || d.authenticating.Get() || d.sending.Get() {
+				t.Fatalf("after auth refusal: text=%q authenticating=%v sending=%v", d.text.Get(), d.authenticating.Get(), d.sending.Get())
+			}
+			if s, _ := m.session("s"); s.GetApproval().GetId() != "a1" {
+				t.Fatal("approval card disappeared after auth refusal")
+			}
+			sem := p.Semantics().String()
+			if !strings.Contains(sem, tc.wantMsg) {
+				t.Fatalf("missing %q in semantics:\n%s", tc.wantMsg, sem)
+			}
+			if strings.Contains(sem, "hunter22") {
+				t.Fatalf("secret leaked in semantics:\n%s", sem)
+			}
+			if len(stub.RecordedCalls()) != 1 {
+				t.Fatalf("expected 1 auth call, got %v", stub.RecordedCalls())
+			}
+		})
+	}
+}
+
+func TestSecretApprovalAuthInFlightBlocksResendAndWithdrawnApproval(t *testing.T) {
+	key, _ := secretseal.NewKey()
+	fd := startFakeSecretDaemon(t, func(*protocol.AnswerApproval) error { return nil })
+	m := secretModel(t, fd, secretApproval(t, "a1", key))
+
+	blocker := &blockingTestAuthenticator{
+		started: make(chan struct{}, 1),
+		release: make(chan error, 1),
+	}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
+	p.SetAuthenticator(blocker)
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
+	d.text.Set("hunter22")
+	p.Frame()
+	p.Tap("Send secret")
+
+	select {
+	case <-blocker.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("authenticator did not start")
+	}
+	p.Frame()
+	sem := p.Semantics()
+	if btn, ok := sem.Find(ggui.RoleButton, "Verifying…"); !ok || !btn.Disabled {
+		t.Fatalf("expected disabled Verifying… button while authenticating:\n%s", sem)
+	}
+	if btn, ok := sem.Find(ggui.RoleButton, "Decline"); !ok || !btn.Disabled {
+		t.Fatalf("expected disabled Decline button while authenticating:\n%s", sem)
+	}
+	// Duplicate sends and decline calls are ignored while authentication is in flight.
+	m.answerSecretApproval("s", ggui.Peek(m.approvalOfSession("s")))
+	m.declineSecret("s", ggui.Peek(m.approvalOfSession("s")))
+	if len(blocker.recordedCalls()) != 1 {
+		t.Fatalf("duplicate auth calls = %v, want 1", blocker.recordedCalls())
+	}
+
+	// If the approval is withdrawn before auth completes, succeeding auth must not send.
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning}})
+	m.retainSecretDrafts(ggui.Peek(m.Sessions))
+	blocker.release <- nil
+	frameUntil(t, p, func() bool { return !d.authenticating.Get() })
+	p.Frame()
+	if got := fd.gotAnswers(); len(got) != 0 {
+		t.Fatalf("withdrawn approval still sent secret: %v", got)
+	}
+}
+
+func TestSecretApprovalSkipsAuthWhenAuthenticatorUnavailable(t *testing.T) {
+	key, _ := secretseal.NewKey()
+	fd := startFakeSecretDaemon(t, func(*protocol.AnswerApproval) error { return nil })
+	m := secretModel(t, fd, secretApproval(t, "a1", key))
+
+	stub := &platform.StubAuthenticator{Available: false}
+	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
+	p.SetAuthenticator(stub)
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	d := m.secretDraftOf("s", ggui.Peek(m.approvalOfSession("s")))
+	d.text.Set("hunter22")
+	p.Frame()
+	p.Tap("Send secret")
+
+	frameUntil(t, p, func() bool {
+		s, _ := m.session("s")
+		return len(fd.gotAnswers()) == 1 && s.GetApproval() == nil
+	})
+	if calls := stub.RecordedCalls(); len(calls) != 0 {
+		t.Fatalf("expected no auth calls when unavailable, got %v", calls)
 	}
 }

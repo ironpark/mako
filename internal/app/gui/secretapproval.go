@@ -3,12 +3,14 @@ package gui
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -151,13 +153,14 @@ func secretTTL(seconds int) string {
 
 // secretDraft is a secret being typed into a request's card, kept with
 // the window, so that a card built again keeps it, and never written
-// anywhere: its text, whether it is typed on several lines, whether it is
-// being sent, and why the last send was refused.
+// anywhere: its text, whether it is typed on several lines, whether local
+// authentication or sending is in flight, and why the last send was refused.
 type secretDraft struct {
-	text      *ggui.StateValue[string]
-	multiline *ggui.StateValue[bool]
-	sending   *ggui.StateValue[bool]
-	err       *ggui.StateValue[string]
+	text           *ggui.StateValue[string]
+	multiline      *ggui.StateValue[bool]
+	authenticating *ggui.StateValue[bool]
+	sending        *ggui.StateValue[bool]
+	err            *ggui.StateValue[string]
 }
 
 // secretDraftKey keys the draft of approval approvalID of session sessionID.
@@ -177,7 +180,13 @@ func (m *model) secretDraftOf(id string, a *protocol.Approval) *secretDraft {
 	if m.secretDrafts == nil {
 		m.secretDrafts = map[string]*secretDraft{}
 	}
-	d := &secretDraft{text: ggui.State(""), multiline: ggui.State(false), sending: ggui.State(false), err: ggui.State("")}
+	d := &secretDraft{
+		text:           ggui.State(""),
+		multiline:      ggui.State(false),
+		authenticating: ggui.State(false),
+		sending:        ggui.State(false),
+		err:            ggui.State(""),
+	}
 	m.secretDrafts[k] = d
 	return d
 }
@@ -236,36 +245,92 @@ func (m *model) dropSecretDraft(id, approvalID string) {
 }
 
 // declineSecret declines the secret approval a of session id, and forgets
-// what was typed for it. No-op while a secret send is already in flight.
+// what was typed for it. No-op while local authentication or sending is in flight.
 func (m *model) declineSecret(id string, a *protocol.Approval) {
-	if d, ok := m.secretDrafts[secretDraftKey(id, a.GetId())]; ok && ggui.Peek(d.sending) {
+	if d, ok := m.secretDrafts[secretDraftKey(id, a.GetId())]; ok && (ggui.Peek(d.sending) || ggui.Peek(d.authenticating)) {
 		return
 	}
 	m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionDeny})
 	m.dropSecretDraft(id, a.GetId())
 }
 
-// answerSecretApproval gives the secret typed for approval a of session
-// id, sealed to the request's key. Unlike answerApproval it keeps the card
-// until the daemon took the secret, showing it being sent: a secret
-// refused, as one that did not open, stays typed, with why under it.
-// Taken, what was typed is cleared.
+// secretAuthHost returns the active ggui.AuthHost (the Window or Probe owning
+// the current handler, else m.host or m.window), or nil when called outside
+// any live host.
+func (m *model) secretAuthHost() ggui.AuthHost {
+	if h, ok := ggui.LookupHost(); ok {
+		if ah, ok := h.(ggui.AuthHost); ok && ah != nil {
+			return ah
+		}
+	}
+	if ah, ok := m.host.(ggui.AuthHost); ok && ah != nil {
+		return ah
+	}
+	if m.window != nil {
+		return m.window
+	}
+	return nil
+}
+
+// answerSecretApproval verifies the user via the platform's local
+// authenticator when available, then seals and sends the secret typed for
+// approval a of session id. Unlike answerApproval it keeps the card until
+// the daemon took the secret, showing it being verified or sent: a canceled
+// authentication or daemon refusal leaves the typed secret intact with why
+// under it. Taken, what was typed is cleared.
 func (m *model) answerSecretApproval(id string, a *protocol.Approval) {
 	d := m.secretDraftOf(id, a)
-	if ggui.Peek(d.sending) {
+	if ggui.Peek(d.sending) || ggui.Peek(d.authenticating) {
 		return
 	}
 	info, ok := m.session(id)
 	if !ok {
 		return
 	}
-	text := ggui.Peek(d.text)
+	if why := validateSecretText(ggui.Peek(d.text)); why != "" {
+		d.err.Set(why)
+		return
+	}
+	if ah := m.secretAuthHost(); ah != nil {
+		if auth := ah.Authenticator(); auth != nil && auth.CanAuthenticate() {
+			reason := secretAuthReason(a, info, ggui.Peek(m.Nodes))
+			d.err.Set("")
+			d.authenticating.Set(true)
+			ah.Authenticate(context.Background(), reason, func(err error) {
+				d.authenticating.Set(false)
+				if m.secretDrafts[secretDraftKey(id, a.GetId())] != d {
+					return
+				}
+				if err != nil {
+					d.err.Set(secretAuthError(err, ggui.Peek(d.text)))
+					return
+				}
+				curInfo, ok := m.session(id)
+				if !ok || curInfo.GetApproval().GetId() != a.GetId() {
+					return
+				}
+				m.sealAndSendSecret(id, curInfo, a, d)
+			})
+			return
+		}
+	}
+	m.sealAndSendSecret(id, info, a, d)
+}
+
+func validateSecretText(text string) string {
 	switch {
 	case text == "":
-		d.err.Set(T("Type the secret first."))
-		return
+		return T("Type the secret first.")
 	case len(text) > secretseal.MaxSecret:
-		d.err.Set(Tf("A secret is at most %d bytes.", secretseal.MaxSecret))
+		return Tf("A secret is at most %d bytes.", secretseal.MaxSecret)
+	}
+	return ""
+}
+
+func (m *model) sealAndSendSecret(id string, info *protocol.SessionInfo, a *protocol.Approval, d *secretDraft) {
+	text := ggui.Peek(d.text)
+	if why := validateSecretText(text); why != "" {
+		d.err.Set(why)
 		return
 	}
 	plain := []byte(text)
@@ -300,6 +365,49 @@ func (m *model) answerSecretApproval(id string, a *protocol.Approval) {
 	})
 }
 
+func secretAuthReason(a *protocol.Approval, info *protocol.SessionInfo, nodes []*protocol.Node) string {
+	r := readSecretRequestFor(a, info, nodes)
+	target := secretAuthTarget(r)
+	if r.Name != "" {
+		return Tf("send secret %q to %s", r.Name, target)
+	}
+	return Tf("send a secret to %s", target)
+}
+
+func secretAuthTarget(r secretRequest) string {
+	switch {
+	case r.SessionName != "" && r.NodeName != "":
+		return r.SessionName + " (" + r.NodeName + ")"
+	case r.SessionName != "":
+		return r.SessionName
+	case r.NodeName != "":
+		return r.NodeName
+	default:
+		return T("the agent")
+	}
+}
+
+func secretAuthError(err error, typed string) string {
+	switch {
+	case errors.Is(err, platform.ErrCanceled), errors.Is(err, context.Canceled):
+		return T("Authentication canceled. Secret not sent.")
+	case errors.Is(err, platform.ErrAuthFailed):
+		return T("Authentication failed. Secret not sent.")
+	case errors.Is(err, platform.ErrAuthBusy):
+		return T("Authentication is already in progress. Try again.")
+	case errors.Is(err, platform.ErrAuthUnavailable), errors.Is(err, platform.ErrUnsupported):
+		return T("Authentication is not available. Secret not sent.")
+	}
+	msg := strings.TrimSpace(err.Error())
+	if typed != "" && strings.Contains(msg, typed) {
+		msg = strings.ReplaceAll(msg, typed, "…")
+	}
+	if msg == "" {
+		return T("Authentication failed. Secret not sent.")
+	}
+	return Tf("Authentication failed: %s", msg)
+}
+
 // secretRefusal is why a secret was not taken, as the card says it: what
 // the daemon said, which never holds the secret, and in case it did, with
 // what was typed taken out.
@@ -321,10 +429,11 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 	info, _ := m.session(id)
 	r := readSecretRequestFor(a, info, m.Nodes.Get())
 	d := m.secretDraftOf(id, a)
+	busy := ggui.Derived(func() bool { return d.authenticating.Get() || d.sending.Get() })
 	head := widget.Row(
 		icon("key-round").Size(16).Color(skin.DotWaiting),
 		widget.Expanded(widget.Text(T("The agent asks for a secret")).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis()),
-		ui.Toggle(d.multiline, T("Several lines")).Name(T("Type on several lines")).BindDisabled(d.sending),
+		ui.Toggle(d.multiline, T("Several lines")).Name(T("Type on several lines")).BindDisabled(busy),
 	).Gap(8).Align(widget.AlignCenter)
 	rows := []ggui.Widget{head}
 
@@ -363,21 +472,28 @@ func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 	field := ggui.View(d.multiline, func(lines bool) ggui.Widget {
 		f := ui.TextField(d.text).Key("secret:" + a.GetId()).Password().
 			Placeholder(T("Type or paste the secret")).Name(T("Secret")).
-			BindDisabled(d.sending).OnSubmit(func(string) { send() })
+			BindDisabled(busy).OnSubmit(func(string) { send() })
 		if lines {
 			f = f.Lines(3)
 		}
 		return f
 	})
-	blank := ggui.Derived(func() bool { return d.text.Get() == "" || d.sending.Get() })
-	buttons := ggui.View(d.sending, func(sending bool) ggui.Widget {
-		label := T("Send secret")
-		if sending {
-			label = T("Sending…")
+	blank := ggui.Derived(func() bool { return d.text.Get() == "" || busy.Get() })
+	status := ggui.Derived(func() string {
+		switch {
+		case d.authenticating.Get():
+			return T("Verifying…")
+		case d.sending.Get():
+			return T("Sending…")
+		default:
+			return T("Send secret")
 		}
+	})
+	buttons := ggui.View(status, func(label string) ggui.Widget {
+		isBusy := ggui.Peek(busy)
 		return widget.Wrap(
 			ui.Button(label, send).BindDisabled(blank),
-			ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline().Disabled(sending),
+			ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline().Disabled(isBusy),
 		).Gap(8).RunGap(8).Align(widget.AlignCenter)
 	})
 	problem := ggui.View(d.err, func(msg string) ggui.Widget {

@@ -5,6 +5,7 @@ import (
 	"maps"
 	goruntime "runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -16,16 +17,42 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+var (
+	moveToTrashMu   sync.RWMutex
+	moveToTrashHook func(string) error
+)
+
+// setMoveToTrashHook replaces platform.MoveToTrash for tests so they never
+// touch the user's real Trash. Pass nil to restore the platform implementation.
+func setMoveToTrashHook(fn func(string) error) func(string) error {
+	moveToTrashMu.Lock()
+	prev := moveToTrashHook
+	moveToTrashHook = fn
+	moveToTrashMu.Unlock()
+	return prev
+}
+
+func trashFile(path string) error {
+	moveToTrashMu.RLock()
+	hook := moveToTrashHook
+	moveToTrashMu.RUnlock()
+	if hook != nil {
+		return hook(path)
+	}
+	return platform.MoveToTrash(path)
+}
+
 // The Files tab's context menu: open a file, put its path in a message or
 // on the clipboard, show it in the desktop's file manager when it is on
 // this machine, start a session in a folder, and make, rename or delete
 // files and folders on the node, each after asking.
 
 // fileAsk is a file operation waiting on the user: a name for a new file
-// or folder, or for a rename, or a yes to a delete.
+// or folder, or for a rename, or a yes to a delete or move to Trash.
 type fileAsk struct {
-	Op   string   // a protocol.File* operation
-	Item fileItem // the folder a new one goes in, or what is renamed or deleted
+	Op    string   // a protocol.File* operation
+	Item  fileItem // the folder a new one goes in, or what is renamed or deleted
+	Local bool     // item lives on this machine; delete moves it to the OS Trash
 }
 
 // parentDir is the folder a path on a node is in.
@@ -69,7 +96,13 @@ func newFileOps() fileOps {
 
 // ask asks for what op needs: a name, or a yes.
 func (o fileOps) ask(op string, it fileItem) {
-	o.Ask.Set(fileAsk{Op: op, Item: it})
+	o.askFor(op, it, false)
+}
+
+// askFor asks for what op needs, noting whether it lives on this machine so
+// delete prompts for Move to Trash instead of permanent remote deletion.
+func (o fileOps) askFor(op string, it fileItem, local bool) {
+	o.Ask.Set(fileAsk{Op: op, Item: it, Local: local})
 	o.Err.Set("")
 	switch op {
 	case protocol.FileDelete:
@@ -118,9 +151,7 @@ func (o fileOps) submit(m *model, note func(string), done func(fileAsk, *protoco
 			req.Path = joinPath(it.Path, name)
 		}
 	}
-	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.File, error) {
-		return c.FileOp(ctx, req)
-	}, func(f *protocol.File, err error) {
+	finish := func(f *protocol.File, err error) {
 		if err != nil {
 			o.Err.Set(nodeErr(err))
 			if a.Op == protocol.FileDelete {
@@ -135,7 +166,22 @@ func (o fileOps) submit(m *model, note func(string), done func(fileAsk, *protoco
 		}
 		m.loadDir(it.Node, folder, true)
 		done(a, f)
-	})
+	}
+	if a.Op == protocol.FileDelete && m.onThisMachine(it.Node) {
+		post := m.post
+		if post == nil {
+			return
+		}
+		path := it.Path
+		go func() {
+			err := trashFile(path)
+			post(func() { finish(&protocol.File{Path: path}, err) })
+		}()
+		return
+	}
+	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.File, error) {
+		return c.FileOp(ctx, req)
+	}, finish)
 }
 
 // dialogs are the name prompt and the delete confirmation, which submit.
@@ -148,18 +194,28 @@ func (o fileOps) dialogs(submit func()) ggui.Widget {
 		case protocol.FileRename:
 			title, action = T("Rename"), T("Rename")
 		}
+		delTitle := Tf("Delete %s?", a.Item.Name)
+		delAction := T("Delete")
 		what := T("This file is deleted from its node. It cannot be undone.")
 		if a.Item.Dir {
 			what = T("This folder and everything in it are deleted from its node. It cannot be undone.")
+		}
+		if a.Local {
+			delTitle = Tf("Move %s to Trash?", a.Item.Name)
+			delAction = T("Move to Trash")
+			what = T("This file will be moved to the Trash. You can restore it from there.")
+			if a.Item.Dir {
+				what = T("This folder and everything in it will be moved to the Trash. You can restore it from there.")
+			}
 		}
 		return widget.Stack(
 			nameDialog(nameAsk{Open: o.NameOpen, Text: o.Name, Err: o.Err,
 				Title: title, Field: T("File name"), Action: action, Submit: submit}),
 			alertDialog(alertAsk{
 				Open:        o.DeleteOpen,
-				Title:       Tf("Delete %s?", a.Item.Name),
+				Title:       delTitle,
 				Body:        what,
-				Action:      T("Delete"),
+				Action:      delAction,
 				Destructive: true,
 				Confirm:     submit,
 			}),
@@ -168,7 +224,9 @@ func (o fileOps) dialogs(submit func()) ggui.Widget {
 }
 
 // askFile asks, in the Files tab, for what op needs.
-func (m *model) askFile(op string, it fileItem) { m.files.Ops.ask(op, it) }
+func (m *model) askFile(op string, it fileItem) {
+	m.files.Ops.askFor(op, it, m.onThisMachine(it.Node))
+}
 
 // submitFile carries out the operation the Files tab asked, then shows
 // what it made: a new file in a tab, a new folder open.
@@ -241,10 +299,14 @@ func fileMenu(m *model, w ggui.Widget, it fileItem) ggui.Widget {
 		}
 		items = append(items, clipItems(m, it)...)
 		items = append(items, folderItems(m, folderOf(it), m.askFile)...)
+		deleteLabel := T("Delete…")
+		if m.onThisMachine(it.Node) {
+			deleteLabel = T("Move to Trash…")
+		}
 		items = append(items,
 			ui.MenuItem(T("Rename…"), func() { m.askFile(protocol.FileRename, it) }),
 			ui.MenuSeparator(),
-			ui.MenuItem(T("Delete…"), func() { m.askFile(protocol.FileDelete, it) }),
+			ui.MenuItem(deleteLabel, func() { m.askFile(protocol.FileDelete, it) }),
 		)
 		return items
 	}).Name(Tf("%s actions", it.Name))
