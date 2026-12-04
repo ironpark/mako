@@ -393,8 +393,12 @@ func (p *plugin) finishCall(draw func([]string), extraKeys []string) {
 		p.mu.Lock()
 		in, ok := p.inst[k]
 		watched := ok && in.subs > 0
+		closedMount := ok && !watched && in.mountGen > 0
+		if closedMount {
+			in.loaded = false
+		}
 		p.mu.Unlock()
-		if ok && (!p.isInBackground() || watched) && !slices.Contains(loads, in) {
+		if ok && !closedMount && (!p.isInBackground() || watched) && !slices.Contains(loads, in) {
 			loads = append(loads, in)
 			if !slices.Contains(extraKeys, k) {
 				extraKeys = append(extraKeys, k)
@@ -493,11 +497,15 @@ func (p *plugin) applyEffects(ctx context.Context, key, raw string) (string, err
 	}
 	p.mu.Lock()
 	in := p.inst[key]
-	if in != nil && effects.Refresh != nil {
-		in.refresh = parseRefreshDuration(strconv.FormatFloat(*effects.Refresh, 'g', -1, 64))
+	reconcileSubs := false
+	if in != nil {
+		if effects.Refresh != nil {
+			in.refresh = parseRefreshDuration(strconv.FormatFloat(*effects.Refresh, 'g', -1, 64))
+		}
+		reconcileSubs = effects.Subscribes != nil && (in.subs > 0 || in.mountGen == 0)
 	}
 	p.mu.Unlock()
-	if in != nil && effects.Subscribes != nil {
+	if reconcileSubs {
 		subs := make([]*hostapi.BlockSubscription, 0, len(effects.Subscribes))
 		for _, r := range effects.Subscribes {
 			v := new(hostapi.BlockSubscription)
