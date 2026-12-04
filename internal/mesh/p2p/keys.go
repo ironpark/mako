@@ -195,11 +195,20 @@ func (k *Keys) read() bool {
 func parseAuthorizedKeys(data []byte, plain bool) []AuthorizedKey {
 	var keys []AuthorizedKey
 	for len(data) > 0 {
-		key, comment, options, rest, err := ssh.ParseAuthorizedKey(data)
-		if err != nil {
-			break
+		var line []byte
+		if i := bytes.IndexByte(data, '\n'); i >= 0 {
+			line, data = data[:i], data[i+1:]
+		} else {
+			line, data = data, nil
 		}
-		data = rest
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 || line[0] == '#' {
+			continue
+		}
+		key, comment, options, _, err := ssh.ParseAuthorizedKey(line)
+		if err != nil {
+			continue
+		}
 		if restricted(options) || plain && len(options) > 0 {
 			continue
 		}

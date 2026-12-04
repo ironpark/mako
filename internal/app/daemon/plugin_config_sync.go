@@ -56,7 +56,6 @@ type pluginConfigSync struct {
 
 func (p *pluginConfigSync) load(dir, nodeID string) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.dir = dir
 	p.path = filepath.Join(dir, "plugin-config-sync.pb")
 	st := &protocol.PluginConfigSyncState{}
@@ -71,25 +70,33 @@ func (p *pluginConfigSync) load(dir, nodeID string) {
 	healed := syncstate.HealPluginConfig(st, p.clock, now)
 	p.state = st
 	p.digest = syncstate.DigestPluginConfig(st)
+	p.mu.Unlock()
 	if healed {
-		p.save(proto.CloneOf(st))
+		p.save()
 	}
 }
 
-func (p *pluginConfigSync) save(snap *protocol.PluginConfigSyncState) {
-	if p.path == "" || snap == nil {
-		return
-	}
+func (p *pluginConfigSync) save() {
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
+	p.mu.Lock()
+	path := p.path
+	var snap *protocol.PluginConfigSyncState
+	if path != "" && p.state != nil {
+		snap = proto.CloneOf(p.state)
+	}
+	p.mu.Unlock()
+	if path == "" || snap == nil {
+		return
+	}
 	data, err := proto.Marshal(snap)
 	if err != nil {
 		return
 	}
-	if err := os.MkdirAll(filepath.Dir(p.path), 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return
 	}
-	_ = fsutil.Write(p.path, data)
+	_ = fsutil.Write(path, data)
 }
 
 func (p *pluginConfigSync) snapshot() (*protocol.PluginConfigSyncState, []byte) {
@@ -123,7 +130,7 @@ func (p *pluginConfigSync) merge(remote *protocol.PluginConfigSyncState) (merged
 	merged = proto.CloneOf(p.state)
 	p.mu.Unlock()
 	if changed {
-		p.save(merged)
+		p.save()
 	}
 	return merged, changed
 }
@@ -340,14 +347,12 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	p.base.disabled = maps.Clone(disabledSnap)
 	p.base.settings = cloneBytesMap(settingsSnap)
 
-	var snap *protocol.PluginConfigSyncState
 	if changed {
 		p.digest = syncstate.DigestPluginConfig(st)
-		snap = proto.CloneOf(st)
 	}
 	p.mu.Unlock()
 	if changed {
-		p.save(snap)
+		p.save()
 	}
 	return changed
 }
@@ -646,8 +651,8 @@ func (d *Daemon) syncPluginConfigOnce(nodeID string) bool {
 	return true
 }
 
-func (d *Daemon) handleSyncPluginConfig(_ context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
-	if !fromPeer || d.plugins == nil || d.store == nil || !d.syncsPlugins() {
+func (d *Daemon) handleSyncPluginConfig(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if !fromPeer || d.plugins == nil || d.store == nil || !d.syncsPlugins() || !d.isMutuallyTrustedPeer(ctx) {
 		return errPluginConfigSyncPeer
 	}
 	req, err := protocol.Body[*protocol.SyncPluginConfig](env)
