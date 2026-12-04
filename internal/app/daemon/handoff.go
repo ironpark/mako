@@ -219,6 +219,24 @@ func (d *Daemon) waitSessionCleanup(s *session.Session) {
 	}
 }
 
+func (d *Daemon) waitAllSessionCleanups() {
+	for {
+		d.cleanupMu.Lock()
+		if len(d.cleanups) == 0 {
+			d.cleanupMu.Unlock()
+			return
+		}
+		chs := make([]chan struct{}, 0, len(d.cleanups))
+		for _, ch := range d.cleanups {
+			chs = append(chs, ch)
+		}
+		d.cleanupMu.Unlock()
+		for _, ch := range chs {
+			<-ch
+		}
+	}
+}
+
 func (d *Daemon) pendingSessionCleanup(id string) chan struct{} {
 	d.cleanupMu.Lock()
 	defer d.cleanupMu.Unlock()

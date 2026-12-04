@@ -253,6 +253,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		hookBinary: hookProgram,
 	}
 	d.cfgSnap.Store(snap)
+	d.sessions.afterClose = d.waitAllSessionCleanups
 	d.ssh = newSSHManager(d)
 	d.agentUI = agentstore.New(d.changes.fireAgentBlocks)
 	return d
@@ -401,6 +402,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}()
 	defer d.uiWatched.stopAndWait()
+	defer d.waitAllSessionCleanups()
 	defer d.sessions.detachAll()
 	defer d.detachAllCodexBridges()
 	defer d.detachAllACPBridges()

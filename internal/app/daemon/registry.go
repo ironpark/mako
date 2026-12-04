@@ -19,8 +19,9 @@ import (
 
 // registry holds the daemon's local sessions.
 type registry struct {
-	mu       sync.RWMutex
-	sessions map[string]*session.Session
+	mu         sync.RWMutex
+	sessions   map[string]*session.Session
+	afterClose func()
 }
 
 func newRegistry() *registry {
@@ -85,6 +86,9 @@ func sortByStart(sessions []*protocol.SessionInfo) {
 func (r *registry) closeAll() {
 	for _, s := range r.takeAll() {
 		_ = s.Close()
+	}
+	if r.afterClose != nil {
+		r.afterClose()
 	}
 }
 

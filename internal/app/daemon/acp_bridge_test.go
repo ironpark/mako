@@ -772,8 +772,8 @@ func newACPTestDaemon(t *testing.T, agentsCfg map[string]agentspec.Agent) (*Daem
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		d.closeAllACPBridges()
 		d.sessions.closeAll()
+		d.closeAllACPBridges()
 	})
 	return d, project
 }

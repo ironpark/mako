@@ -207,6 +207,9 @@ func TestResumeConcurrentSerializesAndWaitsForCleanup(t *testing.T) {
 	// Hold an artificial pending cleanup channel for s to verify resume
 	// waits for old cleanup to finish before spawning the replacement.
 	gate := d.registerSessionCleanup(s)
+	var gateOnce sync.Once
+	finishGate := func() { gateOnce.Do(func() { d.finishSessionCleanup(s, gate) }) }
+	defer finishGate()
 
 	const callers = 4
 	results := make([]*session.Session, callers)
@@ -226,7 +229,7 @@ func TestResumeConcurrentSerializesAndWaitsForCleanup(t *testing.T) {
 		t.Fatalf("replacement started before previous cleanup finished: %q", string(data))
 	}
 
-	d.finishSessionCleanup(s, gate)
+	finishGate()
 
 	wg.Wait()
 	for i := range callers {
