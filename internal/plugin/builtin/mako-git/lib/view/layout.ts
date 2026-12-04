@@ -5,7 +5,6 @@
 // forge's pull requests, issues and Actions runs.
 
 import type { PanelState, ScopeContext, Ui, UiNode } from "../types.js";
-import type { NodeOptions } from "@mako/plugin";
 
 import { FORGE_KINDS, navOptions } from "../forge.js";
 import { attachStateSerializer, isRepo, rememberLocale, stack } from "../state.js";

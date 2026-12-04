@@ -1,9 +1,9 @@
 // Per-folder-instance state and pure helpers for mako-git.
 
-import type { NodeOptions } from "@mako/plugin";
+import type { BlockContext, NodeOptions } from "@mako/plugin";
 import type {
   AuthDialog,
-  AuthRetryInfo,
+  GitAuthRetry,
   AutoFixDialog,
   BranchDialog,
   ConfirmDialog,
@@ -15,7 +15,6 @@ import type {
   KeptForgeItem,
   Mako,
   MergeDialog,
-  PanelNote,
   PanelState,
   PullRequestDialog,
   ScopeContext,
@@ -29,27 +28,10 @@ import type {
   ViewedState,
 } from "./types.js";
 
-export interface GitAuthRetry {
-  op: string;
-  rebase: boolean;
-  worktree: boolean;
-}
-
-export type PanelAuthRetry = AuthRetryInfo | GitAuthRetry;
-
-export interface CorePanelNote extends Omit<PanelNote, "authRetry"> {
-  authRetry: PanelAuthRetry | null;
-  at?: number;
-}
-
 export interface CoreMergeDialog extends Omit<MergeDialog, "stack" | "number"> {
   stack?: boolean;
   number?: number;
   titles: string[];
-}
-
-export interface CoreAuthDialog extends Omit<AuthDialog, "retry"> {
-  retry?: PanelAuthRetry | null;
 }
 
 export type CorePanelDialog =
@@ -57,7 +39,7 @@ export type CorePanelDialog =
   | PullRequestDialog
   | CoreMergeDialog
   | ConfirmDialog
-  | CoreAuthDialog
+  | AuthDialog
   | BranchDialog
   | StashDialog
   | TagDialog;
@@ -137,7 +119,6 @@ export interface LiveGuideState {
 export interface NormalizedBranchPR extends ForgeBranchPullRequest {
   number: number;
   title: string;
-  state: string;
   checks: string;
   draft: boolean;
   base: string;
@@ -146,13 +127,11 @@ export interface NormalizedBranchPR extends ForgeBranchPullRequest {
   fork: boolean;
   headOwner: string;
   url: string;
-  review: string;
   association: string;
 }
 
 export interface PanelRuntimeState
-  extends Omit<PanelState, "note" | "dialog" | "jobs" | "keptItems" | "stackPrs" | "guide"> {
-  note: CorePanelNote;
+  extends Omit<PanelState, "dialog" | "jobs" | "keptItems" | "stackPrs" | "guide"> {
   dialog: CorePanelDialog | null;
   jobs: Record<string, CoreJobMeta>;
   lightLoad?: boolean;
@@ -384,18 +363,11 @@ export function setNote(
   s: PanelState,
   text: string,
   err = false,
-  authRetry: PanelAuthRetry | null = null,
-  scopeKey?: string,
+  authRetry: GitAuthRetry | null = null,
 ): void {
   const at = Date.now();
   const msg = String(text || "");
-  asRuntimeState(s).note = { text: msg, err: Boolean(err), authRetry: authRetry || null, at };
-  const key = String(scopeKey !== undefined ? scopeKey : (s && s.scopeKey) || "");
-  if (!err && !authRetry && msg) {
-    lastOkNotes.set(key, at);
-  } else {
-    lastOkNotes.delete(key);
-  }
+  s.note = { text: msg, err: Boolean(err), authRetry: authRetry || null, at };
 }
 
 // NOTE_KEEP_SECONDS is how long a note of what went well stays at the
@@ -405,22 +377,8 @@ export function setNote(
 export const NOTE_KEEP_SECONDS = 15;
 const NOTE_KEEP_MS = NOTE_KEEP_SECONDS * 1000;
 
-const lastOkNotes = new Map<string, number>();
-
-// noteExpiring is that a note of what went well is up, for the panel to
-// load again once it is due to go.
-export function noteExpiring(now = Date.now(), scopeKey?: string): boolean {
-  for (const [key, at] of lastOkNotes) {
-    if (now - at >= 2 * NOTE_KEEP_MS) lastOkNotes.delete(key);
-  }
-  if (scopeKey !== undefined) {
-    return lastOkNotes.has(String(scopeKey));
-  }
-  return lastOkNotes.size > 0;
-}
-
 export function expireNote(s: PanelState | null | undefined, now = Date.now()): void {
-  const n = s ? asRuntimeState(s).note : null;
+  const n = s ? s.note : null;
   // A second's slack: the host's timed load comes 15 seconds after the
   // load the note was set before, a moment before it is 15 seconds old.
   if (s && n && n.text && !n.err && !n.authRetry && n.at && now - n.at >= NOTE_KEEP_MS - 1000) clearNote(s);
@@ -437,10 +395,8 @@ export function isDefaultBranch(
   return b === (st && st.defaultBranch) || b === "main" || b === "master";
 }
 
-export function clearNote(s: PanelState, scopeKey?: string): void {
-  asRuntimeState(s).note = { text: "", err: false, authRetry: null };
-  const key = String(scopeKey !== undefined ? scopeKey : (s && s.scopeKey) || "");
-  lastOkNotes.delete(key);
+export function clearNote(s: PanelState): void {
+  s.note = { text: "", err: false, authRetry: null };
 }
 
 export function resetForNewRepo(s: PanelState, nextRoot: string): void {
@@ -495,7 +451,7 @@ export function normalizePRs(res: ForgeServiceBranchStatusResponse | null | unde
     out.push({
       number,
       title: String(p.title || ""),
-      state: String(p.state || "").toUpperCase(),
+      state: p.state,
       checks: String(p.checks || ""),
       draft: Boolean(p.draft),
       base: String(p.base || ""),
@@ -504,7 +460,7 @@ export function normalizePRs(res: ForgeServiceBranchStatusResponse | null | unde
       fork: Boolean(p.fork),
       headOwner: String(p.headOwner || ""),
       url: String(p.url || ""),
-      review: String(p.review || "").toUpperCase(),
+      review: p.review,
       association: String(p.association || ""),
     });
   }
@@ -513,7 +469,7 @@ export function normalizePRs(res: ForgeServiceBranchStatusResponse | null | unde
     out.unshift({
       number: primary,
       title: String(res.prTitle || ""),
-      state: String(res.prState || "").toUpperCase(),
+      state: res.prState,
       checks: String(res.prChecks || ""),
       draft: false,
       base: "",
@@ -522,7 +478,6 @@ export function normalizePRs(res: ForgeServiceBranchStatusResponse | null | unde
       fork: Boolean(res.prFork),
       headOwner: "",
       url: "",
-      review: "",
       association: String(res.prAssociation || ""),
     });
   }
@@ -655,37 +610,8 @@ export function sanitizeText(str: string | null | undefined, allowNewline = fals
 // asks, its forge's list or item or a commit's detail: the work tree and
 // the history are left as they were read, the watch reloading them when
 // they change. A full load still comes first for a panel not yet read.
-export function lightReload(
-  s: PanelState | null | undefined,
-  mako: Pick<Mako, "blocks">,
-  scopeKey?: string,
-): void {
-  if (s) asRuntimeState(s).lightLoad = true;
-  const key = String(scopeKey !== undefined ? scopeKey : (s && s.scopeKey) || "");
-  forgeRevalidates.set(key, Date.now());
-  if (scopeKey) mako.blocks.reload("panel", scopeKey);
-  else mako.blocks.reload("panel");
-}
-
-// forgeRevalidates tracks per-scope clicks that showed cached forge data:
-// the panel's next timed load comes soon, and reads what went stale.
-const FORGE_REVALIDATE_TTL_MS = 2 * 60_000;
-const forgeRevalidates = new Map<string, number>();
-
-export function forgeRevalidating(scopeKey?: string, now = Date.now()): boolean {
-  for (const [key, at] of forgeRevalidates) {
-    if (now - at >= FORGE_REVALIDATE_TTL_MS) forgeRevalidates.delete(key);
-  }
-  if (scopeKey !== undefined) {
-    return forgeRevalidates.has(String(scopeKey));
-  }
-  return forgeRevalidates.size > 0;
-}
-
-export function forgeRevalidated(scopeKey?: string): void {
-  if (scopeKey !== undefined) {
-    forgeRevalidates.delete(String(scopeKey));
-  } else {
-    forgeRevalidates.clear();
-  }
+export function lightReload(s: PanelState, ctx: BlockContext): void {
+  asRuntimeState(s).lightLoad = true;
+  s.revalidateForge = true;
+  ctx.reload();
 }

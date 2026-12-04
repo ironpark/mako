@@ -118,7 +118,7 @@ function renderListHeader(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeK
   return ui.card([ui.row(kids, { key: "list-head-row", gap: 2 })], { key: "list-head", variant: "ghost", gap: 0 });
 }
 
-function itemRow(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem, place: { at: number; of: number } | undefined) {
+function itemRow(_s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem, place: { at: number; of: number } | undefined) {
   const t = ctx.t;
   const look = stateLook(it, t);
   const n = Number(it.number) || 0;
@@ -170,11 +170,11 @@ function runGroupRow(s: PanelState, ui: Ui, ctx: ScopeContext, g: RunGroup, idx:
   // failed or runs.
   const jobs = runs.map((r) => {
     const look = stateLook(r, t);
-    const id = Number(r.number) || 0;
+    const id = r.runId || "";
     const row = ui.row([
       ui.icon(look.icon, { key: "ic", size: "small", tone: look.tone as Tone, placeholder: look.label }),
       ui.text(clip(sanitizeText(r.workflow || r.title), 32), { key: "name", size: "small", tone: look.tone === "success" ? "muted" : look.tone as Tone }),
-    ], { key: safeKey("run", String(r.number)), size: "small", gap: 4, onTap: ["openItem", "run", id] });
+    ], { key: safeKey("run", id), size: "small", gap: 4, onTap: ["openItem", "run", id] });
     row.contextMenu("forge-run", String(id));
     return row;
   });
@@ -186,7 +186,7 @@ function runGroupRow(s: PanelState, ui: Ui, ctx: ScopeContext, g: RunGroup, idx:
   // failed alone; an older one is told by its red.
   const failed = latestFail ? runs.find(isFailedRun) : null;
   if (failed) {
-    const id = Number(failed.number) || 0;
+    const id = failed.runId || "";
     kids.push(ui.wrap([
       ui.button(t("Send failed logs to session"), {
         key: "logs",
@@ -298,7 +298,7 @@ function renderItemHeader(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeIte
     if (it.kind === "pr") {
       menu.unshift(ui.menuItem(t("New session in a worktree…"), { key: "session", onTap: ["newPrSession", Number(item.number) || 0] }));
       const ops = Array.isArray(detail.ops) ? detail.ops : [];
-      if (ops.includes("pr_merge") && String(item.state).toUpperCase() === "OPEN") {
+      if (ops.includes("pr-merge") && String(item.state).toUpperCase() === "OPEN") {
         menu.unshift(ui.menuItem(t("Merge…"), { key: "merge", disabled: Boolean(s.busy), onTap: ["askMerge", false] }));
       }
     }
@@ -319,8 +319,8 @@ function renderItemHeader(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeIte
 // runHeaderAction is the action a run's header offers, or null.
 function runHeaderAction(s: PanelState, ui: Ui, t: Translator, item: ForgeItem, detail: ForgeServiceViewResponse) {
   const ops = Array.isArray(detail.ops) ? detail.ops : [];
-  if (!ops.includes("run_rerun")) return null;
-  const n = Number(item.number) || 0;
+  if (!ops.includes("run-rerun")) return null;
+  const n = item.runId || "";
   const busy = Boolean(s.busy);
   if (item.state !== "completed") {
     return ui.button(t("Cancel run"), { key: "act-cancel", icon: "square", variant: "outline", size: "small", weight: "medium", disabled: busy, onTap: ["cancelRun", n] });
@@ -403,7 +403,7 @@ function stepLook(st: ForgeStep, t: Translator): { icon: string; tone: Tone; lab
 
 function itemActions(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState, detail: ForgeServiceViewResponse) {
   const t = ctx.t;
-  const item = detail.item || {};
+  const item = detail.item || { kind: it.kind };
   const busy = Boolean(s.busy);
   const ops = Array.isArray(detail.ops) ? detail.ops : [];
   const n = Number(item.number) || 0;
@@ -431,10 +431,10 @@ function itemActions(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemStat
     }
   } else if (it.kind === "issue") {
     btns.push(ui.button(t("Start a session on it…"), { key: "act-start", variant: "primary", tone: "success", weight: "semibold", size: "small", onTap: ["startOnIssue"] }));
-  } else if (it.kind === "run" && ops.includes("run_rerun") && item.state === "completed" && isFailedRun(item)) {
+  } else if (it.kind === "run" && ops.includes("run-rerun") && item.state === "completed" && isFailedRun(item)) {
     // Cancelling and running again are in the header; a failure's logs
     // going to a session is what its page leads with.
-    btns.push(ui.button(t("Send failed logs to session"), { key: "act-logs", icon: "sparkles", variant: "primary", tone: "success", weight: "semibold", size: "small", disabled: busy, onTap: ["sendFailedLogs", n] }));
+    btns.push(ui.button(t("Send failed logs to session"), { key: "act-logs", icon: "sparkles", variant: "primary", tone: "success", weight: "semibold", size: "small", disabled: busy, onTap: ["sendFailedLogs", item.runId] }));
   }
   return btns.length > 0 ? ui.wrap(btns, { key: "item-actions", gap: 6 }) : null;
 }
@@ -460,7 +460,7 @@ function renderComposer(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemS
   if (it.kind === "pr") {
     btns.push(ui.menu(t("Review"), [
       ui.menuItem(t("Approve"), { key: "approve", disabled: busy, onTap: ["review", "approve"] }),
-      ui.menuItem(t("Request changes"), { key: "request", disabled: busy, onTap: ["review", "request_changes"] }),
+      ui.menuItem(t("Request changes"), { key: "request", disabled: busy, onTap: ["review", "request-changes"] }),
       ui.menuItem(t("Comment as a review"), { key: "comment", disabled: busy, onTap: ["review", "comment"] }),
     ], { key: "cmp-review", variant: "ghost", placeholder: t("Review") }));
   }
@@ -501,7 +501,7 @@ function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState
       ], { key: "item-none-pad", gap: 0 }),
     ], { key: "item-none-col", gap: 8 });
   } else {
-    const item = detail.item || {};
+    const item = detail.item || { kind: it.kind };
     const look = stateLook(item, t);
     // A run says how long it has run, or ran.
     const ran = it.kind === "run" ? took(item.started, item.state === "completed" ? item.updated : "", t) : "";

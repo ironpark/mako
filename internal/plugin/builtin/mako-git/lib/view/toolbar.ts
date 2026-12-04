@@ -209,8 +209,8 @@ export function renderToolbar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode 
     moreItems.push(
       ui.divider({ key: "more-div-wt" }),
       ui.menuItem(mergeLabel, { key: "wt-merge", disabled: busy, onTap: ["worktreeOp", "merge"] }),
-      ui.menuItem(t("Open a pull request"), { key: "wt-pr", disabled: busy, onTap: ["worktreeOp", "pull_request"] }),
-      ui.menuItem(t("Remove worktree"), { key: "wt-remove", tone: "danger", disabled: busy, onTap: ["worktreeOp", "remove_worktree"] }),
+      ui.menuItem(t("Open a pull request"), { key: "wt-pr", disabled: busy, onTap: ["worktreeOp", "pull-request"] }),
+      ui.menuItem(t("Remove worktree"), { key: "wt-remove", tone: "danger", disabled: busy, onTap: ["worktreeOp", "remove-worktree"] }),
     );
   }
 

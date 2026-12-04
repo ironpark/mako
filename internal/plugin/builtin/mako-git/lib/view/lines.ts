@@ -265,12 +265,12 @@ function statusButton(ui: Ui, key: string, look: IconTone, label: string, onTap:
 
 // reviewLook is how a pull request's review decision shows, null for none.
 function reviewLook(review: string | undefined): (IconTone & { labelKey: string }) | null {
-  switch (String(review || "").toUpperCase()) {
-    case "APPROVED":
+  switch (review) {
+    case "approved":
       return { icon: "check", tone: "success", labelKey: "Approved" };
-    case "CHANGES_REQUESTED":
+    case "changes-requested":
       return { icon: "file-diff", tone: "danger", labelKey: "Changes requested" };
-    case "REVIEW_REQUIRED":
+    case "review-required":
       return { icon: "clock", tone: "warning", labelKey: "Review required" };
     default:
       return null;
@@ -282,7 +282,7 @@ function reviewLook(review: string | undefined): (IconTone & { labelKey: string 
 function renderPRRow(pr: ForgePR, picked: boolean, ui: Ui, t: Translator) {
   const n = pr.number;
   const params = n === undefined ? undefined : { number: n };
-  const pi = prIconInfo(pr.draft && pr.state === "OPEN" ? "DRAFT" : pr.state);
+  const pi = prIconInfo(pr.draft && pr.state === "open" ? "DRAFT" : pr.state);
   const title = truncateRunes(sanitizeText(pr.title || ""), 60);
   const btn = ui.button(`#${n} ${title}`.trim(), {
     key: `forge-pr-${n}`,
@@ -296,8 +296,8 @@ function renderPRRow(pr: ForgePR, picked: boolean, ui: Ui, t: Translator) {
     onTap: ["pickPR", n],
   });
   const badges: UiBadge[] = [];
-  if (pr.state === "MERGED") badges.push({ text: t("Merged"), tone: "accent", variant: "soft" });
-  else if (pr.state === "CLOSED") badges.push({ text: t("Closed"), tone: "danger", variant: "soft" });
+  if (pr.state === "merged") badges.push({ text: t("Merged"), tone: "accent", variant: "soft" });
+  else if (pr.state === "closed") badges.push({ text: t("Closed"), tone: "danger", variant: "soft" });
   else if (pr.draft) badges.push({ text: t("Draft"), tone: "muted", variant: "soft" });
   if (pr.base) badges.push({ text: t("into {base}", { base: truncateRunes(sanitizeText(pr.base), 24) }), tone: "muted", variant: "soft" });
   if (pr.fork && pr.headOwner) {
@@ -379,9 +379,9 @@ export function renderForgeLine(s: PanelState, ui: Ui, ctx: ScopeContext): UiNod
     const tip = f.runHead
       ? t("{count} runs of {head}", { count: f.runs, head: shortHash(f.runHead) })
       : t("Actions");
-    const runId = Number(f.runId || f.runNumber) || 0;
+    const runId = f.runId;
     parts.push(statusButton(ui, "forge-runs", roll, t(roll.labelKey),
-      runId > 0 ? ["openItem", "run", runId] : ["setView", t("Actions")], tip));
+      runId ? ["openItem", "run", runId] : ["setView", t("Actions")], tip));
   }
 
   // The default branch is where pull requests go, not one to open them from.

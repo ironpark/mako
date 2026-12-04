@@ -9,7 +9,6 @@ import type {
   ForgeBranchPullRequest,
   ForgeCheckEntry,
   ForgeCommentEntry,
-  ForgeDoneEvent,
   ForgeItemEntry,
   ForgeServiceBranchStatusResponse,
   ForgeServiceDiffRequest,
@@ -25,8 +24,8 @@ import type {
   ForgeServiceViewRequest,
   ForgeServiceViewResponse,
   ForgeStepEntry,
+  GitOperation,
   GitCommitEntry,
-  GitDoneEvent,
   GitFileEntry,
   GitServiceDraftTextRequest,
   GitServiceDraftTextResponse,
@@ -46,7 +45,6 @@ import type {
   Mako,
   ScopeContext,
   Session,
-  SessionEvent,
   TickEvent,
   Tone,
   Ui,
@@ -62,7 +60,6 @@ export type {
   ForgeBranchPullRequest,
   ForgeCheckEntry,
   ForgeCommentEntry,
-  ForgeDoneEvent,
   ForgeItemEntry,
   ForgeServiceBranchStatusResponse,
   ForgeServiceDiffRequest,
@@ -79,7 +76,6 @@ export type {
   ForgeServiceViewResponse,
   ForgeStepEntry,
   GitCommitEntry,
-  GitDoneEvent,
   GitFileEntry,
   GitServiceDraftTextRequest,
   GitServiceDraftTextResponse,
@@ -99,7 +95,6 @@ export type {
   Mako,
   ScopeContext,
   Session,
-  SessionEvent,
   TickEvent,
   Tone,
   Ui,
@@ -120,7 +115,7 @@ export type ForgePR = ForgeBranchPullRequest;
 export type Translator = (key: string, params?: Record<string, string | number | boolean>) => string;
 
 export type PanelView = "changes" | "history" | "prs" | "issues" | "actions";
-export type DiffScope = "uncommitted" | "latest_turn" | "commits" | "branch";
+export type DiffScope = "uncommitted" | "latest-turn" | "commits" | "branch";
 export type ForgeKind = "pr" | "issue" | "run";
 export type ForgeFilter = "open" | "closed" | "all";
 export type MergeMethod = "merge" | "squash" | "rebase";
@@ -173,7 +168,7 @@ export interface AutoFixRecord {
   prAuthor: string;
   prFork: boolean;
   prAssociation: string;
-  runId: number;
+  runId: string;
   runHead: string;
   enabled: boolean;
   autoEnabled: boolean;
@@ -198,6 +193,7 @@ export interface AutoFixRecord {
   lastHandledCiKey: string;
   handledCommentKeys: string[];
   baselinePending: boolean;
+  waitingSessionIds?: string[];
   activeSessionId: string;
   activeSessionName: string;
   pendingRequestId: string;
@@ -238,16 +234,17 @@ export interface CommitSelectionState {
   err: string;
 }
 
-export interface AuthRetryInfo {
-  req: Record<string, unknown>;
-  label: string;
-  meta: Record<string, unknown>;
+export interface GitAuthRetry {
+  op: "fetch" | "pull" | "push" | "pull-request";
+  rebase: boolean;
+  worktree: boolean;
 }
 
 export interface PanelNote {
+  at?: number;
   text: string;
   err: boolean;
-  authRetry: AuthRetryInfo | null;
+  authRetry: GitAuthRetry | null;
 }
 
 export interface SectionOpenState {
@@ -288,6 +285,7 @@ export interface ForgeListEntry {
 
 export interface ForgeItemState {
   kind: ForgeKind;
+  runId?: string;
   number: number;
   detail: ForgeServiceViewResponse | null;
   err: string;
@@ -298,6 +296,7 @@ export interface ForgeItemState {
 
 export interface KeptForgeItem {
   kind: ForgeKind;
+  runId?: string;
   number: number;
   detail: ForgeServiceViewResponse;
   at: number;
@@ -427,7 +426,7 @@ export interface MergeDialog {
 
 export interface ConfirmDialog {
   kind: "confirm";
-  op: string;
+  op: GitOperation | "generate_commit_message";
   forge?: boolean;
   paths?: string[];
   branch?: string;
@@ -452,7 +451,7 @@ export interface AuthDialog {
   kind: "auth";
   username: string;
   save: boolean;
-  retry?: AuthRetryInfo | null;
+  retry?: GitAuthRetry | null;
   err?: string;
 }
 
@@ -548,7 +547,7 @@ export interface PanelState {
   viewedOpen?: boolean;
   guideOpen?: Record<string, boolean>;
   descOpen?: boolean | null;
-  watched?: boolean;
-  watchKey?: string;
+  revalidateForge?: boolean;
+  otherAutoFixEnabled?: boolean;
   toJSON?: () => Record<string, unknown>;
 }

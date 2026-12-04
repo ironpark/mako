@@ -1,9 +1,15 @@
 id = "mako-git"
 version = "2.0.0"
 publisher = "mako"
-api = 1
+api = 2
 entry = "main.ts"
 permissions = ["git:read", "git:write", "forge:read", "forge:write", "storage", "sessions:read", "sessions:write", "agents:ask"]
+
+[[contributes.events]]
+id = "autofix-sessions"
+topics = ["session.status", "session.ended", "session.turnCompleted"]
+wake = true
+optional = true
 
 [[contributes.block]]
 id = "panel"

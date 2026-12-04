@@ -3,20 +3,8 @@
 // details in parallel while preserving previous view data on transient errors.
 
 import type {
-  ForgeServiceBranchStatusRequest,
-  GitServiceWatchRequest,
-  GitServiceWatchResponse,
-} from "@mako/plugin";
-import type {
   FolderSession,
-  ForgeServiceBranchStatusResponse,
-  GitServiceHistoryRequest,
   GitServiceHistoryResponse,
-  GitServiceScopedChangesRequest,
-  GitServiceScopedChangesResponse,
-  GitServiceShowCommitRequest,
-  GitServiceShowCommitResponse,
-  GitServiceStatusRequest,
   GitServiceStatusResponse,
   Mako,
   PanelState,
@@ -24,12 +12,9 @@ import type {
 } from "./types.js";
 import {
   POLL_SECONDS,
+  createAutoFix,
   autoFixAvailable,
-  evaluateAutoFix,
-  evaluateOtherPRs,
-  hasEnabledAutoFixForPRs,
   isPrOpen,
-  loadAutoFixState,
 } from "./autofix.js";
 import { loadForge } from "./forge.js";
 import {
@@ -42,58 +27,21 @@ import {
   resetForNewRepo,
 } from "./state.js";
 
-function callGitWatch(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  req: GitServiceWatchRequest = {},
-): Promise<GitServiceWatchResponse> {
-  if (ctx && ctx.git && typeof ctx.git.watch === "function") {
-    return ctx.git.watch(req);
-  }
-  return mako.git.watch({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
+// Drafts and navigation requests are shared by the panels of one activation.
+export function createPanelRuntime(mako: Mako) {
+  return {
+    mako,
+    autoFix: createAutoFix(mako),
+    commitDrafts: new Map<string, string>(),
+    pendingOpens: new Map<string, { arg: string; at: number }>(),
+  };
 }
 
-function callGitStatus(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  req: GitServiceStatusRequest = {},
-): Promise<GitServiceStatusResponse> {
-  if (ctx && ctx.git && typeof ctx.git.status === "function") {
-    return ctx.git.status(req);
-  }
-  return mako.git.status({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
-}
+export type PanelRuntime = ReturnType<typeof createPanelRuntime>;
 
-function callGitScopedChanges(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  req: GitServiceScopedChangesRequest = {},
-): Promise<GitServiceScopedChangesResponse> {
-  if (ctx && ctx.git && typeof ctx.git.scopedChanges === "function") {
-    return ctx.git.scopedChanges(req);
-  }
-  return mako.git.scopedChanges({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
-}
-
-// Shared per-folder commit draft cache so multiple concurrent viewers on the
-// same folder keep their commit draft even when using distinct viewer instances
-// to follow different turn sessions.
-const folderCommitDrafts = new Map<string, string>();
-
-export function setFolderCommitDraft(scopeKey: string | null | undefined, message: string): void {
-  const key = String(scopeKey || "");
-  if (!key) return;
-  if (message) {
-    folderCommitDrafts.set(key, message);
-  } else {
-    folderCommitDrafts.delete(key);
-  }
-}
-
-export function getFolderCommitDraft(scopeKey: string | null | undefined): string {
-  const key = String(scopeKey || "");
-  if (!key) return "";
-  return folderCommitDrafts.get(key) || "";
+export function setFolderCommitDraft(runtime: PanelRuntime, scopeKey: string, message: string): void {
+  if (message) runtime.commitDrafts.set(scopeKey, message);
+  else runtime.commitDrafts.delete(scopeKey);
 }
 
 function viewerActiveSessionHint(ctx: ScopeContext | null | undefined): string {
@@ -119,39 +67,6 @@ export function effectiveTurnSession(
   return "";
 }
 
-function callGitHistory(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  req: GitServiceHistoryRequest = {},
-): Promise<GitServiceHistoryResponse> {
-  if (ctx && ctx.git && typeof ctx.git.history === "function") {
-    return ctx.git.history(req);
-  }
-  return mako.git.history({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
-}
-
-function callGitShowCommit(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  req: GitServiceShowCommitRequest = {},
-): Promise<GitServiceShowCommitResponse> {
-  if (ctx && ctx.git && typeof ctx.git.showCommit === "function") {
-    return ctx.git.showCommit(req);
-  }
-  return mako.git.showCommit({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
-}
-
-function callForge(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  req: ForgeServiceBranchStatusRequest = {},
-): Promise<ForgeServiceBranchStatusResponse> {
-  if (ctx && ctx.forge && typeof ctx.forge.branchStatus === "function") {
-    return ctx.forge.branchStatus(req);
-  }
-  return mako.forge.branchStatus({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
-}
-
 function errMsg(err: unknown): string {
   if (err && typeof err === "object" && "message" in err && (err as { message?: unknown }).message) {
     return String((err as { message?: unknown }).message);
@@ -162,9 +77,6 @@ function errMsg(err: unknown): string {
 // BRANCH_PENDING_POLL_SECONDS is how often the host reloads while any check
 // or run of a branch is pending (matching the host's minimum refresh cadence).
 export const BRANCH_PENDING_POLL_SECONDS = 15;
-const PENDING_BRANCH_SEEN_MS = 2 * 60_000;
-const pendingBranchScopes = new Map<string, number>();
-
 export function hasPendingBranchChecks(s: Pick<PanelState, "forge"> | null | undefined): boolean {
   const f = s && s.forge;
   if (!f) return false;
@@ -176,30 +88,8 @@ export function hasPendingBranchChecks(s: Pick<PanelState, "forge"> | null | und
   );
 }
 
-export function anyPendingBranchChecks(scopeKey?: string): boolean {
-  const now = Date.now();
-  let active = false;
-  for (const [key, at] of pendingBranchScopes) {
-    if (now - at < PENDING_BRANCH_SEEN_MS) {
-      if (scopeKey === undefined || key === String(scopeKey)) active = true;
-    } else {
-      pendingBranchScopes.delete(key);
-    }
-  }
-  return active;
-}
-
-function recordPendingBranchChecks(s: PanelState, ctx: ScopeContext | null | undefined): void {
-  const key = (ctx && ctx.scopeKey) || "";
-  if (!key) return;
-  if (hasPendingBranchChecks(s)) {
-    pendingBranchScopes.set(key, Date.now());
-  } else {
-    pendingBranchScopes.delete(key);
-  }
-}
-
-export function forgePollTTL(
+function forgePollTTL(
+  autoFix: PanelRuntime["autoFix"],
   s: Pick<PanelState, "forge" | "autofix"> | null | undefined,
   ctx: ScopeContext | null | undefined,
 ): number {
@@ -208,40 +98,33 @@ export function forgePollTTL(
   // a little shorter than the polling, and taken before the read.
   const autoFixActive = Boolean(
     (s && s.autofix && s.autofix.enabled)
-    || (s && s.forge && hasEnabledAutoFixForPRs(ctx, s.forge.prs)),
+    || (s && s.forge && autoFix.hasEnabledAutoFixForPRs(ctx, s.forge.prs)),
   );
   return runsActive ? 10_000 : (autoFixActive ? (POLL_SECONDS - 5) * 1000 : 60_000);
 }
 
-export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): Promise<void> {
+export async function loadPanel(s: PanelState, ctx: ScopeContext, runtime: PanelRuntime): Promise<void> {
+  const { autoFix } = runtime;
+  if (String(s.diffScope) === "latest_turn") s.diffScope = "latest-turn";
   attachStateSerializer(s);
   rememberLocale(s, ctx);
   expireNote(s);
-  const sharedDraft = getFolderCommitDraft(ctx && ctx.scopeKey);
+  const sharedDraft = runtime.commitDrafts.get(ctx.scopeKey);
   if (!s.message && sharedDraft) {
     s.message = sharedDraft;
   } else if (s.message && !sharedDraft) {
-    setFolderCommitDraft(ctx && ctx.scopeKey, s.message);
+    setFolderCommitDraft(runtime, ctx.scopeKey, s.message);
   }
   const rs = asRuntimeState(s);
   const light = Boolean(rs.lightLoad) && Boolean(s.status) && !s.status?.notRepo;
   rs.lightLoad = false;
   if (light) {
-    const asked: Promise<void>[] = [loadForge(s, ctx, mako, true)];
+    const asked: Promise<void>[] = [loadForge(s, ctx, runtime, true)];
     if (s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
-      asked.push(loadCommitDetail(s, ctx, mako, s.commit.hash));
+      asked.push(loadCommitDetail(s, ctx, s.commit.hash));
     }
     await Promise.all(asked);
-    recordPendingBranchChecks(s, ctx);
     return;
-  }
-
-  // Register an idempotent instance-bound watch so worktree/HEAD/index changes
-  // automatically trigger a reload from the host.
-  try {
-    await callGitWatch(ctx, mako, {});
-  } catch {
-    // Non-repo folders or unavailable watch should still surface status cleanly.
   }
 
   const diffScope = s.diffScope || "uncommitted";
@@ -253,15 +136,15 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
 
   // Always fetch uncommitted status for toolbar metadata and the Uncommitted
   // scope so s.diffScope remains the single source of truth.
-  const statusPromise = callGitStatus(ctx, mako, fresh ? { base: "", fresh: true } : { base: "" });
-  const historyPromise = callGitHistory(ctx, mako, { max: 500, known: knownFingerprint });
-  const scopedPromise = (diffScope === "latest_turn" || diffScope === "branch")
-    ? callGitScopedChanges(ctx, mako, diffScope === "latest_turn"
-      ? { diffScope: "latest_turn", sessionId: effectiveTurnSession(s, ctx), fresh }
+  const statusPromise = ctx.git.status(fresh ? { base: "", fresh: true } : { base: "" });
+  const historyPromise = ctx.git.history({ max: 500, known: knownFingerprint });
+  const scopedPromise = (diffScope === "latest-turn" || diffScope === "branch")
+    ? ctx.git.scopedChanges(diffScope === "latest-turn"
+      ? { diffScope: "latest-turn", sessionId: effectiveTurnSession(s, ctx), fresh }
       : { diffScope: "branch", base: requestedBase || "auto", fresh })
     : null;
   const branchCommitsPromise = diffScope === "commits"
-    ? callGitHistory(ctx, mako, { max: 100, base: "auto" })
+    ? ctx.git.history({ max: 100, base: "auto" })
     : null;
 
   const [statusRes, historyRes, scopedRes, branchCommitsRes] = await Promise.allSettled([
@@ -281,8 +164,8 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
       // Discard status/history queried with the previous repo's base/fingerprint
       // and re-fetch cleanly for the new repository.
       const [nextStatusRes, nextHistoryRes] = await Promise.allSettled([
-        requestedBase ? callGitStatus(ctx, mako, { base: "" }) : Promise.resolve(st),
-        callGitHistory(ctx, mako, { max: 500, known: "" }),
+        requestedBase ? ctx.git.status({ base: "" }) : Promise.resolve(st),
+        ctx.git.history({ max: 500, known: "" }),
       ]);
       if (nextStatusRes.status === "fulfilled") {
         st = nextStatusRes.value || st;
@@ -345,26 +228,9 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
     s.historyErr = errMsg(effectiveHistoryRes.reason);
   }
 
-  if (diffScope === "latest_turn" || diffScope === "branch") {
+  if (diffScope === "latest-turn" || diffScope === "branch") {
     if (scopedRes.status === "fulfilled" && scopedRes.value) {
-      let sc = scopedRes.value;
-      // Legacy hosts without GitScopedHost can still serve explicit base diffs
-      // via git.status({ base }) when the worktree base toggle selected Branch.
-      if (diffScope === "branch" && requestedBase && sc.disabledReason && !sc.resolvedBase) {
-        try {
-          const legacyBase = await callGitStatus(ctx, mako, { base: requestedBase, fresh });
-          sc = {
-            root: legacyBase.root || "",
-            branch: legacyBase.branch || "",
-            diffScope: "branch",
-            resolvedBase: requestedBase,
-            files: Array.isArray(legacyBase.files) ? legacyBase.files : [],
-          };
-        } catch {
-          // Keep the original scoped response if legacy base status also fails.
-        }
-      }
-      s.scoped = sc;
+      s.scoped = scopedRes.value;
       s.scopedErr = "";
     } else if (scopedRes.status === "rejected") {
       s.scoped = null;
@@ -412,7 +278,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
     const branch = s.status.branch;
     const headHash = (s.history && s.history.current) || "";
     const forgeKey = `${s.status.root}\0${branch}\0${headHash}\0${s.status.ahead}\0${s.status.behind}`;
-    const ttl = forgePollTTL(s, ctx);
+    const ttl = forgePollTTL(autoFix, s, ctx);
     const now = Date.now();
     const force = Boolean(s.forgeForce);
     forcedForge = force;
@@ -421,7 +287,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
       s.forgeForce = false;
       const askedAt = Date.now();
       followups.push(
-        callForge(ctx, mako, { branch })
+        ctx.forge.branchStatus({ branch })
           .then((res) => {
             if (s.forgeBranch !== branch) s.prPick = 0;
             s.forgeKey = forgeKey;
@@ -436,7 +302,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
               hasPr: Boolean(res.hasPr),
               prNumber: Number(res.prNumber) || 0,
               prTitle: res.prTitle || "",
-              prState: res.prState || "",
+              prState: res.prState,
               prChecks: res.prChecks || "",
               // prs are every pull request of the branch, the one the forge
               // picked for it (primaryNumber) first; the pr fields above are
@@ -448,9 +314,7 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
               prAssociation: res.prAssociation || "",
               runs: Number(res.runs) || 0,
               runsState: res.runsState || "",
-              runNumber: Number(res.runNumber) || 0,
-              // runId is exact past 32 bits, as GitHub's run IDs are.
-              runId: Number(res.runId) || Number(res.runNumber) || 0,
+              runId: res.runId,
               runHead: res.runHead || "",
               url: res.url || "",
             } : null;
@@ -480,19 +344,18 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
   if (s.status && !s.status.notRepo && s.status.root) {
     // The forge's list or item the panel shows, read as it goes stale. What
     // the open command asked for is taken up as it starts, a commit among it.
-    followups.push(loadForge(s, ctx, mako));
+    followups.push(loadForge(s, ctx, runtime));
   }
   if (s.commit && s.commit.hash && !s.commit.info && !s.commit.err) {
-    followups.push(loadCommitDetail(s, ctx, mako, s.commit.hash));
+    followups.push(loadCommitDetail(s, ctx, s.commit.hash));
   }
   if (diffScope === "commits" && s.scopeCommitHash && (!s.scopeCommit || s.scopeCommit.hash !== s.scopeCommitHash || (!s.scopeCommit.info && !s.scopeCommit.err))) {
-    followups.push(loadScopeCommitDetail(s, ctx, mako, s.scopeCommitHash));
+    followups.push(loadScopeCommitDetail(s, ctx, s.scopeCommitHash));
   }
 
   if (followups.length > 0) {
     await Promise.all(followups);
   }
-  recordPendingBranchChecks(s, ctx);
 
   // Link the pull request's Auto-fix record, and send a fix when it is on and
   // a check failed or a review comment came. A forced refresh reads the pull
@@ -501,22 +364,22 @@ export async function loadPanel(s: PanelState, ctx: ScopeContext, mako: Mako): P
   // record: those on are looked at too, though the panel shows another.
   if (s.forge && s.forge.hasPr && Number(s.forge.prNumber) > 0 && autoFixAvailable(ctx)) {
     const prNumber = Number(s.forge.prNumber);
-    const af = await loadAutoFixState(s, ctx, mako, prNumber, {
+    const af = await autoFix.loadAutoFixState(s, ctx, prNumber, {
       applyDefault: isPrOpen(s.forge.prState) && prNumber === s.forge.primaryNumber,
     });
     if (af && af.enabled) {
-      await evaluateAutoFix(s, ctx, mako, { manual: false, fresh: forcedForge });
+      await autoFix.evaluateAutoFix(s, ctx, { manual: false, fresh: forcedForge });
     }
-    await evaluateOtherPRs(s, ctx, mako, { fresh: forcedForge });
+    await autoFix.evaluateOtherPRs(s, ctx, { fresh: forcedForge });
   } else {
     s.autofix = null;
   }
+  s.otherAutoFixEnabled = autoFix.hasEnabledAutoFixForPRs(ctx, s.forge?.prs);
 }
 
 export async function loadCommitDetail(
   s: PanelState,
   ctx: ScopeContext,
-  mako: Mako,
   hash: string,
 ): Promise<void> {
   const h = String(hash || "");
@@ -526,7 +389,7 @@ export async function loadCommitDetail(
   }
   s.commit = { hash: h, info: null, loading: true, err: "" };
   try {
-    const info = await callGitShowCommit(ctx, mako, { hash: h });
+    const info = await ctx.git.showCommit({ hash: h });
     if (s.commit.hash !== h) return;
     s.commit = {
       hash: h,
@@ -548,7 +411,6 @@ export async function loadCommitDetail(
 export async function loadScopeCommitDetail(
   s: PanelState,
   ctx: ScopeContext,
-  mako: Mako,
   hash: string,
 ): Promise<void> {
   const h = String(hash || "");
@@ -558,7 +420,7 @@ export async function loadScopeCommitDetail(
   }
   s.scopeCommit = { hash: h, info: null, loading: true, err: "" };
   try {
-    const info = await callGitShowCommit(ctx, mako, { hash: h });
+    const info = await ctx.git.showCommit({ hash: h });
     if (s.scopeCommitHash !== h) return;
     s.scopeCommit = {
       hash: h,

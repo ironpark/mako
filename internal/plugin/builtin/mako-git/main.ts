@@ -1,119 +1,72 @@
-// Bundled first-party source control plugin (mako-git).
-// The window's source control tab: a folder's work tree (changes, commit,
-// stashes, branches, history) and its repository's forge (pull requests,
-// issues, Actions runs, and pull request Auto-fix) in one panel, tabbed
-// compact or standalone wide, in English and Korean, its git and forge
-// operations asynchronous.
-
-import type {
-  ForgeDoneEvent,
-  GitDoneEvent,
-  Mako,
-  Plugin,
-  ScopeContext,
-  SessionEvent,
-  TickEvent,
-  Ui,
-} from "@mako/plugin";
-import type { PanelState } from "./lib/types.js";
+// Source control for a folder, including its work tree, forge, and PR Auto-fix.
+import type { BlockContext, BlockSubscription, Plugin, PluginEvent, ScopeContext } from "@mako/plugin";
 import { createActions } from "./lib/actions.js";
-import {
-  POLL_SECONDS,
-  anyAutoFixEnabled,
-  createAutoFixEventHandlers,
-} from "./lib/autofix.js";
-import {
-  BRANCH_PENDING_POLL_SECONDS,
-  anyPendingBranchChecks,
-  loadPanel,
-} from "./lib/data.js";
-import { FORGE_POLL_SECONDS, REVALIDATE_SECONDS, forgeShown } from "./lib/forge.js";
+import { POLL_SECONDS, autoFixAvailable } from "./lib/autofix.js";
+import { BRANCH_PENDING_POLL_SECONDS, createPanelRuntime, hasPendingBranchChecks, loadPanel, setFolderCommitDraft } from "./lib/data.js";
+import { FORGE_KINDS, FORGE_POLL_SECONDS, REVALIDATE_SECONDS, hasForge } from "./lib/forge.js";
 import { catalog } from "./lib/i18n.js";
-import { NOTE_KEEP_SECONDS, forgeRevalidating, initialState, noteExpiring } from "./lib/state.js";
+import { NOTE_KEEP_SECONDS, initialState, isRepo } from "./lib/state.js";
+import type { PanelState } from "./lib/types.js";
 import { renderLayout } from "./lib/view/layout.js";
 
-type ActionsBundle = ReturnType<typeof createActions>;
-type AutoFixEventHandlers = ReturnType<typeof createAutoFixEventHandlers>;
-
-let gitDoneHandler: ActionsBundle["handleGitDone"] | null = null;
-let forgeDoneHandler: ActionsBundle["handleForgeDone"] | null = null;
-let autoFixHandlers: AutoFixEventHandlers | null = null;
-let askHandlers: ActionsBundle | null = null;
-
 const plugin: Plugin = {
-  activate(mako: Mako): void {
+  activate(mako) {
     mako.i18n.register(catalog);
-    const actions = createActions(mako);
-    const { on, handleGitDone, handleForgeDone, openCommand } = actions;
-    gitDoneHandler = handleGitDone;
-    forgeDoneHandler = handleForgeDone;
-    askHandlers = actions;
-    autoFixHandlers = createAutoFixEventHandlers(mako);
-    mako.commands.register("open", openCommand);
+    const runtime = createPanelRuntime(mako);
+    const { autoFix } = runtime;
+    const actions = createActions(runtime);
+    mako.commands.register("open", actions.openCommand);
+
+    // A closed origin has no panel state. Finish durable work and notify
+    // other views of the repository without applying the result to another tab.
+    async function fallback(ev: PluginEvent, ctx: ScopeContext): Promise<void> {
+      if (ev.topic !== "job.started" && ev.topic !== "job.completed" && ev.topic !== "job.failed") return;
+      const job = ev.payload;
+      if (job.kind === "agent-start") return autoFix.handleStartJob(job);
+      if (job.kind === "agent-ask") return actions.handleGuideJob(job);
+      if (job.kind !== "git" && job.kind !== "forge") return;
+      if (ev.topic === "job.started") return;
+      const scope = job.origin?.scope || ev.scope || ctx.scopeKey;
+      if (ev.topic === "job.failed" && job.error?.message) {
+        await mako.window.toast({ message: job.error.message });
+      }
+      if (!scope) return;
+      if (job.kind === "git" && job.tag === "commit" && ev.topic === "job.completed") setFolderCommitDraft(runtime, scope, "");
+      mako.blocks.reload("panel", scope);
+    }
+    for (const topic of ["job.started", "job.completed", "job.failed"]) mako.events.on(topic, fallback);
+    for (const topic of ["session.status", "session.ended", "session.turnCompleted"]) {
+      mako.events.on(topic, autoFix.handleSessionEvent);
+    }
+    mako.background?.onTick(autoFix.handleTick);
 
     mako.blocks.register<PanelState>("panel", {
       state: initialState(),
-      // The host reads refresh before each load: the panel polls the pull
-      // request's checks and comments while an Auto-fix is on, the forge
-      // soon after a click showed it as last read, and while a panel shows
-      // its tabs, and loads on Git's changes alone otherwise.
-      get refresh(): number {
-        // A note of what went well goes on the next load, as soon as the
-        // host loads again (15 seconds at the least).
-        if (noteExpiring()) return NOTE_KEEP_SECONDS;
-        if (anyPendingBranchChecks()) return BRANCH_PENDING_POLL_SECONDS;
-        if (anyAutoFixEnabled()) return POLL_SECONDS;
-        // A click showed the forge as last read: what went stale is read
-        // soon, by a timed load, not while the user waits on the click.
-        if (forgeRevalidating()) return REVALIDATE_SECONDS;
-        return forgeShown() ? FORGE_POLL_SECONDS : 0;
+      refresh(state: PanelState, ctx: BlockContext): number {
+        if (state.note.at && state.note.text && !state.note.err && !state.note.authRetry) return NOTE_KEEP_SECONDS;
+        if (!isRepo(state)) return 0;
+        if (hasPendingBranchChecks(state)) return BRANCH_PENDING_POLL_SECONDS;
+        if (state.revalidateForge) return REVALIDATE_SECONDS;
+        if (autoFixAvailable(ctx) && (state.autofix?.enabled || state.otherAutoFixEnabled)) return POLL_SECONDS;
+        return hasForge(state) && FORGE_KINDS[state.view] ? FORGE_POLL_SECONDS : 0;
       },
-      load(s: PanelState, ctx: ScopeContext): Promise<void> {
-        return loadPanel(s, ctx, mako);
+      subscribes(_state: PanelState, ctx: BlockContext): readonly BlockSubscription[] {
+        return ctx.scopeKey ? [{ topic: "git.changed", target: ctx.scopeKey, reload: true }] : [];
       },
-      render(s: PanelState, ui: Ui, ctx: ScopeContext) {
-        return renderLayout(s, ui, ctx);
+      load: (state, ctx) => loadPanel(state, ctx, runtime),
+      render: renderLayout,
+      on: actions.on,
+      async onEvent(state: PanelState, ctx: BlockContext, ev: PluginEvent): Promise<void> {
+        if (ev.topic !== "job.started" && ev.topic !== "job.completed" && ev.topic !== "job.failed") return;
+        const job = ev.payload;
+        switch (job.kind) {
+          case "git": return actions.handleGitJob(state, ctx, job);
+          case "forge": return actions.handleForgeJob(state, ctx, job);
+          case "agent-ask": return actions.handleGuideJob(job, state, ctx);
+          case "agent-start": return autoFix.handleStartJob(job);
+        }
       },
-      on,
     });
-  },
-
-  on: {
-    gitDone(ev: GitDoneEvent): void {
-      if (typeof gitDoneHandler === "function") {
-        gitDoneHandler(ev);
-      }
-    },
-    forgeDone(ev: ForgeDoneEvent): void | Promise<void> {
-      if (typeof forgeDoneHandler === "function") {
-        return forgeDoneHandler(ev);
-      }
-    },
-    agentStarted(ev: SessionEvent): void | Promise<void> {
-      if (autoFixHandlers) return autoFixHandlers.handleAgentStarted(ev);
-    },
-    agentRefused(ev: SessionEvent): void | Promise<void> {
-      if (autoFixHandlers) return autoFixHandlers.handleAgentRefused(ev);
-    },
-    sessionStatus(ev: SessionEvent): void | Promise<void> {
-      if (autoFixHandlers) return autoFixHandlers.handleSessionEvent(ev);
-    },
-    sessionEnded(ev: SessionEvent): void | Promise<void> {
-      if (autoFixHandlers) return autoFixHandlers.handleSessionEvent(ev);
-    },
-    // A review guide's agent: its answer, or why none.
-    agentAskStarted(ev: SessionEvent): void {
-      if (askHandlers) askHandlers.handleAgentAskStarted(ev);
-    },
-    agentAnswered(ev: SessionEvent): void | Promise<void> {
-      if (askHandlers) return askHandlers.handleAgentAnswered(ev).then(() => undefined);
-    },
-    agentAskFailed(ev: SessionEvent): void {
-      if (askHandlers) askHandlers.handleAgentAskFailed(ev);
-    },
-    tick(ev: TickEvent): void | Promise<void> {
-      if (autoFixHandlers) return autoFixHandlers.handleTick(ev);
-    },
   },
 };
 

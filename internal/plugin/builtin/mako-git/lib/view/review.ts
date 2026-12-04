@@ -88,7 +88,7 @@ function fileRow(s: PanelState, ui: Ui, t: Translator, n: number, f: GitFile, ca
     ui.text(st.letter, { key: "st", variant: "mono", size: "small", tone: st.tone }),
     ui.text(sanitizeText(path), { key: "path", grow: 1, tone: viewed ? "muted" : undefined }),
   );
-  if (canMark && !viewed && f.viewed === "DISMISSED") {
+  if (canMark && !viewed && f.viewed === "dismissed") {
     kids.push(ui.pill(t("Changed since viewed"), { key: "dismissed", variant: "soft", tone: "warning" }));
   }
   if (f.binary) kids.push(ui.text(t("binary"), { key: "bin", size: "small", tone: "faint" }));
@@ -104,7 +104,7 @@ export function renderPrFiles(s: ReviewState, ui: Ui, ctx: ScopeContext, detail:
   const files = Array.isArray(detail.files) ? detail.files : [];
   if (files.length === 0) return [];
   const n = Number(detail.item?.number) || 0;
-  const canMark = n > 0 && (detail.ops || []).includes("file_viewed");
+  const canMark = n > 0 && (detail.ops || []).includes("file-viewed");
   let added = 0;
   let removed = 0;
   for (const f of files) {
@@ -192,7 +192,7 @@ export function renderStack(s: PanelState, ui: Ui, ctx: ScopeContext, detail: Fo
       ui.menuItem(t("Restack and push"), { key: "restack-push", disabled: busy || !isRepo(s), onTap: ["askRestack", true] }),
     ], { key: "stack-restack", variant: "outline", icon: "layers", placeholder: t("Rebase each branch onto the one below it") }),
   ];
-  if (ops.includes("stack_merge") && st.index > 0 && String(detail.item?.state).toUpperCase() === "OPEN") {
+  if (ops.includes("stack-merge") && st.index > 0 && String(detail.item?.state).toUpperCase() === "OPEN") {
     acts.push(ui.button(t("Merge up to #{number}…", { number: me }), {
       key: "stack-merge",
       variant: "outline",
@@ -239,13 +239,13 @@ function guideSection(s: ReviewState, ui: Ui, t: Translator, detail: ForgeServic
   const some = open ? take(budget, sec.files) : [];
   if (some.length > 0 || sec.files.length > 0) {
     const fileRows = some.map((path) => {
-      const f = files.get(path) || { path };
-      const viewed = f.viewed !== undefined && isViewed(s, n, f);
+      const f = files.get(path);
+      const viewed = f?.viewed !== undefined && isViewed(s, n, f);
       const rowKids = [
         ui.icon(viewed ? "check" : "file-text", { key: "ic", size: "small", tone: viewed ? "success" : "muted" }),
         ui.text(sanitizeText(path), { key: "path", grow: 1, size: "small", tone: viewed ? "muted" : undefined }),
       ];
-      if (files.has(path)) rowKids.push(...countTexts(ui, "n", f.added, f.removed));
+      if (f) rowKids.push(...countTexts(ui, "n", f.added, f.removed));
       return ui.row(rowKids, { key: safeKey("gf", path), size: "small", gap: 8, onTap: ["openPrFile", path] });
     });
     if (sec.files.length > some.length) fileRows.push(moreRow(ui, t, "files-more", sec.files.length - some.length, null));

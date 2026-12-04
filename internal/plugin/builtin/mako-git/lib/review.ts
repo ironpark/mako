@@ -215,7 +215,7 @@ export function isViewed(s: PanelState, n: number, f: GitFile): boolean {
   const path = f.path || "";
   const m = marks && Object.prototype.hasOwnProperty.call(marks, path) ? marks[path] : undefined;
   if (m && typeof m === "object") return Boolean(m.val);
-  return f.viewed === "VIEWED";
+  return f.viewed === "viewed";
 }
 
 // settleViewed drops the marks the forge took before a read of it began
@@ -305,7 +305,7 @@ export function guidePrompt(
   diff: string | null | undefined,
   truncated: boolean,
 ): string {
-  const it: ForgeItem = detail.item || {};
+  const it: ForgeItem = detail.item || { kind: "pr" };
   const files = Array.isArray(detail.files) ? detail.files : [];
   const lines = [
     `You are helping a person review pull request #${it.number} before they read its diff. The current directory is a checkout of the pull request's head (${it.headOid || "its last commit"}), and ${oneLine(it.base) || "its base"} is the branch it merges into: read the code around the change wherever that helps you judge it. Do not change any file.`,
@@ -413,7 +413,7 @@ export function readGuide(
 // sectionPrompt is a message for an agent session about one section of a
 // guide, for the user to finish with their question.
 export function sectionPrompt(detail: ForgeServiceViewResponse, sec: GuideSection): string {
-  const it: ForgeItem = detail.item || {};
+  const it: ForgeItem = detail.item || { kind: "pr" };
   const lines = [
     `About pull request #${it.number}, "${sanitizeText(it.title || "")}" (${it.head || ""} into ${it.base || ""}${it.url ? `, ${it.url}` : ""}), this part of it:`,
     "",

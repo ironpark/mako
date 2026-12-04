@@ -14,7 +14,7 @@ function isReadOnlyScope(s: PanelState | null | undefined): boolean {
 
 function scopeFiles(s: PanelState): GitFile[] {
   const scope = s.diffScope || "uncommitted";
-  if (scope === "latest_turn" || scope === "branch") {
+  if (scope === "latest-turn" || scope === "branch") {
     return (s.scoped && Array.isArray(s.scoped.files)) ? s.scoped.files : [];
   }
   if (scope === "commits") {
@@ -202,7 +202,7 @@ export function renderChangesBody(s: PanelState, ui: Ui, ctx: ScopeContext): UiN
     ], { key: "changes-loading-pad", variant: "section", gap: 0 });
   }
 
-  if (scope === "latest_turn" || scope === "branch") {
+  if (scope === "latest-turn" || scope === "branch") {
     if (s.scopedErr && (!s.scoped || !s.scoped.files || s.scoped.files.length === 0)) {
       return ui.card([
         ui.text(sanitizeText(s.scopedErr), { key: "changes-scoped-err", size: "small", tone: "danger" }),
@@ -218,7 +218,7 @@ export function renderChangesBody(s: PanelState, ui: Ui, ctx: ScopeContext): UiN
         ui.text(sanitizeText(s.scoped.disabledReason), { key: "changes-scoped-disabled", size: "small", tone: "muted" }),
       ], { key: "changes-scoped-disabled-pad", variant: "section", gap: 0 });
     }
-    if (scope === "latest_turn" && !s.scoped.hasTurnCheckpoint) {
+    if (scope === "latest-turn" && !s.scoped.hasTurnCheckpoint) {
       return ui.card([
         ui.text(t("No turn checkpoint yet."), { key: "changes-turn-none", size: "small", tone: "muted" }),
       ], { key: "changes-turn-none-pad", variant: "section", gap: 0 });
@@ -359,7 +359,7 @@ function renderScopeBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const active: DiffScope = s.diffScope || "uncommitted";
   const scopes: { id: DiffScope; label: string }[] = [
     { id: "uncommitted", label: t("Uncommitted") },
-    { id: "latest_turn", label: t("Latest turn") },
+    { id: "latest-turn", label: t("Latest turn") },
     { id: "commits", label: t("Commits") },
     { id: "branch", label: t("Branch") },
   ];
@@ -377,7 +377,7 @@ function renderScopeBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode {
   const searchDisabled = (
     (active === "commits" && !s.scopeCommitHash)
     || (active === "branch" && Boolean(s.scopedErr || (s.scoped && s.scoped.diffScope === "branch" && s.scoped.disabledReason)))
-    || (active === "latest_turn" && Boolean(s.scopedErr || (s.scoped && s.scoped.diffScope === "latest_turn" && (!s.scoped.hasTurnCheckpoint || s.scoped.disabledReason))))
+    || (active === "latest-turn" && Boolean(s.scopedErr || (s.scoped && s.scoped.diffScope === "latest-turn" && (!s.scoped.hasTurnCheckpoint || s.scoped.disabledReason))))
   );
   const searchBtn = ui.button("", {
     key: "changes-search",
@@ -400,7 +400,7 @@ function renderScopeContextBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode
 
   const nodes: UiNode[] = [];
 
-  if (scope === "latest_turn") {
+  if (scope === "latest-turn") {
     const sessions: readonly FolderSession[] = Array.isArray(ctx.sessions) ? ctx.sessions : [];
     const activeSid = effectiveTurnSession(s, ctx);
     const metaKids: UiNode[] = [];
@@ -423,7 +423,7 @@ function renderScopeContextBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode
         placeholder: t("Session"),
       }));
     }
-    if (s.scoped && s.scoped.diffScope === "latest_turn" && s.scoped.checkpointTime) {
+    if (s.scoped && s.scoped.diffScope === "latest-turn" && s.scoped.checkpointTime) {
       const age = ago(s.scoped.checkpointTime, t);
       metaKids.push(ui.text(t("Turn · {age}", { age }), {
         key: "turn-age",
@@ -440,7 +440,7 @@ function renderScopeContextBar(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode
         gap: 0,
       }));
     }
-    if (s.scoped && s.scoped.diffScope === "latest_turn" && s.scoped.scopeWarning) {
+    if (s.scoped && s.scoped.diffScope === "latest-turn" && s.scoped.scopeWarning) {
       nodes.push(ui.card([
         ui.row([
           ui.icon("alert-triangle", { key: "warn-ic", size: "small", tone: "warning" }),

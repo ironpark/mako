@@ -1,42 +1,32 @@
-// Event handlers (block `on`) and async `gitDone` handler for mako-git.
+// Panel gestures and origin-routed Git job results.
 
-import type { RunCommandResponse } from "@mako/plugin";
+import type { BlockContext, DiffScope as HostDiffScope, GestureContext, Job } from "@mako/plugin";
 import type {
   AgentOption,
   DiffScope,
   ForgeBranchState,
-  GitDoneEvent,
   GitFile,
+  GitAuthRetry,
   GitServiceDraftTextRequest,
   GitServiceDraftTextResponse,
   GitServiceRunRequest,
-  GitServiceRunResponse,
-  Mako,
   PanelState,
   ScopeContext,
   SectionOpenState,
   Translator,
 } from "./types.js";
-import type { CoreJobMeta, GitAuthRetry, PanelAuthRetry } from "./state.js";
+import type { CoreJobMeta } from "./state.js";
 import {
   MAX_ATTEMPT_CHOICES,
   MAX_BACKGROUND_PRS,
   autoFixAvailable,
-  canEnableAnotherPr,
-  disableAutoFix as turnOffAutoFix,
   enableAutoFix as turnOnAutoFix,
-  evaluateAutoFix,
   formatAgentChoice,
-  hydrateBackgroundRecords,
   isPrOpen,
   listAvailableAgents,
-  loadAutoFixState,
   readAutoFixDefault,
-  resetAutoFix as startAttemptsAgain,
-  saveAutoFixState,
-  wakeViews,
 } from "./autofix.js";
-import { effectiveTurnSession, setFolderCommitDraft } from "./data.js";
+import { type PanelRuntime, effectiveTurnSession, setFolderCommitDraft } from "./data.js";
 import { lastLines, shortHash } from "./i18n.js";
 import { createForgeActions, openItem, openPrDialog } from "./forge.js";
 import {
@@ -57,57 +47,8 @@ import {
   setBusy,
   setNote,
   settleBusy,
-  translator,
 } from "./state.js";
 import { buildGitTree, dirGroups, findTreeItem, itemPaths } from "./tree.js";
-
-function callGitRun(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  req: GitServiceRunRequest = {},
-): Promise<GitServiceRunResponse> {
-  if (ctx && ctx.git && typeof ctx.git.run === "function") {
-    return ctx.git.run(req);
-  }
-  return mako.git.run({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
-}
-
-function callGitDraftText(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  req: GitServiceDraftTextRequest = {},
-): Promise<GitServiceDraftTextResponse> {
-  if (ctx && ctx.git && typeof ctx.git.draftText === "function") {
-    return ctx.git.draftText(req);
-  }
-  return mako.git.draftText({ target: { scope: ctx ? ctx.scopeKey : "" }, ...req });
-}
-
-function sendStringIntent(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  uiMethod: "copy" | "toast",
-  cmdId: string,
-  arg: string,
-): Promise<RunCommandResponse> {
-  if (ctx && ctx.ui && typeof ctx.ui[uiMethod] === "function") {
-    return ctx.ui[uiMethod](arg);
-  }
-  return mako.commands.runCommand({ id: cmdId, arg });
-}
-
-function sendObjectIntent(
-  ctx: ScopeContext | null | undefined,
-  mako: Mako,
-  uiMethod: "openDiff" | "searchDiff" | "openFile" | "showRepository" | "openSession",
-  cmdId: string,
-  arg: Record<string, unknown>,
-): Promise<RunCommandResponse> {
-  if (ctx && ctx.ui && typeof ctx.ui[uiMethod] === "function") {
-    return ctx.ui[uiMethod](arg);
-  }
-  return mako.commands.runCommand({ id: cmdId, arg: JSON.stringify(arg || {}) });
-}
 
 function errMsg(err: unknown): string {
   if (err && typeof err === "object" && "message" in err && (err as { message?: unknown }).message) {
@@ -149,10 +90,6 @@ const AUTOFIX_SWITCHES: readonly AutoFixSwitchKey[] = [
 
 function isAutoFixSwitch(field: string): field is AutoFixSwitchKey {
   return (AUTOFIX_SWITCHES as readonly string[]).includes(field);
-}
-
-function isGitAuthRetry(r: PanelAuthRetry | null | undefined): r is GitAuthRetry {
-  return Boolean(r && typeof r === "object" && "op" in r && typeof r.op === "string");
 }
 
 // hasAutoFixPr says the panel shows a pull request Auto-fix can work on: of
@@ -235,8 +172,8 @@ export function syncSummary(
   return "";
 }
 
-function isRemoteSyncOp(op: string): boolean {
-  return op === "fetch" || op === "pull" || op === "push" || op === "pull_request";
+function isRemoteSyncOp(op: string): op is GitAuthRetry["op"] {
+  return op === "fetch" || op === "pull" || op === "push" || op === "pull-request";
 }
 
 function busyLabelForOp(t: Translator, op: string): string {
@@ -247,38 +184,33 @@ function busyLabelForOp(t: Translator, op: string): string {
       return t("Pulling…");
     case "push":
       return t("Pushing…");
-    case "pull_request":
+    case "pull-request":
       return t("Opening a pull request…");
     default:
       return t("Loading…");
   }
 }
 
-export function createActions(mako: Mako) {
-  function getCtx(s?: PanelState): ScopeContext {
-    const ctx = mako.blocks.context("panel");
-    if (s) rememberLocale(s, ctx);
-    return ctx;
-  }
-  const forge = createForgeActions(mako, getCtx);
+export function createActions(runtime: PanelRuntime) {
+  const { mako, autoFix } = runtime;
+  const forge = createForgeActions(runtime);
 
   async function runGit(
     s: PanelState,
+    ctx: GestureContext,
     req: GitServiceRunRequest,
     label: string,
     meta: CoreJobMeta = {},
   ): Promise<void> {
     if (!isRepo(s) || s.busy) return;
-    const ctx = getCtx(s);
+    rememberLocale(s, ctx);
     setBusy(s, label);
     clearNote(s);
     try {
-      const res = await callGitRun(ctx, mako, req);
-      const job = res && res.job ? String(res.job) : "";
-      const jobs = ensureJobs(s);
-      if (job) {
-        jobs[job] = { op: req.op, ...meta };
-      }
+      const res = await ctx.git.run({ ...req, tag: req.op });
+      const job = res.jobId;
+      if (!job) throw new Error("Missing Git job ID");
+      ensureJobs(s)[job] = { op: req.op, ...meta };
     } catch (err) {
       setBusy(s, "");
       setNote(s, errMsg(err), true);
@@ -287,7 +219,7 @@ export function createActions(mako: Mako) {
 
   function activeScopeFiles(s: PanelState): GitFile[] {
     const scope = s.diffScope || "uncommitted";
-    if (scope === "latest_turn" || scope === "branch") {
+    if (scope === "latest-turn" || scope === "branch") {
       return (s.scoped && Array.isArray(s.scoped.files)) ? s.scoped.files : [];
     }
     if (scope === "commits") {
@@ -309,17 +241,17 @@ export function createActions(mako: Mako) {
   }
 
   function diffScopePayload(s: PanelState, ctx: ScopeContext): {
-    diffScope: string;
+    diffScope: HostDiffScope;
     commit: string;
     base: string;
     checkpoint: string;
     sessionId: string;
   } {
     const scope = s.diffScope || "uncommitted";
-    if (scope === "latest_turn") {
+    if (scope === "latest-turn") {
       const sid = effectiveTurnSession(s, ctx);
       return {
-        diffScope: "latest_turn",
+        diffScope: "latest-turn",
         commit: "",
         base: "",
         // Keep symbolic session requests symbolic so a failed capture on the
@@ -355,18 +287,17 @@ export function createActions(mako: Mako) {
     };
   }
 
-  async function openWorkingDiff(s: PanelState, file: GitFile | null, preview: boolean): Promise<void> {
+  async function openWorkingDiff(s: PanelState, ctx: GestureContext, file: GitFile | null, preview: boolean): Promise<void> {
     if (!file) return;
-    const ctx = getCtx();
     const loc = repoLocation(s, ctx);
     const sp = diffScopePayload(s, ctx);
-    await sendObjectIntent(ctx, mako, "openDiff", "mako.openDiff", {
+    await ctx.window.openDiff({
       node: loc.node,
       folder: loc.folder,
       repo: loc.repo,
       path: file.path || "",
       from: file.from || "",
-      status: file.status || "",
+      status: file.status,
       added: Number(file.added) || 0,
       removed: Number(file.removed) || 0,
       binary: Boolean(file.binary),
@@ -381,7 +312,7 @@ export function createActions(mako: Mako) {
 
   const on = {
     // Sections & tree disclosure ---------------------------------------------
-    toggleSection(s: PanelState, section: keyof SectionOpenState, nextOpen?: unknown): void {
+    toggleSection(s: PanelState, _ctx: GestureContext, section: keyof SectionOpenState, nextOpen?: unknown): void {
       if (!s.open || typeof s.open !== "object") {
         s.open = { changes: true, stashes: false, branches: false, history: true };
       }
@@ -392,37 +323,37 @@ export function createActions(mako: Mako) {
       }
     },
 
-    showAllChanges(s: PanelState): void {
+    showAllChanges(s: PanelState, _ctx: GestureContext): void {
       s.allChanges = true;
       s.changesPage = 0;
     },
 
-    setChangesPage(s: PanelState, page?: number | string): void {
+    setChangesPage(s: PanelState, _ctx: GestureContext, page?: number | string): void {
       s.changesPage = Math.max(0, Math.floor(Number(page) || 0));
     },
 
-    setBranchPage(s: PanelState, kind?: string, page?: number | string): void {
+    setBranchPage(s: PanelState, _ctx: GestureContext, kind?: string, page?: number | string): void {
       if (kind !== "local" && kind !== "remote") return;
       if (!s.branchPage || typeof s.branchPage !== "object") s.branchPage = { local: 0, remote: 0 };
       s.branchPage[kind] = Math.max(0, Math.floor(Number(page) || 0));
     },
 
     // Refresh & base toggle --------------------------------------------------
-    refresh(s: PanelState): void {
+    refresh(s: PanelState, ctx: GestureContext): void {
       s.fingerprint = "";
       asRuntimeState(s).statusFresh = true;
       s.forgeForce = true;
       s.listForce = true;
       s.itemForce = true;
-      mako.blocks.reload("panel");
+      ctx.reload();
     },
 
-    refreshHistory(s: PanelState): void {
+    refreshHistory(s: PanelState, ctx: GestureContext): void {
       s.fingerprint = "";
-      mako.blocks.reload("panel");
+      ctx.reload();
     },
 
-    toggleBase(s: PanelState): void {
+    toggleBase(s: PanelState, ctx: GestureContext): void {
       const base = (s.status && s.status.worktree && s.status.worktree.base) || "";
       if (!base) return;
       if (s.diffScope === "branch") {
@@ -436,12 +367,12 @@ export function createActions(mako: Mako) {
       s.scopedErr = "";
       s.allChanges = false;
       s.changesPage = 0;
-      mako.blocks.reload("panel");
+      ctx.reload();
     },
 
-    setDiffScope(s: PanelState, next?: string): void {
+    setDiffScope(s: PanelState, ctx: GestureContext, next?: string): void {
       const scope = String(next || "") as DiffScope;
-      if (scope !== "uncommitted" && scope !== "latest_turn" && scope !== "commits" && scope !== "branch") {
+      if (scope !== "uncommitted" && scope !== "latest-turn" && scope !== "commits" && scope !== "branch") {
         return;
       }
       if (s.diffScope === scope && (scope === "branch" || !s.base)) return;
@@ -451,14 +382,14 @@ export function createActions(mako: Mako) {
       }
       s.allChanges = false;
       s.changesPage = 0;
-      if (scope === "latest_turn" || scope === "branch") {
+      if (scope === "latest-turn" || scope === "branch") {
         s.scoped = null;
         s.scopedErr = "";
       }
-      mako.blocks.reload("panel");
+      ctx.reload();
     },
 
-    selectTurnSession(s: PanelState, sessionId?: string): void {
+    selectTurnSession(s: PanelState, ctx: GestureContext, sessionId?: string): void {
       const sid = String(sessionId || "");
       if (!sid || s.turnSessionId === sid) return;
       s.turnSessionId = sid;
@@ -466,28 +397,28 @@ export function createActions(mako: Mako) {
       s.scopedErr = "";
       s.allChanges = false;
       s.changesPage = 0;
-      mako.blocks.reload("panel");
+      ctx.reload();
     },
 
-    selectScopeCommit(s: PanelState, hash?: string): void {
+    selectScopeCommit(s: PanelState, ctx: GestureContext, hash?: string): void {
       const h = String(hash || "");
       if (!h || s.scopeCommitHash === h) return;
       s.scopeCommitHash = h;
       s.scopeCommit = { hash: h, info: null, loading: true, err: "" };
       s.allChanges = false;
       s.changesPage = 0;
-      mako.blocks.reload("panel");
+      ctx.reload();
     },
 
-    async searchDiff(s: PanelState): Promise<void> {
+    async searchDiff(s: PanelState, ctx: GestureContext): Promise<void> {
       if (!isRepo(s)) return;
-      const ctx = getCtx(s);
+      rememberLocale(s, ctx);
       const loc = repoLocation(s, ctx);
       const sp = diffScopePayload(s, ctx);
       if (sp.diffScope === "commit" && !sp.commit) return;
       if (sp.diffScope === "branch" && (s.scopedErr || (s.scoped && s.scoped.diffScope === "branch" && s.scoped.disabledReason))) return;
-      if (sp.diffScope === "latest_turn" && (s.scopedErr || (s.scoped && s.scoped.diffScope === "latest_turn" && (!s.scoped.hasTurnCheckpoint || s.scoped.disabledReason)))) return;
-      await sendObjectIntent(ctx, mako, "searchDiff", "mako.searchDiff", {
+      if (sp.diffScope === "latest-turn" && (s.scopedErr || (s.scoped && s.scoped.diffScope === "latest-turn" && (!s.scoped.hasTurnCheckpoint || s.scoped.disabledReason)))) return;
+      await ctx.window.searchDiff({
         node: loc.node,
         folder: loc.folder,
         repo: loc.repo,
@@ -499,12 +430,12 @@ export function createActions(mako: Mako) {
       });
     },
 
-    dismissNote(s: PanelState): void {
+    dismissNote(s: PanelState, _ctx: GestureContext): void {
       clearNote(s);
     },
 
     // Changes tree: pick, diff, open file, ignore, copy ----------------------
-    pick(s: PanelState, key?: string, nextVal?: unknown): void {
+    pick(s: PanelState, _ctx: GestureContext, key?: string, nextVal?: unknown): void {
       const files = (s.status && s.status.files) || [];
       const tree = buildGitTree(files);
       const item = findTreeItem(tree, String(key || ""));
@@ -522,61 +453,59 @@ export function createActions(mako: Mako) {
       s.commitMsgGen = (s.commitMsgGen || 0) + 1;
     },
 
-    async openFile(s: PanelState, key?: string): Promise<void> {
+    async openFile(s: PanelState, ctx: GestureContext, key?: string): Promise<void> {
       const file = findChangedFile(s, key);
       if (!file) return;
-      await openWorkingDiff(s, file, true);
+      await openWorkingDiff(s, ctx, file, true);
     },
 
-    async openFileDiff(s: PanelState, key?: string): Promise<void> {
+    async openFileDiff(s: PanelState, ctx: GestureContext, key?: string): Promise<void> {
       const file = findChangedFile(s, key);
       if (!file) return;
-      await openWorkingDiff(s, file, false);
+      await openWorkingDiff(s, ctx, file, false);
     },
 
-    async openInEditor(s: PanelState, key?: string): Promise<void> {
+    async openInEditor(s: PanelState, ctx: GestureContext, key?: string): Promise<void> {
       if (!key) return;
-      const ctx = getCtx();
       const loc = repoLocation(s, ctx);
-      await sendObjectIntent(ctx, mako, "openFile", "mako.openFile", {
+      await ctx.window.openFile({
         node: loc.node,
         path: joinRepoPath(loc.repo, key),
       });
     },
 
-    async ignorePath(s: PanelState, key?: string): Promise<void> {
+    async ignorePath(s: PanelState, ctx: GestureContext, key?: string): Promise<void> {
       if (!key) return;
-      const t = getCtx().t;
-      await runGit(s, { op: "ignore", paths: [String(key)] }, t("Ignoring…"));
+      const t = ctx.t;
+      await runGit(s, ctx, { op: "ignore", paths: [String(key)] }, t("Ignoring…"));
     },
 
     // showRepository has the window show another of the project's folders
     // in this panel.
-    async showRepository(_s: PanelState, folder?: string): Promise<void> {
-      const ctx = getCtx();
+    async showRepository(_s: PanelState, ctx: GestureContext, folder?: string): Promise<void> {
       if (!folder || folder === ctx.folder) return;
-      await sendObjectIntent(ctx, mako, "showRepository", "mako.showRepository", { node: ctx.node || "", folder: String(folder) });
+      await ctx.window.showRepository({ node: ctx.node || "", folder: String(folder) });
     },
 
-    async copyPath(_s: PanelState, key?: string): Promise<void> {
+    async copyPath(_s: PanelState, ctx: GestureContext, key?: string): Promise<void> {
       if (!key) return;
-      await sendStringIntent(getCtx(), mako, "copy", "mako.copyText", String(key));
+      await ctx.window.copyText({ text: String(key) });
     },
 
     // Commit box -------------------------------------------------------------
-    setMessage(s: PanelState, val?: unknown): void {
+    setMessage(s: PanelState, ctx: GestureContext, val?: unknown): void {
       s.message = String(val ?? "");
       s.commitMsgGen = (s.commitMsgGen || 0) + 1;
-      setFolderCommitDraft(getCtx(s).scopeKey, s.message);
+      setFolderCommitDraft(runtime, ctx.scopeKey, s.message);
     },
 
-    toggleAmend(s: PanelState, val?: unknown): void {
+    toggleAmend(s: PanelState, _ctx: GestureContext, val?: unknown): void {
       s.amend = isTruthyCheck(val);
       s.commitMsgGen = (s.commitMsgGen || 0) + 1;
     },
 
-    async generateCommitMessage(s: PanelState, mode?: unknown): Promise<void> {
-      const ctx = getCtx(s);
+    async generateCommitMessage(s: PanelState, ctx: GestureContext, mode?: unknown): Promise<void> {
+      rememberLocale(s, ctx);
       const t = ctx.t;
       if (s.busy || s.draftingCommit) return;
       const files = (s.status && s.status.files) || [];
@@ -591,7 +520,7 @@ export function createActions(mako: Mako) {
         return;
       }
       const force = mode === "force" || mode === true;
-      const vals = mako.blocks.values("panel") || {};
+      const vals = ctx.values;
       const liveMsg = String(vals["commit-msg"] !== undefined ? vals["commit-msg"] : (s.message || ""));
       s.message = liveMsg;
       if (!force && liveMsg.trim() !== "") {
@@ -623,7 +552,7 @@ export function createActions(mako: Mako) {
 
       let res: GitServiceDraftTextResponse;
       try {
-        res = await callGitDraftText(ctx, mako, draftReq);
+        res = await ctx.git.draftText(draftReq);
       } catch (err) {
         if (s.commitMsgGen === gen && s.root === snapRoot && s.scopeKey === snapScope) {
           setNote(s, err && typeof err === "object" && "message" in err ? String((err as { message?: unknown }).message) : String(err), true);
@@ -639,7 +568,7 @@ export function createActions(mako: Mako) {
       if (s.commitMsgGen !== gen || s.root !== snapRoot || s.scopeKey !== snapScope) {
         return;
       }
-      const latestVals = mako.blocks.values("panel") || {};
+      const latestVals = ctx.values;
       const latestLive = latestVals["commit-msg"] !== undefined ? String(latestVals["commit-msg"]) : s.message;
       if (latestLive !== snapMsg) {
         return;
@@ -656,18 +585,18 @@ export function createActions(mako: Mako) {
         return;
       }
       s.message = drafted;
-      setFolderCommitDraft(ctx.scopeKey, drafted);
+      setFolderCommitDraft(runtime, ctx.scopeKey, drafted);
     },
 
-    async commit(s: PanelState, submittedText?: unknown): Promise<void> {
-      const ctx = getCtx(s);
+    async commit(s: PanelState, ctx: GestureContext, submittedText?: unknown): Promise<void> {
+      rememberLocale(s, ctx);
       const t = ctx.t;
       const files = (s.status && s.status.files) || [];
       if (files.some((f) => f.status === "conflicted")) {
         setNote(s, t("Resolve conflicts before committing."), true);
         return;
       }
-      const vals = mako.blocks.values("panel") || {};
+      const vals = ctx.values;
       const raw = submittedText !== undefined
         ? submittedText
         : (vals["commit-msg"] !== undefined ? vals["commit-msg"] : s.message);
@@ -682,126 +611,122 @@ export function createActions(mako: Mako) {
         return;
       }
       const paths = commitPaths(files, s.skip);
-      const req: GitServiceRunRequest = { op: "commit", message: trimmed, amend: Boolean(s.amend) };
+      const req: GitServiceRunRequest = { op: "commit", commitMessage: trimmed, amend: Boolean(s.amend) };
       if (paths !== undefined) req.paths = paths;
-      await runGit(s, req, t("Committing…"), { clearCommit: true });
+      await runGit(s, ctx, req, t("Committing…"), { clearCommit: true });
     },
 
     // Sync & worktree ops ----------------------------------------------------
-    async fetch(s: PanelState): Promise<void> {
-      await runGit(s, { op: "fetch" }, getCtx().t("Fetching…"));
+    async fetch(s: PanelState, ctx: GestureContext): Promise<void> {
+      await runGit(s, ctx, { op: "fetch" }, ctx.t("Fetching…"));
     },
 
-    async pull(s: PanelState): Promise<void> {
-      await runGit(s, { op: "pull" }, getCtx().t("Pulling…"));
+    async pull(s: PanelState, ctx: GestureContext): Promise<void> {
+      await runGit(s, ctx, { op: "pull" }, ctx.t("Pulling…"));
     },
 
-    async pullRebase(s: PanelState): Promise<void> {
-      await runGit(s, { op: "pull", rebase: true }, getCtx().t("Pulling…"), { rebase: true });
+    async pullRebase(s: PanelState, ctx: GestureContext): Promise<void> {
+      await runGit(s, ctx, { op: "pull", rebase: true }, ctx.t("Pulling…"), { rebase: true });
     },
 
-    async push(s: PanelState): Promise<void> {
-      await runGit(s, { op: "push" }, getCtx().t("Pushing…"));
+    async push(s: PanelState, ctx: GestureContext): Promise<void> {
+      await runGit(s, ctx, { op: "push" }, ctx.t("Pushing…"));
     },
 
-    async worktreeOp(s: PanelState, op?: string): Promise<void> {
-      const t = getCtx().t;
+    async worktreeOp(s: PanelState, ctx: GestureContext, op?: string): Promise<void> {
+      const t = ctx.t;
       const opName = String(op || "");
+      if (opName !== "merge" && opName !== "pull-request" && opName !== "remove-worktree") return;
       const labels: Record<string, string> = {
         merge: t("Merging…"),
-        pull_request: t("Opening a pull request…"),
-        remove_worktree: t("Removing the worktree…"),
+        "pull-request": t("Opening a pull request…"),
+        "remove-worktree": t("Removing the worktree…"),
       };
-      await runGit(s, { op: opName, worktree: true }, labels[opName] || t("Loading…"), { worktree: true });
+      await runGit(s, ctx, { op: opName, worktree: true }, labels[opName] || t("Loading…"), { worktree: true });
     },
 
     // The forge, in the panel's own tabs ------------------------------------
-    createPR(s: PanelState): void {
+    createPR(s: PanelState, ctx: GestureContext): void {
       s.view = "prs";
       s.item = null;
       openPrDialog(s);
-      lightReload(s, mako);
+      lightReload(s, ctx);
     },
 
-    openForgePR(s: PanelState, number?: number | string): void {
+    openForgePR(s: PanelState, ctx: GestureContext, number?: number | string): void {
       openItem(s, "pr", Number(number) || 0);
-      lightReload(s, mako);
+      lightReload(s, ctx);
     },
 
     // pickPR has the panel act on the branch's pull request number: its
     // checks, Auto-fix and settings. Each keeps its own Auto-fix record.
-    async pickPR(s: PanelState, number?: number | string): Promise<void> {
+    async pickPR(s: PanelState, ctx: GestureContext, number?: number | string): Promise<void> {
       const n = Number(number) || 0;
       const prs = s.forge && Array.isArray(s.forge.prs) ? s.forge.prs : [];
       if (!n || !s.forge || !prs.some((p) => p.number === n)) return;
       s.prPick = n === s.forge.primaryNumber ? 0 : n;
       applyPRPick(s);
-      const ctx = getCtx();
       if (hasAutoFixPr(s, ctx)) {
-        await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+        await autoFix.loadAutoFixState(s, ctx, s.forge.prNumber);
       } else {
         s.autofix = null;
       }
     },
 
-    togglePRList(s: PanelState): void {
+    togglePRList(s: PanelState, _ctx: GestureContext): void {
       s.prsOpen = !s.prsOpen;
     },
 
-    openForgeRuns(s: PanelState, number?: number | string): void {
-      const n = Number(number) || 0;
-      if (n > 0) {
-        openItem(s, "run", n);
+    openForgeRuns(s: PanelState, ctx: GestureContext, number?: number | string): void {
+      if (number && String(number) !== "0") {
+        openItem(s, "run", number);
       } else {
         s.view = "actions";
         s.item = null;
       }
-      lightReload(s, mako);
+      lightReload(s, ctx);
     },
 
     // Pull request Auto-fix ---------------------------------------------------
-    async toggleAutoFix(s: PanelState): Promise<void> {
-      const ctx = getCtx();
+    async toggleAutoFix(s: PanelState, ctx: GestureContext): Promise<void> {
       const t = ctx.t;
       if (!hasAutoFixPr(s, ctx) || !isPrOpen(s.forge.prState)) return;
-      const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      const af = await autoFix.loadAutoFixState(s, ctx, s.forge.prNumber);
       if (!af) return;
       if (af.enabled) {
-        turnOffAutoFix(af);
-        await saveAutoFixState(s, ctx, mako);
+        autoFix.disableAutoFix(af);
+        await autoFix.saveAutoFixState(s, ctx);
         return;
       }
-      await hydrateBackgroundRecords(mako);
-      if (!canEnableAnotherPr(af)) {
+      await autoFix.hydrateBackgroundRecords();
+      if (!autoFix.canEnableAnotherPr(af)) {
         setNote(s, t("Auto-fix limit reached ({max} pull requests).", { max: MAX_BACKGROUND_PRS }), true);
         return;
       }
       turnOnAutoFix(af);
-      await saveAutoFixState(s, ctx, mako);
-      wakeViews(mako, af);
-      const res = await evaluateAutoFix(s, ctx, mako, { manual: false });
+      await autoFix.saveAutoFixState(s, ctx);
+      autoFix.wakeViews(af);
+      const res = await autoFix.evaluateAutoFix(s, ctx, { manual: false });
       if (res && res.dispatched) {
-        await sendStringIntent(ctx, mako, "toast", "mako.toast", t("Auto-fix sent a fix for PR #{number}.", { number: s.forge.prNumber }));
+        ctx.toast(t("Auto-fix sent a fix for PR #{number}.", { number: s.forge.prNumber }));
       }
     },
 
-    async disableAutoFix(s: PanelState): Promise<void> {
-      const ctx = getCtx();
+    async disableAutoFix(s: PanelState, ctx: GestureContext): Promise<void> {
       if (!hasAutoFixPr(s, ctx)) return;
-      const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      const af = await autoFix.loadAutoFixState(s, ctx, s.forge.prNumber);
       if (!af) return;
-      turnOffAutoFix(af);
-      await saveAutoFixState(s, ctx, mako);
+      autoFix.disableAutoFix(af);
+      await autoFix.saveAutoFixState(s, ctx);
     },
 
-    async fixNow(s: PanelState): Promise<void> {
-      const ctx = getCtx();
+    async fixNow(s: PanelState, ctx: GestureContext): Promise<void> {
       const t = ctx.t;
       if (!hasAutoFixPr(s, ctx) || !isPrOpen(s.forge.prState)) return;
       if (s.dialog && s.dialog.kind === "autofix") closeDialog(s);
-      const res = await evaluateAutoFix(s, ctx, mako, { manual: true });
+      const res = await autoFix.evaluateAutoFix(s, ctx, { manual: true });
       if (res && res.dispatched) {
-        await sendStringIntent(ctx, mako, "toast", "mako.toast", t("Auto-fix sent a fix for PR #{number}.", { number: s.forge.prNumber }));
+        ctx.toast(t("Auto-fix sent a fix for PR #{number}.", { number: s.forge.prNumber }));
       } else if (res && res.reason === "starting") {
         setNote(s, t("An Auto-fix agent is starting for this pull request."), false);
       } else if (res && res.reason === "nothing_to_fix") {
@@ -813,26 +738,24 @@ export function createActions(mako: Mako) {
       }
     },
 
-    async resetAutoFix(s: PanelState): Promise<void> {
-      const ctx = getCtx();
+    async resetAutoFix(s: PanelState, ctx: GestureContext): Promise<void> {
       if (!hasAutoFixPr(s, ctx)) return;
-      const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      const af = await autoFix.loadAutoFixState(s, ctx, s.forge.prNumber);
       if (!af) return;
-      startAttemptsAgain(af);
-      await saveAutoFixState(s, ctx, mako);
-      if (af.enabled) await evaluateAutoFix(s, ctx, mako, { manual: false });
+      autoFix.resetAutoFix(af);
+      await autoFix.saveAutoFixState(s, ctx);
+      if (af.enabled) await autoFix.evaluateAutoFix(s, ctx, { manual: false });
     },
 
-    async openAutoFixSession(_s: PanelState, sessionId?: string): Promise<void> {
+    async openAutoFixSession(_s: PanelState, ctx: GestureContext, sessionId?: string): Promise<void> {
       const sid = String(sessionId || "");
       if (!sid) return;
-      await sendObjectIntent(getCtx(), mako, "openSession", "mako.openSession", { sessionId: sid });
+      await ctx.window.openSession({ sessionId: sid });
     },
 
-    async openAutoFixSettings(s: PanelState): Promise<void> {
-      const ctx = getCtx();
+    async openAutoFixSettings(s: PanelState, ctx: GestureContext): Promise<void> {
       if (!hasAutoFixPr(s, ctx)) return;
-      const af = await loadAutoFixState(s, ctx, mako, s.forge.prNumber);
+      const af = await autoFix.loadAutoFixState(s, ctx, s.forge.prNumber);
       if (!af) return;
       const defaultEnabled = await readAutoFixDefault(ctx, mako);
       const agentOptions: AgentOption[] = [{ value: "", label: ctx.t("Auto (default agent)") }];
@@ -860,7 +783,7 @@ export function createActions(mako: Mako) {
       });
     },
 
-    setAutoFixDialogField(s: PanelState, field?: string, val?: unknown): void {
+    setAutoFixDialogField(s: PanelState, _ctx: GestureContext, field?: string, val?: unknown): void {
       const d = asRuntimeState(s).dialog;
       if (!d || d.kind !== "autofix") return;
       const key = String(field || "");
@@ -878,15 +801,14 @@ export function createActions(mako: Mako) {
       }
     },
 
-    async saveAutoFixSettings(s: PanelState): Promise<void> {
+    async saveAutoFixSettings(s: PanelState, ctx: GestureContext): Promise<void> {
       const d = asRuntimeState(s).dialog;
       if (!d || d.kind !== "autofix") return;
-      const ctx = getCtx();
-      const vals = mako.blocks.values("panel") || {};
+      const vals = ctx.values;
       const instructions = vals["af-instructions"] !== undefined
         ? String(vals["af-instructions"])
         : String(d.instructions || "");
-      const af = await loadAutoFixState(s, ctx, mako, d.prNumber);
+      const af = await autoFix.loadAutoFixState(s, ctx, d.prNumber);
       if (!af) return;
       af.fixCi = Boolean(d.fixCi);
       af.fixReviews = Boolean(d.fixReviews);
@@ -900,8 +822,8 @@ export function createActions(mako: Mako) {
       const wasOn = af.enabled;
       if (d.enabled) {
         if (!wasOn) {
-          await hydrateBackgroundRecords(mako);
-          if (!canEnableAnotherPr(af)) {
+          await autoFix.hydrateBackgroundRecords();
+          if (!autoFix.canEnableAnotherPr(af)) {
             closeDialog(s);
             setNote(s, ctx.t("Auto-fix limit reached ({max} pull requests).", { max: MAX_BACKGROUND_PRS }), true);
             return;
@@ -909,55 +831,55 @@ export function createActions(mako: Mako) {
         }
         turnOnAutoFix(af);
       } else {
-        turnOffAutoFix(af);
+        autoFix.disableAutoFix(af);
       }
       closeDialog(s);
-      await saveAutoFixState(s, ctx, mako);
-      if (af.enabled && !wasOn) wakeViews(mako, af);
-      if (af.enabled) await evaluateAutoFix(s, ctx, mako, { manual: false });
+      await autoFix.saveAutoFixState(s, ctx);
+      if (af.enabled && !wasOn) autoFix.wakeViews(af);
+      if (af.enabled) await autoFix.evaluateAutoFix(s, ctx, { manual: false });
     },
 
     // Branches ---------------------------------------------------------------
-    async checkout(s: PanelState, branch?: string): Promise<void> {
+    async checkout(s: PanelState, ctx: GestureContext, branch?: string): Promise<void> {
       const name = String(branch || "");
       if (!name || (s.status && s.status.branch === name)) return;
-      await runGit(s, { op: "checkout", branch: name }, getCtx().t("Switching branch…"));
+      await runGit(s, ctx, { op: "checkout", branch: name }, ctx.t("Switching branch…"));
     },
 
-    async trackBranch(s: PanelState, branch?: string): Promise<void> {
+    async trackBranch(s: PanelState, ctx: GestureContext, branch?: string): Promise<void> {
       const name = String(branch || "");
       if (!name) return;
-      await runGit(s, { op: "track", branch: name }, getCtx().t("Checking out…"));
+      await runGit(s, ctx, { op: "track", branch: name }, ctx.t("Checking out…"));
     },
 
-    async mergeBranch(s: PanelState, branch?: string): Promise<void> {
+    async mergeBranch(s: PanelState, ctx: GestureContext, branch?: string): Promise<void> {
       const name = String(branch || "");
       if (!name) return;
-      await runGit(s, { op: "merge_branch", branch: name }, getCtx().t("Merging…"));
+      await runGit(s, ctx, { op: "merge-branch", branch: name }, ctx.t("Merging…"));
     },
 
-    async rebaseBranch(s: PanelState, branch?: string): Promise<void> {
+    async rebaseBranch(s: PanelState, ctx: GestureContext, branch?: string): Promise<void> {
       const name = String(branch || "");
       if (!name) return;
-      await runGit(s, { op: "rebase", branch: name }, getCtx().t("Rebasing…"));
+      await runGit(s, ctx, { op: "rebase", branch: name }, ctx.t("Rebasing…"));
     },
 
-    async copyBranch(_s: PanelState, branch?: string): Promise<void> {
+    async copyBranch(_s: PanelState, ctx: GestureContext, branch?: string): Promise<void> {
       if (!branch) return;
-      await sendStringIntent(getCtx(), mako, "copy", "mako.copyText", String(branch));
+      await ctx.window.copyText({ text: String(branch) });
     },
 
     // Stashes ----------------------------------------------------------------
-    async stashPop(s: PanelState, index?: number | string): Promise<void> {
-      await runGit(s, { op: "stash_pop", stash: Number(index) || 0 }, getCtx().t("Popping…"));
+    async stashPop(s: PanelState, ctx: GestureContext, index?: number | string): Promise<void> {
+      await runGit(s, ctx, { op: "stash-pop", stash: Number(index) || 0 }, ctx.t("Popping…"));
     },
 
-    async stashApply(s: PanelState, index?: number | string): Promise<void> {
-      await runGit(s, { op: "stash_apply", stash: Number(index) || 0 }, getCtx().t("Applying…"));
+    async stashApply(s: PanelState, ctx: GestureContext, index?: number | string): Promise<void> {
+      await runGit(s, ctx, { op: "stash-apply", stash: Number(index) || 0 }, ctx.t("Applying…"));
     },
 
     // Operation banner (merge/rebase/cherry-pick/revert) ---------------------
-    askAbort(s: PanelState): void {
+    askAbort(s: PanelState, _ctx: GestureContext): void {
       openDialog(s, {
         kind: "confirm",
         op: "abort",
@@ -969,11 +891,11 @@ export function createActions(mako: Mako) {
       });
     },
 
-    async continueOp(s: PanelState): Promise<void> {
+    async continueOp(s: PanelState, ctx: GestureContext): Promise<void> {
       const files = (s.status && s.status.files) || [];
       const conflicts = files.filter((f) => f.status === "conflicted").length;
       if (conflicts === 0) {
-        await runGit(s, { op: "continue" }, getCtx().t("Continuing…"));
+        await runGit(s, ctx, { op: "continue" }, ctx.t("Continuing…"));
         return;
       }
       openDialog(s, {
@@ -991,7 +913,7 @@ export function createActions(mako: Mako) {
     },
 
     // History & commit detail ------------------------------------------------
-    selectCommit(s: PanelState, hash?: string): void {
+    selectCommit(s: PanelState, ctx: GestureContext, hash?: string): void {
       const h = String(hash || "");
       asRuntimeState(s).commitAllFiles = false;
       // The selected commit, picked again, closes.
@@ -1001,29 +923,28 @@ export function createActions(mako: Mako) {
       }
       // Opened at once, its detail loading: read after it shows.
       s.commit = { hash: h, info: null, loading: true, err: "" };
-      lightReload(s, mako);
+      lightReload(s, ctx);
     },
 
-    showAllCommitFiles(s: PanelState): void {
+    showAllCommitFiles(s: PanelState, _ctx: GestureContext): void {
       asRuntimeState(s).commitAllFiles = true;
     },
 
-    closeCommit(s: PanelState): void {
+    closeCommit(s: PanelState, _ctx: GestureContext): void {
       s.commit = { hash: "", info: null, loading: false, err: "" };
     },
 
-    async openCommitFile(s: PanelState, path?: string): Promise<void> {
+    async openCommitFile(s: PanelState, ctx: GestureContext, path?: string): Promise<void> {
       const file = findCommitFile(s, path);
       if (!file || !s.commit || !s.commit.hash) return;
-      const ctx = getCtx();
       const loc = repoLocation(s, ctx);
-      await sendObjectIntent(ctx, mako, "openDiff", "mako.openDiff", {
+      await ctx.window.openDiff({
         node: loc.node,
         folder: loc.folder,
         repo: loc.repo,
         path: file.path || "",
         from: file.from || "",
-        status: file.status || "",
+        status: file.status,
         added: Number(file.added) || 0,
         removed: Number(file.removed) || 0,
         binary: Boolean(file.binary),
@@ -1033,35 +954,35 @@ export function createActions(mako: Mako) {
       });
     },
 
-    async cherryPick(s: PanelState, hash?: string): Promise<void> {
+    async cherryPick(s: PanelState, ctx: GestureContext, hash?: string): Promise<void> {
       const h = String(hash || "");
       if (!h) return;
-      await runGit(s, { op: "cherry_pick", commit: h }, getCtx().t("Cherry-picking…"));
+      await runGit(s, ctx, { op: "cherry-pick", commit: h }, ctx.t("Cherry-picking…"));
     },
 
-    async revertCommit(s: PanelState, hash?: string): Promise<void> {
+    async revertCommit(s: PanelState, ctx: GestureContext, hash?: string): Promise<void> {
       const h = String(hash || "");
       if (!h) return;
-      await runGit(s, { op: "revert", commit: h }, getCtx().t("Reverting…"));
+      await runGit(s, ctx, { op: "revert", commit: h }, ctx.t("Reverting…"));
     },
 
-    async copyCommitHash(s: PanelState, hash?: string): Promise<void> {
+    async copyCommitHash(s: PanelState, ctx: GestureContext, hash?: string): Promise<void> {
       const h = String(hash || (s.commit && s.commit.hash) || "");
       if (!h) return;
-      await sendStringIntent(getCtx(), mako, "copy", "mako.copyText", h);
+      await ctx.window.copyText({ text: h });
     },
 
-    async copyCommitSubject(s: PanelState, hash?: string): Promise<void> {
+    async copyCommitSubject(s: PanelState, ctx: GestureContext, hash?: string): Promise<void> {
       const h = String(hash || "");
       const commits = (s.history && s.history.commits) || [];
       const found = commits.find((c) => c.hash === h);
       const subject = (found && found.subject) || (s.commit && s.commit.info && s.commit.info.commit && s.commit.info.commit.subject) || "";
       if (!subject) return;
-      await sendStringIntent(getCtx(), mako, "copy", "mako.copyText", subject);
+      await ctx.window.copyText({ text: subject });
     },
 
     // Dialog openers ---------------------------------------------------------
-    askBranch(s: PanelState, commit?: unknown): void {
+    askBranch(s: PanelState, _ctx: GestureContext, commit?: unknown): void {
       openDialog(s, {
         kind: "branch",
         commit: typeof commit === "string" ? commit : "",
@@ -1070,7 +991,7 @@ export function createActions(mako: Mako) {
       });
     },
 
-    askStash(s: PanelState): void {
+    askStash(s: PanelState, _ctx: GestureContext): void {
       openDialog(s, {
         kind: "stash",
         value: "",
@@ -1078,7 +999,7 @@ export function createActions(mako: Mako) {
       });
     },
 
-    askTag(s: PanelState, commit?: string): void {
+    askTag(s: PanelState, _ctx: GestureContext, commit?: string): void {
       const h = String(commit || "");
       if (!h) return;
       openDialog(s, {
@@ -1089,7 +1010,7 @@ export function createActions(mako: Mako) {
       });
     },
 
-    askDiscard(s: PanelState, key?: string): void {
+    askDiscard(s: PanelState, _ctx: GestureContext, key?: string): void {
       const k = String(key || "");
       const files = (s.status && s.status.files) || [];
       const file = files.find((f) => f.path === k);
@@ -1100,7 +1021,7 @@ export function createActions(mako: Mako) {
         const name = slash >= 0 ? k.slice(slash + 1) : k;
         openDialog(s, {
           kind: "confirm",
-          op: "discard_files",
+          op: "discard-files",
           paths,
           variant: "danger",
           titleKey: "Discard changes to {what}?",
@@ -1120,7 +1041,7 @@ export function createActions(mako: Mako) {
       const count = group.files.length;
       openDialog(s, {
         kind: "confirm",
-        op: "discard_files",
+        op: "discard-files",
         paths,
         variant: "danger",
         titleKey: count === 1
@@ -1136,13 +1057,13 @@ export function createActions(mako: Mako) {
       });
     },
 
-    askDiscardAll(s: PanelState): void {
+    askDiscardAll(s: PanelState, ctx: GestureContext): void {
       const files = (s.status && s.status.files) || [];
       if (files.length === 0) return;
-      const t = getCtx().t;
+      const t = ctx.t;
       openDialog(s, {
         kind: "confirm",
-        op: "discard_files",
+        op: "discard-files",
         paths: changedPaths(files),
         variant: "danger",
         titleKey: "Discard changes to {what}?",
@@ -1153,10 +1074,10 @@ export function createActions(mako: Mako) {
       });
     },
 
-    askDropStash(s: PanelState, index?: number | string): void {
+    askDropStash(s: PanelState, _ctx: GestureContext, index?: number | string): void {
       openDialog(s, {
         kind: "confirm",
-        op: "stash_drop",
+        op: "stash-drop",
         stash: Number(index) || 0,
         variant: "danger",
         titleKey: "Drop this stash?",
@@ -1166,12 +1087,12 @@ export function createActions(mako: Mako) {
       });
     },
 
-    askDeleteBranch(s: PanelState, branch?: string): void {
+    askDeleteBranch(s: PanelState, _ctx: GestureContext, branch?: string): void {
       const name = String(branch || "");
       if (!name) return;
       openDialog(s, {
         kind: "confirm",
-        op: "delete_branch",
+        op: "delete-branch",
         branch: name,
         force: false,
         variant: "danger",
@@ -1183,12 +1104,12 @@ export function createActions(mako: Mako) {
       });
     },
 
-    askForceDeleteBranch(s: PanelState, branch?: string): void {
+    askForceDeleteBranch(s: PanelState, _ctx: GestureContext, branch?: string): void {
       const name = String(branch || "");
       if (!name) return;
       openDialog(s, {
         kind: "confirm",
-        op: "delete_branch",
+        op: "delete-branch",
         branch: name,
         force: true,
         variant: "danger",
@@ -1200,7 +1121,7 @@ export function createActions(mako: Mako) {
       });
     },
 
-    askDetach(s: PanelState, hash?: string): void {
+    askDetach(s: PanelState, _ctx: GestureContext, hash?: string): void {
       const h = String(hash || "");
       if (!h) return;
       openDialog(s, {
@@ -1217,9 +1138,9 @@ export function createActions(mako: Mako) {
     },
 
     // Dialog controls --------------------------------------------------------
-    askAuth(s: PanelState): void {
-      const noteRetry = asRuntimeState(s).note.authRetry;
-      const retry: PanelAuthRetry = noteRetry || { op: "fetch", rebase: false, worktree: false };
+    askAuth(s: PanelState, _ctx: GestureContext): void {
+      const noteRetry = s.note.authRetry;
+      const retry: GitAuthRetry = noteRetry && isRemoteSyncOp(noteRetry.op) ? noteRetry : { op: "fetch", rebase: false, worktree: false };
       openDialog(s, {
         kind: "auth",
         username: "",
@@ -1229,20 +1150,20 @@ export function createActions(mako: Mako) {
       });
     },
 
-    setAuthUsername(s: PanelState, val?: unknown): void {
+    setAuthUsername(s: PanelState, _ctx: GestureContext, val?: unknown): void {
       const d = asRuntimeState(s).dialog;
       if (!d || d.kind !== "auth") return;
       d.username = String(val ?? "");
       d.err = "";
     },
 
-    toggleAuthSave(s: PanelState, val?: unknown): void {
+    toggleAuthSave(s: PanelState, _ctx: GestureContext, val?: unknown): void {
       const d = asRuntimeState(s).dialog;
       if (!d || d.kind !== "auth") return;
       d.save = isTruthyCheck(val);
     },
 
-    setDialogValue(s: PanelState, val?: unknown): void {
+    setDialogValue(s: PanelState, _ctx: GestureContext, val?: unknown): void {
       const d = asRuntimeState(s).dialog;
       if (!d) return;
       if (d.kind === "branch" || d.kind === "stash" || d.kind === "tag") {
@@ -1251,14 +1172,14 @@ export function createActions(mako: Mako) {
       d.err = "";
     },
 
-    closeDialog(s: PanelState): void {
+    closeDialog(s: PanelState, _ctx: GestureContext): void {
       closeDialog(s);
     },
 
-    async submitDialog(s: PanelState, submittedVal?: unknown): Promise<void> {
+    async submitDialog(s: PanelState, ctx: GestureContext, submittedVal?: unknown): Promise<void> {
       const d = asRuntimeState(s).dialog;
       if (!d) return;
-      const ctx = getCtx(s);
+      rememberLocale(s, ctx);
       const t = ctx.t;
       if (s.busy) {
         const msg = t("Wait for the current operation to finish.");
@@ -1266,7 +1187,7 @@ export function createActions(mako: Mako) {
         setNote(s, msg, true);
         return;
       }
-      const vals = mako.blocks.values("panel") || {};
+      const vals = ctx.values;
 
       if (d.kind === "auth") {
         const username = String(vals["dialog-auth-user"] !== undefined ? vals["dialog-auth-user"] : (d.username || "")).trim();
@@ -1280,23 +1201,19 @@ export function createActions(mako: Mako) {
           return;
         }
         try {
-          await callGitRun(ctx, mako, {
-            op: "auth",
-            message: JSON.stringify({ username, password, save }),
-            force: save,
-          });
+          await ctx.git.authenticate({ username, password, save });
         } catch (err) {
           d.err = errMsg(err);
           return;
         }
-        const retry: GitAuthRetry = isGitAuthRetry(d.retry)
+        const retry: GitAuthRetry = d.retry && isRemoteSyncOp(d.retry.op)
           ? d.retry
           : { op: "fetch", rebase: false, worktree: false };
         closeDialog(s);
         const req: GitServiceRunRequest = { op: retry.op };
         if (retry.rebase) req.rebase = true;
         if (retry.worktree) req.worktree = true;
-        await runGit(s, req, busyLabelForOp(t, retry.op), {
+        await runGit(s, ctx, req, busyLabelForOp(t, retry.op), {
           rebase: Boolean(retry.rebase),
           worktree: Boolean(retry.worktree),
         });
@@ -1325,13 +1242,13 @@ export function createActions(mako: Mako) {
         closeDialog(s);
         const req: GitServiceRunRequest = { op: "branch", branch: value };
         if (commit) req.commit = commit;
-        await runGit(s, req, t("Making branch…"));
+        await runGit(s, ctx, req, t("Making branch…"));
         return;
       }
 
       if (d.kind === "stash") {
         closeDialog(s);
-        await runGit(s, { op: "stash", message: value }, t("Stashing…"));
+        await runGit(s, ctx, { op: "stash", stashMessage: value }, t("Stashing…"));
         return;
       }
 
@@ -1342,14 +1259,14 @@ export function createActions(mako: Mako) {
         }
         const commit = d.commit || "";
         closeDialog(s);
-        await runGit(s, { op: "tag", tag: value, commit }, t("Tagging…"));
+        await runGit(s, ctx, { op: "tag", gitTag: value, commit }, t("Tagging…"));
       }
     },
 
-    async confirmDialog(s: PanelState): Promise<void> {
+    async confirmDialog(s: PanelState, ctx: GestureContext): Promise<void> {
       const d = asRuntimeState(s).dialog;
       if (!d || d.kind !== "confirm") return;
-      const t = getCtx(s).t;
+      const t = ctx.t;
       if (s.busy) {
         const msg = t("Wait for the current operation to finish.");
         d.err = msg;
@@ -1358,7 +1275,7 @@ export function createActions(mako: Mako) {
       }
       closeDialog(s);
       if (d.op === "generate_commit_message") {
-        await on.generateCommitMessage(s, "force");
+        await on.generateCommitMessage(s, ctx, "force");
         return;
       }
       const req: GitServiceRunRequest = { op: d.op };
@@ -1368,31 +1285,27 @@ export function createActions(mako: Mako) {
       if (d.commit) req.commit = d.commit;
       if (d.stash !== undefined) req.stash = Number(d.stash) || 0;
       if (d.force) req.force = true;
-      await runGit(s, req, t(d.busyKey || "Loading…"));
+      await runGit(s, ctx, req, t(d.busyKey || "Loading…"));
     },
   };
 
-  function handleGitDone(ev: GitDoneEvent): void {
-    const scopeKey = (ev && ev.scopeKey) || "";
-    const s = mako.blocks.state<PanelState>("panel", scopeKey);
-    if (!s) return;
-    if (scopeKey) s.scopeKey = scopeKey;
-    const rs = asRuntimeState(s);
-    const t = translator(mako, s);
-    const job = ev && ev.job ? String(ev.job) : "";
-    const meta: CoreJobMeta = (job && rs.jobs && rs.jobs[job]) || {};
-    if (job && rs.jobs) delete rs.jobs[job];
+  function handleGitJob(s: PanelState, ctx: BlockContext, job: Job): void {
+    if (job.status !== "completed" && job.status !== "failed") return;
+    const jobs = ensureJobs(s);
+    const meta = jobs[job.jobId || ""] || {};
+    delete jobs[job.jobId || ""];
     settleBusy(s);
-    if (!ev || !ev.ok) {
-      const errText = (ev && ev.error) || t("Git operation failed");
-      const op = (ev && ev.op) || meta.op || "";
+    const op = meta.op || job.tag || "";
+    const output = job.result?.kind === "git" ? job.result.value.output || "" : "";
+    if (job.status === "failed") {
+      const errText = job.error?.message || ctx.t("Git operation failed");
       if (isRemoteSyncOp(op) && isHTTPSAuthError(errText)) {
         const retry: GitAuthRetry = {
           op,
           rebase: Boolean(meta.rebase),
           worktree: Boolean(meta.worktree),
         };
-        setNote(s, errText, true, retry, scopeKey);
+        setNote(s, errText, true, retry);
         openDialog(s, {
           kind: "auth",
           username: "",
@@ -1401,27 +1314,26 @@ export function createActions(mako: Mako) {
           retry,
         });
       } else {
-        setNote(s, errText, true, null, scopeKey);
+        setNote(s, errText, true);
       }
     } else {
-      const op = (ev && ev.op) || meta.op || "";
       const upstream = (s.status && s.status.upstream) || "";
-      setNote(s, syncSummary(op, ev.output, upstream, t) || lastLines(ev.output || "", 4), false, null, scopeKey);
-      if (meta.clearCommit || ev.op === "commit") {
+      setNote(s, syncSummary(op, output, upstream, ctx.t) || lastLines(output, 4));
+      if (meta.clearCommit || op === "commit") {
         s.message = "";
-        setFolderCommitDraft(scopeKey, "");
+        setFolderCommitDraft(runtime, ctx.scopeKey, "");
         s.amend = false;
         s.skip = {};
       }
-      if (ev.op === "restack") {
+      if (op === "restack") {
         // The pull requests of the branches moved say so once read again.
         s.itemForce = true;
         s.listForce = true;
-        rs.stackPrs = null;
+        asRuntimeState(s).stackPrs = null;
       }
     }
     s.fingerprint = "";
-    mako.blocks.reload("panel", scopeKey);
+    ctx.reload();
   }
 
   for (const name of Object.keys(forge.on)) {
@@ -1431,11 +1343,9 @@ export function createActions(mako: Mako) {
 
   return {
     on: combinedOn,
-    handleGitDone,
-    handleForgeDone: forge.handleForgeDone,
+    handleGitJob,
+    handleForgeJob: forge.handleForgeJob,
     openCommand: forge.openCommand,
-    handleAgentAnswered: forge.handleAgentAnswered,
-    handleAgentAskFailed: forge.handleAgentAskFailed,
-    handleAgentAskStarted: forge.handleAgentAskStarted,
+    handleGuideJob: forge.handleGuideJob,
   };
 }
