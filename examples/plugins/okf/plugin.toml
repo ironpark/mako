@@ -1,7 +1,7 @@
 id = "okf"
 version = "0.3.0"
 publisher = "ironpark"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["fs:data", "decision", "agents:ask"]
 

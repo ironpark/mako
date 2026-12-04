@@ -250,11 +250,6 @@ function normalizeDirPath(raw) {
     .join("/");
 }
 
-function getCtxT(ctx) {
-  if (ctx && typeof ctx.t === "function") return ctx.t;
-  return (key, params) => mako.i18n.t(key, params);
-}
-
 function isAskableQuery(q) {
   const s = String(q || "").trim();
   if (!s) return false;
@@ -393,20 +388,17 @@ async function loadAskMeta(s, ctx) {
           title: String(th.title || ""),
           updatedMs: Number(th.updatedMs || 0),
           turns: (Array.isArray(th.turns) ? th.turns : []).slice(-MAX_TURNS_PER_THREAD).map((u) => {
-            const unfinished = u.phase === "selecting" || u.phase === "consent" || u.phase === "answering";
-            return {
-              ...u,
-              phase: unfinished ? "error" : (u.phase || "done"),
-              error: unfinished ? { code: "interrupted", message: "" } : (u.error || null),
-            };
+            // Older history recorded interrupted turns without a resumable job.
+            if (isActiveTurnPhase(u.phase) && !(u.askJobId || u.decisionJobId)) {
+              return { ...u, phase: "error", error: { code: "interrupted", message: "" } };
+            }
+            return u;
           }),
         })).filter((th) => th.id);
-        // Preserve in-memory busy thread if one is actively running.
-        if (!ask.busy) {
-          ask.threads = sanitized;
-          if (ask.activeThreadId && !ask.threads.some((th) => th.id === ask.activeThreadId)) {
-            ask.activeThreadId = "";
-          }
+        ask.threads = sanitized;
+        recomputeAskBusy(ask);
+        if (ask.activeThreadId && !ask.threads.some((th) => th.id === ask.activeThreadId)) {
+          ask.activeThreadId = "";
         }
       }
     }
@@ -419,7 +411,7 @@ function serializeThreadsForStorage(threads) {
     title: th.title,
     updatedMs: th.updatedMs || Date.now(),
     turns: (th.turns || []).slice(-MAX_TURNS_PER_THREAD).map((u) => {
-      const unfinished = u.phase === "selecting" || u.phase === "consent" || u.phase === "answering";
+      const active = isActiveTurnPhase(u.phase);
       const ret = u.retrieval
         ? {
             mode: u.retrieval.mode || "local",
@@ -456,10 +448,14 @@ function serializeThreadsForStorage(threads) {
         id: u.id,
         q: u.q,
         createdMs: u.createdMs || Date.now(),
-        phase: unfinished ? "error" : u.phase,
+        phase: u.phase,
+        ...(active && {
+          project: u.project, pinned: u.pinned, maxDocs: u.maxDocs, timeoutSec: u.timeoutSec,
+          askJobId: u.askJobId, decisionJobId: u.decisionJobId,
+        }),
         retrieval: ret,
         answer: ans,
-        error: unfinished ? { code: "interrupted", message: "" } : (u.error || null),
+        error: u.error || null,
       };
     }),
   }));
@@ -501,7 +497,7 @@ async function mergeTurnIntoPersistedHistory(scopeKey, threadId, turnId, mutateF
 async function ensureAskLoaded(s, ctx, force = false) {
   const ask = ensureAskState(s);
   if (ask.agentsLoaded && !force) return;
-  const t = getCtxT(ctx);
+  const t = ctx.t;
 
   try {
     const st = await mako.decision.status();
@@ -610,20 +606,13 @@ function parseTag(raw) {
   return null;
 }
 
-function locateTurn(tag) {
-  if (!tag) return null;
-  let s;
-  try {
-    s = mako.blocks.state("vault", tag.s);
-  } catch {
-    return null;
-  }
+function locateTurn(s, tag) {
   if (!s || !s.ask || !Array.isArray(s.ask.threads)) return null;
   const thread = s.ask.threads.find((th) => th.id === tag.t);
   if (!thread || !Array.isArray(thread.turns)) return null;
   const turn = thread.turns.find((u) => u.id === tag.u);
   if (!turn) return null;
-  return { s, thread, turn };
+  return { thread, turn };
 }
 
 function formatConversationSummary(prevTurns) {
@@ -799,13 +788,115 @@ async function startAgentForTurn(s, scopeKey, thread, turn) {
       title,
       tag,
     });
-    turn.askReq = String(res?.requestId || "");
-    turn.phase = res?.asked ? "consent" : "answering";
-    recomputeAskBusy(ask);
+    turn.askJobId = res.jobId;
+    turn.phase = "answering";
+    const { job } = await mako.jobs.get(turn.askJobId);
+    if (job?.status === "pending-approval") turn.phase = "consent";
   } catch (err) {
     turn.phase = "error";
-    turn.error = { code: "failed", message: err?.message ? String(err.message) : String(err) };
-    recomputeAskBusy(ask);
+    turn.error = { code: err instanceof mako.Error ? err.code : "failed", message: String(err.message || err) };
+  }
+  recomputeAskBusy(ask);
+}
+
+// A turn owns one retrieval job followed by one agent job. Check both the
+// tag and the job ID so a late result cannot change a canceled or retried turn.
+async function handleAskJob(s, job, tag) {
+  const loc = locateTurn(s, tag);
+  if (job.kind === "decision") {
+    if (!loc || loc.turn.phase !== "selecting" || job.jobId !== loc.turn.decisionJobId) return;
+    if (job.status !== "completed" && job.status !== "failed") return;
+    const { thread, turn } = loc;
+    const cands = hydrateCandidates(s.docs, turn.retrieval?.candidates);
+    if (job.status === "completed") {
+      const result = job.result.value;
+      let parsed = {};
+      try {
+        parsed = JSON.parse(result.responseJson || "{}") || {};
+      } catch {}
+      const applied = applyDecision(cands, parsed);
+      finalizeRetrievalSelection(s, turn, {
+        mode: "decision", ...applied,
+        ms: (result.elapsedMs || 0) + (turn.retrieval?.stage0Ms || 0),
+        provider: parsed.provider || s.ask.decision.provider,
+        model: parsed.model || s.ask.decision.model,
+        fallbackReason: "",
+      });
+    } else {
+      if (job.error?.code === "unavailable") s.ask.decision.available = false;
+      const ranked = cands.map((c) => ({ ...c, decision: null, level: null, levelLabel: "", final: c.local }));
+      finalizeRetrievalSelection(s, turn, {
+        mode: "local", ranked, entry: ranked[0]?.path || "", needsMore: false, notCovered: false,
+        ms: turn.retrieval?.stage0Ms || 0, provider: "", model: "",
+        fallbackReason: job.error?.message || job.error?.code || "failed",
+      });
+    }
+    await startAgentForTurn(s, tag.s, thread, turn);
+    await persistAskHistory(tag.s, s.ask.threads);
+    return;
+  }
+
+  if (job.kind !== "agent-ask") return;
+  if (loc && (job.jobId !== loc.turn.askJobId || !["consent", "answering"].includes(loc.turn.phase))) return;
+  if (job.status === "running") {
+    if (loc && loc.turn.phase === "consent") {
+      loc.turn.phase = "answering";
+      await persistAskHistory(tag.s, s.ask.threads);
+    }
+    return;
+  }
+  if (job.status !== "completed" && job.status !== "failed") return;
+  let answer = null;
+  if (job.status === "completed") {
+    const result = job.result.value;
+    const parsed = parseAgentAnswer(result.output || "");
+    const raw = String(parsed.answer || "");
+    const citations = loc
+      ? [...new Set(parsed.citations.map((ref) => resolveDocLink(s.docs, "", ref)).filter(Boolean))]
+      : parsed.citations;
+    answer = {
+      markdown: cutUtf8Bytes(raw, MAX_ANSWER_BYTES),
+      citations, confidence: parsed.confidence, followUps: parsed.followUps, missing: parsed.missing,
+      agentLabel: s?.ask?.assigned?.label || "", ms: result.elapsedMs || 0,
+      truncated: Boolean(result.truncated) || utf8ByteLength(raw) > MAX_ANSWER_BYTES,
+    };
+  }
+  function finish(turn) {
+    if (!isActiveTurnPhase(turn.phase) || turn.askJobId !== job.jobId) return;
+    turn.answer = answer;
+    turn.error = answer ? null : job.error;
+    if (answer) turn.phase = "done";
+    else turn.phase = job.error?.code === "canceled" ? "canceled" : "error";
+    if (turn.retrieval) turn.retrieval.candidates = [];
+  }
+  if (loc) {
+    finish(loc.turn);
+    loc.thread.updatedMs = Date.now();
+    recomputeAskBusy(s.ask);
+    await persistAskHistory(tag.s, s.ask.threads);
+  } else {
+    await mergeTurnIntoPersistedHistory(tag.s, tag.t, tag.u, finish);
+  }
+}
+
+// A tab can remount after the host has routed its job to the plugin.
+async function restoreAskJob(s, ctx) {
+  const ask = ensureAskState(s);
+  for (const thread of ask.threads) {
+    for (const turn of thread.turns) {
+      if (!isActiveTurnPhase(turn.phase)) continue;
+      const id = turn.phase === "selecting" ? turn.decisionJobId : turn.askJobId;
+      try {
+        const { job } = await mako.jobs.get(id);
+        if (job) await handleAskJob(s, job, { s: ctx.scopeKey, t: thread.id, u: turn.id });
+      } catch (err) {
+        if (!(err instanceof mako.Error) || err.code !== "not-found") throw err;
+        turn.phase = "error";
+        turn.error = { code: "interrupted", message: "" };
+        recomputeAskBusy(ask);
+        await persistAskHistory(ctx.scopeKey, ask.threads);
+      }
+    }
   }
 }
 
@@ -858,8 +949,8 @@ async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
     pinned,
     maxDocs: settings.maxDocs,
     timeoutSec: settings.timeoutSec,
-    decisionReq: "",
-    askReq: "",
+    decisionJobId: "",
+    askJobId: "",
     retrieval: {
       mode: "local",
       provider: "",
@@ -932,12 +1023,12 @@ async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
     const tag = makeTag(ctx.scopeKey, thread.id, turn.id);
     try {
       const sub = await mako.decision.submit(req, { tag, timeoutMs: 20000 });
-      turn.decisionReq = String(sub?.requestId || "");
+      turn.decisionJobId = sub.jobId;
       await persistAskHistory(ctx.scopeKey, ask.threads);
       return;
     } catch (err) {
       const msg = err?.message ? String(err.message) : String(err);
-      if (/decision unavailable/i.test(msg)) {
+      if (err instanceof mako.Error && err.code === "unavailable") {
         ask.decision.available = false;
       }
       turn.retrieval.fallbackReason = msg;
@@ -2327,7 +2418,7 @@ function renderAskBar(s, ui, t) {
 
 function renderAskErrorText(err, t) {
   const code = String(err?.code || "failed");
-  if (code === "refused") return t("ask.err.refused");
+  if (code === "permission-denied" || code === "refused") return t("ask.err.refused");
   if (code === "timeout") return t("ask.err.timeout");
   if (code === "canceled") return t("ask.err.canceled");
   if (code === "interrupted") return t("ask.err.interrupted");
@@ -2719,7 +2810,28 @@ export default {
     mako = m;
     registerOKFi18n(mako);
 
+    // Jobs fall back to the plugin handler if their originating block is gone.
+    for (const topic of ["job.started", "job.completed", "job.failed"]) {
+      mako.events.on(topic, async (ev, ctx) => {
+        const tag = parseTag(ev.payload.tag);
+        if (!tag) return;
+        if (ev.payload.kind === "decision" && ctx.scopeKey === tag.s) {
+          const { index } = await loadVaultDocs(ctx, false);
+          const state = { docs: index.docs };
+          await loadAskMeta(state, ctx);
+          await handleAskJob(state, ev.payload, tag);
+        } else if (ev.payload.kind === "agent-ask") {
+          await handleAskJob(null, ev.payload, tag);
+        }
+        mako.blocks.reload("vault", tag.s);
+      });
+    }
+
     mako.blocks.register("vault", {
+      onEvent(s, ctx, ev) {
+        const tag = parseTag(ev.payload?.tag);
+        if (tag && tag.s === ctx.scopeKey) return handleAskJob(s, ev.payload, tag);
+      },
       state: {
         tab: "browse",
         readerFrom: "browse",
@@ -2761,9 +2873,10 @@ export default {
       async load(s, ctx) {
         await refreshState(s, ctx, true);
         await loadAskMeta(s, ctx);
+        if (s.ask.busy) await restoreAskJob(s, ctx);
       },
       render(s, ui, ctx) {
-        const t = getCtxT(ctx);
+        const t = ctx.t;
         const browseLabel = t("tab.browse");
         const treeLabel = t("tab.tree");
         const graphLabel = t("tab.graph");
@@ -2835,9 +2948,8 @@ export default {
         return ui.column(rootChildren, { gap: 6, fill: true });
       },
       on: {
-        async setTab(s, value) {
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+        async setTab(s, ctx, value) {
+          const t = ctx.t;
           const v = String(value || "").trim();
           const healthPrefix = t("tab.health");
           if (v === t("tab.tree") || v === "Tree" || v === "tree") s.tab = "tree";
@@ -2853,34 +2965,32 @@ export default {
             await ensureAskLoaded(s, ctx, false);
           }
         },
-        setQuery(s, value) {
+        setQuery(s, ctx, value) {
           s.query = String(value ?? "");
         },
-        toggleFilters(s) {
+        toggleFilters(s, ctx) {
           s.showFilters = !s.showFilters;
         },
-        setTypeFilter(s, value) {
-          const ctx = mako.blocks.context("vault");
-          s.typeFilter = canonicalTypeFilter(value, getCtxT(ctx));
+        setTypeFilter(s, ctx, value) {
+          s.typeFilter = canonicalTypeFilter(value, ctx.t);
         },
-        setStatusFilter(s, value) {
+        setStatusFilter(s, ctx, value) {
           const v = String(value || "all").trim();
           s.statusFilter = STATUS_FILTERS.includes(v) ? v : "all";
         },
-        setSort(s, value) {
-          const ctx = mako.blocks.context("vault");
-          s.sortBy = canonicalSort(value, getCtxT(ctx));
+        setSort(s, ctx, value) {
+          s.sortBy = canonicalSort(value, ctx.t);
         },
-        setTagFilter(s, tag) {
+        setTagFilter(s, ctx, tag) {
           s.tagFilter = String(tag || "");
         },
-        filterTagAndClose(s, tag) {
+        filterTagAndClose(s, ctx, tag) {
           s.tagFilter = String(tag || "");
           s.selectedPath = "";
           s.editorOpen = false;
           s.tab = "browse";
         },
-        openDoc(s, p) {
+        openDoc(s, ctx, p) {
           if (!s.selectedPath) {
             s.readerFrom = s.tab || "browse";
           }
@@ -2888,17 +2998,17 @@ export default {
           s.editorOpen = false;
           s.confirmDeletePath = "";
         },
-        closeDoc(s) {
+        closeDoc(s, ctx) {
           s.selectedPath = "";
           s.confirmDeletePath = "";
           if (s.readerFrom) {
             s.tab = s.readerFrom;
           }
         },
-        setMetaExpanded(s, expanded) {
+        setMetaExpanded(s, ctx, expanded) {
           s.metaExpanded = Boolean(expanded);
         },
-        onBreadcrumb(s, docPath, indexStr) {
+        onBreadcrumb(s, ctx, docPath, indexStr) {
           const idx = Number(indexStr);
           if (!Number.isFinite(idx) || idx < 0) return;
           const segments = String(docPath || "").split("/").filter(Boolean);
@@ -2924,7 +3034,7 @@ export default {
             s.tab = "tree";
           }
         },
-        async openLink(s, rawHref) {
+        async openLink(s, ctx, rawHref) {
           const href = String(rawHref || "").trim();
           if (!href || /^https?:\/\//i.test(href)) return;
           let cleaned = href.replace(/^okf:/i, "").split("#")[0].trim();
@@ -2942,8 +3052,7 @@ export default {
             s.confirmDeletePath = "";
             return;
           }
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+          const t = ctx.t;
           const folder = await defaultFolder(ctx);
           const normPath = normalizeDocPath(cleaned, folder);
           if (!normPath || isHiddenPath(cleaned) || isHiddenPath(normPath)) {
@@ -2956,61 +3065,60 @@ export default {
           s.draft = emptyDraft(folder, normPath, prettyTitle);
           s.editorOpen = true;
           s.error = "";
-          await mako.commands.runCommand({ id: "mako.toast", arg: t("toast.creatingMissingDoc", { path: normPath }) });
+          ctx.toast(t("toast.creatingMissingDoc", { path: normPath }));
         },
-        openInGraph(s, p) {
+        openInGraph(s, ctx, p) {
           s.selectedPath = "";
           s.editorOpen = false;
           s.graphFocusPath = String(p || "");
           s.tab = "graph";
         },
-        setGraphFocus(s, id) {
+        setGraphFocus(s, ctx, id) {
           s.graphFocusPath = String(id || "");
         },
-        toggleInsights(s, open) {
+        toggleInsights(s, ctx, open) {
           s.insightsOpen = typeof open === "boolean" ? open : !s.insightsOpen;
         },
-        toggleDir(s, dirPath, expanded) {
+        toggleDir(s, ctx, dirPath, expanded) {
           const k = String(dirPath || "");
           if (!k) return;
           const nextCollapsed = typeof expanded === "boolean" ? !expanded : !s.collapsedDirs[k];
           s.collapsedDirs = { ...s.collapsedDirs, [k]: nextCollapsed };
         },
-        selectDir(s, dirPath) {
+        selectDir(s, ctx, dirPath) {
           const next = String(dirPath || "");
           s.treeSelectedDir = s.treeSelectedDir === next ? "" : next;
         },
-        toggleTreeRecent(s, open) {
+        toggleTreeRecent(s, ctx, open) {
           s.treeRecentOpen = typeof open === "boolean" ? open : !s.treeRecentOpen;
         },
-        expandAllDirs(s) {
+        expandAllDirs(s, ctx) {
           s.collapsedDirs = {};
         },
-        collapseAllDirs(s) {
+        collapseAllDirs(s, ctx) {
           const tree = buildFolderTree(s.docs, s.dirs);
           const next = {};
           for (const p of allDirPaths(tree)) next[p] = true;
           s.collapsedDirs = next;
         },
-        toggleNewFolder(s) {
+        toggleNewFolder(s, ctx) {
           s.showNewFolder = !s.showNewFolder;
           s.newFolderParent = "";
           s.newFolderDraft = "";
           s.error = "";
         },
-        newFolderIn(s, parentDir) {
+        newFolderIn(s, ctx, parentDir) {
           s.showNewFolder = true;
           s.newFolderParent = String(parentDir || "").replace(/^\/+|\/+$/g, "");
           s.newFolderDraft = "";
           s.error = "";
         },
-        setNewFolderDraft(s, value) {
+        setNewFolderDraft(s, ctx, value) {
           s.newFolderDraft = String(value ?? "");
         },
-        async createFolder(s) {
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
-          const vals = mako.blocks.values("vault");
+        async createFolder(s, ctx) {
+          const t = ctx.t;
+          const vals = ctx.values;
           const raw = String(vals["tree-mkdir-input"] ?? s.newFolderDraft ?? "").trim();
           const combined = s.newFolderParent && raw && !raw.startsWith(`${s.newFolderParent}/`)
             ? `${s.newFolderParent}/${raw}`
@@ -3031,16 +3139,16 @@ export default {
           s.collapsedDirs = { ...s.collapsedDirs, [clean]: false };
           s.treeSelectedDir = clean;
           await refreshState(s, ctx, false);
-          await mako.commands.runCommand({ id: "mako.toast", arg: t("toast.createdFolder", { path: clean }) });
+          ctx.toast(t("toast.createdFolder", { path: clean }));
         },
-        newDocInFolder(s, dirPath) {
+        newDocInFolder(s, ctx, dirPath) {
           const folder = String(dirPath || "concepts").replace(/^\/+|\/+$/g, "");
           s.editorFrom = s.tab || "tree";
           s.draft = emptyDraft(folder, `${folder}/`);
           s.editorOpen = true;
           s.error = "";
         },
-        async moveDocToFolder(s, targetFolder, droppedPath) {
+        async moveDocToFolder(s, ctx, targetFolder, droppedPath) {
           const srcPath = String(droppedPath || "").trim();
           if (!srcPath || srcPath === "index.md") return;
           const fileName = srcPath.split("/").pop();
@@ -3048,8 +3156,7 @@ export default {
           const destFolder = String(targetFolder || "").replace(/^\/+|\/+$/g, "");
           const destPath = destFolder ? `${destFolder}/${fileName}` : fileName;
           if (destPath === srcPath) return;
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+          const t = ctx.t;
           if (isHiddenPath(srcPath) || isHiddenPath(destFolder) || isHiddenPath(destPath)) {
             s.error = t("error.hiddenPath");
             return;
@@ -3059,17 +3166,16 @@ export default {
           if (s.graphFocusPath === srcPath) s.graphFocusPath = destPath;
           await syncIndexFile(ctx);
           await refreshState(s, ctx, false);
-          await mako.commands.runCommand({ id: "mako.toast", arg: t("toast.movedDoc", { path: destPath }) });
+          ctx.toast(t("toast.movedDoc", { path: destPath }));
         },
-        async newDoc(s) {
-          const ctx = mako.blocks.context("vault");
+        async newDoc(s, ctx) {
           const folder = await defaultFolder(ctx);
           s.editorFrom = s.selectedPath ? "reader" : (s.tab || "browse");
           s.draft = emptyDraft(folder);
           s.editorOpen = true;
           s.error = "";
         },
-        editDoc(s, p) {
+        editDoc(s, ctx, p) {
           const doc = s.docs.find((d) => d.path === p);
           if (!doc) return;
           s.editorFrom = s.selectedPath === p ? "reader" : (s.tab || "browse");
@@ -3077,14 +3183,13 @@ export default {
           s.editorOpen = true;
           s.error = "";
         },
-        resumeDraft(s) {
+        resumeDraft(s, ctx) {
           if (!s.draft) return;
           s.editorOpen = true;
           s.error = "";
         },
-        async createFromLink(s, target) {
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+        async createFromLink(s, ctx, target) {
+          const t = ctx.t;
           const folder = await defaultFolder(ctx);
           const normPath = normalizeDocPath(target, folder);
           if (!normPath || isHiddenPath(target) || isHiddenPath(normPath)) {
@@ -3098,7 +3203,7 @@ export default {
           s.editorOpen = true;
           s.error = "";
         },
-        cancelEdit(s) {
+        cancelEdit(s, ctx) {
           const from = s.editorFrom || s.tab || "browse";
           s.draft = null;
           s.editorOpen = false;
@@ -3110,10 +3215,9 @@ export default {
           s.selectedPath = "";
           s.tab = from === "reader" ? (s.readerFrom || "browse") : from;
         },
-        draftField(s, field, value) {
+        draftField(s, ctx, field, value) {
           if (!s.draft) return;
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+          const t = ctx.t;
           if (field === "type") {
             s.draft.type = canonicalDocType(value, t);
           } else if (field === "status") {
@@ -3122,11 +3226,10 @@ export default {
             s.draft[field] = String(value ?? "");
           }
         },
-        async saveDraft(s) {
+        async saveDraft(s, ctx) {
           if (!s.draft) return;
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
-          const vals = mako.blocks.values("vault");
+          const t = ctx.t;
+          const vals = ctx.values;
           const d = {
             ...s.draft,
             title: vals["ed-title"] ?? s.draft.title,
@@ -3180,11 +3283,10 @@ export default {
           s.editorOpen = false;
           s.selectedPath = targetPath;
           await refreshState(s, ctx, false);
-          await mako.commands.runCommand({ id: "mako.toast", arg: t("toast.savedDoc", { path: targetPath }) });
+          ctx.toast(t("toast.savedDoc", { path: targetPath }));
         },
-        async setDocStatus(s, p, nextStatus) {
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+        async setDocStatus(s, ctx, p, nextStatus) {
+          const t = ctx.t;
           const doc = s.docs.find((d) => d.path === p);
           if (!doc) return;
           const content = serializeDoc({
@@ -3202,17 +3304,13 @@ export default {
           await ctx.datafs.write(doc.path, content);
           await syncIndexFile(ctx);
           await refreshState(s, ctx, false);
-          await mako.commands.runCommand({
-            id: "mako.toast",
-            arg: t("toast.statusUpdated", { status: labelStatus(t, nextStatus) }),
-          });
+          ctx.toast(t("toast.statusUpdated", { status: labelStatus(t, nextStatus) }));
         },
-        askDelete(s, p) {
+        askDelete(s, ctx, p) {
           s.confirmDeletePath = String(p || "");
         },
-        async deleteDoc(s, p) {
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+        async deleteDoc(s, ctx, p) {
+          const t = ctx.t;
           const target = String(p || "");
           if (isHiddenPath(target)) {
             s.error = t("error.hiddenPath");
@@ -3224,29 +3322,26 @@ export default {
           if (s.graphFocusPath === p) s.graphFocusPath = "";
           await syncIndexFile(ctx);
           await refreshState(s, ctx, false);
-          await mako.commands.runCommand({ id: "mako.toast", arg: t("toast.deletedDoc", { path: p }) });
+          ctx.toast(t("toast.deletedDoc", { path: p }));
         },
-        async rebuildIndex(s) {
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+        async rebuildIndex(s, ctx) {
+          const t = ctx.t;
           const { index } = await loadVaultDocs(ctx, false);
           await ctx.datafs.write("index.md", rebuildIndexMarkdown(ctx.projectName, index.docs));
           await refreshState(s, ctx, false);
-          await mako.commands.runCommand({ id: "mako.toast", arg: t("toast.rebuiltIndex") });
+          ctx.toast(t("toast.rebuiltIndex"));
         },
 
         // --- Ask tab & AI exploration handlers ---
 
-        async refreshAgents(s) {
-          const ctx = mako.blocks.context("vault");
+        async refreshAgents(s, ctx) {
           await ensureAskLoaded(s, ctx, true);
         },
-        toggleAgentPicker(s) {
+        toggleAgentPicker(s, ctx) {
           const ask = ensureAskState(s);
           ask.showPicker = !ask.showPicker;
         },
-        async assignAgent(s, selectedLabel) {
-          const ctx = mako.blocks.context("vault");
+        async assignAgent(s, ctx, selectedLabel) {
           const ask = ensureAskState(s);
           const target = String(selectedLabel || "").trim();
           const match = (ask.agents || []).find((a) => a.askable && (a.label === target || a.agent === target));
@@ -3260,24 +3355,23 @@ export default {
           ask.showPicker = false;
           await ctx.datafs.write(ASSISTANT_META_PATH, JSON.stringify(ask.assigned, null, 2));
         },
-        toggleHistory(s) {
+        toggleHistory(s, ctx) {
           const ask = ensureAskState(s);
           ask.showHistory = !ask.showHistory;
         },
-        newThread(s) {
+        newThread(s, ctx) {
           const ask = ensureAskState(s);
           if (ask.busy) return;
           ask.activeThreadId = "";
           ask.showHistory = false;
         },
-        openThread(s, threadId) {
+        openThread(s, ctx, threadId) {
           const ask = ensureAskState(s);
           if (ask.busy) return;
           ask.activeThreadId = String(threadId || "");
           ask.showHistory = false;
         },
-        async deleteThread(s, threadId) {
-          const ctx = mako.blocks.context("vault");
+        async deleteThread(s, ctx, threadId) {
           const ask = ensureAskState(s);
           const id = String(threadId || "");
           if (ask.busy && ask.activeThreadId === id) return;
@@ -3287,17 +3381,16 @@ export default {
           }
           await persistAskHistory(ctx.scopeKey, ask.threads);
         },
-        toggleWhy(s, turnId, open) {
+        toggleWhy(s, ctx, turnId, open) {
           const ask = ensureAskState(s);
           const id = String(turnId || "");
           if (!id) return;
           const next = typeof open === "boolean" ? open : !ask.whyOpen[id];
           ask.whyOpen = { ...(ask.whyOpen || {}), [id]: next };
         },
-        async submitAsk(s, value) {
-          const ctx = mako.blocks.context("vault");
+        async submitAsk(s, ctx, value) {
           const ask = ensureAskState(s);
-          const vals = mako.blocks.values("vault");
+          const vals = ctx.values;
           const text = typeof value === "string" && value.trim()
             ? value.trim()
             : readComposerValue(vals, ask.inputSeq || 0).trim();
@@ -3305,8 +3398,7 @@ export default {
           ask.inputSeq = (ask.inputSeq || 0) + 1;
           await runAskQuestion(s, ctx, text);
         },
-        async askSuggested(s, q) {
-          const ctx = mako.blocks.context("vault");
+        async askSuggested(s, ctx, q) {
           const ask = ensureAskState(s);
           if (!ask.assigned) {
             ask.showPicker = true;
@@ -3314,12 +3406,10 @@ export default {
           }
           await runAskQuestion(s, ctx, q);
         },
-        async askFollowUp(s, q) {
-          const ctx = mako.blocks.context("vault");
+        async askFollowUp(s, ctx, q) {
           await runAskQuestion(s, ctx, q);
         },
-        async askFromSearch(s) {
-          const ctx = mako.blocks.context("vault");
+        async askFromSearch(s, ctx) {
           const q = String(s.query || "").trim();
           s.selectedPath = "";
           s.editorOpen = false;
@@ -3330,9 +3420,8 @@ export default {
             await runAskQuestion(s, ctx, q);
           }
         },
-        async askAboutDoc(s, docPath) {
-          const ctx = mako.blocks.context("vault");
-          const t = getCtxT(ctx);
+        async askAboutDoc(s, ctx, docPath) {
+          const t = ctx.t;
           const doc = s.docs.find((d) => d.path === docPath);
           s.selectedPath = "";
           s.editorOpen = false;
@@ -3345,8 +3434,7 @@ export default {
             await runAskQuestion(s, ctx, q, { pinned: [doc.path] });
           }
         },
-        async cancelAsk(s, turnId) {
-          const ctx = mako.blocks.context("vault");
+        async cancelAsk(s, ctx, turnId) {
           const ask = ensureAskState(s);
           let thread = ask.threads.find((th) => th.id === ask.activeThreadId);
           let turn = thread?.turns?.find((u) => u.id === turnId);
@@ -3361,19 +3449,16 @@ export default {
             }
           }
           if (!turn) return;
-          if (turn.askReq) {
-            try {
-              await mako.agents.cancel(turn.askReq);
-            } catch {}
-          }
+          if (!isActiveTurnPhase(turn.phase)) return;
+          const jobId = turn.phase === "selecting" ? turn.decisionJobId : turn.askJobId;
+          if (jobId) await mako.jobs.cancel(jobId);
           turn.phase = "canceled";
           turn.error = { code: "canceled", message: "" };
           if (turn.retrieval) turn.retrieval.candidates = [];
           recomputeAskBusy(ask);
           await persistAskHistory(ctx.scopeKey, ask.threads);
         },
-        async retryTurn(s, turnId) {
-          const ctx = mako.blocks.context("vault");
+        async retryTurn(s, ctx, turnId) {
           const ask = ensureAskState(s);
           const thread = ask.threads.find((th) => th.id === ask.activeThreadId);
           const turn = thread?.turns?.find((u) => u.id === turnId);
@@ -3629,178 +3714,5 @@ export default {
         orphans: index.orphans,
       };
     });
-  },
-
-  // Asynchronous Host API event handlers (Stage 1 decision + Stage 2 agent ask).
-  on: {
-    async decisionAnswered(ev) {
-      const tag = parseTag(ev?.tag);
-      const loc = locateTurn(tag);
-      if (!loc) return;
-      const { s, thread, turn } = loc;
-      if (turn.phase !== "selecting") return;
-      if (turn.decisionReq && ev?.requestId && turn.decisionReq !== ev.requestId) return;
-
-      const cands = hydrateCandidates(s.docs, turn.retrieval?.candidates);
-      let parsed = {};
-      try {
-        parsed = ev?.responseJson ? JSON.parse(ev.responseJson) : {};
-      } catch {}
-
-      const applied = applyDecision(cands, parsed);
-      const totalMs = Number(ev?.elapsedMs || 0) + Number(turn.retrieval?.stage0Ms || 0);
-      finalizeRetrievalSelection(s, turn, {
-        mode: "decision",
-        ranked: applied.ranked,
-        entry: applied.entry,
-        needsMore: applied.needsMore,
-        notCovered: applied.notCovered,
-        ms: totalMs,
-        provider: parsed.provider || s.ask?.decision?.provider || "",
-        model: parsed.model || s.ask?.decision?.model || "",
-        fallbackReason: "",
-      });
-
-      await startAgentForTurn(s, tag.s, thread, turn);
-      await persistAskHistory(tag.s, s.ask.threads);
-    },
-
-    async decisionFailed(ev) {
-      const tag = parseTag(ev?.tag);
-      const loc = locateTurn(tag);
-      if (!loc) return;
-      const { s, thread, turn } = loc;
-      if (turn.phase !== "selecting") return;
-      if (turn.decisionReq && ev?.requestId && turn.decisionReq !== ev.requestId) return;
-
-      if (ev?.code === "unavailable" && s.ask?.decision) {
-        s.ask.decision.available = false;
-      }
-
-      const cands = hydrateCandidates(s.docs, turn.retrieval?.candidates);
-      const ranked = cands.map((c) => ({
-        ...c,
-        decision: null,
-        level: null,
-        levelLabel: "",
-        final: c.local,
-      }));
-      const totalMs = Number(ev?.elapsedMs || 0) + Number(turn.retrieval?.stage0Ms || 0);
-      finalizeRetrievalSelection(s, turn, {
-        mode: "local",
-        ranked,
-        entry: ranked[0]?.path || "",
-        needsMore: false,
-        notCovered: false,
-        ms: totalMs,
-        provider: "",
-        model: "",
-        fallbackReason: String(ev?.error || ev?.code || "failed"),
-      });
-
-      await startAgentForTurn(s, tag.s, thread, turn);
-      await persistAskHistory(tag.s, s.ask.threads);
-    },
-
-    agentAskStarted(ev) {
-      const tag = parseTag(ev?.tag);
-      const loc = locateTurn(tag);
-      if (!loc) return;
-      const { s, turn } = loc;
-      if (turn.phase !== "consent" && turn.phase !== "answering") return;
-      if (turn.askReq && ev?.requestId && turn.askReq !== ev.requestId) return;
-      if (turn.phase === "consent") {
-        turn.phase = "answering";
-        recomputeAskBusy(s.ask);
-      }
-    },
-
-    async agentAnswered(ev) {
-      const tag = parseTag(ev?.tag);
-      const parsed = parseAgentAnswer(ev?.output || "");
-      const rawAnswer = String(parsed.answer || "");
-      const clampedAnswer = cutUtf8Bytes(rawAnswer, MAX_ANSWER_BYTES);
-      const answerTruncated = Boolean(ev?.truncated) || utf8ByteLength(rawAnswer) > MAX_ANSWER_BYTES;
-      const loc = locateTurn(tag);
-      if (!loc) {
-        if (tag) {
-          await mergeTurnIntoPersistedHistory(tag.s, tag.t, tag.u, (turn) => {
-            if (turn.phase === "canceled" || turn.phase === "done") return;
-            turn.phase = "done";
-            turn.error = null;
-            turn.answer = {
-              markdown: clampedAnswer,
-              citations: parsed.citations,
-              confidence: parsed.confidence,
-              followUps: parsed.followUps,
-              missing: parsed.missing,
-              agentLabel: "",
-              ms: Number(ev?.elapsedMs || 0),
-              truncated: answerTruncated,
-            };
-          });
-        }
-        return;
-      }
-
-      const { s, thread, turn } = loc;
-      if (turn.phase !== "consent" && turn.phase !== "answering") return;
-      if (turn.askReq && ev?.requestId && turn.askReq !== ev.requestId) return;
-
-      const resolvedCitations = [];
-      const seen = new Set();
-      for (const rawCite of parsed.citations || []) {
-        const res = resolveDocLink(s.docs, "", rawCite);
-        if (res && !seen.has(res)) {
-          seen.add(res);
-          resolvedCitations.push(res);
-        }
-      }
-
-      turn.answer = {
-        markdown: clampedAnswer,
-        citations: resolvedCitations,
-        confidence: parsed.confidence,
-        followUps: parsed.followUps,
-        missing: parsed.missing,
-        agentLabel: s.ask?.assigned?.label || "",
-        ms: Number(ev?.elapsedMs || 0),
-        truncated: answerTruncated,
-      };
-      turn.phase = "done";
-      turn.error = null;
-      if (turn.retrieval) turn.retrieval.candidates = [];
-      recomputeAskBusy(s.ask);
-      thread.updatedMs = Date.now();
-      await persistAskHistory(tag.s, s.ask.threads);
-    },
-
-    async agentAskFailed(ev) {
-      const tag = parseTag(ev?.tag);
-      const code = String(ev?.code || "failed");
-      const message = String(ev?.error || "");
-      const loc = locateTurn(tag);
-      if (!loc) {
-        if (tag) {
-          await mergeTurnIntoPersistedHistory(tag.s, tag.t, tag.u, (turn) => {
-            if (turn.phase === "canceled" || turn.phase === "done") return;
-            turn.phase = code === "canceled" ? "canceled" : "error";
-            turn.error = { code, message };
-          });
-        }
-        return;
-      }
-
-      const { s, thread, turn } = loc;
-      if (turn.phase !== "consent" && turn.phase !== "answering") return;
-      if (turn.askReq && ev?.requestId && turn.askReq !== ev.requestId) return;
-
-      turn.phase = code === "canceled" ? "canceled" : "error";
-      turn.error = { code, message };
-      if (turn.retrieval) turn.retrieval.candidates = [];
-      recomputeAskBusy(s.ask);
-      thread.updatedMs = Date.now();
-      await persistAskHistory(tag.s, s.ask.threads);
-    },
   },
 };

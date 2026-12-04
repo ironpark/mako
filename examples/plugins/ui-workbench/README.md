@@ -8,7 +8,7 @@
   - 헤더로 승격되는 `ui.toolbar`, `ui.input(variant="search")`, `ui.stat`, `ui.progress(variant="ring")`, `ui.empty`
   - 항목 클릭 시 프리뷰 탭 열기 / 핀 아이콘 클릭 시 고정 탭 열기 (8개 프리셋: Diff 리뷰 2종, 컴포넌트 스튜디오, Canvas Lab, Timeline Lab, Charts Lab, Graph Lab, 탭 인스턴스)
 - **커스텀 워크스페이스 탭** (`slots = ["tab"]`, `icon = "file-diff"`):
-  - `ctx.tab.key` / `ctx.tab.params` 기반 멀티 인스턴스 탭 (`ctx.ui.openTab`, `ctx.ui.closeTab`)
+  - `ctx.tab.key` / `ctx.tab.params` 기반 멀티 인스턴스 탭 (`ctx.window.openTab`, `ctx.window.closeTab`)
   - **Diff 리뷰**: `ui.diff`(`unified`/`split` 전환), 라인 클릭 코멘트 작성(`ui.textarea(variant="mono")`, `ctx.storage` 저장), `ui.code`(구문 강조 + 복사 버튼), `ui.alert`(닫기 가능), `ui.kbd`
   - **컴포넌트 스튜디오**: `ui.stat`, `ui.slider` ↔ `ui.progress`(`ring`/`spinner`) 실시간 연동, `ui.tabs`(`underline`/`pills`), `ui.radio`, `ui.input(variant="password")`, 정렬 가능한 `ui.table`(`striped`/`compact`), `ui.card` 헤더/배지, `ui.skeleton`, `ui.empty`, `ui.spacer`
   - **Canvas**: 샌드박스 2D 벡터 `ui.canvas` (`roundRect`, `circle`, `line`, `bezier`, `text`, `icon`, 12종 테마 컬러 토큰 전용, 내장 팬/줌, `hitId` 히트 테스트 + 인스펙터 카드, 씬 전환 라디오 `architecture` / `pipeline`)

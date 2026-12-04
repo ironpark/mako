@@ -265,9 +265,13 @@ func initPlugin(args []string) error {
 	manifest := fmt.Sprintf(`id = %q
 version = "0.1.0"
 publisher = "local"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
+
+[[contributes.events]]
+id = "settings"
+topics = ["settings.changed"]
 
 [[contributes.block]]
 id = "main"
@@ -287,13 +291,11 @@ greeting = { type = "string", label = "Greeting", default = "Hello from %s" }
 `, id, strings.ToUpper(id[:1])+id[1:], id, id, id)
 
 	mainJS := fmt.Sprintf(`// Starter mako plugin: %s
-let mako;
-
-async function load(s) {
-  const res = await mako.settings.getSetting({ key: "greeting" });
-  s.greeting = res.setting && res.setting.text ? res.setting.text : "Hello";
-  const saved = await mako.storage.getItem({ key: "count" });
-  s.count = saved.found ? Number(saved.value) || 0 : 0;
+async function readStatus(ctx) {
+  const res = await ctx.settings.getSetting("greeting");
+  const greeting = res.setting?.text || "Hello";
+  const saved = await ctx.storage.getItem("count");
+  return { greeting, count: Number(saved.value) || 0 };
 }
 
 function render(s, ui) {
@@ -305,40 +307,50 @@ function render(s, ui) {
         ui.pill(String(s.count), { tone: "accent" }),
       ], { gap: 8 }),
       ui.row([
-        ui.button("Increment", { icon: "plus", tone: "accent", onTap: ["inc"] }),
+        ui.input("1", { key: "step", placeholder: "Increment by" }),
+        ui.button("Add", { icon: "plus", tone: "accent", onTap: ["inc"] }),
         ui.button("Reset", { onTap: ["reset"] }),
+        ui.button("Copy count", { onTap: ["copy"] }),
       ], { gap: 8 }),
     ], { gap: 8 }),
   ], { gap: 8 });
 }
 
 export default {
-  activate(m) {
-    mako = m;
+  activate(mako) {
     mako.blocks.register("main", {
       state: { greeting: "", count: 0 },
-      load,
+      async load(s, ctx) {
+        Object.assign(s, await readStatus(ctx));
+      },
       render,
       on: {
-        async inc(s) {
-          s.count += 1;
-          await mako.storage.setItem({ key: "count", value: String(s.count) });
+        async inc(s, ctx) {
+          const step = Number(ctx.values.step ?? 1);
+          if (!Number.isSafeInteger(step) || !Number.isSafeInteger(s.count + step)) {
+            return ctx.toast("Enter a whole number within range");
+          }
+          await ctx.storage.setItem("count", String(s.count + step));
+          s.count += step;
           await mako.log.write({ level: "info", message: "incremented count to " + s.count });
         },
-        async reset(s) {
+        async reset(s, ctx) {
+          await ctx.storage.setItem("count", "0");
           s.count = 0;
-          await mako.storage.setItem({ key: "count", value: "0" });
-          await mako.commands.runCommand({ id: "mako.toast", arg: "Reset counter" });
+          ctx.toast("Reset counter");
+        },
+        copy(s, ctx) {
+          return ctx.window.copyText({ text: String(s.count) });
         },
       },
     });
-    mako.commands.register("ping", async () => {
-      await mako.commands.runCommand({ id: "mako.toast", arg: "Pong from %s" });
+    mako.events.on("settings.changed", (ev, ctx) => {
+      mako.blocks.reload("main", ctx.scopeKey);
     });
-    mako.tools.register("status", () => {
-      const s = mako.blocks.state("main");
-      return { greeting: s.greeting, count: s.count };
+    mako.commands.register("ping", (ctx) => {
+      return ctx.toast("Pong from %s");
     });
+    mako.tools.register("status", (args, ctx) => readStatus(ctx));
   },
 };
 `, id, id)

@@ -4,7 +4,7 @@
 // - Drag cards onto any column to move them, or onto another card to reorder.
 // - Explicit ui.card, per-column ui.scroll, inline ui.textarea note editing,
 //   ui.tabs compact switcher, dragGroup/dropAccept filtering, and live form
-//   value reading via mako.blocks.values("board").
+//   value reading via ctx.values.
 // - Exposes project-scoped MCP tools (plugin_kanban_list_cards, add_card,
 //   move_card) so running agents read and update only their own project's board.
 
@@ -43,14 +43,9 @@ function nextCardId(cards) {
   return `c${max + 1}`;
 }
 
-function resolveCtx(ctx) {
-  return ctx && ctx.db ? ctx : mako.blocks.context("board");
-}
-
 async function ensureSchema(ctx) {
-  const c = resolveCtx(ctx);
-  await c.db.syncEnable(CARDS_TABLE);
-  await c.db.exec(`CREATE INDEX IF NOT EXISTS idx_cards_col ON ${CARDS_TABLE}(json_extract(doc, '$.col'))`);
+  await ctx.db.syncEnable(CARDS_TABLE);
+  await ctx.db.exec(`CREATE INDEX IF NOT EXISTS idx_cards_col ON ${CARDS_TABLE}(json_extract(doc, '$.col'))`);
 }
 
 function normalizePositions(cards) {
@@ -60,25 +55,22 @@ function normalizePositions(cards) {
 }
 
 async function saveCard(card, ctx) {
-  const c = resolveCtx(ctx);
-  await ensureSchema(c);
-  await c.db.syncPut(CARDS_TABLE, card.id, card);
+  await ensureSchema(ctx);
+  await ctx.db.syncPut(CARDS_TABLE, card.id, card);
 }
 
 async function saveBoard(s, ctx) {
-  const c = resolveCtx(ctx);
-  await ensureSchema(c);
+  await ensureSchema(ctx);
   normalizePositions(s.cards);
   for (const card of s.cards) {
-    await c.db.syncPut(CARDS_TABLE, card.id, card);
+    await ctx.db.syncPut(CARDS_TABLE, card.id, card);
   }
-  await c.storage.setItem(STORAGE_KEY, JSON.stringify({ viewMode: s.viewMode, seeded: true }));
+  await ctx.storage.setItem(STORAGE_KEY, JSON.stringify({ viewMode: s.viewMode, seeded: true }));
 }
 
 async function readCardsFromDB(ctx) {
-  const c = resolveCtx(ctx);
-  await ensureSchema(c);
-  const res = await c.db.query(
+  await ensureSchema(ctx);
+  const res = await ctx.db.query(
     `SELECT id, doc FROM ${CARDS_TABLE} WHERE deleted = 0 ORDER BY CAST(COALESCE(json_extract(doc, '$.pos'), 0) AS REAL), id`,
   );
   const cards = [];
@@ -116,39 +108,41 @@ async function refreshSessions(s) {
   }
 }
 
-async function load(s, ctx) {
-  const c = resolveCtx(ctx);
-  const modeSetting = await c.settings.getSetting("view_mode");
+async function readBoard(ctx) {
+  const modeSetting = await ctx.settings.getSetting("view_mode");
   const fallbackMode = modeSetting.setting && modeSetting.setting.text ? modeSetting.setting.text : "board";
-  const stored = await c.storage.getItem(STORAGE_KEY);
+  const stored = await ctx.storage.getItem(STORAGE_KEY);
   let legacy = null;
   if (stored.found) {
     try {
       legacy = JSON.parse(stored.value);
     } catch {}
   }
-  s.viewMode = (legacy && legacy.viewMode) || fallbackMode;
-
-  await ensureSchema(c);
-  const dbCards = await readCardsFromDB(c);
+  const s = { viewMode: legacy?.viewMode || fallbackMode, cards: [] };
+  const dbCards = await readCardsFromDB(ctx);
   if (dbCards.length > 0) {
     s.cards = dbCards;
   } else if (legacy && Array.isArray(legacy.cards) && legacy.cards.length > 0) {
     // One-time migration from v0.3.0 KV storage into synced SQLite table.
     s.cards = legacy.cards;
-    await saveBoard(s, c);
+    await saveBoard(s, ctx);
   } else if (!legacy || !legacy.seeded) {
-    const anyRow = await c.db.query(`SELECT COUNT(*) AS n FROM ${CARDS_TABLE}`);
+    const anyRow = await ctx.db.query(`SELECT COUNT(*) AS n FROM ${CARDS_TABLE}`);
     const totalRows = anyRow.rows && anyRow.rows[0] ? Number(anyRow.rows[0].n) : 0;
     if (totalRows === 0) {
       s.cards = defaultCards();
-      await saveBoard(s, c);
+      await saveBoard(s, ctx);
     } else {
       s.cards = [];
     }
   } else {
     s.cards = [];
   }
+  return s;
+}
+
+async function load(s, ctx) {
+  Object.assign(s, await readBoard(ctx));
   await refreshSessions(s);
 }
 
@@ -312,7 +306,6 @@ function render(s, ui, ctx) {
 export default {
   activate(m) {
     mako = m;
-    mako.sessions.subscribe({ events: ["sessionStatus", "sessionStarted", "sessionEnded"] }).catch(() => {});
 
     mako.blocks.register("board", {
       state: {
@@ -326,17 +319,35 @@ export default {
         notice: "",
       },
       refresh: 30,
+      subscribes: (s, ctx) => [
+        { topic: "session.status", reload: true },
+        { topic: "session.started", reload: true },
+        { topic: "session.ended", reload: true },
+        { topic: "db.synced", filter: { scopes: [ctx.scopeKey] }, reload: true },
+      ],
+      async onEvent(s, ctx, ev) {
+        if (ev.topic === "db.synced") {
+          const rows = ev.payload?.rows || 0;
+          s.notice = `Synced ${rows} change${rows === 1 ? "" : "s"} from peer.`;
+        } else if (ev.topic === "session.status" && ev.payload?.status === "done") {
+          for (const card of s.cards) {
+            if (card.sessionId === ev.session && card.col === "doing") {
+              card.col = "review";
+              await saveCard(card, ctx);
+            }
+          }
+        }
+      },
       load,
       render,
       on: {
-        setDraft(s, value) {
+        setDraft(s, ctx, value) {
           s.draft = value;
         },
-        setDraftPriority(s, value) {
+        setDraftPriority(s, ctx, value) {
           if (PRIORITIES.includes(value)) s.draftPriority = value;
         },
-        async addCard(s, text) {
-          const ctx = mako.blocks.context("board");
+        async addCard(s, ctx, text) {
           const title = String(text ?? s.draft).trim();
           if (!title) return;
           const card = {
@@ -354,9 +365,8 @@ export default {
           await saveBoard(s, ctx);
           await mako.log.write({ level: "info", message: `added card ${card.id}: ${title}` });
         },
-        async addFromButton(s) {
-          const ctx = mako.blocks.context("board");
-          const vals = mako.blocks.values("board", ctx.scopeKey);
+        async addFromButton(s, ctx) {
+          const vals = ctx.values;
           const title = String(vals.draft ?? s.draft ?? "").trim();
           if (!title) return;
           const card = {
@@ -374,28 +384,25 @@ export default {
           await saveBoard(s, ctx);
           await mako.log.write({ level: "info", message: `added card ${card.id}: ${title}` });
         },
-        select(s, cardId) {
+        select(s, ctx, cardId) {
           s.selectedId = s.selectedId === cardId ? "" : cardId;
           s.notice = "";
         },
-        async saveNote(s, cardId, note) {
-          const ctx = mako.blocks.context("board");
+        async saveNote(s, ctx, cardId, note) {
           const card = s.cards.find((c) => c.id === cardId);
           if (!card) return;
           card.note = String(note ?? "");
           await saveBoard(s, ctx);
         },
-        pickColLabel(s, label) {
+        pickColLabel(s, ctx, label) {
           const col = COLUMNS.find((c) => String(label).startsWith(c.title));
           if (col) s.activeCol = col.id;
         },
-        async toggleView(s) {
-          const ctx = mako.blocks.context("board");
+        async toggleView(s, ctx) {
           s.viewMode = s.viewMode === "compact" ? "board" : "compact";
           await saveBoard(s, ctx);
         },
-        async moveToColumn(s, colId, draggedId) {
-          const ctx = mako.blocks.context("board");
+        async moveToColumn(s, ctx, colId, draggedId) {
           if (!COLUMNS.some((c) => c.id === colId)) return;
           if (moveCard(s, draggedId, colId, "")) {
             const col = COLUMNS.find((c) => c.id === colId);
@@ -404,16 +411,14 @@ export default {
             await mako.log.write({ level: "info", message: `moved ${draggedId} -> ${colId}` });
           }
         },
-        async moveBefore(s, colId, beforeCardId, draggedId) {
-          const ctx = mako.blocks.context("board");
+        async moveBefore(s, ctx, colId, beforeCardId, draggedId) {
           if (!COLUMNS.some((c) => c.id === colId)) return;
           if (moveCard(s, draggedId, colId, beforeCardId)) {
             s.notice = "";
             await saveBoard(s, ctx);
           }
         },
-        async step(s, cardId, delta) {
-          const ctx = mako.blocks.context("board");
+        async step(s, ctx, cardId, delta) {
           const card = s.cards.find((c) => c.id === cardId);
           if (!card) return;
           const idx = COLUMNS.findIndex((c) => c.id === card.col);
@@ -423,16 +428,14 @@ export default {
           s.notice = `Moved "${card.title}" to ${next.title}.`;
           await saveBoard(s, ctx);
         },
-        async cyclePriority(s, cardId) {
-          const ctx = mako.blocks.context("board");
+        async cyclePriority(s, ctx, cardId) {
           const card = s.cards.find((c) => c.id === cardId);
           if (!card) return;
           const idx = PRIORITIES.indexOf(card.priority);
           card.priority = PRIORITIES[(idx + 1) % PRIORITIES.length];
           await saveBoard(s, ctx);
         },
-        async remove(s, cardId) {
-          const ctx = mako.blocks.context("board");
+        async remove(s, ctx, cardId) {
           const idx = s.cards.findIndex((c) => c.id === cardId);
           if (idx < 0) return;
           const [removed] = s.cards.splice(idx, 1);
@@ -442,8 +445,7 @@ export default {
           await ctx.db.syncDelete(CARDS_TABLE, cardId);
           await saveBoard(s, ctx);
         },
-        async dispatch(s, cardId) {
-          const ctx = mako.blocks.context("board");
+        async dispatch(s, ctx, cardId) {
           const card = s.cards.find((c) => c.id === cardId);
           if (!card) return;
           await refreshSessions(s);
@@ -457,14 +459,14 @@ export default {
           card.sessionId = target.id;
           if (card.col === "todo") card.col = "doing";
           s.notice = `Sent "${card.title}" to ${target.name}.`;
-          await mako.commands.runCommand({ id: "mako.toast", arg: s.notice });
+          ctx.toast(s.notice);
           await saveBoard(s, ctx);
         },
       },
     });
 
     mako.commands.register("reset", async (ctx) => {
-      const s = mako.blocks.state("board", ctx.scopeKey);
+      const s = await readBoard(ctx);
       const prevIds = (s.cards || []).map((c) => c.id);
       const fresh = defaultCards();
       const freshIds = new Set(fresh.map((c) => c.id));
@@ -473,28 +475,28 @@ export default {
         if (!freshIds.has(oldId)) await ctx.db.syncDelete(CARDS_TABLE, oldId);
       }
       s.cards = fresh;
-      s.selectedId = "";
-      s.notice = "Reset board to demo cards.";
-      await mako.commands.runCommand({ id: "mako.toast", arg: "Kanban reset to demo cards" });
       await saveBoard(s, ctx);
+      mako.blocks.reload("board", ctx.scopeKey);
+      ctx.toast("Kanban reset to demo cards");
     });
 
     mako.commands.register("toggle-view", async (ctx) => {
-      const s = mako.blocks.state("board", ctx.scopeKey);
+      const s = await readBoard(ctx);
       s.viewMode = s.viewMode === "compact" ? "board" : "compact";
       await saveBoard(s, ctx);
+      mako.blocks.reload("board", ctx.scopeKey);
     });
 
     // Project-scoped MCP tools exposed to running agents on this node.
-    mako.tools.register("list_cards", (args, ctx) => {
-      const s = mako.blocks.state("board", ctx.scopeKey);
+    mako.tools.register("list_cards", async (args, ctx) => {
+      const s = await readBoard(ctx);
       const col = args && args.column ? String(args.column) : "";
       const cards = col ? s.cards.filter((c) => c.col === col) : s.cards;
       return { project: ctx.projectName || ctx.projectId, columns: COLUMNS.map((c) => c.id), cards };
     });
 
     mako.tools.register("add_card", async (args, ctx) => {
-      const s = mako.blocks.state("board", ctx.scopeKey);
+      const s = await readBoard(ctx);
       const title = String((args && args.title) || "").trim();
       if (!title) throw new Error("title is required");
       const col = COLUMNS.some((c) => c.id === (args && args.column)) ? args.column : "todo";
@@ -510,12 +512,13 @@ export default {
       };
       s.cards.unshift(card);
       await saveBoard(s, ctx);
+      mako.blocks.reload("board", ctx.scopeKey);
       await mako.log.write({ level: "info", message: `agent added card ${card.id}: ${title}` });
       return card;
     });
 
     mako.tools.register("move_card", async (args, ctx) => {
-      const s = mako.blocks.state("board", ctx.scopeKey);
+      const s = await readBoard(ctx);
       const id = String((args && args.id) || "");
       const col = String((args && args.column) || "");
       if (!COLUMNS.some((c) => c.id === col)) {
@@ -525,34 +528,9 @@ export default {
         throw new Error(`card ${id} not found`);
       }
       await saveBoard(s, ctx);
+      mako.blocks.reload("board", ctx.scopeKey);
       await mako.log.write({ level: "info", message: `agent moved card ${id} -> ${col}` });
       return { moved: true, id, column: col };
     });
-  },
-  on: {
-    async sessionStatus(ev) {
-      const s = mako.blocks.state("board");
-      await refreshSessions(s);
-      if (ev.session && ev.session.status === "done") {
-        let changed = false;
-        for (const card of s.cards) {
-          if (card.sessionId === ev.session.id && card.col === "doing") {
-            card.col = "review";
-            changed = true;
-          }
-        }
-        if (changed) await saveBoard(s, mako.blocks.context("board"));
-      }
-    },
-    async sessionStarted() {
-      await refreshSessions(mako.blocks.state("board"));
-    },
-    async sessionEnded() {
-      await refreshSessions(mako.blocks.state("board"));
-    },
-    async dbSync(ev) {
-      const s = mako.blocks.state("board", ev.scopeKey);
-      s.notice = `Synced ${ev.rows} change${ev.rows === 1 ? "" : "s"} from peer.`;
-    },
   },
 };

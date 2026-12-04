@@ -63,9 +63,13 @@ the plugins folder to try it.
 id = "ci-status"          # the folder's name; lowercase letters, digits, hyphens
 version = "0.1.0"         # major.minor.patch
 publisher = "ironpark"
-api = 1                   # the Host API version; this mako takes 1
+api = 2                   # Plugin API version
 entry = "main.js"         # the entry module, relative to the folder
 permissions = ["net:api.github.com", "storage", "sessions:read"]
+
+[[contributes.events]]
+id = "settings"
+topics = ["settings.changed"]
 
 [[contributes.block]]
 id = "ci"                 # registered as plugin:ci-status/ci
@@ -92,7 +96,7 @@ token = { type = "secret", label = "GitHub token" }
 ```
 
 The manifest is read strictly: a key mako does not know, a value of the
-wrong type, an ID or path out of its grammar, or an `api` other than 1 is
+wrong type, an ID or path out of its grammar, or an `api` other than 2 is
 refused, and the plugin does not run, the reason shown in Settings ▸
 Plugins and in its blocks' places.
 
@@ -101,10 +105,11 @@ Plugins and in its blocks' places.
 | `id` | Lowercase letters, digits and inner hyphens, at most 64; not starting with `mako` (`mako-` is reserved for bundled first-party plugins). It must be the folder's name. |
 | `version` | `major.minor.patch`, with an optional `-pre` part. |
 | `publisher` | As `id` (`"mako"` is reserved for bundled first-party plugins). |
-| `api` | 1. |
-| `entry` | A relative path to a `.js` or `.wasm` file in the folder (`.wasm` added in revision 49, up to 8 MiB): no `..`, no leading `/` or `./`, no backslash. |
+| `api` | 2. |
+| `entry` | A relative path to a `.js`, `.ts` or `.wasm` file in the folder (`.wasm` added in revision 49, up to 8 MiB): no `..`, no leading `/` or `./`, no backslash. |
 | `permissions` | At most 16; see [Permissions](#permissions). |
 | `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (bundled Lucide icon name, revision 49), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), and optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias). |
+| `contributes.events` | A subscription with a unique `id`, `topics`, and optional `filter`, `optional` and `wake` fields. See [Transcripts and events](#transcripts-and-events). |
 | `contributes.command` | At most 32: `id`, `title`, and `hidden`, for a bundled plugin's command the window runs itself, never listed in its palette (revision 57). A command's handler is `run(ctx, arg)`: `arg` is the text the window ran it with, `""` from the palette (revision 57). |
 | `contributes.tool` | At most 16: `id`, `description` (at most 240 characters), optional `scope` (`global` default, `space`, `project`, or `session`; `folder` is not supported for tools), and optional `params` map (`[contributes.tool.params]` with `type` `string`/`number`/`boolean`, `description`, `required`, at most 16). Exposed to running agents via Mako's built-in MCP server as `plugin_<id>_<tool>`. |
 | `contributes.settings` | At most 32, by key (lowercase letters, digits, `_`): `type` (`string`, `secret`, `boolean`, `number`, `select`), `label`, `description`, `options` (a select's, and only a select's), `default` (of the type; none for a secret), and optional `scope` (`global` default, `space`, `project`, `session`, or `folder`). A secret's value is kept in the system's keychain ([Secrets](#secrets)), at most 2 048 bytes. |
@@ -120,16 +125,19 @@ block or command the manifest does not declare throws, and an `activate`
 that throws stops the plugin.
 
 ```js
-let mako;
-
 export default {
-  activate(m) {
-    mako = m;
+  activate(mako) {
     mako.blocks.register("ci", {
       state: { runs: [] },                       // JSON: kept while the plugin sleeps
       refresh: 60,                               // load again every 60 s while shown (at least 15)
-      async load(s) {                            // when the block is first shown, and on refresh
-        const res = await mako.http.fetch({ url: "https://api.github.com/repos/o/r/actions/runs" });
+      subscribes: [{ topic: "settings.changed", reload: true }],
+      async load(s, ctx) {
+        const { setting } = await ctx.settings.getSetting("repo");
+        if (!setting?.text) {
+          s.runs = [];
+          return;
+        }
+        const res = await mako.http.fetch({ url: `https://api.github.com/repos/${setting.text}/actions/runs` });
         s.runs = JSON.parse(res.body).workflow_runs;
       },
       render: (s, ui) => ui.column([             // the state drawn; it may not call the Host API
@@ -138,13 +146,11 @@ export default {
           { key: r.id, onTap: ["open", r.id] })),
       ]),
       on: {                                      // what each message a node sends does
-        open: (s, id) => mako.commands.runCommand({ id: "mako.openUrl", arg: s.runs.find((r) => r.id === id).html_url }),
+        open(s, ctx, id) {
+          const run = s.runs.find((r) => r.id === id);
+          if (run) return ctx.window.openUrl({ url: run.html_url });
+        },
       },
-    });
-    mako.commands.register("rerun", async () => {
-      const s = mako.blocks.state("ci");         // a command may change a block's state
-      s.note = "started";
-      mako.blocks.reload("ci");                  // and have its load run once the command ends
     });
   },
 };
@@ -157,23 +163,22 @@ every call (`load`, a message, a command). An input's, toggle's or
 select's `onChange` sends its value last. Calls into the plugin run one at
 a time.
 
-`mako` is the [Host API](#the-host-api), with `mako.blocks` (`register`,
-`state`, `values`, `reload`, `context`), `mako.commands.register`, and
-`mako.tools.register`. Lifecycle hooks (`load(state, ctx)`,
-`render(state, ui, ctx)`), commands `(ctx)`, and MCP tools `(args, ctx)` each
-receive a [`ScopeContext`](#scopes) `ctx`. Inside an event handler,
-`mako.blocks.context(blockId)` returns the active `ScopeContext`, and
-`mako.blocks.values(blockId, scopeKey?)` returns a map of the block's current
-form field values (keyed by full node path and, when unique, by the node's
-trailing `key`). `mako.tools.register(id, fn)` registers the handler for a
-`[[contributes.tool]]` declared in the manifest: it receives `(args, ctx)` and
-returns any JSON-serializable value (or a Promise of one). There are no timers
-for third-party plugins: a block that wants to be read again every so often
-says `refresh` (while shown). Its types, with every method's, are in
-[mako.d.ts](../internal/plugin/hostapi/mako.d.ts), generated from the schema:
-point your editor at it. (Bundled first-party JavaScript plugins also have an
-internal `mako.background` / `on.tick` hook reserved for daemon-driven tasks
-like `mako-git` Auto-fix; it is not exposed to third-party JS or Wasm plugins.)
+A block reads data in `load(state, ctx)` and builds its UI in
+`render(state, ui, ctx)`. Its `on[name](state, ctx, ...args)` handler
+receives a `GestureContext`. Read the current form fields from `ctx.values`,
+keyed by node path or unique trailing key. Request a new load of this
+instance with `ctx.reload()`, show a notice with `ctx.toast(message)`, or
+use `ctx.window` to open a URL, copy text or navigate.
+
+`refresh` takes a number of seconds or a function `(state, ctx) => seconds`.
+`subscribes` takes an array of `BlockSubscription` records or a function
+`(state, ctx) => subscriptions`. Set `reload: true` on a subscription to run
+`load` when its event arrives. Use `onEvent(state, ctx, ev)` for custom event
+handling. See [Transcripts and events](#transcripts-and-events).
+
+Register commands with `mako.commands.register(id, (ctx, arg) => ...)` and
+tools with `mako.tools.register(id, (args, ctx) => ...)`. Tools return a
+JSON-serializable value or a promise of one.
 
 ## WebAssembly plugins (.wasm)
 
@@ -192,29 +197,13 @@ WebAssembly plugins in-process via pure-Go Wasmtime (`wasmtime-pure-go`,
   and compiled artifacts are cached by SHA-256 checksum under
   `plugin-data/.compiled/<id>/` as `.cwasm` files for fast restarts.
 
-Two guest ABIs are auto-detected from the `.wasm` binary:
-
-1. **Core WebAssembly ABI** (any language targeting `wasm32-unknown-unknown` or
-   `wasm32-wasip1`, such as Rust, TinyGo, Zig, C, AssemblyScript):
-   - **Host imports** in module `"mako"`:
-     - `host_call(methodPtr, methodLen, payloadPtr, payloadLen) -> i64`: calls
-       any Host API method (e.g. `"storage.setItem"`) with JSON payload; returns
-       `(status << 32) | respLen` (`status == 0` for ok, `1` for error).
-     - `host_read(dstPtr, dstLen) -> i32`: copies the last `host_call` JSON
-       response or error string into guest memory.
-     - `block_reload(blockPtr, blockLen, scopePtr, scopeLen) -> i32`: requests
-       a reload of a block instance.
-   - **Guest exports**: `memory`, `mako_alloc(size) -> ptr`, optional
-     `mako_free(ptr, size)`, and `mako_invoke(reqPtr, reqLen) -> i64` returning
-     `(ptr << 32) | len` of a UTF-8 JSON envelope. `mako_invoke` receives JSON
-     requests `{ "op": "activate" | "load" | "render" | "event" | "command" |
-     "tool" | "session_event" | "snapshot" | "restore", ... }` and returns
-     `{ "ok": true, ... }` (for `render`, `{ "ok": true, "tree": <UiNode> }`).
-2. **WebAssembly Component Model (WIT)**: targets `mako:plugin@1.0.0`
-   ([mako.wit](../internal/plugin/hostapi/mako.wit)). The runtime links WASI
-   Preview 2, `mako:plugin/host@1.0.0`, and every typed `mako:plugin/*@1.0.0`
-   Host API interface directly from the generated protobuf schema, invoking the
-   component's `invoke` export (or individual lifecycle exports).
+A v2 WebAssembly Component targets `mako:plugin@2.0.0`. Import the typed
+host interfaces the component needs and export the `guest` interface.
+The host supplies the scope and block instance to lifecycle calls.
+`event` handles user gestures, including arguments and current form values.
+`plugin-events` receives typed events. Guest calls return an effects envelope
+with output, reloads, subscriptions, refresh and logs. The `plugin` world and
+all record and result types are defined in [mako.wit](../internal/plugin/hostapi/mako.wit).
 
 ## Scopes
 
@@ -266,22 +255,20 @@ tool handlers `(args, ctx)` receive a frozen `ScopeContext`:
 | `ctx.spaceId`, `ctx.spaceName` | Resolved space ID and human-readable name (when applicable). |
 | `ctx.projectId`, `ctx.projectName` | Resolved project ID and human-readable name (when applicable). |
 | `ctx.roots` | Read-only array of project root directories on this node (for `folder` scope, `[ctx.folder]`). |
-| `ctx.folders` | For `folder` scope, the folders of the project the folder is in, on its node, when it has several; empty otherwise (revision 58). `ctx.ui.showRepository(folder)` has the source control tab show one of them instead. |
+| `ctx.folders` | For `folder` scope, the folders of the project the folder is in, on its node, when it has several; empty otherwise (revision 58). `ctx.window.showRepository({ folder })` has the source control tab show one of them instead. |
 | `ctx.sessionId` | Resolved session ID (when applicable). |
 | `ctx.node`, `ctx.folder` | Resolved node ID (or `"local"`) and absolute folder path for `folder`-scoped calls (revision 46). |
 | `ctx.view` | Frozen `{ standalone: boolean }` (revision 46). `true` when every active viewer displays the block solo (AND across viewers) rather than as one tab of a multi-tab stack; re-renders automatically when the aggregate flips. Combine with `ui.split(..., { direction: "auto" })` to adapt layout to panel width. |
 | `ctx.tab` | Frozen `{ key: string, params: object }` when rendering a custom workspace tab instance (revision 49), or `null` for non-tab blocks. |
 | `ctx.storage` | Bound storage helper (`getItem(key)`, `setItem(key, value)`, `deleteItem(key)`, `listKeys(prefix?)`) auto-forwarding `{ scope: ctx.scopeKey }`. Scoped keys are isolated under `@scope/<scopeKey>/<key>` and share the plugin's storage quota; raw `@scope/` keys are refused. |
 | `ctx.settings` | Bound settings helper (`getSetting(key)`, `listSettings()`) auto-forwarding `{ scope: ctx.scopeKey }`. |
-| `ctx.db`, `ctx.datafs`, `ctx.agents` | Scoped helpers for SQLite (`query`, `exec`, `batch`, `stats`, `syncEnable`, `syncPut`, `syncDelete`), private files (`read`, `write`, `list`, `stat`, `mkdir`, `delete`, `move`, `stats`), and agent asks (`list`, `ask`, `cancel`). |
-| `ctx.git`, `ctx.forge` | Scoped Git (`status`, `history`, `showCommit`, `watch`, `unwatch`, `run`) and Forge (`branchStatus`, `pullRequestDetail`, `failedLogs`, and from revision 57 `list`, `view`, `run`) helpers auto-filling `target` from `ctx.scopeKey` (or `{ node, path }`) (revision 46). |
-| `ctx.ui` | Window-intent helpers (`openDiff`, `openFile`, `openTab`, `closeTab`, `copy`, `openForge`, `showRepository`, `createPullRequest`, `newSession`, `draftMessage`, `toast`, `openUrl`) forwarding gesture-gated `commands.runCommand` calls with `ctx.node`/`ctx.folder` filled by default (revisions 46, 49 & 57). |
+| `ctx.db`, `ctx.datafs`, `ctx.agents` | Scoped helpers for SQLite (`query`, `exec`, `batch`, `stats`, `syncEnable`, `syncPut`, `syncDelete`), private files (`read`, `write`, `list`, `stat`, `mkdir`, `delete`, `move`, `stats`), and agent asks (`list`, `ask`). |
+| `ctx.git`, `ctx.forge` | Scoped Git (`status`, `history`, `showCommit`, `run`) and Forge (`branchStatus`, `pullRequestDetail`, `failedLogs`, and from revision 57 `list`, `view`, `run`) helpers auto-filling `target` from `ctx.scopeKey` (or `{ node, path }`) (revision 46). |
+| `ctx.values`, `ctx.reload()` | A block handler can read the current form values and reload its own instance. |
+| `ctx.window`, `ctx.toast(message)` | A gesture can issue typed window requests or display a short notice. See [Window intents](#window-intents). |
 
-Inside a block's `on` event handlers, call `mako.blocks.context(blockId)` to
-retrieve the active `ScopeContext`. `mako.blocks.state(id, scopeKey?)`,
-`mako.blocks.values(id, scopeKey?)`, and `mako.blocks.reload(id, scopeKey?)`
-all accept an optional `scopeKey` and default to the currently active call's
-scope.
+Commands and tools read and write scoped data directly. After a write, use
+`mako.blocks.reload(id, scopeKey)` to refresh an open block.
 
 ```js
 mako.blocks.register("board", {
@@ -295,8 +282,7 @@ mako.blocks.register("board", {
     return ui.text(title, { weight: "semibold" });
   },
   on: {
-    async addCard(s, title) {
-      const ctx = mako.blocks.context("board");
+    async addCard(s, ctx, title) {
       s.cards.push({ title });
       await ctx.storage.setItem("board:v1", JSON.stringify({ cards: s.cards }));
     },
@@ -304,10 +290,12 @@ mako.blocks.register("board", {
 });
 
 mako.tools.register("add_card", async (args, ctx) => {
-  const s = mako.blocks.state("board", ctx.scopeKey);
-  s.cards.push({ title: args.title });
-  await ctx.storage.setItem("board:v1", JSON.stringify({ cards: s.cards }));
-  return { project: ctx.projectName, count: s.cards.length };
+  const item = await ctx.storage.getItem("board:v1");
+  const cards = item.found ? JSON.parse(item.value).cards : [];
+  cards.push({ title: args.title });
+  await ctx.storage.setItem("board:v1", JSON.stringify({ cards }));
+  mako.blocks.reload("board", ctx.scopeKey);
+  return { project: ctx.projectName, count: cards.length };
 });
 ```
 
@@ -344,15 +332,14 @@ Tool arguments can never override or specify another scope:
   session, or opening a tab returns the central area to the workspace panes.
   Sidebar menu views are also exposed in the Command Palette (*Open \<Block\>
   view*), and plugins with `sessions:read` can jump directly back into a live
-  session tab in response to a user gesture via `ctx.ui.openSession(sessionId)`
-  (`mako.openSession`).
+  session tab in response to a user gesture via `ctx.window.openSession({ sessionId })`.
 - **Custom workspace tabs (`slots = ["tab"]`)**: Declaring `"tab"` allows a
   plugin block to open as a first-class workspace tab alongside sessions,
   editor files, and diff views. Multiple independent instances of the same tab
-  block can be open at once, distinguished by `key` and optional JSON `params`
+  block can be open at once, distinguished by `key` and optional string map `params`
   (delivered as `ctx.tab = { key, params }`). Open or close tabs in response to
-  a user gesture with `ctx.ui.openTab({ block, key, title?, icon?, params?,
-  scope?, preview? })` / `ctx.ui.closeTab({ block, key })` (or from the Command
+  a user gesture with `ctx.window.openTab({ block, key, title?, icon?, params?,
+  scope?, preview? })` / `ctx.window.closeTab({ block, key })` (or from the Command
   Palette via *Open \<Block\> tab*). Custom plugin tabs support preview tabs
   (double-click to keep), split panes, tab drag-and-drop, project grouping, and
   detached windows.
@@ -504,13 +491,16 @@ it come back to the agent as messages.
 
 ## The Host API
 
-Everything a plugin may ask of mako. Every method takes one object and
-returns a promise of one; it fails, with a message saying why, when the
-plugin lacks the permission. The schema, with every field, is
-[proto/mako/plugin/v1](../proto/mako/plugin/v1); the types are in
-[mako.d.ts](../internal/plugin/hostapi/mako.d.ts).
+The table lists the host method names used on the wire. The JavaScript SDK
+also provides scoped and shorthand helpers, including `mako.events.enable`
+and `mako.jobs.get`. Host methods take a request object and return a promise. A rejected host call
+throws `mako.Error` (`MakoError`). Its `code` is a stable error category,
+`reason` gives a more specific reason, and `retryAfterMs` can indicate how
+long to wait after a rate limit. The human-readable `message` can be shown
+to the user. See the [v2 schema](../proto/mako/plugin/v2) and the
+[TypeScript declarations](../internal/plugin/hostapi/mako.d.ts).
 
-| Method | Permission | |
+| Host method | Permission | Description |
 |---|---|---|
 | `log.write({level, message})` | none | A line in the daemon's log, under the plugin's name; 120 lines a minute. |
 | `settings.getSetting({key, scope})` | none | `{setting: {key, type, text, flag, number, set}}`: the scoped override (when `scope` is set), else the global value, else the default. |
@@ -519,6 +509,12 @@ plugin lacks the permission. The schema, with every field, is
 | `storage.setItem({key, value, scope})` | `storage` | `{used, quota}`; refused over the shared quota. |
 | `storage.deleteItem({key, scope})` | `storage` | `{found}`. |
 | `storage.listKeys({prefix, scope})` | `storage` | `{keys}`, sorted, within that scope. |
+| `sessions.listSessions()` | `sessions:read` | This node's sessions: `id`, `name`, `agent`, `project`, `state`, `status`, `nodeId`, `parentSessionId`, `parentNodeId`, `branch`, `profile`, `approvalTool`, `startedAt`, `lastActivityAt`. |
+| `sessions.getSession({id})` | `sessions:read` | `{found, session}`. |
+| `sessions.readTranscript({sessionId, before, limit})` | `sessions:read` | A page of a session's conversation, as its agent logged it: `{supported, messages, before, truncated}`, the latest messages, or those before the cursor `before` a page gave; see [Transcripts and events](#transcripts-and-events). |
+| `mesh.listNodes()` | `sessions:read` | `{nodes}`: this node and known mesh peers (`id`, `name`, `os`, `arch`, `link`, `self`, `trusted`, `projects`). |
+| `mesh.listSessions()` | `sessions:read` | `{sessions}`: sessions across this node and reachable trusted peers. |
+| `http.fetch({url, method, headers, body})` | `net:<host>` | `{status, headers, body}`; see [Permissions](#permissions). |
 | `db.query({sql, paramsJson, scope})` | `db` | `{columns, rowsJson, truncated}`: read-only SQLite query (`SELECT`/`WITH`/`EXPLAIN`, FTS5/JSON1 supported); `ctx.db.query(sql, params)` returns `{columns, rows, truncated}` as row objects. |
 | `db.exec({sql, paramsJson, scope})` | `db` | `{rowsAffected, lastInsertId}`: single DML or DDL statement against the scoped SQLite database. |
 | `db.batch({statements, scope})` | `db` | `{results}`: up to 64 DML/DDL statements run atomically in one transaction. |
@@ -534,49 +530,57 @@ plugin lacks the permission. The schema, with every field, is
 | `datafs.deleteData({path, recursive, scope})` | `fs:data` | `{deleted}`: removes a file or folder (`recursive: true` for non-empty folders) inside the plugin's private data directory. |
 | `datafs.moveData({fromPath, toPath, makeDirs, scope})` | `fs:data` | Renames or moves a file or folder within the same scope of the plugin's private data directory. |
 | `datafs.dataStats({scope})` | `fs:data` | `{usedBytes, quotaBytes, fileCount}`: returns total bytes and file count across the plugin's private data directory. |
-| `sessions.listSessions()` | `sessions:read` | This node's sessions: `id`, `name`, `agent`, `project`, `state`, `status`, `nodeId`, `parentSessionId`, `parentNodeId`, `branch`, `profile`, `approvalTool`, `startedAt`, `lastActivityAt`. |
-| `sessions.getSession({id})` | `sessions:read` | `{found, session}`. |
-| `sessions.readTranscript({sessionId, before, limit})` | `sessions:read` | A page of a session's conversation, as its agent logged it: `{supported, messages, before, truncated}`, the latest messages, or those before the cursor `before` a page gave; see [Transcripts and events](#transcripts-and-events). |
-| `sessions.subscribe({events})` | `sessions:read` | `{events}`: has the plugin told of events of those kinds, by its default export's `on`. |
-| `sessions.unsubscribe({events})` | `sessions:read` | `{events}` left; none named stops them all. |
-| `mesh.listNodes()` | `sessions:read` | `{nodes}`: this node and known mesh peers (`id`, `name`, `os`, `arch`, `link`, `self`, `trusted`, `projects`). |
-| `mesh.listSessions()` | `sessions:read` | `{sessions}`: sessions across this node and reachable trusted peers. |
-| `http.fetch({url, method, headers, body})` | `net:<host>` | `{status, headers, body}`; see [Permissions](#permissions). |
-| `commands.runCommand({id, arg})` | none | Runs a window intent command: `mako.openUrl` (http/https URL), `mako.toast` (notice ≤ 240 runes), `mako.copyText` (UTF-8 text ≤ 64 KiB), `mako.openDiff`, `mako.openFile`, `mako.openForge`, `mako.createPullRequest` (revision 46), `mako.showRepository` (revision 58), `mako.openTab` / `mako.closeTab` (revision 49), and `mako.newSession` / `mako.draftMessage` (revision 57). All except `mako.toast` require a user gesture (at most 8 intents per gesture); prelude exposes `ctx.ui.*` helpers. See [Window intents](#window-intents). |
-| `messages.sendMessage({sessionId, text})` | `sessions:write` | `{id}`: leaves a message for a session's agent, headed as the plugin's; see [Agents](#agents). |
-| `messages.startAgent({agent, profile, project, root, prompt, name, parentSessionId, noYolo})` | `sessions:write` | `{requestId, asked}`: asks to start an agent; its outcome comes to `on.agentStarted` or `on.agentRefused`. `noYolo` starts it in its normal permission mode even when its settings turn YOLO on. |
+| `jobs.listJobs({kind, status})` | none | Lists this plugin’s jobs. Optionally filter by `kind` or `status`. The SDK helper is `mako.jobs.list(filter)`. |
+| `jobs.getJob({jobId})` | none | Returns `{ job }` for a job ID. The SDK helper is `mako.jobs.get(jobId)`. |
+| `jobs.cancelJob({jobId})` | none | Cancels an active job and returns `{ job }`. The SDK helper is `mako.jobs.cancel(jobId)`. |
+| `events.enableSubscription({id, filter})` | none | Enables a declared subscription, optionally narrowing its filter. Use `mako.events.enable(id, { filter })`. |
+| `events.disableSubscription({id})` | none | Disables the named subscription. Use `mako.events.disable(id)`. |
+| `events.listSubscriptions()` | none | Returns `{ subscriptions }` with declared topics, filters and enabled state. Use `mako.events.list()`. |
+| `git.status({target, base, fresh})` | `git:read` | `{root, node, branch, notRepo, files, upstream, ahead, behind, branches, remoteBranches, stashes, operation, worktree, base, defaultBranch}`: reads a work tree's changes, branches, stashes, in-progress operation, and session worktree (revision 46). `defaultBranch` is the default branch of the upstream's remote, or of `origin`, as its `HEAD` names it, empty when the clone does not know it (revision 58). Set `fresh: true` to bypass the cached snapshot. |
+| `git.scopedChanges({target, diffScope, base, sessionId, checkpoint, fresh})` | `git:read` | `{root, branch, diffScope, files, resolvedBase, checkpoint, checkpointTime, scopeWarning, disabledReason, hasTurnCheckpoint, upstream, ahead, behind, onBaseBranch}`: reads changed files in a read-only diff scope (`"latest-turn"` or `"branch"`, revision 66). |
+| `git.history({target, max, known, base})` | `git:read` | `{commits, current, more, fingerprint, unchanged, resolvedBase, onBaseBranch, disabledReason}`: lists up to 500 recent commits, skipping `commits` when `fingerprint` matches `known` (revision 46); setting `base` (`"auto"` or a ref) lists `--first-parent <merge-base>..HEAD` commits on the current branch (revision 64). |
+| `git.showCommit({target, hash})` | `git:read` | `{commit, email, body, files}`: reads one commit's metadata, body, and changed files (revision 46). |
+| `git.run({target, op, commitMessage, paths, amend, branch, commit, stash, rebase, force, gitTag, worktree, branches, tag, stashMessage, tagAnnotation})` | `git:write` | Runs a Git mutation in response to a gesture and returns `{ jobId }`. Pass `commitMessage` for a commit, `stashMessage` for a stash, or `gitTag` and `tagAnnotation` for a Git tag. Use `tag` for plugin job correlation. The completed result contains `output`. |
+| `git.authenticate({target, username, password, save})` | `git:write` | Validates credentials against the target repository’s HTTPS remote. Requires a local gesture. |
+| `git.draftText({target, kind, base, paths, amend})` | `git:read` | `{title, body, model, available, error, resolvedBase}`: runs only in answer to a local user gesture; drafts a commit message (`kind: "commit"`, matching optional `paths` and `amend`) or pull request title and description (`kind: "pr"`, optional `base` branch, returning `resolvedBase`) from hardened bounded diffs on the target node using this node's configured lightweight text model (revision 65). |
+| `forge.branchStatus({target, branch})` | `forge:read` | Returns the provider, pull requests and CI status for a branch. Workflow run IDs are strings. `prState` and `review` use SDK enum values such as `open` and `changes-requested`. |
+| `forge.pullRequestDetail({target, number})` | `forge:read` | `{forge, number, title, state, url, head, base, headOid, checks, body, checkItems, comments, viewer}`: reads a pull request's checks (`name`, `workflow`, `status`, `conclusion`, `url`) and its conversation comments, reviews, and line comments (`author`, `body`, `time`, `review`, `path`, `line`, `association`, `bot`), oldest first. `association` is the author's tie to the repository as the forge tells it (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, and so on; empty when the forge does not say), `bot` is true for an app or bot account, and `author` is empty for a deleted account. `viewer` is the login the node reads the forge as, empty when unknown. Only the latest 300 comments come, each cut at 8 KiB, and no more than 256 KiB in all. Number 0 reads the branch's pull request. |
+| `forge.failedLogs({target, runId, maxLines})` | `forge:read` | Reads the trailing log lines of failed steps for a string `runId`, up to 400 lines. Returns `logs`, `truncated`, `workflow`, `head` and `url`. |
+| `forge.list({target, kind, state, branch, max, current})` | `forge:read` | Lists recent pull requests, issues or workflow runs. Returns `{ forge, ops, items }`. Use a run’s string `runId` when reading or acting on that run. |
+| `forge.view({target, kind, number, noFiles, runId})` | `forge:read` | Returns one pull request, issue or workflow run with its comments, changed files and checks. Set `noFiles` to omit file details. File view states are `viewed`, `unviewed` and `dismissed`. |
+| `forge.run({target, op, tag})` | `forge:write` | Runs a forge mutation in response to a gesture and returns `{ jobId }`. Pass a typed operation such as `op: { kind: "pr-create", value: { title, body, base } }`. The completed result can carry `output`, `number` and `runId`. |
+| `forge.diff({target, number, max})` | `forge:read` | `{diff, truncated}`: reads pull request `number`'s change whole, as a unified diff, at most `max` bytes (default 256 KiB, at most 1 MiB), cut at a file's or hunk's start where one falls; it counts with `forge.list` and `forge.view` (revision 58). |
+| `messages.sendMessage({sessionId, text, noYolo, allowYolo})` | `sessions:write` | `{id}`: leaves a message for a session's agent, headed as the plugin's; see [Agents](#agents). |
+| `messages.startAgent({agent, profile, project, root, prompt, name, parentSessionId, noYolo, expectedBranch, tag})` | `sessions:write` | Starts an agent in a project folder after approval and returns `{ jobId }`. The completed result contains `sessionId`. |
 | `messages.stopAgent({sessionId})` | `sessions:write` | Stops an agent the plugin started. |
+| `files.readFile({path, project, root, offset, length})` | `fs:project` | `{text, data, size, eof, binary}`: a file of a project's folder, or a piece of it, 1 MiB at most. |
 | `files.listProjects()` | `fs:project` | `{projects}`: the projects this node knows, each `{id, name, roots}`, its folders on this node. See [Project files](#project-files). |
-| `files.readFile({project, root, path, offset, length})` | `fs:project` | `{text, data, size, eof, binary}`: a file of a project's folder, or a piece of it, 1 MiB at most. |
 | `files.listDir({project, root, path})` | `fs:project` | `{entries, truncated}`: a folder's entries, `{name, dir, link, size}`, 2 000 at most. |
-| `files.writeFile({project, root, path, text, data, makeDirs})` | `fs:project:write` | `{size}`: writes a file whole, atomically. |
+| `files.writeFile({project, root, path, data, text, makeDirs})` | `fs:project:write` | `{size}`: writes a file whole, atomically. |
 | `secrets.getSecret({name})` | `secrets` | `{found, value}`: a secret the plugin kept. See [Secrets](#secrets). |
 | `secrets.setSecret({name, value})` | `secrets` | Keeps it, in place of one of its name. |
 | `secrets.deleteSecret({name})` | `secrets` | `{found}`. |
 | `secrets.listSecrets()` | `secrets` | `{names}`, sorted; never the values. |
-| `layout.patchLayout({ops, document, ifRev})` | `layout:write` | `{requestId, asked}`: changes a window layout document as `patch_layout` does, as the user allows; its outcome comes to `on.layoutChanged` or `on.layoutRefused`. See [The layout](#the-layout). |
+| `layout.patchLayout({ops, document, ifRev, tag})` | `layout:write` | Proposes a window layout change and returns `{ jobId }`. The completed result contains the document and revision. See [The layout](#the-layout). |
 | `decision.status()` | `decision` | `{available, provider, model}`: reports whether this node has a decision model configured (never exposes API keys). See [Decision model & Agent questions](#decision-and-agent-asks). |
 | `decision.evaluate({requestJson, timeoutMs})` | `decision` | `{responseJson, provider, model, elapsedMs}`: synchronously evaluates typed decision questions (`choice`, `score`, `noul`), up to 20 s, 256 KiB and 32 questions. Prelude exposes `mako.decision.evaluate(req, opts)`, `tryEvaluate`, `score`, `choice`, and `yes`. |
-| `decision.submit({requestJson, timeoutMs, tag})` | `decision` | `{requestId}`: asynchronously evaluates decision questions (up to 45 s, at most 2 in flight); results arrive at `on.decisionAnswered` or `on.decisionFailed`. |
+| `decision.submit({requestJson, timeoutMs, tag})` | `decision` | Submits decision questions for asynchronous evaluation and returns `{ jobId }`. The completed result contains `responseJson` and `elapsedMs`. |
 | `agents.listAgents()` | `agents:ask` | `{agents}`: lists this node's agents and profiles with `installed`, `askable`, `reason`, and `alwaysAllowed`. Prelude exposes `mako.agents.list()`. |
-| `agents.askAgent({agent, profile, project, root, prompt, format, jsonSchema, timeoutMs, title, tag, checkout})` | `agents:ask` | `{requestId, asked}`: asks an agent a non-interactive, one-shot question without YOLO in a project folder (up to 96 KiB prompt, 64 KiB output), or with `checkout`, a commit of its repository there already, in a temporary checkout of that commit, detached, made before the run without the repository's hooks and removed after (revision 58); when a waiting ask is approved, `on.agentAskStarted` fires as it starts, and results arrive at `on.agentAnswered` or `on.agentAskFailed`. Prelude exposes `mako.agents.ask(...)` and `ctx.agents.ask(...)`. |
-| `agents.cancelAsk({requestId})` | `agents:ask` | `{found}`: cancels a waiting or running agent question. Prelude exposes `mako.agents.cancel(requestId)`. |
-| `git.status({target, base, fresh})` | `git:read` | `{root, node, branch, notRepo, files, upstream, ahead, behind, branches, remoteBranches, stashes, operation, worktree, base, defaultBranch}`: reads a work tree's changes, branches, stashes, in-progress operation, and session worktree (revision 46). `defaultBranch` is the default branch of the upstream's remote, or of `origin`, as its `HEAD` names it, empty when the clone does not know it (revision 58). From revision 57, while a `git.watch` of the repository runs and has seen no change, and no git or forge job of the plugin's has ended, a read of the last 15 seconds may answer again; `fresh: true` reads anew. A `git.history` that passes the fingerprint it holds as `known` is likewise answered `unchanged` without reading the repository. See [Git and Forge](#git-and-forge). |
-| `git.scopedChanges({target, diffScope, base, sessionId, checkpoint, fresh})` | `git:read` | `{root, branch, diffScope, files, resolvedBase, checkpoint, checkpointTime, scopeWarning, disabledReason, hasTurnCheckpoint, upstream, ahead, behind, onBaseBranch}`: reads changed files in a read-only diff scope (`"latest_turn"` or `"branch"`, revision 66). |
-| `git.history({target, max, known, base})` | `git:read` | `{commits, current, more, fingerprint, unchanged, resolvedBase, onBaseBranch, disabledReason}`: lists up to 500 recent commits, skipping `commits` when `fingerprint` matches `known` (revision 46); setting `base` (`"auto"` or a ref) lists `--first-parent <merge-base>..HEAD` commits on the current branch (revision 64). |
-| `git.showCommit({target, hash})` | `git:read` | `{commit, email, body, files}`: reads one commit's metadata, body, and changed files (revision 46). |
-| `git.watch({target})` | `git:read` | `{root}`: binds a repository watcher to the calling block instance (up to 16 watches per plugin; idempotent), reloading the instance after a 300 ms debounce on changes (revision 46). |
-| `git.unwatch({target})` | `git:read` | Stops watching `target` for the calling block instance (revision 46). |
-| `git.draftText({target, kind, base, paths, amend})` | `git:read` | `{title, body, model, available, error, resolvedBase}`: runs only in answer to a local user gesture; drafts a commit message (`kind: "commit"`, matching optional `paths` and `amend`) or pull request title and description (`kind: "pr"`, optional `base` branch, returning `resolvedBase`) from hardened bounded diffs on the target node using this node's configured lightweight text model (revision 65). |
-| `git.run({target, op, message, paths, amend, branch, commit, stash, rebase, force, tag, worktree, branches})` | `git:write` | `{job}`: runs a mutating git operation asynchronously in answer to a user gesture (2 min timeout); outcome arrives at `on.gitDone({job, scopeKey, op, ok, output, error})` (revision 46). `restack` (revision 58) rebases `branches`, a stack bottom first (at most 16), each onto the one below it and the bottom onto `branch`, from where each starts on the one below (the commit a restack last put it on, else its fork point, else their merge base). It needs a clean work tree, refuses a branch another work tree has checked out, and leaves other branches and uncommitted changes alone (`rebase.updateRefs` and `rebase.autoStash` are off). With `force` each branch is pushed to its namesake on the remote it pushes to, the pull request's branch, with `--force-with-lease` on what that remote had before; it refuses, before moving anything, a remote with commits the work tree never took in. An error says what was done before it (5 min timeout). |
-| `forge.branchStatus({target, branch})` | `forge:read` | `{forge, hasPr, prNumber, prTitle, prState, prChecks, prs, runs, runsState, runNumber, runId, runHead, url}`: reads pull request and CI status for a branch on its forge (revision 46); `url` is the repository's address on its forge, as its pull requests' and runs' addresses give it, empty while it has neither (revision 57). The `pr*` fields are of the pull request picked for the branch; `prs` lists every pull request of the branch, at most 10, that one first, then the other open ones, the drafts, and the merged or closed ones, each `{number, title, state, checks, draft, base, head, author, fork, headOwner, url, review}`, `review` being `APPROVED`, `CHANGES_REQUESTED`, `REVIEW_REQUIRED` or `""`. A node whose daemon lists only one gives that one. `runId` is the latest run's ID, exact up to 2^53; `runNumber` holds the same ID, or 0 when it does not fit in 32 bits, as GitHub's run IDs no longer do. |
-| `forge.pullRequestDetail({target, number})` | `forge:read` | `{forge, number, title, state, url, head, base, headOid, checks, body, checkItems, comments, viewer}`: reads a pull request's checks (`name`, `workflow`, `status`, `conclusion`, `url`) and its conversation comments, reviews, and line comments (`author`, `body`, `time`, `review`, `path`, `line`, `association`, `bot`), oldest first. `association` is the author's tie to the repository as the forge tells it (`OWNER`, `MEMBER`, `COLLABORATOR`, `CONTRIBUTOR`, `NONE`, and so on; empty when the forge does not say), `bot` is true for an app or bot account, and `author` is empty for a deleted account. `viewer` is the login the node reads the forge as, empty when unknown. Only the latest 300 comments come, each cut at 8 KiB, and no more than 256 KiB in all. Number 0 reads the branch's pull request. |
-| `forge.list({target, kind, state, branch, max, current})` | `forge:read` | `{forge, ops, items}`: lists a repository's pull requests, issues, or Actions runs (`kind` `pr`, `issue`, or `run`), the most recently active first: `state` `open` (default), `closed`, or `all` for pull requests and issues; of `branch`, or with `current` of the branch checked out; at most `max` (default 50, at most 100). Each item is `{kind, number, title, author, state, url, updated, draft, head, base, headOid, checks, labels, workflow, event, fork, association, started}`: a pull request's `state` is `OPEN`, `CLOSED`, or `MERGED`, an issue's `OPEN` or `CLOSED`, a run's `queued`, `in_progress`, or `completed`; `checks` is a pull request's checks rolled up (`success`, `failure`, `pending`) or a completed run's conclusion; a run's `number` is its ID, exact up to 2^53, its `author` who started it and `started` when its latest attempt started (RFC 3339, revision 58). `ops` are the `forge.run` operations the forge can do (revision 57). |
-| `forge.view({target, kind, number, noFiles})` | `forge:read` | `{forge, ops, none, item, body, comments, files, checks, viewer, remote}`: reads one pull request, issue, or run in full: its body, its conversation as `forge.pullRequestDetail`'s comments (the latest 300), a pull request's changed files (300 at most, unless `noFiles`; each file's `viewed` is `VIEWED`, `UNVIEWED`, or `DISMISSED`, viewed and then changed by a push, on GitHub, revision 58), and a pull request's checks or a run's jobs (`name`, `workflow`, `status`, `conclusion`, `url`; a run's job also `started`, `completed`, and its `steps`, each `{name, status, conclusion, started, completed}`, the first 100, revision 58). A pull request numbered 0 is the branch's; `none` says it has none. `remote` is the work tree's git remote that fetches from the forge's repository, as `upstream` in a fork (revision 58): `<remote>/<base>` is what a pull request is based on. `forge.list` and `forge.view` share 30 calls/min, apart from the other forge reads (revision 57). |
-| `forge.run({target, op, number, kind, title, body, base, draft, review, failed, paths, method, numbers, heads})` | `forge:write` | `{job}`: acts on the forge asynchronously in answer to a user gesture (30 runs/min, 2 min timeout): `pr_create` (pushes the branch checked out and opens its pull request into `base` with `title`, `body`, `draft`), `pr_checkout`, `pr_fetch` (its head's commit is the output), `comment` (`body` on pull request or issue `number`, as `kind` says), `review` (`review` `approve`, `request_changes`, or `comment`, with `body`), `run_rerun` (only its failed jobs with `failed`), or `run_cancel`. From revision 58: `file_viewed` and `file_unviewed` (marks `paths`, at most 300, of pull request `number` viewed on the forge, or not), `pr_base` (moves pull request `number` onto `base`), `pr_merge` (merges it by `method`: `merge`, `squash`, or `rebase`; with `heads`, its one head commit confirmed, refused if the head has moved since; a merge the forge only queues answers so), and `stack_merge` (merges `numbers`, a stack bottom first, at most 16, into `base`, the branch the bottom was confirmed to merge into, each moved onto `base` before it is merged; `heads` are the head commits confirmed of each. It checks the whole stack, each based on the branch of the one below with its confirmed head, before changing anything, and each again before its moves; a stack of more than one merges by `method` `merge` only, since squashing or rebasing one rewrites what the one above it was made on. It stops at the first the forge refuses or only queues, its error saying what was merged before; 5 min timeout). The outcome arrives at `on.forgeDone({job, scopeKey, op, number, ok, output, error})` (revision 57). |
-| `forge.diff({target, number, max})` | `forge:read` | `{diff, truncated}`: reads pull request `number`'s change whole, as a unified diff, at most `max` bytes (default 256 KiB, at most 1 MiB), cut at a file's or hunk's start where one falls; it counts with `forge.list` and `forge.view` (revision 58). |
-| `forge.failedLogs({target, runId, maxLines})` | `forge:read` | `{logs, truncated, workflow, head, url}`: reads the last lines (default 250, at most 400) of a CI run's failed steps; `runId` is a whole number from 1 to 2^53, as `forge.branchStatus` gives it. A log over 64 KiB keeps its end, from the first whole line. |
-| `exec.runProcess` | `exec` | Not available: no manifest may ask for `exec` in this version. |
+| `agents.askAgent({agent, profile, project, root, prompt, format, jsonSchema, timeoutMs, title, tag, checkout})` | `agents:ask` | Submits a one-shot question to an agent and returns `{ jobId }`. On completion, read `output`, `truncated` and `elapsedMs` from `job.result.value`. The SDK also exposes `mako.agents.ask` and `ctx.agents.ask`. |
+| `window.openUrl({url})` | none | Opens an HTTP or HTTPS link. |
+| `window.toast({message})` | none | Displays a short notice. The SDK convenience method is `ctx.toast(message)`. |
+| `window.copyText({text})` | none | Copies UTF-8 text to the clipboard. |
+| `window.openDiff({node, folder, repo, path, from, status, added, removed, binary, commit, base, preview, pull, diffScope, checkpoint, sessionId})` | none | Opens a diff for a file, commit or pull request. |
+| `window.searchDiff({node, folder, repo, diffScope, base, commit, checkpoint, sessionId})` | none | Opens search in the selected diff scope. |
+| `window.openFile({node, path, line})` | none | Opens a file in the editor, optionally at a line. |
+| `window.openForge({node, folder, kind, number, runId})` | none | Shows a pull request or workflow runs in the source control tab. |
+| `window.showRepository({node, folder})` | none | Shows a project folder in the source control tab. |
+| `window.createPullRequest({node, folder})` | none | Opens the new pull request dialog for a repository. |
+| `window.openTab({block, key, title, icon, params, scope, preview})` | none | Opens or focuses a custom plugin tab by block and key. Pass optional string parameters in `params`. |
+| `window.closeTab({block, key})` | none | Closes the custom plugin tab named by block and key. |
+| `window.openSession({sessionId, node})` | `sessions:read` | Opens a session on the specified node. |
+| `window.newSession({node, folder, prompt, worktree, branch, base, start, pull})` | none | Opens a new session dialog with the requested folder and optional starting prompt. |
+| `window.draftMessage({text})` | `sessions:write` | Puts text in the session’s message box for the user to send. |
 
 ### Transcripts and events
 
@@ -591,45 +595,55 @@ skips nor repeats a message. A message's text is cut at 8 KiB, a call's
 input at 1 KiB and its result at 2 KiB, a page at 256 KiB, and
 `truncated` says so; 30 pages a minute.
 
-`sessions.subscribe({events})` has the plugin told of what happens to
-this node's sessions, a kind at a time:
+Declare subscription IDs and topics in `plugin.toml`. Session topics require
+`sessions:read`, `git.changed` requires `git:read`, `db.synced` requires
+`db:sync`, and `settings.changed` needs no additional permission.
 
-| Kind | When |
-|---|---|
-| `sessionStarted` | A session starts, or wakes from sleep. |
-| `sessionEnded` | Its program exits, or it is closed. |
-| `sessionSlept` | Its program was stopped to rest, to start again on its conversation. |
-| `sessionStatus` | Its agent's status changes (`idle`, `working`, `waiting`, `done`); `previousStatus` is the one before. |
-| `agentMessage` | A message is left for one of its agents (`send_message`, the window, mako's notes): `message`, its text cut at 4 KiB. |
+```toml
+[[contributes.events]]
+id = "activity"
+topics = ["session.status"]
+optional = true
+```
 
-The Host API has no streams, so an event is the host calling the plugin:
-the handler of the event's kind in the default export's `on`, given a
-`SessionEvent` (`{kind, session, previousStatus, message}`), as a
-block's `on` is called for a node's message. Blocks are drawn again after
-it, and a handler may change a block's state (`mako.blocks.state`):
+Register plugin-wide handlers during activation. Enable an optional
+subscription by ID. A runtime filter can narrow the manifest filter.
+Fields in a filter combine with AND, and values within a field combine with OR.
+Use `mako.events.disable("activity")` to stop the subscription.
 
 ```js
 export default {
-  activate(m) {
-    mako = m;
-    mako.sessions.subscribe({ events: ["sessionStatus"] });
-  },
-  on: {
-    sessionStatus(e) {
-      if (e.session.status === "waiting") mako.blocks.state("ci").waiting = e.session.name;
-    },
+  async activate(mako) {
+    mako.events.on("session.status", (ev, ctx) => {
+      if (ev.payload?.status === "waiting") {
+        return mako.log.write({ level: "info", message: "Waiting for input in " + ev.session });
+      }
+    });
+    await mako.events.enable("activity");
   },
 };
 ```
 
-What a plugin subscribed to is kept on this node, in its data folder,
-until it unsubscribes or is removed; a plugin not running is started for
-an event, as for a block shown. A plugin is told at most 10 events a
-second, the rest dropped (the log says so once a minute), and none while
-it lacks `sessions:read`, or is disabled, refused or blocked. A handler
-that fails counts toward the failures that stop it. A WIT component,
-which has no prelude, will take the same events as an export; the
-subscription and the event's record are in the schema already.
+An event has a `topic`, its typed `payload`, and routing fields such as
+`scope`, `session`, `project` and `subscriptionId`. When `resync` is true,
+refresh the snapshot because some changes may have been missed.
+
+| Topic | Payload |
+|---|---|
+| `session.started`, `session.ended`, `session.slept` | The session. |
+| `session.status` | Current and previous status. The session ID is in `ev.session`. |
+| `session.turnCompleted`, `session.approvalRequested` | The turn ID, or the approval ID and tool. |
+| `session.message` | Sender, recipient, and message text. |
+| `git.changed` | Changed paths. A block can subscribe for its repository with `{ topic: "git.changed", target: ctx.scopeKey, reload: true }`. |
+| `db.synced`, `settings.changed` | Synced tables and row count, or the changed setting key. |
+| `job.started`, `job.completed`, `job.failed` | A job with `jobId`, `kind`, `status`, correlation `tag` and origin. Completed jobs carry `result.kind` and `result.value`. Failures carry `error`. |
+
+Asynchronous starters return `{ jobId }`. The host routes a job event to
+the originating block's `onEvent(state, ctx, ev)` when that instance is
+still mounted and has a handler. Otherwise it routes to the plugin-level
+handler for that topic. Job delivery needs no manifest subscription.
+Use `mako.jobs.list` to discover jobs, `mako.jobs.get(jobId)` to look up
+one and `mako.jobs.cancel(jobId)` to cancel it.
 
 ## Permissions
 
@@ -707,38 +721,26 @@ without asking, and **Ask again** takes that back (`mako plugins
 forget-agents <id>`), as does revoking its permissions. A bundled plugin
 asks as any other does; it may also start one in a folder it shows on
 this node (an existing directory within a folder scope it is watched in,
-links resolved) that no project holds, as a worktree. The call returns
-at once, `{requestId, asked}`; the start, once allowed, may take a
-minute, and its outcome comes as an event without a subscription:
-`on.agentStarted(event)` with the session, or `on.agentRefused(event)`
-with `error` (refused, unanswered for 10 minutes, the plugin disabled
-or refused meanwhile, or the agent not starting). One ask waits at a
-time; at most 3 of a plugin's agents run at once, and it may try 10
-starts an hour, asks included.
+links resolved) that no project holds, as a worktree. The start returns `{ jobId }`. A completed agent-start job
+contains the new `sessionId`. A failed job carries a structured error.
+One ask waits at a time, up to three of a plugin's agents run at once,
+and it may try ten starts an hour, including asks.
 
 <a id="decision-and-agent-asks"></a>**Decision model & Agent questions (revision 45).**
-- **Decision (`decision`)**: Uses the provider, model, and API keys configured in Settings ▸ API keys; any `provider` or `model` in the plugin's request is ignored, and API keys are never exposed. Up to 60 calls a minute (`evaluate` and `submit` combined), 256 KiB and 32 questions per request, 20 s max for synchronous `evaluate`, 45 s max and 2 concurrent for asynchronous `submit`. Prelude helpers: `mako.decision.status()`, `evaluate(req, opts)`, `tryEvaluate(req, opts)`, `submit(req, {timeoutMs, tag})`, `score(state, instructions, levels, opts)`, `choice(state, instructions, options, opts)`, and `yes(state, instructions, opts)`. Asynchronous outcomes arrive at `on.decisionAnswered(ev)` (`requestId`, `tag`, `responseJson`, `elapsedMs`) or `on.decisionFailed(ev)` (`requestId`, `tag`, `code`, `error`, `elapsedMs`) without a subscription.
-- **Agent questions (`agents:ask`)**: Lists this node's offered agents/profiles (`mako.agents.list()`) and runs one-shot, non-interactive questions (`mako.agents.ask(...)` / `ctx.agents.ask(...)`) with YOLO forcibly disabled and any YOLO flags stripped from profile arguments, inside a verified project folder (`root`, defaulting to the project's first folder), with a plugin-origin prompt header. Only installed native one-shot agents with `allow_template` enabled are askable. The first ask for an `(agent, profile)` pair prompts the user in the window bar (**Allow once**, **Always allow this agent**, or **Deny**); **Ask again** (`forget_agents`) or revoking permissions clears all saved pairs. At most 2 asks wait or run at once, 30 asks an hour, prompt 1–96 KiB, optional `jsonSchema` ≤16 KiB, output cut at 64 KiB (`truncated: true`), timeout 15–300 s (default 120 s). When a pending ask (`asked: true`) is approved and begins executing, `on.agentAskStarted(ev)` (`requestId`, `tag`, `agent`, `profile`) fires without a subscription; outcomes arrive at `on.agentAnswered(ev)` (`requestId`, `tag`, `output`, `truncated`, `elapsedMs`) or `on.agentAskFailed(ev)` (`requestId`, `tag`, `code` in `refused|canceled|timeout|unavailable|failed`, `error`, `elapsedMs`) without a subscription; `mako.agents.cancel(requestId)` cancels a waiting or running ask.
+- **Decision (`decision`)**: Uses the provider, model, and API keys configured in Settings ▸ API keys; any `provider` or `model` in the plugin's request is ignored, and API keys are never exposed. Up to 60 calls a minute (`evaluate` and `submit` combined), 256 KiB and 32 questions per request, 20 s max for synchronous `evaluate`, 45 s max and 2 concurrent for asynchronous `submit`. Prelude helpers: `mako.decision.status()`, `evaluate(req, opts)`, `tryEvaluate(req, opts)`, `submit(req, {timeoutMs, tag})`, `score(state, instructions, levels, opts)`, `choice(state, instructions, options, opts)`, and `yes(state, instructions, opts)`. Submitted decisions return a job ID. On completion, `job.result.value` contains `responseJson` and `elapsedMs`.
+- **Agent questions (`agents:ask`)**: Lists this node's offered agents/profiles (`mako.agents.list()`) and runs one-shot, non-interactive questions (`mako.agents.ask(...)` / `ctx.agents.ask(...)`) with YOLO forcibly disabled and any YOLO flags stripped from profile arguments, inside a verified project folder (`root`, defaulting to the project's first folder), with a plugin-origin prompt header. Only installed native one-shot agents with `allow_template` enabled are askable. The first ask for an `(agent, profile)` pair prompts the user in the window bar (**Allow once**, **Always allow this agent**, or **Deny**); **Ask again** (`forget_agents`) or revoking permissions clears all saved pairs. At most 2 asks wait or run at once, 30 asks an hour, prompt 1–96 KiB, optional `jsonSchema` ≤16 KiB, output cut at 64 KiB (`truncated: true`), timeout 15–300 s (default 120 s). Use the job status to distinguish `pending-approval` and `running`. The completed result contains `output`, `truncated` and `elapsedMs`.
 
 <a id="git-and-forge"></a>**Git and Forge (revision 46).**
 - **Targets & authorization**: `GitService` and `ForgeService` take a `target: { scope?, node?, path? }`. A `scope` target must be a canonical `folder` scope key matching an actively watched folder block instance of this plugin; an explicit `{ node, path }` target must lie within a known project location or a session folder/worktree on that node (local or peer over the mesh). Prelude helpers `ctx.git.*` and `ctx.forge.*` fill `target` automatically from `ctx.scopeKey` (or `{ node, path }`).
-- **Reads & watches (`git:read`, `forge:read`)**: Up to 120 git reads/min (`status`, `history` ≤ 500 commits, `showCommit`, `watch`), 30 forge calls/min (`forge.branchStatus`, `forge.pullRequestDetail`, `forge.failedLogs` together), and 16 active watches per plugin. `git.watch` is idempotent and bound to the calling block instance: filesystem changes, peer `watch_files`, and session git-stamp updates debounce for 300 ms and reload the instance (`load` + `render`) automatically, with a 5 s poll fallback when native watchers are unavailable. Watches stop on `git.unwatch`, instance eviction, sleep, or plugin reload.
-- **Mutations (`git:write`)**: `git.run` requires a user gesture (an event or command; up to 30 runs/min) and runs asynchronously with a 2-minute timeout (3 minutes for `remove_worktree`, whose repository `teardown_cmd` has 2 of them) so long pushes/pulls never hold the 30 s plugin call limit. Allowed `op` values: `commit`, `push`, `pull`, `fetch`, `checkout`, `branch`, `merge`, `pull_request`, `remove_worktree`, `discard_files`, `ignore`, `stash`, `stash_apply`, `stash_pop`, `stash_drop`, `track`, `delete_branch`, `merge_branch`, `rebase`, `detach`, `cherry_pick`, `revert`, `tag`, `continue`, `abort`, `restack` (`discard_hunk` is intentionally omitted). Setting `worktree: true` acts on the daemon-verified session worktree at `target`; `force` is ignored for `remove_worktree`, which removes only a worktree with no changes left. Outcomes arrive without a subscription at the default export's `on.gitDone({ job, scopeKey, op, ok, output, error })` (`output` capped at 64 KiB).
-- **The forge (`forge:read`, `forge:write`, revision 57)**: `forge.list` and `forge.view` list and read the repository's pull requests, issues, and Actions runs (30 calls/min together, apart from `branchStatus`, `pullRequestDetail`, and `failedLogs`). `forge.run` acts on them as `git.run` does on the work tree: only in answer to a user gesture, up to 30 runs/min, carried out after the call returns with a 2-minute timeout, the outcome at `on.forgeDone({ job, scopeKey, op, number, ok, output, error })`. A list's or item's `ops` say which operations its forge can do; GitHub's go through the `gh` login the node has, Forgejo's and Gitea's through theirs.
+- **Repository changes.** A block can subscribe to `git.changed` for a repository with `reload: true` to refresh its snapshot. A `git.history` request can pass its last fingerprint as `known` to skip unchanged history.
+- **Mutations.** Git and forge mutations require a user gesture. Track their progress by job ID. The completed result carries the command output. For a forge job, it may also contain a pull request number or workflow run ID. Use `forge.list` or `forge.view` to discover the operations supported by a repository.
 
-<a id="window-intents"></a>**Window intents (revisions 46 & 49).**
-Plugins trigger window actions in answer to a user gesture via `commands.runCommand({ id, arg })` (or the `ctx.ui.*` prelude helpers, which default `node`/`folder` from `ctx`), with up to 8 intents queued per gesture and paths validated against the active folder or allowed project/session roots:
-- `mako.copyText` (`ctx.ui.copy(text)`): copies UTF-8 text (≤ 64 KiB) to the clipboard.
-- `mako.openDiff` (`ctx.ui.openDiff({ node?, folder?, repo?, path, from?, status?, added?, removed?, binary?, commit?, base?, preview?, pull? })`): opens a diff tab in the window; with `pull`, of that pull request's change at `commit`, its head (revision 57).
-- `mako.openFile` (`ctx.ui.openFile({ node?, path, line? })`): opens a file in the editor tab.
-- `mako.openTab` (`ctx.ui.openTab({ block, key, title?, icon?, params?, scope?, preview? })`): opens (or focuses) a custom workspace tab for one of this plugin's `"tab"`-slotted blocks (`params` is optional JSON ≤ 16 KiB delivered as `ctx.tab.params`; revision 49).
-- `mako.closeTab` (`ctx.ui.closeTab({ block, key })`): closes a previously opened custom workspace tab of this plugin (revision 49).
-- `mako.openForge` (`ctx.ui.openForge({ node?, folder?, kind: "pr"|"runs", number })`): opens a pull request or workflow run in the source control tab (revision 57; the Forge panel before).
-- `mako.showRepository` (`ctx.ui.showRepository(folder)` or `({ node?, folder })`): has the source control tab show `folder`, one of the project's folders (`ctx.folders`) or a folder the plugin may name, while the window follows the folder it does now; `folder` `""` shows the followed folder again (revision 58).
-- `mako.createPullRequest` (`ctx.ui.createPullRequest({ node?, folder? })`): opens the new pull request dialog of the source control tab for the repository.
-- `mako.newSession` (`ctx.ui.newSession({ node?, folder?, prompt?, worktree?, branch?, base?, start?, pull? })`): opens the new session dialog in the folder, its first message `prompt` (≤ 32 KiB); with `worktree`, in a worktree of its own on `branch`, merging into `base`, from commit `start`, or from pull request `pull`'s head, which the window fetches first (`pull` needs `forge:read`, and counts as a forge read). The user starts the session, or not (revision 57).
-- `mako.draftMessage` (`ctx.ui.draftMessage(text)`): puts `text` (≤ 32 KiB) in the message box of the session a message would go to, or of the session shown, for the user to send; needs `sessions:write` (revision 57).
-- `mako.openUrl` (`ctx.ui.openUrl(url)`) and `mako.toast` (`ctx.ui.toast(msg)`): opens an http(s) link or displays a short notice.
+<a id="window-intents"></a>**Window intents.** A gesture handler or palette command
+uses `ctx.window` with the request shapes listed in the method table. For example,
+`ctx.window.copyText({ text })` copies UTF-8 text (up to 64 KiB), and
+`ctx.window.openUrl({ url })` opens an HTTP or HTTPS link. Up to eight intents
+may be queued per gesture. The host validates paths against the active folder or
+allowed project and session roots. Use `ctx.toast(message)` for a short notice.
 
 <a id="the-layout"></a>**The layout.** `layout.patchLayout` takes `ops`, the JSON of
 `patch_layout`'s operations ([agent-mcp.md](agent-mcp.md#the-windows-layout)),
@@ -752,12 +754,9 @@ allows is the plugin's alone, apart from agents and other plugins, kept
 on this node, and forgotten when the plugin is removed or its
 permissions revoked. Only then is the change written into the workspace
 the user's nodes share. A plugin changes the root alone, never
-`variants`, the phone's compact root. The call returns at once; the
-outcome comes as an event without a subscription: `on.layoutChanged`
-with `document` and `revision`, or `on.layoutRefused` with `error`
-(denied, no window open to show it, another change waiting, the document
-changed meanwhile). One change of a plugin's waits at a time, 10 a
-minute.
+`variants`, the phone's compact root. Track the returned job ID for the
+outcome. A completed layout result contains `document` and `revision`.
+One change per plugin waits at a time, up to ten changes per minute.
 
 <a id="project-files"></a>**Project files.** A plugin does not read "the current project", which
 would be whichever the window in front shows, another on the phone, and
@@ -1024,10 +1023,10 @@ and the package; the URL may redirect, to https, 3 times at most.
 
 | | |
 |---|---|
-| `proto/mako/plugin/v1` | The Host API's schema: services, each method with its permission (`options.proto`). The only definition. |
+| `proto/mako/plugin/v2` | The Host API's schema: services, each method with its permission (`options.proto`). The only definition. |
 | `internal/plugin/apigen` | The generator, run by buf as `protoc-gen-makoplugin` (`make proto`). It takes only what WIT can say: see its package comment. |
 | `internal/plugin/hostapi` | Generated: the messages, the dispatcher that checks a permission before reading a call (`dispatch_gen.go`), `mako.js`, `mako.d.ts`, `mako.wit`, and the schema kept (`hostapi.binpb`), from which a test generates everything again and fails on a difference. |
-| `internal/plugin` | Manifests, the runtimes (qngg for JS, `wasm_runtime.go` & `wasm_component.go` via `wasmtime-pure-go` for `.wasm`), limits, the Host API's handlers (including `git.go`, `githost.go`, `bundled.go`), trees and the folder's reading. |
+| `internal/plugin` | Manifests, the runtimes (qngg for JS, `wasm_component.go` via `wasmtime-pure-go` for `.wasm`), limits, the Host API's handlers (including `git.go`, `githost.go`, `bundled.go`), trees and the folder's reading. |
 | `internal/plugin/builtin` | Embedded bundled first-party plugins (`mako-git`), overridable from disk during development with `MAKO_DEV_BUNDLED_PLUGINS=<path>` (e.g. `MAKO_DEV_BUNDLED_PLUGINS=$PWD/internal/plugin/builtin`) for live hot-reload. |
 | `internal/daemon/plugins.go` | The requests of [protocol.md](protocol.md#plugins), plus `plugin_git.go` for local and peer-forwarded Git/Forge hosts. |
 | `internal/gui/plugin*.go`, `sidebarpages.go` | The blocks' frames and trees (`pluginui.go`, `pluginui_extra.go`), left sidebar plugin pages (`sidebarpages.go`), custom workspace plugin tabs (`plugintab.go`), the bar asking, Settings ▸ Plugins, the store (`pluginstore*.go`) and the placeholder offering to install (`pluginmissing.go`). |

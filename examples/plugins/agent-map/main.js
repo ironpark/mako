@@ -591,17 +591,9 @@ function sessionIdFromNodeArg(arg) {
 }
 
 export default {
-  async activate(m) {
+  activate(m) {
     mako = m;
     mako.i18n.register(I18N);
-
-    try {
-      await mako.sessions.subscribe({
-        events: ["sessionStarted", "sessionEnded", "sessionSlept", "sessionStatus", "agentMessage"],
-      });
-    } catch {
-      // Permission may not be granted yet; load() will prompt/refresh once granted.
-    }
 
     mako.blocks.register("map", {
       state: {
@@ -619,9 +611,26 @@ export default {
         modalText: "",
       },
       refresh: 15,
+      subscribes: [
+        { topic: "session.started", reload: true },
+        { topic: "session.ended", reload: true },
+        { topic: "session.slept", reload: true },
+        { topic: "session.status", reload: true },
+        { topic: "session.message" },
+      ],
+      onEvent(state, ctx, ev) {
+        if (ev.topic !== "session.message") return;
+        const msg = ev.payload;
+        if (msg?.fromSessionId && msg.toSessionId) {
+          state.messages = [
+            ...state.messages.slice(-(MAX_MESSAGES - 1)),
+            { from: msg.fromSessionId, to: msg.toSessionId, text: msg.text || "" },
+          ];
+        }
+      },
 
       async load(state, ctx) {
-        if (!state.positionsLoaded && ctx && ctx.storage) {
+        if (!state.positionsLoaded) {
           try {
             const item = await ctx.storage.getItem(POSITIONS_KEY);
             if (item && item.found && item.value) {
@@ -1307,41 +1316,37 @@ export default {
       },
 
       on: {
-        setView(state, label) {
-          const ctx = mako.blocks.context("map");
+        setView(state, ctx, label) {
           if (label === ctx.t("view.projects")) state.view = "projects";
           else if (label === ctx.t("view.table")) state.view = "table";
           else state.view = "map";
         },
-        setFilter(state, label) {
-          const ctx = mako.blocks.context("map");
+        setFilter(state, ctx, label) {
           if (label === ctx.t("filter.running")) state.filter = "running";
           else if (label === ctx.t("filter.working")) state.filter = "working";
           else if (label === ctx.t("filter.waiting")) state.filter = "waiting";
           else state.filter = "all";
         },
-        setFilterKey(state, key) {
+        setFilterKey(state, ctx, key) {
           state.filter = key || "all";
         },
-        setLayout(state, label) {
-          const ctx = mako.blocks.context("map");
+        setLayout(state, ctx, label) {
           if (label === ctx.t("layout.hierarchy") || label === "hierarchy") state.layout = "hierarchy";
           else if (label === ctx.t("layout.radial") || label === "radial") state.layout = "radial";
           else state.layout = "force";
         },
-        setQuery(state, val) {
+        setQuery(state, ctx, val) {
           state.query = sanitizeInline(val);
         },
-        clearFilters(state) {
+        clearFilters(state, ctx) {
           state.filter = "all";
           state.query = "";
           state.selectedNode = "";
         },
-        selectNode(state, nodeId) {
+        selectNode(state, ctx, nodeId) {
           state.selectedNode = String(nodeId ?? "");
         },
-        async saveNodePosition(state, pos) {
-          const ctx = mako.blocks.context("map");
+        async saveNodePosition(state, ctx, pos) {
           if (!pos || typeof pos.id !== "string" || !pos.id) return;
           const x = Number(pos.x);
           const y = Number(pos.y);
@@ -1350,49 +1355,43 @@ export default {
             ...(state.positions || {}),
             [pos.id]: { x, y },
           };
-          if (ctx && ctx.storage) {
-            try {
-              await ctx.storage.setItem(POSITIONS_KEY, JSON.stringify(state.positions));
-            } catch {
-              // Storage quota or permission unavailable; keep in-memory position.
-            }
+          try {
+            await ctx.storage.setItem(POSITIONS_KEY, JSON.stringify(state.positions));
+          } catch {
+            // Keep the in-memory position if it cannot be persisted.
           }
         },
-        async openGraphNode(state, nodeId) {
-          const ctx = mako.blocks.context("map");
+        async openGraphNode(state, ctx, nodeId) {
           const sid = sessionIdFromNodeArg(nodeId);
           if (!sid) {
             state.selectedNode = String(nodeId ?? "");
             return;
           }
           const sess = (state.sessions || []).find((s) => s.id === sid);
-          await ctx.ui.openSession({ sessionId: sid, node: (sess && sess.nodeId) || "" });
+          await ctx.window.openSession({ sessionId: sid, node: (sess && sess.nodeId) || "" });
         },
-        async ctxOpenSession(state, arg) {
-          const ctx = mako.blocks.context("map");
+        async ctxOpenSession(state, ctx, arg) {
           const sid = sessionIdFromNodeArg(arg);
           if (!sid) {
             state.selectedNode = String(arg ?? "");
             return;
           }
           const sess = (state.sessions || []).find((s) => s.id === sid);
-          await ctx.ui.openSession({ sessionId: sid, node: (sess && sess.nodeId) || "" });
+          await ctx.window.openSession({ sessionId: sid, node: (sess && sess.nodeId) || "" });
         },
-        async ctxSendMessage(state, arg) {
-          const ctx = mako.blocks.context("map");
+        async ctxSendMessage(state, ctx, arg) {
           const sid = sessionIdFromNodeArg(arg);
           if (!sid) {
-            await ctx.ui.toast(ctx.t("toast.actionUnavailable"));
+            ctx.toast(ctx.t("toast.actionUnavailable"));
             return;
           }
           state.modal = { kind: "send", sessionId: sid };
           state.modalText = "";
         },
-        async ctxRunSubagent(state, arg) {
-          const ctx = mako.blocks.context("map");
+        async ctxRunSubagent(state, ctx, arg) {
           const sid = sessionIdFromNodeArg(arg);
           if (!sid) {
-            await ctx.ui.toast(ctx.t("toast.actionUnavailable"));
+            ctx.toast(ctx.t("toast.actionUnavailable"));
             return;
           }
           const sess = (state.sessions || []).find((s) => s.id === sid);
@@ -1404,32 +1403,30 @@ export default {
           };
           state.modalText = "";
         },
-        async ctxKillSession(_state, arg) {
-          const ctx = mako.blocks.context("map");
+        async ctxKillSession(_state, ctx, arg) {
           const sid = sessionIdFromNodeArg(arg);
           if (!sid) {
-            await ctx.ui.toast(ctx.t("toast.actionUnavailable"));
+            ctx.toast(ctx.t("toast.actionUnavailable"));
             return;
           }
           try {
             await mako.messages.stopAgent({ sessionId: sid });
-            await ctx.ui.toast(ctx.t("toast.killed"));
-            mako.blocks.reload("map");
+            ctx.toast(ctx.t("toast.killed"));
+            ctx.reload();
           } catch (err) {
-            await ctx.ui.toast(String((err && err.message) || err || "stop failed"));
+            ctx.toast(String((err && err.message) || err || "stop failed"));
           }
         },
-        setModalText(state, val) {
+        setModalText(state, ctx, val) {
           state.modalText = sanitizeInline(val);
         },
-        closeModal(state) {
+        closeModal(state, ctx) {
           state.modal = null;
           state.modalText = "";
         },
-        async submitModal(state) {
-          const ctx = mako.blocks.context("map");
+        async submitModal(state, ctx) {
           if (!state.modal) return;
-          const text = String(state.modalText || "").trim();
+          const text = sanitizeInline(ctx.values["dlg-input"] ?? state.modalText).trim();
           if (!text) return;
           const modal = state.modal;
           try {
@@ -1437,7 +1434,7 @@ export default {
               await mako.messages.sendMessage({ sessionId: modal.sessionId, text });
               state.modal = null;
               state.modalText = "";
-              await ctx.ui.toast(ctx.t("toast.sent"));
+              ctx.toast(ctx.t("toast.sent"));
             } else if (modal.kind === "subagent") {
               const targetRoot = modal.root || "";
               const normPath = (v) => String(v || "").replace(/\\/g, "/").replace(/\/+$/, "");
@@ -1495,69 +1492,35 @@ export default {
               });
               state.modal = null;
               state.modalText = "";
-              await ctx.ui.toast(ctx.t("toast.subagentAsked"));
+              ctx.toast(ctx.t("toast.subagentAsked"));
             }
           } catch (err) {
-            await ctx.ui.toast(String((err && err.message) || err || "action failed"));
+            ctx.toast(String((err && err.message) || err || "action failed"));
           }
         },
-        async refresh(state) {
-          const ctx = mako.blocks.context("map");
+        async refresh(state, ctx) {
           const snap = await fetchSnapshot();
           state.sessions = snap.sessions;
           state.nodes = snap.nodes;
-          await ctx.ui.toast(ctx.t("toast.refreshed", { count: state.sessions.length, nodes: state.nodes.length }));
+          ctx.toast(ctx.t("toast.refreshed", { count: state.sessions.length, nodes: state.nodes.length }));
         },
-        async openSession(state, sessionId) {
-          const ctx = mako.blocks.context("map");
+        async openSession(state, ctx, sessionId) {
           if (!sessionId) return;
           const sess = (state.sessions || []).find((s) => s.id === sessionId);
-          await ctx.ui.openSession({ sessionId, node: (sess && sess.nodeId) || "" });
+          await ctx.window.openSession({ sessionId, node: (sess && sess.nodeId) || "" });
         },
-        async copySessionId(_state, sessionId) {
-          const ctx = mako.blocks.context("map");
+        async copySessionId(_state, ctx, sessionId) {
           if (!sessionId) return;
-          await ctx.ui.copy(sessionId);
-          await ctx.ui.toast(ctx.t("inspector.copied"));
+          await ctx.window.copyText({ text: sessionId });
+          ctx.toast(ctx.t("inspector.copied"));
         },
       },
     });
 
     mako.commands.register("refresh-map", async (ctx) => {
-      const state = mako.blocks.state("map");
       const snap = await fetchSnapshot();
-      state.sessions = snap.sessions;
-      state.nodes = snap.nodes;
       mako.blocks.reload("map");
-      if (ctx) {
-        await ctx.ui.toast(ctx.t("toast.refreshed", { count: state.sessions.length, nodes: state.nodes.length }));
-      }
+      ctx.toast(ctx.t("toast.refreshed", { count: snap.sessions.length, nodes: snap.nodes.length }));
     });
-  },
-
-  on: {
-    sessionStarted() {
-      mako.blocks.reload("map");
-    },
-    sessionEnded() {
-      mako.blocks.reload("map");
-    },
-    sessionSlept() {
-      mako.blocks.reload("map");
-    },
-    sessionStatus() {
-      mako.blocks.reload("map");
-    },
-    agentMessage(ev) {
-      const state = mako.blocks.state("map");
-      const msg = ev && ev.message;
-      if (msg && msg.fromSessionId && msg.toSessionId) {
-        state.messages = [
-          ...(state.messages || []).slice(-(MAX_MESSAGES - 1)),
-          { from: msg.fromSessionId, to: msg.toSessionId, text: msg.text || "" },
-        ];
-      }
-      mako.blocks.reload("map");
-    },
   },
 };

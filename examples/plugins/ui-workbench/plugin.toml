@@ -1,7 +1,7 @@
 id = "ui-workbench"
 version = "0.1.0"
 publisher = "ironpark"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 

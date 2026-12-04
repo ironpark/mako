@@ -10,13 +10,11 @@ const tones = { success: "success", failure: "danger", cancelled: "faint", in_pr
 let mako;
 
 async function setting(key, ctx) {
-  const { setting } = ctx && ctx.settings
-    ? await ctx.settings.getSetting(key)
-    : await mako.settings.getSetting({ key });
+  const { setting } = await ctx.settings.getSetting(key);
   return setting ? setting.text : "";
 }
 
-async function github(path, method = "GET", ctx = null) {
+async function github(ctx, path, method = "get") {
   const headers = { Accept: "application/vnd.github+json" };
   const token = await setting("token", ctx);
   if (token) headers.Authorization = `Bearer ${token}`;
@@ -26,25 +24,30 @@ async function github(path, method = "GET", ctx = null) {
 }
 
 async function load(s, ctx) {
-  s.repo = await setting("repo", ctx);
+  await loadRuns(s, ctx);
+  const { value } = await ctx.storage.getItem(`note:${s.repo}`);
+  s.note = value || "";
   const { sessions } = await mako.sessions.listSessions();
-  s.working = sessions.filter((x) => x.status === "working").length;
+  s.working = (sessions || []).filter((x) => x.status === "working").length;
+}
+
+async function loadRuns(s, ctx) {
+  s.repo = await setting("repo", ctx);
   if (!s.repo) {
     s.runs = [];
     s.error = "Set the repository in Settings ▸ Plugins.";
     return;
   }
-  const store = ctx && ctx.storage ? ctx.storage : mako.storage;
   try {
-    const data = await github(`/repos/${s.repo}/actions/runs?per_page=8`, "GET", ctx);
+    const data = await github(ctx, `/repos/${s.repo}/actions/runs?per_page=8`);
     s.runs = (data.workflow_runs || []).map((r) => ({
       id: r.id, name: r.name, branch: r.head_branch, number: r.run_number,
       status: r.conclusion || r.status, url: r.html_url,
     }));
     s.error = "";
-    await store.setItem({ key: `runs:${s.repo}`, value: JSON.stringify(s.runs) });
+    await ctx.storage.setItem(`runs:${s.repo}`, JSON.stringify(s.runs));
   } catch (e) {
-    const kept = await store.getItem({ key: `runs:${s.repo}` });
+    const kept = await ctx.storage.getItem(`runs:${s.repo}`);
     s.runs = kept.found ? JSON.parse(kept.value) : [];
     s.error = `${e.message}${kept.found ? " (showing the runs last read)" : ""}`;
   }
@@ -77,27 +80,29 @@ export default {
     mako.blocks.register("ci", {
       state: { repo: "", runs: [], error: "", note: "", working: 0 },
       refresh: 60,
+      subscribes: [{ topic: "settings.changed", reload: true }],
       load,
       render,
       on: {
-        refresh: () => mako.blocks.reload("ci"),
-        open: (s, id) => {
+        refresh: (s, ctx) => ctx.reload(),
+        open: (s, ctx, id) => {
           const run = s.runs.find((r) => r.id === id);
-          if (run) return mako.commands.runCommand({ id: "mako.openUrl", arg: run.url });
+          if (run) return ctx.window.openUrl({ url: run.url });
         },
       },
     });
     mako.commands.register("rerun", async (ctx) => {
-      const scopeKey = ctx ? ctx.scopeKey : "";
-      const s = mako.blocks.state("ci", scopeKey);
+      const s = {};
+      await loadRuns(s, ctx);
       const failed = s.runs.find((r) => r.status === "failure");
       if (!failed) {
         s.note = "No failed run to run again.";
-        return;
+      } else {
+        await github(ctx, `/repos/${s.repo}/actions/runs/${failed.id}/rerun`, "post");
+        s.note = `Run #${failed.number} was started again.`;
       }
-      await github(`/repos/${s.repo}/actions/runs/${failed.id}/rerun`, "POST", ctx);
-      s.note = `Run #${failed.number} was started again.`;
-      mako.blocks.reload("ci", scopeKey);
+      await ctx.storage.setItem(`note:${s.repo}`, s.note);
+      mako.blocks.reload("ci", ctx.scopeKey);
     });
   },
 };

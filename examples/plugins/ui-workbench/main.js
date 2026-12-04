@@ -662,17 +662,15 @@ export default {
         ], { fill: true, gap: 8 });
       },
       on: {
-        setQuery(s, val) {
+        setQuery(s, ctx, val) {
           s.query = String(val || "");
         },
-        async refresh(s) {
-          const ctx = mako.blocks.context("explorer");
+        async refresh(s, ctx) {
           s.totalNotes = await countAllNotes(ctx);
         },
-        async openPreset(s, presetId, preview) {
-          const ctx = mako.blocks.context("explorer");
+        async openPreset(s, ctx, presetId, preview) {
           const p = findPreset(presetId);
-          await ctx.ui.openTab({
+          await ctx.window.openTab({
             block: "viewer",
             key: p.id,
             title: ctx.t(p.titleKey),
@@ -681,21 +679,19 @@ export default {
             preview: Boolean(preview),
           });
         },
-        async openCustomInstance(s) {
-          const ctx = mako.blocks.context("explorer");
+        async openCustomInstance(s, ctx) {
           s.tabCounter = (s.tabCounter || 1) + 1;
           const key = `lab-${s.tabCounter}`;
-          await ctx.ui.openTab({
+          await ctx.window.openTab({
             block: "viewer",
             key,
             title: `Lab #${s.tabCounter}`,
             icon: "sparkles",
-            params: { preset: "instance-notes", section: "instance", seq: s.tabCounter },
+            params: { preset: "instance-notes", section: "instance", seq: String(s.tabCounter) },
             preview: false,
           });
         },
-        async resetAll(s) {
-          const ctx = mako.blocks.context("explorer");
+        async resetAll(s, ctx) {
           try {
             const keys = await ctx.storage.listKeys("");
             for (const k of keys.keys || []) {
@@ -704,7 +700,7 @@ export default {
           } catch (_) {}
           s.query = "";
           s.totalNotes = 0;
-          await ctx.ui.toast(ctx.t("toast.reset"));
+          ctx.toast(ctx.t("toast.reset"));
         },
       },
     });
@@ -847,8 +843,7 @@ export default {
         ], { fill: true, gap: 10 });
       },
       on: {
-        pickSection(s, label) {
-          const ctx = mako.blocks.context("viewer");
+        pickSection(s, ctx, label) {
           const t = ctx.t;
           if (label === t("tab.components")) s.section = "components";
           else if (label === t("tab.canvas")) s.section = "canvas";
@@ -858,25 +853,24 @@ export default {
           else if (label === t("tab.instance")) s.section = "instance";
           else s.section = "diff";
         },
-        setDiffMode(s, mode) {
+        setDiffMode(s, ctx, mode) {
           s.diffMode = mode === "Split" ? "split" : "unified";
         },
-        dismissAlert(s) {
+        dismissAlert(s, ctx) {
           s.alertDismissed = true;
         },
-        restoreAlert(s) {
+        restoreAlert(s, ctx) {
           s.alertDismissed = false;
         },
-        selectLine(s, idx) {
+        selectLine(s, ctx, idx) {
           const n = Number(idx);
           s.selectedLine = Number.isFinite(n) ? n : -1;
         },
-        setCommentDraft(s, val) {
+        setCommentDraft(s, ctx, val) {
           s.commentDraft = sanitizeInlineText(val, 4096);
         },
-        async saveComment(s) {
-          const ctx = mako.blocks.context("viewer");
-          const vals = mako.blocks.values("viewer");
+        async saveComment(s, ctx) {
+          const vals = ctx.values;
           const text = sanitizeInlineText(vals["comment-draft"] ?? s.commentDraft ?? "", 4096).trim();
           if (!text) return;
           const lineNo = s.selectedLine >= 0 ? s.selectedLine + 1 : 1;
@@ -894,10 +888,9 @@ export default {
             await ctx.storage.setItem(`comments:${tabKey}:${s.presetId}`, JSON.stringify(s.comments));
           } catch (_) {}
           mako.blocks.reload("explorer", "");
-          await ctx.ui.toast(ctx.t("toast.saved"));
+          ctx.toast(ctx.t("toast.saved"));
         },
-        async clearComments(s) {
-          const ctx = mako.blocks.context("viewer");
+        async clearComments(s, ctx) {
           s.comments = [];
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           try {
@@ -905,56 +898,52 @@ export default {
           } catch (_) {}
           mako.blocks.reload("explorer", "");
         },
-        setSlider(s, val) {
+        setSlider(s, ctx, val) {
           const n = Number(val);
           if (Number.isFinite(n)) s.sliderVal = Math.max(0, Math.min(100, Math.round(n)));
         },
-        setSecret(s, val) {
+        setSecret(s, ctx, val) {
           s.secretInput = String(val || "");
         },
-        pickStudioSubTab(s, val) {
+        pickStudioSubTab(s, ctx, val) {
           s.studioSubTab = String(val || "Overview");
         },
-        sortTable(s, expr) {
+        sortTable(s, ctx, expr) {
           s.tableSort = String(expr || "Component:asc");
         },
-        setTableStyle(s, style) {
+        setTableStyle(s, ctx, style) {
           s.tableStyle = style === "compact" ? "compact" : "striped";
         },
-        toggleSkeletons(s, checked) {
+        toggleSkeletons(s, ctx, checked) {
           s.showSkeletons = Boolean(checked);
         },
-        bumpKpi(s) {
+        bumpKpi(s, ctx) {
           s.kpiClicks = (s.kpiClicks || 0) + 1;
         },
-        async pingEmpty() {
-          const ctx = mako.blocks.context("viewer");
-          await ctx.ui.toast(ctx.t("toast.emptyPing"));
+        async pingEmpty(_state, ctx) {
+          ctx.toast(ctx.t("toast.emptyPing"));
         },
-        setScratchpad(s, val) {
+        setScratchpad(s, ctx, val) {
           s.scratchpad = sanitizeMultilineText(val, 4096);
         },
-        async saveScratchpad(s) {
-          const ctx = mako.blocks.context("viewer");
-          const vals = mako.blocks.values("viewer");
+        async saveScratchpad(s, ctx) {
+          const vals = ctx.values;
           const text = sanitizeMultilineText(vals["scratch-input"] ?? s.scratchpad ?? "", 4096);
           s.scratchpad = text;
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           try {
             await ctx.storage.setItem(`scratch:${tabKey}`, text);
           } catch (_) {}
-          await ctx.ui.toast(ctx.t("toast.saved"));
+          ctx.toast(ctx.t("toast.saved"));
         },
-        async copyTabKey() {
-          const ctx = mako.blocks.context("viewer");
+        async copyTabKey(_state, ctx) {
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
-          await ctx.ui.copy(tabKey);
-          await ctx.ui.toast(ctx.t("toast.copied"));
+          await ctx.window.copyText({ text: tabKey });
+          ctx.toast(ctx.t("toast.copied"));
         },
-        async spawnSibling() {
-          const ctx = mako.blocks.context("viewer");
+        async spawnSibling(_state, ctx) {
           const key = `sibling-${Date.now() % 10000}`;
-          await ctx.ui.openTab({
+          await ctx.window.openTab({
             block: "viewer",
             key,
             title: `Instance ${key}`,
@@ -963,26 +952,25 @@ export default {
             preview: false,
           });
         },
-        async closeSelf() {
-          const ctx = mako.blocks.context("viewer");
-          await ctx.ui.closeTab({ block: "viewer" });
+        async closeSelf(_state, ctx) {
+          await ctx.window.closeTab({ block: "viewer", key: ctx.tab.key });
         },
-        setCanvasScene(s, scene) {
+        setCanvasScene(s, ctx, scene) {
           s.canvasScene = scene === "pipeline" ? "pipeline" : "architecture";
         },
-        selectCanvasHit(s, hitId) {
+        selectCanvasHit(s, ctx, hitId) {
           s.canvasSelected = typeof hitId === "string" ? sanitizeInlineText(hitId, 128) : "";
         },
-        resetCanvasSelection(s) {
+        resetCanvasSelection(s, ctx) {
           s.canvasSelected = "";
         },
-        selectTimelineSpan(s, spanId) {
+        selectTimelineSpan(s, ctx, spanId) {
           s.timelineSelected = typeof spanId === "string" ? sanitizeInlineText(spanId, 128) : "";
         },
-        resetTimelineSelection(s) {
+        resetTimelineSelection(s, ctx) {
           s.timelineSelected = "";
         },
-        selectChartDatum(s, chartKind, rawPayload) {
+        selectChartDatum(s, ctx, chartKind, rawPayload) {
           const kind = sanitizeInlineText(chartKind || "chart", 32) || "chart";
           const raw = typeof rawPayload === "string"
             ? rawPayload
@@ -1007,28 +995,26 @@ export default {
           const safeRaw = sanitizeInlineText(raw, 180);
           s.chartSelected = safeRaw ? `${kind}: ${safeRaw}` : "";
         },
-        resetChartSelection(s) {
+        resetChartSelection(s, ctx) {
           s.chartSelected = "";
         },
-        setGraphLayout(s, mode) {
+        setGraphLayout(s, ctx, mode) {
           const m = String(mode || "");
           s.graphLayout = (m === "hierarchy" || m === "radial") ? m : "force";
         },
-        selectGraphNode(s, id) {
+        selectGraphNode(s, ctx, id) {
           s.graphSelected = typeof id === "string" ? sanitizeInlineText(id, 128) : "";
         },
-        async doubleTapGraphNode(s, id) {
-          const ctx = mako.blocks.context("viewer");
+        async doubleTapGraphNode(s, ctx, id) {
           const nid = typeof id === "string" ? sanitizeInlineText(id, 128) : "";
           s.graphSelected = nid;
           s.graphLastDoubleTap = nid;
           if (nid) {
-            await ctx.ui.toast(ctx.t("graph.toastDoubleTap", { node: nid }));
+            ctx.toast(ctx.t("graph.toastDoubleTap", { node: nid }));
           }
         },
-        async dropGraphNode(s, pos) {
+        async dropGraphNode(s, ctx, pos) {
           if (!isValidGraphPos(pos) || typeof pos.id !== "string" || !pos.id) return;
-          const ctx = mako.blocks.context("viewer");
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           const next = { ...(s.graphPositions || {}), [pos.id]: { x: pos.x, y: pos.y } };
           s.graphPositions = next;
@@ -1036,8 +1022,7 @@ export default {
             await ctx.storage.setItem(`graph-pos:${tabKey}`, JSON.stringify(next));
           } catch (_) {}
         },
-        async resetGraphPositions(s) {
-          const ctx = mako.blocks.context("viewer");
+        async resetGraphPositions(s, ctx) {
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           s.graphPositions = {};
           s.graphLastDoubleTap = "";
@@ -1046,12 +1031,11 @@ export default {
             await ctx.storage.deleteItem(`graph-pos:${tabKey}`);
           } catch (_) {}
         },
-        async inspectGraphNodeFromMenu(s, arg) {
-          const ctx = mako.blocks.context("viewer");
+        async inspectGraphNodeFromMenu(s, ctx, arg) {
           const nid = typeof arg === "string" ? sanitizeInlineText(arg, 128) : "";
           s.graphSelected = nid;
           if (nid) {
-            await ctx.ui.toast(ctx.t("graph.toastContext", { node: nid }));
+            ctx.toast(ctx.t("graph.toastContext", { node: nid }));
           }
         },
       },
@@ -1059,7 +1043,7 @@ export default {
 
     mako.commands.register("open-diff", async (ctx) => {
       const p = findPreset("diff-auth");
-      await ctx.ui.openTab({
+      await ctx.window.openTab({
         block: "viewer",
         key: p.id,
         title: ctx.t(p.titleKey),
@@ -1071,7 +1055,7 @@ export default {
 
     mako.commands.register("open-studio", async (ctx) => {
       const p = findPreset("studio-ui");
-      await ctx.ui.openTab({
+      await ctx.window.openTab({
         block: "viewer",
         key: p.id,
         title: ctx.t(p.titleKey),
@@ -1089,7 +1073,7 @@ export default {
     ]) {
       mako.commands.register(cmdId, async (ctx) => {
         const p = findPreset(presetId);
-        await ctx.ui.openTab({
+        await ctx.window.openTab({
           block: "viewer",
           key: p.id,
           title: ctx.t(p.titleKey),

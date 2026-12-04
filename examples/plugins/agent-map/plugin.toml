@@ -1,9 +1,13 @@
 id = "agent-map"
 version = "0.1.0"
 publisher = "mako-examples"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["sessions:read", "storage", "sessions:write", "fs:project"]
+
+[[contributes.events]]
+id = "sessions"
+topics = ["session.started", "session.ended", "session.slept", "session.status", "session.message"]
 
 [[contributes.block]]
 id = "map"
