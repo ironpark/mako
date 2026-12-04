@@ -2,7 +2,7 @@
 // cleanup primitives for agent sessions.
 //
 // This package is part of the minimal trusted computing base (TCB) for the
-// session shim and only imports the Go standard library and golang.org/x/sys.
+// session core and only imports the Go standard library and golang.org/x/sys.
 package procscope
 
 import "bytes"

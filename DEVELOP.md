@@ -36,13 +36,13 @@ the Objective-C runtime.
 
 | Target | |
 |---|---|
-| `make build` | `bin/mako`, `bin/makod` and `bin/mako-gui`, stamped with `git describe` as their version |
+| `make build` | `bin/mako`, `bin/makod`, `bin/mako-core` and `bin/mako-gui`, stamped with `git describe` as their version |
 | `make app` | `bin/mako.app`, the desktop app bundled for macOS by `ggui build` from `ggui.toml` and signed ad hoc |
 | `make dev` | Runs the desktop app with `ggui dev`, rebuilding and restarting it whenever its code changes |
 | `make test` | `go test ./...` |
 | `make vet` | `go vet ./...` |
 | `make fmt` | `gofmt` over the tree |
-| `make proto` | Lints the schema in `proto/` and generates `internal/protocol` |
+| `make proto` | Lints the schema in `proto/` and generates `internal/wire/protocol` and Android Java bindings |
 | `make clean` | Removes `bin/` |
 
 `make app` and `make dev` run the [ggui command](https://github.com/ironpark/ggui/blob/main/docs/cli.md)
@@ -59,99 +59,128 @@ take it out before you commit.
 
 ## Layout
 
-    cmd/makod            the daemon
-    cmd/mako             the CLI front-end
-    cmd/mako-gui         the desktop front-end
-    proto/mako/v2        the protocol's protobuf schema
-    proto/mako/plugin/v1 the plugin Host API's schema, which generates its dispatcher, bindings and WIT
-    examples/plugins     plugins to try and to copy: ci-status
-    app                  the Android app: the node by gomobile, and Kotlin around it
-
-    pkg/crdt             HLC, LWW registers and sets, fractional ranks
-    pkg/fsutil           atomic file writes (temp + fsync + rename)
-    pkg/rope             SumTree-backed rope text buffer
-
-    internal/wire/protocol       the generated messages, their framing and constants
-    internal/wire/transport      frames on a stream; the daemon's Unix socket
-    internal/mesh/p2p            the IVNP host: .b32.i2p identity, keys, one-way trust, LAN probe, roaming
-    internal/mesh/discovery      Bonjour (mDNS) and Tailscale peer search
-    internal/app/daemon          sessions, the peer table, mesh state, request routing, hooks
-    internal/app/mobiled         lightweight IVNP relay daemon for app/mobile (no PTY, Wasm, SQLite, or go-git)
-    internal/mesh/meshroute      pure shortest-hop mesh routing and remote session filtering
-    internal/app/daemon/migrate  agent-home isolation inspection and transactional migration
-    internal/mesh/daemonctl      local makod process inspection, start/stop/restart and logs
-    internal/mesh/daemonlock     exclusive MAKO_HOME lock file (makod.lock) and PID lookup
-    internal/mesh/client         a front-end's connection to its daemon, and attach
-    internal/agent/session       a PTY process and its gostty terminal
-    internal/agent/activity      OSC 9;4 progress reports
-    internal/agent               driver and capability interfaces, launch/env/content helpers
-    internal/agent/*             built-in drivers (claude, codex, agy, pi, opencode, acp)
-    internal/agent/registry      built-in launcher registry and transcript log lookup
-    internal/agent/agentspec     agent names and profiles to commands and environments
-    internal/agent/agentspec/spec stdlib-only agent config schema, built-in table and arg helpers
-    internal/app/ahp             Agent Host Protocol bridge over internal/mesh/client
-    internal/agent/detect        rule-based terminal screen state and choice parser
-    internal/agent/decision      LLM decision provider client and request store
-    internal/agent/transcript    agent conversation log readers and handoff slicing
-    internal/agent/usage         account quota and rate-limit snapshots across agents
-    internal/agent/routines      scheduled and event-driven agent routines
-    internal/agent/prompttmpl    //name prompt template QuickJS runtime and host runner
-    internal/agent/prompttmpl/spec pure-Go prompt template parser, static validator, completion and plain filler
-    internal/agent/skills        embedded built-in skills synced to agent directories
-    internal/agent/lifecycle     session lifecycle hooks (hooks.json and .mako/hooks.toml)
-    internal/dev/gitops          git status, diffs, history and operations
-    internal/dev/gitops/gitref   pure-Go git URL, config, HEAD/worktree, checkpoint and diff helpers (no go-git)
-    internal/dev/forge           GitHub, Forgejo and Gitea PR/issue/actions integration
-    internal/wire/workspace      CRDT workspace state (spaces, projects, layouts) and GUI view mapping
-    internal/wire/syncstate      CRDT sync for agent, MCP, skill, template and plugin configs
-    internal/wire/crdtwire       protocol.HLC <-> crdt.HLC conversion helpers
-    internal/mesh/sshremote      SSH host config, probe, makod install and daemon tunneling
-    internal/agent/sshdirect     direct-SSH remote sessions, files, search and git operations
-    internal/app/gui             the window: sidebar, panes and tabs, terminal, chat, editor
-    internal/app/gui/blockview   UI block tree and graph widget renderers for plugins and agents
-    internal/app/gui/codeedit    monospaced, rope-backed code editor widget
-    internal/app/gui/skin        the window's palettes, theme tokens and what a theme sets
-    internal/app/gui/i18n        the window's languages and their catalogs
-    internal/app/gui/iconset     the window's bundled icons
-    internal/app/gui/boxdraw     the terminal's box drawing and block elements, as shapes
-    internal/app/gui/hangul      Korean Hangul initial-consonant (choseong) search matching
-    internal/app/gui/botavatar   procedural bot avatar rendering
-    internal/app/gui/mdview      a Markdown page laid out as widgets; the window is its Host
-    internal/app/gui/svgdraw     a Markdown page's SVGs, drawn, with their text set apart
-    internal/app/gui/termview    ghostty-backed terminal widget, stream connection, compression and link scanner
-    internal/sys/keychain        the system's keychain without cgo: macOS's Security framework, the Secret Service, the Credential Manager
-    internal/sys/secretref       1Password (op://) and keychain (keychain://) resolution and grants
-    internal/sys/secretseal      P-256 ECDH + AES-GCM sealing for front-end secret replies
-    internal/agent/policy        tool-call auto-allow/deny rules and shell command matching
-    internal/sys/repotrust       SHA-256 trust store for repository-defined command files
-    internal/sys/safeexec        fork(2) preflight checks, StartGate and binary discovery
-    internal/sys/sandbox         macOS Seatbelt (sandbox-exec) process-tree isolation
-    internal/sys/homefs          agent home directory file I/O with os.Root sandbox confinement
-    internal/sys/pathscope       lexical path containment and project-scope checks
-    internal/sys/textutil        pure string clipping and LLM JSON extraction helpers
-    internal/sys/shellenv        the login shell's environment, for an app the desktop started
-    internal/dev/syntax          tree-sitter compiled to wasm, under wasmtime
-    internal/agent/kitty         Kitty graphics and keyboard protocol helpers
-    internal/dev/zed             Zed extensions: the store, manifests and languages
-    internal/dev/zedhost         Zed extensions' own wasm components, under wasmtime's C API
-    internal/dev/mcp             MCP server config types and pure-Go helpers, from extensions or the config
-    internal/dev/mcp/resolver    MCP server launch resolution via Zed extension Wasm modules
-    internal/plugin              plugins: sandboxed runtime and limits, the Host API
-    internal/plugin/manifest     plugin.toml schema, validation, permissions and semver helpers
-    internal/plugin/apigen       the Host API's generator (protoc-gen-makoplugin)
-    internal/plugin/hostapi      the Host API, generated: messages, dispatcher, mako.js, mako.d.ts, mako.wit
-    internal/plugin/pack         .makoplugin packaging, Ed25519 signing and verification
-    internal/plugin/registry     remote plugin registry client and verification
-    internal/plugin/store        local plugin install, update and blocklist management
-    internal/plugin/builtin      embedded first-party plugins (mako-git)
-    internal/wire/uiblock        blocks drawn from trees of the UI vocabulary, a plugin's or an agent's: reading, events, streams
-    internal/wire/uiblock/agentstore  in-memory store for blocks agents show via show_ui
-    internal/wire/layoutdoc      window layout document parsing and patching
-    internal/mesh/device         the kinds of device a node lends: adb's proxy (docs/devices.md)
-    internal/sys/makoenv         stdlib-only config, runtime and socket path resolution, plus dependency boundary guard
-    internal/wire/config         the node's identity and configuration
-    internal/sys/testhooks       loopback registry hooks enabled under the makotest tag
-    internal/e2e                 in-process ggtest GUI + daemon integration suites (-tags e2e)
+```text
+.
+├── cmd/
+│   ├── makod/                the daemon
+│   ├── mako-core/            lightweight per-session core host (PTY/exec/stdio) and CLI helper binary
+│   ├── mako/                 the CLI front-end
+│   └── mako-gui/             the desktop front-end
+├── proto/mako/
+│   ├── v2/                   the protocol's protobuf schema
+│   └── plugin/v1/            plugin Host API schema (generates dispatcher, bindings and WIT)
+├── examples/plugins/         plugins to try and to copy (ci-status, kanban, okf, ui-workbench, wasm-inspector)
+├── app/
+│   ├── mobile/               Go mobile node built with gomobile
+│   └── android/              Android app (Kotlin wrapper around app/mobile)
+├── e2e/                      end-to-end CLI, daemon and mako-core test suites
+├── pkg/
+│   ├── crdt/                 HLC, LWW registers and sets, fractional ranks
+│   ├── fsutil/               atomic file writes (temp + fsync + rename)
+│   └── rope/                 SumTree-backed rope text buffer
+└── internal/
+    ├── agent/                driver and capability interfaces, launch/env/content helpers
+    │   ├── acp/              generic Agent Client Protocol (ACP) stdio driver
+    │   ├── activity/         OSC 9;4 progress reports
+    │   ├── agentspec/        agent names and profiles to commands and environments
+    │   │   └── spec/         stdlib-only agent config schema, built-in table and arg helpers
+    │   ├── agy/              Antigravity CLI (agy) driver
+    │   ├── claude/           Claude Code driver
+    │   ├── codex/            Codex driver
+    │   ├── core/             mako-core host/client runtime, ring buffer, escape tracker, binary staging
+    │   ├── decision/         LLM decision provider client and request store
+    │   ├── detect/           rule-based terminal screen state and choice parser
+    │   ├── helper/           lightweight mako-core helper subcommands (hooks, MCP, clipboard, CLI)
+    │   ├── kitty/            Kitty graphics and keyboard protocol helpers
+    │   ├── lifecycle/        session lifecycle hooks (hooks.json and .mako/hooks.toml)
+    │   ├── opencode/         OpenCode (and OmO) driver
+    │   ├── osc7501/          OSC 7501 Program Status Protocol streaming scanner and tracker
+    │   ├── pi/               pi (and omp) driver
+    │   ├── policy/           tool-call auto-allow/deny rules and shell command matching
+    │   ├── procscope/        process-tree scoping for session cleanup (minimal TCB)
+    │   ├── prompttmpl/       //name prompt template QuickJS runtime and host runner
+    │   │   └── spec/         pure-Go prompt template parser, static validator, completion and plain filler
+    │   ├── registry/         built-in launcher registry and transcript log lookup
+    │   ├── resume/           OSC 7577 resume hint parser and declarative restore trust policy
+    │   ├── routines/         scheduled and event-driven agent routines
+    │   ├── session/          PTY process and gostty terminal (direct and mako-core backends)
+    │   ├── skills/           embedded built-in skills synced to agent directories
+    │   ├── sshdirect/        direct-SSH remote sessions, files, search and git operations
+    │   ├── textgen/          stdlib-only HTTP text-generation client for local housekeeping tasks
+    │   ├── transcript/       agent conversation log readers and handoff slicing
+    │   └── usage/            account quota and rate-limit snapshots across agents
+    ├── app/
+    │   ├── ahp/              Agent Host Protocol bridge over internal/mesh/client
+    │   │   └── listenaddr/   stdlib-only AHP listen address validation for sandbox policy
+    │   ├── daemon/           sessions, peer table, mesh state, request routing, hooks
+    │   │   └── migrate/      agent-home isolation inspection and transactional migration
+    │   ├── gui/              desktop window: sidebar, panes and tabs, terminal, chat, editor
+    │   │   ├── blockview/    UI block tree and graph widget renderers for plugins and agents
+    │   │   ├── botavatar/    procedural bot avatar rendering
+    │   │   ├── boxdraw/      terminal box drawing and block elements, as shapes
+    │   │   ├── codeedit/     monospaced, rope-backed code editor widget
+    │   │   ├── hangul/       Korean Hangul initial-consonant (choseong) search matching
+    │   │   ├── i18n/         window languages and their catalogs
+    │   │   ├── iconset/      bundled icons
+    │   │   ├── mdview/       Markdown page laid out as widgets; the window is its Host
+    │   │   ├── skin/         palettes, theme tokens and what a theme sets
+    │   │   ├── svgdraw/      Markdown SVGs, drawn with their text set apart
+    │   │   └── termview/     ghostty-backed terminal widget, stream, compression and link scanner
+    │   └── mobiled/          lightweight IVNP relay daemon for app/mobile (no PTY, Wasm, SQLite or go-git)
+    ├── dev/
+    │   ├── forge/            GitHub, Forgejo and Gitea PR/issue/actions integration
+    │   ├── gitops/           git status, diffs, history and operations
+    │   │   └── gitref/       pure-Go git URL, config, HEAD/worktree, checkpoint and diff helpers (no go-git)
+    │   ├── mcp/              MCP server config types and pure-Go helpers
+    │   │   └── resolver/     MCP server launch resolution via Zed extension Wasm modules
+    │   ├── syntax/           tree-sitter compiled to wasm, under wasmtime
+    │   ├── zed/              Zed extensions: store, manifests and languages
+    │   └── zedhost/          Zed extensions' wasm components, under wasmtime's C API
+    ├── e2e/                  in-process ggtest GUI + daemon integration suites (-tags e2e)
+    ├── mesh/
+    │   ├── client/           front-end connection to its daemon, and attach
+    │   ├── daemonctl/        local makod process inspection, start/stop/restart and logs
+    │   ├── daemonlock/       exclusive MAKO_HOME lock file (makod.lock) and PID lookup
+    │   ├── device/           devices a node lends: adb's proxy (docs/devices.md)
+    │   ├── discovery/        Bonjour (mDNS) and Tailscale peer search
+    │   ├── meshroute/        pure shortest-hop mesh routing and remote session filtering
+    │   ├── p2p/              IVNP host: .b32.i2p identity, keys, one-way trust, LAN probe, roaming
+    │   └── sshremote/        SSH host config, probe, makod install and daemon tunneling
+    ├── plugin/               plugins: sandboxed runtime and limits, the Host API
+    │   ├── apigen/           Host API generator (protoc-gen-makoplugin)
+    │   ├── builtin/          embedded first-party plugins (mako-git)
+    │   ├── hostapi/          generated Host API: messages, dispatcher, mako.js, mako.d.ts, mako.wit
+    │   ├── manifest/         plugin.toml schema, validation, permissions and semver helpers
+    │   ├── pack/             .makoplugin packaging, Ed25519 signing and verification
+    │   ├── registry/         remote plugin registry client and verification
+    │   └── store/            local plugin install, update and blocklist management
+    ├── sys/
+    │   ├── homefs/           agent home directory file I/O with os.Root sandbox confinement
+    │   ├── keychain/         system keychain without cgo (macOS Security, Secret Service, Credential Manager)
+    │   ├── makoenv/          stdlib-only MAKO_HOME, config, run and core socket path resolution
+    │   ├── pathscope/        lexical path containment and project-scope checks
+    │   ├── providervault/    AI provider API key storage (keychain with 0600 file fallback)
+    │   ├── repotrust/        SHA-256 trust store for repository-defined command files
+    │   ├── safeexec/         fork(2) preflight checks, StartGate and binary discovery
+    │   ├── sandbox/          macOS Seatbelt (sandbox-exec) process-tree isolation
+    │   ├── secretref/        1Password (op://) and keychain (keychain://) resolution and grants
+    │   ├── secretseal/       P-256 ECDH + AES-GCM sealing for front-end secret replies
+    │   ├── shellenv/         login shell environment, for an app the desktop started
+    │   ├── testhooks/        loopback registry hooks enabled under the makotest tag
+    │   └── textutil/         pure string clipping and LLM JSON extraction helpers
+    └── wire/
+        ├── agentcli/         lightweight DTOs and constants for agent CLI helpers (minimal TCB)
+        ├── config/           node identity and configuration
+        ├── corewire/         binary control framing, metadata and OS-authenticated transport for mako-core
+        ├── crdtwire/         protocol.HLC <-> crdt.HLC conversion helpers
+        ├── layoutdoc/        window layout document parsing and patching
+        ├── protocol/         generated messages, their framing and constants
+        ├── syncstate/        CRDT sync for agent, MCP, skill, template and plugin configs
+        ├── transport/        frames on a stream; the daemon's Unix socket
+        ├── uiblock/          UI block trees from plugins or agents: reading, events, streams
+        │   └── agentstore/   in-memory store for blocks agents show via show_ui
+        └── workspace/        CRDT workspace state (spaces, projects, layouts) and GUI view mapping
+```
 
 ## Architecture
 

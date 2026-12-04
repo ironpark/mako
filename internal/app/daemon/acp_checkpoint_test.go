@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
 	"github.com/ironpark/acp-go/router"
-	"github.com/ironpark/mako/internal/wire/shimwire"
+	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
 func TestACPCheckpointRoundTrip(t *testing.T) {
@@ -77,7 +77,7 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var decoded shimwire.ACPCheckpointPayload
+			var decoded corewire.ACPCheckpointPayload
 			if err := json.Unmarshal(wire, &decoded); err != nil {
 				t.Fatal(err)
 			}
@@ -118,13 +118,13 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 
 func TestACPCheckpointRejectsDamagedSnapshot(t *testing.T) {
 	b := &acpBridge{acpSessionID: "prior"}
-	base := shimwire.ACPCheckpointPayload{ProtocolVer: "v1", AgentSessID: "replacement", InitRaw: json.RawMessage(`{"protocolVersion":1}`), ControlState: json.RawMessage(`{}`)}
-	for _, corrupt := range []func(*shimwire.ACPCheckpointPayload){
-		func(p *shimwire.ACPCheckpointPayload) { p.ProtocolVer = "future" },
-		func(p *shimwire.ACPCheckpointPayload) { p.AgentSessID = "" },
-		func(p *shimwire.ACPCheckpointPayload) { p.InitRaw = json.RawMessage(`{"protocolVersion":2}`) },
-		func(p *shimwire.ACPCheckpointPayload) { p.ControlState = json.RawMessage(`{"configOptions":"bad"}`) },
-		func(p *shimwire.ACPCheckpointPayload) { p.OpenTurnState = json.RawMessage(`{"Tools":5}`) },
+	base := corewire.ACPCheckpointPayload{ProtocolVer: "v1", AgentSessID: "replacement", InitRaw: json.RawMessage(`{"protocolVersion":1}`), ControlState: json.RawMessage(`{}`)}
+	for _, corrupt := range []func(*corewire.ACPCheckpointPayload){
+		func(p *corewire.ACPCheckpointPayload) { p.ProtocolVer = "future" },
+		func(p *corewire.ACPCheckpointPayload) { p.AgentSessID = "" },
+		func(p *corewire.ACPCheckpointPayload) { p.InitRaw = json.RawMessage(`{"protocolVersion":2}`) },
+		func(p *corewire.ACPCheckpointPayload) { p.ControlState = json.RawMessage(`{"configOptions":"bad"}`) },
+		func(p *corewire.ACPCheckpointPayload) { p.OpenTurnState = json.RawMessage(`{"Tools":5}`) },
 	} {
 		p := base
 		corrupt(&p)

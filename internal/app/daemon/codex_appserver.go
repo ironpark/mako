@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -189,7 +189,7 @@ type codexServerLaunchConfig struct {
 	split           codex.RemoteLaunchSplit
 	serverEnv       map[string]string
 	stateDirKey     string
-	ShimBinary      string
+	CoreBinary      string
 	BuildHash       string
 	CodexRunID      string
 	WriteAheadRunID func(codexRunID string) error
@@ -200,7 +200,7 @@ type codexServerLaunchConfig struct {
 
 type codexStartedServer struct {
 	tr         *codexAppServerTransport
-	shimClient *shim.Client
+	coreClient *core.Client
 	codexRunID string
 	cmd        *exec.Cmd
 	exited     chan struct{}
@@ -231,7 +231,7 @@ type inFlightAbort struct {
 // produced during force-recovery restart.
 type codexRestartOutcome struct {
 	client        *codex.AppServerClient
-	shimClient    *shim.Client
+	coreClient    *core.Client
 	codexRunID    string
 	cmd           *exec.Cmd
 	exited        chan struct{}
@@ -265,7 +265,7 @@ type codexBridge struct {
 	restarting          bool
 	swapped             chan struct{} // closed and replaced on client/restart state changes
 	cmd                 *exec.Cmd
-	shimClient          *shim.Client
+	coreClient          *core.Client
 	exited              chan struct{}
 	client              *codex.AppServerClient
 	cleanupFiles        func()
@@ -627,16 +627,16 @@ func (b *codexBridge) userAgent() string {
 	return b.serverUserAgent
 }
 
-func (b *codexBridge) hasShim() bool {
+func (b *codexBridge) hasCore() bool {
 	if b == nil {
 		return false
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return b.shimClient != nil
+	return b.coreClient != nil
 }
 
-func (b *codexBridge) beginTeardownLocked() (*codex.AppServerClient, *shim.Client, *exec.Cmd, chan struct{}, func()) {
+func (b *codexBridge) beginTeardownLocked() (*codex.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func()) {
 	b.closed = true
 	b.epoch++
 	b.restarting = false
@@ -647,19 +647,19 @@ func (b *codexBridge) beginTeardownLocked() (*codex.AppServerClient, *shim.Clien
 	b.settleTurnLocked()
 	b.failSideWaitersLocked(errors.New("codex app-server: disconnected"))
 	client := b.client
-	shimClient := b.shimClient
+	coreClient := b.coreClient
 	cmd := b.cmd
 	exited := b.exited
 	cleanupFiles := b.cleanupFiles
 	b.client = nil
-	b.shimClient = nil
+	b.coreClient = nil
 	b.cmd = nil
 	b.cleanupFiles = nil
 	b.signalSwapLocked()
-	return client, shimClient, cmd, exited, cleanupFiles
+	return client, coreClient, cmd, exited, cleanupFiles
 }
 
-// Detach disconnects from the WebSocket client and shim control socket without
+// Detach disconnects from the WebSocket client and core control socket without
 // terminating the managed app-server process or deleting its transport files.
 // Safe to call multiple times; once detached, a subsequent Close is a no-op.
 func (b *codexBridge) Detach() {
@@ -667,10 +667,10 @@ func (b *codexBridge) Detach() {
 		return
 	}
 	b.mu.Lock()
-	directProc := b.cmd != nil && b.shimClient == nil
+	directProc := b.cmd != nil && b.coreClient == nil
 	b.mu.Unlock()
 	if directProc {
-		// Direct app-server process (no shim) cannot survive daemon exit;
+		// Direct app-server process (no core) cannot survive daemon exit;
 		// tear it down cleanly instead of leaking an orphan process.
 		b.Close()
 		return
@@ -678,19 +678,19 @@ func (b *codexBridge) Detach() {
 	b.closeOnce.Do(func() {
 		b.cancel()
 		b.mu.Lock()
-		client, shimClient, _, _, _ := b.beginTeardownLocked()
+		client, coreClient, _, _, _ := b.beginTeardownLocked()
 		b.mu.Unlock()
 		if client != nil {
 			_ = client.Close()
 		}
-		if shimClient != nil {
-			_ = shimClient.Detach()
+		if coreClient != nil {
+			_ = coreClient.Detach()
 		}
 	})
 }
 
 // Close tears down the WebSocket client, terminates the managed app-server
-// process group (or closes its shim), and removes socket/token files. Safe to
+// process group (or closes its core), and removes socket/token files. Safe to
 // call multiple times.
 func (b *codexBridge) Close() {
 	if b == nil {
@@ -699,13 +699,13 @@ func (b *codexBridge) Close() {
 	b.closeOnce.Do(func() {
 		b.cancel()
 		b.mu.Lock()
-		client, shimClient, cmd, exited, cleanupFiles := b.beginTeardownLocked()
+		client, coreClient, cmd, exited, cleanupFiles := b.beginTeardownLocked()
 		b.mu.Unlock()
 		if client != nil {
 			_ = client.Close()
 		}
-		if shimClient != nil {
-			_ = shimClient.Close(2 * time.Second)
+		if coreClient != nil {
+			_ = coreClient.Close(2 * time.Second)
 		} else {
 			stopCodexServerCmd(cmd, exited)
 		}

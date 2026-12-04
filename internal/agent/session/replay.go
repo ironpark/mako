@@ -14,11 +14,11 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
-// AttachSpec configures reattaching a Session to an already-running PTY shim.
+// AttachSpec configures reattaching a Session to an already-running PTY core.
 type AttachSpec struct {
 	Spec           Spec
 	Scope          string
@@ -27,31 +27,31 @@ type AttachSpec struct {
 	TranscriptPath string
 	Name           string
 	AutoTitle      string
-	ShimAddr       string
-	ShimToken      string
+	CoreAddr       string
+	CoreToken      string
 }
 
-// AttachShim reconstructs a live Session from an existing shim backend using
+// AttachCore reconstructs a live Session from an existing core backend using
 // silent replay (Invariant I5) and 3-case recovery.
-func AttachShim(
+func AttachCore(
 	spec Spec,
 	p proc,
-	hello shimwire.HelloPayload,
-	checkpointHdr *shimwire.CheckpointHeader,
+	hello corewire.HelloPayload,
+	checkpointHdr *corewire.CheckpointHeader,
 	checkpointVT []byte,
 	replayFrames <-chan []byte,
 	doneReplay <-chan error,
 ) (*Session, error) {
-	return AttachShimWithSpec(AttachSpec{Spec: spec}, p, hello, checkpointHdr, checkpointVT, replayFrames, doneReplay)
+	return AttachCoreWithSpec(AttachSpec{Spec: spec}, p, hello, checkpointHdr, checkpointVT, replayFrames, doneReplay)
 }
 
-// AttachShimWithSpec reconstructs a live Session from an existing shim backend
+// AttachCoreWithSpec reconstructs a live Session from an existing core backend
 // with additional saved session metadata.
-func AttachShimWithSpec(
+func AttachCoreWithSpec(
 	cfg AttachSpec,
 	p proc,
-	hello shimwire.HelloPayload,
-	checkpointHdr *shimwire.CheckpointHeader,
+	hello corewire.HelloPayload,
+	checkpointHdr *corewire.CheckpointHeader,
 	checkpointVT []byte,
 	replayFrames <-chan []byte,
 	doneReplay <-chan error,
@@ -118,7 +118,7 @@ func AttachShimWithSpec(
 		s.resumeParser.Seed(spec.InitialResumeHint)
 	}
 
-	if err := s.replayShim(hello, checkpointHdr, checkpointVT, replayFrames, doneReplay); err != nil {
+	if err := s.replayCore(hello, checkpointHdr, checkpointVT, replayFrames, doneReplay); err != nil {
 		term.Close()
 		return nil, err
 	}
@@ -147,16 +147,16 @@ func AttachShimWithSpec(
 	return s, nil
 }
 
-func isValidCheckpoint(hello shimwire.HelloPayload, cols, rows uint16, hdr *shimwire.CheckpointHeader, vt []byte) bool {
+func isValidCheckpoint(hello corewire.HelloPayload, cols, rows uint16, hdr *corewire.CheckpointHeader, vt []byte) bool {
 	if hdr == nil || len(vt) == 0 {
 		return false
 	}
 	return hdr.Cols == cols && hdr.Rows == rows && hdr.Seq >= hello.RingStartSeq
 }
 
-func (s *Session) replayShim(
-	hello shimwire.HelloPayload,
-	checkpointHdr *shimwire.CheckpointHeader,
+func (s *Session) replayCore(
+	hello corewire.HelloPayload,
+	checkpointHdr *corewire.CheckpointHeader,
 	checkpointVT []byte,
 	replayFrames <-chan []byte,
 	doneReplay <-chan error,
@@ -222,7 +222,7 @@ func (s *Session) replayShim(
 	return nil
 }
 
-func trackedModesSeed(m shimwire.TrackedModes) []byte {
+func trackedModesSeed(m corewire.TrackedModes) []byte {
 	var b strings.Builder
 	if m.AltScreen {
 		b.WriteString("\x1b[?1049h")
@@ -247,7 +247,7 @@ func trimLeadingUTF8Continuation(b []byte) []byte {
 	return b[i:]
 }
 
-// feedReplay feeds historical bytes into the terminal during shim reattachment,
+// feedReplay feeds historical bytes into the terminal during core reattachment,
 // updating s.outputs, s.lastOutput, and s.title while strictly suppressing PTY
 // replies, bells, desktop notifications, and progress-remove turn-end signals
 // (Invariant I5).
@@ -271,7 +271,7 @@ func (s *Session) feedReplay(chunk []byte) {
 	// attention notifications remain suppressed to preserve Invariant I5.
 	s.scanProgramStatusLocked(chunk, now, true)
 	// Replay OSC 7577 resume hints silently without per-chunk persistence
-	// callbacks; AttachShimWithSpec persists the final reconciled hint once.
+	// callbacks; AttachCoreWithSpec persists the final reconciled hint once.
 	if changed, hint := s.resumeParser.Feed(chunk, now); changed {
 		s.resumeHint = hint.Clone()
 	}

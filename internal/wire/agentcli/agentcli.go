@@ -3,7 +3,7 @@
 // hooks.sock) and the lightweight internal/agent/helper clients.
 //
 // It intentionally depends only on stdlib so helper binaries and the session
-// shim maintain a minimal TCB without protobuf or daemon dependencies.
+// core maintain a minimal TCB without protobuf or daemon dependencies.
 package agentcli
 
 import (

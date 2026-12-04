@@ -28,24 +28,24 @@ mako allow <node>             # let in a machine that asked
 ### Stopping and restarting the local daemon
 
 `mako daemon stop` and `mako daemon restart` keep running local agent
-sessions alive. Each agent runs under a `mako-core` session shim that
+sessions alive. Each agent runs under a `mako-core` session core that
 stays up even if `makod` crashes or you replace it during an upgrade.
 When `makod` starts again, it automatically reattaches to those sessions.
 After a stop, run `mako daemon start` to bring the daemon back.
 
 To stop the daemon and close **all running local sessions**, run
 `mako daemon stop --kill-sessions`. This also cleans up the session
-shims. If `makod` has already exited, the command contacts the shims
+cores. If `makod` has already exited, the command contacts the cores
 directly. If `makod` is unresponsive, use
 `mako daemon stop --kill-sessions --force` to terminate it and clean up
-the shims. On its own, `--force` allows the CLI to terminate a stuck
+the cores. On its own, `--force` allows the CLI to terminate a stuck
 daemon while keeping sessions alive.
 
 #### Linux systemd services
 
 For a user or system `makod.service` unit, set `KillMode=process` to
 preserve sessions across service restarts. The default `KillMode=control-group`
-stops every process in the unit, including the shims and their agents.
+stops every process in the unit, including the cores and their agents.
 For a user unit, run `systemctl --user edit makod.service` and add this
 drop-in. For a system unit, use `sudo systemctl edit makod.service`.
 
@@ -55,7 +55,7 @@ KillMode=process
 ```
 
 With this setting, `systemctl --user restart makod` stops only the main
-daemon process. The shims and agents keep running, and the new daemon
+daemon process. The cores and agents keep running, and the new daemon
 reattaches to them.
 
 ## The desktop app
@@ -127,7 +127,9 @@ reattaches to them.
   editing, project search, git status/diff/history, and `localhost` port
   forwarding). You can also click **Install makod** right inside the SSH host
   configuration dialog (or run `mako ssh install <host>`) to cross-compile and
-  deploy `makod` to `~/.mako/bin/makod` on the remote server.
+  deploy `makod` and `mako-core` to `~/.mako/bin/` on the remote server. SSH
+  connections share the remote host's default local `makod` daemon and session
+  list.
 - **Prompt templates.** Type `//` in Chat's composer to pick one of your
   [prompt templates](#prompt-templates) by name; Tab completes it, and
   Enter sends the prompt it makes from the arguments after it.
@@ -180,9 +182,13 @@ logs read. Any other program runs as a plain terminal session.
 | OpenCode, OmO on it | `opencode` | ✓, as mako's plugin writes it down | a plugin mako writes, in `OPENCODE_CONFIG_CONTENT` | — | the same variable | `--session` | learned from its plugin |
 | Shell, anything else | `$SHELL`, any | — | — | — | — | — | — |
 
-Status is the session's dot: working, waiting for you, or done. Every
+Status is the session's dot: working, waiting for you, done, or error. Every
 agent above reports when it works and when its turn ends; only Claude
-also says when it waits on you.
+also says when it waits on you. Plain shell and general CLI sessions also
+support the **Program Status Protocol (OSC 7501)**, allowing tools to report
+`idle`, `working` (with optional `progress`), `blocked` (`permission`,
+`question`, `auth`), `done`, `error`, and `clear`, and to probe support with
+`\x1b]7501;?\x1b\\`.
 
 ### Limitations
 
@@ -308,6 +314,41 @@ their inboxes.
 `config.json`, in OpenSSH's format: other machines' own keys, which
 `mako access` prints, and SSH keys. Edit it by hand or with `mako access`,
 `allow`, `deny`, `trust` and `revoke`; a change holds at once.
+
+**Automatic session and trusted program restore (`restore`).** Across a host
+reboot or crash (where `mako-core` processes no longer exist), `makod` can
+automatically restart sessions that were running before the restart. Restore
+is **fail-closed and disabled by default** (`"enabled": false`): nothing is
+captured to disk or restarted unless you opt in and declare explicit trust
+rules per program, directory, and flag policy. Programs can announce resumable
+commands via **OSC 7577** or, when `detect_foreground` is opted in on a rule,
+via OS foreground-process inspection:
+
+```json
+"restore": {
+  "enabled": true,
+  "rules": [
+    {
+      "program": "claude",
+      "directories": ["~/work/**"],
+      "flags": {
+        "--dangerously-skip-permissions": "drop",
+        "--eval": "refuse"
+      },
+      "flag_values": { "--resume": true },
+      "default_flag_policy": "keep"
+    },
+    {
+      "program": "ssh",
+      "detect_foreground": true,
+      "default_flag_policy": "refuse",
+      "flags": { "-p": "keep", "-t": "keep", "-A": "drop", "-o": "drop" },
+      "flag_values": { "-p": true, "-o": true },
+      "max_positionals": 1
+    }
+  ]
+}
+```
 
 **Worktree bootstrap (`.mako/worktree.toml`).** A Git repository can include
 `.mako/worktree.toml` at its root so every new worktree (from the Launch tab,

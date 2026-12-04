@@ -157,12 +157,12 @@ func TestRunDirAndSocketPathLongFallback(t *testing.T) {
 	}
 }
 
-func TestShimSocketDirAndSecurity(t *testing.T) {
+func TestCoreSocketDirAndSecurity(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		run := filepath.Join(t.TempDir(), "run")
-		got := ShimSocketDir(run)
-		if got != filepath.Join(run, "shims") {
-			t.Fatalf("ShimSocketDir = %q", got)
+		got := CoreSocketDir(run)
+		if got != filepath.Join(run, "cores") {
+			t.Fatalf("CoreSocketDir = %q", got)
 		}
 		return
 	}
@@ -171,35 +171,35 @@ func TestShimSocketDirAndSecurity(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(shortRun) })
-	if got := ShimSocketDir(shortRun); got != filepath.Join(shortRun, "shims") {
-		t.Fatalf("short ShimSocketDir = %q, want %q", got, filepath.Join(shortRun, "shims"))
+	if got := CoreSocketDir(shortRun); got != filepath.Join(shortRun, "cores") {
+		t.Fatalf("short CoreSocketDir = %q, want %q", got, filepath.Join(shortRun, "cores"))
 	}
 
 	longRun := filepath.Join(t.TempDir(), strings.Repeat("a", 65), "run")
-	got := ShimSocketDir(longRun)
-	if !strings.HasPrefix(got, "/tmp/mako-s-") {
-		t.Fatalf("long ShimSocketDir = %q, expected /tmp/mako-s- prefix", got)
+	got := CoreSocketDir(longRun)
+	if !strings.HasPrefix(got, "/tmp/mako-c-") {
+		t.Fatalf("long CoreSocketDir = %q, expected /tmp/mako-c- prefix", got)
 	}
-	if len(filepath.Join(got, "0123456789abcdef0123456789abcdef.sock")) > maxShimSocketBytes {
+	if len(filepath.Join(got, "0123456789abcdef0123456789abcdef.sock")) > maxCoreSocketBytes {
 		t.Fatalf("fallback socket path too long: %q", got)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(got) })
-	ensured, err := EnsureShimSocketDir(longRun)
+	ensured, err := EnsureCoreSocketDir(longRun)
 	if err != nil {
-		t.Fatalf("EnsureShimSocketDir: %v", err)
+		t.Fatalf("EnsureCoreSocketDir: %v", err)
 	}
 	if ensured != got {
-		t.Fatalf("EnsureShimSocketDir = %q, want %q", ensured, got)
+		t.Fatalf("EnsureCoreSocketDir = %q, want %q", ensured, got)
 	}
 
-	// Reject symlink at shim socket dir path.
+	// Reject symlink at core socket dir path.
 	target := t.TempDir()
 	_ = os.RemoveAll(got)
 	if err := os.Symlink(target, got); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := EnsureShimSocketDir(longRun); err == nil {
-		t.Fatal("expected EnsureShimSocketDir to reject symlink")
+	if _, err := EnsureCoreSocketDir(longRun); err == nil {
+		t.Fatal("expected EnsureCoreSocketDir to reject symlink")
 	}
 }
 

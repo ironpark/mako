@@ -190,7 +190,7 @@ jobs:
           GOTOOLCHAIN: go${{ needs.prepare.outputs.go_version }}
         run: go test -mod=readonly -short ./...
 
-  # Builds standalone headless CLI (mako), daemon (makod), and core shim (mako-core)
+  # Builds standalone headless CLI (mako), daemon (makod), and session core (mako-core)
   # archives across Linux, macOS, and Windows (amd64 and arm64) and verifies
   # reproducibility.
   build-cli:

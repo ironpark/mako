@@ -17,8 +17,8 @@ import (
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acphttp"
 	"github.com/ironpark/acp-go/router"
-	"github.com/ironpark/mako/internal/agent/shim"
-	"github.com/ironpark/mako/internal/wire/shimwire"
+	"github.com/ironpark/mako/internal/agent/core"
+	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
 type detachableTransport interface {
@@ -74,23 +74,23 @@ func (t *acpInitializingTransport) retainInitializeResult(agent *router.Agent) e
 	return nil
 }
 
-type stdioShimPeer interface {
-	Events() <-chan shim.StdioEvent
+type stdioCorePeer interface {
+	Events() <-chan core.StdioEvent
 	SendRPC([]byte) error
 	SendAck(uint64) error
-	SendACPCheckpoint(shimwire.ACPCheckpointPayload) error
+	SendACPCheckpoint(corewire.ACPCheckpointPayload) error
 	Detach() error
 	Close(time.Duration) error
 }
 
-var _ stdioShimPeer = (*shim.StdioClient)(nil)
+var _ stdioCorePeer = (*core.StdioClient)(nil)
 
 type acpStdioTransport struct {
-	peer       stdioShimPeer
-	checkpoint func() (shimwire.ACPCheckpointPayload, error)
+	peer       stdioCorePeer
+	checkpoint func() (corewire.ACPCheckpointPayload, error)
 	// observe runs on the ACP reader in wire order. It handles sideband
 	// events and may skip an RPC already reflected in a restored checkpoint.
-	observe func(shim.StdioEvent) (deliver bool, err error)
+	observe func(core.StdioEvent) (deliver bool, err error)
 
 	received  atomic.Uint64
 	wakeAck   chan struct{}
@@ -102,7 +102,7 @@ type acpStdioTransport struct {
 	closeErr  error
 }
 
-func newACPStdioTransport(peer stdioShimPeer, checkpoint func() (shimwire.ACPCheckpointPayload, error), observe func(shim.StdioEvent) (bool, error)) *acpStdioTransport {
+func newACPStdioTransport(peer stdioCorePeer, checkpoint func() (corewire.ACPCheckpointPayload, error), observe func(core.StdioEvent) (bool, error)) *acpStdioTransport {
 	t := &acpStdioTransport{peer: peer, checkpoint: checkpoint, observe: observe,
 		wakeAck: make(chan struct{}, 1), ackFailed: make(chan struct{}), stop: make(chan struct{}), stopped: make(chan struct{})}
 	go t.sendAcks()
@@ -149,7 +149,7 @@ func (t *acpStdioTransport) ReadMessage(ctx context.Context) (jsontext.Value, er
 			if ev.Err != nil {
 				return nil, ev.Err
 			}
-			if ev.Type == shimwire.FrameRPCRecv && ev.Seq > t.received.Load() {
+			if ev.Type == corewire.FrameRPCRecv && ev.Seq > t.received.Load() {
 				t.received.Store(ev.Seq)
 				select {
 				case t.wakeAck <- struct{}{}:
@@ -165,11 +165,11 @@ func (t *acpStdioTransport) ReadMessage(ctx context.Context) (jsontext.Value, er
 				}
 			}
 			switch ev.Type {
-			case shimwire.FrameRPCRecv:
+			case corewire.FrameRPCRecv:
 				if deliver {
 					return jsontext.Value(ev.Line), nil
 				}
-			case shimwire.FrameExited:
+			case corewire.FrameExited:
 				return nil, io.EOF
 			}
 		}
@@ -196,7 +196,7 @@ func (t *acpStdioTransport) Detach() error {
 		if t.checkpoint == nil {
 			err = errors.New("ACP detach missing final checkpoint")
 		} else {
-			var p shimwire.ACPCheckpointPayload
+			var p corewire.ACPCheckpointPayload
 			p, err = t.checkpoint()
 			if err == nil {
 				err = t.peer.SendACPCheckpoint(p)
@@ -302,7 +302,7 @@ func newACPUnixHTTPTransport(path, endpoint string, opts ...acphttp.ClientOption
 }
 
 // Unix NDJSON and WebSocket transports release their one local socket on
-// either lifecycle operation. The owner manages any local --mode exec shim.
+// either lifecycle operation. The owner manages any local --mode exec core.
 type acpSocketTransport struct {
 	acpgo.Transport
 	closeSocket func() error

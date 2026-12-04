@@ -6,7 +6,7 @@ import (
 )
 
 // proc is the underlying terminal process backend for a Session (either a
-// direct OS PTY/ConPTY process or a mako-core shim connection).
+// direct OS PTY/ConPTY process or a mako-session core connection).
 type proc interface {
 	Read([]byte) (int, error)
 	Write([]byte) (int, error)
@@ -23,7 +23,7 @@ type proc interface {
 }
 
 // seqProc is an optional extension of proc for backends that track a
-// monotonic stream byte sequence on output frames (such as shimProc).
+// monotonic stream byte sequence on output frames (such as coreProc).
 type seqProc interface {
 	outputSeq() uint64
 	readSeq() uint64

@@ -108,8 +108,8 @@ type Session struct {
 	detachHookOnce sync.Once // ensures Spec.OnDetach runs at most once
 	// detached is true once Detach begins teardown
 	detached              atomic.Bool
-	transportLost         atomic.Bool     // true when shim socket dropped without confirming child exit
-	appliedSeq            uint64          // highest shim output seq applied to s.term; guarded by mu
+	transportLost         atomic.Bool     // true when core socket dropped without confirming child exit
+	appliedSeq            uint64          // highest core output seq applied to s.term; guarded by mu
 	env                   []string        // the process's environment; guarded by mu
 	scope                 string          // scopeEnv's value, which every process it starts inherits; guarded by mu
 	closing               bool            // Close or Detach was called; guarded by mu
@@ -119,7 +119,7 @@ type Session struct {
 	checkpointBytes       atomic.Uint64   // output bytes accumulated since last checkpoint
 	pendingRestart        *restartRequest // in-place PTY replacement handed to pump; guarded by mu
 	restarting            bool            // true while pump is executing runRestart; guarded by mu
-	reattachedNoColorSync bool            // suppresses Mode 2031 reply on first SetColors after AttachShim; guarded by mu
+	reattachedNoColorSync bool            // suppresses Mode 2031 reply on first SetColors after AttachCore; guarded by mu
 
 	mu       sync.Mutex
 	term     *gostty.Session
@@ -152,7 +152,7 @@ type Session struct {
 	progStatusSeq         uint64                  // monotonic sequence for progStatus changes, guarded by mu
 	progScanNow           time.Time               // timestamp for active scanProgramStatusLocked, guarded by mu
 	progQueryEnds         []int                   // query end offsets collected during current chunk, guarded by mu
-	progSuppressAttention bool                    // suppresses attention bumps during silent shim replay, guarded by mu
+	progSuppressAttention bool                    // suppresses attention bumps during silent core replay, guarded by mu
 	progLastAttentionAt   time.Time               // rate-limits repeated same-state program attention notices, guarded by mu
 	outputs               atomic.Uint64
 	outputBytes           atomic.Uint64
@@ -1519,11 +1519,11 @@ func (s *Session) Restart(prepare func(ctx context.Context) (argv []string, envO
 // Detached reports whether the session was torn down via Detach rather than Close.
 func (s *Session) Detached() bool { return s.detached.Load() }
 
-// TransportLost reports whether a shim controller connection dropped without
-// confirming child exit while the underlying shim still appears alive.
+// TransportLost reports whether a core controller connection dropped without
+// confirming child exit while the underlying core still appears alive.
 func (s *Session) TransportLost() bool { return s.transportLost.Load() }
 
-// CanDetach reports whether the session is backed by a detached shim or
+// CanDetach reports whether the session is backed by a detached core or
 // headless bridge that can survive daemon shutdown. Direct OS PTY sessions
 // return false so daemon shutdown closes and sweeps them cleanly.
 func (s *Session) CanDetach() bool {

@@ -16,7 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/wire/shimwire"
+	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
 // TestCLIDaemonHelper runs a real daemon subprocess for TestDaemonCLIAndAutostart.
@@ -170,9 +170,9 @@ func TestDaemonCLIAndAutostart(t *testing.T) {
 
 func TestDaemonStopReportsSurvivingSessions(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	closeAll := shimwire.CloseAllInDirFunc
-	t.Cleanup(func() { shimwire.CloseAllInDirFunc = closeAll })
-	shimwire.CloseAllInDirFunc = func(context.Context, string, time.Duration) (int, error) { return 2, nil }
+	closeAll := corewire.CloseAllInDirFunc
+	t.Cleanup(func() { corewire.CloseAllInDirFunc = closeAll })
+	corewire.CloseAllInDirFunc = func(context.Context, string, time.Duration) (int, error) { return 2, nil }
 
 	var out bytes.Buffer
 	if err := daemonCmd([]string{"stop", "--kill-sessions"}, "", &out, &bytes.Buffer{}); err != nil {

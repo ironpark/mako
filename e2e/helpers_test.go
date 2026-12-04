@@ -18,7 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
-	"github.com/ironpark/mako/internal/wire/shimwire"
+	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
 var (
@@ -398,8 +398,8 @@ func (h *daemonHandle) cleanup() {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	if _, err := shimwire.CloseAllInDir(ctx, filepath.Dir(h.sock), time.Second); err != nil {
-		h.t.Errorf("close test shims: %v", err)
+	if _, err := corewire.CloseAllInDir(ctx, filepath.Dir(h.sock), time.Second); err != nil {
+		h.t.Errorf("close test cores: %v", err)
 	}
 	_ = os.Remove(h.sock)
 }

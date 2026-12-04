@@ -455,18 +455,18 @@ func TestDaemonDirectDriverImports(t *testing.T) {
 	}
 }
 
-// TestShimMinimalTCB enforces Invariant I8: lightweight shim, helper,
+// TestCoreMinimalTCB enforces Invariant I8: lightweight core, helper,
 // procscope, and wire/agentcli packages must never transitively pull in heavy
 // app, plugin, registry, terminal, ACP, git, or P2P dependencies.
-func TestShimMinimalTCB(t *testing.T) {
+func TestCoreMinimalTCB(t *testing.T) {
 	t.Parallel()
 
 	targets := []string{
 		"github.com/ironpark/mako/internal/wire/agentcli",
 		"github.com/ironpark/mako/internal/agent/procscope",
 		"github.com/ironpark/mako/internal/agent/helper",
-		"github.com/ironpark/mako/internal/wire/shimwire",
-		"github.com/ironpark/mako/internal/agent/shim",
+		"github.com/ironpark/mako/internal/wire/corewire",
+		"github.com/ironpark/mako/internal/agent/core",
 		"github.com/ironpark/mako/cmd/mako-core",
 	}
 	forbidden := []string{

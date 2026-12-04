@@ -8,7 +8,7 @@ mako는 내 컴퓨터들을 비공개 메시 네트워크로 연결합니다. �
 
 ## 빠른 시작
 
-1. 각 컴퓨터에서 [go.mod](go.mod)에 지정된 Go 버전으로 저장소 루트에서 빌드합니다. 이 단계에서 `bin/mako`, `bin/makod`, `bin/mako-gui`가 만들어집니다. 자세한 내용은 [빌드 가이드](DEVELOP.md#building)를 참고하세요.
+1. 각 컴퓨터에서 [go.mod](go.mod)에 지정된 Go 버전으로 저장소 루트에서 빌드합니다. 이 단계에서 `bin/mako`, `bin/makod`, `bin/mako-core`, `bin/mako-gui`가 만들어집니다. 자세한 내용은 [빌드 가이드](DEVELOP.md#building)를 참고하세요.
 
    ```sh
    make build

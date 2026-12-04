@@ -15,8 +15,8 @@ import (
 	"github.com/ironpark/gostty"
 
 	"github.com/ironpark/mako/internal/agent/kitty"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 type checkpointCall struct {
@@ -205,17 +205,17 @@ func TestFeedReplaySuppressesRepliesBellsNoticesAndProgress(t *testing.T) {
 			"\x1b]2;hi\x07" + // title change (MUST update s.title)
 			"visible-body",
 	))
-	s, err := AttachShim(
+	s, err := AttachCore(
 		Spec{ID: "replay-silent", Cols: 80, Rows: 24},
 		p,
-		shimwire.HelloPayload{AgentPID: 4242, Cols: 80, Rows: 24},
+		corewire.HelloPayload{AgentPID: 4242, Cols: 80, Rows: 24},
 		nil,
 		nil,
 		frames,
 		done,
 	)
 	if err != nil {
-		t.Fatalf("AttachShim: %v", err)
+		t.Fatalf("AttachCore: %v", err)
 	}
 	defer s.Close()
 
@@ -259,29 +259,29 @@ func TestFeedReplaySuppressesRepliesBellsNoticesAndProgress(t *testing.T) {
 	}
 }
 
-func TestSetColorsGuardAfterAttachShim(t *testing.T) {
+func TestSetColorsGuardAfterAttachCore(t *testing.T) {
 	p := newMockProc(1001)
 	// Enable Mode 2031 (color scheme notifications) during silent replay.
 	frames, done := replaySlice([]byte("\x1b[?2031h"))
-	s, err := AttachShim(
+	s, err := AttachCore(
 		Spec{ID: "color-guard", Cols: 80, Rows: 24},
 		p,
-		shimwire.HelloPayload{AgentPID: 1001, Cols: 80, Rows: 24},
+		corewire.HelloPayload{AgentPID: 1001, Cols: 80, Rows: 24},
 		nil,
 		nil,
 		frames,
 		done,
 	)
 	if err != nil {
-		t.Fatalf("AttachShim: %v", err)
+		t.Fatalf("AttachCore: %v", err)
 	}
 	defer s.Close()
 
-	// First SetColors after AttachShim must store palette & scheme without emitting Mode 2031 reply.
+	// First SetColors after AttachCore must store palette & scheme without emitting Mode 2031 reply.
 	s.SetColors(&protocol.TerminalColors{Foreground: 0xfafafa, Background: 0x181b1a, Dark: true})
 	time.Sleep(30 * time.Millisecond)
 	if got := p.written(); got != "" {
-		t.Fatalf("first SetColors after AttachShim wrote %q, want empty", got)
+		t.Fatalf("first SetColors after AttachCore wrote %q, want empty", got)
 	}
 
 	// Calling again with the same scheme still emits nothing.
@@ -312,17 +312,17 @@ func TestActiveScreenCheckpointOmitsScrollbackAndRespectsBudget(t *testing.T) {
 	streamData.WriteString("active-row-1\r\nactive-row-2\x1b[3;6H")
 
 	frames, done := replaySlice([]byte(streamData.String()))
-	s, err := AttachShim(
+	s, err := AttachCore(
 		Spec{ID: "cp-scrollback", Cols: 40, Rows: 4},
 		p,
-		shimwire.HelloPayload{AgentPID: 2002, Cols: 40, Rows: 4},
+		corewire.HelloPayload{AgentPID: 2002, Cols: 40, Rows: 4},
 		nil,
 		nil,
 		frames,
 		done,
 	)
 	if err != nil {
-		t.Fatalf("AttachShim: %v", err)
+		t.Fatalf("AttachCore: %v", err)
 	}
 	defer s.Close()
 
@@ -332,8 +332,8 @@ func TestActiveScreenCheckpointOmitsScrollbackAndRespectsBudget(t *testing.T) {
 	if !ok {
 		t.Fatal("activeScreenCheckpointLocked returned false")
 	}
-	if len(vt) > shimwire.MaxCheckpointVTBytes {
-		t.Fatalf("checkpoint len = %d exceeds %d", len(vt), shimwire.MaxCheckpointVTBytes)
+	if len(vt) > corewire.MaxCheckpointVTBytes {
+		t.Fatalf("checkpoint len = %d exceeds %d", len(vt), corewire.MaxCheckpointVTBytes)
 	}
 
 	// Feed checkpoint VT into a fresh 40x4 terminal and verify scrollback is absent
@@ -390,14 +390,14 @@ func TestActiveScreenCheckpointOmitsScrollbackAndRespectsBudget(t *testing.T) {
 	}
 }
 
-func TestAttachShimThreeCaseRecovery(t *testing.T) {
+func TestAttachCoreThreeCaseRecovery(t *testing.T) {
 	t.Run("Case 1 RingStartSeq == 0 replays full ring", func(t *testing.T) {
 		p := newMockProc(3001)
 		frames, done := replaySlice([]byte("line-1\r\nline-2\r\n"), []byte("line-3"))
-		s, err := AttachShim(
+		s, err := AttachCore(
 			Spec{ID: "case1", Cols: 40, Rows: 2},
 			p,
-			shimwire.HelloPayload{AgentPID: 3001, Cols: 40, Rows: 2, RingStartSeq: 0, HeadSeq: 22},
+			corewire.HelloPayload{AgentPID: 3001, Cols: 40, Rows: 2, RingStartSeq: 0, HeadSeq: 22},
 			nil,
 			nil,
 			frames,
@@ -421,7 +421,7 @@ func TestAttachShimThreeCaseRecovery(t *testing.T) {
 
 	t.Run("Case 2 RingStartSeq > 0 with matching checkpoint", func(t *testing.T) {
 		p := newMockProc(3002)
-		hdr := &shimwire.CheckpointHeader{
+		hdr := &corewire.CheckpointHeader{
 			Seq:   2048,
 			Cols:  40,
 			Rows:  4,
@@ -429,10 +429,10 @@ func TestAttachShimThreeCaseRecovery(t *testing.T) {
 		}
 		cpVT := []byte("from-checkpoint\r\n")
 		frames, done := replaySlice([]byte("trailing-delta"))
-		s, err := AttachShim(
+		s, err := AttachCore(
 			Spec{ID: "case2", Cols: 40, Rows: 4},
 			p,
-			shimwire.HelloPayload{AgentPID: 3002, Cols: 40, Rows: 4, RingStartSeq: 1024, HeadSeq: 2062, HasCheckpoint: true},
+			corewire.HelloPayload{AgentPID: 3002, Cols: 40, Rows: 4, RingStartSeq: 1024, HeadSeq: 2062, HasCheckpoint: true},
 			hdr,
 			cpVT,
 			frames,
@@ -458,10 +458,10 @@ func TestAttachShimThreeCaseRecovery(t *testing.T) {
 		p := newMockProc(3003)
 		// Leading orphaned UTF-8 continuation bytes (\x80\xbf) followed by valid UTF-8.
 		frames, done := replaySlice([]byte("\x80\xbf안녕-tui"))
-		s, err := AttachShim(
+		s, err := AttachCore(
 			Spec{ID: "case3", Cols: 80, Rows: 24},
 			p,
-			shimwire.HelloPayload{
+			corewire.HelloPayload{
 				AgentPID:     3003,
 				Cols:         80,
 				Rows:         24,
@@ -469,14 +469,14 @@ func TestAttachShimThreeCaseRecovery(t *testing.T) {
 				CellH:        16,
 				RingStartSeq: 4096,
 				HeadSeq:      4200,
-				TrackedModes: shimwire.TrackedModes{
+				TrackedModes: corewire.TrackedModes{
 					AltScreen:      true,
 					BracketedPaste: true,
 					KittyKbdDepth:  2,
 				},
 			},
 			// Stale/mismatched checkpoint must fall back to Case 3.
-			&shimwire.CheckpointHeader{Seq: 5000, Cols: 40, Rows: 10},
+			&corewire.CheckpointHeader{Seq: 5000, Cols: 40, Rows: 10},
 			[]byte("stale-size-checkpoint"),
 			frames,
 			done,

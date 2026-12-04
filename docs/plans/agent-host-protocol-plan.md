@@ -411,13 +411,13 @@ sequenceDiagram
 - 결과는 `session`(상태, 기다리는 승인이나 질문, 브랜치, 백그라운드 작업, 서브에이전트, context 사용량)과 `turns`(사용자 메시지와 응답 부분, `complete` 또는 `in_progress`)다. 모양은 AHP의 `SessionState`, `MaterializedTurn`, `responseParts`를 따른다.
 - 읽을 수 있는 세션은 `list_agents`가 보여 주는 세션과 같다: 같은 노드의 같은 프로젝트, 그리고 같은 프로젝트의 다른 노드.
 - 다른 노드의 세션은 새 프로토콜 메시지 없이, 그 노드가 보낸 상태와 기존 `read_chat` 라우팅으로 읽는다.
-- 자세한 필드와 한도는 [`docs/agent-mcp.md`](agent-mcp.md)의 "Reading another agent"를 따른다.
+- 자세한 필드와 한도는 [`docs/agent-mcp.md`](../agent-mcp.md)의 "Reading another agent"를 따른다.
 
 다음 단계에서 이 읽기를 구독(`subscribe_session`)으로 바꾸면, 같은 view가 액션 스트림으로 이어진다.
 
 ### 두 번째 단계. session host와 `subscribe_session` (AHP 없이)
 
-AHP 어댑터 없이, 1절 목표의 handoff를 mako 자체 프로토콜로 먼저 만든다. Phase 1과 Phase 2의 핵심을 한 번에 담고, reducer 대신 daemon 안의 session host가 상태를 들고 있다. 프로토콜은 [`docs/protocol.md`](protocol.md)의 "Session host"에 적었다 (revision 54).
+AHP 어댑터 없이, 1절 목표의 handoff를 mako 자체 프로토콜로 먼저 만든다. Phase 1과 Phase 2의 핵심을 한 번에 담고, reducer 대신 daemon 안의 session host가 상태를 들고 있다. 프로토콜은 [`docs/protocol.md`](../protocol.md)의 "Session host"에 적었다 (revision 54).
 
 - `proto/mako/v2/host.proto`: `SubscribeSession`, `HostSubscribed`, `HostEvent`, `HostState`, `SessionAction`, `SessionActionResult`. envelope 필드 170부터 174까지.
 - `internal/daemon/host.go`: 세션마다 host 하나. 구독자가 처음 올 때 시작하고, 마지막 구독자가 떠나고 10분 뒤에 멈춘다 (큐가 비어 있을 때만).
@@ -446,7 +446,7 @@ AHP 어댑터 없이, 1절 목표의 handoff를 mako 자체 프로토콜로 먼�
 
 ### 세 번째 단계. AHP endpoint (`internal/ahp`)
 
-Phase 3의 최소 범위를 만든다. 사용법은 [`docs/ahp.md`](ahp.md)에 적었다.
+Phase 3의 최소 범위를 만든다. 사용법은 [`docs/ahp.md`](../ahp.md)에 적었다.
 
 - AHP 서버는 [`gosuda/go-ahp`](https://github.com/gosuda/go-ahp) v0.2.0이다. mako 세션처럼 client가 만들지 않은 세션을 보여 주려고 `Host.AddSession`과 `Host.RemoveSession`을 go-ahp에 추가했다.
 - `internal/ahp`는 bridge다. makod의 자기 socket에 front-end로 접속해 `subscribe_session`으로 각 세션을 따라가고, AHP 세션(`ahp-session:/<id>`)과 채팅(`ahp-chat:/<id>`)으로 옮긴다. 메시의 다른 노드 세션도 같은 방식으로 보인다 (Phase 4의 일부).

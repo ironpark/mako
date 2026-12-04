@@ -911,7 +911,7 @@ func (d *Daemon) startACPSession(
 	entry.TranscriptPath = transcriptPath
 	entry.ParentID, entry.ParentNodeID, entry.PluginID = parent, parentNode, pluginID
 	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
-	if d.shimBinary != "" {
+	if d.coreBinary != "" {
 		entry.Intent = "starting"
 		if len(launch.Command) > 0 {
 			entry.RunID = newSessionID()
@@ -954,7 +954,7 @@ func (d *Daemon) startACPSession(
 
 	d.sessionMu.Lock()
 	curPrev, ok := d.saved[id]
-	if (d.shimBinary == "" && ok != existed) || (d.shimBinary != "" && (curPrev.Intent != "starting" || bridge.runID != curPrev.RunID)) {
+	if (d.coreBinary == "" && ok != existed) || (d.coreBinary != "" && (curPrev.Intent != "starting" || bridge.runID != curPrev.RunID)) {
 		d.sessionMu.Unlock()
 		_ = bridge.Close()
 		rollbackSession()
@@ -977,9 +977,9 @@ func (d *Daemon) startACPSession(
 	entry.Info, entry.TranscriptPath, entry.ACPSessionID = s.Info(), transcriptPath, bridge.acpSessionID
 	entry.Info.Command = nil
 	entry.WasRunning = true
-	if d.shimBinary != "" {
-		entry.RunID, entry.AgentPID, entry.Intent, entry.ACP = bridge.runID, bridge.agentPID, "live", &bridge.shimMeta
-		if bridge.shimMeta.ConnectionID != "" {
+	if d.coreBinary != "" {
+		entry.RunID, entry.AgentPID, entry.Intent, entry.ACP = bridge.runID, bridge.agentPID, "live", &bridge.coreMeta
+		if bridge.coreMeta.ConnectionID != "" {
 			entry.ACPInit, _ = bridge.checkpointInitRaw()
 		}
 	}

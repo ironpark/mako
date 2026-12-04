@@ -8,7 +8,7 @@ mako connects your computers into a private mesh. Start Codex on a build box, re
 
 ## Quick start
 
-1. On each computer, build from the repository root with the Go version specified in [go.mod](go.mod). This step builds `bin/mako`, `bin/makod`, and `bin/mako-gui`. See the [build guide](DEVELOP.md#building) for details.
+1. On each computer, build from the repository root with the Go version specified in [go.mod](go.mod). This step builds `bin/mako`, `bin/makod`, `bin/mako-core`, and `bin/mako-gui`. See the [build guide](DEVELOP.md#building) for details.
 
    ```sh
    make build

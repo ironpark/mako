@@ -27,8 +27,8 @@ import (
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 	"github.com/ironpark/mako/pkg/fsutil"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -47,7 +47,7 @@ type savedSession struct {
 	Request        *protocol.OpenSession
 	TranscriptPath string
 	ACPSessionID   string
-	ACP            *shimwire.ACPMeta
+	ACP            *corewire.ACPMeta
 	ACPInit        json.RawMessage
 	ParentID       string
 	ParentNodeID   string
@@ -83,7 +83,7 @@ type savedSession struct {
 	// daemon restart (false for naturally exited or slept sessions).
 	WasRunning bool
 	// Restored records whether the live PTY root process was launched via a
-	// trusted restore hint (preserved across shim reattachment).
+	// trusted restore hint (preserved across core reattachment).
 	Restored bool
 	// WorkDir records the effective restored working directory when Restored is true.
 	WorkDir string
@@ -120,7 +120,7 @@ type savedJSON struct {
 	Request          json.RawMessage      `json:"request"`
 	TranscriptPath   string               `json:"transcript_path,omitempty"`
 	ACPSessionID     string               `json:"acp_session_id,omitempty"`
-	ACP              *shimwire.ACPMeta    `json:"acp,omitempty"`
+	ACP              *corewire.ACPMeta    `json:"acp,omitempty"`
 	ACPInit          json.RawMessage      `json:"acp_init,omitempty"`
 	ParentID         string               `json:"parent_session,omitempty"`
 	ParentNodeID     string               `json:"parent_node,omitempty"`
@@ -706,7 +706,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 			return live, nil
 		}
 		if prior.Intent != "" {
-			return nil, fmt.Errorf("session %q has unresolved shim intent %q", id, prior.Intent)
+			return nil, fmt.Errorf("session %q has unresolved core intent %q", id, prior.Intent)
 		}
 	}
 	if resumed {
@@ -972,7 +972,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	}
 	spec := session.Spec{ID: id, NodeID: d.config().NodeID, Agent: req.GetAgent(), Profile: req.GetProfile(),
 		Project: req.GetProject(), Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()), Worktree: req.GetWorktree(), OnChange: d.pokeStatus}
-	var opts codexShimOptions
+	var opts codexCoreOptions
 	d.sessionMu.Lock()
 	previous, ok := d.saved[id]
 	if ok != existed || (existed && previous.Info.GetConversationId() == "" && !isSwitching(ctx) && d.claimedLocked(id)[conversationID]) {
@@ -990,11 +990,11 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	entry.ParentID, entry.ParentNodeID, entry.PluginID = parent, parentNode, pluginID
 	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
 	entry.ForceFresh = false
-	if d.shimBinary != "" {
+	if d.coreBinary != "" {
 		entry.Intent, entry.RunID = "starting", newSessionID()
 		if req.GetAgent() == "codex" {
 			entry.CodexRunID = newSessionID()
-			opts = codexShimOptions{ShimBinary: d.shimBinary, BuildHash: d.shimBuildHash, CodexRunID: entry.CodexRunID, WriteAheadRunID: d.codexWriteAhead(id)}
+			opts = codexCoreOptions{CoreBinary: d.coreBinary, BuildHash: d.coreBuildHash, CodexRunID: entry.CodexRunID, WriteAheadRunID: d.codexWriteAhead(id)}
 		}
 		spec.RunID = entry.RunID
 	}
@@ -1033,7 +1033,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	var codexBridge *codexBridge
 	if req.GetAgent() == "codex" {
 		var stopCodex func()
-		codexBridge, stopCodex = d.prepareCodexAppServerWithShim(ctx, id, req.GetProject(), &launch, box, &conversationID, &transcriptPath, opts)
+		codexBridge, stopCodex = d.prepareCodexAppServerWithCore(ctx, id, req.GetProject(), &launch, box, &conversationID, &transcriptPath, opts)
 		prevCleanup := cleanup
 		cleanup = func() {
 			stopCodex()
@@ -1165,7 +1165,7 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 			// Controller transport dropped without confirming child exit: keep
 			// the live journal intent intact, but remove the exited Session from
 			// the live registry so subsequent Close/--kill-sessions uses the
-			// unattached-shim close path instead of skipping closeUnattachedShims.
+			// unattached-core close path instead of skipping closeUnattachedCores.
 			d.sessions.removeIf(id, s)
 			return
 		}
@@ -1490,12 +1490,12 @@ func (d *Daemon) closeSession(id string) error {
 		_ = s.Close()
 		d.waitSessionCleanup(s)
 		if s.TransportLost() && (entry.RunID != "" || entry.CodexRunID != "") {
-			if err := d.closeUnattachedShims(id, entry); err != nil {
+			if err := d.closeUnattachedCores(id, entry); err != nil {
 				return err
 			}
 		}
 	} else if entry.RunID != "" || entry.CodexRunID != "" {
-		if err := d.closeUnattachedShims(id, entry); err != nil {
+		if err := d.closeUnattachedCores(id, entry); err != nil {
 			return err
 		}
 	}
@@ -1801,8 +1801,8 @@ func journalSpawn[P interface{ Close() error }](d *Daemon, spawn func(context.Co
 
 func (d *Daemon) sessionSpawner(run string) session.Spawner {
 	// Each Session serializes its own spawn and restart requests.
-	var meta shimwire.Metadata
-	spawner := session.NewShimSpawner(d.shimBinary, run, "session", func(m shimwire.Metadata) { meta = m })
+	var meta corewire.Metadata
+	spawner := session.NewCoreSpawner(d.coreBinary, run, "session", func(m corewire.Metadata) { meta = m })
 	j := journalSpawn(d, spawner.Spawn)
 	j.pid = &meta.AgentPID
 	return j

@@ -16,23 +16,23 @@ import (
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 func TestDaemonStopKillSessions(t *testing.T) {
 	t.Run("preserve_and_reattach", func(t *testing.T) {
 		const agent = `while IFS= read -r marker; do echo "reply-$marker pid=$$"; done`
-		f := newShimFixture(t, "responder", agent, "")
+		f := newCoreFixture(t, "responder", agent, "")
 		checkTerminalReply(t, f, "before")
 
 		f.env.mustCLI("daemon", "stop")
 		waitForProcessExit(t, f.daemon.cmd.Process.Pid)
-		checkLiveShim(t, f.meta)
+		checkLiveCore(t, f.meta)
 		meta := readStopTestMetadata(t, f.metaPath)
-		if meta.SessionID != f.id || meta.RunID != f.meta.RunID || meta.AgentPID != f.meta.AgentPID || meta.ShimPID != f.meta.ShimPID {
-			t.Fatal("session or process identity changed in the retained shim metadata")
+		if meta.SessionID != f.id || meta.RunID != f.meta.RunID || meta.AgentPID != f.meta.AgentPID || meta.CorePID != f.meta.CorePID {
+			t.Fatal("session or process identity changed in the retained core metadata")
 		}
 
 		f.restart(t)
@@ -44,11 +44,11 @@ func TestDaemonStopKillSessions(t *testing.T) {
 			t.Fatalf("close reattached session: %v", err)
 		}
 		waitForProcessExit(t, f.meta.AgentPID)
-		waitForProcessExit(t, f.meta.ShimPID)
+		waitForProcessExit(t, f.meta.CorePID)
 	})
 
 	t.Run("close_all_and_restart", func(t *testing.T) {
-		f := newShimFixture(t, "sleeper", "exec sleep 120", "")
+		f := newCoreFixture(t, "sleeper", "exec sleep 120", "")
 		other, err := f.daemon.dial(t).Open(t.Context(), &protocol.OpenSession{Agent: "sleeper", Project: f.project})
 		if err != nil {
 			t.Fatal(err)
@@ -57,14 +57,14 @@ func TestDaemonStopKillSessions(t *testing.T) {
 		if err != nil || len(paths) != 2 {
 			t.Fatalf("expected metadata for two live sessions, got %v (%v)", paths, err)
 		}
-		live := map[string]shimwire.Metadata{}
+		live := map[string]corewire.Metadata{}
 		for _, path := range paths {
 			meta := readStopTestMetadata(t, path)
-			checkLiveShim(t, meta)
+			checkLiveCore(t, meta)
 			live[meta.SessionID] = meta
 		}
-		if len(live) != 2 || live[f.id].ShimPID != f.meta.ShimPID || live[other.GetId()].ShimPID == 0 {
-			t.Fatal("shim metadata does not match both open sessions")
+		if len(live) != 2 || live[f.id].CorePID != f.meta.CorePID || live[other.GetId()].CorePID == 0 {
+			t.Fatal("core metadata does not match both open sessions")
 		}
 
 		out := f.env.mustCLI("daemon", "stop", "--kill-sessions")
@@ -74,7 +74,7 @@ func TestDaemonStopKillSessions(t *testing.T) {
 		waitForProcessExit(t, f.daemon.cmd.Process.Pid)
 		for _, meta := range live {
 			waitForProcessExit(t, meta.AgentPID)
-			waitForProcessExit(t, meta.ShimPID)
+			waitForProcessExit(t, meta.CorePID)
 		}
 
 		f.restart(t)
@@ -90,34 +90,34 @@ func TestDaemonStopKillSessions(t *testing.T) {
 	})
 
 	t.Run("direct_cleanup_after_sigkill", func(t *testing.T) {
-		f := newShimFixture(t, "sleeper", "exec sleep 120", "")
+		f := newCoreFixture(t, "sleeper", "exec sleep 120", "")
 		f.crash(t)
 		waitForProcessExit(t, f.daemon.cmd.Process.Pid)
-		checkLiveShim(t, f.meta)
+		checkLiveCore(t, f.meta)
 
 		out := f.env.mustCLI("daemon", "stop", "--kill-sessions")
 		if !strings.Contains(out, "daemon is not running (local sessions closed: 1)") {
 			t.Fatalf("expected one session closed with the daemon down, got %q", out)
 		}
 		waitForProcessExit(t, f.meta.AgentPID)
-		waitForProcessExit(t, f.meta.ShimPID)
+		waitForProcessExit(t, f.meta.CorePID)
 	})
 
 	t.Run("ivnp_peer_rejected", testPeerShutdownRejected)
 }
 
-func readStopTestMetadata(t *testing.T, path string) shimwire.Metadata {
+func readStopTestMetadata(t *testing.T, path string) corewire.Metadata {
 	t.Helper()
-	var m shimwire.Metadata
+	var m corewire.Metadata
 	if err := json.Unmarshal([]byte(readFile(t, path)), &m); err != nil {
 		t.Fatal(err)
 	}
 	return m
 }
 
-func checkLiveShim(t *testing.T, meta shimwire.Metadata) {
+func checkLiveCore(t *testing.T, meta corewire.Metadata) {
 	t.Helper()
-	for _, pid := range []int{meta.ShimPID, meta.AgentPID} {
+	for _, pid := range []int{meta.CorePID, meta.AgentPID} {
 		if pid <= 0 {
 			t.Fatalf("invalid PID %d for session %s", pid, meta.SessionID)
 		}
@@ -129,12 +129,12 @@ func checkLiveShim(t *testing.T, meta shimwire.Metadata) {
 
 func waitForProcessExit(t *testing.T, pid int) {
 	t.Helper()
-	awaitShim(t, fmt.Sprintf("PID %d to exit", pid), func() bool {
+	awaitCore(t, fmt.Sprintf("PID %d to exit", pid), func() bool {
 		return syscall.Kill(pid, 0) == syscall.ESRCH
 	})
 }
 
-func checkTerminalReply(t *testing.T, f *shimFixture, marker string) {
+func checkTerminalReply(t *testing.T, f *coreFixture, marker string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()

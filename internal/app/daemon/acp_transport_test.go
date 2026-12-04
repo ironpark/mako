@@ -22,8 +22,8 @@ import (
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acphttp"
 	"github.com/ironpark/acp-go/router"
-	"github.com/ironpark/mako/internal/agent/shim"
-	"github.com/ironpark/mako/internal/wire/shimwire"
+	"github.com/ironpark/mako/internal/agent/core"
+	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
 func TestACPTransportHTTP(t *testing.T) {
@@ -113,19 +113,19 @@ func TestACPTransportHTTP(t *testing.T) {
 }
 
 type acpTestStdioPeer struct {
-	events  chan shim.StdioEvent
+	events  chan core.StdioEvent
 	acks    chan uint64
 	release chan struct{}
 	sent    []byte
 	calls   []string
-	p       shimwire.ACPCheckpointPayload
+	p       corewire.ACPCheckpointPayload
 	err     error
 }
 
-func (p *acpTestStdioPeer) Events() <-chan shim.StdioEvent { return p.events }
+func (p *acpTestStdioPeer) Events() <-chan core.StdioEvent { return p.events }
 func (p *acpTestStdioPeer) SendRPC(b []byte) error         { p.sent = append([]byte(nil), b...); return nil }
 func (p *acpTestStdioPeer) SendAck(seq uint64) error       { p.acks <- seq; <-p.release; return nil }
-func (p *acpTestStdioPeer) SendACPCheckpoint(cp shimwire.ACPCheckpointPayload) error {
+func (p *acpTestStdioPeer) SendACPCheckpoint(cp corewire.ACPCheckpointPayload) error {
 	p.p = cp
 	p.calls = append(p.calls, "checkpoint")
 	return p.err
@@ -136,10 +136,10 @@ func (p *acpTestStdioPeer) Detach() error             { p.calls = append(p.calls
 func TestACPTransportAsyncACK(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	p := &acpTestStdioPeer{events: make(chan shim.StdioEvent, 3), acks: make(chan uint64, 2), release: make(chan struct{})}
+	p := &acpTestStdioPeer{events: make(chan core.StdioEvent, 3), acks: make(chan uint64, 2), release: make(chan struct{})}
 	var entered atomic.Bool
 	unblock := make(chan struct{})
-	tr := newACPStdioTransport(p, func() (shimwire.ACPCheckpointPayload, error) { return shimwire.ACPCheckpointPayload{Seq: 97}, nil }, func(ev shim.StdioEvent) (bool, error) {
+	tr := newACPStdioTransport(p, func() (corewire.ACPCheckpointPayload, error) { return corewire.ACPCheckpointPayload{Seq: 97}, nil }, func(ev core.StdioEvent) (bool, error) {
 		if entered.CompareAndSwap(false, true) {
 			select {
 			case <-unblock:
@@ -158,7 +158,7 @@ func TestACPTransportAsyncACK(t *testing.T) {
 	}
 	defer func() { release(); tr.Detach() }()
 	line := []byte(`{"jsonrpc":"2.0","method":"session/update"}`)
-	p.events <- shim.StdioEvent{Type: shimwire.FrameRPCRecv, Seq: 98, Line: line}
+	p.events <- core.StdioEvent{Type: corewire.FrameRPCRecv, Seq: 98, Line: line}
 	read := make(chan error, 1)
 	go func() {
 		msg, err := tr.ReadMessage(ctx)
@@ -184,8 +184,8 @@ func TestACPTransportAsyncACK(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("ReadMessage waited on ACK write")
 	}
-	p.events <- shim.StdioEvent{Type: shimwire.FrameRPCRecv, Seq: 99, Line: []byte("duplicate")}
-	p.events <- shim.StdioEvent{Type: shimwire.FrameRPCRecv, Seq: 100, Line: line}
+	p.events <- core.StdioEvent{Type: corewire.FrameRPCRecv, Seq: 99, Line: []byte("duplicate")}
+	p.events <- core.StdioEvent{Type: corewire.FrameRPCRecv, Seq: 100, Line: line}
 	if msg, err := tr.ReadMessage(ctx); err != nil || string(msg) != string(line) {
 		t.Fatalf("read during blocked ACK: %s, %v", msg, err)
 	}
@@ -226,7 +226,7 @@ func TestACPTransportStdioShutdown(t *testing.T) {
 	}
 
 	p = &acpTestStdioPeer{err: errors.New("wire write failed")}
-	tr = newACPStdioTransport(p, func() (shimwire.ACPCheckpointPayload, error) { return shimwire.ACPCheckpointPayload{}, nil }, nil)
+	tr = newACPStdioTransport(p, func() (corewire.ACPCheckpointPayload, error) { return corewire.ACPCheckpointPayload{}, nil }, nil)
 	if err := tr.Detach(); !errors.Is(err, p.err) || !reflect.DeepEqual(p.calls, []string{"checkpoint", "detach"}) {
 		t.Fatalf("checkpoint failure: %v, %v", err, p.calls)
 	}

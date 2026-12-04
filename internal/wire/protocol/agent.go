@@ -38,10 +38,10 @@ const Revision = 68
 // ProgramStatus message, and AgentError status.
 const RevisionProgramStatus = 68
 
-// RevisionSessionShim adds ShutdownDaemon / ShutdownDaemonResult (Envelope
-// 208-209). Session shims keep live sessions running across daemon shutdown
+// RevisionSessionCore adds ShutdownDaemon / ShutdownDaemonResult (Envelope
+// 208-209). Session cores keep live sessions running across daemon shutdown
 // unless the local front-end requests that they be closed.
-const RevisionSessionShim = 67
+const RevisionSessionCore = 67
 
 // RevisionDiffScopes adds per-turn diff scopes and cross-file diff search:
 // GitScopedChanges / GitScopedChangesResult (Envelope 200-201), GitDiffSearch /

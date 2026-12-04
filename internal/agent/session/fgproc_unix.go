@@ -5,7 +5,7 @@ package session
 import "golang.org/x/sys/unix"
 
 // foregroundPgrpOf returns the PTY's active foreground process group ID for p.
-// For direct PTY processes it prefers TIOCGPGRP on the master fd; for shim
+// For direct PTY processes it prefers TIOCGPGRP on the master fd; for core
 // processes (where mako-core owns the PTY fd) it queries the controlling
 // terminal's tpgid from the OS kernel using the root child PID.
 func foregroundPgrpOf(p proc) (int, bool) {

@@ -25,9 +25,9 @@ func TestCloseAsTheProgramExitsIsNoError(t *testing.T) {
 			count: 200,
 		},
 		{
-			name: "shimProc",
+			name: "coreProc",
 			sp: func(t *testing.T, base Spec) Spec {
-				sp, _ := newTestShimSpawner(t, nil)
+				sp, _ := newTestCoreSpawner(t, nil)
 				base.Spawner = sp
 				return base
 			},
@@ -52,7 +52,7 @@ func TestCloseAsTheProgramExitsIsNoError(t *testing.T) {
 }
 
 // Close terminates the session and any background descendants it spawned,
-// verifying synchronous SweepSync cleanup for shimProc.
+// verifying synchronous SweepSync cleanup for coreProc.
 func TestCloseSweepsDescendantsAcrossBackends(t *testing.T) {
 	if runtime.GOOS != "darwin" && runtime.GOOS != "linux" {
 		t.Skip("procscope sweeping requires darwin or linux")
@@ -83,9 +83,9 @@ func TestCloseSweepsDescendantsAcrossBackends(t *testing.T) {
 				t.Fatalf("Close: %v", err)
 			}
 
-			if b.name == "shimProc" {
+			if b.name == "coreProc" {
 				if pids := procscope.Swept(scope, leader); len(pids) > 0 {
-					t.Fatalf("shimProc.Close() returned before SweepSync finished; left running: %v", pids)
+					t.Fatalf("coreProc.Close() returned before SweepSync finished; left running: %v", pids)
 				}
 				return
 			}

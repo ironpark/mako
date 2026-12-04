@@ -21,8 +21,8 @@ import (
 	"github.com/ironpark/mako/internal/mesh/daemonlock"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 const (
@@ -337,7 +337,7 @@ func Start(ctx context.Context, opts StartOptions) (StartResult, error) {
 }
 
 // StopResult reports daemon shutdown and any sessions closed by the daemon or
-// by direct shim cleanup. ClosedSessions can be positive even if the daemon
+// by direct core cleanup. ClosedSessions can be positive even if the daemon
 // was already down.
 type StopResult struct {
 	Stopped        bool
@@ -354,7 +354,7 @@ const shutdownGrace = 5 * time.Second
 
 // StopWithResult requests shutdown over the daemon socket when supported.
 // For a missing or older daemon, or a failed RPC, it falls back to the lock
-// owner's PID and, if requested, closes surviving shims under the home lock.
+// owner's PID and, if requested, closes surviving cores under the home lock.
 func StopWithResult(ctx context.Context, opts StopOptions) (StopResult, error) {
 	var res StopResult
 	dir, err := ResolveDir(opts.Dir)
@@ -376,7 +376,7 @@ func StopWithResult(ctx context.Context, opts StopOptions) (StopResult, error) {
 	var acknowledged bool
 	var rpcErr error
 	if dialErr == nil {
-		if c.Node().GetRevision() >= protocol.RevisionSessionShim {
+		if c.Node().GetRevision() >= protocol.RevisionSessionCore {
 			rpcCtx, cancel := context.WithTimeout(ctx, shutdownGrace)
 			closed, err := c.ShutdownDaemon(rpcCtx, opts.KillSessions)
 			cancel()
@@ -429,7 +429,7 @@ func closeSurvivingSessions(ctx context.Context, dir string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	closed, err := shimwire.CloseAllInDir(ctx, runDir, 2*time.Second)
+	closed, err := corewire.CloseAllInDir(ctx, runDir, 2*time.Second)
 	if err != nil {
 		return closed, fmt.Errorf("close surviving sessions: %w", err)
 	}

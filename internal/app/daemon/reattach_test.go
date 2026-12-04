@@ -13,15 +13,15 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 func TestReattachReplayDeadlineAndVersionQuarantine(t *testing.T) {
 	run := t.TempDir()
 	d := New(&config.Config{NodeID: "node"}, nil)
 	d.saved = map[string]savedSession{}
-	if _, err := makoenv.EnsureShimSocketDir(run); err != nil {
+	if _, err := makoenv.EnsureCoreSocketDir(run); err != nil {
 		t.Fatal(err)
 	}
 	var sockets []net.Listener
@@ -32,20 +32,20 @@ func TestReattachReplayDeadlineAndVersionQuarantine(t *testing.T) {
 	}()
 	const runID = "0011223344556677"
 	for _, id := range []string{"hung1", "hung2", "future"} {
-		m := shimwire.Metadata{ProtoVersion: shimwire.ProtoVersion, SessionID: id, RunID: runID, Mode: shimwire.ModePTY, Token: "token", ShimBuild: "old"}
+		m := corewire.Metadata{ProtoVersion: corewire.ProtoVersion, SessionID: id, RunID: runID, Mode: corewire.ModePTY, Token: "token", CoreBuild: "old"}
 		if id == "future" {
 			m.ProtoVersion++
 		}
-		path, _ := shimwire.MetadataPath(run, id, runID)
-		if err := shimwire.WriteMetadataAtomic(path, m); err != nil {
+		path, _ := corewire.MetadataPath(run, id, runID)
+		if err := corewire.WriteMetadataAtomic(path, m); err != nil {
 			t.Fatal(err)
 		}
 		d.saved[id] = savedSession{RunID: runID, Intent: "live", Info: &protocol.SessionInfo{Id: id}, Request: &protocol.OpenSession{}}
 		if id == "future" {
 			continue
 		}
-		addr, _ := shimwire.SocketAddr(run, id, runID)
-		ln, err := shimwire.Listen(addr)
+		addr, _ := corewire.SocketAddr(run, id, runID)
+		ln, err := corewire.Listen(addr)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -57,25 +57,25 @@ func TestReattachReplayDeadlineAndVersionQuarantine(t *testing.T) {
 			}
 			defer c.Close()
 			_ = c.SetDeadline(time.Now().Add(10 * time.Second))
-			_, _ = shimwire.ReadFrame(c)
-			_ = shimwire.WriteJSONFrame(c, shimwire.FrameHello, shimwire.HelloPayload{ProtoVersion: shimwire.ProtoVersion, Mode: shimwire.ModePTY})
-			_, _ = shimwire.ReadFrame(c) // ATTACH without answering REPLAY_DONE.
-			_, _ = shimwire.ReadFrame(c)
+			_, _ = corewire.ReadFrame(c)
+			_ = corewire.WriteJSONFrame(c, corewire.FrameHello, corewire.HelloPayload{ProtoVersion: corewire.ProtoVersion, Mode: corewire.ModePTY})
+			_, _ = corewire.ReadFrame(c) // ATTACH without answering REPLAY_DONE.
+			_, _ = corewire.ReadFrame(c)
 		}()
 	}
 	start := time.Now()
-	ids, live, q, err := d.reattachShims(t.Context(), run)
+	ids, live, q, err := d.reattachCores(t.Context(), run)
 	if err != nil || len(ids) != 0 || len(live) != 0 || len(q) != 3 {
 		t.Fatalf("ids %v live %d quarantined %d err %v", ids, len(live), len(q), err)
 	}
 	if elapsed := time.Since(start); elapsed >= 5500*time.Millisecond {
 		t.Fatalf("parallel recovery took %s", elapsed)
 	}
-	if err := newShimGCPlan("new", nil, live, q).run(run); err != nil {
+	if err := newCoreGCPlan("new", nil, live, q).run(run); err != nil {
 		t.Fatal(err)
 	}
 	for id, e := range d.saved {
-		path, _ := shimwire.MetadataPath(run, id, runID)
+		path, _ := corewire.MetadataPath(run, id, runID)
 		if e.Intent != "live" {
 			t.Fatalf("lost journal for %s", id)
 		}
@@ -88,39 +88,39 @@ func TestReattachReplayDeadlineAndVersionQuarantine(t *testing.T) {
 func TestReattachOrphanClose(t *testing.T) {
 	run := t.TempDir()
 	d := New(&config.Config{}, nil)
-	m := shimwire.Metadata{SessionID: "orphan", RunID: "0011223344556677", Mode: shimwire.ModePTY, ProtoVersion: shimwire.ProtoVersion}
-	path, _ := shimwire.MetadataPath(run, m.SessionID, m.RunID)
-	if err := shimwire.WriteMetadataAtomic(path, m); err != nil {
+	m := corewire.Metadata{SessionID: "orphan", RunID: "0011223344556677", Mode: corewire.ModePTY, ProtoVersion: corewire.ProtoVersion}
+	path, _ := corewire.MetadataPath(run, m.SessionID, m.RunID)
+	if err := corewire.WriteMetadataAtomic(path, m); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := makoenv.EnsureShimSocketDir(run); err != nil {
+	if _, err := makoenv.EnsureCoreSocketDir(run); err != nil {
 		t.Fatal(err)
 	}
-	addr, _ := shimwire.SocketAddr(run, m.SessionID, m.RunID)
-	ln, err := shimwire.Listen(addr)
+	addr, _ := corewire.SocketAddr(run, m.SessionID, m.RunID)
+	ln, err := corewire.Listen(addr)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
-	frame := make(chan shimwire.FrameType, 1)
+	frame := make(chan corewire.FrameType, 1)
 	go func() {
 		c, err := ln.Accept()
 		if err != nil {
 			return
 		}
 		defer c.Close()
-		_, _ = shimwire.ReadFrame(c)
-		_ = shimwire.WriteJSONFrame(c, shimwire.FrameHello, shimwire.HelloPayload{ProtoVersion: shimwire.ProtoVersion, Mode: m.Mode})
-		f, _ := shimwire.ReadFrame(c)
+		_, _ = corewire.ReadFrame(c)
+		_ = corewire.WriteJSONFrame(c, corewire.FrameHello, corewire.HelloPayload{ProtoVersion: corewire.ProtoVersion, Mode: m.Mode})
+		f, _ := corewire.ReadFrame(c)
 		frame <- f.Type
 	}()
-	_, _, q, err := d.reattachShims(t.Context(), run)
+	_, _, q, err := d.reattachCores(t.Context(), run)
 	if err != nil || len(q) != 0 {
 		t.Fatalf("orphan quarantine %d err %v", len(q), err)
 	}
 	select {
 	case typ := <-frame:
-		if typ != shimwire.FrameClose {
+		if typ != corewire.FrameClose {
 			t.Fatal(typ)
 		}
 	default:
@@ -128,7 +128,7 @@ func TestReattachOrphanClose(t *testing.T) {
 	}
 }
 
-func TestShimRestartWriteAhead(t *testing.T) {
+func TestCoreRestartWriteAhead(t *testing.T) {
 	run := t.TempDir()
 	d := New(&config.Config{NodeID: "test"}, nil)
 	d.sessionPath = filepath.Join(run, "sessions.json")
@@ -162,13 +162,13 @@ func TestShimRestartWriteAhead(t *testing.T) {
 // then force-restart the adopted bridge and verify both new generations.
 func TestReattachCodexPairAndRestart(t *testing.T) {
 	core, hash, fake, dir, run := buildTestMakoCoreAndFakeCodex(t)
-	t.Cleanup(func() { _, _ = shimwire.CloseAllInDir(context.Background(), run, time.Second) })
+	t.Cleanup(func() { _, _ = corewire.CloseAllInDir(context.Background(), run, time.Second) })
 	cfg := config.Default()
 	cfg.Agents = map[string]agentspec.Agent{"codex": {Command: []string{fake}}}
 	project := t.TempDir()
 	newDaemon := func() *Daemon {
 		d := New(cfg, nil)
-		d.dir, d.shimBinary, d.shimBuildHash = dir, core, hash
+		d.dir, d.coreBinary, d.coreBuildHash = dir, core, hash
 		if err := d.loadSessions(dir); err != nil {
 			t.Fatal(err)
 		}
@@ -191,7 +191,7 @@ func TestReattachCodexPairAndRestart(t *testing.T) {
 	d.conversations.stopAndWait()
 	recovered := newDaemon()
 	defer recovered.conversations.stopAndWait()
-	live, metas, q, err := recovered.reattachShims(t.Context(), run)
+	live, metas, q, err := recovered.reattachCores(t.Context(), run)
 	if err != nil || !live[id] || len(metas) != 2 || len(q) != 0 {
 		t.Fatalf("reattach: live %v metas %d quarantine %d err %v", live, len(metas), len(q), err)
 	}
@@ -209,14 +209,14 @@ func TestReattachCodexPairAndRestart(t *testing.T) {
 		t.Fatalf("replacement pair failed: %+v", next)
 	}
 	for _, idRun := range []string{next.RunID, next.CodexRunID} {
-		path, _ := shimwire.MetadataPath(run, id, idRun)
+		path, _ := corewire.MetadataPath(run, id, idRun)
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
 		}
 	}
 }
 
-func TestReattachShimsWithLegacyRunDir(t *testing.T) {
+func TestReattachCoresWithLegacyRunDir(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("desktop Unix legacy $TMPDIR migration test")
 	}
@@ -227,7 +227,7 @@ func TestReattachShimsWithLegacyRunDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = shimwire.CloseAllInDir(context.Background(), legacyRun, time.Second)
+		_, _ = corewire.CloseAllInDir(context.Background(), legacyRun, time.Second)
 		_ = os.RemoveAll(legacyRun)
 	})
 	newRun, err := os.MkdirTemp("/tmp", "mn-")
@@ -235,17 +235,17 @@ func TestReattachShimsWithLegacyRunDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		_, _ = shimwire.CloseAllInDir(context.Background(), newRun, time.Second)
+		_, _ = corewire.CloseAllInDir(context.Background(), newRun, time.Second)
 		_ = os.RemoveAll(newRun)
 	})
 
 	cfg := config.Default()
 	d1 := New(cfg, nil)
-	d1.dir, d1.shimBinary, d1.shimBuildHash = dir, core, hash
+	d1.dir, d1.coreBinary, d1.coreBuildHash = dir, core, hash
 	if err := d1.loadSessions(dir); err != nil {
 		t.Fatal(err)
 	}
-	// Spawn a live shim in the pre-unification legacyRun directory.
+	// Spawn a live core in the pre-unification legacyRun directory.
 	id := "0123456789abcdef"
 	runID := "aabbccddeeff0011"
 	project := t.TempDir()
@@ -286,15 +286,15 @@ func TestReattachShimsWithLegacyRunDir(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Boot a new daemon using newRun + legacyRun and verify the shim is recovered.
+	// Boot a new daemon using newRun + legacyRun and verify the core is recovered.
 	d2 := New(cfg, nil)
-	d2.dir, d2.shimBinary, d2.shimBuildHash = dir, core, hash
+	d2.dir, d2.coreBinary, d2.coreBuildHash = dir, core, hash
 	if err := d2.loadSessions(dir); err != nil {
 		t.Fatal(err)
 	}
-	live, metas, q, err := d2.reattachShimsWithLegacy(t.Context(), newRun, legacyRun)
+	live, metas, q, err := d2.reattachCoresWithLegacy(t.Context(), newRun, legacyRun)
 	if err != nil || !live[id] || len(metas) != 1 || len(q) != 0 {
-		t.Fatalf("reattachShimsWithLegacy: live=%v metas=%d q=%d err=%v", live, len(metas), len(q), err)
+		t.Fatalf("reattachCoresWithLegacy: live=%v metas=%d q=%d err=%v", live, len(metas), len(q), err)
 	}
 	recovered, ok := d2.sessions.get(id)
 	if !ok {

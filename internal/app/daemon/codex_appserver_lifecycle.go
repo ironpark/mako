@@ -20,18 +20,18 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/core"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 	"google.golang.org/protobuf/proto"
 )
 
-func newCodexShimRunID() (string, error) {
+func newCodexCoreRunID() (string, error) {
 	var raw [8]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -39,7 +39,7 @@ func newCodexShimRunID() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
-func newCodexShimScope() (string, error) {
+func newCodexCoreScope() (string, error) {
 	var raw [16]byte
 	if _, err := rand.Read(raw[:]); err != nil {
 		return "", err
@@ -47,7 +47,7 @@ func newCodexShimScope() (string, error) {
 	return hex.EncodeToString(raw[:]), nil
 }
 
-func parseShimBuildHash(binPath string) string {
+func parseCoreBuildHash(binPath string) string {
 	base := filepath.Base(binPath)
 	base = strings.TrimSuffix(base, ".exe")
 	hash, ok := strings.CutPrefix(base, "mako-core-")
@@ -62,7 +62,7 @@ func parseShimBuildHash(binPath string) string {
 	return hash
 }
 
-func drainShimExecEvents(c *shim.Client, exited chan struct{}, tail *stderrTail, onOutput func([]byte), onEnd func()) {
+func drainCoreExecEvents(c *core.Client, exited chan struct{}, tail *stderrTail, onOutput func([]byte), onEnd func()) {
 	var once sync.Once
 	markExited := func() {
 		if exited != nil {
@@ -84,7 +84,7 @@ func drainShimExecEvents(c *shim.Client, exited chan struct{}, tail *stderrTail,
 	}()
 	for ev := range c.Events() {
 		switch ev.Type {
-		case shimwire.FrameOutput:
+		case corewire.FrameOutput:
 			if len(ev.Data) > 0 {
 				if tail != nil {
 					_, _ = tail.Write(ev.Data)
@@ -93,7 +93,7 @@ func drainShimExecEvents(c *shim.Client, exited chan struct{}, tail *stderrTail,
 					onOutput(ev.Data)
 				}
 			}
-		case shimwire.FrameExited:
+		case corewire.FrameExited:
 			markExited()
 		}
 	}
@@ -124,7 +124,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 
 	var (
 		tr         *codexAppServerTransport
-		shimClient *shim.Client
+		coreClient *core.Client
 		codexRunID string
 		cmd        *exec.Cmd
 		exited     chan struct{}
@@ -153,12 +153,12 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 		}
 
 		tail := &stderrTail{}
-		if cfg.ShimBinary != "" {
+		if cfg.CoreBinary != "" {
 			runID := cfg.CodexRunID
 			needWriteAhead := false
-			if attempt > 1 || !shimwire.ValidRunID(runID) {
+			if attempt > 1 || !corewire.ValidRunID(runID) {
 				var idErr error
-				runID, idErr = newCodexShimRunID()
+				runID, idErr = newCodexCoreRunID()
 				if idErr != nil {
 					tr.cleanupFiles()
 					return nil, idErr
@@ -171,30 +171,30 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 					return nil, waErr
 				}
 			}
-			scope, scopeErr := newCodexShimScope()
+			scope, scopeErr := newCodexCoreScope()
 			if scopeErr != nil {
 				tr.cleanupFiles()
 				return nil, scopeErr
 			}
 			buildHash := cfg.BuildHash
 			if buildHash == "" {
-				buildHash = parseShimBuildHash(cfg.ShimBinary)
+				buildHash = parseCoreBuildHash(cfg.CoreBinary)
 			}
-			bootCfg := shimwire.BootConfig{
+			bootCfg := corewire.BootConfig{
 				SessionID:    cfg.sessionID,
 				RunID:        runID,
 				Role:         "codex-server",
-				Mode:         shimwire.ModeExec,
+				Mode:         corewire.ModeExec,
 				BuildHash:    buildHash,
 				Argv:         argv,
 				Dir:          cfg.project,
 				Env:          mergeEnvSlice(os.Environ(), cfg.serverEnv),
 				Scope:        scope,
-				CleanupPaths: tr.shimCleanupPaths(),
+				CleanupPaths: tr.coreCleanupPaths(),
 				Codex:        tr.initialCodexMeta(),
 			}
 			var spawnErr error
-			shimClient, _, spawnErr = shim.Spawn(ctx, cfg.ShimBinary, cfg.runDir, bootCfg)
+			coreClient, _, spawnErr = core.Spawn(ctx, cfg.CoreBinary, cfg.runDir, bootCfg)
 			if spawnErr != nil {
 				tr.cleanupFiles()
 				return nil, spawnErr
@@ -204,7 +204,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 			exited = make(chan struct{})
 
 			bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
-			client, remoteAddr, attemptErr = tr.waitReadyShim(bootCtx, shimClient, exited, tail)
+			client, remoteAddr, attemptErr = tr.waitReadyCore(bootCtx, coreClient, exited, tail)
 			if attemptErr == nil {
 				initRes, attemptErr = client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
 			}
@@ -212,7 +212,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 			if attemptErr == nil {
 				return &codexStartedServer{
 					tr:         tr,
-					shimClient: shimClient,
+					coreClient: coreClient,
 					codexRunID: codexRunID,
 					exited:     exited,
 					client:     client,
@@ -264,9 +264,9 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 			_ = client.Close()
 			client = nil
 		}
-		if shimClient != nil {
-			_ = shimClient.Close(2 * time.Second)
-			shimClient = nil
+		if coreClient != nil {
+			_ = coreClient.Close(2 * time.Second)
+			coreClient = nil
 		} else {
 			stopCodexServerCmd(cmd, exited)
 		}
@@ -383,8 +383,8 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	tuiCmd, err = sandboxedTUI(cfg.sandbox, tuiCmd)
 	if err != nil {
 		_ = started.client.Close()
-		if started.shimClient != nil {
-			_ = started.shimClient.Close(2 * time.Second)
+		if started.coreClient != nil {
+			_ = started.coreClient.Close(2 * time.Second)
 		} else {
 			stopCodexServerCmd(started.cmd, started.exited)
 		}
@@ -408,7 +408,7 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	}
 	return &codexRestartOutcome{
 		client:        started.client,
-		shimClient:    started.shimClient,
+		coreClient:    started.coreClient,
 		codexRunID:    started.codexRunID,
 		cmd:           started.cmd,
 		exited:        started.exited,
@@ -435,8 +435,8 @@ func sandboxedTUI(box *sandbox.Spec, tuiCmd []string) ([]string, error) {
 	return sandbox.Command(*box, tuiCmd)
 }
 
-type codexShimOptions struct {
-	ShimBinary      string
+type codexCoreOptions struct {
+	CoreBinary      string
 	BuildHash       string
 	CodexRunID      string
 	WriteAheadRunID func(codexRunID string) error
@@ -455,16 +455,16 @@ func (d *Daemon) prepareCodexAppServer(
 	box *sandbox.Spec,
 	conversationID, transcriptPath *string,
 ) (*codexBridge, func()) {
-	return d.prepareCodexAppServerWithShim(ctx, sessionID, project, launch, box, conversationID, transcriptPath, codexShimOptions{})
+	return d.prepareCodexAppServerWithCore(ctx, sessionID, project, launch, box, conversationID, transcriptPath, codexCoreOptions{})
 }
 
-func (d *Daemon) prepareCodexAppServerWithShim(
+func (d *Daemon) prepareCodexAppServerWithCore(
 	ctx context.Context,
 	sessionID, project string,
 	launch *agentspec.Launch,
 	box *sandbox.Spec,
 	conversationID, transcriptPath *string,
-	shimOpts codexShimOptions,
+	coreOpts codexCoreOptions,
 ) (*codexBridge, func()) {
 	noop := func() {}
 	if len(launch.Command) == 0 {
@@ -502,10 +502,10 @@ func (d *Daemon) prepareCodexAppServerWithShim(
 		split:           split,
 		serverEnv:       serverEnv,
 		stateDirKey:     codexStateDirKey(serverEnv),
-		ShimBinary:      shimOpts.ShimBinary,
-		BuildHash:       shimOpts.BuildHash,
-		CodexRunID:      shimOpts.CodexRunID,
-		WriteAheadRunID: shimOpts.WriteAheadRunID,
+		CoreBinary:      coreOpts.CoreBinary,
+		BuildHash:       coreOpts.BuildHash,
+		CodexRunID:      coreOpts.CodexRunID,
+		WriteAheadRunID: coreOpts.WriteAheadRunID,
 		sandbox:         box,
 	}
 
@@ -519,7 +519,7 @@ func (d *Daemon) prepareCodexAppServerWithShim(
 	}
 
 	bridge := newCodexBridge(d.ctx, sessionID, started.client, started.cmd, started.exited, started.tr.cleanupFiles)
-	bridge.shimClient = started.shimClient
+	bridge.coreClient = started.coreClient
 	bridge.launchCfg = &cfg
 	bridge.serverUserAgent = started.initRes.UserAgent
 	fail := func(msg string, err error) (*codexBridge, func()) {
@@ -702,7 +702,7 @@ func (d *Daemon) detachAllCodexBridges() {
 	}
 }
 
-func dialCodexAppServerMeta(ctx context.Context, meta shimwire.CodexMeta) (*codex.AppServerClient, func(), error) {
+func dialCodexAppServerMeta(ctx context.Context, meta corewire.CodexMeta) (*codex.AppServerClient, func(), error) {
 	addr := strings.TrimSpace(meta.Addr)
 	if addr == "" {
 		return nil, nil, errors.New("codex app-server: empty metadata address")
@@ -751,15 +751,15 @@ func dialCodexAppServerMeta(ctx context.Context, meta shimwire.CodexMeta) (*code
 }
 
 // reattachCodexBridge reconnects a running session's Codex bridge to an
-// already-running `codex app-server` hosted by a `codex-server` shim, syncs
+// already-running `codex app-server` hosted by a `codex-server` core, syncs
 // thread/turn/usage/goal/approval state via thread/loaded/list + thread/read,
 // and resumes live notifications via thread/resume(excludeTurns=true).
 func (d *Daemon) reattachCodexBridge(
 	ctx context.Context,
 	s *session.Session,
 	info *protocol.SessionInfo,
-	meta shimwire.Metadata,
-	shimClient *shim.Client,
+	meta corewire.Metadata,
+	coreClient *core.Client,
 	cfg *codexServerLaunchConfig,
 ) (*codexBridge, error) {
 	if s == nil {
@@ -878,19 +878,19 @@ func (d *Daemon) reattachCodexBridge(
 	}
 
 	var exited chan struct{}
-	if shimClient != nil {
+	if coreClient != nil {
 		exited = make(chan struct{})
-		if shimClient.Hello().Exited {
+		if coreClient.Hello().Exited {
 			close(exited)
 		} else {
-			_ = shimClient.Attach(shimClient.Hello().HeadSeq, false)
-			go drainShimExecEvents(shimClient, exited, nil, nil, nil)
+			_ = coreClient.Attach(coreClient.Hello().HeadSeq, false)
+			go drainCoreExecEvents(coreClient, exited, nil, nil, nil)
 		}
 	}
 
 	bridgeParent := cmp.Or(d.ctx, context.Background())
 	bridge := newCodexBridge(bridgeParent, s.ID(), client, nil, exited, cleanupFiles)
-	bridge.shimClient = shimClient
+	bridge.coreClient = coreClient
 	bridge.serverUserAgent = initRes.UserAgent
 	if cfg != nil {
 		cfgCopy := *cfg
@@ -1223,12 +1223,12 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	b.bgStarted = map[string]int64{}
 	b.bgHasTasks = false
 	oldClient := b.client
-	oldShimClient := b.shimClient
+	oldCoreClient := b.coreClient
 	oldCmd := b.cmd
 	oldExited := b.exited
 	oldCleanup := b.cleanupFiles
 	b.client = nil
-	b.shimClient = nil
+	b.coreClient = nil
 	b.cmd = nil
 	b.cleanupFiles = nil
 	b.signalSwapLocked()
@@ -1256,8 +1256,8 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 			if oldClient != nil {
 				_ = oldClient.Close()
 			}
-			if oldShimClient != nil {
-				_ = oldShimClient.Close(2 * time.Second)
+			if oldCoreClient != nil {
+				_ = oldCoreClient.Close(2 * time.Second)
 			} else {
 				stopCodexServerCmd(oldCmd, oldExited)
 			}
@@ -1276,8 +1276,8 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 			defer stop()
 		}
 
-		if launchCfg != nil && (launchCfg.ShimBinary != "" || launchCfg.WriteAheadRunID != nil) {
-			newCodexRunID, err := newCodexShimRunID()
+		if launchCfg != nil && (launchCfg.CoreBinary != "" || launchCfg.WriteAheadRunID != nil) {
+			newCodexRunID, err := newCodexCoreRunID()
 			if err != nil {
 				return nil, nil, err
 			}
@@ -1314,8 +1314,8 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		if b.closed || b.ctx.Err() != nil {
 			b.mu.Unlock()
 			_ = outcome.client.Close()
-			if outcome.shimClient != nil {
-				_ = outcome.shimClient.Close(2 * time.Second)
+			if outcome.coreClient != nil {
+				_ = outcome.coreClient.Close(2 * time.Second)
 			} else {
 				stopCodexServerCmd(outcome.cmd, outcome.exited)
 			}
@@ -1325,7 +1325,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 			return nil, nil, context.Canceled
 		}
 		b.client = outcome.client
-		b.shimClient = outcome.shimClient
+		b.coreClient = outcome.coreClient
 		b.attachSideRequestHandler(outcome.client)
 		b.cmd = outcome.cmd
 		b.exited = outcome.exited

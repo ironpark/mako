@@ -57,7 +57,7 @@ type ACPSettings struct {
 	// back to v1 (cached per binary mtime); "v1" or "v2" pins a single version.
 	Version string `json:"version,omitempty"`
 	// Transport selects how Mako connects to the ACP agent: "" or "stdio" (local
-	// NDJSON subprocess inside --mode stdio shim), "http" / "ws" (Streamable HTTP
+	// NDJSON subprocess inside --mode stdio core), "http" / "ws" (Streamable HTTP
 	// or WebSocket acphttp), "unix" (raw NDJSON over Unix socket), or "unix-http"
 	// (HTTP over Unix socket).
 	Transport string `json:"transport,omitempty"`

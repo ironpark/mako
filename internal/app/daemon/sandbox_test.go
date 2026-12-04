@@ -29,8 +29,8 @@ import (
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 // sandboxDaemon is a daemon whose claude agent, a script that reports what
@@ -1283,8 +1283,8 @@ func TestSandboxSpecAllowsHookBinaryInsideMakoDir(t *testing.T) {
 	}
 }
 
-func TestSandboxSpecHidesShimsAndAllowsShimsBin(t *testing.T) {
-	key, err := shimwire.FileKey("s1", "0123456789abcdef")
+func TestSandboxSpecHidesCoresAndAllowsCoresBin(t *testing.T) {
+	key, err := corewire.FileKey("s1", "0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1304,16 +1304,16 @@ func TestSandboxSpecHidesShimsAndAllowsShimsBin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		shimsDir := filepath.Join(run, "shims")
-		binDir := filepath.Join(shimsDir, "bin")
+		coresDir := filepath.Join(run, "cores")
+		binDir := filepath.Join(coresDir, "bin")
 		if err := os.MkdirAll(binDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		if got := makoenv.ShimSocketDir(run); got != shimsDir {
-			t.Fatalf("expected non-fallback ShimSocketDir %q, got %q", shimsDir, got)
+		if got := makoenv.CoreSocketDir(run); got != coresDir {
+			t.Fatalf("expected non-fallback CoreSocketDir %q, got %q", coresDir, got)
 		}
-		metaPath := filepath.Join(shimsDir, key+".json")
-		sockPath := filepath.Join(makoenv.ShimSocketDir(run), key+".sock")
+		metaPath := filepath.Join(coresDir, key+".json")
+		sockPath := filepath.Join(makoenv.CoreSocketDir(run), key+".sock")
 		if err := os.WriteFile(metaPath, []byte(`{"token":"secret"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
@@ -1325,13 +1325,13 @@ func TestSandboxSpecHidesShimsAndAllowsShimsBin(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !slices.Contains(spec.Hidden, shimsDir) {
-			t.Errorf("Hidden lacks %s: %q", shimsDir, spec.Hidden)
+		if !slices.Contains(spec.Hidden, coresDir) {
+			t.Errorf("Hidden lacks %s: %q", coresDir, spec.Hidden)
 		}
 		if !slices.Contains(spec.Readable, binDir) {
 			t.Errorf("Readable lacks %s: %q", binDir, spec.Readable)
 		}
-		for _, forbidden := range []string{shimsDir, metaPath, sockPath} {
+		for _, forbidden := range []string{coresDir, metaPath, sockPath} {
 			if slices.Contains(spec.Readable, forbidden) {
 				t.Errorf("Readable unexpectedly contains %s: %q", forbidden, spec.Readable)
 			}
@@ -1344,15 +1344,15 @@ func TestSandboxSpecHidesShimsAndAllowsShimsBin(t *testing.T) {
 		}
 	})
 
-	t.Run("long path triggers fallback ShimSocketDir", func(t *testing.T) {
+	t.Run("long path triggers fallback CoreSocketDir", func(t *testing.T) {
 		base, err := os.MkdirTemp("/tmp", "mako-sbx-")
 		if err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = os.RemoveAll(base) })
 		// Pad makoHome so len(filepath.Join(makoHome, "run")) <= 89 (RunDir stays
-		// inside makoHome) while len(filepath.Join(run, "shims", "<32hex>.sock")) > 96
-		// (ShimSocketDir falls back to /tmp/mako-s-...).
+		// inside makoHome) while len(filepath.Join(run, "cores", "<32hex>.sock")) > 96
+		// (CoreSocketDir falls back to /tmp/mako-c-...).
 		padLen := max(1, 68-len(base)-1)
 		makoHome := filepath.Join(base, strings.Repeat("x", padLen))
 		if err := os.MkdirAll(makoHome, 0o700); err != nil {
@@ -1370,29 +1370,29 @@ func TestSandboxSpecHidesShimsAndAllowsShimsBin(t *testing.T) {
 		if run != filepath.Join(makoHome, "run") {
 			t.Fatalf("expected RunDir inside makoHome, got %q", run)
 		}
-		shimSockDir := makoenv.ShimSocketDir(run)
-		if !strings.HasPrefix(shimSockDir, "/tmp/mako-s-") {
-			t.Fatalf("expected fallback /tmp/mako-s-... ShimSocketDir, got %q", shimSockDir)
+		coreSockDir := makoenv.CoreSocketDir(run)
+		if !strings.HasPrefix(coreSockDir, "/tmp/mako-c-") {
+			t.Fatalf("expected fallback /tmp/mako-c-... CoreSocketDir, got %q", coreSockDir)
 		}
 
 		spec, err := d.sandboxSpec("s1", "claude", agentspec.SandboxWorkspace, []string{t.TempDir()}, "")
 		if err != nil {
 			t.Fatal(err)
 		}
-		shimsDir := filepath.Join(run, "shims")
-		binDir := filepath.Join(shimsDir, "bin")
-		if !slices.Contains(spec.Hidden, shimsDir) {
-			t.Errorf("Hidden lacks %s: %q", shimsDir, spec.Hidden)
+		coresDir := filepath.Join(run, "cores")
+		binDir := filepath.Join(coresDir, "bin")
+		if !slices.Contains(spec.Hidden, coresDir) {
+			t.Errorf("Hidden lacks %s: %q", coresDir, spec.Hidden)
 		}
-		if !slices.Contains(spec.Hidden, shimSockDir) {
-			t.Errorf("Hidden lacks fallback ShimSocketDir %s: %q", shimSockDir, spec.Hidden)
+		if !slices.Contains(spec.Hidden, coreSockDir) {
+			t.Errorf("Hidden lacks fallback CoreSocketDir %s: %q", coreSockDir, spec.Hidden)
 		}
 		if !slices.Contains(spec.Readable, binDir) {
 			t.Errorf("Readable lacks %s: %q", binDir, spec.Readable)
 		}
-		sockPath := filepath.Join(shimSockDir, key+".sock")
-		metaPath := filepath.Join(shimsDir, key+".json")
-		for _, forbidden := range []string{shimsDir, shimSockDir, metaPath, sockPath} {
+		sockPath := filepath.Join(coreSockDir, key+".sock")
+		metaPath := filepath.Join(coresDir, key+".json")
+		for _, forbidden := range []string{coresDir, coreSockDir, metaPath, sockPath} {
 			if slices.Contains(spec.Readable, forbidden) {
 				t.Errorf("Readable unexpectedly contains %s: %q", forbidden, spec.Readable)
 			}
@@ -1403,8 +1403,8 @@ func TestSandboxSpecHidesShimsAndAllowsShimsBin(t *testing.T) {
 	})
 }
 
-func TestSandboxedShimProbeProcess(t *testing.T) {
-	if os.Getenv("MAKO_TEST_SHIM_PROBE") == "" {
+func TestSandboxedCoreProbeProcess(t *testing.T) {
+	if os.Getenv("MAKO_TEST_CORE_PROBE") == "" {
 		return
 	}
 	idx := slices.Index(os.Args, "--")
@@ -1431,7 +1431,7 @@ func TestSandboxedShimProbeProcess(t *testing.T) {
 	os.Exit(0)
 }
 
-func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
+func TestSandboxedSubprocessCoreIsolationAndUpgrade(t *testing.T) {
 	if err := sandbox.Supported(); err != nil {
 		t.Skip(err)
 	}
@@ -1443,7 +1443,7 @@ func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := shimwire.FileKey("s1", "0123456789abcdef")
+	key, err := corewire.FileKey("s1", "0123456789abcdef")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1459,8 +1459,8 @@ func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		shimsDir := filepath.Join(run, "shims")
-		binDir := filepath.Join(shimsDir, "bin")
+		coresDir := filepath.Join(run, "cores")
+		binDir := filepath.Join(coresDir, "bin")
 		if err := os.MkdirAll(binDir, 0o700); err != nil {
 			t.Fatal(err)
 		}
@@ -1468,22 +1468,22 @@ func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
 		if err := os.WriteFile(bin1, []byte("#!/bin/sh\necho hash1\n"), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		metaPath := filepath.Join(shimsDir, key+".json")
-		if err := os.WriteFile(metaPath, []byte(`{"token":"shim-secret"}`), 0o600); err != nil {
+		metaPath := filepath.Join(coresDir, key+".json")
+		if err := os.WriteFile(metaPath, []byte(`{"token":"core-secret"}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		sockDir, err := makoenv.EnsureShimSocketDir(run)
+		sockDir, err := makoenv.EnsureCoreSocketDir(run)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if expectFallback {
-			if !strings.HasPrefix(sockDir, "/tmp/mako-s-") {
-				t.Fatalf("expected fallback ShimSocketDir, got %q", sockDir)
+			if !strings.HasPrefix(sockDir, "/tmp/mako-c-") {
+				t.Fatalf("expected fallback CoreSocketDir, got %q", sockDir)
 			}
 			t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
-		} else if sockDir != shimsDir {
-			t.Fatalf("expected non-fallback ShimSocketDir %q, got %q", shimsDir, sockDir)
+		} else if sockDir != coresDir {
+			t.Fatalf("expected non-fallback CoreSocketDir %q, got %q", coresDir, sockDir)
 		}
 		sockPath := filepath.Join(sockDir, key+".sock")
 		ln, err := net.Listen("unix", sockPath)
@@ -1509,7 +1509,7 @@ func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
 		}
 		spec.Temp = t.TempDir()
 
-		// Simulate daemon upgrade staging mako-core-hash2 into run/shims/bin.
+		// Simulate daemon upgrade staging mako-core-hash2 into run/cores/bin.
 		bin2 := filepath.Join(binDir, "mako-core-hash2")
 		if err := os.WriteFile(bin2, []byte("#!/bin/sh\necho upgraded-hash2\n"), 0o700); err != nil {
 			t.Fatal(err)
@@ -1526,7 +1526,7 @@ func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
 		}
 
 		runProbe := func(op, target string) ([]byte, error) {
-			argv, err := sandbox.Command(*spec, []string{exe, "-test.run=^TestSandboxedShimProbeProcess$", "--", op, target})
+			argv, err := sandbox.Command(*spec, []string{exe, "-test.run=^TestSandboxedCoreProbeProcess$", "--", op, target})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1534,15 +1534,15 @@ func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
 			env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
 				return strings.HasPrefix(kv, "TMPDIR=")
 			})
-			cmd.Env = append(env, "MAKO_TEST_SHIM_PROBE=1", "TMPDIR="+spec.Temp)
+			cmd.Env = append(env, "MAKO_TEST_CORE_PROBE=1", "TMPDIR="+spec.Temp)
 			return cmd.CombinedOutput()
 		}
 
 		if out, err := runProbe("read", metaPath); err == nil {
-			t.Errorf("sandboxed subprocess read hidden shim metadata %s:\n%s", metaPath, out)
+			t.Errorf("sandboxed subprocess read hidden core metadata %s:\n%s", metaPath, out)
 		}
 		if out, err := runProbe("dial", sockPath); err == nil {
-			t.Errorf("sandboxed subprocess connected to hidden shim socket %s:\n%s", sockPath, out)
+			t.Errorf("sandboxed subprocess connected to hidden core socket %s:\n%s", sockPath, out)
 		}
 
 		// Upgrade compatibility: existing sandboxed session can execute mako-core-hash2.
@@ -1554,13 +1554,13 @@ func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
 			t.Errorf("sandboxed subprocess failed to execute %s: err=%v out=%q", bin2, err, out)
 		}
 
-		// run/shims/bin remains read-only inside the sandbox.
+		// run/cores/bin remains read-only inside the sandbox.
 		writeArgv, err := sandbox.Command(*spec, []string{"/bin/sh", "-c", "echo pwn > " + sh(filepath.Join(binDir, "evil"))})
 		if err != nil {
 			t.Fatal(err)
 		}
 		if out, err := exec.Command(writeArgv[0], writeArgv[1:]...).CombinedOutput(); err == nil {
-			t.Errorf("sandboxed subprocess wrote inside read-only shims/bin:\n%s", out)
+			t.Errorf("sandboxed subprocess wrote inside read-only cores/bin:\n%s", out)
 		}
 	}
 
@@ -1573,7 +1573,7 @@ func TestSandboxedSubprocessShimIsolationAndUpgrade(t *testing.T) {
 		runCase(t, makoHome, false)
 	})
 
-	t.Run("fallback ShimSocketDir", func(t *testing.T) {
+	t.Run("fallback CoreSocketDir", func(t *testing.T) {
 		base, err := os.MkdirTemp("/tmp", "mako-live-")
 		if err != nil {
 			t.Fatal(err)

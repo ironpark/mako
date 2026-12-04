@@ -8,13 +8,13 @@ import (
 	"github.com/ironpark/gostty"
 
 	"github.com/ironpark/mako/internal/agent/kitty"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 )
 
 const (
 	checkpointInterval      = 30 * time.Second
-	checkpointByteThreshold = shimwire.MaxCheckpointVTBytes
+	checkpointByteThreshold = corewire.MaxCheckpointVTBytes
 )
 
 func wantsCheckpoint(p proc) bool {
@@ -27,7 +27,7 @@ func wantsCheckpoint(p proc) bool {
 
 // activeScreenCheckpointLocked formats only the active viewport screen (omitting
 // scrollback history) wrapped with active terminal modes, respecting the
-// shimwire.MaxCheckpointVTBytes (512 KiB) budget. Kitty graphics replay is
+// corewire.MaxCheckpointVTBytes (512 KiB) budget. Kitty graphics replay is
 // included only if it fits within the remaining budget.
 func (s *Session) activeScreenCheckpointLocked() ([]byte, bool) {
 	if s.term == nil || s.state == protocol.StateExited {
@@ -55,7 +55,7 @@ func (s *Session) activeScreenCheckpointLocked() ([]byte, bool) {
 	if err != nil || !ok {
 		return nil, false
 	}
-	vt, ok := modesAroundBudget(t, textBuf.String(), shimwire.MaxCheckpointVTBytes)
+	vt, ok := modesAroundBudget(t, textBuf.String(), corewire.MaxCheckpointVTBytes)
 	if !ok {
 		return nil, false
 	}

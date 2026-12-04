@@ -41,7 +41,7 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 				}
 				return
 			case <-daemonDone:
-				if b.hasShim() {
+				if b.hasCore() {
 					b.Detach()
 				} else {
 					b.Close()
@@ -76,7 +76,7 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 				}
 				return
 			case <-daemonDone:
-				if b.hasShim() {
+				if b.hasCore() {
 					b.Detach()
 				} else {
 					b.Close()

@@ -29,37 +29,37 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/core"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/sandbox"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 	"google.golang.org/protobuf/proto"
 )
 
-// reattachShims groups the two Codex controllers under one durable owner.
+// reattachCores groups the two Codex controllers under one durable owner.
 // Stale generations have independent deadlines, as do unrelated sessions.
-func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool, []shimwire.Metadata, []shimwire.Metadata, error) {
-	return d.reattachShimsWithLegacy(ctx, run, "")
+func (d *Daemon) reattachCores(ctx context.Context, run string) (map[string]bool, []corewire.Metadata, []corewire.Metadata, error) {
+	return d.reattachCoresWithLegacy(ctx, run, "")
 }
 
-func (d *Daemon) reattachShimsWithLegacy(ctx context.Context, run, legacyRun string) (map[string]bool, []shimwire.Metadata, []shimwire.Metadata, error) {
+func (d *Daemon) reattachCoresWithLegacy(ctx context.Context, run, legacyRun string) (map[string]bool, []corewire.Metadata, []corewire.Metadata, error) {
 	d.sessionMu.Lock()
 	entries := maps.Clone(d.saved)
 	d.sessionMu.Unlock()
-	if _, err := makoenv.EnsureShimSocketDir(run); err != nil {
+	if _, err := makoenv.EnsureCoreSocketDir(run); err != nil {
 		return nil, nil, nil, err
 	}
-	owned := make(map[string][]shimwire.Metadata)
+	owned := make(map[string][]corewire.Metadata)
 	corruptFiles := make(map[string]error)
 	metaRun := make(map[string]string)
-	var orphans []shimwire.Metadata
+	var orphans []corewire.Metadata
 	metaKey := func(sessionID, runID string) string { return sessionID + "\x00" + runID }
 	scanDir := func(scanRun string, ignoreMissing bool) error {
-		paths, err := os.ReadDir(filepath.Join(scanRun, "shims"))
+		paths, err := os.ReadDir(filepath.Join(scanRun, "cores"))
 		if err != nil {
 			if os.IsNotExist(err) || ignoreMissing {
 				return nil
@@ -70,25 +70,25 @@ func (d *Daemon) reattachShimsWithLegacy(ctx context.Context, run, legacyRun str
 			if !path.Type().IsRegular() || filepath.Ext(path.Name()) != ".json" {
 				continue
 			}
-			raw, err := os.ReadFile(filepath.Join(scanRun, "shims", path.Name()))
+			raw, err := os.ReadFile(filepath.Join(scanRun, "cores", path.Name()))
 			if os.IsNotExist(err) {
 				continue
 			}
 			if err != nil {
 				corruptFiles[path.Name()] = err
-				d.log.Warn("ignoring unreadable shim metadata during boot", "file", path.Name(), "err", err)
+				d.log.Warn("ignoring unreadable core metadata during boot", "file", path.Name(), "err", err)
 				continue
 			}
-			var m shimwire.Metadata
+			var m corewire.Metadata
 			if err := json.Unmarshal(raw, &m); err != nil {
 				corruptFiles[path.Name()] = err
-				d.log.Warn("ignoring corrupt shim metadata during boot", "file", path.Name(), "err", err)
+				d.log.Warn("ignoring corrupt core metadata during boot", "file", path.Name(), "err", err)
 				continue
 			}
-			key, err := shimwire.FileKey(m.SessionID, m.RunID)
+			key, err := corewire.FileKey(m.SessionID, m.RunID)
 			if err != nil || key+".json" != path.Name() {
-				corruptFiles[path.Name()] = fmt.Errorf("shim identity mismatch: %s", path.Name())
-				d.log.Warn("ignoring mismatched shim metadata during boot", "file", path.Name(), "session", m.SessionID, "run", m.RunID)
+				corruptFiles[path.Name()] = fmt.Errorf("core identity mismatch: %s", path.Name())
+				d.log.Warn("ignoring mismatched core metadata during boot", "file", path.Name(), "session", m.SessionID, "run", m.RunID)
 				continue
 			}
 			mk := metaKey(m.SessionID, m.RunID)
@@ -108,30 +108,30 @@ func (d *Daemon) reattachShimsWithLegacy(ctx context.Context, run, legacyRun str
 	if err := scanDir(run, false); err != nil {
 		return nil, nil, nil, err
 	}
-	if legacyRun != "" && legacyRun != run && makoenv.IsSecureExistingDir(legacyRun) && makoenv.IsSecureExistingDir(filepath.Join(legacyRun, "shims")) {
+	if legacyRun != "" && legacyRun != run && makoenv.IsSecureExistingDir(legacyRun) && makoenv.IsSecureExistingDir(filepath.Join(legacyRun, "cores")) {
 		_ = scanDir(legacyRun, true)
 	}
 
 	liveIDs := make(map[string]bool)
-	var live, quarantine []shimwire.Metadata
+	var live, quarantine []corewire.Metadata
 	var mu sync.Mutex
 	var wg sync.WaitGroup
 	var journalErr error
 	var finished []string
-	probe := func(id string, e savedSession, metas []shimwire.Metadata) {
+	probe := func(id string, e savedSession, metas []corewire.Metadata) {
 		wg.Go(func() {
 			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
-			running, err := d.recoverShimSession(probeCtx, run, metaRun, id, e, metas)
+			running, err := d.recoverCoreSession(probeCtx, run, metaRun, id, e, metas)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
-				d.log.Warn("shim recovery deferred", "session", id, "err", err)
+				d.log.Warn("core recovery deferred", "session", id, "err", err)
 				quarantine = append(quarantine, metas...)
 				if len(metas) == 0 && e.ACP != nil && e.RunID == "" && e.Intent == "live" {
-					// An offline remote server has no local shim metadata. Protect
+					// An offline remote server has no local core metadata. Protect
 					// its token files and continue booting the other sessions.
-					quarantine = append(quarantine, shimwire.Metadata{SessionID: id, ACP: e.ACP})
+					quarantine = append(quarantine, corewire.Metadata{SessionID: id, ACP: e.ACP})
 				} else if len(metas) == 0 {
 					journalErr = errors.Join(journalErr, err)
 				}
@@ -148,25 +148,25 @@ func (d *Daemon) reattachShimsWithLegacy(ctx context.Context, run, legacyRun str
 			continue
 		}
 		// If any journaled run's metadata file is corrupt, quarantine the whole
-		// session so neither its socket/tokens nor a healthy paired shim is GC'd
+		// session so neither its socket/tokens nor a healthy paired core is GC'd
 		// or closed while all other sessions continue booting normally.
 		var corruptErr error
 		for _, runID := range []string{e.RunID, e.CodexRunID} {
 			if runID == "" {
 				continue
 			}
-			if key, err := shimwire.FileKey(id, runID); err == nil {
+			if key, err := corewire.FileKey(id, runID); err == nil {
 				if cerr, bad := corruptFiles[key+".json"]; bad {
 					corruptErr = errors.Join(corruptErr, cerr)
 				}
 			}
 		}
 		if corruptErr != nil {
-			d.log.Warn("shim metadata corrupt; quarantining session", "session", id, "err", corruptErr)
+			d.log.Warn("core metadata corrupt; quarantining session", "session", id, "err", corruptErr)
 			quarantine = append(quarantine, owned[id]...)
 			for _, runID := range []string{e.RunID, e.CodexRunID} {
 				if runID != "" {
-					quarantine = append(quarantine, shimwire.Metadata{SessionID: id, RunID: runID, ACP: e.ACP})
+					quarantine = append(quarantine, corewire.Metadata{SessionID: id, RunID: runID, ACP: e.ACP})
 				}
 			}
 			continue
@@ -174,7 +174,7 @@ func (d *Daemon) reattachShimsWithLegacy(ctx context.Context, run, legacyRun str
 		probe(id, e, owned[id])
 	}
 	for _, m := range orphans {
-		probe(m.SessionID, savedSession{}, []shimwire.Metadata{m})
+		probe(m.SessionID, savedSession{}, []corewire.Metadata{m})
 	}
 	wg.Wait()
 	// Resolve ownership across every generation before removing shared paths.
@@ -194,9 +194,9 @@ func (d *Daemon) reattachShimsWithLegacy(ctx context.Context, run, legacyRun str
 }
 
 type bootController struct {
-	meta        shimwire.Metadata
+	meta        corewire.Metadata
 	runDir      string
-	client      *shim.Client
+	client      *core.Client
 	stopTimeout func() bool
 }
 
@@ -207,7 +207,7 @@ func (b *bootController) release() {
 	}
 }
 
-func (d *Daemon) recoverShimSession(ctx context.Context, run string, metaRun map[string]string, id string, e savedSession, metas []shimwire.Metadata) (bool, error) {
+func (d *Daemon) recoverCoreSession(ctx context.Context, run string, metaRun map[string]string, id string, e savedSession, metas []corewire.Metadata) (bool, error) {
 	var pty, server, acpPeer *bootController
 	var controllers []*bootController
 	defer func() {
@@ -217,21 +217,21 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run string, metaRun map
 	}()
 	var exitCode *int64
 	for _, m := range metas {
-		if m.ProtoVersion != shimwire.ProtoVersion || (m.Mode != shimwire.ModePTY && m.Mode != shimwire.ModeExec && m.Mode != shimwire.ModeStdio) {
-			return false, fmt.Errorf("unsupported shim version %d or mode %q", m.ProtoVersion, m.Mode)
+		if m.ProtoVersion != corewire.ProtoVersion || (m.Mode != corewire.ModePTY && m.Mode != corewire.ModeExec && m.Mode != corewire.ModeStdio) {
+			return false, fmt.Errorf("unsupported core version %d or mode %q", m.ProtoVersion, m.Mode)
 		}
 		mRun := run
 		if r := metaRun[m.SessionID+"\x00"+m.RunID]; r != "" {
 			mRun = r
 		}
-		addr, err := shimwire.SocketAddr(mRun, id, m.RunID)
+		addr, err := corewire.SocketAddr(mRun, id, m.RunID)
 		if err != nil {
 			return false, err
 		}
-		c, err := shim.DialAddr(ctx, addr, m.Token, id, m.RunID)
+		c, err := core.DialAddr(ctx, addr, m.Token, id, m.RunID)
 		if err != nil {
-			if shimwire.IsMissingEndpoint(err) && shimGone(m.ShimPID) {
-				if m.Exited && (m.Mode == shimwire.ModePTY || m.Role == "acp") {
+			if corewire.IsMissingEndpoint(err) && coreGone(m.CorePID) {
+				if m.Exited && (m.Mode == corewire.ModePTY || m.Role == "acp") {
 					exitCode = new(m.ExitCode)
 				}
 				continue
@@ -241,24 +241,24 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run string, metaRun map
 		b := &bootController{meta: m, runDir: mRun, client: c, stopTimeout: context.AfterFunc(ctx, func() { _ = c.Detach() })}
 		controllers = append(controllers, b)
 		h := c.Hello()
-		if h.ProtoVersion != shimwire.ProtoVersion || h.Mode != m.Mode {
-			return false, fmt.Errorf("shim HELLO does not match metadata")
+		if h.ProtoVersion != corewire.ProtoVersion || h.Mode != m.Mode {
+			return false, fmt.Errorf("core HELLO does not match metadata")
 		}
 		if e.Intent == "" {
 			continue
 		}
 		switch {
-		case m.RunID == e.RunID && m.Role == "acp" && (m.Mode == shimwire.ModeStdio || m.Mode == shimwire.ModeExec):
+		case m.RunID == e.RunID && m.Role == "acp" && (m.Mode == corewire.ModeStdio || m.Mode == corewire.ModeExec):
 			acpPeer = b
 			if h.Exited {
 				exitCode = new(h.ExitCode)
 			}
-		case m.RunID == e.RunID && m.Mode == shimwire.ModePTY:
+		case m.RunID == e.RunID && m.Mode == corewire.ModePTY:
 			pty = b
 			if h.Exited {
 				exitCode = new(h.ExitCode)
 			}
-		case m.RunID == e.CodexRunID && m.Mode == shimwire.ModeExec && m.Role == "codex-server":
+		case m.RunID == e.CodexRunID && m.Mode == corewire.ModeExec && m.Role == "codex-server":
 			server = b
 		default:
 			return false, fmt.Errorf("unexpected mode for run %s", m.RunID)
@@ -267,7 +267,7 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run string, metaRun map
 	switch e.Intent {
 	case "live", "starting":
 		if exitCode == nil && (acpPeer != nil || (e.ACP != nil && e.RunID == "" && e.ACP.Transport != "stdio")) {
-			if acpPeer == nil || acpPeer.meta.ACP != nil && ((acpPeer.meta.Mode == shimwire.ModeStdio && acpPeer.client.Hello().HasCheckpoint) || (acpPeer.meta.Mode == shimwire.ModeExec && acpPeer.meta.ACP.AgentSessionID != "")) {
+			if acpPeer == nil || acpPeer.meta.ACP != nil && ((acpPeer.meta.Mode == corewire.ModeStdio && acpPeer.client.Hello().HasCheckpoint) || (acpPeer.meta.Mode == corewire.ModeExec && acpPeer.meta.ACP.AgentSessionID != "")) {
 				return d.restoreACP(ctx, run, e, acpPeer)
 			}
 			if e.Intent == "live" {
@@ -304,8 +304,8 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run string, metaRun map
 			return false, err
 		}
 		if b.meta.Role == "acp" {
-			if key, err := shimwire.FileKey(id, b.meta.RunID); err == nil {
-				if err = os.Remove(filepath.Join(b.runDir, "shims", key+".acp-state")); err != nil && !os.IsNotExist(err) {
+			if key, err := corewire.FileKey(id, b.meta.RunID); err == nil {
+				if err = os.Remove(filepath.Join(b.runDir, "cores", key+".acp-state")); err != nil && !os.IsNotExist(err) {
 					return false, err
 				}
 			}
@@ -334,7 +334,7 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run string, metaRun map
 		stopped.ResumeHint = nil
 		stopped.Restored = false
 	} else if e.Intent == "live" {
-		// Shim vanished without confirmed exit (e.g. host reboot or crash):
+		// Core vanished without confirmed exit (e.g. host reboot or crash):
 		// preserve WasRunning and any sanitized ResumeHint so boot restore can
 		// evaluate policy.
 		stopped.WasRunning = true
@@ -352,7 +352,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	spec := session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(), Project: info.GetProject(), WorkDir: e.WorkDir, Worktree: info.GetWorktree(),
 		Env: pty.meta.TranscriptEnv, RunID: e.RunID, OnChange: d.pokeStatus,
 		OnResumeHint: func(h *resume.Hint) { d.persistResumeHint(id, h) }, InitialResumeHint: e.ResumeHint.Clone(), Restored: e.Restored}
-	if d.shimBinary != "" {
+	if d.coreBinary != "" {
 		spec.Spawner = d.sessionSpawner(run)
 	}
 	// The launch command may have held secrets, so it is never journaled.
@@ -364,10 +364,10 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	if ptyRun == "" {
 		ptyRun = run
 	}
-	shimAddr, _ := shimwire.SocketAddr(ptyRun, id, pty.meta.RunID)
-	s, err := session.AttachShimClientWithSpec(session.AttachSpec{Spec: spec, Scope: pty.meta.Scope, StartedAt: protocol.TimeOf(info.GetStartedAt()),
+	coreAddr, _ := corewire.SocketAddr(ptyRun, id, pty.meta.RunID)
+	s, err := session.AttachCoreClientWithSpec(session.AttachSpec{Spec: spec, Scope: pty.meta.Scope, StartedAt: protocol.TimeOf(info.GetStartedAt()),
 		ConversationID: info.GetConversationId(), TranscriptPath: e.TranscriptPath, Name: info.GetName(), AutoTitle: info.GetAutoTitle(),
-		ShimAddr: shimAddr, ShimToken: pty.meta.Token}, pty.client)
+		CoreAddr: coreAddr, CoreToken: pty.meta.Token}, pty.client)
 	if err != nil {
 		return false, err
 	}
@@ -386,7 +386,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 			_ = s.Detach()
 			return false, fmt.Errorf("invalid saved Codex endpoint")
 		}
-		cfg := codexServerLaunchConfig{runDir: run, sessionID: id, project: spec.Project, ShimBinary: d.shimBinary, BuildHash: d.shimBuildHash, CodexRunID: e.CodexRunID, WriteAheadRunID: d.codexWriteAhead(id)}
+		cfg := codexServerLaunchConfig{runDir: run, sessionID: id, project: spec.Project, CoreBinary: d.coreBinary, BuildHash: d.coreBuildHash, CodexRunID: e.CodexRunID, WriteAheadRunID: d.codexWriteAhead(id)}
 		bridge, err = d.reattachCodexBridge(ctx, s, info, server.meta, server.client, &cfg)
 		if err != nil {
 			_ = s.Detach()
@@ -441,7 +441,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 			bridge.Close()
 		}
 		release()
-		var metas []shimwire.Metadata
+		var metas []corewire.Metadata
 		if server != nil {
 			metas = append(metas, server.meta)
 		}
@@ -470,7 +470,7 @@ func (tokens *sessionTokens) restore(id, path string) {
 	tokens.tokens[id] = string(raw)
 }
 
-func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentspec.Launch, m shimwire.Metadata) func() {
+func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentspec.Launch, m corewire.Metadata) func() {
 	id := m.SessionID
 	d.hookTokens.restore(id, hookTokenFile(run, id))
 	d.liveTokens.restore(id, liveTokenFile(run, id))
@@ -501,9 +501,9 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 	return release
 }
 
-// closeUnattachedShims retries a quarantined session on an explicit close.
+// closeUnattachedCores retries a quarantined session on an explicit close.
 // Each socket is derived from the durable identity. Keep "closing" on failure.
-func (d *Daemon) closeUnattachedShims(id string, e savedSession) error {
+func (d *Daemon) closeUnattachedCores(id string, e savedSession) error {
 	run, err := d.runDir()
 	if err != nil {
 		return err
@@ -514,7 +514,7 @@ func (d *Daemon) closeUnattachedShims(id string, e savedSession) error {
 		if runID == "" {
 			continue
 		}
-		path, err := shimwire.MetadataPath(run, id, runID)
+		path, err := corewire.MetadataPath(run, id, runID)
 		if err != nil {
 			return err
 		}
@@ -525,14 +525,14 @@ func (d *Daemon) closeUnattachedShims(id string, e savedSession) error {
 		if err != nil {
 			return err
 		}
-		var m shimwire.Metadata
+		var m corewire.Metadata
 		if err = json.Unmarshal(raw, &m); err != nil {
 			return err
 		}
 		if m.SessionID != id || m.RunID != runID {
-			return fmt.Errorf("shim identity mismatch: %s", path)
+			return fmt.Errorf("core identity mismatch: %s", path)
 		}
-		if _, err = d.recoverShimSession(ctx, run, nil, id, savedSession{}, []shimwire.Metadata{m}); err != nil {
+		if _, err = d.recoverCoreSession(ctx, run, nil, id, savedSession{}, []corewire.Metadata{m}); err != nil {
 			return err
 		}
 	}
@@ -541,8 +541,8 @@ func (d *Daemon) closeUnattachedShims(id string, e savedSession) error {
 
 // Remove only paths derived from an owned generation. An orphan can share
 // its session ID (and helper filenames) with the current generation.
-func cleanupRecoveredFiles(run, id string, e savedSession, metas []shimwire.Metadata) error {
-	if !shimwire.ValidSessionID(id) {
+func cleanupRecoveredFiles(run, id string, e savedSession, metas []corewire.Metadata) error {
+	if !corewire.ValidSessionID(id) {
 		return nil
 	}
 	var errs []error
@@ -570,7 +570,7 @@ func cleanupRecoveredFiles(run, id string, e savedSession, metas []shimwire.Meta
 	return errors.Join(errs...)
 }
 
-func validCodexEndpoint(run string, e savedSession, endpoint *shimwire.CodexMeta) bool {
+func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta) bool {
 	if endpoint == nil {
 		return false
 	}
@@ -598,7 +598,7 @@ func validCodexEndpoint(run string, e savedSession, endpoint *shimwire.CodexMeta
 	return err == nil && st.IsDir() && st.Mode().Perm() == 0700
 }
 
-func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint shimwire.CodexMeta, cfg codexServerLaunchConfig, threadID, tier string) (*codexRestartOutcome, error) {
+func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID, tier string) (*codexRestartOutcome, error) {
 	r := e.Request
 	configured := d.agents()
 	launch, err := resolveSavedLaunch(e, configured)
@@ -682,18 +682,18 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 	}
 	b := d.newACPBridge(nil, id, info.GetAgent(), info.GetProfile(), info.GetProject(), dirs, launch, box, info.GetConversationId(), e.TranscriptPath)
 	b.runID = e.RunID
-	m := shimwire.Metadata{SessionID: id}
+	m := corewire.Metadata{SessionID: id}
 	if peer != nil {
 		m = peer.meta
 		if e.ACP != nil && (m.ACP.Endpoint != e.ACP.Endpoint || m.ACP.Transport != e.ACP.Transport) {
 			b.cancel()
-			return false, errors.New("shim ACP endpoint differs from saved session")
+			return false, errors.New("core ACP endpoint differs from saved session")
 		}
-		if e.ACP == nil && m.Mode == shimwire.ModeExec {
+		if e.ACP == nil && m.Mode == corewire.ModeExec {
 			expected, err := launch.ACP.EffectiveTransport()
 			if err != nil || launch.ACP == nil || acpMetaTransport(expected) != m.ACP.Transport {
 				b.cancel()
-				return false, errors.New("unexpected transport in starting ACP shim")
+				return false, errors.New("unexpected transport in starting ACP core")
 			}
 			configured, err := url.Parse(launch.ACP.Endpoint)
 			if err != nil {
@@ -702,15 +702,15 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 			}
 			if m.ACP.Endpoint != launch.ACP.Endpoint && advertisedACPEndpoint(m.ACP.Endpoint, m.ACP.Transport, configured) != m.ACP.Endpoint {
 				b.cancel()
-				return false, errors.New("unexpected endpoint in starting ACP shim")
+				return false, errors.New("unexpected endpoint in starting ACP core")
 			}
 		}
-		b.shimMeta = *m.ACP
+		b.coreMeta = *m.ACP
 		b.agentPID = m.AgentPID
 	} else {
-		b.shimMeta = *e.ACP
+		b.coreMeta = *e.ACP
 	}
-	b.protoVersion, b.acpSessionID = b.shimMeta.ProtocolVersion, b.shimMeta.AgentSessionID
+	b.protoVersion, b.acpSessionID = b.coreMeta.ProtocolVersion, b.coreMeta.AgentSessionID
 	s, err := session.StartHeadless(session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: b.agentName, Profile: b.profile, Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus, OnClose: b.Close, OnDetach: b.Detach})
 	if err != nil {
 		b.cancel()
@@ -739,16 +739,16 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 			_ = s.Detach()
 		}
 	}()
-	if b.shimMeta.Transport == "stdio" {
+	if b.coreMeta.Transport == "stdio" {
 		if peer == nil {
-			return false, errors.New("stdio session missing shim")
+			return false, errors.New("stdio session missing core")
 		}
 		if err := b.restoreStdio(ctx, peer.client); err != nil {
 			return false, err
 		}
 	} else {
 		if peer != nil {
-			b.execShim = peer.client
+			b.execCore = peer.client
 			if err := b.attachExec(ctx, peer.client); err != nil {
 				return false, err
 			}
@@ -764,9 +764,9 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		peer.client = nil
 	}
 	b.attach(s)
-	e.ACPSessionID, e.Info, e.Intent, e.AgentPID, e.ACP = b.acpSessionID, s.Info(), "live", b.agentPID, &b.shimMeta
+	e.ACPSessionID, e.Info, e.Intent, e.AgentPID, e.ACP = b.acpSessionID, s.Info(), "live", b.agentPID, &b.coreMeta
 	e.Info.Command = nil
-	if b.shimMeta.ConnectionID != "" {
+	if b.coreMeta.ConnectionID != "" {
 		e.ACPInit, _ = b.checkpointInitRaw()
 	}
 	d.sessionMu.Lock()
@@ -798,12 +798,12 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 	return true, nil
 }
 
-func (b *acpBridge) restoreStdio(ctx context.Context, c *shim.Client) error {
+func (b *acpBridge) restoreStdio(ctx context.Context, c *core.Client) error {
 	h := c.Hello()
 	if !h.HasCheckpoint {
-		return errors.New("ACP shim has no negotiated checkpoint")
+		return errors.New("ACP core has no negotiated checkpoint")
 	}
-	sc, err := shim.NewStdioClient(c)
+	sc, err := core.NewStdioClient(c)
 	if err != nil {
 		return err
 	}
@@ -812,7 +812,7 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *shim.Client) error {
 		_ = sc.Detach()
 		return err
 	}
-	var event shim.StdioEvent
+	var event core.StdioEvent
 	select {
 	case <-ctx.Done():
 		_ = sc.Detach()
@@ -836,7 +836,7 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *shim.Client) error {
 			_ = sc.Detach()
 			return err
 		}
-		var disk shimwire.ACPCheckpointPayload
+		var disk corewire.ACPCheckpointPayload
 		if err = json.Unmarshal(raw, &disk); err != nil || disk.Seq < p.Seq || disk.Seq > h.HeadSeq || disk.AgentSessID != p.AgentSessID || disk.ProtocolVer != p.ProtocolVer {
 			_ = sc.Detach()
 			return errors.New("invalid ACP spill checkpoint")
@@ -847,8 +847,8 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *shim.Client) error {
 		_ = sc.Detach()
 		return err
 	}
-	if b.shimMeta.AgentSessionID == "" {
-		b.shimMeta.AgentSessionID, b.shimMeta.ProtocolVersion = b.acpSessionID, b.protoVersion
+	if b.coreMeta.AgentSessionID == "" {
+		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID, b.protoVersion
 		if err := b.publishACPMetadata(ctx); err != nil {
 			_ = sc.Detach()
 			return err
@@ -928,8 +928,8 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *shim.Client) error {
 }
 
 func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage) error {
-	if b.protoVersion == "v2" && b.shimMeta.ConnectionID != "" && len(initRaw) > 0 {
-		t, err := dialACPEndpoint(ctx, b.shimMeta)
+	if b.protoVersion == "v2" && b.coreMeta.ConnectionID != "" && len(initRaw) > 0 {
+		t, err := dialACPEndpoint(ctx, b.coreMeta)
 		if err != nil {
 			return err
 		}
@@ -937,7 +937,7 @@ func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage
 			// The SDK opens its SSE stream from the first initialize response.
 			// Supply the saved response locally, then use the real session
 			// resume RPC to verify the server still holds this connection.
-			httpTransport.rt.base = &acpResumeHTTP{RoundTripper: httpTransport.rt.base, raw: initRaw, id: b.shimMeta.ConnectionID}
+			httpTransport.rt.base = &acpResumeHTTP{RoundTripper: httpTransport.rt.base, raw: initRaw, id: b.coreMeta.ConnectionID}
 			if err := b.connectEndpoint(ctx, t); err == nil {
 				return nil
 			}
@@ -954,7 +954,7 @@ func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage
 		}
 	}
 
-	t, err := dialACPEndpoint(ctx, b.shimMeta)
+	t, err := dialACPEndpoint(ctx, b.coreMeta)
 	if err != nil {
 		return err
 	}
@@ -992,7 +992,7 @@ func (b *acpBridge) connectEndpoint(ctx context.Context, t detachableTransport) 
 		return err
 	}
 	if http, ok := t.(*acpHTTPTransport); ok {
-		b.shimMeta.ConnectionID = http.ConnectionID()
+		b.coreMeta.ConnectionID = http.ConnectionID()
 	}
 	return b.publishACPMetadata(ctx)
 }

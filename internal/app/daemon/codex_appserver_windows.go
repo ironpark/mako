@@ -19,8 +19,8 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/codex"
-	"github.com/ironpark/mako/internal/agent/shim"
-	"github.com/ironpark/mako/internal/wire/shimwire"
+	"github.com/ironpark/mako/internal/agent/core"
+	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
 const codexWSTokenEnv = "MAKO_CODEX_WS_TOKEN"
@@ -121,29 +121,29 @@ func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan
 	return client, wsURL, nil
 }
 
-func (t *codexAppServerTransport) initialCodexMeta() *shimwire.CodexMeta {
+func (t *codexAppServerTransport) initialCodexMeta() *corewire.CodexMeta {
 	if t == nil {
 		return nil
 	}
-	return &shimwire.CodexMeta{
+	return &corewire.CodexMeta{
 		Transport: "ws",
 		TokenFile: t.tokPath,
 	}
 }
 
-func (t *codexAppServerTransport) shimCleanupPaths() []string {
+func (t *codexAppServerTransport) coreCleanupPaths() []string {
 	if t == nil || t.tokPath == "" {
 		return nil
 	}
 	return []string{t.tokPath}
 }
 
-func (t *codexAppServerTransport) waitReadyShim(ctx context.Context, shimClient *shim.Client, procDone chan struct{}, tail *stderrTail) (*codex.AppServerClient, string, error) {
-	if shimClient == nil {
-		return nil, "", errors.New("codex app-server: nil shim client")
+func (t *codexAppServerTransport) waitReadyCore(ctx context.Context, coreClient *core.Client, procDone chan struct{}, tail *stderrTail) (*codex.AppServerClient, string, error) {
+	if coreClient == nil {
+		return nil, "", errors.New("codex app-server: nil core client")
 	}
-	if err := shimClient.Attach(0, false); err != nil {
-		return nil, "", fmt.Errorf("codex app-server attach shim: %w", err)
+	if err := coreClient.Attach(0, false); err != nil {
+		return nil, "", fmt.Errorf("codex app-server attach core: %w", err)
 	}
 	found := make(chan string, 1)
 	var (
@@ -186,7 +186,7 @@ func (t *codexAppServerTransport) waitReadyShim(ctx context.Context, shimClient 
 			close(found)
 		})
 	}
-	go drainShimExecEvents(shimClient, procDone, tail, onOutput, onEnd)
+	go drainCoreExecEvents(coreClient, procDone, tail, onOutput, onEnd)
 
 	var wsURL string
 	select {
@@ -209,15 +209,15 @@ func (t *codexAppServerTransport) waitReadyShim(ctx context.Context, shimClient 
 	if err != nil {
 		return nil, "", fmt.Errorf("codex app-server ws dial %s: %w", wsURL, err)
 	}
-	if err := shimClient.UpdateMeta(shimwire.UpdateMetaPayload{
-		Codex: &shimwire.CodexMeta{
+	if err := coreClient.UpdateMeta(corewire.UpdateMetaPayload{
+		Codex: &corewire.CodexMeta{
 			Transport: "ws",
 			Addr:      wsURL,
 			TokenFile: t.tokPath,
 		},
 	}); err != nil {
 		_ = client.Close()
-		return nil, "", fmt.Errorf("codex app-server update shim metadata: %w", err)
+		return nil, "", fmt.Errorf("codex app-server update core metadata: %w", err)
 	}
 	t.remoteArg = wsURL
 	return client, wsURL, nil

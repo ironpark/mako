@@ -411,7 +411,7 @@ Tool arguments can never override or specify another scope:
 | `list` | `ui.list(items, (item, i) => node, opts)` | A column of rows; a row that sends a tap lights up under the pointer, as the window's lists do. |
 | `table` | `ui.table(headers, rows, opts)` | Structured rows with optional header columns (`labels`); revision 49 adds `variant` (`"compact"`, `"striped"`) and sortable headers via `onChange` + `value` (`"<Column>:asc"` / `"<Column>:desc"`). |
 | `text` | `ui.text(text, opts)` | `weight` (`medium`, `semibold`), `size` (`small`, `large`), `tone`, and `variant` (`"mono"`, `"caption"`, `"heading"`, revision 49). |
-| `icon` | `ui.icon(name, opts)` | A [bundled icon](../internal/gui/iconset/icons)'s name; another is drawn as a square. |
+| `icon` | `ui.icon(name, opts)` | A [bundled icon](../internal/app/gui/iconset/icons)'s name; another is drawn as a square. |
 | `pill` | `ui.pill(text, opts)` | A state in a word, on a wash of its tone; supports `icon` and `variant` (`soft`, `solid`, `outline`, revision 45). |
 | `chip` | `ui.chip(text, opts)` | A name of the machine's kind: a hash, a branch, or a tag; supports `icon` and `variant` (`soft`, `solid`, `outline`, revision 45). |
 | `button` | `ui.button(text, opts)` | `icon` beside the text (or empty `text` with `icon` for compact icon-only buttons); `size` (`small`, `large`); `variant` (`primary`, `secondary`, `outline`, `ghost`, `danger`); tone `accent` fills it, `danger` warns. From revision 57 a `primary` button with a `tone` (`accent`, `success`, `warning`, `danger`) takes the tone as its surface, and a `secondary` one a wash of it, its label and border in the tone; `weight` sets the label's. |

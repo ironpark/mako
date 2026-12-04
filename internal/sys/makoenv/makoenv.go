@@ -84,7 +84,7 @@ func RunDir(dir string) (string, error) {
 }
 
 // LegacyRunDir returns the pre-unification $TMPDIR fallback run directory for
-// dir when a desktop Unix host previously stored sockets/shims under os.TempDir()
+// dir when a desktop Unix host previously stored sockets/cores under os.TempDir()
 // instead of /tmp. It returns "" when dir does not need a fallback, when
 // os.TempDir() is already /tmp, or when the legacy path would have exceeded
 // maxSocketPath (in which case previous versions already used /tmp).
@@ -134,41 +134,41 @@ func SocketPath(dir string) (string, error) {
 	return filepath.Join(run, "daemon.sock"), nil
 }
 
-// maxShimSocketBytes is the maximum path length (including a 32-hex ".sock"
-// filename) permitted inside run/shims before falling back to a short
+// maxCoreSocketBytes is the maximum path length (including a 32-hex ".sock"
+// filename) permitted inside run/cores before falling back to a short
 // user-owned /tmp directory on Unix.
-const maxShimSocketBytes = 96
+const maxCoreSocketBytes = 96
 
-// ShimSocketDir returns the directory where per-shim Unix domain sockets live
-// for runDir: filepath.Join(runDir, "shims") when a 32-hex socket path fits
+// CoreSocketDir returns the directory where per-core Unix domain sockets live
+// for runDir: filepath.Join(runDir, "cores") when a 32-hex socket path fits
 // within 96 bytes (or on Windows where Named Pipes are used), otherwise a short
-// user-scoped fallback "/tmp/mako-s-<uid>-<sha256(runDir)[:6]>".
-func ShimSocketDir(runDir string) string {
+// user-scoped fallback "/tmp/mako-c-<uid>-<sha256(runDir)[:6]>".
+func CoreSocketDir(runDir string) string {
 	cleanRun := filepath.Clean(runDir)
-	shimsDir := filepath.Join(cleanRun, "shims")
+	coresDir := filepath.Join(cleanRun, "cores")
 	if runtime.GOOS == "windows" {
-		return shimsDir
+		return coresDir
 	}
-	sample := filepath.Join(shimsDir, "0123456789abcdef0123456789abcdef.sock")
-	if len(sample) <= maxShimSocketBytes {
-		return shimsDir
+	sample := filepath.Join(coresDir, "0123456789abcdef0123456789abcdef.sock")
+	if len(sample) <= maxCoreSocketBytes {
+		return coresDir
 	}
 	sum := sha256.Sum256([]byte(cleanRun))
-	return filepath.Join("/tmp", fmt.Sprintf("mako-s-%d-%s", os.Getuid(), hex.EncodeToString(sum[:3])))
+	return filepath.Join("/tmp", fmt.Sprintf("mako-c-%d-%s", os.Getuid(), hex.EncodeToString(sum[:3])))
 }
 
-// EnsureShimSocketDir creates and validates the shim socket directory for
+// EnsureCoreSocketDir creates and validates the core socket directory for
 // runDir, rejecting symlinks, non-directories, or directories not owned by the
 // current user with 0700 permissions on Unix.
-func EnsureShimSocketDir(runDir string) (string, error) {
-	dir := ShimSocketDir(runDir)
+func EnsureCoreSocketDir(runDir string) (string, error) {
+	dir := CoreSocketDir(runDir)
 	if runtime.GOOS == "windows" {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			return "", err
 		}
 		return dir, nil
 	}
-	if err := ensureSecureDir(dir, "shim socket dir"); err != nil {
+	if err := ensureSecureDir(dir, "core socket dir"); err != nil {
 		return "", err
 	}
 	return dir, nil

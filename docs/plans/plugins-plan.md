@@ -64,7 +64,7 @@ flowchart TB
 
 창 전체는 JSON 문서 하나이고, 문서의 리프는 레지스트리에 등록된 블록을
 가리킨다. 지금은 가운데 패인 영역만 트리(`layoutNode`,
-[`internal/gui/layout.go`](../internal/gui/layout.go))이고 사이드바·오른쪽
+[`internal/app/gui/layout.go`](../../internal/app/gui/layout.go))이고 사이드바·오른쪽
 패널·타이틀바는 코드에 고정되어 있다.
 
 ```json

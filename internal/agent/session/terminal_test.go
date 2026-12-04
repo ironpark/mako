@@ -22,9 +22,9 @@ func procBackends() []procBackend {
 			spec: func(_ *testing.T, base Spec) Spec { return base },
 		},
 		{
-			name: "shimProc",
+			name: "coreProc",
 			spec: func(t *testing.T, base Spec) Spec {
-				sp, _ := newTestShimSpawner(t, nil)
+				sp, _ := newTestCoreSpawner(t, nil)
 				base.Spawner = sp
 				return base
 			},

@@ -31,12 +31,12 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/internal/wire/shimwire"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
@@ -172,9 +172,9 @@ type acpBridge struct {
 	closed       bool
 
 	transport       detachableTransport
-	stdio           *shim.StdioClient
-	execShim        *shim.Client
-	shimMeta        shimwire.ACPMeta
+	stdio           *core.StdioClient
+	execCore        *core.Client
+	coreMeta        corewire.ACPMeta
 	runID           string
 	agentPID        int
 	detached        atomic.Bool
@@ -331,7 +331,7 @@ func (d *Daemon) startACPBridge(
 	if err != nil {
 		return nil, err
 	}
-	if len(launch.Command) == 0 && (transport == "stdio" || d.shimBinary == "") {
+	if len(launch.Command) == 0 && (transport == "stdio" || d.coreBinary == "") {
 		return nil, fmt.Errorf("acp agent %q has an empty command", agentName)
 	}
 	verPref, err := launch.ACP.EffectiveVersion()
@@ -340,9 +340,9 @@ func (d *Daemon) startACPBridge(
 	}
 
 	b := d.newACPBridge(sess, sessionID, agentName, profile, project, extraDirs, launch, box, conversationID, transcriptPath)
-	b.shimMeta.Transport = acpMetaTransport(transport)
+	b.coreMeta.Transport = acpMetaTransport(transport)
 	if launch.ACP != nil {
-		b.shimMeta.Endpoint = launch.ACP.Endpoint
+		b.coreMeta.Endpoint = launch.ACP.Endpoint
 	}
 	bridgeCtx, bridgeCancel := b.ctx, b.cancel
 	allowFS := launch.ACP != nil && launch.ACP.AllowFS
@@ -413,9 +413,9 @@ func (d *Daemon) startACPBridge(
 	b.logWriter.Store(writer)
 
 	if b.transport != nil {
-		b.shimMeta.AgentSessionID, b.shimMeta.ProtocolVersion = b.acpSessionID, protoVer
+		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID, protoVer
 		if http, ok := b.transport.(*acpHTTPTransport); ok {
-			b.shimMeta.ConnectionID = http.ConnectionID()
+			b.coreMeta.ConnectionID = http.ConnectionID()
 		}
 		if b.stdio != nil && sess != nil {
 			b.checkpointReady.Store(true)
@@ -445,7 +445,7 @@ func (d *Daemon) newACPBridge(sess *session.Session, sessionID, agentName, profi
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	if d.shimBinary != "" {
+	if d.coreBinary != "" {
 		parentCtx = context.WithoutCancel(parentCtx)
 	}
 	bridgeCtx, bridgeCancel := context.WithCancel(parentCtx)
@@ -567,7 +567,7 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 		default:
 			conn = conn.WithV2(b.newV2Client, v2Init).WithV1(newV1, v1Init)
 		}
-		if b.d.shimBinary != "" {
+		if b.d.coreBinary != "" {
 			var init *acpInitializingTransport
 			ra, err := conn.Connect(ctx, func(ctx context.Context) (acpgo.Transport, error) {
 				t, err := b.startTransport(ctx, argv, childEnv)
@@ -585,9 +585,9 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 				if ra != nil {
 					_ = ra.Close()
 				}
-				if b.execShim != nil {
-					_ = b.execShim.Close(acpCloseGrace)
-					b.execShim = nil
+				if b.execCore != nil {
+					_ = b.execCore.Close(acpCloseGrace)
+					b.execCore = nil
 				}
 			}
 			return ra, err
@@ -762,7 +762,7 @@ func (b *acpBridge) openOrResumeV1(ctx context.Context, servers []agent.Server, 
 				opts  []acp1.SessionConfigOption
 				err   error
 			)
-			if canResume && !(canLoad && b.shimMeta.AgentSessionID != "") {
+			if canResume && !(canLoad && b.coreMeta.AgentSessionID != "") {
 				var resp *acp1.ResumeSessionResponse
 				resp, err = b.agent.V1.ResumeSession(ctx, &acp1.ResumeSessionRequest{
 					SessionID:             acp1.SessionID(resumeID),
@@ -1148,8 +1148,8 @@ func (b *acpBridge) Close() error {
 		if b.agent != nil {
 			_ = b.agent.Close()
 		}
-		if b.execShim != nil {
-			_ = b.execShim.Close(acpCloseGrace)
+		if b.execCore != nil {
+			_ = b.execCore.Close(acpCloseGrace)
 		}
 		b.killTrackedProcess()
 		if b.stdio != nil && b.runID != "" {
@@ -1221,7 +1221,7 @@ func (b *acpBridge) forkSession(ctx context.Context) (string, error) {
 // startTransport is invoked once per protocol probe. router closes the previous
 // transport synchronously before asking for another child.
 func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (detachableTransport, error) {
-	meta := b.shimMeta
+	meta := b.coreMeta
 	if meta.Transport == "" {
 		transport, err := b.launch.ACP.EffectiveTransport()
 		if err != nil {
@@ -1232,12 +1232,12 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 			meta.Endpoint = b.launch.ACP.Endpoint
 		}
 	}
-	b.shimMeta = meta
-	if b.execShim != nil {
-		if err := b.execShim.Close(acpCloseGrace); err != nil {
+	b.coreMeta = meta
+	if b.execCore != nil {
+		if err := b.execCore.Close(acpCloseGrace); err != nil {
 			return nil, err
 		}
-		b.execShim = nil
+		b.execCore = nil
 	}
 	if len(argv) == 0 {
 		return dialACPEndpoint(ctx, meta)
@@ -1263,10 +1263,10 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 			return nil, err
 		}
 	}
-	cfg := shimwire.BootConfig{SessionID: b.sessionID, RunID: runID, Role: "acp", BuildHash: b.d.shimBuildHash, Argv: argv, Env: env, Dir: b.project, Scope: runID, ACP: &meta}
+	cfg := corewire.BootConfig{SessionID: b.sessionID, RunID: runID, Role: "acp", BuildHash: b.d.coreBuildHash, Argv: argv, Env: env, Dir: b.project, Scope: runID, ACP: &meta}
 	b.runID = runID
 	if meta.Transport == "stdio" {
-		peer, m, err := shim.SpawnStdio(ctx, b.d.shimBinary, run, cfg)
+		peer, m, err := core.SpawnStdio(ctx, b.d.coreBinary, run, cfg)
 		if err != nil {
 			return nil, err
 		}
@@ -1277,28 +1277,28 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 		b.agentPID, b.stdio = m.AgentPID, peer
 		return b.stdioTransport(peer), nil
 	}
-	cfg.Mode = shimwire.ModeExec
-	client, m, err := shim.Spawn(ctx, b.d.shimBinary, run, cfg)
+	cfg.Mode = corewire.ModeExec
+	client, m, err := core.Spawn(ctx, b.d.coreBinary, run, cfg)
 	if err != nil {
 		return nil, err
 	}
-	b.execShim, b.agentPID = client, m.AgentPID
+	b.execCore, b.agentPID = client, m.AgentPID
 	// Each auto probe may bind a different ephemeral port.
 	if b.launch.ACP != nil {
-		b.shimMeta.Endpoint = b.launch.ACP.Endpoint
+		b.coreMeta.Endpoint = b.launch.ACP.Endpoint
 	}
 	if err := b.attachExec(ctx, client); err != nil {
 		_ = client.Close(acpCloseGrace)
 		return nil, err
 	}
-	return dialLocalACPEndpoint(ctx, b.shimMeta, client)
+	return dialLocalACPEndpoint(ctx, b.coreMeta, client)
 }
 
-func (b *acpBridge) attachExec(ctx context.Context, client *shim.Client) error {
+func (b *acpBridge) attachExec(ctx context.Context, client *core.Client) error {
 	if err := client.Attach(0, false); err != nil {
 		return err
 	}
-	meta := b.shimMeta
+	meta := b.coreMeta
 	configured, err := url.Parse(meta.Endpoint)
 	if err != nil {
 		return err
@@ -1310,7 +1310,7 @@ func (b *acpBridge) attachExec(ctx context.Context, client *shim.Client) error {
 		searching := discover
 		var pending string
 		for ev := range client.Events() {
-			if ev.Type == shimwire.FrameOutput {
+			if ev.Type == corewire.FrameOutput {
 				_, _ = b.stderr.Write(ev.Data)
 				if searching {
 					pending += string(ev.Data)
@@ -1345,7 +1345,7 @@ func (b *acpBridge) attachExec(ctx context.Context, client *shim.Client) error {
 			if addr == "" {
 				return errors.New("ACP server exited before advertising its endpoint")
 			}
-			b.shimMeta.Endpoint = addr
+			b.coreMeta.Endpoint = addr
 		}
 	}
 	return nil
@@ -1354,21 +1354,21 @@ func (b *acpBridge) attachExec(ctx context.Context, client *shim.Client) error {
 // UPDATE_META is one-way. The atomic metadata rename is the commit point
 // before sessions.json may advance to live and Open may return.
 func (b *acpBridge) publishACPMetadata(ctx context.Context) error {
-	peer := b.execShim
+	peer := b.execCore
 	if b.stdio != nil {
 		peer = b.stdio.Client
 	}
 	if peer == nil {
 		return nil
 	}
-	if err := peer.UpdateMeta(shimwire.UpdateMetaPayload{ACP: &b.shimMeta}); err != nil {
+	if err := peer.UpdateMeta(corewire.UpdateMetaPayload{ACP: &b.coreMeta}); err != nil {
 		return err
 	}
 	run, err := b.d.runDir()
 	if err != nil {
 		return err
 	}
-	path, err := shimwire.MetadataPath(run, b.sessionID, b.runID)
+	path, err := corewire.MetadataPath(run, b.sessionID, b.runID)
 	if err != nil {
 		return err
 	}
@@ -1379,11 +1379,11 @@ func (b *acpBridge) publishACPMetadata(ctx context.Context) error {
 		if err != nil {
 			return err
 		}
-		var meta shimwire.Metadata
+		var meta corewire.Metadata
 		if err = json.Unmarshal(raw, &meta); err != nil {
 			return err
 		}
-		if meta.ACP != nil && *meta.ACP == b.shimMeta {
+		if meta.ACP != nil && *meta.ACP == b.coreMeta {
 			return nil
 		}
 		select {
@@ -1399,14 +1399,14 @@ func (b *acpBridge) publishACPMetadata(ctx context.Context) error {
 // Apply interactive notifications in wire order on the transport reader.
 // Reverse calls and replies still go through the SDK's concurrent dispatcher.
 // One-shot callers also need the SDK's own turn update stream.
-func (b *acpBridge) observeStdio(ev shim.StdioEvent) (bool, error) {
+func (b *acpBridge) observeStdio(ev core.StdioEvent) (bool, error) {
 	b.applyMu.Lock()
 	defer b.applyMu.Unlock()
 	if b.detached.Load() {
 		return false, nil
 	}
 	switch ev.Type {
-	case shimwire.FrameRPCRecv:
+	case corewire.FrameRPCRecv:
 		var msg struct {
 			Method string
 			Params json.RawMessage
@@ -1449,9 +1449,9 @@ func (b *acpBridge) observeStdio(ev shim.StdioEvent) (bool, error) {
 			b.requestCheckpoint()
 		}
 		return false, nil
-	case shimwire.FrameReplayDone:
+	case corewire.FrameReplayDone:
 		b.requestCheckpoint()
-	case shimwire.FrameOrphanRPCResult:
+	case corewire.FrameOrphanRPCResult:
 		if r := ev.Orphan; r != nil && r.Method == "session/prompt" {
 			if b.protoVersion == "v1" {
 				if b.restoredTurn == nil {
@@ -1490,7 +1490,7 @@ func (b *acpBridge) observeStdio(ev shim.StdioEvent) (bool, error) {
 			}
 			b.requestCheckpoint()
 		}
-	case shimwire.FrameExited:
+	case corewire.FrameExited:
 		if ev.Exited != nil {
 			b.exitStatus.Store(new(ev.Exited.ExitCode))
 		}
@@ -1527,13 +1527,13 @@ func (b *acpBridge) runCheckpoints() {
 	}
 }
 
-func (b *acpBridge) finalCheckpoint() (shimwire.ACPCheckpointPayload, error) {
+func (b *acpBridge) finalCheckpoint() (corewire.ACPCheckpointPayload, error) {
 	b.applyMu.Lock()
 	defer b.applyMu.Unlock()
 	return b.checkpointLocked()
 }
 
-func (b *acpBridge) checkpointLocked() (shimwire.ACPCheckpointPayload, error) {
+func (b *acpBridge) checkpointLocked() (corewire.ACPCheckpointPayload, error) {
 	p, err := b.buildACPCheckpoint(b.applied)
 	if err != nil {
 		return p, err
@@ -1565,7 +1565,7 @@ func (b *acpBridge) checkpointLocked() (shimwire.ACPCheckpointPayload, error) {
 	if err == nil {
 		var raw []byte
 		raw, err = json.Marshal(p)
-		if err == nil && len(raw) > shimwire.MaxFramePayload {
+		if err == nil && len(raw) > corewire.MaxFramePayload {
 			path, e := b.spillPath()
 			if e != nil {
 				return p, e
@@ -1594,9 +1594,9 @@ func (b *acpBridge) sendCheckpoint() error {
 }
 
 // Detach closes the local controller first. Closing the SDK connection first
-// would send CLOSE to a stdio shim or DELETE to an HTTP server.
+// would send CLOSE to a stdio core or DELETE to an HTTP server.
 func (b *acpBridge) Detach() error {
-	if b.transport == nil && b.d.shimBinary == "" {
+	if b.transport == nil && b.d.coreBinary == "" {
 		return b.Close()
 	}
 	var err error
@@ -1608,8 +1608,8 @@ func (b *acpBridge) Detach() error {
 		if b.transport != nil {
 			err = b.transport.Detach()
 		}
-		if b.execShim != nil {
-			err = errors.Join(err, b.execShim.Detach())
+		if b.execCore != nil {
+			err = errors.Join(err, b.execCore.Detach())
 		}
 		b.cancel()
 		if b.agent != nil {
@@ -1623,7 +1623,7 @@ func (b *acpBridge) Detach() error {
 	return err
 }
 
-func dialACPEndpoint(ctx context.Context, m shimwire.ACPMeta) (detachableTransport, error) {
+func dialACPEndpoint(ctx context.Context, m corewire.ACPMeta) (detachableTransport, error) {
 	switch m.Transport {
 	case "acphttp", "http":
 		return newACPHTTPTransport(m.Endpoint, nil), nil
@@ -1637,7 +1637,7 @@ func dialACPEndpoint(ctx context.Context, m shimwire.ACPMeta) (detachableTranspo
 	return nil, fmt.Errorf("unsupported ACP transport %q", m.Transport)
 }
 
-func dialLocalACPEndpoint(ctx context.Context, m shimwire.ACPMeta, peer *shim.Client) (detachableTransport, error) {
+func dialLocalACPEndpoint(ctx context.Context, m corewire.ACPMeta, peer *core.Client) (detachableTransport, error) {
 	// HTTP's transport is lazy. Wait for the server's listening socket before
 	// submitting initialize. Never retry an RPC which reached the server.
 	for {
@@ -1682,22 +1682,22 @@ func dialLocalACPEndpoint(ctx context.Context, m shimwire.ACPMeta, peer *shim.Cl
 	}
 }
 
-// Oversized checkpoints use one private atomic file per generation. The shim
+// Oversized checkpoints use one private atomic file per generation. The core
 // carries only the reference and delivery cursor, never a filesystem path.
 func (b *acpBridge) spillPath() (string, error) {
 	run, err := b.d.runDir()
 	if err != nil {
 		return "", err
 	}
-	key, err := shimwire.FileKey(b.sessionID, b.runID)
+	key, err := corewire.FileKey(b.sessionID, b.runID)
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(run, "shims", key+".acp-state"), nil
+	return filepath.Join(run, "cores", key+".acp-state"), nil
 }
 
 type acpPromptPeer struct {
-	*shim.StdioClient
+	*core.StdioClient
 	bridge *acpBridge
 }
 
@@ -1732,7 +1732,7 @@ func (p acpPromptPeer) SendRPC(line []byte) error {
 	return err
 }
 
-func (b *acpBridge) stdioTransport(c *shim.StdioClient) *acpStdioTransport {
+func (b *acpBridge) stdioTransport(c *core.StdioClient) *acpStdioTransport {
 	return newACPStdioTransport(acpPromptPeer{c, b}, b.finalCheckpoint, b.observeStdio)
 }
 

@@ -61,9 +61,11 @@ A daemon listens for its front-ends on a Unix socket, `daemon.sock` in its
 run directory, with mode `0600`: only its user can reach it, which is all
 the access check a front-end gets. The run directory (`config.RunDir`) is
 `run` in the configuration directory, made `0700`, or where that is too
-long for a socket's path (some 100 bytes), `mako-<uid>-<hash of the
-configuration directory>` in the temporary directory. It holds the hook
-socket and the sessions' MCP configurations too. A socket left
+long for a socket's path (some 100 bytes), `/tmp/mako-<uid>-<hash of the
+configuration directory>` on desktop Unix (regardless of `$TMPDIR`, so GUI,
+CLI, and non-interactive SSH clients agree on the socket path) or inside
+`os.TempDir()` on Windows and mobile. It holds the hook socket, `cores`
+metadata/sockets, and the sessions' MCP configurations too. A socket left
 behind by a daemon that is gone is replaced when the next starts; one a
 daemon still answers on is not, so two daemons cannot share a
 configuration directory.
@@ -553,6 +555,7 @@ is polled as before.
 | `get_text_model` | `GetTextModel` | `text_model_status` | Reads the local daemon's lightweight housekeeping text-generation model configuration (`provider`, redacted `base_url`, `model`, `api_key_env`, per-task `tasks` toggles, key source/readiness, and validation `warning`; never raw secrets). Envelope `193`..`194`. Local front-ends only. Requires revision 65. |
 | `set_text_model` | `SetTextModel` | `text_model_status` | Updates or clears the local daemon's lightweight text-generation model configuration and optionally stores or clears its provider/origin-scoped vault API key atomically. Envelope `195`..`194`. Local front-ends only. Requires revision 65. |
 | `test_text_model` | `TestTextModel` | `text_model_test_result` | Runs the real session-title generation prompt at its token budget against the draft parameters or saved `text_model`, returning `ok`, `output`, sanitized `error`, and `latency_ms`. Envelope `196`..`197`. Local front-ends only. Requires revision 65. |
+| `shutdown_daemon` | `ShutdownDaemon` | `shutdown_daemon_result` | Gracefully shuts down the local daemon. By default (`kill_sessions: false`), running `mako-core` session cores stay alive so the next daemon reattaches to them; with `kill_sessions: true`, closes all running local sessions and returns `closed_sessions`. Envelope `208`..`209`. Local front-ends only. Requires revision 67 (`RevisionSessionCore`). |
 | `list_policies` | `ListPolicies` | `policies` | Lists the local daemon's cross-agent permission policy rules (`PolicyRule`: `id`, `name`, `enabled`, `action` `allow` or `deny`, `agents`, `tool`, `pattern`, `message`), as `policies.json` in its configuration directory keeps them, and the approvals they decided, newest first (`PolicyDecision`); an audit log that cannot be read leaves `decisions` empty and says why in `decisions_error`, the rules listed all the same. Local front-ends only. Requires revision 56. |
 | `set_policies` | `SetPolicies` | `policies` | Replaces the local daemon's permission policy rules with `rules`, each checked first: more than 256 rules, or a rule without a valid `action`, with an empty `tool`, a blank name in `agents`, or a field past its bound, refuses the whole request and changes nothing. Local front-ends only. Requires revision 56. |
 | `attach` | `Attach` | — | Turns the stream into a session pipe; see [Attach streams](#attach-streams). |
@@ -606,13 +609,14 @@ The fields a front-end usually needs:
 | `name`, `title` | The user's name for it, and the latest terminal title its program set. |
 | `conversation_id` | The agent's own conversation, stable across restarts. |
 | `busy`, `idle` | Printing on its own, as an agent at work does; nothing running in front of its program, as a shell at its prompt. |
-| `status`, `status_at` | Reconciled agent activity: `idle`, `working`, `compacting`, `waiting`, `done`, from hooks, terminal progress, the screen and supported log events, worked out in one place by the daemon running the session. Running subagents defer a parent's `done` until they finish. Empty when no status is known. |
+| `status`, `status_at` | Reconciled agent activity: `idle`, `working`, `compacting`, `waiting`, `done`, `error` (revision 68), from hooks, terminal progress, OSC 7501 program status, the screen and supported log events, worked out in one place by the daemon running the session. Running subagents defer a parent's `done` until they finish. Empty when no status is known. |
 | `turns` | The turns the agent has ended: work gone `idle` or `done`, its subagents' included. |
 | `state_seq`, `attention_seq`, `seen_seq` | `state_seq` numbers the changes to `status` and `approval`. `attention_seq` is the `state_seq` of the last change that asks for the user: a turn `done`, a `waiting`, a new `approval`. `seen_seq` is the attention a front-end said the user has looked at, with `see_session`. A front-end shows the session unread while `attention_seq` is past `seen_seq`, and tells the user of an `attention_seq` it had not seen before, so every front-end, on any node, shows the same. The numbers start again with the session's program (`started_at`). 0 from a daemon before revision 36. |
 | `controls` | What `configure_agent` may set of the agent (`AgentControls`: `modes`, as `Usage.permission_mode` names them, `models`, `efforts`, and `fast_mode` from revision 52); unset for an agent with none. |
 | `fast_mode` | Whether Codex Fast Mode (priority service tier) is currently enabled on this session; false when off, unsupported, or once the session ends. Controlled by `configure_agent.fast_mode`. Revision 52. |
 | `auth_error` | Provider authentication failure that ended the session's last turn on its host (`AuthError`: `kind`, `provider`, `summary`, `guidance`, `command`, `detected_at`); unset otherwise and cleared once a later turn starts or succeeds, or once the session ends. Revision 51. |
 | `goal` | The tracked long-running goal state of the session (`GoalStatus`: `source`, `status`, `reason`, `text`, `provider_status`, `observed_at`, `source_session_id`, `source_revision`, `can_edit`, `can_clear`); unset when none has been observed or once the session ends. Controlled by `goal_action`. Revision 51. |
+| `program_status` | Effective OSC 7501 Program Status Protocol record for the session (`ProgramStatus`: `state`, `id`, `kind`, `app`, `title`, `message`, `progress`, `updated_at`, `seq`; also carried on `Snapshot` field `8`); unset when none is active or once the session ends. Revision 68 (`RevisionProgramStatus`). |
 | `dialog` | A dialog of options the agent's terminal shows while it waits there on one no hook holds, as a folder's trust or a permission asked while nobody watched (`ScreenDialog`: `id`, `text`, `options`, `selected`, the option its cursor is on); unset otherwise. Answered by `answer_dialog`. |
 | `approval` | The tool call the agent waits to have approved: its `kind` and the `options` to allow it with (see Approvals). A question tool's (Claude Code's `AskUserQuestion`) carries its `questions` (`Question`: `question`, `header`, `options` of `label` and `description`, `multi_select`). |
 | `worktree` | The worktree made for it. |
@@ -1535,7 +1539,7 @@ Within version 2, the protocol changes by addition, as protobuf allows:
   daemon answers one it does not know with code `unsupported`.
 - **Features** (`Node.features`) name extensions a peer must speak before
   they are used on it. None are defined in version 2 yet.
-- **Revision** (`Node.revision`, `protocol.Revision`, currently 64) counts what
+- **Revision** (`Node.revision`, `protocol.Revision`, currently 68) counts what
   a build's daemon reports. A front-end that finds a daemon on a lower
   revision tells the user it is out of date, rather than leaving the newer
   parts blank. Bump it when a daemon starts reporting something a front-end

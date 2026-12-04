@@ -21,9 +21,9 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/decision"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/agent/shim"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/agent/usage"
@@ -186,8 +186,8 @@ type Daemon struct {
 	// lifecycle.go.
 	hookRuns hookRuns
 
-	shimBinary        string
-	shimBuildHash     string
+	coreBinary        string
+	coreBuildHash     string
 	reuseSidecarToken bool
 	shuttingDown      bool   // guarded by sessionMu; blocks new starts during --kill-sessions shutdown
 	hookBinary        string // the program agents run as their hook; see HookMain
@@ -364,13 +364,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	// Stage 1. Pin the helper executable under the directory lock. Embedded
 	// daemons and unit tests without a helper executable use direct sessions.
-	dst, hash, err := shim.PrepareBinary(run)
+	dst, hash, err := core.PrepareBinary(run)
 	if err != nil {
 		if !errors.Is(err, exec.ErrNotFound) || (hookProgram != "" && !d.mobile) {
 			return err
 		}
 	} else {
-		d.shimBinary, d.hookBinary, d.shimBuildHash = dst, dst, hash
+		d.coreBinary, d.hookBinary, d.coreBuildHash = dst, dst, hash
 	}
 
 	// Stage 2. Load all state consumed by session activation.
@@ -437,24 +437,24 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Stage 3. Recover controllers before collecting any credentials.
 	// Also scan the pre-unification $TMPDIR fallback directory if it already
 	// exists and is user-owned, so upgrading a running daemon with a long
-	// MAKO_HOME never strands live shims.
+	// MAKO_HOME never strands live cores.
 	legacyRun := ""
 	if cand := makoenv.LegacyRunDir(dir); cand != "" && cand != run && makoenv.IsSecureExistingDir(cand) {
 		legacyRun = cand
 	}
-	liveIDs, liveMetas, quarantine, err := d.reattachShimsWithLegacy(ctx, run, legacyRun)
+	liveIDs, liveMetas, quarantine, err := d.reattachCoresWithLegacy(ctx, run, legacyRun)
 	if err != nil {
 		return err
 	}
 
 	// Stage 4. Collect only artifacts without a surviving owner.
-	plan := newShimGCPlan(d.shimBuildHash, slices.Collect(maps.Keys(liveIDs)), liveMetas, quarantine)
+	plan := newCoreGCPlan(d.coreBuildHash, slices.Collect(maps.Keys(liveIDs)), liveMetas, quarantine)
 	if err := plan.run(run); err != nil {
-		d.log.Warn("shim artifact GC had errors", "err", err)
+		d.log.Warn("core artifact GC had errors", "err", err)
 	}
 	if legacyRun != "" {
 		if err := plan.run(legacyRun); err != nil {
-			d.log.Warn("legacy shim artifact GC had errors", "err", err)
+			d.log.Warn("legacy core artifact GC had errors", "err", err)
 		}
 	}
 	d.sweepPendingPromotions(ctx)
@@ -672,7 +672,7 @@ func (d *Daemon) closeShutdownSessions() (uint32, error) {
 	for id, owned := range ids {
 		if owned {
 			// closeSession waits for an in-flight launch and journals "closing"
-			// before issuing CLOSE, including for an unattached shim.
+			// before issuing CLOSE, including for an unattached core.
 			if err := d.closeSession(id); err != nil {
 				// A concurrent close or a failed start may have removed it.
 				_, saved := d.savedEntry(id)

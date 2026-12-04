@@ -28,7 +28,7 @@ The configuration directory holds `config.json` and the token file `ahp-token` o
    "ahp": { "listen": "127.0.0.1:8787" }
    ```
 
-2. Restart makod. A restart stops the agent sessions of that makod.
+2. Restart `makod` (`mako daemon restart`) so it reloads `config.json`. Running agent sessions stay alive under `mako-core` and reattach automatically.
 3. Read the token from `ahp-token` in the configuration directory. When makod starts the endpoint for the first time, it writes this file.
 4. Open the VS Code user file `settings.json` and add these entries. Use the token from step 3:
 

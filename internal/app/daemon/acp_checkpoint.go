@@ -11,7 +11,7 @@ import (
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
 	"github.com/ironpark/acp-go/router"
-	"github.com/ironpark/mako/internal/wire/shimwire"
+	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
 // router.Agent retains the typed initialization result. Keep the original JSON
@@ -180,30 +180,30 @@ func (b *acpBridge) checkpointTurnLocked() acpCheckpointTurn {
 // seq is the last RPC reflected in the bridge, independent of transport ACKs.
 // A bridge that cannot produce a complete snapshot returns the zero payload.
 // Use buildACPCheckpoint to propagate the cause when sending a checkpoint.
-func (b *acpBridge) captureACPCheckpoint(seq uint64) shimwire.ACPCheckpointPayload {
+func (b *acpBridge) captureACPCheckpoint(seq uint64) corewire.ACPCheckpointPayload {
 	p, _ := b.buildACPCheckpoint(seq)
 	return p
 }
 
 // The transport should use the checked form when sending the final checkpoint.
-func (b *acpBridge) buildACPCheckpoint(seq uint64) (shimwire.ACPCheckpointPayload, error) {
-	p := shimwire.ACPCheckpointPayload{Seq: seq, ProtocolVer: b.protoVersion, AgentSessID: b.acpSessionID}
+func (b *acpBridge) buildACPCheckpoint(seq uint64) (corewire.ACPCheckpointPayload, error) {
+	p := corewire.ACPCheckpointPayload{Seq: seq, ProtocolVer: b.protoVersion, AgentSessID: b.acpSessionID}
 	if p.AgentSessID == "" {
-		return shimwire.ACPCheckpointPayload{}, errors.New("ACP checkpoint missing agent session ID")
+		return corewire.ACPCheckpointPayload{}, errors.New("ACP checkpoint missing agent session ID")
 	}
 	var err error
 	if p.InitRaw, err = b.checkpointInitRaw(); err != nil {
-		return shimwire.ACPCheckpointPayload{}, err
+		return corewire.ACPCheckpointPayload{}, err
 	}
 	b.cfgMu.RLock()
 	defer b.cfgMu.RUnlock()
 	b.stateMu.Lock()
 	defer b.stateMu.Unlock()
 	if p.ControlState, err = json.Marshal(b.checkpointControlsLocked()); err != nil {
-		return shimwire.ACPCheckpointPayload{}, err
+		return corewire.ACPCheckpointPayload{}, err
 	}
 	if p.OpenTurnState, err = json.Marshal(b.checkpointTurnLocked()); err != nil {
-		return shimwire.ACPCheckpointPayload{}, err
+		return corewire.ACPCheckpointPayload{}, err
 	}
 	return p, nil
 }
@@ -211,7 +211,7 @@ func (b *acpBridge) buildACPCheckpoint(seq uint64) (shimwire.ACPCheckpointPayloa
 // Restore into a newly constructed bridge before admitting replay or attaching
 // its session. Decode in isolation so malformed checkpoints cannot leave the
 // destination partially initialized or produce duplicate transcript records.
-func (b *acpBridge) restoreACPCheckpoint(p shimwire.ACPCheckpointPayload) error {
+func (b *acpBridge) restoreACPCheckpoint(p corewire.ACPCheckpointPayload) error {
 	if p.AgentSessID == "" {
 		return errors.New("ACP checkpoint missing agent session ID")
 	}
