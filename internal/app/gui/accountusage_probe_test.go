@@ -3,6 +3,7 @@ package gui
 import (
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -49,8 +50,11 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 	m.AccountUsage.Open.Set(true)
 	p.Frame()
 	p.Tap("Project & session usage")
-	total := func(want string) func() bool {
-		return func() bool { _, ok := semNode(p, want); return ok }
+	waitTotal := func(what, want string) {
+		t.Helper()
+		if !p.WaitFor(func() bool { _, ok := semNode(p, want); return ok }, 5*time.Second) {
+			t.Fatalf("timed out waiting for %s (%q)", what, want)
+		}
 	}
 	refresh := func() {
 		btn, ok := p.FindRole(ggui.RoleButton, "Refresh")
@@ -60,7 +64,7 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 		p.Click(btn.Rect.Center())
 	}
 	refresh()
-	pump(t, "the refreshed totals", total("Loaded sessions total: 55k in · 0 out · $55.00"), p)
+	waitTotal("the refreshed totals", "Loaded sessions total: 55k in · 0 out · $55.00")
 
 	// The cheapest project is last, below the window, until scrolled to.
 	last, ok := semNode(p, "proj-9")
@@ -79,7 +83,7 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 	fd.usage["s9"] = &protocol.Usage{Input: 50000, CostUsd: 20}
 	fd.mu.Unlock()
 	m.loadChat("s9", m.chatState("s9"))
-	pump(t, "the chat's usage", total("Loaded sessions total: 104k in · 0 out · $74.00"), p)
+	waitTotal("the chat's usage", "Loaded sessions total: 104k in · 0 out · $74.00")
 
 	// Refresh reads the session with an open chat too.
 	fd.mu.Lock()
@@ -89,7 +93,7 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 		p.Scroll(ggui.Pt(320, 300), ggui.Pt(0, 120))
 	}
 	refresh()
-	pump(t, "the refresh of an open chat", total("Loaded sessions total: 114k in · 0 out · $84.00"), p)
+	waitTotal("the refresh of an open chat", "Loaded sessions total: 114k in · 0 out · $84.00")
 }
 
 func TestUsageRefreshEndsWithoutAWindow(t *testing.T) {

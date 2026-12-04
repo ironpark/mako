@@ -342,13 +342,8 @@ func TestInboxQuickReplyPreservesComposerAndWorksUnattached(t *testing.T) {
 	}
 	p.Click(sendBtn.Rect.Center())
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		p.Frame()
-		if len(fd.gotSends()) >= 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !p.WaitFor(func() bool { return len(fd.gotSends()) >= 1 }, 3*time.Second) {
+		t.Fatal("timed out waiting for Send RPC")
 	}
 	sends := fd.gotSends()
 	if len(sends) != 1 {
@@ -412,13 +407,8 @@ func TestInboxScreenDialogRendersAndAnswers(t *testing.T) {
 	}
 	p.Click(optBtn.Rect.Center())
 
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		p.Frame()
-		if len(fd.gotDialogs()) >= 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !p.WaitFor(func() bool { return len(fd.gotDialogs()) >= 1 }, 3*time.Second) {
+		t.Fatal("timed out waiting for AnswerDialog RPC")
 	}
 	dialogs := fd.gotDialogs()
 	if len(dialogs) != 1 {
@@ -468,13 +458,8 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 	})
 
 	c.Run()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		p.Frame()
-		if len(fd.gotApprovals()) >= 1 {
-			break
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !p.WaitFor(func() bool { return len(fd.gotApprovals()) >= 1 }, 3*time.Second) {
+		t.Fatal("timed out waiting for AnswerApproval RPC")
 	}
 	got := fd.gotApprovals()
 	if len(got) != 1 || got[0].GetSessionId() != "s3" || got[0].GetApprovalId() != "a3" {

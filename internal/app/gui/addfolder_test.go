@@ -171,8 +171,7 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 		t.Fatalf("space window missing Add a project menu button:\n%s", spaceProbe.Semantics().String())
 	}
 	spaceProbe.Click(plusBtn.Rect.Origin.Add(ggui.Pt(plusBtn.Rect.Size.W/2, plusBtn.Rect.Size.H/2)))
-	spaceProbe.Frame()
-	spaceProbe.Frame()
+	spaceProbe.Settle(time.Second)
 
 	addFolderItem, ok := spaceProbe.Semantics().Find(ggui.RoleMenuItem, T("Add folder…"))
 	if !ok {
@@ -239,9 +238,9 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 		t.Fatalf("expected enabled Browse… in space window, ok=%v disabled=%v", ok, browseBtn.Disabled)
 	}
 	spaceProbe.Click(browseBtn.Rect.Origin.Add(ggui.Pt(browseBtn.Rect.Size.W/2, browseBtn.Rect.Size.H/2)))
-	probeUntil(t, spaceProbe, "remote folder picker in space window", func() bool {
-		return ggui.Peek(m.Pick.On)
-	})
+	if !spaceProbe.WaitFor(func() bool { return ggui.Peek(m.Pick.On) }, 5*time.Second) {
+		t.Fatal("timed out waiting for remote folder picker in space window")
+	}
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
@@ -395,14 +394,16 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 		}
 
 		close(release)
-		probeUntil(t, p, "cancelled resolveHome callback delivery", func() bool {
+		if !p.WaitFor(func() bool {
 			select {
 			case <-done:
 				return true
 			default:
 				return false
 			}
-		})
+		}, 5*time.Second) {
+			t.Fatal("timed out waiting for cancelled resolveHome callback delivery")
+		}
 
 		if got := ggui.Peek(m.Prefs).Projects; len(got) != 0 {
 			t.Fatalf("cancelled resolveHome still added folder: %+v", got)
@@ -452,14 +453,16 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 		m.askAddFolder(existing)
 
 		close(release)
-		probeUntil(t, p, "stale resolveHome callback delivery", func() bool {
+		if !p.WaitFor(func() bool {
 			select {
 			case <-done:
 				return true
 			default:
 				return false
 			}
-		})
+		}, 5*time.Second) {
+			t.Fatal("timed out waiting for stale resolveHome callback delivery")
+		}
 
 		if got := ggui.Peek(m.Prefs).Projects; len(got) != 0 {
 			t.Fatalf("stale resolveHome mutated Prefs.Projects: %+v", got)
@@ -484,9 +487,9 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 		m.Proj.AddPath.Set("sub/dir/")
 		m.submitAddFolder()
 
-		probeUntil(t, p, "resolved folder added", func() bool {
-			return !ggui.Peek(m.Proj.AddOpen)
-		})
+		if !p.WaitFor(func() bool { return !ggui.Peek(m.Proj.AddOpen) }, 5*time.Second) {
+			t.Fatal("timed out waiting for resolved folder added")
+		}
 		if req := fd.lastRequest(); req == nil || req.GetPath() != "~/sub/dir" {
 			t.Fatalf("ListDir request = %+v, want path ~/sub/dir", req)
 		}
@@ -643,8 +646,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 		}
 		// Open the Select popup and verify the dropdown option itself refreshed.
 		p.Click(sel.Rect.Origin.Add(ggui.Pt(sel.Rect.Size.W/2, sel.Rect.Size.H/2)))
-		p.Frame()
-		p.Frame()
+		p.Settle(time.Second)
 		if _, ok := p.Semantics().Find(ggui.RoleOption, wantLabel); !ok {
 			t.Fatalf("%s: dropdown popup missing refreshed option %q:\n%s", step, wantLabel, p.Semantics().String())
 		}
@@ -686,8 +688,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	// 6. Delete SSH host -> falls back to self and removes deleted host from options.
 	m.SSHHosts.Set(nil)
 	m.Nodes.Set([]*protocol.Node{self})
-	p.Frame()
-	p.Frame()
+	p.Settle(time.Second)
 
 	if got := ggui.Peek(m.Proj.AddNode); got != "local-mac" {
 		t.Fatalf("after deleting SSH host: AddNode = %q, want local-mac", got)
@@ -697,8 +698,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 		t.Fatalf("after deleting SSH host: Node Select = (ok=%v, value=%q), want Mac", ok, sel.Value)
 	}
 	p.Click(sel.Rect.Origin.Add(ggui.Pt(sel.Rect.Size.W/2, sel.Rect.Size.H/2)))
-	p.Frame()
-	p.Frame()
+	p.Settle(time.Second)
 	if _, ok := p.Semantics().Find(ggui.RoleOption, "H100 Cluster (SSH · offline)"); ok {
 		t.Fatalf("deleted SSH host remained selectable in dropdown:\n%s", p.Semantics().String())
 	}
@@ -772,9 +772,11 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 	}, func(dir string) {
 		pickedA = dir
 	})
-	probeUntil(t, p, "window A picker opens", func() bool {
+	if !p.WaitFor(func() bool {
 		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
-	})
+	}, 5*time.Second) {
+		t.Fatal("timed out waiting for window A picker opens")
+	}
 
 	// 1. Window B attempts to open for an older daemon: canTransfer fails
 	// without disturbing Window A's open picker or its done callback.
@@ -810,9 +812,11 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 	m.pickFolderOver("sp-lab", nil, func() { restoredA++ }, "ssh:gpu1", "", func(why string) {
 		t.Errorf("unexpected window A fail on reopen: %s", why)
 	}, func(string) {})
-	probeUntil(t, p, "window A picker reopens", func() bool {
+	if !p.WaitFor(func() bool {
 		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
-	})
+	}, 5*time.Second) {
+		t.Fatal("timed out waiting for window A picker reopens")
+	}
 
 	// 2. Window B preempts with a reachable node whose resolveHome blocks and
 	// then fails: Pick.On must become false immediately before Owner changes
@@ -841,9 +845,9 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 	}
 	close(ch)
 
-	probeUntil(t, p, "window B resolveHome failure", func() bool {
-		return failedB2 != ""
-	})
+	if !p.WaitFor(func() bool { return failedB2 != "" }, 5*time.Second) {
+		t.Fatal("timed out waiting for window B resolveHome failure")
+	}
 	if ggui.Peek(m.Pick.On) {
 		t.Fatal("Pick.On must stay false after resolveHome abort")
 	}
@@ -979,9 +983,11 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 		t.Fatalf("expected enabled Browse… in space window, ok=%v disabled=%v", ok, browseBtn.Disabled)
 	}
 	spaceProbe.Click(browseBtn.Rect.Origin.Add(ggui.Pt(browseBtn.Rect.Size.W/2, browseBtn.Rect.Size.H/2)))
-	probeUntil(t, spaceProbe, "space window remote picker opens", func() bool {
+	if !spaceProbe.WaitFor(func() bool {
 		return ggui.Peek(m.Pick.On) && ggui.Peek(m.Pick.Owner) == "sp-lab"
-	})
+	}, 5*time.Second) {
+		t.Fatal("timed out waiting for space window remote picker opens")
+	}
 
 	m.openAddProjectFolder("")
 	m.Proj.AddPath.Set("/local/keep")

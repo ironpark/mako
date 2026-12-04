@@ -36,3 +36,6 @@ generic_name = "Coding Agent Manager"
 categories = ["Development"]
 maintainer = "ironpark <ironpark@users.noreply.github.com>"
 homepage = "https://github.com/ironpark/mako"
+
+[i18n]
+funcs = ["gui.T", "gui.Tf", "blockview.T", "blockview.Tf", "i18n.T", "i18n.Tf", "i18n.N"]

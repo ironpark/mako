@@ -29,7 +29,7 @@ type Language struct {
 // no translations.
 var Languages = []Language{
 	{"en", "English", nil},
-	{"ko", "한국어", catalogKo},
+	{"ko", "한국어", catalogKo.Messages},
 }
 
 // Catalog is a language's translations, and whether the window has it.

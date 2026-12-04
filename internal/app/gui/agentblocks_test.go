@@ -3,6 +3,7 @@ package gui
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -72,8 +73,8 @@ func TestAgentBlockFrame(t *testing.T) {
 			&protocol.BlockUpdate{SessionId: "1a2b3c4d5e6f", Agent: "claude", State: protocol.PluginRunning, Tree: tree}, newBlockForm())
 	}, ggui.Sz(400, 300))
 	defer p.Close()
-	for range 3 {
-		p.Frame()
+	if !p.Settle(time.Second) {
+		t.Fatal("agent block frame did not settle")
 	}
 	sem := p.Semantics().String()
 	for _, want := range []string{"Order", "Agent", "claude · 1a2b3c4d", "Send"} {

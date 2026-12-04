@@ -39,7 +39,9 @@ func TestTabsEaseInAndOutOfTheirBar(t *testing.T) {
 	if mid := x("third"); mid >= third || mid <= second {
 		t.Fatalf("halfway through closing the tab before it, third is at %v; want between %v and %v", mid, second, third)
 	}
-	p.Advance(tabEaseDuration)
+	if !p.Settle(time.Second) {
+		t.Fatal("closing tab animation did not settle")
+	}
 	if end := x("third"); end != second {
 		t.Fatalf("once closed, third is at %v; want %v, where second was", end, second)
 	}
@@ -51,7 +53,9 @@ func TestTabsEaseInAndOutOfTheirBar(t *testing.T) {
 	if at := x(T("New session…")); at > plus+20 {
 		t.Fatalf("a tab opened pushed the + from %v to %v at once", plus, at)
 	}
-	p.Advance(tabEaseDuration * 2)
+	if !p.Settle(time.Second) {
+		t.Fatal("opening tab animation did not settle")
+	}
 	if at := x(T("New session…")); at < plus+60 {
 		t.Fatalf("once the opened tab has grown, the + is at %v from %v", at, plus)
 	}
@@ -132,13 +136,13 @@ func TestTabBarKeepsItsScrollAsItsTabsChange(t *testing.T) {
 	before := x("tab c")
 	c, _ := p.Find("tab c")
 	p.Scroll(c.Center(), ggui.Pt(-3, 0))
-	p.Advance(time.Second)
+	p.Settle(time.Second)
 	scrolled := x("tab c")
 	if scrolled >= before-50 {
 		t.Fatalf("scrolling the bar moved tab c from %v to %v", before, scrolled)
 	}
 	m.closeTab("l")
-	p.Advance(time.Second)
+	p.Settle(time.Second)
 	if got := x("tab c"); got != scrolled {
 		t.Fatalf("closing a tab out of sight moved tab c from %v to %v", scrolled, got)
 	}
@@ -156,7 +160,7 @@ func TestReplaceTabKeepsFullWidthWithoutDisappearing(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	defer p.Close()
-	p.Advance(tabEaseDuration * 2)
+	p.Settle(time.Second)
 
 	before, ok := p.Find(T("New session"))
 	if !ok || before.Rect.Size.W < 40 {
@@ -222,7 +226,7 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	defer p.Close()
-	p.Advance(tabEaseDuration * 2)
+	p.Settle(time.Second)
 
 	if m.tabEases[paneRef{Key: keyA, GroupID: 1}] == nil {
 		t.Fatal("expected tabEase entry for keyA before switching")
@@ -234,8 +238,7 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 		t.Fatal("stale tabEase entry for keyA survived showLayout(keyB)")
 	}
 	m.showTab("b1")
-	p.Frame()
-	p.Advance(tabEaseDuration * 2)
+	p.Settle(time.Second)
 	if m.tabEases[paneRef{Key: keyB, GroupID: 1}] == nil {
 		t.Fatal("expected tabEase entry for keyB after rendering")
 	}
@@ -284,7 +287,7 @@ func TestTabEasePrunedWhenSplitPaneCloses(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	defer p.Close()
-	p.Advance(tabEaseDuration * 2)
+	p.Settle(time.Second)
 
 	ref1 := paneRef{Key: m.ws.layoutKey, GroupID: pane1}
 	ref2 := paneRef{Key: m.ws.layoutKey, GroupID: pane2}

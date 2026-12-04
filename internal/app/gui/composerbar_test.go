@@ -583,13 +583,8 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 
 		// Click OFF -> sends ConfigureAgent{FastMode: true} and updates session immediately.
 		p.Click(fastBtn.Rect.Center())
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			p.Frame()
-			if len(gotReqs()) >= 1 && m.Sessions.Get()[0].GetFastMode() {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !p.WaitFor(func() bool { return len(gotReqs()) >= 1 && m.Sessions.Get()[0].GetFastMode() }, 3*time.Second) {
+			t.Fatalf("timed out waiting for FastMode=true; reqs=%v", gotReqs())
 		}
 		reqs := gotReqs()
 		if len(reqs) != 1 || reqs[0].FastMode == nil || !reqs[0].GetFastMode() || reqs[0].GetSessionId() != "s" {
@@ -602,13 +597,8 @@ func TestComposerBarCodexFastMode(t *testing.T) {
 		// Click ON -> sends ConfigureAgent{FastMode: false} and updates session immediately.
 		fastBtn, _ = p.Semantics().Find(ggui.RoleButton, "Fast mode")
 		p.Click(fastBtn.Rect.Center())
-		deadline = time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			p.Frame()
-			if len(gotReqs()) >= 2 && !m.Sessions.Get()[0].GetFastMode() {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !p.WaitFor(func() bool { return len(gotReqs()) >= 2 && !m.Sessions.Get()[0].GetFastMode() }, 3*time.Second) {
+			t.Fatalf("timed out waiting for FastMode=false; reqs=%v", gotReqs())
 		}
 		reqs = gotReqs()
 		if len(reqs) != 2 || reqs[1].FastMode == nil || reqs[1].GetFastMode() {
@@ -873,13 +863,8 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 			t.Fatalf("expected Gemini 4 Carbon in agy model menu:\n%s", sem.String())
 		}
 		p.Click(carbonItem.Rect.Center())
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			p.Frame()
-			if len(gotReqs()) >= 1 {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !p.WaitFor(func() bool { return len(gotReqs()) >= 1 }, 3*time.Second) {
+			t.Fatal("timed out waiting for ConfigureAgent RPC")
 		}
 		reqs := gotReqs()
 		if len(reqs) != 1 || reqs[0].GetModel() != "gemini-4-carbon" || reqs[0].GetSessionId() != "s" {
@@ -1125,13 +1110,8 @@ func TestComposerBarEffortSliderPopover(t *testing.T) {
 
 		// Releasing commits once with Effort="xhigh".
 		p.Release(ggui.Pt(endX, midY))
-		deadline := time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			p.Frame()
-			if len(gotReqs()) >= 1 {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !p.WaitFor(func() bool { return len(gotReqs()) >= 1 }, 3*time.Second) {
+			t.Fatal("timed out waiting for drag-commit ConfigureAgent RPC")
 		}
 		reqs := gotReqs()
 		if len(reqs) != 1 || reqs[0].GetEffort() != "xhigh" {
@@ -1144,13 +1124,8 @@ func TestComposerBarEffortSliderPopover(t *testing.T) {
 			t.Fatalf("missing Low tick button:\n%s", p.Semantics().String())
 		}
 		p.Click(lowTick.Rect.Center())
-		deadline = time.Now().Add(3 * time.Second)
-		for time.Now().Before(deadline) {
-			p.Frame()
-			if len(gotReqs()) >= 2 {
-				break
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !p.WaitFor(func() bool { return len(gotReqs()) >= 2 }, 3*time.Second) {
+			t.Fatal("timed out waiting for tick-click ConfigureAgent RPC")
 		}
 		reqs = gotReqs()
 		if len(reqs) != 2 || reqs[1].GetEffort() != "low" {
