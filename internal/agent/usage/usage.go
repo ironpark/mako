@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -24,6 +25,7 @@ const (
 	defaultCacheTTL      = 2 * time.Minute
 	defaultErrorCacheTTL = 30 * time.Second
 	defaultHTTPTimeout   = 15 * time.Second
+	defaultFetchTimeout  = 25 * time.Second
 )
 
 // AgentSpec describes one installed agent whose account quota should be queried.
@@ -35,14 +37,27 @@ type AgentSpec struct {
 }
 
 type cacheEntry struct {
-	usage     *protocol.AgentAccountUsage
-	expiresAt time.Time
+	accountKeyHash string
+	usage          *protocol.AgentAccountUsage
+	expiresAt      time.Time
+	lastGood       *protocol.AgentAccountUsage // last clean "available" snapshot
+	lastGoodAt     time.Time
+	apiFetchedAt   time.Time // last time an upstream API/CLI call returned "available"
+}
+
+type inflightCall struct {
+	done    chan struct{}
+	cancel  context.CancelFunc
+	waiters int
+	res     *protocol.AgentAccountUsage
 }
 
 // Collector queries and caches account-level usage across agents.
 type Collector struct {
 	HTTPClient         *http.Client
 	CacheTTL           time.Duration
+	MaxStaleAge        time.Duration
+	CachePath          string // optional path for 0600 disk-persisted cache
 	Now                func() time.Time
 	RunCommand         func(ctx context.Context, bin string, args []string, env map[string]string) ([]byte, error)
 	ReadClaudeKeychain func(ctx context.Context, service, account string) (string, error)
@@ -50,16 +65,23 @@ type Collector struct {
 	CodexEndpoint      string
 
 	mu                 sync.Mutex
+	diskLoaded         bool
+	lastDiskSave       time.Time
 	cache              map[string]cacheEntry
 	claudeLimitedUntil map[string]time.Time
+	sessionLimits      map[string]sessionLimitObs
+	inflight           map[string]*inflightCall
+
+	saveMu sync.Mutex // serializes disk writes outside mu
 }
 
 // NewCollector returns a Collector with default HTTP timeouts and cache TTL.
 func NewCollector() *Collector {
 	return &Collector{
-		HTTPClient: &http.Client{Timeout: defaultHTTPTimeout},
-		CacheTTL:   defaultCacheTTL,
-		Now:        time.Now,
+		HTTPClient:  &http.Client{Timeout: defaultHTTPTimeout},
+		CacheTTL:    defaultCacheTTL,
+		MaxStaleAge: defaultMaxStaleAge,
+		Now:         time.Now,
 	}
 }
 
@@ -115,49 +137,247 @@ func (c *Collector) Collect(ctx context.Context, specs []AgentSpec, refresh bool
 }
 
 func (c *Collector) collectOne(ctx context.Context, spec AgentSpec, refresh bool) *protocol.AgentAccountUsage {
-	key := cacheKeyForSpec(spec)
+	if !isSupportedUsageAgent(spec.Name) {
+		return nil
+	}
+	keyHash := sha256Hex(cacheKeyForSpec(spec))
+	acctHash := accountKeyHash(spec.Name, spec.Env)
 	now := c.now()
+	ttl := c.cacheTTL()
+
+	c.mu.Lock()
+	c.ensureLoadedLocked()
+
 	if !refresh {
-		c.mu.Lock()
-		entry, ok := c.cache[key]
-		c.mu.Unlock()
-		if ok && now.Before(entry.expiresAt) {
-			return proto.CloneOf(entry.usage)
+		entry, ok := c.cache[keyHash]
+		if ok && entry.usage != nil && now.Before(entry.expiresAt) {
+			res := proto.CloneOf(entry.usage)
+			if res.GetStatus() == "available" {
+				if obs, hasObs := c.sessionLimits[acctHash]; hasObs {
+					overlaySessionLimits(res, obs)
+				}
+			}
+			c.mu.Unlock()
+			return res
+		}
+		// If we have a recent API snapshot (preserving Plan/Credits/grouped
+		// buckets) and a live session reported fresher limits within CacheTTL,
+		// overlay them without making another upstream API/CLI call.
+		if ok && entry.lastGood != nil && (entry.apiFetchedAt.IsZero() || now.Sub(entry.apiFetchedAt) < maxOverlayRefreshAge) {
+			if obs, hasObs := c.sessionLimits[acctHash]; hasObs && now.Sub(obs.observedAt) < ttl {
+				merged := proto.CloneOf(entry.lastGood)
+				if overlaySessionLimits(merged, obs) {
+					entry.lastGood = proto.CloneOf(merged)
+					entry.lastGoodAt = obs.observedAt
+					entry.usage = proto.CloneOf(merged)
+					entry.expiresAt = obs.observedAt.Add(ttl)
+					entry.accountKeyHash = acctHash
+					c.cache[keyHash] = entry
+					c.mu.Unlock()
+					return merged
+				}
+			}
 		}
 	}
 
-	var res *protocol.AgentAccountUsage
-	switch spec.Name {
-	case "claude":
-		res = c.collectClaude(ctx, spec)
-	case "codex":
-		res = c.collectCodex(ctx, spec)
-	case "agy":
-		res = c.collectAgy(ctx, spec)
-	default:
+	if ctx.Err() != nil {
+		c.mu.Unlock()
 		return nil
-	}
-	if res == nil {
-		return nil
-	}
-	if res.FetchedAt == 0 {
-		res.FetchedAt = c.now().Unix()
 	}
 
-	ttl := c.cacheTTL()
-	if res.Status == "error" && ttl > defaultErrorCacheTTL {
-		ttl = defaultErrorCacheTTL
+	// Singleflight: join an already in-flight upstream fetch for this cache key.
+	if call := c.inflight[keyHash]; call != nil {
+		call.waiters++
+		c.mu.Unlock()
+		return c.waitInflight(ctx, call)
 	}
+
+	fctx, fcancel := context.WithTimeout(context.WithoutCancel(ctx), defaultFetchTimeout)
+	call := &inflightCall{
+		done:    make(chan struct{}),
+		cancel:  fcancel,
+		waiters: 1,
+	}
+	if c.inflight == nil {
+		c.inflight = map[string]*inflightCall{}
+	}
+	c.inflight[keyHash] = call
+	c.mu.Unlock()
+
+	go c.runInflight(fctx, call, spec, keyHash, acctHash)
+	return c.waitInflight(ctx, call)
+}
+
+func (c *Collector) waitInflight(ctx context.Context, call *inflightCall) *protocol.AgentAccountUsage {
+	select {
+	case <-call.done:
+		return proto.CloneOf(call.res)
+	case <-ctx.Done():
+		c.mu.Lock()
+		call.waiters--
+		shouldCancel := call.waiters == 0
+		c.mu.Unlock()
+		if shouldCancel {
+			call.cancel()
+		}
+		return nil
+	}
+}
+
+func (c *Collector) runInflight(fctx context.Context, call *inflightCall, spec AgentSpec, keyHash, acctHash string) {
+	defer call.cancel()
+
+	var raw *protocol.AgentAccountUsage
+	switch spec.Name {
+	case "claude":
+		raw = c.collectClaude(fctx, spec)
+	case "codex":
+		raw = c.collectCodex(fctx, spec)
+	case "agy":
+		raw = c.collectAgy(fctx, spec)
+	}
+
+	var diskBytes []byte
+	var shouldSave bool
+
 	c.mu.Lock()
+	abandoned := fctx.Err() != nil && call.waiters == 0
+	if !abandoned && raw != nil {
+		res, save := c.finalizeResultLocked(spec, keyHash, acctHash, raw)
+		call.res = res
+		if save {
+			diskBytes, shouldSave = c.snapshotDiskLocked(c.now())
+		}
+	}
+	if c.inflight[keyHash] == call {
+		delete(c.inflight, keyHash)
+	}
+	c.mu.Unlock()
+
+	if shouldSave {
+		c.writeDisk(diskBytes)
+	}
+	close(call.done)
+}
+
+// finalizeResultLocked updates cache, lastGood, live-session overlays, and
+// stale-on-error fallback for a completed upstream fetch. Caller holds c.mu.
+func (c *Collector) finalizeResultLocked(spec AgentSpec, keyHash, acctHash string, raw *protocol.AgentAccountUsage) (*protocol.AgentAccountUsage, bool) {
+	now := c.now()
+	if raw.FetchedAt == 0 {
+		raw.FetchedAt = now.Unix()
+	}
+	ttl := c.cacheTTL()
+	errTTL := min(ttl, defaultErrorCacheTTL)
+	maxStale := c.maxStaleAge()
+
 	if c.cache == nil {
 		c.cache = map[string]cacheEntry{}
 	}
-	c.cache[key] = cacheEntry{
-		usage:     proto.CloneOf(res),
-		expiresAt: c.now().Add(ttl),
+	prev := c.cache[keyHash]
+	entry := cacheEntry{
+		accountKeyHash: acctHash,
+		lastGood:       prev.lastGood,
+		lastGoodAt:     prev.lastGoodAt,
+		apiFetchedAt:   prev.apiFetchedAt,
 	}
-	c.mu.Unlock()
-	return res
+
+	obs, hasObs := c.sessionLimits[acctHash]
+	freshObs := hasObs && now.Sub(obs.observedAt) < ttl
+	usableObs := hasObs && now.Sub(obs.observedAt) <= maxStale
+	usableLastGood := entry.lastGood != nil && (entry.lastGoodAt.IsZero() || now.Sub(entry.lastGoodAt) <= maxStale)
+
+	switch raw.GetStatus() {
+	case "available":
+		clean := proto.CloneOf(raw)
+		if hasObs {
+			overlaySessionLimits(clean, obs)
+		}
+		entry.lastGood = proto.CloneOf(clean)
+		entry.lastGoodAt = now
+		entry.apiFetchedAt = now
+		entry.usage = proto.CloneOf(clean)
+		entry.expiresAt = now.Add(ttl)
+		c.cache[keyHash] = entry
+		return clean, true
+
+	case "error":
+		var out *protocol.AgentAccountUsage
+		switch {
+		case usableLastGood:
+			out = proto.CloneOf(entry.lastGood)
+			if usableObs {
+				overlaySessionLimits(out, obs)
+			}
+			out.Status = "available"
+			out.Detail = formatStaleDetail(out.GetDetail(), raw.GetDetail())
+		case usableObs && !usesCustomEndpoint(spec.Name, spec.Env):
+			out = synthesizeFromSessionLimits(spec.Name, obs, formatSessionFallbackDetail(raw.GetDetail()))
+		default:
+			out = proto.CloneOf(raw)
+		}
+		entry.usage = proto.CloneOf(out)
+		entry.expiresAt = now.Add(errTTL)
+		c.cache[keyHash] = entry
+		return out, true
+
+	default: // "unavailable"
+		// If a live session for this exact non-custom account is actively
+		// reporting limits right now, prefer it over missing local credentials
+		// (for example locked keychain or headless credential storage), unless
+		// the upstream explicitly rejected auth or uses a custom endpoint.
+		if freshObs && !usesCustomEndpoint(spec.Name, spec.Env) && !isExplicitAuthOrEndpointUnavailable(raw.GetDetail()) {
+			out := synthesizeFromSessionLimits(spec.Name, obs, "From active session")
+			entry.usage = proto.CloneOf(out)
+			entry.expiresAt = now.Add(errTTL)
+			c.cache[keyHash] = entry
+			return out, true
+		}
+		// Signed out, rejected (401/403), expired token, or custom endpoint:
+		// clear lastGood so stale data from a prior sign-in is never shown.
+		entry.lastGood = nil
+		entry.lastGoodAt = time.Time{}
+		entry.apiFetchedAt = time.Time{}
+		entry.usage = proto.CloneOf(raw)
+		entry.expiresAt = now.Add(ttl)
+		c.cache[keyHash] = entry
+		return proto.CloneOf(raw), true
+	}
+}
+
+func isExplicitAuthOrEndpointUnavailable(detail string) bool {
+	d := strings.ToLower(strings.TrimSpace(detail))
+	for _, marker := range []string{
+		"custom", "bedrock", "vertex", "rejected", "expired", "not installed",
+	} {
+		if strings.Contains(d, marker) {
+			return true
+		}
+	}
+	return false
+}
+
+func formatStaleDetail(baseDetail, errDetail string) string {
+	errDetail = strings.TrimSpace(errDetail)
+	baseDetail = strings.TrimSpace(baseDetail)
+	if errDetail == "" {
+		if baseDetail != "" {
+			return fmt.Sprintf("Cached snapshot (%s)", baseDetail)
+		}
+		return "Cached snapshot"
+	}
+	if baseDetail != "" {
+		return fmt.Sprintf("Cached snapshot (%s) · %s", errDetail, baseDetail)
+	}
+	return fmt.Sprintf("Cached snapshot (%s)", errDetail)
+}
+
+func formatSessionFallbackDetail(errDetail string) string {
+	errDetail = strings.TrimSpace(errDetail)
+	if errDetail == "" {
+		return "From active session"
+	}
+	return fmt.Sprintf("From active session (%s)", errDetail)
 }
 
 func cacheKeyForSpec(spec AgentSpec) string {

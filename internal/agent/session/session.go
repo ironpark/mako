@@ -74,6 +74,9 @@ type Spec struct {
 	// OnResumeHint, if set, is invoked outside s.mu whenever OSC 7577 updates
 	// or clears the session's program resume hint.
 	OnResumeHint func(*resume.Hint)
+	// OnUsageReport, if set, is invoked outside s.mu whenever Report records
+	// one or more account rate-limit windows for this session.
+	OnUsageReport func(*protocol.Usage)
 	// InitialResumeHint seeds the session's OSC 7577 parser/state when a
 	// restored or reattached session already has a persisted hint, so a
 	// subsequent clear sequence propagates cleanly.
@@ -863,7 +866,6 @@ func (s *Session) ReportLogAuthError(id string, err *protocol.AuthError, errAt, 
 // last one said; fields the newer report names replace the previous values.
 func (s *Session) Report(u *protocol.Usage) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.reported == nil {
 		s.reported = &protocol.Usage{}
 	}
@@ -871,6 +873,11 @@ func (s *Session) Report(u *protocol.Usage) {
 	if u != nil && u.FastMode != nil && s.state != protocol.StateExited && s.fastMode != *u.FastMode {
 		s.fastMode = *u.FastMode
 		s.changedLocked()
+	}
+	onUsage := s.spec.OnUsageReport
+	s.mu.Unlock()
+	if onUsage != nil && u != nil && len(u.GetLimits()) > 0 {
+		onUsage(proto.CloneOf(u))
 	}
 }
 

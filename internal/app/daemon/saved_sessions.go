@@ -1070,6 +1070,7 @@ func (d *Daemon) startSessionWithParent(ctx context.Context, id string, req *pro
 	spec.Command, spec.Shown, spec.Env = launch.Command, launch.Shown, launch.Env
 	spec.WorkDir = resumeWorkDir
 	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(id, h) }
+	spec.OnUsageReport = d.sessionUsageReporter(req.GetAgent(), launch.Env, launch.Sandbox)
 	spec.InitialResumeHint = appliedHint.Clone()
 	spec.Restored = appliedHint != nil
 	s, err := session.Start(spec)

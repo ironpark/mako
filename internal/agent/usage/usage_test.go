@@ -7,10 +7,14 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestCollectAgyUsage(t *testing.T) {
@@ -188,19 +192,38 @@ func TestCollectClaudeUsageReconcilesLimitsAndHandles429(t *testing.T) {
 		t.Fatalf("surface limit = %+v", acc.GetLimits()[3])
 	}
 
-	// 429 triggers Retry-After backoff so subsequent refresh does not hit server until expired.
+	// 429 triggers Retry-After backoff, preserves the last good snapshot as
+	// stale fallback, and suppresses subsequent HTTP hits until expired.
 	return429.Store(true)
 	res2 := c.Collect(t.Context(), []AgentSpec{{Name: "claude", Env: map[string]string{}}}, true)
-	if res2.GetAccounts()[0].GetStatus() != "error" || !strings.Contains(res2.GetAccounts()[0].GetDetail(), "429") {
-		t.Fatalf("expected 429 error, got %+v", res2.GetAccounts()[0])
+	acc2 := res2.GetAccounts()[0]
+	if acc2.GetStatus() != "available" || len(acc2.GetLimits()) != 4 || acc2.GetPlan() != "Max 5x" {
+		t.Fatalf("expected stale available snapshot on 429, got %+v", acc2)
+	}
+	if !strings.Contains(acc2.GetDetail(), "Cached snapshot") || !strings.Contains(acc2.GetDetail(), "429") {
+		t.Fatalf("expected cached 429 detail, got %q", acc2.GetDetail())
 	}
 	hitsAfter429 := hitCount.Load()
 	res3 := c.Collect(t.Context(), []AgentSpec{{Name: "claude", Env: map[string]string{}}}, true)
 	if hitCount.Load() != hitsAfter429 {
 		t.Fatalf("expected backoff to suppress HTTP request, hits went %d -> %d", hitsAfter429, hitCount.Load())
 	}
-	if !strings.Contains(res3.GetAccounts()[0].GetDetail(), "Rate limited") {
-		t.Fatalf("expected rate-limited detail, got %+v", res3.GetAccounts()[0])
+	acc3 := res3.GetAccounts()[0]
+	if acc3.GetStatus() != "available" || len(acc3.GetLimits()) != 4 {
+		t.Fatalf("expected stale available snapshot during cooldown, got %+v", acc3)
+	}
+	if !strings.Contains(acc3.GetDetail(), "Rate limited") || strings.Count(acc3.GetDetail(), "Cached snapshot") != 1 {
+		t.Fatalf("expected single non-nested cached rate-limited detail, got %q", acc3.GetDetail())
+	}
+
+	// Without any prior good snapshot, 429 still reports Status == "error".
+	cold := NewCollector()
+	cold.Now = func() time.Time { return now }
+	cold.ClaudeEndpoint = srv.URL
+	cold.ReadClaudeKeychain = c.ReadClaudeKeychain
+	coldRes := cold.Collect(t.Context(), []AgentSpec{{Name: "claude", Env: map[string]string{}}}, true)
+	if coldRes.GetAccounts()[0].GetStatus() != "error" || !strings.Contains(coldRes.GetAccounts()[0].GetDetail(), "429") {
+		t.Fatalf("expected raw 429 error on cold cache, got %+v", coldRes.GetAccounts()[0])
 	}
 }
 
@@ -252,4 +275,344 @@ func TestCollectCodexUsageAndCredits(t *testing.T) {
 	if acc.GetLimits()[2].GetGroup() != "Code review" || acc.GetLimits()[2].GetUsed() != 5 {
 		t.Fatalf("code review limit = %+v", acc.GetLimits()[2])
 	}
+}
+
+func TestDiskCachePersistsSnapshotsAndClaudeCooldown(t *testing.T) {
+	cachePath := filepath.Join(t.TempDir(), "account-usage.json")
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+
+	var claudeHits, agyHits atomic.Int32
+	var return429 atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		claudeHits.Add(1)
+		if return429.Load() {
+			w.Header().Set("Retry-After", "180")
+			w.WriteHeader(http.StatusTooManyRequests)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"five_hour": map[string]any{"utilization": 42.0, "resets_at": "2026-12-04T15:00:00Z"},
+		})
+	}))
+	defer srv.Close()
+
+	makeCollector := func() *Collector {
+		c := NewCollector()
+		c.CachePath = cachePath
+		c.Now = func() time.Time { return now }
+		c.ClaudeEndpoint = srv.URL
+		c.ReadClaudeKeychain = func(context.Context, string, string) (string, error) {
+			return `{"claudeAiOauth":{"accessToken":"secret-disk-token","subscriptionType":"pro"}}`, nil
+		}
+		c.RunCommand = func(_ context.Context, _ string, _ []string, _ map[string]string) ([]byte, error) {
+			agyHits.Add(1)
+			return []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"g-5h","name":"5h","window":"5h","remaining_fraction":0.75,"reset_time":"2026-12-04T15:00:00Z"}]}]}}}`), nil
+		}
+		return c
+	}
+
+	specs := []AgentSpec{
+		{Name: "claude", Env: map[string]string{"CLAUDE_CONFIG_DIR": "/tmp/claude-disk-test"}},
+		{Name: "agy", Program: "/usr/local/bin/agy", Env: map[string]string{"ANTIGRAVITY_HOME": "/tmp/agy-disk-test"}},
+	}
+
+	c1 := makeCollector()
+	_ = c1.Collect(t.Context(), specs, false)
+	if claudeHits.Load() != 1 || agyHits.Load() != 1 {
+		t.Fatalf("initial hits: claude=%d agy=%d, want 1/1", claudeHits.Load(), agyHits.Load())
+	}
+
+	// Trigger Claude 429 so cooldown is persisted alongside lastGood.
+	return429.Store(true)
+	_ = c1.Collect(t.Context(), specs[:1], true)
+	if claudeHits.Load() != 2 {
+		t.Fatalf("claude hits = %d, want 2", claudeHits.Load())
+	}
+
+	// Verify file permissions (0600) and no raw OAuth token on disk.
+	info, err := os.Stat(cachePath)
+	if err != nil {
+		t.Fatalf("Stat(%s): %v", cachePath, err)
+	}
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+		t.Fatalf("cache file mode = %o, want 0600", info.Mode().Perm())
+	}
+	raw, err := os.ReadFile(cachePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "secret-disk-token") {
+		t.Fatalf("raw OAuth token leaked into disk cache:\n%s", raw)
+	}
+
+	// Simulate daemon restart: brand-new Collector loads fresh Agy entry and
+	// Claude cooldown + lastGood without hitting upstream.
+	now = now.Add(45 * time.Second) // past Claude 30s error TTL, still inside 180s Retry-After and Agy 2m TTL
+	c2 := makeCollector()
+	res := c2.Collect(t.Context(), specs, false)
+	if claudeHits.Load() != 2 {
+		t.Fatalf("restarted collector ignored persisted 429 cooldown (hits=%d)", claudeHits.Load())
+	}
+	if agyHits.Load() != 1 {
+		t.Fatalf("restarted collector ignored persisted Agy cache (hits=%d)", agyHits.Load())
+	}
+	if len(res.GetAccounts()) != 2 {
+		t.Fatalf("accounts len = %d, want 2", len(res.GetAccounts()))
+	}
+	claudeAcc := res.GetAccounts()[0]
+	if claudeAcc.GetStatus() != "available" || len(claudeAcc.GetLimits()) != 1 || claudeAcc.GetLimits()[0].GetUsed() != 42 {
+		t.Fatalf("claude persisted stale fallback = %+v", claudeAcc)
+	}
+	if !strings.Contains(claudeAcc.GetDetail(), "Rate limited") {
+		t.Fatalf("expected rate-limited detail after restart, got %q", claudeAcc.GetDetail())
+	}
+	agyAcc := res.GetAccounts()[1]
+	if agyAcc.GetStatus() != "available" || len(agyAcc.GetLimits()) != 1 || agyAcc.GetLimits()[0].GetUsed() != 25 {
+		t.Fatalf("agy persisted cache = %+v", agyAcc)
+	}
+}
+
+func TestSingleflightCoalescesConcurrentRequestsAndHandlesCallerCancel(t *testing.T) {
+	var runs atomic.Int32
+	started := make(chan struct{})
+	release := make(chan struct{})
+	var startOnce sync.Once
+
+	c := NewCollector()
+	c.RunCommand = func(ctx context.Context, _ string, _ []string, _ map[string]string) ([]byte, error) {
+		runs.Add(1)
+		startOnce.Do(func() { close(started) })
+		select {
+		case <-release:
+			return []byte(`{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini","buckets":[{"id":"g-5h","name":"5h","window":"5h","remaining_fraction":0.5,"reset_time":"2026-12-04T15:00:00Z"}]}]}}}`), nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+
+	spec := []AgentSpec{{Name: "agy", Program: "/usr/bin/agy"}}
+
+	// Caller 1 cancels while Caller 2..8 remain waiting: shared flight must stay
+	// alive and serve all remaining callers from a single upstream run.
+	ctx1, cancel1 := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	results := make([]*protocol.AccountUsage, 8)
+	for i := range results {
+		ctx := t.Context()
+		if i == 0 {
+			ctx = ctx1
+		}
+		wg.Add(1)
+		go func(idx int, cctx context.Context) {
+			defer wg.Done()
+			results[idx] = c.Collect(cctx, spec, false)
+		}(i, ctx)
+	}
+
+	<-started
+	// Give other goroutines a brief moment to join the inflight call before cancelling caller 0.
+	time.Sleep(30 * time.Millisecond)
+	cancel1()
+	time.Sleep(20 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if runs.Load() != 1 {
+		t.Fatalf("expected singleflight to coalesce 8 concurrent calls into 1, got %d", runs.Load())
+	}
+	for i := 1; i < len(results); i++ {
+		if len(results[i].GetAccounts()) != 1 || results[i].GetAccounts()[0].GetLimits()[0].GetUsed() != 50 {
+			t.Fatalf("caller %d got unexpected result: %+v", i, results[i])
+		}
+	}
+
+	// Single waiter cancellation aborts upstream fetch and does not poison cache.
+	aborted := make(chan struct{})
+	c2 := NewCollector()
+	c2.RunCommand = func(ctx context.Context, _ string, _ []string, _ map[string]string) ([]byte, error) {
+		<-ctx.Done()
+		close(aborted)
+		return nil, ctx.Err()
+	}
+	soloCtx, soloCancel := context.WithCancel(t.Context())
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		soloCancel()
+	}()
+	soloRes := c2.Collect(soloCtx, spec, false)
+	if len(soloRes.GetAccounts()) != 0 {
+		t.Fatalf("cancelled solo call returned accounts: %+v", soloRes)
+	}
+	select {
+	case <-aborted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("shared fetch was not cancelled when sole waiter cancelled")
+	}
+}
+
+func TestStaleOnErrorClearedOnAuthRejectionAndMaxStaleAge(t *testing.T) {
+	var mode atomic.Int32 // 0=ok, 1=503, 2=401
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch mode.Load() {
+		case 1:
+			w.WriteHeader(http.StatusServiceUnavailable)
+		case 2:
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"five_hour": map[string]any{"utilization": 30.0, "resets_at": "2026-12-04T15:00:00Z"},
+			})
+		}
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	c := NewCollector()
+	c.Now = func() time.Time { return now }
+	c.MaxStaleAge = 1 * time.Hour
+	c.ClaudeEndpoint = srv.URL
+	c.ReadClaudeKeychain = func(context.Context, string, string) (string, error) {
+		return `{"claudeAiOauth":{"accessToken":"tok-stale","subscriptionType":"max"}}`, nil
+	}
+	spec := []AgentSpec{{Name: "claude", Env: map[string]string{}}}
+
+	// Seed good snapshot.
+	res := c.Collect(t.Context(), spec, true)
+	if res.GetAccounts()[0].GetStatus() != "available" {
+		t.Fatalf("seed = %+v", res.GetAccounts()[0])
+	}
+
+	// Transient 503 preserves stale snapshot within MaxStaleAge.
+	mode.Store(1)
+	now = now.Add(5 * time.Minute)
+	res503 := c.Collect(t.Context(), spec, false)
+	if acc := res503.GetAccounts()[0]; acc.GetStatus() != "available" || len(acc.GetLimits()) != 1 || !strings.Contains(acc.GetDetail(), "HTTP 503") {
+		t.Fatalf("expected stale fallback on 503, got %+v", acc)
+	}
+
+	// Beyond MaxStaleAge, 503 returns raw error.
+	now = now.Add(2 * time.Hour)
+	resExpired := c.Collect(t.Context(), spec, false)
+	if acc := resExpired.GetAccounts()[0]; acc.GetStatus() != "error" {
+		t.Fatalf("expected raw error past MaxStaleAge, got %+v", acc)
+	}
+
+	// Re-seed good snapshot, then receive 401 -> must clear lastGood (no stale data).
+	mode.Store(0)
+	_ = c.Collect(t.Context(), spec, true)
+	mode.Store(2)
+	res401 := c.Collect(t.Context(), spec, true)
+	if acc := res401.GetAccounts()[0]; acc.GetStatus() != "unavailable" || len(acc.GetLimits()) != 0 {
+		t.Fatalf("expected unavailable with cleared limits on 401, got %+v", acc)
+	}
+	// Subsequent transient error must not resurrect the cleared pre-401 snapshot.
+	mode.Store(1)
+	resAfter401 := c.Collect(t.Context(), spec, true)
+	if acc := resAfter401.GetAccounts()[0]; acc.GetStatus() != "error" {
+		t.Fatalf("expected raw error after 401 cleared lastGood, got %+v", acc)
+	}
+}
+
+func TestRecordSessionLimitsOverlayFallbackAndIsolation(t *testing.T) {
+	var apiHits atomic.Int32
+	var failAPI atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiHits.Add(1)
+		if failAPI.Load() {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"five_hour":      map[string]any{"utilization": 20.0, "resets_at": "2026-12-04T15:00:00Z"},
+			"seven_day":      map[string]any{"utilization": 40.0, "resets_at": "2026-12-10T00:00:00Z"},
+			"seven_day_opus": map[string]any{"utilization": 15.0, "resets_at": "2026-12-10T00:00:00Z"},
+		})
+	}))
+	defer srv.Close()
+
+	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
+	c := NewCollector()
+	c.Now = func() time.Time { return now }
+	c.ClaudeEndpoint = srv.URL
+	c.ReadClaudeKeychain = func(context.Context, string, string) (string, error) {
+		return `{"claudeAiOauth":{"accessToken":"tok-live","subscriptionType":"max","rateLimitTier":"default_claude_max_5x"}}`, nil
+	}
+
+	defaultEnv := map[string]string{"CLAUDE_CONFIG_DIR": "/tmp/claude-default"}
+	otherEnv := map[string]string{"CLAUDE_CONFIG_DIR": "/tmp/claude-other"}
+	customEnv := map[string]string{"CLAUDE_CONFIG_DIR": "/tmp/claude-default", "ANTHROPIC_BASE_URL": "https://proxy.example.com"}
+
+	// 1. Seed API snapshot (Plan + 5h + Weekly + Opus).
+	spec := []AgentSpec{{Name: "claude", Env: defaultEnv}}
+	_ = c.Collect(t.Context(), spec, false)
+	if apiHits.Load() != 1 {
+		t.Fatalf("apiHits = %d, want 1", apiHits.Load())
+	}
+
+	// 2. Session on a different config dir or custom endpoint must NOT pollute defaultEnv.
+	now = now.Add(30 * time.Second)
+	c.RecordSessionLimits("claude", otherEnv, []*protocol.RateLimit{{Minutes: 300, Used: 99, Resets: 1796396400}})
+	c.RecordSessionLimits("claude", customEnv, []*protocol.RateLimit{{Minutes: 300, Used: 98, Resets: 1796396400}})
+	resIsolated := c.Collect(t.Context(), spec, false)
+	if got := resIsolated.GetAccounts()[0].GetLimits()[0].GetUsed(); got != 20 {
+		t.Fatalf("isolated account polluted: 5h used = %v, want 20", got)
+	}
+
+	// 3. Matching live session updates 5h/Weekly in real time, preserves Plan & Opus,
+	// and avoids extra upstream API calls past the 2m TTL (up to maxOverlayRefreshAge).
+	now = now.Add(3 * time.Minute) // past 2m API TTL
+	c.RecordSessionLimits("claude", defaultEnv, []*protocol.RateLimit{
+		{Minutes: 300, Used: 67.5, Resets: 1796396400},
+		{Minutes: 10080, Used: 55.0, Resets: 1796860800},
+	})
+	resLive := c.Collect(t.Context(), spec, false)
+	if apiHits.Load() != 1 {
+		t.Fatalf("expected live session overlay to avoid API call, apiHits = %d", apiHits.Load())
+	}
+	acc := resLive.GetAccounts()[0]
+	if acc.GetPlan() != "Max 5x" || len(acc.GetLimits()) != 3 {
+		t.Fatalf("plan/limits lost after overlay: %+v", acc)
+	}
+	if acc.GetLimits()[0].GetUsed() != 67.5 || acc.GetLimits()[1].GetUsed() != 55.0 || acc.GetLimits()[2].GetGroup() != "Opus" || acc.GetLimits()[2].GetUsed() != 15.0 {
+		t.Fatalf("unexpected overlaid limits: %+v", acc.GetLimits())
+	}
+
+	// 4. Cold collector with failing API falls back to synthesized live session limits.
+	failAPI.Store(true)
+	c2 := NewCollector()
+	c2.Now = func() time.Time { return now }
+	c2.ClaudeEndpoint = srv.URL
+	c2.ReadClaudeKeychain = c.ReadClaudeKeychain
+	c2.RecordSessionLimits("claude", defaultEnv, []*protocol.RateLimit{
+		{Minutes: 300, Used: 72, Resets: 1796396400},
+	})
+	resSynth := c2.Collect(t.Context(), spec, false)
+	synthAcc := resSynth.GetAccounts()[0]
+	if synthAcc.GetStatus() != "available" || len(synthAcc.GetLimits()) != 1 || synthAcc.GetLimits()[0].GetUsed() != 72 {
+		t.Fatalf("expected synthesized live session fallback, got %+v", synthAcc)
+	}
+	if !strings.Contains(synthAcc.GetDetail(), "From active session") {
+		t.Fatalf("expected active-session fallback detail, got %q", synthAcc.GetDetail())
+	}
+}
+
+func FuzzDiskCacheLoad(f *testing.F) {
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"version":1,"entries":{"abc":{"usage":{"agent":"claude","status":"available"}}}}`))
+	f.Add([]byte(`{"version":999,"entries":{"x":{}}}`))
+	f.Add([]byte(`not json at all`))
+	f.Add([]byte(`{"version":1,"claude_limited_until":{"tok":-1}}`))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		p := filepath.Join(t.TempDir(), "account-usage.json")
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		c := NewCollector()
+		c.CachePath = p
+		c.RunCommand = func(context.Context, string, []string, map[string]string) ([]byte, error) {
+			return []byte(`{"status":"FAILED","error":"offline"}`), nil
+		}
+		_ = c.Collect(context.Background(), []AgentSpec{{Name: "agy", Program: "/usr/bin/agy"}}, false)
+	})
 }

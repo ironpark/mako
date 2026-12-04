@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"context"
+	"path/filepath"
+	"slices"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -17,9 +19,38 @@ func (d *Daemon) usageCollector() *usage.Collector {
 	d.usageMu.Lock()
 	defer d.usageMu.Unlock()
 	if d.usage == nil {
-		d.usage = usage.NewCollector()
+		c := usage.NewCollector()
+		if d.dir != "" {
+			c.CachePath = filepath.Join(d.dir, "account-usage.json")
+		}
+		d.usage = c
 	}
 	return d.usage
+}
+
+// sessionUsageReporter returns an OnUsageReport callback that forwards live
+// session rate-limit observations into the daemon's account-usage collector.
+// Sandboxed and non-quota agents return nil so their sessions never pollute
+// host account quotas.
+func (d *Daemon) sessionUsageReporter(agentName string, launchEnv map[string]string, sandboxMode string) func(*protocol.Usage) {
+	if sandboxMode != "" || !slices.Contains(accountUsageAgents, agentName) {
+		return nil
+	}
+	base := agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
+	acctEnv := make(map[string]string, len(usage.AccountEnvKeys))
+	for _, k := range usage.AccountEnvKeys {
+		if v, ok := launchEnv[k]; ok {
+			acctEnv[k] = v
+		} else if v, ok := base[k]; ok {
+			acctEnv[k] = v
+		}
+	}
+	return func(u *protocol.Usage) {
+		if u == nil || len(u.GetLimits()) == 0 {
+			return
+		}
+		d.usageCollector().RecordSessionLimits(agentName, acctEnv, u.GetLimits())
+	}
 }
 
 func (d *Daemon) handleReadAccountUsage(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {

@@ -360,6 +360,18 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	if launchErr == nil && len(launch.Command) > 0 {
 		spec.Shown = launch.Command[:1]
 	}
+	usageEnv := maps.Clone(pty.meta.TranscriptEnv)
+	if launchErr == nil && len(launch.Env) > 0 {
+		if usageEnv == nil {
+			usageEnv = make(map[string]string, len(launch.Env))
+		}
+		for k, v := range launch.Env {
+			if _, exists := usageEnv[k]; !exists {
+				usageEnv[k] = v
+			}
+		}
+	}
+	spec.OnUsageReport = d.sessionUsageReporter(info.GetAgent(), usageEnv, e.Sandbox)
 	ptyRun := pty.runDir
 	if ptyRun == "" {
 		ptyRun = run
