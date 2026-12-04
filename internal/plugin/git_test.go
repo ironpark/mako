@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -225,7 +224,7 @@ scope = "folder"
         state.summary = st.branch + ":" + st.files.length + ":" + hist.commits.length + ":" + show.email + ":pr" + forge.prNumber;
         // Verify git.run is rejected outside user gesture (during load).
         try {
-          await ctx.git.run({ op: "commit", message: "no-gesture" });
+          await ctx.git.run({ tag:"commit",op: "commit", commitMessage: "no-gesture" });
           state.errs.noGesture = "unexpected-ok";
         } catch (e) {
           state.errs.noGesture = String(e.message || e);
@@ -250,31 +249,25 @@ scope = "folder"
           ui.button("RemoveWT").onTap("removewt"),
         ]);
       },
+      onEvent(s,ctx,{topic,payload:job}) {
+        if (topic === "job.started") return;
+        s.done = {op:job.tag, ok:topic==="job.completed", output:job.result?.value.output || "", error:job.error?.message || ""};
+      },
       on: {
-        async commit(state, ) {
-          const ctx = mako.blocks.context("panel");
-          await ctx.git.run({ op: "commit", message: "hello", worktree: true });
+        async commit(state, ctx) {
+          await ctx.git.run({ tag:"commit",op: "commit", commitMessage: "hello", worktree: true });
         },
-        async push(state) {
-          const ctx = mako.blocks.context("panel");
-          await ctx.git.run({ op: "push" });
+        async push(state, ctx) {
+          await ctx.git.run({tag:"push", op: "push" });
         },
-        async badop(state) {
-          const ctx = mako.blocks.context("panel");
+        async badop(state, ctx) {
           await ctx.git.run({ op: "discard_hunk" });
         },
-        async removewt(state) {
-          const ctx = mako.blocks.context("panel");
-          await ctx.git.run({ op: "remove_worktree", force: true, worktree: true });
+        async removewt(state, ctx) {
+          await ctx.git.run({ tag:"remove_worktree", op: "remove-worktree", force: true, worktree: true });
         },
       },
     });
-  },
-  on: {
-    gitDone(ev) {
-      const st = this._mako.blocks.state("panel", ev.scopeKey);
-      st.done = ev;
-    },
   },
 };`,
 	})
@@ -301,16 +294,16 @@ scope = "folder"
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if _, err := r.m.Event(ctx, &protocol.BlockEvent{Block: "plugin:gitplug/panel", Scope: scopeKey, Node: badBtn.GetId(), Kind: "tap"}); err == nil || !strings.Contains(err.Error(), "not allowed") {
+	if _, err := r.m.Event(ctx, &protocol.BlockEvent{Block: "plugin:gitplug/panel", Scope: scopeKey, Node: badBtn.GetId(), Kind: "tap"}); err == nil || !strings.Contains(err.Error(), "Invalid GitOperation") {
 		t.Fatalf("discard_hunk error = %v; want not allowed", err)
 	}
 
-	// Valid gesture git.run executes async and delivers on.gitDone + re-renders.
+	// Valid gesture git.run executes async and delivers the block job handler + re-renders.
 	commitBtn := find(tree, "Commit")
 	if _, err := r.m.Event(ctx, &protocol.BlockEvent{Block: "plugin:gitplug/panel", Scope: scopeKey, Node: commitBtn.GetId(), Kind: "tap"}); err != nil {
 		t.Fatalf("commit tap failed: %v", err)
 	}
-	w.until("gitDone commit", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+	w.until("job completion commit", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return hasText(tr, "done=commit:true:committed hello:")
 	})
 	if ranOp.Load() != protocol.GitOpCommit || !ranWorktree.Load() {
@@ -322,7 +315,7 @@ scope = "folder"
 	if _, err := r.m.Event(ctx, &protocol.BlockEvent{Block: "plugin:gitplug/panel", Scope: scopeKey, Node: pushBtn.GetId(), Kind: "tap"}); err != nil {
 		t.Fatalf("push tap failed: %v", err)
 	}
-	w.until("gitDone push error", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+	w.until("job completion push error", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return hasText(tr, "done=push:false::rejected by remote")
 	})
 
@@ -332,7 +325,7 @@ scope = "folder"
 	if _, err := r.m.Event(ctx, &protocol.BlockEvent{Block: "plugin:gitplug/panel", Scope: scopeKey, Node: removeBtn.GetId(), Kind: "tap"}); err != nil {
 		t.Fatalf("remove tap failed: %v", err)
 	}
-	w.until("gitDone remove_worktree", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+	w.until("job completion remove_worktree", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return hasText(tr, "done=remove_worktree:true:")
 	})
 	if forcedRemove.Load() {
@@ -369,9 +362,10 @@ scope = "folder"
 		"main.js": `export default {
   activate(mako) {
     mako.blocks.register("panel", {
+      subscribes: [{topic:"git.changed",reload:true}],
       state: { branch: "" },
       async load(state, ctx) {
-        await ctx.git.watch(); // idempotent on every load
+
         const st = await ctx.git.status();
         state.branch = st.branch;
       },
@@ -454,7 +448,7 @@ scope = "folder"
       state: { loadErr: "" },
       async load(state, ctx) {
         try {
-          await ctx.ui.copy("nope");
+          await mako.window.copyText({text:"nope"});
           state.loadErr = "unexpected-ok";
         } catch (e) {
           state.loadErr = String(e.message || e);
@@ -469,21 +463,18 @@ scope = "folder"
         ]);
       },
       on: {
-        async all(state) {
-          const ctx = mako.blocks.context("panel");
-          await ctx.ui.copy("deadbeef");
-          await ctx.ui.openDiff({ repo: ctx.folder, path: "a.go", status: "modified", added: 3, removed: 1, preview: true });
-          await ctx.ui.openFile({ path: ctx.folder + "/a.go", line: 12 });
-          await ctx.ui.openForge({ kind: "pr", number: 7 });
-          await ctx.ui.createPullRequest();
+        async all(state, ctx) {
+          await ctx.window.copyText({text:"deadbeef"});
+          await ctx.window.openDiff({ repo: ctx.folder, path: "a.go", status: "modified", added: 3, removed: 1, preview: true });
+          await ctx.window.openFile({ path: ctx.folder + "/a.go", line: 12 });
+          await ctx.window.openForge({ kind: "pr", number: 7 });
+          await ctx.window.createPullRequest();
         },
-        async badpath(state) {
-          const ctx = mako.blocks.context("panel");
-          await ctx.ui.openFile({ path: "/etc/passwd" });
+        async badpath(state, ctx) {
+          await ctx.window.openFile({ path: "/etc/passwd" });
         },
-        async hugecopy(state) {
-          const ctx = mako.blocks.context("panel");
-          await ctx.ui.copy("x".repeat(70000));
+        async hugecopy(state, ctx) {
+          await ctx.window.copyText({text:"x".repeat(70000)});
         },
       },
     });
@@ -496,7 +487,7 @@ scope = "folder"
 	scopeKey := protocol.FolderScope("", repoPath)
 	w := r.watchScopedView("plugin:intents/panel", scopeKey, "en", View{})
 	tree := w.until("loaded", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return hasText(tr, "loadErr=") && hasText(tr, "only in answer")
+		return hasText(tr, "loadErr=") && hasText(tr, "gesture required")
 	})
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -564,25 +555,20 @@ scope = "folder"
         ]);
       },
       on: {
-        async rootAncestor() {
-          const ctx = mako.blocks.context("panel");
-          await ctx.ui.openDiff({ repo: "/", path: "etc/passwd" });
+        async rootAncestor(_, ctx) {
+          await ctx.window.openDiff({ repo: "/", path: "etc/passwd" });
         },
-        async parentAncestor() {
-          const ctx = mako.blocks.context("panel");
-          await ctx.ui.openDiff({ repo: "/tmp/sub", path: "secret.txt" });
+        async parentAncestor(_, ctx) {
+          await ctx.window.openDiff({ repo: "/tmp/sub", path: "secret.txt" });
         },
-        async sameFolder() {
-          const ctx = mako.blocks.context("panel");
-          await ctx.ui.openDiff({ repo: ctx.folder, path: "a.go" });
+        async sameFolder(_, ctx) {
+          await ctx.window.openDiff({ repo: ctx.folder, path: "a.go" });
         },
-        async emptyRepo() {
-          const ctx = mako.blocks.context("panel");
-          await ctx.ui.openDiff({ path: "a.go" });
+        async emptyRepo(_, ctx) {
+          await ctx.window.openDiff({ path: "a.go" });
         },
-        async allowedOther() {
-          const ctx = mako.blocks.context("panel");
-          await ctx.ui.openDiff({ repo: "/tmp/sub", path: "project/a.go" });
+        async allowedOther(_, ctx) {
+          await ctx.window.openDiff({ repo: "/tmp/sub", path: "project/a.go" });
         },
       },
     });
@@ -668,39 +654,29 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 	defer m2.shutdown()
 	p2 := newPlugin(m2, "test-watches")
 	p2.activeInstance = "panel@folder:local/L3RtcA"
-	h2 := &host{p: p2}
+
 	for i := range maxGitWatches {
 		targetPath := fmt.Sprintf("/tmp/repo-%d", i)
 		fg.allowed[GitTarget{Path: targetPath}] = true
-		resp, err := h2.GitWatch(context.Background(), &hostapi.GitServiceWatchRequest{
-			Target: &hostapi.GitTarget{Path: targetPath},
-		})
-		if err != nil || resp.GetRoot() != targetPath {
+		resp, err := watchTarget(t.Context(), p2, &hostapi.GitTarget{Path: targetPath})
+		if err != nil || resp.target.Path != targetPath {
 			t.Fatalf("watch %d = (%v, %v)", i, resp, err)
 		}
 	}
 	// Idempotent re-watch on existing slot succeeds even when full.
-	if _, err := h2.GitWatch(context.Background(), &hostapi.GitServiceWatchRequest{
-		Target: &hostapi.GitTarget{Path: "/tmp/repo-0"},
-	}); err != nil {
+	if _, err := watchTarget(t.Context(), p2, &hostapi.GitTarget{Path: "/tmp/repo-0"}); err != nil {
 		t.Fatalf("idempotent re-watch failed: %v", err)
 	}
 	// 17th distinct watch fails.
 	fg.allowed[GitTarget{Path: "/tmp/repo-extra"}] = true
-	if _, err := h2.GitWatch(context.Background(), &hostapi.GitServiceWatchRequest{
-		Target: &hostapi.GitTarget{Path: "/tmp/repo-extra"},
-	}); err == nil || !strings.Contains(err.Error(), "16") {
+	if _, err := watchTarget(t.Context(), p2, &hostapi.GitTarget{Path: "/tmp/repo-extra"}); err == nil || !strings.Contains(err.Error(), "16") {
 		t.Fatalf("17th watch err = %v; want max watches error", err)
 	}
 	// Unwatch frees a slot so repo-extra succeeds.
-	if _, err := h2.GitUnwatch(context.Background(), &hostapi.GitServiceUnwatchRequest{
-		Target: &hostapi.GitTarget{Path: "/tmp/repo-0"},
-	}); err != nil {
+	if err := releaseTarget(t.Context(), p2, &hostapi.GitTarget{Path: "/tmp/repo-0"}); err != nil {
 		t.Fatalf("GitUnwatch failed: %v", err)
 	}
-	if _, err := h2.GitWatch(context.Background(), &hostapi.GitServiceWatchRequest{
-		Target: &hostapi.GitTarget{Path: "/tmp/repo-extra"},
-	}); err != nil {
+	if _, err := watchTarget(t.Context(), p2, &hostapi.GitTarget{Path: "/tmp/repo-extra"}); err != nil {
 		t.Fatalf("watch after unwatch failed: %v", err)
 	}
 	p2.stopAllGitWatches()
@@ -728,11 +704,11 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 		t.Fatal("31st forge read unexpectedly succeeded")
 	}
 	for i := range gitRunsPerMin {
-		if _, err := h3.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: reqTarget, Op: protocol.GitOpFetch}); err != nil {
+		if _, err := h3.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: reqTarget, Op: hostapi.GitOperation_GIT_OPERATION_FETCH}); err != nil {
 			t.Fatalf("run %d failed: %v", i, err)
 		}
 	}
-	if _, err := h3.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: reqTarget, Op: protocol.GitOpFetch}); err == nil {
+	if _, err := h3.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: reqTarget, Op: hostapi.GitOperation_GIT_OPERATION_FETCH}); err == nil {
 		t.Fatal("31st git run unexpectedly succeeded")
 	}
 	p3.cancelPending(cancelKill)
@@ -745,7 +721,7 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 	}); err == nil {
 		t.Fatal("negative PR number should fail")
 	}
-	for _, id := range []float64{0, -1, 1.5, math.NaN(), math.Inf(1), 1<<53 + 2} {
+	for _, id := range []string{"0", "-1", "1.5", "NaN", "inf", "9223372036854775808"} {
 		if _, err := h4.ForgeFailedLogs(context.Background(), &hostapi.ForgeServiceFailedLogsRequest{
 			Target: reqTarget, RunId: id,
 		}); err == nil {
@@ -759,7 +735,7 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 		t.Fatalf("ForgePullRequestDetail = (%+v, %v)", det, err)
 	}
 	logs, err := h4.ForgeFailedLogs(context.Background(), &hostapi.ForgeServiceFailedLogsRequest{
-		Target: reqTarget, RunId: 101, MaxLines: 100,
+		Target: reqTarget, RunId: "101", MaxLines: 100,
 	})
 	if err != nil || logs.GetLogs() != "test failed" {
 		t.Fatalf("ForgeFailedLogs = (%+v, %v)", logs, err)
@@ -790,7 +766,7 @@ func TestPluginCannotForceAWorktreeRemoval(t *testing.T) {
 		{protocol.GitOpRemoveWT, false},
 		{protocol.GitOpDeleteBranch, true},
 	} {
-		if _, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: target, Op: tc.op, Branch: "b", Force: true, Worktree: true}); err != nil {
+		if _, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: target, Op: hostapi.GitOperation(hostapi.GitOperation_value["GIT_OPERATION_"+strings.ToUpper(tc.op)]), Branch: "b", Force: true, Worktree: true}); err != nil {
 			t.Fatalf("%s: %v", tc.op, err)
 		}
 		select {
@@ -834,11 +810,8 @@ func TestForgeRunIDsPast32Bits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bs.GetRunId() != float64(runID) || int64(bs.GetRunId()) != runID {
+	if bs.GetRunId() != formatRunID(runID) {
 		t.Fatalf("run_id = %v; want %d", bs.GetRunId(), runID)
-	}
-	if bs.GetRunNumber() != 0 {
-		t.Fatalf("run_number = %d; want 0 for an ID past 32 bits", bs.GetRunNumber())
 	}
 
 	logs, err := h.ForgeFailedLogs(context.Background(), &hostapi.ForgeServiceFailedLogsRequest{Target: target, RunId: bs.GetRunId()})
@@ -963,7 +936,7 @@ func TestForgeBranchStatusListsEveryPullRequest(t *testing.T) {
 	if bs.GetPrNumber() != 42 || len(bs.GetPrs()) != 2 || bs.GetPrs()[0].GetNumber() != 42 || bs.GetPrs()[1].GetNumber() != 45 {
 		t.Fatalf("branch status = %+v; want #42 first of [42 45]", bs)
 	}
-	if p := bs.GetPrs()[0]; p.GetReview() != "CHANGES_REQUESTED" || !p.GetFork() || p.GetHeadOwner() != "me" || p.GetUrl() == "" {
+	if p := bs.GetPrs()[0]; p.GetReview() != hostapi.ReviewDecision_REVIEW_DECISION_CHANGES_REQUESTED || !p.GetFork() || p.GetHeadOwner() != "me" || p.GetUrl() == "" {
 		t.Fatalf("first = %+v", p)
 	}
 	if p := bs.GetPrs()[1]; !p.GetDraft() || p.GetBase() != "release" {
@@ -1039,13 +1012,11 @@ scope = "folder"
         ]);
       },
       on: {
-        async draftCommit(state) {
-          const ctx = mako.blocks.context("panel");
+        async draftCommit(state, ctx) {
           const res = await ctx.git.draftText({ kind: "commit", paths: ["a.go"], amend: true });
           state.last = res.title + ":" + res.model;
         },
-        async draftPR(state) {
-          const ctx = mako.blocks.context("panel");
+        async draftPR(state, ctx) {
           const res = await ctx.git.draftText({ kind: "pr", base: "" });
           state.last = res.title + ":" + res.resolvedBase;
         },
@@ -1060,7 +1031,7 @@ scope = "folder"
 	scopeKey := protocol.FolderScope(remoteTarget.Node, remoteTarget.Path)
 	w := r.watchScopedView("plugin:draftplug/panel", scopeKey, "en", View{})
 	tree := w.until("loaded", func(tr *protocol.UiNode, _ *protocol.BlockUpdate) bool {
-		return hasText(tr, "local user gesture")
+		return hasText(tr, "gesture required")
 	})
 	if calls.Load() != 0 {
 		t.Fatalf("expected 0 draft calls during load, got %d", calls.Load())
@@ -1078,7 +1049,7 @@ scope = "folder"
 	// Peer-originated panel event must be denied so remote peers cannot spend local key.
 	if _, err := r.m.Event(WithPeerOrigin(ctx), &protocol.BlockEvent{
 		Block: "plugin:draftplug/panel", Scope: scopeKey, Node: commitBtn.GetId(), Kind: "tap",
-	}); err == nil || !strings.Contains(err.Error(), "local user gesture") {
+	}); err == nil || !strings.Contains(err.Error(), "gesture required") {
 		t.Fatalf("peer-originated draftText err = %v; want local user gesture error", err)
 	}
 	if calls.Load() != 0 {

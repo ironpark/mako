@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"time"
-
-	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
 // ErrorCode is the stable, machine-readable category of a Host API failure.
@@ -25,7 +23,7 @@ const (
 	ErrInternal         ErrorCode = "internal"
 )
 
-// HostError preserves a v1 diagnostic and its Go cause alongside the v2 code.
+// HostError preserves a diagnostic and its Go cause alongside the SDK error code.
 // Reason is an optional, open-ended identifier within Code.
 type HostError struct {
 	Code         ErrorCode
@@ -52,7 +50,7 @@ func (e *HostError) HostErrorRetryAfterMs() uint32 { return e.RetryAfterMs }
 
 func (e *HostError) Unwrap() error { return e.Cause }
 
-// ClassifyHostError maps a Go or v1 dispatcher error to its v2 representation.
+// ClassifyHostError maps a Go error to its SDK representation.
 func ClassifyHostError(err error) *HostError {
 	if err == nil {
 		return nil
@@ -60,20 +58,8 @@ func ClassifyHostError(err error) *HostError {
 	if e, ok := errors.AsType[*HostError](err); ok {
 		return e
 	}
-	var denied *hostapi.DeniedError
-	var unavailable *hostapi.UnavailableError
-	var unknown *hostapi.UnknownError
-	var badRequest *hostapi.BadRequestError
 	code := ErrInternal
 	switch {
-	case errors.As(err, &denied):
-		code = ErrPermissionDenied
-	case errors.As(err, &unavailable):
-		code = ErrUnavailable
-	case errors.As(err, &unknown):
-		code = ErrNotFound
-	case errors.As(err, &badRequest):
-		code = ErrInvalidArgument
 	case errors.Is(err, context.Canceled):
 		code = ErrCanceled
 	case errors.Is(err, context.DeadlineExceeded):

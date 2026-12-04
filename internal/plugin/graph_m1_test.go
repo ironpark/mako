@@ -13,7 +13,7 @@ func TestGraphM1PreludeAndEvents(t *testing.T) {
 		ManifestName: `id = "graph-m1"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -79,10 +79,10 @@ slots = ["sidebar"]
         ], { fill: true });
       },
       on: {
-        pick(s, id) { s.picked = id; },
-        jump(s, id) { s.jumped = id; },
-        savePos(s, pos) { s.dropped = pos; },
-        inspect(s, arg) { s.jumped = "menu:" + arg; },
+        pick(s, ctx, id) { s.picked = id; },
+        jump(s, ctx, id) { s.jumped = id; },
+        savePos(s, ctx, pos) { s.dropped = pos; },
+        inspect(s, ctx, arg) { s.jumped = "menu:" + arg; },
       },
     });
   },

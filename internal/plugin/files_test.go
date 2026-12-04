@@ -155,7 +155,7 @@ func TestPluginWritesItsProjectsFiles(t *testing.T) {
 	at := `{ project: "p1", root: ` + quote(root) + `, `
 	// fs:project alone does not write: refused before the request is read.
 	tree := filePlugin(r, "readonly", []string{"fs:project"}, `await mako.files.writeFile(`+at+`path: "a.txt", text: "x" }); s.msg = "got through"`)
-	if !hasText(tree, "needs the permission fs:project:write") {
+	if !hasText(tree, "requires fs:project:write") {
 		t.Fatalf("a write without fs:project:write: %v", texts(tree))
 	}
 	tree = filePlugin(r, "writer", []string{"fs:project", "fs:project:write"}, `
@@ -182,7 +182,7 @@ func TestPluginWritesItsProjectsFiles(t *testing.T) {
 		"mkdir":    {`path: "link-dir/new/x.txt", text: "pwned", makeDirs: true }`, "link-dir"},
 		"folder":   {`path: "sub", text: "x" }`, "not a regular file"},
 		"no-dir":   {`path: "nowhere/x.txt", text: "x" }`, "nowhere"},
-		"big":      {`path: "big.txt", text: "x".repeat((1 << 20) + 1) }`, "over 1048576 bytes"},
+		"big":      {`path: "big.txt", text: "x".repeat((1 << 20) + 1) }`, "exceeds 1 MiB"},
 		"both":     {`path: "x.txt", text: "x", data: "eA==" }`, "not both"},
 	}
 	for id, c := range cases {

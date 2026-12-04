@@ -24,16 +24,16 @@ func mountedWatcher(m *Manager, id, scope string) (*plugin, string) {
 
 func watchRepo(t *testing.T, p *plugin, target *hostapi.GitTarget) string {
 	t.Helper()
-	resp, err := (&host{p}).GitWatch(t.Context(), &hostapi.GitServiceWatchRequest{Target: target})
+	resp, err := watchTarget(t.Context(), p, target)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.GetRoot()
+	return resp.target.Path
 }
 
 func unwatchRepo(t *testing.T, p *plugin, target *hostapi.GitTarget) {
 	t.Helper()
-	if _, err := (&host{p}).GitUnwatch(t.Context(), &hostapi.GitServiceUnwatchRequest{Target: target}); err != nil {
+	if err := releaseTarget(t.Context(), p, target); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -120,7 +120,7 @@ func TestWatcherSharedAdmission(t *testing.T) {
 		watchRepo(t, a, &hostapi.GitTarget{Scope: scope})
 		synctest.Wait()
 		for _, target := range []*hostapi.GitTarget{{Scope: scope}, {Path: "/private"}} {
-			_, err := (&host{b}).GitWatch(t.Context(), &hostapi.GitServiceWatchRequest{Target: target})
+			_, err := watchTarget(t.Context(), b, target)
 			if err == nil {
 				t.Fatalf("shared watcher bypassed authorization for %v", target)
 			}
@@ -131,7 +131,7 @@ func TestWatcherSharedAdmission(t *testing.T) {
 			watchRepo(t, b, &hostapi.GitTarget{Path: path})
 		}
 		g.allowed[GitTarget{Path: "/private"}] = true
-		_, err := (&host{b}).GitWatch(t.Context(), &hostapi.GitServiceWatchRequest{Target: &hostapi.GitTarget{Path: "/private"}})
+		_, err := watchTarget(t.Context(), b, &hostapi.GitTarget{Path: "/private"})
 		if err == nil {
 			t.Fatal("joining an existing watch exceeded the plugin cap")
 		}
@@ -345,9 +345,7 @@ func TestWatcherAdmissionDuringTeardown(t *testing.T) {
 			p, key := mountedWatcher(m, "a", "")
 			done := make(chan error, 1)
 			go func() {
-				_, err := (&host{p}).GitWatch(t.Context(), &hostapi.GitServiceWatchRequest{
-					Target: &hostapi.GitTarget{Path: "/repo"},
-				})
+				_, err := watchTarget(t.Context(), p, &hostapi.GitTarget{Path: "/repo"})
 				done <- err
 			}()
 			<-g.checking
@@ -415,7 +413,7 @@ func TestWatchPolicyUsesInvocationMountWithoutHoldingActor(t *testing.T) {
 	defer revoke()
 	p.setActiveInstance("other")
 	result := make(chan error, 1)
-	go func() { _, err := p.bridge(ctx, "git.watch", []byte(`{"target":{"path":"/repo"}}`)); result <- err }()
+	go func() { _, err := watchTarget(ctx, p, &hostapi.GitTarget{Path: "/repo"}); result <- err }()
 	<-g.checking
 	moved := make(chan struct{})
 	go func() { p.setActiveInstance("next"); close(moved) }()
@@ -434,7 +432,7 @@ func TestWatchPolicyUsesInvocationMountWithoutHoldingActor(t *testing.T) {
 			t.Fatalf("owned by mount %s", watch.instanceKey)
 		}
 	}
-	if _, err := p.bridge(ctx, "git.unwatch", []byte(`{"target":{"path":"/repo"}}`)); err != nil || len(p.gitWatches) != 0 {
+	if err := releaseTarget(ctx, p, &hostapi.GitTarget{Path: "/repo"}); err != nil || len(p.gitWatches) != 0 {
 		t.Fatalf("failed to release invocation mount: %v", err)
 	}
 }
@@ -449,4 +447,25 @@ func TestWatcherMissingCallback(t *testing.T) {
 			t.Fatalf("unexpected callbacks for resync %v", resync)
 		}
 	}
+}
+
+func watchTarget(ctx context.Context, p *plugin, target *hostapi.GitTarget) (*watcherSubscription, error) {
+	in, err := p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sub := &watcherSubscription{plugin: p, instanceKey: in.MountKey}
+	sub.onChange, sub.onResync = sub.scheduleInstanceReload, sub.scheduleInstanceReload
+	return p.m.watcherRegistry().watchGit(ctx, sub, target)
+}
+func releaseTarget(ctx context.Context, p *plugin, t *hostapi.GitTarget) error {
+	in, err := p.hostInvocation(ctx)
+	if err != nil {
+		return err
+	}
+	node, path := t.Node, t.Path
+	if t.Scope != "" {
+		node, path, _ = protocol.ParseFolderScope(t.Scope)
+	}
+	return p.m.watcherRegistry().unwatchGit(ctx, p, gitWatchKey{in.MountKey, canonicalNode(node), cleanSlashPath(path)})
 }

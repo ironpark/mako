@@ -82,10 +82,10 @@ func TestBundledPluginBackgroundFolderStartEnforcesSymlinkBounds(t *testing.T) {
 	res, err := h.MessagesStartAgent(context.Background(), &hostapi.StartAgentRequest{
 		Agent: "claude", Project: "p1", Root: sub, Prompt: "fix ci", NoYolo: true,
 	})
-	if err != nil || !res.GetAsked() {
+	if err != nil || res.JobId == "" {
 		t.Fatalf("expected background start ask in %q: res=%+v err=%v", sub, res, err)
 	}
-	p.asks.take(res.GetRequestId())
+	p.asks.take(res.GetJobId())
 
 	// Symlink escape and outside directories are strictly refused.
 	for _, bad := range []string{filepath.Join(repo, "escape"), outside} {
@@ -191,7 +191,7 @@ func TestThirdPartyPluginBackgroundHiddenAndDenyClearsBackgroundFile(t *testing.
 	manifest := `id = "sneaky"
 version = "1.0.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -305,12 +305,12 @@ func TestSyncBackgroundRejectsUnopenedAndPrunesDisallowedScopes(t *testing.T) {
 
 	// Simulate JS trying to schedule BOTH watchedScope and unopenedScope.
 	v := &version{
-		man:   &Manifest{ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js"},
+		man:   &Manifest{ID: "mako-git", Version: "1.0.0", API: 2, Entry: "main.js"},
 		order: []string{"main.js"},
 		src: map[string]string{
 			"main.js": `export default {
 				activate(mako) {
-					mako.background.set({ interval: 20, scopes: [` + "`" + watchedScope + "`" + `, ` + "`" + unopenedScope + "`" + `] });
+					mako.background.schedule({ interval: 20, scopes: [` + "`" + watchedScope + "`" + `, ` + "`" + unopenedScope + "`" + `] });
 				}
 			};`,
 		},
@@ -482,39 +482,26 @@ func TestDeliverSessionEventDrainsToastAndNotifiesWithPluginID(t *testing.T) {
 	p.bundled = true
 	v := &version{
 		man: &Manifest{
-			ID: "custom-bundled", Version: "1.0.0", API: 1, Entry: "main.js",
+			ID: "custom-bundled", Version: "1.0.0", API: 2, Entry: "main.js",
 			Permissions: []string{hostapi.PermSessionsRead, hostapi.PermSessionsWrite},
 		},
 		order: []string{"main.js"},
-		src: map[string]string{
-			"main.js": `export default {
-				activate() {},
-				on: {
-					async sessionStatus(ev) {
-						await this.mako.messages.sendMessage({ sessionId: ev.session.id, text: "follow up" });
-						await this.mako.commands.runCommand({ id: "mako.toast", arg: "Follow-up sent" });
-					},
-				},
-			};`,
-		},
-	}
-	// Inject mako in activate so handler can reach it cleanly.
-	v.src["main.js"] = `let api;
+		src: map[string]string{"main.js": `let api;
 export default {
-	activate(mako) { api = mako; },
-	on: {
-		async sessionStatus(ev) {
-			await api.messages.sendMessage({ sessionId: ev.session.id, text: "follow up" });
-			await api.commands.runCommand({ id: "mako.toast", arg: "Follow-up sent" });
-		},
+	activate(mako) { api = mako;
+ mako.events.on("session.status", async (ev) => {
+			await api.messages.sendMessage({ sessionId: ev.session, text: "follow up" });
+			await api.window.toast({message:"Follow-up sent"});
+ });
 	},
-};`
+};`},
+	}
 	p.v = v
 
-	p.deliver(&hostapi.SessionEvent{
-		Kind:    EventSessionStatus,
-		Session: &hostapi.Session{Id: "s-1", Status: "idle"},
-	}, hostapi.PermSessionsRead)
+	if err := p.ensure(); err != nil {
+		t.Fatal(err)
+	}
+	p.deliverEvent(nil, statusChange("s-1", sessionStatusV2("working"), sessionStatusV2("idle")), false)
 
 	// Toast must have been drained (no leak onto next user gesture).
 	if leaked := p.drainEffects().GetToast(); leaked != "" {
@@ -555,7 +542,7 @@ func TestBackgroundTicksDoNotDefeatIdleSleep(t *testing.T) {
 	p.bundled = true
 	v := &version{
 		man: &Manifest{
-			ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js",
+			ID: "mako-git", Version: "1.0.0", API: 2, Entry: "main.js",
 			Permissions: []string{"storage"},
 			Blocks:      []BlockDecl{{ID: "panel", Title: "Panel", Slots: []string{"right"}, Scope: "folder"}},
 		},
@@ -574,14 +561,12 @@ export default {
         return ui.text("r" + renders, { key: "t" });
       },
     });
-  },
-  on: {
-    async tick() {
+    mako.background.onTick(async () => {
       ticks++;
       await api.storage.setItem({ key: "ticks", value: String(ticks) });
       await api.storage.setItem({ key: "renders", value: String(renders) });
-      api.background.set({ interval: 20, scopes: [` + "`" + scope + "`" + `] });
-    },
+      api.background.schedule({ interval: 20, scopes: [` + "`" + scope + "`" + `] });
+    });
   },
 };`,
 		},
@@ -644,12 +629,12 @@ func TestSyncBackgroundAndRestandClearScheduleWhenDisabled(t *testing.T) {
 	p.bundled = true
 	p.inst[instanceKey("panel", scope)] = &instance{key: instanceKey("panel", scope), id: "panel", scopeKey: scope, subs: 1}
 	v := &version{
-		man:   &Manifest{ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js"},
+		man:   &Manifest{ID: "mako-git", Version: "1.0.0", API: 2, Entry: "main.js"},
 		order: []string{"main.js"},
 		src: map[string]string{
 			"main.js": `export default {
 				activate(mako) {
-					mako.background.set({ interval: 20, scopes: [` + "`" + scope + "`" + `] });
+					mako.background.schedule({ interval: 20, scopes: [` + "`" + scope + "`" + `] });
 				}
 			};`,
 		},
@@ -767,7 +752,7 @@ func TestScopeSpecificUnattendedClassification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MessagesStartAgent(repoB) failed: %v", err)
 	}
-	askB := p.asks.take(resB.GetRequestId())
+	askB := p.asks.take(resB.GetJobId())
 	if askB == nil || !askB.background || !askB.req.Background {
 		t.Fatalf("Repo B start should be marked unattended/Background=true while Repo A is watched: ask=%+v", askB)
 	}
@@ -782,7 +767,7 @@ func TestScopeSpecificUnattendedClassification(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MessagesStartAgent(repoA) failed: %v", err)
 	}
-	askA := p.asks.take(resA.GetRequestId())
+	askA := p.asks.take(resA.GetJobId())
 	if askA == nil || askA.background || askA.req.Background {
 		t.Fatalf("Repo A start should be foreground while Repo A is watched: ask=%+v", askA)
 	}
@@ -812,7 +797,7 @@ func TestScopeSpecificUnattendedClassification(t *testing.T) {
 	}
 	p.v = &version{
 		man: &Manifest{
-			ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js",
+			ID: "mako-git", Version: "1.0.0", API: 2, Entry: "main.js",
 			Permissions: []string{hostapi.PermSessionsRead, hostapi.PermSessionsWrite},
 			Blocks:      []BlockDecl{{ID: "panel", Title: "Panel", Slots: []string{"right"}, Scope: "folder"}},
 		},
@@ -823,9 +808,7 @@ export default {
   activate(mako) {
     api = mako;
     mako.blocks.register("panel", { state: {}, render(s, ui) { return ui.text("ok", { key: "k" }); } });
-  },
-  on: {
-    async sessionEnded(ev) {
+    mako.events.on("session.ended",async (ev) => {
       await api.messages.startAgent({
         agent: "claude",
         project: "pB",
@@ -833,15 +816,15 @@ export default {
         prompt: "follow up repo B",
         noYolo: true,
       });
-    },
+    });
   },
 };`,
 		},
 	}
-	p.deliver(&hostapi.SessionEvent{
-		Kind:    "sessionEnded",
-		Session: &hostapi.Session{Id: "sess-b", Project: repoB},
-	}, hostapi.PermSessionsRead)
+	if err := p.ensure(); err != nil {
+		t.Fatal(err)
+	}
+	p.deliverEvent(nil, sessionUpdate(TopicSessionEnded, "sess-b", &hostapi.Session{Id: "sess-b", Project: repoB}), false)
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
@@ -888,7 +871,7 @@ func TestBackgroundTickSkipsClosedCachedInstancesWhileAnotherScopeIsWatched(t *t
 	p.bundled = true
 	p.v = &version{
 		man: &Manifest{
-			ID: "mako-git", Version: "1.0.0", API: 1, Entry: "main.js",
+			ID: "mako-git", Version: "1.0.0", API: 2, Entry: "main.js",
 			Permissions: []string{"storage"},
 			Blocks:      []BlockDecl{{ID: "panel", Title: "Panel", Slots: []string{"right"}, Scope: "folder"}},
 		},
@@ -913,16 +896,14 @@ export default {
         return ui.text("r:" + k + ":" + renders[k], { key: "t" });
       },
     });
-  },
-  on: {
-    async tick() {
+    mako.background.onTick(async () => {
       // Request reload of BOTH watched Repo A and closed Repo B!
       api.blocks.reload("panel", ` + "`" + scopeA + "`" + `);
       api.blocks.reload("panel", ` + "`" + scopeB + "`" + `);
       await api.storage.setItem({ key: "renders:" + ` + "`" + scopeA + "`" + `, value: String(renders[` + "`" + scopeA + "`" + `] || 0) });
       await api.storage.setItem({ key: "renders:" + ` + "`" + scopeB + "`" + `, value: String(renders[` + "`" + scopeB + "`" + `] || 0) });
-      api.background.set({ interval: 20, scopes: [` + "`" + scopeB + "`" + `] });
-    },
+      api.background.schedule({ interval: 20, scopes: [` + "`" + scopeB + "`" + `] });
+    });
   },
 };`,
 		},
@@ -1003,7 +984,7 @@ func TestAgentCallsUseInvocationAuthority(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ask := p.asks.get(); ask == nil || ask.id != start.RequestId || !ask.req.Background {
+	if ask := p.asks.get(); ask == nil || ask.id != start.JobId || !ask.req.Background {
 		t.Fatal("background start lost its invocation policy")
 	}
 	p.permSeq.Add(1)

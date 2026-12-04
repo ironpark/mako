@@ -11,7 +11,7 @@ import (
 	wt "github.com/ironpark/wasmtime-pure-go"
 	"google.golang.org/protobuf/proto"
 
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
 const v2Fixture = "testdata/component_v2/component_v2.wasm"
@@ -21,7 +21,7 @@ func TestV2WITValidatesWithWasmTools(t *testing.T) {
 	if err != nil {
 		t.Skip("wasm-tools is not on PATH")
 	}
-	const wit = "hostapiv2/mako.wit"
+	const wit = "hostapi/mako.wit"
 	run := func(args ...string) {
 		t.Helper()
 		if out, err := exec.Command(tool, args...).CombinedOutput(); err != nil {
@@ -196,5 +196,32 @@ func TestV2ComponentRejectsUnknownTags(t *testing.T) {
 	}
 	if _, err := lowerRecord(new(v2.PluginEvent).ProtoReflect()); err == nil {
 		t.Error("lowered event with no payload")
+	}
+}
+
+func TestComponentRuntimeEntry(t *testing.T) {
+	bin, err := os.ReadFile(v2Fixture)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := &version{man: &Manifest{Entry: "guest.wasm"}, wasm: bin}
+	rt, err := startPluginRuntime(t.Context(), v, DefaultLimits, t.TempDir(), false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.close()
+	for _, method := range []string{"activate", "save", "restore", "load", "render", "evict"} {
+		args := []any{"panel", "project:p", `{"scopeKey":"project:p"}`}
+		if method == "restore" {
+			args[2] = ""
+		}
+		if _, err := rt.invoke(t.Context(), method, args...); err != nil {
+			t.Fatalf("%s: %v", method, err)
+		}
+	}
+	v.wasm = []byte{0, 'a', 's', 'm', 1, 0, 0, 0}
+	if core, err := startPluginRuntime(t.Context(), v, DefaultLimits, "", false, nil); err == nil {
+		core.close()
+		t.Fatal("accepted a core module")
 	}
 }

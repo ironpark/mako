@@ -4,7 +4,7 @@
 // the daemon calls into. Nothing here is a boundary: the plugin runs in
 // the same realm and may change any of it, so the daemon checks every
 // call of the Host API and every tree a render returns.
-import { hostApi } from "@mako/host.js";
+import { hostApi, decodePluginEvent } from "@mako/host.js";
 
 const bridge = globalThis.__makoCall;
 const declared = JSON.parse(globalThis.__makoDeclared);
@@ -16,27 +16,32 @@ for (const name of ["__makoCall", "__makoDeclared", "setTimeout", "setInterval",
   } catch {}
 }
 
-const host = hostApi(async (method, req) =>
-  JSON.parse(await bridge(method, JSON.stringify(req === undefined ? {} : req))));
+const call = async (method, req, token) => JSON.parse(await bridge(method, JSON.stringify(req), token));
+const host = hostApi(call, "");
+const handlers = new Map();
+let tickHandler;
+let active = null;
+
+function log(level, args) {
+  if (active && active.logs.length < 100) {
+    active.logs.push({level, message: args.map(String).join(" ").slice(0, 4096)});
+  }
+}
+globalThis.console = Object.freeze(Object.fromEntries(
+  ["debug", "log", "info", "warn", "error"].map(level =>
+    [level, (...args) => log(level === "log" ? "info" : level, args)])));
 
 const blocks = new Map();
 // states maps blockId -> Map<scopeKey, stateObj>
 const states = new Map();
-// formValues maps blockId -> Map<scopeKey, valuesObj>
-const formValues = new Map();
-const blockContexts = new Map();
 const commands = new Map();
 const tools = new Map();
-// reloads maps `${id}\0${scopeKey}` -> { id, scope }
-const reloads = new Map();
 let bgSchedule = null;
 let bgDirty = false;
 // i18nCatalogs maps normalized BCP-47 locale tag (e.g. "ko-kr", "ko", "en") -> Map<string, string>
 const i18nCatalogs = new Map();
 let plugin = null;
-let activeScope = "";
-let activeStateKey = "";
-let activeCtx = null;
+
 
 function normalizeLocaleTag(raw) {
   if (typeof raw !== "string") return "";
@@ -75,7 +80,7 @@ function translate(key, params, locale) {
   const k = String(key ?? "");
   const effective = (locale !== undefined && locale !== null && String(locale).trim() !== "")
     ? String(locale)
-    : (activeCtx && activeCtx.locale) || "en";
+    : active?.ctx?.locale || "en";
   const norm = normalizeLocaleTag(effective) || "en";
   const chain = [norm];
   const dash = norm.indexOf("-");
@@ -106,10 +111,6 @@ function need(id) {
   const b = blocks.get(id);
   if (!b) throw new Error(`the plugin registered no block ${id}`);
   return b;
-}
-
-function resolveScopeArg(scopeKey) {
-  return scopeKey === undefined ? activeStateKey : String(scopeKey || "");
 }
 
 function getState(id, scopeKey) {
@@ -166,7 +167,7 @@ const decisionApi = Object.freeze({
   },
 });
 
-const agentsApi = Object.freeze({
+const agentsFor = (host) => Object.freeze({
   ...host.agents,
   async list() {
     const res = await host.agents.listAgents({});
@@ -180,7 +181,7 @@ const agentsApi = Object.freeze({
       project: String(r.project || ""),
       root: String(r.root || ""),
       prompt: String(r.prompt || ""),
-      format: String(r.format || ""),
+      format: r.format || undefined,
       jsonSchema: typeof r.jsonSchema === "string"
         ? r.jsonSchema
         : (r.jsonSchema ? JSON.stringify(r.jsonSchema) : ""),
@@ -190,14 +191,12 @@ const agentsApi = Object.freeze({
       checkout: String(r.checkout || ""),
     });
   },
-  cancel(requestId) {
-    return host.agents.cancelAsk(
-      typeof requestId === "string" ? { requestId } : (requestId || {}),
-    );
-  },
+
 });
 
-function makeContext(ctxJson) {
+function makeContext(ctxJson, token, effects, id, stateKey, values, gesture) {
+  const host = hostApi(call, token);
+  const agentsApi = agentsFor(host);
   const raw = ctxJson ? JSON.parse(ctxJson) : {};
   const scopeKey = raw.scopeKey || "";
   const scope = raw.scope || (scopeKey ? scopeKey.split(":")[0] : "global");
@@ -326,7 +325,6 @@ function makeContext(ctxJson) {
         root: r.root !== undefined && r.root !== "" ? r.root : ((Array.isArray(raw.roots) && raw.roots[0]) || ""),
       });
     },
-    cancel: (requestId) => agentsApi.cancel(requestId),
   });
   const node = raw.node || "";
   const folder = raw.folder || "";
@@ -351,8 +349,7 @@ function makeContext(ctxJson) {
     showCommit: (req) => host.git.showCommit(
       typeof req === "string" ? { target: defaultTarget(), hash: req } : withTarget(req),
     ),
-    watch: (req) => host.git.watch(withTarget(req)),
-    unwatch: (req) => host.git.unwatch(withTarget(req)),
+    authenticate: (req) => host.git.authenticate(withTarget(req)),
     run: (req) => host.git.run(withTarget(req)),
     draftText: (req) => host.git.draftText(withTarget(req)),
   });
@@ -364,7 +361,7 @@ function makeContext(ctxJson) {
       typeof req === "number" ? { target: defaultTarget(), number: req } : withTarget(req),
     ),
     failedLogs: (req) => host.forge.failedLogs(
-      typeof req === "number" ? { target: defaultTarget(), runId: req } : withTarget(req),
+      typeof req === "string" ? { target: defaultTarget(), runId: req } : withTarget(req),
     ),
     list: (req) => host.forge.list(
       typeof req === "string" ? { target: defaultTarget(), kind: req } : withTarget(req),
@@ -374,47 +371,6 @@ function makeContext(ctxJson) {
     diff: (req) => host.forge.diff(
       typeof req === "number" ? { target: defaultTarget(), number: req } : withTarget(req),
     ),
-  });
-  const withFolder = (o) => {
-    const r = { ...(o || {}) };
-    if (r.node === undefined || r.node === "") r.node = node;
-    if (r.folder === undefined || r.folder === "") r.folder = folder;
-    return r;
-  };
-  const scopedUi = Object.freeze({
-    openDiff: (o) => host.commands.runCommand({ id: "mako.openDiff", arg: JSON.stringify(withFolder(o)) }),
-    searchDiff: (o) => host.commands.runCommand({ id: "mako.searchDiff", arg: JSON.stringify(withFolder(o)) }),
-    openFile: (o) => {
-      const r = typeof o === "string" ? { path: o } : { ...(o || {}) };
-      if (r.node === undefined || r.node === "") r.node = node;
-      return host.commands.runCommand({ id: "mako.openFile", arg: JSON.stringify(r) });
-    },
-    openTab: (o) => {
-      const r = typeof o === "string" ? { block: o } : { ...(o || {}) };
-      if (r.scope === undefined) r.scope = scopeKey;
-      return host.commands.runCommand({ id: "mako.openTab", arg: JSON.stringify(r) });
-    },
-    closeTab: (o) => {
-      const r = typeof o === "string" ? { block: o } : { ...(o || {}) };
-      if (r.key === undefined && tab) r.key = tab.key;
-      return host.commands.runCommand({ id: "mako.closeTab", arg: JSON.stringify(r) });
-    },
-    openSession: (o) => {
-      const r = typeof o === "string" ? { sessionId: o } : { ...(o || {}) };
-      return host.commands.runCommand({ id: "mako.openSession", arg: JSON.stringify(r) });
-    },
-    copy: (text) => host.commands.runCommand({ id: "mako.copyText", arg: String(text ?? "") }),
-    openForge: (o) => host.commands.runCommand({ id: "mako.openForge", arg: JSON.stringify(withFolder(o)) }),
-    showRepository: (o) => {
-      const r = typeof o === "string" ? { folder: o } : { ...(o || {}) };
-      if (r.node === undefined || r.node === "") r.node = node;
-      return host.commands.runCommand({ id: "mako.showRepository", arg: JSON.stringify(r) });
-    },
-    createPullRequest: (o) => host.commands.runCommand({ id: "mako.createPullRequest", arg: JSON.stringify(withFolder(o)) }),
-    newSession: (o) => host.commands.runCommand({ id: "mako.newSession", arg: JSON.stringify(withFolder(o)) }),
-    draftMessage: (text) => host.commands.runCommand({ id: "mako.draftMessage", arg: String(text ?? "") }),
-    toast: (msg) => host.commands.runCommand({ id: "mako.toast", arg: String(msg ?? "") }),
-    openUrl: (url) => host.commands.runCommand({ id: "mako.openUrl", arg: String(url ?? "") }),
   });
   return Object.freeze({
     scope,
@@ -441,16 +397,38 @@ function makeContext(ctxJson) {
     agents: scopedAgents,
     git: scopedGit,
     forge: scopedForge,
-    ui: scopedUi,
+    ...(id || gesture ? {
+      values: Object.freeze(values || {}),
+      reload: () => { if (id) effects.reloads.push({blockId: id, scope: stateKey}); },
+      toast: message => { effects.pending.push(host.window.toast({message: String(message)})); },
+    } : {}),
+    ...(gesture ? {window: host.window} : {}),
   });
 }
 
-const defaultGlobalCtx = makeContext("");
+
 
 const mako = Object.freeze({
   ...host,
   decision: decisionApi,
-  agents: agentsApi,
+  agents: agentsFor(host),
+  events: Object.freeze({
+    on(topic, fn) {
+      if (typeof fn !== "function") throw new TypeError("expected an event handler");
+      if (!handlers.has(topic)) handlers.set(topic, new Set());
+      const set = handlers.get(topic);
+      set.add(fn);
+      return () => { set.delete(fn); };
+    },
+    enable: (id, opts) => host.events.enableSubscription({id, filter: opts?.filter}),
+    disable: id => host.events.disableSubscription({id}),
+    list: () => host.events.listSubscriptions(),
+  }),
+  jobs: Object.freeze({
+    list: req => host.jobs.listJobs(req),
+    get: req => host.jobs.getJob(typeof req === "string" ? {jobId: req} : req),
+    cancel: req => host.jobs.cancelJob(typeof req === "string" ? {jobId: req} : req),
+  }),
   blocks: Object.freeze({
     register(id, def) {
       if (!declared.blocks.includes(id)) throw new Error(`block ${id} is not declared in plugin.toml`);
@@ -461,27 +439,12 @@ const mako = Object.freeze({
       byScope.set("", clone(def.state));
       states.set(id, byScope);
     },
-    state(id, scopeKey) {
-      return getState(id, resolveScopeArg(scopeKey));
-    },
-    values(id, scopeKey) {
-      need(id);
-      const sk = resolveScopeArg(scopeKey);
-      const byScope = formValues.get(id);
-      return Object.freeze({ ...((byScope && byScope.get(sk)) || {}) });
-    },
     reload(id, scopeKey) {
       need(id);
-      const sk = resolveScopeArg(scopeKey);
-      reloads.set(`${id}\0${sk}`, { id, scope: sk });
-    },
-    context(id) {
-      need(id);
-      return blockContexts.get(id) || activeCtx || defaultGlobalCtx;
+      if (active) active.reloads.push({blockId: id, scope: scopeKey ?? active.stateKey});
     },
   }),
   commands: Object.freeze({
-    ...host.commands,
     register(id, run) {
       if (!declared.commands.includes(id)) throw new Error(`command ${id} is not declared in plugin.toml`);
       if (typeof run !== "function") throw new Error(`command ${id} runs no function`);
@@ -501,16 +464,13 @@ const mako = Object.freeze({
   }),
   ...(declared.bundled ? {
     background: Object.freeze({
-      set(spec) {
+      schedule(spec) {
         const interval = Math.max(0, Math.floor(Number(spec?.interval) || 0));
         const scopes = Array.isArray(spec?.scopes) ? spec.scopes.map(String).filter(Boolean) : [];
         bgSchedule = { interval, scopes };
         bgDirty = true;
       },
-      clear() {
-        bgSchedule = { interval: 0, scopes: [] };
-        bgDirty = true;
-      },
+      onTick(handler) { tickHandler = handler; },
     }),
   } : {}),
 });
@@ -992,176 +952,75 @@ const ui = Object.freeze({
 });
 
 // What the daemon calls.
+// A callback and its declarative effects share a single guest crossing.
+async function invoke(token, options, callback) {
+  const {id, stateKey = "", ctxJson, values, gesture} = options;
+  const frame = {stateKey, reloads: [], logs: [], pending: []};
+  const ctx = makeContext(ctxJson, token, frame, id, stateKey, values, gesture);
+  frame.ctx = ctx;
+  frame.stateKey = options.stateKey ?? ctx.scopeKey;
+  active = frame;
+  try {
+    const block = id && need(id);
+    const state = id && getState(id, stateKey);
+    const output = await callback(ctx, block, state);
+    await Promise.all(frame.pending);
+    const effects = {output, reloads: frame.reloads, logs: frame.logs};
+    if (block) {
+      effects.refresh = Number(typeof block.refresh === "function" ? block.refresh(state, ctx) : block.refresh) || 0;
+      effects.subscribes = (typeof block.subscribes === "function" ? block.subscribes(state, ctx) : block.subscribes) ?? [];
+    }
+    return JSON.stringify(effects);
+  } finally {
+    active = null;
+  }
+}
+
 const R = {
-  boot(p) {
-    plugin = p;
-    return R;
+  boot(p) { plugin = p; return R; },
+  activate(token) {
+    if (typeof plugin?.activate !== "function") throw new Error("the entry module's default export has no activate");
+    return invoke(token, {}, async () => {
+      await plugin.activate(mako);
+      return [...blocks].filter(([, block]) => typeof block.onEvent === "function").map(([id]) => id);
+    });
   },
-  async activate() {
-    if (!plugin || typeof plugin.activate !== "function") {
-      throw new Error("the entry module's default export has no activate");
-    }
-    await plugin.activate(mako);
+  load(token, id, stateKey, ctxJson) {
+    return invoke(token, {id, stateKey, ctxJson}, (ctx, block, state) => block.load?.(state, ctx));
   },
-  blocks: () => JSON.stringify([...blocks.keys()]),
-  async load(id, scopeKey, ctxJson) {
-    const b = need(id);
-    const sk = scopeKey || "";
-    const ctx = makeContext(ctxJson);
-    const prevScope = activeScope;
-    const prevStateKey = activeStateKey;
-    const prevCtx = activeCtx;
-    const prevBlockCtx = blockContexts.get(id);
-    activeScope = ctx.scopeKey;
-    activeStateKey = sk;
-    activeCtx = ctx;
-    blockContexts.set(id, ctx);
-    try {
-      if (typeof b.load === "function") await b.load(getState(id, sk), ctx);
-    } finally {
-      activeScope = prevScope;
-      activeStateKey = prevStateKey;
-      activeCtx = prevCtx;
-      if (prevBlockCtx === undefined) blockContexts.delete(id);
-      else blockContexts.set(id, prevBlockCtx);
-    }
+  render(token, id, stateKey, ctxJson) {
+    return invoke(token, {id, stateKey, ctxJson}, (ctx, block, state) => block.render(state, ui, ctx));
   },
-  render(id, scopeKey, ctxJson) {
-    const sk = scopeKey || "";
-    const ctx = makeContext(ctxJson);
-    const prevScope = activeScope;
-    const prevStateKey = activeStateKey;
-    const prevCtx = activeCtx;
-    const prevBlockCtx = blockContexts.get(id);
-    activeScope = ctx.scopeKey;
-    activeStateKey = sk;
-    activeCtx = ctx;
-    blockContexts.set(id, ctx);
-    try {
-      return JSON.stringify(need(id).render(getState(id, sk), ui, ctx));
-    } finally {
-      activeScope = prevScope;
-      activeStateKey = prevStateKey;
-      activeCtx = prevCtx;
-      if (prevBlockCtx === undefined) blockContexts.delete(id);
-      else blockContexts.set(id, prevBlockCtx);
-    }
+  event(token, id, stateKey, ctxJson, name, args, valsJson) {
+    return invoke(token, {id, stateKey, ctxJson, values: JSON.parse(valsJson || "{}"), gesture: true}, (ctx, block, state) => {
+      const on = block.on ?? {};
+      if (!Object.hasOwn(on, name)) throw new Error(`block ${id} takes no message ${name}`);
+      return on[name](state, ctx, ...JSON.parse(args));
+    });
   },
-  async event(id, scopeKey, ctxJson, name, args, valsJson) {
-    const b = need(id);
-    const sk = scopeKey || "";
-    const ctx = makeContext(ctxJson);
-    const on = b.on || {};
-    const h = Object.prototype.hasOwnProperty.call(on, name) ? on[name] : undefined;
-    if (typeof h !== "function") throw new Error(`block ${id} takes no message ${name}`);
-    const parsedVals = valsJson ? JSON.parse(valsJson) : {};
-    let byScope = formValues.get(id);
-    if (!byScope) {
-      byScope = new Map();
-      formValues.set(id, byScope);
-    }
-    byScope.set(sk, parsedVals);
-    const prevScope = activeScope;
-    const prevStateKey = activeStateKey;
-    const prevCtx = activeCtx;
-    const prevBlockCtx = blockContexts.get(id);
-    activeScope = ctx.scopeKey;
-    activeStateKey = sk;
-    activeCtx = ctx;
-    blockContexts.set(id, ctx);
-    try {
-      await h(getState(id, sk), ...JSON.parse(args));
-    } finally {
-      byScope.delete(sk);
-      activeScope = prevScope;
-      activeStateKey = prevStateKey;
-      activeCtx = prevCtx;
-      if (prevBlockCtx === undefined) blockContexts.delete(id);
-      else blockContexts.set(id, prevBlockCtx);
-    }
+  blockEvent(token, id, stateKey, ctxJson, json) {
+    return invoke(token, {id, stateKey, ctxJson}, (ctx, block, state) => block.onEvent?.(state, ctx, decodePluginEvent(JSON.parse(json))));
   },
-  async command(id, ctxJson, arg) {
-    const run = commands.get(id);
-    if (!run) throw new Error(`the plugin registered nothing for command ${id}`);
-    const ctx = makeContext(ctxJson);
-    const prevScope = activeScope;
-    const prevStateKey = activeStateKey;
-    const prevCtx = activeCtx;
-    activeScope = ctx.scopeKey;
-    activeStateKey = ctx.scopeKey;
-    activeCtx = ctx;
-    try {
-      await run(ctx, typeof arg === "string" ? arg : "");
-    } finally {
-      activeScope = prevScope;
-      activeStateKey = prevStateKey;
-      activeCtx = prevCtx;
-    }
+  command(token, id, ctxJson, arg) {
+    return invoke(token, {ctxJson, gesture: true}, ctx => commands.get(id)(ctx, arg));
   },
-  async callTool(id, argsJson, ctxJson) {
-    const run = tools.get(id);
-    if (!run) throw new Error(`the plugin registered nothing for tool ${id}`);
-    const ctx = makeContext(ctxJson);
-    const prevScope = activeScope;
-    const prevStateKey = activeStateKey;
-    const prevCtx = activeCtx;
-    activeScope = ctx.scopeKey;
-    activeStateKey = ctx.scopeKey;
-    activeCtx = ctx;
-    try {
-      const res = await run(argsJson ? JSON.parse(argsJson) : {}, ctx);
-      return JSON.stringify(res === undefined ? null : res);
-    } finally {
-      activeScope = prevScope;
-      activeStateKey = prevStateKey;
-      activeCtx = prevCtx;
-    }
+  callTool(token, id, argsJson, ctxJson) {
+    return invoke(token, {ctxJson}, async ctx => (await tools.get(id)(JSON.parse(argsJson || "{}"), ctx)) ?? null);
   },
-  // An event a plugin subscribed to: the handler of its kind in the
-  // default export's on, if it has one.
-  async sessionEvent(json) {
-    const ev = JSON.parse(json);
-    const on = (plugin && plugin.on) || {};
-    const h = Object.prototype.hasOwnProperty.call(on, ev.kind) ? on[ev.kind] : undefined;
-    if (typeof h === "function") await h.call(plugin, ev);
+  pluginEvents(token, ctxJson, json) {
+    return invoke(token, {ctxJson}, async ctx => {
+      for (const wire of JSON.parse(json)) {
+        const ev = decodePluginEvent(wire);
+        for (const [topic, listeners] of handlers) {
+          if (topic === ev.topic || (topic.endsWith(".*") && ev.topic.startsWith(topic.slice(0, -1)))) {
+            for (const fn of [...listeners]) await fn(ev, ctx);
+          }
+        }
+      }
+    });
   },
-  async dbSyncEvent(json) {
-    const ev = JSON.parse(json);
-    const on = (plugin && plugin.on) || {};
-    const h = Object.prototype.hasOwnProperty.call(on, "dbSync") ? on.dbSync : undefined;
-    if (typeof h === "function") await h.call(plugin, ev);
-  },
-  async gitDone(json) {
-    const ev = JSON.parse(json);
-    const on = (plugin && plugin.on) || {};
-    const h = Object.prototype.hasOwnProperty.call(on, "gitDone") ? on.gitDone : undefined;
-    if (typeof h !== "function") return;
-    const prevScope = activeScope;
-    activeScope = (ev && typeof ev.scopeKey === "string") ? ev.scopeKey : "";
-    try {
-      await h.call(plugin, ev);
-    } finally {
-      activeScope = prevScope;
-    }
-  },
-  async forgeDone(json) {
-    const ev = JSON.parse(json);
-    const on = (plugin && plugin.on) || {};
-    const h = Object.prototype.hasOwnProperty.call(on, "forgeDone") ? on.forgeDone : undefined;
-    if (typeof h !== "function") return;
-    const prevScope = activeScope;
-    activeScope = (ev && typeof ev.scopeKey === "string") ? ev.scopeKey : "";
-    try {
-      await h.call(plugin, ev);
-    } finally {
-      activeScope = prevScope;
-    }
-  },
-  async tick(json) {
-    const ev = json ? JSON.parse(json) : {};
-    const on = (plugin && plugin.on) || {};
-    const h = Object.prototype.hasOwnProperty.call(on, "tick") ? on.tick : undefined;
-    if (typeof h === "function") await h.call(plugin, ev);
+  tick(token, json) {
+    return invoke(token, {}, () => tickHandler?.(JSON.parse(json)));
   },
   takeBackground() {
     if (!bgDirty) return "";
@@ -1189,14 +1048,6 @@ const R = {
     const sk = scopeKey || "";
     const byScope = states.get(id);
     if (byScope) byScope.delete(sk);
-    const vals = formValues.get(id);
-    if (vals) vals.delete(sk);
-  },
-  refresh: (id) => String(Number(need(id).refresh) || 0),
-  takeReloads() {
-    const out = [...reloads.values()];
-    reloads.clear();
-    return JSON.stringify(out);
   },
 };
 

@@ -12,24 +12,14 @@ import (
 // and no boundary.
 func genJS(a *api) []byte {
 	var b strings.Builder
-	b.WriteString("// " + a.header() + "\n\n")
-	if a.Version == V2 {
-		writeCodec(&b, a)
-		b.WriteString("// Bind once per invocation. Detached promises keep this invocation's token.\n")
-		b.WriteString("export function hostApi(call, token) {\n  return Object.freeze({\n    Error: MakoError,\n")
-	} else {
-		b.WriteString("// hostApi builds the Host API's bindings over call(method, request), which\n")
-		b.WriteString("// returns a promise of the method's response.\n")
-		b.WriteString("export function hostApi(call) {\n  return Object.freeze({\n")
-	}
+	b.WriteString("// " + generatedHeader + "\n\n")
+	writeCodec(&b, a)
+	b.WriteString("// Bind once per invocation. Detached promises keep this invocation's token.\n")
+	b.WriteString("export function hostApi(call, token) {\n  return Object.freeze({\n    Error: MakoError,\n")
 	for _, s := range a.services {
 		fmt.Fprintf(&b, "    %s: Object.freeze({\n", s.js)
 		for _, m := range s.methods {
-			if a.Version == V2 {
-				fmt.Fprintf(&b, "      %s: (req) => invoke(call, token, %q, %q, %q, req),\n", m.js, m.key(), m.in.name, m.out.name)
-			} else {
-				fmt.Fprintf(&b, "      %s: (req) => call(%q, req),\n", m.js, m.key())
-			}
+			fmt.Fprintf(&b, "      %s: (req) => invoke(call, token, %q, %q, %q, req),\n", m.js, m.key(), m.in.name, m.out.name)
 		}
 		b.WriteString("    }),\n")
 	}
@@ -41,18 +31,13 @@ func genJS(a *api) []byte {
 // its blocks and the UI vocabulary are (dtsPreamble).
 func genDTS(a *api) []byte {
 	var b strings.Builder
-	b.WriteString("// " + a.header() + "\n")
-	if a.Version == V1 {
-		b.WriteString(dtsPreamble)
-	} else {
-		b.WriteString(v2Declarations)
-	}
-	fmt.Fprintf(&b, "\n// The Host API, from proto/mako/plugin/%s. A method that needs a permission\n", a.Version)
+	b.WriteString("// " + generatedHeader + "\n")
+	b.WriteString(dtsPreamble)
+	b.WriteString(v2Declarations)
+	b.WriteString("\n// The Host API, from proto/mako/plugin/v2. A method that needs a permission\n")
 	b.WriteString("// fails unless the plugin's manifest asks for it and the user allowed it.\n\n")
 	b.WriteString("export interface HostApi {\n")
-	if a.Version == V2 {
-		b.WriteString("  readonly Error: typeof MakoError;\n")
-	}
+	b.WriteString("  readonly Error: typeof MakoError;\n")
 	for _, s := range a.services {
 		prefixed(&b, "  ", "/** ", oneLine(s.doc))
 		fmt.Fprintf(&b, "  readonly %s: %sApi;\n", s.js, s.short)
@@ -71,15 +56,12 @@ func genDTS(a *api) []byte {
 			case m.perm != PermNone:
 				need = "Needs " + m.perm + "."
 			}
-			if m.unavailable {
-				need += " Not available in this version of mako: it fails."
-			}
 			if doc != "" {
 				doc += "\n\n"
 			}
 			jsdoc(&b, "  ", doc+need)
 			optional := "?"
-			if a.Version == V2 && m.in.requiresInput() {
+			if m.in.requiresInput() {
 				optional = ""
 			}
 			fmt.Fprintf(&b, "  %s(req%s: %s): Promise<%s>;\n", m.js, optional, m.in.name, m.out.name)
@@ -91,14 +73,15 @@ func genDTS(a *api) []byte {
 		jsdoc(&b, "", e.doc)
 		quoted := make([]string, len(e.values))
 		for i, v := range e.values {
-			if a.Version == V2 {
-				v = EnumCase(e.name, v)
-			}
+			v = EnumCase(e.name, v)
 			quoted[i] = fmt.Sprintf("%q", v)
 		}
 		fmt.Fprintf(&b, "export type %s = %s;\n", e.name, strings.Join(quoted, " | "))
 	}
 	for _, m := range a.messages {
+		if m.name == "BlockSubscription" || m.name == "ScopeContext" {
+			continue
+		}
 		b.WriteString("\n")
 		jsdoc(&b, "", m.doc)
 		if len(m.variants) > 0 {
@@ -112,7 +95,7 @@ func genDTS(a *api) []byte {
 			}
 			jsdoc(&b, "  ", f.doc)
 			optional := "?"
-			if a.Version == V2 && f.requiredEnum() {
+			if f.requiredEnum() {
 				optional = ""
 			}
 			fmt.Fprintf(&b, "  %s%s: %s;\n", f.json, optional, tsType(f))
@@ -226,67 +209,8 @@ const dtsPreamble = `//
 export interface Plugin {
   /** Runs when the plugin starts: register the blocks and commands here. */
   activate(mako: Mako): void | Promise<void>;
-  /**
-   * The handlers of the events the plugin subscribed to with
-   * mako.sessions.subscribe, by kind: the daemon calls the one of an
-   * event's kind, starting the plugin for it if it is not running.
-   */
-  on?: PluginEvents;
 }
 
-/** What a plugin does on each kind of event it subscribed to or requested. */
-export interface PluginEvents {
-  sessionStarted?(event: SessionEvent): void | Promise<void>;
-  sessionEnded?(event: SessionEvent): void | Promise<void>;
-  sessionSlept?(event: SessionEvent): void | Promise<void>;
-  sessionStatus?(event: SessionEvent): void | Promise<void>;
-  agentMessage?(event: SessionEvent): void | Promise<void>;
-  agentStarted?(event: SessionEvent): void | Promise<void>;
-  agentRefused?(event: SessionEvent): void | Promise<void>;
-  layoutChanged?(event: SessionEvent): void | Promise<void>;
-  layoutRefused?(event: SessionEvent): void | Promise<void>;
-  /** Fired when an asynchronous mako.decision.submit evaluation completes. */
-  decisionAnswered?(event: SessionEvent): void | Promise<void>;
-  /** Fired when an asynchronous mako.decision.submit evaluation fails. */
-  decisionFailed?(event: SessionEvent): void | Promise<void>;
-  /** Fired when a previously pending mako.agents.ask question is approved by the user and starts running. */
-  agentAskStarted?(event: SessionEvent): void | Promise<void>;
-  /** Fired when an asynchronous mako.agents.ask question completes. */
-  agentAnswered?(event: SessionEvent): void | Promise<void>;
-  /** Fired when an asynchronous mako.agents.ask question fails, is refused, or is canceled. */
-  agentAskFailed?(event: SessionEvent): void | Promise<void>;
-  /** Fired when CRDT-synced SQLite rows arrive from a trusted peer node. */
-  dbSync?(event: DbSyncEvent): void | Promise<void>;
-  /** Fired when an asynchronous mako.git.run operation finishes. */
-  gitDone?(event: GitDoneEvent): void | Promise<void>;
-  /** Fired when an asynchronous mako.forge.run operation finishes. */
-  forgeDone?(event: ForgeDoneEvent): void | Promise<void>;
-  /** Fired on a scheduled background tick for bundled plugins. */
-  tick?(event: TickEvent): void | Promise<void>;
-}
-
-/** Event delivered to on.gitDone when a git.run job completes. */
-export interface GitDoneEvent {
-  readonly job: string;
-  readonly scopeKey: string;
-  readonly op: string;
-  readonly ok: boolean;
-  readonly output: string;
-  readonly error: string;
-}
-
-/** Event delivered to on.forgeDone when a forge.run job completes. */
-export interface ForgeDoneEvent {
-  readonly job: string;
-  readonly scopeKey: string;
-  readonly op: string;
-  readonly number: number;
-  readonly ok: boolean;
-  readonly output: string;
-  readonly error: string;
-}
-
-/** Event delivered to on.tick on scheduled daemon background ticks. */
 export interface TickEvent {
   readonly intervalMs: number;
   readonly watched: boolean;
@@ -298,16 +222,8 @@ export interface TickEvent {
 
 /** Background tick scheduler exposed on mako.background for bundled plugins. */
 export interface BackgroundApi {
-  set(spec: { interval: number; scopes: readonly string[] }): void;
-  clear(): void;
-}
-
-/** Event delivered to on.dbSync when remote peers merge synced SQLite rows. */
-export interface DbSyncEvent {
-  readonly scope: PluginScope;
-  readonly scopeKey: string;
-  readonly tables: readonly string[];
-  readonly rows: number;
+  schedule(spec: { interval: number; scopes: readonly string[] }): void;
+  onTick(handler: (event: TickEvent) => void | Promise<void>): void;
 }
 
 /** Nested or flat map of translation keys to template strings. */
@@ -338,24 +254,33 @@ export interface DecisionHelpers {
 export interface AgentsHelpers {
   list(): Promise<AgentProfile[]>;
   ask(req: Omit<AskAgentRequest, "jsonSchema"> & { jsonSchema?: string | Record<string, any> }): Promise<AskAgentResponse>;
-  cancel(requestId: string | CancelAskRequest): Promise<CancelAskResponse>;
 }
 
 /** Scoped one-shot agent ask helper bound to a ScopeContext's projectId and first root. */
 export interface ScopedAgentsApi {
   list(): Promise<AgentProfile[]>;
   ask(req: Omit<AskAgentRequest, "jsonSchema"> & { jsonSchema?: string | Record<string, any> }): Promise<AskAgentResponse>;
-  cancel(requestId: string | CancelAskRequest): Promise<CancelAskResponse>;
 }
 
 /** What activate is given: the Host API, and the plugin's blocks, commands, tools, and i18n. */
-export interface Mako extends Omit<HostApi, "decision" | "agents"> {
+export interface Mako extends Omit<HostApi, "decision" | "agents" | "events" | "jobs"> {
   readonly blocks: Blocks;
-  readonly commands: CommandsApi & Commands;
+  readonly commands: Commands;
   readonly tools: Tools;
   readonly i18n: I18nApi;
   readonly decision: DecisionHelpers;
   readonly agents: AgentsApi & AgentsHelpers;
+  readonly events: {
+    on(topic: string, handler: (ev: PluginEvent, ctx: ScopeContext) => void | Promise<void>): () => void;
+    enable(id: string, opts?: {filter?: EventFilter}): Promise<EnableSubscriptionResponse>;
+    disable(id: string): Promise<DisableSubscriptionResponse>;
+    list(): Promise<ListSubscriptionsResponse>;
+  };
+  readonly jobs: {
+    list(req?: ListJobsRequest): Promise<ListJobsResponse>;
+    get(idOrReq: string | GetJobRequest): Promise<GetJobResponse>;
+    cancel(idOrReq: string | CancelJobRequest): Promise<CancelJobResponse>;
+  };
   readonly background?: BackgroundApi;
 }
 
@@ -412,8 +337,7 @@ export interface ScopedGitApi {
   scopedChanges(req?: GitServiceScopedChangesRequest): Promise<GitServiceScopedChangesResponse>;
   history(req?: GitServiceHistoryRequest): Promise<GitServiceHistoryResponse>;
   showCommit(req?: string | GitServiceShowCommitRequest): Promise<GitServiceShowCommitResponse>;
-  watch(req?: GitServiceWatchRequest): Promise<GitServiceWatchResponse>;
-  unwatch(req?: GitServiceUnwatchRequest): Promise<GitServiceUnwatchResponse>;
+  authenticate(req?: AuthenticateRequest): Promise<AuthenticateResponse>;
   run(req?: GitServiceRunRequest): Promise<GitServiceRunResponse>;
   draftText(req?: GitServiceDraftTextRequest): Promise<GitServiceDraftTextResponse>;
 }
@@ -422,29 +346,11 @@ export interface ScopedGitApi {
 export interface ScopedForgeApi {
   branchStatus(req?: string | ForgeServiceBranchStatusRequest): Promise<ForgeServiceBranchStatusResponse>;
   pullRequestDetail(req?: number | ForgeServicePullRequestDetailRequest): Promise<ForgeServicePullRequestDetailResponse>;
-  failedLogs(req?: number | ForgeServiceFailedLogsRequest): Promise<ForgeServiceFailedLogsResponse>;
+  failedLogs(req?: string | ForgeServiceFailedLogsRequest): Promise<ForgeServiceFailedLogsResponse>;
   list(req?: string | ForgeServiceListRequest): Promise<ForgeServiceListResponse>;
   view(req?: ForgeServiceViewRequest): Promise<ForgeServiceViewResponse>;
   run(req?: ForgeServiceRunRequest): Promise<ForgeServiceRunResponse>;
   diff(req?: number | ForgeServiceDiffRequest): Promise<ForgeServiceDiffResponse>;
-}
-
-/** Scoped window intent helpers bound to a ScopeContext's node/folder/scope. */
-export interface ScopedUiApi {
-  openDiff(opts: Record<string, any>): Promise<RunCommandResponse>;
-  searchDiff(opts?: Record<string, any>): Promise<RunCommandResponse>;
-  openFile(opts: string | Record<string, any>): Promise<RunCommandResponse>;
-  openTab(opts: string | Record<string, any>): Promise<RunCommandResponse>;
-  closeTab(opts?: string | Record<string, any>): Promise<RunCommandResponse>;
-  openSession(opts: string | Record<string, any>): Promise<RunCommandResponse>;
-  copy(text: string): Promise<RunCommandResponse>;
-  openForge(opts: Record<string, any>): Promise<RunCommandResponse>;
-  showRepository(opts: string | Record<string, any>): Promise<RunCommandResponse>;
-  createPullRequest(opts?: Record<string, any>): Promise<RunCommandResponse>;
-  newSession(opts?: Record<string, any>): Promise<RunCommandResponse>;
-  draftMessage(text: string): Promise<RunCommandResponse>;
-  toast(msg: string): Promise<RunCommandResponse>;
-  openUrl(url: string): Promise<RunCommandResponse>;
 }
 
 /** Session attached to a folder scope (revision 64). */
@@ -487,25 +393,18 @@ export interface ScopeContext {
   readonly agents: ScopedAgentsApi;
   readonly git: ScopedGitApi;
   readonly forge: ScopedForgeApi;
-  readonly ui: ScopedUiApi;
 }
 
 export interface Blocks {
   /** Registers a block the manifest declares under contributes.block. */
   register<S extends object>(id: string, block: Block<S>): void;
-  /** The state of a block registered, optionally for a specific scopeKey. */
-  state<S extends object = any>(id: string, scopeKey?: string): S;
-  /** Latest form field values carried by the current block event, keyed by node id and key. */
-  values(id: string, scopeKey?: string): Record<string, string>;
   /** Has a block's load run again once the current call ends, optionally for a specific scopeKey. */
   reload(id: string, scopeKey?: string): void;
-  /** Returns the active ScopeContext for the block currently being invoked. */
-  context(id: string): ScopeContext;
 }
 
 export interface Commands {
   /** Registers what a command the manifest declares does. */
-  register(id: string, run: (ctx: ScopeContext, arg: string) => void | Promise<void>): void;
+  register(id: string, run: (ctx: GestureContext, arg: string) => void | Promise<void>): void;
 }
 
 export interface Tools {
@@ -515,16 +414,30 @@ export interface Tools {
 
 /** A block: state, loaded and drawn as render says, changed by on's messages. */
 export interface Block<S extends object> {
-  /** The state it starts with; JSON. */
   state: S;
-  /** Fills the state: when the block is first shown, and every refresh seconds while it shows. */
-  load?(state: S, ctx: ScopeContext): void | Promise<void>;
-  /** Seconds between loads while the block shows; at least 15. */
-  refresh?: number;
-  /** Draws the state, as a tree of the UI vocabulary. It may not call the Host API. */
-  render(state: S, ui: Ui, ctx: ScopeContext): UiNode;
-  /** What each message a node sends does to the state. */
-  on?: Record<string, (state: S, ...args: any[]) => void | Promise<void>>;
+  subscribes?: readonly BlockSubscription[] | ((state: S, ctx: BlockContext) => readonly BlockSubscription[]);
+  refresh?: number | ((state: S, ctx: BlockContext) => number);
+  load?(state: S, ctx: BlockContext): void | Promise<void>;
+  render(state: S, ui: Ui, ctx: BlockContext): UiNode;
+  onEvent?(state: S, ctx: BlockContext, ev: PluginEvent): void | Promise<void>;
+  on?: Record<string, (state: S, ctx: GestureContext, ...args: any[]) => void | Promise<void>>;
+}
+
+export interface BlockSubscription {
+  readonly topic: string;
+  readonly target?: string;
+  readonly filter?: EventFilter;
+  readonly reload?: boolean;
+}
+
+export interface BlockContext extends ScopeContext {
+  readonly values: Readonly<Record<string, string>>;
+  reload(): void;
+  toast(message: string): void;
+}
+
+export interface GestureContext extends BlockContext {
+  readonly window: WindowApi;
 }
 
 /** A colour, as a token of the theme; never a value. */

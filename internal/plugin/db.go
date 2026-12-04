@@ -24,7 +24,6 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/crdt"
 )
@@ -1175,8 +1174,6 @@ func (m *Manager) MergeSyncBundle(bundle *protocol.PluginSyncBundle) bool {
 	return anyChanged
 }
 
-type dbSyncPending = v2.DbSynced
-
 func (p *plugin) dbSyncEnvelope(scope string) BusEvent {
 	return BusEvent{Topic: "db.synced", Scope: scope, Node: p.m.cfg.NodeID, InstallID: p.currentInstallID(), AuthEpoch: p.currentAuthEpoch()}
 }
@@ -1189,59 +1186,10 @@ func (p *plugin) publishDBSync(ev BusEvent, tables []string, count int) {
 	if count <= 0 {
 		return
 	}
-	payload := &dbSyncPending{Tables: slices.DeleteFunc(mergedStrings(nil, tables), func(table string) bool { return table == "" }), Rows: uint32(min(uint64(count), math.MaxUint32))}
+	payload := &hostapi.DbSynced{Tables: slices.DeleteFunc(mergedStrings(nil, tables), func(table string) bool { return table == "" }), Rows: uint32(min(uint64(count), math.MaxUint32))}
 	ev.Resync = uint64(count) > math.MaxUint32
 	ev.Payload = payload
 	if p.busWanted(ev.Topic) {
 		p.publishBusEvent(ev)
-	}
-	ev.SubscriptionID, ev.dbSync = "v1:dbSync", payload
-	// v1 only invokes on.dbSync for a live runtime or a watched block.
-	p.mu.Lock()
-	running := p.running
-	p.mu.Unlock()
-	watched := p.watched()
-	if running || watched {
-		p.enqueueMailboxEvent(ev, watched, p.deliverV1DBSync)
-	}
-}
-
-func (p *plugin) deliverV1DBSync(ev BusEvent) error {
-	scopeKind := protocol.ScopeGlobal
-	if k, _, err := parseScopeKey(ev.Scope); err == nil {
-		scopeKind = k
-	}
-	payload, err := json.Marshal(struct {
-		Scope    string   `json:"scope"`
-		ScopeKey string   `json:"scopeKey"`
-		Tables   []string `json:"tables"`
-		Rows     uint32   `json:"rows"`
-	}{scopeKind, ev.Scope, ev.dbSync.Tables, ev.dbSync.Rows})
-	if err != nil {
-		return err
-	}
-	_, err = p.invokeMailboxHandler("dbSyncEvent", string(payload))
-	p.reloadWatchedScope(ev.Scope)
-	return err
-}
-
-// reloadWatchedScope runs load+render for watched block instances matching
-// scopeKey (plus global blocks) after remote CRDT rows are merged.
-func (p *plugin) reloadWatchedScope(scopeKey string) {
-	p.mu.Lock()
-	var targets []*instance
-	for _, in := range p.inst {
-		if in.subs > 0 && (scopeKey == "" || in.scopeKey == scopeKey || in.scopeKey == "") {
-			targets = append(targets, in)
-		}
-	}
-	p.mu.Unlock()
-	slices.SortFunc(targets, func(a, b *instance) int { return strings.Compare(a.key, b.key) })
-	for _, in := range targets {
-		if p.rt == nil {
-			return
-		}
-		p.load(in)
-		p.render(in.key)
 	}
 }

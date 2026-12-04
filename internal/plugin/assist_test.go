@@ -24,12 +24,10 @@ func TestAssistPermissionsDenied(t *testing.T) {
 		{"decision.submit", hostapi.PermDecision},
 		{"agents.listAgents", hostapi.PermAgentsAsk},
 		{"agents.askAgent", hostapi.PermAgentsAsk},
-		{"agents.cancelAsk", hostapi.PermAgentsAsk},
 	}
 	for _, tc := range methods {
-		_, err := hostapi.Dispatch(context.Background(), grants{}, h, tc.name, []byte(`{}`))
-		var denied *hostapi.DeniedError
-		if !errors.As(err, &denied) || denied.Permission != tc.perm {
+		_, err := hostapi.Dispatch(context.Background(), pluginGrants{newPlugin(New(Config{DataDir: t.TempDir()}), "test")}, h, tc.name, "", nil)
+		if err.GetCode() != hostapi.ErrorCode_ERROR_CODE_PERMISSION_DENIED || err.Reason != tc.perm {
 			t.Errorf("%s without permission: got %v, want DeniedError(%s)", tc.name, err, tc.perm)
 		}
 	}
@@ -198,7 +196,8 @@ async function note(line) {
 export default {
   activate(m) {
     mako = m;
-    m.blocks.register("ui", { state: { last: "" }, render: (s, ui) => ui.text(s.last || "idle") });
+    let last="";
+    m.blocks.register("ui", {state:{}, render: (s,ui) => ui.text(last || "idle")});
     m.commands.register("go", async () => {
       const r1 = await mako.decision.submit({ state: "ok", type: "choice", options: ["a"] }, { tag: "t1" });
       const r2 = await mako.decision.submit({ state: "fail-unavail", type: "choice", options: ["a"] }, { tag: "t2" });
@@ -206,17 +205,15 @@ export default {
       try {
         await mako.decision.submit({ state: "third", type: "choice", options: ["a"] }, { tag: "t3" });
       } catch (e) { third = e.message; }
-      await note("sub:" + Boolean(r1.requestId) + ":" + Boolean(r2.requestId) + ":" + third);
+      await note("sub:" + Boolean(r1.jobId) + ":" + Boolean(r2.jobId) + ":" + third);
     });
-  },
-  on: {
-    decisionAnswered: async (ev) => {
-      mako.blocks.state("ui").last = "ans:" + ev.tag;
-      await note("ans:" + ev.tag + ":" + JSON.parse(ev.responseJson).answers.q.choice);
-    },
-    decisionFailed: async (ev) => {
-      await note("fail:" + ev.tag + ":" + ev.code);
-    },
+    m.events.on("job.completed", async ({payload:ev}) => {
+      last = "ans:" + ev.tag;
+      await note("ans:" + ev.tag + ":" + JSON.parse(ev.result.value.responseJson).answers.q.choice);
+    });
+    m.events.on("job.failed", async ({payload:ev}) => {
+      await note("fail:" + ev.tag + ":" + (ev.error.reason || ev.error.code));
+    });
   },
 };`,
 	})
@@ -305,7 +302,7 @@ export default {
         title: "OKF: What is storage?",
         tag: "turn-1",
       });
-      await note("asked:" + r.asked);
+      await note("asked:" + ((await mako.jobs.get(r.jobId)).job.status === "pending-approval"));
     });
     m.commands.register("ask2", async (ctx) => {
       const r = await ctx.agents.ask({
@@ -314,12 +311,10 @@ export default {
         prompt: "Another question",
         tag: "turn-2",
       });
-      await note("asked2:" + r.asked);
+      await note("asked2:" + ((await mako.jobs.get(r.jobId)).job.status === "pending-approval"));
     });
-  },
-  on: {
-    agentAnswered: (ev) => note("ans:" + ev.tag + ":" + ev.output + ":" + ev.truncated),
-    agentAskFailed: (ev) => note("fail:" + ev.tag + ":" + ev.code),
+    m.events.on("job.completed", async ({payload:ev}) => note("ans:" + ev.tag + ":" + ev.result.value.output + ":" + Boolean(ev.result.value.truncated)));
+    m.events.on("job.failed", async ({payload:ev}) => note("fail:" + ev.tag + ":" + (ev.error.reason || ev.error.code)));
   },
 };`,
 	})
@@ -493,8 +488,8 @@ export default {
     m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("ok") });
     m.commands.register("cancel-wait", async () => {
       const r = await mako.agents.ask({ agent: "claude", project: "p1", root: "/p1", prompt: "hello", tag: "cw" });
-      const c = await mako.agents.cancel(r.requestId);
-      await note("cw:" + r.asked + ":" + c.found);
+      const c = await mako.jobs.cancel(r.jobId);
+      await note("cw:" + ((await mako.jobs.get(r.jobId)).job.status === "pending-approval") + ":" + (c.job.status === "failed"));
     });
     m.commands.register("run-two", async () => {
       const r1 = await mako.agents.ask({ agent: "claude", project: "p1", root: "/p1", prompt: "one", tag: "r1" });
@@ -503,8 +498,8 @@ export default {
       try {
         await mako.agents.ask({ agent: "claude", project: "p1", root: "/p1", prompt: "three", tag: "r3" });
       } catch (e) { third = e.message; }
-      const c1 = await mako.agents.cancel(r1.requestId);
-      await note("two:" + Boolean(r1.requestId) + ":" + Boolean(r2.requestId) + ":" + c1.found + ":" + third);
+      const c1 = await mako.jobs.cancel(r1.jobId);
+      await note("two:" + Boolean(r1.jobId) + ":" + Boolean(r2.jobId) + ":" + (c1.job.status === "failed") + ":" + third);
     });
     m.commands.register("timeout", async () => {
       await mako.agents.ask({ agent: "claude", project: "p1", root: "/p1", prompt: "slow", timeoutMs: 40, tag: "to" });
@@ -525,10 +520,8 @@ export default {
       } catch (e) { errs.rate = e.message; }
       await mako.storage.setItem({ key: "bounds", value: JSON.stringify(errs) });
     });
-  },
-  on: {
-    agentAnswered: (ev) => note("ans:" + ev.tag + ":" + ev.output.length + ":" + ev.truncated),
-    agentAskFailed: (ev) => note("fail:" + ev.tag + ":" + ev.code),
+    m.events.on("job.completed", async ({payload:ev}) => note("ans:" + ev.tag + ":" + ev.result.value.output.length + ":" + Boolean(ev.result.value.truncated)));
+    m.events.on("job.failed", async ({payload:ev}) => note("fail:" + ev.tag + ":" + (ev.error.reason || ev.error.code)));
   },
 };`,
 	})
@@ -652,20 +645,18 @@ export default {
     m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("ok") });
     m.commands.register("go", async () => {
       const res = await mako.agents.ask({ agent: "claude", profile: "explorer", project: "p1", root: "/alpha", prompt: "q1", tag: "t-once" });
-      await push({ kind: "req", requestId: res.requestId, asked: res.asked, tag: "t-once" });
+      await push({ kind: "req", requestId: res.jobId, asked: ((await mako.jobs.get(res.jobId)).job.status === "pending-approval"), tag: "t-once" });
     });
     m.commands.register("go2", async () => {
       const res = await mako.agents.ask({ agent: "claude", profile: "explorer", project: "p1", root: "/alpha", prompt: "q2", tag: "t-always" });
-      await push({ kind: "req", requestId: res.requestId, asked: res.asked, tag: "t-always" });
+      await push({ kind: "req", requestId: res.jobId, asked: ((await mako.jobs.get(res.jobId)).job.status === "pending-approval"), tag: "t-always" });
     });
     m.commands.register("go3", async () => {
       const res = await mako.agents.ask({ agent: "claude", profile: "explorer", project: "p1", root: "/alpha", prompt: "q3", tag: "t-fast" });
-      await push({ kind: "req", requestId: res.requestId, asked: res.asked, tag: "t-fast" });
+      await push({ kind: "req", requestId: res.jobId, asked: ((await mako.jobs.get(res.jobId)).job.status === "pending-approval"), tag: "t-fast" });
     });
-  },
-  on: {
-    agentAskStarted: (ev) => push({ kind: ev.kind, requestId: ev.requestId, tag: ev.tag, agent: ev.agent, profile: ev.profile }),
-    agentAnswered: (ev) => push({ kind: ev.kind, requestId: ev.requestId, tag: ev.tag, output: ev.output }),
+    m.events.on("job.started", async ({payload:ev}) => push({ kind: ev.status, requestId: ev.jobId, tag: ev.tag }));
+    m.events.on("job.completed", async ({payload:ev}) => push({ kind: ev.status, requestId: ev.jobId, tag: ev.tag, output: ev.result.value.output }));
   },
 };`,
 	})
@@ -711,10 +702,10 @@ export default {
 	if !evs[0].Asked || evs[0].RequestId != ask1.GetId() {
 		t.Fatalf("ev[0] = %+v", evs[0])
 	}
-	if evs[1].Kind != EventAgentAskStarted || evs[1].RequestId != ask1.GetId() || evs[1].Tag != "t-once" || evs[1].Agent != "claude" || evs[1].Profile != "explorer" {
+	if evs[1].Kind != "running" || evs[1].RequestId != ask1.GetId() || evs[1].Tag != "t-once" {
 		t.Fatalf("ev[1] = %+v, want agentAskStarted for %s", evs[1], ask1.GetId())
 	}
-	if evs[2].Kind != EventAgentAnswered || evs[2].RequestId != ask1.GetId() || evs[2].Tag != "t-once" || evs[2].Output != "ok:q1" {
+	if evs[2].Kind != "completed" || evs[2].RequestId != ask1.GetId() || evs[2].Tag != "t-once" || evs[2].Output != "ok:q1" {
 		t.Fatalf("ev[2] = %+v, want agentAnswered for %s", evs[2], ask1.GetId())
 	}
 
@@ -727,23 +718,23 @@ export default {
 		t.Fatal(err)
 	}
 	evs = waitEvents(6)
-	if evs[4].Kind != EventAgentAskStarted || evs[4].RequestId != ask2.GetId() || evs[4].Tag != "t-always" || evs[4].Agent != "claude" || evs[4].Profile != "explorer" {
+	if evs[4].Kind != "running" || evs[4].RequestId != ask2.GetId() || evs[4].Tag != "t-always" {
 		t.Fatalf("ev[4] = %+v, want agentAskStarted for %s", evs[4], ask2.GetId())
 	}
-	if evs[5].Kind != EventAgentAnswered || evs[5].RequestId != ask2.GetId() || evs[5].Tag != "t-always" || evs[5].Output != "ok:q2" {
+	if evs[5].Kind != "completed" || evs[5].RequestId != ask2.GetId() || evs[5].Tag != "t-always" || evs[5].Output != "ok:q2" {
 		t.Fatalf("ev[5] = %+v, want agentAnswered for %s", evs[5], ask2.GetId())
 	}
 
-	// 3. Already always-allowed (asked:false) -> directly agentAnswered without agentAskStarted.
+	// An approved profile starts immediately and still reports both transitions.
 	if _, err := r.act(&protocol.PluginAction{PluginId: "ask-start", Op: protocol.PluginRun, Command: "go3"}); err != nil {
 		t.Fatal(err)
 	}
-	evs = waitEvents(8)
+	evs = waitEvents(9)
 	if evs[6].Asked {
 		t.Fatalf("ev[6] expected asked=false: %+v", evs[6])
 	}
-	if evs[7].Kind != EventAgentAnswered || evs[7].Tag != "t-fast" || evs[7].Output != "ok:q3" {
-		t.Fatalf("ev[7] = %+v, want direct agentAnswered (no agentAskStarted)", evs[7])
+	if evs[7].Kind != "running" || evs[8].Kind != "completed" || evs[8].Tag != "t-fast" || evs[8].Output != "ok:q3" {
+		t.Fatalf("unexpected immediate job transitions: %+v", evs[7:])
 	}
 }
 

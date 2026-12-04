@@ -4,275 +4,207 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
-	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
-	"google.golang.org/protobuf/encoding/protojson"
-
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
-	"github.com/ironpark/mako/internal/wire/protocol"
+	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/pkg/fsutil"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
-// A plugin with sessions:read may subscribe to what happens to this
-// node's sessions: one starting, ending or going to sleep, its agent's
-// status changing, a message for one of its agents. The Host API has no
-// streams (its WIT could not say one), so a subscription is a call that
-// says which kinds, and each event is the host calling into the plugin:
-// the handler of its kind in the default export's on, as a block's on is
-// called for a node's message. A plugin not running is started for an
-// event, as for a block shown; what it subscribed to is kept on this node
-// (subscriptions.json in its data folder) so that it is told after it
-// slept or the daemon started again.
-//
-// The daemon tells the manager what changed (SessionsChanged, from the
-// notifier that tells the front-ends; AgentMessage, from the mailbox),
-// and the manager works out the events by the sessions it last saw. Only
-// this node's sessions are listed, so no event is of another node's.
+const maxEventText = 4 << 10
 
-// The kinds of event.
-const (
-	EventSessionStarted = "sessionStarted"
-	EventSessionEnded   = "sessionEnded"
-	EventSessionSlept   = "sessionSlept"
-	EventSessionStatus  = "sessionStatus"
-	EventAgentMessage   = "agentMessage"
-)
-
-var eventKinds = []string{EventSessionStarted, EventSessionEnded, EventSessionSlept, EventSessionStatus, EventAgentMessage}
-
-const (
-	// eventsPerSecond bounds the events a plugin is told; the rest are
-	// dropped.
-	eventsPerSecond = 10
-	// maxEventText bounds an agent message's text in an event.
-	maxEventText = 4 << 10
-)
-
-// subscriptions are the kinds a plugin subscribed to.
+// subscriptions serializes the persisted optional choices and the mailbox routes.
 type subscriptions struct {
-	mu     sync.RWMutex
-	path   string
-	kinds  []string
-	loaded bool
+	mu       sync.Mutex
+	path     string
+	current  map[string]*hostapi.Subscription
+	declared map[string]*hostapi.EventFilter
 }
 
-func (s *subscriptions) loadLocked() {
-	if s.loaded {
-		return
+func (s *subscriptions) reset() { s.mu.Lock(); defer s.mu.Unlock(); s.current = nil; s.declared = nil }
+
+func narrowFilter(base, filter *hostapi.EventFilter) (*hostapi.EventFilter, error) {
+	if filter == nil {
+		return proto.CloneOf(base), nil
 	}
-	s.loaded = true
-	s.kinds = nil
-	if b, err := os.ReadFile(s.path); err == nil {
-		var kinds []string
-		_ = json.Unmarshal(b, &kinds)
-		for _, k := range kinds {
-			if slices.Contains(eventKinds, k) && !slices.Contains(s.kinds, k) {
-				s.kinds = append(s.kinds, k)
+	out := proto.CloneOf(filter)
+	for _, pair := range []struct {
+		base     []string
+		selected *[]string
+	}{
+		{base.GetScopes(), &out.Scopes}, {base.GetNodes(), &out.Nodes}, {base.GetProjects(), &out.Projects}, {base.GetSessions(), &out.Sessions}, {base.GetPathGlobs(), &out.PathGlobs},
+	} {
+		if len(*pair.selected) == 0 {
+			*pair.selected = slices.Clone(pair.base)
+			continue
+		}
+		for _, s := range *pair.selected {
+			if len(pair.base) > 0 && !slices.Contains(pair.base, s) {
+				return nil, hostErrorf(ErrInvalidArgument, "subscription filter exceeds the manifest")
 			}
 		}
 	}
+	for _, pattern := range out.PathGlobs {
+		if _, err := path.Match(pattern, ""); err != nil {
+			return nil, hostErrorf(ErrInvalidArgument, "invalid subscription glob %q", pattern)
+		}
+	}
+	return out, nil
 }
 
-func (s *subscriptions) has(kind string) bool {
-	s.mu.RLock()
-	if s.loaded {
-		ok := slices.Contains(s.kinds, kind)
-		s.mu.RUnlock()
-		return ok
-	}
-	s.mu.RUnlock()
+func (p *plugin) configureSubscriptions(m *Manifest) error {
+	s := p.subs
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loadLocked()
-	return slices.Contains(s.kinds, kind)
+	var saved map[string]*hostapi.EventFilter
+	b, err := os.ReadFile(s.path)
+	if err == nil {
+		if err = json.Unmarshal(b, &saved); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	current := make(map[string]*hostapi.Subscription)
+	declared := make(map[string]*hostapi.EventFilter)
+	for _, d := range m.Events {
+		f := &hostapi.EventFilter{Scopes: d.Filter.Scopes, Nodes: d.Filter.Nodes, Projects: d.Filter.Projects, Sessions: d.Filter.Sessions, PathGlobs: d.Filter.PathGlobs}
+		declared[d.ID] = f
+		sub := &hostapi.Subscription{Id: d.ID, Topics: d.Topics, Filter: f, Enabled: !d.Optional, Wake: d.Wake, Optional: d.Optional}
+		if old, ok := saved[d.ID]; ok && d.Optional {
+			if narrowed, err := narrowFilter(f, old); err == nil {
+				sub.Filter, sub.Enabled = narrowed, true
+			}
+		}
+		current[d.ID] = sub
+	}
+	if len(saved) > 0 {
+		if err := s.persist(current); err != nil {
+			return err
+		}
+	}
+	s.declared = declared
+	p.installSubscriptions(current)
+	return nil
 }
 
-func (s *subscriptions) any() bool {
-	s.mu.RLock()
-	if s.loaded {
-		ok := len(s.kinds) > 0
-		s.mu.RUnlock()
-		return ok
+func (s *subscriptions) persist(current map[string]*hostapi.Subscription) error {
+	saved := map[string]*hostapi.EventFilter{}
+	for id, sub := range current {
+		if sub.Enabled && sub.Optional {
+			saved[id] = sub.Filter
+		}
 	}
-	s.mu.RUnlock()
+	b, err := json.Marshal(saved)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0700); err != nil {
+		return err
+	}
+	return fsutil.Write(s.path, b)
+}
+
+func toBusFilter(f *hostapi.EventFilter) BusFilter {
+	return BusFilter{f.GetScopes(), f.GetNodes(), f.GetProjects(), f.GetSessions(), f.GetPathGlobs()}
+}
+
+func (p *plugin) installSubscriptions(current map[string]*hostapi.Subscription) {
+	b := p.mailbox
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	p.syncMailboxFenceLocked()
+	for id := range p.subs.current {
+		delete(b.subs, id)
+	}
+	for id, sub := range current {
+		if !sub.Enabled {
+			continue
+		}
+		var topics []string
+		for _, pattern := range sub.Topics {
+			topics = append(topics, pluginmanifest.ExpandTopics(pattern)...)
+		}
+		b.subs[id] = busSubscription{ID: id, Topics: topics, Wake: sub.Wake, Filter: toBusFilter(sub.Filter), Handle: func(ev BusEvent) error {
+			p.subs.mu.Lock()
+			live := p.subs.current[id] == sub
+			p.subs.mu.Unlock()
+			if !live {
+				return nil
+			}
+			return p.deliverEvent(nil, ev, false)
+		}}
+	}
+	p.subs.current = current
+}
+
+func (p *plugin) setSubscription(id string, enabled bool, filter *hostapi.EventFilter) (*hostapi.Subscription, error) {
+	s := p.subs
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loadLocked()
-	return len(s.kinds) > 0
-}
-
-// change adds or removes kinds, all of them for remove with none, and
-// returns the kinds after.
-func (s *subscriptions) change(kinds []string, add bool) ([]string, error) {
-	for _, k := range kinds {
-		if !slices.Contains(eventKinds, k) {
-			return nil, fmt.Errorf("%q is no kind of event: %v", k, eventKinds)
-		}
+	old := s.current[id]
+	if old == nil {
+		return nil, hostErrorf(ErrNotFound, "unknown event subscription %q", id)
 	}
+	if !old.Optional {
+		return nil, hostErrorf(ErrInvalidArgument, "event subscription %q is required", id)
+	}
+	next := proto.CloneOf(old)
+	var err error
+	next.Filter, err = narrowFilter(s.declared[id], filter)
+	if err != nil {
+		return nil, err
+	}
+	next.Enabled = enabled
+	current := maps.Clone(s.current)
+	current[id] = next
+	if err := s.persist(current); err != nil {
+		return nil, err
+	}
+	p.installSubscriptions(current)
+	return next, nil
+}
+func (h *host) EventsEnableSubscription(_ context.Context, q *hostapi.EnableSubscriptionRequest) (*hostapi.EnableSubscriptionResponse, error) {
+	s, err := h.p.setSubscription(q.Id, true, q.Filter)
+	return &hostapi.EnableSubscriptionResponse{Subscription: s}, err
+}
+func (h *host) EventsDisableSubscription(_ context.Context, q *hostapi.DisableSubscriptionRequest) (*hostapi.DisableSubscriptionResponse, error) {
+	s, err := h.p.setSubscription(q.Id, false, nil)
+	return &hostapi.DisableSubscriptionResponse{Subscription: s}, err
+}
+func (h *host) EventsListSubscriptions(context.Context, *hostapi.ListSubscriptionsRequest) (*hostapi.ListSubscriptionsResponse, error) {
+	s := h.p.subs
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.loadLocked()
-	next := slices.Clone(s.kinds)
-	switch {
-	case add:
-		for _, k := range kinds {
-			if !slices.Contains(next, k) {
-				next = append(next, k)
-			}
-		}
-	case len(kinds) == 0:
-		next = nil
-	default:
-		next = slices.DeleteFunc(next, func(k string) bool { return slices.Contains(kinds, k) })
+	out := new(hostapi.ListSubscriptionsResponse)
+	for _, id := range slices.Sorted(maps.Keys(s.current)) {
+		out.Subscriptions = append(out.Subscriptions, s.current[id])
 	}
-	sort.Strings(next)
-	if len(next) == 0 {
-		if err := os.Remove(s.path); err != nil && !os.IsNotExist(err) {
-			return nil, err
-		}
-	} else {
-		b, _ := json.Marshal(next)
-		if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
-			return nil, err
-		}
-		if err := fsutil.Write(s.path, b); err != nil {
-			return nil, err
-		}
-	}
-	s.kinds = next
-	return slices.Clone(next), nil
+	return out, nil
 }
 
-func (s *subscriptions) reset() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.loaded, s.kinds = false, nil
-}
-
-// eventFeed is the manager's side: the sessions last seen, and who
-// waits to hear whether events are wanted.
-type eventFeed struct {
-	mu     sync.Mutex
-	last   map[string]*protocol.SessionInfo // nil until the first listing
-	wanted chan struct{}                    // closed when a subscription changes
-}
-
-func (m *Manager) subsChanged() {
-	m.events.mu.Lock()
-	if m.events.wanted != nil {
-		close(m.events.wanted)
-	}
-	m.events.wanted = make(chan struct{})
-	m.events.mu.Unlock()
-}
-
-// EventsWanted says whether a plugin subscribed to an event, and gives a
-// channel closed when that may have changed: the daemon follows its
-// sessions for the plugins only while one is.
-func (m *Manager) EventsWanted() (bool, <-chan struct{}) {
-	m.events.mu.Lock()
-	if m.events.wanted == nil {
-		m.events.wanted = make(chan struct{})
-	}
-	ch := m.events.wanted
-	m.events.mu.Unlock()
-	for _, p := range m.all() {
-		if p.subs.any() {
-			return true, ch
-		}
-	}
-	m.events.mu.Lock()
-	m.events.last = nil // seen anew when wanted again
-	m.events.mu.Unlock()
-	return false, ch
-}
-
-// SessionsChanged takes the node's sessions as they stand, and tells the
-// plugins subscribed what happened since the last: the first listing is
-// taken as how things stood, and tells nothing.
-func (m *Manager) SessionsChanged(list []*protocol.SessionInfo) {
-	now := make(map[string]*protocol.SessionInfo, len(list))
-	for _, s := range list {
-		now[s.GetId()] = s
-	}
-	m.events.mu.Lock()
-	last := m.events.last
-	m.events.last = now
-	m.events.mu.Unlock()
-	if last == nil {
-		return
-	}
-	var out []*hostapi.SessionEvent
-	ev := func(kind string, s *protocol.SessionInfo, prev string) {
-		out = append(out, &hostapi.SessionEvent{Kind: kind, Session: m.sessionProto(s), PreviousStatus: prev})
-	}
-	ids := make([]string, 0, len(now)+len(last))
-	for id := range now {
-		ids = append(ids, id)
-	}
-	for id := range last {
-		if _, ok := now[id]; !ok {
-			ids = append(ids, id)
-		}
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		s, was := now[id], last[id]
-		switch {
-		case was == nil:
-			ev(EventSessionStarted, s, "")
-		case s == nil:
-			if was.GetState() != protocol.StateExited {
-				ev(EventSessionEnded, was, "")
-			}
-		default:
-			if s.GetState() != was.GetState() {
-				switch s.GetState() {
-				case protocol.StateExited:
-					ev(EventSessionEnded, s, "")
-				case protocol.StateStopped:
-					ev(EventSessionSlept, s, "")
-				case protocol.StateRunning, protocol.StateStarting:
-					if was.GetState() == protocol.StateStopped || was.GetState() == protocol.StateExited {
-						ev(EventSessionStarted, s, "")
-					}
-				}
-			}
-			if s.GetStatus() != was.GetStatus() && s.GetState() != protocol.StateExited {
-				ev(EventSessionStatus, s, was.GetStatus())
-			}
-		}
-	}
-	for _, e := range out {
-		m.publish(e)
-	}
-}
-
-// AgentMessage tells the plugins subscribed of a message for an agent of
-// this node's.
 func (m *Manager) AgentMessage(id uint64, from, to, text string, note bool) {
 	text, _ = cut(text, maxEventText)
-	ev := &hostapi.SessionEvent{Kind: EventAgentMessage,
-		Session: m.sessionOf(to),
-		Message: &hostapi.AgentMessage{Id: strconv.FormatUint(id, 10), FromSessionId: from, ToSessionId: to, Text: text, Note: note}}
-	m.publish(ev)
-	msg := ev.Message
-	event := m.sessionEnvelope(TopicSessionMessage, ev)
-	event.Payload = &v2.AgentMessage{Id: msg.Id, FromSessionId: from, ToSessionId: to, Text: text, Note: note}
+	s := m.sessionOf(to)
+	ev := BusEvent{Topic: TopicSessionMessage, Node: cmp.Or(s.GetNodeId(), m.cfg.NodeID), Scope: "session:" + to, Session: to, Project: s.GetProject(), Payload: &hostapi.AgentMessage{Id: strconv.FormatUint(id, 10), FromSessionId: from, ToSessionId: to, Text: text, Note: note}}
 	for _, p := range m.all() {
-		if p.busWanted(event.Topic) {
-			p.publishBusEvent(event)
+		if p.busWanted(ev.Topic) {
+			p.publishBusEvent(ev)
 		}
 	}
 }
-
 func (m *Manager) sessionOf(id string) *hostapi.Session {
 	for _, s := range m.cfg.Sessions() {
 		if s.GetId() == id {
@@ -282,75 +214,15 @@ func (m *Manager) sessionOf(id string) *hostapi.Session {
 	return nil
 }
 
-func (m *Manager) sessionEnvelope(topic string, ev *hostapi.SessionEvent) BusEvent {
-	id := cmp.Or(ev.Session.GetId(), ev.Message.GetToSessionId())
-	return BusEvent{Topic: topic, Node: cmp.Or(ev.Session.GetNodeId(), m.cfg.NodeID), Project: ev.Session.GetProject(), Session: id, Scope: "session:" + id}
-}
-
-// publish hands the event to each plugin subscribed to its kind that may
-// read sessions, within its rate: on its actor, started if need be.
-func (m *Manager) publish(ev *hostapi.SessionEvent) {
-	var event BusEvent
-	for topic, kind := range v1SessionEvents {
-		if ev.GetKind() == kind {
-			event = m.sessionEnvelope(topic, ev)
-			event.SubscriptionID, event.v1SessionEvent = "v1:"+kind, ev
-			break
-		}
+func (p *plugin) deliverEvent(in *instance, ev BusEvent, reload bool) error {
+	e := &hostapi.PluginEvent{Id: ev.ID, SubscriptionId: ev.SubscriptionID, Scope: ev.Scope, Node: ev.Node, Project: ev.Project, Session: ev.Session, Path: ev.Path, Origin: ev.Origin, Resync: ev.Resync}
+	m := e.ProtoReflect()
+	fd := m.Descriptor().Fields().ByName(protoreflect.Name(hostapi.Topics[ev.Topic].Field))
+	if fd == nil || ev.Payload == nil {
+		return fmt.Errorf("missing payload for %s", ev.Topic)
 	}
-	for _, p := range m.all() {
-		// A persisted v1 subscription may observe ends or status alone.
-		// A new start from the snapshot feed reopens that session ID even
-		// when the guest did not ask to be called on start.
-		if ev.Kind == EventSessionStarted {
-			b := p.mailbox
-			b.mu.Lock()
-			b.reopen(entityKey{event.Node, "session", event.Session, true})
-			b.mu.Unlock()
-		}
-		if !p.subs.has(ev.GetKind()) || !p.hasGrant(hostapi.PermSessionsRead) {
-			continue
-		}
-		// Keep the aggregate v1 budget, reserving a slot for an end
-		// notification when a listener also receives message bursts.
-		messageFlood := event.Topic == TopicSessionMessage && p.subs.has(EventSessionEnded) && !p.subMsgRate.take()
-		if messageFlood || !p.subRate.take() {
-			p.mailbox.mu.Lock()
-			p.syncMailboxFenceLocked()
-			p.mailbox.loss(event, busTopics[event.Topic], nil)
-			p.mailbox.mu.Unlock()
-			p.dropped()
-			continue
-		}
-		if !p.enqueueMailboxEvent(event, true, p.deliverV1Session) {
-			p.dropped()
-		}
-	}
-}
-
-// dropped notes an event the plugin was not told, once a minute in the
-// log.
-func (p *plugin) dropped() {
-	if p.dropLog.take() {
-		p.m.cfg.Log.Warn("plugin missed events: more came than it may be told", "plugin", p.id)
-	}
-}
-
-// deliver tells the plugin of an event, if it holds perm, starting it if
-// it may run.
-func (p *plugin) deliver(ev *hostapi.SessionEvent, perm string) {
-	if !p.hasGrant(perm) || p.ensure() != nil {
-		return
-	}
-	p.dispatchSession(ev, func(method string, args ...any) (string, error) { return p.invoke(method, false, args...) })
-}
-
-func (p *plugin) deliverV1Session(ev BusEvent) error {
-	return p.dispatchSession(ev.v1SessionEvent, p.invokeMailboxHandler)
-}
-
-func (p *plugin) dispatchSession(ev *hostapi.SessionEvent, invoke func(string, ...any) (string, error)) error {
-	b, err := protojson.MarshalOptions{EmitUnpopulated: true}.Marshal(ev)
+	m.Set(fd, protoreflect.ValueOfMessage(ev.Payload.ProtoReflect()))
+	raw, err := protojson.Marshal(e)
 	if err != nil {
 		return err
 	}
@@ -358,37 +230,169 @@ func (p *plugin) dispatchSession(ev *hostapi.SessionEvent, invoke func(string, .
 	prevBg := p.setInBackground(bg)
 	defer p.setInBackground(prevBg)
 	p.resetBgDispatches()
-	_, err = invoke("sessionEvent", string(b))
+	if in != nil {
+		p.mu.Lock()
+		if p.inst[in.key] != in || !in.loaded || in.subs == 0 {
+			p.mu.Unlock()
+			return nil
+		}
+		sc := ScopeContext{Locale: normalizeLocale(in.locale), View: View{Standalone: in.standaloneLocked()}, Tab: tabContextFor(in.instID, in.params)}
+		p.mu.Unlock()
+		scoped := p.resolveScopeForPlugin(in.scopeKey)
+		scoped.Locale, scoped.View, scoped.Tab = sc.Locale, sc.View, sc.Tab
+		prev := p.setActiveInstance(in.key)
+		_, err = p.invokeMailboxHandler("blockEvent", in.id, runtimeStateKey(in.scopeKey, in.instID), marshalScopeContext(scoped), string(raw))
+		p.setActiveInstance(prev)
+		if reload {
+			p.pendingReloads = append(p.pendingReloads, &hostapi.BlockInstance{BlockId: in.id, Scope: in.scopeKey, InstanceId: in.instID})
+		}
+	} else {
+		_, err = p.invokeMailboxHandler("pluginEvents", marshalScopeContext(p.resolveScopeForPlugin(ev.Scope)), "["+string(raw)+"]")
+	}
 	dispatches := p.takeBgDispatches()
 	done := p.drainEffects()
-	if err != nil {
-		p.m.cfg.Log.Debug("plugin's event handler failed", "plugin", p.id, "kind", ev.GetKind(), "err", err)
-	}
 	if bg || len(dispatches) > 0 {
 		p.notifyBackgroundDispatches(dispatches, done.GetToast())
 	}
-	if !p.watched() {
-		p.syncBackground()
-		return err
+	if in != nil {
+		p.afterBlockEvent(in.key)
+	} else {
+		p.afterCall(ev.Scope)
 	}
-	p.afterCall("")
 	return err
 }
 
-func (h *host) SessionsSubscribe(_ context.Context, req *hostapi.SubscribeRequest) (*hostapi.SubscribeResponse, error) {
-	kinds, err := h.p.subs.change(req.GetEvents(), true)
-	if err != nil {
-		return nil, err
+func (p *plugin) reconcileBlockSubscriptions(ctx context.Context, in *instance, subs []*hostapi.BlockSubscription) (err error) {
+	prefix := "block:" + in.key + "\x00"
+	routes := map[string]busSubscription{}
+	desired := map[watcherHandleID]bool{}
+	var acquired []watcherHandleID
+	defer func() {
+		if err != nil {
+			for _, id := range acquired {
+				p.m.watcherRegistry().Release(id)
+			}
+		}
+	}()
+	sc := p.resolveScopeForPlugin(in.scopeKey)
+	scopes := []string{"", in.scopeKey}
+	if sc.ProjectID != "" {
+		scopes = append(scopes, "project:"+sc.ProjectID)
 	}
-	h.p.m.subsChanged()
-	return &hostapi.SubscribeResponse{Events: kinds}, nil
+	if sc.SpaceID != "" {
+		scopes = append(scopes, "space:"+sc.SpaceID)
+	}
+	p.mu.Lock()
+	gen := in.mountGen
+	p.mu.Unlock()
+	for i, sub := range subs {
+		if sub == nil {
+			return errors.New("empty block subscription")
+		}
+		topics := pluginmanifest.ExpandTopics(sub.Topic)
+		if len(topics) == 0 {
+			return fmt.Errorf("unknown topic %q", sub.Topic)
+		}
+		id := prefix + strconv.Itoa(i)
+		for _, topic := range topics {
+			if !p.hasGrant(hostapi.Topics[topic].Permission) {
+				return hostErrorf(ErrPermissionDenied, "topic %s requires %s", topic, hostapi.Topics[topic].Permission)
+			}
+		}
+		filter := toBusFilter(sub.Filter)
+		spec := &blockRoute{instance: in, generation: gen, declaration: sub, inheritedScopes: scopes}
+		route := busSubscription{ID: id, Topics: topics, Filter: filter, block: spec, Handle: func(ev BusEvent) error {
+			b := p.mailbox
+			b.mu.Lock()
+			current := b.subs[id].block == spec
+			b.mu.Unlock()
+			if !current {
+				return nil
+			}
+			p.mu.Lock()
+			mounted := p.inst[in.key] == in && in.mountGen == gen
+			if mounted && in.subs == 0 && sub.Reload {
+				in.dirty = true
+			}
+			p.mu.Unlock()
+			if !mounted {
+				return nil
+			}
+			return p.deliverEvent(in, ev, sub.Reload)
+		}}
+		if slices.Contains(topics, "git.changed") {
+			if p.m.cfg.Git == nil {
+				return ErrGitUnavailable
+			}
+			target := cmp.Or(sub.Target, in.scopeKey)
+			req := &hostapi.GitTarget{Scope: target}
+			if filepath.IsAbs(target) {
+				req = &hostapi.GitTarget{Path: target}
+			}
+			watch := &watcherSubscription{plugin: p, instanceKey: in.key}
+			// Each physical watcher notifies each owner; address only that mount.
+			notify := func(resync bool) {
+				ev := BusEvent{Topic: "git.changed", Scope: in.scopeKey, Path: watch.target.Path, Node: watch.target.Node, Resync: resync, Payload: &hostapi.GitChanged{}, InstallID: watch.installID, AuthEpoch: watch.authEpoch}
+				p.routeBlockGitEvent(prefix, ev)
+			}
+			watch.onChange = func() { notify(false) }
+			watch.onResync = func() { notify(true) }
+			owner, err := p.m.watcherRegistry().watchGit(ctx, watch, req)
+			if err != nil {
+				return err
+			}
+			if owner == watch {
+				acquired = append(acquired, owner.id)
+			}
+			spec.target = owner.target
+			desired[owner.id] = true
+		}
+		routes[id] = route
+	}
+	b := p.mailbox
+	b.mu.Lock()
+	p.syncMailboxFenceLocked()
+	for id, old := range b.subs {
+		if !strings.HasPrefix(id, prefix) {
+			continue
+		}
+		next, ok := routes[id]
+		if ok && old.block != nil && old.block.instance == in && old.block.generation == gen && old.block.target == next.block.target && slices.Equal(old.block.inheritedScopes, scopes) && proto.Equal(old.block.declaration, next.block.declaration) {
+			routes[id] = old
+		}
+		delete(b.subs, id)
+	}
+	maps.Copy(b.subs, routes)
+	b.mu.Unlock()
+	p.gitWatchMu.Lock()
+	var obsolete []watcherHandleID
+	for _, w := range p.gitWatches {
+		if w.instanceKey == in.key && !desired[w.id] {
+			obsolete = append(obsolete, w.id)
+		}
+	}
+	p.gitWatchMu.Unlock()
+	for _, id := range obsolete {
+		p.m.watcherRegistry().Release(id)
+	}
+	return nil
 }
 
-func (h *host) SessionsUnsubscribe(_ context.Context, req *hostapi.UnsubscribeRequest) (*hostapi.UnsubscribeResponse, error) {
-	kinds, err := h.p.subs.change(req.GetEvents(), false)
-	if err != nil {
-		return nil, err
+func (p *plugin) routeBlockGitEvent(prefix string, ev BusEvent) {
+	var routes []busSubscription
+	b := p.mailbox
+	b.mu.Lock()
+	for id, s := range b.subs {
+		if strings.HasPrefix(id, prefix) && s.matches(ev) {
+			routes = append(routes, s)
+		}
 	}
-	h.p.m.subsChanged()
-	return &hostapi.UnsubscribeResponse{Events: kinds}, nil
+	b.mu.Unlock()
+	for _, s := range routes {
+		p.routeMailboxEvent(ev, &s)
+	}
+}
+
+func (p *plugin) settingChanged(scope, key string) {
+	p.publishBusEvent(BusEvent{Topic: "settings.changed", Scope: scope, Payload: &hostapi.SettingsChanged{Key: key}})
 }

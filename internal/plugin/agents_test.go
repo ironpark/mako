@@ -80,12 +80,10 @@ export default {
     m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("x") });
     m.commands.register("go", async () => {
       const r = await mako.messages.startAgent({ agent: "claude", project: "p1", root: "/proj", prompt: "fix the build", name: "fixer" });
-      await note("asked " + r.asked);
+      await note("asked " + ((await mako.jobs.get(r.jobId)).job.status === "pending-approval"));
     });
-  },
-  on: {
-    agentStarted: (e) => note("started " + e.session.id),
-    agentRefused: (e) => note("refused " + e.error),
+    m.events.on("job.completed", async ({payload:e}) => note("started " + e.result.value.sessionId));
+    m.events.on("job.failed", async ({payload:e}) => note("refused " + e.error.message));
   },
 };`,
 	}
@@ -207,7 +205,7 @@ func TestAnAskOutlivesNothingThePluginLoses(t *testing.T) {
 	r.info("ci", func(p *protocol.PluginInfo) bool { return p.GetAgentAsk() == nil })
 	// The refusal of the ask dropped as it was disabled reaches it once it
 	// runs again, or not at all, as the two race.
-	r.waitSeenEnd("ci", "asked true;refused the user did not answer within 10m0s")
+	r.waitSeenEnd("ci", "refused the user did not answer within 10m0s")
 	// Allowed after the plugin's permissions were refused: nothing starts.
 	if err := r.run("ci"); err != nil {
 		t.Fatal(err)

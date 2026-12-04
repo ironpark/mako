@@ -1,7 +1,7 @@
 // Build with cargo build --locked --release --target wasm32-wasip2.
 // Copy the resulting component_v2.wasm beside Cargo.toml.
 wit_bindgen::generate!({
-    path: "../../hostapiv2/mako.wit",
+    path: "../../hostapi/mako.wit",
     world: "plugin",
 });
 

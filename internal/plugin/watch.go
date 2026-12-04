@@ -25,8 +25,8 @@ func (p *plugin) view(key, block string) uiblock.View {
 	defer p.mu.Unlock()
 	state, why := p.stateLocked(g, st)
 	v := uiblock.View{Plugin: p.id, State: state, Err: why, Stale: p.stale, Changed: p.changed}
-	if p.stale && v.Err == "" {
-		v.Err = p.loadErr
+	if p.stale && v.Err == "" && p.loadErr != nil {
+		v.Err = p.loadErr.Error()
 	}
 	select {
 	case <-p.done:
@@ -184,11 +184,10 @@ func (m *Manager) WatchScopedView(ctx context.Context, name, scope, locale strin
 		p.evictInstances(evicted)
 		if needsLoad {
 			p.mu.Lock()
-			in := p.inst[key]
-			p.mu.Unlock()
-			if in != nil {
+			if in := p.inst[key]; in != nil {
 				in.loaded = false
 			}
+			p.mu.Unlock()
 		}
 		p.show(key)
 	}) {

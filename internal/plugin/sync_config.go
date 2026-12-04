@@ -2,10 +2,8 @@ package plugin
 
 import (
 	"encoding/json"
-	"maps"
 	"math"
 	"reflect"
-	"slices"
 	"unicode/utf8"
 )
 
@@ -135,8 +133,7 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 	}
 
 	changed := false
-	changedScopes := map[string]bool{}
-	allScopes := false
+	var changes []SyncedSettingUpdate
 
 	p.settings.mu.Lock()
 	p.settings.loadLocked()
@@ -153,7 +150,7 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 				if _, had := p.settings.values[u.Key]; had {
 					delete(p.settings.values, u.Key)
 					changed = true
-					allScopes = true
+					changes = append(changes, u)
 				}
 			} else if sc := p.settings.scoped[u.ScopeKey]; sc != nil {
 				if _, had := sc[u.Key]; had {
@@ -162,7 +159,7 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 						delete(p.settings.scoped, u.ScopeKey)
 					}
 					changed = true
-					changedScopes[u.ScopeKey] = true
+					changes = append(changes, u)
 				}
 			}
 			continue
@@ -185,7 +182,7 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 			if prev, had := p.settings.values[u.Key]; !had || !reflect.DeepEqual(prev, val) {
 				p.settings.values[u.Key] = val
 				changed = true
-				allScopes = true
+				changes = append(changes, u)
 			}
 		} else {
 			sc := p.settings.scoped[u.ScopeKey]
@@ -196,7 +193,7 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 			if prev, had := sc[u.Key]; !had || !reflect.DeepEqual(prev, val) {
 				sc[u.Key] = val
 				changed = true
-				changedScopes[u.ScopeKey] = true
+				changes = append(changes, u)
 			}
 		}
 	}
@@ -213,48 +210,9 @@ func (m *Manager) ApplySyncedSettings(pluginID string, updates []SyncedSettingUp
 		return false
 	}
 	p.status(func() {})
-	scopesCopy := maps.Clone(changedScopes)
-	p.post(func() {
-		if p.rt == nil || p.ensure() != nil {
-			return
-		}
-		p.mu.Lock()
-		var loaded []*instance
-		for _, in := range p.inst {
-			if in.loaded {
-				loaded = append(loaded, in)
-			}
-		}
-		p.mu.Unlock()
-		var reloadedKeys []string
-		for _, in := range loaded {
-			matched := allScopes
-			if !matched {
-				for scopeKey := range scopesCopy {
-					if p.settingScopeApplies(scopeKey, in.scopeKey) {
-						matched = true
-						break
-					}
-				}
-			}
-			if !matched {
-				continue
-			}
-			p.load(in)
-			reloadedKeys = append(reloadedKeys, in.key)
-		}
-		if allScopes {
-			p.renderAll()
-		} else if len(reloadedKeys) > 0 {
-			slices.Sort(reloadedKeys)
-			for _, key := range reloadedKeys {
-				if p.rt == nil {
-					return
-				}
-				p.render(key)
-			}
-		}
-	})
+	for _, u := range changes {
+		p.settingChanged(u.ScopeKey, u.Key)
+	}
 	return true
 }
 

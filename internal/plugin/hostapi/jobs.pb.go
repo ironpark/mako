@@ -4,7 +4,7 @@
 // 	protoc        (unknown)
 // source: mako/plugin/v2/jobs.proto
 
-package hostapiv2
+package hostapi
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -1065,7 +1065,7 @@ const file_mako_plugin_v2_jobs_proto_rawDesc = "" +
 	"\vJobsService\x12[\n" +
 	"\bListJobs\x12\x1f.mako.plugin.v2.ListJobsRequest\x1a .mako.plugin.v2.ListJobsResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x00\x12U\n" +
 	"\x06GetJob\x12\x1d.mako.plugin.v2.GetJobRequest\x1a\x1e.mako.plugin.v2.GetJobResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x00\x12^\n" +
-	"\tCancelJob\x12 .mako.plugin.v2.CancelJobRequest\x1a!.mako.plugin.v2.CancelJobResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x00B4Z2github.com/ironpark/mako/internal/plugin/hostapiv2b\x06proto3"
+	"\tCancelJob\x12 .mako.plugin.v2.CancelJobRequest\x1a!.mako.plugin.v2.CancelJobResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x00B2Z0github.com/ironpark/mako/internal/plugin/hostapib\x06proto3"
 
 var (
 	file_mako_plugin_v2_jobs_proto_rawDescOnce sync.Once

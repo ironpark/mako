@@ -6,7 +6,7 @@ import "mako/plugin/v2/host.proto";
 import "mako/plugin/v2/jobs.proto";
 import "mako/plugin/v2/options.proto";
 
-option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapi";
 
 // AND across populated fields, OR within each field. Only the envelope is matched.
 message EventFilter {

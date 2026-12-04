@@ -4,7 +4,7 @@
 // 	protoc        (unknown)
 // source: mako/plugin/v2/errors.proto
 
-package hostapiv2
+package hostapi
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -185,7 +185,7 @@ const file_mako_plugin_v2_errors_proto_rawDesc = "" +
 	"\x1bERROR_CODE_GESTURE_REQUIRED\x10\b\x12\x17\n" +
 	"\x13ERROR_CODE_CANCELED\x10\t\x12\x17\n" +
 	"\x13ERROR_CODE_INTERNAL\x10\n" +
-	"B4Z2github.com/ironpark/mako/internal/plugin/hostapiv2b\x06proto3"
+	"B2Z0github.com/ironpark/mako/internal/plugin/hostapib\x06proto3"
 
 var (
 	file_mako_plugin_v2_errors_proto_rawDescOnce sync.Once

@@ -119,6 +119,7 @@ export default {
       en: { cmd: "Command ran: {loc}" },
     });
 
+    let commandMessage = "";
     mako.blocks.register("ui", {
       state: { loadedLocale: "", loadedHome: "", eventMsg: "", cmdMsg: "" },
       load(s, ctx) {
@@ -135,7 +136,7 @@ export default {
           "miss=" + ctx.t("no.such.key", { x: 1 }),
           "loaded=" + s.loadedLocale + ":" + s.loadedHome,
           "ev=" + s.eventMsg,
-          "cmd=" + s.cmdMsg,
+          "cmd=" + commandMessage,
         ].join("|");
         return ui.column([
           ui.text(line, { key: "out" }),
@@ -143,16 +144,14 @@ export default {
         ]);
       },
       on: {
-        ping(s) {
-          const ctx = mako.blocks.context("ui");
+        ping(s, ctx) {
           s.eventMsg = ctx.locale + ":" + mako.i18n.t("nav.home") + ":" + ctx.t("nav.notes");
         },
       },
     });
 
     mako.commands.register("go", (ctx) => {
-      const s = mako.blocks.state("ui");
-      s.cmdMsg = ctx.t("cmd", { loc: ctx.locale });
+      commandMessage = ctx.t("cmd", { loc: ctx.locale });
     });
 
     mako.tools.register("greet", (args, ctx) => ({

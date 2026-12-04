@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 )
 
 // A plugin with layout:write changes the window's layout through the
@@ -23,12 +22,6 @@ const (
 	layoutPatchesPerMin = 10
 	// layoutChangeFor bounds a change, the user's answer included.
 	layoutChangeFor = 15 * time.Minute
-)
-
-// The kinds of event that tell a plugin how its change of the layout went.
-const (
-	EventLayoutChanged = "layoutChanged"
-	EventLayoutRefused = "layoutRefused"
 )
 
 // LayoutChange is a patch of a window layout document, checked against
@@ -75,13 +68,8 @@ func (h *host) LayoutPatchLayout(ctx context.Context, req *hostapi.PatchLayoutRe
 		return nil, errors.New("another change of the plugin's waits for the user")
 	}
 	id := "l" + nonce()
-	asked := !lh.Allowed(p.id, c.Document)
-	// Change owns both approval and execution. Allowed is only a snapshot
-	// for the v1 response; there is no authoritative started notification.
 	jobCtx, cancel := context.WithTimeout(p.m.ctx, layoutChangeFor)
-	if err := jobRegistryFor(p).admit(ctx, id, JobKindLayout, JobPendingApproval, "", cancel, func(why string) {
-		p.deliver(&hostapi.SessionEvent{Kind: EventLayoutRefused, RequestId: id, Document: c.Document, Error: why}, hostapi.PermLayoutWrite)
-	}); err != nil {
+	if err := jobRegistryFor(p).admit(ctx, id, JobKindLayout, JobPendingApproval, "", cancel); err != nil {
 		cancel()
 		p.layoutBusy.Store(false)
 		return nil, err
@@ -89,14 +77,8 @@ func (h *host) LayoutPatchLayout(ctx context.Context, req *hostapi.PatchLayoutRe
 	go func() {
 		defer p.layoutBusy.Store(false)
 		defer cancel()
-		ev := &hostapi.SessionEvent{Kind: EventLayoutChanged, RequestId: id, Document: c.Document}
 		rev, err := lh.Change(jobCtx, p.id, c)
-		if err != nil {
-			ev.Kind, ev.Error = EventLayoutRefused, err.Error()
-		} else {
-			ev.Revision = rev
-		}
-		p.finishSessionJob(ev, &v2.LayoutResult{Document: c.Document, Revision: rev}, ClassifyHostError(err), hostapi.PermLayoutWrite)
+		p.finishJob(id, &hostapi.LayoutResult{Document: c.Document, Revision: rev}, ClassifyHostError(err))
 	}()
-	return &hostapi.PatchLayoutResponse{RequestId: id, Asked: asked}, nil
+	return &hostapi.PatchLayoutResponse{JobId: id}, nil
 }

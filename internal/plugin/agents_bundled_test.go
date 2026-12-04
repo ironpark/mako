@@ -54,7 +54,7 @@ func TestBundledPluginAsksBeforeItStartsAnAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.GetAsked() {
+	if res.GetJobId() == "" {
 		t.Fatal("a bundled plugin started an agent without asking the user")
 	}
 	ask := p.asks.get()

@@ -4,7 +4,7 @@
 // 	protoc        (unknown)
 // source: mako/plugin/v2/window.proto
 
-package hostapiv2
+package hostapi
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -1679,7 +1679,7 @@ const file_mako_plugin_v2_window_proto_rawDesc = "" +
 	"\vOpenSession\x12\".mako.plugin.v2.OpenSessionRequest\x1a#.mako.plugin.v2.OpenSessionResponse\"\x15\x8a\xb2\x19\rsessions:read\x98\xb2\x19\x01\x12a\n" +
 	"\n" +
 	"NewSession\x12!.mako.plugin.v2.NewSessionRequest\x1a\".mako.plugin.v2.NewSessionResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x01\x12q\n" +
-	"\fDraftMessage\x12#.mako.plugin.v2.DraftMessageRequest\x1a$.mako.plugin.v2.DraftMessageResponse\"\x16\x8a\xb2\x19\x0esessions:write\x98\xb2\x19\x01B4Z2github.com/ironpark/mako/internal/plugin/hostapiv2b\x06proto3"
+	"\fDraftMessage\x12#.mako.plugin.v2.DraftMessageRequest\x1a$.mako.plugin.v2.DraftMessageResponse\"\x16\x8a\xb2\x19\x0esessions:write\x98\xb2\x19\x01B2Z0github.com/ironpark/mako/internal/plugin/hostapib\x06proto3"
 
 var (
 	file_mako_plugin_v2_window_proto_rawDescOnce sync.Once

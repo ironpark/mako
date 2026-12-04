@@ -14,7 +14,7 @@ func TestPrimitivesM3PreludeAndEvents(t *testing.T) {
 		ManifestName: `id = "prim-m3"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -54,9 +54,9 @@ slots = ["sidebar"]
         ], { fill: true });
       },
       on: {
-        onCanvas(s, id) { s.hit = String(id || ""); },
-        onTimeline(s, id) { s.span = String(id || ""); },
-        onChart(s, v) { s.chart = String(v || ""); },
+        onCanvas(s, ctx, id) { s.hit = String(id || ""); },
+        onTimeline(s, ctx, id) { s.span = String(id || ""); },
+        onChart(s, ctx, v) { s.chart = String(v || ""); },
       },
     });
   },
@@ -113,7 +113,7 @@ func TestPrimitivesM3CanvasRejectsRawHexInRuntime(t *testing.T) {
 		ManifestName: `id = "prim-m3-bad"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 

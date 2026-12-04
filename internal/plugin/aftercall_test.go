@@ -133,3 +133,20 @@ func TestHostUpdatesRefreshScheduleAfterLoad(t *testing.T) {
 		t.Fatalf("expected loads to remain 2 after refresh cleared to 0")
 	}
 }
+
+func TestFirstRenderCanRequestReload(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	r.write("initial", map[string]string{ManifestName: manifest("initial", nil, ""), "main.js": `export default {
+	  activate(m) {
+	    m.blocks.register("ui",{
+	      state:{loads:0,requested:false},
+	      load(s){s.loads++;},
+	      render(s,ui,ctx){
+	        if(!s.requested){s.requested=true;ctx.reload();}
+	        return ui.text("loads="+s.loads);
+	      }
+	    });
+	  }
+	}`})
+	r.watch("plugin:initial/ui").until("reload from first render", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "loads=2") })
+}

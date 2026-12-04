@@ -13,16 +13,15 @@ import (
 
 	"github.com/ironpark/mako/internal/plugin/apigen"
 	_ "github.com/ironpark/mako/internal/plugin/hostapi"
-	_ "github.com/ironpark/mako/internal/plugin/hostapiv2"
 )
 
 // root is the module's root, from this package's folder.
 const root = "../../.."
 
 // schema loads the version's saved generator input, including source comments.
-func schema(t *testing.T, v apigen.Version) *descriptorpb.FileDescriptorSet {
+func schema(t *testing.T) *descriptorpb.FileDescriptorSet {
 	t.Helper()
-	data, err := os.ReadFile(filepath.Join(root, v.OutDir(), "hostapi.binpb"))
+	data, err := os.ReadFile(filepath.Join(root, apigen.OutDir, "hostapi.binpb"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,33 +32,25 @@ func schema(t *testing.T, v apigen.Version) *descriptorpb.FileDescriptorSet {
 	return set
 }
 
-// Regenerate both SDKs and verify that the compiled protobuf descriptors also
-// match the generator inputs. Loading both packages checks extension isolation.
+// Check the guest bindings and the compiled host descriptors against the schema.
 func TestDrift(t *testing.T) {
-	for _, v := range []apigen.Version{apigen.V1, apigen.V2} {
-		t.Run(string(v), func(t *testing.T) {
-			set := schema(t, v)
-			command := "make proto"
-			if v == apigen.V2 {
-				command = "make proto-v2"
-			}
-			files, err := v.Generate(set.GetFile())
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, f := range files {
-				have, err := os.ReadFile(filepath.Join(root, f.Name))
-				if err != nil {
-					t.Errorf("%s: %v; run %s", f.Name, err, command)
-					continue
-				}
-				if !bytes.Equal(have, f.Content) {
-					t.Errorf("%s differs from what the schema generates; run %s", f.Name, command)
-				}
-			}
-			checkDescriptors(t, set)
-		})
+	set := schema(t)
+	command := "make proto"
+	files, err := apigen.Generate(set.GetFile())
+	if err != nil {
+		t.Fatal(err)
 	}
+	for _, f := range files {
+		have, err := os.ReadFile(filepath.Join(root, f.Name))
+		if err != nil {
+			t.Errorf("%s: %v; run %s", f.Name, err, command)
+			continue
+		}
+		if !bytes.Equal(have, f.Content) {
+			t.Errorf("%s differs from what the schema generates; run %s", f.Name, command)
+		}
+	}
+	checkDescriptors(t, set)
 }
 
 func checkDescriptors(t *testing.T, set *descriptorpb.FileDescriptorSet) {

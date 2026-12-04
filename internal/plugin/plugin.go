@@ -83,30 +83,28 @@ type plugin struct {
 	forgeListRate *rateLimit
 	forgeRunRate  *rateLimit
 	forgeSem      chan struct{}
-	subRate       *rateLimit
-	subMsgRate    *rateLimit
-	dropLog       *rateLimit
-	subs          *subscriptions
-	bg            *backgroundSchedule
-	asks          asks
-	msgRate       *rateLimit
-	startRate     *rateLimit
-	layoutRate    *rateLimit
-	layoutBusy    atomic.Bool // a change of the layout of the plugin's is under way
-	decisionRate  *rateLimit
-	askRate       *rateLimit
-	pendingMu     sync.Mutex
-	decJobs       map[string]context.CancelFunc
-	askJobs       map[string]context.CancelFunc
-	gitWatchMu    sync.Mutex
-	gitWatches    map[gitWatchKey]*gitWatch
-	gitCache      gitCache // what was read of repositories, while unchanged
+
+	subs         *subscriptions
+	bg           *backgroundSchedule
+	asks         asks
+	msgRate      *rateLimit
+	startRate    *rateLimit
+	layoutRate   *rateLimit
+	layoutBusy   atomic.Bool // a change of the layout of the plugin's is under way
+	decisionRate *rateLimit
+	askRate      *rateLimit
+	pendingMu    sync.Mutex
+	decJobs      map[string]context.CancelFunc
+	askJobs      map[string]context.CancelFunc
+	gitWatchMu   sync.Mutex
+	gitWatches   map[gitWatchKey]*watcherSubscription
+	gitCache     gitCache // what was read of repositories, while unchanged
 
 	mu           sync.Mutex
 	folder       string // the folder's fingerprint last seen
 	v            *version
 	read         bool   // its folder was read once, and it is listed
-	loadErr      string // why the folder's newest version is not running
+	loadErr      error  // why the folder's newest version is not running
 	stale        bool   // v is older than the folder's newest, which failed
 	failErr      string // why the plugin was stopped; until its folder changes or it is enabled
 	running      bool
@@ -116,9 +114,11 @@ type plugin struct {
 	logs         []*protocol.PluginLog
 
 	// The actor's alone.
-	rt       pluginRuntime
-	saved    map[string]string // blocks' states while the runtime is down
-	failures int               // the handlers' calls failed in a row
+	pendingReloads  []*hostapi.BlockInstance
+	reloadScheduled bool
+	rt              pluginRuntime
+	saved           map[string]string // blocks' states while the runtime is down
+	failures        int               // the handlers' calls failed in a row
 	// renderFailures are the renders failed in a row.
 	renderFailures int
 	lastUsed       time.Time
@@ -279,22 +279,20 @@ func newPlugin(m *Manager, id string) *plugin {
 		forgeListRate: newRateLimit(forgeListsPerMin, time.Minute),
 		forgeRunRate:  newRateLimit(forgeRunsPerMin, time.Minute),
 		forgeSem:      make(chan struct{}, maxConcurrentForgeCalls),
-		subRate:       newRateLimit(eventsPerSecond, time.Second),
-		subMsgRate:    newRateLimit(eventsPerSecond-1, time.Second),
-		dropLog:       newRateLimit(1, time.Minute),
-		msgRate:       newRateLimit(messagesPerMin, time.Minute),
-		startRate:     newRateLimit(agentStartsPerHr, time.Hour),
-		layoutRate:    newRateLimit(layoutPatchesPerMin, time.Minute),
-		decisionRate:  newRateLimit(decisionsPerMin, time.Minute),
-		askRate:       newRateLimit(asksPerHour, time.Hour),
-		decJobs:       map[string]context.CancelFunc{},
-		askJobs:       map[string]context.CancelFunc{},
-		gitWatches:    map[gitWatchKey]*gitWatch{},
-		subs:          &subscriptions{path: filepath.Join(data, "subscriptions.json")},
-		bg:            &backgroundSchedule{path: filepath.Join(data, "background.json")},
-		inst:          map[string]*instance{},
-		changed:       make(chan struct{}),
-		saved:         map[string]string{},
+
+		msgRate:      newRateLimit(messagesPerMin, time.Minute),
+		startRate:    newRateLimit(agentStartsPerHr, time.Hour),
+		layoutRate:   newRateLimit(layoutPatchesPerMin, time.Minute),
+		decisionRate: newRateLimit(decisionsPerMin, time.Minute),
+		askRate:      newRateLimit(asksPerHour, time.Hour),
+		decJobs:      map[string]context.CancelFunc{},
+		askJobs:      map[string]context.CancelFunc{},
+		gitWatches:   map[gitWatchKey]*watcherSubscription{},
+		subs:         &subscriptions{path: filepath.Join(data, "event-subscriptions.json")},
+		bg:           &backgroundSchedule{path: filepath.Join(data, "background.json")},
+		inst:         map[string]*instance{},
+		changed:      make(chan struct{}),
+		saved:        map[string]string{},
 	}
 	m.installMu.Lock()
 	p.installID.Store(loadInstallID(m.cfg.DataDir, id))
@@ -542,7 +540,10 @@ func (p *plugin) stateLocked(g grantEntry, st InstallStatus) (string, string) {
 	g = p.grantForLocked(g)
 	switch {
 	case p.v == nil:
-		return protocol.PluginFailed, cmp.Or(p.loadErr, "its folder has not been read")
+		if p.loadErr != nil {
+			return protocol.PluginFailed, p.loadErr.Error()
+		}
+		return protocol.PluginFailed, "its folder has not been read"
 	case st.Blocked != "":
 		return protocol.PluginBlocked, st.Blocked
 	case g.Disabled:
@@ -582,8 +583,8 @@ func (p *plugin) info() *protocol.PluginInfo {
 	out := &protocol.PluginInfo{Id: p.id, State: state, Error: err, Stale: p.stale,
 		Installed: st.Installed, Source: st.Source, Key: st.Key, Update: st.Update, Blocked: st.Blocked,
 		Bundled: p.bundled}
-	if p.stale && err == "" {
-		out.Error = p.loadErr
+	if p.stale && err == "" && p.loadErr != nil {
+		out.Error = p.loadErr.Error()
 	}
 	// Both may quote what the plugin's package or its code wrote.
 	out.Error, out.Blocked = protocol.Printable(out.Error), protocol.Printable(out.Blocked)
@@ -661,3 +662,15 @@ func (p *plugin) hasGrant(perm string) bool {
 type pluginGrants struct{ p *plugin }
 
 func (g pluginGrants) Has(perm string) bool { return g.p.hasGrant(perm) }
+
+// LoadErr returns the diagnostic from reading the plugin's latest version.
+// A legacy manifest can be inspected with errors.As before a guest is created.
+func (m *Manager) LoadErr(id string) error {
+	p, ok := m.plugin(id)
+	if !ok {
+		return errGone
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.loadErr
+}

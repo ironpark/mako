@@ -96,8 +96,8 @@ func TestGitCacheScopedChangesIsolationAndInvalidation(t *testing.T) {
 	turnS2 := gitScopedKey{repo: repo, diffScope: "latest_turn", sessionID: "s2"}
 	branchMain := gitScopedKey{repo: repo, diffScope: "branch", base: "origin/main"}
 
-	respS1 := &hostapi.GitServiceScopedChangesResponse{DiffScope: "latest_turn", Checkpoint: "aaa1111"}
-	respBranch := &hostapi.GitServiceScopedChangesResponse{DiffScope: "branch", ResolvedBase: "origin/main"}
+	respS1 := &hostapi.GitServiceScopedChangesResponse{DiffScope: hostapi.DiffScope_DIFF_SCOPE_LATEST_TURN, Checkpoint: "aaa1111"}
+	respBranch := &hostapi.GitServiceScopedChangesResponse{DiffScope: hostapi.DiffScope_DIFF_SCOPE_BRANCH, ResolvedBase: "origin/main"}
 
 	c.putScoped(turnS1, c.stamp(repo), respS1)
 	c.putScoped(branchMain, c.stamp(repo), respBranch)

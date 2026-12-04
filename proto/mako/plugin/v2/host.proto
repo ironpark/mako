@@ -4,7 +4,7 @@ package mako.plugin.v2;
 
 import "mako/plugin/v2/options.proto";
 
-option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapi";
 
 // LogService writes to the daemon's log, under the plugin's name.
 service LogService {

@@ -148,7 +148,7 @@ func manifest(id string, perms []string, extra string) string {
 	return `id = "` + id + `"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = [` + strings.Join(q, ", ") + `]
 

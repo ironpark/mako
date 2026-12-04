@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ironpark/qngg"
@@ -50,7 +51,7 @@ const maxConcurrentHostCalls = 16
 
 // bridgeFunc carries out a call of the Host API: the method's name and
 // its request as JSON, to the response as JSON.
-type bridgeFunc func(ctx context.Context, method string, req []byte) ([]byte, error)
+type bridgeFunc func(ctx context.Context, method string, req []byte, token string) ([]byte, error)
 
 // pluginRuntime is the execution engine for one plugin version: either
 // QuickJS (*jsRuntime) for .js/.ts plugins or Wasmtime (*wasmRuntime) for
@@ -63,7 +64,7 @@ type pluginRuntime interface {
 // startPluginRuntime starts either the JS or WebAssembly runtime matching v.
 func startPluginRuntime(ctx context.Context, v *version, lim Limits, cacheDir string, bundled bool, bridge bridgeFunc) (pluginRuntime, error) {
 	if v.isWasm() {
-		return startWasmRuntime(ctx, v, lim, cacheDir, bridge)
+		return startWasmRuntime(ctx, v, lim, cacheDir)
 	}
 	return startJSRuntime(ctx, v, lim, cacheDir, bundled, bridge)
 }
@@ -80,8 +81,9 @@ func jsCacheDir(cacheDir string) string {
 // jsRuntime is a plugin's runtime: one version of its code, started. It
 // is used from the plugin's goroutine alone.
 type jsRuntime struct {
-	rt *qngg.Runtime
-	r  *qngg.Value // the prelude's object, which the daemon calls
+	eventBlocks []string
+	rt          *qngg.Runtime
+	r           *qngg.Value // the prelude's object, which the daemon calls
 }
 
 // limitError is a call that went over a limit: the runtime is not to be
@@ -171,7 +173,7 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 		return nil, err
 	}
 	sem := make(chan struct{}, maxConcurrentHostCalls)
-	if err := rt.Set("__makoCall", qngg.Async(func(ctx context.Context, method, req string) (string, error) {
+	if err := rt.Set("__makoCall", qngg.Async(func(ctx context.Context, method, req, token string) (string, error) {
 		select {
 		case sem <- struct{}{}:
 		case <-ctx.Done():
@@ -183,7 +185,7 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 			b.pause()
 			defer b.resume()
 		}
-		resp, err := bridge(ctx, method, []byte(req))
+		resp, err := bridge(ctx, method, []byte(req), token)
 		if err != nil {
 			return "", err
 		}
@@ -268,6 +270,9 @@ func firstLine(v any) string {
 // prelude made, or "".
 func (j *jsRuntime) invoke(ctx context.Context, method string, args ...any) (_ string, err error) {
 	defer trapped(&err)
+	if hasEnvelope(method) {
+		args = append([]any{guestToken(ctx)}, args...)
+	}
 	v, err := j.r.Invoke(ctx, method, args...)
 	if err != nil {
 		return "", err
@@ -325,3 +330,5 @@ func jsError(err error) error {
 	}
 	return err
 }
+
+func (j *jsRuntime) hasBlockOnEvent(id string) bool { return slices.Contains(j.eventBlocks, id) }

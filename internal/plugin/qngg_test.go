@@ -61,7 +61,7 @@ export default {
 		maxInFlight  atomic.Int32
 	)
 
-	bridge := func(ctx context.Context, method string, req []byte) ([]byte, error) {
+	bridge := func(ctx context.Context, method string, req []byte, token string) ([]byte, error) {
 		cur := inFlight.Add(1)
 		defer inFlight.Add(-1)
 		for {
@@ -85,11 +85,11 @@ export default {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			return json.Marshal(map[string]any{"found": true, "value": "ok:" + in.Key})
+			return json.Marshal(map[string]any{"ok": true, "value": map[string]any{"found": true, "value": "ok:" + in.Key}})
 		}
 
 		time.Sleep(2 * time.Millisecond)
-		return json.Marshal(map[string]any{"found": true, "value": in.Key})
+		return json.Marshal(map[string]any{"ok": true, "value": map[string]any{"found": true, "value": in.Key}})
 	}
 
 	b := newBudget(context.Background(), 5*time.Second, 10*time.Second)
@@ -171,8 +171,8 @@ export default {
 	b := newBudget(context.Background(), 5*time.Second, 10*time.Second)
 	defer b.release()
 
-	rt, err := startJSRuntime(b, v, testLimits, "", false, func(context.Context, string, []byte) ([]byte, error) {
-		return []byte(`{"found":true,"value":"ok"}`), nil
+	rt, err := startJSRuntime(b, v, testLimits, "", false, func(context.Context, string, []byte, string) ([]byte, error) {
+		return []byte(`{"ok":true,"value":{"found":true,"value":"ok"}}`), nil
 	})
 	if err != nil {
 		t.Fatalf("startJSRuntime: %v", err)
@@ -228,7 +228,7 @@ func TestJSRuntimeCacheDir(t *testing.T) {
 	defer b.release()
 
 	for i := range 2 {
-		rt, err := startJSRuntime(b, v, testLimits, pluginCacheDir, false, func(context.Context, string, []byte) ([]byte, error) {
+		rt, err := startJSRuntime(b, v, testLimits, pluginCacheDir, false, func(context.Context, string, []byte, string) ([]byte, error) {
 			return []byte(`{}`), nil
 		})
 		if err != nil {
@@ -252,10 +252,10 @@ func TestJSRuntimeCacheDir(t *testing.T) {
 
 func TestTypeScriptPlugin(t *testing.T) {
 	// Manifest accepts .ts entries and refuses .d.ts entries.
-	if _, err := ParseManifest([]byte("id = \"ts-ok\"\nversion = \"0.1.0\"\npublisher = \"tester\"\napi = 1\nentry = \"main.ts\"\n")); err != nil {
+	if _, err := ParseManifest([]byte("id = \"ts-ok\"\nversion = \"0.1.0\"\npublisher = \"tester\"\napi = 2\nentry = \"main.ts\"\n")); err != nil {
 		t.Fatalf("ParseManifest(.ts): %v", err)
 	}
-	if _, err := ParseManifest([]byte("id = \"ts-bad\"\nversion = \"0.1.0\"\npublisher = \"tester\"\napi = 1\nentry = \"types.d.ts\"\n")); err == nil {
+	if _, err := ParseManifest([]byte("id = \"ts-bad\"\nversion = \"0.1.0\"\npublisher = \"tester\"\napi = 2\nentry = \"types.d.ts\"\n")); err == nil {
 		t.Fatal("ParseManifest(.d.ts) should fail")
 	}
 
@@ -263,7 +263,7 @@ func TestTypeScriptPlugin(t *testing.T) {
 	tsManifest := `id = "ts-demo"
 version = "0.1.0"
 publisher = "tester"
-api = 1
+api = 2
 entry = "main.ts"
 
 [[contributes.block]]
@@ -346,7 +346,7 @@ export default {
 		ManifestName: `id = "ts-syntax-err"
 version = "0.1.0"
 publisher = "tester"
-api = 1
+api = 2
 entry = "main.ts"
 `,
 		"main.ts": `export default { activate(: broken) {} }`,
@@ -375,7 +375,7 @@ func TestCloseRuntimeFencesDetachedLocalDiskWrites(t *testing.T) {
 
 	gen := p.openRuntimeData()
 	req := []byte(`{"key":"k","value":"v1"}`)
-	if _, err := p.bridgeForGen(gen, context.Background(), "storage.setItem", req); err != nil {
+	if _, err := p.bridgeForGen(gen, context.Background(), "storage.setItem", req, ""); err != nil {
 		t.Fatalf("storage.setItem while active: %v", err)
 	}
 
@@ -406,7 +406,7 @@ func TestCloseRuntimeFencesDetachedLocalDiskWrites(t *testing.T) {
 	if err := os.RemoveAll(pluginData); err != nil {
 		t.Fatalf("RemoveAll(%s): %v", pluginData, err)
 	}
-	_, err := p.bridgeForGen(gen, context.Background(), "storage.setItem", []byte(`{"key":"k","value":"stale"}`))
+	_, err := p.bridgeForGen(gen, context.Background(), "storage.setItem", []byte(`{"key":"k","value":"stale"}`), "")
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("late bridgeForGen err = %v, want context.Canceled", err)
 	}

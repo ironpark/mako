@@ -80,7 +80,7 @@ func (m *Manager) watcherRegistry() *watcherRegistry {
 	return m.watchers
 }
 
-// watchGit admits each logical owner through v1 target policy. A shared
+// watchGit admits each logical owner through the target policy. A shared
 // physical watch confers no authority on another plugin or block.
 // Lock order for mount transitions is plugin.mu, registry.mu, gitWatchMu.
 // Host policy and subscriber callbacks run outside these locks.

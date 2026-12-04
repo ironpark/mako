@@ -17,7 +17,7 @@ func TestDocsListTheAPI(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := string(data)
-	for _, m := range hostapi.Methods {
+	for _, m := range hostapi.Methods() {
 		if !strings.Contains(doc, "`"+m.Name) {
 			t.Errorf("docs/plugins.md does not list %s", m.Name)
 		}

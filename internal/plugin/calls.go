@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/uiblock"
+	"google.golang.org/protobuf/encoding/protojson"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
@@ -27,6 +28,9 @@ func (p *plugin) invoke(method string, gesture bool, args ...any) (string, error
 	}
 	b, finish := p.newInvocationBudget(gesture)
 	out, err := p.rt.invoke(b, method, args...)
+	if err == nil && hasEnvelope(method) {
+		out, err = p.applyEffects(b, p.activeInstance, out)
+	}
 	finish()
 	if !p.isInBackground() {
 		p.lastUsed = time.Now()
@@ -39,7 +43,7 @@ func (p *plugin) invoke(method string, gesture bool, args ...any) (string, error
 	switch {
 	case errors.As(err, &over):
 		p.kill(over.msg)
-	case method == "load" || method == "event" || method == "command" || method == "sessionEvent" || method == "callTool" || method == "gitDone" || method == "forgeDone" || method == "tick":
+	case method == "load" || method == "event" || method == "command" || method == "callTool" || method == "tick":
 		p.count(&p.failures, "calls", err)
 	}
 	return out, err
@@ -67,6 +71,21 @@ func (p *plugin) evictInstances(keys []string) {
 	p.releaseEvictedWatchesLocked(keys)
 	p.mu.Unlock()
 	for _, key := range keys {
+		p.mu.Lock()
+		live := p.inst[key]
+		p.mu.Unlock()
+		if b := p.mailbox; b != nil {
+			b.mu.Lock()
+			for id, s := range b.subs {
+				if s.block != nil && s.block.instance.key == key && s.block.instance != live {
+					delete(b.subs, id)
+				}
+			}
+			b.mu.Unlock()
+		}
+		if live != nil {
+			continue
+		}
 		delete(p.saved, key)
 		if p.rt != nil {
 			blockID, scopeKey, instID := splitInstanceFull(key)
@@ -229,59 +248,6 @@ func parseRefreshDuration(raw string) time.Duration {
 	return 0
 }
 
-// updateRefresh re-reads a block's refresh getter and updates in.refresh.
-func (p *plugin) updateRefresh(in *instance) {
-	if p.rt == nil {
-		return
-	}
-	r, err := p.invoke("refresh", false, in.id)
-	if err != nil {
-		return
-	}
-	refresh := parseRefreshDuration(r)
-	p.mu.Lock()
-	in.refresh = refresh
-	p.mu.Unlock()
-}
-
-// syncWatchedRefresh refreshes in.refresh for every watched, loaded block
-// instance so transitions triggered by handlers or loads take effect
-// immediately on the host timer.
-func (p *plugin) syncWatchedRefresh() {
-	if p.rt == nil {
-		return
-	}
-	p.mu.Lock()
-	var watched []*instance
-	for _, in := range p.inst {
-		if in.subs > 0 && in.loaded {
-			watched = append(watched, in)
-		}
-	}
-	p.mu.Unlock()
-	if len(watched) == 0 {
-		return
-	}
-	byBlock := make(map[string]time.Duration)
-	for _, in := range watched {
-		if p.rt == nil {
-			return
-		}
-		d, ok := byBlock[in.id]
-		if !ok {
-			r, err := p.invoke("refresh", false, in.id)
-			if err != nil {
-				continue
-			}
-			d = parseRefreshDuration(r)
-			byBlock[in.id] = d
-		}
-		p.mu.Lock()
-		in.refresh = d
-		p.mu.Unlock()
-	}
-}
-
 // BlockRefresh returns the periodic refresh interval currently scheduled by the
 // host for a block instance (0 when inactive or not yet loaded).
 func (m *Manager) BlockRefresh(name, scope string) time.Duration {
@@ -319,9 +285,8 @@ func (p *plugin) load(in *instance) {
 		}
 	}()
 	p.mu.Lock()
-	in.loaded, in.lastLoad = true, time.Now()
+	in.loaded = false
 	p.mu.Unlock()
-	p.updateRefresh(in)
 	if p.rt == nil {
 		return
 	}
@@ -334,13 +299,13 @@ func (p *plugin) load(in *instance) {
 	prevInst := p.setActiveInstance(in.key)
 	_, err := p.invoke("load", false, in.id, stateKey, ctxJSON)
 	p.setActiveInstance(prevInst)
-	p.updateRefresh(in)
 	if err != nil {
 		p.setErr(in.key, fmt.Errorf("load: %w", err))
 		return
 	}
 	p.mu.Lock()
 	in.err = ""
+	in.loaded = true
 	in.lastLoad = time.Now()
 	p.mu.Unlock()
 	p.syncBackground()
@@ -394,6 +359,21 @@ func (p *plugin) tick() {
 // load waits on git or a forge, and what the call changed (a tab picked, a
 // spinner shown) should not wait with it.
 func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
+	p.finishCall(func(keys []string) { p.renderMatching(scopeKey, keys...) }, extraKeys)
+}
+func (p *plugin) afterBlockEvent(key string) {
+	p.finishCall(p.renderInstances, []string{key})
+}
+func (p *plugin) renderInstances(keys []string) {
+	for _, key := range keys {
+		if p.rt == nil {
+			return
+		}
+		p.render(key)
+	}
+
+}
+func (p *plugin) finishCall(draw func([]string), extraKeys []string) {
 	if p.rt == nil {
 		return
 	}
@@ -401,32 +381,28 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 	if p.rt == nil {
 		return
 	}
+	reloads := p.pendingReloads
+	p.pendingReloads = nil
 	if !p.watched() && len(extraKeys) == 0 {
 		return
 	}
 	var loads []*instance
-	if out, err := p.invoke("takeReloads", false); err == nil {
-		var reloads []struct {
-			ID    string `json:"id"`
-			Scope string `json:"scope"`
-		}
-		_ = json.Unmarshal([]byte(out), &reloads)
-		for _, r := range reloads {
-			rScope, rInst := splitRuntimeStateKey(r.Scope)
-			k := instanceKeyOf(r.ID, rScope, rInst)
-			p.mu.Lock()
-			in, ok := p.inst[k]
-			watched := ok && in.subs > 0
-			p.mu.Unlock()
-			if ok && (!p.isInBackground() || watched) && !slices.Contains(loads, in) {
-				loads = append(loads, in)
+	for _, r := range reloads {
+		rScope, rInst := splitRuntimeStateKey(r.Scope)
+		k := instanceKeyOf(r.BlockId, rScope, cmp.Or(r.InstanceId, rInst))
+		p.mu.Lock()
+		in, ok := p.inst[k]
+		watched := ok && in.subs > 0
+		p.mu.Unlock()
+		if ok && (!p.isInBackground() || watched) && !slices.Contains(loads, in) {
+			loads = append(loads, in)
+			if !slices.Contains(extraKeys, k) {
 				extraKeys = append(extraKeys, k)
 			}
 		}
 	}
-	p.renderMatching(scopeKey, extraKeys...)
+	draw(extraKeys)
 	if len(loads) == 0 {
-		p.syncWatchedRefresh()
 		return
 	}
 	for _, in := range loads {
@@ -436,8 +412,7 @@ func (p *plugin) afterCall(scopeKey string, extraKeys ...string) {
 		p.load(in)
 	}
 	if p.rt != nil {
-		p.renderMatching(scopeKey, extraKeys...)
-		p.syncWatchedRefresh()
+		draw(extraKeys)
 	}
 }
 
@@ -454,33 +429,22 @@ func isLocalDiskHostMethod(method string) bool {
 	switch prefix {
 	case "storage", "db", "datafs", "secrets", "settings", "files":
 		return true
-	case "sessions":
-		return method == "sessions.subscribe" || method == "sessions.unsubscribe"
+	case "events":
+		return true
 	default:
 		return false
 	}
 }
 
 // bridge answers a call of the Host API from the runtime.
-func (p *plugin) bridge(ctx context.Context, method string, req []byte) ([]byte, error) {
-	return p.bridgeForGen(0, ctx, method, req)
+func (p *plugin) bridge(ctx context.Context, method string, req []byte, token string) ([]byte, error) {
+	return p.bridgeForGen(0, ctx, method, req, token)
 }
 
-func (p *plugin) bridgeForGen(gen uint64, ctx context.Context, method string, req []byte) ([]byte, error) {
+func (p *plugin) bridgeForGen(gen uint64, ctx context.Context, method string, req []byte, token string) ([]byte, error) {
 	if t := tokenFromContext(ctx); t != nil {
 		if _, live := invocationFromContext(ctx); t.p != p || !live {
 			return nil, &HostError{Code: ErrCanceled, Message: "the host invocation has ended", Cause: context.Canceled}
-		}
-	}
-	// Keep gesture admission ahead of v1 request decoding.
-	switch method {
-	case "git.draftText":
-		if err := checkGesture(ctx, GestureLocal); err != nil {
-			return nil, fmt.Errorf("%s %w", method, err)
-		}
-	case "git.run", "forge.run":
-		if err := checkGesture(ctx, GestureAny); err != nil {
-			return nil, fmt.Errorf("%s %w", method, err)
 		}
 	}
 	if isLocalDiskHostMethod(method) {
@@ -491,5 +455,71 @@ func (p *plugin) bridgeForGen(gen uint64, ctx context.Context, method string, re
 		}
 		defer p.dataMu.RUnlock()
 	}
-	return hostapi.Dispatch(ctx, pluginGrants{p: p}, &host{p: p}, method, req)
+	return hostapi.DispatchJSON(ctx, pluginGrants{p: p}, &host{p: p}, method, req, token)
+}
+
+func hasEnvelope(method string) bool {
+	switch method {
+	case "activate", "load", "render", "event", "blockEvent", "pluginEvents", "callTool", "command", "tick":
+		return true
+	}
+	return false
+}
+
+// The actor applies a guest's effects before revoking its invocation.
+func (p *plugin) applyEffects(ctx context.Context, key, raw string) (string, error) {
+	var effects struct {
+		Output     json.RawMessage
+		Refresh    *float64
+		Reloads    []json.RawMessage
+		Subscribes []json.RawMessage
+		Logs       []struct{ Level, Message string }
+	}
+	if err := json.Unmarshal([]byte(raw), &effects); err != nil {
+		return "", fmt.Errorf("plugin effects: %w", err)
+	}
+	for _, log := range effects.Logs {
+		level := hostapi.LogLevel(hostapi.LogLevel_value["LOG_LEVEL_"+strings.ToUpper(log.Level)])
+		if _, err := (&host{p: p}).LogWrite(ctx, &hostapi.WriteRequest{Level: level, Message: log.Message}); err != nil {
+			return "", err
+		}
+	}
+	for _, r := range effects.Reloads {
+		v := new(hostapi.BlockInstance)
+		if err := protojson.Unmarshal(r, v); err != nil {
+			return "", err
+		}
+		p.pendingReloads = append(p.pendingReloads, v)
+	}
+	p.mu.Lock()
+	in := p.inst[key]
+	if in != nil && effects.Refresh != nil {
+		in.refresh = parseRefreshDuration(strconv.FormatFloat(*effects.Refresh, 'g', -1, 64))
+	}
+	p.mu.Unlock()
+	if in != nil && effects.Subscribes != nil {
+		subs := make([]*hostapi.BlockSubscription, 0, len(effects.Subscribes))
+		for _, r := range effects.Subscribes {
+			v := new(hostapi.BlockSubscription)
+			if err := protojson.Unmarshal(r, v); err != nil {
+				return "", err
+			}
+			subs = append(subs, v)
+		}
+		if err := p.reconcileBlockSubscriptions(ctx, in, subs); err != nil {
+			return "", err
+		}
+	}
+	// User actions drain their reloads before returning. Lifecycle callbacks
+	// can request a reload as well, including a block's first render.
+	if len(p.pendingReloads) > 0 && !p.reloadScheduled {
+		p.reloadScheduled = true
+		p.enqueueControl(func() {
+			p.reloadScheduled = false
+			if len(p.pendingReloads) > 0 && p.rt != nil && p.ensure() == nil {
+				p.finishCall(p.renderInstances, nil)
+			}
+		})
+	}
+	return string(effects.Output), nil
 }

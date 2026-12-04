@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -43,30 +42,46 @@ func TestTypedWindowIntents(t *testing.T) {
 		run  func(context.Context) error
 		want *protocol.PluginDone
 	}{
-		{cmdOpenURL, func(c context.Context) error { return h.WindowOpenURL(c, OpenURLRequest{URL: "https://example.org/a"}) }, &protocol.PluginDone{OpenUrl: "https://example.org/a"}},
-		{cmdToast, func(c context.Context) error { return h.WindowToast(c, ToastRequest{Message: "  hello "}) }, &protocol.PluginDone{Toast: "hello"}},
-		{cmdCopyText, func(c context.Context) error { return h.WindowCopyText(c, CopyTextRequest{Text: "a"}) }, &protocol.PluginDone{CopyText: "a"}},
+		{cmdOpenURL, func(c context.Context) error {
+			return windowErr(h.WindowOpenUrl(c, &hostapi.OpenUrlRequest{Url: "https://example.org/a"}))
+		}, &protocol.PluginDone{OpenUrl: "https://example.org/a"}},
+		{cmdToast, func(c context.Context) error {
+			return windowErr(h.WindowToast(c, &hostapi.ToastRequest{Message: "  hello "}))
+		}, &protocol.PluginDone{Toast: "hello"}},
+		{cmdCopyText, func(c context.Context) error {
+			return windowErr(h.WindowCopyText(c, &hostapi.CopyTextRequest{Text: "a"}))
+		}, &protocol.PluginDone{CopyText: "a"}},
 		{cmdOpenDiff, func(c context.Context) error {
-			return h.WindowOpenDiff(c, OpenDiffRequest{Path: "x.go", Added: 2, Preview: true})
+			return windowErr(h.WindowOpenDiff(c, &hostapi.OpenDiffRequest{Path: "x.go", Added: 2, Preview: true}))
 		}, open(&protocol.PluginOpen{Kind: "diff", Node: "peer", Folder: folder, Path: "x.go", Added: 2, Preview: true})},
-		{cmdSearchDiff, func(c context.Context) error { return h.WindowSearchDiff(c, SearchDiffRequest{}) }, open(&protocol.PluginOpen{Kind: "search_diff", Node: "peer", Folder: folder})},
+		{cmdSearchDiff, func(c context.Context) error { return windowErr(h.WindowSearchDiff(c, &hostapi.SearchDiffRequest{})) }, open(&protocol.PluginOpen{Kind: "search_diff", Node: "peer", Folder: folder})},
 		{cmdOpenFile, func(c context.Context) error {
-			return h.WindowOpenFile(c, OpenFileRequest{Path: "/repo/x.go", Line: 2})
+			return windowErr(h.WindowOpenFile(c, &hostapi.OpenFileRequest{Path: "/repo/x.go", Line: 2}))
 		}, open(&protocol.PluginOpen{Kind: "file", Node: "peer", Path: "/repo/x.go", Line: 2})},
-		{cmdOpenForge, func(c context.Context) error { return h.WindowOpenForge(c, OpenForgeRequest{Kind: "pr", Number: 4}) }, open(&protocol.PluginOpen{Kind: "pr", Node: "peer", Folder: folder, Number: 4})},
+		{cmdOpenForge, func(c context.Context) error {
+			return windowErr(h.WindowOpenForge(c, &hostapi.OpenForgeRequest{Kind: hostapi.ForgeView_FORGE_VIEW_PR, Number: 4}))
+		}, open(&protocol.PluginOpen{Kind: "pr", Node: "peer", Folder: folder, Number: 4})},
 		{cmdShowRepository, func(c context.Context) error {
-			return h.WindowShowRepository(c, ShowRepositoryRequest{Node: "peer", Folder: folder})
+			return windowErr(h.WindowShowRepository(c, &hostapi.ShowRepositoryRequest{Node: "peer", Folder: folder}))
 		}, open(&protocol.PluginOpen{Kind: "repo", Node: "peer", Folder: folder})},
-		{cmdCreatePullRequest, func(c context.Context) error { return h.WindowCreatePullRequest(c, CreatePullRequestRequest{}) }, open(&protocol.PluginOpen{Kind: "create_pr", Node: "peer", Folder: folder})},
+		{cmdCreatePullRequest, func(c context.Context) error {
+			return windowErr(h.WindowCreatePullRequest(c, &hostapi.CreatePullRequestRequest{}))
+		}, open(&protocol.PluginOpen{Kind: "create_pr", Node: "peer", Folder: folder})},
 		{cmdOpenTab, func(c context.Context) error {
-			return h.WindowOpenTab(c, OpenTabRequest{Block: "ui", Params: `{"a":1}`})
-		}, open(&protocol.PluginOpen{Kind: "tab", Block: "plugin:demo/ui", Key: "default", Title: "Panel", Params: `{"a":1}`})},
-		{cmdCloseTab, func(c context.Context) error { return h.WindowCloseTab(c, CloseTabRequest{Block: "ui", Key: "x"}) }, open(&protocol.PluginOpen{Kind: "close_tab", Block: "plugin:demo/ui", Key: "x"})},
-		{cmdOpenSession, func(c context.Context) error { return h.WindowOpenSession(c, OpenSessionRequest{SessionID: "s"}) }, open(&protocol.PluginOpen{Kind: "session", Node: "peer", Key: "s"})},
+			return windowErr(h.WindowOpenTab(c, &hostapi.OpenTabRequest{Block: "ui", Params: map[string]string{"a": "1"}}))
+		}, open(&protocol.PluginOpen{Kind: "tab", Block: "plugin:demo/ui", Key: "default", Title: "Panel", Params: `{"a":"1"}`})},
+		{cmdCloseTab, func(c context.Context) error {
+			return windowErr(h.WindowCloseTab(c, &hostapi.CloseTabRequest{Block: "ui", Key: "x"}))
+		}, open(&protocol.PluginOpen{Kind: "close_tab", Block: "plugin:demo/ui", Key: "x"})},
+		{cmdOpenSession, func(c context.Context) error {
+			return windowErr(h.WindowOpenSession(c, &hostapi.OpenSessionRequest{SessionId: "s"}))
+		}, open(&protocol.PluginOpen{Kind: "session", Node: "peer", Key: "s"})},
 		{cmdNewSession, func(c context.Context) error {
-			return h.WindowNewSession(c, NewSessionRequest{Prompt: "work", Branch: "topic"})
+			return windowErr(h.WindowNewSession(c, &hostapi.NewSessionRequest{Prompt: "work", Branch: "topic"}))
 		}, open(&protocol.PluginOpen{Kind: "new_session", Node: "peer", Folder: folder, Text: "work", Branch: "topic"})},
-		{cmdDraftMessage, func(c context.Context) error { return h.WindowDraftMessage(c, DraftMessageRequest{Text: "hello"}) }, open(&protocol.PluginOpen{Kind: "draft_message", Text: "hello"})},
+		{cmdDraftMessage, func(c context.Context) error {
+			return windowErr(h.WindowDraftMessage(c, &hostapi.DraftMessageRequest{Text: "hello"}))
+		}, open(&protocol.PluginOpen{Kind: "draft_message", Text: "hello"})},
 	}
 	for _, tc := range tests {
 		t.Run(tc.id, func(t *testing.T) {
@@ -91,7 +106,7 @@ func TestWindowAggregateIntentLimit(t *testing.T) {
 	p := &plugin{}
 	h := &host{p: p}
 	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
-	if err := h.WindowOpenURL(ctx, OpenURLRequest{URL: "file:///tmp"}); err == nil {
+	if _, err := h.WindowOpenUrl(ctx, &hostapi.OpenUrlRequest{Url: "file:///tmp"}); err == nil {
 		t.Fatal("invalid URL accepted")
 	}
 	var wg sync.WaitGroup
@@ -100,13 +115,13 @@ func TestWindowAggregateIntentLimit(t *testing.T) {
 		wg.Go(func() {
 			switch i % 4 {
 			case 0:
-				errs <- h.WindowOpenURL(ctx, OpenURLRequest{URL: "https://example.org"})
+				errs <- windowErr(h.WindowOpenUrl(ctx, &hostapi.OpenUrlRequest{Url: "https://example.org"}))
 			case 1:
-				errs <- h.WindowToast(ctx, ToastRequest{Message: "hello"})
+				errs <- windowErr(h.WindowToast(ctx, &hostapi.ToastRequest{Message: "hello"}))
 			case 2:
-				errs <- h.WindowCopyText(ctx, CopyTextRequest{Text: "copy"})
+				errs <- windowErr(h.WindowCopyText(ctx, &hostapi.CopyTextRequest{Text: "copy"}))
 			case 3:
-				errs <- h.WindowShowRepository(ctx, ShowRepositoryRequest{})
+				errs <- windowErr(h.WindowShowRepository(ctx, &hostapi.ShowRepositoryRequest{}))
 			}
 		})
 	}
@@ -126,7 +141,7 @@ func TestWindowAggregateIntentLimit(t *testing.T) {
 	revoke()
 	c, finish := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
 	defer finish()
-	if err := h.WindowCopyText(c, CopyTextRequest{Text: "new"}); err != nil {
+	if _, err := h.WindowCopyText(c, &hostapi.CopyTextRequest{Text: "new"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -169,10 +184,6 @@ func TestClassifyHostError(t *testing.T) {
 		err  error
 		code ErrorCode
 	}{
-		{&hostapi.DeniedError{}, ErrPermissionDenied},
-		{&hostapi.UnavailableError{}, ErrUnavailable},
-		{&hostapi.UnknownError{}, ErrNotFound},
-		{&hostapi.BadRequestError{Err: errors.New("bad JSON")}, ErrInvalidArgument},
 		{context.Canceled, ErrCanceled}, {context.DeadlineExceeded, ErrTimeout},
 		{errors.New("unspecified"), ErrInternal},
 	} {
@@ -281,11 +292,11 @@ func TestDetachedQuickJSInvocation(t *testing.T) {
 		src: map[string]string{"main.js": `export default {
 		  activate(mako) {
 		    mako.blocks.register("ui", {
-		      async load() {
-		        void mako.commands.runCommand({id:"mako.openUrl",arg:"https://example.org"}).catch(() => {});
-		        await mako.log.write({message:"started"});
+		      async load(s,ctx) {
+		        void mako.window.openUrl({url:"https://example.org"}).catch(() => {});
+		        await mako.log.write({level:"info",message:"started"});
 		      },
-		      on: {tap() { return mako.commands.runCommand({id:"mako.copyText", arg:"event"}); }},
+		      on: {tap(s,ctx) { return ctx.window.copyText({text:"event"}); }},
 		      render(s,ui) { return ui.text("test"); }
 		    });
 		  }
@@ -299,16 +310,16 @@ func TestDetachedQuickJSInvocation(t *testing.T) {
 	stop := make(chan struct{})
 	defer close(stop)
 	var loadRecord, eventRecord invocationContext
-	bridge := func(ctx context.Context, method string, req []byte) ([]byte, error) {
+	bridge := func(ctx context.Context, method string, req []byte, token string) ([]byte, error) {
 		switch {
 		case method == "log.write":
 			select {
 			case <-loadStarted:
-				return []byte("{}"), nil
+				return []byte(`{"ok":true,"value":{}}`), nil
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-		case strings.Contains(string(req), cmdOpenURL):
+		case method == "window.openUrl":
 			loadRecord, _ = invocationFromContext(ctx)
 			close(loadStarted)
 			select {
@@ -320,7 +331,7 @@ func TestDetachedQuickJSInvocation(t *testing.T) {
 				loadResult <- fmt.Errorf("detached call inherited authority: %+v", in)
 				return nil, context.Canceled
 			}
-			_, err := p.bridge(ctx, method, req)
+			_, err := p.bridge(ctx, method, req, token)
 			loadResult <- err
 			return nil, err
 		default:
@@ -334,7 +345,7 @@ func TestDetachedQuickJSInvocation(t *testing.T) {
 			case <-ctx.Done():
 				return nil, ctx.Err()
 			}
-			return p.bridge(ctx, method, req)
+			return p.bridge(ctx, method, req, token)
 		}
 	}
 	rt, err := startRuntime(t.Context(), v, testLimits, bridge)
@@ -383,14 +394,14 @@ func TestWindowRevokeDuringValidation(t *testing.T) {
 	h := &host{p: p}
 	old, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
 	result := make(chan error, 1)
-	go func() { result <- h.WindowOpenSession(old, OpenSessionRequest{SessionID: "s"}) }()
+	go func() { result <- windowErr(h.WindowOpenSession(old, &hostapi.OpenSessionRequest{SessionId: "s"})) }()
 	<-entered
 	revoke()
 	current, finish := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
 	defer finish()
 	close(release)
 	requireHostCode(t, <-result, ErrCanceled)
-	if err := h.WindowCopyText(current, CopyTextRequest{Text: "new"}); err != nil {
+	if _, err := h.WindowCopyText(current, &hostapi.CopyTextRequest{Text: "new"}); err != nil {
 		t.Fatal(err)
 	}
 	if got := p.drainEffects(); len(got.Open) != 0 || got.CopyText != "new" {
@@ -409,13 +420,15 @@ func TestWindowRateLimitResponse(t *testing.T) {
 	c, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true, MountKey: instanceKey("ui", protocol.FolderScope("", "/repo"))})
 	defer revoke()
 	h := &host{p: p}
-	req := NewSessionRequest{Pull: 4}
-	if err := h.WindowNewSession(c, req); err != nil {
+	req := &hostapi.NewSessionRequest{Pull: 4}
+	if _, err := h.WindowNewSession(c, req); err != nil {
 		t.Fatal(err)
 	}
-	err := h.WindowNewSession(c, req)
+	_, err := h.WindowNewSession(c, req)
 	requireHostCode(t, err, ErrRateLimited)
 	if ms := ClassifyHostError(err).RetryAfterMs; ms < 60_000 || ms > 60_001 {
 		t.Fatalf("forge retry %d ms", ms)
 	}
 }
+
+func windowErr[T any](_ T, err error) error { return err }

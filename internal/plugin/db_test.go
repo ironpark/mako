@@ -133,7 +133,7 @@ func TestDBSyncCRDTMergeAndLiveReload(t *testing.T) {
 		ManifestName: `id = "notes"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["db", "db:sync"]
 
@@ -152,6 +152,8 @@ export default {
   activate(m) {
     mako = m;
     m.blocks.register("list", {
+      subscribes: [{topic:"db.synced",reload:true}],
+      onEvent(s,ctx,ev) { s.syncEvents += ev.payload.rows; },
       state: { items: [], syncEvents: 0 },
       async load(s, ctx) {
         s.items = await readAll(ctx);
@@ -163,27 +165,19 @@ export default {
         ui.button("Del", { key: "del", onTap: ["del"] }),
       ]),
       on: {
-        async add(s) {
-          const ctx = mako.blocks.context("list");
+        async add(s, ctx) {
           await ctx.db.syncEnable("items");
           const id = ctx.projectId + "-1";
           await ctx.db.syncPut("items", id, { title: "From " + ctx.nodeId + " " + s.items.length });
           s.items = await readAll(ctx);
         },
-        async del(s) {
-          const ctx = mako.blocks.context("list");
+        async del(s, ctx) {
           await ctx.db.syncEnable("items");
           await ctx.db.syncDelete("items", "shared");
           s.items = await readAll(ctx);
         },
       },
     });
-  },
-  on: {
-    dbSync(ev) {
-      const s = mako.blocks.state("list", ev.scopeKey);
-      s.syncEvents = (s.syncEvents || 0) + ev.rows;
-    },
   },
 };`,
 	}
@@ -302,18 +296,12 @@ export default {
   activate(m) {
     mako = m;
     mako.blocks.register("ui", {
+      subscribes: [{topic:"db.synced",reload:true}],
+      onEvent(s,ctx,ev) { s.events.push(ev.payload); },
       state: { events: [], reloadCount: 0 },
       load(s) { s.reloadCount++; },
       render: (s, ui) => ui.text(JSON.stringify(s)),
     });
-  },
-  on: {
-    dbSync(ev) {
-      const s = globalThis.__syncEvents || (globalThis.__syncEvents = []);
-      s.push(ev);
-      const b = mako.blocks.state("ui");
-      b.events = s;
-    },
   },
 };`,
 	})

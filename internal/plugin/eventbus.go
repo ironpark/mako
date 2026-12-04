@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
@@ -22,12 +21,12 @@ import (
 
 // The descriptor owns the public topic contract. The mailbox adds the local
 // queue family and the operation used to combine pending payloads.
-type DeliveryClass = v2.DeliveryClass
+type DeliveryClass = hostapi.DeliveryClass
 
 const (
-	DeliveryGuaranteed = v2.DeliveryClass_DELIVERY_GUARANTEED
-	DeliveryOrdered    = v2.DeliveryClass_DELIVERY_ORDERED
-	DeliveryMerged     = v2.DeliveryClass_DELIVERY_MERGED
+	DeliveryGuaranteed = hostapi.DeliveryClass_DELIVERY_GUARANTEED
+	DeliveryOrdered    = hostapi.DeliveryClass_DELIVERY_ORDERED
+	DeliveryMerged     = hostapi.DeliveryClass_DELIVERY_MERGED
 
 	terminalLimit      = 2048
 	orderedFamilyLimit = 32
@@ -45,9 +44,9 @@ type BusTopicSpec struct {
 }
 
 var busTopics = func() map[string]BusTopicSpec {
-	topics := make(map[string]BusTopicSpec, len(v2.Topics))
-	fields := (&v2.PluginEvent{}).ProtoReflect().Descriptor().Fields()
-	for name, meta := range v2.Topics {
+	topics := make(map[string]BusTopicSpec, len(hostapi.Topics))
+	fields := (&hostapi.PluginEvent{}).ProtoReflect().Descriptor().Fields()
+	for name, meta := range hostapi.Topics {
 		descriptor := fields.ByName(protoreflect.Name(meta.Field)).Message()
 		// The generated arm and its linked Go type must agree.
 		payload, err := protoregistry.GlobalTypes.FindMessageByName(descriptor.FullName())
@@ -72,7 +71,7 @@ var busTopics = func() map[string]BusTopicSpec {
 			s.Merge = mergeGit
 		case "settings.changed":
 			// The bucket already includes the envelope scope.
-			s.CoalesceKey = func(e BusEvent) string { return e.Payload.(*v2.SettingsChanged).GetKey() }
+			s.CoalesceKey = func(e BusEvent) string { return e.Payload.(*hostapi.SettingsChanged).GetKey() }
 			s.Merge = func(_, next BusEvent) BusEvent { return next }
 		}
 		topics[name] = s
@@ -115,18 +114,15 @@ type BusEvent struct {
 	ID, Topic, SubscriptionID           string
 	Scope, Node, Project, Session, Path string
 	Resync                              bool
-	Origin                              *v2.EventOrigin
+	Origin                              *hostapi.EventOrigin
 	EntityKind, EntityID                string
 	InstallID, AuthEpoch, Seq           uint64
 	Payload                             proto.Message
-
-	v1SessionEvent *hostapi.SessionEvent
-	dbSync         *dbSyncPending
 }
 
 func mergeStatus(first, next BusEvent) BusEvent {
-	n := proto.CloneOf(next.Payload.(*v2.SessionStatusChange))
-	n.PreviousStatus = first.Payload.(*v2.SessionStatusChange).PreviousStatus
+	n := proto.CloneOf(next.Payload.(*hostapi.SessionStatusChange))
+	n.PreviousStatus = first.Payload.(*hostapi.SessionStatusChange).PreviousStatus
 	next.Payload = n
 	return next
 }
@@ -138,31 +134,26 @@ func mergedStrings(a, b []string) []string {
 }
 
 func mergeDB(first, next BusEvent) BusEvent {
-	a, b := first.Payload.(*v2.DbSynced), next.Payload.(*v2.DbSynced)
+	a, b := first.Payload.(*hostapi.DbSynced), next.Payload.(*hostapi.DbSynced)
 	rows := uint64(a.Rows) + uint64(b.Rows)
-	n := &v2.DbSynced{Tables: mergedStrings(a.Tables, b.Tables), Rows: uint32(min(rows, math.MaxUint32))}
+	n := &hostapi.DbSynced{Tables: mergedStrings(a.Tables, b.Tables), Rows: uint32(min(rows, math.MaxUint32))}
 	next.Resync = next.Resync || rows > math.MaxUint32
 	next.Payload = n
-	if next.dbSync != nil {
-		next.dbSync = n
-	}
 	return next
 }
 
 func mergeGit(first, next BusEvent) BusEvent {
-	next.Payload = &v2.GitChanged{Paths: mergedStrings(first.Payload.(*v2.GitChanged).Paths, next.Payload.(*v2.GitChanged).Paths)}
+	next.Payload = &hostapi.GitChanged{Paths: mergedStrings(first.Payload.(*hostapi.GitChanged).Paths, next.Payload.(*hostapi.GitChanged).Paths)}
 	return next
 }
 
 func (e BusEvent) size() int {
-	return 64 + len(e.ID) + len(e.Topic) + len(e.SubscriptionID) + len(e.Scope) + len(e.Node) + len(e.Project) + len(e.Session) + len(e.Path) + len(e.EntityKind) + len(e.EntityID) + proto.Size(e.Origin) + proto.Size(e.Payload) + proto.Size(e.v1SessionEvent)
+	return 64 + len(e.ID) + len(e.Topic) + len(e.SubscriptionID) + len(e.Scope) + len(e.Node) + len(e.Project) + len(e.Session) + len(e.Path) + len(e.EntityKind) + len(e.EntityID) + proto.Size(e.Origin) + proto.Size(e.Payload)
 }
 
-// The v1 snapshot feed can lag the authoritative lifecycle stream. Its
-// restarts cannot reopen an entity completed by the authoritative producer.
+// Terminal events seal an entity until its producer reports a new start.
 type entityKey struct {
 	node, kind, id string
-	legacy         bool
 }
 type terminalEvent struct {
 	topic, id string
@@ -173,7 +164,7 @@ func (b *pluginMailbox) reopen(key entityKey) {
 	if end, ok := b.terminal[key]; ok {
 		b.terminalOrder.Remove(end.order)
 		delete(b.terminal, key)
-		if key.kind == "session" && !key.legacy {
+		if key.kind == "session" {
 			b.sessionTerminals--
 		}
 	}
@@ -187,13 +178,13 @@ func (b *pluginMailbox) markTerminal(key entityKey, ev BusEvent) {
 		b.reopen(b.terminalOrder.Front().Value.(entityKey))
 	}
 	b.terminal[key] = terminalEvent{ev.Topic, ev.ID, b.terminalOrder.PushBack(key)}
-	if key.kind == "session" && !key.legacy {
+	if key.kind == "session" {
 		b.sessionTerminals++
 	}
 }
 
 func (e BusEvent) entity() entityKey {
-	return entityKey{e.Node, e.EntityKind, e.EntityID, e.v1SessionEvent != nil}
+	return entityKey{e.Node, e.EntityKind, e.EntityID}
 }
 
 type handlerKey struct{ topic, subscription string }
@@ -328,24 +319,17 @@ func (p *plugin) enqueueMailboxEvent(ev BusEvent, wake bool, handle func(BusEven
 }
 
 // prepare resolves the generated payload arm and its canonical entity before
-// entering the mailbox lock. The legacy stream keeps its own delivery contract.
+// entering the mailbox lock.
 func (ev *BusEvent) prepare() (BusTopicSpec, bool) {
 	spec, ok := busTopics[ev.Topic]
 	if !ok {
 		return BusTopicSpec{}, false
 	}
-	if ev.v1SessionEvent != nil {
-		if kind, known := v1SessionEvents[ev.Topic]; !known || kind != ev.v1SessionEvent.GetKind() {
-			return BusTopicSpec{}, false
-		}
-		// v1 on.sessionStatus observes each transition. In particular the
-		// bundled Auto-fix handler uses working then idle to detect a turn.
-		spec.DeliveryClass = DeliveryOrdered
-	} else if ev.Payload == nil || !ev.Payload.ProtoReflect().IsValid() || ev.Payload.ProtoReflect().Type() != spec.payload {
+	if ev.Payload == nil || !ev.Payload.ProtoReflect().IsValid() || ev.Payload.ProtoReflect().Type() != spec.payload {
 		return BusTopicSpec{}, false
 	}
 	if ev.EntityKind == "" {
-		switch v2.Topics[ev.Topic].EntityKey {
+		switch hostapi.Topics[ev.Topic].EntityKey {
 		case "session":
 			ev.EntityKind, ev.EntityID = "session", cmp.Or(ev.EntityID, ev.Session)
 		case "scope":
@@ -353,7 +337,7 @@ func (ev *BusEvent) prepare() (BusTopicSpec, bool) {
 		case "path":
 			ev.EntityKind, ev.EntityID = "path", cmp.Or(ev.EntityID, ev.Path)
 		case "payload.job_id":
-			ev.EntityKind, ev.EntityID = "job", cmp.Or(ev.EntityID, ev.Payload.(*v2.Job).GetJobId())
+			ev.EntityKind, ev.EntityID = "job", cmp.Or(ev.EntityID, ev.Payload.(*hostapi.Job).GetJobId())
 		}
 	}
 	return spec, true
@@ -405,7 +389,7 @@ func (p *plugin) routeMailboxEvent(ev BusEvent, direct *busSubscription) bool {
 	}
 	accepted := false
 	for _, s := range b.subs {
-		if slices.Contains(s.Topics, ev.Topic) && s.Filter.Match(ev) && admit(s) {
+		if s.matches(ev) && admit(s) {
 			accepted = true
 		}
 	}
@@ -419,15 +403,14 @@ func (b *pluginMailbox) loss(ev BusEvent, spec BusTopicSpec, handle func(BusEven
 	}
 	b.stats.ResyncCount++
 	// Keep just the route and authority, even if the dropped payload exceeded
-	// the entire mailbox budget. V1 handlers cannot consume a bare resync.
+	// the entire mailbox budget.
 	marker := &mailboxItem{spec: spec, event: BusEvent{
 		ID: ev.ID, Topic: ev.Topic, Seq: ev.Seq, SubscriptionID: ev.SubscriptionID,
 		InstallID: ev.InstallID, AuthEpoch: ev.AuthEpoch, Resync: true,
 	}}
-	if ev.v1SessionEvent == nil && ev.dbSync == nil {
-		marker.handle = handle
-		b.signal()
-	}
+	marker.handle = handle
+	marker.event.Payload = spec.payload.New().Interface()
+	b.signal()
 	b.resync[ev.SubscriptionID] = marker
 }
 
@@ -615,7 +598,7 @@ func (p *plugin) drainMailbox() {
 		}
 		// A non-waking ordered subscription can also lose its runtime
 		// after admission but before the actor takes the event.
-		for len(q) > 0 && p.rt == nil && !q[0].wake && (q[0].spec.DeliveryClass == DeliveryOrdered || q[0].event.dbSync != nil) {
+		for len(q) > 0 && p.rt == nil && !q[0].wake && q[0].spec.DeliveryClass == DeliveryOrdered {
 			b.loss(q[0].event, q[0].spec, q[0].handle)
 			b.removeHead(k)
 			q = b.queues[k]
@@ -654,11 +637,13 @@ func (p *plugin) drainMailbox() {
 	}
 }
 
-// Mailbox handlers have their own breaker. invoke applies a plugin-wide
-// failure counter to the v1 sessionEvent method for its other callers.
+// Mailbox handlers have a per-subscription circuit breaker.
 func (p *plugin) invokeMailboxHandler(method string, args ...any) (string, error) {
 	b, finish := p.newInvocationBudget(false)
 	out, err := p.rt.invoke(b, method, args...)
+	if err == nil {
+		out, err = p.applyEffects(b, p.activeInstance, out)
+	}
 	finish()
 	if !p.isInBackground() {
 		p.lastUsed = time.Now()
@@ -672,12 +657,12 @@ func (p *plugin) invokeMailboxHandler(method string, args ...any) (string, error
 }
 
 // busSubscription is a host-side route. The same event ID is shared by
-// matching subscriptions. The v1 snapshot adapter is registered separately
-// through the existing persistent subscriptions store.
+// matching subscriptions.
 type busSubscription struct {
 	ID     string
 	Topics []string
 	Filter BusFilter
+	block  *blockRoute
 	Wake   bool
 	Handle func(BusEvent) error
 }
@@ -703,3 +688,33 @@ func (p *plugin) busWanted(topic string) bool {
 }
 
 func (p *plugin) publishBusEvent(ev BusEvent) { p.routeMailboxEvent(ev, nil) }
+
+// A block route names one mounted declaration. Queued events retain that
+// identity while successive renders keep the same subscription.
+type blockRoute struct {
+	instance        *instance
+	generation      uint64
+	declaration     *hostapi.BlockSubscription
+	target          GitTarget
+	inheritedScopes []string
+}
+
+func (s busSubscription) matches(e BusEvent) bool {
+	if !slices.Contains(s.Topics, e.Topic) || !s.Filter.Match(e) {
+		return false
+	}
+	b := s.block
+	if b == nil {
+		return true
+	}
+	if e.Topic == "git.changed" && (e.Path != b.target.Path || e.Node != b.target.Node) {
+		return false
+	}
+	if len(s.Filter.Scopes) > 0 || b.instance.scopeKey == "" {
+		return true
+	}
+	if e.Topic == "settings.changed" {
+		return slices.Contains(b.inheritedScopes, e.Scope)
+	}
+	return b.instance.scopeKey == e.Scope
+}

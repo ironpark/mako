@@ -100,7 +100,7 @@ func TestNetReachesOnlyGrantedHosts(t *testing.T) {
 			t.Errorf("header %q was set", h)
 		}
 	}
-	if _, err := f.fetch(context.Background(), "p", g, rate, &hostapi.FetchRequest{Url: "https://api.example.com/ok", Method: "CONNECT"}); err == nil {
+	if _, err := f.fetch(context.Background(), "p", g, rate, &hostapi.FetchRequest{Url: "https://api.example.com/ok", Method: new(hostapi.HttpMethod(99))}); err == nil {
 		t.Error("CONNECT went through")
 	}
 }

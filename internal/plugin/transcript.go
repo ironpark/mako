@@ -136,6 +136,6 @@ func transcriptMessage(m *protocol.ChatMessage) (*hostapi.TranscriptMessage, boo
 	detail, b := cut(m.GetDetail(), maxTranscriptCall)
 	result, c := cut(m.GetResult(), maxTranscriptRes)
 	tool, _ := cut(m.GetTool(), 256)
-	return &hostapi.TranscriptMessage{Role: m.GetRole(), Text: text, Tool: tool, Detail: detail, Result: result,
+	return &hostapi.TranscriptMessage{Role: hostapi.TranscriptRole(hostapi.TranscriptRole_value["TRANSCRIPT_ROLE_"+strings.ToUpper(m.GetRole())]), Text: text, Tool: tool, Detail: detail, Result: result,
 		Kind: m.GetKind(), Error: m.GetError(), Pending: m.GetPending()}, a || b || c
 }

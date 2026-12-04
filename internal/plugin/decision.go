@@ -11,16 +11,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// The kinds of event that tell a plugin how an asynchronous decision
-// evaluation went; it need not subscribe to them.
 const (
-	EventDecisionAnswered = "decisionAnswered"
-	EventDecisionFailed   = "decisionFailed"
-
 	maxDecisionRequestBytes = 256 << 10
 	maxDecisionQuestions    = 32
 	maxDecisionTagBytes     = 512
@@ -126,9 +120,7 @@ func (h *host) DecisionSubmit(ctx context.Context, req *hostapi.SubmitRequest) (
 		return nil, fmt.Errorf("at most %d decision requests may run at once", maxDecisionInflight)
 	}
 	jobCtx, cancel := context.WithTimeout(p.m.ctx, timeout)
-	if err := jobRegistryFor(p).admit(ctx, id, JobKindDecision, JobRunning, tag, cancel, func(why string) {
-		p.deliver(&hostapi.SessionEvent{Kind: EventDecisionFailed, RequestId: id, Tag: tag, Code: "canceled", Error: why}, hostapi.PermDecision)
-	}); err != nil {
+	if err := jobRegistryFor(p).admit(ctx, id, JobKindDecision, JobRunning, tag, cancel); err != nil {
 		p.pendingMu.Unlock()
 		cancel()
 		return nil, err
@@ -137,7 +129,7 @@ func (h *host) DecisionSubmit(ctx context.Context, req *hostapi.SubmitRequest) (
 	p.pendingMu.Unlock()
 
 	go p.runDecision(id, clean, tag, jobCtx, cancel)
-	return &hostapi.SubmitResponse{RequestId: id}, nil
+	return &hostapi.SubmitResponse{JobId: id}, nil
 }
 
 func (p *plugin) delDecJob(id string) {
@@ -169,26 +161,11 @@ func (p *plugin) runDecision(id string, reqJSON []byte, tag string, ctx context.
 		p.tellDecisionFailed(id, tag, code, err.Error(), elapsed)
 		return
 	}
-	ev := &hostapi.SessionEvent{
-		Kind:         EventDecisionAnswered,
-		RequestId:    id,
-		Tag:          tag,
-		ResponseJson: string(resp),
-		ElapsedMs:    elapsed,
-	}
-	p.finishSessionJob(ev, &v2.DecisionResult{ResponseJson: string(resp), ElapsedMs: elapsed}, nil, hostapi.PermDecision)
+	p.finishJob(id, &hostapi.DecisionResult{ResponseJson: string(resp), ElapsedMs: elapsed}, nil)
 }
 
 func (p *plugin) tellDecisionFailed(id, tag, code, why string, elapsed uint32) {
-	ev := &hostapi.SessionEvent{
-		Kind:      EventDecisionFailed,
-		RequestId: id,
-		Tag:       tag,
-		Code:      code,
-		Error:     why,
-		ElapsedMs: elapsed,
-	}
-	p.finishSessionJob(ev, nil, legacyJobError(code, why), hostapi.PermDecision)
+	p.finishJob(id, nil, jobError(code, why))
 }
 
 func decisionErrorCode(ctx context.Context, err error) string {

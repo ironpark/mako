@@ -14,7 +14,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapi"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -58,19 +58,10 @@ func (m *Manager) RegisterSessionLifecycleSink(topics []string, receive func(Ses
 	}
 }
 
-var v1SessionEvents = map[string]string{
-	TopicSessionStarted: EventSessionStarted,
-	TopicSessionEnded:   EventSessionEnded,
-	TopicSessionSlept:   EventSessionSlept,
-	TopicSessionStatus:  EventSessionStatus,
-	TopicSessionMessage: EventAgentMessage,
-}
-
 func (m *Manager) TopicWanted(topic string) bool {
 	if sink := m.lifecycleSink.Load(); sink != nil && slices.Contains(sink.topics, topic) {
 		return true
 	}
-	kind := v1SessionEvents[topic]
 	for _, p := range m.all() {
 		if topic == TopicSessionStarted {
 			b := p.mailbox
@@ -81,22 +72,21 @@ func (m *Manager) TopicWanted(topic string) bool {
 				return true
 			}
 		}
-		if p.busWanted(topic) || (kind != "" && p.subs.has(kind)) {
+		if p.busWanted(topic) {
 			return true
 		}
 	}
 	return false
 }
 
-// OnSessionLifecycle feeds the authoritative stream. The v1 stream retains
-// its own snapshot baseline and delivery semantics in SessionsChanged.
+// OnSessionLifecycle publishes the authoritative session transition.
 func (m *Manager) OnSessionLifecycle(ev SessionLifecycleEvent) {
 	plugins := m.all()
 	if ev.Topic == TopicSessionStarted && ev.Session != nil {
 		for _, p := range plugins {
 			b := p.mailbox
 			b.mu.Lock()
-			b.reopen(entityKey{cmp.Or(ev.Session.GetNodeId(), m.cfg.NodeID), "session", ev.Session.GetId(), false})
+			b.reopen(entityKey{cmp.Or(ev.Session.GetNodeId(), m.cfg.NodeID), "session", ev.Session.GetId()})
 			b.mu.Unlock()
 		}
 	}
@@ -140,15 +130,7 @@ func (m *Manager) lifecycleBusEvent(ev SessionLifecycleEvent) BusEvent {
 	var payload proto.Message
 	switch ev.Topic {
 	case TopicSessionStarted, TopicSessionEnded, TopicSessionSlept:
-		s := m.sessionProto(s)
-		payload = &v2.Session{
-			Id: s.Id, Name: s.Name, Agent: s.Agent, Project: s.Project, NodeId: s.NodeId,
-			ParentSessionId: s.ParentSessionId, ParentNodeId: s.ParentNodeId,
-			Branch: s.Branch, Profile: s.Profile, ApprovalTool: s.ApprovalTool, StartedAt: s.StartedAt,
-			LastActivityAt: s.LastActivityAt, Yolo: s.Yolo, Sandbox: s.Sandbox,
-		}
-		setSessionEnum(payload, "state", v2.SessionState(v2.SessionState_value["SESSION_STATE_"+strings.ToUpper(s.State)]))
-		setSessionEnum(payload, "status", sessionStatusV2(s.Status))
+		payload = m.sessionProto(s)
 	case TopicSessionStatus:
 		change := &v2.SessionStatusChange{}
 		setSessionEnum(change, "status", sessionStatusV2(s.GetStatus()))

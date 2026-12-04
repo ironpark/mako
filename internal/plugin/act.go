@@ -156,29 +156,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 			m.cfg.ConfigSyncChanged()
 		}
 		p.status(func() {})
-		// A block drawn from the settings is loaded again with them.
-		p.post(func() {
-			if p.rt == nil || p.ensure() != nil {
-				return
-			}
-			p.mu.Lock()
-			var loaded []*instance
-			for _, in := range p.inst {
-				if in.loaded {
-					loaded = append(loaded, in)
-				}
-			}
-			p.mu.Unlock()
-			var reloadedKeys []string
-			for _, in := range loaded {
-				if !p.settingScopeApplies(scopeKey, in.scopeKey) {
-					continue
-				}
-				p.load(in)
-				reloadedKeys = append(reloadedKeys, in.key)
-			}
-			p.renderMatching(scopeKey, reloadedKeys...)
-		})
+		p.settingChanged(scopeKey, a.GetKey())
 	case protocol.PluginAllowAgent, protocol.PluginDenyAgent:
 		if err := p.answerAgent(a.GetKey(), a.GetOp(), a.GetValue()); err != nil {
 			return nil, err

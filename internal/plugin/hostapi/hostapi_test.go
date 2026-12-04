@@ -1,4 +1,4 @@
-package hostapiv2
+package hostapi
 
 import (
 	"context"

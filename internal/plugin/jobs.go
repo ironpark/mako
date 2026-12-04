@@ -10,24 +10,23 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 )
 
-type JobKind = v2.JobKind
-type JobStatus = v2.JobStatus
+type JobKind = hostapi.JobKind
+type JobStatus = hostapi.JobStatus
 
 const (
-	JobKindGit        = v2.JobKind_JOB_KIND_GIT
-	JobKindForge      = v2.JobKind_JOB_KIND_FORGE
-	JobKindAgentAsk   = v2.JobKind_JOB_KIND_AGENT_ASK
-	JobKindAgentStart = v2.JobKind_JOB_KIND_AGENT_START
-	JobKindDecision   = v2.JobKind_JOB_KIND_DECISION
-	JobKindLayout     = v2.JobKind_JOB_KIND_LAYOUT
+	JobKindGit        = hostapi.JobKind_JOB_KIND_GIT
+	JobKindForge      = hostapi.JobKind_JOB_KIND_FORGE
+	JobKindAgentAsk   = hostapi.JobKind_JOB_KIND_AGENT_ASK
+	JobKindAgentStart = hostapi.JobKind_JOB_KIND_AGENT_START
+	JobKindDecision   = hostapi.JobKind_JOB_KIND_DECISION
+	JobKindLayout     = hostapi.JobKind_JOB_KIND_LAYOUT
 
-	JobPendingApproval = v2.JobStatus_JOB_STATUS_PENDING_APPROVAL
-	JobRunning         = v2.JobStatus_JOB_STATUS_RUNNING
-	JobCompleted       = v2.JobStatus_JOB_STATUS_COMPLETED
-	JobFailed          = v2.JobStatus_JOB_STATUS_FAILED
+	JobPendingApproval = hostapi.JobStatus_JOB_STATUS_PENDING_APPROVAL
+	JobRunning         = hostapi.JobStatus_JOB_STATUS_RUNNING
+	JobCompleted       = hostapi.JobStatus_JOB_STATUS_COMPLETED
+	JobFailed          = hostapi.JobStatus_JOB_STATUS_FAILED
 )
 
 var jobPermissions = map[JobKind]string{
@@ -70,7 +69,6 @@ type JobRecord struct {
 	ResultBytes                      int
 	Err                              *HostError
 	cancel                           context.CancelFunc
-	notifyCanceled                   func(string)
 	delivered                        bool
 }
 
@@ -80,13 +78,12 @@ func (j JobRecord) snapshot() JobRecord {
 		e := *j.Err
 		j.Err = &e
 	}
-	j.cancel, j.notifyCanceled = nil, nil
+	j.cancel = nil
 	return j
 }
 
 type jobNotice struct {
 	record JobRecord // snapshot of the transition; running may already be terminal at delivery
-	notify func()
 }
 
 type jobRegistry struct {
@@ -103,7 +100,7 @@ type jobRegistry struct {
 	wake                           chan struct{}
 	stopped                        chan struct{}
 	// The v2 actor installs its dispatcher here. A nil recipient addresses
-	// the plugin-level topic. V1 actors use each notice's legacy callback.
+	// the plugin-level topic.
 	deliver func(*instance, JobRecord)
 }
 
@@ -113,7 +110,7 @@ func jobRegistryFor(p *plugin) *jobRegistry {
 			p: p, active: make(map[string]*JobRecord), undelivered: make(map[string]*JobRecord),
 			installID: p.currentInstallID(), authEpoch: p.currentAuthEpoch(),
 			historyLimit: 64, historyByteLimit: 2 << 20, terminalTTL: 15 * time.Minute,
-			now: time.Now, wake: make(chan struct{}, 1), stopped: make(chan struct{}),
+			deliver: p.deliverJob, now: time.Now, wake: make(chan struct{}, 1), stopped: make(chan struct{}),
 		}
 		p.jobReg.Store(r)
 		if !p.m.startWorker(r.run) {
@@ -178,9 +175,9 @@ func (r *jobRegistry) signal() {
 	}
 }
 
-func (r *jobRegistry) enqueueLocked(j JobRecord, notify func()) {
-	j.cancel, j.notifyCanceled = nil, nil
-	r.notices = append(r.notices, &jobNotice{record: j, notify: notify})
+func (r *jobRegistry) enqueueLocked(j JobRecord) {
+	j.cancel = nil
+	r.notices = append(r.notices, &jobNotice{record: j})
 	if len(r.notices) == 1 {
 		r.signal()
 	}
@@ -199,17 +196,13 @@ func (r *jobRegistry) drain() (retry bool) {
 	n := r.notices[0]
 	r.mu.Unlock()
 
-	if (n.notify != nil || r.deliver != nil) && r.authorized(&n.record) {
+	if r.authorized(&n.record) {
 		if err := r.p.ensure(); err != nil {
 			return true
 		}
 		// Starting a runtime may take time. Recheck before entering a handler.
 		if r.authorized(&n.record) {
-			if r.deliver != nil {
-				r.deliver(selectJobRecipient(r.p, n.record.Origin), n.record.snapshot())
-			} else {
-				n.notify()
-			}
+			r.deliver(selectJobRecipient(r.p, n.record.Origin), n.record.snapshot())
 		}
 	}
 
@@ -242,12 +235,12 @@ func (r *jobRegistry) authorized(j *JobRecord) bool {
 }
 
 // admit takes the guest invocation's fence even if unrelated authority has
-// changed since dispatch. Direct Go v1 calls have already supplied authority
+// changed since dispatch. Direct host calls have already supplied authority
 // at the caller and have no invocation token or block origin.
-func (r *jobRegistry) admit(ctx context.Context, id string, kind JobKind, status JobStatus, tag string, cancel context.CancelFunc, notifyCanceled func(string)) error {
+func (r *jobRegistry) admit(ctx context.Context, id string, kind JobKind, status JobStatus, tag string, cancel context.CancelFunc) error {
 	p := r.p
 	j := &JobRecord{ID: id, Kind: kind, Status: status, Tag: tag, RequiredPerm: jobPermissions[kind],
-		InstallID: p.currentInstallID(), AuthEpoch: p.currentAuthEpoch(), cancel: cancel, notifyCanceled: notifyCanceled}
+		InstallID: p.currentInstallID(), AuthEpoch: p.currentAuthEpoch(), cancel: cancel}
 	token := tokenFromContext(ctx)
 	if token != nil {
 		inv, live := invocationFromContext(ctx)
@@ -282,14 +275,13 @@ func (r *jobRegistry) admit(ctx context.Context, id string, kind JobKind, status
 		j.StartedAt = j.CreatedAt
 	}
 	r.active[id] = j
+	if status == JobRunning {
+		r.enqueueLocked(*j)
+	}
 	return nil
 }
 
 func (r *jobRegistry) markRunning(id string) bool {
-	return r.startWithNotice(id, nil)
-}
-
-func (r *jobRegistry) startWithNotice(id string, started func()) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.syncFenceLocked()
@@ -298,15 +290,11 @@ func (r *jobRegistry) startWithNotice(id string, started func()) bool {
 		return false
 	}
 	j.Status, j.StartedAt = JobRunning, r.now()
-	r.enqueueLocked(*j, started)
+	r.enqueueLocked(*j)
 	return true
 }
 
 func (r *jobRegistry) commitTerminal(id string, status JobStatus, result proto.Message, hostErr *HostError) bool {
-	return r.commitWithNotice(id, status, result, hostErr, nil)
-}
-
-func (r *jobRegistry) commitWithNotice(id string, status JobStatus, result proto.Message, hostErr *HostError, notify func()) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.syncFenceLocked()
@@ -330,30 +318,30 @@ func (r *jobRegistry) commitWithNotice(id string, status JobStatus, result proto
 	default:
 		return false
 	}
-	r.finishLocked(j, status, result, hostErr, notify)
+	r.finishLocked(j, status, result, hostErr)
 	return true
 }
 
 func resultKind(result proto.Message) JobKind {
 	switch result.(type) {
-	case *v2.GitResult:
+	case *hostapi.GitResult:
 		return JobKindGit
-	case *v2.ForgeResult:
+	case *hostapi.ForgeResult:
 		return JobKindForge
-	case *v2.AgentAskResult:
+	case *hostapi.AgentAskResult:
 		return JobKindAgentAsk
-	case *v2.AgentStartResult:
+	case *hostapi.AgentStartResult:
 		return JobKindAgentStart
-	case *v2.DecisionResult:
+	case *hostapi.DecisionResult:
 		return JobKindDecision
-	case *v2.LayoutResult:
+	case *hostapi.LayoutResult:
 		return JobKindLayout
 	default:
 		return 0
 	}
 }
 
-func (r *jobRegistry) finishLocked(j *JobRecord, status JobStatus, result proto.Message, hostErr *HostError, notify func()) {
+func (r *jobRegistry) finishLocked(j *JobRecord, status JobStatus, result proto.Message, hostErr *HostError) {
 	delete(r.active, j.ID)
 	j.Status, j.FinishedAt, j.Result, j.Err = status, r.now(), proto.Clone(result), hostErr
 	j.ResultBytes = proto.Size(result)
@@ -366,22 +354,80 @@ func (r *jobRegistry) finishLocked(j *JobRecord, status JobStatus, result proto.
 	if j.cancel != nil {
 		j.cancel()
 	}
-	j.cancel, j.notifyCanceled = nil, nil
+	j.cancel = nil
 	r.undelivered[j.ID] = j
-	r.enqueueLocked(*j, notify)
+	r.enqueueLocked(*j)
 }
 
-// finishV1Job preserves the v1 handler and payload alongside the typed result.
-func (p *plugin) finishV1Job(id string, result proto.Message, err *HostError, notify func()) bool {
+func (p *plugin) finishJob(id string, result proto.Message, err *HostError) bool {
 	r := jobRegistryFor(p)
 	if err != nil {
-		return r.commitWithNotice(id, JobFailed, nil, err, notify)
+		return r.commitTerminal(id, JobFailed, nil, err)
 	}
-	return r.commitWithNotice(id, JobCompleted, result, nil, notify)
+	return r.commitTerminal(id, JobCompleted, result, nil)
 }
 
-func (p *plugin) finishSessionJob(ev *hostapi.SessionEvent, result proto.Message, err *HostError, perm string) bool {
-	return p.finishV1Job(ev.RequestId, result, err, func() { p.deliver(ev, perm) })
+func (j JobRecord) message() *hostapi.Job {
+	job := &hostapi.Job{JobId: j.ID, Kind: j.Kind, Status: j.Status, Tag: j.Tag}
+	if j.Origin.BlockID != "" {
+		job.Origin = &hostapi.EventOrigin{BlockId: j.Origin.BlockID, InstanceId: j.Origin.InstanceID, Scope: j.Origin.Scope, MountGen: uint32(j.Origin.MountGen)}
+	}
+	if j.Err != nil {
+		job.Error = hostapi.Classify(j.Err)
+	}
+	switch v := j.Result.(type) {
+	case *hostapi.GitResult:
+		job.Result = &hostapi.Job_Git{Git: v}
+	case *hostapi.ForgeResult:
+		job.Result = &hostapi.Job_Forge{Forge: v}
+	case *hostapi.AgentAskResult:
+		job.Result = &hostapi.Job_AgentAsk{AgentAsk: v}
+	case *hostapi.AgentStartResult:
+		job.Result = &hostapi.Job_AgentStart{AgentStart: v}
+	case *hostapi.DecisionResult:
+		job.Result = &hostapi.Job_Decision{Decision: v}
+	case *hostapi.LayoutResult:
+		job.Result = &hostapi.Job_Layout{Layout: v}
+	}
+	return job
+}
+func (p *plugin) deliverJob(in *instance, j JobRecord) {
+	topic := "job.started"
+	if j.Status == JobCompleted {
+		topic = "job.completed"
+	} else if j.Status == JobFailed {
+		topic = "job.failed"
+	}
+	job := j.message()
+	err := p.deliverEvent(in, BusEvent{ID: nonce(), Topic: topic, Scope: j.Origin.Scope, Origin: job.Origin, Payload: job}, false)
+	if err != nil {
+		p.m.cfg.Log.Warn("plugin job event failed", "plugin", p.id, "job", j.ID, "err", err)
+	}
+}
+func (h *host) JobsListJobs(ctx context.Context, q *hostapi.ListJobsRequest) (*hostapi.ListJobsResponse, error) {
+	records, err := jobRegistryFor(h.p).ListJobs(ctx, JobFilter{Kind: q.GetKind(), Status: q.GetStatus()})
+	if err != nil {
+		return nil, err
+	}
+	out := new(hostapi.ListJobsResponse)
+	for _, j := range records {
+		out.Jobs = append(out.Jobs, j.message())
+	}
+	return out, nil
+}
+func (h *host) JobsGetJob(ctx context.Context, q *hostapi.GetJobRequest) (*hostapi.GetJobResponse, error) {
+	j, err := jobRegistryFor(h.p).GetJob(ctx, q.JobId)
+	if err != nil {
+		return nil, err
+	}
+	return &hostapi.GetJobResponse{Job: j.message()}, nil
+}
+func (h *host) JobsCancelJob(ctx context.Context, q *hostapi.CancelJobRequest) (*hostapi.CancelJobResponse, error) {
+	j, err := jobRegistryFor(h.p).CancelJob(ctx, q.JobId)
+	if err != nil {
+		return nil, err
+	}
+	return &hostapi.CancelJobResponse{Job: j.message()}, nil
 }
 
 func (r *jobRegistry) trimLocked() {
@@ -511,11 +557,7 @@ func (r *jobRegistry) CancelJob(ctx context.Context, id string) (JobRecord, erro
 
 func (r *jobRegistry) cancelLocked(j *JobRecord, why string) bool {
 	waiting := r.p.asks.take(j.ID) != nil
-	var notify func()
-	if f := j.notifyCanceled; f != nil {
-		notify = func() { f(why) }
-	}
-	r.finishLocked(j, JobFailed, nil, &HostError{Code: ErrCanceled, Message: why}, notify)
+	r.finishLocked(j, JobFailed, nil, &HostError{Code: ErrCanceled, Message: why})
 	return waiting
 }
 
@@ -575,7 +617,7 @@ func (r *jobRegistry) clearLocked() {
 	r.historyBytes = 0
 }
 
-func legacyJobError(code, message string) *HostError {
+func jobError(code, message string) *HostError {
 	category := ErrInternal
 	switch code {
 	case "refused":

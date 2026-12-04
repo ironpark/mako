@@ -99,41 +99,6 @@ func (d *Daemon) pluginSessionExited(s *session.Session) {
 	}
 }
 
-// feedPluginEvents tells the plugins what happens to this node's sessions,
-// while one is subscribed: their listing each time the notifier says the
-// sessions changed, as it tells the front-ends, and a message for an
-// agent as it is left (agentMessages.added).
-func (d *Daemon) feedPluginEvents(ctx context.Context) {
-	for {
-		wanted, changed := d.plugins.EventsWanted()
-		if !wanted {
-			select {
-			case <-changed:
-				continue
-			case <-ctx.Done():
-				return
-			}
-		}
-		feed, stop := d.changes.watch()
-		d.plugins.SessionsChanged(d.listSessions())
-	follow:
-		for {
-			select {
-			case c := <-feed:
-				if c.GetSessions() {
-					d.plugins.SessionsChanged(d.listSessions())
-				}
-			case <-changed:
-				break follow
-			case <-ctx.Done():
-				stop()
-				return
-			}
-		}
-		stop()
-	}
-}
-
 // pluginMessage tells the plugins of a message left for an agent.
 func (d *Daemon) pluginMessage(msg agentMessage) {
 	if d.plugins != nil && d.plugins.TopicWanted(plugin.TopicSessionMessage) {

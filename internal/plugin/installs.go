@@ -201,7 +201,6 @@ func (p *plugin) disown() error {
 	p.subs.reset()
 	p.purgeMailbox()
 	p.bg.reset()
-	p.m.subsChanged()
 	p.status(func() { p.running = false })
 	return err
 }

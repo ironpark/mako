@@ -2,8 +2,10 @@ package plugin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/url"
 	"path"
 	"slices"
@@ -39,103 +41,7 @@ const (
 	maxPluginIntents = 8
 )
 
-type OpenURLRequest struct{ URL string }
-
-type ToastRequest struct{ Message string }
-
-type CopyTextRequest struct{ Text string }
-
-type OpenDiffRequest struct {
-	Node    string `json:"node"`
-	Folder  string `json:"folder"`
-	Repo    string `json:"repo"`
-	Path    string `json:"path"`
-	From    string `json:"from"`
-	Status  string `json:"status"`
-	Added   int64  `json:"added"`
-	Removed int64  `json:"removed"`
-	Binary  bool   `json:"binary"`
-	Commit  string `json:"commit"`
-	Base    string `json:"base"`
-	Preview bool   `json:"preview"`
-	// Pull is the pull request whose change at Commit, its
-	// head, the diff is of.
-	Pull       int64  `json:"pull"`
-	DiffScope  string `json:"diffScope"`
-	Checkpoint string `json:"checkpoint"`
-	SessionID  string `json:"sessionId"`
-}
-
-type SearchDiffRequest struct {
-	Node       string `json:"node"`
-	Folder     string `json:"folder"`
-	Repo       string `json:"repo"`
-	DiffScope  string `json:"diffScope"`
-	Base       string `json:"base"`
-	Commit     string `json:"commit"`
-	Checkpoint string `json:"checkpoint"`
-	SessionID  string `json:"sessionId"`
-}
-
-type OpenFileRequest struct {
-	Node string `json:"node"`
-	Path string `json:"path"`
-	Line int32  `json:"line"`
-}
-
-type OpenForgeRequest struct {
-	Node   string `json:"node"`
-	Folder string `json:"folder"`
-	Kind   string `json:"kind"`
-	Number int64  `json:"number"`
-}
-
-type ShowRepositoryRequest struct {
-	Node   string `json:"node"`
-	Folder string `json:"folder"`
-}
-
-type CreatePullRequestRequest struct {
-	Node   string `json:"node"`
-	Folder string `json:"folder"`
-}
-
-type OpenTabRequest struct {
-	Block   string `json:"block"`
-	Key     string `json:"key"`
-	Title   string `json:"title"`
-	Icon    string `json:"icon"`
-	Params  string `json:"params"`
-	Scope   string `json:"scope"`
-	Preview bool   `json:"preview"`
-}
-
-type CloseTabRequest struct {
-	Block string `json:"block"`
-	Key   string `json:"key"`
-}
-
-type OpenSessionRequest struct {
-	SessionID string `json:"sessionId"`
-	Node      string `json:"node"`
-}
-
-type NewSessionRequest struct {
-	Node     string `json:"node"`
-	Folder   string `json:"folder"`
-	Prompt   string `json:"prompt"`
-	Worktree bool   `json:"worktree"`
-	Branch   string `json:"branch"`
-	Base     string `json:"base"`
-	Start    string `json:"start"`
-	// Pull starts the worktree at that pull request's head, which
-	// the window fetches first.
-	Pull int64 `json:"pull"`
-}
-
-type DraftMessageRequest struct{ Text string }
-
-// emitWindowEffect commits to the v1 response under the same lock as revoke.
+// emitWindowEffect commits to the invocation response under the same lock as revoke.
 // Validation may have called a backend and outlived the guest invocation.
 func (h *host) emitWindowEffect(ctx context.Context, gesture GesturePolicy, emit func(*protocol.PluginDone)) error {
 	p := h.p
@@ -162,26 +68,26 @@ func (h *host) appendWindowIntent(ctx context.Context, intent *protocol.PluginOp
 	return h.emitWindowEffect(ctx, GestureAny, func(e *protocol.PluginDone) { e.Open = append(e.Open, intent) })
 }
 
-func (h *host) WindowOpenURL(ctx context.Context, a OpenURLRequest) error {
+func (h *host) WindowOpenUrl(ctx context.Context, a *hostapi.OpenUrlRequest) (*hostapi.OpenUrlResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
-	u, err := url.Parse(a.URL)
-	if err != nil || !slices.Contains([]string{"http", "https"}, u.Scheme) || u.Host == "" || u.User != nil || len(a.URL) > 2048 {
-		return hostErrorf(ErrInvalidArgument, "%s opens an http or https link, without a user in it", cmdOpenURL)
+	u, err := url.Parse(a.Url)
+	if err != nil || !slices.Contains([]string{"http", "https"}, u.Scheme) || u.Host == "" || u.User != nil || len(a.Url) > 2048 {
+		return nil, hostErrorf(ErrInvalidArgument, "%s opens an http or https link, without a user in it", cmdOpenURL)
 	}
-	return h.emitWindowEffect(ctx, GestureAny, func(e *protocol.PluginDone) { e.OpenUrl = u.String() })
+	return &hostapi.OpenUrlResponse{}, h.emitWindowEffect(ctx, GestureAny, func(e *protocol.PluginDone) { e.OpenUrl = u.String() })
 }
 
-func (h *host) WindowToast(ctx context.Context, a ToastRequest) error {
+func (h *host) WindowToast(ctx context.Context, a *hostapi.ToastRequest) (*hostapi.ToastResponse, error) {
 	if err := checkGesture(ctx, GestureNone); err != nil {
-		return err
+		return nil, err
 	}
 	msg := strings.TrimSpace(protocol.Printable(a.Message))
 	if len([]rune(msg)) > 240 {
 		msg = string([]rune(msg)[:240])
 	}
-	return h.emitWindowEffect(ctx, GestureNone, func(e *protocol.PluginDone) {
+	return &hostapi.ToastResponse{}, h.emitWindowEffect(ctx, GestureNone, func(e *protocol.PluginDone) {
 		e.Toast = msg
 		if ds := h.p.bgDispatches; len(ds) > 0 && ds[len(ds)-1].body == "" {
 			ds[len(ds)-1].body = msg
@@ -189,98 +95,98 @@ func (h *host) WindowToast(ctx context.Context, a ToastRequest) error {
 	})
 }
 
-func (h *host) WindowCopyText(ctx context.Context, a CopyTextRequest) error {
+func (h *host) WindowCopyText(ctx context.Context, a *hostapi.CopyTextRequest) (*hostapi.CopyTextResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
 	arg := a.Text
 	if len(arg) > maxCopyText || !utf8.ValidString(arg) {
-		return hostErrorf(ErrInvalidArgument, "%s takes UTF-8 text of at most %d KiB", cmdCopyText, maxCopyText>>10)
+		return nil, hostErrorf(ErrInvalidArgument, "%s takes UTF-8 text of at most %d KiB", cmdCopyText, maxCopyText>>10)
 	}
-	return h.emitWindowEffect(ctx, GestureAny, func(e *protocol.PluginDone) { e.CopyText = arg })
+	return &hostapi.CopyTextResponse{}, h.emitWindowEffect(ctx, GestureAny, func(e *protocol.PluginDone) { e.CopyText = arg })
 }
 
-func (h *host) WindowOpenDiff(ctx context.Context, a OpenDiffRequest) error {
+func (h *host) WindowOpenDiff(ctx context.Context, a *hostapi.OpenDiffRequest) (*hostapi.OpenDiffResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
-	if a.Pull < 0 || (a.Pull > 0 && a.Commit == "") {
-		return hostErrorf(ErrInvalidArgument, "%s: a pull request's diff needs its number and head commit", cmdOpenDiff)
+	if int64(a.Pull) < 0 || (int64(a.Pull) > 0 && a.Commit == "") {
+		return nil, hostErrorf(ErrInvalidArgument, "%s: a pull request's diff needs its number and head commit", cmdOpenDiff)
 	}
-	if err := validatePluginDiffSelectors(a.DiffScope, a.Base, a.Commit, a.Checkpoint, a.SessionID, a.Pull); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenDiff, err)
+	if err := validatePluginDiffSelectors(enumText(a.GetDiffScope(), "DIFF_SCOPE_"), a.Base, a.Commit, a.Checkpoint, a.SessionId, int64(a.Pull)); err != nil {
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenDiff, err)
 	}
 	a.Node, a.Folder = h.windowFolder(ctx, a.Node, a.Folder)
 	if err := h.allowIntentPath(ctx, a.Node, a.Folder); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenDiff, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenDiff, err)
 	}
 	if err := checkWorktreeRelPath(a.Path, false); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: path: %w", cmdOpenDiff, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: path: %w", cmdOpenDiff, err)
 	}
 	if err := checkWorktreeRelPath(a.From, true); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: from: %w", cmdOpenDiff, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: from: %w", cmdOpenDiff, err)
 	}
 	if a.Repo != "" {
 		if err := h.allowIntentPath(ctx, a.Node, a.Repo); err != nil {
-			return hostErrorf(ErrInvalidArgument, "%s: repo %q is not allowed", cmdOpenDiff, a.Repo)
+			return nil, hostErrorf(ErrInvalidArgument, "%s: repo %q is not allowed", cmdOpenDiff, a.Repo)
 		}
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.OpenDiffResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind:       "diff",
 		Node:       intentNode(a.Node),
 		Folder:     a.Folder,
 		Repo:       a.Repo,
 		Path:       a.Path,
 		From:       a.From,
-		Status:     a.Status,
-		Added:      a.Added,
-		Removed:    a.Removed,
+		Status:     enumText(a.GetStatus(), "GIT_FILE_STATUS_"),
+		Added:      int64(a.Added),
+		Removed:    int64(a.Removed),
 		Binary:     a.Binary,
 		Commit:     a.Commit,
 		Base:       a.Base,
 		Preview:    a.Preview,
-		Number:     a.Pull,
-		DiffScope:  a.DiffScope,
+		Number:     int64(a.Pull),
+		DiffScope:  enumText(a.GetDiffScope(), "DIFF_SCOPE_"),
 		Checkpoint: a.Checkpoint,
-		SessionId:  a.SessionID,
+		SessionId:  a.SessionId,
 	})
 }
 
-func (h *host) WindowSearchDiff(ctx context.Context, a SearchDiffRequest) error {
+func (h *host) WindowSearchDiff(ctx context.Context, a *hostapi.SearchDiffRequest) (*hostapi.SearchDiffResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
-	if err := validatePluginDiffSelectors(a.DiffScope, a.Base, a.Commit, a.Checkpoint, a.SessionID, 0); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdSearchDiff, err)
+	if err := validatePluginDiffSelectors(enumText(a.GetDiffScope(), "DIFF_SCOPE_"), a.Base, a.Commit, a.Checkpoint, a.SessionId, 0); err != nil {
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdSearchDiff, err)
 	}
 	a.Node, a.Folder = h.windowFolder(ctx, a.Node, a.Folder)
 	if err := h.allowIntentPath(ctx, a.Node, a.Folder); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdSearchDiff, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdSearchDiff, err)
 	}
 	if a.Repo != "" {
 		if err := h.allowIntentPath(ctx, a.Node, a.Repo); err != nil {
-			return hostErrorf(ErrInvalidArgument, "%s: repo %q is not allowed", cmdSearchDiff, a.Repo)
+			return nil, hostErrorf(ErrInvalidArgument, "%s: repo %q is not allowed", cmdSearchDiff, a.Repo)
 		}
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.SearchDiffResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind:       "search_diff",
 		Node:       intentNode(a.Node),
 		Folder:     a.Folder,
 		Repo:       a.Repo,
-		DiffScope:  a.DiffScope,
+		DiffScope:  enumText(a.GetDiffScope(), "DIFF_SCOPE_"),
 		Base:       a.Base,
 		Commit:     a.Commit,
 		Checkpoint: a.Checkpoint,
-		SessionId:  a.SessionID,
+		SessionId:  a.SessionId,
 	})
 }
 
-func (h *host) WindowOpenFile(ctx context.Context, a OpenFileRequest) error {
+func (h *host) WindowOpenFile(ctx context.Context, a *hostapi.OpenFileRequest) (*hostapi.OpenFileResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
-	if a.Line < 0 {
-		return hostErrorf(ErrInvalidArgument, "%s: line must be >= 0", cmdOpenFile)
+	if a.Line > math.MaxInt32 {
+		return nil, hostErrorf(ErrInvalidArgument, "%s: line exceeds the supported range", cmdOpenFile)
 	}
 	if a.Node == "" {
 		if node, folder, ok := h.activeFolder(ctx); ok && pathWithinOrEqual(a.Path, folder) {
@@ -288,113 +194,129 @@ func (h *host) WindowOpenFile(ctx context.Context, a OpenFileRequest) error {
 		}
 	}
 	if err := h.allowIntentPath(ctx, a.Node, a.Path); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenFile, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenFile, err)
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.OpenFileResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind: "file",
 		Node: intentNode(a.Node),
 		Path: a.Path,
-		Line: a.Line,
+		Line: int32(a.Line),
 	})
 }
 
-func (h *host) WindowOpenForge(ctx context.Context, a OpenForgeRequest) error {
+func (h *host) WindowOpenForge(ctx context.Context, a *hostapi.OpenForgeRequest) (*hostapi.OpenForgeResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
-	if a.Kind != "pr" && a.Kind != "runs" {
-		return hostErrorf(ErrInvalidArgument, "%s: kind %q must be \"pr\" or \"runs\"", cmdOpenForge, a.Kind)
+	if a.Kind != hostapi.ForgeView_FORGE_VIEW_PR && a.Kind != hostapi.ForgeView_FORGE_VIEW_RUNS {
+		return nil, hostErrorf(ErrInvalidArgument, "%s: kind %q must be \"pr\" or \"runs\"", cmdOpenForge, enumText(a.Kind, "FORGE_VIEW_"))
 	}
-	if a.Number < 0 {
-		return hostErrorf(ErrInvalidArgument, "%s: number must be >= 0", cmdOpenForge)
+	number := int64(a.Number)
+	if a.Kind == hostapi.ForgeView_FORGE_VIEW_RUNS && a.Number != 0 {
+		return nil, hostErrorf(ErrInvalidArgument, "use runId for a forge run")
+	}
+	if a.RunId != "" {
+		var err error
+		number, err = parseRunID(a.RunId)
+		if err != nil || a.Kind != hostapi.ForgeView_FORGE_VIEW_RUNS {
+			return nil, hostErrorf(ErrInvalidArgument, "invalid forge run id")
+		}
 	}
 	a.Node, a.Folder = h.windowFolder(ctx, a.Node, a.Folder)
 	if err := h.allowIntentPath(ctx, a.Node, a.Folder); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenForge, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenForge, err)
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
-		Kind:   a.Kind,
+	return &hostapi.OpenForgeResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
+		Kind:   enumText(a.Kind, "FORGE_VIEW_"),
 		Node:   intentNode(a.Node),
 		Folder: a.Folder,
-		Number: a.Number,
+		Number: number,
 	})
 }
 
-func (h *host) WindowShowRepository(ctx context.Context, a ShowRepositoryRequest) error {
+func (h *host) WindowShowRepository(ctx context.Context, a *hostapi.ShowRepositoryRequest) (*hostapi.ShowRepositoryResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
 	// The source control tab shows folder, of the project's folders,
 	// or the one it follows for "".
 
 	if a.Folder != "" {
 		if err := h.allowIntentPath(ctx, a.Node, a.Folder); err != nil && !h.isScopeFolder(ctx, a.Node, a.Folder) {
-			return hostErrorf(ErrInvalidArgument, "%s: %w", cmdShowRepository, err)
+			return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdShowRepository, err)
 		}
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.ShowRepositoryResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind:   "repo",
 		Node:   intentNode(a.Node),
 		Folder: a.Folder,
 	})
 }
 
-func (h *host) WindowCreatePullRequest(ctx context.Context, a CreatePullRequestRequest) error {
+func (h *host) WindowCreatePullRequest(ctx context.Context, a *hostapi.CreatePullRequestRequest) (*hostapi.CreatePullRequestResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
 	a.Node, a.Folder = h.windowFolder(ctx, a.Node, a.Folder)
 	if err := h.allowIntentPath(ctx, a.Node, a.Folder); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdCreatePullRequest, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdCreatePullRequest, err)
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.CreatePullRequestResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind:   "create_pr",
 		Node:   intentNode(a.Node),
 		Folder: a.Folder,
 	})
 }
 
-func (h *host) WindowOpenTab(ctx context.Context, a OpenTabRequest) error {
+func (h *host) WindowOpenTab(ctx context.Context, a *hostapi.OpenTabRequest) (*hostapi.OpenTabResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
 	decl, ok := h.tabBlockDecl(a.Block)
 	if !ok {
-		return hostErrorf(ErrInvalidArgument, "%s: block %q is not a tab-slotted block of plugin %s", cmdOpenTab, a.Block, h.p.id)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: block %q is not a tab-slotted block of plugin %s", cmdOpenTab, a.Block, h.p.id)
 	}
 	key := strings.TrimSpace(a.Key)
 	if key == "" {
 		key = "default"
 	}
 	if err := validateInstanceID(key); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)
 	}
 	if a.Title != "" {
 		if err := checkText("tab title", a.Title, maxTitle, true); err != nil {
-			return hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)
+			return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)
 		}
 	}
 	icon := strings.TrimSpace(a.Icon)
 	if icon != "" && !pluginmanifest.ValidIconName(icon) {
-		return hostErrorf(ErrInvalidArgument, "%s: icon %q is not an icon's name", cmdOpenTab, icon)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: icon %q is not an icon's name", cmdOpenTab, icon)
 	}
 	if icon == "" {
 		icon = decl.Icon
 	}
 	if a.Scope != "" {
 		if _, _, err := parseScopeKey(a.Scope); err != nil {
-			return hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)
+			return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)
 		}
 	}
-	paramsStr, err := validateTabParams(a.Params)
+	var params string
+	if a.Params != nil {
+		b, err := json.Marshal(a.Params)
+		if err != nil {
+			return nil, err
+		}
+		params = string(b)
+	}
+	paramsStr, err := validateTabParams(params)
 	if err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdOpenTab, err)
 	}
 	title := a.Title
 	if title == "" {
 		title = decl.Title
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.OpenTabResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind:    "tab",
 		Block:   blockName(h.p.id, decl.ID),
 		Key:     key,
@@ -406,39 +328,39 @@ func (h *host) WindowOpenTab(ctx context.Context, a OpenTabRequest) error {
 	})
 }
 
-func (h *host) WindowCloseTab(ctx context.Context, a CloseTabRequest) error {
+func (h *host) WindowCloseTab(ctx context.Context, a *hostapi.CloseTabRequest) (*hostapi.CloseTabResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
 	decl, ok := h.tabBlockDecl(a.Block)
 	if !ok {
-		return hostErrorf(ErrInvalidArgument, "%s: block %q is not a tab-slotted block of plugin %s", cmdCloseTab, a.Block, h.p.id)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: block %q is not a tab-slotted block of plugin %s", cmdCloseTab, a.Block, h.p.id)
 	}
 	key := strings.TrimSpace(a.Key)
 	if key == "" {
 		key = "default"
 	}
 	if err := validateInstanceID(key); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdCloseTab, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdCloseTab, err)
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.CloseTabResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind:  "close_tab",
 		Block: blockName(h.p.id, decl.ID),
 		Key:   key,
 	})
 }
 
-func (h *host) WindowOpenSession(ctx context.Context, a OpenSessionRequest) error {
+func (h *host) WindowOpenSession(ctx context.Context, a *hostapi.OpenSessionRequest) (*hostapi.OpenSessionResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
 	if !(pluginGrants{p: h.p}).Has(hostapi.PermSessionsRead) {
-		return hostErrorf(ErrPermissionDenied, "%s requires %s permission", cmdOpenSession, hostapi.PermSessionsRead)
+		return nil, hostErrorf(ErrPermissionDenied, "%s requires %s permission", cmdOpenSession, hostapi.PermSessionsRead)
 	}
 
-	sid := strings.TrimSpace(a.SessionID)
+	sid := strings.TrimSpace(a.SessionId)
 	if sid == "" || len(sid) > 128 || !utf8.ValidString(sid) {
-		return hostErrorf(ErrInvalidArgument, "%s: sessionId is required", cmdOpenSession)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: sessionId is required", cmdOpenSession)
 	}
 	found := false
 	node := a.Node
@@ -463,42 +385,42 @@ func (h *host) WindowOpenSession(ctx context.Context, a OpenSessionRequest) erro
 		}
 	}
 	if !found {
-		return hostErrorf(ErrNotFound, "%s: unknown session %q", cmdOpenSession, sid)
+		return nil, hostErrorf(ErrNotFound, "%s: unknown session %q", cmdOpenSession, sid)
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.OpenSessionResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind: "session",
 		Key:  sid,
 		Node: intentNode(node),
 	})
 }
 
-func (h *host) WindowNewSession(ctx context.Context, a NewSessionRequest) error {
+func (h *host) WindowNewSession(ctx context.Context, a *hostapi.NewSessionRequest) (*hostapi.NewSessionResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
 	a.Node, a.Folder = h.windowFolder(ctx, a.Node, a.Folder)
 	if err := h.allowIntentPath(ctx, a.Node, a.Folder); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: %w", cmdNewSession, err)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: %w", cmdNewSession, err)
 	}
-	if a.Pull > 0 {
+	if int64(a.Pull) > 0 {
 		// The window fetches the pull request's head: a forge read the
 		// plugin asks for.
 		if !(pluginGrants{p: h.p}).Has(hostapi.PermForgeRead) {
-			return hostErrorf(ErrPermissionDenied, "%s: pull requires %s permission", cmdNewSession, hostapi.PermForgeRead)
+			return nil, hostErrorf(ErrPermissionDenied, "%s: pull requires %s permission", cmdNewSession, hostapi.PermForgeRead)
 		}
 		if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
-			return rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
+			return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
 		}
 	}
 	if len(a.Prompt) > maxDraftText || !utf8.ValidString(a.Prompt) {
-		return hostErrorf(ErrInvalidArgument, "%s: prompt must be UTF-8 text of at most %d KiB", cmdNewSession, maxDraftText>>10)
+		return nil, hostErrorf(ErrInvalidArgument, "%s: prompt must be UTF-8 text of at most %d KiB", cmdNewSession, maxDraftText>>10)
 	}
 	for _, f := range []string{a.Branch, a.Base, a.Start} {
 		if len(f) > 255 || strings.ContainsFunc(f, func(r rune) bool { return r < 0x20 || r == 0x7f }) {
-			return hostErrorf(ErrInvalidArgument, "%s: branch, base and start are names of at most 255 bytes", cmdNewSession)
+			return nil, hostErrorf(ErrInvalidArgument, "%s: branch, base and start are names of at most 255 bytes", cmdNewSession)
 		}
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{
+	return &hostapi.NewSessionResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{
 		Kind:     "new_session",
 		Node:     intentNode(a.Node),
 		Folder:   a.Folder,
@@ -507,22 +429,22 @@ func (h *host) WindowNewSession(ctx context.Context, a NewSessionRequest) error 
 		Branch:   a.Branch,
 		Base:     a.Base,
 		Commit:   a.Start,
-		Number:   max(a.Pull, 0),
+		Number:   max(int64(a.Pull), 0),
 	})
 }
 
-func (h *host) WindowDraftMessage(ctx context.Context, a DraftMessageRequest) error {
+func (h *host) WindowDraftMessage(ctx context.Context, a *hostapi.DraftMessageRequest) (*hostapi.DraftMessageResponse, error) {
 	if err := checkGesture(ctx, GestureAny); err != nil {
-		return err
+		return nil, err
 	}
 	if !(pluginGrants{p: h.p}).Has(hostapi.PermSessionsWrite) {
-		return hostErrorf(ErrPermissionDenied, "%s requires %s permission", cmdDraftMessage, hostapi.PermSessionsWrite)
+		return nil, hostErrorf(ErrPermissionDenied, "%s requires %s permission", cmdDraftMessage, hostapi.PermSessionsWrite)
 	}
 	text := a.Text
 	if strings.TrimSpace(text) == "" || len(text) > maxDraftText || !utf8.ValidString(text) {
-		return hostErrorf(ErrInvalidArgument, "%s takes UTF-8 text of 1 byte to %d KiB", cmdDraftMessage, maxDraftText>>10)
+		return nil, hostErrorf(ErrInvalidArgument, "%s takes UTF-8 text of 1 byte to %d KiB", cmdDraftMessage, maxDraftText>>10)
 	}
-	return h.appendWindowIntent(ctx, &protocol.PluginOpen{Kind: "draft_message", Text: text})
+	return &hostapi.DraftMessageResponse{}, h.appendWindowIntent(ctx, &protocol.PluginOpen{Kind: "draft_message", Text: text})
 }
 
 func (h *host) tabBlockDecl(blockID string) (BlockDecl, bool) {

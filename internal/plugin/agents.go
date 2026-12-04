@@ -15,7 +15,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/sys/pathscope"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/uiblock"
@@ -47,13 +46,6 @@ const (
 	agentStartFor = 2 * time.Minute
 	// maxAskPrompt is what of the prompt the user is shown.
 	maxAskPrompt = 2 << 10
-)
-
-// The kinds of event that tell a plugin how its start went; it need not
-// subscribe to them.
-const (
-	EventAgentStarted = "agentStarted"
-	EventAgentRefused = "agentRefused"
 )
 
 // AgentStart is an agent a plugin starts: the agent and profile, in a
@@ -154,15 +146,7 @@ func (a *asks) offer(ask *agentAsk) error {
 func (p *plugin) admitAgentJob(ctx context.Context, ask *agentAsk, kind JobKind) error {
 	jobCtx, cancel := context.WithCancel(p.m.ctx)
 	ask.ctx = jobCtx
-	id, tag := ask.id, ask.tag
-	notify := func(why string) {
-		ev := &hostapi.SessionEvent{RequestId: id, Tag: tag, Error: why, Kind: EventAgentRefused}
-		if kind == JobKindAgentAsk {
-			ev.Kind, ev.Code = EventAgentAskFailed, "canceled"
-		}
-		p.deliver(ev, jobPermissions[kind])
-	}
-	if err := jobRegistryFor(p).admit(ctx, ask.id, kind, JobPendingApproval, ask.tag, cancel, notify); err != nil {
+	if err := jobRegistryFor(p).admit(ctx, ask.id, kind, JobPendingApproval, ask.tag, cancel); err != nil {
 		cancel()
 		return err
 	}
@@ -342,7 +326,7 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	}
 	if p.m.grant.get(p.id).AgentsAllowed {
 		go p.startAgent(ask)
-		return &hostapi.StartAgentResponse{RequestId: ask.id}, nil
+		return &hostapi.StartAgentResponse{JobId: ask.id}, nil
 	}
 	if err := p.asks.offer(ask); err != nil {
 		jobRegistryFor(p).abandon(ask.id)
@@ -350,7 +334,7 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	}
 	p.m.cfg.Log.Info("plugin asks to start an agent", "plugin", p.id, "agent", ask.req.Agent, "root", ask.req.Root)
 	p.status(func() {})
-	return &hostapi.StartAgentResponse{RequestId: ask.id, Asked: true}, nil
+	return &hostapi.StartAgentResponse{JobId: ask.id}, nil
 }
 
 func (h *host) MessagesStopAgent(ctx context.Context, req *hostapi.StopAgentRequest) (*hostapi.StopAgentResponse, error) {
@@ -471,7 +455,7 @@ func (p *plugin) startAgent(ask *agentAsk) {
 	// Whatever was allowed, a plugin refused, disabled, blocked or removed
 	// since it asked starts nothing.
 	if state, _ := p.state(); (state != protocol.PluginReady && state != protocol.PluginRunning) || !p.hasGrant(hostapi.PermSessionsWrite) {
-		p.tellAsk(ask, "", legacyJobError("canceled", "the plugin may not run now"))
+		p.tellAsk(ask, "", jobError("canceled", "the plugin may not run now"))
 		return
 	}
 	select {
@@ -519,18 +503,7 @@ func (p *plugin) startAgent(ask *agentAsk) {
 // or why none did.
 func (p *plugin) tellAsk(ask *agentAsk, session string, hostErr *HostError) bool {
 	id := ask.id
-	return p.finishV1Job(id, &v2.AgentStartResult{SessionId: session}, hostErr, func() {
-		ev := &hostapi.SessionEvent{Kind: EventAgentStarted, RequestId: id}
-		if hostErr != nil {
-			ev.Kind, ev.Error = EventAgentRefused, hostErr.Error()
-		} else {
-			ev.Session = p.m.sessionOf(session)
-			if ev.Session == nil {
-				ev.Session = &hostapi.Session{Id: session}
-			}
-		}
-		p.deliver(ev, hostapi.PermSessionsWrite)
-	})
+	return p.finishJob(id, &hostapi.AgentStartResult{SessionId: session}, hostErr)
 }
 
 // rememberAgentApproval serializes a durable "always" decision with deny and
@@ -591,7 +564,7 @@ func (p *plugin) answerAgent(id, op, value string) error {
 	}
 	if op != protocol.PluginAllowAgent {
 		p.m.cfg.Log.Info("plugin's agent refused by the user", "plugin", p.id)
-		p.tellAsk(ask, "", legacyJobError("refused", "the user refused to start the agent"))
+		p.tellAsk(ask, "", jobError("refused", "the user refused to start the agent"))
 		return nil
 	}
 	if value == protocol.AgentAlways {
@@ -615,7 +588,7 @@ func (p *plugin) expireAsk(now time.Time) {
 		if ask.kind == "ask" {
 			p.tellAskFailed(ask, "refused", why, 0)
 		} else {
-			p.tellAsk(ask, "", legacyJobError("timeout", why))
+			p.tellAsk(ask, "", jobError("timeout", why))
 		}
 		p.status(func() {})
 	}

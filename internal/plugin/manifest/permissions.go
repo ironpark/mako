@@ -48,8 +48,6 @@ func checkPermission(p string) error {
 	switch {
 	case p == hostapi.PermNet:
 		return fmt.Errorf("permission net names its host: net:<host>")
-	case p == hostapi.PermExec:
-		return fmt.Errorf("permission exec is not granted to plugins in this version of mako")
 	case slices.Contains(implicit, p):
 		return fmt.Errorf("permission %q: every plugin has it; leave it out", p)
 	case slices.Contains(hostapi.Permissions, p):

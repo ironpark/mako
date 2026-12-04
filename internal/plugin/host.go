@@ -3,7 +3,7 @@ package plugin
 import (
 	"cmp"
 	"context"
-	"encoding/json"
+
 	"fmt"
 	"log/slog"
 	"strings"
@@ -30,7 +30,7 @@ func (h *host) LogWrite(_ context.Context, req *hostapi.WriteRequest) (*hostapi.
 	}
 	level := map[string]slog.Level{"debug": slog.LevelDebug, "": slog.LevelInfo, "info": slog.LevelInfo,
 		"warn": slog.LevelWarn, "error": slog.LevelError}
-	l, ok := level[req.GetLevel()]
+	l, ok := level[enumText(req.GetLevel(), "LOG_LEVEL_")]
 	if !ok {
 		return nil, fmt.Errorf("level %q is not debug, info, warn or error", req.GetLevel())
 	}
@@ -39,7 +39,7 @@ func (h *host) LogWrite(_ context.Context, req *hostapi.WriteRequest) (*hostapi.
 		msg = msg[:maxLogLine]
 	}
 	clean := strings.ToValidUTF8(msg, "?")
-	h.p.recordLog(req.GetLevel(), clean)
+	h.p.recordLog(enumText(req.GetLevel(), "LOG_LEVEL_"), clean)
 	h.p.m.cfg.Log.Log(context.Background(), l, "plugin: "+clean, "plugin", h.p.id)
 	return &hostapi.WriteResponse{}, nil
 }
@@ -143,8 +143,8 @@ func session(s *protocol.SessionInfo) *hostapi.Session {
 		Name:            cmp.Or(s.GetName(), s.GetAutoTitle(), protocol.BareTitle(s.GetTitle())),
 		Agent:           s.GetAgent(),
 		Project:         s.GetProject(),
-		State:           s.GetState(),
-		Status:          s.GetStatus(),
+		State:           optionalEnum[hostapi.SessionState](hostapi.SessionState_value, "SESSION_STATE_", s.GetState()),
+		Status:          optionalEnum[hostapi.SessionStatus](hostapi.SessionStatus_value, "SESSION_STATUS_", s.GetStatus()),
 		NodeId:          s.GetNodeId(),
 		ParentSessionId: s.GetParentSessionId(),
 		ParentNodeId:    s.GetParentNodeId(),
@@ -223,97 +223,6 @@ func (h *host) MeshListSessions(context.Context, *hostapi.MeshServiceListSession
 
 func (h *host) HttpFetch(ctx context.Context, req *hostapi.FetchRequest) (*hostapi.FetchResponse, error) {
 	return h.p.m.net.fetch(ctx, h.p.id, pluginGrants{p: h.p}, h.p.netRate, req)
-}
-
-// CommandsRunCommand adapts the v1 string and JSON arguments to typed window requests.
-func (h *host) CommandsRunCommand(ctx context.Context, req *hostapi.RunCommandRequest) (*hostapi.RunCommandResponse, error) {
-	if tokenFromContext(ctx) == nil {
-		var revoke func()
-		var err error
-		ctx, revoke, err = h.p.directWindowInvocation(ctx)
-		if err != nil {
-			return nil, err
-		}
-		defer revoke()
-	}
-	id, arg := req.GetId(), req.GetArg()
-	var err error
-	switch id {
-	case cmdOpenURL:
-		err = h.WindowOpenURL(ctx, OpenURLRequest{URL: arg})
-	case cmdToast:
-		err = h.WindowToast(ctx, ToastRequest{Message: arg})
-	case cmdCopyText:
-		err = h.WindowCopyText(ctx, CopyTextRequest{Text: arg})
-	case cmdOpenDiff:
-		err = runWindowJSON(ctx, id, arg, h.WindowOpenDiff)
-	case cmdSearchDiff:
-		if strings.TrimSpace(arg) == "" {
-			arg = "{}"
-		}
-		err = runWindowJSON(ctx, id, arg, h.WindowSearchDiff)
-	case cmdOpenFile:
-		err = runWindowJSON(ctx, id, arg, h.WindowOpenFile)
-	case cmdOpenForge:
-		err = runWindowJSON(ctx, id, arg, h.WindowOpenForge)
-	case cmdShowRepository:
-		err = runWindowJSON(ctx, id, arg, h.WindowShowRepository)
-	case cmdCreatePullRequest:
-		err = runWindowJSON(ctx, id, arg, h.WindowCreatePullRequest)
-	case cmdOpenTab:
-		err = runWindowJSON(ctx, id, arg, h.openTabV1)
-	case cmdCloseTab:
-		err = runWindowJSON(ctx, id, arg, h.WindowCloseTab)
-	case cmdOpenSession:
-		err = h.openSessionV1(ctx, arg)
-	case cmdNewSession:
-		err = runWindowJSON(ctx, id, arg, h.WindowNewSession)
-	case cmdDraftMessage:
-		err = h.WindowDraftMessage(ctx, DraftMessageRequest{Text: arg})
-	default:
-		err = hostErrorf(ErrNotFound, "command %q is not one a plugin may run", id)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return &hostapi.RunCommandResponse{}, nil
-}
-
-func runWindowJSON[T any](ctx context.Context, id, arg string, run func(context.Context, T) error) error {
-	var a T
-	if err := json.Unmarshal([]byte(arg), &a); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: invalid JSON argument: %w", id, err)
-	}
-	return run(ctx, a)
-}
-
-func (h *host) openSessionV1(ctx context.Context, arg string) error {
-	raw := strings.TrimSpace(arg)
-	if !strings.HasPrefix(raw, "{") {
-		return h.WindowOpenSession(ctx, OpenSessionRequest{SessionID: raw})
-	}
-	var a struct {
-		OpenSessionRequest
-		ID string `json:"id"`
-	}
-	if err := json.Unmarshal([]byte(raw), &a); err != nil {
-		return hostErrorf(ErrInvalidArgument, "%s: invalid JSON argument: %w", cmdOpenSession, err)
-	}
-	a.SessionID = cmp.Or(a.SessionID, a.ID)
-	return h.WindowOpenSession(ctx, a.OpenSessionRequest)
-}
-
-func (h *host) openTabV1(ctx context.Context, arg struct {
-	OpenTabRequest
-	Params json.RawMessage `json:"params"`
-}) error {
-	a := arg.OpenTabRequest
-	if len(arg.Params) != 0 && string(arg.Params) != "null" {
-		if err := json.Unmarshal(arg.Params, &a.Params); err != nil {
-			a.Params = string(arg.Params)
-		}
-	}
-	return h.WindowOpenTab(ctx, a)
 }
 
 // secretKey is the vault's name of a secret the plugin names, checked.
@@ -513,4 +422,18 @@ func (h *host) DatafsDataStats(_ context.Context, req *hostapi.DataStatsRequest)
 		return nil, err
 	}
 	return h.p.datafs.stats(req.GetScope())
+}
+
+func enumText(e fmt.Stringer, prefix string) string {
+	s := strings.TrimPrefix(e.String(), prefix)
+	if s == "UNSPECIFIED" {
+		return ""
+	}
+	return strings.ToLower(s)
+}
+func optionalEnum[E ~int32](values map[string]int32, prefix, s string) *E {
+	if n := values[prefix+strings.ToUpper(s)]; n != 0 {
+		return new(E(n))
+	}
+	return nil
 }

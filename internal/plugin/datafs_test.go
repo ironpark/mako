@@ -16,7 +16,7 @@ func TestDatafsCRUDAndScopeIsolation(t *testing.T) {
 		ManifestName: `id = "vault"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["fs:data"]
 

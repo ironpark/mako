@@ -76,10 +76,8 @@ export default {
         await note("refused");
       }
     });
-  },
-  on: {
-    agentAnswered: (ev) => note("ans:" + ev.tag + ":" + ev.output),
-    agentAskFailed: (ev) => note("fail:" + ev.tag + ":" + ev.code + ":" + ev.error),
+    m.events.on("job.completed", async ({payload:ev}) => note("ans:" + ev.tag + ":" + ev.result.value.output));
+    m.events.on("job.failed", async ({payload:ev}) => note("fail:" + ev.tag + ":" + (ev.error.reason || ev.error.code) + ":" + ev.error.message));
   },
 };`,
 	})

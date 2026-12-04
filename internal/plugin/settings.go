@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"unicode/utf8"
 
@@ -269,7 +270,7 @@ func (s *settingsStore) forHostScoped(d SettingDecl, scopeKey string) (*hostapi.
 	if err != nil {
 		return nil, fmt.Errorf("setting %s: %w", d.Key, err)
 	}
-	out := &hostapi.Setting{Key: d.Key, Type: d.Type, Set: set}
+	out := &hostapi.Setting{Key: d.Key, Type: hostapi.SettingType(hostapi.SettingType_value["SETTING_TYPE_"+strings.ToUpper(d.Type)]), Set: set}
 	switch v := v.(type) {
 	case string:
 		out.Text = v

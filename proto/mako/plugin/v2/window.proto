@@ -5,7 +5,7 @@ package mako.plugin.v2;
 import "mako/plugin/v2/git.proto";
 import "mako/plugin/v2/options.proto";
 
-option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapi";
 
 service WindowService {
   rpc OpenUrl(OpenUrlRequest) returns (OpenUrlResponse) {

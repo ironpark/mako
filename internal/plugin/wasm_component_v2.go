@@ -10,7 +10,7 @@ import (
 	pr "google.golang.org/protobuf/reflect/protoreflect"
 
 	"github.com/ironpark/mako/internal/plugin/apigen"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
+	v2 "github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
 // dispatchComponentV2 serves a typed WIT import using the invocation that
@@ -148,8 +148,27 @@ func lowerValue(f pr.FieldDescriptor, v pr.Value) (wt.ComponentVal, error) {
 		return wt.ComponentVal{Kind: wt.ComponentValKindEnum, Str: apigen.EnumCase(string(f.Enum().Name()), string(item.Name()))}, nil
 	case pr.MessageKind:
 		return lowerRecord(v.Message())
+	case pr.StringKind:
+		return compStr(v.String()), nil
+	case pr.BoolKind:
+		return wt.ComponentVal{Kind: wt.ComponentValKindBool, Bool: v.Bool()}, nil
+	case pr.Int32Kind, pr.Sint32Kind, pr.Sfixed32Kind:
+		return wt.ComponentVal{Kind: wt.ComponentValKindS32, Int: v.Int()}, nil
+	case pr.Uint32Kind, pr.Fixed32Kind:
+		return wt.ComponentVal{Kind: wt.ComponentValKindU32, Int: int64(v.Uint())}, nil
+	case pr.FloatKind:
+		return wt.ComponentVal{Kind: wt.ComponentValKindF32, Float: v.Float()}, nil
+	case pr.DoubleKind:
+		return wt.ComponentVal{Kind: wt.ComponentValKindF64, Float: v.Float()}, nil
+	case pr.BytesKind:
+		bs := v.Bytes()
+		elems := make([]wt.ComponentVal, len(bs))
+		for i, b := range bs {
+			elems[i] = wt.ComponentVal{Kind: wt.ComponentValKindU8, Int: int64(b)}
+		}
+		return wt.ComponentVal{Kind: wt.ComponentValKindList, Elems: elems}, nil
 	default:
-		return protoValueToCompVal(f, v), nil
+		return wt.ComponentVal{}, fmt.Errorf("unsupported field %s", f.Kind())
 	}
 }
 
@@ -263,6 +282,26 @@ func liftValue(f pr.FieldDescriptor, v wt.ComponentVal, newValue func() pr.Value
 				}
 			}
 		}
-		return compValToScalarOrMsg(f, v)
+		switch f.Kind() {
+		case pr.StringKind:
+			return pr.ValueOfString(v.Str), nil
+		case pr.BoolKind:
+			return pr.ValueOfBool(v.Bool), nil
+		case pr.Int32Kind, pr.Sint32Kind, pr.Sfixed32Kind:
+			return pr.ValueOfInt32(int32(v.Int)), nil
+		case pr.Uint32Kind, pr.Fixed32Kind:
+			return pr.ValueOfUint32(uint32(v.Int)), nil
+		case pr.FloatKind:
+			return pr.ValueOfFloat32(float32(v.Float)), nil
+		case pr.DoubleKind:
+			return pr.ValueOfFloat64(v.Float), nil
+		case pr.BytesKind:
+			b := make([]byte, len(v.Elems))
+			for i, e := range v.Elems {
+				b[i] = byte(e.Int)
+			}
+			return pr.ValueOfBytes(b), nil
+		}
+		return pr.Value{}, fmt.Errorf("unsupported field %s", f.Kind())
 	}
 }

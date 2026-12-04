@@ -4,7 +4,7 @@
 // 	protoc        (unknown)
 // source: mako/plugin/v2/events.proto
 
-package hostapiv2
+package hostapi
 
 import (
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -1498,7 +1498,7 @@ const file_mako_plugin_v2_events_proto_rawDesc = "" +
 	"\rEventsService\x12y\n" +
 	"\x12EnableSubscription\x12).mako.plugin.v2.EnableSubscriptionRequest\x1a*.mako.plugin.v2.EnableSubscriptionResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x00\x12|\n" +
 	"\x13DisableSubscription\x12*.mako.plugin.v2.DisableSubscriptionRequest\x1a+.mako.plugin.v2.DisableSubscriptionResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x00\x12v\n" +
-	"\x11ListSubscriptions\x12(.mako.plugin.v2.ListSubscriptionsRequest\x1a).mako.plugin.v2.ListSubscriptionsResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x00B4Z2github.com/ironpark/mako/internal/plugin/hostapiv2b\x06proto3"
+	"\x11ListSubscriptions\x12(.mako.plugin.v2.ListSubscriptionsRequest\x1a).mako.plugin.v2.ListSubscriptionsResponse\"\f\x8a\xb2\x19\x04none\x98\xb2\x19\x00B2Z0github.com/ironpark/mako/internal/plugin/hostapib\x06proto3"
 
 var (
 	file_mako_plugin_v2_events_proto_rawDescOnce sync.Once

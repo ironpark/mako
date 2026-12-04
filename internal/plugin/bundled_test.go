@@ -58,7 +58,7 @@ func TestBundledPluginLifecycleTrustAndHiddenBlocks(t *testing.T) {
 id = "mako-demo"
 version = "1.0.0"
 publisher = "mako"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage", "git:read"]
 
@@ -165,7 +165,7 @@ func TestBundledDevOverrideHotReloads(t *testing.T) {
 id = "mako-hot"
 version = "1.0.0"
 publisher = "mako"
-api = 1
+api = 2
 entry = "main.js"
 
 [[contributes.block]]
@@ -186,7 +186,7 @@ export default {
 		"plugin.toml": `id = "mako-hot"
 version = "1.0.0"
 publisher = "mako"
-api = 1
+api = 2
 entry = "main.js"
 
 [[contributes.block]]
@@ -269,7 +269,7 @@ func TestBundledWorksWithMinimalConfig(t *testing.T) {
 id = "mako-min"
 version = "1.0.0"
 publisher = "mako"
-api = 1
+api = 2
 entry = "main.js"
 
 [[contributes.block]]

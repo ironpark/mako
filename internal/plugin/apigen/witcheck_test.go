@@ -108,13 +108,7 @@ func (p *witParser) typ(use func(string)) {
 }
 
 func TestWITIsWellFormed(t *testing.T) {
-	for _, version := range []apigen.Version{apigen.V1, apigen.V2} {
-		t.Run(string(version), func(t *testing.T) { checkWIT(t, version) })
-	}
-}
-
-func checkWIT(t *testing.T, version apigen.Version) {
-	data, err := os.ReadFile(filepath.Join(root, version.OutDir(), "mako.wit"))
+	data, err := os.ReadFile(filepath.Join(root, apigen.OutDir, "mako.wit"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,8 +125,8 @@ func checkWIT(t *testing.T, version apigen.Version) {
 		t.Fatalf("characters no token takes: %q", rest)
 	}
 	p.expect("package")
-	if pkg := p.next(); pkg != version.WITPackage() {
-		t.Fatalf("package %q, want %q", pkg, version.WITPackage())
+	if pkg := p.next(); pkg != apigen.WITPackage {
+		t.Fatalf("package %q, want %q", pkg, apigen.WITPackage)
 	}
 	p.expect(";")
 	types := map[string]bool{}

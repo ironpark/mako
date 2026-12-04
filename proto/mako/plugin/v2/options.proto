@@ -4,7 +4,7 @@ package mako.plugin.v2;
 
 import "google/protobuf/descriptor.proto";
 
-option go_package = "github.com/ironpark/mako/internal/plugin/hostapiv2";
+option go_package = "github.com/ironpark/mako/internal/plugin/hostapi";
 
 // These policies describe host admission and delivery in the schema options.
 enum GesturePolicy {

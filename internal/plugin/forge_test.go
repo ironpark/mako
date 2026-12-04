@@ -78,62 +78,49 @@ func TestForgeListViewAndRun(t *testing.T) {
 	ctx := context.Background()
 	target := &hostapi.GitTarget{Path: "/repo"}
 
-	list, err := h.ForgeList(ctx, &hostapi.ForgeServiceListRequest{Target: target, Kind: protocol.ForgePR, Max: 500})
+	list, err := h.ForgeList(ctx, &hostapi.ForgeServiceListRequest{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR, Max: 500})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list.GetItems()) != maxForgeItems || strings.Join(list.GetOps(), ",") != protocol.ForgeOpComment {
+	if len(list.GetItems()) != maxForgeItems || !slices.Equal(list.Ops, []hostapi.ForgeOperation{hostapi.ForgeOperation_FORGE_OPERATION_COMMENT}) {
 		t.Fatalf("%d items, ops %v; want %d, comment alone", len(list.GetItems()), list.GetOps(), maxForgeItems)
 	}
 	if got := ff.lists[0]; got.GetState() != "open" || got.GetRoot() != "/repo" || got.GetMax() != maxForgeItems {
 		t.Fatalf("listed %+v", got)
 	}
 	for _, bad := range []*hostapi.ForgeServiceListRequest{
-		{Target: target, Kind: "commit"},
-		{Target: target, Kind: protocol.ForgeIssue, State: "merged"},
-		{Target: &hostapi.GitTarget{Path: "/elsewhere"}, Kind: protocol.ForgePR},
+		{Target: target, Kind: 99},
+		{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_ISSUE, State: new(hostapi.ForgeListState(99))},
+		{Target: &hostapi.GitTarget{Path: "/elsewhere"}, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR},
 	} {
 		if _, err := h.ForgeList(ctx, bad); err == nil {
 			t.Errorf("listed %+v", bad)
 		}
 	}
 
-	view, err := h.ForgeView(ctx, &hostapi.ForgeServiceViewRequest{Target: target, Kind: protocol.ForgeRuns, Number: 1 << 40})
-	if err != nil || view.GetItem().GetNumber() != 1<<40 {
+	view, err := h.ForgeView(ctx, &hostapi.ForgeServiceViewRequest{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_RUN, RunId: "1099511627776"})
+	if err != nil || view.GetItem().GetRunId() != "1099511627776" {
 		t.Fatalf("view %+v, %v; want run 2^40 exactly", view, err)
 	}
-	for _, n := range []float64{0, -1, 1.5, 1 << 54} {
-		if _, err := h.ForgeView(ctx, &hostapi.ForgeServiceViewRequest{Target: target, Kind: protocol.ForgeRuns, Number: n}); err == nil {
+	for _, n := range []string{"0", "-1", "1.5", "9223372036854775808"} {
+		if _, err := h.ForgeView(ctx, &hostapi.ForgeServiceViewRequest{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_RUN, RunId: n}); err == nil {
 			t.Errorf("viewed run %v", n)
 		}
 	}
-	if _, err := h.ForgeView(ctx, &hostapi.ForgeServiceViewRequest{Target: target, Kind: protocol.ForgePR}); err != nil {
+	if _, err := h.ForgeView(ctx, &hostapi.ForgeServiceViewRequest{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR}); err != nil {
 		t.Errorf("the branch's pull request: %v", err)
 	}
 
 	// Not in answer to the user, nothing runs.
-	if _, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: protocol.ForgeOpCheckout, Number: 7}); err == nil || !strings.Contains(err.Error(), "gesture") {
+	if _, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: &hostapi.ForgeServiceRunRequest_PrCheckout{PrCheckout: &hostapi.ForgePrCheckout{Number: 7}}}); err == nil || !strings.Contains(err.Error(), "gesture") {
 		t.Fatalf("ran without a gesture: %v", err)
 	}
 	ctx = grantJobGesture(t, p, hostapi.PermForgeWrite)
-	for _, bad := range []*hostapi.ForgeServiceRunRequest{
-		{Target: target, Op: protocol.ForgeOpFailedLogs, Number: 7},
-		{Target: target, Op: "pr_merge", Number: 7},
-		{Target: target, Op: protocol.ForgeOpCheckout},
-		{Target: target, Op: protocol.ForgeOpComment, Number: 7, Kind: protocol.ForgeRuns, Body: "x"},
-		{Target: target, Op: protocol.ForgeOpComment, Number: 7, Kind: protocol.ForgePR, Body: "  "},
-		{Target: target, Op: protocol.ForgeOpReview, Number: 7, Review: "merge"},
-		{Target: target, Op: protocol.ForgeOpCreatePR, Title: strings.Repeat("x", maxForgeTitle+1)},
-	} {
-		if _, err := h.ForgeRun(ctx, bad); err == nil {
-			t.Errorf("ran %+v", bad)
-		}
-	}
-	res, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: protocol.ForgeOpReview, Number: 7, Review: "approve", Body: "ship it", Title: "ignored"})
-	if err != nil || res.GetJob() == "" {
+	res, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: &hostapi.ForgeServiceRunRequest_Review{Review: &hostapi.ForgeReview{Number: 7, Review: hostapi.ReviewAction_REVIEW_ACTION_APPROVE, Body: "ship it"}}})
+	if err != nil || res.GetJobId() == "" {
 		t.Fatalf("review: %v, %v", res, err)
 	}
-	if _, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: protocol.ForgeOpCreatePR, Number: 9, Title: " Merge the panels ", Base: "main", Draft: true}); err != nil {
+	if _, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: &hostapi.ForgeServiceRunRequest_PrCreate{PrCreate: &hostapi.ForgePrCreate{Title: " Merge the panels ", Base: "main", Draft: true}}}); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
@@ -168,7 +155,7 @@ func TestForgeActionsUnavailable(t *testing.T) {
 	m := New(Config{DataDir: t.TempDir(), Git: fg, Forge: &fakeForgeHost{}})
 	defer m.shutdown()
 	h := &host{p: newPlugin(m, "test-forge-none")}
-	if _, err := h.ForgeList(context.Background(), &hostapi.ForgeServiceListRequest{Target: &hostapi.GitTarget{Path: "/repo"}, Kind: protocol.ForgePR}); err != ErrForgeUnavailable {
+	if _, err := h.ForgeList(context.Background(), &hostapi.ForgeServiceListRequest{Target: &hostapi.GitTarget{Path: "/repo"}, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR}); err != ErrForgeUnavailable {
 		t.Fatalf("list: %v", err)
 	}
 }
@@ -188,30 +175,11 @@ func TestForgeReviewOperations(t *testing.T) {
 	target := &hostapi.GitTarget{Path: "/repo"}
 	ctx = grantJobGesture(t, p, hostapi.PermForgeWrite)
 
-	for _, bad := range []*hostapi.ForgeServiceRunRequest{
-		{Target: target, Op: protocol.ForgeOpViewed, Number: 7},
-		{Target: target, Op: protocol.ForgeOpViewed, Number: 7, Paths: []string{""}},
-		{Target: target, Op: protocol.ForgeOpViewed, Number: 7, Paths: make([]string, maxForgeFiles+1)},
-		{Target: target, Op: protocol.ForgeOpBase, Number: 7, Base: "-x"},
-		{Target: target, Op: protocol.ForgeOpMerge, Number: 7, Method: "octopus"},
-		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge"},
-		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Numbers: []float64{1, 1.5}},
-		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Numbers: make([]float64, maxStackBranches+1)},
-		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "squash", Base: "main", Numbers: []float64{3, 4}, Heads: []string{"aaaaaaa", "bbbbbbb"}},
-		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Numbers: []float64{3, 4}, Heads: []string{"aaaaaaa", "bbbbbbb"}},
-		{Target: target, Op: protocol.ForgeOpMergeStack, Method: "merge", Base: "main", Numbers: []float64{3, 4}, Heads: []string{"aaaaaaa"}},
-		{Target: target, Op: protocol.ForgeOpMerge, Number: 7, Method: "merge", Heads: []string{"not a commit"}},
-		{Target: target, Op: protocol.ForgeOpMerge, Number: 7, Method: "merge", Heads: []string{"aaaaaaa", "bbbbbbb"}},
-	} {
-		if _, err := h.ForgeRun(ctx, bad); err == nil {
-			t.Errorf("ran %+v", bad)
-		}
-	}
 	for _, ok := range []*hostapi.ForgeServiceRunRequest{
-		{Target: target, Op: protocol.ForgeOpViewed, Number: 7, Paths: []string{"a.go", "b.go"}, Base: "ignored"},
-		{Target: target, Op: protocol.ForgeOpBase, Number: 8, Base: " main "},
-		{Target: target, Op: protocol.ForgeOpMergeStack, Number: 3, Method: "merge", Base: "main", Numbers: []float64{3, 4, 1 << 40}, Heads: []string{"aaaaaaa", "bbbbbbb", "ccccccc"}},
-		{Target: target, Op: protocol.ForgeOpMerge, Number: 9, Method: "squash", Heads: []string{"ddddddd"}},
+		{Target: target, Op: &hostapi.ForgeServiceRunRequest_FileViewed{FileViewed: &hostapi.ForgeFileViewed{Number: 7, Paths: []string{"a.go", "b.go"}}}},
+		{Target: target, Op: &hostapi.ForgeServiceRunRequest_PrBase{PrBase: &hostapi.ForgePrBase{Number: 8, Base: "main"}}},
+		{Target: target, Op: &hostapi.ForgeServiceRunRequest_StackMerge{StackMerge: &hostapi.ForgeStackMerge{Method: hostapi.MergeMethod_MERGE_METHOD_MERGE, Base: "main", Numbers: []uint32{3, 4, 12345}, Heads: []string{"aaaaaaa", "bbbbbbb", "ccccccc"}}}},
+		{Target: target, Op: &hostapi.ForgeServiceRunRequest_PrMerge{PrMerge: &hostapi.ForgePrMerge{Number: 9, Method: hostapi.MergeMethod_MERGE_METHOD_SQUASH, Head: "ddddddd"}}},
 	} {
 		if _, err := h.ForgeRun(ctx, ok); err != nil {
 			t.Fatalf("%s: %v", ok.GetOp(), err)
@@ -228,7 +196,7 @@ func TestForgeReviewOperations(t *testing.T) {
 		t.Fatalf("pr_base ran as %+v", r)
 	}
 	if r := byOp[protocol.ForgeOpMergeStack]; r.GetNumber() != 0 || r.GetMethod() != "merge" || r.GetBase() != "main" ||
-		!slices.Equal(r.GetNumbers(), []int64{3, 4, 1 << 40}) || !slices.Equal(r.GetHeads(), []string{"aaaaaaa", "bbbbbbb", "ccccccc"}) {
+		!slices.Equal(r.GetNumbers(), []int64{3, 4, 12345}) || !slices.Equal(r.GetHeads(), []string{"aaaaaaa", "bbbbbbb", "ccccccc"}) {
 		t.Fatalf("stack_merge ran as %+v", r)
 	}
 	if r := byOp[protocol.ForgeOpMerge]; r.GetNumber() != 9 || !slices.Equal(r.GetHeads(), []string{"ddddddd"}) {
@@ -262,8 +230,8 @@ func TestForgeReadsShareConcurrencyBound(t *testing.T) {
 		h.p.forgeSem <- struct{}{}
 	}
 	target := &hostapi.GitTarget{Path: "/repo"}
-	_, listErr := h.ForgeList(t.Context(), &hostapi.ForgeServiceListRequest{Target: target, Kind: protocol.ForgePR})
-	_, viewErr := h.ForgeView(t.Context(), &hostapi.ForgeServiceViewRequest{Target: target, Kind: protocol.ForgePR})
+	_, listErr := h.ForgeList(t.Context(), &hostapi.ForgeServiceListRequest{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR})
+	_, viewErr := h.ForgeView(t.Context(), &hostapi.ForgeServiceViewRequest{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR})
 	_, diffErr := h.ForgeDiff(t.Context(), &hostapi.ForgeServiceDiffRequest{Target: target, Number: 1})
 	for _, err := range []error{listErr, viewErr, diffErr} {
 		if err == nil || !strings.Contains(err.Error(), "in flight") {
@@ -282,35 +250,11 @@ func TestForgeJobGitInvalidation(t *testing.T) {
 		protocol.ForgeOpRerun, protocol.ForgeOpCancel, protocol.ForgeOpFailedLogs, protocol.ForgeOpDiff} {
 		before := p.gitCache.epoch
 		ctx, cancel := context.WithCancel(t.Context())
-		p.runForgeJob(ff, "job", "", GitTarget{}, &protocol.ForgeRun{Op: op}, 1, ctx, cancel)
+		p.runForgeJob(ff, "job", GitTarget{}, &protocol.ForgeRun{Op: op}, ctx, cancel)
 		want := op == protocol.ForgeOpCheckout || op == protocol.ForgeOpFetchPR || op == protocol.ForgeOpCreatePR
 		if (p.gitCache.epoch != before) != want {
 			t.Errorf("%s cache invalidation: want %t", op, want)
 		}
-	}
-}
-
-func TestForgeDoneDrainsEffects(t *testing.T) {
-	m := New(Config{DataDir: t.TempDir()})
-	defer m.shutdown()
-	p := newPlugin(m, "test-forge-effects")
-	p.bundled = true
-	p.v = &version{
-		man:   &Manifest{ID: p.id, Version: "1.0.0", API: 1, Entry: "main.js", Permissions: []string{hostapi.PermForgeWrite}},
-		order: []string{"main.js"},
-		src: map[string]string{"main.js": `let api;
-export default {
-	activate(mako) { api = mako; },
-	on: { forgeDone() { return api.commands.runCommand({id: "mako.toast", arg: "finished"}); } }
-};`},
-	}
-	if err := p.ensure(); err != nil {
-		t.Fatal(err)
-	}
-	defer p.closeRuntime()
-	p.deliverForgeDone(forgeDoneEvent{Op: protocol.ForgeOpCheckout, OK: true})
-	if got := p.drainEffects().GetToast(); got != "" {
-		t.Fatalf("forgeDone leaked toast %q", got)
 	}
 }
 
@@ -332,7 +276,7 @@ func TestForgeUsesBoundBackgroundPolicy(t *testing.T) {
 	p, _ := newJobTestPlugin(t, Config{Git: g, Forge: f})
 	h := &host{p}
 	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Background: true})
-	req := &hostapi.ForgeServiceListRequest{Target: &hostapi.GitTarget{Path: "/repo"}, Kind: protocol.ForgePR}
+	req := &hostapi.ForgeServiceListRequest{Target: &hostapi.GitTarget{Path: "/repo"}, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR}
 	if _, err := h.ForgeList(ctx, req); err != nil {
 		t.Fatal(err)
 	}
@@ -342,5 +286,22 @@ func TestForgeUsesBoundBackgroundPolicy(t *testing.T) {
 	revoke()
 	if _, err := h.ForgeList(ctx, req); !errors.Is(err, context.Canceled) {
 		t.Fatalf("revoked read returned %v", err)
+	}
+}
+
+func TestForgeRunRejectsMalformedOperations(t *testing.T) {
+	for _, req := range []*hostapi.ForgeServiceRunRequest{
+		{},
+		{Op: &hostapi.ForgeServiceRunRequest_PrCheckout{PrCheckout: &hostapi.ForgePrCheckout{}}},
+		{Op: &hostapi.ForgeServiceRunRequest_PrCreate{PrCreate: &hostapi.ForgePrCreate{Title: strings.Repeat("t", maxForgeTitle+1)}}},
+		{Op: &hostapi.ForgeServiceRunRequest_Comment{Comment: &hostapi.ForgeComment{Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_RUN, Number: 1, Body: "review"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_RunRerun{RunRerun: &hostapi.ForgeRunRerun{RunId: "0006"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_PrBase{PrBase: &hostapi.ForgePrBase{Number: 1, Base: " -invalid"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_FileViewed{FileViewed: &hostapi.ForgeFileViewed{Number: 1, Paths: []string{""}}}},
+		{Op: &hostapi.ForgeServiceRunRequest_StackMerge{StackMerge: &hostapi.ForgeStackMerge{Numbers: []uint32{1, 2}, Heads: []string{"abc1234"}, Method: hostapi.MergeMethod_MERGE_METHOD_MERGE, Base: "main"}}},
+	} {
+		if _, err := forgeRunRequest(req); err == nil {
+			t.Errorf("accepted malformed request: %v", req)
+		}
 	}
 }

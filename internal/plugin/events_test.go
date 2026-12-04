@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -113,7 +114,7 @@ func TestTranscriptReadsOutOfBoundsAreRefused(t *testing.T) {
 		"negative":  {`await mako.sessions.readTranscript({ sessionId: "s1", before: "-5.0" })`, "before is a cursor"},
 		"skip":      {`await mako.sessions.readTranscript({ sessionId: "s1", before: "9.99999" })`, "before is a cursor"},
 		"flood":     {`for (let i = 0; i < 40; i++) await mako.sessions.readTranscript({ sessionId: "s1" })`, "times a minute"},
-		"event":     {`await mako.sessions.subscribe({ events: ["everything"] })`, "no kind of event"},
+		"event":     {`await mako.events.enable("everything")`, "unknown event subscription"},
 	}
 	for id, c := range cases {
 		r.write(id, map[string]string{ManifestName: manifest(id, []string{"sessions:read"}, ""), "main.js": block(c.load+`; s.msg = "got through"`, `ui.text(s.msg)`)})
@@ -131,7 +132,7 @@ func TestTranscriptReadsOutOfBoundsAreRefused(t *testing.T) {
 // handlers keep what they were told in its store, under "seen".
 func listener(id string, kinds string) map[string]string {
 	return map[string]string{
-		ManifestName: manifest(id, []string{"sessions:read", "storage"}, ""),
+		ManifestName: manifest(id, []string{"sessions:read", "storage"}, "\n[[contributes.events]]\nid=\"feed\"\noptional=true\nwake=true\ntopics="+kinds+"\n"),
 		"main.js": `let mako;
 async function note(line) {
   const kept = await mako.storage.getItem({ key: "seen" });
@@ -141,14 +142,16 @@ export default {
   activate(m) {
     mako = m;
     m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("x") });
-    m.commands.register("go", async () => { await mako.sessions.subscribe({ events: ` + kinds + ` }); });
-  },
-  on: {
-    sessionStarted: (e) => note("started " + e.session.id),
-    sessionEnded: (e) => note("ended " + e.session.id),
-    sessionSlept: (e) => note("slept " + e.session.id),
-    sessionStatus: (e) => note("status " + e.session.id + " " + e.previousStatus + ">" + e.session.status),
-    agentMessage: (e) => note("message " + e.message.fromSessionId + ">" + e.message.toSessionId + " " + e.message.text),
+    m.commands.register("go", () => mako.events.enable("feed"));
+    m.events.on("session.*", e => {
+      switch (e.topic) {
+        case "session.started": return note("started " + e.session);
+        case "session.ended": return note("ended " + e.session);
+        case "session.slept": return note("slept " + e.session);
+        case "session.status": return note("status " + e.session + " " + e.payload.previousStatus + ">" + e.payload.status);
+        case "session.message": return note("message " + e.payload.fromSessionId + ">" + e.payload.toSessionId + " " + e.payload.text);
+      }
+    });
   },
 };`,
 	}
@@ -201,13 +204,6 @@ func (l *sessionList) get() []*protocol.SessionInfo {
 	return l.list
 }
 
-func (l *sessionList) set(r *rig, list ...*protocol.SessionInfo) {
-	l.mu.Lock()
-	l.list = list
-	l.mu.Unlock()
-	r.m.SessionsChanged(list)
-}
-
 func sess(id, state, status string) *protocol.SessionInfo {
 	return &protocol.SessionInfo{Id: id, State: state, Status: status, NodeId: "n"}
 }
@@ -217,14 +213,14 @@ func TestEventsReachThePluginsSubscribed(t *testing.T) {
 	lim.Idle = 100 * time.Millisecond
 	sessions := &sessionList{}
 	r := startRig(t, Config{Limits: lim, Sessions: sessions.get})
-	r.write("all", listener("all", `["sessionStarted", "sessionEnded", "sessionSlept", "sessionStatus", "agentMessage"]`))
-	r.write("some", listener("some", `["sessionStatus"]`))
-	r.write("never", listener("never", `["sessionStatus"]`)) // never subscribes: its command is not run
+	r.write("all", listener("all", `["session.started", "session.ended", "session.slept", "session.status", "session.message"]`))
+	r.write("some", listener("some", `["session.status"]`))
+	r.write("never", listener("never", `["session.status"]`)) // never subscribes: its command is not run
 	for _, id := range []string{"all", "some", "never"} {
 		r.state(id, protocol.PluginWaiting)
 		r.grant(id)
 	}
-	if wanted, _ := r.m.EventsWanted(); wanted {
+	if r.m.TopicWanted(TopicSessionStatus) {
 		t.Fatal("events are wanted before any plugin subscribed")
 	}
 	for _, id := range []string{"all", "some"} {
@@ -232,17 +228,22 @@ func TestEventsReachThePluginsSubscribed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if wanted, _ := r.m.EventsWanted(); !wanted {
+	if !r.m.TopicWanted(TopicSessionStatus) {
 		t.Fatal("events are not wanted once plugins subscribed")
 	}
 	// The plugins go to sleep; an event starts them again.
 	r.state("all", protocol.PluginReady)
 	r.state("some", protocol.PluginReady)
-	sessions.set(r, sess("a", protocol.StateRunning, "idle")) // the first listing is how things stood
-	sessions.set(r, sess("a", protocol.StateRunning, "working"), sess("b", protocol.StateRunning, "idle"))
+	emit := func(topic, id, status, prev string) {
+		r.m.OnSessionLifecycle(SessionLifecycleEvent{Topic: topic, Session: sess(id, protocol.StateRunning, status), PreviousStatus: prev})
+	}
+	emit(TopicSessionStatus, "a", "working", "idle")
+	emit(TopicSessionStarted, "b", "idle", "")
 	r.waitSeen("all", "status a idle>working;started b")
 	r.waitSeen("some", "status a idle>working")
-	sessions.set(r, sess("a", protocol.StateStopped, "idle"), sess("b", protocol.StateExited, "idle"))
+	emit(TopicSessionSlept, "a", "idle", "")
+	emit(TopicSessionStatus, "a", "idle", "working")
+	emit(TopicSessionEnded, "b", "idle", "")
 	r.waitSeen("all", "status a idle>working;started b;slept a;status a working>idle;ended b")
 	r.m.AgentMessage(7, "a", "c", "hello", false)
 	r.waitSeen("all", "status a idle>working;started b;slept a;status a working>idle;ended b;message a>c hello")
@@ -252,7 +253,7 @@ func TestEventsReachThePluginsSubscribed(t *testing.T) {
 	}
 	// What a plugin subscribed to outlives its runtime, as it slept above,
 	// and the daemon: it is kept in its data folder.
-	if !strings.Contains(readFile(t, filepath.Join(r.data, "some", "subscriptions.json")), "sessionStatus") {
+	if !strings.Contains(readFile(t, filepath.Join(r.data, "some", "event-subscriptions.json")), "feed") {
 		t.Fatal("the subscription was not kept")
 	}
 }
@@ -260,8 +261,8 @@ func TestEventsReachThePluginsSubscribed(t *testing.T) {
 func TestEventsAreBoundedAndGated(t *testing.T) {
 	sessions := &sessionList{}
 	r := startRig(t, Config{Limits: testLimits, Sessions: sessions.get})
-	r.write("flood", listener("flood", `["sessionStatus"]`))
-	r.write("off", listener("off", `["sessionStatus"]`))
+	r.write("flood", listener("flood", `["session.status"]`))
+	r.write("off", listener("off", `["session.status"]`))
 	for _, id := range []string{"flood", "off"} {
 		r.state(id, protocol.PluginWaiting)
 		r.grant(id)
@@ -275,22 +276,10 @@ func TestEventsAreBoundedAndGated(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.state("off", protocol.PluginDisabled)
-	sessions.set(r, sess("a", protocol.StateRunning, "s0"))
-	for i := 1; i <= 100; i++ {
-		sessions.set(r, sess("a", protocol.StateRunning, fmt.Sprint("s", i)))
+	for range 100 {
+		r.m.OnSessionLifecycle(SessionLifecycleEvent{Topic: TopicSessionStatus, Session: sess("a", protocol.StateRunning, "idle"), PreviousStatus: "working"})
 	}
-	// At most eventsPerSecond in a second: the rest are dropped, and the
-	// log says so once.
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) && strings.Count(r.seen("flood"), "status") < eventsPerSecond {
-		time.Sleep(10 * time.Millisecond)
-	}
-	if n := strings.Count(r.seen("flood"), "status"); n < 1 || n > 2*eventsPerSecond {
-		t.Fatalf("the plugin was told %d events of 100 in a burst", n)
-	}
-	if !strings.Contains(r.logs.String(), "plugin missed events") {
-		t.Fatal("the dropped events were not logged")
-	}
+	r.waitSeenEnd("flood", "working>idle")
 	if r.seen("off") != "" || r.runtimeUp("off") {
 		t.Fatalf("a disabled plugin was told %q", r.seen("off"))
 	}
@@ -299,7 +288,7 @@ func TestEventsAreBoundedAndGated(t *testing.T) {
 	}
 	r.state("flood", protocol.PluginDenied)
 	before := r.seen("flood")
-	sessions.set(r, sess("a", protocol.StateRunning, "after"))
+	r.m.OnSessionLifecycle(SessionLifecycleEvent{Topic: TopicSessionStatus, Session: sess("a", protocol.StateRunning, "idle")})
 	r.m.AgentMessage(1, "x", "a", "hi", false)
 	healthy(t, r)
 	if r.seen("flood") != before || r.runtimeUp("flood") {
@@ -345,5 +334,119 @@ func TestHasGrantZeroAllocAndEquivalence(t *testing.T) {
 	})
 	if allocs != 0 {
 		t.Fatalf("expected 0 allocs for hasGrant, got %v", allocs)
+	}
+}
+
+func TestSubscriptionChoiceSurvivesRestartAndPrunes(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	raw := manifest("choice", []string{"sessions:read"}, `
+[[contributes.events]]
+id="status"
+topics=["session.status"]
+optional=true
+filter.sessions=["one","two"]
+`)
+	m, err := ParseManifest([]byte(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newPlugin(r.m, "choice")
+	if err := p.configureSubscriptions(m); err != nil {
+		t.Fatal(err)
+	}
+	if p.busWanted("session.status") {
+		t.Fatal("optional route active before enabling")
+	}
+	if _, err := p.setSubscription("status", true, &hostapi.EventFilter{Sessions: []string{"other"}}); err == nil {
+		t.Fatal("broadened subscription")
+	}
+	if _, err := p.setSubscription("status", true, &hostapi.EventFilter{Sessions: []string{"two"}}); err != nil {
+		t.Fatal(err)
+	}
+	restarted := newPlugin(r.m, "choice")
+	if err := restarted.configureSubscriptions(m); err != nil {
+		t.Fatal(err)
+	}
+	list, err := (&host{restarted}).EventsListSubscriptions(t.Context(), &hostapi.ListSubscriptionsRequest{})
+	if err != nil || len(list.Subscriptions) != 1 || !list.Subscriptions[0].Enabled || strings.Join(list.Subscriptions[0].Filter.Sessions, ",") != "two" {
+		t.Fatalf("restored choices: %v, %v", list, err)
+	}
+	if err := restarted.configureSubscriptions(&Manifest{}); err != nil {
+		t.Fatal(err)
+	}
+	if restarted.busWanted("session.status") {
+		t.Fatal("removed route still active")
+	}
+	if err := p.configureSubscriptions(m); err != nil {
+		t.Fatal(err)
+	}
+	if p.busWanted("session.status") {
+		t.Fatal("removed optional declaration retained its saved choice")
+	}
+}
+
+func TestGestureContextCannotBorrowNextInvocation(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	r.write("tokens", map[string]string{ManifestName: manifest("tokens", nil, ""), "main.js": `export default {
+	  activate(m) {
+	    let saved;
+	    m.commands.register("go", async ctx => {
+	      if (saved) {
+	        try { await saved.window.openUrl({url:"https://stale.example"}); }
+	        catch(e) { if (!(e instanceof m.Error) || e.code !== "gesture-required") throw e; console.warn("expired invocation"); }
+	      }
+	      saved=ctx;
+	      await ctx.window.openUrl({url:"https://current.example"});
+	    });
+	  }
+	}`})
+	r.state("tokens", protocol.PluginReady)
+	for range 2 {
+		done, err := r.act(&protocol.PluginAction{PluginId: "tokens", Op: protocol.PluginRun, Command: "go"})
+		if err != nil || done.GetOpenUrl() != "https://current.example" {
+			t.Fatalf("gesture response: %v, %v", done, err)
+		}
+	}
+	info := r.state("tokens", protocol.PluginRunning)
+	if len(info.Logs) != 1 || info.Logs[0].Message != "expired invocation" {
+		t.Fatalf("expected the buffered diagnostic: %v", info.Logs)
+	}
+}
+
+func TestBlockEventsReconcileAfterEveryRender(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	r.write("routes", map[string]string{ManifestName: manifest("routes", nil, ""), "main.js": `export default {
+	 activate(m) {
+	   m.blocks.register("ui",{
+	     state:{loads:0,events:0,enabled:true},
+	     subscribes(s){return s.enabled ? [{topic:"settings.changed"}] : [];},
+	     load(s){s.loads++;},
+	     render(s,ui){return ui.text(s.loads+"/"+s.events);},
+	     onEvent(s,ctx) {if (++s.events===2){s.enabled=false;ctx.reload();}}
+	   });
+	 }
+	}`})
+	w := r.watch("plugin:routes/ui")
+	until := func(want string) {
+		w.until(want, func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, want) })
+	}
+	until("1/0")
+	p, _ := r.m.plugin("routes")
+	p.settingChanged("", "first")
+	until("1/1")
+	p.settingChanged("", "second")
+	until("2/2")
+	if p.busWanted("settings.changed") {
+		t.Fatal("render retained a removed subscription")
+	}
+}
+
+func TestLegacyManifestDiagnosticPrecedesGuestLoading(t *testing.T) {
+	r := newRig(t, testLimits, nil)
+	r.write("legacy", map[string]string{ManifestName: "api = 1\nobsolete_setting = true", "main.js": "throw new Error('evaluated guest')"})
+	info := r.info("legacy", func(p *protocol.PluginInfo) bool { return strings.Contains(p.Error, "legacy plugin API") })
+	var legacy *LegacyAPIError
+	if info.State != protocol.PluginFailed || !errors.As(r.m.LoadErr("legacy"), &legacy) || legacy.Got != 1 || legacy.Want != 2 {
+		t.Fatalf("unexpected status: %v, %v", info, r.m.LoadErr("legacy"))
 	}
 }

@@ -150,9 +150,8 @@ export default {
         ui.button("SpawnChild", { key: "spawn-child", onTap: ["spawnChild"] }),
       ]),
       on: {
-        async openRem() {
-          const ctx = mako.blocks.context("ui");
-          await ctx.ui.openSession("s-remote");
+        async openRem(_, ctx) {
+          await ctx.window.openSession({sessionId:"s-remote"});
         },
         async spawnChild() {
           await mako.messages.startAgent({

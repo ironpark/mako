@@ -191,7 +191,7 @@ func TestScopedSettingsAndSecrets(t *testing.T) {
 		ManifestName: `id = "scoped-set"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -209,6 +209,7 @@ token = { type = "secret", label = "Token", scope = "project" }
 		"main.js": `export default {
   activate(m) {
     m.blocks.register("ui", {
+      subscribes: [{topic:"settings.changed",reload:true}],
       state: { repo: "", retries: 0, enabled: false, tok: "" },
       async load(s, ctx) {
         s.repo = (await ctx.settings.getSetting("repo")).setting.text;
@@ -323,7 +324,7 @@ func TestScopedBlocksRuntimeIsolationToolsAndSleepRestore(t *testing.T) {
 		ManifestName: `id = "board"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["storage"]
 
@@ -378,25 +379,27 @@ export default {
         ]);
       },
       on: {
-        async tap(s) {
-          const ctx = mako.blocks.context("view");
+        async tap(s, ctx) {
           s.clicks += 1;
           s.items.push("tap-" + ctx.projectId + "-" + s.clicks);
           await ctx.storage.setItem("items", JSON.stringify(s.items));
         },
       },
     });
+    let lastAdded = "";
     mako.blocks.register("summary", {
       state: { lastAdded: "" },
       render(s, ui, ctx) {
-        return ui.text("summary:" + ctx.scope + ":" + s.lastAdded);
+        return ui.text("summary:" + ctx.scope + ":" + lastAdded);
       },
     });
     mako.tools.register("add_item", async (args, ctx) => {
-      const s = mako.blocks.state("view", ctx.scopeKey);
+      const saved = await ctx.storage.getItem("items");
+      const s = {items: saved.found ? JSON.parse(saved.value) : []};
       s.items.push(args.title);
       await ctx.storage.setItem("items", JSON.stringify(s.items));
-      mako.blocks.state("summary", "").lastAdded = ctx.projectId + ":" + args.title;
+      mako.blocks.reload("view",ctx.scopeKey);
+      lastAdded = ctx.projectId + ":" + args.title;
       return { scope: ctx.scopeKey, projectName: ctx.projectName, count: s.items.length };
     });
     mako.tools.register("global_ping", async (args, ctx) => {
@@ -487,7 +490,7 @@ func TestScopedBlockLRUEvictionCap(t *testing.T) {
 		ManifestName: `id = "lru"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -588,7 +591,7 @@ func TestScopedBlockPropsSchema(t *testing.T) {
 		ManifestName: `id = "props"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -750,7 +753,7 @@ func TestApplySyncedSettingsReloadsFolderScopedInstance(t *testing.T) {
 		ManifestName: `id = "sync-reload"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = []
 
@@ -765,6 +768,7 @@ autofix = { type = "boolean", label = "Auto-fix", default = false, scope = "proj
 		"main.js": `export default {
   activate(m) {
     m.blocks.register("panel", {
+      subscribes: [{topic:"settings.changed",reload:true}],
       state: { flag: false, loads: 0 },
       async load(s, ctx) {
         s.loads += 1;

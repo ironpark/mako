@@ -16,7 +16,6 @@ import (
 
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -163,26 +162,12 @@ var allowedGitOps = map[string]bool{
 	protocol.GitOpTag:          true,
 	protocol.GitOpContinue:     true,
 	protocol.GitOpAbort:        true,
-	protocol.GitOpAuth:         true,
 }
 
 type gitWatchKey struct {
 	instanceKey string
 	node        string
 	path        string
-}
-
-// The v1 per-plugin index also supplies watchedSince with the start of
-// uninterrupted coverage. The registry owns the subscriptions themselves.
-type gitWatch = watcherSubscription
-
-type gitDoneEvent struct {
-	Job      string `json:"job"`
-	ScopeKey string `json:"scopeKey"`
-	Op       string `json:"op"`
-	OK       bool   `json:"ok"`
-	Output   string `json:"output"`
-	Error    string `json:"error"`
 }
 
 func canonicalNode(node string) string {
@@ -335,11 +320,11 @@ func toHostFile(f *protocol.GitFile) *hostapi.GitFileEntry {
 	return &hostapi.GitFileEntry{
 		Path:    f.GetPath(),
 		From:    f.GetFrom(),
-		Status:  f.GetStatus(),
+		Status:  hostapi.GitFileStatus(hostapi.GitFileStatus_value["GIT_FILE_STATUS_"+strings.ToUpper(f.GetStatus())]),
 		Added:   clampInt32(f.GetAdded()),
 		Removed: clampInt32(f.GetRemoved()),
 		Binary:  f.GetBinary(),
-		Viewed:  f.GetViewed(),
+		Viewed:  optionalEnum[hostapi.FileViewState](hostapi.FileViewState_value, "FILE_VIEW_STATE_", f.GetViewed()),
 	}
 }
 
@@ -433,7 +418,7 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 	if err != nil {
 		return nil, err
 	}
-	diffScope := strings.TrimSpace(req.GetDiffScope())
+	diffScope := enumText(req.GetDiffScope(), "DIFF_SCOPE_")
 	switch diffScope {
 	case protocol.DiffScopeLatestTurn:
 		if strings.TrimSpace(req.GetBase()) != "" {
@@ -466,7 +451,7 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 	sh, ok := gh.(GitScopedHost)
 	if !ok {
 		return &hostapi.GitServiceScopedChangesResponse{
-			DiffScope:      diffScope,
+			DiffScope:      req.GetDiffScope(),
 			DisabledReason: "Scoped diffs are not supported on this host.",
 		}, nil
 	}
@@ -483,7 +468,7 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 	resp := &hostapi.GitServiceScopedChangesResponse{
 		Root:              res.GetRoot(),
 		Branch:            res.GetBranch(),
-		DiffScope:         res.GetDiffScope(),
+		DiffScope:         req.GetDiffScope(),
 		ResolvedBase:      res.GetResolvedBase(),
 		Checkpoint:        res.GetCheckpoint(),
 		CheckpointTime:    formatProtoTime(res.GetCheckpointTime()),
@@ -585,66 +570,6 @@ func (h *host) GitShowCommit(ctx context.Context, req *hostapi.GitServiceShowCom
 	return resp, nil
 }
 
-func (h *host) GitWatch(ctx context.Context, req *hostapi.GitServiceWatchRequest) (*hostapi.GitServiceWatchResponse, error) {
-	gh := h.p.m.cfg.Git
-	if gh == nil {
-		return nil, ErrGitUnavailable
-	}
-	inv, err := h.p.hostInvocation(ctx)
-	if err != nil {
-		return nil, err
-	}
-	instKey := inv.MountKey
-	if instKey == "" {
-		return nil, errors.New("git.watch must be called from a block instance")
-	}
-	p := h.p
-	sub := &watcherSubscription{plugin: p, instanceKey: instKey}
-	sub.onChange, sub.onResync = sub.scheduleInstanceReload, sub.scheduleInstanceReload
-	sub, err = p.m.watcherRegistry().watchGit(ctx, sub, req.GetTarget())
-	if err != nil {
-		return nil, err
-	}
-	return &hostapi.GitServiceWatchResponse{Root: sub.target.Path}, nil
-}
-
-func (h *host) GitUnwatch(ctx context.Context, req *hostapi.GitServiceUnwatchRequest) (*hostapi.GitServiceUnwatchResponse, error) {
-	inv, err := h.p.hostInvocation(ctx)
-	if err != nil {
-		return nil, err
-	}
-	instKey := inv.MountKey
-	if instKey == "" {
-		return nil, errors.New("git.unwatch must be called from a block instance")
-	}
-	target := req.GetTarget()
-	if target == nil {
-		return nil, errors.New("missing git target")
-	}
-	var node, folder string
-	if scope := target.GetScope(); scope != "" {
-		n, f, ok := protocol.ParseFolderScope(scope)
-		if !ok {
-			return nil, fmt.Errorf("git target scope %q is not a folder scope", scope)
-		}
-		node, folder = n, f
-	} else {
-		node, folder = target.GetNode(), target.GetPath()
-		if folder == "" {
-			return nil, errors.New("git target requires scope or path")
-		}
-	}
-	key := gitWatchKey{
-		instanceKey: instKey,
-		node:        canonicalNode(node),
-		path:        cleanSlashPath(folder),
-	}
-	if err := h.p.m.watcherRegistry().unwatchGit(ctx, h.p, key); err != nil {
-		return nil, err
-	}
-	return &hostapi.GitServiceUnwatchResponse{}, nil
-}
-
 // draftTextCallTimeout bounds GitService.DraftText strictly inside Limits.Wall
 // so a slow model never trips errWall and kills the plugin.
 var draftTextCallTimeout = 24 * time.Second
@@ -664,7 +589,7 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 	if err != nil {
 		return nil, err
 	}
-	kind := strings.ToLower(strings.TrimSpace(req.GetKind()))
+	kind := strings.ToLower(enumText(req.GetKind(), "DRAFT_KIND_"))
 	if kind != "commit" && kind != "pr" {
 		return &hostapi.GitServiceDraftTextResponse{
 			Available: false,
@@ -739,11 +664,11 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 	if !h.p.gitRunRate.take() {
 		return nil, fmt.Errorf("the plugin ran git operations more than %d times a minute", gitRunsPerMin)
 	}
-	op := req.GetOp()
+	op := enumText(req.GetOp(), "GIT_OPERATION_")
 	if !allowedGitOps[op] {
 		return nil, fmt.Errorf("git operation %q is not allowed", op)
 	}
-	t, scopeKey, err := h.resolveGitTarget(req.GetTarget(), gh)
+	t, _, err := h.resolveGitTarget(req.GetTarget(), gh)
 	if err != nil {
 		return nil, err
 	}
@@ -751,7 +676,7 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 		NodeId:  t.Node,
 		Root:    t.Path,
 		Op:      op,
-		Message: req.GetMessage(),
+		Message: req.GetCommitMessage(),
 		Paths:   slices.Clone(req.GetPaths()),
 		Amend:   req.GetAmend(),
 		Branch:  req.GetBranch(),
@@ -759,7 +684,7 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 		Stash:   int64(req.GetStash()),
 		Rebase:  req.GetRebase(),
 		Force:   req.GetForce(),
-		Tag:     req.GetTag(),
+		Tag:     req.GetGitTag(),
 	}
 	if op == protocol.GitOpRestack {
 		if n := len(req.GetBranches()); n == 0 || n > maxStackBranches {
@@ -778,31 +703,11 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 		// go: a plugin removes a worktree only once nothing is left in it.
 		runReq.Force = false
 	}
-	if op == protocol.GitOpAuth {
-		// Restrict plugin-originated auth requests to the target repository's
-		// own HTTPS remote by stripping any caller-supplied URL, and execute
-		// synchronously so callers can validate and immediately retry sync ops
-		// inside the same user gesture.
-		var authReq gitops.HTTPSAuthRequest
-		if err := json.Unmarshal([]byte(req.GetMessage()), &authReq); err != nil {
-			return nil, errors.New("invalid HTTPS credential request")
-		}
-		authReq.URL = ""
-		if req.GetForce() {
-			authReq.Save = true
-		}
-		sanitized, err := json.Marshal(authReq)
-		if err != nil {
-			return nil, err
-		}
-		runReq.Message = string(sanitized)
-		runReq.Force = authReq.Save
-		authCtx, cancel := context.WithTimeout(h.p.m.ctx, 15*time.Second)
-		defer cancel()
-		if _, err := gh.Run(authCtx, t, runReq, false); err != nil {
-			return nil, err
-		}
-		return &hostapi.GitServiceRunResponse{}, nil
+	switch op {
+	case protocol.GitOpStash:
+		runReq.Message = req.GetStashMessage()
+	case protocol.GitOpTag:
+		runReq.Message = req.GetTagAnnotation()
 	}
 	jobID := "g" + nonce()
 	timeout := gitRunTimeout
@@ -814,16 +719,13 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 		timeout = max(timeout, gitops.RemoveWorktreeTimeout)
 	}
 	jobCtx, cancel := context.WithTimeout(h.p.m.ctx, timeout)
-	notifyCanceled := func(why string) {
-		h.p.deliverGitDone(gitDoneEvent{Job: jobID, ScopeKey: scopeKey, Op: op, Error: why})
-	}
-	if err := jobRegistryFor(h.p).admit(ctx, jobID, JobKindGit, JobRunning, "", cancel, notifyCanceled); err != nil {
+	if err := jobRegistryFor(h.p).admit(ctx, jobID, JobKindGit, JobRunning, req.Tag, cancel); err != nil {
 		cancel()
 		return nil, err
 	}
 
-	go h.p.runGitJob(jobID, scopeKey, t, runReq, req.GetWorktree(), jobCtx, cancel)
-	return &hostapi.GitServiceRunResponse{Job: jobID}, nil
+	go h.p.runGitJob(jobID, t, runReq, req.GetWorktree(), jobCtx, cancel)
+	return &hostapi.GitServiceRunResponse{JobId: jobID}, nil
 }
 
 func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceBranchStatusRequest) (*hostapi.ForgeServiceBranchStatusResponse, error) {
@@ -848,46 +750,37 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 		return &hostapi.ForgeServiceBranchStatusResponse{}, nil
 	}
 	res := &hostapi.ForgeServiceBranchStatusResponse{
-		Forge:         fb.Forge,
+		Forge:         optionalEnum[hostapi.ForgeProvider](hostapi.ForgeProvider_value, "FORGE_PROVIDER_", fb.Forge),
 		HasPr:         fb.HasPR,
 		PrNumber:      fb.PRNumber,
 		PrTitle:       fb.PRTitle,
-		PrState:       fb.PRState,
+		PrState:       optionalEnum[hostapi.PullRequestState](hostapi.PullRequestState_value, "PULL_REQUEST_STATE_", fb.PRState),
 		PrChecks:      fb.PRChecks,
 		PrAuthor:      fb.PRAuthor,
 		PrFork:        fb.PRFork,
 		PrAssociation: fb.PRAssociation,
 		Runs:          fb.Runs,
 		RunsState:     fb.RunsState,
-		RunNumber:     runNumber32(fb.RunID),
-		RunHead:       fb.RunHead,
-		RunId:         float64(fb.RunID),
-		Url:           fb.URL,
+
+		RunHead: fb.RunHead,
+		RunId:   formatRunID(fb.RunID),
+		Url:     fb.URL,
 	}
 	for _, pr := range fb.PRs {
 		res.Prs = append(res.Prs, &hostapi.ForgeBranchPullRequest{
-			Number: pr.Number, Title: pr.Title, State: pr.State, Checks: pr.Checks, Draft: pr.Draft,
+			Number: pr.Number, Title: pr.Title, State: optionalEnum[hostapi.PullRequestState](hostapi.PullRequestState_value, "PULL_REQUEST_STATE_", pr.State), Checks: pr.Checks, Draft: pr.Draft,
 			Base: pr.Base, Head: pr.Head, Author: pr.Author, Fork: pr.Fork, HeadOwner: pr.HeadOwner,
-			Url: pr.URL, Review: pr.Review, Association: pr.Association,
+			Url: pr.URL, Review: optionalEnum[hostapi.ReviewDecision](hostapi.ReviewDecision_value, "REVIEW_DECISION_", pr.Review), Association: pr.Association,
 		})
 	}
 	// A host that lists none still names the one it picked.
 	if len(res.Prs) == 0 && fb.HasPR && fb.PRNumber > 0 {
 		res.Prs = []*hostapi.ForgeBranchPullRequest{{
-			Number: fb.PRNumber, Title: fb.PRTitle, State: fb.PRState, Checks: fb.PRChecks,
+			Number: fb.PRNumber, Title: fb.PRTitle, State: optionalEnum[hostapi.PullRequestState](hostapi.PullRequestState_value, "PULL_REQUEST_STATE_", fb.PRState), Checks: fb.PRChecks,
 			Author: fb.PRAuthor, Fork: fb.PRFork, Association: fb.PRAssociation,
 		}}
 	}
 	return res, nil
-}
-
-// runNumber32 is a run's ID as the 32-bit run_number carries it: 0 when it
-// does not fit, as GitHub's do not.
-func runNumber32(id int64) int32 {
-	if id <= 0 || id > math.MaxInt32 {
-		return 0
-	}
-	return int32(id)
 }
 
 // What of a pull request's comments PullRequestDetail answers with: the
@@ -902,9 +795,6 @@ const (
 // maxForgeSteps is how many of a run's job's steps a view answers with;
 // GitHub caps a job at 1000.
 const maxForgeSteps = 100
-
-// maxRunID is the largest run ID a JavaScript number holds exactly.
-const maxRunID = 1 << 53
 
 func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeServicePullRequestDetailRequest) (*hostapi.ForgeServicePullRequestDetailResponse, error) {
 	fh := h.p.m.cfg.Forge
@@ -932,10 +822,10 @@ func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeSer
 	}
 	body, _ := cut(detail.Body, maxGitOutput)
 	resp := &hostapi.ForgeServicePullRequestDetailResponse{
-		Forge:       detail.Forge,
+		Forge:       optionalEnum[hostapi.ForgeProvider](hostapi.ForgeProvider_value, "FORGE_PROVIDER_", detail.Forge),
 		Number:      detail.Number,
 		Title:       detail.Title,
-		State:       detail.State,
+		State:       optionalEnum[hostapi.PullRequestState](hostapi.PullRequestState_value, "PULL_REQUEST_STATE_", detail.State),
 		Url:         detail.URL,
 		Head:        detail.Head,
 		Base:        detail.Base,
@@ -993,8 +883,8 @@ func (h *host) ForgeFailedLogs(ctx context.Context, req *hostapi.ForgeServiceFai
 	if err != nil {
 		return nil, err
 	}
-	runID := req.GetRunId()
-	if !(runID > 0 && runID <= maxRunID && runID == math.Trunc(runID)) {
+	runID, err := parseRunID(req.RunId)
+	if err != nil {
 		return nil, errors.New("run_id must be a whole number above 0")
 	}
 	maxLines := req.GetMaxLines()
@@ -1040,7 +930,7 @@ func cutTail(s string, n int) (string, bool) {
 	return s[start:], true
 }
 
-func (p *plugin) runGitJob(jobID, scopeKey string, t GitTarget, runReq *protocol.GitRun, worktree bool, ctx context.Context, cancel context.CancelFunc) {
+func (p *plugin) runGitJob(jobID string, t GitTarget, runReq *protocol.GitRun, worktree bool, ctx context.Context, cancel context.CancelFunc) {
 	defer cancel()
 	select {
 	case <-p.done:
@@ -1050,33 +940,8 @@ func (p *plugin) runGitJob(jobID, scopeKey string, t GitTarget, runReq *protocol
 	out, err := p.m.cfg.Git.Run(ctx, t, runReq, worktree)
 	p.gitCache.jobEnded()
 	trimmed, _ := cut(out, maxGitOutput)
-	ev := gitDoneEvent{
-		Job:      jobID,
-		ScopeKey: scopeKey,
-		Op:       runReq.GetOp(),
-		OK:       err == nil,
-		Output:   trimmed,
-	}
-	if err != nil {
-		ev.Error = err.Error()
-	}
-	result := &v2.GitResult{Output: trimmed}
-	p.finishV1Job(jobID, result, ClassifyHostError(err), func() { p.deliverGitDone(ev) })
-}
-
-func (p *plugin) deliverGitDone(ev gitDoneEvent) {
-	if !p.hasGrant(hostapi.PermGitWrite) || p.ensure() != nil {
-		return
-	}
-	b, err := json.Marshal(ev)
-	if err != nil {
-		return
-	}
-	if _, err := p.invoke("gitDone", false, string(b)); err != nil {
-		p.m.cfg.Log.Debug("plugin's gitDone handler failed", "plugin", p.id, "op", ev.Op, "err", err)
-	}
-	p.drainEffects()
-	p.afterCall(ev.ScopeKey)
+	result := &hostapi.GitResult{Output: trimmed}
+	p.finishJob(jobID, result, ClassifyHostError(err))
 }
 
 func (sub *watcherSubscription) scheduleInstanceReload() {
@@ -1143,4 +1008,29 @@ func (p *plugin) stopGitWatchesForInstance(instKey string) bool {
 
 func (p *plugin) stopAllGitWatches() {
 	p.m.watcherRegistry().ReleasePlugin(p.id)
+}
+
+func (h *host) GitAuthenticate(ctx context.Context, q *hostapi.AuthenticateRequest) (*hostapi.AuthenticateResponse, error) {
+	gh := h.p.m.cfg.Git
+	if gh == nil {
+		return nil, ErrGitUnavailable
+	}
+	if err := checkGesture(ctx, GestureLocal); err != nil {
+		return nil, err
+	}
+	if !h.p.gitRunRate.take() {
+		return nil, hostErrorf(ErrRateLimited, "git operation rate exceeded")
+	}
+	t, _, err := h.resolveGitTarget(q.Target, gh)
+	if err != nil {
+		return nil, err
+	}
+	msg, err := json.Marshal(gitops.HTTPSAuthRequest{Username: q.Username, Password: q.Password, Save: q.Save})
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	_, err = gh.Run(ctx, t, &protocol.GitRun{NodeId: t.Node, Root: t.Path, Op: protocol.GitOpAuth, Message: string(msg), Force: q.Save}, false)
+	return &hostapi.AuthenticateResponse{}, err
 }

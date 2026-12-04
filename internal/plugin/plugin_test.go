@@ -20,6 +20,7 @@ export default {
   activate(m) {
     mako = m;
     mako.blocks.register("ui", {
+      subscribes: [{topic: "settings.changed", reload: true}],
       state: { n: 0, label: "" },
       async load(s) {
         const kept = await mako.storage.getItem({ key: "n" });
@@ -33,11 +34,15 @@ export default {
         ui.toggle(s.on, "On", { key: "on", onChange: ["set"] }),
       ]),
       on: {
-        async add(s, by) { s.n += by; await mako.storage.setItem({ key: "n", value: String(s.n) }); },
-        set(s, on) { s.on = on; },
+        async add(s, ctx, by) { s.n += by; await mako.storage.setItem({ key: "n", value: String(s.n) }); },
+        set(s, ctx, on) { s.on = on; },
       },
     });
-    mako.commands.register("go", () => { mako.blocks.state("ui").n += 10; });
+    mako.commands.register("go", async () => {
+      const {value} = await mako.storage.getItem({key:"n"});
+      await mako.storage.setItem({key:"n",value:String(Number(value || 0)+10)});
+      mako.blocks.reload("ui");
+    });
   },
 };`
 
@@ -216,11 +221,11 @@ func TestOpenURLOnlyForTheUser(t *testing.T) {
 	r := newRig(t, testLimits, nil)
 	r.write("p", map[string]string{ManifestName: manifest("p", nil, ""), "main.js": `let mako; export default { activate(m) { mako = m;
 		m.blocks.register("ui", { state: { err: "" },
-			async load(s) { try { await mako.commands.runCommand({ id: "mako.openUrl", arg: "https://example.com/x" }) } catch (e) { s.err = e.message } },
+			async load(s) { try { await mako.window.openUrl({ url: "https://example.com/x" }) } catch (e) { s.err = e.message } },
 			render: (s, ui) => ui.column([ui.text("err " + s.err), ui.button("Open", { key: "open", onTap: ["open"] })]),
-			on: { open: () => mako.commands.runCommand({ id: "mako.openUrl", arg: "https://example.com/run/1" }) } }) } }`})
+			on: { open: (s,ctx) => ctx.window.openUrl({ url: "https://example.com/run/1" }) } }) } }`})
 	w := r.watch("plugin:p/ui")
-	w.until("the refusal", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "only in answer") })
+	w.until("the refusal", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "gesture") })
 	done, err := r.event("plugin:p/ui", "/open", protocol.UiTap, "")
 	if err != nil {
 		t.Fatal(err)
@@ -332,8 +337,8 @@ export default {
         );
       },
       on: {
-        follow(s, target) { s.link = target; },
-        focus(s, nodeId) { s.selected = nodeId; },
+        follow(s, ctx, target) { s.link = target; },
+        focus(s, ctx, nodeId) { s.selected = nodeId; },
       },
     });
   },

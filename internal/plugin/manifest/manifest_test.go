@@ -1,7 +1,7 @@
 package manifest
 
 import (
-	"os"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -14,7 +14,7 @@ func testManifest(id string, perms []string, extra string) string {
 	return `id = "` + id + `"
 version = "0.1.0"
 publisher = "test"
-api = 1
+api = 2
 entry = "main.js"
 permissions = [` + strings.Join(q, ", ") + `]
 
@@ -29,10 +29,11 @@ title = "Go"
 }
 
 func TestExampleManifest(t *testing.T) {
-	data, err := os.ReadFile("../../../examples/plugins/ci-status/plugin.toml")
-	if err != nil {
-		t.Fatal(err)
-	}
+	data := []byte(testManifest("ci-status", []string{"net:api.github.com", "storage", "sessions:read"}, `
+[contributes.settings]
+repo = { type = "string" }
+token = { type = "secret" }
+`))
 	m, err := ParseManifest(data)
 	if err != nil {
 		t.Fatal(err)
@@ -67,8 +68,8 @@ on = { type = "boolean", default = true }
 	cases := map[string]struct{ manifest, want string }{
 		"unknown key":       {"extra = 1\n" + good, "unknown keys"},
 		"unknown table key": {swap(`title = "Test"`, "title = \"Test\"\ncolor = \"#f00\""), "unknown keys"},
-		"wrong type":        {swap(`api = 1`, `api = "1"`), ""},
-		"api":               {swap(`api = 1`, `api = 2`), "api 2 is not supported"},
+		"wrong type":        {swap(`api = 2`, `api = "1"`), ""},
+		"api":               {swap(`api = 2`, `api = 3`), "api 3 is not supported"},
 		"id":                {swap(`id = "good"`, `id = "Good"`), "id"},
 		"id dots":           {swap(`id = "good"`, `id = "../good"`), "id"},
 		"mako id":           {swap(`id = "good"`, `id = "mako-core"`), "mako's own"},
@@ -78,7 +79,7 @@ on = { type = "boolean", default = true }
 		"entry abs":         {swap(`entry = "main.js"`, `entry = "/main.js"`), "entry"},
 		"entry not js":      {swap(`entry = "main.js"`, `entry = "main.sh"`), "entry"},
 		"entry unclean":     {swap(`entry = "main.js"`, `entry = "./main.js"`), "entry"},
-		"exec":              {swap(`"storage"`, `"exec"`), "exec is not granted"},
+		"exec":              {swap(`"storage"`, `"exec"`), "not one mako knows"},
 		"bare net":          {swap(`"storage"`, `"net"`), "names its host"},
 		"net ip":            {swap(`"net:api.github.com"`, `"net:140.82.112.6"`), "IP address"},
 		"net localhost":     {swap(`"net:api.github.com"`, `"net:localhost"`), "host name"},
@@ -167,7 +168,7 @@ b = { type = "string", scope = "session" }
 	bundledRaw := `id = "mako-git"
 version = "1.0.0"
 publisher = "mako"
-api = 1
+api = 2
 entry = "main.js"
 permissions = ["git:read", "git:write", "forge:read"]
 
@@ -187,5 +188,42 @@ hidden = true
 	}
 	if bm.Blocks[0].Scope != "folder" || bm.Blocks[0].Chrome != BlockChromeToolbar || !bm.Blocks[0].Hidden {
 		t.Fatalf("bundled block = %+v", bm.Blocks[0])
+	}
+}
+
+func TestLegacyManifestPreflight(t *testing.T) {
+	_, err := ParseManifest([]byte("api = 1\nremoved_v1_field = true"))
+	var legacy *LegacyAPIError
+	if !errors.As(err, &legacy) || legacy.Got != 1 || legacy.Want != 2 {
+		t.Fatalf("legacy diagnostic: %v", err)
+	}
+}
+
+func TestManifestEventDeclarations(t *testing.T) {
+	good := testManifest("listener", []string{"sessions:read"}, `
+[[contributes.events]]
+id="feed"
+topics=["session.*"]
+optional=true
+wake=true
+filter.sessions=["s1","s2"]
+`)
+	m, err := ParseManifest([]byte(good))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.Events) != 1 || !m.Events[0].Optional || len(m.Events[0].Filter.Sessions) != 2 {
+		t.Fatalf("event declaration: %+v", m.Events)
+	}
+	for _, tc := range []struct{ from, to string }{
+		{"sessions:read", "storage"}, {"session.*", "session.unknown"}, {"session.*", "job.unknown"}, {"filter.sessions", "filter.bogus"}, {`"s1","s2"`, `"["`},
+	} {
+		raw := strings.Replace(good, tc.from, tc.to, 1)
+		if tc.to == `"["` {
+			raw = strings.Replace(raw, "filter.sessions", "filter.path_globs", 1)
+		}
+		if _, err := ParseManifest([]byte(raw)); err == nil {
+			t.Errorf("accepted %s", raw)
+		}
 	}
 }

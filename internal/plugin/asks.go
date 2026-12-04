@@ -14,18 +14,11 @@ import (
 
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin/hostapi"
-	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/uiblock"
 )
 
-// The kinds of event that tell a plugin how an agent question went; it need
-// not subscribe to them.
 const (
-	EventAgentAskStarted = "agentAskStarted"
-	EventAgentAnswered   = "agentAnswered"
-	EventAgentAskFailed  = "agentAskFailed"
-
 	maxAskPromptBytes = 96 << 10
 	maxAskSchema      = 16 << 10
 	maxAskOutput      = 64 << 10
@@ -116,7 +109,7 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 	if strings.TrimSpace(prompt) == "" || len(prompt) > maxAskPromptBytes || !utf8.ValidString(prompt) {
 		return nil, fmt.Errorf("a prompt is text of 1 to %d KiB", maxAskPromptBytes>>10)
 	}
-	format := strings.ToLower(strings.TrimSpace(req.GetFormat()))
+	format := enumText(req.GetFormat(), "ANSWER_FORMAT_")
 	if format == "" {
 		format = "text"
 	}
@@ -201,7 +194,7 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 			r.abandon(ask.id)
 			return nil, err
 		}
-		return &hostapi.AskAgentResponse{RequestId: ask.id}, nil
+		return &hostapi.AskAgentResponse{JobId: ask.id}, nil
 	}
 
 	p.pendingMu.Lock()
@@ -219,23 +212,7 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 
 	p.m.cfg.Log.Info("plugin asks to question an agent", "plugin", p.id, "agent", ask.q.Agent, "profile", ask.q.Profile, "root", ask.q.Root)
 	p.status(func() {})
-	return &hostapi.AskAgentResponse{RequestId: ask.id, Asked: true}, nil
-}
-
-func (h *host) AgentsCancelAsk(ctx context.Context, req *hostapi.CancelAskRequest) (*hostapi.CancelAskResponse, error) {
-	r := jobRegistryFor(h.p)
-	if err := r.checkCaller(ctx); err != nil {
-		return nil, err
-	}
-	r.mu.Lock()
-	j := r.active[req.GetRequestId()]
-	found := j != nil && j.Kind == JobKindAgentAsk && r.authorized(j)
-	waiting := found && r.cancelLocked(j, "the ask was canceled")
-	r.mu.Unlock()
-	if waiting {
-		h.p.status(func() {})
-	}
-	return &hostapi.CancelAskResponse{Found: found}, nil
+	return &hostapi.AskAgentResponse{JobId: ask.id}, nil
 }
 
 // projectRoot returns the project and resolved folder path; when root is "",
@@ -274,11 +251,7 @@ func (p *plugin) startAskJob(ask *agentAsk, notifyStarted bool) error {
 		p.pendingMu.Unlock()
 		return fmt.Errorf("at most %d agent questions may run or wait at once", maxPluginAsks)
 	}
-	var started func()
-	if notifyStarted {
-		started = func() { p.tellAskStarted(ask) }
-	}
-	if !jobRegistryFor(p).startWithNotice(ask.id, started) {
+	if !jobRegistryFor(p).markRunning(ask.id) {
 		p.pendingMu.Unlock()
 		return context.Canceled
 	}
@@ -288,17 +261,6 @@ func (p *plugin) startAskJob(ask *agentAsk, notifyStarted bool) error {
 
 	go p.runAsk(ask, jobCtx, cancel)
 	return nil
-}
-
-func (p *plugin) tellAskStarted(ask *agentAsk) {
-	ev := &hostapi.SessionEvent{
-		Kind:      EventAgentAskStarted,
-		RequestId: ask.id,
-		Tag:       ask.tag,
-		Agent:     ask.q.Agent,
-		Profile:   ask.q.Profile,
-	}
-	p.deliver(ev, hostapi.PermAgentsAsk)
 }
 
 func (p *plugin) delAskJob(id string) {
@@ -348,27 +310,11 @@ func (p *plugin) runAsk(ask *agentAsk, ctx context.Context, cancel context.Cance
 	}
 	trimmed, truncated := cut(out, maxAskOutput)
 	p.m.cfg.Log.Info("plugin asked an agent", "plugin", p.id, "agent", ask.q.Agent, "profile", ask.q.Profile, "root", ask.q.Root, "ms", elapsed)
-	ev := &hostapi.SessionEvent{
-		Kind:      EventAgentAnswered,
-		RequestId: ask.id,
-		Tag:       ask.tag,
-		Output:    trimmed,
-		Truncated: truncated,
-		ElapsedMs: elapsed,
-	}
-	p.finishSessionJob(ev, &v2.AgentAskResult{Output: trimmed, Truncated: truncated, ElapsedMs: elapsed}, nil, hostapi.PermAgentsAsk)
+	p.finishJob(ask.id, &hostapi.AgentAskResult{Output: trimmed, Truncated: truncated, ElapsedMs: elapsed}, nil)
 }
 
 func (p *plugin) tellAskFailed(ask *agentAsk, code, why string, elapsed uint32) {
-	ev := &hostapi.SessionEvent{
-		Kind:      EventAgentAskFailed,
-		RequestId: ask.id,
-		Tag:       ask.tag,
-		Code:      code,
-		Error:     why,
-		ElapsedMs: elapsed,
-	}
-	p.finishSessionJob(ev, nil, legacyJobError(code, why), hostapi.PermAgentsAsk)
+	p.finishJob(ask.id, nil, jobError(code, why))
 }
 
 type cancelReason uint8

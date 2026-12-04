@@ -16,6 +16,7 @@ const maxTitle = pluginmanifest.MaxTitle
 
 // Manifest is a plugin's plugin.toml, checked.
 type Manifest = pluginmanifest.Manifest
+type LegacyAPIError = pluginmanifest.LegacyAPIError
 
 // ToolDecl is an MCP tool a manifest contributes to running agents.
 type ToolDecl = pluginmanifest.ToolDecl

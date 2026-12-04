@@ -3,10 +3,13 @@ package plugin
 import (
 	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -33,7 +36,7 @@ func (p *plugin) reload() {
 	if err != nil {
 		p.m.cfg.Log.Warn("plugin did not load", "plugin", p.id, "err", err)
 		p.status(func() {
-			p.loadErr, p.read = err.Error(), true
+			p.loadErr, p.read = err, true
 			p.stale = prev != nil
 		})
 		return
@@ -41,14 +44,18 @@ func (p *plugin) reload() {
 	if prev != nil && next.sum == prev.sum {
 		// The files were touched, or put back as they are running: there
 		// is nothing to start again.
-		p.status(func() { p.loadErr, p.stale = "", false })
+		p.status(func() { p.loadErr, p.stale = nil, false })
+		return
+	}
+	if err := p.configureSubscriptions(next.man); err != nil {
+		p.status(func() { p.loadErr, p.read, p.stale = err, true, prev != nil })
 		return
 	}
 	wasRunning := p.rt != nil
 	p.cancelPending(cancelReload)
 	p.sleep("its folder changed")
 	p.status(func() {
-		p.v, p.loadErr, p.stale, p.failErr, p.read = next, "", false, "", true
+		p.v, p.loadErr, p.stale, p.failErr, p.read = next, nil, false, "", true
 		p.syncInstancesLocked()
 	})
 	p.failures, p.renderFailures = 0, 0
@@ -69,9 +76,10 @@ func (p *plugin) reload() {
 		// The newer version does not start: the last that did runs on.
 		p.m.cfg.Log.Warn("plugin's new version did not start; the last runs on", "plugin", p.id, "err", err)
 		p.status(func() {
-			p.v, p.loadErr, p.stale, p.failErr = prev, err.Error(), true, ""
+			p.v, p.loadErr, p.stale, p.failErr = prev, err, true, ""
 			p.syncInstancesLocked()
 		})
+		_ = p.configureSubscriptions(prev.man)
 		_ = p.ensure()
 	}
 	p.showAll()
@@ -90,7 +98,7 @@ func (p *plugin) wasmCacheDir() string {
 func (p *plugin) check(v *version) error {
 	b := newBudget(p.m.ctx, p.m.lim.CPU, p.m.lim.Wall)
 	defer b.release()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(context.Context, string, []byte) ([]byte, error) {
+	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(context.Context, string, []byte, string) ([]byte, error) {
 		return nil, errors.New("the plugin is being checked")
 	})
 	if err != nil {
@@ -168,15 +176,22 @@ func (p *plugin) ensure() error {
 	v := p.current()
 	b, finish := p.newInvocationBudget(false)
 	gen := p.openRuntimeData()
-	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(ctx context.Context, method string, req []byte) ([]byte, error) {
+	rt, err := startPluginRuntime(b, v, p.m.lim, p.wasmCacheDir(), p.bundled, func(ctx context.Context, method string, req []byte, token string) ([]byte, error) {
 		if tokenFromContext(ctx) == nil {
 			return nil, &HostError{Code: ErrCanceled, Message: "missing host invocation", Cause: context.Canceled}
 		}
-		return p.bridgeForGen(gen, ctx, method, req)
+		return p.bridgeForGen(gen, ctx, method, req, token)
 	})
 	if err == nil {
 		p.rt = rt
-		_, err = rt.invoke(b, "activate")
+		var out string
+		out, err = rt.invoke(b, "activate")
+		if err == nil {
+			out, err = p.applyEffects(b, "", out)
+			if j, ok := rt.(*jsRuntime); ok && err == nil {
+				err = json.Unmarshal([]byte(out), &j.eventBlocks)
+			}
+		}
 	}
 	finish()
 	if err = classify(b, err); err != nil {
@@ -242,6 +257,16 @@ func (p *plugin) closeRuntime() {
 	p.dataMu.Lock()
 	p.dataGen++
 	p.stopAllGitWatches()
+	if b := p.mailbox; b != nil {
+		b.mu.Lock()
+		for id := range b.subs {
+			if strings.HasPrefix(id, "block:") {
+				delete(b.subs, id)
+			}
+		}
+		b.mu.Unlock()
+	}
+	p.pendingReloads = nil
 	p.dataMu.Unlock()
 }
 
@@ -268,9 +293,21 @@ func (p *plugin) sleep(why string) {
 		targets = append(targets, saveTarget{key: key, id: in.id, stateKey: runtimeStateKey(in.scopeKey, in.instID)})
 	}
 	p.mu.Unlock()
+	_, component := p.rt.(*wasmComponentRuntime)
+	if component {
+		targets = []saveTarget{{}}
+	}
 	for _, t := range targets {
-		if s, err := p.invoke("save", false, t.id, t.stateKey); err == nil && len(s) <= maxSavedState && s != "null" {
-			p.saved[t.key] = s
+		if s, err := p.invoke("save", false, t.id, t.stateKey); err == nil && s != "null" {
+			size := len(s)
+			if component {
+				size = base64.StdEncoding.DecodedLen(len(s)) - strings.Count(s, "=")
+			}
+			if size > maxSavedState {
+				p.m.cfg.Log.Warn("plugin block state exceeds sleep limit", "plugin", p.id, "block", t.id, "bytes", size, "limit", maxSavedState)
+			} else {
+				p.saved[t.key] = s
+			}
 		}
 		if p.rt == nil {
 			return // saving went over a limit

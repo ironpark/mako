@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/uiblock"
@@ -20,7 +21,41 @@ import (
 
 // APIVersion is the Host API version this build carries out; a manifest's
 // api must be it.
-const APIVersion = 1
+const APIVersion = 2
+
+type LegacyAPIError struct{ Got, Want int }
+
+func (e *LegacyAPIError) Error() string {
+	return fmt.Sprintf("legacy plugin API %d: this host requires api = %d", e.Got, e.Want)
+}
+
+type EventDecl struct {
+	ID       string      `toml:"id"`
+	Topics   []string    `toml:"topics"`
+	Filter   EventFilter `toml:"filter"`
+	Wake     bool        `toml:"wake"`
+	Optional bool        `toml:"optional"`
+}
+
+type EventFilter struct {
+	Scopes    []string `toml:"scopes"`
+	Nodes     []string `toml:"nodes"`
+	Projects  []string `toml:"projects"`
+	Sessions  []string `toml:"sessions"`
+	PathGlobs []string `toml:"path_globs"`
+}
+
+// ExpandTopics resolves exact names and namespace wildcards against the SDK.
+func ExpandTopics(pattern string) []string {
+	var matches []string
+	for topic := range hostapi.Topics {
+		if pattern == topic || strings.HasSuffix(pattern, ".*") && strings.HasPrefix(topic, strings.TrimSuffix(pattern, "*")) {
+			matches = append(matches, topic)
+		}
+	}
+	slices.Sort(matches)
+	return matches
+}
 
 // ManifestName is a plugin folder's manifest.
 const ManifestName = "plugin.toml"
@@ -39,6 +74,7 @@ type Manifest struct {
 	API         int
 	Entry       string   // the entry module, relative to the folder
 	Permissions []string // as written, each checked
+	Events      []EventDecl
 	Blocks      []BlockDecl
 	Commands    []CommandDecl
 	Tools       []ToolDecl
@@ -159,7 +195,8 @@ type rawManifest struct {
 	Entry       string   `toml:"entry"`
 	Permissions []string `toml:"permissions"`
 	Contributes struct {
-		Block []struct {
+		Events []EventDecl `toml:"events"`
+		Block  []struct {
 			ID     string   `toml:"id"`
 			Title  string   `toml:"title"`
 			Icon   string   `toml:"icon"`
@@ -212,6 +249,12 @@ func parseManifest(data []byte, bundled bool) (*Manifest, error) {
 	if len(data) > MaxManifest {
 		return nil, fmt.Errorf("%s is over %d KiB", ManifestName, MaxManifest>>10)
 	}
+	var header struct {
+		API int `toml:"api"`
+	}
+	if _, err := toml.Decode(string(data), &header); err == nil && header.API == 1 {
+		return nil, &LegacyAPIError{Got: 1, Want: APIVersion}
+	}
 	var raw rawManifest
 	md, err := toml.NewDecoder(bytes.NewReader(data)).Decode(&raw)
 	if err != nil {
@@ -244,6 +287,37 @@ func parseManifest(data []byte, bundled bool) (*Manifest, error) {
 	}
 	if m.Permissions, err = checkPermissions(raw.Permissions); err != nil {
 		return nil, err
+	}
+	ids := map[string]bool{}
+	for _, decl := range raw.Contributes.Events {
+		if !partID.MatchString(decl.ID) || ids[decl.ID] {
+			return nil, fmt.Errorf("invalid or duplicate event subscription id %q", decl.ID)
+		}
+		ids[decl.ID] = true
+		if len(decl.Topics) == 0 {
+			return nil, fmt.Errorf("event subscription %q requires topics", decl.ID)
+		}
+		for _, pattern := range decl.Topics {
+			names := ExpandTopics(pattern)
+			if len(names) == 0 {
+				return nil, fmt.Errorf("unknown event topic %q", pattern)
+			}
+			for _, name := range names {
+				meta := hostapi.Topics[name]
+				if meta.Permission != "none" && !slices.Contains(m.Permissions, meta.Permission) {
+					return nil, fmt.Errorf("event %s requires permission %s", name, meta.Permission)
+				}
+				if decl.Wake && !meta.WakeAllowed {
+					return nil, fmt.Errorf("event %s cannot wake a plugin", name)
+				}
+			}
+		}
+		for _, glob := range decl.Filter.PathGlobs {
+			if _, err := path.Match(glob, ""); err != nil {
+				return nil, fmt.Errorf("invalid event path glob %q: %w", glob, err)
+			}
+		}
+		m.Events = append(m.Events, decl)
 	}
 	if len(raw.Contributes.Block) > maxBlocks {
 		return nil, fmt.Errorf("more than %d blocks", maxBlocks)

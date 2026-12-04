@@ -12,8 +12,8 @@ import (
 // error's message; an empty message is no parameter, or no value.
 func genWIT(a *api) []byte {
 	var b strings.Builder
-	b.WriteString("// " + a.header() + "\n\n")
-	fmt.Fprintf(&b, "package %s;\n\n", a.WITPackage())
+	b.WriteString("// " + generatedHeader + "\n\n")
+	fmt.Fprintf(&b, "package %s;\n\n", WITPackage)
 
 	b.WriteString("/// The records and enums the Host API's functions take and give.\ninterface types {\n")
 	for i, e := range a.enums {
@@ -68,11 +68,8 @@ func genWIT(a *api) []byte {
 		prefixed(&b, "", "/// ", s.doc)
 		fmt.Fprintf(&b, "interface %s {\n", witIdent(kebab(s.short)))
 		uses := s.uses()
-		errType := "string"
-		if a.Version == V2 {
-			errType = "host-error"
-			uses = append(uses, errType)
-		}
+		errType := "host-error"
+		uses = append(uses, errType)
 		if len(uses) > 0 {
 			idents := make([]string, len(uses))
 			for i, u := range uses {
@@ -105,17 +102,13 @@ func genWIT(a *api) []byte {
 		b.WriteString("}\n")
 	}
 
-	if a.Version == V2 {
-		b.WriteString(guestInterface)
-	}
+	b.WriteString(guestInterface)
 	b.WriteString("\n/// What a plugin's component imports: the whole Host API. The host\n")
 	b.WriteString("/// refuses at run time the calls the plugin has no permission for.\nworld plugin {\n")
 	for _, s := range a.services {
 		fmt.Fprintf(&b, "  import %s;\n", witIdent(kebab(s.short)))
 	}
-	if a.Version == V2 {
-		b.WriteString("  export guest;\n")
-	}
+	b.WriteString("  export guest;\n")
 	b.WriteString("}\n")
 	return []byte(b.String())
 }

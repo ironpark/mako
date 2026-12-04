@@ -60,12 +60,10 @@ export default {
     m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("x") });
     m.commands.register("go", async () => {
       const r = await mako.layout.patchLayout({ ops: JSON.stringify([{ op: "resize", id: "sidebar", size: 300 }]) });
-      await note("asked " + r.asked);
+      await note("asked " + ((await mako.jobs.get(r.jobId)).job.status === "pending-approval"));
     });
-  },
-  on: {
-    layoutChanged: (e) => note("changed " + e.document + " " + e.revision),
-    layoutRefused: (e) => note("refused " + e.error),
+    m.events.on("job.completed", async ({payload:e}) => note("changed " + e.result.value.document + " " + e.result.value.revision));
+    m.events.on("job.failed", async ({payload:e}) => note("refused " + e.error.message));
   },
 };`
 

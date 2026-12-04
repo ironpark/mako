@@ -2,6 +2,8 @@ package plugin
 
 import (
 	"context"
+	"crypto/rand"
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"time"
 )
 
@@ -31,6 +33,7 @@ type invocationContext struct {
 type invocationKey struct{}
 
 type invocationToken struct {
+	secret string
 	p      *plugin
 	record invocationContext
 }
@@ -62,24 +65,12 @@ func (p *plugin) bindInvocation(ctx context.Context, record invocationContext) (
 	return p.bindInvocationLocked(ctx, record)
 }
 
-// directWindowInvocation adapts trusted Go v1 calls made outside an actor
-// entry. An unbound context can never borrow or replace a live guest token.
-func (p *plugin) directWindowInvocation(ctx context.Context) (context.Context, func(), error) {
-	p.effectMu.Lock()
-	defer p.effectMu.Unlock()
-	if p.invocations.active != nil {
-		return nil, nil, &HostError{Code: ErrPermissionDenied, Message: "missing window invocation"}
-	}
-	ctx, revoke := p.bindInvocationLocked(ctx, invocationContext{MountKey: p.activeInstance, PeerOrigin: p.peerOrigin})
-	return ctx, revoke, nil
-}
-
 func (p *plugin) bindInvocationLocked(ctx context.Context, record invocationContext) (context.Context, func()) {
 	p.invocations.nextID++
 	record.ID = p.invocations.nextID
 	record.InstallID, record.AuthEpoch = p.currentInstallID(), p.currentAuthEpoch()
 	record.PeerOrigin = record.PeerOrigin || IsPeerOrigin(ctx)
-	token := &invocationToken{p: p, record: record}
+	token := &invocationToken{p: p, record: record, secret: rand.Text()}
 	p.invocations.active, p.invocations.intents = token, 0
 	return context.WithValue(ctx, invocationKey{}, token), func() {
 		p.effectMu.Lock()
@@ -158,7 +149,7 @@ func checkGesture(ctx context.Context, policy GesturePolicy) error {
 // runtimes. Their bridges pause its CPU clock while the host is doing work.
 func (p *plugin) newInvocationBudget(gesture bool) (*budget, func()) {
 	p.effectMu.Lock()
-	p.effects = nil // a v1 caller may have had no response to drain (e.g. load)
+	p.effects = nil // a callback may have had no response to drain (e.g. load)
 	record := invocationContext{Gesture: gesture, PeerOrigin: p.peerOrigin, Background: p.inBackground, MountKey: p.activeInstance}
 	p.effectMu.Unlock()
 	p.mu.Lock()
@@ -173,4 +164,26 @@ func (p *plugin) newInvocationBudget(gesture bool) (*budget, func()) {
 		revoke()
 		b.release()
 	}
+}
+
+func guestToken(ctx context.Context) string {
+	if t := tokenFromContext(ctx); t != nil {
+		return t.secret
+	}
+	return ""
+}
+
+func (g pluginGrants) Gesture(ctx context.Context, token string) hostapi.GesturePolicy {
+	t := tokenFromContext(ctx)
+	if t == nil || t.p != g.p || token != t.secret {
+		return hostapi.GesturePolicy_GESTURE_NONE
+	}
+	in, ok := invocationFromContext(ctx)
+	if !ok || !in.Gesture {
+		return hostapi.GesturePolicy_GESTURE_NONE
+	}
+	if in.PeerOrigin {
+		return hostapi.GesturePolicy_GESTURE_ANY
+	}
+	return hostapi.GesturePolicy_GESTURE_LOCAL
 }

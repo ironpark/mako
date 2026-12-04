@@ -146,7 +146,6 @@ func (d *Daemon) startPlugins(ctx context.Context, dir string) (done <-chan stru
 		defer close(ch)
 		var wg sync.WaitGroup
 		wg.Go(func() { d.store.Run(ctx) })
-		wg.Go(func() { d.feedPluginEvents(ctx) })
 		d.plugins.Run(ctx)
 		wg.Wait()
 	}()

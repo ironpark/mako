@@ -197,7 +197,6 @@ type Manager struct {
 	plugins       map[string]*plugin
 	workerMu      sync.Mutex // orders worker registration against shutdown
 	wg            sync.WaitGroup
-	events        eventFeed
 	lifecycleSink atomic.Pointer[lifecycleSink]
 	watchersOnce  sync.Once
 	watchers      *watcherRegistry
@@ -343,7 +342,6 @@ func (m *Manager) scan() {
 		p.quit()
 	}
 	if len(gone) > 0 {
-		m.subsChanged()
 		m.cfg.Changed()
 	}
 }

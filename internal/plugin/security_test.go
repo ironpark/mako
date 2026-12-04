@@ -44,29 +44,29 @@ func healthy(t *testing.T, r *rig) {
 func TestCallsWithoutPermissionAreRefused(t *testing.T) {
 	r := newRig(t, testLimits, nil)
 	cases := map[string]string{
-		"storage":          `await mako.storage.setItem({ key: "k", value: "v" })`,
-		"db":               `await mako.db.query({ sql: "SELECT 1" })`,
-		"db:sync":          `await mako.db.syncEnable({ table: "items" })`,
-		"fs:data":          `await mako.datafs.listData({})`,
-		"sessions:read":    `await mako.sessions.listSessions()`,
-		"net":              `await mako.http.fetch({ url: "https://api.github.com/" })`,
-		"exec":             `await mako.exec.runProcess({ argv: ["sh"] })`,
+		"storage":       `await mako.storage.setItem({ key: "k", value: "v" })`,
+		"db":            `await mako.db.query({ sql: "SELECT 1" })`,
+		"db:sync":       `await mako.db.syncEnable({ table: "items" })`,
+		"fs:data":       `await mako.datafs.listData({})`,
+		"sessions:read": `await mako.sessions.listSessions()`,
+		"net":           `await mako.http.fetch({ url: "https://api.github.com/" })`,
+
 		"secrets":          `await mako.secrets.getSecret({ name: "x" })`,
 		"secrets-set":      `await mako.secrets.setSecret({ name: "x", value: "v" })`,
 		"fs:project":       `await mako.files.listProjects({})`,
 		"fs:project:write": `await mako.files.writeFile({ project: "p", root: "/", path: "x", text: "x" })`,
 		"transcript":       `await mako.sessions.readTranscript({ sessionId: "s1" })`,
-		"subscribe":        `await mako.sessions.subscribe({ events: ["sessionStarted"] })`,
-		"sessions:write":   `await mako.messages.sendMessage({ sessionId: "s1", text: "hi" })`,
-		"start":            `await mako.messages.startAgent({ agent: "claude", project: "p", root: "/", prompt: "x" })`,
-		"layout:write":     `await mako.layout.patchLayout({ ops: "[]" })`,
+
+		"sessions:write": `await mako.messages.sendMessage({ sessionId: "s1", text: "hi" })`,
+		"start":          `await mako.messages.startAgent({ agent: "claude", project: "p", root: "/", prompt: "x" })`,
+		"layout:write":   `await mako.layout.patchLayout({ ops: "[]" })`,
 	}
 	for perm, call := range cases {
 		id := "p" + strings.NewReplacer(":", "").Replace(perm)
 		r.write(id, map[string]string{ManifestName: manifest(id, nil, ""), "main.js": block(call+`; s.msg = "got through"`, `ui.text(s.msg)`)})
 		w := r.watch("plugin:" + id + "/ui")
 		tree := w.until("the refusal", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool { return hasText(n, "error:") })
-		if !hasText(tree, "needs") || hasText(tree, "got through") {
+		if !hasText(tree, "requires") || hasText(tree, "got through") {
 			t.Errorf("%s: %v", perm, texts(tree))
 		}
 	}
@@ -100,7 +100,7 @@ func TestRunawayPluginsAreStopped(t *testing.T) {
 	run(r, map[string]runaway{
 		"loop":        {`for (;;) {}`, `ui.text("x")`, "ran longer"},
 		"render-loop": {``, `(() => { for (;;) {} })()`, "ran longer"},
-		"busy-host":   {`for (;;) { await mako.log.write({ message: "x" }) }`, `ui.text("x")`, "ran longer"},
+		"busy-host":   {`for (;;) { await mako.log.write({level:"info", message: "x" }) }`, `ui.text("x")`, "ran longer"},
 	})
 	healthy(t, r)
 	// Going over the memory or the stack, with time enough that a slow
