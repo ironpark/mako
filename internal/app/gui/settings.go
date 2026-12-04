@@ -579,7 +579,7 @@ func daemonSettings(m *model) ggui.Widget {
 		card(
 			row(T("Link over IVNP"), T("Daemons link to each other over IVNP (LAN direct, IVNP overlay, optional I2P fallback, and an optional dedicated mesh) and let in those whose keys they have (Settings ▸ Access). Off, this node has no peers."),
 				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.P2P }), "").Name(T("Link over IVNP"))),
-			row(T("Network participation"), T("How much this node contributes to the IVNP and I2P overlays: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill)."),
+			row(T("Network participation"), T("How much this node contributes to the IVNP overlay: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill)."),
 				widget.Row(
 					widget.Box(ui.Slider(participationBinding, 0, 3).Step(1).Name(T("Network participation"))).Width(150),
 					widget.Box(ggui.View(m.Host, func(d hostDraft) ggui.Widget {
