@@ -16,7 +16,6 @@ const sidecarTokenFile = "sidecar.token"
 
 type sidecarPush = agentcli.SidecarPush
 type sidecarAck = agentcli.SidecarAck
-type sidecarFrame = agentcli.SidecarFrame
 
 type agySidecarClient struct {
 	conn   net.Conn

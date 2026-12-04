@@ -23,10 +23,6 @@ func readHookToken(socket, session string) string {
 	return agentcli.ReadHookToken(socket, session)
 }
 
-func readAgentToken(socket, session string) string {
-	return agentcli.ReadAgentToken(socket, session)
-}
-
 func runHook(args []string, stdin io.Reader, out io.Writer) {
 	helper.RunHook(args, stdin, out)
 }

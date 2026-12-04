@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -46,9 +45,6 @@ func ensureTestCoreBinary(t *testing.T) string {
 		}
 		testCoreDir = dir
 		bin := filepath.Join(dir, "mako-core")
-		if runtime.GOOS == "windows" {
-			bin += ".exe"
-		}
 		cmd := exec.Command("go", "build", "-o", bin, "github.com/ironpark/mako/cmd/mako-core")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			testCoreErr = fmt.Errorf("go build ./cmd/mako-core: %w\n%s", err, out)
@@ -73,10 +69,6 @@ func newTestShimSpawner(t *testing.T, onMeta func(shimwire.Metadata)) (Spawner, 
 }
 
 func TestShimSpawnerStartDetachReattachAndClose(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell PTY test")
-	}
-
 	var (
 		metaMu sync.Mutex
 		meta   shimwire.Metadata
@@ -189,10 +181,6 @@ func TestShimSpawnerStartDetachReattachAndClose(t *testing.T) {
 }
 
 func TestAttachShimClientLingeredExited(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell PTY test")
-	}
-
 	var (
 		metaMu sync.Mutex
 		meta   shimwire.Metadata
@@ -288,10 +276,6 @@ func TestAttachShimClientLingeredExited(t *testing.T) {
 }
 
 func TestShimRestartReplacesChildProcess(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell PTY test")
-	}
-
 	sp, _ := newTestShimSpawner(t, nil)
 	s, err := Start(Spec{
 		ID:      "shim-restart",
@@ -331,10 +315,6 @@ func TestShimRestartReplacesChildProcess(t *testing.T) {
 }
 
 func TestShimIdleAndReadBuffering(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix shell PTY test")
-	}
-
 	bin := ensureTestCoreBinary(t)
 	runDir := t.TempDir()
 	t.Cleanup(func() {

@@ -117,8 +117,10 @@ func (p *mockProc) kill() {
 func (p *mockProc) wait() int64             { return <-p.exitCh }
 func (p *mockProc) idle() bool              { return p.isIdle }
 func (p *mockProc) endOutput(time.Duration) {}
-func (p *mockProc) sweepsInternally() bool  { return true }
-func (p *mockProc) outputSeq() uint64       { return p.seq.Load() }
+func (p *mockProc) sweepsInternally() bool { return true }
+func (p *mockProc) outputSeq() uint64      { return p.seq.Load() }
+func (p *mockProc) readSeq() uint64        { return p.seq.Load() }
+func (p *mockProc) transportLost() bool    { return false }
 
 func (p *mockProc) sendCheckpoint(seq uint64, cols, rows, cellW, cellH uint16, title string, vt []byte) error {
 	cp := checkpointCall{

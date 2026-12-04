@@ -665,12 +665,6 @@ func TestAgySidecarEOFTeardown(t *testing.T) {
 	})
 }
 
-type noopSidecarDeliverer struct{}
-
-func (noopSidecarDeliverer) DeliverMessage(context.Context, string, string, string, map[string]string) error {
-	return nil
-}
-
 func TestServeAgentCLIDoesNotLeakGoroutines(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	project := t.TempDir()

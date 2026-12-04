@@ -250,7 +250,6 @@ type acpBridge struct {
 	terms         map[acp1.TerminalID]*acpManagedTerminal
 	releasedTerms map[acp1.TerminalID]acpTerminalSnapshot
 	releasedOrder []acp1.TerminalID
-	nextTerm      int
 }
 
 // Daemon bridge registry helpers.
