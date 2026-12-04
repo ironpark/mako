@@ -415,10 +415,10 @@ manual relay server is required; a team can also run its own overlay, a
   1-hop relays (disabling direct shortcut probes and cross-network LAN
   roaming) to avoid revealing your IP to peers over the overlay.
 - `p2p.participation` (default `"light"` on desktops): controls transit
-  tunnel contribution on `ivnp_net` and `i2p` (`"off"`, `"light"` capped at
-  32 transit tunnels and 1 MiB/s per overlay network, `"warm"`, or
-  `"contributor"`). Mobile clients always run outbound-only with zero
-  transit participation.
+  tunnel contribution on `ivnp_net` only (`"off"`, `"light"` capped at
+  32 transit tunnels and 1 MiB/s, `"warm"`, or `"contributor"`). Public `i2p`
+  fallback never contributes transit, and mobile clients always run
+  outbound-only with zero transit participation.
 
 Legacy `p2p.relays` entries and `/p2p/` multiaddrs in `peers` are ignored
 with a one-time warning on startup; replace them with `.b32.i2p` addresses

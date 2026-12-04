@@ -759,17 +759,29 @@ func TestLightParticipationTransitLimits(t *testing.T) {
 			if err != nil {
 				t.Fatalf("buildRouterAndDestConfig: %v", err)
 			}
+			wantI2PPart := ivnp.ParticipationOnDemand
+			if tc.mobile {
+				wantI2PPart = ivnp.ParticipationClient
+			}
 			seen := 0
 			for _, nc := range rCfg.Networks {
-				if nc.Name != ivnp.NetworkNameIVNP && nc.Name != "i2p" {
-					continue
-				}
-				seen++
-				if nc.Participation != tc.wantPart {
-					t.Errorf("%s Participation = %v, want %v", nc.Name, nc.Participation, tc.wantPart)
-				}
-				if nc.TransitLimits != tc.wantLimits {
-					t.Errorf("%s TransitLimits = %+v, want %+v", nc.Name, nc.TransitLimits, tc.wantLimits)
+				switch nc.Name {
+				case ivnp.NetworkNameIVNP:
+					seen++
+					if nc.Participation != tc.wantPart {
+						t.Errorf("%s Participation = %v, want %v", nc.Name, nc.Participation, tc.wantPart)
+					}
+					if nc.TransitLimits != tc.wantLimits {
+						t.Errorf("%s TransitLimits = %+v, want %+v", nc.Name, nc.TransitLimits, tc.wantLimits)
+					}
+				case ivnp.NetworkNamePublicI2P:
+					seen++
+					if nc.Participation != wantI2PPart {
+						t.Errorf("%s Participation = %v, want %v", nc.Name, nc.Participation, wantI2PPart)
+					}
+					if nc.TransitLimits != (ivnp.TransitLimits{}) {
+						t.Errorf("%s TransitLimits = %+v, want zero", nc.Name, nc.TransitLimits)
+					}
 				}
 			}
 			if seen != 2 {

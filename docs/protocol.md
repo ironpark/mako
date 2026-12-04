@@ -1413,9 +1413,10 @@ manual relay configuration is needed.
 }
 ```
 
-`p2p.participation` accepts `"off"`, `"light"` (default, capped at 32
-transit tunnels and 1 MiB/s per overlay network), `"warm"`, or
-`"contributor"`. `p2p.disabled` leaves a daemon without peers. Legacy
+`p2p.participation` applies to `ivnp_net` only and accepts `"off"`, `"light"`
+(default, capped at 32 transit tunnels and 1 MiB/s), `"warm"`, or
+`"contributor"`; the public `i2p` fallback never contributes transit or
+floodfill (`ParticipationOnDemand` on desktops, `ParticipationClient` on mobile). `p2p.disabled` leaves a daemon without peers. Legacy
 `p2p.relay` (`true`, when `p2p.participation` is unset) maps to
 `"contributor"`; legacy `p2p.relays` entries are ignored with a startup
 warning.

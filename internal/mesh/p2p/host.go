@@ -228,7 +228,7 @@ type Config struct {
 	I2PFallback bool
 	// RelayedOnly disables 0-hop direct paths on ivnp_net and isolates ivnp_net from lan roaming.
 	RelayedOnly bool
-	// Participation controls overlay transit contribution on ivnp_net and i2p:
+	// Participation controls overlay transit contribution on ivnp_net:
 	// "off", "light", "warm", or "contributor".
 	Participation string
 	// Mesh joins a self-hosted dedicated IVNP network, nil for none.
@@ -969,15 +969,14 @@ func (h *Host) buildRouterAndDestConfig(ident *ivnp.Identity, cleanup *[]func())
 	dialLegs = append(dialLegs, ivnp.DialLeg{Network: ivnp.NetworkNameIVNP, After: 0})
 
 	// 4. Optional public I2P fallback ("i2p", netId=2).
+	// Public I2P is strictly fallback-only and never contributes transit or floodfill.
 	if cfg.I2PFallback {
-		i2pOpts := []ivnp.NetworkOption{
-			ivnp.WithParticipation(overlayPart),
+		i2pPart := ivnp.ParticipationOnDemand
+		if cfg.Mobile {
+			i2pPart = ivnp.ParticipationClient
 		}
-		if overlayPart == ivnp.ParticipationLight {
-			i2pOpts = append(i2pOpts, ivnp.WithTransitLimits(ivnp.TransitLimits{
-				MaxTunnels:         lightMaxTransitTunnels,
-				MaxBandwidthBytesS: lightMaxTransitBandwidthBytesS,
-			}))
+		i2pOpts := []ivnp.NetworkOption{
+			ivnp.WithParticipation(i2pPart),
 		}
 		if cfg.Mobile {
 			i2pOpts = append(i2pOpts,
