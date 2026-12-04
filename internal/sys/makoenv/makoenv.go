@@ -19,7 +19,7 @@ const EnvHome = "MAKO_HOME"
 // Dir returns the mako configuration directory, honoring MAKO_HOME.
 func Dir() (string, error) {
 	if custom := os.Getenv(EnvHome); custom != "" {
-		return custom, nil
+		return filepath.Clean(custom), nil
 	}
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -61,6 +61,7 @@ func RunDir(dir string) (string, error) {
 			return "", err
 		}
 	}
+	dir = filepath.Clean(dir)
 	run := filepath.Join(dir, "run")
 	if len(run) > maxSocketPath {
 		sum := sha256.Sum256([]byte(dir))
@@ -74,7 +75,17 @@ func RunDir(dir string) (string, error) {
 	if err := os.MkdirAll(run, 0o700); err != nil {
 		return "", err
 	}
-	// One that someone else made first is refused here.
+	fi, err := os.Lstat(run)
+	if err != nil {
+		return "", err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 || !fi.IsDir() {
+		return "", fmt.Errorf("makoenv: run dir %q must be a real directory", run)
+	}
+	if err := verifyRunDirOwner(run, fi); err != nil {
+		return "", err
+	}
+	// One that someone else made first is refused above; enforce private mode.
 	if err := os.Chmod(run, 0o700); err != nil {
 		return "", err
 	}

@@ -255,17 +255,12 @@ func uploadMakodBinary(ctx context.Context, h config.SSHHost, controlPath, local
 	}
 	defer f.Close()
 
-	// Stop any older ~/.mako-ssh daemon so replacing the binary is clean and the
-	// next reconnect starts the updated binary, then stream atomically into place.
+	// Stream the binary to a sibling temp file and atomically replace it via mv.
 	script := fmt.Sprintf(`set -e
 _dst=%s
 %s
 _dir="$(dirname -- "$_dst")"
 mkdir -p -- "$_dir"
-if [ -S "$HOME/.mako-ssh/run/daemon.sock" ]; then
-  pkill -f "$_dst" >/dev/null 2>&1 || true
-  rm -f "$HOME/.mako-ssh/run/daemon.sock"
-fi
 _tmp="${_dst}.tmp.$$"
 trap 'rm -f "$_tmp"' EXIT
 cat > "$_tmp"

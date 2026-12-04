@@ -107,6 +107,9 @@ func SpawnDetachedDaemon(ctx context.Context, selfExe, addr string) error {
 func spawnDetachedDaemonProcess(ctx context.Context, selfExe, addr string) (int, error) {
 	prog, args := daemonCommand(selfExe)
 	if prog == "" {
+		if runtime.GOOS == "darwin" {
+			return 0, errors.New("makod executable not found beside mako-gui, in ~/.mako/bin, on PATH, or in ~/Applications/Mako.app or /Applications/Mako.app")
+		}
 		return 0, errors.New("makod executable not found beside mako-gui, in ~/.mako/bin, or on PATH")
 	}
 	res, err := daemonctl.Start(ctx, daemonctl.StartOptions{

@@ -195,6 +195,9 @@ func FindExecutable(opts StartOptions) (string, []string, error) {
 			}
 		}
 	}
+	if runtime.GOOS == "darwin" {
+		return "", nil, errors.New("could not find makod executable beside this app, in ~/.mako/bin, on PATH, or in ~/Applications/Mako.app or /Applications/Mako.app")
+	}
 	return "", nil, errors.New("could not find makod executable beside this app, in ~/.mako/bin, or on PATH")
 }
 
