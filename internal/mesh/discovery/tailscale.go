@@ -182,8 +182,9 @@ func (t *Tailscale) tailnetHosts(ctx context.Context) ([]string, error) {
 	var status struct {
 		MagicDNSSuffix string `json:"MagicDNSSuffix"`
 		Peer           map[string]struct {
-			DNSName string `json:"DNSName"`
-			Online  bool   `json:"Online"`
+			DNSName      string   `json:"DNSName"`
+			TailscaleIPs []string `json:"TailscaleIPs"`
+			Online       bool     `json:"Online"`
 		} `json:"Peer"`
 	}
 	if err := json.Unmarshal(body, &status); err != nil {
@@ -191,10 +192,19 @@ func (t *Tailscale) tailnetHosts(ctx context.Context) ([]string, error) {
 	}
 	hosts := make([]string, 0, len(status.Peer))
 	for _, peer := range status.Peer {
-		if !peer.Online || peer.DNSName == "" {
+		if !peer.Online {
 			continue
 		}
-		hosts = append(hosts, trimDot(peer.DNSName))
+		if host := trimDot(peer.DNSName); host != "" {
+			hosts = append(hosts, host)
+			continue
+		}
+		for _, ip := range peer.TailscaleIPs {
+			if ip != "" {
+				hosts = append(hosts, ip)
+				break
+			}
+		}
 	}
 	return hosts, nil
 }
