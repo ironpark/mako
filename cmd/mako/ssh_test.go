@@ -63,8 +63,13 @@ exec /bin/sh -c "$*"
 			t.Fatalf("ssh test: %v", err)
 		}
 
-		fakeMakod := filepath.Join(t.TempDir(), "makod")
+		fakeBinDir := t.TempDir()
+		fakeMakod := filepath.Join(fakeBinDir, "makod")
 		if err := os.WriteFile(fakeMakod, []byte("#!/bin/sh\necho 'makod 0.9.0-cli'\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		fakeCore := filepath.Join(fakeBinDir, "mako-core")
+		if err := os.WriteFile(fakeCore, []byte("#!/bin/sh\necho 'mako-core 0.9.0-cli'\n"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		dest := filepath.Join(t.TempDir(), "bin", "makod")
@@ -73,6 +78,9 @@ exec /bin/sh -c "$*"
 		}
 		if _, err := os.Stat(dest); err != nil {
 			t.Fatalf("installed makod missing at %q: %v", dest, err)
+		}
+		if _, err := os.Stat(filepath.Join(filepath.Dir(dest), "mako-core")); err != nil {
+			t.Fatalf("installed mako-core missing next to %q: %v", dest, err)
 		}
 	}
 

@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ironpark/mako/internal/agent/procscope"
 )
 
 // Closing a session ends what its agent left running, however it hid from
@@ -19,23 +21,23 @@ func TestClosingEndsWhatTheAgentStarted(t *testing.T) {
 	}
 	leader := s.proc.pid()
 	deadline := time.Now().Add(3 * time.Second)
-	for len(swept(s.scope, leader)) < 2 && time.Now().Before(deadline) {
+	for len(procscope.Swept(s.scope, leader)) < 2 && time.Now().Before(deadline) {
 		time.Sleep(50 * time.Millisecond)
 	}
-	found := swept(s.scope, leader)
+	found := procscope.Swept(s.scope, leader)
 	if len(found) < 2 {
 		_ = s.Close()
 		t.Fatalf("%d of the session's processes found", len(found))
 	}
 	_ = s.Close()
 	deadline = time.Now().Add(3 * sweepStep)
-	for len(swept(s.scope, leader)) > 0 && time.Now().Before(deadline) {
+	for len(procscope.Swept(s.scope, leader)) > 0 && time.Now().Before(deadline) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	if pids := swept(s.scope, leader); len(pids) > 0 {
+	if pids := procscope.Swept(s.scope, leader); len(pids) > 0 {
 		t.Fatalf("left running: %v", pids)
 	}
-	if swept("other", os.Getpid()) != nil {
+	if procscope.Swept("other", os.Getpid()) != nil {
 		t.Fatal("another session's processes found")
 	}
 }
@@ -71,7 +73,6 @@ while [ ! -e '` + ready + `' ]; do sleep 0.05; done; printf bye; exit 3`
 }
 
 func TestHasEntry(t *testing.T) {
-	want := []byte("MAKO_SCOPE=a\x00")
 	for _, c := range []struct {
 		block string
 		has   bool
@@ -81,7 +82,7 @@ func TestHasEntry(t *testing.T) {
 		{"XMAKO_SCOPE=a\x00", false},
 		{"MAKO_SCOPE=ab\x00", false},
 	} {
-		if got := hasEntry([]byte(c.block), want); got != c.has {
+		if got := procscope.HasEnvEntry([]byte(c.block), "MAKO_SCOPE=a"); got != c.has {
 			t.Errorf("%q: %v, want %v", c.block, got, c.has)
 		}
 	}

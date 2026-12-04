@@ -34,6 +34,15 @@ const (
 	ACPVersion2    = spec.ACPVersion2
 )
 
+// ACP transport modes for ACPSettings.Transport.
+const (
+	ACPTransportStdio    = spec.ACPTransportStdio
+	ACPTransportHTTP     = spec.ACPTransportHTTP
+	ACPTransportWS       = spec.ACPTransportWS
+	ACPTransportUnix     = spec.ACPTransportUnix
+	ACPTransportUnixHTTP = spec.ACPTransportUnixHTTP
+)
+
 // Sandbox modes shared by Agent and Profile configuration.
 const (
 	SandboxOff          = spec.SandboxOff
@@ -177,11 +186,12 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	if !ok {
 		return Launch{}, fmt.Errorf("unknown agent %q", name)
 	}
-	if len(a.Command) == 0 {
-		return Launch{}, fmt.Errorf("agent %q has an empty command", name)
-	}
 	if err := a.ValidateProtocol(); err != nil {
 		return Launch{}, fmt.Errorf("agent %q: %w", name, err)
+	}
+	remoteACP := a.IsRemoteACP()
+	if len(a.Command) == 0 && !remoteACP {
+		return Launch{}, fmt.Errorf("agent %q has an empty command", name)
 	}
 	var p Profile
 	if profile != "" {
@@ -189,9 +199,13 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 			return Launch{}, fmt.Errorf("agent %q has no profile %q", name, profile)
 		}
 	}
-	path, err := findProgram(a.Command[0])
-	if err != nil {
-		return Launch{}, fmt.Errorf("agent %q: %w", name, err)
+	var path string
+	if !remoteACP {
+		var err error
+		path, err = findProgram(a.Command[0])
+		if err != nil {
+			return Launch{}, fmt.Errorf("agent %q: %w", name, err)
+		}
 	}
 	var merged map[string]string
 	lookup := func(name string) string {
@@ -262,6 +276,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 		profileArgs, _ = LiftYoloArgs(name, profileArgs)
 	}
 	var effectivePerm, effectiveSandbox string
+	var err error
 	if profile != "" {
 		effectivePerm = p.EffectivePermission(name, a)
 		effectiveSandbox, err = p.EffectiveSandbox(a)
@@ -280,19 +295,22 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 		}
 	}
 
-	command := append([]string{path}, a.Command[1:]...)
-	var combinedArgs []string
-	if profile != "" && p.ReplaceArgs {
-		combinedArgs = profileArgs
-	} else {
-		combinedArgs = slices.Concat(agentArgs, profileArgs)
-	}
-	for _, arg := range combinedArgs {
-		command = append(command, expand(arg, lookup))
-	}
-	if !isACP {
-		command = append(command, modelArgs(name, path, effectiveModel)...)
-		command = append(command, effortArgs(name, path, effectiveEffort)...)
+	var command []string
+	if len(a.Command) > 0 {
+		command = append([]string{path}, a.Command[1:]...)
+		var combinedArgs []string
+		if profile != "" && p.ReplaceArgs {
+			combinedArgs = profileArgs
+		} else {
+			combinedArgs = slices.Concat(agentArgs, profileArgs)
+		}
+		for _, arg := range combinedArgs {
+			command = append(command, expand(arg, lookup))
+		}
+		if !isACP {
+			command = append(command, modelArgs(name, path, effectiveModel)...)
+			command = append(command, effortArgs(name, path, effectiveEffort)...)
+		}
 	}
 
 	launch := Launch{ContextServers: p.ContextServers,
@@ -350,7 +368,9 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 			fastDriver.WithFast(&launch.Launch, *effectiveFast)
 		}
 	}
-	launch.Command = append(launch.Command, reqArgs...)
+	if !remoteACP {
+		launch.Command = append(launch.Command, reqArgs...)
+	}
 	return launch, nil
 }
 

@@ -263,7 +263,10 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	// Step 2: Quiesce & stop old live session FIRST so it cannot write to main
 	// while the snapshot and transfer run.
 	if hasLive {
-		endSwitchClose := d.stopLiveSessionForTransition(sessionID, live)
+		endSwitchClose, err := d.stopLiveSessionForTransition(sessionID, live)
+		if err != nil {
+			return nil, err
+		}
 		defer endSwitchClose()
 	}
 
@@ -621,8 +624,19 @@ func (d *Daemon) sweepPendingPromotions(ctx context.Context) {
 	}
 	var items []sweepItem
 	d.sessionMu.Lock()
+	var occupied []string
+	// A quarantined session can still be writing into its checkout.
+	for _, e := range d.saved {
+		if e.Intent != "" {
+			occupied = append(occupied, e.Info.GetProject(), e.Info.GetWorktree().GetPath())
+		}
+	}
 	for id, entry := range d.saved {
 		if entry.PendingPromotion == nil {
+			continue
+		}
+		target := canonicalWorktreePath(entry.PendingPromotion.WorktreePath)
+		if slices.ContainsFunc(occupied, func(p string) bool { return pathMatchesWorktree(p, target) }) {
 			continue
 		}
 		applied := entry.Info.GetWorktree().GetPath() != "" &&

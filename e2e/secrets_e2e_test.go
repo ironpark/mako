@@ -265,7 +265,8 @@ func TestSecretsNoPlaintext(t *testing.T) {
 			t.Fatalf("%s: servers given: %v", agent, err)
 		}
 		srv := servers["canary-srv"]
-		if filepath.Base(srv.Command) != "makod" || len(srv.Args) != 3 || srv.Args[0] != "agent-mcp-exec" || srv.Args[2] != "canary-srv" {
+		base := filepath.Base(srv.Command)
+		if (base != "makod" && base != "mako-core" && !strings.HasPrefix(base, "mako-core-")) || len(srv.Args) != 3 || srv.Args[0] != "agent-mcp-exec" || srv.Args[2] != "canary-srv" {
 			t.Errorf("%s: canary-srv is given as %q %q, not the agent-mcp-exec launcher", agent, srv.Command, srv.Args)
 		}
 		if _, leaked := srv.Env["E2E_TOKEN"]; leaked {

@@ -482,7 +482,7 @@ func saveBar(m *model) ggui.Widget {
 	return widget.Row(
 		widget.Expanded(note),
 		ggui.If(canRestart, func() ggui.Widget {
-			return ui.Button(T("Restart daemon"), func() { m.guardStop(m.restartLocalDaemon) }).Outline()
+			return ui.Button(T("Restart daemon"), m.restartLocalDaemon).Outline()
 		}),
 		ui.Button(T("Revert"), m.revertHost).Outline().BindDisabled(ggui.Not(dirty)),
 		ui.Button(T("Save"), m.saveHost).BindDisabled(ggui.Not(dirty)),
@@ -529,8 +529,8 @@ func daemonSettings(m *model) ggui.Widget {
 		if localExt && !s.Starting {
 			if conn.OK && !s.Stopped {
 				actions = widget.Row(
-					ui.Button(T("Restart"), func() { m.guardStop(m.restartExternal) }).Outline(),
-					ui.Button(T("Stop"), func() { m.guardStop(m.stopExternal) }).Outline(),
+					ui.Button(T("Restart"), m.restartExternal).Outline(),
+					ui.Button(T("Stop"), m.guardStop).Outline(),
 				).Gap(8)
 			} else {
 				actions = ui.Button(T("Start"), m.startExternal)

@@ -13,7 +13,9 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -334,7 +336,7 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 		return nil
 	})
 	t.Cleanup(func() { SetDetachedDaemonSpawner(prevSpawn) })
-	prevStop := SetDetachedDaemonStopper(func(_ context.Context, _ string) error {
+	prevStop := SetDetachedDaemonStopper(func(context.Context, daemonctl.StopOptions) error {
 		stops.Add(1)
 		bg.stop()
 		return nil
@@ -363,7 +365,7 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 		return len(ggui.Peek(m.Sessions)) == 1 && ggui.Peek(m.Sessions)[0].GetState() == protocol.StateRunning
 	})
 
-	m.guardStop(m.stopExternal)
+	m.guardStop()
 	if got := ggui.Peek(m.Confirmation).Title; got != T("Stop the daemon?") {
 		t.Fatalf("confirmation title = %q, want %q", got, T("Stop the daemon?"))
 	}
@@ -389,6 +391,93 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 	})
 }
 
+func TestDaemonSettingsSessionChoices(t *testing.T) {
+	for _, tc := range []struct {
+		name, button, choice string
+		live, kill, restart  bool
+	}{
+		{name: "restart", button: "Restart", live: true, restart: true},
+		{name: "restart after saving", button: "Restart daemon", live: true, restart: true},
+		{name: "cancel stop", button: "Stop", live: true, choice: "Cancel"},
+		{name: "detach", button: "Stop", live: true, choice: "Stop daemon only (keep sessions)"},
+		{name: "close", button: "Stop", live: true, choice: "Stop daemon and close sessions", kill: true},
+		{name: "no local sessions", button: "Stop"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("MAKO_HOME", t.TempDir())
+			m := newModel(config.Default(), "")
+			addr := m.externalAddr()
+			m.DaemonState.Set(daemonState{Mode: "external", Addr: addr})
+			m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local"}})
+			node := "peer"
+			if tc.live {
+				node = "local"
+			}
+			m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: node, State: protocol.StateRunning}})
+
+			var stops, starts atomic.Int32
+			var kill atomic.Bool
+			prevStop := SetDetachedDaemonStopper(func(_ context.Context, opts daemonctl.StopOptions) error {
+				kill.Store(opts.KillSessions)
+				stops.Add(1)
+				return nil
+			})
+			t.Cleanup(func() { SetDetachedDaemonStopper(prevStop) })
+			prevSpawn := SetDetachedDaemonSpawner(func(context.Context, string) error {
+				starts.Add(1)
+				return nil
+			})
+			t.Cleanup(func() { SetDetachedDaemonSpawner(prevSpawn) })
+
+			p := ggui.ProbeBuilder(func() ggui.Widget {
+				return widget.Stack(daemonSettings(m), confirmDialog(m))
+			}, ggui.Sz(1200, 1600))
+			defer p.Close()
+			m.post = p.Post
+			click := func(label string) {
+				t.Helper()
+				button, ok := p.Semantics().Find(ggui.RoleButton, T(label))
+				if !ok {
+					t.Fatalf("missing button %q", label)
+				}
+				p.Click(button.Rect.Center())
+			}
+			click(tc.button)
+			if tc.choice != "" {
+				if c := ggui.Peek(m.Confirmation); c.Title != T("Stop the daemon?") || c.Safe {
+					t.Fatalf("expected destructive stop confirmation, got %q (safe=%t)", c.Title, c.Safe)
+				}
+				if ggui.Peek(m.DaemonState).Starting || stops.Load() != 0 {
+					t.Fatal("daemon operation started before confirmation")
+				}
+				click(tc.choice)
+			}
+			if got := ggui.Peek(m.Confirmation).Title; got != "" {
+				t.Fatalf("unexpected open confirmation %q", got)
+			}
+			if tc.choice == "Cancel" {
+				if ggui.Peek(m.DaemonState).Starting || stops.Load() != 0 {
+					t.Fatal("cancel started a daemon operation")
+				}
+				return
+			}
+			probeUntil(t, p, "daemon operation", func() bool {
+				return stops.Load() > 0 && !ggui.Peek(m.DaemonState).Starting
+			})
+			if stops.Load() != 1 || kill.Load() != tc.kill {
+				t.Errorf("stop calls=%d killSessions=%t, want 1 and %t", stops.Load(), kill.Load(), tc.kill)
+			}
+			var wantStarts int32
+			if tc.restart {
+				wantStarts = 1
+			}
+			if starts.Load() != wantStarts || ggui.Peek(m.DaemonState).Stopped == tc.restart {
+				t.Errorf("starts=%d stopped=%t, want restart=%t", starts.Load(), ggui.Peek(m.DaemonState).Stopped, tc.restart)
+			}
+		})
+	}
+}
+
 func TestDetachedDaemonImplicitFallbackBlockedInTests(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	prevSpawn := SetDetachedDaemonSpawner(nil)
@@ -400,7 +489,7 @@ func TestDetachedDaemonImplicitFallbackBlockedInTests(t *testing.T) {
 	if err := startDetachedDaemonWith(t.Context(), addr, nil); !errors.Is(err, errTestDetachedDaemonSpawnBlocked) {
 		t.Fatalf("startDetachedDaemonWith(nil) err = %v, want %v", err, errTestDetachedDaemonSpawnBlocked)
 	}
-	if err := stopDetachedDaemon(t.Context(), addr); !errors.Is(err, errTestDetachedDaemonStopBlocked) {
+	if err := stopDetachedDaemon(t.Context(), addr, false); !errors.Is(err, errTestDetachedDaemonStopBlocked) {
 		t.Fatalf("stopDetachedDaemon(nil) err = %v, want %v", err, errTestDetachedDaemonStopBlocked)
 	}
 }

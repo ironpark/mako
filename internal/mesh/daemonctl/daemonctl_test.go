@@ -3,6 +3,8 @@ package daemonctl
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -15,7 +17,11 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/mesh/daemonlock"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/shimwire"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // TestDaemonHelper runs an actual mako daemon when invoked as a helper
@@ -146,6 +152,202 @@ func TestStartInspectStopRestart(t *testing.T) {
 	if st.Running || st.Reachable || st.LockHeld {
 		t.Fatalf("expected stopped status after Stop, got %+v", st)
 	}
+}
+
+// TestStopProtocolHelper serves a controlled daemon revision in a separate
+// process so the PID fallback exercises real signals and OS lock release.
+func TestStopProtocolHelper(t *testing.T) {
+	mode := os.Getenv("MAKO_TEST_STOP_MODE")
+	if mode == "" {
+		return
+	}
+	lock, err := daemonlock.LockDir("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lock.Release()
+	addr, err := config.SocketPath(lock.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := transport.Listen(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	revision := int64(protocol.RevisionSessionShim)
+	if mode == "old" {
+		revision--
+	}
+	for {
+		conn, err := ln.Accept()
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := transport.NewStream(conn)
+		if _, err := s.Recv(); err != nil {
+			s.Close()
+			continue
+		}
+		if err := s.Send(protocol.TypeWelcome, "", &protocol.Welcome{Node: &protocol.Node{Revision: revision}}); err != nil {
+			t.Fatal(err)
+		}
+		req, err := s.Recv()
+		if err != nil { // Dial's initial greeting has no request.
+			s.Close()
+			continue
+		}
+		if req.Type() != protocol.TypeShutdownDaemon || req.GetShutdownDaemon() == nil {
+			t.Fatalf("unexpected request %v", req)
+		}
+		kill := req.GetShutdownDaemon().GetKillSessions()
+		if err := os.WriteFile(filepath.Join(lock.Dir(), "request"), []byte(fmt.Sprint(kill)), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		switch mode {
+		case "old", "reject":
+			// Dropping the request simulates an RPC failure.
+		default:
+			var n uint32
+			if kill && mode != "stuck" {
+				n = 3
+			}
+			if err := s.Send(protocol.TypeShutdownDaemonResult, "", &protocol.ShutdownDaemonResult{ClosedSessions: n}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		s.Close()
+		if mode == "accept" {
+			return
+		}
+	}
+}
+
+func TestStopShutdownPaths(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		mode        string
+		kill, force bool
+		closed      int
+	}{
+		{"rpcKeep", "accept", false, false, 0},
+		{"rpcClose", "accept", true, false, 3},
+		{"oldRevision", "old", true, false, 1},
+		{"failedRPC", "reject", true, false, 1},
+		{"forceAfterRPC", "stuck", true, true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+			defer cancel()
+			// RPC success leaves the fake shim to the daemon. Fallback closes it.
+			installTestShim(t, dir)
+			exe, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			start, err := Start(ctx, StartOptions{Dir: dir, Binary: exe, Args: []string{"-test.run=^TestStopProtocolHelper$"},
+				Environ: append(os.Environ(), "MAKO_HOME="+dir, "MAKO_TEST_STOP_MODE="+tc.mode)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if owner, ok := daemonlock.LockPID(dir); ok && owner == start.PID {
+					_ = terminatePID(owner, true)
+				}
+			}()
+			res, err := StopWithResult(ctx, StopOptions{Dir: dir, Force: tc.force, KillSessions: tc.kill})
+			if err != nil || !res.Stopped || res.ClosedSessions != tc.closed || daemonlock.DirLockHeld(dir) {
+				t.Fatalf("StopWithResult = (%+v, %v), want stopped with %d closed and lock released", res, err, tc.closed)
+			}
+			request, err := os.ReadFile(filepath.Join(dir, "request"))
+			if tc.mode == "old" {
+				if !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("old daemon received shutdown RPC: %q, %v", request, err)
+				}
+			} else if err != nil || string(request) != fmt.Sprint(tc.kill) {
+				t.Fatalf("shutdown request = %q, %v, want %t", request, err, tc.kill)
+			}
+		})
+	}
+}
+
+func TestStopWithoutDaemon(t *testing.T) {
+	dir := t.TempDir()
+	installTestShim(t, dir)
+	for _, kill := range []bool{false, true} {
+		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+		res, err := StopWithResult(ctx, StopOptions{Dir: dir, KillSessions: kill})
+		cancel()
+		wantClosed := 0
+		if kill {
+			wantClosed = 1
+		}
+		if err != nil || res.Stopped || res.ClosedSessions != wantClosed || daemonlock.DirLockHeld(dir) {
+			t.Fatalf("KillSessions=%t: StopWithResult = (%+v, %v), want daemon down, %d closed and lock released", kill, res, err, wantClosed)
+		}
+	}
+}
+
+// installTestShim serves AUTH and CLOSE from real metadata. Checking the lock
+// before replying verifies that a new makod cannot attach during cleanup.
+func installTestShim(t *testing.T, dir string) {
+	t.Helper()
+	runDir, err := config.RunDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runDir) })
+	meta := shimwire.Metadata{SessionID: "test", RunID: "0123456789abcdef", Token: "test-token"}
+	path, err := shimwire.MetadataPath(runDir, meta.SessionID, meta.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := shimwire.WriteMetadataAtomic(path, meta); err != nil {
+		t.Fatal(err)
+	}
+	addr, err := shimwire.SocketAddr(runDir, meta.SessionID, meta.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := shimwire.Listen(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	t.Cleanup(func() {
+		_ = ln.Close()
+		<-done
+	})
+	go func() {
+		defer close(done)
+		conn, err := ln.Accept()
+		if err != nil {
+			return // no direct cleanup on a successful RPC
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		frame, err := shimwire.ReadFrame(conn)
+		var auth shimwire.AuthPayload
+		if err != nil || frame.Type != shimwire.FrameAuth || json.Unmarshal(frame.Payload, &auth) != nil ||
+			auth.SessionID != meta.SessionID || auth.RunID != meta.RunID || auth.Token != meta.Token {
+			t.Errorf("incorrect shim authentication: %v", err)
+			return
+		}
+		if err := shimwire.WriteJSONFrame(conn, shimwire.FrameHello, shimwire.HelloPayload{}); err != nil {
+			t.Error(err)
+			return
+		}
+		frame, err = shimwire.ReadFrame(conn)
+		var closeReq shimwire.ClosePayload
+		if err != nil || frame.Type != shimwire.FrameClose || json.Unmarshal(frame.Payload, &closeReq) != nil || closeReq.GraceMS != 2000 {
+			t.Errorf("incorrect shim close request: %v", err)
+		}
+		if owner, ok := daemonlock.LockPID(dir); !ok || owner != os.Getpid() {
+			t.Errorf("cleanup lock owner = (%d, %t), want caller PID %d", owner, ok, os.Getpid())
+		}
+	}()
 }
 
 func TestTailAndFollowLog(t *testing.T) {

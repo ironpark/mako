@@ -1,10 +1,10 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
-	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -13,19 +13,19 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/helper"
 	"github.com/ironpark/mako/internal/agent/policy"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
-	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -53,42 +53,6 @@ var hookProgram string
 // program can be one, so the daemons it runs give their agents a hook;
 // without it they only watch the agents' open files.
 func HookMain() bool {
-	if len(os.Args) > 1 && os.Args[1] == agentMCPArg {
-		if err := runAgentMCP(os.Args[2:], os.Stdin, os.Stdout); err != nil {
-			fmt.Fprintln(os.Stderr, "mako agent MCP:", err)
-			os.Exit(1)
-		}
-		return true
-	}
-	if len(os.Args) > 1 && os.Args[1] == agentMCPExecArg {
-		if err := runAgentMCPExec(os.Args[2:], os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "mako agent-mcp-exec:", err)
-			os.Exit(1)
-		}
-		return true
-	}
-	if len(os.Args) > 1 && os.Args[1] == agentMsgArg {
-		os.Exit(runAgentMsg(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == agentSecretArg {
-		os.Exit(runAgentSecret(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == agentSecretAskpassArg {
-		os.Exit(runAgentSecretAskpass(os.Args[2:], os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == agentPluginArg {
-		os.Exit(runAgentPlugin(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == agentProjectArg {
-		os.Exit(runAgentProject(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == agySidecarArg {
-		if err := runAgySidecar(os.Args[2:], os.Stderr); err != nil {
-			fmt.Fprintln(os.Stderr, "mako agy-sidecar:", err)
-			os.Exit(1)
-		}
-		return true
-	}
 	if len(os.Args) > 1 && os.Args[1] == protocol.ArgSSHBridgeCheck {
 		return true
 	}
@@ -103,15 +67,7 @@ func HookMain() bool {
 		}
 		return true
 	}
-	if len(os.Args) > 1 && os.Args[1] == hookArg {
-		runHook(os.Args[2:], os.Stdin, os.Stdout)
-		return true
-	}
-	if len(os.Args) > 1 && os.Args[1] == clipArg {
-		os.Exit(runClip(os.Args[2:], os.Stdin, os.Stdout, os.Stderr))
-	}
-	if len(os.Args) > 1 && os.Args[1] == statusArg {
-		runStatusLine(os.Args[2:], os.Stdin, os.Stdout)
+	if helper.Dispatch(os.Args[1:]) {
 		return true
 	}
 	if exe, err := os.Executable(); err == nil {
@@ -132,76 +88,124 @@ const hookLimit = 1 << 20
 // session's own file.
 const hookTokenDir = "hook-tokens"
 
+// tokenFileKey returns the fixed-length filename key for session's token file.
+func tokenFileKey(session string) string {
+	sum := sha256.Sum256([]byte(session))
+	return hex.EncodeToString(sum[:16])
+}
+
+func ensureTokenDir(dir, subdir string) error {
+	tokens := filepath.Join(dir, subdir)
+	if err := os.MkdirAll(tokens, 0o700); err != nil {
+		return err
+	}
+	return os.Chmod(tokens, 0o700)
+}
+
+// gcTokenDir removes token files in dir/subdir not belonging to keepSessionIDs.
+// Passing nil removes all entries while keeping the directory intact.
+func gcTokenDir(dir, subdir string, keepSessionIDs map[string]bool) error {
+	if dir == "" {
+		return nil
+	}
+	tokens := filepath.Join(dir, subdir)
+	entries, err := os.ReadDir(tokens)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
+	}
+	keepKeys := make(map[string]bool, len(keepSessionIDs))
+	for id, keep := range keepSessionIDs {
+		if keep && id != "" {
+			keepKeys[tokenFileKey(id)] = true
+		}
+	}
+	for _, e := range entries {
+		if !keepKeys[e.Name()] {
+			_ = os.RemoveAll(filepath.Join(tokens, e.Name()))
+		}
+	}
+	return nil
+}
+
+// sessionTokens stores per-session 256-bit random hex tokens in memory.
+type sessionTokens struct {
+	mu     sync.Mutex
+	tokens map[string]string
+}
+
+func (t *sessionTokens) getOrCreate(session string) string {
+	if session == "" {
+		return ""
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if tok, ok := t.tokens[session]; ok && tok != "" {
+		return tok
+	}
+	var buf [32]byte
+	if _, err := rand.Read(buf[:]); err != nil {
+		panic(err)
+	}
+	tok := hex.EncodeToString(buf[:])
+	if t.tokens == nil {
+		t.tokens = map[string]string{}
+	}
+	t.tokens[session] = tok
+	return tok
+}
+
+func (t *sessionTokens) match(session, token string) bool {
+	if session == "" || token == "" {
+		return false
+	}
+	t.mu.Lock()
+	want := t.tokens[session]
+	t.mu.Unlock()
+	return want != "" && subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1
+}
+
+func (t *sessionTokens) delete(session string) {
+	if session == "" {
+		return
+	}
+	t.mu.Lock()
+	delete(t.tokens, session)
+	t.mu.Unlock()
+}
+
 // hookTokenFile is the file of session's hook token, for the hook socket
 // in the folder run: named for the session, whatever its ID holds.
 func hookTokenFile(run, session string) string {
-	sum := sha256.Sum256([]byte(session))
-	return filepath.Join(run, hookTokenDir, hex.EncodeToString(sum[:16]))
-}
-
-// readHookToken is session's hook token, for the hook socket at socket,
-// as the session's hooks read it; "" for none they can read.
-func readHookToken(socket, session string) string {
-	f, err := os.Open(hookTokenFile(filepath.Dir(socket), session))
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	b, _ := io.ReadAll(io.LimitReader(f, 256))
-	return strings.TrimSpace(string(b))
+	return filepath.Join(run, hookTokenDir, tokenFileKey(session))
 }
 
 // hookMessage is what a hook passes on: the session it runs in, its proof
 // that it runs there, when it ran, and the agent's own input to it. Kind
 // is statusArg for a status line's input, and "" for a hook's.
-type hookMessage struct {
-	Session string          `json:"session"`
-	Token   string          `json:"token,omitempty"`
-	Seq     int64           `json:"seq"`
-	Kind    string          `json:"kind,omitempty"`
-	Input   json.RawMessage `json:"input"`
-}
+type hookMessage = agentcli.HookMessage
 
-// sessionMAC is session's token under secret: what only a holder of the
-// secret, the daemon, makes, and what differs from session to session.
-func sessionMAC(secret []byte, session string) string {
-	mac := hmac.New(sha256.New, secret)
-	mac.Write([]byte(session))
-	return hex.EncodeToString(mac.Sum(nil))
-}
-
-// hookToken is what session's hook connections carry, given to it in its
-// hookTokenFile: of this daemon's secret, made new each time it starts, so
-// a process that cannot read that file, as a sandboxed one of another
-// session cannot, cannot report for the session.
+// hookToken returns session's 256-bit random hook token, generating and
+// storing one if not yet issued.
 func (d *Daemon) hookToken(session string) string {
-	return sessionMAC(d.hookSecret, session)
+	return d.hookTokens.getOrCreate(session)
 }
 
 // giveHookToken writes session's hook token to its file, for the hook
 // socket in d.hookRun, before the session starts. The token stays the same
-// for as long as the daemon runs, so a session started again finds it.
+// until removed on close, so a session started again finds it.
 func (d *Daemon) giveHookToken(session string) error {
-	path := hookTokenFile(d.hookRun, session)
-	f, err := os.CreateTemp(filepath.Dir(path), ".token-*") // only the user's to read
-	if err != nil {
-		return err
+	if d.hookRun == "" || session == "" {
+		return nil
 	}
-	_, err = f.WriteString(d.hookToken(session))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(f.Name(), path)
-	}
-	if err != nil {
-		_ = os.Remove(f.Name())
-	}
-	return err
+	return writeTokenFile(hookTokenFile(d.hookRun, session), d.hookToken(session))
 }
 
-// removeHookToken removes session's hook token file, if present.
+// removeHookToken removes session's hook token from memory and disk, if present.
 func (d *Daemon) removeHookToken(session string) {
+	d.hookTokens.delete(session)
 	if d.hookRun != "" && session != "" {
 		_ = os.Remove(hookTokenFile(d.hookRun, session))
 	}
@@ -209,8 +213,7 @@ func (d *Daemon) removeHookToken(session string) {
 
 // hookProven reports whether msg carries its session's own token.
 func (d *Daemon) hookProven(msg hookMessage) bool {
-	return msg.Session != "" && msg.Token != "" && len(d.hookSecret) > 0 &&
-		hmac.Equal([]byte(msg.Token), []byte(d.hookToken(msg.Session)))
+	return d.hookTokens.match(msg.Session, msg.Token)
 }
 
 // hookRefusalEvery is how often a refused hook connection is logged at
@@ -256,148 +259,14 @@ func clipped(s string) string {
 
 // hookReply answers a hook that asks for an approval: allow or deny, or ""
 // to leave the question to the agent's own prompt.
-type hookReply struct {
-	Decision string `json:"decision,omitempty"`
-	Message  string `json:"message,omitempty"`
-	// Output is the decision as the agent reads it, which the hook prints;
-	// a daemon before drivers sent the decision alone.
-	Output json.RawMessage `json:"output,omitempty"`
-}
+type hookReply = agentcli.HookReply
 
-// runHook is an agent's hook, run by the daemon's own program with the
-// daemon's hook socket as args[0]. It passes the agent's input on for the
-// session in MAKO_SESSION, with the token in its hookTokenFile that proves
-// it runs there. The agent waits on it, so it gives up quickly,
-// and it never fails: the daemon falls back to watching the agent's open
-// files. An approval waits for the daemon's answer, which it writes to out
-// as the agent's decision. An agent whose input does not name its event,
-// as agy's does not, names it in args[1].
-func runHook(args []string, stdin io.Reader, out io.Writer) {
-	seq := time.Now().UnixNano() // when the agent ran it, not when it arrives
-	session := os.Getenv("MAKO_SESSION")
-	if len(args) < 1 || len(args) > 2 || session == "" {
-		// An agent that hooks mako for good runs it outside sessions too,
-		// and may not like its input left unread.
-		_, _ = io.Copy(io.Discard, io.LimitReader(stdin, hookLimit))
-		return
+func (d *Daemon) bindHookTokenDir(dir string) error {
+	if err := ensureTokenDir(dir, hookTokenDir); err != nil {
+		return err
 	}
-	input, err := io.ReadAll(io.LimitReader(stdin, hookLimit))
-	if err != nil || !json.Valid(input) {
-		return
-	}
-	if len(args) == 2 {
-		if input, err = namedEvent(input, args[1]); err != nil {
-			return
-		}
-	}
-	var ev struct {
-		Event string `json:"hook_event_name"`
-		Seq   string `json:"mako_hook_seq"`
-	}
-	_ = json.Unmarshal(input, &ev)
-	// Extensions launch hook processes asynchronously. Preserve the event's
-	// production order even if those processes start in a different order.
-	if produced, err := strconv.ParseInt(ev.Seq, 10, 64); err == nil && produced > 0 {
-		seq = produced
-	}
-	conn, err := sendHook(args[0], hookMessage{Session: session, Token: readHookToken(args[0], session), Seq: seq, Input: input})
-	if err != nil {
-		return
-	}
-	defer conn.Close()
-	if startsTurn(ev.Event) {
-		// The turn waits for its checkpoint, which the daemon captures
-		// before it hangs up.
-		_ = conn.SetDeadline(time.Now().Add(turnWait))
-		_, _ = io.Copy(io.Discard, conn)
-		return
-	}
-	if ev.Event != "PermissionRequest" {
-		return
-	}
-	// The agent's own timeout bounds the wait.
-	_ = conn.SetDeadline(time.Time{})
-	var reply hookReply
-	if json.NewDecoder(conn).Decode(&reply) != nil || reply.Decision == "" {
-		return
-	}
-	if len(reply.Output) == 0 {
-		reply.Output = agent.PermissionReply(reply.Decision, reply.Message)
-	}
-	_, _ = out.Write(reply.Output)
-}
-
-// namedEvent is input with the event named in it, as the agents that name
-// it themselves do.
-func namedEvent(input []byte, event string) ([]byte, error) {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(input, &fields); err != nil {
-		return nil, err
-	}
-	if fields == nil {
-		fields = map[string]json.RawMessage{}
-	}
-	fields["hook_event_name"], _ = json.Marshal(event)
-	return json.Marshal(fields)
-}
-
-// sendHook passes msg on to the daemon at socket, giving up quickly, and
-// returns the connection its answer, if any, comes back on.
-func sendHook(socket string, msg hookMessage) (net.Conn, error) {
-	conn, err := net.DialTimeout("unix", socket, time.Second)
-	if err != nil {
-		return nil, err
-	}
-	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-	if err := json.NewEncoder(conn).Encode(msg); err != nil {
-		_ = conn.Close()
-		return nil, err
-	}
-	return conn, nil
-}
-
-// runStatusLine is an agent's status line, run by the daemon's own program
-// with the daemon's hook socket as args[0] and the agent as args[1], Claude
-// when a launch before drivers left it out. It passes the agent's state on
-// for the session in MAKO_SESSION, without waiting for an answer, and
-// prints the status line the user set in the agent's own settings, which
-// mako's takes the place of.
-func runStatusLine(args []string, stdin io.Reader, out io.Writer) {
-	name := "claude"
-	if len(args) > 1 {
-		name, args = args[1], args[:1]
-	}
-	input, err := io.ReadAll(io.LimitReader(stdin, hookLimit))
-	if err != nil {
-		return
-	}
-	sent := make(chan struct{})
-	go func() {
-		defer close(sent)
-		session := os.Getenv("MAKO_SESSION")
-		if len(args) != 1 || session == "" || !json.Valid(input) {
-			return
-		}
-		if conn, err := sendHook(args[0], hookMessage{Session: session, Token: readHookToken(args[0], session), Seq: time.Now().UnixNano(), Kind: statusArg, Input: input}); err == nil {
-			_ = conn.Close()
-		}
-	}()
-	if command := userStatusLine(name, input); command != "" {
-		cmd := shellCommand(command)
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(input), out, os.Stderr
-		_ = safeexec.Run(cmd)
-	}
-	<-sent
-}
-
-// userStatusLine is the status line the user set in the agent's own
-// settings, "" for none.
-func userStatusLine(agentName string, input []byte) string {
-	line, ok := agentreg.As[agent.StatusLine](agentName)
-	if !ok {
-		return ""
-	}
-	return line.UserStatusLine(input)
+	d.hookRun = dir
+	return nil
 }
 
 // listenHooks serves the hook socket in dir until ctx ends, setting
@@ -415,16 +284,11 @@ func (d *Daemon) listenHooks(ctx context.Context, dir string) {
 		return
 	}
 	context.AfterFunc(ctx, func() { _ = ln.Close() })
-	// The tokens a daemon that ran before gave are of its secret, which
-	// is gone: no session can use them.
-	tokens := filepath.Join(dir, hookTokenDir)
-	_ = os.RemoveAll(tokens)
-	if err := os.Mkdir(tokens, 0o700); err != nil {
+	if err := d.bindHookTokenDir(dir); err != nil {
 		d.log.Warn("hooks: no folder for the sessions' tokens", "err", err)
 		_ = ln.Close()
 		return
 	}
-	d.hookRun = dir
 	d.hookCommand = agentspec.CommandLine([]string{d.hookBinary, hookArg, path})
 	d.statusCommand = agentspec.CommandLine([]string{d.hookBinary, statusArg, path})
 	if d.clipTools, err = writeClipTools(dir, d.hookBinary, path); err != nil {

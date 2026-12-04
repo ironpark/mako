@@ -2152,6 +2152,96 @@ func (x *SSHHostInstallEvent) GetMethod() string {
 	return ""
 }
 
+// ShutdownDaemon requests graceful local daemon shutdown (Revision 67).
+// Accepted on local front-end streams only (!fromPeer).
+type ShutdownDaemon struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	KillSessions  bool                   `protobuf:"varint,1,opt,name=kill_sessions,json=killSessions,proto3" json:"kill_sessions,omitempty"` // false: Detach live sessions; true: Close all local sessions before exit
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ShutdownDaemon) Reset() {
+	*x = ShutdownDaemon{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShutdownDaemon) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShutdownDaemon) ProtoMessage() {}
+
+func (x *ShutdownDaemon) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShutdownDaemon.ProtoReflect.Descriptor instead.
+func (*ShutdownDaemon) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *ShutdownDaemon) GetKillSessions() bool {
+	if x != nil {
+		return x.KillSessions
+	}
+	return false
+}
+
+type ShutdownDaemonResult struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	ClosedSessions uint32                 `protobuf:"varint,1,opt,name=closed_sessions,json=closedSessions,proto3" json:"closed_sessions,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ShutdownDaemonResult) Reset() {
+	*x = ShutdownDaemonResult{}
+	mi := &file_mako_v2_mesh_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ShutdownDaemonResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ShutdownDaemonResult) ProtoMessage() {}
+
+func (x *ShutdownDaemonResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_mesh_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ShutdownDaemonResult.ProtoReflect.Descriptor instead.
+func (*ShutdownDaemonResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_mesh_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ShutdownDaemonResult) GetClosedSessions() uint32 {
+	if x != nil {
+		return x.ClosedSessions
+	}
+	return 0
+}
+
 var File_mako_v2_mesh_proto protoreflect.FileDescriptor
 
 const file_mako_v2_mesh_proto_rawDesc = "" +
@@ -2342,7 +2432,11 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\vremote_path\x18\x03 \x01(\tR\n" +
 	"remotePath\x12\x18\n" +
 	"\aversion\x18\x04 \x01(\tR\aversion\x12\x16\n" +
-	"\x06method\x18\x05 \x01(\tR\x06methodB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x06method\x18\x05 \x01(\tR\x06method\"5\n" +
+	"\x0eShutdownDaemon\x12#\n" +
+	"\rkill_sessions\x18\x01 \x01(\bR\fkillSessions\"?\n" +
+	"\x14ShutdownDaemonResult\x12'\n" +
+	"\x0fclosed_sessions\x18\x01 \x01(\rR\x0eclosedSessionsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_mesh_proto_rawDescOnce sync.Once
@@ -2356,7 +2450,7 @@ func file_mako_v2_mesh_proto_rawDescGZIP() []byte {
 	return file_mako_v2_mesh_proto_rawDescData
 }
 
-var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
+var file_mako_v2_mesh_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_mako_v2_mesh_proto_goTypes = []any{
 	(*Hello)(nil),                 // 0: mako.v2.Hello
 	(*Welcome)(nil),               // 1: mako.v2.Welcome
@@ -2382,35 +2476,37 @@ var file_mako_v2_mesh_proto_goTypes = []any{
 	(*SSHHostTestResult)(nil),     // 21: mako.v2.SSHHostTestResult
 	(*InstallSSHHost)(nil),        // 22: mako.v2.InstallSSHHost
 	(*SSHHostInstallEvent)(nil),   // 23: mako.v2.SSHHostInstallEvent
-	(*timestamppb.Timestamp)(nil), // 24: google.protobuf.Timestamp
-	(*ProjectScope)(nil),          // 25: mako.v2.ProjectScope
-	(*SessionInfo)(nil),           // 26: mako.v2.SessionInfo
-	(*WorkspaceState)(nil),        // 27: mako.v2.WorkspaceState
+	(*ShutdownDaemon)(nil),        // 24: mako.v2.ShutdownDaemon
+	(*ShutdownDaemonResult)(nil),  // 25: mako.v2.ShutdownDaemonResult
+	(*timestamppb.Timestamp)(nil), // 26: google.protobuf.Timestamp
+	(*ProjectScope)(nil),          // 27: mako.v2.ProjectScope
+	(*SessionInfo)(nil),           // 28: mako.v2.SessionInfo
+	(*WorkspaceState)(nil),        // 29: mako.v2.WorkspaceState
 }
 var file_mako_v2_mesh_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.Welcome.node:type_name -> mako.v2.Node
-	24, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
+	26, // 1: mako.v2.Node.last_seen:type_name -> google.protobuf.Timestamp
 	3,  // 2: mako.v2.Node.agents:type_name -> mako.v2.AgentInfo
-	24, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
-	25, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
+	26, // 3: mako.v2.Node.relink_at:type_name -> google.protobuf.Timestamp
+	27, // 4: mako.v2.Node.projects:type_name -> mako.v2.ProjectScope
 	4,  // 5: mako.v2.AgentInfo.profile_details:type_name -> mako.v2.AgentProfileInfo
 	2,  // 6: mako.v2.Nodes.nodes:type_name -> mako.v2.Node
 	2,  // 7: mako.v2.NodeState.node:type_name -> mako.v2.Node
-	26, // 8: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
+	28, // 8: mako.v2.NodeState.sessions:type_name -> mako.v2.SessionInfo
 	2,  // 9: mako.v2.NodeState.peers:type_name -> mako.v2.Node
 	8,  // 10: mako.v2.NodeState.workspace:type_name -> mako.v2.Workspace
-	27, // 11: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
+	29, // 11: mako.v2.Workspace.state:type_name -> mako.v2.WorkspaceState
 	9,  // 12: mako.v2.Workspace.stage:type_name -> mako.v2.LayoutStage
 	17, // 13: mako.v2.AccessInfo.key:type_name -> mako.v2.AccessKey
 	17, // 14: mako.v2.AccessInfo.owner:type_name -> mako.v2.AccessKey
 	18, // 15: mako.v2.AccessInfo.requests:type_name -> mako.v2.AccessRequest
 	17, // 16: mako.v2.AccessInfo.keys:type_name -> mako.v2.AccessKey
 	16, // 17: mako.v2.AccessInfo.pairing:type_name -> mako.v2.Pairing
-	24, // 18: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
+	26, // 18: mako.v2.Pairing.expires:type_name -> google.protobuf.Timestamp
 	2,  // 19: mako.v2.AccessRequest.node:type_name -> mako.v2.Node
 	17, // 20: mako.v2.AccessRequest.key:type_name -> mako.v2.AccessKey
 	17, // 21: mako.v2.AccessRequest.owner:type_name -> mako.v2.AccessKey
-	24, // 22: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
+	26, // 22: mako.v2.AccessRequest.at:type_name -> google.protobuf.Timestamp
 	19, // 23: mako.v2.TestSSHHost.host:type_name -> mako.v2.SSHHostSpec
 	19, // 24: mako.v2.InstallSSHHost.host:type_name -> mako.v2.SSHHostSpec
 	25, // [25:25] is the sub-list for method output_type
@@ -2436,7 +2532,7 @@ func file_mako_v2_mesh_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_mesh_proto_rawDesc), len(file_mako_v2_mesh_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   24,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

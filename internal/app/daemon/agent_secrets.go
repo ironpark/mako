@@ -19,6 +19,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/helper"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/sys/secretseal"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -699,6 +700,6 @@ func (h *sessionSecrets) wipeLocked(id string, held *heldSecret) {
 func (d *Daemon) endSessionSecrets(id string) {
 	d.secretAsks.abortSession(id)
 	d.secrets.dropSession(id)
-	removeSessionSecretFiles(id)
+	helper.RemoveSessionSecretFiles(id)
 	d.mcpExecs.forget(id)
 }
