@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"runtime"
@@ -137,7 +138,8 @@ type stdioHost struct {
 	agentReq      map[string]*agentRequest
 	retries       []*agentRequest
 	// Pipe writes must never block the socket reader that processes ACK_RECV.
-	input [][]byte
+	input      [][]byte
+	inputBytes int
 
 	stop       chan struct{}
 	cleaned    chan struct{}
@@ -193,7 +195,7 @@ func (h *stdioHost) serve() error {
 	h.ln.Close()
 	err := h.child.SweepAndClose(req.grace, h.cfg.Scope)
 	<-h.pumpDone
-	os.Remove(h.metaPath)
+	h.removeMetaSafe()
 	if runtime.GOOS != "windows" {
 		os.Remove(h.sockAddr)
 	}
@@ -212,6 +214,8 @@ func (h *stdioHost) watchExit() {
 	// A descendant can inherit stdout after the group leader exits.
 	_ = h.pipes.stdout.SetReadDeadline(time.Now().Add(outputDrainGrace))
 	<-h.pumpDone
+	var metaCopy shimwire.Metadata
+	var writeMeta bool
 	h.mu.Lock()
 	if !h.closing {
 		now := time.Now().UTC()
@@ -221,10 +225,14 @@ func (h *stdioHost) watchExit() {
 		h.meta.Exited = true
 		h.meta.ExitCode = code
 		h.meta.ExitedAt = &now
-		_ = shimwire.WriteMetadataAtomic(h.metaPath, h.meta)
+		metaCopy = h.meta
+		writeMeta = true
 		h.cond.Broadcast()
 	}
 	h.mu.Unlock()
+	if writeMeta {
+		_ = h.writeMetaSafe(metaCopy)
+	}
 	<-h.stop
 }
 
@@ -241,8 +249,7 @@ func (h *stdioHost) Read(p []byte) (int, error) {
 
 func (h *stdioHost) pumpRPC() {
 	defer close(h.pumpDone)
-	s := bufio.NewScanner(h)
-	s.Buffer(make([]byte, 32<<10), acpLineLimit+2) // include CRLF
+	r := bufio.NewReaderSize(h, 64<<10)
 	for {
 		h.mu.Lock()
 		for h.used() >= acpQueueLimit && !h.closing {
@@ -256,18 +263,67 @@ func (h *stdioHost) pumpRPC() {
 		}
 		stopped := h.closing
 		h.mu.Unlock()
-		if stopped || !s.Scan() {
+		if stopped {
 			break
 		}
-		if err := h.receive(s.Bytes()); err != nil {
-			if !errors.Is(err, net.ErrClosed) {
-				h.triggerShutdown(shutdownClose, 0)
+		line, err := readBoundedLine(r, acpLineLimit+2)
+		if errors.Is(err, errLineTooLong) {
+			// Skip oversized non-protocol stdout lines instead of killing the agent.
+			continue
+		}
+		if len(line) > 0 {
+			if rerr := h.receive(line); rerr != nil {
+				if !errors.Is(rerr, net.ErrClosed) {
+					h.triggerShutdown(shutdownClose, 0)
+				}
+				return
 			}
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, os.ErrClosed) {
+				break
+			}
+			h.triggerShutdown(shutdownClose, 0)
 			return
 		}
 	}
-	if err := s.Err(); err != nil && !errors.Is(err, os.ErrDeadlineExceeded) {
-		h.triggerShutdown(shutdownClose, 0)
+}
+
+var errLineTooLong = errors.New("shim: line exceeds limit")
+
+func readBoundedLine(r *bufio.Reader, limit int) ([]byte, error) {
+	var out []byte
+	tooLong := false
+	for {
+		frag, err := r.ReadSlice('\n')
+		if errors.Is(err, bufio.ErrBufferFull) {
+			if !tooLong {
+				if len(out)+len(frag) > limit {
+					tooLong = true
+					out = nil
+				} else {
+					out = append(out, frag...)
+				}
+			}
+			continue
+		}
+		if !tooLong && len(frag) > 0 {
+			if len(out)+len(frag) > limit {
+				tooLong = true
+				out = nil
+			} else {
+				out = append(out, frag...)
+			}
+		}
+		if tooLong {
+			return nil, errLineTooLong
+		}
+		out = bytes.TrimSuffix(out, []byte{'\n'})
+		out = bytes.TrimSuffix(out, []byte{'\r'})
+		if err != nil {
+			return out, err
+		}
+		return out, nil
 	}
 }
 
@@ -280,8 +336,10 @@ func (h *stdioHost) offline() bool {
 func (h *stdioHost) receive(line []byte) error {
 	var env rpcEnvelope
 	obj := bytes.TrimSpace(line)
-	if len(line) > acpLineLimit || len(obj) == 0 || bytes.IndexByte(line, '\r') >= 0 || obj[0] != '{' || !utf8.Valid(line) || json.Unmarshal(line, &env) != nil {
-		return errors.New("shim: invalid child RPC frame")
+	// Match acp-go StdioTransport resilience: skip blank lines and non-JSON debug
+	// output on stdout without terminating the live agent process tree.
+	if len(obj) == 0 || len(line) > acpLineLimit || bytes.IndexByte(line, '\r') >= 0 || obj[0] != '{' || !utf8.Valid(line) || json.Unmarshal(line, &env) != nil {
+		return nil
 	}
 	id := rpcID(env.ID)
 	line = bytes.Clone(line)
@@ -350,10 +408,15 @@ func (h *stdioHost) receive(line []byte) error {
 	return net.ErrClosed
 }
 
-func (h *stdioHost) queueInput(line []byte) {
+func (h *stdioHost) queueInput(line []byte) error {
+	if h.inputBytes+len(line) > acpQueueLimit {
+		return errors.New("shim: stdio input queue full")
+	}
 	h.input = append(h.input, line)
+	h.inputBytes += len(line)
 
 	h.cond.Broadcast()
+	return nil
 }
 
 func (h *stdioHost) pumpInput() {
@@ -369,6 +432,7 @@ func (h *stdioHost) pumpInput() {
 		line := h.input[0]
 		h.input[0] = nil
 		h.input = h.input[1:]
+		h.inputBytes -= len(line)
 
 		h.mu.Unlock()
 		if _, err := h.pipes.stdin.Write(append(line, '\n')); err != nil {
@@ -398,8 +462,7 @@ func (h *stdioHost) sendRPC(c *stdioController, p []byte) error {
 	} else if env.Method == "" && id != "" {
 		delete(h.agentReq, id)
 	}
-	h.queueInput(line)
-	return nil
+	return h.queueInput(line)
 }
 
 func (h *stdioHost) connection(conn net.Conn) {
@@ -545,7 +608,11 @@ func (h *stdioHost) handle(c *stdioController, f shimwire.Frame) error {
 		if p.CleanupPaths != nil {
 			h.meta.CleanupPaths = p.CleanupPaths
 		}
-		return shimwire.WriteMetadataAtomic(h.metaPath, h.meta)
+		metaCopy := h.meta
+		h.mu.Unlock()
+		err := h.writeMetaSafe(metaCopy)
+		h.mu.Lock()
+		return err
 	case shimwire.FrameRPCSend:
 		if c.attached {
 			return h.sendRPC(c, f.Payload)
@@ -592,7 +659,7 @@ func (h *stdioHost) attach(c *stdioController, p shimwire.AttachPayload) {
 		if r.deliveredGen != 0 && r.deliveredGen != c.gen && r.method != "session/request_permission" && r.method != "fs/read_text_file" {
 			line := append([]byte(`{"jsonrpc":"2.0","id":`), r.rawID...)
 			line = append(line, `,"error":{"code":-32000,"message":"daemon restarted during host tool execution"}}`...)
-			h.queueInput(line)
+			_ = h.queueInput(line)
 			delete(h.agentReq, key)
 			continue
 		}

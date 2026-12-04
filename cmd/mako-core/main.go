@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"runtime"
 
 	"github.com/ironpark/mako/internal/agent/helper"
 	"github.com/ironpark/mako/internal/agent/shim"
@@ -31,6 +32,11 @@ func main() {
 		if *meta == "" {
 			fmt.Fprintln(os.Stderr, "mako-core: --meta is required with --mode")
 			os.Exit(2)
+		}
+		// Keep idle per-session shim memory small on high-core hosts unless
+		// explicitly overridden by the user.
+		if os.Getenv("GOMAXPROCS") == "" {
+			runtime.GOMAXPROCS(2)
 		}
 		if err := shim.RunHost(*mode, *meta); err != nil {
 			fmt.Fprintln(os.Stderr, "mako-core:", err)

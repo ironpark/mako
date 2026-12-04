@@ -172,6 +172,9 @@ func WriteMetadataAtomic(path string, meta Metadata) error {
 	}
 	tmp := f.Name()
 	_, werr := f.Write(append(b, '\n'))
+	if werr == nil {
+		werr = f.Sync()
+	}
 	cerr := f.Close()
 	if werr == nil {
 		werr = cerr

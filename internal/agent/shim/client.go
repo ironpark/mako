@@ -14,9 +14,12 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/procscope"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/shimwire"
 )
+
+const maxWriteChunk = 256 << 10
 
 // Event represents a frame or terminal error delivered from a connected shim.
 type Event struct {
@@ -38,6 +41,7 @@ type Client struct {
 	writeMu    sync.Mutex
 	detachOnce sync.Once
 	events     chan Event
+	closing    chan struct{}
 	done       chan struct{}
 }
 
@@ -115,30 +119,55 @@ func Spawn(ctx context.Context, binPath, runDir string, cfg shimwire.BootConfig)
 
 	readyRes, readyErr := readReadyResult(ctx, readyR)
 	_ = readyR.Close()
-	if werr := <-writeErrCh; werr != nil && readyErr == nil {
-		readyErr = werr
-	}
 	if readyErr != nil {
+		// Kill shim and close write end BEFORE draining writeErrCh so a large
+		// BootConfig blocked on a full OS pipe never deadlocks cancellation.
+		_ = cfgW.Close()
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		if cfg.Scope != "" {
+			_ = procscope.SweepSync(cfg.Scope, cmd.Process.Pid, 500*time.Millisecond)
+		}
+		<-writeErrCh
 		return nil, shimwire.Metadata{}, readyErr
+	}
+	if werr := <-writeErrCh; werr != nil {
+		_ = cmd.Process.Kill()
+		_ = cmd.Wait()
+		if cfg.Scope != "" {
+			_ = procscope.SweepSync(cfg.Scope, cmd.Process.Pid, 500*time.Millisecond)
+		}
+		return nil, shimwire.Metadata{}, werr
 	}
 	if readyRes.Error != "" {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
+		if cfg.Scope != "" {
+			_ = procscope.SweepSync(cfg.Scope, cmd.Process.Pid, 500*time.Millisecond)
+		}
 		return nil, shimwire.Metadata{}, fmt.Errorf("shim: host boot failed: %s", readyRes.Error)
 	}
 
 	// Reap the shim child asynchronously if it exits while this process lives.
 	go func() { _ = cmd.Wait() }()
 
+	cleanupSpawned := func() {
+		_ = cmd.Process.Kill()
+		if cfg.Scope != "" {
+			_ = procscope.SweepSync(cfg.Scope, cmd.Process.Pid, 500*time.Millisecond)
+		}
+		_ = os.Remove(metaPath)
+	}
+
 	meta, err := readMetadataFile(metaPath)
 	if err != nil {
+		cleanupSpawned()
 		return nil, shimwire.Metadata{}, err
 	}
 
 	client, err := DialAddr(ctx, cfg.SockPath, cfg.Token, cfg.SessionID, cfg.RunID)
 	if err != nil {
+		cleanupSpawned()
 		return nil, shimwire.Metadata{}, err
 	}
 	return client, meta, nil
@@ -209,10 +238,11 @@ func DialAddr(ctx context.Context, addr, token, sessionID, runID string) (*Clien
 		return nil, err
 	}
 	c := &Client{
-		conn:   conn,
-		hello:  hello,
-		events: make(chan Event, 64),
-		done:   make(chan struct{}),
+		conn:    conn,
+		hello:   hello,
+		events:  make(chan Event, 64),
+		closing: make(chan struct{}),
+		done:    make(chan struct{}),
 	}
 	go c.readLoop()
 	return c, nil
@@ -225,7 +255,10 @@ func (c *Client) readLoop() {
 		f, err := shimwire.ReadFrame(c.conn)
 		if err != nil {
 			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrUnexpectedEOF) {
-				c.events <- Event{Err: err}
+				select {
+				case c.events <- Event{Err: err}:
+				case <-c.closing:
+				}
 			}
 			return
 		}
@@ -271,7 +304,11 @@ func (c *Client) readLoop() {
 		default:
 			ev.Data = f.Payload
 		}
-		c.events <- ev
+		select {
+		case c.events <- ev:
+		case <-c.closing:
+			return
+		}
 	}
 }
 
@@ -302,7 +339,7 @@ func (c *Client) Write(p []byte) (int, error) {
 	defer c.writeMu.Unlock()
 	written := 0
 	for len(p) > 0 {
-		n := min(len(p), shimwire.MaxFramePayload)
+		n := min(len(p), maxWriteChunk)
 		if err := shimwire.WriteFrame(c.conn, shimwire.FrameWrite, 0, p[:n]); err != nil {
 			return written, err
 		}
@@ -380,6 +417,7 @@ func (c *Client) Reap() error {
 func (c *Client) Detach() error {
 	var err error
 	c.detachOnce.Do(func() {
+		close(c.closing)
 		err = c.conn.Close()
 	})
 	<-c.done

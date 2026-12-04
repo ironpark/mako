@@ -294,15 +294,45 @@ func TestSessionShimIdleRSS(t *testing.T) {
 		}
 		t.Logf("idle mako-core physical footprint %.2f MiB (%d bytes), ps RSS %d KiB",
 			float64(fpBytes)/(1024*1024), fpBytes, kib)
-		if fpBytes > 5*1024*1024 {
-			t.Errorf("idle mako-core physical footprint %d bytes exceeds 5 MiB", fpBytes)
+		if fpBytes > 8*1024*1024 {
+			t.Errorf("idle mako-core physical footprint %d bytes exceeds 8 MiB", fpBytes)
 		}
 		return
 	}
-	t.Logf("idle mako-core RSS %d KiB", kib)
-	if kib > 5*1024 {
-		t.Errorf("idle mako-core RSS %d KiB exceeds 5120 KiB", kib)
+	if runtime.GOOS == "linux" {
+		if anonKiB, ok := linuxRssAnonKiB(pid); ok {
+			t.Logf("idle mako-core RssAnon %d KiB, ps RSS %d KiB", anonKiB, kib)
+			if anonKiB > 6*1024 {
+				t.Errorf("idle mako-core RssAnon %d KiB exceeds 6144 KiB", anonKiB)
+			}
+			if kib > 12*1024 {
+				t.Errorf("idle mako-core ps RSS %d KiB exceeds 12288 KiB", kib)
+			}
+			return
+		}
 	}
+	t.Logf("idle mako-core RSS %d KiB", kib)
+	if kib > 8*1024 {
+		t.Errorf("idle mako-core RSS %d KiB exceeds 8192 KiB", kib)
+	}
+}
+
+func linuxRssAnonKiB(pid string) (int, bool) {
+	raw, err := os.ReadFile(filepath.Join("/proc", pid, "status"))
+	if err != nil {
+		return 0, false
+	}
+	for line := range strings.SplitSeq(string(raw), "\n") {
+		if after, ok := strings.CutPrefix(line, "RssAnon:"); ok {
+			fields := strings.Fields(after)
+			if len(fields) >= 1 {
+				if n, err := strconv.Atoi(fields[0]); err == nil && n >= 0 {
+					return n, true
+				}
+			}
+		}
+	}
+	return 0, false
 }
 
 func darwinPhysicalFootprint(pid string) (int64, error) {

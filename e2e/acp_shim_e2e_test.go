@@ -287,14 +287,10 @@ func TestACPShimSurvival(t *testing.T) {
 					f.completed(t, "orphan complete")
 					return
 				}
-				if version == "v1" {
-					awaitShim(t, "v1 orphan error turn end", func() bool { return f.info(t).GetStatus() == protocol.AgentDone })
-				} else {
-					awaitShim(t, "v2 orphan error", func() bool {
-						s := f.info(t)
-						return s.GetStatus() == protocol.AgentIdle && strings.Contains(s.GetNotice().GetBody(), "mock orphan prompt failure")
-					})
-				}
+				awaitShim(t, version+" orphan error", func() bool {
+					s := f.info(t)
+					return s.GetStatus() == protocol.AgentIdle && strings.Contains(s.GetNotice().GetBody(), "mock orphan prompt failure")
+				})
 			})
 		}
 	}

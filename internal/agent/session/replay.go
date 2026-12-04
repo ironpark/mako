@@ -27,6 +27,8 @@ type AttachSpec struct {
 	TranscriptPath string
 	Name           string
 	AutoTitle      string
+	ShimAddr       string
+	ShimToken      string
 }
 
 // AttachShim reconstructs a live Session from an existing shim backend using
@@ -200,6 +202,13 @@ func (s *Session) replayShim(
 		if err, ok := <-doneReplay; ok && err != nil {
 			return err
 		}
+	}
+	if sp, ok := s.currentProc().(seqProc); ok {
+		s.mu.Lock()
+		if seq := sp.outputSeq(); seq > s.appliedSeq {
+			s.appliedSeq = seq
+		}
+		s.mu.Unlock()
 	}
 	return nil
 }

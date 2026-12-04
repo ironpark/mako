@@ -1128,7 +1128,7 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 	go func() {
 		defer d.finishSessionCleanup(s, cleanupDone)
 		<-s.Done()
-		if s.Detached() {
+		if s.Detached() || s.TransportLost() {
 			return
 		}
 		if entry.Sandbox == "" && s.EndUntold() {
@@ -1216,6 +1216,10 @@ func (d *Daemon) waitSessionCleanupByID(ctx context.Context, id string) (*sessio
 func (d *Daemon) claimStart(ctx context.Context, id string) (*session.Session, error) {
 	for {
 		d.sessionMu.Lock()
+		if d.shuttingDown {
+			d.sessionMu.Unlock()
+			return nil, errors.New("daemon is shutting down")
+		}
 		if s, ok := d.sessions.get(id); ok {
 			d.sessionMu.Unlock()
 			return s, nil

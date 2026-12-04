@@ -120,3 +120,16 @@ func TestSafeBoundaryGroundAndUTF8(t *testing.T) {
 		t.Fatalf("sliced after UTF-8 = %q, want prefix %q", slicedUTF8, suffix)
 	}
 }
+
+func TestEscTrackerStringAbortedByNonSTEscape(t *testing.T) {
+	r := NewRing(1024)
+	// Start an OSC string, then emit ESC followed by CSI (not ST "ESC \")
+	// enabling AltScreen, then plain ASCII text. Tracker must not stay trapped.
+	r.Append([]byte("\x1b]0;unterminated\x1b[?1049hhello"))
+	if !r.TrackedModes().AltScreen {
+		t.Fatal("expected AltScreen=true after ESC[?1049h aborted unterminated OSC")
+	}
+	if r.LastChunkSafeOffset() == 0 {
+		t.Fatal("expected safe offset > 0 after exiting aborted OSC string")
+	}
+}

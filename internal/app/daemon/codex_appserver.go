@@ -666,6 +666,15 @@ func (b *codexBridge) Detach() {
 	if b == nil {
 		return
 	}
+	b.mu.Lock()
+	directProc := b.cmd != nil && b.shimClient == nil
+	b.mu.Unlock()
+	if directProc {
+		// Direct app-server process (no shim) cannot survive daemon exit;
+		// tear it down cleanly instead of leaking an orphan process.
+		b.Close()
+		return
+	}
 	b.closeOnce.Do(func() {
 		b.cancel()
 		b.mu.Lock()

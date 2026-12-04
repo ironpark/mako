@@ -94,6 +94,64 @@ func TestRunHook_RetryTruePreservesSeq(t *testing.T) {
 	}
 }
 
+func TestRunHook_PermissionRequestRetriesAfterLongWaitExceedingMaxTotal(t *testing.T) {
+	runDir := shortSockDir(t)
+	sock := filepath.Join(runDir, agentcli.HooksSock)
+	sessionID := "sess-hook-longwait"
+	writeTestHookToken(t, runDir, sessionID, "hook-tok-lw")
+	t.Setenv("MAKO_SESSION", sessionID)
+
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var attempts int
+	var mu sync.Mutex
+	go func() {
+		for i := 0; i < 2; i++ {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			var msg agentcli.HookMessage
+			if err := json.NewDecoder(conn).Decode(&msg); err != nil {
+				_ = conn.Close()
+				return
+			}
+			mu.Lock()
+			attempts++
+			mu.Unlock()
+			if i == 0 {
+				// Simulate approval sitting open longer than maxTotal before restart.
+				time.Sleep(180 * time.Millisecond)
+				_ = json.NewEncoder(conn).Encode(agentcli.HookReply{Retry: true})
+			} else {
+				_ = json.NewEncoder(conn).Encode(agentcli.HookReply{Decision: "allow"})
+			}
+			_ = conn.Close()
+		}
+	}()
+
+	var out bytes.Buffer
+	input := `{"hook_event_name":"PermissionRequest","tool_name":"Bash"}`
+	runHookWithPolicy([]string{sock}, strings.NewReader(input), &out, hookRetryPolicy{
+		minBackoff: 10 * time.Millisecond,
+		maxBackoff: 30 * time.Millisecond,
+		maxTotal:   100 * time.Millisecond,
+	})
+
+	mu.Lock()
+	defer mu.Unlock()
+	if attempts != 2 {
+		t.Fatalf("attempts = %d, want 2 (retry window must reset after long wait)", attempts)
+	}
+	if !strings.Contains(out.String(), `"behavior":"allow"`) {
+		t.Fatalf("expected allow output after retry, got %q", out.String())
+	}
+}
+
 func TestRunHook_AbsentSocketRetriesPreservingSeq(t *testing.T) {
 	runDir := shortSockDir(t)
 	sock := filepath.Join(runDir, agentcli.HooksSock)

@@ -72,7 +72,11 @@ func (r *registry) closeAll() {
 
 func (r *registry) detachAll() {
 	for _, s := range r.takeAll() {
-		_ = s.Detach()
+		if s.CanDetach() {
+			_ = s.Detach()
+		} else {
+			_ = s.Close()
+		}
 	}
 }
 

@@ -23,11 +23,15 @@ type winPTYChild struct {
 	in        *os.File
 	out       *os.File
 
-	closeConsole func()
-	drainNow     chan struct{}
-	drainOnce    sync.Once
-	exited       chan struct{}
-	exitCode     int64
+	consoleMu     sync.Mutex
+	consoleClosed bool
+	procMu        sync.Mutex
+	procClosed    bool
+
+	drainNow  chan struct{}
+	drainOnce sync.Once
+	exited    chan struct{}
+	exitCode  int64
 }
 
 func startPTYChild(cfg shimwire.BootConfig) (p childProcess, err error) {
@@ -129,17 +133,16 @@ func startPTYChild(cfg shimwire.BootConfig) (p childProcess, err error) {
 	_ = windows.CloseHandle(pi.Thread)
 
 	wp := &winPTYChild{
-		console:      console,
-		process:      pi.Process,
-		job:          job,
-		pid:          int(pi.ProcessId),
-		startedNS:    time.Now().UnixNano(),
-		in:           in,
-		out:          out,
-		closeConsole: closeConsole,
-		drainNow:     make(chan struct{}),
-		exited:       make(chan struct{}),
-		exitCode:     -1,
+		console:   console,
+		process:   pi.Process,
+		job:       job,
+		pid:       int(pi.ProcessId),
+		startedNS: time.Now().UnixNano(),
+		in:        in,
+		out:       out,
+		drainNow:  make(chan struct{}),
+		exited:    make(chan struct{}),
+		exitCode:  -1,
 	}
 	go wp.watch()
 	return wp, nil
@@ -160,9 +163,27 @@ func (p *winPTYChild) watch() {
 	case <-p.drainNow:
 	case <-time.After(time.Second):
 	}
-	p.closeConsole()
+	p.closeConsoleLocked()
 	_ = p.job.Terminate(1)
 	_ = p.job.Close()
+}
+
+func (p *winPTYChild) closeConsoleLocked() {
+	p.consoleMu.Lock()
+	if !p.consoleClosed {
+		p.consoleClosed = true
+		windows.ClosePseudoConsole(p.console)
+	}
+	p.consoleMu.Unlock()
+}
+
+func (p *winPTYChild) closeProcessHandle() {
+	p.procMu.Lock()
+	if !p.procClosed {
+		p.procClosed = true
+		_ = windows.CloseHandle(p.process)
+	}
+	p.procMu.Unlock()
 }
 
 func winCoord(cols, rows uint16) windows.Coord {
@@ -184,10 +205,20 @@ func (p *winPTYChild) WriteInput(b []byte) (int, error) { return p.in.Write(b) }
 func (p *winPTYChild) EndOutput(time.Duration)          {}
 
 func (p *winPTYChild) Resize(cols, rows, _, _ uint16) error {
+	p.consoleMu.Lock()
+	defer p.consoleMu.Unlock()
+	if p.consoleClosed {
+		return os.ErrClosed
+	}
 	return windows.ResizePseudoConsole(p.console, winCoord(cols, rows))
 }
 
 func (p *winPTYChild) Signal(int) error {
+	p.procMu.Lock()
+	defer p.procMu.Unlock()
+	if p.procClosed {
+		return nil
+	}
 	select {
 	case <-p.exited:
 		return nil
@@ -200,7 +231,7 @@ func (p *winPTYChild) Idle() bool { return false }
 
 func (p *winPTYChild) WaitExit() int64 {
 	<-p.exited
-	_ = windows.CloseHandle(p.process)
+	p.closeProcessHandle()
 	return p.exitCode
 }
 
@@ -208,15 +239,15 @@ func (p *winPTYChild) SweepAndClose(grace time.Duration, _ string) error {
 	select {
 	case <-p.exited:
 	default:
-		_ = windows.TerminateProcess(p.process, 1)
+		_ = p.Signal(0)
 		_ = p.job.Terminate(1)
 		<-p.exited
 	}
 	p.drainOnce.Do(func() { close(p.drainNow) })
-	p.closeConsole()
+	p.closeConsoleLocked()
 	_ = p.job.Close()
 	_ = p.in.Close()
 	_ = p.out.Close()
-	_ = windows.CloseHandle(p.process)
+	p.closeProcessHandle()
 	return nil
 }

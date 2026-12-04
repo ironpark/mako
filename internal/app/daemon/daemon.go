@@ -184,6 +184,7 @@ type Daemon struct {
 	shimBinary        string
 	shimBuildHash     string
 	reuseSidecarToken bool
+	shuttingDown      bool   // guarded by sessionMu; blocks new starts during --kill-sessions shutdown
 	hookBinary        string // the program agents run as their hook; see HookMain
 	hookCommand       string // the shell command agents run as their hook; "" for none
 	// hookTokens holds each session's 256-bit random hook token; see hookToken.
@@ -437,7 +438,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// Stage 4. Collect only artifacts without a surviving owner.
 	plan := newShimGCPlan(d.shimBuildHash, slices.Collect(maps.Keys(liveIDs)), liveMetas, quarantine)
 	if err := plan.run(run); err != nil {
-		return fmt.Errorf("shim artifact GC: %w", err)
+		d.log.Warn("shim artifact GC had errors", "err", err)
 	}
 	d.sweepPendingPromotions(ctx)
 
@@ -597,9 +598,10 @@ func (d *Daemon) shutdownDaemon(stream *transport.Stream, env *protocol.Envelope
 }
 
 func (d *Daemon) closeShutdownSessions() (uint32, error) {
-	// Let starts already claimed finish publishing their sessions. A failed
-	// resume can leave a stopped conversation which should stay in history.
+	// Reject any new session starts under sessionMu before waiting out already
+	// claimed starts, so no late OpenSession survives --kill-sessions.
 	d.sessionMu.Lock()
+	d.shuttingDown = true
 	starts := slices.Collect(maps.Values(d.starting))
 	d.sessionMu.Unlock()
 	for _, started := range starts {

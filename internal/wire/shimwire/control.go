@@ -10,7 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
-	"sync/atomic"
+	"syscall"
 	"time"
 )
 
@@ -18,17 +18,23 @@ func init() {
 	CloseAllInDirFunc = closeAllInDir
 }
 
+type dialError struct{ err error }
+
+func (e dialError) Error() string { return e.err.Error() }
+func (e dialError) Unwrap() error { return e.err }
+
 // DialAndAuth connects to addr, authenticates with (token, sessionID, runID),
 // and reads the initial FrameHello response. The caller owns the returned
 // net.Conn on success.
 func DialAndAuth(ctx context.Context, addr, token, sessionID, runID string) (net.Conn, HelloPayload, error) {
 	conn, err := Dial(ctx, addr)
 	if err != nil {
-		return nil, HelloPayload{}, err
+		return nil, HelloPayload{}, dialError{err: err}
 	}
 	if dl, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(dl)
 	}
+	stopCancel := context.AfterFunc(ctx, func() { _ = conn.Close() })
 	auth := AuthPayload{
 		ProtoVersion: ProtoVersion,
 		Token:        token,
@@ -37,10 +43,22 @@ func DialAndAuth(ctx context.Context, addr, token, sessionID, runID string) (net
 		DaemonPID:    os.Getpid(),
 	}
 	if err := WriteJSONFrame(conn, FrameAuth, auth); err != nil {
+		stopped := stopCancel()
 		_ = conn.Close()
+		if !stopped && ctx.Err() != nil {
+			return nil, HelloPayload{}, ctx.Err()
+		}
 		return nil, HelloPayload{}, err
 	}
 	frame, err := ReadFrame(conn)
+	stopped := stopCancel()
+	if !stopped {
+		_ = conn.Close()
+		if ctx.Err() != nil {
+			return nil, HelloPayload{}, ctx.Err()
+		}
+		return nil, HelloPayload{}, err
+	}
 	if err != nil {
 		_ = conn.Close()
 		return nil, HelloPayload{}, err
@@ -72,10 +90,10 @@ func closeAllInDir(ctx context.Context, runDir string, grace time.Duration) (int
 	}
 
 	var (
-		wg     sync.WaitGroup
-		closed atomic.Int64
-		mu     sync.Mutex
-		errs   []error
+		wg             sync.WaitGroup
+		mu             sync.Mutex
+		closedSessions = make(map[string]struct{})
+		errs           []error
 	)
 	for _, metaPath := range paths {
 		raw, err := os.ReadFile(metaPath)
@@ -99,18 +117,29 @@ func closeAllInDir(ctx context.Context, runDir string, grace time.Duration) (int
 		go func(meta Metadata, addr string) {
 			defer wg.Done()
 			didClose, cerr := closeOneShim(ctx, addr, meta, grace)
+			mu.Lock()
 			if didClose {
-				closed.Add(1)
+				closedSessions[meta.SessionID] = struct{}{}
 			}
 			if cerr != nil {
-				mu.Lock()
 				errs = append(errs, cerr)
-				mu.Unlock()
 			}
+			mu.Unlock()
 		}(meta, addr)
 	}
 	wg.Wait()
-	return int(closed.Load()), errors.Join(errs...)
+	return len(closedSessions), errors.Join(errs...)
+}
+
+func isMissingShimEndpoint(err error) bool {
+	var de dialError
+	if !errors.As(err, &de) {
+		return false
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, os.ErrDeadlineExceeded) {
+		return false
+	}
+	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) || errors.Is(err, syscall.ECONNREFUSED)
 }
 
 func closeOneShim(ctx context.Context, addr string, meta Metadata, grace time.Duration) (bool, error) {
@@ -123,8 +152,11 @@ func closeOneShim(ctx context.Context, addr string, meta Metadata, grace time.Du
 
 	conn, hello, err := DialAndAuth(dialCtx, addr, meta.Token, meta.SessionID, meta.RunID)
 	if err != nil {
-		// Dead/stale shim socket or exited shim whose socket is already gone.
-		return false, nil
+		if isMissingShimEndpoint(err) {
+			// Dead/stale shim socket or exited shim whose socket is already gone.
+			return false, nil
+		}
+		return false, err
 	}
 	defer conn.Close()
 
@@ -145,10 +177,10 @@ func closeOneShim(ctx context.Context, addr string, meta Metadata, grace time.Du
 	// Wait cleanly for the shim to finish cleanup and close the connection.
 	for {
 		if _, err := ReadFrame(conn); err != nil {
-			if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrUnexpectedEOF) {
+			if errors.Is(err, io.EOF) || errors.Is(err, net.ErrClosed) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) {
 				return true, nil
 			}
-			return true, nil
+			return false, err
 		}
 	}
 }

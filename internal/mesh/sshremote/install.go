@@ -152,12 +152,8 @@ func InstallMakod(ctx context.Context, h config.SSHHost, opts InstallOptions) (I
 		defer cleanup()
 	}
 
-	if uploadPath != "" {
-		progress(fmt.Sprintf("Uploading makod to %s…", dest))
-		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, uploadPath, expandedDest, `"$HOME/makod"`, true); err != nil {
-			return InstallResult{}, fmt.Errorf("upload makod: %w", err)
-		}
-	}
+	// Install mako-core BEFORE stopping/replacing makod so a failed mako-core
+	// upload or remote build never leaves the host without a runnable daemon.
 	if coreUploadPath != "" {
 		progress(fmt.Sprintf("Uploading mako-core to %s…", remoteCoreDest))
 		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, coreUploadPath, remoteCoreDest, `"$HOME/mako-core"`, false); err != nil {
@@ -175,6 +171,12 @@ func InstallMakod(ctx context.Context, h config.SSHHost, opts InstallOptions) (I
 		}
 		if err := installViaRemoteGo(ctx, h, opts.ControlPath, expandedDest, needMakod, needCore); err != nil {
 			return InstallResult{}, err
+		}
+	}
+	if uploadPath != "" {
+		progress(fmt.Sprintf("Uploading makod to %s…", dest))
+		if err := uploadRemoteBinary(ctx, h, opts.ControlPath, uploadPath, expandedDest, `"$HOME/makod"`, true); err != nil {
+			return InstallResult{}, fmt.Errorf("upload makod: %w", err)
 		}
 	}
 

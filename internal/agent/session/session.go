@@ -85,12 +85,15 @@ type restartRequest struct {
 type Session struct {
 	spec Spec
 
-	proc                  proc            // the agent's process, on its terminal; guarded by mu
-	headless              bool            // true when started via StartHeadless (no PTY process)
-	exitOnce              sync.Once       // ensures ExitHeadless finishes once
-	closeHookOnce         sync.Once       // ensures Spec.OnClose runs at most once
-	detachHookOnce        sync.Once       // ensures Spec.OnDetach runs at most once
-	detached              atomic.Bool     // true once Detach begins teardown
+	proc           proc      // the agent's process, on its terminal; guarded by mu
+	headless       bool      // true when started via StartHeadless (no PTY process)
+	exitOnce       sync.Once // ensures ExitHeadless finishes once
+	closeHookOnce  sync.Once // ensures Spec.OnClose runs at most once
+	detachHookOnce sync.Once // ensures Spec.OnDetach runs at most once
+	// detached is true once Detach begins teardown
+	detached              atomic.Bool
+	transportLost         atomic.Bool     // true when shim socket dropped without confirming child exit
+	appliedSeq            uint64          // highest shim output seq applied to s.term; guarded by mu
 	env                   []string        // the process's environment; guarded by mu
 	scope                 string          // scopeEnv's value, which every process it starts inherits; guarded by mu
 	closing               bool            // Close or Detach was called; guarded by mu
@@ -1479,6 +1482,22 @@ func (s *Session) Restart(prepare func(ctx context.Context) (argv []string, envO
 // Detached reports whether the session was torn down via Detach rather than Close.
 func (s *Session) Detached() bool { return s.detached.Load() }
 
+// TransportLost reports whether a shim controller connection dropped without
+// confirming child exit while the underlying shim still appears alive.
+func (s *Session) TransportLost() bool { return s.transportLost.Load() }
+
+// CanDetach reports whether the session is backed by a detached shim or
+// headless bridge that can survive daemon shutdown. Direct OS PTY sessions
+// return false so daemon shutdown closes and sweeps them cleanly.
+func (s *Session) CanDetach() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.headless {
+		return true
+	}
+	return s.proc != nil && s.proc.sweepsInternally()
+}
+
 // Detach disconnects from the session non-destructively without killing the
 // agent process or sweeping its descendants. On a Headless session, OnDetach is
 // invoked once instead of OnClose. No-op if Close or Detach has already begun
@@ -1605,9 +1624,13 @@ func (s *Session) pump() {
 		for {
 			n, err := p.Read(buf)
 			if n > 0 {
+				var seq uint64
+				if sp, ok := p.(seqProc); ok {
+					seq = sp.readSeq()
+				}
 				chunk := make([]byte, n)
 				copy(chunk, buf[:n])
-				s.feed(chunk)
+				s.feedAndCommitSeq(chunk, p, seq)
 				if wantsCheckpoint(p) && s.checkpointBytes.Add(uint64(n)) >= checkpointByteThreshold {
 					s.triggerCheckpoint()
 				}
@@ -1618,7 +1641,10 @@ func (s *Session) pump() {
 		}
 
 		exitCode = <-exited
-		if s.Detached() {
+		if sp, ok := p.(seqProc); ok && sp.transportLost() {
+			s.transportLost.Store(true)
+			_ = p.detach()
+		} else if s.Detached() {
 			_ = p.detach()
 		} else {
 			_ = p.Close()
@@ -1832,6 +1858,10 @@ func mergeEnv(base []string, overrides map[string]string) []string {
 }
 
 func (s *Session) feed(chunk []byte) {
+	s.feedAndCommitSeq(chunk, nil, 0)
+}
+
+func (s *Session) feedAndCommitSeq(chunk []byte, p proc, seq uint64) {
 	s.outputs.Add(1)
 	s.outputBytes.Add(uint64(len(chunk)))
 	s.lastOutput.Store(time.Now().UnixNano())
@@ -1840,6 +1870,9 @@ func (s *Session) feed(chunk []byte) {
 		// A parse failure must not kill the session; the raw bytes still reach
 		// attached front-ends, only the server-side screen falls behind.
 		_ = err
+	}
+	if seq > s.appliedSeq {
+		s.appliedSeq = seq
 	}
 	// The daemon's terminal is the one that answers the program's queries
 	// (device attributes, cursor position, size reports): it sees every byte

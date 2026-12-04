@@ -89,11 +89,20 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 	socket := args[0]
 	deadline := time.Now().Add(policy.maxTotal)
 	backoff := policy.minBackoff
+	retrying := false
 	msg := agentcli.HookMessage{
 		Session: session,
 		Token:   agentcli.ReadHookToken(socket, session),
 		Seq:     seq,
 		Input:   input,
+	}
+
+	resetRetryWindow := func() {
+		if !retrying {
+			deadline = time.Now().Add(policy.maxTotal)
+			backoff = policy.minBackoff
+			retrying = true
+		}
 	}
 
 	sleepBackoff := func() bool {
@@ -126,6 +135,7 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 			if !isTransientDialErr(err) && !isBrokenConnErr(err) {
 				return
 			}
+			retrying = true
 			if !sleepBackoff() {
 				return
 			}
@@ -139,6 +149,7 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 			decErr := json.NewDecoder(conn).Decode(&reply)
 			_ = conn.Close()
 			if decErr == nil && reply.Retry {
+				resetRetryWindow()
 				if !sleepBackoff() {
 					return
 				}
@@ -152,9 +163,21 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 			decErr := json.NewDecoder(conn).Decode(&reply)
 			_ = conn.Close()
 			if decErr != nil {
+				// Daemon may have been SIGKILLed or closed while waiting for
+				// user approval; start a fresh retry window to reattach.
+				if errors.Is(decErr, io.EOF) || errors.Is(decErr, io.ErrUnexpectedEOF) || isBrokenConnErr(decErr) {
+					resetRetryWindow()
+					if !sleepBackoff() {
+						return
+					}
+					continue
+				}
 				return
 			}
 			if reply.Retry {
+				// Approval may have waited longer than maxTotal before daemon
+				// restart began; measure the 8s retry budget from this retry.
+				resetRetryWindow()
 				if !sleepBackoff() {
 					return
 				}
@@ -175,6 +198,7 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 			decErr := json.NewDecoder(conn).Decode(&reply)
 			_ = conn.Close()
 			if decErr == nil && reply.Retry {
+				resetRetryWindow()
 				if !sleepBackoff() {
 					return
 				}

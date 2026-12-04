@@ -87,8 +87,12 @@ func (t *escTracker) feedByte(b byte) bool {
 				t.state, t.stringEsc = vtGround, false
 				return true
 			}
-			t.stringEsc = b == 0x1b
-			return false
+			// ESC followed by a non-backslash byte aborts the string sequence
+			// and begins a fresh escape sequence instead of trapping in vtString.
+			t.state = vtEscape
+			t.stringEsc = false
+			t.escInterm = false
+			return t.feedByte(b)
 		}
 		if b == 0x07 && t.isOSC {
 			t.state = vtGround

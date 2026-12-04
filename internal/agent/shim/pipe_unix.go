@@ -8,6 +8,8 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+
+	"golang.org/x/sys/unix"
 )
 
 func openInheritedPipe(envKey string, defaultFD uintptr, name string) (*os.File, error) {
@@ -19,6 +21,7 @@ func openInheritedPipe(envKey string, defaultFD uintptr, name string) (*os.File,
 		}
 		fd = uintptr(v)
 	}
+	unix.CloseOnExec(int(fd))
 	return os.NewFile(fd, name), nil
 }
 

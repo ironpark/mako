@@ -21,9 +21,11 @@ type winExecChild struct {
 	startedNS int64
 	stderrR   *os.File
 
+	procMu     sync.Mutex
+	procClosed bool
+
 	exited   chan struct{}
 	exitCode int64
-	waitOnce sync.Once
 }
 
 func startExecChild(cfg shimwire.BootConfig) (childProcess, error) {
@@ -175,7 +177,21 @@ func (c *winExecChild) Resize(uint16, uint16, uint16, uint16) error { return err
 func (c *winExecChild) Idle() bool                                  { return false }
 func (c *winExecChild) EndOutput(time.Duration)                     {}
 
+func (c *winExecChild) closeProcessHandle() {
+	c.procMu.Lock()
+	if !c.procClosed {
+		c.procClosed = true
+		_ = windows.CloseHandle(c.process)
+	}
+	c.procMu.Unlock()
+}
+
 func (c *winExecChild) Signal(int) error {
+	c.procMu.Lock()
+	defer c.procMu.Unlock()
+	if c.procClosed {
+		return nil
+	}
 	select {
 	case <-c.exited:
 		return nil
@@ -186,7 +202,7 @@ func (c *winExecChild) Signal(int) error {
 
 func (c *winExecChild) WaitExit() int64 {
 	<-c.exited
-	c.waitOnce.Do(func() { _ = windows.CloseHandle(c.process) })
+	c.closeProcessHandle()
 	return c.exitCode
 }
 
@@ -194,12 +210,12 @@ func (c *winExecChild) SweepAndClose(time.Duration, string) error {
 	select {
 	case <-c.exited:
 	default:
-		_ = windows.TerminateProcess(c.process, 1)
+		_ = c.Signal(0)
 		_ = c.job.Terminate(1)
 		<-c.exited
 	}
 	_ = c.job.Close()
 	_ = c.stderrR.Close()
-	c.waitOnce.Do(func() { _ = windows.CloseHandle(c.process) })
+	c.closeProcessHandle()
 	return nil
 }

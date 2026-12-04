@@ -94,7 +94,9 @@ func runAgentMCPWithPolicy(args []string, stdin io.Reader, stdout io.Writer, pol
 		inFlight         = map[string]json.RawMessage{}
 		inFlightOrder    []string
 		pendingStdin     [][]byte
+		pendingBytes     int
 	)
+	const maxPendingStdinBytes = 8 << 20
 
 	recordRequest := func(line []byte) {
 		var env mcpEnvelope
@@ -123,6 +125,17 @@ func runAgentMCPWithPolicy(args []string, stdin io.Reader, stdout io.Writer, pol
 		}
 		if env.Method == "" && hasRPCID(env.ID) {
 			delete(inFlight, canonicalRPCID(env.ID))
+			if len(inFlight) == 0 {
+				inFlightOrder = inFlightOrder[:0]
+			} else if len(inFlightOrder) > 64 && len(inFlightOrder) > len(inFlight)*2 {
+				compacted := inFlightOrder[:0]
+				for _, k := range inFlightOrder {
+					if _, ok := inFlight[k]; ok {
+						compacted = append(compacted, k)
+					}
+				}
+				inFlightOrder = compacted
+			}
 		}
 	}
 
@@ -162,6 +175,7 @@ func runAgentMCPWithPolicy(args []string, stdin io.Reader, stdout io.Writer, pol
 		for len(pendingStdin) > 0 {
 			line := pendingStdin[0]
 			pendingStdin = pendingStdin[1:]
+			pendingBytes -= len(line)
 			recordRequest(line)
 			if _, err := writeLine(conn, line); err != nil {
 				disconnected = true
@@ -203,16 +217,31 @@ func runAgentMCPWithPolicy(args []string, stdin io.Reader, stdout io.Writer, pol
 		// Reconnect loop with exponential backoff until stdin closes or daemon returns.
 		backoff := policy.initialBackoff
 		for {
+			// Keep a single deadline timer per attempt so incoming stdin lines
+			// do not continuously reset the reconnect backoff.
 			timer := time.NewTimer(backoff)
-			select {
-			case line, ok := <-stdinLines:
-				timer.Stop()
-				if !ok {
-					return nil
+			waitReconnect := true
+			for waitReconnect {
+				select {
+				case line, ok := <-stdinLines:
+					if !ok {
+						timer.Stop()
+						return nil
+					}
+					if pendingBytes+len(line) <= maxPendingStdinBytes {
+						pendingStdin = append(pendingStdin, line)
+						pendingBytes += len(line)
+					} else {
+						// Queue full; immediately fail RPC requests instead of unbounded growth.
+						recordRequest(line)
+						if err := failInFlight(); err != nil {
+							timer.Stop()
+							return err
+						}
+					}
+				case <-timer.C:
+					waitReconnect = false
 				}
-				pendingStdin = append(pendingStdin, line)
-				continue
-			case <-timer.C:
 			}
 
 			// Re-read token in case a restarted daemon or caller updated it.

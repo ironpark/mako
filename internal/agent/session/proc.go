@@ -26,6 +26,9 @@ type proc interface {
 // monotonic stream byte sequence on output frames (such as shimProc).
 type seqProc interface {
 	outputSeq() uint64
+	readSeq() uint64
+	commitSeq(uint64)
+	transportLost() bool
 }
 
 // SpawnRequest describes a PTY process launch requested by Session.Start or

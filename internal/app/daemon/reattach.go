@@ -68,11 +68,13 @@ func (d *Daemon) reattachShims(ctx context.Context, run string) (map[string]bool
 		}
 		var m shimwire.Metadata
 		if err := json.Unmarshal(raw, &m); err != nil {
-			return nil, nil, nil, fmt.Errorf("read shim metadata %s: %w", path.Name(), err)
+			d.log.Warn("ignoring corrupt shim metadata during boot", "file", path.Name(), "err", err)
+			continue
 		}
 		key, err := shimwire.FileKey(m.SessionID, m.RunID)
 		if err != nil || key+".json" != path.Name() {
-			return nil, nil, nil, fmt.Errorf("shim identity mismatch: %s", path.Name())
+			d.log.Warn("ignoring mismatched shim metadata during boot", "file", path.Name(), "session", m.SessionID, "run", m.RunID)
+			continue
 		}
 		e := entries[m.SessionID]
 		if e.Intent != "" && (m.RunID == e.RunID || m.RunID == e.CodexRunID) {
@@ -267,19 +269,6 @@ func (d *Daemon) recoverShimSession(ctx context.Context, run, id string, e saved
 	return false, d.storeSessionLocked(id, e.stopped(e.Info.ExitCode))
 }
 
-func shimGone(pid int) bool {
-	if pid <= 0 {
-		return true
-	}
-	p, err := os.FindProcess(pid)
-	if err != nil {
-		return errors.Is(err, os.ErrProcessDone)
-	}
-	defer p.Release()
-	err = p.Signal(syscall.Signal(0))
-	return errors.Is(err, os.ErrProcessDone) || errors.Is(err, syscall.ESRCH)
-}
-
 func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty, server *bootController) (bool, error) {
 	id := pty.meta.SessionID
 	info := e.Info
@@ -293,8 +282,10 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 	if launchErr == nil && len(launch.Command) > 0 {
 		spec.Shown = launch.Command[:1]
 	}
+	shimAddr, _ := shimwire.SocketAddr(run, id, pty.meta.RunID)
 	s, err := session.AttachShimClientWithSpec(session.AttachSpec{Spec: spec, Scope: pty.meta.Scope, StartedAt: protocol.TimeOf(info.GetStartedAt()),
-		ConversationID: info.GetConversationId(), TranscriptPath: e.TranscriptPath, Name: info.GetName(), AutoTitle: info.GetAutoTitle()}, pty.client)
+		ConversationID: info.GetConversationId(), TranscriptPath: e.TranscriptPath, Name: info.GetName(), AutoTitle: info.GetAutoTitle(),
+		ShimAddr: shimAddr, ShimToken: pty.meta.Token}, pty.client)
 	if err != nil {
 		return false, err
 	}
@@ -780,6 +771,7 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *shim.Client) error {
 	var log struct {
 		TranscriptOffset int64
 		Status           string
+		PromptActive     *bool
 	}
 	if err = json.Unmarshal(p.OpenTurnState, &log); err != nil {
 		_ = sc.Detach()
@@ -811,8 +803,15 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *shim.Client) error {
 	if log.Status == protocol.AgentWaiting {
 		log.Status = protocol.AgentWorking
 	}
+	promptActive := log.PromptActive == nil || *log.PromptActive
 	if b.protoVersion == "v1" && protocol.AtWork(log.Status) {
-		b.restoredTurn = make(chan struct{})
+		if promptActive {
+			b.restoredTurn = make(chan struct{})
+		} else {
+			// Checkpoint predated actual Prompt dispatch (or reply was already
+			// consumed); avoid stranding the v1 turn queue in restoredTurn.
+			log.Status = protocol.AgentIdle
+		}
 	}
 	if log.Status != "" {
 		b.sess.ReportStatus(log.Status, b.nextSeq())

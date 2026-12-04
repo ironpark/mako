@@ -1455,8 +1455,25 @@ func (b *acpBridge) observeStdio(ev shim.StdioEvent) (bool, error) {
 	case shimwire.FrameOrphanRPCResult:
 		if r := ev.Orphan; r != nil && r.Method == "session/prompt" {
 			if b.protoVersion == "v1" {
-				if b.restoredTurn != nil {
-					defer b.restoredTurnDone.Do(func() { close(b.restoredTurn) })
+				if b.restoredTurn == nil {
+					break
+				}
+				opened := false
+				b.restoredTurnDone.Do(func() {
+					opened = true
+					close(b.restoredTurn)
+				})
+				if !opened {
+					break
+				}
+				if len(r.Error) > 0 && string(r.Error) != "null" {
+					var failure acpgo.RequestError
+					if err := json.Unmarshal(r.Error, &failure); err != nil {
+						return false, err
+					}
+					b.handlePromptError(&failure)
+					b.requestCheckpoint()
+					break
 				}
 				b.flushOpenMessage()
 				b.finishLiveStep()
@@ -1536,6 +1553,15 @@ func (b *acpBridge) checkpointLocked() (shimwire.ACPCheckpointPayload, error) {
 	if s := b.session(); s != nil {
 		state["Status"], _ = json.Marshal(s.Info().GetStatus())
 	}
+	restoredOpen := false
+	if b.restoredTurn != nil {
+		select {
+		case <-b.restoredTurn:
+		default:
+			restoredOpen = true
+		}
+	}
+	state["PromptActive"], _ = json.Marshal(b.promptID != "" || restoredOpen)
 	p.OpenTurnState, err = json.Marshal(state)
 	if err == nil {
 		var raw []byte
@@ -1683,14 +1709,28 @@ func (p acpPromptPeer) SendRPC(line []byte) error {
 		Method string
 		ID     json.RawMessage
 	}
+	isV1Prompt := false
 	if json.Unmarshal(line, &msg) == nil && msg.Method == "session/prompt" {
 		p.bridge.applyMu.Lock()
 		if p.bridge.session() != nil && p.bridge.protoVersion == "v1" {
 			p.bridge.promptID = string(msg.ID)
+			isV1Prompt = true
 		}
 		p.bridge.applyMu.Unlock()
 	}
-	return p.StdioClient.SendRPC(line)
+	err := p.StdioClient.SendRPC(line)
+	if isV1Prompt {
+		if err != nil {
+			p.bridge.applyMu.Lock()
+			if p.bridge.promptID == string(msg.ID) {
+				p.bridge.promptID = ""
+			}
+			p.bridge.applyMu.Unlock()
+		} else {
+			p.bridge.requestCheckpoint()
+		}
+	}
+	return err
 }
 
 func (b *acpBridge) stdioTransport(c *shim.StdioClient) *acpStdioTransport {

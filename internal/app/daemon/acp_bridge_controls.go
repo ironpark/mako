@@ -59,6 +59,7 @@ func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAtta
 
 	blocks, images := b.buildV2PromptBlocks(text, resolveAttachments)
 	if err := b.beginTurnState(ctx, text, images); err != nil {
+		b.handlePromptError(err)
 		return err
 	}
 	promptCtx, cancel := context.WithTimeout(b.ctx, acpInitTimeout)
@@ -217,6 +218,9 @@ func (b *acpBridge) cancelTurn(ctx context.Context) {
 	b.cancelGen++
 	tc := b.turnCancel
 	b.turnMu.Unlock()
+	if b.restoredTurn != nil {
+		b.restoredTurnDone.Do(func() { close(b.restoredTurn) })
+	}
 
 	for {
 		select {
