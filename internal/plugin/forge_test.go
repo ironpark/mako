@@ -171,9 +171,8 @@ func TestForgeReviewOperations(t *testing.T) {
 	defer m.shutdown()
 	p := newPlugin(m, "test-forge-review")
 	h := &host{p: p}
-	ctx := context.Background()
 	target := &hostapi.GitTarget{Path: "/repo"}
-	ctx = grantJobGesture(t, p, hostapi.PermForgeWrite)
+	ctx := grantJobGesture(t, p, hostapi.PermForgeWrite)
 
 	for _, ok := range []*hostapi.ForgeServiceRunRequest{
 		{Target: target, Op: &hostapi.ForgeServiceRunRequest_FileViewed{FileViewed: &hostapi.ForgeFileViewed{Number: 7, Paths: []string{"a.go", "b.go"}}}},
