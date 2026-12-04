@@ -54,3 +54,27 @@ func TestStartingARuntimeIsTheHostsTime(t *testing.T) {
 	}
 	rt.close()
 }
+
+func TestBudgetReleaseCancelsDetachedContext(t *testing.T) {
+	for _, cause := range []error{nil, errCPU, errWall} {
+		b := newBudget(t.Context(), time.Hour, time.Hour)
+		ctx, cancel := context.WithCancel(b)
+		if cause != nil {
+			b.end(cause)
+		}
+		b.release()
+		select {
+		case <-ctx.Done():
+		case <-time.After(time.Second):
+			cancel()
+			t.Fatal("detached call remained live after release")
+		}
+		cancel()
+		if b.exceeded() != cause {
+			t.Fatalf("budget cause %v, want %v", b.exceeded(), cause)
+		}
+		if cause == nil && ctx.Err() != context.Canceled {
+			t.Fatalf("detached call ended with %v", ctx.Err())
+		}
+	}
+}

@@ -190,10 +190,12 @@ type Manager struct {
 	installs Installs
 	// scanMu keeps the folder's readings, and its changes by Replace and
 	// Remove, one at a time.
-	scanMu sync.Mutex
+	scanMu    sync.Mutex
+	installMu sync.Mutex // serializes install identity changes and private directory removal
 
 	mu            sync.Mutex
 	plugins       map[string]*plugin
+	workerMu      sync.Mutex // orders worker registration against shutdown
 	wg            sync.WaitGroup
 	events        eventFeed
 	lifecycleSink atomic.Pointer[lifecycleSink]
@@ -273,8 +275,20 @@ func (m *Manager) Run(ctx context.Context) {
 	}
 }
 
+func (m *Manager) startWorker(run func()) bool {
+	m.workerMu.Lock()
+	defer m.workerMu.Unlock()
+	if m.ctx.Err() != nil {
+		return false
+	}
+	m.wg.Go(run)
+	return true
+}
+
 func (m *Manager) shutdown() {
+	m.workerMu.Lock()
 	m.stop()
+	m.workerMu.Unlock()
 	m.wg.Wait()
 }
 
@@ -303,8 +317,10 @@ func (m *Manager) scan() {
 		p, ok := m.plugins[name]
 		if !ok {
 			p = newPlugin(m, name)
-			m.plugins[name] = p
-			m.wg.Go(func() { ; p.run(m.ctx) })
+			if !m.startPluginLocked(p) {
+				m.mu.Unlock()
+				return
+			}
 		}
 		m.mu.Unlock()
 		if p.noteFolder(print) {
@@ -330,6 +346,14 @@ func (m *Manager) scan() {
 		m.subsChanged()
 		m.cfg.Changed()
 	}
+}
+
+func (m *Manager) startPluginLocked(p *plugin) bool {
+	if !m.startWorker(func() { p.run(m.ctx) }) {
+		return false
+	}
+	m.plugins[p.id] = p
+	return true
 }
 
 func (m *Manager) plugin(id string) (*plugin, bool) {

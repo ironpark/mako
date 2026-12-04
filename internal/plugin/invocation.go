@@ -70,7 +70,7 @@ func (p *plugin) directWindowInvocation(ctx context.Context) (context.Context, f
 	if p.invocations.active != nil {
 		return nil, nil, &HostError{Code: ErrPermissionDenied, Message: "missing window invocation"}
 	}
-	ctx, revoke := p.bindInvocationLocked(ctx, invocationContext{Gesture: p.gesture, PeerOrigin: p.peerOrigin})
+	ctx, revoke := p.bindInvocationLocked(ctx, invocationContext{MountKey: p.activeInstance, PeerOrigin: p.peerOrigin})
 	return ctx, revoke, nil
 }
 
@@ -114,6 +114,23 @@ func invocationFromContext(ctx context.Context) (invocationContext, bool) {
 	return t.record, true
 }
 
+// hostInvocation validates the caller's snapshot. Trusted direct Go callers
+// have no token and use the current host settings.
+func (p *plugin) hostInvocation(ctx context.Context) (invocationContext, error) {
+	if err := ctx.Err(); err != nil {
+		return invocationContext{}, err
+	}
+	if t := tokenFromContext(ctx); t != nil {
+		if record, live := invocationFromContext(ctx); live && t.p == p {
+			return record, nil
+		}
+		return invocationContext{}, context.Canceled
+	}
+	p.effectMu.Lock()
+	defer p.effectMu.Unlock()
+	return invocationContext{Background: p.inBackground, MountKey: p.activeInstance}, nil
+}
+
 func checkGesture(ctx context.Context, policy GesturePolicy) error {
 	if policy == GestureNone {
 		return nil
@@ -129,7 +146,7 @@ func checkGesture(ctx context.Context, policy GesturePolicy) error {
 			return &HostError{Code: ErrGestureRequired, Message: "runs only in answer to a local user gesture"}
 		}
 		if in.PeerOrigin {
-			return &HostError{Code: ErrPermissionDenied, Message: "runs only in answer to a local user gesture"}
+			return &HostError{Code: ErrGestureRequired, Reason: "local_gesture_required", Message: "runs only in answer to a local user gesture"}
 		}
 	default:
 		return &HostError{Code: ErrPermissionDenied, Message: "unknown gesture policy"}

@@ -47,12 +47,14 @@ func (r *registry) remove(id string) {
 	r.mu.Unlock()
 }
 
-func (r *registry) removeIf(id string, s *session.Session) {
+func (r *registry) removeIf(id string, s *session.Session) bool {
 	r.mu.Lock()
-	if r.sessions[id] == s {
-		delete(r.sessions, id)
+	defer r.mu.Unlock()
+	if r.sessions[id] != s {
+		return false
 	}
-	r.mu.Unlock()
+	delete(r.sessions, id)
+	return true
 }
 
 func (r *registry) list() []*protocol.SessionInfo {

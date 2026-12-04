@@ -213,7 +213,11 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 			}
 		}
 	}
-	unattended := h.p.isInBackground() || !h.p.rootWatched(sessionRoot)
+	inv, err := h.p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unattended := inv.Background || !h.p.rootWatched(sessionRoot)
 	if inspector, ok := agents.(SessionInspector); ok {
 		if yolo, _ := inspector.SessionSecurity(req.GetSessionId()); yolo {
 			if req.GetNoYolo() {
@@ -226,6 +230,9 @@ func (h *host) MessagesSendMessage(ctx context.Context, req *hostapi.SendMessage
 				return nil, errors.New("plugin is not allowed to message a YOLO session without agent permission")
 			}
 		}
+	}
+	if _, err := h.p.hostInvocation(ctx); err != nil {
+		return nil, err
 	}
 	id, err := agents.Send(h.p.id, req.GetSessionId(), text)
 	if err != nil {
@@ -315,7 +322,11 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	if len(expectedBranch) > 256 || !utf8.ValidString(expectedBranch) || strings.ContainsFunc(expectedBranch, uiblock.Spoofing) {
 		return nil, errors.New("expectedBranch is invalid")
 	}
-	unattended := p.isInBackground() || !p.rootWatched(req.GetRoot())
+	inv, err := h.p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	unattended := inv.Background || !p.rootWatched(req.GetRoot())
 	var minSandbox string
 	if p.bg != nil {
 		minSandbox = combineSandboxFloor(minSandbox, p.bg.minSandboxFor(req.GetRoot()))
@@ -342,10 +353,13 @@ func (h *host) MessagesStartAgent(ctx context.Context, req *hostapi.StartAgentRe
 	return &hostapi.StartAgentResponse{RequestId: ask.id, Asked: true}, nil
 }
 
-func (h *host) MessagesStopAgent(_ context.Context, req *hostapi.StopAgentRequest) (*hostapi.StopAgentResponse, error) {
+func (h *host) MessagesStopAgent(ctx context.Context, req *hostapi.StopAgentRequest) (*hostapi.StopAgentResponse, error) {
 	agents := h.p.m.cfg.Agents
 	if agents == nil {
 		return nil, errors.New("this node starts no agents for plugins")
+	}
+	if _, err := h.p.hostInvocation(ctx); err != nil {
+		return nil, err
 	}
 	if err := agents.Stop(h.p.id, req.GetSessionId()); err != nil {
 		return nil, err
@@ -479,6 +493,17 @@ func (p *plugin) startAgent(ask *agentAsk) {
 		return
 	}
 	if !p.tellAsk(ask, sid, nil) {
+		// Rollback uses the child ID just returned by Start. A host that
+		// fences guest Stop by installation can still reclaim the child
+		// after its installation was disowned.
+		if rollback, ok := p.m.cfg.Agents.(interface{ RollbackStart(string) error }); ok {
+			err = rollback.RollbackStart(sid)
+		} else {
+			err = p.m.cfg.Agents.Stop(p.id, sid)
+		}
+		if err != nil {
+			p.m.cfg.Log.Warn("stop canceled plugin child", "plugin", p.id, "session", sid, "err", err)
+		}
 		return
 	}
 	p.m.cfg.Log.Info("plugin started an agent", "plugin", p.id, "session", sid)

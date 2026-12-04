@@ -305,7 +305,7 @@ func (m *Manager) publish(ev *hostapi.SessionEvent) {
 		if ev.Kind == EventSessionStarted {
 			b := p.mailbox
 			b.mu.Lock()
-			delete(b.terminal, entityKey{event.Node, "session", event.Session, true})
+			b.reopen(entityKey{event.Node, "session", event.Session, true})
 			b.mu.Unlock()
 		}
 		if !p.subs.has(ev.GetKind()) || !p.hasGrant(hostapi.PermSessionsRead) {
@@ -316,7 +316,8 @@ func (m *Manager) publish(ev *hostapi.SessionEvent) {
 		messageFlood := event.Topic == TopicSessionMessage && p.subs.has(EventSessionEnded) && !p.subMsgRate.take()
 		if messageFlood || !p.subRate.take() {
 			p.mailbox.mu.Lock()
-			p.mailbox.loss(event.SubscriptionID)
+			p.syncMailboxFenceLocked()
+			p.mailbox.loss(event, busTopics[event.Topic], nil)
 			p.mailbox.mu.Unlock()
 			p.dropped()
 			continue

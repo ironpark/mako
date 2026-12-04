@@ -81,8 +81,10 @@ func (m *Manager) loadBundled() {
 			p.bundledFS = sub
 		}
 		m.mu.Lock()
-		m.plugins[id] = p
-		m.wg.Go(func() { p.run(m.ctx) })
+		if !m.startPluginLocked(p) {
+			m.mu.Unlock()
+			return
+		}
 		m.mu.Unlock()
 		p.post(func() { p.reload() })
 	}
@@ -113,8 +115,10 @@ func (m *Manager) scanBundledDev() {
 			p = newPlugin(m, name)
 			p.bundled = true
 			p.devDir = m.cfg.BundledDev
-			m.plugins[name] = p
-			m.wg.Go(func() { p.run(m.ctx) })
+			if !m.startPluginLocked(p) {
+				m.mu.Unlock()
+				return
+			}
 		}
 		isDevBundled := p.bundled && p.devDir != ""
 		m.mu.Unlock()

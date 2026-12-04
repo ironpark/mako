@@ -120,8 +120,8 @@ func TestWindowAggregateIntentLimit(t *testing.T) {
 			requireHostCode(t, err, ErrQuotaExceeded)
 		}
 	}
-	if accepted != maxPluginIntents {
-		t.Fatalf("accepted %d, want %d", accepted, maxPluginIntents)
+	if want := maxPluginIntents + 8; accepted != want {
+		t.Fatalf("accepted %d, want %d including eight toasts", accepted, want)
 	}
 	revoke()
 	c, finish := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
@@ -149,7 +149,10 @@ func TestInvocationGesturePolicy(t *testing.T) {
 		}
 		err := checkGesture(c, GestureLocal)
 		if peer {
-			requireHostCode(t, err, ErrPermissionDenied)
+			requireHostCode(t, err, ErrGestureRequired)
+			if ClassifyHostError(err).Reason != "local_gesture_required" {
+				t.Fatalf("unexpected gesture denial: %v", err)
+			}
 		} else if err != nil {
 			t.Fatal(err)
 		}
@@ -179,7 +182,16 @@ func TestClassifyHostError(t *testing.T) {
 			t.Errorf("classifying %v: %+v", wrapped, got)
 		}
 	}
-	original := &HostError{Code: ErrRateLimited, Reason: "forge", RetryAfterMs: 60}
+	original := &HostError{Code: ErrRateLimited, Reason: "forge", Message: "busy", RetryAfterMs: 60}
+	var detail interface {
+		HostErrorCode() string
+		HostErrorReason() string
+		HostErrorMessage() string
+		HostErrorRetryAfterMs() uint32
+	}
+	if !errors.As(fmt.Errorf("wrapped: %w", original), &detail) || detail.HostErrorCode() != "rate_limited" || detail.HostErrorReason() != "forge" || detail.HostErrorMessage() != "busy" || detail.HostErrorRetryAfterMs() != 60 {
+		t.Fatal("structured fields missing across error boundary")
+	}
 	if ClassifyHostError(fmt.Errorf("wrapped: %w", original)) != original || ClassifyHostError(nil) != nil {
 		t.Fatal("lost structured error identity or nil")
 	}

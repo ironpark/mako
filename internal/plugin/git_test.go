@@ -707,7 +707,7 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 
 	// Rate limits: git reads (120/min), git runs (30/min), forge reads (30/min).
 	p3 := newPlugin(m2, "test-rates")
-	p3.gesture = true
+	ctx := grantJobGesture(t, p3, hostapi.PermGitWrite)
 	h3 := &host{p: p3}
 	fg.allowed[GitTarget{Path: "/tmp/rate-repo"}] = true
 	reqTarget := &hostapi.GitTarget{Path: "/tmp/rate-repo"}
@@ -728,14 +728,14 @@ func TestGitUnavailableAndLimits(t *testing.T) {
 		t.Fatal("31st forge read unexpectedly succeeded")
 	}
 	for i := range gitRunsPerMin {
-		if _, err := h3.GitRun(context.Background(), &hostapi.GitServiceRunRequest{Target: reqTarget, Op: protocol.GitOpFetch}); err != nil {
+		if _, err := h3.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: reqTarget, Op: protocol.GitOpFetch}); err != nil {
 			t.Fatalf("run %d failed: %v", i, err)
 		}
 	}
-	if _, err := h3.GitRun(context.Background(), &hostapi.GitServiceRunRequest{Target: reqTarget, Op: protocol.GitOpFetch}); err == nil {
+	if _, err := h3.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: reqTarget, Op: protocol.GitOpFetch}); err == nil {
 		t.Fatal("31st git run unexpectedly succeeded")
 	}
-	p3.cancelPending("done")
+	p3.cancelPending(cancelKill)
 
 	// PullRequestDetail & FailedLogs happy path and argument validation.
 	p4 := newPlugin(m2, "test-forge-autofix")
@@ -779,7 +779,7 @@ func TestPluginCannotForceAWorktreeRemoval(t *testing.T) {
 	m := New(Config{DataDir: t.TempDir(), Git: fg})
 	defer m.shutdown()
 	p := newPlugin(m, "test-force")
-	p.gesture = true
+	ctx := grantJobGesture(t, p, hostapi.PermGitWrite)
 	h := &host{p: p}
 	fg.allowed[GitTarget{Path: "/tmp/force-repo"}] = true
 	target := &hostapi.GitTarget{Path: "/tmp/force-repo"}
@@ -790,7 +790,7 @@ func TestPluginCannotForceAWorktreeRemoval(t *testing.T) {
 		{protocol.GitOpRemoveWT, false},
 		{protocol.GitOpDeleteBranch, true},
 	} {
-		if _, err := h.GitRun(context.Background(), &hostapi.GitServiceRunRequest{Target: target, Op: tc.op, Branch: "b", Force: true, Worktree: true}); err != nil {
+		if _, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: target, Op: tc.op, Branch: "b", Force: true, Worktree: true}); err != nil {
 			t.Fatalf("%s: %v", tc.op, err)
 		}
 		select {
@@ -802,7 +802,7 @@ func TestPluginCannotForceAWorktreeRemoval(t *testing.T) {
 			t.Fatalf("%s never ran", tc.op)
 		}
 	}
-	p.cancelPending("done")
+	p.cancelPending(cancelKill)
 }
 
 // TestForgeRunIDsPast32Bits keeps a GitHub run ID, past 2^31, exact from

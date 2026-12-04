@@ -3,6 +3,7 @@ package plugin
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -984,5 +985,35 @@ func TestBackgroundSchedulePersistsAndMonotonicallyTightensMinSandbox(t *testing
 	reloaded := &backgroundSchedule{path: path}
 	if got := reloaded.minSandboxFor(repo); got != agentspec.SandboxWorkspace {
 		t.Fatalf("reloaded minSandboxFor = %q, want %q", got, agentspec.SandboxWorkspace)
+	}
+}
+
+func TestAgentCallsUseInvocationAuthority(t *testing.T) {
+	agents := &inspectableFakeAgents{yolo: map[string]bool{"s-yolo": true}}
+	p, _ := newJobTestPlugin(t, Config{Agents: agents, Projects: func() []ProjectRoots { return []ProjectRoots{{ID: "repo", Roots: []string{"/repo"}}} }})
+	p.bundled = true
+	p.subscribe("panel", "", "", View{})
+	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Background: true})
+	defer revoke()
+	h := &host{p: p}
+	if _, err := h.MessagesSendMessage(ctx, &hostapi.SendMessageRequest{SessionId: "s-yolo", Text: "run"}); err == nil {
+		t.Fatal("background invocation borrowed foreground dispatch")
+	}
+	start, err := h.MessagesStartAgent(ctx, &hostapi.StartAgentRequest{Agent: "a", Project: "repo", Root: "/repo", Prompt: "go"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ask := p.asks.get(); ask == nil || ask.id != start.RequestId || !ask.req.Background {
+		t.Fatal("background start lost its invocation policy")
+	}
+	p.permSeq.Add(1)
+	if _, err := h.MessagesStopAgent(ctx, &hostapi.StopAgentRequest{SessionId: "child"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("revoked stop returned %v", err)
+	}
+	if _, err := h.MessagesSendMessage(ctx, &hostapi.SendMessageRequest{SessionId: "s1", Text: "run"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("revoked send returned %v", err)
+	}
+	if len(agents.stopped) != 0 || len(agents.sent) != 0 {
+		t.Fatal("revoked invocation reached backend")
 	}
 }

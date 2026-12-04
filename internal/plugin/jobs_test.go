@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
@@ -55,6 +56,18 @@ func newJobTestPlugin(t *testing.T, cfg Config) (*plugin, *jobRegistry) {
 		t.Fatal(err)
 	}
 	return p, jobRegistryFor(p)
+}
+
+func grantJobGesture(t *testing.T, p *plugin, perm string) context.Context {
+	t.Helper()
+	perms := []string{perm}
+	p.v = &version{man: &Manifest{Permissions: perms}}
+	if err := p.m.grant.update(p.id, func(e *grantEntry) { e.Granted = perms }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
+	t.Cleanup(revoke)
+	return ctx
 }
 
 func runJobActorUntil(t *testing.T, p *plugin, done func() bool) {
@@ -328,7 +341,8 @@ func TestAllV1JobAdaptersUnderBackpressure(t *testing.T) {
 		Projects: func() []ProjectRoots { return []ProjectRoots{{ID: "p", Roots: []string{"/repo"}}} }})
 	ctx := t.Context()
 	h := &host{p: p}
-	p.gesture = true
+	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
+	defer revoke()
 	for range cap(p.jobs) {
 		p.jobs <- func() {}
 	}
@@ -476,6 +490,112 @@ func FuzzJobTransitions(f *testing.F) {
 			if err != nil || j.Status != want || (j.Result != nil) != (want == JobCompleted) || (j.Err != nil) != (want == JobFailed) {
 				t.Fatalf("steps %v: %+v, %v", steps, j, err)
 			}
+		}
+	})
+}
+
+func TestJobDeliveryAfterDisownWithOutstandingControl(t *testing.T) {
+	p, r := newJobTestPlugin(t, Config{})
+	admitGit(t, r, "old", JobRunning)
+	if !r.commitTerminal("old", JobCompleted, &v2.GitResult{}, nil) {
+		t.Fatal("initial completion refused")
+	}
+	select {
+	case <-p.mailbox.wakeCh: // the worker now expects an acknowledgement
+		p.mailbox.signal() // leave the queued control runnable
+	case <-time.After(5 * time.Second):
+		t.Fatal("worker never scheduled a drain")
+	}
+	if err := p.disown(); err != nil {
+		t.Fatal(err)
+	}
+	requireMissingJob(t, r, "old")
+	if err := p.m.grant.update(p.id, func(e *grantEntry) { e.Granted = p.v.man.Permissions }); err != nil {
+		t.Fatal(err)
+	}
+	p.rt = &jobTestRuntime{}
+	delivered := false
+	admitGit(t, r, "new", JobRunning)
+	if !r.commitWithNotice("new", JobCompleted, &v2.GitResult{}, nil, func() { delivered = true }) {
+		t.Fatal("replacement completion refused")
+	}
+	runJobActorUntil(t, p, func() bool { return delivered })
+}
+
+func TestBlockedPluginPurgesJobsAndMailbox(t *testing.T) {
+	inst := &quietInstalls{}
+	p, r := newJobTestPlugin(t, Config{Installs: inst})
+	ctx := admitGit(t, r, "active", JobRunning)
+	admitGit(t, r, "finished", JobRunning)
+	r.commitTerminal("finished", JobCompleted, &v2.GitResult{}, nil)
+	if !p.enqueueMailboxEvent(BusEvent{Topic: "job.completed", Payload: &v2.Job{JobId: "finished"}}, true, func(BusEvent) error { return nil }) {
+		t.Fatal("mailbox admission failed")
+	}
+	inst.block("withdrawn")
+	p.restand()
+	if ctx.Err() != context.Canceled || p.mailbox.snapshotStats().QueuedCount != 0 {
+		t.Fatal("blocked plugin retained work")
+	}
+	requireMissingJob(t, r, "active")
+	requireMissingJob(t, r, "finished")
+}
+
+type canceledStartHost struct {
+	fakeAgents
+	starting chan struct{}
+}
+
+func (a *canceledStartHost) Start(ctx context.Context, _ string, _ AgentStart) (string, error) {
+	close(a.starting)
+	<-ctx.Done()
+	return "child-late", nil
+}
+func TestCanceledStartStopsChild(t *testing.T) {
+	agents := &canceledStartHost{starting: make(chan struct{})}
+	p, r := newJobTestPlugin(t, Config{Agents: agents})
+	ask := &agentAsk{id: "start"}
+	if err := p.admitAgentJob(t.Context(), ask, JobKindAgentStart); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); p.startAgent(ask) }()
+	<-agents.starting
+	if _, err := r.CancelJob(t.Context(), ask.id); err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	if !slices.Equal(agents.stopped, []string{p.id + ":child-late"}) {
+		t.Fatalf("stopped children %v", agents.stopped)
+	}
+}
+
+func TestJobWorkerParksUntilPluginAvailable(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		p, r := newJobTestPlugin(t, Config{})
+		p.rt = nil
+		if err := p.m.grant.update(p.id, func(g *grantEntry) { g.Disabled = true }); err != nil {
+			t.Fatal(err)
+		}
+		admitGit(t, r, "parked", JobRunning)
+		var delivered bool
+		r.commitWithNotice("parked", JobCompleted, &v2.GitResult{}, nil, func() { delivered = true })
+		synctest.Wait()
+		p.drainMailbox()
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if pendingControls(p) != 0 || delivered {
+			t.Fatal("disabled plugin retried without a state change")
+		}
+		if err := p.m.grant.update(p.id, func(g *grantEntry) { g.Disabled = false }); err != nil {
+			t.Fatal(err)
+		}
+		p.rt = &jobTestRuntime{}
+		p.status(func() { p.running = true })
+		synctest.Wait()
+		p.drainMailbox()
+		if !delivered {
+			t.Fatal("status change did not resume job delivery")
 		}
 	})
 }

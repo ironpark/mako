@@ -154,6 +154,9 @@ func (m *Manager) Forget(id string) error {
 	if _, err := os.Lstat(filepath.Join(m.cfg.Dir, id)); err == nil {
 		return fmt.Errorf("plugins/%s is there: what it was allowed stays", id)
 	}
+	if p, ok := m.plugin(id); ok {
+		p.rotateInstallID()
+	}
 	return m.forget(id)
 }
 
@@ -184,7 +187,7 @@ func (m *Manager) Disown(id string) error {
 // disown is Disown on the plugin's actor.
 func (p *plugin) disown() error {
 	p.rotateInstallID()
-	p.cancelPending("the plugin was disowned")
+	p.cancelPending(cancelDisown)
 	p.closeRuntime()
 	p.dataMu.Lock()
 	p.db.closeAll()
@@ -216,6 +219,8 @@ func (m *Manager) forget(id string) error {
 		m.cfg.Log.Warn("plugin's secrets were not all removed from the keychain", "plugin", id, "err", err)
 		return fmt.Errorf("the plugin's secrets were not all removed from the keychain: %w", err)
 	}
+	m.installMu.Lock()
+	defer m.installMu.Unlock()
 	return os.RemoveAll(filepath.Join(m.cfg.DataDir, id))
 }
 
@@ -244,7 +249,7 @@ func (p *plugin) restand() {
 	case protocol.PluginBlocked:
 		p.clearBackground()
 		p.lastBgTick = time.Time{}
-		p.cancelPending("the plugin is blocked")
+		p.cancelPending(cancelBlock)
 		if p.rt != nil {
 			p.closeRuntime()
 			p.m.cfg.Log.Warn("plugin stopped: blocked", "plugin", p.id)

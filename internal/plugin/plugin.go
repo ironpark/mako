@@ -98,7 +98,6 @@ type plugin struct {
 	pendingMu     sync.Mutex
 	decJobs       map[string]context.CancelFunc
 	askJobs       map[string]context.CancelFunc
-	gitJobs       map[string]context.CancelFunc
 	gitWatchMu    sync.Mutex
 	gitWatches    map[gitWatchKey]*gitWatch
 	gitCache      gitCache // what was read of repositories, while unchanged
@@ -136,12 +135,10 @@ type plugin struct {
 
 	// effectMu guards the active call context flags and per-call effects so
 	// concurrent async host calls (qngg.Async) read and update them safely.
-	mountMu        sync.RWMutex // v1 git.watch/unwatch still read the actor's mount inside dispatch
 	effectMu       sync.Mutex
 	invocations    invocationTable
 	inBackground   bool
 	bgDispatches   []bgDispatch
-	gesture        bool                 // direct Go v1 callers outside the guest bridge
 	peerOrigin     bool                 // the call under way originated from a mesh peer
 	activeInstance string               // block instance key during load, render, or event
 	effects        *protocol.PluginDone // window effects of the invocation being collected
@@ -292,7 +289,6 @@ func newPlugin(m *Manager, id string) *plugin {
 		askRate:       newRateLimit(asksPerHour, time.Hour),
 		decJobs:       map[string]context.CancelFunc{},
 		askJobs:       map[string]context.CancelFunc{},
-		gitJobs:       map[string]context.CancelFunc{},
 		gitWatches:    map[gitWatchKey]*gitWatch{},
 		subs:          &subscriptions{path: filepath.Join(data, "subscriptions.json")},
 		bg:            &backgroundSchedule{path: filepath.Join(data, "background.json")},
@@ -300,7 +296,9 @@ func newPlugin(m *Manager, id string) *plugin {
 		changed:       make(chan struct{}),
 		saved:         map[string]string{},
 	}
+	m.installMu.Lock()
 	p.installID.Store(loadInstallID(m.cfg.DataDir, id))
+	m.installMu.Unlock()
 	return p
 }
 
@@ -316,6 +314,9 @@ func (p *plugin) run(ctx context.Context) {
 		p.db.closeAll()
 		p.dataMu.Unlock()
 		tick.Stop()
+		p.mailbox.mu.Lock()
+		p.mailbox.controls = nil
+		p.mailbox.mu.Unlock()
 		close(p.exited)
 	}()
 	for {
@@ -401,7 +402,7 @@ func (p *plugin) do(ctx context.Context, job func() error) error {
 func (p *plugin) quit() {
 	p.quitOnce.Do(func() {
 		p.rotateInstallID()
-		p.cancelPending("the plugin was removed")
+		p.cancelPending(cancelRemove)
 		close(p.done)
 		p.purgeMailbox()
 		p.bump()
@@ -473,30 +474,12 @@ func (p *plugin) current() *version {
 	return p.v
 }
 
-func (p *plugin) isGesture() bool {
-	p.effectMu.Lock()
-	defer p.effectMu.Unlock()
-	if t := p.invocations.active; t != nil {
-		return t.record.Gesture
-	}
-	return p.gesture
-}
-
 func (p *plugin) setPeerOrigin(v bool) bool {
 	p.effectMu.Lock()
 	prev := p.peerOrigin
 	p.peerOrigin = v
 	p.effectMu.Unlock()
 	return prev
-}
-
-func (p *plugin) isLocalGesture() bool {
-	p.effectMu.Lock()
-	defer p.effectMu.Unlock()
-	if t := p.invocations.active; t != nil {
-		return t.record.Gesture && !t.record.PeerOrigin
-	}
-	return p.gesture && !p.peerOrigin
 }
 
 func (p *plugin) isInBackground() bool {
@@ -513,15 +496,7 @@ func (p *plugin) setInBackground(v bool) bool {
 	return prev
 }
 
-func (p *plugin) getActiveInstance() string {
-	p.effectMu.Lock()
-	defer p.effectMu.Unlock()
-	return p.activeInstance
-}
-
 func (p *plugin) setActiveInstance(key string) string {
-	p.mountMu.Lock()
-	defer p.mountMu.Unlock()
 	p.effectMu.Lock()
 	prev := p.activeInstance
 	p.activeInstance = key

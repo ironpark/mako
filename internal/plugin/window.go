@@ -137,7 +137,7 @@ type DraftMessageRequest struct{ Text string }
 
 // emitWindowEffect commits to the v1 response under the same lock as revoke.
 // Validation may have called a backend and outlived the guest invocation.
-func (h *host) emitWindowEffect(ctx context.Context, emit func(*protocol.PluginDone)) error {
+func (h *host) emitWindowEffect(ctx context.Context, gesture GesturePolicy, emit func(*protocol.PluginDone)) error {
 	p := h.p
 	t := tokenFromContext(ctx)
 	p.effectMu.Lock()
@@ -145,10 +145,12 @@ func (h *host) emitWindowEffect(ctx context.Context, emit func(*protocol.PluginD
 	if t == nil || t.p != p || !t.liveLocked(ctx) {
 		return &HostError{Code: ErrCanceled, Message: "the window invocation has ended"}
 	}
-	if p.invocations.intents >= maxPluginIntents {
-		return hostErrorf(ErrQuotaExceeded, "at most %d window intents may be queued per gesture", maxPluginIntents)
+	if gesture != GestureNone {
+		if p.invocations.intents >= maxPluginIntents {
+			return hostErrorf(ErrQuotaExceeded, "at most %d window intents may be queued per gesture", maxPluginIntents)
+		}
+		p.invocations.intents++
 	}
-	p.invocations.intents++
 	if p.effects == nil {
 		p.effects = &protocol.PluginDone{}
 	}
@@ -157,7 +159,7 @@ func (h *host) emitWindowEffect(ctx context.Context, emit func(*protocol.PluginD
 }
 
 func (h *host) appendWindowIntent(ctx context.Context, intent *protocol.PluginOpen) error {
-	return h.emitWindowEffect(ctx, func(e *protocol.PluginDone) { e.Open = append(e.Open, intent) })
+	return h.emitWindowEffect(ctx, GestureAny, func(e *protocol.PluginDone) { e.Open = append(e.Open, intent) })
 }
 
 func (h *host) WindowOpenURL(ctx context.Context, a OpenURLRequest) error {
@@ -168,7 +170,7 @@ func (h *host) WindowOpenURL(ctx context.Context, a OpenURLRequest) error {
 	if err != nil || !slices.Contains([]string{"http", "https"}, u.Scheme) || u.Host == "" || u.User != nil || len(a.URL) > 2048 {
 		return hostErrorf(ErrInvalidArgument, "%s opens an http or https link, without a user in it", cmdOpenURL)
 	}
-	return h.emitWindowEffect(ctx, func(e *protocol.PluginDone) { e.OpenUrl = u.String() })
+	return h.emitWindowEffect(ctx, GestureAny, func(e *protocol.PluginDone) { e.OpenUrl = u.String() })
 }
 
 func (h *host) WindowToast(ctx context.Context, a ToastRequest) error {
@@ -179,7 +181,7 @@ func (h *host) WindowToast(ctx context.Context, a ToastRequest) error {
 	if len([]rune(msg)) > 240 {
 		msg = string([]rune(msg)[:240])
 	}
-	return h.emitWindowEffect(ctx, func(e *protocol.PluginDone) {
+	return h.emitWindowEffect(ctx, GestureNone, func(e *protocol.PluginDone) {
 		e.Toast = msg
 		if ds := h.p.bgDispatches; len(ds) > 0 && ds[len(ds)-1].body == "" {
 			ds[len(ds)-1].body = msg
@@ -195,7 +197,7 @@ func (h *host) WindowCopyText(ctx context.Context, a CopyTextRequest) error {
 	if len(arg) > maxCopyText || !utf8.ValidString(arg) {
 		return hostErrorf(ErrInvalidArgument, "%s takes UTF-8 text of at most %d KiB", cmdCopyText, maxCopyText>>10)
 	}
-	return h.emitWindowEffect(ctx, func(e *protocol.PluginDone) { e.CopyText = arg })
+	return h.emitWindowEffect(ctx, GestureAny, func(e *protocol.PluginDone) { e.CopyText = arg })
 }
 
 func (h *host) WindowOpenDiff(ctx context.Context, a OpenDiffRequest) error {

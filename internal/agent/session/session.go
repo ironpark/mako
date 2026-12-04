@@ -214,14 +214,15 @@ type Session struct {
 	// of the agent's last start of a conversation, and endTold says the
 	// end of its session was told since. ReportTurnEnd, ReportSessionEnd
 	// and EndUntold tell each once, however many report it.
-	turnAt, convAt    int64
-	turnTold, endTold bool
+	turnAt, convAt, lastTurnEnd int64
+	turnTold, endTold           bool
 	// screen is what the agent's screen shows, read by its driver's
 	// rules; nil for an agent whose screen is not read.
 	screen *screenWatch
 	// pub is what recomputeLocked last made of all the above, the status
 	// the session's readers see; guarded by mu.
-	pub published
+	pub              published
+	pendingLifecycle []LifecycleEvent // captured under mu, dispatched by unlockLifecycle
 	// reported is what the agent's status line last said of its tokens:
 	// the context window and the account's limits; guarded by mu.
 	reported *protocol.Usage
@@ -379,7 +380,7 @@ func StartHeadless(spec Spec) (*Session, error) {
 		started:  now,
 		done:     make(chan struct{}),
 	}
-	s.recomputeLocked(now)
+	s.updatePublishedLocked(now) // initial state precedes registration
 	return s, nil
 }
 
@@ -435,9 +436,10 @@ func (s *Session) ExitHeadless(code int64) {
 		s.finalPlain, _ = s.snapshotLocked(false)
 		s.finalStyled, _ = s.snapshotLocked(true)
 		s.term.Close()
+
 		s.recomputeLocked(time.Now())
 		s.changedLocked()
-		s.mu.Unlock()
+		s.unlockLifecycle(nil)
 	})
 }
 
@@ -661,35 +663,30 @@ func (s *Session) shown() []string {
 	return slices.Clone(s.spec.Command)
 }
 
-// unlockLifecycle captures the final published state under the same lock as
-// the report. A turn or approval may be news even if the status stayed put.
-func (s *Session) unlockLifecycle(previous string, event *LifecycleEvent) {
-	onEvent, wanted := s.spec.OnLifecycleEvent, s.spec.LifecycleEventWanted
-	if onEvent == nil {
-		s.mu.Unlock()
-		return
+func (s *Session) lifecycleWantedLocked(kind LifecycleEventKind) bool {
+	return s.spec.OnLifecycleEvent != nil && (s.spec.LifecycleEventWanted == nil || s.spec.LifecycleEventWanted(kind))
+}
+
+// A terminal read may contain several status reports. Publish their snapshots
+// in order after releasing the session lock, then the turn or approval report.
+func (s *Session) unlockLifecycle(event *LifecycleEvent) {
+	events := s.pendingLifecycle
+	s.pendingLifecycle = nil
+	if event != nil && event.Kind != "" && s.lifecycleWantedLocked(event.Kind) {
+		event.Session = s.infoLocked()
+		events = append(events, *event)
 	}
-	statusChanged := previous != s.pub.status && (wanted == nil || wanted(LifecycleStatus))
-	reported := event != nil && event.Kind != "" && (wanted == nil || wanted(event.Kind))
-	if !statusChanged && !reported {
-		s.mu.Unlock()
-		return
-	}
-	info := s.infoLocked()
+	onEvent := s.spec.OnLifecycleEvent
 	s.mu.Unlock()
-	if statusChanged {
-		onEvent(LifecycleEvent{Kind: LifecycleStatus, Session: info, PreviousStatus: previous})
-	}
-	if reported {
-		event.Session = info
-		onEvent(*event)
+	for _, ev := range events {
+		onEvent(ev)
 	}
 }
 
 // SetStatus records what the agent's hooks report it is doing.
 func (s *Session) SetStatus(status protocol.AgentStatus) {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	// The wall clock reads in microseconds on macOS: two statuses set in a
 	// row can read the same, and the second would be taken as no newer
 	// than the first. A status set here is the newest there is.
@@ -709,7 +706,7 @@ func (s *Session) StatusWatermark() int64 {
 // connections happened to be served. Repeated reports renew the evidence.
 func (s *Session) ReportStatus(status protocol.AgentStatus, seq int64) bool {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	return s.reportStatusLocked(status, seq)
 }
 
@@ -721,14 +718,14 @@ func (s *Session) ReportStatus(status protocol.AgentStatus, seq int64) bool {
 func (s *Session) ReportTurnEnd(seq int64) bool {
 	s.mu.Lock()
 	var event LifecycleEvent
-	defer s.unlockLifecycle(s.pub.status, &event)
+	defer s.unlockLifecycle(&event)
 	// Ordered against the turn's start, not the newest status: another
 	// reporter of this very end may have come first.
 	s.reportStatusLocked(protocol.AgentDone, seq)
-	if s.state == protocol.StateExited || s.turnTold || seq <= s.turnAt {
+	if s.state == protocol.StateExited || (s.turnAt != 0 && s.turnTold) || seq <= max(s.turnAt, s.lastTurnEnd) {
 		return false
 	}
-	s.turnTold = true
+	s.turnTold, s.lastTurnEnd = true, seq
 	event.Kind = LifecycleTurnCompleted
 	// Multiple reporters may stamp the same end differently. Use the
 	// accepted work watermark when known, or the seq of an end-only report.
@@ -745,7 +742,7 @@ func (s *Session) ReportTurnEnd(seq int64) bool {
 // session is news again from then on.
 func (s *Session) ReportConversationStart(seq int64) bool {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	ok := s.reportStatusLocked(protocol.AgentIdle, seq)
 	if s.state != protocol.StateExited && seq > s.convAt {
 		s.convAt, s.endTold = seq, false
@@ -759,7 +756,7 @@ func (s *Session) ReportConversationStart(seq int64) bool {
 // newer than its start; never once the program exited.
 func (s *Session) ReportSessionEnd(seq int64) bool {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	s.reportStatusLocked(protocol.AgentIdle, seq)
 	if s.state == protocol.StateExited || s.endTold || seq <= s.convAt {
 		return false
@@ -789,7 +786,7 @@ func (s *Session) EndUntold() bool {
 // A turn whose prompt no hook told of is the screen's to see.
 func (s *Session) ReportToolDone(seq int64) bool {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	if s.status == protocol.AgentIdle || s.status == protocol.AgentDone {
 		return false
 	}
@@ -801,7 +798,7 @@ func (s *Session) ReportToolDone(seq int64) bool {
 // boundaries supersede requests, through ReportStatus.
 func (s *Session) ReportToolStatus(status protocol.AgentStatus, seq int64) bool {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	return s.reportToolLocked(status, seq)
 }
 
@@ -843,7 +840,7 @@ func (s *Session) ReportAuthError(err *protocol.AuthError, seq int64) bool {
 		return false
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockLifecycle(nil)
 	if s.state == protocol.StateExited || seq <= s.authErrorSeq {
 		return false
 	}
@@ -862,7 +859,7 @@ func (s *Session) ReportAuthError(err *protocol.AuthError, seq int64) bool {
 // cannot resurrect the cleared failure.
 func (s *Session) ClearAuthError(seq int64) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockLifecycle(nil)
 	if seq <= s.authErrorSeq {
 		return false
 	}
@@ -881,7 +878,7 @@ func (s *Session) ClearAuthError(seq int64) bool {
 // of an in-flight failure.
 func (s *Session) ClearAuthErrorNow() bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockLifecycle(nil)
 	if s.authError == nil {
 		return false
 	}
@@ -896,7 +893,7 @@ func (s *Session) ClearAuthErrorNow() bool {
 // before this session process started are ignored.
 func (s *Session) ReportLogAuthError(id string, err *protocol.AuthError, errAt, clearedAt time.Time) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockLifecycle(nil)
 	if s.state == protocol.StateExited || s.conversationID != id {
 		return
 	}
@@ -958,7 +955,7 @@ func (s *Session) Reported() *protocol.Usage {
 func (s *Session) BeginApproval(seq int64, a *protocol.Approval) (<-chan struct{}, bool) {
 	s.mu.Lock()
 	var event LifecycleEvent
-	defer s.unlockLifecycle(s.pub.status, &event)
+	defer s.unlockLifecycle(&event)
 	if s.state == protocol.StateExited || s.statusSeq != seq {
 		return nil, false
 	}
@@ -974,7 +971,7 @@ func (s *Session) BeginApproval(seq int64, a *protocol.Approval) (<-chan struct{
 func (s *Session) HoldApproval(a *protocol.Approval) (seq int64, done <-chan struct{}, ok bool) {
 	s.mu.Lock()
 	var event LifecycleEvent
-	defer s.unlockLifecycle(s.pub.status, &event)
+	defer s.unlockLifecycle(&event)
 	return s.holdApprovalLocked(a, &event)
 }
 
@@ -984,7 +981,7 @@ func (s *Session) HoldApproval(a *protocol.Approval) (seq int64, done <-chan str
 func (s *Session) HoldFreeApproval(a *protocol.Approval) (seq int64, done <-chan struct{}, ok, busy bool) {
 	s.mu.Lock()
 	var event LifecycleEvent
-	defer s.unlockLifecycle(s.pub.status, &event)
+	defer s.unlockLifecycle(&event)
 	if s.approval != nil && s.state != protocol.StateExited {
 		return 0, nil, false, true
 	}
@@ -1019,7 +1016,7 @@ func (s *Session) holdApprovalLocked(a *protocol.Approval, event *LifecycleEvent
 // FinishApproval cannot clear a newer request or overwrite a newer turn.
 func (s *Session) FinishApproval(seq int64, id string, status protocol.AgentStatus) {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	if s.statusSeq == seq && s.approval.GetId() == id {
 		s.clearApprovalLocked()
 		s.status, s.statusAt = status, time.Now()
@@ -1058,7 +1055,7 @@ func (s *Session) clearApprovalLocked() {
 // said is when its latest prompt or reply was written.
 func (s *Session) ReportActivity(id string, status protocol.AgentStatus, at, said time.Time, children []*protocol.SubAgent) {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	if s.state == protocol.StateExited || s.conversationID != id {
 		return
 	}
@@ -1074,7 +1071,7 @@ func (s *Session) ReportActivity(id string, status protocol.AgentStatus, at, sai
 // siblings and parent. A child's Stop never ends the parent's turn.
 func (s *Session) ReportSubagent(conversation, id string, running bool, seq int64) {
 	s.mu.Lock()
-	defer s.unlockLifecycle(s.pub.status, nil)
+	defer s.unlockLifecycle(nil)
 	if s.state == protocol.StateExited || (conversation != "" && s.conversationID != "" && s.conversationID != conversation) || seq <= s.childHooks[id].seq {
 		return
 	}
@@ -1198,7 +1195,7 @@ func (s *Session) LastInput() time.Time {
 // of the user. Subagents it left working do not keep it from a prompt.
 func (s *Session) AtPrompt() (bool, time.Time) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockLifecycle(nil)
 	now := time.Now()
 	s.recomputeLocked(now)
 	if s.state != protocol.StateRunning {
@@ -1797,9 +1794,10 @@ func (s *Session) pump() {
 			s.finalPlain, _ = s.snapshotLocked(false)
 			s.finalStyled, _ = s.snapshotLocked(true)
 			s.term.Close()
+
 			s.recomputeLocked(time.Now())
 			s.changedLocked()
-			s.mu.Unlock()
+			s.unlockLifecycle(nil)
 			if req != nil {
 				req.done <- errors.New("session: closed")
 			}
@@ -1829,9 +1827,10 @@ func (s *Session) pump() {
 			s.finalPlain, _ = s.snapshotLocked(false)
 			s.finalStyled, _ = s.snapshotLocked(true)
 			s.term.Close()
+
 			s.recomputeLocked(time.Now())
 			s.changedLocked()
-			s.mu.Unlock()
+			s.unlockLifecycle(nil)
 			req.done <- err
 			return
 		}
@@ -1952,9 +1951,10 @@ func (s *Session) runRestart(req *restartRequest) error {
 		s.screen.dialog = nil
 	}
 	now := time.Now()
+
 	s.endWorkLocked(now)
 	s.recomputeLocked(now)
-	s.mu.Unlock()
+	s.unlockLifecycle(nil)
 	if hadHint && onResumeHint != nil {
 		onResumeHint(nil)
 	}
@@ -2001,6 +2001,7 @@ func (s *Session) feedAndCommitSeq(chunk []byte, seq uint64) {
 	now := time.Now()
 	s.lastOutput.Store(now.UnixNano())
 	s.mu.Lock()
+
 	// Scan OSC 7501 first to collect any query end-offsets in chunk. In the
 	// common case (no query) we write chunk once with zero slicing; when one or
 	// more 7501 queries appear in the same chunk as other terminal queries (e.g.
@@ -2077,7 +2078,7 @@ func (s *Session) feedAndCommitSeq(chunk []byte, seq uint64) {
 		onResumeHint = s.spec.OnResumeHint
 	}
 	s.pushLocked(chunk)
-	s.mu.Unlock()
+	s.unlockLifecycle(nil)
 	if resumeChanged && onResumeHint != nil {
 		onResumeHint(resumeHint)
 	}

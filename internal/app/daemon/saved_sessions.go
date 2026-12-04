@@ -39,10 +39,11 @@ import (
 // MCP paths. Profiles and extensions are resolved again when the user attaches.
 // Its messages are shared by every copy of the entry: a change clones them.
 type savedSession struct {
-	RunID      string `json:"run_id,omitempty"`
-	CodexRunID string `json:"codex_run_id,omitempty"`
-	Intent     string `json:"intent,omitempty"`
-	AgentPID   int    `json:"agent_pid,omitempty"`
+	endedOnTransportLoss bool   // this daemon has already published an end for the disconnected generation
+	RunID                string `json:"run_id,omitempty"`
+	CodexRunID           string `json:"codex_run_id,omitempty"`
+	Intent               string `json:"intent,omitempty"`
+	AgentPID             int    `json:"agent_pid,omitempty"`
 
 	Info            *protocol.SessionInfo
 	Request         *protocol.OpenSession
@@ -1178,7 +1179,16 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 			// the live journal intent intact, but remove the exited Session from
 			// the live registry so subsequent Close/--kill-sessions uses the
 			// unattached-core close path instead of skipping closeUnattachedCores.
-			d.sessions.removeIf(id, s)
+			d.sessionMu.Lock()
+			removed := d.sessions.removeIf(id, s)
+			if current, ok := d.saved[id]; removed && ok {
+				current.endedOnTransportLoss = true
+				d.saved[id] = current
+			}
+			d.sessionMu.Unlock()
+			if removed {
+				d.publishPluginSession(plugin.TopicSessionEnded, s.Info)
+			}
 			return
 		}
 		d.pluginSessionExited(s)
@@ -1544,6 +1554,17 @@ func (d *Daemon) closeSession(id string) error {
 		}
 	}
 	d.sessionMu.Unlock()
+	if !live && ok && !entry.endedOnTransportLoss {
+		d.publishPluginSession(plugin.TopicSessionEnded, func() *protocol.SessionInfo {
+			info := proto.CloneOf(entry.Info)
+			if info == nil {
+				info = &protocol.SessionInfo{}
+			}
+			info.Id, info.State, info.Status = id, protocol.StateExited, ""
+			info.Busy, info.Idle, info.StatusAt, info.Approval = false, false, nil, nil
+			return info
+		})
+	}
 	if entry.Sandbox != "" && d.plugins != nil {
 		d.plugins.RefreshBackgroundSandboxFloors()
 	}

@@ -29,7 +29,7 @@ func (s *Session) Outputs() uint64 { return s.outputs.Load() }
 
 func (s *Session) SetConversation(id, path string) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockLifecycle(nil)
 	prev := s.conversationID
 	s.conversationID, s.transcriptPath = id, path
 	if prev != id {

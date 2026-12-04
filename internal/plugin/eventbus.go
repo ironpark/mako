@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"cmp"
+	"container/list"
 	"errors"
 	"math"
 	"path"
@@ -28,6 +29,7 @@ const (
 	DeliveryOrdered    = v2.DeliveryClass_DELIVERY_ORDERED
 	DeliveryMerged     = v2.DeliveryClass_DELIVERY_MERGED
 
+	terminalLimit      = 2048
 	orderedFamilyLimit = 32
 	mergedKeyLimit     = 64
 	mergedByteLimit    = 256 << 10
@@ -162,7 +164,33 @@ type entityKey struct {
 	node, kind, id string
 	legacy         bool
 }
-type terminalEvent struct{ topic, id string }
+type terminalEvent struct {
+	topic, id string
+	order     *list.Element
+}
+
+func (b *pluginMailbox) reopen(key entityKey) {
+	if end, ok := b.terminal[key]; ok {
+		b.terminalOrder.Remove(end.order)
+		delete(b.terminal, key)
+		if key.kind == "session" && !key.legacy {
+			b.sessionTerminals--
+		}
+	}
+}
+
+func (b *pluginMailbox) markTerminal(key entityKey, ev BusEvent) {
+	if _, exists := b.terminal[key]; exists {
+		return // one entry for all matching subscriptions
+	}
+	if len(b.terminal) == terminalLimit {
+		b.reopen(b.terminalOrder.Front().Value.(entityKey))
+	}
+	b.terminal[key] = terminalEvent{ev.Topic, ev.ID, b.terminalOrder.PushBack(key)}
+	if key.kind == "session" && !key.legacy {
+		b.sessionTerminals++
+	}
+}
 
 func (e BusEvent) entity() entityKey {
 	return entityKey{e.Node, e.EntityKind, e.EntityID, e.v1SessionEvent != nil}
@@ -206,7 +234,9 @@ type pluginMailbox struct {
 	open                    map[bucketKey]*mailboxItem
 	mergedKeys, mergedBytes int
 	terminal                map[entityKey]terminalEvent
-	resync                  map[string]bool
+	terminalOrder           list.List
+	sessionTerminals        int
+	resync                  map[string]*mailboxItem
 	failures                map[handlerKey]int
 	controls                []func()
 	subs                    map[string]busSubscription
@@ -220,7 +250,7 @@ func newPluginMailbox() *pluginMailbox {
 		ordered:  make(map[string]int),
 		open:     make(map[bucketKey]*mailboxItem),
 		terminal: make(map[entityKey]terminalEvent),
-		resync:   make(map[string]bool),
+		resync:   make(map[string]*mailboxItem),
 		failures: make(map[handlerKey]int),
 		subs:     make(map[string]busSubscription),
 	}
@@ -239,6 +269,8 @@ func (b *pluginMailbox) purge() {
 	clear(b.ordered)
 	clear(b.open)
 	clear(b.terminal)
+	b.terminalOrder.Init()
+	b.sessionTerminals = 0
 	clear(b.resync)
 	clear(b.failures)
 	b.mergedKeys, b.mergedBytes = 0, 0
@@ -270,7 +302,6 @@ func (p *plugin) syncMailboxFenceLocked() {
 		b.purge()
 		if b.install != i {
 			clear(b.subs)
-			b.controls = nil
 		}
 		b.install, b.auth = i, a
 	}
@@ -282,6 +313,8 @@ func (p *plugin) enqueueControl(fn func()) {
 	defer b.mu.Unlock()
 	select {
 	case <-p.done:
+		return
+	case <-p.m.ctx.Done():
 		return
 	default:
 	}
@@ -379,12 +412,23 @@ func (p *plugin) routeMailboxEvent(ev BusEvent, direct *busSubscription) bool {
 	return accepted
 }
 
-func (b *pluginMailbox) loss(sub string) {
+func (b *pluginMailbox) loss(ev BusEvent, spec BusTopicSpec, handle func(BusEvent) error) {
 	b.stats.DroppedCount++
-	if !b.resync[sub] {
-		b.stats.ResyncCount++
+	if _, pending := b.resync[ev.SubscriptionID]; pending {
+		return
 	}
-	b.resync[sub] = true
+	b.stats.ResyncCount++
+	// Keep just the route and authority, even if the dropped payload exceeded
+	// the entire mailbox budget. V1 handlers cannot consume a bare resync.
+	marker := &mailboxItem{spec: spec, event: BusEvent{
+		ID: ev.ID, Topic: ev.Topic, Seq: ev.Seq, SubscriptionID: ev.SubscriptionID,
+		InstallID: ev.InstallID, AuthEpoch: ev.AuthEpoch, Resync: true,
+	}}
+	if ev.v1SessionEvent == nil && ev.dbSync == nil {
+		marker.handle = handle
+		b.signal()
+	}
+	b.resync[ev.SubscriptionID] = marker
 }
 
 func (b *pluginMailbox) admit(ev BusEvent, spec BusTopicSpec, wake, running bool, limit int, handle func(BusEvent) error) bool {
@@ -392,8 +436,8 @@ func (b *pluginMailbox) admit(ev BusEvent, spec BusTopicSpec, wake, running bool
 	entity := ev.entity()
 	key := handlerKey{ev.Topic, ev.SubscriptionID}
 	if ev.Topic == TopicSessionStarted {
-		delete(b.terminal, entity) // Explicit start of a new session lifetime.
-	} else if end, done := b.terminal[entity]; done && end != (terminalEvent{ev.Topic, ev.ID}) {
+		b.reopen(entity) // Explicit start of a new session lifetime.
+	} else if end, done := b.terminal[entity]; done && (end.topic != ev.Topic || end.id != ev.ID) {
 		b.stats.DroppedCount++
 		return false
 	}
@@ -407,11 +451,11 @@ func (b *pluginMailbox) admit(ev BusEvent, spec BusTopicSpec, wake, running bool
 		}
 		switch ev.Topic {
 		case TopicSessionEnded, "job.completed", "job.failed":
-			b.terminal[entity] = terminalEvent{ev.Topic, ev.ID}
+			b.markTerminal(entity, ev)
 		}
 	}
 	if spec.DeliveryClass != DeliveryGuaranteed && b.failures[key] >= limit {
-		b.loss(ev.SubscriptionID)
+		b.loss(ev, spec, handle)
 		return false
 	}
 
@@ -419,7 +463,7 @@ func (b *pluginMailbox) admit(ev BusEvent, spec BusTopicSpec, wake, running bool
 	switch spec.DeliveryClass {
 	case DeliveryOrdered:
 		if (!running && !wake) || b.ordered[spec.Family] >= orderedFamilyLimit {
-			b.loss(ev.SubscriptionID)
+			b.loss(ev, spec, handle)
 			return false
 		}
 		b.ordered[spec.Family]++
@@ -427,7 +471,7 @@ func (b *pluginMailbox) admit(ev BusEvent, spec BusTopicSpec, wake, running bool
 		item.bucket = bucketKey{key, entity, ev.Scope, spec.CoalesceKey(ev)}
 		item.bytes = ev.size()
 		if item.bytes > mergedByteLimit {
-			b.loss(ev.SubscriptionID)
+			b.loss(ev, spec, handle)
 			return false
 		}
 		if prev := b.open[item.bucket]; prev != nil {
@@ -436,7 +480,7 @@ func (b *pluginMailbox) admit(ev BusEvent, spec BusTopicSpec, wake, running bool
 			merged.Resync = merged.Resync || prev.event.Resync
 			size := merged.size()
 			if b.mergedBytes-prev.bytes+size > mergedByteLimit {
-				b.loss(ev.SubscriptionID)
+				b.loss(ev, spec, handle)
 				return false
 			}
 			b.mergedBytes += size - prev.bytes
@@ -449,7 +493,7 @@ func (b *pluginMailbox) admit(ev BusEvent, spec BusTopicSpec, wake, running bool
 			return true
 		}
 		if b.mergedKeys >= mergedKeyLimit || b.mergedBytes+item.bytes > mergedByteLimit {
-			b.loss(ev.SubscriptionID)
+			b.loss(ev, spec, handle)
 			return false
 		}
 		b.mergedKeys++
@@ -500,10 +544,24 @@ func (b *pluginMailbox) next(limit int) *mailboxItem {
 			head, key = q[0], k
 		}
 	}
+	var standalone *mailboxItem
+	for sub, marker := range b.resync {
+		k := handlerKey{marker.event.Topic, sub}
+		if marker.handle == nil || b.failures[k] >= limit || (head != nil && (sub == key.subscription || marker.event.Seq >= head.event.Seq)) {
+			continue
+		}
+		if standalone == nil || marker.event.Seq < standalone.event.Seq {
+			standalone = marker
+		}
+	}
+	if standalone != nil {
+		delete(b.resync, standalone.event.SubscriptionID)
+		return standalone
+	}
 	if head == nil {
 		return nil
 	}
-	if b.resync[key.subscription] {
+	if b.resync[key.subscription] != nil {
 		head.event.Resync = true
 		delete(b.resync, key.subscription)
 	}
@@ -522,12 +580,13 @@ func (b *pluginMailbox) finish(item *mailboxItem, err error, limit int) {
 		}
 	} else {
 		if item.spec.DeliveryClass != DeliveryGuaranteed {
-			b.loss(key.subscription)
+			b.loss(item.event, item.spec, item.handle)
 		}
 		b.failures[key]++
 		if b.failures[key] >= limit && item.spec.DeliveryClass != DeliveryGuaranteed {
 			for len(b.queues[key]) > 0 {
-				b.loss(key.subscription)
+				discard := b.queues[key][0]
+				b.loss(discard.event, discard.spec, discard.handle)
 				b.removeHead(key)
 			}
 		}
@@ -549,7 +608,7 @@ func (p *plugin) drainMailbox() {
 		fn()
 		return
 	}
-	canRun := false
+	canRun := p.rt != nil && len(b.resync) > 0
 	for k, q := range b.queues {
 		if b.failures[k] >= p.m.lim.Failures {
 			continue
@@ -557,7 +616,7 @@ func (p *plugin) drainMailbox() {
 		// A non-waking ordered subscription can also lose its runtime
 		// after admission but before the actor takes the event.
 		for len(q) > 0 && p.rt == nil && !q[0].wake && (q[0].spec.DeliveryClass == DeliveryOrdered || q[0].event.dbSync != nil) {
-			b.loss(k.subscription)
+			b.loss(q[0].event, q[0].spec, q[0].handle)
 			b.removeHead(k)
 			q = b.queues[k]
 		}

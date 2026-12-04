@@ -1,8 +1,10 @@
 package session
 
 import (
+	"github.com/ironpark/mako/internal/agent/detect"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -74,4 +76,49 @@ func TestSessionLifecycleAcceptedApprovalAndStatus(t *testing.T) {
 		}
 		lastID = ev.ApprovalID
 	}
+}
+
+func TestSessionLifecycleEndOnlyTurns(t *testing.T) {
+	s := &Session{headless: true, state: protocol.StateRunning}
+	var ids []string
+	s.spec.OnLifecycleEvent = func(ev LifecycleEvent) {
+		if ev.Kind == LifecycleTurnCompleted {
+			ids = append(ids, ev.TurnID)
+		}
+	}
+	for _, seq := range []int64{10, 10, 20, 10, 20, 30} {
+		s.ReportTurnEnd(seq)
+	}
+	if !slices.Equal(ids, []string{"10", "20", "30"}) {
+		t.Fatalf("turn IDs %v", ids)
+	}
+}
+
+func TestSessionLifecycleScreenAndTimer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		now := time.Now()
+		events := make(chan LifecycleEvent, 3)
+		s := &Session{state: protocol.StateRunning, started: now.Add(-screenGrace), done: make(chan struct{}), spec: Spec{OnLifecycleEvent: func(ev LifecycleEvent) { events <- ev }}}
+		s.screen = &screenWatch{scanned: true, visible: true, state: detect.Working, at: now}
+		s.scanScreen(now)
+		ev := <-events
+		if ev.Kind != LifecycleStatus || ev.Session.GetStatus() != protocol.AgentWorking {
+			t.Fatalf("screen event %+v", ev)
+		}
+		s.screen = nil
+		s.status, s.statusAt = protocol.AgentWorking, now.Add(-staleWork)
+		s.lastOutput.Store(s.statusAt.UnixNano())
+		go s.watchTime()
+		defer close(s.done)
+		time.Sleep(timeTick)
+		synctest.Wait()
+		select {
+		case ev := <-events:
+			if ev.Kind != LifecycleStatus || ev.PreviousStatus != protocol.AgentWorking || ev.Session.GetStatus() != protocol.AgentIdle {
+				t.Fatalf("timer event %+v", ev)
+			}
+		default:
+			t.Fatal("timer transition missing")
+		}
+	})
 }

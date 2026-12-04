@@ -26,16 +26,16 @@ func TestGitRunRestack(t *testing.T) {
 	m := New(Config{DataDir: t.TempDir(), Git: fg})
 	defer m.shutdown()
 	p := newPlugin(m, "test-restack")
-	p.gesture = true
+	ctx := grantJobGesture(t, p, hostapi.PermGitWrite)
 	h := &host{p: p}
 	target := &hostapi.GitTarget{Path: "/repo"}
 
 	for _, bad := range [][]string{nil, {"a", "-x"}, {""}, slices.Repeat([]string{"a"}, maxStackBranches+1)} {
-		if _, err := h.GitRun(context.Background(), &hostapi.GitServiceRunRequest{Target: target, Op: protocol.GitOpRestack, Branch: "main", Branches: bad}); err == nil {
+		if _, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: target, Op: protocol.GitOpRestack, Branch: "main", Branches: bad}); err == nil {
 			t.Errorf("restacked %q", bad)
 		}
 	}
-	if _, err := h.GitRun(context.Background(), &hostapi.GitServiceRunRequest{Target: target, Op: protocol.GitOpRestack, Branch: "origin/main", Branches: []string{"a", "b"}, Force: true}); err != nil {
+	if _, err := h.GitRun(ctx, &hostapi.GitServiceRunRequest{Target: target, Op: protocol.GitOpRestack, Branch: "origin/main", Branches: []string{"a", "b"}, Force: true}); err != nil {
 		t.Fatal(err)
 	}
 	select {

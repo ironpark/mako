@@ -73,7 +73,7 @@ func (s *Session) watchTime() {
 			if s.state == protocol.StateRunning {
 				s.recomputeLocked(now)
 			}
-			s.mu.Unlock()
+			s.unlockLifecycle(nil)
 		}
 	}
 }
@@ -81,6 +81,14 @@ func (s *Session) watchTime() {
 // recomputeLocked works out the status from the evidence, as of now, and
 // publishes it, announced, when it changed.
 func (s *Session) recomputeLocked(now time.Time) {
+	previous := s.pub.status
+	s.updatePublishedLocked(now)
+	if previous != s.pub.status && !s.progSuppressAttention && s.lifecycleWantedLocked(LifecycleStatus) {
+		s.pendingLifecycle = append(s.pendingLifecycle, LifecycleEvent{Kind: LifecycleStatus, PreviousStatus: previous, Session: s.infoLocked()})
+	}
+}
+
+func (s *Session) updatePublishedLocked(now time.Time) {
 	s.updateChildrenLocked(now)
 	// The ends of turns no report told of, latched, so that a redraw after
 	// cannot revive them: the prompt the screen shows, and work reported,

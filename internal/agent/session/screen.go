@@ -73,7 +73,7 @@ func (s *Session) watchScreen() {
 // confirmed, and ends a turn it shows over; it is how long until the next.
 func (s *Session) scanScreen(now time.Time) time.Duration {
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	defer s.unlockLifecycle(nil)
 	w := s.screen
 	if s.state != protocol.StateRunning || now.Sub(s.started) < screenGrace {
 		return screenTick

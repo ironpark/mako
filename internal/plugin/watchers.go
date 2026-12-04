@@ -63,7 +63,8 @@ func (m *Manager) watcherRegistry() *watcherRegistry {
 			grace: make(map[watcherMount]*time.Timer),
 		}
 		m.watchers = r
-		context.AfterFunc(m.ctx, func() {
+		m.startWorker(func() {
+			<-m.ctx.Done()
 			r.mu.Lock()
 			defer r.mu.Unlock()
 			for _, w := range r.watch {
@@ -146,12 +147,17 @@ func (r *watcherRegistry) watchGit(ctx context.Context, sub *watcherSubscription
 	if w == nil {
 		wctx, cancel := context.WithCancel(r.m.ctx)
 		w = &physicalWatcher{key: key, cancel: cancel, owners: make(map[watcherHandleID]*watcherSubscription)}
+		if !r.m.startWorker(func() { r.run(wctx, w, target) }) {
+			cancel()
+			return nil, r.m.ctx.Err()
+		}
 		r.watch[key] = w
-		go r.run(wctx, w, target)
 	}
 	r.next++
 	sub.id = watcherHandleID{key: key, serial: r.next}
-	sub.started = w.started
+	if !w.started.IsZero() {
+		sub.started = time.Now()
+	}
 	w.owners[sub.id] = sub
 	p.gitWatchMu.Lock()
 	p.gitWatches[index] = sub
@@ -159,12 +165,20 @@ func (r *watcherRegistry) watchGit(ctx context.Context, sub *watcherSubscription
 	return sub, nil
 }
 
-func (r *watcherRegistry) unwatchGit(p *plugin, key gitWatchKey) {
+func (r *watcherRegistry) unwatchGit(ctx context.Context, p *plugin, key gitWatchKey) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if sub := p.gitWatches[key]; sub != nil {
+	sub := p.gitWatches[key]
+	if tok := tokenFromContext(ctx); tok != nil {
+		inv, live := invocationFromContext(ctx)
+		if tok.p != p || !live || (sub != nil && sub.mountGen != inv.MountGen) {
+			return context.Canceled
+		}
+	}
+	if sub != nil {
 		r.releaseLocked(sub.id)
 	}
+	return nil
 }
 
 func (r *watcherRegistry) Release(id watcherHandleID) {
@@ -324,6 +338,7 @@ func (w *physicalWatcher) setStartedLocked(at time.Time) {
 func (r *watcherRegistry) run(ctx context.Context, w *physicalWatcher, target GitTarget) {
 	const first, maximum = 250 * time.Millisecond, 5 * time.Second
 	delay := first
+	outage := false
 	for {
 		r.mu.Lock()
 		if ctx.Err() != nil {
@@ -334,21 +349,58 @@ func (r *watcherRegistry) run(ctx context.Context, w *physicalWatcher, target Gi
 		w.setStartedLocked(start)
 		r.mu.Unlock()
 		attempt, cancel := context.WithCancel(ctx)
-		err := r.m.cfg.Git.Watch(attempt, target, func() { r.changed(attempt, w) })
+		watch := func() error { return r.m.cfg.Git.Watch(attempt, target, func() { r.changed(attempt, w) }) }
+		var err error
+		if outage {
+			// Watch reports failure on return and has no readiness callback. A
+			// retry that survives the cache settling interval restores coverage.
+			result := make(chan error, 1)
+			go func() { result <- watch() }()
+			settled := time.NewTimer(gitCacheSettle)
+			select {
+			case err = <-result:
+			case <-settled.C:
+				if ctx.Err() == nil {
+					r.mu.Lock()
+					w.invalidateLocked()
+					callbacks := w.callbacksLocked(true)
+					r.mu.Unlock()
+					for _, callback := range callbacks {
+						callback()
+					}
+					r.m.cfg.Log.Info("git watch recovered", "node", w.key.Node, "path", w.key.Path)
+					outage, delay = false, first
+				}
+				err = <-result
+			}
+			settled.Stop()
+		} else {
+			err = watch()
+		}
 		cancel()
 		r.mu.Lock()
+		if w.timer != nil {
+			w.timer.Stop()
+			w.timer = nil
+		}
 		if ctx.Err() != nil {
 			r.mu.Unlock()
 			return
 		}
 		w.setStartedLocked(time.Time{})
 		w.invalidateLocked()
-		callbacks := w.callbacksLocked(true)
+		var callbacks []func()
+		if !outage {
+			callbacks = w.callbacksLocked(true)
+		}
 		r.mu.Unlock()
 		for _, callback := range callbacks {
 			callback()
 		}
-		r.m.cfg.Log.Warn("git watch stopped, retrying", "node", w.key.Node, "path", w.key.Path, "err", err)
+		if !outage {
+			r.m.cfg.Log.Warn("git watch stopped, retrying", "node", w.key.Node, "path", w.key.Path, "err", err)
+			outage = true
+		}
 		if time.Since(start) >= maximum {
 			delay = first
 		}
@@ -408,7 +460,9 @@ func (w *physicalWatcher) callbacksLocked(resync bool) []func() {
 			if resync {
 				callback = sub.onResync
 			}
-			callbacks = append(callbacks, callback)
+			if callback != nil {
+				callbacks = append(callbacks, callback)
+			}
 		}
 		sub.pending = false
 	}

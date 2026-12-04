@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -37,6 +38,12 @@ func unwatchRepo(t *testing.T, p *plugin, target *hostapi.GitTarget) {
 	}
 }
 
+func pendingControls(p *plugin) int {
+	p.mailbox.mu.Lock()
+	defer p.mailbox.mu.Unlock()
+	return len(p.mailbox.controls)
+}
+
 func TestWatcherSharedGit(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		g := newFakeGitHost()
@@ -68,16 +75,19 @@ func TestWatcherSharedGit(t *testing.T) {
 				t.Fatalf("could not prime cache for %s", p.id)
 			}
 		}
+		for range cap(a.jobs) {
+			a.jobs <- func() {}
+		}
 		g.fire(target)
 		g.fire(target)
 		for _, p := range []*plugin{a, b} {
-			if p.gitCache.getStatus(key, settled) != nil || len(p.jobs) != 0 {
+			if p.gitCache.getStatus(key, settled) != nil || pendingControls(p) != 0 {
 				t.Fatalf("%s cache was stale or reload ran before debounce", p.id)
 			}
 		}
 		time.Sleep(gitWatchDebounce)
 		synctest.Wait()
-		if !a.inst[ak].dirty || !b.inst[bk].dirty || len(a.jobs) != 1 || len(b.jobs) != 1 {
+		if !a.inst[ak].dirty || !b.inst[bk].dirty || pendingControls(a) != 1 || pendingControls(b) != 1 {
 			t.Fatal("change burst must schedule one reload on each owner")
 		}
 
@@ -266,12 +276,12 @@ func TestWatcherRetriesAndResyncs(t *testing.T) {
 		a, ak := mountedWatcher(m, "a", scope)
 		b, bk := mountedWatcher(m, "b", scope)
 		repo := cacheRepo(GitTarget{Path: "/repo"})
-		var resyncs, changes [2]int
+		var resyncs, changes [2]atomic.Int32
 		r := m.watcherRegistry()
 		for i, p := range []*plugin{a, b} {
 			key := []string{ak, bk}[i]
 			sub := &watcherSubscription{plugin: p, instanceKey: key,
-				onChange: func() { changes[i]++ }, onResync: func() { resyncs[i]++ }}
+				onChange: func() { changes[i].Add(1) }, onResync: func() { resyncs[i].Add(1) }}
 			_, err := r.watchGit(t.Context(), sub, target)
 			if err != nil {
 				t.Fatal(err)
@@ -291,19 +301,25 @@ func TestWatcherRetriesAndResyncs(t *testing.T) {
 				t.Fatalf("attempt %d did not follow the expected %s delay: %v", i+2, delay, g.starts)
 			}
 		}
-		if resyncs != [2]int{7, 6} || changes != [2]int{} {
-			t.Fatalf("failure notifications: resync %v, change %v", resyncs, changes)
+		counts := func(v *[2]atomic.Int32) [2]int32 { return [2]int32{v[0].Load(), v[1].Load()} }
+		if counts(&resyncs) != [2]int32{1, 0} || counts(&changes) != [2]int32{} {
+			t.Fatalf("failure notifications: resync %v, change %v", counts(&resyncs), counts(&changes))
 		}
 		for _, p := range []*plugin{a, b} {
 			if !p.watchedSince(repo).Equal(g.starts[7]) {
 				t.Fatal("recovered watch retained pre-outage cache coverage")
 			}
 		}
+		time.Sleep(gitCacheSettle)
+		synctest.Wait()
+		if counts(&resyncs) != [2]int32{2, 1} {
+			t.Fatalf("recovery notifications %v", counts(&resyncs))
+		}
 		g.fire()
 		time.Sleep(gitWatchDebounce)
 		synctest.Wait()
-		if changes != [2]int{1, 1} {
-			t.Fatalf("recovered watcher delivered %v changes", changes)
+		if counts(&changes) != [2]int32{1, 1} {
+			t.Fatalf("recovered watcher delivered %v changes", counts(&changes))
 		}
 	})
 }
@@ -356,5 +372,81 @@ func TestWatcherAdmissionDuringTeardown(t *testing.T) {
 				t.Fatal("late authorization attached an owner after teardown")
 			}
 		})
+	}
+}
+
+type workTreeGitWatch struct{ *fakeGitHost }
+
+func (workTreeGitWatch) WatchesWorkTree() bool { return true }
+
+func TestLateWatcherCannotReusePreSubscriptionRead(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		m := New(Config{DataDir: t.TempDir(), Git: workTreeGitWatch{newFakeGitHost()}})
+		defer m.shutdown()
+		scope := protocol.FolderScope("", "/repo")
+		a, _ := mountedWatcher(m, "early", scope)
+		b, _ := mountedWatcher(m, "late", scope)
+		target := &hostapi.GitTarget{Scope: scope}
+		watchRepo(t, a, target)
+		time.Sleep(gitCacheSettle + time.Millisecond)
+		key := gitStatusKey{repo: cacheRepo(GitTarget{Path: "/repo"})}
+		b.gitCache.putStatus(key, b.gitCache.stamp(key.repo), &hostapi.GitServiceStatusResponse{Branch: "before"})
+		time.Sleep(time.Millisecond)
+		watchRepo(t, b, target)
+		if b.gitCache.getStatus(key, b.watchedSince(key.repo)) != nil {
+			t.Fatal("late subscriber reused a read from before it watched")
+		}
+		time.Sleep(gitCacheSettle)
+		b.gitCache.putStatus(key, b.gitCache.stamp(key.repo), &hostapi.GitServiceStatusResponse{Branch: "after"})
+		if b.gitCache.getStatus(key, b.watchedSince(key.repo)).GetBranch() != "after" {
+			t.Fatal("settled subscriber did not cache its own read")
+		}
+	})
+}
+
+func TestWatchPolicyUsesInvocationMountWithoutHoldingActor(t *testing.T) {
+	g := &delayedWatchPolicy{newFakeGitHost(), make(chan struct{}), make(chan struct{})}
+	m := New(Config{DataDir: t.TempDir(), Git: g})
+	defer m.shutdown()
+	p, key := mountedWatcher(m, "watcher", "")
+	p.bundled = true
+	p.v = &version{man: &Manifest{Permissions: []string{hostapi.PermGitRead}}}
+	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{MountKey: key, MountGen: p.inst[key].mountGen})
+	defer revoke()
+	p.setActiveInstance("other")
+	result := make(chan error, 1)
+	go func() { _, err := p.bridge(ctx, "git.watch", []byte(`{"target":{"path":"/repo"}}`)); result <- err }()
+	<-g.checking
+	moved := make(chan struct{})
+	go func() { p.setActiveInstance("next"); close(moved) }()
+	select {
+	case <-moved:
+	case <-time.After(time.Second):
+		close(g.proceed)
+		t.Fatal("policy I/O blocked the actor's mount change")
+	}
+	close(g.proceed)
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+	for watch := range p.gitWatches {
+		if watch.instanceKey != key {
+			t.Fatalf("owned by mount %s", watch.instanceKey)
+		}
+	}
+	if _, err := p.bridge(ctx, "git.unwatch", []byte(`{"target":{"path":"/repo"}}`)); err != nil || len(p.gitWatches) != 0 {
+		t.Fatalf("failed to release invocation mount: %v", err)
+	}
+}
+
+func TestWatcherMissingCallback(t *testing.T) {
+	p := &plugin{}
+	sub := &watcherSubscription{plugin: p, pending: true}
+	w := &physicalWatcher{owners: map[watcherHandleID]*watcherSubscription{{}: sub}}
+	for _, resync := range []bool{false, true} {
+		sub.pending = true
+		if callbacks := w.callbacksLocked(resync); len(callbacks) != 0 || sub.pending {
+			t.Fatalf("unexpected callbacks for resync %v", resync)
+		}
 	}
 }

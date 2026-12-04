@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -52,7 +54,9 @@ func sessionUpdate(topic, session string, payload proto.Message) BusEvent {
 }
 
 func statusChange(id string, previous, status v2.SessionStatus) BusEvent {
-	return sessionUpdate(TopicSessionStatus, id, &v2.SessionStatusChange{PreviousStatus: previous.Enum(), Status: status})
+	change := &v2.SessionStatusChange{PreviousStatus: previous.Enum()}
+	setSessionEnum(change, "status", status)
+	return sessionUpdate(TopicSessionStatus, id, change)
 }
 
 func TestMailboxSealsEntityAtIngress(t *testing.T) {
@@ -90,7 +94,7 @@ func TestMailboxSealsEntityAtIngress(t *testing.T) {
 		}
 	}
 	first, last := got[0].Payload.(*v2.SessionStatusChange), got[2].Payload.(*v2.SessionStatusChange)
-	if first.GetPreviousStatus() != idle || first.Status != waiting || last.GetPreviousStatus() != waiting || last.Status != working {
+	if first.GetPreviousStatus() != idle || first.GetStatus() != waiting || last.GetPreviousStatus() != waiting || last.GetStatus() != working {
 		t.Fatalf("unexpected sealed transitions %v then %v", first, last)
 	}
 }
@@ -118,7 +122,7 @@ func TestMailboxOrderedFamilyOverflowAndSleep(t *testing.T) {
 	}
 	p.running, p.rt = false, nil
 	asleep := sessionUpdate(TopicSessionSlept, "b", &v2.Session{})
-	if p.enqueueMailboxEvent(asleep, false, handle) || !p.mailbox.resync[asleep.SubscriptionID] || p.mailbox.stats.QueuedCount != 0 {
+	if p.enqueueMailboxEvent(asleep, false, handle) || p.mailbox.resync[asleep.SubscriptionID] == nil || p.mailbox.stats.QueuedCount != 0 {
 		t.Fatal("sleeping non-waking subscription retained an ordered payload or lost resync")
 	}
 	p.running, p.rt = true, mailboxRuntime{}
@@ -406,7 +410,7 @@ func TestMailboxLifecycleFanoutAndEnvelopeFilters(t *testing.T) {
 		t.Fatalf("fanout %v", got)
 	}
 	e := got[0]
-	if e.Scope != "session:s" || e.Session != "s" || e.Node != "n" || e.Payload.(*v2.Session).Status != sessionStatusV2("done") {
+	if e.Scope != "session:s" || e.Session != "s" || e.Node != "n" || e.Payload.(*v2.Session).GetStatus() != sessionStatusV2("done") {
 		t.Fatalf("bad envelope %v", e)
 	}
 }
@@ -480,4 +484,88 @@ func FuzzEventFilterMatch(f *testing.F) {
 			t.Fatal("empty filter rejected an event")
 		}
 	})
+}
+
+func TestMailboxReopensWithoutStartedSubscription(t *testing.T) {
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	p.subscribeBus(busSubscription{ID: "listener", Topics: []string{TopicSessionEnded, TopicSessionStatus}, Handle: recordBus(&got)})
+	session := &protocol.SessionInfo{Id: "s", NodeId: "local", Status: "working"}
+	for _, topic := range []string{TopicSessionEnded, TopicSessionStarted, TopicSessionStatus} {
+		if !p.m.TopicWanted(topic) {
+			t.Fatalf("producer skipped %s", topic)
+		}
+		p.m.OnSessionLifecycle(SessionLifecycleEvent{Topic: topic, Session: session, PreviousStatus: "unknown"})
+		p.drainMailbox()
+	}
+	if len(got) != 2 || got[1].Topic != TopicSessionStatus || got[1].Payload.(*v2.SessionStatusChange).PreviousStatus != nil {
+		t.Fatalf("reopened events %+v", got)
+	}
+	if p.m.TopicWanted(TopicSessionStarted) {
+		t.Fatal("reopened session still requests starts")
+	}
+}
+
+func TestMailboxTerminalBound(t *testing.T) {
+	p := mailboxPlugin(t)
+	handle := func(BusEvent) error { return nil }
+	for i := range terminalLimit + 1 {
+		id := fmt.Sprint(i)
+		if !p.enqueueMailboxEvent(BusEvent{Topic: "job.completed", Payload: &v2.Job{JobId: id}}, true, handle) {
+			t.Fatal("refused job", id)
+		}
+		p.drainMailbox()
+	}
+	if len(p.mailbox.terminal) != terminalLimit || p.mailbox.terminalOrder.Len() != terminalLimit {
+		t.Fatalf("retained %d terminals", len(p.mailbox.terminal))
+	}
+	for _, tc := range []struct {
+		id      string
+		allowed bool
+	}{{"0", true}, {"1", false}, {fmt.Sprint(terminalLimit), false}} {
+		if got := p.enqueueMailboxEvent(BusEvent{Topic: "job.started", Payload: &v2.Job{JobId: tc.id}}, true, handle); got != tc.allowed {
+			t.Fatalf("job %s admission %v", tc.id, got)
+		}
+	}
+}
+
+func TestStandaloneResyncOnNaturalWake(t *testing.T) {
+	p := mailboxPlugin(t)
+	p.rt = nil
+	p.running = false
+	var got []BusEvent
+	ev := sessionUpdate(TopicSessionSlept, "s", &v2.Session{})
+	if p.enqueueMailboxEvent(ev, false, recordBus(&got)) {
+		t.Fatal("sleeping subscriber accepted an ordered event")
+	}
+	p.drainMailbox()
+	if p.rt != nil || len(got) != 0 {
+		t.Fatal("loss woke the plugin")
+	}
+	p.rt = mailboxRuntime{}
+	p.status(func() { p.running = true })
+	p.drainMailbox()
+	p.drainMailbox()
+	if len(got) != 1 || !got[0].Resync || got[0].Payload != nil || got[0].SubscriptionID != ev.SubscriptionID {
+		t.Fatalf("standalone delivery %+v", got)
+	}
+}
+
+func TestDBSyncEnvelopeClampsRowsAndDropsEmptyNames(t *testing.T) {
+	if strconv.IntSize < 64 {
+		t.Skip("int cannot exceed uint32")
+	}
+	p := mailboxPlugin(t)
+	var got []BusEvent
+	p.subscribeBus(busSubscription{ID: "db", Topics: []string{"db.synced"}, Handle: recordBus(&got)})
+	rows := int64(math.MaxUint32) + 1
+	p.deliverDBSync("project:one", []string{"b", "", "b", "a"}, int(rows))
+	p.drainMailbox()
+	if len(got) != 1 {
+		t.Fatalf("received %d events", len(got))
+	}
+	db := got[0].Payload.(*v2.DbSynced)
+	if !slices.Equal(db.Tables, []string{"a", "b"}) || db.Rows != math.MaxUint32 || !got[0].Resync {
+		t.Fatalf("summary %v resync %v", db, got[0].Resync)
+	}
 }

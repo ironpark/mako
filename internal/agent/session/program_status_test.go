@@ -5,6 +5,7 @@ package session
 import (
 	"encoding/base64"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -315,5 +316,22 @@ func TestProgramStatusDuplicateConsistencyResetStaleThrottleAndReplay(t *testing
 	}
 	if replayed.GetAttentionSeq() != beforeReplayAttn {
 		t.Fatalf("feedReplay bumped attention_seq: %d -> %d", beforeReplayAttn, replayed.GetAttentionSeq())
+	}
+}
+
+func TestProgramReportsInOneReadEmitEachStatus(t *testing.T) {
+	var statuses []string
+	s, err := Start(Spec{ID: "osc", Agent: "shell", Command: []string{"cat"}, OnLifecycleEvent: func(ev LifecycleEvent) {
+		if ev.Kind == LifecycleStatus {
+			statuses = append(statuses, ev.Session.GetStatus())
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	s.feedAndCommitSeq([]byte("\x1b]7501;state=working\x07\x1b]7501;state=done\x07"), 10)
+	if !slices.Equal(statuses, []string{protocol.AgentWorking, protocol.AgentDone}) {
+		t.Fatalf("statuses in one read %v", statuses)
 	}
 }

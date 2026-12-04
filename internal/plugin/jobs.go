@@ -116,7 +116,9 @@ func jobRegistryFor(p *plugin) *jobRegistry {
 			now: time.Now, wake: make(chan struct{}, 1), stopped: make(chan struct{}),
 		}
 		p.jobReg.Store(r)
-		go r.run()
+		if !p.m.startWorker(r.run) {
+			close(r.stopped)
+		}
 	})
 	return p.jobReg.Load()
 }
@@ -128,22 +130,36 @@ func (r *jobRegistry) run() {
 	}()
 	ack := make(chan bool, 1)
 	drain := func() { ack <- r.drain() }
-	var outstanding bool
-	var retry <-chan time.Time
 	for {
-		// Grant changes wake the worker even while the actor queue is full.
 		r.p.mu.Lock()
 		changed := r.p.changed
 		r.p.mu.Unlock()
 		r.mu.Lock()
 		r.syncFenceLocked()
-		needDrain := len(r.notices) != 0 && !outstanding && retry == nil
+		pending := len(r.notices) != 0
 		r.mu.Unlock()
-		if needDrain {
+		if pending {
 			r.p.enqueueControl(drain)
-			outstanding = true
+			select {
+			case <-r.p.done:
+				return
+			case <-r.p.m.ctx.Done():
+				return
+			case unavailable := <-ack:
+				if !unavailable {
+					continue
+				}
+			}
+			// Wait for a state transition, including one during the drain.
+			select {
+			case <-r.p.done:
+				return
+			case <-r.p.m.ctx.Done():
+				return
+			case <-changed:
+			}
+			continue
 		}
-
 		select {
 		case <-r.p.done:
 			return
@@ -151,13 +167,6 @@ func (r *jobRegistry) run() {
 			return
 		case <-changed:
 		case <-r.wake:
-		case unavailable := <-ack:
-			outstanding = false
-			if unavailable {
-				retry = time.After(time.Second)
-			}
-		case <-retry:
-			retry = nil
 		}
 	}
 }
@@ -206,6 +215,7 @@ func (r *jobRegistry) drain() (retry bool) {
 
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.syncFenceLocked()
 	// A purge can remove even the notice currently on the actor stack.
 	if len(r.notices) == 0 || r.notices[0] != n {
 		return false
@@ -215,8 +225,7 @@ func (r *jobRegistry) drain() (retry bool) {
 	if len(r.notices) == 0 {
 		r.notices = nil
 	}
-	if n.record.Status != JobRunning {
-		j := r.undelivered[n.record.ID]
+	if j := r.undelivered[n.record.ID]; j != nil && n.record.Status != JobRunning {
 		delete(r.undelivered, j.ID)
 		if r.authorized(j) {
 			j.delivered = true

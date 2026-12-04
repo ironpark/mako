@@ -371,21 +371,46 @@ func (p *plugin) tellAskFailed(ask *agentAsk, code, why string, elapsed uint32) 
 	p.finishSessionJob(ev, nil, legacyJobError(code, why), hostapi.PermAgentsAsk)
 }
 
+type cancelReason uint8
+
+const (
+	cancelDisown cancelReason = iota
+	cancelRemove
+	cancelRevoke
+	cancelBlock
+	cancelReload
+	cancelKill
+	cancelDisable
+)
+
+var cancelMessages = [...]string{
+	cancelDisown:  "the plugin was disowned",
+	cancelRemove:  "the plugin was removed",
+	cancelRevoke:  "the user refused the plugin's permissions",
+	cancelBlock:   "the plugin is blocked",
+	cancelReload:  "the plugin reloaded",
+	cancelKill:    "the plugin stopped",
+	cancelDisable: "the plugin was disabled",
+}
+
 // cancelPending is called on revocation, removal and runtime replacement.
-func (p *plugin) cancelPending(why string) {
+func (p *plugin) cancelPending(reason cancelReason) {
+	if reason == cancelBlock {
+		p.purgeMailbox()
+	}
 	r := p.jobReg.Load()
 	if r == nil {
 		return
 	}
-	switch why {
-	case "the plugin was disowned", "the plugin was removed":
-		r.purgeAll(why)
-	case "the user refused the plugin's permissions":
+	switch reason {
+	case cancelDisown, cancelRemove, cancelBlock:
+		r.purgeAll(cancelMessages[reason])
+	case cancelRevoke:
 		r.purgeForRevocation(p.currentInstallID(), p.currentAuthEpoch())
 	default:
 		r.mu.Lock()
 		for _, j := range r.active {
-			r.cancelLocked(j, why)
+			r.cancelLocked(j, cancelMessages[reason])
 		}
 		r.mu.Unlock()
 	}

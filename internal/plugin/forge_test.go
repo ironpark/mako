@@ -2,6 +2,7 @@ package plugin
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -114,7 +115,7 @@ func TestForgeListViewAndRun(t *testing.T) {
 	if _, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: protocol.ForgeOpCheckout, Number: 7}); err == nil || !strings.Contains(err.Error(), "gesture") {
 		t.Fatalf("ran without a gesture: %v", err)
 	}
-	p.gesture = true
+	ctx = grantJobGesture(t, p, hostapi.PermForgeWrite)
 	for _, bad := range []*hostapi.ForgeServiceRunRequest{
 		{Target: target, Op: protocol.ForgeOpFailedLogs, Number: 7},
 		{Target: target, Op: "pr_merge", Number: 7},
@@ -185,7 +186,7 @@ func TestForgeReviewOperations(t *testing.T) {
 	h := &host{p: p}
 	ctx := context.Background()
 	target := &hostapi.GitTarget{Path: "/repo"}
-	p.gesture = true
+	ctx = grantJobGesture(t, p, hostapi.PermForgeWrite)
 
 	for _, bad := range []*hostapi.ForgeServiceRunRequest{
 		{Target: target, Op: protocol.ForgeOpViewed, Number: 7},
@@ -310,5 +311,36 @@ export default {
 	p.deliverForgeDone(forgeDoneEvent{Op: protocol.ForgeOpCheckout, OK: true})
 	if got := p.drainEffects().GetToast(); got != "" {
 		t.Fatalf("forgeDone leaked toast %q", got)
+	}
+}
+
+type deadlineForge struct {
+	fakeForgeActions
+	remaining chan time.Duration
+}
+
+func (f *deadlineForge) List(ctx context.Context, t GitTarget, req *protocol.ForgeList) (*protocol.ForgeItems, error) {
+	until, _ := ctx.Deadline()
+	f.remaining <- time.Until(until)
+	return f.fakeForgeActions.List(ctx, t, req)
+}
+
+func TestForgeUsesBoundBackgroundPolicy(t *testing.T) {
+	g := newFakeGitHost()
+	g.allowed[GitTarget{Path: "/repo"}] = true
+	f := &deadlineForge{remaining: make(chan time.Duration, 1)}
+	p, _ := newJobTestPlugin(t, Config{Git: g, Forge: f})
+	h := &host{p}
+	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Background: true})
+	req := &hostapi.ForgeServiceListRequest{Target: &hostapi.GitTarget{Path: "/repo"}, Kind: protocol.ForgePR}
+	if _, err := h.ForgeList(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if timeout := <-f.remaining; timeout <= 0 || timeout > bgForgeCallTimeout {
+		t.Fatalf("background deadline %v", timeout)
+	}
+	revoke()
+	if _, err := h.ForgeList(ctx, req); !errors.Is(err, context.Canceled) {
+		t.Fatalf("revoked read returned %v", err)
 	}
 }

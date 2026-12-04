@@ -237,6 +237,10 @@ func (a pluginAgents) Stop(id, sessionID string) error {
 	return d.closeSession(sessionID)
 }
 
+// RollbackStart reclaims a child whose Start result the host could not commit.
+// Only the start worker calls this, using the session ID returned by Start.
+func (a pluginAgents) RollbackStart(sessionID string) error { return a.d.closeSession(sessionID) }
+
 func (a pluginAgents) Running(id string) int {
 	d := a.d
 	installID := d.plugins.CurrentInstallID(id)

@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -161,6 +164,12 @@ permissions = ["sessions:read", "sessions:write"]
 	if _, ok := d.sessions.get(child); !ok {
 		t.Fatal("old child was removed")
 	}
+	if err := a.RollbackStart(child); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := d.savedEntry(child); ok {
+		t.Fatal("unclaimed child survived rollback")
+	}
 }
 
 func pluginChildDaemon(t *testing.T, m *plugin.Manager) *Daemon {
@@ -258,5 +267,151 @@ func TestPluginParentInstallParsing(t *testing.T) {
 		if isPluginOwned(savedSession{ParentID: parent}, "ci", 1) {
 			t.Errorf("malformed parent %q conferred ownership", parent)
 		}
+	}
+}
+
+func TestPluginLifecycleCloseSleepingSession(t *testing.T) {
+	m := plugin.New(plugin.Config{})
+	d := pluginChildDaemon(t, m)
+	ends := make(chan *protocol.SessionInfo, 2)
+	t.Cleanup(m.RegisterSessionLifecycleSink([]string{plugin.TopicSessionEnded}, func(ev plugin.SessionLifecycleEvent) {
+		if _, saved := d.savedEntry(ev.Session.GetId()); saved {
+			t.Error("close reported before saved record removal")
+		}
+		ends <- ev.Session
+	}))
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.SetStatus(protocol.AgentDone)
+	if _, err := d.sleepSession(s.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.closeSession(s.ID()); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case e := <-ends:
+		if e.GetId() != s.ID() || e.GetState() != protocol.StateExited {
+			t.Fatalf("unexpected end %v", e)
+		}
+	default:
+		t.Fatal("closing slept session did not publish an end")
+	}
+	if len(ends) != 0 {
+		t.Fatal("duplicate end")
+	}
+}
+
+func TestPluginACPStartSeesCommittedSession(t *testing.T) {
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"mockv2": {Protocol: agentspec.ProtocolACP, Command: []string{os.Args[0]}, Env: map[string]string{"MAKO_TEST_ACP_SERVER": "v2"}}})
+	d.plugins = plugin.New(plugin.Config{})
+	var starts []string
+	t.Cleanup(d.plugins.RegisterSessionLifecycleSink([]string{plugin.TopicSessionStarted}, func(ev plugin.SessionLifecycleEvent) {
+		id := ev.Session.GetId()
+		entry, saved := d.savedEntry(id)
+		if _, live := d.sessions.get(id); !live || !saved || entry.ACPSessionID == "" || !entry.WasRunning {
+			t.Error("ACP start observed before live and saved registration")
+		}
+		starts = append(starts, id)
+	}))
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "mockv2", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.closeSession(s.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(starts, []string{s.ID()}) {
+		t.Fatalf("ACP starts %v", starts)
+	}
+}
+
+func TestPluginLifecycleTransportLost(t *testing.T) {
+	const id, runID = "transport", "0011223344556677"
+	run := t.TempDir()
+	if _, err := makoenv.EnsureCoreSocketDir(run); err != nil {
+		t.Fatal(err)
+	}
+	addr, err := corewire.SocketAddr(run, id, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := corewire.Listen(addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	drop := make(chan struct{})
+	disconnect := sync.OnceFunc(func() { close(drop) })
+	defer disconnect()
+	go func() {
+		c, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		if _, err := corewire.ReadFrame(c); err != nil {
+			return
+		}
+		if err := corewire.WriteJSONFrame(c, corewire.FrameHello, corewire.HelloPayload{ProtoVersion: corewire.ProtoVersion, Mode: corewire.ModePTY}); err != nil {
+			return
+		}
+		if _, err := corewire.ReadFrame(c); err != nil {
+			return
+		}
+		if err := corewire.WriteJSONFrame(c, corewire.FrameReplayDone, corewire.ReplayDonePayload{}); err != nil {
+			return
+		}
+		<-drop
+		c.Close()
+		// A reachable core that drops the reconnect handshake leaves the child
+		// state unknown. A missing endpoint instead confirms it has gone away.
+		if retry, err := ln.Accept(); err == nil {
+			defer retry.Close()
+			_, _ = corewire.ReadFrame(retry)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	client, err := core.DialAddr(ctx, addr, "token", id, runID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.AttachCoreClientWithSpec(session.AttachSpec{Spec: session.Spec{ID: id, RunID: runID}, CoreAddr: addr, CoreToken: "token"}, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := plugin.New(plugin.Config{})
+	d := pluginChildDaemon(t, m)
+	entry := savedSession{Info: s.Info(), Request: &protocol.OpenSession{}, Intent: "live"}
+	d.sessionMu.Lock()
+	d.saved[id] = entry
+	done := d.wireLiveSessionLocked(s, entry)
+	d.sessionMu.Unlock()
+	ends := make(chan plugin.SessionLifecycleEvent, 2)
+	t.Cleanup(m.RegisterSessionLifecycleSink([]string{plugin.TopicSessionEnded}, func(ev plugin.SessionLifecycleEvent) { ends <- ev }))
+	d.postWireLiveSession(s, entry, func() {}, done)
+	disconnect()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("session never observed transport loss")
+	}
+	if !s.TransportLost() {
+		t.Fatal("expected transport loss without an exit frame")
+	}
+	if e, ok := d.savedEntry(id); !ok || e.Intent != "live" {
+		t.Fatal("transport loss removed the live journal intent")
+	}
+	if err := d.closeSession(id); err != nil {
+		t.Fatal(err)
+	}
+	if len(ends) != 1 {
+		t.Fatalf("received %d ends", len(ends))
+	}
+	if end := <-ends; end.Session.GetId() != id || end.Session.GetState() != protocol.StateExited {
+		t.Fatalf("unexpected end %+v", end)
 	}
 }

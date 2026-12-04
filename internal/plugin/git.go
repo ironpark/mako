@@ -57,6 +57,15 @@ func callForgeWithCancel[T any](ctx context.Context, fn func(context.Context) (T
 	return callForgeBounded(ctx, nil, false, fn)
 }
 
+func callPluginForge[T any](ctx context.Context, p *plugin, fn func(context.Context) (T, error)) (T, error) {
+	inv, err := p.hostInvocation(ctx)
+	if err != nil {
+		var zero T
+		return zero, err
+	}
+	return callForgeBounded(ctx, p.forgeSem, inv.Background, fn)
+}
+
 func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background bool, fn func(context.Context) (T, error)) (T, error) {
 	var zero T
 	if err := ctx.Err(); err != nil {
@@ -106,6 +115,12 @@ func callForgeBounded[T any](ctx context.Context, sem chan struct{}, background 
 	go func() {
 		if sem != nil {
 			defer func() { <-sem }()
+		}
+		if token := tokenFromContext(callCtx); token != nil {
+			if _, live := invocationFromContext(callCtx); !live {
+				ch <- result{err: context.Canceled}
+				return
+			}
 		}
 		v, err := fn(callCtx)
 		ch <- result{val: v, err: err}
@@ -355,7 +370,11 @@ func (h *host) GitStatus(ctx context.Context, req *hostapi.GitServiceStatusReque
 		return nil, err
 	}
 	key := gitStatusKey{repo: cacheRepo(t), base: req.GetBase()}
-	if !req.GetFresh() && !h.p.isInBackground() {
+	inv, err := h.p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !req.GetFresh() && !inv.Background {
 		if resp := h.p.gitCache.getStatus(key, h.p.watchedSince(key.repo)); resp != nil {
 			return resp, nil
 		}
@@ -434,7 +453,11 @@ func (h *host) GitScopedChanges(ctx context.Context, req *hostapi.GitServiceScop
 		checkpoint: req.GetCheckpoint(),
 		sessionID:  req.GetSessionId(),
 	}
-	if !req.GetFresh() && !h.p.isInBackground() {
+	inv, err := h.p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if !req.GetFresh() && !inv.Background {
 		if resp := h.p.gitCache.getScoped(key, h.p.watchedSince(key.repo)); resp != nil {
 			return resp, nil
 		}
@@ -567,22 +590,30 @@ func (h *host) GitWatch(ctx context.Context, req *hostapi.GitServiceWatchRequest
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	instKey := h.p.getActiveInstance()
+	inv, err := h.p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	instKey := inv.MountKey
 	if instKey == "" {
 		return nil, errors.New("git.watch must be called from a block instance")
 	}
 	p := h.p
 	sub := &watcherSubscription{plugin: p, instanceKey: instKey}
 	sub.onChange, sub.onResync = sub.scheduleInstanceReload, sub.scheduleInstanceReload
-	sub, err := p.m.watcherRegistry().watchGit(ctx, sub, req.GetTarget())
+	sub, err = p.m.watcherRegistry().watchGit(ctx, sub, req.GetTarget())
 	if err != nil {
 		return nil, err
 	}
 	return &hostapi.GitServiceWatchResponse{Root: sub.target.Path}, nil
 }
 
-func (h *host) GitUnwatch(_ context.Context, req *hostapi.GitServiceUnwatchRequest) (*hostapi.GitServiceUnwatchResponse, error) {
-	instKey := h.p.getActiveInstance()
+func (h *host) GitUnwatch(ctx context.Context, req *hostapi.GitServiceUnwatchRequest) (*hostapi.GitServiceUnwatchResponse, error) {
+	inv, err := h.p.hostInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	instKey := inv.MountKey
 	if instKey == "" {
 		return nil, errors.New("git.unwatch must be called from a block instance")
 	}
@@ -608,7 +639,9 @@ func (h *host) GitUnwatch(_ context.Context, req *hostapi.GitServiceUnwatchReque
 		node:        canonicalNode(node),
 		path:        cleanSlashPath(folder),
 	}
-	h.p.m.watcherRegistry().unwatchGit(h.p, key)
+	if err := h.p.m.watcherRegistry().unwatchGit(ctx, h.p, key); err != nil {
+		return nil, err
+	}
 	return &hostapi.GitServiceUnwatchResponse{}, nil
 }
 
@@ -621,8 +654,8 @@ func (h *host) GitDraftText(ctx context.Context, req *hostapi.GitServiceDraftTex
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if !h.p.isLocalGesture() {
-		return nil, errors.New("git.draftText runs only in answer to a local user gesture")
+	if err := checkGesture(ctx, GestureLocal); err != nil {
+		return nil, fmt.Errorf("git.draftText %w", err)
 	}
 	if !h.p.gitReadRate.take() {
 		return nil, fmt.Errorf("the plugin called git reads more than %d times a minute", gitReadsPerMin)
@@ -700,8 +733,8 @@ func (h *host) GitRun(ctx context.Context, req *hostapi.GitServiceRunRequest) (*
 	if gh == nil {
 		return nil, ErrGitUnavailable
 	}
-	if !h.p.isGesture() {
-		return nil, errors.New("git.run runs only in answer to a user gesture")
+	if err := checkGesture(ctx, GestureAny); err != nil {
+		return nil, fmt.Errorf("git.run %w", err)
 	}
 	if !h.p.gitRunRate.take() {
 		return nil, fmt.Errorf("the plugin ran git operations more than %d times a minute", gitRunsPerMin)
@@ -805,7 +838,7 @@ func (h *host) ForgeBranchStatus(ctx context.Context, req *hostapi.ForgeServiceB
 	if err != nil {
 		return nil, err
 	}
-	fb, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(fctx context.Context) (*ForgeBranch, error) {
+	fb, err := callPluginForge(ctx, h.p, func(fctx context.Context) (*ForgeBranch, error) {
 		return fh.BranchStatus(fctx, t, req.GetBranch())
 	})
 	if err != nil {
@@ -888,7 +921,7 @@ func (h *host) ForgePullRequestDetail(ctx context.Context, req *hostapi.ForgeSer
 	if req.GetNumber() < 0 {
 		return nil, errors.New("pull request number must be >= 0")
 	}
-	detail, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(fctx context.Context) (*ForgePRDetail, error) {
+	detail, err := callPluginForge(ctx, h.p, func(fctx context.Context) (*ForgePRDetail, error) {
 		return fh.PullRequestDetail(fctx, t, req.GetNumber())
 	})
 	if err != nil {
@@ -971,7 +1004,7 @@ func (h *host) ForgeFailedLogs(ctx context.Context, req *hostapi.ForgeServiceFai
 	if maxLines > 400 {
 		maxLines = 400
 	}
-	fl, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(fctx context.Context) (*ForgeFailedLogs, error) {
+	fl, err := callPluginForge(ctx, h.p, func(fctx context.Context) (*ForgeFailedLogs, error) {
 		return fh.FailedLogs(fctx, t, int64(runID), maxLines)
 	})
 	if err != nil {
@@ -1065,7 +1098,7 @@ func (sub *watcherSubscription) scheduleInstanceReload() {
 	}
 	in.dirty = true
 	p.mu.Unlock()
-	if !p.post(func() {
+	p.enqueueControl(func() {
 		// Teardown may have run on the actor while this job was queued.
 		// A second watch on the same mount may also have marked it dirty.
 		p.mu.Lock()
@@ -1083,13 +1116,7 @@ func (sub *watcherSubscription) scheduleInstanceReload() {
 		if watched {
 			p.reloadInstance(instKey)
 		}
-	}) {
-		p.mu.Lock()
-		if cur, ok := p.inst[instKey]; ok && cur == in {
-			cur.dirty = false
-		}
-		p.mu.Unlock()
-	}
+	})
 }
 
 func (p *plugin) reloadInstance(instKey string) {

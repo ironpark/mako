@@ -205,7 +205,7 @@ func (h *host) ForgeList(ctx context.Context, req *hostapi.ForgeServiceListReque
 		n = 50
 	}
 	n = min(n, maxForgeItems)
-	items, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(ctx context.Context) (*protocol.ForgeItems, error) {
+	items, err := callPluginForge(ctx, h.p, func(ctx context.Context) (*protocol.ForgeItems, error) {
 		return fa.List(ctx, t, &protocol.ForgeList{
 			Root:    t.Path,
 			Kind:    req.GetKind(),
@@ -258,7 +258,7 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 	if err != nil {
 		return nil, err
 	}
-	det, err := callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(ctx context.Context) (*protocol.ForgeDetail, error) {
+	det, err := callPluginForge(ctx, h.p, func(ctx context.Context) (*protocol.ForgeDetail, error) {
 		return fa.View(ctx, t, &protocol.ForgeView{Root: t.Path, Kind: req.GetKind(), Number: number, NoFiles: req.GetNoFiles()})
 	})
 	if err != nil {
@@ -311,7 +311,7 @@ func (h *host) ForgeDiff(ctx context.Context, req *hostapi.ForgeServiceDiffReque
 	if err != nil {
 		return nil, err
 	}
-	return callForgeBounded(ctx, h.p.forgeSem, h.p.isInBackground(), func(ctx context.Context) (*hostapi.ForgeServiceDiffResponse, error) {
+	return callPluginForge(ctx, h.p, func(ctx context.Context) (*hostapi.ForgeServiceDiffResponse, error) {
 		var diff string
 		var truncated bool
 		var err error
@@ -341,8 +341,8 @@ func (h *host) ForgeRun(ctx context.Context, req *hostapi.ForgeServiceRunRequest
 	if err != nil {
 		return nil, err
 	}
-	if !h.p.isGesture() {
-		return nil, errors.New("forge.run runs only in answer to a user gesture")
+	if err := checkGesture(ctx, GestureAny); err != nil {
+		return nil, fmt.Errorf("forge.run %w", err)
 	}
 	op := req.GetOp()
 	if !allowedForgeOps[op] {

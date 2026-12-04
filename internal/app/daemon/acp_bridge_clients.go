@@ -23,7 +23,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -901,12 +900,10 @@ func (d *Daemon) startACPSession(
 	// ACP agents that initialize MCP servers synchronously during session/new
 	// can complete the handshake immediately.
 	d.sessions.add(s)
-	d.pluginSessionStarted(s)
 	peer := d.projectAgents.activate(s)
 	rollbackSession := func() {
 		d.sessions.remove(id)
 		_ = s.Close()
-		d.publishPluginSession(plugin.TopicSessionEnded, s.Info)
 		cleanup()
 	}
 
@@ -997,9 +994,10 @@ func (d *Daemon) startACPSession(
 		return nil, fmt.Errorf("save session: %w", err)
 	}
 	d.setACPBridge(id, bridge)
-	bridge.attach(s)
 	cleanupDone := d.registerSessionCleanup(s)
 	d.sessionMu.Unlock()
+	d.pluginSessionStarted(s)
+	bridge.attach(s)
 
 	// Apply startup model/effort/mode RPCs strictly OUTSIDE d.sessionMu.
 	bridge.applyStartupConfig(ctx)

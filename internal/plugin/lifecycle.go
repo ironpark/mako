@@ -45,7 +45,7 @@ func (p *plugin) reload() {
 		return
 	}
 	wasRunning := p.rt != nil
-	p.cancelPending("the plugin reloaded")
+	p.cancelPending(cancelReload)
 	p.sleep("its folder changed")
 	p.status(func() {
 		p.v, p.loadErr, p.stale, p.failErr, p.read = next, "", false, "", true
@@ -137,6 +137,9 @@ func (p *plugin) watched() bool {
 // its runtime is closed (without the save that would run its code).
 func (p *plugin) ensure() error {
 	state, why := p.state()
+	if state == protocol.PluginBlocked {
+		p.cancelPending(cancelBlock)
+	}
 	if p.rt != nil {
 		if state == protocol.PluginReady || state == protocol.PluginRunning {
 			return nil
@@ -216,7 +219,7 @@ func (p *plugin) ensure() error {
 // changes or the user enables the plugin again.
 func (p *plugin) kill(why string) {
 	p.closeRuntime()
-	p.cancelPending("the plugin stopped: " + why)
+	p.cancelPending(cancelKill)
 	p.m.cfg.Log.Warn("plugin stopped", "plugin", p.id, "why", why)
 	p.status(func() { p.failErr, p.running = why, false })
 }
@@ -250,6 +253,7 @@ func (p *plugin) sleep(why string) {
 		return
 	}
 	if p.installStatus().Blocked != "" {
+		p.cancelPending(cancelBlock)
 		p.closeRuntime()
 		p.status(func() { p.running = false })
 		p.m.cfg.Log.Warn("plugin stopped: blocked", "plugin", p.id, "why", why)

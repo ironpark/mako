@@ -46,7 +46,7 @@ func (m *Manager) ApplySyncedDisabled(id string, disabled bool) (bool, error) {
 	if p, ok := m.plugin(id); ok {
 		p.enableReset.Store(!disabled)
 		if disabled {
-			p.cancelPending("the plugin was disabled")
+			p.cancelPending(cancelDisable)
 		}
 		p.signalRecheck()
 	}

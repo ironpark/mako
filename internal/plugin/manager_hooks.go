@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	v2 "github.com/ironpark/mako/internal/plugin/hostapiv2"
 	pluginmanifest "github.com/ironpark/mako/internal/plugin/manifest"
@@ -71,6 +72,15 @@ func (m *Manager) TopicWanted(topic string) bool {
 	}
 	kind := v1SessionEvents[topic]
 	for _, p := range m.all() {
+		if topic == TopicSessionStarted {
+			b := p.mailbox
+			b.mu.Lock()
+			needsReopen := b.sessionTerminals > 0
+			b.mu.Unlock()
+			if needsReopen {
+				return true
+			}
+		}
 		if p.busWanted(topic) || (kind != "" && p.subs.has(kind)) {
 			return true
 		}
@@ -81,11 +91,20 @@ func (m *Manager) TopicWanted(topic string) bool {
 // OnSessionLifecycle feeds the authoritative stream. The v1 stream retains
 // its own snapshot baseline and delivery semantics in SessionsChanged.
 func (m *Manager) OnSessionLifecycle(ev SessionLifecycleEvent) {
+	plugins := m.all()
+	if ev.Topic == TopicSessionStarted && ev.Session != nil {
+		for _, p := range plugins {
+			b := p.mailbox
+			b.mu.Lock()
+			b.reopen(entityKey{cmp.Or(ev.Session.GetNodeId(), m.cfg.NodeID), "session", ev.Session.GetId(), false})
+			b.mu.Unlock()
+		}
+	}
 	if sink := m.lifecycleSink.Load(); sink != nil && slices.Contains(sink.topics, ev.Topic) {
 		sink.receive(ev)
 	}
 	var event BusEvent
-	for _, p := range m.all() {
+	for _, p := range plugins {
 		if !p.busWanted(ev.Topic) {
 			continue
 		}
@@ -103,6 +122,16 @@ func sessionStatusV2(raw string) v2.SessionStatus {
 	return v2.SessionStatus(v2.SessionStatus_value["SESSION_STATUS_"+strings.ToUpper(raw)])
 }
 
+// Only recognized wire values are present in a lifecycle snapshot. A blank
+// status is common for a stopped session or a terminal without an agent.
+func setSessionEnum(msg proto.Message, field protoreflect.Name, value protoreflect.Enum) {
+	if value.Number() == 0 {
+		return
+	}
+	m := msg.ProtoReflect()
+	m.Set(m.Descriptor().Fields().ByName(field), protoreflect.ValueOfEnum(value.Number()))
+}
+
 func (m *Manager) lifecycleBusEvent(ev SessionLifecycleEvent) BusEvent {
 	if ev.Session == nil {
 		return BusEvent{}
@@ -114,15 +143,17 @@ func (m *Manager) lifecycleBusEvent(ev SessionLifecycleEvent) BusEvent {
 		s := m.sessionProto(s)
 		payload = &v2.Session{
 			Id: s.Id, Name: s.Name, Agent: s.Agent, Project: s.Project, NodeId: s.NodeId,
-			State:  v2.SessionState(v2.SessionState_value["SESSION_STATE_"+strings.ToUpper(s.State)]),
-			Status: sessionStatusV2(s.Status), ParentSessionId: s.ParentSessionId, ParentNodeId: s.ParentNodeId,
+			ParentSessionId: s.ParentSessionId, ParentNodeId: s.ParentNodeId,
 			Branch: s.Branch, Profile: s.Profile, ApprovalTool: s.ApprovalTool, StartedAt: s.StartedAt,
 			LastActivityAt: s.LastActivityAt, Yolo: s.Yolo, Sandbox: s.Sandbox,
 		}
+		setSessionEnum(payload, "state", v2.SessionState(v2.SessionState_value["SESSION_STATE_"+strings.ToUpper(s.State)]))
+		setSessionEnum(payload, "status", sessionStatusV2(s.Status))
 	case TopicSessionStatus:
-		change := &v2.SessionStatusChange{Status: sessionStatusV2(s.GetStatus())}
-		if ev.PreviousStatus != "" {
-			change.PreviousStatus = sessionStatusV2(ev.PreviousStatus).Enum()
+		change := &v2.SessionStatusChange{}
+		setSessionEnum(change, "status", sessionStatusV2(s.GetStatus()))
+		if previous := sessionStatusV2(ev.PreviousStatus); previous != 0 {
+			change.PreviousStatus = previous.Enum()
 		}
 		payload = change
 	case TopicSessionTurnCompleted:
@@ -185,14 +216,10 @@ func loadInstallID(dataDir, pluginID string) uint64 {
 	return newRandomInstallID(0)
 }
 
-func (p *plugin) rotateInstallID() uint64 {
-	for {
-		prev := p.installID.Load()
-		next := newRandomInstallID(prev)
-		if p.installID.CompareAndSwap(prev, next) {
-			return next
-		}
-	}
+func (p *plugin) rotateInstallID() {
+	p.m.installMu.Lock()
+	defer p.m.installMu.Unlock()
+	p.installID.Store(newRandomInstallID(p.currentInstallID()))
 }
 
 // CurrentInstallID identifies the installation that owns a plugin's children.
@@ -209,17 +236,24 @@ func (m *Manager) CurrentInstallID(pluginID string) uint64 {
 	if !ok {
 		return 0
 	}
-	id := p.currentInstallID()
-	if id == 0 {
-		id = p.rotateInstallID()
+	return p.persistInstallID(p.currentInstallID())
+}
+
+func (p *plugin) persistInstallID(id uint64) uint64 {
+	m := p.m
+	m.installMu.Lock()
+	defer m.installMu.Unlock()
+	select {
+	case <-p.done:
+		return 0
+	default:
+	}
+	if p.currentInstallID() != id {
+		return 0
 	}
 	if m.cfg.DataDir == "" {
 		return id
 	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	// Re-read under lock so a concurrent disown/rotate never writes a stale ID.
-	id = p.currentInstallID()
 	dir := filepath.Join(m.cfg.DataDir, p.id)
 	path := filepath.Join(dir, "install-id")
 	var b [8]byte

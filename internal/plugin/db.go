@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -1188,7 +1189,8 @@ func (p *plugin) publishDBSync(ev BusEvent, tables []string, count int) {
 	if count <= 0 {
 		return
 	}
-	payload := &dbSyncPending{Tables: mergedStrings(nil, tables), Rows: uint32(count)}
+	payload := &dbSyncPending{Tables: slices.DeleteFunc(mergedStrings(nil, tables), func(table string) bool { return table == "" }), Rows: uint32(min(uint64(count), math.MaxUint32))}
+	ev.Resync = uint64(count) > math.MaxUint32
 	ev.Payload = payload
 	if p.busWanted(ev.Topic) {
 		p.publishBusEvent(ev)

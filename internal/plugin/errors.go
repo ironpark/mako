@@ -45,6 +45,11 @@ func (e *HostError) Error() string {
 	return string(e.Code)
 }
 
+func (e *HostError) HostErrorCode() string         { return string(e.Code) }
+func (e *HostError) HostErrorReason() string       { return e.Reason }
+func (e *HostError) HostErrorMessage() string      { return e.Message }
+func (e *HostError) HostErrorRetryAfterMs() uint32 { return e.RetryAfterMs }
+
 func (e *HostError) Unwrap() error { return e.Cause }
 
 // ClassifyHostError maps a Go or v1 dispatcher error to its v2 representation.

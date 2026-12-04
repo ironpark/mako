@@ -376,18 +376,19 @@ slots = ["tab"]
 		t.Fatal("expected openTab without gesture to fail")
 	}
 	// With gesture: succeeds and queues tab intent.
-	p.gesture = true
-	if _, err := h.CommandsRunCommand(context.Background(), &hostapi.RunCommandRequest{Id: cmdOpenTab, Arg: string(arg)}); err != nil {
+	ctx, revoke := p.bindInvocation(t.Context(), invocationContext{Gesture: true})
+	defer revoke()
+	if _, err := h.CommandsRunCommand(ctx, &hostapi.RunCommandRequest{Id: cmdOpenTab, Arg: string(arg)}); err != nil {
 		t.Fatalf("openTab failed: %v", err)
 	}
 	// Non-tab block ("nav" only has "sidebar") must be rejected.
 	badArg, _ := json.Marshal(map[string]any{"block": "nav", "key": "x"})
-	if _, err := h.CommandsRunCommand(context.Background(), &hostapi.RunCommandRequest{Id: cmdOpenTab, Arg: string(badArg)}); err == nil {
+	if _, err := h.CommandsRunCommand(ctx, &hostapi.RunCommandRequest{Id: cmdOpenTab, Arg: string(badArg)}); err == nil {
 		t.Fatal("expected openTab on sidebar-only block to fail")
 	}
 	// CloseTab succeeds and queues close_tab intent.
 	closeArg, _ := json.Marshal(map[string]any{"block": "viewer", "key": "doc-1"})
-	if _, err := h.CommandsRunCommand(context.Background(), &hostapi.RunCommandRequest{Id: cmdCloseTab, Arg: string(closeArg)}); err != nil {
+	if _, err := h.CommandsRunCommand(ctx, &hostapi.RunCommandRequest{Id: cmdCloseTab, Arg: string(closeArg)}); err != nil {
 		t.Fatalf("closeTab failed: %v", err)
 	}
 	done := p.drainEffects()
