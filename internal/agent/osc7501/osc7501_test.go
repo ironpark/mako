@@ -107,6 +107,13 @@ func TestParseValidationAndLimits(t *testing.T) {
 		{"invalid utf8 in msg", "state=working:msg=" + base64.StdEncoding.EncodeToString([]byte{0xff, 0xfe}), ErrInvalidText},
 		{"title over decoded limit", "state=working:title=" + b64(strings.Repeat("a", MaxTitleDecodedBytes+1)), ErrLimit},
 		{"earlier limit violation with later valid duplicate", "state=working:app=" + strings.Repeat("a", MaxAppBytes+1) + ":app=ok", ErrLimit},
+		{"clear with space in id must not become root clear", "state=clear:id=bad id", ErrInvalidID},
+		{"id with raw newline", "state=working:id=bad\nid", ErrInvalidID},
+		{"app with raw newline", "state=working:app=bad\napp", ErrInvalidApp},
+		{"state with raw newline", "state=working\n", ErrUnknownState},
+		{"msg with spaces and bang", "state=working:msg=bad msg!", ErrInvalidText},
+		{"msg with raw newline", "state=working:msg=YQ\n==", ErrInvalidText},
+		{"title with raw newline", "state=working:title=YQ==\n", ErrInvalidText},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -180,25 +187,40 @@ func TestScannerOversizedDiscardAndRecovery(t *testing.T) {
 	}
 }
 
-func TestStripperPreservesOtherOutputAcrossChunks(t *testing.T) {
-	input := "before \x1b[32mgreen\x1b[0m \x1b]0;title\x07" +
-		"\x1b]7501;state=working:progress=50\x1b\\" +
-		"middle" +
-		"\x1b]7501;?\x07" +
-		" after"
-	want := "before \x1b[32mgreen\x1b[0m \x1b]0;title\x07middle after"
+func TestScannerNon7501OSCPassthroughAcrossChunks(t *testing.T) {
+	stream := "\x1b]0;Window Title\x07" +
+		"\x1b]2;Icon Name\x1b\\" +
+		"\x1b]7;file://host/work/dir\x07" +
+		"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\" +
+		"\x1b]52;c;" + b64("clipboard") + "\x07" +
+		"\x1b]7577;custom-osc-payload\x1b\\" +
+		"\x1b]7501;state=working:app=make:progress=50\x07" +
+		"\x1b]7577;state=error:app=fake\x07" +
+		"\x1b]7501;state=done:app=make:msg=" + b64("ok") + "\x1b\\"
 
-	for _, chunkSize := range []int{1, 2, 5, len(input)} {
-		var st Stripper
-		var out []byte
-		data := []byte(input)
+	for _, chunkSize := range []int{1, 2, 3, 7, 19, len(stream)} {
+		var reports []Report
+		queries := 0
+		sc := &Scanner{
+			OnReport: func(r Report) { reports = append(reports, r) },
+			OnQuery:  func() { queries++ },
+		}
+		data := []byte(stream)
 		for i := 0; i < len(data); i += chunkSize {
 			end := min(i+chunkSize, len(data))
-			out = append(out, st.Strip(data[i:end])...)
+			sc.Feed(data[i:end])
 		}
-		out = append(out, st.Flush()...)
-		if string(out) != want {
-			t.Fatalf("chunkSize=%d: got %q, want %q", chunkSize, string(out), want)
+		if queries != 0 {
+			t.Fatalf("chunkSize=%d: unexpected queries=%d", chunkSize, queries)
+		}
+		if len(reports) != 2 {
+			t.Fatalf("chunkSize=%d: got %d reports (%+v), want 2", chunkSize, len(reports), reports)
+		}
+		if reports[0].State != StateWorking || reports[0].App != "make" || reports[0].Progress != 50 {
+			t.Fatalf("chunkSize=%d: report[0] = %+v", chunkSize, reports[0])
+		}
+		if reports[1].State != StateDone || reports[1].App != "make" || reports[1].Message != "ok" {
+			t.Fatalf("chunkSize=%d: report[1] = %+v", chunkSize, reports[1])
 		}
 	}
 }

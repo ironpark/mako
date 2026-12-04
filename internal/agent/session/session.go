@@ -112,11 +112,11 @@ type Session struct {
 	bells          uint64              // bells the program rang, guarded by mu
 	started        time.Time
 	done           chan struct{}
-	progress       activity.Progress // guarded by mu
-	progScanner   osc7501.Scanner         // guarded by mu
-	progTracker   osc7501.Tracker         // guarded by mu
-	progStatus    *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
-	progStatusSeq uint64                  // monotonic sequence for progStatus changes, guarded by mu
+	progress       activity.Progress       // guarded by mu
+	progScanner    osc7501.Scanner         // guarded by mu
+	progTracker    osc7501.Tracker         // guarded by mu
+	progStatus     *protocol.ProgramStatus // effective OSC 7501 status, guarded by mu
+	progStatusSeq  uint64                  // monotonic sequence for progStatus changes, guarded by mu
 	outputs        atomic.Uint64
 	lastOutput     atomic.Int64 // unix nanoseconds
 	lastInput      atomic.Int64 // unix nanoseconds
@@ -402,7 +402,7 @@ func (s *Session) Info() *protocol.SessionInfo {
 		Rows:           uint32(s.spec.Rows),
 		StartedAt:      protocol.Time(s.started),
 		ExitCode:       s.exitCode,
-		Busy:           s.state != protocol.StateExited && (s.progress.Busy(time.Now()) || s.pub.programStatus.GetState() == osc7501.StateWorking),
+		Busy:           s.state != protocol.StateExited && (s.progress.Busy(time.Now()) || (!s.hasAgentDriverLocked() && s.pub.programStatus.GetState() == osc7501.StateWorking)),
 		Idle:           idle,
 		Status:         status,
 		StatusAt:       protocol.Time(statusAt),
@@ -1253,14 +1253,14 @@ func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 		return nil, err
 	}
 	return &protocol.Snapshot{
-		SessionId: s.spec.ID,
-		Cols:      uint32(s.spec.Cols),
-		Rows:      uint32(s.spec.Rows),
-		Text:      text,
-		Styled:    styled,
-		Title:     s.title,
-		Progress:  s.progress.Snapshot(time.Now()),
-		ProgramStatus: proto.CloneOf(s.pub.programStatus),
+		SessionId:     s.spec.ID,
+		Cols:          uint32(s.spec.Cols),
+		Rows:          uint32(s.spec.Rows),
+		Text:          text,
+		Styled:        styled,
+		Title:         s.title,
+		Progress:      s.progress.Snapshot(time.Now()),
+		ProgramStatus: proto.CloneOf(s.progStatus),
 	}, nil
 }
 
@@ -1773,6 +1773,7 @@ func (s *Session) resetProgramStatusLocked() {
 	s.progScanner.Reset()
 	s.progTracker.Reset()
 	s.progStatus = nil
+	s.pub.programStatus = nil
 }
 
 func (s *Session) applyProgramStatusLocked(rep osc7501.Report, now time.Time) {

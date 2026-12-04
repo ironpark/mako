@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -277,7 +278,7 @@ func (m *model) announce(s *protocol.SessionInfo) {
 		body = Tf("Asks for a secret: %s", readSecretRequest(s.GetApproval()).Name)
 	case s.GetApproval() != nil:
 		body = Tf("Asks to run %s", strings.TrimSpace(s.GetApproval().GetTool()+" "+s.GetApproval().GetDetail()))
-	case s.GetProgramStatus() != nil && s.GetCaps()&protocol.CapHooks == 0:
+	case usesProgramStatus(s):
 		body = programStatusSummary(s.GetProgramStatus())
 	case s.GetStatus() == protocol.AgentError:
 		body = T("Command failed")
@@ -291,6 +292,33 @@ func (m *model) announce(s *protocol.SessionInfo) {
 		}
 	}
 	m.notify(title, projectName(s.GetProject())+" · "+body, sessionTarget(s.GetId()))
+}
+
+// usesProgramStatus reports whether s is a non-agent (plain shell / general
+// terminal) session whose OSC 7501 ProgramStatus matches its active attention
+// state.
+func usesProgramStatus(s *protocol.SessionInfo) bool {
+	if s == nil || s.GetProgramStatus() == nil {
+		return false
+	}
+	if s.GetCaps()&(protocol.CapHooks|protocol.CapChat) != 0 {
+		return false
+	}
+	if agent := s.GetAgent(); agent != "" && !isShellTarget(agent) {
+		if _, ok := registry.Lookup(agent); ok {
+			return false
+		}
+	}
+	switch s.GetStatus() {
+	case protocol.AgentWaiting:
+		return s.GetProgramStatus().GetState() == "blocked"
+	case protocol.AgentError:
+		return s.GetProgramStatus().GetState() == "error"
+	case protocol.AgentDone:
+		return s.GetProgramStatus().GetState() == "done"
+	default:
+		return false
+	}
 }
 
 // programStatusSummary formats a concise user-facing summary of an OSC 7501
@@ -423,7 +451,8 @@ func asksNow(s *protocol.SessionInfo) bool {
 	if s.GetState() != protocol.StateRunning {
 		return false
 	}
-	return s.GetAuthError() != nil || s.GetApproval() != nil || s.GetDialog() != nil || s.GetStatus() == protocol.AgentWaiting || s.GetStatus() == protocol.AgentError
+	return s.GetAuthError() != nil || s.GetApproval() != nil || s.GetDialog() != nil || s.GetStatus() == protocol.AgentWaiting ||
+		(s.GetStatus() == protocol.AgentError && (!numbered(s) || s.GetAttentionSeq() > s.GetSeenSeq()))
 }
 
 // waitingCount is how many sessions wait on the user.

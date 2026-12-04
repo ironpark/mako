@@ -1,5 +1,5 @@
 // Package osc7501 implements the Program Status Protocol (OSC 7501, rev 0.4):
-// streaming detection, parsing, stripping, and hierarchical record tracking
+// streaming detection, parsing, and hierarchical record tracking
 // for terminal programs reporting idle, working, blocked, done, error, or clear.
 package osc7501
 
@@ -70,7 +70,7 @@ type Report struct {
 	App         string
 	Title       string
 	Message     string
-	Progress    int  // 0..100 when HasProgress is true, -1 otherwise
+	Progress    int // 0..100 when HasProgress is true, -1 otherwise
 	HasProgress bool
 }
 
@@ -94,8 +94,8 @@ func Parse(body []byte) (Report, error) {
 		if len(key) > MaxKeyBytes {
 			return Report{}, fmt.Errorf("%w: key is %d bytes, max %d", ErrLimit, len(key), MaxKeyBytes)
 		}
-		if !isLowerAlpha(key) || !isValidValue(val) {
-			continue // malformed pair is skipped
+		if !isLowerAlpha(key) {
+			continue // malformed key is skipped
 		}
 		switch string(key) {
 		case "state":
@@ -147,6 +147,9 @@ func Parse(body []byte) (Report, error) {
 			rep.Message = txt
 		default:
 			// Unknown keys are skipped.
+			if !isValidValue(val) {
+				continue
+			}
 		}
 	}
 	if rep.State == "" {
@@ -276,6 +279,11 @@ func decodeText(encoded []byte, field string, maxEncoded, maxDecoded int) (strin
 	}
 	if padCount > 0 && len(encoded)%4 != 0 {
 		return "", fmt.Errorf("%w: %s invalid padded base64 length", ErrInvalidText, field)
+	}
+	for _, c := range trimmed {
+		if !((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '+' || c == '/') {
+			return "", fmt.Errorf("%w: %s contains invalid base64 byte 0x%02x", ErrInvalidText, field, c)
+		}
 	}
 	dst := make([]byte, base64.RawStdEncoding.DecodedLen(len(trimmed)))
 	n, err := base64.RawStdEncoding.Decode(dst, trimmed)
@@ -435,138 +443,6 @@ func (s *Scanner) emitBody() {
 	if rep, err := Parse(body); err == nil {
 		s.OnReport(rep)
 	}
-}
-
-// Stripper removes OSC 7501 sequences from a byte stream while leaving all
-// other bytes and escape sequences intact. Call Flush at end-of-stream to
-// release any trailing bytes held for an incomplete prefix.
-type Stripper struct {
-	state  scannerState
-	prefix int
-	held   []byte
-	bodyN  int
-}
-
-// Reset clears internal buffering state.
-func (s *Stripper) Reset() {
-	s.state = scanGround
-	s.prefix = 0
-	s.held = s.held[:0]
-	s.bodyN = 0
-}
-
-// Strip removes complete OSC 7501 sequences from chunk and returns the remaining bytes.
-func (s *Stripper) Strip(chunk []byte) []byte {
-	out := make([]byte, 0, len(chunk))
-	for _, b := range chunk {
-		switch s.state {
-		case scanGround:
-			if b == 0x1b {
-				s.state = scanESC
-				s.held = append(s.held[:0], b)
-			} else {
-				out = append(out, b)
-			}
-		case scanESC:
-			switch b {
-			case ']':
-				s.state = scanOSCParam
-				s.prefix = 0
-				s.held = append(s.held, b)
-			case 0x1b:
-				out = append(out, s.held...)
-				s.held = append(s.held[:0], b)
-			default:
-				out = append(out, s.held...)
-				out = append(out, b)
-				s.held = s.held[:0]
-				s.state = scanGround
-			}
-		case scanOSCParam:
-			switch {
-			case b == oscPrefix[s.prefix]:
-				s.held = append(s.held, b)
-				s.prefix++
-				if s.prefix == len(oscPrefix) {
-					s.state = scanOSCBody
-					s.held = s.held[:0]
-					s.bodyN = 0
-				}
-			case b == 0x1b:
-				out = append(out, s.held...)
-				s.held = append(s.held[:0], b)
-				s.state = scanESC
-			default:
-				out = append(out, s.held...)
-				out = append(out, b)
-				s.held = s.held[:0]
-				s.state = scanGround
-			}
-		case scanOSCBody:
-			switch b {
-			case 0x07, 0x18, 0x1a:
-				s.state = scanGround
-				s.bodyN = 0
-			case 0x1b:
-				s.state = scanOSCBodyESC
-			default:
-				s.bodyN++
-				if s.bodyN > MaxBodyBytes {
-					s.state = scanOSCDiscard
-				}
-			}
-		case scanOSCBodyESC:
-			switch b {
-			case '\\':
-				s.state = scanGround
-				s.bodyN = 0
-			case ']':
-				s.state = scanOSCParam
-				s.prefix = 0
-				s.held = append(s.held[:0], 0x1b, ']')
-			case 0x1b:
-				s.state = scanESC
-				s.held = append(s.held[:0], b)
-			default:
-				out = append(out, 0x1b, b)
-				s.state = scanGround
-			}
-		case scanOSCDiscard:
-			switch b {
-			case 0x07, 0x18, 0x1a:
-				s.state = scanGround
-			case 0x1b:
-				s.state = scanOSCDiscardESC
-			}
-		case scanOSCDiscardESC:
-			switch b {
-			case '\\':
-				s.state = scanGround
-			case ']':
-				s.state = scanOSCParam
-				s.prefix = 0
-				s.held = append(s.held[:0], 0x1b, ']')
-			case 0x1b:
-				s.state = scanESC
-				s.held = append(s.held[:0], b)
-			default:
-				out = append(out, 0x1b, b)
-				s.state = scanGround
-			}
-		}
-	}
-	return out
-}
-
-// Flush returns any bytes held for an unterminated prefix at end-of-stream.
-func (s *Stripper) Flush() []byte {
-	if len(s.held) == 0 {
-		s.Reset()
-		return nil
-	}
-	out := append([]byte(nil), s.held...)
-	s.Reset()
-	return out
 }
 
 // Record is an active OSC 7501 status record stored by Tracker.

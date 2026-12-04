@@ -5,6 +5,7 @@ package session
 import (
 	"encoding/base64"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -126,6 +127,17 @@ func TestProgramStatusDoesNotInterfereWithAgentDriver(t *testing.T) {
 	if after.GetProgramStatus().GetState() != osc7501.StateBlocked || after.GetProgramStatus().GetApp() != "claude-code" {
 		t.Fatalf("ProgramStatus not surfaced on agent session: %+v", after.GetProgramStatus())
 	}
+
+	// When the coding agent is idle, OSC 7501 state=working must not mark Busy.
+	s.SetStatus(protocol.AgentIdle)
+	s.feed([]byte("\x1b]7501;state=working:app=cargo:progress=50\x1b\\"))
+	idleInfo := s.Info()
+	if idleInfo.GetBusy() {
+		t.Fatalf("OSC 7501 state=working marked coding-agent session Busy")
+	}
+	if idleInfo.GetStatus() != protocol.AgentIdle {
+		t.Fatalf("OSC 7501 state=working overrode agent status: got %q, want %q", idleInfo.GetStatus(), protocol.AgentIdle)
+	}
 }
 
 func TestProgramStatusFeatureDetectionQueryReply(t *testing.T) {
@@ -157,4 +169,53 @@ func TestProgramStatusClearedOnProcessExit(t *testing.T) {
 	if info.GetState() != protocol.StateExited || info.GetProgramStatus() != nil || info.GetStatus() != "" {
 		t.Fatalf("exited session retained program status: state=%q status=%q ps=%+v", info.GetState(), info.GetStatus(), info.GetProgramStatus())
 	}
+	for _, styled := range []bool{false, true} {
+		snap, err := s.Snapshot(styled)
+		if err != nil {
+			t.Fatalf("Snapshot(styled=%v) error = %v", styled, err)
+		}
+		if snap.GetProgramStatus() != nil {
+			t.Fatalf("exited Snapshot(styled=%v) retained ProgramStatus: %+v", styled, snap.GetProgramStatus())
+		}
+	}
+}
+
+func TestProgramStatusConcurrentFeedInfoSnapshot(t *testing.T) {
+	s, err := Start(Spec{
+		ID:      "prog-race",
+		Agent:   "shell",
+		Command: []string{"/bin/sh", "-c", "sleep 10"},
+		Cols:    80,
+		Rows:    24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := range 50 {
+			if i%5 == 0 {
+				s.feed([]byte("\x1b]7501;state=clear\x1b\\"))
+			} else {
+				s.feed([]byte("\x1b]7501;state=working:app=make:progress=50:msg=" + b64Enc("step") + "\x1b\\"))
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 50 {
+			_ = s.Info()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := range 50 {
+			_, _ = s.Snapshot(i%2 == 0)
+		}
+	}()
+	wg.Wait()
 }

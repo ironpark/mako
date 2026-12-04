@@ -30,6 +30,7 @@
     <string name="status_starting">Starting</string>
     <string name="status_working">Working</string>
     <string name="status_waiting">Waiting</string>
+    <string name="status_error">Error</string>
     <string name="status_done">Done</string>
     <string name="status_idle">Idle</string>
 

@@ -767,7 +767,10 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			).Gap(8).RunGap(8).Align(widget.AlignCenter))
 		}
 	case inboxProgramError:
-		summary := cmp.Or(programStatusSummary(s.GetProgramStatus()), T("Command failed"))
+		summary := T("Command failed")
+		if usesProgramStatus(s) {
+			summary = cmp.Or(programStatusSummary(s.GetProgramStatus()), summary)
+		}
 		rows = append(rows,
 			widget.Text(summary).Size(13).Color(skin.DotDown).Selectable(),
 			widget.Row(
@@ -797,8 +800,8 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			}
 		} else {
 			waitingText := T("Waiting for your answer")
-			if ps := s.GetProgramStatus(); ps != nil && ps.GetState() == "blocked" {
-				waitingText = programStatusSummary(ps)
+			if usesProgramStatus(s) {
+				waitingText = programStatusSummary(s.GetProgramStatus())
 			}
 			rows = append(rows, muted(widget.Text(waitingText).Size(13)))
 			reply := m.inboxReplyState(id)
@@ -827,8 +830,8 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				parts = append(parts, body)
 			}
 			bodyText = strings.Join(parts, " — ")
-		} else if ps := s.GetProgramStatus(); ps != nil && ps.GetState() == "done" {
-			bodyText = programStatusSummary(ps)
+		} else if usesProgramStatus(s) {
+			bodyText = programStatusSummary(s.GetProgramStatus())
 		}
 		actions := make([]ggui.Widget, 0, 2)
 		if s.GetCaps()&protocol.CapChat != 0 {

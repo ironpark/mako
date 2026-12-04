@@ -116,6 +116,12 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 	if len(filterInboxItems(items, inboxFilterWaiting)) != 1 {
 		t.Fatal("inboxProgramError missing from inboxFilterWaiting")
 	}
+	if !asksNow(errored) || m.waitingCount() != 1 {
+		t.Fatalf("unseen error: asksNow=%v waitingCount=%d, want true/1", asksNow(errored), m.waitingCount())
+	}
+	if got := statusLabel(errored); got != T("Command failed") {
+		t.Fatalf("statusLabel(AgentError) = %q, want %q", got, T("Command failed"))
+	}
 
 	// Seeing/dismissing the error clears it from Needs You inbox.
 	seenErr := proto.CloneOf(errored)
@@ -124,6 +130,9 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 	m.Sessions.Set([]*protocol.SessionInfo{seenErr})
 	if items := collectInboxItems([]*protocol.SessionInfo{seenErr}, ggui.Peek(m.Unread)); len(items) != 0 {
 		t.Fatalf("seen error still in inbox: %+v", items)
+	}
+	if asksNow(seenErr) || m.waitingCount() != 0 {
+		t.Fatalf("seen error still counted as waiting: asksNow=%v waitingCount=%d", asksNow(seenErr), m.waitingCount())
 	}
 
 	// 3. Done -> unread, dotDone, Needs You inboxUnread, desktop notification.
@@ -150,5 +159,67 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 	items = collectInboxItems([]*protocol.SessionInfo{done}, ggui.Peek(m.Unread))
 	if len(items) != 1 || items[0].Kind != inboxUnread {
 		t.Fatalf("done inbox items = %+v, want 1 inboxUnread", items)
+	}
+}
+
+func TestProgramStatusNonInterferenceOnCodingAgents(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Prefs.Update(func(p prefs) prefs { p.Notify = true; return p })
+	host := &recordingHost{}
+	m.host = host
+
+	hookAgent := &protocol.SessionInfo{
+		Id:     "claude-1",
+		Agent:  "claude",
+		Caps:   protocol.CapHooks,
+		State:  protocol.StateRunning,
+		Status: protocol.AgentWaiting,
+		ProgramStatus: &protocol.ProgramStatus{
+			State:   "blocked",
+			App:     "terraform",
+			Message: "Apply 3 to add?",
+		},
+	}
+	if usesProgramStatus(hookAgent) {
+		t.Fatal("usesProgramStatus returned true for CapHooks agent")
+	}
+	m.announce(hookAgent)
+	if len(host.notices) != 1 || strings.Contains(host.notices[0].Body, "terraform") {
+		t.Fatalf("CapHooks agent notification leaked ProgramStatus: %+v", host.notices)
+	}
+
+	screenAgent := &protocol.SessionInfo{
+		Id:     "codex-1",
+		Agent:  "codex",
+		State:  protocol.StateRunning,
+		Status: protocol.AgentDone,
+		ProgramStatus: &protocol.ProgramStatus{
+			State:   "done",
+			App:     "cargo",
+			Message: "Build succeeded",
+		},
+	}
+	if usesProgramStatus(screenAgent) {
+		t.Fatal("usesProgramStatus returned true for registered screen-driven agent")
+	}
+	m.announce(screenAgent)
+	if len(host.notices) != 2 || strings.Contains(host.notices[1].Body, "cargo") {
+		t.Fatalf("screen-driven agent notification leaked ProgramStatus: %+v", host.notices)
+	}
+
+	mismatchedShell := &protocol.SessionInfo{
+		Id:     "shell-mismatch",
+		Agent:  "shell",
+		State:  protocol.StateRunning,
+		Status: protocol.AgentWaiting,
+		ProgramStatus: &protocol.ProgramStatus{
+			State:   "done",
+			App:     "cargo",
+			Message: "Stale done",
+		},
+	}
+	if usesProgramStatus(mismatchedShell) {
+		t.Fatal("usesProgramStatus returned true when ProgramStatus.State did not match Status")
 	}
 }
