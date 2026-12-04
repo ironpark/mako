@@ -15,12 +15,12 @@ require (
 	github.com/grandcat/zeroconf v1.0.0
 	github.com/ironpark/acp-go v0.8.0
 	github.com/ironpark/exits v0.1.0
-	github.com/ironpark/fswatch v0.4.2
+	github.com/ironpark/fswatch v0.5.0
 	github.com/ironpark/ggfx v0.3.2
-	github.com/ironpark/ggui v0.13.0
-	github.com/ironpark/ggwd v0.0.0-20261123092851-969c1988e18d
-	github.com/ironpark/gostty v0.0.0-20261108124048-de82fbcca291
-	github.com/ironpark/keychain v0.1.0
+	github.com/ironpark/ggui v0.14.1
+	github.com/ironpark/ggwd v0.0.0-20261204030422-3e19d6055ecd
+	github.com/ironpark/gostty v0.1.0
+	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.1.0
 	github.com/ironpark/svgx v0.1.1
 	github.com/ironpark/wasmtime-pure-go v0.51.0
@@ -41,7 +41,7 @@ require (
 	golang.org/x/term v0.47.0
 	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.11
-	gosuda.org/ivnp v0.10.11
+	gosuda.org/ivnp v0.11.0
 	modernc.org/sqlite v1.62.0
 	mvdan.cc/sh/v3 v3.14.1
 	rsc.io/qr v0.2.0

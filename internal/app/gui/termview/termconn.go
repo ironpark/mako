@@ -191,7 +191,7 @@ func New(id string, link SessionLink, cols, rows uint16, wake func(), titleChang
 		if text, ok := clipboardText(req); ok {
 			t.copied = &text // under mu, which feeding holds
 		}
-		_ = req.Allow(false)
+		req.Allow(false)
 	})
 	t.mu.Lock()
 	t.applyOptionsLocked(defaultTermOptions())
@@ -1298,21 +1298,15 @@ func (t *Conn) wheelLocked() frameBuffer {
 // clipboardText is the plain text of a clipboard write, the standard
 // clipboard's only.
 func clipboardText(req *gostty.ClipboardRequest) (string, bool) {
-	if loc, err := req.Location(); err != nil || loc != gostty.ClipboardLocationStandard {
+	if req.Location() != gostty.ClipboardLocationStandard {
 		return "", false
 	}
-	n, err := req.ContentCount()
-	if err != nil {
-		return "", false
-	}
+	n := req.ContentCount()
 	for i := range n {
-		mime, err := req.ContentMime(i)
-		if err != nil || !strings.HasPrefix(mime, "text/plain") {
+		if !strings.HasPrefix(req.ContentMime(i), "text/plain") {
 			continue
 		}
-		if data, err := req.ContentData(i); err == nil {
-			return string(data), true
-		}
+		return string(req.ContentData(i)), true
 	}
 	return "", false
 }

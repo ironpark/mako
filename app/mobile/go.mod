@@ -14,7 +14,7 @@ require (
 	github.com/cenkalti/backoff v2.2.1+incompatible // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
 	github.com/grandcat/zeroconf v1.0.0 // indirect
-	github.com/ironpark/keychain v0.1.0 // indirect
+	github.com/ironpark/keychain v0.1.1 // indirect
 	github.com/klauspost/compress v1.20.3 // indirect
 	github.com/miekg/dns v1.1.72 // indirect
 	golang.org/x/crypto v0.58.0 // indirect
@@ -24,7 +24,7 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/tools v0.52.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
-	gosuda.org/ivnp v0.10.11 // indirect
+	gosuda.org/ivnp v0.11.0 // indirect
 )
 
 replace github.com/ironpark/mako => ../..
