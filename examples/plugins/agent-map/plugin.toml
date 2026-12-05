@@ -1,5 +1,5 @@
 id = "agent-map"
-version = "0.1.0"
+version = "0.4.0"
 publisher = "mako-examples"
 api = 2
 entry = "main.ts"
@@ -11,7 +11,27 @@ title = "Agent Map"
 icon = "network"
 slots = ["sidebar"]
 chrome = "toolbar"
+aside = "inspector"
+
+# The map's aside: while the map is open, the window shows this block in
+# its right panel, in place of the panel's own (Files, Source Control...).
+[[contributes.block]]
+id = "inspector"
+title = "Agent Inspector"
+icon = "panel-right"
+slots = ["right"]
+
+# Records every session's status changes, also while the view is closed, so
+# the timeline has a past to show when it opens.
+[[contributes.events]]
+id = "activity"
+topics = ["session.status", "session.started", "session.ended", "session.slept"]
+wake = true
 
 [[contributes.command]]
 id = "refresh-map"
 title = "Refresh Agent Map"
+
+[[contributes.command]]
+id = "next-waiting"
+title = "Open the Agent Waiting Longest"

@@ -749,7 +749,8 @@ func TestWasmInspectorExamplePlugin(t *testing.T) {
 }
 
 // TestAgentMapExamplePlugin verifies examples/plugins/agent-map end-to-end:
-// multi-machine -> project -> agent -> subagent topology on ui.graph cards,
+// project -> agent -> subagent topology on ui.graph cards (one machine has
+// no card of its own: its projects are the top of the map),
 // minimap, branch/profile/approval badges, drag-drop position persistence,
 // double-tap and context menu session open intents, inspector, and KO i18n.
 func TestAgentMapExamplePlugin(t *testing.T) {
@@ -759,22 +760,23 @@ func TestAgentMapExamplePlugin(t *testing.T) {
 		{Id: "s-game-1", Name: "Engine Refactor", Agent: "codex", Project: "/work/stone-remaster", State: protocol.StateStopped, Status: protocol.AgentIdle, NodeId: "mac-studio"},
 	}
 	r := newRig(t, testLimits, nil, sessions...)
-	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.ts"} {
-		b, err := os.ReadFile(filepath.Join("../../examples/plugins/agent-map", name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		files[name] = string(b)
-	}
-	r.write("agent-map", files)
+	r.write("agent-map", loadAgentMapFiles(t))
 	r.state("agent-map", protocol.PluginWaiting)
 	r.grant("agent-map")
 
 	w := watchViewForTest(t, t.Context(), r.m, "plugin:agent-map/map", "", "ko", View{})
-	tree := w.until("initial agent map graph", func(n *protocol.UiNode) bool {
+	// The inspector is a block of its own, the map's aside: the window
+	// shows it beside the map.
+	wi := watchViewForTest(t, t.Context(), r.m, "plugin:agent-map/inspector", "", "ko", View{})
+	// The map opens on what is running: a saved session stays off it, and
+	// with it the project that holds nothing else.
+	tree := w.until("map of running agents", func(n *protocol.UiNode) bool {
 		g := findByKind(n, "graph")
-		return g != nil && len(g.GetGraphNodes()) == 6 && len(g.GetGraphEdges()) == 5
+		return g != nil && len(g.GetGraphNodes()) == 3 && len(g.GetGraphEdges()) == 2
+	})
+	// The overview's queue names the agent that waits on the user.
+	queue := wi.until("the waiting agent queued", func(n *protocol.UiNode) bool {
+		return hasText(findBySuffix(n, "ov-attention"), "Claude Code")
 	})
 
 	g := findByKind(tree, "graph")
@@ -839,19 +841,27 @@ func TestAgentMapExamplePlugin(t *testing.T) {
 		t.Fatalf("unexpected double-tap openSession intent: %+v", dtapRes.GetOpen())
 	}
 
-	// Context menu open-session item -> emits PluginOpen{Kind: "session", Key: "s-mako-2"}.
+	// A list row's context menu opens the session the row is of: the
+	// queue's rows are the inspector's.
 	ctxOpen := findBySuffix(tree, "ctx-open")
-	if ctxOpen == nil {
+	if ctxOpen == nil || findBySuffix(queue, "ctx-open") == nil {
 		t.Fatal("missing ctx-open menu item in tree")
 	}
 	ctxRes, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: ctxOpen.GetId(), Kind: protocol.UiTap, Value: "sess:s-mako-2",
+		Block: "plugin:agent-map/inspector", Node: findBySuffix(queue, "ctx-open").GetId(), Kind: protocol.UiTap, Value: "sess:s-mako-2",
 	})
 	if err != nil {
 		t.Fatalf("context menu tap: %v", err)
 	}
 	if len(ctxRes.GetOpen()) != 1 || ctxRes.GetOpen()[0].GetKey() != "s-mako-2" {
 		t.Fatalf("unexpected context menu openSession intent: %+v", ctxRes.GetOpen())
+	}
+	// The window adds its own session actions to a session's card on the
+	// map: the plugin's menu there repeats none of them.
+	for _, nd := range g.GetGraphNodes() {
+		if strings.HasPrefix(nd.GetId(), "sess:") && nd.GetContextMenu() == ctxOpen.GetId()[:strings.LastIndex(ctxOpen.GetId(), "/")] {
+			t.Fatalf("session card %s shares the menu that opens sessions", nd.GetId())
+		}
 	}
 
 	// Select agent node s-mako-1 -> inspector renders enriched metadata & Jump to Session button.
@@ -860,14 +870,22 @@ func TestAgentMapExamplePlugin(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("select graph node: %v", err)
 	}
-	inspTree := w.until("agent inspector", func(n *protocol.UiNode) bool {
-		return findBySuffix(n, "btn-jump-session") != nil && hasText(n, "Plugin Architect") && hasText(n, "feat/graph-v2")
+	inspTree := wi.until("agent inspector", func(n *protocol.UiNode) bool {
+		if findBySuffix(n, "btn-jump-session") == nil || !hasText(n, "Plugin Architect") {
+			return false
+		}
+		kv := findBySuffix(n, "insp-details")
+		return slices.ContainsFunc(kv.GetKvItems(), func(it *protocol.UiKVItem) bool { return it.GetValue() == "feat/graph-v2" })
 	})
+	// It stops only agents it started: this one is not its own.
+	if findBySuffix(inspTree, "btn-stop") != nil {
+		t.Fatal("the inspector offers to stop a session the plugin did not start")
+	}
 
 	// Tap Jump to session -> emits PluginOpen{Kind: "session", Key: "s-mako-1"}.
 	jumpBtn := findBySuffix(inspTree, "btn-jump-session")
 	jumpRes, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: jumpBtn.GetId(), Kind: protocol.UiTap,
+		Block: "plugin:agent-map/inspector", Node: jumpBtn.GetId(), Kind: protocol.UiTap,
 	})
 	if err != nil {
 		t.Fatalf("jump tap: %v", err)
@@ -876,22 +894,46 @@ func TestAgentMapExamplePlugin(t *testing.T) {
 		t.Fatalf("unexpected openSession intent: %+v", jumpRes.GetOpen())
 	}
 
-	// Switch to Sessions table view in Korean.
-	viewTabs := findBySuffix(inspTree, "view-tabs")
+	// The "All" facet brings the saved session, and its project, back.
+	facets := findBySuffix(tree, "facet-tabs")
+	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
+		Block: "plugin:agent-map/map", Node: facets.GetId(), Kind: protocol.UiChange, Value: "전체",
+	}); err != nil {
+		t.Fatalf("switch to all facet: %v", err)
+	}
+	w.until("map of every session", func(n *protocol.UiNode) bool {
+		ng := findByKind(n, "graph")
+		if ng == nil || len(ng.GetGraphNodes()) != 5 || len(ng.GetGraphEdges()) != 3 {
+			return false
+		}
+		return slices.ContainsFunc(ng.GetGraphNodes(), func(nd *protocol.UiGraphNode) bool {
+			return nd.GetId() == "sess:s-game-1" && nd.GetStatus() == "stopped"
+		})
+	})
+
+	// Switch to Sessions table view in Korean: a row a session, the one
+	// that needs the user first.
+	viewTabs := findBySuffix(tree, "view-tabs")
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
 		Block: "plugin:agent-map/map", Node: viewTabs.GetId(), Kind: protocol.UiChange, Value: "세션 목록",
 	}); err != nil {
 		t.Fatalf("switch to table view: %v", err)
 	}
-	w.until("sessions table view", func(n *protocol.UiNode) bool {
-		return findByKind(n, "table") != nil && hasText(n, "Engine Refactor")
+	tableTree := w.until("sessions table view", func(n *protocol.UiNode) bool {
+		return len(findByKind(n, "table").GetTableRows()) == 3
 	})
+	rows := findByKind(tableTree, "table").GetTableRows()
+	if rows[0].GetId() != "sess:s-mako-2" || rows[0].GetTone() != "warning" || rows[2].GetId() != "sess:s-game-1" {
+		t.Fatalf("table rows are not ordered by urgency: %v", rows)
+	}
 }
 
+// loadAgentMapFiles is the agent-map example as it is installed: its
+// manifest, its entry and the modules the entry imports.
 func loadAgentMapFiles(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.ts"} {
+	for _, name := range []string{ManifestName, "main.ts", "lib/i18n.ts", "lib/model.ts", "lib/views.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/agent-map", name))
 		if err != nil {
 			t.Fatal(err)
@@ -926,15 +968,16 @@ func TestAgentMapSubagentContextMenu(t *testing.T) {
 	}
 	r.grant("agent-map")
 
-	w := watchViewForTest(t, t.Context(), r.m, "plugin:agent-map/map", "", "en", View{})
-	tree := w.until("initial graph", func(n *protocol.UiNode) bool {
-		return findBySuffix(n, "ctx-subagent") != nil
+	w := watchViewForTest(t, t.Context(), r.m, "plugin:agent-map/inspector", "", "en", View{})
+	// The rows a session's menu opens from are the queue's, in the inspector.
+	tree := w.until("the queue", func(n *protocol.UiNode) bool {
+		return findBySuffix(n, "ctx-subagent") != nil && findBySuffix(n, "ov-idle") != nil
 	})
 
 	// 1. Trigger ctx-subagent on subdirectory session s-parent -> dlg-input -> dlg-submit.
 	ctxSub := findBySuffix(tree, "ctx-subagent")
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: ctxSub.GetId(), Kind: protocol.UiTap, Value: "sess:s-parent",
+		Block: "plugin:agent-map/inspector", Node: ctxSub.GetId(), Kind: protocol.UiTap, Value: "sess:s-parent",
 	}); err != nil {
 		t.Fatalf("ctx-subagent tap: %v", err)
 	}
@@ -943,13 +986,13 @@ func TestAgentMapSubagentContextMenu(t *testing.T) {
 	})
 	dlgInput := findBySuffix(dlgTree, "dlg-input")
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: dlgInput.GetId(), Kind: protocol.UiChange, Value: "audit mesh endpoints",
+		Block: "plugin:agent-map/inspector", Node: dlgInput.GetId(), Kind: protocol.UiChange, Value: "audit mesh endpoints",
 	}); err != nil {
 		t.Fatalf("dlg-input change: %v", err)
 	}
 	dlgSubmit := findBySuffix(dlgTree, "dlg-submit")
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: dlgSubmit.GetId(), Kind: protocol.UiTap,
+		Block: "plugin:agent-map/inspector", Node: dlgSubmit.GetId(), Kind: protocol.UiTap,
 	}); err != nil {
 		t.Fatalf("dlg-submit tap: %v", err)
 	}
@@ -983,7 +1026,7 @@ func TestAgentMapSubagentContextMenu(t *testing.T) {
 		return findBySuffix(n, "dlg-input") == nil
 	})
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: ctxSub.GetId(), Kind: protocol.UiTap, Value: "sess:s-unmatched",
+		Block: "plugin:agent-map/inspector", Node: ctxSub.GetId(), Kind: protocol.UiTap, Value: "sess:s-unmatched",
 	}); err != nil {
 		t.Fatalf("ctx-subagent fallback tap: %v", err)
 	}
@@ -991,12 +1034,12 @@ func TestAgentMapSubagentContextMenu(t *testing.T) {
 		return findBySuffix(n, "dlg-input") != nil && findBySuffix(n, "dlg-submit") != nil
 	})
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: findBySuffix(dlgTree2, "dlg-input").GetId(), Kind: protocol.UiChange, Value: "fallback root task",
+		Block: "plugin:agent-map/inspector", Node: findBySuffix(dlgTree2, "dlg-input").GetId(), Kind: protocol.UiChange, Value: "fallback root task",
 	}); err != nil {
 		t.Fatalf("dlg-input 2 change: %v", err)
 	}
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: findBySuffix(dlgTree2, "dlg-submit").GetId(), Kind: protocol.UiTap,
+		Block: "plugin:agent-map/inspector", Node: findBySuffix(dlgTree2, "dlg-submit").GetId(), Kind: protocol.UiTap,
 	}); err != nil {
 		t.Fatalf("dlg-submit 2 tap: %v", err)
 	}
@@ -1078,6 +1121,44 @@ func TestAgentMapUTF8TruncationAndControlFallback(t *testing.T) {
 	}
 }
 
+// agentMapProjectNode is the id of the project card a session's card hangs
+// under: the ids are hashes of the machine and the folder, stable across
+// reloads, so a test finds one by the edge that leads to its session.
+func agentMapProjectNode(t *testing.T, g *protocol.UiNode, session string) string {
+	t.Helper()
+	for _, e := range g.GetGraphEdges() {
+		if e.GetTo() == session && strings.HasPrefix(e.GetFrom(), "proj:") {
+			return e.GetFrom()
+		}
+	}
+	t.Fatalf("no project card leads to %s: %v", session, g.GetGraphEdges())
+	return ""
+}
+
+// agentMapShows reports whether s is anywhere a user reads it: in a text,
+// a detail's value or a table's cell.
+func agentMapShows(n *protocol.UiNode, s string) bool {
+	if n == nil {
+		return false
+	}
+	if strings.Contains(n.GetText(), s) ||
+		slices.ContainsFunc(n.GetKvItems(), func(it *protocol.UiKVItem) bool { return strings.Contains(it.GetValue(), s) }) ||
+		slices.ContainsFunc(n.GetTableRows(), func(row *protocol.UiTableRow) bool {
+			return slices.ContainsFunc(row.GetCells(), func(c string) bool { return strings.Contains(c, s) })
+		}) {
+		return true
+	}
+	return slices.ContainsFunc(n.GetChildren(), func(c *protocol.UiNode) bool { return agentMapShows(c, s) })
+}
+
+// agentMapShowAll switches the block to the facet that hides no session.
+func agentMapShowAll(t *testing.T, r *rig, tree *protocol.UiNode) {
+	t.Helper()
+	if _, err := r.event("plugin:agent-map/map", findBySuffix(tree, "facet-tabs").GetId(), protocol.UiChange, "All"); err != nil {
+		t.Fatalf("switch to the All facet: %v", err)
+	}
+}
+
 func assertNoSpoofingInTree(t *testing.T, n *protocol.UiNode) {
 	t.Helper()
 	if n == nil {
@@ -1114,6 +1195,25 @@ func assertNoSpoofingInTree(t *testing.T, n *protocol.UiNode) {
 	}
 	for _, ge := range n.GetGraphEdges() {
 		check("edge.label", ge.GetLabel())
+	}
+	for _, row := range n.GetTableRows() {
+		for _, c := range row.GetCells() {
+			check("table.cell", c)
+		}
+		for _, b := range row.GetBadges() {
+			check("table.badge", b.GetText())
+		}
+	}
+	for _, it := range n.GetKvItems() {
+		check("kv.key", it.GetKey())
+		check("kv.value", it.GetValue())
+	}
+	for _, lane := range n.GetTimelineLanes() {
+		check("timeline.lane", lane.GetLabel())
+		for _, sp := range lane.GetSpans() {
+			check("timeline.span", sp.GetLabel())
+			check("timeline.span.subtitle", sp.GetSubtitle())
+		}
 	}
 	for _, c := range n.GetChildren() {
 		assertNoSpoofingInTree(t, c)
@@ -1155,11 +1255,13 @@ func TestAgentMapZWJAndSpoofingChars(t *testing.T) {
 	r.grant("agent-map")
 
 	w := watchViewForTest(t, t.Context(), r.m, "plugin:agent-map/map", "", "en", View{})
+	wi := watchViewForTest(t, t.Context(), r.m, "plugin:agent-map/inspector", "", "en", View{})
 	tree := w.until("ZWJ emoji initial map", func(n *protocol.UiNode) bool {
 		g := findByKind(n, "graph")
-		return g != nil && len(g.GetGraphNodes()) == 6 && findBySuffix(n, "insp-overview") != nil
+		return g != nil && len(g.GetGraphNodes()) == 6
 	})
 	assertNoSpoofingInTree(t, tree)
+	assertNoSpoofingInTree(t, wi.until("ZWJ overview", func(n *protocol.UiNode) bool { return findBySuffix(n, "insp-overview") != nil }))
 
 	g := findByKind(tree, "graph")
 	var sawZWJSession, sawCleanMach bool
@@ -1193,17 +1295,17 @@ func TestAgentMapZWJAndSpoofingChars(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("select s-zwj-1: %v", err)
 	}
-	sessInsp := w.until("ZWJ session inspector", func(n *protocol.UiNode) bool {
+	sessInsp := wi.until("ZWJ session inspector", func(n *protocol.UiNode) bool {
 		return findBySuffix(n, "insp-session") != nil && hasText(n, "Bash")
 	})
 	assertNoSpoofingInTree(t, sessInsp)
 
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: g.GetId(), Kind: protocol.UiChange, Value: "proj:0:0",
+		Block: "plugin:agent-map/map", Node: g.GetId(), Kind: protocol.UiChange, Value: agentMapProjectNode(t, g, "sess:s-zwj-1"),
 	}); err != nil {
-		t.Fatalf("select proj:0:0: %v", err)
+		t.Fatalf("select project node: %v", err)
 	}
-	projInsp := w.until("ZWJ project inspector", func(n *protocol.UiNode) bool {
+	projInsp := wi.until("ZWJ project inspector", func(n *protocol.UiNode) bool {
 		return findBySuffix(n, "insp-project") != nil
 	})
 	assertNoSpoofingInTree(t, projInsp)
@@ -1213,20 +1315,20 @@ func TestAgentMapZWJAndSpoofingChars(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("select mach:node-zwj-1: %v", err)
 	}
-	machInsp := w.until("ZWJ machine inspector", func(n *protocol.UiNode) bool {
+	machInsp := wi.until("ZWJ machine inspector", func(n *protocol.UiNode) bool {
 		return findBySuffix(n, "insp-machine") != nil
 	})
 	assertNoSpoofingInTree(t, machInsp)
 
 	// Switch to Projects and Sessions (table) views.
-	viewTabs := findBySuffix(machInsp, "view-tabs")
+	viewTabs := findBySuffix(tree, "view-tabs")
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: viewTabs.GetId(), Kind: protocol.UiChange, Value: "Projects",
+		Block: "plugin:agent-map/map", Node: viewTabs.GetId(), Kind: protocol.UiChange, Value: "Board",
 	}); err != nil {
-		t.Fatalf("switch to projects view: %v", err)
+		t.Fatalf("switch to board view: %v", err)
 	}
-	projTree := w.until("ZWJ projects view", func(n *protocol.UiNode) bool {
-		return findBySuffix(n, "projects-grid") != nil
+	projTree := w.until("ZWJ board view", func(n *protocol.UiNode) bool {
+		return findBySuffix(n, "board-scroll") != nil
 	})
 	assertNoSpoofingInTree(t, projTree)
 
@@ -1244,7 +1346,7 @@ func TestAgentMapZWJAndSpoofingChars(t *testing.T) {
 // TestAgentMapAdversarialControlCharsAcrossAllViews verifies that control and
 // directional reordering characters in Session.Project, Branch, Profile,
 // Approval.Tool, Agent, and NodeId render cleanly across map, insp-overview,
-// insp-session, insp-project, insp-machine, projects, and table views.
+// insp-session, insp-project, insp-machine, board, and table views.
 func TestAgentMapAdversarialControlCharsAcrossAllViews(t *testing.T) {
 	nodes := []*protocol.Node{
 		{Id: "node-clean", Name: "Clean\x00\u202eStudio", Os: "darwin\x07", Arch: "arm64\u2066", Source: "self", Link: "up\u200f", Trusted: true},
@@ -1288,9 +1390,21 @@ func TestAgentMapAdversarialControlCharsAcrossAllViews(t *testing.T) {
 	r.grant("agent-map")
 
 	w := watchViewForTest(t, t.Context(), r.m, "plugin:agent-map/map", "", "en", View{})
-	tree := w.until("adversarial map + insp-overview", func(n *protocol.UiNode) bool {
+	wi := watchViewForTest(t, t.Context(), r.m, "plugin:agent-map/inspector", "", "en", View{})
+	tree := w.until("adversarial map", func(n *protocol.UiNode) bool { return findByKind(n, "graph") != nil })
+	assertNoSpoofingInTree(t, tree)
+	assertNoSpoofingInTree(t, wi.until("adversarial insp-overview", func(n *protocol.UiNode) bool {
+		return findBySuffix(n, "insp-overview") != nil && hasText(n, "adv-proj")
+	}))
+
+	// The stopped parent is a saved session: only the All facet maps it.
+	if g := findByKind(tree, "graph"); slices.ContainsFunc(g.GetGraphNodes(), func(nd *protocol.UiGraphNode) bool { return nd.GetId() == "sess:s-adv-2" }) {
+		t.Fatal("a stopped session is on the map of running agents")
+	}
+	agentMapShowAll(t, r, tree)
+	tree = w.until("adversarial map of every session", func(n *protocol.UiNode) bool {
 		g := findByKind(n, "graph")
-		return g != nil && findBySuffix(n, "insp-overview") != nil && hasText(n, "adv-proj")
+		return g != nil && slices.ContainsFunc(g.GetGraphNodes(), func(nd *protocol.UiGraphNode) bool { return nd.GetId() == "sess:s-adv-2" })
 	})
 	assertNoSpoofingInTree(t, tree)
 
@@ -1301,8 +1415,8 @@ func TestAgentMapAdversarialControlCharsAcrossAllViews(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("select s-adv-1: %v", err)
 	}
-	s1Tree := w.until("insp-session s-adv-1", func(n *protocol.UiNode) bool {
-		return findBySuffix(n, "insp-session") != nil && hasText(n, "SafeName") && hasText(n, "Bash") && hasText(n, "arch")
+	s1Tree := wi.until("insp-session s-adv-1", func(n *protocol.UiNode) bool {
+		return findBySuffix(n, "insp-session") != nil && agentMapShows(n, "SafeName") && agentMapShows(n, "Bash") && agentMapShows(n, "arch")
 	})
 	assertNoSpoofingInTree(t, s1Tree)
 
@@ -1312,18 +1426,18 @@ func TestAgentMapAdversarialControlCharsAcrossAllViews(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("select s-adv-2: %v", err)
 	}
-	s2Tree := w.until("insp-session s-adv-2", func(n *protocol.UiNode) bool {
-		return findBySuffix(n, "insp-session") != nil && hasText(n, "s-adv-2") && hasText(n, "(No folder)")
+	s2Tree := wi.until("insp-session s-adv-2", func(n *protocol.UiNode) bool {
+		return findBySuffix(n, "insp-session") != nil && agentMapShows(n, "s-adv-2") && agentMapShows(n, "(No folder)")
 	})
 	assertNoSpoofingInTree(t, s2Tree)
 
-	// Select proj:0:0 -> insp-project.
+	// Select the project card -> insp-project.
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: g.GetId(), Kind: protocol.UiChange, Value: "proj:0:0",
+		Block: "plugin:agent-map/map", Node: g.GetId(), Kind: protocol.UiChange, Value: agentMapProjectNode(t, g, "sess:s-adv-1"),
 	}); err != nil {
-		t.Fatalf("select proj:0:0: %v", err)
+		t.Fatalf("select project node: %v", err)
 	}
-	pTree := w.until("insp-project", func(n *protocol.UiNode) bool {
+	pTree := wi.until("insp-project", func(n *protocol.UiNode) bool {
 		return findBySuffix(n, "insp-project") != nil
 	})
 	assertNoSpoofingInTree(t, pTree)
@@ -1334,20 +1448,20 @@ func TestAgentMapAdversarialControlCharsAcrossAllViews(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("select mach:node-clean: %v", err)
 	}
-	mTree := w.until("insp-machine", func(n *protocol.UiNode) bool {
+	mTree := wi.until("insp-machine", func(n *protocol.UiNode) bool {
 		return findBySuffix(n, "insp-machine") != nil
 	})
 	assertNoSpoofingInTree(t, mTree)
 
 	// Switch view-tabs -> Projects -> Sessions (table) -> Topology Map.
-	viewTabs := findBySuffix(mTree, "view-tabs")
+	viewTabs := findBySuffix(tree, "view-tabs")
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: viewTabs.GetId(), Kind: protocol.UiChange, Value: "Projects",
+		Block: "plugin:agent-map/map", Node: viewTabs.GetId(), Kind: protocol.UiChange, Value: "Board",
 	}); err != nil {
 		t.Fatalf("switch to Projects: %v", err)
 	}
-	projectsTree := w.until("projects view", func(n *protocol.UiNode) bool {
-		return findBySuffix(n, "projects-grid") != nil && hasText(n, "adv-proj")
+	projectsTree := w.until("board view", func(n *protocol.UiNode) bool {
+		return findBySuffix(n, "board-scroll") != nil && hasText(n, "adv-proj")
 	})
 	assertNoSpoofingInTree(t, projectsTree)
 
@@ -1357,12 +1471,12 @@ func TestAgentMapAdversarialControlCharsAcrossAllViews(t *testing.T) {
 		t.Fatalf("switch to Sessions: %v", err)
 	}
 	tableTree := w.until("table view", func(n *protocol.UiNode) bool {
-		return findByKind(n, "table") != nil && hasText(n, "SafeName")
+		return findByKind(n, "table") != nil && agentMapShows(n, "SafeName")
 	})
 	assertNoSpoofingInTree(t, tableTree)
 
 	if _, err := r.m.Event(t.Context(), &protocol.BlockEvent{
-		Block: "plugin:agent-map/map", Node: viewTabs.GetId(), Kind: protocol.UiChange, Value: "Topology Map",
+		Block: "plugin:agent-map/map", Node: viewTabs.GetId(), Kind: protocol.UiChange, Value: "Map",
 	}); err != nil {
 		t.Fatalf("switch back to Topology Map: %v", err)
 	}

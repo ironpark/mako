@@ -1379,7 +1379,8 @@ export default {
 
 // TestPairwise_F2_4_DaemonRig_AgentMapLiveSessionAndBlockEvent verifies the real
 // examples/plugins/agent-map plugin running on DaemonRig with a live shell
-// session, WatchBlockView, and BlockEvent interactions.
+// session, WatchBlockView, and BlockEvent interactions: a card picked on the
+// map is the session its aside, the inspector block, shows.
 func TestPairwise_F2_4_DaemonRig_AgentMapLiveSessionAndBlockEvent(t *testing.T) {
 	dr := NewDaemonRig(t, DaemonRigOpts{Name: "t3-agent-map"})
 	sess := dr.OpenShellSession(t, t.TempDir())
@@ -1387,6 +1388,7 @@ func TestPairwise_F2_4_DaemonRig_AgentMapLiveSessionAndBlockEvent(t *testing.T) 
 	dr.Grant(t, "agent-map")
 
 	w := dr.WatchBlockView(t, "plugin:agent-map/map", "", "en", true)
+	wi := dr.WatchBlockView(t, "plugin:agent-map/inspector", "", "en", true)
 	tree := w.WaitFor(t, 15*time.Second, func(n *protocol.UiNode) bool {
 		gn := FindNodeByKind(n, "graph")
 		return gn != nil && t3HasGraphNode(gn, "sess:"+sess.GetId())
@@ -1402,12 +1404,16 @@ func TestPairwise_F2_4_DaemonRig_AgentMapLiveSessionAndBlockEvent(t *testing.T) 
 		t.Fatalf("BlockEvent selectNode: %v", err)
 	}
 
-	selectedTree := w.WaitFor(t, 10*time.Second, func(n *protocol.UiNode) bool {
-		return HasTreeText(n, sess.GetId()) && FindNodeByKey(n, "btn-jump-session") != nil
+	selectedTree := wi.WaitFor(t, 10*time.Second, func(n *protocol.UiNode) bool {
+		// The inspector's details name the session it is of.
+		details := FindNodeByKey(n, "insp-details")
+		return FindNodeByKey(n, "btn-jump-session") != nil && slices.ContainsFunc(details.GetKvItems(), func(it *protocol.UiKVItem) bool {
+			return it.GetValue() == sess.GetId()
+		})
 	})
 	jumpBtn := FindNodeByKey(selectedTree, "btn-jump-session")
 	done, err := dr.BlockEvent(t, &protocol.BlockEvent{
-		Block: "plugin:agent-map/map",
+		Block: "plugin:agent-map/inspector",
 		Node:  jumpBtn.GetId(),
 		Kind:  protocol.UiTap,
 	})

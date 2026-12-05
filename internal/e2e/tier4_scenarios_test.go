@@ -929,12 +929,22 @@ func TestScenario_08_LiveSessionLifecycleStreaming(t *testing.T) {
 	p.Advance(80 * time.Millisecond)
 	p.Frame()
 
-	// 4. Subagent exits -> state reflected as exited/muted.
+	// 4. Subagent exits -> it leaves the map of running agents, and is a
+	// stopped card on the map of every session.
 	sub.State, sub.Status, sub.Approval = protocol.StateExited, "done", nil
 	rig.SessionLifecycle(plugin.SessionLifecycleEvent{Topic: plugin.TopicSessionEnded, Session: sub})
+	treeExited := w.WaitFor(t, 10*time.Second, func(n *protocol.UiNode) bool {
+		g := FindNodeByKind(n, "graph")
+		return t4HasGraphNode(g, "sess:s-lead") && t4FindGraphNode(g, "sess:s-sub") == nil
+	})
+	if _, err := rig.SendEvent(t, &protocol.BlockEvent{
+		Block: "plugin:agent-map/map", Node: FindNodeByKey(treeExited, "facet-tabs").GetId(), Kind: protocol.UiChange, Value: "All",
+	}); err != nil {
+		t.Fatalf("show every session: %v", err)
+	}
 	w.WaitFor(t, 10*time.Second, func(n *protocol.UiNode) bool {
 		nd := t4FindGraphNode(FindNodeByKind(n, "graph"), "sess:s-sub")
-		return nd != nil && nd.GetTone() == "muted"
+		return nd != nil && nd.GetStatus() == "stopped"
 	})
 }
 

@@ -1,1667 +1,621 @@
-// Agent Map — multi-machine interactive topology map for projects, agents, and subagents.
+// Agent Map — who is working, who is waiting on you, and how your agents
+// relate, across every machine and project Mako knows.
 //
-// Demonstrates Mako's sidebar surface (`slots = ["sidebar"]`), Host API mesh
-// & enriched session metadata (`mako.mesh.listNodes`, `mako.mesh.listSessions`,
-// `parentSessionId`, `branch`, `profile`, `approvalTool`, `startedAt`, `lastActivityAt`),
-// M1 `ui.graph` rich cards/minimap/layouts/hulls/live motion, drag-drop position
-// persistence via `ctx.storage`, double-tap session opening, and right-click
-// context menu actions.
+// A sidebar view (`slots = ["sidebar"]`) with four ways to look at the same
+// sessions: a topology map (`ui.graph` cards), a status board, an activity
+// timeline (`ui.timeline` + `ui.chart`) and a sortable table (`ui.table` data
+// rows), each beside an inspector that reads the selected agent's latest
+// conversation (`sessions.readTranscript`) and messages it in place.
+//
+// Status changes are recorded plugin-wide (`[[contributes.events]]`,
+// `mako.events.on`) so the timeline has history from before the view opened.
 
-import type {
-  BlockContext,
-  GestureContext,
-  GraphEdge,
-  GraphNode,
-  I18nMessages,
-  Mako,
-  MeshProject,
-  Node as MeshNode,
-  Plugin,
-  PluginEvent,
-  Session,
-  Tone,
-  Ui,
-  UiBadge,
-  UiNode,
-} from "@mako/plugin";
+import type { BlockContext, GestureContext, Mako, Node as MeshNode, Plugin, PluginEvent, Project, Session, TranscriptMessage } from "@mako/plugin";
 
-type ViewMode = "map" | "projects" | "table";
-type FilterMode = "all" | "running" | "working" | "waiting";
-type LayoutMode = "force" | "hierarchy" | "radial";
+import { I18N } from "./lib/i18n";
+import {
+  DEFAULT_PREFS,
+  FACETS,
+  VIEWS,
+  WINDOWS,
+  appendTransition,
+  buildMachines,
+  byUrgency,
+  errorCode,
+  errorMessage,
+  groupByProject,
+  isRunning,
+  mergeSessions,
+  parseHistory,
+  parsePositions,
+  parsePrefs,
+  phaseOf,
+  reconcileHistory,
+  sanitizeInline,
+  sanitizeText,
+  serializeHistory,
+  statusSince,
+  statusToken,
+} from "./lib/model";
+import type { Facet, MergedSession, Prefs, ProjectGroup, Transition } from "./lib/model";
+import { nextSort, projectNodeId, render, renderAside, sessionIdOfNode } from "./lib/views";
+import type { MapState, PeekItem } from "./lib/views";
 
-interface MergedSession extends Session {
-  id: string;
-}
-
-interface NodePosition {
-  x: number;
-  y: number;
-}
-
-interface RecordedMessage {
-  from: string;
-  to: string;
-  text: string;
-}
-
-type ActionModal =
-  | { kind: "send"; sessionId: string }
-  | { kind: "subagent"; parentSessionId: string; agent: string; root: string };
-
-interface MapState {
-  sessions: MergedSession[];
-  nodes: MeshNode[];
-  messages: RecordedMessage[];
-  view: ViewMode;
-  filter: FilterMode;
-  layout: LayoutMode;
-  query: string;
-  selectedNode: string;
-  positions: Record<string, NodePosition>;
-  positionsLoaded: boolean;
-  modal: ActionModal | null;
-  modalText: string;
-}
-
-interface ProjectGroup {
-  key: string;
-  name: string;
-  sessions: MergedSession[];
-  running: number;
-  working: number;
-  waiting: number;
-}
-
-interface MachineGroup {
-  id: string;
-  keyId: string;
-  name: string;
-  os: string;
-  arch: string;
-  link: string;
-  self: boolean;
-  trusted: boolean;
-  projects: MeshProject[];
-  sessions: MergedSession[];
-}
-
-interface ProjectNodeMeta {
-  project: ProjectGroup;
-  machine: MachineGroup;
-}
-
-interface SessionNodeMeta {
-  session: MergedSession;
-  project: ProjectGroup;
-  machine: MachineGroup;
-}
-
-interface PendingSession {
-  session: MergedSession;
-  sid: string;
-  projId: string;
-  tone: Tone;
-}
+// v3: a project card's ID is a hash of its machine and folder. v2 numbered
+// projects in display order, so a saved position followed whichever project
+// happened to sort into that slot.
+const POSITIONS_KEY = "node-positions-v3";
+const PREFS_KEY = "prefs-v1";
+const HISTORY_KEY = "status-history-v1";
+const OWNED_KEY = "spawned-sessions-v1";
+const MAX_MESSAGES = 24;
+const MAX_OWNED = 64;
+const PEEK_LIMIT = 12;
+const PEEK_ITEMS = 5;
+const PEEK_FRESH_MS = 4_000;
+const PEEK_RETRY_MS = 60_000;
 
 interface Snapshot {
   sessions: MergedSession[];
   nodes: MeshNode[];
 }
 
-const I18N: Record<string, I18nMessages> = {
-  en: {
-    "title": "Agent Map",
-    "view.map": "Topology Map",
-    "view.projects": "Projects",
-    "view.table": "Sessions",
-    "filter.all": "All",
-    "filter.running": "Running",
-    "filter.working": "Working",
-    "filter.waiting": "Waiting",
-    "layout.force": "Force",
-    "layout.hierarchy": "Hierarchy",
-    "layout.radial": "Radial",
-    "search.placeholder": "Filter machines, projects, branches, or agents…",
-    "kpi.projects": "Projects",
-    "kpi.projectsDelta": "{active} active · {machines} nodes",
-    "kpi.running": "Running",
-    "kpi.runningDelta": "{total} total",
-    "kpi.working": "Working",
-    "kpi.workingDelta": "busy right now",
-    "kpi.waiting": "Waiting",
-    "kpi.waitingDelta": "needs attention",
-    "map.caption": "Drag canvas to pan · Drag node to pin · Double-click or right-click any agent for actions",
-    "map.emptyTitle": "No matching sessions",
-    "map.emptyDesc": "Start an agent in any project or clear the current filter to populate the topology map.",
-    "map.clearFilter": "Clear filters",
-    "machine.local": "local",
-    "machine.self": "this node",
-    "machine.peer": "mesh peer",
-    "machine.linkUp": "link up",
-    "machine.linkDown": "link down",
-    "machine.linkLinking": "linking",
-    "ctx.openSession": "Open session",
-    "ctx.sendMessage": "Send message",
-    "ctx.runSubagent": "Run subagent",
-    "ctx.killSession": "Kill session",
-    "dialog.sendTitle": "Send Message to Agent",
-    "dialog.sendPlaceholder": "Type instruction for this agent…",
-    "dialog.sendSubmit": "Send",
-    "dialog.subagentTitle": "Spawn Subagent",
-    "dialog.subagentPlaceholder": "Task prompt for the child subagent…",
-    "dialog.subagentSubmit": "Start Subagent",
-    "dialog.cancel": "Cancel",
-    "toast.sent": "Message delivered to session.",
-    "toast.subagentAsked": "Subagent start requested.",
-    "toast.killed": "Session stopped.",
-    "toast.actionUnavailable": "Action applies to an agent session.",
-    "toast.refreshed": "Agent map refreshed ({count} sessions, {nodes} nodes).",
-    "inspector.title": "Inspector",
-    "inspector.overviewTitle": "Multi-Machine Workspace Overview",
-    "inspector.overviewHint": "Click a machine, project, or agent card to inspect metadata, drag nodes to save positions, or double-click an agent to jump straight to its session.",
-    "inspector.projectSummary": "{running} running · {working} working · {waiting} waiting",
-    "inspector.machinesCard": "Mesh Nodes",
-    "inspector.agentsInProject": "Agents in this project ({count})",
-    "inspector.recentMessages": "Recent inter-agent messages ({count})",
-    "inspector.noMessages": "No inter-agent messages captured yet.",
-    "inspector.jump": "Jump to session",
-    "inspector.copyId": "Copy ID",
-    "inspector.copied": "Copied session ID.",
-    "inspector.agent": "Agent",
-    "inspector.profile": "Profile",
-    "inspector.branch": "Branch",
-    "inspector.approval": "Approval",
-    "inspector.state": "State",
-    "inspector.status": "Status",
-    "inspector.project": "Project",
-    "inspector.node": "Machine",
-    "inspector.parent": "Parent Session",
-    "inspector.started": "Started",
-    "inspector.lastActivity": "Last Activity",
-    "inspector.os": "Platform",
-    "inspector.link": "Mesh Link",
-    "inspector.sessionId": "Session ID",
-    "inspector.open": "Open",
-    "inspector.focusParent": "Focus parent",
-    "projects.emptyTitle": "No projects with sessions",
-    "projects.emptyDesc": "Sessions grouped by project folder appear here automatically.",
-    "table.colName": "Session",
-    "table.colProject": "Project",
-    "table.colAgent": "Agent",
-    "table.colState": "State",
-    "table.colStatus": "Status",
-    "table.colAction": "Action",
-    "status.working": "working",
-    "status.waiting": "waiting",
-    "status.done": "done",
-    "status.idle": "idle",
-    "state.running": "running",
-    "state.starting": "starting",
-    "state.stopped": "saved",
-    "state.exited": "exited",
-    "noFolder": "(No folder)",
-  },
-  ko: {
-    "title": "에이전트 맵",
-    "view.map": "토폴로지 맵",
-    "view.projects": "프로젝트 카드",
-    "view.table": "세션 목록",
-    "filter.all": "전체",
-    "filter.running": "실행 중",
-    "filter.working": "작업 중",
-    "filter.waiting": "대기 중",
-    "layout.force": "포스",
-    "layout.hierarchy": "계층형",
-    "layout.radial": "방사형",
-    "search.placeholder": "머신, 프로젝트, 브랜치, 에이전트 검색…",
-    "kpi.projects": "프로젝트",
-    "kpi.projectsDelta": "활성 {active}개 · 노드 {machines}대",
-    "kpi.running": "실행 중",
-    "kpi.runningDelta": "전체 {total}개",
-    "kpi.working": "작업 중",
-    "kpi.workingDelta": "현재 응답 생성",
-    "kpi.waiting": "입력 대기",
-    "kpi.waitingDelta": "승인/확인 필요",
-    "map.caption": "배경 드래그로 이동 · 노드 드래그로 위치 저장 · 더블클릭으로 세션 열기 · 우클릭 메뉴",
-    "map.emptyTitle": "표시할 세션이 없습니다",
-    "map.emptyDesc": "프로젝트에서 에이전트를 실행하거나 필터를 초기화하면 전체 맵이 표시됩니다.",
-    "map.clearFilter": "필터 초기화",
-    "machine.local": "로컬",
-    "machine.self": "현재 노드",
-    "machine.peer": "메시 피어",
-    "machine.linkUp": "연결됨",
-    "machine.linkDown": "연결 끊김",
-    "machine.linkLinking": "연결 중",
-    "ctx.openSession": "세션 열기",
-    "ctx.sendMessage": "메시지 보내기",
-    "ctx.runSubagent": "서브에이전트 실행",
-    "ctx.killSession": "세션 종료",
-    "dialog.sendTitle": "에이전트에게 메시지 보내기",
-    "dialog.sendPlaceholder": "전달할 지시 내용을 입력하세요…",
-    "dialog.sendSubmit": "보내기",
-    "dialog.subagentTitle": "서브에이전트 실행",
-    "dialog.subagentPlaceholder": "서브에이전트 작업 프롬프트를 입력하세요…",
-    "dialog.subagentSubmit": "실행",
-    "dialog.cancel": "취소",
-    "toast.sent": "메시지를 전달했습니다.",
-    "toast.subagentAsked": "서브에이전트 실행을 요청했습니다.",
-    "toast.killed": "세션을 종료했습니다.",
-    "toast.actionUnavailable": "에이전트 세션 노드에서 실행할 수 있습니다.",
-    "toast.refreshed": "에이전트 맵을 새로고침했습니다 ({count}개 세션, {nodes}대 노드).",
-    "inspector.title": "인스펙터",
-    "inspector.overviewTitle": "멀티 머신 워크스페이스 요약",
-    "inspector.overviewHint": "머신·프로젝트·에이전트 카드를 클릭해 상세를 확인하고, 드래그로 위치를 저장하거나 더블클릭으로 세션에 바로 진입하세요.",
-    "inspector.projectSummary": "실행 {running} · 작업 {working} · 대기 {waiting}",
-    "inspector.machinesCard": "메시 노드",
-    "inspector.agentsInProject": "이 프로젝트의 에이전트 ({count})",
-    "inspector.recentMessages": "최근 에이전트 간 메시지 ({count})",
-    "inspector.noMessages": "아직 감지된 에이전트 간 메시지가 없습니다.",
-    "inspector.jump": "세션으로 이동",
-    "inspector.copyId": "ID 복사",
-    "inspector.copied": "세션 ID를 복사했습니다.",
-    "inspector.agent": "에이전트",
-    "inspector.profile": "프로필",
-    "inspector.branch": "브랜치",
-    "inspector.approval": "승인 대기 도구",
-    "inspector.state": "프로세스",
-    "inspector.status": "상태",
-    "inspector.project": "프로젝트",
-    "inspector.node": "머신",
-    "inspector.parent": "부모 세션",
-    "inspector.started": "시작 시각",
-    "inspector.lastActivity": "최근 활동",
-    "inspector.os": "플랫폼",
-    "inspector.link": "메시 링크",
-    "inspector.sessionId": "세션 ID",
-    "inspector.open": "이동",
-    "inspector.focusParent": "부모 포커스",
-    "projects.emptyTitle": "세션이 있는 프로젝트가 없습니다",
-    "projects.emptyDesc": "에이전트가 실행되면 프로젝트 폴더별로 자동 그룹화됩니다.",
-    "table.colName": "세션",
-    "table.colProject": "프로젝트",
-    "table.colAgent": "에이전트",
-    "table.colState": "프로세스",
-    "table.colStatus": "상태",
-    "table.colAction": "이동",
-    "status.working": "작업 중",
-    "status.waiting": "대기 중",
-    "status.done": "완료",
-    "status.idle": "유휴",
-    "state.running": "실행 중",
-    "state.starting": "시작 중",
-    "state.stopped": "저장됨",
-    "state.exited": "종료됨",
-    "noFolder": "(폴더 없음)",
-  },
-};
-
-// v2: card graphs are laid out in card pixels; v1 positions were in the old
-// abstract units and would collapse every dragged card onto the origin.
-const POSITIONS_KEY = "node-positions-v2";
-const MAX_GRAPH_NODES = 120;
-const MAX_GRAPH_EDGES = 400;
-const MAX_MESSAGES = 16;
-const KNOWN_AGENT_ICONS = new Set(["agy", "claude", "codex", "omo", "omp", "opencode", "pi"]);
-
-function utf8ByteLen(cp: number): number {
-  if (cp <= 0x7f) return 1;
-  if (cp <= 0x7ff) return 2;
-  if (cp <= 0xffff) return 3;
-  return 4;
-}
-
-function sanitizeInline(s: unknown): string {
-  return String(s ?? "")
-    .replace(/[\u200b-\u200d\ufeff]/g, "")
-    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g, " ");
-}
-
-function sanitizeText(s: unknown, maxBytes?: number): string {
-  const clean = String(s ?? "")
-    .replace(/[\u200b-\u200d\ufeff]/g, "")
-    .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
-  if (!clean) return "";
-  if (maxBytes === undefined) return clean;
-  if (maxBytes <= 0) return "";
-  let totalBytes = 0;
-  let exceeded = false;
-  for (const ch of clean) {
-    const b = utf8ByteLen(ch.codePointAt(0) ?? 0);
-    if (totalBytes + b > maxBytes) {
-      exceeded = true;
-      break;
-    }
-    totalBytes += b;
-  }
-  if (!exceeded) return clean;
-  const ellipsis = maxBytes >= 3 ? "…" : "";
-  const budget = maxBytes >= 3 ? maxBytes - 3 : maxBytes;
-  let out = "";
-  let used = 0;
-  for (const ch of clean) {
-    const b = utf8ByteLen(ch.codePointAt(0) ?? 0);
-    if (used + b > budget) break;
-    out += ch;
-    used += b;
-  }
-  return out + ellipsis;
-}
-
-function safeKeyPart(s: unknown, fallback: string): string {
-  const clean = sanitizeText(s, 80).replace(/[/#]/g, "-");
-  return clean || fallback;
-}
-
-function errorMessage(err: unknown, fallback: string): string {
-  if (err instanceof Error && err.message) return err.message;
-  if (err && typeof err === "object" && "message" in err) {
-    const msg = (err as { message?: unknown }).message;
-    if (msg) return String(msg);
-  }
-  return String(err || fallback);
-}
-
-function parsePositions(raw: unknown): Record<string, NodePosition> {
-  if (!raw || typeof raw !== "string") return {};
-  try {
-    const parsed: unknown = JSON.parse(raw);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    const out: Record<string, NodePosition> = {};
-    for (const [id, pt] of Object.entries(parsed as Record<string, unknown>)) {
-      if (!id || id.length > 128 || !pt || typeof pt !== "object") continue;
-      const rec = pt as Record<string, unknown>;
-      const x = Number(rec.x);
-      const y = Number(rec.y);
-      if (Number.isFinite(x) && Number.isFinite(y) && Math.abs(x) <= 1e6 && Math.abs(y) <= 1e6) {
-        out[id] = { x, y };
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-function mergeSessions(localList: readonly Session[], meshList: readonly Session[]): MergedSession[] {
-  const byId = new Map<string, MergedSession>();
-  const ingest = (list: readonly Session[]): void => {
-    for (const s of (Array.isArray(list) ? list : [])) {
-      if (!s || !s.id) continue;
-      const prev = byId.get(s.id);
-      if (!prev) {
-        byId.set(s.id, { ...s, id: s.id });
-        continue;
-      }
-      byId.set(s.id, {
-        ...prev,
-        ...s,
-        id: s.id,
-        name: s.name || prev.name || "",
-        agent: s.agent || prev.agent || "",
-        project: s.project || prev.project || "",
-        state: s.state || prev.state,
-        status: s.status || prev.status,
-        nodeId: s.nodeId || prev.nodeId || "",
-        parentSessionId: s.parentSessionId || prev.parentSessionId || "",
-        parentNodeId: s.parentNodeId || prev.parentNodeId || "",
-        branch: s.branch || prev.branch || "",
-        profile: s.profile || prev.profile || "",
-        approvalTool: s.approvalTool || prev.approvalTool || "",
-        startedAt: (Number(s.startedAt) > 0 ? Number(s.startedAt) : Number(prev.startedAt)) || 0,
-        lastActivityAt: Math.max(Number(s.lastActivityAt) || 0, Number(prev.lastActivityAt) || 0),
-      });
-    }
-  };
-  ingest(meshList);
-  ingest(localList);
-  return [...byId.values()];
-}
-
-function projectBaseName(folder: string): string {
-  const norm = String(folder || "").replace(/\\/g, "/").replace(/\/+$/, "");
-  if (!norm) return "";
-  const parts = norm.split("/").filter(Boolean);
-  return parts[parts.length - 1] || norm;
-}
-
-function projectDisplayNames(folders: readonly string[]): Map<string, string> {
-  const unique = [...new Set(folders)];
-  const byBase = new Map<string, string[]>();
-  for (const f of unique) {
-    const b = projectBaseName(f);
-    let bucket = byBase.get(b);
-    if (!bucket) {
-      bucket = [];
-      byBase.set(b, bucket);
-    }
-    bucket.push(f);
-  }
-  const labels = new Map<string, string>();
-  for (const f of unique) {
-    if (!f) {
-      labels.set(f, "");
-      continue;
-    }
-    const base = projectBaseName(f);
-    let rawLabel: string;
-    if ((byBase.get(base) || []).length > 1) {
-      const parts = f.replace(/\\/g, "/").replace(/\/+$/, "").split("/").filter(Boolean);
-      rawLabel = parts.slice(-2).join("/");
-    } else {
-      rawLabel = base;
-    }
-    labels.set(f, sanitizeText(rawLabel, 64));
-  }
-  return labels;
-}
-
-function isRunning(s: Session): boolean {
-  return s.state === "running" || s.state === "starting";
-}
-
-function isWaitingSession(s: Session | null | undefined): boolean {
-  return Boolean(s && (s.status === "waiting" || (s.approvalTool && String(s.approvalTool).trim() !== "")));
-}
-
-function sessionTone(s: Session): Tone {
-  if (isWaitingSession(s) && isRunning(s)) return "warning";
-  if (s && s.approvalTool && String(s.approvalTool).trim() !== "") return "warning";
-  if (!isRunning(s)) return "muted";
-  switch (s.status) {
-    case "waiting":
-      return "warning";
-    case "working":
-      return "accent";
-    case "done":
-      return "success";
-    default:
-      return "success";
-  }
-}
-
-function graphStatus(s: Session): string {
-  if (isWaitingSession(s)) return "waiting";
-  if (!isRunning(s)) return s.state === "exited" ? "stopped" : "done";
-  switch (s.status) {
-    case "working":
-    case "waiting":
-    case "idle":
-    case "done":
-      return s.status;
-    default:
-      return "idle";
-  }
-}
-
-function agentIcon(agent: string | undefined, waiting: boolean): string {
-  if (waiting) return "shield-alert";
-  const a = String(agent || "").trim().toLowerCase();
-  if (KNOWN_AGENT_ICONS.has(a)) return `agent-${a}`;
-  if (a === "shell" || a === "bash" || a === "zsh") return "terminal";
-  return "bot";
-}
-
-function osIcon(os: string | undefined): string {
-  switch (String(os || "").toLowerCase()) {
-    case "darwin":
-      return "os-macos";
-    case "linux":
-      return "os-linux";
-    case "windows":
-      return "os-windows";
-    default:
-      return "server";
-  }
-}
-
-function sessionLabel(s: Session): string {
-  const raw = sanitizeText(s.name, 40);
-  if (raw) return raw;
-  const agent = sanitizeText(s.agent || "agent", 24) || "agent";
-  const tail = sanitizeText(String(s.id || "").slice(0, 6), 12);
-  return sanitizeText(tail ? `${agent} · ${tail}` : agent, 40) || "agent";
-}
-
-function stateText(ctx: BlockContext, s: Session): string {
-  return sanitizeText(ctx.t(`state.${s.state || "stopped"}`), 32) || "stopped";
-}
-
-function statusText(ctx: BlockContext, s: Session): string {
-  if (!isRunning(s)) {
-    return stateText(ctx, s);
-  }
-  return sanitizeText(ctx.t(`status.${s.status || "idle"}`), 32) || "idle";
-}
-
-function buildSessionBadges(s: Session): UiBadge[] {
-  const badges: UiBadge[] = [];
-  const branch = sanitizeText(s.branch || "", 26);
-  if (branch) {
-    badges.push({ text: branch, icon: "git-branch", tone: "muted", variant: "soft" });
-  }
-  const profile = sanitizeText(s.profile || "", 24);
-  if (profile) {
-    badges.push({ text: profile, tone: "accent", variant: "soft" });
-  }
-  const approval = sanitizeText(s.approvalTool || "", 24);
-  if (approval) {
-    badges.push({ text: approval, icon: "shield-alert", tone: "warning", variant: "soft" });
-  }
-  return badges;
-}
-
-function formatTs(ms: number | undefined): string {
-  const n = Number(ms);
-  if (!Number.isFinite(n) || n <= 0) return "";
-  try {
-    const d = new Date(n);
-    if (Number.isNaN(d.getTime())) return "";
-    return d.toISOString().replace("T", " ").slice(0, 19);
-  } catch {
-    return "";
-  }
-}
-
-function filterSessions(
-  sessions: readonly MergedSession[],
-  filter: FilterMode,
-  query: string,
-  nodeNameById: ReadonlyMap<string, string>,
-): MergedSession[] {
-  const q = String(query || "").trim().toLowerCase();
-  return sessions.filter((s) => {
-    if (filter === "running" && !isRunning(s)) return false;
-    if (filter === "working" && !(isRunning(s) && s.status === "working")) return false;
-    if (filter === "waiting" && !(isRunning(s) && isWaitingSession(s))) return false;
-    if (q) {
-      const mName = nodeNameById.get(s.nodeId || "") || "";
-      const hay = `${s.name || ""} ${s.agent || ""} ${s.project || ""} ${s.id || ""} ${s.branch || ""} ${s.profile || ""} ${s.approvalTool || ""} ${s.nodeId || ""} ${mName} ${s.status || ""} ${s.state || ""}`.toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
-    return true;
-  });
-}
-
-function groupByProject(sessions: readonly MergedSession[], noFolderLabel: string): ProjectGroup[] {
-  const safeNoFolder = sanitizeText(noFolderLabel, 64) || "(No folder)";
-  const names = projectDisplayNames(sessions.map((s) => s.project || ""));
-  const map = new Map<string, ProjectGroup>();
-  for (const s of sessions) {
-    const rawKey = s.project || "";
-    let grp = map.get(rawKey);
-    if (!grp) {
-      grp = {
-        key: sanitizeText(rawKey, 256),
-        name: names.get(rawKey) || sanitizeText(rawKey, 64) || safeNoFolder,
-        sessions: [],
-        running: 0,
-        working: 0,
-        waiting: 0,
-      };
-      map.set(rawKey, grp);
-    }
-    grp.sessions.push(s);
-    if (isRunning(s)) {
-      grp.running += 1;
-      if (s.status === "working") grp.working += 1;
-      if (isWaitingSession(s)) grp.waiting += 1;
-    }
-  }
-  return [...map.values()].sort((a, b) => (
-    (b.working - a.working) ||
-    (b.waiting - a.waiting) ||
-    (b.running - a.running) ||
-    a.name.localeCompare(b.name)
-  ));
-}
-
-function buildMachines(
-  nodes: readonly MeshNode[],
-  sessions: readonly MergedSession[],
-  ctx: BlockContext,
-): MachineGroup[] {
-  const byId = new Map<string, MachineGroup>();
-  const usedKeys = new Set<string>();
-  const allocKey = (raw: string): string => {
-    const base = safeKeyPart(raw, "local");
-    let k = base;
-    let i = 1;
-    while (usedKeys.has(k)) {
-      k = `${base}-${i++}`;
-    }
-    usedKeys.add(k);
-    return k;
-  };
-  for (const n of (Array.isArray(nodes) ? nodes : [])) {
-    if (!n || !n.id) continue;
-    byId.set(n.id, {
-      id: n.id,
-      keyId: allocKey(n.id),
-      name: sanitizeText(n.name, 48) || sanitizeText(n.id, 48) || "local",
-      os: sanitizeText(n.os, 24),
-      arch: sanitizeText(n.arch, 24),
-      link: sanitizeText(n.link, 16) || (n.self ? "up" : ""),
-      self: Boolean(n.self),
-      trusted: Boolean(n.trusted),
-      projects: Array.isArray(n.projects) ? n.projects : [],
-      sessions: [],
-    });
-  }
-  for (const s of sessions) {
-    const mid = (s.nodeId || "").trim() || "local";
-    let mach = byId.get(mid);
-    if (!mach) {
-      mach = {
-        id: mid,
-        keyId: allocKey(mid),
-        name: sanitizeText(mid === "local" ? ctx.t("machine.local") : mid, 48) || "local",
-        os: "",
-        arch: "",
-        link: "up",
-        self: mid === "local",
-        trusted: true,
-        projects: [],
-        sessions: [],
-      };
-      byId.set(mid, mach);
-    }
-    mach.sessions.push(s);
-  }
-  return [...byId.values()]
-    .filter((m) => m.sessions.length > 0)
-    .sort((a, b) => (Number(b.self) - Number(a.self)) || a.name.localeCompare(b.name));
-}
-
-function withSavedPosition(gn: GraphNode, positions: Readonly<Record<string, NodePosition>>): GraphNode {
-  const p = positions && positions[gn.id];
-  if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) {
-    return { ...gn, x: p.x, y: p.y, hasPos: true, pinned: true };
-  }
-  return gn;
-}
-
 async function fetchSnapshot(mako: Mako): Promise<Snapshot> {
-  const localRes = await mako.sessions.listSessions();
-  const localSessions = Array.isArray(localRes?.sessions) ? localRes.sessions : [];
+  const local = await mako.sessions.listSessions();
   let nodes: MeshNode[] = [];
   let meshSessions: Session[] = [];
-  if (mako.mesh && typeof mako.mesh.listNodes === "function") {
-    try {
-      const nRes = await mako.mesh.listNodes();
-      nodes = Array.isArray(nRes?.nodes) ? nRes.nodes : [];
-    } catch {
-      nodes = [];
-    }
+  // The mesh is a bonus: a node that cannot reach it still maps its own sessions.
+  try {
+    nodes = (await mako.mesh.listNodes())?.nodes ?? [];
+  } catch {
+    nodes = [];
   }
-  if (mako.mesh && typeof mako.mesh.listSessions === "function") {
-    try {
-      const msRes = await mako.mesh.listSessions();
-      meshSessions = Array.isArray(msRes?.sessions) ? msRes.sessions : [];
-    } catch {
-      meshSessions = [];
-    }
+  try {
+    meshSessions = (await mako.mesh.listSessions())?.sessions ?? [];
+  } catch {
+    meshSessions = [];
   }
+  return { sessions: mergeSessions(local?.sessions ?? [], meshSessions), nodes };
+}
+
+/** Plugin-wide JSON kept in storage, read once per runtime. */
+function stored<T>(mako: Mako, key: string, parse: (raw: unknown) => T, serialize: (value: T) => string) {
+  let cache: T | null = null;
   return {
-    sessions: mergeSessions(localSessions, meshSessions),
-    nodes,
+    async get(): Promise<T> {
+      if (cache === null) {
+        try {
+          const item = await mako.storage.getItem({ key });
+          cache = parse(item?.found ? item.value : "");
+        } catch {
+          cache = parse("");
+        }
+      }
+      return cache;
+    },
+    async save(): Promise<void> {
+      if (cache === null) return;
+      try {
+        await mako.storage.setItem({ key, value: serialize(cache) });
+      } catch {
+        // Storage is full or gone: what is in memory still serves this runtime.
+      }
+    },
   };
 }
 
-function sessionIdFromNodeArg(arg: unknown): string {
-  const raw = String(arg || "").trim();
-  if (!raw) return "";
-  if (raw.startsWith("sess:")) return raw.slice(5);
-  return "";
+function parseOwned(raw: unknown): string[] {
+  if (!raw || typeof raw !== "string") return [];
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string" && v.length > 0 && v.length <= 128).slice(-MAX_OWNED) : [];
+  } catch {
+    return [];
+  }
+}
+
+function toPeekItems(messages: readonly TranscriptMessage[]): PeekItem[] {
+  const items: PeekItem[] = [];
+  for (const m of messages) {
+    if (m.role === "tool") {
+      const text = sanitizeText(m.error ? m.result || m.detail : m.detail || m.result, 240);
+      const tool = sanitizeText(m.tool || m.kind, 40);
+      if (!text && !tool) continue;
+      items.push({ role: "tool", text, tool, pending: Boolean(m.pending), error: Boolean(m.error) });
+    } else {
+      const text = sanitizeText(m.text, 420);
+      if (text) items.push({ role: m.role === "user" ? "user" : "assistant", text, tool: "", pending: false, error: false });
+    }
+  }
+  return items.slice(-PEEK_ITEMS);
+}
+
+/** The project and folder an agent started beside a session should run in. */
+function resolveProjectRoot(projects: readonly Project[], target: string): { project: string; root: string } {
+  const norm = (v: string): string => String(v || "").replace(/\\/g, "/").replace(/\/+$/, "");
+  const want = norm(target);
+  let best: { project: string; root: string; len: number } | null = null;
+  let first: { project: string; root: string } | null = null;
+  for (const p of projects) {
+    for (const r of Array.isArray(p?.roots) ? p.roots : []) {
+      const root = norm(r);
+      if (!root) continue;
+      first ??= { project: p.id || "", root: r };
+      // The session's folder itself, or the deepest project folder holding it.
+      const holds = want === root || (want !== "" && want.startsWith(root === "/" ? "/" : `${root}/`));
+      if (holds && (!best || root.length > best.len)) best = { project: p.id || "", root: r, len: root.length };
+    }
+  }
+  return best ?? first ?? { project: "", root: target };
 }
 
 const plugin: Plugin = {
   activate(mako: Mako) {
     mako.i18n.register(I18N);
 
-    mako.blocks.register<MapState>("map", {
-      state: {
-        sessions: [],
-        nodes: [],
-        messages: [],
-        view: "map",
-        filter: "all",
-        layout: "hierarchy",
-        query: "",
-        selectedNode: "",
-        positions: {},
-        positionsLoaded: false,
-        modal: null,
-        modalText: "",
-      },
+    const history = stored<Transition[]>(mako, HISTORY_KEY, parseHistory, serializeHistory);
+    const owned = stored<string[]>(mako, OWNED_KEY, parseOwned, (list) => JSON.stringify(list));
+
+    const recordStatus = async (sessionId: string, status: string, at: number): Promise<void> => {
+      if (appendTransition(await history.get(), { s: sessionId, st: status, t: at })) await history.save();
+    };
+    const rememberOwned = async (sessionId: string): Promise<string[]> => {
+      const list = await owned.get();
+      if (sessionId && !list.includes(sessionId)) {
+        list.push(sessionId);
+        if (list.length > MAX_OWNED) list.splice(0, list.length - MAX_OWNED);
+        await owned.save();
+      }
+      return list;
+    };
+    const ownedFromJob = (ev: PluginEvent): string => {
+      if (ev.topic !== "job.completed") return "";
+      const result = ev.payload?.result;
+      return result?.kind === "agent-start" ? result.value?.sessionId || "" : "";
+    };
+
+    // The "activity" route in plugin.toml wakes the plugin for these, so the
+    // timeline keeps its record while the view is closed.
+    mako.events.on("session.status", async (ev) => {
+      if (ev.topic === "session.status" && ev.session && ev.payload?.status) {
+        await recordStatus(ev.session, ev.payload.status, Date.now());
+      }
+    });
+    mako.events.on("session.started", async (ev) => {
+      if (ev.topic === "session.started" && ev.payload?.id) {
+        await recordStatus(ev.payload.id, statusToken(ev.payload), Date.now());
+      }
+    });
+    for (const topic of ["session.ended", "session.slept"] as const) {
+      mako.events.on(topic, async (ev) => {
+        const id = ev.topic === topic ? ev.payload?.id || ev.session : "";
+        if (id) await recordStatus(id, "ended", Date.now());
+      });
+    }
+    mako.events.on("job.completed", async (ev) => {
+      const sessionId = ownedFromJob(ev);
+      if (sessionId) await rememberOwned(sessionId);
+    });
+
+    const applyPrefs = (state: MapState, prefs: Prefs): void => {
+      state.view = prefs.view;
+      state.facet = prefs.facet;
+      state.windowHours = prefs.windowHours;
+    };
+    const savePrefs = async (state: MapState): Promise<void> => {
+      // The inspector has one look: the choices kept are the map's.
+      if (state.aside) return;
+      const prefs: Prefs = { view: state.view, facet: state.facet, windowHours: state.windowHours };
+      try {
+        await mako.storage.setItem({ key: PREFS_KEY, value: JSON.stringify(prefs) });
+      } catch {
+        // The choice still holds for this session of the view.
+      }
+    };
+
+    const findSession = (state: MapState, sessionId: string): MergedSession | undefined =>
+      (state.sessions || []).find((s) => s.id === sessionId);
+
+    /** Reads the selected session's latest conversation, sparingly: 30 pages a minute is the host's limit. */
+    const refreshPeek = async (state: MapState): Promise<void> => {
+      // The map shows no conversation: it is the inspector that reads one.
+      const sessionId = state.aside ? sessionIdOfNode(state.selected) : "";
+      const session = sessionId ? findSession(state, sessionId) : undefined;
+      if (!session || !isRunning(session)) {
+        state.peek = null;
+        return;
+      }
+      const prev = state.peek && state.peek.sessionId === sessionId ? state.peek : null;
+      if (prev && state.now - prev.at < (prev.supported ? PEEK_FRESH_MS : PEEK_RETRY_MS)) return;
+      try {
+        const res = await mako.sessions.readTranscript({ sessionId, limit: PEEK_LIMIT });
+        state.peek = { sessionId, at: state.now, supported: Boolean(res?.supported), items: toPeekItems(res?.messages ?? []) };
+      } catch {
+        // A conversation that was read before is only out of pages for this
+        // minute: keep it. One never read is another machine's, or its agent
+        // keeps no transcript.
+        state.peek = prev?.supported ? prev : { sessionId, at: state.now, supported: false, items: [] };
+      }
+    };
+
+    const openSession = async (state: MapState, ctx: GestureContext, sessionId: string): Promise<void> => {
+      if (!sessionId) return;
+      await ctx.window.openSession({ sessionId, node: findSession(state, sessionId)?.nodeId || "" });
+    };
+
+    /** Sends text to a session; reports whether it is on its way. */
+    const deliver = async (state: MapState, ctx: GestureContext, sessionId: string, text: string): Promise<boolean> => {
+      try {
+        await mako.messages.sendMessage({ sessionId, text });
+        ctx.toast(ctx.t("toast.sent"));
+        return true;
+      } catch (err) {
+        if (errorCode(err) !== "permission-denied") {
+          ctx.toast(errorMessage(err, "send failed"));
+          return false;
+        }
+        // A session running without permission prompts takes a plugin's
+        // message only if the user allowed that. Hand the text to the user
+        // instead: in that session's composer, theirs to send.
+        try {
+          await openSession(state, ctx, sessionId);
+          await ctx.window.draftMessage({ text });
+          ctx.toast(ctx.t("toast.sentDraft"));
+          return true;
+        } catch {
+          ctx.toast(errorMessage(err, "send failed"));
+          return false;
+        }
+      }
+    };
+
+    const findProject = (state: MapState, ctx: BlockContext, nodeId: unknown): ProjectGroup | undefined => {
+      for (const m of buildMachines(state.nodes || [], state.sessions || [], ctx.t("machine.local"))) {
+        for (const grp of groupByProject(m.sessions, ctx.t("noFolder"))) {
+          if (projectNodeId(m, grp) === nodeId) return grp;
+        }
+      }
+      return undefined;
+    };
+
+    const select = (state: MapState, ctx: GestureContext, nodeId: string): void => {
+      state.selected = nodeId;
+      // The transcript is read in load: ask for one now rather than at the next refresh.
+      if (state.aside && sessionIdOfNode(nodeId)) ctx.reload();
+    };
+
+    const askMessage = (state: MapState, ctx: GestureContext, sessionId: string): void => {
+      if (!sessionId || !findSession(state, sessionId)) {
+        ctx.toast(ctx.t("toast.needSession"));
+        return;
+      }
+      state.modal = { kind: "message", sessionId };
+      state.modalText = "";
+    };
+
+    const askSubagent = (state: MapState, ctx: GestureContext, sessionId: string): void => {
+      const parent = sessionId ? findSession(state, sessionId) : undefined;
+      if (!parent) {
+        ctx.toast(ctx.t("toast.needSession"));
+        return;
+      }
+      state.modal = {
+        kind: "subagent",
+        parentSessionId: sessionId,
+        // A shell cannot take a task: its subagent defaults to Claude.
+        agent: parent.agent && parent.agent !== "shell" ? parent.agent : "claude",
+        root: parent.project || "",
+      };
+      state.modalText = "";
+    };
+
+    // What the map and its inspector show together is the plugin's, not a
+    // block's: what is selected, and the filter. A block takes them when it
+    // loads, and a gesture that changes them in one has the other load. The
+    // map's own, kept from its last session, are the first there are.
+    const shared = { selected: "", query: "", facet: DEFAULT_PREFS.facet, seeded: false };
+    const adopt = (state: MapState): void => {
+      state.selected = shared.selected;
+      state.query = shared.query;
+      state.facet = shared.facet;
+    };
+    const publish = (state: MapState): void => {
+      if (state.selected === shared.selected && state.query === shared.query && state.facet === shared.facet) return;
+      shared.selected = state.selected;
+      shared.query = state.query;
+      shared.facet = state.facet;
+      mako.blocks.reload(state.aside ? "map" : "inspector");
+    };
+    // The host's own type of a handler.
+    type Handler = (state: MapState, ctx: GestureContext, ...args: any[]) => void | Promise<void>;
+    const publishing = (handlers: Record<string, Handler>): Record<string, Handler> =>
+      Object.fromEntries(
+        Object.entries(handlers).map(([name, handler]) => [
+          name,
+          async (state: MapState, ctx: GestureContext, ...args: unknown[]): Promise<void> => {
+            await handler(state, ctx, ...args);
+            publish(state);
+          },
+        ]),
+      );
+
+    const initialState = (aside: boolean): MapState => ({
+      sessions: [],
+      nodes: [],
+      messages: [],
+      history: [],
+      owned: [],
+      now: 0,
+      ...DEFAULT_PREFS,
+      query: "",
+      selected: "",
+      sort: "",
+      positions: {},
+      // The inspector draws no map and keeps no choice of view.
+      hydrated: aside,
+      aside,
+      modal: null,
+      modalText: "",
+      composeSeq: 0,
+      peek: null,
+    });
+
+    // One block twice: the map with its views, for the middle of the
+    // window, and its aside, the inspector, which the window shows beside
+    // it. They share the sessions, the events and every action.
+    const block = (aside: boolean) => ({
+      state: initialState(aside),
       refresh: 15,
       subscribes: [
         { topic: "session.started", reload: true },
         { topic: "session.ended", reload: true },
         { topic: "session.slept", reload: true },
         { topic: "session.status", reload: true },
+        { topic: "session.approvalRequested", reload: true },
         { topic: "session.message" },
       ],
-      onEvent(state: MapState, _ctx: BlockContext, ev: PluginEvent) {
-        if (ev.topic !== "session.message") return;
-        const msg = ev.payload;
-        if (msg?.fromSessionId && msg.toSessionId) {
-          state.messages = [
-            ...state.messages.slice(-(MAX_MESSAGES - 1)),
-            { from: msg.fromSessionId, to: msg.toSessionId, text: msg.text || "" },
-          ];
+
+      async onEvent(state: MapState, _ctx: BlockContext, ev: PluginEvent) {
+        state.now = Date.now();
+        if (ev.topic === "session.message") {
+          const msg = ev.payload;
+          if (msg?.fromSessionId && msg.toSessionId && !msg.note) {
+            state.messages = [
+              ...(state.messages || []).slice(-(MAX_MESSAGES - 1)),
+              { from: msg.fromSessionId, to: msg.toSessionId, text: sanitizeText(msg.text, 480), at: state.now },
+            ];
+          }
+          return;
         }
+        const sessionId = ownedFromJob(ev);
+        if (sessionId) state.owned = [...(await rememberOwned(sessionId))];
       },
 
-      async load(state: MapState, ctx: BlockContext) {
-        if (!state.positionsLoaded) {
+      async load(state: MapState) {
+        if (!state.hydrated) {
           try {
-            const item = await ctx.storage.getItem(POSITIONS_KEY);
-            if (item && item.found && item.value) {
-              state.positions = parsePositions(item.value);
-            }
+            const [positions, prefs] = await Promise.all([mako.storage.getItem({ key: POSITIONS_KEY }), mako.storage.getItem({ key: PREFS_KEY })]);
+            state.positions = parsePositions(positions?.found ? positions.value : "");
+            applyPrefs(state, parsePrefs(prefs?.found ? prefs.value : ""));
           } catch {
             state.positions = {};
           }
-          state.positionsLoaded = true;
+          state.hydrated = true;
+        }
+        if (!aside && !shared.seeded) {
+          shared.seeded = true;
+          publish(state);
+        } else {
+          adopt(state);
         }
         const snap = await fetchSnapshot(mako);
         state.sessions = snap.sessions;
         state.nodes = snap.nodes;
+        state.now = Date.now();
+        const past = await history.get();
+        if (reconcileHistory(past, state.sessions, state.now)) await history.save();
+        state.history = [...past];
+        state.owned = [...(await owned.get())];
+        await refreshPeek(state);
       },
 
-      render(state: MapState, ui: Ui, ctx: BlockContext): UiNode {
-        const all = Array.isArray(state.sessions) ? state.sessions : [];
-        const nodes = Array.isArray(state.nodes) ? state.nodes : [];
-        const nodeNameById = new Map<string, string>(
-          nodes.filter((n): n is MeshNode & { id: string } => Boolean(n.id)).map((n) => [n.id, n.name || n.id]),
-        );
-        const allMachines = buildMachines(nodes, all, ctx);
-        const allGroups = groupByProject(all, ctx.t("noFolder"));
-        const activeProjects = allGroups.filter((g) => g.running > 0).length;
-        const totalRunning = all.filter(isRunning).length;
-        const totalWorking = all.filter((s) => isRunning(s) && s.status === "working").length;
-        const totalWaiting = all.filter((s) => isRunning(s) && isWaitingSession(s)).length;
+      render: aside ? renderAside : render,
 
-        const filtered = filterSessions(all, state.filter, state.query, nodeNameById);
-        const groups = groupByProject(filtered, ctx.t("noFolder"));
-
-        const viewOptions = [ctx.t("view.map"), ctx.t("view.projects"), ctx.t("view.table")];
-        const viewKeyToLabel: Record<ViewMode, string> = {
-          map: viewOptions[0],
-          projects: viewOptions[1],
-          table: viewOptions[2],
-        };
-        const currentViewLabel = viewKeyToLabel[state.view] || viewOptions[0];
-
-        const filterOptions: readonly { id: FilterMode; label: string }[] = [
-          { id: "all", label: ctx.t("filter.all") },
-          { id: "running", label: ctx.t("filter.running") },
-          { id: "working", label: ctx.t("filter.working") },
-          { id: "waiting", label: ctx.t("filter.waiting") },
-        ];
-        const currentFilterLabel = (filterOptions.find((f) => f.id === state.filter) || filterOptions[0]).label;
-
-        const layoutOptions: readonly { id: LayoutMode; label: string }[] = [
-          { id: "force", label: ctx.t("layout.force") },
-          { id: "hierarchy", label: ctx.t("layout.hierarchy") },
-          { id: "radial", label: ctx.t("layout.radial") },
-        ];
-        const currentLayoutLabel = (layoutOptions.find((l) => l.id === state.layout) || layoutOptions[0]).label;
-
-        const toolbar = ui.toolbar([
-          ui.tabs(currentViewLabel, viewOptions, {
-            key: "view-tabs",
-            variant: "pills",
-            onChange: ["setView"],
-          }),
-          ui.select(currentFilterLabel, filterOptions.map((f) => f.label), {
-            key: "filter-select",
-            onChange: ["setFilter"],
-          }),
-          ui.select(currentLayoutLabel, layoutOptions.map((l) => l.label), {
-            key: "layout-select",
-            onChange: ["setLayout"],
-          }),
-          ui.input(sanitizeInline(state.query), {
-            key: "search-input",
-            variant: "search",
-            placeholder: ctx.t("search.placeholder"),
-            grow: 1,
-            onChange: ["setQuery"],
-          }),
-          ui.button("", {
-            key: "btn-refresh",
-            icon: "refresh-cw",
-            variant: "ghost",
-            size: "small",
-            onTap: ["refresh"],
-          }),
-        ], { key: "tb" });
-
-        const kpiStrip = ui.grid(4, [
-          ui.stat(ctx.t("kpi.projects"), String(allGroups.length), {
-            key: "kpi-projects",
-            placeholder: ctx.t("kpi.projectsDelta", { active: activeProjects, machines: allMachines.length }),
-            icon: "folder",
-            tone: "accent",
-            onTap: ["setFilterKey", "all"],
-          }),
-          ui.stat(ctx.t("kpi.running"), String(totalRunning), {
-            key: "kpi-running",
-            placeholder: ctx.t("kpi.runningDelta", { total: all.length }),
-            icon: "rocket",
-            tone: "success",
-            onTap: ["setFilterKey", "running"],
-          }),
-          ui.stat(ctx.t("kpi.working"), String(totalWorking), {
-            key: "kpi-working",
-            placeholder: ctx.t("kpi.workingDelta"),
-            icon: "sparkles",
-            tone: "accent",
-            onTap: ["setFilterKey", "working"],
-          }),
-          ui.stat(ctx.t("kpi.waiting"), String(totalWaiting), {
-            key: "kpi-waiting",
-            placeholder: ctx.t("kpi.waitingDelta"),
-            icon: "shield-alert",
-            tone: totalWaiting > 0 ? "warning" : "muted",
-            onTap: ["setFilterKey", "waiting"],
-          }),
-        ], { key: "kpi-grid", gap: 10 });
-
-        let mainSection: UiNode;
-        let showContextMenu = false;
-
-        if (filtered.length === 0) {
-          mainSection = ui.empty(ctx.t("map.emptyTitle"), [
-            ui.button(ctx.t("map.clearFilter"), {
-              key: "btn-clear-filter",
-              variant: "outline",
-              size: "small",
-              onTap: ["clearFilters"],
-            }),
-          ], {
-            key: "empty-map",
-            icon: "network",
-            tone: "muted",
-            placeholder: ctx.t("map.emptyDesc"),
-          });
-        } else if (state.view === "projects") {
-          const cards = groups.map((grp, gi) => {
-            const projTitle = sanitizeText(grp.name, 64) || sanitizeText(ctx.t("noFolder"), 64) || "project";
-            const projPath = sanitizeText(grp.key, 256) || sanitizeText(ctx.t("noFolder"), 64) || "(No folder)";
-            const rows = grp.sessions.map((s) => {
-              const waiting = isWaitingSession(s);
-              const rowMeta = [
-                sanitizeText(s.agent, 24) || "agent",
-                statusText(ctx, s),
-                sanitizeText(s.branch, 32),
-                sanitizeText(s.nodeId, 32),
-              ].filter(Boolean).join(" · ");
-              return ui.row([
-                ui.icon(agentIcon(s.agent, waiting), { tone: sessionTone(s), size: "small" }),
-                ui.column([
-                  ui.text(sessionLabel(s), { weight: "medium" }),
-                  ui.text(
-                    sanitizeText(rowMeta, 120) || "agent",
-                    { size: "small", tone: "muted" },
-                  ),
-                ], { grow: 1, gap: 1 }),
-                ui.pill(statusText(ctx, s), { tone: sessionTone(s) }),
-                ui.button(ctx.t("inspector.open"), {
-                  key: `open-${s.id}`,
-                  icon: "arrow-right",
-                  variant: "ghost",
-                  size: "small",
-                  onTap: ["openSession", s.id],
-                }),
-              ], { key: `pcard-s-${s.id}`, gap: 8 });
-            });
-            const cardBadges: UiBadge[] = [
-              { text: `${grp.running}/${grp.sessions.length}`, tone: grp.running > 0 ? "success" : "muted" },
-              ...(grp.waiting > 0 ? [{ text: `${grp.waiting} ${ctx.t("status.waiting")}`, tone: "warning" as const }] : []),
-            ];
-            return ui.card([
-              ui.column([
-                ui.text(projPath, { variant: "mono", size: "small", tone: "muted" }),
-                ui.divider(),
-                ...rows,
-              ], { gap: 8 }),
-            ], {
-              key: `pcard-${gi}`,
-              text: projTitle,
-              icon: "folder",
-              badges: cardBadges,
-            });
-          });
-          mainSection = ui.scroll([
-            ui.grid(2, cards, { key: "projects-grid", gap: 12 }),
-          ], { key: "projects-scroll", grow: 1 });
-        } else if (state.view === "table") {
-          const names = projectDisplayNames(filtered.map((s) => s.project || ""));
-          const tableRows = filtered.map((s) => {
-            const projDisplay = names.get(s.project || "") || sanitizeText(s.project || "", 64) || sanitizeText(ctx.t("noFolder"), 64) || "(No folder)";
-            return ui.row([
-              ui.text(sessionLabel(s), { weight: "medium" }),
-              ui.text(projDisplay, { tone: "muted", size: "small" }),
-              ui.chip(sanitizeText(s.agent, 24) || "agent", { variant: "soft" }),
-              ui.text(stateText(ctx, s), { size: "small", tone: isRunning(s) ? "success" : "muted" }),
-              ui.pill(statusText(ctx, s), { tone: sessionTone(s) }),
-              ui.button(ctx.t("inspector.open"), {
-                key: `tbl-open-${s.id}`,
-                icon: "arrow-right",
-                variant: "outline",
-                size: "small",
-                onTap: ["openSession", s.id],
-              }),
-            ], { key: `tbl-row-${s.id}` });
-          });
-          mainSection = ui.scroll([
-            ui.table(
-              [
-                ctx.t("table.colName"),
-                ctx.t("table.colProject"),
-                ctx.t("table.colAgent"),
-                ctx.t("table.colState"),
-                ctx.t("table.colStatus"),
-                ctx.t("table.colAction"),
-              ],
-              tableRows,
-              { key: "sessions-table", variant: "striped" },
-            ),
-          ], { key: "table-scroll", grow: 1 });
-        } else {
-          // Multi-machine Topology Graph: Machine -> Project -> Agent -> Subagent
-          showContextMenu = true;
-          const graphNodes: GraphNode[] = [];
-          const graphEdges: GraphEdge[] = [];
-          const machineNodeMeta = new Map<string, MachineGroup>();
-          const projectNodeMeta = new Map<string, ProjectNodeMeta>();
-          const sessionNodeMeta = new Map<string, SessionNodeMeta>();
-          const visibleSessionIds = new Set<string>();
-          const machines = buildMachines(nodes, filtered, ctx);
-          const sessionMap = new Map<string, MergedSession>(all.map((s) => [s.id, s]));
-
-          const pendingSessions: PendingSession[] = [];
-
-          machines.forEach((m, mi) => {
-            if (graphNodes.length >= MAX_GRAPH_NODES) return;
-            const machId = `mach:${m.keyId}`;
-            const mLabel = sanitizeText(m.name, 48) || sanitizeText(m.id, 48) || "local";
-            const mSubParts: string[] = [];
-            if (m.os) mSubParts.push(m.arch ? `${m.os}/${m.arch}` : m.os);
-            mSubParts.push(m.self ? ctx.t("machine.self") : ctx.t("machine.peer"));
-            const mBadges: UiBadge[] = [];
-            const osBadge = sanitizeText(m.os, 20);
-            if (osBadge) mBadges.push({ text: osBadge, tone: "muted", variant: "soft" });
-            const linkBadge = sanitizeText(m.link, 16);
-            if (linkBadge) {
-              mBadges.push({
-                text: linkBadge,
-                tone: m.link === "up" ? "success" : (m.link === "down" ? "danger" : "warning"),
-                variant: "soft",
-              });
-            }
-            machineNodeMeta.set(machId, m);
-            graphNodes.push(withSavedPosition({
-              id: machId,
-              label: mLabel,
-              // Ungrouped: a hull around a lone machine card only adds noise;
-              // the project hulls below already carry the machine name.
-              shape: "card",
-              icon: osIcon(m.os),
-              status: m.link === "down" ? "error" : "idle",
-              tone: m.link === "down" ? "danger" : (m.self ? "accent" : "success"),
-              subtitle: sanitizeText(mSubParts.join(" · "), 120),
-              badges: mBadges,
-              weight: 2.6,
-            }, state.positions));
-
-            const projGroups = groupByProject(m.sessions, ctx.t("noFolder"));
-            projGroups.forEach((grp, pi) => {
-              if (graphNodes.length >= MAX_GRAPH_NODES) return;
-              const projId = `proj:${mi}:${pi}`;
-              const projLabel = sanitizeText(grp.name, 48) || sanitizeText(ctx.t("noFolder"), 48) || "project";
-              const clusterGroup = sanitizeText(`${mLabel} · ${projLabel}`, 64);
-              const projBadges: UiBadge[] = [
-                { text: `${grp.running}/${grp.sessions.length}`, tone: grp.running > 0 ? "success" : "muted", variant: "soft" },
-                ...(grp.waiting > 0 ? [{ text: `${grp.waiting} ${ctx.t("status.waiting")}`, tone: "warning" as const, variant: "soft" as const }] : []),
-              ];
-              projectNodeMeta.set(projId, { project: grp, machine: m });
-              graphNodes.push(withSavedPosition({
-                id: projId,
-                label: projLabel,
-                group: clusterGroup,
-                shape: "card",
-                icon: "folder",
-                status: grp.waiting > 0 ? "waiting" : (grp.working > 0 ? "working" : (grp.running > 0 ? "idle" : "done")),
-                tone: grp.waiting > 0 ? "warning" : (grp.running > 0 ? "accent" : "muted"),
-                subtitle: sanitizeText(`${grp.running}/${grp.sessions.length} ${ctx.t("state.running")}`, 100),
-                badges: projBadges,
-                weight: 2.0,
-              }, state.positions));
-              if (graphEdges.length < MAX_GRAPH_EDGES) {
-                graphEdges.push({
-                  from: machId,
-                  to: projId,
-                  kind: "machine",
-                  tone: m.link === "down" ? "danger" : "muted",
-                });
-              }
-
-              for (const s of grp.sessions) {
-                if (graphNodes.length >= MAX_GRAPH_NODES) break;
-                const sid = `sess:${s.id}`;
-                const waiting = isWaitingSession(s);
-                const tone = sessionTone(s);
-                visibleSessionIds.add(s.id);
-                sessionNodeMeta.set(sid, { session: s, project: grp, machine: m });
-                const subParts = [sanitizeText(s.agent, 24) || "agent", statusText(ctx, s)];
-                const cleanBranch = sanitizeText(s.branch, 32);
-                if (cleanBranch) subParts.push(cleanBranch);
-                graphNodes.push(withSavedPosition({
-                  id: sid,
-                  label: sessionLabel(s),
-                  group: clusterGroup,
-                  shape: "card",
-                  icon: agentIcon(s.agent, waiting),
-                  status: graphStatus(s),
-                  tone,
-                  subtitle: sanitizeText(subParts.join(" · "), 120),
-                  badges: buildSessionBadges(s),
-                  weight: isRunning(s) ? (s.status === "working" ? 1.5 : 1.25) : 0.9,
-                }, state.positions));
-                pendingSessions.push({ session: s, sid, projId, tone });
-              }
-            });
-          });
-
-          for (const item of pendingSessions) {
-            if (graphEdges.length >= MAX_GRAPH_EDGES) break;
-            const s = item.session;
-            const parentId = s.parentSessionId && s.parentSessionId !== s.id && visibleSessionIds.has(s.parentSessionId)
-              ? s.parentSessionId
-              : "";
-            if (parentId) {
-              graphEdges.push({
-                from: `sess:${parentId}`,
-                to: item.sid,
-                kind: "parent",
-                tone: isRunning(s) ? "accent" : "muted",
-                active: isRunning(s),
-                dashed: !isRunning(s),
-              });
-            } else {
-              graphEdges.push({
-                from: item.projId,
-                to: item.sid,
-                kind: "project",
-                tone: item.tone,
-                dashed: !isRunning(s),
-              });
-            }
-          }
-
-          // Live inter-agent communication edges captured via onEvent("session.message").
-          const msgEdgeSeen = new Set<string>();
-          for (const msg of (state.messages || [])) {
-            if (graphEdges.length >= MAX_GRAPH_EDGES) break;
-            if (!msg.from || !msg.to || msg.from === msg.to) continue;
-            if (!visibleSessionIds.has(msg.from) || !visibleSessionIds.has(msg.to)) continue;
-            const edgeKey = `${msg.from}->${msg.to}`;
-            if (msgEdgeSeen.has(edgeKey)) continue;
-            msgEdgeSeen.add(edgeKey);
-            graphEdges.push({
-              from: `sess:${msg.from}`,
-              to: `sess:${msg.to}`,
-              label: "msg",
-              kind: "agentMessage",
-              active: true,
-              tone: "accent",
-              dashed: true,
-            });
-          }
-
-          const selectedId = (
-            sessionNodeMeta.has(state.selectedNode) ||
-            projectNodeMeta.has(state.selectedNode) ||
-            machineNodeMeta.has(state.selectedNode)
-          ) ? state.selectedNode : "";
-
-          const graphPane = ui.column([
-            ui.graph(graphNodes, graphEdges, {
-              key: "agent-topology",
-              variant: "cards",
-              layout: state.layout || "hierarchy",
-              minimap: true,
-              fill: true,
-              grow: 1,
-              value: selectedId,
-              contextMenu: "node-menu",
-              caption: ctx.t("map.caption"),
-              onChange: ["selectNode"],
-              onDoubleTap: ["openGraphNode"],
-              onDrop: ["saveNodePosition"],
-            }),
-          ], { key: "graph-pane", grow: 1, gap: 8 });
-
-          // Inspector content on right side of split
-          let inspectorBody: UiNode;
-          const selectedSessionMeta = selectedId ? sessionNodeMeta.get(selectedId) : undefined;
-          const selectedProjectMeta = selectedId ? projectNodeMeta.get(selectedId) : undefined;
-          const selectedMachineMeta = selectedId ? machineNodeMeta.get(selectedId) : undefined;
-
-          if (selectedSessionMeta) {
-            const { session: s, project: grp, machine: m } = selectedSessionMeta;
-            const waiting = isWaitingSession(s);
-            const relMsgs = (state.messages || []).filter((msg) => msg.from === s.id || msg.to === s.id).slice(-5).reverse();
-            const startedText = formatTs(s.startedAt);
-            const activityText = formatTs(s.lastActivityAt);
-            const hasParent = Boolean(s.parentSessionId && sessionMap.has(s.parentSessionId));
-            const agentText = sanitizeText(s.agent, 24) || "agent";
-            const projNameText = sanitizeText(grp.name, 64) || sanitizeText(ctx.t("noFolder"), 64) || "project";
-            const projPathText = sanitizeText(s.project, 256) || sanitizeText(ctx.t("noFolder"), 64) || "(No folder)";
-            const nodeText = sanitizeText(`${m.name}${m.os ? ` (${m.os})` : ""}`, 80) || "local";
-            const branchText = sanitizeText(s.branch, 48);
-            const profileText = sanitizeText(s.profile, 48);
-            const approvalText = sanitizeText(s.approvalTool, 48);
-            const parentText = sanitizeText(s.parentSessionId, 64);
-            const sidText = sanitizeText(s.id, 64) || "session";
-
-            inspectorBody = ui.column([
-              ui.card([
-                ui.column([
-                  ui.row([
-                    ui.chip(agentText, { icon: agentIcon(s.agent, waiting), variant: "soft", tone: "accent" }),
-                    ui.pill(statusText(ctx, s), { tone: sessionTone(s) }),
-                    ui.chip(stateText(ctx, s), { variant: "outline" }),
-                  ], { gap: 6 }),
-                  ui.divider(),
-                  ui.row([
-                    ui.text(ctx.t("inspector.project"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.text(projNameText, { size: "small", weight: "medium" }),
-                  ]),
-                  ui.text(projPathText, { variant: "mono", size: "small", tone: "muted" }),
-                  ui.row([
-                    ui.text(ctx.t("inspector.node"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.text(nodeText, { size: "small", weight: "medium" }),
-                  ]),
-                  ...(branchText ? [ui.row([
-                    ui.text(ctx.t("inspector.branch"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.chip(branchText, { icon: "git-branch", variant: "soft", tone: "muted" }),
-                  ])] : []),
-                  ...(profileText ? [ui.row([
-                    ui.text(ctx.t("inspector.profile"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.chip(profileText, { variant: "soft", tone: "accent" }),
-                  ])] : []),
-                  ...(approvalText ? [ui.row([
-                    ui.text(ctx.t("inspector.approval"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.pill(approvalText, { icon: "shield-alert", tone: "warning" }),
-                  ])] : []),
-                  ...(parentText ? [ui.row([
-                    ui.text(ctx.t("inspector.parent"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.text(parentText, { variant: "mono", size: "small", tone: "accent" }),
-                  ])] : []),
-                  ...(startedText ? [ui.row([
-                    ui.text(ctx.t("inspector.started"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.text(startedText, { variant: "mono", size: "small", tone: "muted" }),
-                  ])] : []),
-                  ...(activityText ? [ui.row([
-                    ui.text(ctx.t("inspector.lastActivity"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.text(activityText, { variant: "mono", size: "small", tone: "muted" }),
-                  ])] : []),
-                  ui.row([
-                    ui.text(ctx.t("inspector.sessionId"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.text(sidText, { variant: "mono", size: "small" }),
-                  ]),
-                  ui.divider(),
-                  ui.row([
-                    ui.button(ctx.t("inspector.jump"), {
-                      key: "btn-jump-session",
-                      icon: "arrow-right",
-                      variant: "primary",
-                      grow: 1,
-                      onTap: ["openSession", s.id],
-                    }),
-                    ui.button(ctx.t("inspector.copyId"), {
-                      key: "btn-copy-sid",
-                      icon: "copy",
-                      variant: "outline",
-                      onTap: ["copySessionId", s.id],
-                    }),
-                  ], { gap: 8 }),
-                  ...(hasParent ? [ui.button(ctx.t("inspector.focusParent"), {
-                    key: "btn-focus-parent",
-                    icon: "pin",
-                    variant: "ghost",
-                    size: "small",
-                    onTap: ["selectNode", `sess:${s.parentSessionId}`],
-                  })] : []),
-                ], { gap: 8 }),
-              ], { key: "insp-sess-card", text: sessionLabel(s), icon: agentIcon(s.agent, waiting) }),
-              ...(relMsgs.length > 0 ? [ui.card(
-                relMsgs.map((msg, i) => ui.column([
-                  ui.text(`${sanitizeText(msg.from, 16).slice(0, 6) || "?"} → ${sanitizeText(msg.to, 16).slice(0, 6) || "?"}`, { variant: "mono", size: "small", tone: "accent" }),
-                  ui.text(sanitizeText(msg.text, 120), { size: "small" }),
-                ], { key: `smsg-${i}`, gap: 2 })),
-                { key: "insp-sess-msgs", text: ctx.t("inspector.recentMessages", { count: relMsgs.length }), icon: "message-square" },
-              )] : []),
-            ], { key: "insp-session", gap: 10 });
-          } else if (selectedProjectMeta) {
-            const { project: grp, machine: m } = selectedProjectMeta;
-            const projNameText = sanitizeText(grp.name, 64) || sanitizeText(ctx.t("noFolder"), 64) || "project";
-            const projSubText = sanitizeText(`${m.name} · ${sanitizeText(grp.key, 200) || ctx.t("noFolder")}`, 240) || "project";
-            inspectorBody = ui.column([
-              ui.card([
-                ui.column([
-                  ui.text(projSubText, { variant: "mono", size: "small", tone: "muted" }),
-                  ui.text(ctx.t("inspector.projectSummary", {
-                    running: grp.running,
-                    working: grp.working,
-                    waiting: grp.waiting,
-                  }), { size: "small", tone: "accent" }),
-                  ui.divider(),
-                  ...grp.sessions.map((s) => ui.row([
-                    ui.column([
-                      ui.text(sessionLabel(s), { weight: "medium" }),
-                      ui.text(sanitizeText(`${sanitizeText(s.agent, 24) || "agent"} · ${statusText(ctx, s)}`, 64) || "agent", { size: "small", tone: "muted" }),
-                    ], { grow: 1, gap: 1 }),
-                    ui.pill(statusText(ctx, s), { tone: sessionTone(s) }),
-                    ui.button(ctx.t("inspector.open"), {
-                      key: `pjump-${s.id}`,
-                      icon: "arrow-right",
-                      variant: "ghost",
-                      size: "small",
-                      onTap: ["openSession", s.id],
-                    }),
-                  ], { key: `prow-${s.id}`, gap: 6 })),
-                ], { gap: 8 }),
-              ], {
-                key: "insp-proj-card",
-                text: projNameText,
-                icon: "folder",
-                badges: [{ text: String(grp.sessions.length), tone: "accent" }],
-              }),
-            ], { key: "insp-project", gap: 10 });
-          } else if (selectedMachineMeta) {
-            const m = selectedMachineMeta;
-            const machTitle = sanitizeText(m.name, 48) || "local";
-            const machPlatform = sanitizeText([m.os || "unknown", m.arch].filter(Boolean).join(" / "), 64) || "unknown";
-            const machLink = sanitizeText(m.link, 16) || "up";
-            inspectorBody = ui.column([
-              ui.card([
-                ui.column([
-                  ui.row([
-                    ui.text(ctx.t("inspector.os"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.text(machPlatform, { variant: "mono", size: "small" }),
-                  ]),
-                  ui.row([
-                    ui.text(ctx.t("inspector.link"), { size: "small", tone: "muted", grow: 1 }),
-                    ui.pill(machLink, { tone: m.link === "down" ? "danger" : "success" }),
-                  ]),
-                  ui.divider(),
-                  ...m.sessions.map((s) => ui.row([
-                    ui.column([
-                      ui.text(sessionLabel(s), { weight: "medium" }),
-                      ui.text(sanitizeText(`${sanitizeText(s.agent, 24) || "agent"} · ${statusText(ctx, s)}`, 64) || "agent", { size: "small", tone: "muted" }),
-                    ], { grow: 1, gap: 1 }),
-                    ui.button(ctx.t("inspector.open"), {
-                      key: `mjump-${s.id}`,
-                      icon: "arrow-right",
-                      variant: "ghost",
-                      size: "small",
-                      onTap: ["openSession", s.id],
-                    }),
-                  ], { key: `mrow-${s.id}`, gap: 6 })),
-                ], { gap: 8 }),
-              ], { key: "insp-mach-card", text: machTitle, icon: osIcon(m.os) }),
-            ], { key: "insp-machine", gap: 10 });
-          } else {
-            const msgList = (state.messages || []).slice(-6).reverse();
-            inspectorBody = ui.column([
-              ui.alert(ctx.t("inspector.overviewTitle"), {
-                key: "insp-hint",
-                variant: "soft",
-                tone: "accent",
-                icon: "network",
-                placeholder: ctx.t("inspector.overviewHint"),
-              }),
-              ui.card(
-                machines.map((m) => ui.row([
-                  ui.icon(osIcon(m.os), { tone: m.self ? "accent" : "success", size: "small" }),
-                  ui.text(sanitizeText(m.name, 48) || "local", { weight: "medium", grow: 1 }),
-                  ui.pill(String(m.sessions.length), { tone: "accent" }),
-                  ui.button("", {
-                    key: `focus-m-${m.keyId}`,
-                    icon: "radar",
-                    variant: "ghost",
-                    size: "small",
-                    onTap: ["selectNode", `mach:${m.keyId}`],
-                  }),
-                ], { key: `ov-m-node-${m.keyId}`, gap: 6 })),
-                { key: "insp-machines-card", text: ctx.t("inspector.machinesCard"), icon: "server" },
-              ),
-              ui.card(
-                groups.map((grp, gi) => ui.row([
-                  ui.icon("folder", { tone: grp.running > 0 ? "accent" : "muted", size: "small" }),
-                  ui.text(sanitizeText(grp.name, 64) || sanitizeText(ctx.t("noFolder"), 64) || "project", { weight: "medium", grow: 1 }),
-                  ui.pill(`${grp.running}/${grp.sessions.length}`, { tone: grp.running > 0 ? "success" : "muted" }),
-                ], { key: `ov-p-${gi}`, gap: 6 })),
-                { key: "insp-projects-card", text: ctx.t("kpi.projects"), icon: "folder" },
-              ),
-              ui.card(
-                msgList.length > 0
-                  ? msgList.map((msg, i) => ui.column([
-                      ui.text(`${sanitizeText(msg.from, 16).slice(0, 6) || "?"} → ${sanitizeText(msg.to, 16).slice(0, 6) || "?"}`, { variant: "mono", size: "small", tone: "accent" }),
-                      ui.text(sanitizeText(msg.text, 100), { size: "small", tone: "muted" }),
-                    ], { key: `ov-m-${i}`, gap: 2 }))
-                  : [ui.text(ctx.t("inspector.noMessages"), { size: "small", tone: "muted" })],
-                { key: "insp-msgs-card", text: ctx.t("inspector.recentMessages", { count: msgList.length }), icon: "message-square" },
-              ),
-            ], { key: "insp-overview", gap: 10 });
-          }
-
-          const inspectorPane = ui.scroll([inspectorBody], { key: "inspector-scroll" });
-          mainSection = ui.split(graphPane, inspectorPane, {
-            key: "map-split",
-            direction: "horizontal",
-            ratio: 0.68,
-            grow: 1,
-          });
-        }
-
-        const rootChildren: UiNode[] = [toolbar, kpiStrip, mainSection];
-
-        if (showContextMenu) {
-          rootChildren.push(ui.contextMenu("node-menu", [
-            ui.menuItem(ctx.t("ctx.openSession"), {
-              key: "ctx-open",
-              icon: "external-link",
-              onTap: ["ctxOpenSession"],
-            }),
-            ui.menuItem(ctx.t("ctx.sendMessage"), {
-              key: "ctx-send",
-              icon: "message-square",
-              onTap: ["ctxSendMessage"],
-            }),
-            ui.menuItem(ctx.t("ctx.runSubagent"), {
-              key: "ctx-subagent",
-              icon: "sparkles",
-              onTap: ["ctxRunSubagent"],
-            }),
-            ui.divider(),
-            ui.menuItem(ctx.t("ctx.killSession"), {
-              key: "ctx-kill",
-              icon: "trash-2",
-              tone: "danger",
-              onTap: ["ctxKillSession"],
-            }),
-          ]));
-        }
-
-        if (state.modal && state.modal.kind === "send") {
-          rootChildren.push(ui.dialog(ctx.t("dialog.sendTitle"), [
-            ui.textarea(sanitizeInline(state.modalText), {
-              key: "dlg-input",
-              placeholder: ctx.t("dialog.sendPlaceholder"),
-              onChange: ["setModalText"],
-            }),
-            ui.row([
-              ui.button(ctx.t("dialog.cancel"), {
-                key: "dlg-cancel",
-                variant: "outline",
-                onTap: ["closeModal"],
-              }),
-              ui.button(ctx.t("dialog.sendSubmit"), {
-                key: "dlg-submit",
-                variant: "primary",
-                icon: "send-horizontal",
-                onTap: ["submitModal"],
-              }),
-            ], { gap: 8 }),
-          ], { key: "action-dialog", onChange: ["closeModal"] }));
-        } else if (state.modal && state.modal.kind === "subagent") {
-          rootChildren.push(ui.dialog(ctx.t("dialog.subagentTitle"), [
-            ui.textarea(sanitizeInline(state.modalText), {
-              key: "dlg-input",
-              placeholder: ctx.t("dialog.subagentPlaceholder"),
-              onChange: ["setModalText"],
-            }),
-            ui.row([
-              ui.button(ctx.t("dialog.cancel"), {
-                key: "dlg-cancel",
-                variant: "outline",
-                onTap: ["closeModal"],
-              }),
-              ui.button(ctx.t("dialog.subagentSubmit"), {
-                key: "dlg-submit",
-                variant: "primary",
-                icon: "sparkles",
-                onTap: ["submitModal"],
-              }),
-            ], { gap: 8 }),
-          ], { key: "action-dialog", onChange: ["closeModal"] }));
-        }
-
-        return ui.column(rootChildren, { fill: true, gap: 12 });
-      },
-
-      on: {
-        setView(state: MapState, ctx: GestureContext, label: unknown) {
-          if (label === ctx.t("view.projects")) state.view = "projects";
-          else if (label === ctx.t("view.table")) state.view = "table";
-          else state.view = "map";
+      on: publishing({
+        async setView(state: MapState, ctx: GestureContext, label: unknown) {
+          const view = VIEWS[VIEWS.map((v) => ctx.t(`view.${v}`)).indexOf(String(label))];
+          if (!view) return;
+          state.view = view;
+          await savePrefs(state);
         },
-        setFilter(state: MapState, ctx: GestureContext, label: unknown) {
-          if (label === ctx.t("filter.running")) state.filter = "running";
-          else if (label === ctx.t("filter.working")) state.filter = "working";
-          else if (label === ctx.t("filter.waiting")) state.filter = "waiting";
-          else state.filter = "all";
+        async setFacet(state: MapState, ctx: GestureContext, label: unknown) {
+          const facet = FACETS[FACETS.map((f) => ctx.t(`facet.${f}`)).indexOf(String(label))];
+          if (!facet) return;
+          state.facet = facet;
+          await savePrefs(state);
         },
-        setFilterKey(state: MapState, _ctx: GestureContext, key: unknown) {
-          if (key === "running" || key === "working" || key === "waiting") {
-            state.filter = key;
-          } else {
-            state.filter = "all";
-          }
+        async setFacetKey(state: MapState, _ctx: GestureContext, facet: unknown) {
+          if (!FACETS.includes(facet as Facet)) return;
+          state.facet = facet as Facet;
+          await savePrefs(state);
         },
-        setLayout(state: MapState, ctx: GestureContext, label: unknown) {
-          if (label === ctx.t("layout.hierarchy") || label === "hierarchy") state.layout = "hierarchy";
-          else if (label === ctx.t("layout.radial") || label === "radial") state.layout = "radial";
-          else state.layout = "force";
+        async setWindow(state: MapState, ctx: GestureContext, label: unknown) {
+          const hours = WINDOWS[WINDOWS.map((h) => ctx.t("timeline.window", { h })).indexOf(String(label))];
+          if (!hours) return;
+          state.windowHours = hours;
+          await savePrefs(state);
         },
-        setQuery(state: MapState, _ctx: GestureContext, val: unknown) {
-          state.query = sanitizeInline(val);
+        setQuery(state: MapState, _ctx: GestureContext, value: unknown) {
+          state.query = sanitizeInline(value);
         },
-        clearFilters(state: MapState, _ctx: GestureContext) {
-          state.filter = "all";
+        async clearFilters(state: MapState) {
+          state.facet = "all";
           state.query = "";
-          state.selectedNode = "";
+          await savePrefs(state);
         },
-        selectNode(state: MapState, _ctx: GestureContext, nodeId: unknown) {
-          state.selectedNode = String(nodeId ?? "");
+        sortBy(state: MapState, ctx: GestureContext, header: unknown) {
+          state.sort = nextSort(state.sort, String(header ?? ""), ctx);
         },
-        async saveNodePosition(state: MapState, ctx: GestureContext, pos: unknown) {
+
+        /** A map card, a board card, a table row or an inspector row was picked. */
+        select(state: MapState, ctx: GestureContext, nodeId: unknown) {
+          select(state, ctx, String(nodeId ?? ""));
+        },
+        selectSpan(state: MapState, ctx: GestureContext, spanId: unknown) {
+          const raw = String(spanId ?? "");
+          const cut = raw.lastIndexOf("|");
+          select(state, ctx, cut > 0 ? raw.slice(0, cut) : raw);
+        },
+        async openNode(state: MapState, ctx: GestureContext, nodeId: unknown) {
+          const sessionId = sessionIdOfNode(nodeId);
+          if (sessionId) await openSession(state, ctx, sessionId);
+          else select(state, ctx, String(nodeId ?? ""));
+        },
+        async openSession(state: MapState, ctx: GestureContext, sessionId: unknown) {
+          await openSession(state, ctx, typeof sessionId === "string" ? sessionId : "");
+        },
+
+        async saveNodePosition(state: MapState, _ctx: GestureContext, pos: unknown) {
           if (!pos || typeof pos !== "object") return;
           const p = pos as Record<string, unknown>;
-          if (typeof p.id !== "string" || !p.id) return;
           const x = Number(p.x);
           const y = Number(p.y);
-          if (!Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1e6 || Math.abs(y) > 1e6) return;
-          state.positions = {
-            ...(state.positions || {}),
-            [p.id]: { x, y },
-          };
+          if (typeof p.id !== "string" || !p.id || !Number.isFinite(x) || !Number.isFinite(y) || Math.abs(x) > 1e6 || Math.abs(y) > 1e6) return;
+          state.positions = { ...(state.positions || {}), [p.id]: { x, y } };
           try {
-            await ctx.storage.setItem(POSITIONS_KEY, JSON.stringify(state.positions));
+            await mako.storage.setItem({ key: POSITIONS_KEY, value: JSON.stringify(state.positions) });
           } catch {
-            // Keep the in-memory position if it cannot be persisted.
+            // The card stays where it was dropped for as long as the view lives.
           }
         },
-        async openGraphNode(state: MapState, ctx: GestureContext, nodeId: unknown) {
-          const sid = sessionIdFromNodeArg(nodeId);
-          if (!sid) {
-            state.selectedNode = String(nodeId ?? "");
-            return;
-          }
-          const sess = (state.sessions || []).find((s) => s.id === sid);
-          await ctx.window.openSession({ sessionId: sid, node: (sess && sess.nodeId) || "" });
-        },
-        async ctxOpenSession(state: MapState, ctx: GestureContext, arg: unknown) {
-          const sid = sessionIdFromNodeArg(arg);
-          if (!sid) {
-            state.selectedNode = String(arg ?? "");
-            return;
-          }
-          const sess = (state.sessions || []).find((s) => s.id === sid);
-          await ctx.window.openSession({ sessionId: sid, node: (sess && sess.nodeId) || "" });
-        },
-        async ctxSendMessage(state: MapState, ctx: GestureContext, arg: unknown) {
-          const sid = sessionIdFromNodeArg(arg);
-          if (!sid) {
-            ctx.toast(ctx.t("toast.actionUnavailable"));
-            return;
-          }
-          state.modal = { kind: "send", sessionId: sid };
-          state.modalText = "";
-        },
-        async ctxRunSubagent(state: MapState, ctx: GestureContext, arg: unknown) {
-          const sid = sessionIdFromNodeArg(arg);
-          if (!sid) {
-            ctx.toast(ctx.t("toast.actionUnavailable"));
-            return;
-          }
-          const sess = (state.sessions || []).find((s) => s.id === sid);
-          state.modal = {
-            kind: "subagent",
-            parentSessionId: sid,
-            agent: (sess && sess.agent && sess.agent !== "shell") ? sess.agent : "claude",
-            root: (sess && sess.project) || "",
-          };
-          state.modalText = "";
-        },
-        async ctxKillSession(_state: MapState, ctx: GestureContext, arg: unknown) {
-          const sid = sessionIdFromNodeArg(arg);
-          if (!sid) {
-            ctx.toast(ctx.t("toast.actionUnavailable"));
-            return;
-          }
+        async resetPositions(state: MapState, ctx: GestureContext) {
+          state.positions = {};
           try {
-            await mako.messages.stopAgent({ sessionId: sid });
-            ctx.toast(ctx.t("toast.killed"));
-            ctx.reload();
-          } catch (err) {
-            ctx.toast(errorMessage(err, "stop failed"));
+            await mako.storage.deleteItem({ key: POSITIONS_KEY });
+          } catch {
+            // Nothing was saved, or storage is gone: the layout is automatic either way.
           }
+          ctx.toast(ctx.t("toast.positionsReset"));
         },
-        setModalText(state: MapState, _ctx: GestureContext, val: unknown) {
-          state.modalText = sanitizeInline(val);
+
+        async ctxOpenSession(state: MapState, ctx: GestureContext, arg: unknown) {
+          const sessionId = sessionIdOfNode(arg);
+          if (sessionId) await openSession(state, ctx, sessionId);
+          else ctx.toast(ctx.t("toast.needSession"));
         },
-        closeModal(state: MapState, _ctx: GestureContext) {
+        ctxMessage(state: MapState, ctx: GestureContext, arg: unknown) {
+          askMessage(state, ctx, sessionIdOfNode(arg));
+        },
+        ctxSubagent(state: MapState, ctx: GestureContext, arg: unknown) {
+          askSubagent(state, ctx, sessionIdOfNode(arg));
+        },
+        async ctxCopyId(_state: MapState, ctx: GestureContext, arg: unknown) {
+          const sessionId = sessionIdOfNode(arg);
+          if (!sessionId) return;
+          await ctx.window.copyText({ text: sessionId });
+          ctx.toast(ctx.t("toast.copied"));
+        },
+        ctxFilterProject(state: MapState, ctx: GestureContext, arg: unknown) {
+          const project = findProject(state, ctx, arg);
+          if (project) state.query = project.name;
+        },
+        async ctxCopyProjectPath(state: MapState, ctx: GestureContext, arg: unknown) {
+          const project = findProject(state, ctx, arg);
+          if (!project?.path) return;
+          await ctx.window.copyText({ text: project.path });
+          ctx.toast(ctx.t("toast.copied"));
+        },
+
+        askSubagent(state: MapState, ctx: GestureContext, sessionId: unknown) {
+          askSubagent(state, ctx, typeof sessionId === "string" ? sessionId : "");
+        },
+        askStop(state: MapState, _ctx: GestureContext, sessionId: unknown) {
+          if (typeof sessionId === "string" && sessionId) state.modal = { kind: "stop", sessionId };
+        },
+        async copySessionId(_state: MapState, ctx: GestureContext, sessionId: unknown) {
+          if (typeof sessionId !== "string" || !sessionId) return;
+          await ctx.window.copyText({ text: sessionId });
+          ctx.toast(ctx.t("toast.copied"));
+        },
+        /** The inspector's one-line composer. */
+        async quickSend(state: MapState, ctx: GestureContext, sessionId: unknown) {
+          const text = sanitizeInline(ctx.values["quick-msg"] ?? "").trim();
+          if (typeof sessionId !== "string" || !sessionId || !text) return;
+          if (!(await deliver(state, ctx, sessionId, text))) return;
+          // A new key gives the composer a fresh, empty field.
+          state.composeSeq = (state.composeSeq || 0) + 1;
+          ctx.reload();
+        },
+
+        setModalText(state: MapState, _ctx: GestureContext, value: unknown) {
+          state.modalText = sanitizeInline(value);
+        },
+        closeModal(state: MapState) {
           state.modal = null;
           state.modalText = "";
         },
         async submitModal(state: MapState, ctx: GestureContext) {
-          if (!state.modal) return;
+          const modal = state.modal;
+          if (!modal) return;
+          const close = (): void => {
+            state.modal = null;
+            state.modalText = "";
+          };
+          if (modal.kind === "stop") {
+            try {
+              await mako.messages.stopAgent({ sessionId: modal.sessionId });
+              ctx.toast(ctx.t("toast.stopped"));
+              ctx.reload();
+            } catch (err) {
+              ctx.toast(errorMessage(err, "stop failed"));
+            }
+            close();
+            return;
+          }
           const text = sanitizeInline(ctx.values["dlg-input"] ?? state.modalText).trim();
           if (!text) return;
-          const modal = state.modal;
+          if (modal.kind === "message") {
+            if (await deliver(state, ctx, modal.sessionId, text)) close();
+            return;
+          }
           try {
-            if (modal.kind === "send") {
-              await mako.messages.sendMessage({ sessionId: modal.sessionId, text });
-              state.modal = null;
-              state.modalText = "";
-              ctx.toast(ctx.t("toast.sent"));
-            } else if (modal.kind === "subagent") {
-              const targetRoot = modal.root || "";
-              const normPath = (v: string): string => String(v || "").replace(/\\/g, "/").replace(/\/+$/, "");
-              const normTarget = normPath(targetRoot);
-              let project = "";
-              let root = targetRoot;
-              const pr = await mako.files.listProjects();
-              const projects = Array.isArray(pr?.projects) ? pr.projects : [];
-              // 1. Exact match on root path.
-              for (const p of projects) {
-                const roots = Array.isArray(p?.roots) ? p.roots : [];
-                for (const r of roots) {
-                  if (r === targetRoot || (normTarget && normPath(r) === normTarget)) {
-                    project = p.id || "";
-                    root = r;
-                    break;
-                  }
-                }
-                if (project) break;
-              }
-              // 2. Match if targetRoot is inside one of a project's registered roots (longest root wins).
-              if (!project && normTarget) {
-                let bestLen = -1;
-                for (const p of projects) {
-                  const roots = Array.isArray(p?.roots) ? p.roots : [];
-                  for (const r of roots) {
-                    const nr = normPath(r);
-                    if (!nr) continue;
-                    const prefix = nr === "/" ? "/" : `${nr}/`;
-                    if (normTarget.startsWith(prefix) && nr.length > bestLen) {
-                      bestLen = nr.length;
-                      project = p.id || "";
-                      root = r;
-                    }
-                  }
-                }
-              }
-              // 3. Fallback to first project with roots, setting BOTH project and root cleanly.
-              if (!project) {
-                for (const p of projects) {
-                  const roots = Array.isArray(p?.roots) ? p.roots : [];
-                  if (roots.length > 0) {
-                    project = p.id || "";
-                    root = roots[0];
-                    break;
-                  }
-                }
-              }
-              await mako.messages.startAgent({
-                agent: modal.agent || "claude",
-                project,
-                root,
-                prompt: text,
-                parentSessionId: modal.parentSessionId,
-              });
-              state.modal = null;
-              state.modalText = "";
-              ctx.toast(ctx.t("toast.subagentAsked"));
-            }
+            const listed = await mako.files.listProjects();
+            const { project, root } = resolveProjectRoot(listed?.projects ?? [], modal.root);
+            await mako.messages.startAgent({ agent: modal.agent, project, root, prompt: text, parentSessionId: modal.parentSessionId, tag: "agent-map" });
+            close();
+            ctx.toast(ctx.t("toast.subagentAsked"));
           } catch (err) {
-            ctx.toast(errorMessage(err, "action failed"));
+            ctx.toast(errorMessage(err, "start failed"));
           }
         },
-        async refresh(state: MapState, ctx: GestureContext) {
-          const snap = await fetchSnapshot(mako);
-          state.sessions = snap.sessions;
-          state.nodes = snap.nodes;
-          ctx.toast(ctx.t("toast.refreshed", { count: state.sessions.length, nodes: state.nodes.length }));
+
+        refresh(state: MapState, ctx: GestureContext) {
+          ctx.reload();
+          ctx.toast(ctx.t("toast.refreshed", { count: (state.sessions || []).length }));
         },
-        async openSession(state: MapState, ctx: GestureContext, sessionId: unknown) {
-          const sid = typeof sessionId === "string" ? sessionId : "";
-          if (!sid) return;
-          const sess = (state.sessions || []).find((s) => s.id === sid);
-          await ctx.window.openSession({ sessionId: sid, node: (sess && sess.nodeId) || "" });
-        },
-        async copySessionId(_state: MapState, ctx: GestureContext, sessionId: unknown) {
-          const sid = typeof sessionId === "string" ? sessionId : "";
-          if (!sid) return;
-          await ctx.window.copyText({ text: sid });
-          ctx.toast(ctx.t("inspector.copied"));
-        },
-      },
+      }),
     });
+
+    mako.blocks.register<MapState>("map", block(false));
+    mako.blocks.register<MapState>("inspector", block(true));
 
     mako.commands.register("refresh-map", async (ctx: GestureContext) => {
       const snap = await fetchSnapshot(mako);
       mako.blocks.reload("map");
-      ctx.toast(ctx.t("toast.refreshed", { count: snap.sessions.length, nodes: snap.nodes.length }));
+      mako.blocks.reload("inspector");
+      ctx.toast(ctx.t("toast.refreshed", { count: snap.sessions.length }));
+    });
+
+    // Jumps to whoever has been blocked the longest, from anywhere in the window.
+    mako.commands.register("next-waiting", async (ctx: GestureContext) => {
+      const snap = await fetchSnapshot(mako);
+      const past = await history.get();
+      const waiting = snap.sessions.filter((s) => phaseOf(s) === "attention").sort(byUrgency((s) => statusSince(past, s)));
+      if (waiting.length === 0) {
+        ctx.toast(ctx.t("toast.noWaiting"));
+        return;
+      }
+      await ctx.window.openSession({ sessionId: waiting[0].id, node: waiting[0].nodeId || "" });
     });
   },
 };

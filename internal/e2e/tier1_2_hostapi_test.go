@@ -1343,16 +1343,18 @@ func TestHostAPI_T1_F2_4_AgentMapContextMenuActions(t *testing.T) {
 	})
 	r.CopyPluginDir(t, DemoPluginDir(t, "agent-map"), "agent-map")
 	r.Grant(t, "agent-map")
-	w := r.WatchTree(t, "plugin:agent-map/map", "", plugin.View{})
+	// The inspector is the map's aside, a block of its own: its queue has
+	// a row for the session.
+	w := r.WatchTree(t, "plugin:agent-map/inspector", "", plugin.View{})
 
 	tree := w.WaitFor(t, defaultWaitTimeout, func(n *protocol.UiNode) bool {
-		g := FindNodeByKind(n, "graph")
-		return g != nil && hostTestFindGraphNode(g, "sess:s-ctx-1") != nil
+		return FindNodeByKey(n, "ov-idle") != nil && HasTreeText(n, "Context Agent")
 	})
-	g := FindNodeByKind(tree, "graph")
-	menu := hostTestFindContextMenu(tree, g.GetContextMenu())
+	// The menu of a session's row, in the lists and the table. A card on the
+	// map has the window's own session actions, and a shorter menu beside them.
+	menu := hostTestFindContextMenu(tree, "session-menu")
 	if menu == nil {
-		t.Fatalf("expected context menu node in agent-map tree (graph contextMenu=%q)", g.GetContextMenu())
+		t.Fatal("expected the session context menu in the agent-map tree")
 	}
 	items := FindAllNodesByKind(menu, "menu_item")
 	if len(items) == 0 {
@@ -1371,7 +1373,7 @@ func TestHostAPI_T1_F2_4_AgentMapContextMenuActions(t *testing.T) {
 		t.Fatalf("expected an open-session item in context menu, items=%+v", items)
 	}
 	done, err := r.SendEvent(t, &protocol.BlockEvent{
-		Block: "plugin:agent-map/map",
+		Block: "plugin:agent-map/inspector",
 		Node:  openItem.GetId(),
 		Kind:  protocol.UiTap,
 		Value: "sess:s-ctx-1",

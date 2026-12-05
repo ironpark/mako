@@ -11,5 +11,5 @@
       "@mako/plugin": ["../../../internal/plugin/hostapi/mako.d.ts"]
     }
   },
-  "include": ["main.ts"]
+  "include": ["main.ts", "lib/**/*.ts"]
 }
