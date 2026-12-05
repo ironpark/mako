@@ -686,3 +686,83 @@ func TestAChatSelectsAsOne(t *testing.T) {
 		t.Fatalf("a click below the conversation left %d replies selected", n)
 	}
 }
+
+// At the top of a conversation, the first message clears the floating view
+// switch and host badge, and scrolling over the top band between them still
+// moves the feed so messages pass under the controls instead of hitting a
+// deadzone.
+func TestChatStartsBelowItsFloatingControls(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Nodes.Set([]*protocol.Node{{Id: "host", Name: "host"}})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "host", Agent: "claude", Project: "/tmp"}})
+	m.Selected.Set("s")
+	m.setChatMode("s", true)
+	state := m.chatState("s")
+	state.loading = true
+	messages := make([]*protocol.ChatMessage, 60)
+	for i := range messages {
+		messages[i] = &protocol.ChatMessage{Role: "user", Text: fmt.Sprintf("turn %d", i)}
+	}
+	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{
+		Supported:    true,
+		Conversation: "c",
+		Messages:     messages,
+	}})
+
+	size := ggui.Sz(420, 700)
+	p := ggui.ProbeBuilder(func() ggui.Widget { return chatView(m, "s", 1) }, size)
+	defer p.Close()
+	for range 3 {
+		p.Frame()
+	}
+
+	// Scroll back to the top of the conversation so turn 0 is at rest.
+	mid := ggui.Pt(size.W/2, size.H/2)
+	prevY := -1.0
+	for range 30 {
+		p.ScrollPixels(mid, ggui.Pt(0, 1000), ggui.Mods{})
+		p.Frame()
+		if first, ok := p.Semantics().Find(ggui.RoleText, "turn 0"); ok && !first.Rect.Empty() {
+			if first.Rect.Origin.Y == prevY {
+				break
+			}
+			prevY = first.Rect.Origin.Y
+		}
+	}
+
+	sw, ok := p.Semantics().Find(ggui.RoleButton, T("Terminal"))
+	if !ok || sw.Rect.Empty() {
+		t.Fatalf("missing view switch:\n%s", p.Semantics().String())
+	}
+	host, ok := p.Semantics().Find(ggui.RoleText, "host")
+	if !ok || host.Rect.Empty() {
+		t.Fatalf("missing host badge:\n%s", p.Semantics().String())
+	}
+	first, ok := p.Semantics().Find(ggui.RoleText, "turn 0")
+	if !ok || first.Rect.Empty() {
+		t.Fatalf("missing turn 0 at top of feed:\n%s", p.Semantics().String())
+	}
+
+	swBottom := sw.Rect.Origin.Y + sw.Rect.Size.H
+	hostBottom := host.Rect.Origin.Y + host.Rect.Size.H
+	if first.Rect.Origin.Y < swBottom || first.Rect.Origin.Y < hostBottom {
+		t.Fatalf("turn 0 top %.1f overlaps floating controls (switch bottom %.1f, host bottom %.1f)",
+			first.Rect.Origin.Y, swBottom, hostBottom)
+	}
+
+	// Scrolling over the top band between the floating controls must scroll
+	// the feed so turn 0 passes upward under the view switch.
+	band := ggui.Pt(size.W/2, sessionControlsBottom/2)
+	p.ScrollPixels(band, ggui.Pt(0, -sessionControlsBottom), ggui.Mods{})
+	p.Frame()
+
+	after, ok := p.Semantics().Find(ggui.RoleText, "turn 0")
+	if !ok || after.Rect.Empty() {
+		t.Fatalf("missing turn 0 after scrolling from top band:\n%s", p.Semantics().String())
+	}
+	if after.Rect.Origin.Y >= first.Rect.Origin.Y || after.Rect.Origin.Y >= swBottom {
+		t.Fatalf("turn 0 top after top-band scroll = %.1f (was %.1f), want < %.1f",
+			after.Rect.Origin.Y, first.Rect.Origin.Y, swBottom)
+	}
+}
