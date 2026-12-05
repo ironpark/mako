@@ -23,6 +23,8 @@ mako -device pixel run claude # ...or give it to an agent
 mako access                   # this machine's key, requests, and the keys let in
 mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
+mako whoami [--json]          # current node, connection mode, session, and project
+mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
 ```
 
 ### Stopping and restarting the local daemon
