@@ -186,6 +186,15 @@ const (
 	TypePromoteToWorktreeResult  Type = "promote_to_worktree_result"
 	TypeShutdownDaemon           Type = "shutdown_daemon"
 	TypeShutdownDaemonResult     Type = "shutdown_daemon_result"
+	TypeCaptureSession           Type = "capture_session"
+	TypeCapturedScreen           Type = "captured_screen"
+)
+
+// CaptureSession output formats.
+const (
+	CaptureFormatText = "text"
+	CaptureFormatHTML = "html"
+	CaptureFormatVT   = "vt"
 )
 
 // The ops of a RepoTrust.

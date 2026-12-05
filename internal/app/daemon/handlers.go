@@ -185,11 +185,92 @@ func (d *Daemon) handleSend(ctx context.Context, stream *transport.Stream, env *
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
-		if err := d.sendToSession(ctx, s, r.GetText(), r.GetKeys()); err != nil {
+		if err := d.sendRequestToSession(ctx, s, r); err != nil {
 			return nil, err
 		}
 		return s.Info(), nil
 	})
+}
+
+func (d *Daemon) handleCaptureSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeCapturedScreen, func(r *protocol.CaptureSession) (*protocol.CapturedScreen, error) {
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
+		if !ok {
+			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
+		}
+		return s.Capture(r.GetFormat(), r.GetScreenOnly(), r.GetUnwrap())
+	})
+}
+
+func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r *protocol.Send) error {
+	text := r.GetText()
+	keys := r.GetKeys()
+	keyNames := r.GetKeyNames()
+	raw := r.GetRaw()
+
+	if len(keyNames) == 0 && !raw {
+		return d.sendToSession(ctx, s, text, keys)
+	}
+	if b := d.acpBridge(s.ID()); b != nil {
+		if len(keyNames) > 0 {
+			if len(keyNames) == 1 && isInterruptKeyName(keyNames[0]) && text == "" && len(keys) == 0 {
+				b.cancelTurn(ctx)
+				return nil
+			}
+			return errors.New("send-key is not supported for headless ACP sessions")
+		}
+		if raw && text == "" && len(keys) > 0 && isInterruptKeys(keys) {
+			b.cancelTurn(ctx)
+			return nil
+		}
+		if strings.TrimSpace(text) != "" {
+			if err := b.sendUserPrompt(ctx, text); err != nil {
+				return err
+			}
+			s.ClearAuthErrorNow()
+			return nil
+		}
+		return errors.New("raw terminal input is not supported for headless ACP sessions")
+	}
+
+	var encoded []byte
+	if len(keyNames) > 0 {
+		var err error
+		encoded, err = s.EncodeNamedKeys(keyNames)
+		if err != nil {
+			return err
+		}
+	}
+	if len(encoded) > 0 {
+		combined := make([]byte, 0, len(keys)+len(encoded))
+		combined = append(combined, keys...)
+		combined = append(combined, encoded...)
+		keys = combined
+	}
+
+	if raw {
+		if text != "" {
+			if _, err := s.Write([]byte(text)); err != nil {
+				return err
+			}
+		}
+		if len(keys) > 0 {
+			if _, err := s.Write(keys); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	return d.sendToSession(ctx, s, text, keys)
+}
+
+func isInterruptKeyName(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "esc", "escape", "ctrl+c", "ctrl-c", "c-c", "^c":
+		return true
+	default:
+		return false
+	}
 }
 
 // sendToSession gives session s what a front-end's composer sends: text,

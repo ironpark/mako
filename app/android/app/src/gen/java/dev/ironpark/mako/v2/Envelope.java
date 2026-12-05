@@ -194,6 +194,8 @@ public  final class Envelope extends
     SHUTDOWN_DAEMON_RESULT(209),
     INSPECT_PLUGIN(210),
     PLUGIN_INSPECTION(211),
+    CAPTURE_SESSION(212),
+    CAPTURED_SCREEN(213),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -377,6 +379,8 @@ public  final class Envelope extends
         case 209: return SHUTDOWN_DAEMON_RESULT;
         case 210: return INSPECT_PLUGIN;
         case 211: return PLUGIN_INSPECTION;
+        case 212: return CAPTURE_SESSION;
+        case 213: return CAPTURED_SCREEN;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -9590,6 +9594,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int CAPTURE_SESSION_FIELD_NUMBER = 212;
+  /**
+   * <pre>
+   * Terminal screen capture (revision 71).
+   * </pre>
+   *
+   * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+   */
+  @java.lang.Override
+  public boolean hasCaptureSession() {
+    return bodyCase_ == 212;
+  }
+  /**
+   * <pre>
+   * Terminal screen capture (revision 71).
+   * </pre>
+   *
+   * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.CaptureSession getCaptureSession() {
+    if (bodyCase_ == 212) {
+       return (dev.ironpark.mako.v2.CaptureSession) body_;
+    }
+    return dev.ironpark.mako.v2.CaptureSession.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Terminal screen capture (revision 71).
+   * </pre>
+   *
+   * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+   */
+  private void setCaptureSession(dev.ironpark.mako.v2.CaptureSession value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 212;
+  }
+  /**
+   * <pre>
+   * Terminal screen capture (revision 71).
+   * </pre>
+   *
+   * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+   */
+  private void mergeCaptureSession(dev.ironpark.mako.v2.CaptureSession value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 212 &&
+        body_ != dev.ironpark.mako.v2.CaptureSession.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.CaptureSession.newBuilder((dev.ironpark.mako.v2.CaptureSession) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 212;
+  }
+  /**
+   * <pre>
+   * Terminal screen capture (revision 71).
+   * </pre>
+   *
+   * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+   */
+  private void clearCaptureSession() {
+    if (bodyCase_ == 212) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int CAPTURED_SCREEN_FIELD_NUMBER = 213;
+  /**
+   * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+   */
+  @java.lang.Override
+  public boolean hasCapturedScreen() {
+    return bodyCase_ == 213;
+  }
+  /**
+   * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.CapturedScreen getCapturedScreen() {
+    if (bodyCase_ == 213) {
+       return (dev.ironpark.mako.v2.CapturedScreen) body_;
+    }
+    return dev.ironpark.mako.v2.CapturedScreen.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+   */
+  private void setCapturedScreen(dev.ironpark.mako.v2.CapturedScreen value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 213;
+  }
+  /**
+   * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+   */
+  private void mergeCapturedScreen(dev.ironpark.mako.v2.CapturedScreen value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 213 &&
+        body_ != dev.ironpark.mako.v2.CapturedScreen.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.CapturedScreen.newBuilder((dev.ironpark.mako.v2.CapturedScreen) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 213;
+  }
+  /**
+   * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+   */
+  private void clearCapturedScreen() {
+    if (bodyCase_ == 213) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -18699,6 +18823,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Terminal screen capture (revision 71).
+     * </pre>
+     *
+     * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+     */
+    @java.lang.Override
+    public boolean hasCaptureSession() {
+      return instance.hasCaptureSession();
+    }
+    /**
+     * <pre>
+     * Terminal screen capture (revision 71).
+     * </pre>
+     *
+     * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.CaptureSession getCaptureSession() {
+      return instance.getCaptureSession();
+    }
+    /**
+     * <pre>
+     * Terminal screen capture (revision 71).
+     * </pre>
+     *
+     * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+     */
+    public Builder setCaptureSession(dev.ironpark.mako.v2.CaptureSession value) {
+      copyOnWrite();
+      instance.setCaptureSession(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Terminal screen capture (revision 71).
+     * </pre>
+     *
+     * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+     */
+    public Builder setCaptureSession(
+        dev.ironpark.mako.v2.CaptureSession.Builder builderForValue) {
+      copyOnWrite();
+      instance.setCaptureSession(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Terminal screen capture (revision 71).
+     * </pre>
+     *
+     * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+     */
+    public Builder mergeCaptureSession(dev.ironpark.mako.v2.CaptureSession value) {
+      copyOnWrite();
+      instance.mergeCaptureSession(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Terminal screen capture (revision 71).
+     * </pre>
+     *
+     * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+     */
+    public Builder clearCaptureSession() {
+      copyOnWrite();
+      instance.clearCaptureSession();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+     */
+    @java.lang.Override
+    public boolean hasCapturedScreen() {
+      return instance.hasCapturedScreen();
+    }
+    /**
+     * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.CapturedScreen getCapturedScreen() {
+      return instance.getCapturedScreen();
+    }
+    /**
+     * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+     */
+    public Builder setCapturedScreen(dev.ironpark.mako.v2.CapturedScreen value) {
+      copyOnWrite();
+      instance.setCapturedScreen(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+     */
+    public Builder setCapturedScreen(
+        dev.ironpark.mako.v2.CapturedScreen.Builder builderForValue) {
+      copyOnWrite();
+      instance.setCapturedScreen(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+     */
+    public Builder mergeCapturedScreen(dev.ironpark.mako.v2.CapturedScreen value) {
+      copyOnWrite();
+      instance.mergeCapturedScreen(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+     */
+    public Builder clearCapturedScreen() {
+      copyOnWrite();
+      instance.clearCapturedScreen();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -18887,9 +19131,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.ShutdownDaemonResult.class,
             dev.ironpark.mako.v2.InspectPluginRequest.class,
             dev.ironpark.mako.v2.PluginInspection.class,
+            dev.ironpark.mako.v2.CaptureSession.class,
+            dev.ironpark.mako.v2.CapturedScreen.class,
           };
           java.lang.String info =
-              "\u0000\u00aa\u0001\u0000\u0001\u00d3\u00aa\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00ac\u0001\u0000\u0001\u00d5\u00ac\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -18911,7 +19157,8 @@ public  final class Envelope extends
               "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
               "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
               "<\u0000\u00c5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000" +
-              "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000";
+              "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5" +
+              "<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

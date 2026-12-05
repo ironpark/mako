@@ -14,6 +14,11 @@ mako run claude:opus          # ...with its "opus" profile
 mako -node <id> run codex     # ...on another machine
 mako ls                       # every session on the mesh
 mako attach <session-id>      # pick a session up again
+mako send <session-id> "ls" --enter # send text to a session terminal
+mako send-key <session-id> Ctrl+C   # send named key presses to a session terminal
+mako capture <session-id> --format text # dump screen and scrollback (text, html, vt)
+mako wait <session-id>        # block until a session exits and return its exit code
+mako run --wait shell -- -c 'go test ./...' # run a command and return its exit code
 mako rename <session-id> api  # name it
 mako kill <session-id>        # end it
 mako addrs                    # this daemon's addresses, to give other nodes

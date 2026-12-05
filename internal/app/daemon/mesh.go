@@ -561,7 +561,11 @@ func (d *Daemon) watchState(ctx context.Context) {
 			lastRoutes, lastRelayed, lastRemGen = routes, relayed, remGen
 			nodesChanged := last != nil && !proto.Equal(st.GetNode(), last.GetNode())
 			sessionsChanged := last != nil && !sameSessions(st.GetSessions(), last.GetSessions())
-			if last != nil {
+			if last == nil {
+				if d.changes.watched() {
+					d.changes.fire(true, true)
+				}
+			} else {
 				fireNodes := nodesChanged || expiredRoutes || (routesOnlyChanged && remoteChangedLocally)
 				fireSessions := sessionsChanged || expiredSessions || (relayedChanged && remoteChangedLocally)
 				if fireNodes || fireSessions {
@@ -587,6 +591,8 @@ func (d *Daemon) watchState(ctx context.Context) {
 				sent = time.Now()
 			}
 			last = st
+		} else {
+			last = nil
 		}
 		select {
 		case <-ctx.Done():
@@ -1009,6 +1015,7 @@ func (d *Daemon) handleWatch(ctx context.Context, stream *transport.Stream, env 
 	}
 	feed, stop := d.changes.watch()
 	defer stop()
+	d.pokeStatus()
 	// The first says the daemon watches, and that everything is new to
 	// the front-end.
 	if err := stream.Send(protocol.TypeChanged, env.GetId(), &protocol.Changed{

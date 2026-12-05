@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -68,16 +69,19 @@ type runCmdArgs struct {
 	useWorktree bool
 	branch      string
 	setupSync   bool
+	wait        bool
+	timeout     time.Duration
 }
 
-// parseRunCmdArgs parses optional run-scoped worktree flags placed after `mako run`
-// (such as `mako run -worktree -setup-sync claude -- ...`) in addition to the
-// top-level flags parsed before the subcommand.
-func parseRunCmdArgs(args []string, useWorktree bool, branch string, setupSync bool) (runCmdArgs, error) {
+// parseRunCmdArgs parses optional run-scoped flags placed after `mako run`
+// (such as `mako run -worktree -setup-sync -wait claude -- ...`) in addition
+// to the top-level flags parsed before the subcommand.
+func parseRunCmdArgs(args []string, useWorktree bool, branch string, setupSync bool, wait bool) (runCmdArgs, error) {
 	out := runCmdArgs{
 		useWorktree: useWorktree,
 		branch:      branch,
 		setupSync:   setupSync,
+		wait:        wait,
 	}
 	i := 0
 	for i < len(args) {
@@ -91,6 +95,35 @@ func parseRunCmdArgs(args []string, useWorktree bool, branch string, setupSync b
 			i++
 		case a == "-setup-sync" || a == "--setup-sync":
 			out.setupSync = true
+			i++
+		case a == "-wait" || a == "--wait":
+			out.wait = true
+			i++
+		case a == "-timeout" || a == "--timeout":
+			if i+1 >= len(args) {
+				return runCmdArgs{}, fmt.Errorf("%s requires a value", a)
+			}
+			d, err := time.ParseDuration(strings.TrimSpace(args[i+1]))
+			if err != nil || d < 0 {
+				return runCmdArgs{}, fmt.Errorf("invalid %s duration %q", a, args[i+1])
+			}
+			out.timeout = d
+			i += 2
+		case strings.HasPrefix(a, "-timeout="):
+			raw := strings.TrimSpace(strings.TrimPrefix(a, "-timeout="))
+			d, err := time.ParseDuration(raw)
+			if err != nil || d < 0 {
+				return runCmdArgs{}, fmt.Errorf("invalid -timeout duration %q", raw)
+			}
+			out.timeout = d
+			i++
+		case strings.HasPrefix(a, "--timeout="):
+			raw := strings.TrimSpace(strings.TrimPrefix(a, "--timeout="))
+			d, err := time.ParseDuration(raw)
+			if err != nil || d < 0 {
+				return runCmdArgs{}, fmt.Errorf("invalid --timeout duration %q", raw)
+			}
+			out.timeout = d
 			i++
 		case a == "-branch" || a == "--branch":
 			if i+1 >= len(args) {

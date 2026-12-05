@@ -51,4 +51,64 @@ public interface SendOrBuilder extends
    * @return The keys.
    */
   com.google.protobuf.ByteString getKeys();
+
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @return A list containing the keyNames.
+   */
+  java.util.List<java.lang.String>
+      getKeyNamesList();
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @return The count of keyNames.
+   */
+  int getKeyNamesCount();
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @param index The index of the element to return.
+   * @return The keyNames at the given index.
+   */
+  java.lang.String getKeyNames(int index);
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @param index The index of the element to return.
+   * @return The keyNames at the given index.
+   */
+  com.google.protobuf.ByteString
+      getKeyNamesBytes(int index);
+
+  /**
+   * <pre>
+   * raw writes text and keys directly to the PTY without bracketed paste
+   * wrapping or agent prompt delivery hooks (revision 71).
+   * </pre>
+   *
+   * <code>bool raw = 6 [json_name = "raw"];</code>
+   * @return The raw.
+   */
+  boolean getRaw();
 }

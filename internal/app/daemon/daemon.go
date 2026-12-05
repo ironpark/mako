@@ -831,6 +831,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 
 	case protocol.TypeSend:
 		return d.handleSend(ctx, stream, env)
+	case protocol.TypeCaptureSession:
+		return d.handleCaptureSession(ctx, stream, env)
 	case protocol.TypeAnswerQuestion:
 		return d.handleAnswerQuestion(ctx, stream, env)
 	case protocol.TypeAnswerDialog:
