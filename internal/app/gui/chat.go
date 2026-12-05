@@ -455,11 +455,11 @@ func glyphSwitch(mode ggui.Binding[bool], left, right, toRight, toLeft, tip stri
 			}
 			return icon(glyph).Size(14).Color(c)
 		})
-		return widget.Box(widget.Center(g)).Size(viewSideWidth+viewToggleInset, viewSideHeight+2*viewToggleInset)
+		return widget.Box(widget.Center(g)).Size(viewSideWidth+viewToggleInset, viewTrackHeight)
 	}
 	toggle := &viewToggle{right: mode, child: widget.Row(side(left, false), side(right, true))}
 	button := ui.ButtonWith(toggle, func() { mode.Set(!ggui.Untrack(mode.Get)) }).Variant(viewSideButton).Pad(0).
-		Radius((viewSideHeight + 2*viewToggleInset) / 2).
+		Radius(viewTrackHeight / 2).
 		BindName(ggui.Map(mode, func(on bool) string { return pick(on, toLeft, toRight) }))
 	return ui.Tooltip(button, tip)
 }
@@ -470,7 +470,7 @@ func viewChip(m *model, id string, group int) ggui.Widget {
 	if !m.chatCapable(id) {
 		return nil
 	}
-	return raisedChip(viewSwitch(m, id, group)).Radius((viewSideHeight+2*viewToggleInset)/2 + 3).Pad(3)
+	return raisedChip(viewSwitch(m, id, group)).Radius(viewChipHeight / 2).Pad(viewChipPad)
 }
 
 // The view switch's measures: each side, and the track's margin around
@@ -479,7 +479,14 @@ const (
 	viewSideWidth   = 26
 	viewSideHeight  = 20
 	viewToggleInset = 2
+	viewChipPad     = 3
+	viewTrackHeight = viewSideHeight + 2*viewToggleInset
+	viewChipHeight  = viewTrackHeight + 2*viewChipPad
 )
+
+// sessionControlsBottom is how far down a session's view the controls
+// floating over its top reach: the view switch's chip, the tallest of them.
+const sessionControlsBottom = sessionOverlayInsetY + viewChipHeight
 
 // viewSideButton is the view switch as a button: its own drawing alone,
 // with no fill of the button's over it.
@@ -607,7 +614,11 @@ func chatView(m *model, id string, group int) ggui.Widget {
 		return widget.Padding(widget.Column(rows...).Gap(chatGap).Stretch(), 0, 0, chatGap, 0)
 	})
 	find := &chatFinder{turns: turns, scroll: scroll, marks: map[string]rowMark{}}
-	scrolling, feed := chatFeed(m, id, state, turns, head, find)
+	// The conversation starts below the controls floating over the feed's
+	// top. The room is the feed's own, above its head: what scrolls up
+	// passes under the controls, and the scroll, its bar and the rail keep
+	// the whole height.
+	scrolling, feed := chatFeed(m, id, state, turns, widget.Padding(head, sessionControlsBottom, 0, 0, 0), find)
 	scrolling.Controller(scroll).BindOffset(offset)
 	// Scrolling up near the top of what is loaded reads the log from
 	// further back. Only up: the feed opens at the top before it shows the
@@ -701,7 +712,7 @@ func hostBadge(m *model, id string) ggui.Widget {
 		if n == "" {
 			return widget.Box()
 		}
-		return widget.Padding(overlayChip(icon("server").Size(13), muted(widget.Text(n).Size(12).NoWrap())), 10, 0, 0, 14)
+		return widget.Padding(overlayChip(icon("server").Size(13), muted(widget.Text(n).Size(12).NoWrap())), sessionOverlayInsetY, 0, 0, 14)
 	})
 }
 
