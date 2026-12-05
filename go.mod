@@ -41,7 +41,7 @@ require (
 	golang.org/x/term v0.47.0
 	golang.org/x/text v0.44.0
 	google.golang.org/protobuf v1.36.11
-	gosuda.org/ivnp v0.12.0
+	gosuda.org/ivnp v0.14.0
 	modernc.org/sqlite v1.62.0
 	mvdan.cc/sh/v3 v3.14.1
 	rsc.io/qr v0.2.0
