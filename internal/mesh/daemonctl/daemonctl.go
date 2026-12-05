@@ -90,16 +90,30 @@ func LogPath(dir string) (string, error) {
 }
 
 // IsDefaultSocket reports whether addr matches the default local daemon socket
-// for the current MAKO_HOME (or is empty).
+// for the current MAKO_HOME (or is empty). It performs pure path computation
+// without creating any directories.
 func IsDefaultSocket(addr string) bool {
 	if addr == "" {
 		return true
 	}
-	sock, err := config.SocketPath("")
+	sock, err := config.SocketPathFor("")
 	if err != nil || sock == "" {
 		return false
 	}
 	return filepath.Clean(addr) == filepath.Clean(sock)
+}
+
+// LockStatus reports whether another process currently holds makod.lock in dir
+// (defaulting to config.Dir() when empty) and, when readable, its PID. It never
+// creates files or directories.
+func LockStatus(dir string) (held bool, pid int) {
+	if p, ok := daemonlock.LockPID(dir); ok {
+		return true, p
+	}
+	if daemonlock.DirLockHeld(dir) {
+		return true, 0
+	}
+	return false, 0
 }
 
 // Inspect checks whether the local daemon is running, reads its PID from
@@ -110,7 +124,7 @@ func Inspect(ctx context.Context, dir, addr string) (Status, error) {
 		return Status{}, err
 	}
 	if addr == "" {
-		if addr, err = config.SocketPath(d); err != nil {
+		if addr, err = config.SocketPathFor(d); err != nil {
 			return Status{}, err
 		}
 	}
@@ -119,12 +133,9 @@ func Inspect(ctx context.Context, dir, addr string) (Status, error) {
 		Addr:    addr,
 		LogPath: filepath.Join(d, LogFileName),
 	}
-	if pid, ok := daemonlock.LockPID(d); ok {
+	if held, pid := LockStatus(d); held {
 		st.LockHeld = true
 		st.PID = pid
-		st.Running = true
-	} else if daemonlock.DirLockHeld(d) {
-		st.LockHeld = true
 		st.Running = true
 	}
 
@@ -363,7 +374,7 @@ func StopWithResult(ctx context.Context, opts StopOptions) (StopResult, error) {
 	}
 	addr := opts.Addr
 	if addr == "" {
-		if addr, err = config.SocketPath(dir); err != nil {
+		if addr, err = config.SocketPathFor(dir); err != nil {
 			return res, err
 		}
 	}

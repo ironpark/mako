@@ -499,10 +499,18 @@ func subdir(name string) (string, error) {
 	return filepath.Join(dir, name), nil
 }
 
+// RunDirPath returns the path of the daemon's runtime directory for dir
+// without creating any directories on disk. Empty dir is Dir.
+func RunDirPath(dir string) (string, error) { return makoenv.RunDirPath(dir) }
+
 // RunDir is where the daemon whose configuration directory is dir keeps
 // what lives as long as it runs: its sockets and its sessions' MCP
 // configurations. Empty dir is Dir.
 func RunDir(dir string) (string, error) { return makoenv.RunDir(dir) }
+
+// SocketPathFor returns the daemon socket path for dir without creating any
+// directories on disk. Empty dir is Dir.
+func SocketPathFor(dir string) (string, error) { return makoenv.SocketPathFor(dir) }
 
 // SocketPath is the socket the daemon whose configuration directory is
 // dir listens on for its front-ends, in its RunDir.
@@ -543,6 +551,42 @@ func DefaultSSHKey() string {
 		}
 	}
 	return ""
+}
+
+// ReadIdentity reads the persisted node_id and name from the default config.json
+// without creating files, lock files, directories, or default identities.
+// When config.json does not exist or contains no identity, ok is false and err is nil.
+func ReadIdentity() (nodeID, name string, ok bool, err error) {
+	path, err := Path()
+	if err != nil {
+		return "", "", false, err
+	}
+	return ReadIdentityAt(path)
+}
+
+// ReadIdentityAt reads node_id and name from path without any filesystem writes.
+// When path does not exist or contains neither node_id nor name, ok is false and err is nil.
+func ReadIdentityAt(path string) (nodeID, name string, ok bool, err error) {
+	body, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", "", false, nil
+	}
+	if err != nil {
+		return "", "", false, err
+	}
+	var raw struct {
+		NodeID string `json:"node_id"`
+		Name   string `json:"name"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil {
+		return "", "", false, fmt.Errorf("parse %s: %w", path, err)
+	}
+	nodeID = strings.TrimSpace(raw.NodeID)
+	name = strings.TrimSpace(raw.Name)
+	if nodeID == "" && name == "" {
+		return "", "", false, nil
+	}
+	return nodeID, name, true, nil
 }
 
 // Load reads the config file, creating it with defaults when absent.

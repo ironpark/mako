@@ -434,3 +434,58 @@ func TestMacOSAppBundleMakodPathsAndFindExecutable(t *testing.T) {
 		t.Fatalf("FindExecutable = (%q, %v), want (%q, nil)", got, args, bundleMakod)
 	}
 }
+
+func TestIsDefaultSocketLockStatusAndInspectNoSideEffects(t *testing.T) {
+	missingHome := filepath.Join(t.TempDir(), "nonexistent-mako-home")
+	t.Setenv("MAKO_HOME", missingHome)
+
+	if !IsDefaultSocket("") {
+		t.Fatal("IsDefaultSocket(\"\") = false, want true")
+	}
+	if IsDefaultSocket("/tmp/some-other-daemon.sock") {
+		t.Fatal("IsDefaultSocket(other) = true, want false")
+	}
+	wantSock, err := config.SocketPathFor(missingHome)
+	if err != nil {
+		t.Fatalf("SocketPathFor: %v", err)
+	}
+	if !IsDefaultSocket(wantSock) {
+		t.Fatalf("IsDefaultSocket(%q) = false, want true", wantSock)
+	}
+
+	if held, pid := LockStatus(missingHome); held || pid != 0 {
+		t.Fatalf("LockStatus(missing) = (%v, %d), want (false, 0)", held, pid)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	st, err := Inspect(ctx, missingHome, "")
+	if err != nil {
+		t.Fatalf("Inspect(missing): %v", err)
+	}
+	if st.Running || st.Reachable || st.LockHeld || st.PID != 0 {
+		t.Fatalf("Inspect(missing) = %+v, want stopped", st)
+	}
+	if _, statErr := os.Stat(missingHome); !os.IsNotExist(statErr) {
+		t.Fatalf("read-only daemonctl helpers created %q (err=%v)", missingHome, statErr)
+	}
+	runDir, err := config.RunDirPath(missingHome)
+	if err != nil {
+		t.Fatalf("RunDirPath: %v", err)
+	}
+	if _, statErr := os.Stat(runDir); !os.IsNotExist(statErr) {
+		t.Fatalf("read-only daemonctl helpers created run dir %q (err=%v)", runDir, statErr)
+	}
+
+	// Verify LockStatus reports held + PID when a directory lock is held.
+	lockHome := t.TempDir()
+	lock, err := daemonlock.LockDir(lockHome)
+	if err != nil {
+		t.Fatalf("LockDir: %v", err)
+	}
+	defer lock.Release()
+	held, pid := LockStatus(lockHome)
+	if !held || pid != os.Getpid() {
+		t.Fatalf("LockStatus(locked) = (%v, %d), want (true, %d)", held, pid, os.Getpid())
+	}
+}

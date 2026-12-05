@@ -4,10 +4,12 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -17,7 +19,6 @@ import (
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
-	"github.com/ironpark/mako/internal/mesh/daemonlock"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -31,12 +32,15 @@ Show the current target node, daemon connection mode, and active session or
 project context without starting the local daemon.
 `
 
+const whoamiTimeout = 3 * time.Second
+
 type whoamiOptions struct {
 	daemonAddr string
 	nodeRef    string
 	project    string
 	cwd        string
 	getenv     func(string) string
+	timeout    time.Duration
 }
 
 type whoamiDaemon struct {
@@ -53,6 +57,8 @@ type whoamiDaemon struct {
 type whoamiNode struct {
 	ID           string `json:"id,omitempty"`
 	ShortID      string `json:"short_id,omitempty"`
+	Ref          string `json:"ref,omitempty"`
+	Resolved     bool   `json:"resolved"`
 	Name         string `json:"name,omitempty"`
 	Platform     string `json:"platform,omitempty"`
 	Version      string `json:"version,omitempty"`
@@ -62,14 +68,14 @@ type whoamiNode struct {
 	Link         string `json:"link,omitempty"`
 	Via          string `json:"via,omitempty"`
 	Hops         uint32 `json:"hops,omitempty"`
-	Remote       bool   `json:"remote"`
+	Remote       *bool  `json:"remote,omitempty"`
 	TargetSource string `json:"target_source,omitempty"`
 }
 
 type whoamiSession struct {
 	ID              string `json:"id"`
 	Source          string `json:"source"`
-	Live            bool   `json:"live"`
+	Live            *bool  `json:"live,omitempty"`
 	NodeID          string `json:"node_id,omitempty"`
 	Agent           string `json:"agent,omitempty"`
 	Profile         string `json:"profile,omitempty"`
@@ -91,7 +97,7 @@ type whoamiProject struct {
 	Path       string `json:"path,omitempty"`
 	Source     string `json:"source,omitempty"`
 	CWD        string `json:"cwd,omitempty"`
-	Registered bool   `json:"registered"`
+	Registered *bool  `json:"registered,omitempty"`
 	ID         string `json:"id,omitempty"`
 	Name       string `json:"name,omitempty"`
 	Root       string `json:"root,omitempty"`
@@ -106,7 +112,10 @@ type whoamiReport struct {
 	LocalNode      *whoamiNode    `json:"local_node,omitempty"`
 	Session        *whoamiSession `json:"session,omitempty"`
 	Project        whoamiProject  `json:"project"`
+	Warnings       []string       `json:"warnings,omitempty"`
 }
+
+func boolPtr(v bool) *bool { return &v }
 
 func whoamiCmd(ctx context.Context, opts whoamiOptions, args []string, stdout, stderr io.Writer) error {
 	for _, a := range args {
@@ -135,10 +144,25 @@ func whoamiCmd(ctx context.Context, opts whoamiOptions, args []string, stdout, s
 		enc.SetIndent("", "  ")
 		return enc.Encode(report)
 	}
-	return renderWhoamiText(stdout, report)
+	if err := renderWhoamiText(stdout, report); err != nil {
+		return err
+	}
+	for _, warn := range report.Warnings {
+		if _, err := fmt.Fprintf(stderr, "warning: %s\n", protocol.PrintableLine(warn)); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func inspectWhoami(ctx context.Context, opts whoamiOptions) (whoamiReport, error) {
+	timeout := opts.timeout
+	if timeout <= 0 {
+		timeout = whoamiTimeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
 	getenv := opts.getenv
 	if getenv == nil {
 		getenv = os.Getenv
@@ -151,8 +175,9 @@ func inspectWhoami(ctx context.Context, opts whoamiOptions) (whoamiReport, error
 	homeDir, _ := config.Dir()
 	defaultSocket := daemonctl.IsDefaultSocket(opts.daemonAddr)
 	socketPath := opts.daemonAddr
+	var sockErr error
 	if socketPath == "" {
-		socketPath, _ = config.SocketPath("")
+		socketPath, sockErr = config.SocketPathFor("")
 	}
 
 	report := whoamiReport{
@@ -169,10 +194,8 @@ func inspectWhoami(ctx context.Context, opts whoamiOptions) (whoamiReport, error
 	}
 
 	if defaultSocket && homeDir != "" {
-		if pid, ok := daemonlock.LockPID(homeDir); ok {
+		if held, pid := daemonctl.LockStatus(homeDir); held {
 			report.Daemon.PID = pid
-			report.Daemon.Status = "starting"
-		} else if daemonlock.DirLockHeld(homeDir) {
 			report.Daemon.Status = "starting"
 		}
 	}
@@ -191,16 +214,24 @@ func inspectWhoami(ctx context.Context, opts whoamiOptions) (whoamiReport, error
 		}
 	}
 
-	dialCtx, dialCancel := context.WithTimeout(ctx, 2*time.Second)
-	c, dialErr := client.Dial(dialCtx, opts.daemonAddr)
-	dialCancel()
+	var (
+		c       *client.Client
+		dialErr error
+	)
+	if sockErr != nil {
+		dialErr = sockErr
+	} else if socketPath == "" {
+		dialErr = errors.New("daemon socket path unavailable")
+	} else {
+		c, dialErr = client.Dial(ctx, socketPath)
+	}
 
 	if dialErr != nil {
 		if !defaultSocket {
 			report.Daemon.Status = "unreachable"
 		}
 		report.Daemon.Error = dialErr.Error()
-		fillOfflineWhoami(&report, opts, getenv)
+		fillOfflineWhoami(&report, opts, defaultSocket)
 		return report, nil
 	}
 	defer c.Close()
@@ -217,86 +248,94 @@ func inspectWhoami(ctx context.Context, opts whoamiOptions) (whoamiReport, error
 		report.Daemon.Version = localProto.GetVersion()
 	}
 
-	nodes, _ := c.Nodes(ctx)
+	nodes, nodesErr := c.Nodes(ctx)
+	if nodesErr != nil {
+		report.Warnings = append(report.Warnings, fmt.Sprintf("list nodes failed: %v", nodesErr))
+	}
 	if len(nodes) == 0 && localProto != nil {
 		nodes = []*protocol.Node{localProto}
 	}
 
 	if report.Session != nil {
-		if sessions, err := c.Sessions(ctx); err == nil {
+		sessions, sessErr := c.Sessions(ctx)
+		if sessErr != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("list sessions failed: %v", sessErr))
+		} else {
+			var matched *protocol.SessionInfo
 			for _, s := range sessions {
 				if s.GetId() == report.Session.ID {
-					enrichWhoamiSession(report.Session, s)
+					matched = s
 					break
 				}
+			}
+			if matched != nil {
+				enrichWhoamiSession(report.Session, matched)
+			} else {
+				report.Session.Live = boolPtr(false)
 			}
 		}
 	}
 
-	targetProto, targetSource, err := resolveWhoamiTargetNode(localProto, nodes, opts.nodeRef, report.Session, getenv)
+	localNode := nodeToWhoami(localProto, false, "local")
+	targetProto, targetNode, warning, err := resolveWhoamiTargetNode(localProto, nodes, opts.nodeRef, nodesErr)
 	if err != nil {
 		return whoamiReport{}, err
 	}
+	if warning != "" {
+		report.Warnings = append(report.Warnings, warning)
+	}
 
-	localNode := nodeToWhoami(localProto, false, "local")
-	isRemote := targetProto != nil && localProto != nil && targetProto.GetId() != localProto.GetId()
-	targetNode := nodeToWhoami(targetProto, isRemote, targetSource)
 	report.Node = targetNode
-	if isRemote {
+	if targetNode != nil && (!targetNode.Resolved || (targetNode.Remote != nil && *targetNode.Remote)) {
 		report.LocalNode = localNode
 	}
-	report.ConnectionMode = classifyWhoamiConnectionMode(defaultSocket, localProto, targetProto)
+	if targetNode != nil && !targetNode.Resolved {
+		report.ConnectionMode = "unresolved"
+	} else {
+		report.ConnectionMode = classifyWhoamiConnectionMode(defaultSocket, localProto, targetProto)
+	}
 
-	resolveWhoamiProjectPath(&report.Project, opts.project, report.Session, getenv, isRemote)
-	if ws, err := c.Workspace(ctx); err == nil && ws != nil {
-		matchWorkspaceProject(&report.Project, ws.GetState(), targetNode, localNode)
+	isRemote := targetNode != nil && targetNode.Remote != nil && *targetNode.Remote
+	applyWhoamiProjectPath(&report.Project, opts.project, isRemote)
+
+	if targetNode == nil || targetNode.Resolved {
+		ws, wsErr := c.Workspace(ctx)
+		if wsErr != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("get workspace failed: %v", wsErr))
+		} else if ws != nil && report.Project.Path != "" {
+			matchWorkspaceProject(&report.Project, ws.GetState(), targetNode, localNode)
+		}
 	}
 	return report, nil
 }
 
-func fillOfflineWhoami(report *whoamiReport, opts whoamiOptions, getenv func(string) string) {
-	var cfgNodeID, cfgNodeName string
-	if cfg, err := config.Load(); err == nil && cfg != nil {
-		cfgNodeID = cfg.NodeID
-		cfgNodeName = cfg.Name
-	}
-
-	switch {
-	case strings.TrimSpace(opts.nodeRef) != "":
-		ref := strings.TrimSpace(opts.nodeRef)
+func fillOfflineWhoami(report *whoamiReport, opts whoamiOptions, defaultSocket bool) {
+	if ref := strings.TrimSpace(opts.nodeRef); ref != "" {
 		report.Node = &whoamiNode{
-			ID:           ref,
-			ShortID:      short(ref),
-			Remote:       cfgNodeID != "" && ref != cfgNodeID && ref != cfgNodeName,
+			Ref:          ref,
+			Resolved:     false,
 			TargetSource: "flag",
 		}
-	case strings.TrimSpace(getenv("AGENT_MAKO_NODE")) != "":
-		ref := strings.TrimSpace(getenv("AGENT_MAKO_NODE"))
-		report.Node = &whoamiNode{
-			ID:           ref,
-			ShortID:      short(ref),
-			Name:         matchNameIfSame(ref, cfgNodeID, cfgNodeName),
-			Remote:       cfgNodeID != "" && ref != cfgNodeID,
-			TargetSource: "env",
-		}
-	case cfgNodeID != "" || cfgNodeName != "":
-		report.Node = &whoamiNode{
-			ID:           cfgNodeID,
-			ShortID:      short(cfgNodeID),
-			Name:         cfgNodeName,
-			TargetSource: "config",
+	} else if defaultSocket {
+		nodeID, name, ok, err := config.ReadIdentity()
+		if err != nil {
+			report.Warnings = append(report.Warnings, fmt.Sprintf("read local config identity: %v", err))
+		} else if ok {
+			report.Node = &whoamiNode{
+				ID:           nodeID,
+				ShortID:      short(nodeID),
+				Name:         name,
+				Resolved:     true,
+				Remote:       boolPtr(false),
+				TargetSource: "config",
+			}
 		}
 	}
 
-	isRemote := report.Node != nil && report.Node.Remote
-	resolveWhoamiProjectPath(&report.Project, opts.project, report.Session, getenv, isRemote)
-}
-
-func matchNameIfSame(ref, cfgID, cfgName string) string {
-	if ref != "" && ref == cfgID {
-		return cfgName
-	}
-	return ""
+	// If an explicit -node flag is unresolved offline and -project looks like a
+	// remote path, clean it lexically instead of grounding it on the local host.
+	remote := report.Node != nil && !report.Node.Resolved && isRemoteAbsPath(strings.TrimSpace(opts.project))
+	applyWhoamiProjectPath(&report.Project, opts.project, remote)
 }
 
 func envSessionContext(getenv func(string) string) (id, source string) {
@@ -308,8 +347,13 @@ func envSessionContext(getenv func(string) string) (id, source string) {
 	return "", ""
 }
 
+func isLiveSessionState(state string) bool {
+	return state == protocol.StateStarting || state == protocol.StateRunning
+}
+
 func enrichWhoamiSession(dst *whoamiSession, info *protocol.SessionInfo) {
-	dst.Live = true
+	live := isLiveSessionState(info.GetState())
+	dst.Live = &live
 	dst.NodeID = cmp.Or(info.GetNodeId(), dst.NodeID)
 	dst.Agent = info.GetAgent()
 	dst.Profile = cmp.Or(info.GetProfile(), dst.Profile)
@@ -326,39 +370,43 @@ func enrichWhoamiSession(dst *whoamiSession, info *protocol.SessionInfo) {
 	}
 }
 
-func resolveWhoamiTargetNode(local *protocol.Node, nodes []*protocol.Node, nodeRef string, sess *whoamiSession, getenv func(string) string) (*protocol.Node, string, error) {
+func resolveWhoamiTargetNode(local *protocol.Node, nodes []*protocol.Node, nodeRef string, nodesErr error) (*protocol.Node, *whoamiNode, string, error) {
+	localID := local.GetId()
 	if ref := strings.TrimSpace(nodeRef); ref != "" {
-		if local != nil && ref == local.GetId() {
-			return local, "flag", nil
-		}
-		id, count := matchNode(nodes, ref)
+		id, count := resolveNodeRef(localID, nodes, ref)
 		switch {
 		case count == 1:
-			return findNodeProtoByID(nodes, id), "flag", nil
-		case count > 1:
-			return nil, "", fmt.Errorf("-node %q matches %d nodes, provide a longer ID prefix", ref, count)
-		default:
-			return nil, "", fmt.Errorf("unknown node %q", ref)
-		}
-	}
-	if sess != nil && sess.NodeID != "" {
-		if n := findNodeProtoByID(nodes, sess.NodeID); n != nil {
-			source := "env"
-			if sess.Live {
-				source = "session"
+			target := findNodeProtoByID(nodes, id)
+			if target == nil && id == localID {
+				target = local
 			}
-			return n, source, nil
+			isRemote := local != nil && target.GetId() != localID
+			return target, nodeToWhoami(target, isRemote, "flag"), "", nil
+		case count > 1:
+			return nil, nil, "", fmt.Errorf("-node %q names %d nodes; give more of its ID", ref, count)
+		default:
+			var warning string
+			if nodesErr == nil {
+				warning = fmt.Sprintf("unknown node %q", ref)
+			}
+			return nil, &whoamiNode{
+				Ref:          ref,
+				Resolved:     false,
+				TargetSource: "flag",
+			}, warning, nil
 		}
 	}
-	if ref := strings.TrimSpace(getenv("AGENT_MAKO_NODE")); ref != "" {
-		if id, count := matchNode(nodes, ref); count == 1 {
-			return findNodeProtoByID(nodes, id), "env", nil
-		}
+	target := findNodeProtoByID(nodes, localID)
+	if target == nil {
+		target = local
 	}
-	return local, "local", nil
+	return target, nodeToWhoami(target, false, "local"), "", nil
 }
 
 func findNodeProtoByID(nodes []*protocol.Node, id string) *protocol.Node {
+	if id == "" {
+		return nil
+	}
 	for _, n := range nodes {
 		if n.GetId() == id {
 			return n
@@ -374,6 +422,7 @@ func nodeToWhoami(n *protocol.Node, remote bool, targetSource string) *whoamiNod
 	return &whoamiNode{
 		ID:           n.GetId(),
 		ShortID:      short(n.GetId()),
+		Resolved:     true,
 		Name:         n.GetName(),
 		Platform:     n.Platform(),
 		Version:      n.GetVersion(),
@@ -383,7 +432,7 @@ func nodeToWhoami(n *protocol.Node, remote bool, targetSource string) *whoamiNod
 		Link:         n.GetLink(),
 		Via:          n.GetVia(),
 		Hops:         n.GetHops(),
-		Remote:       remote,
+		Remote:       boolPtr(remote),
 		TargetSource: targetSource,
 	}
 }
@@ -408,47 +457,41 @@ func classifyWhoamiConnectionMode(defaultSocket bool, local, target *protocol.No
 	return "mesh"
 }
 
-func resolveWhoamiProjectPath(dst *whoamiProject, flagProject string, sess *whoamiSession, getenv func(string) string, remote bool) {
-	var raw string
-	switch {
-	case strings.TrimSpace(flagProject) != "":
-		raw = strings.TrimSpace(flagProject)
-		dst.Source = "flag"
-	case strings.TrimSpace(getenv("AGENT_MAKO_PROJECT")) != "":
-		raw = strings.TrimSpace(getenv("AGENT_MAKO_PROJECT"))
-		dst.Source = "env"
-	case sess != nil && sess.Project != "":
-		raw = sess.Project
-		dst.Source = "session"
-	case dst.CWD != "":
-		raw = dst.CWD
-		dst.Source = "cwd"
-	}
-	if raw == "" {
+func applyWhoamiProjectPath(dst *whoamiProject, flagProject string, remote bool) {
+	resolved, source, err := resolveProjectPath(flagProject, dst.CWD, remote)
+	if err != nil {
+		raw := strings.TrimSpace(flagProject)
+		if raw != "" {
+			dst.Source = "flag"
+			dst.Path = filepath.Clean(raw)
+		} else if dst.CWD != "" {
+			dst.Source = "cwd"
+			dst.Path = filepath.Clean(dst.CWD)
+		}
 		return
 	}
-	if remote && strings.HasPrefix(raw, "/") {
-		dst.Path = filepath.ToSlash(filepath.Clean(raw))
-		return
-	}
-	if abs, err := filepath.Abs(expandHome(raw)); err == nil {
-		dst.Path = filepath.Clean(abs)
-	} else {
-		dst.Path = filepath.Clean(raw)
-	}
+	dst.Path = resolved
+	dst.Source = source
 }
 
 func matchWorkspaceProject(dst *whoamiProject, st *protocol.WorkspaceState, target, local *whoamiNode) {
-	if st == nil || dst.Path == "" {
+	if dst.Path == "" {
+		return
+	}
+	dst.Registered = boolPtr(false)
+	if st == nil {
 		return
 	}
 	nodeID := ""
 	if target != nil {
+		if !target.Resolved {
+			return
+		}
 		nodeID = target.ID
 	} else if local != nil {
 		nodeID = local.ID
 	}
-	isRemote := target != nil && target.Remote
+	isRemote := target != nil && target.Remote != nil && *target.Remote
 	candidate := dst.Path
 	if !isRemote {
 		candidate = cleanLocalPath(dst.Path)
@@ -465,24 +508,32 @@ func matchWorkspaceProject(dst *whoamiProject, st *protocol.WorkspaceState, targ
 				if nodeID != "" && locNode != "" && locNode != nodeID {
 					continue
 				}
-				rootPath := locPath
-				if !isRemote {
-					rootPath = cleanLocalPath(locPath)
+				var (
+					matched bool
+					rootLen int
+				)
+				if isRemote {
+					matched = remotePathWithinRoot(candidate, locPath)
+					canonRoot, _ := canonicalRemotePath(locPath)
+					rootLen = len(canonRoot)
 				} else {
-					rootPath = cleanRemotePath(locPath)
+					rootPath := cleanLocalPath(locPath)
+					matched = localPathWithinRoot(candidate, rootPath)
+					rootLen = len(rootPath)
 				}
-				if !pathWithinRoot(candidate, rootPath, isRemote) {
+				if !matched || rootLen <= bestLen {
 					continue
 				}
-				if len(rootPath) <= bestLen {
-					continue
-				}
-				bestLen = len(rootPath)
+				bestLen = rootLen
 				name := p.GetName().GetValue()
 				if name == "" {
-					name = filepath.Base(locPath)
+					if isRemote {
+						name = remoteBase(locPath)
+					} else {
+						name = filepath.Base(locPath)
+					}
 				}
-				dst.Registered = true
+				dst.Registered = boolPtr(true)
 				dst.ID = p.GetId()
 				dst.Name = name
 				dst.Root = locPath
@@ -493,25 +544,102 @@ func matchWorkspaceProject(dst *whoamiProject, st *protocol.WorkspaceState, targ
 	}
 }
 
-func cleanRemotePath(p string) string {
-	if strings.HasPrefix(p, "/") {
-		return strings.TrimSuffix(filepath.ToSlash(filepath.Clean(p)), "/")
-	}
-	return filepath.Clean(p)
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
 }
 
-func pathWithinRoot(candidate, root string, remote bool) bool {
-	if remote && strings.HasPrefix(candidate, "/") && strings.HasPrefix(root, "/") {
-		c := cleanRemotePath(candidate)
-		r := cleanRemotePath(root)
-		if c == r {
-			return true
-		}
-		if r == "" {
-			return strings.HasPrefix(c, "/")
-		}
-		return strings.HasPrefix(c, r+"/")
+func isWindowsDrivePath(p string) bool {
+	return len(p) >= 2 && isASCIIAlpha(p[0]) && p[1] == ':'
+}
+
+func isWindowsUNCPath(p string) bool {
+	return len(p) >= 2 && p[0] == '\\' && p[1] == '\\'
+}
+
+func isRemoteAbsPath(p string) bool {
+	if strings.HasPrefix(p, "/") {
+		return true
 	}
+	if isWindowsUNCPath(p) {
+		return true
+	}
+	return len(p) >= 3 && isWindowsDrivePath(p) && (p[2] == '\\' || p[2] == '/')
+}
+
+func canonicalRemotePath(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	if isWindowsDrivePath(p) {
+		s := strings.ReplaceAll(p, `\`, `/`)
+		drive := strings.ToUpper(s[:2])
+		rest := s[2:]
+		if rest == "" {
+			return drive, true
+		}
+		return drive + path.Clean(rest), true
+	}
+	if isWindowsUNCPath(p) {
+		s := strings.ReplaceAll(p, `\`, `/`)
+		trimmed := strings.TrimLeft(s, "/")
+		if trimmed == "" {
+			return "//", true
+		}
+		return "//" + strings.TrimPrefix(path.Clean("/"+trimmed), "/"), true
+	}
+	if strings.HasPrefix(p, "/") {
+		return path.Clean(p), false
+	}
+	if strings.Contains(p, `\`) {
+		return path.Clean(strings.ReplaceAll(p, `\`, `/`)), true
+	}
+	return path.Clean(p), false
+}
+
+func cleanRemotePath(p string) string {
+	canon, win := canonicalRemotePath(p)
+	if canon == "" {
+		return ""
+	}
+	if win && strings.Contains(p, `\`) {
+		return strings.ReplaceAll(canon, `/`, `\`)
+	}
+	return canon
+}
+
+func remotePathWithinRoot(candidate, root string) bool {
+	c, cWin := canonicalRemotePath(candidate)
+	r, rWin := canonicalRemotePath(root)
+	if c == "" || r == "" {
+		return false
+	}
+	if isRemoteAbsPath(candidate) != isRemoteAbsPath(root) {
+		return false
+	}
+	if c == r {
+		return true
+	}
+	if r == "/" {
+		return !cWin && strings.HasPrefix(c, "/") && !strings.HasPrefix(c, "//")
+	}
+	if rWin && len(r) == 3 && r[1] == ':' && r[2] == '/' {
+		return strings.HasPrefix(c, r)
+	}
+	if r == "//" {
+		return strings.HasPrefix(c, "//") && len(c) > 2
+	}
+	return strings.HasPrefix(c, r+"/")
+}
+
+func remoteBase(p string) string {
+	canon, _ := canonicalRemotePath(p)
+	if canon == "" {
+		return ""
+	}
+	return path.Base(canon)
+}
+
+func localPathWithinRoot(candidate, root string) bool {
 	if candidate == root {
 		return true
 	}
@@ -522,9 +650,16 @@ func pathWithinRoot(candidate, root string, remote bool) bool {
 	return rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+func pathWithinRoot(candidate, root string, remote bool) bool {
+	if remote {
+		return remotePathWithinRoot(candidate, root)
+	}
+	return localPathWithinRoot(candidate, root)
+}
+
 func renderWhoamiText(w io.Writer, r whoamiReport) error {
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintf(tw, "connection:\t%s\n", r.ConnectionMode)
+	fmt.Fprintf(tw, "connection:\t%s\n", protocol.PrintableLine(r.ConnectionMode))
 	daemonSummary := r.Daemon.Status
 	if r.Daemon.Connected {
 		daemonSummary = fmt.Sprintf("running (%s)", r.Daemon.Mode)
@@ -532,15 +667,15 @@ func renderWhoamiText(w io.Writer, r whoamiReport) error {
 	if r.Daemon.PID > 0 {
 		daemonSummary += fmt.Sprintf(" [pid %d]", r.Daemon.PID)
 	}
-	fmt.Fprintf(tw, "daemon:\t%s\n", daemonSummary)
+	fmt.Fprintf(tw, "daemon:\t%s\n", protocol.PrintableLine(daemonSummary))
 	if r.Daemon.Socket != "" {
-		fmt.Fprintf(tw, "socket:\t%s\n", r.Daemon.Socket)
+		fmt.Fprintf(tw, "socket:\t%s\n", protocol.PrintableLine(r.Daemon.Socket))
 	}
 	if r.Daemon.Home != "" {
-		fmt.Fprintf(tw, "home:\t%s\n", r.Daemon.Home)
+		fmt.Fprintf(tw, "home:\t%s\n", protocol.PrintableLine(r.Daemon.Home))
 	}
 	if r.Daemon.Error != "" {
-		fmt.Fprintf(tw, "daemon_error:\t%s\n", protocol.Printable(r.Daemon.Error))
+		fmt.Fprintf(tw, "daemon_error:\t%s\n", protocol.PrintableLine(r.Daemon.Error))
 	}
 
 	if r.Node != nil {
@@ -558,8 +693,10 @@ func renderWhoamiText(w io.Writer, r whoamiReport) error {
 		}
 		if r.Session.State != "" {
 			details = append(details, r.Session.State)
-		} else if !r.Session.Live {
+		} else if r.Session.Live != nil && !*r.Session.Live {
 			details = append(details, "not active on daemon")
+		} else if r.Session.Live == nil {
+			details = append(details, "status unknown")
 		}
 		if r.Session.Name != "" {
 			details = append(details, fmt.Sprintf("name=%s", r.Session.Name))
@@ -567,34 +704,49 @@ func renderWhoamiText(w io.Writer, r whoamiReport) error {
 		if r.Session.Branch != "" {
 			details = append(details, fmt.Sprintf("branch=%s", r.Session.Branch))
 		}
+		if r.Session.NodeID != "" && (r.Node == nil || r.Session.NodeID != r.Node.ID) {
+			details = append(details, fmt.Sprintf("node=%s", short(r.Session.NodeID)))
+		}
+		if r.Session.Project != "" && r.Session.Project != r.Project.Path {
+			details = append(details, fmt.Sprintf("project=%s", r.Session.Project))
+		}
 		if len(details) > 0 {
 			label = fmt.Sprintf("%s (%s)", label, strings.Join(details, ", "))
 		}
-		fmt.Fprintf(tw, "session:\t%s\n", protocol.Printable(label))
+		fmt.Fprintf(tw, "session:\t%s\n", protocol.PrintableLine(label))
 	} else {
 		fmt.Fprintf(tw, "session:\tnone\n")
 	}
 
 	if r.Project.Path != "" {
-		label := r.Project.Path
 		var details []string
 		if r.Project.Name != "" {
 			details = append(details, r.Project.Name)
 		}
-		if r.Project.Registered {
-			details = append(details, "registered")
-		} else {
-			details = append(details, "unregistered")
+		if r.Project.Registered != nil {
+			if *r.Project.Registered {
+				details = append(details, "registered")
+			} else {
+				details = append(details, "unregistered")
+			}
 		}
 		if r.Project.Source != "" {
 			details = append(details, "via "+r.Project.Source)
 		}
-		fmt.Fprintf(tw, "project:\t%s (%s)\n", protocol.Printable(label), strings.Join(details, ", "))
+		line := r.Project.Path
+		if len(details) > 0 {
+			line = fmt.Sprintf("%s (%s)", line, strings.Join(details, ", "))
+		}
+		fmt.Fprintf(tw, "project:\t%s\n", protocol.PrintableLine(line))
 	}
 	return tw.Flush()
 }
 
 func formatWhoamiNode(n *whoamiNode) string {
+	if !n.Resolved {
+		ref := cmp.Or(n.Ref, n.ID, n.Name)
+		return protocol.PrintableLine(fmt.Sprintf("%s (unresolved)", ref))
+	}
 	var base string
 	switch {
 	case n.Name != "" && n.ID != "":
@@ -618,7 +770,7 @@ func formatWhoamiNode(n *whoamiNode) string {
 		details = append(details, "via "+short(n.Via))
 	}
 	if len(details) > 0 {
-		return protocol.Printable(fmt.Sprintf("%s [%s]", base, strings.Join(details, ", ")))
+		return protocol.PrintableLine(fmt.Sprintf("%s [%s]", base, strings.Join(details, ", ")))
 	}
-	return protocol.Printable(base)
+	return protocol.PrintableLine(base)
 }

@@ -204,6 +204,9 @@ func main() {
 }
 
 func run(args []string, daemonAddr string, autoStart bool, nodeID, project string, useWorktree bool, branch string, setupSync bool, devices []string) error {
+	if args[0] == "__complete" {
+		return completeCmd(args[1:], os.Stdout)
+	}
 	if args[0] == "completion" {
 		return completionCmd(args[1:], os.Stdout)
 	}
@@ -296,20 +299,26 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	case "access":
 		return access(ctx, c, &protocol.Access{})
 	case "request", "allow", "deny":
-		if len(args) < 2 {
-			return fmt.Errorf("%s needs a node", args[0])
+		var nodeRef, note string
+		var owner bool
+		if args[0] == "allow" {
+			var err error
+			nodeRef, owner, note, err = parseAllowArgs(args[1:])
+			if err != nil {
+				return err
+			}
+		} else {
+			if len(args) < 2 {
+				return fmt.Errorf("%s needs a node", args[0])
+			}
+			nodeRef = args[1]
+			note = strings.Join(args[2:], " ")
 		}
-		node, err := findNode(ctx, c, args[1])
+		node, err := findNode(ctx, c, nodeRef)
 		if err != nil {
 			return err
 		}
-		req := &protocol.Access{Op: args[0], NodeId: node}
-		rest := args[2:]
-		if args[0] == "allow" && len(rest) > 0 && rest[0] == "-owner" {
-			req.Owner, rest = true, rest[1:]
-		}
-		req.Note = strings.Join(rest, " ")
-		return access(ctx, c, req)
+		return access(ctx, c, &protocol.Access{Op: args[0], NodeId: node, Owner: owner, Note: note})
 	case "pair":
 		info, err := c.Access(ctx, &protocol.Access{Op: "pair"})
 		if err != nil {
@@ -370,6 +379,30 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	default:
 		return fmt.Errorf("unknown command %q", args[0])
 	}
+}
+
+func parseAllowArgs(args []string) (node string, owner bool, note string, err error) {
+	fs := flag.NewFlagSet("allow", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	ownerFlag := fs.Bool("owner", false, "trust the SSH key vouching for the node")
+	flagArgs := args
+	var tail []string
+	for i, a := range args {
+		if a == "--" {
+			flagArgs = args[:i]
+			tail = args[i+1:]
+			break
+		}
+	}
+	pos, err := parseInterleaved(fs, flagArgs)
+	if err != nil {
+		return "", false, "", err
+	}
+	pos = append(pos, tail...)
+	if len(pos) == 0 {
+		return "", false, "", fmt.Errorf("allow needs a node")
+	}
+	return pos[0], *ownerFlag, strings.Join(pos[1:], " "), nil
 }
 
 func dialOrStartDaemon(ctx context.Context, daemonAddr string, autoStart bool, stderr io.Writer) (*client.Client, error) {
@@ -502,14 +535,18 @@ func matchNode(nodes []*protocol.Node, ref string) (string, int) {
 		return "", 0
 	}
 	for _, n := range nodes {
-		if n.GetId() == ref {
-			return n.GetId(), 1
+		if id := n.GetId(); id != "" && id == ref {
+			return id, 1
 		}
 	}
 	var byName []string
+	seenName := make(map[string]struct{})
 	for _, n := range nodes {
-		if n.GetName() == ref {
-			byName = append(byName, n.GetId())
+		if id := n.GetId(); id != "" && n.GetName() == ref {
+			if _, ok := seenName[id]; !ok {
+				seenName[id] = struct{}{}
+				byName = append(byName, id)
+			}
 		}
 	}
 	if len(byName) == 1 {
@@ -519,9 +556,13 @@ func matchNode(nodes []*protocol.Node, ref string) (string, int) {
 		return "", len(byName)
 	}
 	var found []string
+	seenPrefix := make(map[string]struct{})
 	for _, n := range nodes {
-		if strings.HasPrefix(n.GetId(), ref) {
-			found = append(found, n.GetId())
+		if id := n.GetId(); id != "" && strings.HasPrefix(id, ref) {
+			if _, ok := seenPrefix[id]; !ok {
+				seenPrefix[id] = struct{}{}
+				found = append(found, id)
+			}
 		}
 	}
 	if len(found) == 1 {
@@ -530,18 +571,32 @@ func matchNode(nodes []*protocol.Node, ref string) (string, int) {
 	return "", len(found)
 }
 
+// resolveNodeRef resolves a -node reference against localID and nodes: exact
+// localID match first, then matchNode (exact ID, unique exact name, unique ID
+// prefix). Empty ref returns ("", 0).
+func resolveNodeRef(localID string, nodes []*protocol.Node, ref string) (id string, matches int) {
+	if ref == "" {
+		return "", 0
+	}
+	if localID != "" && ref == localID {
+		return localID, 1
+	}
+	return matchNode(nodes, ref)
+}
+
 // resolveNode is the node ID -node names. A short ID or a name is read as
 // findNode reads one; a reference no node matches goes to the daemon as
 // given, which says it knows no such node.
 func resolveNode(ctx context.Context, c *client.Client, ref string) (string, error) {
-	if ref == "" || ref == c.Node().GetId() {
+	localID := c.Node().GetId()
+	if ref == "" || (localID != "" && ref == localID) {
 		return ref, nil
 	}
 	nodes, err := c.Nodes(ctx)
 	if err != nil {
 		return "", err
 	}
-	id, n := matchNode(nodes, ref)
+	id, n := resolveNodeRef(localID, nodes, ref)
 	switch {
 	case n == 1:
 		return id, nil
@@ -677,6 +732,38 @@ func listSessions(ctx context.Context, c *client.Client) error {
 	return nil
 }
 
+// resolveProjectPath resolves the target project directory following `mako run`
+// precedence: explicit -project flag, falling back to cwd (or os.Getwd when
+// cwd is empty). For local targets it expands a leading ~ and returns a
+// cleaned absolute path; for remote targets it cleans lexically without
+// resolving against the local filesystem.
+func resolveProjectPath(flagProject, cwd string, remote bool) (path, source string, err error) {
+	raw := strings.TrimSpace(flagProject)
+	if raw != "" {
+		source = "flag"
+	} else {
+		raw = cwd
+		if raw == "" {
+			raw, err = os.Getwd()
+			if err != nil {
+				return "", "", err
+			}
+		}
+		source = "cwd"
+	}
+	if raw == "" {
+		return "", "", nil
+	}
+	if remote && (source == "flag" || isRemoteAbsPath(raw)) {
+		return cleanRemotePath(raw), source, nil
+	}
+	abs, err := filepath.Abs(expandHome(raw))
+	if err != nil {
+		return "", "", err
+	}
+	return filepath.Clean(abs), source, nil
+}
+
 func runAgent(ctx context.Context, c *client.Client, nodeID, project string, useWorktree bool, branch string, setupSync bool, target string, extra, devices []string) error {
 	agent, profile := agentspec.SplitTarget(target)
 	// "mako run <agent> -- args" separates agent arguments; the separator
@@ -684,14 +771,8 @@ func runAgent(ctx context.Context, c *client.Client, nodeID, project string, use
 	if len(extra) > 0 && extra[0] == "--" {
 		extra = extra[1:]
 	}
-	if project == "" {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return err
-		}
-		project = cwd
-	}
-	abs, err := filepath.Abs(project)
+	isRemote := nodeID != "" && c.Node() != nil && nodeID != c.Node().GetId()
+	abs, _, err := resolveProjectPath(project, "", isRemote)
 	if err != nil {
 		return err
 	}

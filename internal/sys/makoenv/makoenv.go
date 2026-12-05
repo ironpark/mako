@@ -52,14 +52,9 @@ func Path() (string, error) {
 // sun_path holds 104 bytes), with room for a socket's name.
 const maxSocketPath = 100 - len("/daemon.sock")
 
-// RunDir is where the daemon whose configuration directory is dir keeps
-// what lives as long as it runs: its sockets and its sessions' MCP
-// configurations. It is run in dir, or where that is too long for a
-// socket's path, a folder of this user's named after dir in /tmp on desktop
-// Unix (so GUI, CLI, and non-interactive SSH clients always compute the same
-// socket path regardless of $TMPDIR) or os.TempDir() on Windows/mobile.
-// Only this user may enter it. Empty dir is Dir.
-func RunDir(dir string) (string, error) {
+// RunDirPath returns the path of the daemon's runtime directory for dir
+// without creating or modifying any directories on disk. Empty dir is Dir.
+func RunDirPath(dir string) (string, error) {
 	if dir == "" {
 		var err error
 		if dir, err = Dir(); err != nil {
@@ -76,6 +71,21 @@ func RunDir(dir string) (string, error) {
 		} else {
 			run = filepath.Join("/tmp", name)
 		}
+	}
+	return run, nil
+}
+
+// RunDir is where the daemon whose configuration directory is dir keeps
+// what lives as long as it runs: its sockets and its sessions' MCP
+// configurations. It is run in dir, or where that is too long for a
+// socket's path, a folder of this user's named after dir in /tmp on desktop
+// Unix (so GUI, CLI, and non-interactive SSH clients always compute the same
+// socket path regardless of $TMPDIR) or os.TempDir() on Windows/mobile.
+// Only this user may enter it. Empty dir is Dir.
+func RunDir(dir string) (string, error) {
+	run, err := RunDirPath(dir)
+	if err != nil {
+		return "", err
 	}
 	if err := ensureSecureDir(run, "run dir"); err != nil {
 		return "", err
@@ -122,6 +132,16 @@ func IsSecureExistingDir(dir string) bool {
 		return false
 	}
 	return isSecureExistingDir(dir)
+}
+
+// SocketPathFor returns the daemon socket path for dir without creating any
+// directories on disk. Empty dir is Dir.
+func SocketPathFor(dir string) (string, error) {
+	run, err := RunDirPath(dir)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(run, "daemon.sock"), nil
 }
 
 // SocketPath is the socket the daemon whose configuration directory is

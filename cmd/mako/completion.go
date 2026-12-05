@@ -1,6 +1,8 @@
 package main
 
 import (
+	"cmp"
+	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -20,32 +22,81 @@ Supported shells:
   nushell     mako completion nushell | save -f ~/.cache/mako/completions.nu
 `
 
+type completionDirective string
+
+const (
+	directiveNone  completionDirective = "#none"
+	directiveFiles completionDirective = "#files"
+	directiveDirs  completionDirective = "#dirs"
+	// Inline path directives complete the value following the first equals sign.
+	directiveInlineFiles completionDirective = "#files="
+	directiveInlineDirs  completionDirective = "#dirs="
+)
+
+type completionItem struct {
+	Value       string
+	Description string
+}
+
+type completionResult struct {
+	Directive completionDirective
+	Items     []completionItem
+}
+
+type valueSpec struct {
+	Directive completionDirective
+	Choices   []completionItem
+}
+
 type cliFlagSpec struct {
 	Name       string // without leading dash, for example "daemon"
 	ValueName  string // empty for boolean flags
 	Summary    string
-	DoubleDash bool // emit --name instead of -name in completion candidates
+	DoubleDash bool      // emit --name instead of -name in completion candidates
+	Repeatable bool      // flag may be passed multiple times
+	Value      valueSpec // value completion behavior when ValueName != ""
+}
+
+type cliArgSpec struct {
+	Name     string
+	Value    valueSpec
+	Variadic bool // applies to this positional index and all following indices
 }
 
 type cliCommandSpec struct {
 	Name        string
+	Aliases     []string // accepted when typed in prev tokens without duplicating suggestions
 	Summary     string
 	Flags       []cliFlagSpec
+	Interleaved bool // accepts flags after positional arguments
 	Subcommands []cliCommandSpec
-	Values      []string // static positional completions, for example shell names
+	Args        []cliArgSpec
 }
 
 var completionShells = []string{"bash", "zsh", "fish", "powershell", "nushell"}
 
+var completionShellChoices = []completionItem{
+	{Value: "bash", Description: "Bash completion script"},
+	{Value: "zsh", Description: "Zsh completion script"},
+	{Value: "fish", Description: "Fish completion script"},
+	{Value: "powershell", Description: "PowerShell completion script"},
+	{Value: "nushell", Description: "Nushell completion script"},
+}
+
+var (
+	fileValue = valueSpec{Directive: directiveFiles}
+	dirValue  = valueSpec{Directive: directiveDirs}
+)
+
 var cliGlobalFlags = []cliFlagSpec{
-	{Name: "daemon", ValueName: "path", Summary: "Daemon socket path"},
+	{Name: "daemon", ValueName: "path", Summary: "Daemon socket path", Value: fileValue},
 	{Name: "no-autostart", Summary: "Do not start the local daemon automatically"},
 	{Name: "node", ValueName: "id", Summary: "Target node ID or name"},
-	{Name: "project", ValueName: "dir", Summary: "Working directory for a new session"},
+	{Name: "project", ValueName: "dir", Summary: "Working directory for a new session", Value: dirValue},
 	{Name: "worktree", Summary: "Start the run session in a new git worktree"},
 	{Name: "branch", ValueName: "name", Summary: "Branch name for the new worktree"},
 	{Name: "setup-sync", Summary: "Wait for worktree setup_cmd completion"},
-	{Name: "device", ValueName: "dev", Summary: "Borrow a device for the session"},
+	{Name: "device", ValueName: "dev", Summary: "Borrow a device for the session", Repeatable: true},
 }
 
 var cliCommandCatalog = []cliCommandSpec{
@@ -60,40 +111,67 @@ var cliCommandCatalog = []cliCommandSpec{
 			{Name: "branch", ValueName: "name", Summary: "Branch name for the new worktree"},
 			{Name: "setup-sync", Summary: "Wait for worktree setup_cmd completion"},
 		},
+		Args: []cliArgSpec{
+			{Name: "agent"},
+		},
 	},
-	{Name: "attach", Summary: "Attach to a running session"},
 	{
-		Name:    "resume",
-		Summary: "Restart an exited or stopped session in place",
+		Name:    "attach",
+		Summary: "Attach to a running session",
+		Args:    []cliArgSpec{{Name: "session-id"}},
+	},
+	{
+		Name:        "resume",
+		Summary:     "Restart an exited or stopped session in place",
+		Interleaved: true,
 		Flags: []cliFlagSpec{
 			{Name: "attach", Summary: "Attach to the resumed session"},
 		},
+		Args: []cliArgSpec{{Name: "session-id"}},
 	},
 	{
 		Name:    "worktree",
 		Summary: "Manage session git worktrees",
 		Subcommands: []cliCommandSpec{
 			{
-				Name:    "promote",
-				Summary: "Move a session from the main checkout into a new worktree",
+				Name:        "promote",
+				Summary:     "Move a session from the main checkout into a new worktree",
+				Interleaved: true,
 				Flags: []cliFlagSpec{
 					{Name: "branch", ValueName: "name", Summary: "Branch name for the new worktree"},
 					{Name: "base", ValueName: "branch", Summary: "Base branch for the new worktree"},
 					{Name: "keep-main", Summary: "Keep local changes in the main checkout"},
 					{Name: "setup-sync", Summary: "Wait for worktree setup_cmd completion"},
 				},
+				Args: []cliArgSpec{{Name: "session-id"}},
 			},
 		},
 	},
-	{Name: "kill", Summary: "Terminate a session"},
-	{Name: "rename", Summary: "Rename a session"},
+	{
+		Name:    "kill",
+		Summary: "Terminate a session",
+		Args:    []cliArgSpec{{Name: "session-id"}},
+	},
+	{
+		Name:    "rename",
+		Summary: "Rename a session",
+		Args:    []cliArgSpec{{Name: "session-id"}, {Name: "name"}},
+	},
 	{
 		Name:    "goal",
 		Summary: "View, set, or clear a session goal",
-		Subcommands: []cliCommandSpec{
-			{Name: "set", Summary: "Set a session goal"},
-			{Name: "edit", Summary: "Edit a session goal"},
-			{Name: "clear", Summary: "Clear a session goal"},
+		Args: []cliArgSpec{
+			{Name: "session-id"},
+			{
+				Name: "action",
+				Value: valueSpec{
+					Choices: []completionItem{
+						{Value: "set", Description: "Set a session goal"},
+						{Value: "edit", Description: "Edit a session goal"},
+						{Value: "clear", Description: "Clear a session goal"},
+					},
+				},
+			},
 		},
 	},
 	{Name: "agents", Summary: "List agents and profiles this node can launch"},
@@ -107,7 +185,12 @@ var cliCommandCatalog = []cliCommandSpec{
 	{
 		Name:    "completion",
 		Summary: "Generate shell completion scripts",
-		Values:  completionShells,
+		Args: []cliArgSpec{
+			{
+				Name:  "shell",
+				Value: valueSpec{Choices: completionShellChoices},
+			},
+		},
 	},
 	{
 		Name:    "daemon",
@@ -145,30 +228,59 @@ var cliCommandCatalog = []cliCommandSpec{
 		Summary: "List and configure workspace projects",
 		Subcommands: []cliCommandSpec{
 			{
-				Name:    "list",
-				Summary: "List workspace projects",
+				Name:        "list",
+				Summary:     "List workspace projects",
+				Interleaved: true,
 				Flags: []cliFlagSpec{
 					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
 			},
 			{
-				Name:    "add",
-				Summary: "Add a local folder or clone a Git URL as a project",
+				Name:        "ls",
+				Summary:     "List workspace projects",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+			},
+			{
+				Name:        "add",
+				Summary:     "Add a local folder or clone a Git URL as a project",
+				Interleaved: true,
 				Flags: []cliFlagSpec{
 					{Name: "name", ValueName: "name", Summary: "Project display name"},
-					{Name: "dir", ValueName: "path", Summary: "Base directory for Git clone"},
+					{Name: "dir", ValueName: "path", Summary: "Base directory for Git clone", Value: dirValue},
 					{Name: "folder", ValueName: "name", Summary: "Subfolder name for Git clone"},
 					{Name: "space", ValueName: "space", Summary: "Target space ID or name"},
 					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
+				Args: []cliArgSpec{
+					{Name: "path|git-url", Value: dirValue},
 				},
 			},
 			{
 				Name:    "dirs",
 				Summary: "List or configure default project directories",
+				Flags: []cliFlagSpec{
+					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
+				},
 				Subcommands: []cliCommandSpec{
-					{Name: "add", Summary: "Add default project directories"},
-					{Name: "remove", Summary: "Remove default project directories"},
-					{Name: "default", Summary: "Set the default project directory"},
+					{
+						Name:    "add",
+						Summary: "Add default project directories",
+						Args:    []cliArgSpec{{Name: "path", Value: dirValue, Variadic: true}},
+					},
+					{
+						Name:    "remove",
+						Aliases: []string{"rm"},
+						Summary: "Remove a default project directory",
+						Args:    []cliArgSpec{{Name: "path", Value: dirValue}},
+					},
+					{
+						Name:    "default",
+						Summary: "Set the default project directory",
+						Args:    []cliArgSpec{{Name: "path", Value: dirValue}},
+					},
 				},
 			},
 		},
@@ -177,29 +289,41 @@ var cliCommandCatalog = []cliCommandSpec{
 		Name:    "routines",
 		Summary: "Manage scheduled and event-triggered agent routines",
 		Subcommands: []cliCommandSpec{
-			{Name: "list", Summary: "List configured routines"},
+			{Name: "list", Aliases: []string{"ls"}, Summary: "List configured routines"},
 			{
 				Name:    "add",
 				Summary: "Add a scheduled or Forge-triggered routine",
 				Flags: []cliFlagSpec{
 					{Name: "name", ValueName: "name", Summary: "Routine name"},
-					{Name: "project", ValueName: "dir", Summary: "Project directory"},
+					{Name: "project", ValueName: "dir", Summary: "Project directory", Value: dirValue},
 					{Name: "agent", ValueName: "target", Summary: "Agent or agent:profile target"},
 					{Name: "schedule", ValueName: "cron", Summary: "Cron schedule expression"},
-					{Name: "trigger", ValueName: "event", Summary: "Trigger event name"},
+					{
+						Name:      "trigger",
+						ValueName: "event",
+						Summary:   "Trigger event name",
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "cron", Description: "Scheduled cron trigger"},
+								{Value: "forge_pr_opened", Description: "Forge pull request opened trigger"},
+								{Value: "forge_ci_failed", Description: "Forge CI failed trigger"},
+							},
+						},
+					},
 					{Name: "prompt", ValueName: "text", Summary: "Prompt text"},
 					{Name: "worktree", Summary: "Run in a new git worktree"},
 					{Name: "branch-prefix", ValueName: "prefix", Summary: "Branch prefix for worktree runs"},
+					{Name: "disabled", Summary: "Create the routine disabled"},
 					{Name: "allow-external", Summary: "Allow triggers from external forks"},
 					{Name: "max-concurrent", ValueName: "count", Summary: "Maximum concurrent runs"},
 					{Name: "max-per-poll", ValueName: "count", Summary: "Maximum runs per poll"},
 					{Name: "cooldown", ValueName: "duration", Summary: "Cooldown duration"},
 				},
 			},
-			{Name: "remove", Summary: "Remove a routine"},
-			{Name: "enable", Summary: "Enable a routine"},
-			{Name: "disable", Summary: "Disable a routine"},
-			{Name: "run", Summary: "Run a routine immediately"},
+			{Name: "remove", Aliases: []string{"rm"}, Summary: "Remove a routine", Args: []cliArgSpec{{Name: "id|name"}}},
+			{Name: "enable", Summary: "Enable a routine", Args: []cliArgSpec{{Name: "id|name"}}},
+			{Name: "disable", Summary: "Disable a routine", Args: []cliArgSpec{{Name: "id|name"}}},
+			{Name: "run", Summary: "Run a routine immediately", Args: []cliArgSpec{{Name: "id|name"}}},
 			{
 				Name:    "history",
 				Summary: "Show recent routine runs",
@@ -213,7 +337,7 @@ var cliCommandCatalog = []cliCommandSpec{
 		Name:    "ssh",
 		Summary: "Manage remote SSH hosts",
 		Subcommands: []cliCommandSpec{
-			{Name: "list", Summary: "List configured SSH hosts"},
+			{Name: "list", Aliases: []string{"ls"}, Summary: "List configured SSH hosts"},
 			{
 				Name:    "add",
 				Summary: "Add a remote SSH host",
@@ -221,62 +345,78 @@ var cliCommandCatalog = []cliCommandSpec{
 					{Name: "name", ValueName: "name", Summary: "Display name"},
 					{Name: "user", ValueName: "user", Summary: "SSH username"},
 					{Name: "port", ValueName: "port", Summary: "SSH port"},
-					{Name: "key", ValueName: "path", Summary: "SSH identity file"},
+					{Name: "key", ValueName: "path", Summary: "SSH identity file", Value: fileValue},
 					{Name: "jump", ValueName: "host", Summary: "SSH jump host"},
 					{Name: "dir", ValueName: "path", Summary: "Default remote directory"},
-					{Name: "mode", ValueName: "mode", Summary: "Connection mode (auto, daemon, direct)"},
+					{
+						Name:      "mode",
+						ValueName: "mode",
+						Summary:   "Connection mode (auto, daemon, direct)",
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "auto", Description: "Prefer remote makod and fall back to direct SSH"},
+								{Value: "daemon", Description: "Connect to remote makod"},
+								{Value: "direct", Description: "Direct SSH without remote makod"},
+							},
+						},
+					},
+					{Name: "remote-binary", ValueName: "path", Summary: "Path to makod on the remote host"},
 				},
+				Args: []cliArgSpec{{Name: "host"}},
 			},
-			{Name: "remove", Summary: "Remove a configured SSH host"},
-			{Name: "enable", Summary: "Enable an SSH host"},
-			{Name: "disable", Summary: "Disable an SSH host"},
-			{Name: "test", Summary: "Test SSH host connectivity and installed agents"},
+			{Name: "remove", Aliases: []string{"rm"}, Summary: "Remove a configured SSH host", Args: []cliArgSpec{{Name: "id-or-name"}}},
+			{Name: "enable", Summary: "Enable an SSH host", Args: []cliArgSpec{{Name: "id-or-name"}}},
+			{Name: "disable", Summary: "Disable an SSH host", Args: []cliArgSpec{{Name: "id-or-name"}}},
+			{Name: "test", Summary: "Test SSH host connectivity and installed agents", Args: []cliArgSpec{{Name: "id-or-name|host"}}},
 			{
 				Name:    "install",
 				Summary: "Install or update makod on a remote SSH host",
 				Flags: []cliFlagSpec{
-					{Name: "binary", ValueName: "path", Summary: "Local makod binary path"},
+					{Name: "binary", ValueName: "path", Summary: "Local makod binary path", Value: fileValue},
 					{Name: "dest", ValueName: "path", Summary: "Remote installation path"},
 				},
+				Args: []cliArgSpec{{Name: "id-or-name|host"}},
 			},
 			{Name: "discover", Summary: "List concrete Host aliases from SSH config"},
 		},
 	},
 	{Name: "devices", Summary: "List devices attached to every node"},
-	{Name: "borrow", Summary: "Borrow a device from another node"},
-	{Name: "return", Summary: "Return a borrowed device"},
+	{Name: "borrow", Summary: "Borrow a device from another node", Args: []cliArgSpec{{Name: "device"}}},
+	{Name: "return", Summary: "Return a borrowed device", Args: []cliArgSpec{{Name: "device"}}},
 	{Name: "leases", Summary: "List borrowed device leases"},
 	{Name: "access", Summary: "Show node keys, access requests, and trusted keys"},
-	{Name: "request", Summary: "Request access to another node"},
+	{Name: "request", Summary: "Request access to another node", Args: []cliArgSpec{{Name: "node"}, {Name: "note"}}},
 	{
-		Name:    "allow",
-		Summary: "Allow a node access request",
+		Name:        "allow",
+		Summary:     "Allow a node access request",
+		Interleaved: true,
 		Flags: []cliFlagSpec{
 			{Name: "owner", Summary: "Trust the SSH key vouching for the node"},
 		},
+		Args: []cliArgSpec{{Name: "node"}, {Name: "note"}},
 	},
-	{Name: "deny", Summary: "Deny a node access request"},
+	{Name: "deny", Summary: "Deny a node access request", Args: []cliArgSpec{{Name: "node"}}},
 	{Name: "pair", Summary: "Show a pairing QR code and link"},
-	{Name: "join", Summary: "Join a node with a pairing link"},
-	{Name: "trust", Summary: "Trust a node public key"},
-	{Name: "revoke", Summary: "Revoke a trusted key fingerprint"},
+	{Name: "join", Summary: "Join a node with a pairing link", Args: []cliArgSpec{{Name: "link"}, {Name: "note"}}},
+	{Name: "trust", Summary: "Trust a node public key", Args: []cliArgSpec{{Name: "public-key"}}},
+	{Name: "revoke", Summary: "Revoke a trusted key fingerprint", Args: []cliArgSpec{{Name: "fingerprint"}}},
 	{
 		Name:    "repo-trust",
 		Summary: "Manage trusted repository command files",
 		Subcommands: []cliCommandSpec{
 			{Name: "list", Summary: "List trusted command files"},
-			{Name: "show", Summary: "Show a command file and its trust state"},
-			{Name: "allow", Summary: "Review and trust a command file"},
-			{Name: "revoke", Summary: "Revoke trust for a file or repository"},
+			{Name: "show", Summary: "Show a command file and its trust state", Args: []cliArgSpec{{Name: "file", Value: fileValue}}},
+			{Name: "allow", Summary: "Review and trust a command file", Args: []cliArgSpec{{Name: "file", Value: fileValue}}},
+			{Name: "revoke", Summary: "Revoke trust for a file or repository", Args: []cliArgSpec{{Name: "file|repo", Value: fileValue}}},
 		},
 	},
 	{
 		Name:    "secrets",
 		Summary: "Manage secrets in the system keychain",
 		Subcommands: []cliCommandSpec{
-			{Name: "set", Summary: "Store a secret in the system keychain"},
-			{Name: "rm", Summary: "Remove a stored secret"},
-			{Name: "list", Summary: "List stored secret references"},
+			{Name: "set", Summary: "Store a secret in the system keychain", Args: []cliArgSpec{{Name: "service"}, {Name: "account"}}},
+			{Name: "rm", Summary: "Remove a stored secret", Args: []cliArgSpec{{Name: "service"}, {Name: "account"}}},
+			{Name: "list", Aliases: []string{"ls"}, Summary: "List stored secret references"},
 			{Name: "approve", Summary: "Approve commands synced from a peer"},
 		},
 	},
@@ -288,77 +428,149 @@ var cliCommandCatalog = []cliCommandSpec{
 		},
 		Subcommands: []cliCommandSpec{
 			{
-				Name:    "inspect",
-				Summary: "Show plugin state, subscriptions, watchers, and jobs",
+				Name:        "inspect",
+				Summary:     "Show plugin state, subscriptions, watchers, and jobs",
+				Interleaved: true,
 				Flags: []cliFlagSpec{
 					{Name: "json", Summary: "Print JSON output", DoubleDash: true},
 				},
+				Args: []cliArgSpec{{Name: "id"}},
 			},
-			{Name: "grant", Summary: "Approve requested plugin permissions"},
-			{Name: "deny", Summary: "Deny requested plugin permissions and stop it"},
-			{Name: "enable", Summary: "Enable a plugin"},
-			{Name: "disable", Summary: "Disable a plugin"},
-			{Name: "reload", Summary: "Reload a plugin"},
-			{Name: "run", Summary: "Run a plugin command"},
-			{Name: "tools", Summary: "List tools contributed by plugins"},
 			{
-				Name:    "set",
-				Summary: "Set or unset a plugin setting",
-				Flags: []cliFlagSpec{
-					{Name: "scope", ValueName: "scope", Summary: "Setting scope"},
+				Name:    "init",
+				Summary: "Scaffold a starter plugin folder",
+				Args: []cliArgSpec{
+					{Name: "id"},
+					{Name: "dir", Value: dirValue},
 				},
 			},
-			{Name: "allow-agent", Summary: "Allow a plugin to start agents"},
-			{Name: "deny-agent", Summary: "Refuse a plugin agent start request"},
-			{Name: "forget-agents", Summary: "Reset saved agent start approvals"},
-			{Name: "search", Summary: "Search plugin registries"},
+			{Name: "grant", Summary: "Approve requested plugin permissions", Args: []cliArgSpec{{Name: "id"}}},
+			{Name: "deny", Summary: "Deny requested plugin permissions and stop it", Args: []cliArgSpec{{Name: "id"}}},
+			{Name: "enable", Summary: "Enable a plugin", Args: []cliArgSpec{{Name: "id"}}},
+			{Name: "disable", Summary: "Disable a plugin", Args: []cliArgSpec{{Name: "id"}}},
+			{Name: "reload", Summary: "Reload a plugin", Args: []cliArgSpec{{Name: "id"}}},
 			{
-				Name:    "install",
-				Summary: "Install a plugin from a registry",
+				Name:        "run",
+				Summary:     "Run a plugin command",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "scope", ValueName: "scope", Summary: "Command scope", DoubleDash: true},
+				},
+				Args: []cliArgSpec{{Name: "id"}, {Name: "command"}},
+			},
+			{Name: "tools", Summary: "List tools contributed by plugins", Args: []cliArgSpec{{Name: "id"}}},
+			{
+				Name:        "set",
+				Summary:     "Set or unset a plugin setting",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "scope", ValueName: "scope", Summary: "Setting scope", DoubleDash: true},
+				},
+				Args: []cliArgSpec{{Name: "id"}, {Name: "key"}, {Name: "value"}},
+			},
+			{
+				Name:    "allow-agent",
+				Summary: "Allow a plugin to start agents",
+				Args: []cliArgSpec{
+					{Name: "id"},
+					{
+						Name: "policy",
+						Value: valueSpec{
+							Choices: []completionItem{
+								{Value: "once", Description: "Allow this agent start request once"},
+								{Value: "always", Description: "Always allow this plugin to start agents"},
+							},
+						},
+					},
+				},
+			},
+			{Name: "deny-agent", Summary: "Refuse a plugin agent start request", Args: []cliArgSpec{{Name: "id"}}},
+			{Name: "forget-agents", Summary: "Reset saved agent start approvals", Args: []cliArgSpec{{Name: "id"}}},
+			{Name: "search", Summary: "Search plugin registries", Args: []cliArgSpec{{Name: "query", Variadic: true}}},
+			{
+				Name:        "install",
+				Summary:     "Install a plugin from a registry",
+				Interleaved: true,
 				Flags: []cliFlagSpec{
 					{Name: "registry", ValueName: "url", Summary: "Registry URL"},
 				},
+				Args: []cliArgSpec{{Name: "id"}},
 			},
-			{Name: "update", Summary: "Update an installed plugin"},
-			{Name: "remove", Summary: "Remove an installed plugin"},
+			{
+				Name:        "update",
+				Summary:     "Update an installed plugin",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "registry", ValueName: "url", Summary: "Registry URL"},
+				},
+				Args: []cliArgSpec{{Name: "id"}},
+			},
+			{
+				Name:        "remove",
+				Summary:     "Remove an installed plugin",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "registry", ValueName: "url", Summary: "Registry URL"},
+				},
+				Args: []cliArgSpec{{Name: "id"}},
+			},
 			{
 				Name:    "registries",
 				Summary: "List or modify plugin registries",
 				Subcommands: []cliCommandSpec{
-					{Name: "add", Summary: "Add a registry URL"},
-					{Name: "remove", Summary: "Remove a registry URL"},
+					{Name: "add", Summary: "Add a registry URL", Args: []cliArgSpec{{Name: "url"}}},
+					{Name: "remove", Summary: "Remove a registry URL", Args: []cliArgSpec{{Name: "url"}}},
 					{Name: "refresh", Summary: "Refresh registry indexes"},
 				},
 			},
-			{Name: "keygen", Summary: "Generate a publisher signing key"},
 			{
-				Name:    "pack",
-				Summary: "Pack and sign a plugin folder",
-				Flags: []cliFlagSpec{
-					{Name: "key", ValueName: "file", Summary: "Private key file"},
-					{Name: "o", ValueName: "file", Summary: "Output package path"},
-				},
+				Name:    "keygen",
+				Summary: "Generate a publisher signing key",
+				Args:    []cliArgSpec{{Name: "key-file", Value: fileValue}},
 			},
 			{
-				Name:    "sign",
-				Summary: "Sign a plugin package",
+				Name:        "pack",
+				Summary:     "Pack and sign a plugin folder",
+				Interleaved: true,
 				Flags: []cliFlagSpec{
-					{Name: "key", ValueName: "file", Summary: "Private key file"},
-					{Name: "o", ValueName: "file", Summary: "Output package path"},
+					{Name: "key", ValueName: "file", Summary: "Private key file", Value: fileValue},
+					{Name: "o", ValueName: "file", Summary: "Output package path", Value: fileValue},
 				},
+				Args: []cliArgSpec{{Name: "folder", Value: dirValue}},
 			},
 			{
-				Name:    "verify",
-				Summary: "Verify a plugin package signature",
+				Name:        "sign",
+				Summary:     "Sign a plugin package",
+				Interleaved: true,
 				Flags: []cliFlagSpec{
-					{Name: "key", ValueName: "key", Summary: "Public key or file"},
+					{Name: "key", ValueName: "file", Summary: "Private key file", Value: fileValue},
+					{Name: "o", ValueName: "file", Summary: "Output package path", Value: fileValue},
 				},
+				Args: []cliArgSpec{{Name: "package", Value: fileValue}},
 			},
 			{
-				Name:    "index",
-				Summary: "Add a package to a registry index",
+				Name:        "verify",
+				Summary:     "Verify a plugin package signature",
+				Interleaved: true,
+				Flags: []cliFlagSpec{
+					{Name: "key", ValueName: "key", Summary: "Public key or file", Value: fileValue},
+				},
+				Args: []cliArgSpec{{Name: "package", Value: fileValue}},
+			},
+			{
+				Name:        "index",
+				Summary:     "Add a package to a registry index",
+				Interleaved: true,
 				Flags: []cliFlagSpec{
 					{Name: "url", ValueName: "url", Summary: "Package download URL"},
+					{Name: "name", ValueName: "name", Summary: "Plugin display name"},
+					{Name: "description", ValueName: "text", Summary: "Short plugin description"},
+					{Name: "homepage", ValueName: "url", Summary: "Plugin homepage URL"},
+					{Name: "registry-name", ValueName: "name", Summary: "Registry name for a new index"},
+				},
+				Args: []cliArgSpec{
+					{Name: "registry-folder", Value: dirValue},
+					{Name: "package", Value: fileValue},
 				},
 			},
 		},
@@ -379,6 +591,354 @@ func completionCmd(args []string, stdout io.Writer) error {
 	}
 	_, err = io.WriteString(stdout, script)
 	return err
+}
+
+// completeCmd handles the hidden `mako __complete -cur=<cur> -- <prev_words...>`
+// command used by every shell completion shim. It performs no disk or network I/O.
+func completeCmd(args []string, stdout io.Writer) error {
+	fs := flag.NewFlagSet("__complete", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	cur := fs.String("cur", "", "current word being completed")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	res := complete(fs.Args(), *cur)
+	return writeCompletionResult(stdout, res)
+}
+
+func writeCompletionResult(w io.Writer, res completionResult) error {
+	dir := effectiveDirective(res.Directive)
+	if _, err := fmt.Fprintln(w, dir); err != nil {
+		return err
+	}
+	for _, it := range res.Items {
+		val := sanitizeCompletionField(it.Value)
+		if val == "" {
+			continue
+		}
+		desc := sanitizeCompletionField(it.Description)
+		if _, err := fmt.Fprintf(w, "%s\t%s\n", val, desc); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func sanitizeCompletionField(s string) string {
+	if s == "" {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\t' || r == '\n' || r == '\r':
+			b.WriteByte(' ')
+		case r < 0x20 || r == 0x7f:
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
+func effectiveDirective(d completionDirective) completionDirective {
+	switch d {
+	case directiveFiles, directiveDirs, directiveInlineFiles, directiveInlineDirs:
+		return d
+	default:
+		return directiveNone
+	}
+}
+
+func normalizeCompletionResult(res completionResult) completionResult {
+	res.Directive = effectiveDirective(res.Directive)
+	if len(res.Items) == 0 {
+		res.Items = nil
+		return res
+	}
+	cleaned := make([]completionItem, 0, len(res.Items))
+	for _, it := range res.Items {
+		val := sanitizeCompletionField(it.Value)
+		if val == "" {
+			continue
+		}
+		cleaned = append(cleaned, completionItem{
+			Value:       val,
+			Description: sanitizeCompletionField(it.Description),
+		})
+	}
+	slices.SortFunc(cleaned, func(a, b completionItem) int {
+		return cmp.Compare(a.Value, b.Value)
+	})
+	deduped := cleaned[:0]
+	for _, it := range cleaned {
+		if len(deduped) > 0 && deduped[len(deduped)-1].Value == it.Value {
+			continue
+		}
+		deduped = append(deduped, it)
+	}
+	res.Items = deduped
+	return res
+}
+
+// complete computes shell completion candidates and file/dir directives for
+// `mako <prev...> <cur>` using Go's flag parsing rules.
+func complete(prev []string, cur string) completionResult {
+	// Phase 1: parse global flags before the first positional command token,
+	// matching Go's flag.Parse() in main().
+	usedGlobal := make(map[string]bool)
+	afterDoubleDash := false
+	idx := 0
+	var cmd *cliCommandSpec
+	unknownTop := false
+
+	for idx < len(prev) {
+		tok := prev[idx]
+		if tok == "--" {
+			afterDoubleDash = true
+			idx++
+			break
+		}
+		if isFlagToken(tok) {
+			name, _, hasEq := parseFlagToken(tok)
+			if f := findFlag(cliGlobalFlags, name); f != nil {
+				usedGlobal[f.Name] = true
+				if f.ValueName != "" && !hasEq {
+					if idx+1 == len(prev) {
+						return completeValue(f.Value, cur, "")
+					}
+					idx += 2
+					continue
+				}
+			}
+			idx++
+			continue
+		}
+		cmd = findCommand(cliCommandCatalog, tok)
+		if cmd == nil {
+			unknownTop = true
+		}
+		idx++
+		break
+	}
+
+	if afterDoubleDash && idx < len(prev) {
+		cmd = findCommand(cliCommandCatalog, prev[idx])
+		if cmd == nil {
+			unknownTop = true
+		}
+		idx++
+	}
+
+	if cmd == nil {
+		if unknownTop {
+			return completionResult{Directive: directiveNone}
+		}
+		if !afterDoubleDash && strings.HasPrefix(cur, "-") {
+			return completeFlags(cliGlobalFlags, usedGlobal, cur)
+		}
+		return completeCommands(cliCommandCatalog, cur)
+	}
+
+	// Phase 2: descend into subcommands and parse command-scoped flags and
+	// positional arguments.
+	spec := cmd
+	usedFlags := make(map[string]bool)
+	posCount := 0
+	flagParsingStopped := false
+	rest := prev[idx:]
+
+	for i := 0; i < len(rest); {
+		tok := rest[i]
+		if !flagParsingStopped && tok == "--" {
+			flagParsingStopped = true
+			i++
+			continue
+		}
+		if !flagParsingStopped && (posCount == 0 || spec.Interleaved) && isFlagToken(tok) {
+			name, _, hasEq := parseFlagToken(tok)
+			if f := findFlag(spec.Flags, name); f != nil {
+				usedFlags[f.Name] = true
+				if f.ValueName != "" && !hasEq {
+					if i+1 == len(rest) {
+						return completeValue(f.Value, cur, "")
+					}
+					i += 2
+					continue
+				}
+			}
+			i++
+			continue
+		}
+		if posCount == 0 && len(usedFlags) == 0 && len(spec.Subcommands) > 0 {
+			if sub := findCommand(spec.Subcommands, tok); sub != nil {
+				spec = sub
+				usedFlags = make(map[string]bool)
+				posCount = 0
+				flagParsingStopped = false
+				i++
+				continue
+			}
+			// Unknown subcommand under a command group: do not fall through.
+			posCount++
+			flagParsingStopped = true
+			i++
+			continue
+		}
+		posCount++
+		if !spec.Interleaved {
+			flagParsingStopped = true
+		}
+		i++
+	}
+
+	// Completing a flag for the current command/subcommand.
+	if !flagParsingStopped && (posCount == 0 || spec.Interleaved) && strings.HasPrefix(cur, "-") {
+		return completeFlags(spec.Flags, usedFlags, cur)
+	}
+
+	// Completing a subcommand name.
+	if posCount == 0 && len(usedFlags) == 0 && len(spec.Subcommands) > 0 {
+		return completeCommands(spec.Subcommands, cur)
+	}
+
+	// Completing a positional argument.
+	if len(spec.Args) > 0 {
+		var arg *cliArgSpec
+		if posCount < len(spec.Args) {
+			arg = &spec.Args[posCount]
+		} else if last := &spec.Args[len(spec.Args)-1]; last.Variadic {
+			arg = last
+		}
+		if arg != nil {
+			return completeValue(arg.Value, cur, "")
+		}
+		return completionResult{Directive: directiveNone}
+	}
+
+	// Flag-only commands (no subcommands, no positional args): suggest remaining
+	// flags when cur is empty and flag parsing is still active.
+	if !flagParsingStopped && posCount == 0 && cur == "" && len(spec.Flags) > 0 {
+		return completeFlags(spec.Flags, usedFlags, "")
+	}
+
+	return completionResult{Directive: directiveNone}
+}
+
+func isFlagToken(tok string) bool {
+	return len(tok) > 1 && tok[0] == '-' && tok != "--"
+}
+
+func parseFlagToken(tok string) (name, val string, hasEq bool) {
+	s := strings.TrimPrefix(tok, "-")
+	s = strings.TrimPrefix(s, "-")
+	name, val, hasEq = strings.Cut(s, "=")
+	return name, val, hasEq
+}
+
+func findFlag(flags []cliFlagSpec, name string) *cliFlagSpec {
+	if name == "" {
+		return nil
+	}
+	for i := range flags {
+		if flags[i].Name == name {
+			return &flags[i]
+		}
+	}
+	return nil
+}
+
+func findCommand(cmds []cliCommandSpec, tok string) *cliCommandSpec {
+	for i := range cmds {
+		if cmds[i].Name == tok || slices.Contains(cmds[i].Aliases, tok) {
+			return &cmds[i]
+		}
+	}
+	return nil
+}
+
+func completeCommands(cmds []cliCommandSpec, cur string) completionResult {
+	items := make([]completionItem, 0, len(cmds))
+	for _, c := range cmds {
+		if strings.HasPrefix(c.Name, cur) {
+			items = append(items, completionItem{Value: c.Name, Description: c.Summary})
+		}
+	}
+	return normalizeCompletionResult(completionResult{
+		Directive: directiveNone,
+		Items:     items,
+	})
+}
+
+func completeFlags(flags []cliFlagSpec, used map[string]bool, cur string) completionResult {
+	// Inline value completion: -flag=val or --flag=val.
+	if eq := strings.IndexByte(cur, '='); eq >= 0 {
+		prefix := cur[:eq+1]
+		name, val, _ := parseFlagToken(cur)
+		f := findFlag(flags, name)
+		if f == nil || (used[f.Name] && !f.Repeatable) || f.ValueName == "" {
+			return completionResult{Directive: directiveNone}
+		}
+		return completeValue(f.Value, val, prefix)
+	}
+
+	doubleDashCur := strings.HasPrefix(cur, "--")
+	items := make([]completionItem, 0, len(flags))
+	for _, f := range flags {
+		if used[f.Name] && !f.Repeatable {
+			continue
+		}
+		var cand string
+		switch {
+		case doubleDashCur:
+			cand = "--" + f.Name
+		case cur == "" || cur == "-":
+			cand = flagToken(f)
+		case strings.HasPrefix(flagToken(f), cur):
+			cand = flagToken(f)
+		case f.DoubleDash && strings.HasPrefix("-"+f.Name, cur):
+			cand = "-" + f.Name
+		default:
+			continue
+		}
+		if strings.HasPrefix(cand, cur) {
+			items = append(items, completionItem{Value: cand, Description: f.Summary})
+		}
+	}
+	return normalizeCompletionResult(completionResult{
+		Directive: directiveNone,
+		Items:     items,
+	})
+}
+
+func completeValue(v valueSpec, cur, valuePrefix string) completionResult {
+	if len(v.Choices) == 0 {
+		directive := effectiveDirective(v.Directive)
+		if valuePrefix != "" {
+			switch directive {
+			case directiveFiles:
+				directive = directiveInlineFiles
+			case directiveDirs:
+				directive = directiveInlineDirs
+			}
+		}
+		return completionResult{Directive: directive}
+	}
+	items := make([]completionItem, 0, len(v.Choices))
+	for _, ch := range v.Choices {
+		if strings.HasPrefix(ch.Value, cur) {
+			items = append(items, completionItem{
+				Value:       valuePrefix + ch.Value,
+				Description: ch.Description,
+			})
+		}
+	}
+	return normalizeCompletionResult(completionResult{
+		Directive: effectiveDirective(v.Directive),
+		Items:     items,
+	})
 }
 
 func normalizeCompletionShell(shell string) (string, bool) {
@@ -426,14 +986,6 @@ func flagToken(f cliFlagSpec) string {
 	return "-" + f.Name
 }
 
-func flagTokens(flags []cliFlagSpec) []string {
-	out := make([]string, 0, len(flags))
-	for _, f := range flags {
-		out = append(out, flagToken(f))
-	}
-	return out
-}
-
 func commandNames(cmds []cliCommandSpec) []string {
 	out := make([]string, 0, len(cmds))
 	for _, c := range cmds {
@@ -442,462 +994,339 @@ func commandNames(cmds []cliCommandSpec) []string {
 	return out
 }
 
-func globalValueFlagPattern() string {
-	var parts []string
-	for _, f := range cliGlobalFlags {
-		if f.ValueName == "" {
-			continue
-		}
-		parts = append(parts, "-"+f.Name, "--"+f.Name)
-	}
-	return strings.Join(parts, "|")
-}
-
 func renderBashCompletion() string {
-	var b strings.Builder
-	b.WriteString("# bash completion for mako (generated by `mako completion bash`)\n")
-	b.WriteString("_mako_completions() {\n")
-	b.WriteString("  local cur prev cmd sub i\n")
-	b.WriteString("  COMPREPLY=()\n")
-	b.WriteString("  cur=\"${COMP_WORDS[COMP_CWORD]}\"\n")
-	b.WriteString("  prev=\"\"\n")
-	b.WriteString("  if (( COMP_CWORD > 0 )); then\n")
-	b.WriteString("    prev=\"${COMP_WORDS[COMP_CWORD-1]}\"\n")
-	b.WriteString("  fi\n\n")
-	fmt.Fprintf(&b, "  local global_flags=%q\n", strings.Join(flagTokens(cliGlobalFlags), " "))
-	fmt.Fprintf(&b, "  local commands=%q\n\n", strings.Join(commandNames(cliCommandCatalog), " "))
-	b.WriteString("  cmd=\"\"\n")
-	b.WriteString("  sub=\"\"\n")
-	b.WriteString("  i=1\n")
-	b.WriteString("  while (( i < COMP_CWORD )); do\n")
-	b.WriteString("    local w=\"${COMP_WORDS[i]}\"\n")
-	b.WriteString("    if [[ -z \"$cmd\" ]]; then\n")
-	b.WriteString("      case \"$w\" in\n")
-	fmt.Fprintf(&b, "        %s) (( i += 2 )); continue ;;\n", globalValueFlagPattern())
-	b.WriteString("        -*) (( i += 1 )); continue ;;\n")
-	b.WriteString("        *) cmd=\"$w\"; (( i += 1 )); continue ;;\n")
-	b.WriteString("      esac\n")
-	b.WriteString("    elif [[ -z \"$sub\" ]]; then\n")
-	b.WriteString("      case \"$w\" in\n")
-	b.WriteString("        -*) (( i += 1 )); continue ;;\n")
-	b.WriteString("        *) sub=\"$w\"; break ;;\n")
-	b.WriteString("      esac\n")
-	b.WriteString("    fi\n")
-	b.WriteString("  done\n\n")
-	b.WriteString("  if [[ -z \"$cmd\" ]]; then\n")
-	b.WriteString("    case \"$prev\" in\n")
-	fmt.Fprintf(&b, "      %s)\n", globalValueFlagPattern())
-	b.WriteString("        COMPREPLY=( $(compgen -f -- \"$cur\") )\n")
-	b.WriteString("        return 0\n")
-	b.WriteString("        ;;\n")
-	b.WriteString("    esac\n")
-	b.WriteString("    if [[ \"$cur\" == -* ]]; then\n")
-	b.WriteString("      COMPREPLY=( $(compgen -W \"$global_flags\" -- \"$cur\") )\n")
-	b.WriteString("    else\n")
-	b.WriteString("      COMPREPLY=( $(compgen -W \"$commands\" -- \"$cur\") )\n")
-	b.WriteString("    fi\n")
-	b.WriteString("    return 0\n")
-	b.WriteString("  fi\n\n")
-	b.WriteString("  case \"$cmd\" in\n")
-	for _, c := range cliCommandCatalog {
-		if len(c.Subcommands) == 0 && len(c.Flags) == 0 && len(c.Values) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "    %s)\n", c.Name)
-		if len(c.Values) > 0 {
-			b.WriteString("      if [[ -z \"$sub\" ]]; then\n")
-			fmt.Fprintf(&b, "        COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n", strings.Join(c.Values, " "))
-			b.WriteString("      fi\n")
-		} else if len(c.Subcommands) > 0 {
-			b.WriteString("      if [[ -z \"$sub\" ]]; then\n")
-			if len(c.Flags) > 0 {
-				b.WriteString("        if [[ \"$cur\" == -* ]]; then\n")
-				fmt.Fprintf(&b, "          COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n", strings.Join(flagTokens(c.Flags), " "))
-				b.WriteString("        else\n")
-				fmt.Fprintf(&b, "          COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n", strings.Join(commandNames(c.Subcommands), " "))
-				b.WriteString("        fi\n")
-			} else {
-				fmt.Fprintf(&b, "        COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n", strings.Join(commandNames(c.Subcommands), " "))
-			}
-			b.WriteString("      else\n")
-			b.WriteString("        case \"$sub\" in\n")
-			for _, sc := range c.Subcommands {
-				if len(sc.Subcommands) == 0 && len(sc.Flags) == 0 {
-					continue
-				}
-				fmt.Fprintf(&b, "          %s)\n", sc.Name)
-				var words []string
-				words = append(words, commandNames(sc.Subcommands)...)
-				words = append(words, flagTokens(sc.Flags)...)
-				fmt.Fprintf(&b, "            COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n", strings.Join(words, " "))
-				b.WriteString("            ;;\n")
-			}
-			b.WriteString("        esac\n")
-			b.WriteString("      fi\n")
-		} else if len(c.Flags) > 0 {
-			b.WriteString("      if [[ \"$cur\" == -* ]]; then\n")
-			fmt.Fprintf(&b, "        COMPREPLY=( $(compgen -W %q -- \"$cur\") )\n", strings.Join(flagTokens(c.Flags), " "))
-			b.WriteString("      fi\n")
-		}
-		b.WriteString("      return 0\n")
-		b.WriteString("      ;;\n")
-	}
-	b.WriteString("  esac\n")
-	b.WriteString("  return 0\n")
-	b.WriteString("}\n")
-	b.WriteString("complete -o default -F _mako_completions mako\n")
-	return b.String()
-}
+	return `# bash completion for mako (generated by ` + "`mako completion bash`" + `)
+_mako_completions() {
+  local i w cur ltrim out directive line val bin glue_next last_idx
+  local wb_chars="" path_prefix=""
+  local -a words prev
+  COMPREPLY=()
+  if (( COMP_CWORD <= 0 )); then
+    return 0
+  fi
 
-func zshQuote(s string) string {
-	return strings.ReplaceAll(s, "'", `'\''`)
-}
+  bin="${COMP_WORDS[0]}"
+  if [[ -z "$bin" ]]; then
+    bin="mako"
+  fi
 
-func zshDesc(name, summary string) string {
-	esc := strings.ReplaceAll(summary, ":", `\:`)
-	return "'" + zshQuote(name+":"+esc) + "'"
+  # Reassemble tokens split by COMP_WORDBREAKS on '=' or ':' (bash 3.2 safe).
+  words=()
+  glue_next=0
+  i=1
+  while (( i <= COMP_CWORD )); do
+    w="${COMP_WORDS[i]}"
+    if [[ ( "$w" == "=" || "$w" == ":" ) && ${#words[@]} -gt 0 ]]; then
+      last_idx=$(( ${#words[@]} - 1 ))
+      words[last_idx]="${words[last_idx]}${w}"
+      glue_next=1
+    elif (( glue_next == 1 )) && [[ -n "$w" ]]; then
+      last_idx=$(( ${#words[@]} - 1 ))
+      words[last_idx]="${words[last_idx]}${w}"
+      glue_next=0
+    else
+      words+=("$w")
+      glue_next=0
+    fi
+    i=$(( i + 1 ))
+  done
+
+  if (( ${#words[@]} == 0 )); then
+    cur=""
+    prev=()
+  else
+    last_idx=$(( ${#words[@]} - 1 ))
+    cur="${words[last_idx]}"
+    prev=()
+    i=0
+    while (( i < last_idx )); do
+      prev+=("${words[i]}")
+      i=$(( i + 1 ))
+    done
+  fi
+
+  # Readline replaces only the suffix after the last active word break,
+  # even on Bash versions that leave the whole token in COMP_WORDS.
+  [[ "${COMP_WORDBREAKS-}" == *=* ]] && wb_chars="="
+  [[ "${COMP_WORDBREAKS-}" == *:* ]] && wb_chars+=":"
+  ltrim=""
+  if [[ -n "$wb_chars" && "$cur" == *[$wb_chars]* ]]; then
+    ltrim="${cur%"${cur##*[$wb_chars]}"}"
+  fi
+
+  if (( ${#prev[@]} > 0 )); then
+    out="$("$bin" __complete -cur="$cur" -- "${prev[@]}" 2>/dev/null)" || return 0
+  else
+    out="$("$bin" __complete -cur="$cur" -- 2>/dev/null)" || return 0
+  fi
+  [[ -z "$out" ]] && return 0
+
+  directive=""
+  while IFS= read -r line; do
+    if [[ -z "$directive" ]]; then
+      directive="$line"
+      continue
+    fi
+    [[ -z "$line" ]] && continue
+    val="${line%%$'\t'*}"
+    COMPREPLY+=("${val#"$ltrim"}")
+  done <<< "$out"
+
+  case "$directive" in
+    '#files='|'#dirs=')
+      path_prefix="${cur%%=*}="
+      cur="${cur#*=}"
+      directive="${directive%=}"
+      ;;
+  esac
+  case "$directive" in
+    '#files') out="$(compgen -f -- "$cur")" ;;
+    '#dirs')  out="$(compgen -d -- "$cur")" ;;
+    *) return 0 ;;
+  esac
+  compopt -o filenames 2>/dev/null || true
+  while IFS= read -r line; do
+    [[ -z "$line" ]] && continue
+    val="$path_prefix$line"
+    COMPREPLY+=("${val#"$ltrim"}")
+  done <<< "$out"
+  return 0
+}
+complete -F _mako_completions mako
+`
 }
 
 func renderZshCompletion() string {
-	var b strings.Builder
-	b.WriteString("#compdef mako\n")
-	b.WriteString("# zsh completion for mako (generated by `mako completion zsh`)\n\n")
-	b.WriteString("_mako() {\n")
-	b.WriteString("  local context state state_descr line\n")
-	b.WriteString("  typeset -A opt_args\n\n")
-	b.WriteString("  _arguments -C \\\n")
-	for _, f := range cliGlobalFlags {
-		opt := "-" + f.Name + "[" + zshQuote(f.Summary) + "]"
-		if f.ValueName != "" {
-			action := ":" + f.ValueName + ":"
-			if f.ValueName == "path" {
-				action += "_files"
-			} else if f.ValueName == "dir" {
-				action += "_files -/"
-			}
-			opt += action
-		}
-		fmt.Fprintf(&b, "    '%s' \\\n", opt)
-	}
-	b.WriteString("    '1:command:->command' \\\n")
-	b.WriteString("    '*::arg:->args'\n\n")
-	b.WriteString("  case \"$state\" in\n")
-	b.WriteString("    command)\n")
-	b.WriteString("      local -a commands=(\n")
-	for _, c := range cliCommandCatalog {
-		fmt.Fprintf(&b, "        %s\n", zshDesc(c.Name, c.Summary))
-	}
-	b.WriteString("      )\n")
-	b.WriteString("      _describe -t commands 'mako command' commands\n")
-	b.WriteString("      ;;\n")
-	b.WriteString("    args)\n")
-	b.WriteString("      case \"${line[1]}\" in\n")
-	for _, c := range cliCommandCatalog {
-		if len(c.Subcommands) == 0 && len(c.Flags) == 0 && len(c.Values) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "        %s)\n", c.Name)
-		if len(c.Values) > 0 {
-			b.WriteString("          local -a values=(")
-			for i, v := range c.Values {
-				if i > 0 {
-					b.WriteByte(' ')
-				}
-				b.WriteString("'" + zshQuote(v) + "'")
-			}
-			b.WriteString(")\n")
-			b.WriteString("          _describe -t shells 'shell' values\n")
-		} else if len(c.Subcommands) > 0 {
-			b.WriteString("          if (( CURRENT == 2 )); then\n")
-			b.WriteString("            local -a subcommands=(\n")
-			for _, sc := range c.Subcommands {
-				fmt.Fprintf(&b, "              %s\n", zshDesc(sc.Name, sc.Summary))
-			}
-			for _, f := range c.Flags {
-				fmt.Fprintf(&b, "              %s\n", zshDesc(flagToken(f), f.Summary))
-			}
-			b.WriteString("            )\n")
-			b.WriteString("            _describe -t subcommands 'subcommand' subcommands\n")
-			b.WriteString("          else\n")
-			b.WriteString("            case \"${words[2]}\" in\n")
-			for _, sc := range c.Subcommands {
-				if len(sc.Subcommands) == 0 && len(sc.Flags) == 0 {
-					continue
-				}
-				fmt.Fprintf(&b, "              %s)\n", sc.Name)
-				b.WriteString("                local -a opts=(\n")
-				for _, ssc := range sc.Subcommands {
-					fmt.Fprintf(&b, "                  %s\n", zshDesc(ssc.Name, ssc.Summary))
-				}
-				for _, f := range sc.Flags {
-					fmt.Fprintf(&b, "                  %s\n", zshDesc(flagToken(f), f.Summary))
-				}
-				b.WriteString("                )\n")
-				b.WriteString("                _describe -t options 'option' opts\n")
-				b.WriteString("                ;;\n")
-			}
-			b.WriteString("            esac\n")
-			b.WriteString("          fi\n")
-		} else if len(c.Flags) > 0 {
-			b.WriteString("          local -a opts=(\n")
-			for _, f := range c.Flags {
-				fmt.Fprintf(&b, "            %s\n", zshDesc(flagToken(f), f.Summary))
-			}
-			b.WriteString("          )\n")
-			b.WriteString("          _describe -t options 'option' opts\n")
-		}
-		b.WriteString("          ;;\n")
-	}
-	b.WriteString("      esac\n")
-	b.WriteString("      ;;\n")
-	b.WriteString("  esac\n")
-	b.WriteString("}\n\n")
-	b.WriteString("if [ \"$funcstack[1]\" = \"_mako\" ]; then\n")
-	b.WriteString("  _mako \"$@\"\n")
-	b.WriteString("else\n")
-	b.WriteString("  compdef _mako mako\n")
-	b.WriteString("fi\n")
-	return b.String()
+	return `#compdef mako
+# zsh completion for mako (generated by ` + "`mako completion zsh`" + `)
+
+_mako() {
+  local -a prev lines candidates
+  local bin cur out directive line val desc escaped
+
+  bin="${words[1]:-mako}"
+  cur="${words[CURRENT]}"
+  if (( CURRENT > 2 )); then
+    prev=("${(@)words[2,CURRENT-1]}")
+  fi
+
+  if (( ${#prev[@]} > 0 )); then
+    out="$("$bin" __complete -cur="$cur" -- "${prev[@]}" 2>/dev/null)" || return 0
+  else
+    out="$("$bin" __complete -cur="$cur" -- 2>/dev/null)" || return 0
+  fi
+  [[ -z "$out" ]] && return 0
+
+  lines=("${(@f)out}")
+  (( ${#lines[@]} == 0 )) && return 0
+
+  directive="${lines[1]}"
+  lines=("${(@)lines[2,-1]}")
+
+  for line in "${lines[@]}"; do
+    [[ -z "$line" ]] && continue
+    if [[ "$line" == *$'\t'* ]]; then
+      val="${line%%$'\t'*}"
+      desc="${line#*$'\t'}"
+      escaped="${val//\\/\\\\}"
+      escaped="${escaped//:/\\:}"
+      if [[ -n "$desc" ]]; then
+        candidates+=("${escaped}:${desc}")
+      else
+        candidates+=("${escaped}")
+      fi
+    else
+      escaped="${line//\\/\\\\}"
+      escaped="${escaped//:/\\:}"
+      candidates+=("${escaped}")
+    fi
+  done
+
+  if (( ${#candidates[@]} > 0 )); then
+    _describe -t mako 'mako' candidates
+  fi
+
+  case "$directive" in
+    '#files')
+      _files
+      ;;
+    '#dirs')
+      _files -/
+      ;;
+  esac
 }
 
-func fishQuote(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	return strings.ReplaceAll(s, "'", `\'`)
-}
-
-func renderFishFlag(cond string, f cliFlagSpec) string {
-	flagOpt := "-o " + f.Name
-	if f.DoubleDash {
-		flagOpt = "-l " + f.Name
-	} else if len(f.Name) == 1 {
-		flagOpt = "-s " + f.Name
-	}
-	req := ""
-	if f.ValueName != "" {
-		req = " -r"
-		if f.ValueName == "path" || f.ValueName == "file" {
-			req = " -r -F"
-		}
-	}
-	return fmt.Sprintf("complete -c mako -n '%s' %s%s -d '%s'\n", cond, flagOpt, req, fishQuote(f.Summary))
+if [[ "${funcstack[1]:-}" == "_mako" ]]; then
+  _mako "$@"
+elif (( $+functions[compdef] )); then
+  compdef _mako mako
+fi
+`
 }
 
 func renderFishCompletion() string {
-	var b strings.Builder
-	b.WriteString("# fish completion for mako (generated by `mako completion fish`)\n")
-	b.WriteString("complete -c mako -e\n\n")
-	for _, f := range cliGlobalFlags {
-		b.WriteString(renderFishFlag("__fish_use_subcommand", f))
-	}
-	b.WriteByte('\n')
-	for _, c := range cliCommandCatalog {
-		fmt.Fprintf(&b, "complete -c mako -f -n '__fish_use_subcommand' -a '%s' -d '%s'\n", fishQuote(c.Name), fishQuote(c.Summary))
-	}
-	b.WriteByte('\n')
-	for _, c := range cliCommandCatalog {
-		for _, v := range c.Values {
-			fmt.Fprintf(&b, "complete -c mako -f -n '__fish_seen_subcommand_from %s' -a '%s'\n", c.Name, fishQuote(v))
-		}
-		for _, f := range c.Flags {
-			b.WriteString(renderFishFlag("__fish_seen_subcommand_from "+c.Name, f))
-		}
-		if len(c.Subcommands) > 0 {
-			subNames := strings.Join(commandNames(c.Subcommands), " ")
-			cond := fmt.Sprintf("__fish_seen_subcommand_from %s; and not __fish_seen_subcommand_from %s", c.Name, subNames)
-			for _, sc := range c.Subcommands {
-				fmt.Fprintf(&b, "complete -c mako -f -n '%s' -a '%s' -d '%s'\n", cond, fishQuote(sc.Name), fishQuote(sc.Summary))
-			}
-			for _, sc := range c.Subcommands {
-				scCond := fmt.Sprintf("__fish_seen_subcommand_from %s; and __fish_seen_subcommand_from %s", c.Name, sc.Name)
-				for _, ssc := range sc.Subcommands {
-					fmt.Fprintf(&b, "complete -c mako -f -n '%s' -a '%s' -d '%s'\n", scCond, fishQuote(ssc.Name), fishQuote(ssc.Summary))
-				}
-				for _, f := range sc.Flags {
-					b.WriteString(renderFishFlag(scCond, f))
-				}
-			}
-		}
-	}
-	return b.String()
-}
+	return `# fish completion for mako (generated by ` + "`mako completion fish`" + `)
 
-func psQuote(s string) string {
-	return strings.ReplaceAll(s, "'", "''")
+function __mako_complete
+    set -l tokens (commandline -opc)
+    set -l cur (commandline -ct)
+    set -l prev
+    if test (count $tokens) -gt 1
+        set prev $tokens[2..-1]
+    end
+
+    set -l lines (mako __complete -cur="$cur" -- $prev 2>/dev/null)
+    if test (count $lines) -eq 0
+        return
+    end
+
+    set -l directive $lines[1]
+    if test (count $lines) -gt 1
+        for line in $lines[2..-1]
+            printf '%s\n' $line
+        end
+    end
+
+    switch $directive
+        case '#files'
+            __fish_complete_path "$cur"
+        case '#dirs'
+            __fish_complete_directories "$cur"
+    end
+end
+
+complete -c mako -e
+complete -c mako -f -a '(__mako_complete)'
+`
 }
 
 func renderPowerShellCompletion() string {
-	var b strings.Builder
-	b.WriteString("# PowerShell completion for mako (generated by `mako completion powershell`)\n")
-	b.WriteString("Register-ArgumentCompleter -Native -CommandName mako -ScriptBlock {\n")
-	b.WriteString("    param($wordToComplete, $commandAst, $cursorPosition)\n\n")
-	b.WriteString("    $valueFlags = @(")
-	first := true
-	for _, f := range cliGlobalFlags {
-		if f.ValueName == "" {
-			continue
-		}
-		if !first {
-			b.WriteString(", ")
-		}
-		first = false
-		fmt.Fprintf(&b, "'-%s', '--%s'", psQuote(f.Name), psQuote(f.Name))
-	}
-	b.WriteString(")\n")
+	return `# PowerShell completion for mako (generated by ` + "`mako completion powershell`" + `)
+Register-ArgumentCompleter -Native -CommandName mako -ScriptBlock {
+    param($wordToComplete, $commandAst, $cursorPosition)
 
-	b.WriteString("    $globalFlags = @(\n")
-	for _, f := range cliGlobalFlags {
-		fmt.Fprintf(&b, "        @{ Name = '-%s'; Desc = '%s' }\n", psQuote(f.Name), psQuote(f.Summary))
-	}
-	b.WriteString("    )\n")
+    $prev = @()
+    $elements = $commandAst.CommandElements
+    for ($idx = 1; $idx -lt $elements.Count; $idx++) {
+        $el = $elements[$idx]
+        if ($el.Extent.EndOffset -lt $cursorPosition) {
+            if ($el -is [System.Management.Automation.Language.StringConstantExpressionAst]) {
+                $prev += $el.Value
+            } else {
+                $prev += $el.Extent.Text
+            }
+        }
+    }
 
-	b.WriteString("    $commands = @(\n")
-	for _, c := range cliCommandCatalog {
-		fmt.Fprintf(&b, "        @{ Name = '%s'; Desc = '%s' }\n", psQuote(c.Name), psQuote(c.Summary))
-	}
-	b.WriteString("    )\n")
+    $argsList = @('__complete', "-cur=$wordToComplete", '--') + $prev
+    $lines = @(& mako @argsList 2>$null)
+    if ($lines.Count -eq 0) {
+        return
+    }
 
-	b.WriteString("    $subcommands = @{\n")
-	for _, c := range cliCommandCatalog {
-		if len(c.Subcommands) == 0 && len(c.Flags) == 0 && len(c.Values) == 0 {
-			continue
-		}
-		fmt.Fprintf(&b, "        '%s' = @(\n", psQuote(c.Name))
-		for _, v := range c.Values {
-			fmt.Fprintf(&b, "            @{ Name = '%s'; Desc = 'Shell name' }\n", psQuote(v))
-		}
-		for _, sc := range c.Subcommands {
-			fmt.Fprintf(&b, "            @{ Name = '%s'; Desc = '%s' }\n", psQuote(sc.Name), psQuote(sc.Summary))
-		}
-		for _, f := range c.Flags {
-			fmt.Fprintf(&b, "            @{ Name = '%s'; Desc = '%s' }\n", psQuote(flagToken(f)), psQuote(f.Summary))
-		}
-		b.WriteString("        )\n")
-	}
-	b.WriteString("    }\n")
+    $directive = [string]$lines[0]
+    for ($i = 1; $i -lt $lines.Count; $i++) {
+        $line = [string]$lines[$i]
+        if ([string]::IsNullOrEmpty($line)) {
+            continue
+        }
+        $parts = $line -split "` + "`" + `t", 2
+        $val = $parts[0]
+        $desc = if ($parts.Count -gt 1 -and $parts[1] -ne '') { $parts[1] } else { $val }
+        [System.Management.Automation.CompletionResult]::new($val, $val, 'ParameterValue', $desc)
+    }
 
-	b.WriteString("    $nested = @{\n")
-	for _, c := range cliCommandCatalog {
-		for _, sc := range c.Subcommands {
-			if len(sc.Subcommands) == 0 && len(sc.Flags) == 0 {
-				continue
-			}
-			fmt.Fprintf(&b, "        '%s %s' = @(\n", psQuote(c.Name), psQuote(sc.Name))
-			for _, ssc := range sc.Subcommands {
-				fmt.Fprintf(&b, "            @{ Name = '%s'; Desc = '%s' }\n", psQuote(ssc.Name), psQuote(ssc.Summary))
-			}
-			for _, f := range sc.Flags {
-				fmt.Fprintf(&b, "            @{ Name = '%s'; Desc = '%s' }\n", psQuote(flagToken(f)), psQuote(f.Summary))
-			}
-			b.WriteString("        )\n")
-		}
-	}
-	b.WriteString("    }\n\n")
-
-	b.WriteString("    $elements = $commandAst.CommandElements | ForEach-Object { $_.Extent.Text }\n")
-	b.WriteString("    $tokens = @()\n")
-	b.WriteString("    if ($elements.Count -gt 1) {\n")
-	b.WriteString("        $limit = $elements.Count - 1\n")
-	b.WriteString("        if ($wordToComplete -ne '') { $limit = $elements.Count - 2 }\n")
-	b.WriteString("        for ($idx = 1; $idx -le $limit; $idx++) { $tokens += $elements[$idx] }\n")
-	b.WriteString("    }\n")
-	b.WriteString("    $cmd = ''\n")
-	b.WriteString("    $sub = ''\n")
-	b.WriteString("    $i = 0\n")
-	b.WriteString("    while ($i -lt $tokens.Count) {\n")
-	b.WriteString("        $tok = $tokens[$i]\n")
-	b.WriteString("        if ($cmd -eq '') {\n")
-	b.WriteString("            if ($valueFlags -contains $tok) { $i += 2; continue }\n")
-	b.WriteString("            if ($tok.StartsWith('-')) { $i += 1; continue }\n")
-	b.WriteString("            $cmd = $tok; $i += 1; continue\n")
-	b.WriteString("        }\n")
-	b.WriteString("        if ($sub -eq '') {\n")
-	b.WriteString("            if ($tok.StartsWith('-')) { $i += 1; continue }\n")
-	b.WriteString("            $sub = $tok; break\n")
-	b.WriteString("        }\n")
-	b.WriteString("        $i += 1\n")
-	b.WriteString("    }\n\n")
-	b.WriteString("    $items = @()\n")
-	b.WriteString("    if ($cmd -eq '') {\n")
-	b.WriteString("        if ($wordToComplete.StartsWith('-')) { $items = $globalFlags } else { $items = $commands }\n")
-	b.WriteString("    } elseif ($sub -eq '') {\n")
-	b.WriteString("        if ($subcommands.ContainsKey($cmd)) { $items = $subcommands[$cmd] }\n")
-	b.WriteString("    } else {\n")
-	b.WriteString("        $key = \"$cmd $sub\"\n")
-	b.WriteString("        if ($nested.ContainsKey($key)) { $items = $nested[$key] }\n")
-	b.WriteString("    }\n\n")
-	b.WriteString("    $items | Where-Object { $_.Name -like \"$wordToComplete*\" } | ForEach-Object {\n")
-	b.WriteString("        [System.Management.Automation.CompletionResult]::new($_.Name, $_.Name, 'ParameterValue', $_.Desc)\n")
-	b.WriteString("    }\n")
-	b.WriteString("}\n")
-	return b.String()
+    if ($directive -eq '#files' -or $directive -eq '#dirs') {
+        if ($wordToComplete -match '^(.*[/\\])([^/\\]*)$') {
+            $baseDir = $Matches[1]
+            $prefix = $Matches[2]
+        } else {
+            $baseDir = ''
+            $prefix = $wordToComplete
+        }
+        $searchPath = if ($baseDir -ne '') { $baseDir } else { '.' }
+        $items = if ($directive -eq '#dirs') {
+            Get-ChildItem -LiteralPath $searchPath -Directory -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "$prefix*" }
+        } else {
+            Get-ChildItem -LiteralPath $searchPath -ErrorAction SilentlyContinue | Where-Object { $_.Name -like "$prefix*" }
+        }
+        foreach ($item in $items) {
+            $text = "$baseDir$($item.Name)"
+            if ($item.PSIsContainer -and -not $text.EndsWith([System.IO.Path]::DirectorySeparatorChar)) {
+                $text = "$text$([System.IO.Path]::DirectorySeparatorChar)"
+            }
+            $quoted = if ($text -match '\s') { "'$($text -replace "'", "''")'" } else { $text }
+            [System.Management.Automation.CompletionResult]::new($quoted, $item.Name, 'ProviderItem', $item.FullName)
+        }
+    }
 }
-
-func nuFlagLine(f cliFlagSpec) string {
-	// Nushell extern flags use --name for multi-character flags and -x for single-letter flags.
-	var name string
-	if len(f.Name) == 1 {
-		name = "-" + f.Name
-	} else {
-		name = "--" + f.Name
-	}
-	if f.ValueName != "" {
-		return fmt.Sprintf("  %s: string # %s\n", name, f.Summary)
-	}
-	return fmt.Sprintf("  %s # %s\n", name, f.Summary)
+`
 }
 
 func renderNushellCompletion() string {
-	var b strings.Builder
-	b.WriteString("# Nushell completion for mako (generated by `mako completion nushell`)\n\n")
-	b.WriteString("def \"nu-complete mako shells\" [] {\n")
-	b.WriteString("  [")
-	for i, s := range completionShells {
-		if i > 0 {
-			b.WriteByte(' ')
-		}
-		fmt.Fprintf(&b, "%q", s)
-	}
-	b.WriteString("]\n}\n\n")
+	return `# Nushell completion for mako (generated by ` + "`mako completion nushell`" + `)
 
-	b.WriteString("# Manage terminal agents across your computers\n")
-	b.WriteString("export extern \"mako\" [\n")
-	for _, f := range cliGlobalFlags {
-		b.WriteString(nuFlagLine(f))
-	}
-	b.WriteString("  ...args: string\n")
-	b.WriteString("]\n")
+def "nu-complete mako" [context: string, offset?: int] {
+  let end = if ($offset == null) { $context | str length } else { $offset }
+  let prefix = ($context | str substring 0..<$end)
+  let trailing_space = ($prefix | str ends-with " ") or ($prefix | str ends-with "\t")
+  let raw = ($prefix | str replace -a "\t" " " | split row " " | where {|w| $w != "" })
+  let args = if ($raw | length) > 1 { $raw | skip 1 } else { [] }
 
-	for _, c := range cliCommandCatalog {
-		fmt.Fprintf(&b, "\n# %s\n", c.Summary)
-		fmt.Fprintf(&b, "export extern \"mako %s\" [\n", c.Name)
-		for _, f := range c.Flags {
-			b.WriteString(nuFlagLine(f))
-		}
-		if c.Name == "completion" {
-			b.WriteString("  shell: string@\"nu-complete mako shells\" # Target shell\n")
-		} else {
-			b.WriteString("  ...args: string\n")
-		}
-		b.WriteString("]\n")
+  let parts = if $trailing_space {
+    { prev: $args, cur: "" }
+  } else if ($args | length) > 0 {
+    { prev: ($args | drop 1), cur: ($args | last) }
+  } else {
+    { prev: [], cur: "" }
+  }
 
-		for _, sc := range c.Subcommands {
-			fmt.Fprintf(&b, "\n# %s\n", sc.Summary)
-			fmt.Fprintf(&b, "export extern \"mako %s %s\" [\n", c.Name, sc.Name)
-			for _, f := range sc.Flags {
-				b.WriteString(nuFlagLine(f))
-			}
-			b.WriteString("  ...args: string\n")
-			b.WriteString("]\n")
+  let out = (try { ^mako __complete $"-cur=($parts.cur)" -- ...$parts.prev | complete } catch { { exit_code: 1, stdout: "" } })
+  if $out.exit_code != 0 {
+    return []
+  }
 
-			for _, ssc := range sc.Subcommands {
-				fmt.Fprintf(&b, "\n# %s\n", ssc.Summary)
-				fmt.Fprintf(&b, "export extern \"mako %s %s %s\" [\n", c.Name, sc.Name, ssc.Name)
-				b.WriteString("  ...args: string\n")
-				b.WriteString("]\n")
-			}
-		}
-	}
-	return b.String()
+  let lines = ($out.stdout | lines)
+  if ($lines | is-empty) {
+    return []
+  }
+
+  let directive = ($lines | first)
+  let items = (
+    $lines
+    | skip 1
+    | where {|line| ($line | str trim) != "" }
+    | each {|line|
+        let cols = ($line | split row "\t")
+        if ($cols | length) > 1 and ($cols.1 != "") {
+          { value: $cols.0, description: $cols.1 }
+        } else {
+          { value: $cols.0 }
+        }
+      }
+  )
+
+  if $directive == "#files" or $directive == "#dirs" {
+    let file_items = (
+      try { glob $"($parts.cur)*" } catch { [] }
+      | where {|p| if $directive == "#dirs" { ($p | path type) == "dir" } else { true } }
+      | each {|p|
+          let rel = (try { $p | path relative-to $env.PWD } catch { $p })
+          let val = if ($p | path type) == "dir" { $"($rel)/" } else { $rel }
+          { value: $val }
+        }
+    )
+    $items | append $file_items
+  } else {
+    $items
+  }
+}
+
+# Manage terminal agents across your computers
+export extern mako [
+  ...args: string@"nu-complete mako"
+]
+`
 }
 
 // registeredCommandNames returns every top-level command in cliCommandCatalog.

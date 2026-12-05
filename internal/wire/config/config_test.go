@@ -421,3 +421,59 @@ func TestMalformedTextModelDoesNotBreakLoadOrReload(t *testing.T) {
 		})
 	}
 }
+
+func TestReadIdentityNoSideEffects(t *testing.T) {
+	missingHome := filepath.Join(t.TempDir(), "does-not-exist")
+	t.Setenv("MAKO_HOME", missingHome)
+
+	id, name, ok, err := ReadIdentity()
+	if err != nil {
+		t.Fatalf("ReadIdentity missing: %v", err)
+	}
+	if ok || id != "" || name != "" {
+		t.Fatalf("ReadIdentity missing = (%q, %q, %v), want empty/false", id, name, ok)
+	}
+	if _, statErr := os.Stat(missingHome); !os.IsNotExist(statErr) {
+		t.Fatalf("ReadIdentity created MAKO_HOME %q (err=%v)", missingHome, statErr)
+	}
+
+	emptyHome := t.TempDir()
+	t.Setenv("MAKO_HOME", emptyHome)
+	id, name, ok, err = ReadIdentity()
+	if err != nil || ok || id != "" || name != "" {
+		t.Fatalf("ReadIdentity empty dir = (%q, %q, %v, %v)", id, name, ok, err)
+	}
+	entries, err := os.ReadDir(emptyHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("ReadIdentity created files in empty MAKO_HOME: %v", entries)
+	}
+
+	cfgPath := filepath.Join(emptyHome, "config.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"node_id":"nid-42","name":"box-42"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	id, name, ok, err = ReadIdentity()
+	if err != nil || !ok || id != "nid-42" || name != "box-42" {
+		t.Fatalf("ReadIdentity valid = (%q, %q, %v, %v), want (nid-42, box-42, true, nil)", id, name, ok, err)
+	}
+	if _, statErr := os.Stat(cfgPath + ".lock"); !os.IsNotExist(statErr) {
+		t.Fatalf("ReadIdentity created lock file")
+	}
+
+	if err := os.WriteFile(cfgPath, []byte(`{}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if id, name, ok, err := ReadIdentity(); err != nil || ok || id != "" || name != "" {
+		t.Fatalf("ReadIdentity empty JSON = (%q, %q, %v, %v), want empty/false/nil", id, name, ok, err)
+	}
+
+	if err := os.WriteFile(cfgPath, []byte(`{bad json`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok, err := ReadIdentity(); err == nil || ok {
+		t.Fatalf("ReadIdentity malformed = (ok=%v, err=%v), want false + error", ok, err)
+	}
+}

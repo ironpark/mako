@@ -388,3 +388,42 @@ func TestLegacyRunDirAndIsSecureExistingDir(t *testing.T) {
 		t.Fatalf("IsSecureExistingDir(%q) = true for symlink", linkPath)
 	}
 }
+
+func TestRunDirPathAndSocketPathForNoSideEffects(t *testing.T) {
+	// Short nonexistent dir under /tmp (no fallback) and long nonexistent dir (fallback).
+	shortBase, err := os.MkdirTemp("/tmp", "mp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(shortBase) })
+	shortMissing := filepath.Join(shortBase, "missing-home")
+	longMissing := filepath.Join(t.TempDir(), strings.Repeat("p", 50), strings.Repeat("q", 50))
+
+	for _, tc := range []struct {
+		name string
+		dir  string
+	}{
+		{name: "short", dir: shortMissing},
+		{name: "long", dir: longMissing},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			run, err := RunDirPath(tc.dir)
+			if err != nil {
+				t.Fatalf("RunDirPath(%q): %v", tc.dir, err)
+			}
+			sock, err := SocketPathFor(tc.dir)
+			if err != nil {
+				t.Fatalf("SocketPathFor(%q): %v", tc.dir, err)
+			}
+			if sock != filepath.Join(run, "daemon.sock") {
+				t.Fatalf("SocketPathFor = %q, want %q", sock, filepath.Join(run, "daemon.sock"))
+			}
+			if _, err := os.Stat(tc.dir); !os.IsNotExist(err) {
+				t.Fatalf("home dir %q unexpectedly created (stat err=%v)", tc.dir, err)
+			}
+			if _, err := os.Stat(run); !os.IsNotExist(err) {
+				t.Fatalf("run dir %q unexpectedly created (stat err=%v)", run, err)
+			}
+		})
+	}
+}
