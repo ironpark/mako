@@ -56,30 +56,60 @@ func TestParseWorktreePromoteArgs(t *testing.T) {
 }
 
 func TestParseRunCmdArgs(t *testing.T) {
-	got, err := parseRunCmdArgs([]string{"-worktree", "-branch", "feat/a", "-setup-sync", "claude:opus", "--", "--verbose"}, false, "", false)
+	got, err := parseRunCmdArgs([]string{"-worktree", "-branch", "feat/a", "-setup-sync", "--wait", "--timeout=30s", "claude:opus", "--", "--verbose"}, false, "", false, false)
 	if err != nil {
 		t.Fatalf("parseRunCmdArgs: %v", err)
 	}
-	if !got.useWorktree || got.branch != "feat/a" || !got.setupSync || got.agent != "claude:opus" {
+	if !got.useWorktree || got.branch != "feat/a" || !got.setupSync || !got.wait || got.timeout.String() != "30s" || got.agent != "claude:opus" {
 		t.Fatalf("parsed = %+v", got)
 	}
 	if strings.Join(got.extraArgs, "|") != "--|--verbose" {
 		t.Fatalf("extraArgs = %v", got.extraArgs)
 	}
 
-	got2, err := parseRunCmdArgs([]string{"--branch=feat/b", "codex"}, false, "", false)
+	got2, err := parseRunCmdArgs([]string{"--branch=feat/b", "codex"}, false, "", false, true)
 	if err != nil {
 		t.Fatalf("parseRunCmdArgs --branch=: %v", err)
 	}
-	if !got2.useWorktree || got2.branch != "feat/b" || got2.agent != "codex" {
+	if !got2.useWorktree || got2.branch != "feat/b" || !got2.wait || got2.agent != "codex" {
 		t.Fatalf("parsed2 = %+v", got2)
 	}
 
-	if _, err := parseRunCmdArgs([]string{"-worktree"}, false, "", false); err == nil {
+	if _, err := parseRunCmdArgs([]string{"-worktree"}, false, "", false, false); err == nil {
 		t.Fatal("expected error when agent missing")
 	}
-	if _, err := parseRunCmdArgs([]string{"-unknown", "claude"}, false, "", false); err == nil {
+	if _, err := parseRunCmdArgs([]string{"-unknown", "claude"}, false, "", false, false); err == nil {
 		t.Fatal("expected error for unknown run flag")
+	}
+	if _, err := parseRunCmdArgs([]string{"--timeout=bad", "claude"}, false, "", false, false); err == nil {
+		t.Fatal("expected error for invalid timeout")
+	}
+	if _, err := parseRunCmdArgs([]string{"-timeout", "5s", "shell"}, false, "", false, false); err == nil || !strings.Contains(err.Error(), "requires -wait") {
+		t.Fatalf("expected error for -timeout without -wait, got %v", err)
+	}
+	if _, err := parseRunCmdArgs([]string{"--timeout=0s", "shell"}, false, "", false, false); err == nil || !strings.Contains(err.Error(), "requires -wait") {
+		t.Fatalf("expected error for --timeout=0s without -wait, got %v", err)
+	}
+	got3, err := parseRunCmdArgs([]string{"-wait", "-timeout", "5s", "shell"}, false, "", false, false)
+	if err != nil {
+		t.Fatalf("parseRunCmdArgs -wait -timeout: %v", err)
+	}
+	if !got3.wait || got3.timeout.String() != "5s" || got3.agent != "shell" {
+		t.Fatalf("parsed3 = %+v", got3)
+	}
+	got4, err := parseRunCmdArgs([]string{"-timeout", "5s", "-wait", "shell"}, false, "", false, false)
+	if err != nil {
+		t.Fatalf("parseRunCmdArgs -timeout -wait: %v", err)
+	}
+	if !got4.wait || got4.timeout.String() != "5s" || got4.agent != "shell" {
+		t.Fatalf("parsed4 = %+v", got4)
+	}
+	got5, err := parseRunCmdArgs([]string{"-timeout", "5s", "shell"}, false, "", false, true)
+	if err != nil {
+		t.Fatalf("parseRunCmdArgs top-level wait + -timeout: %v", err)
+	}
+	if !got5.wait || got5.timeout.String() != "5s" || got5.agent != "shell" {
+		t.Fatalf("parsed5 = %+v", got5)
 	}
 }
 
@@ -100,5 +130,45 @@ func TestCheckWorktreeLifecycleSupport(t *testing.T) {
 	}
 	if err := checkWorktreeLifecycleSupport(newLocal, nil, "local"); err != nil {
 		t.Fatalf("new local err = %v", err)
+	}
+}
+
+func TestCheckRevisionSupport(t *testing.T) {
+	zeroLocal := &protocol.Node{Id: "local", Revision: 0}
+	oldLocal := &protocol.Node{Id: "local", Revision: protocol.RevisionTerminalIO - 1}
+	exactLocal := &protocol.Node{Id: "local", Revision: protocol.RevisionTerminalIO}
+	zeroPeer := &protocol.Node{Id: "peer", Name: "remote-box", Revision: 0}
+	oldPeer := &protocol.Node{Id: "peer", Name: "remote-box", Revision: protocol.RevisionTerminalIO - 1}
+	unnamedOldPeer := &protocol.Node{Id: "peer-id-only", Revision: protocol.RevisionTerminalIO - 1}
+	exactPeer := &protocol.Node{Id: "peer", Name: "remote-box", Revision: protocol.RevisionTerminalIO}
+
+	if err := checkRevisionSupport(oldLocal, nil, "local", protocol.RevisionTerminalIO, "capture"); err == nil ||
+		!strings.Contains(err.Error(), "local daemon") ||
+		!strings.Contains(err.Error(), "capture") ||
+		!strings.Contains(err.Error(), "71") {
+		t.Fatalf("old local err = %v", err)
+	}
+	if err := checkRevisionSupport(exactLocal, []*protocol.Node{oldPeer}, "peer", protocol.RevisionTerminalIO, "send-key"); err == nil ||
+		!strings.Contains(err.Error(), "remote-box") ||
+		!strings.Contains(err.Error(), "send-key") ||
+		!strings.Contains(err.Error(), "71") {
+		t.Fatalf("old peer err = %v", err)
+	}
+	if err := checkRevisionSupport(exactLocal, []*protocol.Node{unnamedOldPeer}, "peer-id-only", protocol.RevisionTerminalIO, "wait"); err == nil ||
+		!strings.Contains(err.Error(), "peer-id-only") ||
+		!strings.Contains(err.Error(), "wait") {
+		t.Fatalf("unnamed old peer err = %v", err)
+	}
+	if err := checkRevisionSupport(zeroLocal, nil, "local", protocol.RevisionTerminalIO, "capture"); err != nil {
+		t.Fatalf("rev 0 local should be allowed, got %v", err)
+	}
+	if err := checkRevisionSupport(exactLocal, []*protocol.Node{zeroPeer}, "peer", protocol.RevisionTerminalIO, "capture"); err != nil {
+		t.Fatalf("rev 0 peer should be allowed, got %v", err)
+	}
+	if err := checkRevisionSupport(exactLocal, nil, "local", protocol.RevisionTerminalIO, "run --wait"); err != nil {
+		t.Fatalf("exact local rev should be allowed, got %v", err)
+	}
+	if err := checkRevisionSupport(exactLocal, []*protocol.Node{exactPeer}, "peer", protocol.RevisionTerminalIO, "send --raw"); err != nil {
+		t.Fatalf("exact peer rev should be allowed, got %v", err)
 	}
 }

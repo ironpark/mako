@@ -2,10 +2,12 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -68,17 +70,21 @@ type runCmdArgs struct {
 	useWorktree bool
 	branch      string
 	setupSync   bool
+	wait        bool
+	timeout     time.Duration
 }
 
-// parseRunCmdArgs parses optional run-scoped worktree flags placed after `mako run`
-// (such as `mako run -worktree -setup-sync claude -- ...`) in addition to the
-// top-level flags parsed before the subcommand.
-func parseRunCmdArgs(args []string, useWorktree bool, branch string, setupSync bool) (runCmdArgs, error) {
+// parseRunCmdArgs parses optional run-scoped flags placed after `mako run`
+// (such as `mako run -worktree -setup-sync -wait claude -- ...`) in addition
+// to the top-level flags parsed before the subcommand.
+func parseRunCmdArgs(args []string, useWorktree bool, branch string, setupSync bool, wait bool) (runCmdArgs, error) {
 	out := runCmdArgs{
 		useWorktree: useWorktree,
 		branch:      branch,
 		setupSync:   setupSync,
+		wait:        wait,
 	}
+	timeoutSet := false
 	i := 0
 	for i < len(args) {
 		a := args[i]
@@ -91,6 +97,38 @@ func parseRunCmdArgs(args []string, useWorktree bool, branch string, setupSync b
 			i++
 		case a == "-setup-sync" || a == "--setup-sync":
 			out.setupSync = true
+			i++
+		case a == "-wait" || a == "--wait":
+			out.wait = true
+			i++
+		case a == "-timeout" || a == "--timeout":
+			if i+1 >= len(args) {
+				return runCmdArgs{}, fmt.Errorf("%s requires a value", a)
+			}
+			d, err := time.ParseDuration(strings.TrimSpace(args[i+1]))
+			if err != nil || d < 0 {
+				return runCmdArgs{}, fmt.Errorf("invalid %s duration %q", a, args[i+1])
+			}
+			out.timeout = d
+			timeoutSet = true
+			i += 2
+		case strings.HasPrefix(a, "-timeout="):
+			raw := strings.TrimSpace(strings.TrimPrefix(a, "-timeout="))
+			d, err := time.ParseDuration(raw)
+			if err != nil || d < 0 {
+				return runCmdArgs{}, fmt.Errorf("invalid -timeout duration %q", raw)
+			}
+			out.timeout = d
+			timeoutSet = true
+			i++
+		case strings.HasPrefix(a, "--timeout="):
+			raw := strings.TrimSpace(strings.TrimPrefix(a, "--timeout="))
+			d, err := time.ParseDuration(raw)
+			if err != nil || d < 0 {
+				return runCmdArgs{}, fmt.Errorf("invalid --timeout duration %q", raw)
+			}
+			out.timeout = d
+			timeoutSet = true
 			i++
 		case a == "-branch" || a == "--branch":
 			if i+1 >= len(args) {
@@ -120,6 +158,9 @@ func parseRunCmdArgs(args []string, useWorktree bool, branch string, setupSync b
 		}
 	}
 doneFlags:
+	if timeoutSet && !out.wait {
+		return runCmdArgs{}, errors.New("run -timeout requires -wait")
+	}
 	if i >= len(args) {
 		return runCmdArgs{}, fmt.Errorf("run needs an agent name")
 	}
@@ -130,10 +171,11 @@ doneFlags:
 	return out, nil
 }
 
-func checkWorktreeLifecycleSupport(local *protocol.Node, nodes []*protocol.Node, targetNodeID string) error {
-	if local != nil && local.GetRevision() > 0 && local.GetRevision() < protocol.RevisionWorktreeLifecycle {
-		return fmt.Errorf("local daemon runs protocol revision %d (need >= %d for worktree promotion); upgrade and restart makod",
-			local.GetRevision(), protocol.RevisionWorktreeLifecycle)
+func checkRevisionSupport(local *protocol.Node, nodes []*protocol.Node, targetNodeID string, minRev uint32, feature string) error {
+	min := int64(minRev)
+	if local != nil && local.GetRevision() > 0 && local.GetRevision() < min {
+		return fmt.Errorf("local daemon runs protocol revision %d (need >= %d for %s); upgrade and restart makod",
+			local.GetRevision(), minRev, feature)
 	}
 	if targetNodeID == "" || (local != nil && local.GetId() == targetNodeID) {
 		return nil
@@ -142,17 +184,39 @@ func checkWorktreeLifecycleSupport(local *protocol.Node, nodes []*protocol.Node,
 		if n.GetId() != targetNodeID {
 			continue
 		}
-		if rev := n.GetRevision(); rev > 0 && rev < protocol.RevisionWorktreeLifecycle {
+		if rev := n.GetRevision(); rev > 0 && rev < min {
 			name := n.GetName()
 			if name == "" {
 				name = targetNodeID
 			}
-			return fmt.Errorf("node %s runs protocol revision %d (need >= %d for worktree promotion); upgrade and restart makod on that node",
-				name, rev, protocol.RevisionWorktreeLifecycle)
+			return fmt.Errorf("node %s runs protocol revision %d (need >= %d for %s); upgrade and restart makod on that node",
+				name, rev, minRev, feature)
 		}
 		return nil
 	}
 	return nil
+}
+
+func ensureRevisionSupport(ctx context.Context, c *client.Client, targetNodeID string, minRev uint32, feature string) error {
+	local := c.Node()
+	if err := checkRevisionSupport(local, nil, "", minRev, feature); err != nil {
+		return err
+	}
+	if targetNodeID == "" || (local != nil && local.GetId() == targetNodeID) {
+		return nil
+	}
+	nodes, err := c.Nodes(ctx)
+	if err != nil {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		return nil
+	}
+	return checkRevisionSupport(local, nodes, targetNodeID, minRev, feature)
+}
+
+func checkWorktreeLifecycleSupport(local *protocol.Node, nodes []*protocol.Node, targetNodeID string) error {
+	return checkRevisionSupport(local, nodes, targetNodeID, protocol.RevisionWorktreeLifecycle, "worktree promotion")
 }
 
 func worktreeCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout, stderr io.Writer) error {
@@ -166,12 +230,7 @@ func worktreeCmd(ctx context.Context, c *client.Client, nodeID string, args []st
 	if nodeID, err = sessionNode(ctx, c, nodeID, parsed.sessionID); err != nil {
 		return err
 	}
-	local := c.Node()
-	var nodes []*protocol.Node
-	if nodeID != "" && (local == nil || local.GetId() != nodeID) {
-		nodes, _ = c.Nodes(ctx)
-	}
-	if err := checkWorktreeLifecycleSupport(local, nodes, nodeID); err != nil {
+	if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionWorktreeLifecycle, "worktree promotion"); err != nil {
 		return err
 	}
 	req := &protocol.PromoteToWorktree{

@@ -31,7 +31,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 70
+const Revision = 71
+
+// RevisionTerminalIO adds CaptureSession / CapturedScreen (Envelope 212-213),
+// WaitSession (Envelope 214), and named key / raw PTY fields on Send for CLI
+// terminal automation.
+const RevisionTerminalIO = 71
 
 // RevisionUiBlocksV2 extends plugin UI blocks with log, kv, combobox,
 // data-driven virtualized table rows, explicit tooltip/description,

@@ -157,18 +157,21 @@ type Session struct {
 	nextSub  int
 	// final is the screen as the agent left it, plain and styled, kept
 	// when the terminal is released so an exited session can still be
-	// attached to and read.
+	// attached to and read. finalCaptureVT holds a single unwrapped VT dump
+	// replayed lazily by Capture on exited sessions.
 	finalPlain, finalStyled *protocol.Snapshot
+	finalCaptureVT          string
 
-	conversationID        string              // guarded by mu
-	transcriptPath        string              // guarded by mu
-	name                  string              // guarded by mu
-	autoTitle             string              // guarded by mu
-	title                 string              // latest terminal title, guarded by mu
-	notice                *protocol.Notice    // the program's last notification, guarded by mu
-	noticeSeq             uint64              // monotonic notice sequence, survives notice clearing; guarded by mu
-	scheme                *gostty.ColorScheme // the front-end's, once one said; guarded by mu
-	bells                 uint64              // bells the program rang, guarded by mu
+	conversationID        string                   // guarded by mu
+	transcriptPath        string                   // guarded by mu
+	name                  string                   // guarded by mu
+	autoTitle             string                   // guarded by mu
+	title                 string                   // latest terminal title, guarded by mu
+	notice                *protocol.Notice         // the program's last notification, guarded by mu
+	noticeSeq             uint64                   // monotonic notice sequence, survives notice clearing; guarded by mu
+	scheme                *gostty.ColorScheme      // the front-end's, once one said; guarded by mu
+	colors                *protocol.TerminalColors // latest SetColors palette/defaults, guarded by mu
+	bells                 uint64                   // bells the program rang, guarded by mu
 	started               time.Time
 	done                  chan struct{}
 	progress              activity.Progress       // guarded by mu
@@ -435,6 +438,7 @@ func (s *Session) ExitHeadless(code int64) {
 		}
 		s.finalPlain, _ = s.snapshotLocked(false)
 		s.finalStyled, _ = s.snapshotLocked(true)
+		s.finalCaptureVT, _ = captureFinalVTLocked(s.term)
 		s.term.Close()
 
 		s.recomputeLocked(time.Now())
@@ -1375,14 +1379,9 @@ func (s *Session) SetColors(c *protocol.TerminalColors) {
 	if s.state == protocol.StateExited {
 		return
 	}
+	s.colors = proto.CloneOf(c)
 	term := s.term.Terminal()
-	for i, rgb := range c.GetPalette() {
-		if i < 16 {
-			_ = term.SetDefaultPaletteColor(uint8(i), gostty.RGBFromUint32(rgb))
-		}
-	}
-	term.SetDefaultForegroundColor(gostty.RGBFromUint32(c.GetForeground()))
-	term.SetDefaultBackgroundColor(gostty.RGBFromUint32(c.GetBackground()))
+	applyTerminalColors(term, c)
 	scheme := gostty.ColorSchemeLight
 	if c.GetDark() {
 		scheme = gostty.ColorSchemeDark
@@ -1808,6 +1807,7 @@ func (s *Session) pump() {
 			}
 			s.finalPlain, _ = s.snapshotLocked(false)
 			s.finalStyled, _ = s.snapshotLocked(true)
+			s.finalCaptureVT, _ = captureFinalVTLocked(s.term)
 			s.term.Close()
 
 			s.recomputeLocked(time.Now())
@@ -1841,6 +1841,7 @@ func (s *Session) pump() {
 			}
 			s.finalPlain, _ = s.snapshotLocked(false)
 			s.finalStyled, _ = s.snapshotLocked(true)
+			s.finalCaptureVT, _ = captureFinalVTLocked(s.term)
 			s.term.Close()
 
 			s.recomputeLocked(time.Now())

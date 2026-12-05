@@ -333,6 +333,38 @@ func (c *Client) Send(ctx context.Context, req *protocol.Send) (*protocol.Sessio
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeSend, req)
 }
 
+// Capture dumps a session's terminal screen and scrollback in text, html, or vt format.
+func (c *Client) Capture(ctx context.Context, req *protocol.CaptureSession) (*protocol.CapturedScreen, error) {
+	return request[*protocol.CapturedScreen](ctx, c, protocol.TypeCaptureSession, req)
+}
+
+// WaitSession blocks until the target session exits and returns its Exited
+// status. It opens a dedicated stream without a wire timeout so long waits are
+// bounded only by ctx.
+func (c *Client) WaitSession(ctx context.Context, req *protocol.WaitSession) (*protocol.Exited, error) {
+	s, err := c.stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Close()
+	stop := context.AfterFunc(ctx, func() { _ = s.Hangup() })
+	defer stop()
+	if err := s.Send(protocol.TypeWaitSession, "", req); err != nil {
+		if !stop() {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	env, err := s.Recv()
+	if err != nil {
+		if !stop() {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	return transport.Reply[*protocol.Exited](env)
+}
+
 // ListAgentModels returns the dynamic model and effort catalog an agent supports on a node.
 func (c *Client) ListAgentModels(ctx context.Context, req *protocol.ListAgentModels) (*protocol.AgentModels, error) {
 	return request[*protocol.AgentModels](ctx, c, protocol.TypeListAgentModels, req)

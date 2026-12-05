@@ -257,6 +257,10 @@ func TestCompletionCatalogMatchesMainDispatch(t *testing.T) {
 		cmdPath []string
 	}{
 		{file: "main.go", fn: "parseAllowArgs", cmdPath: []string{"allow"}},
+		{file: "terminal.go", fn: "buildSendRequest", cmdPath: []string{"send"}},
+		{file: "terminal.go", fn: "sendKeyCmd", cmdPath: []string{"send-key"}},
+		{file: "terminal.go", fn: "captureCmd", cmdPath: []string{"capture"}},
+		{file: "terminal.go", fn: "waitCmd", cmdPath: []string{"wait"}},
 		{file: "whoami.go", fn: "whoamiCmd", cmdPath: []string{"whoami"}},
 		{file: "routines.go", fn: "routineSpec", cmdPath: []string{"routines", "add"}},
 		{file: "ssh.go", fn: "sshAdd", cmdPath: []string{"ssh", "add"}},
@@ -706,7 +710,35 @@ func TestCompleteEngine(t *testing.T) {
 			prev:          []string{"run"},
 			cur:           "-",
 			wantDirective: directiveNone,
-			wantExact:     []string{"-branch", "-setup-sync", "-worktree"},
+			wantExact:     []string{"-branch", "-setup-sync", "-timeout", "-wait", "-worktree"},
+		},
+		{
+			name:          "send interleaved flags after session id",
+			prev:          []string{"send", "s1"},
+			cur:           "-",
+			wantDirective: directiveNone,
+			wantExact:     []string{"-enter", "-raw", "-stdin"},
+		},
+		{
+			name:          "send-key interleaved flags after session id",
+			prev:          []string{"send-key", "s1"},
+			cur:           "-",
+			wantDirective: directiveNone,
+			wantExact:     []string{"-delay"},
+		},
+		{
+			name:          "capture format value choices",
+			prev:          []string{"capture", "-format"},
+			cur:           "",
+			wantDirective: directiveNone,
+			wantExact:     []string{"html", "text", "vt"},
+		},
+		{
+			name:          "wait interleaved flags after session id",
+			prev:          []string{"wait", "s1"},
+			cur:           "-",
+			wantDirective: directiveNone,
+			wantExact:     []string{"-timeout"},
 		},
 		{
 			name:          "daemon stop flag-only command suggests flags on empty cur",
@@ -797,7 +829,7 @@ func TestCompleteCmdWireFormatAndZeroIO(t *testing.T) {
 		t.Fatalf("os.Pipe: %v", err)
 	}
 	os.Stdout = w
-	runErr := run([]string{"__complete", "-cur=-o", "--", "allow", "node1"}, "/nonexistent/mako.sock", false, "", "", false, "", false, nil)
+	runErr := run([]string{"__complete", "-cur=-o", "--", "allow", "node1"}, "/nonexistent/mako.sock", false, "", "", false, "", false, false, nil)
 	_ = w.Close()
 	os.Stdout = origStdout
 	var captured bytes.Buffer
