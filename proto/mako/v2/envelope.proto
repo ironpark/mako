@@ -280,6 +280,10 @@ message Envelope {
 
     InspectPluginRequest inspect_plugin = 210;
     PluginInspection plugin_inspection = 211;
+
+    // Terminal screen capture (revision 71).
+    CaptureSession capture_session = 212;
+    CapturedScreen captured_screen = 213;
   }
 }
 

@@ -514,6 +514,33 @@ message Send {
   string session_id = 2;
   string text = 3;
   bytes keys = 4;
+  // key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+  // encoded on the session's daemon against its live terminal keyboard modes
+  // (revision 71).
+  repeated string key_names = 5;
+  // raw writes text and keys directly to the PTY without bracketed paste
+  // wrapping or agent prompt delivery hooks (revision 71).
+  bool raw = 6;
+}
+
+// CaptureSession dumps a session's terminal screen and scrollback in plain
+// text, HTML, or VT escape sequence format (revision 71).
+message CaptureSession {
+  string node_id = 1;
+  string session_id = 2;
+  string format = 3; // "text" (default), "html", or "vt"
+  bool screen_only = 4; // capture only the visible screen without scrollback
+  bool unwrap = 5; // join soft-wrapped terminal rows into logical lines
+}
+
+// CapturedScreen answers CaptureSession (revision 71).
+message CapturedScreen {
+  string session_id = 1;
+  string format = 2; // normalized format: "text", "html", or "vt"
+  uint32 cols = 3;
+  uint32 rows = 4;
+  string text = 5;
+  string title = 6;
 }
 
 // Attach turns its stream into a pipe to a session.

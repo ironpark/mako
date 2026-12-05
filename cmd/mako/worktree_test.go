@@ -56,30 +56,33 @@ func TestParseWorktreePromoteArgs(t *testing.T) {
 }
 
 func TestParseRunCmdArgs(t *testing.T) {
-	got, err := parseRunCmdArgs([]string{"-worktree", "-branch", "feat/a", "-setup-sync", "claude:opus", "--", "--verbose"}, false, "", false)
+	got, err := parseRunCmdArgs([]string{"-worktree", "-branch", "feat/a", "-setup-sync", "--wait", "--timeout=30s", "claude:opus", "--", "--verbose"}, false, "", false, false)
 	if err != nil {
 		t.Fatalf("parseRunCmdArgs: %v", err)
 	}
-	if !got.useWorktree || got.branch != "feat/a" || !got.setupSync || got.agent != "claude:opus" {
+	if !got.useWorktree || got.branch != "feat/a" || !got.setupSync || !got.wait || got.timeout.String() != "30s" || got.agent != "claude:opus" {
 		t.Fatalf("parsed = %+v", got)
 	}
 	if strings.Join(got.extraArgs, "|") != "--|--verbose" {
 		t.Fatalf("extraArgs = %v", got.extraArgs)
 	}
 
-	got2, err := parseRunCmdArgs([]string{"--branch=feat/b", "codex"}, false, "", false)
+	got2, err := parseRunCmdArgs([]string{"--branch=feat/b", "codex"}, false, "", false, true)
 	if err != nil {
 		t.Fatalf("parseRunCmdArgs --branch=: %v", err)
 	}
-	if !got2.useWorktree || got2.branch != "feat/b" || got2.agent != "codex" {
+	if !got2.useWorktree || got2.branch != "feat/b" || !got2.wait || got2.agent != "codex" {
 		t.Fatalf("parsed2 = %+v", got2)
 	}
 
-	if _, err := parseRunCmdArgs([]string{"-worktree"}, false, "", false); err == nil {
+	if _, err := parseRunCmdArgs([]string{"-worktree"}, false, "", false, false); err == nil {
 		t.Fatal("expected error when agent missing")
 	}
-	if _, err := parseRunCmdArgs([]string{"-unknown", "claude"}, false, "", false); err == nil {
+	if _, err := parseRunCmdArgs([]string{"-unknown", "claude"}, false, "", false, false); err == nil {
 		t.Fatal("expected error for unknown run flag")
+	}
+	if _, err := parseRunCmdArgs([]string{"--timeout=bad", "claude"}, false, "", false, false); err == nil {
+		t.Fatal("expected error for invalid timeout")
 	}
 }
 

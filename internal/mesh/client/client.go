@@ -333,6 +333,11 @@ func (c *Client) Send(ctx context.Context, req *protocol.Send) (*protocol.Sessio
 	return request[*protocol.SessionInfo](ctx, c, protocol.TypeSend, req)
 }
 
+// Capture dumps a session's terminal screen and scrollback in text, html, or vt format.
+func (c *Client) Capture(ctx context.Context, req *protocol.CaptureSession) (*protocol.CapturedScreen, error) {
+	return request[*protocol.CapturedScreen](ctx, c, protocol.TypeCaptureSession, req)
+}
+
 // ListAgentModels returns the dynamic model and effort catalog an agent supports on a node.
 func (c *Client) ListAgentModels(ctx context.Context, req *protocol.ListAgentModels) (*protocol.AgentModels, error) {
 	return request[*protocol.AgentModels](ctx, c, protocol.TypeListAgentModels, req)

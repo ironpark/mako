@@ -155,10 +155,9 @@ type Session struct {
 	exitCode *int64
 	subs     map[int]*Subscription
 	nextSub  int
-	// final is the screen as the agent left it, plain and styled, kept
-	// when the terminal is released so an exited session can still be
-	// attached to and read.
-	finalPlain, finalStyled *protocol.Snapshot
+	// final holds the screen as the program left it so an exited session can
+	// still be attached to and captured in plain, HTML, or VT format.
+	finalPlain, finalStyled, finalHTML, finalVT *protocol.Snapshot
 
 	conversationID        string              // guarded by mu
 	transcriptPath        string              // guarded by mu
@@ -433,8 +432,7 @@ func (s *Session) ExitHeadless(code int64) {
 			delete(s.subs, id)
 			sub.closeLocked()
 		}
-		s.finalPlain, _ = s.snapshotLocked(false)
-		s.finalStyled, _ = s.snapshotLocked(true)
+		s.captureFinalSnapshotsLocked()
 		s.term.Close()
 
 		s.recomputeLocked(time.Now())
@@ -1806,8 +1804,7 @@ func (s *Session) pump() {
 				delete(s.subs, id)
 				sub.closeLocked()
 			}
-			s.finalPlain, _ = s.snapshotLocked(false)
-			s.finalStyled, _ = s.snapshotLocked(true)
+			s.captureFinalSnapshotsLocked()
 			s.term.Close()
 
 			s.recomputeLocked(time.Now())
@@ -1839,8 +1836,7 @@ func (s *Session) pump() {
 				delete(s.subs, id)
 				sub.closeLocked()
 			}
-			s.finalPlain, _ = s.snapshotLocked(false)
-			s.finalStyled, _ = s.snapshotLocked(true)
+			s.captureFinalSnapshotsLocked()
 			s.term.Close()
 
 			s.recomputeLocked(time.Now())
