@@ -108,7 +108,7 @@ Plugins and in its blocks' places.
 | `api` | 2. |
 | `entry` | A relative path to a `.js`, `.ts` or `.wasm` file in the folder (`.wasm` added in revision 49, up to 8 MiB): no `..`, no leading `/` or `./`, no backslash. |
 | `permissions` | At most 16; see [Permissions](#permissions). |
-| `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (bundled Lucide icon name, revision 49), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), and optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias). |
+| `contributes.block` | At most 16: `id` (lowercase letters, digits, hyphens, at most 32), `title` (at most 80 characters), optional `icon` (bundled Lucide icon name, revision 49), `slots` (`left`, `right`, `top`, `bottom`, plus `sidebar` and `tab` in revision 49), optional `scope` (`global` default, `space`, `project`, `session`, or `folder`; see [Scopes](#scopes)), optional `chrome` (`"auto"` default, or `"toolbar"` so a leading `ui.toolbar` replaces the solo dock header title; revision 46), optional `hidden = true` (bundled first-party plugins only, omitting the block from catalogs when placed via a `mako.*` alias), and, for a block of the `sidebar` slot, optional `aside` (the `id` of another block of the plugin, one that declares the `right` slot and has the same `scope`, which the window shows beside the view; revision 71, see [Sidebar menu views](#sidebar-menu-views--custom-workspace-tabs-revision-49)). |
 | `contributes.events` | Up to 32 plugin-wide subscriptions (`maxEvents`). Each has a unique `id`, nonempty `topics`, and optional `filter`, `wake` and `optional` fields. See [Transcripts and events](#transcripts-and-events). |
 | `contributes.command` | At most 32: `id`, `title`, and `hidden`, for a bundled plugin's command the window runs itself, never listed in its palette (revision 57). A command's handler is `run(ctx, arg)`: `arg` is the text the window ran it with, `""` from the palette (revision 57). |
 | `contributes.tool` | At most 16: `id`, `description` (at most 300 characters), optional `scope` (`global` default, `space`, `project`, or `session`; `folder` is not supported for tools), and optional `params` map (`[contributes.tool.params]` with `type` `string`/`number`/`boolean`, `description`, `required`, at most 16). Exposed to running agents via Mako's built-in MCP server as `plugin_<id>_<tool>`. |
@@ -362,6 +362,34 @@ Tool arguments can never override or specify another scope:
   Sidebar menu views are also exposed in the Command Palette (*Open \<Block\>
   view*), and plugins with `sessions:read` can jump directly back into a live
   session tab in response to a user gesture via `ctx.window.openSession({ sessionId })`.
+- **A sidebar view's aside (`aside = "<block id>"`, revision 71)**: A sidebar
+  view can name a second block of its plugin to stand beside it: what the
+  view's selection is about, say. While the view is open, the window's right
+  panel (the layout node `details`) shows that block in place of what the
+  panel holds, whose Files and Source Control are of a session the view is
+  not showing; the panel keeps its width and its toggle, and closing the view
+  gives it back as it was left. A window with no right panel, a Space window
+  or a layout that has none, shows the aside in a column of the view instead,
+  so a view may leave everything about its selection to its aside.
+
+  ```toml
+  [[contributes.block]]
+  id = "map"
+  title = "Agent Map"
+  slots = ["sidebar"]
+  aside = "inspector"
+
+  [[contributes.block]]
+  id = "inspector"
+  title = "Agent Inspector"
+  slots = ["right"]
+  ```
+
+  The two are blocks like any other, each with a state of its own. What they
+  show together, a selection or a filter, is the plugin's to keep: in a
+  variable of `activate`, which one block writes in a handler before
+  `mako.blocks.reload("<the other>")` and the other reads in its `load`. See
+  [examples/plugins/agent-map](../examples/plugins/agent-map).
 - **Custom workspace tabs (`slots = ["tab"]`)**: Declaring `"tab"` allows a
   plugin block to open as a first-class workspace tab alongside sessions,
   editor files, and diff views. Multiple independent instances of the same tab

@@ -130,4 +130,28 @@ public interface PluginBlockOrBuilder extends
    */
   com.google.protobuf.ByteString
       getIconBytes();
+
+  /**
+   * <pre>
+   * aside is the registered name of the block the window shows beside this
+   * one while it is open as a sidebar view, in place of what its right
+   * panel holds; "" for none (revision 71).
+   * </pre>
+   *
+   * <code>string aside = 6 [json_name = "aside"];</code>
+   * @return The aside.
+   */
+  java.lang.String getAside();
+  /**
+   * <pre>
+   * aside is the registered name of the block the window shows beside this
+   * one while it is open as a sidebar view, in place of what its right
+   * panel holds; "" for none (revision 71).
+   * </pre>
+   *
+   * <code>string aside = 6 [json_name = "aside"];</code>
+   * @return The bytes for aside.
+   */
+  com.google.protobuf.ByteString
+      getAsideBytes();
 }

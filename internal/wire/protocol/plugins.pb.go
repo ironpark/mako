@@ -1335,7 +1335,11 @@ type PluginBlock struct {
 	Scope string `protobuf:"bytes,4,opt,name=scope,proto3" json:"scope,omitempty"`
 	// icon is an optional bundled icon name for sidebar switcher, custom tab,
 	// and block picker (revision 49).
-	Icon          string `protobuf:"bytes,5,opt,name=icon,proto3" json:"icon,omitempty"`
+	Icon string `protobuf:"bytes,5,opt,name=icon,proto3" json:"icon,omitempty"`
+	// aside is the registered name of the block the window shows beside this
+	// one while it is open as a sidebar view, in place of what its right
+	// panel holds; "" for none (revision 71).
+	Aside         string `protobuf:"bytes,6,opt,name=aside,proto3" json:"aside,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1401,6 +1405,13 @@ func (x *PluginBlock) GetScope() string {
 func (x *PluginBlock) GetIcon() string {
 	if x != nil {
 		return x.Icon
+	}
+	return ""
+}
+
+func (x *PluginBlock) GetAside() string {
+	if x != nil {
+		return x.Aside
 	}
 	return ""
 }
@@ -5061,13 +5072,14 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\x04name\x18\x06 \x01(\tR\x04name\x12\x16\n" +
 	"\x06prompt\x18\a \x01(\tR\x06prompt\x12\x14\n" +
 	"\x05since\x18\b \x01(\x03R\x05since\x12\x12\n" +
-	"\x04kind\x18\t \x01(\tR\x04kind\"w\n" +
+	"\x04kind\x18\t \x01(\tR\x04kind\"\x8d\x01\n" +
 	"\vPluginBlock\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\x12\x14\n" +
 	"\x05slots\x18\x03 \x03(\tR\x05slots\x12\x14\n" +
 	"\x05scope\x18\x04 \x01(\tR\x05scope\x12\x12\n" +
-	"\x04icon\x18\x05 \x01(\tR\x04icon\"5\n" +
+	"\x04icon\x18\x05 \x01(\tR\x04icon\x12\x14\n" +
+	"\x05aside\x18\x06 \x01(\tR\x05aside\"5\n" +
 	"\rPluginCommand\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
 	"\x05title\x18\x02 \x01(\tR\x05title\"\xf4\x02\n" +

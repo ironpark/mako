@@ -477,3 +477,114 @@ func TestWorkspaceCenterViewAndSpaceWindowCrossfade(t *testing.T) {
 	sw.sidebarPage.Set("")
 	pSpace.Advance(switchDuration + 10*time.Millisecond)
 }
+
+// asidePlugin is a plugin whose sidebar view names a second block as its
+// aside.
+func asidePlugin() *protocol.PluginInfo {
+	return &protocol.PluginInfo{
+		Id:        "fleet",
+		Version:   "1.0.0",
+		Publisher: "acme",
+		State:     protocol.PluginRunning,
+		Blocks: []*protocol.PluginBlock{
+			{Name: "plugin:fleet/map", Title: "Fleet Map", Icon: "network", Slots: []string{"sidebar"}, Aside: "plugin:fleet/detail"},
+			{Name: "plugin:fleet/detail", Title: "Fleet Detail", Icon: "panel-right", Slots: []string{"right"}},
+		},
+	}
+}
+
+// While a sidebar view with an aside is open, the window's right panel
+// shows the aside in place of what it holds, at the panel's own width and
+// under its own toggle; closing the view gives the panel back as it was.
+func TestASidebarViewsAsideStandsInTheRightPanel(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m, p := windowProbe(t, windowView, func(m *model) {
+		m.setPlugins([]*protocol.PluginInfo{asidePlugin(), sidebarAndTabPlugin(protocol.PluginRunning)})
+		m.DetailTab.Set(gitTab)
+	})
+	settle := func() {
+		for range 3 {
+			p.Frame()
+		}
+	}
+	own := findNode(t, p, ggui.RoleButton, "Files")
+	if _, ok := p.Semantics().Find(ggui.RoleText, "Fleet Detail"); ok {
+		t.Fatalf("the aside is drawn with its view closed:\n%s", p.Semantics().String())
+	}
+	if !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
+		t.Fatal("the panel's own tab is not shown to begin with")
+	}
+
+	m.openSidebarPage("plugin:fleet/map")
+	settle()
+	aside := findNode(t, p, ggui.RoleText, "Fleet Detail")
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "Files"); ok {
+		t.Fatalf("the panel's own tabs are drawn under the aside:\n%s", p.Semantics().String())
+	}
+	if aside.Origin.X < own.Origin.X-1 || aside.Origin.X > own.Origin.X+ggui.Peek(m.DetailsWidth) {
+		t.Fatalf("the aside is at %v, the right panel's tabs having been at %v", aside, own)
+	}
+	if ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
+		t.Fatal("a tab under the aside counts as shown")
+	}
+
+	// The panel is still the user's to close.
+	m.DetailsOpen.Set(false)
+	settle()
+	if _, ok := p.Semantics().Find(ggui.RoleText, "Fleet Detail"); ok {
+		t.Fatalf("the aside is drawn with the right panel closed:\n%s", p.Semantics().String())
+	}
+	m.DetailsOpen.Set(true)
+	settle()
+	findNode(t, p, ggui.RoleText, "Fleet Detail")
+
+	// A view without an aside leaves the panel alone, and so does none.
+	m.openSidebarPage("plugin:acme-tools/explorer")
+	settle()
+	findNode(t, p, ggui.RoleButton, "Files")
+	m.openSidebarPage("plugin:fleet/map")
+	settle()
+	m.clearSidebarPage()
+	settle()
+	if back := findNode(t, p, ggui.RoleButton, "Files"); back != own {
+		t.Fatalf("the panel's tabs came back at %v, having been at %v", back, own)
+	}
+	if ggui.Peek(m.DetailTab) != gitTab || !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
+		t.Fatalf("the panel came back on %q", ggui.Peek(m.DetailTab))
+	}
+}
+
+// A window with no right panel for the aside to stand in shows it in a
+// column of the view itself: a layout that has none, and a Space window.
+func TestASidebarViewsAsideWithoutARightPanel(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	withAside := func(m *model) {
+		m.setPlugins([]*protocol.PluginInfo{asidePlugin()})
+		m.openSidebarPage("plugin:fleet/map")
+	}
+	_, p := windowProbe(t, windowView, func(m *model) {
+		withLayout(t, `{"version":1,"root":{"id":"window","row":[
+			{"id":"sidebar","block":"mako.sidebar","size":272,"collapsible":true},
+			{"id":"workspace","column":[{"id":"header","block":"mako.header"},{"panes":"main","grow":1}],"grow":1}]}}`)(m)
+		withAside(m)
+	})
+	if at := findNode(t, p, ggui.RoleText, "Fleet Detail"); at.Origin.X < 1280-asideColumnWidth-1 {
+		t.Fatalf("the aside is at %v, not in a column at the view's right", at)
+	}
+
+	m := newModel(config.Default(), "")
+	withAside(m)
+	pg, ok := findSidebarPage(sidebarPluginBlocks(ggui.Peek(m.plugins.List)), "plugin:fleet/map")
+	if !ok {
+		t.Fatal("the view is not a sidebar page")
+	}
+	sw := &spaceWindowState{}
+	ps := ggui.ProbeBuilder(func() ggui.Widget { return mainPluginPageViewIn(m, pg, sw) }, ggui.Sz(900, 600))
+	defer ps.Close()
+	for range 3 {
+		ps.Frame()
+	}
+	if at := findNode(t, ps, ggui.RoleText, "Fleet Detail"); at.Origin.X < 900-asideColumnWidth-1 {
+		t.Fatalf("a Space window draws the aside at %v, not in a column at the view's right", at)
+	}
+}

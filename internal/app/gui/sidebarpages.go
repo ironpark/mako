@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -28,6 +29,9 @@ type sidebarPageDef struct {
 	Title    string
 	Icon     string
 	Scope    string
+	// Aside is the block the window shows beside the page while it is
+	// open, "" for none: see asideOf.
+	Aside string
 }
 
 // sidebarPluginBlocks returns all active plugin blocks that declare the
@@ -48,6 +52,7 @@ func sidebarPluginBlocks(list []*protocol.PluginInfo) []sidebarPageDef {
 				Title:    cmp.Or(b.GetTitle(), b.GetName()),
 				Icon:     cmp.Or(b.GetIcon(), "package"),
 				Scope:    b.GetScope(),
+				Aside:    b.GetAside(),
 			})
 		}
 	}
@@ -83,6 +88,96 @@ func activeSidebarPageDef(m *model, active *ggui.StateValue[string]) (sidebarPag
 	}
 	return findSidebarPage(sidebarPluginBlocks(m.plugins.List.Get()), cur)
 }
+
+// A sidebar page's aside (revision 71) is a second block of its plugin that
+// the window shows beside the page for as long as the page is open: what
+// the page's selection is about, say. It stands in the window's right
+// panel, in place of what the panel holds, which is of the workspace's
+// sessions and says nothing of the page; closing the page gives the panel
+// back as it was. A window without that panel, a Space window or a layout
+// that has none, shows the aside in a column of the page itself.
+
+// asideOf is the block pg names as its aside, found among the blocks of
+// pg's own plugin.
+func asideOf(list []*protocol.PluginInfo, pg sidebarPageDef) (sidebarPageDef, bool) {
+	if pg.Aside == "" {
+		return sidebarPageDef{}, false
+	}
+	for _, p := range list {
+		if p.GetId() != pg.PluginID {
+			continue
+		}
+		for _, b := range p.GetBlocks() {
+			if b.GetName() == pg.Aside {
+				return sidebarPageDef{
+					Block:    b.GetName(),
+					PluginID: p.GetId(),
+					Title:    cmp.Or(b.GetTitle(), b.GetName()),
+					Icon:     cmp.Or(b.GetIcon(), pg.Icon),
+					Scope:    b.GetScope(),
+				}, true
+			}
+		}
+	}
+	return sidebarPageDef{}, false
+}
+
+// activeAsideDerived derives the name of the block that stands in the
+// window's right panel: the active sidebar page's aside, or "".
+func activeAsideDerived(m *model, active *ggui.StateValue[string]) *ggui.DerivedValue[string] {
+	return ggui.Derived(func() string { return activeAside(m, active) })
+}
+
+// activeAside is the name activeAsideDerived derives. Reactive: reads
+// active and m.plugins.List.
+func activeAside(m *model, active *ggui.StateValue[string]) string {
+	pg, ok := activeSidebarPageDef(m, active)
+	if !ok {
+		return ""
+	}
+	aside, _ := asideOf(m.plugins.List.Get(), pg)
+	return aside.Block
+}
+
+// asidePanelView draws the aside named in the window's right panel: its
+// title over the block, as a panel's block is drawn, without the handle
+// that moves one, the aside being no node of the layout.
+func asidePanelView(m *model, name string) ggui.Widget {
+	pg, ok := activeSidebarPageDef(m, m.SidebarPage)
+	if !ok {
+		return widget.Box().Fill(skin.Surface0)
+	}
+	aside, ok := asideOf(ggui.Peek(m.plugins.List), pg)
+	if !ok || aside.Block != name {
+		return widget.Box().Fill(skin.Surface0)
+	}
+	return asideView(m, aside, nil)
+}
+
+func asideView(m *model, aside sidebarPageDef, sw *spaceWindowState) ggui.Widget {
+	head := widget.Box(widget.Row(
+		pluginIcon(aside.Icon).Size(14).Color(skin.Muted),
+		widget.Text(aside.Title).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis(),
+	).Gap(6).Align(widget.AlignCenter)).Height(headerHeight).Pad(0, 12)
+	return widget.Box(widget.Column(
+		head,
+		hline(),
+		widget.Expanded(pluginPageBody(m, aside, sw)),
+	).Stretch()).Fill(skin.Surface0)
+}
+
+// hasDetailsPanel reports whether the window's layout has the right panel
+// an aside stands in.
+func hasDetailsPanel(d *layoutdoc.Doc) bool {
+	if d == nil {
+		return false
+	}
+	n := d.Node(layoutdoc.DetailsNode)
+	return n != nil && n.Sized()
+}
+
+// asideColumnWidth is how wide an aside is in a column of its page.
+const asideColumnWidth = 320
 
 // activeSidebarPageDerived derives the validated active block name ("", or
 // "plugin:<id>/<block>") so callers can key on page transitions cleanly.
@@ -232,6 +327,21 @@ func mainPluginPageView(m *model, pg sidebarPageDef) ggui.Widget {
 }
 
 func mainPluginPageViewIn(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
+	page := pluginPageBody(m, pg, sw)
+	aside, ok := asideOf(ggui.Peek(m.plugins.List), pg)
+	if !ok || (sw == nil && hasDetailsPanel(ggui.Peek(m.WinDoc))) {
+		return page
+	}
+	return widget.Row(
+		widget.Expanded(page),
+		vline(),
+		widget.Box(asideView(m, aside, sw)).Width(asideColumnWidth),
+	).Stretch()
+}
+
+// pluginPageBody draws a block of a sidebar page, the page's own or its
+// aside: any leading toolbar row lifted into a strip over the body.
+func pluginPageBody(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
 	bv := treeBlockView(m, pg.Block, blockOrigin{plugin: pg.PluginID}, pg.Title, pg.Scope, nil, blockPlace{Solo: true, SpaceWindow: sw})
 	showScope := isScoped(pg.Scope)
 	toolbar := ggui.Reactive(func() ggui.Widget {

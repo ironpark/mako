@@ -24,6 +24,7 @@ public  final class PluginBlock extends
     slots_ = emptyProtobufList();
     scope_ = "";
     icon_ = "";
+    aside_ = "";
   }
   public static final int NAME_FIELD_NUMBER = 1;
   private java.lang.String name_;
@@ -418,6 +419,83 @@ public  final class PluginBlock extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     icon_ = value.toStringUtf8();
+
+  }
+
+  public static final int ASIDE_FIELD_NUMBER = 6;
+  private java.lang.String aside_;
+  /**
+   * <pre>
+   * aside is the registered name of the block the window shows beside this
+   * one while it is open as a sidebar view, in place of what its right
+   * panel holds; "" for none (revision 71).
+   * </pre>
+   *
+   * <code>string aside = 6 [json_name = "aside"];</code>
+   * @return The aside.
+   */
+  @java.lang.Override
+  public java.lang.String getAside() {
+    return aside_;
+  }
+  /**
+   * <pre>
+   * aside is the registered name of the block the window shows beside this
+   * one while it is open as a sidebar view, in place of what its right
+   * panel holds; "" for none (revision 71).
+   * </pre>
+   *
+   * <code>string aside = 6 [json_name = "aside"];</code>
+   * @return The bytes for aside.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getAsideBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(aside_);
+  }
+  /**
+   * <pre>
+   * aside is the registered name of the block the window shows beside this
+   * one while it is open as a sidebar view, in place of what its right
+   * panel holds; "" for none (revision 71).
+   * </pre>
+   *
+   * <code>string aside = 6 [json_name = "aside"];</code>
+   * @param value The aside to set.
+   */
+  private void setAside(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    aside_ = value;
+  }
+  /**
+   * <pre>
+   * aside is the registered name of the block the window shows beside this
+   * one while it is open as a sidebar view, in place of what its right
+   * panel holds; "" for none (revision 71).
+   * </pre>
+   *
+   * <code>string aside = 6 [json_name = "aside"];</code>
+   */
+  private void clearAside() {
+
+    aside_ = getDefaultInstance().getAside();
+  }
+  /**
+   * <pre>
+   * aside is the registered name of the block the window shows beside this
+   * one while it is open as a sidebar view, in place of what its right
+   * panel holds; "" for none (revision 71).
+   * </pre>
+   *
+   * <code>string aside = 6 [json_name = "aside"];</code>
+   * @param value The bytes for aside to set.
+   */
+  private void setAsideBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    aside_ = value.toStringUtf8();
 
   }
 
@@ -925,6 +1003,85 @@ public  final class PluginBlock extends
       return this;
     }
 
+    /**
+     * <pre>
+     * aside is the registered name of the block the window shows beside this
+     * one while it is open as a sidebar view, in place of what its right
+     * panel holds; "" for none (revision 71).
+     * </pre>
+     *
+     * <code>string aside = 6 [json_name = "aside"];</code>
+     * @return The aside.
+     */
+    @java.lang.Override
+    public java.lang.String getAside() {
+      return instance.getAside();
+    }
+    /**
+     * <pre>
+     * aside is the registered name of the block the window shows beside this
+     * one while it is open as a sidebar view, in place of what its right
+     * panel holds; "" for none (revision 71).
+     * </pre>
+     *
+     * <code>string aside = 6 [json_name = "aside"];</code>
+     * @return The bytes for aside.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getAsideBytes() {
+      return instance.getAsideBytes();
+    }
+    /**
+     * <pre>
+     * aside is the registered name of the block the window shows beside this
+     * one while it is open as a sidebar view, in place of what its right
+     * panel holds; "" for none (revision 71).
+     * </pre>
+     *
+     * <code>string aside = 6 [json_name = "aside"];</code>
+     * @param value The aside to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAside(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setAside(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * aside is the registered name of the block the window shows beside this
+     * one while it is open as a sidebar view, in place of what its right
+     * panel holds; "" for none (revision 71).
+     * </pre>
+     *
+     * <code>string aside = 6 [json_name = "aside"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAside() {
+      copyOnWrite();
+      instance.clearAside();
+      return this;
+    }
+    /**
+     * <pre>
+     * aside is the registered name of the block the window shows beside this
+     * one while it is open as a sidebar view, in place of what its right
+     * panel holds; "" for none (revision 71).
+     * </pre>
+     *
+     * <code>string aside = 6 [json_name = "aside"];</code>
+     * @param value The bytes for aside to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAsideBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setAsideBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.PluginBlock)
   }
   @java.lang.Override
@@ -946,10 +1103,11 @@ public  final class PluginBlock extends
             "slots_",
             "scope_",
             "icon_",
+            "aside_",
           };
           java.lang.String info =
-              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u021a\u0004\u0208\u0005\u0208";
+              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u021a\u0004\u0208\u0005\u0208\u0006\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

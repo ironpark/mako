@@ -607,7 +607,11 @@ func (p *plugin) info() *protocol.PluginInfo {
 		if b.Hidden {
 			continue
 		}
-		out.Blocks = append(out.Blocks, &protocol.PluginBlock{Name: blockName(p.id, b.ID), Title: b.Title, Icon: b.Icon, Slots: b.Slots, Scope: b.Scope})
+		info := &protocol.PluginBlock{Name: blockName(p.id, b.ID), Title: b.Title, Icon: b.Icon, Slots: b.Slots, Scope: b.Scope}
+		if b.Aside != "" {
+			info.Aside = blockName(p.id, b.Aside)
+		}
+		out.Blocks = append(out.Blocks, info)
 	}
 	for _, c := range man.Commands {
 		if c.Hidden {

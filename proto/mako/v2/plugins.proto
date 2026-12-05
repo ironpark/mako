@@ -212,6 +212,10 @@ message PluginBlock {
   // icon is an optional bundled icon name for sidebar switcher, custom tab,
   // and block picker (revision 49).
   string icon = 5;
+  // aside is the registered name of the block the window shows beside this
+  // one while it is open as a sidebar view, in place of what its right
+  // panel holds; "" for none (revision 71).
+  string aside = 6;
 }
 
 // PluginCommand is a command a plugin contributes to the palette.

@@ -163,6 +163,18 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing bool) ggui.Widg
 	} else {
 		child = arrange(blockView{Body: v.node(n, false)})
 	}
+	if n.ID == layoutdoc.DetailsNode {
+		// A sidebar page's aside stands in the right panel while the page
+		// is open (see asideOf). What the panel holds is built once and
+		// kept, so it comes back as it was left.
+		own := child
+		child = ggui.Keyed(activeAsideDerived(v.m, v.m.SidebarPage), func(name string) ggui.Widget {
+			if name == "" {
+				return own
+			}
+			return arrange(blockView{Body: asidePanelView(v.m, name)})
+		})
+	}
 	d := newDrawer(child, open, ggui.Map(st.size, func(s float64) float64 { return s + panelEdgeWidth }), trailing)
 	d.vertical = vertical
 	return d

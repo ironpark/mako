@@ -227,3 +227,47 @@ filter.sessions=["s1","s2"]
 		}
 	}
 }
+
+// A sidebar view's aside is a block the window puts beside it, in its right
+// panel: the manifest is refused unless the two can stand together.
+func TestManifestAside(t *testing.T) {
+	blocks := func(view, aside string) string {
+		return testManifest("good", nil, `
+[[contributes.block]]
+id = "view"
+title = "View"
+`+view+`
+
+[[contributes.block]]
+id = "detail"
+title = "Detail"
+`+aside+`
+`)
+	}
+	m, err := ParseManifest([]byte(blocks(`slots = ["sidebar"]`+"\n"+`aside = "detail"`, `slots = ["right", "left"]`)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range m.Blocks {
+		if want := map[string]string{"view": "detail"}[b.ID]; b.Aside != want {
+			t.Errorf("block %s: aside %q, want %q", b.ID, b.Aside, want)
+		}
+	}
+	cases := map[string]struct{ view, aside, want string }{
+		"no such block":        {`slots = ["sidebar"]` + "\n" + `aside = "nowhere"`, `slots = ["right"]`, "not another block"},
+		"itself":               {`slots = ["sidebar", "right"]` + "\n" + `aside = "view"`, `slots = ["right"]`, "not another block"},
+		"another plugin's":     {`slots = ["sidebar"]` + "\n" + `aside = "plugin:other/detail"`, `slots = ["right"]`, "not another block"},
+		"of no sidebar view":   {`slots = ["tab"]` + "\n" + `aside = "detail"`, `slots = ["right"]`, "sidebar slot"},
+		"not for the right":    {`slots = ["sidebar"]` + "\n" + `aside = "detail"`, `slots = ["bottom"]`, "right slot"},
+		"of another scope":     {`slots = ["sidebar"]` + "\n" + `aside = "detail"`, `slots = ["right"]` + "\n" + `scope = "project"`, "another scope"},
+		"an aside's own aside": {`slots = ["sidebar"]` + "\n" + `aside = "detail"`, `slots = ["right"]` + "\n" + `aside = "view"`, "sidebar slot"},
+	}
+	for name, c := range cases {
+		_, err := ParseManifest([]byte(blocks(c.view, c.aside)))
+		if err == nil {
+			t.Errorf("%s: taken", name)
+		} else if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: refused with %q; want %q", name, err, c.want)
+		}
+	}
+}

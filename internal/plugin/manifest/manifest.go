@@ -114,6 +114,9 @@ type BlockDecl struct {
 	Scope  string
 	Chrome string
 	Hidden bool
+	// Aside is the ID of the block shown beside this one while it is open
+	// as a sidebar view, in place of what the window's right panel holds.
+	Aside string
 }
 
 // CommandDecl is a command a manifest contributes. A hidden one, of a
@@ -205,6 +208,7 @@ type rawManifest struct {
 			Scope  string   `toml:"scope"`
 			Chrome string   `toml:"chrome"`
 			Hidden bool     `toml:"hidden"`
+			Aside  string   `toml:"aside"`
 		} `toml:"block"`
 		Command []struct {
 			ID     string `toml:"id"`
@@ -358,7 +362,26 @@ func parseManifest(data []byte, bundled bool) (*Manifest, error) {
 		if b.Hidden && !bundled {
 			return nil, fmt.Errorf("block %s: hidden is only for bundled plugins", b.ID)
 		}
-		m.Blocks = append(m.Blocks, BlockDecl{ID: b.ID, Title: b.Title, Icon: b.Icon, Slots: b.Slots, Scope: scope, Chrome: chrome, Hidden: b.Hidden})
+		if b.Aside != "" && !slices.Contains(b.Slots, "sidebar") {
+			return nil, fmt.Errorf("block %s: aside is for a block of the sidebar slot", b.ID)
+		}
+		m.Blocks = append(m.Blocks, BlockDecl{ID: b.ID, Title: b.Title, Icon: b.Icon, Slots: b.Slots, Scope: scope, Chrome: chrome, Hidden: b.Hidden, Aside: b.Aside})
+	}
+	// An aside is a block of the plugin's own, declared before or after the
+	// one it stands beside, that the right of the window is a place for.
+	for _, b := range m.Blocks {
+		if b.Aside == "" {
+			continue
+		}
+		i := slices.IndexFunc(m.Blocks, func(o BlockDecl) bool { return o.ID == b.Aside })
+		switch {
+		case i < 0 || b.Aside == b.ID:
+			return nil, fmt.Errorf("block %s: aside %q is not another block of the plugin", b.ID, b.Aside)
+		case !slices.Contains(m.Blocks[i].Slots, "right"):
+			return nil, fmt.Errorf("block %s: aside %s does not declare the right slot", b.ID, b.Aside)
+		case m.Blocks[i].Scope != b.Scope:
+			return nil, fmt.Errorf("block %s: aside %s has another scope", b.ID, b.Aside)
+		}
 	}
 	if len(raw.Contributes.Command) > maxCommands {
 		return nil, fmt.Errorf("more than %d commands", maxCommands)

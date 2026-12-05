@@ -137,6 +137,10 @@ func (m *model) blockShown(name string) bool {
 		if n.Collapsible && !m.nodeState(n).open.Get() {
 			return false
 		}
+		// A sidebar page's aside stands in the right panel, over what it holds.
+		if n.ID == layoutdoc.DetailsNode && n.Sized() && activeAside(m, m.SidebarPage) != "" {
+			return false
+		}
 		if n.Kind == layoutdoc.KindStack && n.Children[layoutdoc.StackIndex(n, m.nodeState(n).active.Get())] != path[i+1] {
 			return false
 		}
