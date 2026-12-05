@@ -44,6 +44,8 @@ Usage:
   mako goal <session-id> [set <objective...>|clear]
                                      view, set, or clear a session's goal
   mako agents                       list agents and profiles this node can launch
+  mako whoami [--json]              show active node, connection mode, session, and project context
+  mako completion <shell>           print shell completions (bash, zsh, fish, powershell, nushell)
 
 Daemon (local background daemon lifecycle):
   mako daemon [status]              show local daemon status, PID, socket, and log path
@@ -202,6 +204,16 @@ func main() {
 }
 
 func run(args []string, daemonAddr string, autoStart bool, nodeID, project string, useWorktree bool, branch string, setupSync bool, devices []string) error {
+	if args[0] == "completion" {
+		return completionCmd(args[1:], os.Stdout)
+	}
+	if args[0] == "whoami" {
+		return whoamiCmd(context.Background(), whoamiOptions{
+			daemonAddr: daemonAddr,
+			nodeRef:    nodeID,
+			project:    project,
+		}, args[1:], os.Stdout, os.Stderr)
+	}
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
 	}
