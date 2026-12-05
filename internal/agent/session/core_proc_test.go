@@ -380,3 +380,83 @@ func TestCoreIdleAndReadBuffering(t *testing.T) {
 		t.Fatal("wait() did not return immediately after detach()")
 	}
 }
+
+func TestCoreProcWriteReconnectsAfterDrop(t *testing.T) {
+	bin := ensureTestCoreBinary(t)
+	runDir, err := os.MkdirTemp("/tmp", "mkp-wrec-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_, _ = corewire.CloseAllInDir(context.Background(), runDir, 500*time.Millisecond)
+		_ = os.RemoveAll(runDir)
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	cfg := corewire.BootConfig{
+		SessionID: "core-wrec-1",
+		RunID:     "00000000000000ab",
+		Role:      "pty",
+		Mode:      corewire.ModePTY,
+		BuildHash: inferBuildHash(bin),
+		Argv:      []string{"/bin/sh", "-c", "stty -echo 2>/dev/null || true; printf 'READY\\n'; cat"},
+		Dir:       runDir,
+		Scope:     "scope-wrec-1",
+		Cols:      80,
+		Rows:      24,
+	}
+	client, meta, err := core.Spawn(ctx, bin, runDir, cfg)
+	if err != nil {
+		t.Fatalf("core.Spawn: %v", err)
+	}
+	if err := client.Attach(0, false); err != nil {
+		t.Fatalf("client.Attach: %v", err)
+	}
+	sockAddr, err := corewire.SocketAddr(runDir, cfg.SessionID, cfg.RunID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := newCoreProcWithReconnect(client, coreReconnectInfo{
+		addr:      sockAddr,
+		token:     meta.Token,
+		sessionID: cfg.SessionID,
+		runID:     cfg.RunID,
+	})
+	defer p.Close()
+
+	// Wait for READY.
+	buf := make([]byte, 1024)
+	var out strings.Builder
+	for !strings.Contains(out.String(), "READY") {
+		n, err := p.Read(buf)
+		if err != nil {
+			t.Fatalf("Read READY: %v", err)
+		}
+		out.Write(buf[:n])
+	}
+
+	// Simulate an out-of-band controller socket drop before Read notices it.
+	if err := client.Detach(); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+
+	// Write must transparently reconnect and deliver the payload on the first try.
+	msg := "reconnected-input\n"
+	n, err := p.Write([]byte(msg))
+	if err != nil || n != len(msg) {
+		t.Fatalf("Write after drop = (%d, %v), want (%d, nil)", n, err, len(msg))
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for !strings.Contains(out.String(), "reconnected-input") {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for echoed input, got %q", out.String())
+		}
+		n, err := p.Read(buf)
+		if err != nil {
+			t.Fatalf("Read after reconnect: %v", err)
+		}
+		out.Write(buf[:n])
+	}
+}

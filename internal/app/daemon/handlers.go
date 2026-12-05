@@ -213,6 +213,9 @@ func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text str
 		return nil
 	}
 	if !d.deliverNativeUserPrompt(ctx, s, text, keys) {
+		if isSubmitKeys(keys) {
+			keys = s.EncodeEnter()
+		}
 		if err := s.Send(text, keys); err != nil {
 			return err
 		}

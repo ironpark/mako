@@ -496,6 +496,57 @@ func TestPTYHostWedgedInputDoesNotBlockSignalOrClose(t *testing.T) {
 	}
 }
 
+func TestPTYWriteAckAndDisconnectErrors(t *testing.T) {
+	t.Setenv("MAKO_CORE_BIN", testCoreBin)
+	runDir, err := os.MkdirTemp("/tmp", "mkc-wack-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(runDir)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	cfg := corewire.BootConfig{
+		SessionID: "sess-wack-1",
+		RunID:     "0000000000000088",
+		Role:      "pty",
+		Mode:      corewire.ModePTY,
+		Argv:      []string{"/bin/sh", "-c", "stty -echo 2>/dev/null || true; printf 'READY\\n'; cat"},
+		Dir:       runDir,
+		Scope:     "test-scope-wack",
+		Cols:      80,
+		Rows:      24,
+	}
+	c, _, err := Spawn(ctx, testCoreBin, runDir, cfg)
+	if err != nil {
+		t.Fatalf("Spawn: %v", err)
+	}
+	defer corewire.CloseAllInDir(context.Background(), runDir, 500*time.Millisecond)
+	if !c.Hello().WriteAck {
+		t.Fatal("Hello().WriteAck = false, want true for PTY mode")
+	}
+	if err := c.Attach(0, false); err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	waitOutputContaining(t, c.Events(), "READY")
+
+	n, err := c.Write([]byte("hello-ack\n"))
+	if err != nil || n != len("hello-ack\n") {
+		t.Fatalf("Write = (%d, %v), want (%d, nil)", n, err, len("hello-ack\n"))
+	}
+	waitOutputContaining(t, c.Events(), "hello-ack")
+
+	// After Detach, Write must fail with ErrWriteNotSent and 0 bytes so callers
+	// know nothing went on the wire and can reconnect safely.
+	if err := c.Detach(); err != nil {
+		t.Fatalf("Detach: %v", err)
+	}
+	n, err = c.Write([]byte("after-detach\n"))
+	if n != 0 || !errors.Is(err, ErrWriteNotSent) {
+		t.Fatalf("Write after Detach = (%d, %v), want (0, ErrWriteNotSent)", n, err)
+	}
+}
+
 func waitOutputContaining(t *testing.T, ch <-chan Event, needle string) string {
 	t.Helper()
 	var buf strings.Builder

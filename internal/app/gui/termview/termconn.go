@@ -792,12 +792,12 @@ func (t *Conn) sendSize() {
 }
 
 // key encodes one key event with the terminal's current modes and sends it.
-func (t *Conn) key(ev input.KeyEvent, text string) {
+func (t *Conn) key(ev input.KeyEvent, text string) error {
 	var buf frameBuffer
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		return
+		return errors.New("terminal connection closed")
 	}
 	var err error
 	if seq, ok := consoleKey(ev, t.nodeOS, kitty.Flags(t.vt.Terminal())); ok {
@@ -810,9 +810,13 @@ func (t *Conn) key(ev input.KeyEvent, text string) {
 		t.vt.Terminal().ScrollViewport(gostty.ScrollViewportBottom())
 	}
 	t.mu.Unlock()
-	if err == nil && len(buf) > 0 {
-		t.Send(buf)
+	if err != nil {
+		return err
 	}
+	if len(buf) > 0 {
+		return t.Send(buf)
+	}
+	return nil
 }
 
 // consoleKey is ev as a Windows console's own key event, for a session on
@@ -875,32 +879,38 @@ func (t *Conn) RunsLines(text string) bool {
 	return !t.closed && !t.vt.Terminal().ModeEnabled(gostty.ModeBracketedPaste)
 }
 
-// paste sends text the way the program asked for it: bracketed when it
+// Paste sends text the way the program asked for it: bracketed when it
 // enabled bracketed paste, plain otherwise, its line breaks and all, as a
 // paste from the clipboard or the composer's lines. Only a paste's own end
 // marker, which would let the rest run as if typed, is refused.
-func (t *Conn) Paste(text string) {
-	if text == "" || strings.Contains(text, "\x1b[201~") {
-		return
+func (t *Conn) Paste(text string) error {
+	if text == "" {
+		return nil
+	}
+	if strings.Contains(text, "\x1b[201~") {
+		return errors.New("paste contains bracketed paste end marker")
 	}
 	var buf frameBuffer
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		return
+		return errors.New("terminal connection closed")
 	}
 	err := input.EncodePaste(&buf, t.vt.Terminal(), []byte(text))
 	t.mu.Unlock()
-	if err == nil {
-		t.Send(buf)
+	if err != nil {
+		return err
 	}
+	return t.Send(buf)
 }
 
-// sendText writes text followed by Enter, as the composer does, its line
+// SendText writes text followed by Enter, as the composer does, its line
 // breaks in it.
-func (t *Conn) SendText(text string) {
-	t.Paste(text)
-	t.key(input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyEnter}, "")
+func (t *Conn) SendText(text string) error {
+	if err := t.Paste(text); err != nil {
+		return err
+	}
+	return t.key(input.KeyEvent{Action: input.KeyActionPress, Key: input.KeyEnter}, "")
 }
 
 // enter is Enter as the program asked for keys, nil once closed.
@@ -941,17 +951,17 @@ func (t *Conn) wheel(lines int) {
 	}
 }
 
-// send sends the user's input p to the program, ending a turn of the
+// Send sends the user's input p to the program, ending a turn of the
 // wheel still owed.
-func (t *Conn) Send(p []byte) {
+func (t *Conn) Send(p []byte) error {
 	t.mu.Lock()
 	t.owed = owedWheel{} // the user did something else: the turn is over
 	t.mu.Unlock()
-	t.write(p)
+	return t.write(p)
 }
 
 // write sends p to the program as it is.
-func (t *Conn) write(p []byte) {
+func (t *Conn) write(p []byte) error {
 	if err := t.att.Input(p); err != nil {
 		t.mu.Lock()
 		if t.err == nil && !t.exited {
@@ -959,7 +969,9 @@ func (t *Conn) write(p []byte) {
 		}
 		t.mu.Unlock()
 		t.requestPaint()
+		return err
 	}
+	return nil
 }
 
 // Selection -----------------------------------------------------------------

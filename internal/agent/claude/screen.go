@@ -58,6 +58,19 @@ var transcriptViewer = detect.Rule{
 	},
 }
 
+// btwOverlay matches Claude Code's /btw side-question overlay over the prompt.
+var btwOverlay = detect.Rule{
+	ID: "btw_overlay", State: detect.Working, Priority: 975, Region: detect.Bottom(5),
+	Lines: []string{`^\s*/btw(?:\s|$)`, `(?i)esc to close\s*$`},
+}
+
+// modelPicker matches Claude Code's /model modal picker over the prompt.
+var modelPicker = detect.Rule{
+	ID: "model_picker", Priority: 900, Region: detect.Whole, Hold: true,
+	Contains: []string{"select model", "enter to set as default", "esc to cancel"},
+	Not:      []detect.Gate{{Contains: []string{"do you want to proceed?"}}, {Contains: []string{"enter to select"}}},
+}
+
 // promptBoxRule is the prompt box, waiting for the user.
 var promptBoxRule = detect.Rule{
 	ID: "prompt_box", State: detect.Idle, Priority: 950, Region: detect.PromptBox,
@@ -95,10 +108,7 @@ var screenRules = detect.MustCompile([]detect.Rule{
 		Regex: []string{`(?m)^[\x{002A}\x{00B7}\x{2722}\x{2736}\x{273B}\x{273D}][ \t]+\S[^\n]*?(?:\n[ \t]+[^\n]*?){0,3}·(?:[ \t]+|\n[ \t]*)[1-9]\d*(?:[ \t]+|\n[ \t]*)MCP(?:[ \t]+|\n[ \t]*)tasks?(?:[ \t]+|\n[ \t]*)still(?:[ \t]+|\n[ \t]*)running[ \t]*$`},
 		Not:   permissionNot,
 	},
-	{
-		ID: "btw_overlay", State: detect.Working, Priority: 975, Region: detect.Bottom(5),
-		Lines: []string{`^\s*/btw(?:\s|$)`, `(?i)esc to close\s*$`},
-	},
+	btwOverlay,
 	transcriptViewer,
 	{
 		ID: "form", State: detect.Blocked, Priority: 980, Region: detect.AfterRule,
@@ -130,11 +140,7 @@ var screenRules = detect.MustCompile([]detect.Rule{
 		},
 	},
 	promptBoxRule,
-	{
-		ID: "model_picker", Priority: 900, Region: detect.Whole, Hold: true,
-		Contains: []string{"select model", "enter to set as default", "esc to cancel"},
-		Not:      []detect.Gate{{Contains: []string{"do you want to proceed?"}}, {Contains: []string{"enter to select"}}},
-	},
+	modelPicker,
 	{
 		// The selected choice is marked "❯": the resting dialog is
 		// "❯ 1. Yes / 2. Yes, and don't ask again / 3. No".

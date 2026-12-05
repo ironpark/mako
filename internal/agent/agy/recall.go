@@ -7,11 +7,12 @@ import (
 )
 
 // agy shows full-screen and modal picker views over its prompt (such as
-// /skills, /resume Conversations, and tabbed settings views) whose footer
-// begins with "Keyboard:" and offers Escape to return to the prompt.
+// /skills, /resume Conversations, tabbed settings views, and /btw side-question
+// overlays) that must be dismissed with Escape before pasting text into the
+// main prompt.
 const keyEscape = "\x1b"
 
-var recallRules = detect.MustCompile([]detect.Rule{overlayView})
+var recallRules = detect.MustCompile([]detect.Rule{overlayView, btwOverlay})
 
 // Recall returns the key sequence that steps agy back from an overlay view
 // to its prompt, or nil when already at the prompt or in a dialog awaiting

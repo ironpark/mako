@@ -82,7 +82,7 @@ func composed(text string, attached []string, project string) string {
 func (m *model) sendComposer(id string) {
 	state := m.chatState(id)
 	draft := m.composerDraft(id)
-	s, _ := m.session(id)
+	s, ok := m.session(id)
 	if q, ok := parseSideQuestionCommand(s.GetAgent(), draft); ok {
 		if capable, _ := m.sideQuestionCapable(id); capable {
 			if m.composerDraft(id) == draft {
@@ -106,7 +106,7 @@ func (m *model) sendComposer(id string) {
 		}
 	}
 	conn := m.conns[id]
-	if conn == nil {
+	if conn == nil && (!ok || !m.link.isLinked()) {
 		return
 	}
 	// A draft that calls a template sends the prompt it makes, and stays
@@ -119,12 +119,15 @@ func (m *model) sendComposer(id string) {
 // written in since, as it may while a template's scripts run.
 func (m *model) sendPrompt(id string, state *chatState, draft, prompt string) {
 	conn := m.conns[id]
-	if conn == nil {
+	s, ok := m.session(id)
+	if conn == nil && (!ok || !m.link.isLinked()) {
 		return
 	}
-	s, _ := m.session(id)
 	text := composed(prompt, ggui.Peek(state.attached), s.GetProject())
-	m.submit(id, conn, draft, text)
+	if err := m.submit(id, conn, draft, text); err != nil {
+		state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
+		return
+	}
 	m.notePending(id, text)
 	m.draftReviewSent(id, text)
 	if strings.TrimSpace(text) != "" && (len(state.sent) == 0 || state.sent[len(state.sent)-1] != text) {

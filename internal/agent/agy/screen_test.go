@@ -71,6 +71,14 @@ func TestAgysRecallOverlays(t *testing.T) {
 	if got := string(a.Recall(resume)); got != "\x1b" {
 		t.Fatalf("Recall(resume) = %q, want ESC", got)
 	}
+	btwDone := " ┃ /btw quick check\n ┃\n ┃   All good.\n ┃ Tab to expand · Enter/Esc to dismiss\n────\n>\n────\n? for shortcuts\n"
+	if got := string(a.Recall(btwDone)); got != "\x1b" {
+		t.Fatalf("Recall(btwDone) = %q, want ESC", got)
+	}
+	btwBusy := " ┃ /btw quick check\n ┃ ⢿  Generating... (Enter/Esc to cancel)\n────\n>\n────\n? for shortcuts\n"
+	if got := string(a.Recall(btwBusy)); got != "\x1b" {
+		t.Fatalf("Recall(btwBusy) = %q, want ESC", got)
+	}
 	// Do not dismiss active prompts or dialogs awaiting user choice.
 	for name, screen := range map[string]string{
 		"idle":       "────\n>\n────\n? for shortcuts   auto · Gemini 4 Neon · xhigh\n",

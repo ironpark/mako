@@ -290,13 +290,18 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 	if len(enter) == 0 {
 		enter = []byte{'\r'}
 	}
-	m.notePending(id, txt)
 	if !m.link.isLinked() {
-		if conn != nil {
-			conn.SendText(txt)
+		if conn == nil {
+			return
 		}
+		if err := conn.SendText(txt); err != nil {
+			m.connErr(err)
+			return
+		}
+		m.notePending(id, txt)
 		return
 	}
+	m.notePending(id, txt)
 	nodeID := m.remoteID(s.GetNodeId())
 	prev, done := submitAfter(id)
 	run := func() (struct{}, error) {
@@ -318,10 +323,11 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 	}
 	finish := func(_ struct{}, err error) {
 		if err != nil {
-			if conn != nil {
-				conn.SendText(txt)
+			if conn != nil && conn.SendText(txt) == nil {
 				return
 			}
+			state := m.chatState(id)
+			state.pending.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(state.pending)), func(p pendingMessage) bool { return p.Text == txt }))
 			m.connErr(err)
 			return
 		}

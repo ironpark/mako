@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -549,4 +550,101 @@ func sentThrough(p *ggui.Probe, link *fakeLink) string {
 		time.Sleep(5 * time.Millisecond)
 	}
 	return got.String()
+}
+
+// When fallback terminal send fails (e.g. a closed termConn while unlinked),
+// the composer keeps the draft, adds no phantom pending message, and surfaces
+// the error note instead of silently dropping the message.
+func TestComposerRefusesSendOnClosedFallbackConn(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	link := newFakeLink()
+	conn, err := newTermConn("s", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(link.in)
+	conn.Close()
+
+	m.conns["s"] = conn
+	m.Attached.Set([]string{"s"})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	state := m.chatState("s")
+	m.setComposerDraft("s", "do not lose me")
+
+	m.sendComposer("s")
+
+	if got := m.composerDraft("s"); got != "do not lose me" {
+		t.Fatalf("draft = %q, want preserved %q", got, "do not lose me")
+	}
+	if pending := ggui.Peek(state.pending); len(pending) != 0 {
+		t.Fatalf("pending = %+v, want empty on failed fallback send", pending)
+	}
+	if note := ggui.Peek(state.host.note); note == "" {
+		t.Fatal("host note is empty, want visible error message")
+	}
+}
+
+// While linked to a daemon that hosts the session, a closed or missing local
+// termConn must still deliver via SessionAction instead of falling back to a
+// dead conn.SendText no-op.
+func TestComposerSubmitsViaHostWhenTermConnClosedOrNil(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.link.setLinked(true)
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost}})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp"}})
+
+	sentCh := make(chan *protocol.SessionAction, 2)
+	m.hostDial = func(context.Context) (hostActor, error) {
+		return hostActorFunc(func(_ context.Context, req *protocol.SessionAction) (*protocol.SessionActionResult, error) {
+			sentCh <- req
+			return &protocol.SessionActionResult{Seq: 1}, nil
+		}), nil
+	}
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", m.chatState("s")) }, ggui.Sz(400, 200))
+	defer p.Close()
+	p.Frame()
+
+	// Case 1: m.conns["s"] is nil.
+	m.setComposerDraft("s", "first via host")
+	m.sendComposer("s")
+	select {
+	case req := <-sentCh:
+		sp := req.GetSendPrompt()
+		if sp.GetText() != "first via host" || string(sp.GetKeys()) != "\r" {
+			t.Fatalf("nil conn SendPrompt = %+v, want text='first via host' keys='\\r'", sp)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for SessionAction with nil termConn")
+	}
+
+	// Case 2: m.conns["s"] exists but is already closed (conn.Enter() == nil).
+	link := newFakeLink()
+	conn, err := newTermConn("s", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	close(link.in)
+	conn.Close()
+	m.conns["s"] = conn
+
+	m.setComposerDraft("s", "second via host")
+	m.sendComposer("s")
+	select {
+	case req := <-sentCh:
+		sp := req.GetSendPrompt()
+		if sp.GetText() != "second via host" || string(sp.GetKeys()) != "\r" {
+			t.Fatalf("closed conn SendPrompt = %+v, want text='second via host' keys='\\r'", sp)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for SessionAction with closed termConn")
+	}
+}
+
+type hostActorFunc func(context.Context, *protocol.SessionAction) (*protocol.SessionActionResult, error)
+
+func (f hostActorFunc) SessionAction(ctx context.Context, req *protocol.SessionAction) (*protocol.SessionActionResult, error) {
+	return f(ctx, req)
 }

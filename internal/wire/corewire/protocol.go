@@ -40,12 +40,20 @@ const (
 	FrameCheckpoint        FrameType = 0x13
 	FrameCheckpointData    FrameType = 0x14
 	FrameIdleChanged       FrameType = 0x15
+	FrameWriteAck          FrameType = 0x16
 	FrameRPCSend           FrameType = 0x20
 	FrameRPCRecv           FrameType = 0x21
 	FrameAckRecv           FrameType = 0x22
 	FrameACPCheckpoint     FrameType = 0x23
 	FrameACPCheckpointData FrameType = 0x24
 	FrameOrphanRPCResult   FrameType = 0x25
+)
+
+// FrameWrite flags.
+const (
+	// FlagWriteAck asks coreHost to reply with FrameWriteAck after writing the
+	// chunk to the child PTY (or failing). Payload is [u64be write_id][raw_bytes].
+	FlagWriteAck uint8 = 0x01
 )
 
 // Frame holds a decoded binary frame.
@@ -145,6 +153,7 @@ type HelloPayload struct {
 	CheckpointRows  uint16       `json:"checkpoint_rows,omitempty"`
 	CheckpointTitle string       `json:"checkpoint_title,omitempty"`
 	TrackedModes    TrackedModes `json:"tracked_modes"`
+	WriteAck        bool         `json:"write_ack,omitempty"`
 }
 
 // AttachPayload is sent on FrameAttach (makod -> core).
@@ -192,6 +201,14 @@ type ResizePayload struct {
 // IdleChangedPayload is sent on FrameIdleChanged (core -> makod).
 type IdleChangedPayload struct {
 	Idle bool `json:"idle"`
+}
+
+// WriteAckPayload is sent on FrameWriteAck (core -> makod) in response to a
+// FrameWrite with FlagWriteAck set, after the child PTY write finishes or fails.
+type WriteAckPayload struct {
+	ID      uint64 `json:"id"`
+	Written int    `json:"written"`
+	Err     string `json:"err,omitempty"`
 }
 
 // CheckpointHeader describes a FrameCheckpoint / FrameCheckpointData payload.

@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 	"sync"
@@ -156,19 +157,28 @@ func pendingTurns(pending []pendingMessage) []chatTurnItem {
 // that hosts the session, it goes as the host's action, taken once, and
 // empties the draft there too: tried again until the host answers, and
 // through the terminal only from a host that does not know the action.
-func (m *model) submit(id string, conn *termConn, draft, text string) {
+func (m *model) submit(id string, conn *termConn, draft, text string) error {
 	s, ok := m.session(id)
-	enter := conn.Enter()
-	if !ok || enter == nil || !m.link.isLinked() {
-		conn.SendText(text)
-		return
+	var enter []byte
+	if conn != nil {
+		enter = conn.Enter()
 	}
+	if !ok || !m.link.isLinked() {
+		if conn == nil {
+			return errors.New("session is not connected")
+		}
+		return conn.SendText(text)
+	}
+	if len(enter) == 0 {
+		enter = []byte{'\r'}
+	}
+	nodeID := m.remoteID(s.GetNodeId())
 	var hosted *protocol.SessionAction
 	if m.hostable(id) {
 		state := m.chatState(id)
 		m.sendingPrompt(state, text)
 		hosted = &protocol.SessionAction{
-			NodeId: s.GetNodeId(), SessionId: id, ClientId: hostClient.id, ClientSeq: hostClient.seq.Add(1),
+			NodeId: nodeID, SessionId: id, ClientId: hostClient.id, ClientSeq: hostClient.seq.Add(1),
 			Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, Keys: enter, ClearDraft: true}},
 		}
 	}
@@ -188,7 +198,7 @@ func (m *model) submit(id string, conn *termConn, draft, text string) {
 		if err != nil {
 			return struct{}{}, err
 		}
-		_, err = c.Send(ctx, &protocol.Send{NodeId: s.GetNodeId(), SessionId: id, Text: text, Keys: enter})
+		_, err = c.Send(ctx, &protocol.Send{NodeId: nodeID, SessionId: id, Text: text, Keys: enter})
 		return struct{}{}, err
 	}, func(_ struct{}, err error) {
 		switch {
@@ -202,7 +212,13 @@ func (m *model) submit(id string, conn *termConn, draft, text string) {
 				}
 			}
 		case hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported):
-			conn.SendText(text)
+			if conn == nil {
+				m.promptRefused(id, text, err)
+				return
+			}
+			if ferr := conn.SendText(text); ferr != nil {
+				m.promptRefused(id, text, ferr)
+			}
 		case protocol.HasCode(err, protocol.CodeNotTaken):
 			m.promptRefused(id, text, err)
 		default:
@@ -211,6 +227,7 @@ func (m *model) submit(id string, conn *termConn, draft, text string) {
 			m.chatState(id).host.setSendNote(Tf("The message may not have been sent: %s", err.Error()))
 		}
 	})
+	return nil
 }
 
 // promptRefused says why session id's host refused the message text,

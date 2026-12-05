@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,7 +22,21 @@ import (
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
-const maxWriteChunk = 64 << 10
+const (
+	maxWriteChunk   = 64 << 10
+	writeAckTimeout = 5 * time.Second
+)
+
+var (
+	// ErrWriteNotSent reports that a core Write failed before any bytes were
+	// transmitted to mako-core (for example, the controller socket was already
+	// closed), so reconnecting and retrying the write is safe.
+	ErrWriteNotSent = errors.New("core: write not sent (disconnected)")
+
+	// ErrWriteUnconfirmed reports that FrameWrite was sent on the wire but the
+	// controller socket closed before mako-core confirmed PTY delivery.
+	ErrWriteUnconfirmed = errors.New("core: write unconfirmed (disconnected before ack)")
+)
 
 // Event represents a frame or terminal error delivered from a connected core.
 type Event struct {
@@ -41,6 +56,9 @@ type Client struct {
 	hello corewire.HelloPayload
 
 	writeMu    sync.Mutex
+	writeSeq   atomic.Uint64
+	ackMu      sync.Mutex
+	pendingAck map[uint64]chan corewire.WriteAckPayload
 	detachOnce sync.Once
 	events     chan Event
 	closing    chan struct{}
@@ -246,11 +264,12 @@ func DialAddr(ctx context.Context, addr, token, sessionID, runID string) (*Clien
 		return nil, err
 	}
 	c := &Client{
-		conn:    conn,
-		hello:   hello,
-		events:  make(chan Event, 64),
-		closing: make(chan struct{}),
-		done:    make(chan struct{}),
+		conn:       conn,
+		hello:      hello,
+		pendingAck: make(map[uint64]chan corewire.WriteAckPayload),
+		events:     make(chan Event, 64),
+		closing:    make(chan struct{}),
+		done:       make(chan struct{}),
 	}
 	go c.readLoop()
 	return c, nil
@@ -311,6 +330,18 @@ func (c *Client) readLoop() {
 			} else {
 				ev.Exited = &p
 			}
+		case corewire.FrameWriteAck:
+			var ack corewire.WriteAckPayload
+			if err := json.Unmarshal(f.Payload, &ack); err == nil {
+				c.ackMu.Lock()
+				ch := c.pendingAck[ack.ID]
+				delete(c.pendingAck, ack.ID)
+				c.ackMu.Unlock()
+				if ch != nil {
+					ch <- ack
+				}
+			}
+			continue
 		default:
 			ev.Data = f.Payload
 		}
@@ -342,20 +373,97 @@ func (c *Client) Attach(fromSeq uint64, includeCheckpoint bool) error {
 
 // Write sends raw input bytes to the child PTY. Acquires writeMu per chunk
 // so control frames (Signal/Close/SendCheckpoint) can interleave cleanly.
+// When the core advertises WriteAck, each chunk waits for confirmation that
+// mako-core wrote the bytes to the child PTY (or returns the host error).
 func (c *Client) Write(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
+	select {
+	case <-c.done:
+		return 0, ErrWriteNotSent
+	default:
+	}
 	written := 0
 	for len(p) > 0 {
 		n := min(len(p), maxWriteChunk)
+		chunk := p[:n]
+		if !c.hello.WriteAck {
+			c.writeMu.Lock()
+			err := corewire.WriteFrame(c.conn, corewire.FrameWrite, 0, chunk)
+			c.writeMu.Unlock()
+			if err != nil {
+				if written == 0 {
+					return 0, fmt.Errorf("%w: %w", ErrWriteNotSent, err)
+				}
+				return written, err
+			}
+			written += n
+			p = p[n:]
+			continue
+		}
+
+		id := c.writeSeq.Add(1)
+		ackCh := make(chan corewire.WriteAckPayload, 1)
+		c.ackMu.Lock()
+		c.pendingAck[id] = ackCh
+		c.ackMu.Unlock()
+
+		payload := corewire.EncodeSeqDataPayload(id, chunk)
 		c.writeMu.Lock()
-		err := corewire.WriteFrame(c.conn, corewire.FrameWrite, 0, p[:n])
+		select {
+		case <-c.done:
+			c.writeMu.Unlock()
+			c.ackMu.Lock()
+			delete(c.pendingAck, id)
+			c.ackMu.Unlock()
+			if written == 0 {
+				return 0, ErrWriteNotSent
+			}
+			return written, ErrWriteUnconfirmed
+		default:
+		}
+		err := corewire.WriteFrame(c.conn, corewire.FrameWrite, corewire.FlagWriteAck, payload)
 		c.writeMu.Unlock()
 		if err != nil {
+			c.ackMu.Lock()
+			delete(c.pendingAck, id)
+			c.ackMu.Unlock()
+			if written == 0 {
+				return 0, fmt.Errorf("%w: %w", ErrWriteNotSent, err)
+			}
 			return written, err
 		}
-		written += n
+
+		timer := time.NewTimer(writeAckTimeout)
+		select {
+		case ack := <-ackCh:
+			timer.Stop()
+			written += ack.Written
+			if ack.Err != "" {
+				return written, fmt.Errorf("core: pty write: %s", ack.Err)
+			}
+		case <-c.done:
+			timer.Stop()
+			c.ackMu.Lock()
+			delete(c.pendingAck, id)
+			c.ackMu.Unlock()
+			// Drain an ack that may have raced with readLoop shutdown.
+			select {
+			case ack := <-ackCh:
+				written += ack.Written
+				if ack.Err != "" {
+					return written, fmt.Errorf("core: pty write: %s", ack.Err)
+				}
+			default:
+				return written, ErrWriteUnconfirmed
+			}
+		case <-timer.C:
+			c.ackMu.Lock()
+			delete(c.pendingAck, id)
+			c.ackMu.Unlock()
+			return written, errors.New("core: pty write ack timeout")
+		}
 		p = p[n:]
 	}
 	return written, nil

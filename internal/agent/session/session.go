@@ -1240,9 +1240,24 @@ func (s *Session) Prompt(text string) error {
 // gap there is longer, and grows with the paste.
 func pasteGap(n int) time.Duration {
 	if goruntime.GOOS != "windows" {
-		return 200 * time.Millisecond
+		// Short messages settle in 200ms; scale gently for multi-KB pastes so
+		// TUI frameworks finish ingesting the bracketed paste before Enter.
+		return min(200*time.Millisecond+time.Duration(n/4096)*50*time.Millisecond, time.Second)
 	}
 	return min(500*time.Millisecond+time.Duration(n)*time.Millisecond/4, 2*time.Second)
+}
+
+// EncodeEnter returns the Enter key sequence matching this session's live
+// terminal modes (including Kitty keyboard flags), falling back to "\r".
+func (s *Session) EncodeEnter() []byte {
+	if s.headless {
+		return []byte{'\r'}
+	}
+	keys, err := s.encodeKeys([]input.Key{input.KeyEnter})
+	if err != nil || len(keys) == 0 {
+		return []byte{'\r'}
+	}
+	return keys
 }
 
 // Send pastes text, if any, then types keys, if any, pasteGap after it.

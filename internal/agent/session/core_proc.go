@@ -46,7 +46,8 @@ type coreProc struct {
 	stopCh   chan struct{}
 	stopOnce sync.Once
 
-	reconn coreReconnectInfo
+	reconnMu sync.Mutex
+	reconn   coreReconnectInfo
 
 	seq    atomic.Uint64
 	isIdle atomic.Bool
@@ -104,17 +105,28 @@ func (p *coreProc) snapshotState() (c *core.Client, h corewire.HelloPayload, det
 	return p.client, p.hello, p.detached, p.closed, p.exited
 }
 
-// tryReconnect attempts to re-establish the controller socket to a still-running
-// core (e.g. after a slow-consumer disconnect). Returns (newClient, nil) on
-// success, (nil, nil) if teardown already began, or (nil, err) if dialing failed.
-func (p *coreProc) tryReconnect() (*core.Client, error) {
+// tryReconnectFrom attempts to re-establish the controller socket to a
+// still-running core (e.g. after a slow-consumer disconnect). Concurrent
+// callers from Read and Write serialize on reconnMu; if another caller has
+// already replaced failed with a fresh client, that client is returned directly.
+// Returns (newClient, nil) on success, (nil, nil) if teardown already began,
+// or (nil, err) if dialing failed.
+func (p *coreProc) tryReconnectFrom(failed *core.Client) (*core.Client, error) {
 	if p.reconn.addr == "" || p.reconn.token == "" {
 		return nil, errors.New("core: missing reconnect metadata")
 	}
+	p.reconnMu.Lock()
+	defer p.reconnMu.Unlock()
+
 	p.stateMu.Lock()
 	if p.detached || p.closed || p.exited || p.hello.Exited {
 		p.stateMu.Unlock()
 		return nil, nil
+	}
+	if failed != nil && p.client != nil && p.client != failed {
+		cur := p.client
+		p.stateMu.Unlock()
+		return cur, nil
 	}
 	p.stateMu.Unlock()
 
@@ -201,10 +213,10 @@ func (p *coreProc) Read(b []byte) (int, error) {
 		return n, nil
 	}
 
-	handleDrop := func(readErr error) (bool, error) {
+	handleDrop := func(failed *core.Client, readErr error) (bool, error) {
 		_, h, detached, closed, exited := p.snapshotState()
 		if !detached && !closed && !exited && !h.Exited {
-			nc, rerr := p.tryReconnect()
+			nc, rerr := p.tryReconnectFrom(failed)
 			if nc != nil {
 				return true, nil
 			}
@@ -235,14 +247,14 @@ func (p *coreProc) Read(b []byte) (int, error) {
 		c := p.curClient()
 		ev, ok := <-c.Events()
 		if !ok {
-			if retry, err := handleDrop(nil); retry {
+			if retry, err := handleDrop(c, nil); retry {
 				continue
 			} else {
 				return 0, err
 			}
 		}
 		if ev.Err != nil {
-			if retry, err := handleDrop(ev.Err); retry {
+			if retry, err := handleDrop(c, ev.Err); retry {
 				continue
 			} else {
 				return 0, err
@@ -289,7 +301,20 @@ func (p *coreProc) Read(b []byte) (int, error) {
 }
 
 func (p *coreProc) Write(b []byte) (int, error) {
-	return p.curClient().Write(b)
+	c := p.curClient()
+	n, err := c.Write(b)
+	if err == nil {
+		return n, nil
+	}
+	// If the controller socket was already down before any bytes went on the
+	// wire, re-establish the connection and retry once so transient disconnects
+	// (e.g. slow-consumer resync) do not drop user input.
+	if n == 0 && errors.Is(err, core.ErrWriteNotSent) {
+		if nc, rerr := p.tryReconnectFrom(c); rerr == nil && nc != nil {
+			return nc.Write(b)
+		}
+	}
+	return n, err
 }
 
 func (p *coreProc) Close() error {

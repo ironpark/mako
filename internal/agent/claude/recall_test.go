@@ -49,6 +49,9 @@ func TestRecall(t *testing.T) {
 ❯ ◯ main
   ⏺ general-purpose  Ping localhost and report last line                 20s · ↓ 29.3k tokens`, keyEnter},
 		{"its transcript", "✻ Crunched for 36s · done 9:39 PM\n\n" + ruleLine + "\n  Showing detailed transcript · ctrl+o to toggle · ↑↓ scroll · v to open in nvim · ? for shortcuts     verbose", ctrlO},
+		{"btw overlay", "  /btw quick check\n  All good.\n  c to copy · Esc to close", keyEscape},
+		{"btw dismiss footer", "/btw quick check\nAll good.\nPress Esc or Enter to dismiss", keyEscape},
+		{"model picker", "Select model\n❯ 1. Sonnet\n  2. Opus\nEnter to set as default · Esc to cancel", keyEscape},
 		{"a message that says main", "⏺ main\n" + ruleLine + "\n❯ \n" + ruleLine + "\n  ? for shortcuts", ""},
 	} {
 		if got := string((*Agent)(nil).Recall(c.screen)); got != c.keys {

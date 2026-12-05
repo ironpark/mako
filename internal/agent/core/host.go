@@ -233,6 +233,34 @@ func readBootConfigFromPipe() (corewire.BootConfig, error) {
 	return cfg, nil
 }
 
+type writeAckTarget struct {
+	ctrl *ctrlConn
+	id   uint64
+	once sync.Once
+}
+
+func (a *writeAckTarget) send(written int, errStr string) {
+	if a == nil || a.ctrl == nil {
+		return
+	}
+	a.once.Do(func() {
+		if b, err := json.Marshal(corewire.WriteAckPayload{
+			ID:      a.id,
+			Written: written,
+			Err:     errStr,
+		}); err == nil {
+			a.ctrl.enqueuePriority(corewire.FrameWriteAck, b)
+		}
+	})
+}
+
+type inputItem struct {
+	data    []byte
+	ack     *writeAckTarget
+	ackBase int
+	ackEnd  bool
+}
+
 type coreHost struct {
 	cfg      corewire.BootConfig
 	metaPath string
@@ -268,7 +296,7 @@ type coreHost struct {
 
 	inputMu      sync.Mutex
 	inputCond    *sync.Cond
-	inputQueue   [][]byte
+	inputQueue   []inputItem
 	inputBytes   int
 	inputClosed  bool
 	inputSpaceCh chan struct{}
@@ -292,12 +320,16 @@ func (h *coreHost) serve() error {
 		h.inputClosed = true
 		close(h.inputDoneCh)
 	}
+	droppedInput := h.inputQueue
 	h.inputQueue = nil
 	h.inputBytes = 0
 	if h.inputCond != nil {
 		h.inputCond.Broadcast()
 	}
 	h.inputMu.Unlock()
+	for _, item := range droppedInput {
+		item.ack.send(item.ackBase, "input closed")
+	}
 
 	h.mu.Lock()
 	h.closing = true
@@ -510,7 +542,15 @@ func (h *coreHost) handleConn(conn net.Conn) {
 			h.handleAttach(ctrl, f.Payload)
 		case corewire.FrameWrite:
 			if h.cfg.Mode == corewire.ModePTY {
-				h.enqueueInput(ctrl, f.Payload)
+				if f.Flags&corewire.FlagWriteAck != 0 {
+					id, data, err := corewire.DecodeSeqDataPayload(f.Payload)
+					if err != nil {
+						break
+					}
+					h.enqueueInput(ctrl, data, &writeAckTarget{ctrl: ctrl, id: id})
+				} else {
+					h.enqueueInput(ctrl, f.Payload, nil)
+				}
 			}
 		case corewire.FrameResize:
 			h.handleResize(f.Payload)
@@ -539,18 +579,21 @@ func (h *coreHost) handleConn(conn net.Conn) {
 	ctrl.close()
 }
 
-func (h *coreHost) enqueueInput(ctrl *ctrlConn, p []byte) {
+func (h *coreHost) enqueueInput(ctrl *ctrlConn, p []byte, ack *writeAckTarget) {
 	if len(p) == 0 {
+		ack.send(0, "")
 		return
 	}
 	// Split frames larger than maxInputQueueBytes so valid writes up to
 	// MaxFramePayload fit, and bound any backpressure wait so a wedged child
 	// can never block handleConn from reading FrameSignal / FrameClose / FrameReap.
+	base := 0
 	for len(p) > 0 {
 		chunkSize := min(len(p), maxInputQueueBytes)
 		data := make([]byte, chunkSize)
 		copy(data, p[:chunkSize])
 		p = p[chunkSize:]
+		isFinal := len(p) == 0
 
 		var deadline *time.Timer
 		for {
@@ -560,10 +603,16 @@ func (h *coreHost) enqueueInput(ctrl *ctrlConn, p []byte) {
 				if deadline != nil {
 					deadline.Stop()
 				}
+				ack.send(base, "input closed")
 				return
 			}
 			if h.inputBytes+len(data) <= maxInputQueueBytes {
-				h.inputQueue = append(h.inputQueue, data)
+				h.inputQueue = append(h.inputQueue, inputItem{
+					data:    data,
+					ack:     ack,
+					ackBase: base,
+					ackEnd:  isFinal,
+				})
 				h.inputBytes += len(data)
 				h.inputCond.Signal()
 				h.inputMu.Unlock()
@@ -581,18 +630,23 @@ func (h *coreHost) enqueueInput(ctrl *ctrlConn, p []byte) {
 			case <-h.inputSpaceCh:
 			case <-h.inputDoneCh:
 				deadline.Stop()
+				ack.send(base, "input closed")
 				return
 			case <-h.stopCh:
 				deadline.Stop()
+				ack.send(base, "input closed")
 				return
 			case <-ctrl.done:
 				deadline.Stop()
 				return
 			case <-deadline.C:
-				// Child stdin is wedged; drop overflow so control frames stay responsive.
+				// Child stdin is wedged; drop overflow so control frames stay responsive,
+				// and explicitly report failure to the waiting controller.
+				ack.send(base, "input backpressure timeout")
 				return
 			}
 		}
+		base += chunkSize
 	}
 }
 
@@ -606,31 +660,42 @@ func (h *coreHost) pumpInput() {
 			h.inputMu.Unlock()
 			return
 		}
-		data := h.inputQueue[0]
-		h.inputQueue[0] = nil
+		item := h.inputQueue[0]
+		h.inputQueue[0] = inputItem{}
 		h.inputQueue = h.inputQueue[1:]
-		h.inputBytes -= len(data)
+		h.inputBytes -= len(item.data)
 		h.inputMu.Unlock()
 		select {
 		case h.inputSpaceCh <- struct{}{}:
 		default:
 		}
 
+		data := item.data
+		written := 0
 		for len(data) > 0 {
 			n, err := h.child.WriteInput(data)
+			written += n
 			if err != nil {
+				item.ack.send(item.ackBase+written, err.Error())
 				h.inputMu.Lock()
 				if !h.inputClosed {
 					h.inputClosed = true
 					close(h.inputDoneCh)
 				}
+				rem := h.inputQueue
 				h.inputQueue = nil
 				h.inputBytes = 0
 				h.inputCond.Broadcast()
 				h.inputMu.Unlock()
+				for _, q := range rem {
+					q.ack.send(q.ackBase, err.Error())
+				}
 				return
 			}
 			data = data[n:]
+		}
+		if item.ackEnd {
+			item.ack.send(item.ackBase+written, "")
 		}
 	}
 }
@@ -656,6 +721,7 @@ func (h *coreHost) helloLocked(gen uint64) corewire.HelloPayload {
 		CheckpointRows:  h.checkpointHdr.Rows,
 		CheckpointTitle: h.checkpointHdr.Title,
 		TrackedModes:    h.ring.TrackedModes(),
+		WriteAck:        h.cfg.Mode == corewire.ModePTY,
 	}
 }
 
@@ -820,6 +886,7 @@ type ctrlConn struct {
 
 	outMu       sync.Mutex
 	outCond     *sync.Cond
+	prioQ       []corewire.Frame
 	outQ        []corewire.Frame
 	queuedBytes int
 	draining    bool
@@ -858,22 +925,42 @@ func (c *ctrlConn) enqueue(typ corewire.FrameType, payload []byte) bool {
 	return true
 }
 
+func (c *ctrlConn) enqueuePriority(typ corewire.FrameType, payload []byte) bool {
+	c.outMu.Lock()
+	if c.closed || c.draining {
+		c.outMu.Unlock()
+		return false
+	}
+	c.prioQ = append(c.prioQ, corewire.Frame{Type: typ, Payload: payload})
+	c.outCond.Signal()
+	c.outMu.Unlock()
+	return true
+}
+
 func (c *ctrlConn) writeLoop() {
 	defer close(c.writeEnd)
 	for {
 		c.outMu.Lock()
-		for len(c.outQ) == 0 && !c.closed && !c.draining {
+		for len(c.prioQ) == 0 && len(c.outQ) == 0 && !c.closed && !c.draining {
 			c.outCond.Wait()
 		}
-		if c.closed || (len(c.outQ) == 0 && c.draining) {
+		if c.closed || (len(c.prioQ) == 0 && len(c.outQ) == 0 && c.draining) {
 			c.outMu.Unlock()
 			return
 		}
+		prio := c.prioQ
+		c.prioQ = nil
 		batch := c.outQ
 		c.outQ = nil
 		c.queuedBytes = 0
 		c.outMu.Unlock()
 
+		for _, f := range prio {
+			if err := corewire.WriteFrame(c.conn, f.Type, f.Flags, f.Payload); err != nil {
+				c.close()
+				return
+			}
+		}
 		for _, f := range batch {
 			if err := corewire.WriteFrame(c.conn, f.Type, f.Flags, f.Payload); err != nil {
 				c.close()
