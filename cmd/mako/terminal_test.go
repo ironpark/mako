@@ -97,7 +97,7 @@ func TestSendSendKeyCaptureAndWaitEndToEnd(t *testing.T) {
 	info, err := c.Open(ctx, &protocol.OpenSession{
 		Agent:   agentspec.ShellName,
 		Project: workDir,
-		Args:    []string{"-c", "exec sh"},
+		Args:    []string{"-c", "PS1='MK_PROMPT> ' exec sh -i"},
 		Cols:    80,
 		Rows:    12,
 	})
@@ -111,9 +111,11 @@ func TestSendSendKeyCaptureAndWaitEndToEnd(t *testing.T) {
 		_ = c.Kill(killCtx, &protocol.CloseSession{SessionId: sid})
 	})
 
+	waitForCaptureContains(t, ctx, c, sid, "MK_PROMPT>")
+
 	var errBuf bytes.Buffer
 	// 1. Send command via `mako send --enter` that writes ANSI color and scrollback.
-	cmdStr := `printf '\033[32mCOLOR_TOP\033[0m\n'; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo "row-$i"; done`
+	cmdStr := `printf '\033[32m%s\033[0m\n' "COLOR""_TOP"; for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do echo "row-$i"; done`
 	if err := sendCmd(ctx, c, "", []string{sid, "--enter", cmdStr}, strings.NewReader(""), &errBuf); err != nil {
 		t.Fatalf("sendCmd --enter: %v", err)
 	}
@@ -147,8 +149,10 @@ func TestSendSendKeyCaptureAndWaitEndToEnd(t *testing.T) {
 		t.Errorf("html capture missing HTML markup or text: %q", htmlOut.String())
 	}
 
-	// 3. Send a blocking command via --stdin + --raw, interrupt it with `send-key Ctrl+C`, then exit 7.
-	if err := sendCmd(ctx, c, "", []string{"--stdin", "--raw", sid}, strings.NewReader("echo WAIT_START; sleep 30\n"), &errBuf); err != nil {
+	// 3. Run a foreground command via --stdin + --raw, interrupt it with Ctrl+C,
+	// wait until the trap output and next shell prompt both appear, then exit 7.
+	intCmd := "sh -c 'trap \"printf %s\\\\n CAUGHT\"\"_INT; exit 0\" INT; printf %s\\\\n WAIT\"\"_START; read dummy'\n"
+	if err := sendCmd(ctx, c, "", []string{"--stdin", "--raw", sid}, strings.NewReader(intCmd), &errBuf); err != nil {
 		t.Fatalf("sendCmd --stdin --raw: %v", err)
 	}
 	waitForCaptureContains(t, ctx, c, sid, "WAIT_START")
@@ -156,6 +160,22 @@ func TestSendSendKeyCaptureAndWaitEndToEnd(t *testing.T) {
 	if err := sendKeyCmd(ctx, c, "", []string{sid, "Ctrl+C"}, &errBuf); err != nil {
 		t.Fatalf("sendKeyCmd Ctrl+C: %v", err)
 	}
+	deadline := time.Now().Add(8 * time.Second)
+	var afterInt string
+	for time.Now().Before(deadline) {
+		var out bytes.Buffer
+		if err := captureCmd(ctx, c, "", []string{sid}, &out, &errBuf); err == nil {
+			afterInt = out.String()
+			if idx := strings.Index(afterInt, "CAUGHT_INT"); idx >= 0 && strings.Contains(afterInt[idx:], "MK_PROMPT>") {
+				break
+			}
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	if idx := strings.Index(afterInt, "CAUGHT_INT"); idx < 0 || !strings.Contains(afterInt[idx:], "MK_PROMPT>") {
+		t.Fatalf("shell did not return to prompt after Ctrl+C; capture:\n%s", afterInt)
+	}
+
 	// Send `exit 7` via send without enter, then Enter via send-key.
 	if err := sendCmd(ctx, c, "", []string{"--raw", sid, "exit 7"}, strings.NewReader(""), &errBuf); err != nil {
 		t.Fatalf("sendCmd exit 7: %v", err)
