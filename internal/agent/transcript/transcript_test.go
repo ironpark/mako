@@ -60,6 +60,37 @@ func TestClaudeConversationIdentityAndContent(t *testing.T) {
 	}
 }
 
+func TestOMPConversationIdentityAndContent(t *testing.T) {
+	const titleStart = `{"type":"title","v":1,"title":"Example","source":"user","updatedAt":"2026-12-04T00:00:00.000Z","pad":"`
+	const titleEnd = "\"}\n"
+	title := titleStart + strings.Repeat(" ", 256-len(titleStart)-len(titleEnd)) + titleEnd
+	const session = `{"type":"session","version":3,"id":"thread","timestamp":"2026-12-04T00:00:00.000Z","cwd":"/project"}` + "\n"
+	const message = `{"type":"message","id":"a1","parentId":null,"timestamp":"2026-12-04T00:00:01.000Z","message":{"role":"user","content":"question"}}` + "\n"
+	for _, tc := range []struct{ name, prefix string }{
+		{"legacy", ""},
+		{"title slot", title},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			env := map[string]string{"PI_CODING_AGENT_DIR": root}
+			path := filepath.Join(root, "sessions", "-project", "2026-12-04T00-00-00-000Z_thread.jsonl")
+			writeLog(t, path, tc.prefix+session+message)
+			info := &protocol.SessionInfo{Agent: "omp", Project: "/project", ConversationId: "thread"}
+			chat, err := ReadBound(info, path, Span{})
+			if err != nil || len(chat.GetMessages()) != 1 || chat.GetMessages()[0].GetText() != "question" {
+				t.Fatalf("read bound chat: %v, %v", chat, err)
+			}
+			if found, err := Locate(t.Context(), info, env); err != nil || found != path {
+				t.Fatalf("locate conversation: %q, %v; want %q", found, err, path)
+			}
+			info.ConversationId = "other"
+			if _, err := ReadBound(info, path, Span{}); err == nil {
+				t.Fatal("read another conversation's log")
+			}
+		})
+	}
+}
+
 func TestCodexUsesResponseItemsWithoutDuplicateEvents(t *testing.T) {
 	home := t.TempDir()
 	body := `{"type":"session_meta","payload":{"id":"thread","cwd":"/project","source":"cli"}}` + "\n" +

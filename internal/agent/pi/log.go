@@ -33,13 +33,20 @@ type entry struct {
 	Summary   string          `json:"summary"`
 }
 
-// Identity is the session header's, the log's first line.
+// Identity reads the session header, which omp can prefix with a title slot.
 func (*Agent) Identity(line []byte) (string, string, time.Time, bool) {
 	var e entry
-	if json.Unmarshal(line, &e) != nil || e.Type != "session" {
+	if json.Unmarshal(line, &e) != nil {
 		return "", "", time.Time{}, true
 	}
-	return e.ID, e.Cwd, e.Timestamp, true
+	switch e.Type {
+	case "title":
+		return "", "", time.Time{}, false
+	case "session":
+		return e.ID, e.Cwd, e.Timestamp, true
+	default:
+		return "", "", time.Time{}, true
+	}
 }
 
 func (a *Agent) NewDecoder() agent.Decoder { return &decoder{tools: a} }
