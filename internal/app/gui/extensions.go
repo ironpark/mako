@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -343,7 +342,7 @@ func extensionCard(m *model, c extCard) ggui.Widget {
 	if c.Repository != "" {
 		repo := c.Repository
 		third = append(third, ui.Tooltip(ui.ButtonWith(icon(pick(strings.Contains(repo, "github.com"), "github", "external-link")).Size(15).Color(skin.Muted),
-			func() { _ = platform.OpenURL(repo) }).Ghost().Pad(5).Radius(6).Name(T("Open the repository")), T("Open the repository")))
+			func() { openURLAsync(repo) }).Ghost().Pad(5).Radius(6).Name(T("Open the repository")), T("Open the repository")))
 	}
 	// Uninstall is the action of one that is up to date; one with an
 	// update offers it here.

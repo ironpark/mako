@@ -660,7 +660,7 @@ func browserStatus(b *browser, rows ggui.Readable[[]fileItem]) ggui.Widget {
 		case note.Text != "":
 			left = widget.Text(note.Text).Size(12).NoWrap().Ellipsis()
 			if note.Reveal != "" {
-				right = append(right, ui.Button(fileManagerLabel(), func() { _ = platform.Reveal(note.Reveal) }).Ghost().Pad(3, 8))
+				right = append(right, ui.Button(fileManagerLabel(), func() { revealPathAsync(note.Reveal) }).Ghost().Pad(3, 8))
 			}
 			right = append(right, iconButton("x", T("Dismiss"), func() { b.say("", "") }))
 		}

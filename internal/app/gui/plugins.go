@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"google.golang.org/protobuf/proto"
 
@@ -205,7 +204,7 @@ func (m *model) showPluginToast(msg string) {
 // again here, where it is opened.
 func openPluginLink(url string) {
 	if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
-		_ = platform.OpenURL(url)
+		openURLAsync(url)
 	}
 }
 

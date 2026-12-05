@@ -20,6 +20,10 @@ import (
 var (
 	moveToTrashMu   sync.RWMutex
 	moveToTrashHook func(string) error
+
+	openPathMu  sync.RWMutex
+	openURLHook func(string) error
+	revealHook  func(string) error
 )
 
 // setMoveToTrashHook replaces platform.MoveToTrash for tests so they never
@@ -30,6 +34,61 @@ func setMoveToTrashHook(fn func(string) error) func(string) error {
 	moveToTrashHook = fn
 	moveToTrashMu.Unlock()
 	return prev
+}
+
+func setOpenURLHook(fn func(string) error) func(string) error {
+	openPathMu.Lock()
+	prev := openURLHook
+	openURLHook = fn
+	openPathMu.Unlock()
+	return prev
+}
+
+func setRevealHook(fn func(string) error) func(string) error {
+	openPathMu.Lock()
+	prev := revealHook
+	revealHook = fn
+	openPathMu.Unlock()
+	return prev
+}
+
+func callOpenURL(target string) error {
+	openPathMu.RLock()
+	hook := openURLHook
+	openPathMu.RUnlock()
+	if hook != nil {
+		return hook(target)
+	}
+	return platform.OpenURL(target)
+}
+
+func callReveal(path string) error {
+	openPathMu.RLock()
+	hook := revealHook
+	openPathMu.RUnlock()
+	if hook != nil {
+		return hook(path)
+	}
+	return platform.Reveal(path)
+}
+
+// openURLAsync hands target to the desktop off the UI goroutine so D-Bus
+// session dials and XDG Desktop Portal OpenURI round-trips never stall the
+// window loop.
+func openURLAsync(target string) {
+	if target == "" {
+		return
+	}
+	go func() { _ = callOpenURL(target) }()
+}
+
+// revealPathAsync reveals path in the desktop's file manager off the UI
+// goroutine.
+func revealPathAsync(path string) {
+	if path == "" {
+		return
+	}
+	go func() { _ = callReveal(path) }()
 }
 
 func trashFile(path string) error {
@@ -324,15 +383,28 @@ func fileManagerLabel() string {
 }
 
 // showInFileManager opens a folder in the desktop's file manager, or shows
-// a file selected in the folder it is in.
+// a file selected in the folder it is in, off the UI goroutine so D-Bus /
+// XDG Desktop Portal calls never block rendering.
 func (m *model) showInFileManager(it fileItem) {
-	open := platform.Reveal
-	if it.Dir {
-		open = platform.OpenURL
+	var post func(func())
+	if m != nil && m.post != nil {
+		post = m.post
+	} else if h, ok := ggui.LookupHost(); ok && h != nil {
+		post = h.Post
 	}
-	if err := open(it.Path); err != nil {
-		m.files.Note.Set(err.Error())
-	}
+	path, dir := it.Path, it.Dir
+	go func() {
+		var err error
+		if dir {
+			err = callOpenURL(path)
+		} else {
+			err = callReveal(path)
+		}
+		if err != nil && post != nil && m != nil {
+			msg := err.Error()
+			post(func() { m.files.Note.Set(msg) })
+		}
+	}()
 }
 
 // newInRoot is the Files header's menu of what to make in the project.

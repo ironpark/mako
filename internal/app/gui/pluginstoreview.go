@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -133,7 +132,7 @@ func originLine(publisher, fingerprint, registry, homepage string) ggui.Widget {
 	}
 	if homepage != "" {
 		parts = append(parts, ui.Tooltip(ui.ButtonWith(icon("external-link").Size(14).Color(skin.Muted),
-			func() { _ = platform.OpenURL(homepage) }).Ghost().Pad(4).Radius(6).Name(T("Open its homepage")), T("Open its homepage")))
+			func() { openURLAsync(homepage) }).Ghost().Pad(4).Radius(6).Name(T("Open its homepage")), T("Open its homepage")))
 	}
 	return widget.Row(parts...).Gap(6).Align(widget.AlignCenter)
 }

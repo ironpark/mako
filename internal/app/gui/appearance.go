@@ -249,9 +249,11 @@ func (m *model) deleteTheme() {
 // made first when it is not there.
 func openFolder(dir func() (string, error)) func() {
 	return func() {
-		if d, err := dir(); err == nil && os.MkdirAll(d, 0o700) == nil {
-			_ = platform.OpenURL(d)
-		}
+		go func() {
+			if d, err := dir(); err == nil && os.MkdirAll(d, 0o700) == nil {
+				_ = callOpenURL(d)
+			}
+		}()
 	}
 }
 

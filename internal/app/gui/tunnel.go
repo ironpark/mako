@@ -15,7 +15,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
@@ -106,7 +105,7 @@ func (m *model) openExternal(raw string) {
 		_ = m.openExternalURL(raw)
 		return
 	}
-	_ = platform.OpenURL(raw)
+	openURLAsync(raw)
 }
 
 // openWeb opens a web address a session on node printed: through a tunnel
@@ -319,4 +318,4 @@ func tunnelDialog(m *model) ggui.Widget {
 }
 
 // openLocal opens a port of this machine's loopback in the browser.
-func openLocal(port int) { _ = platform.OpenURL(fmt.Sprintf("http://localhost:%d", port)) }
+func openLocal(port int) { openURLAsync(fmt.Sprintf("http://localhost:%d", port)) }

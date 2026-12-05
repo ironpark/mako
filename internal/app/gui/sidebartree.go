@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -856,7 +855,7 @@ func (m *model) openNewInRoot(g sessionGroup, r projectRoot) {
 // machine, or in mako's remote file browser otherwise.
 func openLocationItem(m *model, node, path string) ggui.Widget {
 	if m.onThisMachine(node) {
-		return ui.MenuItem(fileManagerLabel(), func() { _ = platform.OpenURL(path) })
+		return ui.MenuItem(fileManagerLabel(), func() { openURLAsync(path) })
 	}
 	return ui.MenuItem(Tf("Show in %s's files", nodeName(ggui.Peek(m.Nodes), node)), func() {
 		m.openBrowser(node, path, "")
@@ -874,7 +873,7 @@ func projectLocationItem(m *model, g sessionGroup) ggui.Widget {
 				continue
 			}
 			if m.onThisMachine(node) {
-				sub = append(sub, ui.MenuItem(r.label(), func() { _ = platform.OpenURL(path) }))
+				sub = append(sub, ui.MenuItem(r.label(), func() { openURLAsync(path) }))
 			} else {
 				sub = append(sub, ui.MenuItem(Tf("%s on %s", r.label(), nodeName(ggui.Peek(m.Nodes), node)), func() {
 					m.openBrowser(node, path, "")

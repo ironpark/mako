@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"google.golang.org/protobuf/proto"
@@ -396,5 +397,70 @@ func TestFilterLocalDropPaths(t *testing.T) {
 	}, sub)
 	if !slices.Equal(got, []string{external}) {
 		t.Fatalf("filterLocalDropPaths = %v, want [%q]", got, external)
+	}
+}
+
+func TestShowInFileManagerNonBlockingAndPostsErrors(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+
+	gate := make(chan struct{})
+	var (
+		mu       sync.Mutex
+		revealed []string
+		opened   []string
+	)
+	prevReveal := setRevealHook(func(path string) error {
+		<-gate
+		mu.Lock()
+		revealed = append(revealed, path)
+		mu.Unlock()
+		return errors.New("portal reveal denied")
+	})
+	prevOpen := setOpenURLHook(func(target string) error {
+		mu.Lock()
+		opened = append(opened, target)
+		mu.Unlock()
+		return nil
+	})
+	t.Cleanup(func() {
+		setRevealHook(prevReveal)
+		setOpenURLHook(prevOpen)
+	})
+
+	m := newModel(config.Default(), "")
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return filesPanel(m)
+	}, ggui.Sz(360, 480))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	// File reveal must return immediately even while portal IPC blocks on gate.
+	m.showInFileManager(fileItem{Path: "/tmp/a.txt", Dir: false})
+	p.Frame()
+	if got := ggui.Peek(m.files.Note); got != "" {
+		t.Fatalf("Note before gate release = %q, want empty", got)
+	}
+
+	close(gate)
+	if !p.WaitFor(func() bool { return ggui.Peek(m.files.Note) == "portal reveal denied" }, 2*time.Second) {
+		t.Fatalf("Note after failed reveal = %q, want %q", ggui.Peek(m.files.Note), "portal reveal denied")
+	}
+
+	// Directory item routes through OpenURL asynchronously.
+	m.showInFileManager(fileItem{Path: "/tmp/dir", Dir: true})
+	if !p.WaitFor(func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Equal(opened, []string{"/tmp/dir"})
+	}, 2*time.Second) {
+		t.Fatal("timed out waiting for async folder OpenURL")
+	}
+	mu.Lock()
+	gotRevealed := slices.Clone(revealed)
+	mu.Unlock()
+	if !slices.Equal(gotRevealed, []string{"/tmp/a.txt"}) {
+		t.Fatalf("revealed = %v, want [/tmp/a.txt]", gotRevealed)
 	}
 }

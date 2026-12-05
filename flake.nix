@@ -1,10 +1,20 @@
 {
   description = "mako: run coding agents on multiple computers and manage them from one window";
 
-  inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+  inputs = {
+    nixpkgs.url = "github:NixOS/nixpkgs/nixpkgs-unstable";
+    ggui = {
+      url = "github:ironpark/ggui";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
+  };
 
   outputs =
-    { self, nixpkgs }:
+    {
+      self,
+      nixpkgs,
+      ggui,
+    }:
     let
       inherit (nixpkgs) lib;
 
@@ -57,7 +67,7 @@
             ];
           };
 
-          vendorHash = "sha256-ENMD6tRgR9klmoGMDkEFVVibqgRnEXPRTE9NB3xJN9Q=";
+          vendorHash = "sha256-RsNlAh2iMKhDnblPQ2r0O+LJh2PztZc4mhGaNC4x3A0=";
 
           subPackages = [
             "cmd/mako"
@@ -116,6 +126,8 @@
             gopls
             # CI's linter (.github/workflows/go.yml).
             go-tools
+            # `make app`, `make dev`, `make i18n-check`.
+            ggui.packages.${pkgs.stdenv.hostPlatform.system}.default
             # `make proto`.
             buf
             protoc-gen-go

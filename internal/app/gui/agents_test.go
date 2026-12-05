@@ -117,6 +117,7 @@ func TestAnAgentsSwitchSurvivesTheDraft(t *testing.T) {
 // and a line tapped unfolds its settings, one at a time.
 func TestTheAgentsListUnfoldsOneAgent(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
+	t.Setenv("PATH", "")
 	cfg := config.Default()
 	cfg.Agents = map[string]agentspec.Agent{"claude": {Profiles: []agentspec.Profile{{Name: "opus"}}}}
 	m := newModel(cfg, "")
