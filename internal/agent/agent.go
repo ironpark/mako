@@ -502,6 +502,13 @@ type NoToolsOneShot interface {
 	SupportsNoToolsOneShot() bool
 }
 
+// SideQuestionOneShot prepares a tool-free side question using the active
+// session's model and effort without adding to its transcript.
+type SideQuestionOneShot interface {
+	OneShot
+	PrepareSideQuestion(l *Launch, prompt, model, effort string) OneShotPrepared
+}
+
 // ModelInfo describes one model offered by an agent's catalog.
 type ModelInfo struct {
 	ID       string   `json:"id"`

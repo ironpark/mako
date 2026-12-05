@@ -14,7 +14,6 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/pi"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -249,11 +248,11 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 
 	var prep agent.OneShotPrepared
 	if opts.ompSide != nil {
-		omp, ok := entry.Driver.(*pi.OMP)
+		sideDriver, ok := entry.Driver.(agent.SideQuestionOneShot)
 		if !ok {
 			return nil, errors.New("side questions require a native OMP executable")
 		}
-		prep = omp.PrepareSideQuestion(&launch.Launch, req.GetPrompt(), launch.Model, launch.Effort)
+		prep = sideDriver.PrepareSideQuestion(&launch.Launch, req.GetPrompt(), launch.Model, launch.Effort)
 	} else {
 		prep, err = osDriver.PrepareOneShot(&launch.Launch, agent.OneShotRequest{
 			Prompt:     req.GetPrompt(),

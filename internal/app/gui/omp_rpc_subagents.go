@@ -10,7 +10,8 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/agent/pi"
+	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -165,8 +166,10 @@ func (m *model) ompSubagentConversation(id string, ref ompview.SubagentRef, row 
 
 	header := ggui.Reactive(func() ggui.Widget {
 		a := row.Get()
-		var tools pi.Agent
-		kind, _ := tools.Tool(a.Tool, nil)
+		var kind string
+		if tools, ok := registry.As[agent.Tools]("omp"); ok {
+			kind, _ = tools.Tool(a.Tool, nil)
+		}
 		progress := &protocol.SubAgent{Kind: a.Kind, ToolCalls: a.ToolCalls, Tool: a.Tool, Detail: a.Detail, ToolKind: kind}
 		var stage ggui.Widget = widget.Box()
 		if a.Tool == "" && a.Detail != "" {
@@ -298,7 +301,7 @@ func ompSubagentStatus(status ompview.SubagentStatus) string {
 func appendOMPSubagentMessages(old, added []*protocol.ChatMessage, calls map[string]int) []*protocol.ChatMessage {
 	out := old
 	shared := true
-	var tools pi.Agent
+	tools, hasTools := registry.As[agent.Tools]("omp")
 	for _, msg := range added {
 		if msg.GetRole() == "tool" && msg.GetId() != "" {
 			id := msg.GetId()
@@ -308,7 +311,10 @@ func appendOMPSubagentMessages(old, added []*protocol.ChatMessage, calls map[str
 						out, shared = slices.Clone(out), false
 					}
 					call := proto.CloneOf(out[at])
-					result, exit := tools.Output(call.GetKind(), msg.GetText())
+					result, exit := msg.GetText(), -1
+					if hasTools {
+						result, exit = tools.Output(call.GetKind(), result)
+					}
 					call.Result, call.Error, call.Pending = result, msg.GetError(), false
 					if exit >= 0 {
 						call.ExitCode = new(int32(exit))

@@ -12,7 +12,8 @@ import (
 
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
 
-	"github.com/ironpark/mako/internal/agent/pi"
+	"github.com/ironpark/mako/internal/agent"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/wire/ompview"
 )
 
@@ -270,7 +271,7 @@ func (b *ompRPCBridge) ompSubagentMessages(ctx context.Context, row ompRPCSubage
 		return ompview.SubagentMessages{}, err
 	}
 	// The SDK decodes a second copy of each message as well as the raw entries.
-	// The Pi transcript decoder already knows the raw entry format.
+	// The native transcript decoder already knows the raw entry format.
 	var result struct {
 		File    string            `json:"sessionFile"`
 		From    int64             `json:"fromByte"`
@@ -287,7 +288,11 @@ func (b *ompRPCBridge) ompSubagentMessages(ctx context.Context, row ompRPCSubage
 	if result.File != row.file || result.From != from || result.Next < from {
 		return ompview.SubagentMessages{}, errors.New("OMP returned a mismatched subagent transcript")
 	}
-	decoder := new(pi.Agent).NewDecoder()
+	logs, ok := agentreg.As[agent.Logs]("omp")
+	if !ok {
+		return ompview.SubagentMessages{}, errors.New("OMP transcript decoder unavailable")
+	}
+	decoder := logs.NewDecoder()
 	out := ompview.SubagentMessages{NextByte: result.Next, Reset: result.Reset}
 	for _, entry := range result.Entries {
 		for _, msg := range decoder.Line(entry) {
