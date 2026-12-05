@@ -43,7 +43,7 @@ func (m *model) ompSteerButton(id string, state *chatState, disabled ggui.Readab
 	blocked := ggui.Derived(func() bool { return disabled.Get() || state.ompSteering.Get() })
 	return ggui.If(visible, func() ggui.Widget {
 		label := T("Steer with draft")
-		return ui.Tooltip(ui.ButtonWith(icon("corner-up-right").Size(16).Color(skin.Muted), func() { m.steerOMPQueue(id, state) }).
+		return ui.Tooltip(ui.ButtonWith(icon("send-horizontal").Size(16).Color(skin.Muted), func() { m.steerOMPQueue(id, state) }).
 			Ghost().Pad(5).Radius(8).Name(label).BindDisabled(blocked), label)
 	})
 }

@@ -23,12 +23,22 @@ func (t *Conn) focusView(on bool) {
 // focusWindow follows the window gaining or losing the keyboard.
 func (t *Conn) focusWindow(on bool) {
 	t.mu.Lock()
+	if !on && !t.windowAway {
+		t.windowLeft++
+	}
 	t.windowAway = !on
 	buf := t.focusReportLocked()
 	t.mu.Unlock()
 	if len(buf) > 0 {
 		t.Send(buf)
 	}
+}
+
+// windowLeaves reports how often the window has lost keyboard focus.
+func (t *Conn) windowLeaves() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.windowLeft
 }
 
 // focusReportLocked is the focus event owed the program, if any: one each

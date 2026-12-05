@@ -114,6 +114,12 @@ type View struct {
 	// down are the keys sent as keys and not yet let go of: a press of one
 	// is a repeat, and its release is reported to a program that asks.
 	down map[ggui.KeyboardKey]input.KeyEvent
+	// copied is whether Ctrl+C copied a selection and is still held, so its
+	// repeats do not interrupt once the selection is cleared.
+	copied bool
+	// left is the conn.windowLeaves count last seen; a change means the
+	// window lost focus and key releases were missed (see settleWindow).
+	left uint64
 	// typed are the keys that type text, pressed while the program wants
 	// them as keys, waiting for the text they typed; pairing is whether it
 	// does, as of this frame's tick. See pairTyped.
@@ -390,6 +396,7 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 		t.pairTyped()
 		t.flushText(false)
 	case ggui.KeyPress:
+		t.settleWindow()
 		t.blink = time.Time{}
 		if t.chord(ev) {
 			return
@@ -443,6 +450,10 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 // HandleKeyRelease implements ggui.KeyReleaseHandler: a key sent as one is
 // reported let go of, to a program that asks.
 func (t *View) HandleKeyRelease(ev ggui.KeyEvent) {
+	t.settleWindow()
+	if ev.Key == ggui.KeyC {
+		t.copied = false
+	}
 	key, ok := t.down[ev.Key]
 	if !ok {
 		return
@@ -452,9 +463,19 @@ func (t *View) HandleKeyRelease(ev ggui.KeyEvent) {
 	t.conn.key(key, "")
 }
 
+// settleWindow releases held key state once the window has lost focus since
+// the last key event, whose releases went elsewhere.
+func (t *View) settleWindow() {
+	if n := t.conn.windowLeaves(); n != t.left {
+		t.left = n
+		t.releaseAll()
+	}
+}
+
 // releaseAll lets go of the keys held as focus comes or goes, whose
 // releases would go elsewhere.
 func (t *View) releaseAll() {
+	t.copied = false
 	for k, key := range t.down {
 		delete(t.down, k)
 		key.Action = input.KeyActionRelease
@@ -713,10 +734,22 @@ func (t *View) chord(ev ggui.KeyEvent) bool {
 		} else {
 			t.conn.Paste(text)
 		}
-	case isCopy(ev), isWindowsCtrlC(ev) && t.conn.hasSelection():
+	case isCopy(ev):
 		if text := t.conn.Selection(); text != "" {
 			ggui.CurrentClipboard().Write(text)
 		}
+	case ctrlCCopies && isCtrlC(ev):
+		// The copy takes the selection with it, so the next Ctrl+C
+		// interrupts; held, the key repeats the copy and not that.
+		text, ok := t.conn.takeSelection()
+		if !ok {
+			return t.copied
+		}
+		if text != "" {
+			ggui.CurrentClipboard().Write(text)
+		}
+		t.copied = true
+		t.conn.requestPaint()
 	case isSelectAll(ev):
 		t.conn.selectAll()
 		t.conn.requestPaint()
@@ -775,7 +808,7 @@ func (t *View) HandlePointer(ev ggui.PointerEvent) bool {
 			}
 		}
 		if ev.Button == ggui.MouseButtonLeft {
-			t.selecting = true
+			t.selecting, t.lastDrag = true, pc
 			t.conn.selectPress(pc)
 			t.conn.requestPaint()
 		}

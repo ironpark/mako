@@ -137,8 +137,6 @@ func (m *model) loadUsageThen(id string, state *usageState, done func()) {
 	})
 }
 
-const usageOverlayInsetY = 10
-
 // usageOverlay floats a session's tokens over its view, in the corner the
 // settings choose: how full its context is and how much of the account's
 // limits is spent. src is the usage the view already reads, such as Chat's;
@@ -171,7 +169,7 @@ func usageOverlay(m *model, id string, src ggui.Readable[*protocol.Usage], topRi
 	corner := ggui.Map(m.Prefs, func(p prefs) string { return p.UsageCorner })
 	return ggui.View(corner, func(c string) ggui.Widget {
 		at := func(w ggui.Widget, x, y float64) ggui.Widget {
-			return widget.Padding(widget.Align(w).At(x, y), usageOverlayInsetY, 18)
+			return widget.Padding(widget.Align(w).At(x, y), sessionOverlayInsetY, 18)
 		}
 		if topRight == nil {
 			return at(chip(), pick(strings.HasSuffix(c, "left"), 0.0, 1.0), pick(strings.HasPrefix(c, "top"), 0.0, 1.0))
@@ -291,15 +289,18 @@ func untilText(d time.Duration) string {
 	return Tf("%dm", max(minutes, 1))
 }
 
+// sessionOverlayInsetY is how far what floats over a session stands from
+// its top, or from its foot in a bottom corner.
+const sessionOverlayInsetY = 10
+
 // overlayChip is a small label floating over a session: its usage, the
 // host it runs on. It is a pill as tall as the view switch beside it, on
 // the switch's track, solid enough that what scrolls under it does not
 // read through its words.
 func overlayChip(items ...ggui.Widget) ggui.Widget {
 	row := widget.Row(items...).Gap(8).Align(widget.AlignCenter)
-	const h = viewSideHeight + 2*viewToggleInset
 	return widget.Box(widget.Column(row).Justify(widget.JustifyCenter)).
-		Height(h).Radius(h/2).Pad(0, 10).Fill(uitheme.Muted.Alpha(float64(0xE0) / 255))
+		Height(viewTrackHeight).Radius(viewTrackHeight/2).Pad(0, 10).Fill(uitheme.Muted.Alpha(float64(0xE0) / 255))
 }
 
 // raisedChip is the box the window's floating chips share: their content

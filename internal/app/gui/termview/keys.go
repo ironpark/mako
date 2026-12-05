@@ -46,8 +46,14 @@ func isPaste(ev ggui.KeyEvent) bool     { return terminalChord(ev, ggui.KeyV) }
 func isCopy(ev ggui.KeyEvent) bool      { return terminalChord(ev, ggui.KeyC) }
 func isSelectAll(ev ggui.KeyEvent) bool { return terminalChord(ev, ggui.KeyA) }
 
-func isWindowsCtrlC(ev ggui.KeyEvent) bool {
-	return runtime.GOOS == "windows" && ev.Kind == ggui.KeyPress && ev.Key == ggui.KeyC && ev.Mods == (ggui.Mods{Ctrl: true})
+// ctrlCCopies is whether Ctrl+C copies what is selected, as a Windows
+// terminal does, and interrupts only when nothing is.
+var ctrlCCopies = runtime.GOOS == "windows"
+
+// isCtrlC reports a press of Ctrl+C alone: with Shift it is the copy chord,
+// and with Alt it is AltGr's.
+func isCtrlC(ev ggui.KeyEvent) bool {
+	return ev.Kind == ggui.KeyPress && ev.Key == ggui.KeyC && ev.Mods == (ggui.Mods{Ctrl: true})
 }
 
 func terminalChord(ev ggui.KeyEvent, key ggui.KeyboardKey) bool {

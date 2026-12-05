@@ -1171,6 +1171,7 @@ var catalogKo = gguii18n.Catalog{
 		"Stop and restore to draft":                      "중지하고 입력창에 복원",
 		"The restored queue is attached as a text file.": "복원한 대기열을 텍스트 파일로 첨부했습니다.",
 		"That message is no longer editable. The queue may have changed.": "이 메시지를 더 이상 편집할 수 없습니다. 대기열이 바뀌었는지 확인하세요.",
+		"Wait for the OMP queue action to finish.": "OMP 대기열 작업이 끝날 때까지 기다려 주세요.",
 		"Wait for tools": "도구 실행이 끝날 때까지 대기",
 
 		"Cancel subagent":          "서브에이전트 취소",
