@@ -10,3 +10,7 @@
 # Local Go workspace
 /go.work
 /go.work.sum
+
+# Nix
+/result
+/.direnv/
