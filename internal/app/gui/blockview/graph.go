@@ -71,7 +71,7 @@ type graphViewState struct {
 	panX, panY float64
 	zoom       float64
 
-	// Persistent reactive owner & TweenOf/TweenOfWith animations (F1.5).
+	// What animates the state in the view drawing it (F1.5): see mount.
 	dispose         func()
 	layoutTarget    *ggui.StateValue[map[string]ggui.Point]
 	layoutTween     *ggui.TweenValue[map[string]ggui.Point]
@@ -157,25 +157,49 @@ func (s *graphViewState) SetMinimapOpen(open bool)                  { s.minimapO
 func (s *graphViewState) PeekCtxState(windowKey any) *GraphCtxState { return s.peekCtxState(windowKey) }
 
 func newGraphViewState() *graphViewState {
-	st := &graphViewState{
+	return &graphViewState{
 		zoom:        1,
 		layoutMode:  graphLayoutForce,
 		pinnedPos:   map[string]ggui.Point{},
 		givenHasPos: map[string]bool{},
 		ctxStates:   map[any]*graphCtxState{},
 	}
+}
 
-	st.dispose = ggui.Root(func() {
-		st.layoutTarget = ggui.State(map[string]ggui.Point{}).WithEqual(maps.Equal[map[string]ggui.Point])
-		st.layoutTween = ggui.TweenOfWith(st.layoutTarget, 260*time.Millisecond, lerpGraphPos).Easing(ggui.EaseOut)
-		st.camZoomTarget = ggui.State(1.0)
-		st.camZoomTween = ggui.TweenOf(st.camZoomTarget, 240*time.Millisecond).Easing(ggui.EaseOut)
-		st.camPanTarget = ggui.State(ggui.Pt(0, 0))
-		st.camPanTween = ggui.TweenOfWith(st.camPanTarget, 240*time.Millisecond, ggui.LerpPoint).Easing(ggui.EaseOut)
-		st.camBoundsTarget = ggui.State(graphBounds{})
-		st.camBoundsTween = ggui.TweenOfWith(st.camBoundsTarget, 240*time.Millisecond, lerpGraphBounds).Easing(ggui.EaseOut)
+// mount gives the state what animates it, in the view being built. A state
+// is its form's, and a form is kept past the view that draws it: the page a
+// graph is on closes and opens again with the graph as it was left. What
+// moves a value over frames is of a view's owner and ends with it, so the
+// view built next has its own, starting where the state is. Without one,
+// between two views, the state is drawn where it is.
+func (s *graphViewState) mount() {
+	if s.dispose != nil {
+		return
+	}
+	var bounds graphBounds
+	if s.hasCamBounds {
+		bounds = graphBoundsFromLayout(s.camBounds)
+	}
+	s.dispose = ggui.Root(func() {
+		s.layoutTarget = ggui.State(maps.Clone(s.layout.pos)).WithEqual(maps.Equal[map[string]ggui.Point])
+		s.layoutTween = ggui.TweenOfWith(s.layoutTarget, 260*time.Millisecond, lerpGraphPos).Easing(ggui.EaseOut)
+		s.camZoomTarget = ggui.State(s.zoom)
+		s.camZoomTween = ggui.TweenOf(s.camZoomTarget, 240*time.Millisecond).Easing(ggui.EaseOut)
+		s.camPanTarget = ggui.State(ggui.Pt(s.panX, s.panY))
+		s.camPanTween = ggui.TweenOfWith(s.camPanTarget, 240*time.Millisecond, ggui.LerpPoint).Easing(ggui.EaseOut)
+		s.camBoundsTarget = ggui.State(bounds)
+		s.camBoundsTween = ggui.TweenOfWith(s.camBoundsTarget, 240*time.Millisecond, lerpGraphBounds).Easing(ggui.EaseOut)
+		ggui.OnCleanup(s.unmount)
 	})
-	return st
+}
+
+// unmount forgets what animated the state in a view that is gone.
+func (s *graphViewState) unmount() {
+	s.dispose = nil
+	s.layoutTarget, s.layoutTween = nil, nil
+	s.camZoomTarget, s.camZoomTween = nil, nil
+	s.camPanTarget, s.camPanTween = nil, nil
+	s.camBoundsTarget, s.camBoundsTween = nil, nil
 }
 
 func (s *graphViewState) peekCtxState(windowKey any) *graphCtxState {
@@ -231,7 +255,6 @@ func (s *graphViewState) close() {
 	}
 	if s.dispose != nil {
 		s.dispose()
-		s.dispose = nil
 	}
 	clear(s.ctxStates)
 }
@@ -372,6 +395,7 @@ type graphBounds struct {
 	minY, maxY       float64
 	centerX, centerY float64
 	spanW, spanH     float64
+	cards            bool
 }
 
 func graphBoundsFromLayout(lay graphLayout) graphBounds {
@@ -384,6 +408,7 @@ func graphBoundsFromLayout(lay graphLayout) graphBounds {
 		centerY: lay.centerY,
 		spanW:   lay.spanW,
 		spanH:   lay.spanH,
+		cards:   lay.cards,
 	}
 }
 
@@ -398,6 +423,7 @@ func (b graphBounds) toLayout(pos map[string]ggui.Point) graphLayout {
 		centerY: b.centerY,
 		spanW:   b.spanW,
 		spanH:   b.spanH,
+		cards:   b.cards,
 	}
 }
 
@@ -418,19 +444,28 @@ func lerpGraphBounds(a, b graphBounds, t float64) graphBounds {
 		centerY: lerp(a.centerY, b.centerY),
 		spanW:   lerp(a.spanW, b.spanW),
 		spanH:   lerp(a.spanH, b.spanH),
+		cards:   b.cards,
 	}
 }
 
 // graphLayout holds deterministic world-space coordinates for every node.
+// The coordinates of a card layout are card pixels (see graph_cards.go), and
+// the camera scales them as it scales the cards.
 type graphLayout struct {
 	pos              map[string]ggui.Point
 	minX, maxX       float64
 	minY, maxY       float64
 	centerX, centerY float64
 	spanW, spanH     float64
+	cards            bool
 }
 
 func graphBaseScale(r ggui.Rect, lay graphLayout) float64 {
+	if lay.cards {
+		// A card layout opens whole, never larger than it was laid out: the
+		// cards of a large one are small, and zooming in is how they are read.
+		return min(graphCardFitScale(r, lay), 1)
+	}
 	availW := max(r.Size.W-96, 40)
 	availH := max(r.Size.H-76, 40)
 	s := min(availW/max(lay.spanW, 1), availH/max(lay.spanH, 1))
@@ -536,7 +571,7 @@ func computeGraphLayoutWithMode(nodes []*protocol.UiGraphNode, edges []*protocol
 	n := len(nodes)
 	pos := make(map[string]ggui.Point, n)
 	if n == 0 {
-		return refreshGraphBounds(graphLayout{pos: pos})
+		return refreshGraphBounds(graphLayout{pos: pos, cards: isCards})
 	}
 	if n == 1 {
 		id := nodes[0].GetId()
@@ -548,7 +583,7 @@ func computeGraphLayoutWithMode(nodes []*protocol.UiGraphNode, edges []*protocol
 			pt = p
 		}
 		pos[id] = pt
-		return refreshGraphBounds(graphLayout{pos: pos})
+		return refreshGraphBounds(graphLayout{pos: pos, cards: isCards})
 	}
 
 	idxByID := make(map[string]int, n)
@@ -585,7 +620,7 @@ func computeGraphLayoutWithMode(nodes []*protocol.UiGraphNode, edges []*protocol
 		pos[id] = pt
 	}
 
-	return refreshGraphBounds(graphLayout{pos: pos})
+	return refreshGraphBounds(graphLayout{pos: pos, cards: isCards})
 }
 
 func layoutForce(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, idxByID map[string]int, isCards bool) ([]float64, []float64) {
@@ -935,6 +970,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 	st := v.form.graphState(id)
 	st.syncIn()
 	defer st.syncOut()
+	st.mount()
 	nodes := n.GetGraphNodes()
 	edges := n.GetGraphEdges()
 	isCards := n.GetVariant() == "cards"
@@ -1171,68 +1207,74 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		return ui.Tooltip(btn, label)
 	}
 
-	minimapColor := skin.Muted
-	if st.minimapOpen {
-		minimapColor = skin.AccentBright
-	}
+	// The controls show the view's state, the layout in use and whether the
+	// minimap is open, and a tap on one changes it: they are built again on
+	// the tick a tap bumps, as the canvas is laid out again on it.
+	controls := ggui.Reactive(func() ggui.Widget {
+		_ = tick.Get()
+		minimapColor := skin.Muted
+		if st.minimapOpen {
+			minimapColor = skin.AccentBright
+		}
 
-	controls := widget.Align(
-		widget.Padding(
-			widget.Box(widget.Row(
-				layoutBtn("network", T("Force layout"), graphLayoutForce),
-				layoutBtn("git-fork", T("Hierarchy layout"), graphLayoutHierarchy),
-				layoutBtn("radar", T("Radial layout"), graphLayoutRadial),
-				ui.Tooltip(
-					ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
-						st.syncIn()
-						_, _, curZoom := st.renderedCamera()
-						st.setCamera(st.panX, st.panY, max(st.zoom, curZoom)*1.25, true)
-						st.syncOut()
-						bump()
-					}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom in")),
-					T("Zoom in"),
-				),
-				ui.Tooltip(
-					ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
-						st.syncIn()
-						_, _, curZoom := st.renderedCamera()
-						st.setCamera(st.panX, st.panY, min(st.zoom, curZoom)/1.25, true)
-						st.syncOut()
-						bump()
-					}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom out")),
-					T("Zoom out"),
-				),
-				ui.Tooltip(
-					ui.ButtonWith(icon("maximize-2").Size(12).Color(skin.Muted), func() {
-						st.syncIn()
-						st.fitView(st.lastRect)
-						st.syncOut()
-						bump()
-					}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Fit view")),
-					T("Fit view"),
-				),
-				ui.Tooltip(
-					ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
-						st.syncIn()
-						st.reset()
-						st.syncOut()
-						bump()
-					}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Reset")),
-					T("Reset"),
-				),
-				ui.Tooltip(
-					ui.ButtonWith(icon("layout-grid").Size(12).Color(minimapColor), func() {
-						st.syncIn()
-						st.minimapOpen = !st.minimapOpen
-						st.syncOut()
-						bump()
-					}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Toggle minimap")),
-					T("Toggle minimap"),
-				),
-			).Gap(2).Align(widget.AlignCenter)).Fill(skin.Surface0).Border(1, skin.Border).Radius(7).Pad(2),
-			8,
-		),
-	).At(1, 0)
+		return widget.Align(
+			widget.Padding(
+				widget.Box(widget.Row(
+					layoutBtn("network", T("Force layout"), graphLayoutForce),
+					layoutBtn("git-fork", T("Hierarchy layout"), graphLayoutHierarchy),
+					layoutBtn("radar", T("Radial layout"), graphLayoutRadial),
+					ui.Tooltip(
+						ui.ButtonWith(widget.Text("+").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+							st.syncIn()
+							_, _, curZoom := st.renderedCamera()
+							st.setCamera(st.panX, st.panY, max(st.zoom, curZoom)*1.25, true)
+							st.syncOut()
+							bump()
+						}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom in")),
+						T("Zoom in"),
+					),
+					ui.Tooltip(
+						ui.ButtonWith(widget.Text("−").Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap(), func() {
+							st.syncIn()
+							_, _, curZoom := st.renderedCamera()
+							st.setCamera(st.panX, st.panY, min(st.zoom, curZoom)/1.25, true)
+							st.syncOut()
+							bump()
+						}).Ghost().Pad(2, 6).Radius(5).Disabled(n.GetDisabled()).Name(T("Zoom out")),
+						T("Zoom out"),
+					),
+					ui.Tooltip(
+						ui.ButtonWith(icon("maximize-2").Size(12).Color(skin.Muted), func() {
+							st.syncIn()
+							st.fitView(st.lastRect)
+							st.syncOut()
+							bump()
+						}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Fit view")),
+						T("Fit view"),
+					),
+					ui.Tooltip(
+						ui.ButtonWith(icon("refresh-cw").Size(12).Color(skin.Muted), func() {
+							st.syncIn()
+							st.reset()
+							st.syncOut()
+							bump()
+						}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Reset")),
+						T("Reset"),
+					),
+					ui.Tooltip(
+						ui.ButtonWith(icon("layout-grid").Size(12).Color(minimapColor), func() {
+							st.syncIn()
+							st.minimapOpen = !st.minimapOpen
+							st.syncOut()
+							bump()
+						}).Ghost().Pad(4).Radius(5).Disabled(n.GetDisabled()).Name(T("Toggle minimap")),
+						T("Toggle minimap"),
+					),
+				).Gap(2).Align(widget.AlignCenter)).Fill(skin.Surface0).Border(1, skin.Border).Radius(7).Pad(2),
+				8,
+			),
+		).At(1, 0)
+	})
 
 	layered := ggui.Widget(widget.Stack(canvas, controls))
 	if n.GetText() == "" {
@@ -1434,16 +1476,16 @@ func (g *pluginGraphCanvas) nodeShape(nd *protocol.UiGraphNode) string {
 	return "circle"
 }
 
-// cardScale is the on-screen scale of card chrome. It follows zoom gently and,
-// when a card layout is larger than the canvas (base scale below 1), shrinks
-// with it so cards and hulls keep the gaps the layout reserved between them.
+// cardScale is the on-screen scale of card chrome: the scale of the card
+// layout's positions, so that cards and hulls keep the gaps the layout
+// reserved between them at any zoom and any canvas size.
 func (g *pluginGraphCanvas) cardScale() float64 {
 	_, _, zoom := g.state.renderedCamera()
-	s := clampFloat(math.Sqrt(zoom), 0.75, 1.35)
+	base := 1.0
 	if r := g.state.lastRect; r.Size.W > 0 && r.Size.H > 0 {
-		s *= clampFloat(graphBaseScale(r, g.state.cameraLayout()), 0.45, 1)
+		base = graphBaseScale(r, g.state.cameraLayout())
 	}
-	return s
+	return graphCardChromeScale(base * zoom)
 }
 
 func (g *pluginGraphCanvas) cardSize(nd *protocol.UiGraphNode) (float64, float64) {

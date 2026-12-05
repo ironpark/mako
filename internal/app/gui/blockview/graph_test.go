@@ -2907,7 +2907,10 @@ func TestPluginGraphMidFitViewInterruptions(t *testing.T) {
 			var curDest ggui.Point
 			for step := 1; step <= 4; step++ {
 				p.Advance(16 * time.Millisecond)
-				curDest = ggui.Pt(b0.X+20*float64(step), b0.Y+5*float64(step))
+				// Zoomed in, Node B is at the canvas's left edge: it is
+				// dragged far enough in that the whole card shows, the
+				// settled position below being the center of what shows.
+				curDest = ggui.Pt(b0.X+60*float64(step), b0.Y+5*float64(step))
 				p.Move(curDest)
 				p.Frame()
 				bWorld := canvas.worldToScreen(st.lastRect, st.layout.pos["b"])
@@ -3365,4 +3368,83 @@ func TestPluginGraphMidDragLiveRerenderPreservesCursorTracking(t *testing.T) {
 		}
 		_ = semRect("Node C")
 	})
+}
+
+// A form outlives the view that draws it: the page a graph is on closes and
+// opens again, and the window draws its panels anew, with the graph's state
+// kept. What moves the graph is the view's, and the next view has its own.
+func TestPluginGraphMovesInAViewAfterItsFirst(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+
+	graph := &protocol.UiNode{
+		Id:          "/g",
+		Kind:        "graph",
+		GraphLayout: "hierarchy",
+		Change:      true,
+		GraphNodes: []*protocol.UiGraphNode{
+			{Id: "a", Label: "Root"},
+			{Id: "b", Label: "Child 1"},
+			{Id: "c", Label: "Child 2"},
+			{Id: "d", Label: "Grandchild"},
+		},
+		GraphEdges: []*protocol.UiGraphEdge{
+			{From: "a", To: "b"},
+			{From: "a", To: "c"},
+			{From: "b", To: "d"},
+		},
+	}
+
+	form := newBlockForm()
+	shown := ggui.State(true)
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			if !shown.Get() {
+				return widget.Box()
+			}
+			return ggui.Reactive(func() ggui.Widget {
+				form.redraw()
+				v := &treeView{block: "plugin:test/g", form: form}
+				return v.node(graph, false)
+			})
+		})
+	}, ggui.Sz(640, 420))
+	defer p.Close()
+	settle := func() {
+		t.Helper()
+		for range 10 {
+			p.Advance(50 * time.Millisecond)
+		}
+	}
+	tap := func(label string) {
+		t.Helper()
+		btn, ok := p.Semantics().Find(ggui.RoleButton, label)
+		if !ok {
+			t.Fatalf("%s button missing:\n%s", label, p.Semantics().String())
+		}
+		p.Click(ggui.Pt(btn.Rect.Origin.X+btn.Rect.Size.W/2, btn.Rect.Origin.Y+btn.Rect.Size.H/2))
+		settle()
+	}
+	settle()
+
+	shown.Set(false)
+	settle()
+	shown.Set(true)
+	settle()
+
+	st := form.graphState("/g")
+	before, _ := st.renderedPos("d")
+	tap("Radial layout")
+	if st.layoutMode != graphLayoutRadial {
+		t.Fatalf("layoutMode = %q, want radial", st.layoutMode)
+	}
+	want := st.layout.pos["d"]
+	if got, _ := st.renderedPos("d"); got != want || got == before {
+		t.Fatalf("after Radial layout node d is drawn at %v, was at %v: its layout puts it at %v", got, before, want)
+	}
+
+	tap("Zoom in")
+	if _, _, zoom := st.renderedCamera(); zoom != st.zoom || zoom <= 1 {
+		t.Fatalf("after Zoom in the graph is drawn at zoom %v, its camera is at %v", zoom, st.zoom)
+	}
 }

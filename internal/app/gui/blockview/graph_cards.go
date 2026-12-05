@@ -5,6 +5,8 @@ import (
 	"sort"
 	"strconv"
 
+	"github.com/ironpark/ggui"
+
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -25,7 +27,39 @@ const (
 	graphGroupGapY     = 56.0
 	graphCircleW       = 64.0
 	graphCircleH       = 86.0 // circle plus its label underneath
+	graphCardMaxH      = 80.0 // the tallest card, one with badges
+	graphCardMargin    = 20.0 // canvas kept clear around a fitted layout
+
+	// graphCardMaxChrome is where cards stop growing as the camera zooms in.
+	graphCardMaxChrome = 1.35
+	// graphLayerAspect is the width to height a wrapped hierarchy aims at,
+	// and graphLayerMinWrap the width under which a layer is never wrapped.
+	graphLayerAspect  = 1.7
+	graphLayerMinWrap = 1300.0
 )
+
+// graphCardFitScale is the scale at which a card layout, its cards and hulls
+// included, fills the canvas r.
+func graphCardFitScale(r ggui.Rect, lay graphLayout) float64 {
+	w := lay.spanW + graphCardW + 2*graphHullPadX
+	h := lay.spanH + graphCardMaxH + graphHullPadTop + graphHullPadBottom
+	s := min(max(r.Size.W-2*graphCardMargin, 40)/w, max(r.Size.H-2*graphCardMargin, 40)/h)
+	if math.IsNaN(s) || math.IsInf(s, 0) || s <= 0 {
+		return 1
+	}
+	return s
+}
+
+// graphCardChromeScale is the scale cards are drawn at where positions are
+// scaled by pos: the same while that shrinks them, so no two ever meet, and
+// a gentler one past full size, where zooming in is for room, not for larger
+// cards.
+func graphCardChromeScale(pos float64) float64 {
+	if pos <= 1 {
+		return max(pos, 0)
+	}
+	return min(math.Sqrt(pos), graphCardMaxChrome)
+}
 
 // graphCardBaseSize is a node's footprint at scale 1, matching cardSize.
 func graphCardBaseSize(nd *protocol.UiGraphNode) (float64, float64) {
@@ -263,12 +297,17 @@ func compactGraphScale(ax, ay, ws, hs []float64, gapX, gapY float64) float64 {
 }
 
 // packGraphLayers turns a hierarchy layout (rows share a y; x gives order)
-// into rows of rectangles packed with fixed gaps, each row centered.
+// into rows of rectangles packed with fixed gaps, each row centered. A layer
+// too wide for the whole to keep a shape a canvas shows is wrapped into
+// several rows, in its order: forty cards under one parent are a block, not
+// a line forty cards long.
 func packGraphLayers(ax, ay, ws, hs []float64, gapX, gapY float64) ([]float64, []float64) {
 	n := len(ax)
 	order := make([]int, n)
+	area := 0.0
 	for i := range order {
 		order[i] = i
+		area += (ws[i] + gapX) * (hs[i] + gapY)
 	}
 	sort.SliceStable(order, func(a, b int) bool {
 		i, j := order[a], order[b]
@@ -277,21 +316,14 @@ func packGraphLayers(ax, ay, ws, hs []float64, gapX, gapY float64) ([]float64, [
 		}
 		return ax[i] < ax[j]
 	})
+	wrapW := max(math.Sqrt(area*graphLayerAspect), graphLayerMinWrap)
 	xs := make([]float64, n)
 	ys := make([]float64, n)
 	y := 0.0
-	for start := 0; start < n; {
-		end := start
-		for end < n && ay[order[end]] == ay[order[start]] {
-			end++
-		}
-		row := order[start:end]
-		total, rowH := 0.0, 0.0
-		for k, idx := range row {
-			total += ws[idx]
-			if k > 0 {
-				total += gapX
-			}
+	placeRow := func(row []int) {
+		total, rowH := -gapX, 0.0
+		for _, idx := range row {
+			total += ws[idx] + gapX
 			rowH = max(rowH, hs[idx])
 		}
 		x := -total / 2
@@ -301,6 +333,22 @@ func packGraphLayers(ax, ay, ws, hs []float64, gapX, gapY float64) ([]float64, [
 			x += ws[idx] + gapX
 		}
 		y += rowH + gapY
+	}
+	for start := 0; start < n; {
+		end := start
+		for end < n && ay[order[end]] == ay[order[start]] {
+			end++
+		}
+		// Rows of the layer, each as many rectangles as wrapW takes.
+		for rowStart := start; rowStart < end; {
+			rowEnd, w := rowStart, -gapX
+			for rowEnd < end && (rowEnd == rowStart || w+gapX+ws[order[rowEnd]] <= wrapW) {
+				w += gapX + ws[order[rowEnd]]
+				rowEnd++
+			}
+			placeRow(order[rowStart:rowEnd])
+			rowStart = rowEnd
+		}
 		start = end
 	}
 	return xs, ys
