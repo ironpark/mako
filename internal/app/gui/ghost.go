@@ -247,7 +247,9 @@ type ghostField struct {
 	env                ggui.Env
 	// ghost is the paragraph painted over the editor, kept between frames
 	// so a repaint that changed no text shapes nothing again.
-	ghost *widget.RichTextWidget
+	ghost     *widget.RichTextWidget
+	draftOnly *widget.RichTextWidget
+	oneLine   *widget.RichTextWidget
 }
 
 func newGhostField(m *model, id string, state *chatState, field *ui.TextFieldWidget, child ggui.Widget, defaultPlaceholder string) *ghostField {
@@ -261,6 +263,8 @@ func newGhostField(m *model, id string, state *chatState, field *ui.TextFieldWid
 		defaultPlaceholder: defaultPlaceholder,
 		lastPlaceholder:    defaultPlaceholder,
 		ghost:              widget.RichText(),
+		draftOnly:          widget.RichText(),
+		oneLine:            widget.RichText(widget.Span("M")),
 	}
 }
 
@@ -302,13 +306,18 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if suffix == "" || dst == nil {
 		return
 	}
+	caret, ok := g.field.CaretRect()
+	if !ok {
+		return
+	}
 	t := uitheme.Of(g.env)
 	padTop, padX := t.Space, t.FieldPad.Left
 	textW := max(r.Size.W-2*padX, 1)
 	textH := max(r.Size.H-2*padTop, 1)
 	at := ggui.Rct(ggui.Pt(r.Origin.X+padX, r.Origin.Y+padTop), ggui.Sz(textW, textH))
+	draft := g.input.EditingState().Text
 	g.ghost.Spans(
-		widget.Span(g.input.EditingState().Text+ghostBreak).Color(color.Transparent),
+		widget.Span(draft+ghostBreak).Color(color.Transparent),
 		widget.Span(suffix).Color(skin.ExtraMuted),
 	)
 	sz := g.ghost.Layout(ggui.Constraints{MaxW: textW, MaxH: ggui.Unbounded}, g.env)
@@ -319,6 +328,12 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		if ib, ok := g.input.Baseline(); ok {
 			origin.Y -= gb - ib
 		}
+	}
+	if draft != "" {
+		g.draftOnly.Spans(widget.Span(draft + ghostBreak))
+		draftSz := g.draftOnly.Layout(ggui.Constraints{MaxW: textW, MaxH: ggui.Unbounded}, g.env)
+		oneH := g.oneLine.Layout(ggui.Constraints{MaxW: ggui.Unbounded, MaxH: ggui.Unbounded}, g.env).H
+		origin.Y -= max(draftSz.H-oneH, 0) - (caret.Origin.Y - at.Origin.Y)
 	}
 	dst.Clip(at).Paint(g.ghost, ggui.Rct(origin, sz))
 }

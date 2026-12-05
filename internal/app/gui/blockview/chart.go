@@ -307,18 +307,7 @@ func (h *pluginHeatmapCanvas) Adopt(prev any) {
 }
 
 func blendHeatmapColor(base, target color.Color, t float64) color.Color {
-	t = clampFloat(t, 0, 1)
-	b := color.NRGBAModel.Convert(base).(color.NRGBA)
-	g := color.NRGBAModel.Convert(target).(color.NRGBA)
-	lerp := func(a, z uint8) uint8 {
-		return uint8(clampFloat(float64(a)+(float64(z)-float64(a))*t, 0, 255))
-	}
-	return color.NRGBA{
-		R: lerp(b.R, g.R),
-		G: lerp(b.G, g.G),
-		B: lerp(b.B, g.B),
-		A: lerp(b.A, g.A),
-	}
+	return uitheme.Mix(base, target, clampFloat(t, 0, 1))
 }
 
 func (h *pluginHeatmapCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
@@ -438,7 +427,7 @@ func (h *pluginHeatmapCanvas) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						cLabel = h.labels[colIdx]
 					}
 					if colIdx >= len(vals) || math.IsNaN(vals[colIdx]) || math.IsInf(vals[colIdx], 0) {
-						dst.FillRoundRect(rawRect, 4, graphFade(h.colSurface2, 0.35))
+						dst.FillRoundRect(rawRect, 4, uitheme.Fade(h.colSurface2, 0.35))
 						continue
 					}
 					val := vals[colIdx]

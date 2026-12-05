@@ -294,6 +294,7 @@ func TestAutoFocusAndDebounceInput(t *testing.T) {
 	p.Text("!")
 	p.Key("enter")
 	time.Sleep(80 * time.Millisecond)
+	p.Frame()
 
 	mu.Lock()
 	got = append([]recordedEvent(nil), events...)

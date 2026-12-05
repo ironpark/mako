@@ -32,21 +32,13 @@ GGUI ?= go run github.com/ironpark/ggui/cmd/ggui@$(GGUI_VERSION)
 # Info.plist needs plain; the program is stamped with $(VERSION) as `build`'s are.
 APP_VERSION ?= $(shell git describe --tags --abbrev=0 2>/dev/null | grep -oE '[0-9]+(\.[0-9]+){0,2}' | head -n 1)
 
-# ggui resolves [[build.binaries]] packages from the configuration's folder,
-# so the versioned copy stays beside ggui.toml, not in bin/.
 app:
-	@mkdir -p bin
-	sed -E '$(if $(APP_VERSION),s/^version = ".*"/version = "$(APP_VERSION)"/)' ggui.toml > .ggui-app.toml
-	$(GGUI) build --target macos --config .ggui-app.toml --out bin --ldflags "$(LDFLAGS)" ./cmd/mako-gui; \
-		status=$$?; rm -f .ggui-app.toml; exit $$status
+	$(GGUI) build --target macos $(if $(APP_VERSION),--version "$(APP_VERSION)") --out bin --ldflags "$(LDFLAGS)" ./cmd/mako-gui
 
 # dev runs the desktop app with the ggui command, rebuilding and restarting
-# it whenever its code changes. Builds makod and mako-core first so auto mode finds them.
+# it whenever its code changes.
 dev:
-	@mkdir -p bin
-	go build -ldflags "$(LDFLAGS)" -o bin/makod$(EXE) ./cmd/makod
-	go build -ldflags "$(LDFLAGS)" -o bin/mako-core$(EXE) ./cmd/mako-core
-	PATH="$(CURDIR)/bin:$$PATH" $(GGUI) dev ./cmd/mako-gui
+	$(GGUI) dev ./cmd/mako-gui
 
 test:
 	go test ./...

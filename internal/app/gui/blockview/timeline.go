@@ -189,7 +189,7 @@ func (v *treeView) timelineNode(n *protocol.UiNode) ggui.Widget {
 		),
 	).At(1, 0)
 
-	layered := ggui.Widget(overlayStack{base: tl, overlay: controls})
+	var layered ggui.Widget = widget.Stack(tl, widget.Positioned(controls))
 	if n.GetText() == "" {
 		return layered
 	}
@@ -398,13 +398,13 @@ func (t *pluginTimelineWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					continue
 				}
 				if li%2 == 1 {
-					bodyDst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, ly), ggui.Sz(r.Size.W, timelineLaneH)), graphFade(t.colSurface2, 0.35))
+					bodyDst.FillRect(ggui.Rct(ggui.Pt(r.Origin.X, ly), ggui.Sz(r.Size.W, timelineLaneH)), uitheme.Fade(t.colSurface2, 0.35))
 				}
 				bodyDst.StrokeLine(
 					ggui.Pt(r.Origin.X, ly+timelineLaneH),
 					ggui.Pt(r.Origin.X+r.Size.W, ly+timelineLaneH),
 					1,
-					graphFade(t.colBorder, 0.55),
+					uitheme.Fade(t.colBorder, 0.55),
 				)
 				if label := lane.GetLabel(); label != "" && t.font != nil {
 					fitted := bodyDst.FitText(label, t.font, 11.5, max(gutterW-16, 16))
@@ -469,8 +469,8 @@ func (t *pluginTimelineWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						borderAlpha = 0.95
 						strokeW = 1.5
 					}
-					trackDst.FillRoundRect(spRect, 5, graphFade(tCol, fillAlpha))
-					trackDst.StrokeRoundRect(spRect, 5, strokeW, graphFade(tCol, borderAlpha))
+					trackDst.FillRoundRect(spRect, 5, uitheme.Fade(tCol, fillAlpha))
+					trackDst.StrokeRoundRect(spRect, 5, strokeW, uitheme.Fade(tCol, borderAlpha))
 					accentBar := ggui.Rct(ggui.Pt(spRect.Origin.X, spRect.Origin.Y+1), ggui.Sz(min(3.5, spanW), max(barH-2, 2)))
 					trackDst.FillRoundRect(accentBar, 2, tCol)
 

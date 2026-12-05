@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
@@ -195,7 +196,7 @@ type dagGraphCell struct {
 
 func (g *dagGraphCell) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.hole = ggui.ResolveColor(g.bg, env)
-	g.faint = fadeColor(ggui.ResolveColor(skin.ExtraMuted, env), 0x99)
+	g.faint = uitheme.Fade(ggui.ResolveColor(skin.ExtraMuted, env), float64(0x99)/255)
 	g.shown = max(g.lanes, 1)
 	if !math.IsInf(c.MaxW, 0) && c.MaxW > 0 {
 		room := int((c.MaxW*dagWidthPart - 4) / dagLaneWidth)

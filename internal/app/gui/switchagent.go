@@ -347,10 +347,6 @@ func (m *model) reattachSession(id string) {
 		if err == nil {
 			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) })
 		}
-		if conn != nil && m.window != nil {
-			repaint := m.repaintTerminalRect
-			conn.SetRepaint(repaint)
-		}
 		post(func() {
 			delete(m.dialing, id)
 			if err != nil {

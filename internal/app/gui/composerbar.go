@@ -113,7 +113,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		return widget.Row(items...).Gap(4).Align(widget.AlignCenter)
 	})
-	leftScroll := &hscroll{child: widget.Scroll(leftControls).Horizontal().Shrink().Bar(nil).FadeEdges(12)}
+	leftScroll := widget.Scroll(leftControls).Horizontal().Shrink().Bar(nil).FadeEdges(12)
 	// The agent at work on a turn, with nothing to send, can be stopped.
 	stoppable := ggui.Derived(func() bool {
 		s, ok := sessionIn(m.Sessions.Get(), id)
@@ -142,28 +142,12 @@ func roundButton(glyph, name string, fn func(), disabled ggui.Readable[bool]) gg
 		Pad(7).Radius(16).Name(name).BindDisabled(disabled)
 }
 
-// hscroll wraps a horizontal ScrollWidget so it takes its content's natural
-// height rather than stretching to a bounded parent's MaxH.
-type hscroll struct{ child *widget.ScrollWidget }
-
-func (h *hscroll) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	sz := h.child.Layout(ggui.Constraints{MinW: c.MinW, MaxW: c.MaxW, MaxH: ggui.Unbounded}, env)
-	return c.Constrain(sz)
-}
-
-func (h *hscroll) Paint(dst *ggui.Canvas, r ggui.Rect) { dst.Paint(h.child, r) }
-
 // composerMenuTrigger styles a composer bar menu button like a borderless
 // ghost control in both light and dark themes, while preserving theme borders
 // for dividers inside its popup menu.
 func composerMenuTrigger(menu *ui.MenuWidget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
-		t.ButtonPad = ggui.Insets(0)
-		t.CardShadow = ggui.ShadowStyle{}
-		*t = *ui.ButtonOutline.Restyle(t, func(th *uitheme.Theme) ui.ButtonStyle {
-			return ui.ButtonGhost.Style(th)
-		})
-	}, menu)
+	menu.Trigger().Ghost().Pad(0)
+	return menu
 }
 
 // composerChip is a calm, monochrome inline toolbar chip: leading icon, label,
@@ -360,17 +344,8 @@ func effortMenu(m *model, id, current string, efforts []string) ggui.Widget {
 		}),
 	).Align(widget.AlignCenter)
 
-	var sliderFrom, sliderDerived *uitheme.Theme
-	slider := ggui.WithEnv(func(env ggui.Env) ggui.Env {
-		cur := uitheme.Of(env)
-		if cur != sliderFrom || sliderDerived == nil {
-			t := cur.Clone()
-			if track := ggui.ResolveColor(skin.Surface3, env); track != nil {
-				t.Muted = track
-			}
-			sliderFrom, sliderDerived = cur, t
-		}
-		return sliderDerived.Apply(env)
+	slider := uitheme.Override(func(t *uitheme.Theme) {
+		t.Muted = skin.Surface3.In(t)
 	}, ui.Slider(sliderVal, 0, float64(max(len(efforts)-1, 0))).
 		Step(1).LargeStep(1).
 		Name(T("Reasoning effort")).

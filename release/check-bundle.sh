@@ -23,7 +23,7 @@ section_field() {
 
 name=$(section_field app name)
 id=$(section_field app id)
-version=$(section_field app version)
+version="${3:-$(section_field app version)}"
 renderer=$(section_field build renderer)
 app="$out/$name.app"
 plist="$app/Contents/Info.plist"

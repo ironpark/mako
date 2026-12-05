@@ -238,5 +238,5 @@ func homeMigrateDialog(m *model) ggui.Widget {
 		}
 		return widget.Text(txt).Size(15).Weight(ggui.WeightSemibold)
 	})
-	return keyedDialog(h.Open, widget.Column(title, body).Gap(12).Stretch()).Width(500)
+	return keyedDialog(h.Open, widget.Column(title, body).Gap(12).Stretch()).CloseButton(false).Width(500)
 }

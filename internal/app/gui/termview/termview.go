@@ -215,7 +215,7 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t.conn.configure(termOptionsFor(p, t.pal))
 	t.rect = r
 	at, placed := dst.WindowRect(r)
-	t.conn.painted(at, placed)
+	t.conn.setPaintedAt(dst.Window(), at, placed)
 	t.conn.paintedRows(at.Origin.Y+termPad/2, math.Ceil(p.FontSize*p.LineHeight), placed)
 	fillGround(dst, r, t.ground)
 	dst.HitKey(r, t)

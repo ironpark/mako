@@ -10,6 +10,7 @@ import (
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
 	"github.com/ironpark/ggui/ui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -530,7 +531,7 @@ func projectTree(m *model, st sidebarState, i int) ggui.Widget {
 		if len(groups) == 0 {
 			return widget.Box(widget.Column(
 				muted(widget.Text(Tf("No projects on %s.", nodeName(nodes, machine))).Size(12)),
-				widget.Align(ui.ButtonWith(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func() { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left(),
+				widget.Align(ui.ButtonWith(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func() { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left().ShrinkHeight(),
 			).Gap(6)).Pad(8)
 		}
 		labels := projectLabels(groups, nodes)
@@ -584,7 +585,7 @@ func (t treeRows) name(g sessionGroup) string { return cmp.Or(g.Name, t.labels[g
 
 // treeHeading is a quiet heading in the tree: an owner's, or the pins'.
 func treeHeading(lead ggui.Widget, name string, end ggui.Widget) ggui.Widget {
-	row := []ggui.Widget{lead, widget.Expanded(widget.Align(widget.Text(name).Size(12).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap().Ellipsis()).Left())}
+	row := []ggui.Widget{lead, widget.Expanded(widget.Align(widget.Text(name).Size(12).Weight(ggui.WeightMedium).Color(skin.Muted).NoWrap().Ellipsis()).Left().ShrinkHeight())}
 	if end != nil {
 		row = append(row, end)
 	}
@@ -616,7 +617,7 @@ func (t treeRows) project(g sessionGroup) []ggui.Widget {
 	hover := ggui.State(false)
 	title := []ggui.Widget{widget.Expanded(widget.Align(widget.Text(name).Size(14).
 		Weight(pick(t.scope.Section == g.Key, ggui.WeightSemibold, ggui.WeightMedium)).
-		Color(pick[color.Color](t.scope.Section == g.Key, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left())}
+		Color(pick[color.Color](t.scope.Section == g.Key, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left().ShrinkHeight())}
 	if working(g.Sessions) {
 		title = append(title, workingDot())
 	}
@@ -685,7 +686,7 @@ func (t treeRows) folder(g sessionGroup, j int, r projectRoot, last bool) ggui.W
 	selected := t.scope == key
 	title := []ggui.Widget{
 		hashMark(14),
-		widget.Expanded(widget.Align(widget.Text(label).Size(13.5).Color(pick[color.Color](selected, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left()),
+		widget.Expanded(widget.Align(widget.Text(label).Size(13.5).Color(pick[color.Color](selected, skin.Fg, skin.Muted)).NoWrap().Ellipsis()).Left().ShrinkHeight()),
 	}
 	if working(in) {
 		title = append(title, workingDot())
@@ -743,7 +744,7 @@ func (t treeRows) pinnedRows(groups []sessionGroup) []ggui.Widget {
 		row := []ggui.Widget{
 			hashMark(16),
 			widget.Text(name).Size(14).Color(pick[color.Color](t.scope == k, skin.Fg, skin.Muted)).NoWrap(),
-			widget.Expanded(widget.Align(widget.Text(parent).Size(12).Color(skin.ExtraMuted).NoWrap().Ellipsis()).Left()),
+			widget.Expanded(widget.Align(widget.Text(parent).Size(12).Color(skin.ExtraMuted).NoWrap().Ellipsis()).Left().ShrinkHeight()),
 		}
 		if working(sessions) {
 			row = append(row, workingDot())
@@ -772,13 +773,9 @@ func (t treeRows) selectedRow(row ggui.Widget, selected bool) ggui.Widget {
 		return widget.Box(row).Border(1, color.Transparent).Radius(7)
 	}
 	var box ggui.Widget
-	var spNRGBA color.NRGBA
 	if t.spaceColor != nil {
-		spNRGBA = color.NRGBAModel.Convert(t.spaceColor).(color.NRGBA)
-	}
-	if spNRGBA.A > 0 {
-		fill := color.NRGBA{R: spNRGBA.R, G: spNRGBA.G, B: spNRGBA.B, A: 0x3c}
-		border := color.NRGBA{R: spNRGBA.R, G: spNRGBA.G, B: spNRGBA.B, A: 0x70}
+		fill := uitheme.Fade(t.spaceColor, float64(0x3c)/255)
+		border := uitheme.Fade(t.spaceColor, float64(0x70)/255)
 		box = widget.Box(row).Fill(fill).Border(1, border).Radius(7)
 	} else {
 		box = widget.Box(row).Fill(skin.SidebarSel).Border(1, color.Transparent).Radius(7)

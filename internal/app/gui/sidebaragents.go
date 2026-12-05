@@ -307,7 +307,7 @@ func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	rows := ggui.Reactive(func() ggui.Widget { return agentRows(m, st.view.Get(), list.Get()) })
 	// The foot leaves room for the spaces' dots, which float over it
 	// (sidebar), staying put as a swipe moves the list.
-	body := &bottomFade{child: widget.Scroll(widget.Padding(rows, 0, 0, 44, 8)).Bar(skin.Surface3).Gutter(), width: 56}
+	body := widget.FadeEdges(widget.Scroll(widget.Padding(rows, 0, 0, 44, 8)).Bar(skin.Surface3).Gutter(), 0, 0, 56, 0)
 	return widget.Column(head, filter, widget.Expanded(body)).Stretch()
 }
 
@@ -651,20 +651,4 @@ func (f *firstFit) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if f.shown != nil {
 		dst.Paint(f.shown, r)
 	}
-}
-
-// bottomFade paints its child faded out over its last width pixels, so
-// what scrolls under the spaces' dots fades away rather than meeting a
-// line.
-type bottomFade struct {
-	child ggui.Widget
-	width float64
-}
-
-func (f *bottomFade) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return f.child.Layout(c, env)
-}
-
-func (f *bottomFade) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.FadeEdges(r, false, 0, f.width, func(dst *ggui.Canvas) { dst.Paint(f.child, r) })
 }

@@ -155,7 +155,7 @@ type searchView struct {
 
 // openSearch shows the search of the project, its field ready to type in.
 func (m *model) openSearch() {
-	m.searchFocus = true
+	m.searchFocus.Focus()
 	m.SearchOpen.Set(true)
 }
 
@@ -193,13 +193,7 @@ func (m *model) runSearch() {
 func searchPanel(m *model) ggui.Widget {
 	field := ui.TextField(m.SearchQuery).Placeholder(T("Search the project's files")).Name(T("Search")).
 		OnSubmit(func(string) { m.runSearch() })
-	focus := &focusOnce{child: field, target: field.Input(), want: func() bool {
-		if m.searchFocus {
-			m.searchFocus = false
-			return true
-		}
-		return false
-	}}
+	focus := m.searchFocus.Attach(field)
 	results := ggui.View(m.Search, func(v searchView) ggui.Widget {
 		switch {
 		case v.Loading:
@@ -275,20 +269,4 @@ func markQuery(text, q string, fold bool, mono ggui.TextStyle) ggui.Widget {
 		widget.Span(text[i:i+len(q)]).Color(skin.AccentBright).Weight(ggui.WeightSemibold),
 		widget.Span(text[i+len(q):]),
 	).Style(mono).NoWrap().Ellipsis()
-}
-
-// focusOnce focuses its child when want says to, as it is painted.
-type focusOnce struct {
-	child  ggui.Widget
-	target ggui.KeyHandler
-	want   func() bool
-}
-
-func (f *focusOnce) Layout(c ggui.Constraints, env ggui.Env) ggui.Size { return f.child.Layout(c, env) }
-
-func (f *focusOnce) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(f.child, r)
-	if f.want() {
-		dst.RequestFocus(f.target)
-	}
 }

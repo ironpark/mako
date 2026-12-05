@@ -145,7 +145,7 @@ type diffSearchState struct {
 
 	ownerSW        *spaceWindowState
 	openedOverTab  string // non-diff tab active when search_diff intent opened the bar
-	focusField     bool
+	focusField     ggui.FocusRef
 	debounceTimer  *time.Timer
 	inFlightCancel context.CancelFunc
 	reqSeq         uint64
@@ -287,7 +287,7 @@ func (m *model) openDiffSearchTargetIn(sw *spaceWindowState, target diffSearchTa
 	}
 
 	m.diffSearch.Target.Set(target)
-	m.diffSearch.focusField = true
+	m.diffSearch.focusField.Focus()
 	m.diffSearch.Open.Set(true)
 
 	q := ggui.Peek(m.diffSearch.Query)
@@ -727,15 +727,7 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 				return false
 			})
 
-		focus := &focusOnce{
-			child:  widget.Box(field).Width(240),
-			target: field.Input(),
-			want: func() bool {
-				want := ds.focusField
-				ds.focusField = false
-				return want
-			},
-		}
+		focus := ds.focusField.Attach(widget.Box(field).Width(240))
 
 		scopeChip := ggui.View(ds.Target, func(t diffSearchTarget) ggui.Widget {
 			return widget.Box(widget.Text(t.scopeLabel()).Size(11).Color(skin.Muted).NoWrap()).

@@ -129,9 +129,8 @@ func setup(m *model) {
 	followDiffChanges(m)
 	followWindowFocus(m)
 	setupWorkspace(m)
-	reducedMotion := m.reducedMotionSource()
 	ggui.Effect(func() ggui.Cleanup {
-		reduced := reducedMotion.Get()
+		reduced := ggui.SystemReducedMotion().Get()
 		if cur := ggui.Untrack(ggui.UseEnv); cur.ReducedMotion() != reduced {
 			ggui.SetEnv(cur.With(ggui.ReducedMotionKey, reduced))
 		}

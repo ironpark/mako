@@ -686,7 +686,7 @@ func diffHeaderBar(m *model, id string, d diffTab) ggui.Widget {
 	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("Close diff"), func() { m.closeDiff(id) }))
 	return widget.Row(
 		widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
-		widget.Expanded(widget.Align(whereCrumb(host, prettyPath(path))).Left()),
+		widget.Expanded(widget.Align(whereCrumb(host, prettyPath(path))).Left().ShrinkHeight()),
 		muted(widget.Text(what).Size(12.5).NoWrap()),
 		iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("Diff actions")), 6),
 	).Gap(10)

@@ -98,16 +98,6 @@ func (m *model) repaintSecondaryWindows() {
 	}
 }
 
-// repaintTerminalRect repaints a terminal's rect in the main window and, when
-// any secondary windows are open, asks them to repaint too so terminals moved
-// to detached panes or space windows update immediately.
-func (m *model) repaintTerminalRect(r ggui.Rect) {
-	if w := m.window; w != nil {
-		w.RepaintRect(r)
-	}
-	m.repaintSecondaryWindows()
-}
-
 // closeAllSecondaryWindows closes every open detached pane and space window.
 func (m *model) closeAllSecondaryWindows() {
 	for ref, w := range maps.Clone(m.paneWindows) {
@@ -1329,7 +1319,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 		if len(groups) == 0 {
 			return widget.Box(widget.Column(
 				muted(widget.Text(Tf("No projects on %s.", nodeName(nodes, machine))).Size(12)),
-				widget.Align(ui.ButtonWith(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func() { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left(),
+				widget.Align(ui.ButtonWith(widget.Text(T("Show all machines")).Size(12).Color(skin.Fg).NoWrap(), func() { m.setProjectMachine("") }).Outline().Pad(4, 8).Radius(6).Name(T("Show all machines"))).Left().ShrinkHeight(),
 			).Gap(6)).Pad(8)
 		}
 		labels := projectLabels(groups, nodes)
@@ -1345,7 +1335,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 			}
 			fill := color.Color(skin.SidebarSel)
 			if spColor != nil {
-				fill = withAlpha(spColor, 0x26)
+				fill = uitheme.Fade(spColor, float64(0x26)/255)
 			}
 			return widget.Box(w).Fill(fill).Radius(7)
 		}
@@ -1367,7 +1357,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 					look.glyph(14),
 					widget.Expanded(widget.Align(ui.OverflowTooltip(widget.Text(name).Size(13.5).
 						Weight(pick(scope.Section == grp.Key, ggui.WeightSemibold, ggui.WeightMedium)).
-						Color(pick[color.Color](scope.Section == grp.Key, skin.Fg, skin.Muted)).NoWrap().Ellipsis())).Left()),
+						Color(pick[color.Color](scope.Section == grp.Key, skin.Fg, skin.Muted)).NoWrap().Ellipsis())).Left().ShrinkHeight()),
 				}
 				if working(grp.Sessions) {
 					title = append(title, workingDot())
@@ -1398,10 +1388,10 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 						rLabel := root.label()
 						rBtn := ui.ButtonWith(widget.Row(
 							hashMark(13),
-							widget.Expanded(widget.Align(ui.OverflowTooltip(widget.Text(rLabel).Size(13).Color(pick[color.Color](rSel, skin.Fg, skin.Muted)).NoWrap().Ellipsis())).Left()),
+							widget.Shrinkable(ui.OverflowTooltip(widget.Text(rLabel).Size(13).Color(pick[color.Color](rSel, skin.Fg, skin.Muted)).NoWrap().Ellipsis())),
 						).Gap(6).Align(widget.AlignCenter), func() {
 							m.spaceWindowPickScope(sw, rKey)
-						}).Ghost().Pad(5, 8, 5, 6).Radius(7).Name("#" + rLabel)
+						}).Ghost().Start().Pad(5, 8, 5, 6).Radius(7).Name("#" + rLabel)
 						rows = append(rows, &treeBranch{child: selectedRow(rBtn, rSel), last: n == len(shown)-1})
 					}
 				}

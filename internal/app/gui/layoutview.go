@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -128,18 +129,17 @@ func (g *paneGlow) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !g.shown {
 		return
 	}
-	cr, cg, cb, _ := g.tint.RGBA()
 	// A line a pixel wide at each step in, each fainter than the last, the
 	// fall steep at first so the edge reads and the rest is a haze.
 	for i := range glowDepth {
 		d := float64(i) + .5
 		t := 1 - float64(i)/glowDepth
-		a := uint8(0x66 * t * t * t)
-		if a == 0 {
+		alpha := (float64(0x66) / 255) * t * t * t
+		if alpha < 1.0/255 {
 			break
 		}
 		at := ggui.Rct(ggui.Pt(r.Origin.X+d, r.Origin.Y+d), ggui.Sz(r.Size.W-2*d, r.Size.H-2*d))
-		dst.StrokeRoundRect(at, 0, 1, color.NRGBA{R: uint8(cr >> 8), G: uint8(cg >> 8), B: uint8(cb >> 8), A: a})
+		dst.StrokeRoundRect(at, 0, 1, uitheme.Fade(g.tint, alpha))
 	}
 }
 
@@ -719,8 +719,7 @@ type dropShade struct {
 
 func (s *dropShade) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	accent := ggui.ResolveColor(skin.AccentBright, env)
-	r, g, b, _ := accent.RGBA()
-	s.fill = color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 0x30}
+	s.fill = uitheme.Fade(accent, float64(0x30)/255)
 	s.border = accent
 	return c.Max()
 }

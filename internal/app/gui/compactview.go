@@ -121,7 +121,7 @@ func compactSection(m *model) ggui.Widget {
 		}
 		var foot ggui.Widget = widget.Box()
 		if d.Compact != nil {
-			foot = widget.Box(widget.Align(ui.Button(T("Use the window's order"), func() { set(foldedPages(d)) }).Outline()).Left()).Pad(10, 14)
+			foot = widget.Box(widget.Align(ui.Button(T("Use the window's order"), func() { set(foldedPages(d)) }).Outline()).Left().ShrinkHeight()).Pad(10, 14)
 		}
 		return card(append([]ggui.Widget{widget.Box(muted(widget.Text(head).Size(12.5))).Pad(12, 14)}, append(rows, foot)...)...)
 	})

@@ -46,24 +46,6 @@ func (g *gripDots) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 }
 
-// semLabeled wraps a child widget in a semantic group carrying label, so
-// compact visual badges (such as third-party plugin provenance) expose full
-// accessible names to screen readers and probes.
-type semLabeled struct {
-	child ggui.Widget
-	label string
-}
-
-func (s *semLabeled) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return s.child.Layout(c, env)
-}
-
-func (s *semLabeled) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Node(r, ggui.SemanticsNode{Role: ggui.RoleGroup, Name: s.label}, func(dst *ggui.Canvas) {
-		dst.Paint(s.child, r)
-	})
-}
-
 // isThirdPartyPluginBlock reports whether blockName belongs to a third-party
 // (non-bundled) plugin.
 func isThirdPartyPluginBlock(m *model, blockName string) bool {

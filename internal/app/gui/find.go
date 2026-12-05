@@ -42,7 +42,7 @@ func (m *model) openFind() {
 		return
 	}
 	m.closeDiffSearch()
-	m.findFocus = true
+	m.findFocus.Focus()
 	m.FindOpen.Set(true)
 }
 
@@ -77,11 +77,7 @@ func findBar(m *model, id string, f finder) ggui.Widget {
 				}
 				return false
 			})
-		focus := &focusOnce{child: widget.Box(field).Width(220), target: field.Input(), want: func() bool {
-			want := m.findFocus
-			m.findFocus = false
-			return want
-		}}
+		focus := m.findFocus.Attach(widget.Box(field).Width(220))
 		count := ggui.Map(place, func(p findPlace) string {
 			switch {
 			case ggui.Peek(m.FindText) == "":

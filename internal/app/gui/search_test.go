@@ -11,7 +11,7 @@ import (
 func TestProjectSearchFieldDeletesALineWithCmd(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.searchFocus = true
+	m.searchFocus.Focus()
 	p := ggui.ProbeBuilder(func() ggui.Widget { return searchPanel(m) }, ggui.Sz(760, 400))
 	defer p.Close()
 	p.Frame()

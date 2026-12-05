@@ -64,8 +64,6 @@ type model struct {
 	// Optional platform test hooks (nil in production).
 	setBadgeHook            func(string)
 	setProgressHook         func(ggui.ProgressState, float64)
-	reducedMotion           ggui.Readable[bool]
-	highContrast            ggui.Readable[bool]
 	globalShortcutSupported func() bool
 	globalShortcutRegister  func(chord string, fn func()) (func(), error)
 	// transfers tracks active file uploads/downloads for Window.SetProgress.
@@ -138,7 +136,7 @@ type model struct {
 	goalSession          string                   // the session GoalOpen edits
 	FindOpen             *ggui.StateValue[bool]   // the find bar is over the selected session; see find.go
 	FindText             *ggui.StateValue[string] // the words it finds
-	findFocus            bool                     // the find bar's field takes the focus as it is painted
+	findFocus            ggui.FocusRef            // focuses the find bar's field when opened
 	quitting             bool
 	quitAsked            bool                     // a quit, not the close button, is closing the window; see tray.go
 	windowHidden         bool                     // main window is hidden into the tray
@@ -153,7 +151,7 @@ type model struct {
 	SearchQuery *ggui.StateValue[string]
 	SearchOpen  *ggui.StateValue[bool]
 	Search      *ggui.StateValue[searchView]
-	searchFocus bool
+	searchFocus ggui.FocusRef
 
 	DaemonState   *ggui.StateValue[daemonState]
 	DaemonLog     *ggui.StateValue[[]string]
@@ -743,12 +741,6 @@ func (m *model) attach(id string) {
 		if err == nil {
 			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) })
 		}
-		if conn != nil && m.window != nil {
-			// Output repaints the terminal alone, not the window (plus any
-			// secondary windows that may host detached panes or spaces).
-			repaint := m.repaintTerminalRect
-			conn.SetRepaint(repaint)
-		}
 		post(func() {
 			delete(m.dialing, id)
 			if err != nil {
@@ -1088,29 +1080,11 @@ func (m *model) syncTitles() {
 	m.Titles.Set(m.titleCache.merge(titles, live, ids, time.Now()))
 }
 
-// reducedMotionSource returns the reactive reduced-motion signal, falling back
-// to ggui.SystemReducedMotion when no test override is installed.
-func (m *model) reducedMotionSource() ggui.Readable[bool] {
-	if m.reducedMotion != nil {
-		return m.reducedMotion
-	}
-	return ggui.SystemReducedMotion()
-}
-
-// highContrastSource returns the reactive high-contrast signal, falling back
-// to ggui.SystemHighContrast when no test override is installed.
-func (m *model) highContrastSource() ggui.Readable[bool] {
-	if m.highContrast != nil {
-		return m.highContrast
-	}
-	return ggui.SystemHighContrast()
-}
-
 // themePalette is the palette the theme preference picks; it subscribes
 // the caller.
 func (m *model) themePalette() skin.Palette {
 	pal := skin.Pick(m.Prefs.Get().Theme, ggui.SystemDark().Get(), m.Themes.Get())
-	if m.highContrastSource().Get() {
+	if ggui.SystemHighContrast().Get() {
 		pal = skin.HighContrast(pal)
 	}
 	return pal

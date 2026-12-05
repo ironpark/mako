@@ -212,10 +212,6 @@ func TestPlatformV16SystemReducedMotionAndHighContrast(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p })
-	rm := ggui.State(false)
-	hc := ggui.State(false)
-	m.reducedMotion = rm
-	m.highContrast = hc
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widget.Box() }, ggui.Sz(200, 100))
 	defer m.shutdown()
@@ -232,8 +228,8 @@ func TestPlatformV16SystemReducedMotionAndHighContrast(t *testing.T) {
 	}
 	normalBorder := uitheme.Of(env).Border
 
-	rm.Set(true)
-	hc.Set(true)
+	p.SetReducedMotion(true)
+	p.SetHighContrast(true)
 	p.Frame()
 
 	env = ggui.Untrack(ggui.UseEnv)
@@ -251,8 +247,8 @@ func TestPlatformV16SystemReducedMotionAndHighContrast(t *testing.T) {
 		t.Fatalf("HighContrast dark Fg = %v, want #FFFFFF", hcTheme.Fg)
 	}
 
-	rm.Set(false)
-	hc.Set(false)
+	p.SetReducedMotion(false)
+	p.SetHighContrast(false)
 	p.Frame()
 
 	env = ggui.Untrack(ggui.UseEnv)

@@ -170,13 +170,12 @@ func settingsNavItem(m *model, s settingsSection, current string) ggui.Widget {
 	if id == current {
 		fg = skin.Fg
 	}
-	// The row runs the button's width, so its label stays at the
-	// start, as the chosen one's does, rather than centred in it.
+	// The button aligns its label to the start, as the chosen one's does,
+	// rather than centring it when stretched.
 	item := ui.ButtonWith(widget.Row(
 		iconColored(s.icon, fg).Size(15),
 		widget.Text(T(s.label)).Size(13).Color(fg),
-		widget.Spacer(),
-	).Gap(10), func() { m.Section.Set(id) }).Ghost().Pad(7, 10).Radius(7).Name(T(s.label))
+	).Gap(10), func() { m.Section.Set(id) }).Ghost().Start().Pad(7, 10).Radius(7).Name(T(s.label))
 	if id == current {
 		return widget.Box(item).Fill(skin.SidebarSel).Radius(7)
 	}

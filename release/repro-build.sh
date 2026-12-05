@@ -317,24 +317,14 @@ package)
 	mkdir -p -- "$outdir"
 	outdir_abs=$(CDPATH= cd -- "$outdir" && pwd)
 
-	cfg_tmp=""
 	zip_stage=""
 	cleanup_package() {
-		if [ -n "$cfg_tmp" ]; then
-			rm -f "$cfg_tmp"
-		fi
 		if [ -n "$zip_stage" ]; then
 			rm -rf "$zip_stage"
 		fi
 	}
 	trap cleanup_package EXIT
-	if [ "$bver" = "$app_version" ]; then
-		cfg_file="$repo_root/ggui.toml"
-	else
-		cfg_tmp=$(mktemp "$repo_root/.ggui-release.XXXXXX")
-		sed -E "s/^version = \".*\"/version = \"${bver}\"/" "$repo_root/ggui.toml" > "$cfg_tmp"
-		cfg_file="$cfg_tmp"
-	fi
+	cfg_file="$repo_root/ggui.toml"
 
 	run_ggui() {
 		env -i \
@@ -376,8 +366,8 @@ package)
 	macos)
 		(
 			cd "$repo_root"
-			run_ggui build --target macos --dmg --config "$cfg_file" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
-			"$repo_root/release/check-bundle.sh" "$outdir_abs" "$cfg_file"
+			run_ggui build --target macos --dmg --config "$cfg_file" --version "$bver" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
+			"$repo_root/release/check-bundle.sh" "$outdir_abs" "$cfg_file" "$bver"
 		)
 		verify_binary "$outdir_abs/$app_name.app/Contents/MacOS/mako-gui" darwin "$arch"
 		verify_binary "$outdir_abs/$app_name.app/Contents/MacOS/makod" darwin "$arch"
@@ -389,7 +379,7 @@ package)
 		zip_stage=$(mktemp -d)
 		(
 			cd "$repo_root"
-			run_ggui build --target windows --installer --config "$cfg_file" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
+			run_ggui build --target windows --installer --config "$cfg_file" --version "$bver" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
 		)
 		exe="$outdir_abs/$app_name.exe"
 		makod_exe="$outdir_abs/makod.exe"
@@ -432,7 +422,7 @@ package)
 	linux)
 		(
 			cd "$repo_root"
-			run_ggui build --target linux --format deb,rpm --config "$cfg_file" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
+			run_ggui build --target linux --format deb,rpm --config "$cfg_file" --version "$bver" --out "$outdir_abs" --ldflags "$ldflags" "$@" ./cmd/mako-gui
 		)
 		tree="$outdir_abs/mako-linux-$arch"
 		if [ "$build_renderer" = zig ] && [ ! -f "$tree/usr/lib/mako/libggfx_driver.so" ]; then

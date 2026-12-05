@@ -247,7 +247,7 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 			count(waiting, Tf("%d waiting", waiting), skin.DotWaiting),
 			count(int(pending), Tf("%d unread", pending), skin.DotDone),
 		).Gap(4).Align(widget.AlignCenter)
-		return panelHead(T("Agents"), widget.Align(counts).Left(), clear)
+		return panelHead(T("Agents"), widget.Align(counts).Left().ShrinkHeight(), clear)
 	})
 	messages := ggui.Reactive(func() ggui.Widget {
 		snapshot := data.Get()

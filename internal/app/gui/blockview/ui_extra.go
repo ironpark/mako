@@ -8,6 +8,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -80,7 +81,7 @@ func (v *treeView) inputNode(n *protocol.UiNode) ggui.Widget {
 				v.form.sendDebounced(id, delayMs, func() { v.send(id, protocol.UiChange, s) })
 			})
 		} else {
-			f = f.OnCommit(func(s string) {
+			f = f.OnBlur(func(s string) {
 				v.send(id, protocol.UiChange, s)
 			})
 		}
@@ -143,7 +144,7 @@ func (v *treeView) textareaNode(n *protocol.UiNode) ggui.Widget {
 				v.form.sendDebounced(id, delayMs, func() { v.send(id, protocol.UiChange, s) })
 			})
 		} else {
-			f = f.OnCommit(func(s string) {
+			f = f.OnBlur(func(s string) {
 				v.send(id, protocol.UiChange, s)
 			})
 		}
@@ -214,7 +215,7 @@ func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
 			tabs = &tabStrip{tabs: btns, active: picked, gap: 2, line: skin.AccentBright,
 				x: v.form.motion(id + "#tab-x"), w: v.form.motion(id + "#tab-w")}
 		}
-		strip := looseHeight{widget.Scroll(tabs).Horizontal().Shrink().Bar(color.Transparent)}
+		strip := widget.Scroll(tabs).Horizontal().Shrink().Bar(color.Transparent)
 		switch variant {
 		case "underline":
 			return widget.Column(widget.Padding(strip, 0, 8), hline()).Stretch()
@@ -461,7 +462,7 @@ func (v *treeView) alertNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	case "outline":
 		return widget.Box(inner).Pad(10, 12).Radius(8).Border(1, accent)
 	default: // "" or "soft"
-		return &washed{child: widget.Box(inner).Pad(10, 12).Border(1, withAlpha(accent, 0x55)).Radius(8), color: accent, radius: 8}
+		return &washed{child: widget.Box(inner).Pad(10, 12).Border(1, uitheme.Fade(accent, float64(0x55)/255)).Radius(8), color: accent, radius: 8}
 	}
 }
 

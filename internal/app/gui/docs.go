@@ -420,7 +420,7 @@ func docTab(m *model, id string, d docInfo, selected, focused bool) ggui.Widget 
 	}).Icon(icon(fileIconName(name)).Size(14).Color(fg)).
 		Status(nil).Selected(selected).Current(focused).Preview(d.Preview).Dirty(d.Dirty).
 		OnClose(func() { m.closeTabButton(id) }).CloseName(Tf("Close %s", name))
-	return tabCloseMod(m, id, t)
+	return t
 }
 
 // docView is a file's tab content: a line about the file and the caret,
@@ -683,7 +683,7 @@ func docHeader(m *model, id string, d docInfo) ggui.Widget {
 	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("Close file"), func() { m.askCloseDoc(id) }))
 	return widget.Row(
 		widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
-		widget.Expanded(widget.Align(whereCrumb(host, path)).Left()),
+		widget.Expanded(widget.Align(whereCrumb(host, path)).Left().ShrinkHeight()),
 		muted(widget.Text(state).Size(12.5).NoWrap()),
 		iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("File actions")), 6),
 	).Gap(10)

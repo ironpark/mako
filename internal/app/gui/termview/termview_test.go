@@ -3,6 +3,7 @@ package termview
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"io"
 	"runtime"
@@ -562,6 +563,83 @@ func TestATrackpadScrollsByPixels(t *testing.T) {
 	}
 	if got := v.scrollLines(ggui.PointerEvent{Scroll: ggui.Pt(0, 1)}); got != 3 {
 		t.Fatalf("a notch turned %v lines", got)
+	}
+}
+
+func TestProbeScrollPixelsScrollsViewportAndMouseTUI(t *testing.T) {
+	link := newFakeLink()
+	conn, err := New("s1", link, 80, 10, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	defer close(link.in)
+
+	view := NewView(conn, defaultStyle, false)
+	p := ggui.NewProbe(view, ggui.Sz(640, 260))
+	defer p.Close()
+
+	var b strings.Builder
+	for i := range 40 {
+		fmt.Fprintf(&b, "line-%02d\r\n", i)
+	}
+	link.output(t, b.String())
+	waitFor(t, func() bool {
+		p.Frame()
+		return strings.Contains(screenText(conn), "line-39")
+	})
+	if view.cellH <= 0 {
+		t.Fatalf("expected positive cellH after layout/paint, got %v", view.cellH)
+	}
+	if got := conn.PaintedWindow(); got != nil {
+		t.Fatalf("PaintedWindow under headless Probe = %v, want nil", got)
+	}
+
+	viewportText := func() string {
+		f, err := conn.Frame()
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out strings.Builder
+		for i := range f.cells {
+			out.WriteString(f.textAt(i))
+			if (i+1)%f.cols == 0 {
+				out.WriteByte('\n')
+			}
+		}
+		return out.String()
+	}
+	if strings.Contains(viewportText(), "line-00") {
+		t.Fatal("expected line-00 to have scrolled off the initial viewport")
+	}
+
+	at := gridPoint(p, view, 2, 2)
+	// Scroll up into scrollback by pixel deltas across trackpad events.
+	for range 8 {
+		p.ScrollPixels(at, ggui.Pt(0, 5*view.cellH), ggui.Mods{})
+	}
+	if !strings.Contains(viewportText(), "line-00") {
+		t.Fatalf("expected trackpad ScrollPixels to scroll back to line-00; viewport:\n%s", viewportText())
+	}
+
+	// Scroll back down to the bottom via negative pixel deltas.
+	for range 8 {
+		p.ScrollPixels(at, ggui.Pt(0, -5*view.cellH), ggui.Mods{})
+	}
+	if !strings.Contains(viewportText(), "line-39") {
+		t.Fatalf("expected negative ScrollPixels to return to line-39; viewport:\n%s", viewportText())
+	}
+
+	// Over a TUI with mouse reporting enabled, 2*cellH pixels turns exactly 2 wheel reports (not 2*wheelLines).
+	link.output(t, "\x1b[?1049h\x1b[?1003h\x1b[?1006htui")
+	waitFor(t, func() bool { return conn.mouseReported() })
+	p.Frame()
+	link.typed()
+	time.Sleep(wheelGap + 10*time.Millisecond)
+	p.ScrollPixels(at, ggui.Pt(0, 2*view.cellH), ggui.Mods{})
+	got := link.typed()
+	if n := strings.Count(got, "\x1b[<64;3;3M"); n != 2 {
+		t.Fatalf("ScrollPixels(2*cellH) sent %d wheel-up reports (%q), want 2", n, got)
 	}
 }
 

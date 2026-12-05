@@ -3,7 +3,6 @@ package gui
 import (
 	"context"
 	"fmt"
-	"image/color"
 	"slices"
 	"strings"
 	"time"
@@ -295,11 +294,8 @@ func untilText(d time.Duration) string {
 func overlayChip(items ...ggui.Widget) ggui.Widget {
 	row := widget.Row(items...).Gap(8).Align(widget.AlignCenter)
 	const h = viewSideHeight + 2*viewToggleInset
-	return ggui.Reactive(func() ggui.Widget {
-		r, g, b, _ := uitheme.Use().Muted.RGBA()
-		fill := color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 0xE0}
-		return widget.Box(widget.Column(row).Justify(widget.JustifyCenter)).Height(h).Radius(h/2).Pad(0, 10).Fill(fill)
-	})
+	return widget.Box(widget.Column(row).Justify(widget.JustifyCenter)).
+		Height(h).Radius(h/2).Pad(0, 10).Fill(uitheme.Muted.Alpha(float64(0xE0) / 255))
 }
 
 // raisedChip is the box the window's floating chips share: their content

@@ -616,7 +616,7 @@ func spacesSettings(m *model) ggui.Widget {
 				}
 				return list
 			}),
-			widget.Align(add).Left(),
+			widget.Align(add).Left().ShrinkHeight(),
 		),
 		section(T("On a phone"), compactSection(m)),
 	)

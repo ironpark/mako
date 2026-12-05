@@ -568,7 +568,7 @@ func provenanceBadge(m *model, origin blockOrigin) ggui.Widget {
 			icon("package").Size(12).Color(skin.Muted),
 			chip(origin.plugin),
 		).Gap(4).Align(widget.AlignCenter)
-		return ui.Tooltip(&semLabeled{child: badge, label: tip}, tip)
+		return ui.Tooltip(widget.Semantics(badge, ggui.RoleGroup, tip), tip)
 	}
 	who := cmpTone(origin.agent, T("Agent")) + " · " + short(origin.session)
 	return widget.Row(

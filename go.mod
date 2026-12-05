@@ -17,8 +17,8 @@ require (
 	github.com/ironpark/exits v0.1.0
 	github.com/ironpark/fswatch v0.5.0
 	github.com/ironpark/ggfx v0.4.0
-	github.com/ironpark/ggui v0.16.1
-	github.com/ironpark/ggwd v0.1.0
+	github.com/ironpark/ggui v0.17.0
+	github.com/ironpark/ggwd v0.1.1
 	github.com/ironpark/gostty v0.1.0
 	github.com/ironpark/keychain v0.1.1
 	github.com/ironpark/qngg v0.1.0

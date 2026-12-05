@@ -110,10 +110,10 @@ type Conn struct {
 	asked   atomic.Uint64
 	overdue atomic.Pointer[time.Timer]
 	// repaint, once the window gives one, asks for the terminal's region
-	// alone to be painted again; paintedAt is where a view last painted
-	// it, nil when that could not be told.
+	// alone to be painted again; paintedAt is where (and in which window) a
+	// view last painted it, nil when that could not be told.
 	repaint   atomic.Pointer[func(ggui.Rect)]
-	paintedAt atomic.Pointer[ggui.Rect]
+	paintedAt atomic.Pointer[paintedPlace]
 	// whole is that the paint pending was asked of all of the terminal,
 	// not of the rows output changed alone; rowsAt is where a view last
 	// painted its rows.
@@ -480,16 +480,28 @@ func (t *Conn) requestPaint() {
 	if was := t.pending.Swap(true); t.whole.Swap(true) && was {
 		return
 	}
-	if repaint, at := t.repaint.Load(), t.paintedAt.Load(); repaint != nil && at != nil {
-		(*repaint)(*at)
-		t.watchPaint()
-		return
+	if at := t.paintedAt.Load(); at != nil {
+		if at.win != nil {
+			at.win.RepaintRect(at.rect)
+			t.watchPaint()
+			return
+		}
+		if repaint := t.repaint.Load(); repaint != nil {
+			(*repaint)(at.rect)
+			t.watchPaint()
+			return
+		}
 	}
 	t.wake()
 }
 
-// paintOverdue is how long a paint asked for of the terminal's region may
-// take before the window is asked to paint whole.
+// paintedPlace is the window and window-space rectangle where a view most
+// recently painted a terminal.
+type paintedPlace struct {
+	win  *ggui.Window
+	rect ggui.Rect
+}
+
 // termRows is where a view painted a terminal's rows: the top of the
 // first in the window, and how tall each is.
 type termRows struct{ top, height float64 }
@@ -501,7 +513,7 @@ type termRows struct{ top, height float64 }
 // painted whole; else all of the terminal, as requestPaint does.
 func (t *Conn) paintOutput() {
 	repaint, at, rows := t.repaint.Load(), t.paintedAt.Load(), t.rowsAt.Load()
-	if repaint == nil || at == nil || rows == nil || t.pending.Load() && t.whole.Load() {
+	if at == nil || (at.win == nil && repaint == nil) || rows == nil || t.pending.Load() && t.whole.Load() {
 		t.requestPaint()
 		return
 	}
@@ -514,13 +526,17 @@ func (t *Conn) paintOutput() {
 	}
 	// A row more each way, for what a glyph draws past its cell.
 	top := rows.top + float64(y0-1)*rows.height
-	band := ggui.Rct(ggui.Pt(at.Origin.X, top), ggui.Sz(at.Size.W, float64(y1-y0+3)*rows.height)).Intersect(*at)
+	band := ggui.Rct(ggui.Pt(at.rect.Origin.X, top), ggui.Sz(at.rect.Size.W, float64(y1-y0+3)*rows.height)).Intersect(at.rect)
 	if band.Empty() {
 		t.requestPaint()
 		return
 	}
 	was := t.pending.Swap(true)
-	(*repaint)(band)
+	if at.win != nil {
+		at.win.RepaintRect(band)
+	} else {
+		(*repaint)(band)
+	}
 	if !was {
 		t.watchPaint()
 	}
@@ -594,12 +610,25 @@ func (t *Conn) watchPaint() {
 // painted notes where a view painted the terminal, in the window, or that
 // it cannot be told.
 func (t *Conn) painted(at ggui.Rect, known bool) {
+	t.setPaintedAt(nil, at, known)
+}
+
+func (t *Conn) setPaintedAt(win *ggui.Window, at ggui.Rect, known bool) {
 	switch old := t.paintedAt.Load(); {
 	case !known:
 		t.paintedAt.Store(nil)
-	case old == nil || *old != at:
-		t.paintedAt.Store(&at)
+	case old == nil || *old != (paintedPlace{win: win, rect: at}):
+		t.paintedAt.Store(&paintedPlace{win: win, rect: at})
 	}
+}
+
+// PaintedWindow returns the window that most recently painted the terminal at
+// a known window rectangle, or nil when unpainted or painted offscreen.
+func (t *Conn) PaintedWindow() *ggui.Window {
+	if p := t.paintedAt.Load(); p != nil {
+		return p.win
+	}
+	return nil
 }
 
 // paintedRows notes where a view painted the terminal's rows, in the

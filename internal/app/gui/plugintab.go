@@ -413,7 +413,7 @@ func pluginTabHeaderBar(m *model, id string, pt pluginTab) ggui.Widget {
 	}
 	if pt.Root.Path != "" {
 		host := nodeName(ggui.Peek(m.Nodes), pt.Root.Node)
-		row = append(row, widget.Expanded(widget.Align(whereCrumb(host, prettyPath(pt.Root.Path))).Left()))
+		row = append(row, widget.Expanded(widget.Align(whereCrumb(host, prettyPath(pt.Root.Path))).Left().ShrinkHeight()))
 	} else {
 		row = append(row, widget.Spacer())
 	}

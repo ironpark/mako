@@ -4,6 +4,7 @@ import (
 	"image/color"
 
 	"github.com/ironpark/ggui"
+	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -30,8 +31,7 @@ func (w *washed) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// A colour the theme in force does not have washes nothing.
 	w.tint = color.Transparent
 	if col := ggui.ResolveColor(w.color, env); col != nil {
-		r, g, b, _ := col.RGBA()
-		w.tint = color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 0x2B}
+		w.tint = uitheme.Fade(col, float64(0x2B)/255)
 	}
 	return w.child.Layout(c, env)
 }

@@ -254,30 +254,23 @@ func (v *treeView) comboboxNode(n *protocol.UiNode, fullWidth bool) ggui.Widget 
 		})
 	}
 
-	submitted := false
 	tf := ui.TextField(field).
 		Key(v.block + "\x00" + v.scope + "\x00" + v.instance + id).
 		Placeholder(ph).
 		Name(cmpTone(ph, T("Combobox"))).
 		Disabled(n.GetDisabled()).
 		OnChange(func(s string) {
-			submitted = false
 			openSt.Set("true")
 			if delayMs > 0 {
 				commit(s, false)
 			}
 		}).
-		OnCommit(func(s string) {
-			if submitted {
-				submitted = false
-				return
-			}
+		OnBlur(func(s string) {
 			if delayMs <= 0 {
 				commit(s, true)
 			}
 		}).
 		OnSubmit(func(s string) {
-			submitted = true
 			v.form.cancelDebounce(id)
 			// Snap to first matching option when user presses Enter on a filter prefix.
 			picked := s
@@ -339,10 +332,10 @@ func (v *treeView) comboboxNode(n *protocol.UiNode, fullWidth bool) ggui.Widget 
 				Weight(pick(selected, ggui.WeightSemibold, ggui.WeightRegular)).
 				Color(pick[color.Color](selected, skin.AccentBright, skin.Fg)).
 				NoWrap().Ellipsis()
-			btns = append(btns, ui.ButtonWith(widget.Align(lbl).At(0, 0.5), func() {
+			btns = append(btns, ui.ButtonWith(lbl, func() {
 				openSt.Set("false")
 				commit(o, true)
-			}).Ghost().Pad(4, 8).Radius(4).Name(o))
+			}).Start().Ghost().Pad(4, 8).Radius(4).Name(o))
 		}
 		list := widget.Column(btns...).Gap(1).Stretch()
 		return widget.Box(widget.Scroll(list).Bar(skin.Surface3).Gutter()).
@@ -424,7 +417,7 @@ func (v *treeView) dataTableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 				hdr = ui.ButtonWith(hdr, func() { v.send(tableID, protocol.UiChange, colName) }).
 					Ghost().Pad(2, 4).Radius(4).Name(Tf("Sort by %s", colName))
 			}
-			cols[i] = widget.Flex(widget.Row(hdr).Align(widget.AlignCenter), 1)
+			cols[i] = widget.Flex(widget.Align(hdr).At(0, 0.5).ShrinkHeight(), 1)
 		}
 		parts = append(parts, widget.Box(widget.Row(cols...).Gap(colGap).Align(widget.AlignCenter)).Pad(rowPadV, rowPadH).Fill(skin.Surface1), hline())
 	}
@@ -454,7 +447,7 @@ func (v *treeView) dataTableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 				if j == numCols-1 && len(r.GetBadges()) > 0 {
 					cell = widget.Row(widget.Shrinkable(cell), widget.Row(renderBadges(r.GetBadges())...).Gap(4)).Gap(6).Align(widget.AlignCenter)
 				}
-				cols[j] = widget.Flex(widget.Row(cell).Align(widget.AlignCenter), 1)
+				cols[j] = widget.Flex(widget.Align(cell).At(0, 0.5).ShrinkHeight(), 1)
 			}
 			rowW := widget.Row(cols...).Gap(colGap).Align(widget.AlignCenter)
 			rowID := r.GetId()
@@ -536,35 +529,18 @@ func (v *treeView) indexShortcuts(root *protocol.UiNode) {
 	walk(root)
 }
 
-type shortcutWidget struct {
-	child    ggui.Widget
-	bindings []shortcutBinding
-	fire     func(nodeID string)
-}
-
-func (s *shortcutWidget) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	return s.child.Layout(c, env)
-}
-
-func (s *shortcutWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	s.child.Paint(dst, r)
-	for _, b := range s.bindings {
-		id := b.nodeID
-		dst.Shortcut(b.chord, func() { s.fire(id) })
-	}
-}
-
 func (v *treeView) withShortcuts(w ggui.Widget) ggui.Widget {
 	if len(v.shortcuts) == 0 {
 		return w
 	}
-	return &shortcutWidget{
-		child:    w,
-		bindings: v.shortcuts,
-		fire: func(nodeID string) {
-			v.send(nodeID, protocol.UiTap, "")
-		},
+	first := v.shortcuts[0]
+	firstID := first.nodeID
+	sc := widget.Shortcut(w, first.chord, func() { v.send(firstID, protocol.UiTap, "") })
+	for _, b := range v.shortcuts[1:] {
+		id := b.nodeID
+		sc = sc.Add(b.chord, func() { v.send(id, protocol.UiTap, "") })
 	}
+	return sc
 }
 
 // parseShortcutChord normalizes plugin shortcut specs (mapping "mod"/"command"
@@ -611,22 +587,7 @@ func (v *treeView) maybeAutoFocus(id string, want bool, w ggui.Widget) ggui.Widg
 	if !want {
 		return w
 	}
-	if v.form.focusRefs == nil {
-		v.form.focusRefs = map[string]*ggui.FocusRef{}
-	}
-	ref := v.form.focusRefs[id]
-	if ref == nil {
-		ref = &ggui.FocusRef{}
-		v.form.focusRefs[id] = ref
-	}
-	if v.form.autoFocused == nil {
-		v.form.autoFocused = map[string]bool{}
-	}
-	if !v.form.autoFocused[id] {
-		v.form.autoFocused[id] = true
-		ref.Focus()
-	}
-	return ref.Attach(w)
+	return widget.AutoFocus(w).Key(v.block + "\x00" + v.scope + "\x00" + v.instance + "\x00af\x00" + id)
 }
 
 // Debounce support on blockForm ----------------------------------------------
@@ -634,21 +595,40 @@ func (v *treeView) maybeAutoFocus(id string, want bool, w ggui.Widget) ggui.Widg
 type debounceEntry struct {
 	mu     sync.Mutex
 	timers map[string]*time.Timer
+	seq    map[string]uint64
 }
 
 func (f *blockForm) sendDebounced(id string, delayMs int, fn func()) {
 	if f.debounces == nil {
-		f.debounces = &debounceEntry{timers: map[string]*time.Timer{}}
+		f.debounces = &debounceEntry{
+			timers: map[string]*time.Timer{},
+			seq:    map[string]uint64{},
+		}
 	}
+	host, hasHost := ggui.LookupHost()
 	f.debounces.mu.Lock()
 	if prev := f.debounces.timers[id]; prev != nil {
 		prev.Stop()
 	}
-	f.debounces.timers[id] = time.AfterFunc(time.Duration(delayMs)*time.Millisecond, func() {
+	seq := f.debounces.seq[id] + 1
+	f.debounces.seq[id] = seq
+	run := func() {
 		f.debounces.mu.Lock()
-		delete(f.debounces.timers, id)
+		ok := f.debounces.seq[id] == seq
+		if ok {
+			delete(f.debounces.timers, id)
+		}
 		f.debounces.mu.Unlock()
-		fn()
+		if ok {
+			fn()
+		}
+	}
+	f.debounces.timers[id] = time.AfterFunc(time.Duration(delayMs)*time.Millisecond, func() {
+		if hasHost && host != nil {
+			host.Post(run)
+		} else {
+			run()
+		}
 	})
 	f.debounces.mu.Unlock()
 }
@@ -658,6 +638,7 @@ func (f *blockForm) cancelDebounce(id string) {
 		return
 	}
 	f.debounces.mu.Lock()
+	f.debounces.seq[id]++
 	if prev := f.debounces.timers[id]; prev != nil {
 		prev.Stop()
 		delete(f.debounces.timers, id)

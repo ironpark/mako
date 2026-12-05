@@ -621,7 +621,7 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 		} else {
 			placeholder = pick(s.GetSet(), T("Set; type to replace it"), T("Not set"))
 		}
-		field := ui.TextField(draft).Key("secret:" + id + ":" + key + ":" + actionScope).Password().Placeholder(placeholder).Name(label).OnSubmit(save).OnCommit(save)
+		field := ui.TextField(draft).Key("secret:" + id + ":" + key + ":" + actionScope).Password().Placeholder(placeholder).Name(label).OnCommit(save)
 		parts := []ggui.Widget{widget.Box(field).Width(220)}
 		if applies && overridden {
 			parts = append(parts, ui.Button(T("Reset to default"), func() { set("") }).Outline())
@@ -638,7 +638,7 @@ func pluginSettingRow(m *model, id string, s *protocol.PluginSetting, selectedSc
 				set(v)
 			}
 		}
-		field := ui.TextField(draft).Key("setting:" + id + ":" + key + ":" + actionScope + ":" + effectiveVal).Name(label).OnSubmit(save).OnCommit(save)
+		field := ui.TextField(draft).Key("setting:" + id + ":" + key + ":" + actionScope + ":" + effectiveVal).Name(label).OnCommit(save)
 		control = withReset(widget.Box(field).Width(220))
 	}
 	return settingRowWithBadges(label, badges, description, control)

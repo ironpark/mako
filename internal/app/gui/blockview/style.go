@@ -26,32 +26,6 @@ func muted(t *widget.TextWidget) *widget.TextWidget { return t.Color(skin.Muted)
 
 func hline() ggui.Widget { return ui.Divider() }
 
-func withAlpha(c color.Color, a uint8) color.NRGBA {
-	if c == nil {
-		return color.NRGBA{}
-	}
-	n := color.NRGBAModel.Convert(c).(color.NRGBA)
-	n.A = uint8(uint16(n.A) * uint16(a) / 0xff)
-	return n
-}
-
-func iconMenu(menu *ui.MenuWidget, pad float64) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
-		t.Border = color.Transparent
-		t.InputBorder = color.Transparent
-		t.CardShadow = ggui.ShadowStyle{}
-		t.ButtonPad = ggui.Insets(pad)
-	}, menu)
-}
-
-func borderless(w ggui.Widget) ggui.Widget {
-	return uitheme.Override(func(t *uitheme.Theme) {
-		t.Border = color.Transparent
-		t.InputBorder = color.Transparent
-		t.CardShadow = ggui.ShadowStyle{}
-	}, w)
-}
-
 func pick[T any](cond bool, a, b T) T {
 	if cond {
 		return a
@@ -69,10 +43,10 @@ type washed struct {
 }
 
 func (w *washed) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	w.tint = color.Transparent
 	if col := ggui.ResolveColor(w.color, env); col != nil {
-		r, g, b, _ := col.RGBA()
-		w.tint = color.NRGBA{R: uint8(r >> 8), G: uint8(g >> 8), B: uint8(b >> 8), A: 0x2B}
+		w.tint = uitheme.Fade(col, float64(0x2B)/255)
+	} else {
+		w.tint = color.Transparent
 	}
 	return w.child.Layout(c, env)
 }

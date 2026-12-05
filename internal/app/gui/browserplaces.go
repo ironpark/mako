@@ -180,8 +180,8 @@ func placeRow(b *browser, p browserPlace, cur string) ggui.Widget {
 	if !here {
 		label = label.Color(skin.Muted)
 	}
-	row := ui.ButtonWith(widget.Row(glyph, widget.Expanded(widget.Align(label).Left())).Gap(8).Align(widget.AlignCenter),
-		func() { b.goTo(p.Path) }).Ghost().Pad(5, 8).Radius(6).Name(p.Name)
+	row := ui.ButtonWith(widget.Row(glyph, widget.Shrinkable(label)).Gap(8).Align(widget.AlignCenter),
+		func() { b.goTo(p.Path) }).Ghost().Start().Pad(5, 8).Radius(6).Name(p.Name)
 	var w ggui.Widget = ui.Tooltip(row, prettyPath(p.Path))
 	if here {
 		w = widget.Box(w).Fill(skin.SidebarSel).Radius(6)

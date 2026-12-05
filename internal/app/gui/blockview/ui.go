@@ -554,8 +554,6 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 // bounded parent's full height (such as inside a fill:true root column).
 type LooseHeight struct{ Child ggui.Widget }
 
-type looseHeight = LooseHeight
-
 func (w LooseHeight) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	inner := c
 	inner.MinH = 0
@@ -607,18 +605,6 @@ func solidToneColors(tone string) (fill, fg color.Color) {
 	default:
 		return uitheme.Primary, uitheme.PrimaryFg
 	}
-}
-
-// fadedColor is an EnvColor: of, as the theme in force has it, at alpha.
-type fadedColor struct {
-	of    color.Color
-	alpha uint8
-}
-
-func (c *fadedColor) RGBA() (uint32, uint32, uint32, uint32) { return fadeColor(c.of, c.alpha).RGBA() }
-
-func (c *fadedColor) Resolve(env ggui.Env) color.Color {
-	return fadeColor(ggui.ResolveColor(c.of, env), c.alpha)
 }
 
 // contrastInk is an EnvColor that resolves to whichever of white or dark ink
@@ -739,7 +725,7 @@ func (v *treeView) chipNode(n *protocol.UiNode) ggui.Widget {
 			}
 		case n.GetTone() == "danger":
 			ink = fg
-			border = &fadedColor{of: fg, alpha: 0x80}
+			border = uitheme.Fade(fg, float64(0x80)/255)
 		}
 		lbl := wrapLabel(widget.Text(n.GetText()).Size(12).Color(ink).NoWrap().Ellipsis())
 		var face ggui.Widget = lbl
@@ -803,7 +789,7 @@ func renderBadgeIn(b *protocol.UiBadge, mono bool) ggui.Widget {
 		return widget.Box(content(c, ggui.WeightRegular)).Pad(1, 5).Radius(4).Border(1, border).Clip()
 	default: // "" or "soft"
 		fg := toneColor(cmpTone(b.GetTone(), "muted"))
-		if toneVar(b.GetTone()) != "" {
+		if _, ok := coloredTone(b.GetTone()); ok {
 			// A colour's badge washes in it, as a pill does.
 			return &washed{child: widget.Box(content(fg, ggui.WeightRegular)).Pad(1, 6).Clip(), color: fg, radius: 5}
 		}
@@ -843,84 +829,61 @@ func pluginDangerButtonStyle(t *uitheme.Theme) ui.ButtonStyle {
 	}
 	return ui.ButtonStyle{
 		Fill:  fill,
-		Hover: shadeColor(fill, 0.88),
+		Hover: uitheme.Mix(fill, color.Black, 0.12),
 		Label: pickContrastInk(fill),
 		Ring:  fill,
 	}
 }
 
-func shadeColor(c color.Color, factor float64) color.Color {
-	n := color.NRGBAModel.Convert(c).(color.NRGBA)
-	scale := func(v uint8) uint8 {
-		f := math.Round(float64(v) * factor)
-		if f < 0 {
-			return 0
-		}
-		if f > 255 {
-			return 255
-		}
-		return uint8(f)
-	}
-	return color.NRGBA{R: scale(n.R), G: scale(n.G), B: scale(n.B), A: n.A}
-}
-
-// toneVar is the theme variable a tone's colour is, by which a button's
-// style finds it under the theme it is drawn in.
-func toneVar(tone string) string {
+// coloredTone is the theme colour token of a coloured tone, and whether tone
+// names one.
+func coloredTone(tone string) (uitheme.Color, bool) {
 	switch tone {
 	case "accent":
-		return "accent-bright"
+		return skin.AccentBright, true
 	case "success":
-		return "diff-added"
+		return skin.DiffAdded, true
 	case "warning":
-		return "dot-waiting"
+		return skin.DotWaiting, true
 	case "danger":
-		return "diff-removed"
+		return skin.DiffRemoved, true
 	}
-	return ""
-}
-
-// themeTone is tone's colour under t, and whether the theme has it.
-func themeTone(t *uitheme.Theme, tone string) (color.Color, bool) {
-	name := toneVar(tone)
-	if name == "" {
-		return nil, false
-	}
-	return t.Get(uitheme.CSSColor(name))
+	return uitheme.Color{}, false
 }
 
 // pluginSolidButtons are a primary button's looks in a tone: the tone its
 // surface, the label whichever ink reads on it.
 var pluginSolidButtons = toneButtons("plugin-solid", func(t *uitheme.Theme, c color.Color) ui.ButtonStyle {
-	return ui.ButtonStyle{Fill: c, Hover: shadeColor(c, 0.9), Label: pickContrastInk(c), Ring: c}
+	return ui.ButtonStyle{Fill: c, Hover: uitheme.Mix(c, color.Black, 0.1), Label: pickContrastInk(c), Ring: c}
 })
 
 // pluginTintButtons are a secondary button's looks in a tone: the tone its
 // label and its border, a wash of it its surface.
 var pluginTintButtons = toneButtons("plugin-tint", func(t *uitheme.Theme, c color.Color) ui.ButtonStyle {
-	return ui.ButtonStyle{Fill: fadeColor(c, 0x26), Hover: fadeColor(c, 0x3D), Label: c, HoverLabel: c, Border: fadeColor(c, 0x66), Ring: c}
+	return ui.ButtonStyle{
+		Fill:       uitheme.Fade(c, float64(0x26)/255),
+		Hover:      uitheme.Fade(c, float64(0x3D)/255),
+		Label:      c,
+		HoverLabel: c,
+		Border:     uitheme.Fade(c, float64(0x66)/255),
+		Ring:       c,
+	}
 })
 
 // toneButtons makes a button variant of each tone that colours one.
 func toneButtons(name string, style func(*uitheme.Theme, color.Color) ui.ButtonStyle) map[string]*ui.ButtonVariant {
 	out := map[string]*ui.ButtonVariant{}
 	for _, tone := range []string{"accent", "success", "warning", "danger"} {
+		tok, _ := coloredTone(tone)
 		out[tone] = ui.NewVariant(name+"-"+tone, func(t *uitheme.Theme) ui.ButtonStyle {
-			c, ok := themeTone(t, tone)
-			if !ok {
+			c := tok.In(t)
+			if c == nil {
 				return ui.ButtonStyle{Fill: t.Primary, Hover: t.PrimaryHover, Label: t.PrimaryFg}
 			}
 			return style(t, c)
 		})
 	}
 	return out
-}
-
-// fadeColor is c with alpha a.
-func fadeColor(c color.Color, a uint8) color.Color {
-	n := color.NRGBAModel.Convert(c).(color.NRGBA)
-	n.A = a
-	return n
 }
 
 // buttonNode renders a plugin button respecting variant, size, tone, weight,
@@ -1031,11 +994,11 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 		if len(badges) > 0 {
 			parts = append(parts, renderBadges(badges)...)
 		}
-		if leftAlign && !allMono {
-			parts = append(parts, widget.Spacer())
-		}
 		content := widget.Row(parts...).Gap(gap).Align(widget.AlignCenter)
 		b = ui.ButtonWith(content, tap)
+		if leftAlign {
+			b = b.Start()
+		}
 		switch size {
 		case "small":
 			b = b.Size(ui.ButtonSmall)
@@ -1154,15 +1117,14 @@ func (v *treeView) menuNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	ph := n.GetPlaceholder()
 	name := cmpTone(text, cmpTone(ph, cmpTone(iconName, T("Menu"))))
 	menu := ui.MenuWith(face, items...).Disabled(n.GetDisabled() || bare).Name(name)
-	var out ggui.Widget
 	switch {
 	case n.GetVariant() == "outline":
-		out = menu
 	case iconOnly:
-		out = iconMenu(menu, 5)
+		menu.Trigger().Ghost().Pad(5)
 	default:
-		out = borderless(menu)
+		menu.Trigger().Ghost()
 	}
+	var out ggui.Widget = menu
 	if ph != "" && !bare {
 		out = ui.Tooltip(out, ph)
 	}
@@ -1356,12 +1318,15 @@ func (v *treeView) checkboxNode(n *protocol.UiNode, bare bool) ggui.Widget {
 // theme's primary, and small at size "small": a row's own box, as a list
 // of picked files has.
 func pluginTonedBox(box ggui.Widget, tone, size string) ggui.Widget {
-	if toneVar(tone) == "" && size != "small" {
+	tok, hasTone := coloredTone(tone)
+	if !hasTone && size != "small" {
 		return box
 	}
 	return uitheme.Override(func(t *uitheme.Theme) {
-		if c, ok := themeTone(t, tone); ok {
-			t.Primary, t.PrimaryFg = c, pickContrastInk(c)
+		if hasTone {
+			if c := tok.In(t); c != nil {
+				t.Primary, t.PrimaryFg = c, pickContrastInk(c)
+			}
 		}
 		if size == "small" {
 			t.ControlSize = min(t.ControlSize, 15)
@@ -1373,7 +1338,7 @@ func pluginTonedBox(box ggui.Widget, tone, size string) ggui.Widget {
 // surface fill instead of a high-contrast primary block on every row.
 func pluginQuietBox(box ggui.Widget) ggui.Widget {
 	return uitheme.Override(func(t *uitheme.Theme) {
-		if raised, ok := t.Get(uitheme.CSSColor("surface-3")); ok {
+		if raised := skin.Surface3.In(t); raised != nil {
 			t.Primary, t.PrimaryFg = raised, t.Fg
 		}
 		t.ControlSize = min(t.ControlSize, 14)
@@ -1783,21 +1748,15 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		first := v.node(children[0], false)
 		second := v.node(children[1], false)
 		dividerName := cmpTone(n.GetText(), T("Pane divider"))
-		var out ggui.Widget
-		if n.GetDirection() == "auto" {
-			horiz := ui.Resizable(ratio, first, second).WithHandle().MinSizes(60, 60).
-				Disabled(n.GetDisabled()).Name(dividerName)
-			vert := ui.Resizable(ratio, first, second).Vertical().WithHandle().MinSizes(60, 60).
-				Disabled(n.GetDisabled()).Name(dividerName)
-			out = &autoSplit{horiz: horiz, vert: vert}
-		} else {
-			sp := ui.Resizable(ratio, first, second).WithHandle().MinSizes(60, 60).
-				Disabled(n.GetDisabled()).Name(dividerName)
-			if n.GetDirection() == "vertical" {
-				sp = sp.Vertical()
-			}
-			out = sp
+		sp := ui.Resizable(ratio, first, second).WithHandle().MinSizes(60, 60).
+			Disabled(n.GetDisabled()).Name(dividerName)
+		switch n.GetDirection() {
+		case "auto":
+			sp = sp.Responsive(autoSplitBreakpoint)
+		case "vertical":
+			sp = sp.Vertical()
 		}
+		var out ggui.Widget = sp
 		if h := n.GetMaxHeight(); h > 0 {
 			out = widget.Box(out).MaxHeight(h)
 		}
@@ -1940,7 +1899,7 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 				out = widget.Box(inner).Pad(10, 14)
 			}
 		case "dashed":
-			out = &dashedFrame{child: widget.Box(inner).Pad(7, 10), color: skin.Border, radius: 8}
+			out = widget.Box(inner).Pad(7, 10).Radius(8).Border(1, skin.Border).Dashed(4, 3)
 		case "outline":
 			out = widget.Box(inner).Border(1, border).Radius(8).Pad(8, 10)
 		case "secondary":
@@ -1983,11 +1942,10 @@ func (v *treeView) container(n *protocol.UiNode, bare bool) ggui.Widget {
 		if n.GetVariant() == "follow" {
 			sc = sc.FollowEnd()
 		}
-		var out ggui.Widget = sc
 		if horiz {
 			sc = sc.Horizontal()
-			out = looseHeight{sc}
 		}
+		var out ggui.Widget = sc
 		if h := n.GetMaxHeight(); h > 0 {
 			out = widget.Box(out).MaxHeight(h)
 		}
@@ -2079,7 +2037,7 @@ func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 				hdr = ui.ButtonWith(hdr, func() { v.send(tableID, protocol.UiChange, colName) }).
 					Ghost().Pad(2, 4).Radius(4).Name(Tf("Sort by %s", colName))
 			}
-			cols[i] = widget.Flex(widget.Align(hdr).At(0, 0.5), weights[i])
+			cols[i] = widget.Flex(widget.Align(hdr).At(0, 0.5).ShrinkHeight(), weights[i])
 		}
 		trows = append(trows, widget.Box(widget.Row(cols...).Gap(colGap).Align(widget.AlignCenter)).Pad(rowPadV, rowPadH).Fill(skin.Surface1), hline())
 	}
@@ -2095,13 +2053,13 @@ func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 				if j < len(rowKids) {
 					cell = v.node(rowKids[j], true)
 				}
-				cols[j] = widget.Flex(widget.Align(cell).At(0, 0.5), weights[j])
+				cols[j] = widget.Flex(widget.Semantics(widget.Align(cell).At(0, 0.5).ShrinkHeight(), ggui.RoleCell, ""), weights[j])
 			}
 			rowW := widget.Row(cols...).Gap(colGap).Align(widget.AlignCenter)
 			var wrapped ggui.Widget
 			if c.GetTap() {
 				id := c.GetId()
-				btn := ui.ButtonWith(rowW, func() { v.send(id, protocol.UiTap, "") }).Ghost().Pad(rowPadV, rowPadH).Radius(0).Name(strings.Join(texts(c), " "))
+				btn := ui.ButtonWith(rowW, func() { v.send(id, protocol.UiTap, "") }).Start().Ghost().Pad(rowPadV, rowPadH).Radius(0).Name(strings.Join(texts(c), " "))
 				if striped && i%2 == 1 {
 					wrapped = widget.Box(btn).Fill(skin.Surface1)
 				} else {
@@ -2124,29 +2082,6 @@ func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
 		trows = append(trows, box)
 	}
 	return v.maybeDragDrop(widget.Box(widget.Column(trows...).Stretch()).Border(1, skin.Border).Radius(8), n, bare)
-}
-
-// autoSplit lays out two panes horizontally when available width is at least
-// autoSplitBreakpoint (640 px) and vertically otherwise, sharing one ratio.
-type autoSplit struct {
-	horiz, vert ggui.Widget
-	useHoriz    bool
-}
-
-func (a *autoSplit) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	a.useHoriz = !math.IsInf(c.MaxW, 0) && c.MaxW >= autoSplitBreakpoint
-	if a.useHoriz {
-		return a.horiz.Layout(c, env)
-	}
-	return a.vert.Layout(c, env)
-}
-
-func (a *autoSplit) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if a.useHoriz {
-		dst.Paint(a.horiz, r)
-		return
-	}
-	dst.Paint(a.vert, r)
 }
 
 func tableColumnWeights(numCols int, rows []*protocol.UiNode) []float64 {
@@ -2288,54 +2223,6 @@ func tapRow(n *protocol.UiNode, w ggui.Widget, name string, tap func()) ggui.Wid
 	return listRow(w, name, tap)
 }
 
-// dashedFrame draws a dashed line around its child: what stands in for
-// more than is shown.
-type dashedFrame struct {
-	child    ggui.Widget
-	color    color.Color
-	radius   float64
-	resolved color.Color
-}
-
-func (d *dashedFrame) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	d.resolved = ggui.ResolveColor(d.color, env)
-	return d.child.Layout(c, env)
-}
-
-func (d *dashedFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	const dash, gap, w = 4.0, 3.0, 1.0
-	in := ggui.Rct(ggui.Pt(r.Origin.X+w/2, r.Origin.Y+w/2), ggui.Sz(r.Size.W-w, r.Size.H-w))
-	rad := min(d.radius, in.Size.W/2, in.Size.H/2)
-	x0, y0, x1, y1 := in.Origin.X, in.Origin.Y, in.Origin.X+in.Size.W, in.Origin.Y+in.Size.H
-	// The straight sides in dashes, the corners whole.
-	side := func(ax, ay, bx, by float64) {
-		length := math.Hypot(bx-ax, by-ay)
-		if length <= 0 {
-			return
-		}
-		ux, uy := (bx-ax)/length, (by-ay)/length
-		for at := 0.0; at < length; at += dash + gap {
-			end := min(at+dash, length)
-			dst.StrokeLine(ggui.Pt(ax+ux*at, ay+uy*at), ggui.Pt(ax+ux*end, ay+uy*end), w, d.resolved)
-		}
-	}
-	side(x0+rad, y0, x1-rad, y0)
-	side(x1, y0+rad, x1, y1-rad)
-	side(x1-rad, y1, x0+rad, y1)
-	side(x0, y1-rad, x0, y0+rad)
-	corner := func(cx, cy, fromX, fromY, toX, toY float64) {
-		var p ggui.Path
-		p.MoveTo(fromX, fromY)
-		p.QuadTo(cx, cy, toX, toY)
-		dst.StrokePath(&p, w, d.resolved)
-	}
-	corner(x1, y0, x1-rad, y0, x1, y0+rad)
-	corner(x1, y1, x1, y1-rad, x1-rad, y1)
-	corner(x0, y1, x0+rad, y1, x0, y1-rad)
-	corner(x0, y0, x0, y0+rad, x0+rad, y0)
-	dst.Paint(d.child, r)
-}
-
 // texts are a node's text, and its children's, for a row's name.
 func texts(n *protocol.UiNode) []string {
 	var out []string
@@ -2359,19 +2246,17 @@ func texts(n *protocol.UiNode) []string {
 type Form = blockForm
 
 type blockForm struct {
-	fields      map[string]*ggui.StateValue[string]
-	given       map[string]string // what the tree last gave each
-	drawn       map[string]bool   // the fields of the tree drawn last
-	locals      map[string]*ggui.StateValue[string]
-	localGiven  map[string]string
-	graphs      map[string]*graphViewState
-	dags        map[string]*dagViewState
-	canvases    map[string]*canvasViewState
-	timelines   map[string]*timelineViewState
-	heatmapSel  map[string]*[2]int
-	debounces   *debounceEntry
-	focusRefs   map[string]*ggui.FocusRef
-	autoFocused map[string]bool
+	fields     map[string]*ggui.StateValue[string]
+	given      map[string]string // what the tree last gave each
+	drawn      map[string]bool   // the fields of the tree drawn last
+	locals     map[string]*ggui.StateValue[string]
+	localGiven map[string]string
+	graphs     map[string]*graphViewState
+	dags       map[string]*dagViewState
+	canvases   map[string]*canvasViewState
+	timelines  map[string]*timelineViewState
+	heatmapSel map[string]*[2]int
+	debounces  *debounceEntry
 
 	// What moves across updates (motion.go): motions by key, the
 	// nodes drawn now and last time, and those coming in.
@@ -2435,8 +2320,6 @@ func (f *blockForm) reset() {
 	f.timelines = map[string]*timelineViewState{}
 	f.motions, f.seen, f.seenBefore, f.appearing = nil, nil, nil, nil
 	f.heatmapSel = map[string]*[2]int{}
-	f.focusRefs = nil
-	f.autoFocused = nil
 	if f.OnReset != nil {
 		f.OnReset()
 	}
@@ -2460,8 +2343,6 @@ func (f *blockForm) copyFrom(src *blockForm) {
 	f.canvases = src.canvases
 	f.timelines = src.timelines
 	f.heatmapSel = src.heatmapSel
-	f.focusRefs = src.focusRefs
-	f.autoFocused = src.autoFocused
 	if f.OnGraphState != nil {
 		for id, st := range f.graphs {
 			f.OnGraphState(id, st)

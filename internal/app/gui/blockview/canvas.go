@@ -190,7 +190,7 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 				8,
 			),
 		).At(1, 0)
-		out = overlayStack{base: canvas, overlay: controls}
+		out = widget.Stack(canvas, widget.Positioned(controls))
 	}
 
 	if n.GetText() == "" {
@@ -203,24 +203,6 @@ func (v *treeView) canvasNode(n *protocol.UiNode) ggui.Widget {
 		widget.Text(n.GetText()).Size(textSize(n.GetSize())).Weight(textWeight(n.GetWeight())).Color(toneColor(cmpTone(n.GetTone(), "muted"))),
 		out,
 	).Gap(6).Stretch()
-}
-
-// overlayStack lays out base to determine its natural or constrained size and
-// then lays out overlay tightly within base's size so aligned overlays never
-// inflate a non-fill base widget to the viewport's MaxH.
-type overlayStack struct {
-	base, overlay ggui.Widget
-}
-
-func (o overlayStack) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	sz := o.base.Layout(c, env)
-	o.overlay.Layout(ggui.Tight(sz), env)
-	return sz
-}
-
-func (o overlayStack) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	dst.Paint(o.base, r)
-	dst.Paint(o.overlay, r)
 }
 
 type pluginCanvasWidget struct {
@@ -473,7 +455,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						fillTone = cmd.GetTone()
 					}
 					if fillTone != "" {
-						col := graphFade(canvasToneColor(fillTone, p.env), alpha)
+						col := uitheme.Fade(canvasToneColor(fillTone, p.env), alpha)
 						dst.FillRoundRect(rect, rad, col)
 					}
 					if cmd.GetStrokeTone() != "" {
@@ -481,7 +463,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						if sw <= 0 {
 							sw = 1.5
 						}
-						col := graphFade(canvasToneColor(cmd.GetStrokeTone(), p.env), alpha)
+						col := uitheme.Fade(canvasToneColor(cmd.GetStrokeTone(), p.env), alpha)
 						dst.StrokeRoundRect(rect, rad, sw*z, col)
 					}
 				case "circle":
@@ -492,7 +474,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						fillTone = cmd.GetTone()
 					}
 					if fillTone != "" {
-						col := graphFade(canvasToneColor(fillTone, p.env), alpha)
+						col := uitheme.Fade(canvasToneColor(fillTone, p.env), alpha)
 						dst.FillCircle(center, rad, col)
 					}
 					if cmd.GetStrokeTone() != "" {
@@ -500,7 +482,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						if sw <= 0 {
 							sw = 1.5
 						}
-						col := graphFade(canvasToneColor(cmd.GetStrokeTone(), p.env), alpha)
+						col := uitheme.Fade(canvasToneColor(cmd.GetStrokeTone(), p.env), alpha)
 						var path ggui.Path
 						path.Arc(center.X, center.Y, rad, 0, 2*math.Pi)
 						path.Close()
@@ -514,7 +496,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						sw = 1.5
 					}
 					tone := cmpTone(cmd.GetStrokeTone(), cmd.GetTone())
-					col := graphFade(canvasToneColor(tone, p.env), alpha)
+					col := uitheme.Fade(canvasToneColor(tone, p.env), alpha)
 					dst.StrokeLine(a, b, sw*z, col)
 				case "bezier":
 					p0 := p.worldToScreen(cmd.GetX1(), cmd.GetY1(), r)
@@ -526,7 +508,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 						sw = 1.5
 					}
 					tone := cmpTone(cmd.GetStrokeTone(), cmd.GetTone())
-					col := graphFade(canvasToneColor(tone, p.env), alpha)
+					col := uitheme.Fade(canvasToneColor(tone, p.env), alpha)
 					var path ggui.Path
 					path.MoveTo(p0.X, p0.Y)
 					path.CubicTo(c1.X, c1.Y, c2.X, c2.Y, p1.X, p1.Y)
@@ -535,7 +517,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					if cmd.GetText() != "" && p.font != nil {
 						pt := p.worldToScreen(cmd.GetX(), cmd.GetY(), r)
 						fs := max(cmd.GetSize(), 12) * z
-						col := graphFade(canvasToneColor(cmd.GetTone(), p.env), alpha)
+						col := uitheme.Fade(canvasToneColor(cmd.GetTone(), p.env), alpha)
 						dst.DrawText(cmd.GetText(), p.font, fs, pt, col)
 						p.textWidths[idx] = max(dst.TextWidth(cmd.GetText(), p.font, fs), 8)
 					}
@@ -543,7 +525,7 @@ func (p *pluginCanvasWidget) Paint(dst *ggui.Canvas, r ggui.Rect) {
 					if svg := canvasIconSVG(cmd.GetIcon()); svg != nil {
 						pt := p.worldToScreen(cmd.GetX(), cmd.GetY(), r)
 						sz := max(cmd.GetSize(), 16) * z
-						col := graphFade(canvasToneColor(cmd.GetTone(), p.env), alpha)
+						col := uitheme.Fade(canvasToneColor(cmd.GetTone(), p.env), alpha)
 						svg.Draw(dst, ggui.Rct(pt, ggui.Sz(sz, sz)), col, 0)
 					}
 				}
