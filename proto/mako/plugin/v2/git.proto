@@ -271,16 +271,16 @@ service ForgeService {
     option (gesture) = GESTURE_NONE;
   }
 
-  // List lists a repository's pull requests, issues, or Actions runs, the
-  // most recently active first.
+  // List lists a repository's pull requests, issues, Actions runs, or
+  // releases, the most recently active first.
   rpc List(ForgeServiceListRequest) returns (ForgeServiceListResponse) {
     option (permission) = "forge:read";
     option (gesture) = GESTURE_NONE;
   }
 
-  // View reads one pull request, issue, or Actions run in full: its body,
-  // conversation, changed files, and checks or jobs. A pull request numbered
-  // 0 is the one of the branch checked out.
+  // View reads one pull request, issue, Actions run, or release in full: its
+  // body, conversation, changed files, checks or jobs, or release assets. A
+  // pull request numbered 0 is the one of the branch checked out.
   rpc View(ForgeServiceViewRequest) returns (ForgeServiceViewResponse) {
     option (permission) = "forge:read";
     option (gesture) = GESTURE_NONE;
@@ -508,9 +508,28 @@ message ForgeItemEntry {
   // when the forge does not tell.
   string started = 18;
   string run_id = 19;
+  // tag is a release's git tag name.
+  string tag = 20;
+  // prerelease says a release is marked as a pre-release.
+  bool prerelease = 21;
+  // latest says a release is the repository's latest published release.
+  bool latest = 22;
+  // assets is the number of downloadable files attached to a release.
+  uint32 assets = 23;
+  // release_id is a release's numeric ID formatted as decimal text.
+  string release_id = 24;
 }
 
-// ForgeServiceViewRequest asks for one pull request, issue, or run in full.
+// ForgeAssetEntry is a downloadable file attached to a release.
+message ForgeAssetEntry {
+  string name = 1;
+  double size = 2;
+  double downloads = 3;
+  string url = 4;
+  string content_type = 5;
+}
+
+// ForgeServiceViewRequest asks for one pull request, issue, run, or release in full.
 message ForgeServiceViewRequest {
   GitTarget target = 1;
   ForgeItemKind kind = 2;
@@ -518,9 +537,10 @@ message ForgeServiceViewRequest {
   // no_files leaves a pull request's changed files out.
   bool no_files = 4;
   string run_id = 5;
+  string release_id = 6;
 }
 
-// ForgeServiceViewResponse holds one pull request, issue, or run in full.
+// ForgeServiceViewResponse holds one pull request, issue, run, or release in full.
 message ForgeServiceViewResponse {
   optional ForgeProvider forge = 1;
   repeated ForgeOperation ops = 2;
@@ -538,6 +558,8 @@ message ForgeServiceViewResponse {
   // does not tell.
   string viewer = 9;
   string remote = 10;
+  // assets are a release's downloadable files.
+  repeated ForgeAssetEntry assets = 11;
 }
 
 message ForgeServiceRunRequest {
@@ -556,6 +578,8 @@ message ForgeServiceRunRequest {
     ForgePrBase pr_base = 12;
     ForgePrMerge pr_merge = 13;
     ForgeStackMerge stack_merge = 14;
+    ForgeReleaseCreate release_create = 15;
+    ForgeReleaseDelete release_delete = 16;
   }
 }
 
@@ -638,6 +662,7 @@ enum ForgeItemKind {
   FORGE_ITEM_KIND_PR = 1;
   FORGE_ITEM_KIND_ISSUE = 2;
   FORGE_ITEM_KIND_RUN = 3;
+  FORGE_ITEM_KIND_RELEASE = 4;
 }
 
 enum ForgeOperation {
@@ -654,6 +679,8 @@ enum ForgeOperation {
   FORGE_OPERATION_PR_BASE = 10;
   FORGE_OPERATION_PR_MERGE = 11;
   FORGE_OPERATION_STACK_MERGE = 12;
+  FORGE_OPERATION_RELEASE_CREATE = 13;
+  FORGE_OPERATION_RELEASE_DELETE = 14;
 }
 
 enum ReviewAction {
@@ -732,6 +759,20 @@ message ForgeStackMerge {
   string base = 2;
   repeated string heads = 3;
   MergeMethod method = 4;
+}
+
+message ForgeReleaseCreate {
+  string tag = 1;
+  string target = 2;
+  string title = 3;
+  string body = 4;
+  bool draft = 5;
+  bool prerelease = 6;
+  bool generate_notes = 7;
+}
+
+message ForgeReleaseDelete {
+  string release_id = 1;
 }
 
 enum FileViewState {

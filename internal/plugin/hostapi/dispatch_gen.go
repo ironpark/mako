@@ -174,13 +174,13 @@ type Handler interface {
 	// FailedLogs reads the tail of a failed CI run's failed step logs.
 	ForgeFailedLogs(ctx context.Context, req *ForgeServiceFailedLogsRequest) (*ForgeServiceFailedLogsResponse, error)
 	// ForgeList carries out forge.list.
-	// List lists a repository's pull requests, issues, or Actions runs, the
-	// most recently active first.
+	// List lists a repository's pull requests, issues, Actions runs, or
+	// releases, the most recently active first.
 	ForgeList(ctx context.Context, req *ForgeServiceListRequest) (*ForgeServiceListResponse, error)
 	// ForgeView carries out forge.view.
-	// View reads one pull request, issue, or Actions run in full: its body,
-	// conversation, changed files, and checks or jobs. A pull request numbered
-	// 0 is the one of the branch checked out.
+	// View reads one pull request, issue, Actions run, or release in full: its
+	// body, conversation, changed files, checks or jobs, or release assets. A
+	// pull request numbered 0 is the one of the branch checked out.
 	ForgeView(ctx context.Context, req *ForgeServiceViewRequest) (*ForgeServiceViewResponse, error)
 	// ForgeRun carries out forge.run.
 	ForgeRun(ctx context.Context, req *ForgeServiceRunRequest) (*ForgeServiceRunResponse, error)

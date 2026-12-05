@@ -7,7 +7,7 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * ForgeList asks for a repository's pull requests, issues or runs.
+ * ForgeList asks for a repository's pull requests, issues, runs or releases.
  * </pre>
  *
  * Protobuf type {@code mako.v2.ForgeList}
@@ -144,7 +144,7 @@ public  final class ForgeList extends
   private java.lang.String kind_;
   /**
    * <pre>
-   * pr, issue or run
+   * pr, issue, run or release
    * </pre>
    *
    * <code>string kind = 3 [json_name = "kind"];</code>
@@ -156,7 +156,7 @@ public  final class ForgeList extends
   }
   /**
    * <pre>
-   * pr, issue or run
+   * pr, issue, run or release
    * </pre>
    *
    * <code>string kind = 3 [json_name = "kind"];</code>
@@ -169,7 +169,7 @@ public  final class ForgeList extends
   }
   /**
    * <pre>
-   * pr, issue or run
+   * pr, issue, run or release
    * </pre>
    *
    * <code>string kind = 3 [json_name = "kind"];</code>
@@ -183,7 +183,7 @@ public  final class ForgeList extends
   }
   /**
    * <pre>
-   * pr, issue or run
+   * pr, issue, run or release
    * </pre>
    *
    * <code>string kind = 3 [json_name = "kind"];</code>
@@ -194,7 +194,7 @@ public  final class ForgeList extends
   }
   /**
    * <pre>
-   * pr, issue or run
+   * pr, issue, run or release
    * </pre>
    *
    * <code>string kind = 3 [json_name = "kind"];</code>
@@ -211,7 +211,7 @@ public  final class ForgeList extends
   private java.lang.String state_;
   /**
    * <pre>
-   * open, closed or all; for runs, ignored
+   * open, closed or all; for runs and releases, ignored
    * </pre>
    *
    * <code>string state = 4 [json_name = "state"];</code>
@@ -223,7 +223,7 @@ public  final class ForgeList extends
   }
   /**
    * <pre>
-   * open, closed or all; for runs, ignored
+   * open, closed or all; for runs and releases, ignored
    * </pre>
    *
    * <code>string state = 4 [json_name = "state"];</code>
@@ -236,7 +236,7 @@ public  final class ForgeList extends
   }
   /**
    * <pre>
-   * open, closed or all; for runs, ignored
+   * open, closed or all; for runs and releases, ignored
    * </pre>
    *
    * <code>string state = 4 [json_name = "state"];</code>
@@ -250,7 +250,7 @@ public  final class ForgeList extends
   }
   /**
    * <pre>
-   * open, closed or all; for runs, ignored
+   * open, closed or all; for runs and releases, ignored
    * </pre>
    *
    * <code>string state = 4 [json_name = "state"];</code>
@@ -261,7 +261,7 @@ public  final class ForgeList extends
   }
   /**
    * <pre>
-   * open, closed or all; for runs, ignored
+   * open, closed or all; for runs and releases, ignored
    * </pre>
    *
    * <code>string state = 4 [json_name = "state"];</code>
@@ -615,7 +615,7 @@ public  final class ForgeList extends
 
   /**
    * <pre>
-   * ForgeList asks for a repository's pull requests, issues or runs.
+   * ForgeList asks for a repository's pull requests, issues, runs or releases.
    * </pre>
    *
    * Protobuf type {@code mako.v2.ForgeList}
@@ -751,7 +751,7 @@ public  final class ForgeList extends
 
     /**
      * <pre>
-     * pr, issue or run
+     * pr, issue, run or release
      * </pre>
      *
      * <code>string kind = 3 [json_name = "kind"];</code>
@@ -763,7 +763,7 @@ public  final class ForgeList extends
     }
     /**
      * <pre>
-     * pr, issue or run
+     * pr, issue, run or release
      * </pre>
      *
      * <code>string kind = 3 [json_name = "kind"];</code>
@@ -776,7 +776,7 @@ public  final class ForgeList extends
     }
     /**
      * <pre>
-     * pr, issue or run
+     * pr, issue, run or release
      * </pre>
      *
      * <code>string kind = 3 [json_name = "kind"];</code>
@@ -791,7 +791,7 @@ public  final class ForgeList extends
     }
     /**
      * <pre>
-     * pr, issue or run
+     * pr, issue, run or release
      * </pre>
      *
      * <code>string kind = 3 [json_name = "kind"];</code>
@@ -804,7 +804,7 @@ public  final class ForgeList extends
     }
     /**
      * <pre>
-     * pr, issue or run
+     * pr, issue, run or release
      * </pre>
      *
      * <code>string kind = 3 [json_name = "kind"];</code>
@@ -820,7 +820,7 @@ public  final class ForgeList extends
 
     /**
      * <pre>
-     * open, closed or all; for runs, ignored
+     * open, closed or all; for runs and releases, ignored
      * </pre>
      *
      * <code>string state = 4 [json_name = "state"];</code>
@@ -832,7 +832,7 @@ public  final class ForgeList extends
     }
     /**
      * <pre>
-     * open, closed or all; for runs, ignored
+     * open, closed or all; for runs and releases, ignored
      * </pre>
      *
      * <code>string state = 4 [json_name = "state"];</code>
@@ -845,7 +845,7 @@ public  final class ForgeList extends
     }
     /**
      * <pre>
-     * open, closed or all; for runs, ignored
+     * open, closed or all; for runs and releases, ignored
      * </pre>
      *
      * <code>string state = 4 [json_name = "state"];</code>
@@ -860,7 +860,7 @@ public  final class ForgeList extends
     }
     /**
      * <pre>
-     * open, closed or all; for runs, ignored
+     * open, closed or all; for runs and releases, ignored
      * </pre>
      *
      * <code>string state = 4 [json_name = "state"];</code>
@@ -873,7 +873,7 @@ public  final class ForgeList extends
     }
     /**
      * <pre>
-     * open, closed or all; for runs, ignored
+     * open, closed or all; for runs and releases, ignored
      * </pre>
      *
      * <code>string state = 4 [json_name = "state"];</code>

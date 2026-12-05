@@ -27,6 +27,7 @@ public  final class ForgeDetail extends
     ops_ = emptyProtobufList();
     viewer_ = "";
     remote_ = "";
+    assets_ = emptyProtobufList();
   }
   private int bitField0_;
   public static final int ITEM_FIELD_NUMBER = 1;
@@ -918,6 +919,144 @@ public  final class ForgeDetail extends
     checkByteStringIsUtf8(value);
     remote_ = value.toStringUtf8();
 
+  }
+
+  public static final int ASSETS_FIELD_NUMBER = 11;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.ForgeAsset> assets_;
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.ForgeAsset> getAssetsList() {
+    return assets_;
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.ForgeAssetOrBuilder> 
+      getAssetsOrBuilderList() {
+    return assets_;
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  @java.lang.Override
+  public int getAssetsCount() {
+    return assets_.size();
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ForgeAsset getAssets(int index) {
+    return assets_.get(index);
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  public dev.ironpark.mako.v2.ForgeAssetOrBuilder getAssetsOrBuilder(
+      int index) {
+    return assets_.get(index);
+  }
+  private void ensureAssetsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.ForgeAsset> tmp = assets_;
+    if (!tmp.isModifiable()) {
+      assets_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  private void setAssets(
+      int index, dev.ironpark.mako.v2.ForgeAsset value) {
+    java.util.Objects.requireNonNull(value);
+    ensureAssetsIsMutable();
+    assets_.set(index, value);
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  private void addAssets(dev.ironpark.mako.v2.ForgeAsset value) {
+    java.util.Objects.requireNonNull(value);
+    ensureAssetsIsMutable();
+    assets_.add(value);
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  private void addAssets(
+      int index, dev.ironpark.mako.v2.ForgeAsset value) {
+    java.util.Objects.requireNonNull(value);
+    ensureAssetsIsMutable();
+    assets_.add(index, value);
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  private void addAllAssets(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.ForgeAsset> values) {
+    ensureAssetsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, assets_);
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  private void clearAssets() {
+    assets_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  private void removeAssets(int index) {
+    ensureAssetsIsMutable();
+    assets_.remove(index);
   }
 
   public static dev.ironpark.mako.v2.ForgeDetail parseFrom(
@@ -1957,6 +2096,156 @@ public  final class ForgeDetail extends
       return this;
     }
 
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.ForgeAsset> getAssetsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getAssetsList());
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    @java.lang.Override
+    public int getAssetsCount() {
+      return instance.getAssetsCount();
+    }/**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ForgeAsset getAssets(int index) {
+      return instance.getAssets(index);
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder setAssets(
+        int index, dev.ironpark.mako.v2.ForgeAsset value) {
+      copyOnWrite();
+      instance.setAssets(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder setAssets(
+        int index, dev.ironpark.mako.v2.ForgeAsset.Builder builderForValue) {
+      copyOnWrite();
+      instance.setAssets(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder addAssets(dev.ironpark.mako.v2.ForgeAsset value) {
+      copyOnWrite();
+      instance.addAssets(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder addAssets(
+        int index, dev.ironpark.mako.v2.ForgeAsset value) {
+      copyOnWrite();
+      instance.addAssets(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder addAssets(
+        dev.ironpark.mako.v2.ForgeAsset.Builder builderForValue) {
+      copyOnWrite();
+      instance.addAssets(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder addAssets(
+        int index, dev.ironpark.mako.v2.ForgeAsset.Builder builderForValue) {
+      copyOnWrite();
+      instance.addAssets(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder addAllAssets(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.ForgeAsset> values) {
+      copyOnWrite();
+      instance.addAllAssets(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder clearAssets() {
+      copyOnWrite();
+      instance.clearAssets();
+      return this;
+    }
+    /**
+     * <pre>
+     * assets are a release's downloadable files.
+     * </pre>
+     *
+     * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+     */
+    public Builder removeAssets(int index) {
+      copyOnWrite();
+      instance.removeAssets(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeDetail)
   }
   @java.lang.Override
@@ -1987,10 +2276,13 @@ public  final class ForgeDetail extends
             "ops_",
             "viewer_",
             "remote_",
+            "assets_",
+            dev.ironpark.mako.v2.ForgeAsset.class,
           };
           java.lang.String info =
-              "\u0000\n\u0000\u0001\u0001\n\n\u0000\u0004\u0000\u0001\u1009\u0000\u0002\u0208\u0003" +
-              "\u001b\u0004\u001b\u0005\u001b\u0006\u0007\u0007\u0208\b\u021a\t\u0208\n\u0208";
+              "\u0000\u000b\u0000\u0001\u0001\u000b\u000b\u0000\u0005\u0000\u0001\u1009\u0000\u0002" +
+              "\u0208\u0003\u001b\u0004\u001b\u0005\u001b\u0006\u0007\u0007\u0208\b\u021a\t\u0208" +
+              "\n\u0208\u000b\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

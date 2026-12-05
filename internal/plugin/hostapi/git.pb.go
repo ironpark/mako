@@ -253,6 +253,7 @@ const (
 	ForgeItemKind_FORGE_ITEM_KIND_PR          ForgeItemKind = 1
 	ForgeItemKind_FORGE_ITEM_KIND_ISSUE       ForgeItemKind = 2
 	ForgeItemKind_FORGE_ITEM_KIND_RUN         ForgeItemKind = 3
+	ForgeItemKind_FORGE_ITEM_KIND_RELEASE     ForgeItemKind = 4
 )
 
 // Enum value maps for ForgeItemKind.
@@ -262,12 +263,14 @@ var (
 		1: "FORGE_ITEM_KIND_PR",
 		2: "FORGE_ITEM_KIND_ISSUE",
 		3: "FORGE_ITEM_KIND_RUN",
+		4: "FORGE_ITEM_KIND_RELEASE",
 	}
 	ForgeItemKind_value = map[string]int32{
 		"FORGE_ITEM_KIND_UNSPECIFIED": 0,
 		"FORGE_ITEM_KIND_PR":          1,
 		"FORGE_ITEM_KIND_ISSUE":       2,
 		"FORGE_ITEM_KIND_RUN":         3,
+		"FORGE_ITEM_KIND_RELEASE":     4,
 	}
 )
 
@@ -301,19 +304,21 @@ func (ForgeItemKind) EnumDescriptor() ([]byte, []int) {
 type ForgeOperation int32
 
 const (
-	ForgeOperation_FORGE_OPERATION_UNSPECIFIED   ForgeOperation = 0
-	ForgeOperation_FORGE_OPERATION_PR_CREATE     ForgeOperation = 1
-	ForgeOperation_FORGE_OPERATION_PR_CHECKOUT   ForgeOperation = 2
-	ForgeOperation_FORGE_OPERATION_COMMENT       ForgeOperation = 3
-	ForgeOperation_FORGE_OPERATION_REVIEW        ForgeOperation = 4
-	ForgeOperation_FORGE_OPERATION_PR_FETCH      ForgeOperation = 5
-	ForgeOperation_FORGE_OPERATION_RUN_RERUN     ForgeOperation = 6
-	ForgeOperation_FORGE_OPERATION_RUN_CANCEL    ForgeOperation = 7
-	ForgeOperation_FORGE_OPERATION_FILE_VIEWED   ForgeOperation = 8
-	ForgeOperation_FORGE_OPERATION_FILE_UNVIEWED ForgeOperation = 9
-	ForgeOperation_FORGE_OPERATION_PR_BASE       ForgeOperation = 10
-	ForgeOperation_FORGE_OPERATION_PR_MERGE      ForgeOperation = 11
-	ForgeOperation_FORGE_OPERATION_STACK_MERGE   ForgeOperation = 12
+	ForgeOperation_FORGE_OPERATION_UNSPECIFIED    ForgeOperation = 0
+	ForgeOperation_FORGE_OPERATION_PR_CREATE      ForgeOperation = 1
+	ForgeOperation_FORGE_OPERATION_PR_CHECKOUT    ForgeOperation = 2
+	ForgeOperation_FORGE_OPERATION_COMMENT        ForgeOperation = 3
+	ForgeOperation_FORGE_OPERATION_REVIEW         ForgeOperation = 4
+	ForgeOperation_FORGE_OPERATION_PR_FETCH       ForgeOperation = 5
+	ForgeOperation_FORGE_OPERATION_RUN_RERUN      ForgeOperation = 6
+	ForgeOperation_FORGE_OPERATION_RUN_CANCEL     ForgeOperation = 7
+	ForgeOperation_FORGE_OPERATION_FILE_VIEWED    ForgeOperation = 8
+	ForgeOperation_FORGE_OPERATION_FILE_UNVIEWED  ForgeOperation = 9
+	ForgeOperation_FORGE_OPERATION_PR_BASE        ForgeOperation = 10
+	ForgeOperation_FORGE_OPERATION_PR_MERGE       ForgeOperation = 11
+	ForgeOperation_FORGE_OPERATION_STACK_MERGE    ForgeOperation = 12
+	ForgeOperation_FORGE_OPERATION_RELEASE_CREATE ForgeOperation = 13
+	ForgeOperation_FORGE_OPERATION_RELEASE_DELETE ForgeOperation = 14
 )
 
 // Enum value maps for ForgeOperation.
@@ -332,21 +337,25 @@ var (
 		10: "FORGE_OPERATION_PR_BASE",
 		11: "FORGE_OPERATION_PR_MERGE",
 		12: "FORGE_OPERATION_STACK_MERGE",
+		13: "FORGE_OPERATION_RELEASE_CREATE",
+		14: "FORGE_OPERATION_RELEASE_DELETE",
 	}
 	ForgeOperation_value = map[string]int32{
-		"FORGE_OPERATION_UNSPECIFIED":   0,
-		"FORGE_OPERATION_PR_CREATE":     1,
-		"FORGE_OPERATION_PR_CHECKOUT":   2,
-		"FORGE_OPERATION_COMMENT":       3,
-		"FORGE_OPERATION_REVIEW":        4,
-		"FORGE_OPERATION_PR_FETCH":      5,
-		"FORGE_OPERATION_RUN_RERUN":     6,
-		"FORGE_OPERATION_RUN_CANCEL":    7,
-		"FORGE_OPERATION_FILE_VIEWED":   8,
-		"FORGE_OPERATION_FILE_UNVIEWED": 9,
-		"FORGE_OPERATION_PR_BASE":       10,
-		"FORGE_OPERATION_PR_MERGE":      11,
-		"FORGE_OPERATION_STACK_MERGE":   12,
+		"FORGE_OPERATION_UNSPECIFIED":    0,
+		"FORGE_OPERATION_PR_CREATE":      1,
+		"FORGE_OPERATION_PR_CHECKOUT":    2,
+		"FORGE_OPERATION_COMMENT":        3,
+		"FORGE_OPERATION_REVIEW":         4,
+		"FORGE_OPERATION_PR_FETCH":       5,
+		"FORGE_OPERATION_RUN_RERUN":      6,
+		"FORGE_OPERATION_RUN_CANCEL":     7,
+		"FORGE_OPERATION_FILE_VIEWED":    8,
+		"FORGE_OPERATION_FILE_UNVIEWED":  9,
+		"FORGE_OPERATION_PR_BASE":        10,
+		"FORGE_OPERATION_PR_MERGE":       11,
+		"FORGE_OPERATION_STACK_MERGE":    12,
+		"FORGE_OPERATION_RELEASE_CREATE": 13,
+		"FORGE_OPERATION_RELEASE_DELETE": 14,
 	}
 )
 
@@ -3522,8 +3531,18 @@ type ForgeItemEntry struct {
 	Association string `protobuf:"bytes,17,opt,name=association,proto3" json:"association,omitempty"`
 	// started is when a run started, RFC 3339 formatted; "" for the rest, or
 	// when the forge does not tell.
-	Started       string `protobuf:"bytes,18,opt,name=started,proto3" json:"started,omitempty"`
-	RunId         string `protobuf:"bytes,19,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	Started string `protobuf:"bytes,18,opt,name=started,proto3" json:"started,omitempty"`
+	RunId   string `protobuf:"bytes,19,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	// tag is a release's git tag name.
+	Tag string `protobuf:"bytes,20,opt,name=tag,proto3" json:"tag,omitempty"`
+	// prerelease says a release is marked as a pre-release.
+	Prerelease bool `protobuf:"varint,21,opt,name=prerelease,proto3" json:"prerelease,omitempty"`
+	// latest says a release is the repository's latest published release.
+	Latest bool `protobuf:"varint,22,opt,name=latest,proto3" json:"latest,omitempty"`
+	// assets is the number of downloadable files attached to a release.
+	Assets uint32 `protobuf:"varint,23,opt,name=assets,proto3" json:"assets,omitempty"`
+	// release_id is a release's numeric ID formatted as decimal text.
+	ReleaseId     string `protobuf:"bytes,24,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -3691,7 +3710,119 @@ func (x *ForgeItemEntry) GetRunId() string {
 	return ""
 }
 
-// ForgeServiceViewRequest asks for one pull request, issue, or run in full.
+func (x *ForgeItemEntry) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *ForgeItemEntry) GetPrerelease() bool {
+	if x != nil {
+		return x.Prerelease
+	}
+	return false
+}
+
+func (x *ForgeItemEntry) GetLatest() bool {
+	if x != nil {
+		return x.Latest
+	}
+	return false
+}
+
+func (x *ForgeItemEntry) GetAssets() uint32 {
+	if x != nil {
+		return x.Assets
+	}
+	return 0
+}
+
+func (x *ForgeItemEntry) GetReleaseId() string {
+	if x != nil {
+		return x.ReleaseId
+	}
+	return ""
+}
+
+// ForgeAssetEntry is a downloadable file attached to a release.
+type ForgeAssetEntry struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Size          float64                `protobuf:"fixed64,2,opt,name=size,proto3" json:"size,omitempty"`
+	Downloads     float64                `protobuf:"fixed64,3,opt,name=downloads,proto3" json:"downloads,omitempty"`
+	Url           string                 `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
+	ContentType   string                 `protobuf:"bytes,5,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgeAssetEntry) Reset() {
+	*x = ForgeAssetEntry{}
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgeAssetEntry) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgeAssetEntry) ProtoMessage() {}
+
+func (x *ForgeAssetEntry) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgeAssetEntry.ProtoReflect.Descriptor instead.
+func (*ForgeAssetEntry) Descriptor() ([]byte, []int) {
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *ForgeAssetEntry) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ForgeAssetEntry) GetSize() float64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ForgeAssetEntry) GetDownloads() float64 {
+	if x != nil {
+		return x.Downloads
+	}
+	return 0
+}
+
+func (x *ForgeAssetEntry) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *ForgeAssetEntry) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
+// ForgeServiceViewRequest asks for one pull request, issue, run, or release in full.
 type ForgeServiceViewRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Target *GitTarget             `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
@@ -3700,13 +3831,14 @@ type ForgeServiceViewRequest struct {
 	// no_files leaves a pull request's changed files out.
 	NoFiles       bool   `protobuf:"varint,4,opt,name=no_files,json=noFiles,proto3" json:"no_files,omitempty"`
 	RunId         string `protobuf:"bytes,5,opt,name=run_id,json=runId,proto3" json:"run_id,omitempty"`
+	ReleaseId     string `protobuf:"bytes,6,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ForgeServiceViewRequest) Reset() {
 	*x = ForgeServiceViewRequest{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[30]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3718,7 +3850,7 @@ func (x *ForgeServiceViewRequest) String() string {
 func (*ForgeServiceViewRequest) ProtoMessage() {}
 
 func (x *ForgeServiceViewRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[30]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3731,7 +3863,7 @@ func (x *ForgeServiceViewRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceViewRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceViewRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{30}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ForgeServiceViewRequest) GetTarget() *GitTarget {
@@ -3769,7 +3901,14 @@ func (x *ForgeServiceViewRequest) GetRunId() string {
 	return ""
 }
 
-// ForgeServiceViewResponse holds one pull request, issue, or run in full.
+func (x *ForgeServiceViewRequest) GetReleaseId() string {
+	if x != nil {
+		return x.ReleaseId
+	}
+	return ""
+}
+
+// ForgeServiceViewResponse holds one pull request, issue, run, or release in full.
 type ForgeServiceViewResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	Forge *ForgeProvider         `protobuf:"varint,1,opt,name=forge,proto3,enum=mako.plugin.v2.ForgeProvider,oneof" json:"forge,omitempty"`
@@ -3786,15 +3925,17 @@ type ForgeServiceViewResponse struct {
 	Checks []*ForgeCheckEntry `protobuf:"bytes,8,rep,name=checks,proto3" json:"checks,omitempty"`
 	// viewer is the forge account the node reads it as; "" when the forge
 	// does not tell.
-	Viewer        string `protobuf:"bytes,9,opt,name=viewer,proto3" json:"viewer,omitempty"`
-	Remote        string `protobuf:"bytes,10,opt,name=remote,proto3" json:"remote,omitempty"`
+	Viewer string `protobuf:"bytes,9,opt,name=viewer,proto3" json:"viewer,omitempty"`
+	Remote string `protobuf:"bytes,10,opt,name=remote,proto3" json:"remote,omitempty"`
+	// assets are a release's downloadable files.
+	Assets        []*ForgeAssetEntry `protobuf:"bytes,11,rep,name=assets,proto3" json:"assets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ForgeServiceViewResponse) Reset() {
 	*x = ForgeServiceViewResponse{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[31]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3806,7 +3947,7 @@ func (x *ForgeServiceViewResponse) String() string {
 func (*ForgeServiceViewResponse) ProtoMessage() {}
 
 func (x *ForgeServiceViewResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[31]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3819,7 +3960,7 @@ func (x *ForgeServiceViewResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceViewResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceViewResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{31}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *ForgeServiceViewResponse) GetForge() ForgeProvider {
@@ -3892,6 +4033,13 @@ func (x *ForgeServiceViewResponse) GetRemote() string {
 	return ""
 }
 
+func (x *ForgeServiceViewResponse) GetAssets() []*ForgeAssetEntry {
+	if x != nil {
+		return x.Assets
+	}
+	return nil
+}
+
 type ForgeServiceRunRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Target *GitTarget             `protobuf:"bytes,1,opt,name=target,proto3" json:"target,omitempty"`
@@ -3910,6 +4058,8 @@ type ForgeServiceRunRequest struct {
 	//	*ForgeServiceRunRequest_PrBase
 	//	*ForgeServiceRunRequest_PrMerge
 	//	*ForgeServiceRunRequest_StackMerge
+	//	*ForgeServiceRunRequest_ReleaseCreate
+	//	*ForgeServiceRunRequest_ReleaseDelete
 	Op            isForgeServiceRunRequest_Op `protobuf_oneof:"op"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -3917,7 +4067,7 @@ type ForgeServiceRunRequest struct {
 
 func (x *ForgeServiceRunRequest) Reset() {
 	*x = ForgeServiceRunRequest{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[32]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3929,7 +4079,7 @@ func (x *ForgeServiceRunRequest) String() string {
 func (*ForgeServiceRunRequest) ProtoMessage() {}
 
 func (x *ForgeServiceRunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[32]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3942,7 +4092,7 @@ func (x *ForgeServiceRunRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceRunRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceRunRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{32}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *ForgeServiceRunRequest) GetTarget() *GitTarget {
@@ -4074,6 +4224,24 @@ func (x *ForgeServiceRunRequest) GetStackMerge() *ForgeStackMerge {
 	return nil
 }
 
+func (x *ForgeServiceRunRequest) GetReleaseCreate() *ForgeReleaseCreate {
+	if x != nil {
+		if x, ok := x.Op.(*ForgeServiceRunRequest_ReleaseCreate); ok {
+			return x.ReleaseCreate
+		}
+	}
+	return nil
+}
+
+func (x *ForgeServiceRunRequest) GetReleaseDelete() *ForgeReleaseDelete {
+	if x != nil {
+		if x, ok := x.Op.(*ForgeServiceRunRequest_ReleaseDelete); ok {
+			return x.ReleaseDelete
+		}
+	}
+	return nil
+}
+
 type isForgeServiceRunRequest_Op interface {
 	isForgeServiceRunRequest_Op()
 }
@@ -4126,6 +4294,14 @@ type ForgeServiceRunRequest_StackMerge struct {
 	StackMerge *ForgeStackMerge `protobuf:"bytes,14,opt,name=stack_merge,json=stackMerge,proto3,oneof"`
 }
 
+type ForgeServiceRunRequest_ReleaseCreate struct {
+	ReleaseCreate *ForgeReleaseCreate `protobuf:"bytes,15,opt,name=release_create,json=releaseCreate,proto3,oneof"`
+}
+
+type ForgeServiceRunRequest_ReleaseDelete struct {
+	ReleaseDelete *ForgeReleaseDelete `protobuf:"bytes,16,opt,name=release_delete,json=releaseDelete,proto3,oneof"`
+}
+
 func (*ForgeServiceRunRequest_PrCreate) isForgeServiceRunRequest_Op() {}
 
 func (*ForgeServiceRunRequest_PrCheckout) isForgeServiceRunRequest_Op() {}
@@ -4150,6 +4326,10 @@ func (*ForgeServiceRunRequest_PrMerge) isForgeServiceRunRequest_Op() {}
 
 func (*ForgeServiceRunRequest_StackMerge) isForgeServiceRunRequest_Op() {}
 
+func (*ForgeServiceRunRequest_ReleaseCreate) isForgeServiceRunRequest_Op() {}
+
+func (*ForgeServiceRunRequest_ReleaseDelete) isForgeServiceRunRequest_Op() {}
+
 // ForgeServiceDiffRequest asks for a pull request's change.
 type ForgeServiceDiffRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
@@ -4163,7 +4343,7 @@ type ForgeServiceDiffRequest struct {
 
 func (x *ForgeServiceDiffRequest) Reset() {
 	*x = ForgeServiceDiffRequest{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[33]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4175,7 +4355,7 @@ func (x *ForgeServiceDiffRequest) String() string {
 func (*ForgeServiceDiffRequest) ProtoMessage() {}
 
 func (x *ForgeServiceDiffRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[33]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4188,7 +4368,7 @@ func (x *ForgeServiceDiffRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceDiffRequest.ProtoReflect.Descriptor instead.
 func (*ForgeServiceDiffRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{33}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ForgeServiceDiffRequest) GetTarget() *GitTarget {
@@ -4225,7 +4405,7 @@ type ForgeServiceDiffResponse struct {
 
 func (x *ForgeServiceDiffResponse) Reset() {
 	*x = ForgeServiceDiffResponse{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[34]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4237,7 +4417,7 @@ func (x *ForgeServiceDiffResponse) String() string {
 func (*ForgeServiceDiffResponse) ProtoMessage() {}
 
 func (x *ForgeServiceDiffResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[34]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4250,7 +4430,7 @@ func (x *ForgeServiceDiffResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceDiffResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceDiffResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{34}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ForgeServiceDiffResponse) GetDiff() string {
@@ -4276,7 +4456,7 @@ type ForgeServiceRunResponse struct {
 
 func (x *ForgeServiceRunResponse) Reset() {
 	*x = ForgeServiceRunResponse{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[35]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4288,7 +4468,7 @@ func (x *ForgeServiceRunResponse) String() string {
 func (*ForgeServiceRunResponse) ProtoMessage() {}
 
 func (x *ForgeServiceRunResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[35]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4301,7 +4481,7 @@ func (x *ForgeServiceRunResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeServiceRunResponse.ProtoReflect.Descriptor instead.
 func (*ForgeServiceRunResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{35}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *ForgeServiceRunResponse) GetJobId() string {
@@ -4324,7 +4504,7 @@ type AuthenticateRequest struct {
 
 func (x *AuthenticateRequest) Reset() {
 	*x = AuthenticateRequest{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[36]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4336,7 +4516,7 @@ func (x *AuthenticateRequest) String() string {
 func (*AuthenticateRequest) ProtoMessage() {}
 
 func (x *AuthenticateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[36]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4349,7 +4529,7 @@ func (x *AuthenticateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticateRequest.ProtoReflect.Descriptor instead.
 func (*AuthenticateRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{36}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *AuthenticateRequest) GetTarget() *GitTarget {
@@ -4388,7 +4568,7 @@ type AuthenticateResponse struct {
 
 func (x *AuthenticateResponse) Reset() {
 	*x = AuthenticateResponse{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[37]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4400,7 +4580,7 @@ func (x *AuthenticateResponse) String() string {
 func (*AuthenticateResponse) ProtoMessage() {}
 
 func (x *AuthenticateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[37]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4413,7 +4593,7 @@ func (x *AuthenticateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuthenticateResponse.ProtoReflect.Descriptor instead.
 func (*AuthenticateResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{37}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{38}
 }
 
 type ForgePrCreate struct {
@@ -4428,7 +4608,7 @@ type ForgePrCreate struct {
 
 func (x *ForgePrCreate) Reset() {
 	*x = ForgePrCreate{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[38]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4440,7 +4620,7 @@ func (x *ForgePrCreate) String() string {
 func (*ForgePrCreate) ProtoMessage() {}
 
 func (x *ForgePrCreate) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[38]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4453,7 +4633,7 @@ func (x *ForgePrCreate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgePrCreate.ProtoReflect.Descriptor instead.
 func (*ForgePrCreate) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{38}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ForgePrCreate) GetTitle() string {
@@ -4493,7 +4673,7 @@ type ForgePrCheckout struct {
 
 func (x *ForgePrCheckout) Reset() {
 	*x = ForgePrCheckout{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[39]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4505,7 +4685,7 @@ func (x *ForgePrCheckout) String() string {
 func (*ForgePrCheckout) ProtoMessage() {}
 
 func (x *ForgePrCheckout) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[39]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4518,7 +4698,7 @@ func (x *ForgePrCheckout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgePrCheckout.ProtoReflect.Descriptor instead.
 func (*ForgePrCheckout) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{39}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ForgePrCheckout) GetNumber() uint32 {
@@ -4539,7 +4719,7 @@ type ForgeComment struct {
 
 func (x *ForgeComment) Reset() {
 	*x = ForgeComment{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[40]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4551,7 +4731,7 @@ func (x *ForgeComment) String() string {
 func (*ForgeComment) ProtoMessage() {}
 
 func (x *ForgeComment) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[40]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4564,7 +4744,7 @@ func (x *ForgeComment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeComment.ProtoReflect.Descriptor instead.
 func (*ForgeComment) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{40}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *ForgeComment) GetKind() ForgeItemKind {
@@ -4599,7 +4779,7 @@ type ForgeReview struct {
 
 func (x *ForgeReview) Reset() {
 	*x = ForgeReview{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[41]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4611,7 +4791,7 @@ func (x *ForgeReview) String() string {
 func (*ForgeReview) ProtoMessage() {}
 
 func (x *ForgeReview) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[41]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4624,7 +4804,7 @@ func (x *ForgeReview) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeReview.ProtoReflect.Descriptor instead.
 func (*ForgeReview) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{41}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *ForgeReview) GetNumber() uint32 {
@@ -4657,7 +4837,7 @@ type ForgePrFetch struct {
 
 func (x *ForgePrFetch) Reset() {
 	*x = ForgePrFetch{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[42]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4669,7 +4849,7 @@ func (x *ForgePrFetch) String() string {
 func (*ForgePrFetch) ProtoMessage() {}
 
 func (x *ForgePrFetch) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[42]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4682,7 +4862,7 @@ func (x *ForgePrFetch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgePrFetch.ProtoReflect.Descriptor instead.
 func (*ForgePrFetch) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{42}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *ForgePrFetch) GetNumber() uint32 {
@@ -4702,7 +4882,7 @@ type ForgeRunRerun struct {
 
 func (x *ForgeRunRerun) Reset() {
 	*x = ForgeRunRerun{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[43]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4714,7 +4894,7 @@ func (x *ForgeRunRerun) String() string {
 func (*ForgeRunRerun) ProtoMessage() {}
 
 func (x *ForgeRunRerun) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[43]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4727,7 +4907,7 @@ func (x *ForgeRunRerun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeRunRerun.ProtoReflect.Descriptor instead.
 func (*ForgeRunRerun) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{43}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ForgeRunRerun) GetRunId() string {
@@ -4753,7 +4933,7 @@ type ForgeRunCancel struct {
 
 func (x *ForgeRunCancel) Reset() {
 	*x = ForgeRunCancel{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[44]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4765,7 +4945,7 @@ func (x *ForgeRunCancel) String() string {
 func (*ForgeRunCancel) ProtoMessage() {}
 
 func (x *ForgeRunCancel) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[44]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4778,7 +4958,7 @@ func (x *ForgeRunCancel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeRunCancel.ProtoReflect.Descriptor instead.
 func (*ForgeRunCancel) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{44}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ForgeRunCancel) GetRunId() string {
@@ -4798,7 +4978,7 @@ type ForgeFileViewed struct {
 
 func (x *ForgeFileViewed) Reset() {
 	*x = ForgeFileViewed{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[45]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4810,7 +4990,7 @@ func (x *ForgeFileViewed) String() string {
 func (*ForgeFileViewed) ProtoMessage() {}
 
 func (x *ForgeFileViewed) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[45]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4823,7 +5003,7 @@ func (x *ForgeFileViewed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeFileViewed.ProtoReflect.Descriptor instead.
 func (*ForgeFileViewed) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{45}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ForgeFileViewed) GetNumber() uint32 {
@@ -4850,7 +5030,7 @@ type ForgeFileUnviewed struct {
 
 func (x *ForgeFileUnviewed) Reset() {
 	*x = ForgeFileUnviewed{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[46]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4862,7 +5042,7 @@ func (x *ForgeFileUnviewed) String() string {
 func (*ForgeFileUnviewed) ProtoMessage() {}
 
 func (x *ForgeFileUnviewed) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[46]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4875,7 +5055,7 @@ func (x *ForgeFileUnviewed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeFileUnviewed.ProtoReflect.Descriptor instead.
 func (*ForgeFileUnviewed) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{46}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ForgeFileUnviewed) GetNumber() uint32 {
@@ -4902,7 +5082,7 @@ type ForgePrBase struct {
 
 func (x *ForgePrBase) Reset() {
 	*x = ForgePrBase{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[47]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4914,7 +5094,7 @@ func (x *ForgePrBase) String() string {
 func (*ForgePrBase) ProtoMessage() {}
 
 func (x *ForgePrBase) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[47]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4927,7 +5107,7 @@ func (x *ForgePrBase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgePrBase.ProtoReflect.Descriptor instead.
 func (*ForgePrBase) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{47}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *ForgePrBase) GetNumber() uint32 {
@@ -4955,7 +5135,7 @@ type ForgePrMerge struct {
 
 func (x *ForgePrMerge) Reset() {
 	*x = ForgePrMerge{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[48]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4967,7 +5147,7 @@ func (x *ForgePrMerge) String() string {
 func (*ForgePrMerge) ProtoMessage() {}
 
 func (x *ForgePrMerge) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[48]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4980,7 +5160,7 @@ func (x *ForgePrMerge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgePrMerge.ProtoReflect.Descriptor instead.
 func (*ForgePrMerge) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{48}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *ForgePrMerge) GetNumber() uint32 {
@@ -5016,7 +5196,7 @@ type ForgeStackMerge struct {
 
 func (x *ForgeStackMerge) Reset() {
 	*x = ForgeStackMerge{}
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[49]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5028,7 +5208,7 @@ func (x *ForgeStackMerge) String() string {
 func (*ForgeStackMerge) ProtoMessage() {}
 
 func (x *ForgeStackMerge) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_git_proto_msgTypes[49]
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5041,7 +5221,7 @@ func (x *ForgeStackMerge) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeStackMerge.ProtoReflect.Descriptor instead.
 func (*ForgeStackMerge) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{49}
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *ForgeStackMerge) GetNumbers() []uint32 {
@@ -5070,6 +5250,142 @@ func (x *ForgeStackMerge) GetMethod() MergeMethod {
 		return x.Method
 	}
 	return MergeMethod_MERGE_METHOD_UNSPECIFIED
+}
+
+type ForgeReleaseCreate struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Tag           string                 `protobuf:"bytes,1,opt,name=tag,proto3" json:"tag,omitempty"`
+	Target        string                 `protobuf:"bytes,2,opt,name=target,proto3" json:"target,omitempty"`
+	Title         string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
+	Body          string                 `protobuf:"bytes,4,opt,name=body,proto3" json:"body,omitempty"`
+	Draft         bool                   `protobuf:"varint,5,opt,name=draft,proto3" json:"draft,omitempty"`
+	Prerelease    bool                   `protobuf:"varint,6,opt,name=prerelease,proto3" json:"prerelease,omitempty"`
+	GenerateNotes bool                   `protobuf:"varint,7,opt,name=generate_notes,json=generateNotes,proto3" json:"generate_notes,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgeReleaseCreate) Reset() {
+	*x = ForgeReleaseCreate{}
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgeReleaseCreate) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgeReleaseCreate) ProtoMessage() {}
+
+func (x *ForgeReleaseCreate) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgeReleaseCreate.ProtoReflect.Descriptor instead.
+func (*ForgeReleaseCreate) Descriptor() ([]byte, []int) {
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{51}
+}
+
+func (x *ForgeReleaseCreate) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *ForgeReleaseCreate) GetTarget() string {
+	if x != nil {
+		return x.Target
+	}
+	return ""
+}
+
+func (x *ForgeReleaseCreate) GetTitle() string {
+	if x != nil {
+		return x.Title
+	}
+	return ""
+}
+
+func (x *ForgeReleaseCreate) GetBody() string {
+	if x != nil {
+		return x.Body
+	}
+	return ""
+}
+
+func (x *ForgeReleaseCreate) GetDraft() bool {
+	if x != nil {
+		return x.Draft
+	}
+	return false
+}
+
+func (x *ForgeReleaseCreate) GetPrerelease() bool {
+	if x != nil {
+		return x.Prerelease
+	}
+	return false
+}
+
+func (x *ForgeReleaseCreate) GetGenerateNotes() bool {
+	if x != nil {
+		return x.GenerateNotes
+	}
+	return false
+}
+
+type ForgeReleaseDelete struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ReleaseId     string                 `protobuf:"bytes,1,opt,name=release_id,json=releaseId,proto3" json:"release_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgeReleaseDelete) Reset() {
+	*x = ForgeReleaseDelete{}
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgeReleaseDelete) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgeReleaseDelete) ProtoMessage() {}
+
+func (x *ForgeReleaseDelete) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_plugin_v2_git_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgeReleaseDelete.ProtoReflect.Descriptor instead.
+func (*ForgeReleaseDelete) Descriptor() ([]byte, []int) {
+	return file_mako_plugin_v2_git_proto_rawDescGZIP(), []int{52}
+}
+
+func (x *ForgeReleaseDelete) GetReleaseId() string {
+	if x != nil {
+		return x.ReleaseId
+	}
+	return ""
 }
 
 var File_mako_plugin_v2_git_proto protoreflect.FileDescriptor
@@ -5329,7 +5645,7 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\x05forge\x18\x01 \x01(\x0e2\x1d.mako.plugin.v2.ForgeProviderH\x00R\x05forge\x88\x01\x01\x120\n" +
 	"\x03ops\x18\x02 \x03(\x0e2\x1e.mako.plugin.v2.ForgeOperationR\x03ops\x124\n" +
 	"\x05items\x18\x03 \x03(\v2\x1e.mako.plugin.v2.ForgeItemEntryR\x05itemsB\b\n" +
-	"\x06_forge\"\xed\x03\n" +
+	"\x06_forge\"\xee\x04\n" +
 	"\x0eForgeItemEntry\x121\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1d.mako.plugin.v2.ForgeItemKindR\x04kind\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\rR\x06number\x12\x14\n" +
@@ -5350,13 +5666,29 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\x04fork\x18\x10 \x01(\bR\x04fork\x12 \n" +
 	"\vassociation\x18\x11 \x01(\tR\vassociation\x12\x18\n" +
 	"\astarted\x18\x12 \x01(\tR\astarted\x12\x15\n" +
-	"\x06run_id\x18\x13 \x01(\tR\x05runId\"\xc9\x01\n" +
+	"\x06run_id\x18\x13 \x01(\tR\x05runId\x12\x10\n" +
+	"\x03tag\x18\x14 \x01(\tR\x03tag\x12\x1e\n" +
+	"\n" +
+	"prerelease\x18\x15 \x01(\bR\n" +
+	"prerelease\x12\x16\n" +
+	"\x06latest\x18\x16 \x01(\bR\x06latest\x12\x16\n" +
+	"\x06assets\x18\x17 \x01(\rR\x06assets\x12\x1d\n" +
+	"\n" +
+	"release_id\x18\x18 \x01(\tR\treleaseId\"\x8c\x01\n" +
+	"\x0fForgeAssetEntry\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x01R\x04size\x12\x1c\n" +
+	"\tdownloads\x18\x03 \x01(\x01R\tdownloads\x12\x10\n" +
+	"\x03url\x18\x04 \x01(\tR\x03url\x12!\n" +
+	"\fcontent_type\x18\x05 \x01(\tR\vcontentType\"\xe8\x01\n" +
 	"\x17ForgeServiceViewRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v2.GitTargetR\x06target\x121\n" +
 	"\x04kind\x18\x02 \x01(\x0e2\x1d.mako.plugin.v2.ForgeItemKindR\x04kind\x12\x16\n" +
 	"\x06number\x18\x03 \x01(\rR\x06number\x12\x19\n" +
 	"\bno_files\x18\x04 \x01(\bR\anoFiles\x12\x15\n" +
-	"\x06run_id\x18\x05 \x01(\tR\x05runId\"\xc8\x03\n" +
+	"\x06run_id\x18\x05 \x01(\tR\x05runId\x12\x1d\n" +
+	"\n" +
+	"release_id\x18\x06 \x01(\tR\treleaseId\"\x81\x04\n" +
 	"\x18ForgeServiceViewResponse\x128\n" +
 	"\x05forge\x18\x01 \x01(\x0e2\x1d.mako.plugin.v2.ForgeProviderH\x00R\x05forge\x88\x01\x01\x120\n" +
 	"\x03ops\x18\x02 \x03(\x0e2\x1e.mako.plugin.v2.ForgeOperationR\x03ops\x12\x12\n" +
@@ -5368,8 +5700,9 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\x06checks\x18\b \x03(\v2\x1f.mako.plugin.v2.ForgeCheckEntryR\x06checks\x12\x16\n" +
 	"\x06viewer\x18\t \x01(\tR\x06viewer\x12\x16\n" +
 	"\x06remote\x18\n" +
-	" \x01(\tR\x06remoteB\b\n" +
-	"\x06_forge\"\xd5\x06\n" +
+	" \x01(\tR\x06remote\x127\n" +
+	"\x06assets\x18\v \x03(\v2\x1f.mako.plugin.v2.ForgeAssetEntryR\x06assetsB\b\n" +
+	"\x06_forge\"\xef\a\n" +
 	"\x16ForgeServiceRunRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v2.GitTargetR\x06target\x12\x10\n" +
 	"\x03tag\x18\x02 \x01(\tR\x03tag\x12<\n" +
@@ -5389,7 +5722,9 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\apr_base\x18\f \x01(\v2\x1b.mako.plugin.v2.ForgePrBaseH\x00R\x06prBase\x129\n" +
 	"\bpr_merge\x18\r \x01(\v2\x1c.mako.plugin.v2.ForgePrMergeH\x00R\aprMerge\x12B\n" +
 	"\vstack_merge\x18\x0e \x01(\v2\x1f.mako.plugin.v2.ForgeStackMergeH\x00R\n" +
-	"stackMergeB\x04\n" +
+	"stackMerge\x12K\n" +
+	"\x0erelease_create\x18\x0f \x01(\v2\".mako.plugin.v2.ForgeReleaseCreateH\x00R\rreleaseCreate\x12K\n" +
+	"\x0erelease_delete\x18\x10 \x01(\v2\".mako.plugin.v2.ForgeReleaseDeleteH\x00R\rreleaseDeleteB\x04\n" +
 	"\x02op\"v\n" +
 	"\x17ForgeServiceDiffRequest\x121\n" +
 	"\x06target\x18\x01 \x01(\v2\x19.mako.plugin.v2.GitTargetR\x06target\x12\x16\n" +
@@ -5445,7 +5780,20 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\anumbers\x18\x01 \x03(\rR\anumbers\x12\x12\n" +
 	"\x04base\x18\x02 \x01(\tR\x04base\x12\x14\n" +
 	"\x05heads\x18\x03 \x03(\tR\x05heads\x123\n" +
-	"\x06method\x18\x04 \x01(\x0e2\x1b.mako.plugin.v2.MergeMethodR\x06method*\xfe\x05\n" +
+	"\x06method\x18\x04 \x01(\x0e2\x1b.mako.plugin.v2.MergeMethodR\x06method\"\xc5\x01\n" +
+	"\x12ForgeReleaseCreate\x12\x10\n" +
+	"\x03tag\x18\x01 \x01(\tR\x03tag\x12\x16\n" +
+	"\x06target\x18\x02 \x01(\tR\x06target\x12\x14\n" +
+	"\x05title\x18\x03 \x01(\tR\x05title\x12\x12\n" +
+	"\x04body\x18\x04 \x01(\tR\x04body\x12\x14\n" +
+	"\x05draft\x18\x05 \x01(\bR\x05draft\x12\x1e\n" +
+	"\n" +
+	"prerelease\x18\x06 \x01(\bR\n" +
+	"prerelease\x12%\n" +
+	"\x0egenerate_notes\x18\a \x01(\bR\rgenerateNotes\"3\n" +
+	"\x12ForgeReleaseDelete\x12\x1d\n" +
+	"\n" +
+	"release_id\x18\x01 \x01(\tR\treleaseId*\xfe\x05\n" +
 	"\fGitOperation\x12\x1d\n" +
 	"\x19GIT_OPERATION_UNSPECIFIED\x10\x00\x12\x18\n" +
 	"\x14GIT_OPERATION_COMMIT\x10\x01\x12\x16\n" +
@@ -5484,12 +5832,13 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\tDraftKind\x12\x1a\n" +
 	"\x16DRAFT_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11DRAFT_KIND_COMMIT\x10\x01\x12\x11\n" +
-	"\rDRAFT_KIND_PR\x10\x02*|\n" +
+	"\rDRAFT_KIND_PR\x10\x02*\x99\x01\n" +
 	"\rForgeItemKind\x12\x1f\n" +
 	"\x1bFORGE_ITEM_KIND_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12FORGE_ITEM_KIND_PR\x10\x01\x12\x19\n" +
 	"\x15FORGE_ITEM_KIND_ISSUE\x10\x02\x12\x17\n" +
-	"\x13FORGE_ITEM_KIND_RUN\x10\x03*\xa7\x03\n" +
+	"\x13FORGE_ITEM_KIND_RUN\x10\x03\x12\x1b\n" +
+	"\x17FORGE_ITEM_KIND_RELEASE\x10\x04*\xef\x03\n" +
 	"\x0eForgeOperation\x12\x1f\n" +
 	"\x1bFORGE_OPERATION_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19FORGE_OPERATION_PR_CREATE\x10\x01\x12\x1f\n" +
@@ -5504,7 +5853,9 @@ const file_mako_plugin_v2_git_proto_rawDesc = "" +
 	"\x17FORGE_OPERATION_PR_BASE\x10\n" +
 	"\x12\x1c\n" +
 	"\x18FORGE_OPERATION_PR_MERGE\x10\v\x12\x1f\n" +
-	"\x1bFORGE_OPERATION_STACK_MERGE\x10\f*\x86\x01\n" +
+	"\x1bFORGE_OPERATION_STACK_MERGE\x10\f\x12\"\n" +
+	"\x1eFORGE_OPERATION_RELEASE_CREATE\x10\r\x12\"\n" +
+	"\x1eFORGE_OPERATION_RELEASE_DELETE\x10\x0e*\x86\x01\n" +
 	"\fReviewAction\x12\x1d\n" +
 	"\x19REVIEW_ACTION_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15REVIEW_ACTION_APPROVE\x10\x01\x12!\n" +
@@ -5586,7 +5937,7 @@ func file_mako_plugin_v2_git_proto_rawDescGZIP() []byte {
 }
 
 var file_mako_plugin_v2_git_proto_enumTypes = make([]protoimpl.EnumInfo, 13)
-var file_mako_plugin_v2_git_proto_msgTypes = make([]protoimpl.MessageInfo, 50)
+var file_mako_plugin_v2_git_proto_msgTypes = make([]protoimpl.MessageInfo, 53)
 var file_mako_plugin_v2_git_proto_goTypes = []any{
 	(GitOperation)(0),                             // 0: mako.plugin.v2.GitOperation
 	(DiffScope)(0),                                // 1: mako.plugin.v2.DiffScope
@@ -5631,26 +5982,29 @@ var file_mako_plugin_v2_git_proto_goTypes = []any{
 	(*ForgeServiceListRequest)(nil),               // 40: mako.plugin.v2.ForgeServiceListRequest
 	(*ForgeServiceListResponse)(nil),              // 41: mako.plugin.v2.ForgeServiceListResponse
 	(*ForgeItemEntry)(nil),                        // 42: mako.plugin.v2.ForgeItemEntry
-	(*ForgeServiceViewRequest)(nil),               // 43: mako.plugin.v2.ForgeServiceViewRequest
-	(*ForgeServiceViewResponse)(nil),              // 44: mako.plugin.v2.ForgeServiceViewResponse
-	(*ForgeServiceRunRequest)(nil),                // 45: mako.plugin.v2.ForgeServiceRunRequest
-	(*ForgeServiceDiffRequest)(nil),               // 46: mako.plugin.v2.ForgeServiceDiffRequest
-	(*ForgeServiceDiffResponse)(nil),              // 47: mako.plugin.v2.ForgeServiceDiffResponse
-	(*ForgeServiceRunResponse)(nil),               // 48: mako.plugin.v2.ForgeServiceRunResponse
-	(*AuthenticateRequest)(nil),                   // 49: mako.plugin.v2.AuthenticateRequest
-	(*AuthenticateResponse)(nil),                  // 50: mako.plugin.v2.AuthenticateResponse
-	(*ForgePrCreate)(nil),                         // 51: mako.plugin.v2.ForgePrCreate
-	(*ForgePrCheckout)(nil),                       // 52: mako.plugin.v2.ForgePrCheckout
-	(*ForgeComment)(nil),                          // 53: mako.plugin.v2.ForgeComment
-	(*ForgeReview)(nil),                           // 54: mako.plugin.v2.ForgeReview
-	(*ForgePrFetch)(nil),                          // 55: mako.plugin.v2.ForgePrFetch
-	(*ForgeRunRerun)(nil),                         // 56: mako.plugin.v2.ForgeRunRerun
-	(*ForgeRunCancel)(nil),                        // 57: mako.plugin.v2.ForgeRunCancel
-	(*ForgeFileViewed)(nil),                       // 58: mako.plugin.v2.ForgeFileViewed
-	(*ForgeFileUnviewed)(nil),                     // 59: mako.plugin.v2.ForgeFileUnviewed
-	(*ForgePrBase)(nil),                           // 60: mako.plugin.v2.ForgePrBase
-	(*ForgePrMerge)(nil),                          // 61: mako.plugin.v2.ForgePrMerge
-	(*ForgeStackMerge)(nil),                       // 62: mako.plugin.v2.ForgeStackMerge
+	(*ForgeAssetEntry)(nil),                       // 43: mako.plugin.v2.ForgeAssetEntry
+	(*ForgeServiceViewRequest)(nil),               // 44: mako.plugin.v2.ForgeServiceViewRequest
+	(*ForgeServiceViewResponse)(nil),              // 45: mako.plugin.v2.ForgeServiceViewResponse
+	(*ForgeServiceRunRequest)(nil),                // 46: mako.plugin.v2.ForgeServiceRunRequest
+	(*ForgeServiceDiffRequest)(nil),               // 47: mako.plugin.v2.ForgeServiceDiffRequest
+	(*ForgeServiceDiffResponse)(nil),              // 48: mako.plugin.v2.ForgeServiceDiffResponse
+	(*ForgeServiceRunResponse)(nil),               // 49: mako.plugin.v2.ForgeServiceRunResponse
+	(*AuthenticateRequest)(nil),                   // 50: mako.plugin.v2.AuthenticateRequest
+	(*AuthenticateResponse)(nil),                  // 51: mako.plugin.v2.AuthenticateResponse
+	(*ForgePrCreate)(nil),                         // 52: mako.plugin.v2.ForgePrCreate
+	(*ForgePrCheckout)(nil),                       // 53: mako.plugin.v2.ForgePrCheckout
+	(*ForgeComment)(nil),                          // 54: mako.plugin.v2.ForgeComment
+	(*ForgeReview)(nil),                           // 55: mako.plugin.v2.ForgeReview
+	(*ForgePrFetch)(nil),                          // 56: mako.plugin.v2.ForgePrFetch
+	(*ForgeRunRerun)(nil),                         // 57: mako.plugin.v2.ForgeRunRerun
+	(*ForgeRunCancel)(nil),                        // 58: mako.plugin.v2.ForgeRunCancel
+	(*ForgeFileViewed)(nil),                       // 59: mako.plugin.v2.ForgeFileViewed
+	(*ForgeFileUnviewed)(nil),                     // 60: mako.plugin.v2.ForgeFileUnviewed
+	(*ForgePrBase)(nil),                           // 61: mako.plugin.v2.ForgePrBase
+	(*ForgePrMerge)(nil),                          // 62: mako.plugin.v2.ForgePrMerge
+	(*ForgeStackMerge)(nil),                       // 63: mako.plugin.v2.ForgeStackMerge
+	(*ForgeReleaseCreate)(nil),                    // 64: mako.plugin.v2.ForgeReleaseCreate
+	(*ForgeReleaseDelete)(nil),                    // 65: mako.plugin.v2.ForgeReleaseDelete
 }
 var file_mako_plugin_v2_git_proto_depIdxs = []int32{
 	13, // 0: mako.plugin.v2.GitServiceStatusRequest.target:type_name -> mako.plugin.v2.GitTarget
@@ -5700,58 +6054,61 @@ var file_mako_plugin_v2_git_proto_depIdxs = []int32{
 	37, // 44: mako.plugin.v2.ForgeServiceViewResponse.comments:type_name -> mako.plugin.v2.ForgeCommentEntry
 	16, // 45: mako.plugin.v2.ForgeServiceViewResponse.files:type_name -> mako.plugin.v2.GitFileEntry
 	35, // 46: mako.plugin.v2.ForgeServiceViewResponse.checks:type_name -> mako.plugin.v2.ForgeCheckEntry
-	13, // 47: mako.plugin.v2.ForgeServiceRunRequest.target:type_name -> mako.plugin.v2.GitTarget
-	51, // 48: mako.plugin.v2.ForgeServiceRunRequest.pr_create:type_name -> mako.plugin.v2.ForgePrCreate
-	52, // 49: mako.plugin.v2.ForgeServiceRunRequest.pr_checkout:type_name -> mako.plugin.v2.ForgePrCheckout
-	53, // 50: mako.plugin.v2.ForgeServiceRunRequest.comment:type_name -> mako.plugin.v2.ForgeComment
-	54, // 51: mako.plugin.v2.ForgeServiceRunRequest.review:type_name -> mako.plugin.v2.ForgeReview
-	55, // 52: mako.plugin.v2.ForgeServiceRunRequest.pr_fetch:type_name -> mako.plugin.v2.ForgePrFetch
-	56, // 53: mako.plugin.v2.ForgeServiceRunRequest.run_rerun:type_name -> mako.plugin.v2.ForgeRunRerun
-	57, // 54: mako.plugin.v2.ForgeServiceRunRequest.run_cancel:type_name -> mako.plugin.v2.ForgeRunCancel
-	58, // 55: mako.plugin.v2.ForgeServiceRunRequest.file_viewed:type_name -> mako.plugin.v2.ForgeFileViewed
-	59, // 56: mako.plugin.v2.ForgeServiceRunRequest.file_unviewed:type_name -> mako.plugin.v2.ForgeFileUnviewed
-	60, // 57: mako.plugin.v2.ForgeServiceRunRequest.pr_base:type_name -> mako.plugin.v2.ForgePrBase
-	61, // 58: mako.plugin.v2.ForgeServiceRunRequest.pr_merge:type_name -> mako.plugin.v2.ForgePrMerge
-	62, // 59: mako.plugin.v2.ForgeServiceRunRequest.stack_merge:type_name -> mako.plugin.v2.ForgeStackMerge
-	13, // 60: mako.plugin.v2.ForgeServiceDiffRequest.target:type_name -> mako.plugin.v2.GitTarget
-	13, // 61: mako.plugin.v2.AuthenticateRequest.target:type_name -> mako.plugin.v2.GitTarget
-	3,  // 62: mako.plugin.v2.ForgeComment.kind:type_name -> mako.plugin.v2.ForgeItemKind
-	5,  // 63: mako.plugin.v2.ForgeReview.review:type_name -> mako.plugin.v2.ReviewAction
-	6,  // 64: mako.plugin.v2.ForgePrMerge.method:type_name -> mako.plugin.v2.MergeMethod
-	6,  // 65: mako.plugin.v2.ForgeStackMerge.method:type_name -> mako.plugin.v2.MergeMethod
-	14, // 66: mako.plugin.v2.GitService.Status:input_type -> mako.plugin.v2.GitServiceStatusRequest
-	19, // 67: mako.plugin.v2.GitService.ScopedChanges:input_type -> mako.plugin.v2.GitServiceScopedChangesRequest
-	21, // 68: mako.plugin.v2.GitService.History:input_type -> mako.plugin.v2.GitServiceHistoryRequest
-	24, // 69: mako.plugin.v2.GitService.ShowCommit:input_type -> mako.plugin.v2.GitServiceShowCommitRequest
-	26, // 70: mako.plugin.v2.GitService.Run:input_type -> mako.plugin.v2.GitServiceRunRequest
-	49, // 71: mako.plugin.v2.GitService.Authenticate:input_type -> mako.plugin.v2.AuthenticateRequest
-	28, // 72: mako.plugin.v2.GitService.DraftText:input_type -> mako.plugin.v2.GitServiceDraftTextRequest
-	30, // 73: mako.plugin.v2.ForgeService.BranchStatus:input_type -> mako.plugin.v2.ForgeServiceBranchStatusRequest
-	33, // 74: mako.plugin.v2.ForgeService.PullRequestDetail:input_type -> mako.plugin.v2.ForgeServicePullRequestDetailRequest
-	38, // 75: mako.plugin.v2.ForgeService.FailedLogs:input_type -> mako.plugin.v2.ForgeServiceFailedLogsRequest
-	40, // 76: mako.plugin.v2.ForgeService.List:input_type -> mako.plugin.v2.ForgeServiceListRequest
-	43, // 77: mako.plugin.v2.ForgeService.View:input_type -> mako.plugin.v2.ForgeServiceViewRequest
-	45, // 78: mako.plugin.v2.ForgeService.Run:input_type -> mako.plugin.v2.ForgeServiceRunRequest
-	46, // 79: mako.plugin.v2.ForgeService.Diff:input_type -> mako.plugin.v2.ForgeServiceDiffRequest
-	15, // 80: mako.plugin.v2.GitService.Status:output_type -> mako.plugin.v2.GitServiceStatusResponse
-	20, // 81: mako.plugin.v2.GitService.ScopedChanges:output_type -> mako.plugin.v2.GitServiceScopedChangesResponse
-	22, // 82: mako.plugin.v2.GitService.History:output_type -> mako.plugin.v2.GitServiceHistoryResponse
-	25, // 83: mako.plugin.v2.GitService.ShowCommit:output_type -> mako.plugin.v2.GitServiceShowCommitResponse
-	27, // 84: mako.plugin.v2.GitService.Run:output_type -> mako.plugin.v2.GitServiceRunResponse
-	50, // 85: mako.plugin.v2.GitService.Authenticate:output_type -> mako.plugin.v2.AuthenticateResponse
-	29, // 86: mako.plugin.v2.GitService.DraftText:output_type -> mako.plugin.v2.GitServiceDraftTextResponse
-	31, // 87: mako.plugin.v2.ForgeService.BranchStatus:output_type -> mako.plugin.v2.ForgeServiceBranchStatusResponse
-	34, // 88: mako.plugin.v2.ForgeService.PullRequestDetail:output_type -> mako.plugin.v2.ForgeServicePullRequestDetailResponse
-	39, // 89: mako.plugin.v2.ForgeService.FailedLogs:output_type -> mako.plugin.v2.ForgeServiceFailedLogsResponse
-	41, // 90: mako.plugin.v2.ForgeService.List:output_type -> mako.plugin.v2.ForgeServiceListResponse
-	44, // 91: mako.plugin.v2.ForgeService.View:output_type -> mako.plugin.v2.ForgeServiceViewResponse
-	48, // 92: mako.plugin.v2.ForgeService.Run:output_type -> mako.plugin.v2.ForgeServiceRunResponse
-	47, // 93: mako.plugin.v2.ForgeService.Diff:output_type -> mako.plugin.v2.ForgeServiceDiffResponse
-	80, // [80:94] is the sub-list for method output_type
-	66, // [66:80] is the sub-list for method input_type
-	66, // [66:66] is the sub-list for extension type_name
-	66, // [66:66] is the sub-list for extension extendee
-	0,  // [0:66] is the sub-list for field type_name
+	43, // 47: mako.plugin.v2.ForgeServiceViewResponse.assets:type_name -> mako.plugin.v2.ForgeAssetEntry
+	13, // 48: mako.plugin.v2.ForgeServiceRunRequest.target:type_name -> mako.plugin.v2.GitTarget
+	52, // 49: mako.plugin.v2.ForgeServiceRunRequest.pr_create:type_name -> mako.plugin.v2.ForgePrCreate
+	53, // 50: mako.plugin.v2.ForgeServiceRunRequest.pr_checkout:type_name -> mako.plugin.v2.ForgePrCheckout
+	54, // 51: mako.plugin.v2.ForgeServiceRunRequest.comment:type_name -> mako.plugin.v2.ForgeComment
+	55, // 52: mako.plugin.v2.ForgeServiceRunRequest.review:type_name -> mako.plugin.v2.ForgeReview
+	56, // 53: mako.plugin.v2.ForgeServiceRunRequest.pr_fetch:type_name -> mako.plugin.v2.ForgePrFetch
+	57, // 54: mako.plugin.v2.ForgeServiceRunRequest.run_rerun:type_name -> mako.plugin.v2.ForgeRunRerun
+	58, // 55: mako.plugin.v2.ForgeServiceRunRequest.run_cancel:type_name -> mako.plugin.v2.ForgeRunCancel
+	59, // 56: mako.plugin.v2.ForgeServiceRunRequest.file_viewed:type_name -> mako.plugin.v2.ForgeFileViewed
+	60, // 57: mako.plugin.v2.ForgeServiceRunRequest.file_unviewed:type_name -> mako.plugin.v2.ForgeFileUnviewed
+	61, // 58: mako.plugin.v2.ForgeServiceRunRequest.pr_base:type_name -> mako.plugin.v2.ForgePrBase
+	62, // 59: mako.plugin.v2.ForgeServiceRunRequest.pr_merge:type_name -> mako.plugin.v2.ForgePrMerge
+	63, // 60: mako.plugin.v2.ForgeServiceRunRequest.stack_merge:type_name -> mako.plugin.v2.ForgeStackMerge
+	64, // 61: mako.plugin.v2.ForgeServiceRunRequest.release_create:type_name -> mako.plugin.v2.ForgeReleaseCreate
+	65, // 62: mako.plugin.v2.ForgeServiceRunRequest.release_delete:type_name -> mako.plugin.v2.ForgeReleaseDelete
+	13, // 63: mako.plugin.v2.ForgeServiceDiffRequest.target:type_name -> mako.plugin.v2.GitTarget
+	13, // 64: mako.plugin.v2.AuthenticateRequest.target:type_name -> mako.plugin.v2.GitTarget
+	3,  // 65: mako.plugin.v2.ForgeComment.kind:type_name -> mako.plugin.v2.ForgeItemKind
+	5,  // 66: mako.plugin.v2.ForgeReview.review:type_name -> mako.plugin.v2.ReviewAction
+	6,  // 67: mako.plugin.v2.ForgePrMerge.method:type_name -> mako.plugin.v2.MergeMethod
+	6,  // 68: mako.plugin.v2.ForgeStackMerge.method:type_name -> mako.plugin.v2.MergeMethod
+	14, // 69: mako.plugin.v2.GitService.Status:input_type -> mako.plugin.v2.GitServiceStatusRequest
+	19, // 70: mako.plugin.v2.GitService.ScopedChanges:input_type -> mako.plugin.v2.GitServiceScopedChangesRequest
+	21, // 71: mako.plugin.v2.GitService.History:input_type -> mako.plugin.v2.GitServiceHistoryRequest
+	24, // 72: mako.plugin.v2.GitService.ShowCommit:input_type -> mako.plugin.v2.GitServiceShowCommitRequest
+	26, // 73: mako.plugin.v2.GitService.Run:input_type -> mako.plugin.v2.GitServiceRunRequest
+	50, // 74: mako.plugin.v2.GitService.Authenticate:input_type -> mako.plugin.v2.AuthenticateRequest
+	28, // 75: mako.plugin.v2.GitService.DraftText:input_type -> mako.plugin.v2.GitServiceDraftTextRequest
+	30, // 76: mako.plugin.v2.ForgeService.BranchStatus:input_type -> mako.plugin.v2.ForgeServiceBranchStatusRequest
+	33, // 77: mako.plugin.v2.ForgeService.PullRequestDetail:input_type -> mako.plugin.v2.ForgeServicePullRequestDetailRequest
+	38, // 78: mako.plugin.v2.ForgeService.FailedLogs:input_type -> mako.plugin.v2.ForgeServiceFailedLogsRequest
+	40, // 79: mako.plugin.v2.ForgeService.List:input_type -> mako.plugin.v2.ForgeServiceListRequest
+	44, // 80: mako.plugin.v2.ForgeService.View:input_type -> mako.plugin.v2.ForgeServiceViewRequest
+	46, // 81: mako.plugin.v2.ForgeService.Run:input_type -> mako.plugin.v2.ForgeServiceRunRequest
+	47, // 82: mako.plugin.v2.ForgeService.Diff:input_type -> mako.plugin.v2.ForgeServiceDiffRequest
+	15, // 83: mako.plugin.v2.GitService.Status:output_type -> mako.plugin.v2.GitServiceStatusResponse
+	20, // 84: mako.plugin.v2.GitService.ScopedChanges:output_type -> mako.plugin.v2.GitServiceScopedChangesResponse
+	22, // 85: mako.plugin.v2.GitService.History:output_type -> mako.plugin.v2.GitServiceHistoryResponse
+	25, // 86: mako.plugin.v2.GitService.ShowCommit:output_type -> mako.plugin.v2.GitServiceShowCommitResponse
+	27, // 87: mako.plugin.v2.GitService.Run:output_type -> mako.plugin.v2.GitServiceRunResponse
+	51, // 88: mako.plugin.v2.GitService.Authenticate:output_type -> mako.plugin.v2.AuthenticateResponse
+	29, // 89: mako.plugin.v2.GitService.DraftText:output_type -> mako.plugin.v2.GitServiceDraftTextResponse
+	31, // 90: mako.plugin.v2.ForgeService.BranchStatus:output_type -> mako.plugin.v2.ForgeServiceBranchStatusResponse
+	34, // 91: mako.plugin.v2.ForgeService.PullRequestDetail:output_type -> mako.plugin.v2.ForgeServicePullRequestDetailResponse
+	39, // 92: mako.plugin.v2.ForgeService.FailedLogs:output_type -> mako.plugin.v2.ForgeServiceFailedLogsResponse
+	41, // 93: mako.plugin.v2.ForgeService.List:output_type -> mako.plugin.v2.ForgeServiceListResponse
+	45, // 94: mako.plugin.v2.ForgeService.View:output_type -> mako.plugin.v2.ForgeServiceViewResponse
+	49, // 95: mako.plugin.v2.ForgeService.Run:output_type -> mako.plugin.v2.ForgeServiceRunResponse
+	48, // 96: mako.plugin.v2.ForgeService.Diff:output_type -> mako.plugin.v2.ForgeServiceDiffResponse
+	83, // [83:97] is the sub-list for method output_type
+	69, // [69:83] is the sub-list for method input_type
+	69, // [69:69] is the sub-list for extension type_name
+	69, // [69:69] is the sub-list for extension extendee
+	0,  // [0:69] is the sub-list for field type_name
 }
 
 func init() { file_mako_plugin_v2_git_proto_init() }
@@ -5766,8 +6123,8 @@ func file_mako_plugin_v2_git_proto_init() {
 	file_mako_plugin_v2_git_proto_msgTypes[21].OneofWrappers = []any{}
 	file_mako_plugin_v2_git_proto_msgTypes[27].OneofWrappers = []any{}
 	file_mako_plugin_v2_git_proto_msgTypes[28].OneofWrappers = []any{}
-	file_mako_plugin_v2_git_proto_msgTypes[31].OneofWrappers = []any{}
-	file_mako_plugin_v2_git_proto_msgTypes[32].OneofWrappers = []any{
+	file_mako_plugin_v2_git_proto_msgTypes[32].OneofWrappers = []any{}
+	file_mako_plugin_v2_git_proto_msgTypes[33].OneofWrappers = []any{
 		(*ForgeServiceRunRequest_PrCreate)(nil),
 		(*ForgeServiceRunRequest_PrCheckout)(nil),
 		(*ForgeServiceRunRequest_Comment)(nil),
@@ -5780,6 +6137,8 @@ func file_mako_plugin_v2_git_proto_init() {
 		(*ForgeServiceRunRequest_PrBase)(nil),
 		(*ForgeServiceRunRequest_PrMerge)(nil),
 		(*ForgeServiceRunRequest_StackMerge)(nil),
+		(*ForgeServiceRunRequest_ReleaseCreate)(nil),
+		(*ForgeServiceRunRequest_ReleaseDelete)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
@@ -5787,7 +6146,7 @@ func file_mako_plugin_v2_git_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_plugin_v2_git_proto_rawDesc), len(file_mako_plugin_v2_git_proto_rawDesc)),
 			NumEnums:      13,
-			NumMessages:   50,
+			NumMessages:   53,
 			NumExtensions: 0,
 			NumServices:   2,
 		},

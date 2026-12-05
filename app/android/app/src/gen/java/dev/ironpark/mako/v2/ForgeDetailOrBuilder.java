@@ -227,4 +227,30 @@ public interface ForgeDetailOrBuilder extends
    */
   com.google.protobuf.ByteString
       getRemoteBytes();
+
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.ForgeAsset> 
+      getAssetsList();
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  dev.ironpark.mako.v2.ForgeAsset getAssets(int index);
+  /**
+   * <pre>
+   * assets are a release's downloadable files.
+   * </pre>
+   *
+   * <code>repeated .mako.v2.ForgeAsset assets = 11 [json_name = "assets"];</code>
+   */
+  int getAssetsCount();
 }

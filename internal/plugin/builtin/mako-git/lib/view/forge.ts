@@ -1,7 +1,7 @@
 // The forge's tabs of the source control panel: pull requests, issues and
 // Actions runs listed, and one of them in full.
 
-import type { ForgeCheck, ForgeComment, ForgeItem, ForgeItemState, ForgeKind, ForgeServiceViewResponse, ForgeStep, PanelState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
+import type { ForgeAsset, ForgeCheck, ForgeComment, ForgeItem, ForgeItemState, ForgeKind, ForgeServiceViewResponse, ForgeStep, PanelState, ScopeContext, Tone, Translator, Ui, UiNode } from "../types.js";
 import {
   FILTERS,
   prStack,
@@ -15,7 +15,7 @@ import {
   runGroups,
   stateLook,
 } from "../forge.js";
-import { ago, shortHash, took } from "../i18n.js";
+import { ago, formatBytes, shortHash, took } from "../i18n.js";
 import { stackPlaces } from "../review.js";
 import { safeKey, sanitizeText, stack } from "../state.js";
 import { note, sectionTitle } from "./parts.js";
@@ -37,7 +37,7 @@ function makeContextMenu(ui: Ui, key: string, items: UiNode[]) {
   return ui.menu("", items, { key, variant: "context" });
 }
 
-const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run" } as const;
+const KIND_OF_VIEW = { prs: "pr", issues: "issue", actions: "run", releases: "release" } as const;
 
 // Node-budget caps so lists, Actions runs, and PR/issue details stay safely
 // below uiblock.maxNodes (2000).
@@ -47,6 +47,7 @@ const MAX_RUN_JOBS = 100;
 const MAX_RUN_STEPS_TOTAL = 150;
 const MAX_PR_CHECKS = 50;
 const MAX_COMMENTS = 80;
+const MAX_RELEASE_ASSETS = 80;
 
 // Context menus of the lists' rows, declared once: a pull request's and a
 // run's, their number the argument.
@@ -70,6 +71,12 @@ export function renderForgeContextMenus(s: PanelState, ui: Ui, ctx: ScopeContext
       ui.menuItem(t("Open on {forge}", { forge }), { key: "open", onTap: ["openItemOnForge", "run"] }),
       ui.menuItem(t("Copy link"), { key: "copy", onTap: ["copyItemLink", "run"] }),
     ]),
+    makeContextMenu(ui, "forge-release", [
+      ui.menuItem(t("Open on {forge}", { forge }), { key: "open", onTap: ["openItemOnForge", "release"] }),
+      ui.menuItem(t("Copy link"), { key: "copy", onTap: ["copyItemLink", "release"] }),
+      ui.divider({ key: "frel-div" }),
+      ui.menuItem(t("Delete release…"), { key: "delete", disabled: busy, onTap: ["askDeleteRelease"] }),
+    ]),
   ];
 }
 
@@ -88,7 +95,7 @@ function filterLabel(t: Translator, f: string) {
 function renderListHeader(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeKind) {
   const t = ctx.t;
   const kids = [];
-  if (kind !== "run") {
+  if (kind === "pr" || kind === "issue") {
     const filter = (s.filters && s.filters[kind]) || "open";
     kids.push(ui.menu(filterLabel(t, filter), FILTERS.map((f) => ui.menuItem(filterLabel(t, f), {
       key: `filter-${f}`,
@@ -106,6 +113,18 @@ function renderListHeader(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeK
       placeholder: t("New pull request…"),
       onTap: ["askCreatePR"],
     }));
+  } else if (kind === "release") {
+    const list = s.lists && s.lists.release;
+    if (!list || list.ops.length === 0 || list.ops.includes("release-create")) {
+      kids.push(ui.button("", {
+        key: "list-new-release",
+        icon: "plus",
+        variant: "ghost",
+        size: "small",
+        placeholder: t("New release…"),
+        onTap: ["askCreateRelease"],
+      }));
+    }
   }
   kids.push(ui.button("", {
     key: "list-refresh",
@@ -149,6 +168,39 @@ function itemRow(_s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem, place
     ], { key: "text", grow: 1, gap: 4 }),
   ], { key: safeKey(`it-${it.kind}`, String(n)), gap: 9, onTap: ["openItem", it.kind, n] });
   if (it.kind === "pr") row.contextMenu("forge-pr", String(n));
+  return row;
+}
+
+function releaseRow(_s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItem) {
+  const t = ctx.t;
+  const look = stateLook(it, t);
+  const id = it.releaseId || "";
+  const titleRow = [
+    ui.text(clip(sanitizeText(it.title || it.tag), 200), { key: "title", weight: "semibold", grow: 1 }),
+  ];
+  const when = ago(it.updated, t);
+  if (when) titleRow.push(ui.text(when, { key: "when", size: "small", tone: "faint" }));
+  const meta = [];
+  if (it.tag) meta.push(ui.chip(clip(sanitizeText(it.tag), 32), { key: "tag" }));
+  if (it.latest) {
+    meta.push(ui.pill(t("Latest"), { key: "latest", variant: "soft", tone: "success" }));
+  } else if (it.draft) {
+    meta.push(ui.pill(t("Draft"), { key: "draft", variant: "outline", tone: "muted" }));
+  } else if (it.prerelease) {
+    meta.push(ui.pill(t("Pre-release"), { key: "pre", variant: "outline", tone: "warning" }));
+  }
+  const assetsCount = Number(it.assets) || 0;
+  const assetsLabel = assetsCount === 1 ? t("1 asset") : assetsCount > 1 ? t("{count} assets", { count: assetsCount }) : "";
+  const about = [it.author, assetsLabel].filter(Boolean).join(" · ");
+  meta.push(ui.text(sanitizeText(about), { key: "about", size: "small", tone: "muted", grow: 1 }));
+  const row = ui.row([
+    ui.icon(look.icon, { key: "state", tone: look.tone as Tone, placeholder: look.label }),
+    ui.column([
+      ui.row(titleRow, { key: "title-row", gap: 6 }),
+      ui.row(meta, { key: "meta-row", gap: 6 }),
+    ], { key: "text", grow: 1, gap: 4 }),
+  ], { key: safeKey("it-release", id || it.tag), gap: 9, onTap: ["openItem", "release", id] });
+  if (id) row.contextMenu("forge-release", id);
   return row;
 }
 
@@ -227,8 +279,8 @@ function renderList(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeKind) {
     if (list.err) {
       body = note(ui, "list-err", sanitizeText(list.err), "danger");
     } else {
-      const empty = { pr: t("No pull requests."), issue: t("No issues."), run: t("No runs.") }[kind];
-      const icon = { pr: "git-pull-request", issue: "circle-dot", run: "circle-check" }[kind];
+      const empty = { pr: t("No pull requests."), issue: t("No issues."), run: t("No runs."), release: t("No releases.") }[kind];
+      const icon = { pr: "git-pull-request", issue: "circle-dot", run: "circle-check", release: "tag" }[kind];
       body = ui.empty(empty, { key: "list-empty", icon });
     }
   } else {
@@ -241,6 +293,12 @@ function renderList(s: PanelState, ui: Ui, ctx: ScopeContext, kind: ForgeKind) {
       groups.forEach((g, i) => rows.push(runGroupRow(s, ui, ctx, g, i, i === latestFail)));
       if (list.items.length > shownRuns.length) {
         rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownRuns.length })));
+      }
+    } else if (kind === "release") {
+      const shownItems = list.items.slice(0, MAX_LIST_ITEMS);
+      for (const it of shownItems) rows.push(releaseRow(s, ui, ctx, it));
+      if (list.items.length > shownItems.length) {
+        rows.push(note(ui, "list-more", t("{count} more items", { count: list.items.length - shownItems.length })));
       }
     } else {
       const shownItems = list.items.slice(0, MAX_LIST_ITEMS);
@@ -264,6 +322,7 @@ function renderItemHeader(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeIte
   const number = it.number || (detail && detail.item && Number(detail.item.number)) || 0;
   let label = number > 0 ? `#${number}` : t("PRs");
   if (it.kind === "run") label = clip(sanitizeText((detail && detail.item && detail.item.workflow) || t("Run")), 40);
+  if (it.kind === "release") label = clip(sanitizeText((detail && detail.item && detail.item.tag) || t("Releases")), 40);
   const kids = [
     ui.button(label, {
       key: "item-back",
@@ -300,6 +359,12 @@ function renderItemHeader(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeIte
       const ops = Array.isArray(detail.ops) ? detail.ops : [];
       if (ops.includes("pr-merge") && String(item.state).toUpperCase() === "OPEN") {
         menu.unshift(ui.menuItem(t("Merge…"), { key: "merge", disabled: Boolean(s.busy), onTap: ["askMerge", false] }));
+      }
+    } else if (it.kind === "release") {
+      const ops = Array.isArray(detail.ops) ? detail.ops : [];
+      const relId = item.releaseId || it.releaseId || "";
+      if (relId && ops.includes("release-delete")) {
+        menu.splice(1, 0, ui.menuItem(t("Delete release…"), { key: "delete", disabled: Boolean(s.busy), onTap: ["askDeleteRelease", relId] }));
       }
     }
     kids.push(ui.menu("", menu, { key: "item-more", icon: "ellipsis", variant: "ghost", placeholder: t("More") }));
@@ -514,11 +579,16 @@ function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState
       }
     } else if (it.kind === "run" && item.head) {
       meta.push(ui.chip(clip(sanitizeText(item.head), 32), { key: "head" }));
+    } else if (it.kind === "release") {
+      if (item.tag) meta.push(ui.chip(clip(sanitizeText(item.tag), 32), { key: "tag" }));
+      if (item.head && item.head !== item.tag) {
+        meta.push(ui.chip(clip(sanitizeText(item.head), 32), { key: "target" }));
+      }
     }
     const about = it.kind === "run" ? [item.event, shortHash(item.headOid), item.author] : [item.author, ago(item.updated, t)];
     meta.push(ui.text(about.filter(Boolean).map((x) => sanitizeText(x)).join(" · "), { key: "about", size: "small", tone: "muted" }));
     const top = [
-      ui.text(clip(sanitizeText(item.title), 400), { key: "item-title", size: it.kind === "run" ? undefined : "large", weight: "semibold" }),
+      ui.text(clip(sanitizeText(it.kind === "release" ? (item.title || item.tag) : item.title), 400), { key: "item-title", size: it.kind === "run" ? undefined : "large", weight: "semibold" }),
       ui.wrap(meta, { key: "item-meta", gap: 6 }),
     ];
     const labels = Array.isArray(item.labels) ? item.labels.slice(0, 12) : [];
@@ -566,9 +636,47 @@ function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState
     }
 
     // The description follows what is checked and changed, open while it
-    // is short.
+    // is short. For a release, the release notes are the primary content and
+    // show open directly, followed by downloadable assets.
     const text = clipBody(sanitizeText(detail.body, true)).trim();
-    if (text) {
+    if (it.kind === "release") {
+      rows.push(ui.divider({ key: "body-div" }), sectionTitle(ui, "notes-head", t("Release notes"), 0));
+      rows.push(ui.card([
+        text
+          ? ui.markdown(text, { key: "item-body" })
+          : ui.text(t("No release notes."), { key: "item-body-empty", size: "small", tone: "muted" }),
+      ], { key: "item-body-pad", variant: "section", gap: 0 }));
+
+      const assets: ForgeAsset[] = Array.isArray(detail.assets) ? detail.assets : [];
+      if (assets.length > 0) {
+        const shownAssets = assets.slice(0, MAX_RELEASE_ASSETS);
+        const assetRows = shownAssets.map((a, i) => {
+          const dl = Number(a.downloads) || 0;
+          const dlLabel = dl === 1 ? t("1 download") : dl > 1 ? t("{count} downloads", { count: dl }) : "";
+          const info = [formatBytes(a.size), dlLabel].filter(Boolean).join(" · ");
+          return ui.row([
+            ui.icon("package", { key: "ic", size: "small", tone: "muted" }),
+            ui.text(clip(sanitizeText(a.name), 120), { key: "name", grow: 1 }),
+            info ? ui.text(info, { key: "info", size: "small", tone: "muted" }) : null,
+          ].filter((node): node is UiNode => node !== null), {
+            key: safeKey("as", `${i}-${a.name}`),
+            size: "small",
+            gap: 8,
+            onTap: ["openUrl", a.url || ""],
+          });
+        });
+        if (assets.length > shownAssets.length) {
+          assetRows.push(ui.row([
+            ui.text(t("{count} more assets", { count: assets.length - shownAssets.length }), {
+              key: "assets-more-label", size: "small", tone: "muted", grow: 1,
+            }),
+          ], { key: "assets-more", size: "small" }));
+        }
+        rows.push(ui.divider({ key: "assets-div" }), sectionTitle(ui, "assets-head", t("Assets"), assets.length));
+        rows.push(stack(ui, assetRows, { key: "assets" }));
+        rows.push(ui.text("", { key: "assets-end", size: "small" }));
+      }
+    } else if (text) {
       rows.push(ui.divider({ key: "body-div" }), ui.card([
         ui.collapsible(t("Description"), [ui.markdown(text, { key: "item-body" })], {
           key: "item-desc",
@@ -578,7 +686,7 @@ function renderItem(s: PanelState, ui: Ui, ctx: ScopeContext, it: ForgeItemState
       ], { key: "item-body-pad", variant: "ghost", gap: 0 }));
     }
 
-    if (it.kind !== "run") {
+    if (it.kind !== "run" && it.kind !== "release") {
       const comments = Array.isArray(detail.comments) ? detail.comments : [];
       const omitted = Math.max(0, comments.length - MAX_COMMENTS);
       const shownComments = omitted > 0 ? comments.slice(omitted) : comments;

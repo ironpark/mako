@@ -45,7 +45,8 @@ func (g *gitea) name() string { return g.flavor }
 // or give its logs.
 func (g *gitea) ops() []string {
 	return []string{protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR, protocol.ForgeOpComment, protocol.ForgeOpReview,
-		protocol.ForgeOpBase, protocol.ForgeOpMerge, protocol.ForgeOpMergeStack, protocol.ForgeOpDiff}
+		protocol.ForgeOpBase, protocol.ForgeOpMerge, protocol.ForgeOpMergeStack, protocol.ForgeOpDiff,
+		protocol.ForgeOpCreateRelease, protocol.ForgeOpDeleteRelease}
 }
 
 // hostClient asks the forges, a read asked again by the ETag it was
@@ -436,7 +437,7 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 	}
 	limit := strconv.FormatInt(min(maxItems, 50), 10)
 	branch := r.GetBranch()
-	if r.GetCurrent() {
+	if r.GetCurrent() && r.GetKind() != protocol.ForgeRelease {
 		if branch = gitops.Branch(r.GetRoot()); branch == "" {
 			return &protocol.ForgeItems{}, nil
 		}
@@ -534,6 +535,15 @@ func (g *gitea) list(ctx context.Context, r *protocol.ForgeList) (*protocol.Forg
 				out.Items = append(out.Items, i.proto(protocol.ForgeIssue))
 			}
 		}
+	case protocol.ForgeRelease:
+		var rels []release
+		if err := g.api(ctx, http.MethodGet, "/releases?limit="+limit, nil, &rels); err != nil {
+			return nil, err
+		}
+		for _, rel := range rels {
+			out.Items = append(out.Items, rel.proto(false))
+		}
+		markLatestRelease(out.Items)
 	}
 	return out, nil
 }
@@ -568,6 +578,18 @@ func (g *gitea) view(ctx context.Context, r *protocol.ForgeView) (*protocol.Forg
 		d := &protocol.ForgeDetail{Item: issue.proto(protocol.ForgeIssue), Body: issue.Body, Viewer: viewer}
 		d.Comments = gComments(comments)
 		return d, nil
+	case protocol.ForgeRelease:
+		var rel, latest release
+		if err := all(
+			func() error { return g.api(ctx, http.MethodGet, fmt.Sprintf("/releases/%d", n), nil, &rel) },
+			func() error {
+				_ = g.api(ctx, http.MethodGet, "/releases/latest", nil, &latest)
+				return nil
+			},
+		); err != nil {
+			return nil, err
+		}
+		return rel.detail(latest.ID != 0 && latest.ID == rel.ID), nil
 	}
 	if n == 0 {
 		items, err := g.list(ctx, &protocol.ForgeList{Root: r.GetRoot(), Kind: protocol.ForgePR, Current: true})
@@ -737,6 +759,26 @@ func (g *gitea) run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		return "", err
 	case protocol.ForgeOpDiff:
 		return g.diff(ctx, r.GetRoot(), n)
+	case protocol.ForgeOpCreateRelease:
+		body := map[string]any{
+			"tag_name":   r.GetTag(),
+			"draft":      r.GetDraft(),
+			"prerelease": r.GetPrerelease(),
+		}
+		if target := r.GetBase(); target != "" {
+			body["target_commitish"] = target
+		}
+		if name := r.GetTitle(); name != "" {
+			body["name"] = name
+		}
+		if notes := r.GetBody(); notes != "" {
+			body["body"] = notes
+		}
+		var rel release
+		err := g.api(ctx, http.MethodPost, "/releases", body, &rel)
+		return cmp.Or(rel.HTMLURL, rel.TagName), err
+	case protocol.ForgeOpDeleteRelease:
+		return "", g.api(ctx, http.MethodDelete, fmt.Sprintf("/releases/%d", n), nil, nil)
 	}
 	return "", fmt.Errorf("%s's API cannot do %s", g.flavor, r.GetOp())
 }

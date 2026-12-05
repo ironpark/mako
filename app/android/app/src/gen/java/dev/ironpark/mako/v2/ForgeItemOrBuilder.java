@@ -24,7 +24,7 @@ public interface ForgeItemOrBuilder extends
 
   /**
    * <pre>
-   * a run's ID
+   * a run's or release's ID
    * </pre>
    *
    * <code>int64 number = 2 [json_name = "number"];</code>
@@ -59,7 +59,8 @@ public interface ForgeItemOrBuilder extends
   /**
    * <pre>
    * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-   * run's queued, in_progress or completed.
+   * run's queued, in_progress or completed; a release's published,
+   * prerelease or draft.
    * </pre>
    *
    * <code>string state = 5 [json_name = "state"];</code>
@@ -69,7 +70,8 @@ public interface ForgeItemOrBuilder extends
   /**
    * <pre>
    * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-   * run's queued, in_progress or completed.
+   * run's queued, in_progress or completed; a release's published,
+   * prerelease or draft.
    * </pre>
    *
    * <code>string state = 5 [json_name = "state"];</code>
@@ -337,4 +339,54 @@ public interface ForgeItemOrBuilder extends
    * @return The started.
    */
   com.google.protobuf.Timestamp getStarted();
+
+  /**
+   * <pre>
+   * tag is a release's git tag name; "" for the rest.
+   * </pre>
+   *
+   * <code>string tag = 25 [json_name = "tag"];</code>
+   * @return The tag.
+   */
+  java.lang.String getTag();
+  /**
+   * <pre>
+   * tag is a release's git tag name; "" for the rest.
+   * </pre>
+   *
+   * <code>string tag = 25 [json_name = "tag"];</code>
+   * @return The bytes for tag.
+   */
+  com.google.protobuf.ByteString
+      getTagBytes();
+
+  /**
+   * <pre>
+   * prerelease is set for a release marked as a pre-release.
+   * </pre>
+   *
+   * <code>bool prerelease = 26 [json_name = "prerelease"];</code>
+   * @return The prerelease.
+   */
+  boolean getPrerelease();
+
+  /**
+   * <pre>
+   * latest is set for the repository's latest published release.
+   * </pre>
+   *
+   * <code>bool latest = 27 [json_name = "latest"];</code>
+   * @return The latest.
+   */
+  boolean getLatest();
+
+  /**
+   * <pre>
+   * assets is the number of downloadable files attached to a release.
+   * </pre>
+   *
+   * <code>int32 assets = 28 [json_name = "assets"];</code>
+   * @return The assets.
+   */
+  int getAssets();
 }

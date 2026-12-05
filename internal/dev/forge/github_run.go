@@ -2,6 +2,7 @@ package forge
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"fmt"
 	"net/http"
@@ -61,6 +62,27 @@ func (g *github) run(ctx context.Context, r *protocol.ForgeRun) (string, error) 
 		return m.Message, err
 	case protocol.ForgeOpDiff:
 		return g.diff(ctx, root, n)
+	case protocol.ForgeOpCreateRelease:
+		body := map[string]any{
+			"tag_name":               r.GetTag(),
+			"draft":                  r.GetDraft(),
+			"prerelease":             r.GetPrerelease(),
+			"generate_release_notes": r.GetGenerateNotes(),
+		}
+		if target := r.GetBase(); target != "" {
+			body["target_commitish"] = target
+		}
+		if name := r.GetTitle(); name != "" {
+			body["name"] = name
+		}
+		if notes := r.GetBody(); notes != "" {
+			body["body"] = notes
+		}
+		var rel release
+		err := g.rest(ctx, http.MethodPost, g.path("/releases"), body, &rel)
+		return cmp.Or(rel.HTMLURL, rel.TagName), err
+	case protocol.ForgeOpDeleteRelease:
+		return "", g.rest(ctx, http.MethodDelete, g.path(fmt.Sprintf("/releases/%d", n)), nil, nil)
 	}
 	return "", fmt.Errorf("unknown forge operation %q", r.GetOp())
 }

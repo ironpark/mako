@@ -40,7 +40,8 @@ func (*github) ops() []string {
 	return []string{protocol.ForgeOpCheckout, protocol.ForgeOpFetchPR, protocol.ForgeOpComment, protocol.ForgeOpReview,
 		protocol.ForgeOpRerun, protocol.ForgeOpCancel, protocol.ForgeOpFailedLogs,
 		protocol.ForgeOpViewed, protocol.ForgeOpUnviewed, protocol.ForgeOpBase, protocol.ForgeOpMerge,
-		protocol.ForgeOpMergeStack, protocol.ForgeOpDiff}
+		protocol.ForgeOpMergeStack, protocol.ForgeOpDiff,
+		protocol.ForgeOpCreateRelease, protocol.ForgeOpDeleteRelease}
 }
 
 // full is the repository as owner/name.

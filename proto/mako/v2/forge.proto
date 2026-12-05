@@ -11,12 +11,12 @@ option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 // Gitea: its pull requests, issues and Actions runs, read and acted on
 // with the login the node already has there.
 
-// ForgeList asks for a repository's pull requests, issues or runs.
+// ForgeList asks for a repository's pull requests, issues, runs or releases.
 message ForgeList {
   string node_id = 1;
   string root = 2; // anywhere inside the work tree
-  string kind = 3; // pr, issue or run
-  string state = 4; // open, closed or all; for runs, ignored
+  string kind = 3; // pr, issue, run or release
+  string state = 4; // open, closed or all; for runs and releases, ignored
   string branch = 5; // pull requests from, or runs of, this branch only
   int64 max = 6;
   // Of the branch checked out, in place of branch: for pull requests, the
@@ -43,15 +43,16 @@ message ForgeItems {
   bool branch_matched = 4;
 }
 
-// ForgeItem is a pull request, an issue or a workflow run as a list shows
-// it.
+// ForgeItem is a pull request, an issue, a workflow run or a release as a
+// list shows it.
 message ForgeItem {
   string kind = 1;
-  int64 number = 2; // a run's ID
+  int64 number = 2; // a run's or release's ID
   string title = 3;
   string author = 4;
   // A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-  // run's queued, in_progress or completed.
+  // run's queued, in_progress or completed; a release's published,
+  // prerelease or draft.
   string state = 5;
   string url = 6;
   google.protobuf.Timestamp updated = 7;
@@ -81,6 +82,14 @@ message ForgeItem {
   // started is when a run started, its latest attempt; unset for the
   // rest, or when the forge does not tell.
   google.protobuf.Timestamp started = 24;
+  // tag is a release's git tag name; "" for the rest.
+  string tag = 25;
+  // prerelease is set for a release marked as a pre-release.
+  bool prerelease = 26;
+  // latest is set for the repository's latest published release.
+  bool latest = 27;
+  // assets is the number of downloadable files attached to a release.
+  int32 assets = 28;
 }
 
 // ForgeView asks for one pull request, issue or run in full. A pull
@@ -112,6 +121,17 @@ message ForgeDetail {
   // repository, whose branches a pull request's base and head are; "" for
   // none (revision 58).
   string remote = 10;
+  // assets are a release's downloadable files.
+  repeated ForgeAsset assets = 11;
+}
+
+// ForgeAsset is a downloadable file attached to a release.
+message ForgeAsset {
+  string name = 1;
+  int64 size = 2;
+  int64 downloads = 3;
+  string url = 4;
+  string content_type = 5;
 }
 
 // ForgeComment is a comment of an issue or pull request, a review, or a
@@ -187,4 +207,11 @@ message ForgeRun {
   // max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
   // start where it can be; 0 for no bound (revision 58).
   int64 max = 16;
+  // tag is a release_create's git tag name.
+  string tag = 17;
+  // prerelease marks a release_create as a pre-release.
+  bool prerelease = 18;
+  // generate_notes asks the forge to auto-generate release notes for a
+  // release_create (GitHub).
+  bool generate_notes = 19;
 }

@@ -171,6 +171,9 @@ func (g *github) list(ctx context.Context, r *protocol.ForgeList) (*protocol.For
 		maxItems = 50
 	}
 	limit := int(min(maxItems, 200))
+	if kind == protocol.ForgeRelease {
+		return g.listReleases(ctx, limit)
+	}
 	branch := r.GetBranch()
 	if r.GetCurrent() {
 		if kind == protocol.ForgePR {
@@ -260,6 +263,9 @@ func (g *github) view(ctx context.Context, r *protocol.ForgeView) (*protocol.For
 	kind, n := r.GetKind(), r.GetNumber()
 	if kind == protocol.ForgeRuns {
 		return g.viewRun(ctx, n)
+	}
+	if kind == protocol.ForgeRelease {
+		return g.viewRelease(ctx, n)
 	}
 	if kind == protocol.ForgePR && n == 0 {
 		pr, err := g.branchPR(ctx, r.GetRoot())
@@ -1010,6 +1016,39 @@ func (g *github) viewRun(ctx context.Context, n int64) (*protocol.ForgeDetail, e
 		d.Checks = append(d.Checks, j.proto())
 	}
 	return d, nil
+}
+
+func (g *github) listReleases(ctx context.Context, limit int) (*protocol.ForgeItems, error) {
+	reply := &protocol.ForgeItems{}
+	perPage := min(limit, 100)
+	for page := 1; len(reply.Items) < limit && page <= maxPages; page++ {
+		var rels []release
+		if err := g.rest(ctx, http.MethodGet, g.path(fmt.Sprintf("/releases?per_page=%d&page=%d", perPage, page)), nil, &rels); err != nil {
+			return nil, err
+		}
+		for _, rel := range rels[:min(len(rels), limit-len(reply.Items))] {
+			reply.Items = append(reply.Items, rel.proto(false))
+		}
+		if len(rels) < perPage {
+			break
+		}
+	}
+	markLatestRelease(reply.Items)
+	return reply, nil
+}
+
+func (g *github) viewRelease(ctx context.Context, n int64) (*protocol.ForgeDetail, error) {
+	var rel, latest release
+	if err := all(
+		func() error { return g.rest(ctx, http.MethodGet, g.path(fmt.Sprintf("/releases/%d", n)), nil, &rel) },
+		func() error {
+			_ = g.rest(ctx, http.MethodGet, g.path("/releases/latest"), nil, &latest)
+			return nil
+		},
+	); err != nil {
+		return nil, err
+	}
+	return rel.detail(latest.ID != 0 && latest.ID == rel.ID), nil
 }
 
 // state is a check's status and conclusion, a commit status's state read

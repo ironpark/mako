@@ -1276,6 +1276,10 @@ export function createActions(runtime: PanelRuntime) {
         await on.generateCommitMessage(s, ctx, "force");
         return;
       }
+      if (d.op === "release-delete") {
+        await forge.on.deleteRelease(s, ctx, d.releaseId);
+        return;
+      }
       const req: GitServiceRunRequest = { op: d.op };
       if (d.paths) req.paths = d.paths;
       if (d.branch) req.branch = d.branch;

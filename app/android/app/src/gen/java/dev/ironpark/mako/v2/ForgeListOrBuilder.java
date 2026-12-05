@@ -44,7 +44,7 @@ public interface ForgeListOrBuilder extends
 
   /**
    * <pre>
-   * pr, issue or run
+   * pr, issue, run or release
    * </pre>
    *
    * <code>string kind = 3 [json_name = "kind"];</code>
@@ -53,7 +53,7 @@ public interface ForgeListOrBuilder extends
   java.lang.String getKind();
   /**
    * <pre>
-   * pr, issue or run
+   * pr, issue, run or release
    * </pre>
    *
    * <code>string kind = 3 [json_name = "kind"];</code>
@@ -64,7 +64,7 @@ public interface ForgeListOrBuilder extends
 
   /**
    * <pre>
-   * open, closed or all; for runs, ignored
+   * open, closed or all; for runs and releases, ignored
    * </pre>
    *
    * <code>string state = 4 [json_name = "state"];</code>
@@ -73,7 +73,7 @@ public interface ForgeListOrBuilder extends
   java.lang.String getState();
   /**
    * <pre>
-   * open, closed or all; for runs, ignored
+   * open, closed or all; for runs and releases, ignored
    * </pre>
    *
    * <code>string state = 4 [json_name = "state"];</code>

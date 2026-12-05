@@ -22,13 +22,13 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// ForgeList asks for a repository's pull requests, issues or runs.
+// ForgeList asks for a repository's pull requests, issues, runs or releases.
 type ForgeList struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	NodeId string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	Root   string                 `protobuf:"bytes,2,opt,name=root,proto3" json:"root,omitempty"`     // anywhere inside the work tree
-	Kind   string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`     // pr, issue or run
-	State  string                 `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`   // open, closed or all; for runs, ignored
+	Kind   string                 `protobuf:"bytes,3,opt,name=kind,proto3" json:"kind,omitempty"`     // pr, issue, run or release
+	State  string                 `protobuf:"bytes,4,opt,name=state,proto3" json:"state,omitempty"`   // open, closed or all; for runs and releases, ignored
 	Branch string                 `protobuf:"bytes,5,opt,name=branch,proto3" json:"branch,omitempty"` // pull requests from, or runs of, this branch only
 	Max    int64                  `protobuf:"varint,6,opt,name=max,proto3" json:"max,omitempty"`
 	// Of the branch checked out, in place of branch: for pull requests, the
@@ -211,16 +211,17 @@ func (x *ForgeItems) GetBranchMatched() bool {
 	return false
 }
 
-// ForgeItem is a pull request, an issue or a workflow run as a list shows
-// it.
+// ForgeItem is a pull request, an issue, a workflow run or a release as a
+// list shows it.
 type ForgeItem struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Kind   string                 `protobuf:"bytes,1,opt,name=kind,proto3" json:"kind,omitempty"`
-	Number int64                  `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"` // a run's ID
+	Number int64                  `protobuf:"varint,2,opt,name=number,proto3" json:"number,omitempty"` // a run's or release's ID
 	Title  string                 `protobuf:"bytes,3,opt,name=title,proto3" json:"title,omitempty"`
 	Author string                 `protobuf:"bytes,4,opt,name=author,proto3" json:"author,omitempty"`
 	// A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-	// run's queued, in_progress or completed.
+	// run's queued, in_progress or completed; a release's published,
+	// prerelease or draft.
 	State   string                 `protobuf:"bytes,5,opt,name=state,proto3" json:"state,omitempty"`
 	Url     string                 `protobuf:"bytes,6,opt,name=url,proto3" json:"url,omitempty"`
 	Updated *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=updated,proto3" json:"updated,omitempty"`
@@ -249,7 +250,15 @@ type ForgeItem struct {
 	HeadOwner string `protobuf:"bytes,23,opt,name=head_owner,json=headOwner,proto3" json:"head_owner,omitempty"`
 	// started is when a run started, its latest attempt; unset for the
 	// rest, or when the forge does not tell.
-	Started       *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=started,proto3" json:"started,omitempty"`
+	Started *timestamppb.Timestamp `protobuf:"bytes,24,opt,name=started,proto3" json:"started,omitempty"`
+	// tag is a release's git tag name; "" for the rest.
+	Tag string `protobuf:"bytes,25,opt,name=tag,proto3" json:"tag,omitempty"`
+	// prerelease is set for a release marked as a pre-release.
+	Prerelease bool `protobuf:"varint,26,opt,name=prerelease,proto3" json:"prerelease,omitempty"`
+	// latest is set for the repository's latest published release.
+	Latest bool `protobuf:"varint,27,opt,name=latest,proto3" json:"latest,omitempty"`
+	// assets is the number of downloadable files attached to a release.
+	Assets        int32 `protobuf:"varint,28,opt,name=assets,proto3" json:"assets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -424,6 +433,34 @@ func (x *ForgeItem) GetStarted() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *ForgeItem) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *ForgeItem) GetPrerelease() bool {
+	if x != nil {
+		return x.Prerelease
+	}
+	return false
+}
+
+func (x *ForgeItem) GetLatest() bool {
+	if x != nil {
+		return x.Latest
+	}
+	return false
+}
+
+func (x *ForgeItem) GetAssets() int32 {
+	if x != nil {
+		return x.Assets
+	}
+	return 0
+}
+
 // ForgeView asks for one pull request, issue or run in full. A pull
 // request numbered 0 is the one of the branch checked out.
 type ForgeView struct {
@@ -521,7 +558,9 @@ type ForgeDetail struct {
 	// remote is the work tree's git remote that fetches from the forge's
 	// repository, whose branches a pull request's base and head are; "" for
 	// none (revision 58).
-	Remote        string `protobuf:"bytes,10,opt,name=remote,proto3" json:"remote,omitempty"`
+	Remote string `protobuf:"bytes,10,opt,name=remote,proto3" json:"remote,omitempty"`
+	// assets are a release's downloadable files.
+	Assets        []*ForgeAsset `protobuf:"bytes,11,rep,name=assets,proto3" json:"assets,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -626,6 +665,90 @@ func (x *ForgeDetail) GetRemote() string {
 	return ""
 }
 
+func (x *ForgeDetail) GetAssets() []*ForgeAsset {
+	if x != nil {
+		return x.Assets
+	}
+	return nil
+}
+
+// ForgeAsset is a downloadable file attached to a release.
+type ForgeAsset struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Size          int64                  `protobuf:"varint,2,opt,name=size,proto3" json:"size,omitempty"`
+	Downloads     int64                  `protobuf:"varint,3,opt,name=downloads,proto3" json:"downloads,omitempty"`
+	Url           string                 `protobuf:"bytes,4,opt,name=url,proto3" json:"url,omitempty"`
+	ContentType   string                 `protobuf:"bytes,5,opt,name=content_type,json=contentType,proto3" json:"content_type,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ForgeAsset) Reset() {
+	*x = ForgeAsset{}
+	mi := &file_mako_v2_forge_proto_msgTypes[5]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ForgeAsset) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ForgeAsset) ProtoMessage() {}
+
+func (x *ForgeAsset) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_forge_proto_msgTypes[5]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ForgeAsset.ProtoReflect.Descriptor instead.
+func (*ForgeAsset) Descriptor() ([]byte, []int) {
+	return file_mako_v2_forge_proto_rawDescGZIP(), []int{5}
+}
+
+func (x *ForgeAsset) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *ForgeAsset) GetSize() int64 {
+	if x != nil {
+		return x.Size
+	}
+	return 0
+}
+
+func (x *ForgeAsset) GetDownloads() int64 {
+	if x != nil {
+		return x.Downloads
+	}
+	return 0
+}
+
+func (x *ForgeAsset) GetUrl() string {
+	if x != nil {
+		return x.Url
+	}
+	return ""
+}
+
+func (x *ForgeAsset) GetContentType() string {
+	if x != nil {
+		return x.ContentType
+	}
+	return ""
+}
+
 // ForgeComment is a comment of an issue or pull request, a review, or a
 // review's comment on a line.
 type ForgeComment struct {
@@ -647,7 +770,7 @@ type ForgeComment struct {
 
 func (x *ForgeComment) Reset() {
 	*x = ForgeComment{}
-	mi := &file_mako_v2_forge_proto_msgTypes[5]
+	mi := &file_mako_v2_forge_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -659,7 +782,7 @@ func (x *ForgeComment) String() string {
 func (*ForgeComment) ProtoMessage() {}
 
 func (x *ForgeComment) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_forge_proto_msgTypes[5]
+	mi := &file_mako_v2_forge_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -672,7 +795,7 @@ func (x *ForgeComment) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeComment.ProtoReflect.Descriptor instead.
 func (*ForgeComment) Descriptor() ([]byte, []int) {
-	return file_mako_v2_forge_proto_rawDescGZIP(), []int{5}
+	return file_mako_v2_forge_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ForgeComment) GetAuthor() string {
@@ -752,7 +875,7 @@ type ForgeCheck struct {
 
 func (x *ForgeCheck) Reset() {
 	*x = ForgeCheck{}
-	mi := &file_mako_v2_forge_proto_msgTypes[6]
+	mi := &file_mako_v2_forge_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -764,7 +887,7 @@ func (x *ForgeCheck) String() string {
 func (*ForgeCheck) ProtoMessage() {}
 
 func (x *ForgeCheck) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_forge_proto_msgTypes[6]
+	mi := &file_mako_v2_forge_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -777,7 +900,7 @@ func (x *ForgeCheck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeCheck.ProtoReflect.Descriptor instead.
 func (*ForgeCheck) Descriptor() ([]byte, []int) {
-	return file_mako_v2_forge_proto_rawDescGZIP(), []int{6}
+	return file_mako_v2_forge_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ForgeCheck) GetName() string {
@@ -850,7 +973,7 @@ type ForgeStep struct {
 
 func (x *ForgeStep) Reset() {
 	*x = ForgeStep{}
-	mi := &file_mako_v2_forge_proto_msgTypes[7]
+	mi := &file_mako_v2_forge_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -862,7 +985,7 @@ func (x *ForgeStep) String() string {
 func (*ForgeStep) ProtoMessage() {}
 
 func (x *ForgeStep) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_forge_proto_msgTypes[7]
+	mi := &file_mako_v2_forge_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -875,7 +998,7 @@ func (x *ForgeStep) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeStep.ProtoReflect.Descriptor instead.
 func (*ForgeStep) Descriptor() ([]byte, []int) {
-	return file_mako_v2_forge_proto_rawDescGZIP(), []int{7}
+	return file_mako_v2_forge_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ForgeStep) GetName() string {
@@ -945,14 +1068,21 @@ type ForgeRun struct {
 	Heads []string `protobuf:"bytes,15,rep,name=heads,proto3" json:"heads,omitempty"`
 	// max bounds the bytes of a pr_diff's diff, cut at a file's or a hunk's
 	// start where it can be; 0 for no bound (revision 58).
-	Max           int64 `protobuf:"varint,16,opt,name=max,proto3" json:"max,omitempty"`
+	Max int64 `protobuf:"varint,16,opt,name=max,proto3" json:"max,omitempty"`
+	// tag is a release_create's git tag name.
+	Tag string `protobuf:"bytes,17,opt,name=tag,proto3" json:"tag,omitempty"`
+	// prerelease marks a release_create as a pre-release.
+	Prerelease bool `protobuf:"varint,18,opt,name=prerelease,proto3" json:"prerelease,omitempty"`
+	// generate_notes asks the forge to auto-generate release notes for a
+	// release_create (GitHub).
+	GenerateNotes bool `protobuf:"varint,19,opt,name=generate_notes,json=generateNotes,proto3" json:"generate_notes,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *ForgeRun) Reset() {
 	*x = ForgeRun{}
-	mi := &file_mako_v2_forge_proto_msgTypes[8]
+	mi := &file_mako_v2_forge_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -964,7 +1094,7 @@ func (x *ForgeRun) String() string {
 func (*ForgeRun) ProtoMessage() {}
 
 func (x *ForgeRun) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_forge_proto_msgTypes[8]
+	mi := &file_mako_v2_forge_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -977,7 +1107,7 @@ func (x *ForgeRun) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ForgeRun.ProtoReflect.Descriptor instead.
 func (*ForgeRun) Descriptor() ([]byte, []int) {
-	return file_mako_v2_forge_proto_rawDescGZIP(), []int{8}
+	return file_mako_v2_forge_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ForgeRun) GetNodeId() string {
@@ -1092,6 +1222,27 @@ func (x *ForgeRun) GetMax() int64 {
 	return 0
 }
 
+func (x *ForgeRun) GetTag() string {
+	if x != nil {
+		return x.Tag
+	}
+	return ""
+}
+
+func (x *ForgeRun) GetPrerelease() bool {
+	if x != nil {
+		return x.Prerelease
+	}
+	return false
+}
+
+func (x *ForgeRun) GetGenerateNotes() bool {
+	if x != nil {
+		return x.GenerateNotes
+	}
+	return false
+}
+
 var File_mako_v2_forge_proto protoreflect.FileDescriptor
 
 const file_mako_v2_forge_proto_rawDesc = "" +
@@ -1112,7 +1263,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x05items\x18\x01 \x03(\v2\x12.mako.v2.ForgeItemR\x05items\x12\x14\n" +
 	"\x05forge\x18\x02 \x01(\tR\x05forge\x12\x10\n" +
 	"\x03ops\x18\x03 \x03(\tR\x03ops\x12%\n" +
-	"\x0ebranch_matched\x18\x04 \x01(\bR\rbranchMatched\"\xa1\x04\n" +
+	"\x0ebranch_matched\x18\x04 \x01(\bR\rbranchMatched\"\x83\x05\n" +
 	"\tForgeItem\x12\x12\n" +
 	"\x04kind\x18\x01 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06number\x18\x02 \x01(\x03R\x06number\x12\x14\n" +
@@ -1135,13 +1286,19 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x06review\x18\x16 \x01(\tR\x06review\x12\x1d\n" +
 	"\n" +
 	"head_owner\x18\x17 \x01(\tR\theadOwner\x124\n" +
-	"\astarted\x18\x18 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\"\x7f\n" +
+	"\astarted\x18\x18 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x12\x10\n" +
+	"\x03tag\x18\x19 \x01(\tR\x03tag\x12\x1e\n" +
+	"\n" +
+	"prerelease\x18\x1a \x01(\bR\n" +
+	"prerelease\x12\x16\n" +
+	"\x06latest\x18\x1b \x01(\bR\x06latest\x12\x16\n" +
+	"\x06assets\x18\x1c \x01(\x05R\x06assets\"\x7f\n" +
 	"\tForgeView\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x12\n" +
 	"\x04kind\x18\x03 \x01(\tR\x04kind\x12\x16\n" +
 	"\x06number\x18\x04 \x01(\x03R\x06number\x12\x19\n" +
-	"\bno_files\x18\x05 \x01(\bR\anoFiles\"\xbd\x02\n" +
+	"\bno_files\x18\x05 \x01(\bR\anoFiles\"\xea\x02\n" +
 	"\vForgeDetail\x12&\n" +
 	"\x04item\x18\x01 \x01(\v2\x12.mako.v2.ForgeItemR\x04item\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\tR\x04body\x121\n" +
@@ -1153,7 +1310,15 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x03ops\x18\b \x03(\tR\x03ops\x12\x16\n" +
 	"\x06viewer\x18\t \x01(\tR\x06viewer\x12\x16\n" +
 	"\x06remote\x18\n" +
-	" \x01(\tR\x06remote\"\xde\x01\n" +
+	" \x01(\tR\x06remote\x12+\n" +
+	"\x06assets\x18\v \x03(\v2\x13.mako.v2.ForgeAssetR\x06assets\"\x87\x01\n" +
+	"\n" +
+	"ForgeAsset\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x12\n" +
+	"\x04size\x18\x02 \x01(\x03R\x04size\x12\x1c\n" +
+	"\tdownloads\x18\x03 \x01(\x03R\tdownloads\x12\x10\n" +
+	"\x03url\x18\x04 \x01(\tR\x03url\x12!\n" +
+	"\fcontent_type\x18\x05 \x01(\tR\vcontentType\"\xde\x01\n" +
 	"\fForgeComment\x12\x16\n" +
 	"\x06author\x18\x01 \x01(\tR\x06author\x12\x12\n" +
 	"\x04body\x18\x02 \x01(\tR\x04body\x12.\n" +
@@ -1182,7 +1347,7 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"conclusion\x18\x03 \x01(\tR\n" +
 	"conclusion\x124\n" +
 	"\astarted\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\astarted\x128\n" +
-	"\tcompleted\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcompleted\"\xe7\x02\n" +
+	"\tcompleted\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\tcompleted\"\xc0\x03\n" +
 	"\bForgeRun\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
 	"\x04root\x18\x02 \x01(\tR\x04root\x12\x0e\n" +
@@ -1200,7 +1365,12 @@ const file_mako_v2_forge_proto_rawDesc = "" +
 	"\x06method\x18\r \x01(\tR\x06method\x12\x18\n" +
 	"\anumbers\x18\x0e \x03(\x03R\anumbers\x12\x14\n" +
 	"\x05heads\x18\x0f \x03(\tR\x05heads\x12\x10\n" +
-	"\x03max\x18\x10 \x01(\x03R\x03maxB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x03max\x18\x10 \x01(\x03R\x03max\x12\x10\n" +
+	"\x03tag\x18\x11 \x01(\tR\x03tag\x12\x1e\n" +
+	"\n" +
+	"prerelease\x18\x12 \x01(\bR\n" +
+	"prerelease\x12%\n" +
+	"\x0egenerate_notes\x18\x13 \x01(\bR\rgenerateNotesB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_forge_proto_rawDescOnce sync.Once
@@ -1214,39 +1384,41 @@ func file_mako_v2_forge_proto_rawDescGZIP() []byte {
 	return file_mako_v2_forge_proto_rawDescData
 }
 
-var file_mako_v2_forge_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
+var file_mako_v2_forge_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
 var file_mako_v2_forge_proto_goTypes = []any{
 	(*ForgeList)(nil),             // 0: mako.v2.ForgeList
 	(*ForgeItems)(nil),            // 1: mako.v2.ForgeItems
 	(*ForgeItem)(nil),             // 2: mako.v2.ForgeItem
 	(*ForgeView)(nil),             // 3: mako.v2.ForgeView
 	(*ForgeDetail)(nil),           // 4: mako.v2.ForgeDetail
-	(*ForgeComment)(nil),          // 5: mako.v2.ForgeComment
-	(*ForgeCheck)(nil),            // 6: mako.v2.ForgeCheck
-	(*ForgeStep)(nil),             // 7: mako.v2.ForgeStep
-	(*ForgeRun)(nil),              // 8: mako.v2.ForgeRun
-	(*timestamppb.Timestamp)(nil), // 9: google.protobuf.Timestamp
-	(*GitFile)(nil),               // 10: mako.v2.GitFile
+	(*ForgeAsset)(nil),            // 5: mako.v2.ForgeAsset
+	(*ForgeComment)(nil),          // 6: mako.v2.ForgeComment
+	(*ForgeCheck)(nil),            // 7: mako.v2.ForgeCheck
+	(*ForgeStep)(nil),             // 8: mako.v2.ForgeStep
+	(*ForgeRun)(nil),              // 9: mako.v2.ForgeRun
+	(*timestamppb.Timestamp)(nil), // 10: google.protobuf.Timestamp
+	(*GitFile)(nil),               // 11: mako.v2.GitFile
 }
 var file_mako_v2_forge_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.ForgeItems.items:type_name -> mako.v2.ForgeItem
-	9,  // 1: mako.v2.ForgeItem.updated:type_name -> google.protobuf.Timestamp
-	9,  // 2: mako.v2.ForgeItem.started:type_name -> google.protobuf.Timestamp
+	10, // 1: mako.v2.ForgeItem.updated:type_name -> google.protobuf.Timestamp
+	10, // 2: mako.v2.ForgeItem.started:type_name -> google.protobuf.Timestamp
 	2,  // 3: mako.v2.ForgeDetail.item:type_name -> mako.v2.ForgeItem
-	5,  // 4: mako.v2.ForgeDetail.comments:type_name -> mako.v2.ForgeComment
-	10, // 5: mako.v2.ForgeDetail.files:type_name -> mako.v2.GitFile
-	6,  // 6: mako.v2.ForgeDetail.checks:type_name -> mako.v2.ForgeCheck
-	9,  // 7: mako.v2.ForgeComment.time:type_name -> google.protobuf.Timestamp
-	9,  // 8: mako.v2.ForgeCheck.started:type_name -> google.protobuf.Timestamp
-	9,  // 9: mako.v2.ForgeCheck.completed:type_name -> google.protobuf.Timestamp
-	7,  // 10: mako.v2.ForgeCheck.steps:type_name -> mako.v2.ForgeStep
-	9,  // 11: mako.v2.ForgeStep.started:type_name -> google.protobuf.Timestamp
-	9,  // 12: mako.v2.ForgeStep.completed:type_name -> google.protobuf.Timestamp
-	13, // [13:13] is the sub-list for method output_type
-	13, // [13:13] is the sub-list for method input_type
-	13, // [13:13] is the sub-list for extension type_name
-	13, // [13:13] is the sub-list for extension extendee
-	0,  // [0:13] is the sub-list for field type_name
+	6,  // 4: mako.v2.ForgeDetail.comments:type_name -> mako.v2.ForgeComment
+	11, // 5: mako.v2.ForgeDetail.files:type_name -> mako.v2.GitFile
+	7,  // 6: mako.v2.ForgeDetail.checks:type_name -> mako.v2.ForgeCheck
+	5,  // 7: mako.v2.ForgeDetail.assets:type_name -> mako.v2.ForgeAsset
+	10, // 8: mako.v2.ForgeComment.time:type_name -> google.protobuf.Timestamp
+	10, // 9: mako.v2.ForgeCheck.started:type_name -> google.protobuf.Timestamp
+	10, // 10: mako.v2.ForgeCheck.completed:type_name -> google.protobuf.Timestamp
+	8,  // 11: mako.v2.ForgeCheck.steps:type_name -> mako.v2.ForgeStep
+	10, // 12: mako.v2.ForgeStep.started:type_name -> google.protobuf.Timestamp
+	10, // 13: mako.v2.ForgeStep.completed:type_name -> google.protobuf.Timestamp
+	14, // [14:14] is the sub-list for method output_type
+	14, // [14:14] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_forge_proto_init() }
@@ -1261,7 +1433,7 @@ func file_mako_v2_forge_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_forge_proto_rawDesc), len(file_mako_v2_forge_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   9,
+			NumMessages:   10,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

@@ -73,9 +73,9 @@ import {
 } from "./state.js";
 
 // The panel's tabs, in order; those of the forge list a kind of item.
-export const VIEWS: readonly PanelView[] = ["changes", "history", "issues", "prs", "actions"];
-export const FORGE_KINDS: Partial<Record<PanelView, ForgeKind>> = { prs: "pr", issues: "issue", actions: "run" };
-const KIND_VIEWS: Record<ForgeKind, PanelView> = { pr: "prs", issue: "issues", run: "actions" };
+export const VIEWS: readonly PanelView[] = ["changes", "history", "issues", "prs", "actions", "releases"];
+export const FORGE_KINDS: Partial<Record<PanelView, ForgeKind>> = { prs: "pr", issues: "issue", actions: "run", releases: "release" };
+const KIND_VIEWS: Record<ForgeKind, PanelView> = { pr: "prs", issue: "issues", run: "actions", release: "releases" };
 export const FILTERS: readonly ForgeFilter[] = ["open", "closed", "all"];
 
 export interface NavOption {
@@ -114,7 +114,7 @@ function isPanelView(v: string): v is PanelView {
 }
 
 function isForgeKind(v: string): v is ForgeKind {
-  return v === "pr" || v === "issue" || v === "run";
+  return v === "pr" || v === "issue" || v === "run" || v === "release";
 }
 
 function isForgeFilter(v: string): v is ForgeFilter {
@@ -189,6 +189,7 @@ export function navOptions(s: PanelState, t: Translator): NavOption[] {
     prs: t("PRs"),
     issues: t("Issues"),
     actions: t("Actions"),
+    releases: t("Releases"),
   };
   const counts: Partial<Record<PanelView, string>> = {
     changes: files.length > 0 ? String(files.length) : "",
@@ -205,7 +206,7 @@ function itemNumber(v: unknown): number {
 }
 
 function itemOf(fields: ForgeItemState): ForgeItemState {
-  return unsaved({ ...fields }, { kind: fields.kind, number: fields.number, runId: fields.runId, detail: null, err: "", at: 0 });
+  return unsaved({ ...fields }, { kind: fields.kind, number: fields.number, runId: fields.runId, releaseId: fields.releaseId, detail: null, err: "", at: 0 });
 }
 
 // keptItems are the items a panel read in full, newest last, kept with the
@@ -217,26 +218,27 @@ function keptItems(s: PanelState): KeptForgeItem[] {
 }
 
 function keepItem(s: PanelState, it: ForgeItemState): void {
-  if (!it.detail || it.err || (!it.runId && it.number <= 0)) return;
+  if (!it.detail || it.err || (!it.runId && !it.releaseId && it.number <= 0)) return;
   const list = keptItems(s);
-  const i = list.findIndex((x) => x.kind === it.kind && x.number === it.number && x.runId === it.runId);
+  const i = list.findIndex((x) => x.kind === it.kind && x.number === it.number && x.runId === it.runId && x.releaseId === it.releaseId);
   if (i >= 0) list.splice(i, 1);
-  list.push({ kind: it.kind, number: it.number, runId: it.runId, detail: it.detail, at: it.at });
+  list.push({ kind: it.kind, number: it.number, runId: it.runId, releaseId: it.releaseId, detail: it.detail, at: it.at });
   if (list.length > ITEMS_KEPT) list.splice(0, list.length - ITEMS_KEPT);
 }
 
 export function openItem(s: PanelState, kind: string, number: number | string): void {
   if (!isForgeKind(kind)) return;
   const runId = kind === "run" ? String(number) : undefined;
-  const n = kind === "run" ? 0 : itemNumber(number);
-  if (n < 0 || (kind === "run" && !/^[1-9][0-9]*$/.test(runId || ""))) return;
+  const releaseId = kind === "release" ? String(number) : undefined;
+  const n = kind === "run" || kind === "release" ? 0 : itemNumber(number);
+  if (n < 0 || (kind === "run" && !/^[1-9][0-9]*$/.test(runId || "")) || (kind === "release" && !/^[1-9][0-9]*$/.test(releaseId || ""))) return;
   s.view = KIND_VIEWS[kind];
-  if (!s.item || s.item.kind !== kind || s.item.number !== n || s.item.runId !== runId) {
+  if (!s.item || s.item.kind !== kind || s.item.number !== n || s.item.runId !== runId || s.item.releaseId !== releaseId) {
     // One read before shows at once, read again as it goes stale.
-    const kept = keptItems(s).find((x) => x.kind === kind && x.number === n && x.runId === runId);
+    const kept = keptItems(s).find((x) => x.kind === kind && x.number === n && x.runId === runId && x.releaseId === releaseId);
     s.item = itemOf(kept
-      ? { kind, number: n, runId, detail: kept.detail, err: "", at: kept.at }
-      : { kind, number: n, runId, detail: null, err: "", at: 0 });
+      ? { kind, number: n, runId, releaseId, detail: kept.detail, err: "", at: kept.at }
+      : { kind, number: n, runId, releaseId, detail: null, err: "", at: 0 });
     s.comment = "";
     const rs = asRuntimeState(s);
     rs.descOpen = null;
@@ -251,6 +253,10 @@ export function closeItem(s: PanelState): void {
 
 export function openPrDialog(s: PanelState): void {
   openDialog(s, { kind: "pr", title: "", body: "", base: "", draft: false, err: "" });
+}
+
+export function openReleaseDialog(s: PanelState): void {
+  openDialog(s, { kind: "release", tag: "", target: "", title: "", body: "", draft: false, prerelease: false, generateNotes: false, err: "" });
 }
 
 // applyOpen shows what the open command's argument names.
@@ -278,6 +284,15 @@ export function applyOpen(s: PanelState, arg: string | null | undefined): void {
         s.listForce = true;
       }
       return;
+    case "release":
+      if (/^[1-9][0-9]*$/.test(rest)) {
+        openItem(s, "release", rest);
+      } else {
+        s.view = "releases";
+        s.item = null;
+        s.listForce = true;
+      }
+      return;
     case "commit":
       // A commit by its whole hash, opened in the history.
       if (/^[0-9a-f]{40}([0-9a-f]{24})?$/.test(rest)) {
@@ -292,6 +307,10 @@ export function applyOpen(s: PanelState, arg: string | null | undefined): void {
     case "create_pr":
       s.view = "prs";
       if (!s.dialog || s.dialog.kind !== "pr") openPrDialog(s);
+      return;
+    case "create_release":
+      s.view = "releases";
+      if (!s.dialog || s.dialog.kind !== "release") openReleaseDialog(s);
   }
 }
 
@@ -346,7 +365,7 @@ async function loadList(
   quiet: boolean,
   click: boolean,
 ): Promise<void> {
-  const filter: ForgeFilter = kind === "run" ? "all" : (s.filters && s.filters[kind]) || "open";
+  const filter: ForgeFilter = (kind === "run" || kind === "release") ? "all" : (s.filters && s.filters[kind]) || "open";
   if (!s.lists || typeof s.lists !== "object") s.lists = {};
   const cur = s.lists[kind];
   const age = cur && cur.filter === filter ? Date.now() - cur.at : Infinity;
@@ -457,7 +476,9 @@ async function loadItem(s: PanelState, ctx: ScopeContext, click: boolean): Promi
   try {
     const res = await ctx.forge.view(it.kind === "run"
       ? { kind: "run", runId: it.runId || String(it.number) }
-      : { kind: it.kind, number: it.number });
+      : it.kind === "release"
+        ? { kind: "release", releaseId: it.releaseId || String(it.number) }
+        : { kind: it.kind, number: it.number });
     if (s.item !== it) return;
     const next = itemOf({ ...it, detail: res || {}, err: "", at });
     // The branch's pull request, asked for as number 0, goes by its own.
@@ -521,13 +542,23 @@ export function logsPrompt(
 
 function findListItem(s: PanelState, kind: ForgeKind, number: number | string): ForgeItem | null {
   const list = s.lists && s.lists[kind];
-  return list?.items.find((it) => kind === "run" ? it.runId === String(number) : it.number === Number(number)) || null;
+  return list?.items.find((it) => {
+    if (kind === "run") return it.runId === String(number);
+    if (kind === "release") return it.releaseId === String(number);
+    return it.number === Number(number);
+  }) || null;
 }
 
 function shownItem(s: PanelState, kind: string, number: number | string): ForgeItem | null {
   if (!isForgeKind(kind)) return null;
   const item = s.item?.detail?.item;
-  if (item?.kind === kind && (kind === "run" ? item.runId === String(number) : item.number === Number(number))) return item;
+  if (item?.kind === kind && (
+    kind === "run"
+      ? item.runId === String(number)
+      : kind === "release"
+        ? item.releaseId === String(number)
+        : item.number === Number(number)
+  )) return item;
   return findListItem(s, kind, number);
 }
 
@@ -1153,6 +1184,88 @@ export function createForgeActions(runtime: PanelRuntime) {
       closeDialog(s);
       await runForge(s, ctx, req, t("Opening the pull request…"));
     },
+
+    askCreateRelease(s: PanelState, _ctx: GestureContext): void {
+      openReleaseDialog(s);
+    },
+
+    setReleaseDialogField(s: PanelState, _ctx: GestureContext, field?: string, val?: unknown): void {
+      const d = asRuntimeState(s).dialog;
+      if (!d || d.kind !== "release") return;
+      if (field === "draft" || field === "prerelease" || field === "generateNotes") {
+        d[field] = val === "on" || val === true || val === "true";
+      } else if (field === "tag" || field === "target" || field === "title" || field === "body") {
+        d[field] = String(val ?? "");
+      }
+      d.err = "";
+    },
+
+    async submitReleaseDialog(s: PanelState, ctx: GestureContext): Promise<void> {
+      const d = asRuntimeState(s).dialog;
+      if (!d || d.kind !== "release") return;
+      const t = ctx.t;
+      if (s.busy) {
+        const msg = t("Wait for the current operation to finish.");
+        d.err = msg;
+        setNote(s, msg, true);
+        return;
+      }
+      const vals = ctx.values;
+      const pick = (key: string, fallback: string) => String(vals[key] !== undefined ? vals[key] : fallback || "");
+      const check = (key: string, fallback: boolean) => vals[key] !== undefined ? vals[key] === "on" : Boolean(fallback);
+      const tag = pick("rel-tag", d.tag).trim();
+      const target = pick("rel-target", d.target).trim();
+      const title = pick("rel-title", d.title).trim();
+      const body = pick("rel-body", d.body);
+      const draft = check("rel-draft", d.draft);
+      const prerelease = check("rel-prerelease", d.prerelease);
+      const generateNotes = check("rel-gen-notes", d.generateNotes);
+      d.tag = tag;
+      d.target = target;
+      d.title = title;
+      d.body = body;
+      d.draft = draft;
+      d.prerelease = prerelease;
+      d.generateNotes = generateNotes;
+      if (!tag) {
+        d.err = t("Enter a tag name.");
+        return;
+      }
+      if (tag.startsWith("-") || /\s/.test(tag)) {
+        d.err = t("Tag name cannot start with '-' or contain spaces.");
+        return;
+      }
+      closeDialog(s);
+      await runForge(s, ctx, {
+        kind: "release-create",
+        value: { tag, target, title, body, draft, prerelease, generateNotes },
+      }, t("Creating release…"));
+    },
+
+    askDeleteRelease(s: PanelState, _ctx: GestureContext, releaseId?: string): void {
+      const id = String(releaseId || (s.item?.kind === "release" ? s.item.releaseId : "") || "");
+      if (!id) return;
+      const it = shownItem(s, "release", id);
+      const tag = (it && (it.tag || it.title)) || `#${id}`;
+      openDialog(s, {
+        kind: "confirm",
+        op: "release-delete",
+        forge: true,
+        releaseId: id,
+        variant: "danger",
+        titleKey: "Delete release {tag}?",
+        titleParams: { tag },
+        bodyKey: "This deletes the release on the forge. The Git tag is not removed.",
+        actionKey: "Delete",
+        busyKey: "Deleting release…",
+      });
+    },
+
+    async deleteRelease(s: PanelState, ctx: GestureContext, releaseId?: string): Promise<void> {
+      const id = String(releaseId || "");
+      if (!id) return;
+      await runForge(s, ctx, { kind: "release-delete", value: { releaseId: id } }, ctx.t("Deleting release…"), { releaseId: id });
+    },
   };
 
   async function handleForgeJob(s: PanelState, ctx: BlockContext, job: Job): Promise<void> {
@@ -1199,6 +1312,19 @@ export function createForgeActions(runtime: PanelRuntime) {
           case "pr-base":
             s.forgeForce = true;
             rs.stackPrs = null;
+            break;
+          case "release-delete": {
+            const deletedId = meta.releaseId || "";
+            if (s.item?.kind === "release" && (!deletedId || s.item.releaseId === deletedId)) {
+              closeItem(s);
+            }
+            if (deletedId) {
+              const kept = keptItems(s);
+              const idx = kept.findIndex((x) => x.kind === "release" && x.releaseId === deletedId);
+              if (idx >= 0) kept.splice(idx, 1);
+            }
+            break;
+          }
         }
       } else {
         setNote(s, error, true);
@@ -1337,6 +1463,12 @@ export function createForgeActions(runtime: PanelRuntime) {
 // stateLook is how an item's state is said and toned.
 export function stateLook(it: ForgeItem | null | undefined, t: Translator): ItemLook {
   if (!it) return { label: "", tone: "muted", icon: "circle" };
+  if (it.kind === "release") {
+    if (it.draft) return { label: t("Draft"), tone: "muted", icon: "tag" };
+    if (it.prerelease) return { label: t("Pre-release"), tone: "warning", icon: "tag" };
+    if (it.latest) return { label: t("Latest"), tone: "success", icon: "tag" };
+    return { label: t("Published"), tone: "accent", icon: "tag" };
+  }
   if (it.kind === "run") {
     if (it.state !== "completed") {
       return it.state === "queued"

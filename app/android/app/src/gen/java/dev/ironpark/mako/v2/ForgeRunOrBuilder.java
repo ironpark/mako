@@ -317,4 +317,45 @@ public interface ForgeRunOrBuilder extends
    * @return The max.
    */
   long getMax();
+
+  /**
+   * <pre>
+   * tag is a release_create's git tag name.
+   * </pre>
+   *
+   * <code>string tag = 17 [json_name = "tag"];</code>
+   * @return The tag.
+   */
+  java.lang.String getTag();
+  /**
+   * <pre>
+   * tag is a release_create's git tag name.
+   * </pre>
+   *
+   * <code>string tag = 17 [json_name = "tag"];</code>
+   * @return The bytes for tag.
+   */
+  com.google.protobuf.ByteString
+      getTagBytes();
+
+  /**
+   * <pre>
+   * prerelease marks a release_create as a pre-release.
+   * </pre>
+   *
+   * <code>bool prerelease = 18 [json_name = "prerelease"];</code>
+   * @return The prerelease.
+   */
+  boolean getPrerelease();
+
+  /**
+   * <pre>
+   * generate_notes asks the forge to auto-generate release notes for a
+   * release_create (GitHub).
+   * </pre>
+   *
+   * <code>bool generate_notes = 19 [json_name = "generateNotes"];</code>
+   * @return The generateNotes.
+   */
+  boolean getGenerateNotes();
 }

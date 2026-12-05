@@ -124,6 +124,7 @@ interface types {
     pr,
     issue,
     run,
+    release,
   }
 
   enum forge-operation {
@@ -139,6 +140,8 @@ interface types {
     pr-base,
     pr-merge,
     stack-merge,
+    release-create,
+    release-delete,
   }
 
   enum review-action {
@@ -1288,9 +1291,28 @@ interface types {
     /// when the forge does not tell.
     started: string,
     run-id: string,
+    /// tag is a release's git tag name.
+    tag: string,
+    /// prerelease says a release is marked as a pre-release.
+    prerelease: bool,
+    /// latest says a release is the repository's latest published release.
+    latest: bool,
+    /// assets is the number of downloadable files attached to a release.
+    assets: u32,
+    /// release_id is a release's numeric ID formatted as decimal text.
+    release-id: string,
   }
 
-  /// ForgeServiceViewRequest asks for one pull request, issue, or run in full.
+  /// ForgeAssetEntry is a downloadable file attached to a release.
+  record forge-asset-entry {
+    name: string,
+    size: f64,
+    downloads: f64,
+    url: string,
+    content-type: string,
+  }
+
+  /// ForgeServiceViewRequest asks for one pull request, issue, run, or release in full.
   record forge-service-view-request {
     target: option<git-target>,
     kind: forge-item-kind,
@@ -1298,9 +1320,10 @@ interface types {
     /// no_files leaves a pull request's changed files out.
     no-files: bool,
     run-id: string,
+    release-id: string,
   }
 
-  /// ForgeServiceViewResponse holds one pull request, issue, or run in full.
+  /// ForgeServiceViewResponse holds one pull request, issue, run, or release in full.
   record forge-service-view-response {
     forge: option<forge-provider>,
     ops: list<forge-operation>,
@@ -1318,6 +1341,8 @@ interface types {
     /// does not tell.
     viewer: string,
     remote: string,
+    /// assets are a release's downloadable files.
+    assets: list<forge-asset-entry>,
   }
 
   variant forge-service-run-request-op {
@@ -1333,6 +1358,8 @@ interface types {
     pr-base(forge-pr-base),
     pr-merge(forge-pr-merge),
     stack-merge(forge-stack-merge),
+    release-create(forge-release-create),
+    release-delete(forge-release-delete),
   }
 
   record forge-service-run-request {
@@ -1431,6 +1458,20 @@ interface types {
     base: string,
     heads: list<string>,
     method: merge-method,
+  }
+
+  record forge-release-create {
+    tag: string,
+    target: string,
+    title: string,
+    body: string,
+    draft: bool,
+    prerelease: bool,
+    generate-notes: bool,
+  }
+
+  record forge-release-delete {
+    release-id: string,
   }
 
   record send-message-request {
@@ -2052,14 +2093,14 @@ interface forge {
   /// Needs the permission forge:read.
   failed-logs: func(req: forge-service-failed-logs-request) -> result<forge-service-failed-logs-response, host-error>;
 
-  /// List lists a repository's pull requests, issues, or Actions runs, the
-  /// most recently active first.
+  /// List lists a repository's pull requests, issues, Actions runs, or
+  /// releases, the most recently active first.
   /// Needs the permission forge:read.
   %list: func(req: forge-service-list-request) -> result<forge-service-list-response, host-error>;
 
-  /// View reads one pull request, issue, or Actions run in full: its body,
-  /// conversation, changed files, and checks or jobs. A pull request numbered
-  /// 0 is the one of the branch checked out.
+  /// View reads one pull request, issue, Actions run, or release in full: its
+  /// body, conversation, changed files, checks or jobs, or release assets. A
+  /// pull request numbered 0 is the one of the branch checked out.
   /// Needs the permission forge:read.
   view: func(req: forge-service-view-request) -> result<forge-service-view-response, host-error>;
 

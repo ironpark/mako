@@ -32,6 +32,7 @@ public  final class ForgeRun extends
     method_ = "";
     numbers_ = emptyLongList();
     heads_ = emptyProtobufList();
+    tag_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -1080,6 +1081,152 @@ public  final class ForgeRun extends
   private void clearMax() {
 
     max_ = 0L;
+  }
+
+  public static final int TAG_FIELD_NUMBER = 17;
+  private java.lang.String tag_;
+  /**
+   * <pre>
+   * tag is a release_create's git tag name.
+   * </pre>
+   *
+   * <code>string tag = 17 [json_name = "tag"];</code>
+   * @return The tag.
+   */
+  @java.lang.Override
+  public java.lang.String getTag() {
+    return tag_;
+  }
+  /**
+   * <pre>
+   * tag is a release_create's git tag name.
+   * </pre>
+   *
+   * <code>string tag = 17 [json_name = "tag"];</code>
+   * @return The bytes for tag.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getTagBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(tag_);
+  }
+  /**
+   * <pre>
+   * tag is a release_create's git tag name.
+   * </pre>
+   *
+   * <code>string tag = 17 [json_name = "tag"];</code>
+   * @param value The tag to set.
+   */
+  private void setTag(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    tag_ = value;
+  }
+  /**
+   * <pre>
+   * tag is a release_create's git tag name.
+   * </pre>
+   *
+   * <code>string tag = 17 [json_name = "tag"];</code>
+   */
+  private void clearTag() {
+
+    tag_ = getDefaultInstance().getTag();
+  }
+  /**
+   * <pre>
+   * tag is a release_create's git tag name.
+   * </pre>
+   *
+   * <code>string tag = 17 [json_name = "tag"];</code>
+   * @param value The bytes for tag to set.
+   */
+  private void setTagBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    tag_ = value.toStringUtf8();
+
+  }
+
+  public static final int PRERELEASE_FIELD_NUMBER = 18;
+  private boolean prerelease_;
+  /**
+   * <pre>
+   * prerelease marks a release_create as a pre-release.
+   * </pre>
+   *
+   * <code>bool prerelease = 18 [json_name = "prerelease"];</code>
+   * @return The prerelease.
+   */
+  @java.lang.Override
+  public boolean getPrerelease() {
+    return prerelease_;
+  }
+  /**
+   * <pre>
+   * prerelease marks a release_create as a pre-release.
+   * </pre>
+   *
+   * <code>bool prerelease = 18 [json_name = "prerelease"];</code>
+   * @param value The prerelease to set.
+   */
+  private void setPrerelease(boolean value) {
+    
+    prerelease_ = value;
+  }
+  /**
+   * <pre>
+   * prerelease marks a release_create as a pre-release.
+   * </pre>
+   *
+   * <code>bool prerelease = 18 [json_name = "prerelease"];</code>
+   */
+  private void clearPrerelease() {
+
+    prerelease_ = false;
+  }
+
+  public static final int GENERATE_NOTES_FIELD_NUMBER = 19;
+  private boolean generateNotes_;
+  /**
+   * <pre>
+   * generate_notes asks the forge to auto-generate release notes for a
+   * release_create (GitHub).
+   * </pre>
+   *
+   * <code>bool generate_notes = 19 [json_name = "generateNotes"];</code>
+   * @return The generateNotes.
+   */
+  @java.lang.Override
+  public boolean getGenerateNotes() {
+    return generateNotes_;
+  }
+  /**
+   * <pre>
+   * generate_notes asks the forge to auto-generate release notes for a
+   * release_create (GitHub).
+   * </pre>
+   *
+   * <code>bool generate_notes = 19 [json_name = "generateNotes"];</code>
+   * @param value The generateNotes to set.
+   */
+  private void setGenerateNotes(boolean value) {
+    
+    generateNotes_ = value;
+  }
+  /**
+   * <pre>
+   * generate_notes asks the forge to auto-generate release notes for a
+   * release_create (GitHub).
+   * </pre>
+   *
+   * <code>bool generate_notes = 19 [json_name = "generateNotes"];</code>
+   */
+  private void clearGenerateNotes() {
+
+    generateNotes_ = false;
   }
 
   public static dev.ironpark.mako.v2.ForgeRun parseFrom(
@@ -2255,6 +2402,158 @@ public  final class ForgeRun extends
       return this;
     }
 
+    /**
+     * <pre>
+     * tag is a release_create's git tag name.
+     * </pre>
+     *
+     * <code>string tag = 17 [json_name = "tag"];</code>
+     * @return The tag.
+     */
+    @java.lang.Override
+    public java.lang.String getTag() {
+      return instance.getTag();
+    }
+    /**
+     * <pre>
+     * tag is a release_create's git tag name.
+     * </pre>
+     *
+     * <code>string tag = 17 [json_name = "tag"];</code>
+     * @return The bytes for tag.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getTagBytes() {
+      return instance.getTagBytes();
+    }
+    /**
+     * <pre>
+     * tag is a release_create's git tag name.
+     * </pre>
+     *
+     * <code>string tag = 17 [json_name = "tag"];</code>
+     * @param value The tag to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTag(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setTag(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * tag is a release_create's git tag name.
+     * </pre>
+     *
+     * <code>string tag = 17 [json_name = "tag"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTag() {
+      copyOnWrite();
+      instance.clearTag();
+      return this;
+    }
+    /**
+     * <pre>
+     * tag is a release_create's git tag name.
+     * </pre>
+     *
+     * <code>string tag = 17 [json_name = "tag"];</code>
+     * @param value The bytes for tag to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTagBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setTagBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * prerelease marks a release_create as a pre-release.
+     * </pre>
+     *
+     * <code>bool prerelease = 18 [json_name = "prerelease"];</code>
+     * @return The prerelease.
+     */
+    @java.lang.Override
+    public boolean getPrerelease() {
+      return instance.getPrerelease();
+    }
+    /**
+     * <pre>
+     * prerelease marks a release_create as a pre-release.
+     * </pre>
+     *
+     * <code>bool prerelease = 18 [json_name = "prerelease"];</code>
+     * @param value The prerelease to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPrerelease(boolean value) {
+      copyOnWrite();
+      instance.setPrerelease(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * prerelease marks a release_create as a pre-release.
+     * </pre>
+     *
+     * <code>bool prerelease = 18 [json_name = "prerelease"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPrerelease() {
+      copyOnWrite();
+      instance.clearPrerelease();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * generate_notes asks the forge to auto-generate release notes for a
+     * release_create (GitHub).
+     * </pre>
+     *
+     * <code>bool generate_notes = 19 [json_name = "generateNotes"];</code>
+     * @return The generateNotes.
+     */
+    @java.lang.Override
+    public boolean getGenerateNotes() {
+      return instance.getGenerateNotes();
+    }
+    /**
+     * <pre>
+     * generate_notes asks the forge to auto-generate release notes for a
+     * release_create (GitHub).
+     * </pre>
+     *
+     * <code>bool generate_notes = 19 [json_name = "generateNotes"];</code>
+     * @param value The generateNotes to set.
+     * @return This builder for chaining.
+     */
+    public Builder setGenerateNotes(boolean value) {
+      copyOnWrite();
+      instance.setGenerateNotes(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * generate_notes asks the forge to auto-generate release notes for a
+     * release_create (GitHub).
+     * </pre>
+     *
+     * <code>bool generate_notes = 19 [json_name = "generateNotes"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearGenerateNotes() {
+      copyOnWrite();
+      instance.clearGenerateNotes();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeRun)
   }
   @java.lang.Override
@@ -2287,11 +2586,15 @@ public  final class ForgeRun extends
             "numbers_",
             "heads_",
             "max_",
+            "tag_",
+            "prerelease_",
+            "generateNotes_",
           };
           java.lang.String info =
-              "\u0000\u0010\u0000\u0000\u0001\u0010\u0010\u0000\u0003\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0013\u0000\u0000\u0001\u0013\u0013\u0000\u0003\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0002\u0005\u0208\u0006\u0208\u0007\u0208\b\u0007\t\u0208\n\u0208" +
-              "\u000b\u0007\f\u021a\r\u0208\u000e%\u000f\u021a\u0010\u0002";
+              "\u000b\u0007\f\u021a\r\u0208\u000e%\u000f\u021a\u0010\u0002\u0011\u0208\u0012\u0007" +
+              "\u0013\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

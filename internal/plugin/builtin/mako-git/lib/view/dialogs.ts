@@ -1,7 +1,7 @@
 // Declarative dialogs for name prompts (branch, stash, tag) and destructive
 // confirmations (discard, drop stash, delete branch, detach, abort, continue).
 
-import type { AutoFixDialog, AutoFixRecord, MergeDialog, PanelState, PullRequestDialog, ScopeContext, Translator, Ui, UiNode } from "../types.js";
+import type { AutoFixDialog, AutoFixRecord, MergeDialog, PanelState, PullRequestDialog, ReleaseDialog, ScopeContext, Translator, Ui, UiNode } from "../types.js";
 import { MAX_ATTEMPT_CHOICES } from "../autofix.js";
 import { ago, shortHash } from "../i18n.js";
 import { safeKey, sanitizeText } from "../state.js";
@@ -218,6 +218,64 @@ function renderPullRequestDialog(s: PanelState, d: PullRequestDialog, ui: Ui, t:
   return ui.dialog(t("New pull request"), kids, { key: "git-dialog", onChange: ["closeDialog"] });
 }
 
+// renderReleaseDialog creates a new release on the repository's forge.
+function renderReleaseDialog(s: PanelState, d: ReleaseDialog, ui: Ui, t: Translator) {
+  const isGitHub = !s.forgeName || s.forgeName === "github";
+  const kids = [
+    ui.text(t("Tag name"), { key: "rel-tag-lbl", size: "small", weight: "medium" }),
+    ui.input(d.tag || "", {
+      key: "rel-tag",
+      placeholder: "v1.0.0",
+      onChange: ["setReleaseDialogField", "tag"],
+      onSubmit: ["submitReleaseDialog"],
+    }),
+    ui.text(t("Target"), { key: "rel-target-lbl", size: "small", weight: "medium" }),
+    ui.input(d.target || "", {
+      key: "rel-target",
+      placeholder: t("Branch or commit (defaults to default branch)"),
+      onChange: ["setReleaseDialogField", "target"],
+      onSubmit: ["submitReleaseDialog"],
+    }),
+    ui.text(t("Title"), { key: "rel-title-lbl", size: "small", weight: "medium" }),
+    ui.input(d.title || "", {
+      key: "rel-title",
+      placeholder: t("Defaults to the tag name"),
+      onChange: ["setReleaseDialogField", "title"],
+      onSubmit: ["submitReleaseDialog"],
+    }),
+    ui.text(t("Release notes"), { key: "rel-body-lbl", size: "small", weight: "medium" }),
+    ui.textarea(d.body || "", {
+      key: "rel-body",
+      size: "small",
+      placeholder: t("Describe what changed in this release"),
+      onChange: ["setReleaseDialogField", "body"],
+    }),
+    ui.column([
+      ui.checkbox(d.draft ? "on" : "off", t("Save as a draft"), {
+        key: "rel-draft",
+        onChange: ["setReleaseDialogField", "draft"],
+      }),
+      ui.checkbox(d.prerelease ? "on" : "off", t("Mark as a pre-release"), {
+        key: "rel-prerelease",
+        onChange: ["setReleaseDialogField", "prerelease"],
+      }),
+      isGitHub
+        ? ui.checkbox(d.generateNotes ? "on" : "off", t("Generate release notes automatically"), {
+          key: "rel-gen-notes",
+          onChange: ["setReleaseDialogField", "generateNotes"],
+        })
+        : null,
+    ].filter((node): node is UiNode => node !== null), { key: "rel-opts", gap: 6 }),
+  ];
+  if (d.err) kids.push(ui.text(sanitizeText(d.err), { key: "dlg-err", size: "small", tone: "danger" }));
+  kids.push(ui.row([
+    ui.text("", { key: "dlg-spacer", grow: 1 }),
+    ui.button(t("Cancel"), { key: "dlg-cancel", variant: "outline", onTap: ["closeDialog"] }),
+    ui.button(t("Create release"), { key: "dlg-submit", variant: "primary", disabled: Boolean(s.busy), onTap: ["submitReleaseDialog"] }),
+  ], { key: "dlg-actions", gap: 8 }));
+  return ui.dialog(t("New release"), kids, { key: "git-dialog", onChange: ["closeDialog"] });
+}
+
 // renderMergeDialog asks how to merge a pull request, or a stack of them
 // bottom first.
 function renderMergeDialog(s: PanelState, d: MergeDialog, ui: Ui, t: Translator) {
@@ -265,6 +323,10 @@ export function renderDialog(s: PanelState, ui: Ui, ctx: ScopeContext): UiNode |
 
   if (d.kind === "pr") {
     return renderPullRequestDialog(s, d, ui, t);
+  }
+
+  if (d.kind === "release") {
+    return renderReleaseDialog(s, d, ui, t);
   }
 
   if (d.kind === "merge") {

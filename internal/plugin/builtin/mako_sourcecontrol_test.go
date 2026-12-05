@@ -53,12 +53,21 @@ func (f *fakeForge) List(_ context.Context, _ plugin.GitTarget, req *protocol.Fo
 	f.mu.Lock()
 	f.list = append(f.list, req.GetKind()+":"+req.GetState())
 	f.mu.Unlock()
-	ops := []string{protocol.ForgeOpCreatePR, protocol.ForgeOpCheckout, protocol.ForgeOpComment, protocol.ForgeOpReview, protocol.ForgeOpRerun, protocol.ForgeOpCancel, protocol.ForgeOpFailedLogs}
+	ops := []string{
+		protocol.ForgeOpCreatePR, protocol.ForgeOpCheckout, protocol.ForgeOpComment, protocol.ForgeOpReview,
+		protocol.ForgeOpRerun, protocol.ForgeOpCancel, protocol.ForgeOpFailedLogs,
+		protocol.ForgeOpCreateRelease, protocol.ForgeOpDeleteRelease,
+	}
 	switch req.GetKind() {
 	case protocol.ForgePR:
 		return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{fakePR}}, nil
 	case protocol.ForgeIssue:
 		return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{{Kind: protocol.ForgeIssue, Number: 39, Title: "ask a side question", Author: "DPS0340", State: "OPEN"}}}, nil
+	case protocol.ForgeRelease:
+		return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{
+			{Kind: protocol.ForgeRelease, Number: 9007199254740997, Tag: "v0.12.0", Title: "Mako v0.12.0", Author: "ironpark", State: "published", Latest: true, Assets: 2, Head: "main", Url: "https://github.com/o/r/releases/tag/v0.12.0"},
+			{Kind: protocol.ForgeRelease, Number: 9007199254740996, Tag: "v0.12.0-rc.1", Title: "RC1", Author: "ironpark", State: "prerelease", Prerelease: true, Assets: 1, Head: "main", Url: "https://github.com/o/r/releases/tag/v0.12.0-rc.1"},
+		}}, nil
 	}
 	return &protocol.ForgeItems{Forge: "github", Ops: ops, Items: []*protocol.ForgeItem{
 		{Kind: protocol.ForgeRuns, Number: 9007199254740993, Title: "chore: move to fswatch", Workflow: "Go", State: "completed", Checks: "success", Head: "main", HeadOid: "c0ffee1234", Event: "push"},
@@ -86,6 +95,28 @@ func (f *fakeForge) View(_ context.Context, _ plugin.GitTarget, req *protocol.Fo
 					{Name: "Set up job", Status: "completed", Conclusion: "success", Started: protocol.Time(runStart), Completed: protocol.Time(runStart.Add(2 * time.Second))},
 					{Name: "Run tests", Status: "completed", Conclusion: "failure", Started: protocol.Time(runStart.Add(2 * time.Second)), Completed: protocol.Time(runStart.Add(2 * time.Minute))},
 				}}}}, nil
+	case protocol.ForgeRelease:
+		return &protocol.ForgeDetail{
+			Forge: "github",
+			Ops:   []string{protocol.ForgeOpCreateRelease, protocol.ForgeOpDeleteRelease},
+			Item: &protocol.ForgeItem{
+				Kind:   protocol.ForgeRelease,
+				Number: req.GetNumber(),
+				Tag:    "v0.12.0",
+				Title:  "Mako v0.12.0",
+				Author: "ironpark",
+				State:  "published",
+				Latest: true,
+				Assets: 2,
+				Head:   "main",
+				Url:    "https://github.com/o/r/releases/tag/v0.12.0",
+			},
+			Body: "## Changes\n- Added Releases tab",
+			Assets: []*protocol.ForgeAsset{
+				{Name: "mako-darwin.zip", Size: 1572864, Downloads: 42, Url: "https://github.com/o/r/releases/download/v0.12.0/mako-darwin.zip"},
+				{Name: "checksums.txt", Size: 512, Downloads: 1, Url: "https://github.com/o/r/releases/download/v0.12.0/checksums.txt"},
+			},
+		}, nil
 	}
 	return &protocol.ForgeDetail{Forge: "github", Item: &protocol.ForgeItem{Kind: protocol.ForgeIssue, Number: 39, Title: "ask a side question", State: "OPEN", Url: "https://github.com/o/r/issues/39"}, Body: "Ask without interrupting."}, nil
 }
@@ -96,6 +127,9 @@ func (f *fakeForge) Run(_ context.Context, _ plugin.GitTarget, req *protocol.For
 	f.mu.Unlock()
 	if req.GetOp() == protocol.ForgeOpCreatePR {
 		return "https://github.com/o/r/pull/44\n", nil
+	}
+	if req.GetOp() == protocol.ForgeOpCreateRelease {
+		return "https://github.com/o/r/releases/tag/" + req.GetTag() + "\n", nil
 	}
 	return "done", nil
 }
@@ -427,4 +461,107 @@ func TestSourceControlClicksShowWhatWasRead(t *testing.T) {
 	if l, v := ff.reads(); l != lists || v != views {
 		t.Fatalf("going back and opening again read %d lists and %d items more; want none", l-lists, v-views)
 	}
+}
+
+// The Releases tab lists releases, shows release notes and downloadable assets,
+// creates new releases from a dialog, and deletes a release after confirmation.
+func TestSourceControlReleases(t *testing.T) {
+	repo, _ := initTestRepo(t)
+	scope := protocol.FolderScope(protocol.LocalScopeNode, repo)
+	ff := &fakeForge{}
+	r := startSourceControlRig(t, ff)
+	w := r.watch(scope, "en", plugin.View{Standalone: false})
+	tree := w.until("the panel", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "nav") != nil && findByKeySuffix(n, "forge-runs") != nil
+	})
+
+	// 1. Switch to Releases tab and verify release rows and badges.
+	r.showView(scope, tree, "Releases")
+	tree = w.until("the releases list", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKindAndText(n, "text", "Mako v0.12.0") != nil
+	})
+	row := findNode(tree, func(n *protocol.UiNode) bool {
+		return n.GetKind() == "row" && n.GetTap() && strings.Contains(n.GetId(), "it-release-9007199254740997")
+	})
+	if row == nil || row.GetContextMenu() != "forge-release" || row.GetContextArg() != "9007199254740997" {
+		t.Fatalf("release row = %+v", row)
+	}
+	if findByKindAndText(row, "chip", "v0.12.0") == nil || findByKindAndText(row, "pill", "Latest") == nil {
+		t.Fatalf("release row missing tag chip or Latest pill: %+v", row)
+	}
+	if findByKindAndText(tree, "pill", "Pre-release") == nil {
+		t.Fatal("prerelease pill missing from list")
+	}
+
+	// 2. Open release in full, verify notes and assets, tap an asset to download.
+	r.sendEvent(scope, row.GetId(), protocol.UiTap, "", nil)
+	tree = w.until("the release detail", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "item-body") != nil && findByKindAndText(n, "text", "mako-darwin.zip") != nil
+	})
+	if back := findByKeySuffix(tree, "item-back"); back == nil || back.GetText() != "v0.12.0" {
+		t.Fatalf("item-back = %+v", back)
+	}
+	if body := findByKeySuffix(tree, "item-body"); body == nil || !strings.Contains(body.GetText(), "Added Releases tab") {
+		t.Fatalf("item-body = %+v", body)
+	}
+	if findByKindAndText(tree, "text", "1.5 MB · 42 downloads") == nil {
+		t.Fatal("asset size/downloads metadata missing")
+	}
+	assetRow := rowOf(tree, "name", "mako-darwin.zip")
+	done := r.sendEvent(scope, assetRow.GetId(), protocol.UiTap, "", nil)
+	if got := done.GetOpenUrl(); got != "https://github.com/o/r/releases/download/v0.12.0/mako-darwin.zip" {
+		t.Fatalf("asset tap openUrl = %q", got)
+	}
+
+	// 3. Delete release via item-more menu -> confirm dialog -> closes detail view.
+	delItem := findNode(tree, func(n *protocol.UiNode) bool {
+		return strings.HasSuffix(n.GetId(), "/item-more/delete")
+	})
+	if delItem == nil {
+		t.Fatal("delete release menu item missing in detail header")
+	}
+	r.sendEvent(scope, delItem.GetId(), protocol.UiTap, "", nil)
+	tree = w.until("delete release confirm dialog", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		d := findByKeySuffix(n, "git-dialog")
+		return d != nil && d.GetText() == "Delete release v0.12.0?"
+	})
+	r.sendEvent(scope, findByKeySuffix(tree, "dlg-confirm").GetId(), protocol.UiTap, "", nil)
+	if run := waitRun(t, ff, protocol.ForgeOpDeleteRelease); run.GetNumber() != 9007199254740997 {
+		t.Fatalf("release_delete = %+v", run)
+	}
+	tree = w.until("returned to releases list after delete", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		return findByKeySuffix(n, "list-new-release") != nil && findByKeySuffix(n, "git-dialog") == nil
+	})
+
+	// 4. Open New Release dialog, validate empty tag, then create release.
+	r.sendEvent(scope, findByKeySuffix(tree, "list-new-release").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("new release dialog", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		d := findByKeySuffix(n, "git-dialog")
+		return d != nil && d.GetText() == "New release"
+	})
+	// Submitting with empty tag shows validation error.
+	r.sendEvent(scope, findByKeySuffix(tree, "dlg-submit").GetId(), protocol.UiTap, "", nil)
+	tree = w.until("tag required error", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		errNode := findByKeySuffix(n, "dlg-err")
+		return errNode != nil && errNode.GetText() == "Enter a tag name."
+	})
+	tagIn := findByKeySuffix(tree, "rel-tag")
+	targetIn := findByKeySuffix(tree, "rel-target")
+	titleIn := findByKeySuffix(tree, "rel-title")
+	bodyIn := findByKeySuffix(tree, "rel-body")
+	genBox := findByKeySuffix(tree, "rel-gen-notes")
+	r.sendEvent(scope, findByKeySuffix(tree, "dlg-submit").GetId(), protocol.UiTap, "", map[string]string{
+		tagIn.GetId():    "v0.13.0",
+		targetIn.GetId(): "main",
+		titleIn.GetId():  "Mako v0.13.0",
+		bodyIn.GetId():   "What's new",
+		genBox.GetId():   "on",
+	})
+	if run := waitRun(t, ff, protocol.ForgeOpCreateRelease); run.GetTag() != "v0.13.0" || run.GetBase() != "main" || run.GetTitle() != "Mako v0.13.0" || run.GetBody() != "What's new" || !run.GetGenerateNotes() {
+		t.Fatalf("release_create = %+v", run)
+	}
+	w.until("release created note", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
+		note := findByKeySuffix(n, "note-text")
+		return note != nil && strings.Contains(note.GetText(), "https://github.com/o/r/releases/tag/v0.13.0")
+	})
 }

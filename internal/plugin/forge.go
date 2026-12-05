@@ -22,6 +22,7 @@ const (
 	forgeRunsPerMin  = 30
 	maxForgeItems    = 100
 	maxForgeFiles    = 300
+	maxForgeAssets   = 200
 	maxForgeTitle    = 1 << 10
 	maxForgeBody     = 64 << 10
 	maxForgeBranch   = 255
@@ -34,18 +35,20 @@ const (
 // allowedForgeOps are the operations ForgeService.Run carries out. The logs
 // of a failed run are read with ForgeService.FailedLogs.
 var allowedForgeOps = map[string]bool{
-	protocol.ForgeOpCreatePR:   true,
-	protocol.ForgeOpCheckout:   true,
-	protocol.ForgeOpFetchPR:    true,
-	protocol.ForgeOpComment:    true,
-	protocol.ForgeOpReview:     true,
-	protocol.ForgeOpRerun:      true,
-	protocol.ForgeOpCancel:     true,
-	protocol.ForgeOpViewed:     true,
-	protocol.ForgeOpUnviewed:   true,
-	protocol.ForgeOpBase:       true,
-	protocol.ForgeOpMerge:      true,
-	protocol.ForgeOpMergeStack: true,
+	protocol.ForgeOpCreatePR:      true,
+	protocol.ForgeOpCheckout:      true,
+	protocol.ForgeOpFetchPR:       true,
+	protocol.ForgeOpComment:       true,
+	protocol.ForgeOpReview:        true,
+	protocol.ForgeOpRerun:         true,
+	protocol.ForgeOpCancel:        true,
+	protocol.ForgeOpViewed:        true,
+	protocol.ForgeOpUnviewed:      true,
+	protocol.ForgeOpBase:          true,
+	protocol.ForgeOpMerge:         true,
+	protocol.ForgeOpMergeStack:    true,
+	protocol.ForgeOpCreateRelease: true,
+	protocol.ForgeOpDeleteRelease: true,
 }
 
 // The bounds of ForgeService.Diff.
@@ -55,7 +58,12 @@ const (
 )
 
 // forgeKinds are what the forge lists and shows.
-var forgeKinds = map[string]bool{protocol.ForgePR: true, protocol.ForgeIssue: true, protocol.ForgeRuns: true}
+var forgeKinds = map[string]bool{
+	protocol.ForgePR:      true,
+	protocol.ForgeIssue:   true,
+	protocol.ForgeRuns:    true,
+	protocol.ForgeRelease: true,
+}
 
 // forgeActions is the daemon's ForgeActions, nil when its forge host has
 // none.
@@ -94,13 +102,32 @@ func toHostForgeItem(it *protocol.ForgeItem) *hostapi.ForgeItemEntry {
 		Fork:        it.GetFork(),
 		Association: it.GetAssociation(),
 		Started:     formatProtoTime(it.GetStarted()),
+		Tag:         it.GetTag(),
+		Prerelease:  it.GetPrerelease(),
+		Latest:      it.GetLatest(),
+		Assets:      uint32(max(it.GetAssets(), 0)),
 	}
-	if it.GetKind() == protocol.ForgeRuns {
-		out.RunId = formatRunID(it.GetNumber())
-	} else if it.GetNumber() > 0 && it.GetNumber() <= math.MaxUint32 {
-		out.Number = uint32(it.GetNumber())
+	switch it.GetKind() {
+	case protocol.ForgeRuns:
+		out.RunId = formatForgeID(it.GetNumber())
+	case protocol.ForgeRelease:
+		out.ReleaseId = formatForgeID(it.GetNumber())
+	default:
+		if it.GetNumber() > 0 && it.GetNumber() <= math.MaxUint32 {
+			out.Number = uint32(it.GetNumber())
+		}
 	}
 	return out
+}
+
+func toHostForgeAsset(a *protocol.ForgeAsset) *hostapi.ForgeAssetEntry {
+	return &hostapi.ForgeAssetEntry{
+		Name:        a.GetName(),
+		Size:        float64(max(a.GetSize(), 0)),
+		Downloads:   float64(max(a.GetDownloads(), 0)),
+		Url:         a.GetUrl(),
+		ContentType: a.GetContentType(),
+	}
 }
 
 func toHostForgeCheck(c *protocol.ForgeCheck) *hostapi.ForgeCheckEntry {
@@ -163,7 +190,7 @@ func (h *host) ForgeList(ctx context.Context, req *hostapi.ForgeServiceListReque
 		return nil, err
 	}
 	if !forgeKinds[enumText(req.GetKind(), "FORGE_ITEM_KIND_")] {
-		return nil, hostErrorf(ErrInvalidArgument, "kind %q must be \"pr\", \"issue\", or \"run\"", enumText(req.GetKind(), "FORGE_ITEM_KIND_"))
+		return nil, hostErrorf(ErrInvalidArgument, "kind %q must be \"pr\", \"issue\", \"run\", or \"release\"", enumText(req.GetKind(), "FORGE_ITEM_KIND_"))
 	}
 	state := enumText(req.GetState(), "FORGE_LIST_STATE_")
 	switch state {
@@ -228,16 +255,30 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 		return nil, err
 	}
 	if !forgeKinds[enumText(req.GetKind(), "FORGE_ITEM_KIND_")] {
-		return nil, hostErrorf(ErrInvalidArgument, "kind %q must be \"pr\", \"issue\", or \"run\"", enumText(req.GetKind(), "FORGE_ITEM_KIND_"))
+		return nil, hostErrorf(ErrInvalidArgument, "kind %q must be \"pr\", \"issue\", \"run\", or \"release\"", enumText(req.GetKind(), "FORGE_ITEM_KIND_"))
 	}
 	number := int64(req.Number)
-	if req.Kind == hostapi.ForgeItemKind_FORGE_ITEM_KIND_RUN {
-		number, err = parseRunID(req.RunId)
+	switch req.Kind {
+	case hostapi.ForgeItemKind_FORGE_ITEM_KIND_RUN:
+		if req.ReleaseId != "" {
+			return nil, hostErrorf(ErrInvalidArgument, "invalid forge item selector")
+		}
+		number, err = parseForgeID("run", req.RunId)
 		if err != nil {
 			return nil, err
 		}
-	} else if req.RunId != "" || number == 0 && req.Kind != hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR {
-		return nil, hostErrorf(ErrInvalidArgument, "invalid forge item selector")
+	case hostapi.ForgeItemKind_FORGE_ITEM_KIND_RELEASE:
+		if req.RunId != "" || req.Number != 0 {
+			return nil, hostErrorf(ErrInvalidArgument, "invalid forge item selector")
+		}
+		number, err = parseForgeID("release", req.ReleaseId)
+		if err != nil {
+			return nil, err
+		}
+	default:
+		if req.RunId != "" || req.ReleaseId != "" || number == 0 && req.Kind != hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR {
+			return nil, hostErrorf(ErrInvalidArgument, "invalid forge item selector")
+		}
 	}
 	if ok, retry := h.p.forgeListRate.takeWithRetry(); !ok {
 		return nil, rateLimited(retry, fmt.Sprintf("the plugin listed or read forge items more than %d times a minute", forgeListsPerMin))
@@ -271,6 +312,12 @@ func (h *host) ForgeView(ctx context.Context, req *hostapi.ForgeServiceViewReque
 	}
 	for _, c := range det.GetChecks() {
 		resp.Checks = append(resp.Checks, toHostForgeCheck(c))
+	}
+	for i, a := range det.GetAssets() {
+		if i == maxForgeAssets {
+			break
+		}
+		resp.Assets = append(resp.Assets, toHostForgeAsset(a))
 	}
 	return resp, nil
 }
@@ -389,9 +436,11 @@ func (p *plugin) runForgeJob(fa ForgeActions, jobID string, t GitTarget, run *pr
 	result := &hostapi.ForgeResult{Output: trimmed}
 	switch run.GetOp() {
 	case protocol.ForgeOpRerun, protocol.ForgeOpCancel:
-		result.RunId = strconv.FormatInt(run.GetNumber(), 10)
+		result.RunId = formatForgeID(run.GetNumber())
+	case protocol.ForgeOpDeleteRelease:
+		// Release IDs may exceed uint32; callers track the deleted release ID in job metadata.
 	default:
-		if number := run.Number; number <= math.MaxUint32 {
+		if number := run.Number; number > 0 && number <= math.MaxUint32 {
 			result.Number = uint32(number)
 		}
 	}
@@ -414,19 +463,21 @@ func forgeHostError(err error) error {
 	return err
 }
 
-func formatRunID(id int64) string {
+func formatForgeID(id int64) string {
 	if id <= 0 {
 		return ""
 	}
 	return strconv.FormatInt(id, 10)
 }
-func parseRunID(s string) (int64, error) {
+func parseForgeID(what, s string) (int64, error) {
 	id, err := strconv.ParseInt(s, 10, 64)
-	if err != nil || id <= 0 || formatRunID(id) != s {
-		return 0, hostErrorf(ErrInvalidArgument, "invalid forge run ID %q", s)
+	if err != nil || id <= 0 || formatForgeID(id) != s {
+		return 0, hostErrorf(ErrInvalidArgument, "invalid forge %s ID %q", what, s)
 	}
 	return id, nil
 }
+func formatRunID(id int64) string        { return formatForgeID(id) }
+func parseRunID(s string) (int64, error) { return parseForgeID("run", s) }
 
 func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, error) {
 	r := new(protocol.ForgeRun)
@@ -483,10 +534,32 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 			}
 			r.Numbers = append(r.Numbers, int64(n))
 		}
+	case *hostapi.ForgeServiceRunRequest_ReleaseCreate:
+		v := op.ReleaseCreate
+		r.Op = protocol.ForgeOpCreateRelease
+		r.Tag = strings.TrimSpace(v.Tag)
+		r.Base = strings.TrimSpace(v.Target)
+		r.Title = strings.TrimSpace(v.Title)
+		r.Body = v.Body
+		r.Draft = v.Draft
+		r.Prerelease = v.Prerelease
+		r.GenerateNotes = v.GenerateNotes
+		if r.Tag == "" || strings.HasPrefix(r.Tag, "-") || strings.ContainsAny(r.Tag, " \t\r\n\x00") {
+			return nil, hostErrorf(ErrInvalidArgument, "invalid release tag %q", r.Tag)
+		}
+		if r.Base != "" && (strings.HasPrefix(r.Base, "-") || strings.ContainsAny(r.Base, " \t\r\n\x00")) {
+			return nil, hostErrorf(ErrInvalidArgument, "invalid release target %q", r.Base)
+		}
+	case *hostapi.ForgeServiceRunRequest_ReleaseDelete:
+		n, err := parseForgeID("release", op.ReleaseDelete.ReleaseId)
+		if err != nil {
+			return nil, err
+		}
+		r.Op, r.Number = protocol.ForgeOpDeleteRelease, n
 	default:
 		return nil, hostErrorf(ErrInvalidArgument, "missing forge operation")
 	}
-	if r.Number == 0 && r.Op != protocol.ForgeOpCreatePR && r.Op != protocol.ForgeOpMergeStack {
+	if r.Number == 0 && r.Op != protocol.ForgeOpCreatePR && r.Op != protocol.ForgeOpMergeStack && r.Op != protocol.ForgeOpCreateRelease {
 		return nil, hostErrorf(ErrInvalidArgument, "missing forge item number")
 	}
 	if r.Op == protocol.ForgeOpViewed || r.Op == protocol.ForgeOpUnviewed {
@@ -507,7 +580,7 @@ func forgeRunRequest(q *hostapi.ForgeServiceRunRequest) (*protocol.ForgeRun, err
 	if (r.Op == protocol.ForgeOpBase || r.Op == protocol.ForgeOpMergeStack) && (r.Base == "" || strings.HasPrefix(r.Base, "-")) {
 		return nil, hostErrorf(ErrInvalidArgument, "invalid base branch")
 	}
-	if err := cmpErr(checkForgeText("title", r.Title, maxForgeTitle), checkForgeText("body", r.Body, maxForgeBody), checkForgeText("base", r.Base, maxForgeBranch)); err != nil {
+	if err := cmpErr(checkForgeText("title", r.Title, maxForgeTitle), checkForgeText("body", r.Body, maxForgeBody), checkForgeText("base", r.Base, maxForgeBranch), checkForgeText("tag", r.Tag, maxForgeBranch)); err != nil {
 		return nil, err
 	}
 	return r, nil

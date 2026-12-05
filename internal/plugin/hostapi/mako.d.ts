@@ -1409,16 +1409,16 @@ export interface ForgeApi {
    */
   failedLogs(req?: ForgeServiceFailedLogsRequest): Promise<ForgeServiceFailedLogsResponse>;
   /**
-   * List lists a repository's pull requests, issues, or Actions runs, the
-   * most recently active first.
+   * List lists a repository's pull requests, issues, Actions runs, or
+   * releases, the most recently active first.
    *
    * Needs forge:read.
    */
   list(req: ForgeServiceListRequest): Promise<ForgeServiceListResponse>;
   /**
-   * View reads one pull request, issue, or Actions run in full: its body,
-   * conversation, changed files, and checks or jobs. A pull request numbered
-   * 0 is the one of the branch checked out.
+   * View reads one pull request, issue, Actions run, or release in full: its
+   * body, conversation, changed files, checks or jobs, or release assets. A
+   * pull request numbered 0 is the one of the branch checked out.
    *
    * Needs forge:read.
    */
@@ -1629,9 +1629,9 @@ export type DiffScope = "latest-turn" | "branch" | "uncommitted" | "commit";
 
 export type DraftKind = "commit" | "pr";
 
-export type ForgeItemKind = "pr" | "issue" | "run";
+export type ForgeItemKind = "pr" | "issue" | "run" | "release";
 
-export type ForgeOperation = "pr-create" | "pr-checkout" | "comment" | "review" | "pr-fetch" | "run-rerun" | "run-cancel" | "file-viewed" | "file-unviewed" | "pr-base" | "pr-merge" | "stack-merge";
+export type ForgeOperation = "pr-create" | "pr-checkout" | "comment" | "review" | "pr-fetch" | "run-rerun" | "run-cancel" | "file-viewed" | "file-unviewed" | "pr-base" | "pr-merge" | "stack-merge" | "release-create" | "release-delete";
 
 export type ReviewAction = "approve" | "request-changes" | "comment";
 
@@ -2822,9 +2822,28 @@ export interface ForgeItemEntry {
    */
   started?: string;
   runId?: string;
+  /** tag is a release's git tag name. */
+  tag?: string;
+  /** prerelease says a release is marked as a pre-release. */
+  prerelease?: boolean;
+  /** latest says a release is the repository's latest published release. */
+  latest?: boolean;
+  /** assets is the number of downloadable files attached to a release. */
+  assets?: number;
+  /** release_id is a release's numeric ID formatted as decimal text. */
+  releaseId?: string;
 }
 
-/** ForgeServiceViewRequest asks for one pull request, issue, or run in full. */
+/** ForgeAssetEntry is a downloadable file attached to a release. */
+export interface ForgeAssetEntry {
+  name?: string;
+  size?: number;
+  downloads?: number;
+  url?: string;
+  contentType?: string;
+}
+
+/** ForgeServiceViewRequest asks for one pull request, issue, run, or release in full. */
 export interface ForgeServiceViewRequest {
   target?: GitTarget | null;
   kind: ForgeItemKind;
@@ -2832,9 +2851,10 @@ export interface ForgeServiceViewRequest {
   /** no_files leaves a pull request's changed files out. */
   noFiles?: boolean;
   runId?: string;
+  releaseId?: string;
 }
 
-/** ForgeServiceViewResponse holds one pull request, issue, or run in full. */
+/** ForgeServiceViewResponse holds one pull request, issue, run, or release in full. */
 export interface ForgeServiceViewResponse {
   forge?: ForgeProvider;
   ops?: ForgeOperation[];
@@ -2854,6 +2874,8 @@ export interface ForgeServiceViewResponse {
    */
   viewer?: string;
   remote?: string;
+  /** assets are a release's downloadable files. */
+  assets?: ForgeAssetEntry[];
 }
 
 export type ForgeServiceRunRequest = {
@@ -2871,7 +2893,9 @@ export type ForgeServiceRunRequest = {
   { kind: "file-unviewed"; value: ForgeFileUnviewed } |
   { kind: "pr-base"; value: ForgePrBase } |
   { kind: "pr-merge"; value: ForgePrMerge } |
-  { kind: "stack-merge"; value: ForgeStackMerge }
+  { kind: "stack-merge"; value: ForgeStackMerge } |
+  { kind: "release-create"; value: ForgeReleaseCreate } |
+  { kind: "release-delete"; value: ForgeReleaseDelete }
 };
 
 /** ForgeServiceDiffRequest asks for a pull request's change. */
@@ -2969,6 +2993,20 @@ export interface ForgeStackMerge {
   base?: string;
   heads?: string[];
   method: MergeMethod;
+}
+
+export interface ForgeReleaseCreate {
+  tag?: string;
+  target?: string;
+  title?: string;
+  body?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  generateNotes?: boolean;
+}
+
+export interface ForgeReleaseDelete {
+  releaseId?: string;
 }
 
 export interface SendMessageRequest {

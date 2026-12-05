@@ -17,6 +17,7 @@ import type {
   MergeDialog,
   PanelState,
   PullRequestDialog,
+  ReleaseDialog,
   ScopeContext,
   StackPrsCache,
   StashDialog,
@@ -37,6 +38,7 @@ export interface CoreMergeDialog extends Omit<MergeDialog, "stack" | "number"> {
 export type CorePanelDialog =
   | AutoFixDialog
   | PullRequestDialog
+  | ReleaseDialog
   | CoreMergeDialog
   | ConfirmDialog
   | AuthDialog
@@ -65,6 +67,7 @@ export interface CoreJobMeta {
   checkout?: boolean;
   kind?: ForgeKind;
   number?: number;
+  releaseId?: string;
   path?: string;
   seq?: number;
   forge?: boolean;

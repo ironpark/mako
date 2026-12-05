@@ -461,6 +461,37 @@ const en = {
   "Replace the current title and description?": "Replace the current title and description?",
   "Could not generate pull request description.": "Could not generate pull request description.",
   "Model returned an empty pull request draft.": "Model returned an empty pull request draft.",
+  // Releases
+  "Releases": "Releases",
+  "New release": "New release",
+  "New release…": "New release…",
+  "No releases.": "No releases.",
+  "Latest": "Latest",
+  "Pre-release": "Pre-release",
+  "Published": "Published",
+  "Release notes": "Release notes",
+  "No release notes.": "No release notes.",
+  "Assets": "Assets",
+  "1 asset": "1 asset",
+  "{count} assets": "{count} assets",
+  "{count} more assets": "{count} more assets",
+  "1 download": "1 download",
+  "{count} downloads": "{count} downloads",
+  "Target": "Target",
+  "Branch or commit (defaults to default branch)": "Branch or commit (defaults to default branch)",
+  "Defaults to the tag name": "Defaults to the tag name",
+  "Describe what changed in this release": "Describe what changed in this release",
+  "Save as a draft": "Save as a draft",
+  "Mark as a pre-release": "Mark as a pre-release",
+  "Generate release notes automatically": "Generate release notes automatically",
+  "Create release": "Create release",
+  "Creating release…": "Creating release…",
+  "Enter a tag name.": "Enter a tag name.",
+  "Tag name cannot start with '-' or contain spaces.": "Tag name cannot start with '-' or contain spaces.",
+  "Delete release…": "Delete release…",
+  "Delete release {tag}?": "Delete release {tag}?",
+  "This deletes the release on the forge. The Git tag is not removed.": "This deletes the release on the forge. The Git tag is not removed.",
+  "Deleting release…": "Deleting release…",
 } as const;
 
 export type I18nKey = keyof typeof en;
@@ -922,6 +953,37 @@ const ko: Record<I18nKey, string> = {
   "Replace the current title and description?": "현재 제목과 설명을 바꿀까요?",
   "Could not generate pull request description.": "풀 리퀘스트 설명을 생성하지 못했습니다.",
   "Model returned an empty pull request draft.": "모델이 빈 풀 리퀘스트 초안을 반환했습니다.",
+  // Releases
+  "Releases": "릴리즈",
+  "New release": "새 릴리즈",
+  "New release…": "새 릴리즈…",
+  "No releases.": "릴리즈가 없습니다.",
+  "Latest": "최신",
+  "Pre-release": "프리릴리즈",
+  "Published": "게시됨",
+  "Release notes": "릴리즈 노트",
+  "No release notes.": "릴리즈 노트가 없습니다.",
+  "Assets": "에셋",
+  "1 asset": "에셋 1개",
+  "{count} assets": "에셋 {count}개",
+  "{count} more assets": "에셋 {count}개 더 있음",
+  "1 download": "다운로드 1회",
+  "{count} downloads": "다운로드 {count}회",
+  "Target": "대상",
+  "Branch or commit (defaults to default branch)": "브랜치 또는 커밋 (비워 두면 기본 브랜치)",
+  "Defaults to the tag name": "비워 두면 태그 이름을 사용합니다",
+  "Describe what changed in this release": "이 릴리즈의 변경 사항을 작성하세요",
+  "Save as a draft": "초안으로 저장",
+  "Mark as a pre-release": "프리릴리즈로 표시",
+  "Generate release notes automatically": "릴리즈 노트 자동 생성",
+  "Create release": "릴리즈 만들기",
+  "Creating release…": "릴리즈 만드는 중…",
+  "Enter a tag name.": "태그 이름을 입력하세요.",
+  "Tag name cannot start with '-' or contain spaces.": "태그 이름은 '-'로 시작하거나 공백을 포함할 수 없습니다.",
+  "Delete release…": "릴리즈 삭제…",
+  "Delete release {tag}?": "{tag} 릴리즈를 삭제할까요?",
+  "This deletes the release on the forge. The Git tag is not removed.": "포지에서 릴리즈를 삭제합니다. Git 태그는 삭제되지 않습니다.",
+  "Deleting release…": "릴리즈 삭제 중…",
 };
 
 export const catalog = { en, ko };
@@ -985,4 +1047,19 @@ export function lastLines(text: string | null | undefined, n: number): string {
   if (!trimmed) return "";
   const lines = trimmed.split(/\r?\n/);
   return lines.slice(Math.max(0, lines.length - n)).join("\n");
+}
+
+export function formatBytes(bytes: number | null | undefined): string {
+  const n = Number(bytes);
+  if (!Number.isFinite(n) || n < 0) return "";
+  if (n < 1024) return `${Math.round(n)} B`;
+  const units = ["KB", "MB", "GB", "TB"];
+  let v = n / 1024;
+  let i = 0;
+  while (v >= 1024 && i < units.length - 1) {
+    v /= 1024;
+    i++;
+  }
+  const s = v >= 100 ? v.toFixed(0) : v.toFixed(1).replace(/\.0$/, "");
+  return `${s} ${units[i]}`;
 }

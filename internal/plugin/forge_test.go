@@ -110,6 +110,21 @@ func TestForgeListViewAndRun(t *testing.T) {
 	if _, err := h.ForgeView(ctx, &hostapi.ForgeServiceViewRequest{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR}); err != nil {
 		t.Errorf("the branch's pull request: %v", err)
 	}
+	relView, err := h.ForgeView(ctx, &hostapi.ForgeServiceViewRequest{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_RELEASE, ReleaseId: "1099511627776"})
+	if err != nil || relView.GetItem().GetReleaseId() != "1099511627776" {
+		t.Fatalf("release view %+v, %v; want release 2^40 exactly", relView, err)
+	}
+	for _, bad := range []*hostapi.ForgeServiceViewRequest{
+		{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_RELEASE, ReleaseId: "0"},
+		{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_RELEASE, ReleaseId: "-1"},
+		{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_RELEASE, RunId: "123"},
+		{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_RELEASE, Number: 1, ReleaseId: "123"},
+		{Target: target, Kind: hostapi.ForgeItemKind_FORGE_ITEM_KIND_PR, ReleaseId: "123"},
+	} {
+		if _, err := h.ForgeView(ctx, bad); err == nil {
+			t.Errorf("viewed bad release selector %+v", bad)
+		}
+	}
 
 	// Not in answer to the user, nothing runs.
 	if _, err := h.ForgeRun(ctx, &hostapi.ForgeServiceRunRequest{Target: target, Op: &hostapi.ForgeServiceRunRequest_PrCheckout{PrCheckout: &hostapi.ForgePrCheckout{Number: 7}}}); err == nil || !strings.Contains(err.Error(), "gesture") {
@@ -298,9 +313,29 @@ func TestForgeRunRejectsMalformedOperations(t *testing.T) {
 		{Op: &hostapi.ForgeServiceRunRequest_PrBase{PrBase: &hostapi.ForgePrBase{Number: 1, Base: " -invalid"}}},
 		{Op: &hostapi.ForgeServiceRunRequest_FileViewed{FileViewed: &hostapi.ForgeFileViewed{Number: 1, Paths: []string{""}}}},
 		{Op: &hostapi.ForgeServiceRunRequest_StackMerge{StackMerge: &hostapi.ForgeStackMerge{Numbers: []uint32{1, 2}, Heads: []string{"abc1234"}, Method: hostapi.MergeMethod_MERGE_METHOD_MERGE, Base: "main"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_ReleaseCreate{ReleaseCreate: &hostapi.ForgeReleaseCreate{Tag: ""}}},
+		{Op: &hostapi.ForgeServiceRunRequest_ReleaseCreate{ReleaseCreate: &hostapi.ForgeReleaseCreate{Tag: "-v1.0.0"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_ReleaseCreate{ReleaseCreate: &hostapi.ForgeReleaseCreate{Tag: "v1.0 0"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_ReleaseCreate{ReleaseCreate: &hostapi.ForgeReleaseCreate{Tag: "v1.0.0", Target: "-main"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_ReleaseDelete{ReleaseDelete: &hostapi.ForgeReleaseDelete{ReleaseId: "0"}}},
+		{Op: &hostapi.ForgeServiceRunRequest_ReleaseDelete{ReleaseDelete: &hostapi.ForgeReleaseDelete{ReleaseId: "0012"}}},
 	} {
 		if _, err := forgeRunRequest(req); err == nil {
 			t.Errorf("accepted malformed request: %v", req)
 		}
+	}
+	createReq, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_ReleaseCreate{ReleaseCreate: &hostapi.ForgeReleaseCreate{
+			Tag: " v1.0.0 ", Target: " main ", Title: " Release 1.0 ", Body: "notes", Draft: true, Prerelease: true, GenerateNotes: true,
+		}},
+	})
+	if err != nil || createReq.GetOp() != protocol.ForgeOpCreateRelease || createReq.GetTag() != "v1.0.0" || createReq.GetBase() != "main" || createReq.GetTitle() != "Release 1.0" || !createReq.GetDraft() || !createReq.GetPrerelease() || !createReq.GetGenerateNotes() {
+		t.Fatalf("release_create = (%+v, %v)", createReq, err)
+	}
+	delReq, err := forgeRunRequest(&hostapi.ForgeServiceRunRequest{
+		Op: &hostapi.ForgeServiceRunRequest_ReleaseDelete{ReleaseDelete: &hostapi.ForgeReleaseDelete{ReleaseId: "1099511627776"}},
+	})
+	if err != nil || delReq.GetOp() != protocol.ForgeOpDeleteRelease || delReq.GetNumber() != 1<<40 {
+		t.Fatalf("release_delete = (%+v, %v)", delReq, err)
 	}
 }

@@ -132,13 +132,13 @@ func remoteName(b backend, root string) string {
 	return ""
 }
 
-// checkKind refuses what is not a kind of item: pr, issue or run.
+// checkKind refuses what is not a kind of item: pr, issue, run or release.
 func checkKind(kind string) error {
 	switch kind {
-	case protocol.ForgePR, protocol.ForgeIssue, protocol.ForgeRuns:
+	case protocol.ForgePR, protocol.ForgeIssue, protocol.ForgeRuns, protocol.ForgeRelease:
 		return nil
 	}
-	return fmt.Errorf("%q is not a pull request, an issue or a run", kind)
+	return fmt.Errorf("%q is not a pull request, an issue, a run or a release", kind)
 }
 
 // maxLog caps the failed steps' logs a run_log replies with: their end,
@@ -164,8 +164,22 @@ func Run(ctx context.Context, r *protocol.ForgeRun) (string, error) {
 		}
 		return mergeStack(ctx, b, r)
 	}
+	if r.GetOp() == protocol.ForgeOpCreateRelease {
+		if !slices.Contains(b.ops(), r.GetOp()) {
+			return "", fmt.Errorf("%s cannot do %q", b.name(), r.GetOp())
+		}
+		if err := checkTag(r.GetTag()); err != nil {
+			return "", err
+		}
+		if base := r.GetBase(); base != "" {
+			if err := checkBranch(base); err != nil {
+				return "", err
+			}
+		}
+		return b.run(ctx, r)
+	}
 	if r.GetNumber() <= 0 {
-		return "", errors.New("no pull request, issue or run named")
+		return "", errors.New("no pull request, issue, run or release named")
 	}
 	if !slices.Contains(b.ops(), r.GetOp()) {
 		return "", fmt.Errorf("%s cannot do %q", b.name(), r.GetOp())
@@ -408,6 +422,14 @@ func sameCommit(oid, confirmed string) bool {
 func checkBranch(name string) error {
 	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \x00") {
 		return fmt.Errorf("%q is not a branch", name)
+	}
+	return nil
+}
+
+// checkTag refuses what cannot be a release's git tag name.
+func checkTag(name string) error {
+	if name == "" || strings.HasPrefix(name, "-") || strings.ContainsAny(name, " \t\r\n\x00") {
+		return fmt.Errorf("%q is not a tag", name)
 	}
 	return nil
 }

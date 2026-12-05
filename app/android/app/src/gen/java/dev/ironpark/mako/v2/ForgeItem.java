@@ -7,8 +7,8 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * ForgeItem is a pull request, an issue or a workflow run as a list shows
- * it.
+ * ForgeItem is a pull request, an issue, a workflow run or a release as a
+ * list shows it.
  * </pre>
  *
  * Protobuf type {@code mako.v2.ForgeItem}
@@ -35,6 +35,7 @@ public  final class ForgeItem extends
     association_ = "";
     review_ = "";
     headOwner_ = "";
+    tag_ = "";
   }
   private int bitField0_;
   public static final int KIND_FIELD_NUMBER = 1;
@@ -88,7 +89,7 @@ public  final class ForgeItem extends
   private long number_;
   /**
    * <pre>
-   * a run's ID
+   * a run's or release's ID
    * </pre>
    *
    * <code>int64 number = 2 [json_name = "number"];</code>
@@ -100,7 +101,7 @@ public  final class ForgeItem extends
   }
   /**
    * <pre>
-   * a run's ID
+   * a run's or release's ID
    * </pre>
    *
    * <code>int64 number = 2 [json_name = "number"];</code>
@@ -112,7 +113,7 @@ public  final class ForgeItem extends
   }
   /**
    * <pre>
-   * a run's ID
+   * a run's or release's ID
    * </pre>
    *
    * <code>int64 number = 2 [json_name = "number"];</code>
@@ -221,7 +222,8 @@ public  final class ForgeItem extends
   /**
    * <pre>
    * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-   * run's queued, in_progress or completed.
+   * run's queued, in_progress or completed; a release's published,
+   * prerelease or draft.
    * </pre>
    *
    * <code>string state = 5 [json_name = "state"];</code>
@@ -234,7 +236,8 @@ public  final class ForgeItem extends
   /**
    * <pre>
    * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-   * run's queued, in_progress or completed.
+   * run's queued, in_progress or completed; a release's published,
+   * prerelease or draft.
    * </pre>
    *
    * <code>string state = 5 [json_name = "state"];</code>
@@ -248,7 +251,8 @@ public  final class ForgeItem extends
   /**
    * <pre>
    * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-   * run's queued, in_progress or completed.
+   * run's queued, in_progress or completed; a release's published,
+   * prerelease or draft.
    * </pre>
    *
    * <code>string state = 5 [json_name = "state"];</code>
@@ -263,7 +267,8 @@ public  final class ForgeItem extends
   /**
    * <pre>
    * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-   * run's queued, in_progress or completed.
+   * run's queued, in_progress or completed; a release's published,
+   * prerelease or draft.
    * </pre>
    *
    * <code>string state = 5 [json_name = "state"];</code>
@@ -275,7 +280,8 @@ public  final class ForgeItem extends
   /**
    * <pre>
    * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-   * run's queued, in_progress or completed.
+   * run's queued, in_progress or completed; a release's published,
+   * prerelease or draft.
    * </pre>
    *
    * <code>string state = 5 [json_name = "state"];</code>
@@ -1202,6 +1208,187 @@ public  final class ForgeItem extends
     bitField0_ = (bitField0_ & ~0x00000002);
   }
 
+  public static final int TAG_FIELD_NUMBER = 25;
+  private java.lang.String tag_;
+  /**
+   * <pre>
+   * tag is a release's git tag name; "" for the rest.
+   * </pre>
+   *
+   * <code>string tag = 25 [json_name = "tag"];</code>
+   * @return The tag.
+   */
+  @java.lang.Override
+  public java.lang.String getTag() {
+    return tag_;
+  }
+  /**
+   * <pre>
+   * tag is a release's git tag name; "" for the rest.
+   * </pre>
+   *
+   * <code>string tag = 25 [json_name = "tag"];</code>
+   * @return The bytes for tag.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getTagBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(tag_);
+  }
+  /**
+   * <pre>
+   * tag is a release's git tag name; "" for the rest.
+   * </pre>
+   *
+   * <code>string tag = 25 [json_name = "tag"];</code>
+   * @param value The tag to set.
+   */
+  private void setTag(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    tag_ = value;
+  }
+  /**
+   * <pre>
+   * tag is a release's git tag name; "" for the rest.
+   * </pre>
+   *
+   * <code>string tag = 25 [json_name = "tag"];</code>
+   */
+  private void clearTag() {
+
+    tag_ = getDefaultInstance().getTag();
+  }
+  /**
+   * <pre>
+   * tag is a release's git tag name; "" for the rest.
+   * </pre>
+   *
+   * <code>string tag = 25 [json_name = "tag"];</code>
+   * @param value The bytes for tag to set.
+   */
+  private void setTagBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    tag_ = value.toStringUtf8();
+
+  }
+
+  public static final int PRERELEASE_FIELD_NUMBER = 26;
+  private boolean prerelease_;
+  /**
+   * <pre>
+   * prerelease is set for a release marked as a pre-release.
+   * </pre>
+   *
+   * <code>bool prerelease = 26 [json_name = "prerelease"];</code>
+   * @return The prerelease.
+   */
+  @java.lang.Override
+  public boolean getPrerelease() {
+    return prerelease_;
+  }
+  /**
+   * <pre>
+   * prerelease is set for a release marked as a pre-release.
+   * </pre>
+   *
+   * <code>bool prerelease = 26 [json_name = "prerelease"];</code>
+   * @param value The prerelease to set.
+   */
+  private void setPrerelease(boolean value) {
+    
+    prerelease_ = value;
+  }
+  /**
+   * <pre>
+   * prerelease is set for a release marked as a pre-release.
+   * </pre>
+   *
+   * <code>bool prerelease = 26 [json_name = "prerelease"];</code>
+   */
+  private void clearPrerelease() {
+
+    prerelease_ = false;
+  }
+
+  public static final int LATEST_FIELD_NUMBER = 27;
+  private boolean latest_;
+  /**
+   * <pre>
+   * latest is set for the repository's latest published release.
+   * </pre>
+   *
+   * <code>bool latest = 27 [json_name = "latest"];</code>
+   * @return The latest.
+   */
+  @java.lang.Override
+  public boolean getLatest() {
+    return latest_;
+  }
+  /**
+   * <pre>
+   * latest is set for the repository's latest published release.
+   * </pre>
+   *
+   * <code>bool latest = 27 [json_name = "latest"];</code>
+   * @param value The latest to set.
+   */
+  private void setLatest(boolean value) {
+    
+    latest_ = value;
+  }
+  /**
+   * <pre>
+   * latest is set for the repository's latest published release.
+   * </pre>
+   *
+   * <code>bool latest = 27 [json_name = "latest"];</code>
+   */
+  private void clearLatest() {
+
+    latest_ = false;
+  }
+
+  public static final int ASSETS_FIELD_NUMBER = 28;
+  private int assets_;
+  /**
+   * <pre>
+   * assets is the number of downloadable files attached to a release.
+   * </pre>
+   *
+   * <code>int32 assets = 28 [json_name = "assets"];</code>
+   * @return The assets.
+   */
+  @java.lang.Override
+  public int getAssets() {
+    return assets_;
+  }
+  /**
+   * <pre>
+   * assets is the number of downloadable files attached to a release.
+   * </pre>
+   *
+   * <code>int32 assets = 28 [json_name = "assets"];</code>
+   * @param value The assets to set.
+   */
+  private void setAssets(int value) {
+    
+    assets_ = value;
+  }
+  /**
+   * <pre>
+   * assets is the number of downloadable files attached to a release.
+   * </pre>
+   *
+   * <code>int32 assets = 28 [json_name = "assets"];</code>
+   */
+  private void clearAssets() {
+
+    assets_ = 0;
+  }
+
   public static dev.ironpark.mako.v2.ForgeItem parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1287,8 +1474,8 @@ public  final class ForgeItem extends
 
   /**
    * <pre>
-   * ForgeItem is a pull request, an issue or a workflow run as a list shows
-   * it.
+   * ForgeItem is a pull request, an issue, a workflow run or a release as a
+   * list shows it.
    * </pre>
    *
    * Protobuf type {@code mako.v2.ForgeItem}
@@ -1355,7 +1542,7 @@ public  final class ForgeItem extends
 
     /**
      * <pre>
-     * a run's ID
+     * a run's or release's ID
      * </pre>
      *
      * <code>int64 number = 2 [json_name = "number"];</code>
@@ -1367,7 +1554,7 @@ public  final class ForgeItem extends
     }
     /**
      * <pre>
-     * a run's ID
+     * a run's or release's ID
      * </pre>
      *
      * <code>int64 number = 2 [json_name = "number"];</code>
@@ -1381,7 +1568,7 @@ public  final class ForgeItem extends
     }
     /**
      * <pre>
-     * a run's ID
+     * a run's or release's ID
      * </pre>
      *
      * <code>int64 number = 2 [json_name = "number"];</code>
@@ -1494,7 +1681,8 @@ public  final class ForgeItem extends
     /**
      * <pre>
      * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-     * run's queued, in_progress or completed.
+     * run's queued, in_progress or completed; a release's published,
+     * prerelease or draft.
      * </pre>
      *
      * <code>string state = 5 [json_name = "state"];</code>
@@ -1507,7 +1695,8 @@ public  final class ForgeItem extends
     /**
      * <pre>
      * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-     * run's queued, in_progress or completed.
+     * run's queued, in_progress or completed; a release's published,
+     * prerelease or draft.
      * </pre>
      *
      * <code>string state = 5 [json_name = "state"];</code>
@@ -1521,7 +1710,8 @@ public  final class ForgeItem extends
     /**
      * <pre>
      * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-     * run's queued, in_progress or completed.
+     * run's queued, in_progress or completed; a release's published,
+     * prerelease or draft.
      * </pre>
      *
      * <code>string state = 5 [json_name = "state"];</code>
@@ -1537,7 +1727,8 @@ public  final class ForgeItem extends
     /**
      * <pre>
      * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-     * run's queued, in_progress or completed.
+     * run's queued, in_progress or completed; a release's published,
+     * prerelease or draft.
      * </pre>
      *
      * <code>string state = 5 [json_name = "state"];</code>
@@ -1551,7 +1742,8 @@ public  final class ForgeItem extends
     /**
      * <pre>
      * A pull request's OPEN, CLOSED or MERGED; an issue's OPEN or CLOSED; a
-     * run's queued, in_progress or completed.
+     * run's queued, in_progress or completed; a release's published,
+     * prerelease or draft.
      * </pre>
      *
      * <code>string state = 5 [json_name = "state"];</code>
@@ -2507,6 +2699,195 @@ public  final class ForgeItem extends
       return this;
     }
 
+    /**
+     * <pre>
+     * tag is a release's git tag name; "" for the rest.
+     * </pre>
+     *
+     * <code>string tag = 25 [json_name = "tag"];</code>
+     * @return The tag.
+     */
+    @java.lang.Override
+    public java.lang.String getTag() {
+      return instance.getTag();
+    }
+    /**
+     * <pre>
+     * tag is a release's git tag name; "" for the rest.
+     * </pre>
+     *
+     * <code>string tag = 25 [json_name = "tag"];</code>
+     * @return The bytes for tag.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getTagBytes() {
+      return instance.getTagBytes();
+    }
+    /**
+     * <pre>
+     * tag is a release's git tag name; "" for the rest.
+     * </pre>
+     *
+     * <code>string tag = 25 [json_name = "tag"];</code>
+     * @param value The tag to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTag(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setTag(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * tag is a release's git tag name; "" for the rest.
+     * </pre>
+     *
+     * <code>string tag = 25 [json_name = "tag"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTag() {
+      copyOnWrite();
+      instance.clearTag();
+      return this;
+    }
+    /**
+     * <pre>
+     * tag is a release's git tag name; "" for the rest.
+     * </pre>
+     *
+     * <code>string tag = 25 [json_name = "tag"];</code>
+     * @param value The bytes for tag to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTagBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setTagBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * prerelease is set for a release marked as a pre-release.
+     * </pre>
+     *
+     * <code>bool prerelease = 26 [json_name = "prerelease"];</code>
+     * @return The prerelease.
+     */
+    @java.lang.Override
+    public boolean getPrerelease() {
+      return instance.getPrerelease();
+    }
+    /**
+     * <pre>
+     * prerelease is set for a release marked as a pre-release.
+     * </pre>
+     *
+     * <code>bool prerelease = 26 [json_name = "prerelease"];</code>
+     * @param value The prerelease to set.
+     * @return This builder for chaining.
+     */
+    public Builder setPrerelease(boolean value) {
+      copyOnWrite();
+      instance.setPrerelease(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * prerelease is set for a release marked as a pre-release.
+     * </pre>
+     *
+     * <code>bool prerelease = 26 [json_name = "prerelease"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearPrerelease() {
+      copyOnWrite();
+      instance.clearPrerelease();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * latest is set for the repository's latest published release.
+     * </pre>
+     *
+     * <code>bool latest = 27 [json_name = "latest"];</code>
+     * @return The latest.
+     */
+    @java.lang.Override
+    public boolean getLatest() {
+      return instance.getLatest();
+    }
+    /**
+     * <pre>
+     * latest is set for the repository's latest published release.
+     * </pre>
+     *
+     * <code>bool latest = 27 [json_name = "latest"];</code>
+     * @param value The latest to set.
+     * @return This builder for chaining.
+     */
+    public Builder setLatest(boolean value) {
+      copyOnWrite();
+      instance.setLatest(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * latest is set for the repository's latest published release.
+     * </pre>
+     *
+     * <code>bool latest = 27 [json_name = "latest"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearLatest() {
+      copyOnWrite();
+      instance.clearLatest();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * assets is the number of downloadable files attached to a release.
+     * </pre>
+     *
+     * <code>int32 assets = 28 [json_name = "assets"];</code>
+     * @return The assets.
+     */
+    @java.lang.Override
+    public int getAssets() {
+      return instance.getAssets();
+    }
+    /**
+     * <pre>
+     * assets is the number of downloadable files attached to a release.
+     * </pre>
+     *
+     * <code>int32 assets = 28 [json_name = "assets"];</code>
+     * @param value The assets to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAssets(int value) {
+      copyOnWrite();
+      instance.setAssets(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * assets is the number of downloadable files attached to a release.
+     * </pre>
+     *
+     * <code>int32 assets = 28 [json_name = "assets"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAssets() {
+      copyOnWrite();
+      instance.clearAssets();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ForgeItem)
   }
   @java.lang.Override
@@ -2544,12 +2925,17 @@ public  final class ForgeItem extends
             "review_",
             "headOwner_",
             "started_",
+            "tag_",
+            "prerelease_",
+            "latest_",
+            "assets_",
           };
           java.lang.String info =
-              "\u0000\u0014\u0000\u0001\u0001\u0018\u0014\u0000\u0001\u0000\u0001\u0208\u0002\u0002" +
+              "\u0000\u0018\u0000\u0001\u0001\u001c\u0018\u0000\u0001\u0000\u0001\u0208\u0002\u0002" +
               "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u1009\u0000\b\u0007\t\u0208" +
               "\n\u0208\u000b\u0208\f\u0208\u000e\u021a\u0012\u0208\u0013\u0208\u0014\u0007\u0015" +
-              "\u0208\u0016\u0208\u0017\u0208\u0018\u1009\u0001";
+              "\u0208\u0016\u0208\u0017\u0208\u0018\u1009\u0001\u0019\u0208\u001a\u0007\u001b\u0007" +
+              "\u001c\u0004";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

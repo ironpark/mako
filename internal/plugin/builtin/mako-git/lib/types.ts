@@ -6,6 +6,7 @@ import type {
   AgentProfile,
   DagRow,
   FolderSession,
+  ForgeAssetEntry,
   ForgeBranchPullRequest,
   ForgeCheckEntry,
   ForgeCommentEntry,
@@ -57,6 +58,7 @@ export type {
   AgentProfile,
   DagRow,
   FolderSession,
+  ForgeAssetEntry,
   ForgeBranchPullRequest,
   ForgeCheckEntry,
   ForgeCommentEntry,
@@ -107,6 +109,7 @@ export type GitFile = GitFileEntry;
 export type GitCommit = GitCommitEntry;
 export type GitStash = GitStashEntry;
 export type ForgeItem = ForgeItemEntry;
+export type ForgeAsset = ForgeAssetEntry;
 export type ForgeComment = ForgeCommentEntry;
 export type ForgeCheck = ForgeCheckEntry;
 export type ForgeStep = ForgeStepEntry;
@@ -114,9 +117,9 @@ export type ForgePR = ForgeBranchPullRequest;
 
 export type Translator = (key: string, params?: Record<string, string | number | boolean>) => string;
 
-export type PanelView = "changes" | "history" | "prs" | "issues" | "actions";
+export type PanelView = "changes" | "history" | "prs" | "issues" | "actions" | "releases";
 export type DiffScope = "uncommitted" | "latest-turn" | "commits" | "branch";
-export type ForgeKind = "pr" | "issue" | "run";
+export type ForgeKind = "pr" | "issue" | "run" | "release";
 export type ForgeFilter = "open" | "closed" | "all";
 export type MergeMethod = "merge" | "squash" | "rebase";
 
@@ -286,6 +289,7 @@ export interface ForgeListEntry {
 export interface ForgeItemState {
   kind: ForgeKind;
   runId?: string;
+  releaseId?: string;
   number: number;
   detail: ForgeServiceViewResponse | null;
   err: string;
@@ -297,6 +301,7 @@ export interface ForgeItemState {
 export interface KeptForgeItem {
   kind: ForgeKind;
   runId?: string;
+  releaseId?: string;
   number: number;
   detail: ForgeServiceViewResponse;
   at: number;
@@ -412,6 +417,18 @@ export interface PullRequestDialog {
   err?: string;
 }
 
+export interface ReleaseDialog {
+  kind: "release";
+  tag: string;
+  target: string;
+  title: string;
+  body: string;
+  draft: boolean;
+  prerelease: boolean;
+  generateNotes: boolean;
+  err?: string;
+}
+
 export interface MergeDialog {
   kind: "merge";
   stack: boolean;
@@ -426,7 +443,7 @@ export interface MergeDialog {
 
 export interface ConfirmDialog {
   kind: "confirm";
-  op: GitOperation | "generate_commit_message";
+  op: GitOperation | "generate_commit_message" | "release-delete";
   forge?: boolean;
   paths?: string[];
   branch?: string;
@@ -436,6 +453,7 @@ export interface ConfirmDialog {
   force?: boolean;
   worktree?: boolean;
   number?: number;
+  releaseId?: string;
   base?: string;
   variant?: Variant;
   titleKey: string;
@@ -478,6 +496,7 @@ export interface TagDialog {
 export type PanelDialog =
   | AutoFixDialog
   | PullRequestDialog
+  | ReleaseDialog
   | MergeDialog
   | ConfirmDialog
   | AuthDialog
