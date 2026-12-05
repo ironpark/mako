@@ -28,7 +28,8 @@ type prefs struct {
 	UsageDisplay string `json:"usage_display,omitempty"`
 	// PaneGlow marks the pane that has the keys with the accent round the
 	// edge of what it shows, fading inward.
-	PaneGlow bool `json:"pane_glow"`
+	PaneGlow     bool `json:"pane_glow"`
+	SwapSidebars bool `json:"swap_sidebars,omitempty"`
 	// Background images, under the window and under each session.
 	WindowBackdrop  backdrop `json:"window_backdrop"`
 	SessionBackdrop backdrop `json:"session_backdrop"`

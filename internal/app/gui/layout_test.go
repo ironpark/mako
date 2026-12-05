@@ -170,7 +170,7 @@ func TestSidePanelsSlide(t *testing.T) {
 	width := ggui.State[float64](300)
 	var d *drawer
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		d = newDrawer(widget.Box().Fill(skin.Surface1), open, width, false)
+		d = newDrawer(widget.Box().Fill(skin.Surface1), open, width, ggui.Const(false))
 		return widget.Row(d, widget.Expanded(widget.Box())).Stretch()
 	}, ggui.Sz(800, 400))
 	defer p.Close()
