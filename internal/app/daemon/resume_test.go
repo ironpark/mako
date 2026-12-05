@@ -453,10 +453,25 @@ func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
 		t.Fatalf("session %s did not transition to %q while paused in resume", id, protocol.StateStopped)
 	}
 
+	holdStart := func(t *testing.T, d *Daemon, id string) func() {
+		t.Helper()
+		ch := make(chan struct{})
+		d.sessionMu.Lock()
+		if d.starting == nil {
+			d.starting = map[string]chan struct{}{}
+		}
+		d.starting[id] = ch
+		d.sessionMu.Unlock()
+		var once sync.Once
+		release := func() { once.Do(func() { d.endStart(id) }) }
+		t.Cleanup(release)
+		return release
+	}
+
 	t.Run("success", func(t *testing.T) {
 		d, s, _, _ := setupExited(t)
 
-		gate := d.registerSessionCleanup(s)
+		releaseStart := holdStart(t, d, s.ID())
 
 		type result struct {
 			s   *session.Session
@@ -477,7 +492,7 @@ func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
 		case <-time.After(100 * time.Millisecond):
 		}
 
-		d.finishSessionCleanup(s, gate)
+		releaseStart()
 
 		res := <-resCh
 		if res.err != nil {
@@ -496,9 +511,9 @@ func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
 	t.Run("failure", func(t *testing.T) {
 		d, s, prog, _ := setupExited(t)
 
-		gate := d.registerSessionCleanup(s)
+		releaseStart := holdStart(t, d, s.ID())
 
-		// Remove the binary so restart fails once the cleanup gate opens.
+		// Remove the binary so restart fails once the start gate opens.
 		if err := os.Remove(prog); err != nil {
 			t.Fatal(err)
 		}
@@ -516,7 +531,7 @@ func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
 		case <-time.After(100 * time.Millisecond):
 		}
 
-		d.finishSessionCleanup(s, gate)
+		releaseStart()
 
 		if err := <-errCh; err == nil {
 			t.Fatal("expected resumeSession to fail when binary is missing")

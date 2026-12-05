@@ -169,9 +169,10 @@ func TestAgentsOfClonesOfOneRepositoryMessageAcrossNodes(t *testing.T) {
 	if !strings.HasPrefix(scope, repoScopePrefix) {
 		t.Fatalf("scope %q", scope)
 	}
-	waitFor(t, "the other node's clone", func() bool {
-		r := a.remoteAgent(scope, "web-agent")
-		return r != nil && r.GetAgentMessaging()
+	waitFor(t, "both nodes' clones", func() bool {
+		ra := a.remoteAgent(scope, "web-agent")
+		rb := b.remoteAgent(scope, "server-agent")
+		return ra != nil && ra.GetAgentMessaging() && rb != nil && rb.GetAgentMessaging()
 	})
 	if a.remoteAgent(scope, "other-agent") != nil {
 		t.Fatal("an agent of another repository is listed")
