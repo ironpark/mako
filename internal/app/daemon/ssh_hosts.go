@@ -1165,6 +1165,23 @@ func (d *Daemon) openDirectSSHSession(ctx context.Context, req *protocol.OpenSes
 }
 
 func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *protocol.OpenSession, parent string) (*session.Session, error) {
+	localAgents := d.agents()
+	if saved, ok := d.savedSession(id); ok {
+		localAgents = saved.launchAgents(req, localAgents)
+	}
+	a, _ := agentspec.Lookup(req.GetAgent(), localAgents)
+	if req.GetOmpAcp() || (req.GetAgent() == "omp" && a.IsACP()) {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "OMP ACP requires a remote makod daemon and cannot run over direct SSH",
+		}
+	}
+	if strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC) {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "OMP native RPC requires a remote makod daemon and cannot run over direct SSH",
+		}
+	}
 	// The workspace sandbox is this computer's: what runs on an SSH host
 	// runs outside it.
 	d.sessionMu.Lock()
@@ -1196,7 +1213,6 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	}
 	req.Project = project
 
-	localAgents := d.agents()
 	// Refuse direct-SSH sessions with secret references before creating a
 	// remote git worktree so a refused launch does not leak one.
 	if err := sshdirect.RefuseSecretRefs(sshdirect.SessionLaunch{

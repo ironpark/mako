@@ -45,6 +45,11 @@ func (m *model) notePending(id, text string) {
 	if strings.TrimSpace(text) == "" {
 		return
 	}
+	// OMP's native snapshots show messages until the transcript records them.
+	// A second, text-matched echo would survive removing or restoring a queue item.
+	if s, _ := m.session(id); isOMPRPCSession(s) {
+		return
+	}
 	state := m.chatState(id)
 	settlePending(state)
 	after, occurrence := latestUser(loadedMessages(state))
@@ -159,12 +164,16 @@ func pendingTurns(pending []pendingMessage) []chatTurnItem {
 // through the terminal only from a host that does not know the action.
 func (m *model) submit(id string, conn *termConn, draft, text string) error {
 	s, ok := m.session(id)
+	rpc := isOMPRPCSession(s)
+	if rpc && ggui.Peek(m.chatState(id).ompSteering) {
+		return errors.New(T("Wait for the OMP queue action to finish."))
+	}
 	var enter []byte
 	if conn != nil {
 		enter = conn.Enter()
 	}
 	if !ok || !m.link.isLinked() {
-		if conn == nil {
+		if conn == nil || rpc {
 			return errors.New("session is not connected")
 		}
 		return conn.SendText(text)
@@ -211,7 +220,7 @@ func (m *model) submit(id string, conn *termConn, draft, text string) error {
 					m.commitDraft(id, state, "")
 				}
 			}
-		case hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported):
+		case !rpc && (hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported)):
 			if conn == nil {
 				m.promptRefused(id, text, err)
 				return
@@ -219,7 +228,7 @@ func (m *model) submit(id string, conn *termConn, draft, text string) error {
 			if ferr := conn.SendText(text); ferr != nil {
 				m.promptRefused(id, text, ferr)
 			}
-		case protocol.HasCode(err, protocol.CodeNotTaken):
+		case protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported):
 			m.promptRefused(id, text, err)
 		default:
 			// Lost on the way, after the host may have taken it: not sent

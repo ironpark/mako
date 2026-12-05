@@ -35,6 +35,11 @@ func (m *model) answerApproval(id string, req *protocol.AnswerApproval) {
 	if !ok {
 		return
 	}
+	if a := info.GetApproval(); a.GetId() == req.GetApprovalId() && a.GetOmpForm() != nil {
+		if req.GetDecision() != protocol.DecisionDeny && (req.GetDecision() != protocol.DecisionAllow || len(req.GetOmpFormData()) == 0) {
+			return
+		}
+	}
 	req.NodeId, req.SessionId = m.remoteID(info.GetNodeId()), id
 	// Answered, the approval leaves at once rather than at the next poll.
 	m.editSession(id, func(s *protocol.SessionInfo) {
@@ -90,6 +95,8 @@ func approvalCard(m *model, id string) ggui.Widget {
 			return widget.Box()
 		case a.GetKind() == protocol.ToolSecret:
 			return secretApprovalCard(m, id, a)
+		case a.GetOmpForm() != nil:
+			return ompFormApprovalCard(m, id, a)
 		case len(a.GetQuestions()) > 0:
 			return questionCard(questionForm(a.GetQuestions(), func(answers []*protocol.QuestionAnswer) {
 				m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionAllow, Answers: answers})
@@ -253,6 +260,13 @@ func approvalBar(m *model, id string) ggui.Widget {
 			what += "  " + a.GetDetail()
 		}
 		glyph, ask, buttons := "shield-alert", T("Approve?"), approvalButtons(m, id, a)
+		if a.GetOmpForm() != nil {
+			glyph, ask = "message-square", T("The agent asks")
+			buttons = []ggui.Widget{
+				ui.Button(T("Answer in Chat"), func() { m.setChatMode(id, true) }).Outline(),
+				ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),
+			}
+		}
 		if a.GetKind() == protocol.ToolLayout {
 			glyph, ask, buttons = "layout-grid", T("Change the window layout?"), layoutApprovalButtons(m, id, a.GetId())
 		}

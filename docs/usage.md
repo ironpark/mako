@@ -89,6 +89,19 @@ reattaches to them.
   how the reply ended, click it to go there. **Answer the
   agent** also opens it manually; **Back to message** restores the composer
   with your draft intact.
+  In **Settings → Agents → omp**, set **Protocol** for new sessions.
+  **Terminal (PTY)** runs the interactive OMP terminal. **ACP** and
+  **OMP native RPC** open in Chat and can show output in Terminal, but do not
+  run the interactive TUI. Existing sessions keep their protocol.
+  In ACP or RPC, use the model and effort controls in the Chat composer.
+  RPC also shows provider-qualified models and OMP's quick roles.
+  The skill picker (`/skill`) searches the selected folder and inserts
+  `/skill:<name>` in the draft. Use `/btw` to open the side chat or
+  `/btw <question>` to ask there. Side questions never use tools, interrupt
+  the main turn, or enter the main conversation. RPC uses OMP's own BTW
+  threads. Mako keeps completed exchanges visible on this desktop.
+  An RPC session can resume its saved conversation after `makod` stops,
+  but a running turn does not survive the daemon stopping.
 - **Files, Changes, History, Search.** Browse and edit the project's files
   on its node. Review changes as a tree with per-file diffs, then commit,
   push, pull, stash or switch branches. Look through the commit graph, and

@@ -81,10 +81,6 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 			status,
 		).Gap(10).Align(widget.AlignCenter)).Pad(8, 12)
 	})
-	logged := ggui.Distinct(ggui.Map(sub.result, func(v chatResult) []chatTurnItem {
-		return chatTurns(v.Chat.GetMessages(), nil)
-	}), deepEqual)
-	turns := withLive(logged, sub)
 	head := ggui.Reactive(func() ggui.Widget {
 		v := sub.result.Get()
 		switch {
@@ -97,12 +93,20 @@ func agentChatView(m *model, id string, agent string) ggui.Widget {
 		}
 		return widget.Box()
 	})
-	_, feed := chatFeed(m, id, sub, turns, head, nil)
+	feed := agentConversation(m, id, sub, head)
 	return widget.Column(
 		widget.Box(bar).Fill(skin.Surface1),
 		hline(),
 		widget.Expanded(feed),
 	).Stretch()
+}
+
+func agentConversation(m *model, id string, sub *chatState, head ggui.Widget) ggui.Widget {
+	logged := ggui.Distinct(ggui.Map(sub.result, func(v chatResult) []chatTurnItem {
+		return chatTurns(v.Chat.GetMessages(), nil)
+	}), deepEqual)
+	_, feed := chatFeed(m, id, sub, withLive(logged, sub), head, nil)
+	return feed
 }
 
 // agentLink makes w, with a chevron after it, open session id's subagent

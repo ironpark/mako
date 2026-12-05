@@ -190,14 +190,11 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}
 
 	wasRunning := hasLive && info.GetState() != protocol.StateExited
-	configuredAgents := d.agents()
+	outgoing := saved
+	outgoing.Info = info
+	configuredAgents := outgoing.launchAgents(nextReq, d.agents())
 	var launchPtr *agentspec.Launch
-	resolved, resolveErr := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
-		Model:   nextReq.GetModel(),
-		Effort:  nextReq.GetEffort(),
-		Yolo:    nextReq.Yolo,
-		WorkDir: nextReq.GetProject(),
-	}, configuredAgents)
+	resolved, resolveErr := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configuredAgents)
 	if resolveErr != nil {
 		if wasRunning {
 			return nil, fmt.Errorf("promote to worktree: %w", resolveErr)
@@ -220,10 +217,20 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		fromTranscriptPath = saved.TranscriptPath
 	}
 
-	isACP := (launchPtr != nil && launchPtr.IsACP()) || agentspec.IsACP(fromAgent, configuredAgents)
+	ompRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC
+	if ompRPC && saved.OMPTranscriptExpected {
+		if err := transcript.Verify(info, fromTranscriptPath); err != nil {
+			return nil, fmt.Errorf("promote to worktree: cannot verify OMP RPC transcript: %w", err)
+		}
+	}
+	isACP := info.GetHeadless() || nextReq.GetOmpAcp() || agentspec.IsACP(fromAgent, configuredAgents)
+	if fromAgent == "omp" {
+		isACP = !ompRPC && outgoing.hasACPEvidence()
+	}
 	var recoverErr error
-	if fromConvID == "" || fromTranscriptPath == "" {
-		env := d.savedTranscriptEnv(savedSession{Info: info, Request: nextReq, Sandbox: saved.Sandbox})
+	if !ompRPC && (fromConvID == "" || fromTranscriptPath == "") {
+		outgoing.Request = nextReq
+		env := d.savedTranscriptEnv(outgoing)
 		if fromConvID == "" && hasSaved && !saved.ForceFresh {
 			d.sessionMu.Lock()
 			claimed := d.claimedLocked(sessionID)
@@ -364,7 +371,7 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	switch continuity {
 	case protocol.PromoteModeHandoff:
 		budget := d.handoffBudgetTokens()
-		hasMCP := d.supportsAgentMCP(fromAgent, fromProfile)
+		hasMCP := d.supportsAgentMCP(fromAgent, fromProfile, configuredAgents)
 		goalText := ""
 		if g := info.GetGoal(); g.Active() {
 			goalText = g.GetText()
@@ -456,6 +463,12 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	promotedSaved.Info.Worktree = proto.CloneOf(wtProto)
 	promotedSaved.Info.Command = nil
 	promotedSaved.Info.State = protocol.StateStopped
+	if fromAgent == "omp" {
+		promotedSaved.Info.Headless = isACP || ompRPC
+	}
+	if ompRPC {
+		promotedSaved.Info.AgentProtocol = agentspec.ProtocolOMPRPC
+	}
 	promotedSaved.Info.Status = ""
 	promotedSaved.Info.Approval = nil
 	promotedSaved.Info.Dialog = nil
@@ -480,6 +493,7 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		promotedSaved.Info.ConversationId = ""
 		promotedSaved.TranscriptPath = ""
 		promotedSaved.ACPSessionID = ""
+		promotedSaved.OMPTranscriptExpected = false
 		promotedSaved.ForceFresh = true
 	}
 	// Persist PendingHandoff BEFORE restart for BOTH live and stopped sessions

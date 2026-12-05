@@ -17,6 +17,25 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+// Protocol-driven agents receive the startup prompt after their session opens.
+func usesProtocolPrompt(a agentspec.Agent) bool {
+	return a.IsACP() || strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC)
+}
+
+func (d *Daemon) sendSpawnPrompt(child *session.Session, prompt string) error {
+	if child.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		b, err := d.requireOMPRPCBridge(child.ID())
+		if err != nil {
+			return err
+		}
+		return b.prompt(d.ctx, prompt)
+	}
+	if b := d.acpBridge(child.ID()); b != nil {
+		return b.sendPrompt(d.ctx, prompt)
+	}
+	return nil
+}
+
 func (d *Daemon) availableAgents() []availableAgent {
 	configured := d.agents()
 	var out []availableAgent
@@ -26,7 +45,7 @@ func (d *Daemon) availableAgents() []availableAgent {
 		if len(a.Command) == 0 {
 			continue
 		}
-		if !a.IsACP() {
+		if !usesProtocolPrompt(a) {
 			driver, ok := agentreg.ByProgram(a.Command[0])
 			if !ok {
 				continue
@@ -57,7 +76,7 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 		if len(a.Command) == 0 {
 			continue
 		}
-		if !a.IsACP() {
+		if !usesProtocolPrompt(a) {
 			driver, ok := agentreg.ByProgram(a.Command[0])
 			if !ok {
 				continue
@@ -369,8 +388,9 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	if !ok || len(configured.Command) == 0 {
 		return agentSummary{}, errors.New("unknown agent; use list_agents for available agents")
 	}
+	protocolPrompt := usesProtocolPrompt(configured)
 	var prompter agent.Prompter
-	if !configured.IsACP() {
+	if !protocolPrompt {
 		driver, ok := agentreg.ByProgram(configured.Command[0])
 		if !ok {
 			return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
@@ -404,19 +424,17 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 	}
 	prompt := projectTaskPrompt(peer.id, in.Prompt)
 	openReq := &protocol.OpenSession{Agent: in.Agent, Profile: in.Profile, Project: projectDir, Worktree: worktree}
-	if !configured.IsACP() {
+	if !protocolPrompt {
 		openReq.Args = prompter.PromptArgs(prompt)
 	}
 	child, err := d.startSessionAs(ctx, newSessionID(), openReq, peer.id)
 	if err != nil {
 		return agentSummary{}, err
 	}
-	if configured.IsACP() {
-		if b := d.acpBridge(child.ID()); b != nil {
-			if err := b.sendPrompt(d.ctx, prompt); err != nil {
-				_ = d.closeSession(child.ID())
-				return agentSummary{}, err
-			}
+	if protocolPrompt {
+		if err := d.sendSpawnPrompt(child, prompt); err != nil {
+			_ = d.closeSession(child.ID())
+			return agentSummary{}, err
 		}
 	}
 	if d.projectAgents.peer(child.ID()) == nil {

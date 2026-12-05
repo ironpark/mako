@@ -46,8 +46,47 @@ func (a *Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ s
 	if req.NoTools {
 		return agent.OneShotPrepared{}, fmt.Errorf("%s: %w", a.info.Name, agent.ErrNoToolsUnsupported)
 	}
+	return preparePrint(l, slices.Clone(l.Command), req), nil
+}
+
+// PrepareSideQuestion rebuilds OMP's argv for a tool-free print-mode run.
+// --no-tools still enables tools explicitly named with --tools, so only
+// inference and authentication flags may survive the ACP launch's argv.
+func (*OMP) PrepareSideQuestion(l *agent.Launch, prompt, model, effort string) agent.OneShotPrepared {
+	cmd := []string{l.Command[0], "--no-tools", "--no-extensions", "--no-skills", "--no-rules", "--no-context-files", "--offline", "--no-lsp", "--no-title", "--no-prewalk"}
+	for i := 1; i < len(l.Command); i++ {
+		arg := l.Command[i]
+		if arg == "--" {
+			break
+		}
+		name, value, inline := strings.Cut(arg, "=")
+		switch name {
+		case "--api-key", "--profile", "--provider", "--service-tier", "--thinking":
+		default:
+			continue
+		}
+		if !inline {
+			if i+1 >= len(l.Command) || strings.HasPrefix(l.Command[i+1], "-") {
+				continue
+			}
+			i++
+			value = l.Command[i]
+		}
+		if name == "--provider" && strings.Contains(model, "/") || name == "--thinking" && effort != "" {
+			continue
+		}
+		cmd = append(cmd, name+"="+value)
+	}
+	cmd = append(cmd, "--model="+model)
+	if effort != "" {
+		cmd = append(cmd, "--thinking="+effort)
+	}
+	return preparePrint(l, cmd, agent.OneShotRequest{Prompt: prompt, Format: "text"})
+}
+
+func preparePrint(l *agent.Launch, cmd []string, req agent.OneShotRequest) agent.OneShotPrepared {
 	prompt := agent.JSONPromptSuffix(req.Prompt, req.Format, req.JSONSchema)
-	l.Command = append(slices.Clone(l.Command), "--no-session", "-p", prompt)
+	l.Command = append(cmd, "--no-session", "-p", prompt)
 	return agent.OneShotPrepared{
 		Parse: func(stdout, _ []byte) (string, error) {
 			clean := strings.TrimSpace(agent.StripANSI(string(stdout)))
@@ -56,7 +95,7 @@ func (a *Agent) PrepareOneShot(l *agent.Launch, req agent.OneShotRequest, _, _ s
 			}
 			return clean, nil
 		},
-	}, nil
+	}
 }
 
 // newAgent is the agent called name, with its options, keeping its state

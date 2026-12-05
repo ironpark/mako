@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -71,5 +72,61 @@ func TestResolveACPAgent(t *testing.T) {
 	stdioEmpty := Agent{Protocol: "acp", ACP: &ACPSettings{Transport: ACPTransportStdio}}
 	if _, err := Resolve("stdio-empty", "", nil, nil, map[string]Agent{"stdio-empty": stdioEmpty}); err == nil {
 		t.Fatal("expected error for stdio ACP agent with empty Command")
+	}
+}
+
+func TestResolveOMPACPPerLaunch(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "agent-wrapper")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	configured := map[string]Agent{
+		"omp": {
+			Command: []string{bin, "omp"},
+			Args:    []string{"--allow-home"},
+			Env:     map[string]string{"OMP_PROFILE": "base"},
+			Profiles: []Profile{{
+				Name:   "work",
+				Effort: "high",
+				Env:    map[string]string{"OMP_PROFILE": "work"},
+			}},
+		},
+		"other": {Command: []string{bin}},
+	}
+	opts := ResolveOptions{Model: "provider/model", WorkDir: project, OmpAcp: true}
+	launch, err := ResolveWith("omp", "work", nil, nil, opts, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !launch.IsACP() || launch.ACP == nil || launch.ACP.Version != ACPVersion1 ||
+		!slices.Equal(launch.Command, []string{bin, "omp", "acp", "--allow-home"}) {
+		t.Fatalf("unexpected OMP ACP launch: %+v", launch)
+	}
+	if launch.Model != "provider/model" || launch.Effort != "high" ||
+		launch.Dir != project || launch.Env["OMP_PROFILE"] != "work" {
+		t.Fatalf("OMP ACP lost launch inputs: %+v", launch)
+	}
+	if _, err := ResolveWith("other", "", nil, nil, opts, configured); err == nil {
+		t.Fatal("OMP ACP option accepted for another agent")
+	}
+
+	opts.OmpAcp = false
+	pty, err := ResolveWith("omp", "work", nil, nil, opts, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pty.IsACP() || !slices.Equal(pty.Command, []string{bin, "omp", "--allow-home"}) {
+		t.Fatalf("default OMP launch changed: %+v", pty)
+	}
+
+	configured["omp"] = Agent{Command: []string{bin, "--configured-acp"}, Protocol: ProtocolACP, ACP: &ACPSettings{Version: ACPVersion2}}
+	opts.OmpAcp = true
+	launch, err = ResolveWith("omp", "", nil, nil, opts, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launch.ACP == nil || launch.ACP.Version != ACPVersion2 || !slices.Equal(launch.Command, []string{bin, "--configured-acp"}) {
+		t.Fatalf("configured OMP ACP launch changed: %+v", launch)
 	}
 }

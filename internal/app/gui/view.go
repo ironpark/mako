@@ -619,6 +619,7 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 	over := ggui.State(false)
 	content := widget.Column(
 		hostPresence(state),
+		m.ompMediaComposerStatus(id),
 		attachmentStrip(m, id, state),
 		ghostComposerField(m, id, state, field, defaultPlaceholder),
 		composerBar(m, id, state, field.Input(), disabled),
@@ -638,7 +639,11 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 		m.attachTo(id, []string{d.Value.Path})
 	}).OnHover(over.Set)
 	// In the transcript's lane, as wide as its text.
-	return &lane{child: widget.Box(widget.Column(composerMenu(m, id, state), files).Stretch()).Pad(10, 0, 14, 0)}
+	return &lane{child: widget.Box(widget.Column(
+		m.ompDesktopPanels(id, state),
+		m.ompQueueInline(id, state.ompPanelOpen("queue")),
+		composerMenu(m, id, state), files,
+	).Stretch()).Pad(10, 0, 14, 0)}
 }
 
 // composerMaxHeight is as tall as the composer's text grows, about ten

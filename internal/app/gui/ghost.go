@@ -126,6 +126,9 @@ func takesGhost(input *widget.TextInputWidget) bool {
 // input, the composer's editor when there is one, composes with an input
 // method, selects, or has its caret anywhere but at the end.
 func (m *model) activeGhost(id string, state *chatState, input *widget.TextInputWidget) string {
+	if suffix := ompMediaPredictionSuffix(state, input); suffix != "" {
+		return suffix
+	}
 	if input != nil && !takesGhost(input) {
 		return ""
 	}
@@ -137,6 +140,9 @@ func (m *model) acceptGhost(id string, state *chatState, input *widget.TextInput
 	suffix := m.activeGhost(id, state, input)
 	if suffix == "" {
 		return false
+	}
+	if m.ompMediaTakePrediction(id, state, input, suffix) {
+		return true
 	}
 	m.takeGhost(id, input, suffix)
 	state.dismissedSuggestion.Set("")
@@ -164,6 +170,9 @@ func (m *model) acceptGhostWord(id string, state *chatState, input *widget.TextI
 	word := nextGhostWord(suffix)
 	if word == "" {
 		return false
+	}
+	if m.ompMediaTakePrediction(id, state, input, word) {
+		return true
 	}
 	m.takeGhost(id, input, word)
 	return true
@@ -202,6 +211,9 @@ func (m *model) ghostKey(id string, state *chatState, input *widget.TextInputWid
 	case ev.Key == ggui.KeyArrowRight && ev.Mods.Alt && !ev.Mods.Ctrl && !ev.Mods.Meta && !ev.Mods.Shift:
 		return m.acceptGhostWord(id, state, input)
 	case plainKey(ev) && ev.Key == ggui.KeyEscape:
+		if m.ompMediaTakePrediction(id, state, input, "") {
+			return true
+		}
 		return m.dismissGhost(state)
 	}
 	return false
@@ -212,7 +224,12 @@ func (m *model) ghostKey(id string, state *chatState, input *widget.TextInputWid
 // suggestion as Tab does, and gives input, the composer's editor, the focus
 // back with its caret after the text.
 func ghostAcceptChip(m *model, id string, state *chatState, input *widget.TextInputWidget, disabled ggui.Readable[bool]) ggui.Widget {
-	active := ggui.Derived(func() bool { return state.ghostCaret.Get() && m.ghostFor(id, state) != "" })
+	active := ggui.Derived(func() bool {
+		if !state.ghostCaret.Get() {
+			return false
+		}
+		return (m.ompRPCControls(id) && state.media.wordPrediction().suffix.Get() != "") || m.ghostFor(id, state) != ""
+	})
 	return ggui.View(active, func(show bool) ggui.Widget {
 		if !show {
 			return widget.Box()
@@ -273,6 +290,9 @@ func (g *ghostField) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	// Read reactively, so the field lays out and repaints as a suggestion
 	// arrives, changes, or clears.
 	suffix := g.m.ghostFor(g.id, g.state)
+	if g.m.ompRPCControls(g.id) {
+		_ = g.state.media.wordPrediction().suffix.Get()
+	}
 	wantPlaceholder := g.defaultPlaceholder
 	if suffix != "" && ggui.Peek(g.state.draft) == "" {
 		wantPlaceholder = ""
@@ -300,7 +320,8 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Paint(g.child, r)
 	// The chip follows whether the editor would take the suggestion, which
 	// a click or an arrow key changes without a write to any state.
-	g.state.ghostCaret.Set(takesGhost(g.input))
+	g.m.ompMediaPredict(g.id, g.state, g.input)
+	g.state.ghostCaret.Set(takesGhost(g.input) || ompMediaPredictionSuffix(g.state, g.input) != "")
 
 	suffix := g.m.activeGhost(g.id, g.state, g.input)
 	if suffix == "" || dst == nil {
@@ -310,12 +331,16 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !ok {
 		return
 	}
+	if ompMediaPredictionSuffix(g.state, g.input) != "" {
+		g.state.media.prediction.shown = true
+	}
 	t := uitheme.Of(g.env)
 	padTop, padX := t.Space, t.FieldPad.Left
 	textW := max(r.Size.W-2*padX, 1)
 	textH := max(r.Size.H-2*padTop, 1)
 	at := ggui.Rct(ggui.Pt(r.Origin.X+padX, r.Origin.Y+padTop), ggui.Sz(textW, textH))
-	draft := g.input.EditingState().Text
+	editing := g.input.EditingState()
+	draft := editing.Text[:editing.Caret]
 	g.ghost.Spans(
 		widget.Span(draft+ghostBreak).Color(color.Transparent),
 		widget.Span(suffix).Color(skin.ExtraMuted),
@@ -334,6 +359,9 @@ func (g *ghostField) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		draftSz := g.draftOnly.Layout(ggui.Constraints{MaxW: textW, MaxH: ggui.Unbounded}, g.env)
 		oneH := g.oneLine.Layout(ggui.Constraints{MaxW: ggui.Unbounded, MaxH: ggui.Unbounded}, g.env).H
 		origin.Y -= max(draftSz.H-oneH, 0) - (caret.Origin.Y - at.Origin.Y)
+	}
+	if editing.Caret < len(editing.Text) {
+		at = ggui.Rct(ggui.Pt(at.Origin.X, caret.Origin.Y), ggui.Sz(at.Size.W, caret.Size.H))
 	}
 	dst.Clip(at).Paint(g.ghost, ggui.Rct(origin, sz))
 }

@@ -2,12 +2,14 @@ package gui
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -22,11 +24,16 @@ import (
 // when a draft first begins with a slash, and again once they are a while
 // old.
 
+type commandLoad struct {
+	loading bool
+	err     error
+}
+
 // commandMenu is the composer's list of the commands its draft matches.
 type commandMenu struct {
 	commands *ggui.StateValue[[]*protocol.Command]
 	read     time.Time // when the commands were last asked for
-	reading  bool
+	load     *ggui.StateValue[*commandLoad]
 	pick     *ggui.StateValue[int] // the one chosen, of those matched
 	// navigated is set once ↑ or ↓ moves the pick on the current draft.
 	navigated bool
@@ -37,18 +44,35 @@ type commandMenu struct {
 
 func newCommandMenu() *commandMenu {
 	return &commandMenu{
-		commands: ggui.State[[]*protocol.Command](nil),
-		pick:     ggui.State(0),
-		closed:   ggui.State(""),
+		commands: ggui.State[[]*protocol.Command](nil).WithEqual(func(a, b []*protocol.Command) bool {
+			return slices.EqualFunc(a, b, protocol.Same)
+		}),
+		load:   ggui.State[*commandLoad](nil),
+		pick:   ggui.State(0),
+		closed: ggui.State(""),
 	}
 }
 
 // commandsStale is how old the commands are before a draft that begins
 // with a slash asks for them again, for those written since.
-const commandsStale = time.Minute
+const (
+	commandsStale    = time.Minute
+	ompCommandsStale = 2 * time.Second
+	skillPrefix      = "skill:"
+)
 
 // maxMenuItems bounds what the menu lists.
 const maxMenuItems = 8
+
+const (
+	modelCommand      = "/model"
+	modelCommandAlias = "/models"
+)
+
+func isModelCommand(text string) bool {
+	text = strings.TrimSpace(text)
+	return strings.EqualFold(text, modelCommand) || strings.EqualFold(text, modelCommandAlias)
+}
 
 // commandQuery is what draft asks of the commands: the name it begins,
 // without its slash, and whether it asks at all.
@@ -82,7 +106,7 @@ func matchByName[T any](items []T, query string, name func(T) string) []T {
 // menuItem is a line of the composer's menu: a command, template, or arg value.
 type menuItem struct {
 	name, usage, description, tag string
-	complete                      string // the draft Tab completes to
+	complete                      string // draft for Tab, or empty to take the item
 	passEnter                     bool   // plain Enter submits when not navigated via arrows
 	take                          func() // what Enter or a click does
 }
@@ -101,11 +125,20 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 	if !ok {
 		return nil
 	}
+	session, _ := sessionIn(m.Sessions.Get(), id)
+	structuredOMP := isOMPStructuredSession(session)
+	ompRunning := isRunningOMPStructuredSession(session)
+	side, _ := m.sideQuestionCapable(id)
+	if structuredOMP && (query == "side" || (query == "btw" && !side)) {
+		return nil
+	}
 	all := state.menu.commands.Get()
 	var builtins []*protocol.Command
-	if ok, _ := m.sideQuestionCapable(id); ok {
+	rpc := m.ompRPCControls(id)
+	rpcCommands := ompDesktopCommands()
+	if side {
 		builtins = append(builtins, &protocol.Command{
-			Name:        "side",
+			Name:        sideChatCommand(session)[1:],
 			Args:        "[question]",
 			Description: T("Open side chat panel for quick off-topic questions"),
 			Source:      "mako",
@@ -119,53 +152,133 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 			Source:      "mako",
 		})
 	}
-	if len(builtins) > 0 {
+	if len(builtins) > 0 || structuredOMP {
 		combined := make([]*protocol.Command, 0, len(builtins)+len(all))
 		combined = append(combined, builtins...)
 		for _, c := range all {
 			n := strings.ToLower(c.GetName())
-			if n == "side" || n == "switch" {
+			if structuredOMP && (isSkillCommand(c) || n == "skill" || n == "skills" || n == skillPrefix || n == "side" || n == "btw") {
+				continue
+			}
+			if isOMPRPCSession(session) {
+				switch n {
+				case "login", "logout", "slow", "live", "dictation":
+					continue
+				}
+				if rpc && slices.ContainsFunc(rpcCommands[:], func(action ompDesktopCommand) bool { return n == action.name }) {
+					continue
+				}
+			}
+			if (len(builtins) > 0 && (n == "side" || n == "switch")) ||
+				(ompRunning && (n == modelCommand[1:] || n == modelCommandAlias[1:])) {
 				continue
 			}
 			combined = append(combined, c)
 		}
 		all = combined
 	}
+	var items []menuItem
+	if ompRunning {
+		name := modelCommand
+		if query == modelCommandAlias[1:] {
+			name = modelCommandAlias
+		}
+		if strings.HasPrefix(name[1:], query) {
+			items = append(items, menuItem{
+				name: name, description: T("Choose a model"), tag: commandSource("mako"),
+				complete: name, take: state.openModelPicker,
+			})
+		}
+
+		if item, ok := skillMenuItem(query, state.openSkillPicker); ok {
+			items = append(items, item)
+		}
+	}
+	if rpc && query != "" {
+		for _, action := range rpcCommands {
+			if !strings.HasPrefix(action.name, query) || len(items) >= maxMenuItems {
+				continue
+			}
+			name := "/" + action.name
+			items = append(items, menuItem{
+				name: name, description: action.label, tag: commandSource("mako"), complete: name,
+				take: func() { m.takeOMPRPCCommand(id, state, name) },
+			})
+		}
+	}
 	cmds := matchByName(all, query, (*protocol.Command).GetName)
-	items := make([]menuItem, len(cmds))
-	for i, c := range cmds {
+	for _, c := range cmds[:min(len(cmds), maxMenuItems-len(items))] {
 		tag := ""
 		if c.GetSource() != "" {
 			tag = commandSource(c.GetSource())
 		}
-		items[i] = menuItem{
-			name: "/" + c.GetName(), usage: c.GetArgs(), description: c.GetDescription(), tag: tag,
-			complete: "/" + c.GetName() + " ", take: func() { m.takeCommand(id, c) },
+		take := func() { m.takeCommand(id, c) }
+		if structuredOMP && c.GetName() == "btw" {
+			take = func() {
+				m.setComposerDraft(id, "/btw")
+				m.sendComposer(id)
+			}
 		}
+		items = append(items, menuItem{
+			name: "/" + c.GetName(), usage: c.GetArgs(), description: c.GetDescription(), tag: tag,
+			complete: "/" + c.GetName() + " ", take: take,
+		})
 	}
 	return items
 }
 
+func isSkillCommand(c *protocol.Command) bool { return strings.HasPrefix(c.GetName(), skillPrefix) }
+
+func isOMPRPCSession(s *protocol.SessionInfo) bool {
+	return s.GetAgent() == "omp" && s.GetAgentProtocol() == agentspec.ProtocolOMPRPC
+}
+
+func isOMPStructuredSession(s *protocol.SessionInfo) bool {
+	if s.GetAgent() != "omp" {
+		return false
+	}
+	switch s.GetAgentProtocol() {
+	case agentspec.ProtocolOMPRPC, agentspec.ProtocolACP:
+		return true
+	case "":
+		return s.GetHeadless()
+	default:
+		return false
+	}
+}
+
+func isRunningOMPStructuredSession(s *protocol.SessionInfo) bool {
+	return isOMPStructuredSession(s) && s.GetState() == protocol.StateRunning
+}
+
 // readCommands asks the session's node for its agent's commands, unless
 // they were asked for lately.
-func (m *model) readCommands(id string, state *chatState) {
+func (m *model) readCommands(id string, state *chatState, refresh bool) {
 	menu := state.menu
-	if menu.reading || time.Since(menu.read) < commandsStale {
+	if load := ggui.Peek(menu.load); load != nil && load.loading {
 		return
 	}
 	info, ok := m.session(id)
 	if !ok || !m.nodeHas(id, protocol.RevisionCommands) {
 		return
 	}
-	menu.reading, menu.read = true, time.Now()
+	stale := commandsStale
+	if isOMPStructuredSession(info) {
+		stale = ompCommandsStale
+	}
+	if !refresh && time.Since(menu.read) < stale {
+		return
+	}
+	menu.read = time.Now()
+	menu.load.Set(&commandLoad{loading: true})
 	req := &protocol.ListCommands{NodeId: m.remoteID(info.GetNodeId()), SessionId: id}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Commands, error) {
 		return c.Commands(ctx, req)
 	}, func(cmds *protocol.Commands, err error) {
-		menu.reading = false
 		if err == nil {
 			menu.commands.Set(cmds.GetCommands())
 		}
+		menu.load.Set(&commandLoad{err: err})
 	})
 }
 
@@ -190,7 +303,11 @@ func (m *model) menuKey(id string, state *chatState, ev ggui.KeyEvent) bool {
 		}
 		items[pick].take()
 	case ggui.KeyTab:
-		m.setComposerDraft(id, items[pick].complete)
+		if complete := items[pick].complete; complete != "" {
+			m.setComposerDraft(id, complete)
+		} else {
+			items[pick].take()
+		}
 	case ggui.KeyEscape:
 		state.menu.closed.Set(ggui.Peek(state.draft))
 	default:
@@ -235,8 +352,8 @@ func (m *model) menuClaims(id string, state *chatState, ev ggui.KeyEvent) bool {
 	return ev.Key == ggui.KeyTab && len(m.menuKeys(id, state, ev)) > 0
 }
 
-// takeCommand puts c in the composer: sent at once when it takes no
-// arguments, and otherwise followed by a space to write them after.
+// takeCommand leaves space for arguments.
+// Other commands are sent at once.
 func (m *model) takeCommand(id string, c *protocol.Command) {
 	if c.GetArgs() != "" {
 		m.setComposerDraft(id, "/"+c.GetName()+" ")
@@ -256,10 +373,22 @@ func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 		if _, ok := prompttmpl.ParseDraft(draft); ok {
 			m.readTemplates(state, false)
 		} else if _, ok := commandQuery(draft); ok {
-			m.readCommands(id, state)
+			m.readCommands(id, state, false)
 		}
 		state.menu.pick.Set(0)
 		state.menu.navigated = false
+	})
+	refresh := ggui.Derived(func() bool {
+		s, _ := sessionIn(m.Sessions.Get(), id)
+		draft := state.draft.Get()
+		_, querying := commandQuery(draft)
+		return isOMPStructuredSession(s) && querying && !state.skillPicker.open.Get() && draft != state.menu.closed.Get()
+	})
+	ggui.Effect(func() ggui.Cleanup {
+		if !refresh.Get() || m.post == nil {
+			return nil
+		}
+		return m.every(ompCommandsStale, func() { m.readCommands(id, state, false) })
 	})
 	return ggui.Reactive(func() ggui.Widget {
 		var content ggui.Widget

@@ -18,6 +18,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -148,11 +149,12 @@ const maxPendingSwitches = 16
 
 // conversation is what the daemon keeps of one session's conversation.
 type conversation struct {
-	outputs    uint64 // the session's output count when it was last checked
-	chat       transcript.Cache
-	activity   transcript.Activity
-	activityMu sync.Mutex // keep a snapshot and its application in the same order
-	sent       sentChats  // the latest chats readers were sent, for their next read to patch
+	outputs       uint64 // the session's output count when it was last checked
+	chat          transcript.Cache
+	activity      transcript.Activity
+	activityMu    sync.Mutex // keep a snapshot and its application in the same order
+	treeRefreshMu sync.Mutex
+	sent          sentChats // the latest chats readers were sent, for their next read to patch
 	// seq numbers the newest report the agent's own hook made, 0 for none.
 	// From the first, its reports follow the conversation, and no process
 	// listing does; older reports arrive too late.
@@ -748,10 +750,23 @@ func (d *Daemon) chatForSession(ctx context.Context, s *session.Session, span tr
 		return &protocol.Chat{Supported: false}, nil
 	}
 	if path := s.TranscriptPath(); path != "" {
-		if cache := d.conversations.chatCache(s); cache != nil {
-			return cache.ReadBound(info, path, span)
+		cache := d.conversations.chatCache(s)
+		var chat *protocol.Chat
+		var err error
+		if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+			if cache == nil {
+				cache = new(transcript.Cache)
+			}
+			chat, err = cache.ReadOMPTree(info, path, span)
+		} else if cache == nil {
+			chat, err = transcript.ReadBound(info, path, span)
+		} else {
+			chat, err = cache.ReadBound(info, path, span)
 		}
-		return transcript.ReadBound(info, path, span)
+		if err != nil && unwrittenOMPRPCTranscript(info, path) {
+			err = nil
+		}
+		return chat, err
 	}
 	return transcript.Read(ctx, info, s.TranscriptEnv())
 }
@@ -762,9 +777,28 @@ func (d *Daemon) chatForSaved(ctx context.Context, info *protocol.SessionInfo, s
 		return &protocol.Chat{Supported: false}, nil
 	}
 	if saved.TranscriptPath != "" {
-		return transcript.ReadBound(info, saved.TranscriptPath, span)
+		var chat *protocol.Chat
+		var err error
+		if saved.isOMPRPC() {
+			var cache transcript.Cache
+			chat, err = cache.ReadOMPTree(info, saved.TranscriptPath, span)
+		} else {
+			chat, err = transcript.ReadBound(info, saved.TranscriptPath, span)
+		}
+		if err != nil && !saved.OMPTranscriptExpected && unwrittenOMPRPCTranscript(info, saved.TranscriptPath) {
+			err = nil
+		}
+		return chat, err
 	}
 	return transcript.Read(ctx, info, d.savedTranscriptEnv(saved))
+}
+
+func unwrittenOMPRPCTranscript(info *protocol.SessionInfo, path string) bool {
+	if info.GetAgentProtocol() != agentspec.ProtocolOMPRPC || path == "" {
+		return false
+	}
+	stat, err := homefs.Stat(path)
+	return os.IsNotExist(err) || err == nil && stat.Mode().IsRegular() && stat.Size() == 0
 }
 
 func (d *Daemon) savedTranscriptEnv(saved savedSession) map[string]string {
@@ -772,12 +806,7 @@ func (d *Daemon) savedTranscriptEnv(saved savedSession) map[string]string {
 	if req == nil {
 		return transcript.Env(os.Environ(), nil)
 	}
-	launch, err := agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), req.GetEnv(), agentspec.ResolveOptions{
-		Model:   req.GetModel(),
-		Effort:  req.GetEffort(),
-		Yolo:    req.Yolo,
-		WorkDir: req.GetProject(),
-	}, d.agents())
+	launch, err := saved.resolveLaunch(req, req.GetEnv(), d.agents())
 	if err != nil {
 		return transcript.Env(os.Environ(), req.GetEnv())
 	}
@@ -803,11 +832,16 @@ func (d *Daemon) usageForSession(s *session.Session) (*protocol.Usage, error) {
 	if path == "" {
 		return nil, nil
 	}
-	if cache := d.conversations.chatCache(s); cache != nil {
-		return cache.ReadUsage(s.Info(), path)
+	info := s.Info()
+	cache := d.conversations.chatCache(s)
+	if cache == nil {
+		cache = &transcript.Cache{}
 	}
-	var once transcript.Cache // the usage alone, without the messages
-	return once.ReadUsage(s.Info(), path)
+	usage, err := cache.ReadUsage(info, path)
+	if err != nil && unwrittenOMPRPCTranscript(info, path) {
+		return nil, nil
+	}
+	return usage, err
 }
 
 // claimedLocked is the conversations saved sessions other than id hold.

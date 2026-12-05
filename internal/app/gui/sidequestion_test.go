@@ -12,28 +12,26 @@ import (
 
 func TestParseSideQuestionCommand(t *testing.T) {
 	cases := []struct {
-		agent   string
 		draft   string
 		wantQ   string
 		wantHit bool
 	}{
-		{"claude", "/btw which file holds retry?", "which file holds retry?", true},
-		{"claude", "/btw", "", true},
-		{"claude", "  /BTW   why this approach?  ", "why this approach?", true},
-		{"claude", "/side hello", "hello", true},
-		{"claude", "/side", "", true},
-		{"codex", "/side which file?", "which file?", true},
-		{"codex", "/btw which file?", "which file?", true},
-		{"agy", "/side which file owns the retry logic?", "which file owns the retry logic?", true},
-		{"agy", "/btw what does this error mean?", "what does this error mean?", true},
-		{"claude", "normal message about /btw", "", false},
-		{"claude", "normal message about /side", "", false},
-		{"claude", "/compact now", "", false},
+		{"/btw which file holds retry?", "which file holds retry?", true},
+		{"/btw", "", true},
+		{"  /BTW   why this approach?  ", "why this approach?", true},
+		{"/btw\twhich file?\nAnd why?", "which file?\nAnd why?", true},
+		{"/btw\nwhy?", "why?", true},
+		{"/side hello", "hello", true},
+		{"/side", "", true},
+		{"normal message about /btw", "", false},
+		{"normal message about /side", "", false},
+		{"/btw-later", "", false},
+		{"/compact now", "", false},
 	}
 	for _, tc := range cases {
-		q, ok := parseSideQuestionCommand(tc.agent, tc.draft)
+		q, ok := parseSideQuestionCommand(tc.draft)
 		if ok != tc.wantHit || q != tc.wantQ {
-			t.Errorf("parseSideQuestionCommand(%q, %q) = (%q, %v), want (%q, %v)", tc.agent, tc.draft, q, ok, tc.wantQ, tc.wantHit)
+			t.Errorf("parseSideQuestionCommand(%q) = (%q, %v), want (%q, %v)", tc.draft, q, ok, tc.wantQ, tc.wantHit)
 		}
 	}
 }

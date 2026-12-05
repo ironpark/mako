@@ -28,6 +28,9 @@ func TestStartHeadlessLifecycle(t *testing.T) {
 		t.Fatal("expected headless session")
 	}
 	info := s.Info()
+	if !info.GetHeadless() {
+		t.Fatal("session info did not publish headless mode")
+	}
 	if info.GetState() != protocol.StateRunning || info.GetStatus() != protocol.AgentIdle {
 		t.Fatalf("unexpected initial info: state=%q status=%q", info.GetState(), info.GetStatus())
 	}

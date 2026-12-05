@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -476,6 +477,11 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 		var hasServers, hasPrompter bool
 		if a.IsACP() {
 			acpInfo := acp.Default().Info()
+			if name == "omp" {
+				if e, ok := agentreg.Lookup(name); ok {
+					acpInfo = e.Info
+				}
+			}
 			c := acpInfo.Color
 			info.Icon, info.Caps, info.Color = acpInfo.Icon, acp.Caps, protocol.RGBA(c.R, c.G, c.B, c.A)
 			hasServers, hasPrompter = true, true
@@ -484,6 +490,10 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 			info.Icon, info.Caps, info.Color = e.Info.Icon, e.Caps, protocol.RGBA(c.R, c.G, c.B, c.A)
 			_, hasServers = e.Driver.(agent.Servers)
 			_, hasPrompter = e.Driver.(agent.Prompter)
+		}
+		if name == "omp" && strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC) {
+			info.Caps |= protocol.CapOMPRPC
+			hasServers, hasPrompter = true, true
 		}
 		if diag, ok := agentreg.As[agent.SignInDiagnoser](name); ok {
 			info.SignInNote = diag.SignInDiagnostic(a.Env)
@@ -529,12 +539,12 @@ func profileContextServers(a agentspec.Agent, profileName string) *[]string {
 	return nil
 }
 
-func (d *Daemon) supportsAgentMCP(agentName, profileName string) bool {
-	a, ok := agentspec.Lookup(agentName, d.agents())
+func (d *Daemon) supportsAgentMCP(agentName, profileName string, configured map[string]agentspec.Agent) bool {
+	a, ok := agentspec.Lookup(agentName, configured)
 	if !ok || len(a.Command) == 0 {
 		return false
 	}
-	if a.IsACP() {
+	if a.IsACP() || (agentName == "omp" && strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC)) {
 		return d.agentMCPEnabled(profileContextServers(a, profileName))
 	}
 	drv, ok := agentreg.ByProgram(a.Command[0])

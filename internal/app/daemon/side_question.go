@@ -181,6 +181,26 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 
 	agentName := info.GetAgent()
 	running := hasLive && info.GetState() == protocol.StateRunning
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		if !running {
+			return nil, errors.New("side questions require a running OMP RPC session")
+		}
+		b, err := d.requireOMPRPCBridge(sessionID)
+		if err != nil {
+			return nil, err
+		}
+		answer, recordID, err := b.btw(runCtx, question, req.GetRecordId())
+		if err != nil {
+			return nil, err
+		}
+		return &protocol.SideQuestionAnswer{
+			Question: question,
+			Answer:   answer,
+			Mode:     protocol.SideQuestionModeNative,
+			RecordId: recordID,
+		}, nil
+	}
+	ompACP := agentName == "omp" && (info.GetHeadless() || saved.hasACPEvidence())
 	history := trimSideHistory(req.GetHistory())
 
 	// 1. Codex managed app-server sessions: use an ephemeral forked thread so
@@ -211,7 +231,7 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	// 2. A mod forking the session's own conversation: asked whatever the
 	// terminal shows, and with the side chat so far, as nothing is pasted
 	// into the prompt or read off the screen.
-	if running {
+	if running && !ompACP {
 		ans, ok, err := d.askSideQuestionFork(runCtx, sessionID, history, question)
 		if err != nil {
 			return nil, err
@@ -233,8 +253,8 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	// transcript fallback when a zero-tool fallback agent is available so the
 	// model receives the full prior side-chat thread without relying on a
 	// stateless single-line PTY overlay.
-	if len(history) > 0 && !directSSH && (testSideFallbackRunner != nil || func() bool { a, _ := d.pickSideFallbackAgent(info.GetAgent(), info.GetProfile()); return a != "" }()) {
-		ans, err := d.askSideQuestionFallback(runCtx, sessionID, info, s, hasLive, saved, hasSaved, history, question)
+	if !ompACP && len(history) > 0 && !directSSH && (testSideFallbackRunner != nil || func() bool { a, _ := d.pickSideFallbackAgent(info.GetAgent(), info.GetProfile()); return a != "" }()) {
+		ans, err := d.askSideQuestionFallback(runCtx, sessionID, info, s, hasLive, saved, hasSaved, history, question, false)
 		if err != nil {
 			return nil, err
 		}
@@ -248,7 +268,7 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	// 3. Native terminal driver (/btw or /side overlay).
 	// Headless / ACP sessions have no interactive PTY screen and fall through
 	// directly to step 4 (read-only transcript fallback over .acp.jsonl).
-	if running && !s.IsHeadless() && d.acpBridge(sessionID) == nil {
+	if running && !ompACP && !s.IsHeadless() && d.acpBridge(sessionID) == nil {
 		if sq, ok := agentreg.As[agent.SideQuestion](agentName); ok {
 			nativeQ := formatNativeSideQuestionWithHistory(history, question)
 			ans, err := d.askSideQuestionNative(runCtx, s, sq, nativeQ)
@@ -270,14 +290,18 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 		return nil, errors.New("read-only side question fallback is not supported for direct-SSH sessions")
 	}
 
-	ans, err := d.askSideQuestionFallback(runCtx, sessionID, info, s, hasLive, saved, hasSaved, history, question)
+	ans, err := d.askSideQuestionFallback(runCtx, sessionID, info, s, hasLive, saved, hasSaved, history, question, ompACP)
 	if err != nil {
 		return nil, err
+	}
+	mode := protocol.SideQuestionModeFallback
+	if ompACP {
+		mode = protocol.SideQuestionModeOMP
 	}
 	return &protocol.SideQuestionAnswer{
 		Question: question,
 		Answer:   ans,
-		Mode:     protocol.SideQuestionModeFallback,
+		Mode:     mode,
 	}, nil
 }
 
@@ -725,7 +749,7 @@ func maskVerifiedComposerEchoLower(screen, submittedCmd string) string {
 	return lowerScreen
 }
 
-func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, info *protocol.SessionInfo, s *session.Session, hasLive bool, saved savedSession, hasSaved bool, history []*protocol.SideChatTurn, question string) (string, error) {
+func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, info *protocol.SessionInfo, s *session.Session, hasLive bool, saved savedSession, hasSaved bool, history []*protocol.SideChatTurn, question string, ompACP bool) (string, error) {
 	parentSandbox := saved.Sandbox
 	if parentSandbox == "" && !hasSaved {
 		cfgBox, err := d.configuredSandbox(info.GetAgent(), info.GetProfile())
@@ -740,17 +764,20 @@ func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, 
 		}
 	}
 
-	var messages []*protocol.ChatMessage
+	var chat *protocol.Chat
 	if hasLive {
-		if chat, err := d.chatForSession(ctx, s, transcript.Span{}); err == nil && chat != nil {
-			chat = d.withPriorSegments(ctx, sessionID, chat, transcript.Span{})
-			messages = chat.GetMessages()
+		if current, err := d.chatForSession(ctx, s, transcript.Span{}); err == nil {
+			chat = current
 		}
 	} else if hasSaved {
-		if chat, err := d.chatForSaved(ctx, info, saved, transcript.Span{}); err == nil && chat != nil {
-			chat = d.withPriorSegments(ctx, sessionID, chat, transcript.Span{})
-			messages = chat.GetMessages()
+		if current, err := d.chatForSaved(ctx, info, saved, transcript.Span{}); err == nil {
+			chat = current
 		}
+	}
+	usage := chat.GetUsage()
+	var messages []*protocol.ChatMessage
+	if chat != nil {
+		messages = d.withPriorSegments(ctx, sessionID, chat, transcript.Span{}).GetMessages()
 	}
 
 	prompt := formatSideQuestionPromptWithHistory(messages, history, question, maxSideContextBytes)
@@ -761,7 +788,7 @@ func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, 
 	}
 	defer os.RemoveAll(emptyDir)
 
-	if testSideFallbackRunner != nil {
+	if !ompACP && testSideFallbackRunner != nil {
 		out, err := testSideFallbackRunner(ctx, info.GetAgent(), emptyDir, prompt)
 		if err != nil {
 			return "", err
@@ -769,24 +796,46 @@ func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, 
 		return strings.TrimSpace(out), nil
 	}
 
-	fallbackAgent, fallbackProfile := d.pickSideFallbackAgent(info.GetAgent(), info.GetProfile())
-	if fallbackAgent == "" {
-		return "", fmt.Errorf("agent %q has no native side question command and no zero-tool fallback agent is available", info.GetAgent())
-	}
-
-	res, err := d.runAgentPromptWith(ctx, &protocol.RunAgentPrompt{
-		Agent:           fallbackAgent,
-		Profile:         fallbackProfile,
+	req := &protocol.RunAgentPrompt{
 		ParentSessionId: sessionID,
 		Project:         emptyDir,
 		Prompt:          prompt,
 		Format:          "text",
-	}, oneShotOptions{
+	}
+	opts := oneShotOptions{
 		stripYolo:        true,
 		noTools:          true,
 		skipTemplateGate: true,
 		minSandbox:       parentSandbox,
-	})
+	}
+	if ompACP {
+		target := &ompSideLaunch{}
+		var model, effort string
+		if b := d.acpBridge(sessionID); b != nil {
+			if b.coreMeta.Transport != agentspec.ACPTransportStdio || len(b.launch.Command) == 0 {
+				return "", errors.New("side questions require a local OMP ACP executable")
+			}
+			target.program = b.launch.Command[0]
+			b.cfgMu.RLock()
+			model, effort = b.modelOpt.current, b.effortOpt.current
+			b.cfgMu.RUnlock()
+		} else if saved.ACP != nil && saved.ACP.Transport != agentspec.ACPTransportStdio {
+			return "", errors.New("side questions require a local OMP ACP executable")
+		}
+		req.Agent, req.Profile = info.GetAgent(), info.GetProfile()
+		req.Model = cmp.Or(model, usage.GetModel())
+		req.Effort = cmp.Or(effort, usage.GetEffort())
+		if req.Model == "" {
+			return "", errors.New("cannot determine the current OMP ACP model for the side question")
+		}
+		opts.ompSide = target
+	} else {
+		req.Agent, req.Profile = d.pickSideFallbackAgent(info.GetAgent(), info.GetProfile())
+		if req.Agent == "" {
+			return "", fmt.Errorf("agent %q has no native side question command and no zero-tool fallback agent is available", info.GetAgent())
+		}
+	}
+	res, err := d.runAgentPromptWith(ctx, req, opts)
 	if err != nil {
 		return "", err
 	}

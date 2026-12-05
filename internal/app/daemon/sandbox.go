@@ -194,10 +194,8 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 	}, nil
 }
 
-// checkSandbox refuses, before anything is made for it, a session of
-// agentName in mode in the project folders roots that the sandbox would
-// refuse.
-func (d *Daemon) checkSandbox(id, agentName, mode string, roots []string) error {
+// checkSandbox refuses an unsupported workspace before anything is made for it.
+func (d *Daemon) checkSandbox(id, agentName string, launch *agentspec.Launch, roots []string) error {
 	if err := sandbox.Supported(); err != nil {
 		return err
 	}
@@ -205,7 +203,7 @@ func (d *Daemon) checkSandbox(id, agentName, mode string, roots []string) error 
 		home string
 		err  error
 	)
-	if agentspec.IsACP(agentName, d.agents()) {
+	if launch.IsACP() {
 		_, home, err = agentspec.ACPSandboxHomeEnv(agentName)
 	} else {
 		_, home, err = agentspec.SandboxHomeEnv(agentName)
@@ -213,7 +211,7 @@ func (d *Daemon) checkSandbox(id, agentName, mode string, roots []string) error 
 	if err != nil {
 		return fmt.Errorf("workspace sandbox: %w", err)
 	}
-	spec, err := d.sandboxSpec(id, agentName, mode, roots, home)
+	spec, err := d.sandboxSpec(id, agentName, launch.Sandbox, roots, home)
 	if err != nil {
 		return err
 	}

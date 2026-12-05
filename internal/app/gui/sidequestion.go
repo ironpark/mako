@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -73,12 +75,14 @@ func (f *sidePanelFrame) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 type sideChatEntry struct {
-	ID       uint64
-	Question string
-	Answer   string
-	Mode     string
-	Err      string
-	Loading  bool
+	ID        uint64
+	Question  string
+	Answer    string
+	Mode      string
+	Err       string
+	Note      string `json:"-"`
+	Injection string `json:"-"`
+	Loading   bool
 }
 
 type sideQuestionState struct {
@@ -93,10 +97,12 @@ type sideQuestionState struct {
 	entries    *ggui.StateValue[[]sideChatEntry]
 	panelWidth *ggui.StateValue[float64]
 
-	focus  ggui.FocusRef
-	cancel context.CancelFunc
-	gen    uint64
-	nextID uint64
+	focus   ggui.FocusRef
+	cancel  context.CancelFunc
+	gen     uint64
+	nextID  uint64
+	history *sideHistoryFile
+	btw     *ompBTWPanelState
 }
 
 func newSideQuestionState() *sideQuestionState {
@@ -122,6 +128,15 @@ func (m *model) sideQuestionCapable(id string) (ok bool, reason string) {
 	if !found {
 		return false, ""
 	}
+	if isOMPRPCSession(s) {
+		if s.GetState() != protocol.StateRunning {
+			return false, T("No active session")
+		}
+		if !m.ompRPCControls(id) {
+			return false, T("Update this node's daemon to use side chats.")
+		}
+		return true, ""
+	}
 	nodes := ggui.Peek(m.Nodes)
 	if !hasCap(s, protocol.CapSideQuestion) && !sessionChatCapable(nodes, s) {
 		return false, T("This agent does not support side chats.")
@@ -135,26 +150,20 @@ func (m *model) sideQuestionCapable(id string) (ok bool, reason string) {
 // parseSideQuestionCommand checks whether draft starts with `/side` or `/btw`
 // for any agent. matched is true for both bare `/side` / `/btw` (empty
 // question, which opens and focuses the side chat panel) and `/side <question>`.
-func parseSideQuestionCommand(_ string, draft string) (question string, matched bool) {
-	trimmed := strings.TrimSpace(draft)
-	if trimmed == "" || !strings.HasPrefix(trimmed, "/") {
+func parseSideQuestionCommand(draft string) (question string, matched bool) {
+	cmd := strings.TrimSpace(draft)
+	if !strings.HasPrefix(cmd, "/") {
 		return "", false
 	}
-	cmd, rest, hasRest := strings.Cut(trimmed[1:], " ")
-	if nl := strings.IndexByte(cmd, '\n'); nl >= 0 {
-		rest = cmd[nl+1:] + " " + rest
-		cmd = cmd[:nl]
-		hasRest = true
+	if i := strings.IndexFunc(cmd, unicode.IsSpace); i >= 0 {
+		cmd, question = cmd[:i], strings.TrimSpace(cmd[i:])
 	}
-	switch strings.ToLower(strings.TrimSpace(cmd)) {
-	case "side", "btw":
+	switch strings.ToLower(cmd) {
+	case "/side", "/btw":
+		return question, true
 	default:
 		return "", false
 	}
-	if !hasRest {
-		return "", true
-	}
-	return strings.TrimSpace(rest), true
 }
 
 // openSideQuestion opens and focuses the side chat panel for session id
@@ -172,6 +181,8 @@ func (m *model) openSideQuestion(id string) {
 	}
 	state := m.chatState(id)
 	sq := state.side
+	info, _ := m.session(id)
+	sq.loadHistory(info)
 	sq.open.Set(true)
 	sq.asking.Set(true)
 	sq.err.Set("")
@@ -202,20 +213,22 @@ func (m *model) handleSideQuestionEscape(id string) bool {
 	return true
 }
 
-// dismissSideQuestion closes the side chat panel for session id and cancels
-// any in-flight request while preserving completed side-chat exchanges so the
-// user can reopen the panel without losing their thread.
+// Hiding native BTW stops watching the panel, not the question. Legacy side
+// chats still cancel their blocking request on dismiss.
 func (m *model) dismissSideQuestion(id string) {
 	state, ok := m.chats[id]
 	if !ok || state == nil || state.side == nil {
 		return
 	}
 	sq := state.side
+	sq.open.Set(false)
+	sq.asking.Set(false)
+	if info, _ := m.session(id); isOMPRPCSession(info) {
+		return
+	}
 	wasLoading := ggui.Peek(sq.loading)
 	sq.close()
 	sq.loading.Set(false)
-	sq.open.Set(false)
-	sq.asking.Set(false)
 	if wasLoading {
 		sq.entries.Update(func(prev []sideChatEntry) []sideChatEntry {
 			next := slices.Clone(prev)
@@ -229,14 +242,19 @@ func (m *model) dismissSideQuestion(id string) {
 	}
 }
 
-// clearSideChat cancels any in-flight side question and clears the side chat
-// thread for session id while keeping the panel open.
+// Start a fresh native topic without deleting history; clear the legacy
+// thread and cancel its blocking request.
 func (m *model) clearSideChat(id string) {
 	state, ok := m.chats[id]
 	if !ok || state == nil || state.side == nil {
 		return
 	}
 	sq := state.side
+	if info, _ := m.session(id); isOMPRPCSession(info) {
+		sq.nativeBTW(info.GetConversationId()).selectTopic("")
+		sq.focus.Focus()
+		return
+	}
 	sq.close()
 	sq.loading.Set(false)
 	sq.draft.Set("")
@@ -245,6 +263,7 @@ func (m *model) clearSideChat(id string) {
 	sq.mode.Set("")
 	sq.err.Set("")
 	sq.entries.Set(nil)
+	sq.saveHistory()
 	sq.focus.Focus()
 }
 
@@ -253,8 +272,17 @@ func (m *model) submitSideQuestion(id string) {
 	state := m.chatState(id)
 	sq := state.side
 	q := strings.TrimSpace(ggui.Peek(sq.draft))
-	if q == "" {
+	if q == "" || ggui.Peek(sq.loading) {
 		return
+	}
+	if capable, _ := m.sideQuestionCapable(id); !capable {
+		return
+	}
+	if info, _ := m.session(id); isOMPRPCSession(info) {
+		p := sq.nativeBTW(info.GetConversationId())
+		if _, active := activeBTWTurn(ggui.Peek(p.topics)); active || ggui.Peek(p.requesting) {
+			return
+		}
 	}
 	sq.draft.Set("")
 	m.askSideQuestion(id, q)
@@ -264,15 +292,25 @@ func (m *model) submitSideQuestion(id string) {
 // to pass as multi-turn context on AskSideQuestion.
 func sideHistoryOf(entries []sideChatEntry) []*protocol.SideChatTurn {
 	var out []*protocol.SideChatTurn
-	for _, e := range entries {
+	bytesLeft := 256 << 10
+	for _, e := range slices.Backward(entries) {
 		if e.Loading || e.Err != "" || strings.TrimSpace(e.Answer) == "" {
 			continue
 		}
+		bytes := len(e.Question) + len(e.Answer)
+		if len(out) >= 20 {
+			break
+		}
+		if bytes > bytesLeft {
+			continue
+		}
+		bytesLeft -= bytes
 		out = append(out, &protocol.SideChatTurn{
 			Question: e.Question,
 			Answer:   e.Answer,
 		})
 	}
+	slices.Reverse(out)
 	return out
 }
 
@@ -293,6 +331,11 @@ func (m *model) askSideQuestion(id, question string) {
 	}
 	state := m.chatState(id)
 	sq := state.side
+	if isOMPRPCSession(info) {
+		m.askOMPBTW(id, info, sq, question)
+		return
+	}
+	sq.loadHistory(info)
 	sq.gen++
 	gen := sq.gen
 	if sq.cancel != nil {
@@ -300,8 +343,7 @@ func (m *model) askSideQuestion(id, question string) {
 		sq.cancel = nil
 	}
 
-	prevEntries := ggui.Peek(sq.entries)
-	history := sideHistoryOf(prevEntries)
+	history := sideHistoryOf(ggui.Peek(sq.entries))
 
 	sq.nextID++
 	entryID := sq.nextID
@@ -382,6 +424,7 @@ func (m *model) askSideQuestion(id, question string) {
 			}
 			return next
 		})
+		sq.saveHistory()
 	})
 }
 
@@ -406,32 +449,36 @@ func (m *model) sendSideAnswerToComposer(id, answer string) {
 // panel without disturbing the main composer's draft.
 func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Readable[bool]) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
+		info, _ := sessionIn(m.Sessions.Get(), id)
+		command := sideChatCommand(info)
 		capable, reason := m.sideQuestionCapable(id)
 		if !capable {
 			if reason == "" {
 				return widget.Box()
 			}
-			s, found := m.session(id)
-			if !found || (!hasCap(s, protocol.CapSideQuestion) && !hasCap(s, protocol.CapChat)) {
+			if info == nil || (!hasCap(info, protocol.CapSideQuestion) && !hasCap(info, protocol.CapChat)) {
 				return widget.Box()
 			}
 			return ui.Tooltip(
 				widget.Box(widget.Row(
 					icon("sparkles").Size(14).Color(skin.ExtraMuted),
-					widget.Text("/side").Size(12).Color(skin.ExtraMuted).NoWrap(),
+					widget.Text(command).Size(12).Color(skin.ExtraMuted).NoWrap(),
 				).Gap(4).Align(widget.AlignCenter)).Pad(4, 6),
 				reason,
 			)
 		}
 		open := state.side.open.Get()
 		count := len(state.side.entries.Get())
+		if isOMPRPCSession(info) && state.side.btw != nil {
+			count = len(state.side.btw.topics.Get())
+		}
 		glyphColor := skin.Muted
 		if open {
 			glyphColor = skin.AccentBright
 		}
-		label := "/side"
+		label := command
 		if count > 0 && !open {
-			label = "/side · " + itoa(count)
+			label += " · " + itoa(count)
 		}
 		chip := widget.Row(
 			icon("sparkles").Size(14).Color(glyphColor),
@@ -474,14 +521,31 @@ func itoa(n int) string {
 // main session history, and every answer offers Copy and Send to composer.
 func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 	sq := state.side
+	m.watchOMPBTW(id, state)
 	return ggui.Reactive(func() ggui.Widget {
 		if !sq.open.Get() {
 			return widget.Box()
 		}
-		entries := sq.entries.Get()
+		info, _ := sessionIn(m.Sessions.Get(), id)
+		var p *ompBTWPanelState
+		var activeQuestion ompview.BTWCancel
+		var entries []sideChatEntry
+		active := false
+		unavailable := false
+		loading := sq.loading.Get()
+		if isOMPRPCSession(info) {
+			p = sq.nativeBTW(info.GetConversationId())
+			topics := p.topics.Get()
+			activeQuestion, active = activeBTWTurn(topics)
+			entries = btwTopicEntries(topics, p.selected.Get())
+			loading = active || p.requesting.Get()
+			unavailable = !m.ompRPCControls(id)
+		} else {
+			entries = sq.entries.Get()
+		}
 		// Compatibility bridge: if tests or callers populate sq.question/sq.answer
 		// directly without going through askSideQuestion, synthesize an entry.
-		if len(entries) == 0 {
+		if p == nil && len(entries) == 0 {
 			q := strings.TrimSpace(sq.question.Get())
 			a := strings.TrimSpace(sq.answer.Get())
 			e := strings.TrimSpace(sq.err.Get())
@@ -505,11 +569,17 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		headerItems := []ggui.Widget{
 			icon("sparkles").Size(14).Color(skin.AccentBright),
 			widget.Text(T("Side chat")).Size(13).Weight(ggui.WeightSemibold).Color(skin.Fg).NoWrap(),
-			widget.Box(widget.Text("/side").Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap()).
+			widget.Box(widget.Text(sideChatCommand(info)).Size(11).Font(ggui.DefaultMonoFont()).Color(skin.Muted).NoWrap()).
 				Fill(skin.Surface2).Radius(4).Pad(1, 5),
 			widget.Spacer(),
 		}
-		if len(entries) > 0 {
+		if p != nil {
+			headerItems = append(headerItems, ui.Tooltip(
+				ui.ButtonWith(icon("plus").Size(13).Color(skin.Muted), func() { m.clearSideChat(id) }).
+					Ghost().Pad(4).Radius(6).Name(T("New topic")),
+				T("New topic"),
+			))
+		} else if len(entries) > 0 {
 			headerItems = append(headerItems, ui.Tooltip(
 				ui.ButtonWith(icon("trash-2").Size(13).Color(skin.Muted), func() { m.clearSideChat(id) }).
 					Ghost().Pad(4).Radius(6).Name(T("Clear side chat")),
@@ -521,10 +591,14 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 				Ghost().Pad(4).Radius(6).Name(T("Close side chat")),
 			T("Close"),
 		))
-		header := widget.Box(widget.Column(
+		headerRows := []ggui.Widget{
 			widget.Row(headerItems...).Gap(6).Align(widget.AlignCenter),
 			widget.Text(T("Off-topic · not added to main history")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis(),
-		).Gap(2).Stretch()).Pad(10, 12)
+		}
+		if p != nil {
+			headerRows = append(headerRows, btwTopicPicker(sq, p, p.topics.Get()), btwPanelMessages(p))
+		}
+		header := widget.Box(widget.Column(headerRows...).Gap(4).Stretch()).Pad(10, 12)
 
 		host := sessionPageHost(m, id, "side-chat.md")
 
@@ -545,7 +619,6 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 			)
 		}
 
-		loading := sq.loading.Get()
 		field := ui.TextField(sq.draft).Lines(2).
 			Placeholder(T("Ask a side question…")).
 			Name(T("Side chat input")).
@@ -557,18 +630,26 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 				case ev.Key == ggui.KeyEscape:
 					return m.handleSideQuestionEscape(id)
 				case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
-					if !ggui.Peek(sq.loading) {
-						m.submitSideQuestion(id)
-					}
+					m.submitSideQuestion(id)
 					return true
 				}
 				return false
 			})
 		sendDisabled := ggui.Derived(func() bool {
-			return sq.loading.Get() || strings.TrimSpace(sq.draft.Get()) == ""
+			return loading || unavailable || strings.TrimSpace(sq.draft.Get()) == ""
 		})
 		sendBtn := roundButton("arrow-up", T("Ask"), func() { m.submitSideQuestion(id) }, sendDisabled)
-		if loading {
+		switch {
+		case p != nil && active:
+			sendBtn = ui.Tooltip(
+				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func() {
+					m.cancelOMPBTW(id, sq, p, activeQuestion)
+				}).Ghost().Pad(6).Radius(8).Name(T("Cancel")).Disabled(unavailable || p.requesting.Get()),
+				T("Cancel"),
+			)
+		case p != nil && loading:
+			sendBtn = ui.Spinner().Size(16)
+		case loading:
 			sendBtn = ui.Tooltip(
 				ui.ButtonWith(icon("square").Size(14).Color(skin.Muted), func() {
 					sq.close()
@@ -592,7 +673,14 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 				sendBtn,
 			).Gap(8).Align(widget.AlignEnd),
 		).Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(8, 10)
-		footer := widget.Box(composerBox).Pad(8, 10, 10, 10)
+		footerRows := []ggui.Widget{composerBox}
+		if p != nil {
+			footerRows = append(footerRows, ui.Checkbox(p.suggest, T("Suggest a steering prompt")))
+			if active && activeQuestion.TopicID != p.selected.Get() {
+				footerRows = append(footerRows, muted(widget.Text(T("A side question is running in another topic.")).Size(11.5)))
+			}
+		}
+		footer := widget.Box(widget.Column(footerRows...).Gap(6).Stretch()).Pad(8, 10, 10, 10)
 
 		panelBody := widget.Box(widget.Column(
 			header,
@@ -646,6 +734,9 @@ func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) 
 			),
 		).Gap(6).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 10))
 	}
+	if entry.Note != "" {
+		parts = append(parts, muted(widget.Text(entry.Note).Size(12)))
+	}
 
 	if entry.Answer != "" {
 		ans := entry.Answer
@@ -685,12 +776,23 @@ func sideChatEntryView(m *model, id string, host pageHost, entry sideChatEntry) 
 		parts = append(parts, widget.Box(widget.Column(ansRows...).Gap(8).Stretch()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(9, 11))
 	}
+	if entry.Injection != "" {
+		parts = append(parts, widget.Box(widget.Column(
+			widget.Text(T("Suggested steering prompt")).Size(11.5).Weight(ggui.WeightMedium).Color(skin.Fg),
+			widget.Text(entry.Injection).Size(12).Color(skin.Muted).Selectable(),
+			widget.Row(ui.Button(T("Insert steering prompt"), func() {
+				m.sendSideAnswerToComposer(id, entry.Injection)
+			}).Outline().Pad(3, 8).Radius(6)),
+		).Gap(6).Stretch()).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(8, 10))
+	}
 
 	return widget.Column(parts...).Gap(6).Stretch()
 }
 
 func sideModeLabel(mode string) string {
 	switch mode {
+	case protocol.SideQuestionModeOMP:
+		return T("OMP (read-only)")
 	case protocol.SideQuestionModeFallback:
 		return T("Read-only fallback")
 	case protocol.SideQuestionModeAppServer:
@@ -698,4 +800,11 @@ func sideModeLabel(mode string) string {
 	default:
 		return ""
 	}
+}
+
+func sideChatCommand(s *protocol.SessionInfo) string {
+	if isOMPStructuredSession(s) {
+		return "/btw"
+	}
+	return "/side"
 }

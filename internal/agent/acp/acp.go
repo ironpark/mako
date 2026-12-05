@@ -29,7 +29,7 @@ const (
 	// LogExt is the filename suffix of Mako-owned ACP JSONL transcripts.
 	LogExt = ".acp.jsonl"
 	// Caps are the protocol capability bits exposed by ACP sessions.
-	Caps = protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents
+	Caps = protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents | protocol.CapACP
 )
 
 // Agent is the generic ACP driver implementing agent.Driver, agent.Logs,

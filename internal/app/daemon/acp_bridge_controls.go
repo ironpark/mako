@@ -15,6 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -506,11 +507,8 @@ func (b *acpBridge) applyV1ConfigOptions(opts []acp1.SessionConfigOption) {
 			}
 		}
 	}
-	models := buildACPModelInfos(b.modelOpt, b.effortOpt)
 	b.cfgMu.Unlock()
-	if len(models) > 0 && b.d != nil && b.profile == "" {
-		b.d.recordACPModelCatalog(b.agentName, b.launch, models)
-	}
+	b.recordConfiguredModelCatalog()
 	b.syncSessionControls()
 }
 
@@ -552,12 +550,15 @@ func (b *acpBridge) applyV2ConfigOptions(opts []acp2.SessionConfigOption) {
 			}
 		}
 	}
-	models := buildACPModelInfos(b.modelOpt, b.effortOpt)
 	b.cfgMu.Unlock()
-	if len(models) > 0 && b.d != nil && b.profile == "" {
-		b.d.recordACPModelCatalog(b.agentName, b.launch, models)
-	}
+	b.recordConfiguredModelCatalog()
 	b.syncSessionControls()
+}
+
+func (b *acpBridge) recordConfiguredModelCatalog() {
+	if b.d != nil && b.profile == "" && (b.agentName != "omp" || agentspec.IsACP(b.agentName, b.d.followed().agents)) {
+		b.d.recordACPModelCatalog(b.agentName, b.launch, b.discoveredModels())
+	}
 }
 
 func (b *acpBridge) syncSessionControls() {
@@ -573,6 +574,10 @@ func (b *acpBridge) syncSessionControls() {
 	}
 	models := slices.Clone(b.modelOpt.values)
 	efforts := slices.Clone(b.effortOpt.values)
+	var catalog []agent.ModelInfo
+	if b.agentName == "omp" {
+		catalog = buildACPModelInfos(b.modelOpt, b.effortOpt)
+	}
 	curMode := cmp.Or(b.modeOpt.current, b.currentMode)
 	curModel := b.modelOpt.current
 	curEffort := b.effortOpt.current
@@ -590,6 +595,9 @@ func (b *acpBridge) syncSessionControls() {
 	}
 	if len(models) > 0 {
 		s.SetDynamicModels(models)
+	}
+	if b.agentName == "omp" {
+		s.SetDynamicModelCatalog(toProtoModels(catalog))
 	}
 	if len(efforts) > 0 {
 		s.SetDynamicEfforts(efforts)
