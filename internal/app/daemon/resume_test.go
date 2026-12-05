@@ -489,6 +489,8 @@ func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
 		select {
 		case <-d.statusPoke:
 			t.Fatal("resumeSession emitted premature status poke while StateStopped mid-resume")
+		case res := <-resCh:
+			t.Fatalf("resumeSession returned prematurely before start gate released: %+v", res)
 		case <-time.After(100 * time.Millisecond):
 		}
 
@@ -513,24 +515,29 @@ func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
 
 		releaseStart := holdStart(t, d, s.ID())
 
-		// Remove the binary so restart fails once the start gate opens.
-		if err := os.Remove(prog); err != nil {
-			t.Fatal(err)
-		}
-
 		errCh := make(chan error, 1)
 		go func() {
 			_, err := d.resumeSession(t.Context(), s.ID())
 			errCh <- err
 		}()
 
+		// Keep prog in place while verifying the pre-start pause so startSession
+		// resolves the launch and blocks on holdStart instead of failing early in
+		// agentspec.ResolveWith before reaching claimStart.
 		waitStoppedListed(t, d, s.ID())
 		select {
 		case <-d.statusPoke:
 			t.Fatal("resumeSession emitted premature status poke before restart attempt")
+		case err := <-errCh:
+			t.Fatalf("resumeSession returned prematurely before start gate released: %v", err)
 		case <-time.After(100 * time.Millisecond):
 		}
 
+		// Remove the binary right before releasing the start gate so the restart
+		// attempt fails and emits the deferred status poke.
+		if err := os.Remove(prog); err != nil {
+			t.Fatal(err)
+		}
 		releaseStart()
 
 		if err := <-errCh; err == nil {
