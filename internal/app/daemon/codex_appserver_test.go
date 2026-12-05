@@ -419,14 +419,14 @@ func TestCodexBridgeLiveStreamingQuotaStatusAndCleanup(t *testing.T) {
 		"threadId": "th-2",
 		"status":   map[string]any{"type": "active", "activeFlags": []string{}},
 	})
-	waitFor(t, "switched thread not subscribed", func() bool {
+	waitFor(t, "resume not requested for switched thread", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
 		return b.threadID() == "th-2" && len(resumedIDs) == 1 && resumedIDs[0] == "th-2"
 	})
-	if got := s.Info().GetConversationId(); got != "th-2" {
-		t.Fatalf("ConversationId = %q, want th-2", got)
-	}
+	waitFor(t, "switched conversation and rollout not bound", func() bool {
+		return s.Info().GetConversationId() == "th-2" && s.TranscriptPath() == th2Path
+	})
 
 	// 6. Close cleans up bridge registration and socket file.
 	b.Close()
