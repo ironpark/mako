@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/gostty/input"
+
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
@@ -180,16 +182,237 @@ func (d *Daemon) approvalSession(id string) (string, bool) {
 }
 
 func (d *Daemon) handleSend(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	req, err := protocol.Body[*protocol.Send](env)
+	if err != nil {
+		return err
+	}
+	if (len(req.GetKeyNames()) > 0 || req.GetRaw()) &&
+		!d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
+		if node, nerr := d.node(req.GetNodeId()); nerr == nil && node != nil && node.GetRevision() > 0 && node.GetRevision() < protocol.RevisionTerminalIO {
+			name := node.GetName()
+			if name == "" {
+				name = node.GetId()
+			}
+			return fmt.Errorf("node %s runs protocol revision %d (need >= %d for send-key / raw send); upgrade and restart makod on that node",
+				name, node.GetRevision(), protocol.RevisionTerminalIO)
+		}
+	}
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.Send) (*protocol.SessionInfo, error) {
 		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
+			if _, saved := d.scopedSavedSession(r.GetNodeId(), r.GetSessionId()); saved {
+				return nil, fmt.Errorf("session %q is stopped", r.GetSessionId())
+			}
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
-		if err := d.sendToSession(ctx, s, r.GetText(), r.GetKeys()); err != nil {
+		if err := d.sendRequestToSession(ctx, s, r); err != nil {
 			return nil, err
 		}
 		return s.Info(), nil
 	})
+}
+
+func (d *Daemon) handleCaptureSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeCapturedScreen, func(r *protocol.CaptureSession) (*protocol.CapturedScreen, error) {
+		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
+		if !ok {
+			if _, saved := d.scopedSavedSession(r.GetNodeId(), r.GetSessionId()); saved {
+				return nil, fmt.Errorf("session %q is stopped", r.GetSessionId())
+			}
+			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
+		}
+		return s.Capture(r.GetFormat(), r.GetScreenOnly(), r.GetUnwrap())
+	})
+}
+
+func (d *Daemon) handleWaitSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	req, err := protocol.Body[*protocol.WaitSession](env)
+	if err != nil {
+		return err
+	}
+	if !d.local(req.GetNodeId()) {
+		if isLocalOnlyAHP(ctx) {
+			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())
+		}
+		if !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
+			return d.relayToPeer(ctx, protocol.TypeWaitSession, req, stream)
+		}
+	}
+	if s, ok := d.scopedSession(req.GetNodeId(), req.GetSessionId()); ok {
+		if isLocalOnlyAHP(ctx) && !d.local(s.Info().GetNodeId()) {
+			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", s.Info().GetNodeId())
+		}
+		select {
+		case <-s.Done():
+			if s.Detached() {
+				return errors.New("session detached")
+			}
+			return stream.Send(protocol.TypeExited, env.GetId(), &protocol.Exited{
+				SessionId: s.ID(),
+				ExitCode:  s.Info().GetExitCode(),
+			})
+		default:
+		}
+		reqCtx, stop := requestContext(ctx, stream, env)
+		defer stop()
+		select {
+		case <-s.Done():
+			stop()
+			if s.Detached() {
+				return errors.New("session detached")
+			}
+			return stream.Send(protocol.TypeExited, env.GetId(), &protocol.Exited{
+				SessionId: s.ID(),
+				ExitCode:  s.Info().GetExitCode(),
+			})
+		case <-reqCtx.Done():
+			stop()
+			return reqCtx.Err()
+		}
+	}
+	if saved, ok := d.scopedSavedSession(req.GetNodeId(), req.GetSessionId()); ok {
+		if isLocalOnlyAHP(ctx) && !d.local(saved.Info.GetNodeId()) {
+			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", saved.Info.GetNodeId())
+		}
+		if saved.Info.ExitCode != nil {
+			return stream.Send(protocol.TypeExited, env.GetId(), &protocol.Exited{
+				SessionId: saved.Info.GetId(),
+				ExitCode:  saved.Info.GetExitCode(),
+			})
+		}
+		return fmt.Errorf("session %q is stopped and has no exit status", req.GetSessionId())
+	}
+	return fmt.Errorf("unknown session %q", req.GetSessionId())
+}
+
+func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r *protocol.Send) error {
+	text := r.GetText()
+	keys := r.GetKeys()
+	keyNames := r.GetKeyNames()
+	raw := r.GetRaw()
+
+	if b := d.acpBridge(s.ID()); b != nil {
+		return d.sendToACP(ctx, s, b, text, keys, keyNames, raw)
+	}
+	if len(keyNames) == 0 && !raw {
+		return d.sendToSession(ctx, s, text, keys)
+	}
+
+	var encoded []byte
+	if len(keyNames) > 0 {
+		var err error
+		encoded, err = s.EncodeNamedKeys(keyNames)
+		if err != nil {
+			return err
+		}
+	}
+	if len(encoded) > 0 {
+		combined := make([]byte, 0, len(keys)+len(encoded))
+		combined = append(combined, keys...)
+		combined = append(combined, encoded...)
+		keys = combined
+	}
+
+	if raw {
+		if text == "" && len(keys) == 0 {
+			return nil
+		}
+		payload := make([]byte, 0, len(text)+len(keys))
+		payload = append(payload, text...)
+		payload = append(payload, keys...)
+		_, err := s.Write(payload)
+		return err
+	}
+	return d.sendToSession(ctx, s, text, keys)
+}
+
+func isACPInterruptKey(ev input.KeyEvent) bool {
+	return (ev.Key == input.KeyEscape && ev.Mods == input.KeyMods{}) ||
+		(ev.Key == input.KeyKeyC && ev.Mods == input.KeyMods{Ctrl: true})
+}
+
+func isACPSubmitKey(ev input.KeyEvent) bool {
+	return ev.Key == input.KeyEnter && ev.Mods == input.KeyMods{}
+}
+
+func isACPInterruptBytes(keys []byte) bool {
+	return isInterruptKeys(keys) || bytes.Equal(keys, []byte("\x03"))
+}
+
+func (d *Daemon) sendToACP(ctx context.Context, s *session.Session, b *acpBridge, text string, keys []byte, keyNames []string, raw bool) error {
+	// 1. Bare interrupt: raw or non-raw Escape / Ctrl+C.
+	if text == "" {
+		if len(keyNames) == 0 && len(keys) > 0 && isACPInterruptBytes(keys) {
+			b.cancelTurn(ctx)
+			return nil
+		}
+		if len(keys) == 0 && len(keyNames) == 1 {
+			ev, _, err := session.ParseKeyToken(keyNames[0])
+			if err != nil {
+				return err
+			}
+			if isACPInterruptKey(ev) {
+				b.cancelTurn(ctx)
+				return nil
+			}
+		}
+	}
+
+	// 2. Raw text is never valid for headless ACP sessions.
+	if raw && text != "" {
+		return errors.New("raw terminal input is not supported for headless ACP sessions")
+	}
+
+	var parsedKeys []input.KeyEvent
+	if len(keyNames) > 0 {
+		parsedKeys = make([]input.KeyEvent, len(keyNames))
+		for i, name := range keyNames {
+			ev, _, err := session.ParseKeyToken(name)
+			if err != nil {
+				return err
+			}
+			parsedKeys[i] = ev
+		}
+	}
+
+	// 3. Prompt submission: non-raw non-empty text with no keys, legacy submit
+	// keys, or a single unmodified Enter key name.
+	if !raw && strings.TrimSpace(text) != "" {
+		validKeys := false
+		switch {
+		case len(keys) == 0 && len(parsedKeys) == 0:
+			validKeys = true
+		case len(parsedKeys) == 0 && isSubmitKeys(keys):
+			validKeys = true
+		case len(keys) == 0 && len(parsedKeys) == 1 && isACPSubmitKey(parsedKeys[0]):
+			validKeys = true
+		}
+		if validKeys {
+			if err := b.sendUserPrompt(ctx, text); err != nil {
+				return err
+			}
+			s.ClearAuthErrorNow()
+			return nil
+		}
+	}
+
+	// 4. Any remaining named keys are unsupported on headless ACP sessions.
+	if len(keyNames) > 0 {
+		bad := keyNames[0]
+		for i, ev := range parsedKeys {
+			if !isACPSubmitKey(ev) {
+				bad = keyNames[i]
+				break
+			}
+		}
+		return fmt.Errorf("key %q is not supported for headless ACP sessions", bad)
+	}
+
+	// 5. Any remaining raw input or unsupported key bytes.
+	if raw || len(keys) > 0 {
+		return errors.New("raw terminal input is not supported for headless ACP sessions")
+	}
+	return nil
 }
 
 // sendToSession gives session s what a front-end's composer sends: text,
@@ -197,17 +420,7 @@ func (d *Daemon) handleSend(ctx context.Context, stream *transport.Stream, env *
 // and a prompt to one that takes prompts itself, the terminal otherwise.
 func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text string, keys []byte) error {
 	if b := d.acpBridge(s.ID()); b != nil {
-		if text == "" && isInterruptKeys(keys) {
-			b.cancelTurn(ctx)
-			return nil
-		}
-		if strings.TrimSpace(text) != "" {
-			if err := b.sendUserPrompt(ctx, text); err != nil {
-				return err
-			}
-			s.ClearAuthErrorNow()
-		}
-		return nil
+		return d.sendToACP(ctx, s, b, text, keys, nil, false)
 	}
 	if d.abortNativeTurn(ctx, s, text, keys) {
 		return nil

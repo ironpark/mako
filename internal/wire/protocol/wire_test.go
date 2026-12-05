@@ -51,6 +51,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeGitDiffSearch, TypeGitDiffSearchResult,
 		TypePromoteToWorktree, TypePromoteToWorktreeResult,
 		TypeShutdownDaemon, TypeShutdownDaemonResult,
+		TypeCaptureSession, TypeCapturedScreen, TypeWaitSession,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {
@@ -92,6 +93,29 @@ func TestAMessageRoundTrips(t *testing.T) {
 	}
 	if _, err := Body[*Node](got); err == nil {
 		t.Fatal("a session's info read as a node")
+	}
+}
+
+func TestWaitSessionRoundTrip(t *testing.T) {
+	req := &WaitSession{NodeId: "node-a", SessionId: "sess-1"}
+	env, err := Encode(TypeWaitSession, "wait-1", req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire bytes.Buffer
+	if err := WriteFrame(&wire, env, false); err != nil {
+		t.Fatal(err)
+	}
+	got, err := ReadFrame(&wire)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Type() != TypeWaitSession || got.GetId() != "wait-1" {
+		t.Fatalf("read back as %q, id %q", got.Type(), got.GetId())
+	}
+	decoded, err := Body[*WaitSession](got)
+	if err != nil || !proto.Equal(decoded, req) {
+		t.Fatalf("got %v, %v; want %v", decoded, err, req)
 	}
 }
 

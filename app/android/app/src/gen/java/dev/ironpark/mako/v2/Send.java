@@ -25,6 +25,7 @@ public  final class Send extends
     sessionId_ = "";
     text_ = "";
     keys_ = com.google.protobuf.ByteString.EMPTY;
+    keyNames_ = emptyProtobufList();
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -192,6 +193,194 @@ public  final class Send extends
   private void clearKeys() {
 
     keys_ = getDefaultInstance().getKeys();
+  }
+
+  public static final int KEY_NAMES_FIELD_NUMBER = 5;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> keyNames_;
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @return A list containing the keyNames.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getKeyNamesList() {
+    return keyNames_;
+  }
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @return The count of keyNames.
+   */
+  @java.lang.Override
+  public int getKeyNamesCount() {
+    return keyNames_.size();
+  }
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @param index The index of the element to return.
+   * @return The keyNames at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getKeyNames(int index) {
+    return keyNames_.get(index);
+  }
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the keyNames at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getKeyNamesBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        keyNames_.get(index));
+  }
+  private void ensureKeyNamesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        keyNames_;  if (!tmp.isModifiable()) {
+      keyNames_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @param index The index to set the value at.
+   * @param value The keyNames to set.
+   */
+  private void setKeyNames(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureKeyNamesIsMutable();
+    keyNames_.set(index, value);
+  }
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @param value The keyNames to add.
+   */
+  private void addKeyNames(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureKeyNamesIsMutable();
+    keyNames_.add(value);
+  }
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @param values The keyNames to add.
+   */
+  private void addAllKeyNames(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureKeyNamesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, keyNames_);
+  }
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   */
+  private void clearKeyNames() {
+    keyNames_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+   * encoded on the session's daemon against its live terminal keyboard modes
+   * (revision 71).
+   * </pre>
+   *
+   * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+   * @param value The bytes of the keyNames to add.
+   */
+  private void addKeyNamesBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureKeyNamesIsMutable();
+    keyNames_.add(value.toStringUtf8());
+  }
+
+  public static final int RAW_FIELD_NUMBER = 6;
+  private boolean raw_;
+  /**
+   * <pre>
+   * raw writes text and keys directly to the PTY without bracketed paste
+   * wrapping or agent prompt delivery hooks (revision 71).
+   * </pre>
+   *
+   * <code>bool raw = 6 [json_name = "raw"];</code>
+   * @return The raw.
+   */
+  @java.lang.Override
+  public boolean getRaw() {
+    return raw_;
+  }
+  /**
+   * <pre>
+   * raw writes text and keys directly to the PTY without bracketed paste
+   * wrapping or agent prompt delivery hooks (revision 71).
+   * </pre>
+   *
+   * <code>bool raw = 6 [json_name = "raw"];</code>
+   * @param value The raw to set.
+   */
+  private void setRaw(boolean value) {
+    
+    raw_ = value;
+  }
+  /**
+   * <pre>
+   * raw writes text and keys directly to the PTY without bracketed paste
+   * wrapping or agent prompt delivery hooks (revision 71).
+   * </pre>
+   *
+   * <code>bool raw = 6 [json_name = "raw"];</code>
+   */
+  private void clearRaw() {
+
+    raw_ = false;
   }
 
   public static dev.ironpark.mako.v2.Send parseFrom(
@@ -472,6 +661,195 @@ public  final class Send extends
       return this;
     }
 
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @return A list containing the keyNames.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getKeyNamesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getKeyNamesList());
+    }
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @return The count of keyNames.
+     */
+    @java.lang.Override
+    public int getKeyNamesCount() {
+      return instance.getKeyNamesCount();
+    }
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @param index The index of the element to return.
+     * @return The keyNames at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getKeyNames(int index) {
+      return instance.getKeyNames(index);
+    }
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the keyNames at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getKeyNamesBytes(int index) {
+      return instance.getKeyNamesBytes(index);
+    }
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @param index The index to set the value at.
+     * @param value The keyNames to set.
+     * @return This builder for chaining.
+     */
+    public Builder setKeyNames(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setKeyNames(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @param value The keyNames to add.
+     * @return This builder for chaining.
+     */
+    public Builder addKeyNames(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addKeyNames(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @param values The keyNames to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllKeyNames(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllKeyNames(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearKeyNames() {
+      copyOnWrite();
+      instance.clearKeyNames();
+      return this;
+    }
+    /**
+     * <pre>
+     * key_names are named key presses (such as "Enter", "Tab", "Ctrl+C", or "Up")
+     * encoded on the session's daemon against its live terminal keyboard modes
+     * (revision 71).
+     * </pre>
+     *
+     * <code>repeated string key_names = 5 [json_name = "keyNames"];</code>
+     * @param value The bytes of the keyNames to add.
+     * @return This builder for chaining.
+     */
+    public Builder addKeyNamesBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addKeyNamesBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * raw writes text and keys directly to the PTY without bracketed paste
+     * wrapping or agent prompt delivery hooks (revision 71).
+     * </pre>
+     *
+     * <code>bool raw = 6 [json_name = "raw"];</code>
+     * @return The raw.
+     */
+    @java.lang.Override
+    public boolean getRaw() {
+      return instance.getRaw();
+    }
+    /**
+     * <pre>
+     * raw writes text and keys directly to the PTY without bracketed paste
+     * wrapping or agent prompt delivery hooks (revision 71).
+     * </pre>
+     *
+     * <code>bool raw = 6 [json_name = "raw"];</code>
+     * @param value The raw to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRaw(boolean value) {
+      copyOnWrite();
+      instance.setRaw(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * raw writes text and keys directly to the PTY without bracketed paste
+     * wrapping or agent prompt delivery hooks (revision 71).
+     * </pre>
+     *
+     * <code>bool raw = 6 [json_name = "raw"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRaw() {
+      copyOnWrite();
+      instance.clearRaw();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Send)
   }
   @java.lang.Override
@@ -492,10 +870,12 @@ public  final class Send extends
             "sessionId_",
             "text_",
             "keys_",
+            "keyNames_",
+            "raw_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\n";
+              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\n\u0005\u021a\u0006\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

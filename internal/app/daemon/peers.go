@@ -163,7 +163,7 @@ func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed,
 func isFramedRelay(typ protocol.Type) bool {
 	switch typ {
 	case protocol.TypeAttach, protocol.TypeWatchBlock, protocol.TypeWatchChat,
-		protocol.TypeSubscribeSession, protocol.TypeWatchFiles:
+		protocol.TypeSubscribeSession, protocol.TypeWatchFiles, protocol.TypeWaitSession:
 		return true
 	default:
 		return false

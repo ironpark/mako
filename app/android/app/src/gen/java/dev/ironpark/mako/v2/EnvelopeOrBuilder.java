@@ -2162,5 +2162,46 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.PluginInspection getPluginInspection();
 
+  /**
+   * <pre>
+   * Terminal screen capture and session exit waiting (revision 71).
+   * </pre>
+   *
+   * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+   * @return Whether the captureSession field is set.
+   */
+  boolean hasCaptureSession();
+  /**
+   * <pre>
+   * Terminal screen capture and session exit waiting (revision 71).
+   * </pre>
+   *
+   * <code>.mako.v2.CaptureSession capture_session = 212 [json_name = "captureSession"];</code>
+   * @return The captureSession.
+   */
+  dev.ironpark.mako.v2.CaptureSession getCaptureSession();
+
+  /**
+   * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+   * @return Whether the capturedScreen field is set.
+   */
+  boolean hasCapturedScreen();
+  /**
+   * <code>.mako.v2.CapturedScreen captured_screen = 213 [json_name = "capturedScreen"];</code>
+   * @return The capturedScreen.
+   */
+  dev.ironpark.mako.v2.CapturedScreen getCapturedScreen();
+
+  /**
+   * <code>.mako.v2.WaitSession wait_session = 214 [json_name = "waitSession"];</code>
+   * @return Whether the waitSession field is set.
+   */
+  boolean hasWaitSession();
+  /**
+   * <code>.mako.v2.WaitSession wait_session = 214 [json_name = "waitSession"];</code>
+   * @return The waitSession.
+   */
+  dev.ironpark.mako.v2.WaitSession getWaitSession();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

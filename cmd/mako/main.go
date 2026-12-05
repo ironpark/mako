@@ -5,6 +5,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -32,9 +33,17 @@ Usage:
   mako addrs                        print this daemon's IVNP addresses (.b32.i2p and
                                      local hints), to list as another's peer
   mako ls                           list agent sessions
-  mako run [-worktree] [-branch <name>] [-setup-sync] <agent>[:<profile>] [-- args...]
-                                     start an agent, or one of its profiles, and attach
+  mako run [-worktree] [-branch <name>] [-setup-sync] [-wait] [-timeout <dur>] <agent>[:<profile>] [-- args...]
+                                     start an agent or shell and attach (or wait for exit with -wait)
   mako attach <session-id>          attach to a running session
+  mako send [-enter] [-raw] [-stdin] <session-id> [text...]
+                                     send text to a running session terminal
+  mako send-key [-delay <dur>] <session-id> <key> [key...]
+                                     send named key presses to a running session terminal
+  mako capture [-format text|html|vt] [-screen] [-unwrap] <session-id>
+                                     dump a session's terminal screen and scrollback
+  mako wait [-timeout <dur>] <session-id>
+                                     wait for a session to exit and return its exit status
   mako resume <session-id> [-attach]
                                      restart an exited or stopped session in place
   mako worktree promote <session-id> [-branch <name>] [-base <branch>] [-keep-main] [-setup-sync]
@@ -174,6 +183,7 @@ Flags:
   -worktree        with run, start the session in a new git worktree
   -branch <name>   with run, branch name for the new worktree (implies -worktree)
   -setup-sync      with run -worktree, wait for setup_cmd even when worktree.toml sets setup_async = true
+  -wait            with run, wait for the session to exit and return its exit status without attaching
   -device <dev>    with run, borrow a device for the session (repeatable,
                     or comma-separated)
 `
@@ -186,6 +196,7 @@ func main() {
 	worktree := flag.Bool("worktree", false, "start run session in a new git worktree")
 	branch := flag.String("branch", "", "branch name for the new worktree (implies -worktree)")
 	setupSync := flag.Bool("setup-sync", false, "with -worktree, force synchronous setup_cmd completion")
+	waitExit := flag.Bool("wait", false, "with run, wait for the session to exit and return its exit status")
 	var devices deviceFlag
 	flag.Var(&devices, "device", "a device to borrow for the session")
 	flag.Usage = func() { fmt.Fprint(os.Stderr, usage) }
@@ -197,13 +208,20 @@ func main() {
 		os.Exit(2)
 	}
 
-	if err := run(args, *daemonAddr, !*noAutostart, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), *setupSync, devices); err != nil {
+	if err := run(args, *daemonAddr, !*noAutostart, *nodeID, *project, *worktree || strings.TrimSpace(*branch) != "", strings.TrimSpace(*branch), *setupSync, *waitExit, devices); err != nil {
+		var exitErr *exitCodeError
+		if errors.As(err, &exitErr) {
+			if exitErr.msg != "" {
+				fmt.Fprintln(os.Stderr, "mako:", protocol.Printable(exitErr.msg))
+			}
+			os.Exit(exitErr.code)
+		}
 		fmt.Fprintln(os.Stderr, "mako:", protocol.Printable(err.Error()))
 		os.Exit(1)
 	}
 }
 
-func run(args []string, daemonAddr string, autoStart bool, nodeID, project string, useWorktree bool, branch string, setupSync bool, devices []string) error {
+func run(args []string, daemonAddr string, autoStart bool, nodeID, project string, useWorktree bool, branch string, setupSync bool, waitExit bool, devices []string) error {
 	if args[0] == "__complete" {
 		return completeCmd(args[1:], os.Stdout)
 	}
@@ -271,11 +289,19 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	case "ls":
 		return listSessions(ctx, c)
 	case "run":
-		runOpts, err := parseRunCmdArgs(args[1:], useWorktree, branch, setupSync)
+		runOpts, err := parseRunCmdArgs(args[1:], useWorktree, branch, setupSync, waitExit)
 		if err != nil {
 			return err
 		}
-		return runAgent(ctx, c, nodeID, project, runOpts.useWorktree, runOpts.branch, runOpts.setupSync, runOpts.agent, runOpts.extraArgs, devices)
+		return runAgent(ctx, c, nodeID, project, runOpts.useWorktree, runOpts.branch, runOpts.setupSync, runOpts.wait, runOpts.timeout, runOpts.agent, runOpts.extraArgs, devices)
+	case "send":
+		return sendCmd(ctx, c, nodeID, args[1:], os.Stdin, os.Stderr)
+	case "send-key":
+		return sendKeyCmd(ctx, c, nodeID, args[1:], os.Stderr)
+	case "capture":
+		return captureCmd(ctx, c, nodeID, args[1:], os.Stdout, os.Stderr)
+	case "wait":
+		return waitCmd(ctx, c, nodeID, args[1:], os.Stderr)
 	case "worktree":
 		return runWorktreeCmd(ctx, c, nodeID, args[1:])
 	case "attach":
@@ -764,7 +790,7 @@ func resolveProjectPath(flagProject, cwd string, remote bool) (path, source stri
 	return filepath.Clean(abs), source, nil
 }
 
-func runAgent(ctx context.Context, c *client.Client, nodeID, project string, useWorktree bool, branch string, setupSync bool, target string, extra, devices []string) error {
+func runAgent(ctx context.Context, c *client.Client, nodeID, project string, useWorktree bool, branch string, setupSync bool, wait bool, timeout time.Duration, target string, extra, devices []string) error {
 	agent, profile := agentspec.SplitTarget(target)
 	// "mako run <agent> -- args" separates agent arguments; the separator
 	// itself is not one of them.
@@ -777,6 +803,12 @@ func runAgent(ctx context.Context, c *client.Client, nodeID, project string, use
 		return err
 	}
 	cols, rows := client.WindowSize()
+
+	if wait {
+		if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionTerminalIO, "run --wait"); err != nil {
+			return err
+		}
+	}
 
 	req := &protocol.OpenSession{
 		Devices: devices,
@@ -809,6 +841,14 @@ func runAgent(ctx context.Context, c *client.Client, nodeID, project string, use
 	fmt.Fprint(os.Stderr, repoHooksNotice(ctx, c.RepoTrust, nodeID, info))
 	fmt.Fprintf(os.Stderr, "[mako] session %s on %s\r\n", info.GetId(), short(info.GetNodeId()))
 	fmt.Fprint(os.Stderr, skippedHooksNotice(nodeID, info.GetWorktree()))
+	if wait {
+		if target := info.GetNodeId(); target != "" && target != nodeID {
+			if err := ensureRevisionSupport(ctx, c, target, protocol.RevisionTerminalIO, "run --wait"); err != nil {
+				return err
+			}
+		}
+		return waitExit(ctx, c, info.GetNodeId(), info.GetId(), timeout)
+	}
 	return c.Attach(ctx, &protocol.Attach{SessionId: info.GetId(), NodeId: nodeID, Replay: false})
 }
 

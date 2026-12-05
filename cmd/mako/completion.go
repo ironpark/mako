@@ -96,6 +96,7 @@ var cliGlobalFlags = []cliFlagSpec{
 	{Name: "worktree", Summary: "Start the run session in a new git worktree"},
 	{Name: "branch", ValueName: "name", Summary: "Branch name for the new worktree"},
 	{Name: "setup-sync", Summary: "Wait for worktree setup_cmd completion"},
+	{Name: "wait", Summary: "With run, wait for the session to exit and return its exit status"},
 	{Name: "device", ValueName: "dev", Summary: "Borrow a device for the session", Repeatable: true},
 }
 
@@ -105,11 +106,13 @@ var cliCommandCatalog = []cliCommandSpec{
 	{Name: "ls", Summary: "List agent sessions"},
 	{
 		Name:    "run",
-		Summary: "Start an agent and attach",
+		Summary: "Start an agent or shell and attach (or wait for exit with -wait)",
 		Flags: []cliFlagSpec{
 			{Name: "worktree", Summary: "Start the session in a new git worktree"},
 			{Name: "branch", ValueName: "name", Summary: "Branch name for the new worktree"},
 			{Name: "setup-sync", Summary: "Wait for worktree setup_cmd completion"},
+			{Name: "wait", Summary: "Wait for the session to exit and return its exit status"},
+			{Name: "timeout", ValueName: "dur", Summary: "Maximum time to wait before timing out"},
 		},
 		Args: []cliArgSpec{
 			{Name: "agent"},
@@ -119,6 +122,63 @@ var cliCommandCatalog = []cliCommandSpec{
 		Name:    "attach",
 		Summary: "Attach to a running session",
 		Args:    []cliArgSpec{{Name: "session-id"}},
+	},
+	{
+		Name:        "send",
+		Summary:     "Send text to a running session terminal",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "enter", Summary: "Press Enter after sending text"},
+			{Name: "raw", Summary: "Write text directly to the PTY without bracketed paste or agent hooks"},
+			{Name: "stdin", Summary: "Read text to send from standard input"},
+		},
+		Args: []cliArgSpec{
+			{Name: "session-id"},
+			{Name: "text", Variadic: true},
+		},
+	},
+	{
+		Name:        "send-key",
+		Summary:     "Send named key presses to a running session terminal",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "delay", ValueName: "dur", Summary: "Delay between consecutive key presses"},
+		},
+		Args: []cliArgSpec{
+			{Name: "session-id"},
+			{Name: "key", Variadic: true},
+		},
+	},
+	{
+		Name:        "capture",
+		Summary:     "Dump a session's terminal screen and scrollback",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{
+				Name:      "format",
+				ValueName: "format",
+				Summary:   "Output format: text, html, or vt",
+				Value: valueSpec{
+					Choices: []completionItem{
+						{Value: "text", Description: "Plain text output"},
+						{Value: "html", Description: "HTML output"},
+						{Value: "vt", Description: "VT escape sequence output"},
+					},
+				},
+			},
+			{Name: "screen", Summary: "Capture only the visible screen without scrollback"},
+			{Name: "unwrap", Summary: "Join soft-wrapped terminal rows into logical lines"},
+		},
+		Args: []cliArgSpec{{Name: "session-id"}},
+	},
+	{
+		Name:        "wait",
+		Summary:     "Wait for a session to exit and return its exit status",
+		Interleaved: true,
+		Flags: []cliFlagSpec{
+			{Name: "timeout", ValueName: "dur", Summary: "Maximum time to wait before timing out"},
+		},
+		Args: []cliArgSpec{{Name: "session-id"}},
 	},
 	{
 		Name:        "resume",
