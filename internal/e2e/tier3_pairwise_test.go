@@ -1427,7 +1427,7 @@ func TestPairwise_F4_1_F4_2_UiWorkbenchAndAppSupportParity(t *testing.T) {
 	for _, id := range []string{"ui-workbench", "agent-map"} {
 		srcDir := DemoPluginDir(t, id)
 		dstDir := filepath.Join(appSupportDir, id)
-		for _, rel := range []string{"plugin.toml", "main.js"} {
+		for _, rel := range []string{"plugin.toml", "main.ts"} {
 			want, err := os.ReadFile(filepath.Join(srcDir, rel))
 			if err != nil {
 				t.Fatalf("read example %s/%s: %v", id, rel, err)

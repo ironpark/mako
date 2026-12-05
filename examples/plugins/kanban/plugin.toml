@@ -2,7 +2,7 @@ id = "kanban"
 version = "0.4.0"
 publisher = "ironpark"
 api = 2
-entry = "main.js"
+entry = "main.ts"
 permissions = ["storage", "db", "db:sync", "sessions:read", "sessions:write"]
 
 [[contributes.block]]

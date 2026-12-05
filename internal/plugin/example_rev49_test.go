@@ -120,7 +120,7 @@ func TestUIWorkbenchExamplePlugin(t *testing.T) {
 	lim.Events = 100
 	r := newRig(t, lim, nil)
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js"} {
+	for _, name := range []string{ManifestName, "main.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/ui-workbench", name))
 		if err != nil {
 			t.Fatal(err)
@@ -511,7 +511,7 @@ func TestUIWorkbenchStorageAndReloadResilience(t *testing.T) {
 	lim.Events = 100
 	r := startRigIn(t, base, Config{Limits: lim})
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js"} {
+	for _, name := range []string{ManifestName, "main.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/ui-workbench", name))
 		if err != nil {
 			t.Fatal(err)
@@ -760,7 +760,7 @@ func TestAgentMapExamplePlugin(t *testing.T) {
 	}
 	r := newRig(t, testLimits, nil, sessions...)
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js"} {
+	for _, name := range []string{ManifestName, "main.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/agent-map", name))
 		if err != nil {
 			t.Fatal(err)
@@ -891,7 +891,7 @@ func TestAgentMapExamplePlugin(t *testing.T) {
 func loadAgentMapFiles(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js"} {
+	for _, name := range []string{ManifestName, "main.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/agent-map", name))
 		if err != nil {
 			t.Fatal(err)

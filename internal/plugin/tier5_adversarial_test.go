@@ -104,7 +104,7 @@ func TestTier5UIWorkbenchStorageQuotaErrorResilient(t *testing.T) {
 	lim.Storage = 256
 	r := newRig(t, lim, nil)
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js"} {
+	for _, name := range []string{ManifestName, "main.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/ui-workbench", name))
 		if err != nil {
 			t.Fatal(err)
@@ -212,7 +212,7 @@ func TestTier5UIWorkbenchStorageQuotaErrorResilient(t *testing.T) {
 func TestTier5UIWorkbenchCorruptStorageResilient(t *testing.T) {
 	r := newRig(t, testLimits, nil)
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js"} {
+	for _, name := range []string{ManifestName, "main.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/ui-workbench", name))
 		if err != nil {
 			t.Fatal(err)

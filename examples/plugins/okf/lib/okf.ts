@@ -1,27 +1,238 @@
-// Pure JS Open Knowledge Format (OKF v0.2) parser, serializer, graph builder,
+// Pure TypeScript Open Knowledge Format (OKF v0.2) parser, serializer, graph builder,
 // and linter operating on standard Markdown files with YAML frontmatter.
 
-export const DOC_TYPES = ["Concept", "Decision", "Architecture", "Procedure", "Reference"];
-export const DOC_STATUSES = ["active", "needs_review", "deprecated"];
-export const FOLDERS = ["concepts", "decisions", "architecture", "procedures", "reference"];
+import type { GraphEdge, GraphNode, Tone } from "@mako/plugin";
 
-let _bm25Ranker = null;
+export type DocType = "Concept" | "Decision" | "Architecture" | "Procedure" | "Reference";
+export type DocStatus = "active" | "needs_review" | "deprecated";
+export type VaultFolder = "concepts" | "decisions" | "architecture" | "procedures" | "reference";
+
+export const DOC_TYPES: readonly DocType[] = ["Concept", "Decision", "Architecture", "Procedure", "Reference"];
+export const DOC_STATUSES: readonly DocStatus[] = ["active", "needs_review", "deprecated"];
+export const FOLDERS: readonly VaultFolder[] = ["concepts", "decisions", "architecture", "procedures", "reference"];
+
+export function isDocType(value: unknown): value is DocType {
+  return typeof value === "string" && (DOC_TYPES as readonly string[]).includes(value);
+}
+
+export function isDocStatus(value: unknown): value is DocStatus {
+  return typeof value === "string" && (DOC_STATUSES as readonly string[]).includes(value);
+}
+
+export function isVaultFolder(value: unknown): value is VaultFolder {
+  return typeof value === "string" && (FOLDERS as readonly string[]).includes(value);
+}
+
+export type FrontmatterValue = string | string[] | Record<string, string>;
+
+export interface FrontmatterProvenance {
+  source?: string;
+  verified_by?: string;
+  [key: string]: string | undefined;
+}
+
+export interface FrontmatterMeta {
+  okf_version?: string;
+  type?: string;
+  title?: string;
+  description?: string;
+  status?: string;
+  updated?: string;
+  timestamp?: string;
+  tags?: string[] | string;
+  provenance?: FrontmatterProvenance;
+  [key: string]: FrontmatterValue | FrontmatterProvenance | undefined;
+}
+
+export interface ParsedFrontmatter {
+  hasFrontmatter: boolean;
+  meta: FrontmatterMeta;
+  body: string;
+}
+
+export interface SerializeDocInput {
+  okfVersion?: string;
+  type?: string;
+  title?: string;
+  description?: string;
+  status?: string;
+  updated?: string;
+  tags?: string | readonly string[];
+  source?: string;
+  verifiedBy?: string;
+  body?: string;
+}
+
+export interface ExtractedLink {
+  raw: string;
+  kind: "wiki" | "md";
+}
+
+export interface OkfDocument {
+  path: string;
+  hasFrontmatter: boolean;
+  okfVersion: string;
+  type: string;
+  title: string;
+  description: string;
+  status: string;
+  updated: string;
+  tags: string[];
+  source: string;
+  verifiedBy: string;
+  body: string;
+  size: number;
+  modifiedMs: number;
+  links: string[];
+  backlinks: string[];
+  brokenLinks: string[];
+}
+
+export interface BrokenLinkEntry {
+  from: string;
+  fromTitle: string;
+  target: string;
+}
+
+export interface MissingMetaEntry {
+  path: string;
+  code: "missing_frontmatter" | "missing_fields";
+  reason: string;
+}
+
+export interface DocRefEntry {
+  path: string;
+  title: string;
+}
+
+export interface VaultIndex {
+  docs: OkfDocument[];
+  hasIndex: boolean;
+  totalLinks: number;
+  broken: BrokenLinkEntry[];
+  missingMeta: MissingMetaEntry[];
+  needsReview: DocRefEntry[];
+  orphans: DocRefEntry[];
+  issueCount: number;
+}
+
+export interface SearchRankResult {
+  doc: OkfDocument;
+  raw: number;
+  local: number;
+  snippet: string;
+}
+
+export type SearchRanker = (filteredDocs: OkfDocument[], query: string) => SearchRankResult[];
+
+export interface SearchHit {
+  doc: OkfDocument;
+  score: number;
+  snippet: string;
+}
+
+export interface FolderTreeFile {
+  kind: "doc";
+  path: string;
+  name: string;
+  doc: OkfDocument;
+  depth: number;
+}
+
+export interface FolderTreeDir {
+  kind: "dir";
+  path: string;
+  name: string;
+  depth: number;
+  docCount: number;
+  dirs: FolderTreeDir[];
+  files: FolderTreeFile[];
+}
+
+export interface FlatFolderRow {
+  kind: "dir";
+  path: string;
+  name: string;
+  depth: number;
+  docCount: number;
+  collapsed: boolean;
+}
+
+export type FlattenedTreeRow = FlatFolderRow | FolderTreeFile;
+
+export interface TypeStat {
+  type: string;
+  label: string;
+  count: number;
+}
+
+export interface RankedHub {
+  doc: OkfDocument;
+  out: number;
+  in: number;
+  degree: number;
+}
+
+export interface TopHub extends RankedHub {
+  label: string;
+}
+
+export interface TagStat {
+  tag: string;
+  count: number;
+}
+
+export interface VaultAnalytics {
+  totalDocs: number;
+  totalLinks: number;
+  connectedCount: number;
+  statusCounts: Record<DocStatus, number>;
+  typeStats: TypeStat[];
+  rankedHubs: RankedHub[];
+  topHubs: TopHub[];
+  tagStats: TagStat[];
+  activeRatio: number;
+  connectedRatio: number;
+  linkHealthRatio: number;
+}
+
+export interface MissingGraphTarget {
+  id: string;
+  target: string;
+  refs: string[];
+}
+
+export interface KnowledgeGraphOptions {
+  typeTone?: (type: string) => Tone;
+  labelType?: (type: string) => string;
+  missingGroup?: string;
+  missingSubtitle?: string;
+}
+
+export interface KnowledgeGraph {
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  nodeIds: Set<string>;
+  missingByNodeId: Map<string, MissingGraphTarget>;
+}
+
+let _bm25Ranker: SearchRanker | null = null;
 
 // setSearchRanker wires the BM25F ranker from lib/retrieval.js into searchDocuments
 // without introducing a reverse alphabetical module-load dependency between lib/* files.
-export function setSearchRanker(fn) {
+export function setSearchRanker(fn: SearchRanker | null): void {
   _bm25Ranker = typeof fn === "function" ? fn : null;
 }
 
 // isHiddenPath returns true if any path segment starts with "." (e.g. ".okf/...").
-export function isHiddenPath(p) {
+export function isHiddenPath(p: unknown): boolean {
   const clean = String(p || "").trim().replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
   if (!clean) return false;
   return clean.split("/").some((seg) => seg.startsWith("."));
 }
 
 // typeIcon maps an OKF document type to a bundled Lucide icon name.
-export function typeIcon(type) {
+export function typeIcon(type: string): string {
   if (type === "Concept") return "book-open";
   if (type === "Decision") return "circle-check";
   if (type === "Architecture") return "layers";
@@ -31,11 +242,11 @@ export function typeIcon(type) {
   return "file-text";
 }
 
-export function todayISO() {
+export function todayISO(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
-export function slugify(s) {
+export function slugify(s: unknown): string {
   return String(s || "")
     .toLowerCase()
     .trim()
@@ -44,7 +255,7 @@ export function slugify(s) {
     .slice(0, 64);
 }
 
-export function normalizeDocPath(raw, fallbackFolder = "concepts") {
+export function normalizeDocPath(raw: unknown, fallbackFolder = "concepts"): string {
   let p = String(raw || "").trim().replace(/\\/g, "/").replace(/^\/+/, "");
   if (!p) return "";
   p = p
@@ -62,14 +273,14 @@ export function normalizeDocPath(raw, fallbackFolder = "concepts") {
   return p;
 }
 
-export function parseTags(raw) {
+export function parseTags(raw: unknown): string[] {
   if (Array.isArray(raw)) {
     return [...new Set(raw.map((t) => String(t || "").trim()).filter(Boolean))];
   }
   return [...new Set(String(raw || "").split(",").map((t) => t.trim()).filter(Boolean))];
 }
 
-function unquote(v) {
+function unquote(v: unknown): string {
   const s = String(v || "").trim();
   if ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'"))) {
     return s.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\");
@@ -77,7 +288,7 @@ function unquote(v) {
   return s;
 }
 
-function yamlScalar(v) {
+function yamlScalar(v: unknown): string {
   const s = String(v ?? "").replace(/\r?\n/g, " ").trim();
   if (s === "") return '""';
   if (/[:#[\]{}&*!|>'"%@`,?]/.test(s) || /^\s|\s$/.test(s)) {
@@ -86,10 +297,14 @@ function yamlScalar(v) {
   return s;
 }
 
+function metaString(v: unknown): string {
+  return typeof v === "string" ? v : "";
+}
+
 // parseFrontmatter parses the subset of YAML used by OKF v0.2 documents:
 // top-level scalars, inline or block lists (tags), and one-level nested maps
 // (provenance: { source, verified_by }).
-export function parseFrontmatter(content) {
+export function parseFrontmatter(content: string): ParsedFrontmatter {
   const text = String(content || "").replace(/\r\n/g, "\n");
   if (!text.startsWith("---\n")) {
     return { hasFrontmatter: false, meta: {}, body: text.trim() };
@@ -103,27 +318,36 @@ export function parseFrontmatter(content) {
   if (body.startsWith("\n")) body = body.slice(1);
   body = body.replace(/^\n+/, "");
 
-  const meta = {};
-  let section = null; // current list or nested object key
-  let sectionKind = null; // "list" | "map"
+  const meta: Record<string, FrontmatterValue> = {};
+  let section: string | null = null; // current list or nested object key
+  let sectionKind: "list" | "map" | null = null;
 
   for (const line of fmRaw.split("\n")) {
     if (!line.trim() || line.trim().startsWith("#")) continue;
 
     // Indented block item under current section.
     if (/^\s+-\s+/.test(line) && section) {
-      if (!Array.isArray(meta[section])) meta[section] = [];
-      meta[section].push(unquote(line.replace(/^\s+-\s+/, "")));
+      const cur = meta[section];
+      if (!Array.isArray(cur)) {
+        meta[section] = [unquote(line.replace(/^\s+-\s+/, ""))];
+      } else {
+        cur.push(unquote(line.replace(/^\s+-\s+/, "")));
+      }
       sectionKind = "list";
       continue;
     }
     if (/^\s+[A-Za-z0-9_-]+\s*:/.test(line) && section) {
       const m = line.match(/^\s+([A-Za-z0-9_-]+)\s*:\s*(.*)$/);
       if (m) {
-        if (!meta[section] || typeof meta[section] !== "object" || Array.isArray(meta[section])) {
-          meta[section] = {};
+        const cur = meta[section];
+        let mapObj: Record<string, string>;
+        if (!cur || typeof cur !== "object" || Array.isArray(cur)) {
+          mapObj = {};
+          meta[section] = mapObj;
+        } else {
+          mapObj = cur;
         }
-        meta[section][m[1]] = unquote(m[2]);
+        mapObj[m[1]] = unquote(m[2]);
         sectionKind = "map";
         continue;
       }
@@ -148,14 +372,14 @@ export function parseFrontmatter(content) {
     meta[key] = unquote(val);
   }
   void sectionKind;
-  return { hasFrontmatter: true, meta, body: body.trimEnd() };
+  return { hasFrontmatter: true, meta: meta as FrontmatterMeta, body: body.trimEnd() };
 }
 
-export function serializeDoc(doc) {
+export function serializeDoc(doc: SerializeDocInput): string {
   const type = doc.type || "Concept";
   const title = String(doc.title || "").trim() || "Untitled";
   const description = String(doc.description || "").trim();
-  const status = DOC_STATUSES.includes(doc.status) ? doc.status : "active";
+  const status = isDocStatus(doc.status) ? doc.status : "active";
   const updated = doc.updated || todayISO();
   const tags = parseTags(doc.tags);
   const source = String(doc.source || "").trim();
@@ -193,9 +417,9 @@ export function serializeDoc(doc) {
 
 // extractLinks finds both [[wiki-links]] and relative markdown links to .md files,
 // ignoring fenced code blocks and inline code spans.
-export function extractLinks(body) {
-  const out = [];
-  const seen = new Set();
+export function extractLinks(body: string): ExtractedLink[] {
+  const out: ExtractedLink[] = [];
+  const seen = new Set<string>();
   const text = String(body || "")
     .replace(/```[\s\S]*?```/g, "")
     .replace(/~~~[\s\S]*?~~~/g, "")
@@ -203,7 +427,7 @@ export function extractLinks(body) {
 
   // 1. [[target]] or [[target|label]]
   const wikiRe = /\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|[^\]]*)?\]\]/g;
-  let m;
+  let m: RegExpExecArray | null;
   while ((m = wikiRe.exec(text)) !== null) {
     const raw = m[1].trim();
     if (raw && !seen.has(raw)) {
@@ -226,7 +450,7 @@ export function extractLinks(body) {
   return out;
 }
 
-function resolveRelative(fromPath, target) {
+function resolveRelative(fromPath: string, target: string): string {
   const clean = target.replace(/^\.\//, "");
   if (!fromPath.includes("/")) return clean;
   const baseParts = fromPath.split("/").slice(0, -1);
@@ -244,11 +468,11 @@ function resolveRelative(fromPath, target) {
 
 // resolveDocLink resolves a wiki-link or relative markdown target against the
 // vault's documents, matching direct path, relative path, or filename stem.
-export function resolveDocLink(docs, fromPath, rawTarget) {
+export function resolveDocLink(docs: readonly OkfDocument[], fromPath: string, rawTarget: string): string | null {
   const raw = String(rawTarget || "").trim().replace(/^okf:/i, "").split("#")[0].trim();
   if (!raw) return null;
-  const byPath = new Map();
-  const byStem = new Map();
+  const byPath = new Map<string, OkfDocument>();
+  const byStem = new Map<string, OkfDocument>();
   for (const d of docs || []) {
     byPath.set(d.path, d);
     const noExt = d.path.replace(/\.md$/, "");
@@ -259,19 +483,27 @@ export function resolveDocLink(docs, fromPath, rawTarget) {
     }
   }
   const direct = raw.endsWith(".md") ? raw : `${raw}.md`;
-  if (byPath.has(direct)) return byPath.get(direct).path;
-  if (byPath.has(raw)) return byPath.get(raw).path;
+  const directDoc = byPath.get(direct);
+  if (directDoc) return directDoc.path;
+  const rawDoc = byPath.get(raw);
+  if (rawDoc) return rawDoc.path;
   const rel = resolveRelative(String(fromPath || ""), direct);
-  if (byPath.has(rel)) return byPath.get(rel).path;
+  const relDoc = byPath.get(rel);
+  if (relDoc) return relDoc.path;
   const stem = raw.replace(/\.md$/, "").split("/").pop();
-  if (stem && byStem.has(stem)) return byStem.get(stem).path;
+  const stemDoc = stem ? byStem.get(stem) : undefined;
+  if (stemDoc) return stemDoc.path;
   return null;
 }
 
 // rewriteWikiLinksForMarkdown transforms OKF [[target|Label]] syntax into
 // clickable [Label](okf:target.md) Markdown links for the Reader view while
 // keeping fenced code blocks and inline backtick spans untouched.
-export function rewriteWikiLinksForMarkdown(body, fromPath = "", docs = []) {
+export function rewriteWikiLinksForMarkdown(
+  body: string,
+  fromPath = "",
+  docs: readonly OkfDocument[] = [],
+): string {
   const src = String(body || "");
   if (!src.includes("[[")) return src;
   const byPath = new Map((docs || []).map((d) => [d.path, d]));
@@ -279,7 +511,7 @@ export function rewriteWikiLinksForMarkdown(body, fromPath = "", docs = []) {
   return parts
     .map((part, i) => {
       if (i % 2 === 1) return part; // fenced or inline code
-      return part.replace(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g, (_m, target, label) => {
+      return part.replace(/\[\[([^\]|#]+)(?:#[^\]|]+)?(?:\|([^\]]+))?\]\]/g, (_m, target: string, label?: string) => {
         const rawTarget = String(target || "").trim();
         if (!rawTarget) return _m;
         const resolved = resolveDocLink(docs, fromPath, rawTarget);
@@ -297,14 +529,14 @@ export function rewriteWikiLinksForMarkdown(body, fromPath = "", docs = []) {
 // rejected by Mako uiblock's protocol.Spoofing check.
 export const SPOOFING_RE = /[\x00-\x1F\x7F-\x9F\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 
-export function stripSpoofing(str) {
+export function stripSpoofing(str: unknown): string {
   return String(str ?? "").replace(SPOOFING_RE, "");
 }
 
-export function utf8ByteLength(str) {
+export function utf8ByteLength(str: unknown): number {
   let bytes = 0;
   for (const ch of String(str || "")) {
-    const cp = ch.codePointAt(0);
+    const cp = ch.codePointAt(0) ?? 0;
     if (cp <= 0x7f) bytes += 1;
     else if (cp <= 0x7ff) bytes += 2;
     else if (cp <= 0xffff) bytes += 3;
@@ -315,14 +547,14 @@ export function utf8ByteLength(str) {
 
 // sliceUtf8Bytes returns the longest prefix of str whose UTF-8 encoding fits
 // within maxBytes without splitting code points or collapsing newlines.
-export function sliceUtf8Bytes(str, maxBytes) {
+export function sliceUtf8Bytes(str: unknown, maxBytes: number): string {
   const s = String(str ?? "");
   if (maxBytes <= 0 || !s) return "";
   if (utf8ByteLength(s) <= maxBytes) return s;
   let out = "";
   let used = 0;
   for (const ch of s) {
-    const cp = ch.codePointAt(0);
+    const cp = ch.codePointAt(0) ?? 0;
     const b = cp <= 0x7f ? 1 : cp <= 0x7ff ? 2 : cp <= 0xffff ? 3 : 4;
     if (used + b > maxBytes) break;
     out += ch;
@@ -333,7 +565,7 @@ export function sliceUtf8Bytes(str, maxBytes) {
 
 // cutUtf8Bytes truncates str to <= maxBytes UTF-8 bytes while preserving
 // newlines (safe for Markdown / code blocks / textarea values).
-export function cutUtf8Bytes(str, maxBytes, suffix = "\n…") {
+export function cutUtf8Bytes(str: unknown, maxBytes: number, suffix = "\n…"): string {
   const s = String(str ?? "");
   if (maxBytes <= 0) return "";
   if (utf8ByteLength(s) <= maxBytes) return s;
@@ -348,7 +580,7 @@ export function cutUtf8Bytes(str, maxBytes, suffix = "\n…") {
 
 // truncateUtf8Bytes collapses whitespace, strips spoofing chars, and truncates
 // str so its UTF-8 encoding never exceeds maxBytes (for single-line labels).
-export function truncateUtf8Bytes(str, maxBytes) {
+export function truncateUtf8Bytes(str: unknown, maxBytes: number): string {
   const s = stripSpoofing(String(str || "").replace(/[\r\n\t]+/g, " ")).trim();
   if (maxBytes <= 0) return "";
   if (utf8ByteLength(s) <= maxBytes) return s;
@@ -360,13 +592,13 @@ export function truncateUtf8Bytes(str, maxBytes) {
 
 // stripMarkdownForSnippet strips raw Markdown syntax (#, **, `, [[path|label]])
 // to produce readable plain-text snippets for Browse cards.
-export function stripMarkdownForSnippet(raw) {
+export function stripMarkdownForSnippet(raw: unknown): string {
   let s = String(raw || "");
   if (!s) return "";
   s = s
     .replace(/```[a-z0-9_+-]*\s*/gi, " ")
     .replace(/~~~+/g, " ")
-    .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_m, target, label) => (label || target || "").trim())
+    .replace(/\[\[([^\]|#]+)(?:#[^\]|]*)?(?:\|([^\]]+))?\]\]/g, (_m, target: string, label?: string) => (label || target || "").trim())
     .replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/`([^`\n]*)`/g, "$1")
@@ -384,22 +616,24 @@ export function stripMarkdownForSnippet(raw) {
   return stripSpoofing(s.replace(/\s+/g, " ")).trim();
 }
 
-export function parseDocument(path, content, size = 0, modifiedMs = 0) {
+export function parseDocument(path: string, content: string, size = 0, modifiedMs = 0): OkfDocument {
   const { hasFrontmatter, meta, body } = parseFrontmatter(content);
   const fallbackTitle = path.replace(/\.md$/, "").split("/").pop() || path;
-  const prov = meta.provenance && typeof meta.provenance === "object" ? meta.provenance : {};
+  const rawProv = meta.provenance;
+  const prov: FrontmatterProvenance =
+    rawProv && typeof rawProv === "object" && !Array.isArray(rawProv) ? rawProv : {};
   return {
     path,
     hasFrontmatter,
-    okfVersion: meta.okf_version || "",
-    type: meta.type || (path === "index.md" ? "Index" : "Concept"),
-    title: meta.title || fallbackTitle,
-    description: meta.description || "",
-    status: meta.status || "active",
-    updated: meta.updated || meta.timestamp || "",
+    okfVersion: metaString(meta.okf_version),
+    type: metaString(meta.type) || (path === "index.md" ? "Index" : "Concept"),
+    title: metaString(meta.title) || fallbackTitle,
+    description: metaString(meta.description),
+    status: metaString(meta.status) || "active",
+    updated: metaString(meta.updated) || metaString(meta.timestamp),
     tags: parseTags(meta.tags),
-    source: prov.source || "",
-    verifiedBy: prov.verified_by || "",
+    source: metaString(prov.source),
+    verifiedBy: metaString(prov.verified_by),
     body,
     size,
     modifiedMs,
@@ -410,10 +644,10 @@ export function parseDocument(path, content, size = 0, modifiedMs = 0) {
 }
 
 // buildVaultIndex resolves links, backlinks, and OKF lint findings across all docs.
-export function buildVaultIndex(rawDocs) {
+export function buildVaultIndex(rawDocs: readonly OkfDocument[]): VaultIndex {
   const docs = (rawDocs || []).filter((d) => !isHiddenPath(d.path));
-  const byPath = new Map();
-  const byStem = new Map();
+  const byPath = new Map<string, OkfDocument>();
+  const byStem = new Map<string, OkfDocument>();
   for (const d of docs) {
     byPath.set(d.path, d);
     const noExt = d.path.replace(/\.md$/, "");
@@ -427,22 +661,26 @@ export function buildVaultIndex(rawDocs) {
     d.brokenLinks = [];
   }
 
-  const resolveLink = (fromPath, link) => {
+  const resolveLink = (fromPath: string, link: ExtractedLink): string | null => {
     const raw = link.raw;
     const direct = raw.endsWith(".md") ? raw : `${raw}.md`;
-    if (byPath.has(direct)) return byPath.get(direct).path;
-    if (byPath.has(raw)) return byPath.get(raw).path;
+    const directDoc = byPath.get(direct);
+    if (directDoc) return directDoc.path;
+    const rawDoc = byPath.get(raw);
+    if (rawDoc) return rawDoc.path;
     const rel = resolveRelative(fromPath, direct);
-    if (byPath.has(rel)) return byPath.get(rel).path;
+    const relDoc = byPath.get(rel);
+    if (relDoc) return relDoc.path;
     const stem = raw.replace(/\.md$/, "").split("/").pop();
-    if (stem && byStem.has(stem)) return byStem.get(stem).path;
+    const stemDoc = stem ? byStem.get(stem) : undefined;
+    if (stemDoc) return stemDoc.path;
     return null;
   };
 
   let totalLinks = 0;
-  const broken = [];
-  const missingMeta = [];
-  const needsReview = [];
+  const broken: BrokenLinkEntry[] = [];
+  const missingMeta: MissingMetaEntry[] = [];
+  const needsReview: DocRefEntry[] = [];
 
   for (const d of docs) {
     if (!d.hasFrontmatter || !d.title || !d.type) {
@@ -456,7 +694,7 @@ export function buildVaultIndex(rawDocs) {
       needsReview.push({ path: d.path, title: d.title });
     }
     const rawLinks = extractLinks(d.body);
-    const outSet = new Set();
+    const outSet = new Set<string>();
     for (const l of rawLinks) {
       const target = resolveLink(d.path, l);
       if (target) {
@@ -476,7 +714,7 @@ export function buildVaultIndex(rawDocs) {
     }
   }
 
-  const orphans = [];
+  const orphans: DocRefEntry[] = [];
   for (const d of docs) {
     if (d.path === "index.md") continue;
     const nonIndexBacklinks = d.backlinks.filter((p) => p !== "index.md");
@@ -498,15 +736,19 @@ export function buildVaultIndex(rawDocs) {
   };
 }
 
-export function rebuildIndexMarkdown(projectName, docs) {
+export function rebuildIndexMarkdown(projectName: string, docs: readonly OkfDocument[]): string {
   const nonIndex = (docs || [])
     .filter((d) => !isHiddenPath(d.path) && d.path !== "index.md")
     .sort((a, b) => a.path.localeCompare(b.path));
-  const byType = new Map();
+  const byType = new Map<string, OkfDocument[]>();
   for (const d of nonIndex) {
     const t = d.type || "Concept";
-    if (!byType.has(t)) byType.set(t, []);
-    byType.get(t).push(d);
+    let list = byType.get(t);
+    if (!list) {
+      list = [];
+      byType.set(t, list);
+    }
+    list.push(d);
   }
   const heading = projectName ? `${projectName} Knowledge Index` : "OKF Knowledge Index";
   const bodyLines = [`# ${heading}`, ""];
@@ -536,7 +778,7 @@ export function rebuildIndexMarkdown(projectName, docs) {
   });
 }
 
-export function starterOverviewMarkdown(projectName) {
+export function starterOverviewMarkdown(projectName: string): string {
   const name = projectName || "this project";
   return serializeDoc({
     type: "Concept",
@@ -564,7 +806,12 @@ export function starterOverviewMarkdown(projectName) {
   });
 }
 
-export function searchDocuments(docs, query, typeFilter = "", tagFilter = "") {
+export function searchDocuments(
+  docs: readonly OkfDocument[],
+  query: string,
+  typeFilter = "",
+  tagFilter = "",
+): SearchHit[] {
   const q = String(query || "").trim();
   const tf = String(typeFilter || "").trim().toLowerCase();
   const tgf = String(tagFilter || "").trim().toLowerCase();
@@ -592,7 +839,7 @@ export function searchDocuments(docs, query, typeFilter = "", tagFilter = "") {
 
   // Fallback multi-token scorer if searchDocuments is invoked standalone.
   const terms = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const results = [];
+  const results: SearchHit[] = [];
   for (const d of filtered) {
     let score = 0;
     let firstPos = -1;
@@ -624,7 +871,7 @@ export function searchDocuments(docs, query, typeFilter = "", tagFilter = "") {
   return results;
 }
 
-function firstSnippet(body) {
+function firstSnippet(body: string): string {
   const line = String(body || "")
     .split("\n")
     .map((l) => l.trim())
@@ -633,7 +880,7 @@ function firstSnippet(body) {
   return clean ? clean.slice(0, 140) : "";
 }
 
-function excerptAround(body, pos, len) {
+function excerptAround(body: string, pos: number, len: number): string {
   const start = Math.max(0, pos - 40);
   const end = Math.min(body.length, pos + len + 80);
   const slice = stripMarkdownForSnippet(body.slice(start, end));
@@ -641,22 +888,32 @@ function excerptAround(body, pos, len) {
   return (start > 0 ? "…" : "") + slice + (end < body.length ? "…" : "");
 }
 
+interface RawDirNode {
+  kind: "dir";
+  path: string;
+  name: string;
+  children: Map<string, RawDirNode>;
+  docs: Array<{ kind: "doc"; path: string; name: string; doc: OkfDocument }>;
+}
+
 // buildFolderTree constructs a sorted hierarchical tree from OKF docs and
 // directory paths (including empty directories created with datafs.mkdir).
-export function buildFolderTree(docs, dirs = []) {
-  const root = { kind: "dir", path: "", name: "/", children: new Map(), docs: [] };
+export function buildFolderTree(docs: readonly OkfDocument[], dirs: readonly string[] = []): FolderTreeDir {
+  const root: RawDirNode = { kind: "dir", path: "", name: "/", children: new Map(), docs: [] };
 
-  function ensureDir(dirPath) {
+  function ensureDir(dirPath: string): RawDirNode {
     const clean = String(dirPath || "").replace(/^\/+|\/+$/g, "");
     if (!clean) return root;
     let cur = root;
     let acc = "";
     for (const seg of clean.split("/").filter(Boolean)) {
       acc = acc ? `${acc}/${seg}` : seg;
-      if (!cur.children.has(seg)) {
-        cur.children.set(seg, { kind: "dir", path: acc, name: seg, children: new Map(), docs: [] });
+      let next = cur.children.get(seg);
+      if (!next) {
+        next = { kind: "dir", path: acc, name: seg, children: new Map(), docs: [] };
+        cur.children.set(seg, next);
       }
-      cur = cur.children.get(seg);
+      cur = next;
     }
     return cur;
   }
@@ -668,16 +925,16 @@ export function buildFolderTree(docs, dirs = []) {
   for (const doc of docs || []) {
     if (isHiddenPath(doc.path)) continue;
     const parts = doc.path.split("/");
-    const fileName = parts.pop();
+    const fileName = parts.pop() || doc.path;
     const dirNode = ensureDir(parts.join("/"));
     dirNode.docs.push({ kind: "doc", path: doc.path, name: fileName, doc });
   }
 
-  function finalize(node, depth) {
+  function finalize(node: RawDirNode, depth: number): FolderTreeDir {
     const subDirs = [...node.children.values()]
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((child) => finalize(child, depth + 1));
-    const files = node.docs
+    const files: FolderTreeFile[] = node.docs
       .sort((a, b) => a.name.localeCompare(b.name))
       .map((f) => ({ ...f, depth: depth + 1 }));
     const docCount = files.length + subDirs.reduce((sum, d) => sum + d.docCount, 0);
@@ -697,13 +954,16 @@ export function buildFolderTree(docs, dirs = []) {
 
 // flattenFolderTree returns a flat ordered list of visible tree rows respecting
 // collapsedDirs (object map or array of collapsed directory paths).
-export function flattenFolderTree(tree, collapsedDirs = {}) {
+export function flattenFolderTree(
+  tree: FolderTreeDir,
+  collapsedDirs: Record<string, boolean> | readonly string[] = {},
+): FlattenedTreeRow[] {
   const collapsed = Array.isArray(collapsedDirs)
-    ? new Set(collapsedDirs)
-    : new Set(Object.keys(collapsedDirs || {}).filter((k) => collapsedDirs[k]));
-  const rows = [];
+    ? new Set<string>(collapsedDirs)
+    : new Set<string>(Object.keys(collapsedDirs || {}).filter((k) => (collapsedDirs as Record<string, boolean>)[k]));
+  const rows: FlattenedTreeRow[] = [];
 
-  function walk(node) {
+  function walk(node: FolderTreeDir): void {
     for (const dir of node.dirs) {
       const isCollapsed = collapsed.has(dir.path);
       rows.push({
@@ -727,9 +987,9 @@ export function flattenFolderTree(tree, collapsedDirs = {}) {
   return rows;
 }
 
-export function allDirPaths(tree) {
-  const out = [];
-  function walk(node) {
+export function allDirPaths(tree: FolderTreeDir): string[] {
+  const out: string[] = [];
+  function walk(node: FolderTreeDir): void {
     for (const dir of node.dirs) {
       out.push(dir.path);
       walk(dir);
@@ -739,7 +999,7 @@ export function allDirPaths(tree) {
   return out;
 }
 
-function shortChartLabel(s, maxLen = 14) {
+function shortChartLabel(s: unknown, maxLen = 14): string {
   const str = String(s || "").trim();
   if (str.length <= maxLen) return str;
   return str.slice(0, maxLen - 1) + "…";
@@ -747,18 +1007,18 @@ function shortChartLabel(s, maxLen = 14) {
 
 // buildVaultAnalytics computes chart series, centrality rankings, tag
 // frequencies, and health ratios for the OKF Graph & Analytics view.
-export function buildVaultAnalytics(docs, brokenCount = 0) {
-  const typeOrder = [...DOC_TYPES, "Index"];
-  const typeMap = new Map(typeOrder.map((t) => [t, 0]));
-  const statusCounts = { active: 0, needs_review: 0, deprecated: 0 };
-  const tagMap = new Map();
+export function buildVaultAnalytics(docs: readonly OkfDocument[], brokenCount = 0): VaultAnalytics {
+  const typeOrder: string[] = [...DOC_TYPES, "Index"];
+  const typeMap = new Map<string, number>(typeOrder.map((t) => [t, 0]));
+  const statusCounts: Record<DocStatus, number> = { active: 0, needs_review: 0, deprecated: 0 };
+  const tagMap = new Map<string, number>();
   let connectedCount = 0;
   let totalLinks = 0;
 
   for (const d of docs || []) {
     const t = typeMap.has(d.type) ? d.type : "Concept";
     typeMap.set(t, (typeMap.get(t) || 0) + 1);
-    if (statusCounts[d.status] !== undefined) statusCounts[d.status]++;
+    if (isDocStatus(d.status)) statusCounts[d.status]++;
     for (const tag of d.tags || []) {
       tagMap.set(tag, (tagMap.get(tag) || 0) + 1);
     }
@@ -768,11 +1028,11 @@ export function buildVaultAnalytics(docs, brokenCount = 0) {
     }
   }
 
-  const typeStats = [...typeMap.entries()]
+  const typeStats: TypeStat[] = [...typeMap.entries()]
     .filter(([, count]) => count > 0)
     .map(([type, count]) => ({ type, label: shortChartLabel(type, 10), count }));
 
-  const rankedHubs = [...(docs || [])]
+  const rankedHubs: RankedHub[] = [...(docs || [])]
     .map((d) => ({
       doc: d,
       out: (d.links || []).length,
@@ -781,12 +1041,12 @@ export function buildVaultAnalytics(docs, brokenCount = 0) {
     }))
     .sort((a, b) => b.degree - a.degree || b.in - a.in || a.doc.path.localeCompare(b.doc.path));
 
-  const topHubs = rankedHubs.slice(0, 8).map((h) => ({
+  const topHubs: TopHub[] = rankedHubs.slice(0, 8).map((h) => ({
     ...h,
     label: shortChartLabel(h.doc.path.replace(/\.md$/, "").split("/").pop() || h.doc.title, 12),
   }));
 
-  const tagStats = [...tagMap.entries()]
+  const tagStats: TagStat[] = [...tagMap.entries()]
     .map(([tag, count]) => ({ tag, count }))
     .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag));
 
@@ -813,11 +1073,11 @@ export function buildVaultAnalytics(docs, brokenCount = 0) {
 // buildKnowledgeGraph builds declarative ui.graph nodes and edges from OKF
 // documents, respecting uiblock bounds (<=120 nodes, <=400 edges) and adding
 // synthetic danger nodes for broken wiki-links so dashed edges resolve cleanly.
-export function buildKnowledgeGraph(docs, opts = {}) {
+export function buildKnowledgeGraph(docs: readonly OkfDocument[], opts: KnowledgeGraphOptions = {}): KnowledgeGraph {
   const maxNodes = 120;
   const maxEdges = 400;
-  const typeTone = opts.typeTone || (() => "muted");
-  const labelType = opts.labelType || ((t) => t);
+  const typeTone: (type: string) => Tone = opts.typeTone || (() => "muted");
+  const labelType: (type: string) => string = opts.labelType || ((t) => t);
   const missingGroup = truncateUtf8Bytes(opts.missingGroup || "Missing", 48);
   const missingSubtitle = truncateUtf8Bytes(opts.missingSubtitle || "Broken wiki-link target", 120);
 
@@ -828,9 +1088,9 @@ export function buildKnowledgeGraph(docs, opts = {}) {
       a.path.localeCompare(b.path),
   );
 
-  const nodes = [];
-  const nodeIds = new Set();
-  const includedDocs = [];
+  const nodes: GraphNode[] = [];
+  const nodeIds = new Set<string>();
+  const includedDocs: Array<{ doc: OkfDocument; id: string }> = [];
 
   for (const doc of ranked) {
     if (nodes.length >= maxNodes) break;
@@ -850,8 +1110,8 @@ export function buildKnowledgeGraph(docs, opts = {}) {
     });
   }
 
-  const missingByRaw = new Map();
-  const missingByNodeId = new Map();
+  const missingByRaw = new Map<string, MissingGraphTarget>();
+  const missingByNodeId = new Map<string, MissingGraphTarget>();
   for (const { doc } of includedDocs) {
     for (const rawTarget of doc.brokenLinks || []) {
       const clean = String(rawTarget || "").trim();
@@ -879,8 +1139,8 @@ export function buildKnowledgeGraph(docs, opts = {}) {
     }
   }
 
-  const edges = [];
-  const edgeKeys = new Set();
+  const edges: GraphEdge[] = [];
+  const edgeKeys = new Set<string>();
 
   for (const { doc, id: fromId } of includedDocs) {
     const tone = typeTone(doc.type);
@@ -907,21 +1167,29 @@ export function buildKnowledgeGraph(docs, opts = {}) {
   return { nodes, edges, nodeIds, missingByNodeId };
 }
 
+type AsciiOutItem =
+  | { ok: true; doc: OkfDocument | undefined; path: string }
+  | { ok: false; raw: string };
+
 // renderAsciiGraph renders either a 2-hop neighborhood map around focusPath or
 // a full-vault adjacency map in clean Unicode tree syntax.
-export function renderAsciiGraph(docs, focusPath = "", mode = "focus") {
+export function renderAsciiGraph(docs: readonly OkfDocument[], focusPath = "", mode: "focus" | "full" = "focus"): string {
   if (!docs || docs.length === 0) {
     return "(empty vault)";
   }
   const byPath = new Map(docs.map((d) => [d.path, d]));
 
   if (mode === "full") {
-    const lines = [];
-    const grouped = new Map();
+    const lines: string[] = [];
+    const grouped = new Map<string, OkfDocument[]>();
     for (const d of [...docs].sort((a, b) => a.path.localeCompare(b.path))) {
       const folder = d.path.includes("/") ? d.path.split("/")[0] : "/";
-      if (!grouped.has(folder)) grouped.set(folder, []);
-      grouped.get(folder).push(d);
+      let list = grouped.get(folder);
+      if (!list) {
+        list = [];
+        grouped.set(folder, list);
+      }
+      list.push(d);
     }
     for (const [folder, list] of grouped.entries()) {
       lines.push(`[${folder}]`);
@@ -948,18 +1216,21 @@ export function renderAsciiGraph(docs, focusPath = "", mode = "focus") {
     return lines.join("\n").trim();
   }
 
-  let focus = focusPath ? byPath.get(focusPath) : null;
+  let focus: OkfDocument | undefined = focusPath ? byPath.get(focusPath) : undefined;
   if (!focus) {
     focus = [...docs].sort(
       (a, b) => (b.links.length + b.backlinks.length) - (a.links.length + a.backlinks.length) || a.path.localeCompare(b.path),
     )[0];
   }
-  const lines = [];
-  if (focus.backlinks.length > 0) {
-    lines.push(`Incoming (${focus.backlinks.length})`);
-    focus.backlinks.forEach((p, i) => {
+  if (!focus) return "(empty vault)";
+
+  const focusDoc = focus;
+  const lines: string[] = [];
+  if (focusDoc.backlinks.length > 0) {
+    lines.push(`Incoming (${focusDoc.backlinks.length})`);
+    focusDoc.backlinks.forEach((p, i) => {
       const src = byPath.get(p);
-      const branch = i === focus.backlinks.length - 1 ? "└─" : "├─";
+      const branch = i === focusDoc.backlinks.length - 1 ? "└─" : "├─";
       lines.push(`  ${branch} [${src?.type || "Doc"}] ${src?.title || p}`);
     });
     lines.push("       │");
@@ -968,12 +1239,12 @@ export function renderAsciiGraph(docs, focusPath = "", mode = "focus") {
     lines.push("Incoming (0)");
   }
 
-  lines.push(`★ [${focus.type}] ${focus.title}`);
-  lines.push(`  ${focus.path}  (${focus.status} · ↗${focus.links.length} ↙${focus.backlinks.length})`);
+  lines.push(`★ [${focusDoc.type}] ${focusDoc.title}`);
+  lines.push(`  ${focusDoc.path}  (${focusDoc.status} · ↗${focusDoc.links.length} ↙${focusDoc.backlinks.length})`);
 
-  const outItems = [
-    ...focus.links.map((p) => ({ ok: true, doc: byPath.get(p), path: p })),
-    ...focus.brokenLinks.map((raw) => ({ ok: false, raw })),
+  const outItems: AsciiOutItem[] = [
+    ...focusDoc.links.map((p): AsciiOutItem => ({ ok: true, doc: byPath.get(p), path: p })),
+    ...focusDoc.brokenLinks.map((raw): AsciiOutItem => ({ ok: false, raw })),
   ];
   if (outItems.length > 0) {
     lines.push("       │");
@@ -988,7 +1259,7 @@ export function renderAsciiGraph(docs, focusPath = "", mode = "focus") {
       const target = item.doc;
       lines.push(`       ${branch}─► [${target?.type || "Doc"}] ${target?.title || item.path}`);
       if (target && target.links.length > 0) {
-        const secondHop = target.links.filter((p) => p !== focus.path && !focus.links.includes(p)).slice(0, 3);
+        const secondHop = target.links.filter((p) => p !== focusDoc.path && !focusDoc.links.includes(p)).slice(0, 3);
         secondHop.forEach((p2, j) => {
           const hopDoc = byPath.get(p2);
           const hopBranch = j === secondHop.length - 1 ? "└" : "├";

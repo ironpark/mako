@@ -8,23 +8,88 @@
 // - Exposes project-scoped MCP tools (plugin_kanban_list_cards, add_card,
 //   move_card) so running agents read and update only their own project's board.
 
+import type {
+  BlockContext,
+  Mako,
+  Plugin,
+  ScopeContext,
+  Tone,
+  Ui,
+  UiNode,
+} from "@mako/plugin";
+
 const STORAGE_KEY = "board:v1";
 const CARDS_TABLE = "cards";
 
-const COLUMNS = [
+type ColumnId = "todo" | "doing" | "review" | "done";
+type Priority = "low" | "medium" | "high";
+type ViewMode = "board" | "compact";
+
+interface ColumnDef {
+  readonly id: ColumnId;
+  readonly title: string;
+  readonly tone: Tone;
+  readonly icon: string;
+}
+
+interface Card {
+  id: string;
+  pos: number;
+  col: ColumnId;
+  title: string;
+  priority: Priority;
+  tag: string;
+  note: string;
+  sessionId: string;
+}
+
+interface BoardSession {
+  id: string;
+  name: string;
+  agent: string;
+  status: string;
+}
+
+interface BoardSnapshot {
+  viewMode: ViewMode;
+  cards: Card[];
+}
+
+interface BoardState extends BoardSnapshot {
+  draft: string;
+  draftPriority: Priority;
+  selectedId: string;
+  activeCol: ColumnId;
+  sessions: BoardSession[];
+  notice: string;
+}
+
+interface LegacyBoard {
+  viewMode?: unknown;
+  seeded?: unknown;
+  cards?: unknown;
+}
+
+const COLUMNS: readonly ColumnDef[] = [
   { id: "todo", title: "Todo", tone: "muted", icon: "circle" },
   { id: "doing", title: "In Progress", tone: "accent", icon: "play" },
   { id: "review", title: "Review", tone: "warning", icon: "eye" },
   { id: "done", title: "Done", tone: "success", icon: "circle-check" },
 ];
 
-const PRIORITIES = ["low", "medium", "high"];
-const PRIORITY_TONES = { low: "faint", medium: "accent", high: "danger" };
-const STATUS_TONES = { working: "accent", waiting: "warning", idle: "muted", done: "success" };
+const PRIORITIES: readonly Priority[] = ["low", "medium", "high"];
+const PRIORITY_TONES: Record<Priority, Tone> = { low: "faint", medium: "accent", high: "danger" };
+const STATUS_TONES: Record<string, Tone> = { working: "accent", waiting: "warning", idle: "muted", done: "success" };
 
-let mako;
+function isColumnId(v: unknown): v is ColumnId {
+  return COLUMNS.some((c) => c.id === v);
+}
 
-function defaultCards() {
+function isPriority(v: unknown): v is Priority {
+  return PRIORITIES.includes(v as Priority);
+}
+
+function defaultCards(): Card[] {
   return [
     { id: "c1", pos: 1, col: "todo", title: "Draft API spec", priority: "high", tag: "design", note: "Outline request/response fields before coding.", sessionId: "" },
     { id: "c2", pos: 2, col: "todo", title: "Add integration tests", priority: "medium", tag: "qa", note: "Cover drag-and-drop and persistence flows.", sessionId: "" },
@@ -34,7 +99,7 @@ function defaultCards() {
   ];
 }
 
-function nextCardId(cards) {
+function nextCardId(cards: readonly Card[]): string {
   let max = 0;
   for (const c of cards) {
     const m = /^c(\d+)$/.exec(c.id);
@@ -43,23 +108,23 @@ function nextCardId(cards) {
   return `c${max + 1}`;
 }
 
-async function ensureSchema(ctx) {
+async function ensureSchema(ctx: ScopeContext): Promise<void> {
   await ctx.db.syncEnable(CARDS_TABLE);
   await ctx.db.exec(`CREATE INDEX IF NOT EXISTS idx_cards_col ON ${CARDS_TABLE}(json_extract(doc, '$.col'))`);
 }
 
-function normalizePositions(cards) {
+function normalizePositions(cards: Card[]): void {
   for (let i = 0; i < cards.length; i++) {
     cards[i].pos = i + 1;
   }
 }
 
-async function saveCard(card, ctx) {
+async function saveCard(card: Card, ctx: ScopeContext): Promise<void> {
   await ensureSchema(ctx);
   await ctx.db.syncPut(CARDS_TABLE, card.id, card);
 }
 
-async function saveBoard(s, ctx) {
+async function saveBoard(s: BoardSnapshot, ctx: ScopeContext): Promise<void> {
   await ensureSchema(ctx);
   normalizePositions(s.cards);
   for (const card of s.cards) {
@@ -68,67 +133,86 @@ async function saveBoard(s, ctx) {
   await ctx.storage.setItem(STORAGE_KEY, JSON.stringify({ viewMode: s.viewMode, seeded: true }));
 }
 
-async function readCardsFromDB(ctx) {
+async function readCardsFromDB(ctx: ScopeContext): Promise<Card[]> {
   await ensureSchema(ctx);
   const res = await ctx.db.query(
     `SELECT id, doc FROM ${CARDS_TABLE} WHERE deleted = 0 ORDER BY CAST(COALESCE(json_extract(doc, '$.pos'), 0) AS REAL), id`,
   );
-  const cards = [];
-  for (const row of res.rows || []) {
+  const cards: Card[] = [];
+  for (const row of res.rows ?? []) {
     try {
-      const parsed = JSON.parse(row.doc);
+      const parsed = JSON.parse(String(row.doc ?? "{}")) as Record<string, unknown>;
       cards.push({
-        id: row.id,
+        id: String(row.id ?? ""),
         pos: Number(parsed.pos) || 0,
-        col: parsed.col || "todo",
-        title: parsed.title || "",
-        priority: parsed.priority || "medium",
-        tag: parsed.tag || "",
-        note: parsed.note || "",
-        sessionId: parsed.sessionId || "",
+        col: isColumnId(parsed.col) ? parsed.col : "todo",
+        title: String(parsed.title ?? ""),
+        priority: isPriority(parsed.priority) ? parsed.priority : "medium",
+        tag: String(parsed.tag ?? ""),
+        note: String(parsed.note ?? ""),
+        sessionId: String(parsed.sessionId ?? ""),
       });
-    } catch {}
+    } catch {
+      // Ignore malformed row JSON.
+    }
   }
   return cards;
 }
 
-async function refreshSessions(s) {
+async function refreshSessions(mako: Mako, s: BoardState): Promise<void> {
   try {
     const res = await mako.sessions.listSessions();
-    s.sessions = (res.sessions || [])
-      .filter((x) => x.state === "running")
-      .map((x) => ({
-        id: x.id,
-        name: x.name || x.id.slice(0, 8),
-        agent: x.agent,
-        status: x.status,
-      }));
+    s.sessions = (res.sessions ?? [])
+      .filter((x) => x.state === "running" && Boolean(x.id))
+      .map((x) => {
+        const id = x.id ?? "";
+        return {
+          id,
+          name: x.name || id.slice(0, 8),
+          agent: x.agent ?? "",
+          status: x.status ?? "",
+        };
+      });
   } catch {
     s.sessions = [];
   }
 }
 
-async function readBoard(ctx) {
+async function readBoard(ctx: ScopeContext): Promise<BoardSnapshot> {
   const modeSetting = await ctx.settings.getSetting("view_mode");
-  const fallbackMode = modeSetting.setting && modeSetting.setting.text ? modeSetting.setting.text : "board";
+  const fallbackMode: ViewMode = modeSetting.setting?.text === "compact" ? "compact" : "board";
   const stored = await ctx.storage.getItem(STORAGE_KEY);
-  let legacy = null;
-  if (stored.found) {
+  let legacy: LegacyBoard | null = null;
+  if (stored.found && stored.value) {
     try {
-      legacy = JSON.parse(stored.value);
-    } catch {}
+      legacy = JSON.parse(stored.value) as LegacyBoard;
+    } catch {
+      legacy = null;
+    }
   }
-  const s = { viewMode: legacy?.viewMode || fallbackMode, cards: [] };
+  const viewMode: ViewMode = legacy?.viewMode === "compact"
+    ? "compact"
+    : (legacy?.viewMode === "board" ? "board" : fallbackMode);
+  const s: BoardSnapshot = { viewMode, cards: [] };
   const dbCards = await readCardsFromDB(ctx);
   if (dbCards.length > 0) {
     s.cards = dbCards;
   } else if (legacy && Array.isArray(legacy.cards) && legacy.cards.length > 0) {
     // One-time migration from v0.3.0 KV storage into synced SQLite table.
-    s.cards = legacy.cards;
+    s.cards = (legacy.cards as Record<string, unknown>[]).map((c, idx) => ({
+      id: String(c.id ?? `c${idx + 1}`),
+      pos: Number(c.pos) || idx + 1,
+      col: isColumnId(c.col) ? c.col : "todo",
+      title: String(c.title ?? ""),
+      priority: isPriority(c.priority) ? c.priority : "medium",
+      tag: String(c.tag ?? ""),
+      note: String(c.note ?? ""),
+      sessionId: String(c.sessionId ?? ""),
+    }));
     await saveBoard(s, ctx);
   } else if (!legacy || !legacy.seeded) {
     const anyRow = await ctx.db.query(`SELECT COUNT(*) AS n FROM ${CARDS_TABLE}`);
-    const totalRows = anyRow.rows && anyRow.rows[0] ? Number(anyRow.rows[0].n) : 0;
+    const totalRows = anyRow.rows?.[0] ? Number(anyRow.rows[0].n) : 0;
     if (totalRows === 0) {
       s.cards = defaultCards();
       await saveBoard(s, ctx);
@@ -141,12 +225,12 @@ async function readBoard(ctx) {
   return s;
 }
 
-async function load(s, ctx) {
+async function load(mako: Mako, s: BoardState, ctx: BlockContext): Promise<void> {
   Object.assign(s, await readBoard(ctx));
-  await refreshSessions(s);
+  await refreshSessions(mako, s);
 }
 
-function moveCard(s, cardId, targetCol, beforeCardId) {
+function moveCard(s: BoardSnapshot, cardId: string, targetCol: ColumnId, beforeCardId: string): boolean {
   const idx = s.cards.findIndex((c) => c.id === cardId);
   if (idx < 0) return false;
   if (beforeCardId && beforeCardId === cardId) return false;
@@ -163,17 +247,17 @@ function moveCard(s, cardId, targetCol, beforeCardId) {
   return true;
 }
 
-function sessionFor(s, sessionId) {
+function sessionFor(s: BoardState, sessionId: string): BoardSession | null {
   if (!sessionId) return null;
-  return (s.sessions || []).find((x) => x.id === sessionId) || null;
+  return s.sessions.find((x) => x.id === sessionId) ?? null;
 }
 
-function renderCard(s, ui, card) {
+function renderCard(s: BoardState, ui: Ui, card: Card): UiNode {
   const colIdx = COLUMNS.findIndex((c) => c.id === card.col);
   const selected = s.selectedId === card.id;
   const sess = sessionFor(s, card.sessionId);
 
-  const meta = [
+  const meta: UiNode[] = [
     ui.pill(card.priority, { tone: PRIORITY_TONES[card.priority] || "muted" }),
   ];
   if (card.tag) meta.push(ui.chip(card.tag));
@@ -181,7 +265,7 @@ function renderCard(s, ui, card) {
     meta.push(ui.pill(`${sess.name} · ${sess.status}`, { tone: STATUS_TONES[sess.status] || "muted" }));
   }
 
-  const body = [
+  const body: UiNode[] = [
     ui.row([
       ui.text(card.title, { weight: selected ? "semibold" : "medium" }).grow(),
       ui.icon("grip-vertical", { size: "small", tone: "faint" }),
@@ -195,7 +279,7 @@ function renderCard(s, ui, card) {
       placeholder: "Add notes or acceptance criteria…",
       onChange: ["saveNote", card.id],
     }));
-    const actions = [];
+    const actions: UiNode[] = [];
     if (colIdx > 0) {
       actions.push(ui.button("←", { key: "prev", onTap: ["step", card.id, -1] }));
     }
@@ -203,7 +287,7 @@ function renderCard(s, ui, card) {
       actions.push(ui.button("→", { key: "next", onTap: ["step", card.id, 1] }));
     }
     actions.push(ui.button("Priority", { key: "prio", onTap: ["cyclePriority", card.id] }));
-    if (s.sessions && s.sessions.length > 0) {
+    if (s.sessions.length > 0) {
       actions.push(ui.button("Send to agent", { key: "send", icon: "send", tone: "accent", onTap: ["dispatch", card.id] }));
     }
     actions.push(ui.button("Delete", { key: "del", icon: "trash-2", tone: "danger", onTap: ["remove", card.id] }));
@@ -222,9 +306,9 @@ function renderCard(s, ui, card) {
   });
 }
 
-function renderColumn(s, ui, col) {
+function renderColumn(s: BoardState, ui: Ui, col: ColumnDef): UiNode {
   const cards = s.cards.filter((c) => c.col === col.id);
-  const listItems = cards.length === 0
+  const listItems: UiNode[] = cards.length === 0
     ? [ui.text("Drop a card here", { key: "empty", size: "small", tone: "faint" })]
     : cards.map((card) => renderCard(s, ui, card));
 
@@ -245,11 +329,11 @@ function renderColumn(s, ui, col) {
   });
 }
 
-function render(s, ui, ctx) {
+function render(s: BoardState, ui: Ui, ctx: BlockContext): UiNode {
   const total = s.cards.length;
   const doneCount = s.cards.filter((c) => c.col === "done").length;
   const progress = total > 0 ? doneCount / total : 0;
-  const heading = ctx && ctx.projectName
+  const heading = ctx.projectName
     ? `Kanban · ${ctx.projectName} · ${doneCount}/${total} done`
     : `Kanban · ${doneCount}/${total} done`;
 
@@ -270,7 +354,7 @@ function render(s, ui, ctx) {
       onChange: ["setDraft"],
       onSubmit: ["addCard"],
     }),
-    ui.select(s.draftPriority, PRIORITIES, {
+    ui.select(s.draftPriority, [...PRIORITIES], {
       key: "draft-priority",
       onChange: ["setDraftPriority"],
     }),
@@ -282,18 +366,18 @@ function render(s, ui, ctx) {
     }),
   ], { key: "addbar", gap: 8 });
 
-  const rows = [header, ui.progress(progress, { key: "progress" }), addBar];
+  const rows: UiNode[] = [header, ui.progress(progress, { key: "progress" }), addBar];
   if (s.notice) {
     rows.push(ui.text(s.notice, { key: "notice", size: "small", tone: "accent" }));
   }
 
   if (s.viewMode === "compact") {
-    const activeCol = COLUMNS.find((c) => c.id === s.activeCol) || COLUMNS[0];
+    const activeCol = COLUMNS.find((c) => c.id === s.activeCol) ?? COLUMNS[0];
     const tabLabels = COLUMNS.map((c) => {
       const count = s.cards.filter((x) => x.col === c.id).length;
       return `${c.title} (${count})`;
     });
-    const activeLabel = tabLabels[COLUMNS.indexOf(activeCol)] || tabLabels[0];
+    const activeLabel = tabLabels[COLUMNS.indexOf(activeCol)] ?? tabLabels[0];
     rows.push(ui.tabs(activeLabel, tabLabels, { key: "col-tabs", onChange: ["pickColLabel"] }));
     rows.push(renderColumn(s, ui, activeCol));
   } else {
@@ -303,11 +387,9 @@ function render(s, ui, ctx) {
   return ui.column(rows, { gap: 10 });
 }
 
-export default {
-  activate(m) {
-    mako = m;
-
-    mako.blocks.register("board", {
+const plugin: Plugin = {
+  activate(mako) {
+    mako.blocks.register<BoardState>("board", {
       state: {
         cards: [],
         draft: "",
@@ -319,7 +401,7 @@ export default {
         notice: "",
       },
       refresh: 30,
-      subscribes: (s, ctx) => [
+      subscribes: (_s, ctx) => [
         { topic: "session.status", reload: true },
         { topic: "session.started", reload: true },
         { topic: "session.ended", reload: true },
@@ -327,9 +409,9 @@ export default {
       ],
       async onEvent(s, ctx, ev) {
         if (ev.topic === "db.synced") {
-          const rows = ev.payload?.rows || 0;
+          const rows = ev.payload.rows ?? 0;
           s.notice = `Synced ${rows} change${rows === 1 ? "" : "s"} from peer.`;
-        } else if (ev.topic === "session.status" && ev.payload?.status === "done") {
+        } else if (ev.topic === "session.status" && ev.payload.status === "done") {
           for (const card of s.cards) {
             if (card.sessionId === ev.session && card.col === "doing") {
               card.col = "review";
@@ -338,20 +420,21 @@ export default {
           }
         }
       },
-      load,
+      load: (s, ctx) => load(mako, s, ctx),
       render,
       on: {
-        setDraft(s, ctx, value) {
+        setDraft(s, _ctx, value: string) {
           s.draft = value;
         },
-        setDraftPriority(s, ctx, value) {
-          if (PRIORITIES.includes(value)) s.draftPriority = value;
+        setDraftPriority(s, _ctx, value: string) {
+          if (isPriority(value)) s.draftPriority = value;
         },
-        async addCard(s, ctx, text) {
+        async addCard(s, ctx, text?: string) {
           const title = String(text ?? s.draft).trim();
           if (!title) return;
-          const card = {
+          const card: Card = {
             id: nextCardId(s.cards),
+            pos: 0,
             col: s.viewMode === "compact" ? s.activeCol : "todo",
             title,
             priority: s.draftPriority || "medium",
@@ -369,11 +452,13 @@ export default {
           const vals = ctx.values;
           const title = String(vals.draft ?? s.draft ?? "").trim();
           if (!title) return;
-          const card = {
+          const rawPriority = vals["draft-priority"];
+          const card: Card = {
             id: nextCardId(s.cards),
+            pos: 0,
             col: s.viewMode === "compact" ? s.activeCol : "todo",
             title,
-            priority: vals["draft-priority"] || s.draftPriority || "medium",
+            priority: isPriority(rawPriority) ? rawPriority : (s.draftPriority || "medium"),
             tag: "",
             note: "",
             sessionId: "",
@@ -384,17 +469,17 @@ export default {
           await saveBoard(s, ctx);
           await mako.log.write({ level: "info", message: `added card ${card.id}: ${title}` });
         },
-        select(s, ctx, cardId) {
+        select(s, _ctx, cardId: string) {
           s.selectedId = s.selectedId === cardId ? "" : cardId;
           s.notice = "";
         },
-        async saveNote(s, ctx, cardId, note) {
+        async saveNote(s, ctx, cardId: string, note?: string) {
           const card = s.cards.find((c) => c.id === cardId);
           if (!card) return;
           card.note = String(note ?? "");
           await saveBoard(s, ctx);
         },
-        pickColLabel(s, ctx, label) {
+        pickColLabel(s, _ctx, label: string) {
           const col = COLUMNS.find((c) => String(label).startsWith(c.title));
           if (col) s.activeCol = col.id;
         },
@@ -402,8 +487,8 @@ export default {
           s.viewMode = s.viewMode === "compact" ? "board" : "compact";
           await saveBoard(s, ctx);
         },
-        async moveToColumn(s, ctx, colId, draggedId) {
-          if (!COLUMNS.some((c) => c.id === colId)) return;
+        async moveToColumn(s, ctx, colId: string, draggedId: string) {
+          if (!isColumnId(colId)) return;
           if (moveCard(s, draggedId, colId, "")) {
             const col = COLUMNS.find((c) => c.id === colId);
             s.notice = `Moved card to ${col ? col.title : colId}.`;
@@ -411,14 +496,14 @@ export default {
             await mako.log.write({ level: "info", message: `moved ${draggedId} -> ${colId}` });
           }
         },
-        async moveBefore(s, ctx, colId, beforeCardId, draggedId) {
-          if (!COLUMNS.some((c) => c.id === colId)) return;
+        async moveBefore(s, ctx, colId: string, beforeCardId: string, draggedId: string) {
+          if (!isColumnId(colId)) return;
           if (moveCard(s, draggedId, colId, beforeCardId)) {
             s.notice = "";
             await saveBoard(s, ctx);
           }
         },
-        async step(s, ctx, cardId, delta) {
+        async step(s, ctx, cardId: string, delta: number) {
           const card = s.cards.find((c) => c.id === cardId);
           if (!card) return;
           const idx = COLUMNS.findIndex((c) => c.id === card.col);
@@ -428,14 +513,14 @@ export default {
           s.notice = `Moved "${card.title}" to ${next.title}.`;
           await saveBoard(s, ctx);
         },
-        async cyclePriority(s, ctx, cardId) {
+        async cyclePriority(s, ctx, cardId: string) {
           const card = s.cards.find((c) => c.id === cardId);
           if (!card) return;
           const idx = PRIORITIES.indexOf(card.priority);
           card.priority = PRIORITIES[(idx + 1) % PRIORITIES.length];
           await saveBoard(s, ctx);
         },
-        async remove(s, ctx, cardId) {
+        async remove(s, ctx, cardId: string) {
           const idx = s.cards.findIndex((c) => c.id === cardId);
           if (idx < 0) return;
           const [removed] = s.cards.splice(idx, 1);
@@ -445,11 +530,11 @@ export default {
           await ctx.db.syncDelete(CARDS_TABLE, cardId);
           await saveBoard(s, ctx);
         },
-        async dispatch(s, ctx, cardId) {
+        async dispatch(s, ctx, cardId: string) {
           const card = s.cards.find((c) => c.id === cardId);
           if (!card) return;
-          await refreshSessions(s);
-          const target = s.sessions.find((x) => x.status === "idle") || s.sessions[0];
+          await refreshSessions(mako, s);
+          const target = s.sessions.find((x) => x.status === "idle") ?? s.sessions[0];
           if (!target) {
             s.notice = "No running agent session available on this node.";
             return;
@@ -467,7 +552,7 @@ export default {
 
     mako.commands.register("reset", async (ctx) => {
       const s = await readBoard(ctx);
-      const prevIds = (s.cards || []).map((c) => c.id);
+      const prevIds = s.cards.map((c) => c.id);
       const fresh = defaultCards();
       const freshIds = new Set(fresh.map((c) => c.id));
       await ensureSchema(ctx);
@@ -490,24 +575,25 @@ export default {
     // Project-scoped MCP tools exposed to running agents on this node.
     mako.tools.register("list_cards", async (args, ctx) => {
       const s = await readBoard(ctx);
-      const col = args && args.column ? String(args.column) : "";
+      const col = args?.column ? String(args.column) : "";
       const cards = col ? s.cards.filter((c) => c.col === col) : s.cards;
       return { project: ctx.projectName || ctx.projectId, columns: COLUMNS.map((c) => c.id), cards };
     });
 
     mako.tools.register("add_card", async (args, ctx) => {
       const s = await readBoard(ctx);
-      const title = String((args && args.title) || "").trim();
+      const title = String(args?.title ?? "").trim();
       if (!title) throw new Error("title is required");
-      const col = COLUMNS.some((c) => c.id === (args && args.column)) ? args.column : "todo";
-      const priority = PRIORITIES.includes(args && args.priority) ? args.priority : "medium";
-      const card = {
+      const col: ColumnId = isColumnId(args?.column) ? args.column : "todo";
+      const priority: Priority = isPriority(args?.priority) ? args.priority : "medium";
+      const card: Card = {
         id: nextCardId(s.cards),
+        pos: 0,
         col,
         title,
         priority,
-        tag: String((args && args.tag) || ""),
-        note: String((args && args.note) || ""),
+        tag: String(args?.tag ?? ""),
+        note: String(args?.note ?? ""),
         sessionId: "",
       };
       s.cards.unshift(card);
@@ -519,9 +605,9 @@ export default {
 
     mako.tools.register("move_card", async (args, ctx) => {
       const s = await readBoard(ctx);
-      const id = String((args && args.id) || "");
-      const col = String((args && args.column) || "");
-      if (!COLUMNS.some((c) => c.id === col)) {
+      const id = String(args?.id ?? "");
+      const col = String(args?.column ?? "");
+      if (!isColumnId(col)) {
         throw new Error(`unknown column ${col}`);
       }
       if (!moveCard(s, id, col, "")) {
@@ -534,3 +620,5 @@ export default {
     });
   },
 };
+
+export default plugin;

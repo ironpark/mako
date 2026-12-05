@@ -15,7 +15,7 @@ import (
 func loadOKFFiles(t *testing.T) map[string]string {
 	t.Helper()
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js", "lib/okf.js", "lib/i18n.js", "lib/retrieval.js"} {
+	for _, name := range []string{ManifestName, "main.ts", "lib/okf.ts", "lib/i18n.ts", "lib/retrieval.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/okf", name))
 		if err != nil {
 			t.Fatal(err)

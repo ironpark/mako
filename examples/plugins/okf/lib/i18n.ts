@@ -1,7 +1,9 @@
 // English (en) and Korean (ko) translations for the OKF Knowledge plugin.
 // Registered via mako.i18n.register(...) and resolved via ctx.t(key, params).
 
-export const OKF_MESSAGES = {
+import type { I18nMessages, Mako } from "@mako/plugin";
+
+export const OKF_MESSAGES: Record<string, I18nMessages> = {
   en: {
     tab: {
       browse: "Browse",
@@ -450,7 +452,7 @@ export const OKF_MESSAGES = {
   },
 };
 
-export function registerOKFi18n(mako) {
+export function registerOKFi18n(mako: Mako): void {
   if (mako && mako.i18n && typeof mako.i18n.register === "function") {
     mako.i18n.register(OKF_MESSAGES);
   }

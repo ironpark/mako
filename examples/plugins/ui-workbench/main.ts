@@ -7,40 +7,137 @@
 //   textarea (mono), table (sortable/striped/compact), card (header), progress (ring/spinner),
 //   tabs (pills/underline), text (heading/mono/caption), plus EN/KO localization.
 
-let mako;
+import type {
+  BlockContext,
+  CanvasCommand,
+  ChartSeries,
+  DiffLine,
+  GestureContext,
+  GraphEdge,
+  GraphNode,
+  I18nMessages,
+  KVItem,
+  LogLine,
+  Mako,
+  Plugin,
+  TimelineLane,
+  TimelineSpan,
+  Tone,
+  Ui,
+  UiNode,
+} from "@mako/plugin";
 
-const PRESETS = [
-  {
-    id: "diff-auth",
-    section: "diff",
-    titleKey: "preset.diffAuth.title",
-    subtitleKey: "preset.diffAuth.sub",
-    icon: "file-diff",
-    badge: "+24 -6",
-    tone: "accent",
-    diffFrom: "internal/auth/token.go (before)",
-    diffTo: "internal/auth/token.go (after)",
-    language: "go",
-    diffLines: [
-      { op: "@", text: "@@ -42,11 +42,18 @@ func VerifyBearer(ctx context.Context, raw string) (*Claims, error) {", oldLine: 42, newLine: 42 },
-      { op: " ", text: "\ttok := strings.TrimPrefix(raw, \"Bearer \")", oldLine: 43, newLine: 43 },
-      { op: "-", text: "\tif tok == \"\" {", oldLine: 44, newLine: 0 },
-      { op: "-", text: "\t\treturn nil, ErrUnauthorized", oldLine: 45, newLine: 0 },
-      { op: "+", text: "\tif tok == raw || strings.TrimSpace(tok) == \"\" {", oldLine: 0, newLine: 44 },
-      { op: "+", text: "\t\treturn nil, fmt.Errorf(\"%w: missing bearer prefix\", ErrUnauthorized)", oldLine: 0, newLine: 45 },
-      { op: " ", text: "\t}", oldLine: 46, newLine: 46 },
-      { op: " ", text: "\tclaims, err := parseJWT(tok)", oldLine: 47, newLine: 47 },
-      { op: " ", text: "\tif err != nil {", oldLine: 48, newLine: 48 },
-      { op: "-", text: "\t\treturn nil, err", oldLine: 49, newLine: 0 },
-      { op: "+", text: "\t\treturn nil, fmt.Errorf(\"verify token: %w\", err)", oldLine: 0, newLine: 49 },
-      { op: " ", text: "\t}", oldLine: 50, newLine: 50 },
-      { op: "+", text: "\tif claims.ExpiresAt.Before(time.Now().Add(-clockSkew)) {", oldLine: 0, newLine: 51 },
-      { op: "+", text: "\t\treturn nil, ErrTokenExpired", oldLine: 0, newLine: 52 },
-      { op: "+", text: "\t}", oldLine: 0, newLine: 53 },
-      { op: " ", text: "\treturn claims, nil", oldLine: 54, newLine: 54 },
-      { op: " ", text: "}", oldLine: 55, newLine: 55 },
-    ],
-    snippet: `// Strict Bearer prefix + clock skew check
+type SectionId = "diff" | "components" | "canvas" | "timeline" | "charts" | "graph" | "instance";
+type DiffMode = "unified" | "split";
+type TableStyle = "striped" | "compact";
+type CanvasScene = "architecture" | "pipeline";
+type GraphLayout = "force" | "hierarchy" | "radial";
+
+interface PresetBase {
+  readonly id: string;
+  readonly section: SectionId;
+  readonly titleKey: string;
+  readonly subtitleKey: string;
+  readonly icon: string;
+  readonly badge: string;
+  readonly tone: Tone;
+}
+
+interface DiffPreset extends PresetBase {
+  readonly diffFrom: string;
+  readonly diffTo: string;
+  readonly language: string;
+  readonly diffLines: readonly DiffLine[];
+  readonly snippet: string;
+}
+
+type Preset = PresetBase | DiffPreset;
+
+interface BenchRow {
+  readonly name: string;
+  readonly category: string;
+  readonly rev: number;
+  readonly latency: number;
+  readonly status: "Ready" | "Enhanced";
+}
+
+interface SavedComment {
+  id: string;
+  line: number;
+  text: string;
+}
+
+interface GraphPos {
+  x: number;
+  y: number;
+}
+
+interface ExplorerState {
+  query: string;
+  totalNotes: number;
+  tabCounter: number;
+}
+
+interface ViewerState {
+  initialized: boolean;
+  section: SectionId;
+  presetId: string;
+  diffMode: DiffMode;
+  alertDismissed: boolean;
+  selectedLine: number;
+  commentDraft: string;
+  commentSeq: number;
+  comments: SavedComment[];
+  sliderVal: number;
+  secretInput: string;
+  studioSubTab: string;
+  tableSort: string;
+  tableStyle: TableStyle;
+  showSkeletons: boolean;
+  kpiClicks: number;
+  scratchpad: string;
+  canvasScene: CanvasScene;
+  canvasSelected: string;
+  timelineSelected: string;
+  chartSelected: string;
+  graphLayout: GraphLayout;
+  graphSelected: string;
+  graphLastDoubleTap: string;
+  graphPositions: Record<string, GraphPos>;
+  selectedModel: string;
+}
+
+const DEFAULT_DIFF_PRESET: DiffPreset = {
+  id: "diff-auth",
+  section: "diff",
+  titleKey: "preset.diffAuth.title",
+  subtitleKey: "preset.diffAuth.sub",
+  icon: "file-diff",
+  badge: "+24 -6",
+  tone: "accent",
+  diffFrom: "internal/auth/token.go (before)",
+  diffTo: "internal/auth/token.go (after)",
+  language: "go",
+  diffLines: [
+    { op: "@", text: "@@ -42,11 +42,18 @@ func VerifyBearer(ctx context.Context, raw string) (*Claims, error) {", oldLine: 42, newLine: 42 },
+    { op: " ", text: "\ttok := strings.TrimPrefix(raw, \"Bearer \")", oldLine: 43, newLine: 43 },
+    { op: "-", text: "\tif tok == \"\" {", oldLine: 44, newLine: 0 },
+    { op: "-", text: "\t\treturn nil, ErrUnauthorized", oldLine: 45, newLine: 0 },
+    { op: "+", text: "\tif tok == raw || strings.TrimSpace(tok) == \"\" {", oldLine: 0, newLine: 44 },
+    { op: "+", text: "\t\treturn nil, fmt.Errorf(\"%w: missing bearer prefix\", ErrUnauthorized)", oldLine: 0, newLine: 45 },
+    { op: " ", text: "\t}", oldLine: 46, newLine: 46 },
+    { op: " ", text: "\tclaims, err := parseJWT(tok)", oldLine: 47, newLine: 47 },
+    { op: " ", text: "\tif err != nil {", oldLine: 48, newLine: 48 },
+    { op: "-", text: "\t\treturn nil, err", oldLine: 49, newLine: 0 },
+    { op: "+", text: "\t\treturn nil, fmt.Errorf(\"verify token: %w\", err)", oldLine: 0, newLine: 49 },
+    { op: " ", text: "\t}", oldLine: 50, newLine: 50 },
+    { op: "+", text: "\tif claims.ExpiresAt.Before(time.Now().Add(-clockSkew)) {", oldLine: 0, newLine: 51 },
+    { op: "+", text: "\t\treturn nil, ErrTokenExpired", oldLine: 0, newLine: 52 },
+    { op: "+", text: "\t}", oldLine: 0, newLine: 53 },
+    { op: " ", text: "\treturn claims, nil", oldLine: 54, newLine: 54 },
+    { op: " ", text: "}", oldLine: 55, newLine: 55 },
+  ],
+  snippet: `// Strict Bearer prefix + clock skew check
 func VerifyBearer(ctx context.Context, raw string) (*Claims, error) {
 \ttok := strings.TrimPrefix(raw, "Bearer ")
 \tif tok == raw || strings.TrimSpace(tok) == "" {
@@ -48,7 +145,10 @@ func VerifyBearer(ctx context.Context, raw string) (*Claims, error) {
 \t}
 \treturn verifyExpiry(tok, 30*time.Second)
 }`,
-  },
+};
+
+const PRESETS: readonly Preset[] = [
+  DEFAULT_DIFF_PRESET,
   {
     id: "studio-ui",
     section: "components",
@@ -132,7 +232,7 @@ if initFn := inst.GetFunc(w.store, "_initialize"); initFn != nil {
   },
 ];
 
-const BENCH_ROWS = [
+const BENCH_ROWS: readonly BenchRow[] = [
   { name: "ui.diff", category: "Display", rev: 49, latency: 1.4, status: "Ready" },
   { name: "ui.slider", category: "Input", rev: 49, latency: 0.6, status: "Ready" },
   { name: "ui.stat", category: "Metric", rev: 49, latency: 0.4, status: "Ready" },
@@ -142,7 +242,17 @@ const BENCH_ROWS = [
   { name: "ui.table", category: "Data", rev: 49, latency: 1.1, status: "Enhanced" },
 ];
 
-const I18N = {
+const SECTION_IDS: readonly SectionId[] = ["diff", "components", "canvas", "timeline", "charts", "graph", "instance"];
+
+function isSectionId(v: unknown): v is SectionId {
+  return typeof v === "string" && (SECTION_IDS as readonly string[]).includes(v);
+}
+
+function isDiffPreset(p: Preset): p is DiffPreset {
+  return "diffLines" in p && Array.isArray(p.diffLines);
+}
+
+const I18N: Record<string, I18nMessages> = {
   en: {
     "sidebar.title": "Workbench",
     "sidebar.search": "Filter demos…",
@@ -367,19 +477,19 @@ const I18N = {
 
 const MAX_GRAPH_COORD = 1e6;
 
-function utf8ByteLen(cp) {
+function utf8ByteLen(cp: number): number {
   if (cp <= 0x7f) return 1;
   if (cp <= 0x7ff) return 2;
   if (cp <= 0xffff) return 3;
   return 4;
 }
 
-function truncateUtf8(str, maxBytes) {
+function truncateUtf8(str: string, maxBytes: number): string {
   if (!str || maxBytes <= 0) return "";
   let total = 0;
   let out = "";
   for (const ch of str) {
-    const b = utf8ByteLen(ch.codePointAt(0));
+    const b = utf8ByteLen(ch.codePointAt(0) ?? 0);
     if (total + b > maxBytes) break;
     total += b;
     out += ch;
@@ -387,42 +497,41 @@ function truncateUtf8(str, maxBytes) {
   return out;
 }
 
-function sanitizeInlineText(s, maxBytes = 4096) {
+function sanitizeInlineText(s: unknown, maxBytes = 4096): string {
   const clean = String(s ?? "")
     .replace(/[\u200b-\u200d\ufeff]/g, "")
     .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g, " ");
   return truncateUtf8(clean, maxBytes);
 }
 
-function sanitizeMultilineText(s, maxBytes = 4096) {
+function sanitizeMultilineText(s: unknown, maxBytes = 4096): string {
   const clean = String(s ?? "")
     .replace(/[\u200b-\u200d\ufeff]/g, "")
     .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g, " ");
   return truncateUtf8(clean, maxBytes);
 }
 
-function sanitizeKey(s) {
+function sanitizeKey(s: unknown): string {
   const clean = String(s ?? "")
     .replace(/[/#\u200b-\u200d\ufeff\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\u2028\u2029]/g, "")
     .trim();
   return truncateUtf8(clean, 100);
 }
 
-function isValidGraphPos(v) {
-  return Boolean(
-    v &&
-    typeof v === "object" &&
-    !Array.isArray(v) &&
-    typeof v.x === "number" &&
-    typeof v.y === "number" &&
-    Number.isFinite(v.x) &&
-    Number.isFinite(v.y) &&
-    Math.abs(v.x) <= MAX_GRAPH_COORD &&
-    Math.abs(v.y) <= MAX_GRAPH_COORD
+function isValidGraphPos(v: unknown): v is GraphPos {
+  if (!v || typeof v !== "object" || Array.isArray(v)) return false;
+  const rec = v as Record<string, unknown>;
+  return (
+    typeof rec.x === "number" &&
+    typeof rec.y === "number" &&
+    Number.isFinite(rec.x) &&
+    Number.isFinite(rec.y) &&
+    Math.abs(rec.x) <= MAX_GRAPH_COORD &&
+    Math.abs(rec.y) <= MAX_GRAPH_COORD
   );
 }
 
-function maxCommentSeq(comments) {
+function maxCommentSeq(comments: readonly SavedComment[]): number {
   let maxSeq = 0;
   for (const c of comments) {
     if (!c || typeof c.id !== "string") continue;
@@ -437,13 +546,14 @@ function maxCommentSeq(comments) {
   return maxSeq;
 }
 
-function normalizeComments(parsed) {
+function normalizeComments(parsed: unknown): SavedComment[] {
   if (!Array.isArray(parsed)) return [];
-  const out = [];
-  const seen = new Set(["comment-draft"]);
+  const out: SavedComment[] = [];
+  const seen = new Set<string>(["comment-draft"]);
   let fallbackSeq = 1;
-  for (const c of parsed) {
-    if (!c || typeof c !== "object" || Array.isArray(c)) continue;
+  for (const raw of parsed) {
+    if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const c = raw as Record<string, unknown>;
     if (typeof c.line !== "number" || !Number.isFinite(c.line)) continue;
     const line = Math.floor(c.line);
     if (line < 1 || !Number.isSafeInteger(line)) continue;
@@ -465,22 +575,22 @@ function normalizeComments(parsed) {
   return out;
 }
 
-function findPreset(id) {
+function findPreset(id: unknown): Preset {
   return PRESETS.find((p) => p.id === id) || PRESETS[0];
 }
 
-async function loadSavedComments(ctx, key) {
+async function loadSavedComments(ctx: BlockContext, key: string): Promise<SavedComment[]> {
   try {
     const res = await ctx.storage.getItem(`comments:${key}`);
     if (res.found && res.value) {
-      const parsed = JSON.parse(res.value);
+      const parsed: unknown = JSON.parse(res.value);
       return normalizeComments(parsed);
     }
   } catch {}
   return [];
 }
 
-async function countAllNotes(ctx) {
+async function countAllNotes(ctx: BlockContext): Promise<number> {
   try {
     const res = await ctx.storage.listKeys("comments:");
     const keys = Array.isArray(res.keys) ? res.keys : [];
@@ -489,7 +599,7 @@ async function countAllNotes(ctx) {
       const item = await ctx.storage.getItem(k);
       if (item.found && item.value) {
         try {
-          const arr = JSON.parse(item.value);
+          const arr: unknown = JSON.parse(item.value);
           total += normalizeComments(arr).length;
         } catch {}
       }
@@ -500,7 +610,7 @@ async function countAllNotes(ctx) {
   }
 }
 
-function sortedBenchRows(sortExpr) {
+function sortedBenchRows(sortExpr: string): BenchRow[] {
   const [col, dir] = String(sortExpr || "Component:asc").split(":");
   const mul = dir === "desc" ? -1 : 1;
   const rows = [...BENCH_ROWS];
@@ -519,22 +629,21 @@ function sortedBenchRows(sortExpr) {
   return rows;
 }
 
-export default {
-  activate(m) {
-    mako = m;
+const plugin: Plugin = {
+  activate(mako: Mako) {
     mako.i18n.register(I18N);
 
     // 1. Left Sidebar Page block (slots = ["sidebar", "left", "right"])
-    mako.blocks.register("explorer", {
+    mako.blocks.register<ExplorerState>("explorer", {
       state: {
         query: "",
         totalNotes: 0,
         tabCounter: 1,
       },
-      async load(s, ctx) {
+      async load(s: ExplorerState, ctx: BlockContext) {
         s.totalNotes = await countAllNotes(ctx);
       },
-      render(s, ui, ctx) {
+      render(s: ExplorerState, ui: Ui, ctx: BlockContext): UiNode {
         const t = ctx.t;
         const q = (s.query || "").trim().toLowerCase();
         const filtered = PRESETS.filter((p) => {
@@ -609,7 +718,7 @@ export default {
           onSubmit: ["setQuery"],
         });
 
-        let listContent;
+        let listContent: UiNode;
         if (filtered.length === 0) {
           listContent = ui.empty(t("sidebar.emptyTitle"), [
             ui.button(t("sidebar.clearSearch"), {
@@ -662,13 +771,13 @@ export default {
         ], { fill: true, gap: 8 });
       },
       on: {
-        setQuery(s, ctx, val) {
+        setQuery(s: ExplorerState, _ctx: GestureContext, val: unknown) {
           s.query = String(val || "");
         },
-        async refresh(s, ctx) {
+        async refresh(s: ExplorerState, ctx: GestureContext) {
           s.totalNotes = await countAllNotes(ctx);
         },
-        async openPreset(s, ctx, presetId, preview) {
+        async openPreset(_s: ExplorerState, ctx: GestureContext, presetId: unknown, preview: unknown) {
           const p = findPreset(presetId);
           await ctx.window.openTab({
             block: "viewer",
@@ -679,7 +788,7 @@ export default {
             preview: Boolean(preview),
           });
         },
-        async openCustomInstance(s, ctx) {
+        async openCustomInstance(s: ExplorerState, ctx: GestureContext) {
           s.tabCounter = (s.tabCounter || 1) + 1;
           const key = `lab-${s.tabCounter}`;
           await ctx.window.openTab({
@@ -691,13 +800,13 @@ export default {
             preview: false,
           });
         },
-        async resetAll(s, ctx) {
+        async resetAll(s: ExplorerState, ctx: GestureContext) {
           try {
             const keys = await ctx.storage.listKeys("");
             for (const k of keys.keys || []) {
               await ctx.storage.deleteItem(k);
             }
-          } catch (_) {}
+          } catch {}
           s.query = "";
           s.totalNotes = 0;
           ctx.toast(ctx.t("toast.reset"));
@@ -706,8 +815,7 @@ export default {
     });
 
     // 2. Multi-Instance Custom Workspace Tab block (slots = ["tab"])
-    const SECTION_IDS = ["diff", "components", "canvas", "timeline", "charts", "graph", "instance"];
-    mako.blocks.register("viewer", {
+    mako.blocks.register<ViewerState>("viewer", {
       state: {
         initialized: false,
         section: "diff",
@@ -734,19 +842,23 @@ export default {
         graphSelected: "",
         graphLastDoubleTap: "",
         graphPositions: {},
+        selectedModel: "claude-sonnet-4",
       },
-      async load(s, ctx) {
-        const params = (ctx.tab && ctx.tab.params) || {};
+      async load(s: ViewerState, ctx: BlockContext) {
+        const params: Readonly<Record<string, unknown>> = (ctx.tab && ctx.tab.params) || {};
         if (!s.initialized) {
           s.initialized = true;
           if (params.preset) s.presetId = String(params.preset);
-          if (params.section) s.section = String(params.section);
+          if (params.section) {
+            const sec = String(params.section);
+            s.section = isSectionId(sec) ? sec : "diff";
+          }
           const dm = await ctx.settings.getSetting("default_diff_mode");
           if (dm.setting && dm.setting.text) s.diffMode = dm.setting.text === "split" ? "split" : "unified";
           const ts = await ctx.settings.getSetting("default_table_style");
           if (ts.setting && ts.setting.text) s.tableStyle = ts.setting.text === "compact" ? "compact" : "striped";
         }
-        if (!SECTION_IDS.includes(s.section)) {
+        if (!isSectionId(s.section)) {
           s.section = "diff";
         }
         const tabKey = (ctx.tab && ctx.tab.key) || "default";
@@ -756,16 +868,16 @@ export default {
         try {
           const note = await ctx.storage.getItem(`scratch:${tabKey}`);
           s.scratchpad = (note.found && typeof note.value === "string") ? sanitizeMultilineText(note.value, 4096) : "";
-        } catch (_) {
+        } catch {
           s.scratchpad = "";
         }
-        let loadedPositions = {};
+        const loadedPositions: Record<string, GraphPos> = {};
         try {
           const gp = await ctx.storage.getItem(`graph-pos:${tabKey}`);
           if (gp.found && gp.value) {
-            const parsed = JSON.parse(gp.value);
+            const parsed: unknown = JSON.parse(gp.value);
             if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-              for (const [k, v] of Object.entries(parsed)) {
+              for (const [k, v] of Object.entries(parsed as Record<string, unknown>)) {
                 if (k && isValidGraphPos(v)) {
                   loadedPositions[String(k)] = { x: v.x, y: v.y };
                 }
@@ -775,10 +887,10 @@ export default {
         } catch {}
         s.graphPositions = loadedPositions;
       },
-      render(s, ui, ctx) {
+      render(s: ViewerState, ui: Ui, ctx: BlockContext): UiNode {
         const t = ctx.t;
         const tabKey = (ctx.tab && ctx.tab.key) || "default";
-        const tabParams = (ctx.tab && ctx.tab.params) || {};
+        const tabParams: Readonly<Record<string, unknown>> = (ctx.tab && ctx.tab.params) || {};
         const preset = findPreset(s.presetId);
 
         const sectionLabels = [
@@ -819,7 +931,7 @@ export default {
           onChange: ["pickSection"],
         });
 
-        let body;
+        let body: UiNode;
         if (s.section === "diff") {
           body = renderDiffSection(s, ui, ctx, preset);
         } else if (s.section === "components") {
@@ -843,7 +955,7 @@ export default {
         ], { fill: true, gap: 10 });
       },
       on: {
-        pickSection(s, ctx, label) {
+        pickSection(s: ViewerState, ctx: GestureContext, label: unknown) {
           const t = ctx.t;
           if (label === t("tab.components")) s.section = "components";
           else if (label === t("tab.canvas")) s.section = "canvas";
@@ -853,23 +965,23 @@ export default {
           else if (label === t("tab.instance")) s.section = "instance";
           else s.section = "diff";
         },
-        setDiffMode(s, ctx, mode) {
+        setDiffMode(s: ViewerState, _ctx: GestureContext, mode: unknown) {
           s.diffMode = mode === "Split" ? "split" : "unified";
         },
-        dismissAlert(s, ctx) {
+        dismissAlert(s: ViewerState, _ctx: GestureContext) {
           s.alertDismissed = true;
         },
-        restoreAlert(s, ctx) {
+        restoreAlert(s: ViewerState, _ctx: GestureContext) {
           s.alertDismissed = false;
         },
-        selectLine(s, ctx, idx) {
+        selectLine(s: ViewerState, _ctx: GestureContext, idx: unknown) {
           const n = Number(idx);
           s.selectedLine = Number.isFinite(n) ? n : -1;
         },
-        setCommentDraft(s, ctx, val) {
+        setCommentDraft(s: ViewerState, _ctx: GestureContext, val: unknown) {
           s.commentDraft = sanitizeInlineText(val, 4096);
         },
-        async saveComment(s, ctx) {
+        async saveComment(s: ViewerState, ctx: GestureContext) {
           const vals = ctx.values;
           const text = sanitizeInlineText(vals["comment-draft"] ?? s.commentDraft ?? "", 4096).trim();
           if (!text) return;
@@ -886,62 +998,65 @@ export default {
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           try {
             await ctx.storage.setItem(`comments:${tabKey}:${s.presetId}`, JSON.stringify(s.comments));
-          } catch (_) {}
+          } catch {}
           mako.blocks.reload("explorer", "");
           ctx.toast(ctx.t("toast.saved"));
         },
-        async clearComments(s, ctx) {
+        async clearComments(s: ViewerState, ctx: GestureContext) {
           s.comments = [];
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           try {
             await ctx.storage.deleteItem(`comments:${tabKey}:${s.presetId}`);
-          } catch (_) {}
+          } catch {}
           mako.blocks.reload("explorer", "");
         },
-        setSlider(s, ctx, val) {
+        setSlider(s: ViewerState, _ctx: GestureContext, val: unknown) {
           const n = Number(val);
           if (Number.isFinite(n)) s.sliderVal = Math.max(0, Math.min(100, Math.round(n)));
         },
-        setSecret(s, ctx, val) {
+        setSecret(s: ViewerState, _ctx: GestureContext, val: unknown) {
           s.secretInput = String(val || "");
         },
-        pickStudioSubTab(s, ctx, val) {
+        setModel(s: ViewerState, _ctx: GestureContext, val: unknown) {
+          s.selectedModel = sanitizeInlineText(val || "claude-sonnet-4", 64) || "claude-sonnet-4";
+        },
+        pickStudioSubTab(s: ViewerState, _ctx: GestureContext, val: unknown) {
           s.studioSubTab = String(val || "Overview");
         },
-        sortTable(s, ctx, expr) {
+        sortTable(s: ViewerState, _ctx: GestureContext, expr: unknown) {
           s.tableSort = String(expr || "Component:asc");
         },
-        setTableStyle(s, ctx, style) {
+        setTableStyle(s: ViewerState, _ctx: GestureContext, style: unknown) {
           s.tableStyle = style === "compact" ? "compact" : "striped";
         },
-        toggleSkeletons(s, ctx, checked) {
+        toggleSkeletons(s: ViewerState, _ctx: GestureContext, checked: unknown) {
           s.showSkeletons = Boolean(checked);
         },
-        bumpKpi(s, ctx) {
+        bumpKpi(s: ViewerState, _ctx: GestureContext) {
           s.kpiClicks = (s.kpiClicks || 0) + 1;
         },
-        async pingEmpty(_state, ctx) {
+        async pingEmpty(_state: ViewerState, ctx: GestureContext) {
           ctx.toast(ctx.t("toast.emptyPing"));
         },
-        setScratchpad(s, ctx, val) {
+        setScratchpad(s: ViewerState, _ctx: GestureContext, val: unknown) {
           s.scratchpad = sanitizeMultilineText(val, 4096);
         },
-        async saveScratchpad(s, ctx) {
+        async saveScratchpad(s: ViewerState, ctx: GestureContext) {
           const vals = ctx.values;
           const text = sanitizeMultilineText(vals["scratch-input"] ?? s.scratchpad ?? "", 4096);
           s.scratchpad = text;
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           try {
             await ctx.storage.setItem(`scratch:${tabKey}`, text);
-          } catch (_) {}
+          } catch {}
           ctx.toast(ctx.t("toast.saved"));
         },
-        async copyTabKey(_state, ctx) {
+        async copyTabKey(_state: ViewerState, ctx: GestureContext) {
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           await ctx.window.copyText({ text: tabKey });
           ctx.toast(ctx.t("toast.copied"));
         },
-        async spawnSibling(_state, ctx) {
+        async spawnSibling(_state: ViewerState, ctx: GestureContext) {
           const key = `sibling-${Date.now() % 10000}`;
           await ctx.window.openTab({
             block: "viewer",
@@ -952,32 +1067,33 @@ export default {
             preview: false,
           });
         },
-        async closeSelf(_state, ctx) {
-          await ctx.window.closeTab({ block: "viewer", key: ctx.tab.key });
+        async closeSelf(_state: ViewerState, ctx: GestureContext) {
+          await ctx.window.closeTab({ block: "viewer", key: ctx.tab?.key });
         },
-        setCanvasScene(s, ctx, scene) {
+        setCanvasScene(s: ViewerState, _ctx: GestureContext, scene: unknown) {
           s.canvasScene = scene === "pipeline" ? "pipeline" : "architecture";
         },
-        selectCanvasHit(s, ctx, hitId) {
+        selectCanvasHit(s: ViewerState, _ctx: GestureContext, hitId: unknown) {
           s.canvasSelected = typeof hitId === "string" ? sanitizeInlineText(hitId, 128) : "";
         },
-        resetCanvasSelection(s, ctx) {
+        resetCanvasSelection(s: ViewerState, _ctx: GestureContext) {
           s.canvasSelected = "";
         },
-        selectTimelineSpan(s, ctx, spanId) {
+        selectTimelineSpan(s: ViewerState, _ctx: GestureContext, spanId: unknown) {
           s.timelineSelected = typeof spanId === "string" ? sanitizeInlineText(spanId, 128) : "";
         },
-        resetTimelineSelection(s, ctx) {
+        resetTimelineSelection(s: ViewerState, _ctx: GestureContext) {
           s.timelineSelected = "";
         },
-        selectChartDatum(s, ctx, chartKind, rawPayload) {
+        selectChartDatum(s: ViewerState, _ctx: GestureContext, chartKind: unknown, rawPayload: unknown) {
           const kind = sanitizeInlineText(chartKind || "chart", 32) || "chart";
           const raw = typeof rawPayload === "string"
             ? rawPayload
             : (rawPayload === undefined || rawPayload === null ? "" : String(rawPayload));
           try {
-            const obj = JSON.parse(raw);
-            if (obj && typeof obj === "object" && !Array.isArray(obj)) {
+            const parsed: unknown = JSON.parse(raw);
+            if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+              const obj = parsed as Record<string, unknown>;
               if (typeof obj.row === "number" && Number.isFinite(obj.row) && typeof obj.col === "number" && Number.isFinite(obj.col)) {
                 const ser = typeof obj.series === "string" && obj.series ? `${sanitizeInlineText(obj.series, 64)} / ` : "";
                 const lbl = typeof obj.label === "string" && obj.label ? sanitizeInlineText(obj.label, 64) : `col ${obj.col}`;
@@ -995,17 +1111,17 @@ export default {
           const safeRaw = sanitizeInlineText(raw, 180);
           s.chartSelected = safeRaw ? `${kind}: ${safeRaw}` : "";
         },
-        resetChartSelection(s, ctx) {
+        resetChartSelection(s: ViewerState, _ctx: GestureContext) {
           s.chartSelected = "";
         },
-        setGraphLayout(s, ctx, mode) {
+        setGraphLayout(s: ViewerState, _ctx: GestureContext, mode: unknown) {
           const m = String(mode || "");
           s.graphLayout = (m === "hierarchy" || m === "radial") ? m : "force";
         },
-        selectGraphNode(s, ctx, id) {
+        selectGraphNode(s: ViewerState, _ctx: GestureContext, id: unknown) {
           s.graphSelected = typeof id === "string" ? sanitizeInlineText(id, 128) : "";
         },
-        async doubleTapGraphNode(s, ctx, id) {
+        async doubleTapGraphNode(s: ViewerState, ctx: GestureContext, id: unknown) {
           const nid = typeof id === "string" ? sanitizeInlineText(id, 128) : "";
           s.graphSelected = nid;
           s.graphLastDoubleTap = nid;
@@ -1013,25 +1129,27 @@ export default {
             ctx.toast(ctx.t("graph.toastDoubleTap", { node: nid }));
           }
         },
-        async dropGraphNode(s, ctx, pos) {
-          if (!isValidGraphPos(pos) || typeof pos.id !== "string" || !pos.id) return;
+        async dropGraphNode(s: ViewerState, ctx: GestureContext, pos: unknown) {
+          if (!isValidGraphPos(pos)) return;
+          const id = (pos as unknown as Record<string, unknown>).id;
+          if (typeof id !== "string" || !id) return;
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
-          const next = { ...(s.graphPositions || {}), [pos.id]: { x: pos.x, y: pos.y } };
+          const next: Record<string, GraphPos> = { ...(s.graphPositions || {}), [id]: { x: pos.x, y: pos.y } };
           s.graphPositions = next;
           try {
             await ctx.storage.setItem(`graph-pos:${tabKey}`, JSON.stringify(next));
-          } catch (_) {}
+          } catch {}
         },
-        async resetGraphPositions(s, ctx) {
+        async resetGraphPositions(s: ViewerState, ctx: GestureContext) {
           const tabKey = (ctx.tab && ctx.tab.key) || "default";
           s.graphPositions = {};
           s.graphLastDoubleTap = "";
           s.graphSelected = "";
           try {
             await ctx.storage.deleteItem(`graph-pos:${tabKey}`);
-          } catch (_) {}
+          } catch {}
         },
-        async inspectGraphNodeFromMenu(s, ctx, arg) {
+        async inspectGraphNodeFromMenu(s: ViewerState, ctx: GestureContext, arg: unknown) {
           const nid = typeof arg === "string" ? sanitizeInlineText(arg, 128) : "";
           s.graphSelected = nid;
           if (nid) {
@@ -1041,7 +1159,7 @@ export default {
       },
     });
 
-    mako.commands.register("open-diff", async (ctx) => {
+    mako.commands.register("open-diff", async (ctx: GestureContext) => {
       const p = findPreset("diff-auth");
       await ctx.window.openTab({
         block: "viewer",
@@ -1053,7 +1171,7 @@ export default {
       });
     });
 
-    mako.commands.register("open-studio", async (ctx) => {
+    mako.commands.register("open-studio", async (ctx: GestureContext) => {
       const p = findPreset("studio-ui");
       await ctx.window.openTab({
         block: "viewer",
@@ -1065,13 +1183,14 @@ export default {
       });
     });
 
-    for (const [cmdId, presetId] of [
+    const labCommands: readonly [string, string][] = [
       ["open-canvas", "canvas-lab"],
       ["open-timeline", "timeline-lab"],
       ["open-charts", "charts-lab"],
       ["open-graph", "graph-lab"],
-    ]) {
-      mako.commands.register(cmdId, async (ctx) => {
+    ];
+    for (const [cmdId, presetId] of labCommands) {
+      mako.commands.register(cmdId, async (ctx: GestureContext) => {
         const p = findPreset(presetId);
         await ctx.window.openTab({
           block: "viewer",
@@ -1086,10 +1205,12 @@ export default {
   },
 };
 
-function renderDiffSection(s, ui, ctx, preset) {
+export default plugin;
+
+function renderDiffSection(s: ViewerState, ui: Ui, ctx: BlockContext, preset: Preset): UiNode {
   const t = ctx.t;
-  const diffPreset = preset.diffLines ? preset : PRESETS[0];
-  const children = [];
+  const diffPreset: DiffPreset = isDiffPreset(preset) ? preset : DEFAULT_DIFF_PRESET;
+  const children: UiNode[] = [];
 
   if (!s.alertDismissed) {
     children.push(ui.alert(t("diff.alertTitle"), {
@@ -1132,9 +1253,9 @@ function renderDiffSection(s, ui, ctx, preset) {
     ? t("diff.selectedLine", { line: s.selectedLine + 1 })
     : t("diff.noLine");
 
-  const commentRows = [];
+  const commentRows: UiNode[] = [];
   if (Array.isArray(s.comments) && s.comments.length > 0) {
-    const seenRowKeys = new Set(["comment-draft"]);
+    const seenRowKeys = new Set<string>(["comment-draft"]);
     for (let i = 0; i < s.comments.length; i++) {
       const c = s.comments[i];
       if (!c || typeof c !== "object" || Array.isArray(c) || typeof c.text !== "string") continue;
@@ -1213,7 +1334,7 @@ function renderDiffSection(s, ui, ctx, preset) {
   return ui.column(children, { key: "diff-sec", gap: 12 });
 }
 
-function renderStudioSection(s, ui, ctx) {
+function renderStudioSection(s: ViewerState, ui: Ui, ctx: BlockContext): UiNode {
   const t = ctx.t;
   const pillOpts = [t("studio.pill.overview"), t("studio.pill.alerts"), t("studio.pill.skeleton")];
   const curPill = pillOpts.includes(s.studioSubTab) ? s.studioSubTab : pillOpts[0];
@@ -1223,7 +1344,7 @@ function renderStudioSection(s, ui, ctx) {
       key: "kpi-1",
       icon: "rocket",
       tone: "accent",
-      placeholder: "+12% vs baseline",
+      description: "+12% vs baseline",
       badges: [{ text: "live", tone: "success", variant: "soft" }],
       onTap: ["bumpKpi"],
     }),
@@ -1231,14 +1352,14 @@ function renderStudioSection(s, ui, ctx) {
       key: "kpi-2",
       icon: "clock",
       tone: "success",
-      placeholder: "60 fps budget",
+      description: "60 fps budget",
       onTap: ["bumpKpi"],
     }),
     ui.stat(t("studio.kpi.health"), "32 MiB", {
       key: "kpi-3",
       icon: "shield-alert",
       tone: "warning",
-      placeholder: "QuickJS / Wasm cap",
+      description: "QuickJS / Wasm cap",
       onTap: ["bumpKpi"],
     }),
   ], { key: "studio-kpis", gap: 10 });
@@ -1249,25 +1370,25 @@ function renderStudioSection(s, ui, ctx) {
     onChange: ["pickStudioSubTab"],
   });
 
-  let panel;
+  let panel: UiNode;
   if (curPill === pillOpts[1]) {
     panel = ui.column([
       ui.alert("Soft Alert", [
         ui.button("OK", { key: "al-ok", size: "small", variant: "outline", onTap: ["pingEmpty"] }),
-      ], { key: "al-soft", variant: "soft", tone: "accent", icon: "info", placeholder: t("studio.alertSoft") }),
+      ], { key: "al-soft", variant: "soft", tone: "accent", icon: "info", description: t("studio.alertSoft") }),
       ui.alert("Outline Warning", {
         key: "al-outline",
         variant: "outline",
         tone: "warning",
         icon: "shield-alert",
-        placeholder: t("studio.alertOutline"),
+        description: t("studio.alertOutline"),
       }),
       ui.alert("Solid Highlight", {
         key: "al-solid",
         variant: "solid",
         tone: "success",
         icon: "circle-check",
-        placeholder: t("studio.alertSolid"),
+        description: t("studio.alertSolid"),
       }),
     ], { key: "alerts-panel", gap: 10 });
   } else if (curPill === pillOpts[2]) {
@@ -1300,7 +1421,7 @@ function renderStudioSection(s, ui, ctx) {
           key: "studio-empty",
           icon: "flask-conical",
           tone: "accent",
-          placeholder: t("studio.emptyDesc"),
+          description: t("studio.emptyDesc"),
         }),
       ]),
     ], { key: "skel-panel", gap: 10 });
@@ -1312,6 +1433,17 @@ function renderStudioSection(s, ui, ctx) {
       ui.text(`${r.latency.toFixed(1)}`, { variant: "mono", size: "small" }),
       ui.pill(r.status, { tone: r.status === "Ready" ? "success" : "accent", variant: "soft" }),
     ], { key: `tr-${r.name}` }));
+
+    const kvItems: KVItem[] = [
+      { key: "Model", value: s.selectedModel, mono: true, copyable: true, icon: "cpu" },
+      { key: "Protocol", value: "Rev 70", tone: "accent", icon: "sparkles" },
+      { key: "Throughput", value: `${42 + s.kpiClicks}/s`, tone: "success" },
+    ];
+    const demoLogs: LogLine[] = [
+      { id: "lg-1", ts: "11:00:01", prefix: "init", text: `mounted workbench (model=${s.selectedModel})`, tone: "muted" },
+      { id: "lg-2", ts: "11:00:02", prefix: "render", text: `table sort=${s.tableSort} style=${s.tableStyle}`, tone: "accent" },
+      { id: "lg-3", ts: "11:00:03", prefix: "ready", text: "virtualized log + kv + combobox active", tone: "success" },
+    ];
 
     panel = ui.column([
       ui.card([
@@ -1334,14 +1466,46 @@ function renderStudioSection(s, ui, ctx) {
             variant: "password",
             icon: "lock",
             placeholder: t("studio.passwordPlaceholder"),
+            debounceMs: 250,
             onChange: ["setSecret"],
           }),
+          ui.row([
+            ui.combobox(s.selectedModel, ["claude-sonnet-4", "claude-opus-4", "gemini-2.5-pro", "gpt-5"], {
+              key: "demo-model",
+              placeholder: "Select model…",
+              debounceMs: 150,
+              grow: 1,
+              onChange: ["setModel"],
+            }),
+            ui.button("Bump KPI", {
+              key: "kpi-shortcut",
+              icon: "zap",
+              variant: "outline",
+              size: "small",
+              tooltip: "Increment KPI counter",
+              shortcut: "mod+shift+k",
+              onTap: ["bumpKpi"],
+            }),
+          ], { gap: 8 }),
         ], { gap: 10 }),
       ], {
         key: "controls-card",
         text: t("studio.controlsTitle"),
         icon: "sliders-horizontal",
         badges: [{ text: `${s.sliderVal}%`, tone: "accent", variant: "mono" }],
+      }),
+      ui.kv(kvItems, {
+        key: "studio-kv",
+        text: "Runtime Metadata",
+        description: "Click the copy icon to copy values",
+        variant: "striped",
+      }),
+      ui.log(demoLogs, {
+        key: "studio-log",
+        caption: "Live Output",
+        description: "Virtualized rich-text log viewer",
+        variant: "follow",
+        maxHeight: 140,
       }),
       ui.card([
         ui.column([
@@ -1373,7 +1537,13 @@ function renderStudioSection(s, ui, ctx) {
   return ui.column([kpis, subTabs, panel], { key: "studio-sec", gap: 12 });
 }
 
-function renderInstanceSection(s, ui, ctx, tabKey, tabParams) {
+function renderInstanceSection(
+  s: ViewerState,
+  ui: Ui,
+  ctx: BlockContext,
+  tabKey: string,
+  tabParams: Readonly<Record<string, unknown>>,
+): UiNode {
   const t = ctx.t;
   const metaCode = JSON.stringify({
     tab: { key: tabKey, params: tabParams },
@@ -1415,7 +1585,7 @@ function renderInstanceSection(s, ui, ctx, tabKey, tabParams) {
   ], { key: "inst-sec", gap: 12 });
 }
 
-function buildCanvasCommands(scene) {
+function buildCanvasCommands(scene: CanvasScene): CanvasCommand[] {
   if (scene === "pipeline") {
     return [
       { op: "roundRect", x: 16, y: 16, w: 648, h: 248, r: 12, fillTone: "surface", strokeTone: "border", strokeWidth: 1.5, alpha: 0.9 },
@@ -1465,9 +1635,9 @@ function buildCanvasCommands(scene) {
   ];
 }
 
-function renderCanvasSection(s, ui, ctx) {
+function renderCanvasSection(s: ViewerState, ui: Ui, ctx: BlockContext): UiNode {
   const t = ctx.t;
-  const scene = s.canvasScene === "pipeline" ? "pipeline" : "architecture";
+  const scene: CanvasScene = s.canvasScene === "pipeline" ? "pipeline" : "architecture";
   const cmds = buildCanvasCommands(scene);
   const selectedHit = typeof s.canvasSelected === "string" ? sanitizeInlineText(s.canvasSelected, 128) : "";
 
@@ -1515,7 +1685,7 @@ function renderCanvasSection(s, ui, ctx) {
   ], { key: "canvas-sec", gap: 12 });
 }
 
-const TIMELINE_LANES = [
+const TIMELINE_LANES: readonly TimelineLane[] = [
   {
     id: "lane-orchestrator",
     label: "Orchestrator",
@@ -1543,7 +1713,7 @@ const TIMELINE_LANES = [
   },
 ];
 
-function findTimelineSpanInfo(spanId) {
+function findTimelineSpanInfo(spanId: string): { lane: string; span: TimelineSpan } | null {
   for (const lane of TIMELINE_LANES) {
     for (const sp of lane.spans) {
       if (sp.id === spanId) {
@@ -1554,7 +1724,7 @@ function findTimelineSpanInfo(spanId) {
   return null;
 }
 
-function renderTimelineSection(s, ui, ctx) {
+function renderTimelineSection(s: ViewerState, ui: Ui, ctx: BlockContext): UiNode {
   const t = ctx.t;
   const selectedId = typeof s.timelineSelected === "string" ? s.timelineSelected : "";
   const info = selectedId ? findTimelineSpanInfo(selectedId) : null;
@@ -1603,9 +1773,23 @@ function renderTimelineSection(s, ui, ctx) {
   ], { key: "timeline-sec", gap: 12 });
 }
 
-function renderChartsSection(s, ui, ctx) {
+function renderChartsSection(s: ViewerState, ui: Ui, ctx: BlockContext): UiNode {
   const t = ctx.t;
   const selectedChart = typeof s.chartSelected === "string" ? sanitizeInlineText(s.chartSelected, 256) : "";
+  const areaSeries: ChartSeries[] = [
+    { name: "Requests", tone: "accent", values: [18, 29, 24, 42, 38, 55] },
+    { name: "Cached", tone: "success", values: [8, 14, 15, 22, 25, 34] },
+  ];
+  const stackedSeries: ChartSeries[] = [
+    { name: "Pass", tone: "success", values: [12, 18, 15, 21] },
+    { name: "Warn", tone: "warning", values: [3, 2, 4, 1] },
+    { name: "Fail", tone: "danger", values: [1, 0, 2, 0] },
+  ];
+  const heatmapSeries: ChartSeries[] = [
+    { name: "Parser", tone: "accent", values: [12, 34, 68, 45, 19] },
+    { name: "Wasm", tone: "success", values: [28, 52, 74, 61, 33] },
+    { name: "GUI", tone: "warning", values: [15, 41, 88, 72, 26] },
+  ];
   return ui.column([
     ui.row([
       ui.text(t("charts.title"), { variant: "heading" }),
@@ -1618,10 +1802,7 @@ function renderChartsSection(s, ui, ctx) {
         onTap: ["resetChartSelection"],
       }),
     ], { key: "charts-head", gap: 8 }),
-    ui.chart("area", [
-      { name: "Requests", tone: "accent", values: [18, 29, 24, 42, 38, 55] },
-      { name: "Cached", tone: "success", values: [8, 14, 15, 22, 25, 34] },
-    ], {
+    ui.chart("area", areaSeries, {
       key: "chart-area",
       caption: t("charts.areaTitle"),
       labels: ["T1", "T2", "T3", "T4", "T5", "T6"],
@@ -1629,11 +1810,7 @@ function renderChartsSection(s, ui, ctx) {
       grow: 1,
       onChange: ["selectChartDatum", "area"],
     }),
-    ui.chart("stacked-bar", [
-      { name: "Pass", tone: "success", values: [12, 18, 15, 21] },
-      { name: "Warn", tone: "warning", values: [3, 2, 4, 1] },
-      { name: "Fail", tone: "danger", values: [1, 0, 2, 0] },
-    ], {
+    ui.chart("stacked-bar", stackedSeries, {
       key: "chart-stacked",
       caption: t("charts.stackedTitle"),
       labels: ["M1", "M2", "M3", "M4"],
@@ -1641,11 +1818,7 @@ function renderChartsSection(s, ui, ctx) {
       grow: 1,
       onChange: ["selectChartDatum", "stacked-bar"],
     }),
-    ui.chart("heatmap", [
-      { name: "Parser", tone: "accent", values: [12, 34, 68, 45, 19] },
-      { name: "Wasm", tone: "success", values: [28, 52, 74, 61, 33] },
-      { name: "GUI", tone: "warning", values: [15, 41, 88, 72, 26] },
-    ], {
+    ui.chart("heatmap", heatmapSeries, {
       key: "chart-heatmap",
       caption: t("charts.heatmapTitle"),
       labels: ["Mon", "Tue", "Wed", "Thu", "Fri"],
@@ -1670,10 +1843,13 @@ function renderChartsSection(s, ui, ctx) {
   ], { key: "charts-sec", gap: 12 });
 }
 
-function renderGraphSection(s, ui, ctx) {
+function renderGraphSection(s: ViewerState, ui: Ui, ctx: BlockContext): UiNode {
   const t = ctx.t;
-  const saved = (s.graphPositions && typeof s.graphPositions === "object" && !Array.isArray(s.graphPositions)) ? s.graphPositions : {};
-  const withSavedPos = (node) => {
+  const saved: Readonly<Record<string, GraphPos>> =
+    (s.graphPositions && typeof s.graphPositions === "object" && !Array.isArray(s.graphPositions))
+      ? s.graphPositions
+      : {};
+  const withSavedPos = (node: GraphNode): GraphNode => {
     const pos = saved[node.id];
     if (isValidGraphPos(pos)) {
       return { ...node, x: pos.x, y: pos.y, hasPos: true, pinned: true };
@@ -1681,7 +1857,7 @@ function renderGraphSection(s, ui, ctx) {
     return node;
   };
 
-  const nodes = [
+  const nodes: GraphNode[] = [
     withSavedPos({
       id: "wb-lead",
       label: "Lead Agent",
@@ -1740,7 +1916,7 @@ function renderGraphSection(s, ui, ctx) {
     }),
   ];
 
-  const edges = [
+  const edges: GraphEdge[] = [
     { from: "wb-lead", to: "wb-router", label: "route", tone: "accent", active: true, kind: "agentMessage" },
     { from: "wb-lead", to: "wb-explorer", label: "spawn", tone: "muted", kind: "parent" },
     { from: "wb-lead", to: "wb-impl", label: "assign", tone: "warning", active: true, kind: "agentMessage" },
@@ -1749,7 +1925,7 @@ function renderGraphSection(s, ui, ctx) {
 
   const validSelected = nodes.some((n) => n.id === s.graphSelected) ? s.graphSelected : "";
   const validDoubleTap = (typeof s.graphLastDoubleTap === "string" && nodes.some((n) => n.id === s.graphLastDoubleTap)) ? s.graphLastDoubleTap : "";
-  const layout = (s.graphLayout === "hierarchy" || s.graphLayout === "radial") ? s.graphLayout : "force";
+  const layout: GraphLayout = (s.graphLayout === "hierarchy" || s.graphLayout === "radial") ? s.graphLayout : "force";
   const pinnedCount = nodes.filter((n) => n.hasPos).length;
 
   return ui.column([

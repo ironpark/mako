@@ -4,10 +4,26 @@
 // provides a refined Revision 45 UI with overlay Reader/Editor, and supports
 // 2-stage decision-model-accelerated natural-language exploration (Ask).
 
+import type {
+  AgentProfile,
+  BlockContext,
+  DataStatsResponse,
+  GestureContext,
+  Job,
+  Mako,
+  Plugin,
+  PluginEvent,
+  ScopeContext,
+  ScrollOptions,
+  Tone,
+  TreeItemOptions,
+  Ui,
+  UiNode,
+  Variant,
+} from "@mako/plugin";
 import {
   DOC_STATUSES,
   DOC_TYPES,
-  FOLDERS,
   SPOOFING_RE,
   allDirPaths,
   buildFolderTree,
@@ -15,7 +31,10 @@ import {
   buildVaultAnalytics,
   buildVaultIndex,
   cutUtf8Bytes,
+  isDocStatus,
+  isDocType,
   isHiddenPath,
+  isVaultFolder,
   normalizeDocPath,
   parseDocument,
   parseTags,
@@ -35,6 +54,18 @@ import {
   truncateUtf8Bytes,
   typeIcon,
   utf8ByteLength,
+  type BrokenLinkEntry,
+  type DocRefEntry,
+  type DocStatus,
+  type DocType,
+  type FolderTreeDir,
+  type KnowledgeGraph,
+  type MissingGraphTarget,
+  type MissingMetaEntry,
+  type OkfDocument,
+  type VaultAnalytics,
+  type VaultFolder,
+  type VaultIndex,
 } from "./lib/okf.js";
 import { registerOKFi18n } from "./lib/i18n.js";
 import {
@@ -50,18 +81,266 @@ import {
   rankDocuments,
   selectContext,
   subgraphLines,
+  type AnswerConfidence,
+  type ConversationTurnInput,
+  type DecisionResponsePayload,
+  type NeighborDoc,
+  type PromptSourceItem,
+  type RankedCandidate,
+  type RetrievalIndex,
+  type ScoredCandidate,
 } from "./lib/retrieval.js";
 
-let mako;
+type VaultTab = "browse" | "tree" | "graph" | "health" | "ask";
+type EditorOrigin = VaultTab | "reader";
+type SortKey = "relevance" | "updated" | "title" | "linked";
+type StatusFilter = "all" | DocStatus;
+type TypeFilter = "All" | DocType | "Index";
+type Translator = ScopeContext["t"];
+
+interface DraftDoc {
+  originalPath: string;
+  path: string;
+  title: string;
+  type: DocType;
+  status: DocStatus;
+  description: string;
+  tags: string;
+  source: string;
+  verifiedBy: string;
+  body: string;
+  folder: string;
+}
+
+type DraftTextField =
+  | "originalPath"
+  | "path"
+  | "title"
+  | "description"
+  | "tags"
+  | "source"
+  | "verifiedBy"
+  | "body"
+  | "folder";
+
+const DRAFT_TEXT_FIELDS: readonly DraftTextField[] = [
+  "originalPath",
+  "path",
+  "title",
+  "description",
+  "tags",
+  "source",
+  "verifiedBy",
+  "body",
+  "folder",
+];
+
+interface AssignedAgent {
+  agent: string;
+  profile: string;
+  label: string;
+  assignedAt: string;
+}
+
+interface DecisionStatus {
+  available: boolean;
+  provider: string;
+  model: string;
+}
+
+type AskTurnPhase = "selecting" | "consent" | "answering" | "done" | "error" | "canceled";
+type RetrievalMode = "decision" | "local" | "all";
+
+interface SlimCandidate {
+  path: string;
+  local: number;
+  raw: number;
+  matched: string[];
+  snippet: string;
+}
+
+interface RetrievalRow {
+  path: string;
+  title: string;
+  local: number;
+  decision: number | null;
+  level: number | null;
+  levelLabel: string;
+  final: number;
+}
+
+interface TurnRetrieval {
+  mode: RetrievalMode;
+  provider: string;
+  model: string;
+  ms: number;
+  stage0Ms?: number;
+  total: number;
+  candidateCount: number;
+  candidates?: SlimCandidate[];
+  selected: RetrievalRow[];
+  entry: string;
+  needsMore: boolean;
+  notCovered: boolean;
+  fallbackReason: string;
+  subgraph: string;
+  rows: RetrievalRow[];
+}
+
+interface TurnAnswer {
+  markdown: string;
+  citations: string[];
+  confidence: AnswerConfidence;
+  followUps: string[];
+  missing: string[];
+  agentLabel: string;
+  ms: number;
+  truncated: boolean;
+}
+
+interface TurnError {
+  code: string;
+  message?: string;
+}
+
+interface TurnProjectInfo {
+  id: string;
+  root: string;
+  name: string;
+  locale: string;
+}
+
+interface AskTurn {
+  id: string;
+  q: string;
+  createdMs: number;
+  phase: AskTurnPhase;
+  project?: TurnProjectInfo;
+  pinned?: string[];
+  maxDocs?: number;
+  timeoutSec?: number;
+  decisionJobId?: string;
+  askJobId?: string;
+  retrieval: TurnRetrieval | null;
+  answer: TurnAnswer | null;
+  error: TurnError | null;
+}
+
+interface AskThread {
+  id: string;
+  title: string;
+  updatedMs: number;
+  turns: AskTurn[];
+}
+
+interface AskState {
+  agentsLoaded: boolean;
+  agents: AgentProfile[];
+  agentsError: string;
+  decision: DecisionStatus;
+  assigned: AssignedAgent | null;
+  showPicker: boolean;
+  showHistory: boolean;
+  threads: AskThread[];
+  activeThreadId: string;
+  inputSeq: number;
+  busy: boolean;
+  whyOpen: Record<string, boolean>;
+  pinnedPath: string;
+}
+
+interface AskHostState {
+  docs: OkfDocument[];
+  ask?: AskState;
+}
+
+interface VaultState {
+  tab: VaultTab;
+  readerFrom: VaultTab;
+  editorOpen: boolean;
+  editorFrom: EditorOrigin;
+  query: string;
+  typeFilter: TypeFilter;
+  statusFilter: StatusFilter;
+  sortBy: SortKey;
+  tagFilter: string;
+  showFilters: boolean;
+  selectedPath: string;
+  confirmDeletePath: string;
+  metaExpanded: boolean;
+  draft: DraftDoc | null;
+  docs: OkfDocument[];
+  dirs: string[];
+  collapsedDirs: Record<string, boolean>;
+  treeSelectedDir: string;
+  treeRecentOpen: boolean;
+  showNewFolder: boolean;
+  newFolderParent: string;
+  newFolderDraft: string;
+  graphFocusPath: string;
+  insightsOpen: boolean;
+  hasIndex: boolean;
+  totalLinks: number;
+  broken: BrokenLinkEntry[];
+  missingMeta: MissingMetaEntry[];
+  needsReview: DocRefEntry[];
+  orphans: DocRefEntry[];
+  issueCount: number;
+  usedBytes: number;
+  quotaBytes: number;
+  fileCount: number;
+  error: string;
+  ask: AskState;
+}
+
+interface JobTag {
+  s: string;
+  t: string;
+  u: string;
+}
+
+interface GraphViewContext {
+  analytics: VaultAnalytics;
+  byPath: Map<string, OkfDocument>;
+  graph: KnowledgeGraph;
+  focusId: string;
+  focusDoc: OkfDocument | null;
+  focusMissing: MissingGraphTarget | null;
+}
+
+interface AskSettings {
+  accelerate: boolean;
+  maxDocs: number;
+  timeoutSec: number;
+}
+
+interface FinalizeRetrievalOptions {
+  mode: RetrievalMode;
+  ranked: readonly ScoredCandidate[];
+  entry: string;
+  needsMore: boolean;
+  notCovered: boolean;
+  ms: number;
+  provider: string;
+  model: string;
+  fallbackReason: string;
+}
+
+interface RunAskOptions {
+  replaceTurnId?: string;
+  pinned?: readonly string[];
+}
+
+let mako!: Mako;
 
 setSearchRanker((filteredDocs, query) => {
   const idx = buildRetrievalIndex(filteredDocs);
   return rankDocuments(idx, filteredDocs, query, { limit: Math.max(filteredDocs.length, 1) });
 });
 
-const TYPE_FILTERS = ["All", ...DOC_TYPES, "Index"];
-const STATUS_FILTERS = ["all", ...DOC_STATUSES];
-const SORT_KEYS = ["relevance", "updated", "title", "linked"];
+const TYPE_FILTERS: readonly TypeFilter[] = ["All", ...DOC_TYPES, "Index"];
+const STATUS_FILTERS: readonly StatusFilter[] = ["all", ...DOC_STATUSES];
+const SORT_KEYS: readonly SortKey[] = ["relevance", "updated", "title", "linked"];
 
 const ASSISTANT_META_PATH = ".okf/assistant.json";
 const HISTORY_META_PATH = ".okf/ask-history.json";
@@ -77,9 +356,9 @@ const MAX_SUBGRAPH_BYTES = 4 * 1024;
 const MAX_KEY_BYTES = 128;
 
 // Per-scope cached BM25F retrieval index (invalidated automatically via docs signature).
-const indexCache = new Map();
+const indexCache = new Map<string, RetrievalIndex>();
 
-function getRetrievalIndex(scopeKey, docs) {
+function getRetrievalIndex(scopeKey: string, docs: readonly OkfDocument[]): RetrievalIndex {
   const sig = computeDocsSignature(docs);
   const cached = indexCache.get(scopeKey || "");
   if (cached && cached.sig === sig) return cached;
@@ -88,7 +367,14 @@ function getRetrievalIndex(scopeKey, docs) {
   return built;
 }
 
-function fnv1aHex(str) {
+function errorMessage(err: unknown): string {
+  if (err && typeof err === "object" && "message" in err && (err as { message?: unknown }).message) {
+    return String((err as { message?: unknown }).message);
+  }
+  return String(err);
+}
+
+function fnv1aHex(str: unknown): string {
   let h = 0x811c9dc5;
   const s = String(str ?? "");
   for (let i = 0; i < s.length; i++) {
@@ -98,7 +384,7 @@ function fnv1aHex(str) {
   return (h >>> 0).toString(16).padStart(8, "0");
 }
 
-function safeKey(prefix, raw) {
+function safeKey(prefix: string, raw: unknown): string {
   const pfx = stripSpoofing(String(prefix || "")).replace(/[\/#]+/g, "_");
   const orig = String(raw || "");
   const clean = stripSpoofing(orig.replace(/[\r\n\t]+/g, "_")).replace(/[\/#]+/g, "_");
@@ -119,9 +405,9 @@ function safeKey(prefix, raw) {
   return head ? `${pfx}-${head}-${hash8}` : `${pfx}-${hash8}`;
 }
 
-function makeKeyDeduper() {
-  const used = new Set();
-  return (prefix, raw) => {
+function makeKeyDeduper(): (prefix: string, raw: unknown) => string {
+  const used = new Set<string>();
+  return (prefix: string, raw: unknown): string => {
     const base = safeKey(prefix, raw);
     if (!used.has(base)) {
       used.add(base);
@@ -139,11 +425,11 @@ function makeKeyDeduper() {
   };
 }
 
-function cleanInline(raw) {
+function cleanInline(raw: unknown): string {
   return stripSpoofing(String(raw ?? "").replace(/[\r\n\t]+/g, " ")).trim();
 }
 
-function statusTone(status) {
+function statusTone(status: string): Tone {
   if (status === "active") return "success";
   if (status === "needs_review") return "warning";
   if (status === "deprecated") return "danger";
@@ -151,7 +437,7 @@ function statusTone(status) {
 }
 
 // typeTone intentionally avoids "accent" so tree active-row highlighting stays unambiguous.
-function typeTone(type) {
+function typeTone(type: string): Tone {
   if (type === "Decision") return "warning";
   if (type === "Procedure") return "success";
   if (type === "Architecture") return "muted";
@@ -160,26 +446,26 @@ function typeTone(type) {
   return "muted";
 }
 
-function labelType(t, type) {
+function labelType(t: Translator, type: string): string {
   const key = `type.${type}`;
   const res = t(key);
   return res === key ? String(type || "") : res;
 }
 
-function labelStatus(t, status) {
+function labelStatus(t: Translator, status: string): string {
   const key = `status.${status}`;
   const res = t(key);
   return res === key ? String(status || "") : res;
 }
 
-function labelSort(t, sortKey) {
+function labelSort(t: Translator, sortKey: SortKey): string {
   if (sortKey === "updated") return t("browse.sortUpdated");
   if (sortKey === "title") return t("browse.sortTitle");
   if (sortKey === "linked") return t("browse.sortLinked");
   return t("browse.sortRelevance");
 }
 
-function canonicalSort(value, t) {
+function canonicalSort(value: unknown, t: Translator): SortKey {
   const v = String(value || "").trim();
   for (const sk of SORT_KEYS) {
     if (v === sk || v === labelSort(t, sk)) return sk;
@@ -187,7 +473,7 @@ function canonicalSort(value, t) {
   return "relevance";
 }
 
-function canonicalTypeFilter(value, t) {
+function canonicalTypeFilter(value: unknown, t: Translator): TypeFilter {
   const v = String(value || "").trim();
   if (!v) return "All";
   for (const tp of TYPE_FILTERS) {
@@ -196,7 +482,7 @@ function canonicalTypeFilter(value, t) {
   return "All";
 }
 
-function canonicalDocType(value, t) {
+function canonicalDocType(value: unknown, t: Translator): DocType {
   const v = String(value || "").trim();
   for (const tp of DOC_TYPES) {
     if (v === tp || v === labelType(t, tp)) return tp;
@@ -204,7 +490,7 @@ function canonicalDocType(value, t) {
   return "Concept";
 }
 
-function canonicalDocStatus(value, t) {
+function canonicalDocStatus(value: unknown, t: Translator): DocStatus {
   const v = String(value || "").trim();
   for (const st of DOC_STATUSES) {
     if (v === st || v === labelStatus(t, st)) return st;
@@ -212,24 +498,24 @@ function canonicalDocStatus(value, t) {
   return "active";
 }
 
-function formatBytes(n) {
+function formatBytes(n: unknown): string {
   const v = Number(n) || 0;
   if (v < 1024) return `${v} B`;
   if (v < 1024 * 1024) return `${(v / 1024).toFixed(1)} KB`;
   return `${(v / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function formatPct(ratio) {
+function formatPct(ratio: unknown): string {
   const pct = Math.round(Math.max(0, Math.min(1, Number(ratio) || 0)) * 100);
   return `${pct}%`;
 }
 
-function formatScore(v) {
+function formatScore(v: number | null | undefined): string {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return "—";
   return Number(v).toFixed(2);
 }
 
-function formatRelTime(t, ms) {
+function formatRelTime(t: Translator, ms: number): string {
   const diffSec = Math.max(0, Math.floor((Date.now() - (Number(ms) || 0)) / 1000));
   if (diffSec < 60) return t("ask.justNow");
   const mins = Math.floor(diffSec / 60);
@@ -239,7 +525,7 @@ function formatRelTime(t, ms) {
   return t("ask.daysAgo", { n: Math.floor(hrs / 24) });
 }
 
-function normalizeDirPath(raw) {
+function normalizeDirPath(raw: unknown): string {
   return String(raw || "")
     .trim()
     .replace(/\\/g, "/")
@@ -250,31 +536,31 @@ function normalizeDirPath(raw) {
     .join("/");
 }
 
-function isAskableQuery(q) {
+function isAskableQuery(q: unknown): boolean {
   const s = String(q || "").trim();
   if (!s) return false;
   if (s.endsWith("?")) return true;
   return s.split(/\s+/).filter(Boolean).length >= 3;
 }
 
-function clampNumber(v, min, max, fallback) {
+function clampNumber(v: unknown, min: number, max: number, fallback: number): number {
   const n = Number(v);
   if (!Number.isFinite(n)) return fallback;
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
-async function shouldAutoIndex(ctx) {
+async function shouldAutoIndex(ctx: ScopeContext): Promise<boolean> {
   const res = await ctx.settings.getSetting("auto_index");
   return res?.setting ? Boolean(res.setting.flag) : true;
 }
 
-async function defaultFolder(ctx) {
+async function defaultFolder(ctx: ScopeContext): Promise<VaultFolder> {
   const res = await ctx.settings.getSetting("default_folder");
   const v = res?.setting?.text || "concepts";
-  return FOLDERS.includes(v) ? v : "concepts";
+  return isVaultFolder(v) ? v : "concepts";
 }
 
-async function getAskSettings(ctx) {
+async function getAskSettings(ctx: ScopeContext): Promise<AskSettings> {
   let accelerate = true;
   let maxDocs = 5;
   let timeoutSec = 120;
@@ -293,7 +579,7 @@ async function getAskSettings(ctx) {
   return { accelerate, maxDocs, timeoutSec };
 }
 
-function defaultAskState() {
+function defaultAskState(): AskState {
   return {
     agentsLoaded: false,
     agents: [],
@@ -311,18 +597,18 @@ function defaultAskState() {
   };
 }
 
-function ensureAskState(s) {
+function ensureAskState(s: AskHostState): AskState {
   if (!s.ask || typeof s.ask !== "object") {
     s.ask = defaultAskState();
   }
   return s.ask;
 }
 
-function isActiveTurnPhase(phase) {
+function isActiveTurnPhase(phase: string): boolean {
   return phase === "selecting" || phase === "consent" || phase === "answering";
 }
 
-function recomputeAskBusy(ask) {
+function recomputeAskBusy(ask: AskState | null | undefined): boolean {
   if (!ask || typeof ask !== "object") return false;
   const busy = Array.isArray(ask.threads) && ask.threads.some(
     (th) => Array.isArray(th.turns) && th.turns.some((u) => isActiveTurnPhase(u.phase)),
@@ -331,10 +617,13 @@ function recomputeAskBusy(ask) {
   return busy;
 }
 
-async function loadVaultDocs(ctx, bootstrap = false) {
+async function loadVaultDocs(
+  ctx: ScopeContext,
+  bootstrap = false,
+): Promise<{ index: VaultIndex; stats: DataStatsResponse; dirs: string[] }> {
   let listed = await ctx.datafs.list("", { recursive: true });
   let entries = listed.entries || [];
-  let mdEntries = entries.filter((e) => !e.dir && !isHiddenPath(e.path) && e.path.endsWith(".md"));
+  let mdEntries = entries.filter((e) => !e.dir && Boolean(e.path) && !isHiddenPath(e.path) && (e.path || "").endsWith(".md"));
 
   if (bootstrap && mdEntries.length === 0) {
     const overview = starterOverviewMarkdown(ctx.projectName);
@@ -344,28 +633,32 @@ async function loadVaultDocs(ctx, bootstrap = false) {
     await ctx.datafs.write("index.md", indexMd);
     listed = await ctx.datafs.list("", { recursive: true });
     entries = listed.entries || [];
-    mdEntries = entries.filter((e) => !e.dir && !isHiddenPath(e.path) && e.path.endsWith(".md"));
+    mdEntries = entries.filter((e) => !e.dir && Boolean(e.path) && !isHiddenPath(e.path) && (e.path || "").endsWith(".md"));
   }
 
-  const dirs = entries.filter((e) => e.dir && !isHiddenPath(e.path)).map((e) => e.path);
-  const docs = [];
+  const dirs = entries
+    .filter((e) => e.dir && Boolean(e.path) && !isHiddenPath(e.path))
+    .map((e) => e.path || "");
+  const docs: OkfDocument[] = [];
   for (const entry of mdEntries) {
-    const file = await ctx.datafs.read(entry.path);
+    const entryPath = entry.path || "";
+    if (!entryPath) continue;
+    const file = await ctx.datafs.read(entryPath);
     if (!file.found || file.binary) continue;
-    docs.push(parseDocument(entry.path, file.text || "", file.size || entry.size || 0, file.modifiedMs || entry.modifiedMs || 0));
+    docs.push(parseDocument(entryPath, file.text || "", file.size || entry.size || 0, file.modifiedMs || entry.modifiedMs || 0));
   }
   const index = buildVaultIndex(docs);
   const stats = await ctx.datafs.stats();
   return { index, stats, dirs };
 }
 
-async function loadAskMeta(s, ctx) {
+async function loadAskMeta(s: AskHostState, ctx: ScopeContext): Promise<void> {
   const ask = ensureAskState(s);
   // Read persisted assistant assignment from .okf/assistant.json (datafs only — no decision/agents calls in load).
   try {
     const f = await ctx.datafs.read(ASSISTANT_META_PATH);
     if (f?.found && f.text) {
-      const parsed = JSON.parse(f.text);
+      const parsed = JSON.parse(f.text) as Partial<AssignedAgent> | null;
       if (parsed && typeof parsed.agent === "string" && parsed.agent.trim()) {
         ask.assigned = {
           agent: parsed.agent.trim(),
@@ -381,20 +674,20 @@ async function loadAskMeta(s, ctx) {
   try {
     const h = await ctx.datafs.read(HISTORY_META_PATH);
     if (h?.found && h.text) {
-      const parsed = JSON.parse(h.text);
+      const parsed = JSON.parse(h.text) as { threads?: AskThread[] } | null;
       if (parsed && Array.isArray(parsed.threads)) {
-        const sanitized = parsed.threads.slice(0, MAX_THREADS).map((th) => ({
+        const sanitized: AskThread[] = parsed.threads.slice(0, MAX_THREADS).map((th) => ({
           id: String(th.id || ""),
           title: String(th.title || ""),
           updatedMs: Number(th.updatedMs || 0),
-          turns: (Array.isArray(th.turns) ? th.turns : []).slice(-MAX_TURNS_PER_THREAD).map((u) => {
+          turns: (Array.isArray(th.turns) ? th.turns : []).slice(-MAX_TURNS_PER_THREAD).map((u): AskTurn => {
             // Older history recorded interrupted turns without a resumable job.
             if (isActiveTurnPhase(u.phase) && !(u.askJobId || u.decisionJobId)) {
               return { ...u, phase: "error", error: { code: "interrupted", message: "" } };
             }
             return u;
           }),
-        })).filter((th) => th.id);
+        })).filter((th) => Boolean(th.id));
         ask.threads = sanitized;
         recomputeAskBusy(ask);
         if (ask.activeThreadId && !ask.threads.some((th) => th.id === ask.activeThreadId)) {
@@ -405,7 +698,7 @@ async function loadAskMeta(s, ctx) {
   } catch {}
 }
 
-function serializeThreadsForStorage(threads) {
+function serializeThreadsForStorage(threads: readonly AskThread[]): string {
   const out = (threads || []).slice(0, MAX_THREADS).map((th) => ({
     id: th.id,
     title: th.title,
@@ -429,7 +722,7 @@ function serializeThreadsForStorage(threads) {
             rows: u.retrieval.rows || [],
           }
         : null;
-      let ans = null;
+      let ans: TurnAnswer | null = null;
       if (u.answer) {
         const rawMd = String(u.answer.markdown || "");
         const mdCut = utf8ByteLength(rawMd) > MAX_ANSWER_BYTES;
@@ -462,7 +755,7 @@ function serializeThreadsForStorage(threads) {
   return JSON.stringify({ version: 1, threads: out });
 }
 
-async function persistAskHistory(scopeKey, threads) {
+async function persistAskHistory(scopeKey: string, threads: readonly AskThread[]): Promise<void> {
   try {
     await mako.datafs.writeData({
       path: HISTORY_META_PATH,
@@ -473,11 +766,16 @@ async function persistAskHistory(scopeKey, threads) {
   } catch {}
 }
 
-async function mergeTurnIntoPersistedHistory(scopeKey, threadId, turnId, mutateFn) {
+async function mergeTurnIntoPersistedHistory(
+  scopeKey: string,
+  threadId: string,
+  turnId: string,
+  mutateFn: (turn: AskTurn) => void,
+): Promise<void> {
   try {
     const res = await mako.datafs.readData({ path: HISTORY_META_PATH, scope: scopeKey || "" });
     if (!res?.found || !res.text) return;
-    const data = JSON.parse(res.text);
+    const data = JSON.parse(res.text) as { threads?: AskThread[] } | null;
     if (!data || !Array.isArray(data.threads)) return;
     const th = data.threads.find((x) => x.id === threadId);
     if (!th || !Array.isArray(th.turns)) return;
@@ -494,7 +792,7 @@ async function mergeTurnIntoPersistedHistory(scopeKey, threadId, turnId, mutateF
   } catch {}
 }
 
-async function ensureAskLoaded(s, ctx, force = false) {
+async function ensureAskLoaded(s: VaultState, ctx: BlockContext, force = false): Promise<void> {
   const ask = ensureAskState(s);
   if (ask.agentsLoaded && !force) return;
   const t = ctx.t;
@@ -516,28 +814,32 @@ async function ensureAskLoaded(s, ctx, force = false) {
     ask.agentsError = "";
     // Sync label/availability if an agent was already assigned.
     if (ask.assigned) {
+      const assigned = ask.assigned;
       const match = ask.agents.find(
-        (a) => a.agent === ask.assigned.agent && String(a.profile || "") === String(ask.assigned.profile || ""),
+        (a) => a.agent === assigned.agent && String(a.profile || "") === String(assigned.profile || ""),
       );
       if (match) {
-        ask.assigned.label = match.label || ask.assigned.label;
+        assigned.label = match.label || assigned.label;
       }
     }
   } catch (err) {
     ask.agents = [];
-    ask.agentsError = (err && err.message) ? String(err.message) : t("ask.err.unavailable");
+    ask.agentsError =
+      err && typeof err === "object" && "message" in err && (err as { message?: unknown }).message
+        ? String((err as { message?: unknown }).message)
+        : t("ask.err.unavailable");
   }
   ask.agentsLoaded = true;
 }
 
-async function syncIndexFile(ctx) {
+async function syncIndexFile(ctx: ScopeContext): Promise<void> {
   if (!(await shouldAutoIndex(ctx))) return;
   const { index } = await loadVaultDocs(ctx, false);
   const md = rebuildIndexMarkdown(ctx.projectName, index.docs);
   await ctx.datafs.write("index.md", md);
 }
 
-async function refreshState(s, ctx, bootstrap = false) {
+async function refreshState(s: VaultState, ctx: ScopeContext, bootstrap = false): Promise<void> {
   const { index, stats, dirs } = await loadVaultDocs(ctx, bootstrap);
   s.docs = index.docs;
   s.dirs = dirs;
@@ -560,7 +862,7 @@ async function refreshState(s, ctx, bootstrap = false) {
   s.error = "";
 }
 
-function emptyDraft(folder = "concepts", presetPath = "", presetTitle = "") {
+function emptyDraft(folder = "concepts", presetPath = "", presetTitle = ""): DraftDoc {
   return {
     originalPath: "",
     path: presetPath,
@@ -576,13 +878,13 @@ function emptyDraft(folder = "concepts", presetPath = "", presetTitle = "") {
   };
 }
 
-function draftFromDoc(doc) {
+function draftFromDoc(doc: OkfDocument): DraftDoc {
   return {
     originalPath: doc.path,
     path: doc.path,
     title: doc.title,
-    type: DOC_TYPES.includes(doc.type) ? doc.type : "Concept",
-    status: DOC_STATUSES.includes(doc.status) ? doc.status : "active",
+    type: isDocType(doc.type) ? doc.type : "Concept",
+    status: isDocStatus(doc.status) ? doc.status : "active",
     description: doc.description || "",
     tags: (doc.tags || []).join(", "),
     source: doc.source || "",
@@ -592,13 +894,13 @@ function draftFromDoc(doc) {
   };
 }
 
-function makeTag(scopeKey, threadId, turnId) {
+function makeTag(scopeKey: string, threadId: string, turnId: string): string {
   return JSON.stringify({ s: String(scopeKey || ""), t: String(threadId || ""), u: String(turnId || "") });
 }
 
-function parseTag(raw) {
+function parseTag(raw: unknown): JobTag | null {
   try {
-    const obj = JSON.parse(String(raw || ""));
+    const obj = JSON.parse(String(raw || "")) as { s?: unknown; t?: unknown; u?: unknown } | null;
     if (obj && typeof obj === "object" && typeof obj.t === "string" && typeof obj.u === "string") {
       return { s: String(obj.s || ""), t: obj.t, u: obj.u };
     }
@@ -606,7 +908,7 @@ function parseTag(raw) {
   return null;
 }
 
-function locateTurn(s, tag) {
+function locateTurn(s: AskHostState | null, tag: JobTag): { thread: AskThread; turn: AskTurn } | null {
   if (!s || !s.ask || !Array.isArray(s.ask.threads)) return null;
   const thread = s.ask.threads.find((th) => th.id === tag.t);
   if (!thread || !Array.isArray(thread.turns)) return null;
@@ -615,8 +917,10 @@ function locateTurn(s, tag) {
   return { thread, turn };
 }
 
-function formatConversationSummary(prevTurns) {
-  const completed = (prevTurns || []).filter((u) => u.phase === "done" && u.answer?.markdown).slice(-2);
+function formatConversationSummary(prevTurns: readonly AskTurn[]): string {
+  const completed = (prevTurns || [])
+    .filter((u): u is AskTurn & { answer: TurnAnswer } => u.phase === "done" && Boolean(u.answer?.markdown))
+    .slice(-2);
   if (completed.length === 0) return "";
   return completed
     .map((u, i) => `Q${i + 1}: ${u.q}\nA${i + 1}: ${String(u.answer.markdown || "").slice(0, 600)}`)
@@ -624,16 +928,16 @@ function formatConversationSummary(prevTurns) {
     .slice(0, 1500);
 }
 
-function buildConversationForAgent(prevTurns) {
+function buildConversationForAgent(prevTurns: readonly AskTurn[]): ConversationTurnInput[] {
   return (prevTurns || [])
-    .filter((u) => u.phase === "done" && u.answer?.markdown)
+    .filter((u): u is AskTurn & { answer: TurnAnswer } => u.phase === "done" && Boolean(u.answer?.markdown))
     .slice(-3)
     .map((u) => ({ q: u.q, a: u.answer.markdown }));
 }
 
-function hydrateCandidates(docs, slimCandidates) {
+function hydrateCandidates(docs: readonly OkfDocument[], slimCandidates?: readonly SlimCandidate[]): RankedCandidate[] {
   const byPath = new Map((docs || []).map((d) => [d.path, d]));
-  const out = [];
+  const out: RankedCandidate[] = [];
   for (const c of slimCandidates || []) {
     const doc = byPath.get(c.path);
     if (!doc) continue;
@@ -650,10 +954,10 @@ function hydrateCandidates(docs, slimCandidates) {
   return out;
 }
 
-function finalizeRetrievalSelection(s, turn, opts) {
+function finalizeRetrievalSelection(s: AskHostState, turn: AskTurn, opts: FinalizeRetrievalOptions): void {
   const { mode, ranked, entry, needsMore, notCovered, ms, provider, model, fallbackReason } = opts;
   const byPath = new Map((s.docs || []).map((d) => [d.path, d]));
-  let selected;
+  let selected: ScoredCandidate[];
   if (mode === "all") {
     selected = ranked.slice(0, turn.maxDocs || 5);
   } else {
@@ -710,7 +1014,7 @@ function finalizeRetrievalSelection(s, turn, opts) {
   };
 }
 
-async function startAgentForTurn(s, scopeKey, thread, turn) {
+async function startAgentForTurn(s: AskHostState, scopeKey: string, thread: AskThread, turn: AskTurn): Promise<void> {
   const ask = ensureAskState(s);
   if (!ask.assigned) {
     turn.phase = "error";
@@ -720,16 +1024,16 @@ async function startAgentForTurn(s, scopeKey, thread, turn) {
   }
 
   const byPath = new Map((s.docs || []).map((d) => [d.path, d]));
-  const ret = turn.retrieval || {};
-  const selectedItems = Array.isArray(ret.selected) ? ret.selected : [];
+  const ret = turn.retrieval;
+  const selectedItems = Array.isArray(ret?.selected) ? ret.selected : [];
   const selectedPaths = selectedItems.map((x) => x.path);
-  const entryPath = ret.entry || selectedPaths[0] || "";
+  const entryPath = ret?.entry || selectedPaths[0] || "";
 
   const outlineDocs = [...(s.docs || [])].sort((a, b) => a.path.localeCompare(b.path));
   const outline = outlineDocs.slice(0, 150).map((d) => `${d.path} — ${d.title} · ${d.type}`);
 
-  const sources = [];
-  if (ret.notCovered) {
+  const sources: PromptSourceItem[] = [];
+  if (ret?.notCovered) {
     // Outline + top 3 centrality docs only (no full sources).
   } else {
     for (const item of selectedItems) {
@@ -745,14 +1049,14 @@ async function startAgentForTurn(s, scopeKey, thread, turn) {
   }
 
   const focusPaths = [entryPath, ...selectedPaths.filter((p) => p !== entryPath)].filter(Boolean).slice(0, 3);
-  let neighbors;
-  if (ret.notCovered) {
+  let neighbors: NeighborDoc[];
+  if (ret?.notCovered) {
     neighbors = [...(s.docs || [])]
       .sort((a, b) => ((b.links?.length || 0) + (b.backlinks?.length || 0)) - ((a.links?.length || 0) + (a.backlinks?.length || 0)) || a.path.localeCompare(b.path))
       .slice(0, 3)
-      .map((doc) => ({ path: doc.path, doc, relation: "hub" }));
+      .map((doc) => ({ path: doc.path, doc, relation: "hub" as const }));
   } else {
-    neighbors = expandNeighbors(selectedPaths, s.docs, ret.needsMore ? 10 : 6, focusPaths);
+    neighbors = expandNeighbors(selectedPaths, s.docs, ret?.needsMore ? 10 : 6, focusPaths);
   }
 
   const ascii = entryPath && s.docs.length > 0 ? renderAsciiGraph(s.docs, entryPath, "focus") : "";
@@ -769,7 +1073,7 @@ async function startAgentForTurn(s, scopeKey, thread, turn) {
     neighbors,
     conversation: buildConversationForAgent(prevTurns),
     query: turn.q,
-    notCovered: Boolean(ret.notCovered),
+    notCovered: Boolean(ret?.notCovered),
   });
 
   const tag = makeTag(scopeKey, thread.id, turn.id);
@@ -788,43 +1092,49 @@ async function startAgentForTurn(s, scopeKey, thread, turn) {
       title,
       tag,
     });
-    turn.askJobId = res.jobId;
+    turn.askJobId = res.jobId || "";
     turn.phase = "answering";
     const { job } = await mako.jobs.get(turn.askJobId);
     if (job?.status === "pending-approval") turn.phase = "consent";
   } catch (err) {
     turn.phase = "error";
-    turn.error = { code: err instanceof mako.Error ? err.code : "failed", message: String(err.message || err) };
+    turn.error = { code: err instanceof mako.Error ? err.code : "failed", message: errorMessage(err) };
   }
   recomputeAskBusy(ask);
 }
 
 // A turn owns one retrieval job followed by one agent job. Check both the
 // tag and the job ID so a late result cannot change a canceled or retried turn.
-async function handleAskJob(s, job, tag) {
+async function handleAskJob(s: AskHostState | null, job: Job, tag: JobTag): Promise<void> {
   const loc = locateTurn(s, tag);
   if (job.kind === "decision") {
-    if (!loc || loc.turn.phase !== "selecting" || job.jobId !== loc.turn.decisionJobId) return;
+    if (!s || !loc || loc.turn.phase !== "selecting" || job.jobId !== loc.turn.decisionJobId) return;
     if (job.status !== "completed" && job.status !== "failed") return;
+    const ask = ensureAskState(s);
     const { thread, turn } = loc;
     const cands = hydrateCandidates(s.docs, turn.retrieval?.candidates);
     if (job.status === "completed") {
-      const result = job.result.value;
-      let parsed = {};
+      const result = job.result?.kind === "decision" ? job.result.value : undefined;
+      let parsed: DecisionResponsePayload = {};
       try {
-        parsed = JSON.parse(result.responseJson || "{}") || {};
+        const rawParsed: unknown = JSON.parse(result?.responseJson || "{}");
+        if (rawParsed && typeof rawParsed === "object" && !Array.isArray(rawParsed)) {
+          parsed = rawParsed as DecisionResponsePayload;
+        }
       } catch {}
       const applied = applyDecision(cands, parsed);
       finalizeRetrievalSelection(s, turn, {
         mode: "decision", ...applied,
-        ms: (result.elapsedMs || 0) + (turn.retrieval?.stage0Ms || 0),
-        provider: parsed.provider || s.ask.decision.provider,
-        model: parsed.model || s.ask.decision.model,
+        ms: (result?.elapsedMs || 0) + (turn.retrieval?.stage0Ms || 0),
+        provider: parsed.provider || ask.decision.provider,
+        model: parsed.model || ask.decision.model,
         fallbackReason: "",
       });
     } else {
-      if (job.error?.code === "unavailable") s.ask.decision.available = false;
-      const ranked = cands.map((c) => ({ ...c, decision: null, level: null, levelLabel: "", final: c.local }));
+      if (job.error?.code === "unavailable") ask.decision.available = false;
+      const ranked: ScoredCandidate[] = cands.map((c) => ({
+        ...c, decision: null, level: null, levelLabel: "", final: c.local,
+      }));
       finalizeRetrievalSelection(s, turn, {
         mode: "local", ranked, entry: ranked[0]?.path || "", needsMore: false, notCovered: false,
         ms: turn.retrieval?.stage0Ms || 0, provider: "", model: "",
@@ -832,62 +1142,63 @@ async function handleAskJob(s, job, tag) {
       });
     }
     await startAgentForTurn(s, tag.s, thread, turn);
-    await persistAskHistory(tag.s, s.ask.threads);
+    await persistAskHistory(tag.s, ask.threads);
     return;
   }
 
   if (job.kind !== "agent-ask") return;
   if (loc && (job.jobId !== loc.turn.askJobId || !["consent", "answering"].includes(loc.turn.phase))) return;
   if (job.status === "running") {
-    if (loc && loc.turn.phase === "consent") {
+    if (s && loc && loc.turn.phase === "consent") {
       loc.turn.phase = "answering";
-      await persistAskHistory(tag.s, s.ask.threads);
+      await persistAskHistory(tag.s, ensureAskState(s).threads);
     }
     return;
   }
   if (job.status !== "completed" && job.status !== "failed") return;
-  let answer = null;
+  let answer: TurnAnswer | null = null;
   if (job.status === "completed") {
-    const result = job.result.value;
-    const parsed = parseAgentAnswer(result.output || "");
+    const result = job.result?.kind === "agent-ask" ? job.result.value : undefined;
+    const parsed = parseAgentAnswer(result?.output || "");
     const raw = String(parsed.answer || "");
-    const citations = loc
-      ? [...new Set(parsed.citations.map((ref) => resolveDocLink(s.docs, "", ref)).filter(Boolean))]
+    const citations: string[] = loc && s
+      ? [...new Set(parsed.citations.map((ref) => resolveDocLink(s.docs, "", ref)).filter((p): p is string => Boolean(p)))]
       : parsed.citations;
     answer = {
       markdown: cutUtf8Bytes(raw, MAX_ANSWER_BYTES),
       citations, confidence: parsed.confidence, followUps: parsed.followUps, missing: parsed.missing,
-      agentLabel: s?.ask?.assigned?.label || "", ms: result.elapsedMs || 0,
-      truncated: Boolean(result.truncated) || utf8ByteLength(raw) > MAX_ANSWER_BYTES,
+      agentLabel: s?.ask?.assigned?.label || "", ms: result?.elapsedMs || 0,
+      truncated: Boolean(result?.truncated) || utf8ByteLength(raw) > MAX_ANSWER_BYTES,
     };
   }
-  function finish(turn) {
+  function finish(turn: AskTurn): void {
     if (!isActiveTurnPhase(turn.phase) || turn.askJobId !== job.jobId) return;
     turn.answer = answer;
-    turn.error = answer ? null : job.error;
+    turn.error = answer ? null : (job.error ?? null);
     if (answer) turn.phase = "done";
     else turn.phase = job.error?.code === "canceled" ? "canceled" : "error";
     if (turn.retrieval) turn.retrieval.candidates = [];
   }
-  if (loc) {
+  if (s && loc) {
     finish(loc.turn);
     loc.thread.updatedMs = Date.now();
-    recomputeAskBusy(s.ask);
-    await persistAskHistory(tag.s, s.ask.threads);
+    const ask = ensureAskState(s);
+    recomputeAskBusy(ask);
+    await persistAskHistory(tag.s, ask.threads);
   } else {
     await mergeTurnIntoPersistedHistory(tag.s, tag.t, tag.u, finish);
   }
 }
 
 // A tab can remount after the host has routed its job to the plugin.
-async function restoreAskJob(s, ctx) {
+async function restoreAskJob(s: VaultState, ctx: BlockContext): Promise<void> {
   const ask = ensureAskState(s);
   for (const thread of ask.threads) {
     for (const turn of thread.turns) {
       if (!isActiveTurnPhase(turn.phase)) continue;
       const id = turn.phase === "selecting" ? turn.decisionJobId : turn.askJobId;
       try {
-        const { job } = await mako.jobs.get(id);
+        const { job } = await mako.jobs.get(id || "");
         if (job) await handleAskJob(s, job, { s: ctx.scopeKey, t: thread.id, u: turn.id });
       } catch (err) {
         if (!(err instanceof mako.Error) || err.code !== "not-found") throw err;
@@ -900,7 +1211,12 @@ async function restoreAskJob(s, ctx) {
   }
 }
 
-async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
+async function runAskQuestion(
+  s: VaultState,
+  ctx: BlockContext,
+  rawQuestion: unknown,
+  opts: RunAskOptions = {},
+): Promise<void> {
   const ask = ensureAskState(s);
   recomputeAskBusy(ask);
   const q = String(rawQuestion || "").trim();
@@ -935,7 +1251,25 @@ async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
   ask.pinnedPath = "";
   ask.showHistory = false;
 
-  const turn = {
+  const initialRetrieval: TurnRetrieval = {
+    mode: "local",
+    provider: "",
+    model: "",
+    ms: 0,
+    stage0Ms: 0,
+    total: (s.docs || []).length,
+    candidateCount: 0,
+    candidates: [],
+    selected: [],
+    entry: "",
+    needsMore: false,
+    notCovered: false,
+    fallbackReason: "",
+    subgraph: "",
+    rows: [],
+  };
+
+  const turn: AskTurn = {
     id: `u${Date.now().toString(36)}${Math.floor(Math.random() * 10000).toString(36)}`,
     q,
     createdMs: Date.now(),
@@ -951,23 +1285,7 @@ async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
     timeoutSec: settings.timeoutSec,
     decisionJobId: "",
     askJobId: "",
-    retrieval: {
-      mode: "local",
-      provider: "",
-      model: "",
-      ms: 0,
-      stage0Ms: 0,
-      total: (s.docs || []).length,
-      candidateCount: 0,
-      candidates: [],
-      selected: [],
-      entry: "",
-      needsMore: false,
-      notCovered: false,
-      fallbackReason: "",
-      subgraph: "",
-      rows: [],
-    },
+    retrieval: initialRetrieval,
     answer: null,
     error: null,
   };
@@ -984,7 +1302,7 @@ async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
   const prevTurn = thread.turns.length >= 2 ? thread.turns[thread.turns.length - 2] : null;
   const effectiveQuery = prevTurn ? `${q} ${prevTurn.q}` : q;
   const idx = getRetrievalIndex(ctx.scopeKey, s.docs || []);
-  let cands = rankDocuments(idx, s.docs || [], effectiveQuery, { limit: 12, pinned });
+  const cands = rankDocuments(idx, s.docs || [], effectiveQuery, { limit: 12, pinned });
 
   if (cands.length < 3 && (s.docs || []).length > cands.length) {
     const have = new Set(cands.map((c) => c.path));
@@ -1005,9 +1323,9 @@ async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
   }
 
   const stage0Ms = Date.now() - t0;
-  turn.retrieval.stage0Ms = stage0Ms;
-  turn.retrieval.candidateCount = cands.length;
-  turn.retrieval.candidates = cands.map((c) => ({
+  initialRetrieval.stage0Ms = stage0Ms;
+  initialRetrieval.candidateCount = cands.length;
+  initialRetrieval.candidates = cands.map((c) => ({
     path: c.path,
     local: c.local,
     raw: c.raw,
@@ -1023,21 +1341,21 @@ async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
     const tag = makeTag(ctx.scopeKey, thread.id, turn.id);
     try {
       const sub = await mako.decision.submit(req, { tag, timeoutMs: 20000 });
-      turn.decisionJobId = sub.jobId;
+      turn.decisionJobId = sub.jobId || "";
       await persistAskHistory(ctx.scopeKey, ask.threads);
       return;
     } catch (err) {
-      const msg = err?.message ? String(err.message) : String(err);
+      const msg = errorMessage(err);
       if (err instanceof mako.Error && err.code === "unavailable") {
         ask.decision.available = false;
       }
-      turn.retrieval.fallbackReason = msg;
+      initialRetrieval.fallbackReason = msg;
     }
   }
 
   // Direct Stage 2 with local ranking or whole-vault mode.
-  const mode = smallVault ? "all" : "local";
-  const ranked = cands.map((c) => ({
+  const mode: RetrievalMode = smallVault ? "all" : "local";
+  const ranked: ScoredCandidate[] = cands.map((c) => ({
     ...c,
     decision: null,
     level: null,
@@ -1053,14 +1371,14 @@ async function runAskQuestion(s, ctx, rawQuestion, opts = {}) {
     ms: stage0Ms,
     provider: "",
     model: "",
-    fallbackReason: turn.retrieval.fallbackReason,
+    fallbackReason: initialRetrieval.fallbackReason,
   });
   await startAgentForTurn(s, ctx.scopeKey, thread, turn);
   await persistAskHistory(ctx.scopeKey, ask.threads);
 }
 
-function generateSuggestedQuestions(docs, t) {
-  const out = [];
+function generateSuggestedQuestions(docs: readonly OkfDocument[], t: Translator): string[] {
+  const out: string[] = [];
   const list = docs || [];
   if (list.length === 0) return out;
   const nonIndex = list.filter((d) => d.path !== "index.md");
@@ -1081,7 +1399,7 @@ function generateSuggestedQuestions(docs, t) {
     out.push(t("ask.suggest.review"));
   }
   // 4. Most populated folder
-  const folderCounts = new Map();
+  const folderCounts = new Map<string, number>();
   for (const d of nonIndex) {
     if (d.path.includes("/")) {
       const f = d.path.split("/")[0];
@@ -1105,7 +1423,7 @@ function generateSuggestedQuestions(docs, t) {
 
 // --- Rendering ---
 
-function renderTopBar(s, ui, t, activeTab, tabOptions) {
+function renderTopBar(_s: VaultState, ui: Ui, t: Translator, activeTab: string, tabOptions: string[]): UiNode {
   return ui.row([
     ui.tabs(activeTab, tabOptions, { key: "main-tabs", grow: 1, onChange: ["setTab"] }),
     ui.button(t("action.new"), {
@@ -1119,8 +1437,8 @@ function renderTopBar(s, ui, t, activeTab, tabOptions) {
   ], { key: "topbar", gap: 6 });
 }
 
-function renderStatusBar(s, ui, t) {
-  const items = [
+function renderStatusBar(s: VaultState, ui: Ui, t: Translator): UiNode {
+  const items: UiNode[] = [
     ui.text(t("topbar.summary", { docs: s.docs.length, size: formatBytes(s.usedBytes) }), {
       size: "small",
       tone: "faint",
@@ -1152,18 +1470,18 @@ function renderStatusBar(s, ui, t) {
   return ui.row(items, { key: "statusbar", gap: 6 });
 }
 
-function renderKpiCard(ui, key, label, value, tone = "accent") {
+function renderKpiCard(ui: Ui, key: string, label: string, value: string | number, tone: Tone = "accent"): UiNode {
   return ui.card([
     ui.text(label, { size: "small", tone: "muted" }),
     ui.text(String(value), { size: "large", weight: "semibold", tone }),
   ], { key, variant: "soft", gap: 2 });
 }
 
-function renderBrowseBar(s, ui, t) {
+function renderBrowseBar(s: VaultState, ui: Ui, t: Translator): UiNode {
   const typeFilterOptions = TYPE_FILTERS.map((tp) => labelType(t, tp));
   const sortOptions = SORT_KEYS.map((sk) => labelSort(t, sk));
 
-  const rows = [
+  const rows: UiNode[] = [
     ui.row([
       ui.input(s.query, {
         key: "search",
@@ -1206,7 +1524,7 @@ function renderBrowseBar(s, ui, t) {
       ], { key: "browse-filter-panel", gap: 6 }),
     );
   } else {
-    const activeChips = [];
+    const activeChips: UiNode[] = [];
     if (s.typeFilter && s.typeFilter !== "All") {
       activeChips.push(
         ui.chip(labelType(t, s.typeFilter), {
@@ -1257,7 +1575,7 @@ function renderBrowseBar(s, ui, t) {
   return ui.column(rows, { key: "browse-bar", gap: 6 });
 }
 
-function renderBrowseBody(s, ui, t) {
+function renderBrowseBody(s: VaultState, ui: Ui, t: Translator): UiNode[] {
   let results = searchDocuments(s.docs, s.query, s.typeFilter === "All" ? "" : s.typeFilter, s.tagFilter);
   if (s.statusFilter && s.statusFilter !== "all") {
     results = results.filter(({ doc }) => doc.status === s.statusFilter);
@@ -1280,7 +1598,7 @@ function renderBrowseBody(s, ui, t) {
     );
   }
 
-  const children = [];
+  const children: UiNode[] = [];
 
   if (isAskableQuery(s.query)) {
     children.push(
@@ -1295,7 +1613,7 @@ function renderBrowseBody(s, ui, t) {
   }
 
   if (results.length === 0) {
-    const emptyActions = [
+    const emptyActions: UiNode[] = [
       ui.button(t("action.createDoc"), {
         key: "empty-new",
         icon: "plus",
@@ -1329,7 +1647,7 @@ function renderBrowseBody(s, ui, t) {
   const docKey = makeKeyDeduper();
   children.push(
     ui.list(results, ({ doc, snippet }) => {
-      const titleRow = [
+      const titleRow: UiNode[] = [
         ui.icon(typeIcon(doc.type), { tone: typeTone(doc.type), size: "small" }),
         ui.text(truncateUtf8Bytes(cleanInline(doc.title), 512), { weight: "semibold", grow: 1 }),
       ];
@@ -1337,13 +1655,13 @@ function renderBrowseBody(s, ui, t) {
         titleRow.push(ui.pill(labelStatus(t, doc.status), { variant: "soft", tone: statusTone(doc.status) }));
       }
 
-      const cardChildren = [ui.row(titleRow, { gap: 6 })];
+      const cardChildren: UiNode[] = [ui.row(titleRow, { gap: 6 })];
       const cleanSnippet = truncateUtf8Bytes(stripMarkdownForSnippet(snippet), 400);
       if (cleanSnippet) {
         cardChildren.push(ui.text(cleanSnippet, { size: "small", tone: "muted" }));
       }
 
-      const metaRow = [ui.text(truncateUtf8Bytes(cleanInline(doc.path), 512), { size: "small", tone: "faint", grow: 1 })];
+      const metaRow: UiNode[] = [ui.text(truncateUtf8Bytes(cleanInline(doc.path), 512), { size: "small", tone: "faint", grow: 1 })];
       if (doc.links.length > 0 || doc.backlinks.length > 0) {
         metaRow.push(ui.text(`↙${doc.backlinks.length} ↗${doc.links.length}`, { size: "small", tone: "faint" }));
       }
@@ -1375,8 +1693,8 @@ function renderBrowseBody(s, ui, t) {
   return children;
 }
 
-function buildTreeItems(node, s, ui, t) {
-  const items = [];
+function buildTreeItems(node: FolderTreeDir, s: VaultState, ui: Ui, t: Translator): UiNode[] {
+  const items: UiNode[] = [];
   const itemKey = makeKeyDeduper();
   for (const dir of node.dirs) {
     const isCollapsed = Boolean(s.collapsedDirs && s.collapsedDirs[dir.path]);
@@ -1402,7 +1720,7 @@ function buildTreeItems(node, s, ui, t) {
     const badge = doc.status !== "active"
       ? labelStatus(t, doc.status)
       : (doc.backlinks.length > 0 ? `↙${doc.backlinks.length}` : "");
-    const itemOpts = {
+    const itemOpts: TreeItemOptions = {
       key: itemKey("tdoc", doc.path),
       value: truncateUtf8Bytes(cleanInline(badge), 64),
       icon: typeIcon(doc.type),
@@ -1421,8 +1739,14 @@ function buildTreeItems(node, s, ui, t) {
   return items;
 }
 
-function renderTreeBar(s, ui, t, totalDirs, validDirs) {
-  const rows = [
+function renderTreeBar(
+  s: VaultState,
+  ui: Ui,
+  t: Translator,
+  totalDirs: number,
+  validDirs: readonly string[],
+): UiNode {
+  const rows: UiNode[] = [
     ui.row([
       ui.icon("folder-open", { size: "small", tone: "accent" }),
       ui.text(t("tree.summary", { dirs: totalDirs, docs: s.docs.length }), { size: "small", tone: "muted", grow: 1 }),
@@ -1519,9 +1843,9 @@ function renderTreeBar(s, ui, t, totalDirs, validDirs) {
   return ui.column(rows, { key: "tree-bar", gap: 6 });
 }
 
-function renderTreeBody(s, ui, t, tree) {
+function renderTreeBody(s: VaultState, ui: Ui, t: Translator, tree: FolderTreeDir): UiNode[] {
   const rootItems = buildTreeItems(tree, s, ui, t);
-  const sections = [];
+  const sections: UiNode[] = [];
 
   if (rootItems.length === 0) {
     sections.push(ui.text(t("tree.empty"), { size: "small", tone: "muted" }));
@@ -1559,7 +1883,7 @@ function renderTreeBody(s, ui, t, tree) {
   return sections;
 }
 
-function computeGraphContext(s, t) {
+function computeGraphContext(s: VaultState, t: Translator): GraphViewContext {
   const analytics = buildVaultAnalytics(s.docs, s.broken.length);
   const byPath = new Map(s.docs.map((d) => [d.path, d]));
   const graph = buildKnowledgeGraph(s.docs, {
@@ -1573,18 +1897,18 @@ function computeGraphContext(s, t) {
   if (!focusId || !graph.nodeIds.has(focusId)) {
     focusId = analytics.rankedHubs[0]?.doc?.path || graph.nodes[0]?.id || "";
   }
-  const focusDoc = focusId ? byPath.get(focusId) : null;
-  const focusMissing = focusId ? graph.missingByNodeId.get(focusId) : null;
+  const focusDoc = focusId ? (byPath.get(focusId) ?? null) : null;
+  const focusMissing = focusId ? (graph.missingByNodeId.get(focusId) ?? null) : null;
   return { analytics, byPath, graph, focusId, focusDoc, focusMissing };
 }
 
-function renderGraphBar(s, ui, t, gctx) {
+function renderGraphBar(s: VaultState, ui: Ui, t: Translator, gctx: GraphViewContext): UiNode {
   const label = s.graphFocusPath && gctx.focusDoc
     ? t("graph.focused", { title: gctx.focusDoc.title })
     : (s.graphFocusPath && gctx.focusMissing
       ? t("graph.focused", { title: gctx.focusMissing.target })
       : t("graph.hint"));
-  const rowItems = [ui.text(cleanInline(label), { size: "small", tone: "muted", grow: 1 })];
+  const rowItems: UiNode[] = [ui.text(cleanInline(label), { size: "small", tone: "muted", grow: 1 })];
   if (s.graphFocusPath) {
     rowItems.push(
       ui.button(t("graph.reset"), {
@@ -1599,9 +1923,9 @@ function renderGraphBar(s, ui, t, gctx) {
   return ui.row(rowItems, { key: "graph-bar", gap: 6 });
 }
 
-function renderGraphBody(s, ui, t, gctx) {
+function renderGraphBody(s: VaultState, ui: Ui, t: Translator, gctx: GraphViewContext): UiNode[] {
   const { analytics, byPath, graph, focusId, focusDoc, focusMissing } = gctx;
-  const sections = [];
+  const sections: UiNode[] = [];
 
   // 1. Compact 3-column KPI grid
   sections.push(
@@ -1638,7 +1962,7 @@ function renderGraphBody(s, ui, t, gctx) {
   // 3. Selected-node inspector card
   if (focusDoc) {
     const neighbors = [...new Set([...focusDoc.links, ...focusDoc.backlinks])];
-    const inspectorChildren = [
+    const inspectorChildren: UiNode[] = [
       ui.row([
         ui.icon(typeIcon(focusDoc.type), { size: "small", tone: typeTone(focusDoc.type) }),
         ui.text(cleanInline(focusDoc.title), { weight: "semibold", grow: 1 }),
@@ -1745,7 +2069,7 @@ function renderGraphBody(s, ui, t, gctx) {
   }
 
   // 4. Collapsible Insights (keeps charts, centrality table, and tag cloud tidy while preserving all nodes in tree)
-  const insightChildren = [];
+  const insightChildren: UiNode[] = [];
   if (analytics.typeStats.length > 0) {
     insightChildren.push(
       ui.card([
@@ -1821,7 +2145,7 @@ function renderGraphBody(s, ui, t, gctx) {
   return sections;
 }
 
-function renderHealthBar(s, ui, t) {
+function renderHealthBar(s: VaultState, ui: Ui, t: Translator): UiNode {
   return ui.row([
     ui.text(
       t("health.storage", {
@@ -1841,8 +2165,8 @@ function renderHealthBar(s, ui, t) {
   ], { key: "health-bar", gap: 6 });
 }
 
-function renderHealthBody(s, ui, t) {
-  const items = [
+function renderHealthBody(s: VaultState, ui: Ui, t: Translator): UiNode[] {
+  const items: UiNode[] = [
     ui.grid(3, [
       renderKpiCard(ui, "health-kpi-broken", t("health.kpiBroken"), s.broken.length, s.broken.length > 0 ? "danger" : "success"),
       renderKpiCard(ui, "health-kpi-review", t("health.kpiReview"), s.needsReview.length, s.needsReview.length > 0 ? "warning" : "success"),
@@ -1990,7 +2314,7 @@ function renderHealthBody(s, ui, t) {
   return items;
 }
 
-function renderReaderBar(s, ui, t, doc) {
+function renderReaderBar(s: VaultState, ui: Ui, t: Translator, doc: OkfDocument): UiNode {
   const pathSegments = doc.path.split("/").filter(Boolean);
   return ui.column([
     ui.row([
@@ -2064,10 +2388,10 @@ function renderReaderBar(s, ui, t, doc) {
   ], { key: "reader-bar", gap: 4 });
 }
 
-function renderReaderBody(s, ui, t, doc) {
+function renderReaderBody(s: VaultState, ui: Ui, t: Translator, doc: OkfDocument): UiNode[] {
   const byPath = new Map(s.docs.map((d) => [d.path, d]));
 
-  const headerLines = [
+  const headerLines: UiNode[] = [
     ui.row([
       ui.pill(labelType(t, doc.type), { variant: "soft", icon: typeIcon(doc.type), tone: typeTone(doc.type) }),
       ui.pill(labelStatus(t, doc.status), { variant: "soft", tone: statusTone(doc.status) }),
@@ -2095,7 +2419,7 @@ function renderReaderBody(s, ui, t, doc) {
     );
   }
 
-  const metaDetails = [
+  const metaDetails: UiNode[] = [
     ui.row([
       ui.text(t("reader.pathLabel"), { size: "small", tone: "muted" }),
       ui.text(truncateUtf8Bytes(cleanInline(doc.path), 1024), { size: "small", grow: 1 }),
@@ -2130,7 +2454,7 @@ function renderReaderBody(s, ui, t, doc) {
   const rawRenderedBody = rewriteWikiLinksForMarkdown(doc.body, doc.path, s.docs) || t("reader.emptyBody");
   const renderedBody = cutUtf8Bytes(rawRenderedBody, MAX_READER_MD_BYTES);
 
-  const sections = [
+  const sections: UiNode[] = [
     ui.card(headerLines, { variant: "soft", gap: 4 }),
     ui.collapsible(t("reader.metadataTitle"), metaDetails, {
       key: "reader-meta",
@@ -2148,7 +2472,7 @@ function renderReaderBody(s, ui, t, doc) {
   ];
 
   if (doc.links.length > 0 || doc.backlinks.length > 0 || doc.brokenLinks.length > 0) {
-    const graphRows = [];
+    const graphRows: UiNode[] = [];
     if (doc.links.length > 0) {
       const outKey = makeKeyDeduper();
       graphRows.push(ui.text(t("reader.outgoingLinks", { count: doc.links.length }), { size: "small", weight: "semibold", tone: "muted" }));
@@ -2209,7 +2533,7 @@ function renderReaderBody(s, ui, t, doc) {
   return sections;
 }
 
-function renderEditorBar(s, ui, t) {
+function renderEditorBar(s: VaultState, ui: Ui, t: Translator): UiNode {
   const d = s.draft || emptyDraft();
   const heading = d.originalPath ? t("editor.editTitle", { path: d.originalPath }) : t("editor.newTitle");
   return ui.row([
@@ -2219,7 +2543,7 @@ function renderEditorBar(s, ui, t) {
   ], { key: "editor-bar", gap: 6 });
 }
 
-function renderEditorBody(s, ui, t) {
+function renderEditorBody(s: VaultState, ui: Ui, t: Translator): UiNode[] {
   const d = s.draft || emptyDraft();
   const typeOptions = DOC_TYPES.map((tp) => labelType(t, tp));
   const statusOptions = DOC_STATUSES.map((st) => labelStatus(t, st));
@@ -2227,7 +2551,7 @@ function renderEditorBody(s, ui, t) {
   const bodyOverLimit = utf8ByteLength(rawBody) > MAX_EDITOR_BODY_BYTES;
   const safeBody = bodyOverLimit ? cutUtf8Bytes(rawBody, MAX_EDITOR_BODY_BYTES) : rawBody;
 
-  const editorChildren = [
+  const editorChildren: UiNode[] = [
     ui.row([
       ui.input(sliceUtf8Bytes(d.title || "", 2048), {
         key: "ed-title",
@@ -2295,7 +2619,7 @@ function renderEditorBody(s, ui, t) {
   return [ui.card(editorChildren, { gap: 8 })];
 }
 
-function renderDecisionPill(ask, ui, t) {
+function renderDecisionPill(ask: AskState, ui: Ui, t: Translator): UiNode {
   const on = Boolean(ask.decision && ask.decision.available);
   const label = on
     ? t("ask.decisionOn", { model: ask.decision.model || ask.decision.provider || "on" })
@@ -2308,14 +2632,14 @@ function renderDecisionPill(ask, ui, t) {
   });
 }
 
-function renderAskBar(s, ui, t) {
+function renderAskBar(s: VaultState, ui: Ui, t: Translator): UiNode {
   const ask = ensureAskState(s);
   const askable = (ask.agents || []).filter((a) => a.askable);
   const unaskable = (ask.agents || []).filter((a) => !a.askable);
   const decisionPill = renderDecisionPill(ask, ui, t);
 
   if (!ask.assigned || ask.showPicker) {
-    const cardChildren = [
+    const cardChildren: UiNode[] = [
       ui.row([
         ui.icon("bot", { tone: "accent" }),
         ui.column([
@@ -2326,7 +2650,7 @@ function renderAskBar(s, ui, t) {
     ];
 
     if (askable.length > 0) {
-      const options = askable.map((a) => a.label);
+      const options = askable.map((a) => a.label ?? "");
       const currentVal = ask.assigned && options.includes(ask.assigned.label) ? ask.assigned.label : "";
       cardChildren.push(
         ui.select(currentVal, options, {
@@ -2349,7 +2673,7 @@ function renderAskBar(s, ui, t) {
     if (unaskable.length > 0) {
       const reasons = unaskable
         .slice(0, 4)
-        .map((a) => `${a.label}${a.reason ? ` (${a.reason})` : ""}`)
+        .map((a) => `${a.label || a.agent || ""}${a.reason ? ` (${a.reason})` : ""}`)
         .join(", ");
       cardChildren.push(
         ui.text(truncateUtf8Bytes(cleanInline(t("ask.unavailableAgents", { list: reasons })), 220), {
@@ -2359,7 +2683,7 @@ function renderAskBar(s, ui, t) {
       );
     }
 
-    const footerBtns = [
+    const footerBtns: UiNode[] = [
       decisionPill,
       ui.text("", { grow: 1 }),
       ui.button(t("ask.refresh"), {
@@ -2416,7 +2740,7 @@ function renderAskBar(s, ui, t) {
   ], { key: "ask-agentbar", gap: 6 });
 }
 
-function renderAskErrorText(err, t) {
+function renderAskErrorText(err: TurnError | null | undefined, t: Translator): string {
   const code = String(err?.code || "failed");
   if (code === "permission-denied" || code === "refused") return t("ask.err.refused");
   if (code === "timeout") return t("ask.err.timeout");
@@ -2426,10 +2750,10 @@ function renderAskErrorText(err, t) {
   return t("ask.err.failed", { reason: cleanInline(err?.message || code) });
 }
 
-function renderAskBody(s, ui, t) {
+function renderAskBody(s: VaultState, ui: Ui, t: Translator): UiNode[] {
   const ask = ensureAskState(s);
   const byPath = new Map((s.docs || []).map((d) => [d.path, d]));
-  const sections = [];
+  const sections: UiNode[] = [];
 
   if (ask.showHistory) {
     if (ask.threads.length === 0) {
@@ -2464,7 +2788,7 @@ function renderAskBody(s, ui, t) {
   const activeThread = ask.threads.find((th) => th.id === ask.activeThreadId);
   if (!activeThread || activeThread.turns.length === 0) {
     const suggestions = generateSuggestedQuestions(s.docs, t);
-    const emptyChildren = [
+    const emptyChildren: UiNode[] = [
       ui.text(t("ask.emptyTitle"), { weight: "semibold" }),
       ui.text(t("ask.emptyDesc"), { size: "small", tone: "muted" }),
     ];
@@ -2489,15 +2813,15 @@ function renderAskBody(s, ui, t) {
 
   // Pre-allocate thread-wide Markdown byte budget (newest turns first) so the
   // rendered UI tree stays strictly below uiblock's 32 KiB/node and 256 KiB/tree caps.
-  const renderedMdByTurnId = new Map();
-  const truncatedByTurnId = new Map();
+  const renderedMdByTurnId = new Map<string, string>();
+  const truncatedByTurnId = new Map<string, boolean>();
   let remainingMdBudget = MAX_ASK_THREAD_MD_BYTES;
   for (let i = activeThread.turns.length - 1; i >= 0; i--) {
     const u = activeThread.turns[i];
     if (u.phase !== "done" || !u.answer) continue;
     const rewritten = rewriteWikiLinksForMarkdown(u.answer.markdown || "", "", s.docs);
     const nodeLimit = Math.min(MAX_ASK_MD_NODE_BYTES, remainingMdBudget);
-    let mdText;
+    let mdText: string;
     let wasCut = false;
     if (nodeLimit < 32) {
       mdText = "…";
@@ -2515,7 +2839,7 @@ function renderAskBody(s, ui, t) {
 
   const turnKey = makeKeyDeduper();
   for (const turn of activeThread.turns) {
-    const turnNodes = [];
+    const turnNodes: UiNode[] = [];
 
     // 1. User question bubble (right-aligned)
     turnNodes.push(
@@ -2526,7 +2850,7 @@ function renderAskBody(s, ui, t) {
     );
 
     // 2. Retrieval card (Stage 1 spinner + cancel or selected sources + why collapsible)
-    const ret = turn.retrieval || {};
+    const ret = turn.retrieval;
     if (turn.phase === "selecting") {
       turnNodes.push(
         ui.card([
@@ -2534,7 +2858,7 @@ function renderAskBody(s, ui, t) {
             ui.progress(0, {
               key: `turn-${turn.id}-s1`,
               variant: "spinner",
-              text: cleanInline(t("ask.stage1", { n: ret.candidateCount || 0 })),
+              text: cleanInline(t("ask.stage1", { n: ret?.candidateCount || 0 })),
             }),
             ui.text("", { grow: 1 }),
             ui.button(t("action.cancel"), {
@@ -2546,10 +2870,10 @@ function renderAskBody(s, ui, t) {
           ], { gap: 6 }),
         ], { key: `turn-${turn.id}-ret`, variant: "outline", gap: 6 }),
       );
-    } else if (ret.total > 0 || (ret.selected && ret.selected.length > 0)) {
+    } else if (ret && (ret.total > 0 || (ret.selected && ret.selected.length > 0))) {
       const selected = ret.selected || [];
       const modeKey = ret.mode === "decision" || ret.mode === "all" ? ret.mode : "local";
-      const retChildren = [
+      const retChildren: UiNode[] = [
         ui.row([
           ui.icon("sparkles", { size: "small", tone: "accent" }),
           ui.text(
@@ -2584,7 +2908,7 @@ function renderAskBody(s, ui, t) {
         );
       }
 
-      const whyChildren = [];
+      const whyChildren: UiNode[] = [];
       if (ret.fallbackReason) {
         whyChildren.push(
           ui.text(cleanInline(t("ask.fallbackNote", { reason: truncateUtf8Bytes(ret.fallbackReason, 120) })), {
@@ -2677,7 +3001,7 @@ function renderAskBody(s, ui, t) {
       const ans = turn.answer;
       const renderedMd = renderedMdByTurnId.get(turn.id) ?? "";
       const isTruncated = Boolean(truncatedByTurnId.get(turn.id));
-      const ansChildren = [
+      const ansChildren: UiNode[] = [
         ui.markdown(renderedMd, { key: `turn-${turn.id}-md`, onLink: ["openLink"] }),
       ];
 
@@ -2700,7 +3024,7 @@ function renderAskBody(s, ui, t) {
 
       const conf = ans.confidence === "high" || ans.confidence === "low" ? ans.confidence : "medium";
       const secs = (Number(ans.ms || 0) / 1000).toFixed(1);
-      const metaRow = [
+      const metaRow: UiNode[] = [
         ui.pill(t(`ask.confidence.${conf}`), {
           variant: "soft",
           tone: conf === "high" ? "success" : (conf === "low" ? "warning" : ""),
@@ -2772,7 +3096,7 @@ function renderAskBody(s, ui, t) {
   return sections;
 }
 
-function renderAskComposer(s, ui, t) {
+function renderAskComposer(s: VaultState, ui: Ui, t: Translator): UiNode {
   const ask = ensureAskState(s);
   const assigned = Boolean(ask.assigned);
   return ui.row([
@@ -2795,7 +3119,7 @@ function renderAskComposer(s, ui, t) {
   ], { key: "ask-composer", gap: 6 });
 }
 
-function readComposerValue(vals, seq) {
+function readComposerValue(vals: Readonly<Record<string, string>>, seq: number): string {
   const key = `ask-input-${seq}`;
   if (Object.prototype.hasOwnProperty.call(vals, key)) return String(vals[key] ?? "");
   const suffix = `/${key}`;
@@ -2805,19 +3129,24 @@ function readComposerValue(vals, seq) {
   return "";
 }
 
-export default {
-  activate(m) {
+function isJobEvent(ev: PluginEvent): ev is PluginEvent & { topic: "job.started" | "job.completed" | "job.failed"; payload: Job } {
+  return ev.topic === "job.started" || ev.topic === "job.completed" || ev.topic === "job.failed";
+}
+
+const plugin: Plugin = {
+  activate(m: Mako) {
     mako = m;
     registerOKFi18n(mako);
 
     // Jobs fall back to the plugin handler if their originating block is gone.
     for (const topic of ["job.started", "job.completed", "job.failed"]) {
-      mako.events.on(topic, async (ev, ctx) => {
+      mako.events.on(topic, async (ev: PluginEvent, ctx: ScopeContext) => {
+        if (!isJobEvent(ev)) return;
         const tag = parseTag(ev.payload.tag);
         if (!tag) return;
         if (ev.payload.kind === "decision" && ctx.scopeKey === tag.s) {
           const { index } = await loadVaultDocs(ctx, false);
-          const state = { docs: index.docs };
+          const state: AskHostState = { docs: index.docs };
           await loadAskMeta(state, ctx);
           await handleAskJob(state, ev.payload, tag);
         } else if (ev.payload.kind === "agent-ask") {
@@ -2827,9 +3156,10 @@ export default {
       });
     }
 
-    mako.blocks.register("vault", {
-      onEvent(s, ctx, ev) {
-        const tag = parseTag(ev.payload?.tag);
+    mako.blocks.register<VaultState>("vault", {
+      onEvent(s: VaultState, ctx: BlockContext, ev: PluginEvent) {
+        if (!isJobEvent(ev)) return;
+        const tag = parseTag(ev.payload.tag);
         if (tag && tag.s === ctx.scopeKey) return handleAskJob(s, ev.payload, tag);
       },
       state: {
@@ -2870,12 +3200,12 @@ export default {
         error: "",
         ask: defaultAskState(),
       },
-      async load(s, ctx) {
+      async load(s: VaultState, ctx: BlockContext) {
         await refreshState(s, ctx, true);
         await loadAskMeta(s, ctx);
         if (s.ask.busy) await restoreAskJob(s, ctx);
       },
-      render(s, ui, ctx) {
+      render(s: VaultState, ui: Ui, ctx: BlockContext): UiNode {
         const t = ctx.t;
         const browseLabel = t("tab.browse");
         const treeLabel = t("tab.tree");
@@ -2891,18 +3221,18 @@ export default {
         else if (s.tab === "health") activeTab = healthLabel;
         else if (s.tab === "ask") activeTab = askLabel;
 
-        const selectedDoc = s.selectedPath ? s.docs.find((d) => d.path === s.selectedPath) : null;
+        const selectedDoc = s.selectedPath ? (s.docs.find((d) => d.path === s.selectedPath) ?? null) : null;
         const isEditor = Boolean(s.editorOpen && s.draft);
         const isReader = !isEditor && Boolean(selectedDoc);
 
-        let ctxBar = null;
-        let bodyChildren = [];
-        let scrollVariant = undefined;
+        let ctxBar: UiNode | null = null;
+        let bodyChildren: UiNode[] = [];
+        let scrollVariant: Variant | undefined = undefined;
 
         if (isEditor) {
           ctxBar = renderEditorBar(s, ui, t);
           bodyChildren = renderEditorBody(s, ui, t);
-        } else if (isReader) {
+        } else if (isReader && selectedDoc) {
           ctxBar = renderReaderBar(s, ui, t, selectedDoc);
           bodyChildren = renderReaderBody(s, ui, t, selectedDoc);
         } else if (s.tab === "tree") {
@@ -2926,7 +3256,7 @@ export default {
           bodyChildren = renderBrowseBody(s, ui, t);
         }
 
-        const scrollChildren = [];
+        const scrollChildren: UiNode[] = [];
         if (s.error) {
           scrollChildren.push(
             ui.card([ui.text(cleanInline(s.error), { tone: "danger", size: "small" })], { key: "error-card", variant: "danger" }),
@@ -2938,17 +3268,17 @@ export default {
           ? renderAskComposer(s, ui, t)
           : renderStatusBar(s, ui, t);
 
-        const rootChildren = [renderTopBar(s, ui, t, activeTab, tabOptions)];
+        const rootChildren: UiNode[] = [renderTopBar(s, ui, t, activeTab, tabOptions)];
         if (ctxBar) rootChildren.push(ctxBar);
-        const scrollOpts = { key: "main-scroll", grow: 1, gap: 8 };
-        if (scrollVariant) scrollOpts.variant = scrollVariant;
+        const scrollOpts: ScrollOptions = { key: "main-scroll", grow: 1, gap: 8 };
+        if (scrollVariant === "follow") scrollOpts.variant = scrollVariant;
         rootChildren.push(ui.scroll(scrollChildren, scrollOpts));
         rootChildren.push(footer);
 
         return ui.column(rootChildren, { gap: 6, fill: true });
       },
       on: {
-        async setTab(s, ctx, value) {
+        async setTab(s: VaultState, ctx: GestureContext, value: unknown) {
           const t = ctx.t;
           const v = String(value || "").trim();
           const healthPrefix = t("tab.health");
@@ -2965,32 +3295,32 @@ export default {
             await ensureAskLoaded(s, ctx, false);
           }
         },
-        setQuery(s, ctx, value) {
+        setQuery(s: VaultState, _ctx: GestureContext, value: unknown) {
           s.query = String(value ?? "");
         },
-        toggleFilters(s, ctx) {
+        toggleFilters(s: VaultState, _ctx: GestureContext) {
           s.showFilters = !s.showFilters;
         },
-        setTypeFilter(s, ctx, value) {
+        setTypeFilter(s: VaultState, ctx: GestureContext, value: unknown) {
           s.typeFilter = canonicalTypeFilter(value, ctx.t);
         },
-        setStatusFilter(s, ctx, value) {
+        setStatusFilter(s: VaultState, _ctx: GestureContext, value: unknown) {
           const v = String(value || "all").trim();
-          s.statusFilter = STATUS_FILTERS.includes(v) ? v : "all";
+          s.statusFilter = (STATUS_FILTERS as readonly string[]).includes(v) ? (v as StatusFilter) : "all";
         },
-        setSort(s, ctx, value) {
+        setSort(s: VaultState, ctx: GestureContext, value: unknown) {
           s.sortBy = canonicalSort(value, ctx.t);
         },
-        setTagFilter(s, ctx, tag) {
+        setTagFilter(s: VaultState, _ctx: GestureContext, tag: unknown) {
           s.tagFilter = String(tag || "");
         },
-        filterTagAndClose(s, ctx, tag) {
+        filterTagAndClose(s: VaultState, _ctx: GestureContext, tag: unknown) {
           s.tagFilter = String(tag || "");
           s.selectedPath = "";
           s.editorOpen = false;
           s.tab = "browse";
         },
-        openDoc(s, ctx, p) {
+        openDoc(s: VaultState, _ctx: GestureContext, p: unknown) {
           if (!s.selectedPath) {
             s.readerFrom = s.tab || "browse";
           }
@@ -2998,17 +3328,17 @@ export default {
           s.editorOpen = false;
           s.confirmDeletePath = "";
         },
-        closeDoc(s, ctx) {
+        closeDoc(s: VaultState, _ctx: GestureContext) {
           s.selectedPath = "";
           s.confirmDeletePath = "";
           if (s.readerFrom) {
             s.tab = s.readerFrom;
           }
         },
-        setMetaExpanded(s, ctx, expanded) {
+        setMetaExpanded(s: VaultState, _ctx: GestureContext, expanded: unknown) {
           s.metaExpanded = Boolean(expanded);
         },
-        onBreadcrumb(s, ctx, docPath, indexStr) {
+        onBreadcrumb(s: VaultState, _ctx: GestureContext, docPath: unknown, indexStr: unknown) {
           const idx = Number(indexStr);
           if (!Number.isFinite(idx) || idx < 0) return;
           const segments = String(docPath || "").split("/").filter(Boolean);
@@ -3034,7 +3364,7 @@ export default {
             s.tab = "tree";
           }
         },
-        async openLink(s, ctx, rawHref) {
+        async openLink(s: VaultState, ctx: GestureContext, rawHref: unknown) {
           const href = String(rawHref || "").trim();
           if (!href || /^https?:\/\//i.test(href)) return;
           let cleaned = href.replace(/^okf:/i, "").split("#")[0].trim();
@@ -3067,56 +3397,56 @@ export default {
           s.error = "";
           ctx.toast(t("toast.creatingMissingDoc", { path: normPath }));
         },
-        openInGraph(s, ctx, p) {
+        openInGraph(s: VaultState, _ctx: GestureContext, p: unknown) {
           s.selectedPath = "";
           s.editorOpen = false;
           s.graphFocusPath = String(p || "");
           s.tab = "graph";
         },
-        setGraphFocus(s, ctx, id) {
+        setGraphFocus(s: VaultState, _ctx: GestureContext, id: unknown) {
           s.graphFocusPath = String(id || "");
         },
-        toggleInsights(s, ctx, open) {
+        toggleInsights(s: VaultState, _ctx: GestureContext, open: unknown) {
           s.insightsOpen = typeof open === "boolean" ? open : !s.insightsOpen;
         },
-        toggleDir(s, ctx, dirPath, expanded) {
+        toggleDir(s: VaultState, _ctx: GestureContext, dirPath: unknown, expanded: unknown) {
           const k = String(dirPath || "");
           if (!k) return;
           const nextCollapsed = typeof expanded === "boolean" ? !expanded : !s.collapsedDirs[k];
           s.collapsedDirs = { ...s.collapsedDirs, [k]: nextCollapsed };
         },
-        selectDir(s, ctx, dirPath) {
+        selectDir(s: VaultState, _ctx: GestureContext, dirPath: unknown) {
           const next = String(dirPath || "");
           s.treeSelectedDir = s.treeSelectedDir === next ? "" : next;
         },
-        toggleTreeRecent(s, ctx, open) {
+        toggleTreeRecent(s: VaultState, _ctx: GestureContext, open: unknown) {
           s.treeRecentOpen = typeof open === "boolean" ? open : !s.treeRecentOpen;
         },
-        expandAllDirs(s, ctx) {
+        expandAllDirs(s: VaultState, _ctx: GestureContext) {
           s.collapsedDirs = {};
         },
-        collapseAllDirs(s, ctx) {
+        collapseAllDirs(s: VaultState, _ctx: GestureContext) {
           const tree = buildFolderTree(s.docs, s.dirs);
-          const next = {};
+          const next: Record<string, boolean> = {};
           for (const p of allDirPaths(tree)) next[p] = true;
           s.collapsedDirs = next;
         },
-        toggleNewFolder(s, ctx) {
+        toggleNewFolder(s: VaultState, _ctx: GestureContext) {
           s.showNewFolder = !s.showNewFolder;
           s.newFolderParent = "";
           s.newFolderDraft = "";
           s.error = "";
         },
-        newFolderIn(s, ctx, parentDir) {
+        newFolderIn(s: VaultState, _ctx: GestureContext, parentDir: unknown) {
           s.showNewFolder = true;
           s.newFolderParent = String(parentDir || "").replace(/^\/+|\/+$/g, "");
           s.newFolderDraft = "";
           s.error = "";
         },
-        setNewFolderDraft(s, ctx, value) {
+        setNewFolderDraft(s: VaultState, _ctx: GestureContext, value: unknown) {
           s.newFolderDraft = String(value ?? "");
         },
-        async createFolder(s, ctx) {
+        async createFolder(s: VaultState, ctx: GestureContext) {
           const t = ctx.t;
           const vals = ctx.values;
           const raw = String(vals["tree-mkdir-input"] ?? s.newFolderDraft ?? "").trim();
@@ -3141,14 +3471,14 @@ export default {
           await refreshState(s, ctx, false);
           ctx.toast(t("toast.createdFolder", { path: clean }));
         },
-        newDocInFolder(s, ctx, dirPath) {
+        newDocInFolder(s: VaultState, _ctx: GestureContext, dirPath: unknown) {
           const folder = String(dirPath || "concepts").replace(/^\/+|\/+$/g, "");
           s.editorFrom = s.tab || "tree";
           s.draft = emptyDraft(folder, `${folder}/`);
           s.editorOpen = true;
           s.error = "";
         },
-        async moveDocToFolder(s, ctx, targetFolder, droppedPath) {
+        async moveDocToFolder(s: VaultState, ctx: GestureContext, targetFolder: unknown, droppedPath: unknown) {
           const srcPath = String(droppedPath || "").trim();
           if (!srcPath || srcPath === "index.md") return;
           const fileName = srcPath.split("/").pop();
@@ -3168,14 +3498,14 @@ export default {
           await refreshState(s, ctx, false);
           ctx.toast(t("toast.movedDoc", { path: destPath }));
         },
-        async newDoc(s, ctx) {
+        async newDoc(s: VaultState, ctx: GestureContext) {
           const folder = await defaultFolder(ctx);
           s.editorFrom = s.selectedPath ? "reader" : (s.tab || "browse");
           s.draft = emptyDraft(folder);
           s.editorOpen = true;
           s.error = "";
         },
-        editDoc(s, ctx, p) {
+        editDoc(s: VaultState, _ctx: GestureContext, p: unknown) {
           const doc = s.docs.find((d) => d.path === p);
           if (!doc) return;
           s.editorFrom = s.selectedPath === p ? "reader" : (s.tab || "browse");
@@ -3183,27 +3513,28 @@ export default {
           s.editorOpen = true;
           s.error = "";
         },
-        resumeDraft(s, ctx) {
+        resumeDraft(s: VaultState, _ctx: GestureContext) {
           if (!s.draft) return;
           s.editorOpen = true;
           s.error = "";
         },
-        async createFromLink(s, ctx, target) {
+        async createFromLink(s: VaultState, ctx: GestureContext, target: unknown) {
           const t = ctx.t;
           const folder = await defaultFolder(ctx);
-          const normPath = normalizeDocPath(target, folder);
-          if (!normPath || isHiddenPath(target) || isHiddenPath(normPath)) {
+          const targetStr = String(target || "");
+          const normPath = normalizeDocPath(targetStr, folder);
+          if (!normPath || isHiddenPath(targetStr) || isHiddenPath(normPath)) {
             s.error = t("error.hiddenPath");
             return;
           }
-          const stem = normPath.replace(/\.md$/, "").split("/").pop() || target;
+          const stem = normPath.replace(/\.md$/, "").split("/").pop() || targetStr;
           const prettyTitle = stem.replace(/[-_]+/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
           s.editorFrom = s.selectedPath ? "reader" : (s.tab || "browse");
           s.draft = emptyDraft(folder, normPath, prettyTitle);
           s.editorOpen = true;
           s.error = "";
         },
-        cancelEdit(s, ctx) {
+        cancelEdit(s: VaultState, _ctx: GestureContext) {
           const from = s.editorFrom || s.tab || "browse";
           s.draft = null;
           s.editorOpen = false;
@@ -3215,22 +3546,22 @@ export default {
           s.selectedPath = "";
           s.tab = from === "reader" ? (s.readerFrom || "browse") : from;
         },
-        draftField(s, ctx, field, value) {
+        draftField(s: VaultState, ctx: GestureContext, field: string, value: unknown) {
           if (!s.draft) return;
           const t = ctx.t;
           if (field === "type") {
             s.draft.type = canonicalDocType(value, t);
           } else if (field === "status") {
             s.draft.status = canonicalDocStatus(value, t);
-          } else {
-            s.draft[field] = String(value ?? "");
+          } else if ((DRAFT_TEXT_FIELDS as readonly string[]).includes(field)) {
+            s.draft[field as DraftTextField] = String(value ?? "");
           }
         },
-        async saveDraft(s, ctx) {
+        async saveDraft(s: VaultState, ctx: GestureContext) {
           if (!s.draft) return;
           const t = ctx.t;
           const vals = ctx.values;
-          const d = {
+          const d: DraftDoc = {
             ...s.draft,
             title: vals["ed-title"] ?? s.draft.title,
             type: canonicalDocType(vals["ed-type"] ?? s.draft.type, t),
@@ -3285,7 +3616,7 @@ export default {
           await refreshState(s, ctx, false);
           ctx.toast(t("toast.savedDoc", { path: targetPath }));
         },
-        async setDocStatus(s, ctx, p, nextStatus) {
+        async setDocStatus(s: VaultState, ctx: GestureContext, p: unknown, nextStatus: string) {
           const t = ctx.t;
           const doc = s.docs.find((d) => d.path === p);
           if (!doc) return;
@@ -3306,10 +3637,10 @@ export default {
           await refreshState(s, ctx, false);
           ctx.toast(t("toast.statusUpdated", { status: labelStatus(t, nextStatus) }));
         },
-        askDelete(s, ctx, p) {
+        askDelete(s: VaultState, _ctx: GestureContext, p: unknown) {
           s.confirmDeletePath = String(p || "");
         },
-        async deleteDoc(s, ctx, p) {
+        async deleteDoc(s: VaultState, ctx: GestureContext, p: unknown) {
           const t = ctx.t;
           const target = String(p || "");
           if (isHiddenPath(target)) {
@@ -3318,13 +3649,13 @@ export default {
           }
           await ctx.datafs.delete(target);
           s.confirmDeletePath = "";
-          if (s.selectedPath === p) s.selectedPath = "";
-          if (s.graphFocusPath === p) s.graphFocusPath = "";
+          if (s.selectedPath === target) s.selectedPath = "";
+          if (s.graphFocusPath === target) s.graphFocusPath = "";
           await syncIndexFile(ctx);
           await refreshState(s, ctx, false);
-          ctx.toast(t("toast.deletedDoc", { path: p }));
+          ctx.toast(t("toast.deletedDoc", { path: target }));
         },
-        async rebuildIndex(s, ctx) {
+        async rebuildIndex(s: VaultState, ctx: GestureContext) {
           const t = ctx.t;
           const { index } = await loadVaultDocs(ctx, false);
           await ctx.datafs.write("index.md", rebuildIndexMarkdown(ctx.projectName, index.docs));
@@ -3334,44 +3665,44 @@ export default {
 
         // --- Ask tab & AI exploration handlers ---
 
-        async refreshAgents(s, ctx) {
+        async refreshAgents(s: VaultState, ctx: GestureContext) {
           await ensureAskLoaded(s, ctx, true);
         },
-        toggleAgentPicker(s, ctx) {
+        toggleAgentPicker(s: VaultState, _ctx: GestureContext) {
           const ask = ensureAskState(s);
           ask.showPicker = !ask.showPicker;
         },
-        async assignAgent(s, ctx, selectedLabel) {
+        async assignAgent(s: VaultState, ctx: GestureContext, selectedLabel: unknown) {
           const ask = ensureAskState(s);
           const target = String(selectedLabel || "").trim();
           const match = (ask.agents || []).find((a) => a.askable && (a.label === target || a.agent === target));
-          if (!match) return;
+          if (!match || !match.agent) return;
           ask.assigned = {
             agent: match.agent,
             profile: match.profile || "",
-            label: match.label,
+            label: match.label || match.agent,
             assignedAt: todayISO(),
           };
           ask.showPicker = false;
           await ctx.datafs.write(ASSISTANT_META_PATH, JSON.stringify(ask.assigned, null, 2));
         },
-        toggleHistory(s, ctx) {
+        toggleHistory(s: VaultState, _ctx: GestureContext) {
           const ask = ensureAskState(s);
           ask.showHistory = !ask.showHistory;
         },
-        newThread(s, ctx) {
+        newThread(s: VaultState, _ctx: GestureContext) {
           const ask = ensureAskState(s);
           if (ask.busy) return;
           ask.activeThreadId = "";
           ask.showHistory = false;
         },
-        openThread(s, ctx, threadId) {
+        openThread(s: VaultState, _ctx: GestureContext, threadId: unknown) {
           const ask = ensureAskState(s);
           if (ask.busy) return;
           ask.activeThreadId = String(threadId || "");
           ask.showHistory = false;
         },
-        async deleteThread(s, ctx, threadId) {
+        async deleteThread(s: VaultState, ctx: GestureContext, threadId: unknown) {
           const ask = ensureAskState(s);
           const id = String(threadId || "");
           if (ask.busy && ask.activeThreadId === id) return;
@@ -3381,14 +3712,14 @@ export default {
           }
           await persistAskHistory(ctx.scopeKey, ask.threads);
         },
-        toggleWhy(s, ctx, turnId, open) {
+        toggleWhy(s: VaultState, _ctx: GestureContext, turnId: unknown, open: unknown) {
           const ask = ensureAskState(s);
           const id = String(turnId || "");
           if (!id) return;
           const next = typeof open === "boolean" ? open : !ask.whyOpen[id];
           ask.whyOpen = { ...(ask.whyOpen || {}), [id]: next };
         },
-        async submitAsk(s, ctx, value) {
+        async submitAsk(s: VaultState, ctx: GestureContext, value: unknown) {
           const ask = ensureAskState(s);
           const vals = ctx.values;
           const text = typeof value === "string" && value.trim()
@@ -3398,7 +3729,7 @@ export default {
           ask.inputSeq = (ask.inputSeq || 0) + 1;
           await runAskQuestion(s, ctx, text);
         },
-        async askSuggested(s, ctx, q) {
+        async askSuggested(s: VaultState, ctx: GestureContext, q: unknown) {
           const ask = ensureAskState(s);
           if (!ask.assigned) {
             ask.showPicker = true;
@@ -3406,10 +3737,10 @@ export default {
           }
           await runAskQuestion(s, ctx, q);
         },
-        async askFollowUp(s, ctx, q) {
+        async askFollowUp(s: VaultState, ctx: GestureContext, q: unknown) {
           await runAskQuestion(s, ctx, q);
         },
-        async askFromSearch(s, ctx) {
+        async askFromSearch(s: VaultState, ctx: GestureContext) {
           const q = String(s.query || "").trim();
           s.selectedPath = "";
           s.editorOpen = false;
@@ -3420,7 +3751,7 @@ export default {
             await runAskQuestion(s, ctx, q);
           }
         },
-        async askAboutDoc(s, ctx, docPath) {
+        async askAboutDoc(s: VaultState, ctx: GestureContext, docPath: unknown) {
           const t = ctx.t;
           const doc = s.docs.find((d) => d.path === docPath);
           s.selectedPath = "";
@@ -3434,7 +3765,7 @@ export default {
             await runAskQuestion(s, ctx, q, { pinned: [doc.path] });
           }
         },
-        async cancelAsk(s, ctx, turnId) {
+        async cancelAsk(s: VaultState, ctx: GestureContext, turnId: unknown) {
           const ask = ensureAskState(s);
           let thread = ask.threads.find((th) => th.id === ask.activeThreadId);
           let turn = thread?.turns?.find((u) => u.id === turnId);
@@ -3458,7 +3789,7 @@ export default {
           recomputeAskBusy(ask);
           await persistAskHistory(ctx.scopeKey, ask.threads);
         },
-        async retryTurn(s, ctx, turnId) {
+        async retryTurn(s: VaultState, ctx: GestureContext, turnId: unknown) {
           const ask = ensureAskState(s);
           const thread = ask.threads.find((th) => th.id === ask.activeThreadId);
           const turn = thread?.turns?.find((u) => u.id === turnId);
@@ -3468,7 +3799,7 @@ export default {
       },
     });
 
-    mako.commands.register("rebuild-index", async (ctx) => {
+    mako.commands.register("rebuild-index", async (ctx: GestureContext) => {
       if (!ctx || !ctx.scopeKey) return;
       const { index } = await loadVaultDocs(ctx, false);
       await ctx.datafs.write("index.md", rebuildIndexMarkdown(ctx.projectName, index.docs));
@@ -3504,7 +3835,7 @@ export default {
       const query = String(args?.query || "").trim();
       if (!query) throw new Error("query is required");
       const { index } = await loadVaultDocs(ctx, false);
-      const hits = searchDocuments(index.docs, query, args?.type || "", args?.tag || "");
+      const hits = searchDocuments(index.docs, query, String(args?.type || ""), String(args?.tag || ""));
       return {
         project: ctx.projectName,
         query,
@@ -3531,7 +3862,7 @@ export default {
       const docs = index.docs;
       const byPath = new Map(docs.map((d) => [d.path, d]));
       const idx = getRetrievalIndex(ctx.scopeKey, docs);
-      let cands = rankDocuments(idx, docs, query, { limit: 12 });
+      const cands = rankDocuments(idx, docs, query, { limit: 12 });
       if (cands.length < 3 && docs.length > cands.length) {
         const have = new Set(cands.map((c) => c.path));
         const fillers = [...docs]
@@ -3544,9 +3875,11 @@ export default {
       }
 
       const smallVault = docs.length <= maxDocs;
-      let mode = smallVault ? "all" : "local";
-      let decisionInfo = null;
-      let ranked = cands.map((c) => ({ ...c, decision: null, level: null, levelLabel: "", final: c.local }));
+      let mode: RetrievalMode = smallVault ? "all" : "local";
+      let decisionInfo: { provider: string; model: string; elapsedMs: number } | null = null;
+      let ranked: ScoredCandidate[] = cands.map((c) => ({
+        ...c, decision: null, level: null, levelLabel: "", final: c.local,
+      }));
       let entry = ranked[0]?.path || "";
       let needsMore = false;
       let notCovered = false;
@@ -3568,8 +3901,8 @@ export default {
             notCovered = applied.notCovered;
             mode = "decision";
             decisionInfo = {
-              provider: ev.result.provider || "",
-              model: ev.result.model || "",
+              provider: String(ev.result.provider || ""),
+              model: String(ev.result.model || ""),
               elapsedMs: Number(ev.result.elapsedMs || 0),
             };
           }
@@ -3653,15 +3986,15 @@ export default {
         throw new Error("hidden paths (starting with '.') are reserved and cannot be written");
       }
       const content = serializeDoc({
-        type: DOC_TYPES.includes(args?.type) ? args.type : "Concept",
+        type: isDocType(args?.type) ? args.type : "Concept",
         title,
-        description: args?.description || "",
-        status: DOC_STATUSES.includes(args?.status) ? args.status : "active",
+        description: String(args?.description || ""),
+        status: isDocStatus(args?.status) ? args.status : "active",
         updated: todayISO(),
         tags: parseTags(args?.tags),
-        source: args?.source || "",
-        verifiedBy: args?.verified_by || "",
-        body: args?.body || "",
+        source: String(args?.source || ""),
+        verifiedBy: String(args?.verified_by || ""),
+        body: String(args?.body || ""),
       });
       const written = await ctx.datafs.write(target, content);
       await syncIndexFile(ctx);
@@ -3716,3 +4049,5 @@ export default {
     });
   },
 };
+
+export default plugin;

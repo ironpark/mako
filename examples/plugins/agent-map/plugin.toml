@@ -2,7 +2,7 @@ id = "agent-map"
 version = "0.1.0"
 publisher = "mako-examples"
 api = 2
-entry = "main.js"
+entry = "main.ts"
 permissions = ["sessions:read", "storage", "sessions:write", "fs:project"]
 
 [[contributes.block]]

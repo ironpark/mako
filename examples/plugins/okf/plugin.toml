@@ -2,7 +2,7 @@ id = "okf"
 version = "0.3.0"
 publisher = "ironpark"
 api = 2
-entry = "main.js"
+entry = "main.ts"
 permissions = ["fs:data", "decision", "agents:ask"]
 
 [[contributes.block]]

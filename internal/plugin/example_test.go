@@ -63,7 +63,7 @@ func TestExamplePlugin(t *testing.T) {
 	r := newRig(t, testLimits, map[string]string{"api.github.com": gh.URL},
 		&protocol.SessionInfo{Id: "s1", Status: protocol.AgentWorking}, &protocol.SessionInfo{Id: "s2", Status: protocol.AgentIdle})
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js"} {
+	for _, name := range []string{ManifestName, "main.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/ci-status", name))
 		if err != nil {
 			t.Fatal(err)
@@ -181,7 +181,7 @@ func TestKanbanExamplePlugin(t *testing.T) {
 		},
 	})
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js"} {
+	for _, name := range []string{ManifestName, "main.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/kanban", name))
 		if err != nil {
 			t.Fatal(err)
@@ -421,7 +421,7 @@ func TestOKFExamplePlugin(t *testing.T) {
 		},
 	})
 	files := map[string]string{}
-	for _, name := range []string{ManifestName, "main.js", "lib/okf.js", "lib/i18n.js", "lib/retrieval.js"} {
+	for _, name := range []string{ManifestName, "main.ts", "lib/okf.ts", "lib/i18n.ts", "lib/retrieval.ts"} {
 		b, err := os.ReadFile(filepath.Join("../../examples/plugins/okf", name))
 		if err != nil {
 			t.Fatal(err)

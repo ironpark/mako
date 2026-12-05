@@ -2,7 +2,7 @@ id = "ui-workbench"
 version = "0.1.0"
 publisher = "ironpark"
 api = 2
-entry = "main.js"
+entry = "main.ts"
 permissions = ["storage"]
 
 [[contributes.block]]
