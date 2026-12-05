@@ -851,9 +851,16 @@ func (d *Daemon) startACPSession(
 		transcriptPath = acp.LogPath(makoDir, conversationID)
 	}
 	resumeACPID := ""
-	if existed {
+	if existed && !previous.ForceFresh {
 		resumeACPID = previous.ACPSessionID
 	}
+	rewound, _ := ctx.Value(rewindStart{}).(bool)
+	omp := req.GetAgent() == "omp"
+	if omp && existed && !previous.ForceFresh && resumeACPID == "" {
+		cleanup()
+		return nil, errors.New("cannot resume OMP ACP: missing saved ACP session ID")
+	}
+	requireResume := resumeACPID != "" && (omp || rewound)
 
 	var bridgeRef atomic.Pointer[acpBridge]
 	s, err := session.StartHeadless(session.Spec{
@@ -947,7 +954,7 @@ func (d *Daemon) startACPSession(
 	}
 	bridge, err := d.startACPBridge(
 		ctx, s, id, req.GetAgent(), req.GetProfile(), req.GetProject(), extraDirs, *launch, box,
-		mcpServers, conversationID, transcriptPath, resumeACPID,
+		mcpServers, conversationID, transcriptPath, resumeACPID, requireResume,
 	)
 	if err != nil {
 		rollbackSession()
@@ -1067,7 +1074,7 @@ func (d *Daemon) runACPOneShot(
 	// rejected immediately so the call never blocks indefinitely.
 	bridge, err := d.startACPBridge(
 		runCtx, nil, runID, agentName, "", workDir, extraDirs, *launch, box,
-		nil, convID, logPath, "",
+		nil, convID, logPath, "", false,
 	)
 	if err != nil {
 		return nil, err

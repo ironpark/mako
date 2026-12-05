@@ -397,13 +397,8 @@ func (m *model) openNewInKey(key string, groupID int, nodeID, project string) *l
 		m.focusGroup(groupID)
 		return m.openNew(nodeID, project)
 	}
-	if nodeID == "" {
-		nodeID = ggui.Peek(m.Conn).Self.GetId()
-	}
+	nodeID, project = m.launchLocation(nodeID, project)
 	f := newSession{Agent: m.defaultSessionAgent(nodeID), NodeID: nodeID, Project: project}
-	if f.Project == "" {
-		f.Project = m.launchProject(f.NodeID)
-	}
 	m.launchSeq++
 	id := launchPrefix + strconv.Itoa(m.launchSeq)
 	l := m.launchOf(id)
@@ -1646,11 +1641,11 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 		hosts := index.tabHostsWithParents(g.Tabs, m.subagentParents)
 		active := cmp.Or(hosts[g.Active], g.Active)
 
-		self := cmp.Or(m.Conn.Get().Self.GetId(), selfNode(m.Nodes.Get()))
+		self := m.launchSelf()
 		defs := m.Spaces.Get().Projects
 		kept := m.Prefs.Get().Projects
 		nodeID := self
-		project := m.launchProject(nodeID)
+		var project string
 		if cur, ok := sessionIn(sessions, g.Active); ok {
 			nodeID, project = localLocationOf(self, cur.GetNodeId(), cur.GetProject(), cur.GetRepo(), cur.GetRemote(), defs, sessions, kept)
 		} else if d, ok := docs[g.Active]; ok && d.Root.Path != "" {

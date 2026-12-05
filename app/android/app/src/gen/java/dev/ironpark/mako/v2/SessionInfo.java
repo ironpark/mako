@@ -2737,6 +2737,44 @@ public  final class SessionInfo extends
     bitField0_ = (bitField0_ & ~0x00002000);
   }
 
+  public static final int HEADLESS_FIELD_NUMBER = 48;
+  private boolean headless_;
+  /**
+   * <pre>
+   * headless marks a session with no interactive terminal process (revision 71).
+   * </pre>
+   *
+   * <code>bool headless = 48 [json_name = "headless"];</code>
+   * @return The headless.
+   */
+  @java.lang.Override
+  public boolean getHeadless() {
+    return headless_;
+  }
+  /**
+   * <pre>
+   * headless marks a session with no interactive terminal process (revision 71).
+   * </pre>
+   *
+   * <code>bool headless = 48 [json_name = "headless"];</code>
+   * @param value The headless to set.
+   */
+  private void setHeadless(boolean value) {
+    
+    headless_ = value;
+  }
+  /**
+   * <pre>
+   * headless marks a session with no interactive terminal process (revision 71).
+   * </pre>
+   *
+   * <code>bool headless = 48 [json_name = "headless"];</code>
+   */
+  private void clearHeadless() {
+
+    headless_ = false;
+  }
+
   public static dev.ironpark.mako.v2.SessionInfo parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -5655,6 +5693,46 @@ public  final class SessionInfo extends
       return this;
     }
 
+    /**
+     * <pre>
+     * headless marks a session with no interactive terminal process (revision 71).
+     * </pre>
+     *
+     * <code>bool headless = 48 [json_name = "headless"];</code>
+     * @return The headless.
+     */
+    @java.lang.Override
+    public boolean getHeadless() {
+      return instance.getHeadless();
+    }
+    /**
+     * <pre>
+     * headless marks a session with no interactive terminal process (revision 71).
+     * </pre>
+     *
+     * <code>bool headless = 48 [json_name = "headless"];</code>
+     * @param value The headless to set.
+     * @return This builder for chaining.
+     */
+    public Builder setHeadless(boolean value) {
+      copyOnWrite();
+      instance.setHeadless(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * headless marks a session with no interactive terminal process (revision 71).
+     * </pre>
+     *
+     * <code>bool headless = 48 [json_name = "headless"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearHeadless() {
+      copyOnWrite();
+      instance.clearHeadless();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SessionInfo)
   }
   @java.lang.Override
@@ -5720,15 +5798,17 @@ public  final class SessionInfo extends
             "autoTitle_",
             "worktreeSetup_",
             "programStatus_",
+            "headless_",
           };
           java.lang.String info =
-              "\u0000/\u0000\u0001\u0001//\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u00000\u0000\u0001\u000100\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
               "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0208\u000b\u000b" +
               "\f\u000b\r\u1009\u0000\u000e\u1002\u0001\u000f\u0007\u0010\u0007\u0011\u0208\u0012" +
               "\u0208\u0013\u0208\u0014\u1009\u0002\u0015\u1009\u0003\u0016\u1009\u0004\u0017\u1009" +
               "\u0005\u0018\u0208\u0019\u000b\u001a\u0208\u001b\u1009\u0006\u001c\u0208\u001d\u0007" +
               "\u001e\u001b\u001f\u0208 \u0003!\u1009\u0007\"\u0003#\u1009\b$\u1009\t%\u0208&\u0003" +
-              "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f/\u1009\r";
+              "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f/\u1009\r0\u0007" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

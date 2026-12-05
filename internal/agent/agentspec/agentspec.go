@@ -150,15 +150,15 @@ func (l Launch) IsACP() bool {
 	return strings.EqualFold(strings.TrimSpace(l.Protocol), ProtocolACP)
 }
 
-// ResolveOptions overrides a profile's or agent's model, effort, fast mode,
-// and YOLO settings for a single launch, and optionally supplies WorkDir so
-// drivers can resolve project-relative settings files.
+// ResolveOptions supplies per-launch overrides and the working directory for
+// drivers that need to resolve project-relative settings.
 type ResolveOptions struct {
 	Model   string
 	Effort  string
 	Fast    *bool
 	Yolo    *bool
 	WorkDir string
+	OmpAcp  bool
 }
 
 // Resolve turns an agent name, a profile of it ("" for none) and extra
@@ -176,11 +176,13 @@ func Resolve(name, profile string, args []string, env map[string]string, agents 
 	return ResolveWith(name, profile, args, env, ResolveOptions{}, agents)
 }
 
-// ResolveWith resolves a launch with optional per-launch overrides for model,
-// effort, and YOLO mode.
+// ResolveWith resolves a launch with optional per-launch overrides.
 func ResolveWith(name, profile string, args []string, env map[string]string, opts ResolveOptions, configured map[string]Agent) (Launch, error) {
 	if name == "" {
 		name = ShellName
+	}
+	if opts.OmpAcp && name != "omp" {
+		return Launch{}, fmt.Errorf("OMP ACP is only available for the omp agent, not %q", name)
 	}
 	a, ok := Lookup(name, configured)
 	if !ok {
@@ -188,6 +190,11 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	}
 	if err := a.ValidateProtocol(); err != nil {
 		return Launch{}, fmt.Errorf("agent %q: %w", name, err)
+	}
+	derivedACP := opts.OmpAcp && !a.IsACP()
+	if derivedACP {
+		a.Protocol = ProtocolACP
+		a.ACP = &ACPSettings{Version: ACPVersion1}
 	}
 	remoteACP := a.IsRemoteACP()
 	if len(a.Command) == 0 && !remoteACP {
@@ -298,6 +305,9 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	var command []string
 	if len(a.Command) > 0 {
 		command = append([]string{path}, a.Command[1:]...)
+		if derivedACP {
+			command = append(command, "acp")
+		}
 		var combinedArgs []string
 		if profile != "" && p.ReplaceArgs {
 			combinedArgs = profileArgs

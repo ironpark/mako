@@ -216,6 +216,47 @@ func (d *Daemon) savedSession(id string) (savedSession, bool) {
 	return saved, ok
 }
 
+func (e savedSession) hasACPEvidence() bool {
+	return e.Info.GetHeadless() || e.Request.GetOmpAcp() || e.ACPSessionID != "" || acp.IsLogPath(e.TranscriptPath)
+}
+
+// The configured protocol is a default for new OMP sessions, not a property
+// of an existing session. Keep the current profile, environment and flags.
+func (e savedSession) launchAgents(req *protocol.OpenSession, configured map[string]agentspec.Agent) map[string]agentspec.Agent {
+	if req.GetAgent() != "omp" || e.Info.GetAgent() != "omp" || req.GetOmpAcp() {
+		return configured
+	}
+	return ompLaunchAgents(configured, e.hasACPEvidence())
+}
+
+func ompLaunchAgents(configured map[string]agentspec.Agent, headless bool) map[string]agentspec.Agent {
+	a, _ := agentspec.Lookup("omp", configured)
+	if a.IsACP() == headless {
+		return configured
+	}
+	hasACPSubcommand := len(a.Command) > 1 && a.Command[1] == "acp"
+	if headless {
+		a.Protocol = agentspec.ProtocolACP
+		a.ACP = &agentspec.ACPSettings{Version: agentspec.ACPVersion1}
+		if len(a.Command) > 0 && !hasACPSubcommand {
+			a.Command = slices.Concat(a.Command[:1], []string{"acp"}, a.Command[1:])
+		}
+	} else {
+		a.Protocol, a.ACP = agentspec.ProtocolPTY, nil
+		if hasACPSubcommand {
+			a.Command = slices.Concat(a.Command[:1], a.Command[2:])
+		} else {
+			// A manual ACP endpoint or adapter has no terminal argv to recover.
+			a.Command = agentspec.Builtin["omp"]
+		}
+	}
+	return map[string]agentspec.Agent{"omp": a}
+}
+
+func (e savedSession) resolveLaunch(req *protocol.OpenSession, env map[string]string, configured map[string]agentspec.Agent) (agentspec.Launch, error) {
+	return resolveOpenLaunch(req, env, e.launchAgents(req, configured))
+}
+
 // pinnedGit returns the git repository root and remote pinned when session id
 // started, and whether the session has a pinned scope. An empty pinned remote
 // is distinct from unpinned (legacy/synthetic SessionInfo) so editing
@@ -272,7 +313,10 @@ func (d *Daemon) loadSessions(dir string) error {
 		entry.Info.State, entry.Info.Busy = protocol.StateStopped, false
 		entry.Info.Status, entry.Info.StatusAt, entry.Info.Approval, entry.Info.AuthError, entry.Info.ProgramStatus = "", nil, nil, nil, nil
 		if !config.IsSSHNodeID(entryNode) {
-			if acp.IsLogPath(entry.TranscriptPath) || entry.ACPSessionID != "" || agentspec.IsACP(entry.Info.GetAgent(), d.agents()) {
+			if entry.hasACPEvidence() || (entry.Info.GetAgent() != "omp" && agentspec.IsACP(entry.Info.GetAgent(), d.agents())) {
+				if entry.Info.GetAgent() == "omp" {
+					entry.Info.Headless = true
+				}
 				entry.Info.Caps = acp.Caps
 			} else {
 				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent())
@@ -454,14 +498,14 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		if _, ok := d.sessions.get(parent); !ok {
 			return nil, fmt.Errorf("unknown session %q", parent)
 		}
-		if d.supportsAgentMCP(req.GetAgent(), req.GetProfile()) {
+		if d.supportsAgentMCP(req.GetAgent(), req.GetProfile(), d.agents()) {
 			// Told of its parent as an agent spawn_agent starts is.
 			prompt = projectTaskPrompt(parent, prompt)
 		} else if prompt != "" {
 			prompt = fmt.Sprintf("[Mako project task: parent session %s.]\n\n%s", parent, prompt)
 		}
 	}
-	if (len(req.GetArgs()) > 0 || req.Yolo != nil || req.GetModel() != "" || req.GetEffort() != "") && (hopsOf(ctx) > 0 || peerOf(ctx) != "") {
+	if (len(req.GetArgs()) > 0 || req.Yolo != nil || req.GetModel() != "" || req.GetEffort() != "" || req.GetOmpAcp()) && (hopsOf(ctx) > 0 || peerOf(ctx) != "") {
 		// Another node's arguments or flag-injecting overrides, which the
 		// grant of the configured command does not cover (resolveLaunchSecrets).
 		ctx = withPeerLaunchArgs(ctx)
@@ -612,6 +656,16 @@ func (d *Daemon) attachScopedSession(ctx context.Context, targetNodeID, id strin
 	return d.startSession(ctx, id, saved.Request)
 }
 
+func resolveOpenLaunch(req *protocol.OpenSession, env map[string]string, configured map[string]agentspec.Agent) (agentspec.Launch, error) {
+	return agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), env, agentspec.ResolveOptions{
+		Model:   req.GetModel(),
+		Effort:  req.GetEffort(),
+		Yolo:    req.Yolo,
+		WorkDir: req.GetProject(),
+		OmpAcp:  req.GetOmpAcp(),
+	}, configured)
+}
+
 // startSession resolves the launch, and the conversation it continues,
 // without holding the session lock: that can mean reading the agent's logs
 // or asking its binary for help. Activation itself is serialized, so
@@ -683,15 +737,6 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	}
 	req.Project = project
 	configured := d.agents()
-	launch, err := agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), env, agentspec.ResolveOptions{
-		Model:   req.GetModel(),
-		Effort:  req.GetEffort(),
-		Yolo:    req.Yolo,
-		WorkDir: project,
-	}, configured)
-	if err != nil {
-		return nil, err
-	}
 	// A session runs in the sandbox it started in, whatever its agent's
 	// configuration says now: its agent's settings and conversation are
 	// in the home of that sandbox, or of none. One that a session in the
@@ -718,6 +763,10 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 			return nil, fmt.Errorf("session %q has unresolved core intent %q", id, prior.Intent)
 		}
 	}
+	launch, err := prior.resolveLaunch(req, env, configured)
+	if err != nil {
+		return nil, err
+	}
 	if resumed {
 		if isSwitching(ctx) {
 			launch.Sandbox = ratchetSwitchSandbox(prior.Sandbox, launch.Sandbox)
@@ -734,7 +783,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	// A sandbox that would be refused is refused before its home, or a
 	// worktree, is made for it.
 	if launch.Sandbox != "" {
-		if err := d.checkSandbox(id, req.GetAgent(), launch.Sandbox, sandboxRoots(project, d.projectDirs(project))); err != nil {
+		if err := d.checkSandbox(id, req.GetAgent(), &launch, sandboxRoots(project, d.projectDirs(project))); err != nil {
 			return nil, err
 		}
 	}
@@ -881,7 +930,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	// The configuration's secret references are read here, as the process
 	// is about to start, and not where a launch is only checked; the
 	// request's own variables keep what they say. Reuse the same configured
-	// snapshot that ResolveWith used to avoid TOCTOU with config reloads.
+	// snapshot that resolved the launch to avoid TOCTOU with config reloads.
 	launchHasSecrets := hasConfiguredSecretRefs(req.GetAgent(), req.GetProfile(), env, configured)
 	if err := d.resolveLaunchSecretsWith(ctx, req.GetAgent(), req.GetProfile(), env, configured, &launch); err != nil {
 		return nil, err
@@ -1779,7 +1828,7 @@ func (d *Daemon) childAtWorkLocked(id string) bool {
 // when it starts again: one mako drives natively, run as its own program,
 // not through a wrapper of the user's.
 func resumable(info *protocol.SessionInfo) bool {
-	if len(info.GetCommand()) == 0 {
+	if info.GetHeadless() || len(info.GetCommand()) == 0 {
 		return false
 	}
 	entry, ok := agentreg.Native(info.GetAgent(), info.GetCommand()[0])

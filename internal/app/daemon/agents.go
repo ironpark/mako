@@ -476,6 +476,11 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 		var hasServers, hasPrompter bool
 		if a.IsACP() {
 			acpInfo := acp.Default().Info()
+			if name == "omp" {
+				if e, ok := agentreg.Lookup(name); ok {
+					acpInfo = e.Info
+				}
+			}
 			c := acpInfo.Color
 			info.Icon, info.Caps, info.Color = acpInfo.Icon, acp.Caps, protocol.RGBA(c.R, c.G, c.B, c.A)
 			hasServers, hasPrompter = true, true
@@ -529,8 +534,8 @@ func profileContextServers(a agentspec.Agent, profileName string) *[]string {
 	return nil
 }
 
-func (d *Daemon) supportsAgentMCP(agentName, profileName string) bool {
-	a, ok := agentspec.Lookup(agentName, d.agents())
+func (d *Daemon) supportsAgentMCP(agentName, profileName string, configured map[string]agentspec.Agent) bool {
+	a, ok := agentspec.Lookup(agentName, configured)
 	if !ok || len(a.Command) == 0 {
 		return false
 	}

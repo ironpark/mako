@@ -155,9 +155,12 @@ type OpenSession struct {
 	Name string `protobuf:"bytes,13,opt,name=name,proto3" json:"name,omitempty"`
 	// model, effort, and yolo override the profile's or agent's defaults for
 	// this launch. Revision 39.
-	Model         string `protobuf:"bytes,14,opt,name=model,proto3" json:"model,omitempty"`
-	Effort        string `protobuf:"bytes,15,opt,name=effort,proto3" json:"effort,omitempty"`
-	Yolo          *bool  `protobuf:"varint,16,opt,name=yolo,proto3,oneof" json:"yolo,omitempty"`
+	Model  string `protobuf:"bytes,14,opt,name=model,proto3" json:"model,omitempty"`
+	Effort string `protobuf:"bytes,15,opt,name=effort,proto3" json:"effort,omitempty"`
+	Yolo   *bool  `protobuf:"varint,16,opt,name=yolo,proto3,oneof" json:"yolo,omitempty"`
+	// omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+	// The choice is kept with this session when it is reopened.
+	OmpAcp        bool `protobuf:"varint,17,opt,name=omp_acp,json=ompAcp,proto3" json:"omp_acp,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -300,6 +303,13 @@ func (x *OpenSession) GetEffort() string {
 func (x *OpenSession) GetYolo() bool {
 	if x != nil && x.Yolo != nil {
 		return *x.Yolo
+	}
+	return false
+}
+
+func (x *OpenSession) GetOmpAcp() bool {
+	if x != nil {
+		return x.OmpAcp
 	}
 	return false
 }
@@ -531,6 +541,8 @@ type SessionInfo struct {
 	// session's program via the Program Status Protocol (OSC 7501); unset
 	// when none is active or once the session has ended (revision 68).
 	ProgramStatus *ProgramStatus `protobuf:"bytes,47,opt,name=program_status,json=programStatus,proto3" json:"program_status,omitempty"`
+	// headless marks a session with no interactive terminal process (revision 71).
+	Headless      bool `protobuf:"varint,48,opt,name=headless,proto3" json:"headless,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -892,6 +904,13 @@ func (x *SessionInfo) GetProgramStatus() *ProgramStatus {
 		return x.ProgramStatus
 	}
 	return nil
+}
+
+func (x *SessionInfo) GetHeadless() bool {
+	if x != nil {
+		return x.Headless
+	}
+	return false
 }
 
 // WorktreeSetupStatus reports the lifecycle state of an asynchronous
@@ -1383,7 +1402,10 @@ type AgentControls struct {
 	Efforts []string               `protobuf:"bytes,3,rep,name=efforts,proto3" json:"efforts,omitempty"`
 	// fast_mode is true when ConfigureAgent may toggle fast mode on this
 	// session (revision 52).
-	FastMode      bool `protobuf:"varint,4,opt,name=fast_mode,json=fastMode,proto3" json:"fast_mode,omitempty"`
+	FastMode bool `protobuf:"varint,4,opt,name=fast_mode,json=fastMode,proto3" json:"fast_mode,omitempty"`
+	// model_catalog gives names and metadata for this session's models when
+	// the running agent discovers them independently of its launch defaults (revision 71).
+	ModelCatalog  []*AgentModel `protobuf:"bytes,5,rep,name=model_catalog,json=modelCatalog,proto3" json:"model_catalog,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1444,6 +1466,13 @@ func (x *AgentControls) GetFastMode() bool {
 		return x.FastMode
 	}
 	return false
+}
+
+func (x *AgentControls) GetModelCatalog() []*AgentModel {
+	if x != nil {
+		return x.ModelCatalog
+	}
+	return nil
 }
 
 // ConfigureAgent sets what of a session's agent is given: its permission
@@ -4922,7 +4951,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\tapprovals\x18\x01 \x01(\bR\tapprovals\x12\x18\n" +
 	"\asecrets\x18\x02 \x01(\bR\asecrets\"<\n" +
 	"\bSessions\x120\n" +
-	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\x86\x04\n" +
+	"\bsessions\x18\x01 \x03(\v2\x14.mako.v2.SessionInfoR\bsessions\"\x9f\x04\n" +
 	"\vOpenSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
 	"\x05agent\x18\x02 \x01(\tR\x05agent\x12\x18\n" +
@@ -4940,7 +4969,8 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x04name\x18\r \x01(\tR\x04name\x12\x14\n" +
 	"\x05model\x18\x0e \x01(\tR\x05model\x12\x16\n" +
 	"\x06effort\x18\x0f \x01(\tR\x06effort\x12\x17\n" +
-	"\x04yolo\x18\x10 \x01(\bH\x00R\x04yolo\x88\x01\x01\x1a6\n" +
+	"\x04yolo\x18\x10 \x01(\bH\x00R\x04yolo\x88\x01\x01\x12\x17\n" +
+	"\aomp_acp\x18\x11 \x01(\bR\x06ompAcp\x1a6\n" +
 	"\bEnvEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01B\a\n" +
@@ -4955,7 +4985,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\asuggest\x18\a \x01(\tR\asuggest\x12$\n" +
 	"\vsetup_async\x18\b \x01(\bH\x00R\n" +
 	"setupAsync\x88\x01\x01B\x0e\n" +
-	"\f_setup_async\"\xf0\f\n" +
+	"\f_setup_async\"\x8c\r\n" +
 	"\vSessionInfo\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x17\n" +
 	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x14\n" +
@@ -5009,7 +5039,8 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\n" +
 	"auto_title\x18- \x01(\tR\tautoTitle\x12C\n" +
 	"\x0eworktree_setup\x18. \x01(\v2\x1c.mako.v2.WorktreeSetupStatusR\rworktreeSetup\x12=\n" +
-	"\x0eprogram_status\x18/ \x01(\v2\x16.mako.v2.ProgramStatusR\rprogramStatusB\f\n" +
+	"\x0eprogram_status\x18/ \x01(\v2\x16.mako.v2.ProgramStatusR\rprogramStatus\x12\x1a\n" +
+	"\bheadless\x180 \x01(\bR\bheadlessB\f\n" +
 	"\n" +
 	"_exit_code\"A\n" +
 	"\x13WorktreeSetupStatus\x12\x14\n" +
@@ -5054,12 +5085,13 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x16\n" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x1c\n" +
-	"\tobjective\x18\x04 \x01(\tR\tobjective\"t\n" +
+	"\tobjective\x18\x04 \x01(\tR\tobjective\"\xae\x01\n" +
 	"\rAgentControls\x12\x14\n" +
 	"\x05modes\x18\x01 \x03(\tR\x05modes\x12\x16\n" +
 	"\x06models\x18\x02 \x03(\tR\x06models\x12\x18\n" +
 	"\aefforts\x18\x03 \x03(\tR\aefforts\x12\x1b\n" +
-	"\tfast_mode\x18\x04 \x01(\bR\bfastMode\"\xba\x01\n" +
+	"\tfast_mode\x18\x04 \x01(\bR\bfastMode\x128\n" +
+	"\rmodel_catalog\x18\x05 \x03(\v2\x13.mako.v2.AgentModelR\fmodelCatalog\"\xba\x01\n" +
 	"\x0eConfigureAgent\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -5458,29 +5490,30 @@ var file_mako_v2_session_proto_depIdxs = []int32{
 	61, // 17: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
 	61, // 18: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
 	61, // 19: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
-	61, // 20: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
-	18, // 21: mako.v2.Approval.questions:type_name -> mako.v2.Question
-	17, // 22: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
-	19, // 23: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
-	20, // 24: mako.v2.AnswerApproval.answers:type_name -> mako.v2.QuestionAnswer
-	18, // 25: mako.v2.AnswerQuestion.questions:type_name -> mako.v2.Question
-	20, // 26: mako.v2.AnswerQuestion.answers:type_name -> mako.v2.QuestionAnswer
-	33, // 27: mako.v2.Resize.colors:type_name -> mako.v2.TerminalColors
-	34, // 28: mako.v2.Snapshot.progress:type_name -> mako.v2.ProgressReport
-	6,  // 29: mako.v2.Snapshot.program_status:type_name -> mako.v2.ProgramStatus
-	39, // 30: mako.v2.Commands.commands:type_name -> mako.v2.Command
-	41, // 31: mako.v2.AgentModels.models:type_name -> mako.v2.AgentModel
-	4,  // 32: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
-	51, // 33: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
-	53, // 34: mako.v2.MCPExtensionConfigs.configs:type_name -> mako.v2.MCPExtensionConfig
-	60, // 35: mako.v2.RunTemplate.builtins:type_name -> mako.v2.RunTemplate.BuiltinsEntry
-	4,  // 36: mako.v2.TemplateResult.spawned:type_name -> mako.v2.SessionInfo
-	4,  // 37: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
-	38, // [38:38] is the sub-list for method output_type
-	38, // [38:38] is the sub-list for method input_type
-	38, // [38:38] is the sub-list for extension type_name
-	38, // [38:38] is the sub-list for extension extendee
-	0,  // [0:38] is the sub-list for field type_name
+	41, // 20: mako.v2.AgentControls.model_catalog:type_name -> mako.v2.AgentModel
+	61, // 21: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
+	18, // 22: mako.v2.Approval.questions:type_name -> mako.v2.Question
+	17, // 23: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
+	19, // 24: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
+	20, // 25: mako.v2.AnswerApproval.answers:type_name -> mako.v2.QuestionAnswer
+	18, // 26: mako.v2.AnswerQuestion.questions:type_name -> mako.v2.Question
+	20, // 27: mako.v2.AnswerQuestion.answers:type_name -> mako.v2.QuestionAnswer
+	33, // 28: mako.v2.Resize.colors:type_name -> mako.v2.TerminalColors
+	34, // 29: mako.v2.Snapshot.progress:type_name -> mako.v2.ProgressReport
+	6,  // 30: mako.v2.Snapshot.program_status:type_name -> mako.v2.ProgramStatus
+	39, // 31: mako.v2.Commands.commands:type_name -> mako.v2.Command
+	41, // 32: mako.v2.AgentModels.models:type_name -> mako.v2.AgentModel
+	4,  // 33: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
+	51, // 34: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
+	53, // 35: mako.v2.MCPExtensionConfigs.configs:type_name -> mako.v2.MCPExtensionConfig
+	60, // 36: mako.v2.RunTemplate.builtins:type_name -> mako.v2.RunTemplate.BuiltinsEntry
+	4,  // 37: mako.v2.TemplateResult.spawned:type_name -> mako.v2.SessionInfo
+	4,  // 38: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
+	39, // [39:39] is the sub-list for method output_type
+	39, // [39:39] is the sub-list for method input_type
+	39, // [39:39] is the sub-list for extension type_name
+	39, // [39:39] is the sub-list for extension extendee
+	0,  // [0:39] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_session_proto_init() }

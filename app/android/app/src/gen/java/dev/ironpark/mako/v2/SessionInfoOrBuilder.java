@@ -749,4 +749,14 @@ public interface SessionInfoOrBuilder extends
    * @return The programStatus.
    */
   dev.ironpark.mako.v2.ProgramStatus getProgramStatus();
+
+  /**
+   * <pre>
+   * headless marks a session with no interactive terminal process (revision 71).
+   * </pre>
+   *
+   * <code>bool headless = 48 [json_name = "headless"];</code>
+   * @return The headless.
+   */
+  boolean getHeadless();
 }

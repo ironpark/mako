@@ -569,8 +569,10 @@ instead, which is routed.
 **`OpenSession`.** `agent` names a program the node has configured (`claude`,
 `codex`, `agy`, `shell`, …) and `profile` one of its profiles there. `model`,
 `effort`, and `yolo` (revision 39) override the profile's or agent's defaults
-for that launch. `project`
-is the working directory; empty starts in the node's home. `args` and `env` add
+for that launch. The agent's configuration selects the launch protocol.
+Clients can still set `omp_acp` (revision 71) to opt a new `omp` session
+into ACP. Reopening an OMP session uses its original protocol.
+`project` is the working directory; empty starts in the node's home. `args` and `env` add
 to the node's own. `cols` and `rows` size the PTY. With `worktree` set, the
 daemon first makes a git worktree on a new `branch` in the repository
 `project` is in, and starts there. The worktree starts at the commit `start`
@@ -612,10 +614,11 @@ The fields a front-end usually needs:
 | `status`, `status_at` | Reconciled agent activity: `idle`, `working`, `compacting`, `waiting`, `done`, `error` (revision 68), from hooks, terminal progress, OSC 7501 program status, the screen and supported log events, worked out in one place by the daemon running the session. Running subagents defer a parent's `done` until they finish. Empty when no status is known. |
 | `turns` | The turns the agent has ended: work gone `idle` or `done`, its subagents' included. |
 | `state_seq`, `attention_seq`, `seen_seq` | `state_seq` numbers the changes to `status` and `approval`. `attention_seq` is the `state_seq` of the last change that asks for the user: a turn `done`, a `waiting`, a new `approval`. `seen_seq` is the attention a front-end said the user has looked at, with `see_session`. A front-end shows the session unread while `attention_seq` is past `seen_seq`, and tells the user of an `attention_seq` it had not seen before, so every front-end, on any node, shows the same. The numbers start again with the session's program (`started_at`). 0 from a daemon before revision 36. |
-| `controls` | What `configure_agent` may set of the agent (`AgentControls`: `modes`, as `Usage.permission_mode` names them, `models`, `efforts`, and `fast_mode` from revision 52); unset for an agent with none. |
+| `controls` | What `configure_agent` may set of the agent (`AgentControls`: `modes`, as `Usage.permission_mode` names them, `models`, `efforts`, and `fast_mode` from revision 52); unset for an agent with none. `model_catalog` (revision 71) supplies metadata for models reported by the running OMP ACP session. |
 | `fast_mode` | Whether Codex Fast Mode (priority service tier) is currently enabled on this session; false when off, unsupported, or once the session ends. Controlled by `configure_agent.fast_mode`. Revision 52. |
 | `auth_error` | Provider authentication failure that ended the session's last turn on its host (`AuthError`: `kind`, `provider`, `summary`, `guidance`, `command`, `detected_at`); unset otherwise and cleared once a later turn starts or succeeds, or once the session ends. Revision 51. |
 | `goal` | The tracked long-running goal state of the session (`GoalStatus`: `source`, `status`, `reason`, `text`, `provider_status`, `observed_at`, `source_session_id`, `source_revision`, `can_edit`, `can_clear`); unset when none has been observed or once the session ends. Controlled by `goal_action`. Revision 51. |
+| `headless` | The session has no interactive terminal process (revision 71). ACP sessions can still show virtual terminal output. |
 | `program_status` | Effective OSC 7501 Program Status Protocol record for the session (`ProgramStatus`: `state`, `id`, `kind`, `app`, `title`, `message`, `progress`, `updated_at`, `seq`; also carried on `Snapshot` field `8`); unset when none is active or once the session ends. Revision 68 (`RevisionProgramStatus`). |
 | `dialog` | A dialog of options the agent's terminal shows while it waits there on one no hook holds, as a folder's trust or a permission asked while nobody watched (`ScreenDialog`: `id`, `text`, `options`, `selected`, the option its cursor is on); unset otherwise. Answered by `answer_dialog`. |
 | `approval` | The tool call the agent waits to have approved: its `kind` and the `options` to allow it with (see Approvals). A question tool's (Claude Code's `AskUserQuestion`) carries its `questions` (`Question`: `question`, `header`, `options` of `label` and `description`, `multi_select`). |

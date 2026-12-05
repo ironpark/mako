@@ -12,6 +12,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // launchable is an agent a node can start and its profiles.
@@ -68,8 +69,11 @@ func quickLaunchers(m *model, nodeID, project string, targets []string, before f
 	}
 	for _, l := range launchables(targets) {
 		label := Tf("New %s session", l.Agent)
-		if l.Agent == "shell" {
+		switch {
+		case l.Agent == "shell":
 			label = T("New terminal")
+		case l.Agent == "omp" && ompACPTargetAvailable(m.Conn.Get(), m.Nodes.Get(), nodeID, l.Agent):
+			label = Tf("New %s session (ACP)", l.Agent)
 		}
 		glyph := agentGlyph(l.Agent, skin.Muted)
 		if len(l.Profiles) == 0 {
@@ -218,11 +222,55 @@ func (f *launchFan) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	dst.Overlay(func(dst *ggui.Canvas) { dst.Paint(f.pill, at) })
 }
 
-// launchProject is where a quick launcher starts a session on nodeID
-// without a tab to take the project from: the default working directory on
-// this node, and on another the node's own choice, its home.
+func (m *model) launchSelf() string {
+	if id := m.Conn.Get().Self.GetId(); id != "" {
+		return id
+	}
+	return selfNode(m.Nodes.Get())
+}
+
+func ompACPTargetAvailable(conn connState, nodes []*protocol.Node, nodeID, target string) bool {
+	agent, profile := agentspec.SplitTarget(target)
+	if !conn.OK || agent != "omp" {
+		return false
+	}
+	selfID := conn.Self.GetId()
+	if nodeID == "" {
+		nodeID = selfID
+	}
+	if nodeID == "" {
+		return false
+	}
+	node, ok := nodeIn(nodes, nodeID)
+	if !ok && nodeID == selfID {
+		node = conn.Self
+	}
+	if node == nil || (nodeID != selfID && (!reachable(node) || (linkDown(node) && node.GetVia() == ""))) {
+		return false
+	}
+	for _, info := range node.GetAgents() {
+		if info.GetName() == agent {
+			return info.GetCaps()&protocol.CapACP != 0 && (profile == "" || slices.Contains(info.GetProfiles(), profile))
+		}
+	}
+	return false
+}
+
+// launchLocation fills in the defaults after the caller has chosen a scope.
+func (m *model) launchLocation(nodeID, project string) (string, string) {
+	if nodeID == "" {
+		nodeID = m.launchSelf()
+	}
+	if project == "" {
+		project = m.launchProject(nodeID)
+	}
+	return nodeID, project
+}
+
+// launchProject is the default working directory on a node. An empty
+// directory lets the daemon use its own home.
 func (m *model) launchProject(nodeID string) string {
-	if nodeID == "" || nodeID == ggui.Peek(m.Conn).Self.GetId() {
+	if nodeID == "" || nodeID == m.launchSelf() {
 		return ggui.Peek(m.Prefs).DefaultProject
 	}
 	if h, ok := m.sshHostFor(nodeID); ok && h.DefaultDir != "" {

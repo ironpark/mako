@@ -410,6 +410,10 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 	return caps&c != 0
 }
 
+func isOMPACPSession(s *protocol.SessionInfo) bool {
+	return s.GetAgent() == "omp" && s.GetHeadless()
+}
+
 // sessionView switches only presentation. The attachment and terminal parser
 // stay alive when chat is shown, so switching back has the current screen.
 // The switch between them is in the pane's tab bar; see viewSwitch.

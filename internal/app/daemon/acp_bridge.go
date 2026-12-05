@@ -326,6 +326,7 @@ func (d *Daemon) startACPBridge(
 	box *sandbox.Spec,
 	mcpServers []agent.Server,
 	conversationID, transcriptPath, resumeACPSessionID string,
+	requireResume bool,
 ) (*acpBridge, error) {
 	transport, err := launch.ACP.EffectiveTransport()
 	if err != nil {
@@ -378,7 +379,6 @@ func (d *Daemon) startACPBridge(
 	}
 
 	// Open or resume the ACP session.
-	requireResume, _ := ctx.Value(rewindStart{}).(bool)
 	if err := b.openOrResumeSession(initCtx, mcpServers, resumeACPSessionID, requireResume); err != nil {
 		stopInitGuard()
 		_ = b.Close()
@@ -796,7 +796,7 @@ func (b *acpBridge) openOrResumeV1(ctx context.Context, servers []agent.Server, 
 				return nil
 			}
 			if requireResume {
-				return fmt.Errorf("acp v1 resume forked session %q: %w", resumeID, err)
+				return fmt.Errorf("acp v1 resume session %q: %w", resumeID, err)
 			}
 			b.d.log.Warn("acp v1 resume failed; starting fresh session", "agent", b.agentName, "acp_session", resumeID, "err", err)
 		} else if requireResume {
@@ -864,7 +864,7 @@ func (b *acpBridge) openOrResumeV2(ctx context.Context, servers []agent.Server, 
 				return nil
 			}
 			if requireResume {
-				return fmt.Errorf("acp v2 resume forked session %q: %w", resumeID, err)
+				return fmt.Errorf("acp v2 resume session %q: %w", resumeID, err)
 			}
 			b.d.log.Warn("acp v2 resume failed; starting fresh session", "agent", b.agentName, "acp_session", resumeID, "err", err)
 		} else if requireResume {

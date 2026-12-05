@@ -102,6 +102,9 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			d.ACPAllowTerminal = a.ACP.AllowTerminal
 			d.ACPAuthMethod = strings.TrimSpace(a.ACP.AuthMethod)
 		}
+		if name == "omp" && d.Protocol == agentspec.ProtocolPTY && a.ACP == nil {
+			d.ACPVersion = agentspec.ACPVersion1
+		}
 		if d.Sandbox == agentspec.SandboxOff {
 			d.Sandbox = ""
 		}
@@ -444,6 +447,25 @@ func (m *model) agentBoolField(id int, f func(*agentDraft) *bool) ggui.Binding[b
 	})
 }
 
+func (d *agentDraft) setOmpACP(on bool) error {
+	command, err := agentspec.SplitArgs(d.Command)
+	if err != nil {
+		return err
+	}
+	hasSubcommand := len(command) > 1 && command[1] == "acp"
+	switch {
+	case on && !hasSubcommand:
+		if len(command) == 0 {
+			command = agentspec.Builtin["omp"]
+		}
+		d.Command = agentspec.JoinArgs(slices.Insert(command, 1, "acp"))
+	case !on && hasSubcommand:
+		d.Command = agentspec.JoinArgs(slices.Delete(command, 1, 2))
+	}
+	d.Protocol = pick(on, agentspec.ProtocolACP, agentspec.ProtocolPTY)
+	return nil
+}
+
 func (m *model) nextAgentID() int {
 	id := 0
 	for _, r := range ggui.Peek(m.AgentDraft) {
@@ -478,7 +500,7 @@ func (m *model) addAgent(name string) error {
 		return errors.New(T("an agent's name has no spaces or colons"))
 	}
 	rows := ggui.Peek(m.AgentDraft)
-	if slices.ContainsFunc(rows, func(r agentDraft) bool { return r.Agent == name }) {
+	if slices.ContainsFunc(rows, func(r agentDraft) bool { return strings.TrimSpace(r.Agent) == name }) {
 		return fmt.Errorf(T("there is already an agent named %s"), name)
 	}
 	m.AgentDraft.Set(append(slices.Clone(rows), agentDraft{ID: m.nextAgentID(), Agent: name, Command: name, AllowAgent: true, AllowTemplate: true}))
@@ -548,8 +570,10 @@ func agentSettings(m *model) ggui.Widget {
 		open.Set(n)
 	}
 	addAgent := func(compact bool) ggui.Widget {
-		return card(addField(T("Add an agent"), T("Any program that runs in a terminal, by a name sessions start it with."),
-			"name", T("New agent name"), name, note, add, compact))
+		return card(
+			addField(T("Add an agent"), T("Any program that runs in a terminal, by a name sessions start it with."),
+				"name", T("New agent name"), name, note, add, compact),
+		)
 	}
 
 	agents := ggui.Keyed(shape, func(string) ggui.Widget {
@@ -810,7 +834,7 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 	if claudeCtrl := claudeSettingsSection(m, a.ID, a.Agent, a.Agent, false); claudeCtrl != nil {
 		children = append(children, claudeCtrl)
 	}
-	if showCommand || a.Protocol == agentspec.ProtocolACP {
+	if agentName == "omp" || showCommand || a.Protocol == agentspec.ProtocolACP {
 		children = append(children, acpProtocolSection(m, a.ID, a.Agent, mono))
 	}
 	children = append(children,
@@ -1194,24 +1218,54 @@ func claudeSettingsSection(m *model, id int, agentName, target string, isProfile
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 
-// acpProtocolSection chooses between standard PTY execution and Agent Client
-// Protocol (ACP) stdio JSON-RPC, revealing ACP-specific options when selected.
+// acpProtocolSection selects the launch protocol and shows the ACP options
+// when ACP is enabled.
 func acpProtocolSection(m *model, id int, target string, mono ggui.TextStyle) ggui.Widget {
-	protoBind := m.agentField(id, func(d *agentDraft) *string { return &d.Protocol })
-	protoSelect := ui.Select(protoBind).Options([]string{agentspec.ProtocolPTY, agentspec.ProtocolACP}).Format(func(v string) string {
-		if v == agentspec.ProtocolACP {
-			return T("ACP (Agent Client Protocol)")
-		}
-		return T("Terminal (PTY)")
-	}).Name(Tf("%s protocol", target))
+	var head ggui.Widget
+	if target == "omp" {
+		on := ggui.Bind(func() bool {
+			return m.agentRow(id).Protocol == agentspec.ProtocolACP
+		}, func(on bool) {
+			rows := ggui.Peek(m.AgentDraft)
+			for i, row := range rows {
+				if row.ID != id {
+					continue
+				}
+				if err := row.setOmpACP(on); err != nil {
+					m.HostNote.Set(Tf("%s, command: %v", target, err))
+					return
+				}
+				next := slices.Clone(rows)
+				next[i] = row
+				m.AgentDraft.Set(next)
+				return
+			}
+		})
+		label := T("Use ACP")
+		head = widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(label).Size(12.5).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("Start new OMP sessions with Agent Client Protocol instead of the terminal. Existing sessions keep their current mode.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			ui.Switch(on, "").Name(label),
+		).Gap(10).Align(widget.AlignCenter)
+	} else {
+		protoBind := m.agentField(id, func(d *agentDraft) *string { return &d.Protocol })
+		protoSelect := ui.Select(protoBind).Options([]string{agentspec.ProtocolPTY, agentspec.ProtocolACP}).Format(func(v string) string {
+			if v == agentspec.ProtocolACP {
+				return T("ACP (Agent Client Protocol)")
+			}
+			return T("Terminal (PTY)")
+		}).Name(Tf("%s protocol", target))
 
-	head := widget.Row(
-		widget.Expanded(widget.Column(
-			widget.Text(T("Protocol")).Size(12.5).Weight(ggui.WeightMedium),
-			muted(widget.Text(T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio.")).Size(11.5)),
-		).Gap(2).Stretch()),
-		widget.Box(protoSelect).Width(200),
-	).Gap(10).Align(widget.AlignCenter)
+		head = widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("Protocol")).Size(12.5).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("How Mako talks to this agent: interactive terminal (PTY) or structured Agent Client Protocol (ACP) over stdio.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			widget.Box(protoSelect).Width(200),
+		).Gap(10).Align(widget.AlignCenter)
+	}
 
 	acpDetails := ggui.Reactive(func() ggui.Widget {
 		if m.agentRow(id).Protocol != agentspec.ProtocolACP {

@@ -327,6 +327,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	nextReq.Prompt = ""
 	nextReq.ParentSessionId = ""
 	nextReq.Name = ""
+	if targetAgent != info.GetAgent() {
+		nextReq.OmpAcp = false
+	}
 	// Drop outgoing agent-specific launch flags when switching agents so
 	// incompatible flags (e.g. Claude flags passed to Codex) are never carried.
 	if targetAgent != info.GetAgent() || targetProfile != info.GetProfile() {
@@ -342,12 +345,11 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		nextReq.Rows = info.GetRows()
 	}
 
-	if _, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
-		Model:   nextReq.GetModel(),
-		Effort:  nextReq.GetEffort(),
-		Yolo:    nextReq.Yolo,
-		WorkDir: nextReq.GetProject(),
-	}, d.agents()); err != nil {
+	outgoing := saved
+	outgoing.Info = info
+	configured := outgoing.launchAgents(nextReq, d.agents())
+	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
+	if err != nil {
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}
 
@@ -371,7 +373,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	if req.GetBudgetTokens() > 0 {
 		budget = transcript.NormalizeHandoffBudget(int(req.GetBudgetTokens()))
 	}
-	hasMCP := d.supportsAgentMCP(targetAgent, targetProfile)
+	hasMCP := d.supportsAgentMCP(targetAgent, targetProfile, configured)
 	goalText := ""
 	if g := info.GetGoal(); g.Active() {
 		goalText = g.GetText()
@@ -442,6 +444,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	switchedSaved.Info.Profile = targetProfile
 	switchedSaved.Info.ConversationId = ""
 	switchedSaved.Info.Command = nil
+	switchedSaved.Info.Headless = targetAgent == "omp" && resolved.IsACP()
 	switchedSaved.Info.State = protocol.StateStopped
 	switchedSaved.Info.Status = ""
 	switchedSaved.Info.Approval = nil
@@ -450,6 +453,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	switchedSaved.Request = proto.CloneOf(nextReq)
 	switchedSaved.TranscriptPath = ""
 	switchedSaved.ACPSessionID = ""
+	if targetAgent == "omp" {
+		switchedSaved.ForceFresh = true
+	}
 	switchedSaved.Segments = nextSegments
 	if d.saved == nil {
 		d.saved = map[string]savedSession{}
@@ -695,9 +701,11 @@ func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg tr
 	}
 	if seg.ConversationID != "" {
 		env := d.savedTranscriptEnv(savedSession{
-			Info:    segInfo,
-			Request: &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
-			Sandbox: sandboxMode,
+			Info:           segInfo,
+			Request:        &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
+			TranscriptPath: seg.TranscriptPath,
+			ACPSessionID:   seg.ACPSessionID,
+			Sandbox:        sandboxMode,
 		})
 		if path, err := transcript.Locate(ctx, segInfo, env); err == nil && path != "" {
 			if msgs, trunc, err := transcript.ReadAllBound(segInfo, path); err == nil {

@@ -772,12 +772,7 @@ func (d *Daemon) savedTranscriptEnv(saved savedSession) map[string]string {
 	if req == nil {
 		return transcript.Env(os.Environ(), nil)
 	}
-	launch, err := agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), req.GetEnv(), agentspec.ResolveOptions{
-		Model:   req.GetModel(),
-		Effort:  req.GetEffort(),
-		Yolo:    req.Yolo,
-		WorkDir: req.GetProject(),
-	}, d.agents())
+	launch, err := saved.resolveLaunch(req, req.GetEnv(), d.agents())
 	if err != nil {
 		return transcript.Env(os.Environ(), req.GetEnv())
 	}

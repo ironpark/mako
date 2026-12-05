@@ -179,7 +179,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	}
 	runID := "oneshot-" + newSessionID()
 	if launch.Sandbox != "" {
-		if err := d.checkSandbox(runID, agentName, launch.Sandbox, sandboxRoots(workDir, extraDirs)); err != nil {
+		if err := d.checkSandbox(runID, agentName, &launch, sandboxRoots(workDir, extraDirs)); err != nil {
 			return nil, err
 		}
 	}

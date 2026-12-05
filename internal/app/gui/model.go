@@ -873,13 +873,13 @@ func (m *model) openNew(nodeID, project string) *launchState {
 			nodeID, project = n, d
 		}
 	}
-	if nodeID == "" {
-		nodeID = ggui.Peek(m.Conn).Self.GetId()
-	}
+	nodeID, project = m.launchLocation(nodeID, project)
+	return m.openNewAt(nodeID, project)
+}
+
+// openNewAt uses the location already chosen by the caller.
+func (m *model) openNewAt(nodeID, project string) *launchState {
 	f := newSession{Agent: m.defaultSessionAgent(nodeID), NodeID: nodeID, Project: project}
-	if f.Project == "" {
-		f.Project = m.launchProject(f.NodeID)
-	}
 	if f.Project != "" {
 		if pl := placeIn(m.projectsNow(), f.NodeID, f.Project, "", ""); pl.At >= 0 {
 			m.showProjectTabs(m.projectsNow()[pl.At].ID)
@@ -1013,12 +1013,12 @@ func (m *model) startSession(tab string, f newSession) {
 			m.Sessions.Set(append(sessions, info))
 		}
 		m.noteSkippedHooks(info)
+		if isOMPACPSession(info) || (agent != "shell" && req.GetPrompt() != "") {
+			m.setChatMode(info.GetId(), true)
+		}
 		m.showStarted(tab, info)
 		if len(team.Members) > 0 {
 			m.startTeam(info.GetId(), team, prompt)
-		}
-		if agent != "shell" && req.GetPrompt() != "" {
-			m.setChatMode(info.GetId(), true)
 		}
 	})
 }

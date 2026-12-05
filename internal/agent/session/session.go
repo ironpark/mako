@@ -235,10 +235,10 @@ type Session struct {
 	// and live state (e.g. Codex app-server priority service tier); guarded by mu.
 	fastModeSupported bool
 	fastMode          bool
-	// dynamicModels, dynamicModes, and dynamicEfforts hold runtime-discovered
-	// controls (such as agy's ModelCatalog or ACP session modes/config options)
-	// for agents whose static driver lists are empty; guarded by mu.
+	// Runtime-discovered controls for agents whose static lists are empty,
+	// guarded by mu.
 	dynamicModels        []string
+	dynamicModelCatalog  []*protocol.AgentModel
 	dynamicModelVariants map[string]bool
 	dynamicModes         []string
 	dynamicEfforts       []string
@@ -422,6 +422,7 @@ func (s *Session) ExitHeadless(code int64) {
 		s.fastModeSupported = false
 		s.fastMode = false
 		s.dynamicModels = nil
+		s.dynamicModelCatalog = nil
 		s.dynamicModelVariants = nil
 		s.dynamicModes = nil
 		s.dynamicEfforts = nil
@@ -489,6 +490,7 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 		Id:             s.spec.ID,
 		NodeId:         s.spec.NodeID,
 		Agent:          s.spec.Agent,
+		Headless:       s.headless,
 		Caps:           caps,
 		Profile:        s.spec.Profile,
 		Name:           s.name,
