@@ -27,6 +27,7 @@ import (
 // inspection stay continuous across switches.
 type transcriptSegment struct {
 	Agent            string    `json:"agent"`
+	AgentProtocol    string    `json:"agent_protocol,omitempty"`
 	Profile          string    `json:"profile,omitempty"`
 	Model            string    `json:"model,omitempty"`
 	Project          string    `json:"project,omitempty"`
@@ -35,6 +36,8 @@ type transcriptSegment struct {
 	ConversationID   string    `json:"conversation_id,omitempty"`
 	TranscriptPath   string    `json:"transcript_path,omitempty"`
 	ACPSessionID     string    `json:"acp_session_id,omitempty"`
+	OMPLeaf          string    `json:"omp_leaf,omitempty"`
+	OMPLeafKnown     bool      `json:"omp_leaf_known,omitempty"`
 	SwitchedAt       time.Time `json:"switched_at"`
 	TurnCount        int       `json:"turn_count,omitempty"`
 	HandoffTokens    int       `json:"handoff_tokens,omitempty"`
@@ -294,6 +297,15 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	} else {
 		info = proto.CloneOf(saved.Info)
 	}
+	fromOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC
+	if fromOMPRPC && hasLive && info.GetState() == protocol.StateRunning {
+		if why := busyForPromotion(live, info, false); why != "" {
+			return nil, fmt.Errorf("switch agent: %s", why)
+		}
+		if err := d.checkOMPRPCSettled(ctx, sessionID); err != nil {
+			return nil, fmt.Errorf("switch agent: %w", err)
+		}
+	}
 
 	directSSH := d.isDirectSSH(req.GetNodeId()) ||
 		d.isDirectSSH(info.GetNodeId()) ||
@@ -327,6 +339,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	nextReq.Prompt = ""
 	nextReq.ParentSessionId = ""
 	nextReq.Name = ""
+	if targetAgent != info.GetAgent() {
+		nextReq.OmpAcp = false
+	}
 	// Drop outgoing agent-specific launch flags when switching agents so
 	// incompatible flags (e.g. Claude flags passed to Codex) are never carried.
 	if targetAgent != info.GetAgent() || targetProfile != info.GetProfile() {
@@ -342,14 +357,14 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		nextReq.Rows = info.GetRows()
 	}
 
-	if _, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
-		Model:   nextReq.GetModel(),
-		Effort:  nextReq.GetEffort(),
-		Yolo:    nextReq.Yolo,
-		WorkDir: nextReq.GetProject(),
-	}, d.agents()); err != nil {
+	outgoing := saved
+	outgoing.Info = info
+	configured := outgoing.launchAgents(nextReq, d.agents())
+	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
+	if err != nil {
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}
+	nextOMPRPC := resolved.Protocol == agentspec.ProtocolOMPRPC
 
 	// Snapshot outgoing session metadata and full conversation turns across all
 	// prior segments + current segment BEFORE closing the old process.
@@ -364,14 +379,29 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	if fromTranscriptPath == "" && hasSaved {
 		fromTranscriptPath = saved.TranscriptPath
 	}
+	if fromOMPRPC && saved.OMPTranscriptExpected {
+		if err := transcript.Verify(info, fromTranscriptPath); err != nil {
+			return nil, fmt.Errorf("switch agent: cannot verify OMP RPC transcript: %w", err)
+		}
+	}
 
-	allTurns, curSegTurns, _ := d.sessionAllTurns(ctx, sessionID, info, live, hasLive, saved, hasSaved)
+	var fromOMPLeaf string
+	var fromOMPLeafKnown bool
+	if fromOMPRPC && hasLive && info.GetState() == protocol.StateRunning {
+		var leafErr error
+		fromOMPLeaf, fromOMPLeafKnown, leafErr = d.liveOMPRPCLeaf(ctx, sessionID)
+		if leafErr != nil {
+			return nil, fmt.Errorf("switch agent: read OMP tree leaf: %w", leafErr)
+		}
+	}
+
+	allTurns, curSegTurns, _ := d.sessionAllTurns(ctx, sessionID, info, live, hasLive, saved, hasSaved, fromOMPLeaf, fromOMPLeafKnown)
 
 	budget := d.handoffBudgetTokens()
 	if req.GetBudgetTokens() > 0 {
 		budget = transcript.NormalizeHandoffBudget(int(req.GetBudgetTokens()))
 	}
-	hasMCP := d.supportsAgentMCP(targetAgent, targetProfile)
+	hasMCP := d.supportsAgentMCP(targetAgent, targetProfile, configured)
 	goalText := ""
 	if g := info.GetGoal(); g.Active() {
 		goalText = g.GetText()
@@ -397,6 +427,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	if fromAgent != "" && (fromConvID != "" || fromTranscriptPath != "" || curSegTurns > 0) {
 		nextSegments = append(nextSegments, transcriptSegment{
 			Agent:            fromAgent,
+			AgentProtocol:    info.GetAgentProtocol(),
 			Profile:          fromProfile,
 			Model:            fromModel,
 			Project:          info.GetProject(),
@@ -405,6 +436,8 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 			ConversationID:   fromConvID,
 			TranscriptPath:   fromTranscriptPath,
 			ACPSessionID:     saved.ACPSessionID,
+			OMPLeaf:          fromOMPLeaf,
+			OMPLeafKnown:     fromOMPLeafKnown,
 			SwitchedAt:       time.Now().UTC(),
 			TurnCount:        curSegTurns,
 			HandoffTokens:    slice.EstimatedTokens,
@@ -442,6 +475,14 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	switchedSaved.Info.Profile = targetProfile
 	switchedSaved.Info.ConversationId = ""
 	switchedSaved.Info.Command = nil
+	switchedSaved.Info.Headless = targetAgent == "omp" && (resolved.IsACP() || nextOMPRPC)
+	switchedSaved.Info.AgentProtocol = ""
+	if nextOMPRPC {
+		switchedSaved.Info.AgentProtocol = agentspec.ProtocolOMPRPC
+		switchedSaved.PendingHandoff = slice.Prompt
+	} else if fromOMPRPC {
+		switchedSaved.PendingHandoff = ""
+	}
 	switchedSaved.Info.State = protocol.StateStopped
 	switchedSaved.Info.Status = ""
 	switchedSaved.Info.Approval = nil
@@ -450,6 +491,10 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	switchedSaved.Request = proto.CloneOf(nextReq)
 	switchedSaved.TranscriptPath = ""
 	switchedSaved.ACPSessionID = ""
+	switchedSaved.OMPTranscriptExpected = false
+	if targetAgent == "omp" {
+		switchedSaved.ForceFresh = true
+	}
 	switchedSaved.Segments = nextSegments
 	if d.saved == nil {
 		d.saved = map[string]savedSession{}
@@ -472,7 +517,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, fmt.Errorf("switch agent: start %s: %w", targetAgent, err)
 	}
 
-	if slice.Prompt != "" {
+	if slice.Prompt != "" && !nextOMPRPC {
 		if b := d.acpBridge(sessionID); b != nil {
 			if err := b.sendPrompt(d.ctx, slice.Prompt); err != nil {
 				d.log.Warn("handoff prompt: acp send failed", "session", sessionID, "err", err)
@@ -607,6 +652,8 @@ func (d *Daemon) sessionAllTurns(
 	hasLive bool,
 	saved savedSession,
 	hasSaved bool,
+	ompLeaf string,
+	ompLeafKnown bool,
 ) (all []transcript.Turn, currentSegTurns int, truncated bool) {
 	nextIdx := 1
 	for segIdx, seg := range saved.Segments {
@@ -624,7 +671,7 @@ func (d *Daemon) sessionAllTurns(
 		nextIdx += len(segTurns)
 	}
 
-	curMsgs, curTrunc := d.readCurrentAllMessages(ctx, info, live, hasLive, saved, hasSaved)
+	curMsgs, curTrunc := d.readCurrentAllMessages(ctx, sessionID, info, live, hasLive, saved, hasSaved, ompLeaf, ompLeafKnown)
 	if curTrunc {
 		truncated = true
 	}
@@ -684,28 +731,43 @@ func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg tr
 	segProject := cmp.Or(seg.Project, project)
 	segInfo := &protocol.SessionInfo{
 		Agent:          seg.Agent,
+		AgentProtocol:  seg.AgentProtocol,
 		Profile:        seg.Profile,
 		Project:        segProject,
 		ConversationId: seg.ConversationID,
 	}
+	isOMPRPC := seg.AgentProtocol == agentspec.ProtocolOMPRPC
+	if isOMPRPC && seg.OMPLeafKnown && seg.OMPLeaf == "" {
+		return nil, false
+	}
+	readPath := func(path string) ([]*protocol.ChatMessage, bool, error) {
+		if isOMPRPC {
+			return transcript.ReadAllOMPBranch(segInfo, path, seg.OMPLeaf)
+		}
+		return transcript.ReadAllBound(segInfo, path)
+	}
 	if seg.TranscriptPath != "" {
-		if msgs, trunc, err := transcript.ReadAllBound(segInfo, seg.TranscriptPath); err == nil {
+		if msgs, trunc, err := readPath(seg.TranscriptPath); err == nil {
 			return msgs, trunc
 		}
 	}
 	if seg.ConversationID != "" {
 		env := d.savedTranscriptEnv(savedSession{
-			Info:    segInfo,
-			Request: &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
-			Sandbox: sandboxMode,
+			Info:           segInfo,
+			Request:        &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
+			TranscriptPath: seg.TranscriptPath,
+			ACPSessionID:   seg.ACPSessionID,
+			Sandbox:        sandboxMode,
 		})
 		if path, err := transcript.Locate(ctx, segInfo, env); err == nil && path != "" {
-			if msgs, trunc, err := transcript.ReadAllBound(segInfo, path); err == nil {
+			if msgs, trunc, err := readPath(path); err == nil {
 				return msgs, trunc
 			}
 		}
-		if chat, err := transcript.Read(ctx, segInfo, env); err == nil && chat != nil {
-			return chat.GetMessages(), chat.GetTruncated() || chat.GetStart() > 0
+		if !isOMPRPC {
+			if chat, err := transcript.Read(ctx, segInfo, env); err == nil && chat != nil {
+				return chat.GetMessages(), chat.GetTruncated() || chat.GetStart() > 0
+			}
 		}
 	}
 	return nil, false
@@ -713,12 +775,24 @@ func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg tr
 
 func (d *Daemon) readCurrentAllMessages(
 	ctx context.Context,
+	sessionID string,
 	info *protocol.SessionInfo,
 	live *session.Session,
 	hasLive bool,
 	saved savedSession,
 	hasSaved bool,
+	ompLeaf string,
+	ompLeafKnown bool,
 ) ([]*protocol.ChatMessage, bool) {
+	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || (hasSaved && saved.isOMPRPC())
+	if isOMPRPC && !ompLeafKnown && hasLive && info.GetState() == protocol.StateRunning {
+		if leaf, ok, err := d.liveOMPRPCLeaf(ctx, cmp.Or(sessionID, info.GetId())); err == nil && ok {
+			ompLeaf, ompLeafKnown = leaf, true
+		}
+	}
+	if isOMPRPC && ompLeafKnown && ompLeaf == "" {
+		return nil, false
+	}
 	path := ""
 	if hasLive {
 		path = live.TranscriptPath()
@@ -727,7 +801,17 @@ func (d *Daemon) readCurrentAllMessages(
 		path = saved.TranscriptPath
 	}
 	if path != "" && info.GetConversationId() != "" {
-		if msgs, trunc, err := transcript.ReadAllBound(info, path); err == nil {
+		var (
+			msgs  []*protocol.ChatMessage
+			trunc bool
+			err   error
+		)
+		if isOMPRPC {
+			msgs, trunc, err = transcript.ReadAllOMPBranch(info, path, ompLeaf)
+		} else {
+			msgs, trunc, err = transcript.ReadAllBound(info, path)
+		}
+		if err == nil {
 			return msgs, trunc
 		}
 	}
@@ -749,9 +833,12 @@ type priorSegmentsKey struct {
 	count            int
 	lastSwitch       int64
 	lastAgent        string
+	lastProtocol     string
 	lastProject      string
 	lastConv         string
 	lastPath         string
+	lastOMPLeaf      string
+	lastOMPLeafKnown bool
 	lastSandbox      string
 	lastSandboxKnown bool
 	project          string
@@ -781,9 +868,12 @@ func priorSegmentsKeyFor(saved savedSession) priorSegmentsKey {
 		count:            len(saved.Segments),
 		lastSwitch:       last.SwitchedAt.UnixNano(),
 		lastAgent:        last.Agent,
+		lastProtocol:     last.AgentProtocol,
 		lastProject:      last.Project,
 		lastConv:         last.ConversationID,
 		lastPath:         last.TranscriptPath,
+		lastOMPLeaf:      last.OMPLeaf,
+		lastOMPLeafKnown: last.OMPLeafKnown,
 		lastSandbox:      last.Sandbox,
 		lastSandboxKnown: last.SandboxKnown,
 		project:          saved.Info.GetProject(),

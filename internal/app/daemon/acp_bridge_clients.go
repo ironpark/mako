@@ -851,9 +851,16 @@ func (d *Daemon) startACPSession(
 		transcriptPath = acp.LogPath(makoDir, conversationID)
 	}
 	resumeACPID := ""
-	if existed {
+	if existed && !previous.ForceFresh {
 		resumeACPID = previous.ACPSessionID
 	}
+	rewound, _ := ctx.Value(rewindStart{}).(bool)
+	omp := req.GetAgent() == "omp"
+	if omp && existed && !previous.ForceFresh && resumeACPID == "" {
+		cleanup()
+		return nil, errors.New("cannot resume OMP ACP: missing saved ACP session ID")
+	}
+	requireResume := resumeACPID != "" && (omp || rewound)
 
 	var bridgeRef atomic.Pointer[acpBridge]
 	s, err := session.StartHeadless(session.Spec{
@@ -947,13 +954,24 @@ func (d *Daemon) startACPSession(
 	}
 	bridge, err := d.startACPBridge(
 		ctx, s, id, req.GetAgent(), req.GetProfile(), req.GetProject(), extraDirs, *launch, box,
-		mcpServers, conversationID, transcriptPath, resumeACPID,
+		mcpServers, conversationID, transcriptPath, resumeACPID, requireResume,
 	)
 	if err != nil {
 		rollbackSession()
 		return nil, err
 	}
 	bridgeRef.Store(bridge)
+	startupModel := launch.Model
+	if req.GetAgent() == "omp" && resumeACPID != "" {
+		startupModel = "" // OMP loads the conversation's last selected model.
+	} else if !existed && req.GetAgent() == "omp" && req.GetModel() != "" {
+		if err := bridge.requireStartupModel(ctx, startupModel); err != nil {
+			bridge.deleteEphemeralSession()
+			rollbackSession()
+			return nil, err
+		}
+		startupModel = ""
+	}
 	transcriptPath = bridge.transcriptPath
 
 	d.sessionMu.Lock()
@@ -1000,7 +1018,7 @@ func (d *Daemon) startACPSession(
 	bridge.attach(s)
 
 	// Apply startup model/effort/mode RPCs strictly OUTSIDE d.sessionMu.
-	bridge.applyStartupConfig(ctx)
+	bridge.applyStartupConfig(ctx, startupModel)
 
 	if peer != nil {
 		go d.deliverAgentMessages(peer)
@@ -1067,7 +1085,7 @@ func (d *Daemon) runACPOneShot(
 	// rejected immediately so the call never blocks indefinitely.
 	bridge, err := d.startACPBridge(
 		runCtx, nil, runID, agentName, "", workDir, extraDirs, *launch, box,
-		nil, convID, logPath, "",
+		nil, convID, logPath, "", false,
 	)
 	if err != nil {
 		return nil, err
@@ -1083,7 +1101,7 @@ func (d *Daemon) runACPOneShot(
 	defer stopTimeoutGuard()
 
 	// Apply requested startup model, effort, or mode if advertised.
-	bridge.applyStartupConfig(runCtx)
+	bridge.applyStartupConfig(runCtx, bridge.launch.Model)
 
 	promptText := req.GetPrompt()
 	if format == "json" {

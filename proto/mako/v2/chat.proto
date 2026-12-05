@@ -217,6 +217,8 @@ message AskSideQuestion {
   // questions in the /side panel keep context without polluting main history
   // (revision 60).
   repeated SideChatTurn history = 4;
+  // record_id continues an OMP-native side question topic (revision 74).
+  string record_id = 5;
 }
 
 // SideChatTurn is one prior question/answer exchange in a /side side chat
@@ -234,4 +236,6 @@ message SideQuestionAnswer {
   // /side overlay), "appserver" (Codex's ephemeral forked thread), or
   // "fallback" (a read-only one-shot call over the session's transcript).
   string mode = 3;
+  // record_id identifies the OMP-native topic the answer belongs to.
+  string record_id = 4;
 }

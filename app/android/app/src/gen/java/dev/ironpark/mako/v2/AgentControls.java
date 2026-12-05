@@ -23,6 +23,7 @@ public  final class AgentControls extends
     modes_ = emptyProtobufList();
     models_ = emptyProtobufList();
     efforts_ = emptyProtobufList();
+    modelCatalog_ = emptyProtobufList();
   }
   public static final int MODES_FIELD_NUMBER = 1;
   private com.google.protobuf.Internal.ProtobufList<java.lang.String> modes_;
@@ -378,6 +379,155 @@ public  final class AgentControls extends
   private void clearFastMode() {
 
     fastMode_ = false;
+  }
+
+  public static final int MODEL_CATALOG_FIELD_NUMBER = 5;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.AgentModel> modelCatalog_;
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.AgentModel> getModelCatalogList() {
+    return modelCatalog_;
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.AgentModelOrBuilder> 
+      getModelCatalogOrBuilderList() {
+    return modelCatalog_;
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  @java.lang.Override
+  public int getModelCatalogCount() {
+    return modelCatalog_.size();
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.AgentModel getModelCatalog(int index) {
+    return modelCatalog_.get(index);
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  public dev.ironpark.mako.v2.AgentModelOrBuilder getModelCatalogOrBuilder(
+      int index) {
+    return modelCatalog_.get(index);
+  }
+  private void ensureModelCatalogIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.AgentModel> tmp = modelCatalog_;
+    if (!tmp.isModifiable()) {
+      modelCatalog_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  private void setModelCatalog(
+      int index, dev.ironpark.mako.v2.AgentModel value) {
+    java.util.Objects.requireNonNull(value);
+    ensureModelCatalogIsMutable();
+    modelCatalog_.set(index, value);
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  private void addModelCatalog(dev.ironpark.mako.v2.AgentModel value) {
+    java.util.Objects.requireNonNull(value);
+    ensureModelCatalogIsMutable();
+    modelCatalog_.add(value);
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  private void addModelCatalog(
+      int index, dev.ironpark.mako.v2.AgentModel value) {
+    java.util.Objects.requireNonNull(value);
+    ensureModelCatalogIsMutable();
+    modelCatalog_.add(index, value);
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  private void addAllModelCatalog(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.AgentModel> values) {
+    ensureModelCatalogIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, modelCatalog_);
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  private void clearModelCatalog() {
+    modelCatalog_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  private void removeModelCatalog(int index) {
+    ensureModelCatalogIsMutable();
+    modelCatalog_.remove(index);
   }
 
   public static dev.ironpark.mako.v2.AgentControls parseFrom(
@@ -837,6 +987,168 @@ public  final class AgentControls extends
       return this;
     }
 
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.AgentModel> getModelCatalogList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getModelCatalogList());
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    @java.lang.Override
+    public int getModelCatalogCount() {
+      return instance.getModelCatalogCount();
+    }/**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.AgentModel getModelCatalog(int index) {
+      return instance.getModelCatalog(index);
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder setModelCatalog(
+        int index, dev.ironpark.mako.v2.AgentModel value) {
+      copyOnWrite();
+      instance.setModelCatalog(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder setModelCatalog(
+        int index, dev.ironpark.mako.v2.AgentModel.Builder builderForValue) {
+      copyOnWrite();
+      instance.setModelCatalog(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder addModelCatalog(dev.ironpark.mako.v2.AgentModel value) {
+      copyOnWrite();
+      instance.addModelCatalog(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder addModelCatalog(
+        int index, dev.ironpark.mako.v2.AgentModel value) {
+      copyOnWrite();
+      instance.addModelCatalog(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder addModelCatalog(
+        dev.ironpark.mako.v2.AgentModel.Builder builderForValue) {
+      copyOnWrite();
+      instance.addModelCatalog(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder addModelCatalog(
+        int index, dev.ironpark.mako.v2.AgentModel.Builder builderForValue) {
+      copyOnWrite();
+      instance.addModelCatalog(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder addAllModelCatalog(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.AgentModel> values) {
+      copyOnWrite();
+      instance.addAllModelCatalog(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder clearModelCatalog() {
+      copyOnWrite();
+      instance.clearModelCatalog();
+      return this;
+    }
+    /**
+     * <pre>
+     * model_catalog gives names and metadata for this session's models when
+     * the running agent discovers them independently of its launch defaults (revision 72).
+     * </pre>
+     *
+     * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+     */
+    public Builder removeModelCatalog(int index) {
+      copyOnWrite();
+      instance.removeModelCatalog(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AgentControls)
   }
   @java.lang.Override
@@ -857,10 +1169,12 @@ public  final class AgentControls extends
             "models_",
             "efforts_",
             "fastMode_",
+            "modelCatalog_",
+            dev.ironpark.mako.v2.AgentModel.class,
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0003\u0000\u0001\u021a\u0002\u021a" +
-              "\u0003\u021a\u0004\u0007";
+              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0004\u0000\u0001\u021a\u0002\u021a" +
+              "\u0003\u021a\u0004\u0007\u0005\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

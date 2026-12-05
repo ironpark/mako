@@ -111,4 +111,33 @@ public interface AgentControlsOrBuilder extends
    * @return The fastMode.
    */
   boolean getFastMode();
+
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.AgentModel> 
+      getModelCatalogList();
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  dev.ironpark.mako.v2.AgentModel getModelCatalog(int index);
+  /**
+   * <pre>
+   * model_catalog gives names and metadata for this session's models when
+   * the running agent discovers them independently of its launch defaults (revision 72).
+   * </pre>
+   *
+   * <code>repeated .mako.v2.AgentModel model_catalog = 5 [json_name = "modelCatalog"];</code>
+   */
+  int getModelCatalogCount();
 }

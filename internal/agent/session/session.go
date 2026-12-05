@@ -29,6 +29,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/activity"
+	"github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/agent/osc7501"
 	"github.com/ironpark/mako/internal/agent/registry"
@@ -85,6 +86,9 @@ type Spec struct {
 	// Headless starts the session without a PTY child process (used for
 	// structured protocol bridges such as ACP).
 	Headless bool
+	// AgentProtocol identifies the structured protocol when clients need to
+	// distinguish it from legacy headless sessions.
+	AgentProtocol string
 	// Caps adds explicit protocol.Cap* capability bits on top of any static
 	// driver capabilities looked up by Agent name.
 	Caps uint32
@@ -164,6 +168,8 @@ type Session struct {
 
 	conversationID        string                   // guarded by mu
 	transcriptPath        string                   // guarded by mu
+	ompQueueCount         uint32                   // guarded by mu
+	ompQueueRevision      uint64                   // guarded by mu
 	name                  string                   // guarded by mu
 	autoTitle             string                   // guarded by mu
 	title                 string                   // latest terminal title, guarded by mu
@@ -238,10 +244,10 @@ type Session struct {
 	// and live state (e.g. Codex app-server priority service tier); guarded by mu.
 	fastModeSupported bool
 	fastMode          bool
-	// dynamicModels, dynamicModes, and dynamicEfforts hold runtime-discovered
-	// controls (such as agy's ModelCatalog or ACP session modes/config options)
-	// for agents whose static driver lists are empty; guarded by mu.
+	// Runtime-discovered controls for agents whose static lists are empty,
+	// guarded by mu.
 	dynamicModels        []string
+	dynamicModelCatalog  []*protocol.AgentModel
 	dynamicModelVariants map[string]bool
 	dynamicModes         []string
 	dynamicEfforts       []string
@@ -425,6 +431,7 @@ func (s *Session) ExitHeadless(code int64) {
 		s.fastModeSupported = false
 		s.fastMode = false
 		s.dynamicModels = nil
+		s.dynamicModelCatalog = nil
 		s.dynamicModelVariants = nil
 		s.dynamicModes = nil
 		s.dynamicEfforts = nil
@@ -452,6 +459,13 @@ func (s *Session) ID() string { return s.spec.ID }
 
 // Agent is the agent the session runs, as its launch named it.
 func (s *Session) Agent() string { return s.spec.Agent }
+
+// ChildEnv returns the prepared process environment for a headless bridge.
+func (s *Session) ChildEnv() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.env)
+}
 
 // Command is a copy of the resolved launch command the session started with.
 func (s *Session) Command() []string {
@@ -490,43 +504,47 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 		caps = (caps &^ (protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents)) | protocol.CapDirectSSH
 	}
 	return &protocol.SessionInfo{
-		Id:             s.spec.ID,
-		NodeId:         s.spec.NodeID,
-		Agent:          s.spec.Agent,
-		Caps:           caps,
-		Profile:        s.spec.Profile,
-		Name:           s.name,
-		AutoTitle:      s.autoTitle,
-		ConversationId: s.conversationID,
-		Title:          s.title,
-		Project:        s.spec.Project,
-		Command:        s.shown(),
-		State:          s.state,
-		Cols:           uint32(s.spec.Cols),
-		Rows:           uint32(s.spec.Rows),
-		StartedAt:      protocol.Time(s.started),
-		ExitCode:       s.exitCode,
-		Busy:           s.state != protocol.StateExited && (s.progress.Busy(time.Now()) || (!s.hasAgentDriverLocked() && s.pub.programStatus.GetState() == osc7501.StateWorking)),
-		Idle:           idle,
-		Status:         status,
-		StatusAt:       protocol.Time(statusAt),
-		LastOutput:     protocol.Time(s.LastOutput()),
-		LastMessage:    protocol.Time(s.lastMessage),
-		Approval:       s.approval,
-		Worktree:       s.spec.Worktree,
-		Tasks:          s.tasksLocked(),
-		Turns:          s.pub.turns,
-		StateSeq:       s.pub.seq,
-		AttentionSeq:   s.pub.attention,
-		SeenSeq:        s.pub.seen,
-		Notice:         proto.CloneOf(s.notice),
-		Bells:          s.bells,
-		Dialog:         s.dialogLocked(),
-		Controls:       s.controlsLocked(),
-		AuthError:      proto.CloneOf(s.pub.authError),
-		Goal:           s.goalLocked(),
-		FastMode:       s.state != protocol.StateExited && s.fastMode,
-		ProgramStatus:  proto.CloneOf(s.pub.programStatus),
+		Id:               s.spec.ID,
+		NodeId:           s.spec.NodeID,
+		Agent:            s.spec.Agent,
+		AgentProtocol:    s.spec.AgentProtocol,
+		OmpQueueCount:    s.ompQueueCount,
+		OmpQueueRevision: s.ompQueueRevision,
+		Headless:         s.headless,
+		Caps:             caps,
+		Profile:          s.spec.Profile,
+		Name:             s.name,
+		AutoTitle:        s.autoTitle,
+		ConversationId:   s.conversationID,
+		Title:            s.title,
+		Project:          s.spec.Project,
+		Command:          s.shown(),
+		State:            s.state,
+		Cols:             uint32(s.spec.Cols),
+		Rows:             uint32(s.spec.Rows),
+		StartedAt:        protocol.Time(s.started),
+		ExitCode:         s.exitCode,
+		Busy:             s.state != protocol.StateExited && (s.progress.Busy(time.Now()) || (!s.hasAgentDriverLocked() && s.pub.programStatus.GetState() == osc7501.StateWorking)),
+		Idle:             idle,
+		Status:           status,
+		StatusAt:         protocol.Time(statusAt),
+		LastOutput:       protocol.Time(s.LastOutput()),
+		LastMessage:      protocol.Time(s.lastMessage),
+		Approval:         s.approval,
+		Worktree:         s.spec.Worktree,
+		Tasks:            s.tasksLocked(),
+		Turns:            s.pub.turns,
+		StateSeq:         s.pub.seq,
+		AttentionSeq:     s.pub.attention,
+		SeenSeq:          s.pub.seen,
+		Notice:           proto.CloneOf(s.notice),
+		Bells:            s.bells,
+		Dialog:           s.dialogLocked(),
+		Controls:         s.controlsLocked(),
+		AuthError:        proto.CloneOf(s.pub.authError),
+		Goal:             s.goalLocked(),
+		FastMode:         s.state != protocol.StateExited && s.fastMode,
+		ProgramStatus:    proto.CloneOf(s.pub.programStatus),
 	}
 }
 
@@ -1626,7 +1644,7 @@ func (s *Session) CanDetach() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.headless {
-		return true
+		return s.spec.AgentProtocol != spec.ProtocolOMPRPC
 	}
 	return s.proc != nil && s.proc.sweepsInternally()
 }
@@ -1636,6 +1654,9 @@ func (s *Session) CanDetach() bool {
 // invoked once instead of OnClose. No-op if Close or Detach has already begun
 // or the session has exited.
 func (s *Session) Detach() error {
+	if s.spec.AgentProtocol == spec.ProtocolOMPRPC {
+		return s.Close()
+	}
 	s.checkpointMu.Lock()
 	s.mu.Lock()
 	if s.closing || s.state == protocol.StateExited {

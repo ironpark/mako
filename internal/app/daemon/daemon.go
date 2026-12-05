@@ -91,6 +91,7 @@ type Daemon struct {
 	acpMu         sync.Mutex
 	acpBridges    map[string]*acpBridge
 	acpCatalog    acpCatalogCache
+	ompRPCBridges map[string]*ompRPCBridge // guarded by sessionMu
 	goalActions   goalActionGuard
 	sideQuestions sideQuestionGuard
 	switchGuard   sideQuestionGuard
@@ -455,6 +456,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := plan.run(run); err != nil {
 		d.log.Warn("core artifact GC had errors", "err", err)
 	}
+	if err := gcOMPRPCMCP(run); err != nil {
+		d.log.Warn("OMP RPC MCP artifact cleanup had errors", "err", err)
+	}
 	if legacyRun != "" {
 		if err := plan.run(legacyRun); err != nil {
 			d.log.Warn("legacy core artifact GC had errors", "err", err)
@@ -653,6 +657,9 @@ func (d *Daemon) closeShutdownSessions() (uint32, error) {
 	}
 	d.acpMu.Unlock()
 	d.sessionMu.Lock()
+	for id := range d.ompRPCBridges {
+		ids[id] = true
+	}
 	for id, e := range d.saved {
 		if _, bridged := ids[id]; bridged || e.Intent != "" {
 			ids[id] = true
@@ -857,6 +864,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleGoalAction(ctx, stream, env)
 	case protocol.TypeAskSideQuestion:
 		return d.handleAskSideQuestion(ctx, stream, env)
+	case protocol.TypeOMPAction:
+		return d.handleOMPAction(ctx, stream, env, fromPeer)
 	case protocol.TypeSwitchSessionAgent:
 		return d.handleSwitchSessionAgent(ctx, stream, env)
 	case protocol.TypePromoteToWorktree:

@@ -50,8 +50,12 @@ func authErrorCard(m *model, id string) ggui.Widget {
 				}).Outline(),
 			)
 		}
-		actions = append(actions, ui.Button(T("Show terminal"), func() { m.setChatMode(id, false) }).Ghost())
-		rows = append(rows, widget.Wrap(actions...).Gap(8).RunGap(8).Align(widget.AlignCenter))
+		if m.canSwitchSessionView(id) {
+			actions = append(actions, ui.Button(T("Show terminal"), func() { m.setChatMode(id, false) }).Ghost())
+		}
+		if len(actions) > 0 {
+			rows = append(rows, widget.Wrap(actions...).Gap(8).RunGap(8).Align(widget.AlignCenter))
+		}
 		card := widget.Box(widget.Column(rows...).Gap(10).Stretch()).
 			Fill(skin.Surface1).Border(1, skin.DotDown).Radius(12).Pad(12, 14)
 		return &lane{child: arrive(widget.Box(card).Pad(0, 0, 8, 0))}

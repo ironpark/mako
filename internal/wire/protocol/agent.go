@@ -31,7 +31,19 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 71
+const Revision = 75
+
+// RevisionOMPRPCControls adds native desktop session actions and form approvals.
+const RevisionOMPRPCControls = 75
+
+// RevisionOMPRPC adds OMP's native RPC backend and quick model roles.
+const RevisionOMPRPC = 74
+
+// RevisionOMPPrelaunchSkills lets ListCommands discover skills before an OMP session starts.
+const RevisionOMPPrelaunchSkills = 73
+
+// RevisionOMPACP adds a per-session OMP ACP launch choice and live model catalog.
+const RevisionOMPACP = 72
 
 // RevisionTerminalIO adds CaptureSession / CapturedScreen (Envelope 212-213),
 // WaitSession (Envelope 214), and named key / raw PTY fields on Send for CLI
@@ -441,6 +453,8 @@ const (
 	CapAnswerKeys                      // its questions are answered by AnswerQuestion
 	CapSideQuestion                    // its terminal or bridge answers side questions (/btw) natively
 	CapDirectSSH                       // direct-SSH PTY managed locally with no remote makod (no chat/hooks)
+	CapACP                             // new sessions use ACP rather than an interactive terminal
+	CapOMPRPC                          // new sessions use OMP native RPC
 )
 
 // Modes reported on SideQuestionAnswer.Mode.
@@ -448,6 +462,7 @@ const (
 	SideQuestionModeNative    = "native"
 	SideQuestionModeAppServer = "appserver"
 	SideQuestionModeFallback  = "fallback"
+	SideQuestionModeOMP       = "omp"
 	// SideQuestionModeFork is the agent's mod forking its own conversation.
 	SideQuestionModeFork = "fork"
 )

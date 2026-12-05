@@ -3,6 +3,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -15,6 +16,101 @@ import (
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
+
+func TestAskSideQuestionOMPACPUsesIsolatedCurrentModel(t *testing.T) {
+	ompBin := filepath.Join(t.TempDir(), "omp")
+	script := `#!/bin/sh
+if [ "$1" = acp ]; then
+    export MAKO_TEST_ACP_SERVER=v2
+    exec "$MAKO_TEST_BINARY"
+fi
+printf 'cwd=%s\nprofile=%s\n' "$(pwd)" "$SIDE_TEST_PROFILE"
+printf '%s\n' "$@"
+`
+	if err := os.WriteFile(ompBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{
+		"omp": {
+			Protocol: agentspec.ProtocolACP,
+			ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
+			Command:  []string{ompBin, "acp"},
+			Args:     []string{"--tools=bash", "-e", "plugin.ts", "--resume=previous", "--cwd", "/other"},
+			Env:      map[string]string{"MAKO_TEST_BINARY": os.Args[0]},
+			Profiles: []agentspec.Profile{{
+				Name: "work",
+				Args: []string{"--model=wrong-model", "--profile", "native-work", "--only-mcp=everything"},
+				Env:  map[string]string{"SIDE_TEST_PROFILE": "work-env"},
+			}},
+		},
+	})
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent: "omp", Profile: "work", Project: project, Model: "model-alpha",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := d.acpBridge(s.ID())
+	if b == nil {
+		t.Fatal("expected a live ACP bridge")
+	}
+	sendAndWaitTurn(t, d, s, "main thread context", "Hello from ACP v2: main thread context")
+	if err := b.setConfigChoice(t.Context(), "model", "model-beta"); err != nil {
+		t.Fatal(err)
+	}
+	logPath := s.TranscriptPath()
+	req := &protocol.AskSideQuestion{
+		SessionId: s.ID(),
+		Question:  "isolated follow-up?",
+		History:   []*protocol.SideChatTurn{{Question: "earlier side question?", Answer: "earlier side answer"}},
+	}
+	ask := func(t *testing.T) {
+		t.Helper()
+		before, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer, err := d.askSideQuestion(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer.GetMode() != protocol.SideQuestionModeOMP {
+			t.Fatalf("answer mode = %q", answer.GetMode())
+		}
+		out := answer.GetAnswer()
+		for _, want := range []string{
+			"profile=work-env", "--profile=native-work", "--model=model-beta", "--thinking=high",
+			"--no-tools", "--no-session", "--offline", "--no-extensions", "--no-skills", "--no-context-files",
+			"Hello from ACP v2: main thread context", "earlier side answer", "isolated follow-up?",
+		} {
+			if !strings.Contains(out, want) {
+				t.Fatalf("side answer missing %q:\n%s", want, out)
+			}
+		}
+		for _, unwanted := range []string{
+			"cwd=" + project, "\nacp\n", "--tools=", "plugin.ts", "previous", "\n--cwd", "wrong-model", "--only-mcp",
+		} {
+			if strings.Contains(out, unwanted) {
+				t.Fatalf("side answer contains %q:\n%s", unwanted, out)
+			}
+		}
+		after, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(before, after) {
+			t.Fatal("the side question changed the main ACP transcript")
+		}
+	}
+	t.Run("live selection", ask)
+	if d.acpBridge(s.ID()) != b {
+		t.Fatal("the side question replaced the live ACP bridge")
+	}
+	if _, err := d.sleepSession(s.ID()); err != nil {
+		t.Fatal(err)
+	}
+	t.Run("recorded selection after sleep", ask)
+}
 
 func TestRunAgentPromptTextAndJSON(t *testing.T) {
 	binDir := t.TempDir()

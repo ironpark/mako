@@ -16,6 +16,7 @@ import "mako/v2/git.proto";
 import "mako/v2/forge.proto";
 import "mako/v2/host.proto";
 import "mako/v2/mesh.proto";
+import "mako/v2/omp_rpc.proto";
 import "mako/v2/plugins.proto";
 import "mako/v2/policy.proto";
 import "mako/v2/pluginstore.proto";
@@ -280,11 +281,14 @@ message Envelope {
 
     InspectPluginRequest inspect_plugin = 210;
     PluginInspection plugin_inspection = 211;
-
     // Terminal screen capture and session exit waiting (revision 71).
     CaptureSession capture_session = 212;
     CapturedScreen captured_screen = 213;
     WaitSession wait_session = 214;
+
+    // Native OMP desktop session actions (revision 75).
+    OMPAction omp_action = 215;
+    OMPActionResult omp_action_result = 216;
   }
 }
 

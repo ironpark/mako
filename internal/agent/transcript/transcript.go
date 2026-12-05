@@ -524,12 +524,14 @@ func ReadAgent(info *protocol.SessionInfo, path string, span Span) (*protocol.Ch
 // Cache keeps the last read of a bound log, so polling a log that has not
 // changed costs one stat.
 type Cache struct {
-	mu     sync.Mutex
-	stat   os.FileInfo
-	chat   *protocol.Chat // shared with every caller, which must not change it
-	live   *logRead       // the read chat came from, which a poll goes on with
-	usage  usageScan
-	agents agent.SubAgentScan // nil until a read
+	mu      sync.Mutex
+	stat    os.FileInfo
+	chat    *protocol.Chat // shared with every caller, which must not change it
+	live    *logRead       // the read chat came from, which a poll goes on with
+	usage   usageScan
+	agents  agent.SubAgentScan // nil until a read
+	omp     *ompJournal
+	ompLeaf ompLiveLeaf
 	// subs are the latest reads of the subagents' logs, by log path.
 	subs map[string]subRead
 	// readAt is when the cache was last read from (see Forget).
@@ -544,10 +546,10 @@ type Cache struct {
 func (c *Cache) Forget(idle time.Duration, now time.Time) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.chat == nil || c.live == nil && c.subs == nil || now.Sub(c.readAt) < idle {
+	if c.chat == nil || c.live == nil && c.subs == nil && c.omp == nil || now.Sub(c.readAt) < idle {
 		return false
 	}
-	c.stat, c.live, c.subs = nil, nil, nil
+	c.stat, c.live, c.subs, c.omp = nil, nil, nil, nil
 	// The conversation's ID stays, which the subagents' scan is kept by.
 	c.chat = &protocol.Chat{Conversation: c.chat.GetConversation()}
 	return true

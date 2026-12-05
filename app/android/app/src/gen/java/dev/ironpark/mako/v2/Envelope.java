@@ -197,6 +197,8 @@ public  final class Envelope extends
     CAPTURE_SESSION(212),
     CAPTURED_SCREEN(213),
     WAIT_SESSION(214),
+    OMP_ACTION(215),
+    OMP_ACTION_RESULT(216),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -383,6 +385,8 @@ public  final class Envelope extends
         case 212: return CAPTURE_SESSION;
         case 213: return CAPTURED_SCREEN;
         case 214: return WAIT_SESSION;
+        case 215: return OMP_ACTION;
+        case 216: return OMP_ACTION_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -9766,6 +9770,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int OMP_ACTION_FIELD_NUMBER = 215;
+  /**
+   * <pre>
+   * Native OMP desktop session actions (revision 75).
+   * </pre>
+   *
+   * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOmpAction() {
+    return bodyCase_ == 215;
+  }
+  /**
+   * <pre>
+   * Native OMP desktop session actions (revision 75).
+   * </pre>
+   *
+   * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OMPAction getOmpAction() {
+    if (bodyCase_ == 215) {
+       return (dev.ironpark.mako.v2.OMPAction) body_;
+    }
+    return dev.ironpark.mako.v2.OMPAction.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Native OMP desktop session actions (revision 75).
+   * </pre>
+   *
+   * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+   */
+  private void setOmpAction(dev.ironpark.mako.v2.OMPAction value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 215;
+  }
+  /**
+   * <pre>
+   * Native OMP desktop session actions (revision 75).
+   * </pre>
+   *
+   * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+   */
+  private void mergeOmpAction(dev.ironpark.mako.v2.OMPAction value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 215 &&
+        body_ != dev.ironpark.mako.v2.OMPAction.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OMPAction.newBuilder((dev.ironpark.mako.v2.OMPAction) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 215;
+  }
+  /**
+   * <pre>
+   * Native OMP desktop session actions (revision 75).
+   * </pre>
+   *
+   * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+   */
+  private void clearOmpAction() {
+    if (bodyCase_ == 215) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int OMP_ACTION_RESULT_FIELD_NUMBER = 216;
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOmpActionResult() {
+    return bodyCase_ == 216;
+  }
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OMPActionResult getOmpActionResult() {
+    if (bodyCase_ == 216) {
+       return (dev.ironpark.mako.v2.OMPActionResult) body_;
+    }
+    return dev.ironpark.mako.v2.OMPActionResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+   */
+  private void setOmpActionResult(dev.ironpark.mako.v2.OMPActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 216;
+  }
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+   */
+  private void mergeOmpActionResult(dev.ironpark.mako.v2.OMPActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 216 &&
+        body_ != dev.ironpark.mako.v2.OMPActionResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OMPActionResult.newBuilder((dev.ironpark.mako.v2.OMPActionResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 216;
+  }
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+   */
+  private void clearOmpActionResult() {
+    if (bodyCase_ == 216) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -19043,6 +19167,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Native OMP desktop session actions (revision 75).
+     * </pre>
+     *
+     * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOmpAction() {
+      return instance.hasOmpAction();
+    }
+    /**
+     * <pre>
+     * Native OMP desktop session actions (revision 75).
+     * </pre>
+     *
+     * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OMPAction getOmpAction() {
+      return instance.getOmpAction();
+    }
+    /**
+     * <pre>
+     * Native OMP desktop session actions (revision 75).
+     * </pre>
+     *
+     * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+     */
+    public Builder setOmpAction(dev.ironpark.mako.v2.OMPAction value) {
+      copyOnWrite();
+      instance.setOmpAction(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Native OMP desktop session actions (revision 75).
+     * </pre>
+     *
+     * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+     */
+    public Builder setOmpAction(
+        dev.ironpark.mako.v2.OMPAction.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOmpAction(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Native OMP desktop session actions (revision 75).
+     * </pre>
+     *
+     * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+     */
+    public Builder mergeOmpAction(dev.ironpark.mako.v2.OMPAction value) {
+      copyOnWrite();
+      instance.mergeOmpAction(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Native OMP desktop session actions (revision 75).
+     * </pre>
+     *
+     * <code>.mako.v2.OMPAction omp_action = 215 [json_name = "ompAction"];</code>
+     */
+    public Builder clearOmpAction() {
+      copyOnWrite();
+      instance.clearOmpAction();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOmpActionResult() {
+      return instance.hasOmpActionResult();
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OMPActionResult getOmpActionResult() {
+      return instance.getOmpActionResult();
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+     */
+    public Builder setOmpActionResult(dev.ironpark.mako.v2.OMPActionResult value) {
+      copyOnWrite();
+      instance.setOmpActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+     */
+    public Builder setOmpActionResult(
+        dev.ironpark.mako.v2.OMPActionResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOmpActionResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+     */
+    public Builder mergeOmpActionResult(dev.ironpark.mako.v2.OMPActionResult value) {
+      copyOnWrite();
+      instance.mergeOmpActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 216 [json_name = "ompActionResult"];</code>
+     */
+    public Builder clearOmpActionResult() {
+      copyOnWrite();
+      instance.clearOmpActionResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -19234,9 +19478,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.CaptureSession.class,
             dev.ironpark.mako.v2.CapturedScreen.class,
             dev.ironpark.mako.v2.WaitSession.class,
+            dev.ironpark.mako.v2.OMPAction.class,
+            dev.ironpark.mako.v2.OMPActionResult.class,
           };
           java.lang.String info =
-              "\u0000\u00ad\u0001\u0000\u0001\u00d6\u00ad\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00af\u0001\u0000\u0001\u00d8\u00af\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -19259,7 +19505,7 @@ public  final class Envelope extends
               "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
               "<\u0000\u00c5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000" +
               "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5" +
-              "<\u0000\u00d6<\u0000";
+              "<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

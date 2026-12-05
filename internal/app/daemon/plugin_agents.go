@@ -66,8 +66,9 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 			return "", &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("agent %s has no profile %q", req.Agent, req.Profile)}
 		}
 	}
+	protocolPrompt := usesProtocolPrompt(configured)
 	var prompter agent.Prompter
-	if !configured.IsACP() {
+	if !protocolPrompt {
 		driver, ok := agentreg.ByProgram(configured.Command[0])
 		if !ok {
 			return "", &plugin.HostError{Code: plugin.ErrInvalidArgument, Message: fmt.Sprintf("agent %s is not one mako starts with a prompt", req.Agent)}
@@ -83,7 +84,7 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 		parent = plugin.ParentOf(id)
 	}
 	open := &protocol.OpenSession{Agent: req.Agent, Profile: req.Profile, Project: req.Root}
-	if !configured.IsACP() {
+	if !protocolPrompt {
 		open.Args = prompter.PromptArgs(prompt)
 	}
 	if req.NoYolo {
@@ -125,12 +126,10 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 	if err != nil {
 		return "", err
 	}
-	if configured.IsACP() {
-		if b := d.acpBridge(child.ID()); b != nil {
-			if err := b.sendPrompt(d.ctx, prompt); err != nil {
-				_ = d.closeSession(child.ID())
-				return "", err
-			}
+	if protocolPrompt {
+		if err := d.sendSpawnPrompt(child, prompt); err != nil {
+			_ = d.closeSession(child.ID())
+			return "", err
 		}
 	}
 	if req.Name != "" {

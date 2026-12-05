@@ -14,7 +14,9 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/sys/secretref"
@@ -150,6 +152,9 @@ func (d *Daemon) resolveLaunchSecretsWith(ctx context.Context, name, profile str
 		return fmt.Errorf("agent %q: %w", target, errSecretLaunchArgs)
 	}
 	consumer, _ := config.AgentSecretConsumer(a, profile)
+	if err := verifySecretConsumerBinary(target, consumer.Command, launch); err != nil {
+		return err
+	}
 	grants, err := d.secretGrants()
 	if err != nil {
 		return fmt.Errorf("agent %q: secret references: %w", target, err)
@@ -165,6 +170,74 @@ func (d *Daemon) resolveLaunchSecretsWith(ctx context.Context, name, profile str
 		launch.SetEnv(k, v)
 	}
 	return nil
+}
+
+// verifySecretConsumerBinary ensures the executable launch will actually run
+// resolves to the same canonical binary as the configured secret consumer.
+// Running this before grants.Check keeps grants.Check bound to the canonical
+// configured agent map while refusing derived launch fallbacks (such as a
+// saved PTY session falling back to Builtin["omp"] when omp is configured as a
+// custom ACP adapter) from receiving secrets granted to another binary.
+func verifySecretConsumerBinary(target string, consumerCmd []string, launch *agentspec.Launch) error {
+	if len(consumerCmd) == 0 || launch == nil || len(launch.Command) == 0 {
+		return &protocol.CodedError{
+			Code:    protocol.CodeNotTaken,
+			Message: fmt.Sprintf("agent %q: secret references require a resolvable local command matching the configured consumer", target),
+		}
+	}
+	consumerBin, err := resolveSecretBinary(consumerCmd[0])
+	if err != nil {
+		return &protocol.CodedError{
+			Code:    protocol.CodeNotTaken,
+			Message: fmt.Sprintf("agent %q: secret references refused: cannot resolve configured binary %q: %v", target, consumerCmd[0], err),
+		}
+	}
+	launchBin, err := resolveSecretBinary(launch.Command[0])
+	if err != nil {
+		return &protocol.CodedError{
+			Code:    protocol.CodeNotTaken,
+			Message: fmt.Sprintf("agent %q: secret references refused: cannot resolve launch binary %q: %v", target, launch.Command[0], err),
+		}
+	}
+	if !sameBinaryPath(consumerBin, launchBin) {
+		return &protocol.CodedError{
+			Code:    protocol.CodeNotTaken,
+			Message: fmt.Sprintf("agent %q: secret references are read only for the command configured: launch binary %q does not match configured consumer %q", target, launchBin, consumerBin),
+		}
+	}
+	return nil
+}
+
+// resolveSecretBinary resolves program the same way agentspec.ResolveWith does
+// and canonicalizes it to an absolute, symlink-resolved path.
+func resolveSecretBinary(program string) (string, error) {
+	if strings.TrimSpace(program) == "" {
+		return "", errors.New("empty command")
+	}
+	var dirs []string
+	if e, ok := agentreg.ByProgram(program); ok {
+		dirs = e.Info.Dirs
+	}
+	resolved, err := agent.Find(program, dirs...)
+	if err != nil {
+		return "", err
+	}
+	abs, err := filepath.Abs(resolved)
+	if err != nil {
+		return "", err
+	}
+	realPath, err := filepath.EvalSymlinks(abs)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Clean(realPath), nil
+}
+
+func sameBinaryPath(a, b string) bool {
+	if runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
 }
 
 // withSecretShims puts the launcher in place of each server whose

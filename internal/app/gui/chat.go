@@ -65,6 +65,12 @@ type chatState struct {
 	recall int
 	// menu lists the slash commands a draft begins.
 	menu *commandMenu
+
+	modelPicker *modelPickerState
+	skillPicker *modelPickerState
+	ompPanel    *ggui.StateValue[string]
+	ompSteering *ggui.StateValue[bool]
+	media       ompRPCMediaState
 	// templates are the prompt templates a draft that begins with two
 	// slashes calls.
 	templates *templateMenu
@@ -120,6 +126,10 @@ func newChatState() *chatState {
 		attached:            ggui.State[[]string](nil).WithEqual(slices.Equal[[]string]),
 		tools:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		menu:                newCommandMenu(),
+		modelPicker:         newModelPickerState(),
+		skillPicker:         newModelPickerState(),
+		ompPanel:            ggui.State(""),
+		ompSteering:         ggui.State(false),
 		templates:           newTemplateMenu(),
 		agent:               ggui.State(""),
 		live:                ggui.State[[]*protocol.LiveBlock](nil).WithEqual(deepEqual),
@@ -160,28 +170,28 @@ func (m *model) setChatMode(id string, chat bool) {
 
 func (m *model) toggleChat() {
 	id := ggui.Peek(m.Selected)
-	if !m.chatCapable(id) {
+	if !m.canSwitchSessionView(id) {
 		return
 	}
 	m.setChatMode(id, !ggui.Untrack(func() bool { return m.chatOn(id) }))
 }
 
-// chatOn reports whether tab id shows its chat: as it was switched to, or
-// else as the settings say an agent opens, for one whose conversation mako
-// reads. A session not listed yet, as the window starts, keeps the
-// setting, rather than showing its terminal until the list comes. Reactive.
+// chatOn keeps OMP in the view its backend supports. Other sessions follow
+// their last selected view or the default, including before their metadata arrives.
 func (m *model) chatOn(id string) bool {
 	s, ok := sessionIn(m.Sessions.Get(), id)
-	if ok && !sessionChatCapable(m.Nodes.Get(), s) {
-		return false
+	if ok {
+		if !sessionChatCapable(m.Nodes.Get(), s) {
+			return false
+		}
+		if s.GetAgent() == "omp" {
+			return isOMPStructuredSession(s)
+		}
 	}
 	if chat, ok := m.ChatModes.Get()[id]; ok {
 		return chat
 	}
-	if !isSessionTab(id) || !m.openChat.Get() {
-		return false
-	}
-	return !ok || sessionChatCapable(m.Nodes.Get(), s)
+	return isSessionTab(id) && m.openChat.Get()
 }
 
 func (m *model) loadChat(id string, state *chatState) {
@@ -399,6 +409,11 @@ func (m *model) chatCapable(id string) bool {
 	return ok && sessionChatCapable(ggui.Peek(m.Nodes), s)
 }
 
+func (m *model) canSwitchSessionView(id string) bool {
+	s, ok := m.session(id)
+	return ok && s.GetAgent() != "omp" && sessionChatCapable(ggui.Peek(m.Nodes), s)
+}
+
 // hasCap reports whether mako follows what c says of s's agent: as the
 // session's daemon says, or as a node or this build knows the agent, from
 // a daemon older than caps.
@@ -414,7 +429,8 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 // stay alive when chat is shown, so switching back has the current screen.
 // The switch between them is in the pane's tab bar; see viewSwitch.
 func sessionView(m *model, id string, group int) ggui.Widget {
-	return ggui.Keyed(ggui.Derived(func() bool { return m.chatOn(id) }), func(chat bool) ggui.Widget {
+	isChat := ggui.Derived(func() bool { return m.chatOn(id) })
+	content := ggui.Keyed(isChat, func(chat bool) ggui.Widget {
 		if chat {
 			return chatView(m, id, group)
 		}
@@ -427,6 +443,10 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 		body := widget.DropZone(term, func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
 		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.conns[id]))).Expand())).Stretch()
 	})
+	// The image is softened under the terminal alone: chat keeps it sharp.
+	blur := ggui.Map(m.Prefs, func(p prefs) bool { return p.TerminalBackgroundBlur })
+	soft := ggui.Derived(func() bool { return blur.Get() && !isChat.Get() })
+	return backdropped(m, sessionBackdrop, content, soft)
 }
 
 // viewSwitch switches a session between its terminal and its chat: a
@@ -464,10 +484,9 @@ func glyphSwitch(mode ggui.Binding[bool], left, right, toRight, toLeft, tip stri
 	return ui.Tooltip(button, tip)
 }
 
-// viewChip floats the view switch over a session's top-right corner, for a
-// session that has a chat; nil for one that has none.
+// viewChip floats the switch over the top-right corner for a session with two views.
 func viewChip(m *model, id string, group int) ggui.Widget {
-	if !m.chatCapable(id) {
+	if !m.canSwitchSessionView(id) {
 		return nil
 	}
 	return raisedChip(viewSwitch(m, id, group)).Radius(viewChipHeight / 2).Pad(viewChipPad)

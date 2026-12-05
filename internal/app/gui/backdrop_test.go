@@ -1,10 +1,14 @@
 package gui
 
 import (
+	"image/color"
+	"path/filepath"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 )
 
 func TestBackdropPlacesAsACSSBackgroundDoes(t *testing.T) {
@@ -58,6 +62,35 @@ func TestBackdropSettingsDefaultAndBound(t *testing.T) {
 	for _, f := range backdropFits {
 		if backdropFitLabels[f] == "" {
 			t.Errorf("fit %q has no label", f)
+		}
+	}
+}
+
+// The softened copy of an image comes through the image cache as the
+// image does, and lands where the image would: a picture in its shape,
+// however small the copy, and a tile at the image's own size.
+func TestASoftenedBackdropIsPlacedAsTheImageIs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "background.png")
+	if err := writeGradient(path, color.RGBA{R: 0xff, A: 0xff}, color.RGBA{B: 0xff, A: 0xff}); err != nil {
+		t.Fatal(err)
+	}
+	room := ggui.Rct(ggui.Pt(0, 0), ggui.Sz(400, 300))
+	placed := func(img *widget.AsyncImageWidget, b backdrop) ggui.Rect {
+		t.Helper()
+		layer := &backdropImage{img: img.Fit(ggui.FitFill), b: b.normalized(), scale: 1}
+		p := ggui.NewProbe(layer, room.Size)
+		defer p.Close()
+		if !p.WaitFor(func() bool { p.Frame(); return img.Status() == ggui.Ready }, 5*time.Second) {
+			t.Fatalf("the image did not load: %v", img.Err())
+		}
+		p.Frame()
+		return layer.b.place(layer.natural, layer.b.room(room))
+	}
+	sharp := func() *widget.AsyncImageWidget { return widget.AsyncImage(path).MaxSize(backdropMaxSize) }
+	for _, b := range []backdrop{{}, {Fit: "contain", Position: "left"}, {Width: 90, Position: "bottom-right"}, {Fit: "repeat", Position: "top-left"}} {
+		want, got := placed(sharp(), b), placed(softImage(path, b.Fit == "repeat"), b)
+		if got != want {
+			t.Errorf("%+v: softened it is placed at %v, the image at %v", b, got, want)
 		}
 	}
 }

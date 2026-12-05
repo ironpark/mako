@@ -2,7 +2,9 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
+	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -13,15 +15,24 @@ import (
 
 func (d *Daemon) handleListAgentModels(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serve(d, ctx, stream, env, protocol.TypeAgentModels, func(r *protocol.ListAgentModels) (*protocol.AgentModels, error) {
-		return d.listAgentModelsLocal(ctx, r.GetAgent(), r.GetRefresh())
+		return d.listAgentModels(ctx, r)
 	})
 }
 
 func (d *Daemon) listAgentModelsLocal(ctx context.Context, name string, refresh bool) (*protocol.AgentModels, error) {
+	return d.listAgentModels(ctx, &protocol.ListAgentModels{Agent: name, Refresh: refresh})
+}
+
+func (d *Daemon) listAgentModels(ctx context.Context, r *protocol.ListAgentModels) (*protocol.AgentModels, error) {
+	name, refresh := r.GetAgent(), r.GetRefresh()
 	if name == "" {
 		return &protocol.AgentModels{}, nil
 	}
 	configured := d.agents()
+	if a, ok := agentspec.Lookup(name, configured); name == "omp" && ok &&
+		strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC) {
+		return withOMPMetadataProbe(ctx, d, r.GetProfile(), r.GetProject(), configured, ompMetadataModels, probeOMPRPCModels)
+	}
 	if agentspec.IsACP(name, configured) {
 		return d.listACPModelsLocal(ctx, name, configured, refresh)
 	}
@@ -46,6 +57,30 @@ func (d *Daemon) listAgentModelsLocal(ctx context.Context, name string, refresh 
 		return &protocol.AgentModels{Models: out}, nil
 	}
 	return &protocol.AgentModels{}, nil
+}
+
+func probeOMPRPCModels(ctx context.Context, cwd string, argv, env []string) (*protocol.AgentModels, error) {
+	data, err := readOMPMetadata(ctx, cwd, argv, env, 16<<20)
+	if err != nil {
+		return nil, err
+	}
+	var result struct {
+		Models []struct {
+			Selector string   `json:"selector"`
+			Name     string   `json:"name"`
+			Thinking []string `json:"thinking"`
+		} `json:"models"`
+	}
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, err
+	}
+	models := make([]*protocol.AgentModel, 0, len(result.Models))
+	for _, row := range result.Models {
+		if row.Selector != "" {
+			models = append(models, &protocol.AgentModel{Id: row.Selector, Name: row.Name, Efforts: row.Thinking})
+		}
+	}
+	return &protocol.AgentModels{Models: models}, nil
 }
 
 func toProtoModels(in []agent.ModelInfo) []*protocol.AgentModel {

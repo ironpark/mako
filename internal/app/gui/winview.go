@@ -15,10 +15,54 @@ import (
 // it changes. The default document draws the window as it was before
 // there was one: see internal/layoutdoc.
 func windowView(m *model) ggui.Widget {
-	return ggui.Keyed(m.WinDoc, func(d *layoutdoc.Doc) ggui.Widget {
+	return ggui.Keyed(m.ShownDoc, func(d *layoutdoc.Doc) ggui.Widget {
 		v := &layoutDraw{m: m}
 		return v.node(d.Root, true)
 	})
+}
+
+// leadingNode is the ID of the first child in d's root row, or "" when
+// d's root is not a non-empty row.
+func leadingNode(d *layoutdoc.Doc) string {
+	if d == nil || d.Root == nil || d.Root.Kind != layoutdoc.KindRow || len(d.Root.Children) == 0 {
+		return ""
+	}
+	return d.Root.Children[0].ID
+}
+
+// sidebarsSwapped reports whether d's root row places the details panel
+// before the sidebar panel.
+func sidebarsSwapped(d *layoutdoc.Doc) bool {
+	if d == nil || d.Root == nil || d.Root.Kind != layoutdoc.KindRow {
+		return false
+	}
+	sidebar, details := -1, -1
+	for i, c := range d.Root.Children {
+		switch c.ID {
+		case layoutdoc.SidebarNode:
+			sidebar = i
+		case layoutdoc.DetailsNode:
+			details = i
+		}
+	}
+	return sidebar >= 0 && details >= 0 && details < sidebar
+}
+
+// leadingPanelOpen reports whether any panel before the growing child in
+// d's root row is open (and thus occupying the window's left edge).
+func (m *model) leadingPanelOpen(d *layoutdoc.Doc) bool {
+	if d == nil || d.Root == nil || d.Root.Kind != layoutdoc.KindRow {
+		return false
+	}
+	for _, c := range d.Root.Children {
+		if c.Grow > 0 {
+			return false
+		}
+		if !c.Sized() || !c.Collapsible || m.nodeState(c).open.Get() {
+			return true
+		}
+	}
+	return false
 }
 
 // layoutDraw draws one document.
@@ -93,7 +137,7 @@ func (v *layoutDraw) line(n *layoutdoc.Node, root bool) ggui.Widget {
 		}
 		switch {
 		case c.Sized():
-			kids = append(kids, v.panel(c, vertical, grown))
+			kids = append(kids, v.panel(c, vertical, grown, root && !vertical && i == 0))
 		case c.Grow > 0:
 			grown = true
 			if c.Grow == 1 {
@@ -129,9 +173,9 @@ func (v *layoutDraw) line(n *layoutdoc.Node, root bool) ggui.Widget {
 // says, with an edge on the side toward the line's growing child that
 // drags to resize it, sliding shut and open when it is collapsible.
 // trailing says it comes after the growing child: on the right, or at
-// the bottom. A block is built in a component of its own, which owns
-// what it makes.
-func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing bool) ggui.Widget {
+// the bottom. leading says it sits at the window's top-left corner.
+// A block is built in a component of its own, which owns what it makes.
+func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) ggui.Widget {
 	st := v.m.nodeState(n)
 	var open ggui.Readable[bool] = ggui.Const(true)
 	if n.Collapsible {
@@ -139,7 +183,11 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing bool) ggui.Widg
 	}
 	arrange := func(b blockView) ggui.Widget {
 		edge := v.edge(st, b.Edge, vertical, trailing)
-		body := widget.Expanded(b.Body)
+		content := b.Body
+		if leading && n.ID != layoutdoc.SidebarNode && n.Block != layoutdoc.BlockSidebar {
+			content = underTitlebar(v.m, content)
+		}
+		body := widget.Expanded(content)
 		if vertical {
 			return widget.Column(pick(trailing, []ggui.Widget{edge, body}, []ggui.Widget{body, edge})...).Stretch()
 		}

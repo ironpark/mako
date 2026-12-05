@@ -6,6 +6,8 @@ import (
 	"slices"
 	"time"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -54,6 +56,15 @@ func (s *Session) controlsLocked() *protocol.AgentControls {
 		}
 		c.Models = slices.Clone(s.dynamicModels)
 	}
+	if len(s.dynamicModelCatalog) > 0 {
+		if c == nil {
+			c = &protocol.AgentControls{}
+		}
+		c.ModelCatalog = make([]*protocol.AgentModel, len(s.dynamicModelCatalog))
+		for i, model := range s.dynamicModelCatalog {
+			c.ModelCatalog[i] = proto.CloneOf(model)
+		}
+	}
 	if len(c.GetEfforts()) == 0 && len(s.dynamicEfforts) > 0 {
 		if c == nil {
 			c = &protocol.AgentControls{}
@@ -85,6 +96,20 @@ func (s *Session) SetDynamicModels(models []string) {
 		return
 	}
 	s.dynamicModels = slices.Clone(models)
+	s.changedLocked()
+}
+
+// SetDynamicModelCatalog takes ownership of the session's discovered model
+// catalog, including names and supported efforts for display.
+func (s *Session) SetDynamicModelCatalog(models []*protocol.AgentModel) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited || slices.EqualFunc(s.dynamicModelCatalog, models, func(a, b *protocol.AgentModel) bool {
+		return proto.Equal(a, b)
+	}) {
+		return
+	}
+	s.dynamicModelCatalog = models
 	s.changedLocked()
 }
 
@@ -161,6 +186,17 @@ func (s *Session) ReportFastMode(enabled bool) {
 		return
 	}
 	s.fastMode = enabled
+	s.changedLocked()
+}
+
+// SetOMPQueue publishes a newer snapshot of the native steering and follow-up queue.
+func (s *Session) SetOMPQueue(count uint32, revision uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited || revision <= s.ompQueueRevision {
+		return
+	}
+	s.ompQueueCount, s.ompQueueRevision = count, revision
 	s.changedLocked()
 }
 

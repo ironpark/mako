@@ -77,4 +77,24 @@ public interface AskSideQuestionOrBuilder extends
    * <code>repeated .mako.v2.SideChatTurn history = 4 [json_name = "history"];</code>
    */
   int getHistoryCount();
+
+  /**
+   * <pre>
+   * record_id continues an OMP-native side question topic (revision 74).
+   * </pre>
+   *
+   * <code>string record_id = 5 [json_name = "recordId"];</code>
+   * @return The recordId.
+   */
+  java.lang.String getRecordId();
+  /**
+   * <pre>
+   * record_id continues an OMP-native side question topic (revision 74).
+   * </pre>
+   *
+   * <code>string record_id = 5 [json_name = "recordId"];</code>
+   * @return The bytes for recordId.
+   */
+  com.google.protobuf.ByteString
+      getRecordIdBytes();
 }

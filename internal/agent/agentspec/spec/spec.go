@@ -32,6 +32,8 @@ const (
 	// ProtocolACP drives the agent over the Agent Client Protocol (ACP)
 	// via stdio JSON-RPC (v2 with automatic fallback to v1).
 	ProtocolACP = "acp"
+	// ProtocolOMPRPC drives OMP over its native stdio RPC protocol.
+	ProtocolOMPRPC = "omp-rpc"
 )
 
 // ACP protocol version preferences for ACPSettings.Version.
@@ -243,8 +245,7 @@ type Agent struct {
 	AllowTemplate *bool `json:"allow_template,omitempty"`
 	// Claude holds Claude Code-specific settings.
 	Claude ClaudeSettings `json:"claude,omitzero"`
-	// Protocol selects how Mako communicates with the agent: "" (default PTY)
-	// or "acp" (Agent Client Protocol via stdio).
+	// Protocol selects PTY (default), "acp", or OMP's native "omp-rpc".
 	Protocol string `json:"protocol,omitempty"`
 	// ACP holds Agent Client Protocol settings when Protocol is "acp".
 	ACP *ACPSettings `json:"acp,omitempty"`
@@ -268,7 +269,7 @@ func (a Agent) IsRemoteACP() bool {
 // ValidateProtocol checks that Protocol and ACP settings are valid.
 func (a Agent) ValidateProtocol() error {
 	switch strings.ToLower(strings.TrimSpace(a.Protocol)) {
-	case ProtocolPTY:
+	case ProtocolPTY, ProtocolOMPRPC:
 		return nil
 	case ProtocolACP:
 		if _, err := a.ACP.EffectiveVersion(); err != nil {
@@ -277,7 +278,7 @@ func (a Agent) ValidateProtocol() error {
 		_, err := a.ACP.EffectiveTransport()
 		return err
 	default:
-		return fmt.Errorf("unknown protocol %q (want %q or %q)", a.Protocol, ProtocolPTY, ProtocolACP)
+		return fmt.Errorf("unknown protocol %q (want %q, %q, or %q)", a.Protocol, ProtocolPTY, ProtocolACP, ProtocolOMPRPC)
 	}
 }
 
@@ -574,12 +575,12 @@ func Defaults() map[string]Agent {
 func Lookup(name string, agents map[string]Agent) (Agent, bool) {
 	if a, ok := agents[name]; ok {
 		if len(a.Command) == 0 && !a.IsRemoteACP() {
-			a.Command = Builtin[name]
+			a.Command = slices.Clone(Builtin[name])
 		}
 		return a, true
 	}
 	if command, ok := Builtin[name]; ok {
-		return Agent{Command: command}, true
+		return Agent{Command: slices.Clone(command)}, true
 	}
 	return Agent{}, false
 }

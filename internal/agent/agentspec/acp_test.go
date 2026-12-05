@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 )
 
@@ -71,5 +72,255 @@ func TestResolveACPAgent(t *testing.T) {
 	stdioEmpty := Agent{Protocol: "acp", ACP: &ACPSettings{Transport: ACPTransportStdio}}
 	if _, err := Resolve("stdio-empty", "", nil, nil, map[string]Agent{"stdio-empty": stdioEmpty}); err == nil {
 		t.Fatal("expected error for stdio ACP agent with empty Command")
+	}
+}
+
+func TestResolveOMPACPPerLaunch(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "agent-wrapper")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	project := t.TempDir()
+	configured := map[string]Agent{
+		"omp": {
+			Command: []string{bin, "omp"},
+			Args:    []string{"--allow-home"},
+			Env:     map[string]string{"OMP_PROFILE": "base"},
+			Profiles: []Profile{{
+				Name:   "work",
+				Effort: "high",
+				Env:    map[string]string{"OMP_PROFILE": "work"},
+			}},
+		},
+		"other": {Command: []string{bin}},
+	}
+	opts := ResolveOptions{Model: "provider/model", WorkDir: project, OmpAcp: true}
+	launch, err := ResolveWith("omp", "work", nil, nil, opts, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !launch.IsACP() || launch.ACP == nil || launch.ACP.Version != ACPVersion1 ||
+		!slices.Equal(launch.Command, []string{bin, "omp", "acp", "--allow-home"}) {
+		t.Fatalf("unexpected OMP ACP launch: %+v", launch)
+	}
+	if launch.Model != "provider/model" || launch.Effort != "high" ||
+		launch.Dir != project || launch.Env["OMP_PROFILE"] != "work" {
+		t.Fatalf("OMP ACP lost launch inputs: %+v", launch)
+	}
+	if _, err := ResolveWith("other", "", nil, nil, opts, configured); err == nil {
+		t.Fatal("OMP ACP option accepted for another agent")
+	}
+
+	opts.OmpAcp = false
+	pty, err := ResolveWith("omp", "work", nil, nil, opts, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pty.IsACP() || !slices.Equal(pty.Command, []string{bin, "omp", "--allow-home"}) {
+		t.Fatalf("default OMP launch changed: %+v", pty)
+	}
+
+	configured["omp"] = Agent{Command: []string{bin, "--configured-acp"}, Protocol: ProtocolACP, ACP: &ACPSettings{Version: ACPVersion2}}
+	opts.OmpAcp = true
+	launch, err = ResolveWith("omp", "", nil, nil, opts, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if launch.ACP == nil || launch.ACP.Version != ACPVersion2 || !slices.Equal(launch.Command, []string{bin, "--configured-acp"}) {
+		t.Fatalf("configured OMP ACP launch changed: %+v", launch)
+	}
+
+	// Wrapper command under omp-rpc strips acp for native RPC and inserts acp
+	// right after omp for per-launch OMP ACP while leaving wrapper args intact.
+	configured["omp"] = Agent{
+		Command:  []string{bin, "exec", "--", "omp", "acp", "--allow-home"},
+		Protocol: ProtocolOMPRPC,
+	}
+	opts.OmpAcp = false
+	rpcLaunch, err := ResolveWith("omp", "", nil, nil, opts, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rpcLaunch.Protocol != ProtocolOMPRPC ||
+		!slices.Equal(rpcLaunch.Command, []string{bin, "exec", "--", "omp", "--allow-home", "--mode", "rpc-ui"}) {
+		t.Fatalf("wrapper OMP RPC launch = %+v", rpcLaunch)
+	}
+	opts.OmpAcp = true
+	acpFromRPC, err := ResolveWith("omp", "", nil, nil, opts, configured)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !acpFromRPC.IsACP() ||
+		!slices.Equal(acpFromRPC.Command, []string{bin, "exec", "--", "omp", "acp", "--allow-home"}) {
+		t.Fatalf("wrapper OMP ACP-from-RPC launch = %+v", acpFromRPC)
+	}
+}
+
+func TestWithOMPACPSubcommand(t *testing.T) {
+	tests := []struct {
+		name string
+		in   []string
+		on   bool
+		want []string
+	}{
+		{
+			name: "nil input on",
+			in:   nil,
+			on:   true,
+			want: nil,
+		},
+		{
+			name: "empty input off",
+			in:   []string{},
+			on:   false,
+			want: []string{},
+		},
+		{
+			name: "bare omp on",
+			in:   []string{"omp"},
+			on:   true,
+			want: []string{"omp", "acp"},
+		},
+		{
+			name: "bare omp off",
+			in:   []string{"omp"},
+			on:   false,
+			want: []string{"omp"},
+		},
+		{
+			name: "bare omp with args on",
+			in:   []string{"omp", "--allow-home", "--no-lsp"},
+			on:   true,
+			want: []string{"omp", "acp", "--allow-home", "--no-lsp"},
+		},
+		{
+			name: "bare omp already has acp on",
+			in:   []string{"omp", "acp", "--allow-home"},
+			on:   true,
+			want: []string{"omp", "acp", "--allow-home"},
+		},
+		{
+			name: "bare omp remove acp preserving args",
+			in:   []string{"omp", "acp", "--allow-home"},
+			on:   false,
+			want: []string{"omp", "--allow-home"},
+		},
+		{
+			name: "unix full path on",
+			in:   []string{"/usr/local/bin/omp", "--verbose"},
+			on:   true,
+			want: []string{"/usr/local/bin/omp", "acp", "--verbose"},
+		},
+		{
+			name: "unix full path remove acp",
+			in:   []string{"/usr/local/bin/omp", "acp", "--verbose"},
+			on:   false,
+			want: []string{"/usr/local/bin/omp", "--verbose"},
+		},
+		{
+			name: "windows omp.exe on",
+			in:   []string{`C:\Users\dev\bin\omp.exe`, "--flag"},
+			on:   true,
+			want: []string{`C:\Users\dev\bin\omp.exe`, "acp", "--flag"},
+		},
+		{
+			name: "windows omp.exe remove acp",
+			in:   []string{`C:\Users\dev\bin\OMP.EXE`, "acp", "--flag"},
+			on:   false,
+			want: []string{`C:\Users\dev\bin\OMP.EXE`, "--flag"},
+		},
+		{
+			name: "env wrapper with assignment on",
+			in:   []string{"env", "FOO=1", "OMP_BIN=/usr/local/bin/omp", "omp", "--allow-home"},
+			on:   true,
+			want: []string{"env", "FOO=1", "OMP_BIN=/usr/local/bin/omp", "omp", "acp", "--allow-home"},
+		},
+		{
+			name: "env wrapper remove acp",
+			in:   []string{"env", "FOO=1", "omp", "acp", "--allow-home"},
+			on:   false,
+			want: []string{"env", "FOO=1", "omp", "--allow-home"},
+		},
+		{
+			name: "mise exec wrapper on",
+			in:   []string{"mise", "exec", "--", "omp", "--allow-home"},
+			on:   true,
+			want: []string{"mise", "exec", "--", "omp", "acp", "--allow-home"},
+		},
+		{
+			name: "mise exec wrapper already has acp",
+			in:   []string{"mise", "exec", "--", "/opt/omp/bin/omp", "acp", "--allow-home"},
+			on:   true,
+			want: []string{"mise", "exec", "--", "/opt/omp/bin/omp", "acp", "--allow-home"},
+		},
+		{
+			name: "mise exec wrapper remove acp",
+			in:   []string{"mise", "exec", "--", "/opt/omp/bin/omp", "acp", "--allow-home"},
+			on:   false,
+			want: []string{"mise", "exec", "--", "/opt/omp/bin/omp", "--allow-home"},
+		},
+		{
+			name: "npx wrapper on",
+			in:   []string{"npx", "-y", "omp", "--flag"},
+			on:   true,
+			want: []string{"npx", "-y", "omp", "acp", "--flag"},
+		},
+		{
+			name: "custom launcher fallback on",
+			in:   []string{"/tmp/omp-launcher", "--flag"},
+			on:   true,
+			want: []string{"/tmp/omp-launcher", "acp", "--flag"},
+		},
+		{
+			name: "custom launcher fallback remove acp",
+			in:   []string{"/tmp/omp-launcher", "acp", "--flag"},
+			on:   false,
+			want: []string{"/tmp/omp-launcher", "--flag"},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var input []string
+			if tc.in != nil {
+				// Allocate extra capacity to catch any in-place slice mutation.
+				input = make([]string, len(tc.in), len(tc.in)+4)
+				copy(input, tc.in)
+			}
+			snapshot := slices.Clone(input)
+			got := WithOMPACPSubcommand(input, tc.on)
+			if !slices.Equal(got, tc.want) {
+				t.Fatalf("WithOMPACPSubcommand(%q, %v) = %q, want %q", tc.in, tc.on, got, tc.want)
+			}
+			if !slices.Equal(input, snapshot) {
+				t.Fatalf("input slice mutated: got %q, want %q", input, snapshot)
+			}
+			if len(got) > 0 && len(input) > 0 {
+				got[0] = "mutated"
+				if input[0] == "mutated" {
+					t.Fatal("returned slice aliases caller's backing array")
+				}
+			}
+		})
+	}
+}
+
+func TestLookupClonesBuiltinCommand(t *testing.T) {
+	a, ok := Lookup("omp", nil)
+	if !ok {
+		t.Fatal("expected builtin omp")
+	}
+	a.Command[0] = "mutated"
+	if Builtin["omp"][0] != "omp" {
+		t.Fatalf("Builtin[omp] mutated via Lookup(nil): %q", Builtin["omp"])
+	}
+
+	b, ok := Lookup("omp", map[string]Agent{"omp": {Args: []string{"--flag"}}})
+	if !ok {
+		t.Fatal("expected configured omp with default command")
+	}
+	b.Command[0] = "mutated-again"
+	if Builtin["omp"][0] != "omp" {
+		t.Fatalf("Builtin[omp] mutated via configured Lookup: %q", Builtin["omp"])
 	}
 }

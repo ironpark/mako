@@ -93,12 +93,13 @@ const backdropMaxSize = 3840
 // workspace's and the sidebar's fills inside child turn clear, so the image
 // shows through them once, however they nest. Without an image child is
 // as it was; it is never rebuilt, so a terminal in it keeps its state.
-func backdropped(m *model, slot backdropSlot, child ggui.Widget) ggui.Widget {
+// While soft holds the image is the softened copy of it; see softImage.
+func backdropped(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Readable[bool]) ggui.Widget {
 	image := ggui.Map(m.Prefs, func(p prefs) string { return slot.of(&p).Image })
 	return &backdropView{
 		image: image,
 		seen:  &m.backdropSeen[slot],
-		layer: backdropLayer(m, slot, 1),
+		layer: backdropLayer(m, slot, 1, soft),
 		scrim: backdropScrim(m, slot),
 		child: child,
 	}
@@ -116,9 +117,9 @@ func backdropScrim(m *model, slot backdropSlot) ggui.Widget {
 
 // backdropLayer is the slot's image, placed as its settings say, with its
 // lengths scaled by scale: 1 under the window, less in the settings'
-// preview of it. It is rebuilt when the placement changes, which finds the
-// image already decoded.
-func backdropLayer(m *model, slot backdropSlot, scale float64) ggui.Widget {
+// preview of it. It is rebuilt when the placement changes or soft does,
+// which finds the image, and the softened copy of it, already decoded.
+func backdropLayer(m *model, slot backdropSlot, scale float64, soft ggui.Readable[bool]) ggui.Widget {
 	placement := ggui.Map(m.Prefs, func(p prefs) backdrop {
 		b := *slot.of(&p)
 		b.Opacity = 0 // the scrim's
@@ -129,8 +130,13 @@ func backdropLayer(m *model, slot backdropSlot, scale float64) ggui.Widget {
 		if b.Image == "" {
 			return widget.Box()
 		}
-		img := widget.AsyncImage(fsutil.ExpandHome(b.Image)).MaxSize(backdropMaxSize).Fit(ggui.FitFill)
-		return &backdropImage{img: img, b: b.scaled(scale), scale: scale}
+		var img *widget.AsyncImageWidget
+		if path := fsutil.ExpandHome(b.Image); soft.Get() {
+			img = softImage(path, b.Fit == "repeat")
+		} else {
+			img = widget.AsyncImage(path).MaxSize(backdropMaxSize)
+		}
+		return &backdropImage{img: img.Fit(ggui.FitFill), b: b.scaled(scale), scale: scale}
 	})
 }
 

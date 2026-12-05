@@ -3,10 +3,13 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -22,6 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -206,7 +210,9 @@ func (a *fakeACPV2Agent) SetSessionConfigOption(_ context.Context, params *acp2.
 		a.mu.Lock()
 		switch string(req.ConfigID) {
 		case "model":
-			a.curModel = string(req.Value)
+			if req.Value == "model-alpha" || req.Value == "model-beta" {
+				a.curModel = string(req.Value)
+			}
 		case "mode":
 			a.curMode = string(req.Value)
 		}
@@ -541,6 +547,9 @@ func (a *fakeACPV1Agent) NewSession(_ context.Context, _ *acp1.NewSessionRequest
 }
 
 func (a *fakeACPV1Agent) ResumeSession(_ context.Context, params *acp1.ResumeSessionRequest) (*acp1.ResumeSessionResponse, error) {
+	if os.Getenv("MAKO_TEST_ACP_REJECT_RESUME") == "1" {
+		return nil, fmt.Errorf("test agent rejected the saved ACP session")
+	}
 	a.mu.Lock()
 	a.sessions[params.SessionID] = true
 	cur := a.curMode
@@ -993,6 +1002,206 @@ func TestACPV2FullLifecycle(t *testing.T) {
 	}
 }
 
+func TestOMPACPLaunchResumeInPlace(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires a shell launcher")
+	}
+	bin := filepath.Join(t.TempDir(), "omp-launcher")
+	fakeACP, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := `#!/bin/sh
+if [ "$1" = acp ]; then
+    [ "$#" -eq 1 ] && [ "$MAKO_TEST_OMP_ENV" = request ] && [ -f .launch-from-project ] || exit 17
+    export MAKO_TEST_ACP_SERVER=v1
+    if [ -f .reject-acp-resume ]; then export MAKO_TEST_ACP_REJECT_RESUME=1; fi
+    exec "$MAKO_TEST_OMP_BINARY"
+fi
+exec cat
+`
+	if err := os.WriteFile(bin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	omp := agentspec.Agent{
+		Command: []string{bin},
+		Env:     map[string]string{"MAKO_TEST_OMP_BINARY": fakeACP, "MAKO_TEST_OMP_ENV": "configured"},
+	}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"omp": omp})
+	setACPDefault := func(enabled bool) {
+		t.Helper()
+		a := omp
+		if enabled {
+			a.Command = []string{bin, "acp"}
+			a.Protocol = agentspec.ProtocolACP
+			a.ACP = &agentspec.ACPSettings{Version: agentspec.ACPVersion1}
+		}
+		if err := d.updateConfigFile(func(c *config.Config) { c.Agents["omp"] = a }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(project, ".launch-from-project"), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pty, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "omp", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := pty.Close(); err != nil {
+		t.Fatal(err)
+	}
+	launch := &protocol.OpenSession{
+		Agent: "omp", Project: project, OmpAcp: true,
+		Env: map[string]string{"MAKO_TEST_OMP_ENV": "request"},
+	}
+	legacy, err := d.openSession(t.Context(), launch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !legacy.Info().GetHeadless() || d.acpBridge(legacy.ID()) == nil {
+		t.Fatal("legacy OmpAcp request did not start ACP with a PTY default")
+	}
+	if _, err := d.sleepSession(legacy.ID()); err != nil {
+		t.Fatal(err)
+	}
+	findOMPInfo := func() *protocol.AgentInfo {
+		for _, info := range d.agentInfo() {
+			if info.GetName() == "omp" {
+				return info
+			}
+		}
+		t.Fatal("configured OMP agent not offered")
+		return nil
+	}
+	ptyAgentInfo := findOMPInfo()
+	setACPDefault(true)
+	if got := findOMPInfo(); got.GetIcon() != ptyAgentInfo.GetIcon() ||
+		got.GetColor() != ptyAgentInfo.GetColor() || got.GetCaps() != acp.Caps {
+		t.Fatalf("ACP default changed OMP branding or did not advertise ACP capabilities: %v", got)
+	}
+	var coded *protocol.CodedError
+	if _, err := d.openDirectSSHSession(t.Context(), &protocol.OpenSession{
+		Agent: "omp", Project: project, NodeId: "ssh:test", OmpAcp: true,
+	}); err == nil || !errors.As(err, &coded) || coded.Code != protocol.CodeUnsupported || !strings.Contains(err.Error(), "cannot run over direct SSH") {
+		t.Fatalf("explicit OmpAcp did not reject a direct SSH launch with CodeUnsupported: %v", err)
+	}
+	if _, err := d.openDirectSSHSession(t.Context(), &protocol.OpenSession{
+		Agent: "omp", Project: project, NodeId: "ssh:test",
+	}); err == nil || strings.Contains(err.Error(), "cannot run over direct SSH") {
+		t.Fatalf("default OMP direct SSH launch should fall back to PTY instead of rejecting as unsupported: %v", err)
+	}
+	reopenedPTY, err := d.resumeSession(t.Context(), pty.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info := reopenedPTY.Info(); info.GetHeadless() || info.GetId() != pty.ID() ||
+		len(info.GetCommand()) != 1 || info.GetCommand()[0] != bin {
+		t.Fatalf("saved OMP PTY did not reopen with its terminal command: %v", info)
+	}
+	if _, err := d.rewindSession(t.Context(), &protocol.RewindSession{SessionId: pty.ID()}); err == nil ||
+		!strings.Contains(err.Error(), `rewind is not supported for "omp"`) {
+		t.Fatalf("saved OMP PTY was treated as ACP for rewind: %v", err)
+	}
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent: "omp", Project: project,
+		Env: map[string]string{"MAKO_TEST_OMP_ENV": "request"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	info := s.Info()
+	bridge := d.acpBridge(s.ID())
+	if info.GetAgent() != "omp" || !info.GetHeadless() || bridge == nil || bridge.protoVersion != "v1" {
+		t.Fatalf("configured OMP ACP did not start a v1 headless session: %v", info)
+	}
+	catalog := info.GetControls().GetModelCatalog()
+	if len(catalog) == 0 || catalog[0].GetId() != "v1-fast" || catalog[0].GetName() != "V1 Fast" {
+		t.Fatalf("missing session model name: %v", catalog)
+	}
+	conversation := info.GetConversationId()
+	if _, err := d.sleepSession(s.ID()); err != nil {
+		t.Fatal(err)
+	}
+	setACPDefault(false)
+	if err := d.loadSessions(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	rejectResume := filepath.Join(project, ".reject-acp-resume")
+	if err := os.WriteFile(rejectResume, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.resumeSession(t.Context(), s.ID()); err == nil || !strings.Contains(err.Error(), "acp v1 resume session") {
+		t.Fatalf("rejected OMP ACP resume silently fell back or failed for the wrong reason: %v", err)
+	}
+	if err := os.Remove(rejectResume); err != nil {
+		t.Fatal(err)
+	}
+	resumed, err := d.resumeSession(t.Context(), s.ID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info := resumed.Info(); !info.GetHeadless() || info.GetId() != s.ID() || info.GetConversationId() != conversation {
+		t.Fatalf("resume changed the launch mode or conversation: %v", info)
+	}
+	if reopened := d.acpBridge(s.ID()); reopened == nil || reopened.acpSessionID != bridge.acpSessionID {
+		t.Fatal("resume did not retain the ACP session ID")
+	}
+	rewound, err := d.rewindSession(t.Context(), &protocol.RewindSession{SessionId: s.ID()})
+	if err != nil {
+		t.Fatalf("rewind with a PTY default: %v", err)
+	}
+	if !rewound.GetHeadless() || rewound.GetConversationId() == conversation {
+		t.Fatalf("zero-turn rewind did not start a separate OMP ACP conversation: %v", rewound)
+	}
+	freshPTY, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "omp", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info := freshPTY.Info(); info.GetHeadless() || d.acpBridge(freshPTY.ID()) != nil || len(info.GetControls().GetModelCatalog()) != 0 {
+		t.Fatalf("plain OMP launch inherited ACP: %v", info)
+	}
+}
+
+func TestOMPACPStartupModel(t *testing.T) {
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{
+		"omp": {
+			Command:  []string{os.Args[0]},
+			Protocol: agentspec.ProtocolACP,
+			ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
+			Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
+		},
+	})
+	models, err := d.listAgentModelsLocal(t.Context(), "omp", true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var selected string
+	for _, model := range models.GetModels() {
+		if model.GetName() == "Model Beta" {
+			selected = model.GetId()
+		}
+	}
+	if selected == "" || len(d.sessions.list()) != 0 {
+		t.Fatalf("catalog probe did not return models without opening a Mako session: %v", models)
+	}
+	if _, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent: "omp", Project: project, Model: "removed-model", Prompt: "do not send",
+	}); err == nil || !strings.Contains(err.Error(), `did not select startup model "removed-model"`) {
+		t.Fatalf("a stale selection must fail startup instead of using another model: %v", err)
+	}
+	if len(d.sessions.list()) != 0 {
+		t.Fatal("failed model selection left a live session")
+	}
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "omp", Project: project, Model: selected})
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := d.chatForSession(t.Context(), s, transcript.Span{})
+	if err != nil || chat.GetUsage().GetModel() != selected {
+		t.Fatalf("launch model = %q, want %q, err = %v", chat.GetUsage().GetModel(), selected, err)
+	}
+}
+
 func TestACPV1AutoFallbackAndVersionCache(t *testing.T) {
 	// Different subcommands sharing the same wrapper binary must not collide in the version cache.
 	if k1, k2 := acpBinaryCacheKey([]string{os.Args[0], "agent-a"}), acpBinaryCacheKey([]string{os.Args[0], "agent-b"}); k1 == k2 {
@@ -1411,4 +1620,150 @@ func TestACPSpawnAndNativeMailboxDelivery(t *testing.T) {
 		t.Fatalf("sendAgentMessage: %v", err)
 	}
 	waitForChatReply(t, d, childSummary.ID, "follow-up ping")
+}
+
+func TestOMPDirectSSHPTYFallback(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("requires POSIX fake ssh")
+	}
+	installFakeSSH(t, "")
+	binDir := t.TempDir()
+	ompBin := filepath.Join(binDir, "omp")
+	if err := os.WriteFile(ompBin, []byte("#!/bin/sh\nexec cat\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// Wrapper command rewriting in ompLaunchAgents preserves wrapper tokens.
+	wrappedACP := ompLaunchAgents(map[string]agentspec.Agent{
+		"omp": {
+			Protocol: agentspec.ProtocolACP,
+			Command:  []string{"env", "FOO=1", "/usr/local/bin/omp", "acp", "--allow-home"},
+		},
+	}, agentspec.ProtocolPTY)
+	if !slices.Equal(wrappedACP["omp"].Command, []string{"env", "FOO=1", "/usr/local/bin/omp", "--allow-home"}) {
+		t.Fatalf("ompLaunchAgents(ACP->PTY) wrapper command = %q", wrappedACP["omp"].Command)
+	}
+	wrappedPTY := ompLaunchAgents(map[string]agentspec.Agent{
+		"omp": {
+			Protocol: agentspec.ProtocolPTY,
+			Command:  []string{"env", "FOO=1", "/usr/local/bin/omp", "--allow-home"},
+		},
+	}, agentspec.ProtocolACP)
+	if !slices.Equal(wrappedPTY["omp"].Command, []string{"env", "FOO=1", "/usr/local/bin/omp", "acp", "--allow-home"}) {
+		t.Fatalf("ompLaunchAgents(PTY->ACP) wrapper command = %q", wrappedPTY["omp"].Command)
+	}
+
+	cases := []struct {
+		name  string
+		agent agentspec.Agent
+	}{
+		{
+			name: "local ACP default falls back to PTY",
+			agent: agentspec.Agent{
+				Protocol: agentspec.ProtocolACP,
+				Command:  []string{ompBin, "acp"},
+				Args:     []string{"--allow-home"},
+				ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1},
+			},
+		},
+		{
+			name: "local OMP RPC default falls back to PTY",
+			agent: agentspec.Agent{
+				Protocol: agentspec.ProtocolOMPRPC,
+				Command:  []string{ompBin, "--mode", "rpc-ui"},
+				Args:     []string{"--allow-home"},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"omp": tc.agent})
+			d.ssh.entries["ssh:test"] = &sshEntry{
+				host: config.SSHHost{
+					ID:   "test",
+					Name: "Test Box",
+					Host: "test.local",
+					User: "dev",
+					Mode: config.SSHModeDirect,
+				},
+				nodeID:     "ssh:test",
+				activeMode: sshremote.FeatureSSHDirect,
+				link:       protocol.LinkUp,
+				probe:      sshremote.ProbeResult{Home: project, Shell: "/bin/sh"},
+			}
+
+			// Explicit omp_acp=true must still be rejected with CodeUnsupported.
+			var coded *protocol.CodedError
+			if _, err := d.openDirectSSHSession(t.Context(), &protocol.OpenSession{
+				Agent: "omp", Project: project, NodeId: "ssh:test", OmpAcp: true,
+			}); err == nil || !errors.As(err, &coded) || coded.Code != protocol.CodeUnsupported {
+				t.Fatalf("explicit OmpAcp over direct SSH: got err=%v, want CodeUnsupported", err)
+			}
+
+			// Normal OMP direct SSH launch falls back to PTY without acp or --mode rpc-ui.
+			s, err := d.openDirectSSHSession(t.Context(), &protocol.OpenSession{
+				Agent: "omp", Project: project, NodeId: "ssh:test",
+			})
+			if err != nil {
+				t.Fatalf("openDirectSSHSession PTY fallback: %v", err)
+			}
+			defer s.Close()
+			if s.IsHeadless() {
+				t.Fatal("direct SSH OMP session should run in a PTY, not headless")
+			}
+			if proto := s.Info().GetAgentProtocol(); proto != agentspec.ProtocolPTY {
+				t.Fatalf("AgentProtocol = %q, want %q", proto, agentspec.ProtocolPTY)
+			}
+			shown := s.Info().GetCommand()
+			if !slices.Contains(shown, "omp") || !slices.Contains(shown, "--allow-home") {
+				t.Fatalf("direct SSH shown command = %q, want omp and --allow-home", shown)
+			}
+			if slices.Contains(shown, "acp") || slices.Contains(shown, "--mode") || slices.Contains(shown, "rpc-ui") {
+				t.Fatalf("direct SSH shown command leaked protocol flags: %q", shown)
+			}
+		})
+	}
+}
+
+func TestACPHeadlessSpawnPromptRequiresBridge(t *testing.T) {
+	d, project := newACPTestDaemon(t, nil)
+
+	acpSess, err := session.StartHeadless(session.Spec{
+		ID:      "headless-acp-disconnected",
+		NodeID:  d.config().NodeID,
+		Agent:   "mockv2",
+		Project: project,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer acpSess.Close()
+
+	if err := d.sendSpawnPrompt(acpSess, "do task"); err == nil || !strings.Contains(err.Error(), "not connected") {
+		t.Fatalf("sendSpawnPrompt on disconnected headless ACP = %v, want not connected error", err)
+	}
+	if err := d.sendInitialPrompt(acpSess, "", "do task"); err == nil || !strings.Contains(err.Error(), "not connected") {
+		t.Fatalf("sendInitialPrompt on disconnected headless ACP = %v, want not connected error", err)
+	}
+
+	rpcSess, err := session.StartHeadless(session.Spec{
+		ID:            "headless-omp-rpc-disconnected",
+		NodeID:        d.config().NodeID,
+		Agent:         "omp",
+		Project:       project,
+		AgentProtocol: agentspec.ProtocolOMPRPC,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rpcSess.Close()
+
+	if err := d.sendSpawnPrompt(rpcSess, "do task"); err == nil || !strings.Contains(err.Error(), "OMP RPC session") {
+		t.Fatalf("sendSpawnPrompt on disconnected OMP RPC = %v, want OMP RPC not connected error", err)
+	}
+	if err := d.sendInitialPrompt(rpcSess, "", "do task"); err == nil || !strings.Contains(err.Error(), "OMP RPC session") {
+		t.Fatalf("sendInitialPrompt on disconnected OMP RPC = %v, want OMP RPC not connected error", err)
+	}
 }

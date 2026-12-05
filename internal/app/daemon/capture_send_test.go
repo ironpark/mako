@@ -2,13 +2,19 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -389,14 +395,14 @@ func TestHandleSendHeadlessACPSemantics(t *testing.T) {
 		req     *protocol.Send
 		wantSub string
 	}{
-		{"Up key", &protocol.Send{KeyNames: []string{"Up"}, Raw: true}, `key "Up" is not supported`},
-		{"Shift+Enter with text", &protocol.Send{Text: "hi", KeyNames: []string{"Shift+Enter"}}, `key "Shift+Enter" is not supported`},
-		{"Ctrl+Shift+C", &protocol.Send{KeyNames: []string{"Ctrl+Shift+C"}, Raw: true}, `key "Ctrl+Shift+C" is not supported`},
-		{"bare Enter", &protocol.Send{KeyNames: []string{"Enter"}, Raw: true}, `key "Enter" is not supported`},
-		{"Enter plus Up", &protocol.Send{Text: "hi", KeyNames: []string{"Enter", "Up"}}, `key "Up" is not supported`},
+		{"Up key", &protocol.Send{KeyNames: []string{"Up"}, Raw: true}, `key "Up" is not supported for headless ACP sessions`},
+		{"Shift+Enter with text", &protocol.Send{Text: "hi", KeyNames: []string{"Shift+Enter"}}, `key "Shift+Enter" is not supported for headless ACP sessions`},
+		{"Ctrl+Shift+C", &protocol.Send{KeyNames: []string{"Ctrl+Shift+C"}, Raw: true}, `key "Ctrl+Shift+C" is not supported for headless ACP sessions`},
+		{"bare Enter", &protocol.Send{KeyNames: []string{"Enter"}, Raw: true}, `key "Enter" is not supported for headless ACP sessions`},
+		{"Enter plus Up", &protocol.Send{Text: "hi", KeyNames: []string{"Enter", "Up"}}, `key "Up" is not supported for headless ACP sessions`},
 		{"invalid key token", &protocol.Send{KeyNames: []string{"NotARealKey"}, Raw: true}, "NotARealKey"},
-		{"raw non-interrupt keys", &protocol.Send{Keys: []byte("abc"), Raw: true}, "raw terminal input is not supported"},
-		{"empty raw", &protocol.Send{Raw: true}, "raw terminal input is not supported"},
+		{"raw non-interrupt keys", &protocol.Send{Keys: []byte("abc"), Raw: true}, "raw terminal input is not supported for headless ACP sessions"},
+		{"empty raw", &protocol.Send{Raw: true}, "raw terminal input is not supported for headless ACP sessions"},
 	} {
 		before := cancelCount()
 		err := send(tc.req)
@@ -409,6 +415,227 @@ func TestHandleSendHeadlessACPSemantics(t *testing.T) {
 		if cancelCount() != before {
 			t.Fatalf("%s: unexpectedly called cancelTurn", tc.name)
 		}
+	}
+}
+
+func TestHandleSendHeadlessOMPRPCSemantics(t *testing.T) {
+	d := New(&config.Config{NodeID: "omp-node", Name: "omp-box"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	s, err := session.StartHeadless(session.Spec{
+		ID:            "omp-1",
+		NodeID:        "omp-node",
+		Agent:         "omp",
+		AgentProtocol: agentspec.ProtocolOMPRPC,
+	})
+	if err != nil {
+		t.Fatalf("StartHeadless: %v", err)
+	}
+	d.sessions.add(s)
+	t.Cleanup(func() {
+		s.ExitHeadless(0)
+		d.sessions.remove("omp-1")
+	})
+
+	var (
+		mu       sync.Mutex
+		prompts  []string
+		aborts   int
+		abortErr error
+	)
+	b := &ompRPCBridge{
+		d:       d,
+		session: s,
+		commands: omprpc.Commands{Transport: ompQueueTransportFunc(func(_ context.Context, command string, params any, _ time.Duration) (json.RawMessage, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			switch command {
+			case "prompt":
+				req, ok := params.(omprpc.PromptCommand)
+				if !ok {
+					t.Fatalf("prompt params = %T, want omprpc.PromptCommand", params)
+				}
+				prompts = append(prompts, req.Message)
+				return json.RawMessage(`{}`), nil
+			case "abort":
+				aborts++
+				return nil, abortErr
+			default:
+				t.Fatalf("unexpected OMP RPC command %q", command)
+				return nil, nil
+			}
+		})},
+	}
+	d.sessionMu.Lock()
+	d.saved = map[string]savedSession{
+		s.ID(): {OMPTranscriptExpected: true},
+	}
+	d.ompRPCBridges = map[string]*ompRPCBridge{s.ID(): b}
+	d.sessionMu.Unlock()
+
+	send := func(req *protocol.Send) error {
+		req.SessionId = s.ID()
+		st, done := ask(t, func(srv *transport.Stream, env *protocol.Envelope) error {
+			err := d.handleSend(context.Background(), srv, env)
+			if err != nil {
+				_ = protocol.WriteError(srv, env.GetId(), err)
+			}
+			return err
+		}, protocol.TypeSend, req)
+		_, _ = st.Recv()
+		return <-done
+	}
+
+	popPrompt := func() (string, bool) {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(prompts) == 0 {
+			return "", false
+		}
+		got := prompts[0]
+		prompts = prompts[1:]
+		return got, true
+	}
+	abortCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return aborts
+	}
+
+	// 1. Raw with non-empty text MUST fail with OMP RPC error and MUST NOT submit.
+	for _, req := range []*protocol.Send{
+		{Text: "do not run", Raw: true},
+		{Text: "do not run", KeyNames: []string{"Enter"}, Raw: true},
+	} {
+		err := send(req)
+		if err == nil || !strings.Contains(err.Error(), "raw terminal input is not supported for headless OMP RPC sessions") {
+			t.Fatalf("raw+text send(%+v): err=%v, want OMP RPC raw unsupported error", req, err)
+		}
+		if got, ok := popPrompt(); ok {
+			t.Fatalf("raw+text send(%+v) unexpectedly submitted %q", req, got)
+		}
+	}
+
+	// 2. Non-raw prompt delivery: plain text, legacy Enter bytes, named Enter/Return,
+	// and direct sendToSession. Also verify auth error is cleared on submit.
+	authSeq := time.Now().Add(time.Minute).UnixNano()
+	for _, tc := range []struct {
+		name string
+		req  *protocol.Send
+	}{
+		{"plain text", &protocol.Send{Text: "omp-plain"}},
+		{"legacy CR", &protocol.Send{Text: "omp-cr", Keys: []byte("\r")}},
+		{"legacy LF", &protocol.Send{Text: "omp-lf", Keys: []byte("\n")}},
+		{"kitty Enter", &protocol.Send{Text: "omp-kitty", Keys: []byte("\x1b[13u")}},
+		{"named Enter", &protocol.Send{Text: "omp-enter", KeyNames: []string{"Enter"}}},
+		{"named Return", &protocol.Send{Text: "omp-return", KeyNames: []string{"Return"}}},
+	} {
+		authSeq += 10
+		if !s.ReportAuthError(&protocol.AuthError{Kind: "oauth_expired", Summary: "expired"}, authSeq) {
+			t.Fatalf("%s: ReportAuthError returned false", tc.name)
+		}
+		if err := send(tc.req); err != nil {
+			t.Fatalf("%s: unexpected err: %v", tc.name, err)
+		}
+		got, ok := popPrompt()
+		if !ok || got != tc.req.Text {
+			t.Fatalf("%s: submitted (%q, %v), want %q", tc.name, got, ok, tc.req.Text)
+		}
+		if s.Info().GetAuthError() != nil {
+			t.Fatalf("%s: auth error was not cleared on submit", tc.name)
+		}
+	}
+	if err := d.sendToSession(context.Background(), s, "omp-direct", []byte("\r")); err != nil {
+		t.Fatalf("sendToSession: unexpected err: %v", err)
+	}
+	if got, ok := popPrompt(); !ok || got != "omp-direct" {
+		t.Fatalf("sendToSession: submitted (%q, %v), want %q", got, ok, "omp-direct")
+	}
+
+	// 3. Bare interrupts: Escape / Ctrl+C bytes and named keys (raw and non-raw).
+	for _, tc := range []struct {
+		name string
+		req  *protocol.Send
+	}{
+		{"named Escape", &protocol.Send{KeyNames: []string{"Escape"}, Raw: true}},
+		{"named esc", &protocol.Send{KeyNames: []string{"esc"}}},
+		{"named Ctrl+C", &protocol.Send{KeyNames: []string{"Ctrl+C"}, Raw: true}},
+		{"named C-c", &protocol.Send{KeyNames: []string{"C-c"}}},
+		{"named ^C", &protocol.Send{KeyNames: []string{"^C"}, Raw: true}},
+		{"raw ESC bytes", &protocol.Send{Keys: []byte("\x1b"), Raw: true}},
+		{"non-raw ESC bytes", &protocol.Send{Keys: []byte("\x1b")}},
+		{"kitty ESC bytes", &protocol.Send{Keys: []byte("\x1b[27u")}},
+		{"raw ETX bytes", &protocol.Send{Keys: []byte("\x03"), Raw: true}},
+		{"non-raw ETX bytes", &protocol.Send{Keys: []byte("\x03")}},
+	} {
+		before := abortCount()
+		if err := send(tc.req); err != nil {
+			t.Fatalf("%s: unexpected err: %v", tc.name, err)
+		}
+		if after := abortCount(); after != before+1 {
+			t.Fatalf("%s: aborts = %d, want %d", tc.name, after, before+1)
+		}
+	}
+
+	// 4. Abort errors from OMP RPC must propagate to the caller.
+	mu.Lock()
+	abortErr = errors.New("abort failed")
+	mu.Unlock()
+	if err := send(&protocol.Send{KeyNames: []string{"Escape"}, Raw: true}); err == nil || !strings.Contains(err.Error(), "abort failed") {
+		t.Fatalf("abort error propagation (named Escape): got %v", err)
+	}
+	if err := send(&protocol.Send{Keys: []byte("\x03")}); err == nil || !strings.Contains(err.Error(), "abort failed") {
+		t.Fatalf("abort error propagation (Ctrl+C bytes): got %v", err)
+	}
+	mu.Lock()
+	abortErr = nil
+	mu.Unlock()
+
+	// 5. Unsupported keys and raw bytes must fail with OMP RPC error without prompting or aborting.
+	for _, tc := range []struct {
+		name    string
+		req     *protocol.Send
+		wantSub string
+	}{
+		{"Up key", &protocol.Send{KeyNames: []string{"Up"}, Raw: true}, `key "Up" is not supported for headless OMP RPC sessions`},
+		{"Shift+Enter with text", &protocol.Send{Text: "hi", KeyNames: []string{"Shift+Enter"}}, `key "Shift+Enter" is not supported for headless OMP RPC sessions`},
+		{"Ctrl+Shift+C", &protocol.Send{KeyNames: []string{"Ctrl+Shift+C"}, Raw: true}, `key "Ctrl+Shift+C" is not supported for headless OMP RPC sessions`},
+		{"bare Enter", &protocol.Send{KeyNames: []string{"Enter"}, Raw: true}, `key "Enter" is not supported for headless OMP RPC sessions`},
+		{"Enter plus Up", &protocol.Send{Text: "hi", KeyNames: []string{"Enter", "Up"}}, `key "Up" is not supported for headless OMP RPC sessions`},
+		{"invalid key token", &protocol.Send{KeyNames: []string{"NotARealKey"}, Raw: true}, "NotARealKey"},
+		{"non-interrupt bytes", &protocol.Send{Keys: []byte("abc")}, "raw terminal input is not supported for headless OMP RPC sessions"},
+		{"raw non-interrupt bytes", &protocol.Send{Keys: []byte("abc"), Raw: true}, "raw terminal input is not supported for headless OMP RPC sessions"},
+		{"text with unsupported bytes", &protocol.Send{Text: "hi", Keys: []byte("x")}, "raw terminal input is not supported for headless OMP RPC sessions"},
+		{"empty raw", &protocol.Send{Raw: true}, "raw terminal input is not supported for headless OMP RPC sessions"},
+	} {
+		before := abortCount()
+		err := send(tc.req)
+		if err == nil || !strings.Contains(err.Error(), tc.wantSub) {
+			t.Fatalf("%s: err=%v, want substring %q", tc.name, err, tc.wantSub)
+		}
+		if got, ok := popPrompt(); ok {
+			t.Fatalf("%s: unexpectedly submitted prompt %q", tc.name, got)
+		}
+		if abortCount() != before {
+			t.Fatalf("%s: unexpectedly called abort", tc.name)
+		}
+	}
+
+	// 6. Disconnected OMP RPC bridge must return an error on both sendRequestToSession and sendToSession.
+	d.removeOMPRPCBridge(s.ID(), b)
+	for _, tc := range []struct {
+		name string
+		req  *protocol.Send
+	}{
+		{"plain text", &protocol.Send{Text: "hello"}},
+		{"named key", &protocol.Send{KeyNames: []string{"Escape"}, Raw: true}},
+		{"raw text", &protocol.Send{Text: "hello", Raw: true}},
+	} {
+		err := send(tc.req)
+		if err == nil || !strings.Contains(err.Error(), `OMP RPC session "omp-1" is not connected`) {
+			t.Fatalf("disconnected %s: err=%v, want not connected error", tc.name, err)
+		}
+	}
+	if err := d.sendToSession(context.Background(), s, "hello", []byte("\r")); err == nil || !strings.Contains(err.Error(), `OMP RPC session "omp-1" is not connected`) {
+		t.Fatalf("disconnected sendToSession: err=%v, want not connected error", err)
 	}
 }
 

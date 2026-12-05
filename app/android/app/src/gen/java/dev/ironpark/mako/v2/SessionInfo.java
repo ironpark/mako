@@ -40,6 +40,7 @@ public  final class SessionInfo extends
     parentSessionId_ = "";
     parentNodeId_ = "";
     autoTitle_ = "";
+    agentProtocol_ = "";
   }
   private int bitField0_;
   public static final int ID_FIELD_NUMBER = 1;
@@ -2735,6 +2736,180 @@ public  final class SessionInfo extends
   private void clearProgramStatus() {
     programStatus_ = null;
     bitField0_ = (bitField0_ & ~0x00002000);
+  }
+
+  public static final int HEADLESS_FIELD_NUMBER = 48;
+  private boolean headless_;
+  /**
+   * <pre>
+   * headless marks a session with no interactive terminal process (revision 72).
+   * </pre>
+   *
+   * <code>bool headless = 48 [json_name = "headless"];</code>
+   * @return The headless.
+   */
+  @java.lang.Override
+  public boolean getHeadless() {
+    return headless_;
+  }
+  /**
+   * <pre>
+   * headless marks a session with no interactive terminal process (revision 72).
+   * </pre>
+   *
+   * <code>bool headless = 48 [json_name = "headless"];</code>
+   * @param value The headless to set.
+   */
+  private void setHeadless(boolean value) {
+    
+    headless_ = value;
+  }
+  /**
+   * <pre>
+   * headless marks a session with no interactive terminal process (revision 72).
+   * </pre>
+   *
+   * <code>bool headless = 48 [json_name = "headless"];</code>
+   */
+  private void clearHeadless() {
+
+    headless_ = false;
+  }
+
+  public static final int AGENT_PROTOCOL_FIELD_NUMBER = 49;
+  private java.lang.String agentProtocol_;
+  /**
+   * <pre>
+   * agent_protocol records an explicitly selected session backend (revision 74).
+   * Legacy sessions leave it empty.
+   * </pre>
+   *
+   * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+   * @return The agentProtocol.
+   */
+  @java.lang.Override
+  public java.lang.String getAgentProtocol() {
+    return agentProtocol_;
+  }
+  /**
+   * <pre>
+   * agent_protocol records an explicitly selected session backend (revision 74).
+   * Legacy sessions leave it empty.
+   * </pre>
+   *
+   * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+   * @return The bytes for agentProtocol.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getAgentProtocolBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(agentProtocol_);
+  }
+  /**
+   * <pre>
+   * agent_protocol records an explicitly selected session backend (revision 74).
+   * Legacy sessions leave it empty.
+   * </pre>
+   *
+   * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+   * @param value The agentProtocol to set.
+   */
+  private void setAgentProtocol(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    agentProtocol_ = value;
+  }
+  /**
+   * <pre>
+   * agent_protocol records an explicitly selected session backend (revision 74).
+   * Legacy sessions leave it empty.
+   * </pre>
+   *
+   * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+   */
+  private void clearAgentProtocol() {
+
+    agentProtocol_ = getDefaultInstance().getAgentProtocol();
+  }
+  /**
+   * <pre>
+   * agent_protocol records an explicitly selected session backend (revision 74).
+   * Legacy sessions leave it empty.
+   * </pre>
+   *
+   * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+   * @param value The bytes for agentProtocol to set.
+   */
+  private void setAgentProtocolBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    agentProtocol_ = value.toStringUtf8();
+
+  }
+
+  public static final int OMP_QUEUE_COUNT_FIELD_NUMBER = 50;
+  private int ompQueueCount_;
+  /**
+   * <pre>
+   * Native OMP queue projection (revision 75), for live RPC sessions only.
+   * </pre>
+   *
+   * <code>uint32 omp_queue_count = 50 [json_name = "ompQueueCount"];</code>
+   * @return The ompQueueCount.
+   */
+  @java.lang.Override
+  public int getOmpQueueCount() {
+    return ompQueueCount_;
+  }
+  /**
+   * <pre>
+   * Native OMP queue projection (revision 75), for live RPC sessions only.
+   * </pre>
+   *
+   * <code>uint32 omp_queue_count = 50 [json_name = "ompQueueCount"];</code>
+   * @param value The ompQueueCount to set.
+   */
+  private void setOmpQueueCount(int value) {
+    
+    ompQueueCount_ = value;
+  }
+  /**
+   * <pre>
+   * Native OMP queue projection (revision 75), for live RPC sessions only.
+   * </pre>
+   *
+   * <code>uint32 omp_queue_count = 50 [json_name = "ompQueueCount"];</code>
+   */
+  private void clearOmpQueueCount() {
+
+    ompQueueCount_ = 0;
+  }
+
+  public static final int OMP_QUEUE_REVISION_FIELD_NUMBER = 51;
+  private long ompQueueRevision_;
+  /**
+   * <code>uint64 omp_queue_revision = 51 [json_name = "ompQueueRevision"];</code>
+   * @return The ompQueueRevision.
+   */
+  @java.lang.Override
+  public long getOmpQueueRevision() {
+    return ompQueueRevision_;
+  }
+  /**
+   * <code>uint64 omp_queue_revision = 51 [json_name = "ompQueueRevision"];</code>
+   * @param value The ompQueueRevision to set.
+   */
+  private void setOmpQueueRevision(long value) {
+    
+    ompQueueRevision_ = value;
+  }
+  /**
+   * <code>uint64 omp_queue_revision = 51 [json_name = "ompQueueRevision"];</code>
+   */
+  private void clearOmpQueueRevision() {
+
+    ompQueueRevision_ = 0L;
   }
 
   public static dev.ironpark.mako.v2.SessionInfo parseFrom(
@@ -5655,6 +5830,188 @@ public  final class SessionInfo extends
       return this;
     }
 
+    /**
+     * <pre>
+     * headless marks a session with no interactive terminal process (revision 72).
+     * </pre>
+     *
+     * <code>bool headless = 48 [json_name = "headless"];</code>
+     * @return The headless.
+     */
+    @java.lang.Override
+    public boolean getHeadless() {
+      return instance.getHeadless();
+    }
+    /**
+     * <pre>
+     * headless marks a session with no interactive terminal process (revision 72).
+     * </pre>
+     *
+     * <code>bool headless = 48 [json_name = "headless"];</code>
+     * @param value The headless to set.
+     * @return This builder for chaining.
+     */
+    public Builder setHeadless(boolean value) {
+      copyOnWrite();
+      instance.setHeadless(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * headless marks a session with no interactive terminal process (revision 72).
+     * </pre>
+     *
+     * <code>bool headless = 48 [json_name = "headless"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearHeadless() {
+      copyOnWrite();
+      instance.clearHeadless();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * agent_protocol records an explicitly selected session backend (revision 74).
+     * Legacy sessions leave it empty.
+     * </pre>
+     *
+     * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+     * @return The agentProtocol.
+     */
+    @java.lang.Override
+    public java.lang.String getAgentProtocol() {
+      return instance.getAgentProtocol();
+    }
+    /**
+     * <pre>
+     * agent_protocol records an explicitly selected session backend (revision 74).
+     * Legacy sessions leave it empty.
+     * </pre>
+     *
+     * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+     * @return The bytes for agentProtocol.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getAgentProtocolBytes() {
+      return instance.getAgentProtocolBytes();
+    }
+    /**
+     * <pre>
+     * agent_protocol records an explicitly selected session backend (revision 74).
+     * Legacy sessions leave it empty.
+     * </pre>
+     *
+     * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+     * @param value The agentProtocol to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAgentProtocol(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setAgentProtocol(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * agent_protocol records an explicitly selected session backend (revision 74).
+     * Legacy sessions leave it empty.
+     * </pre>
+     *
+     * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAgentProtocol() {
+      copyOnWrite();
+      instance.clearAgentProtocol();
+      return this;
+    }
+    /**
+     * <pre>
+     * agent_protocol records an explicitly selected session backend (revision 74).
+     * Legacy sessions leave it empty.
+     * </pre>
+     *
+     * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+     * @param value The bytes for agentProtocol to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAgentProtocolBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setAgentProtocolBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * Native OMP queue projection (revision 75), for live RPC sessions only.
+     * </pre>
+     *
+     * <code>uint32 omp_queue_count = 50 [json_name = "ompQueueCount"];</code>
+     * @return The ompQueueCount.
+     */
+    @java.lang.Override
+    public int getOmpQueueCount() {
+      return instance.getOmpQueueCount();
+    }
+    /**
+     * <pre>
+     * Native OMP queue projection (revision 75), for live RPC sessions only.
+     * </pre>
+     *
+     * <code>uint32 omp_queue_count = 50 [json_name = "ompQueueCount"];</code>
+     * @param value The ompQueueCount to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOmpQueueCount(int value) {
+      copyOnWrite();
+      instance.setOmpQueueCount(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Native OMP queue projection (revision 75), for live RPC sessions only.
+     * </pre>
+     *
+     * <code>uint32 omp_queue_count = 50 [json_name = "ompQueueCount"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOmpQueueCount() {
+      copyOnWrite();
+      instance.clearOmpQueueCount();
+      return this;
+    }
+
+    /**
+     * <code>uint64 omp_queue_revision = 51 [json_name = "ompQueueRevision"];</code>
+     * @return The ompQueueRevision.
+     */
+    @java.lang.Override
+    public long getOmpQueueRevision() {
+      return instance.getOmpQueueRevision();
+    }
+    /**
+     * <code>uint64 omp_queue_revision = 51 [json_name = "ompQueueRevision"];</code>
+     * @param value The ompQueueRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOmpQueueRevision(long value) {
+      copyOnWrite();
+      instance.setOmpQueueRevision(value);
+      return this;
+    }
+    /**
+     * <code>uint64 omp_queue_revision = 51 [json_name = "ompQueueRevision"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOmpQueueRevision() {
+      copyOnWrite();
+      instance.clearOmpQueueRevision();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SessionInfo)
   }
   @java.lang.Override
@@ -5720,15 +6077,20 @@ public  final class SessionInfo extends
             "autoTitle_",
             "worktreeSetup_",
             "programStatus_",
+            "headless_",
+            "agentProtocol_",
+            "ompQueueCount_",
+            "ompQueueRevision_",
           };
           java.lang.String info =
-              "\u0000/\u0000\u0001\u0001//\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u00003\u0000\u0001\u000133\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
               "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u021a\n\u0208\u000b\u000b" +
               "\f\u000b\r\u1009\u0000\u000e\u1002\u0001\u000f\u0007\u0010\u0007\u0011\u0208\u0012" +
               "\u0208\u0013\u0208\u0014\u1009\u0002\u0015\u1009\u0003\u0016\u1009\u0004\u0017\u1009" +
               "\u0005\u0018\u0208\u0019\u000b\u001a\u0208\u001b\u1009\u0006\u001c\u0208\u001d\u0007" +
               "\u001e\u001b\u001f\u0208 \u0003!\u1009\u0007\"\u0003#\u1009\b$\u1009\t%\u0208&\u0003" +
-              "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f/\u1009\r";
+              "\'\u0003(\u0003)\u0208*\u1009\n+\u1009\u000b,\u0007-\u0208.\u1009\f/\u1009\r0\u0007" +
+              "1\u02082\u000b3\u0003";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

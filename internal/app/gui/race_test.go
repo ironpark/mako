@@ -136,7 +136,9 @@ func TestActiveRace(t *testing.T) {
 }
 
 func TestSetAgentDropsTheComparison(t *testing.T) {
-	l := &launchState{Form: ggui.State(newSession{Agent: "claude", RaceTargets: []string{"codex", "agy"}})}
+	m := model{launches: map[string]*launchState{}}
+	l := m.launchOf(launchPrefix + "1")
+	l.Form.Set(newSession{Agent: "claude", RaceTargets: []string{"codex", "agy"}})
 	l.setAgent("claude")
 	if got := ggui.Peek(l.Form).RaceTargets; len(got) != 2 {
 		t.Fatalf("the same agent dropped the comparison: %v", got)

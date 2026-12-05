@@ -118,7 +118,7 @@ func filterInboxItems(items []inboxItem, f inboxFilter) []inboxItem {
 // changes, and templates require reading, and a secret typing, and are
 // excluded from batch approve.
 func isBatchSafeApproval(a *protocol.Approval) bool {
-	if a == nil || len(a.GetQuestions()) > 0 {
+	if a == nil || len(a.GetQuestions()) > 0 || a.GetOmpForm() != nil {
 		return false
 	}
 	switch a.GetKind() {
@@ -685,6 +685,14 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 				widget.Wrap(
 					ui.Button(T("Answer in Chat"), openChat),
 					ui.Button(T("Decline"), func() { m.declineSecret(id, a) }).Outline(),
+				).Gap(8).RunGap(8),
+			)
+		} else if a.GetOmpForm() != nil {
+			rows = append(rows,
+				widget.Text(a.GetTool()).Size(13).Weight(ggui.WeightMedium).Selectable(),
+				widget.Wrap(
+					ui.Button(T("Answer in Chat"), openChat),
+					ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),
 				).Gap(8).RunGap(8),
 			)
 		} else if len(a.GetQuestions()) > 0 {

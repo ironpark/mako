@@ -13,6 +13,31 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+func TestOMPPrepareSideQuestionKeepsOnlySafeInferenceFlags(t *testing.T) {
+	l := agent.Launch{Command: []string{
+		"omp", "acp", "--profile", "work", "--api-key=test-key", "--service-tier", "priority",
+		"--provider=other", "--model=other-model", "--thinking=max",
+		"--tools", "bash", "-e", "/plugin.ts", "--config=overlay.yml", "--plugin-dir", "/plugins",
+		"--cwd=project", "--resume", "main-session", "--", "--profile=positional",
+	}}
+	NewOMP().PrepareSideQuestion(&l, "side prompt", "openrouter/qwen/qwen3", "low")
+	for _, arg := range l.Command[1:] {
+		switch arg {
+		case "--profile=work", "--api-key=test-key", "--service-tier=priority",
+			"--model=openrouter/qwen/qwen3", "--thinking=low", "-p", "side prompt":
+		default:
+			if !strings.HasPrefix(arg, "--no-") && arg != "--offline" {
+				t.Errorf("unwanted OMP argv element %q", arg)
+			}
+		}
+	}
+	for _, want := range []string{"--profile=work", "--api-key=test-key", "--service-tier=priority", "--model=openrouter/qwen/qwen3", "--thinking=low", "--no-tools", "--no-session"} {
+		if !slices.Contains(l.Command, want) {
+			t.Errorf("missing OMP argv element %q", want)
+		}
+	}
+}
+
 // session is a pi log: its header, a prompt, a call and its result, a
 // command the user ran, the reply and a compaction.
 const session = `{"type":"session","version":3,"id":"s1","timestamp":"2026-10-28T01:00:00.000Z","cwd":"/w"}

@@ -600,8 +600,8 @@ func (d *Daemon) notifyWorktreeAgents(ctx context.Context, wtPath, notice string
 }
 
 // deliverSessionNotice delivers a concise system notice to a live agent
-// session using its native channel when available (ACP bridge, Codex bridge,
-// MCP inbox delivery) or PTY prompt delivery otherwise. Must NEVER be called
+// session using its native channel (OMP RPC, ACP, Codex or the MCP inbox)
+// or typing into the terminal otherwise. Must NEVER be called
 // while holding d.sessionMu (MCP inbox notes synchronously notify plugins which
 // call d.listSessions).
 func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, notice string) bool {
@@ -619,6 +619,17 @@ func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, n
 		return false
 	}
 	id := s.ID()
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		b, err := d.requireOMPRPCBridge(id)
+		if err == nil {
+			err = b.prompt(ctx, notice)
+		}
+		if err != nil {
+			d.log.Warn("session notice: OMP RPC delivery failed", "session", id, "err", err)
+			return false
+		}
+		return true
+	}
 	if b := d.acpBridge(id); b != nil {
 		if err := b.sendPrompt(ctx, notice); err != nil {
 			d.log.Warn("session notice: acp delivery failed", "session", id, "err", err)

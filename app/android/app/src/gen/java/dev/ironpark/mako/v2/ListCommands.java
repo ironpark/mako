@@ -23,6 +23,9 @@ public  final class ListCommands extends
   private ListCommands() {
     nodeId_ = "";
     sessionId_ = "";
+    agent_ = "";
+    profile_ = "";
+    project_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -115,6 +118,172 @@ public  final class ListCommands extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     sessionId_ = value.toStringUtf8();
+
+  }
+
+  public static final int AGENT_FIELD_NUMBER = 3;
+  private java.lang.String agent_;
+  /**
+   * <pre>
+   * Without session_id, ask for the prelaunch skill catalog of a configured
+   * OMP ACP agent in project (revision 73).
+   * </pre>
+   *
+   * <code>string agent = 3 [json_name = "agent"];</code>
+   * @return The agent.
+   */
+  @java.lang.Override
+  public java.lang.String getAgent() {
+    return agent_;
+  }
+  /**
+   * <pre>
+   * Without session_id, ask for the prelaunch skill catalog of a configured
+   * OMP ACP agent in project (revision 73).
+   * </pre>
+   *
+   * <code>string agent = 3 [json_name = "agent"];</code>
+   * @return The bytes for agent.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getAgentBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(agent_);
+  }
+  /**
+   * <pre>
+   * Without session_id, ask for the prelaunch skill catalog of a configured
+   * OMP ACP agent in project (revision 73).
+   * </pre>
+   *
+   * <code>string agent = 3 [json_name = "agent"];</code>
+   * @param value The agent to set.
+   */
+  private void setAgent(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    agent_ = value;
+  }
+  /**
+   * <pre>
+   * Without session_id, ask for the prelaunch skill catalog of a configured
+   * OMP ACP agent in project (revision 73).
+   * </pre>
+   *
+   * <code>string agent = 3 [json_name = "agent"];</code>
+   */
+  private void clearAgent() {
+
+    agent_ = getDefaultInstance().getAgent();
+  }
+  /**
+   * <pre>
+   * Without session_id, ask for the prelaunch skill catalog of a configured
+   * OMP ACP agent in project (revision 73).
+   * </pre>
+   *
+   * <code>string agent = 3 [json_name = "agent"];</code>
+   * @param value The bytes for agent to set.
+   */
+  private void setAgentBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    agent_ = value.toStringUtf8();
+
+  }
+
+  public static final int PROFILE_FIELD_NUMBER = 4;
+  private java.lang.String profile_;
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @return The profile.
+   */
+  @java.lang.Override
+  public java.lang.String getProfile() {
+    return profile_;
+  }
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @return The bytes for profile.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProfileBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(profile_);
+  }
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @param value The profile to set.
+   */
+  private void setProfile(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    profile_ = value;
+  }
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   */
+  private void clearProfile() {
+
+    profile_ = getDefaultInstance().getProfile();
+  }
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @param value The bytes for profile to set.
+   */
+  private void setProfileBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    profile_ = value.toStringUtf8();
+
+  }
+
+  public static final int PROJECT_FIELD_NUMBER = 5;
+  private java.lang.String project_;
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   * @return The project.
+   */
+  @java.lang.Override
+  public java.lang.String getProject() {
+    return project_;
+  }
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   * @return The bytes for project.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getProjectBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(project_);
+  }
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   * @param value The project to set.
+   */
+  private void setProject(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    project_ = value;
+  }
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   */
+  private void clearProject() {
+
+    project_ = getDefaultInstance().getProject();
+  }
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   * @param value The bytes for project to set.
+   */
+  private void setProjectBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    project_ = value.toStringUtf8();
 
   }
 
@@ -319,6 +488,178 @@ public  final class ListCommands extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Without session_id, ask for the prelaunch skill catalog of a configured
+     * OMP ACP agent in project (revision 73).
+     * </pre>
+     *
+     * <code>string agent = 3 [json_name = "agent"];</code>
+     * @return The agent.
+     */
+    @java.lang.Override
+    public java.lang.String getAgent() {
+      return instance.getAgent();
+    }
+    /**
+     * <pre>
+     * Without session_id, ask for the prelaunch skill catalog of a configured
+     * OMP ACP agent in project (revision 73).
+     * </pre>
+     *
+     * <code>string agent = 3 [json_name = "agent"];</code>
+     * @return The bytes for agent.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getAgentBytes() {
+      return instance.getAgentBytes();
+    }
+    /**
+     * <pre>
+     * Without session_id, ask for the prelaunch skill catalog of a configured
+     * OMP ACP agent in project (revision 73).
+     * </pre>
+     *
+     * <code>string agent = 3 [json_name = "agent"];</code>
+     * @param value The agent to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAgent(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setAgent(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Without session_id, ask for the prelaunch skill catalog of a configured
+     * OMP ACP agent in project (revision 73).
+     * </pre>
+     *
+     * <code>string agent = 3 [json_name = "agent"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAgent() {
+      copyOnWrite();
+      instance.clearAgent();
+      return this;
+    }
+    /**
+     * <pre>
+     * Without session_id, ask for the prelaunch skill catalog of a configured
+     * OMP ACP agent in project (revision 73).
+     * </pre>
+     *
+     * <code>string agent = 3 [json_name = "agent"];</code>
+     * @param value The bytes for agent to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAgentBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setAgentBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string profile = 4 [json_name = "profile"];</code>
+     * @return The profile.
+     */
+    @java.lang.Override
+    public java.lang.String getProfile() {
+      return instance.getProfile();
+    }
+    /**
+     * <code>string profile = 4 [json_name = "profile"];</code>
+     * @return The bytes for profile.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProfileBytes() {
+      return instance.getProfileBytes();
+    }
+    /**
+     * <code>string profile = 4 [json_name = "profile"];</code>
+     * @param value The profile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfile(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setProfile(value);
+      return this;
+    }
+    /**
+     * <code>string profile = 4 [json_name = "profile"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProfile() {
+      copyOnWrite();
+      instance.clearProfile();
+      return this;
+    }
+    /**
+     * <code>string profile = 4 [json_name = "profile"];</code>
+     * @param value The bytes for profile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProfileBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setProfileBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string project = 5 [json_name = "project"];</code>
+     * @return The project.
+     */
+    @java.lang.Override
+    public java.lang.String getProject() {
+      return instance.getProject();
+    }
+    /**
+     * <code>string project = 5 [json_name = "project"];</code>
+     * @return The bytes for project.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getProjectBytes() {
+      return instance.getProjectBytes();
+    }
+    /**
+     * <code>string project = 5 [json_name = "project"];</code>
+     * @param value The project to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProject(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setProject(value);
+      return this;
+    }
+    /**
+     * <code>string project = 5 [json_name = "project"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearProject() {
+      copyOnWrite();
+      instance.clearProject();
+      return this;
+    }
+    /**
+     * <code>string project = 5 [json_name = "project"];</code>
+     * @param value The bytes for project to set.
+     * @return This builder for chaining.
+     */
+    public Builder setProjectBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setProjectBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ListCommands)
   }
   @java.lang.Override
@@ -337,10 +678,13 @@ public  final class ListCommands extends
           java.lang.Object[] objects = new java.lang.Object[] {
             "nodeId_",
             "sessionId_",
+            "agent_",
+            "profile_",
+            "project_",
           };
           java.lang.String info =
-              "\u0000\u0002\u0000\u0000\u0001\u0002\u0002\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "";
+              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

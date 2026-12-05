@@ -59,6 +59,11 @@ type oneShotOptions struct {
 	noTools          bool
 	skipTemplateGate bool
 	minSandbox       string
+	ompSide          *ompSideLaunch
+}
+
+type ompSideLaunch struct {
+	program string
 }
 
 func (d *Daemon) runAgentPrompt(ctx context.Context, req *protocol.RunAgentPrompt) (*protocol.AgentPromptResult, error) {
@@ -121,11 +126,24 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		Effort:  req.GetEffort(),
 		Yolo:    yolo,
 		WorkDir: workDir,
+		OmpAcp:  opts.ompSide != nil,
 	}, configured)
 	if err != nil {
 		return nil, err
 	}
-	if opts.noTools && launch.IsACP() {
+	if launch.Protocol == agentspec.ProtocolOMPRPC {
+		// One-shot calls use OMP print mode even when new interactive sessions use RPC.
+		launch.Command = append(launch.Command[:1:1], stripFlagWithValue(launch.Command[1:], "--mode")...)
+	}
+	if opts.ompSide != nil {
+		transport, err := launch.ACP.EffectiveTransport()
+		if err != nil || transport != agentspec.ACPTransportStdio || len(launch.Command) == 0 {
+			return nil, errors.New("side questions require a local OMP ACP executable")
+		}
+		if program := opts.ompSide.program; program != "" && program != launch.Command[0] {
+			return nil, errors.New("OMP configuration now resolves a different executable; reopen the session before asking a side question")
+		}
+	} else if opts.noTools && launch.IsACP() {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
 			Message: fmt.Sprintf("agent %q: %v", agentName, agent.ErrNoToolsUnsupported),
@@ -179,7 +197,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	}
 	runID := "oneshot-" + newSessionID()
 	if launch.Sandbox != "" {
-		if err := d.checkSandbox(runID, agentName, launch.Sandbox, sandboxRoots(workDir, extraDirs)); err != nil {
+		if err := d.checkSandbox(runID, agentName, &launch, sandboxRoots(workDir, extraDirs)); err != nil {
 			return nil, err
 		}
 	}
@@ -188,7 +206,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		return nil, err
 	}
 
-	if launch.IsACP() {
+	if launch.IsACP() && opts.ompSide == nil {
 		return d.runACPOneShot(ctx, req, agentName, format, &launch, workDir, extraDirs, runID, sandboxHome)
 	}
 
@@ -228,17 +246,26 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		defer os.RemoveAll(tempDir)
 	}
 
-	prep, err := osDriver.PrepareOneShot(&launch.Launch, agent.OneShotRequest{
-		Prompt:     req.GetPrompt(),
-		Format:     format,
-		JSONSchema: req.GetJsonSchema(),
-		NoTools:    opts.noTools,
-	}, workDir, tempDir)
-	if err != nil {
-		if errors.Is(err, agent.ErrNoToolsUnsupported) {
-			return nil, &protocol.CodedError{Code: protocol.CodeUnsupported, Message: err.Error()}
+	var prep agent.OneShotPrepared
+	if opts.ompSide != nil {
+		sideDriver, ok := entry.Driver.(agent.SideQuestionOneShot)
+		if !ok {
+			return nil, errors.New("side questions require a native OMP executable")
 		}
-		return nil, err
+		prep = sideDriver.PrepareSideQuestion(&launch.Launch, req.GetPrompt(), launch.Model, launch.Effort)
+	} else {
+		prep, err = osDriver.PrepareOneShot(&launch.Launch, agent.OneShotRequest{
+			Prompt:     req.GetPrompt(),
+			Format:     format,
+			JSONSchema: req.GetJsonSchema(),
+			NoTools:    opts.noTools,
+		}, workDir, tempDir)
+		if err != nil {
+			if errors.Is(err, agent.ErrNoToolsUnsupported) {
+				return nil, &protocol.CodedError{Code: protocol.CodeUnsupported, Message: err.Error()}
+			}
+			return nil, err
+		}
 	}
 	if prep.Cleanup != nil {
 		defer prep.Cleanup()

@@ -22,6 +22,8 @@ public  final class AgentModel extends
     id_ = "";
     name_ = "";
     efforts_ = emptyProtobufList();
+    roles_ = emptyProtobufList();
+    quickRoles_ = emptyProtobufList();
   }
   public static final int ID_FIELD_NUMBER = 1;
   private java.lang.String id_;
@@ -234,6 +236,264 @@ public  final class AgentModel extends
   private void clearOverflow() {
 
     overflow_ = false;
+  }
+
+  public static final int ROLES_FIELD_NUMBER = 5;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> roles_;
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @return A list containing the roles.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getRolesList() {
+    return roles_;
+  }
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @return The count of roles.
+   */
+  @java.lang.Override
+  public int getRolesCount() {
+    return roles_.size();
+  }
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @param index The index of the element to return.
+   * @return The roles at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getRoles(int index) {
+    return roles_.get(index);
+  }
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the roles at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getRolesBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        roles_.get(index));
+  }
+  private void ensureRolesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        roles_;  if (!tmp.isModifiable()) {
+      roles_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @param index The index to set the value at.
+   * @param value The roles to set.
+   */
+  private void setRoles(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureRolesIsMutable();
+    roles_.set(index, value);
+  }
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @param value The roles to add.
+   */
+  private void addRoles(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureRolesIsMutable();
+    roles_.add(value);
+  }
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @param values The roles to add.
+   */
+  private void addAllRoles(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureRolesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, roles_);
+  }
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   */
+  private void clearRoles() {
+    roles_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 74).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @param value The bytes of the roles to add.
+   */
+  private void addRolesBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureRolesIsMutable();
+    roles_.add(value.toStringUtf8());
+  }
+
+  public static final int QUICK_ROLES_FIELD_NUMBER = 6;
+  private com.google.protobuf.Internal.ProtobufList<java.lang.String> quickRoles_;
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @return A list containing the quickRoles.
+   */
+  @java.lang.Override
+  public java.util.List<java.lang.String> getQuickRolesList() {
+    return quickRoles_;
+  }
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @return The count of quickRoles.
+   */
+  @java.lang.Override
+  public int getQuickRolesCount() {
+    return quickRoles_.size();
+  }
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @param index The index of the element to return.
+   * @return The quickRoles at the given index.
+   */
+  @java.lang.Override
+  public java.lang.String getQuickRoles(int index) {
+    return quickRoles_.get(index);
+  }
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @param index The index of the value to return.
+   * @return The bytes of the quickRoles at the given index.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getQuickRolesBytes(int index) {
+    return com.google.protobuf.ByteString.copyFromUtf8(
+        quickRoles_.get(index));
+  }
+  private void ensureQuickRolesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<java.lang.String> tmp =
+        quickRoles_;  if (!tmp.isModifiable()) {
+      quickRoles_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @param index The index to set the value at.
+   * @param value The quickRoles to set.
+   */
+  private void setQuickRoles(
+      int index, java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureQuickRolesIsMutable();
+    quickRoles_.set(index, value);
+  }
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @param value The quickRoles to add.
+   */
+  private void addQuickRoles(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+    ensureQuickRolesIsMutable();
+    quickRoles_.add(value);
+  }
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @param values The quickRoles to add.
+   */
+  private void addAllQuickRoles(
+      java.lang.Iterable<java.lang.String> values) {
+    ensureQuickRolesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, quickRoles_);
+  }
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   */
+  private void clearQuickRoles() {
+    quickRoles_ = emptyProtobufList();
+  }
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @param value The bytes of the quickRoles to add.
+   */
+  private void addQuickRolesBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    ensureQuickRolesIsMutable();
+    quickRoles_.add(value.toStringUtf8());
   }
 
   public static dev.ironpark.mako.v2.AgentModel parseFrom(
@@ -555,6 +815,262 @@ public  final class AgentModel extends
       return this;
     }
 
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @return A list containing the roles.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getRolesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getRolesList());
+    }
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @return The count of roles.
+     */
+    @java.lang.Override
+    public int getRolesCount() {
+      return instance.getRolesCount();
+    }
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @param index The index of the element to return.
+     * @return The roles at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getRoles(int index) {
+      return instance.getRoles(index);
+    }
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the roles at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getRolesBytes(int index) {
+      return instance.getRolesBytes(index);
+    }
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @param index The index to set the value at.
+     * @param value The roles to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRoles(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setRoles(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @param value The roles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addRoles(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addRoles(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @param values The roles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllRoles(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllRoles(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRoles() {
+      copyOnWrite();
+      instance.clearRoles();
+      return this;
+    }
+    /**
+     * <pre>
+     * roles names the OMP roles associated with this model (revision 74).
+     * </pre>
+     *
+     * <code>repeated string roles = 5 [json_name = "roles"];</code>
+     * @param value The bytes of the roles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addRolesBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addRolesBytes(value);
+      return this;
+    }
+
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @return A list containing the quickRoles.
+     */
+    @java.lang.Override
+    public java.util.List<java.lang.String>
+        getQuickRolesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getQuickRolesList());
+    }
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @return The count of quickRoles.
+     */
+    @java.lang.Override
+    public int getQuickRolesCount() {
+      return instance.getQuickRolesCount();
+    }
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @param index The index of the element to return.
+     * @return The quickRoles at the given index.
+     */
+    @java.lang.Override
+    public java.lang.String getQuickRoles(int index) {
+      return instance.getQuickRoles(index);
+    }
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @param index The index of the value to return.
+     * @return The bytes of the quickRoles at the given index.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getQuickRolesBytes(int index) {
+      return instance.getQuickRolesBytes(index);
+    }
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @param index The index to set the value at.
+     * @param value The quickRoles to set.
+     * @return This builder for chaining.
+     */
+    public Builder setQuickRoles(
+        int index, java.lang.String value) {
+      copyOnWrite();
+      instance.setQuickRoles(index, value);
+      return this;
+    }
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @param value The quickRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addQuickRoles(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.addQuickRoles(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @param values The quickRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addAllQuickRoles(
+        java.lang.Iterable<java.lang.String> values) {
+      copyOnWrite();
+      instance.addAllQuickRoles(values);
+      return this;
+    }
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearQuickRoles() {
+      copyOnWrite();
+      instance.clearQuickRoles();
+      return this;
+    }
+    /**
+     * <pre>
+     * quick_roles contains only roles OMP exposes for direct session switching.
+     * </pre>
+     *
+     * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+     * @param value The bytes of the quickRoles to add.
+     * @return This builder for chaining.
+     */
+    public Builder addQuickRolesBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.addQuickRolesBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AgentModel)
   }
   @java.lang.Override
@@ -575,10 +1091,12 @@ public  final class AgentModel extends
             "name_",
             "efforts_",
             "overflow_",
+            "roles_",
+            "quickRoles_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0001\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u021a\u0004\u0007";
+              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0003\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u021a\u0004\u0007\u0005\u021a\u0006\u021a";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -220,3 +220,217 @@ func TestTheRightPanelFollowsTheModelsState(t *testing.T) {
 		t.Fatal("revealing the agents' tab did not open the panel on it")
 	}
 }
+
+func TestSwapSidebars(t *testing.T) {
+	t.Run("shallow clone swaps left and right without mutating original", func(t *testing.T) {
+		orig := layoutdoc.Default()
+		origSidebar := orig.Root.Children[0]
+		origWorkspace := orig.Root.Children[1]
+		origDetails := orig.Root.Children[2]
+
+		swapped := swapSidebars(orig)
+		if swapped == orig {
+			t.Fatal("expected a shallow-cloned Doc, got original pointer")
+		}
+		if swapped.Root == orig.Root {
+			t.Fatal("expected a shallow-cloned Root node, got original pointer")
+		}
+		if swapped.Version != orig.Version || swapped.Compact != orig.Compact {
+			t.Fatalf("metadata not preserved: got version=%d compact=%v", swapped.Version, swapped.Compact)
+		}
+		if len(swapped.Root.Children) != 3 {
+			t.Fatalf("got %d children, want 3", len(swapped.Root.Children))
+		}
+		if swapped.Root.Children[0] != origDetails || swapped.Root.Children[1] != origWorkspace || swapped.Root.Children[2] != origSidebar {
+			t.Fatalf("swapped order = [%s, %s, %s], want [%s, %s, %s] (sharing child pointers)",
+				swapped.Root.Children[0].ID, swapped.Root.Children[1].ID, swapped.Root.Children[2].ID,
+				origDetails.ID, origWorkspace.ID, origSidebar.ID)
+		}
+		// Original WinDoc must not be mutated.
+		if orig.Root.Children[0] != origSidebar || orig.Root.Children[1] != origWorkspace || orig.Root.Children[2] != origDetails {
+			t.Fatal("original doc children were mutated")
+		}
+		// Round-trip restores the original order and child pointers.
+		roundTrip := swapSidebars(swapped)
+		if roundTrip.Root.Children[0] != origSidebar || roundTrip.Root.Children[1] != origWorkspace || roundTrip.Root.Children[2] != origDetails {
+			t.Fatalf("round-trip order = [%s, %s, %s], want [%s, %s, %s]",
+				roundTrip.Root.Children[0].ID, roundTrip.Root.Children[1].ID, roundTrip.Root.Children[2].ID,
+				origSidebar.ID, origWorkspace.ID, origDetails.ID)
+		}
+	})
+
+	t.Run("edge cases return document unchanged", func(t *testing.T) {
+		if got := swapSidebars(nil); got != nil {
+			t.Fatalf("swapSidebars(nil) = %v, want nil", got)
+		}
+		cases := []struct {
+			name string
+			doc  *layoutdoc.Doc
+		}{
+			{"nil root", &layoutdoc.Doc{Version: 1}},
+			{"column root", &layoutdoc.Doc{Version: 1, Root: &layoutdoc.Node{
+				Kind: layoutdoc.KindColumn,
+				ID:   "window",
+				Children: []*layoutdoc.Node{
+					{Kind: layoutdoc.KindBlock, ID: layoutdoc.SidebarNode, Block: layoutdoc.BlockSidebar, Size: 272},
+					{Kind: layoutdoc.KindStack, ID: layoutdoc.DetailsNode, Size: 320},
+				},
+			}}},
+			{"only sidebar", &layoutdoc.Doc{Version: 1, Root: &layoutdoc.Node{
+				Kind: layoutdoc.KindRow,
+				ID:   "window",
+				Children: []*layoutdoc.Node{
+					{Kind: layoutdoc.KindBlock, ID: layoutdoc.SidebarNode, Block: layoutdoc.BlockSidebar, Size: 272},
+					{Kind: layoutdoc.KindPanes, ID: layoutdoc.MainPanes, Panes: layoutdoc.MainPanes, Grow: 1},
+				},
+			}}},
+			{"only details", &layoutdoc.Doc{Version: 1, Root: &layoutdoc.Node{
+				Kind: layoutdoc.KindRow,
+				ID:   "window",
+				Children: []*layoutdoc.Node{
+					{Kind: layoutdoc.KindPanes, ID: layoutdoc.MainPanes, Panes: layoutdoc.MainPanes, Grow: 1},
+					{Kind: layoutdoc.KindStack, ID: layoutdoc.DetailsNode, Size: 320},
+				},
+			}}},
+			{"missing both sidebars", &layoutdoc.Doc{Version: 1, Root: &layoutdoc.Node{
+				Kind: layoutdoc.KindRow,
+				ID:   "window",
+				Children: []*layoutdoc.Node{
+					{Kind: layoutdoc.KindPanes, ID: layoutdoc.MainPanes, Panes: layoutdoc.MainPanes, Grow: 1},
+				},
+			}}},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				if got := swapSidebars(tc.doc); got != tc.doc {
+					t.Fatalf("expected original doc pointer back unchanged, got new doc")
+				}
+			})
+		}
+	})
+
+	t.Run("ShownDoc stays stable on unrelated pref writes and preserves WinDoc", func(t *testing.T) {
+		t.Setenv("MAKO_HOME", t.TempDir())
+		m := newModel(config.Default(), "")
+		orig := ggui.Peek(m.WinDoc)
+		if got := ggui.Peek(m.ShownDoc); got != orig {
+			t.Fatal("unswapped ShownDoc should be the WinDoc pointer itself")
+		}
+		m.Prefs.Update(func(p prefs) prefs { p.SwapSidebars = true; return p })
+		swapped := ggui.Peek(m.ShownDoc)
+		if swapped == orig {
+			t.Fatal("swapped ShownDoc should differ from WinDoc")
+		}
+		if ggui.Peek(m.WinDoc) != orig || orig.Root.Children[0].ID != layoutdoc.SidebarNode || orig.Root.Children[2].ID != layoutdoc.DetailsNode {
+			t.Fatal("enabling SwapSidebars mutated WinDoc")
+		}
+		// Unrelated pref change must not remount windowView with a fresh Doc pointer.
+		m.Prefs.Update(func(p prefs) prefs { p.PaneGlow = !p.PaneGlow; return p })
+		if got := ggui.Peek(m.ShownDoc); got != swapped {
+			t.Fatal("unrelated pref change produced a new ShownDoc pointer")
+		}
+		// Toggling back off returns the exact WinDoc pointer.
+		m.Prefs.Update(func(p prefs) prefs { p.SwapSidebars = false; return p })
+		if got := ggui.Peek(m.ShownDoc); got != orig {
+			t.Fatal("disabling SwapSidebars did not restore WinDoc pointer")
+		}
+	})
+}
+
+func TestSwappingTheSidebarsDrawsThemInEachOthersPlaces(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m, p := windowProbe(t, windowView, nil)
+
+	// Default: sidebar on the left, details on the right, toggles in order.
+	settingsBefore := findNode(t, p, ggui.RoleButton, "Settings")
+	filesBefore := findNode(t, p, ggui.RoleButton, "Files")
+	toggleSidebarBefore := findNode(t, p, ggui.RoleButton, "Toggle sidebar")
+	toggleDetailsBefore := findNode(t, p, ggui.RoleButton, "Toggle details")
+
+	if settingsBefore.Origin.X >= sidebarWidth {
+		t.Fatalf("unswapped sidebar Settings button at %v, expected left edge (< %d)", settingsBefore, sidebarWidth)
+	}
+	if filesBefore.Origin.X <= 1280-detailsWidth-panelEdgeWidth {
+		t.Fatalf("unswapped details Files tab at %v, expected right edge (> %d)", filesBefore, 1280-detailsWidth-panelEdgeWidth)
+	}
+	if toggleSidebarBefore.Origin.X >= toggleDetailsBefore.Origin.X {
+		t.Fatalf("unswapped header toggles out of order: sidebar=%v details=%v", toggleSidebarBefore, toggleDetailsBefore)
+	}
+
+	// Swap sidebars on: details moves to left edge, sidebar moves to right edge.
+	m.Prefs.Update(func(p prefs) prefs { p.SwapSidebars = true; return p })
+	for range 3 {
+		p.Frame()
+	}
+
+	settingsSwapped := findNode(t, p, ggui.RoleButton, "Settings")
+	filesSwapped := findNode(t, p, ggui.RoleButton, "Files")
+	toggleSidebarSwapped := findNode(t, p, ggui.RoleButton, "Toggle sidebar")
+	toggleDetailsSwapped := findNode(t, p, ggui.RoleButton, "Toggle details")
+
+	if filesSwapped.Origin.X >= detailsWidth {
+		t.Fatalf("swapped details Files tab at %v, expected left edge (< %d)", filesSwapped, detailsWidth)
+	}
+	if settingsSwapped.Origin.X <= 1280-sidebarWidth-panelEdgeWidth {
+		t.Fatalf("swapped sidebar Settings button at %v, expected right edge (> %d)", settingsSwapped, 1280-sidebarWidth-panelEdgeWidth)
+	}
+	if toggleDetailsSwapped.Origin.X >= toggleSidebarSwapped.Origin.X {
+		t.Fatalf("swapped header toggles did not swap: details=%v sidebar=%v", toggleDetailsSwapped, toggleSidebarSwapped)
+	}
+	// Canonical WinDoc order stays untouched.
+	win := ggui.Peek(m.WinDoc)
+	if win.Root.Children[0].ID != layoutdoc.SidebarNode || win.Root.Children[2].ID != layoutdoc.DetailsNode {
+		t.Fatalf("WinDoc order mutated while swapped: [%s, ..., %s]", win.Root.Children[0].ID, win.Root.Children[2].ID)
+	}
+
+	// Closing the leading (details) panel hides Files while keeping sidebar on the right.
+	m.DetailsOpen.Set(false)
+	for range 3 {
+		p.Frame()
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "Files"); ok {
+		t.Fatal("closing details panel while swapped left Files tab visible")
+	}
+	if settingsClosed := findNode(t, p, ggui.RoleButton, "Settings"); settingsClosed.Origin.X <= 1280-sidebarWidth-panelEdgeWidth {
+		t.Fatalf("sidebar moved off right edge when details closed: %v", settingsClosed)
+	}
+	m.DetailsOpen.Set(true)
+
+	// Swap sidebars back off: both panels return to their original places.
+	m.Prefs.Update(func(p prefs) prefs { p.SwapSidebars = false; return p })
+	for range 3 {
+		p.Frame()
+	}
+	settingsAfter := findNode(t, p, ggui.RoleButton, "Settings")
+	filesAfter := findNode(t, p, ggui.RoleButton, "Files")
+	if settingsAfter.Origin.X != settingsBefore.Origin.X || filesAfter.Origin.X != filesBefore.Origin.X {
+		t.Fatalf("unswapping did not restore positions: settings %v -> %v, files %v -> %v",
+			settingsBefore, settingsAfter, filesBefore, filesAfter)
+	}
+}
+
+func TestUnderTitlebarIncludesDividerWhenRoomPositive(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	room := ggui.State[float64](trafficLightsRoom)
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return underTitlebarRoom(m, room, widget.Box(widget.Text("Panel body")).Fill(skin.Surface0))
+	}, ggui.Sz(320, 400))
+	defer p.Close()
+	for range 2 {
+		p.Frame()
+	}
+	bodyWithRoom := findNode(t, p, ggui.RoleText, "Panel body")
+	if bodyWithRoom.Origin.Y < headerHeight+1 {
+		t.Fatalf("panel body Y=%v with titlebar room, want >= %d (headerHeight + hline)", bodyWithRoom.Origin.Y, headerHeight+1)
+	}
+
+	room.Set(0)
+	for range 2 {
+		p.Frame()
+	}
+	bodyNoRoom := findNode(t, p, ggui.RoleText, "Panel body")
+	if bodyNoRoom.Origin.Y != 0 {
+		t.Fatalf("panel body Y=%v without titlebar room, want 0", bodyNoRoom.Origin.Y)
+	}
+}

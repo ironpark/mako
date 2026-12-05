@@ -190,10 +190,9 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		spaces := m.spaces()
 		nodes := m.Nodes.Get()
 		kept := m.Prefs.Get().Projects
-		self := cmp.Or(m.Conn.Get().Self.GetId(), selfNode(nodes))
+		self := m.launchSelf()
 		scopedHere := scope.Section != "" && scope.Space == spaces.spaceID(spaces.Space)
-		nodeID := self
-		project := m.launchProject(nodeID)
+		var nodeID, project string
 		tabLocated := false
 		if cur, ok := sessionIn(sessions, g.Active); ok {
 			nodeID, project = localLocationOf(self, cur.GetNodeId(), cur.GetProject(), cur.GetRepo(), cur.GetRemote(), spaces.Projects, sessions, kept)
@@ -221,16 +220,12 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			}
 		}
 		if !tabLocated {
-			if n, d, ok := m.scopeLocation(); ok {
-				nodeID, project = n, d
-			} else {
-				nodeID = self
-				project = m.launchProject(nodeID)
-			}
+			nodeID, project, _ = m.scopeLocation()
 		}
+		nodeID, project = m.launchLocation(nodeID, project)
 		targets := nodeTargets(nodes, nodeID, m.Agents.Get())
 		focus := func() { m.focusGroup(id) }
-		newSession := func() { focus(); m.openNew(nodeID, project) }
+		newSession := func() { focus(); m.openNewAt(nodeID, project) }
 		// The tabs scroll sideways rather than squeeze when the pane is
 		// narrow. The bar under them and the + takes a tab dropped past
 		// the last one; each tab's own zone, painted over it, takes one
@@ -638,7 +633,7 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))
 			})
 		default:
-			return backdropped(m, sessionBackdrop, sessionView(m, p.ID, id))
+			return sessionView(m, p.ID, id)
 		}
 	})
 	return widget.Stack(

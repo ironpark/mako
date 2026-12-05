@@ -749,4 +749,52 @@ public interface SessionInfoOrBuilder extends
    * @return The programStatus.
    */
   dev.ironpark.mako.v2.ProgramStatus getProgramStatus();
+
+  /**
+   * <pre>
+   * headless marks a session with no interactive terminal process (revision 72).
+   * </pre>
+   *
+   * <code>bool headless = 48 [json_name = "headless"];</code>
+   * @return The headless.
+   */
+  boolean getHeadless();
+
+  /**
+   * <pre>
+   * agent_protocol records an explicitly selected session backend (revision 74).
+   * Legacy sessions leave it empty.
+   * </pre>
+   *
+   * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+   * @return The agentProtocol.
+   */
+  java.lang.String getAgentProtocol();
+  /**
+   * <pre>
+   * agent_protocol records an explicitly selected session backend (revision 74).
+   * Legacy sessions leave it empty.
+   * </pre>
+   *
+   * <code>string agent_protocol = 49 [json_name = "agentProtocol"];</code>
+   * @return The bytes for agentProtocol.
+   */
+  com.google.protobuf.ByteString
+      getAgentProtocolBytes();
+
+  /**
+   * <pre>
+   * Native OMP queue projection (revision 75), for live RPC sessions only.
+   * </pre>
+   *
+   * <code>uint32 omp_queue_count = 50 [json_name = "ompQueueCount"];</code>
+   * @return The ompQueueCount.
+   */
+  int getOmpQueueCount();
+
+  /**
+   * <code>uint64 omp_queue_revision = 51 [json_name = "ompQueueRevision"];</code>
+   * @return The ompQueueRevision.
+   */
+  long getOmpQueueRevision();
 }

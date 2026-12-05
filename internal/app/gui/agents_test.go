@@ -1074,3 +1074,31 @@ func TestEnsureAgentCatalogTriggersForACPAgents(t *testing.T) {
 		t.Fatalf("effortChoices(nil, \"\", nil) = %v, want nil", got)
 	}
 }
+
+func TestSetOmpProtocolWrapperCommand(t *testing.T) {
+	origBuiltin := slices.Clone(agentspec.Builtin["omp"])
+	d := agentDraft{Agent: "omp", Command: "env FOO=1 omp --allow-home"}
+	if err := d.setOmpProtocol(agentspec.ProtocolACP); err != nil {
+		t.Fatal(err)
+	}
+	if d.Command != "env FOO=1 omp acp --allow-home" || d.Protocol != agentspec.ProtocolACP {
+		t.Fatalf("after ProtocolACP: command=%q protocol=%q", d.Command, d.Protocol)
+	}
+	if err := d.setOmpProtocol(agentspec.ProtocolOMPRPC); err != nil {
+		t.Fatal(err)
+	}
+	if d.Command != "env FOO=1 omp --allow-home" || d.Protocol != agentspec.ProtocolOMPRPC {
+		t.Fatalf("after ProtocolOMPRPC: command=%q protocol=%q", d.Command, d.Protocol)
+	}
+
+	empty := agentDraft{Agent: "omp"}
+	if err := empty.setOmpProtocol(agentspec.ProtocolACP); err != nil {
+		t.Fatal(err)
+	}
+	if empty.Command != "omp acp" {
+		t.Fatalf("empty command -> ProtocolACP = %q, want %q", empty.Command, "omp acp")
+	}
+	if !slices.Equal(agentspec.Builtin["omp"], origBuiltin) {
+		t.Fatalf("Builtin[omp] mutated: %q", agentspec.Builtin["omp"])
+	}
+}

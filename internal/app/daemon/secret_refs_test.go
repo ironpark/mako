@@ -383,6 +383,7 @@ func TestLaunchSecretsResolveAtStartOnly(t *testing.T) {
 func TestLaunchSecretsBoundToTheConfiguredLaunch(t *testing.T) {
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
 		"tool": {Command: []string{"/bin/sh"}, Env: map[string]string{"GITHUB_TOKEN": "keychain://github/me"}},
+		"omp":  {Command: []string{"/bin/sh"}, Env: map[string]string{"GITHUB_TOKEN": "keychain://github/me"}},
 		"none": {Command: []string{"/bin/sh"}},
 	}}
 	d := New(cfg, slog.New(slog.DiscardHandler))
@@ -419,6 +420,10 @@ func TestLaunchSecretsBoundToTheConfiguredLaunch(t *testing.T) {
 	if !errors.Is(err, errSecretLaunchArgs) {
 		t.Fatalf("peer args: %v", err)
 	}
+	_, err = d.openSession(withHops(t.Context(), 1), &protocol.OpenSession{Agent: "omp", Project: t.TempDir(), OmpAcp: true})
+	if !errors.Is(err, errSecretLaunchArgs) {
+		t.Fatalf("peer OMP ACP override: %v", err)
+	}
 	if kc.Calls != calls {
 		t.Fatal("a refused launch read the keychain")
 	}
@@ -442,5 +447,214 @@ func TestRemoveStaleMCPConfigs(t *testing.T) {
 	}
 	if !slices.Equal(left, []string{"daemon.sock", "mcp.json", "pi-mcp.js"}) {
 		t.Fatalf("left %v", left)
+	}
+}
+
+func writeTestExecutable(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestSecretConsumerBinaryIdentity verifies that resolveLaunchSecretsWith
+// compares the canonical binary of the configured grant consumer against the
+// actual launch binary before checking grants or reading secrets.
+func TestSecretConsumerBinaryIdentity(t *testing.T) {
+	tmp := t.TempDir()
+	binDir := filepath.Join(tmp, "bin")
+	realDir := filepath.Join(tmp, "real")
+
+	ompBin := filepath.Join(binDir, "omp")
+	adapterBin := filepath.Join(realDir, "custom-acp-adapter")
+	toolReal := filepath.Join(realDir, "my-tool-real")
+	toolLink := filepath.Join(binDir, "my-tool")
+
+	writeTestExecutable(t, ompBin)
+	writeTestExecutable(t, adapterBin)
+	writeTestExecutable(t, toolReal)
+	if err := os.Symlink(toolReal, toolLink); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	type launchCase struct {
+		agent  string
+		launch *agentspec.Launch
+	}
+	tests := []struct {
+		name              string
+		agents            map[string]agentspec.Agent
+		buildLaunches     func(t *testing.T, configured map[string]agentspec.Agent) []launchCase
+		wantErr           bool
+		wantCode          string
+		wantSecret        bool
+		wantKeychainReads int
+		wantNoGrantsFile  bool
+	}{
+		{
+			name: "matching binary",
+			agents: map[string]agentspec.Agent{
+				"omp": {
+					Command: []string{ompBin},
+					Env:     map[string]string{"GITHUB_TOKEN": "keychain://github/me"},
+				},
+			},
+			buildLaunches: func(t *testing.T, configured map[string]agentspec.Agent) []launchCase {
+				launch, err := agentspec.ResolveWith("omp", "", nil, nil, agentspec.ResolveOptions{}, configured)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return []launchCase{{agent: "omp", launch: &launch}}
+			},
+			wantSecret:        true,
+			wantKeychainReads: 1,
+		},
+		{
+			name: "mismatched binary via fallback",
+			agents: map[string]agentspec.Agent{
+				"omp": {
+					Command:  []string{adapterBin},
+					Protocol: agentspec.ProtocolACP,
+					ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1},
+					Env:      map[string]string{"GITHUB_TOKEN": "keychain://github/me"},
+				},
+			},
+			buildLaunches: func(t *testing.T, configured map[string]agentspec.Agent) []launchCase {
+				// A saved PTY omp session falls back to Builtin["omp"] when omp
+				// is currently configured as a manual ACP adapter without an
+				// "acp" subcommand.
+				prior := savedSession{
+					Info: &protocol.SessionInfo{Agent: "omp", AgentProtocol: agentspec.ProtocolPTY},
+				}
+				launch, err := prior.resolveLaunch(&protocol.OpenSession{Agent: "omp"}, nil, configured)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(launch.Command) == 0 || filepath.Base(launch.Command[0]) != "omp" {
+					t.Fatalf("expected Builtin[omp] fallback launch, got %v", launch.Command)
+				}
+				return []launchCase{{agent: "omp", launch: &launch}}
+			},
+			wantErr:          true,
+			wantCode:         protocol.CodeNotTaken,
+			wantNoGrantsFile: true,
+		},
+		{
+			name: "symlink and PATH resolution equivalence",
+			agents: map[string]agentspec.Agent{
+				"tool": {
+					Command: []string{"my-tool"},
+					Env:     map[string]string{"GITHUB_TOKEN": "keychain://github/me"},
+				},
+			},
+			buildLaunches: func(t *testing.T, _ map[string]agentspec.Agent) []launchCase {
+				launch := &agentspec.Launch{}
+				launch.Command = []string{toolReal}
+				launch.Env = map[string]string{"GITHUB_TOKEN": "keychain://github/me"}
+				return []launchCase{{agent: "tool", launch: launch}}
+			},
+			wantSecret:        true,
+			wantKeychainReads: 1,
+		},
+		{
+			name: "no refs skips check",
+			agents: map[string]agentspec.Agent{
+				"plain": {
+					Command: []string{adapterBin},
+					Env:     map[string]string{"PLAIN": "value"},
+				},
+			},
+			buildLaunches: func(t *testing.T, _ map[string]agentspec.Agent) []launchCase {
+				launch := &agentspec.Launch{}
+				launch.Command = []string{"/nonexistent/other-binary"}
+				return []launchCase{{agent: "plain", launch: launch}}
+			},
+			wantNoGrantsFile: true,
+		},
+		{
+			name: "unresolvable or empty command",
+			agents: map[string]agentspec.Agent{
+				"omp": {
+					Command: []string{ompBin},
+					Env:     map[string]string{"GITHUB_TOKEN": "keychain://github/me"},
+				},
+				"remote": {
+					Protocol: agentspec.ProtocolACP,
+					ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:9999"},
+					Env:      map[string]string{"GITHUB_TOKEN": "keychain://github/me"},
+				},
+				"missing": {
+					Command: []string{"/nonexistent/configured-binary"},
+					Env:     map[string]string{"GITHUB_TOKEN": "keychain://github/me"},
+				},
+			},
+			buildLaunches: func(t *testing.T, _ map[string]agentspec.Agent) []launchCase {
+				emptyLaunch := &agentspec.Launch{}
+				unresolvableLaunch := &agentspec.Launch{}
+				unresolvableLaunch.Command = []string{"/nonexistent/launch-binary"}
+				ompLaunch := &agentspec.Launch{}
+				ompLaunch.Command = []string{ompBin}
+				ompLaunch2 := &agentspec.Launch{}
+				ompLaunch2.Command = []string{ompBin}
+				return []launchCase{
+					{agent: "omp", launch: emptyLaunch},
+					{agent: "omp", launch: nil},
+					{agent: "omp", launch: unresolvableLaunch},
+					{agent: "remote", launch: ompLaunch},
+					{agent: "missing", launch: ompLaunch2},
+				}
+			},
+			wantErr:          true,
+			wantCode:         protocol.CodeNotTaken,
+			wantNoGrantsFile: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := &config.Config{NodeID: "node", Agents: tc.agents}
+			d := New(cfg, slog.New(slog.DiscardHandler))
+			d.dir = t.TempDir()
+			kc := withTestKeychain(t, d)
+			kc.Calls = 0 // reset after fixture Set
+
+			configured := d.agents()
+			for i, lc := range tc.buildLaunches(t, configured) {
+				err := d.resolveLaunchSecretsWith(t.Context(), lc.agent, "", nil, configured, lc.launch)
+				if tc.wantErr {
+					if err == nil {
+						t.Fatalf("case %d (%s): expected error, got nil", i, lc.agent)
+					}
+					var coded *protocol.CodedError
+					if !errors.As(err, &coded) || coded.Code != tc.wantCode {
+						t.Fatalf("case %d (%s): got %T (%v), want *protocol.CodedError with code %q", i, lc.agent, err, err, tc.wantCode)
+					}
+					assertNoSecret(t, tc.name, err.Error())
+					if lc.launch != nil && lc.launch.Env["GITHUB_TOKEN"] == testSecret {
+						t.Fatalf("case %d (%s): refused launch received secret", i, lc.agent)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatalf("case %d (%s): unexpected error: %v", i, lc.agent, err)
+				}
+				if tc.wantSecret && lc.launch.Env["GITHUB_TOKEN"] != testSecret {
+					t.Fatalf("case %d (%s): GITHUB_TOKEN = %q, want resolved secret", i, lc.agent, lc.launch.Env["GITHUB_TOKEN"])
+				}
+			}
+			if kc.Calls != tc.wantKeychainReads {
+				t.Fatalf("keychain reads = %d, want %d", kc.Calls, tc.wantKeychainReads)
+			}
+			if tc.wantNoGrantsFile {
+				grantsPath := filepath.Join(d.dir, secretref.GrantsFile)
+				if _, err := os.Stat(grantsPath); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("expected no grants file %s, stat err = %v", grantsPath, err)
+				}
+			}
+		})
 	}
 }

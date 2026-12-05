@@ -35,13 +35,14 @@ func dialogCard(m *model, id string) ggui.Widget {
 		if d == nil {
 			return widget.Box()
 		}
-		head := widget.Row(
+		head := []ggui.Widget{
 			icon("terminal").Size(16).Color(skin.DotWaiting),
 			widget.Text(T("The agent waits in its terminal")).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
-			widget.Spacer(),
-			ui.Button(T("Show terminal"), func() { m.setChatMode(id, false) }).Ghost(),
-		).Gap(8).Align(widget.AlignCenter)
-		rows := []ggui.Widget{head}
+		}
+		if m.canSwitchSessionView(id) {
+			head = append(head, widget.Spacer(), ui.Button(T("Show terminal"), func() { m.setChatMode(id, false) }).Ghost())
+		}
+		rows := []ggui.Widget{widget.Row(head...).Gap(8).Align(widget.AlignCenter)}
 		if d.GetText() != "" {
 			rows = append(rows, scrolled(toolBlock(d.GetText(), false)))
 		}

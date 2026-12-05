@@ -350,5 +350,17 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 	if err != nil {
 		return nil, err
 	}
+	if open, ok := req.(*protocol.OpenSession); ok && open.GetOmpAcp() && node.GetRevision() < protocol.RevisionOMPACP {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "OMP ACP requires an updated daemon on the target node",
+		}
+	}
+	if _, ok := req.(*protocol.OMPAction); ok && node.GetRevision() < protocol.RevisionOMPRPCControls {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "OMP RPC controls require an updated daemon on the target node",
+		}
+	}
 	return d.peerStream(ctx, node)
 }

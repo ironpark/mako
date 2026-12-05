@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -307,16 +308,25 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	}
 
 	active := info.GetState() == protocol.StateRunning && atWorkOrWaiting(info.GetStatus())
-	// When a turn range is requested or the session has prior handoff segments
-	// on this node, read across all archived segments + full current log so
-	// earlier turns remain directly addressable by 1-based turn index.
-	if (hasLive || hasSaved) && (rangeRequested || len(savedEntry.Segments) > 0) {
+	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || (hasSaved && savedEntry.isOMPRPC())
+	// When a turn range is requested, the session has prior handoff segments
+	// on this node, or it is an OMP RPC session (which must read only its
+	// active tree branch), read across all archived segments + full current log
+	// so turns remain directly addressable by 1-based turn index.
+	if (hasLive || hasSaved) && (rangeRequested || len(savedEntry.Segments) > 0 || isOMPRPC) {
+		var ompLeaf string
+		var ompLeafKnown bool
+		if isOMPRPC && hasLive && info.GetState() == protocol.StateRunning {
+			if leaf, ok, err := d.liveOMPRPCLeaf(ctx, id); err == nil && ok {
+				ompLeaf, ompLeafKnown = leaf, true
+			}
+		}
 		if chat, err := read(ctx); err == nil && chat != nil {
 			out.Session.Usage = agentUsageOf(chat.GetUsage())
 			out.Session.Subagents = agentSubagentsOf(chat.GetAgents())
 		}
-		rawTurns, _, trunc := d.sessionAllTurns(ctx, id, info, liveSess, hasLive, savedEntry, hasSaved)
-		if len(rawTurns) == 0 && len(savedEntry.Segments) == 0 {
+		rawTurns, _, trunc := d.sessionAllTurns(ctx, id, info, liveSess, hasLive, savedEntry, hasSaved, ompLeaf, ompLeafKnown)
+		if len(rawTurns) == 0 && len(savedEntry.Segments) == 0 && !(isOMPRPC && ompLeafKnown && ompLeaf == "") {
 			// Fall back to standard read_agent unavailable reporting when there
 			// are no handoff segments and no turns yet.
 		} else {

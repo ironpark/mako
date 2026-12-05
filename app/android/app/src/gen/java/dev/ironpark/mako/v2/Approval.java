@@ -718,6 +718,53 @@ public  final class Approval extends
     secretPub_ = getDefaultInstance().getSecretPub();
   }
 
+  public static final int OMP_FORM_FIELD_NUMBER = 10;
+  private dev.ironpark.mako.v2.OMPForm ompForm_;
+  /**
+   * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOmpForm() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OMPForm getOmpForm() {
+    return ompForm_ == null ? dev.ironpark.mako.v2.OMPForm.getDefaultInstance() : ompForm_;
+  }
+  /**
+   * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+   */
+  private void setOmpForm(dev.ironpark.mako.v2.OMPForm value) {
+    java.util.Objects.requireNonNull(value);
+    ompForm_ = value;
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+   */
+  @java.lang.SuppressWarnings("ReferenceEquality")
+  private void mergeOmpForm(dev.ironpark.mako.v2.OMPForm value) {
+    java.util.Objects.requireNonNull(value);
+    if (ompForm_ != null &&
+        ompForm_ != dev.ironpark.mako.v2.OMPForm.getDefaultInstance()) {
+      ompForm_ =
+        dev.ironpark.mako.v2.OMPForm.newBuilder(ompForm_).mergeFrom(value).buildPartial();
+    } else {
+      ompForm_ = value;
+    }
+    bitField0_ |= 0x00000002;
+  }
+  /**
+   * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+   */
+  private void clearOmpForm() {
+    ompForm_ = null;
+    bitField0_ = (bitField0_ & ~0x00000002);
+  }
+
   public static dev.ironpark.mako.v2.Approval parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1546,6 +1593,53 @@ public  final class Approval extends
       return this;
     }
 
+    /**
+     * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOmpForm() {
+      return instance.hasOmpForm();
+    }
+    /**
+     * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OMPForm getOmpForm() {
+      return instance.getOmpForm();
+    }
+    /**
+     * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+     */
+    public Builder setOmpForm(dev.ironpark.mako.v2.OMPForm value) {
+      copyOnWrite();
+      instance.setOmpForm(value);
+      return this;
+      }
+    /**
+     * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+     */
+    public Builder setOmpForm(
+        dev.ironpark.mako.v2.OMPForm.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOmpForm(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+     */
+    public Builder mergeOmpForm(dev.ironpark.mako.v2.OMPForm value) {
+      copyOnWrite();
+      instance.mergeOmpForm(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+     */
+    public Builder clearOmpForm() {  copyOnWrite();
+      instance.clearOmpForm();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Approval)
   }
   @java.lang.Override
@@ -1574,10 +1668,12 @@ public  final class Approval extends
             "options_",
             dev.ironpark.mako.v2.ApprovalOption.class,
             "secretPub_",
+            "ompForm_",
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u1009\u0000\u0006\u001b\u0007\u0208\b\u001b\t\n";
+              "\u0000\n\u0000\u0001\u0001\n\n\u0000\u0002\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u1009\u0000\u0006\u001b\u0007\u0208\b\u001b\t\n\n\u1009\u0001" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

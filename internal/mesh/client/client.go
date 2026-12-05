@@ -628,6 +628,11 @@ func (c *Client) AskSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	return request[*protocol.SideQuestionAnswer](ctx, c, protocol.TypeAskSideQuestion, req)
 }
 
+// OMPAction runs a desktop operation on a live OMP RPC session.
+func (c *Client) OMPAction(ctx context.Context, req *protocol.OMPAction) (*protocol.OMPActionResult, error) {
+	return request[*protocol.OMPActionResult](ctx, c, protocol.TypeOMPAction, req)
+}
+
 // SwitchSessionAgent switches an existing session in place to a different
 // agent, profile, or model, handing off a budgeted context slice from its
 // prior conversation while leaving pointers for on-demand MCP turn lookup.

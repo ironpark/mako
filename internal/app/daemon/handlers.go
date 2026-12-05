@@ -159,8 +159,24 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 		}
 		return d.layouts.answer(r.GetApprovalId(), layoutAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
 	}
-	if external && d.approvals.isQuestion(r.GetApprovalId()) {
+	approval := s.Info().GetApproval()
+	var form *protocol.OMPForm
+	if approval.GetId() == r.GetApprovalId() {
+		form = approval.GetOmpForm()
+	}
+	if external && (d.approvals.isQuestion(r.GetApprovalId()) || form != nil) {
 		return fmt.Errorf("questions are answered in Mako")
+	}
+	if form != nil {
+		switch r.GetDecision() {
+		case protocol.DecisionAllow:
+			if err := validateOMPFormReply(form, r.GetOmpFormData()); err != nil {
+				return err
+			}
+		case protocol.DecisionDeny:
+		default:
+			return fmt.Errorf("OMP forms are answered or declined in Mako")
+		}
 	}
 	return d.approvals.answer(s.ID(), r)
 }
@@ -285,14 +301,54 @@ func (d *Daemon) handleWaitSession(ctx context.Context, stream *transport.Stream
 	return fmt.Errorf("unknown session %q", req.GetSessionId())
 }
 
+type headlessTurns interface {
+	submitPrompt(ctx context.Context, text string) error
+	interruptTurn(ctx context.Context) error
+}
+
+func (b *acpBridge) submitPrompt(ctx context.Context, text string) error {
+	return b.sendUserPrompt(ctx, text)
+}
+
+func (b *acpBridge) interruptTurn(ctx context.Context) error {
+	b.cancelTurn(ctx)
+	return nil
+}
+
+func (b *ompRPCBridge) submitPrompt(ctx context.Context, text string) error {
+	return b.prompt(ctx, text)
+}
+
+func (b *ompRPCBridge) interruptTurn(ctx context.Context) error {
+	return b.abort(ctx)
+}
+
+func (d *Daemon) headlessTurns(s *session.Session) (headlessTurns, string, error) {
+	if s.IsHeadless() && s.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		b, err := d.requireOMPRPCBridge(s.ID())
+		if err != nil {
+			return nil, "", err
+		}
+		return b, "OMP RPC", nil
+	}
+	if b := d.acpBridge(s.ID()); b != nil {
+		return b, "ACP", nil
+	}
+	return nil, "", nil
+}
+
 func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r *protocol.Send) error {
 	text := r.GetText()
 	keys := r.GetKeys()
 	keyNames := r.GetKeyNames()
 	raw := r.GetRaw()
 
-	if b := d.acpBridge(s.ID()); b != nil {
-		return d.sendToACP(ctx, s, b, text, keys, keyNames, raw)
+	t, label, err := d.headlessTurns(s)
+	if err != nil {
+		return err
+	}
+	if t != nil {
+		return sendToHeadless(ctx, s, t, label, text, keys, keyNames, raw)
 	}
 	if len(keyNames) == 0 && !raw {
 		return d.sendToSession(ctx, s, text, keys)
@@ -326,41 +382,39 @@ func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r
 	return d.sendToSession(ctx, s, text, keys)
 }
 
-func isACPInterruptKey(ev input.KeyEvent) bool {
+func isHeadlessInterruptKey(ev input.KeyEvent) bool {
 	return (ev.Key == input.KeyEscape && ev.Mods == input.KeyMods{}) ||
 		(ev.Key == input.KeyKeyC && ev.Mods == input.KeyMods{Ctrl: true})
 }
 
-func isACPSubmitKey(ev input.KeyEvent) bool {
+func isHeadlessSubmitKey(ev input.KeyEvent) bool {
 	return ev.Key == input.KeyEnter && ev.Mods == input.KeyMods{}
 }
 
-func isACPInterruptBytes(keys []byte) bool {
+func isHeadlessInterruptBytes(keys []byte) bool {
 	return isInterruptKeys(keys) || bytes.Equal(keys, []byte("\x03"))
 }
 
-func (d *Daemon) sendToACP(ctx context.Context, s *session.Session, b *acpBridge, text string, keys []byte, keyNames []string, raw bool) error {
+func sendToHeadless(ctx context.Context, s *session.Session, t headlessTurns, label, text string, keys []byte, keyNames []string, raw bool) error {
 	// 1. Bare interrupt: raw or non-raw Escape / Ctrl+C.
 	if text == "" {
-		if len(keyNames) == 0 && len(keys) > 0 && isACPInterruptBytes(keys) {
-			b.cancelTurn(ctx)
-			return nil
+		if len(keyNames) == 0 && len(keys) > 0 && isHeadlessInterruptBytes(keys) {
+			return t.interruptTurn(ctx)
 		}
 		if len(keys) == 0 && len(keyNames) == 1 {
 			ev, _, err := session.ParseKeyToken(keyNames[0])
 			if err != nil {
 				return err
 			}
-			if isACPInterruptKey(ev) {
-				b.cancelTurn(ctx)
-				return nil
+			if isHeadlessInterruptKey(ev) {
+				return t.interruptTurn(ctx)
 			}
 		}
 	}
 
-	// 2. Raw text is never valid for headless ACP sessions.
+	// 2. Raw text is never valid for headless sessions.
 	if raw && text != "" {
-		return errors.New("raw terminal input is not supported for headless ACP sessions")
+		return fmt.Errorf("raw terminal input is not supported for headless %s sessions", label)
 	}
 
 	var parsedKeys []input.KeyEvent
@@ -384,11 +438,11 @@ func (d *Daemon) sendToACP(ctx context.Context, s *session.Session, b *acpBridge
 			validKeys = true
 		case len(parsedKeys) == 0 && isSubmitKeys(keys):
 			validKeys = true
-		case len(keys) == 0 && len(parsedKeys) == 1 && isACPSubmitKey(parsedKeys[0]):
+		case len(keys) == 0 && len(parsedKeys) == 1 && isHeadlessSubmitKey(parsedKeys[0]):
 			validKeys = true
 		}
 		if validKeys {
-			if err := b.sendUserPrompt(ctx, text); err != nil {
+			if err := t.submitPrompt(ctx, text); err != nil {
 				return err
 			}
 			s.ClearAuthErrorNow()
@@ -396,31 +450,43 @@ func (d *Daemon) sendToACP(ctx context.Context, s *session.Session, b *acpBridge
 		}
 	}
 
-	// 4. Any remaining named keys are unsupported on headless ACP sessions.
+	// 4. Any remaining named keys are unsupported on headless sessions.
 	if len(keyNames) > 0 {
 		bad := keyNames[0]
 		for i, ev := range parsedKeys {
-			if !isACPSubmitKey(ev) {
+			if !isHeadlessSubmitKey(ev) {
 				bad = keyNames[i]
 				break
 			}
 		}
-		return fmt.Errorf("key %q is not supported for headless ACP sessions", bad)
+		return fmt.Errorf("key %q is not supported for headless %s sessions", bad, label)
 	}
 
 	// 5. Any remaining raw input or unsupported key bytes.
 	if raw || len(keys) > 0 {
-		return errors.New("raw terminal input is not supported for headless ACP sessions")
+		return fmt.Errorf("raw terminal input is not supported for headless %s sessions", label)
 	}
 	return nil
+}
+
+func (d *Daemon) requireOMPRPCBridge(id string) (*ompRPCBridge, error) {
+	b := d.ompRPCBridge(id)
+	if b == nil {
+		return nil, fmt.Errorf("OMP RPC session %q is not connected", id)
+	}
+	return b, nil
 }
 
 // sendToSession gives session s what a front-end's composer sends: text,
 // then keys. A bare interrupt goes to an agent that stops its turn itself,
 // and a prompt to one that takes prompts itself, the terminal otherwise.
 func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text string, keys []byte) error {
-	if b := d.acpBridge(s.ID()); b != nil {
-		return d.sendToACP(ctx, s, b, text, keys, nil, false)
+	t, label, err := d.headlessTurns(s)
+	if err != nil {
+		return err
+	}
+	if t != nil {
+		return sendToHeadless(ctx, s, t, label, text, keys, nil, false)
 	}
 	if d.abortNativeTurn(ctx, s, text, keys) {
 		return nil
@@ -598,6 +664,19 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
+		}
+		if s.IsHeadless() && s.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+			b, err := d.requireOMPRPCBridge(s.ID())
+			if err != nil {
+				return nil, err
+			}
+			if err := b.configure(ctx, r); err != nil {
+				return nil, err
+			}
+			return s.Info(), nil
+		}
+		if r.GetModelRole() != "" {
+			return nil, errors.New("model roles require an OMP RPC session")
 		}
 		if b := d.acpBridge(s.ID()); b != nil {
 			if r.GetMode() != "" || r.GetModel() != "" || r.GetEffort() != "" {
@@ -784,18 +863,28 @@ func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stre
 	})
 }
 
-// handleListCommands lists the slash commands a session's agent takes, as
-// its driver finds them on this node and its log names them.
+// handleListCommands lists the commands of a session, or the OMP skills
+// available to a composer that has not started a session yet.
 func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serveWithDirect(d, ctx, stream, env, protocol.TypeCommands, func(r *protocol.ListCommands) (*protocol.Commands, error) {
+	return serveWithDirectCtx(d, ctx, stream, env, protocol.TypeCommands, func(reqCtx context.Context, r *protocol.ListCommands) (*protocol.Commands, error) {
+		if r.GetSessionId() == "" {
+			return d.listPrelaunchSkills(reqCtx, r)
+		}
 		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
 		}
+		info := s.Info()
+		if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+			b, err := d.requireOMPRPCBridge(s.ID())
+			if err != nil {
+				return nil, err
+			}
+			return b.availableCommands(reqCtx)
+		}
 		if b := d.acpBridge(s.ID()); b != nil {
 			return b.availableCommands(), nil
 		}
-		info := s.Info()
 		out := &protocol.Commands{}
 		if config.IsSSHNodeID(info.GetNodeId()) {
 			return out, nil

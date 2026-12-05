@@ -39,4 +39,36 @@ public interface ListAgentModelsOrBuilder extends
    * @return The refresh.
    */
   boolean getRefresh();
+
+  /**
+   * <pre>
+   * RPC model discovery uses the same profile and project as the new session.
+   * </pre>
+   *
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @return The profile.
+   */
+  java.lang.String getProfile();
+  /**
+   * <pre>
+   * RPC model discovery uses the same profile and project as the new session.
+   * </pre>
+   *
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @return The bytes for profile.
+   */
+  com.google.protobuf.ByteString
+      getProfileBytes();
+
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   * @return The project.
+   */
+  java.lang.String getProject();
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   * @return The bytes for project.
+   */
+  com.google.protobuf.ByteString
+      getProjectBytes();
 }

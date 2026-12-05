@@ -1,0 +1,54 @@
+syntax = "proto3";
+
+package mako.v2;
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// OMPForm is a static projection. Markup and hidden controls remain in OMP.
+message OMPForm {
+  repeated OMPFormBlock blocks = 1;
+}
+
+message OMPFormBlock {
+  oneof content {
+    string text = 1;
+    OMPFormField field = 2;
+  }
+}
+
+message OMPFormField {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_TEXT = 1;
+    KIND_TEXTAREA = 2;
+    KIND_NUMBER = 3;
+    KIND_SELECT = 4;
+    KIND_RADIO = 5;
+    KIND_CHECKBOX = 6;
+    KIND_EMAIL = 7;
+    KIND_URL = 8;
+  }
+
+  string name = 1;
+  string label = 2;
+  Kind kind = 3;
+  bool required = 4;
+  string initial = 5;
+  string placeholder = 6;
+  uint32 rows = 7;
+  repeated OMPFormOption options = 8;
+  bool multiple = 9;
+  bool other = 10;
+  optional double min = 11;
+  optional double max = 12;
+  optional uint32 min_length = 13;
+  optional uint32 max_length = 14;
+  string pattern = 15;
+}
+
+message OMPFormOption {
+  string value = 1;
+  string label = 2;
+  bool selected = 3;
+  bool disabled = 4;
+}

@@ -288,6 +288,17 @@ func (d *Daemon) filterAutoRestoreAgentLaunch(ctx context.Context, id string, re
 		return fmt.Errorf("auto-restore refused for agent %q: %s", req.GetAgent(), dec.Reason)
 	}
 	launch.Command = slices.Clone(dec.Argv)
+	if launch.Protocol == agentspec.ProtocolOMPRPC {
+		i := slices.Index(launch.Command, "--")
+		if i < 0 {
+			i = len(launch.Command)
+		}
+		// Restore filtering must not strip the daemon-managed mode, or
+		// confuse a positional "--mode" with an actual launch flag.
+		if !slices.Contains(launch.Command[1:i], "--mode") {
+			launch.Command = slices.Insert(launch.Command, i, "--mode", "rpc-ui")
+		}
+	}
 	if names := flagNamesOnly(dec.DroppedFlags); len(names) > 0 {
 		d.log.Info("filtered auto-restore agent flags",
 			"id", id,
@@ -379,9 +390,8 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 	}
 
 	type candidate struct {
-		id   string
-		req  *protocol.OpenSession
-		hint *resume.Hint
+		id    string
+		entry savedSession
 	}
 	d.sessionMu.Lock()
 	var candidates []candidate
@@ -395,11 +405,7 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 		if _, live := d.sessions.get(id); live {
 			continue
 		}
-		candidates = append(candidates, candidate{
-			id:   id,
-			req:  proto.CloneOf(entry.Request),
-			hint: entry.ResumeHint.Clone(),
-		})
+		candidates = append(candidates, candidate{id: id, entry: entry})
 	}
 	d.sessionMu.Unlock()
 
@@ -411,7 +417,7 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		allow, fallbackPlainShell := d.shouldAutoRestore(cfg, c.id, c.req, c.hint, configured)
+		allow, fallbackPlainShell := d.shouldAutoRestore(cfg, c.id, c.entry, configured)
 		if !allow {
 			continue
 		}
@@ -426,7 +432,7 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 			continue
 		}
 
-		reqToStart := proto.CloneOf(c.req)
+		reqToStart := proto.CloneOf(c.entry.Request)
 		if fallbackPlainShell && len(reqToStart.Args) > 0 {
 			// Never re-execute one-shot shell command arguments on fallback.
 			reqToStart.Args = nil
@@ -437,10 +443,8 @@ func (d *Daemon) autoRestoreSessions(ctx context.Context) {
 	}
 }
 
-func (d *Daemon) shouldAutoRestore(cfg config.Restore, id string, req *protocol.OpenSession, hint *resume.Hint, configured map[string]agentspec.Agent) (allow bool, fallbackPlainShell bool) {
-	if req == nil {
-		return false, false
-	}
+func (d *Daemon) shouldAutoRestore(cfg config.Restore, id string, entry savedSession, configured map[string]agentspec.Agent) (allow bool, fallbackPlainShell bool) {
+	req, hint := entry.Request, entry.ResumeHint
 	agentName := req.GetAgent()
 	isShell := isShellAgent(agentName)
 
@@ -465,12 +469,7 @@ func (d *Daemon) shouldAutoRestore(cfg config.Restore, id string, req *protocol.
 
 	// Non-shell session: always evaluate its resolved launch command against
 	// trust rules (never an untrusted child process ResumeHint).
-	launch, err := agentspec.ResolveWith(agentName, req.GetProfile(), req.GetArgs(), req.GetEnv(), agentspec.ResolveOptions{
-		Model:   req.GetModel(),
-		Effort:  req.GetEffort(),
-		Yolo:    req.Yolo,
-		WorkDir: req.GetProject(),
-	}, configured)
+	launch, err := entry.resolveLaunch(req, req.GetEnv(), configured)
 	if err != nil || len(launch.Command) == 0 {
 		return false, false
 	}

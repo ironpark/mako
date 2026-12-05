@@ -28,6 +28,7 @@ import (
 // newSession is the new-session dialog's form.
 type newSession struct {
 	Agent           string // a target: agent, or agent:profile
+	Model           string
 	NodeID          string
 	Project         string
 	ParentSessionID string
@@ -306,7 +307,11 @@ type model struct {
 	// winStates its nodes' state on this device, by ID (winstate.go). UI
 	// goroutine only. winDocBody is the JSON WinDoc was read from, and
 	// winDocBad that of the last that could not be read, told once.
-	WinDoc           *ggui.StateValue[*layoutdoc.Doc]
+	WinDoc *ggui.StateValue[*layoutdoc.Doc]
+	// ShownDoc is WinDoc as the window draws it, with the sidebars swapped
+	// when the SwapSidebars setting is on. Layout edits always operate on
+	// WinDoc so saved documents keep their canonical order.
+	ShownDoc         ggui.Readable[*layoutdoc.Doc]
 	blocks           *blockRegistry
 	winStates        map[string]*nodeState
 	winDocBody       string
@@ -548,12 +553,46 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.Roots = ggui.Derived(m.panelRoots).WithEqual(deepEqual)
 	m.dark = ggui.Derived(func() bool { return m.themePalette().Dark })
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
+	m.ShownDoc = ggui.Combine(m.WinDoc, ggui.Map(m.Prefs, func(p prefs) bool { return p.SwapSidebars }), func(d *layoutdoc.Doc, swapped bool) *layoutdoc.Doc {
+		if !swapped {
+			return d
+		}
+		return swapSidebars(d)
+	})
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
 		WithEqual(func(a, b spaceSet) bool { return reflect.DeepEqual(a, b) })
 	m.Pick = newFolderPick(m)
 	m.Proj = newProjectAsk()
 	m.projectsSent = map[string][]*protocol.ProjectScope{}
 	return m
+}
+
+// swapSidebars returns a shallow copy of d with the sidebar and details
+// panels swapped in the root row, leaving d untouched. Documents without
+// both panels in the root row are returned unchanged.
+func swapSidebars(d *layoutdoc.Doc) *layoutdoc.Doc {
+	if d == nil || d.Root == nil || d.Root.Kind != layoutdoc.KindRow {
+		return d
+	}
+	left, right := -1, -1
+	for i, c := range d.Root.Children {
+		switch c.ID {
+		case layoutdoc.SidebarNode:
+			left = i
+		case layoutdoc.DetailsNode:
+			right = i
+		}
+	}
+	if left < 0 || right < 0 {
+		return d
+	}
+	kids := slices.Clone(d.Root.Children)
+	kids[left], kids[right] = kids[right], kids[left]
+	root := *d.Root
+	root.Children = kids
+	out := *d
+	out.Root = &root
+	return &out
 }
 
 // Lookups ------------------------------------------------------------------
@@ -873,13 +912,13 @@ func (m *model) openNew(nodeID, project string) *launchState {
 			nodeID, project = n, d
 		}
 	}
-	if nodeID == "" {
-		nodeID = ggui.Peek(m.Conn).Self.GetId()
-	}
+	nodeID, project = m.launchLocation(nodeID, project)
+	return m.openNewAt(nodeID, project)
+}
+
+// openNewAt uses the location already chosen by the caller.
+func (m *model) openNewAt(nodeID, project string) *launchState {
 	f := newSession{Agent: m.defaultSessionAgent(nodeID), NodeID: nodeID, Project: project}
-	if f.Project == "" {
-		f.Project = m.launchProject(f.NodeID)
-	}
 	if f.Project != "" {
 		if pl := placeIn(m.projectsNow(), f.NodeID, f.Project, "", ""); pl.At >= 0 {
 			m.showProjectTabs(m.projectsNow()[pl.At].ID)
@@ -978,7 +1017,7 @@ func (m *model) startSession(tab string, f newSession) {
 	nodeID := m.remoteID(f.NodeID)
 	agent, profile := agentspec.SplitTarget(f.Agent)
 	prompt := strings.TrimSpace(f.Prompt)
-	req := &protocol.OpenSession{NodeId: nodeID, Agent: agent, Profile: profile, Project: f.Project, ParentSessionId: f.ParentSessionID, Prompt: prompt, Cols: 120, Rows: 36}
+	req := &protocol.OpenSession{NodeId: nodeID, Agent: agent, Profile: profile, Project: f.Project, ParentSessionId: f.ParentSessionID, Prompt: prompt, Model: f.Model, Cols: 120, Rows: 36}
 	var team agentTeam // the one the agent leads
 	if agent != "shell" {
 		if t, ok := m.teamNamed(f.Team); ok && len(t.Members) > 0 {
@@ -1013,12 +1052,12 @@ func (m *model) startSession(tab string, f newSession) {
 			m.Sessions.Set(append(sessions, info))
 		}
 		m.noteSkippedHooks(info)
+		if isOMPStructuredSession(info) || (agent != "shell" && req.GetPrompt() != "") {
+			m.setChatMode(info.GetId(), true)
+		}
 		m.showStarted(tab, info)
 		if len(team.Members) > 0 {
 			m.startTeam(info.GetId(), team, prompt)
-		}
-		if agent != "shell" && req.GetPrompt() != "" {
-			m.setChatMode(info.GetId(), true)
 		}
 	})
 }
@@ -1141,6 +1180,11 @@ func (m *model) shutdown() {
 	}
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
+	for _, chat := range m.chats {
+		if chat.side.history != nil {
+			chat.side.history.writer.wait()
+		}
+	}
 	m.titleCache.flush(time.Now())
 	m.titleCache.writer.wait()
 	m.hl.close()

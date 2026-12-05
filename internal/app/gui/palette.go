@@ -157,7 +157,7 @@ func (m *model) commands() []command {
 		{ID: pick(m.pinned(selected), "Unpin session", "Pin session to the top"), Category: "Session", Keys: []string{"pin", "favorite"},
 			Disabled: !isSessionTab(selected), Run: func() { m.togglePin(selected) }},
 		{ID: "Toggle chat and terminal", Category: "Session", Keys: []string{"conversation"}, Shortcut: m.shortcutChord("toggle_chat"),
-			Disabled: selected == "" || onDoc || !m.chatCapable(selected), Run: m.toggleChat},
+			Disabled: selected == "" || onDoc || !m.canSwitchSessionView(selected), Run: m.toggleChat},
 		{ID: "Next waiting session", Category: "Session", Keys: []string{"approval", "question", "attention", "needs"}, Shortcut: m.shortcutChord("next_waiting"),
 			Disabled: m.waitingCount() == 0, Run: m.nextWaiting},
 		{ID: "Go to file…", Category: "File", Keys: []string{"open", "find", "quick"}, Shortcut: m.shortcutChord("quick_open"), Run: m.openQuickOpen},
