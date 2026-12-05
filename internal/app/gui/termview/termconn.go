@@ -1103,6 +1103,12 @@ func (t *Conn) applySelectionLocked(sel gostty.Selection, ok bool) {
 	_, _ = screen.SetSelection(sel)
 }
 
+func (t *Conn) hasSelection() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !t.closed && t.vt.Terminal().ActiveScreen().HasSelection()
+}
+
 // selection is the selected text, or "" when nothing is selected.
 func (t *Conn) Selection() string {
 	t.mu.Lock()
