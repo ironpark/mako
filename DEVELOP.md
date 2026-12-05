@@ -26,6 +26,10 @@ for every platform from any other. You need:
 - [buf](https://buf.build) and `protoc-gen-go`, only to change the protocol's
   schema
 
+With [Nix](https://nixos.org), `nix develop` gives a shell with all of these,
+and `nix build` the four binaries in `result/bin`. When `go.sum` changes,
+`nix build` fails naming the new `vendorHash` to put in `flake.nix`.
+
 The native code mako uses is called through
 [purego](https://github.com/ebitengine/purego): the terminal,
 [gostty](https://github.com/ironpark/gostty), and wasmtime, through
