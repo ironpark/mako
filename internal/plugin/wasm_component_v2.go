@@ -9,7 +9,6 @@ import (
 	"google.golang.org/protobuf/proto"
 	pr "google.golang.org/protobuf/reflect/protoreflect"
 
-	"github.com/ironpark/mako/internal/plugin/apigen"
 	v2 "github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
@@ -149,7 +148,7 @@ func lowerValue(f pr.FieldDescriptor, v pr.Value) (wt.ComponentVal, error) {
 		if item == nil || strings.HasSuffix(string(item.Name()), "_UNSPECIFIED") {
 			return wt.ComponentVal{}, fmt.Errorf("invalid %s number %d", f.Enum().Name(), v.Enum())
 		}
-		return wt.ComponentVal{Kind: wt.ComponentValKindEnum, Str: apigen.EnumCase(string(f.Enum().Name()), string(item.Name()))}, nil
+		return wt.ComponentVal{Kind: wt.ComponentValKindEnum, Str: v2.EnumCase(string(f.Enum().Name()), string(item.Name()))}, nil
 	case pr.MessageKind:
 		return lowerRecord(v.Message())
 	case pr.StringKind:
@@ -266,7 +265,7 @@ func liftValue(f pr.FieldDescriptor, v wt.ComponentVal, newValue func() pr.Value
 		if v.Kind == wt.ComponentValKindEnum {
 			for i := range f.Enum().Values().Len() {
 				ev := f.Enum().Values().Get(i)
-				if !strings.HasSuffix(string(ev.Name()), "_UNSPECIFIED") && apigen.EnumCase(string(f.Enum().Name()), string(ev.Name())) == v.Str {
+				if !strings.HasSuffix(string(ev.Name()), "_UNSPECIFIED") && v2.EnumCase(string(f.Enum().Name()), string(ev.Name())) == v.Str {
 					return pr.ValueOfEnum(ev.Number()), nil
 				}
 			}

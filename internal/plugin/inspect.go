@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/plugin/apigen"
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -106,8 +106,8 @@ func (r *jobRegistry) inspect() []*protocol.PluginJobInspection {
 	var out []*protocol.PluginJobInspection
 	add := func(j *JobRecord, store string) {
 		job := &protocol.PluginJobInspection{
-			JobId: j.ID, Kind: apigen.EnumCase("JobKind", j.Kind.String()),
-			Status: apigen.EnumCase("JobStatus", j.Status.String()), Store: store, Tag: protocol.Printable(j.Tag),
+			JobId: j.ID, Kind: hostapi.EnumCase("JobKind", j.Kind.String()),
+			Status: hostapi.EnumCase("JobStatus", j.Status.String()), Store: store, Tag: protocol.Printable(j.Tag),
 			OriginBlock: j.Origin.BlockID, OriginScope: j.Origin.Scope,
 			CreatedAtMs: inspectTime(j.CreatedAt), FinishedAtMs: inspectTime(j.FinishedAt),
 		}

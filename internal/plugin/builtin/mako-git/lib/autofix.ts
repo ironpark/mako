@@ -1518,6 +1518,13 @@ export function createAutoFix(mako: Mako) {
   // autofix:req:* keys are deleted, and their asks canceled when the host can,
   // at the next async step (flushStaleRequests), as the toggles stay sync.
   const staleRequests = new Set<string>();
+  // A session turn end emits session.status("done") followed by
+  // session.turnCompleted. Track sequence numbers so a turnCompleted paired
+  // with an already-handled done status cannot cancel a fix dispatched after
+  // that status transition before the new turn reports busy.
+  let sessionEventSeq = 0;
+  const pendingTurnCompleteSeq = new Map<string, number>();
+  const dispatchSeq = new Map<string, number>();
 
   // hasEnabledAutoFixForPRs reports whether any pull request in prs has an
   // enabled Auto-fix record for ctx's scope.
@@ -2096,7 +2103,6 @@ export function createAutoFix(mako: Mako) {
     }
     if (ctx && ctx.projectId) rec.projectId = ctx.projectId;
     syncFromSiblings(rec);
-    const sessions = await listLocalSessions(mako);
 
     if (rec.pendingRequestId) {
       if (now - rec.lastDispatchAt < (rec.asked ? ASK_TIMEOUT_MS : START_TIMEOUT_MS)
@@ -2109,7 +2115,8 @@ export function createAutoFix(mako: Mako) {
       rollback(rec, "The Auto-fix agent did not start.");
     }
     if (rec.inFlight) {
-      const active = sessions.find((x) => x && x.id === rec.activeSessionId);
+      const activeSessions = await listLocalSessions(mako);
+      const active = activeSessions.find((x) => x && x.id === rec.activeSessionId);
       const busy = sessionBusy(active);
       if (busy) rec.sawBusy = true;
       const unread = sessionAlive(active) && !rec.sawBusy && now - rec.lastDispatchAt < PICKUP_GRACE_MS;
@@ -2287,6 +2294,7 @@ export function createAutoFix(mako: Mako) {
       return { dispatched: false, reason: "cooldown" };
     }
 
+    const sessions = await listLocalSessions(mako);
     const pick = selectTargetSession(sessions, folder, root, ctx ? ctx.sessionId : "", rec.activeSessionId, manual, {
       allowYolo: Boolean(rec.allowYolo),
       branch: (s.status && s.status.branch) || expectedLocalBranch(rec),
@@ -2367,6 +2375,7 @@ export function createAutoFix(mako: Mako) {
       else rec.autoRuns += 1;
       rec.lastTrigger = trigger;
       rec.lastDispatchAt = Date.now();
+      dispatchSeq.set(recordKey(rec.scopeKey, rec.prNumber), ++sessionEventSeq);
       rec.lastSummary = summary;
       rec.lastError = "";
       rec.inFlight = true;
@@ -2720,6 +2729,16 @@ export function createAutoFix(mako: Mako) {
     const prev = ev.topic === "session.status" ? ev.payload.previousStatus : undefined;
     const wasBusy = prev === "working" || prev === "waiting";
     const idle = status === "idle" || status === "done";
+    let pairedDoneSeq: number | undefined;
+    if (ended || status === "working" || status === "waiting") {
+      pendingTurnCompleteSeq.delete(sessionId);
+    } else if (status === "done") {
+      if (pendingTurnCompleteSeq.size >= 64) pendingTurnCompleteSeq.clear();
+      pendingTurnCompleteSeq.set(sessionId, ++sessionEventSeq);
+    } else if (completed) {
+      pairedDoneSeq = pendingTurnCompleteSeq.get(sessionId);
+      if (pairedDoneSeq !== undefined) pendingTurnCompleteSeq.delete(sessionId);
+    }
     const bgFollowups: AutoFixRec[] = [];
     const bgFollowupKeys = new Set<string>();
     const queueBgFollowup = (r: AutoFixRec): void => {
@@ -2732,8 +2751,9 @@ export function createAutoFix(mako: Mako) {
     for (const [key, rec] of records) {
       if (rec.phase === "waiting_session") {
         // A fix waits for a busy session of its folder: look again now
-        // that one is free.
-        if ((ended || idle || completed) && rec.waitingSessionIds?.includes(sessionId)) {
+        // that one is free. Skip a turnCompleted paired with a done status
+        // that already woke the waiter.
+        if ((ended || idle || (completed && pairedDoneSeq === undefined)) && rec.waitingSessionIds?.includes(sessionId)) {
           rec.lastCheckAt = 0;
           if (hasActiveView(key)) {
             reloadViewsOf(key);
@@ -2751,7 +2771,8 @@ export function createAutoFix(mako: Mako) {
         }
         continue;
       }
-      if (!ended && !completed && !(idle && (rec.sawBusy || wasBusy || Date.now() - rec.lastDispatchAt >= PICKUP_GRACE_MS))) continue;
+      const staleCompleted = completed && !rec.sawBusy && pairedDoneSeq !== undefined && pairedDoneSeq < (dispatchSeq.get(key) ?? 0);
+      if (!ended && !(completed && !staleCompleted) && !(idle && (rec.sawBusy || wasBusy || Date.now() - rec.lastDispatchAt >= PICKUP_GRACE_MS))) continue;
       rec.inFlight = false;
       rec.sawBusy = false;
       rec.lastCheckAt = 0;

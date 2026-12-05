@@ -12,7 +12,7 @@ import (
 	"google.golang.org/protobuf/types/descriptorpb"
 
 	"github.com/ironpark/mako/internal/plugin/apigen"
-	_ "github.com/ironpark/mako/internal/plugin/hostapi"
+	"github.com/ironpark/mako/internal/plugin/hostapi"
 )
 
 // root is the module's root, from this package's folder.
@@ -51,6 +51,15 @@ func TestDrift(t *testing.T) {
 		}
 	}
 	checkDescriptors(t, set)
+	for _, f := range set.GetFile() {
+		for _, e := range f.GetEnumType() {
+			for _, v := range e.GetValue() {
+				if got, want := hostapi.EnumCase(e.GetName(), v.GetName()), apigen.EnumCase(e.GetName(), v.GetName()); got != want {
+					t.Errorf("EnumCase(%q, %q) = %q, want %q", e.GetName(), v.GetName(), got, want)
+				}
+			}
+		}
+	}
 }
 
 func checkDescriptors(t *testing.T, set *descriptorpb.FileDescriptorSet) {
