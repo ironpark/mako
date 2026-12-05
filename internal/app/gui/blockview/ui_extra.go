@@ -70,22 +70,35 @@ func (v *treeView) inputNode(n *protocol.UiNode) ggui.Widget {
 		f = f.Password()
 	}
 	if n.GetChange() {
-		f = f.OnSubmit(func(s string) { v.send(id, protocol.UiSubmit, s) }).
-			OnCommit(func(s string) { v.send(id, protocol.UiChange, s) })
+		delayMs := int(n.GetDebounceMs())
+		f = f.OnSubmit(func(s string) {
+			v.form.cancelDebounce(id)
+			v.send(id, protocol.UiSubmit, s)
+		})
+		if delayMs > 0 {
+			f = f.OnChange(func(s string) {
+				v.form.sendDebounced(id, delayMs, func() { v.send(id, protocol.UiChange, s) })
+			})
+		} else {
+			f = f.OnCommit(func(s string) {
+				v.send(id, protocol.UiChange, s)
+			})
+		}
 	}
+	fw := v.maybeAutoFocus(id, n.GetAutoFocus(), f)
 	leadIcon := n.GetIcon()
 	isSearch := n.GetVariant() == "search"
 	if isSearch && leadIcon == "" {
 		leadIcon = "search"
 	}
 	if leadIcon == "" && !isSearch {
-		return f
+		return fw
 	}
 	var parts []ggui.Widget
 	if leadIcon != "" {
 		parts = append(parts, pluginIcon(leadIcon).Size(14).Color(skin.Muted))
 	}
-	parts = append(parts, widget.Expanded(f))
+	parts = append(parts, widget.Expanded(fw))
 	if isSearch && !n.GetDisabled() {
 		clearBtn := ggui.View(field, func(cur string) ggui.Widget {
 			if cur == "" {
@@ -93,6 +106,7 @@ func (v *treeView) inputNode(n *protocol.UiNode) ggui.Widget {
 			}
 			return ui.Tooltip(ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() {
 				field.Set("")
+				v.form.cancelDebounce(id)
 				if n.GetChange() {
 					v.send(id, protocol.UiChange, "")
 				}
@@ -119,10 +133,22 @@ func (v *treeView) textareaNode(n *protocol.UiNode) ggui.Widget {
 		f = f.Style(ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 12})
 	}
 	if n.GetChange() {
-		f = f.OnSubmit(func(s string) { v.send(id, protocol.UiSubmit, s) }).
-			OnCommit(func(s string) { v.send(id, protocol.UiChange, s) })
+		delayMs := int(n.GetDebounceMs())
+		f = f.OnSubmit(func(s string) {
+			v.form.cancelDebounce(id)
+			v.send(id, protocol.UiSubmit, s)
+		})
+		if delayMs > 0 {
+			f = f.OnChange(func(s string) {
+				v.form.sendDebounced(id, delayMs, func() { v.send(id, protocol.UiChange, s) })
+			})
+		} else {
+			f = f.OnCommit(func(s string) {
+				v.send(id, protocol.UiChange, s)
+			})
+		}
 	}
-	return f.Disabled(n.GetDisabled())
+	return v.maybeAutoFocus(id, n.GetAutoFocus(), f.Disabled(n.GetDisabled()))
 }
 
 func (v *treeView) tabsNode(n *protocol.UiNode) ggui.Widget {
@@ -402,7 +428,7 @@ func (v *treeView) alertNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	if n.GetText() != "" {
 		col = append(col, widget.Text(n.GetText()).Size(12.5).Weight(ggui.WeightSemibold).Color(fg))
 	}
-	if body := cmpTone(n.GetValue(), n.GetPlaceholder()); body != "" {
+	if body := cmpTone(n.GetDescription(), cmpTone(n.GetValue(), n.GetPlaceholder())); body != "" {
 		col = append(col, widget.Text(body).Size(12).Color(bodyFg))
 	}
 	if len(n.GetChildren()) > 0 {
@@ -449,7 +475,7 @@ func (v *treeView) emptyNode(n *protocol.UiNode, bare bool) ggui.Widget {
 	if n.GetText() != "" {
 		rows = append(rows, widget.Text(n.GetText()).Size(13.5).Weight(ggui.WeightMedium).Color(skin.Fg))
 	}
-	if desc := cmpTone(n.GetValue(), n.GetPlaceholder()); desc != "" {
+	if desc := cmpTone(n.GetDescription(), cmpTone(n.GetValue(), n.GetPlaceholder())); desc != "" {
 		rows = append(rows, widget.Text(desc).Size(12).Color(skin.Muted))
 	}
 	if len(n.GetChildren()) > 0 {
@@ -501,7 +527,7 @@ func (v *treeView) statNode(n *protocol.UiNode, tap func(), isTap, bare bool) gg
 		widget.Row(top...).Gap(5).Align(widget.AlignCenter),
 		widget.Text(n.GetValue()).Size(valSize).Weight(ggui.WeightSemibold).Color(valCol).NoWrap().Ellipsis(),
 	}
-	if sub := n.GetPlaceholder(); sub != "" {
+	if sub := cmpTone(n.GetDescription(), n.GetPlaceholder()); sub != "" {
 		rows = append(rows, widget.Text(sub).Size(11.5).Color(skin.Muted).NoWrap().Ellipsis())
 	}
 	content := widget.Column(rows...).Gap(4).Stretch()

@@ -2,12 +2,12 @@
 // standalone and drawn cleanly under the tab strip when tabbed.
 
 import type { PanelState, ScopeContext, Ui, UiNode } from "../types.js";
-import type { NodeOptions } from "@mako/plugin";
+import type { RowOptions } from "@mako/plugin";
 import { autoFixAvailable, isPrOpen } from "../autofix.js";
 import { lineCount } from "../i18n.js";
 import { folderName, isRepo, safeKey, sanitizeText } from "../state.js";
 
-function makeToolbar(ui: Ui, children: UiNode[], opts: NodeOptions) {
+function makeToolbar(ui: Ui, children: UiNode[], opts: RowOptions) {
   if (typeof ui.toolbar === "function") {
     return ui.toolbar(children, opts);
   }

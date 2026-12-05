@@ -74,14 +74,17 @@ const (
 	KindKbd         = "kbd"
 	KindSkeleton    = "skeleton"
 	KindSpacer      = "spacer"
+	KindLog         = "log"
+	KindKV          = "kv"
+	KindCombobox    = "combobox"
 )
 
 // Kinds are the vocabulary, in the order docs/plugins.md lists it.
 var Kinds = []string{KindColumn, KindRow, KindStack, KindCard, KindScroll, KindWrap, KindGrid, KindSplit,
 	KindCollapsible, KindBreadcrumb, KindTree, KindTreeItem, KindText, KindIcon, KindPill, KindChip, KindButton,
-	KindList, KindInput, KindTextarea, KindToggle, KindSelect, KindTabs, KindTable, KindMarkdown, KindCode,
+	KindList, KindInput, KindTextarea, KindToggle, KindSelect, KindCombobox, KindTabs, KindTable, KindMarkdown, KindCode,
 	KindProgress, KindDivider, KindChart, KindGraph, KindCanvas, KindTimeline, KindMenu, KindMenuItem, KindCheckbox, KindDialog, KindDag,
-	KindDiff, KindAlert, KindEmpty, KindStat, KindRadio, KindSlider, KindKbd, KindSkeleton, KindSpacer}
+	KindDiff, KindAlert, KindEmpty, KindStat, KindRadio, KindSlider, KindKbd, KindSkeleton, KindSpacer, KindLog, KindKV}
 
 // Charts are the kinds of chart a chart node draws.
 var Charts = []string{"line", "bar", "sparkline", "donut", "pie", "area", "stacked-bar", "heatmap"}
@@ -131,6 +134,8 @@ var variantsOf = map[string][]string{
 	KindDiff:     {"unified", "split"},
 	KindAlert:    {"soft", "outline", "solid"},
 	KindSkeleton: {"text", "rect", "circle"},
+	KindLog:      {"follow"},
+	KindKV:       {"compact", "striped"},
 }
 
 // Variants are every style variant token, for docs; VariantsOf says which a kind takes.
@@ -222,6 +227,24 @@ const (
 	maxTimelineSubtitle = 160
 	maxTimelineKind     = 32
 	maxTimelineMs       = 1e15
+	// Revision 70 bounds: tooltip, description, shortcut, debounce, dragFile, log, kv, combobox, data table.
+	maxTooltip        = 256
+	maxDescription    = 512
+	maxShortcut       = 32
+	maxDebounceMs     = 5000
+	maxDragFile       = 1024
+	maxComboboxOpts   = 500
+	maxLogLines       = 4000
+	maxLogID          = 64
+	maxLogLineText    = 4096
+	maxLogPrefix      = 48
+	maxKVItems        = 64
+	maxKVKey          = 128
+	maxKVValue        = 1024
+	maxTableRows      = 2000
+	maxTableRowID     = 128
+	maxTableCell      = 512
+	maxTableRowBadges = 6
 )
 
 var (
@@ -230,6 +253,7 @@ var (
 	languageTag       = regexp.MustCompile(`^[a-z0-9+#-]{0,24}$`)
 	dragGroupName     = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
 	graphEdgeKindName = regexp.MustCompile(`^[A-Za-z][A-Za-z0-9_-]{0,31}$`)
+	shortcutSpec      = regexp.MustCompile(`^(?:(?:mod|ctrl|cmd|alt|shift)\+)*(?:[a-z0-9]|enter|escape|tab|space|backspace|delete|up|down|left|right|f(?:[1-9]|1[0-2]))$`)
 )
 
 // jsNode is a node as the prelude writes it.
@@ -291,6 +315,39 @@ type jsNode struct {
 	Zoom           *bool              `json:"zoom"`
 	CanvasCommands []*jsCanvasCommand `json:"canvasCommands"`
 	TimelineLanes  []*jsTimelineLane  `json:"timelineLanes"`
+	Tooltip        string             `json:"tooltip"`
+	Description    string             `json:"description"`
+	AutoFocus      bool               `json:"autoFocus"`
+	Shortcut       string             `json:"shortcut"`
+	DebounceMs     int32              `json:"debounceMs"`
+	DragFile       string             `json:"dragFile"`
+	LogLines       []*jsLogLine       `json:"logLines"`
+	KVItems        []*jsKVItem        `json:"kvItems"`
+	TableRows      []*jsTableRow      `json:"tableRows"`
+}
+
+type jsLogLine struct {
+	ID     string `json:"id"`
+	Text   string `json:"text"`
+	Tone   string `json:"tone"`
+	Prefix string `json:"prefix"`
+	Ts     string `json:"ts"`
+}
+
+type jsKVItem struct {
+	Key      string `json:"key"`
+	Value    string `json:"value"`
+	Tone     string `json:"tone"`
+	Icon     string `json:"icon"`
+	Mono     bool   `json:"mono"`
+	Copyable bool   `json:"copyable"`
+}
+
+type jsTableRow struct {
+	ID     string     `json:"id"`
+	Cells  []string   `json:"cells"`
+	Tone   string     `json:"tone"`
+	Badges []*jsBadge `json:"badges"`
 }
 
 // jsCanvasCommand is one sandboxed 2D vector drawing command as the prelude writes it.
@@ -581,8 +638,8 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 			ratio = *j.Ratio
 		}
 	}
-	if j.Fill && j.Kind != KindGraph && j.Kind != KindCanvas && j.Kind != KindTimeline && j.Kind != KindChart && (depth != 1 || (j.Kind != KindColumn && j.Kind != KindRow && j.Kind != KindSplit)) {
-		return nil, fmt.Errorf("%s: fill is only allowed on a root column, row, or split, or a graph, canvas, timeline or chart", where(id))
+	if j.Fill && j.Kind != KindGraph && j.Kind != KindCanvas && j.Kind != KindTimeline && j.Kind != KindChart && j.Kind != KindLog && (depth != 1 || (j.Kind != KindColumn && j.Kind != KindRow && j.Kind != KindSplit)) {
+		return nil, fmt.Errorf("%s: fill is only allowed on a root column, row, or split, or a graph, canvas, timeline, chart or log", where(id))
 	}
 	if !languageTag.MatchString(j.Language) {
 		return nil, fmt.Errorf("%s: language %q is not a language's name", where(id), j.Language)
@@ -600,8 +657,12 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 		}
 		r.text += len(s)
 	}
-	if len(j.Options) > maxNodeOpts {
-		return nil, fmt.Errorf("%s: more than %d options", where(id), maxNodeOpts)
+	optLimit := maxNodeOpts
+	if j.Kind == KindCombobox {
+		optLimit = maxComboboxOpts
+	}
+	if len(j.Options) > optLimit {
+		return nil, fmt.Errorf("%s: more than %d options", where(id), optLimit)
 	}
 	for _, o := range j.Options {
 		if len(o) > maxOption {
@@ -623,6 +684,59 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 	}
 	if utf8.RuneCountInString(j.Placeholder) > maxPlaceholder {
 		return nil, fmt.Errorf("%s: placeholder is over %d characters", where(id), maxPlaceholder)
+	}
+	if j.Tooltip != "" {
+		if strings.ContainsFunc(j.Tooltip, spoofingInline) || utf8.RuneCountInString(j.Tooltip) > maxTooltip {
+			return nil, fmt.Errorf("%s: tooltip is over %d characters or holds control or reordering characters", where(id), maxTooltip)
+		}
+		r.text += len(j.Tooltip)
+	}
+	if j.Description != "" {
+		switch j.Kind {
+		case KindAlert, KindEmpty, KindStat, KindCard, KindCollapsible, KindDialog, KindDiff, KindLog, KindKV, KindTable, KindChart, KindGraph, KindCanvas, KindTimeline:
+		default:
+			return nil, fmt.Errorf("%s: a %s takes no description", where(id), j.Kind)
+		}
+		if strings.ContainsFunc(j.Description, spoofingInline) || utf8.RuneCountInString(j.Description) > maxDescription {
+			return nil, fmt.Errorf("%s: description is over %d characters or holds control or reordering characters", where(id), maxDescription)
+		}
+		r.text += len(j.Description)
+	}
+	if j.AutoFocus && j.Kind != KindInput && j.Kind != KindTextarea && j.Kind != KindCombobox {
+		return nil, fmt.Errorf("%s: only an input, textarea or combobox takes autoFocus", where(id))
+	}
+	if j.Shortcut != "" {
+		if j.Kind != KindButton && j.Kind != KindMenuItem {
+			return nil, fmt.Errorf("%s: only a button or menu_item takes shortcut", where(id))
+		}
+		norm := strings.ToLower(strings.TrimSpace(j.Shortcut))
+		if len(norm) > maxShortcut || !shortcutSpec.MatchString(norm) {
+			return nil, fmt.Errorf("%s: invalid shortcut %q", where(id), j.Shortcut)
+		}
+		j.Shortcut = norm
+		r.text += len(j.Shortcut)
+	}
+	if j.DebounceMs != 0 {
+		if j.Kind != KindInput && j.Kind != KindTextarea && j.Kind != KindCombobox {
+			return nil, fmt.Errorf("%s: only an input, textarea or combobox takes debounceMs", where(id))
+		}
+		if j.DebounceMs < 0 || j.DebounceMs > maxDebounceMs {
+			return nil, fmt.Errorf("%s: debounceMs must be from 0 to %d", where(id), maxDebounceMs)
+		}
+	}
+	if j.DragFile != "" {
+		if j.Drag != "" {
+			return nil, fmt.Errorf("%s: cannot set both drag and dragFile", where(id))
+		}
+		switch j.Kind {
+		case KindTreeItem, KindCard, KindRow, KindButton, KindChip, KindPill, KindText:
+		default:
+			return nil, fmt.Errorf("%s: a %s does not take dragFile", where(id), j.Kind)
+		}
+		if !validDragFilePath(j.DragFile) {
+			return nil, fmt.Errorf("%s: invalid dragFile path %q", where(id), j.DragFile)
+		}
+		r.text += len(j.DragFile)
 	}
 	if strings.ContainsFunc(j.Value, spoofingInline) {
 		return nil, fmt.Errorf("%s: value holds control or reordering characters", where(id))
@@ -667,7 +781,7 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 	}
 	if j.MaxHeight != 0 {
 		switch j.Kind {
-		case KindScroll, KindDag, KindCode, KindDiff, KindSkeleton, KindChart, KindCanvas, KindTimeline:
+		case KindScroll, KindDag, KindCode, KindDiff, KindSkeleton, KindChart, KindCanvas, KindTimeline, KindLog, KindTable:
 			if !finite(j.MaxHeight, 0, maxScrollH) {
 				return nil, fmt.Errorf("%s: maxHeight is from 0 to %d", where(id), maxScrollH)
 			}
@@ -676,7 +790,7 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 				return nil, fmt.Errorf("%s: graph maxHeight is from %d to %d", where(id), minGraphHeight, maxGraphHeight)
 			}
 		default:
-			return nil, fmt.Errorf("%s: only a scroll, graph, dag, code, diff, skeleton, chart, canvas or timeline node takes maxHeight", where(id))
+			return nil, fmt.Errorf("%s: only a scroll, graph, dag, code, diff, skeleton, chart, canvas, timeline, log or table node takes maxHeight", where(id))
 		}
 	}
 	if j.Layout != "" && j.Kind != KindGraph {
@@ -714,13 +828,15 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 		Drag: j.Drag, DragGroup: j.DragGroup, DropAccept: j.DropAccept, Direction: j.Direction, MaxHeight: j.MaxHeight,
 		Check: checkVal, ContextMenu: j.ContextMenu, ContextArg: j.ContextArg,
 		GraphLayout: j.Layout, Minimap: j.Minimap,
+		Tooltip: j.Tooltip, Description: j.Description, AutoFocus: j.AutoFocus,
+		Shortcut: j.Shortcut, DebounceMs: j.DebounceMs, DragFile: j.DragFile,
 	}
-	if (j.Kind == KindInput || j.Kind == KindTextarea) && n.Text == "" {
+	if (j.Kind == KindInput || j.Kind == KindTextarea || j.Kind == KindCombobox) && n.Text == "" {
 		n.Text = j.Placeholder
 	}
 	if j.Placeholder != "" {
 		switch j.Kind {
-		case KindInput, KindTextarea, KindButton, KindMenu, KindTreeItem, KindCheckbox, KindIcon, KindPill, KindChip, KindStat, KindDiff, KindSlider, KindRadio, KindAlert, KindEmpty:
+		case KindInput, KindTextarea, KindCombobox, KindButton, KindMenu, KindTreeItem, KindCheckbox, KindIcon, KindPill, KindChip, KindStat, KindDiff, KindSlider, KindRadio, KindAlert, KindEmpty:
 			n.Placeholder = j.Placeholder
 		}
 	}
@@ -783,6 +899,15 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 	if err := r.timeline(j, n, id); err != nil {
 		return nil, err
 	}
+	if err := r.logLines(j, n, id); err != nil {
+		return nil, err
+	}
+	if err := r.kvItems(j, n, id); err != nil {
+		return nil, err
+	}
+	if err := r.tableRows(j, n, id); err != nil {
+		return nil, err
+	}
 	if j.ContextMenu != "" {
 		args := r.t.contextArgs[j.ContextMenu]
 		if args == nil {
@@ -795,6 +920,15 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 				args[row.GetId()] = true
 			}
 			if j.ContextArg != "" {
+				args[j.ContextArg] = true
+			}
+		case KindTable:
+			if len(n.TableRows) > 0 {
+				for _, row := range n.TableRows {
+					args[row.GetId()] = true
+				}
+			}
+			if j.ContextArg != "" || len(n.TableRows) == 0 {
 				args[j.ContextArg] = true
 			}
 		case KindGraph:
@@ -849,7 +983,7 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 		}
 	}
 	switch j.Kind {
-	case KindInput, KindTextarea, KindToggle, KindSelect, KindTabs, KindBreadcrumb, KindCheckbox, KindDialog, KindDag, KindRadio, KindSlider, KindDiff, KindAlert, KindChart, KindCanvas, KindTimeline:
+	case KindInput, KindTextarea, KindToggle, KindSelect, KindCombobox, KindTabs, KindBreadcrumb, KindCheckbox, KindDialog, KindDag, KindRadio, KindSlider, KindDiff, KindAlert, KindChart, KindCanvas, KindTimeline:
 		if a.tap != nil {
 			return nil, fmt.Errorf("%s: a %s takes onChange, not onTap", where(id), j.Kind)
 		}
@@ -888,7 +1022,7 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 			return nil, fmt.Errorf("%s: a markdown does not take drag", where(id))
 		}
 		a.change = linkMsg
-	case KindDivider, KindProgress, KindCode, KindMenu, KindKbd, KindSkeleton, KindSpacer:
+	case KindDivider, KindProgress, KindCode, KindMenu, KindKbd, KindSkeleton, KindSpacer, KindLog, KindKV:
 		if a.tap != nil || a.change != nil || a.submit != nil || a.drop != nil {
 			return nil, fmt.Errorf("%s: a %s sends no messages", where(id), j.Kind)
 		}
@@ -919,8 +1053,8 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 	if j.Kind == KindBreadcrumb && len(j.Options) == 0 {
 		return nil, fmt.Errorf("%s: breadcrumb requires at least one option", where(id))
 	}
-	if a.submit != nil && j.Kind != KindInput && j.Kind != KindTextarea {
-		return nil, fmt.Errorf("%s: only an input or textarea takes onSubmit", where(id))
+	if a.submit != nil && j.Kind != KindInput && j.Kind != KindTextarea && j.Kind != KindCombobox {
+		return nil, fmt.Errorf("%s: only an input, textarea or combobox takes onSubmit", where(id))
 	}
 	if len(j.DropAccept) > 0 && a.drop == nil {
 		return nil, fmt.Errorf("%s: dropAccept requires onDrop", where(id))
@@ -950,6 +1084,9 @@ func (r *treeReader) node(j *jsNode, id string, depth, menuDepth int, ctxMenuKey
 		return nil, fmt.Errorf("%s: a split holds exactly 2 children, got %d", where(id), len(j.Children))
 	}
 	if j.Kind == KindTable {
+		if len(j.TableRows) > 0 && len(j.Children) > 0 {
+			return nil, fmt.Errorf("%s: a table takes either row children or tableRows, not both", where(id))
+		}
 		for i, c := range j.Children {
 			if c != nil && c.Kind != KindRow {
 				return nil, fmt.Errorf("%s: table child %d must be a row, got %q", where(id), i, c.Kind)
@@ -1665,6 +1802,177 @@ func (r *treeReader) timeline(j *jsNode, n *protocol.UiNode, id string) error {
 			return fmt.Errorf("the tree holds more than %d KiB of text", maxTreeText>>10)
 		}
 		n.TimelineLanes = append(n.TimelineLanes, outLane)
+	}
+	return nil
+}
+
+// validDragFilePath checks that p is an absolute path without control chars or
+// ".." traversal segments, suitable for outbound OS file drags.
+func validDragFilePath(p string) bool {
+	if p == "" || len(p) > maxDragFile || strings.ContainsFunc(p, Spoofing) {
+		return false
+	}
+	isAbsUnix := strings.HasPrefix(p, "/")
+	isAbsWin := len(p) >= 3 && ((p[0] >= 'A' && p[0] <= 'Z') || (p[0] >= 'a' && p[0] <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
+	if !isAbsUnix && !isAbsWin {
+		return false
+	}
+	norm := strings.ReplaceAll(p, "\\", "/")
+	for seg := range strings.SplitSeq(norm, "/") {
+		if seg == ".." {
+			return false
+		}
+	}
+	return true
+}
+
+func (r *treeReader) logLines(j *jsNode, n *protocol.UiNode, id string) error {
+	if j.Kind != KindLog {
+		if j.LogLines != nil {
+			return fmt.Errorf("%s: only a log node has logLines", where(id))
+		}
+		return nil
+	}
+	if len(j.LogLines) > maxLogLines {
+		return fmt.Errorf("%s: a log has at most %d lines", where(id), maxLogLines)
+	}
+	seenIDs := map[string]bool{}
+	for i, line := range j.LogLines {
+		if line == nil {
+			return fmt.Errorf("%s: log line %d is null", where(id), i)
+		}
+		if line.ID != "" {
+			if utf8.RuneCountInString(line.ID) > maxLogID || strings.ContainsFunc(line.ID, Spoofing) {
+				return fmt.Errorf("%s: log line %d has invalid id %q", where(id), i, line.ID)
+			}
+			if seenIDs[line.ID] {
+				return fmt.Errorf("%s: log line id %q is duplicated", where(id), line.ID)
+			}
+			seenIDs[line.ID] = true
+		}
+		if !slices.Contains(Tones, line.Tone) {
+			return fmt.Errorf("%s: log line %d tone %q is not a colour token", where(id), i, line.Tone)
+		}
+		if len(line.Text) > maxLogLineText || strings.ContainsFunc(line.Text, spoofingLogLine) {
+			return fmt.Errorf("%s: log line %d text is over %d bytes or holds control or reordering characters", where(id), i, maxLogLineText)
+		}
+		if utf8.RuneCountInString(line.Prefix) > maxLogPrefix || strings.ContainsFunc(line.Prefix, Spoofing) {
+			return fmt.Errorf("%s: log line %d has invalid prefix", where(id), i)
+		}
+		if utf8.RuneCountInString(line.Ts) > maxLogPrefix || strings.ContainsFunc(line.Ts, Spoofing) {
+			return fmt.Errorf("%s: log line %d has invalid timestamp", where(id), i)
+		}
+		r.text += len(line.ID) + len(line.Text) + len(line.Prefix) + len(line.Ts)
+		if r.text > maxTreeText {
+			return fmt.Errorf("the tree holds more than %d KiB of text", maxTreeText>>10)
+		}
+		n.LogLines = append(n.LogLines, &protocol.UiLogLine{
+			Id:     line.ID,
+			Text:   line.Text,
+			Tone:   line.Tone,
+			Prefix: line.Prefix,
+			Ts:     line.Ts,
+		})
+	}
+	return nil
+}
+
+func spoofingLogLine(r rune) bool { return r != '\t' && Spoofing(r) }
+
+func (r *treeReader) kvItems(j *jsNode, n *protocol.UiNode, id string) error {
+	if j.Kind != KindKV {
+		if j.KVItems != nil {
+			return fmt.Errorf("%s: only a kv node has kvItems", where(id))
+		}
+		return nil
+	}
+	if len(j.KVItems) > maxKVItems {
+		return fmt.Errorf("%s: a kv has at most %d items", where(id), maxKVItems)
+	}
+	for i, item := range j.KVItems {
+		if item == nil {
+			return fmt.Errorf("%s: kv item %d is null", where(id), i)
+		}
+		if item.Key == "" || utf8.RuneCountInString(item.Key) > maxKVKey || strings.ContainsFunc(item.Key, Spoofing) {
+			return fmt.Errorf("%s: kv item %d has invalid key %q", where(id), i, item.Key)
+		}
+		if len(item.Value) > maxKVValue || strings.ContainsFunc(item.Value, spoofingInline) {
+			return fmt.Errorf("%s: kv item %d value is over %d bytes or holds control or reordering characters", where(id), i, maxKVValue)
+		}
+		if !slices.Contains(Tones, item.Tone) {
+			return fmt.Errorf("%s: kv item %d tone %q is not a colour token", where(id), i, item.Tone)
+		}
+		if item.Icon != "" && (len(item.Icon) > 48 || !iconName.MatchString(item.Icon)) {
+			return fmt.Errorf("%s: kv item %d icon %q is not an icon's name", where(id), i, item.Icon)
+		}
+		r.text += len(item.Key) + len(item.Value) + len(item.Icon)
+		if r.text > maxTreeText {
+			return fmt.Errorf("the tree holds more than %d KiB of text", maxTreeText>>10)
+		}
+		n.KvItems = append(n.KvItems, &protocol.UiKVItem{
+			Key:      item.Key,
+			Value:    item.Value,
+			Tone:     item.Tone,
+			Icon:     item.Icon,
+			Mono:     item.Mono,
+			Copyable: item.Copyable,
+		})
+	}
+	return nil
+}
+
+func (r *treeReader) tableRows(j *jsNode, n *protocol.UiNode, id string) error {
+	if j.Kind != KindTable {
+		if j.TableRows != nil {
+			return fmt.Errorf("%s: only a table has tableRows", where(id))
+		}
+		return nil
+	}
+	if len(j.TableRows) > maxTableRows {
+		return fmt.Errorf("%s: a table has at most %d data rows", where(id), maxTableRows)
+	}
+	seenIDs := make(map[string]bool, len(j.TableRows))
+	for i, row := range j.TableRows {
+		if row == nil {
+			return fmt.Errorf("%s: table row %d is null", where(id), i)
+		}
+		if row.ID == "" || utf8.RuneCountInString(row.ID) > maxTableRowID || strings.ContainsFunc(row.ID, Spoofing) {
+			return fmt.Errorf("%s: table row %d has invalid id %q", where(id), i, row.ID)
+		}
+		if seenIDs[row.ID] {
+			return fmt.Errorf("%s: table row id %q is duplicated", where(id), row.ID)
+		}
+		seenIDs[row.ID] = true
+		if len(row.Cells) > maxTableCols {
+			return fmt.Errorf("%s: table row %q has more than %d cells", where(id), row.ID, maxTableCols)
+		}
+		for ci, cell := range row.Cells {
+			if len(cell) > maxTableCell || strings.ContainsFunc(cell, spoofingInline) {
+				return fmt.Errorf("%s: table row %q cell %d is over %d bytes or holds control or reordering characters", where(id), row.ID, ci, maxTableCell)
+			}
+			r.text += len(cell)
+		}
+		if !slices.Contains(Tones, row.Tone) {
+			return fmt.Errorf("%s: table row %q tone %q is not a colour token", where(id), row.ID, row.Tone)
+		}
+		var badges []*protocol.UiBadge
+		if len(row.Badges) > 0 {
+			var err error
+			badges, err = r.badges(row.Badges, maxTableRowBadges, fmt.Sprintf("%s row %q", where(id), row.ID))
+			if err != nil {
+				return err
+			}
+		}
+		r.text += len(row.ID)
+		if r.text > maxTreeText {
+			return fmt.Errorf("the tree holds more than %d KiB of text", maxTreeText>>10)
+		}
+		n.TableRows = append(n.TableRows, &protocol.UiTableRow{
+			Id:     row.ID,
+			Cells:  row.Cells,
+			Tone:   row.Tone,
+			Badges: badges,
+		})
 	}
 	return nil
 }

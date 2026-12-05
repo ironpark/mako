@@ -543,6 +543,18 @@ message UiNode {
   bool canvas_pan = 53;
   bool canvas_zoom = 54;
   repeated UiTimelineLane timeline_lanes = 55;
+  // tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+  // log_lines, kv_items, and table_rows extend the UI block vocabulary
+  // (revision 70).
+  string tooltip = 56;
+  string description = 57;
+  bool auto_focus = 58;
+  string shortcut = 59;
+  int32 debounce_ms = 60;
+  string drag_file = 61;
+  repeated UiLogLine log_lines = 62;
+  repeated UiKVItem kv_items = 63;
+  repeated UiTableRow table_rows = 64;
 }
 
 // UiCanvasCommand is one sandboxed 2D vector drawing primitive inside a
@@ -664,6 +676,33 @@ message UiRow {
   // meta_badges are the badges beside meta, on the row's second line
   // (revision 57).
   repeated UiBadge meta_badges = 10;
+}
+
+// UiLogLine is one virtualized rich-text line inside a log node (revision 70).
+message UiLogLine {
+  string id = 1;
+  string text = 2;
+  string tone = 3;
+  string prefix = 4;
+  string ts = 5;
+}
+
+// UiKVItem is one key-value metadata row inside a kv node (revision 70).
+message UiKVItem {
+  string key = 1;
+  string value = 2;
+  string tone = 3;
+  string icon = 4;
+  bool mono = 5;
+  bool copyable = 6;
+}
+
+// UiTableRow is one virtualized data-driven row of a table node (revision 70).
+message UiTableRow {
+  string id = 1;
+  repeated string cells = 2;
+  string tone = 3;
+  repeated UiBadge badges = 4;
 }
 
 // UiOp is a change of a tree. op "replace" puts node in place of the node

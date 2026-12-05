@@ -298,27 +298,547 @@ export interface DagRow {
 
 /** Line descriptor for a diff node. */
 export interface DiffLine {
+  op?: "@" | " " | "+" | "-";
   kind?: string;
   text: string;
   oldLine?: number;
   newLine?: number;
 }
 
+/** Line descriptor for a virtualized log node (up to 4,000 lines). */
+export type LogLine = string | {
+  id?: string;
+  text: string;
+  tone?: Tone;
+  prefix?: string;
+  ts?: string;
+};
+
+/** Key-value metadata row descriptor for a kv node (up to 64 items). */
+export interface KVItem {
+  key: string;
+  value: string;
+  tone?: Tone;
+  icon?: string;
+  mono?: boolean;
+  copyable?: boolean;
+}
+
+/** Virtualized data-driven row descriptor for a table node (up to 2,000 rows). */
+export interface TableDataRow {
+  id: string;
+  cells: readonly string[];
+  tone?: Tone;
+  badges?: readonly UiBadge[];
+}
+
+/** Theme colour token accepted by 2D canvas drawing commands (never raw hex). */
+export type CanvasTone =
+  | ""
+  | "muted"
+  | "faint"
+  | "accent"
+  | "success"
+  | "warning"
+  | "danger"
+  | "surface"
+  | "surfaceAlt"
+  | "border"
+  | "text"
+  | "ink";
+
+export interface CanvasCommandBase {
+  alpha?: number;
+  hitId?: string;
+}
+
+export interface CanvasRoundRectCommand extends CanvasCommandBase {
+  op: "roundRect";
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  r?: number;
+  fillTone?: CanvasTone;
+  strokeTone?: CanvasTone;
+  strokeWidth?: number;
+}
+
+export interface CanvasCircleCommand extends CanvasCommandBase {
+  op: "circle";
+  x: number;
+  y: number;
+  r: number;
+  fillTone?: CanvasTone;
+  strokeTone?: CanvasTone;
+  strokeWidth?: number;
+}
+
+export interface CanvasLineCommand extends CanvasCommandBase {
+  op: "line";
+  x1: number;
+  y1: number;
+  x2: number;
+  y2: number;
+  strokeTone?: CanvasTone;
+  strokeWidth?: number;
+}
+
+export interface CanvasBezierCommand extends CanvasCommandBase {
+  op: "bezier";
+  x1: number;
+  y1: number;
+  cx1: number;
+  cy1: number;
+  cx2: number;
+  cy2: number;
+  x2: number;
+  y2: number;
+  strokeTone?: CanvasTone;
+  strokeWidth?: number;
+}
+
+export interface CanvasTextCommand extends CanvasCommandBase {
+  op: "text";
+  x: number;
+  y: number;
+  text: string;
+  size?: "small" | "medium" | "large" | number;
+  tone?: CanvasTone;
+}
+
+export interface CanvasIconCommand extends CanvasCommandBase {
+  op: "icon";
+  x: number;
+  y: number;
+  icon: string;
+  size?: "small" | "medium" | "large" | number;
+  tone?: CanvasTone;
+}
+
+/** Sandboxed 2D vector drawing primitive inside a ui.canvas node. */
+export type CanvasCommand =
+  | CanvasRoundRectCommand
+  | CanvasCircleCommand
+  | CanvasLineCommand
+  | CanvasBezierCommand
+  | CanvasTextCommand
+  | CanvasIconCommand;
+
+/** Timed interval bar inside a ui.timeline lane. */
+export interface TimelineSpan {
+  id: string;
+  startMs: number;
+  endMs: number;
+  label: string;
+  subtitle?: string;
+  tone?: Tone;
+  kind?: string;
+}
+
+/** Grouped track lane inside a ui.timeline node. */
+export interface TimelineLane {
+  id: string;
+  label: string;
+  spans: readonly TimelineSpan[];
+}
+
+/** Flat timed span with an inline lane name, grouped automatically by ui.timeline. */
+export interface FlatTimelineSpan extends TimelineSpan {
+  lane?: string;
+}
+
 /** A message a node sends: its name in on, then arguments, JSON. */
 export type Message = [string, ...any[]];
 
-export interface NodeOptions {
+/** Shared base options accepted by every UI node. */
+export interface BaseNodeOptions {
   /** Tells siblings apart across renders; a node's id is its keys' path. */
   key?: string | number;
+  tone?: Tone;
+  /** Shares out a row's or column's room left. */
+  grow?: number;
+  disabled?: boolean;
+  /** Explicit tooltip text shown on hover. */
+  tooltip?: string;
+  contextMenu?: string;
+  contextArg?: string;
+}
+
+/** Drag-and-drop options for in-block reordering and outbound OS file drags. */
+export interface DragDropOptions {
+  /** Payload carried when this node is dragged onto a drop target. */
+  drag?: string;
+  /** Optional drag group tag matched against a target's dropAccept. */
+  dragGroup?: string;
+  /** Absolute local file or folder path for outbound OS file dragging (mutually exclusive with drag). */
+  dragFile?: string;
+  /** Sent with the dragged node's drag payload last when dropped on this node. */
+  onDrop?: Message;
+  /** Restricts this drop target to drags whose dragGroup is in the list. */
+  dropAccept?: string[];
+}
+
+export interface ColumnOptions extends BaseNodeOptions, DragDropOptions {
+  gap?: number;
+  fill?: boolean;
+  onTap?: Message;
+}
+
+export interface RowOptions extends BaseNodeOptions, DragDropOptions {
+  variant?: "" | "toolbar" | "segmented";
+  size?: "small" | "large";
+  gap?: number;
+  fill?: boolean;
+  onTap?: Message;
+}
+
+export interface StackOptions extends BaseNodeOptions, DragDropOptions {
+  gap?: number;
+  onTap?: Message;
+}
+
+export interface CardOptions extends BaseNodeOptions, DragDropOptions {
+  text?: string;
+  description?: string;
+  icon?: string;
+  variant?: "" | "primary" | "secondary" | "outline" | "ghost" | "danger" | "soft" | "section" | "dashed";
+  size?: "small" | "large";
+  gap?: number;
+  badges?: readonly UiBadge[];
+  onTap?: Message;
+}
+
+export interface ScrollOptions extends BaseNodeOptions {
+  variant?: "" | "follow";
+  direction?: "vertical" | "horizontal";
+  maxHeight?: number;
+  gap?: number;
+}
+
+export interface WrapOptions extends BaseNodeOptions {
+  gap?: number;
+}
+
+export interface GridOptions extends BaseNodeOptions {
+  columns?: number;
+  gap?: number;
+}
+
+export interface SplitOptions extends BaseNodeOptions {
+  direction?: "vertical" | "horizontal" | "auto";
+  ratio?: number;
+  fill?: boolean;
+}
+
+export interface CollapsibleOptions extends BaseNodeOptions {
+  icon?: string;
+  description?: string;
+  checked?: boolean;
+  gap?: number;
+  badges?: readonly UiBadge[];
+  onChange?: Message;
+}
+
+export interface BreadcrumbOptions extends BaseNodeOptions {
+  onChange?: Message;
+}
+
+export interface TreeOptions extends BaseNodeOptions {
+  gap?: number;
+}
+
+export interface TreeItemOptions extends BaseNodeOptions, DragDropOptions {
+  icon?: string;
+  variant?: "" | "badge";
+  value?: string;
+  checked?: boolean;
+  check?: CheckState;
+  placeholder?: string;
+  badges?: readonly UiBadge[];
+  onTap?: Message;
+  onChange?: Message;
+  onCheck?: Message;
+}
+
+export interface MenuOptions extends BaseNodeOptions {
+  variant?: "" | "ghost" | "outline" | "context";
+  icon?: string;
+  weight?: "medium" | "semibold";
+  size?: "small" | "large";
+  placeholder?: string;
+}
+
+export interface ContextMenuOptions {
+  key?: string | number;
+}
+
+export interface MenuItemOptions extends BaseNodeOptions {
+  icon?: string;
+  checked?: boolean;
+  shortcut?: string;
+  badges?: readonly UiBadge[];
+  onTap?: Message;
+}
+
+export interface CheckboxOptions extends BaseNodeOptions {
+  size?: "small" | "large";
+  placeholder?: string;
+  onChange?: Message;
+}
+
+export interface DialogOptions extends BaseNodeOptions {
+  variant?: "" | "danger";
+  description?: string;
+  onChange?: Message;
+}
+
+export interface DagOptions extends BaseNodeOptions {
+  value?: string;
+  maxHeight?: number;
+  description?: string;
+  onChange?: Message;
+}
+
+export interface DiffOptions extends BaseNodeOptions {
+  text?: string;
+  description?: string;
+  variant?: "" | "unified" | "split";
+  diffFrom?: string;
+  diffTo?: string;
+  language?: string;
+  placeholder?: string;
+  maxHeight?: number;
+  onChange?: Message;
+}
+
+export interface AlertOptions extends BaseNodeOptions {
+  variant?: "" | "soft" | "outline" | "solid";
+  icon?: string;
+  value?: string;
+  description?: string;
+  placeholder?: string;
+  onChange?: Message;
+}
+
+export interface EmptyOptions extends BaseNodeOptions {
+  icon?: string;
+  value?: string;
+  description?: string;
+  placeholder?: string;
+}
+
+export interface StatOptions extends BaseNodeOptions {
+  icon?: string;
+  size?: "small" | "large";
+  description?: string;
+  placeholder?: string;
+  badges?: readonly UiBadge[];
+  onTap?: Message;
+}
+
+export interface RadioOptions extends BaseNodeOptions {
+  direction?: "vertical" | "horizontal";
+  placeholder?: string;
+  onChange?: Message;
+}
+
+export interface SliderOptions extends BaseNodeOptions {
+  text?: string;
+  min?: number;
+  max?: number;
+  step?: number;
+  placeholder?: string;
+  onChange?: Message;
+}
+
+export interface KbdOptions extends BaseNodeOptions {
+  size?: "small" | "large";
+}
+
+export interface SkeletonOptions extends BaseNodeOptions {
+  variant?: "" | "text" | "rect" | "circle";
+  size?: "small" | "large";
+  maxHeight?: number;
+}
+
+export interface SpacerOptions extends BaseNodeOptions {}
+
+export interface TextOptions extends BaseNodeOptions, DragDropOptions {
+  variant?: "" | "mono" | "caption" | "heading";
+  weight?: "medium" | "semibold";
+  size?: "small" | "large";
+  badges?: readonly UiBadge[];
+  onTap?: Message;
+}
+
+export interface IconOptions extends BaseNodeOptions {
+  size?: "small" | "large";
+  placeholder?: string;
+  onTap?: Message;
+}
+
+export interface PillChipOptions extends BaseNodeOptions, DragDropOptions {
+  variant?: "" | "soft" | "solid" | "outline";
+  icon?: string;
+  size?: "small" | "large";
+  placeholder?: string;
+  badges?: readonly UiBadge[];
+  onTap?: Message;
+}
+
+export interface ButtonOptions extends BaseNodeOptions, DragDropOptions {
+  variant?: "" | "primary" | "secondary" | "outline" | "ghost" | "danger";
+  icon?: string;
+  weight?: "medium" | "semibold";
+  size?: "small" | "large";
+  placeholder?: string;
+  shortcut?: string;
+  badges?: readonly UiBadge[];
+  onTap?: Message;
+}
+
+export interface ListOptions extends BaseNodeOptions {
+  gap?: number;
+}
+
+export interface InputOptions extends BaseNodeOptions {
+  variant?: "" | "search" | "password";
+  icon?: string;
+  text?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
+  debounceMs?: number;
+  onChange?: Message;
+  onSubmit?: Message;
+}
+
+export interface TextareaOptions extends BaseNodeOptions {
+  variant?: "" | "mono";
+  size?: "small" | "large";
+  text?: string;
+  placeholder?: string;
+  autoFocus?: boolean;
+  debounceMs?: number;
+  onChange?: Message;
+  onSubmit?: Message;
+}
+
+export interface ToggleOptions extends BaseNodeOptions {
+  onChange?: Message;
+}
+
+export interface SelectOptions extends BaseNodeOptions {
+  placeholder?: string;
+  onChange?: Message;
+}
+
+export interface ComboboxOptions extends BaseNodeOptions {
+  placeholder?: string;
+  autoFocus?: boolean;
+  debounceMs?: number;
+  onChange?: Message;
+  onSubmit?: Message;
+}
+
+export interface TabsOptions extends BaseNodeOptions {
+  variant?: "" | "pills" | "underline";
+  labels?: (string | number)[];
+  onChange?: Message;
+}
+
+export interface TableOptions extends BaseNodeOptions {
+  variant?: "" | "compact" | "striped";
+  value?: string;
+  description?: string;
+  maxHeight?: number;
+  onChange?: Message;
+  onTap?: Message;
+}
+
+export interface LogOptions extends BaseNodeOptions {
+  caption?: string;
+  text?: string;
+  description?: string;
+  variant?: "" | "follow";
+  maxHeight?: number;
+  fill?: boolean;
+}
+
+export interface KVOptions extends BaseNodeOptions {
+  text?: string;
+  description?: string;
+  variant?: "" | "compact" | "striped";
+}
+
+export interface MarkdownOptions extends BaseNodeOptions {
+  onLink?: Message;
+}
+
+export interface CodeOptions extends BaseNodeOptions {
+  maxHeight?: number;
+}
+
+export interface ProgressOptions extends BaseNodeOptions {
+  text?: string;
+  variant?: "" | "spinner" | "ring";
+  size?: "small" | "large";
+}
+
+export interface DividerOptions extends BaseNodeOptions {}
+
+export interface ChartOptions extends BaseNodeOptions {
+  caption?: string;
+  description?: string;
+  labels?: (string | number)[];
+  maxHeight?: number;
+  fill?: boolean;
+  onChange?: Message;
+}
+
+export interface CanvasOptions extends BaseNodeOptions {
+  caption?: string;
+  description?: string;
+  width?: number;
+  height?: number;
+  maxHeight?: number;
+  pan?: boolean;
+  zoom?: boolean;
+  fill?: boolean;
+  onChange?: Message;
+}
+
+export interface TimelineOptions extends BaseNodeOptions {
+  caption?: string;
+  description?: string;
+  maxHeight?: number;
+  fill?: boolean;
+  onChange?: Message;
+}
+
+export interface GraphOptions extends BaseNodeOptions {
+  caption?: string;
+  description?: string;
+  variant?: "" | "cards";
+  layout?: "" | "force" | "hierarchy" | "radial";
+  minimap?: boolean;
+  value?: string;
+  maxHeight?: number;
+  fill?: boolean;
+  onChange?: Message;
+  onDoubleTap?: Message;
+  onDrop?: Message;
+}
+
+/** Broad union-compatible options object accepted by generic UI helper wrappers. */
+export interface NodeOptions extends BaseNodeOptions, DragDropOptions {
   /** Optional label text (e.g. beside a progress spinner). */
   text?: string;
-  tone?: Tone;
+  description?: string;
   /** Style variant for button or card nodes. */
   variant?: Variant;
   weight?: "medium" | "semibold";
   size?: "small" | "large";
-  /** Shares out a row's or column's room left. */
-  grow?: number;
   /** Room between a container's children, in px. */
   gap?: number;
   /** Column count (1..6) for a grid container. */
@@ -333,39 +853,31 @@ export interface NodeOptions {
   checked?: boolean;
   /** Secondary/meta text on tree_item, or focused node ID on graph. */
   value?: string;
-  disabled?: boolean;
+  autoFocus?: boolean;
+  shortcut?: string;
+  debounceMs?: number;
   onTap?: Message;
   onDoubleTap?: Message;
-  /** Sent with the new value last: toggle/collapsible/tree_item (bool), select/tabs/input/textarea/breadcrumb index/graph node ID (string). */
+  /** Sent with the new value last: toggle/collapsible/tree_item (bool), select/tabs/input/textarea/combobox/breadcrumb index/graph node ID (string). */
   onChange?: Message;
-  /** Sent with an input's or textarea's text last when Return is pressed. */
+  /** Sent with an input's, textarea's, or combobox's text last when Return is pressed. */
   onSubmit?: Message;
   /** On markdown, sent with the clicked link target last. */
   onLink?: Message;
-  /** Payload carried when this node is dragged onto a drop target. */
-  drag?: string;
-  /** Optional drag group tag matched against a target's dropAccept. */
-  dragGroup?: string;
-  /** Sent with the dragged node's drag payload last when dropped on this node. */
-  onDrop?: Message;
-  /** Restricts this drop target to drags whose dragGroup is in the list. */
-  dropAccept?: string[];
   /** Scroll or split container direction: "vertical", "horizontal", or "auto" (split). */
   direction?: "vertical" | "horizontal" | "auto";
-  /** Maximum height in px for scroll (0..4000) or graph canvas (120..1200). */
+  /** Maximum height in px for scroll/log/table (0..4000) or graph canvas (120..1200). */
   maxHeight?: number;
-  layout?: string;
+  layout?: "" | "force" | "hierarchy" | "radial";
   minimap?: boolean;
   placeholder?: string;
-  /** A chart's or graph's caption, said above it and read out with it. */
+  /** A chart's, graph's, canvas's, timeline's, or log's caption. */
   caption?: string;
-  /** A chart's names of its points/slices, or a table's column headers. */
+  /** A chart's names of its points/slices, a table's column headers, or tab counts. */
   labels?: (string | number)[];
   badges?: readonly UiBadge[];
   check?: CheckState;
   onCheck?: Message;
-  contextMenu?: string;
-  contextArg?: string;
   rows?: readonly DagRow[];
   min?: number;
   max?: number;
@@ -378,6 +890,9 @@ export interface NodeOptions {
   height?: number;
   pan?: boolean;
   zoom?: boolean;
+  logLines?: readonly LogLine[];
+  kvItems?: readonly KVItem[];
+  tableRows?: readonly TableDataRow[];
 }
 
 /** A series of a chart: at most 200 finite numbers (1..16 non-negative for donut/pie), its colour a token. */
@@ -449,9 +964,15 @@ export interface UiNode {
   onSubmit(name: string, ...args: any[]): this;
   onLink(name: string, ...args: any[]): this;
   drag(payload: string, group?: string): this;
+  dragFile(path: string): this;
   onDrop(name: string, ...args: any[]): this;
   dropAccept(...groups: string[]): this;
   placeholder(p: string): this;
+  tooltip(t: string): this;
+  description(d: string): this;
+  autoFocus(on?: boolean): this;
+  shortcut(keys: string): this;
+  debounceMs(ms: number): this;
   language(lang: string): this;
   min(v: number): this;
   max(v: number): this;
@@ -466,63 +987,68 @@ export interface UiNode {
 
 /** The UI vocabulary: the only nodes a block draws. */
 export interface Ui {
-  column(children: UiNode[], opts?: NodeOptions): UiNode;
-  row(children: UiNode[], opts?: NodeOptions): UiNode;
-  toolbar(children: UiNode[], opts?: NodeOptions): UiNode;
-  stack(children: UiNode[], opts?: NodeOptions): UiNode;
-  card(children: UiNode[], opts?: NodeOptions): UiNode;
-  scroll(children: UiNode[], opts?: NodeOptions): UiNode;
-  wrap(children: UiNode[], opts?: NodeOptions): UiNode;
-  grid(columns: number, children: UiNode[], opts?: NodeOptions): UiNode;
-  grid(children: UiNode[], opts?: NodeOptions): UiNode;
-  split(first: UiNode, second: UiNode, opts?: NodeOptions): UiNode;
-  split(children: [UiNode, UiNode], opts?: NodeOptions): UiNode;
-  collapsible(title: string, children: UiNode[], opts?: NodeOptions): UiNode;
-  breadcrumb(segments: string[], opts?: NodeOptions): UiNode;
-  tree(items: UiNode[], opts?: NodeOptions): UiNode;
-  treeItem(label: string, opts?: NodeOptions): UiNode;
-  treeItem(label: string, children: UiNode[], opts?: NodeOptions): UiNode;
-  menu(face: string | { text?: string; icon?: string }, items: UiNode[], opts?: NodeOptions): UiNode;
-  contextMenu(key: string, items: UiNode[], opts?: NodeOptions): UiNode;
-  menuItem(text: string, opts?: NodeOptions): UiNode;
-  checkbox(state: CheckState | null | undefined, label: string, opts?: NodeOptions): UiNode;
-  dialog(title: string, items: UiNode[], opts?: NodeOptions): UiNode;
-  dag(rows: readonly DagRow[], opts?: NodeOptions): UiNode;
-  dag(rows: readonly DagRow[], detail: UiNode[], opts?: NodeOptions): UiNode;
-  diff(lines: readonly DiffLine[], opts?: NodeOptions): UiNode;
-  alert(title: string, opts?: NodeOptions): UiNode;
-  alert(title: string, children: UiNode[], opts?: NodeOptions): UiNode;
-  empty(title: string, opts?: NodeOptions): UiNode;
-  empty(title: string, children: UiNode[], opts?: NodeOptions): UiNode;
-  stat(label: string, value: string | number, opts?: NodeOptions): UiNode;
-  radio(value: string, options: string[], opts?: NodeOptions): UiNode;
-  slider(value: string | number | null | undefined, opts?: NodeOptions): UiNode;
-  kbd(keys: string | string[], opts?: NodeOptions): UiNode;
-  skeleton(opts?: NodeOptions): UiNode;
-  spacer(opts?: NodeOptions): UiNode;
-  text(text: string, opts?: NodeOptions): UiNode;
-  icon(name: string, opts?: NodeOptions): UiNode;
-  pill(text: string, opts?: NodeOptions): UiNode;
-  chip(text: string, opts?: NodeOptions): UiNode;
-  button(text: string, opts?: NodeOptions): UiNode;
-  list<T>(items: readonly T[], row: (item: T, index: number) => UiNode, opts?: NodeOptions): UiNode;
-  input(value: string, opts?: NodeOptions): UiNode;
-  textarea(value: string, opts?: NodeOptions): UiNode;
-  toggle(checked: boolean, label: string, opts?: NodeOptions): UiNode;
-  select(value: string, options: string[], opts?: NodeOptions): UiNode;
-  tabs(value: string, options: string[], opts?: NodeOptions): UiNode;
-  table(headers: string[], rows: UiNode[], opts?: NodeOptions): UiNode;
-  markdown(text: string, opts?: NodeOptions): UiNode;
-  code(text: string, language?: string, opts?: NodeOptions): UiNode;
-  progress(value: number, opts?: NodeOptions): UiNode;
-  progress(opts?: NodeOptions): UiNode;
-  divider(opts?: NodeOptions): UiNode;
-  /** A line, bar, sparkline, donut or pie chart; up to 4 series (600 points), or 1 series of 1..16 non-negative slices with matching labels for donut/pie. */
-  chart(type: "line" | "bar" | "sparkline" | "donut" | "pie" | "area" | "stacked-bar" | "heatmap", series: ChartSeries[], opts?: NodeOptions): UiNode;
-  canvas(commands: readonly Record<string, any>[], opts?: NodeOptions): UiNode;
-  timeline(items: readonly Record<string, any>[], opts?: NodeOptions): UiNode;
+  column(children: UiNode[], opts?: ColumnOptions): UiNode;
+  row(children: UiNode[], opts?: RowOptions): UiNode;
+  toolbar(children: UiNode[], opts?: RowOptions): UiNode;
+  stack(children: UiNode[], opts?: StackOptions): UiNode;
+  card(children: UiNode[], opts?: CardOptions): UiNode;
+  scroll(children: UiNode[], opts?: ScrollOptions): UiNode;
+  wrap(children: UiNode[], opts?: WrapOptions): UiNode;
+  grid(columns: number, children: UiNode[], opts?: GridOptions): UiNode;
+  grid(children: UiNode[], opts?: GridOptions): UiNode;
+  split(first: UiNode, second: UiNode, opts?: SplitOptions): UiNode;
+  split(children: [UiNode, UiNode], opts?: SplitOptions): UiNode;
+  collapsible(title: string, children: UiNode[], opts?: CollapsibleOptions): UiNode;
+  breadcrumb(segments: string[], opts?: BreadcrumbOptions): UiNode;
+  tree(items: UiNode[], opts?: TreeOptions): UiNode;
+  treeItem(label: string, opts?: TreeItemOptions): UiNode;
+  treeItem(label: string, children: UiNode[], opts?: TreeItemOptions): UiNode;
+  menu(face: string | { text?: string; icon?: string }, items: UiNode[], opts?: MenuOptions): UiNode;
+  contextMenu(key: string, items: UiNode[], opts?: ContextMenuOptions): UiNode;
+  menuItem(text: string, opts?: MenuItemOptions): UiNode;
+  checkbox(state: CheckState | null | undefined, label: string, opts?: CheckboxOptions): UiNode;
+  dialog(title: string, items: UiNode[], opts?: DialogOptions): UiNode;
+  dag(rows: readonly DagRow[], opts?: DagOptions): UiNode;
+  dag(rows: readonly DagRow[], detail: UiNode[], opts?: DagOptions): UiNode;
+  diff(lines: readonly DiffLine[], opts?: DiffOptions): UiNode;
+  alert(title: string, opts?: AlertOptions): UiNode;
+  alert(title: string, children: UiNode[], opts?: AlertOptions): UiNode;
+  empty(title: string, opts?: EmptyOptions): UiNode;
+  empty(title: string, children: UiNode[], opts?: EmptyOptions): UiNode;
+  stat(label: string, value: string | number, opts?: StatOptions): UiNode;
+  radio(value: string, options: string[], opts?: RadioOptions): UiNode;
+  slider(value: string | number | null | undefined, opts?: SliderOptions): UiNode;
+  kbd(keys: string | string[], opts?: KbdOptions): UiNode;
+  skeleton(opts?: SkeletonOptions): UiNode;
+  spacer(opts?: SpacerOptions): UiNode;
+  text(text: string, opts?: TextOptions): UiNode;
+  icon(name: string, opts?: IconOptions): UiNode;
+  pill(text: string, opts?: PillChipOptions): UiNode;
+  chip(text: string, opts?: PillChipOptions): UiNode;
+  button(text: string, opts?: ButtonOptions): UiNode;
+  list<T>(items: readonly T[], row: (item: T, index: number) => UiNode, opts?: ListOptions): UiNode;
+  input(value: string, opts?: InputOptions): UiNode;
+  textarea(value: string, opts?: TextareaOptions): UiNode;
+  toggle(checked: boolean, label: string, opts?: ToggleOptions): UiNode;
+  select(value: string, options: string[], opts?: SelectOptions): UiNode;
+  combobox(value: string, options: readonly string[], opts?: ComboboxOptions): UiNode;
+  tabs(value: string, options: string[], opts?: TabsOptions): UiNode;
+  table(headers: string[], rows: readonly UiNode[] | readonly TableDataRow[], opts?: TableOptions): UiNode;
+  /** A virtualized rich-text log/output viewer (up to 4,000 lines) with multi-line selection and optional tail-follow. */
+  log(lines: readonly LogLine[], opts?: LogOptions): UiNode;
+  /** A structured key-value metadata table (up to 64 rows) with aligned values and optional 1-click copy. */
+  kv(items: readonly KVItem[], opts?: KVOptions): UiNode;
+  markdown(text: string, opts?: MarkdownOptions): UiNode;
+  code(text: string, language?: string, opts?: CodeOptions): UiNode;
+  progress(value: number, opts?: ProgressOptions): UiNode;
+  progress(opts?: ProgressOptions): UiNode;
+  divider(opts?: DividerOptions): UiNode;
+  /** A line, bar, sparkline, donut, pie, area, stacked-bar, or heatmap chart. */
+  chart(type: "line" | "bar" | "sparkline" | "donut" | "pie" | "area" | "stacked-bar" | "heatmap", series: ChartSeries[], opts?: ChartOptions): UiNode;
+  canvas(commands: readonly CanvasCommand[], opts?: CanvasOptions): UiNode;
+  timeline(items: readonly TimelineLane[] | readonly FlatTimelineSpan[], opts?: TimelineOptions): UiNode;
   /** A declarative interactive node-edge graph canvas (up to 120 nodes, 400 edges); onChange fires clicked node ID. */
-  graph(nodes: GraphNode[], edges: GraphEdge[], opts?: NodeOptions): UiNode;
+  graph(nodes: GraphNode[], edges: GraphEdge[], opts?: GraphOptions): UiNode;
 }
 
 export type HostErrorCode = ErrorCode;

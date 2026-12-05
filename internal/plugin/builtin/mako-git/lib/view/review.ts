@@ -2,7 +2,7 @@
 // viewed, the stack it is one of, and the review guide an agent wrote.
 
 import type { ForgeServiceViewResponse, GitFile, PanelState, ScopeContext, StackInfo, Tone, Translator, Ui, UiNode } from "../types.js";
-import type { Message, NodeOptions } from "@mako/plugin";
+import type { Message, RowOptions } from "@mako/plugin";
 import { checksLook, clip, stateLook } from "../forge.js";
 import { ago, shortHash } from "../i18n.js";
 import { isViewed } from "../review.js";
@@ -62,7 +62,7 @@ function take<T>(budget: ReturnType<typeof rowBudget>, list: T[]) {
 }
 
 function moreRow(ui: Ui, t: Translator, key: string, count: number, onTap: Message | null) {
-  const opts: NodeOptions = { key, size: "small" };
+  const opts: RowOptions = { key, size: "small" };
   if (onTap) opts.onTap = onTap;
   return ui.row([
     ui.text(t("{count} more files", { count }), { key: "label", size: "small", tone: "muted", grow: 1 }),
@@ -178,7 +178,7 @@ export function renderStack(s: PanelState, ui: Ui, ctx: ScopeContext, detail: Fo
     ];
     if (n === me) kids.push(ui.pill(t("This one"), { key: "me", variant: "soft", tone: "accent" }));
     if (roll) kids.push(ui.icon(roll.icon, { key: "checks", size: "small", tone: roll.tone as Tone, placeholder: roll.label }));
-    const opts: NodeOptions = { key: `st-${n}`, size: "small", gap: 8 };
+    const opts: RowOptions = { key: `st-${n}`, size: "small", gap: 8 };
     if (n !== me) opts.onTap = ["openItem", "pr", n];
     return ui.row(kids, opts);
   });

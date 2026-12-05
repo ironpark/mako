@@ -2352,5 +2352,14 @@ var catalogKo = gguii18n.Catalog{
 		"Waiting for authentication": "인증 대기 중",
 		"Waiting for your input":     "입력 대기 중",
 		"Working (%d%%)":             "작업 중 (%d%%)",
+
+		// Plugin UI blocks (blockview/rev70.go)
+		"Combobox":            "콤보박스",
+		"Copy log":            "로그 복사",
+		"Filter log":          "로그 필터",
+		"Filter log…":         "로그 필터…",
+		"No matching options": "일치하는 항목 없음",
+		"Search or choose…":   "검색 또는 선택…",
+		"Toggle options":      "옵션 열기/닫기",
 	},
 }

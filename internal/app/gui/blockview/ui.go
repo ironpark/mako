@@ -110,6 +110,7 @@ type treeView struct {
 	openSession func(string) // optional session-open callback override
 	form        *blockForm
 	menus       map[string]*protocol.UiNode // indexed variant=="context" menu nodes
+	shortcuts   []shortcutBinding           // indexed button/menu_item shortcuts
 	// animate eases in what is new to the tree since it was last drawn:
 	// the block's body sets it, a toolbar lifted out of it does not.
 	animate bool
@@ -127,6 +128,7 @@ func NewTreeView(host Host, block, scope string, form *Form, root *protocol.UiNo
 func newTreeView(host Host, block, scope string, form *blockForm, root *protocol.UiNode) *treeView {
 	v := &treeView{host: host, block: block, scope: scope, form: form}
 	v.indexMenus(root)
+	v.indexShortcuts(root)
 	return v
 }
 
@@ -152,7 +154,10 @@ func (v *treeView) SetOpenSession(fn func(string)) { v.openSession = fn }
 
 // Node draws a node of the tree; inLine says it is a row's child, where
 // text keeps to a line.
-func (v *treeView) Node(n *protocol.UiNode, inLine bool) ggui.Widget { return v.node(n, inLine) }
+// Node renders the tree rooted at n, wiring any indexed keyboard shortcuts.
+func (v *treeView) Node(n *protocol.UiNode, inLine bool) ggui.Widget {
+	return v.withShortcuts(v.node(n, inLine))
+}
 
 // NodeWith draws n; bare suppresses outer Tap/Drag/Drop/ContextMenu on n itself
 // while keeping descendants interactive.
@@ -288,6 +293,15 @@ func shallowCopyUiNode(n *protocol.UiNode, children []*protocol.UiNode) *protoco
 		CanvasPan:      n.GetCanvasPan(),
 		CanvasZoom:     n.GetCanvasZoom(),
 		TimelineLanes:  n.GetTimelineLanes(),
+		Tooltip:        n.GetTooltip(),
+		Description:    n.GetDescription(),
+		AutoFocus:      n.GetAutoFocus(),
+		Shortcut:       n.GetShortcut(),
+		DebounceMs:     n.GetDebounceMs(),
+		DragFile:       n.GetDragFile(),
+		LogLines:       n.GetLogLines(),
+		KvItems:        n.GetKvItems(),
+		TableRows:      n.GetTableRows(),
 	}
 }
 
@@ -447,20 +461,20 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 		out = v.maybeDragDrop(tappableWhen(appendBadges(txt, n.GetBadges()), n, isTap, tap), n, bare)
 	case "icon":
 		w := tappableWhen(pluginIcon(n.GetIcon()).Size(textSize(n.GetSize())+2).Color(toneColor(cmpTone(n.GetTone(), "muted"))), n, isTap, tap)
-		if ph := n.GetPlaceholder(); ph != "" && !bare {
-			w = ui.Tooltip(w, ph)
+		if tip := cmpTone(n.GetTooltip(), n.GetPlaceholder()); tip != "" && !bare {
+			w = ui.Tooltip(w, tip)
 		}
 		out = v.maybeDragDrop(w, n, bare)
 	case "pill":
 		w := tappableWhen(appendBadges(v.pillNode(n), n.GetBadges()), n, isTap, tap)
-		if ph := n.GetPlaceholder(); ph != "" && !bare {
-			w = ui.Tooltip(w, ph)
+		if tip := cmpTone(n.GetTooltip(), n.GetPlaceholder()); tip != "" && !bare {
+			w = ui.Tooltip(w, tip)
 		}
 		out = v.maybeDragDrop(w, n, bare)
 	case "chip":
 		w := tappableWhen(appendBadges(v.chipNode(n), n.GetBadges()), n, isTap, tap)
-		if ph := n.GetPlaceholder(); ph != "" && !bare {
-			w = ui.Tooltip(w, ph)
+		if tip := cmpTone(n.GetTooltip(), n.GetPlaceholder()); tip != "" && !bare {
+			w = ui.Tooltip(w, tip)
 		}
 		out = v.maybeDragDrop(w, n, bare)
 	case "button":
@@ -469,6 +483,12 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 		out = v.inputNode(n)
 	case "textarea":
 		out = v.textareaNode(n)
+	case "combobox":
+		out = v.comboboxNode(n, fullWidth)
+	case "log":
+		out = v.logNode(n)
+	case "kv":
+		out = v.kvNode(n)
 	case "toggle":
 		id := n.GetId()
 		field := v.form.field(id, strconv.FormatBool(n.GetChecked()))
@@ -517,6 +537,14 @@ func (v *treeView) nodeLayout(n *protocol.UiNode, inLine, bare, fullWidth bool) 
 	}
 	if bare {
 		return out
+	}
+	if tip := n.GetTooltip(); tip != "" {
+		switch n.GetKind() {
+		case "button", "icon", "pill", "chip":
+			// Already applied above with placeholder fallback.
+		default:
+			out = ui.Tooltip(out, tip)
+		}
 	}
 	return v.withContextMenu(out, n, "", "")
 }
@@ -1066,11 +1094,20 @@ func (v *treeView) buttonNode(n *protocol.UiNode, tap func(), bare, fullWidth bo
 		}
 	}
 
-	ph := n.GetPlaceholder()
-	name := cmpTone(text, cmpTone(ph, iconName))
-	var out ggui.Widget = b.Disabled(n.GetDisabled() || bare || !n.GetTap()).Name(name)
-	if ph != "" && !bare {
-		out = ui.Tooltip(out, ph)
+	tip := cmpTone(n.GetTooltip(), n.GetPlaceholder())
+	if sc := n.GetShortcut(); sc != "" {
+		hint := formatShortcutHint(sc)
+		if tip != "" {
+			tip = tip + " (" + hint + ")"
+		} else {
+			tip = hint
+		}
+	}
+	name := cmpTone(text, cmpTone(cmpTone(n.GetTooltip(), n.GetPlaceholder()), iconName))
+	interactive := n.GetTap() || n.GetDrag() != "" || n.GetDragFile() != ""
+	var out ggui.Widget = b.Disabled(n.GetDisabled() || bare || !interactive).Name(name)
+	if tip != "" && !bare {
+		out = ui.Tooltip(out, tip)
 	}
 	return v.maybeDragDrop(out, n, bare)
 }
@@ -1167,6 +1204,9 @@ func (v *treeView) menuItemWidget(c *protocol.UiNode, contextArg string) ggui.Wi
 		onTap = func() { v.send(id, protocol.UiTap, contextArg) }
 	}
 	it := ui.MenuItem(c.GetText(), onTap).Checked(c.GetChecked()).Disabled(c.GetDisabled())
+	if sc := c.GetShortcut(); sc != "" {
+		it = it.Shortcut(formatShortcutHint(sc))
+	}
 	if c.GetTone() == "danger" {
 		it = it.Destructive()
 	}
@@ -1204,7 +1244,13 @@ func (v *treeView) buildNativeMenuItems(children []*protocol.UiNode, contextArg 
 			if c.GetTap() && !c.GetDisabled() {
 				onTap = func() { v.send(id, protocol.UiTap, contextArg) }
 			}
-			it := ggui.MenuAction(c.GetText(), "", onTap).
+			chord := ""
+			if sc := c.GetShortcut(); sc != "" {
+				if ch, ok := parseShortcutChord(sc); ok {
+					chord = ch.String()
+				}
+			}
+			it := ggui.MenuAction(c.GetText(), chord, onTap).
 				BindChecked(ggui.Const(c.GetChecked())).
 				BindEnabled(ggui.Const(!c.GetDisabled()))
 			out = append(out, it)
@@ -1632,8 +1678,9 @@ func (v *treeView) treeItemNode(n *protocol.UiNode, depth int, bare bool) ggui.W
 // without adding card padding or framing around it.
 func (v *treeView) treeItemDragDrop(w ggui.Widget, n *protocol.UiNode) ggui.Widget {
 	drag := n.GetDrag()
+	dragFile := n.GetDragFile()
 	drop := n.GetDrop()
-	if drag == "" && !drop {
+	if drag == "" && dragFile == "" && !drop {
 		return w
 	}
 	id := n.GetId()
@@ -1666,6 +1713,8 @@ func (v *treeView) treeItemDragDrop(w ggui.Widget, n *protocol.UiNode) ggui.Widg
 	}
 	if drag != "" && !n.GetDisabled() {
 		w = widget.DragSource(w, blockDrag{Block: v.block, Node: id, Value: drag, Group: n.GetDragGroup()})
+	} else if dragFile != "" && !n.GetDisabled() {
+		w = widget.DragSource(w, ggui.FileDrag{Paths: []string{dragFile}})
 	}
 	return w
 }
@@ -1970,6 +2019,9 @@ func segment(w ggui.Widget) ggui.Widget {
 // Supports sortable headers (onChange + value "<col>:asc|desc") and
 // "compact"/"striped" variants (revision 49).
 func (v *treeView) tableNode(n *protocol.UiNode, bare bool) ggui.Widget {
+	if len(n.GetTableRows()) > 0 {
+		return v.dataTableNode(n, bare)
+	}
 	hdrs := n.GetLabels()
 	children := n.GetChildren()
 	numCols := len(hdrs)
@@ -2149,8 +2201,9 @@ func isContainerKind(kind string) bool {
 // zones while a dragged node of the same block hovers over them.
 func (v *treeView) dragDrop(w ggui.Widget, n *protocol.UiNode) ggui.Widget {
 	drag := n.GetDrag()
+	dragFile := n.GetDragFile()
 	drop := n.GetDrop()
-	if drag == "" && !drop {
+	if drag == "" && dragFile == "" && !drop {
 		return w
 	}
 	id := n.GetId()
@@ -2200,6 +2253,8 @@ func (v *treeView) dragDrop(w ggui.Widget, n *protocol.UiNode) ggui.Widget {
 	}
 	if drag != "" && !n.GetDisabled() {
 		w = widget.DragSource(w, blockDrag{Block: v.block, Node: id, Value: drag, Group: n.GetDragGroup()})
+	} else if dragFile != "" && !n.GetDisabled() {
+		w = widget.DragSource(w, ggui.FileDrag{Paths: []string{dragFile}})
 	}
 	return w
 }
@@ -2304,16 +2359,19 @@ func texts(n *protocol.UiNode) []string {
 type Form = blockForm
 
 type blockForm struct {
-	fields     map[string]*ggui.StateValue[string]
-	given      map[string]string // what the tree last gave each
-	drawn      map[string]bool   // the fields of the tree drawn last
-	locals     map[string]*ggui.StateValue[string]
-	localGiven map[string]string
-	graphs     map[string]*graphViewState
-	dags       map[string]*dagViewState
-	canvases   map[string]*canvasViewState
-	timelines  map[string]*timelineViewState
-	heatmapSel map[string]*[2]int
+	fields      map[string]*ggui.StateValue[string]
+	given       map[string]string // what the tree last gave each
+	drawn       map[string]bool   // the fields of the tree drawn last
+	locals      map[string]*ggui.StateValue[string]
+	localGiven  map[string]string
+	graphs      map[string]*graphViewState
+	dags        map[string]*dagViewState
+	canvases    map[string]*canvasViewState
+	timelines   map[string]*timelineViewState
+	heatmapSel  map[string]*[2]int
+	debounces   *debounceEntry
+	focusRefs   map[string]*ggui.FocusRef
+	autoFocused map[string]bool
 
 	// What moves across updates (motion.go): motions by key, the
 	// nodes drawn now and last time, and those coming in.
@@ -2362,6 +2420,7 @@ func (f *blockForm) Reset() { f.reset() }
 
 // reset clears all field and local UI state, used when a scoped block switches scope.
 func (f *blockForm) reset() {
+	f.cancelAllDebounces()
 	for _, st := range f.graphs {
 		st.close()
 	}
@@ -2376,6 +2435,8 @@ func (f *blockForm) reset() {
 	f.timelines = map[string]*timelineViewState{}
 	f.motions, f.seen, f.seenBefore, f.appearing = nil, nil, nil, nil
 	f.heatmapSel = map[string]*[2]int{}
+	f.focusRefs = nil
+	f.autoFocused = nil
 	if f.OnReset != nil {
 		f.OnReset()
 	}
@@ -2399,6 +2460,8 @@ func (f *blockForm) copyFrom(src *blockForm) {
 	f.canvases = src.canvases
 	f.timelines = src.timelines
 	f.heatmapSel = src.heatmapSel
+	f.focusRefs = src.focusRefs
+	f.autoFocused = src.autoFocused
 	if f.OnGraphState != nil {
 		for id, st := range f.graphs {
 			f.OnGraphState(id, st)

@@ -31,7 +31,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 69
+const Revision = 70
+
+// RevisionUiBlocksV2 extends plugin UI blocks with log, kv, combobox,
+// data-driven virtualized table rows, explicit tooltip/description,
+// auto_focus, shortcut, debounce_ms, and outbound drag_file.
+const RevisionUiBlocksV2 = 70
 
 // RevisionPluginInspection adds InspectPlugin and structured legacy API diagnostics.
 const RevisionPluginInspection = 69

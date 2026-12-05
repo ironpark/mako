@@ -57,6 +57,13 @@ public  final class UiNode extends
     graphLayout_ = "";
     canvasCommands_ = emptyProtobufList();
     timelineLanes_ = emptyProtobufList();
+    tooltip_ = "";
+    description_ = "";
+    shortcut_ = "";
+    dragFile_ = "";
+    logLines_ = emptyProtobufList();
+    kvItems_ = emptyProtobufList();
+    tableRows_ = emptyProtobufList();
   }
   public static final int ID_FIELD_NUMBER = 1;
   private java.lang.String id_;
@@ -3627,6 +3634,558 @@ public  final class UiNode extends
   private void removeTimelineLanes(int index) {
     ensureTimelineLanesIsMutable();
     timelineLanes_.remove(index);
+  }
+
+  public static final int TOOLTIP_FIELD_NUMBER = 56;
+  private java.lang.String tooltip_;
+  /**
+   * <pre>
+   * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+   * log_lines, kv_items, and table_rows extend the UI block vocabulary
+   * (revision 70).
+   * </pre>
+   *
+   * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+   * @return The tooltip.
+   */
+  @java.lang.Override
+  public java.lang.String getTooltip() {
+    return tooltip_;
+  }
+  /**
+   * <pre>
+   * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+   * log_lines, kv_items, and table_rows extend the UI block vocabulary
+   * (revision 70).
+   * </pre>
+   *
+   * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+   * @return The bytes for tooltip.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getTooltipBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(tooltip_);
+  }
+  /**
+   * <pre>
+   * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+   * log_lines, kv_items, and table_rows extend the UI block vocabulary
+   * (revision 70).
+   * </pre>
+   *
+   * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+   * @param value The tooltip to set.
+   */
+  private void setTooltip(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    tooltip_ = value;
+  }
+  /**
+   * <pre>
+   * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+   * log_lines, kv_items, and table_rows extend the UI block vocabulary
+   * (revision 70).
+   * </pre>
+   *
+   * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+   */
+  private void clearTooltip() {
+
+    tooltip_ = getDefaultInstance().getTooltip();
+  }
+  /**
+   * <pre>
+   * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+   * log_lines, kv_items, and table_rows extend the UI block vocabulary
+   * (revision 70).
+   * </pre>
+   *
+   * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+   * @param value The bytes for tooltip to set.
+   */
+  private void setTooltipBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    tooltip_ = value.toStringUtf8();
+
+  }
+
+  public static final int DESCRIPTION_FIELD_NUMBER = 57;
+  private java.lang.String description_;
+  /**
+   * <code>string description = 57 [json_name = "description"];</code>
+   * @return The description.
+   */
+  @java.lang.Override
+  public java.lang.String getDescription() {
+    return description_;
+  }
+  /**
+   * <code>string description = 57 [json_name = "description"];</code>
+   * @return The bytes for description.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDescriptionBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(description_);
+  }
+  /**
+   * <code>string description = 57 [json_name = "description"];</code>
+   * @param value The description to set.
+   */
+  private void setDescription(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    description_ = value;
+  }
+  /**
+   * <code>string description = 57 [json_name = "description"];</code>
+   */
+  private void clearDescription() {
+
+    description_ = getDefaultInstance().getDescription();
+  }
+  /**
+   * <code>string description = 57 [json_name = "description"];</code>
+   * @param value The bytes for description to set.
+   */
+  private void setDescriptionBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    description_ = value.toStringUtf8();
+
+  }
+
+  public static final int AUTO_FOCUS_FIELD_NUMBER = 58;
+  private boolean autoFocus_;
+  /**
+   * <code>bool auto_focus = 58 [json_name = "autoFocus"];</code>
+   * @return The autoFocus.
+   */
+  @java.lang.Override
+  public boolean getAutoFocus() {
+    return autoFocus_;
+  }
+  /**
+   * <code>bool auto_focus = 58 [json_name = "autoFocus"];</code>
+   * @param value The autoFocus to set.
+   */
+  private void setAutoFocus(boolean value) {
+    
+    autoFocus_ = value;
+  }
+  /**
+   * <code>bool auto_focus = 58 [json_name = "autoFocus"];</code>
+   */
+  private void clearAutoFocus() {
+
+    autoFocus_ = false;
+  }
+
+  public static final int SHORTCUT_FIELD_NUMBER = 59;
+  private java.lang.String shortcut_;
+  /**
+   * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+   * @return The shortcut.
+   */
+  @java.lang.Override
+  public java.lang.String getShortcut() {
+    return shortcut_;
+  }
+  /**
+   * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+   * @return The bytes for shortcut.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getShortcutBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(shortcut_);
+  }
+  /**
+   * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+   * @param value The shortcut to set.
+   */
+  private void setShortcut(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    shortcut_ = value;
+  }
+  /**
+   * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+   */
+  private void clearShortcut() {
+
+    shortcut_ = getDefaultInstance().getShortcut();
+  }
+  /**
+   * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+   * @param value The bytes for shortcut to set.
+   */
+  private void setShortcutBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    shortcut_ = value.toStringUtf8();
+
+  }
+
+  public static final int DEBOUNCE_MS_FIELD_NUMBER = 60;
+  private int debounceMs_;
+  /**
+   * <code>int32 debounce_ms = 60 [json_name = "debounceMs"];</code>
+   * @return The debounceMs.
+   */
+  @java.lang.Override
+  public int getDebounceMs() {
+    return debounceMs_;
+  }
+  /**
+   * <code>int32 debounce_ms = 60 [json_name = "debounceMs"];</code>
+   * @param value The debounceMs to set.
+   */
+  private void setDebounceMs(int value) {
+    
+    debounceMs_ = value;
+  }
+  /**
+   * <code>int32 debounce_ms = 60 [json_name = "debounceMs"];</code>
+   */
+  private void clearDebounceMs() {
+
+    debounceMs_ = 0;
+  }
+
+  public static final int DRAG_FILE_FIELD_NUMBER = 61;
+  private java.lang.String dragFile_;
+  /**
+   * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+   * @return The dragFile.
+   */
+  @java.lang.Override
+  public java.lang.String getDragFile() {
+    return dragFile_;
+  }
+  /**
+   * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+   * @return The bytes for dragFile.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getDragFileBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(dragFile_);
+  }
+  /**
+   * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+   * @param value The dragFile to set.
+   */
+  private void setDragFile(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    dragFile_ = value;
+  }
+  /**
+   * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+   */
+  private void clearDragFile() {
+
+    dragFile_ = getDefaultInstance().getDragFile();
+  }
+  /**
+   * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+   * @param value The bytes for dragFile to set.
+   */
+  private void setDragFileBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    dragFile_ = value.toStringUtf8();
+
+  }
+
+  public static final int LOG_LINES_FIELD_NUMBER = 62;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.UiLogLine> logLines_;
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.UiLogLine> getLogLinesList() {
+    return logLines_;
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.UiLogLineOrBuilder> 
+      getLogLinesOrBuilderList() {
+    return logLines_;
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  @java.lang.Override
+  public int getLogLinesCount() {
+    return logLines_.size();
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.UiLogLine getLogLines(int index) {
+    return logLines_.get(index);
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  public dev.ironpark.mako.v2.UiLogLineOrBuilder getLogLinesOrBuilder(
+      int index) {
+    return logLines_.get(index);
+  }
+  private void ensureLogLinesIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.UiLogLine> tmp = logLines_;
+    if (!tmp.isModifiable()) {
+      logLines_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  private void setLogLines(
+      int index, dev.ironpark.mako.v2.UiLogLine value) {
+    java.util.Objects.requireNonNull(value);
+    ensureLogLinesIsMutable();
+    logLines_.set(index, value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  private void addLogLines(dev.ironpark.mako.v2.UiLogLine value) {
+    java.util.Objects.requireNonNull(value);
+    ensureLogLinesIsMutable();
+    logLines_.add(value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  private void addLogLines(
+      int index, dev.ironpark.mako.v2.UiLogLine value) {
+    java.util.Objects.requireNonNull(value);
+    ensureLogLinesIsMutable();
+    logLines_.add(index, value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  private void addAllLogLines(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.UiLogLine> values) {
+    ensureLogLinesIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, logLines_);
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  private void clearLogLines() {
+    logLines_ = emptyProtobufList();
+  }
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  private void removeLogLines(int index) {
+    ensureLogLinesIsMutable();
+    logLines_.remove(index);
+  }
+
+  public static final int KV_ITEMS_FIELD_NUMBER = 63;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.UiKVItem> kvItems_;
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.UiKVItem> getKvItemsList() {
+    return kvItems_;
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.UiKVItemOrBuilder> 
+      getKvItemsOrBuilderList() {
+    return kvItems_;
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  @java.lang.Override
+  public int getKvItemsCount() {
+    return kvItems_.size();
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.UiKVItem getKvItems(int index) {
+    return kvItems_.get(index);
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  public dev.ironpark.mako.v2.UiKVItemOrBuilder getKvItemsOrBuilder(
+      int index) {
+    return kvItems_.get(index);
+  }
+  private void ensureKvItemsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.UiKVItem> tmp = kvItems_;
+    if (!tmp.isModifiable()) {
+      kvItems_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  private void setKvItems(
+      int index, dev.ironpark.mako.v2.UiKVItem value) {
+    java.util.Objects.requireNonNull(value);
+    ensureKvItemsIsMutable();
+    kvItems_.set(index, value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  private void addKvItems(dev.ironpark.mako.v2.UiKVItem value) {
+    java.util.Objects.requireNonNull(value);
+    ensureKvItemsIsMutable();
+    kvItems_.add(value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  private void addKvItems(
+      int index, dev.ironpark.mako.v2.UiKVItem value) {
+    java.util.Objects.requireNonNull(value);
+    ensureKvItemsIsMutable();
+    kvItems_.add(index, value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  private void addAllKvItems(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.UiKVItem> values) {
+    ensureKvItemsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, kvItems_);
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  private void clearKvItems() {
+    kvItems_ = emptyProtobufList();
+  }
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  private void removeKvItems(int index) {
+    ensureKvItemsIsMutable();
+    kvItems_.remove(index);
+  }
+
+  public static final int TABLE_ROWS_FIELD_NUMBER = 64;
+  private com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.UiTableRow> tableRows_;
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  @java.lang.Override
+  public java.util.List<dev.ironpark.mako.v2.UiTableRow> getTableRowsList() {
+    return tableRows_;
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  public java.util.List<? extends dev.ironpark.mako.v2.UiTableRowOrBuilder> 
+      getTableRowsOrBuilderList() {
+    return tableRows_;
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  @java.lang.Override
+  public int getTableRowsCount() {
+    return tableRows_.size();
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.UiTableRow getTableRows(int index) {
+    return tableRows_.get(index);
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  public dev.ironpark.mako.v2.UiTableRowOrBuilder getTableRowsOrBuilder(
+      int index) {
+    return tableRows_.get(index);
+  }
+  private void ensureTableRowsIsMutable() {
+    com.google.protobuf.Internal.ProtobufList<dev.ironpark.mako.v2.UiTableRow> tmp = tableRows_;
+    if (!tmp.isModifiable()) {
+      tableRows_ =
+          com.google.protobuf.GeneratedMessageLite.mutableCopy(tmp);
+     }
+  }
+
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  private void setTableRows(
+      int index, dev.ironpark.mako.v2.UiTableRow value) {
+    java.util.Objects.requireNonNull(value);
+    ensureTableRowsIsMutable();
+    tableRows_.set(index, value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  private void addTableRows(dev.ironpark.mako.v2.UiTableRow value) {
+    java.util.Objects.requireNonNull(value);
+    ensureTableRowsIsMutable();
+    tableRows_.add(value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  private void addTableRows(
+      int index, dev.ironpark.mako.v2.UiTableRow value) {
+    java.util.Objects.requireNonNull(value);
+    ensureTableRowsIsMutable();
+    tableRows_.add(index, value);
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  private void addAllTableRows(
+      java.lang.Iterable<? extends dev.ironpark.mako.v2.UiTableRow> values) {
+    ensureTableRowsIsMutable();
+    com.google.protobuf.AbstractMessageLite.addAll(
+        values, tableRows_);
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  private void clearTableRows() {
+    tableRows_ = emptyProtobufList();
+  }
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  private void removeTableRows(int index) {
+    ensureTableRowsIsMutable();
+    tableRows_.remove(index);
   }
 
   public static dev.ironpark.mako.v2.UiNode parseFrom(
@@ -7485,6 +8044,594 @@ public  final class UiNode extends
       return this;
     }
 
+    /**
+     * <pre>
+     * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+     * log_lines, kv_items, and table_rows extend the UI block vocabulary
+     * (revision 70).
+     * </pre>
+     *
+     * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+     * @return The tooltip.
+     */
+    @java.lang.Override
+    public java.lang.String getTooltip() {
+      return instance.getTooltip();
+    }
+    /**
+     * <pre>
+     * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+     * log_lines, kv_items, and table_rows extend the UI block vocabulary
+     * (revision 70).
+     * </pre>
+     *
+     * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+     * @return The bytes for tooltip.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getTooltipBytes() {
+      return instance.getTooltipBytes();
+    }
+    /**
+     * <pre>
+     * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+     * log_lines, kv_items, and table_rows extend the UI block vocabulary
+     * (revision 70).
+     * </pre>
+     *
+     * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+     * @param value The tooltip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTooltip(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setTooltip(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+     * log_lines, kv_items, and table_rows extend the UI block vocabulary
+     * (revision 70).
+     * </pre>
+     *
+     * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTooltip() {
+      copyOnWrite();
+      instance.clearTooltip();
+      return this;
+    }
+    /**
+     * <pre>
+     * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+     * log_lines, kv_items, and table_rows extend the UI block vocabulary
+     * (revision 70).
+     * </pre>
+     *
+     * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+     * @param value The bytes for tooltip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTooltipBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setTooltipBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>string description = 57 [json_name = "description"];</code>
+     * @return The description.
+     */
+    @java.lang.Override
+    public java.lang.String getDescription() {
+      return instance.getDescription();
+    }
+    /**
+     * <code>string description = 57 [json_name = "description"];</code>
+     * @return The bytes for description.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getDescriptionBytes() {
+      return instance.getDescriptionBytes();
+    }
+    /**
+     * <code>string description = 57 [json_name = "description"];</code>
+     * @param value The description to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDescription(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setDescription(value);
+      return this;
+    }
+    /**
+     * <code>string description = 57 [json_name = "description"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDescription() {
+      copyOnWrite();
+      instance.clearDescription();
+      return this;
+    }
+    /**
+     * <code>string description = 57 [json_name = "description"];</code>
+     * @param value The bytes for description to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDescriptionBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setDescriptionBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>bool auto_focus = 58 [json_name = "autoFocus"];</code>
+     * @return The autoFocus.
+     */
+    @java.lang.Override
+    public boolean getAutoFocus() {
+      return instance.getAutoFocus();
+    }
+    /**
+     * <code>bool auto_focus = 58 [json_name = "autoFocus"];</code>
+     * @param value The autoFocus to set.
+     * @return This builder for chaining.
+     */
+    public Builder setAutoFocus(boolean value) {
+      copyOnWrite();
+      instance.setAutoFocus(value);
+      return this;
+    }
+    /**
+     * <code>bool auto_focus = 58 [json_name = "autoFocus"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearAutoFocus() {
+      copyOnWrite();
+      instance.clearAutoFocus();
+      return this;
+    }
+
+    /**
+     * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+     * @return The shortcut.
+     */
+    @java.lang.Override
+    public java.lang.String getShortcut() {
+      return instance.getShortcut();
+    }
+    /**
+     * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+     * @return The bytes for shortcut.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getShortcutBytes() {
+      return instance.getShortcutBytes();
+    }
+    /**
+     * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+     * @param value The shortcut to set.
+     * @return This builder for chaining.
+     */
+    public Builder setShortcut(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setShortcut(value);
+      return this;
+    }
+    /**
+     * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearShortcut() {
+      copyOnWrite();
+      instance.clearShortcut();
+      return this;
+    }
+    /**
+     * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+     * @param value The bytes for shortcut to set.
+     * @return This builder for chaining.
+     */
+    public Builder setShortcutBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setShortcutBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>int32 debounce_ms = 60 [json_name = "debounceMs"];</code>
+     * @return The debounceMs.
+     */
+    @java.lang.Override
+    public int getDebounceMs() {
+      return instance.getDebounceMs();
+    }
+    /**
+     * <code>int32 debounce_ms = 60 [json_name = "debounceMs"];</code>
+     * @param value The debounceMs to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDebounceMs(int value) {
+      copyOnWrite();
+      instance.setDebounceMs(value);
+      return this;
+    }
+    /**
+     * <code>int32 debounce_ms = 60 [json_name = "debounceMs"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDebounceMs() {
+      copyOnWrite();
+      instance.clearDebounceMs();
+      return this;
+    }
+
+    /**
+     * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+     * @return The dragFile.
+     */
+    @java.lang.Override
+    public java.lang.String getDragFile() {
+      return instance.getDragFile();
+    }
+    /**
+     * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+     * @return The bytes for dragFile.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getDragFileBytes() {
+      return instance.getDragFileBytes();
+    }
+    /**
+     * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+     * @param value The dragFile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDragFile(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setDragFile(value);
+      return this;
+    }
+    /**
+     * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearDragFile() {
+      copyOnWrite();
+      instance.clearDragFile();
+      return this;
+    }
+    /**
+     * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+     * @param value The bytes for dragFile to set.
+     * @return This builder for chaining.
+     */
+    public Builder setDragFileBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setDragFileBytes(value);
+      return this;
+    }
+
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.UiLogLine> getLogLinesList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getLogLinesList());
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    @java.lang.Override
+    public int getLogLinesCount() {
+      return instance.getLogLinesCount();
+    }/**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.UiLogLine getLogLines(int index) {
+      return instance.getLogLines(index);
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder setLogLines(
+        int index, dev.ironpark.mako.v2.UiLogLine value) {
+      copyOnWrite();
+      instance.setLogLines(index, value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder setLogLines(
+        int index, dev.ironpark.mako.v2.UiLogLine.Builder builderForValue) {
+      copyOnWrite();
+      instance.setLogLines(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder addLogLines(dev.ironpark.mako.v2.UiLogLine value) {
+      copyOnWrite();
+      instance.addLogLines(value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder addLogLines(
+        int index, dev.ironpark.mako.v2.UiLogLine value) {
+      copyOnWrite();
+      instance.addLogLines(index, value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder addLogLines(
+        dev.ironpark.mako.v2.UiLogLine.Builder builderForValue) {
+      copyOnWrite();
+      instance.addLogLines(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder addLogLines(
+        int index, dev.ironpark.mako.v2.UiLogLine.Builder builderForValue) {
+      copyOnWrite();
+      instance.addLogLines(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder addAllLogLines(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.UiLogLine> values) {
+      copyOnWrite();
+      instance.addAllLogLines(values);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder clearLogLines() {
+      copyOnWrite();
+      instance.clearLogLines();
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+     */
+    public Builder removeLogLines(int index) {
+      copyOnWrite();
+      instance.removeLogLines(index);
+      return this;
+    }
+
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.UiKVItem> getKvItemsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getKvItemsList());
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    @java.lang.Override
+    public int getKvItemsCount() {
+      return instance.getKvItemsCount();
+    }/**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.UiKVItem getKvItems(int index) {
+      return instance.getKvItems(index);
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder setKvItems(
+        int index, dev.ironpark.mako.v2.UiKVItem value) {
+      copyOnWrite();
+      instance.setKvItems(index, value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder setKvItems(
+        int index, dev.ironpark.mako.v2.UiKVItem.Builder builderForValue) {
+      copyOnWrite();
+      instance.setKvItems(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder addKvItems(dev.ironpark.mako.v2.UiKVItem value) {
+      copyOnWrite();
+      instance.addKvItems(value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder addKvItems(
+        int index, dev.ironpark.mako.v2.UiKVItem value) {
+      copyOnWrite();
+      instance.addKvItems(index, value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder addKvItems(
+        dev.ironpark.mako.v2.UiKVItem.Builder builderForValue) {
+      copyOnWrite();
+      instance.addKvItems(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder addKvItems(
+        int index, dev.ironpark.mako.v2.UiKVItem.Builder builderForValue) {
+      copyOnWrite();
+      instance.addKvItems(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder addAllKvItems(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.UiKVItem> values) {
+      copyOnWrite();
+      instance.addAllKvItems(values);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder clearKvItems() {
+      copyOnWrite();
+      instance.clearKvItems();
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+     */
+    public Builder removeKvItems(int index) {
+      copyOnWrite();
+      instance.removeKvItems(index);
+      return this;
+    }
+
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    @java.lang.Override
+    public java.util.List<dev.ironpark.mako.v2.UiTableRow> getTableRowsList() {
+      return java.util.Collections.unmodifiableList(
+          instance.getTableRowsList());
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    @java.lang.Override
+    public int getTableRowsCount() {
+      return instance.getTableRowsCount();
+    }/**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.UiTableRow getTableRows(int index) {
+      return instance.getTableRows(index);
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder setTableRows(
+        int index, dev.ironpark.mako.v2.UiTableRow value) {
+      copyOnWrite();
+      instance.setTableRows(index, value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder setTableRows(
+        int index, dev.ironpark.mako.v2.UiTableRow.Builder builderForValue) {
+      copyOnWrite();
+      instance.setTableRows(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder addTableRows(dev.ironpark.mako.v2.UiTableRow value) {
+      copyOnWrite();
+      instance.addTableRows(value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder addTableRows(
+        int index, dev.ironpark.mako.v2.UiTableRow value) {
+      copyOnWrite();
+      instance.addTableRows(index, value);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder addTableRows(
+        dev.ironpark.mako.v2.UiTableRow.Builder builderForValue) {
+      copyOnWrite();
+      instance.addTableRows(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder addTableRows(
+        int index, dev.ironpark.mako.v2.UiTableRow.Builder builderForValue) {
+      copyOnWrite();
+      instance.addTableRows(index,
+          builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder addAllTableRows(
+        java.lang.Iterable<? extends dev.ironpark.mako.v2.UiTableRow> values) {
+      copyOnWrite();
+      instance.addAllTableRows(values);
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder clearTableRows() {
+      copyOnWrite();
+      instance.clearTableRows();
+      return this;
+    }
+    /**
+     * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+     */
+    public Builder removeTableRows(int index) {
+      copyOnWrite();
+      instance.removeTableRows(index);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.UiNode)
   }
   @java.lang.Override
@@ -7565,15 +8712,28 @@ public  final class UiNode extends
             "canvasZoom_",
             "timelineLanes_",
             dev.ironpark.mako.v2.UiTimelineLane.class,
+            "tooltip_",
+            "description_",
+            "autoFocus_",
+            "shortcut_",
+            "debounceMs_",
+            "dragFile_",
+            "logLines_",
+            dev.ironpark.mako.v2.UiLogLine.class,
+            "kvItems_",
+            dev.ironpark.mako.v2.UiKVItem.class,
+            "tableRows_",
+            dev.ironpark.mako.v2.UiTableRow.class,
           };
           java.lang.String info =
-              "\u00007\u0000\u0000\u000177\u0000\f\u0000\u0001\u0208\u0002\u0208\u0003\u0208\u0004" +
-              "\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u0007\n\u021a\u000b\u0000\f" +
-              "\u0208\r\u0007\u000e\u0000\u000f\u0000\u0010\u0007\u0011\u0007\u0012\u001b\u0013" +
+              "\u0000@\u0000\u0000\u0001@@\u0000\u000f\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u0208\u0007\u0208\b\u0208\t\u0007\n\u021a\u000b\u0000" +
+              "\f\u0208\r\u0007\u000e\u0000\u000f\u0000\u0010\u0007\u0011\u0007\u0012\u001b\u0013" +
               "\u0208\u0014\u001b\u0015\u021a\u0016\u0208\u0017\u0007\u0018\u0208\u0019\u021a\u001a" +
               "\u0208\u001b\u0000\u001c\u0208\u001d\u0004\u001e\u0000\u001f\u0007 \u001b!\u001b" +
               "\"\u001b#\u0208$\u0007%\u0208&\u0208\'\u001b(\u0208)\u0000*\u0000+\u0000,\u001b-" +
-              "\u0208.\u0208/\u02080\u00071\u00072\u001b3\u00004\u00005\u00076\u00077\u001b";
+              "\u0208.\u0208/\u02080\u00071\u00072\u001b3\u00004\u00005\u00076\u00077\u001b8\u0208" +
+              "9\u0208:\u0007;\u0208<\u0004=\u0208>\u001b?\u001b@\u001b";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

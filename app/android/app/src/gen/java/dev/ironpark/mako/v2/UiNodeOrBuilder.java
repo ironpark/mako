@@ -909,4 +909,118 @@ public interface UiNodeOrBuilder extends
    * <code>repeated .mako.v2.UiTimelineLane timeline_lanes = 55 [json_name = "timelineLanes"];</code>
    */
   int getTimelineLanesCount();
+
+  /**
+   * <pre>
+   * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+   * log_lines, kv_items, and table_rows extend the UI block vocabulary
+   * (revision 70).
+   * </pre>
+   *
+   * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+   * @return The tooltip.
+   */
+  java.lang.String getTooltip();
+  /**
+   * <pre>
+   * tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+   * log_lines, kv_items, and table_rows extend the UI block vocabulary
+   * (revision 70).
+   * </pre>
+   *
+   * <code>string tooltip = 56 [json_name = "tooltip"];</code>
+   * @return The bytes for tooltip.
+   */
+  com.google.protobuf.ByteString
+      getTooltipBytes();
+
+  /**
+   * <code>string description = 57 [json_name = "description"];</code>
+   * @return The description.
+   */
+  java.lang.String getDescription();
+  /**
+   * <code>string description = 57 [json_name = "description"];</code>
+   * @return The bytes for description.
+   */
+  com.google.protobuf.ByteString
+      getDescriptionBytes();
+
+  /**
+   * <code>bool auto_focus = 58 [json_name = "autoFocus"];</code>
+   * @return The autoFocus.
+   */
+  boolean getAutoFocus();
+
+  /**
+   * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+   * @return The shortcut.
+   */
+  java.lang.String getShortcut();
+  /**
+   * <code>string shortcut = 59 [json_name = "shortcut"];</code>
+   * @return The bytes for shortcut.
+   */
+  com.google.protobuf.ByteString
+      getShortcutBytes();
+
+  /**
+   * <code>int32 debounce_ms = 60 [json_name = "debounceMs"];</code>
+   * @return The debounceMs.
+   */
+  int getDebounceMs();
+
+  /**
+   * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+   * @return The dragFile.
+   */
+  java.lang.String getDragFile();
+  /**
+   * <code>string drag_file = 61 [json_name = "dragFile"];</code>
+   * @return The bytes for dragFile.
+   */
+  com.google.protobuf.ByteString
+      getDragFileBytes();
+
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.UiLogLine> 
+      getLogLinesList();
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  dev.ironpark.mako.v2.UiLogLine getLogLines(int index);
+  /**
+   * <code>repeated .mako.v2.UiLogLine log_lines = 62 [json_name = "logLines"];</code>
+   */
+  int getLogLinesCount();
+
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.UiKVItem> 
+      getKvItemsList();
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  dev.ironpark.mako.v2.UiKVItem getKvItems(int index);
+  /**
+   * <code>repeated .mako.v2.UiKVItem kv_items = 63 [json_name = "kvItems"];</code>
+   */
+  int getKvItemsCount();
+
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  java.util.List<dev.ironpark.mako.v2.UiTableRow> 
+      getTableRowsList();
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  dev.ironpark.mako.v2.UiTableRow getTableRows(int index);
+  /**
+   * <code>repeated .mako.v2.UiTableRow table_rows = 64 [json_name = "tableRows"];</code>
+   */
+  int getTableRowsCount();
 }

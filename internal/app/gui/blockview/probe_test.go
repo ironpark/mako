@@ -27,7 +27,7 @@ func NewUiTreeProbe(tree *protocol.UiNode, onEvent func(id, kind, value string),
 			return ggui.Widget(v.node(&protocol.UiNode{Kind: "column"}, false))
 		}
 		return probeTreeRoot{
-			child: v.node(tree, false),
+			child: v.Node(tree, false),
 			fill:  tree.GetFill(),
 		}
 	}, size)

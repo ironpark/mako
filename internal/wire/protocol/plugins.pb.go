@@ -2566,8 +2566,20 @@ type UiNode struct {
 	CanvasPan      bool               `protobuf:"varint,53,opt,name=canvas_pan,json=canvasPan,proto3" json:"canvas_pan,omitempty"`
 	CanvasZoom     bool               `protobuf:"varint,54,opt,name=canvas_zoom,json=canvasZoom,proto3" json:"canvas_zoom,omitempty"`
 	TimelineLanes  []*UiTimelineLane  `protobuf:"bytes,55,rep,name=timeline_lanes,json=timelineLanes,proto3" json:"timeline_lanes,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// tooltip, description, auto_focus, shortcut, debounce_ms, drag_file,
+	// log_lines, kv_items, and table_rows extend the UI block vocabulary
+	// (revision 70).
+	Tooltip       string        `protobuf:"bytes,56,opt,name=tooltip,proto3" json:"tooltip,omitempty"`
+	Description   string        `protobuf:"bytes,57,opt,name=description,proto3" json:"description,omitempty"`
+	AutoFocus     bool          `protobuf:"varint,58,opt,name=auto_focus,json=autoFocus,proto3" json:"auto_focus,omitempty"`
+	Shortcut      string        `protobuf:"bytes,59,opt,name=shortcut,proto3" json:"shortcut,omitempty"`
+	DebounceMs    int32         `protobuf:"varint,60,opt,name=debounce_ms,json=debounceMs,proto3" json:"debounce_ms,omitempty"`
+	DragFile      string        `protobuf:"bytes,61,opt,name=drag_file,json=dragFile,proto3" json:"drag_file,omitempty"`
+	LogLines      []*UiLogLine  `protobuf:"bytes,62,rep,name=log_lines,json=logLines,proto3" json:"log_lines,omitempty"`
+	KvItems       []*UiKVItem   `protobuf:"bytes,63,rep,name=kv_items,json=kvItems,proto3" json:"kv_items,omitempty"`
+	TableRows     []*UiTableRow `protobuf:"bytes,64,rep,name=table_rows,json=tableRows,proto3" json:"table_rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *UiNode) Reset() {
@@ -2981,6 +2993,69 @@ func (x *UiNode) GetCanvasZoom() bool {
 func (x *UiNode) GetTimelineLanes() []*UiTimelineLane {
 	if x != nil {
 		return x.TimelineLanes
+	}
+	return nil
+}
+
+func (x *UiNode) GetTooltip() string {
+	if x != nil {
+		return x.Tooltip
+	}
+	return ""
+}
+
+func (x *UiNode) GetDescription() string {
+	if x != nil {
+		return x.Description
+	}
+	return ""
+}
+
+func (x *UiNode) GetAutoFocus() bool {
+	if x != nil {
+		return x.AutoFocus
+	}
+	return false
+}
+
+func (x *UiNode) GetShortcut() string {
+	if x != nil {
+		return x.Shortcut
+	}
+	return ""
+}
+
+func (x *UiNode) GetDebounceMs() int32 {
+	if x != nil {
+		return x.DebounceMs
+	}
+	return 0
+}
+
+func (x *UiNode) GetDragFile() string {
+	if x != nil {
+		return x.DragFile
+	}
+	return ""
+}
+
+func (x *UiNode) GetLogLines() []*UiLogLine {
+	if x != nil {
+		return x.LogLines
+	}
+	return nil
+}
+
+func (x *UiNode) GetKvItems() []*UiKVItem {
+	if x != nil {
+		return x.KvItems
+	}
+	return nil
+}
+
+func (x *UiNode) GetTableRows() []*UiTableRow {
+	if x != nil {
+		return x.TableRows
 	}
 	return nil
 }
@@ -3942,6 +4017,237 @@ func (x *UiRow) GetMetaBadges() []*UiBadge {
 	return nil
 }
 
+// UiLogLine is one virtualized rich-text line inside a log node (revision 70).
+type UiLogLine struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Text          string                 `protobuf:"bytes,2,opt,name=text,proto3" json:"text,omitempty"`
+	Tone          string                 `protobuf:"bytes,3,opt,name=tone,proto3" json:"tone,omitempty"`
+	Prefix        string                 `protobuf:"bytes,4,opt,name=prefix,proto3" json:"prefix,omitempty"`
+	Ts            string                 `protobuf:"bytes,5,opt,name=ts,proto3" json:"ts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UiLogLine) Reset() {
+	*x = UiLogLine{}
+	mi := &file_mako_v2_plugins_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UiLogLine) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UiLogLine) ProtoMessage() {}
+
+func (x *UiLogLine) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_plugins_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UiLogLine.ProtoReflect.Descriptor instead.
+func (*UiLogLine) Descriptor() ([]byte, []int) {
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *UiLogLine) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UiLogLine) GetText() string {
+	if x != nil {
+		return x.Text
+	}
+	return ""
+}
+
+func (x *UiLogLine) GetTone() string {
+	if x != nil {
+		return x.Tone
+	}
+	return ""
+}
+
+func (x *UiLogLine) GetPrefix() string {
+	if x != nil {
+		return x.Prefix
+	}
+	return ""
+}
+
+func (x *UiLogLine) GetTs() string {
+	if x != nil {
+		return x.Ts
+	}
+	return ""
+}
+
+// UiKVItem is one key-value metadata row inside a kv node (revision 70).
+type UiKVItem struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	Value         string                 `protobuf:"bytes,2,opt,name=value,proto3" json:"value,omitempty"`
+	Tone          string                 `protobuf:"bytes,3,opt,name=tone,proto3" json:"tone,omitempty"`
+	Icon          string                 `protobuf:"bytes,4,opt,name=icon,proto3" json:"icon,omitempty"`
+	Mono          bool                   `protobuf:"varint,5,opt,name=mono,proto3" json:"mono,omitempty"`
+	Copyable      bool                   `protobuf:"varint,6,opt,name=copyable,proto3" json:"copyable,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UiKVItem) Reset() {
+	*x = UiKVItem{}
+	mi := &file_mako_v2_plugins_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UiKVItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UiKVItem) ProtoMessage() {}
+
+func (x *UiKVItem) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_plugins_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UiKVItem.ProtoReflect.Descriptor instead.
+func (*UiKVItem) Descriptor() ([]byte, []int) {
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *UiKVItem) GetKey() string {
+	if x != nil {
+		return x.Key
+	}
+	return ""
+}
+
+func (x *UiKVItem) GetValue() string {
+	if x != nil {
+		return x.Value
+	}
+	return ""
+}
+
+func (x *UiKVItem) GetTone() string {
+	if x != nil {
+		return x.Tone
+	}
+	return ""
+}
+
+func (x *UiKVItem) GetIcon() string {
+	if x != nil {
+		return x.Icon
+	}
+	return ""
+}
+
+func (x *UiKVItem) GetMono() bool {
+	if x != nil {
+		return x.Mono
+	}
+	return false
+}
+
+func (x *UiKVItem) GetCopyable() bool {
+	if x != nil {
+		return x.Copyable
+	}
+	return false
+}
+
+// UiTableRow is one virtualized data-driven row of a table node (revision 70).
+type UiTableRow struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Cells         []string               `protobuf:"bytes,2,rep,name=cells,proto3" json:"cells,omitempty"`
+	Tone          string                 `protobuf:"bytes,3,opt,name=tone,proto3" json:"tone,omitempty"`
+	Badges        []*UiBadge             `protobuf:"bytes,4,rep,name=badges,proto3" json:"badges,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UiTableRow) Reset() {
+	*x = UiTableRow{}
+	mi := &file_mako_v2_plugins_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UiTableRow) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UiTableRow) ProtoMessage() {}
+
+func (x *UiTableRow) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_plugins_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UiTableRow.ProtoReflect.Descriptor instead.
+func (*UiTableRow) Descriptor() ([]byte, []int) {
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *UiTableRow) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *UiTableRow) GetCells() []string {
+	if x != nil {
+		return x.Cells
+	}
+	return nil
+}
+
+func (x *UiTableRow) GetTone() string {
+	if x != nil {
+		return x.Tone
+	}
+	return ""
+}
+
+func (x *UiTableRow) GetBadges() []*UiBadge {
+	if x != nil {
+		return x.Badges
+	}
+	return nil
+}
+
 // UiOp is a change of a tree. op "replace" puts node in place of the node
 // of id; "update" sets the fields of the node of id to node's, its
 // children kept; "insert" puts node in as parent's index-th child;
@@ -3960,7 +4266,7 @@ type UiOp struct {
 
 func (x *UiOp) Reset() {
 	*x = UiOp{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[33]
+	mi := &file_mako_v2_plugins_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3972,7 +4278,7 @@ func (x *UiOp) String() string {
 func (*UiOp) ProtoMessage() {}
 
 func (x *UiOp) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[33]
+	mi := &file_mako_v2_plugins_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3985,7 +4291,7 @@ func (x *UiOp) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UiOp.ProtoReflect.Descriptor instead.
 func (*UiOp) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{33}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *UiOp) GetOp() string {
@@ -4037,7 +4343,7 @@ type ListAgentBlocks struct {
 
 func (x *ListAgentBlocks) Reset() {
 	*x = ListAgentBlocks{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[34]
+	mi := &file_mako_v2_plugins_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4049,7 +4355,7 @@ func (x *ListAgentBlocks) String() string {
 func (*ListAgentBlocks) ProtoMessage() {}
 
 func (x *ListAgentBlocks) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[34]
+	mi := &file_mako_v2_plugins_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4062,7 +4368,7 @@ func (x *ListAgentBlocks) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAgentBlocks.ProtoReflect.Descriptor instead.
 func (*ListAgentBlocks) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{34}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *ListAgentBlocks) GetNodeId() string {
@@ -4082,7 +4388,7 @@ type AgentBlocks struct {
 
 func (x *AgentBlocks) Reset() {
 	*x = AgentBlocks{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[35]
+	mi := &file_mako_v2_plugins_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4094,7 +4400,7 @@ func (x *AgentBlocks) String() string {
 func (*AgentBlocks) ProtoMessage() {}
 
 func (x *AgentBlocks) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[35]
+	mi := &file_mako_v2_plugins_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4107,7 +4413,7 @@ func (x *AgentBlocks) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentBlocks.ProtoReflect.Descriptor instead.
 func (*AgentBlocks) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{35}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *AgentBlocks) GetBlocks() []*AgentBlock {
@@ -4139,7 +4445,7 @@ type AgentBlock struct {
 
 func (x *AgentBlock) Reset() {
 	*x = AgentBlock{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[36]
+	mi := &file_mako_v2_plugins_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4151,7 +4457,7 @@ func (x *AgentBlock) String() string {
 func (*AgentBlock) ProtoMessage() {}
 
 func (x *AgentBlock) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[36]
+	mi := &file_mako_v2_plugins_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4164,7 +4470,7 @@ func (x *AgentBlock) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AgentBlock.ProtoReflect.Descriptor instead.
 func (*AgentBlock) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{36}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *AgentBlock) GetName() string {
@@ -4238,7 +4544,7 @@ type ListPanels struct {
 
 func (x *ListPanels) Reset() {
 	*x = ListPanels{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[37]
+	mi := &file_mako_v2_plugins_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4250,7 +4556,7 @@ func (x *ListPanels) String() string {
 func (*ListPanels) ProtoMessage() {}
 
 func (x *ListPanels) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[37]
+	mi := &file_mako_v2_plugins_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4263,7 +4569,7 @@ func (x *ListPanels) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListPanels.ProtoReflect.Descriptor instead.
 func (*ListPanels) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{37}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *ListPanels) GetNodeId() string {
@@ -4285,7 +4591,7 @@ type Panels struct {
 
 func (x *Panels) Reset() {
 	*x = Panels{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[38]
+	mi := &file_mako_v2_plugins_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4297,7 +4603,7 @@ func (x *Panels) String() string {
 func (*Panels) ProtoMessage() {}
 
 func (x *Panels) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[38]
+	mi := &file_mako_v2_plugins_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4310,7 +4616,7 @@ func (x *Panels) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Panels.ProtoReflect.Descriptor instead.
 func (*Panels) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{38}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *Panels) GetPanels() []*Panel {
@@ -4339,7 +4645,7 @@ type Panel struct {
 
 func (x *Panel) Reset() {
 	*x = Panel{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[39]
+	mi := &file_mako_v2_plugins_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4351,7 +4657,7 @@ func (x *Panel) String() string {
 func (*Panel) ProtoMessage() {}
 
 func (x *Panel) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[39]
+	mi := &file_mako_v2_plugins_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4364,7 +4670,7 @@ func (x *Panel) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Panel.ProtoReflect.Descriptor instead.
 func (*Panel) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{39}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *Panel) GetBlock() string {
@@ -4403,7 +4709,7 @@ type PluginSyncRow struct {
 
 func (x *PluginSyncRow) Reset() {
 	*x = PluginSyncRow{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[40]
+	mi := &file_mako_v2_plugins_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4415,7 +4721,7 @@ func (x *PluginSyncRow) String() string {
 func (*PluginSyncRow) ProtoMessage() {}
 
 func (x *PluginSyncRow) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[40]
+	mi := &file_mako_v2_plugins_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4428,7 +4734,7 @@ func (x *PluginSyncRow) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginSyncRow.ProtoReflect.Descriptor instead.
 func (*PluginSyncRow) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{40}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *PluginSyncRow) GetTable() string {
@@ -4479,7 +4785,7 @@ type PluginSyncBucket struct {
 
 func (x *PluginSyncBucket) Reset() {
 	*x = PluginSyncBucket{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[41]
+	mi := &file_mako_v2_plugins_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4491,7 +4797,7 @@ func (x *PluginSyncBucket) String() string {
 func (*PluginSyncBucket) ProtoMessage() {}
 
 func (x *PluginSyncBucket) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[41]
+	mi := &file_mako_v2_plugins_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4504,7 +4810,7 @@ func (x *PluginSyncBucket) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginSyncBucket.ProtoReflect.Descriptor instead.
 func (*PluginSyncBucket) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{41}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *PluginSyncBucket) GetPluginId() string {
@@ -4547,7 +4853,7 @@ type PluginSyncBundle struct {
 
 func (x *PluginSyncBundle) Reset() {
 	*x = PluginSyncBundle{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[42]
+	mi := &file_mako_v2_plugins_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4559,7 +4865,7 @@ func (x *PluginSyncBundle) String() string {
 func (*PluginSyncBundle) ProtoMessage() {}
 
 func (x *PluginSyncBundle) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[42]
+	mi := &file_mako_v2_plugins_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4572,7 +4878,7 @@ func (x *PluginSyncBundle) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginSyncBundle.ProtoReflect.Descriptor instead.
 func (*PluginSyncBundle) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{42}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *PluginSyncBundle) GetDigest() []byte {
@@ -4600,7 +4906,7 @@ type SyncPluginDB struct {
 
 func (x *SyncPluginDB) Reset() {
 	*x = SyncPluginDB{}
-	mi := &file_mako_v2_plugins_proto_msgTypes[43]
+	mi := &file_mako_v2_plugins_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -4612,7 +4918,7 @@ func (x *SyncPluginDB) String() string {
 func (*SyncPluginDB) ProtoMessage() {}
 
 func (x *SyncPluginDB) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_plugins_proto_msgTypes[43]
+	mi := &file_mako_v2_plugins_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -4625,7 +4931,7 @@ func (x *SyncPluginDB) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SyncPluginDB.ProtoReflect.Descriptor instead.
 func (*SyncPluginDB) Descriptor() ([]byte, []int) {
-	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{43}
+	return file_mako_v2_plugins_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SyncPluginDB) GetBundle() *PluginSyncBundle {
@@ -4871,7 +5177,7 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\binstance\x18\t \x01(\tR\binstance\x1a9\n" +
 	"\vValuesEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe4\f\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xac\x0f\n" +
 	"\x06UiNode\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x12\n" +
@@ -4938,7 +5244,19 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"canvas_pan\x185 \x01(\bR\tcanvasPan\x12\x1f\n" +
 	"\vcanvas_zoom\x186 \x01(\bR\n" +
 	"canvasZoom\x12>\n" +
-	"\x0etimeline_lanes\x187 \x03(\v2\x17.mako.v2.UiTimelineLaneR\rtimelineLanes\"\xdc\x03\n" +
+	"\x0etimeline_lanes\x187 \x03(\v2\x17.mako.v2.UiTimelineLaneR\rtimelineLanes\x12\x18\n" +
+	"\atooltip\x188 \x01(\tR\atooltip\x12 \n" +
+	"\vdescription\x189 \x01(\tR\vdescription\x12\x1d\n" +
+	"\n" +
+	"auto_focus\x18: \x01(\bR\tautoFocus\x12\x1a\n" +
+	"\bshortcut\x18; \x01(\tR\bshortcut\x12\x1f\n" +
+	"\vdebounce_ms\x18< \x01(\x05R\n" +
+	"debounceMs\x12\x1b\n" +
+	"\tdrag_file\x18= \x01(\tR\bdragFile\x12/\n" +
+	"\tlog_lines\x18> \x03(\v2\x12.mako.v2.UiLogLineR\blogLines\x12,\n" +
+	"\bkv_items\x18? \x03(\v2\x11.mako.v2.UiKVItemR\akvItems\x122\n" +
+	"\n" +
+	"table_rows\x18@ \x03(\v2\x13.mako.v2.UiTableRowR\ttableRows\"\xdc\x03\n" +
 	"\x0fUiCanvasCommand\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\f\n" +
 	"\x01x\x18\x02 \x01(\x01R\x01x\x12\f\n" +
@@ -5032,7 +5350,26 @@ const file_mako_v2_plugins_proto_rawDesc = "" +
 	"\x04icon\x18\t \x01(\tR\x04icon\x121\n" +
 	"\vmeta_badges\x18\n" +
 	" \x03(\v2\x10.mako.v2.UiBadgeR\n" +
-	"metaBadges\"y\n" +
+	"metaBadges\"k\n" +
+	"\tUiLogLine\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
+	"\x04text\x18\x02 \x01(\tR\x04text\x12\x12\n" +
+	"\x04tone\x18\x03 \x01(\tR\x04tone\x12\x16\n" +
+	"\x06prefix\x18\x04 \x01(\tR\x06prefix\x12\x0e\n" +
+	"\x02ts\x18\x05 \x01(\tR\x02ts\"\x8a\x01\n" +
+	"\bUiKVItem\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value\x12\x12\n" +
+	"\x04tone\x18\x03 \x01(\tR\x04tone\x12\x12\n" +
+	"\x04icon\x18\x04 \x01(\tR\x04icon\x12\x12\n" +
+	"\x04mono\x18\x05 \x01(\bR\x04mono\x12\x1a\n" +
+	"\bcopyable\x18\x06 \x01(\bR\bcopyable\"p\n" +
+	"\n" +
+	"UiTableRow\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x14\n" +
+	"\x05cells\x18\x02 \x03(\tR\x05cells\x12\x12\n" +
+	"\x04tone\x18\x03 \x01(\tR\x04tone\x12(\n" +
+	"\x06badges\x18\x04 \x03(\v2\x10.mako.v2.UiBadgeR\x06badges\"y\n" +
 	"\x04UiOp\x12\x0e\n" +
 	"\x02op\x18\x01 \x01(\tR\x02op\x12\x0e\n" +
 	"\x02id\x18\x02 \x01(\tR\x02id\x12\x16\n" +
@@ -5092,7 +5429,7 @@ func file_mako_v2_plugins_proto_rawDescGZIP() []byte {
 	return file_mako_v2_plugins_proto_rawDescData
 }
 
-var file_mako_v2_plugins_proto_msgTypes = make([]protoimpl.MessageInfo, 46)
+var file_mako_v2_plugins_proto_msgTypes = make([]protoimpl.MessageInfo, 49)
 var file_mako_v2_plugins_proto_goTypes = []any{
 	(*ListPlugins)(nil),                  // 0: mako.v2.ListPlugins
 	(*Plugins)(nil),                      // 1: mako.v2.Plugins
@@ -5127,20 +5464,23 @@ var file_mako_v2_plugins_proto_goTypes = []any{
 	(*UiGraphEdge)(nil),                  // 30: mako.v2.UiGraphEdge
 	(*UiBadge)(nil),                      // 31: mako.v2.UiBadge
 	(*UiRow)(nil),                        // 32: mako.v2.UiRow
-	(*UiOp)(nil),                         // 33: mako.v2.UiOp
-	(*ListAgentBlocks)(nil),              // 34: mako.v2.ListAgentBlocks
-	(*AgentBlocks)(nil),                  // 35: mako.v2.AgentBlocks
-	(*AgentBlock)(nil),                   // 36: mako.v2.AgentBlock
-	(*ListPanels)(nil),                   // 37: mako.v2.ListPanels
-	(*Panels)(nil),                       // 38: mako.v2.Panels
-	(*Panel)(nil),                        // 39: mako.v2.Panel
-	(*PluginSyncRow)(nil),                // 40: mako.v2.PluginSyncRow
-	(*PluginSyncBucket)(nil),             // 41: mako.v2.PluginSyncBucket
-	(*PluginSyncBundle)(nil),             // 42: mako.v2.PluginSyncBundle
-	(*SyncPluginDB)(nil),                 // 43: mako.v2.SyncPluginDB
-	nil,                                  // 44: mako.v2.PluginSetting.ScopedValuesEntry
-	nil,                                  // 45: mako.v2.BlockEvent.ValuesEntry
-	(*HLC)(nil),                          // 46: mako.v2.HLC
+	(*UiLogLine)(nil),                    // 33: mako.v2.UiLogLine
+	(*UiKVItem)(nil),                     // 34: mako.v2.UiKVItem
+	(*UiTableRow)(nil),                   // 35: mako.v2.UiTableRow
+	(*UiOp)(nil),                         // 36: mako.v2.UiOp
+	(*ListAgentBlocks)(nil),              // 37: mako.v2.ListAgentBlocks
+	(*AgentBlocks)(nil),                  // 38: mako.v2.AgentBlocks
+	(*AgentBlock)(nil),                   // 39: mako.v2.AgentBlock
+	(*ListPanels)(nil),                   // 40: mako.v2.ListPanels
+	(*Panels)(nil),                       // 41: mako.v2.Panels
+	(*Panel)(nil),                        // 42: mako.v2.Panel
+	(*PluginSyncRow)(nil),                // 43: mako.v2.PluginSyncRow
+	(*PluginSyncBucket)(nil),             // 44: mako.v2.PluginSyncBucket
+	(*PluginSyncBundle)(nil),             // 45: mako.v2.PluginSyncBundle
+	(*SyncPluginDB)(nil),                 // 46: mako.v2.SyncPluginDB
+	nil,                                  // 47: mako.v2.PluginSetting.ScopedValuesEntry
+	nil,                                  // 48: mako.v2.BlockEvent.ValuesEntry
+	(*HLC)(nil),                          // 49: mako.v2.HLC
 }
 var file_mako_v2_plugins_proto_depIdxs = []int32{
 	2,  // 0: mako.v2.Plugins.plugins:type_name -> mako.v2.PluginInfo
@@ -5157,11 +5497,11 @@ var file_mako_v2_plugins_proto_depIdxs = []int32{
 	9,  // 11: mako.v2.PluginInspection.watchers:type_name -> mako.v2.PluginWatcherInspection
 	10, // 12: mako.v2.PluginInspection.jobs:type_name -> mako.v2.PluginJobInspection
 	7,  // 13: mako.v2.PluginSubscriptionInspection.filter:type_name -> mako.v2.PluginSubscriptionFilter
-	44, // 14: mako.v2.PluginSetting.scoped_values:type_name -> mako.v2.PluginSetting.ScopedValuesEntry
+	47, // 14: mako.v2.PluginSetting.scoped_values:type_name -> mako.v2.PluginSetting.ScopedValuesEntry
 	19, // 15: mako.v2.PluginDone.open:type_name -> mako.v2.PluginOpen
 	23, // 16: mako.v2.BlockUpdate.tree:type_name -> mako.v2.UiNode
-	33, // 17: mako.v2.BlockUpdate.ops:type_name -> mako.v2.UiOp
-	45, // 18: mako.v2.BlockEvent.values:type_name -> mako.v2.BlockEvent.ValuesEntry
+	36, // 17: mako.v2.BlockUpdate.ops:type_name -> mako.v2.UiOp
+	48, // 18: mako.v2.BlockEvent.values:type_name -> mako.v2.BlockEvent.ValuesEntry
 	23, // 19: mako.v2.UiNode.children:type_name -> mako.v2.UiNode
 	28, // 20: mako.v2.UiNode.series:type_name -> mako.v2.UiSeries
 	29, // 21: mako.v2.UiNode.graph_nodes:type_name -> mako.v2.UiGraphNode
@@ -5171,22 +5511,26 @@ var file_mako_v2_plugins_proto_depIdxs = []int32{
 	27, // 25: mako.v2.UiNode.diff_lines:type_name -> mako.v2.UiDiffLine
 	24, // 26: mako.v2.UiNode.canvas_commands:type_name -> mako.v2.UiCanvasCommand
 	25, // 27: mako.v2.UiNode.timeline_lanes:type_name -> mako.v2.UiTimelineLane
-	26, // 28: mako.v2.UiTimelineLane.spans:type_name -> mako.v2.UiTimelineSpan
-	31, // 29: mako.v2.UiGraphNode.badges:type_name -> mako.v2.UiBadge
-	31, // 30: mako.v2.UiRow.badges:type_name -> mako.v2.UiBadge
-	31, // 31: mako.v2.UiRow.meta_badges:type_name -> mako.v2.UiBadge
-	23, // 32: mako.v2.UiOp.node:type_name -> mako.v2.UiNode
-	36, // 33: mako.v2.AgentBlocks.blocks:type_name -> mako.v2.AgentBlock
-	39, // 34: mako.v2.Panels.panels:type_name -> mako.v2.Panel
-	46, // 35: mako.v2.PluginSyncRow.clock:type_name -> mako.v2.HLC
-	40, // 36: mako.v2.PluginSyncBucket.rows:type_name -> mako.v2.PluginSyncRow
-	41, // 37: mako.v2.PluginSyncBundle.buckets:type_name -> mako.v2.PluginSyncBucket
-	42, // 38: mako.v2.SyncPluginDB.bundle:type_name -> mako.v2.PluginSyncBundle
-	39, // [39:39] is the sub-list for method output_type
-	39, // [39:39] is the sub-list for method input_type
-	39, // [39:39] is the sub-list for extension type_name
-	39, // [39:39] is the sub-list for extension extendee
-	0,  // [0:39] is the sub-list for field type_name
+	33, // 28: mako.v2.UiNode.log_lines:type_name -> mako.v2.UiLogLine
+	34, // 29: mako.v2.UiNode.kv_items:type_name -> mako.v2.UiKVItem
+	35, // 30: mako.v2.UiNode.table_rows:type_name -> mako.v2.UiTableRow
+	26, // 31: mako.v2.UiTimelineLane.spans:type_name -> mako.v2.UiTimelineSpan
+	31, // 32: mako.v2.UiGraphNode.badges:type_name -> mako.v2.UiBadge
+	31, // 33: mako.v2.UiRow.badges:type_name -> mako.v2.UiBadge
+	31, // 34: mako.v2.UiRow.meta_badges:type_name -> mako.v2.UiBadge
+	31, // 35: mako.v2.UiTableRow.badges:type_name -> mako.v2.UiBadge
+	23, // 36: mako.v2.UiOp.node:type_name -> mako.v2.UiNode
+	39, // 37: mako.v2.AgentBlocks.blocks:type_name -> mako.v2.AgentBlock
+	42, // 38: mako.v2.Panels.panels:type_name -> mako.v2.Panel
+	49, // 39: mako.v2.PluginSyncRow.clock:type_name -> mako.v2.HLC
+	43, // 40: mako.v2.PluginSyncBucket.rows:type_name -> mako.v2.PluginSyncRow
+	44, // 41: mako.v2.PluginSyncBundle.buckets:type_name -> mako.v2.PluginSyncBucket
+	45, // 42: mako.v2.SyncPluginDB.bundle:type_name -> mako.v2.PluginSyncBundle
+	43, // [43:43] is the sub-list for method output_type
+	43, // [43:43] is the sub-list for method input_type
+	43, // [43:43] is the sub-list for extension type_name
+	43, // [43:43] is the sub-list for extension extendee
+	0,  // [0:43] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_plugins_proto_init() }
@@ -5202,7 +5546,7 @@ func file_mako_v2_plugins_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_plugins_proto_rawDesc), len(file_mako_v2_plugins_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   46,
+			NumMessages:   49,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

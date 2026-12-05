@@ -1,8 +1,8 @@
 // Commit history (data-driven `dag` node), the selected commit's detail
 // beneath its own row.
 
-import type { NodeOptions } from "@mako/plugin";
-import type { DagRow, GitCommit, GitServiceHistoryResponse, PanelState, ScopeContext, Tone, Translator, Ui, UiBadge, UiNode, Variant } from "../types.js";
+import type { ButtonOptions, DagOptions } from "@mako/plugin";
+import type { DagRow, GitCommit, GitServiceHistoryResponse, PanelState, ScopeContext, Tone, Translator, Ui, UiBadge, UiNode } from "../types.js";
 import { checksLook, commitChecks } from "../forge.js";
 import { ago, lineCount, shortHash } from "../i18n.js";
 import { safeKey, sanitizeText, truncateRunes } from "../state.js";
@@ -221,7 +221,7 @@ function renderCommitDetail(s: PanelState & { commitAllFiles?: boolean }, ui: Ui
   const t = ctx.t;
   const cv = s.commit || { hash: "", info: null, loading: false, err: "" };
   const busy = Boolean(s.busy);
-  const act = (key: string, label: string, handler: string, variant: Variant = "outline") => ui.button(label, {
+  const act = (key: string, label: string, handler: string, variant: ButtonOptions["variant"] = "outline") => ui.button(label, {
     key: `cd-${key}`, variant, size: "small", tone: variant === "ghost" ? "muted" : undefined,
     disabled: busy && key !== "copy", onTap: [handler, cv.hash],
   });
@@ -305,7 +305,7 @@ export function renderHistoryPane(s: PanelState, ui: Ui, ctx: ScopeContext, stan
     const rows = dagRowsOf(s, h, commits, t);
     const selHash = (s.commit && s.commit.hash) || "";
     const selectedValid = selHash && rows.some((r) => r.id === selHash);
-    const opts: NodeOptions = {
+    const opts: DagOptions = {
       key: "history-dag",
       value: selectedValid ? selHash : "",
       grow: 1,

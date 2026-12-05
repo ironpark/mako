@@ -97,6 +97,12 @@ func (t *Tree) Message(ev *protocol.BlockEvent) (Message, error) {
 			}
 			b, _ := json.Marshal(ev.GetValue())
 			m.Args = append(m.Args, b)
+		} else if kind == KindTable && len(node.GetTableRows()) > 0 {
+			if !tableHasRow(node, ev.GetValue()) {
+				return Message{}, fmt.Errorf("table %q of %s has no row %q", ev.GetNode(), ev.GetBlock(), ev.GetValue())
+			}
+			b, _ := json.Marshal(ev.GetValue())
+			m.Args = append(m.Args, b)
 		}
 	case protocol.UiDoubleTap:
 		if kind != KindGraph || !graphHasNode(node, ev.GetValue()) {
@@ -193,6 +199,18 @@ func dagHasRow(n *protocol.UiNode, id string) bool {
 		return false
 	}
 	for _, r := range n.GetRows() {
+		if r.GetId() == id {
+			return true
+		}
+	}
+	return false
+}
+
+func tableHasRow(n *protocol.UiNode, id string) bool {
+	if n == nil || id == "" {
+		return false
+	}
+	for _, r := range n.GetTableRows() {
 		if r.GetId() == id {
 			return true
 		}

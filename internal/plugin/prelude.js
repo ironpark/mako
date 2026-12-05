@@ -585,6 +585,38 @@ function normalizeTimelineLanes(list) {
   return [...byLane.values()];
 }
 
+function normalizeLogLine(line) {
+  if (typeof line === "string") return { text: line };
+  const l = line || {};
+  const out = { text: String(l.text ?? "") };
+  if (l.id !== undefined && l.id !== "") out.id = String(l.id);
+  if (l.tone !== undefined && l.tone !== "") out.tone = String(l.tone);
+  if (l.prefix !== undefined && l.prefix !== "") out.prefix = String(l.prefix);
+  if (l.ts !== undefined && l.ts !== "") out.ts = String(l.ts);
+  return out;
+}
+
+function normalizeKVItem(item) {
+  const it = item || {};
+  const out = { key: String(it.key ?? ""), value: String(it.value ?? "") };
+  if (it.tone !== undefined && it.tone !== "") out.tone = String(it.tone);
+  if (it.icon !== undefined && it.icon !== "") out.icon = String(it.icon);
+  if (it.mono) out.mono = true;
+  if (it.copyable) out.copyable = true;
+  return out;
+}
+
+function normalizeTableRow(row) {
+  const r = row || {};
+  const out = {
+    id: String(r.id ?? ""),
+    cells: children(r.cells ?? []).map((c) => String(c ?? "")),
+  };
+  if (r.tone !== undefined && r.tone !== "") out.tone = String(r.tone);
+  if (Array.isArray(r.badges) && r.badges.length > 0) out.badges = normalizeBadges(r.badges);
+  return out;
+}
+
 // The UI vocabulary. A node is a plain description; its methods set what
 // the options do, and JSON.stringify writes it as the daemon reads it.
 class UiNode {
@@ -756,6 +788,30 @@ class UiNode {
     this.n.zoom = !!on;
     return this;
   }
+  tooltip(t) {
+    this.n.tooltip = String(t ?? "");
+    return this;
+  }
+  description(d) {
+    this.n.description = String(d ?? "");
+    return this;
+  }
+  autoFocus(on = true) {
+    this.n.autoFocus = !!on;
+    return this;
+  }
+  shortcut(keys) {
+    this.n.shortcut = String(keys ?? "");
+    return this;
+  }
+  debounceMs(ms) {
+    this.n.debounceMs = Number(ms);
+    return this;
+  }
+  dragFile(path) {
+    this.n.dragFile = String(path ?? "");
+    return this;
+  }
 }
 
 const options = [
@@ -765,6 +821,8 @@ const options = [
   "badges", "check", "onCheck", "contextMenu", "contextArg", "rows",
   "min", "max", "step", "diffLines", "diffFrom", "diffTo", "language",
   "width", "height", "pan", "zoom",
+  "tooltip", "description", "autoFocus", "shortcut", "debounceMs", "dragFile",
+  "logLines", "kvItems", "tableRows",
 ];
 
 function node(kind, fields, opts) {
@@ -772,7 +830,7 @@ function node(kind, fields, opts) {
   for (const [k, v] of Object.entries(opts || {})) {
     if (!options.includes(k)) throw new Error(`${k} is not an option of a node`);
     if (v === undefined) continue;
-    if (k === "key" || k === "text" || k === "drag" || k === "dragGroup" || k === "direction" || k === "variant" || k === "value" || k === "layout" || k === "contextMenu" || k === "contextArg" || k === "placeholder" || k === "diffFrom" || k === "diffTo" || k === "language") {
+    if (k === "key" || k === "text" || k === "drag" || k === "dragGroup" || k === "direction" || k === "variant" || k === "value" || k === "layout" || k === "contextMenu" || k === "contextArg" || k === "placeholder" || k === "diffFrom" || k === "diffTo" || k === "language" || k === "tooltip" || k === "description" || k === "shortcut" || k === "dragFile") {
       n.n[k] = String(v ?? "");
     } else if (k === "check") {
       n.n.check = normalizeCheck(v);
@@ -782,11 +840,17 @@ function node(kind, fields, opts) {
       n.n.rows = normalizeRows(v);
     } else if (k === "diffLines") {
       n.n.diffLines = normalizeDiffLines(v);
+    } else if (k === "logLines") {
+      n.n.logLines = children(v).map(normalizeLogLine);
+    } else if (k === "kvItems") {
+      n.n.kvItems = children(v).map(normalizeKVItem);
+    } else if (k === "tableRows") {
+      n.n.tableRows = children(v).map(normalizeTableRow);
     } else if (k === "labels" || k === "dropAccept") {
       n.n[k] = children(v).map(String);
-    } else if (k === "maxHeight" || k === "columns" || k === "ratio" || k === "min" || k === "max" || k === "step" || k === "width" || k === "height") {
+    } else if (k === "maxHeight" || k === "columns" || k === "ratio" || k === "min" || k === "max" || k === "step" || k === "width" || k === "height" || k === "debounceMs") {
       n.n[k] = Number(v);
-    } else if (k === "fill" || k === "checked" || k === "disabled" || k === "minimap" || k === "pan" || k === "zoom") {
+    } else if (k === "fill" || k === "checked" || k === "disabled" || k === "minimap" || k === "pan" || k === "zoom" || k === "autoFocus") {
       n.n[k] = Boolean(v);
     } else {
       n.n[k] = v;
@@ -866,8 +930,24 @@ const ui = Object.freeze({
   textarea: (v, o) => node("textarea", { value: String(v ?? "") }, o),
   toggle: (c, label, o) => node("toggle", { checked: !!c, text: String(label ?? "") }, o),
   select: (v, opts, o) => node("select", { value: String(v ?? ""), options: children(opts).map(String) }, o),
+  combobox: (v, opts, o) => node("combobox", { value: String(v ?? ""), options: children(opts).map(String) }, o),
   tabs: (v, opts, o) => node("tabs", { value: String(v ?? ""), options: children(opts).map(String) }, o),
-  table: (headers, rows, o) => node("table", { labels: children(headers).map(String), children: children(rows) }, o),
+  table: (headers, rows, o) => {
+    const list = children(rows);
+    const isDataRows = list.length > 0 && list.every((r) => !(r instanceof UiNode) && r !== null && typeof r === "object" && Array.isArray(r.cells));
+    if (isDataRows) {
+      return node("table", { labels: children(headers).map(String), tableRows: list.map(normalizeTableRow) }, o);
+    }
+    return node("table", { labels: children(headers).map(String), children: list }, o);
+  },
+  log: (lines, o) => {
+    const { caption, ...rest } = o || {};
+    return node("log", {
+      ...(caption !== undefined ? { text: String(caption ?? "") } : {}),
+      logLines: children(lines).map(normalizeLogLine),
+    }, rest);
+  },
+  kv: (items, o) => node("kv", { kvItems: children(items).map(normalizeKVItem) }, o),
   markdown: (t, o) => node("markdown", { text: String(t) }, o),
   code: (t, language, o) => node("code", { text: String(t), language: language ?? "" }, o),
   progress: (v, o) => (v !== null && typeof v === "object"
