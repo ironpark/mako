@@ -470,7 +470,7 @@ func viewChip(m *model, id string, group int) ggui.Widget {
 	if !m.chatCapable(id) {
 		return nil
 	}
-	return raisedChip(viewSwitch(m, id, group)).Radius((viewSideHeight+2*viewToggleInset)/2 + 3).Pad(3)
+	return raisedChip(viewSwitch(m, id, group)).Radius((viewSideHeight+2*viewToggleInset)/2 + viewChipPad).Pad(viewChipPad)
 }
 
 // The view switch's measures: each side, and the track's margin around
@@ -479,6 +479,7 @@ const (
 	viewSideWidth   = 26
 	viewSideHeight  = 20
 	viewToggleInset = 2
+	viewChipPad     = 3
 )
 
 // viewSideButton is the view switch as a button: its own drawing alone,
@@ -622,10 +623,12 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	chatUsage := ggui.Map(state.result, func(v chatResult) *protocol.Usage {
 		return v.Chat.GetUsage()
 	}).WithEqual(protocol.Same)
+	const controlsBottom = usageOverlayInsetY + viewSideHeight + 2*(viewToggleInset+viewChipPad)
+	viewport := widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}).Expand()
 	// The composer belongs to Chat alone, as in ovis: Terminal mode's grid
 	// is its own input surface, and a file view has no session to type into.
 	session := widget.Column(
-		widget.Expanded(widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}, hostBadge(m, id), toLatestButton(m, state, scroll, offset),
+		widget.Expanded(widget.Stack(widget.Padding(viewport, controlsBottom, 0, 0, 0), hostBadge(m, id), toLatestButton(m, state, scroll, offset),
 			usageOverlay(m, id, chatUsage, viewChip(m, id, group)), findBar(m, id, find.finder())).Expand()),
 		exitedCard(m, id), authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), compactingRow(m, id), planProgress(m, id, state), liveActivityCard(m, id, state), runningAgents(m, id, state), runningTasks(m, id), goalBanner(m, id), chatInput(m, id, state),
 	).Stretch()
