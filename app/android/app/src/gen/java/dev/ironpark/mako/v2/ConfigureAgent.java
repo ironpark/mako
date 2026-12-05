@@ -28,6 +28,7 @@ public  final class ConfigureAgent extends
     mode_ = "";
     model_ = "";
     effort_ = "";
+    modelRole_ = "";
   }
   private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
@@ -317,6 +318,78 @@ public  final class ConfigureAgent extends
   private void clearFastMode() {
     bitField0_ = (bitField0_ & ~0x00000001);
     fastMode_ = false;
+  }
+
+  public static final int MODEL_ROLE_FIELD_NUMBER = 7;
+  private java.lang.String modelRole_;
+  /**
+   * <pre>
+   * model_role identifies an OMP quick role to select with model (revision 73).
+   * It does not edit the user's role assignments.
+   * </pre>
+   *
+   * <code>string model_role = 7 [json_name = "modelRole"];</code>
+   * @return The modelRole.
+   */
+  @java.lang.Override
+  public java.lang.String getModelRole() {
+    return modelRole_;
+  }
+  /**
+   * <pre>
+   * model_role identifies an OMP quick role to select with model (revision 73).
+   * It does not edit the user's role assignments.
+   * </pre>
+   *
+   * <code>string model_role = 7 [json_name = "modelRole"];</code>
+   * @return The bytes for modelRole.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getModelRoleBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(modelRole_);
+  }
+  /**
+   * <pre>
+   * model_role identifies an OMP quick role to select with model (revision 73).
+   * It does not edit the user's role assignments.
+   * </pre>
+   *
+   * <code>string model_role = 7 [json_name = "modelRole"];</code>
+   * @param value The modelRole to set.
+   */
+  private void setModelRole(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    modelRole_ = value;
+  }
+  /**
+   * <pre>
+   * model_role identifies an OMP quick role to select with model (revision 73).
+   * It does not edit the user's role assignments.
+   * </pre>
+   *
+   * <code>string model_role = 7 [json_name = "modelRole"];</code>
+   */
+  private void clearModelRole() {
+
+    modelRole_ = getDefaultInstance().getModelRole();
+  }
+  /**
+   * <pre>
+   * model_role identifies an OMP quick role to select with model (revision 73).
+   * It does not edit the user's role assignments.
+   * </pre>
+   *
+   * <code>string model_role = 7 [json_name = "modelRole"];</code>
+   * @param value The bytes for modelRole to set.
+   */
+  private void setModelRoleBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    modelRole_ = value.toStringUtf8();
+
   }
 
   public static dev.ironpark.mako.v2.ConfigureAgent parseFrom(
@@ -725,6 +798,80 @@ public  final class ConfigureAgent extends
       return this;
     }
 
+    /**
+     * <pre>
+     * model_role identifies an OMP quick role to select with model (revision 73).
+     * It does not edit the user's role assignments.
+     * </pre>
+     *
+     * <code>string model_role = 7 [json_name = "modelRole"];</code>
+     * @return The modelRole.
+     */
+    @java.lang.Override
+    public java.lang.String getModelRole() {
+      return instance.getModelRole();
+    }
+    /**
+     * <pre>
+     * model_role identifies an OMP quick role to select with model (revision 73).
+     * It does not edit the user's role assignments.
+     * </pre>
+     *
+     * <code>string model_role = 7 [json_name = "modelRole"];</code>
+     * @return The bytes for modelRole.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getModelRoleBytes() {
+      return instance.getModelRoleBytes();
+    }
+    /**
+     * <pre>
+     * model_role identifies an OMP quick role to select with model (revision 73).
+     * It does not edit the user's role assignments.
+     * </pre>
+     *
+     * <code>string model_role = 7 [json_name = "modelRole"];</code>
+     * @param value The modelRole to set.
+     * @return This builder for chaining.
+     */
+    public Builder setModelRole(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setModelRole(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * model_role identifies an OMP quick role to select with model (revision 73).
+     * It does not edit the user's role assignments.
+     * </pre>
+     *
+     * <code>string model_role = 7 [json_name = "modelRole"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearModelRole() {
+      copyOnWrite();
+      instance.clearModelRole();
+      return this;
+    }
+    /**
+     * <pre>
+     * model_role identifies an OMP quick role to select with model (revision 73).
+     * It does not edit the user's role assignments.
+     * </pre>
+     *
+     * <code>string model_role = 7 [json_name = "modelRole"];</code>
+     * @param value The bytes for modelRole to set.
+     * @return This builder for chaining.
+     */
+    public Builder setModelRoleBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setModelRoleBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.ConfigureAgent)
   }
   @java.lang.Override
@@ -748,10 +895,11 @@ public  final class ConfigureAgent extends
             "model_",
             "effort_",
             "fastMode_",
+            "modelRole_",
           };
           java.lang.String info =
-              "\u0000\u0006\u0000\u0001\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u1007\u0000";
+              "\u0000\u0007\u0000\u0001\u0001\u0007\u0007\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0208\u0006\u1007\u0000\u0007\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

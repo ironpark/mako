@@ -27,7 +27,9 @@ public  final class AnswerApproval extends
     answers_ = emptyProtobufList();
     option_ = "";
     secret_ = com.google.protobuf.ByteString.EMPTY;
+    ompFormData_ = com.google.protobuf.ByteString.EMPTY;
   }
+  private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
@@ -620,6 +622,41 @@ public  final class AnswerApproval extends
   private void clearExternal() {
 
     external_ = false;
+  }
+
+  public static final int OMP_FORM_DATA_FIELD_NUMBER = 10;
+  private com.google.protobuf.ByteString ompFormData_;
+  /**
+   * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+   * @return Whether the ompFormData field is set.
+   */
+  @java.lang.Override
+  public boolean hasOmpFormData() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+   * @return The ompFormData.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString getOmpFormData() {
+    return ompFormData_;
+  }
+  /**
+   * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+   * @param value The ompFormData to set.
+   */
+  private void setOmpFormData(com.google.protobuf.ByteString value) {
+    java.util.Objects.requireNonNull(value);
+  bitField0_ |= 0x00000001;
+    ompFormData_ = value;
+  }
+  /**
+   * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+   */
+  private void clearOmpFormData() {
+    bitField0_ = (bitField0_ & ~0x00000001);
+    ompFormData_ = getDefaultInstance().getOmpFormData();
   }
 
   public static dev.ironpark.mako.v2.AnswerApproval parseFrom(
@@ -1345,6 +1382,42 @@ public  final class AnswerApproval extends
       return this;
     }
 
+    /**
+     * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+     * @return Whether the ompFormData field is set.
+     */
+    @java.lang.Override
+    public boolean hasOmpFormData() {
+      return instance.hasOmpFormData();
+    }
+    /**
+     * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+     * @return The ompFormData.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString getOmpFormData() {
+      return instance.getOmpFormData();
+    }
+    /**
+     * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+     * @param value The ompFormData to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOmpFormData(com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setOmpFormData(value);
+      return this;
+    }
+    /**
+     * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOmpFormData() {
+      copyOnWrite();
+      instance.clearOmpFormData();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.AnswerApproval)
   }
   @java.lang.Override
@@ -1361,6 +1434,7 @@ public  final class AnswerApproval extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "nodeId_",
             "sessionId_",
             "approvalId_",
@@ -1371,10 +1445,11 @@ public  final class AnswerApproval extends
             "option_",
             "secret_",
             "external_",
+            "ompFormData_",
           };
           java.lang.String info =
-              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u001b\u0007\u0208\b\n\t\u0007";
+              "\u0000\n\u0000\u0001\u0001\n\n\u0000\u0001\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u001b\u0007\u0208\b\n\t\u0007\n\u100a\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

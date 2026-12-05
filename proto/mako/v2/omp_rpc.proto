@@ -1,0 +1,19 @@
+syntax = "proto3";
+
+package mako.v2;
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// OMPAction applies a Mako desktop feature to a live OMP RPC session. Command
+// identifies a fixed Mako operation, not a method on the native OMP protocol.
+message OMPAction {
+  string node_id = 1;
+  string session_id = 2;
+  string command = 3;
+  bytes input = 4 [debug_redact = true];
+}
+
+// OMPActionResult contains the feature's desktop data, not raw OMP state.
+message OMPActionResult {
+  bytes data = 1 [debug_redact = true];
+}

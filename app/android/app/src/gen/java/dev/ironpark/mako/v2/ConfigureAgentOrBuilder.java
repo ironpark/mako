@@ -90,4 +90,26 @@ public interface ConfigureAgentOrBuilder extends
    * @return The fastMode.
    */
   boolean getFastMode();
+
+  /**
+   * <pre>
+   * model_role identifies an OMP quick role to select with model (revision 73).
+   * It does not edit the user's role assignments.
+   * </pre>
+   *
+   * <code>string model_role = 7 [json_name = "modelRole"];</code>
+   * @return The modelRole.
+   */
+  java.lang.String getModelRole();
+  /**
+   * <pre>
+   * model_role identifies an OMP quick role to select with model (revision 73).
+   * It does not edit the user's role assignments.
+   * </pre>
+   *
+   * <code>string model_role = 7 [json_name = "modelRole"];</code>
+   * @return The bytes for modelRole.
+   */
+  com.google.protobuf.ByteString
+      getModelRoleBytes();
 }

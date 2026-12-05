@@ -2162,5 +2162,27 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.PluginInspection getPluginInspection();
 
+  /**
+   * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+   * @return Whether the ompAction field is set.
+   */
+  boolean hasOmpAction();
+  /**
+   * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+   * @return The ompAction.
+   */
+  dev.ironpark.mako.v2.OMPAction getOmpAction();
+
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+   * @return Whether the ompActionResult field is set.
+   */
+  boolean hasOmpActionResult();
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+   * @return The ompActionResult.
+   */
+  dev.ironpark.mako.v2.OMPActionResult getOmpActionResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

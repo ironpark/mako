@@ -174,4 +174,15 @@ public interface ApprovalOrBuilder extends
    * @return The secretPub.
    */
   com.google.protobuf.ByteString getSecretPub();
+
+  /**
+   * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+   * @return Whether the ompForm field is set.
+   */
+  boolean hasOmpForm();
+  /**
+   * <code>.mako.v2.OMPForm omp_form = 10 [json_name = "ompForm"];</code>
+   * @return The ompForm.
+   */
+  dev.ironpark.mako.v2.OMPForm getOmpForm();
 }

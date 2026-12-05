@@ -41,6 +41,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeListPolicies, TypeSetPolicies, TypePolicies,
 		TypeRepoTrust, TypeRepoTrustInfo,
 		TypeAskSideQuestion, TypeSideQuestionAnswer,
+		TypeOMPAction, TypeOMPActionResult,
 		TypeSwitchSessionAgent, TypeSwitchSessionAgentResult,
 		TypeListMCPExtensionConfigs, TypeMCPExtensionConfigs,
 		TypeTestSSHHost, TypeSSHHostTestResult,
