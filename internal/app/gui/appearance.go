@@ -55,6 +55,8 @@ func appearanceSettings(m *model) ggui.Widget {
 				card(
 					row(T("Glow round the current pane"), T("A faint glow of the accent round the edge of the pane you are in, under its tabs, to tell it at a glance among split panes."),
 						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.PaneGlow }), "").Name(T("Glow round the current pane"))),
+					row(T("Swap sidebars"), T("Move the sessions sidebar to the right and the panel with Files, Agents, and Source Control to the left in the standard workspace layout."),
+						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.SwapSidebars }), "").Name(T("Swap sidebars"))),
 				),
 			),
 			section(T("Agent usage"),

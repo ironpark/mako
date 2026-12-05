@@ -17,12 +17,32 @@ import (
 func windowView(m *model) ggui.Widget {
 	return ggui.Keyed(m.WinDoc, func(d *layoutdoc.Doc) ggui.Widget {
 		v := &layoutDraw{m: m}
+		if canSwapSidebars(d.Root) {
+			v.swap = ggui.Map(m.Prefs, func(p prefs) bool { return p.SwapSidebars })
+		}
 		return v.node(d.Root, true)
 	})
 }
 
+func canSwapSidebars(root *layoutdoc.Node) bool {
+	if root.Kind != layoutdoc.KindRow || len(root.Children) < 3 {
+		return false
+	}
+	first, last := root.Children[0], root.Children[len(root.Children)-1]
+	return first.ID == layoutdoc.SidebarNode && first.Sized() &&
+		last.ID == layoutdoc.DetailsNode && last.Sized() &&
+		slices.ContainsFunc(root.Children[1:len(root.Children)-1], func(n *layoutdoc.Node) bool { return n.Grow > 0 })
+}
+
+func (m *model) sidebarsSwapped() bool {
+	return m.Prefs.Get().SwapSidebars && canSwapSidebars(m.WinDoc.Get().Root)
+}
+
 // layoutDraw draws one document.
-type layoutDraw struct{ m *model }
+type layoutDraw struct {
+	m    *model
+	swap ggui.Readable[bool]
+}
 
 func (v *layoutDraw) node(n *layoutdoc.Node, root bool) ggui.Widget {
 	switch n.Kind {
@@ -93,7 +113,12 @@ func (v *layoutDraw) line(n *layoutdoc.Node, root bool) ggui.Widget {
 		}
 		switch {
 		case c.Sized():
-			kids = append(kids, v.panel(c, vertical, grown))
+			var trailing ggui.Readable[bool] = ggui.Const(grown)
+			if root && v.swap != nil && (i == 0 || i == len(n.Children)-1) {
+				after := grown
+				trailing = ggui.Map(v.swap, func(swapped bool) bool { return after != swapped })
+			}
+			kids = append(kids, v.panel(c, vertical, trailing))
 		case c.Grow > 0:
 			grown = true
 			if c.Grow == 1 {
@@ -113,11 +138,22 @@ func (v *layoutDraw) line(n *layoutdoc.Node, root bool) ggui.Widget {
 		}
 		w = col
 	} else {
-		row := widget.Row(kids...).Stretch()
-		if n.Gap > 0 {
-			row = row.Gap(n.Gap)
+		row := func(children []ggui.Widget) ggui.Widget {
+			return widget.Row(children...).Stretch().Gap(n.Gap)
 		}
-		w = row
+		if root && v.swap != nil {
+			w = ggui.View(v.swap, func(swapped bool) ggui.Widget {
+				if !swapped {
+					return row(kids)
+				}
+				ordered := slices.Clone(kids)
+				last := len(ordered) - 1
+				ordered[0], ordered[last] = ordered[last], ordered[0]
+				return row(ordered)
+			})
+		} else {
+			w = row(kids)
+		}
 	}
 	if root {
 		return w
@@ -131,7 +167,7 @@ func (v *layoutDraw) line(n *layoutdoc.Node, root bool) ggui.Widget {
 // trailing says it comes after the growing child: on the right, or at
 // the bottom. A block is built in a component of its own, which owns
 // what it makes.
-func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing bool) ggui.Widget {
+func (v *layoutDraw) panel(n *layoutdoc.Node, vertical bool, trailing ggui.Readable[bool]) ggui.Widget {
 	st := v.m.nodeState(n)
 	var open ggui.Readable[bool] = ggui.Const(true)
 	if n.Collapsible {
@@ -139,11 +175,28 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing bool) ggui.Widg
 	}
 	arrange := func(b blockView) ggui.Widget {
 		edge := v.edge(st, b.Edge, vertical, trailing)
-		body := widget.Expanded(b.Body)
-		if vertical {
-			return widget.Column(pick(trailing, []ggui.Widget{edge, body}, []ggui.Widget{body, edge})...).Stretch()
+		content := b.Body
+		if titlebarHidden && v.swap != nil && n.ID == layoutdoc.DetailsNode {
+			room := ggui.Combine(v.m.titlebarRoom(), v.swap, func(r float64, swapped bool) float64 {
+				if swapped && r > 0 {
+					return headerHeight
+				}
+				return 0
+			})
+			top := titlebar(v.m, widget.Box().BindHeight(room).Fill(skin.Surface0))
+			content = widget.Column(top, widget.Expanded(content)).Stretch()
 		}
-		return widget.Row(pick(trailing, []ggui.Widget{edge, body}, []ggui.Widget{body, edge})...).Stretch()
+		body := widget.Expanded(content)
+		return ggui.View(trailing, func(after bool) ggui.Widget {
+			first, second := ggui.Widget(body), edge
+			if after {
+				first, second = second, first
+			}
+			if vertical {
+				return widget.Column(first, second).Stretch()
+			}
+			return widget.Row(first, second).Stretch()
+		})
 	}
 	var child ggui.Widget
 	if n.Kind == layoutdoc.KindBlock {
@@ -183,32 +236,35 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing bool) ggui.Widg
 // edge is a panel's edge: a line along the side toward the growing child
 // on face, the block's or the workspace's surface, which drags to resize
 // the panel, keeping the size when the drag ends.
-func (v *layoutDraw) edge(st *nodeState, face func(ggui.Widget, bool) ggui.Widget, vertical, trailing bool) ggui.Widget {
-	var line ggui.Widget
-	switch {
-	case vertical && trailing:
-		line = widget.Column(hline(), widget.Spacer()).Stretch()
-	case vertical:
-		line = widget.Column(widget.Spacer(), hline()).Stretch()
-	case trailing:
-		line = widget.Row(vline(), widget.Spacer()).Stretch()
-	default:
-		line = widget.Row(widget.Spacer(), vline()).Stretch()
-	}
+func (v *layoutDraw) edge(st *nodeState, face func(ggui.Widget, bool) ggui.Widget, vertical bool, trailing ggui.Readable[bool]) ggui.Widget {
+	line := ggui.View(trailing, func(after bool) ggui.Widget {
+		switch {
+		case vertical && after:
+			return widget.Column(hline(), widget.Spacer()).Stretch()
+		case vertical:
+			return widget.Column(widget.Spacer(), hline()).Stretch()
+		case after:
+			return widget.Row(vline(), widget.Spacer()).Stretch()
+		default:
+			return widget.Row(widget.Spacer(), vline()).Stretch()
+		}
+	})
 	if face == nil {
 		face = func(line ggui.Widget, vertical bool) ggui.Widget { return edgeBox(line, vertical).Fill(skin.Surface0) }
 	}
-	return resizeEdge(v.m, face(line, vertical), st, pick(trailing, -1.0, 1.0), vertical)
+	return resizeEdge(v.m, face(line, vertical), st, trailing, vertical)
 }
 
-// resizeEdge has edge drag st's size within its bounds: larger as it
-// moves the way dir says, 1 for right or down, and kept in the settings
+// resizeEdge has edge drag st's size within its bounds and keeps the size
 // when the drag ends.
-func resizeEdge(m *model, edge ggui.Widget, st *nodeState, dir float64, vertical bool) ggui.Widget {
-	var from, start float64
+func resizeEdge(m *model, edge ggui.Widget, st *nodeState, trailing ggui.Readable[bool], vertical bool) ggui.Widget {
+	var from, start, dir float64
 	along := func(p ggui.Point) float64 { return pick(vertical, p.Y, p.X) }
 	return widget.Pointer(edge).Cursor(pick(vertical, ggui.CursorShapeNSResize, ggui.CursorShapeEWResize)).
-		OnDown(func(ev ggui.PointerEvent) { from, start = along(ev.Pos), ggui.Peek(st.size) }).
+		OnDown(func(ev ggui.PointerEvent) {
+			from, start = along(ev.Pos), ggui.Peek(st.size)
+			dir = pick(ggui.Peek(trailing), -1.0, 1.0)
+		}).
 		OnDrag(func(ev ggui.PointerEvent) { st.size.Set(min(max(start+dir*(along(ev.Pos)-from), st.lo), st.hi)) }).
 		OnUp(func(ggui.PointerEvent) {
 			s := ggui.Peek(st.size)

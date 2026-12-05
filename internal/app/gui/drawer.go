@@ -16,7 +16,7 @@ type drawer struct {
 	child    ggui.Widget
 	open     ggui.Readable[bool]
 	width    ggui.Readable[float64]
-	right    bool // on the window's right edge, sliding in from it; at the bottom, for a vertical one
+	trailing ggui.Readable[bool]
 	vertical bool
 	shown    *ggui.TweenValue[float64]
 
@@ -25,7 +25,7 @@ type drawer struct {
 
 const drawerDuration = 220 * time.Millisecond
 
-func newDrawer(child ggui.Widget, open ggui.Readable[bool], width ggui.Readable[float64], right bool) *drawer {
+func newDrawer(child ggui.Widget, open ggui.Readable[bool], width ggui.Readable[float64], trailing ggui.Readable[bool]) *drawer {
 	share := ggui.Map(open, func(o bool) float64 {
 		if o {
 			return 1
@@ -33,7 +33,7 @@ func newDrawer(child ggui.Widget, open ggui.Readable[bool], width ggui.Readable[
 		return 0
 	})
 	return &drawer{
-		child: child, open: open, width: width, right: right,
+		child: child, open: open, width: width, trailing: trailing,
 		shown: ggui.TweenOf(share, drawerDuration).Easing(ggui.EaseOut),
 	}
 }
@@ -67,15 +67,16 @@ func (d *drawer) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	// The panel's inner edge follows the workspace: a left one shows its
 	// right part first, a right one its left part.
 	at := r.Origin
+	trailing := ggui.Peek(d.trailing)
 	if d.vertical {
-		if !d.right {
+		if !trailing {
 			at.Y += d.w - d.full
 		}
 		dst.Clip(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(r.Size.W, d.w)}).
 			Paint(d.child, ggui.Rect{Origin: at, Size: ggui.Sz(r.Size.W, d.full)})
 		return
 	}
-	if !d.right {
+	if !trailing {
 		at.X += d.w - d.full
 	}
 	dst.Clip(ggui.Rect{Origin: r.Origin, Size: ggui.Sz(d.w, r.Size.H)}).
