@@ -347,7 +347,9 @@ var catalogKo = gguii18n.Catalog{
 		"Scrollback":   "스크롤백",
 		"Lines each terminal keeps above the screen.": "터미널마다 화면 위로 보관하는 줄 수.",
 		"Copy on select": "선택하면 복사",
-		"Put selected text on the clipboard as soon as the drag ends.": "드래그가 끝나자마자 선택한 텍스트를 클립보드에 넣습니다.",
+		"Put selected text on the clipboard as soon as the drag ends.":                                 "드래그가 끝나자마자 선택한 텍스트를 클립보드에 넣습니다.",
+		"Terminal background blur":                                                                     "터미널 배경 블러",
+		"Softens the session background image behind the terminal. Terminal text and chat stay sharp.": "터미널 뒤의 세션 배경 이미지를 흐리게 해요. 터미널 글자와 챗은 그대로 표시해요.",
 
 		// Settings: shortcuts
 		"Window":          "창",

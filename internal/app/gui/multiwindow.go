@@ -649,7 +649,7 @@ func detachedPaneRoot(m *model, ref paneRef, dock func()) ggui.Widget {
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
 	return ggui.Keyed(lang, func(code string) ggui.Widget {
 		i18n.Set(code)
-		return backdropped(m, windowBackdrop, detachedPaneWindow(m, ref, dock))
+		return backdropped(m, windowBackdrop, detachedPaneWindow(m, ref, dock), nil)
 	})
 }
 
@@ -1159,7 +1159,7 @@ func spaceWindowRoot(m *model, sw *spaceWindowState) ggui.Widget {
 	lang := ggui.Map(m.Prefs, func(p prefs) string { return i18n.Resolve(p.Language) })
 	return ggui.Keyed(lang, func(code string) ggui.Widget {
 		i18n.Set(code)
-		return backdropped(m, windowBackdrop, spaceWindowView(m, sw))
+		return backdropped(m, windowBackdrop, spaceWindowView(m, sw), nil)
 	})
 }
 
@@ -1859,7 +1859,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))
 			})
 		default:
-			return backdropped(m, sessionBackdrop, sessionView(m, p.ID, id))
+			return sessionView(m, p.ID, id)
 		}
 	})
 	if focusGroup == nil {
