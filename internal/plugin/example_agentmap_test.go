@@ -48,6 +48,7 @@ func TestAgentMapTriageFollowsStatusEvents(t *testing.T) {
 
 	w := watchViewForTest(t, t.Context(), r.m, agentMapBlock, "", "en", View{})
 	wi := watchViewForTest(t, t.Context(), r.m, agentInspectorBlock, "", "en", View{})
+	w.until("the map", func(n *protocol.UiNode) bool { return findByKind(n, "graph") != nil })
 	wi.until("nothing needs the user", func(n *protocol.UiNode) bool {
 		return findBySuffix(n, "ov-clear") != nil && findBySuffix(n, "ov-attention") == nil && hasText(findBySuffix(n, "ov-working"), "Refactor")
 	})
@@ -67,7 +68,7 @@ func TestAgentMapTriageFollowsStatusEvents(t *testing.T) {
 	r.m.AgentMessage(1, "s-work", "s-peer", "please review the diff", false)
 	tree := w.until("the message between the agents", func(n *protocol.UiNode) bool {
 		return slices.ContainsFunc(findByKind(n, "graph").GetGraphEdges(), func(e *protocol.UiGraphEdge) bool {
-			return e.GetKind() == "agentMessage" && e.GetFrom() == "sess:s-work" && e.GetTo() == "sess:s-peer"
+			return e.GetKind() == "agentMessage" && e.GetFrom() == "sess:s-work" && e.GetTo() == "sess:s-peer" && e.GetLabel() == "message"
 		})
 	})
 	wi.until("the message in the inspector", func(n *protocol.UiNode) bool {
@@ -110,6 +111,41 @@ func TestAgentMapTriageFollowsStatusEvents(t *testing.T) {
 	if !strings.Contains(kept, "status-history-v1") || !strings.Contains(kept, "s-work") {
 		t.Fatalf("the history is not kept: %s", kept)
 	}
+}
+
+// TestAgentMapLateMountedBlockAdoptsSharedMessages verifies that when the
+// inspector mounts and receives a session.message before the map block finishes
+// mounting (the exact scheduling order possible on a 2-core CI runner), the map
+// block adopts the shared message log on load and renders the message edge.
+func TestAgentMapLateMountedBlockAdoptsSharedMessages(t *testing.T) {
+	started := timestamppb.New(time.Now().Add(-5 * time.Minute))
+	sessions := []*protocol.SessionInfo{
+		{Id: "s-a", Name: "Alpha", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Status: protocol.AgentWorking, NodeId: "n", StartedAt: started},
+		{Id: "s-b", Name: "Beta", Agent: "codex", Project: "/work/app", State: protocol.StateRunning, Status: protocol.AgentIdle, NodeId: "n", StartedAt: started},
+	}
+	r := startRig(t, Config{Limits: testLimits, Sessions: func() []*protocol.SessionInfo { return sessions }})
+	r.write("agent-map", loadAgentMapFiles(t))
+	r.state("agent-map", protocol.PluginWaiting)
+	r.grant("agent-map")
+
+	// Mount only the inspector first and deliver an inter-agent message before
+	// the map block has subscribed.
+	wi := watchViewForTest(t, t.Context(), r.m, agentInspectorBlock, "", "en", View{})
+	wi.until("the inspector is ready", func(n *protocol.UiNode) bool {
+		return hasText(findBySuffix(n, "ov-working"), "Alpha")
+	})
+	r.m.AgentMessage(1, "s-a", "s-b", "handoff ready", false)
+	wi.until("the message in the inspector", func(n *protocol.UiNode) bool {
+		return hasText(findBySuffix(n, "ov-messages"), "handoff ready")
+	})
+
+	// Now mount the map block: it must immediately show the message edge.
+	w := watchViewForTest(t, t.Context(), r.m, agentMapBlock, "", "en", View{})
+	w.until("the late-mounted map shows the message edge", func(n *protocol.UiNode) bool {
+		return slices.ContainsFunc(findByKind(n, "graph").GetGraphEdges(), func(e *protocol.UiGraphEdge) bool {
+			return e.GetKind() == "agentMessage" && e.GetFrom() == "sess:s-a" && e.GetTo() == "sess:s-b" && e.GetLabel() == "message"
+		})
+	})
 }
 
 // TestAgentMapQuickMessage sends a line to an agent from its inspector, and

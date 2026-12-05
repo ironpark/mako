@@ -37,7 +37,7 @@ import {
   statusSince,
   statusToken,
 } from "./lib/model";
-import type { Facet, MergedSession, Prefs, ProjectGroup, Transition } from "./lib/model";
+import type { Facet, MergedSession, Prefs, ProjectGroup, RecordedMessage, Transition } from "./lib/model";
 import { nextSort, projectNodeId, render, renderAside, sessionIdOfNode } from "./lib/views";
 import type { MapState, PeekItem } from "./lib/views";
 
@@ -310,14 +310,41 @@ const plugin: Plugin = {
     };
 
     // What the map and its inspector show together is the plugin's, not a
-    // block's: what is selected, and the filter. A block takes them when it
-    // loads, and a gesture that changes them in one has the other load. The
-    // map's own, kept from its last session, are the first there are.
-    const shared = { selected: "", query: "", facet: DEFAULT_PREFS.facet, seeded: false };
+    // block's: what is selected, the filter, and the messages seen while
+    // either block was open. A block takes them when it loads, and a gesture
+    // that changes selection or filter in one has the other load. The map's
+    // own, kept from its last session, are the first there are.
+    const shared = {
+      selected: "",
+      query: "",
+      facet: DEFAULT_PREFS.facet,
+      seeded: false,
+      messages: [] as RecordedMessage[],
+      seenMessageIds: new Set<string>(),
+    };
+    const recordMessage = (ev: PluginEvent, at: number): void => {
+      if (ev.topic !== "session.message") return;
+      const msg = ev.payload;
+      if (!msg?.fromSessionId || !msg.toSessionId || msg.note) return;
+      const dedupKey = ev.id ? `e:${ev.id}` : msg.id ? `m:${msg.id}` : "";
+      if (dedupKey) {
+        if (shared.seenMessageIds.has(dedupKey)) return;
+        shared.seenMessageIds.add(dedupKey);
+        if (shared.seenMessageIds.size > MAX_MESSAGES * 4) {
+          const oldest = shared.seenMessageIds.values().next().value;
+          if (oldest !== undefined) shared.seenMessageIds.delete(oldest);
+        }
+      }
+      shared.messages = [
+        ...shared.messages.slice(-(MAX_MESSAGES - 1)),
+        { from: msg.fromSessionId, to: msg.toSessionId, text: sanitizeText(msg.text, 480), at },
+      ];
+    };
     const adopt = (state: MapState): void => {
       state.selected = shared.selected;
       state.query = shared.query;
       state.facet = shared.facet;
+      state.messages = [...shared.messages];
     };
     const publish = (state: MapState): void => {
       if (state.selected === shared.selected && state.query === shared.query && state.facet === shared.facet) return;
@@ -378,13 +405,8 @@ const plugin: Plugin = {
       async onEvent(state: MapState, _ctx: BlockContext, ev: PluginEvent) {
         state.now = Date.now();
         if (ev.topic === "session.message") {
-          const msg = ev.payload;
-          if (msg?.fromSessionId && msg.toSessionId && !msg.note) {
-            state.messages = [
-              ...(state.messages || []).slice(-(MAX_MESSAGES - 1)),
-              { from: msg.fromSessionId, to: msg.toSessionId, text: sanitizeText(msg.text, 480), at: state.now },
-            ];
-          }
+          recordMessage(ev, state.now);
+          state.messages = [...shared.messages];
           return;
         }
         const sessionId = ownedFromJob(ev);
@@ -405,6 +427,7 @@ const plugin: Plugin = {
         if (!aside && !shared.seeded) {
           shared.seeded = true;
           publish(state);
+          state.messages = [...shared.messages];
         } else {
           adopt(state);
         }
