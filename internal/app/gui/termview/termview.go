@@ -22,8 +22,8 @@ import (
 )
 
 // View draws a Conn's screen and sends it keyboard, mouse and
-// wheel input. It claims Tab and the Ctrl and Alt chords for the program, so
-// a shell completes and Ctrl+C interrupts; ⌘ chords stay with the app.
+// wheel input. It claims Tab and the Ctrl and Alt chords so the shell gets
+// them unless the terminal handles them as local shortcuts.
 //
 // Text reaches it through a hidden TextInput, which drives the platform
 // IME: a syllable is shown at the cursor while it is composed and sent
@@ -713,7 +713,7 @@ func (t *View) chord(ev ggui.KeyEvent) bool {
 		} else {
 			t.conn.Paste(text)
 		}
-	case isCopy(ev):
+	case isCopy(ev), isWindowsCtrlC(ev) && t.conn.hasSelection():
 		if text := t.conn.Selection(); text != "" {
 			ggui.CurrentClipboard().Write(text)
 		}
@@ -732,8 +732,8 @@ func (t *View) ConsumesKey(ev ggui.KeyEvent) bool { return ev.Kind == ggui.KeyPr
 
 // ClaimsChord implements ggui.ChordClaimer: Tab, the Ctrl and Alt chords and
 // the terminal's own chords reach it ahead of focus traversal and any
-// shortcut, so a shell completes on Tab and Ctrl+C interrupts. Copy is
-// claimed only while something is selected, so ⌘C otherwise stays the app's.
+// shortcut, so the terminal can decide whether Ctrl+C copies or interrupts.
+// Dedicated copy is claimed only with selected text, leaving ⌘C to the app otherwise.
 func (t *View) ClaimsChord(ev ggui.KeyEvent) bool {
 	switch {
 	case ev.Key == ggui.KeyTab, isPaste(ev), isSelectAll(ev):
