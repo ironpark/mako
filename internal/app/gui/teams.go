@@ -146,10 +146,11 @@ func memberOpen(s *protocol.SessionInfo, node string, team agentTeam, mb teamMem
 		Cols: 120, Rows: 36, ParentSessionId: s.GetId(), Name: mb.Name, Prompt: memberPrompt(mb, task)}
 }
 
-// openTimeout is how long to wait for the session req opens, wait at
-// most when it starts in no new worktree: making one, its setup_cmd
-// included, can take the node gitops.WorktreeTimeout more.
+// openTimeout covers the agent startup and, if needed, worktree setup.
 func openTimeout(req *protocol.OpenSession, wait time.Duration) time.Duration {
+	if req.GetAgent() == "omp" {
+		wait = max(wait, time.Minute) // OMP's configured protocol may be ACP.
+	}
 	if w := req.GetWorktree(); w != nil && w.GetPath() == "" {
 		return wait + gitops.WorktreeTimeout
 	}

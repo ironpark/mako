@@ -33,4 +33,50 @@ public interface ListCommandsOrBuilder extends
    */
   com.google.protobuf.ByteString
       getSessionIdBytes();
+
+  /**
+   * <pre>
+   * Without session_id, ask for the prelaunch skill catalog of a configured
+   * OMP ACP agent in project (revision 72).
+   * </pre>
+   *
+   * <code>string agent = 3 [json_name = "agent"];</code>
+   * @return The agent.
+   */
+  java.lang.String getAgent();
+  /**
+   * <pre>
+   * Without session_id, ask for the prelaunch skill catalog of a configured
+   * OMP ACP agent in project (revision 72).
+   * </pre>
+   *
+   * <code>string agent = 3 [json_name = "agent"];</code>
+   * @return The bytes for agent.
+   */
+  com.google.protobuf.ByteString
+      getAgentBytes();
+
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @return The profile.
+   */
+  java.lang.String getProfile();
+  /**
+   * <code>string profile = 4 [json_name = "profile"];</code>
+   * @return The bytes for profile.
+   */
+  com.google.protobuf.ByteString
+      getProfileBytes();
+
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   * @return The project.
+   */
+  java.lang.String getProject();
+  /**
+   * <code>string project = 5 [json_name = "project"];</code>
+   * @return The bytes for project.
+   */
+  com.google.protobuf.ByteString
+      getProjectBytes();
 }

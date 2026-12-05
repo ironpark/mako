@@ -61,6 +61,9 @@ func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*prot
 			var once transcript.Cache
 			u, err := once.ReadUsage(info, saved.TranscriptPath)
 			if err != nil {
+				if !saved.OMPTranscriptExpected && unwrittenOMPRPCTranscript(info, saved.TranscriptPath) {
+					return &protocol.Chat{}, nil
+				}
 				return nil, err
 			}
 			return &protocol.Chat{Usage: u}, nil

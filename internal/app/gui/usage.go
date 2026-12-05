@@ -137,6 +137,8 @@ func (m *model) loadUsageThen(id string, state *usageState, done func()) {
 	})
 }
 
+const usageOverlayInsetY = 10
+
 // usageOverlay floats a session's tokens over its view, in the corner the
 // settings choose: how full its context is and how much of the account's
 // limits is spent. src is the usage the view already reads, such as Chat's;
@@ -168,7 +170,9 @@ func usageOverlay(m *model, id string, src ggui.Readable[*protocol.Usage], topRi
 	}
 	corner := ggui.Map(m.Prefs, func(p prefs) string { return p.UsageCorner })
 	return ggui.View(corner, func(c string) ggui.Widget {
-		at := func(w ggui.Widget, x, y float64) ggui.Widget { return widget.Padding(widget.Align(w).At(x, y), 10, 18) }
+		at := func(w ggui.Widget, x, y float64) ggui.Widget {
+			return widget.Padding(widget.Align(w).At(x, y), usageOverlayInsetY, 18)
+		}
 		if topRight == nil {
 			return at(chip(), pick(strings.HasSuffix(c, "left"), 0.0, 1.0), pick(strings.HasPrefix(c, "top"), 0.0, 1.0))
 		}

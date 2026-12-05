@@ -3,6 +3,7 @@ syntax = "proto3";
 package mako.v2;
 
 import "google/protobuf/timestamp.proto";
+import "mako/v2/omp_form.proto";
 
 option go_package = "github.com/ironpark/mako/internal/wire/protocol";
 
@@ -54,6 +55,9 @@ message OpenSession {
   string model = 14;
   string effort = 15;
   optional bool yolo = 16;
+  // omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+  // The choice is kept with this session when it is reopened.
+  bool omp_acp = 17;
 }
 
 // Worktree is a git worktree made for one session.
@@ -193,6 +197,14 @@ message SessionInfo {
   // session's program via the Program Status Protocol (OSC 7501); unset
   // when none is active or once the session has ended (revision 68).
   ProgramStatus program_status = 47;
+  // headless marks a session with no interactive terminal process (revision 71).
+  bool headless = 48;
+  // agent_protocol records an explicitly selected session backend (revision 73).
+  // Legacy sessions leave it empty.
+  string agent_protocol = 49;
+  // Native OMP queue projection (revision 74), for live RPC sessions only.
+  uint32 omp_queue_count = 50;
+  uint64 omp_queue_revision = 51;
 }
 
 // WorktreeSetupStatus reports the lifecycle state of an asynchronous
@@ -302,6 +314,9 @@ message AgentControls {
   // fast_mode is true when ConfigureAgent may toggle fast mode on this
   // session (revision 52).
   bool fast_mode = 4;
+  // model_catalog gives names and metadata for this session's models when
+  // the running agent discovers them independently of its launch defaults (revision 71).
+  repeated AgentModel model_catalog = 5;
 }
 
 // ConfigureAgent sets what of a session's agent is given: its permission
@@ -318,6 +333,9 @@ message ConfigureAgent {
   // fast_mode, when set, turns session-scoped fast mode on or off
   // (revision 52).
   optional bool fast_mode = 6;
+  // model_role identifies an OMP quick role to select with model (revision 73).
+  // It does not edit the user's role assignments.
+  string model_role = 7;
 }
 
 // ScreenDialog is a dialog in an agent's terminal that asks the user to
@@ -390,6 +408,7 @@ message Approval {
   // 65 bytes uncompressed: the answer's secret is sealed to it, so that
   // only that daemon reads it, whichever nodes relay it (revision 62).
   bytes secret_pub = 9;
+  OMPForm omp_form = 10;
 }
 
 // ApprovalOption is a way to allow an approval's call that also changes
@@ -492,6 +511,7 @@ message AnswerApproval {
   // structured questions) as it does an external front-end's own. A
   // front-end that sets it only holds itself to that (revision 62).
   bool external = 9;
+  optional bytes omp_form_data = 10 [debug_redact = true];
 }
 
 // AnswerQuestion answers the questions a session's agent shows in its
@@ -596,6 +616,11 @@ message Exited {
 message ListCommands {
   string node_id = 1;
   string session_id = 2;
+  // Without session_id, ask for the prelaunch skill catalog of a configured
+  // OMP ACP agent in project (revision 72).
+  string agent = 3;
+  string profile = 4;
+  string project = 5;
 }
 
 // Commands answers ListCommands; none for an agent mako knows no commands
@@ -618,6 +643,9 @@ message ListAgentModels {
   string node_id = 1;
   string agent = 2;
   bool refresh = 3;
+  // RPC model discovery uses the same profile and project as the new session.
+  string profile = 4;
+  string project = 5;
 }
 
 // AgentModel describes one model an agent supports.
@@ -626,6 +654,10 @@ message AgentModel {
   string name = 2;
   repeated string efforts = 3;
   bool overflow = 4;
+  // roles names the OMP roles associated with this model (revision 73).
+  repeated string roles = 5;
+  // quick_roles contains only roles OMP exposes for direct session switching.
+  repeated string quick_roles = 6;
 }
 
 // AgentModels answers ListAgentModels.

@@ -23,8 +23,9 @@ const (
 
 // Protocol modes select how Mako drives an agent process.
 const (
-	ProtocolPTY = spec.ProtocolPTY
-	ProtocolACP = spec.ProtocolACP
+	ProtocolPTY    = spec.ProtocolPTY
+	ProtocolACP    = spec.ProtocolACP
+	ProtocolOMPRPC = spec.ProtocolOMPRPC
 )
 
 // ACP protocol version preferences for ACPSettings.Version.
@@ -134,7 +135,7 @@ type Launch struct {
 	// Sandbox is the sandbox the session runs in: SandboxWorkspace or
 	// SandboxWorkspaceSSH, or "" for none.
 	Sandbox string
-	// Protocol is the resolved agent communication protocol ("" or "acp").
+	// Protocol is the resolved agent communication protocol.
 	Protocol string
 	// ACP holds resolved ACP settings when Protocol == ProtocolACP.
 	ACP *ACPSettings
@@ -150,15 +151,15 @@ func (l Launch) IsACP() bool {
 	return strings.EqualFold(strings.TrimSpace(l.Protocol), ProtocolACP)
 }
 
-// ResolveOptions overrides a profile's or agent's model, effort, fast mode,
-// and YOLO settings for a single launch, and optionally supplies WorkDir so
-// drivers can resolve project-relative settings files.
+// ResolveOptions supplies per-launch overrides and the working directory for
+// drivers that need to resolve project-relative settings.
 type ResolveOptions struct {
 	Model   string
 	Effort  string
 	Fast    *bool
 	Yolo    *bool
 	WorkDir string
+	OmpAcp  bool
 }
 
 // Resolve turns an agent name, a profile of it ("" for none) and extra
@@ -176,11 +177,13 @@ func Resolve(name, profile string, args []string, env map[string]string, agents 
 	return ResolveWith(name, profile, args, env, ResolveOptions{}, agents)
 }
 
-// ResolveWith resolves a launch with optional per-launch overrides for model,
-// effort, and YOLO mode.
+// ResolveWith resolves a launch with optional per-launch overrides.
 func ResolveWith(name, profile string, args []string, env map[string]string, opts ResolveOptions, configured map[string]Agent) (Launch, error) {
 	if name == "" {
 		name = ShellName
+	}
+	if opts.OmpAcp && name != "omp" {
+		return Launch{}, fmt.Errorf("OMP ACP is only available for the omp agent, not %q", name)
 	}
 	a, ok := Lookup(name, configured)
 	if !ok {
@@ -188,6 +191,17 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	}
 	if err := a.ValidateProtocol(); err != nil {
 		return Launch{}, fmt.Errorf("agent %q: %w", name, err)
+	}
+	protocol := strings.ToLower(strings.TrimSpace(a.Protocol))
+	configuredRPC := protocol == ProtocolOMPRPC
+	if configuredRPC && name != "omp" {
+		return Launch{}, fmt.Errorf("OMP native RPC is only available for the omp agent, not %q", name)
+	}
+	derivedACP := opts.OmpAcp && !a.IsACP()
+	if derivedACP {
+		a.Protocol = ProtocolACP
+		a.ACP = &ACPSettings{Version: ACPVersion1}
+		protocol = ProtocolACP
 	}
 	remoteACP := a.IsRemoteACP()
 	if len(a.Command) == 0 && !remoteACP {
@@ -298,6 +312,16 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	var command []string
 	if len(a.Command) > 0 {
 		command = append([]string{path}, a.Command[1:]...)
+		if configuredRPC && len(command) > 1 && command[1] == "acp" {
+			command = slices.Delete(command, 1, 2)
+		}
+		if derivedACP {
+			if configuredRPC {
+				command = slices.Insert(command, 1, "acp")
+			} else {
+				command = append(command, "acp")
+			}
+		}
 		var combinedArgs []string
 		if profile != "" && p.ReplaceArgs {
 			combinedArgs = profileArgs
@@ -316,7 +340,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	launch := Launch{ContextServers: p.ContextServers,
 		Launch:     agent.Launch{Command: command, Env: merged, Dir: opts.WorkDir},
 		Sandbox:    effectiveSandbox,
-		Protocol:   strings.ToLower(strings.TrimSpace(a.Protocol)),
+		Protocol:   protocol,
 		ACP:        a.ACP.Clone(),
 		Model:      effectiveModel,
 		Effort:     effectiveEffort,
@@ -371,7 +395,39 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	if !remoteACP {
 		launch.Command = append(launch.Command, reqArgs...)
 	}
+	if configuredRPC {
+		launch.Command = normalizeOMPMode(launch.Command, protocol == ProtocolOMPRPC)
+	}
 	return launch, nil
+}
+
+// normalizeOMPMode gives the selected transport precedence over configured
+// mode flags, while leaving everything after "--" as positional input.
+func normalizeOMPMode(command []string, nativeRPC bool) []string {
+	out := command[:1]
+	for i := 1; i < len(command); i++ {
+		switch arg := command[i]; {
+		case arg == "--":
+			at := len(out)
+			out = append(out, command[i:]...)
+			if nativeRPC {
+				out = slices.Insert(out, at, "--mode", "rpc-ui")
+			}
+			return out
+		case arg == "--mode":
+			if i+1 < len(command) && !strings.HasPrefix(command[i+1], "-") {
+				i++
+			}
+		case strings.HasPrefix(arg, "--mode="):
+		case nativeRPC && arg == "--no-ui":
+		default:
+			out = append(out, arg)
+		}
+	}
+	if nativeRPC {
+		out = append(out, "--mode", "rpc-ui")
+	}
+	return out
 }
 
 // expand writes $NAME, ${NAME} and a leading ~ out, and $$ as $.

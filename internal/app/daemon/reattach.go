@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -358,7 +359,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 		spec.Spawner = d.sessionSpawner(run)
 	}
 	// The launch command may have held secrets, so it is never journaled.
-	launch, launchErr := resolveSavedLaunch(e, d.agents())
+	launch, launchErr := e.resolveLaunch(e.Request, e.Request.GetEnv(), d.agents())
 	if launchErr == nil && len(launch.Command) > 0 {
 		spec.Shown = launch.Command[:1]
 	}
@@ -465,11 +466,6 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 		}
 	}, done)
 	return true, nil
-}
-
-func resolveSavedLaunch(e savedSession, configured map[string]agentspec.Agent) (agentspec.Launch, error) {
-	r := e.Request
-	return agentspec.ResolveWith(r.GetAgent(), r.GetProfile(), r.GetArgs(), r.GetEnv(), agentspec.ResolveOptions{Model: r.GetModel(), Effort: r.GetEffort(), Yolo: r.Yolo, WorkDir: r.GetProject()}, configured)
 }
 
 func (tokens *sessionTokens) restore(id, path string) {
@@ -616,7 +612,7 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID, tier string) (*codexRestartOutcome, error) {
 	r := e.Request
 	configured := d.agents()
-	launch, err := resolveSavedLaunch(e, configured)
+	launch, err := resolveOpenLaunch(r, r.GetEnv(), configured)
 	if err != nil {
 		return nil, err
 	}
@@ -674,7 +670,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, peer *bootController) (bool, error) {
 	info := e.Info
 	id := info.GetId()
-	launch, err := resolveSavedLaunch(e, d.agents())
+	launch, err := e.resolveLaunch(e.Request, e.Request.GetEnv(), d.agents())
 	if err != nil {
 		return false, err
 	}
@@ -726,6 +722,17 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		b.coreMeta = *e.ACP
 	}
 	b.protoVersion, b.acpSessionID = b.coreMeta.ProtocolVersion, b.coreMeta.AgentSessionID
+	if info.GetAgent() == "omp" {
+		if e.ACPSessionID != "" && b.acpSessionID != "" && b.acpSessionID != e.ACPSessionID {
+			b.cancel()
+			return false, errors.New("core ACP session ID differs from saved OMP session")
+		}
+		b.acpSessionID = cmp.Or(e.ACPSessionID, b.acpSessionID)
+		if b.acpSessionID == "" && b.coreMeta.Transport != "stdio" {
+			b.cancel()
+			return false, errors.New("missing saved OMP ACP session ID")
+		}
+	}
 	s, err := session.StartHeadless(session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: b.agentName, Profile: b.profile, Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach})

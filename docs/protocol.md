@@ -541,7 +541,8 @@ is polled as before.
 | `see_session` | `SeeSession` | `session_info` | Says the user has looked at the session's attention up to `seq` (`SessionInfo.attention_seq`), as the front-end showing it saw: its `seen_seq` moves there, never past its `attention_seq`, and never back. Routed by `node_id`. Revision 36. |
 | `answer_dialog` | `AnswerDialog` | `session_info` | Picks `option`, by index, of the dialog `dialog_id` the session's agent shows in its terminal (`SessionInfo.dialog`), as the user would there: the cursor moved with the arrow keys, then Enter. Refused once the screen shows another dialog, or none. |
 | `answer_question` | `AnswerQuestion` | `session_info` | Answers the questions the session's agent asks in a dialog in its terminal, which no hook holds (Codex's `request_user_input`; agents with `CapAnswerKeys`): `answers`, one for each of `questions` in order, as `QuestionAnswer` (`picked` option indexes, `text` in the user's own words), typed into the dialog. Refused unless the screen shows the dialog and every question has an answer. |
-| `list_commands` | `ListCommands` | `commands` | The slash commands the session's agent takes, as its node finds them: the agent's own, the user's and the project's commands and skills, and its plugins'. None for an agent mako knows no commands of. |
+| `list_commands` | `ListCommands` | `commands` | The slash commands the session's agent takes. For prelaunch OMP ACP or RPC skill discovery, omit `session_id` and set `agent` to `omp`, with `profile` and `project` as for `OpenSession`. This does not create a saved session. ACP support starts at revision 72; OMP RPC at revision 73. |
+| `omp_action` | `OMPAction` | `omp_action_result` | Runs a named Mako desktop operation on a live OMP RPC session. Uses `node_id` and `session_id`. `command` selects a fixed operation, not an OMP RPC method. `input` and the result's `data` are operation-specific JSON. The microphone and account operations require a local connection to the session's daemon. Requires revision 74. |
 | `read_chat` | `ReadChat` | `chat` | The agent's native conversation, read from its log. |
 | `read_project_agents` | `ReadProjectAgents` | `project_agents` | Read-only agent and message monitor for an absolute project `path` on `node_id`. Worktrees include their repository's sessions. `message_limit` defaults to 50 and is capped at 100. Each agent has its session, parent ID, messaging availability and pending message count; recent messages include sender, recipient, timestamp, text and state (`pending`, `acknowledged`, `removed`). Monitoring never consumes messages. Requires revision 15. |
 | `set_projects` | `SetProjects` | `projects` | Gives `node_id`'s daemon the projects the user put together, each as its absolute folders on that node (`paths`): its agents in any of them are one project's, for the agents' MCP tools and `read_project_agents`. A folder holds its subfolders, but not a repository of its own inside it. `give_dirs` starts an agent in one folder with the others too, as an agent that takes `--add-dir` does. The front-end sends every project each time; the daemon keeps the last, on disk, until its [workspace](#workspaces) holds projects, from revision 23: from then on it answers with the workspace's, keeping none. Requires revision 16. |
@@ -569,8 +570,10 @@ instead, which is routed.
 **`OpenSession`.** `agent` names a program the node has configured (`claude`,
 `codex`, `agy`, `shell`, …) and `profile` one of its profiles there. `model`,
 `effort`, and `yolo` (revision 39) override the profile's or agent's defaults
-for that launch. `project`
-is the working directory; empty starts in the node's home. `args` and `env` add
+for that launch. The agent's configuration selects the launch protocol.
+Clients can still set `omp_acp` (revision 71) to opt a new `omp` session
+into ACP. Reopening an OMP session uses its original protocol.
+`project` is the working directory; empty starts in the node's home. `args` and `env` add
 to the node's own. `cols` and `rows` size the PTY. With `worktree` set, the
 daemon first makes a git worktree on a new `branch` in the repository
 `project` is in, and starts there. The worktree starts at the commit `start`
@@ -612,10 +615,13 @@ The fields a front-end usually needs:
 | `status`, `status_at` | Reconciled agent activity: `idle`, `working`, `compacting`, `waiting`, `done`, `error` (revision 68), from hooks, terminal progress, OSC 7501 program status, the screen and supported log events, worked out in one place by the daemon running the session. Running subagents defer a parent's `done` until they finish. Empty when no status is known. |
 | `turns` | The turns the agent has ended: work gone `idle` or `done`, its subagents' included. |
 | `state_seq`, `attention_seq`, `seen_seq` | `state_seq` numbers the changes to `status` and `approval`. `attention_seq` is the `state_seq` of the last change that asks for the user: a turn `done`, a `waiting`, a new `approval`. `seen_seq` is the attention a front-end said the user has looked at, with `see_session`. A front-end shows the session unread while `attention_seq` is past `seen_seq`, and tells the user of an `attention_seq` it had not seen before, so every front-end, on any node, shows the same. The numbers start again with the session's program (`started_at`). 0 from a daemon before revision 36. |
-| `controls` | What `configure_agent` may set of the agent (`AgentControls`: `modes`, as `Usage.permission_mode` names them, `models`, `efforts`, and `fast_mode` from revision 52); unset for an agent with none. |
+| `controls` | What `configure_agent` may set of the agent (`AgentControls`: `modes`, as `Usage.permission_mode` names them, `models`, `efforts`, and `fast_mode` from revision 52). `model_catalog` (revision 71) supplies models for a running OMP structured session. OMP RPC models include `roles` and `quick_roles` (revision 73); pass `ConfigureAgent.model_role` alongside the model ID to select a quick role for this session. This does not edit role assignments. |
 | `fast_mode` | Whether Codex Fast Mode (priority service tier) is currently enabled on this session; false when off, unsupported, or once the session ends. Controlled by `configure_agent.fast_mode`. Revision 52. |
 | `auth_error` | Provider authentication failure that ended the session's last turn on its host (`AuthError`: `kind`, `provider`, `summary`, `guidance`, `command`, `detected_at`); unset otherwise and cleared once a later turn starts or succeeds, or once the session ends. Revision 51. |
 | `goal` | The tracked long-running goal state of the session (`GoalStatus`: `source`, `status`, `reason`, `text`, `provider_status`, `observed_at`, `source_session_id`, `source_revision`, `can_edit`, `can_clear`); unset when none has been observed or once the session ends. Controlled by `goal_action`. Revision 51. |
+| `headless` | The session has no interactive terminal process (revision 71). ACP and OMP RPC sessions can still show virtual terminal output. |
+| `agent_protocol` | `"omp-rpc"` for a session using the native OMP RPC backend (revision 73); empty for legacy sessions. |
+| `omp_queue_count`, `omp_queue_revision` | The number of native OMP messages waiting to be delivered and the sequence of the queue's latest snapshot. Set only for OMP RPC sessions. Revision 74. |
 | `program_status` | Effective OSC 7501 Program Status Protocol record for the session (`ProgramStatus`: `state`, `id`, `kind`, `app`, `title`, `message`, `progress`, `updated_at`, `seq`; also carried on `Snapshot` field `8`); unset when none is active or once the session ends. Revision 68 (`RevisionProgramStatus`). |
 | `dialog` | A dialog of options the agent's terminal shows while it waits there on one no hook holds, as a folder's trust or a permission asked while nobody watched (`ScreenDialog`: `id`, `text`, `options`, `selected`, the option its cursor is on); unset otherwise. Answered by `answer_dialog`. |
 | `approval` | The tool call the agent waits to have approved: its `kind` and the `options` to allow it with (see Approvals). A question tool's (Claude Code's `AskUserQuestion`) carries its `questions` (`Question`: `question`, `header`, `options` of `label` and `description`, `multi_select`). |
@@ -682,6 +688,12 @@ a peer, and has checked the template as the window reads one.
 
 A secret an agent asks for (kind `secret`, revision 62) is answered with
 the secret sealed to the request; see [Secrets](#secrets).
+
+An OMP `ask` form carries `Approval.omp_form` (revision 74) instead of
+`questions`. It contains text and form controls, not HTML to execute. A
+Mako desktop client answers with `allow` and a JSON object in
+`AnswerApproval.omp_form_data`, or with `deny`. Sending `allow` without
+form data does not answer the form.
 
 When nobody is watching, the agent asks in its terminal, as it would without
 mako.

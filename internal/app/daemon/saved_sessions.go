@@ -45,18 +45,21 @@ type savedSession struct {
 	Intent               string `json:"intent,omitempty"`
 	AgentPID             int    `json:"agent_pid,omitempty"`
 
-	Info            *protocol.SessionInfo
-	Request         *protocol.OpenSession
-	TranscriptPath  string
-	ACPSessionID    string
-	ACP             *corewire.ACPMeta
-	ACPInit         json.RawMessage
-	ParentID        string
-	ParentNodeID    string
-	PluginID        string
-	PluginInstallID uint64
-	PinnedRepo      *string
-	PinnedRemote    *string
+	Info           *protocol.SessionInfo
+	Request        *protocol.OpenSession
+	TranscriptPath string
+	ACPSessionID   string
+	// OMPTranscriptExpected prevents recreating a missing native session
+	// after it has received a prompt or its transcript was observed.
+	OMPTranscriptExpected bool
+	ACP                   *corewire.ACPMeta
+	ACPInit               json.RawMessage
+	ParentID              string
+	ParentNodeID          string
+	PluginID              string
+	PluginInstallID       uint64
+	PinnedRepo            *string
+	PinnedRemote          *string
 	// Sandbox is the sandbox the session ran in, which it runs in again
 	// whatever its agent's configuration says now: its agent's settings
 	// and conversations are in its sandbox home, and those of what it
@@ -139,6 +142,8 @@ type savedJSON struct {
 	TurnCheckpoint   *savedTurnCheckpoint `json:"turn_checkpoint,omitempty"`
 	ResumeHint       *resume.Hint         `json:"resume_hint,omitempty"`
 	WasRunning       bool                 `json:"was_running,omitempty"`
+
+	OMPTranscriptExpected bool `json:"omp_transcript_expected,omitempty"`
 }
 
 var (
@@ -158,7 +163,8 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 	return json.Marshal(savedJSON{
 		RunID: e.RunID, CodexRunID: e.CodexRunID, Intent: e.Intent, AgentPID: e.AgentPID,
 		Info: info, Request: req, TranscriptPath: e.TranscriptPath, ACPSessionID: e.ACPSessionID, ACP: e.ACP, ACPInit: e.ACPInit,
-		ParentID: e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID, PluginInstallID: e.PluginInstallID,
+		OMPTranscriptExpected: e.OMPTranscriptExpected,
+		ParentID:              e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID, PluginInstallID: e.PluginInstallID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox, Segments: e.Segments,
 		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
@@ -175,6 +181,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.Info, e.Request, e.TranscriptPath = &protocol.SessionInfo{}, &protocol.OpenSession{}, raw.TranscriptPath
 	e.RunID, e.CodexRunID, e.Intent, e.AgentPID = raw.RunID, raw.CodexRunID, raw.Intent, raw.AgentPID
 	e.ACPSessionID, e.ACP, e.ACPInit = raw.ACPSessionID, raw.ACP, raw.ACPInit
+	e.OMPTranscriptExpected = raw.OMPTranscriptExpected
 	e.ParentID = raw.ParentID
 	e.ParentNodeID = raw.ParentNodeID
 	e.PluginID, e.PluginInstallID = raw.PluginID, raw.PluginInstallID
@@ -214,6 +221,103 @@ func (d *Daemon) savedSession(id string) (savedSession, bool) {
 	saved, ok := d.saved[id]
 	d.sessionMu.Unlock()
 	return saved, ok
+}
+
+func (e savedSession) hasACPEvidence() bool {
+	return !e.isOMPRPC() && (e.Info.GetHeadless() || e.Request.GetOmpAcp() || e.ACPSessionID != "" || acp.IsLogPath(e.TranscriptPath))
+}
+
+// The configured protocol is a default for new OMP sessions, not a property
+// of an existing session. Keep the current profile, environment and flags.
+func (e savedSession) launchAgents(req *protocol.OpenSession, configured map[string]agentspec.Agent) map[string]agentspec.Agent {
+	if req.GetAgent() != "omp" || e.Info.GetAgent() != "omp" || req.GetOmpAcp() {
+		return configured
+	}
+	mode := e.Info.GetAgentProtocol()
+	if mode == agentspec.ProtocolPTY && e.hasACPEvidence() {
+		mode = agentspec.ProtocolACP
+	}
+	return ompLaunchAgents(configured, mode)
+}
+
+func ompLaunchAgents(configured map[string]agentspec.Agent, mode string) map[string]agentspec.Agent {
+	a, _ := agentspec.Lookup("omp", configured)
+	configuredMode := strings.ToLower(strings.TrimSpace(a.Protocol))
+	if configuredMode == mode {
+		return configured
+	}
+	if mode == agentspec.ProtocolOMPRPC {
+		a.Protocol, a.ACP = mode, nil
+		if len(a.Command) == 0 {
+			a.Command = agentspec.Builtin["omp"]
+		}
+		return map[string]agentspec.Agent{"omp": a}
+	}
+	hasACPSubcommand := len(a.Command) > 1 && a.Command[1] == "acp"
+	if configuredMode == agentspec.ProtocolOMPRPC {
+		a.Command = append([]string{a.Command[0]}, stripFlagWithValue(a.Command[1:], "--mode")...)
+		a.Args = stripFlagWithValue(a.Args, "--mode")
+		a.Profiles = slices.Clone(a.Profiles)
+		for i := range a.Profiles {
+			a.Profiles[i].Args = stripFlagWithValue(a.Profiles[i].Args, "--mode")
+		}
+	}
+	if mode == agentspec.ProtocolACP {
+		a.Protocol = agentspec.ProtocolACP
+		a.ACP = &agentspec.ACPSettings{Version: agentspec.ACPVersion1}
+		if len(a.Command) > 0 && !hasACPSubcommand {
+			a.Command = slices.Concat(a.Command[:1], []string{"acp"}, a.Command[1:])
+		}
+	} else {
+		a.Protocol, a.ACP = agentspec.ProtocolPTY, nil
+		switch {
+		case hasACPSubcommand:
+			a.Command = slices.Concat(a.Command[:1], a.Command[2:])
+		case configuredMode == agentspec.ProtocolACP:
+			// A manual ACP endpoint or adapter has no terminal argv to recover.
+			a.Command = agentspec.Builtin["omp"]
+		}
+	}
+	return map[string]agentspec.Agent{"omp": a}
+}
+
+func (e savedSession) resolveLaunch(req *protocol.OpenSession, env map[string]string, configured map[string]agentspec.Agent) (agentspec.Launch, error) {
+	return resolveOpenLaunch(req, env, e.launchAgents(req, configured))
+}
+
+// openOMPTreeFork resumes a native fork whose sidecar has already released its lease.
+func (d *Daemon) openOMPTreeFork(ctx context.Context, source savedSession, conversationID, file string) (*session.Session, error) {
+	req := proto.CloneOf(source.Request)
+	req.NodeId, req.Name, req.ParentSessionId, req.Prompt = "", "", "", ""
+	req.Devices = nil // The source keeps its device leases.
+	req.Project = source.Info.GetProject()
+	id := newSessionID()
+	seed := savedSession{
+		Info: &protocol.SessionInfo{
+			Id: id, NodeId: d.config().NodeID, Agent: req.GetAgent(), Profile: req.GetProfile(),
+			Project: req.GetProject(), ConversationId: conversationID, AgentProtocol: agentspec.ProtocolOMPRPC,
+			State: protocol.StateStopped, Caps: ompRPCCaps,
+		},
+		Request: req, TranscriptPath: file, OMPTranscriptExpected: true,
+		Sandbox: source.Sandbox, PinnedRepo: source.PinnedRepo, PinnedRemote: source.PinnedRemote,
+	}
+	if err := transcript.Verify(seed.Info, file); err != nil {
+		return nil, fmt.Errorf("verify forked OMP conversation: %w", err)
+	}
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = make(map[string]savedSession)
+	}
+	d.saved[id] = seed
+	d.sessionMu.Unlock()
+	s, err := d.startSession(ctx, id, req)
+	if err != nil {
+		d.sessionMu.Lock()
+		delete(d.saved, id)
+		d.sessionMu.Unlock()
+		return nil, err
+	}
+	return s, nil
 }
 
 // pinnedGit returns the git repository root and remote pinned when session id
@@ -272,7 +376,13 @@ func (d *Daemon) loadSessions(dir string) error {
 		entry.Info.State, entry.Info.Busy = protocol.StateStopped, false
 		entry.Info.Status, entry.Info.StatusAt, entry.Info.Approval, entry.Info.AuthError, entry.Info.ProgramStatus = "", nil, nil, nil, nil
 		if !config.IsSSHNodeID(entryNode) {
-			if acp.IsLogPath(entry.TranscriptPath) || entry.ACPSessionID != "" || agentspec.IsACP(entry.Info.GetAgent(), d.agents()) {
+			if entry.isOMPRPC() {
+				entry.Info.Headless = true
+				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent()) | ompRPCCaps
+			} else if entry.hasACPEvidence() || (entry.Info.GetAgent() != "omp" && agentspec.IsACP(entry.Info.GetAgent(), d.agents())) {
+				if entry.Info.GetAgent() == "omp" {
+					entry.Info.Headless = true
+				}
 				entry.Info.Caps = acp.Caps
 			} else {
 				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent())
@@ -454,14 +564,14 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		if _, ok := d.sessions.get(parent); !ok {
 			return nil, fmt.Errorf("unknown session %q", parent)
 		}
-		if d.supportsAgentMCP(req.GetAgent(), req.GetProfile()) {
+		if d.supportsAgentMCP(req.GetAgent(), req.GetProfile(), d.agents()) {
 			// Told of its parent as an agent spawn_agent starts is.
 			prompt = projectTaskPrompt(parent, prompt)
 		} else if prompt != "" {
 			prompt = fmt.Sprintf("[Mako project task: parent session %s.]\n\n%s", parent, prompt)
 		}
 	}
-	if (len(req.GetArgs()) > 0 || req.Yolo != nil || req.GetModel() != "" || req.GetEffort() != "") && (hopsOf(ctx) > 0 || peerOf(ctx) != "") {
+	if (len(req.GetArgs()) > 0 || req.Yolo != nil || req.GetModel() != "" || req.GetEffort() != "" || req.GetOmpAcp()) && (hopsOf(ctx) > 0 || peerOf(ctx) != "") {
 		// Another node's arguments or flag-injecting overrides, which the
 		// grant of the configured command does not cover (resolveLaunchSecrets).
 		ctx = withPeerLaunchArgs(ctx)
@@ -480,7 +590,13 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 	}
 	d.maybeGenerateSessionTitle(ctx, s, name, rawPrompt)
 	if prompt != "" {
-		if b := d.acpBridge(s.ID()); b != nil {
+		if s.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+			if b := d.ompRPCBridge(s.ID()); b != nil {
+				if err := b.prompt(d.ctx, prompt); err != nil {
+					d.log.Warn("initial OMP RPC prompt: not sent", "session", s.ID(), "err", err)
+				}
+			}
+		} else if b := d.acpBridge(s.ID()); b != nil {
 			var perr error
 			if parent == "" {
 				perr = b.sendUserPrompt(d.ctx, prompt)
@@ -612,6 +728,16 @@ func (d *Daemon) attachScopedSession(ctx context.Context, targetNodeID, id strin
 	return d.startSession(ctx, id, saved.Request)
 }
 
+func resolveOpenLaunch(req *protocol.OpenSession, env map[string]string, configured map[string]agentspec.Agent) (agentspec.Launch, error) {
+	return agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), env, agentspec.ResolveOptions{
+		Model:   req.GetModel(),
+		Effort:  req.GetEffort(),
+		Yolo:    req.Yolo,
+		WorkDir: req.GetProject(),
+		OmpAcp:  req.GetOmpAcp(),
+	}, configured)
+}
+
 // startSession resolves the launch, and the conversation it continues,
 // without holding the session lock: that can mean reading the agent's logs
 // or asking its binary for help. Activation itself is serialized, so
@@ -683,15 +809,6 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	}
 	req.Project = project
 	configured := d.agents()
-	launch, err := agentspec.ResolveWith(req.GetAgent(), req.GetProfile(), req.GetArgs(), env, agentspec.ResolveOptions{
-		Model:   req.GetModel(),
-		Effort:  req.GetEffort(),
-		Yolo:    req.Yolo,
-		WorkDir: project,
-	}, configured)
-	if err != nil {
-		return nil, err
-	}
 	// A session runs in the sandbox it started in, whatever its agent's
 	// configuration says now: its agent's settings and conversation are
 	// in the home of that sandbox, or of none. One that a session in the
@@ -704,6 +821,9 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	}
 	delete(d.sandboxSeeds, id)
 	d.sessionMu.Unlock()
+	if isAutoRestoring(ctx) && !resumed {
+		return nil, fmt.Errorf("session %q was removed before auto-restore", id)
+	}
 	if resumed && prior.Intent != "" {
 		if err := d.lockAfterStart(ctx, id); err != nil {
 			return nil, err
@@ -717,6 +837,10 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		if prior.Intent != "" {
 			return nil, fmt.Errorf("session %q has unresolved core intent %q", id, prior.Intent)
 		}
+	}
+	launch, err := prior.resolveLaunch(req, env, configured)
+	if err != nil {
+		return nil, err
 	}
 	if resumed {
 		if isSwitching(ctx) {
@@ -734,7 +858,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	// A sandbox that would be refused is refused before its home, or a
 	// worktree, is made for it.
 	if launch.Sandbox != "" {
-		if err := d.checkSandbox(id, req.GetAgent(), launch.Sandbox, sandboxRoots(project, d.projectDirs(project))); err != nil {
+		if err := d.checkSandbox(id, req.GetAgent(), &launch, sandboxRoots(project, d.projectDirs(project))); err != nil {
 			return nil, err
 		}
 	}
@@ -881,7 +1005,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	// The configuration's secret references are read here, as the process
 	// is about to start, and not where a launch is only checked; the
 	// request's own variables keep what they say. Reuse the same configured
-	// snapshot that ResolveWith used to avoid TOCTOU with config reloads.
+	// snapshot that resolved the launch to avoid TOCTOU with config reloads.
 	launchHasSecrets := hasConfiguredSecretRefs(req.GetAgent(), req.GetProfile(), env, configured)
 	if err := d.resolveLaunchSecretsWith(ctx, req.GetAgent(), req.GetProfile(), env, configured, &launch); err != nil {
 		return nil, err
@@ -920,7 +1044,15 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		return s, nil
 	}
 
-	conversationID, transcriptPath, err := d.conversationFor(ctx, req, &launch, previous, existed, claimed)
+	isOMPRPC := launch.Protocol == agentspec.ProtocolOMPRPC
+	var conversationID, transcriptPath string
+	var rpcTarget ompRPCResumeTarget
+	if isOMPRPC {
+		fresh := isSwitching(ctx)
+		rpcTarget, err = prepareOMPRPCLaunch(&launch, previous, existed && !fresh, fresh)
+	} else {
+		conversationID, transcriptPath, err = d.conversationFor(ctx, req, &launch, previous, existed, claimed)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -938,7 +1070,16 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	if launch.Shown == nil {
 		launch.Shown = slices.Clone(launch.Command)
 	}
-	cleanup := d.withContextServers(ctx, &launch, id, parent)
+	var cleanup func()
+	var rpcMCPDir string
+	if isOMPRPC {
+		rpcMCPDir, cleanup, err = d.withOMPRPCMCP(ctx, &launch, id, parent)
+		if err != nil {
+			return nil, fmt.Errorf("prepare OMP RPC MCP: %w", err)
+		}
+	} else {
+		cleanup = d.withContextServers(ctx, &launch, id, parent)
+	}
 	if parentNode != "" {
 		d.projectAgents.setParentNode(id, parentNode)
 	}
@@ -960,6 +1101,9 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 			return nil, err
 		}
 		box = spec
+		if rpcMCPDir != "" {
+			box.Readable = append(box.Readable, rpcMCPDir)
+		}
 		prevCleanup := cleanup
 		cleanup = func() {
 			prevCleanup()
@@ -1000,7 +1144,11 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	entry.PluginID, entry.PluginInstallID = pluginID, installID
 	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
 	entry.ForceFresh = false
-	if d.coreBinary != "" {
+	if isOMPRPC {
+		entry.ACPSessionID, entry.ACP, entry.ACPInit = "", nil, nil
+		entry.Intent, entry.RunID, entry.CodexRunID, entry.AgentPID = "", "", "", 0
+		spec.AgentProtocol, spec.Caps = agentspec.ProtocolOMPRPC, ompRPCCaps
+	} else if d.coreBinary != "" {
 		entry.Intent, entry.RunID = "starting", newSessionID()
 		if req.GetAgent() == "codex" {
 			entry.CodexRunID = newSessionID()
@@ -1084,7 +1232,27 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	spec.OnUsageReport = d.sessionUsageReporter(req.GetAgent(), launch.Env, launch.Sandbox)
 	spec.InitialResumeHint = appliedHint.Clone()
 	spec.Restored = appliedHint != nil
-	s, err := session.Start(spec)
+	var s *session.Session
+	var rpcBridge *ompRPCBridge
+	var rpcPeer *agentPeer
+	if isOMPRPC {
+		s, rpcBridge, rpcPeer, err = d.startOMPRPCSession(ctx, spec, rpcTarget)
+		if err == nil {
+			conversationID, transcriptPath = rpcBridge.sessionID, rpcBridge.sessionFile
+			entry.OMPTranscriptExpected = rpcTarget.file != ""
+			if stat, err := os.Stat(transcriptPath); err == nil && stat.Mode().IsRegular() && stat.Size() > 0 {
+				entry.OMPTranscriptExpected = true
+			}
+			prevCleanup := cleanup
+			cleanup = func() {
+				d.removeOMPRPCBridge(id, rpcBridge)
+				_ = rpcBridge.Close()
+				prevCleanup()
+			}
+		}
+	} else {
+		s, err = session.Start(spec)
+	}
 	if err != nil {
 		cleanup()
 		return nil, err
@@ -1103,8 +1271,12 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		entry.Intent, entry.AgentPID = "live", s.PID()
 	}
 	s.SetName(entry.Info.GetName())
-	s.SetAutoTitle(entry.Info.GetAutoTitle())
-	s.SetTitle(entry.Info.GetTitle())
+	if rpcBridge == nil || s.AutoTitle() == "" {
+		s.SetAutoTitle(entry.Info.GetAutoTitle())
+	}
+	if rpcBridge == nil || s.Info().GetTitle() == "" {
+		s.SetTitle(entry.Info.GetTitle())
+	}
 	entry.Info, entry.TranscriptPath = s.Info(), transcriptPath
 	entry.Info.Command = nil
 	entry.WasRunning = true
@@ -1117,7 +1289,12 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		cleanup()
 		return nil, err
 	}
-	if codexBridge != nil {
+	if rpcBridge != nil {
+		if d.ompRPCBridges == nil {
+			d.ompRPCBridges = make(map[string]*ompRPCBridge)
+		}
+		d.ompRPCBridges[id] = rpcBridge
+	} else if codexBridge != nil {
 		d.attachCodexBridge(s, codexBridge)
 	} else if fmr, ok := agentreg.As[agent.FastModeReader](req.GetAgent()); ok {
 		if fast, ok := fmr.InitialFastMode(launch.Launch); ok {
@@ -1135,6 +1312,9 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	d.pluginSessionStarted(s)
 	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
 	d.postWireLiveSession(s, entry, cleanup, cleanupDone)
+	if rpcPeer != nil {
+		go d.deliverAgentMessages(rpcPeer)
+	}
 	if pendingSetup != nil && launch.Sandbox == "" {
 		d.worktreeHooks.startSetup(d, *pendingSetup)
 	}
@@ -1779,7 +1959,10 @@ func (d *Daemon) childAtWorkLocked(id string) bool {
 // when it starts again: one mako drives natively, run as its own program,
 // not through a wrapper of the user's.
 func resumable(info *protocol.SessionInfo) bool {
-	if len(info.GetCommand()) == 0 {
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		return true
+	}
+	if info.GetHeadless() || len(info.GetCommand()) == 0 {
 		return false
 	}
 	entry, ok := agentreg.Native(info.GetAgent(), info.GetCommand()[0])

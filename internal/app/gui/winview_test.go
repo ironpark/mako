@@ -39,10 +39,10 @@ func oldWindowMain(m *model) ggui.Widget {
 				return widget.Box(line).Width(panelEdgeWidth).Fill(skin.Sidebar).Gradient(spaceWash(c))
 			})
 			return widget.Row(widget.Expanded(sidebarIn(m, tint)), widget.Pointer(edge).Cursor(ggui.CursorShapeEWResize)).Stretch()
-		}), m.SidebarOpen, ggui.Map(m.SidebarWidth, func(w float64) float64 { return w + panelEdgeWidth }), false),
+		}), m.SidebarOpen, ggui.Map(m.SidebarWidth, func(w float64) float64 { return w + panelEdgeWidth }), ggui.Const(false)),
 		widget.Expanded(widget.Box(widget.Column(workspaceHeader(m), hline(), widget.Expanded(layoutView(m))).Stretch()).Fill(skin.Surface0)),
 		newDrawer(widget.Row(panelEdge, widget.Expanded(details())).Stretch(), m.DetailsOpen,
-			ggui.Map(m.DetailsWidth, func(w float64) float64 { return w + panelEdgeWidth }), true),
+			ggui.Map(m.DetailsWidth, func(w float64) float64 { return w + panelEdgeWidth }), ggui.Const(true)),
 	).Stretch()
 }
 

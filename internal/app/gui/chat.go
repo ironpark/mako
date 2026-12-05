@@ -65,6 +65,12 @@ type chatState struct {
 	recall int
 	// menu lists the slash commands a draft begins.
 	menu *commandMenu
+
+	modelPicker *modelPickerState
+	skillPicker *modelPickerState
+	ompPanel    *ggui.StateValue[string]
+	ompSteering *ggui.StateValue[bool]
+	media       ompRPCMediaState
 	// templates are the prompt templates a draft that begins with two
 	// slashes calls.
 	templates *templateMenu
@@ -120,6 +126,10 @@ func newChatState() *chatState {
 		attached:            ggui.State[[]string](nil).WithEqual(slices.Equal[[]string]),
 		tools:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		menu:                newCommandMenu(),
+		modelPicker:         newModelPickerState(),
+		skillPicker:         newModelPickerState(),
+		ompPanel:            ggui.State(""),
+		ompSteering:         ggui.State(false),
 		templates:           newTemplateMenu(),
 		agent:               ggui.State(""),
 		live:                ggui.State[[]*protocol.LiveBlock](nil).WithEqual(deepEqual),
@@ -160,28 +170,28 @@ func (m *model) setChatMode(id string, chat bool) {
 
 func (m *model) toggleChat() {
 	id := ggui.Peek(m.Selected)
-	if !m.chatCapable(id) {
+	if !m.canSwitchSessionView(id) {
 		return
 	}
 	m.setChatMode(id, !ggui.Untrack(func() bool { return m.chatOn(id) }))
 }
 
-// chatOn reports whether tab id shows its chat: as it was switched to, or
-// else as the settings say an agent opens, for one whose conversation mako
-// reads. A session not listed yet, as the window starts, keeps the
-// setting, rather than showing its terminal until the list comes. Reactive.
+// chatOn keeps OMP in the view its backend supports. Other sessions follow
+// their last selected view or the default, including before their metadata arrives.
 func (m *model) chatOn(id string) bool {
 	s, ok := sessionIn(m.Sessions.Get(), id)
-	if ok && !sessionChatCapable(m.Nodes.Get(), s) {
-		return false
+	if ok {
+		if !sessionChatCapable(m.Nodes.Get(), s) {
+			return false
+		}
+		if s.GetAgent() == "omp" {
+			return isOMPStructuredSession(s)
+		}
 	}
 	if chat, ok := m.ChatModes.Get()[id]; ok {
 		return chat
 	}
-	if !isSessionTab(id) || !m.openChat.Get() {
-		return false
-	}
-	return !ok || sessionChatCapable(m.Nodes.Get(), s)
+	return isSessionTab(id) && m.openChat.Get()
 }
 
 func (m *model) loadChat(id string, state *chatState) {
@@ -399,6 +409,11 @@ func (m *model) chatCapable(id string) bool {
 	return ok && sessionChatCapable(ggui.Peek(m.Nodes), s)
 }
 
+func (m *model) canSwitchSessionView(id string) bool {
+	s, ok := m.session(id)
+	return ok && s.GetAgent() != "omp" && sessionChatCapable(ggui.Peek(m.Nodes), s)
+}
+
 // hasCap reports whether mako follows what c says of s's agent: as the
 // session's daemon says, or as a node or this build knows the agent, from
 // a daemon older than caps.
@@ -414,7 +429,8 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 // stay alive when chat is shown, so switching back has the current screen.
 // The switch between them is in the pane's tab bar; see viewSwitch.
 func sessionView(m *model, id string, group int) ggui.Widget {
-	return ggui.Keyed(ggui.Derived(func() bool { return m.chatOn(id) }), func(chat bool) ggui.Widget {
+	isChat := ggui.Derived(func() bool { return m.chatOn(id) })
+	content := ggui.Keyed(isChat, func(chat bool) ggui.Widget {
 		if chat {
 			return chatView(m, id, group)
 		}
@@ -427,6 +443,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 		body := widget.DropZone(term, func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
 		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.conns[id]))).Expand())).Stretch()
 	})
+	return backdropped(m, sessionBackdrop, content, func() bool { return !isChat.Get() })
 }
 
 // viewSwitch switches a session between its terminal and its chat: a
@@ -464,13 +481,12 @@ func glyphSwitch(mode ggui.Binding[bool], left, right, toRight, toLeft, tip stri
 	return ui.Tooltip(button, tip)
 }
 
-// viewChip floats the view switch over a session's top-right corner, for a
-// session that has a chat; nil for one that has none.
+// viewChip floats the switch over the top-right corner for a session with two views.
 func viewChip(m *model, id string, group int) ggui.Widget {
-	if !m.chatCapable(id) {
+	if !m.canSwitchSessionView(id) {
 		return nil
 	}
-	return raisedChip(viewSwitch(m, id, group)).Radius((viewSideHeight+2*viewToggleInset)/2 + 3).Pad(3)
+	return raisedChip(viewSwitch(m, id, group)).Radius((viewSideHeight+2*viewToggleInset)/2 + viewChipPad).Pad(viewChipPad)
 }
 
 // The view switch's measures: each side, and the track's margin around
@@ -479,6 +495,7 @@ const (
 	viewSideWidth   = 26
 	viewSideHeight  = 20
 	viewToggleInset = 2
+	viewChipPad     = 3
 )
 
 // viewSideButton is the view switch as a button: its own drawing alone,
@@ -622,10 +639,12 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	chatUsage := ggui.Map(state.result, func(v chatResult) *protocol.Usage {
 		return v.Chat.GetUsage()
 	}).WithEqual(protocol.Same)
+	const controlsBottom = usageOverlayInsetY + viewSideHeight + 2*(viewToggleInset+viewChipPad)
+	viewport := widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}).Expand()
 	// The composer belongs to Chat alone, as in ovis: Terminal mode's grid
 	// is its own input surface, and a file view has no session to type into.
 	session := widget.Column(
-		widget.Expanded(widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}, hostBadge(m, id), toLatestButton(m, state, scroll, offset),
+		widget.Expanded(widget.Stack(widget.Padding(viewport, controlsBottom, 0, 0, 0), hostBadge(m, id), toLatestButton(m, state, scroll, offset),
 			usageOverlay(m, id, chatUsage, viewChip(m, id, group)), findBar(m, id, find.finder())).Expand()),
 		exitedCard(m, id), authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), compactingRow(m, id), planProgress(m, id, state), liveActivityCard(m, id, state), runningAgents(m, id, state), runningTasks(m, id), goalBanner(m, id), chatInput(m, id, state),
 	).Stretch()

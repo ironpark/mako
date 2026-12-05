@@ -14,9 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// goalBanner stands over the composer in Chat while a running session has an
-// active goal (Claude Code goal_status attachment or Codex thread goal), with
-// edit and clear controls when supported by the session.
+// goalBanner shows the running session's goal and the actions its provider supports.
 func goalBanner(m *model, id string) ggui.Widget {
 	goal := ggui.Derived(func() *protocol.GoalStatus {
 		s, ok := sessionIn(m.Sessions.Get(), id)
@@ -35,19 +33,32 @@ func goalBanner(m *model, id string) ggui.Widget {
 			widget.Text(goalLabel(g)).Size(12.5).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap(),
 			widget.Expanded(ui.Tooltip(widget.Text(firstLine(g.GetText())).Size(12.5).NoWrap().Ellipsis(), g.GetText())),
 		}
-		if g.GetCanEdit() {
-			items = append(items, ui.Tooltip(
-				ui.ButtonWith(icon("pencil").Size(13).Color(skin.Muted), func() { m.askEditGoal(id) }).
-					Ghost().Pad(4).Radius(6).Name(T("Edit goal")),
-				T("Edit goal"),
-			))
-		}
-		if g.GetCanClear() {
-			items = append(items, ui.Tooltip(
-				ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { m.clearGoal(id) }).
-					Ghost().Pad(4).Radius(6).Name(T("Clear goal")),
-				T("Clear goal"),
-			))
+		if g.GetSource() == "omp" {
+			if m.ompRPCControls(id) {
+				label, op, glyph := T("Pause goal"), "pause_goal", "pause"
+				if g.GetProviderStatus() == "paused" {
+					label, op, glyph = T("Resume goal"), "resume_goal", "play"
+				}
+				items = append(items,
+					ompWorkGoalButton(m, id, g.GetSourceRevision(), op, glyph, label),
+					ompWorkGoalButton(m, id, g.GetSourceRevision(), "drop_goal", "x", T("Drop goal")),
+				)
+			}
+		} else {
+			if g.GetCanEdit() {
+				items = append(items, ui.Tooltip(
+					ui.ButtonWith(icon("pencil").Size(13).Color(skin.Muted), func() { m.askEditGoal(id) }).
+						Ghost().Pad(4).Radius(6).Name(T("Edit goal")),
+					T("Edit goal"),
+				))
+			}
+			if g.GetCanClear() {
+				items = append(items, ui.Tooltip(
+					ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { m.clearGoal(id) }).
+						Ghost().Pad(4).Radius(6).Name(T("Clear goal")),
+					T("Clear goal"),
+				))
+			}
 		}
 		row := widget.Row(items...).Gap(8).Align(widget.AlignCenter)
 		return &lane{child: widget.Box(row).Fill(skin.Surface1).Border(1, skin.Border).Radius(10).Pad(6, 12)}
@@ -62,7 +73,7 @@ func goalLabel(g *protocol.GoalStatus) string {
 		return T("Goal") + " · " + T("Blocked")
 	case "usageLimited":
 		return T("Goal") + " · " + T("Usage limited")
-	case "budgetLimited":
+	case "budgetLimited", "budget-limited":
 		return T("Goal") + " · " + T("Budget limited")
 	default:
 		return T("Goal")

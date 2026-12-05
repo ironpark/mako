@@ -82,9 +82,28 @@ func composed(text string, attached []string, project string) string {
 func (m *model) sendComposer(id string) {
 	state := m.chatState(id)
 	draft := m.composerDraft(id)
+	if m.takeOMPRPCCommand(id, state, draft) || ggui.Peek(state.ompSteering) {
+		return
+	}
 	s, ok := m.session(id)
-	if q, ok := parseSideQuestionCommand(s.GetAgent(), draft); ok {
-		if capable, _ := m.sideQuestionCapable(id); capable {
+	if isOMPStructuredSession(s) && isModelCommand(draft) {
+		if isRunningOMPStructuredSession(s) {
+			state.openModelPicker()
+		} else {
+			state.host.setSendNote(T("No active session"))
+		}
+		return
+	}
+	if isOMPStructuredSession(s) && isSkillPickerCommand(draft) {
+		if isRunningOMPStructuredSession(s) {
+			state.openSkillPicker("")
+		} else {
+			state.host.setSendNote(T("No active session"))
+		}
+		return
+	}
+	if q, ok := parseSideQuestionCommand(draft); ok {
+		if capable, reason := m.sideQuestionCapable(id); capable {
 			if m.composerDraft(id) == draft {
 				m.setComposerDraft(id, "")
 			}
@@ -93,6 +112,9 @@ func (m *model) sendComposer(id string) {
 				return
 			}
 			m.askSideQuestion(id, q)
+			return
+		} else if isOMPStructuredSession(s) {
+			state.host.setSendNote(reason)
 			return
 		}
 	}
@@ -114,6 +136,12 @@ func (m *model) sendComposer(id string) {
 	m.expandDraft(id, state, draft, func(prompt string) { m.sendPrompt(id, state, draft, prompt) })
 }
 
+func (s *chatState) openModelPicker() {
+	s.draft.Set("")
+	s.modelPicker.query.Set("")
+	s.modelPicker.open.Set(true)
+}
+
 // sendPrompt sends prompt, what draft makes, to session id, with the files
 // attached to the draft; and clears the composer, unless it has been
 // written in since, as it may while a template's scripts run.
@@ -123,12 +151,20 @@ func (m *model) sendPrompt(id string, state *chatState, draft, prompt string) {
 	if conn == nil && (!ok || !m.link.isLinked()) {
 		return
 	}
-	text := composed(prompt, ggui.Peek(state.attached), s.GetProject())
+	attached := ggui.Peek(state.attached)
+	if m.ompMediaSendImages(id, state, draft, prompt, attached, s) {
+		return
+	}
+	text := composed(prompt, attached, s.GetProject())
 	if err := m.submit(id, conn, draft, text); err != nil {
 		state.host.setSendNote(Tf("The message was not sent: %s", err.Error()))
 		return
 	}
 	m.notePending(id, text)
+	m.finishComposerPrompt(id, state, draft, text, attached)
+}
+
+func (m *model) finishComposerPrompt(id string, state *chatState, draft, text string, attached []string) {
 	m.draftReviewSent(id, text)
 	if strings.TrimSpace(text) != "" && (len(state.sent) == 0 || state.sent[len(state.sent)-1] != text) {
 		state.sent = append(state.sent, text)
@@ -139,7 +175,13 @@ func (m *model) sendPrompt(id string, state *chatState, draft, prompt string) {
 	if m.composerDraft(id) == draft {
 		m.composerCleared(state)
 		m.setComposerDraft(id, "")
-		state.attached.Set(nil)
+		if current := ggui.Peek(state.attached); slices.Equal(current, attached) {
+			state.attached.Set(nil)
+		} else if len(attached) > 0 {
+			state.attached.Set(slices.DeleteFunc(slices.Clone(current), func(path string) bool {
+				return slices.Contains(attached, path)
+			}))
+		}
 	}
 	// What the agent suggested answers the turn just sent no longer.
 	state.suggestion.Set("")

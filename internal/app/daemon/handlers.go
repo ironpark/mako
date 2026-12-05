@@ -157,8 +157,24 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 		}
 		return d.layouts.answer(r.GetApprovalId(), layoutAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
 	}
-	if external && d.approvals.isQuestion(r.GetApprovalId()) {
+	approval := s.Info().GetApproval()
+	var form *protocol.OMPForm
+	if approval.GetId() == r.GetApprovalId() {
+		form = approval.GetOmpForm()
+	}
+	if external && (d.approvals.isQuestion(r.GetApprovalId()) || form != nil) {
 		return fmt.Errorf("questions are answered in Mako")
+	}
+	if form != nil {
+		switch r.GetDecision() {
+		case protocol.DecisionAllow:
+			if err := validateOMPFormReply(form, r.GetOmpFormData()); err != nil {
+				return err
+			}
+		case protocol.DecisionDeny:
+		default:
+			return fmt.Errorf("OMP forms are answered or declined in Mako")
+		}
 	}
 	return d.approvals.answer(s.ID(), r)
 }
@@ -192,10 +208,34 @@ func (d *Daemon) handleSend(ctx context.Context, stream *transport.Stream, env *
 	})
 }
 
+func (d *Daemon) requireOMPRPCBridge(id string) (*ompRPCBridge, error) {
+	b := d.ompRPCBridge(id)
+	if b == nil {
+		return nil, fmt.Errorf("OMP RPC session %q is not connected", id)
+	}
+	return b, nil
+}
+
 // sendToSession gives session s what a front-end's composer sends: text,
 // then keys. A bare interrupt goes to an agent that stops its turn itself,
 // and a prompt to one that takes prompts itself, the terminal otherwise.
 func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text string, keys []byte) error {
+	if s.IsHeadless() && s.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		b, err := d.requireOMPRPCBridge(s.ID())
+		if err != nil {
+			return err
+		}
+		if text == "" && isInterruptKeys(keys) {
+			return b.abort(ctx)
+		}
+		if strings.TrimSpace(text) != "" {
+			if err := b.prompt(ctx, text); err != nil {
+				return err
+			}
+			s.ClearAuthErrorNow()
+		}
+		return nil
+	}
 	if b := d.acpBridge(s.ID()); b != nil {
 		if text == "" && isInterruptKeys(keys) {
 			b.cancelTurn(ctx)
@@ -386,6 +426,19 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 		if !ok {
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
 		}
+		if s.IsHeadless() && s.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+			b, err := d.requireOMPRPCBridge(s.ID())
+			if err != nil {
+				return nil, err
+			}
+			if err := b.configure(ctx, r); err != nil {
+				return nil, err
+			}
+			return s.Info(), nil
+		}
+		if r.GetModelRole() != "" {
+			return nil, errors.New("model roles require an OMP RPC session")
+		}
 		if b := d.acpBridge(s.ID()); b != nil {
 			if r.GetMode() != "" || r.GetModel() != "" || r.GetEffort() != "" {
 				if err := b.configure(ctx, r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
@@ -571,18 +624,28 @@ func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stre
 	})
 }
 
-// handleListCommands lists the slash commands a session's agent takes, as
-// its driver finds them on this node and its log names them.
+// handleListCommands lists the commands of a session, or the OMP skills
+// available to a composer that has not started a session yet.
 func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serveWithDirect(d, ctx, stream, env, protocol.TypeCommands, func(r *protocol.ListCommands) (*protocol.Commands, error) {
+	return serveWithDirectCtx(d, ctx, stream, env, protocol.TypeCommands, func(reqCtx context.Context, r *protocol.ListCommands) (*protocol.Commands, error) {
+		if r.GetSessionId() == "" {
+			return d.listPrelaunchSkills(reqCtx, r)
+		}
 		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
 		}
+		info := s.Info()
+		if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+			b, err := d.requireOMPRPCBridge(s.ID())
+			if err != nil {
+				return nil, err
+			}
+			return b.availableCommands(reqCtx)
+		}
 		if b := d.acpBridge(s.ID()); b != nil {
 			return b.availableCommands(), nil
 		}
-		info := s.Info()
 		out := &protocol.Commands{}
 		if config.IsSSHNodeID(info.GetNodeId()) {
 			return out, nil

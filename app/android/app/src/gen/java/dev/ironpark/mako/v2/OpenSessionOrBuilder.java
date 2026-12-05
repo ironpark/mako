@@ -333,4 +333,15 @@ java.lang.String defaultValue);
    * @return The yolo.
    */
   boolean getYolo();
+
+  /**
+   * <pre>
+   * omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+   * The choice is kept with this session when it is reopened.
+   * </pre>
+   *
+   * <code>bool omp_acp = 17 [json_name = "ompAcp"];</code>
+   * @return The ompAcp.
+   */
+  boolean getOmpAcp();
 }

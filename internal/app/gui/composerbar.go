@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"cmp"
 	"context"
 	"math"
 	"slices"
@@ -39,11 +40,10 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	// fast mode is enabled. Only these of its usage, whose counts move with
 	// every reply.
 	type running struct {
-		agent, profile, mode, model, effort string
-		fastMode                            bool
-		linked                              bool
-		controls                            *protocol.AgentControls
-		catalog                             []*protocol.AgentModel
+		agent, profile, mode, model, effort                 string
+		fastMode, linked, ompStructured, ompRunning, ompRPC bool
+		controls                                            *protocol.AgentControls
+		catalog                                             []*protocol.AgentModel
 	}
 	now := ggui.Distinct(ggui.Combine4(m.Sessions, usage, m.AgentCatalogs, m.Conn, func(sessions []*protocol.SessionInfo, u *protocol.Usage, catalogs map[string][]*protocol.AgentModel, conn connState) running {
 		s, _ := sessionIn(sessions, id)
@@ -53,29 +53,38 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			fastMode = u.GetFastMode()
 		}
 		var catalog []*protocol.AgentModel
-		if agentName != "" {
+		ompStructured := isOMPStructuredSession(s)
+		if ompStructured {
+			catalog = s.GetControls().GetModelCatalog()
+		} else if agentName != "" {
 			catalog = catalogs[agentName]
 		}
 		linked := conn.OK || (m.link != nil && m.link.isLinked())
 		return running{
-			agent:    agentName,
-			profile:  s.GetProfile(),
-			mode:     u.GetPermissionMode(),
-			model:    u.GetModel(),
-			effort:   u.GetEffort(),
-			fastMode: fastMode,
-			linked:   linked,
-			controls: s.GetControls(),
-			catalog:  catalog,
+			agent:         agentName,
+			profile:       s.GetProfile(),
+			mode:          u.GetPermissionMode(),
+			model:         u.GetModel(),
+			effort:        u.GetEffort(),
+			fastMode:      fastMode,
+			linked:        linked,
+			ompStructured: ompStructured,
+			ompRunning:    isRunningOMPStructuredSession(s),
+			ompRPC:        isOMPRPCSession(s),
+			controls:      s.GetControls(),
+			catalog:       catalog,
 		}
 	}), func(a, b running) bool {
 		return a.agent == b.agent && a.profile == b.profile && a.mode == b.mode && a.model == b.model &&
-			a.effort == b.effort && a.fastMode == b.fastMode && a.linked == b.linked &&
+			a.effort == b.effort && a.fastMode == b.fastMode && a.linked == b.linked && a.ompStructured == b.ompStructured &&
+			a.ompRunning == b.ompRunning && a.ompRPC == b.ompRPC &&
 			proto.Equal(a.controls, b.controls) &&
-			slices.EqualFunc(a.catalog, b.catalog, func(x, y *protocol.AgentModel) bool { return proto.Equal(x, y) })
+			(a.ompStructured || slices.EqualFunc(a.catalog, b.catalog, func(x, y *protocol.AgentModel) bool { return proto.Equal(x, y) }))
 	})
+	skills := liveSkillPicker(m, id, state, input, ggui.Map(now, func(r running) bool { return r.ompRunning }),
+		ggui.Map(now, func(r running) bool { return r.ompRPC }))
 	leftControls := ggui.View(now, func(r running) ggui.Widget {
-		if r.linked && r.agent != "" && len(r.catalog) == 0 {
+		if r.linked && !r.ompStructured && r.agent != "" && len(r.catalog) == 0 {
 			m.ensureAgentCatalog(r.agent)
 		}
 		models := r.controls.GetModels()
@@ -99,11 +108,48 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		if w := agentSwitchMenu(m, id, r.agent, r.profile); w != nil {
 			items = append(items, w)
 		}
-		if w := modelMenu(m, id, r.agent, r.model, r.effort, models, r.catalog); w != nil {
+		if r.ompStructured && (r.ompRunning || len(models) > 0) {
+			choices := liveModelChoices(models, r.catalog)
+			picker := state.modelPicker
+			trigger := modelChipFor(r.agent, r.model, r.effort, true, r.catalog)
+			choose := func(to, role string) {
+				if to != r.model || role != "" {
+					m.configureAgent(id, &protocol.ConfigureAgent{Model: to, ModelRole: role})
+				}
+			}
+			var pop *ui.PopoverWidget
+			if r.ompRPC {
+				trigger = ompRPCModelChip(r.model, r.effort, r.catalog)
+				list := ggui.If(picker.open, func() ggui.Widget {
+					if !m.ompRPCControls(id) {
+						models := ompRPCModelPickerList(picker, choices, r.model, true, choose)
+						if effort := effortMenu(m, id, r.effort, efforts); effort != nil {
+							return widget.Column(effort, models).Stretch()
+						}
+						return models
+					}
+					return m.ompLiveModelBrowser(id, picker, choices, r.model, r.effort, efforts, func(model, role, effort string) {
+						if model == r.model && role == "" {
+							model = ""
+						}
+						if model != "" || role != "" || effort != "" && effort != r.effort {
+							m.configureAgent(id, &protocol.ConfigureAgent{Model: model, ModelRole: role, Effort: effort})
+						}
+					})
+				})
+				pop = pickerPopover(trigger, picker, list, T("Model")).Width(540)
+			} else {
+				pop = pickerPopover(trigger, picker, modelPickerList(picker, choices, r.model, func(to string) { choose(to, "") }), T("Model"))
+			}
+			items = append(items, pop)
+		} else if w := modelMenu(m, id, r.agent, r.model, r.effort, models, r.catalog); w != nil {
 			items = append(items, w)
 		}
-		if w := effortMenu(m, id, r.effort, efforts); w != nil {
-			items = append(items, w)
+		items = append(items, skills)
+		if !r.ompRPC {
+			if w := effortMenu(m, id, r.effort, efforts); w != nil {
+				items = append(items, w)
+			}
 		}
 		if w := modeMenu(m, id, r.mode, r.controls.GetModes()); w != nil {
 			items = append(items, w)
@@ -129,10 +175,12 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	if state.inTerminal != nil {
 		// The agent's terminal, here, for what only it takes: a dialog no
 		// card shows, a key the agent asks for.
-		row = append(row, ui.Tooltip(ui.ButtonWith(icon("square-terminal").Size(16).Color(skin.Muted), state.inTerminal).
-			Ghost().Pad(5).Radius(8).Name(T("Type in the terminal")).BindDisabled(disabled), T("Type in the terminal")))
+		row = append(row, ggui.If(ggui.Map(now, func(r running) bool { return !r.ompRPC }), func() ggui.Widget {
+			return ui.Tooltip(ui.ButtonWith(icon("square-terminal").Size(16).Color(skin.Muted), state.inTerminal).
+				Ghost().Pad(5).Radius(8).Name(T("Type in the terminal")).BindDisabled(disabled), T("Type in the terminal"))
+		}))
 	}
-	row = append(row, button)
+	row = append(row, m.ompSteerButton(id, state, disabled), button)
 	return widget.Row(row...).Gap(6).Align(widget.AlignCenter)
 }
 
@@ -182,6 +230,10 @@ func (m *model) attachFiles(id string) {
 // writing the interrupt key directly to the terminal attachment.
 func (m *model) stopTurn(id string) {
 	s, ok := m.session(id)
+	if m.ompRPCControls(id) {
+		m.abortOMPQueue(id)
+		return
+	}
 	known, _ := registry.Lookup(s.GetAgent())
 	keys := agent.Interrupt(known.Driver)
 	conn := m.conns[id]
@@ -272,6 +324,112 @@ func modelChipFor(agentName, current, effort string, selectable bool, catalog []
 		label = T("Model")
 	}
 	return composerChip(agentIcon(agentName), label, selectable)
+}
+
+func ompRPCModelChip(current, effort string, catalog []*protocol.AgentModel) ggui.Widget {
+	label := modelChipLabel(current, effort, catalog)
+	if label == "" {
+		label = T("Model")
+	}
+	if effort = strings.ToLower(strings.TrimSpace(effort)); effort != "" {
+		if base, _, ok := stripEffortParen(label); ok {
+			label = base
+		}
+		label += " (" + effort + ")"
+	}
+	return composerChip("brain", label, true)
+}
+
+type modelPickerState struct {
+	open  *ggui.StateValue[bool]
+	query *ggui.StateValue[string]
+}
+
+func newModelPickerState() *modelPickerState {
+	return &modelPickerState{open: ggui.State(false), query: ggui.State("")}
+}
+
+func pickerPopover(trigger ggui.Widget, state *modelPickerState, content ggui.Widget, name string) *ui.PopoverWidget {
+	pop := ui.PopoverWith(trigger, content).
+		Key(state).Width(340).Pad(0).Side(widget.PopupTop).Align(widget.PopupStart).Name(name).
+		BindOpen(ggui.Bind(state.open.Get, state.open.Set)).OnClose(func() { state.query.Set("") })
+	pop.Popup().FocusOnOpen(true)
+	pop.Trigger().Ghost().Pad(0)
+	return pop
+}
+
+func modelPickerList(state *modelPickerState, models []*protocol.AgentModel, current string, choose func(string)) ggui.Widget {
+	entries := make([]ui.CommandEntry, 0, len(models))
+	for _, model := range models {
+		id := model.GetId()
+		if id == "" {
+			continue
+		}
+		entries = append(entries, ui.CommandItem(cmp.Or(model.GetName(), id), func() {
+			state.open.Set(false)
+			state.query.Set("")
+			choose(id)
+		}).Keywords(id).Checked(id == current))
+	}
+	return ui.Command(ggui.Bind(state.query.Get, state.query.Set), entries...).
+		Borderless().Placeholder(T("Search models")).Name(T("Search models"))
+}
+
+func ompRPCModelPickerList(state *modelPickerState, models []*protocol.AgentModel, current string, quickRoles bool, choose func(string, string)) ggui.Widget {
+	entries := make([]ui.CommandEntry, 0, len(models))
+	selectModel := func(id, role string) func() {
+		return func() {
+			state.open.Set(false)
+			state.query.Set("")
+			choose(id, role)
+		}
+	}
+	if quickRoles {
+		for _, model := range models {
+			for _, role := range model.GetQuickRoles() {
+				id := model.GetId()
+				entries = append(entries, ui.CommandItem("@"+role+"  "+cmp.Or(model.GetName(), id)+"\n"+id, selectModel(id, role)).
+					Group(T("Quick roles")).Keywords(role, id))
+			}
+		}
+	}
+	for _, model := range models {
+		id := model.GetId()
+		if id == "" {
+			continue
+		}
+		label := cmp.Or(model.GetName(), id)
+		if roles := model.GetRoles(); len(roles) > 0 {
+			label += " [" + strings.Join(roles, ", ") + "]"
+		}
+		if label != id {
+			label += "\n" + id
+		}
+		entries = append(entries, ui.CommandItem(label, selectModel(id, "")).
+			Group(T("Available models")).Checked(id == current))
+	}
+	return ui.Command(state.query, entries...).Borderless().Placeholder(T("Search models")).Name(T("Search models"))
+}
+
+func liveModelChoices(ids []string, catalog []*protocol.AgentModel) []*protocol.AgentModel {
+	if len(ids) == 0 || slices.EqualFunc(ids, catalog, func(id string, model *protocol.AgentModel) bool {
+		return id == model.GetId()
+	}) {
+		return catalog
+	}
+	byID := make(map[string]*protocol.AgentModel, len(catalog))
+	for _, model := range catalog {
+		byID[model.GetId()] = model
+	}
+	choices := make([]*protocol.AgentModel, 0, len(ids))
+	for _, id := range ids {
+		model := byID[id]
+		if model == nil {
+			model = &protocol.AgentModel{Id: id}
+		}
+		choices = append(choices, model)
+	}
+	return choices
 }
 
 // modelMenu is the dedicated model chip, which sets the agent's model to one
@@ -471,6 +629,12 @@ func (m *model) configureAgent(id string, req *protocol.ConfigureAgent) {
 				cur.FastMode = updated.GetFastMode()
 				cur.Controls = proto.CloneOf(updated.GetControls())
 			})
+			if isOMPStructuredSession(updated) && (req.GetModel() != "" || isOMPRPCSession(updated) && req.GetEffort() != "") {
+				if state := m.chats[id]; state != nil {
+					state.reread = state.loading
+					m.loadChat(id, state)
+				}
+			}
 		}
 		m.link.pollNow()
 	})

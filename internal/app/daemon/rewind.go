@@ -66,6 +66,9 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		info = proto.CloneOf(saved.Info)
 		transcriptPath = saved.TranscriptPath
 	}
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		return nil, errors.New("conversation rewind is not supported for OMP RPC sessions")
+	}
 	if config.IsSSHNodeID(info.GetNodeId()) {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
@@ -88,7 +91,12 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	}
 
 	agentName := info.GetAgent()
-	isACP := agentspec.IsACP(agentName, d.agents())
+	isACP := info.GetHeadless() || baseReq.GetOmpAcp() || agentspec.IsACP(agentName, d.agents())
+	if agentName == "omp" {
+		origin := saved
+		origin.Info = info
+		isACP = origin.hasACPEvidence()
+	}
 	if agentName != "claude" && agentName != "codex" && !isACP {
 		return nil, fmt.Errorf("conversation rewind is not supported for %q sessions", agentName)
 	}
@@ -141,7 +149,8 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		return nil, err
 	}
 
-	if zeroTurns {
+	freshOMPACP := zeroTurns && agentName == "omp"
+	if zeroTurns && !freshOMPACP {
 		// A conversation of its own, in the sandbox the session ran in
 		// at least, which its parent may have given it and its agent's
 		// settings no longer do.
@@ -171,7 +180,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 
 	// The forked conversation is in the sandbox home of a sandboxed
 	// session, where only a session in the sandbox finds it.
-	s, err := d.openForkedSession(ctx, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, saved.Sandbox, saved.PinnedRepo, saved.PinnedRemote)
+	s, err := d.openForkedSession(ctx, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, saved.Sandbox, saved.PinnedRepo, saved.PinnedRemote, freshOMPACP)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +263,7 @@ func (d *Daemon) rewindCodexSession(
 	roots := sandboxRoots(info.GetProject(), d.projectDirs(info.GetProject()))
 	runID := "rewind-" + newSessionID()
 	if launch.Sandbox != "" {
-		if err := d.checkSandbox(runID, "codex", launch.Sandbox, roots); err != nil {
+		if err := d.checkSandbox(runID, "codex", &launch, roots); err != nil {
 			return "", "", false, fmt.Errorf("codex rewind: %w", err)
 		}
 	}
@@ -323,19 +332,21 @@ func (d *Daemon) rewindCodexSession(
 
 // openForkedSession starts a brand-new Mako session bound to a freshly forked
 // conversation ID and transcript path.
+// A zero-turn OMP ACP rewind uses the same seed to keep the source protocol.
 func (d *Daemon) openForkedSession(
 	ctx context.Context,
 	req *protocol.OpenSession,
 	name, conversationID, transcriptPath, acpSessionID, sandboxOf string,
 	pinnedRepo, pinnedRemote *string,
+	freshOMPACP bool,
 ) (*session.Session, error) {
-	if conversationID == "" {
+	if conversationID == "" && !freshOMPACP {
 		return nil, errors.New("rewind: forked conversation ID is empty")
 	}
 	id := newSessionID()
 	nodeID := d.config().NodeID
 	caps := agentreg.Caps(req.GetAgent())
-	if acpSessionID != "" || agentspec.IsACP(req.GetAgent(), d.agents()) {
+	if freshOMPACP || acpSessionID != "" || req.GetOmpAcp() || agentspec.IsACP(req.GetAgent(), d.agents()) {
 		caps |= acp.Caps
 	}
 	seed := savedSession{
@@ -349,10 +360,12 @@ func (d *Daemon) openForkedSession(
 			Name:           name,
 			State:          protocol.StateStopped,
 			Caps:           caps,
+			Headless:       freshOMPACP,
 		},
 		Request:        proto.CloneOf(req),
 		TranscriptPath: transcriptPath,
 		ACPSessionID:   acpSessionID,
+		ForceFresh:     freshOMPACP,
 		Sandbox:        sandboxOf,
 		PinnedRepo:     cloneStringPtr(pinnedRepo),
 		PinnedRemote:   cloneStringPtr(pinnedRemote),

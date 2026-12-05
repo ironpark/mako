@@ -1,12 +1,14 @@
 package gui
 
 import (
+	"image"
 	"image/color"
 	"iter"
 	"math"
 	"slices"
 	"strings"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
@@ -93,12 +95,12 @@ const backdropMaxSize = 3840
 // workspace's and the sidebar's fills inside child turn clear, so the image
 // shows through them once, however they nest. Without an image child is
 // as it was; it is never rebuilt, so a terminal in it keeps its state.
-func backdropped(m *model, slot backdropSlot, child ggui.Widget) ggui.Widget {
+func backdropped(m *model, slot backdropSlot, child ggui.Widget, terminal func() bool) ggui.Widget {
 	image := ggui.Map(m.Prefs, func(p prefs) string { return slot.of(&p).Image })
 	return &backdropView{
 		image: image,
 		seen:  &m.backdropSeen[slot],
-		layer: backdropLayer(m, slot, 1),
+		layer: backdropLayer(m, slot, 1, terminal),
 		scrim: backdropScrim(m, slot),
 		child: child,
 	}
@@ -118,11 +120,16 @@ func backdropScrim(m *model, slot backdropSlot) ggui.Widget {
 // lengths scaled by scale: 1 under the window, less in the settings'
 // preview of it. It is rebuilt when the placement changes, which finds the
 // image already decoded.
-func backdropLayer(m *model, slot backdropSlot, scale float64) ggui.Widget {
-	placement := ggui.Map(m.Prefs, func(p prefs) backdrop {
+func backdropLayer(m *model, slot backdropSlot, scale float64, terminal func() bool) ggui.Widget {
+	type style struct {
+		backdrop
+		blur bool
+	}
+	placement := ggui.Map(m.Prefs, func(p prefs) style {
 		b := *slot.of(&p)
+		blur := terminal != nil && p.TerminalBackgroundBlur && b.Opacity > 0
 		b.Opacity = 0 // the scrim's
-		return b
+		return style{b, blur}
 	})
 	return ggui.Reactive(func() ggui.Widget {
 		b := placement.Get()
@@ -130,7 +137,7 @@ func backdropLayer(m *model, slot backdropSlot, scale float64) ggui.Widget {
 			return widget.Box()
 		}
 		img := widget.AsyncImage(fsutil.ExpandHome(b.Image)).MaxSize(backdropMaxSize).Fit(ggui.FitFill)
-		return &backdropImage{img: img, b: b.scaled(scale), scale: scale}
+		return &backdropImage{img: img, b: b.scaled(scale), scale: scale, blur: b.blur && terminal()}
 	})
 }
 
@@ -169,6 +176,8 @@ type backdropImage struct {
 	b       backdrop // its lengths scaled
 	scale   float64
 	natural ggui.Size // the image's, scaled; zero until it loads
+	blur    bool
+	blurred *ggfx.Image
 }
 
 func (a *backdropImage) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -186,13 +195,41 @@ func (a *backdropImage) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if a.natural.W <= 0 || a.natural.H <= 0 {
 		return
 	}
-	room := a.b.room(r)
+	if !a.blur {
+		a.paintImage(dst, r, a.b, a.natural)
+		return
+	}
+	if dst == nil || dst.Image == nil || r.Empty() || !dst.Shows(r) {
+		return
+	}
+	// Filter the placed background once per size. A cursor-only repaint
+	// clips the window canvas to a few pixels, not enough to sample a blur.
+	const resolution = 0.25
+	size := image.Pt(int(math.Ceil(r.Size.W*resolution)), int(math.Ceil(r.Size.H*resolution)))
+	if a.blurred == nil || a.blurred.Bounds().Size() != size {
+		if a.blurred != nil {
+			a.blurred.Deallocate()
+		}
+		a.blurred = ggfx.NewImage(size.X, size.Y)
+		cache := ggui.Canvas{Image: a.blurred}
+		area := ggui.Rct(ggui.Point{}, ggui.Sz(float64(size.X), float64(size.Y)))
+		natural := ggui.Sz(a.natural.W*resolution, a.natural.H*resolution)
+		placement := a.b.scaled(resolution)
+		cache.Blur(area, 4, func(layer *ggui.Canvas) {
+			a.paintImage(layer, area, placement, natural)
+		})
+	}
+	dst.DrawImage(a.blurred, r, ggui.ImageOptions{Fit: ggui.FitFill})
+}
+
+func (a *backdropImage) paintImage(dst *ggui.Canvas, r ggui.Rect, b backdrop, natural ggui.Size) {
+	room := b.room(r)
 	if room.Empty() {
 		return
 	}
-	at := a.b.place(a.natural, room)
+	at := b.place(natural, room)
 	dst = dst.Clip(room)
-	if a.b.Fit != "repeat" {
+	if b.Fit != "repeat" {
 		dst.Paint(a.img, at)
 		return
 	}

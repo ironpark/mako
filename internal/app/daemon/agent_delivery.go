@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -84,6 +85,17 @@ func (d *Daemon) deliverNativeMessage(peer *agentPeer, batch []agentMessage) boo
 		return false
 	}
 	info := s.Info()
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		b, err := d.requireOMPRPCBridge(peer.id)
+		if err == nil {
+			err = b.prompt(peer.ctx, d.agentPrompt(batch))
+		}
+		if err != nil {
+			d.log.Warn("agent messages: OMP RPC delivery failed", "session", peer.id, "err", err)
+			return false
+		}
+		return true
+	}
 	if b := d.acpBridge(peer.id); b != nil {
 		if err := b.sendPrompt(peer.ctx, d.agentPrompt(batch)); err != nil {
 			d.log.Warn("agent messages: acp delivery failed", "session", peer.id, "err", err)
@@ -145,6 +157,9 @@ func (d *Daemon) deliverNativeMessage(peer *agentPeer, batch []agentMessage) boo
 func (d *Daemon) readyForMessages(peer *agentPeer, delivered time.Time) (*session.Session, bool) {
 	s, err := d.projectCaller(peer)
 	if err != nil {
+		return nil, false
+	}
+	if s.IsHeadless() && s.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
 		return nil, false
 	}
 	at, since := s.AtPrompt()

@@ -57,4 +57,24 @@ public interface SideQuestionAnswerOrBuilder extends
    */
   com.google.protobuf.ByteString
       getModeBytes();
+
+  /**
+   * <pre>
+   * record_id identifies the OMP-native topic the answer belongs to.
+   * </pre>
+   *
+   * <code>string record_id = 4 [json_name = "recordId"];</code>
+   * @return The recordId.
+   */
+  java.lang.String getRecordId();
+  /**
+   * <pre>
+   * record_id identifies the OMP-native topic the answer belongs to.
+   * </pre>
+   *
+   * <code>string record_id = 4 [json_name = "recordId"];</code>
+   * @return The bytes for recordId.
+   */
+  com.google.protobuf.ByteString
+      getRecordIdBytes();
 }

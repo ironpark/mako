@@ -1104,6 +1104,47 @@ java.lang.String defaultValue) {
     yolo_ = false;
   }
 
+  public static final int OMP_ACP_FIELD_NUMBER = 17;
+  private boolean ompAcp_;
+  /**
+   * <pre>
+   * omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+   * The choice is kept with this session when it is reopened.
+   * </pre>
+   *
+   * <code>bool omp_acp = 17 [json_name = "ompAcp"];</code>
+   * @return The ompAcp.
+   */
+  @java.lang.Override
+  public boolean getOmpAcp() {
+    return ompAcp_;
+  }
+  /**
+   * <pre>
+   * omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+   * The choice is kept with this session when it is reopened.
+   * </pre>
+   *
+   * <code>bool omp_acp = 17 [json_name = "ompAcp"];</code>
+   * @param value The ompAcp to set.
+   */
+  private void setOmpAcp(boolean value) {
+    
+    ompAcp_ = value;
+  }
+  /**
+   * <pre>
+   * omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+   * The choice is kept with this session when it is reopened.
+   * </pre>
+   *
+   * <code>bool omp_acp = 17 [json_name = "ompAcp"];</code>
+   */
+  private void clearOmpAcp() {
+
+    ompAcp_ = false;
+  }
+
   public static dev.ironpark.mako.v2.OpenSession parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -2306,6 +2347,49 @@ java.lang.String defaultValue) {
       return this;
     }
 
+    /**
+     * <pre>
+     * omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+     * The choice is kept with this session when it is reopened.
+     * </pre>
+     *
+     * <code>bool omp_acp = 17 [json_name = "ompAcp"];</code>
+     * @return The ompAcp.
+     */
+    @java.lang.Override
+    public boolean getOmpAcp() {
+      return instance.getOmpAcp();
+    }
+    /**
+     * <pre>
+     * omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+     * The choice is kept with this session when it is reopened.
+     * </pre>
+     *
+     * <code>bool omp_acp = 17 [json_name = "ompAcp"];</code>
+     * @param value The ompAcp to set.
+     * @return This builder for chaining.
+     */
+    public Builder setOmpAcp(boolean value) {
+      copyOnWrite();
+      instance.setOmpAcp(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * omp_acp runs a new omp session over ACP instead of its terminal (revision 71).
+     * The choice is kept with this session when it is reopened.
+     * </pre>
+     *
+     * <code>bool omp_acp = 17 [json_name = "ompAcp"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearOmpAcp() {
+      copyOnWrite();
+      instance.clearOmpAcp();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.OpenSession)
   }
   @java.lang.Override
@@ -2340,11 +2424,13 @@ java.lang.String defaultValue) {
             "model_",
             "effort_",
             "yolo_",
+            "ompAcp_",
           };
           java.lang.String info =
-              "\u0000\u0010\u0000\u0001\u0001\u0010\u0010\u0001\u0002\u0000\u0001\u0208\u0002\u0208" +
+              "\u0000\u0011\u0000\u0001\u0001\u0011\u0011\u0001\u0002\u0000\u0001\u0208\u0002\u0208" +
               "\u0003\u0208\u0004\u0208\u0005\u021a\u00062\u0007\u000b\b\u000b\t\u1009\u0000\n\u021a" +
-              "\u000b\u0208\f\u0208\r\u0208\u000e\u0208\u000f\u0208\u0010\u1007\u0001";
+              "\u000b\u0208\f\u0208\r\u0208\u000e\u0208\u000f\u0208\u0010\u1007\u0001\u0011\u0007" +
+              "";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

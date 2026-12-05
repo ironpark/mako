@@ -28,6 +28,7 @@ import (
 // newSession is the new-session dialog's form.
 type newSession struct {
 	Agent           string // a target: agent, or agent:profile
+	Model           string
 	NodeID          string
 	Project         string
 	ParentSessionID string
@@ -873,13 +874,13 @@ func (m *model) openNew(nodeID, project string) *launchState {
 			nodeID, project = n, d
 		}
 	}
-	if nodeID == "" {
-		nodeID = ggui.Peek(m.Conn).Self.GetId()
-	}
+	nodeID, project = m.launchLocation(nodeID, project)
+	return m.openNewAt(nodeID, project)
+}
+
+// openNewAt uses the location already chosen by the caller.
+func (m *model) openNewAt(nodeID, project string) *launchState {
 	f := newSession{Agent: m.defaultSessionAgent(nodeID), NodeID: nodeID, Project: project}
-	if f.Project == "" {
-		f.Project = m.launchProject(f.NodeID)
-	}
 	if f.Project != "" {
 		if pl := placeIn(m.projectsNow(), f.NodeID, f.Project, "", ""); pl.At >= 0 {
 			m.showProjectTabs(m.projectsNow()[pl.At].ID)
@@ -978,7 +979,7 @@ func (m *model) startSession(tab string, f newSession) {
 	nodeID := m.remoteID(f.NodeID)
 	agent, profile := agentspec.SplitTarget(f.Agent)
 	prompt := strings.TrimSpace(f.Prompt)
-	req := &protocol.OpenSession{NodeId: nodeID, Agent: agent, Profile: profile, Project: f.Project, ParentSessionId: f.ParentSessionID, Prompt: prompt, Cols: 120, Rows: 36}
+	req := &protocol.OpenSession{NodeId: nodeID, Agent: agent, Profile: profile, Project: f.Project, ParentSessionId: f.ParentSessionID, Prompt: prompt, Model: f.Model, Cols: 120, Rows: 36}
 	var team agentTeam // the one the agent leads
 	if agent != "shell" {
 		if t, ok := m.teamNamed(f.Team); ok && len(t.Members) > 0 {
@@ -1013,12 +1014,12 @@ func (m *model) startSession(tab string, f newSession) {
 			m.Sessions.Set(append(sessions, info))
 		}
 		m.noteSkippedHooks(info)
+		if isOMPStructuredSession(info) || (agent != "shell" && req.GetPrompt() != "") {
+			m.setChatMode(info.GetId(), true)
+		}
 		m.showStarted(tab, info)
 		if len(team.Members) > 0 {
 			m.startTeam(info.GetId(), team, prompt)
-		}
-		if agent != "shell" && req.GetPrompt() != "" {
-			m.setChatMode(info.GetId(), true)
 		}
 	})
 }
@@ -1141,6 +1142,11 @@ func (m *model) shutdown() {
 	}
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
+	for _, chat := range m.chats {
+		if chat.side.history != nil {
+			chat.side.history.writer.wait()
+		}
+	}
 	m.titleCache.flush(time.Now())
 	m.titleCache.writer.wait()
 	m.hl.close()

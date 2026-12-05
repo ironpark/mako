@@ -55,6 +55,8 @@ func appearanceSettings(m *model) ggui.Widget {
 				card(
 					row(T("Glow round the current pane"), T("A faint glow of the accent round the edge of the pane you are in, under its tabs, to tell it at a glance among split panes."),
 						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.PaneGlow }), "").Name(T("Glow round the current pane"))),
+					row(T("Swap sidebars"), T("Move the sessions sidebar to the right and the panel with Files, Agents, and Source Control to the left in the standard workspace layout."),
+						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.SwapSidebars }), "").Name(T("Swap sidebars"))),
 				),
 			),
 			section(T("Agent usage"),
@@ -84,6 +86,8 @@ func appearanceSettings(m *model) ggui.Widget {
 					row(T("Cursor blink"), "", ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CursorBlink }), "").Name(T("Cursor blink"))),
 					row(T("Copy on select"), T("Put selected text on the clipboard as soon as the drag ends."),
 						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.CopyOnSelect }), "").Name(T("Copy on select"))),
+					row(T("Terminal background blur"), T("Softens the session background image behind the terminal. Terminal text and chat stay sharp."),
+						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.TerminalBackgroundBlur }), "").Name(T("Terminal background blur"))),
 				),
 			),
 		),
@@ -377,7 +381,7 @@ func backdropPreview(m *model, slot backdropSlot) ggui.Widget {
 	scale := backdropPreviewWidth / seen.W
 	height := min(max(seen.H*scale, backdropPreviewMinHeight), backdropPreviewMaxHeight)
 	position := prefField(m, func(p *prefs) *string { return &slot.of(p).Position })
-	view := widget.Stack(widget.Box().Fill(skin.SolidBg), backdropLayer(m, slot, scale), backdropScrim(m, slot), positionZones(position))
+	view := widget.Stack(widget.Box().Fill(skin.SolidBg), backdropLayer(m, slot, scale, nil), backdropScrim(m, slot), positionZones(position))
 	return widget.Box(view).Size(backdropPreviewWidth, height).Border(1, skin.Border).Radius(6)
 }
 

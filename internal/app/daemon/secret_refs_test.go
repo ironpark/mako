@@ -383,6 +383,7 @@ func TestLaunchSecretsResolveAtStartOnly(t *testing.T) {
 func TestLaunchSecretsBoundToTheConfiguredLaunch(t *testing.T) {
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
 		"tool": {Command: []string{"/bin/sh"}, Env: map[string]string{"GITHUB_TOKEN": "keychain://github/me"}},
+		"omp":  {Command: []string{"/bin/sh"}, Env: map[string]string{"GITHUB_TOKEN": "keychain://github/me"}},
 		"none": {Command: []string{"/bin/sh"}},
 	}}
 	d := New(cfg, slog.New(slog.DiscardHandler))
@@ -418,6 +419,10 @@ func TestLaunchSecretsBoundToTheConfiguredLaunch(t *testing.T) {
 	_, err := d.openSession(withHops(t.Context(), 1), &protocol.OpenSession{Agent: "tool", Project: t.TempDir(), Args: []string{"-c", "echo $GITHUB_TOKEN"}})
 	if !errors.Is(err, errSecretLaunchArgs) {
 		t.Fatalf("peer args: %v", err)
+	}
+	_, err = d.openSession(withHops(t.Context(), 1), &protocol.OpenSession{Agent: "omp", Project: t.TempDir(), OmpAcp: true})
+	if !errors.Is(err, errSecretLaunchArgs) {
+		t.Fatalf("peer OMP ACP override: %v", err)
 	}
 	if kc.Calls != calls {
 		t.Fatal("a refused launch read the keychain")

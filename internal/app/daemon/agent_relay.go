@@ -451,8 +451,9 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 	if !ok || len(configured.Command) == 0 {
 		return nil, fmt.Errorf("unknown agent %q on %s; use list_agent_profiles(node=...) for available agents", agentName, d.nodeName(d.config().NodeID))
 	}
+	protocolPrompt := usesProtocolPrompt(configured)
 	var prompter agent.Prompter
-	if !configured.IsACP() {
+	if !protocolPrompt {
 		driver, ok := agentreg.ByProgram(configured.Command[0])
 		if !ok {
 			return nil, errors.New("this agent cannot receive Mako MCP tools")
@@ -492,19 +493,17 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 		Profile: profileName,
 		Project: folder,
 	}
-	if !configured.IsACP() {
+	if !protocolPrompt {
 		openReq.Args = prompter.PromptArgs(taskPrompt)
 	}
 	child, err := d.startSessionWithParent(ctx, newSessionID(), openReq, parentID, parentNodeID)
 	if err != nil {
 		return nil, err
 	}
-	if configured.IsACP() {
-		if b := d.acpBridge(child.ID()); b != nil {
-			if err := b.sendPrompt(d.ctx, taskPrompt); err != nil {
-				_ = d.closeSession(child.ID())
-				return nil, err
-			}
+	if protocolPrompt {
+		if err := d.sendSpawnPrompt(child, taskPrompt); err != nil {
+			_ = d.closeSession(child.ID())
+			return nil, err
 		}
 	}
 	if d.projectAgents.peer(child.ID()) == nil {

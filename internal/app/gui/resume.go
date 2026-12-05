@@ -217,12 +217,14 @@ func exitedCard(m *model, id string) ggui.Widget {
 			}
 			actions = append(actions, btn)
 		}
-		actions = append(actions, ui.Button(T("Show terminal"), func() { m.setChatMode(id, false) }).Ghost())
-		card := widget.Box(widget.Column(
-			head,
-			muted(widget.Text(note).Size(12.5)),
-			widget.Wrap(actions...).Gap(8).RunGap(8).Align(widget.AlignCenter),
-		).Gap(10).Stretch()).
+		if m.canSwitchSessionView(id) {
+			actions = append(actions, ui.Button(T("Show terminal"), func() { m.setChatMode(id, false) }).Ghost())
+		}
+		rows := []ggui.Widget{head, muted(widget.Text(note).Size(12.5))}
+		if len(actions) > 0 {
+			rows = append(rows, widget.Wrap(actions...).Gap(8).RunGap(8).Align(widget.AlignCenter))
+		}
+		card := widget.Box(widget.Column(rows...).Gap(10).Stretch()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(12, 14)
 		return &lane{child: arrive(widget.Box(card).Pad(0, 0, 8, 0))}
 	})

@@ -22,6 +22,7 @@ public  final class SideQuestionAnswer extends
     question_ = "";
     answer_ = "";
     mode_ = "";
+    recordId_ = "";
   }
   public static final int QUESTION_FIELD_NUMBER = 1;
   private java.lang.String question_;
@@ -191,6 +192,73 @@ public  final class SideQuestionAnswer extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     mode_ = value.toStringUtf8();
+
+  }
+
+  public static final int RECORD_ID_FIELD_NUMBER = 4;
+  private java.lang.String recordId_;
+  /**
+   * <pre>
+   * record_id identifies the OMP-native topic the answer belongs to.
+   * </pre>
+   *
+   * <code>string record_id = 4 [json_name = "recordId"];</code>
+   * @return The recordId.
+   */
+  @java.lang.Override
+  public java.lang.String getRecordId() {
+    return recordId_;
+  }
+  /**
+   * <pre>
+   * record_id identifies the OMP-native topic the answer belongs to.
+   * </pre>
+   *
+   * <code>string record_id = 4 [json_name = "recordId"];</code>
+   * @return The bytes for recordId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getRecordIdBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(recordId_);
+  }
+  /**
+   * <pre>
+   * record_id identifies the OMP-native topic the answer belongs to.
+   * </pre>
+   *
+   * <code>string record_id = 4 [json_name = "recordId"];</code>
+   * @param value The recordId to set.
+   */
+  private void setRecordId(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    recordId_ = value;
+  }
+  /**
+   * <pre>
+   * record_id identifies the OMP-native topic the answer belongs to.
+   * </pre>
+   *
+   * <code>string record_id = 4 [json_name = "recordId"];</code>
+   */
+  private void clearRecordId() {
+
+    recordId_ = getDefaultInstance().getRecordId();
+  }
+  /**
+   * <pre>
+   * record_id identifies the OMP-native topic the answer belongs to.
+   * </pre>
+   *
+   * <code>string record_id = 4 [json_name = "recordId"];</code>
+   * @param value The bytes for recordId to set.
+   */
+  private void setRecordIdBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    recordId_ = value.toStringUtf8();
 
   }
 
@@ -472,6 +540,75 @@ public  final class SideQuestionAnswer extends
       return this;
     }
 
+    /**
+     * <pre>
+     * record_id identifies the OMP-native topic the answer belongs to.
+     * </pre>
+     *
+     * <code>string record_id = 4 [json_name = "recordId"];</code>
+     * @return The recordId.
+     */
+    @java.lang.Override
+    public java.lang.String getRecordId() {
+      return instance.getRecordId();
+    }
+    /**
+     * <pre>
+     * record_id identifies the OMP-native topic the answer belongs to.
+     * </pre>
+     *
+     * <code>string record_id = 4 [json_name = "recordId"];</code>
+     * @return The bytes for recordId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getRecordIdBytes() {
+      return instance.getRecordIdBytes();
+    }
+    /**
+     * <pre>
+     * record_id identifies the OMP-native topic the answer belongs to.
+     * </pre>
+     *
+     * <code>string record_id = 4 [json_name = "recordId"];</code>
+     * @param value The recordId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRecordId(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setRecordId(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * record_id identifies the OMP-native topic the answer belongs to.
+     * </pre>
+     *
+     * <code>string record_id = 4 [json_name = "recordId"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearRecordId() {
+      copyOnWrite();
+      instance.clearRecordId();
+      return this;
+    }
+    /**
+     * <pre>
+     * record_id identifies the OMP-native topic the answer belongs to.
+     * </pre>
+     *
+     * <code>string record_id = 4 [json_name = "recordId"];</code>
+     * @param value The bytes for recordId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setRecordIdBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setRecordIdBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SideQuestionAnswer)
   }
   @java.lang.Override
@@ -491,10 +628,11 @@ public  final class SideQuestionAnswer extends
             "question_",
             "answer_",
             "mode_",
+            "recordId_",
           };
           java.lang.String info =
-              "\u0000\u0003\u0000\u0000\u0001\u0003\u0003\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208";
+              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

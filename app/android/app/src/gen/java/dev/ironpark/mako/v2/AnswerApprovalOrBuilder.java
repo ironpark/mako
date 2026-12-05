@@ -163,4 +163,15 @@ public interface AnswerApprovalOrBuilder extends
    * @return The external.
    */
   boolean getExternal();
+
+  /**
+   * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+   * @return Whether the ompFormData field is set.
+   */
+  boolean hasOmpFormData();
+  /**
+   * <code>optional bytes omp_form_data = 10 [json_name = "ompFormData", debug_redact = true];</code>
+   * @return The ompFormData.
+   */
+  com.google.protobuf.ByteString getOmpFormData();
 }

@@ -513,7 +513,7 @@ func (m *model) answerSelected(decision string) {
 	id := ggui.Peek(m.Selected)
 	s, ok := m.session(id)
 	a := s.GetApproval()
-	if !ok || a == nil || len(a.GetQuestions()) > 0 || a.GetKind() == protocol.ToolExitPlan {
+	if !ok || a == nil || len(a.GetQuestions()) > 0 || a.GetOmpForm() != nil || a.GetKind() == protocol.ToolExitPlan {
 		return
 	}
 	if a.GetKind() == protocol.ToolSecret {

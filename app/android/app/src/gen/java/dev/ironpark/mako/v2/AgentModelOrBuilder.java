@@ -64,4 +64,86 @@ public interface AgentModelOrBuilder extends
    * @return The overflow.
    */
   boolean getOverflow();
+
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 73).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @return A list containing the roles.
+   */
+  java.util.List<java.lang.String>
+      getRolesList();
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 73).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @return The count of roles.
+   */
+  int getRolesCount();
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 73).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @param index The index of the element to return.
+   * @return The roles at the given index.
+   */
+  java.lang.String getRoles(int index);
+  /**
+   * <pre>
+   * roles names the OMP roles associated with this model (revision 73).
+   * </pre>
+   *
+   * <code>repeated string roles = 5 [json_name = "roles"];</code>
+   * @param index The index of the element to return.
+   * @return The roles at the given index.
+   */
+  com.google.protobuf.ByteString
+      getRolesBytes(int index);
+
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @return A list containing the quickRoles.
+   */
+  java.util.List<java.lang.String>
+      getQuickRolesList();
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @return The count of quickRoles.
+   */
+  int getQuickRolesCount();
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @param index The index of the element to return.
+   * @return The quickRoles at the given index.
+   */
+  java.lang.String getQuickRoles(int index);
+  /**
+   * <pre>
+   * quick_roles contains only roles OMP exposes for direct session switching.
+   * </pre>
+   *
+   * <code>repeated string quick_roles = 6 [json_name = "quickRoles"];</code>
+   * @param index The index of the element to return.
+   * @return The quickRoles at the given index.
+   */
+  com.google.protobuf.ByteString
+      getQuickRolesBytes(int index);
 }

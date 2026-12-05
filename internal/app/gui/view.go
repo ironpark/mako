@@ -60,7 +60,7 @@ func window(m *model) ggui.Widget {
 					return settingsPage(m)
 				}
 				return main
-			})),
+			}), nil),
 		// Outside the document, so that no layout hides it.
 		diffSearchOverlay(m),
 		layoutBar(m),
@@ -175,8 +175,15 @@ func sidebar(m *model) ggui.Widget {
 func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	// The traffic lights take the start of the header, where the window
 	// has no title bar of its own.
+	titleRoom := m.titlebarRoom()
+	room := ggui.Derived(func() float64 {
+		if m.sidebarsSwapped() {
+			return 0
+		}
+		return titleRoom.Get()
+	})
 	header := titlebar(m, widget.Box(widget.Row(
-		titlebarGap(m.titlebarRoom(), 10),
+		titlebarGap(room, 10),
 		icon("messages-square").Size(17),
 		widget.Expanded(widget.Align(spaceSwitcher(m)).Left().ShrinkHeight()),
 		waitingPill(m),
@@ -445,16 +452,29 @@ func workspaceHeader(m *model) ggui.Widget {
 			iconMenu(ui.MenuWith(icon("ellipsis"), menuEntries...).Name(T("Session actions")), 6))...,
 		).Gap(10)
 	})
-	// With the sidebar closed, the header runs from the window's edge, and
-	// leaves the traffic lights their room.
-	room := ggui.Combine(m.titlebarRoom(), m.SidebarOpen, func(r float64, open bool) float64 {
-		return pick(open, 0, r)
+	swapped := ggui.Derived(m.sidebarsSwapped)
+	titleRoom := m.titlebarRoom()
+	room := ggui.Derived(func() float64 {
+		leading := pick(swapped.Get(), m.DetailsOpen, m.SidebarOpen)
+		if leading.Get() {
+			return 0
+		}
+		return titleRoom.Get()
 	})
+	toggle := func(right bool) ggui.Widget {
+		glyph := pick(right, "panel-right", "panel-left")
+		return ggui.View(swapped, func(s bool) ggui.Widget {
+			if right != s {
+				return iconButton(glyph, T("Toggle details"), func() { ggui.Toggle(m.DetailsOpen) })
+			}
+			return iconButton(glyph, T("Toggle sidebar"), func() { ggui.Toggle(m.SidebarOpen) })
+		})
+	}
 	return titlebar(m, widget.Box(widget.Row(
 		titlebarGap(room, 2),
-		iconButton("panel-left", T("Toggle sidebar"), func() { ggui.Toggle(m.SidebarOpen) }),
+		toggle(false),
 		widget.Expanded(title),
-		iconButton("panel-right", T("Toggle details"), func() { ggui.Toggle(m.DetailsOpen) }),
+		toggle(true),
 	).Gap(8)).Pad(0, 10, 0, 0).Height(headerHeight))
 }
 
@@ -619,6 +639,7 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 	over := ggui.State(false)
 	content := widget.Column(
 		hostPresence(state),
+		m.ompMediaComposerStatus(id),
 		attachmentStrip(m, id, state),
 		ghostComposerField(m, id, state, field, defaultPlaceholder),
 		composerBar(m, id, state, field.Input(), disabled),
@@ -638,7 +659,11 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 		m.attachTo(id, []string{d.Value.Path})
 	}).OnHover(over.Set)
 	// In the transcript's lane, as wide as its text.
-	return &lane{child: widget.Box(widget.Column(composerMenu(m, id, state), files).Stretch()).Pad(10, 0, 14, 0)}
+	return &lane{child: widget.Box(widget.Column(
+		m.ompDesktopPanels(id, state),
+		m.ompQueueInline(id, state.ompPanelOpen("queue")),
+		composerMenu(m, id, state), files,
+	).Stretch()).Pad(10, 0, 14, 0)}
 }
 
 // composerMaxHeight is as tall as the composer's text grows, about ten

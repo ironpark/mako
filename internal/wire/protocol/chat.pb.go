@@ -1317,7 +1317,9 @@ type AskSideQuestion struct {
 	// history carries prior side-chat exchanges (oldest first) so follow-up
 	// questions in the /side panel keep context without polluting main history
 	// (revision 60).
-	History       []*SideChatTurn `protobuf:"bytes,4,rep,name=history,proto3" json:"history,omitempty"`
+	History []*SideChatTurn `protobuf:"bytes,4,rep,name=history,proto3" json:"history,omitempty"`
+	// record_id continues an OMP-native side question topic (revision 73).
+	RecordId      string `protobuf:"bytes,5,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1378,6 +1380,13 @@ func (x *AskSideQuestion) GetHistory() []*SideChatTurn {
 		return x.History
 	}
 	return nil
+}
+
+func (x *AskSideQuestion) GetRecordId() string {
+	if x != nil {
+		return x.RecordId
+	}
+	return ""
 }
 
 // SideChatTurn is one prior question/answer exchange in a /side side chat
@@ -1442,7 +1451,9 @@ type SideQuestionAnswer struct {
 	// mode is how the answer was produced: "native" (the agent's own /btw or
 	// /side overlay), "appserver" (Codex's ephemeral forked thread), or
 	// "fallback" (a read-only one-shot call over the session's transcript).
-	Mode          string `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	Mode string `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	// record_id identifies the OMP-native topic the answer belongs to.
+	RecordId      string `protobuf:"bytes,4,opt,name=record_id,json=recordId,proto3" json:"record_id,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1494,6 +1505,13 @@ func (x *SideQuestionAnswer) GetAnswer() string {
 func (x *SideQuestionAnswer) GetMode() string {
 	if x != nil {
 		return x.Mode
+	}
+	return ""
+}
+
+func (x *SideQuestionAnswer) GetRecordId() string {
+	if x != nil {
+		return x.RecordId
 	}
 	return ""
 }
@@ -1622,20 +1640,22 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x12&\n" +
-	"\x0fuser_turn_index\x18\x04 \x01(\x05R\ruserTurnIndex\"\x96\x01\n" +
+	"\x0fuser_turn_index\x18\x04 \x01(\x05R\ruserTurnIndex\"\xb3\x01\n" +
 	"\x0fAskSideQuestion\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1a\n" +
 	"\bquestion\x18\x03 \x01(\tR\bquestion\x12/\n" +
-	"\ahistory\x18\x04 \x03(\v2\x15.mako.v2.SideChatTurnR\ahistory\"B\n" +
+	"\ahistory\x18\x04 \x03(\v2\x15.mako.v2.SideChatTurnR\ahistory\x12\x1b\n" +
+	"\trecord_id\x18\x05 \x01(\tR\brecordId\"B\n" +
 	"\fSideChatTurn\x12\x1a\n" +
 	"\bquestion\x18\x01 \x01(\tR\bquestion\x12\x16\n" +
-	"\x06answer\x18\x02 \x01(\tR\x06answer\"\\\n" +
+	"\x06answer\x18\x02 \x01(\tR\x06answer\"y\n" +
 	"\x12SideQuestionAnswer\x12\x1a\n" +
 	"\bquestion\x18\x01 \x01(\tR\bquestion\x12\x16\n" +
 	"\x06answer\x18\x02 \x01(\tR\x06answer\x12\x12\n" +
-	"\x04mode\x18\x03 \x01(\tR\x04modeB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\x04mode\x18\x03 \x01(\tR\x04mode\x12\x1b\n" +
+	"\trecord_id\x18\x04 \x01(\tR\brecordIdB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_chat_proto_rawDescOnce sync.Once

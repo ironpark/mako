@@ -185,11 +185,6 @@ func raceCommitMessage(target, prompt string) string {
 	return "Race winner " + target + ": " + line
 }
 
-// raceStartTimeout is how long a contestant's start is waited for: the
-// daemon gives its worktree gitops.WorktreeTimeout (including setup_cmd),
-// and the agent then has to start in it.
-const raceStartTimeout = gitops.WorktreeTimeout + 30*time.Second
-
 // startRace launches every contestant in its own isolated git worktree with the
 // same prompt and registers a raceGroup for side-by-side comparison. On an
 // SSH host without makod it starts nothing: the daemon cannot merge a
@@ -249,7 +244,7 @@ func (m *model) startRace(tab string, f newSession) {
 			Cols:     120,
 			Rows:     36,
 		}
-		fetch(m, raceStartTimeout, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
+		fetch(m, openTimeout(req, 30*time.Second), func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 			return c.Open(ctx, req)
 		}, func(info *protocol.SessionInfo, err error) {
 			remaining--
@@ -819,7 +814,7 @@ func launchCompareMenu(m *model, l *launchState, where ggui.Readable[launchWhere
 					if len(cur.RaceTargets) > 0 {
 						// A race runs each agent in a worktree of its own,
 						// leading no team.
-						cur.Worktree, cur.Team = true, ""
+						cur.Worktree, cur.Team, cur.Model = true, "", ""
 					}
 					return cur
 				})

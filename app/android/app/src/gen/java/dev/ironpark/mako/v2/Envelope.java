@@ -194,6 +194,8 @@ public  final class Envelope extends
     SHUTDOWN_DAEMON_RESULT(209),
     INSPECT_PLUGIN(210),
     PLUGIN_INSPECTION(211),
+    OMP_ACTION(212),
+    OMP_ACTION_RESULT(213),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -377,6 +379,8 @@ public  final class Envelope extends
         case 209: return SHUTDOWN_DAEMON_RESULT;
         case 210: return INSPECT_PLUGIN;
         case 211: return PLUGIN_INSPECTION;
+        case 212: return OMP_ACTION;
+        case 213: return OMP_ACTION_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -9590,6 +9594,106 @@ public  final class Envelope extends
     }
   }
 
+  public static final int OMP_ACTION_FIELD_NUMBER = 212;
+  /**
+   * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOmpAction() {
+    return bodyCase_ == 212;
+  }
+  /**
+   * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OMPAction getOmpAction() {
+    if (bodyCase_ == 212) {
+       return (dev.ironpark.mako.v2.OMPAction) body_;
+    }
+    return dev.ironpark.mako.v2.OMPAction.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+   */
+  private void setOmpAction(dev.ironpark.mako.v2.OMPAction value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 212;
+  }
+  /**
+   * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+   */
+  private void mergeOmpAction(dev.ironpark.mako.v2.OMPAction value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 212 &&
+        body_ != dev.ironpark.mako.v2.OMPAction.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OMPAction.newBuilder((dev.ironpark.mako.v2.OMPAction) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 212;
+  }
+  /**
+   * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+   */
+  private void clearOmpAction() {
+    if (bodyCase_ == 212) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int OMP_ACTION_RESULT_FIELD_NUMBER = 213;
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasOmpActionResult() {
+    return bodyCase_ == 213;
+  }
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.OMPActionResult getOmpActionResult() {
+    if (bodyCase_ == 213) {
+       return (dev.ironpark.mako.v2.OMPActionResult) body_;
+    }
+    return dev.ironpark.mako.v2.OMPActionResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+   */
+  private void setOmpActionResult(dev.ironpark.mako.v2.OMPActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 213;
+  }
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+   */
+  private void mergeOmpActionResult(dev.ironpark.mako.v2.OMPActionResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 213 &&
+        body_ != dev.ironpark.mako.v2.OMPActionResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.OMPActionResult.newBuilder((dev.ironpark.mako.v2.OMPActionResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 213;
+  }
+  /**
+   * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+   */
+  private void clearOmpActionResult() {
+    if (bodyCase_ == 213) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -18699,6 +18803,102 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOmpAction() {
+      return instance.hasOmpAction();
+    }
+    /**
+     * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OMPAction getOmpAction() {
+      return instance.getOmpAction();
+    }
+    /**
+     * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+     */
+    public Builder setOmpAction(dev.ironpark.mako.v2.OMPAction value) {
+      copyOnWrite();
+      instance.setOmpAction(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+     */
+    public Builder setOmpAction(
+        dev.ironpark.mako.v2.OMPAction.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOmpAction(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+     */
+    public Builder mergeOmpAction(dev.ironpark.mako.v2.OMPAction value) {
+      copyOnWrite();
+      instance.mergeOmpAction(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPAction omp_action = 212 [json_name = "ompAction"];</code>
+     */
+    public Builder clearOmpAction() {
+      copyOnWrite();
+      instance.clearOmpAction();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasOmpActionResult() {
+      return instance.hasOmpActionResult();
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.OMPActionResult getOmpActionResult() {
+      return instance.getOmpActionResult();
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+     */
+    public Builder setOmpActionResult(dev.ironpark.mako.v2.OMPActionResult value) {
+      copyOnWrite();
+      instance.setOmpActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+     */
+    public Builder setOmpActionResult(
+        dev.ironpark.mako.v2.OMPActionResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setOmpActionResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+     */
+    public Builder mergeOmpActionResult(dev.ironpark.mako.v2.OMPActionResult value) {
+      copyOnWrite();
+      instance.mergeOmpActionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.OMPActionResult omp_action_result = 213 [json_name = "ompActionResult"];</code>
+     */
+    public Builder clearOmpActionResult() {
+      copyOnWrite();
+      instance.clearOmpActionResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -18887,9 +19087,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.ShutdownDaemonResult.class,
             dev.ironpark.mako.v2.InspectPluginRequest.class,
             dev.ironpark.mako.v2.PluginInspection.class,
+            dev.ironpark.mako.v2.OMPAction.class,
+            dev.ironpark.mako.v2.OMPActionResult.class,
           };
           java.lang.String info =
-              "\u0000\u00aa\u0001\u0000\u0001\u00d3\u00aa\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00ac\u0001\u0000\u0001\u00d5\u00ac\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -18911,7 +19113,8 @@ public  final class Envelope extends
               "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
               "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
               "<\u0000\u00c5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000" +
-              "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000";
+              "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5" +
+              "<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {
