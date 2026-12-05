@@ -414,7 +414,8 @@ func hasCap(s *protocol.SessionInfo, c uint32) bool {
 // stay alive when chat is shown, so switching back has the current screen.
 // The switch between them is in the pane's tab bar; see viewSwitch.
 func sessionView(m *model, id string, group int) ggui.Widget {
-	return ggui.Keyed(ggui.Derived(func() bool { return m.chatOn(id) }), func(chat bool) ggui.Widget {
+	isChat := ggui.Derived(func() bool { return m.chatOn(id) })
+	content := ggui.Keyed(isChat, func(chat bool) ggui.Widget {
 		if chat {
 			return chatView(m, id, group)
 		}
@@ -427,6 +428,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 		body := widget.DropZone(term, func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
 		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.conns[id]))).Expand())).Stretch()
 	})
+	return backdropped(m, sessionBackdrop, content, func() bool { return !isChat.Get() })
 }
 
 // viewSwitch switches a session between its terminal and its chat: a

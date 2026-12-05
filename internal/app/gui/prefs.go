@@ -43,6 +43,8 @@ type prefs struct {
 	Scrollback   int     `json:"scrollback"` // lines kept per terminal
 	CopyOnSelect bool    `json:"copy_on_select"`
 
+	TerminalBackgroundBlur bool `json:"terminal_background_blur,omitempty"`
+
 	// General
 	DefaultAgent   string `json:"default_agent"`
 	DefaultProject string `json:"default_project"`

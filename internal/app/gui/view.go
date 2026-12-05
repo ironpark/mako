@@ -60,7 +60,7 @@ func window(m *model) ggui.Widget {
 					return settingsPage(m)
 				}
 				return main
-			})),
+			}), nil),
 		// Outside the document, so that no layout hides it.
 		diffSearchOverlay(m),
 		layoutBar(m),

@@ -638,7 +638,7 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 				return widget.Center(widget.Column(ui.Spinner(), muted(widget.Text(T("Attaching…")).Size(13))).Gap(12).Align(widget.AlignCenter))
 			})
 		default:
-			return backdropped(m, sessionBackdrop, sessionView(m, p.ID, id))
+			return sessionView(m, p.ID, id)
 		}
 	})
 	return widget.Stack(
