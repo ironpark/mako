@@ -128,6 +128,7 @@ func TestDaemonNotifyNetworkChangeAndSocketControl(t *testing.T) {
 	cfg := config.Default()
 	cfg.NodeID = "daemon-roam-node"
 	cfg.Name = "daemon-roam-node"
+	cfg.P2P.Listen = "127.0.0.1:0"
 	cfg.Discovery.MDNS = false
 	cfg.Discovery.Tailscale = false
 
@@ -158,6 +159,9 @@ func TestDaemonNotifyNetworkChangeAndSocketControl(t *testing.T) {
 		t.Fatal("timed out waiting for daemon ready")
 	}
 
+	if p2pErr := d.p2pErr.Load(); p2pErr != nil {
+		t.Fatalf("daemon P2P failed to start: %s", *p2pErr)
+	}
 	if controlCalls.Load() == 0 {
 		t.Fatal("expected Daemon.SetSocketControl hook to run during P2P startup")
 	}

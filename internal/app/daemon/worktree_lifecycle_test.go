@@ -979,6 +979,8 @@ func TestPromotionRefusesBusyShellAndRechecksMainOccupancy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("ENV", "")
 	cfgDir := t.TempDir()
 	barrierDir := t.TempDir()
 	enterFile := filepath.Join(barrierDir, "entered")
@@ -1022,8 +1024,12 @@ setup_cmd = "touch '` + enterFile + `'; while [ ! -f '` + releaseFile + `' ]; do
 	t.Cleanup(func() { _ = c.Kill(context.Background(), &protocol.CloseSession{SessionId: sBusy.GetId()}) })
 	liveBusy, _ := d.sessions.get(sBusy.GetId())
 	waitForCond(t, 5*time.Second, func() bool { return liveBusy.Info().GetIdle() }, "shell reaches idle prompt")
-	_, _ = liveBusy.Write([]byte("sleep 30\n"))
-	waitForCond(t, 5*time.Second, func() bool { return !liveBusy.Info().GetIdle() }, "shell foreground sleep becomes active")
+	sleepFile := filepath.Join(barrierDir, "sleeping")
+	_, _ = liveBusy.Write([]byte("sh -c 'touch \"" + sleepFile + "\"; exec sleep 30'\n"))
+	waitForCond(t, 5*time.Second, func() bool {
+		_, err := os.Stat(sleepFile)
+		return err == nil && !liveBusy.Info().GetIdle()
+	}, "shell foreground sleep becomes active")
 
 	if _, err := c.PromoteToWorktree(t.Context(), &protocol.PromoteToWorktree{SessionId: sBusy.GetId()}); err == nil || !strings.Contains(err.Error(), "foreground command") {
 		t.Fatalf("expected foreground command refusal, got %v", err)
