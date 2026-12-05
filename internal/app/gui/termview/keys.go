@@ -41,11 +41,20 @@ func keyMods(m ggui.Mods) input.KeyMods {
 	return input.KeyMods{Shift: m.Shift, Ctrl: m.Ctrl, Alt: m.Alt, Super: m.Meta}
 }
 
-// The terminal's clipboard chords: ⌘V, ⌘C and ⌘A on macOS, and with
-// Ctrl+Shift elsewhere, since the bare Ctrl chords belong to the program.
+// Dedicated clipboard chords use Command on macOS and Ctrl+Shift elsewhere.
 func isPaste(ev ggui.KeyEvent) bool     { return terminalChord(ev, ggui.KeyV) }
 func isCopy(ev ggui.KeyEvent) bool      { return terminalChord(ev, ggui.KeyC) }
 func isSelectAll(ev ggui.KeyEvent) bool { return terminalChord(ev, ggui.KeyA) }
+
+// ctrlCCopies is whether Ctrl+C copies what is selected, as a Windows
+// terminal does, and interrupts only when nothing is.
+var ctrlCCopies = runtime.GOOS == "windows"
+
+// isCtrlC reports a press of Ctrl+C alone: with Shift it is the copy chord,
+// and with Alt it is AltGr's.
+func isCtrlC(ev ggui.KeyEvent) bool {
+	return ev.Kind == ggui.KeyPress && ev.Key == ggui.KeyC && ev.Mods == (ggui.Mods{Ctrl: true})
+}
 
 func terminalChord(ev ggui.KeyEvent, key ggui.KeyboardKey) bool {
 	if ev.Kind != ggui.KeyPress || ev.Key != key || ev.Mods.Alt {

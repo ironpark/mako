@@ -86,6 +86,7 @@ type Conn struct {
 	told                *skin.Palette   // the palette the daemon was last told
 	viewFocused         bool            // the view has the keyboard
 	windowAway          bool            // its window does not
+	windowLeft          uint64          // how often it lost it; see View.settleWindow
 	focusIn             bool            // what the program was last told of focus
 	nodeOS              string          // the GOOS of the session's node, "" for unknown; see edit
 	tap                 StreamTap       // records what it receives, for the developer option; nil for none
@@ -1103,6 +1104,22 @@ func (t *Conn) applySelectionLocked(sel gostty.Selection, ok bool) {
 	_, _ = screen.SetSelection(sel)
 }
 
+// takeSelection is the selected text, which it deselects, and whether there
+// was a selection: one of blank cells has no text and is one all the same.
+func (t *Conn) takeSelection() (text string, ok bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed {
+		return "", false
+	}
+	text, ok, err := t.vt.Terminal().ActiveScreen().SelectionString()
+	if err != nil || !ok {
+		return "", false
+	}
+	t.clearSelectionLocked()
+	return text, true
+}
+
 // selection is the selected text, or "" when nothing is selected.
 func (t *Conn) Selection() string {
 	t.mu.Lock()
@@ -1127,6 +1144,10 @@ func (t *Conn) clearSelection() {
 	if t.closed {
 		return
 	}
+	t.clearSelectionLocked()
+}
+
+func (t *Conn) clearSelectionLocked() {
 	t.vt.Terminal().ActiveScreen().ClearSelection()
 	t.gesture.Reset()
 	t.dragging = false
