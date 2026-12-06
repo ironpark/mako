@@ -222,7 +222,9 @@ func (m *model) handlePowerEvent(ev ggui.PowerEvent) {
 	m.link.pollNow()
 	if m.Conn != nil && ggui.Peek(m.Conn).OK {
 		m.attachVisible()
-		m.loadAccountUsage(false)
+		if ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
+			m.loadAccountUsage(false)
+		}
 	}
 }
 

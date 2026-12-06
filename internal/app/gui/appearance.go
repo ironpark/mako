@@ -65,6 +65,8 @@ func appearanceSettings(m *model) ggui.Widget {
 						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.UsageOverlay }), "").Name(T("Show usage overlay"))),
 					row(T("Overlay position"), T("The corner of the session the overlay sits in."), widget.Box(corner).Width(160)),
 					row(T("Limit display"), T("Show account limits as percentage used or remaining."), widget.Box(usageMode).Width(160)),
+					row(T("Auto-refresh account quotas"), T("Fetch account quotas automatically when connected and every 3 minutes while Account usage & quotas is open."),
+						ui.Switch(prefField(m, func(p *prefs) *bool { return &p.AccountUsageAutoRefresh }), "").Name(T("Auto-refresh account quotas"))),
 				),
 			),
 		),

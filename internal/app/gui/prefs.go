@@ -26,6 +26,9 @@ type prefs struct {
 	UsageOverlay bool   `json:"usage_overlay"`
 	UsageCorner  string `json:"usage_corner"`
 	UsageDisplay string `json:"usage_display,omitempty"`
+	// AccountUsageAutoRefresh fetches global account quotas automatically
+	// when connected and refreshes them periodically while the dialog is open.
+	AccountUsageAutoRefresh bool `json:"account_usage_auto_refresh,omitempty"`
 	// PaneGlow marks the pane that has the keys with the accent round the
 	// edge of what it shows, fading inward.
 	PaneGlow     bool `json:"pane_glow"`

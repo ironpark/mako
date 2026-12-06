@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -205,5 +206,42 @@ func TestAggregateProjectUsageByRepoAndNode(t *testing.T) {
 	}
 	if r := rows[1]; r.NodeID != "n2" || r.Project != "/repo/a" || r.Sessions != 1 || r.Input != 50 {
 		t.Fatalf("n2 row = %+v", r)
+	}
+}
+
+func TestAccountUsageAutoRefreshPrefsRoundTrip(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	if loadPrefs().AccountUsageAutoRefresh {
+		t.Fatal("default AccountUsageAutoRefresh should be false when gui.json is missing")
+	}
+
+	// Legacy gui.json without account_usage_auto_refresh must also default to false.
+	path, err := prefsPath()
+	if err != nil {
+		t.Fatalf("prefsPath: %v", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"language":"en"}`), 0o600); err != nil {
+		t.Fatalf("write legacy gui.json: %v", err)
+	}
+	if loadPrefs().AccountUsageAutoRefresh {
+		t.Fatal("legacy gui.json without account_usage_auto_refresh should load as false")
+	}
+
+	// Enabling and disabling auto-refresh persists across savePrefs/loadPrefs.
+	p := loadPrefs()
+	p.AccountUsageAutoRefresh = true
+	if err := savePrefs(p); err != nil {
+		t.Fatalf("savePrefs(true): %v", err)
+	}
+	if !loadPrefs().AccountUsageAutoRefresh {
+		t.Fatal("AccountUsageAutoRefresh = false after saving true")
+	}
+
+	p.AccountUsageAutoRefresh = false
+	if err := savePrefs(p); err != nil {
+		t.Fatalf("savePrefs(false): %v", err)
+	}
+	if loadPrefs().AccountUsageAutoRefresh {
+		t.Fatal("AccountUsageAutoRefresh = true after saving false")
 	}
 }

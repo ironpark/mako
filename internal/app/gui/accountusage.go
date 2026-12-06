@@ -129,11 +129,12 @@ func aggregateProjectUsage(sessions []*protocol.SessionInfo, usageBySession map[
 }
 
 type accountUsageState struct {
-	Open     *ggui.StateValue[bool]
-	Data     *ggui.StateValue[*protocol.AccountUsage]
-	Loading  *ggui.StateValue[bool]
-	Err      *ggui.StateValue[string]
-	inFlight bool
+	Open            *ggui.StateValue[bool]
+	Data            *ggui.StateValue[*protocol.AccountUsage]
+	Loading         *ggui.StateValue[bool]
+	Err             *ggui.StateValue[string]
+	inFlight        bool
+	refreshInterval time.Duration
 	// Sessions is how far the Analytics tab's refresh of every session's
 	// usage has come.
 	Sessions *ggui.StateValue[usageRefresh]
@@ -155,9 +156,10 @@ func newAccountUsageState() *accountUsageState {
 		Data: ggui.State((*protocol.AccountUsage)(nil)).WithEqual(func(a, b *protocol.AccountUsage) bool {
 			return proto.Equal(a, b)
 		}),
-		Loading:  ggui.State(false),
-		Err:      ggui.State(""),
-		Sessions: ggui.State(usageRefresh{}),
+		Loading:         ggui.State(false),
+		Err:             ggui.State(""),
+		refreshInterval: accountUsageRefreshInterval,
+		Sessions:        ggui.State(usageRefresh{}),
 	}
 }
 
@@ -204,7 +206,9 @@ func (m *model) setDefaultAgent(target string) {
 
 func (m *model) openAccountUsage() {
 	m.AccountUsage.Open.Set(true)
-	m.loadAccountUsage(false)
+	if ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
+		m.loadAccountUsage(false)
+	}
 }
 
 func (m *model) loadAccountUsage(refresh bool) {
@@ -316,12 +320,13 @@ func accountLimitNow(l *protocol.AccountLimit, now time.Time) (used float64, res
 func accountUsageDialog(m *model) ggui.Widget {
 	st := m.AccountUsage
 	tab := ggui.State("quotas")
+	autoRefresh := prefField(m, func(p *prefs) *bool { return &p.AccountUsageAutoRefresh })
 	ggui.Effect(func() ggui.Cleanup {
-		if !st.Open.Get() {
+		if !st.Open.Get() || !autoRefresh.Get() {
 			return nil
 		}
 		m.loadAccountUsage(false)
-		return m.every(accountUsageRefreshInterval, func() {
+		return m.every(cmp.Or(st.refreshInterval, accountUsageRefreshInterval), func() {
 			m.loadAccountUsage(true)
 		})
 	})
@@ -363,10 +368,11 @@ func accountUsageDialog(m *model) ggui.Widget {
 		}
 		topBar := widget.Row(
 			widget.Expanded(muted(widget.Text(T("Session-independent quota across installed agents.")).Size(12.5))),
+			ui.Switch(autoRefresh, T("Auto-refresh")).Name(T("Auto-refresh")),
 			ui.ButtonWith(widget.Row(refreshIcon, widget.Text(T("Refresh")).Size(12.5)).Gap(6).Align(widget.AlignCenter), func() {
 				m.loadAccountUsage(true)
 			}).Ghost().Pad(4, 8).Radius(6).Disabled(loading).Name(T("Refresh")),
-		).Gap(8).Align(widget.AlignCenter)
+		).Gap(10).Align(widget.AlignCenter)
 
 		rows := []ggui.Widget{tabBar, topBar}
 
@@ -401,7 +407,11 @@ func accountUsageDialog(m *model) ggui.Widget {
 					muted(widget.Text(T("Checking account quotas…")).Size(13)),
 				).Gap(8).Align(widget.AlignCenter)).Pad(20, 0))
 			} else if errText == "" {
-				rows = append(rows, muted(widget.Text(T("No account quota data available yet.")).Size(13)))
+				emptyMsg := T("No account quota data available yet.")
+				if data == nil {
+					emptyMsg = T("Click Refresh or turn on Auto-refresh to check account quotas.")
+				}
+				rows = append(rows, muted(widget.Text(emptyMsg).Size(13)))
 			}
 		} else {
 			for _, acc := range accounts {

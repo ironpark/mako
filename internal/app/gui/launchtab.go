@@ -249,8 +249,9 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	// The accounts' quotas are read as the tab opens, and again once the
 	// window connects, so the warning below needs no visit to Account usage.
 	connected := ggui.Map(m.Conn, func(c connState) bool { return c.OK })
+	autoRefresh := ggui.Map(m.Prefs, func(p prefs) bool { return p.AccountUsageAutoRefresh })
 	ggui.Effect(func() ggui.Cleanup {
-		if connected.Get() {
+		if connected.Get() && autoRefresh.Get() {
 			m.loadAccountUsage(false)
 		}
 		return nil
