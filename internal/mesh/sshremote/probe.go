@@ -23,7 +23,18 @@ const (
 	// was installed or upgraded while the old one kept running. As
 	// FeatureSSHDaemonOutdated+"="+version, it names the installed version.
 	FeatureSSHDaemonOutdated = "ssh:daemon-outdated"
+	// FeatureSSHLegacyDaemon marks a host where a makod an older build
+	// started for SSH alone still runs beside the one tunneled to. As
+	// FeatureSSHLegacyDaemon+"="+home, it names that makod's MAKO_HOME.
+	FeatureSSHLegacyDaemon = "ssh:legacy-daemon"
 )
+
+// IsSSHFeature reports whether f is in the SSH host feature namespace ("ssh" or
+// "ssh:..."). An SSH host node is created only by the daemon configured with
+// that host, so peers cannot assert features in this namespace.
+func IsSSHFeature(f string) bool {
+	return f == FeatureSSH || strings.HasPrefix(f, FeatureSSH+":")
+}
 
 // ProbeResult describes a remote SSH host discovered during connection probe.
 type ProbeResult struct {

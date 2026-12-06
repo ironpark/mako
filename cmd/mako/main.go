@@ -492,6 +492,9 @@ func listNodes(ctx context.Context, c *client.Client) error {
 		if note := outdatedNote(n); note != "" {
 			fmt.Fprintln(os.Stderr, note)
 		}
+		if note := legacyDaemonNote(n); note != "" {
+			fmt.Fprintln(os.Stderr, note)
+		}
 	}
 	return nil
 }
@@ -510,12 +513,24 @@ func outdatedNote(n *protocol.Node) string {
 		if installed != "" && installed != n.GetVersion() {
 			return fmt.Sprintf("warning: %s runs makod %s, not %s: restart that makod to use the installed binary (its sessions stop with it)", n.GetName(), running, installed)
 		}
-		if rev := n.GetRevision(); rev > 0 && rev < protocol.Revision {
-			return fmt.Sprintf("warning: %s runs makod %s (protocol revision %d < %d): upgrade makod on that host (`mako ssh install`) and restart it (its sessions stop with it)", n.GetName(), running, rev, protocol.Revision)
+		if n.Outdated() {
+			return fmt.Sprintf("warning: %s runs makod %s (protocol revision %d < %d): upgrade makod on that host (`mako ssh install`) and restart it (its sessions stop with it)", n.GetName(), running, n.GetRevision(), protocol.Revision)
 		}
 		return fmt.Sprintf("warning: %s runs an outdated makod %s: upgrade makod on that host and restart it (its sessions stop with it)", n.GetName(), running)
 	}
 	return ""
+}
+
+// legacyDaemonNote warns of an SSH host where a makod an older build
+// started for SSH alone still runs beside the one in use, or "" for any
+// other node.
+func legacyDaemonNote(n *protocol.Node) string {
+	home := sshremote.LegacyDaemonHome(n)
+	if home == "" {
+		return ""
+	}
+	return fmt.Sprintf("warning: %s still runs a makod an older mako started in %s: it can keep the mesh port from the makod in use and show as a node of its own that lets no one in; stop it on that host with `%s` (its sessions stop with it)",
+		n.GetName(), home, sshremote.LegacyDaemonStopCommand(home))
 }
 
 // trustLabel says how the daemon and n stand, and which of nodes it

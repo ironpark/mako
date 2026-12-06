@@ -1194,11 +1194,16 @@ exit 0
 
 // A makod reached over SSH that runs another version than the binary
 // installed on its host, as one does after an upgrade that left it
-// running, is marked out of date on the host's node.
+// running, is marked out of date on the host's node; and a makod an older
+// build left running there for SSH alone is named on it.
 func TestSSHHostMarksOutdatedRemoteMakod(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix socket tunnel test")
 	}
+	oldPoll := sshLegacyDaemonPollInterval
+	sshLegacyDaemonPollInterval = 50 * time.Millisecond
+	t.Cleanup(func() { sshLegacyDaemonPollInterval = oldPoll })
+
 	remoteDir := t.TempDir()
 	remoteCfg := config.Default()
 	remoteCfg.NodeID = "remote-real-node"
@@ -1215,6 +1220,11 @@ func TestSSHHostMarksOutdatedRemoteMakod(t *testing.T) {
 	}()
 	<-remoteD.Ready()
 
+	legacyHome := filepath.Join(remoteDir, ".mako-ssh")
+	legacyRunning := filepath.Join(t.TempDir(), "legacy-running")
+	if err := os.WriteFile(legacyRunning, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	fakeBin := filepath.Join(t.TempDir(), "fake-ssh-tun")
 	script := `#!/bin/sh
 if [ "$1" = "-N" ]; then
@@ -1232,6 +1242,14 @@ if [ "$1" = "-N" ]; then
   exit 1
 fi
 case "$*" in
+  *LEGACY_HELD=*)
+    if [ -f "` + legacyRunning + `" ]; then
+      echo "LEGACY_HELD=1"
+    else
+      echo "LEGACY_HELD=0"
+    fi
+    exit 0
+    ;;
   *" -version"*)
     echo "makod v99.0.0-installed"
     exit 0
@@ -1241,7 +1259,7 @@ case "$*" in
     exit 0
     ;;
   *SOCK=*)
-    printf 'SOCK=%s\n' "` + remoteD.Socket() + `"
+    printf 'LEGACY=%s\nSOCK=%s\n' "` + legacyHome + `" "` + remoteD.Socket() + `"
     exit 0
     ;;
 esac
@@ -1276,6 +1294,7 @@ exit 0
 
 	nodeID := "ssh:tun1"
 	want := sshremote.FeatureSSHDaemonOutdated + "=v99.0.0-installed"
+	wantLegacy := sshremote.FeatureSSHLegacyDaemon + "=" + legacyHome
 	deadline := time.Now().Add(8 * time.Second)
 	for {
 		nodes, err := cli.Nodes(ctx)
@@ -1289,10 +1308,42 @@ exit 0
 			}
 		}
 		if slices.Contains(feats, want) {
+			if !slices.Contains(feats, wantLegacy) {
+				t.Fatalf("features of an SSH host where an older build's makod still runs = %v, want %q", feats, wantLegacy)
+			}
 			break
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("features of an SSH host whose makod runs another version than installed = %v, want %q", feats, want)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+
+	// Once the legacy daemon stops on the host, the watcher clears its feature
+	// while preserving the outdated-daemon marker.
+	if err := os.Remove(legacyRunning); err != nil {
+		t.Fatal(err)
+	}
+	deadline = time.Now().Add(8 * time.Second)
+	for {
+		nodes, err := cli.Nodes(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var feats []string
+		for _, n := range nodes {
+			if n.GetId() == nodeID {
+				feats = n.GetFeatures()
+			}
+		}
+		if !slices.Contains(feats, wantLegacy) {
+			if !slices.Contains(feats, want) {
+				t.Fatalf("outdated feature lost after legacy daemon stopped: %v, want %q", feats, want)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("legacy daemon feature remained after legacy daemon stopped: %v", feats)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}

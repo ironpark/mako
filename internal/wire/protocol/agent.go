@@ -683,6 +683,18 @@ const (
 	LinkDown    = "down"    // waiting to try again
 )
 
+// Outdated reports whether n's daemon is known to be from an older build
+// than this one. A daemon says its revision in its state, which goes only
+// to a peer it lets in or that lets it in: a node that has sent none, as
+// one linked that neither side lets in, or one only discovered, reads as
+// not known rather than as old. Outdated is only for telling the user a
+// peer is behind; feature-specific revision gates fail closed when a peer's
+// revision is unknown.
+func (n *Node) Outdated() bool {
+	rev := n.GetRevision()
+	return rev > 0 && rev < Revision
+}
+
 // Standing is how the daemon that listed n stands with it.
 func (n *Node) Standing() string {
 	switch {

@@ -32,6 +32,9 @@ type DaemonTunnel struct {
 	LocalSock  string // local Unix socket path (empty for "stdio")
 	RemoteSock string
 	RemoteNode *protocol.Node
+	// LegacyHome is the MAKO_HOME of a makod an older build started on the
+	// host for SSH alone and that still runs there, "" for none.
+	LegacyHome string
 
 	mu     sync.Mutex
 	cmd    *exec.Cmd
@@ -224,8 +227,35 @@ func stdioBridgeScript(makodPath, remoteSock string) string {
 	return b.String()
 }
 
+// legacyHomeName is the MAKO_HOME, under the remote user's home, that builds
+// before SSH hosts shared the default one started a makod of their own in.
+const legacyHomeName = ".mako-ssh"
+
+// lockHeldShellFunc defines POSIX sh `_lock_held <home>`, which reports whether
+// a makod holds the lock of the MAKO_HOME $1, as one does from before it reads
+// the login shell's environment until it exits. Exit 0 from python3 means
+// locked, exit 3 means definitely unlocked, and any other exit status (such as
+// a broken python3 stub) falls back to flock, where only exit code 1 means lock
+// contention.
+const lockHeldShellFunc = `_lock_held() { [ -f "$1/makod.lock" ] || return 1;
+  if command -v python3 >/dev/null 2>&1; then python3 -c 'import errno,fcntl,sys
+try:
+    f = open(sys.argv[1], "r+")
+except OSError:
+    sys.exit(3)
+try:
+    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError as e:
+    sys.exit(0 if e.errno in (errno.EWOULDBLOCK, errno.EAGAIN) else 3)
+sys.exit(3)
+' "$1/makod.lock" >/dev/null 2>&1; case $? in 0) return 0 ;; 3) return 1 ;; esac; fi;
+  if command -v flock >/dev/null 2>&1; then flock -n "$1/makod.lock" true >/dev/null 2>&1; [ $? -eq 1 ]; return $?; fi;
+  return 1; }; `
+
 // ensureRemoteMakodScript starts makod in the background on the remote host if
-// its daemon socket is not already listening, then prints the daemon socket path.
+// its daemon socket is not already listening, then prints the daemon socket
+// path as SOCK=, after a LEGACY= line naming the home of a makod an older
+// build left running there, if one is.
 func ensureRemoteMakodScript(makodPath string) string {
 	// Resolve remote config/run dir the same way internal/sys/makoenv does on
 	// Linux/macOS:
@@ -265,11 +295,11 @@ try:
     ds = os.lstat(os.path.dirname(p))
     ss = os.lstat(p)
 except OSError:
-    sys.exit(1)
+    sys.exit(3)
 if not stat.S_ISDIR(ds.st_mode) or ds.st_uid != uid:
-    sys.exit(1)
+    sys.exit(3)
 if not stat.S_ISSOCK(ss.st_mode) or ss.st_uid != uid:
-    sys.exit(1)
+    sys.exit(3)
 for i in range(tries):
     s = socket.socket(socket.AF_UNIX)
     s.settimeout(wait)
@@ -281,8 +311,8 @@ for i in range(tries):
         s.close()
         if i + 1 < tries:
             time.sleep(0.2)
-sys.exit(1)
-' "$1" "$2" "$3" >/dev/null 2>&1; return $?; fi; `)
+sys.exit(3)
+' "$1" "$2" "$3" >/dev/null 2>&1; case $? in 0) return 0 ;; 3) return 1 ;; esac; fi; `)
 	b.WriteString(`if command -v lsof >/dev/null 2>&1; then lsof -U -- "$1" >/dev/null 2>&1; return $?; fi; `)
 	b.WriteString(`return 0; }; `)
 	// Before starting a makod, a socket is tried twice, so a brief remote load
@@ -290,19 +320,15 @@ sys.exit(1)
 	// is tried once and briefly, so a stale socket does not slow the wait.
 	b.WriteString(`_sock_alive() { _sock_try "$1" 2 3; }; `)
 	b.WriteString(`_sock_probe() { _sock_try "$1" 1 1; }; `)
-	// _lock_held reports whether a makod holds the lock of the MAKO_HOME $1, as
-	// one does from before it reads the login shell's environment until it exits.
-	b.WriteString(`_lock_held() { [ -f "$1/makod.lock" ] || return 1; if command -v python3 >/dev/null 2>&1; then python3 -c 'import fcntl,sys
-try:
-    f = open(sys.argv[1], "r+")
-except OSError:
-    sys.exit(1)
-try:
-    fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
-except OSError:
-    sys.exit(0)
-sys.exit(1)
-' "$1/makod.lock" >/dev/null 2>&1; return $?; fi; if command -v flock >/dev/null 2>&1; then ! flock -n "$1/makod.lock" true >/dev/null 2>&1; return $?; fi; return 1; }; `)
+	b.WriteString(lockHeldShellFunc)
+	// A build before SSH hosts shared the default MAKO_HOME started a makod of
+	// its own under legacyHomeName. One still running keeps its sessions out
+	// of reach, the IVNP port from the makod tunneled to, and its place on the
+	// mesh as a node that lets no one in. It is named, never stopped: its
+	// sessions are the user's to end.
+	b.WriteString(`_real_dir() { ( CDPATH= cd -P -- "$1" 2>/dev/null && pwd -P ); }; `)
+	fmt.Fprintf(&b, `_legacy=""; if [ -n "${HOME:-}" ]; then _lh="$(_trim_slash "$HOME")"; [ "$_lh" = "/" ] && _lh=""; _legacy="$_lh/%s"; fi; `, legacyHomeName)
+	b.WriteString(`if [ -n "$_legacy" ] && [ -d "$_legacy" ] && [ ! -L "$_legacy" ]; then _lreal="$(_real_dir "$_legacy")"; if [ -n "$_lreal" ] && [ "$_lreal" != "$(_real_dir "$_cfg")" ] && _lock_held "$_legacy"; then printf 'LEGACY=%s\n' "$_legacy"; fi; fi; `)
 	b.WriteString(`_sdir="$(dirname -- "$_sock")"; `)
 	b.WriteString(`if _sock_alive "$_sock"; then printf 'SOCK=%s\n' "$_sock"; exit 0; fi; `)
 	b.WriteString(`if [ -n "$_lsock" ] && _sock_alive "$_lsock"; then printf 'SOCK=%s\n' "$_lsock"; exit 0; fi; `)
@@ -367,23 +393,45 @@ func startDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, control
 	if err := safeexec.Run(ensureCmd); err != nil {
 		return nil, fmt.Errorf("start remote makod: %s", CleanSSHError(stderr.String(), err))
 	}
-	var remoteSock string
-	for line := range strings.SplitSeq(stdout.String(), "\n") {
-		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "SOCK="); ok {
-			remoteSock = strings.TrimSpace(v)
-			break
-		}
-	}
+	remoteSock, legacyHome := parseEnsureOutput(stdout.String())
 	if err := validateRemoteSockPath(remoteSock); err != nil {
 		return nil, err
 	}
 
 	// Step 2: Use private multiplexed stdio on Windows, or on Unix whenever the
 	// remote socket path cannot be safely embedded in OpenSSH's `-L` grammar.
+	var tun *DaemonTunnel
 	if forceStdio || !safeForSSHLocalForward(remoteSock) {
-		return startStdioDaemonTunnel(ctx, h, makodPath, remoteSock, hello)
+		tun, err = startStdioDaemonTunnel(ctx, h, makodPath, remoteSock, hello)
+	} else {
+		tun, err = startUnixDaemonTunnel(ctx, h, localSock, remoteSock, hello)
 	}
-	return startUnixDaemonTunnel(ctx, h, localSock, remoteSock, hello)
+	if err != nil {
+		return nil, err
+	}
+	tun.LegacyHome = legacyHome
+	return tun, nil
+}
+
+// parseEnsureOutput reads what ensureRemoteMakodScript printed: the remote
+// daemon socket, and the home of a makod an older build left running, "" for
+// none. A home that is not a plain absolute path is dropped: it is shown to
+// the user as the host gave it.
+func parseEnsureOutput(out string) (remoteSock, legacyHome string) {
+	for line := range strings.SplitSeq(out, "\n") {
+		line = strings.TrimSpace(line)
+		if v, ok := strings.CutPrefix(line, "LEGACY="); ok {
+			legacyHome = ""
+			if validLegacyHome(v) {
+				legacyHome = v
+			}
+			continue
+		}
+		if v, ok := strings.CutPrefix(line, "SOCK="); ok {
+			return strings.TrimSpace(v), legacyHome
+		}
+	}
+	return "", legacyHome
 }
 
 func startStdioDaemonTunnel(ctx context.Context, h config.SSHHost, makodPath, remoteSock string, hello *protocol.Hello) (*DaemonTunnel, error) {

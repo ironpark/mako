@@ -18,7 +18,7 @@ The configuration directory holds `config.json` and the token file `ahp-token` o
 | The Mako app or SSH daemon on macOS | `~/Library/Application Support/mako` |
 | The Mako app or SSH daemon on Linux | `~/.config/mako` |
 
-> **Upgrading from older versions:** Earlier releases launched SSH-managed `makod` instances under `~/.mako-ssh`. Current versions unify SSH and local daemons under the default configuration directory above. If an older `~/.mako-ssh` daemon is still running on a remote host, stop it (`MAKO_HOME=~/.mako-ssh mako daemon stop`) and copy any custom `config.json` settings to the default directory.
+> **Upgrading from older versions:** Earlier releases launched SSH-managed `makod` instances under `~/.mako-ssh`. Current versions unify SSH and local daemons under the default configuration directory above. If an older `~/.mako-ssh` daemon is still running on a remote host, stop it there with `kill "$(cat ~/.mako-ssh/makod.lock)"` (where the `mako` CLI is installed, `MAKO_HOME=~/.mako-ssh mako daemon stop --kill-sessions` does the same) and copy any custom `config.json` settings to the default directory. Until then it can keep the mesh port from the daemon in use and show in the mesh as a node of its own that lets no one in; `mako nodes`, the daemon's log and the app's node list name such a daemon on the SSH host it runs on, and stop naming it within half a minute of it stopping.
 
 ## Connect from the same machine
 

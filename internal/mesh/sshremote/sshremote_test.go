@@ -433,7 +433,9 @@ func TestEnsureRemoteMakodPreservesSocketAndAppendsLogs(t *testing.T) {
 		t.Skip("POSIX shell test")
 	}
 	script := ensureRemoteMakodScript("/opt/mako/makod")
-	if strings.Contains(script, `.mako-ssh`) {
+	// ~/.mako-ssh is named once, to find a makod an older build left there,
+	// and makod is started in one place, under the default MAKO_HOME.
+	if strings.Count(script, legacyHomeName) != 1 || strings.Count(script, "nohup") != 1 || !strings.Contains(script, `MAKO_HOME="$_cfg" nohup`) {
 		t.Fatalf("ensureRemoteMakodScript must use default MAKO_HOME, not .mako-ssh:\n%s", script)
 	}
 	if strings.Contains(script, `rm -f "$_sock"`) {

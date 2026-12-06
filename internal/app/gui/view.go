@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -402,7 +403,9 @@ func sidebarFooter(m *model) ggui.Widget {
 			mark,
 			widget.Shrinkable(ui.OverflowTooltip(muted(widget.Text(name).Size(13).NoWrap().Ellipsis()))),
 		}
-		if c.OK && outdated(c.Self) {
+		// The window's own daemon always says its revision: one that
+		// says none is from before daemons did.
+		if c.OK && c.Self.GetRevision() < protocol.Revision {
 			// A daemon from an older build leaves agents' state and
 			// approvals out; say so rather than show them blank.
 			warn := ui.Tooltip(icon("info").Size(14).Color(skin.DotWaiting),
@@ -782,7 +785,7 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 		rows = append(rows, widget.Box(widget.Row(
 			icon(kind).Size(16),
 			widget.Expanded(widget.Column(
-				widget.Row(widget.Shrinkable(ui.OverflowTooltip(widget.Text(n.GetName()).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis())), nodeDot(n), outdatedBadge(n), trustBadge(n, nodes)).Gap(8),
+				widget.Row(widget.Shrinkable(ui.OverflowTooltip(widget.Text(n.GetName()).Size(13).Weight(ggui.WeightMedium).NoWrap().Ellipsis())), nodeDot(n), outdatedBadge(n), legacyDaemonBadge(n), trustBadge(n, nodes)).Gap(8),
 				ui.OverflowTooltip(widget.Text(joinNonEmpty(n.GetAddr(), n.Platform(), n.GetSource())).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
 				nodeLinkLine(m, n),
 			).Gap(3).Stretch()),
@@ -790,6 +793,18 @@ func nodeList(m *model, nodes []*protocol.Node) ggui.Widget {
 		).Gap(12)).Pad(10).Radius(8).Fill(skin.Surface1))
 	}
 	return widget.Column(rows...).Gap(8).Stretch()
+}
+
+// legacyDaemonBadge marks an SSH host where a makod an older build started
+// for SSH alone still runs: it is what shows beside the host as a node that
+// lets no one in.
+func legacyDaemonBadge(n *protocol.Node) ggui.Widget {
+	home := sshremote.LegacyDaemonHome(n)
+	if home == "" {
+		return widget.Box()
+	}
+	badge := widget.Box(widget.Text(T("old daemon left running")).Size(11).Color(skin.DotWaiting)).Pad(1, 6).Radius(4).Border(1, skin.DotWaiting)
+	return ui.Tooltip(badge, Tf("A makod that an older mako started in %s still runs on this host. It can keep the mesh port from the makod in use, and show as a node of its own that lets no one in. Stop it on the host with %s; its sessions stop with it.", home, sshremote.LegacyDaemonStopCommand(home)))
 }
 
 // trustBadge says how this node and n stand: whether each lets the other
@@ -825,12 +840,10 @@ func trustBadge(n *protocol.Node, nodes []*protocol.Node) ggui.Widget {
 	return widget.Box(widget.Text(label).Size(11).Color(skin.Muted)).Pad(1, 6).Radius(4).Border(1, skin.Border)
 }
 
-// outdated reports whether a node's daemon is from an older build than
-// the window's, which leaves newer parts of its replies out.
-func outdated(n *protocol.Node) bool { return n.GetRevision() < protocol.Revision }
-
+// outdatedBadge marks a node whose daemon is from an older build than the
+// window's, which leaves newer parts of its replies out.
 func outdatedBadge(n *protocol.Node) ggui.Widget {
-	if !outdated(n) {
+	if !n.Outdated() {
 		return widget.Box()
 	}
 	return widget.Box(widget.Text(T("out of date")).Size(11).Color(skin.DotWaiting)).Pad(1, 6).Radius(4).Border(1, skin.DotWaiting)

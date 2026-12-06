@@ -7,11 +7,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -134,6 +136,8 @@ func (p *peerTable) upsert(node *protocol.Node) bool {
 		return false
 	}
 	node = proto.CloneOf(node)
+	// An SSH host's node is made by the daemon the host is set on, never taken from a peer.
+	node.Features = slices.DeleteFunc(node.Features, sshremote.IsSSHFeature)
 	node.LastSeen = timestamppb.Now()
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -175,6 +179,8 @@ func (p *peerTable) merge(node *protocol.Node) {
 		return
 	}
 	node = proto.CloneOf(node)
+	// An SSH host's node is made by the daemon the host is set on, never taken from a peer.
+	node.Features = slices.DeleteFunc(node.Features, sshremote.IsSSHFeature)
 	if now := time.Now(); protocol.TimeOf(node.GetLastSeen()).After(now) {
 		node.LastSeen = timestamppb.New(now) // do not trust a peer clock running ahead
 	}

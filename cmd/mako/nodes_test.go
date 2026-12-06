@@ -36,6 +36,38 @@ func TestOutdatedNote(t *testing.T) {
 	}
 }
 
+func TestLegacyDaemonNote(t *testing.T) {
+	n := &protocol.Node{
+		Name:   "studio",
+		Source: "ssh",
+		Features: []string{
+			sshremote.FeatureSSH, sshremote.FeatureSSHDaemon, sshremote.FeatureSSHLegacyDaemon + "=/Users/lee/.mako-ssh",
+		},
+	}
+	note := legacyDaemonNote(n)
+	for _, want := range []string{"studio", "/Users/lee/.mako-ssh", `kill "$(cat '/Users/lee/.mako-ssh/makod.lock')"`} {
+		if !strings.Contains(note, want) {
+			t.Errorf("legacyDaemonNote = %q, want it to name %q", note, want)
+		}
+	}
+	if strings.Contains(note, "mako daemon stop") {
+		t.Errorf("legacyDaemonNote = %q, must not mention mako daemon stop", note)
+	}
+	if note := legacyDaemonNote(&protocol.Node{Name: "fresh", Source: "ssh", Features: []string{sshremote.FeatureSSHDaemon}}); note != "" {
+		t.Errorf("legacyDaemonNote of a host without one = %q, want none", note)
+	}
+	meshPeer := &protocol.Node{
+		Name:   "studio",
+		Source: "mesh",
+		Features: []string{
+			sshremote.FeatureSSH, sshremote.FeatureSSHDaemon, sshremote.FeatureSSHLegacyDaemon + "=/Users/lee/.mako-ssh",
+		},
+	}
+	if note := legacyDaemonNote(meshPeer); note != "" {
+		t.Errorf("legacyDaemonNote of a mesh node = %q, want none", note)
+	}
+}
+
 func TestMatchNodeTakesShortIDs(t *testing.T) {
 	nodes := []*protocol.Node{
 		{Id: "19cc8d0c81ca8fe1a8fa0037a8673449", Name: "laptop"},

@@ -359,6 +359,47 @@ func TestANodeAsksToBeLetIn(t *testing.T) {
 	waitFor(t, "the laptop to be let out", func() bool { return !lists(ctx, fromLaptop, "on-server") })
 }
 
+// A daemon says its revision in its state, which a peer that neither lets
+// in nor is let in gets none of: linked so, a daemon of this build is not
+// known to be out of date, and reads as up to date once it is let in.
+func TestALinkedNodeNotLetInIsNotKnownToBeOutdated(t *testing.T) {
+	server := meshDaemon(t, "server")
+	laptop := meshDaemon(t, "laptop", p2pAddr(server))
+	fromLaptop, fromServer := dialDaemon(t, laptop), dialDaemon(t, server)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	var n *protocol.Node
+	waitFor(t, "the laptop to link to the server", func() bool {
+		n = nodeOf(ctx, t, fromLaptop, server.config().NodeID)
+		return n != nil && n.GetLink() == protocol.LinkUp
+	})
+	if n.Standing() != protocol.StandingNone || n.GetRevision() != 0 {
+		t.Fatalf("a server that has not let the laptop in: standing %s, revision %d", n.Standing(), n.GetRevision())
+	}
+	if n.Outdated() {
+		t.Fatal("a node of this build that sent no state reads as out of date")
+	}
+
+	if _, err := fromLaptop.Access(ctx, &protocol.Access{Op: "request", NodeId: server.config().NodeID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := fromServer.Access(ctx, &protocol.Access{Op: "allow", NodeId: laptop.config().NodeID}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the server's revision on the laptop", func() bool {
+		n = nodeOf(ctx, t, fromLaptop, server.config().NodeID)
+		return n.GetRevision() == protocol.Revision
+	})
+	if n.Outdated() {
+		t.Fatal("a node of this build reads as out of date")
+	}
+	n.Revision = protocol.Revision - 1
+	if !n.Outdated() {
+		t.Fatal("a node of an older revision does not read as out of date")
+	}
+}
+
 // A node that reads another's pairing code is let in at once, keeps the
 // address it reached it at, and the code is used up.
 func TestANodeJoinsByPairingCode(t *testing.T) {

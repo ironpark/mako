@@ -65,8 +65,14 @@ type sshEntry struct {
 	// outdated says why the makod tunneled to is out of date, and
 	// installed is the version of the binary installed on the host; both
 	// empty while it is not, or not known to be.
-	outdated       string
-	installed      string
+	outdated  string
+	installed string
+	// legacyHome is the MAKO_HOME of a makod an older build started on the
+	// host for SSH alone and that still runs there; cleared once it stops.
+	// legacyWarned remembers the path already logged so reconnects do not
+	// repeat the warning until it stops or changes.
+	legacyHome     string
+	legacyWarned   string
 	startingDirect int
 	heads          map[string]cachedSSHHead
 
@@ -288,6 +294,7 @@ func (m *sshManager) runEntry(ctx context.Context, e *sshEntry) {
 		e.relinkAt = time.Now().Add(wait)
 		e.remoteSessions = nil
 		e.outdated, e.installed = "", ""
+		e.legacyHome = ""
 		tun := e.tunnel
 		e.tunnel = nil
 		e.mu.Unlock()
@@ -439,10 +446,12 @@ func (m *sshManager) useTunnel(ctx context.Context, e *sshEntry, probe sshremote
 	e.fails = 0
 	e.lastSeen = time.Now()
 	e.outdated, e.installed = "", ""
+	warn := e.setLegacyHomeLocked(tun.LegacyHome)
 	host, ctrl := e.host.Clone(), e.controlPath
 	e.mu.Unlock()
 	m.d.changes.fire(true, true)
 	m.spawnCheckOutdated(ctx, e, host, ctrl, probe.MakodPath, tun)
+	m.spawnWatchLegacy(ctx, e, host, ctrl, tun, warn)
 	return m.monitorDaemonTunnel(ctx, e, tun)
 }
 
@@ -474,6 +483,7 @@ func (m *sshManager) useTunnelFromDirect(ctx context.Context, e *sshEntry, probe
 	e.fails = 0
 	e.lastSeen = time.Now()
 	e.outdated, e.installed = "", ""
+	warn := e.setLegacyHomeLocked(tun.LegacyHome)
 	host, ctrl := e.host.Clone(), e.controlPath
 	e.mu.Unlock()
 	m.d.sessionMu.Unlock()
@@ -481,7 +491,14 @@ func (m *sshManager) useTunnelFromDirect(ctx context.Context, e *sshEntry, probe
 	m.d.log.Info("ssh: remote makod reachable again; leaving direct ssh", "host", host.DisplayName())
 	m.d.changes.fire(true, true)
 	m.spawnCheckOutdated(ctx, e, host, ctrl, probe.MakodPath, tun)
+	m.spawnWatchLegacy(ctx, e, host, ctrl, tun, warn)
 	return true, m.monitorDaemonTunnel(ctx, e, tun)
+}
+
+func (e *sshEntry) setLegacyHomeLocked(home string) bool {
+	warn := home != "" && home != e.legacyWarned
+	e.legacyHome, e.legacyWarned = home, home
+	return warn
 }
 
 func (e *sshEntry) hasStartingDirect() bool {
@@ -490,6 +507,63 @@ func (e *sshEntry) hasStartingDirect() bool {
 	return e.startingDirect > 0
 }
 
+// sshLegacyDaemonPollInterval is how often a host with a legacy SSH-only makod
+// running beside the current one is checked to see whether it has stopped.
+// A var so tests can shorten it.
+var sshLegacyDaemonPollInterval = 30 * time.Second
+
+// spawnWatchLegacy logs a legacy SSH-only makod once and polls the host until
+// it stops (or the tunnel ends), clearing the node feature when it is gone.
+func (m *sshManager) spawnWatchLegacy(ctx context.Context, e *sshEntry, host config.SSHHost, ctrl string, tun *sshremote.DaemonTunnel, warn bool) {
+	if tun.LegacyHome == "" {
+		return
+	}
+	home := tun.LegacyHome
+	if warn {
+		m.d.log.Warn("ssh: a makod an older mako started for SSH still runs on the host; it can keep the mesh port from the makod in use and show as a node of its own that lets no one in; stop it on the host (its sessions stop with it)",
+			"host", host.DisplayName(), "home", home, "stop", sshremote.LegacyDaemonStopCommand(home))
+	}
+	interval := sshLegacyDaemonPollInterval
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		ticker := time.NewTicker(interval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-tun.Done():
+				return
+			case <-ticker.C:
+				cctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+				held, err := sshremote.LegacyDaemonRuns(cctx, host, ctrl, home)
+				cancel()
+				if ctx.Err() != nil {
+					return
+				}
+				if err != nil || held {
+					continue
+				}
+				e.mu.Lock()
+				cleared := e.tunnel == tun && e.legacyHome == home
+				if cleared {
+					e.legacyHome, e.legacyWarned = "", ""
+				}
+				e.mu.Unlock()
+				if cleared {
+					m.d.log.Info("ssh: the makod an older mako started for SSH no longer runs on the host",
+						"host", host.DisplayName(), "home", home)
+					m.d.changes.fire(true, false)
+				}
+				return
+			}
+		}
+	}()
+}
+
+// spawnCheckOutdated checks whether the makod tun reaches is out of date once
+// its installed version is read.
 func (m *sshManager) spawnCheckOutdated(ctx context.Context, e *sshEntry, host config.SSHHost, ctrl, makodPath string, tun *sshremote.DaemonTunnel) {
 	m.wg.Add(1)
 	go func() {
@@ -789,6 +863,9 @@ func (e *sshEntry) protocolNode() *protocol.Node {
 	}
 	if e.activeMode != "" {
 		n.Features = append(n.Features, e.activeMode)
+	}
+	if e.activeMode == sshremote.FeatureSSHDaemon && e.legacyHome != "" {
+		n.Features = append(n.Features, sshremote.FeatureSSHLegacyDaemon+"="+e.legacyHome)
 	}
 	if e.activeMode == sshremote.FeatureSSHDaemon && e.remoteNode != nil {
 		rn := e.remoteNode

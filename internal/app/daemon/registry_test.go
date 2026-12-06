@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -49,5 +50,26 @@ func TestUpsertKeepsWhatASightingLacks(t *testing.T) {
 	got, _ := p.get("b")
 	if got.GetSource() != "mesh" || got.GetOs() != "linux" {
 		t.Fatalf("upsert over a sighting = %+v", got)
+	}
+}
+
+func TestPeerTableStripsSSHFeatures(t *testing.T) {
+	p := newPeerTable()
+	feats := []string{"ssh", "ssh:daemon", "ssh:legacy-daemon=/x", "other"}
+
+	p.upsert(&protocol.Node{Id: "a", Features: feats})
+	got, ok := p.get("a")
+	if !ok || !slices.Equal(got.GetFeatures(), []string{"other"}) {
+		t.Fatalf("upsert features = %v (ok=%v), want [other]", got.GetFeatures(), ok)
+	}
+
+	p.merge(&protocol.Node{
+		Id:       "b",
+		Features: feats,
+		LastSeen: timestamppb.New(time.Now()),
+	})
+	got, ok = p.get("b")
+	if !ok || !slices.Equal(got.GetFeatures(), []string{"other"}) {
+		t.Fatalf("merge features = %v (ok=%v), want [other]", got.GetFeatures(), ok)
 	}
 }
