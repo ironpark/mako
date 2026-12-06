@@ -1,10 +1,15 @@
 package gui
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -41,14 +46,33 @@ type heldSecrets struct {
 	Err  string
 }
 
-// loadHeldSecrets reads what waits from the configuration directory.
-// Not on the UI goroutine: it holds the grants' file lock.
-func loadHeldSecrets() (heldSecrets, error) {
-	cfg, err := config.Load()
+// loadHeldSecrets reads what waits from dir without creating files when none
+// exist yet. Not on the UI goroutine: when consumers exist it holds the
+// grants' file lock.
+func loadHeldSecrets(dir string) (heldSecrets, error) {
+	if dir == "" {
+		var err error
+		if dir, err = config.Dir(); err != nil {
+			return heldSecrets{}, err
+		}
+	}
+	path := filepath.Join(dir, "config.json")
+	body, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return heldSecrets{}, nil
+	}
 	if err != nil {
 		return heldSecrets{}, err
 	}
-	grants, err := config.SecretGrants("")
+	cfg := config.Default()
+	cfg.SSHKey = config.DefaultSSHKey()
+	if err := json.Unmarshal(body, cfg); err != nil {
+		return heldSecrets{}, fmt.Errorf("parse %s: %w", path, err)
+	}
+	if len(cfg.SecretConsumers()) == 0 {
+		return heldSecrets{}, nil
+	}
+	grants, err := config.SecretGrants(dir)
 	if err != nil {
 		return heldSecrets{}, err
 	}
@@ -60,8 +84,8 @@ func loadHeldSecrets() (heldSecrets, error) {
 }
 
 // approveHeldSecret lets h read its references as it was shown.
-func approveHeldSecret(h config.HeldSecretConsumer) error {
-	grants, err := config.SecretGrants("")
+func approveHeldSecret(dir string, h config.HeldSecretConsumer) error {
+	grants, err := config.SecretGrants(dir)
 	if err != nil {
 		return err
 	}
@@ -97,11 +121,35 @@ func heldSecretsCard(m *model) ggui.Widget {
 	staleKeys := ggui.State(map[string]bool(nil)).WithEqual(func(a, b map[string]bool) bool { return reflect.DeepEqual(a, b) })
 	note := ggui.State("")
 	busy := ggui.State("") // the key whose approval is under way
+	var (
+		mu     sync.Mutex
+		closed bool
+		wg     sync.WaitGroup
+	)
+	admit := func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		if closed {
+			return false
+		}
+		wg.Add(1)
+		return true
+	}
 	seq := 0
 	load := func(auto bool) {
+		dir, dirErr := config.Dir()
+		if !admit() {
+			return
+		}
 		seq++
 		n := seq
-		ggui.Async(loadHeldSecrets, func(h heldSecrets, err error) {
+		ggui.Async(func() (heldSecrets, error) {
+			defer wg.Done()
+			if dirErr != nil {
+				return heldSecrets{}, dirErr
+			}
+			return loadHeldSecrets(dir)
+		}, func(h heldSecrets, err error) {
 			if n != seq {
 				return // a later read is under way
 			}
@@ -139,8 +187,20 @@ func heldSecretsCard(m *model) ggui.Widget {
 		})
 	}
 	ggui.Effect(func() ggui.Cleanup {
+		mu.Lock()
+		closed = false
+		mu.Unlock()
 		load(false)
-		return m.every(heldSecretsRefresh, func() { load(true) })
+		stop := m.every(heldSecretsRefresh, func() { load(true) })
+		return func() {
+			if stop != nil {
+				stop()
+			}
+			mu.Lock()
+			closed = true
+			mu.Unlock()
+			wg.Wait()
+		}
 	})
 	approve := func(h config.HeldSecretConsumer) {
 		if ggui.Peek(busy) != "" {
@@ -150,11 +210,19 @@ func heldSecretsCard(m *model) ggui.Widget {
 			load(false)
 			return
 		}
+		dir, dirErr := config.Dir()
+		if !admit() {
+			return
+		}
 		busy.Set(h.Key)
 		note.Set("")
 		label := secretConsumerLabel(h.Key)
 		ggui.Async(func() (struct{}, error) {
-			return struct{}{}, approveHeldSecret(h)
+			defer wg.Done()
+			if dirErr != nil {
+				return struct{}{}, dirErr
+			}
+			return struct{}{}, approveHeldSecret(dir, h)
 		}, func(_ struct{}, err error) {
 			busy.Set("")
 			switch {
