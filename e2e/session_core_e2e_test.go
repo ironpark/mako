@@ -112,11 +112,22 @@ func awaitCore(t *testing.T, what string, ok func() bool) {
 	t.Fatalf("timed out waiting for %s", what)
 }
 
-func (f *coreFixture) observe(t *testing.T, marker string) {
+// placeFile writes a file a session's loop waits for under another name
+// and moves it into place: the loop reads the file the moment it is there,
+// and one written in place is there before its lines.
+func placeFile(t *testing.T, path, body string) {
 	t.Helper()
-	if err := os.WriteFile(filepath.Join(f.project, "request"), []byte(marker+"\n"), 0600); err != nil {
+	if err := os.WriteFile(path+".tmp", []byte(body), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Rename(path+".tmp", path); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func (f *coreFixture) observe(t *testing.T, marker string) {
+	t.Helper()
+	placeFile(t, filepath.Join(f.project, "request"), marker+"\n")
 	awaitCore(t, marker, func() bool {
 		b, _ := os.ReadFile(filepath.Join(f.project, "observed"))
 		return strings.TrimSpace(string(b)) == marker
@@ -413,9 +424,7 @@ func TestSessionCoreSeatbeltUpgrade(t *testing.T) {
 	check := func() {
 		p := func(name string) string { return filepath.Join(f.project, name) }
 		_ = os.Remove(p("checked"))
-		if err := os.WriteFile(p("check"), []byte(f.metaPath+"\n"+addr+"\n"), 0600); err != nil {
-			t.Fatal(err)
-		}
+		placeFile(t, p("check"), f.metaPath+"\n"+addr+"\n")
 		awaitCore(t, "sandbox checks", func() bool { _, err := os.Stat(p("checked")); return err == nil })
 		for _, kind := range []string{"metadata", "socket"} {
 			msg := strings.ToLower(readFile(t, p(kind+"-error")))
