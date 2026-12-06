@@ -183,14 +183,12 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 	cmd0 := launch.Command[0]
 	launchEnv := maps.Clone(launch.Env)
 	var cleanup func()
+	var leaseGen uint64
 	if isLeased {
-		cleanup, err = d.mcpLeases.acquire(leased, run, session, agentName, &launch.Launch, servers)
+		leaseGen, cleanup, err = d.mcpLeases.acquire(leased, run, session, agentName, &launch.Launch, servers)
 		if err != nil {
 			release()
 			return nil, err
-		}
-		if len(servers) == 0 {
-			return func() { release(); cleanup() }, nil
 		}
 	} else {
 		cleanup, err = takes.WithServers(&launch.Launch, servers, run, session)
@@ -204,23 +202,53 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 		agent.EnsureLocalProxyBypass(&launch.Launch)
 	}
 	if hasAgentMCP {
-		d.projectAgents.setRefresh(session, func(rctx context.Context, info *protocol.SessionInfo) {
-			a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
-			picks := profileContextServers(a, info.GetProfile())
-			next := d.resolveExternalServers(rctx, picks)
-			if d.sessionAgentMCPEnabled(info) && builtin.Command != "" {
-				next = append(next, builtin)
-			}
-			next = d.withSecretShims(next, session, !sharedConfig)
-			refreshLaunch := &agent.Launch{Command: []string{cmd0}, Env: maps.Clone(launchEnv)}
-			if isLeased {
-				if err := d.mcpLeases.replaceOnRefresh(leased, run, session, agentName, refreshLaunch, next); err != nil {
-					d.log.Warn("mcp: leased config refresh rejected", "session", session, "err", err)
+		if isLeased {
+			d.projectAgents.setLeasedRefresh(session, func(rctx context.Context, info *protocol.SessionInfo) (mcpLeaseRefreshPlan, bool) {
+				a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
+				picks := profileContextServers(a, info.GetProfile())
+				next := d.resolveExternalServers(rctx, picks)
+				if d.sessionAgentMCPEnabled(info) && builtin.Command != "" {
+					next = append(next, builtin)
 				}
-				return
-			}
-			_, _ = takes.WithServers(refreshLaunch, next, run, session)
-		})
+				next = d.withSecretShims(next, session, !sharedConfig)
+				refreshLaunch := &agent.Launch{Command: []string{cmd0}, Env: maps.Clone(launchEnv)}
+				cfgPath, err := leased.MCPConfigPath(refreshLaunch.Env)
+				if err != nil {
+					return mcpLeaseRefreshPlan{}, false
+				}
+				entries, _, err := leased.FormatMCPServers(refreshLaunch, next)
+				if err != nil {
+					return mcpLeaseRefreshPlan{}, false
+				}
+				return mcpLeaseRefreshPlan{
+					Driver:    leased,
+					RunDir:    run,
+					CanonPath: canonicalConfigPath(cfgPath),
+					Update: mcpLeaseRefreshUpdate{
+						SessionID:  session,
+						Agent:      agentName,
+						Gen:        leaseGen,
+						ConfigPath: cfgPath,
+						Entries:    entries,
+					},
+				}, true
+			})
+		} else {
+			d.projectAgents.setRefresh(session, func(rctx context.Context, info *protocol.SessionInfo) {
+				a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
+				picks := profileContextServers(a, info.GetProfile())
+				next := d.resolveExternalServers(rctx, picks)
+				if d.sessionAgentMCPEnabled(info) && builtin.Command != "" {
+					next = append(next, builtin)
+				}
+				next = d.withSecretShims(next, session, !sharedConfig)
+				refreshLaunch := &agent.Launch{Command: []string{cmd0}, Env: maps.Clone(launchEnv)}
+				_, _ = takes.WithServers(refreshLaunch, next, run, session)
+			})
+		}
+	}
+	if len(servers) == 0 {
+		return func() { release(); cleanup() }, nil
 	}
 	ids := make([]string, len(servers))
 	for i, s := range servers {

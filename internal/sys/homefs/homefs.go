@@ -340,6 +340,22 @@ func Write(path string, data []byte) error {
 	return r.Rename(tmp, rel)
 }
 
+// Chmod is os.Chmod, confined to the agent's sandbox home when path is in one.
+func Chmod(path string, mode fs.FileMode) error {
+	r, rel, err := home(path, false)
+	if err != nil {
+		return err
+	}
+	if r == nil {
+		return os.Chmod(path, mode)
+	}
+	defer r.Close()
+	if rel == "." {
+		return fmt.Errorf("%s: is a sandbox home", path)
+	}
+	return r.Chmod(rel, mode)
+}
+
 // Remove is os.Remove.
 func Remove(path string) error {
 	r, rel, err := home(path, false)

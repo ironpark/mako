@@ -9,6 +9,8 @@ import (
 	"syscall"
 )
 
+const hookOpenNonblock = 0
+
 func shellCommand(command string) *exec.Cmd {
 	if bash := gitBash(); bash != "" {
 		return exec.Command(bash, "-c", command)

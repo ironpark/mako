@@ -481,7 +481,7 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 	id := m.SessionID
 	d.hookTokens.restore(id, hookTokenFile(run, id))
 	d.liveTokens.restore(id, liveTokenFile(run, id))
-	releaseLease := d.mcpLeases.restoreSession(run, id, launch.Command)
+	leaseGen, releaseLease := d.mcpLeases.restoreSession(run, id)
 	raw, err := os.ReadFile(agentTokenFile(run, id))
 	if err != nil || len(raw) == 0 {
 		return releaseLease
@@ -499,6 +499,38 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 	shared, ok := takes.(agent.SharedMCPConfig)
 	perSession := !ok || !shared.SharesMCPConfig()
 	leased, isLeased := takes.(agent.LeasedMCPConfig)
+	if isLeased {
+		d.projectAgents.setLeasedRefresh(id, func(ctx context.Context, info *protocol.SessionInfo) (mcpLeaseRefreshPlan, bool) {
+			a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
+			next := d.resolveExternalServers(ctx, profileContextServers(a, info.GetProfile()))
+			if d.sessionAgentMCPEnabled(info) {
+				next = append(next, agent.Server{ID: agentMCPName, Command: d.hookBinary, Args: []string{agentMCPArg, filepath.Join(run, "agents.sock")}, Env: map[string]string{"MAKO_SESSION": id}})
+			}
+			next = d.withSecretShims(next, id, perSession)
+			refreshLaunch := &agent.Launch{Command: []string{launch.Command[0]}, Env: maps.Clone(m.TranscriptEnv)}
+			cfgPath, err := leased.MCPConfigPath(refreshLaunch.Env)
+			if err != nil {
+				return mcpLeaseRefreshPlan{}, false
+			}
+			entries, _, err := leased.FormatMCPServers(refreshLaunch, next)
+			if err != nil {
+				return mcpLeaseRefreshPlan{}, false
+			}
+			return mcpLeaseRefreshPlan{
+				Driver:    leased,
+				RunDir:    run,
+				CanonPath: canonicalConfigPath(cfgPath),
+				Update: mcpLeaseRefreshUpdate{
+					SessionID:  id,
+					Agent:      info.GetAgent(),
+					Gen:        leaseGen,
+					ConfigPath: cfgPath,
+					Entries:    entries,
+				},
+			}, true
+		})
+		return both
+	}
 	d.projectAgents.setRefresh(id, func(ctx context.Context, info *protocol.SessionInfo) {
 		a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
 		next := d.resolveExternalServers(ctx, profileContextServers(a, info.GetProfile()))
@@ -507,10 +539,6 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 		}
 		next = d.withSecretShims(next, id, perSession)
 		refreshLaunch := &agent.Launch{Command: []string{launch.Command[0]}, Env: maps.Clone(m.TranscriptEnv)}
-		if isLeased {
-			_ = d.mcpLeases.replaceOnRefresh(leased, run, id, info.GetAgent(), refreshLaunch, next)
-			return
-		}
 		_, _ = takes.WithServers(refreshLaunch, next, run, id)
 	})
 	return both

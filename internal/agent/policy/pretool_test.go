@@ -222,3 +222,190 @@ func TestRuleParseCacheObservesNewAndEditedFiles(t *testing.T) {
 		t.Fatalf("after same-size edit = (%+v, %v)", rules, err)
 	}
 }
+
+func TestShellWorkDirNoCwdDenyFalsePositive(t *testing.T) {
+	prodDir := filepath.Join(t.TempDir(), "prod-app")
+	subDir := filepath.Join(prodDir, "sub")
+	outsideDir := t.TempDir()
+	for _, d := range []string{prodDir, subDir} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	rules := []Rule{
+		{ID: "deny-prod", Enabled: true, Action: ActionDeny, Tool: "Bash", Pattern: "*prod*"},
+		{ID: "allow-ls", Enabled: true, Action: ActionAllow, Tool: "Bash", Pattern: "ls*"},
+	}
+
+	// Hook WorkDir in /.../prod-app with NO explicit tool cwd arg must NOT trigger Bash *prod*!
+	dec := EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "run_command",
+		Kind:    protocol.ToolShell,
+		Dir:     prodDir,
+		WorkDir: prodDir,
+		Input:   map[string]any{"command": "ls -la"},
+	})
+	if !dec.Matched || dec.Action != ActionAllow {
+		t.Fatalf("ls -la in prod-app with WorkDir only = %+v, want allow (no false deny from project dir name)", dec)
+	}
+
+	// WorkDir inside project subdir still allows.
+	dec = EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "run_command",
+		Kind:    protocol.ToolShell,
+		Dir:     prodDir,
+		WorkDir: subDir,
+		Input:   map[string]any{"command": "ls -la"},
+	})
+	if !dec.Matched || dec.Action != ActionAllow {
+		t.Fatalf("ls -la in prod-app/sub = %+v, want allow", dec)
+	}
+
+	// WorkDir outside project clears s.ok so allow rule does NOT auto-approve.
+	dec = EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "run_command",
+		Kind:    protocol.ToolShell,
+		Dir:     prodDir,
+		WorkDir: outsideDir,
+		Input:   map[string]any{"command": "ls -la"},
+	})
+	if dec.Matched {
+		t.Fatalf("ls -la with WorkDir outside project = %+v, want unmatched", dec)
+	}
+
+	// Explicit tool arg Cwd DOES participate in deny matching.
+	dec = EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "run_command",
+		Kind:    protocol.ToolShell,
+		Dir:     outsideDir,
+		WorkDir: outsideDir,
+		Input:   map[string]any{"command": "ls -la", "cwd": prodDir},
+	})
+	if !dec.Matched || dec.Action != ActionDeny {
+		t.Fatalf("explicit tool cwd=prod-app = %+v, want deny", dec)
+	}
+}
+
+func TestDirectoryDestructiveRulesAndDescendantDeny(t *testing.T) {
+	proj := t.TempDir()
+	rules := []Rule{
+		{ID: "allow-all-edit", Enabled: true, Action: ActionAllow, Tool: "Edit", Pattern: "*"},
+		{ID: "deny-secrets-glob", Enabled: true, Action: ActionDeny, Tool: "Edit", Pattern: "secrets/*"},
+		{ID: "deny-deep", Enabled: true, Action: ActionDeny, Tool: "Edit", Pattern: "vault/**"},
+		{ID: "deny-specific", Enabled: true, Action: ActionDeny, Tool: "Edit", Pattern: "keys/prod/api.key"},
+	}
+
+	for _, tc := range []struct {
+		name string
+		call Call
+		want Action
+	}{
+		{
+			name: "delete_directory_matches_descendant_star",
+			call: Call{Agent: "agy", Tool: "delete_directory", Kind: protocol.ToolEdit, Dir: proj, Input: map[string]any{"path": "secrets", "old": "__delete__", "dir_op": true}},
+			want: ActionDeny,
+		},
+		{
+			name: "delete_directory_matches_descendant_doublestar",
+			call: Call{Agent: "agy", Tool: "delete_directory", Kind: protocol.ToolEdit, Dir: proj, Input: map[string]any{"path": "vault", "old": "__delete__", "dir_op": true}},
+			want: ActionDeny,
+		},
+		{
+			name: "move_parent_dir_matches_specific_nested_deny",
+			call: Call{Agent: "agy", Tool: "move", Kind: protocol.ToolEdit, Dir: proj, Input: map[string]any{"path": "backup", "paths": []any{"keys", "backup"}, "dir_op": true}},
+			want: ActionDeny,
+		},
+		{
+			name: "delete_project_root_matches_relative_deny",
+			call: Call{Agent: "agy", Tool: "delete_directory", Kind: protocol.ToolEdit, Dir: proj, Input: map[string]any{"path": ".", "old": "__delete__", "dir_op": true}},
+			want: ActionDeny,
+		},
+		{
+			name: "broad_allow_edit_star_never_approves_dir_op",
+			call: Call{Agent: "agy", Tool: "delete_directory", Kind: protocol.ToolEdit, Dir: proj, Input: map[string]any{"path": "secrets-other", "old": "__delete__", "dir_op": true}},
+			want: "",
+		},
+		{
+			name: "broad_allow_edit_star_never_approves_move",
+			call: Call{Agent: "agy", Tool: "move", Kind: protocol.ToolEdit, Dir: proj, Input: map[string]any{"path": "tmp/b", "paths": []any{"tmp/a", "tmp/b"}, "dir_op": true}},
+			want: "",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dec := EvaluateRules(rules, tc.call)
+			got := Action("")
+			if dec.Matched {
+				got = dec.Action
+			}
+			if got != tc.want {
+				t.Fatalf("%s: got %q (%+v), want %q", tc.name, got, dec, tc.want)
+			}
+		})
+	}
+}
+
+func TestDeterministicRuleIDsAndDropSessionFlush(t *testing.T) {
+	cfgDir := t.TempDir()
+	projDir := t.TempDir()
+
+	// Hand-edited policies.json without rule IDs produces deterministic IDs across reloads.
+	rawJSON := `[{"name":"allow reads","enabled":true,"action":"allow","tool":"Read"}]`
+	if err := os.WriteFile(filepath.Join(cfgDir, "policies.json"), []byte(rawJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r1, err := LoadRules(cfgDir)
+	if err != nil || len(r1) != 1 {
+		t.Fatalf("LoadRules 1 = (%+v, %v)", r1, err)
+	}
+	r2, err := LoadRules(cfgDir)
+	if err != nil || len(r2) != 1 {
+		t.Fatalf("LoadRules 2 = (%+v, %v)", r2, err)
+	}
+	if r1[0].ID == "" || r1[0].ID != r2[0].ID {
+		t.Fatalf("ID-less JSON rule IDs not deterministic: %q vs %q", r1[0].ID, r2[0].ID)
+	}
+
+	// Same for hand-edited .mako/policy.toml without rule IDs.
+	if err := os.MkdirAll(filepath.Join(projDir, ".mako"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	rawTOML := "[[rule]]\nenabled = true\naction = \"deny\"\ntool = \"Bash\"\npattern = \"rm *\"\n"
+	if err := os.WriteFile(filepath.Join(projDir, ".mako", "policy.toml"), []byte(rawTOML), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p1, err := LoadProjectDenyRules(projDir)
+	if err != nil || len(p1) != 1 {
+		t.Fatalf("LoadProjectDenyRules 1 = (%+v, %v)", p1, err)
+	}
+	p2, err := LoadProjectDenyRules(projDir)
+	if err != nil || len(p2) != 1 {
+		t.Fatalf("LoadProjectDenyRules 2 = (%+v, %v)", p2, err)
+	}
+	if p1[0].ID == "" || p1[0].ID != p2[0].ID {
+		t.Fatalf("ID-less TOML rule IDs not deterministic: %q vs %q", p1[0].ID, p2[0].ID)
+	}
+
+	// AllowCoalescer flushes suppressed count summaries on DropSession.
+	c := NewAllowCoalescer(30 * time.Second)
+	t0 := time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)
+	if ok, _ := c.RecordMeta("s1", r1[0].ID, "allow reads", "agy", "read_file", "a.go", t0); !ok {
+		t.Fatal("first hit should log")
+	}
+	for i := 1; i <= 4; i++ {
+		if ok, _ := c.RecordMeta("s1", r1[0].ID, "allow reads", "agy", "read_file", "b.go", t0.Add(time.Duration(i)*time.Second)); ok {
+			t.Fatalf("hit %d should be suppressed", i)
+		}
+	}
+	flushed := c.DropSession("s1")
+	if len(flushed) != 1 || flushed[0].RuleID != r1[0].ID || flushed[0].Suppressed != 4 || flushed[0].Tool != "read_file" {
+		t.Fatalf("DropSession flushed = %+v, want 1 summary with Suppressed=4", flushed)
+	}
+	if again := c.DropSession("s1"); len(again) != 0 {
+		t.Fatalf("second DropSession = %+v, want empty", again)
+	}
+}

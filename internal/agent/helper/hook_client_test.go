@@ -330,9 +330,10 @@ func TestRunHook_ReplyMonotonicDeadlineAndFailClosedFallbacks(t *testing.T) {
 	fallback := `{"decision":"deny","reason":"unavailable"}` + "\n"
 	fbB64 := base64.RawURLEncoding.EncodeToString([]byte(fallback))
 
-	t.Run("unreachable_socket_emits_fallback_within_deadline", func(t *testing.T) {
+	t.Run("unreachable_socket_with_live_token_emits_fallback_within_deadline", func(t *testing.T) {
 		runDir := shortSockDir(t)
 		sock := filepath.Join(runDir, agentcli.HooksSock)
+		writeTestHookToken(t, runDir, "sess-down", "tok-live")
 		t.Setenv("MAKO_SESSION", "sess-down")
 		var out bytes.Buffer
 		start := time.Now()
@@ -492,6 +493,141 @@ func TestRunHook_ReplyMonotonicDeadlineAndFailClosedFallbacks(t *testing.T) {
 		// Even with Decision="allow" and empty Output, PreToolUse must NOT synthesize Claude's PermissionRequest JSON and must NOT emit fallback.
 		if out.Len() != 0 {
 			t.Fatalf("PreToolUse with empty Output emitted %q, want empty", out.String())
+		}
+	})
+}
+
+func TestRunHook_ProbeNonMakoStdinStaleEnvMalformedArgsAndNoHTMLEscape(t *testing.T) {
+	fallback := `{"decision":"deny","reason":"unavailable"}` + "\n"
+	nonMako := `{"decision":"allow"}` + "\n"
+	fbB64 := base64.RawURLEncoding.EncodeToString([]byte(fallback))
+	nmB64 := base64.RawURLEncoding.EncodeToString([]byte(nonMako))
+
+	t.Run("probe_pretool_outputs_capability_marker", func(t *testing.T) {
+		var out bytes.Buffer
+		RunHook([]string{PreToolProbeFlag}, strings.NewReader(""), &out)
+		if strings.TrimSpace(out.String()) != PreToolProbeReply {
+			t.Fatalf("probe output = %q, want %q", out.String(), PreToolProbeReply)
+		}
+	})
+
+	t.Run("non_mako_does_not_drain_unclosed_stdin", func(t *testing.T) {
+		t.Setenv("MAKO_SESSION", "")
+		t.Setenv("AGENT_MAKO_SESSION", "")
+		pr, pw := io.Pipe()
+		defer pw.Close()
+		var out bytes.Buffer
+		start := time.Now()
+		RunHook([]string{"/nonexistent/hooks.sock", "PreToolUse", "--agent", "agy", "--reply", "--timeout-ms", "2000", "--fallback-b64", fbB64, "--non-mako-b64", nmB64}, pr, &out)
+		if out.String() != nonMako {
+			t.Fatalf("out = %q, want %q", out.String(), nonMako)
+		}
+		if elapsed := time.Since(start); elapsed > 200*time.Millisecond {
+			t.Fatalf("non-mako blocked on unclosed stdin for %v", elapsed)
+		}
+	})
+
+	t.Run("stale_session_missing_token_and_socket_passes_through", func(t *testing.T) {
+		runDir := shortSockDir(t)
+		sock := filepath.Join(runDir, agentcli.HooksSock)
+		t.Setenv("MAKO_SESSION", "stale-closed-session")
+		var out bytes.Buffer
+		start := time.Now()
+		runHookWithPolicy(
+			[]string{sock, "PreToolUse", "--agent", "agy", "--reply", "--timeout-ms", "2000", "--fallback-b64", fbB64},
+			strings.NewReader(`{"toolCall":{"name":"run_command"}}`),
+			&out,
+			hookRetryPolicy{minBackoff: 20 * time.Millisecond, maxBackoff: 50 * time.Millisecond, maxTotal: 5 * time.Second},
+		)
+		if out.Len() != 0 {
+			t.Fatalf("stale session with missing token & socket emitted %q, want empty pass-through", out.String())
+		}
+		if elapsed := time.Since(start); elapsed > 300*time.Millisecond {
+			t.Fatalf("stale session pass-through took %v, want immediate return", elapsed)
+		}
+	})
+
+	t.Run("non_regular_token_file_fails_closed_on_unreachable_daemon", func(t *testing.T) {
+		runDir := shortSockDir(t)
+		sock := filepath.Join(runDir, agentcli.HooksSock)
+		sess := "sess-dir-token"
+		tokPath := agentcli.HookTokenFile(runDir, sess)
+		if err := os.MkdirAll(tokPath, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("MAKO_SESSION", sess)
+		var out bytes.Buffer
+		runHookWithPolicy(
+			[]string{sock, "PreToolUse", "--agent", "agy", "--reply", "--timeout-ms", "150", "--fallback-b64", fbB64},
+			strings.NewReader(`{"toolCall":{"name":"run_command"}}`),
+			&out,
+			hookRetryPolicy{minBackoff: 20 * time.Millisecond, maxBackoff: 40 * time.Millisecond, maxTotal: 5 * time.Second},
+		)
+		if out.String() != fallback {
+			t.Fatalf("non-regular token file out = %q, want fallback %q", out.String(), fallback)
+		}
+	})
+
+	t.Run("malformed_pretool_args_emit_builtin_deny", func(t *testing.T) {
+		cases := [][]string{
+			{"/sock", "PreToolUse", "--reply", "--fallback-b64", "!!!bad-base64!!!"},
+			{"/sock", "PreToolUse", "--reply", "--timeout-ms", "not-a-num"},
+			{"/sock", "PreToolUse", "--unknown-flag"},
+			{"/sock", "--reply", "--agent"},
+		}
+		for _, args := range cases {
+			pr, pw := io.Pipe()
+			var out bytes.Buffer
+			RunHook(args, pr, &out)
+			_ = pw.Close()
+			if out.String() != malformedHookArgsReply {
+				t.Fatalf("args %q: out = %q, want %q", args, out.String(), malformedHookArgsReply)
+			}
+		}
+	})
+
+	t.Run("named_event_disables_html_escaping_and_checks_hook_limit", func(t *testing.T) {
+		payload := []byte(`{"toolCall":{"name":"write_file","args":{"Content":"<div class=\"a\">&amp;></div>"}}}`)
+		got, err := NamedEvent(payload, "PreToolUse")
+		if err != nil {
+			t.Fatalf("NamedEvent: %v", err)
+		}
+		if bytes.Contains(got, []byte(`\u003c`)) || bytes.Contains(got, []byte(`\u003e`)) || bytes.Contains(got, []byte(`\u0026`)) {
+			t.Fatalf("NamedEvent HTML-escaped characters: %s", got)
+		}
+		if !bytes.Contains(got, []byte(`<div`)) || !bytes.Contains(got, []byte(`&amp;>`)) {
+			t.Fatalf("NamedEvent lost characters: %s", got)
+		}
+		// Large payload near hookLimit full of '<' must stay under hookLimit without HTML expansion.
+		nearLimit := []byte(`{"x":"` + strings.Repeat("<", hookLimit-200) + `"}`)
+		if _, err := NamedEvent(nearLimit, "PreToolUse"); err != nil {
+			t.Fatalf("NamedEvent rejected near-limit '<' payload due to expansion: %v", err)
+		}
+		// Payload that genuinely crosses hookLimit after adding hook_event_name returns an error.
+		tooBig := []byte(`{"x":"` + strings.Repeat("a", hookLimit-10) + `"}`)
+		if _, err := NamedEvent(tooBig, "PreToolUse"); err == nil {
+			t.Fatal("NamedEvent accepted payload exceeding hookLimit")
+		}
+	})
+}
+
+func FuzzParseHookArgs(f *testing.F) {
+	f.Add("/tmp/hooks.sock PreToolUse --agent agy --reply --timeout-ms 8000 --fallback-b64 e30")
+	f.Add("/tmp/hooks.sock Stop --agent=agy")
+	f.Add("/tmp/hooks.sock PreToolUse --reply=true --timeout-ms=-1")
+	f.Add("/tmp/hooks.sock PreToolUse --fallback-b64 !!!")
+	f.Add("--reply")
+	f.Add("")
+	f.Fuzz(func(t *testing.T, raw string) {
+		args := strings.Fields(raw)
+		opts, ok := parseHookArgs(args)
+		if ok {
+			if opts.socket == "" {
+				t.Fatalf("ok=true with empty socket for args %q", args)
+			}
+			if opts.timeout < 0 {
+				t.Fatalf("negative timeout %v for args %q", opts.timeout, args)
+			}
 		}
 	})
 }

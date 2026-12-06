@@ -141,16 +141,8 @@ func (r Rule) Validate() error {
 	return nil
 }
 
-// Normalized returns r with trimmed fields and a generated ID if missing.
-// An empty Tool stays empty, for Validate to refuse: it never widens to
-// every tool. Agents are trimmed, the blank among them dropped; a list of
-// blank names alone keeps one, for Validate to refuse, as it never widens
-// to every agent either.
-func (r Rule) Normalized() Rule {
+func (r Rule) normalizedFields() Rule {
 	r.ID = strings.TrimSpace(r.ID)
-	if r.ID == "" {
-		r.ID = NewID("pol")
-	}
 	r.Name = strings.TrimSpace(r.Name)
 	// "Deny" is deny, not an action Validate refuses and a rule lost.
 	r.Action = Action(strings.ToLower(strings.TrimSpace(string(r.Action))))
@@ -163,6 +155,39 @@ func (r Rule) Normalized() Rule {
 			agents = []string{""}
 		}
 		r.Agents = agents
+	}
+	return r
+}
+
+func deterministicRuleID(r Rule, index int) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d\x00%s\x00%t\x00%s\x00%s\x00%s\x00%s\x00",
+		index, r.Name, r.Enabled, r.Action, r.Tool, r.Pattern, r.Message)
+	for _, a := range r.Agents {
+		h.Write([]byte(a))
+		h.Write([]byte{0})
+	}
+	sum := h.Sum(nil)
+	return "pol-" + hex.EncodeToString(sum[:5])
+}
+
+func (r Rule) normalizedForLoad(index int) Rule {
+	r = r.normalizedFields()
+	if r.ID == "" {
+		r.ID = deterministicRuleID(r, index)
+	}
+	return r
+}
+
+// Normalized returns r with trimmed fields and a generated ID if missing.
+// An empty Tool stays empty, for Validate to refuse: it never widens to
+// every tool. Agents are trimmed, the blank among them dropped; a list of
+// blank names alone keeps one, for Validate to refuse, as it never widens
+// to every agent either.
+func (r Rule) Normalized() Rule {
+	r = r.normalizedFields()
+	if r.ID == "" {
+		r.ID = NewID("pol")
 	}
 	return r
 }
@@ -231,16 +256,10 @@ func LoadRules(configDir string) ([]Rule, error) {
 	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, fmt.Errorf("policy: read %s: %w", path, err)
 	}
-	allHaveID := true
 	for i := range list {
-		if strings.TrimSpace(list[i].ID) == "" {
-			allHaveID = false
-		}
-		list[i] = list[i].Normalized()
+		list[i] = list[i].normalizedForLoad(i)
 	}
-	if allHaveID {
-		globalRuleCache.put(sum, list)
-	}
+	globalRuleCache.put(sum, list)
 	return list, nil
 }
 
@@ -313,12 +332,8 @@ func LoadProjectDenyRules(projectDir string) ([]Rule, error) {
 		}
 		var parsed []Rule
 		fileHadErr := false
-		allHaveID := true
 		for i, r := range doc.Rules {
-			if strings.TrimSpace(r.ID) == "" {
-				allHaveID = false
-			}
-			r = r.Normalized()
+			r = r.normalizedForLoad(i)
 			if r.Action == ActionAllow {
 				continue
 			}
@@ -329,7 +344,7 @@ func LoadProjectDenyRules(projectDir string) ([]Rule, error) {
 			}
 			parsed = append(parsed, r)
 		}
-		if !fileHadErr && allHaveID {
+		if !fileHadErr {
 			projectRuleCache.put(sum, parsed)
 		}
 		out = append(out, parsed...)

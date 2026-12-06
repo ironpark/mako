@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
@@ -30,6 +31,15 @@ const (
 	hookRetryMinBackoff = 150 * time.Millisecond
 	hookRetryMaxBackoff = time.Second
 	hookRetryMaxTotal   = 8 * time.Second
+
+	// PreToolProbeFlag is passed as `mako-core hook --probe-pretool` by the
+	// daemon to verify that the helper binary supports --reply, --timeout-ms,
+	// --fallback-b64, and --agent before launching a PreToolHooks session.
+	PreToolProbeFlag  = "--probe-pretool"
+	PreToolProbeReply = "pretool-v1"
+
+	malformedHookArgsReply = "{\"decision\":\"deny\",\"reason\":\"Blocked by Mako: malformed hook arguments\"}\n"
+	hookTokenMaxBytes      = 256
 )
 
 var turnHooks = []string{"UserPromptSubmit", "PreInvocation"}
@@ -56,10 +66,61 @@ func RunHook(args []string, stdin io.Reader, out io.Writer) {
 type hookOptions struct {
 	socket   string
 	event    string
+	agent    string
 	reply    bool
 	timeout  time.Duration
 	fallback []byte
 	nonMako  []byte
+}
+
+func rawArgsExpectPreToolReply(args []string) bool {
+	for _, a := range args {
+		if a == "--reply" || strings.HasPrefix(a, "--reply=") || a == "PreToolUse" {
+			return true
+		}
+	}
+	return false
+}
+
+func isNotExistErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENOENT) {
+		return true
+	}
+	return strings.Contains(strings.ToLower(err.Error()), "no such file or directory")
+}
+
+// readHookTokenBounded performs a bounded, nonblocking regular-file read of
+// session's hook token file within deadline. It returns os.ErrNotExist when
+// the token file is absent, and a non-ENOENT error for FIFOs, directories,
+// permission failures, or deadline expiry.
+func readHookTokenBounded(socket, session string, deadline time.Time) (string, error) {
+	if socket == "" || session == "" {
+		return "", os.ErrNotExist
+	}
+	if !deadline.IsZero() && time.Until(deadline) <= 0 {
+		return "", os.ErrDeadlineExceeded
+	}
+	path := agentcli.HookTokenFile(filepath.Dir(socket), session)
+	f, err := os.OpenFile(path, os.O_RDONLY|hookOpenNonblock, 0)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return "", err
+	}
+	if !fi.Mode().IsRegular() {
+		return "", errors.New("hook token is not a regular file")
+	}
+	b, err := readLimitedWithDeadline(f, hookTokenMaxBytes, deadline)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(b)), nil
 }
 
 func decodeBase64URL(raw string) ([]byte, error) {
@@ -74,7 +135,7 @@ func decodeBase64URL(raw string) ([]byte, error) {
 
 // parseHookArgs parses:
 //
-//	<socket> [event] [--reply] [--timeout-ms <ms>] [--fallback-b64 <base64url>] [--non-mako-b64 <base64url>]
+//	<socket> [event] [--agent <name>] [--reply] [--timeout-ms <ms>] [--fallback-b64 <base64url>] [--non-mako-b64 <base64url>]
 func parseHookArgs(args []string) (hookOptions, bool) {
 	var opts hookOptions
 	i := 0
@@ -106,6 +167,12 @@ func parseHookArgs(args []string) (hookOptions, bool) {
 			return args[i], true
 		}
 		switch name {
+		case "--agent":
+			raw, ok := nextVal()
+			if !ok || strings.TrimSpace(raw) == "" {
+				return hookOptions{}, false
+			}
+			opts.agent = strings.TrimSpace(raw)
 		case "--reply":
 			if hasEq {
 				b, err := strconv.ParseBool(val)
@@ -194,16 +261,21 @@ func writeHookReplyOutput(out io.Writer, event string, reply agentcli.HookReply)
 }
 
 func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hookRetryPolicy) {
+	if len(args) == 1 && args[0] == PreToolProbeFlag {
+		_, _ = io.WriteString(out, PreToolProbeReply+"\n")
+		return
+	}
 	start := time.Now()
 	seq := start.UnixNano()
 	opts, ok := parseHookArgs(args)
 	if !ok {
-		_, _ = io.Copy(io.Discard, io.LimitReader(stdin, hookLimit))
+		if rawArgsExpectPreToolReply(args) {
+			_, _ = io.WriteString(out, malformedHookArgsReply)
+		}
 		return
 	}
 	session := cmp.Or(os.Getenv("MAKO_SESSION"), os.Getenv("AGENT_MAKO_SESSION"))
 	if session == "" {
-		_, _ = io.Copy(io.Discard, io.LimitReader(stdin, hookLimit))
 		if len(opts.nonMako) > 0 {
 			_, _ = out.Write(opts.nonMako)
 		}
@@ -262,9 +334,11 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 	socket := opts.socket
 	backoff := policy.minBackoff
 	retrying := false
+	tok, _ := readHookTokenBounded(socket, session, readDeadline)
 	msg := agentcli.HookMessage{
 		Session: session,
-		Token:   agentcli.ReadHookToken(socket, session),
+		Token:   tok,
+		Agent:   opts.agent,
 		Seq:     seq,
 		Input:   input,
 	}
@@ -300,18 +374,30 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 
 	if opts.reply {
 		// Bounded reply mode: enforce one monotonic absolute deadline across
-		// dial, write, decode, and retry backoff. Any failure emits fallback.
+		// dial, write, decode, and retry backoff. Any failure emits fallback,
+		// except when BOTH the session's token file and the hook socket are
+		// absent (os.ErrNotExist), indicating a stale MAKO_SESSION from a
+		// long-closed session with no live mako-core.
 		consecutiveEOF := 0
 		for {
 			if time.Until(deadline) <= 0 {
 				emitFallback()
 				return
 			}
-			if tok := agentcli.ReadHookToken(socket, session); tok != "" {
+			tok, tokErr := readHookTokenBounded(socket, session, deadline)
+			if tokErr == nil && tok != "" {
 				msg.Token = tok
+			} else if tokErr != nil {
+				msg.Token = ""
 			}
 			conn, err := sendHookWithDeadline(socket, msg, deadline)
 			if err != nil {
+				if errors.Is(tokErr, os.ErrNotExist) && isNotExistErr(err) {
+					if len(opts.nonMako) > 0 {
+						_, _ = out.Write(opts.nonMako)
+					}
+					return
+				}
 				consecutiveEOF = 0
 				if (!isTransientDialErr(err) && !isBrokenConnErr(err)) || !sleepBackoff() {
 					emitFallback()
@@ -354,7 +440,7 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 	}
 
 	for {
-		if tok := agentcli.ReadHookToken(socket, session); tok != "" {
+		if tok, err := readHookTokenBounded(socket, session, time.Time{}); err == nil && tok != "" {
 			msg.Token = tok
 		}
 		conn, err := sendHook(socket, msg)
@@ -438,7 +524,8 @@ func runHookWithPolicy(args []string, stdin io.Reader, out io.Writer, policy hoo
 	}
 }
 
-// NamedEvent injects hook_event_name into a JSON hook payload.
+// NamedEvent injects hook_event_name into a JSON hook payload without HTML
+// escaping (<, >, &) and enforces hookLimit on the resulting bytes.
 func NamedEvent(input []byte, event string) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(input, &fields); err != nil {
@@ -447,8 +534,24 @@ func NamedEvent(input []byte, event string) ([]byte, error) {
 	if fields == nil {
 		fields = map[string]json.RawMessage{}
 	}
-	fields["hook_event_name"], _ = json.Marshal(event)
-	return json.Marshal(fields)
+	var evBuf bytes.Buffer
+	evEnc := json.NewEncoder(&evBuf)
+	evEnc.SetEscapeHTML(false)
+	if err := evEnc.Encode(event); err != nil {
+		return nil, err
+	}
+	fields["hook_event_name"] = json.RawMessage(bytes.TrimRight(evBuf.Bytes(), "\n"))
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(fields); err != nil {
+		return nil, err
+	}
+	out := bytes.TrimRight(buf.Bytes(), "\n")
+	if len(out) > hookLimit {
+		return nil, errors.New("hook event payload exceeds size limit")
+	}
+	return out, nil
 }
 
 func permissionReply(decision, message string) []byte {
@@ -469,7 +572,9 @@ func sendHook(socket string, msg agentcli.HookMessage) (net.Conn, error) {
 		return nil, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-	if err := json.NewEncoder(conn).Encode(msg); err != nil {
+	enc := json.NewEncoder(conn)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(msg); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}
@@ -486,7 +591,9 @@ func sendHookWithDeadline(socket string, msg agentcli.HookMessage, deadline time
 		return nil, err
 	}
 	_ = conn.SetDeadline(deadline)
-	if err := json.NewEncoder(conn).Encode(msg); err != nil {
+	enc := json.NewEncoder(conn)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(msg); err != nil {
 		_ = conn.Close()
 		return nil, err
 	}

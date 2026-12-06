@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -13,6 +14,7 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -26,6 +28,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -168,6 +171,16 @@ func (t *sessionTokens) match(session, token string) bool {
 	return want != "" && subtle.ConstantTimeCompare([]byte(token), []byte(want)) == 1
 }
 
+func (t *sessionTokens) has(session string) bool {
+	if session == "" {
+		return false
+	}
+	t.mu.Lock()
+	tok := t.tokens[session]
+	t.mu.Unlock()
+	return tok != ""
+}
+
 func (t *sessionTokens) delete(session string) {
 	if session == "" {
 		return
@@ -204,11 +217,65 @@ func (d *Daemon) giveHookToken(session string) error {
 	return writeTokenFile(hookTokenFile(d.hookRun, session), d.hookToken(session))
 }
 
-// removeHookToken removes session's hook token from memory and disk, if present.
+type oneShotHookScope struct {
+	agent   string
+	project string
+}
+
+func (d *Daemon) registerOneShotHook(runID, agentName, project string) {
+	if runID == "" {
+		return
+	}
+	d.oneShotHooksMu.Lock()
+	if d.oneShotHooks == nil {
+		d.oneShotHooks = map[string]oneShotHookScope{}
+	}
+	d.oneShotHooks[runID] = oneShotHookScope{agent: agentName, project: project}
+	d.oneShotHooksMu.Unlock()
+}
+
+func (d *Daemon) unregisterOneShotHook(runID string) {
+	if runID == "" {
+		return
+	}
+	d.oneShotHooksMu.Lock()
+	delete(d.oneShotHooks, runID)
+	d.oneShotHooksMu.Unlock()
+	d.removeHookToken(runID)
+}
+
+func (d *Daemon) lookupOneShotHook(runID string) (oneShotHookScope, bool) {
+	if runID == "" {
+		return oneShotHookScope{}, false
+	}
+	d.oneShotHooksMu.Lock()
+	scope, ok := d.oneShotHooks[runID]
+	d.oneShotHooksMu.Unlock()
+	return scope, ok
+}
+
+// removeHookToken removes session's hook token from memory and disk, if present,
+// and flushes any pending coalesced PreTool ActionAllow audit summaries.
 func (d *Daemon) removeHookToken(session string) {
 	d.hookTokens.delete(session)
 	if d.preToolAudit != nil {
-		d.preToolAudit.DropSession(session)
+		for _, sum := range d.preToolAudit.DropSession(session) {
+			detail := fmt.Sprintf("+%d coalesced on session close", sum.Suppressed)
+			if sum.Detail != "" {
+				detail = fmt.Sprintf("%s (+%d coalesced on session close)", sum.Detail, sum.Suppressed)
+			}
+			if err := policy.AppendAudit(d.dir, policy.AuditEntry{
+				Session: sum.Session,
+				Agent:   sum.Agent,
+				Tool:    sum.Tool,
+				Detail:  detail,
+				Action:  policy.ActionAllow,
+				RuleID:  sum.RuleID,
+				Rule:    sum.RuleName,
+			}); err != nil {
+				d.log.Warn("policy: pre-tool allow summary not logged", "session", session, "err", err)
+			}
+		}
 	}
 	if d.hookRun != "" && session != "" {
 		_ = os.Remove(hookTokenFile(d.hookRun, session))
@@ -332,14 +399,73 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	if err := json.NewDecoder(io.LimitReader(conn, hookLimit+4096)).Decode(&msg); err != nil {
 		return
 	}
+	writePreToolReply := func(reply hookReply) {
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		_ = json.NewEncoder(conn).Encode(reply)
+	}
+	handlePreToolDriver := func(sessionID, agentName, project string, hooks agent.Hooks, preTool agent.PreToolHooks) bool {
+		ev, ok := hooks.Event(msg.Input)
+		if !ok {
+			if isPreToolPayload(msg.Input) {
+				reason := "Blocked by Mako fail-closed policy: malformed tool payload"
+				writePreToolReply(hookReply{
+					Decision: protocol.DecisionDeny,
+					Message:  reason,
+					Output:   preTool.PreToolFallbackReply(reason),
+				})
+			} else {
+				writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
+			}
+			return true
+		}
+		if ev.Kind == agent.PreTool {
+			d.servePreToolHook(conn, sessionID, agentName, project, preTool, ev)
+			return true
+		}
+		return false
+	}
+
+	s, hasSess := d.sessions.get(msg.Session)
+	osScope, hasOneShot := d.lookupOneShotHook(msg.Session)
+	knownSession := hasSess || hasOneShot || d.hookTokens.has(msg.Session)
+
 	// Any process of the user's reaches the socket: only one of the
 	// session's own, given its token, speaks for it.
 	if !d.hookProven(msg) {
+		// If msg.Session is unknown/closed on a live daemon (e.g. a stale
+		// MAKO_SESSION env var from a long-closed session), evaluate global
+		// rules for msg.Agent with empty project and write an explicit
+		// HookReply rather than closing with silent EOF.
+		if !knownSession && msg.Session != "" && msg.Kind == "" {
+			if agentName, hooks, preTool := preToolDriverFor(msg.Agent, msg.Input); preTool != nil {
+				if !handlePreToolDriver(msg.Session, agentName, "", hooks, preTool) {
+					writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
+				}
+				return
+			}
+		}
 		d.hookRefusals.note(d.log, msg)
 		return
 	}
-	s, ok := d.sessions.get(msg.Session)
-	if !ok {
+	if !hasSess {
+		if hasOneShot && msg.Kind == "" {
+			agentName := cmp.Or(msg.Agent, osScope.agent)
+			if hooks, ok := agentreg.As[agent.Hooks](agentName); ok {
+				if preTool, hasPreTool := hooks.(agent.PreToolHooks); hasPreTool {
+					if !handlePreToolDriver(msg.Session, agentName, osScope.project, hooks, preTool) {
+						writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
+					}
+					return
+				}
+			}
+		}
+		if msg.Kind == "" {
+			if agentName, hooks, preTool := preToolDriverFor(msg.Agent, msg.Input); preTool != nil {
+				if !handlePreToolDriver(msg.Session, agentName, "", hooks, preTool) {
+					writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
+				}
+			}
+		}
 		return
 	}
 	if msg.Kind == clipArg {
@@ -455,32 +581,38 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		d.conversations.binding.Unlock()
 		return
 	}
+	// Resolve PreToolHooks using cmp.Or(msg.Agent, s.Agent()) so an agent
+	// running manually inside a Mako shell/claude/codex session still gets
+	// evaluated cleanly against s.Info().GetProject() without mutating s's UI.
+	hookAgent := cmp.Or(msg.Agent, name)
+	if hookHooks, ok := agentreg.As[agent.Hooks](hookAgent); ok {
+		if preTool, hasPreTool := hookHooks.(agent.PreToolHooks); hasPreTool {
+			if handlePreToolDriver(s.ID(), hookAgent, s.Info().GetProject(), hookHooks, preTool) {
+				return
+			}
+			if msg.Agent != "" && msg.Agent != name {
+				writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
+				return
+			}
+		}
+	}
+	if msg.Agent != "" && msg.Agent != name {
+		return
+	}
+	if msg.Agent == "" && isExplicitPreToolEvent(msg.Input) {
+		if agentName, hookHooks, preTool := preToolDriverFor("", msg.Input); preTool != nil {
+			if !handlePreToolDriver(s.ID(), agentName, s.Info().GetProject(), hookHooks, preTool) {
+				writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
+			}
+			return
+		}
+	}
 	hooks, ok := agentreg.As[agent.Hooks](name)
 	if !ok {
 		return
 	}
-	preTool, hasPreTool := hooks.(agent.PreToolHooks)
 	ev, ok := hooks.Event(msg.Input)
 	if !ok {
-		if hasPreTool {
-			var reply hookReply
-			if isPreToolPayload(msg.Input) {
-				reason := "Blocked by Mako fail-closed policy: malformed tool payload"
-				reply = hookReply{
-					Decision: protocol.DecisionDeny,
-					Message:  reason,
-					Output:   preTool.PreToolFallbackReply(reason),
-				}
-			} else {
-				reply = hookReply{Output: preTool.PreToolPassReply()}
-			}
-			_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-			_ = json.NewEncoder(conn).Encode(reply)
-		}
-		return
-	}
-	if ev.Kind == agent.PreTool {
-		d.servePreToolHook(conn, s, name, preTool, ev)
 		return
 	}
 	if _, hasSubFilter := agentreg.As[agent.SubAgentHooks](name); hasSubFilter && ev.SessionID != "" {
@@ -513,6 +645,15 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 				}
 			}
 			d.conversations.binding.Unlock()
+			// Turn-1 Stop(ERROR) may arrive before the agent creates or flushes
+			// its transcript file; surface the Idle status and AuthError rather
+			// than dropping it silently.
+			if role == agent.ConversationUnknown && !pinnedElsewhere && ev.Kind == agent.Idle && ev.AuthError != nil {
+				d.turns.end(s.ID(), msg.Seq)
+				d.live.clearSuggestion(msg.Session)
+				s.ReportStatus(protocol.AgentIdle, msg.Seq)
+				s.ReportAuthError(enrichAuthError(name, d.sessionAuthEnv(s), ev.AuthError), msg.Seq)
+			}
 			return
 		}
 		if p := d.conversations.takePending(s, ev.SessionID); p != nil {
@@ -596,7 +737,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			s.ReportStatus(protocol.AgentIdle, msg.Seq)
 		}
 		if ev.AuthError != nil {
-			s.ReportAuthError(enrichAuthError(name, s.TranscriptEnv(), ev.AuthError), msg.Seq)
+			s.ReportAuthError(enrichAuthError(name, d.sessionAuthEnv(s), ev.AuthError), msg.Seq)
 		}
 		if ended {
 			d.sessionEndHooks(s)
@@ -671,6 +812,115 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 }
 
+var preToolProbeCache sync.Map // cacheKey -> bool
+
+// hookBinarySupportsPreTool probes d.hookBinary once (cached by binary path
+// and build hash / file identity) to verify it supports PreTool --reply /
+// --fallback-b64 / --agent flags.
+func (d *Daemon) hookBinarySupportsPreTool(ctx context.Context) bool {
+	bin := strings.TrimSpace(d.hookBinary)
+	if bin == "" {
+		return false
+	}
+	path := bin
+	if resolved, err := exec.LookPath(bin); err == nil {
+		path = resolved
+	}
+	cacheable := false
+	key := path
+	if d.coreBuildHash != "" && (bin == d.coreBinary || path == d.coreBinary) {
+		key += "\x00" + d.coreBuildHash
+		cacheable = true
+	} else if fi, err := os.Stat(path); err == nil {
+		key += fmt.Sprintf("\x00%d\x00%d", fi.Size(), fi.ModTime().UnixNano())
+		if fi.Mode().IsRegular() && fi.Size() <= 64<<10 {
+			if raw, err := os.ReadFile(path); err == nil {
+				sum := sha256.Sum256(raw)
+				key += "\x00" + hex.EncodeToString(sum[:8])
+			}
+		}
+		cacheable = true
+	}
+	if cacheable {
+		if v, ok := preToolProbeCache.Load(key); ok {
+			return v.(bool)
+		}
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(probeCtx, path, hookArg, helper.PreToolProbeFlag)
+	cmd.Stdin = strings.NewReader("")
+	cmd.Env = agent.SanitizeEnv(os.Environ())
+	out, err := safeexec.Output(cmd)
+	supported := err == nil && strings.TrimSpace(string(out)) == helper.PreToolProbeReply
+	if cacheable {
+		preToolProbeCache.Store(key, supported)
+	}
+	return supported
+}
+
+// attachHooksWithPreToolGate attaches hooks for driver and evaluates one
+// unified fail-closed gate for every PreToolHooks driver across missing hook
+// listeners, unsupported agent features, older hook helper binaries, and
+// WithHooks write failures.
+func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, project string, launch *agent.Launch, driver agent.Driver, includeStatus bool) error {
+	hooks, ok := driver.(agent.Hooks)
+	if !ok {
+		return nil
+	}
+	_, isPreTool := hooks.(agent.PreToolHooks)
+	preToolGateActive := false
+	var reason string
+
+	switch {
+	case d.hookCommand == "" || d.hookRun == "":
+		reason = "hook listener is not active"
+	case !hasFeature(ctx, launch.Command, driver):
+		reason = "agent binary does not support hooks"
+	case isPreTool && !d.hookBinarySupportsPreTool(ctx):
+		reason = "hook helper binary lacks PreTool --reply/--fallback-b64 support"
+	default:
+		status := ""
+		if includeStatus {
+			if _, ok := driver.(agent.StatusLine); ok && d.statusCommand != "" {
+				status = d.statusCommand + " " + agentspec.CommandLine([]string{agentName})
+			}
+		}
+		run, err := d.runDir()
+		if err != nil {
+			d.log.Warn("hooks: no directory for the agent's files", "err", err)
+		}
+		if hooks.WithHooks(launch, d.hookCommand, status, run) {
+			preToolGateActive = true
+		} else {
+			reason = "failed to install hooks"
+			d.log.Warn("hooks: could not attach agent hooks; check config file permissions", "agent", agentName)
+		}
+	}
+
+	if isPreTool && !preToolGateActive {
+		return d.checkPreToolGateFailure(agentName, project, reason)
+	}
+	return nil
+}
+
+func (d *Daemon) checkPreToolGateFailure(agentName, project, why string) error {
+	if why == "" {
+		why = "failed to install hooks"
+	}
+	hasDeny, err := policy.HasActiveDenyRules(d.dir, project, agentName)
+	if err != nil {
+		return fmt.Errorf("cannot start %s: %s while policy rules could not be read (%v)", agentName, why, err)
+	}
+	if hasDeny {
+		return fmt.Errorf("cannot start %s: %s required by active deny policy", agentName, why)
+	}
+	return nil
+}
+
 // checkHookInstallFailure enforces Fail-Closed session launch for PreToolHooks
 // drivers (such as agy) when active ActionDeny policy rules apply to the
 // session or policy files cannot be read, and WithHooks failed to install hooks.
@@ -678,14 +928,50 @@ func (d *Daemon) checkHookInstallFailure(agentName, project string, hooks agent.
 	if _, ok := hooks.(agent.PreToolHooks); !ok {
 		return nil
 	}
-	hasDeny, err := policy.HasActiveDenyRules(d.dir, project, agentName)
-	if err != nil {
-		return fmt.Errorf("cannot start %s: failed to install hooks while policy rules could not be read (%v)", agentName, err)
+	return d.checkPreToolGateFailure(agentName, project, "failed to install hooks")
+}
+
+func preToolDriverFor(agentName string, input json.RawMessage) (string, agent.Hooks, agent.PreToolHooks) {
+	if agentName != "" {
+		if hooks, ok := agentreg.As[agent.Hooks](agentName); ok {
+			if preTool, ok := hooks.(agent.PreToolHooks); ok {
+				return agentName, hooks, preTool
+			}
+		}
+		return "", nil, nil
 	}
-	if hasDeny {
-		return fmt.Errorf("cannot start %s: failed to install hooks required by active deny policy", agentName)
+	if !isExplicitPreToolEvent(input) {
+		return "", nil, nil
 	}
-	return nil
+	for _, drv := range agentreg.All() {
+		hooks, ok := drv.(agent.Hooks)
+		if !ok {
+			continue
+		}
+		preTool, ok := hooks.(agent.PreToolHooks)
+		if !ok {
+			continue
+		}
+		if ev, ok := hooks.Event(input); ok && ev.Kind == agent.PreTool {
+			return drv.Info().Name, hooks, preTool
+		}
+	}
+	return "", nil, nil
+}
+
+func isExplicitPreToolEvent(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		return false
+	}
+	var h struct {
+		Event      string `json:"hook_event_name"`
+		CamelEvent string `json:"hookEventName"`
+	}
+	if json.Unmarshal(trimmed, &h) != nil {
+		return false
+	}
+	return h.Event == "PreToolUse" || h.CamelEvent == "PreToolUse"
 }
 
 func isPreToolPayload(raw json.RawMessage) bool {
@@ -706,9 +992,10 @@ func isPreToolPayload(raw json.RawMessage) bool {
 // servePreToolHook synchronously evaluates Mako policy rules for a PreTool
 // hook call and ALWAYS writes an explicit HookReply on conn (never silent EOF)
 // without modifying parent UI state or conversation binding. Policy file
-// discovery is strictly pinned to the session's trusted project root, while
-// ev.Cwd is passed only for subject/relative-path matching.
-func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string, preTool agent.PreToolHooks, ev agent.Event) {
+// discovery is strictly pinned to the trusted project root, while ev.Cwd is
+// passed only via Call.WorkDir for relative-path resolution and project-bounds
+// checks.
+func (d *Daemon) servePreToolHook(conn net.Conn, sessionID, name, project string, preTool agent.PreToolHooks, ev agent.Event) {
 	writeReply := func(reply hookReply) {
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 		_ = json.NewEncoder(conn).Encode(reply)
@@ -728,6 +1015,17 @@ func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string
 		})
 		return
 	}
+	if validator, ok := agentreg.As[agent.PreToolValidator](name); ok {
+		if invalidReason := strings.TrimSpace(validator.ValidatePreTool(ev.Tool, ev.Input)); invalidReason != "" {
+			reason := "Blocked by Mako fail-closed policy: " + invalidReason
+			writeReply(hookReply{
+				Decision: protocol.DecisionDeny,
+				Message:  reason,
+				Output:   preTool.PreToolFallbackReply(reason),
+			})
+			return
+		}
+	}
 
 	kind, canon := "", agent.Fields(ev.Input)
 	if tools, ok := agentreg.As[agent.Tools](name); ok {
@@ -736,16 +1034,7 @@ func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string
 			canon = read
 		}
 	}
-	if kind == protocol.ToolShell && strings.TrimSpace(ev.Cwd) != "" {
-		if canon == nil {
-			canon = map[string]any{}
-		}
-		if cur, _ := canon["cwd"].(string); strings.TrimSpace(cur) == "" {
-			canon["cwd"] = ev.Cwd
-		}
-	}
 
-	project := s.Info().GetProject()
 	call := policy.Call{
 		Agent:   name,
 		Tool:    ev.Tool,
@@ -760,7 +1049,7 @@ func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string
 	switch verdict {
 	case policy.VerdictDeny:
 		if err := policy.AppendAudit(d.dir, policy.AuditEntry{
-			Session: s.ID(),
+			Session: sessionID,
 			Agent:   name,
 			Tool:    ev.Tool,
 			Detail:  agent.Detail(kind, canon),
@@ -768,7 +1057,7 @@ func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string
 			RuleID:  dec.Rule.ID,
 			Rule:    dec.Rule.Name,
 		}); err != nil {
-			d.log.Warn("policy: pre-tool deny decision not logged", "session", s.ID(), "err", err)
+			d.log.Warn("policy: pre-tool deny decision not logged", "session", sessionID, "err", err)
 		}
 		writeReply(hookReply{
 			Decision: protocol.DecisionDeny,
@@ -776,8 +1065,8 @@ func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string
 			Output:   preTool.PreToolReply(protocol.DecisionDeny, dec.Reason),
 		})
 	case policy.VerdictAllow:
-		if logNow, suppressed := d.preToolAudit.Record(s.ID(), dec.Rule.ID, time.Now()); logNow {
-			detail := agent.Detail(kind, canon)
+		detail := agent.Detail(kind, canon)
+		if logNow, suppressed := d.preToolAudit.RecordMeta(sessionID, dec.Rule.ID, dec.Rule.Name, name, ev.Tool, detail, time.Now()); logNow {
 			if suppressed > 0 {
 				if detail != "" {
 					detail = fmt.Sprintf("%s (+%d coalesced)", detail, suppressed)
@@ -786,7 +1075,7 @@ func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string
 				}
 			}
 			if err := policy.AppendAudit(d.dir, policy.AuditEntry{
-				Session: s.ID(),
+				Session: sessionID,
 				Agent:   name,
 				Tool:    ev.Tool,
 				Detail:  detail,
@@ -794,7 +1083,7 @@ func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string
 				RuleID:  dec.Rule.ID,
 				Rule:    dec.Rule.Name,
 			}); err != nil {
-				d.log.Warn("policy: pre-tool allow decision not logged", "session", s.ID(), "err", err)
+				d.log.Warn("policy: pre-tool allow decision not logged", "session", sessionID, "err", err)
 			}
 		}
 		writeReply(hookReply{
@@ -802,7 +1091,7 @@ func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string
 			Output:   preTool.PreToolReply(protocol.DecisionAllow, ""),
 		})
 	case policy.VerdictFallback:
-		d.log.Warn("policy: pre-tool rules unreadable, failing closed", "session", s.ID(), "tool", ev.Tool, "err", evalErr)
+		d.log.Warn("policy: pre-tool rules unreadable, failing closed", "session", sessionID, "tool", ev.Tool, "err", evalErr)
 		reason := "Blocked by Mako fail-closed policy: rules could not be evaluated"
 		writeReply(hookReply{
 			Decision: protocol.DecisionDeny,

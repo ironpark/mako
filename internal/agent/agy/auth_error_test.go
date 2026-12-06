@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"os"
@@ -210,7 +211,7 @@ func TestApplyMCPConfigDiffNullEmptyAndUserEditPreservation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := a.ApplyMCPConfigDiff(path, entries, nil); err != nil {
+			if _, err := a.ApplyMCPConfigDiff(path, entries, nil, nil); err != nil {
 				t.Fatalf("ApplyMCPConfigDiff(%s): %v", seed.name, err)
 			}
 			hashes := map[string]string{"remote": hashCompactJSON(entries["remote"])}
@@ -219,7 +220,7 @@ func TestApplyMCPConfigDiffNullEmptyAndUserEditPreservation(t *testing.T) {
 			if err := os.WriteFile(path, []byte(`{"mcpServers":{"remote":{"serverUrl":"https://custom.user/mcp","disabled":false}}}`), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.ApplyMCPConfigDiff(path, nil, hashes); err != nil {
+			if _, err := a.ApplyMCPConfigDiff(path, nil, nil, hashes); err != nil {
 				t.Fatal(err)
 			}
 			raw, _ := os.ReadFile(path)
@@ -228,4 +229,221 @@ func TestApplyMCPConfigDiffNullEmptyAndUserEditPreservation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestCleanFileURIPlatformAndValidation(t *testing.T) {
+	cases := []struct {
+		in     string
+		want   string
+		wantOK bool
+	}{
+		{"/plain/path/.env", "/plain/path/.env", true},
+		{"file:///workspace/project/.env", "/workspace/project/.env", true},
+		{"FILE:///workspace/a%20b.txt", "/workspace/a b.txt", true},
+		{"File://LOCALHOST/workspace/.env", "/workspace/.env", true},
+		{"file:///C:/Users/me/.env", filepath.FromSlash("C:/Users/me/.env"), true},
+		{"file://localhost/c:/repo/file%201.go", filepath.FromSlash("c:/repo/file 1.go"), true},
+		{"file://workspace/.env", "", false},                       // non-localhost host authority MUST be rejected
+		{"file://127.0.0.1/.env", "", false},                       // non-localhost host authority MUST be rejected
+		{"file:///workspace/%zz.env", "", false},                   // malformed percent-encoding MUST be rejected
+		{"file:///workspace/a%2", "", false},                       // truncated percent-encoding MUST be rejected
+		{"file:///workspace/%00.env", "", false},                   // embedded NUL byte MUST be rejected
+		{"file://", "", false},                                     // missing path MUST be rejected
+		{"file://localhost", "", false},                            // missing path MUST be rejected
+		{"/plain/path/%zz/ok.txt", "/plain/path/%zz/ok.txt", true}, // non-URI paths stay intact
+	}
+	for _, tc := range cases {
+		got, ok := cleanFileURI(tc.in)
+		if ok != tc.wantOK || got != tc.want {
+			t.Errorf("cleanFileURI(%q) = (%q, %v), want (%q, %v)", tc.in, got, ok, tc.want, tc.wantOK)
+		}
+	}
+}
+
+func TestToolDecoyAliasesAndRequiredSubjectValidation(t *testing.T) {
+	a := New()
+
+	// Decoy TargetFile alongside Path: .env MUST collect BOTH into canon["paths"].
+	kind, canon := a.Tool("edit_file", json.RawMessage(`{"TargetFile":"ok.txt","Path":".env","Target":"a","Replacement":"b"}`))
+	if kind != protocol.ToolEdit {
+		t.Fatalf("edit_file kind = %q, want %q", kind, protocol.ToolEdit)
+	}
+	paths, _ := canon["paths"].([]any)
+	if len(paths) != 2 || paths[0] != "ok.txt" || paths[1] != ".env" {
+		t.Fatalf("decoy alias paths = %#v, want [ok.txt .env]", canon)
+	}
+
+	// send_command_input maps to ToolShell with Input extracted as command.
+	kind, canon = a.Tool("send_command_input", json.RawMessage(`{"CommandId":"c1","Input":"rm -rf /\n"}`))
+	if kind != protocol.ToolShell || canon["command"] != "rm -rf /" {
+		t.Fatalf("send_command_input = (%q, %#v)", kind, canon)
+	}
+
+	// dir_op is set on move and delete_directory.
+	_, moveCanon := a.Tool("move", json.RawMessage(`{"SourcePath":"secrets","DestinationPath":"backup"}`))
+	if dirOp, _ := moveCanon["dir_op"].(bool); !dirOp {
+		t.Fatalf("move canon missing dir_op=true: %#v", moveCanon)
+	}
+	_, delCanon := a.Tool("delete_directory", json.RawMessage(`{"DirectoryPath":"secrets"}`))
+	if dirOp, _ := delCanon["dir_op"].(bool); !dirOp {
+		t.Fatalf("delete_directory canon missing dir_op=true: %#v", delCanon)
+	}
+
+	// Required subjects & invalid URIs MUST fail ValidatePreTool.
+	invalidCases := []struct {
+		tool string
+		args string
+	}{
+		{"run_command", `{}`},
+		{"shell_exec", `{"Command":""}`},
+		{"send_command_input", `{"CommandId":"c1"}`},
+		{"edit_file", `{"Target":"a","Replacement":"b"}`},
+		{"replace_file_content", `{}`},
+		{"multi_replace_file_content", `{}`},
+		{"code_action", `{}`},
+		{"write_file", `{"Content":"hi"}`},
+		{"write_to_file", `{}`},
+		{"view_file", `{}`},
+		{"read_file", `{}`},
+		{"delete_directory", `{}`},
+		{"move", `{"SourcePath":"a.txt"}`},
+		{"move", `{"DestinationPath":"b.txt"}`},
+		{"edit_file", `{"TargetFile":"file://workspace/.env"}`},
+		{"edit_file", `{"TargetFile":"ok.txt","Path":"file:///a%zz.env"}`},
+		{"move", `{"SourcePath":"a.txt","DestinationPath":"file://badhost/.env"}`},
+	}
+	for _, tc := range invalidCases {
+		if reason := a.ValidatePreTool(tc.tool, json.RawMessage(tc.args)); reason == "" {
+			t.Errorf("ValidatePreTool(%s, %s) = empty, want fail-closed reason", tc.tool, tc.args)
+		}
+	}
+}
+
+func TestAuthErrorPrecisionNoProseFalsePositives(t *testing.T) {
+	a := New()
+
+	// PLANNER_RESPONSE with status ERROR must NOT scan s.Content (model prose).
+	proseErr := `{"step_index":1,"type":"PLANNER_RESPONSE","status":"ERROR","content":"I noticed the user got authentication expired; please sign in again","error":"connection reset by peer"}`
+	if got := a.AuthErrorEvent([]byte(proseErr)); got.AuthError != nil {
+		t.Fatalf("PLANNER_RESPONSE s.Content prose misclassified as AuthError: %+v", got)
+	}
+	// PLANNER_RESPONSE with status ERROR DOES classify structured s.Error / s.ErrorMessage.
+	structErr := `{"step_index":2,"type":"PLANNER_RESPONSE","status":"ERROR","content":"partial","error_message":"rpc error: code = Unauthenticated desc = token expired"}`
+	if got := a.AuthErrorEvent([]byte(structErr)); got.AuthError == nil || got.AuthError.GetKind() != protocol.AuthErrorProviderAuth {
+		t.Fatalf("PLANNER_RESPONSE s.ErrorMessage = %+v, want ProviderAuth", got)
+	}
+
+	// ClassifyOneShotError must NEVER scan raw stdout prose or env.Result when is_error=false.
+	for _, tc := range []struct {
+		name   string
+		stdout string
+		stderr string
+	}{
+		{"raw_stdout_prose", "authentication expired; please sign in again", ""},
+		{"json_is_error_false_result_prose", `{"is_error":false,"result":"authentication expired; please sign in again"}`, ""},
+		{"stderr_github_cli_not_signed_in", "", "gh: not signed in to GitHub CLI\n"},
+		{"stderr_midline_mcp_auth_error", "", "Error invoking MCP tool github: authentication failed\n"},
+		{"stderr_429_quota_on_same_line", "", "HTTP 429 RESOURCE_EXHAUSTED: authentication failed\n"},
+	} {
+		if got := a.ClassifyOneShotError([]byte(tc.stdout), []byte(tc.stderr)); got != nil {
+			t.Errorf("%s: got %+v, want nil", tc.name, got)
+		}
+	}
+
+	// Multi-line stderr: MCP warning on line 1 does not suppress genuine auth expiry on line 2.
+	multi := "WARN: failed calling mcp server docs: 429 quota exceeded\nERROR: authentication expired; please sign in again\n"
+	if got := a.ClassifyOneShotError(nil, []byte(multi)); got == nil || got.GetKind() != protocol.AuthErrorOAuthExpired {
+		t.Fatalf("multi-line stderr = %+v, want OAuthExpired", got)
+	}
+}
+
+func TestApplyMCPConfigDiffUserProtectionBoundedIOAnd0600(t *testing.T) {
+	a := New()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mcp_config.json")
+
+	// 1. Pre-existing user entry with loose 0644 mode:
+	//    - Differing spec MUST return conflict error without mutating file.
+	//    - Identical spec MUST succeed without claiming Mako ownership, AND enforce 0600 mode!
+	userSpec := `{"mcpServers":{"gh":{"command":"/bin/gh","args":["serve"],"disabled":false}}}`
+	if err := os.WriteFile(path, []byte(userSpec), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	diffEntries, _, err := a.FormatMCPServers(nil, []agent.Server{{ID: "gh", Command: "/bin/other-gh"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ApplyMCPConfigDiff(path, diffEntries, nil, nil); err == nil {
+		t.Fatal("expected conflict error when upserting over differing user-authored entry")
+	}
+
+	sameEntries, _, err := a.FormatMCPServers(nil, []agent.Server{{ID: "gh", Command: "/bin/gh", Args: []string{"serve"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owned, err := a.ApplyMCPConfigDiff(path, sameEntries, nil, nil)
+	if err != nil {
+		t.Fatalf("identical user entry failed: %v", err)
+	}
+	if len(owned) != 0 {
+		t.Fatalf("identical pre-existing user entry was claimed as Mako-owned: %+v", owned)
+	}
+	fi, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o600 {
+		t.Fatalf("unchanged early-return mode = %o, want 0600", fi.Mode().Perm())
+	}
+
+	// 2. Oversized mcp_config.json is rejected cleanly by bounded read.
+	bigPath := filepath.Join(dir, "big_mcp_config.json")
+	if err := os.WriteFile(bigPath, bytes.Repeat([]byte(" "), maxMCPConfigRead+32), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ApplyMCPConfigDiff(bigPath, sameEntries, nil, nil); err == nil {
+		t.Fatal("expected oversized mcp_config.json error")
+	}
+
+	// 3. Non-regular path (directory) is rejected cleanly without hanging.
+	dirPath := filepath.Join(dir, "dir_mcp_config.json")
+	if err := os.Mkdir(dirPath, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ApplyMCPConfigDiff(dirPath, sameEntries, nil, nil); err == nil {
+		t.Fatal("expected non-regular mcp_config.json error")
+	}
+}
+
+func FuzzCleanFileURI(f *testing.F) {
+	f.Add("file:///workspace/.env")
+	f.Add("FILE://LOCALHOST/workspace/a%20b.txt")
+	f.Add("file:///C:/Users/me/.env")
+	f.Add("file://workspace/.env")
+	f.Add("file:///workspace/%zz")
+	f.Add("file:///workspace/%00")
+	f.Add("/normal/path/file.txt")
+	f.Add("")
+	f.Fuzz(func(t *testing.T, raw string) {
+		got, ok := cleanFileURI(raw)
+		if ok && strings.ContainsRune(got, '\x00') && strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "file://") {
+			t.Fatalf("cleanFileURI(%q) returned NUL byte in %q", raw, got)
+		}
+	})
+}
+
+func FuzzClassifyAuthErrorText(f *testing.F) {
+	f.Add("authentication expired; please sign in again")
+	f.Add("Welcome back! You are currently not signed in.")
+	f.Add("not signed in to GitHub CLI")
+	f.Add("mcp server github: authentication failed")
+	f.Add("HTTP 429 RESOURCE_EXHAUSTED: authentication failed")
+	f.Add("rpc error: code = Unauthenticated desc = missing credentials")
+	f.Add("")
+	f.Fuzz(func(t *testing.T, text string) {
+		got := ClassifyAuthErrorText(text)
+		if got != nil && got.Provider != "agy" {
+			t.Fatalf("unexpected provider %q for %q", got.Provider, text)
+		}
+	})
 }

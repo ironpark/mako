@@ -2,11 +2,13 @@ package daemon
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -81,6 +83,29 @@ func classifyOneShotAuthError(agentName string, env map[string]string, stdout, s
 		return nil
 	}
 	return enrichAuthError(agentName, env, classifier.ClassifyOneShotError(stdout, stderr))
+}
+
+func (d *Daemon) sessionAuthEnv(s *session.Session) map[string]string {
+	if s == nil {
+		return nil
+	}
+	env := map[string]string{}
+	info := s.Info()
+	if a, ok := agentspec.Lookup(info.GetAgent(), d.agents()); ok {
+		maps.Copy(env, a.Env)
+		if prof := info.GetProfile(); prof != "" {
+			if p, ok := a.Profile(prof); ok {
+				maps.Copy(env, p.Env)
+			}
+		}
+	}
+	if saved, ok := d.savedEntry(s.ID()); ok && saved.Request != nil {
+		maps.Copy(env, saved.Request.GetEnv())
+	}
+	// Overlay TranscriptEnv last so sandbox/isolated HOME overrides are preserved
+	// while keeping SSH_TTY/SSH_CONNECTION/SSH_CLIENT from agent/profile/request env.
+	maps.Copy(env, s.TranscriptEnv())
+	return env
 }
 
 func enrichAuthError(agentName string, env map[string]string, authErr *protocol.AuthError) *protocol.AuthError {

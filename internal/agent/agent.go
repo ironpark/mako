@@ -129,7 +129,7 @@ type LeasedMCPConfig interface {
 	SharedMCPConfig
 	MCPConfigPath(env map[string]string) (string, error)
 	FormatMCPServers(l *Launch, servers []Server) (entries map[string]json.RawMessage, hasLoopbackHTTP bool, err error)
-	ApplyMCPConfigDiff(path string, upsert map[string]json.RawMessage, removeIfHashMatches map[string]string) error
+	ApplyMCPConfigDiff(path string, upsert map[string]json.RawMessage, ownedHashes map[string]string, removeIfHashMatches map[string]string) (owned map[string]string, err error)
 }
 
 // SidecarInstaller is an optional capability for drivers whose runtime
@@ -170,6 +170,14 @@ type PreToolHooks interface {
 	// PreToolFallbackReply returns the fail-closed stdout bytes when policy
 	// evaluation cannot safely complete (unreadable rules or malformed payload).
 	PreToolFallbackReply(reason string) []byte
+}
+
+// PreToolValidator is an optional capability for PreToolHooks drivers to
+// validate tool arguments before policy evaluation (e.g. rejecting malformed
+// file:// URIs or missing required path/command subjects). Returning a
+// non-empty reason causes servePreToolHook to fail closed with VerdictFallback.
+type PreToolValidator interface {
+	ValidatePreTool(name string, args json.RawMessage) string
 }
 
 // HookGate is an agent not every version of which takes hooks.

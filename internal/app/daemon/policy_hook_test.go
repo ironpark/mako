@@ -541,3 +541,324 @@ func TestAgyStopErrorAndCanceledAndOneShotExitZeroAuthError(t *testing.T) {
 		t.Fatalf("expected SignInDiagnoser note in one-shot error, got %q", coded.Message)
 	}
 }
+
+func TestAgyPreToolInsideNonAgySessionsAndUnknownSession(t *testing.T) {
+	// Manual agy running inside a Mako shell, claude, or codex session must
+	// still evaluate PreToolUse cleanly against s.Info().GetProject() without
+	// denying unmatched calls or mutating the parent session's UI status!
+	for _, parentAgent := range []string{"shell", "claude", "codex"} {
+		t.Run("inside_"+parentAgent, func(t *testing.T) {
+			d, s := policyDaemon(t, parentAgent,
+				policy.Rule{ID: "deny-rm", Enabled: true, Action: policy.ActionDeny, Agents: []string{"agy"}, Tool: "Bash", Pattern: "rm *"},
+			)
+			runDir, err := os.MkdirTemp("/tmp", "mako-nonagy-")
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.RemoveAll(runDir) })
+			d.hookBinary = "/bin/false"
+			d.listenHooks(t.Context(), runDir)
+			if err := d.giveHookToken(s.ID()); err != nil {
+				t.Fatal(err)
+			}
+			sock := filepath.Join(runDir, "hooks.sock")
+			t.Setenv("MAKO_SESSION", s.ID())
+			s.ReportStatus(protocol.AgentWorking, 1)
+
+			fb := `{"decision":"deny","reason":"fallback"}` + "\n"
+			fbB64 := base64.RawURLEncoding.EncodeToString([]byte(fb))
+
+			// 1. Unmatched agy tool call (ls -la) -> explicit empty pass reply (NOT fallback deny!).
+			var out bytes.Buffer
+			helper.RunHook(
+				[]string{sock, "PreToolUse", "--agent", "agy", "--reply", "--timeout-ms", "1500", "--fallback-b64", fbB64},
+				strings.NewReader(`{"cwd":"`+s.Info().GetProject()+`","toolCall":{"name":"run_command","args":{"CommandLine":"ls -la"}}}`),
+				&out,
+			)
+			if out.Len() != 0 {
+				t.Fatalf("unmatched agy call inside %s got %q, want empty pass reply", parentAgent, out.String())
+			}
+
+			// 2. Denied agy tool call (rm -rf /) -> explicitly denied by policy!
+			out.Reset()
+			helper.RunHook(
+				[]string{sock, "PreToolUse", "--agent", "agy", "--reply", "--timeout-ms", "1500", "--fallback-b64", fbB64},
+				strings.NewReader(`{"cwd":"`+s.Info().GetProject()+`","toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /"}}}`),
+				&out,
+			)
+			if !strings.Contains(out.String(), `"decision":"deny"`) || strings.Contains(out.String(), "fallback") {
+				t.Fatalf("denied agy call inside %s got %q, want policy deny", parentAgent, out.String())
+			}
+
+			// 3. Manual agy Stop inside shell/claude/codex must NOT mutate parent session status!
+			helper.RunHook(
+				[]string{sock, "Stop", "--agent", "agy"},
+				strings.NewReader(`{"terminationReason":"STOP"}`),
+				&out,
+			)
+			if got := s.Info().GetStatus(); got != protocol.AgentWorking {
+				t.Fatalf("manual agy hooks mutated %s status to %v, want AgentWorking", parentAgent, got)
+			}
+		})
+	}
+
+	t.Run("unknown_closed_session_on_live_daemon_gets_explicit_reply", func(t *testing.T) {
+		d, _ := policyDaemon(t, "agy",
+			policy.Rule{ID: "global-deny", Enabled: true, Action: policy.ActionDeny, Agents: []string{"agy"}, Tool: "Bash", Pattern: "rm *"},
+		)
+		runDir, err := os.MkdirTemp("/tmp", "mako-stale-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.RemoveAll(runDir) })
+		d.hookBinary = "/bin/false"
+		d.listenHooks(t.Context(), runDir)
+		sock := filepath.Join(runDir, "hooks.sock")
+		t.Setenv("MAKO_SESSION", "long-closed-session-id")
+
+		fb := `{"decision":"deny","reason":"fallback"}` + "\n"
+		fbB64 := base64.RawURLEncoding.EncodeToString([]byte(fb))
+
+		// Normal unmatched tool call -> explicit pass reply (empty stdout, NOT fallback deny!).
+		var out bytes.Buffer
+		helper.RunHook(
+			[]string{sock, "PreToolUse", "--agent", "agy", "--reply", "--timeout-ms", "1500", "--fallback-b64", fbB64},
+			strings.NewReader(`{"toolCall":{"name":"run_command","args":{"CommandLine":"echo ok"}}}`),
+			&out,
+		)
+		if out.Len() != 0 {
+			t.Fatalf("unknown session on live daemon got %q, want empty pass reply", out.String())
+		}
+
+		// Global deny rule still applies even on unknown/closed session!
+		out.Reset()
+		helper.RunHook(
+			[]string{sock, "PreToolUse", "--agent", "agy", "--reply", "--timeout-ms", "1500", "--fallback-b64", fbB64},
+			strings.NewReader(`{"toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /"}}}`),
+			&out,
+		)
+		if !strings.Contains(out.String(), `"decision":"deny"`) || strings.Contains(out.String(), "fallback") {
+			t.Fatalf("global deny on unknown session got %q, want policy deny", out.String())
+		}
+	})
+}
+
+func TestLaunchGateCompletenessHelperProbeAndOneShot(t *testing.T) {
+	entry, ok := agentreg.Lookup("agy")
+	if !ok {
+		t.Fatal("agy driver not registered")
+	}
+
+	d := New(&config.Config{NodeID: "node"}, nil)
+	d.dir = t.TempDir()
+	proj := t.TempDir()
+	if err := policy.SaveRules(d.dir, []policy.Rule{
+		{ID: "deny-rm", Enabled: true, Action: policy.ActionDeny, Agents: []string{"agy"}, Tool: "Bash", Pattern: "rm *"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	home := t.TempDir()
+	launch := &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}
+
+	// 1. Missing hookCommand (listener not active) MUST fail closed!
+	if err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err == nil {
+		t.Fatal("expected fail-closed error when d.hookCommand is empty under active deny rules")
+	}
+
+	// 2. Old / incompatible hookBinary (does not print pretool-v1 on --probe-pretool) MUST fail closed!
+	oldBin := filepath.Join(t.TempDir(), "old-mako-core")
+	if err := os.WriteFile(oldBin, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	runDir, err := os.MkdirTemp("/tmp", "mako-gate-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(runDir) })
+	d.hookBinary = oldBin
+	d.listenHooks(t.Context(), runDir)
+	if err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err == nil || !strings.Contains(err.Error(), "PreTool") {
+		t.Fatalf("old hook binary error = %v, want PreTool capability rejection", err)
+	}
+
+	// 3. Compatible hookBinary (responds pretool-v1 to --probe-pretool) succeeds!
+	goodBin := writeHookProgram(t)
+	d.hookBinary = goodBin
+	d.listenHooks(t.Context(), runDir)
+	if err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err != nil {
+		t.Fatalf("compatible hook binary failed launch gate: %v", err)
+	}
+
+	// 4. One-shot RunAgentPrompt refuses when hooks cannot be attached under active deny rules!
+	fakeAgy := filepath.Join(t.TempDir(), "agy")
+	if err := os.WriteFile(fakeAgy, []byte("#!/bin/sh\necho ok\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dNoHooks := New(&config.Config{
+		NodeID: "node",
+		Agents: map[string]agentspec.Agent{"agy": {Command: []string{fakeAgy}, Env: map[string]string{"HOME": t.TempDir()}}},
+	}, nil)
+	dNoHooks.dir = d.dir
+	if _, err := dNoHooks.runAgentPromptWith(t.Context(), &protocol.RunAgentPrompt{
+		Agent: "agy", Prompt: "hello", Project: proj,
+	}, oneShotOptions{skipTemplateGate: true}); err == nil {
+		t.Fatal("expected one-shot refusal when hooks are inactive under active deny policy")
+	}
+
+	// 5. One-shot RunAgentPrompt with active hooks + compatible helper registers ephemeral
+	//    MAKO_SESSION + hook token so PreToolUse is evaluated against workDir and cleaned up!
+	osHome := t.TempDir()
+	hookOutFile := filepath.Join(t.TempDir(), "hook.out")
+	fakeAgyWithHook := filepath.Join(t.TempDir(), "agy")
+	// Fake agy invokes the registered PreToolUse hook command from hooks.json with a denied `rm` call!
+	script := `#!/bin/sh
+if [ -z "$MAKO_SESSION" ]; then echo "missing MAKO_SESSION" >&2; exit 2; fi
+hook_cmd=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); e=[v for k,v in d.items() if k.startswith("mako-")][0]; print(e["PreToolUse"][0]["hooks"][0]["command"])' "$HOME/.gemini/config/hooks.json")
+printf '%s' '{"cwd":"` + proj + `","toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /tmp/x"}}}' | sh -c "$hook_cmd" > "` + hookOutFile + `"
+printf 'done\n'
+`
+	if err := os.WriteFile(fakeAgyWithHook, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	dOneShot := New(&config.Config{
+		NodeID: "node",
+		Agents: map[string]agentspec.Agent{"agy": {Command: []string{fakeAgyWithHook}, Env: map[string]string{"HOME": osHome}}},
+	}, nil)
+	dOneShot.dir = d.dir
+	dOneShot.hookBinary = goodBin
+	dOneShot.listenHooks(t.Context(), runDir)
+	res, err := dOneShot.runAgentPromptWith(t.Context(), &protocol.RunAgentPrompt{
+		Agent: "agy", Prompt: "hello", Project: proj,
+	}, oneShotOptions{skipTemplateGate: true})
+	if err != nil {
+		t.Fatalf("one-shot with active hooks failed: %v", err)
+	}
+	if res.GetOutput() != "done" {
+		t.Fatalf("one-shot output = %q, want done", res.GetOutput())
+	}
+	hookOut, err := os.ReadFile(hookOutFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(hookOut), `"decision":"deny"`) || strings.Contains(string(hookOut), "unavailable") {
+		t.Fatalf("one-shot PreToolUse output = %q, want daemon policy deny", string(hookOut))
+	}
+	// Ephemeral one-shot hook scope MUST be cleaned up after RunAgentPrompt returns.
+	dOneShot.oneShotHooksMu.Lock()
+	remaining := len(dOneShot.oneShotHooks)
+	dOneShot.oneShotHooksMu.Unlock()
+	if remaining != 0 {
+		t.Fatalf("expected 0 remaining oneShotHooks after return, got %d", remaining)
+	}
+}
+
+func TestAgyFirstTurnStopErrorBeforeTranscriptAndSSHEnrichment(t *testing.T) {
+	home := t.TempDir()
+	proj := t.TempDir()
+	d := New(&config.Config{
+		NodeID: "node",
+		Agents: map[string]agentspec.Agent{
+			"agy": {Env: map[string]string{"HOME": home, "SSH_TTY": "/dev/pts/7"}},
+		},
+	}, nil)
+	d.dir = t.TempDir()
+	s, err := session.Start(session.Spec{
+		ID: "agy-turn1", NodeID: "node", Agent: "agy", Project: proj,
+		Command: []string{"/bin/sh", "-c", "sleep 30"}, Cols: 80, Rows: 24,
+		Env: map[string]string{"HOME": home},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	d.sessions.add(s)
+	d.trackConversation(s)
+	s.ReportStatus(protocol.AgentWorking, 1)
+
+	// Turn-1 Stop(ERROR) arrives with a valid conversationId whose transcript
+	// file does NOT exist yet (ConversationUnknown) and !pinnedElsewhere.
+	convID := "11111111-1111-1111-1111-111111111111"
+	stopPayload := `{"hook_event_name":"Stop","conversationId":"` + convID + `","terminationReason":"ERROR","error":"authentication expired; please sign in again"}`
+	hook(t, d, s, 2, stopPayload)
+
+	info := s.Info()
+	if info.GetStatus() != protocol.AgentIdle {
+		t.Fatalf("turn-1 Stop(ERROR) status = %v, want AgentIdle", info.GetStatus())
+	}
+	if info.GetAuthError() == nil || info.GetAuthError().GetKind() != protocol.AuthErrorOAuthExpired {
+		t.Fatalf("turn-1 Stop(ERROR) AuthError = %+v, want OAuthExpired", info.GetAuthError())
+	}
+	if !strings.Contains(info.GetAuthError().GetGuidance(), "SSH_TTY") {
+		t.Fatalf("expected SSH_TTY SignInDiagnoser enrichment from agent env, got %q", info.GetAuthError().GetGuidance())
+	}
+
+	// Also verify refreshActivity (conversation.go) enriches transcript AuthError with SignInDiagnoser.
+	s.ClearAuthError(3)
+	logPath := filepath.Join(home, ".gemini", "antigravity-cli", "brain", convID, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	logLine := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T01:00:00Z","content":"hi"}` + "\n" +
+		`{"step_index":1,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"ERROR","created_at":"2026-12-07T01:00:01Z","content":"authentication expired; please sign in again"}` + "\n"
+	if err := os.WriteFile(logPath, []byte(logLine), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.SetConversation(convID, logPath)
+	d.refreshActivity(s)
+	if authErr := s.Info().GetAuthError(); authErr == nil || !strings.Contains(authErr.GetGuidance(), "SSH_TTY") {
+		t.Fatalf("refreshActivity AuthError = %+v, want SSH_TTY SignInDiagnoser note", authErr)
+	}
+}
+
+func TestServePreToolHookRejectsInvalidURIAndDecoyAliasesAndFlushesOnClose(t *testing.T) {
+	d, s := policyDaemon(t, "agy",
+		policy.Rule{ID: "allow-read", Enabled: true, Action: policy.ActionAllow, Tool: "Read"},
+		policy.Rule{ID: "deny-env", Enabled: true, Action: policy.ActionDeny, Tool: "Edit", Pattern: "*.env*"},
+	)
+	proj := s.Info().GetProject()
+
+	// Invalid file:// host authority MUST fail closed (deny).
+	badURI := `{"hook_event_name":"PreToolUse","cwd":"` + proj + `","toolCall":{"name":"edit_file","args":{"TargetFile":"file://workspace/.env"}}}`
+	if r := hook(t, d, s, 1, badURI); r.Decision != protocol.DecisionDeny {
+		t.Fatalf("invalid URI host authority = %+v, want deny", r)
+	}
+
+	// Missing required subject (move with only 1 path, run_command empty) MUST fail closed.
+	badMove := `{"hook_event_name":"PreToolUse","cwd":"` + proj + `","toolCall":{"name":"move","args":{"SourcePath":"a.txt"}}}`
+	if r := hook(t, d, s, 2, badMove); r.Decision != protocol.DecisionDeny {
+		t.Fatalf("incomplete move = %+v, want deny", r)
+	}
+	badCmd := `{"hook_event_name":"PreToolUse","cwd":"` + proj + `","toolCall":{"name":"run_command","args":{}}}`
+	if r := hook(t, d, s, 3, badCmd); r.Decision != protocol.DecisionDeny {
+		t.Fatalf("empty run_command = %+v, want deny", r)
+	}
+
+	// Decoy alias TargetFile:"ok.txt" + Path:".env" MUST still be denied!
+	decoy := `{"hook_event_name":"PreToolUse","cwd":"` + proj + `","toolCall":{"name":"edit_file","args":{"TargetFile":"ok.txt","Path":".env"}}}`
+	if r := hook(t, d, s, 4, decoy); r.Decision != protocol.DecisionDeny {
+		t.Fatalf("decoy alias edit_file = %+v, want deny", r)
+	}
+
+	// High-frequency allow coalesced hits MUST flush summary on removeHookToken!
+	for i := 0; i < 4; i++ {
+		readPayload := `{"hook_event_name":"PreToolUse","cwd":"` + proj + `","toolCall":{"name":"read_file","args":{"Path":"` + filepath.Join(proj, "main.go") + `"}}}`
+		if r := hook(t, d, s, int64(10+i), readPayload); r.Decision != protocol.DecisionAllow {
+			t.Fatalf("read %d = %+v, want allow", i, r)
+		}
+	}
+	d.removeHookToken(s.ID())
+	audit, err := policy.LoadAudit(d.dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundFlush := false
+	for _, e := range audit {
+		if e.Action == policy.ActionAllow && e.RuleID == "allow-read" && strings.Contains(e.Detail, "+3 coalesced on session close") {
+			foundFlush = true
+		}
+	}
+	if !foundFlush {
+		t.Fatalf("expected flushed coalesced allow summary on session close, got audit: %+v", audit)
+	}
+}

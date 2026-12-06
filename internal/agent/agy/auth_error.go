@@ -24,9 +24,9 @@ const (
 
 var (
 	agyQuotaOrRateLimitRe = regexp.MustCompile(`(?i)\b(?:429|resource_exhausted|quota\s+exceeded|rate\s+limit|too\s+many\s+requests)\b`)
-	agyMCPPrefixRe        = regexp.MustCompile(`(?i)^\s*(?:mcp(?:\s+server|\s+tool|_tool)?[:\s-]|call_mcp_tool\b)`)
+	agyMCPMentionRe       = regexp.MustCompile(`(?i)(?:\bmcp\b|\bcall_mcp_tool\b)`)
 
-	agyOAuthExpiredRe = regexp.MustCompile(`(?i)(?:authentication\s+expired(?:\s*;\s*please\s+sign\s+in\s+again)?|not\s+signed\s+in\b|currently\s+not\s+signed\s+in|please\s+sign\s+in\s+again|oauth2:\s*"?invalid_grant"?|\binvalid_grant\b|keyringauth:\s*failed\s+to\s+load\s+stored\s+token|code\s+assist\s+auth\s+provider\s+is\s+not\s+initialized)`)
+	agyOAuthExpiredRe = regexp.MustCompile(`(?i)(?:authentication\s+expired(?:\s*;\s*please\s+sign\s+in\s+again)?|not\s+signed\s+in(?:\s+to\s+(?:antigravity|agy|google|code\s+assist)\b|\s*(?:$|[.!;,]))|please\s+sign\s+in\s+again|oauth2:\s*"?invalid_grant"?|\binvalid_grant\b|keyringauth:\s*failed\s+to\s+load\s+stored\s+token|code\s+assist\s+auth\s+provider\s+is\s+not\s+initialized)`)
 	agyProviderAuthRe = regexp.MustCompile(`(?i)(?:rpc\s+error:\s*code\s*=\s*unauthenticated\b|\b(?:code|status)\s*=\s*unauthenticated\b|\bunauthenticated\s*:|\bauthentication\s+(?:failed|required)\b)`)
 )
 
@@ -49,32 +49,36 @@ func agyAuthError(kind string) *protocol.AuthError {
 	}
 }
 
-// ClassifyAuthErrorText classifies a top-level agy error string into a
-// structured AuthError when it reflects host login expiry or provider
-// unauthenticated failures. Quota/rate-limit (429 / RESOURCE_EXHAUSTED) and
-// MCP server errors are explicitly excluded.
+// ClassifyAuthErrorText classifies a top-level agy error string line-by-line
+// into a structured AuthError when it reflects host login expiry or provider
+// unauthenticated failures. Lines mentioning quota/rate-limits (429 /
+// RESOURCE_EXHAUSTED) or MCP servers/tools are explicitly excluded.
 func ClassifyAuthErrorText(text string) *protocol.AuthError {
-	trimmed := strings.TrimSpace(text)
-	if trimmed == "" {
-		return nil
+	var providerMatch *protocol.AuthError
+	for line := range strings.Lines(text) {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" {
+			continue
+		}
+		if agyQuotaOrRateLimitRe.MatchString(trimmed) || agyMCPMentionRe.MatchString(trimmed) {
+			continue
+		}
+		if agyOAuthExpiredRe.MatchString(trimmed) {
+			return agyAuthError(protocol.AuthErrorOAuthExpired)
+		}
+		if providerMatch == nil && agyProviderAuthRe.MatchString(trimmed) {
+			providerMatch = agyAuthError(protocol.AuthErrorProviderAuth)
+		}
 	}
-	if agyQuotaOrRateLimitRe.MatchString(trimmed) || agyMCPPrefixRe.MatchString(trimmed) {
-		return nil
-	}
-	if agyOAuthExpiredRe.MatchString(trimmed) {
-		return agyAuthError(protocol.AuthErrorOAuthExpired)
-	}
-	if agyProviderAuthRe.MatchString(trimmed) {
-		return agyAuthError(protocol.AuthErrorProviderAuth)
-	}
-	return nil
+	return providerMatch
 }
 
 // AuthErrorEvent implements agent.LogAuthErrors for agy's transcript_full.jsonl.
-// Only top-level model/executor error steps (ERROR_MESSAGE, or PLANNER_RESPONSE
-// with status ERROR) produce an AuthError; USER_INPUT, GENERIC (tool outputs),
-// SYSTEM_MESSAGE, and CHECKPOINT steps are ignored. A subsequent non-error
-// PLANNER_RESPONSE reports Cleared: true so resolved auth errors clear.
+// Only structured error fields (ERROR_MESSAGE, or PLANNER_RESPONSE s.Error /
+// s.ErrorMessage when status == ERROR) produce an AuthError; model prose
+// (PLANNER_RESPONSE s.Content), USER_INPUT, GENERIC (tool outputs),
+// SYSTEM_MESSAGE, and CHECKPOINT steps are never scanned. A subsequent
+// non-error PLANNER_RESPONSE reports Cleared: true so resolved auth errors clear.
 func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 	if !bytes.Contains(line, []byte(`"ERROR_MESSAGE"`)) && !bytes.Contains(line, []byte(`"PLANNER_RESPONSE"`)) {
 		return agent.LogAuthEvent{}
@@ -101,7 +105,8 @@ func (*Agent) AuthErrorEvent(line []byte) agent.LogAuthEvent {
 		return agent.LogAuthEvent{}
 	case "PLANNER_RESPONSE":
 		if s.Status == "ERROR" {
-			for _, cand := range []string{s.Error, s.ErrorMessage, s.Content} {
+			// Never scan s.Content (model prose); classify only structured error fields.
+			for _, cand := range []string{s.Error, s.ErrorMessage} {
 				if authErr := ClassifyAuthErrorText(cand); authErr != nil {
 					return agent.LogAuthEvent{AuthError: authErr, At: s.Created}
 				}
@@ -122,35 +127,24 @@ func (*Agent) ClassifyOneShotError(stdout, stderr []byte) *protocol.AuthError {
 
 // ClassifyOneShotError inspects stdout/stderr from a failed (or exit-0
 // is_error=true) `agy --print` invocation and returns a fixed AuthError when
-// agy reported an authentication or sign-in failure.
+// agy reported an authentication or sign-in failure. Raw stdout prose and
+// JSON envelopes with is_error=false are never classified as auth errors.
 func ClassifyOneShotError(stdout, stderr []byte) *protocol.AuthError {
-	var env struct {
-		IsError  bool            `json:"is_error"`
-		Error    string          `json:"error"`
-		Result   json.RawMessage `json:"result"`
-		Response json.RawMessage `json:"response"`
-	}
-	if json.Unmarshal(bytes.TrimSpace(stdout), &env) == nil {
-		if env.IsError || strings.TrimSpace(env.Error) != "" {
+	trimmedOut := bytes.TrimSpace(stdout)
+	if len(trimmedOut) > 0 && trimmedOut[0] == '{' {
+		var env struct {
+			IsError bool   `json:"is_error"`
+			Error   string `json:"error"`
+		}
+		if json.Unmarshal(trimmedOut, &env) == nil {
+			if !env.IsError {
+				return nil
+			}
 			if authErr := ClassifyAuthErrorText(env.Error); authErr != nil {
 				return authErr
 			}
-			for _, raw := range []json.RawMessage{env.Result, env.Response} {
-				var s string
-				if json.Unmarshal(raw, &s) == nil {
-					if authErr := ClassifyAuthErrorText(s); authErr != nil {
-						return authErr
-					}
-				}
-			}
-			if authErr := ClassifyAuthErrorText(string(stderr)); authErr != nil {
-				return authErr
-			}
-			return nil
+			return ClassifyAuthErrorText(string(stderr))
 		}
 	}
-	if authErr := ClassifyAuthErrorText(string(stderr)); authErr != nil {
-		return authErr
-	}
-	return ClassifyAuthErrorText(string(stdout))
+	return ClassifyAuthErrorText(string(stderr))
 }

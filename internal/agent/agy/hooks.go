@@ -235,9 +235,9 @@ func hookEntry(hook string) map[string]any {
 	fallbackB64 := base64.RawURLEncoding.EncodeToString(preToolDenyReply(defaultPreToolFallbackReason))
 	entry := map[string]any{}
 	for _, e := range hookEvents {
-		cmd := hook + " " + e.Name
+		cmd := hook + " " + e.Name + " --agent agy"
 		if e.Name == "PreToolUse" {
-			cmd = fmt.Sprintf("%s %s --reply --timeout-ms %d --fallback-b64 %s",
+			cmd = fmt.Sprintf("%s %s --agent agy --reply --timeout-ms %d --fallback-b64 %s",
 				hook, e.Name, preToolClientTimeoutMs, fallbackB64)
 		}
 		h := handler{Type: "command", Command: cmd, Timeout: e.Timeout}

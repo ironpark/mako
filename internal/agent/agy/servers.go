@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -13,6 +14,8 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/sys/homefs"
 )
+
+const maxMCPConfigRead = 1 << 20
 
 // agy reads MCP servers from its global mcp_config.json, not from a CLI flag.
 // Mako merges its servers there while keeping the user's own entries intact.
@@ -110,15 +113,20 @@ func (*Agent) FormatMCPServers(l *agent.Launch, servers []agent.Server) (map[str
 // mcp_config.json at path by applying removeIfHashMatches (only removing an
 // entry when its current compact JSON SHA-256 still matches the recorded hash,
 // preserving user-authored and user-edited entries) and upserting upsert.
-// Safely handles missing files, 0-byte files, UTF-8 BOMs, and JSON null values.
-func (*Agent) ApplyMCPConfigDiff(path string, upsert map[string]json.RawMessage, removeIfHashMatches map[string]string) error {
-	return applyMCPConfigDiff(path, upsert, removeIfHashMatches)
+// Pre-existing user-authored entries (not matched by ownedHashes) are never
+// claimed as Mako-owned: identical entries are allowed without claiming
+// ownership, while differing entries return a clear conflict error before
+// mutating disk. Safely handles missing files, 0-byte files, UTF-8 BOMs,
+// JSON null values, non-regular files, and enforces 0600 mode when Mako
+// entries are present.
+func (*Agent) ApplyMCPConfigDiff(path string, upsert map[string]json.RawMessage, ownedHashes map[string]string, removeIfHashMatches map[string]string) (map[string]string, error) {
+	return applyMCPConfigDiff(path, upsert, ownedHashes, removeIfHashMatches)
 }
 
 // WithServers merges servers into agy's mcp_config.json and passes per-session
 // built-in MCP credentials through l.Env. When called standalone (outside the
-// daemon's sharedMCPLeaseManager), the returned cleanup removes only entries
-// whose on-disk hash still matches what this call wrote.
+// daemon's sharedMCPLeaseManager), the returned cleanup removes only Mako-owned
+// entries whose on-disk hash still matches what this call wrote.
 func (a *Agent) WithServers(l *agent.Launch, servers []agent.Server, _, _ string) (func(), error) {
 	var env map[string]string
 	if l != nil {
@@ -135,22 +143,30 @@ func (a *Agent) WithServers(l *agent.Launch, servers []agent.Server, _, _ string
 	if len(entries) == 0 {
 		return func() {}, nil
 	}
-	if err := applyMCPConfigDiff(path, entries, nil); err != nil {
+	owned, err := applyMCPConfigDiff(path, entries, nil, nil)
+	if err != nil {
 		return nil, err
 	}
 	if hasLoopbackHTTP {
 		agent.EnsureLocalProxyBypass(l)
 	}
-	hashes := make(map[string]string, len(entries))
-	for id, raw := range entries {
-		hashes[id] = hashCompactJSON(raw)
-	}
 	return sync.OnceFunc(func() {
-		_ = applyMCPConfigDiff(path, nil, hashes)
+		if len(owned) > 0 {
+			_, _ = applyMCPConfigDiff(path, nil, nil, owned)
+		}
 	}), nil
 }
 
 func hashCompactJSON(raw []byte) string {
+	var v any
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	if err := dec.Decode(&v); err == nil {
+		if canonical, err := json.Marshal(v); err == nil {
+			sum := sha256.Sum256(canonical)
+			return hex.EncodeToString(sum[:])
+		}
+	}
 	var buf bytes.Buffer
 	if json.Compact(&buf, raw) == nil {
 		sum := sha256.Sum256(buf.Bytes())
@@ -160,12 +176,50 @@ func hashCompactJSON(raw []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func applyMCPConfigDiff(path string, upsert map[string]json.RawMessage, removeIfHashMatches map[string]string) error {
+// readBoundedMCPConfig reads a regular mcp_config.json file confined under
+// homefs without blocking on FIFOs/devices and bounded to limit bytes.
+func readBoundedMCPConfig(path string, limit int64) ([]byte, os.FileMode, error) {
+	if err := homefs.CheckConfined(path); err != nil {
+		return nil, 0, err
+	}
+	fi, err := homefs.Stat(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("%s: not a regular file", path)
+	}
+	if fi.Size() > limit {
+		return nil, 0, fmt.Errorf("%s: exceeds maximum size of %d bytes", path, limit)
+	}
+	f, err := homefs.Open(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer f.Close()
+	fi, err = f.Stat()
+	if err != nil {
+		return nil, 0, err
+	}
+	if !fi.Mode().IsRegular() {
+		return nil, 0, fmt.Errorf("%s: not a regular file", path)
+	}
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return nil, 0, err
+	}
+	if int64(len(data)) > limit {
+		return nil, 0, fmt.Errorf("%s: exceeds maximum size of %d bytes", path, limit)
+	}
+	return data, fi.Mode().Perm(), nil
+}
+
+func applyMCPConfigDiff(path string, upsert map[string]json.RawMessage, ownedHashes map[string]string, removeIfHashMatches map[string]string) (map[string]string, error) {
 	mcpMu.Lock()
 	defer mcpMu.Unlock()
 
 	doc := map[string]json.RawMessage{}
-	body, err := homefs.ReadFile(path)
+	body, filePerm, err := readBoundedMCPConfig(path, maxMCPConfigRead)
 	fileExisted := false
 	wasNullOrEmpty := false
 	switch {
@@ -177,7 +231,7 @@ func applyMCPConfigDiff(path string, upsert map[string]json.RawMessage, removeIf
 			wasNullOrEmpty = true
 		default:
 			if err := json.Unmarshal(trimmed, &doc); err != nil {
-				return fmt.Errorf("parse %s: %w", path, err) // user's file; refuse to overwrite
+				return nil, fmt.Errorf("parse %s: %w", path, err) // user's file; refuse to overwrite
 			}
 			if doc == nil {
 				doc = map[string]json.RawMessage{}
@@ -186,25 +240,55 @@ func applyMCPConfigDiff(path string, upsert map[string]json.RawMessage, removeIf
 		}
 	case os.IsNotExist(err):
 		if len(upsert) == 0 {
-			return nil
+			return map[string]string{}, nil
 		}
 	default:
-		return err
+		return nil, err
 	}
 
 	mcpServers := map[string]json.RawMessage{}
 	if raw := bytes.TrimSpace(doc["mcpServers"]); len(raw) > 0 && !bytes.Equal(raw, []byte("null")) {
 		if err := json.Unmarshal(raw, &mcpServers); err != nil {
-			return fmt.Errorf("parse mcpServers in %s: %w", path, err)
+			return nil, fmt.Errorf("parse mcpServers in %s: %w", path, err)
 		}
 		if mcpServers == nil {
 			mcpServers = map[string]json.RawMessage{}
 		}
 	}
 
+	// Validate all upserts against pre-existing unowned user entries BEFORE
+	// mutating mcpServers or writing to disk.
+	type preparedEntry struct {
+		encoded []byte
+		hash    string
+	}
+	prepared := make(map[string]preparedEntry, len(upsert))
+	owned := make(map[string]string, len(upsert))
+	for id, raw := range upsert {
+		var compact bytes.Buffer
+		if err := json.Compact(&compact, raw); err != nil {
+			return nil, err
+		}
+		encoded := compact.Bytes()
+		wantHash := hashCompactJSON(encoded)
+		if prev, exists := mcpServers[id]; exists {
+			prevHash := hashCompactJSON(prev)
+			if ownedHash := ownedHashes[id]; ownedHash != "" && ownedHash == prevHash {
+				owned[id] = wantHash
+			} else if prevHash != wantHash {
+				return nil, fmt.Errorf("cannot configure MCP server %q in %s: conflicts with an existing user-authored entry; rename or remove the user entry or isolate HOME", id, path)
+			}
+			// Else: pre-existing user entry matches verbatim — allow without
+			// marking it Mako-owned so release never deletes it.
+		} else {
+			owned[id] = wantHash
+		}
+		prepared[id] = preparedEntry{encoded: encoded, hash: wantHash}
+	}
+
 	changed := false
 	for id, wantHash := range removeIfHashMatches {
-		if _, replacing := upsert[id]; replacing {
+		if _, replacing := prepared[id]; replacing {
 			continue
 		}
 		prev, ok := mcpServers[id]
@@ -216,38 +300,40 @@ func applyMCPConfigDiff(path string, upsert map[string]json.RawMessage, removeIf
 			changed = true
 		}
 	}
-	for id, raw := range upsert {
-		var compact bytes.Buffer
-		if err := json.Compact(&compact, raw); err != nil {
-			return err
-		}
-		encoded := compact.Bytes()
-		var was bytes.Buffer
-		if prev, ok := mcpServers[id]; ok && json.Compact(&was, prev) == nil && bytes.Equal(was.Bytes(), encoded) {
+	for id, entry := range prepared {
+		if prev, ok := mcpServers[id]; ok && hashCompactJSON(prev) == entry.hash {
 			continue
 		}
-		mcpServers[id] = append(json.RawMessage(nil), encoded...)
+		mcpServers[id] = append(json.RawMessage(nil), entry.encoded...)
 		changed = true
 	}
 
 	if !changed && fileExisted && !wasNullOrEmpty {
-		return nil
+		if len(upsert) > 0 && filePerm != 0o600 {
+			if err := homefs.Chmod(path, 0o600); err != nil {
+				return nil, err
+			}
+		}
+		return owned, nil
 	}
 	if !changed && !fileExisted && len(mcpServers) == 0 {
-		return nil
+		return owned, nil
 	}
 
 	encodedServers, err := json.Marshal(mcpServers)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	doc["mcpServers"] = encodedServers
 	out, err := json.MarshalIndent(doc, "", "  ")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := homefs.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
+		return nil, err
 	}
-	return homefs.Write(path, append(out, '\n'))
+	if err := homefs.Write(path, append(out, '\n')); err != nil {
+		return nil, err
+	}
+	return owned, nil
 }

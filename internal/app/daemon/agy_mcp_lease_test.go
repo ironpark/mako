@@ -63,7 +63,7 @@ func TestAgyMCPLeaseLifecycleRefreshConflictAndReattachGC(t *testing.T) {
 
 	// 1. Acquire lease for s1 with {mako, srv-a}.
 	l1 := &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home1}}
-	clean1, err := lm.acquire(leased, runDir, "s1", "agy", l1, []agent.Server{makoSrv, srvA})
+	gen1, clean1, err := lm.acquire(leased, runDir, "s1", "agy", l1, []agent.Server{makoSrv, srvA})
 	if err != nil {
 		t.Fatalf("acquire s1: %v", err)
 	}
@@ -74,29 +74,29 @@ func TestAgyMCPLeaseLifecycleRefreshConflictAndReattachGC(t *testing.T) {
 
 	// 2. Repeated refresh for s1 is idempotent (no lease leak).
 	for i := 0; i < 3; i++ {
-		if err := lm.replaceOnRefresh(leased, runDir, "s1", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home1}}, []agent.Server{makoSrv, srvA}); err != nil {
+		if err := lm.replaceOnRefresh(leased, runDir, "s1", "agy", gen1, &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home1}}, []agent.Server{makoSrv, srvA}); err != nil {
 			t.Fatalf("refresh %d: %v", i, err)
 		}
 	}
 
 	// 3. Conflicting server spec on same HOME is rejected BEFORE spawn!
 	lConflict := &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home1}}
-	if _, err := lm.acquire(leased, runDir, "s-conflict", "agy", lConflict, []agent.Server{makoSrv, srvAConflict}); err == nil || !strings.Contains(err.Error(), "distinct HOME") {
+	if _, _, err := lm.acquire(leased, runDir, "s-conflict", "agy", lConflict, []agent.Server{makoSrv, srvAConflict}); err == nil || !strings.Contains(err.Error(), "distinct HOME") {
 		t.Fatalf("conflicting server spec error = %v, want explicit HOME isolation error", err)
 	}
 
 	// 4. Inseparable server set (extra or missing server) on same HOME is rejected BEFORE spawn!
 	lDiffSet := &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home1}}
-	if _, err := lm.acquire(leased, runDir, "s-diffset", "agy", lDiffSet, []agent.Server{makoSrv, srvA, srvB}); err == nil || !strings.Contains(err.Error(), "distinct HOME") {
+	if _, _, err := lm.acquire(leased, runDir, "s-diffset", "agy", lDiffSet, []agent.Server{makoSrv, srvA, srvB}); err == nil || !strings.Contains(err.Error(), "distinct HOME") {
 		t.Fatalf("inseparable server set error = %v, want explicit HOME isolation error", err)
 	}
-	if _, err := lm.acquire(leased, runDir, "s-subset", "agy", lDiffSet, []agent.Server{makoSrv}); err == nil || !strings.Contains(err.Error(), "distinct HOME") {
+	if _, _, err := lm.acquire(leased, runDir, "s-subset", "agy", lDiffSet, []agent.Server{makoSrv}); err == nil || !strings.Contains(err.Error(), "distinct HOME") {
 		t.Fatalf("subset server set error = %v, want explicit HOME isolation error", err)
 	}
 
 	// 5. Distinct HOME with a different server set succeeds independently!
 	lOtherHome := &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home2}}
-	cleanOther, err := lm.acquire(leased, runDir, "s-home2", "agy", lOtherHome, []agent.Server{srvB})
+	_, cleanOther, err := lm.acquire(leased, runDir, "s-home2", "agy", lOtherHome, []agent.Server{srvB})
 	if err != nil {
 		t.Fatalf("distinct HOME acquire: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestAgyMCPLeaseLifecycleRefreshConflictAndReattachGC(t *testing.T) {
 
 	// 6. Compatible second session s2 sharing home1 succeeds; closing s1 keeps entries alive until s2 closes.
 	l2 := &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home1}}
-	clean2, err := lm.acquire(leased, runDir, "s2", "agy", l2, []agent.Server{makoSrv, srvA})
+	_, clean2, err := lm.acquire(leased, runDir, "s2", "agy", l2, []agent.Server{makoSrv, srvA})
 	if err != nil {
 		t.Fatalf("compatible s2 acquire: %v", err)
 	}
@@ -137,10 +137,10 @@ func TestAgyMCPLeaseSurvivesDaemonRestartAndPreservesUserEdits(t *testing.T) {
 	srvDead := agent.Server{ID: "dead-srv", URL: "https://dead.example/mcp", BearerToken: "tok-dead"}
 	srvEdited := agent.Server{ID: "edited-srv", URL: "https://orig.example/mcp"}
 
-	if _, err := gen1.acquire(leased, runDir, "live-1", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": homeLive}}, []agent.Server{srvLive}); err != nil {
+	if _, _, err := gen1.acquire(leased, runDir, "live-1", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": homeLive}}, []agent.Server{srvLive}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := gen1.acquire(leased, runDir, "dead-1", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": homeDead}}, []agent.Server{srvDead, srvEdited}); err != nil {
+	if _, _, err := gen1.acquire(leased, runDir, "dead-1", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": homeDead}}, []agent.Server{srvDead, srvEdited}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -158,7 +158,7 @@ func TestAgyMCPLeaseSurvivesDaemonRestartAndPreservesUserEdits(t *testing.T) {
 	// Stage 4: gc keeping only {"live-1": true}.
 	var gen2 sharedMCPLeaseManager
 	gen2.load(runDir)
-	releaseLive := gen2.restoreSession(runDir, "live-1", []string{"agy"})
+	_, releaseLive := gen2.restoreSession(runDir, "live-1")
 	gen2.gc(runDir, map[string]bool{"live-1": true})
 
 	// Surviving live-1's entry MUST remain intact!
@@ -183,4 +183,173 @@ func TestAgyMCPLeaseSurvivesDaemonRestartAndPreservesUserEdits(t *testing.T) {
 	if s := readMCPServersMap(t, cfgLive); s["mako"] != nil {
 		t.Fatalf("reattached live-1 exit did not clean up mako entry: %+v", s)
 	}
+}
+
+func TestAgyMCPLeaseEmptySetCanonicalPathAtomicRefreshAndHardening(t *testing.T) {
+	leased := agyLeasedDriver(t)
+	srvA := agent.Server{ID: "srv-a", URL: "https://a.example/mcp", BearerToken: "super-secret-bearer-token-1"}
+	srvARotated := agent.Server{ID: "srv-a", URL: "https://a.example/mcp", BearerToken: "super-secret-bearer-token-2"}
+
+	t.Run("empty_set_lease_blocks_second_session_from_injecting_servers", func(t *testing.T) {
+		runDir := t.TempDir()
+		home := t.TempDir()
+		var lm sharedMCPLeaseManager
+
+		_, cleanEmpty, err := lm.acquire(leased, runDir, "s-empty", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, nil)
+		if err != nil {
+			t.Fatalf("acquire 0-server lease: %v", err)
+		}
+		defer cleanEmpty()
+
+		// Compatible second 0-server session succeeds.
+		_, cleanEmpty2, err := lm.acquire(leased, runDir, "s-empty-2", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, nil)
+		if err != nil {
+			t.Fatalf("second 0-server lease should be compatible: %v", err)
+		}
+		cleanEmpty2()
+
+		// Non-empty session on same HOME MUST be rejected while s-empty holds its 0-server lease!
+		if _, _, err := lm.acquire(leased, runDir, "s-inject", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, []agent.Server{srvA}); err == nil {
+			t.Fatal("expected conflict error when injecting servers onto a HOME with an active 0-server lease")
+		}
+	})
+
+	t.Run("canonical_path_matches_symlink_before_config_dir_exists", func(t *testing.T) {
+		runDir := t.TempDir()
+		realHome := t.TempDir()
+		linkParent := t.TempDir()
+		symHome := filepath.Join(linkParent, "home-link")
+		if err := os.Symlink(realHome, symHome); err != nil {
+			t.Skip("symlinks unavailable:", err)
+		}
+		// Neither realHome/.gemini/config nor symHome/.gemini/config exists yet!
+		p1 := canonicalConfigPath(filepath.Join(realHome, ".gemini", "config", "mcp_config.json"))
+		p2 := canonicalConfigPath(filepath.Join(symHome, ".gemini", "config", "mcp_config.json"))
+		if p1 != p2 {
+			t.Fatalf("canonicalConfigPath mismatch before mkdir: %q != %q", p1, p2)
+		}
+
+		var lm sharedMCPLeaseManager
+		_, clean1, err := lm.acquire(leased, runDir, "s-real", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": realHome}}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer clean1()
+		// Symlinked HOME MUST collide with realHome's 0-server lease even before .gemini/config exists!
+		if _, _, err := lm.acquire(leased, runDir, "s-sym", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": symHome}}, []agent.Server{srvA}); err == nil {
+			t.Fatal("expected conflict between symlinked HOME and real HOME before .gemini/config exists")
+		}
+	})
+
+	t.Run("atomic_group_refresh_and_generation_guard", func(t *testing.T) {
+		runDir := t.TempDir()
+		home := t.TempDir()
+		cfgPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		canonPath := canonicalConfigPath(cfgPath)
+		var lm sharedMCPLeaseManager
+
+		gen1, clean1, err := lm.acquire(leased, runDir, "s1", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, []agent.Server{srvA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		gen2, clean2, err := lm.acquire(leased, runDir, "s2", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, []agent.Server{srvA})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Rotate srv-a BearerToken across BOTH active sessions sharing canonPath atomically!
+		rotEntries, _, err := leased.FormatMCPServers(nil, []agent.Server{srvARotated})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lm.refreshGroup(leased, runDir, canonPath, []mcpLeaseRefreshUpdate{
+			{SessionID: "s1", Agent: "agy", Gen: gen1, ConfigPath: cfgPath, Entries: rotEntries},
+			{SessionID: "s2", Agent: "agy", Gen: gen2, ConfigPath: cfgPath, Entries: rotEntries},
+		}); err != nil {
+			t.Fatalf("atomic group refresh failed: %v", err)
+		}
+		raw, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "super-secret-bearer-token-2") {
+			t.Fatalf("mcp_config.json did not rotate token: %s", raw)
+		}
+
+		// Close s1; a late async refresh with s1's old generation MUST NOT resurrect s1's lease!
+		clean1()
+		if err := lm.refreshGroup(leased, runDir, canonPath, []mcpLeaseRefreshUpdate{
+			{SessionID: "s1", Agent: "agy", Gen: gen1, ConfigPath: cfgPath, Entries: rotEntries},
+		}); err != nil {
+			t.Fatalf("late refresh for closed s1 returned error: %v", err)
+		}
+		lm.mu.Lock()
+		_, resurrected := lm.leases["s1"]
+		lm.mu.Unlock()
+		if resurrected {
+			t.Fatal("late async refresh resurrected closed session s1's lease!")
+		}
+		clean2()
+	})
+
+	t.Run("hashes_only_disk_store_and_pending_cleanup_retained_on_error", func(t *testing.T) {
+		runDir := t.TempDir()
+		home := t.TempDir()
+		cfgPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		var lm sharedMCPLeaseManager
+
+		_, clean1, err := lm.acquire(leased, runDir, "s-secret", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, []agent.Server{srvA})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		// Lease store on disk MUST be 0600 and MUST NOT contain raw Bearer tokens or headers!
+		storePath := leaseStorePath(runDir)
+		fi, err := os.Stat(storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if fi.Mode().Perm() != 0o600 {
+			t.Fatalf("agy-mcp-leases.json mode = %o, want 0600", fi.Mode().Perm())
+		}
+		storeBytes, err := os.ReadFile(storePath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(storeBytes), "super-secret-bearer-token-1") || strings.Contains(string(storeBytes), "Authorization") {
+			t.Fatalf("agy-mcp-leases.json leaked raw secret/header: %s", storeBytes)
+		}
+
+		// Make config dir read-only so removal errors during release -> cleanup intent MUST be retained!
+		cfgDir := filepath.Dir(cfgPath)
+		if err := os.Chmod(cfgDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(cfgDir, 0o700) })
+
+		clean1()
+
+		lm.mu.Lock()
+		rec, kept := lm.leases["s-secret"]
+		lm.mu.Unlock()
+		if !kept || !rec.PendingCleanup || len(rec.OwnedHashes) == 0 {
+			t.Fatalf("expected PendingCleanup intent retained after removal error, got kept=%v rec=%+v", kept, rec)
+		}
+
+		// Restore permissions and run Stage 4 GC -> pending cleanup completes and removes entry!
+		if err := os.Chmod(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		var gen2 sharedMCPLeaseManager
+		gen2.load(runDir)
+		gen2.gc(runDir, nil)
+
+		servers := readMCPServersMap(t, cfgPath)
+		if servers["srv-a"] != nil {
+			t.Fatalf("GC did not complete retained PendingCleanup removal: %+v", servers)
+		}
+		if _, err := os.Stat(storePath); !os.IsNotExist(err) {
+			t.Fatalf("expected empty lease store removed after GC, stat err = %v", err)
+		}
+	})
 }

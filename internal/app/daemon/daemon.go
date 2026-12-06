@@ -196,11 +196,13 @@ type Daemon struct {
 	hookBinary        string // the program agents run as their hook; see HookMain
 	hookCommand       string // the shell command agents run as their hook; "" for none
 	// hookTokens holds each session's 256-bit random hook token; see hookToken.
-	hookTokens   sessionTokens
-	hookRun      string                 // the folder of the hook socket and the sessions' token files; "" before it listens
-	hookRefusals hookRefusals           // the hook connections refused, logged now and then
-	preToolAudit *policy.AllowCoalescer // coalesces high-frequency PreTool ActionAllow audit writes
-	mcpLeases    sharedMCPLeaseManager  // per-session leases for shared MCP configs (e.g. agy mcp_config.json)
+	hookTokens     sessionTokens
+	hookRun        string                      // the folder of the hook socket and the sessions' token files; "" before it listens
+	hookRefusals   hookRefusals                // the hook connections refused, logged now and then
+	oneShotHooksMu sync.Mutex                  // guards oneShotHooks
+	oneShotHooks   map[string]oneShotHookScope // ephemeral PreTool hook scopes for active RunAgentPrompt runs
+	preToolAudit   *policy.AllowCoalescer      // coalesces high-frequency PreTool ActionAllow audit writes
+	mcpLeases      sharedMCPLeaseManager       // per-session leases for shared MCP configs (e.g. agy mcp_config.json)
 	// statusCommand is the one Claude runs as its status line, which
 	// reports the account's limits; "" for none.
 	statusCommand string

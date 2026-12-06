@@ -107,6 +107,22 @@ type allowCoalesceKey struct {
 type allowCoalesceState struct {
 	lastLogged time.Time
 	suppressed int
+	ruleName   string
+	agent      string
+	lastTool   string
+	lastDetail string
+}
+
+// SuppressedSummary reports coalesced ActionAllow hits pending flush when a
+// session closes before the coalesce window elapses.
+type SuppressedSummary struct {
+	Session    string
+	RuleID     string
+	RuleName   string
+	Agent      string
+	Tool       string
+	Detail     string
+	Suppressed int
 }
 
 // AllowCoalescer coalesces high-frequency PreTool ActionAllow audit writes per
@@ -135,6 +151,12 @@ func NewAllowCoalescer(window time.Duration) *AllowCoalescer {
 // elapsed (with suppressed reporting how many matches were coalesced since the
 // previous audit write).
 func (c *AllowCoalescer) Record(sessionID, ruleID string, now time.Time) (logNow bool, suppressed int) {
+	return c.RecordMeta(sessionID, ruleID, "", "", "", "", now)
+}
+
+// RecordMeta records an ActionAllow match along with rule/tool metadata so
+// DropSession can flush any suppressed hit summary when the session ends.
+func (c *AllowCoalescer) RecordMeta(sessionID, ruleID, ruleName, agentName, tool, detail string, now time.Time) (logNow bool, suppressed int) {
 	if c == nil {
 		return true, 0
 	}
@@ -149,8 +171,26 @@ func (c *AllowCoalescer) Record(sessionID, ruleID string, now time.Time) (logNow
 	}
 	st, ok := c.entries[key]
 	if !ok {
-		c.entries[key] = &allowCoalesceState{lastLogged: now}
+		c.entries[key] = &allowCoalesceState{
+			lastLogged: now,
+			ruleName:   ruleName,
+			agent:      agentName,
+			lastTool:   tool,
+			lastDetail: detail,
+		}
 		return true, 0
+	}
+	if ruleName != "" {
+		st.ruleName = ruleName
+	}
+	if agentName != "" {
+		st.agent = agentName
+	}
+	if tool != "" {
+		st.lastTool = tool
+	}
+	if detail != "" {
+		st.lastDetail = detail
 	}
 	if now.Sub(st.lastLogged) < c.window {
 		st.suppressed++
@@ -162,16 +202,40 @@ func (c *AllowCoalescer) Record(sessionID, ruleID string, now time.Time) (logNow
 	return true, sup
 }
 
-// DropSession removes coalescing state for a closed session.
-func (c *AllowCoalescer) DropSession(sessionID string) {
+// DropSession removes coalescing state for a closed session and returns any
+// pending suppressed summaries so callers can flush them to the audit log.
+func (c *AllowCoalescer) DropSession(sessionID string) []SuppressedSummary {
 	if c == nil || sessionID == "" {
-		return
+		return nil
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	for k := range c.entries {
-		if k.sessionID == sessionID {
-			delete(c.entries, k)
+	var flushed []SuppressedSummary
+	for k, st := range c.entries {
+		if k.sessionID != sessionID {
+			continue
 		}
+		if st.suppressed > 0 {
+			flushed = append(flushed, SuppressedSummary{
+				Session:    k.sessionID,
+				RuleID:     k.ruleID,
+				RuleName:   st.ruleName,
+				Agent:      st.agent,
+				Tool:       st.lastTool,
+				Detail:     st.lastDetail,
+				Suppressed: st.suppressed,
+			})
+		}
+		delete(c.entries, k)
 	}
+	slices.SortFunc(flushed, func(a, b SuppressedSummary) int {
+		if a.RuleID < b.RuleID {
+			return -1
+		}
+		if a.RuleID > b.RuleID {
+			return 1
+		}
+		return 0
+	})
+	return flushed
 }

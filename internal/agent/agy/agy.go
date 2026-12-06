@@ -22,6 +22,7 @@ var (
 	_ agent.SidecarInstaller       = (*Agent)(nil)
 	_ agent.YoloArgsDetector       = (*Agent)(nil)
 	_ agent.PreToolHooks           = (*Agent)(nil)
+	_ agent.PreToolValidator       = (*Agent)(nil)
 	_ agent.LogAuthErrors          = (*Agent)(nil)
 	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 )
