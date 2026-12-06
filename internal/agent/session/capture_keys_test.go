@@ -194,8 +194,10 @@ func TestParseAndEncodeKittyMode(t *testing.T) {
 		want5  string
 		want31 string
 	}{
-		{token: "Alt+x", want5: "\x1b[120;3u", want31: "\x1b[120;3;120u"},
-		{token: "Alt+A", want5: "\x1b[97:65;4u", want31: "\x1b[97:65;4;65u"},
+		// Alt is the modifier on every platform: no associated text, also
+		// where libghostty (macOS) would name it.
+		{token: "Alt+x", want5: "\x1b[120;3u", want31: "\x1b[120;3u"},
+		{token: "Alt+A", want5: "\x1b[97:65;4u", want31: "\x1b[97:65;4u"},
 		{token: "Ctrl+A", want5: "\x1b[97;5u", want31: "\x1b[97;5u"},
 		{token: "Ctrl+C", want5: "\x1b[99;5u", want31: "\x1b[99;5u"},
 		{token: "Ctrl+]", want5: "\x1b[93;5u", want31: "\x1b[93;5u"},
@@ -227,6 +229,26 @@ func TestParseAndEncodeKittyMode(t *testing.T) {
 				t.Errorf("kitty31 %q = %q, want %q", tc.token, b31.String(), tc.want31)
 			}
 		})
+	}
+}
+
+// The macOS encoding of an Alt chord is cut down to the one every other
+// platform gives; this runs the cut on the platforms that never produce it.
+func TestDropKittyAssociatedText(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"\x1b[120;3;120u", "\x1b[120;3u"},
+		{"\x1b[97:65;4;65u", "\x1b[97:65;4u"},
+		{"\x1b[120;3:1;120u", "\x1b[120;3:1u"},
+		{"\x1b[120;3u", "\x1b[120;3u"},
+		{"\x1b[97u", "\x1b[97u"},
+		{"\x1b[27;3;120~", "\x1b[27;3;120~"},
+		{"\x1bx", "\x1bx"},
+		{"x", "x"},
+		{"", ""},
+	} {
+		if got := string(dropKittyAssociatedText([]byte(tc.in))); got != tc.want {
+			t.Errorf("dropKittyAssociatedText(%q) = %q, want %q", tc.in, got, tc.want)
+		}
 	}
 }
 

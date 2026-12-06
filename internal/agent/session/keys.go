@@ -343,6 +343,14 @@ func encodeKeyToken(dst *bytes.Buffer, term *gostty.Terminal, ev input.KeyEvent,
 		dst.WriteByte(0x00)
 		return nil
 	}
+	// libghostty built for macOS takes Alt for the Option key, which types
+	// text, so under the Kitty associated-text flag it names the text of an
+	// Alt chord (CSI 120;3;120u) where every other build leaves it out
+	// (CSI 120;3u). A key token's Alt is the modifier: drop the text so a
+	// token encodes to the same bytes on every node.
+	if ev.Mods.Alt && text != "" {
+		encoded = dropKittyAssociatedText(encoded)
+	}
 	// In legacy mode when alt_esc_prefix is off, gostty drops the Alt modifier on
 	// printable text. Prepend ESC so Alt+<char> / M-<char> works in shells and REPLs
 	// while preserving Kitty keyboard protocol sequences unchanged.
@@ -351,4 +359,25 @@ func encodeKeyToken(dst *bytes.Buffer, term *gostty.Terminal, ev input.KeyEvent,
 	}
 	dst.Write(encoded)
 	return nil
+}
+
+// dropKittyAssociatedText returns the Kitty CSI u sequence seq without its
+// third parameter, the text the key types. Any other sequence is returned
+// as it is.
+func dropKittyAssociatedText(seq []byte) []byte {
+	const csi = "\x1b["
+	if !bytes.HasPrefix(seq, []byte(csi)) || !bytes.HasSuffix(seq, []byte("u")) {
+		return seq
+	}
+	params := seq[len(csi) : len(seq)-1]
+	mods := bytes.IndexByte(params, ';')
+	if mods < 0 {
+		return seq
+	}
+	text := bytes.IndexByte(params[mods+1:], ';')
+	if text < 0 {
+		return seq
+	}
+	end := len(csi) + mods + 1 + text
+	return append(seq[:end:end], 'u')
 }
