@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"strings"
@@ -13,24 +12,25 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
-	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // branchDialogState holds the UI state for branching a new session strictly
 // before a verified user turn without stopping or mutating the source session.
 type branchDialogState struct {
-	Open       *ggui.StateValue[bool]
-	WindowID   *ggui.StateValue[string]
-	SessionID  *ggui.StateValue[string]
-	Target     *ggui.StateValue[string]
-	Branching  *ggui.StateValue[bool]
-	Err        *ggui.StateValue[string]
-	PromptText string
-	MessageID  string
-	TurnIndex  int
-	FullHist   bool
-	ConvID     string
+	Open              *ggui.StateValue[bool]
+	WindowID          *ggui.StateValue[string]
+	SessionID         *ggui.StateValue[string]
+	Target            *ggui.StateValue[string]
+	Branching         *ggui.StateValue[bool]
+	Err               *ggui.StateValue[string]
+	PromptText        string
+	MessageID         string
+	HasSegmentIndex   bool
+	SegmentIndex      int
+	SegmentUserTurn   int
+	SegmentContiguous bool
+	ConvID            string
 }
 
 func newBranchDialogState() *branchDialogState {
@@ -47,7 +47,7 @@ func newBranchDialogState() *branchDialogState {
 // canBranchTurnAt reports whether a user turn supports verified-anchor
 // BranchSessionFromTurn. Strictly requires RevisionBranchSession (>= 78) on
 // both the local and owning daemons AND CapChat, and rejects direct-SSH and
-// plain shell sessions.
+// plain shell sessions while allowing rev-78 SSH-tunneled makod nodes.
 func canBranchTurnAt(conn connState, nodes []*protocol.Node, info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int) bool {
 	if info == nil || msg == nil || msg.GetRole() != "user" || userTurnIndex < 0 {
 		return false
@@ -55,7 +55,7 @@ func canBranchTurnAt(conn connState, nodes []*protocol.Node, info *protocol.Sess
 	if info.GetAgent() == "" || info.GetAgent() == agentspec.ShellName {
 		return false
 	}
-	if info.GetCaps()&protocol.CapDirectSSH != 0 || config.IsSSHNodeID(info.GetNodeId()) {
+	if info.GetCaps()&protocol.CapDirectSSH != 0 || directSSHIn(nodes, info.GetNodeId()) {
 		return false
 	}
 	return nodeSupportsRevision(conn, nodes, info.GetNodeId(), protocol.RevisionBranchSession) &&
@@ -77,7 +77,7 @@ func (m *model) askBranchSession(id string, info *protocol.SessionInfo, msg *pro
 	if info == nil || msg == nil {
 		return
 	}
-	if !canBranchTurnAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), info, msg, at.UserTurnIndex) {
+	if !canBranchTurnAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), info, msg, at.branchUserTurnIndex()) {
 		return
 	}
 	windowID := m.dialogOwnerForSpace(m.windowOwnerForSession(id))
@@ -92,15 +92,84 @@ func (m *model) askBranchSession(id string, info *protocol.SessionInfo, msg *pro
 	st := m.Branch
 	st.PromptText = msg.GetText()
 	st.MessageID = msg.GetId()
-	st.TurnIndex = at.UserTurnIndex
-	st.FullHist = at.FullHistory
-	st.ConvID = info.GetConversationId()
+	if at.Branch != nil {
+		st.HasSegmentIndex = at.Branch.HasSegmentIndex
+		st.SegmentIndex = at.Branch.SegmentIndex
+		st.SegmentUserTurn = at.Branch.SegmentUserTurn
+		st.SegmentContiguous = at.Branch.SegmentContiguous
+		st.ConvID = at.Branch.SegmentConvID
+		if !st.HasSegmentIndex && st.ConvID == "" {
+			st.ConvID = info.GetConversationId()
+		}
+	} else {
+		st.HasSegmentIndex = false
+		st.SegmentIndex = 0
+		st.SegmentUserTurn = at.UserTurnIndex
+		st.SegmentContiguous = at.FullHistory
+		st.ConvID = info.GetConversationId()
+	}
 	st.WindowID.Set(windowID)
 	st.SessionID.Set(id)
 	st.Target.Set(chosen)
 	st.Err.Set("")
 	st.Branching.Set(false)
 	st.Open.Set(true)
+}
+
+func buildBranchSessionRequest(nodeID, sourceSessionID string, st *branchDialogState, targetAgent, targetProfile string) *protocol.BranchSessionFromTurn {
+	req := &protocol.BranchSessionFromTurn{
+		NodeId:                 nodeID,
+		SourceSessionId:        sourceSessionID,
+		ExpectedConversationId: st.ConvID,
+		MessageId:              st.MessageID,
+		PromptSha256:           protocol.PromptSHA256(st.PromptText),
+		TargetAgent:            targetAgent,
+		TargetProfile:          targetProfile,
+	}
+	if st.HasSegmentIndex && st.SegmentIndex >= 0 {
+		seg := uint32(st.SegmentIndex)
+		req.SegmentIndex = &seg
+	}
+	if st.SegmentContiguous && st.SegmentUserTurn >= 0 {
+		turn := uint32(st.SegmentUserTurn)
+		req.SegmentUserTurn = &turn
+	}
+	return req
+}
+
+// openBranchedSession opens a newly branched session and coordinates its
+// initial composer draft with sessionhost so local fallback seeding never
+// clobbers a host-seeded draft, remote edits, or local typing.
+func (m *model) openBranchedSession(newInfo *protocol.SessionInfo, seededDraft, fallbackDraft string) {
+	newID := newInfo.GetId()
+	if newID == "" {
+		return
+	}
+	m.noteRepoHooks(newInfo)
+	m.noteOpenedSession(newInfo)
+	if _, exists := m.session(newID); !exists {
+		sessions := slices.Clone(ggui.Peek(m.Sessions))
+		m.Sessions.Set(append(sessions, newInfo))
+	}
+	// Select the session first so showContext/showLayout inserts newID into the
+	// active layout before we populate ChatModes and chatState (otherwise
+	// forgetClosedTabs during a project-context switch would discard them).
+	m.selectSession(newID)
+	m.setChatMode(newID, true)
+	state := m.chatState(newID)
+	h := &state.host
+	if !h.known && h.host == nil && h.edited.IsZero() && ggui.Peek(state.draft) == "" {
+		switch {
+		case strings.TrimSpace(seededDraft) != "":
+			h.base, h.known, h.hostText = seededDraft, true, seededDraft
+			if h.views > 0 {
+				h.applied, h.applying = seededDraft, true
+			}
+			state.draft.Set(seededDraft)
+		case !m.hostable(newID) && strings.TrimSpace(fallbackDraft) != "":
+			state.draft.Set(fallbackDraft)
+		}
+	}
 }
 
 func (m *model) submitBranchSession() {
@@ -116,19 +185,7 @@ func (m *model) submitBranchSession() {
 	}
 	target := strings.TrimSpace(ggui.Peek(st.Target))
 	targetAgent, targetProfile := agentspec.SplitTarget(target)
-	req := &protocol.BranchSessionFromTurn{
-		NodeId:                 m.remoteID(info.GetNodeId()),
-		SourceSessionId:        id,
-		ExpectedConversationId: st.ConvID,
-		MessageId:              st.MessageID,
-		PromptSha256:           protocol.PromptSHA256(st.PromptText),
-		TargetAgent:            targetAgent,
-		TargetProfile:          targetProfile,
-	}
-	if st.FullHist && st.TurnIndex >= 0 {
-		turn := uint32(st.TurnIndex)
-		req.SegmentUserTurn = &turn
-	}
+	req := buildBranchSessionRequest(m.remoteID(info.GetNodeId()), id, st, targetAgent, targetProfile)
 	promptFallback := st.PromptText
 	st.Err.Set("")
 	st.Branching.Set(true)
@@ -149,7 +206,7 @@ func (m *model) submitBranchSession() {
 		}
 		st.Open.Set(false)
 		if res.GetSession() != nil {
-			m.openRewoundSession(res.GetSession(), cmp.Or(res.GetDraftPrompt(), promptFallback))
+			m.openBranchedSession(res.GetSession(), res.GetDraftPrompt(), promptFallback)
 		}
 	})
 }

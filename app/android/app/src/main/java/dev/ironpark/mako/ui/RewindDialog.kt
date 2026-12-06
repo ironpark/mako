@@ -60,12 +60,15 @@ internal data class CodeCheckpoint(
     val createdAtMs: Long,
 )
 
-/** Target user turn chosen for conversation and/or code rewind. */
+/** Target user turn chosen for conversation/code rewind or verified-anchor branching. */
 internal data class RewindTarget(
     val message: ChatMessage,
     val userTurnIndex: Int,
     val fullHistory: Boolean = false,
     val expectedConversationId: String = "",
+    val segmentIndex: Int? = null,
+    val segmentUserTurn: Int = userTurnIndex,
+    val segmentContiguous: Boolean = fullHistory,
 )
 
 /**
@@ -525,8 +528,8 @@ internal fun BranchSessionDialog(
                                 s = session,
                                 messageId = target.message.id,
                                 promptSha256 = promptSha256(target.message.text),
-                                userTurnIndex = target.userTurnIndex,
-                                fullHistory = target.fullHistory,
+                                segmentIndex = target.segmentIndex,
+                                segmentUserTurn = if (target.segmentContiguous && target.segmentUserTurn >= 0) target.segmentUserTurn else null,
                                 expectedConversationId = target.expectedConversationId,
                                 targetAgent = selected.first,
                                 targetProfile = selected.second,

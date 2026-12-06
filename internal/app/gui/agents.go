@@ -448,17 +448,31 @@ func nodeAgentLaunchCaps(conn connState, nodes []*protocol.Node, nodeID, agentNa
 	return 0
 }
 
+func nodeTargetsFor(conn connState, nodes []*protocol.Node, nodeID string, local []string) []string {
+	if n := nodeInfoIn(conn, nodes, nodeID); n != nil && len(n.GetAgents()) > 0 {
+		out := make([]string, 0, len(n.GetAgents()))
+		for _, a := range n.GetAgents() {
+			out = append(out, a.GetName())
+			for _, p := range a.GetProfiles() {
+				out = append(out, agentspec.Target(a.GetName(), p))
+			}
+		}
+		return out
+	}
+	return nodeTargets(nodes, nodeID, local)
+}
+
 // nodeOneShotTargets returns the agent/profile targets offered on nodeID for
 // one-shot prompts. When noTools is true on a RevisionProviderParity (>= 77)
 // node, only agents advertising CapNoToolsOneShot are included; normal
 // one-shot and session pickers (noTools == false) remain unrestricted.
 func nodeOneShotTargets(conn connState, nodes []*protocol.Node, nodeID string, local []string, noTools bool) []string {
-	targets := sessionAgentTargets(nodeTargets(nodes, nodeID, local))
-	if !noTools {
-		return targets
-	}
 	if nodeID == "" {
 		nodeID = conn.Self.GetId()
+	}
+	targets := sessionAgentTargets(nodeTargetsFor(conn, nodes, nodeID, local))
+	if !noTools {
+		return targets
 	}
 	parity := nodeID != "" && nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionProviderParity)
 	out := make([]string, 0, len(targets))
@@ -475,6 +489,35 @@ func nodeOneShotTargets(conn connState, nodes []*protocol.Node, nodeID string, l
 		}
 	}
 	return out
+}
+
+// draftAgentLaunchCaps resolves native launch capability bits for agentName
+// while editing conn.Self in Settings -> Agents. It inspects the current
+// unsaved draft row (Protocol and Command) first so switching to ACP or typing
+// a custom wrapper Command hides native launch toggles reactively before save.
+func draftAgentLaunchCaps(conn connState, nodes []*protocol.Node, rows []agentDraft, agentName string) uint32 {
+	for i := range rows {
+		r := rows[i]
+		if r.IsProfile || r.Agent != agentName {
+			continue
+		}
+		if r.Protocol == agentspec.ProtocolACP {
+			return 0
+		}
+		if strings.TrimSpace(r.Command) != "" {
+			cmd, err := agentspec.SplitArgs(r.Command)
+			if err != nil || len(cmd) == 0 {
+				return 0
+			}
+			if _, isBuiltin := registry.Lookup(agentName); isBuiltin {
+				if _, native := registry.Native(agentName, cmd[0]); !native {
+					return 0
+				}
+			}
+		}
+		break
+	}
+	return nodeAgentLaunchCaps(conn, nodes, conn.Self.GetId(), agentName)
 }
 
 // Editing ---------------------------------------------------------------------
@@ -899,12 +942,10 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 	if rowCtrl := modelEffortPermissionRow(m, a, a.Agent, mono, false); rowCtrl != nil {
 		children = append(children, rowCtrl)
 	}
-	if fastCtrl := fastModeSection(m, a.ID, a.Agent, a.Agent, false); fastCtrl != nil {
-		children = append(children, fastCtrl)
-	}
-	if claudeCtrl := claudeSettingsSection(m, a.ID, a.Agent, a.Agent, false); claudeCtrl != nil {
-		children = append(children, claudeCtrl)
-	}
+	children = append(children,
+		fastModeSection(m, a.ID, a.Agent, a.Agent, false),
+		claudeSettingsSection(m, a.ID, a.Agent, a.Agent, false),
+	)
 	if agentName == "omp" || showCommand || a.Protocol == agentspec.ProtocolACP {
 		children = append(children, acpProtocolSection(m, a.ID, a.Agent, mono))
 	}
@@ -1021,13 +1062,9 @@ func profileCardWithState(m *model, p agentDraft, mono ggui.TextStyle, advancedO
 	if rowCtrl := modelEffortPermissionRow(m, p, target, mono, true); rowCtrl != nil {
 		body = append(body, rowCtrl)
 	}
-	if fastCtrl := fastModeSection(m, id, p.Agent, target, true); fastCtrl != nil {
-		body = append(body, fastCtrl)
-	}
-	if claudeCtrl := claudeSettingsSection(m, id, p.Agent, target, true); claudeCtrl != nil {
-		body = append(body, claudeCtrl)
-	}
 	body = append(body,
+		fastModeSection(m, id, p.Agent, target, true),
+		claudeSettingsSection(m, id, p.Agent, target, true),
 		sandboxSection(m, id, target, true),
 		executionSwitches(m, id, target, true),
 		profileServers(m, id, target),
@@ -1160,10 +1197,7 @@ func advancedOptionsSection(m *model, rowDraft agentDraft, target string, mono g
 
 func fastModeSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		if m.isDraftACP(agentName) {
-			return widget.Box()
-		}
-		caps := nodeAgentLaunchCaps(m.Conn.Get(), m.Nodes.Get(), "", agentName)
+		caps := draftAgentLaunchCaps(m.Conn.Get(), m.Nodes.Get(), m.AgentDraft.Get(), agentName)
 		if caps&protocol.CapLaunchFastFlag == 0 {
 			return widget.Box()
 		}
@@ -1204,10 +1238,7 @@ func claudeOverrideOptionLabel(mode string) string {
 
 func claudeSettingsSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		if m.isDraftACP(agentName) {
-			return widget.Box()
-		}
-		caps := nodeAgentLaunchCaps(m.Conn.Get(), m.Nodes.Get(), "", agentName)
+		caps := draftAgentLaunchCaps(m.Conn.Get(), m.Nodes.Get(), m.AgentDraft.Get(), agentName)
 		hasCommitSig := caps&protocol.CapCommitSignature != 0
 		hasAgentsMD := caps&protocol.CapAgentsMDFallback != 0
 		hasAutoMemory := caps&protocol.CapAutoMemory != 0

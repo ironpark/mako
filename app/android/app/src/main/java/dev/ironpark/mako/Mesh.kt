@@ -609,26 +609,24 @@ class Mesh(
         s: SessionInfo,
         messageId: String,
         promptSha256: String,
-        userTurnIndex: Int,
-        fullHistory: Boolean,
+        segmentIndex: Int? = null,
+        segmentUserTurn: Int? = null,
         expectedConversationId: String = "",
         targetAgent: String = "",
         targetProfile: String = "",
     ): BranchSessionResult {
-        val builder = BranchSessionFromTurn.newBuilder()
-            .setNodeId(s.nodeId)
-            .setSourceSessionId(s.id)
-            .setMessageId(messageId)
-            .setPromptSha256(promptSha256)
-            .setTargetAgent(targetAgent)
-            .setTargetProfile(targetProfile)
-        if (expectedConversationId.isNotEmpty()) {
-            builder.setExpectedConversationId(expectedConversationId)
-        }
-        if (fullHistory && userTurnIndex >= 0) {
-            builder.setSegmentUserTurn(userTurnIndex)
-        }
-        val res = daemon.branchSessionFromTurn(builder.build())
+        val req = buildBranchSessionRequest(
+            nodeId = s.nodeId,
+            sourceSessionId = s.id,
+            messageId = messageId,
+            promptSha256 = promptSha256,
+            segmentIndex = segmentIndex,
+            segmentUserTurn = segmentUserTurn,
+            expectedConversationId = expectedConversationId,
+            targetAgent = targetAgent,
+            targetProfile = targetProfile,
+        )
+        val res = daemon.branchSessionFromTurn(req)
         refreshSessions()
         return res
     }
@@ -1116,4 +1114,39 @@ internal fun mergeSeenSession(current: SessionInfo, updated: SessionInfo): Sessi
         .setStateSeq(nextState)
         .setAttentionSeq(nextAttention)
         .build()
+}
+
+/**
+ * Builds a [BranchSessionFromTurn] request setting proto3 optional
+ * `segment_index` only when branching from an explicit archived segment and
+ * `segment_user_turn` only when the target segment is contiguous from turn 0.
+ */
+internal fun buildBranchSessionRequest(
+    nodeId: String,
+    sourceSessionId: String,
+    messageId: String,
+    promptSha256: String,
+    segmentIndex: Int? = null,
+    segmentUserTurn: Int? = null,
+    expectedConversationId: String = "",
+    targetAgent: String = "",
+    targetProfile: String = "",
+): BranchSessionFromTurn {
+    val builder = BranchSessionFromTurn.newBuilder()
+        .setNodeId(nodeId)
+        .setSourceSessionId(sourceSessionId)
+        .setMessageId(messageId)
+        .setPromptSha256(promptSha256)
+        .setTargetAgent(targetAgent)
+        .setTargetProfile(targetProfile)
+    if (expectedConversationId.isNotEmpty()) {
+        builder.setExpectedConversationId(expectedConversationId)
+    }
+    if (segmentIndex != null && segmentIndex >= 0) {
+        builder.setSegmentIndex(segmentIndex)
+    }
+    if (segmentUserTurn != null && segmentUserTurn >= 0) {
+        builder.setSegmentUserTurn(segmentUserTurn)
+    }
+    return builder.build()
 }

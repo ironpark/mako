@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.R
 import dev.ironpark.mako.v2.GoalStatus
+import dev.ironpark.mako.v2.SessionInfo
 
 /** Normalized goal lifecycle and action constants matching protocol/agent.go. */
 internal const val GOAL_STATUS_ACTIVE = "active"
@@ -55,6 +56,26 @@ internal fun GoalStatus?.isActiveGoal(): Boolean =
 /** Whether [GoalStatus] is currently budget-limited (pause is unavailable). */
 internal fun GoalStatus?.isBudgetLimited(): Boolean =
     this != null && (providerStatus == "budgetLimited" || providerStatus == "budget-limited")
+
+/**
+ * Whether this session can set a new tracked goal (when no active goal exists).
+ * On revision >= 78 nodes ([supportsCapGoal]), setting a goal requires [CAP_GOAL].
+ * Older daemons (< 78) retain the legacy revision-based fallback.
+ */
+internal fun SessionInfo?.canSetGoal(supportsGoal: Boolean, supportsCapGoal: Boolean): Boolean {
+    if (this == null || !supportsGoal || state != "running") return false
+    if (goal.isActiveGoal()) return false
+    if (supportsCapGoal) return (caps and CAP_GOAL) != 0
+    return true
+}
+
+/** Whether this session's active goal can be edited (requires `goal.canEdit == true`). */
+internal fun SessionInfo?.canEditGoal(supportsGoal: Boolean): Boolean =
+    this != null && supportsGoal && state == "running" && goal.isActiveGoal() && goal.canEdit
+
+/** Whether this session's active goal can be cleared (requires `goal.canClear == true`). */
+internal fun SessionInfo?.canClearGoal(supportsGoal: Boolean): Boolean =
+    this != null && supportsGoal && state == "running" && goal.isActiveGoal() && goal.canClear
 
 @Composable
 internal fun goalStatusLabel(providerStatus: String): String {

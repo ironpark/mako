@@ -71,11 +71,12 @@ const val CAP_DIRECT_SSH = 1 shl 5
 /** CapOMPRPC is the bit of SessionInfo.caps saying the session uses OMP's native RPC protocol. */
 const val CAP_OMP_RPC = 1 shl 7
 
-/** Dynamic per-session rewind & tip-fork capability bits (revision 77, bits 8..11). */
+/** Dynamic per-session rewind, tip-fork, and goal capability bits (bits 8..11 rev 77; bit 17 rev 78). */
 const val CAP_REWIND = 1 shl 8
 const val CAP_REWIND_BY_MESSAGE_ID = 1 shl 9
 const val CAP_REWIND_FRESH = 1 shl 10
 const val CAP_FORK_TIP = 1 shl 11
+const val CAP_GOAL = 1 shl 17
 
 /** Reports whether the session uses OMP's native RPC control plane. */
 fun SessionInfo.isOmpRpc(): Boolean =
@@ -116,26 +117,36 @@ fun SessionInfo.canForkConversationTip(supportsProviderParity: Boolean): Boolean
     supportsProviderParity && state == "running" && conversationId.isNotEmpty() && (caps and CAP_FORK_TIP) != 0
 
 /**
+ * Reports whether this session supports verified-anchor BranchSessionFromTurn
+ * (revision 78). Strictly requires [supportsBranchSession] (>= 78) and
+ * [CAP_CHAT], rejecting direct-SSH ([CAP_DIRECT_SSH]) and plain shell sessions
+ * while allowing rev-78 SSH-tunneled makod nodes.
+ */
+fun SessionInfo.supportsBranching(supportsBranchSession: Boolean): Boolean {
+    if (!supportsBranchSession) return false
+    if (agent.isEmpty() || agent == "shell") return false
+    if ((caps and CAP_DIRECT_SSH) != 0) return false
+    return (caps and CAP_CHAT) != 0
+}
+
+/**
  * Reports whether [msg] at [userTurnIndex] supports verified-anchor
- * BranchSessionFromTurn (revision 78). Strictly requires both
- * [supportsBranchSession] (>= 78) and [CAP_CHAT], rejecting direct-SSH and
- * plain shell sessions.
+ * BranchSessionFromTurn (revision 78).
  */
 fun SessionInfo.canBranchFromTurn(
     msg: ChatMessage,
     userTurnIndex: Int,
     supportsBranchSession: Boolean,
-): Boolean {
-    if (!supportsBranchSession) return false
-    if (msg.role != "user" || userTurnIndex < 0) return false
-    if (agent.isEmpty() || agent == "shell") return false
-    if ((caps and CAP_DIRECT_SSH) != 0 || nodeId.startsWith("ssh:")) return false
-    return (caps and CAP_CHAT) != 0
-}
+): Boolean =
+    supportsBranching(supportsBranchSession) && msg.role == "user" && userTurnIndex >= 0
+
+/** Trims only ASCII prompt boundary whitespace (' ', '\t', '\n', '\r'), matching Go protocol.TrimPromptSpace. */
+internal fun trimPromptSpace(text: String): String =
+    text.trim { it == ' ' || it == '\t' || it == '\n' || it == '\r' }
 
 /** Canonical lowercase hex SHA-256 of a normalized user prompt, matching Go protocol.PromptSHA256. */
 fun promptSha256(text: String): String {
-    val norm = text.replace("\r\n", "\n").replace('\r', '\n').trim()
+    val norm = trimPromptSpace(text.replace("\r\n", "\n").replace('\r', '\n'))
     val digest = java.security.MessageDigest.getInstance("SHA-256").digest(norm.toByteArray(Charsets.UTF_8))
     return digest.joinToString("") { "%02x".format(it) }
 }

@@ -136,6 +136,7 @@ import dev.ironpark.mako.v2.ReadChat
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.v2.SubAgent
 import dev.ironpark.mako.v2.Usage
+import dev.ironpark.mako.workspace.Json
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -160,8 +161,8 @@ fun ChatView(
     pending: List<PendingMessage> = emptyList(),
     onMessages: (List<ChatMessage>) -> Unit = {},
     onSuggestion: (String) -> Unit = {},
-    canRewindTurn: ((ChatMessage, Int, Boolean) -> Boolean)? = null,
-    onRewindUserTurn: ((ChatMessage, Int, Boolean) -> Unit)? = null,
+    canRewindTurn: ((ChatMessage, Int, Boolean, TurnSegmentMeta?) -> Boolean)? = null,
+    onRewindUserTurn: ((ChatMessage, Int, Boolean, TurnSegmentMeta?) -> Unit)? = null,
     extraWorkingSubagents: Int = 0,
 ) {
     var selectedAgent by rememberSaveable(session.id, agent) { mutableStateOf("") }
@@ -171,6 +172,7 @@ fun ChatView(
     val messagesChanged by rememberUpdatedState(onMessages)
     var chat by remember(session.id, agent) { mutableStateOf<Chat?>(null) } // the latest messages
     var older by remember(session.id, agent) { mutableStateOf<List<ChatMessage>>(emptyList()) }
+    var olderTruncated by remember(session.id, agent) { mutableStateOf(false) }
     var start by remember(session.id, agent) { mutableLongStateOf(0L) } // of what has been read, the earliest
     var error by remember(session.id, agent) { mutableStateOf<String?>(null) }
     var paging by remember(session.id, agent) { mutableStateOf(false) }
@@ -240,6 +242,7 @@ fun ChatView(
         // Do not silently skip records when the latest window moves forward.
         if (older.isNotEmpty() && previous != null && merged.start > previous.start) {
             older = emptyList()
+            olderTruncated = false
         }
         chat = merged
         if (older.isEmpty()) start = merged.start
@@ -335,6 +338,12 @@ fun ChatView(
     val messages = remember(older, latest) { joinMessages(older, latest) }
     val turns = remember(messages) { chatTurns(messages) }
     val userTurnIndices = remember(messages) { computeUserTurnIndices(messages) }
+    val fullHistory = chat != null && start == 0L
+    val outerTruncated = olderTruncated || (chat?.truncated == true)
+    val currentConvId = chat?.conversation?.ifEmpty { session.conversationId } ?: session.conversationId
+    val turnSegmentMeta = remember(messages, fullHistory, outerTruncated, currentConvId) {
+        computeTurnSegmentMeta(messages, fullHistory, outerTruncated, currentConvId)
+    }
     LaunchedEffect(messages) { messagesChanged(messages) }
 
     val activeLiveBlocks = if (session.state == "running") liveBlocks else emptyList()
@@ -400,6 +409,7 @@ fun ChatView(
                 val joined = joinMessages(read.messagesList, older)
                 val grew = joined.size > older.size
                 older = joined
+                olderTruncated = olderTruncated || read.truncated
                 start = read.start
                 if (anchor == null || !grew) return@launch
                 // Once the list has the earlier messages, the anchor's key is further down.
@@ -502,15 +512,15 @@ fun ChatView(
                             else {
                                 val msg = t.messages.first()
                                 val uIdx = userTurnIndices[msg] ?: -1
-                                val fullHistory = chat != null && start == 0L
-                                val rewindAllowed = agent.isEmpty() && msg.role == "user" && uIdx >= 0 &&
+                                val segMeta = turnSegmentMeta[msg]
+                                val rewindAllowed = agent.isEmpty() && msg.role == "user" && (uIdx >= 0 || segMeta != null) &&
                                     onRewindUserTurn != null &&
-                                    (canRewindTurn == null || canRewindTurn(msg, uIdx, fullHistory))
+                                    (canRewindTurn == null || canRewindTurn(msg, uIdx, fullHistory, segMeta))
                                 MessageItem(
                                     msg, mesh, session, links, openImage,
                                     onAnchor = { follow = false },
                                     onRewind = if (rewindAllowed) ({
-                                        onRewindUserTurn(msg, uIdx, fullHistory)
+                                        onRewindUserTurn(msg, uIdx, fullHistory, segMeta)
                                     }) else null,
                                     modifier = itemMod,
                                 )
@@ -1442,4 +1452,92 @@ internal fun computeUserTurnIndices(messages: List<ChatMessage>): Map<ChatMessag
         indices[m] = if (m.role == "user" && i > lastHandoff) uIdx++ else -1
     }
     return indices
+}
+
+/**
+ * Verified-anchor segment metadata for a user turn in the chat feed, covering
+ * both archived pre-handoff segments (from `"handoff"` divider Result JSON)
+ * and the current live segment (`segmentIndex == null`).
+ */
+data class TurnSegmentMeta(
+    val segmentIndex: Int?,
+    val segmentConvId: String,
+    val segmentUserTurn: Int,
+    val segmentContiguous: Boolean,
+)
+
+private data class HandoffDividerMeta(
+    val segment: Int,
+    val conversationId: String,
+    val truncated: Boolean,
+)
+
+private fun parseHandoffDividerMeta(msg: ChatMessage): HandoffDividerMeta? {
+    if (msg.role != "handoff") return null
+    val raw = msg.result.trim()
+    if (raw.isEmpty()) return null
+    val obj = runCatching { Json.raw(raw).members() }.getOrNull() ?: return null
+    val seg = obj["segment"]?.number()?.toIntOrNull() ?: return null
+    if (seg < 0) return null
+    return HandoffDividerMeta(
+        segment = seg,
+        conversationId = obj["conversation_id"]?.string().orEmpty(),
+        truncated = obj["truncated"]?.bool() == true,
+    )
+}
+
+/**
+ * Computes per-turn segment anchor metadata across `"handoff"` dividers,
+ * mirroring Desktop `chatTurnsWithSegments` (`gui/chat.go`). Archived turns
+ * carry explicit `segmentIndex` and `conversation_id` from their following
+ * divider; current-segment turns leave `segmentIndex == null` and use
+ * [currentConvId]. When [outerTruncated] is true or [fullHistory] is false,
+ * the earliest visible segment is marked non-contiguous so `segment_user_turn`
+ * is omitted on `BranchSessionFromTurn`.
+ */
+internal fun computeTurnSegmentMeta(
+    messages: List<ChatMessage>,
+    fullHistory: Boolean,
+    outerTruncated: Boolean,
+    currentConvId: String,
+): Map<ChatMessage, TurnSegmentMeta> {
+    val out = IdentityHashMap<ChatMessage, TurnSegmentMeta>(messages.size)
+    val dividers = ArrayList<Int>()
+    messages.forEachIndexed { i, m ->
+        if (m.role == "handoff") dividers += i
+    }
+    var runStart = 0
+    for ((r, divIdx) in dividers.withIndex()) {
+        val meta = parseHandoffDividerMeta(messages[divIdx])
+        if (meta != null) {
+            val contiguous = !meta.truncated && !(r == 0 && (outerTruncated || !fullHistory))
+            var segTurn = 0
+            for (j in runStart until divIdx) {
+                val m = messages[j]
+                if (m.role == "user") {
+                    out[m] = TurnSegmentMeta(
+                        segmentIndex = meta.segment,
+                        segmentConvId = meta.conversationId,
+                        segmentUserTurn = segTurn++,
+                        segmentContiguous = contiguous,
+                    )
+                }
+            }
+        }
+        runStart = divIdx + 1
+    }
+    val curContiguous = if (dividers.isEmpty()) (fullHistory && !outerTruncated) else fullHistory
+    var segTurn = 0
+    for (j in runStart until messages.size) {
+        val m = messages[j]
+        if (m.role == "user") {
+            out[m] = TurnSegmentMeta(
+                segmentIndex = null,
+                segmentConvId = currentConvId,
+                segmentUserTurn = segTurn++,
+                segmentContiguous = curContiguous,
+            )
+        }
+    }
+    return out
 }
