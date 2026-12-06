@@ -11,6 +11,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -616,7 +617,7 @@ func TestSessionHostRefuses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer h.unsubscribe(sub, false)
+	defer h.unsubscribe(sub)
 	for _, c := range h.snapshot().GetClients().GetClients() {
 		if c.GetId() == "named" && (strings.ContainsFunc(c.GetName(), protocol.Spoofing) || len([]rune(c.GetName())) > hostNameMax) {
 			t.Fatalf("name %q", c.GetName())
@@ -747,7 +748,7 @@ func TestSessionHostForgetsFrontEnds(t *testing.T) {
 	if old || !here {
 		t.Fatalf("known after a while: old %v, here %v", old, here)
 	}
-	h.unsubscribe(sub, false)
+	h.unsubscribe(sub)
 	h.mu.Lock()
 	h.forgetLocked(time.Now().Add(hostForget + time.Minute))
 	_, here = h.known["here"]
@@ -758,6 +759,244 @@ func TestSessionHostForgetsFrontEnds(t *testing.T) {
 	if _, err := h.act(t.Context(), &protocol.SessionAction{ClientId: "old", ClientSeq: 2, Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "y"}}}, true, "peer-y"); err != nil {
 		t.Fatalf("a forgotten ID is not free: %v", err)
 	}
+}
+
+// A host remembers an observer's origin and actions for as long as it
+// follows, and forgets it hostForget after its last stream ends.
+func TestSessionHostKnowsAnObserverWhileItFollows(t *testing.T) {
+	d := New(&config.Config{NodeID: "n"}, nil)
+	h := &sessionHost{
+		d:        d,
+		state:    &protocol.HostState{},
+		subs:     map[*hostSub]struct{}{},
+		clients:  map[string]*hostClient{},
+		known:    map[string]*hostKnown{},
+		returned: map[string][]chan struct{}{},
+		stopped:  make(chan struct{}),
+	}
+	sub, _, err := h.subscribe(&protocol.SubscribeSession{ClientId: "bridge", Observer: true}, "peer-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := h.act(t.Context(), &protocol.SessionAction{
+		ClientId:  "bridge",
+		ClientSeq: 1,
+		Action:    &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "from observer"}},
+	}, true, "peer-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.GetDuplicate() || first.GetSeq() == 0 {
+		t.Fatalf("first action = %v, want non-duplicate with seq", first)
+	}
+
+	h.mu.Lock()
+	h.forgetLocked(time.Now().Add(2 * hostForget))
+	_, kept := h.known["bridge"]
+	h.mu.Unlock()
+	if !kept {
+		t.Fatal("living observer was forgotten")
+	}
+	if _, _, err := h.subscribe(&protocol.SubscribeSession{ClientId: "bridge", Observer: true}, "peer-b"); err == nil {
+		t.Fatal("another peer hijacked a living observer's client_id")
+	}
+	dup, err := h.act(t.Context(), &protocol.SessionAction{
+		ClientId:  "bridge",
+		ClientSeq: 1,
+		Action:    &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "overwritten"}},
+	}, true, "peer-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !dup.GetDuplicate() || dup.GetSeq() != first.GetSeq() {
+		t.Fatalf("replayed action while observer follows = %v, want Duplicate with seq %d", dup, first.GetSeq())
+	}
+	if got := h.snapshot().GetDraft().GetText(); got != "from observer" {
+		t.Fatalf("draft = %q, want %q", got, "from observer")
+	}
+
+	h.unsubscribe(sub)
+	h.mu.Lock()
+	h.forgetLocked(time.Now().Add(hostForget + time.Minute))
+	_, kept = h.known["bridge"]
+	h.mu.Unlock()
+	if kept {
+		t.Fatal("observer was kept after unsubscribing and hostForget")
+	}
+	if _, err := h.act(t.Context(), &protocol.SessionAction{
+		ClientId:  "bridge",
+		ClientSeq: 1,
+		Action:    &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "reclaimed"}},
+	}, true, "peer-b"); err != nil {
+		t.Fatalf("forgotten observer client_id was not free: %v", err)
+	}
+}
+
+// Approval grace applies only while a front-end that showed approvals has not
+// returned: switching to an observer releases approvals immediately in either
+// ordering, another approvals client keeps them held, and resubscribing with
+// approvals keeps them continuously held without dropping.
+func TestSessionHostApprovalsHandOff(t *testing.T) {
+	streamsOf := func(h *sessionHost, id string) int {
+		h.mu.Lock()
+		defer h.mu.Unlock()
+		if k := h.known[id]; k != nil {
+			return k.streams
+		}
+		return 0
+	}
+	clientNameOf := func(h *sessionHost, id string) string {
+		for _, c := range h.snapshot().GetClients().GetClients() {
+			if c.GetId() == id {
+				return c.GetName()
+			}
+		}
+		return ""
+	}
+	withGrace := func(t *testing.T, grace time.Duration) (*Daemon, *sessionHost) {
+		t.Helper()
+		prev := hostApprovalGrace
+		hostApprovalGrace = grace
+		t.Cleanup(func() { hostApprovalGrace = prev })
+		d := meshDaemon(t, "host-handoff-"+t.Name())
+		addSessionOf(t, d, "agent", "claude")
+		s, _ := d.sessions.get("agent")
+		return d, heldHost(t, d, s)
+	}
+
+	t.Run("disconnect_waits_grace_then_releases", func(t *testing.T) {
+		d, h := withGrace(t, 300*time.Millisecond)
+		desk := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "desk", ClientName: "desktop", Approvals: true}, nil)
+		desk.until("desk subscribed", func(st *protocol.HostState) bool { return slices.Contains(clientIDs(st), "desk") })
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("approvals not held while subscribed")
+		}
+		desk.stop()
+		waitFor(t, "desk unsubscribed", func() bool { return streamsOf(h, "desk") == 0 })
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("approvals released before grace")
+		}
+		time.Sleep(80 * time.Millisecond)
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("approvals released early during grace")
+		}
+		waitForWithin(t, 2*time.Second, "approvals released after grace", func() bool {
+			return !d.approvals.watchingSession("agent")
+		})
+	})
+
+	t.Run("disconnect_then_observer_releases_immediately", func(t *testing.T) {
+		d, h := withGrace(t, 30*time.Second)
+		bridge := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "VS Code (AHP)", Approvals: true}, nil)
+		bridge.until("bridge subscribed", func(st *protocol.HostState) bool { return slices.Contains(clientIDs(st), "bridge") })
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("approvals not held while subscribed")
+		}
+		bridge.stop()
+		waitFor(t, "bridge unsubscribed", func() bool { return streamsOf(h, "bridge") == 0 })
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("approvals not held during grace before return")
+		}
+		obs := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "AHP", Observer: true}, nil)
+		obs.until("observer subscribed", func(st *protocol.HostState) bool { return st.GetInfo().GetId() == "agent" })
+		waitForWithin(t, 2*time.Second, "approvals released immediately after observer returns", func() bool {
+			return !d.approvals.watchingSession("agent")
+		})
+		obs.stop()
+	})
+
+	t.Run("observer_first_then_disconnect_releases_immediately", func(t *testing.T) {
+		d, h := withGrace(t, 30*time.Second)
+		bridge := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "VS Code (AHP)", Approvals: true}, nil)
+		bridge.until("bridge subscribed", func(st *protocol.HostState) bool { return slices.Contains(clientIDs(st), "bridge") })
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("approvals not held while subscribed")
+		}
+		obs := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "AHP", Observer: true}, nil)
+		obs.until("observer subscribed", func(st *protocol.HostState) bool { return st.GetInfo().GetId() == "agent" })
+		waitFor(t, "both streams active", func() bool { return streamsOf(h, "bridge") == 2 })
+
+		bridge.stop()
+		waitFor(t, "old approvals stream closed", func() bool { return streamsOf(h, "bridge") == 1 })
+		waitForWithin(t, 2*time.Second, "approvals released immediately when observer already active", func() bool {
+			return !d.approvals.watchingSession("agent")
+		})
+		obs.stop()
+	})
+
+	t.Run("second_approvals_client_keeps_hold", func(t *testing.T) {
+		d, h := withGrace(t, 30*time.Second)
+		desk := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "desk", ClientName: "desktop", Approvals: true}, nil)
+		desk.until("desk subscribed", func(st *protocol.HostState) bool { return slices.Contains(clientIDs(st), "desk") })
+		bridge := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "VS Code (AHP)", Approvals: true}, nil)
+		bridge.until("both subscribed", func(st *protocol.HostState) bool { return len(clientIDs(st)) == 2 })
+
+		bridge.stop()
+		waitFor(t, "bridge unsubscribed", func() bool { return streamsOf(h, "bridge") == 0 })
+		obs := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "AHP", Observer: true}, nil)
+		obs.until("observer subscribed", func(st *protocol.HostState) bool { return st.GetInfo().GetId() == "agent" })
+		time.Sleep(50 * time.Millisecond)
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("desk's approval hold was dropped when bridge switched to observer")
+		}
+		obs.stop()
+		desk.stop()
+	})
+
+	t.Run("resubscribe_with_approvals_stays_continuously_held", func(t *testing.T) {
+		d, h := withGrace(t, 400*time.Millisecond)
+		first := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "VS Code", Approvals: true}, nil)
+		first.until("first subscribed", func(st *protocol.HostState) bool { return clientNameOf(h, "bridge") == "VS Code" })
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("approvals not held initially")
+		}
+
+		var dropped atomic.Bool
+		stopWatch := make(chan struct{})
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			for {
+				if !d.approvals.watchingSession("agent") {
+					dropped.Store(true)
+				}
+				select {
+				case <-stopWatch:
+					return
+				case <-time.After(time.Millisecond):
+				}
+			}
+		}()
+
+		// Ordering A: disconnect first, then reconnect with a new name.
+		first.stop()
+		waitFor(t, "first unsubscribed", func() bool { return streamsOf(h, "bridge") == 0 })
+		second := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "Cursor", Approvals: true}, nil)
+		second.until("second subscribed", func(st *protocol.HostState) bool { return clientNameOf(h, "bridge") == "Cursor" })
+		time.Sleep(500 * time.Millisecond) // past hostApprovalGrace
+
+		// Ordering B: connect new approvals stream first, then close old one.
+		third := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "Zed", Approvals: true}, nil)
+		third.until("third subscribed", func(st *protocol.HostState) bool { return clientNameOf(h, "bridge") == "Zed" })
+		waitFor(t, "overlapping streams active", func() bool { return streamsOf(h, "bridge") == 2 })
+		second.stop()
+		waitFor(t, "second unsubscribed", func() bool { return streamsOf(h, "bridge") == 1 })
+		time.Sleep(500 * time.Millisecond) // past hostApprovalGrace
+
+		close(stopWatch)
+		<-watchDone
+		if dropped.Load() {
+			t.Fatal("watchingSession dropped during approvals resubscription")
+		}
+		if !d.approvals.watchingSession("agent") {
+			t.Fatal("approvals not held by third stream")
+		}
+
+		third.stop()
+		waitForWithin(t, 2*time.Second, "approvals released after final disconnect grace", func() bool {
+			return !d.approvals.watchingSession("agent")
+		})
+	})
 }
 
 // A queued prompt that fails each time it is typed is given up, for the

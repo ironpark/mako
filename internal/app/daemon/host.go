@@ -44,10 +44,6 @@ const (
 	// hostTick is how often a host looks at its session for what no
 	// change of its tells, and at its queue.
 	hostTick = time.Second
-	// hostApprovalGrace is how long a session's approvals still wait for
-	// an answer in a window after its last subscriber that shows them
-	// left: a front-end handing the session to another.
-	hostApprovalGrace = 2 * time.Minute
 	// hostRemembered is how many actions of each front-end a host knows
 	// it took, to take each once.
 	hostRemembered = 256
@@ -71,6 +67,11 @@ const (
 	// hostSaveDelay gathers drafts written in a burst into one save.
 	hostSaveDelay = time.Second
 )
+
+// hostApprovalGrace is how long a session's approvals still wait for an
+// answer in a window after a subscriber that showed them left without
+// returning: a front-end handing the session to another.
+var hostApprovalGrace = 2 * time.Minute
 
 // errHostClosed is an action or a subscription of a session that closed,
 // or of a daemon stopping.
@@ -277,13 +278,14 @@ func (d *Daemon) newHostLocked(s *session.Session) *sessionHost {
 	alive, stop := context.WithCancel(base)
 	h := &sessionHost{
 		d: d, id: s.ID(), s: s, alive: alive, stop: stop,
-		state:   &protocol.HostState{Seq: hub.epoch | hub.n, Draft: hub.drafts[s.ID()], Queue: &protocol.HostQueue{}, Clients: &protocol.HostClients{}},
-		floor:   hub.epoch | hub.n,
-		subs:    map[*hostSub]struct{}{},
-		clients: map[string]*hostClient{},
-		known:   map[string]*hostKnown{},
-		ready:   make(chan struct{}),
-		stopped: make(chan struct{}),
+		state:    &protocol.HostState{Seq: hub.epoch | hub.n, Draft: hub.drafts[s.ID()], Queue: &protocol.HostQueue{}, Clients: &protocol.HostClients{}},
+		floor:    hub.epoch | hub.n,
+		subs:     map[*hostSub]struct{}{},
+		clients:  map[string]*hostClient{},
+		known:    map[string]*hostKnown{},
+		returned: map[string][]chan struct{}{},
+		ready:    make(chan struct{}),
+		stopped:  make(chan struct{}),
 	}
 	hub.hosts[s.ID()] = h
 	return h
@@ -370,6 +372,7 @@ type sessionHost struct {
 	subs      map[*hostSub]struct{}
 	clients   map[string]*hostClient
 	known     map[string]*hostKnown // by client
+	returned  map[string][]chan struct{}
 	queue     []hostQueued
 	queuedN   uint64
 	delivered time.Time // when a queued prompt was last typed
@@ -386,9 +389,10 @@ type hostSub struct {
 	client string
 	// observer follows without being among the clients
 	// (SubscribeSession.observer).
-	observer bool
-	cursor   uint64        // the seq of the last event it was sent
-	wake     chan struct{} // there is more for it
+	observer  bool
+	approvals bool
+	cursor    uint64        // the seq of the last event it was sent
+	wake      chan struct{} // there is more for it
 }
 
 type hostClient struct {
@@ -399,10 +403,12 @@ type hostClient struct {
 }
 
 // hostKnown is what a host knows of a front-end: where its requests come
-// from, which binds its client_id to it, when it was last heard of, and
-// the results of its actions, to take each once.
+// from, which binds its client_id to it, how many active streams it has,
+// when it was last heard of, and the results of its actions, to take each
+// once.
 type hostKnown struct {
 	origin  string // "" for this daemon's socket, else the peer that passed them on
+	streams int    // active subscriptions, including observers
 	last    time.Time
 	results map[uint64]*protocol.SessionActionResult
 	order   []uint64
@@ -500,14 +506,31 @@ func wholeKind(ev *protocol.HostEvent) string {
 // from origin, and says what it is sent first: what it missed after req's
 // last_seen_seq, if the host has all of it, else the host's state.
 func (h *sessionHost) subscribe(req *protocol.SubscribeSession, origin string) (*hostSub, *protocol.HostSubscribed, error) {
+	return h.subscribeWith(req, origin, nil)
+}
+
+func (h *sessionHost) subscribeWith(req *protocol.SubscribeSession, origin string, onSubscribe func(*hostSub)) (*hostSub, *protocol.HostSubscribed, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.shut {
 		return nil, nil, errHostClosed
 	}
-	if _, err := h.knowLocked(req.GetClientId(), origin); err != nil {
+	k, err := h.knowLocked(req.GetClientId(), origin)
+	if err != nil {
 		return nil, nil, err
 	}
+	observer := req.GetObserver()
+	sub := &hostSub{
+		client:    req.GetClientId(),
+		observer:  observer,
+		approvals: req.GetApprovals() && !observer,
+		cursor:    h.state.GetSeq(),
+		wake:      make(chan struct{}, 1),
+	}
+	if onSubscribe != nil {
+		onSubscribe(sub)
+	}
+	h.clearReturnedLocked(sub.client)
 	_, epoch := h.d.hosts.now()
 	first := &protocol.HostSubscribed{Epoch: epoch}
 	if last := req.GetLastSeenSeq(); last != 0 && last >= h.floor && last <= h.state.GetSeq() {
@@ -515,8 +538,8 @@ func (h *sessionHost) subscribe(req *protocol.SubscribeSession, origin string) (
 	} else {
 		first.State = h.stateLocked()
 	}
-	sub := &hostSub{client: req.GetClientId(), observer: req.GetObserver(), cursor: h.state.GetSeq(), wake: make(chan struct{}, 1)}
 	h.subs[sub] = struct{}{}
+	k.streams++
 	if h.linger != nil {
 		h.linger.Stop()
 		h.linger = nil
@@ -531,7 +554,7 @@ func (h *sessionHost) subscribe(req *protocol.SubscribeSession, origin string) (
 		h.clients[sub.client] = c
 	}
 	c.streams++
-	if req.GetApprovals() {
+	if sub.approvals {
 		c.approvals++
 	}
 	if name != "" {
@@ -586,20 +609,23 @@ func (h *sessionHost) knowLocked(client, origin string) (*hostKnown, error) {
 // of before hostForget ago.
 func (h *sessionHost) forgetLocked(now time.Time) {
 	for id, k := range h.known {
-		if h.clients[id] == nil && now.Sub(k.last) > hostForget {
+		if k.streams == 0 && now.Sub(k.last) > hostForget {
 			delete(h.known, id)
 		}
 	}
 }
 
 // unsubscribe takes sub away.
-func (h *sessionHost) unsubscribe(sub *hostSub, approvals bool) {
+func (h *sessionHost) unsubscribe(sub *hostSub) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if _, ok := h.subs[sub]; !ok {
+		return
+	}
 	delete(h.subs, sub)
 	if c := h.clients[sub.client]; c != nil && !sub.observer {
 		c.streams--
-		if approvals {
+		if sub.approvals {
 			c.approvals--
 		}
 		if c.streams <= 0 {
@@ -607,11 +633,81 @@ func (h *sessionHost) unsubscribe(sub *hostSub, approvals bool) {
 		}
 	}
 	if k := h.known[sub.client]; k != nil {
+		k.streams--
 		k.last = time.Now()
 	}
 	if !h.shut {
 		h.clientsChangedLocked()
 		h.lingerLocked()
+	}
+}
+
+// handOff releases sub's hold on the session's approvals, waiting
+// hostApprovalGrace only while its front-end has no other active stream
+// and has not returned.
+func (h *sessionHost) handOff(sub *hostSub, release func()) {
+	if release == nil {
+		return
+	}
+	h.mu.Lock()
+	grace := hostApprovalGrace
+	if h.shut || h.otherStreamLocked(sub) || grace <= 0 {
+		h.mu.Unlock()
+		release()
+		return
+	}
+	ch := make(chan struct{})
+	if h.returned == nil {
+		h.returned = map[string][]chan struct{}{}
+	}
+	h.returned[sub.client] = append(h.returned[sub.client], ch)
+	h.mu.Unlock()
+	go func() {
+		timer := time.NewTimer(grace)
+		defer timer.Stop()
+		select {
+		case <-timer.C:
+			h.removeReturned(sub.client, ch)
+		case <-ch:
+		case <-h.stopped:
+		}
+		release()
+	}()
+}
+
+// otherStreamLocked reports whether sub's front-end has another active
+// subscription besides sub.
+func (h *sessionHost) otherStreamLocked(sub *hostSub) bool {
+	k := h.known[sub.client]
+	if k == nil {
+		return false
+	}
+	if _, active := h.subs[sub]; active {
+		return k.streams > 1
+	}
+	return k.streams > 0
+}
+
+func (h *sessionHost) clearReturnedLocked(client string) {
+	for _, ch := range h.returned[client] {
+		close(ch)
+	}
+	delete(h.returned, client)
+}
+
+func (h *sessionHost) removeReturned(client string, ch chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	chs := h.returned[client]
+	i := slices.Index(chs, ch)
+	if i < 0 {
+		return
+	}
+	chs = slices.Delete(chs, i, i+1)
+	if len(chs) == 0 {
+		delete(h.returned, client)
+	} else {
+		h.returned[client] = chs
 	}
 }
 
@@ -687,6 +783,7 @@ func (h *sessionHost) shutLocked() {
 		h.linger.Stop()
 		h.linger = nil
 	}
+	clear(h.returned)
 	if h.stop != nil {
 		h.stop()
 	}
@@ -1251,21 +1348,27 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 		return err
 	}
 	// Its subscriber holds the host from here on.
-	sub, first, err := h.subscribe(req, peerOf(ctx))
+	var release func()
+	sub, first, err := h.subscribeWith(req, peerOf(ctx), func(sub *hostSub) {
+		if !sub.approvals {
+			return
+		}
+		switch {
+		case isExternalFrontEnd(ctx) || req.GetExternal():
+			release = d.approvals.holdSessionExternal(s.ID(), 0)
+		case req.GetSecrets():
+			release = d.approvals.holdSessionSecrets(s.ID(), 0)
+		default:
+			release = d.approvals.holdSession(s.ID(), 0)
+		}
+	})
 	let()
 	if err != nil {
 		return err
 	}
-	approvals := req.GetApprovals() && !req.GetObserver()
-	defer h.unsubscribe(sub, approvals)
-	if approvals {
-		if isExternalFrontEnd(ctx) || req.GetExternal() {
-			defer d.approvals.holdSessionExternal(s.ID(), hostApprovalGrace)()
-		} else if req.GetSecrets() {
-			defer d.approvals.holdSessionSecrets(s.ID(), hostApprovalGrace)()
-		} else {
-			defer d.approvals.holdSession(s.ID(), hostApprovalGrace)()
-		}
+	defer h.unsubscribe(sub)
+	if release != nil {
+		defer h.handOff(sub, release)
 	}
 	hang := watchStreamHangup(stream, nil)
 	defer func() {

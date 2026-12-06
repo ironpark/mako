@@ -635,6 +635,21 @@ func TestAHPHoldsApprovalsForAnActiveClient(t *testing.T) {
 	if d.approvals.watchingQuestions("agent") {
 		t.Fatal("AHP-only client should not hold structured question approvals")
 	}
+
+	// Once the active client leaves, the bridge switches back to an observer
+	// and the session's approvals are released immediately rather than waiting
+	// out hostApprovalGrace.
+	if _, err := c.Dispatch(ctx, session, ahptypes.StateAction{Value: &ahptypes.SessionActiveClientRemovedAction{
+		Type: ahptypes.ActionTypeSessionActiveClientRemoved, ClientId: "phone",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waitForWithin(t, 10*time.Second, "approvals released after active client leaves", func() bool {
+		return !d.approvals.watchingSession("agent")
+	})
+	waitFor(t, "the bridge no longer shown as a front-end", func() bool {
+		return len(clients()) == 0
+	})
 }
 
 // End-to-end test over real ahp.Serve (loopback TCP + ahp.sock): auth/origin
