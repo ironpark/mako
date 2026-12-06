@@ -53,19 +53,23 @@ func TestSpawnDetachedDaemonRunsStandaloneMakodAndSurvivesShutdown(t *testing.T)
 	t.Setenv("HOME", home)
 	t.Setenv("USERPROFILE", home)
 	t.Setenv("MAKO_HOME", makoHome)
+	t.Setenv("MAKO_CORE_BIN", "")
 	t.Setenv("TERM", "dumb")
 	t.Setenv("GGUI_REMOTE", "")
 
 	t.Cleanup(func() {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		stopCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
-		_, _ = daemonctl.Stop(stopCtx, daemonctl.StopOptions{Dir: makoHome, Addr: sockPath, Force: true})
+		_, _ = daemonctl.Stop(stopCtx, daemonctl.StopOptions{Dir: makoHome, Addr: sockPath, Force: true, KillSessions: true})
 		if runDir != "" {
 			_ = os.RemoveAll(runDir)
 		}
 	})
 
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	// A limit for a makod that hangs, not for a slow one: beside the other
+	// packages of `go test ./...` the start and the session's open took
+	// more than 15 seconds together, 5 alone.
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 	defer cancel()
 	if err := gui.SpawnDetachedDaemon(ctx, fakeGUIExe, sockPath); err != nil {
 		logBytes, _ := os.ReadFile(filepath.Join(makoHome, "makod.log"))
