@@ -51,6 +51,8 @@ type acpCatalogCache struct {
 	gen     uint64
 	entries map[string]acpCatalogEntry
 	flights map[string]*acpCatalogFlight
+	closed  bool           // closeAndWait began: the catalog file is written no more
+	saves   sync.WaitGroup // writes of the catalog file taken and not yet done
 }
 
 func acpCatalogCacheKey(launch agentspec.Launch, isolateHome bool) string {
@@ -197,6 +199,60 @@ func (c *acpCatalogCache) putFailure(agentName, key string) {
 	c.mu.Unlock()
 }
 
+// admitSave reserves a catalog file write in c.saves while c is open.
+// Serializing Add(1) with closeAndWait under c.mu ensures no write begins
+// after closeAndWait and WaitGroup.Add never races with Wait.
+func (c *acpCatalogCache) admitSave() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return false
+	}
+	c.saves.Add(1)
+	return true
+}
+
+// save runs write synchronously if c is still open, tracked by c.saves.
+func (c *acpCatalogCache) save(write func()) {
+	if !c.admitSave() {
+		return
+	}
+	defer c.saves.Done()
+	write()
+}
+
+// saveLater runs write in a goroutine if c is still open, tracked by c.saves.
+func (c *acpCatalogCache) saveLater(write func()) {
+	if !c.admitSave() {
+		return
+	}
+	go func() {
+		defer c.saves.Done()
+		write()
+	}()
+}
+
+// closeAndWait rejects further catalog file writes and waits for those
+// already admitted to finish.
+func (c *acpCatalogCache) closeAndWait() {
+	c.mu.Lock()
+	c.closed = true
+	c.mu.Unlock()
+	c.saves.Wait()
+}
+
+// writeACPModelCatalog writes agentName's catalog of generation gen to the
+// daemon's folder, unless a newer one landed.
+func (d *Daemon) writeACPModelCatalog(agentName, key string, gen uint64, models []agent.ModelInfo) {
+	makoDir, err := d.configDir()
+	if err != nil || makoDir == "" || !d.acpCatalog.isLatest(agentName, gen) {
+		return
+	}
+	if err := acp.SaveCatalog(makoDir, agentName, key, models); err != nil {
+		d.log.Debug("acp catalog save failed", "agent", agentName, "err", err)
+	}
+}
+
 // recordACPModelCatalog updates both the in-memory and on-disk model catalog
 // cache whenever a live base ACP session discovers model/effort options.
 func (d *Daemon) recordACPModelCatalog(agentName string, launch agentspec.Launch, models []agent.ModelInfo) {
@@ -205,18 +261,10 @@ func (d *Daemon) recordACPModelCatalog(agentName string, launch agentspec.Launch
 	}
 	key := acpCatalogCacheKey(launch, d.isolateHome())
 	gen := d.acpCatalog.put(agentName, key, models)
-	if makoDir, err := d.configDir(); err == nil && makoDir != "" {
-		copied := cloneAgentModels(models)
-		go func() {
-			// Avoid writing a stale snapshot if a newer update already landed.
-			if !d.acpCatalog.isLatest(agentName, gen) {
-				return
-			}
-			if err := acp.SaveCatalog(makoDir, agentName, key, copied); err != nil {
-				d.log.Debug("acp catalog save failed", "agent", agentName, "err", err)
-			}
-		}()
-	}
+	copied := cloneAgentModels(models)
+	d.acpCatalog.saveLater(func() {
+		d.writeACPModelCatalog(agentName, key, gen, copied)
+	})
 }
 
 // liveACPModels returns discovered models from any running base ACP bridge for
@@ -337,12 +385,10 @@ func (d *Daemon) listACPModelsLocal(
 		models, perr := d.probeACPModelCatalog(probeCtx, name, launch, configured)
 		if perr == nil {
 			// Cache both non-empty and verified-empty successful probes.
-			d.acpCatalog.put(name, cacheKey, models)
-			if makoDir, cerr := d.configDir(); cerr == nil && makoDir != "" {
-				if serr := acp.SaveCatalog(makoDir, name, cacheKey, models); serr != nil {
-					d.log.Debug("acp catalog save failed", "agent", name, "err", serr)
-				}
-			}
+			gen := d.acpCatalog.put(name, cacheKey, models)
+			d.acpCatalog.save(func() {
+				d.writeACPModelCatalog(name, cacheKey, gen, models)
+			})
 		} else if !errors.Is(perr, context.Canceled) && !errors.Is(perr, context.DeadlineExceeded) {
 			d.acpCatalog.putFailure(name, cacheKey)
 		}

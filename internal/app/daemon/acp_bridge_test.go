@@ -783,8 +783,23 @@ func newACPTestDaemon(t *testing.T, agentsCfg map[string]agentspec.Agent) (*Daem
 	t.Cleanup(func() {
 		d.sessions.closeAll()
 		d.closeAllACPBridges()
+		d.acpCatalog.closeAndWait()
 	})
 	return d, project
+}
+
+// restartACPTestDaemon returns the daemon that takes d's folder over, as makod
+// started again: d's sessions are loaded and nothing is reattached yet. Its
+// catalog writes end before the test's folders are removed.
+func restartACPTestDaemon(t *testing.T, d *Daemon) *Daemon {
+	t.Helper()
+	next := New(d.config(), d.log)
+	next.ctx, next.dir, next.coreBinary = t.Context(), d.dir, d.coreBinary
+	if err := next.loadSessions(d.dir); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(next.acpCatalog.closeAndWait)
+	return next
 }
 
 func countAssistantMessages(t *testing.T, d *Daemon, sessionID string) int {

@@ -406,6 +406,9 @@ func (d *Daemon) Run(ctx context.Context) error {
 	defer d.waitAllSessionCleanups()
 	defer d.sessions.detachAll()
 	defer d.detachAllCodexBridges()
+	// Runs once the ACP bridges are detached, which record catalogs until
+	// then, and is set before Stage 3, so that every return after it waits.
+	defer d.acpCatalog.closeAndWait()
 	defer d.detachAllACPBridges()
 
 	ctx, cancel := context.WithCancel(ctx)
