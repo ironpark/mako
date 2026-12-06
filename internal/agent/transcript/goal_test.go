@@ -173,11 +173,7 @@ func TestActivityTracksAgyGoalFoldingAndRejectsFalsePositives(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		var out []string
-		for _, line := range splitNonEmptyLines(string(raw)) {
-			out = append(out, line)
-		}
-		return out
+		return splitNonEmptyLines(string(raw))
 	}
 
 	// 1. Adversarial synthetic fixture (including stray <!-- GOAL_COMPLETE --> with no active goal)

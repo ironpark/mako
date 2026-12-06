@@ -87,11 +87,6 @@ type turnSubmitter interface {
 	HeadlessLabel() string
 }
 
-// agentMsgDeliverer delivers a batch of inter-agent messages over a native channel.
-type agentMsgDeliverer interface {
-	DeliverAgentMessages(ctx context.Context, peer *agentPeer, s *session.Session, batch []agentMessage) (DeliveryStatus, error)
-}
-
 func (b *acpBridge) HeadlessLabel() string { return "ACP" }
 
 func (b *acpBridge) SubmitUserTurn(ctx context.Context, text string) (DeliveryStatus, error) {

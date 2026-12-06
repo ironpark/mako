@@ -10,7 +10,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -33,9 +32,6 @@ import (
 // Session.SetDynamicCaps alone immediately wakes an idle SubscribeSession
 // stream with updated SessionInfo.Caps (without waiting for hostTick).
 func TestDynamicCapsWakeIdleSubscribeSession(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix socket test")
-	}
 	dir := t.TempDir()
 	cfg := config.Default()
 	cfg.NodeID = "node-dyn"
@@ -205,9 +201,6 @@ func TestCodexExternalRemoteProvenanceAndNodeLaunchCaps(t *testing.T) {
 // 2. Stale expected_conversation_id is rejected before forking.
 // 3. Transcript copy failure returns an explicit error instead of silently succeeding and cleans up the partial file.
 func TestACPTipForkStaleConversationAndCopyFailure(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("requires shell helper")
-	}
 	dir := t.TempDir()
 	t.Setenv("MAKO_DIR", dir)
 	cfg := config.Default()
@@ -333,9 +326,6 @@ func TestACPTipForkStaleConversationAndCopyFailure(t *testing.T) {
 //  3. sessionHost.deliver settles queued prompts immediately on DeliveryUncertain without retrying
 //     and publishes a terminal notice on SessionInfo.
 func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix PTY test")
-	}
 	dir := t.TempDir()
 	ptyOut := filepath.Join(dir, "pty.out")
 	s, err := session.Start(session.Spec{
@@ -503,9 +493,6 @@ func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 // deliverAgentMessages settles the batch watermark and does NOT fall back to PTY
 // or re-submit the batch. Also verifies sandboxed sessions bypass sidecar.
 func TestAgentDeliveryUncertainSidecarDoesNotFallbackToPTY(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("unix PTY test")
-	}
 	dir := t.TempDir()
 	ptyOut := filepath.Join(dir, "pty.out")
 	s, err := session.Start(session.Spec{
