@@ -85,8 +85,8 @@ github.com/ironpark/fswatch v0.5.0 h1:Fi0q+xfzVXFpSC2b/iiKOxIpTbhO09H+ujXA7y+5VU
 github.com/ironpark/fswatch v0.5.0/go.mod h1:ZvQtBMrayclPX0tlZ8rj6tBCORd8Zx5MvS9fZrN6mHo=
 github.com/ironpark/ggfx v0.4.1 h1:jgQPAn0gYisWZaxekOPE8HpJMW7gJoEXRtHSu362J3g=
 github.com/ironpark/ggfx v0.4.1/go.mod h1:G7y8LVFwSREKYSRFWmd0ZXhmxzw1u/1q1QwnSd3Kb8U=
-github.com/ironpark/ggui v0.19.1 h1:fKOAENk0Ghx/FKM+WB7SUQbxsJsluPGkwdz5Azwpp70=
-github.com/ironpark/ggui v0.19.1/go.mod h1:adSPzP3ldg2L/0F7gzxzrBuyAr5pmtdp5yH+EGMwaaw=
+github.com/ironpark/ggui v0.19.2 h1:AdJmsXn7aJCN31t8S48GaP4euRsJNzqtf2f+usOC7e0=
+github.com/ironpark/ggui v0.19.2/go.mod h1:adSPzP3ldg2L/0F7gzxzrBuyAr5pmtdp5yH+EGMwaaw=
 github.com/ironpark/ggwd v0.2.2 h1:RxvZRjdKDS0fFNb2PYSKwpBgUGnIuFwzx0c/o0YKjGU=
 github.com/ironpark/ggwd v0.2.2/go.mod h1:tMR37BKjplBgUKxjPgQSC5+BanlON2ITBJGANMQnhIs=
 github.com/ironpark/gostty v0.1.0 h1:n+5CqQcCJ/QqWFMADZeNbESvv65C0FVlYkB0wraPbOw=
