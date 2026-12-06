@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -10,20 +9,17 @@ import (
 	"io"
 	"maps"
 	"net"
-	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
-	"github.com/ironpark/acp-go/acphttp"
 	"github.com/ironpark/acp-go/router"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -962,7 +958,7 @@ func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage
 			// The SDK opens its SSE stream from the first initialize response.
 			// Supply the saved response locally, then use the real session
 			// resume RPC to verify the server still holds this connection.
-			httpTransport.rt.base = &acpResumeHTTP{RoundTripper: httpTransport.rt.base, raw: initRaw, id: b.coreMeta.ConnectionID}
+			httpTransport.rt.base = newACPResumeHTTP(httpTransport.rt.base, initRaw, b.coreMeta.ConnectionID, b.acpSessionID)
 			if err := b.connectEndpoint(ctx, t); err == nil {
 				return nil
 			}
@@ -1020,41 +1016,4 @@ func (b *acpBridge) connectEndpoint(ctx context.Context, t detachableTransport) 
 		b.coreMeta.ConnectionID = http.ConnectionID()
 	}
 	return b.publishACPMetadata(ctx)
-}
-
-// Bootstrap the SDK from the retained initialize result. All SSE streams,
-// subsequent POSTs, and the eventual explicit DELETE use its usual transport.
-type acpResumeHTTP struct {
-	http.RoundTripper
-	raw  json.RawMessage
-	id   string
-	used atomic.Bool
-}
-
-func (rt *acpResumeHTTP) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.Method != http.MethodPost || !rt.used.CompareAndSwap(false, true) {
-		return rt.RoundTripper.RoundTrip(req)
-	}
-	defer req.Body.Close()
-	var call struct {
-		Method string
-		ID     json.RawMessage
-	}
-	if err := json.NewDecoder(req.Body).Decode(&call); err != nil {
-		return nil, err
-	}
-	if call.Method != "initialize" {
-		return nil, errors.New("missing initialize during HTTP reattach")
-	}
-	raw, err := json.Marshal(struct {
-		JSONRPC string          `json:"jsonrpc"`
-		ID      json.RawMessage `json:"id"`
-		Result  json.RawMessage `json:"result"`
-	}{"2.0", call.ID, rt.raw})
-	if err != nil {
-		return nil, err
-	}
-	header := http.Header{}
-	header.Set(acphttp.ConnectionIDHeader, rt.id)
-	return &http.Response{StatusCode: http.StatusOK, Header: header, Body: io.NopCloser(bytes.NewReader(raw)), Request: req}, nil
 }

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -143,11 +145,7 @@ func TestACPCoreEndpointReattach(t *testing.T) {
 			if _, err := os.Stat(deleteLog); !os.IsNotExist(err) {
 				t.Fatalf("HTTP DELETE on detach: %v", err)
 			}
-			next := New(d.config(), d.log)
-			next.ctx, next.dir, next.coreBinary = t.Context(), d.dir, bin
-			if err := next.loadSessions(d.dir); err != nil {
-				t.Fatal(err)
-			}
+			next := restartACPTestDaemon(t, d)
 			run, err := next.runDir()
 			if err != nil {
 				t.Fatal(err)
@@ -191,6 +189,114 @@ func TestACPCoreEndpointReattach(t *testing.T) {
 	}
 }
 
+// staleStream stands for a stream whose reader went away unseen, as behind
+// a proxy or across a dropped network: the server writes on, and what it
+// writes once the reader is gone is lost.
+type staleStream struct {
+	http.ResponseWriter
+	gone  context.Context
+	taken func()
+}
+
+func (w *staleStream) WriteHeader(status int) {
+	w.ResponseWriter.WriteHeader(status)
+	if status == http.StatusOK && w.taken != nil {
+		w.taken()
+	}
+}
+
+func (w *staleStream) Write(p []byte) (int, error) {
+	if w.gone.Err() != nil {
+		return len(p), nil
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *staleStream) Flush() {
+	if w.gone.Err() == nil {
+		w.ResponseWriter.(http.Flusher).Flush()
+	}
+}
+
+// A remote ACP server that did not see the old makod go keeps reading its
+// streams to it. Once makod restarts, a reply the server sends before the
+// new makod reopens the stream goes to the old reader and is lost, so the
+// new makod must reopen each stream before it asks for what comes on it.
+func TestACPRemoteReattachPastStaleStreams(t *testing.T) {
+	srv := acphttp.NewServer(func(ctx context.Context, tr acpgo.Transport) error { return serveACPTestPeer(ctx, tr, "v2") })
+	var (
+		restarted atomic.Bool
+		mu        sync.Mutex
+		taken     = map[string]int{}
+	)
+	h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			if restarted.Load() {
+				select {
+				case <-time.After(200 * time.Millisecond): // the new makod's streams open late
+				case <-r.Context().Done():
+					return
+				}
+			}
+			stream := r.Header.Get(acphttp.SessionIDHeader)
+			w = &staleStream{
+				ResponseWriter: w,
+				gone:           r.Context(),
+				taken: func() {
+					mu.Lock()
+					taken[stream]++
+					mu.Unlock()
+				},
+			}
+			r = r.WithContext(context.WithoutCancel(r.Context()))
+		}
+		srv.ServeHTTP(w, r)
+	}))
+	defer h.Close()
+	defer srv.Close()
+	a := agentspec.Agent{Protocol: "acp", ACP: &agentspec.ACPSettings{Version: "v2", Transport: "http", Endpoint: h.URL}}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"remote": a})
+	d.coreBinary = "unused" // a remote agent runs no core
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "remote", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	old := d.acpBridge(id)
+	waitForWithin(t, 5*time.Second, "initial connection and session streams open", func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return taken[""] >= 1 && taken[old.acpSessionID] >= 1
+	})
+	d.detachAllACPBridges()
+	d.sessions.detachAll()
+
+	restarted.Store(true)
+	next := restartACPTestDaemon(t, d)
+	run, err := next.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, _, deferred, err := next.reattachCores(t.Context(), run)
+	if err != nil || !live[id] || len(deferred) != 0 {
+		t.Fatalf("reattach: %v, live=%v, deferred=%v", err, live, deferred)
+	}
+	restored := next.acpBridge(id)
+	defer next.closeAllACPBridges()
+	defer next.sessions.closeAll()
+	if restored.coreMeta.ConnectionID != old.coreMeta.ConnectionID {
+		t.Fatalf("connection ID changed across reattach: got %q, want %q", restored.coreMeta.ConnectionID, old.coreMeta.ConnectionID)
+	}
+	if restored.acpSessionID != old.acpSessionID {
+		t.Fatalf("session ID changed across reattach: got %q, want %q", restored.acpSessionID, old.acpSessionID)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	if err := restored.setMode(ctx, "code"); err != nil {
+		t.Fatalf("set mode on the reattached session: %v", err)
+	}
+}
+
 // A retained reverse request must outlive the old SDK's cancelled handler.
 // Exercise the production detach and Stage 3 paths under the race detector.
 func TestACPCoreRestorePendingPermission(t *testing.T) {
@@ -221,11 +327,7 @@ func TestACPCoreRestorePendingPermission(t *testing.T) {
 	id := s.ID()
 	d.detachAllACPBridges()
 	d.sessions.detachAll()
-	next := New(d.config(), d.log)
-	next.dir, next.ctx, next.coreBinary = d.dir, t.Context(), core
-	if err = next.loadSessions(next.dir); err != nil {
-		t.Fatal(err)
-	}
+	next := restartACPTestDaemon(t, d)
 	run, err := next.runDir()
 	if err != nil {
 		t.Fatal(err)
