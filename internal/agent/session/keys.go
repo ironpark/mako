@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/ironpark/gostty"
 	"github.com/ironpark/gostty/input"
@@ -327,26 +328,144 @@ func (s *Session) EncodeNamedKeys(names []string) ([]byte, error) {
 	return buf.Bytes(), nil
 }
 
+// libghostty on darwin fixes macos_option_as_alt = .false in
+// Options.fromTerminal, which makes Alt-modified key encoding diverge from
+// Linux in three places:
+//  1. Kitty + AssociatedText (flag 16): darwin treats Option as text-composing
+//     and appends a 3rd ;text parameter (e.g. CSI 120;3;120u), whereas Linux
+//     omits it (CSI 120;3u).
+//  2. modifyOtherKeys 2 (CSI > 4 ; 2 m): darwin drops the Alt modifier on
+//     printable keys instead of emitting CSI 27;<mod>;<codepoint>~.
+//  3. Legacy Alt+Super+<printable>: darwin outputs 0 bytes, whereas Linux with
+//     mode 1036 enabled drops Super and emits ESC + UnshiftedCodepoint.
+//
+// We normalize all three by terminal mode and output shape without runtime.GOOS
+// branching so key encoding is identical across platforms.
+
+// kittyWithoutText strips the 3rd semicolon-separated parameter (;text) from a
+// Kitty CSI keyboard sequence ending in 'u' or '~'. Sequences that are not
+// Kitty CSI sequences or have 2 or fewer parameters are returned unchanged.
+// When the 2nd (modifier) parameter is empty (e.g. "ESC[120;;120u"), the
+// trailing empty separator is also removed ("ESC[120u").
+func kittyWithoutText(seq []byte) []byte {
+	if len(seq) < 4 || seq[0] != '\x1b' || seq[1] != '[' {
+		return seq
+	}
+	final := seq[len(seq)-1]
+	if final != 'u' && final != '~' {
+		return seq
+	}
+	params := seq[2 : len(seq)-1]
+	for _, b := range params {
+		if (b < '0' || b > '9') && b != ';' && b != ':' {
+			return seq
+		}
+	}
+	semi1 := bytes.IndexByte(params, ';')
+	if semi1 < 0 {
+		return seq
+	}
+	relSemi2 := bytes.IndexByte(params[semi1+1:], ';')
+	if relSemi2 < 0 {
+		return seq
+	}
+	semi2 := semi1 + 1 + relSemi2
+	keep := params[:semi2]
+	if semi2 == semi1+1 {
+		keep = params[:semi1]
+	}
+	out := make([]byte, 0, 2+len(keep)+1)
+	out = append(out, '\x1b', '[')
+	out = append(out, keep...)
+	out = append(out, final)
+	return out
+}
+
+// modifyOtherKeys2 reports whether term is currently in xterm modifyOtherKeys
+// level 2 mode by probing how Shift+Space encodes. Encoding does not mutate
+// terminal state.
+func modifyOtherKeys2(term *gostty.Terminal) bool {
+	var b bytes.Buffer
+	err := input.EncodeKey(&b, term, input.KeyEvent{
+		Action:             input.KeyActionPress,
+		Key:                input.KeySpace,
+		Mods:               input.KeyMods{Shift: true},
+		UnshiftedCodepoint: ' ',
+	}, " ")
+	return err == nil && b.String() == "\x1b[27;2;32~"
+}
+
+func singleCodepoint(ev input.KeyEvent, text string) (rune, bool) {
+	if text != "" {
+		r, size := utf8.DecodeRuneInString(text)
+		if r != utf8.RuneError && size == len(text) {
+			return r, true
+		}
+		return 0, false
+	}
+	if ev.Mods.Ctrl && ev.UnshiftedCodepoint != 0 {
+		return ev.UnshiftedCodepoint, true
+	}
+	return 0, false
+}
+
 func encodeKeyToken(dst *bytes.Buffer, term *gostty.Terminal, ev input.KeyEvent, text string) error {
 	var tmp bytes.Buffer
 	if err := input.EncodeKey(&tmp, term, ev, text); err != nil {
 		return err
 	}
 	encoded := tmp.Bytes()
+
+	var kittyFlags kitty.KeyFlags
+	if ev.Mods.Alt || ev.Mods.Super || (ev.Mods.Ctrl && ev.Mods.Shift) {
+		kittyFlags = kitty.Flags(term)
+	}
+
+	// Printable keys with Super have no portable legacy encoding; return
+	// errNoKeyEncoding uniformly before the 0-byte check so Linux (mode 1036)
+	// and darwin agree on Alt+Super+<printable>.
+	if ev.Mods.Super && (ev.UnshiftedCodepoint != 0 || text != "") && kittyFlags == 0 {
+		return errNoKeyEncoding
+	}
+
+	if ev.Mods.Alt && !ev.Mods.Super && kittyFlags == 0 && modifyOtherKeys2(term) {
+		if cp, ok := singleCodepoint(ev, text); ok {
+			mod := 1
+			if ev.Mods.Shift {
+				mod += 1
+			}
+			if ev.Mods.Alt {
+				mod += 2
+			}
+			if ev.Mods.Ctrl {
+				mod += 4
+			}
+			fmt.Fprintf(dst, "\x1b[27;%d;%d~", mod, cp)
+			return nil
+		}
+	}
+
 	if len(encoded) == 0 {
 		return errNoKeyEncoding
 	}
+
+	if ev.Mods.Alt && kittyFlags != 0 {
+		encoded = kittyWithoutText(encoded)
+	}
+
 	// In legacy mode (Kitty keyboard protocol off), ghostty emits CSI 64;5u for
 	// Ctrl+@ / Ctrl+Shift+2 instead of the C0 NUL byte expected by legacy shells
 	// and editors. Preserve Kitty sequences whenever Kitty flags are active.
-	if ev.Mods == (input.KeyMods{Ctrl: true, Shift: true}) && text == "@" && string(encoded) == "\x1b[64;5u" && kitty.Flags(term) == 0 {
+	if ev.Mods == (input.KeyMods{Ctrl: true, Shift: true}) && text == "@" && string(encoded) == "\x1b[64;5u" && kittyFlags == 0 {
 		dst.WriteByte(0x00)
 		return nil
 	}
-	// In legacy mode when alt_esc_prefix is off, gostty drops the Alt modifier on
-	// printable text. Prepend ESC so Alt+<char> / M-<char> works in shells and REPLs
-	// while preserving Kitty keyboard protocol sequences unchanged.
-	if ev.Mods.Alt && !ev.Mods.Ctrl && !ev.Mods.Super && text != "" && string(encoded) == text {
+
+	// In legacy mode when alt_esc_prefix is off (or on darwin where
+	// macos_option_as_alt is false), gostty drops the Alt modifier on printable
+	// text. Prepend ESC so Alt+<char> / M-<char> works in shells and REPLs
+	// without double-prefixing when mode 1036 already emitted ESC+<char>.
+	if ev.Mods.Alt && !ev.Mods.Ctrl && !ev.Mods.Super && kittyFlags == 0 && text != "" && string(encoded) == text {
 		dst.WriteByte('\x1b')
 	}
 	dst.Write(encoded)

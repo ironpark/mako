@@ -194,8 +194,11 @@ func TestParseAndEncodeKittyMode(t *testing.T) {
 		want5  string
 		want31 string
 	}{
-		{token: "Alt+x", want5: "\x1b[120;3u", want31: "\x1b[120;3;120u"},
-		{token: "Alt+A", want5: "\x1b[97:65;4u", want31: "\x1b[97:65;4;65u"},
+		{token: "Alt+x", want5: "\x1b[120;3u", want31: "\x1b[120;3u"},
+		{token: "Alt+A", want5: "\x1b[97:65;4u", want31: "\x1b[97:65;4u"},
+		{token: "Alt+Space", want5: "\x1b[32;3u", want31: "\x1b[32;3u"},
+		{token: "Alt+!", want5: "\x1b[49:33;4u", want31: "\x1b[49:33;4u"},
+		{token: "Alt+Shift+x", want5: "\x1b[120:88;4u", want31: "\x1b[120:88;4u"},
 		{token: "Ctrl+A", want5: "\x1b[97;5u", want31: "\x1b[97;5u"},
 		{token: "Ctrl+C", want5: "\x1b[99;5u", want31: "\x1b[99;5u"},
 		{token: "Ctrl+]", want5: "\x1b[93;5u", want31: "\x1b[93;5u"},
@@ -228,6 +231,158 @@ func TestParseAndEncodeKittyMode(t *testing.T) {
 			}
 		})
 	}
+
+	// Standalone flag 16 (AssociatedText) and flag 17 (Disambiguate | AssociatedText)
+	// omit AlternateKeys (flag 4), so Alt+A encodes without :65 and without ;65 text.
+	for _, seq := range []string{"\x1b[>16u", "\x1b[>17u"} {
+		vt, err := gostty.New(80, 24)
+		if err != nil {
+			t.Fatalf("gostty.New(%q): %v", seq, err)
+		}
+		_, _ = vt.Write([]byte(seq))
+		for _, tc := range []struct {
+			token string
+			want  string
+		}{
+			{token: "Alt+x", want: "\x1b[120;3u"},
+			{token: "Alt+A", want: "\x1b[97;4u"},
+			{token: "Alt+Space", want: "\x1b[32;3u"},
+			{token: "Alt+!", want: "\x1b[49;4u"},
+			{token: "Alt+Shift+x", want: "\x1b[120;4u"},
+		} {
+			ev, text, err := ParseKeyToken(tc.token)
+			if err != nil {
+				t.Fatalf("ParseKeyToken(%q): %v", tc.token, err)
+			}
+			var buf bytes.Buffer
+			if err := encodeKeyToken(&buf, vt.Terminal(), ev, text); err != nil {
+				t.Fatalf("%q encodeKeyToken(%q): %v", seq, tc.token, err)
+			}
+			if buf.String() != tc.want {
+				t.Errorf("%q %q = %q, want %q", seq, tc.token, buf.String(), tc.want)
+			}
+		}
+		vt.Close()
+	}
+
+	// Direct unit checks on kittyWithoutText edge cases.
+	for _, tc := range []struct {
+		in   string
+		want string
+	}{
+		{in: "\x1b[120;3;120u", want: "\x1b[120;3u"},
+		{in: "\x1b[97:65;4;65u", want: "\x1b[97:65;4u"},
+		{in: "\x1b[120;;120u", want: "\x1b[120u"},
+		{in: "\x1b[3;3;120~", want: "\x1b[3;3~"},
+		{in: "\x1b[3;;120~", want: "\x1b[3~"},
+		{in: "\x1b[120;3u", want: "\x1b[120;3u"},
+		{in: "\x1b[120u", want: "\x1b[120u"},
+		{in: "\x1b[1;3A", want: "\x1b[1;3A"},
+		{in: "\x1bx", want: "\x1bx"},
+	} {
+		if got := string(kittyWithoutText([]byte(tc.in))); got != tc.want {
+			t.Errorf("kittyWithoutText(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+}
+
+func TestAltKeysInLegacyModes(t *testing.T) {
+	legacyModes := []struct {
+		name string
+		seq  string
+	}{
+		{name: "mode1036_on", seq: "\x1b[?1036h"},
+		{name: "mode1036_off", seq: "\x1b[?1036l"},
+	}
+	legacyCases := []struct {
+		token   string
+		want    string
+		wantErr bool
+	}{
+		{token: "Alt+x", want: "\x1bx"},
+		{token: "Alt+A", want: "\x1bA"},
+		{token: "Alt+Space", want: "\x1b "},
+		{token: "Ctrl+Alt+x", want: "\x1b\x18"},
+		{token: "Alt+Super+x", wantErr: true},
+	}
+
+	for _, mode := range legacyModes {
+		t.Run(mode.name, func(t *testing.T) {
+			vt, err := gostty.New(80, 24)
+			if err != nil {
+				t.Fatalf("gostty.New: %v", err)
+			}
+			defer vt.Close()
+			_, _ = vt.Write([]byte(mode.seq))
+
+			for _, tc := range legacyCases {
+				t.Run(tc.token, func(t *testing.T) {
+					ev, text, err := ParseKeyToken(tc.token)
+					if err != nil {
+						t.Fatalf("ParseKeyToken(%q): %v", tc.token, err)
+					}
+					var buf bytes.Buffer
+					err = encodeKeyToken(&buf, vt.Terminal(), ev, text)
+					if tc.wantErr {
+						if !errors.Is(err, errNoKeyEncoding) {
+							t.Errorf("encodeKeyToken(%q) = (%q, %v), want errNoKeyEncoding", tc.token, buf.String(), err)
+						}
+						return
+					}
+					if err != nil {
+						t.Fatalf("encodeKeyToken(%q): %v", tc.token, err)
+					}
+					if buf.String() != tc.want {
+						t.Errorf("encodeKeyToken(%q) = %q, want %q", tc.token, buf.String(), tc.want)
+					}
+				})
+			}
+		})
+	}
+
+	t.Run("modifyOtherKeys2", func(t *testing.T) {
+		vt, err := gostty.New(80, 24)
+		if err != nil {
+			t.Fatalf("gostty.New: %v", err)
+		}
+		defer vt.Close()
+		_, _ = vt.Write([]byte("\x1b[>4;2m"))
+
+		mok2Cases := []struct {
+			token   string
+			want    string
+			wantErr bool
+		}{
+			{token: "Alt+x", want: "\x1b[27;3;120~"},
+			{token: "Alt+A", want: "\x1b[27;4;65~"},
+			{token: "Alt+Space", want: "\x1b[27;3;32~"},
+			{token: "Alt+!", want: "\x1b[27;4;33~"},
+			{token: "Ctrl+Alt+x", want: "\x1b[27;7;120~"},
+			{token: "Alt+Super+x", wantErr: true},
+		}
+		for _, tc := range mok2Cases {
+			t.Run(tc.token, func(t *testing.T) {
+				ev, text, err := ParseKeyToken(tc.token)
+				if err != nil {
+					t.Fatalf("ParseKeyToken(%q): %v", tc.token, err)
+				}
+				var buf bytes.Buffer
+				err = encodeKeyToken(&buf, vt.Terminal(), ev, text)
+				if tc.wantErr {
+					if !errors.Is(err, errNoKeyEncoding) {
+						t.Errorf("encodeKeyToken(%q) = (%q, %v), want errNoKeyEncoding", tc.token, buf.String(), err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatalf("encodeKeyToken(%q): %v", tc.token, err)
+				}
+				if buf.String() != tc.want {
+					t.Errorf("encodeKeyToken(%q) = %q, want %q", tc.token, buf.String(), tc.want)
+				}
+			})
+		}
+	})
 }
 
 func TestEncodeNamedKeysZeroByteReturnsError(t *testing.T) {
@@ -309,6 +464,161 @@ func FuzzParseKeyToken(f *testing.F) {
 			if encErr == nil && buf.Len() == 0 {
 				t.Fatalf("ParseKeyToken(%q) succeeded but %s encodeKeyToken produced 0 bytes with nil error (ev=%+v text=%q)",
 					tok, mode.name, ev, text)
+			}
+		}
+	})
+}
+
+func FuzzAltKeyEncoding(f *testing.F) {
+	for _, seed := range []struct {
+		ch    byte
+		mods  uint8
+		flags uint8
+	}{
+		{'x', 0, 0},
+		{'A', 0, 31},
+		{' ', 0, 16},
+		{'!', 1, 17},
+		{'x', 2, 5},
+		{'x', 4, 0},
+		{'@', 3, 21},
+		{'+', 0, 31},
+		{'-', 1, 20},
+	} {
+		f.Add(seed.ch, seed.mods, seed.flags)
+	}
+
+	var vts [32]*gostty.Session
+	for i := range vts {
+		vt, err := gostty.New(80, 24)
+		if err != nil {
+			f.Fatalf("gostty.New(%d): %v", i, err)
+		}
+		if i != 0 {
+			fmt.Fprintf(vt, "\x1b[>%du", i)
+		}
+		vts[i] = vt
+	}
+	f.Cleanup(func() {
+		for _, vt := range vts {
+			vt.Close()
+		}
+	})
+
+	f.Fuzz(func(t *testing.T, ch byte, modBits uint8, rawFlags uint8) {
+		ascii := byte(0x20 + int(ch)%95)
+		kf := rawFlags & 31
+
+		var tok strings.Builder
+		tok.WriteString("Alt+")
+		if modBits&1 != 0 {
+			tok.WriteString("Shift+")
+		}
+		if modBits&2 != 0 {
+			tok.WriteString("Ctrl+")
+		}
+		if modBits&4 != 0 {
+			tok.WriteString("Super+")
+		}
+		if ascii == ' ' {
+			tok.WriteString("Space")
+		} else {
+			tok.WriteByte(ascii)
+		}
+
+		ev, text, err := ParseKeyToken(tok.String())
+		if err != nil {
+			t.Fatalf("ParseKeyToken(%q): %v", tok.String(), err)
+		}
+
+		var buf bytes.Buffer
+		encErr := encodeKeyToken(&buf, vts[kf].Terminal(), ev, text)
+
+		// Property 1: Alt key encoding is identical for flags f and f &^ 16.
+		// Note: pushing standalone flag 16 activates Kitty mode with implicit
+		// Disambiguate (flag 1), so its non-AssociatedText peer is flag 1 rather
+		// than legacy mode 0.
+		baseFlags := kf &^ 16
+		if kf == 16 {
+			baseFlags = 1
+		}
+		var baseBuf bytes.Buffer
+		baseErr := encodeKeyToken(&baseBuf, vts[baseFlags].Terminal(), ev, text)
+		if (encErr == nil) != (baseErr == nil) || !bytes.Equal(buf.Bytes(), baseBuf.Bytes()) {
+			t.Fatalf("flags=%d vs baseFlags=%d mismatch for %q: (%q, %v) vs (%q, %v)",
+				kf, baseFlags, tok.String(), buf.String(), encErr, baseBuf.String(), baseErr)
+		}
+
+		// Property 2: In Kitty mode (kf != 0), Alt key output succeeds and has
+		// no 3rd ';' parameter.
+		if kf != 0 {
+			if encErr != nil {
+				t.Fatalf("kitty flags=%d encodeKeyToken(%q): %v", kf, tok.String(), encErr)
+			}
+			if bytes.Count(buf.Bytes(), []byte{';'}) > 1 {
+				t.Fatalf("kitty flags=%d %q emitted 3rd parameter: %q", kf, tok.String(), buf.String())
+			}
+		}
+
+		// Property 3: In normal legacy mode (kf == 0, no modifyOtherKeys2),
+		// Alt+<char> (without Ctrl/Super) equals "\x1b" + text.
+		if kf == 0 && !ev.Mods.Ctrl && !ev.Mods.Super {
+			if encErr != nil {
+				t.Fatalf("legacy encodeKeyToken(%q): %v", tok.String(), encErr)
+			}
+			want := "\x1b" + text
+			if buf.String() != want {
+				t.Fatalf("legacy %q = %q, want %q", tok.String(), buf.String(), want)
+			}
+		}
+	})
+}
+
+func FuzzKittyWithoutText(f *testing.F) {
+	for _, seed := range [][]byte{
+		[]byte(""),
+		[]byte("\x1b["),
+		[]byte("\x1b[u"),
+		[]byte("\x1b[120u"),
+		[]byte("\x1b[120;3u"),
+		[]byte("\x1b[120;3;120u"),
+		[]byte("\x1b[120;;120u"),
+		[]byte("\x1b[97:65;4;65u"),
+		[]byte("\x1b[3;3;120~"),
+		[]byte("\x1b[3;;120~"),
+		[]byte("\x1b[1;2;3;4u"),
+		[]byte("\x1b[;;u"),
+		[]byte("\x1b[1;3;120A"),
+		[]byte("\x1b[1;2u\x1b[3;4u"),
+		[]byte("\x1bx"),
+	} {
+		f.Add(seed)
+	}
+
+	f.Fuzz(func(t *testing.T, b []byte) {
+		orig := append([]byte(nil), b...)
+		got := kittyWithoutText(b)
+		if !bytes.Equal(b, orig) {
+			t.Fatalf("kittyWithoutText mutated input: %q -> %q", orig, b)
+		}
+		if len(got) > len(b) {
+			t.Fatalf("kittyWithoutText(%q) increased length: %q", b, got)
+		}
+		again := kittyWithoutText(got)
+		if !bytes.Equal(again, got) {
+			t.Fatalf("kittyWithoutText not idempotent: f(%q)=%q, f(f(%q))=%q", b, got, b, again)
+		}
+		if !bytes.Equal(got, b) {
+			if len(b) < 4 || b[0] != '\x1b' || b[1] != '[' {
+				t.Fatalf("modified non-CSI input %q -> %q", b, got)
+			}
+			final := b[len(b)-1]
+			if final != 'u' && final != '~' {
+				t.Fatalf("modified non-u/tilde CSI input %q -> %q", b, got)
+			}
+			params := b[2 : len(b)-1]
+			if bytes.Count(params, []byte{';'}) < 2 {
+				t.Fatalf("modified CSI with < 3 parameters %q -> %q", b, got)
 			}
 		}
 	})
