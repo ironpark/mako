@@ -67,6 +67,16 @@ internal data class RewindTarget(
 )
 
 /**
+ * Computes the `user_turn_index` to send in `RewindSession`.
+ * On revision >= 77 daemons, partial-history message-ID rewinds pass `-1` so
+ * the daemon never mistakes a truncated-window offset for an absolute turn.
+ * Pre-77 daemons reject negative turn indices and expect the non-negative
+ * [RewindTarget.userTurnIndex] alongside `message_id`.
+ */
+internal fun rewindConversationTurnIndex(target: RewindTarget, supportsProviderParity: Boolean): Int =
+    if (!target.fullHistory && target.message.id.isNotEmpty() && supportsProviderParity) -1 else target.userTurnIndex
+
+/**
  * Computes the 16-hex-char SHA-256 prompt key matching `gitstat.PromptKey`.
  */
 internal fun checkpointPromptKey(text: String): String {
@@ -317,7 +327,7 @@ internal fun RewindSessionDialog(
                         act {
                             try {
                                 val expectedConv = if (supportsProviderParity) target.expectedConversationId else ""
-                                val convTurnIndex = if (target.fullHistory) target.userTurnIndex else -1
+                                val convTurnIndex = rewindConversationTurnIndex(target, supportsProviderParity)
                                 // Rewind the conversation FIRST so a rejected conversation RPC
                                 // never leaves working-tree files restored out of sync.
                                 val forked = mesh.rewindSession(

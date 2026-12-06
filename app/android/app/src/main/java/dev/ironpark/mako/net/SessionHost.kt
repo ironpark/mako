@@ -93,6 +93,13 @@ internal class IdempotentAttempt(private val nextSeq: () -> Long) {
         return seq
     }
 
+    /**
+     * Reports whether [text] matches the currently pinned attempt (in-flight,
+     * transport-failed, or settled `DELIVERY_UNCERTAIN`) and must not be synced
+     * back to the session host as a fresh unsent draft.
+     */
+    fun isPinned(text: String): Boolean = lastText == text && lastSeq != 0L
+
     fun onSuccess() {
         lastText = null
         lastSeq = 0L

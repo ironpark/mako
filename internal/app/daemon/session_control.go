@@ -163,7 +163,7 @@ func (b *ompRPCBridge) promptStatus(ctx context.Context, text string) (DeliveryS
 		return DeliveryAccepted, nil
 	}
 	var cmdErr *omprpc.CommandError
-	if errors.As(err, &cmdErr) || errors.Is(err, omprpc.ErrClosed) {
+	if errors.As(err, &cmdErr) {
 		return DeliveryUnsentError, err
 	}
 	return DeliveryUncertain, err

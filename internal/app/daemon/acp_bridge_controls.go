@@ -70,6 +70,18 @@ func (b *acpBridge) dispatchPromptStatus(ctx context.Context, text string, resol
 		if ctx != nil {
 			ctxDone = ctx.Done()
 		}
+		awaitClosed := func() (DeliveryStatus, error) {
+			select {
+			case res := <-q.dispatched:
+				return res.status, res.err
+			default:
+				if q.state.Load() == acpPromptCancelled {
+					res := <-q.dispatched
+					return res.status, res.err
+				}
+				return DeliveryUncertain, errors.New("acp session is closed")
+			}
+		}
 		select {
 		case res := <-q.dispatched:
 			return res.status, res.err
@@ -77,12 +89,7 @@ func (b *acpBridge) dispatchPromptStatus(ctx context.Context, text string, resol
 			if q.state.CompareAndSwap(acpPromptQueued, acpPromptCancelled) {
 				return DeliveryUnsentError, errors.New("acp session is closed")
 			}
-			select {
-			case res := <-q.dispatched:
-				return res.status, res.err
-			default:
-				return DeliveryUnsentError, errors.New("acp session is closed")
-			}
+			return awaitClosed()
 		case <-ctxDone:
 			if q.state.CompareAndSwap(acpPromptQueued, acpPromptCancelled) {
 				return DeliveryUnsentError, ctx.Err()
@@ -92,7 +99,7 @@ func (b *acpBridge) dispatchPromptStatus(ctx context.Context, text string, resol
 			case res := <-q.dispatched:
 				return res.status, res.err
 			case <-b.ctx.Done():
-				return DeliveryUnsentError, errors.New("acp session is closed")
+				return awaitClosed()
 			}
 		}
 	}

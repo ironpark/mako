@@ -51,17 +51,44 @@ func parseServiceTierConfig(kv string) (string, bool) {
 	return v, true
 }
 
+// codexValueFlags lists Codex CLI flags that consume the following argument
+// token when not given in `--flag=value` form. Shared across
+// HasExternalRemoteFlag, SplitRemoteLaunch, WithoutOwnSandbox, and
+// hasSandboxFlag so option/value boundaries never diverge.
+var codexValueFlags = map[string]bool{
+	"-c": true, "--config": true,
+	"--enable": true, "--disable": true,
+	"--add-dir": true,
+	"-m":        true, "--model": true,
+	"-a": true, "--ask-for-approval": true,
+	"-s": true, "--sandbox": true,
+	"-C": true, "--cd": true,
+	"-p": true, "--profile": true,
+	"--local-provider": true,
+	"-i":               true, "--image": true,
+	"--remote": true, "--remote-auth-token-env": true,
+}
+
+func codexFlagTakesValue(name string) bool {
+	return codexValueFlags[name]
+}
+
 // HasExternalRemoteFlag reports whether command (or a slice of Codex CLI flags)
 // explicitly targets an external Codex app-server via `--remote` or
-// `--remote-auth-token-env` before any `--` positional separator.
+// `--remote-auth-token-env` before any `--` positional separator, skipping
+// tokens consumed as values of preceding value-taking Codex flags.
 func HasExternalRemoteFlag(args []string) bool {
-	for _, arg := range args {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			return false
 		}
-		name, _, _ := strings.Cut(arg, "=")
+		name, _, hasEq := strings.Cut(arg, "=")
 		if name == "--remote" || name == "--remote-auth-token-env" {
 			return true
+		}
+		if !hasEq && codexFlagTakesValue(name) && i+1 < len(args) && args[i+1] != "--" {
+			i++
 		}
 	}
 	return false
@@ -147,7 +174,7 @@ func SplitRemoteLaunch(command []string) RemoteLaunchSplit {
 			if hasEq {
 				return val, true
 			}
-			if i+1 < len(command) {
+			if i+1 < len(command) && command[i+1] != "--" {
 				i++
 				return command[i], true
 			}
@@ -324,10 +351,11 @@ func WithoutOwnSandbox(command []string) []string {
 		}
 		name, value, hasEq := strings.Cut(arg, "=")
 		short := !strings.HasPrefix(arg, "--") && len(arg) > 2
+		hasNextVal := !hasEq && i+1 < len(command) && command[i+1] != "--"
 		switch {
 		case (name == "-s" || name == "--sandbox") && hasEq:
 			out = append(out, name+"="+FullAccess)
-		case (name == "-s" || name == "--sandbox") && i+1 < len(command):
+		case (name == "-s" || name == "--sandbox") && hasNextVal:
 			out = append(out, name, FullAccess)
 			i++
 		case short && strings.HasPrefix(arg, "-s"):
@@ -337,7 +365,7 @@ func WithoutOwnSandbox(command []string) []string {
 				arg = name + "=" + full
 			}
 			out = append(out, arg)
-		case (name == "-c" || name == "--config") && i+1 < len(command):
+		case (name == "-c" || name == "--config") && hasNextVal:
 			value := command[i+1]
 			if isSandboxMode(value) {
 				value = full
@@ -349,6 +377,9 @@ func WithoutOwnSandbox(command []string) []string {
 				arg = "-c" + full
 			}
 			out = append(out, arg)
+		case codexFlagTakesValue(name) && hasNextVal:
+			out = append(out, arg, command[i+1])
+			i++
 		default:
 			out = append(out, arg)
 		}
@@ -365,13 +396,18 @@ func isSandboxMode(override string) bool {
 // hasSandboxFlag reports whether command, before any --, has a -s or
 // --sandbox in any of its forms.
 func hasSandboxFlag(command []string) bool {
-	for _, arg := range command[min(1, len(command)):] {
+	args := command[min(1, len(command)):]
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
 		if arg == "--" {
 			return false
 		}
-		name, _, _ := strings.Cut(arg, "=")
-		if name == "-s" || name == "--sandbox" || !strings.HasPrefix(arg, "--") && strings.HasPrefix(arg, "-s") {
+		name, _, hasEq := strings.Cut(arg, "=")
+		if name == "-s" || name == "--sandbox" || (!strings.HasPrefix(arg, "--") && strings.HasPrefix(arg, "-s")) {
 			return true
+		}
+		if !hasEq && codexFlagTakesValue(name) && i+1 < len(args) && args[i+1] != "--" {
+			i++
 		}
 	}
 	return false

@@ -1257,6 +1257,13 @@ func (h *sessionHost) sendPrompt(ctx context.Context, origin *protocol.HostOrigi
 		return nil, errHostClosed
 	}
 	if err := h.d.sendToSession(ctx, s, text, keys); err != nil {
+		if errors.Is(err, ErrDeliveryUncertain) && p.GetClearDraft() {
+			h.mu.Lock()
+			if !h.shut {
+				h.clearDraftLocked(origin, text)
+			}
+			h.mu.Unlock()
+		}
 		return nil, err
 	}
 	h.mu.Lock()

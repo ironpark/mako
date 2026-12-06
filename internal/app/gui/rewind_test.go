@@ -382,3 +382,128 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 		t.Fatalf("RPC call sequence after success = %v, want [rewind rewind git_run]", gotCalls)
 	}
 }
+
+func TestPartialHistoryRewindTurnIndexGatedByParityRevision(t *testing.T) {
+	// Unit-level matrix for rewindConversationTurnIndex.
+	if got := rewindConversationTurnIndex(2, false, "m1", true); got != -1 {
+		t.Fatalf("rev >= 77 partial history with messageID = %d, want -1", got)
+	}
+	if got := rewindConversationTurnIndex(2, false, "m1", false); got != 2 {
+		t.Fatalf("rev < 77 partial history with messageID = %d, want 2", got)
+	}
+	if got := rewindConversationTurnIndex(2, true, "m1", true); got != 2 {
+		t.Fatalf("full history with messageID = %d, want 2", got)
+	}
+	if got := rewindConversationTurnIndex(2, false, "", true); got != 2 {
+		t.Fatalf("partial history without messageID = %d, want 2", got)
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket fake daemon test runs on unix")
+	}
+	tmpDir, err := os.MkdirTemp("", "mk-rw-rev-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+	sock := filepath.Join(tmpDir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	reqCh := make(chan *protocol.RewindSession, 4)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				s := transport.NewStream(c)
+				for {
+					env, err := s.Recv()
+					if err != nil {
+						return
+					}
+					switch env.Type() {
+					case protocol.TypeHello:
+						_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+							Node: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity},
+						})
+					case protocol.TypeRewindSession:
+						req, _ := protocol.Body[*protocol.RewindSession](env)
+						reqCh <- proto.CloneOf(req)
+						_ = s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
+							Id: "s-forked", NodeId: req.GetNodeId(), Agent: "claude", ConversationId: "conv-new",
+						})
+					default:
+						_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected"})
+					}
+				}
+			}(c)
+		}
+	}()
+
+	m, _ := rewindModel(t)
+	m.Conn.Set(connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	m.Nodes.Set([]*protocol.Node{
+		{Id: "self", Revision: protocol.RevisionProviderParity},
+		{Id: "peer-old", Revision: protocol.RevisionProviderParity - 1},
+	})
+	m.link = newDaemonLink(sock, "")
+	m.link.setLinked(true)
+	m.toaster = ui.NewToaster()
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return rewindDialog(m) }, ggui.Sz(640, 480))
+	defer p.Close()
+	m.post = p.Post
+
+	msg := &protocol.ChatMessage{Role: "user", Id: "m-partial", Text: "two"}
+
+	// 1. Rev < 77 node: partial-history Claude rewind must send non-negative UserTurnIndex (2).
+	oldClaude := &protocol.SessionInfo{
+		Id: "s-old", NodeId: "peer-old", Agent: "claude", ConversationId: "conv-old",
+		Caps: protocol.CapChat,
+	}
+	m.openRewindDialogAt("s-old", oldClaude, msg, turnRewind{UserTurnIndex: 2, FullHistory: false}, true)
+	p.Frame()
+	btnOld, ok := p.Semantics().Find(ggui.RoleButton, T("Conversation only"))
+	if !ok {
+		t.Fatalf("Conversation only button not found for rev < 77:\n%s", p.Semantics().String())
+	}
+	p.Click(btnOld.Rect.Center())
+	p.Frame()
+	select {
+	case req := <-reqCh:
+		if req.GetUserTurnIndex() != 2 || req.GetMessageId() != "m-partial" || req.GetExpectedConversationId() != "" {
+			t.Fatalf("rev < 77 partial rewind req = %+v, want UserTurnIndex=2 MessageId=m-partial ExpectedConversationId=''", req)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for rev < 77 RewindSession request")
+	}
+
+	// 2. Rev >= 77 node: partial-history Claude rewind sends UserTurnIndex = -1 + ExpectedConversationId.
+	newClaude := &protocol.SessionInfo{
+		Id: "s-new", NodeId: "self", Agent: "claude", ConversationId: "conv-new-src",
+		Caps: protocol.CapChat | protocol.CapRewind | protocol.CapRewindByMessageID | protocol.CapRewindFresh,
+	}
+	m.openRewindDialogAt("s-new", newClaude, msg, turnRewind{UserTurnIndex: 2, FullHistory: false}, true)
+	p.Frame()
+	btnNew, ok := p.Semantics().Find(ggui.RoleButton, T("Conversation only"))
+	if !ok {
+		t.Fatalf("Conversation only button not found for rev >= 77:\n%s", p.Semantics().String())
+	}
+	p.Click(btnNew.Rect.Center())
+	p.Frame()
+	select {
+	case req := <-reqCh:
+		if req.GetUserTurnIndex() != -1 || req.GetMessageId() != "m-partial" || req.GetExpectedConversationId() != "conv-new-src" {
+			t.Fatalf("rev >= 77 partial rewind req = %+v, want UserTurnIndex=-1 MessageId=m-partial ExpectedConversationId=conv-new-src", req)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for rev >= 77 RewindSession request")
+	}
+}

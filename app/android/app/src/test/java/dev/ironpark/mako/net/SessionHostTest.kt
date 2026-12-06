@@ -15,8 +15,10 @@ import dev.ironpark.mako.v2.HostSubscribed
 import dev.ironpark.mako.v2.LiveBlock
 import dev.ironpark.mako.v2.SessionInfo
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class SessionHostTest {
@@ -180,26 +182,36 @@ class SessionHostTest {
 
         val first = attempt.seqFor("deploy now")
         assertEquals(101L, first)
+        assertTrue(attempt.isPinned("deploy now"))
+        assertFalse(attempt.isPinned("other text"))
 
-        // Transient IO/timeout failure keeps the same client_seq for retry.
+        // Transient IO/timeout failure keeps the same client_seq for retry and
+        // stays pinned so draft sync cannot overwrite a cleared host draft.
         attempt.onError(java.io.IOException("connection reset"))
+        assertTrue(attempt.isPinned("deploy now"))
         assertEquals(101L, attempt.seqFor("deploy now"))
 
         // Editing the prompt allocates a fresh client_seq.
+        assertFalse(attempt.isPinned("deploy now --dry-run"))
         val edited = attempt.seqFor("deploy now --dry-run")
         assertEquals(102L, edited)
+        assertTrue(attempt.isPinned("deploy now --dry-run"))
 
         // Explicit server refusal (CodeNotTaken) releases the pending attempt.
         attempt.onError(MakoException("session busy", MakoException.NOT_TAKEN))
+        assertFalse(attempt.isPinned("deploy now --dry-run"))
         assertEquals(103L, attempt.seqFor("deploy now --dry-run"))
 
         // DeliveryUncertain MUST NOT release the pending attempt so re-tapping
-        // the same text keeps the same client_seq and cannot submit twice.
+        // the same text keeps the same client_seq and cannot submit twice,
+        // and stays pinned to suppress stale SetDraft syncs.
         attempt.onError(MakoException("ack lost", MakoException.DELIVERY_UNCERTAIN))
+        assertTrue(attempt.isPinned("deploy now --dry-run"))
         assertEquals(103L, attempt.seqFor("deploy now --dry-run"))
 
         // After success, sending identical text later allocates a fresh client_seq.
         attempt.onSuccess()
+        assertFalse(attempt.isPinned("deploy now --dry-run"))
         assertEquals(104L, attempt.seqFor("deploy now --dry-run"))
     }
 }

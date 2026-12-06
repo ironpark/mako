@@ -112,6 +112,7 @@ import com.google.protobuf.ByteString
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.HostFrame
+import dev.ironpark.mako.net.MakoException
 import dev.ironpark.mako.net.SecretSeal
 import dev.ironpark.mako.net.applyHostEvent
 import dev.ironpark.mako.net.applyHostSubscribed
@@ -198,12 +199,10 @@ internal fun SessionScreen(
     val canRewind = remember(selfNode, nodes, node) { mesh.supportsRewind(node) }
     val supportsParity = remember(selfNode, nodes, node) { mesh.supportsProviderParity(node) }
     val supportsLegacyOmpControls = remember(selfNode, nodes, node) { mesh.supportsOmpRpcControls(node) }
-    val canCodeCheckpoints = remember(nodes, node, session?.branch, session?.project) {
+    val canCodeCheckpoints = remember(selfNode, nodes, node, session?.branch, session?.project) {
         session != null && session.branch.isNotEmpty() && session.project.isNotEmpty() && mesh.supportsCodeCheckpoints(node)
     }
-    val canForkTip = remember(nodes, node, session?.state, session?.caps, session?.conversationId) {
-        session?.canForkConversationTip(supportsParity) == true
-    }
+    val canForkTip = session?.canForkConversationTip(supportsParity) == true
     val canSideQuestion = remember(nodes, node, session?.caps) {
         session != null && mesh.supportsSideQuestion(node) && session.supportsSideQuestion()
     }
@@ -291,13 +290,14 @@ internal fun SessionScreen(
     }
     LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt) {
         if (!canSessionHost || session?.state != "running" || sendingPrompt) return@LaunchedEffect
+        if (sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft)) return@LaunchedEffect
         if (lastAdoptedHostDraft == draft) {
             lastAdoptedHostDraft = null
             return@LaunchedEffect
         }
         if (hostState?.hasDraft() == true && hostState?.draft?.text == draft) return@LaunchedEffect
         delay(350L)
-        if (sendingPrompt) return@LaunchedEffect
+        if (sendingPrompt || sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft)) return@LaunchedEffect
         runCatching {
             val seq = mesh.nextClientSeq()
             mesh.daemon.sessionAction(
@@ -816,6 +816,10 @@ internal fun SessionScreen(
                                 }
                             } catch (e: Throwable) {
                                 if (canSessionHost) sendAttempt.onError(e)
+                                if (e is MakoException && e.code == MakoException.DELIVERY_UNCERTAIN && drafts[node, id] == text) {
+                                    if (canSessionHost) lastAdoptedHostDraft = ""
+                                    drafts[node, id] = ""
+                                }
                                 pendingMessages = pendingMessages.filterNot { it.id == msgId }
                                 throw e
                             } finally {

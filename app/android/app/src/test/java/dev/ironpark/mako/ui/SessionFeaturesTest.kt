@@ -239,4 +239,22 @@ class SessionFeaturesTest {
         assertFalse(GoalStatus.newBuilder().setProviderStatus("active").build().isBudgetLimited())
         assertFalse(GoalStatus.newBuilder().setProviderStatus("paused").build().isBudgetLimited())
     }
+
+    @Test
+    fun partialHistoryRewindTurnIndexRespectsProviderParityRevision() {
+        val msgWithId = ChatMessage.newBuilder().setRole("user").setId("u-42").setText("retry me").build()
+        val msgNoId = ChatMessage.newBuilder().setRole("user").setText("retry me").build()
+
+        val partialWithId = RewindTarget(msgWithId, userTurnIndex = 3, fullHistory = false)
+        assertEquals(-1, rewindConversationTurnIndex(partialWithId, supportsProviderParity = true))
+        assertEquals(3, rewindConversationTurnIndex(partialWithId, supportsProviderParity = false))
+
+        val fullWithId = RewindTarget(msgWithId, userTurnIndex = 3, fullHistory = true)
+        assertEquals(3, rewindConversationTurnIndex(fullWithId, supportsProviderParity = true))
+        assertEquals(3, rewindConversationTurnIndex(fullWithId, supportsProviderParity = false))
+
+        val partialNoId = RewindTarget(msgNoId, userTurnIndex = 3, fullHistory = false)
+        assertEquals(3, rewindConversationTurnIndex(partialNoId, supportsProviderParity = true))
+        assertEquals(3, rewindConversationTurnIndex(partialNoId, supportsProviderParity = false))
+    }
 }

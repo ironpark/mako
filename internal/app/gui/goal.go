@@ -14,17 +14,39 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
+type goalBannerState struct {
+	goal           *protocol.GoalStatus
+	supportsParity bool
+	legacyOMP      bool
+}
+
+func sameGoalBannerState(a, b goalBannerState) bool {
+	return a.supportsParity == b.supportsParity &&
+		a.legacyOMP == b.legacyOMP &&
+		protocol.Same(a.goal, b.goal)
+}
+
 // goalBanner shows the running session's goal and the actions its provider supports.
 func goalBanner(m *model, id string) ggui.Widget {
-	goal := ggui.Derived(func() *protocol.GoalStatus {
+	banner := ggui.Derived(func() goalBannerState {
 		s, ok := sessionIn(m.Sessions.Get(), id)
 		if !ok || s.GetState() != protocol.StateRunning || !s.GetGoal().Active() {
-			return nil
+			return goalBannerState{}
 		}
-		return s.GetGoal()
-	}).WithEqual(protocol.Same[*protocol.GoalStatus])
+		conn, nodes := m.Conn.Get(), m.Nodes.Get()
+		nodeID := s.GetNodeId()
+		supportsParity := nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionProviderParity)
+		legacyOMP := !supportsParity && isOMPRPCSession(s) &&
+			nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionOMPRPCControls)
+		return goalBannerState{
+			goal:           s.GetGoal(),
+			supportsParity: supportsParity,
+			legacyOMP:      legacyOMP,
+		}
+	}).WithEqual(sameGoalBannerState)
 
-	return ggui.View(goal, func(g *protocol.GoalStatus) ggui.Widget {
+	return ggui.View(banner, func(st goalBannerState) ggui.Widget {
+		g := st.goal
 		if g == nil {
 			return widget.Box()
 		}
@@ -33,9 +55,7 @@ func goalBanner(m *model, id string) ggui.Widget {
 			widget.Text(goalLabel(g)).Size(12.5).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap(),
 			widget.Expanded(ui.Tooltip(widget.Text(firstLine(g.GetText())).Size(12.5).NoWrap().Ellipsis(), g.GetText())),
 		}
-		s, hasSession := sessionIn(ggui.Peek(m.Sessions), id)
-		supportsParity := hasSession && nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s.GetNodeId(), protocol.RevisionProviderParity)
-		if supportsParity {
+		if st.supportsParity {
 			if g.GetCanPause() {
 				action, glyph, label := protocol.GoalActionPause, "pause", T("Pause goal")
 				if g.GetProviderStatus() == "paused" {
@@ -60,7 +80,7 @@ func goalBanner(m *model, id string) ggui.Widget {
 					T("Clear goal"),
 				))
 			}
-		} else if m.ompRPCControls(id) {
+		} else if st.legacyOMP {
 			// Legacy <77 peer fallback via ompAction.
 			if g.GetProviderStatus() != "budgetLimited" && g.GetProviderStatus() != "budget-limited" {
 				label, op, glyph := T("Pause goal"), "pause_goal", "pause"

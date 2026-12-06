@@ -632,6 +632,9 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 	if b2.threadID() != "th-core-1" {
 		t.Fatalf("reattached threadID = %q, want th-core-1", b2.threadID())
 	}
+	if got := s2.Info().GetCaps() & (protocol.CapRewind | protocol.CapRewindFresh); got != (protocol.CapRewind | protocol.CapRewindFresh) {
+		t.Fatalf("reattached dynamic caps = %#x, want CapRewind|CapRewindFresh set after attachCodexBridge", got)
+	}
 	if s2.Info().GetStatus() != protocol.AgentWaiting {
 		t.Fatalf("reattached status = %q, want %q (waitingOnApproval)", s2.Info().GetStatus(), protocol.AgentWaiting)
 	}

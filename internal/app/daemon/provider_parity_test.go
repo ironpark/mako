@@ -19,6 +19,7 @@ import (
 
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
 
+	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -403,20 +404,38 @@ func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 		t.Fatalf("PTY fallback unexpectedly received bytes on DeliveryUncertain: %q", string(body))
 	}
 
-	// 2. sessionHost.act dedup on client_seq when DeliveryUncertain occurs.
+	// 2. sessionHost.act dedup on client_seq when DeliveryUncertain occurs,
+	// AND clearing h.state.Draft when ClearDraft is true so tab switches /
+	// reconnects cannot resurrect the uncertain prompt as an unsent draft.
 	h := heldHost(t, d, s)
+	if _, err := h.act(t.Context(), &protocol.SessionAction{
+		SessionId: s.ID(),
+		ClientId:  "ahp-client-1",
+		ClientSeq: 41,
+		Action: &protocol.SessionAction_SetDraft{
+			SetDraft: &protocol.HostSetDraft{Text: "idempotent prompt"},
+		},
+	}, false, ""); err != nil {
+		t.Fatalf("SetDraft: %v", err)
+	}
 	actCtx, actCancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
 	_, err = h.act(actCtx, &protocol.SessionAction{
 		SessionId: s.ID(),
 		ClientId:  "ahp-client-1",
 		ClientSeq: 42,
 		Action: &protocol.SessionAction_SendPrompt{
-			SendPrompt: &protocol.HostSendPrompt{Text: "idempotent prompt"},
+			SendPrompt: &protocol.HostSendPrompt{Text: "idempotent prompt", ClearDraft: true},
 		},
 	}, false, "")
 	actCancel()
 	if !errors.Is(err, ErrDeliveryUncertain) || !protocol.HasCode(err, protocol.CodeDeliveryUncertain) {
 		t.Fatalf("first host.act err = %v, want ErrDeliveryUncertain + CodeDeliveryUncertain", err)
+	}
+	h.mu.Lock()
+	gotDraftAfterUncertain := h.state.GetDraft().GetText()
+	h.mu.Unlock()
+	if gotDraftAfterUncertain != "" {
+		t.Fatalf("host draft after DeliveryUncertain with ClearDraft=true = %q, want empty", gotDraftAfterUncertain)
 	}
 	if rpcCalls.Load() != 2 {
 		t.Fatalf("rpcCalls after first host.act = %d, want 2", rpcCalls.Load())
@@ -848,6 +867,139 @@ func TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted(t *testing.T) {
 	})
 	if notice := s.Info().GetNotice(); notice == nil || !strings.Contains(notice.GetTitle(), "uncertain") {
 		t.Fatalf("expected uncertain notice on session, got %+v", notice)
+	}
+}
+
+// TestOMPRPCPromptClosedPreWriteVsMidCall verifies that OMP RPC distinguishes
+// pre-write closed bridges (DeliveryUnsentError) and explicit server rejections
+// (*omprpc.CommandError -> DeliveryUnsentError) from mid-call connection drops
+// (omprpc.ErrClosed returned after Prompt starts -> DeliveryUncertain).
+func TestOMPRPCPromptClosedPreWriteVsMidCall(t *testing.T) {
+	cfg := config.Default()
+	cfg.NodeID = "node-omp-prompt"
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.ctx = t.Context()
+
+	s, err := session.StartHeadless(session.Spec{
+		ID:            "omp-prompt-1",
+		NodeID:        cfg.NodeID,
+		Agent:         "omp",
+		AgentProtocol: agentspec.ProtocolOMPRPC,
+		Caps:          ompRPCCaps,
+		OnChange:      d.pokeStatus,
+	})
+	if err != nil {
+		t.Fatalf("StartHeadless: %v", err)
+	}
+	defer s.ExitHeadless(0)
+	d.sessions.add(s)
+
+	var nextErr error
+	caller := ompQueueTransportFunc(func(_ context.Context, _ string, _ any, _ time.Duration) (json.RawMessage, error) {
+		return nil, nextErr
+	})
+	bctx, bcancel := context.WithCancel(t.Context())
+	defer bcancel()
+	b := &ompRPCBridge{
+		d:         d,
+		session:   s,
+		sessionID: s.ID(),
+		ctx:       bctx,
+		cancel:    bcancel,
+		commands:  omprpc.Commands{Transport: caller},
+	}
+	d.ompRPCBridges = map[string]*ompRPCBridge{s.ID(): b}
+
+	// 1. Mid-call omprpc.ErrClosed (e.g. OMP crashed after stdin write) -> DeliveryUncertain.
+	nextErr = omprpc.ErrClosed
+	if st, err := b.promptStatus(t.Context(), "do not duplicate"); st != DeliveryUncertain || !errors.Is(err, omprpc.ErrClosed) {
+		t.Fatalf("mid-call omprpc.ErrClosed = (%v, %v), want (DeliveryUncertain, ErrClosed)", st, err)
+	}
+
+	// 2. Explicit server CommandError -> DeliveryUnsentError.
+	nextErr = &omprpc.CommandError{Command: "prompt", Message: "rejected by server"}
+	if st, err := b.promptStatus(t.Context(), "rejected prompt"); st != DeliveryUnsentError || err == nil {
+		t.Fatalf("CommandError = (%v, %v), want (DeliveryUnsentError, non-nil)", st, err)
+	}
+
+	// 3. Pre-write closed bridge (closing flag set before Prompt entry) -> DeliveryUnsentError.
+	b.closing.Store(true)
+	nextErr = nil
+	if st, err := b.promptStatus(t.Context(), "pre-write closed"); st != DeliveryUnsentError || err == nil {
+		t.Fatalf("pre-write closing = (%v, %v), want (DeliveryUnsentError, non-nil)", st, err)
+	}
+	b.closing.Store(false)
+
+	// 4. Pre-write cancelled bridge ctx -> DeliveryUnsentError.
+	bcancel()
+	if st, err := b.promptStatus(t.Context(), "ctx closed"); st != DeliveryUnsentError || err == nil {
+		t.Fatalf("pre-write cancelled ctx = (%v, %v), want (DeliveryUnsentError, non-nil)", st, err)
+	}
+}
+
+// TestACPv1DispatchPromptCloseAfterClaimReturnsUncertain verifies that when an
+// ACP v1 bridge closes before q.dispatched arrives:
+//  1. A prompt still in acpPromptQueued returns DeliveryUnsentError.
+//  2. A prompt already claimed by executeV1Turn (acpPromptDispatching) fails
+//     closed as DeliveryUncertain on both b.ctx.Done() and ctxDone->b.ctx.Done().
+func TestACPv1DispatchPromptCloseAfterClaimReturnsUncertain(t *testing.T) {
+	newV1Bridge := func() (*acpBridge, context.CancelFunc) {
+		bctx, bcancel := context.WithCancel(t.Context())
+		return &acpBridge{
+			ctx:          bctx,
+			protoVersion: "v1",
+			v1Sess:       &acp1.ClientSession{},
+			v1Queue:      make(chan acpQueuedPrompt, 1),
+		}, bcancel
+	}
+
+	// Case 1: b.ctx cancels while still queued -> DeliveryUnsentError.
+	b1, cancel1 := newV1Bridge()
+	done1 := make(chan DeliveryStatus, 1)
+	go func() {
+		st, _ := b1.dispatchPromptStatus(t.Context(), "queued prompt", false)
+		done1 <- st
+	}()
+	// Wait until queued, then cancel bridge without claiming.
+	waitFor(t, "prompt enqueued", func() bool { return len(b1.v1Queue) == 1 })
+	cancel1()
+	if st := <-done1; st != DeliveryUnsentError {
+		t.Fatalf("closed while queued = %v, want DeliveryUnsentError", st)
+	}
+
+	// Case 2: executeV1Turn already won CAS(queued -> dispatching), then b.ctx cancels -> DeliveryUncertain.
+	b2, cancel2 := newV1Bridge()
+	done2 := make(chan DeliveryStatus, 1)
+	go func() {
+		st, _ := b2.dispatchPromptStatus(t.Context(), "in-flight prompt", false)
+		done2 <- st
+	}()
+	q2 := <-b2.v1Queue
+	if !q2.state.CompareAndSwap(acpPromptQueued, acpPromptDispatching) {
+		t.Fatal("failed to claim queued prompt")
+	}
+	cancel2()
+	if st := <-done2; st != DeliveryUncertain {
+		t.Fatalf("closed while dispatching = %v, want DeliveryUncertain", st)
+	}
+
+	// Case 3: caller ctx cancels after executeV1Turn won CAS, then b.ctx cancels -> DeliveryUncertain.
+	b3, cancel3 := newV1Bridge()
+	callerCtx, callerCancel := context.WithCancel(t.Context())
+	done3 := make(chan DeliveryStatus, 1)
+	go func() {
+		st, _ := b3.dispatchPromptStatus(callerCtx, "caller-cancel prompt", false)
+		done3 <- st
+	}()
+	q3 := <-b3.v1Queue
+	if !q3.state.CompareAndSwap(acpPromptQueued, acpPromptDispatching) {
+		t.Fatal("failed to claim queued prompt")
+	}
+	callerCancel()
+	time.Sleep(15 * time.Millisecond)
+	cancel3()
+	if st := <-done3; st != DeliveryUncertain {
+		t.Fatalf("caller cancel then bridge close while dispatching = %v, want DeliveryUncertain", st)
 	}
 }
 

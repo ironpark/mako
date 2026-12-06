@@ -932,9 +932,6 @@ func (d *Daemon) reattachCodexBridge(
 		bridge.bound = s.Info().GetConversationId() == threadID && s.TranscriptPath() != ""
 	}
 	bridge.mu.Unlock()
-	if threadID != "" {
-		d.refreshSessionDynamicCaps(s)
-	}
 
 	if threadStatus.Type != "" {
 		seq := max(time.Now().UnixNano(), s.StatusWatermark()+1)
@@ -954,6 +951,9 @@ func (d *Daemon) reattachCodexBridge(
 	}
 
 	d.attachCodexBridge(s, bridge)
+	if threadID != "" {
+		d.refreshSessionDynamicCaps(s)
+	}
 	if threadID != "" && !bridge.bound && threadPath != "" {
 		d.maybeBindCodexThread(s, bridge, 1)
 	}

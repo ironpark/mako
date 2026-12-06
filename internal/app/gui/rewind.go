@@ -324,6 +324,18 @@ func checkpointLabel(cp gitops.CheckpointEntry, texts map[string]string) string 
 	return when + " · " + what
 }
 
+// rewindConversationTurnIndex returns the UserTurnIndex to send in
+// RewindSession. On rev >= 77 daemons, partial-history message-ID rewinds
+// send -1 so the daemon never interprets a truncated window offset as an
+// absolute conversation turn; older daemons reject negative turn indices and
+// expect the non-negative turnIdx alongside message_id.
+func rewindConversationTurnIndex(turnIdx int, fullHistory bool, messageID string, supportsParity bool) int {
+	if !fullHistory && messageID != "" && supportsParity {
+		return -1
+	}
+	return turnIdx
+}
+
 func rewindDialog(m *model) ggui.Widget {
 	st := m.Rewind
 	body := ggui.Reactive(func() ggui.Widget {
@@ -396,10 +408,8 @@ func rewindDialog(m *model) ggui.Widget {
 
 		hasCP := selected.Commit != "" && !restoring
 		info, sid, msgID, turnIdx, fullHistory, prompt := st.Info, st.SessionID, st.MessageID, st.UserTurnIndex, st.FullHistory, st.PromptText
-		convTurnIdx := turnIdx
-		if !fullHistory {
-			convTurnIdx = -1
-		}
+		supportsParity := nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), info.GetNodeId(), protocol.RevisionProviderParity)
+		convTurnIdx := rewindConversationTurnIndex(turnIdx, fullHistory, msgID, supportsParity)
 		var buttons []ggui.Widget
 		if st.CanConv && hasCP {
 			buttons = append(buttons, ui.Button(T("Rewind conversation & code"), func() {

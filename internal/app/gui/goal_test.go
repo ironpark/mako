@@ -84,3 +84,55 @@ func TestGoalBannerDisplaysAndOpensEditDialog(t *testing.T) {
 		t.Fatal("cleared goal should not remain visible in goalBanner")
 	}
 }
+
+func TestGoalBannerReactsToConnAndNodesUpdates(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	old := i18n.Current()
+	i18n.Set("en")
+	t.Cleanup(func() { i18n.Set(old) })
+
+	m := newModel(config.Default(), "")
+	m.Sessions.Set([]*protocol.SessionInfo{{
+		Id:            "s-omp",
+		NodeId:        "peer-1",
+		State:         protocol.StateRunning,
+		Agent:         "omp",
+		Headless:      true,
+		AgentProtocol: "omp_rpc",
+		Goal: &protocol.GoalStatus{
+			Source:         "omp_rpc",
+			Status:         protocol.GoalActive,
+			Text:           "run parity check",
+			ProviderStatus: "active",
+			SourceRevision: "rev-1",
+			CanPause:       true,
+			CanDrop:        true,
+		},
+	}})
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(goalBanner(m, "s-omp")).Stretch()
+	}, ggui.Sz(700, 120))
+	defer p.Close()
+	p.Frame()
+
+	// Initially Conn/Nodes are empty: neither parity nor legacy OMP controls are shown.
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "Pause goal"); ok {
+		t.Fatal("Pause goal should not appear before Conn/Nodes report node revision")
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "Drop goal"); ok {
+		t.Fatal("Drop goal should not appear before Conn/Nodes report node revision")
+	}
+
+	// Updating Conn and Nodes while the goal is displayed must reactively show Pause & Drop.
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	m.Nodes.Set([]*protocol.Node{{Id: "peer-1", Revision: protocol.RevisionProviderParity}})
+	p.Frame()
+
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "Pause goal"); !ok {
+		t.Fatalf("expected Pause goal after Conn/Nodes updated:\n%s", p.Semantics().String())
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleButton, "Drop goal"); !ok {
+		t.Fatalf("expected Drop goal after Conn/Nodes updated:\n%s", p.Semantics().String())
+	}
+}
