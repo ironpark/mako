@@ -4,7 +4,11 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -48,6 +52,108 @@ func TestActivityTracksClaudeGoalStatusIncrementally(t *testing.T) {
 	}
 }
 
+func TestGoalTrackerMonotonicGuardsAndDeterministicObservedAt(t *testing.T) {
+	t0 := time.Date(2026, 12, 7, 1, 0, 0, 0, time.UTC)
+	t1 := t0.Add(time.Minute)
+	t2 := t0.Add(2 * time.Minute)
+
+	// 1. Out-of-order terminal marker with Ordinal <= activeOrdinal cannot close a replacement goal.
+	var g goalTracker
+	g.take(agent.GoalEvent{
+		Source:     "agy",
+		Revision:   "agy:1:a",
+		Timestamp:  t0,
+		Ordinal:    1,
+		HasOrdinal: true,
+		Met:        false,
+		Condition:  "First goal",
+	}, "conv-1")
+	g.take(agent.GoalEvent{
+		Source:     "agy",
+		Revision:   "agy:5:b",
+		Timestamp:  t2,
+		Ordinal:    5,
+		HasOrdinal: true,
+		Met:        false,
+		Condition:  "Replacement goal",
+	}, "conv-1")
+	// Delayed terminal marker from step 3 (earlier ordinal) and step 5 (equal ordinal) must be ignored.
+	g.take(agent.GoalEvent{
+		Source:     "agy",
+		Revision:   "agy:3:c",
+		Timestamp:  t2.Add(time.Second),
+		Ordinal:    3,
+		HasOrdinal: true,
+		Met:        true,
+	}, "conv-1")
+	g.take(agent.GoalEvent{
+		Source:     "agy",
+		Revision:   "agy:5:d",
+		Timestamp:  t2.Add(2 * time.Second),
+		Ordinal:    5,
+		HasOrdinal: true,
+		Met:        true,
+	}, "conv-1")
+	snap := g.snapshot()
+	if !snap.Active() || snap.GetText() != "Replacement goal" {
+		t.Fatalf("delayed lower/equal-ordinal marker closed replacement goal: %+v", snap)
+	}
+
+	// Delayed terminal marker with older Timestamp (even with higher ordinal or no ordinal) must be ignored.
+	g.take(agent.GoalEvent{
+		Source:     "agy",
+		Revision:   "agy:6:oldts",
+		Timestamp:  t1,
+		Ordinal:    6,
+		HasOrdinal: true,
+		Met:        true,
+	}, "conv-1")
+	g.take(agent.GoalEvent{
+		Source:    "agy",
+		Revision:  "agy:_:oldts",
+		Timestamp: t1,
+		Met:       true,
+	}, "conv-1")
+	snap = g.snapshot()
+	if !snap.Active() || snap.GetText() != "Replacement goal" {
+		t.Fatalf("delayed earlier-timestamp marker closed replacement goal: %+v", snap)
+	}
+
+	// Strictly newer ordinal and non-earlier timestamp closes the replacement goal cleanly.
+	g.take(agent.GoalEvent{
+		Source:     "agy",
+		Revision:   "agy:7:done",
+		Timestamp:  t2.Add(5 * time.Second),
+		Ordinal:    7,
+		HasOrdinal: true,
+		Met:        true,
+	}, "conv-1")
+	snap = g.snapshot()
+	if snap == nil || snap.GetStatus() != protocol.GoalInactive || snap.GetReason() != protocol.GoalReasonCompleted || snap.GetSourceRevision() != "agy:7:done" {
+		t.Fatalf("expected replacement goal to complete cleanly, got %+v", snap)
+	}
+
+	// 2. Zero timestamp leaves ObservedAt == nil (deterministic across replays; never calls time.Now()).
+	var g1, g2 goalTracker
+	evNoTS := agent.GoalEvent{
+		Source:    "agy",
+		Revision:  "agy:_:nots",
+		Met:       false,
+		Condition: "Deterministic goal",
+	}
+	g1.take(evNoTS, "conv-2")
+	time.Sleep(5 * time.Millisecond)
+	g2.take(evNoTS, "conv-2")
+
+	s1, s2 := g1.snapshot(), g2.snapshot()
+	if s1.GetObservedAt() != nil {
+		t.Fatalf("expected nil ObservedAt when event Timestamp is zero, got %v", s1.GetObservedAt())
+	}
+	if !proto.Equal(s1, s2) {
+		t.Fatalf("zero-timestamp replay not deterministic: %+v != %+v", s1, s2)
+	}
+}
+
 func TestActivityTracksAgyGoalFoldingAndRejectsFalsePositives(t *testing.T) {
 	// Helper to create a valid agy folder-based transcript path under HOME.
 	makeAgyLog := func(t *testing.T, convID string) (string, *protocol.SessionInfo) {
@@ -74,11 +180,11 @@ func TestActivityTracksAgyGoalFoldingAndRejectsFalsePositives(t *testing.T) {
 		return out
 	}
 
-	// 1. False positives (including stray <!-- GOAL_COMPLETE --> with no active goal)
+	// 1. Adversarial synthetic fixture (including stray <!-- GOAL_COMPLETE --> with no active goal)
 	//    must produce nil Goal (never a phantom inactive goal).
-	t.Run("false_positives", func(t *testing.T) {
+	t.Run("adversarial_synthetic", func(t *testing.T) {
 		logPath, info := makeAgyLog(t, "11111111-1111-1111-1111-111111111111")
-		raw, err := os.ReadFile(filepath.Join("..", "agy", "testdata", "goal", "false_positives_1.5.25.jsonl"))
+		raw, err := os.ReadFile(filepath.Join("..", "agy", "testdata", "goal", "adversarial_synthetic.jsonl"))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -89,7 +195,7 @@ func TestActivityTracksAgyGoalFoldingAndRejectsFalsePositives(t *testing.T) {
 			t.Fatal(err)
 		}
 		if got.Goal != nil {
-			t.Fatalf("expected nil Goal for false positives fixture, got %+v", got.Goal)
+			t.Fatalf("expected nil Goal for adversarial synthetic fixture, got %+v", got.Goal)
 		}
 	})
 
@@ -146,7 +252,7 @@ func TestActivityTracksAgyGoalFoldingAndRejectsFalsePositives(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !protocol.SameGoal(got.Goal, replayed.Goal) {
+		if !proto.Equal(got.Goal, replayed.Goal) {
 			t.Fatalf("replay mismatch: incremental=%+v replayed=%+v", got.Goal, replayed.Goal)
 		}
 	})
@@ -166,6 +272,28 @@ func TestActivityTracksAgyGoalFoldingAndRejectsFalsePositives(t *testing.T) {
 		}
 		if got.Goal == nil || got.Goal.GetStatus() != protocol.GoalInactive || got.Goal.GetReason() != protocol.GoalReasonCleared || got.Goal.GetText() != "" {
 			t.Fatalf("cancelled agy goal = %+v", got.Goal)
+		}
+	})
+
+	// 4. Zero-timestamp agy record produces deterministic nil ObservedAt across replays.
+	t.Run("deterministic_zero_timestamp", func(t *testing.T) {
+		logPath, info := makeAgyLog(t, "44444444-4444-4444-4444-444444444444")
+		writeLog(t, logPath, `{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\n/goal Deterministic goal\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n/goal is a [Slash Command]:\n</ADDITIONAL_METADATA>"}`+"\n")
+		var act1, act2 Activity
+		g1, err := act1.Read(info, logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(5 * time.Millisecond)
+		g2, err := act2.Read(info, logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if g1.Goal == nil || g1.Goal.GetObservedAt() != nil {
+			t.Fatalf("expected nil ObservedAt, got %+v", g1.Goal)
+		}
+		if !proto.Equal(g1.Goal, g2.Goal) {
+			t.Fatalf("replays differed: %+v != %+v", g1.Goal, g2.Goal)
 		}
 	})
 }

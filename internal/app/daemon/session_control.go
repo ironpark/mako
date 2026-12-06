@@ -403,20 +403,86 @@ func (d *Daemon) evaluateSessionRewindEligibility(
 	}
 }
 
-// computeDynamicSessionCaps computes the dynamic capability bits (bits 8..11)
-// for a session from pure state without acquiring d.sessionMu or bridge locks.
+// nativeSessionDriver returns the native PTY agent.Driver for a session when
+// it is not direct-SSH, OMP RPC, or ACP, and the configured command resolves to
+// the agent's native executable (never a custom wrapper).
+func (d *Daemon) nativeSessionDriver(
+	info *protocol.SessionInfo,
+	saved savedSession,
+	configured map[string]agentspec.Agent,
+) (agent.Driver, bool) {
+	if info == nil {
+		return nil, false
+	}
+	if config.IsSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0 {
+		return nil, false
+	}
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC() {
+		return nil, false
+	}
+	if saved.isACPFor(info, configured) {
+		return nil, false
+	}
+	a, ok := agentspec.Lookup(info.GetAgent(), configured)
+	if !ok || len(a.Command) == 0 {
+		return nil, false
+	}
+	return nativeAgentDriver(info.GetAgent(), a.Command)
+}
+
+// computeSessionGoalCap returns protocol.CapGoal only when the session is
+// running and its actual backend can set/manage goals: OMP RPC, a live Codex
+// app-server bridge supporting goal RPCs, or a native PTY GoalSetter driver
+// (never direct-SSH, ACP, custom wrappers, or unbridged Codex).
+func (d *Daemon) computeSessionGoalCap(
+	info *protocol.SessionInfo,
+	saved savedSession,
+	hasLiveCodexGoal bool,
+	configured map[string]agentspec.Agent,
+) uint32 {
+	if info == nil || info.GetState() != protocol.StateRunning {
+		return 0
+	}
+	if config.IsSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0 {
+		return 0
+	}
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC() {
+		return protocol.CapGoal
+	}
+	if hasLiveCodexGoal {
+		return protocol.CapGoal
+	}
+	if drv, ok := d.nativeSessionDriver(info, saved, configured); ok {
+		if _, canSet := drv.(agent.GoalSetter); canSet {
+			return protocol.CapGoal
+		}
+	}
+	return 0
+}
+
+// computeDynamicSessionCaps computes the dynamic capability bits (bits 8..11
+// and bit 17 / CapGoal) for a session without acquiring d.sessionMu.
 func (d *Daemon) computeDynamicSessionCaps(
 	info *protocol.SessionInfo,
 	saved savedSession,
 	hasLiveACPForkTip bool,
 	configured map[string]agentspec.Agent,
 ) uint32 {
-	return d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, "", configured).dynamicCaps
+	hasLiveCodexGoal := false
+	if d != nil && info != nil && info.GetId() != "" && info.GetState() == protocol.StateRunning {
+		if cb := d.codexBridge(info.GetId()); cb != nil {
+			canEdit, _ := cb.goalActionCapabilities()
+			hasLiveCodexGoal = canEdit
+		}
+	}
+	return d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, "", configured).dynamicCaps |
+		d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured)
 }
 
 // nativeAgentDriver resolves command[0] via agent.Find / exec.LookPath and
 // returns the driver when it is the native executable for agentName. Shared by
-// hasNativeAgentCLI (dynamic rewind eligibility) and agentInfo (LaunchCaps).
+// hasNativeAgentCLI (dynamic rewind eligibility), nativeSessionDriver (goals),
+// and agentInfo (LaunchCaps).
 func nativeAgentDriver(agentName string, command []string) (agent.Driver, bool) {
 	if len(command) == 0 || strings.TrimSpace(command[0]) == "" {
 		return nil, false
@@ -449,9 +515,9 @@ func (d *Daemon) hasNativeAgentCLI(agentName string, configured map[string]agent
 }
 
 // refreshSessionDynamicCaps recomputes and atomically publishes s's dynamic
-// capability bits (bits 8..11). Serialized via d.dynCapsMu so an older
-// concurrent refresh cannot overwrite a newer bindConversation or bridge
-// teardown. Must be called WITHOUT holding d.sessionMu, d.acpMu, or s locks.
+// capability bits (bits 8..11 and bit 17 / CapGoal). Serialized via d.dynCapsMu
+// so an older concurrent refresh cannot overwrite a newer bindConversation or
+// bridge teardown. Must be called WITHOUT holding d.sessionMu, d.acpMu, or s locks.
 func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 	if d == nil || s == nil {
 		return
@@ -463,9 +529,16 @@ func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 	b := d.acpBridge(s.ID())
 	hasLiveACPForkTip := b != nil && b.canFork() && info.GetState() == protocol.StateRunning
 	liveThreadID := ""
+	hasLiveCodexGoal := false
 	if cb := d.codexBridge(s.ID()); cb != nil {
 		liveThreadID = cb.threadID()
+		if info.GetState() == protocol.StateRunning {
+			canEdit, _ := cb.goalActionCapabilities()
+			hasLiveCodexGoal = canEdit
+		}
 	}
-	dyn := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, d.agents()).dynamicCaps
+	configured := d.agents()
+	dyn := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, configured).dynamicCaps |
+		d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured)
 	s.SetDynamicCaps(dyn)
 }

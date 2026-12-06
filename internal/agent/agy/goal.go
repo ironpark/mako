@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -23,11 +22,16 @@ var (
 	agyGoalMetaBytes     = []byte(agyGoalSlashMetaMark)
 	agyGoalCompleteBytes = []byte("GOAL_COMPLETE")
 	agyGoalCancelBytes   = []byte("GOAL_CANCELLED")
-	agyAdditionalMetaRe  = regexp.MustCompile(`(?s)<ADDITIONAL_METADATA>\n?(.*?)\n?</ADDITIONAL_METADATA>`)
+	makoInjectedPrefixes = []string{
+		"[Mako message",
+		"[Mako note",
+		"[Mako window event",
+		"[Mako project task",
+	}
 )
 
-// GoalCommandName returns agy's `/goal` slash command name.
-func (*Agent) GoalCommandName() string { return "/goal" }
+// GoalCommandName returns agy's goal slash command name without a leading `/`.
+func (*Agent) GoalCommandName() string { return "goal" }
 
 // GoalSetCommand builds the single-line `/goal <objective>` command for agy,
 // returning "" when objective has no non-whitespace content. agy supports
@@ -69,7 +73,7 @@ func (*Agent) GoalEvent(line []byte) (agent.GoalEvent, bool) {
 }
 
 type agyGoalRecord struct {
-	StepIndex *int   `json:"step_index"`
+	StepIndex *int64 `json:"step_index"`
 	Source    string `json:"source"`
 	Type      string `json:"type"`
 	Status    string `json:"status"`
@@ -92,6 +96,12 @@ func ParseGoalEvent(line []byte) (agent.GoalEvent, bool) {
 
 	ts := parseAgyTimestamp(r.CreatedAt)
 	rev := agyGoalRevision(r.StepIndex, line)
+	var ordinal int64
+	var hasOrdinal bool
+	if r.StepIndex != nil {
+		ordinal = *r.StepIndex
+		hasOrdinal = true
+	}
 
 	switch r.Type {
 	case "USER_INPUT":
@@ -101,15 +111,10 @@ func ParseGoalEvent(line []byte) (agent.GoalEvent, bool) {
 		if r.Source != "" && r.Source != "USER_EXPLICIT" {
 			return agent.GoalEvent{}, false
 		}
-		metaMatch := agyAdditionalMetaRe.FindStringSubmatch(r.Content)
-		if metaMatch == nil || !strings.Contains(metaMatch[1], agyGoalSlashMetaMark) {
+		body, meta, ok := parseAgyUserInputEnvelope(r.Content)
+		if !ok || !strings.Contains(meta, agyGoalSlashMetaMark) {
 			return agent.GoalEvent{}, false
 		}
-		reqMatch := request.FindStringSubmatch(r.Content)
-		if reqMatch == nil {
-			return agent.GoalEvent{}, false
-		}
-		body := strings.TrimSpace(reqMatch[1])
 		if body == "" || isMakoInjectedRequest(body) {
 			return agent.GoalEvent{}, false
 		}
@@ -118,11 +123,13 @@ func ParseGoalEvent(line []byte) (agent.GoalEvent, bool) {
 			return agent.GoalEvent{}, false
 		}
 		return agent.GoalEvent{
-			Source:    "agy",
-			Revision:  rev,
-			Timestamp: ts,
-			Met:       false,
-			Condition: objective,
+			Source:     "agy",
+			Revision:   rev,
+			Timestamp:  ts,
+			Ordinal:    ordinal,
+			HasOrdinal: hasOrdinal,
+			Met:        false,
+			Condition:  objective,
 		}, true
 
 	case "PLANNER_RESPONSE":
@@ -137,15 +144,60 @@ func ParseGoalEvent(line []byte) (agent.GoalEvent, bool) {
 		}
 		cancelled := idxCancel > idxComplete
 		return agent.GoalEvent{
-			Source:    "agy",
-			Revision:  rev,
-			Timestamp: ts,
-			Met:       true,
-			Sentinel:  cancelled,
+			Source:     "agy",
+			Revision:   rev,
+			Timestamp:  ts,
+			Ordinal:    ordinal,
+			HasOrdinal: hasOrdinal,
+			Met:        true,
+			Sentinel:   cancelled,
 		}, true
 	}
 
 	return agent.GoalEvent{}, false
+}
+
+// parseAgyUserInputEnvelope extracts the outer `<USER_REQUEST>...</USER_REQUEST>`
+// body and trailing `<ADDITIONAL_METADATA>...</ADDITIONAL_METADATA>` section
+// from an agy USER_INPUT record. Anchoring both ends (with an optional trailing
+// `<USER_SETTINGS_CHANGE>...</USER_SETTINGS_CHANGE>` block emitted by agy)
+// ensures user text quoting `<ADDITIONAL_METADATA>` or `</USER_REQUEST>` inside
+// `<USER_REQUEST>` can never forge slash-command metadata.
+func parseAgyUserInputEnvelope(content string) (body, meta string, ok bool) {
+	const (
+		reqOpen   = "<USER_REQUEST>"
+		reqClose  = "</USER_REQUEST>"
+		metaOpen  = "<ADDITIONAL_METADATA>"
+		metaClose = "</ADDITIONAL_METADATA>"
+		setOpen   = "<USER_SETTINGS_CHANGE>"
+		setClose  = "</USER_SETTINGS_CHANGE>"
+	)
+	s := strings.TrimSpace(content)
+	if !strings.HasPrefix(s, reqOpen) {
+		return "", "", false
+	}
+	if strings.HasSuffix(s, setClose) {
+		if idx := strings.LastIndex(s, setOpen); idx >= 0 {
+			before := strings.TrimRight(s[:idx], " \t\r\n")
+			if strings.HasSuffix(before, metaClose) {
+				s = before
+			}
+		}
+	}
+	if !strings.HasSuffix(s, metaClose) {
+		return "", "", false
+	}
+	mIdx := strings.LastIndex(s, metaOpen)
+	if mIdx < 0 {
+		return "", "", false
+	}
+	beforeMeta := strings.TrimRight(s[:mIdx], " \t\r\n")
+	if len(beforeMeta) < len(reqOpen)+len(reqClose) || !strings.HasSuffix(beforeMeta, reqClose) {
+		return "", "", false
+	}
+	body = strings.TrimSpace(beforeMeta[len(reqOpen) : len(beforeMeta)-len(reqClose)])
+	meta = s[mIdx+len(metaOpen) : len(s)-len(metaClose)]
+	return body, meta, true
 }
 
 func parseAgyTimestamp(raw string) time.Time {
@@ -162,7 +214,7 @@ func parseAgyTimestamp(raw string) time.Time {
 	return time.Time{}
 }
 
-func agyGoalRevision(stepIndex *int, line []byte) string {
+func agyGoalRevision(stepIndex *int64, line []byte) string {
 	trimmed := bytes.TrimRight(line, "\r\n")
 	sum := sha256.Sum256(trimmed)
 	short := hex.EncodeToString(sum[:8])
@@ -177,7 +229,7 @@ func isGoalSpace(b byte) bool {
 }
 
 func isMakoInjectedRequest(body string) bool {
-	for _, prefix := range []string{"[Mako message ", "[Mako message]", "[Mako note ", "[Mako note]"} {
+	for _, prefix := range makoInjectedPrefixes {
 		if strings.HasPrefix(body, prefix) {
 			return true
 		}
@@ -220,23 +272,31 @@ func extractAgyGoalObjective(body string) (string, bool) {
 	}
 }
 
-// stripMarkdownCode removes CommonMark fenced code blocks (``` / ~~~) and
-// inline code spans (`...`) from s, inserting separators where code is removed
-// so adjacent fragments can never fuse into a marker token.
+// stripMarkdownCode removes fenced code blocks (``` / ~~~ at any leading
+// space/tab indent) and inline code spans (`...`, including multiline spans
+// within a paragraph) from s. Removed spans and blocks are replaced with a NUL
+// byte ("\x00") so surrounding fragments can never splice into a marker token
+// (for example, "<!--`x`GOAL_COMPLETE -->").
 func stripMarkdownCode(s string) string {
-	var out strings.Builder
-	out.Grow(len(s))
-
 	var (
+		out       strings.Builder
+		para      strings.Builder
 		inFence   bool
 		fenceChar byte
 		fenceLen  int
 	)
-	lines := strings.Split(s, "\n")
-	for li, line := range lines {
-		if li > 0 {
-			out.WriteByte('\n')
+	out.Grow(len(s))
+
+	flushPara := func() {
+		if para.Len() == 0 {
+			return
 		}
+		writeWithoutInlineCode(&out, para.String())
+		para.Reset()
+	}
+
+	lines := strings.Split(s, "\n")
+	for _, line := range lines {
 		trimmedCR := strings.TrimSuffix(line, "\r")
 		if inFence {
 			if isClosingFence(trimmedCR, fenceChar, fenceLen) {
@@ -245,30 +305,38 @@ func stripMarkdownCode(s string) string {
 			continue
 		}
 		if ch, n, ok := openingFence(trimmedCR); ok {
+			flushPara()
+			out.WriteByte('\x00')
 			inFence = true
 			fenceChar = ch
 			fenceLen = n
 			continue
 		}
-		writeWithoutInlineCode(&out, trimmedCR)
+		if strings.Trim(trimmedCR, " \t") == "" {
+			flushPara()
+			out.WriteByte('\n')
+			continue
+		}
+		if para.Len() > 0 {
+			para.WriteByte('\n')
+		}
+		para.WriteString(trimmedCR)
 	}
+	flushPara()
 	return out.String()
 }
 
-func leadingIndent(line string) (int, bool) {
+func skipLeadingIndent(line string) int {
 	i := 0
-	for i < len(line) && line[i] == ' ' {
+	for i < len(line) && (line[i] == ' ' || line[i] == '\t') {
 		i++
-		if i > 3 {
-			return i, false
-		}
 	}
-	return i, true
+	return i
 }
 
 func openingFence(line string) (byte, int, bool) {
-	i, ok := leadingIndent(line)
-	if !ok || i >= len(line) {
+	i := skipLeadingIndent(line)
+	if i >= len(line) {
 		return 0, 0, false
 	}
 	ch := line[i]
@@ -291,8 +359,8 @@ func openingFence(line string) (byte, int, bool) {
 }
 
 func isClosingFence(line string, ch byte, minLen int) bool {
-	i, ok := leadingIndent(line)
-	if !ok || i >= len(line) || line[i] != ch {
+	i := skipLeadingIndent(line)
+	if i >= len(line) || line[i] != ch {
 		return false
 	}
 	j := i
@@ -311,40 +379,50 @@ func isClosingFence(line string, ch byte, minLen int) bool {
 	return true
 }
 
-func writeWithoutInlineCode(out *strings.Builder, line string) {
-	for i := 0; i < len(line); {
-		if line[i] != '`' {
-			out.WriteByte(line[i])
+func writeWithoutInlineCode(out *strings.Builder, block string) {
+	if strings.IndexByte(block, '`') < 0 {
+		out.WriteString(block)
+		return
+	}
+	// Pre-index backtick runs by length in O(N) so matching is linear even on
+	// adversarial inputs with many unmatched backticks.
+	runsByLen := make(map[int][]int)
+	for i := 0; i < len(block); {
+		if block[i] != '`' {
 			i++
 			continue
 		}
 		k := 0
-		for i+k < len(line) && line[i+k] == '`' {
+		for i+k < len(block) && block[i+k] == '`' {
 			k++
 		}
-		// Search for a matching closing run of exact length k.
-		found := -1
-		for j := i + k; j < len(line); {
-			if line[j] != '`' {
-				j++
-				continue
-			}
-			m := 0
-			for j+m < len(line) && line[j+m] == '`' {
-				m++
-			}
-			if m == k {
-				found = j
-				break
-			}
-			j += m
+		runsByLen[k] = append(runsByLen[k], i)
+		i += k
+	}
+
+	for i := 0; i < len(block); {
+		if block[i] != '`' {
+			out.WriteByte(block[i])
+			i++
+			continue
 		}
-		if found >= 0 {
-			out.WriteByte(' ')
+		k := 0
+		for i+k < len(block) && block[i+k] == '`' {
+			k++
+		}
+		runs := runsByLen[k]
+		for len(runs) > 0 && runs[0] <= i {
+			runs = runs[1:]
+		}
+		if len(runs) > 0 {
+			found := runs[0]
+			runsByLen[k] = runs[1:]
+			out.WriteByte('\x00')
 			i = found + k
 			continue
 		}
-		out.WriteString(line[i : i+k])
+		runsByLen[k] = nil
+		out.WriteString(block[i : i+k])
 		i += k
 	}
 }

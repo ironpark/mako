@@ -543,10 +543,13 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 		if activity.Goal != nil {
 			goal := proto.CloneOf(activity.Goal)
 			if goal.GetStatus() == protocol.GoalActive {
-				_, canEdit := agentreg.As[agent.GoalEditor](info.GetAgent())
-				_, canClear := agentreg.As[agent.GoalClearer](info.GetAgent())
-				goal.CanEdit = canEdit
-				goal.CanClear = canClear
+				saved, _ := d.savedEntry(s.ID())
+				if d.acpBridge(s.ID()) == nil {
+					if drv, ok := d.nativeSessionDriver(info, saved, d.agents()); ok {
+						_, goal.CanEdit = drv.(agent.GoalEditor)
+						_, goal.CanClear = drv.(agent.GoalClearer)
+					}
+				}
 			}
 			s.ReportGoal(info.GetConversationId(), goal)
 		}

@@ -12,7 +12,6 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -61,7 +60,7 @@ func (d *Daemon) goalAction(ctx context.Context, req *protocol.GoalAction) (*pro
 	if !ok {
 		return nil, fmt.Errorf("unknown session %q", req.GetSessionId())
 	}
-	if config.IsSSHNodeID(s.Info().GetNodeId()) {
+	if config.IsSSHNodeID(s.Info().GetNodeId()) || s.Info().GetCaps()&protocol.CapDirectSSH != 0 {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
 			Message: "goal actions require a remote makod daemon on SSH hosts",
@@ -166,12 +165,29 @@ func (d *Daemon) codexGoalAction(ctx context.Context, s *session.Session, b *cod
 		}
 	}
 	if err != nil {
+		if protocol.HasCode(err, protocol.CodeUnsupported) {
+			d.refreshSessionDynamicCaps(s)
+		}
 		return nil, err
 	}
 	return s.Info(), nil
 }
 
 func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info *protocol.SessionInfo, action, objective string) (*protocol.SessionInfo, error) {
+	saved, _ := d.savedEntry(s.ID())
+	if d.acpBridge(s.ID()) != nil {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: fmt.Sprintf("agent %q does not support goal actions", info.GetAgent()),
+		}
+	}
+	drv, ok := d.nativeSessionDriver(info, saved, d.agents())
+	if !ok {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: fmt.Sprintf("agent %q does not support goal actions", info.GetAgent()),
+		}
+	}
 	cur := info.GetGoal()
 	var (
 		cmd      string
@@ -179,7 +195,7 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 	)
 	switch action {
 	case protocol.GoalActionSet:
-		gs, ok := agentreg.As[agent.GoalSetter](info.GetAgent())
+		gs, ok := drv.(agent.GoalSetter)
 		if !ok {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
@@ -187,9 +203,9 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 			}
 		}
 		cmd = gs.GoalSetCommand(objective)
-		wantText = stripGoalCommandPrefix(cmd, gs.GoalCommandName())
+		wantText = strings.TrimSpace(strings.TrimPrefix(cmd, "/"+gs.GoalCommandName()))
 	case protocol.GoalActionEdit:
-		ge, ok := agentreg.As[agent.GoalEditor](info.GetAgent())
+		ge, ok := drv.(agent.GoalEditor)
 		if !ok {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
@@ -206,13 +222,13 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 			}
 		}
 		cmd = ge.GoalEditCommand(objective)
-		if gs, ok := agentreg.As[agent.GoalSetter](info.GetAgent()); ok {
-			wantText = stripGoalCommandPrefix(cmd, gs.GoalCommandName())
+		if gs, ok := drv.(agent.GoalSetter); ok {
+			wantText = strings.TrimSpace(strings.TrimPrefix(cmd, "/"+gs.GoalCommandName()))
 		} else {
 			wantText = strings.TrimSpace(objective)
 		}
 	case protocol.GoalActionClear:
-		gc, ok := agentreg.As[agent.GoalClearer](info.GetAgent())
+		gc, ok := drv.(agent.GoalClearer)
 		if !ok {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
@@ -263,11 +279,6 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 		}
 	}
 	return s.Info(), nil
-}
-
-func stripGoalCommandPrefix(cmd, commandName string) string {
-	prefix := "/" + strings.TrimPrefix(strings.TrimSpace(commandName), "/")
-	return strings.TrimSpace(strings.TrimPrefix(cmd, prefix))
 }
 
 // waitForGoalTranscript polls refreshActivity briefly after submitting a slash

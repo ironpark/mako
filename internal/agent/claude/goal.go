@@ -105,12 +105,8 @@ func MapGoalEventToStatus(ev agent.GoalEvent, currentSessionID string, canEdit, 
 	if ev.Revision == "" || ev.SessionID == "" || cond == "" {
 		return nil
 	}
-	if observedAt.IsZero() {
-		if !ev.Timestamp.IsZero() {
-			observedAt = ev.Timestamp
-		} else {
-			observedAt = time.Now()
-		}
+	if observedAt.IsZero() && !ev.Timestamp.IsZero() {
+		observedAt = ev.Timestamp
 	}
 	source := ev.Source
 	if source == "" {

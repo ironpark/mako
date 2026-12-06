@@ -11,10 +11,15 @@ import (
 )
 
 // goalTracker folds goal status events recorded in a conversation's log
-// (agent.LogGoals), deduplicating by revision and verifying session ID match.
+// (agent.LogGoals), deduplicating by revision, verifying session ID match, and
+// preventing delayed or out-of-order condition-less terminal markers from
+// closing a replacement goal.
 type goalTracker struct {
-	seen   map[string]bool
-	status *protocol.GoalStatus
+	seen             map[string]bool
+	status           *protocol.GoalStatus
+	activeOrdinal    int64
+	hasActiveOrdinal bool
+	activeAt         time.Time
 }
 
 // take applies ev if it belongs to sessionID and has not already been seen.
@@ -40,23 +45,26 @@ func (g *goalTracker) take(ev agent.GoalEvent, sessionID string) {
 	}
 	g.seen[ev.Revision] = true
 
-	observedAt := ev.Timestamp
-	if observedAt.IsZero() {
-		observedAt = time.Now()
-	}
 	source := ev.Source
 	if source == "" {
 		source = "claude"
 	}
+	observedAt := protocol.Time(ev.Timestamp)
 	if ev.Met {
 		if cond == "" {
 			// Terminal completion/cancellation markers without an embedded
 			// condition (e.g. agy) only fold an active goal for this session;
-			// they never create a phantom inactive goal when none is active.
+			// they never create a phantom inactive goal when none is active,
+			// and delayed/out-of-order markers from before the active goal
+			// cannot close a replacement goal.
 			if !g.status.Active() {
 				return
 			}
 			if curSess := g.status.GetSourceSessionId(); curSess != "" && ev.SessionID != curSess {
+				return
+			}
+			if (ev.HasOrdinal && g.hasActiveOrdinal && ev.Ordinal <= g.activeOrdinal) ||
+				(!ev.Timestamp.IsZero() && !g.activeAt.IsZero() && ev.Timestamp.Before(g.activeAt)) {
 				return
 			}
 			if ev.Source == "" && g.status.GetSource() != "" {
@@ -71,20 +79,26 @@ func (g *goalTracker) take(ev agent.GoalEvent, sessionID string) {
 			Source:          source,
 			Status:          protocol.GoalInactive,
 			Reason:          reason,
-			ObservedAt:      protocol.Time(observedAt),
+			ObservedAt:      observedAt,
 			SourceSessionId: ev.SessionID,
 			SourceRevision:  ev.Revision,
 		}
+		g.activeOrdinal = 0
+		g.hasActiveOrdinal = false
+		g.activeAt = time.Time{}
 		return
 	}
 	g.status = &protocol.GoalStatus{
 		Source:          source,
 		Status:          protocol.GoalActive,
 		Text:            cond,
-		ObservedAt:      protocol.Time(observedAt),
+		ObservedAt:      observedAt,
 		SourceSessionId: ev.SessionID,
 		SourceRevision:  ev.Revision,
 	}
+	g.activeOrdinal = ev.Ordinal
+	g.hasActiveOrdinal = ev.HasOrdinal
+	g.activeAt = ev.Timestamp
 }
 
 // snapshot returns a defensive copy of the latest observed goal state, or nil
