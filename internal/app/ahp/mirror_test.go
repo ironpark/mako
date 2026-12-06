@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -915,4 +916,140 @@ func TestMirrorSecretNoticeLiveAnswer(t *testing.T) {
 		}
 		completed(t, b, m, false, "Secret request ended")
 	})
+}
+
+// The bridge is shown among a session's front-ends by the names of the
+// AHP clients active on it, and not at all with none.
+func TestPresenceNamesTheActiveClients(t *testing.T) {
+	name := func(s string) *string { return &s }
+	cases := []struct {
+		active []ahptypes.SessionActiveClient
+		want   string
+	}{
+		{nil, ""},
+		{[]ahptypes.SessionActiveClient{{ClientId: "a"}}, "AHP"},
+		{[]ahptypes.SessionActiveClient{{ClientId: "a", DisplayName: name(" ")}}, "AHP"},
+		{[]ahptypes.SessionActiveClient{{ClientId: "a", DisplayName: name("VS Code")}}, "VS Code (AHP)"},
+		{[]ahptypes.SessionActiveClient{{ClientId: "a", DisplayName: name("VS Code")}, {ClientId: "b", DisplayName: name("VS Code")}, {ClientId: "c", DisplayName: name("web")}}, "VS Code, web (AHP)"},
+	}
+	for _, tc := range cases {
+		if got := presence(tc.active); got != tc.want {
+			t.Errorf("presence(%d clients) = %q, want %q", len(tc.active), got, tc.want)
+		}
+	}
+}
+
+func withQueue(st *protocol.HostState, items ...*protocol.HostQueued) *protocol.HostState {
+	st.Queue = &protocol.HostQueue{Items: items}
+	return st
+}
+
+func queuedIDs(c ahptypes.ChatState) []string {
+	var out []string
+	for _, q := range c.QueuedMessages {
+		out = append(out, q.Id+"="+q.Message.Text)
+	}
+	return out
+}
+
+// The chat shows the session's queue as its queued messages, in its
+// order, and follows it as prompts come and go.
+func TestMirrorShowsTheSessionsQueue(t *testing.T) {
+	b, m := testMirror(t)
+	busy := func(items ...*protocol.HostQueued) *protocol.HostState {
+		return withQueue(state(protocol.AgentWorking, nil, &protocol.ChatMessage{Role: "user", Text: "go", Id: "u1"}), items...)
+	}
+	m.apply(busy(&protocol.HostQueued{Id: "q1", Text: "one"}, &protocol.HostQueued{Id: "q2", Text: "two"}))
+	c, _ := b.host.ChatState(m.chat)
+	if got, want := queuedIDs(c), []string{"queued:q1=one", "queued:q2=two"}; !slices.Equal(got, want) {
+		t.Fatalf("queued messages = %q, want %q", got, want)
+	}
+	m.applyEvent(busy(&protocol.HostQueued{Id: "q2", Text: "two"}, &protocol.HostQueued{Id: "q3", Text: "three"}), &protocol.HostEvent{Body: &protocol.HostEvent_Queue{}})
+	c, _ = b.host.ChatState(m.chat)
+	if got, want := queuedIDs(c), []string{"queued:q2=two", "queued:q3=three"}; !slices.Equal(got, want) {
+		t.Fatalf("queued messages = %q, want %q", got, want)
+	}
+
+	// A prompt a client took out is not shown again while the session's
+	// queue still holds it, nor is the prompt a client's turn stands for.
+	if _, err := b.host.Dispatch(m.chat, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{Kind: ahptypes.PendingMessageKindQueued, Id: "queued:q2"}}); err != nil {
+		t.Fatal(err)
+	}
+	if !m.dropQueued("q2") {
+		t.Fatal("the prompt taken out was not shown")
+	}
+	m.queued("t", "q3")
+	m.applyEvent(busy(&protocol.HostQueued{Id: "q2", Text: "two"}, &protocol.HostQueued{Id: "q3", Text: "three"}), &protocol.HostEvent{Body: &protocol.HostEvent_Queue{}})
+	c, _ = b.host.ChatState(m.chat)
+	if got := queuedIDs(c); len(got) != 0 {
+		t.Fatalf("queued messages = %q, want none", got)
+	}
+}
+
+// A turn go-ahp starts from a prompt of the session's queue stands for
+// the prompt, which the session types itself: it is not sent again, its
+// cancellation takes the prompt out of the queue, and the prompt's
+// message in the log is the turn's.
+func TestMirrorClaimsTheQueuedPromptATurnStartsFrom(t *testing.T) {
+	b, m := testMirror(t)
+	m.turnEndGrace = time.Millisecond
+	m.apply(withQueue(state(protocol.AgentWorking, nil, &protocol.ChatMessage{Role: "user", Text: "go", Id: "u1"}), &protocol.HostQueued{Id: "q1", Text: "next"}))
+	// The agent stops: its turn completes, and go-ahp starts the next
+	// from the queued message. With no daemon, a prompt sent would fail
+	// the turn.
+	m.applyEvent(withQueue(state(protocol.AgentIdle, nil, &protocol.ChatMessage{Role: "user", Text: "go", Id: "u1"}), &protocol.HostQueued{Id: "q1", Text: "next"}), &protocol.HostEvent{Body: &protocol.HostEvent_Info{}})
+	var turn string
+	waitCond(t, 2*time.Second, "a turn started from the queued prompt", func() bool {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		turn = m.queuedTurn
+		return m.queuedID == "q1" && turn != ""
+	})
+	c, _ := b.host.ChatState(m.chat)
+	if c.ActiveTurn == nil || c.ActiveTurn.Id != turn || c.ActiveTurn.Message.Text != "next" || len(c.QueuedMessages) != 0 {
+		t.Fatalf("chat after the turn started: active %+v, queued %q", c.ActiveTurn, queuedIDs(c))
+	}
+	// The session types it, and the log shows it.
+	m.applyEvent(state(protocol.AgentWorking, nil, &protocol.ChatMessage{Role: "user", Text: "go", Id: "u1"}, &protocol.ChatMessage{Role: "user", Text: "next", Id: "u2"}), &protocol.HostEvent{Body: &protocol.HostEvent_Chat{}})
+	c, _ = b.host.ChatState(m.chat)
+	if c.ActiveTurn == nil || c.ActiveTurn.Id != turn {
+		t.Fatalf("the prompt's message started another turn: %+v", c.ActiveTurn)
+	}
+	for _, done := range c.Turns {
+		if done.State == ahptypes.TurnStateError {
+			t.Fatalf("a turn failed: %+v", done)
+		}
+	}
+}
+
+// A queued prompt the session delivered after go-ahp started a turn from
+// it, before the turn claimed it, is still the turn's.
+func TestMirrorClaimsAQueuedPromptAlreadyDelivered(t *testing.T) {
+	b, m := testMirror(t)
+	m.apply(withQueue(state(protocol.AgentWorking, nil), &protocol.HostQueued{Id: "q1", Text: "next"}))
+	// go-ahp takes it out of the chat to start a turn...
+	if _, err := b.host.Dispatch(m.chat, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{Kind: ahptypes.PendingMessageKindQueued, Id: "queued:q1"}}); err != nil {
+		t.Fatal(err)
+	}
+	// ...and the session delivers it before the turn claims it.
+	m.applyEvent(withQueue(state(protocol.AgentWorking, nil)), &protocol.HostEvent{Body: &protocol.HostEvent_Queue{}})
+	waiting, ok := m.claim(&host.Turn{ID: "t", Message: userMessage("next")})
+	if !ok || waiting {
+		t.Fatalf("claim = waiting %v, ok %v; want a claim of a prompt no longer queued", waiting, ok)
+	}
+	if _, ok := m.claim(&host.Turn{ID: "t2", Message: userMessage("next")}); ok {
+		t.Fatal("a prompt was claimed twice")
+	}
+
+	// One a client took out of the chat as the session delivered it is
+	// no turn's: a later turn of the same text is sent as any.
+	m.apply(withQueue(state(protocol.AgentWorking, nil), &protocol.HostQueued{Id: "q2", Text: "again"}))
+	if _, err := b.host.Dispatch(m.chat, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{Kind: ahptypes.PendingMessageKindQueued, Id: "queued:q2"}}); err != nil {
+		t.Fatal(err)
+	}
+	m.applyEvent(withQueue(state(protocol.AgentWorking, nil)), &protocol.HostEvent{Body: &protocol.HostEvent_Queue{}})
+	m.dropQueued("q2")
+	if _, ok := m.claim(&host.Turn{ID: "t3", Message: userMessage("again")}); ok {
+		t.Fatal("a turn claimed a prompt a client took out")
+	}
 }

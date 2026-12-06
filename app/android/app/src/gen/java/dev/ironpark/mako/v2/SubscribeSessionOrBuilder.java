@@ -125,4 +125,18 @@ public interface SubscribeSessionOrBuilder extends
    * @return The secrets.
    */
   boolean getSecrets();
+
+  /**
+   * <pre>
+   * observer follows the host without being one of the session's
+   * front-ends: it is not among its clients and holds none of its
+   * approvals, whatever approvals says. A bridge that keeps a session's
+   * state for front-ends of its own (AHP) follows so while none of them
+   * is on the session.
+   * </pre>
+   *
+   * <code>bool observer = 9 [json_name = "observer"];</code>
+   * @return The observer.
+   */
+  boolean getObserver();
 }

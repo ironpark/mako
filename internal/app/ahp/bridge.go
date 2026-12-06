@@ -360,16 +360,38 @@ func (b *Bridge) reconcile(ctx context.Context) error {
 	if err := b.refreshAgents(ctx); err != nil && ctx.Err() == nil {
 		b.log.Debug("ahp: agents not listed", "err", err)
 	}
-	// A session's approvals wait for an AHP client while one is active on
-	// it (session/activeClientSet), and go to the terminal otherwise.
+	// While AHP clients are active on a session (session/activeClientSet),
+	// the bridge is one of its front-ends, named for them, and its
+	// approvals wait for an answer; otherwise it only observes the session.
 	b.mu.Lock()
 	mirrors := slices.Collect(maps.Values(b.sessions))
 	b.mu.Unlock()
 	for _, m := range mirrors {
-		st, ok := b.host.SessionState(m.uri)
-		m.showApprovals(ok && len(st.ActiveClients) > 0)
+		st, _ := b.host.SessionState(m.uri)
+		m.follow(presence(st.ActiveClients))
 	}
 	return nil
+}
+
+// presence is the name the bridge goes by among a session's front-ends
+// for the AHP clients active on it, as "VS Code (AHP)": "" for none.
+func presence(active []ahptypes.SessionActiveClient) string {
+	if len(active) == 0 {
+		return ""
+	}
+	var names []string
+	for _, c := range active {
+		if c.DisplayName == nil {
+			continue
+		}
+		if n := strings.TrimSpace(*c.DisplayName); n != "" && !slices.Contains(names, n) {
+			names = append(names, n)
+		}
+	}
+	if len(names) == 0 {
+		return ClientName
+	}
+	return strings.Join(names, ", ") + " (" + ClientName + ")"
 }
 
 // goneLocked takes out the mirrors of the sessions that live, a list taken
@@ -675,6 +697,11 @@ func (be backend) StartTurn(ctx context.Context, t *host.Turn) error {
 		return fmt.Errorf("ahp: no session %s", t.Session)
 	}
 	m.clientTurn(t)
+	if _, ok := m.claim(t); ok {
+		// go-ahp started the turn from a prompt of the session's queue,
+		// which the session types itself when the agent is ready.
+		return nil
+	}
 	text := t.Message.Text
 	queue := m.queuesNext()
 	res, err := be.b.actResult(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: text, ClearDraft: true, Queue: queue}}})
@@ -743,21 +770,72 @@ func (be backend) Steer(ctx context.Context, t *host.Turn, msg ahptypes.PendingM
 	_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{Kind: ahptypes.PendingMessageKindSteering, Id: msg.Id}})
 }
 
-// ObserveAction coalesces client draft changes off go-ahp's serial queue.
-func (be backend) ObserveAction(_ context.Context, e host.ActionEvent) {
-	a, ok := e.Action.Value.(*ahptypes.ChatDraftChangedAction)
-	if !ok {
-		return
-	}
+// ObserveAction coalesces client draft changes off go-ahp's serial queue,
+// and takes what clients queue to the session's queue, which every
+// front-end of the session shares.
+func (be backend) ObserveAction(ctx context.Context, e host.ActionEvent) {
 	m := be.b.mirrorByChat(e.Channel)
 	if m == nil {
 		return
 	}
-	text := ""
-	if a.Draft != nil {
-		text = a.Draft.Text
+	switch a := e.Action.Value.(type) {
+	case *ahptypes.ChatDraftChangedAction:
+		text := ""
+		if a.Draft != nil {
+			text = a.Draft.Text
+		}
+		m.queueDraft(text)
+	case *ahptypes.ChatPendingMessageSetAction:
+		if queuedKind(a.Kind) {
+			be.b.enqueue(ctx, m, a.Id, a.Message)
+		}
+	case *ahptypes.ChatPendingMessageRemovedAction:
+		if id, ok := strings.CutPrefix(a.Id, queuedPrefix); ok && queuedKind(a.Kind) {
+			if m.dropQueued(id) {
+				be.b.cancelQueued(ctx, m, id)
+			}
+		}
 	}
-	m.queueDraft(text)
+}
+
+// queuedKind reports whether k is a queued message's: an absent kind is.
+func queuedKind(k ahptypes.PendingMessageKind) bool {
+	return k == "" || k == ahptypes.PendingMessageKindQueued
+}
+
+// enqueue moves a message a client queued in m's chat, id, to the
+// session's queue, where every front-end of the session sees it and can
+// take it out: the chat shows it from there. A message go-ahp has
+// already started a turn from stays the turn's. A prompt of the queue
+// that a client rewrites goes to the end of the queue as it now reads.
+func (b *Bridge) enqueue(ctx context.Context, m *mirror, id string, msg ahptypes.Message) {
+	prompt, rewritten := strings.CutPrefix(id, queuedPrefix)
+	if rewritten {
+		m.dropQueued(prompt)
+	}
+	if _, err := b.host.Dispatch(m.chat, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{Kind: ahptypes.PendingMessageKindQueued, Id: id}}); err != nil {
+		return // a turn was started from it
+	}
+	if rewritten && !b.cancelQueued(ctx, m, prompt) {
+		return // it went to the agent as it read before
+	}
+	if _, err := b.actResult(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: msg.Text, Queue: true}}}); err != nil {
+		if ctx.Err() == nil {
+			b.log.Warn("ahp: queued message not taken to the session's queue", "session", m.id, "err", err)
+		}
+		// It waits in the chat again, for go-ahp to start a turn from.
+		_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageSetAction{Kind: ahptypes.PendingMessageKindQueued, Id: id, Message: msg}})
+	}
+}
+
+// cancelQueued takes prompt id out of the session's queue, and reports
+// whether it was still there.
+func (b *Bridge) cancelQueued(ctx context.Context, m *mirror, id string) bool {
+	err := b.act(ctx, m, &protocol.SessionAction{Action: &protocol.SessionAction_CancelQueued{CancelQueued: &protocol.HostCancelQueued{Id: id}}})
+	if err != nil && ctx.Err() == nil {
+		b.log.Debug("ahp: queued prompt not cancelled", "session", m.id, "err", err)
+	}
+	return err == nil
 }
 
 var errRateLimited = errors.New("ahp: dispatchAction rate limit exceeded")

@@ -440,6 +440,56 @@ public  final class SubscribeSession extends
     secrets_ = false;
   }
 
+  public static final int OBSERVER_FIELD_NUMBER = 9;
+  private boolean observer_;
+  /**
+   * <pre>
+   * observer follows the host without being one of the session's
+   * front-ends: it is not among its clients and holds none of its
+   * approvals, whatever approvals says. A bridge that keeps a session's
+   * state for front-ends of its own (AHP) follows so while none of them
+   * is on the session.
+   * </pre>
+   *
+   * <code>bool observer = 9 [json_name = "observer"];</code>
+   * @return The observer.
+   */
+  @java.lang.Override
+  public boolean getObserver() {
+    return observer_;
+  }
+  /**
+   * <pre>
+   * observer follows the host without being one of the session's
+   * front-ends: it is not among its clients and holds none of its
+   * approvals, whatever approvals says. A bridge that keeps a session's
+   * state for front-ends of its own (AHP) follows so while none of them
+   * is on the session.
+   * </pre>
+   *
+   * <code>bool observer = 9 [json_name = "observer"];</code>
+   * @param value The observer to set.
+   */
+  private void setObserver(boolean value) {
+    
+    observer_ = value;
+  }
+  /**
+   * <pre>
+   * observer follows the host without being one of the session's
+   * front-ends: it is not among its clients and holds none of its
+   * approvals, whatever approvals says. A bridge that keeps a session's
+   * state for front-ends of its own (AHP) follows so while none of them
+   * is on the session.
+   * </pre>
+   *
+   * <code>bool observer = 9 [json_name = "observer"];</code>
+   */
+  private void clearObserver() {
+
+    observer_ = false;
+  }
+
   public static dev.ironpark.mako.v2.SubscribeSession parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -973,6 +1023,58 @@ public  final class SubscribeSession extends
       return this;
     }
 
+    /**
+     * <pre>
+     * observer follows the host without being one of the session's
+     * front-ends: it is not among its clients and holds none of its
+     * approvals, whatever approvals says. A bridge that keeps a session's
+     * state for front-ends of its own (AHP) follows so while none of them
+     * is on the session.
+     * </pre>
+     *
+     * <code>bool observer = 9 [json_name = "observer"];</code>
+     * @return The observer.
+     */
+    @java.lang.Override
+    public boolean getObserver() {
+      return instance.getObserver();
+    }
+    /**
+     * <pre>
+     * observer follows the host without being one of the session's
+     * front-ends: it is not among its clients and holds none of its
+     * approvals, whatever approvals says. A bridge that keeps a session's
+     * state for front-ends of its own (AHP) follows so while none of them
+     * is on the session.
+     * </pre>
+     *
+     * <code>bool observer = 9 [json_name = "observer"];</code>
+     * @param value The observer to set.
+     * @return This builder for chaining.
+     */
+    public Builder setObserver(boolean value) {
+      copyOnWrite();
+      instance.setObserver(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * observer follows the host without being one of the session's
+     * front-ends: it is not among its clients and holds none of its
+     * approvals, whatever approvals says. A bridge that keeps a session's
+     * state for front-ends of its own (AHP) follows so while none of them
+     * is on the session.
+     * </pre>
+     *
+     * <code>bool observer = 9 [json_name = "observer"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearObserver() {
+      copyOnWrite();
+      instance.clearObserver();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.SubscribeSession)
   }
   @java.lang.Override
@@ -997,10 +1099,11 @@ public  final class SubscribeSession extends
             "approvals_",
             "external_",
             "secrets_",
+            "observer_",
           };
           java.lang.String info =
-              "\u0000\b\u0000\u0000\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0003\u0006\u0007\u0007\u0007\b\u0007";
+              "\u0000\t\u0000\u0000\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0003\u0006\u0007\u0007\u0007\b\u0007\t\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

@@ -28,6 +28,7 @@ and this document describes how the messages are used.
 - [Message reference](#message-reference)
 - [Attach streams](#attach-streams)
 - [Session host](#session-host)
+- [Several front-ends](#several-front-ends)
 - [Discovery](#discovery)
 - [The mesh over IVNP](#the-mesh-over-ivnp)
 - [Compatibility](#compatibility)
@@ -1218,6 +1219,11 @@ front-end:
 - With `secrets` besides `approvals`, the front-end also takes the secrets
   the session's agent asks for, as `approvals` holds its approvals (revision
   62; see [Secrets](#secrets)). An external subscriber's is not counted.
+- With `observer`, the subscriber follows the host but is not one of the
+  session's front-ends. It is not in `clients`, and it holds no approvals,
+  whatever `approvals` says. Its actions are taken as any front-end's. A
+  bridge that keeps a session's state for front-ends of its own, as the
+  AHP bridge does, subscribes so while none of them is on the session.
 
 The first frame is a `host_subscribed` (`HostSubscribed`). If the host still
 holds every event after `last_seen_seq`, it carries those events in
@@ -1276,6 +1282,33 @@ or 0. It sets `queued` for a prompt that went to the queue. A refused action
 gets an error with code `not_taken`, and the host does not remember it. An
 action that gets another error, or no answer, may have been taken: the
 front-end sends it again with the same `client_seq`.
+
+## Several front-ends
+
+Any number of front-ends can use one daemon at the same time: windows of
+the desktop app on this node and on its peers, the CLI, the phone, and AHP
+clients through the daemon's [AHP bridge](ahp.md). They do not get sessions
+of their own. Each session is one, and every front-end sees the same
+session:
+
+| What | How the front-ends share it |
+|---|---|
+| The sessions | `list_sessions` gives every front-end the same sessions, whichever front-end started them: `open_session` (`mako run` and the desktop app), AHP `createSession`, or an agent's `spawn_agent`. The desktop app gives a tab to a running session that another front-end started. |
+| Conversation, draft and queue | The session's [host](#session-host). A prompt that one front-end queues waits in the one queue, and every front-end can see it and take it out. |
+| Who is on the session | The host's `clients`. A front-end that follows a session only to serve front-ends of its own subscribes as an `observer` while none of them is on the session. |
+| Approvals | An approval waits while a front-end that shows approvals watches. The first answer wins, and the host tells every front-end (`approval_answered`). |
+| Unread | One `seen_seq` for each session (`see_session`). |
+| The terminal | One PTY. Every attach gets the same output, and the input of every attach goes to the program. The last `resize` sets the size for all of them. |
+
+`send` (`mako send`, `mako send-key`) and the `input` of an attach go to
+the program at once. They do not wait in the host's queue,
+and the other front-ends see such a prompt when the conversation's log has
+it.
+
+A front-end keeps to itself only how it shows the sessions: its windows,
+panes and tabs (the desktop app shares them between its windows through
+the workspace), and what it has not sent yet, such as files attached to a
+message.
 
 ## Discovery
 

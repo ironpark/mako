@@ -270,6 +270,45 @@ func TestSessionHostIsSharedByItsFrontEnds(t *testing.T) {
 	}
 }
 
+// An observer follows a host as its front-ends do, but is none of them:
+// they are not shown it, and it holds no approvals, even when it asks to.
+func TestSessionHostObserverIsNotAFrontEnd(t *testing.T) {
+	d := meshDaemon(t, "host-observer")
+	addSessionOf(t, d, "agent", "claude")
+
+	bridge := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "AHP", Approvals: true, Observer: true}, nil)
+	bridge.until("the session", func(st *protocol.HostState) bool { return st.GetInfo().GetId() == "agent" })
+	desk := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "desk", ClientName: "desktop"}, nil)
+	desk.until("the desk alone", func(st *protocol.HostState) bool {
+		ids := clientIDs(st)
+		return len(ids) == 1 && ids[0] == "desk"
+	})
+	if d.approvals.watchingSession("agent") {
+		t.Fatal("an observer holds the session's approvals")
+	}
+
+	// It is told what the front-ends do, and acts as one of them.
+	c := dialDaemon(t, d)
+	act(t, c, &protocol.SessionAction{SessionId: "agent", ClientId: "desk", ClientSeq: 1, Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "from the desk"}}})
+	bridge.until("the desk's draft", func(st *protocol.HostState) bool { return st.GetDraft().GetText() == "from the desk" })
+	act(t, c, &protocol.SessionAction{SessionId: "agent", ClientId: "bridge", ClientSeq: 1, Action: &protocol.SessionAction_SetDraft{SetDraft: &protocol.HostSetDraft{Text: "from AHP"}}})
+	st := desk.until("the bridge's draft", func(st *protocol.HostState) bool { return st.GetDraft().GetText() == "from AHP" })
+	if ids := clientIDs(st); len(ids) != 1 || ids[0] != "desk" {
+		t.Fatalf("an observer's action made it a client: %v", ids)
+	}
+
+	// Following as a front-end, it is shown, and leaving it is not.
+	present := followHost(t, dialDaemon(t, d), &protocol.SubscribeSession{SessionId: "agent", ClientId: "bridge", ClientName: "VS Code (AHP)"}, nil)
+	desk.until("the bridge shown", func(st *protocol.HostState) bool { return slices.Contains(clientIDs(st), "bridge") })
+	present.stop()
+	desk.until("the bridge gone", func(st *protocol.HostState) bool { return !slices.Contains(clientIDs(st), "bridge") })
+	bridge.stop()
+	s, _ := d.sessions.get("agent")
+	if ids := clientIDs(heldHost(t, d, s).snapshot()); len(ids) != 1 || ids[0] != "desk" {
+		t.Fatalf("clients after the observer left: %v", ids)
+	}
+}
+
 // A prompt queued waits while the agent works, and goes once it is at its
 // prompt, the front-ends told who sent it.
 func TestSessionHostDeliversItsQueue(t *testing.T) {

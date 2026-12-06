@@ -459,6 +459,90 @@ func TestAHPCancelsAQueuedFirstMessage(t *testing.T) {
 	}
 }
 
+// An AHP client and the session's other front-ends share one queue: what
+// the client queues waits in the session's queue, and what another
+// front-end queues shows in the chat as a queued message; either takes
+// out what the other queued.
+func TestAHPSharesTheSessionsQueue(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	// An agent that is never quiet is never ready for a queued prompt.
+	a := ahpCreate(t, ctx, "sh", "-c", "while :; do echo busy; sleep 0.2; done")
+	a.startTurn(t, ctx, "first", "Look at the build")
+	waitFor(t, "the first message queued", func() bool { return a.queued("Look at the build") })
+
+	chatURI := *a.st.DefaultChat
+	res, sub, err := a.c.Subscribe(ctx, chatURI)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat := &ahpChat{t: t, sub: sub, chat: *res.Snapshot.State.Chat}
+	queuedTexts := func(c *ahptypes.ChatState) []string {
+		var out []string
+		for _, q := range c.QueuedMessages {
+			if q.Kind == nil || *q.Kind == ahptypes.PendingMessageKindQueued {
+				out = append(out, q.Message.Text)
+			}
+		}
+		return out
+	}
+
+	// The client queues a message while its turn is active: it goes to
+	// the session's queue, which the chat shows. The turn's own message,
+	// queued too, is not shown again.
+	if _, err := a.c.Dispatch(ctx, chatURI, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageSetAction{
+		Type: ahptypes.ActionTypeChatPendingMessageSet, Kind: ahptypes.PendingMessageKindQueued, Id: "later",
+		Message: ahptypes.Message{Text: "Then run the tests", Origin: ahptypes.MessageOrigin{Kind: ahptypes.MessageKindUser}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the client's message in the session's queue", func() bool { return a.queued("Then run the tests") })
+	chat.until(ctx, "the session's queue shown", func(c *ahptypes.ChatState) bool {
+		return slices.Equal(queuedTexts(c), []string{"Then run the tests"}) && strings.HasPrefix(c.QueuedMessages[0].Id, "queued:")
+	})
+
+	// Another front-end queues a prompt: the chat shows it after the
+	// client's.
+	phone := dialDaemon(t, a.d)
+	act(t, phone, &protocol.SessionAction{SessionId: a.made.GetId(), ClientId: "phone", ClientSeq: 1, Action: &protocol.SessionAction_SendPrompt{SendPrompt: &protocol.HostSendPrompt{Text: "And commit", Queue: true}}})
+	chat.until(ctx, "the phone's prompt shown", func(c *ahptypes.ChatState) bool {
+		return slices.Equal(queuedTexts(c), []string{"Then run the tests", "And commit"})
+	})
+
+	// The client takes the phone's prompt out, and the phone the client's.
+	phoneID := chat.chat.QueuedMessages[1].Id
+	if _, err := a.c.Dispatch(ctx, chatURI, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{
+		Type: ahptypes.ActionTypeChatPendingMessageRemoved, Kind: ahptypes.PendingMessageKindQueued, Id: phoneID,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	queue := func() []string {
+		a.h.mu.Lock()
+		defer a.h.mu.Unlock()
+		var out []string
+		for _, q := range a.h.queue {
+			out = append(out, q.item.GetText())
+		}
+		return out
+	}
+	waitFor(t, "the phone's prompt out of the session's queue", func() bool {
+		return slices.Equal(queue(), []string{"Look at the build", "Then run the tests"})
+	})
+	var mine string
+	a.h.mu.Lock()
+	for _, q := range a.h.queue {
+		if q.item.GetText() == "Then run the tests" {
+			mine = q.item.GetId()
+		}
+	}
+	a.h.mu.Unlock()
+	act(t, phone, &protocol.SessionAction{SessionId: a.made.GetId(), ClientId: "phone", ClientSeq: 2, Action: &protocol.SessionAction_CancelQueued{CancelQueued: &protocol.HostCancelQueued{Id: mine}}})
+	chat.until(ctx, "the chat's queue emptied", func(c *ahptypes.ChatState) bool { return len(queuedTexts(c)) == 0 })
+	if got := queue(); !slices.Equal(got, []string{"Look at the build"}) {
+		t.Fatalf("the session's queue = %q, want the turn's message alone", got)
+	}
+}
+
 // Without ahp.allow_create, createSession is refused before a session is
 // made.
 func TestAHPRefusesCreateUnlessAllowed(t *testing.T) {
@@ -526,12 +610,28 @@ func TestAHPHoldsApprovalsForAnActiveClient(t *testing.T) {
 	if d.approvals.watchingSession("agent") {
 		t.Fatal("approvals wait with no AHP client active")
 	}
+	// The bridge follows the session for its clients, but with none
+	// active on it, it is not one of the session's front-ends.
+	s, _ := d.sessions.get("agent")
+	h := heldHost(t, d, s)
+	clients := func() []string {
+		var out []string
+		for _, c := range h.snapshot().GetClients().GetClients() {
+			out = append(out, c.GetName())
+		}
+		return out
+	}
+	if got := clients(); len(got) != 0 {
+		t.Fatalf("with no AHP client active, the session's front-ends are %q", got)
+	}
+	name := "VS Code"
 	if _, err := c.Dispatch(ctx, session, ahptypes.StateAction{Value: &ahptypes.SessionActiveClientSetAction{
-		Type: ahptypes.ActionTypeSessionActiveClientSet, ActiveClient: ahptypes.SessionActiveClient{ClientId: "phone", Tools: []ahptypes.ToolDefinition{}},
+		Type: ahptypes.ActionTypeSessionActiveClientSet, ActiveClient: ahptypes.SessionActiveClient{ClientId: "phone", DisplayName: &name, Tools: []ahptypes.ToolDefinition{}},
 	}}); err != nil {
 		t.Fatal(err)
 	}
 	waitForWithin(t, 10*time.Second, "approvals held for the active client", func() bool { return d.approvals.watchingSession("agent") })
+	waitFor(t, "the bridge shown as the active client", func() bool { return slices.Equal(clients(), []string{"VS Code (AHP)"}) })
 	if d.approvals.watchingQuestions("agent") {
 		t.Fatal("AHP-only client should not hold structured question approvals")
 	}

@@ -53,6 +53,7 @@ Each running agent session in scope (`ahp.scope`) is mirrored as an AHP session.
 | A pending tool approval | A tool call `approval:<approval id>` that waits for confirmation. Window-only layout, template, and structured question approvals remain in Mako and are not exposed as generic allow/deny calls. |
 | A pending secret request (`request_secret`) | A tool call `secret:<approval id>` that is already running and has nothing to confirm. Its message names the secret and says to give or decline it in the Mako app. The request's prompt, environment variable, session metadata, and key are not sent. The call completes when the request is answered in Mako (successfully only when the secret was given) or withdrawn. An AHP client cannot give a secret, and makod refuses its answer. |
 | The shared draft | The chat's `draft`, in both directions. |
+| The session's queue | The chat's queued messages, in the order of the queue. Each has the ID `queued:<id>`, where `<id>` is the ID of the prompt in the queue. The queue holds the prompts that every front-end of the session queued: AHP clients, Mako windows and the phone. The message of a turn that waits in the queue is in the turn, not in the queued messages. |
 | The model of the session | One model for each agent, `session` (shown as "Session model"). It stands for the model that the Mako session runs. A client such as VS Code sends no message for an agent that lists no model. |
 
 The conversation is the window of latest messages that `read_chat` gives. Older turns are not loaded.
@@ -64,11 +65,14 @@ The conversation is the window of latest messages that `read_chat` gives. Older 
 | `chat/turnStarted` | The message goes to the session as a prompt (clearing the matching shared draft), typed as the composer types it. The next user message in the log becomes this turn. makod ignores the model that the message names, and the agent keeps the model of its session. |
 | `chat/turnCancelled` | makod sends Escape to the agent. If the message of the turn still waits in the session's queue, makod takes it out of the queue instead, and the agent does not get it. |
 | `chat/pendingMessageSet`, kind `steering` | The message goes to the agent at once, while it works. |
-| `chat/pendingMessageSet`, kind `queued` | The message waits in the AHP chat. When the active turn ends, it starts the next turn. |
+| `chat/pendingMessageSet`, kind `queued` | The message goes to the session's queue, and the chat shows it from there. If no turn is active and the chat has no other queued message, the message starts a turn at once instead. When the agent is at its prompt, the session types the first prompt of its queue, and a turn starts with it. A client that changes the text of a queued message puts it at the end of the queue. |
+| `chat/pendingMessageRemoved`, kind `queued` | It takes the prompt out of the session's queue, whichever front-end queued it. |
 | `chat/toolCallConfirmed` on an `approval:` call | It answers the tool approval, `approved` as allow or deny. |
 | `chat/draftChanged` | It sets the session's shared draft (coalesced off the per-session action queue). |
 
-The bridge follows each session as a front-end called `AHP`, so other front-ends show it among the session's clients. While an AHP client is active on a session (`session/activeClientSet`), the session's tool approvals wait for an answer in a window or in AHP. With no active client, they go to the agent's terminal, unless a Mako window holds them.
+An AHP client and the other front-ends of makod share each session: its conversation, its draft, its queue and its approvals ([Several front-ends](protocol.md#several-front-ends)).
+
+While AHP clients are active on a session (`session/activeClientSet`), the bridge is one of the session's front-ends. Other front-ends show it by the names of those clients, as `VS Code (AHP)`, or as `AHP` if the clients give no name. The session's tool approvals then wait for an answer in a window or in AHP. With no active client, the bridge only observes the session, and other front-ends do not show it. The approvals then go to the agent's terminal, unless a Mako window holds them.
 
 ## Start a session from a client
 
@@ -90,5 +94,6 @@ Each connection can send up to 3 `createSession` requests in quick succession, a
 ## Limits
 
 - Input requests (`chat/inputRequested`), terminals, resources and changesets are not mapped yet.
+- The session's queue keeps its own order. If a client reorders the chat's queued messages, the session's queue does not change.
 - A text that the agent rewrites, rather than extends, keeps the first version in AHP.
 - A turn that a client started ends empty if its message does not reach the log within 20 seconds of the agent going idle. For a session that a client started, the limit is 90 seconds, because its agent can take a while to show its prompt.

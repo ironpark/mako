@@ -197,7 +197,10 @@ take it out before you commit.
 
 **The daemon owns the sessions.** `makod` runs on every machine and owns
 the agent processes, so sessions outlive any window. The front-ends are
-clients: closing one leaves its agents running.
+clients: closing one leaves its agents running. Every front-end of a
+daemon sees the same sessions, and each session's host keeps what they
+share of it. See
+[Several front-ends](docs/protocol.md#several-front-ends).
 
 **One connection reaches the whole mesh.** A front-end talks to its own
 daemon alone. A request that names another node is forwarded by that

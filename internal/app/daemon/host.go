@@ -384,8 +384,11 @@ type sessionHost struct {
 
 type hostSub struct {
 	client string
-	cursor uint64        // the seq of the last event it was sent
-	wake   chan struct{} // there is more for it
+	// observer follows without being among the clients
+	// (SubscribeSession.observer).
+	observer bool
+	cursor   uint64        // the seq of the last event it was sent
+	wake     chan struct{} // there is more for it
 }
 
 type hostClient struct {
@@ -512,11 +515,14 @@ func (h *sessionHost) subscribe(req *protocol.SubscribeSession, origin string) (
 	} else {
 		first.State = h.stateLocked()
 	}
-	sub := &hostSub{client: req.GetClientId(), cursor: h.state.GetSeq(), wake: make(chan struct{}, 1)}
+	sub := &hostSub{client: req.GetClientId(), observer: req.GetObserver(), cursor: h.state.GetSeq(), wake: make(chan struct{}, 1)}
 	h.subs[sub] = struct{}{}
 	if h.linger != nil {
 		h.linger.Stop()
 		h.linger = nil
+	}
+	if sub.observer {
+		return sub, first, nil
 	}
 	name := clientName(req.GetClientName())
 	c := h.clients[sub.client]
@@ -591,7 +597,7 @@ func (h *sessionHost) unsubscribe(sub *hostSub, approvals bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	delete(h.subs, sub)
-	if c := h.clients[sub.client]; c != nil {
+	if c := h.clients[sub.client]; c != nil && !sub.observer {
 		c.streams--
 		if approvals {
 			c.approvals--
@@ -1250,8 +1256,9 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	if err != nil {
 		return err
 	}
-	defer h.unsubscribe(sub, req.GetApprovals())
-	if req.GetApprovals() {
+	approvals := req.GetApprovals() && !req.GetObserver()
+	defer h.unsubscribe(sub, approvals)
+	if approvals {
 		if isExternalFrontEnd(ctx) || req.GetExternal() {
 			defer d.approvals.holdSessionExternal(s.ID(), hostApprovalGrace)()
 		} else if req.GetSecrets() {

@@ -43,6 +43,12 @@ message SubscribeSession {
   // the session's agent asks for (Approval.kind "secret"): it draws the
   // card and seals the answer to Approval.secret_pub (revision 62).
   bool secrets = 8;
+  // observer follows the host without being one of the session's
+  // front-ends: it is not among its clients and holds none of its
+  // approvals, whatever approvals says. A bridge that keeps a session's
+  // state for front-ends of its own (AHP) follows so while none of them
+  // is on the session.
+  bool observer = 9;
 }
 
 // HostSubscribed is the first frame of a subscription: the host's whole

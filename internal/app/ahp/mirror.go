@@ -1,9 +1,11 @@
 package ahp
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +33,15 @@ const approvalPrefix = "approval:"
 // secret given in a Mako window: the rest of the ID is the approval's. It
 // is shown running, with nothing to confirm, and answers nothing.
 const secretPrefix = "secret:"
+
+// queuedPrefix marks the chat's queued messages that are prompts of the
+// session's queue, the one every front-end of the session shares: the rest
+// of the ID is the prompt's (HostQueued.id).
+const queuedPrefix = "queued:"
+
+// goneMax bounds the prompts kept that left the session's queue after a
+// turn was started from them, until the turn claims its prompt.
+const goneMax = 32
 
 // resultMax bounds the result of a tool call sent.
 const resultMax = 8 << 10
@@ -107,11 +118,14 @@ type mirror struct {
 	secretTimer *time.Timer
 	title       string
 	n           int
-	// approvals is whether the session's host is followed as showing its
-	// approvals: while an AHP client is active on the session, so they
-	// wait for it rather than going to the agent's terminal. restart
-	// ends the stream for it to be followed again so.
-	approvals bool
+	// present is the name the bridge is shown by among the session's
+	// front-ends while an AHP client is active on it, "" for none. While
+	// one is, the bridge follows the session's host as a front-end that
+	// shows its approvals, so they wait for the client rather than going
+	// to the agent's terminal; otherwise it follows as an observer, which
+	// no front-end is shown. restart ends the stream for it to be
+	// followed again so.
+	present   string
 	restart   context.CancelFunc
 	restarted bool
 	// queueFirst is set on a session an AHP client started: its first
@@ -121,6 +135,22 @@ type mirror struct {
 	// queuedTurn is the client's turn whose message went to the session's
 	// queue as queuedID, to be taken out of it if the turn is cancelled.
 	queuedTurn, queuedID string
+
+	// shown are the prompts of the session's queue that the chat shows as
+	// its queued messages (queuedPrefix), in the queue's order. A prompt
+	// that stands for a turn (queuedID) is not shown.
+	shown []queuedPrompt
+	// gone are prompts shown that left the session's queue after go-ahp
+	// had started a turn from them, before StartTurn claimed them.
+	gone []queuedPrompt
+	// dropped are prompts a client took out of the chat, not shown again
+	// while the session's queue still holds them.
+	dropped map[string]bool
+}
+
+// queuedPrompt is a prompt of the session's queue.
+type queuedPrompt struct {
+	id, text string
 }
 
 type mTurn struct {
@@ -215,7 +245,9 @@ func (m *mirror) run() {
 	for ctx.Err() == nil {
 		sctx, scancel := context.WithCancel(ctx)
 		m.mu.Lock()
-		req := &protocol.SubscribeSession{NodeId: m.node, SessionId: m.id, ClientId: m.b.clientID, ClientName: ClientName, Approvals: m.approvals}
+		// A host older than observer takes it for a front-end, named so.
+		name := cmp.Or(m.present, ClientName)
+		req := &protocol.SubscribeSession{NodeId: m.node, SessionId: m.id, ClientId: m.b.clientID, ClientName: name, Approvals: m.present != "", Observer: m.present == ""}
 		m.restart, m.restarted = scancel, false
 		m.mu.Unlock()
 		c, err := m.b.client(sctx)
@@ -247,15 +279,15 @@ func (m *mirror) run() {
 	}
 }
 
-// showApprovals follows the session's host anew, showing its approvals or
-// not, if that changed.
-func (m *mirror) showApprovals(on bool) {
+// follow follows the session's host anew as front-end name, or as an
+// observer for "", if that changed.
+func (m *mirror) follow(name string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if m.approvals == on || m.stopped {
+	if m.present == name || m.stopped {
 		return
 	}
-	m.approvals = on
+	m.present = name
 	if m.restart != nil {
 		m.restarted = true
 		m.restart()
@@ -265,7 +297,7 @@ func (m *mirror) showApprovals(on bool) {
 // wholeChanges reports whether ev changes what the mirror shows.
 func wholeChanges(ev *protocol.HostEvent) bool {
 	switch ev.GetBody().(type) {
-	case *protocol.HostEvent_Info, *protocol.HostEvent_Chat, *protocol.HostEvent_Draft, *protocol.HostEvent_ApprovalAnswered:
+	case *protocol.HostEvent_Info, *protocol.HostEvent_Chat, *protocol.HostEvent_Draft, *protocol.HostEvent_Queue, *protocol.HostEvent_ApprovalAnswered:
 		return true
 	}
 	return false
@@ -390,6 +422,7 @@ func (m *mirror) applyEvent(st *protocol.HostState, ev *protocol.HostEvent) {
 		}
 		_ = m.dispatch(ahptypes.StateAction{Value: &ahptypes.ChatDraftChangedAction{Draft: draft}})
 	}
+	m.syncQueueLocked(st.GetQueue().GetItems())
 
 	m.syncChatLocked(st.GetChat(), ev)
 
@@ -1046,12 +1079,113 @@ func (m *mirror) queuesNext() bool {
 }
 
 // queued notes that the session took the message of turn to its queue,
-// as queuedID: the next message goes to the agent at once.
+// as queuedID: the next message goes to the agent at once. The prompt
+// stands for the turn, and the chat does not show it queued.
 func (m *mirror) queued(turn, queuedID string) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.queueFirst = false
 	m.queuedTurn, m.queuedID = turn, queuedID
+	if i := slices.IndexFunc(m.shown, func(p queuedPrompt) bool { return p.id == queuedID }); i >= 0 {
+		m.shown = slices.Delete(m.shown, i, i+1)
+		m.removeQueuedLocked(queuedID)
+	}
+}
+
+// syncQueueLocked shows the session's queue, items, as the chat's queued
+// messages: what left it leaves the chat, and what came to it is added.
+func (m *mirror) syncQueueLocked(items []*protocol.HostQueued) {
+	in := make(map[string]bool, len(items))
+	for _, it := range items {
+		in[it.GetId()] = true
+	}
+	for id := range m.dropped {
+		if !in[id] {
+			delete(m.dropped, id)
+		}
+	}
+	shown := m.shown[:0:0]
+	for _, p := range m.shown {
+		if in[p.id] {
+			shown = append(shown, p)
+			continue
+		}
+		if !m.removeQueuedLocked(p.id) {
+			// go-ahp took it to start a turn, whose StartTurn is to come.
+			m.gone = append(m.gone, p)
+			if len(m.gone) > goneMax {
+				m.gone = m.gone[len(m.gone)-goneMax:]
+			}
+		}
+	}
+	m.shown = shown
+	for _, it := range items {
+		id := it.GetId()
+		if id == "" || id == m.queuedID || m.dropped[id] || slices.ContainsFunc(m.shown, func(p queuedPrompt) bool { return p.id == id }) {
+			continue
+		}
+		if _, err := m.b.host.Dispatch(m.chat, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageSetAction{
+			Kind: ahptypes.PendingMessageKindQueued, Id: queuedPrefix + id, Message: userMessage(it.GetText()),
+		}}); err != nil {
+			m.b.log.Debug("ahp: queued prompt not shown", "session", m.id, "err", err)
+			continue
+		}
+		m.shown = append(m.shown, queuedPrompt{id: id, text: it.GetText()})
+	}
+}
+
+// removeQueuedLocked takes the queued prompt id out of the chat, and
+// reports whether the chat still showed it.
+func (m *mirror) removeQueuedLocked(id string) bool {
+	_, err := m.b.host.Dispatch(m.chat, ahptypes.StateAction{Value: &ahptypes.ChatPendingMessageRemovedAction{
+		Kind: ahptypes.PendingMessageKindQueued, Id: queuedPrefix + id,
+	}})
+	return err == nil
+}
+
+// claim finds the queued prompt that go-ahp started turn t from, which
+// the session delivers itself: the turn stands for it, and it is not sent
+// again. waiting says it is still in the session's queue, to be taken out
+// of it if the turn is cancelled.
+func (m *mirror) claim(t *host.Turn) (waiting, ok bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	text := t.Message.Text
+	if i := slices.IndexFunc(m.gone, func(p queuedPrompt) bool { return p.text == text }); i >= 0 {
+		m.gone = slices.Delete(m.gone, i, i+1)
+		return false, true
+	}
+	chat, _ := m.b.host.ChatState(m.chat)
+	inChat := func(p queuedPrompt) bool {
+		return slices.ContainsFunc(chat.QueuedMessages, func(q ahptypes.PendingMessage) bool { return q.Id == queuedPrefix+p.id })
+	}
+	i := slices.IndexFunc(m.shown, func(p queuedPrompt) bool { return p.text == text && !inChat(p) })
+	if i < 0 {
+		return false, false
+	}
+	m.queuedTurn, m.queuedID = t.ID, m.shown[i].id
+	m.shown = slices.Delete(m.shown, i, i+1)
+	return true, true
+}
+
+// dropQueued forgets the queued prompt id, which a client took out of the
+// chat, and reports whether the chat showed it. No turn was started from
+// it, and none claims it.
+func (m *mirror) dropQueued(id string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.dropped == nil {
+		m.dropped = map[string]bool{}
+	}
+	m.dropped[id] = true
+	byID := func(p queuedPrompt) bool { return p.id == id }
+	m.gone = slices.DeleteFunc(m.gone, byID)
+	i := slices.IndexFunc(m.shown, byID)
+	if i < 0 {
+		return false
+	}
+	m.shown = slices.Delete(m.shown, i, i+1)
+	return true
 }
 
 // takeQueued returns the id that the message of turn has in the session's
