@@ -33,17 +33,43 @@ func goalBanner(m *model, id string) ggui.Widget {
 			widget.Text(goalLabel(g)).Size(12.5).Weight(ggui.WeightMedium).Color(skin.AccentBright).NoWrap(),
 			widget.Expanded(ui.Tooltip(widget.Text(firstLine(g.GetText())).Size(12.5).NoWrap().Ellipsis(), g.GetText())),
 		}
-		if g.GetSource() == "omp" {
-			if m.ompRPCControls(id) {
-				label, op, glyph := T("Pause goal"), "pause_goal", "pause"
+		s, hasSession := sessionIn(ggui.Peek(m.Sessions), id)
+		supportsParity := hasSession && nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s.GetNodeId(), protocol.RevisionProviderParity)
+		if supportsParity {
+			if g.GetCanPause() {
+				action, glyph, label := protocol.GoalActionPause, "pause", T("Pause goal")
 				if g.GetProviderStatus() == "paused" {
-					label, op, glyph = T("Resume goal"), "resume_goal", "play"
+					action, glyph, label = protocol.GoalActionResume, "play", T("Resume goal")
 				}
-				items = append(items,
-					ompWorkGoalButton(m, id, g.GetSourceRevision(), op, glyph, label),
-					ompWorkGoalButton(m, id, g.GetSourceRevision(), "drop_goal", "x", T("Drop goal")),
-				)
+				items = append(items, goalActionButton(m, id, action, g.GetSourceRevision(), glyph, label))
 			}
+			if g.GetCanDrop() {
+				items = append(items, goalActionButton(m, id, protocol.GoalActionDrop, g.GetSourceRevision(), "x", T("Drop goal")))
+			}
+			if g.GetCanEdit() {
+				items = append(items, ui.Tooltip(
+					ui.ButtonWith(icon("pencil").Size(13).Color(skin.Muted), func() { m.askEditGoal(id) }).
+						Ghost().Pad(4).Radius(6).Name(T("Edit goal")),
+					T("Edit goal"),
+				))
+			}
+			if g.GetCanClear() {
+				items = append(items, ui.Tooltip(
+					ui.ButtonWith(icon("x").Size(13).Color(skin.Muted), func() { m.clearGoal(id) }).
+						Ghost().Pad(4).Radius(6).Name(T("Clear goal")),
+					T("Clear goal"),
+				))
+			}
+		} else if m.ompRPCControls(id) {
+			// Legacy <77 peer fallback via ompAction.
+			label, op, glyph := T("Pause goal"), "pause_goal", "pause"
+			if g.GetProviderStatus() == "paused" {
+				label, op, glyph = T("Resume goal"), "resume_goal", "play"
+			}
+			items = append(items,
+				ompWorkGoalButton(m, id, g.GetSourceRevision(), op, glyph, label),
+				ompWorkGoalButton(m, id, g.GetSourceRevision(), "drop_goal", "x", T("Drop goal")),
+			)
 		} else {
 			if g.GetCanEdit() {
 				items = append(items, ui.Tooltip(
@@ -136,14 +162,21 @@ func (m *model) submitGoal() {
 
 // clearGoal clears the active goal of session id.
 func (m *model) clearGoal(id string) {
+	m.runGoalAction(id, protocol.GoalActionClear, "")
+}
+
+// runGoalAction executes a non-objective GoalAction ("clear", "pause", "resume",
+// or "drop") against session id, forwarding targetRevision when set.
+func (m *model) runGoalAction(id, action, targetRevision string) {
 	info, ok := m.session(id)
 	if !ok {
 		return
 	}
 	req := &protocol.GoalAction{
-		NodeId:    m.remoteID(info.GetNodeId()),
-		SessionId: id,
-		Action:    protocol.GoalActionClear,
+		NodeId:         m.remoteID(info.GetNodeId()),
+		SessionId:      id,
+		Action:         action,
+		TargetRevision: targetRevision,
 	}
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 		return c.GoalAction(ctx, req)
@@ -155,6 +188,15 @@ func (m *model) clearGoal(id string) {
 		m.editSession(id, func(cur *protocol.SessionInfo) { cur.Goal = updated.GetGoal() })
 		m.link.pollNow()
 	})
+}
+
+func goalActionButton(m *model, id, action, targetRevision, glyph, label string) ggui.Widget {
+	return ui.Tooltip(
+		ui.ButtonWith(icon(glyph).Size(13).Color(skin.Muted), func() {
+			m.runGoalAction(id, action, targetRevision)
+		}).Ghost().Pad(4).Radius(6).Name(label),
+		label,
+	)
 }
 
 func goalDialog(m *model) ggui.Widget {

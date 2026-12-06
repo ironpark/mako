@@ -251,6 +251,16 @@ func isRunningOMPStructuredSession(s *protocol.SessionInfo) bool {
 	return isOMPStructuredSession(s) && s.GetState() == protocol.StateRunning
 }
 
+// forcedSessionChatView reports whether a session's backend fixes it to a
+// single presentation (chat-only or terminal-only) rather than offering a
+// chat/terminal toggle.
+func forcedSessionChatView(s *protocol.SessionInfo) (chat, forced bool) {
+	if s == nil || s.GetAgent() != "omp" {
+		return false, false
+	}
+	return isOMPStructuredSession(s), true
+}
+
 // readCommands asks the session's node for its agent's commands, unless
 // they were asked for lately.
 func (m *model) readCommands(id string, state *chatState, refresh bool) {

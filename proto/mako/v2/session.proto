@@ -292,17 +292,25 @@ message GoalStatus {
   // clear the goal on this session.
   bool can_edit = 9;
   bool can_clear = 10;
+  // can_pause and can_drop advertise whether GoalAction may pause/resume or
+  // drop the active goal on this session (revision 77).
+  bool can_pause = 11;
+  bool can_drop = 12;
 }
 
-// GoalAction sets, edits, or clears a session's tracked agent goal. The
-// reply is its SessionInfo (revision 51).
+// GoalAction sets, edits, clears, pauses, resumes, or drops a session's
+// tracked agent goal. The reply is its SessionInfo (revision 51; pause,
+// resume, drop, and target_revision added in revision 77).
 message GoalAction {
   string node_id = 1;
   string session_id = 2;
-  // action is "set", "edit", or "clear".
+  // action is "set", "edit", "clear", "pause", "resume", or "drop".
   string action = 3;
   // objective is the goal text when action is "set" or "edit".
   string objective = 4;
+  // target_revision, when non-empty, validates against the active goal's
+  // source_revision before applying the mutation (revision 77).
+  string target_revision = 5;
 }
 
 // AgentControls are the permission modes, models, efforts and toggles a

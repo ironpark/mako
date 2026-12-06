@@ -18,7 +18,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
@@ -66,7 +66,7 @@ func newCodexAppServerTransport(runDir, _, sessionID string) (*codexAppServerTra
 	}, nil
 }
 
-func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan struct{}, stderr io.Reader, tail *stderrTail) (*codex.AppServerClient, string, error) {
+func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan struct{}, stderr io.Reader, tail *stderrTail) (*appserver.AppServerClient, string, error) {
 	if stderr == nil {
 		return nil, "", errors.New("codex app-server: missing stderr pipe for ws discovery")
 	}
@@ -113,7 +113,7 @@ func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan
 
 	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	client, err := codex.DialAppServerWS(dialCtx, wsURL, t.token)
+	client, err := appserver.DialAppServerWS(dialCtx, wsURL, t.token)
 	if err != nil {
 		return nil, "", fmt.Errorf("codex app-server ws dial %s: %w", wsURL, err)
 	}
@@ -138,7 +138,7 @@ func (t *codexAppServerTransport) coreCleanupPaths() []string {
 	return []string{t.tokPath}
 }
 
-func (t *codexAppServerTransport) waitReadyCore(ctx context.Context, coreClient *core.Client, procDone chan struct{}, tail *stderrTail) (*codex.AppServerClient, string, error) {
+func (t *codexAppServerTransport) waitReadyCore(ctx context.Context, coreClient *core.Client, procDone chan struct{}, tail *stderrTail) (*appserver.AppServerClient, string, error) {
 	if coreClient == nil {
 		return nil, "", errors.New("codex app-server: nil core client")
 	}
@@ -205,7 +205,7 @@ func (t *codexAppServerTransport) waitReadyCore(ctx context.Context, coreClient 
 
 	dialCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	client, err := codex.DialAppServerWS(dialCtx, wsURL, t.token)
+	client, err := appserver.DialAppServerWS(dialCtx, wsURL, t.token)
 	if err != nil {
 		return nil, "", fmt.Errorf("codex app-server ws dial %s: %w", wsURL, err)
 	}

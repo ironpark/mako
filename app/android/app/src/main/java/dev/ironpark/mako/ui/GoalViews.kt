@@ -14,6 +14,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Pause
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.TrackChanges
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -42,6 +44,9 @@ internal const val GOAL_STATUS_ACTIVE = "active"
 internal const val GOAL_ACTION_SET = "set"
 internal const val GOAL_ACTION_EDIT = "edit"
 internal const val GOAL_ACTION_CLEAR = "clear"
+internal const val GOAL_ACTION_PAUSE = "pause"
+internal const val GOAL_ACTION_RESUME = "resume"
+internal const val GOAL_ACTION_DROP = "drop"
 
 /** Whether [GoalStatus] represents an active goal with a non-blank objective. */
 internal fun GoalStatus?.isActiveGoal(): Boolean =
@@ -54,7 +59,7 @@ internal fun goalStatusLabel(providerStatus: String): String {
         "paused" -> stringResource(R.string.goal_paused)
         "blocked" -> stringResource(R.string.goal_blocked)
         "usageLimited" -> stringResource(R.string.goal_usage_limited)
-        "budgetLimited" -> stringResource(R.string.goal_budget_limited)
+        "budgetLimited", "budget-limited" -> stringResource(R.string.goal_budget_limited)
         else -> ""
     }
     return if (detail.isEmpty()) base else "$base · $detail"
@@ -70,10 +75,12 @@ internal fun GoalBanner(
     modifier: Modifier = Modifier,
     onEdit: (() -> Unit)? = null,
     onClear: (() -> Unit)? = null,
+    onPauseResume: (() -> Unit)? = null,
+    onDrop: (() -> Unit)? = null,
 ) {
     var expanded by remember(goal.sourceRevision, goal.text) { mutableStateOf(false) }
     val toneColor = when (goal.providerStatus) {
-        "paused", "usageLimited", "budgetLimited" -> StatusColors.Waiting
+        "paused", "usageLimited", "budgetLimited", "budget-limited" -> StatusColors.Waiting
         "blocked" -> StatusColors.Approval
         else -> MaterialTheme.colorScheme.primary
     }
@@ -113,6 +120,27 @@ internal fun GoalBanner(
                     maxLines = if (expanded) 8 else 2,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (onPauseResume != null && goal.canPause) {
+                val paused = goal.providerStatus == "paused"
+                IconButton(onClick = onPauseResume, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        if (paused) Icons.Outlined.PlayArrow else Icons.Outlined.Pause,
+                        contentDescription = stringResource(if (paused) R.string.goal_resume else R.string.goal_pause),
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+            if (onDrop != null && goal.canDrop) {
+                IconButton(onClick = onDrop, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Outlined.Close,
+                        contentDescription = stringResource(R.string.goal_drop),
+                        modifier = Modifier.size(16.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             if (onEdit != null && goal.canEdit) {
                 IconButton(onClick = onEdit, modifier = Modifier.size(34.dp)) {

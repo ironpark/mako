@@ -16,6 +16,7 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -184,8 +185,8 @@ func (m *model) chatOn(id string) bool {
 		if !sessionChatCapable(m.Nodes.Get(), s) {
 			return false
 		}
-		if s.GetAgent() == "omp" {
-			return isOMPStructuredSession(s)
+		if forcedChat, forced := forcedSessionChatView(s); forced {
+			return forcedChat
 		}
 	}
 	if chat, ok := m.ChatModes.Get()[id]; ok {
@@ -411,7 +412,13 @@ func (m *model) chatCapable(id string) bool {
 
 func (m *model) canSwitchSessionView(id string) bool {
 	s, ok := m.session(id)
-	return ok && s.GetAgent() != "omp" && sessionChatCapable(ggui.Peek(m.Nodes), s)
+	if !ok {
+		return false
+	}
+	if _, forced := forcedSessionChatView(s); forced {
+		return false
+	}
+	return sessionChatCapable(ggui.Peek(m.Nodes), s)
 }
 
 // hasCap reports whether mako follows what c says of s's agent: as the
@@ -490,6 +497,33 @@ func viewChip(m *model, id string, group int) ggui.Widget {
 		return nil
 	}
 	return raisedChip(viewSwitch(m, id, group)).Radius(viewChipHeight / 2).Pad(viewChipPad)
+}
+
+// forkTipChip floats a session-level "Fork conversation" button when the
+// session advertises CapForkTip (revision 77).
+func forkTipChip(m *model, id string) ggui.Widget {
+	shown := ggui.Derived(func() bool {
+		s, ok := sessionIn(m.Sessions.Get(), id)
+		if !ok {
+			return false
+		}
+		return canForkConversationTipAt(m.Conn.Get(), m.Nodes.Get(), s)
+	})
+	return ggui.If(shown, func() ggui.Widget {
+		btn := ui.ButtonWith(icon("git-branch").Size(14).Color(skin.Muted), func() {
+			m.forkConversationTip(id)
+		}).Ghost().Pad(4).Radius(viewChipHeight / 2).Name(T("Fork conversation"))
+		return raisedChip(ui.Tooltip(btn, T("Fork conversation"))).Radius(viewChipHeight / 2).Pad(viewChipPad)
+	})
+}
+
+func chatTopRightChips(m *model, id string, group int) ggui.Widget {
+	fork := forkTipChip(m, id)
+	view := viewChip(m, id, group)
+	if view == nil {
+		return fork
+	}
+	return widget.Row(fork, view).Gap(6).Align(widget.AlignCenter)
 }
 
 // The view switch's measures: each side, and the track's margin around
@@ -656,7 +690,7 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	// is its own input surface, and a file view has no session to type into.
 	session := widget.Column(
 		widget.Expanded(widget.Stack(feed, newTurnRail(m, find, turns), &afterPaint{fn: find.painted}, hostBadge(m, id), toLatestButton(m, state, scroll, offset),
-			usageOverlay(m, id, chatUsage, viewChip(m, id, group)), findBar(m, id, find.finder())).Expand()),
+			usageOverlay(m, id, chatUsage, chatTopRightChips(m, id, group)), findBar(m, id, find.finder())).Expand()),
 		exitedCard(m, id), authErrorCard(m, id), approvalCard(m, id), dialogCard(m, id), compactingRow(m, id), planProgress(m, id, state), liveActivityCard(m, id, state), runningAgents(m, id, state), runningTasks(m, id), goalBanner(m, id), chatInput(m, id, state),
 	).Stretch()
 	withSide := widget.Row(
@@ -902,7 +936,7 @@ func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatSta
 	}
 	if t.Messages[0].GetRole() != "tool" {
 		var rewind *turnRewind
-		if code, _ := m.codeRewind(info); ggui.Peek(state.agent) == "" && canRewindTurn(info, t.Messages[0], t.UserTurnIndex, t.FullHistory, code) {
+		if code, _ := m.codeRewind(info); ggui.Peek(state.agent) == "" && canRewindTurnAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), info, t.Messages[0], t.UserTurnIndex, t.FullHistory, code) {
 			rewind = &turnRewind{UserTurnIndex: t.UserTurnIndex, FullHistory: t.FullHistory}
 		}
 		return chatTurn(m, id, info, t.Messages[0], rewind)
@@ -989,21 +1023,83 @@ func foldHeader(open ggui.Binding[bool], glyph, title ggui.Widget, detail, name 
 	).Gap(8).Stretch(), func() { open.Set(!ggui.Untrack(open.Get)) }).Ghost().Pad(4, 6).Radius(6).Name(name)
 }
 
-func canRewindConversation(info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, fullHistory bool) bool {
+func canRewindConversationByCaps(info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, fullHistory bool) bool {
+	if info == nil || msg == nil || msg.GetRole() != "user" || userTurnIndex < 0 {
+		return false
+	}
+	caps := info.GetCaps()
+	if caps&protocol.CapRewind != 0 {
+		if info.GetConversationId() == "" {
+			return false
+		}
+		return (caps&protocol.CapRewindByMessageID != 0 && msg.GetId() != "") || fullHistory
+	}
+	if caps&protocol.CapRewindFresh != 0 {
+		return fullHistory && userTurnIndex == 0
+	}
+	return false
+}
+
+func canRewindConversationLegacy(info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, fullHistory bool) bool {
 	if info == nil || msg == nil || msg.GetRole() != "user" || userTurnIndex < 0 {
 		return false
 	}
 	if info.GetConversationId() == "" {
 		return false
 	}
-	switch info.GetAgent() {
-	case "claude":
+	if _, ok := registry.As[agent.TranscriptForker](info.GetAgent()); ok {
 		return msg.GetId() != "" || fullHistory
-	case "codex":
+	}
+	if tr, ok := registry.As[agent.ThreadRewinder](info.GetAgent()); ok && tr.SupportsThreadRewind() {
 		return fullHistory
-	default:
+	}
+	if info.GetHeadless() && !isOMPRPCSession(info) {
+		return fullHistory && userTurnIndex == 0
+	}
+	return false
+}
+
+func canRewindConversationAt(conn connState, nodes []*protocol.Node, info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, fullHistory bool) bool {
+	if info == nil || msg == nil || msg.GetRole() != "user" || userTurnIndex < 0 {
 		return false
 	}
+	if nodeSupportsRevision(conn, nodes, info.GetNodeId(), protocol.RevisionProviderParity) {
+		return canRewindConversationByCaps(info, msg, userTurnIndex, fullHistory)
+	}
+	return canRewindConversationLegacy(info, msg, userTurnIndex, fullHistory)
+}
+
+func canRewindConversation(info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, fullHistory bool) bool {
+	if info == nil || msg == nil || msg.GetRole() != "user" || userTurnIndex < 0 {
+		return false
+	}
+	const dynMask = protocol.CapRewind | protocol.CapRewindByMessageID | protocol.CapRewindFresh | protocol.CapForkTip
+	if info.GetCaps()&dynMask != 0 {
+		return canRewindConversationByCaps(info, msg, userTurnIndex, fullHistory)
+	}
+	return canRewindConversationLegacy(info, msg, userTurnIndex, fullHistory)
+}
+
+func canForkConversationTipAt(conn connState, nodes []*protocol.Node, info *protocol.SessionInfo) bool {
+	if info == nil || info.GetState() != protocol.StateRunning || info.GetConversationId() == "" {
+		return false
+	}
+	return nodeSupportsRevision(conn, nodes, info.GetNodeId(), protocol.RevisionProviderParity) &&
+		info.GetCaps()&protocol.CapForkTip != 0
+}
+
+func (m *model) canForkConversationTip(id string) bool {
+	s, ok := m.session(id)
+	return ok && canForkConversationTipAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s)
+}
+
+// canRewindTurnAt reports whether a user message can be rewound from: its
+// conversation, or, when code says the session's code can be, its code.
+func canRewindTurnAt(conn connState, nodes []*protocol.Node, info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, fullHistory, code bool) bool {
+	if canRewindConversationAt(conn, nodes, info, msg, userTurnIndex, fullHistory) {
+		return true
+	}
+	return code && info != nil && msg.GetRole() == "user" && userTurnIndex >= 0
 }
 
 // canRewindTurn reports whether a user message can be rewound from: its
@@ -1065,16 +1161,23 @@ func rewindButton(m *model, id string, info *protocol.SessionInfo, msg *protocol
 // askRewindSession opens the rewind dialog for a user message, which can
 // rewind the conversation only as far as at says it is known.
 func (m *model) askRewindSession(id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, at turnRewind) {
-	canConv := canRewindConversation(info, msg, at.UserTurnIndex, at.FullHistory)
+	canConv := canRewindConversationAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), info, msg, at.UserTurnIndex, at.FullHistory)
 	m.openRewindDialog(id, info, msg, at.UserTurnIndex, canConv)
 }
 
 func (m *model) rewindSession(id string, info *protocol.SessionInfo, messageID string, userTurnIndex int, promptText string) {
+	m.rewindSessionThen(id, info, messageID, userTurnIndex, promptText, nil)
+}
+
+func (m *model) rewindSessionThen(id string, info *protocol.SessionInfo, messageID string, userTurnIndex int, promptText string, after func()) {
 	req := &protocol.RewindSession{
 		NodeId:        m.remoteID(info.GetNodeId()),
 		SessionId:     id,
 		MessageId:     messageID,
 		UserTurnIndex: int32(userTurnIndex),
+	}
+	if nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), info.GetNodeId(), protocol.RevisionProviderParity) {
+		req.ExpectedConversationId = info.GetConversationId()
 	}
 	fetch(m, 35*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 		return c.RewindSession(ctx, req)
@@ -1083,22 +1186,51 @@ func (m *model) rewindSession(id string, info *protocol.SessionInfo, messageID s
 			m.toaster.Push(ui.Toast(T("Could not rewind conversation"), nodeErr(err)).Destructive())
 			return
 		}
-		newID := newInfo.GetId()
-		if newID == "" {
+		if after != nil {
+			after()
+		}
+		m.openRewoundSession(newInfo, promptText)
+	})
+}
+
+func (m *model) forkConversationTip(id string) {
+	info, ok := m.session(id)
+	if !ok || !m.canForkConversationTip(id) {
+		return
+	}
+	req := &protocol.RewindSession{
+		NodeId:                 m.remoteID(info.GetNodeId()),
+		SessionId:              id,
+		ForkTip:                true,
+		ExpectedConversationId: info.GetConversationId(),
+	}
+	fetch(m, 35*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
+		return c.RewindSession(ctx, req)
+	}, func(newInfo *protocol.SessionInfo, err error) {
+		if err != nil {
+			m.toaster.Push(ui.Toast(T("Could not fork conversation"), nodeErr(err)).Destructive())
 			return
 		}
-		m.noteRepoHooks(newInfo)
-		m.noteOpenedSession(newInfo)
-		if _, exists := m.session(newID); !exists {
-			sessions := slices.Clone(ggui.Peek(m.Sessions))
-			m.Sessions.Set(append(sessions, newInfo))
-		}
-		m.setChatMode(newID, true)
-		if strings.TrimSpace(promptText) != "" {
-			m.chatState(newID).draft.Set(promptText)
-		}
-		m.selectSession(newID)
+		m.openRewoundSession(newInfo, "")
 	})
+}
+
+func (m *model) openRewoundSession(newInfo *protocol.SessionInfo, promptText string) {
+	newID := newInfo.GetId()
+	if newID == "" {
+		return
+	}
+	m.noteRepoHooks(newInfo)
+	m.noteOpenedSession(newInfo)
+	if _, exists := m.session(newID); !exists {
+		sessions := slices.Clone(ggui.Peek(m.Sessions))
+		m.Sessions.Set(append(sessions, newInfo))
+	}
+	m.setChatMode(newID, true)
+	if strings.TrimSpace(promptText) != "" {
+		m.chatState(newID).draft.Set(promptText)
+	}
+	m.selectSession(newID)
 }
 
 // withCopy is a message with its copy button over its bottom-right

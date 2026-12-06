@@ -19,7 +19,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -128,9 +128,9 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 		codexRunID string
 		cmd        *exec.Cmd
 		exited     chan struct{}
-		client     *codex.AppServerClient
+		client     *appserver.AppServerClient
 		remoteAddr string
-		initRes    codex.InitializeResult
+		initRes    appserver.InitializeResult
 	)
 	for attempt := 1; attempt <= codexStartupMaxAttempts; attempt++ {
 		var attemptErr error
@@ -206,7 +206,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 			bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
 			client, remoteAddr, attemptErr = tr.waitReadyCore(bootCtx, coreClient, exited, tail)
 			if attemptErr == nil {
-				initRes, attemptErr = client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
+				initRes, attemptErr = client.Initialize(bootCtx, appserver.NonOriginatingClientName, appserver.NonOriginatingClientVersion, true)
 			}
 			bootCancel()
 			if attemptErr == nil {
@@ -245,7 +245,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 			bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
 			client, remoteAddr, attemptErr = tr.waitReady(bootCtx, exited, stderrPipe, tail)
 			if attemptErr == nil {
-				initRes, attemptErr = client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
+				initRes, attemptErr = client.Initialize(bootCtx, appserver.NonOriginatingClientName, appserver.NonOriginatingClientVersion, true)
 			}
 			bootCancel()
 			if attemptErr == nil {
@@ -288,7 +288,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 // Place `--` before positional args when a prompt is present so prompts starting
 // with `-` (e.g. `-fix-me`) are never misparsed as CLI flags.
 func buildCodexRemoteTUICommand(
-	split codex.RemoteLaunchSplit,
+	split appserver.RemoteLaunchSplit,
 	tr *codexAppServerTransport,
 	remoteAddr, threadID string,
 	includeInitialPrompt bool,
@@ -335,7 +335,7 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	}
 	var initFastMode bool
 	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
-		initFastMode = codex.IsFastServiceTier(cfgRes.Config.ServiceTier)
+		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
 		if cfgRes.Config.ServiceTier != "" {
 			initUsage.FastMode = new(initFastMode)
 		}
@@ -349,7 +349,7 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	)
 	if prevThreadID != "" {
 		cwd := cmp.Or(cfg.split.Cwd, cfg.project)
-		res, err := resumeCodexThread(bootCtx, started.client, codex.ThreadResumeParams{
+		res, err := resumeCodexThread(bootCtx, started.client, appserver.ThreadResumeParams{
 			ThreadID:       prevThreadID,
 			ExcludeTurns:   true,
 			Cwd:            cwd,
@@ -367,14 +367,14 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 			resumedThread = threadID != ""
 			applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
 			if res.ServiceTier != "" {
-				initFastMode = codex.IsFastServiceTier(res.ServiceTier)
+				initFastMode = appserver.IsFastServiceTier(res.ServiceTier)
 				initUsage.FastMode = new(initFastMode)
 			} else if serviceTier != "" {
-				initFastMode = codex.IsFastServiceTier(serviceTier)
+				initFastMode = appserver.IsFastServiceTier(serviceTier)
 				initUsage.FastMode = new(initFastMode)
 			}
 			if res.Thread.Goal != nil && threadID != "" {
-				initGoal = codex.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
+				initGoal = appserver.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
 			}
 		}
 	}
@@ -473,7 +473,7 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	if _, native := agentreg.Native("codex", launch.Command[0]); !native {
 		return nil, noop
 	}
-	split := codex.SplitRemoteLaunch(launch.Command)
+	split := appserver.SplitRemoteLaunch(launch.Command)
 	if split.SkipRemote {
 		return nil, noop
 	}
@@ -537,13 +537,13 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	}
 	var initFastMode bool
 	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
-		initFastMode = codex.IsFastServiceTier(cfgRes.Config.ServiceTier)
+		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
 		if cfgRes.Config.ServiceTier != "" {
 			initUsage.FastMode = new(initFastMode)
 		}
 	}
 	if split.ServiceTier != "" {
-		initFastMode = codex.IsFastServiceTier(split.ServiceTier)
+		initFastMode = appserver.IsFastServiceTier(split.ServiceTier)
 		initUsage.FastMode = new(initFastMode)
 	}
 
@@ -551,7 +551,7 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	targetID := cmp.Or(*conversationID, split.ResumeID)
 	var threadID, threadPath string
 	if targetID != "" {
-		res, err := resumeCodexThread(bootCtx, started.client, codex.ThreadResumeParams{
+		res, err := resumeCodexThread(bootCtx, started.client, appserver.ThreadResumeParams{
 			ThreadID:       targetID,
 			ExcludeTurns:   true,
 			Cwd:            cwd,
@@ -570,7 +570,7 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 		threadPath = res.Thread.Path
 		applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
 		if res.ServiceTier != "" {
-			initFastMode = codex.IsFastServiceTier(res.ServiceTier)
+			initFastMode = appserver.IsFastServiceTier(res.ServiceTier)
 			initUsage.FastMode = new(initFastMode)
 		}
 
@@ -587,7 +587,7 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 			bridge.initUsage = initUsage
 		}
 		if res.Thread.Goal != nil {
-			bridge.initGoal = codex.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
+			bridge.initGoal = appserver.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
 		}
 		*conversationID = threadID
 		if threadPath != "" && *transcriptPath == "" && homefs.CheckConfined(threadPath) == nil {
@@ -702,7 +702,7 @@ func (d *Daemon) detachAllCodexBridges() {
 	}
 }
 
-func dialCodexAppServerMeta(ctx context.Context, meta corewire.CodexMeta) (*codex.AppServerClient, func(), error) {
+func dialCodexAppServerMeta(ctx context.Context, meta corewire.CodexMeta) (*appserver.AppServerClient, func(), error) {
 	addr := strings.TrimSpace(meta.Addr)
 	if addr == "" {
 		return nil, nil, errors.New("codex app-server: empty metadata address")
@@ -713,7 +713,7 @@ func dialCodexAppServerMeta(ctx context.Context, meta corewire.CodexMeta) (*code
 	switch {
 	case meta.Transport == "unix" || strings.HasPrefix(addr, "unix://") || strings.HasPrefix(addr, "/"):
 		sockPath := strings.TrimPrefix(addr, "unix://")
-		client, err := codex.DialAppServerUnix(dialCtx, sockPath)
+		client, err := appserver.DialAppServerUnix(dialCtx, sockPath)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -733,7 +733,7 @@ func dialCodexAppServerMeta(ctx context.Context, meta corewire.CodexMeta) (*code
 			}
 			token = strings.TrimSpace(string(raw))
 		}
-		client, err := codex.DialAppServerWS(dialCtx, addr, token)
+		client, err := appserver.DialAppServerWS(dialCtx, addr, token)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -780,7 +780,7 @@ func (d *Daemon) reattachCodexBridge(
 	bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
 	defer bootCancel()
 
-	initRes, err := client.Initialize(bootCtx, codex.NonOriginatingClientName, codex.NonOriginatingClientVersion, true)
+	initRes, err := client.Initialize(bootCtx, appserver.NonOriginatingClientName, appserver.NonOriginatingClientVersion, true)
 	if err != nil {
 		_ = client.Close()
 		return nil, err
@@ -792,7 +792,7 @@ func (d *Daemon) reattachCodexBridge(
 	}
 	var initFastMode bool
 	if cfgRes, err := client.ConfigRead(bootCtx); err == nil {
-		initFastMode = codex.IsFastServiceTier(cfgRes.Config.ServiceTier)
+		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
 		if cfgRes.Config.ServiceTier != "" {
 			initUsage.FastMode = new(initFastMode)
 		}
@@ -813,7 +813,7 @@ func (d *Daemon) reattachCodexBridge(
 		threadPath   string
 		subscribed   bool
 		activeTurnID string
-		threadStatus codex.ThreadStatus
+		threadStatus appserver.ThreadStatus
 		initGoal     *protocol.GoalStatus
 		readOK       bool
 	)
@@ -831,11 +831,11 @@ func (d *Daemon) reattachCodexBridge(
 				threadStatus = readRes.Thread.Status
 				applyThreadMetadata(initUsage, readRes.Thread.Model, readRes.Thread.ReasoningEffort, nil, nil)
 				if readRes.ServiceTier != "" {
-					initFastMode = codex.IsFastServiceTier(readRes.ServiceTier)
+					initFastMode = appserver.IsFastServiceTier(readRes.ServiceTier)
 					initUsage.FastMode = new(initFastMode)
 				}
 				if readRes.Thread.Goal != nil {
-					initGoal = codex.MapThreadGoal(readRes.Thread.Goal, threadID, true, true, time.Now())
+					initGoal = appserver.MapThreadGoal(readRes.Thread.Goal, threadID, true, true, time.Now())
 				}
 				for _, turn := range slices.Backward(readRes.Thread.Turns) {
 					if turn.ID != "" && (turn.Status == "" || turn.Status == "inProgress") {
@@ -848,7 +848,7 @@ func (d *Daemon) reattachCodexBridge(
 	}
 
 	if threadID != "" {
-		res, resumeErr := resumeCodexThread(bootCtx, client, codex.ThreadResumeParams{
+		res, resumeErr := resumeCodexThread(bootCtx, client, appserver.ThreadResumeParams{
 			ThreadID:     threadID,
 			ExcludeTurns: true,
 		})
@@ -868,11 +868,11 @@ func (d *Daemon) reattachCodexBridge(
 			}
 			applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
 			if res.ServiceTier != "" {
-				initFastMode = codex.IsFastServiceTier(res.ServiceTier)
+				initFastMode = appserver.IsFastServiceTier(res.ServiceTier)
 				initUsage.FastMode = new(initFastMode)
 			}
 			if res.Thread.Goal != nil {
-				initGoal = codex.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
+				initGoal = appserver.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
 			}
 		}
 	}
@@ -907,7 +907,7 @@ func (d *Daemon) reattachCodexBridge(
 	bridge.initFastMode = initFastMode
 	bridge.fastMode = initFastMode
 	if initFastMode {
-		bridge.serviceTierOverride = codex.ServiceTierForFastMode(true)
+		bridge.serviceTierOverride = appserver.ServiceTierForFastMode(true)
 	}
 	if !initUsage.IsZero() {
 		bridge.initUsage = initUsage
@@ -932,6 +932,9 @@ func (d *Daemon) reattachCodexBridge(
 		bridge.bound = s.Info().GetConversationId() == threadID && s.TranscriptPath() != ""
 	}
 	bridge.mu.Unlock()
+	if threadID != "" {
+		d.refreshSessionDynamicCaps(s)
+	}
 
 	if threadStatus.Type != "" {
 		seq := max(time.Now().UnixNano(), s.StatusWatermark()+1)
@@ -957,16 +960,23 @@ func (d *Daemon) reattachCodexBridge(
 	return bridge, nil
 }
 
-func (d *Daemon) deliverViaCodexBridge(ctx context.Context, sessionID, text string) bool {
+func (d *Daemon) deliverViaCodexBridgeStatus(ctx context.Context, sessionID, text string) (DeliveryStatus, error) {
 	b := d.codexBridge(sessionID)
 	if b == nil {
-		return false
+		return DeliveryUnsupported, nil
 	}
-	if err := b.deliverMessage(ctx, text); err != nil {
+	st, err := b.deliverMessageStatus(ctx, text)
+	if st == DeliveryUnsentError {
 		d.log.Warn("codex app-server delivery failed; falling back to PTY", "session", sessionID, "err", err)
-		return false
+	} else if st == DeliveryUncertain {
+		d.log.Warn("codex app-server delivery uncertain; skipping PTY fallback to prevent duplicate submission", "session", sessionID, "err", err)
 	}
-	return true
+	return st, err
+}
+
+func (d *Daemon) deliverViaCodexBridge(ctx context.Context, sessionID, text string) bool {
+	st, _ := d.deliverViaCodexBridgeStatus(ctx, sessionID, text)
+	return st == DeliveryAccepted
 }
 
 func (d *Daemon) abortViaCodexBridge(ctx context.Context, s *session.Session) bool {
@@ -1119,7 +1129,7 @@ func (d *Daemon) executeCodexAbort(s *session.Session, b *codexBridge, grace tim
 	// subsequent TurnStart/ThreadQueueAdd cannot slip ahead of it on fast settles.
 	if client != nil && tid != "" && turnID != "" {
 		intCtx, intCancel := context.WithTimeout(b.ctx, max(grace, time.Millisecond))
-		intDone := client.StartTurnInterrupt(intCtx, codex.TurnInterruptParams{
+		intDone := client.StartTurnInterrupt(intCtx, appserver.TurnInterruptParams{
 			ThreadID: tid,
 			TurnID:   turnID,
 		})
@@ -1240,7 +1250,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	}
 	desiredServiceTier := b.serviceTierOverride
 	if desiredServiceTier == "" && b.fastMode {
-		desiredServiceTier = codex.ServiceTierForFastMode(true)
+		desiredServiceTier = appserver.ServiceTierForFastMode(true)
 	}
 	b.mu.Unlock()
 
@@ -1342,7 +1352,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		b.fastMode = outcome.initFastMode
 		b.initFastMode = outcome.initFastMode
 		if outcome.resumedThread && outcome.threadID != "" {
-			b.serviceTierOverride = codex.ServiceTierForFastMode(outcome.initFastMode)
+			b.serviceTierOverride = appserver.ServiceTierForFastMode(outcome.initFastMode)
 		} else {
 			b.serviceTierOverride = ""
 		}

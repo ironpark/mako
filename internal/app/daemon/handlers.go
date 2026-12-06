@@ -301,54 +301,18 @@ func (d *Daemon) handleWaitSession(ctx context.Context, stream *transport.Stream
 	return fmt.Errorf("unknown session %q", req.GetSessionId())
 }
 
-type headlessTurns interface {
-	submitPrompt(ctx context.Context, text string) error
-	interruptTurn(ctx context.Context) error
-}
-
-func (b *acpBridge) submitPrompt(ctx context.Context, text string) error {
-	return b.sendUserPrompt(ctx, text)
-}
-
-func (b *acpBridge) interruptTurn(ctx context.Context) error {
-	b.cancelTurn(ctx)
-	return nil
-}
-
-func (b *ompRPCBridge) submitPrompt(ctx context.Context, text string) error {
-	return b.prompt(ctx, text)
-}
-
-func (b *ompRPCBridge) interruptTurn(ctx context.Context) error {
-	return b.abort(ctx)
-}
-
-func (d *Daemon) headlessTurns(s *session.Session) (headlessTurns, string, error) {
-	if s.IsHeadless() && s.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
-		b, err := d.requireOMPRPCBridge(s.ID())
-		if err != nil {
-			return nil, "", err
-		}
-		return b, "OMP RPC", nil
-	}
-	if b := d.acpBridge(s.ID()); b != nil {
-		return b, "ACP", nil
-	}
-	return nil, "", nil
-}
-
 func (d *Daemon) sendRequestToSession(ctx context.Context, s *session.Session, r *protocol.Send) error {
 	text := r.GetText()
 	keys := r.GetKeys()
 	keyNames := r.GetKeyNames()
 	raw := r.GetRaw()
 
-	t, label, err := d.headlessTurns(s)
+	ctrl, err := d.turnSubmitterFor(s)
 	if err != nil {
 		return err
 	}
-	if t != nil {
-		return sendToHeadless(ctx, s, t, label, text, keys, keyNames, raw)
+	if ctrl != nil && ctrl.HeadlessLabel() != "" {
+		return sendToHeadless(ctx, s, ctrl, text, keys, keyNames, raw)
 	}
 	if len(keyNames) == 0 && !raw {
 		return d.sendToSession(ctx, s, text, keys)
@@ -395,11 +359,16 @@ func isHeadlessInterruptBytes(keys []byte) bool {
 	return isInterruptKeys(keys) || bytes.Equal(keys, []byte("\x03"))
 }
 
-func sendToHeadless(ctx context.Context, s *session.Session, t headlessTurns, label, text string, keys []byte, keyNames []string, raw bool) error {
+func sendToHeadless(ctx context.Context, s *session.Session, t turnSubmitter, text string, keys []byte, keyNames []string, raw bool) error {
+	label := t.HeadlessLabel()
 	// 1. Bare interrupt: raw or non-raw Escape / Ctrl+C.
 	if text == "" {
 		if len(keyNames) == 0 && len(keys) > 0 && isHeadlessInterruptBytes(keys) {
-			return t.interruptTurn(ctx)
+			st, err := t.InterruptTurn(ctx)
+			if st == DeliveryUncertain {
+				return newUncertainDeliveryError(err)
+			}
+			return err
 		}
 		if len(keys) == 0 && len(keyNames) == 1 {
 			ev, _, err := session.ParseKeyToken(keyNames[0])
@@ -407,7 +376,11 @@ func sendToHeadless(ctx context.Context, s *session.Session, t headlessTurns, la
 				return err
 			}
 			if isHeadlessInterruptKey(ev) {
-				return t.interruptTurn(ctx)
+				st, err := t.InterruptTurn(ctx)
+				if st == DeliveryUncertain {
+					return newUncertainDeliveryError(err)
+				}
+				return err
 			}
 		}
 	}
@@ -442,11 +415,16 @@ func sendToHeadless(ctx context.Context, s *session.Session, t headlessTurns, la
 			validKeys = true
 		}
 		if validKeys {
-			if err := t.submitPrompt(ctx, text); err != nil {
+			st, err := t.SubmitUserTurn(ctx, text)
+			switch st {
+			case DeliveryAccepted:
+				s.ClearAuthErrorNow()
+				return nil
+			case DeliveryUncertain:
+				return newUncertainDeliveryError(err)
+			default:
 				return err
 			}
-			s.ClearAuthErrorNow()
-			return nil
 		}
 	}
 
@@ -481,17 +459,36 @@ func (d *Daemon) requireOMPRPCBridge(id string) (*ompRPCBridge, error) {
 // then keys. A bare interrupt goes to an agent that stops its turn itself,
 // and a prompt to one that takes prompts itself, the terminal otherwise.
 func (d *Daemon) sendToSession(ctx context.Context, s *session.Session, text string, keys []byte) error {
-	t, label, err := d.headlessTurns(s)
+	ctrl, err := d.turnSubmitterFor(s)
 	if err != nil {
 		return err
 	}
-	if t != nil {
-		return sendToHeadless(ctx, s, t, label, text, keys, nil, false)
+	if ctrl != nil && ctrl.HeadlessLabel() != "" {
+		return sendToHeadless(ctx, s, ctrl, text, keys, nil, false)
 	}
-	if d.abortNativeTurn(ctx, s, text, keys) {
-		return nil
+	if ctrl != nil && canAbortTurnNatively(s, text, keys) {
+		st, err := ctrl.InterruptTurn(ctx)
+		switch st {
+		case DeliveryAccepted:
+			return nil
+		case DeliveryUncertain:
+			return newUncertainDeliveryError(err)
+		}
 	}
-	if !d.deliverNativeUserPrompt(ctx, s, text, keys) {
+	deliveredNatively := false
+	if ctrl != nil && canDeliverUserPromptNatively(s, text, keys) {
+		st, err := ctrl.SubmitUserTurn(ctx, text)
+		switch st {
+		case DeliveryAccepted:
+			deliveredNatively = true
+		case DeliveryUncertain:
+			d.log.Warn("native user prompt delivery uncertain; skipping PTY fallback to prevent duplicate submission", "session", s.ID(), "err", err)
+			return newUncertainDeliveryError(err)
+		case DeliveryUnsentError:
+			d.log.Warn("native user prompt delivery failed before acceptance; falling back to PTY", "session", s.ID(), "err", err)
+		}
+	}
+	if !deliveredNatively {
 		if isSubmitKeys(keys) {
 			keys = s.EncodeEnter()
 		}
@@ -532,18 +529,6 @@ func canAbortTurnNatively(s *session.Session, text string, keys []byte) bool {
 	return true
 }
 
-func (d *Daemon) abortNativeTurn(ctx context.Context, s *session.Session, text string, keys []byte) bool {
-	if !canAbortTurnNatively(s, text, keys) {
-		return false
-	}
-	switch s.Info().GetAgent() {
-	case "codex":
-		return d.abortViaCodexBridge(ctx, s)
-	default:
-		return false
-	}
-}
-
 // isSubmitKeys reports whether keys is a plain Enter submission from the
 // composer (standard CR/LF or Kitty CSI-u Enter).
 func isSubmitKeys(keys []byte) bool {
@@ -578,29 +563,6 @@ func canDeliverUserPromptNatively(s *session.Session, text string, keys []byte) 
 		return false
 	}
 	return true
-}
-
-// deliverNativeUserPrompt submits a GUI composer prompt through the agent's
-// native user-turn API when available (Codex app-server thread/queue/add),
-// returning false to fall back to PTY.
-//
-// Claude Code stays on PTY for GUI user prompts because its Mod API
-// ($.prompt.submit) unconditionally wraps messages with a "The mako-live
-// plugin sent a message: ... in the user's place" envelope intended for
-// plugin/inter-agent messages, not direct human turns.
-// Antigravity (agy) stays on PTY for GUI user prompts because its agentapi
-// send-message delivers async notification messages rather than normal user
-// turns and requires an already-established conversation ID.
-func (d *Daemon) deliverNativeUserPrompt(ctx context.Context, s *session.Session, text string, keys []byte) bool {
-	if !canDeliverUserPromptNatively(s, text, keys) {
-		return false
-	}
-	switch s.Info().GetAgent() {
-	case "codex":
-		return d.deliverViaCodexBridge(ctx, s.ID(), text)
-	default:
-		return false
-	}
 }
 
 // handleAnswerQuestion answers the questions a session's agent shows in

@@ -1234,7 +1234,8 @@ func (x *AccountLimit) GetGroup() string {
 
 // RewindSession non-destructively forks an agent's conversation just before
 // a chosen user turn and starts a new session resumed at that fork point
-// (revision 50). The reply is the newly opened SessionInfo.
+// (revision 50), or forks the current conversation tip when fork_tip is set
+// (revision 77). The reply is the newly opened SessionInfo.
 type RewindSession struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	NodeId    string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
@@ -1244,8 +1245,14 @@ type RewindSession struct {
 	// user_turn_index is the 0-based index of the target user turn in the
 	// conversation (used by Codex and as a fallback when message_id is empty).
 	UserTurnIndex int32 `protobuf:"varint,4,opt,name=user_turn_index,json=userTurnIndex,proto3" json:"user_turn_index,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// fork_tip clones the current conversation tip (including the latest reply)
+	// into a new session without truncating to an earlier turn (revision 77).
+	ForkTip bool `protobuf:"varint,5,opt,name=fork_tip,json=forkTip,proto3" json:"fork_tip,omitempty"`
+	// expected_conversation_id, when non-empty, requires the session's active
+	// conversation ID to match before rewinding or forking (revision 77).
+	ExpectedConversationId string `protobuf:"bytes,6,opt,name=expected_conversation_id,json=expectedConversationId,proto3" json:"expected_conversation_id,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
 }
 
 func (x *RewindSession) Reset() {
@@ -1304,6 +1311,20 @@ func (x *RewindSession) GetUserTurnIndex() int32 {
 		return x.UserTurnIndex
 	}
 	return 0
+}
+
+func (x *RewindSession) GetForkTip() bool {
+	if x != nil {
+		return x.ForkTip
+	}
+	return false
+}
+
+func (x *RewindSession) GetExpectedConversationId() string {
+	if x != nil {
+		return x.ExpectedConversationId
+	}
+	return ""
 }
 
 // AskSideQuestion asks a quick side question (/btw or /side) about a session
@@ -1633,14 +1654,16 @@ const file_mako_v2_chat_proto_rawDesc = "" +
 	"\x04used\x18\x04 \x01(\x01R\x04used\x12\x16\n" +
 	"\x06resets\x18\x05 \x01(\x03R\x06resets\x12\x1a\n" +
 	"\bdisabled\x18\x06 \x01(\bR\bdisabled\x12\x14\n" +
-	"\x05group\x18\a \x01(\tR\x05group\"\x8e\x01\n" +
+	"\x05group\x18\a \x01(\tR\x05group\"\xe3\x01\n" +
 	"\rRewindSession\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x03 \x01(\tR\tmessageId\x12&\n" +
-	"\x0fuser_turn_index\x18\x04 \x01(\x05R\ruserTurnIndex\"\xb3\x01\n" +
+	"\x0fuser_turn_index\x18\x04 \x01(\x05R\ruserTurnIndex\x12\x19\n" +
+	"\bfork_tip\x18\x05 \x01(\bR\aforkTip\x128\n" +
+	"\x18expected_conversation_id\x18\x06 \x01(\tR\x16expectedConversationId\"\xb3\x01\n" +
 	"\x0fAskSideQuestion\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +

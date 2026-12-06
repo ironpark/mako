@@ -25,7 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
@@ -633,8 +633,10 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 		servers = append(servers, agent.Server{ID: agentMCPName, Command: d.hookBinary, Args: []string{agentMCPArg, filepath.Join(cfg.runDir, "agents.sock")}, Env: map[string]string{"MAKO_SESSION": id}})
 		launch.SetEnv("AGENT_MAKO_SOCKET", filepath.Join(cfg.runDir, agentCLISock))
 	}
-	if _, err := new(codex.Agent).WithServers(&launch.Launch, d.withSecretShims(servers, id, true), cfg.runDir, id); err != nil {
-		return nil, err
+	if srv, ok := agentreg.As[agent.Servers]("codex"); ok {
+		if _, err := srv.WithServers(&launch.Launch, d.withSecretShims(servers, id, true), cfg.runDir, id); err != nil {
+			return nil, err
+		}
 	}
 	if e.Sandbox != "" {
 		var box *sandbox.Spec
@@ -648,11 +650,11 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 			box.Writable = append(box.Writable, path)
 			box.Sockets = append(box.Sockets, path)
 		}
-		launch.Command = codex.WithoutOwnSandboxTopLevel(launch.Command)
+		launch.Command = appserver.WithoutOwnSandboxTopLevel(launch.Command)
 		cfg.sandbox = box
 	}
 	cfg.serverEnv = launch.Env
-	cfg.split = codex.SplitRemoteLaunch(launch.Command)
+	cfg.split = appserver.SplitRemoteLaunch(launch.Command)
 	cfg.stateDirKey = codexStateDirKey(launch.Env)
 	out, err := d.restartManagedCodexServer(ctx, cfg, threadID, tier)
 	if err == nil {

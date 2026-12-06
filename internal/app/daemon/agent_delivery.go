@@ -5,9 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/agentspec"
-	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -31,22 +28,37 @@ const (
 	deliveryPoll = 500 * time.Millisecond
 )
 
-// deliverAgentMessages delivers peer's mail to its agent: natively via
-// agent.MessageDeliverer (e.g. agy sidecar / agentapi send-message) when the
-// agent supports it and has a conversation ID, otherwise typed into its
-// terminal as a prompt once it waits at its prompt.
+// deliverAgentMessages delivers peer's mail to its agent: natively via the
+// session's native deliverer (OMP RPC, ACP, Codex app-server, sidecar, or
+// agent.MessageDeliverer) when available, otherwise typed into its terminal
+// as a prompt once it waits at its prompt.
 func (d *Daemon) deliverAgentMessages(peer *agentPeer) {
 	var delivered time.Time
 	for {
 		inbox, changed := d.projectAgents.messages.pending(peer.id)
 		var poll <-chan time.Time
 		if len(inbox) > 0 {
-			if batch := deliveryOf(inbox); d.deliverNativeMessage(peer, batch) {
+			batch := deliveryOf(inbox)
+			st, err := d.deliverNativeAgentMessages(peer, batch)
+			switch st {
+			case DeliveryAccepted:
 				delivered = time.Now()
 				if err := d.projectAgents.messages.delivered(peer.id, batch[len(batch)-1].ID); err != nil {
 					d.log.Warn("agent messages: native delivery not recorded", "session", peer.id, "err", err)
 				}
 				continue
+			case DeliveryUncertain:
+				// Request left on the wire without an ack: never fall back to PTY
+				// and never auto-resend the same batch IDs to prevent duplicate prompts.
+				d.log.Warn("agent messages: native delivery uncertain; settling batch watermark without PTY fallback",
+					"session", peer.id, "through", batch[len(batch)-1].ID, "err", err)
+				delivered = time.Now()
+				if err := d.projectAgents.messages.delivered(peer.id, batch[len(batch)-1].ID); err != nil {
+					d.log.Warn("agent messages: uncertain watermark not recorded", "session", peer.id, "err", err)
+				}
+				continue
+			case DeliveryUnsentError:
+				d.log.Warn("agent messages: native delivery failed before acceptance", "session", peer.id, "err", err)
 			}
 			if !d.projectAgents.hasCLIWaiter(peer.id) {
 				if s, ok := d.readyForMessages(peer, delivered); ok {
@@ -73,82 +85,10 @@ func (d *Daemon) deliverAgentMessages(peer *agentPeer) {
 	}
 }
 
-// deliverNativeMessage delivers batch through the agent's native messaging API
-// (preferring a live agy sidecar when connected, then direct agentapi) so
-// agents like agy wake reactively without PTY typing or polling loops.
+// deliverNativeMessage reports whether batch was accepted natively.
 func (d *Daemon) deliverNativeMessage(peer *agentPeer, batch []agentMessage) bool {
-	if len(batch) == 0 {
-		return false
-	}
-	s, err := d.projectCaller(peer)
-	if err != nil {
-		return false
-	}
-	info := s.Info()
-	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
-		b, err := d.requireOMPRPCBridge(peer.id)
-		if err == nil {
-			err = b.prompt(peer.ctx, d.agentPrompt(batch))
-		}
-		if err != nil {
-			d.log.Warn("agent messages: OMP RPC delivery failed", "session", peer.id, "err", err)
-			return false
-		}
-		return true
-	}
-	if b := d.acpBridge(peer.id); b != nil {
-		if err := b.sendPrompt(peer.ctx, d.agentPrompt(batch)); err != nil {
-			d.log.Warn("agent messages: acp delivery failed", "session", peer.id, "err", err)
-			return false
-		}
-		return true
-	}
-	if info.GetAgent() == "codex" {
-		return d.deliverViaCodexBridge(peer.ctx, peer.id, d.agentPrompt(batch))
-	}
-	// agy's agentapi, which delivers natively, runs outside the sandbox
-	// with the agent's home, where a sandboxed agent could put its own:
-	// a sandboxed session's messages are typed into its terminal.
-	if d.sandboxed(peer.id) {
-		return false
-	}
-	convID := info.GetConversationId()
-	if convID == "" {
-		return false
-	}
-	deliverer, ok := agentreg.As[agent.MessageDeliverer](info.GetAgent())
-	if !ok {
-		return false
-	}
-	title := "Mako message"
-	if len(batch) == 1 {
-		var mesh []*protocol.SessionInfo
-		switch {
-		case batch[0].Event:
-			title = "Mako window event"
-		case batch[0].Note:
-			title = "Mako note about " + d.agentLabel(batch[0].From, &mesh)
-		default:
-			title = "Mako message from " + d.agentLabel(batch[0].From, &mesh)
-		}
-	}
-	body := d.agentPrompt(batch)
-	env := s.TranscriptEnv()
-	if info.GetAgent() == "agy" && d.deliverViaAgySidecar(peer.ctx, sidecarPush{
-		ID:             batch[len(batch)-1].ID,
-		SessionID:      peer.id,
-		ConversationID: convID,
-		Title:          title,
-		Text:           body,
-		Home:           env["HOME"],
-	}) {
-		return true
-	}
-	if err := deliverer.DeliverMessage(peer.ctx, convID, title, body, env); err != nil {
-		d.log.Warn("agent messages: native delivery failed; falling back to PTY", "session", peer.id, "agent", info.GetAgent(), "err", err)
-		return false
-	}
-	return true
+	st, _ := d.deliverNativeAgentMessages(peer, batch)
+	return st == DeliveryAccepted
 }
 
 // readyForMessages reports whether peer's agent has waited at its prompt a
@@ -159,7 +99,7 @@ func (d *Daemon) readyForMessages(peer *agentPeer, delivered time.Time) (*sessio
 	if err != nil {
 		return nil, false
 	}
-	if s.IsHeadless() && s.Info().GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+	if s.IsHeadless() {
 		return nil, false
 	}
 	at, since := s.AtPrompt()

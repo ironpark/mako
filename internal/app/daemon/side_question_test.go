@@ -16,7 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/detect"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -361,8 +361,8 @@ cat >> "$TYPED_LOG"
 func TestAskSideQuestionCodexAppServerEphemeralFork(t *testing.T) {
 	var (
 		mu              sync.Mutex
-		forkParams      codex.ThreadForkParams
-		turnParams      codex.TurnStartParams
+		forkParams      appserver.ThreadForkParams
+		turnParams      appserver.TurnStartParams
 		unsubscribedTID string
 	)
 
@@ -447,7 +447,7 @@ func TestAskSideQuestionCodexAppServerEphemeralFork(t *testing.T) {
 	d.sessions.add(s)
 	s.ReportStatus(protocol.AgentWorking, time.Now().UnixNano())
 
-	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestAskSideQuestionCodexAppServerEphemeralFork(t *testing.T) {
 }
 
 func TestAskSideQuestionCodexAppServerSandboxCancelToolAndForceRestart(t *testing.T) {
-	// 1. Sandboxed bridge uses codex.FullAccess (avoiding nested Seatbelt) and
+	// 1. Sandboxed bridge uses appserver.FullAccess (avoiding nested Seatbelt) and
 	// aborts+interrupts+unsubscribes when the side thread attempts a tool call
 	// or when ctx is cancelled.
 	var (
@@ -524,7 +524,7 @@ func TestAskSideQuestionCodexAppServerSandboxCancelToolAndForceRestart(t *testin
 	mock = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		switch method {
 		case "thread/fork":
-			var p codex.ThreadForkParams
+			var p appserver.ThreadForkParams
 			_ = json.Unmarshal(params, &p)
 			mu.Lock()
 			gotSandbox = p.Sandbox
@@ -552,7 +552,7 @@ func TestAskSideQuestionCodexAppServerSandboxCancelToolAndForceRestart(t *testin
 				}()
 			}
 		case "turn/interrupt":
-			var p codex.TurnInterruptParams
+			var p appserver.TurnInterruptParams
 			_ = json.Unmarshal(params, &p)
 			mu.Lock()
 			interruptedTurn = p.TurnID
@@ -585,7 +585,7 @@ func TestAskSideQuestionCodexAppServerSandboxCancelToolAndForceRestart(t *testin
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
 
-	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -602,8 +602,8 @@ func TestAskSideQuestionCodexAppServerSandboxCancelToolAndForceRestart(t *testin
 		t.Fatalf("expected tool-execution refusal error, got %v", err)
 	}
 	mu.Lock()
-	if gotSandbox != codex.FullAccess {
-		t.Fatalf("sandboxed bridge fork sandbox = %q, want %q", gotSandbox, codex.FullAccess)
+	if gotSandbox != appserver.FullAccess {
+		t.Fatalf("sandboxed bridge fork sandbox = %q, want %q", gotSandbox, appserver.FullAccess)
 	}
 	if interruptedTurn != "side-turn-2" || unsubscribed != "thread-side-2" {
 		t.Fatalf("cleanup interrupt=%q unsub=%q, want side-turn-2 / thread-side-2", interruptedTurn, unsubscribed)
@@ -1249,7 +1249,7 @@ cat >> "$TYPED_LOG"
 				t.Fatal("codex PTY prompt never rendered")
 			}
 
-			wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+			wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1610,7 +1610,7 @@ func TestCodexBridgeLateServerRequestDeniedDuringCleanup(t *testing.T) {
 		}
 	})
 
-	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1621,7 +1621,7 @@ func TestCodexBridgeLateServerRequestDeniedDuringCleanup(t *testing.T) {
 	// Wrap the ServerRequestHandler to observe whether the late request during
 	// TurnInterrupt was still matched and denied by b.sideWaiters.
 	b.attachSideRequestHandler(wsClient)
-	wsClient.SetServerRequestHandler(func(reqID json.RawMessage, method string, params json.RawMessage) (bool, any, *codex.RPCError) {
+	wsClient.SetServerRequestHandler(func(reqID json.RawMessage, method string, params json.RawMessage) (bool, any, *appserver.RPCError) {
 		tid := extractCodexThreadID(params)
 		w := b.sideWaiter(tid)
 		if w == nil {
@@ -1631,7 +1631,7 @@ func TestCodexBridgeLateServerRequestDeniedDuringCleanup(t *testing.T) {
 		case denied <- -32000:
 		default:
 		}
-		return true, nil, &codex.RPCError{Code: -32000, Message: "denied"}
+		return true, nil, &appserver.RPCError{Code: -32000, Message: "denied"}
 	})
 
 	cctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
@@ -1880,7 +1880,7 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 				},
 			})
 		case "turn/start":
-			var p codex.TurnStartParams
+			var p appserver.TurnStartParams
 			_ = json.Unmarshal(params, &p)
 			if p.ThreadID == "thread-side-slow-1" {
 				reply(map[string]any{
@@ -1962,7 +1962,7 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
 
-	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1971,7 +1971,7 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 	d.attachCodexBridge(s, b)
 	t.Cleanup(b.Close)
 
-	wsClient.SetServerRequestHandler(func(reqID json.RawMessage, method string, params json.RawMessage) (bool, any, *codex.RPCError) {
+	wsClient.SetServerRequestHandler(func(reqID json.RawMessage, method string, params json.RawMessage) (bool, any, *appserver.RPCError) {
 		tid := extractCodexThreadID(params)
 		if b.sideWaiter(tid) == nil {
 			return false, nil, nil
@@ -1980,7 +1980,7 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 		case lateDenied <- -32000:
 		default:
 		}
-		return true, nil, &codex.RPCError{Code: -32000, Message: "denied"}
+		return true, nil, &appserver.RPCError{Code: -32000, Message: "denied"}
 	})
 
 	reqCtx, cancelReq := context.WithCancel(t.Context())
@@ -2053,8 +2053,8 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 func TestAskSideQuestionCodexHistoryInUserInputNotDeveloperInstructions(t *testing.T) {
 	var (
 		mu         sync.Mutex
-		forkParams codex.ThreadForkParams
-		turnParams codex.TurnStartParams
+		forkParams appserver.ThreadForkParams
+		turnParams appserver.TurnStartParams
 	)
 	var mock *mockCodexWSServer
 	mock = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
@@ -2110,7 +2110,7 @@ func TestAskSideQuestionCodexHistoryInUserInputNotDeveloperInstructions(t *testi
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
 
-	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

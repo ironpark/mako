@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -245,7 +246,7 @@ func turnContext(line []byte, total *protocol.Usage) {
 		total.Effort = effort
 	}
 	if p.ServiceTier != "" {
-		total.FastMode = new(IsFastServiceTier(p.ServiceTier))
+		total.FastMode = new(appserver.IsFastServiceTier(p.ServiceTier))
 	}
 	switch {
 	case p.Mode.Mode == "plan":

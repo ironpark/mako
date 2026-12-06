@@ -999,6 +999,9 @@ func (b *acpBridge) attach(s *session.Session) {
 	})
 	s.FeedVirtual([]byte(fmt.Sprintf("\x1b[2m[ACP %s · %s · session %s]\x1b[0m\r\n", b.protoVersion, b.agentName, b.acpSessionID)))
 	b.syncSessionControls()
+	if b.d != nil {
+		b.d.refreshSessionDynamicCaps(s)
+	}
 }
 
 func (b *acpBridge) requireStartupModel(ctx context.Context, model string) error {
@@ -1080,6 +1083,9 @@ func (b *acpBridge) watchProcess() {
 	s := b.sess
 	b.sessMu.Unlock()
 	if s != nil {
+		if b.d != nil {
+			b.d.refreshSessionDynamicCaps(s)
+		}
 		s.ExitHeadless(code)
 	}
 	go func() { _ = b.Close() }()
@@ -1165,6 +1171,9 @@ func (b *acpBridge) Close() error {
 		}
 
 		b.cancel()
+		if s := b.session(); s != nil && b.d != nil {
+			b.d.refreshSessionDynamicCaps(s)
+		}
 		if b.agent != nil {
 			_ = b.agent.Close()
 		}
@@ -1196,6 +1205,15 @@ func (b *acpBridge) canResume() bool {
 }
 
 func (b *acpBridge) canFork() bool {
+	if b == nil || (b.ctx != nil && b.ctx.Err() != nil) {
+		return false
+	}
+	b.sessMu.Lock()
+	exited := b.hasExited
+	b.sessMu.Unlock()
+	if exited {
+		return false
+	}
 	b.cfgMu.RLock()
 	defer b.cfgMu.RUnlock()
 	return b.supportsFork && b.supportsRes && b.acpSessionID != ""
@@ -1632,6 +1650,9 @@ func (b *acpBridge) Detach() error {
 			err = errors.Join(err, b.execCore.Detach())
 		}
 		b.cancel()
+		if s := b.session(); s != nil && b.d != nil {
+			b.d.refreshSessionDynamicCaps(s)
+		}
 		if b.agent != nil {
 			_ = b.agent.Close()
 		}

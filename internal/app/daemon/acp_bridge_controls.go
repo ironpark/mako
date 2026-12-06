@@ -30,12 +30,17 @@ func (b *acpBridge) sendUserPrompt(ctx context.Context, text string) error {
 }
 
 func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAttachments bool) error {
+	_, err := b.dispatchPromptStatus(ctx, text, resolveAttachments)
+	return err
+}
+
+func (b *acpBridge) dispatchPromptStatus(ctx context.Context, text string, resolveAttachments bool) (DeliveryStatus, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return nil
+		return DeliveryAccepted, nil
 	}
 	if b.ctx.Err() != nil {
-		return errors.New("acp session is closed")
+		return DeliveryUnsentError, errors.New("acp session is closed")
 	}
 
 	if b.protoVersion == "v1" {
@@ -44,11 +49,11 @@ func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAtta
 		// in-flight turn's output or write phantom records on full queue.
 		select {
 		case b.v1Queue <- acpQueuedPrompt{text: text, resolveAttachments: resolveAttachments}:
-			return nil
+			return DeliveryAccepted, nil
 		case <-b.ctx.Done():
-			return errors.New("acp session is closed")
+			return DeliveryUnsentError, errors.New("acp session is closed")
 		default:
-			return errors.New("acp prompt queue is full")
+			return DeliveryUnsentError, errors.New("acp prompt queue is full")
 		}
 	}
 
@@ -61,7 +66,7 @@ func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAtta
 	blocks, images := b.buildV2PromptBlocks(text, resolveAttachments)
 	if err := b.beginTurnState(ctx, text, images); err != nil {
 		b.handlePromptError(err)
-		return err
+		return DeliveryUnsentError, err
 	}
 	promptCtx, cancel := context.WithTimeout(b.ctx, acpInitTimeout)
 	defer cancel()
@@ -70,9 +75,9 @@ func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAtta
 		Prompt:    blocks,
 	}); err != nil {
 		b.handlePromptError(err)
-		return err
+		return classifyACPPromptError(err), err
 	}
-	return nil
+	return DeliveryAccepted, nil
 }
 
 func (b *acpBridge) beginTurnState(ctx context.Context, text string, images []string) error {

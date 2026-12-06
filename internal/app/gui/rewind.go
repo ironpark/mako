@@ -367,8 +367,10 @@ func rewindDialog(m *model) ggui.Widget {
 		if st.CanConv && hasCP {
 			buttons = append(buttons, ui.Button(T("Rewind conversation & code"), func() {
 				m.closeRewindDialog()
-				m.restoreCodeCheckpoint(info, selected, func() {
-					m.rewindSession(sid, info, msgID, turnIdx, prompt)
+				// Rewind the conversation FIRST so a rejected conversation RPC
+				// never leaves working-tree files restored out of sync.
+				m.rewindSessionThen(sid, info, msgID, turnIdx, prompt, func() {
+					m.restoreCodeCheckpoint(info, selected, nil)
 				})
 			}))
 		}

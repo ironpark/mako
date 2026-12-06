@@ -45,6 +45,14 @@ const (
 	LifecycleApprovalRequested LifecycleEventKind = "approval_requested"
 )
 
+// DynamicSessionCapMask is the bitmask of per-session dynamic capability bits
+// owned exclusively by Session.SetDynamicCaps (bits 8..11, revision 77).
+// Static driver caps (registry.Caps) and Spec.Caps must never set these bits.
+const DynamicSessionCapMask = protocol.CapRewind |
+	protocol.CapRewindByMessageID |
+	protocol.CapRewindFresh |
+	protocol.CapForkTip
+
 // LifecycleEvent describes an accepted report with the session as it stood
 // at that transition. Turn and approval IDs are scoped to the session.
 type LifecycleEvent struct {
@@ -244,6 +252,9 @@ type Session struct {
 	// and live state (e.g. Codex app-server priority service tier); guarded by mu.
 	fastModeSupported bool
 	fastMode          bool
+	// dynCaps holds dynamic per-session capability bits (DynamicSessionCapMask),
+	// guarded by mu.
+	dynCaps uint32
 	// Runtime-discovered controls for agents whose static lists are empty,
 	// guarded by mu.
 	dynamicModels        []string
@@ -499,9 +510,10 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 	if s.headless {
 		idle = s.state == protocol.StateRunning && (status == protocol.AgentIdle || status == protocol.AgentDone)
 	}
-	caps := s.spec.Caps | registry.Caps(s.spec.Agent)
+	caps := (s.spec.Caps | registry.Caps(s.spec.Agent)) &^ DynamicSessionCapMask
+	caps |= s.dynCaps & DynamicSessionCapMask
 	if s.spec.Remote {
-		caps = (caps &^ (protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents)) | protocol.CapDirectSSH
+		caps = (caps &^ (protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents | DynamicSessionCapMask)) | protocol.CapDirectSSH
 	}
 	return &protocol.SessionInfo{
 		Id:               s.spec.ID,
@@ -546,6 +558,26 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 		FastMode:         s.state != protocol.StateExited && s.fastMode,
 		ProgramStatus:    proto.CloneOf(s.pub.programStatus),
 	}
+}
+
+// SetDynamicCaps atomically replaces the session's dynamic capability bits
+// (bits 8..11, DynamicSessionCapMask). When the effective bitmask changes, it
+// calls changedLocked() under s.mu so both Session.Changed() (SubscribeSession)
+// and Spec.OnChange (mesh state) wake immediately. Remote (direct-SSH) sessions
+// always mask dynamic session capabilities to zero.
+func (s *Session) SetDynamicCaps(next uint32) {
+	next &= DynamicSessionCapMask
+	s.mu.Lock()
+	if s.spec.Remote {
+		next = 0
+	}
+	if s.dynCaps == next {
+		s.mu.Unlock()
+		return
+	}
+	s.dynCaps = next
+	s.changedLocked()
+	s.mu.Unlock()
 }
 
 // Changed is a channel closed the next time the agent's status, approval

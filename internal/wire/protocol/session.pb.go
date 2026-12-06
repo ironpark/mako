@@ -1242,8 +1242,12 @@ type GoalStatus struct {
 	SourceRevision string `protobuf:"bytes,8,opt,name=source_revision,json=sourceRevision,proto3" json:"source_revision,omitempty"`
 	// can_edit and can_clear advertise whether GoalAction may edit/set or
 	// clear the goal on this session.
-	CanEdit       bool `protobuf:"varint,9,opt,name=can_edit,json=canEdit,proto3" json:"can_edit,omitempty"`
-	CanClear      bool `protobuf:"varint,10,opt,name=can_clear,json=canClear,proto3" json:"can_clear,omitempty"`
+	CanEdit  bool `protobuf:"varint,9,opt,name=can_edit,json=canEdit,proto3" json:"can_edit,omitempty"`
+	CanClear bool `protobuf:"varint,10,opt,name=can_clear,json=canClear,proto3" json:"can_clear,omitempty"`
+	// can_pause and can_drop advertise whether GoalAction may pause/resume or
+	// drop the active goal on this session (revision 77).
+	CanPause      bool `protobuf:"varint,11,opt,name=can_pause,json=canPause,proto3" json:"can_pause,omitempty"`
+	CanDrop       bool `protobuf:"varint,12,opt,name=can_drop,json=canDrop,proto3" json:"can_drop,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1348,18 +1352,36 @@ func (x *GoalStatus) GetCanClear() bool {
 	return false
 }
 
-// GoalAction sets, edits, or clears a session's tracked agent goal. The
-// reply is its SessionInfo (revision 51).
+func (x *GoalStatus) GetCanPause() bool {
+	if x != nil {
+		return x.CanPause
+	}
+	return false
+}
+
+func (x *GoalStatus) GetCanDrop() bool {
+	if x != nil {
+		return x.CanDrop
+	}
+	return false
+}
+
+// GoalAction sets, edits, clears, pauses, resumes, or drops a session's
+// tracked agent goal. The reply is its SessionInfo (revision 51; pause,
+// resume, drop, and target_revision added in revision 77).
 type GoalAction struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
 	NodeId    string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	SessionId string                 `protobuf:"bytes,2,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	// action is "set", "edit", or "clear".
+	// action is "set", "edit", "clear", "pause", "resume", or "drop".
 	Action string `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
 	// objective is the goal text when action is "set" or "edit".
-	Objective     string `protobuf:"bytes,4,opt,name=objective,proto3" json:"objective,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Objective string `protobuf:"bytes,4,opt,name=objective,proto3" json:"objective,omitempty"`
+	// target_revision, when non-empty, validates against the active goal's
+	// source_revision before applying the mutation (revision 77).
+	TargetRevision string `protobuf:"bytes,5,opt,name=target_revision,json=targetRevision,proto3" json:"target_revision,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GoalAction) Reset() {
@@ -1416,6 +1438,13 @@ func (x *GoalAction) GetAction() string {
 func (x *GoalAction) GetObjective() string {
 	if x != nil {
 		return x.Objective
+	}
+	return ""
+}
+
+func (x *GoalAction) GetTargetRevision() string {
+	if x != nil {
+		return x.TargetRevision
 	}
 	return ""
 }
@@ -5419,7 +5448,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\bguidance\x18\x04 \x01(\tR\bguidance\x12\x18\n" +
 	"\acommand\x18\x05 \x01(\tR\acommand\x12;\n" +
 	"\vdetected_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"detectedAt\"\xdb\x02\n" +
+	"detectedAt\"\x93\x03\n" +
 	"\n" +
 	"GoalStatus\x12\x16\n" +
 	"\x06source\x18\x01 \x01(\tR\x06source\x12\x16\n" +
@@ -5433,14 +5462,17 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x0fsource_revision\x18\b \x01(\tR\x0esourceRevision\x12\x19\n" +
 	"\bcan_edit\x18\t \x01(\bR\acanEdit\x12\x1b\n" +
 	"\tcan_clear\x18\n" +
-	" \x01(\bR\bcanClear\"z\n" +
+	" \x01(\bR\bcanClear\x12\x1b\n" +
+	"\tcan_pause\x18\v \x01(\bR\bcanPause\x12\x19\n" +
+	"\bcan_drop\x18\f \x01(\bR\acanDrop\"\xa3\x01\n" +
 	"\n" +
 	"GoalAction\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12\x16\n" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x1c\n" +
-	"\tobjective\x18\x04 \x01(\tR\tobjective\"\xae\x01\n" +
+	"\tobjective\x18\x04 \x01(\tR\tobjective\x12'\n" +
+	"\x0ftarget_revision\x18\x05 \x01(\tR\x0etargetRevision\"\xae\x01\n" +
 	"\rAgentControls\x12\x14\n" +
 	"\x05modes\x18\x01 \x03(\tR\x05modes\x12\x16\n" +
 	"\x06models\x18\x02 \x03(\tR\x06models\x12\x18\n" +

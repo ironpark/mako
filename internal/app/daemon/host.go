@@ -411,6 +411,7 @@ type hostKnown struct {
 	streams int    // active subscriptions, including observers
 	last    time.Time
 	results map[uint64]*protocol.SessionActionResult
+	errors  map[uint64]error
 	order   []uint64
 }
 
@@ -596,7 +597,11 @@ func clientName(name string) string {
 func (h *sessionHost) knowLocked(client, origin string) (*hostKnown, error) {
 	k := h.known[client]
 	if k == nil {
-		k = &hostKnown{origin: origin, results: map[uint64]*protocol.SessionActionResult{}}
+		k = &hostKnown{
+			origin:  origin,
+			results: map[uint64]*protocol.SessionActionResult{},
+			errors:  map[uint64]error{},
+		}
 		h.known[client] = k
 	} else if k.origin != origin {
 		return nil, fmt.Errorf("client_id %q is another front-end's", client)
@@ -1037,6 +1042,16 @@ func (h *sessionHost) deliver(ctx context.Context, s *session.Session) {
 		return
 	}
 	if err != nil {
+		if errors.Is(err, ErrDeliveryUncertain) {
+			// Delivery left on the wire without an ack: settle the queued item
+			// immediately without retrying so the prompt is never submitted twice.
+			h.d.log.Warn("session host: queued prompt delivery uncertain; settling without retry", "session", h.id, "queued", first.item.GetId(), "err", err)
+			h.delivered = time.Now()
+			h.failed = 0
+			h.queue = h.queue[1:]
+			h.queueChangedLocked(nil)
+			return
+		}
 		h.failed++
 		h.d.log.Warn("session host: queued prompt not typed", "session", h.id, "tries", h.failed, "err", err)
 		if h.failed < hostDeliverTries {
@@ -1094,8 +1109,10 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 	}
 	k, err := h.knowLocked(client, origin)
 	var took *protocol.SessionActionResult
+	var settledErr error
 	if err == nil && seq != 0 {
 		took = k.results[seq]
+		settledErr = k.errors[seq]
 	}
 	h.mu.Unlock()
 	if err != nil {
@@ -1105,6 +1122,9 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 		out := proto.CloneOf(took)
 		out.Duplicate = true
 		return out, nil
+	}
+	if settledErr != nil {
+		return nil, settledErr
 	}
 	by := &protocol.HostOrigin{ClientId: client, ClientSeq: seq}
 	var res *protocol.SessionActionResult
@@ -1121,6 +1141,11 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 		err = errors.New("a session action names what to do")
 	}
 	if err != nil {
+		if seq != 0 && errors.Is(err, ErrDeliveryUncertain) {
+			h.mu.Lock()
+			h.rememberErrorLocked(k, seq, err)
+			h.mu.Unlock()
+		}
 		return nil, err
 	}
 	if seq != 0 {
@@ -1133,10 +1158,29 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 
 func (h *sessionHost) rememberLocked(k *hostKnown, seq uint64, res *protocol.SessionActionResult) {
 	k.results[seq] = res
+	delete(k.errors, seq)
 	k.order = append(k.order, seq)
 	k.last = time.Now()
 	for len(k.order) > hostRemembered {
-		delete(k.results, k.order[0])
+		old := k.order[0]
+		delete(k.results, old)
+		delete(k.errors, old)
+		k.order = k.order[1:]
+	}
+}
+
+func (h *sessionHost) rememberErrorLocked(k *hostKnown, seq uint64, err error) {
+	if k.errors == nil {
+		k.errors = map[uint64]error{}
+	}
+	k.errors[seq] = err
+	delete(k.results, seq)
+	k.order = append(k.order, seq)
+	k.last = time.Now()
+	for len(k.order) > hostRemembered {
+		old := k.order[0]
+		delete(k.results, old)
+		delete(k.errors, old)
 		k.order = k.order[1:]
 	}
 }

@@ -16,7 +16,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -660,17 +660,17 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 		methods = append(methods, r.Method)
 		switch r.Method {
 		case "initialize":
-			var p codex.InitializeParams
-			if json.Unmarshal(r.Params, &p) == nil && p.ClientInfo.Name == codex.NonOriginatingClientName {
+			var p appserver.InitializeParams
+			if json.Unmarshal(r.Params, &p) == nil && p.ClientInfo.Name == appserver.NonOriginatingClientName {
 				sawInitNonOrig = true
 			}
 		case "thread/read":
-			var p codex.ThreadReadParams
+			var p appserver.ThreadReadParams
 			if json.Unmarshal(r.Params, &p) == nil && p.ThreadID == "th-core-1" && p.IncludeTurns {
 				sawReadWithTurns = true
 			}
 		case "thread/resume":
-			var p codex.ThreadResumeParams
+			var p appserver.ThreadResumeParams
 			if json.Unmarshal(r.Params, &p) == nil && p.ThreadID == "th-core-1" && p.ExcludeTurns {
 				sawResumeExcludeTurns = true
 			}

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -67,7 +67,7 @@ func TestCodexBridgeGoalNotificationsSubagentIsolationAndRPCs(t *testing.T) {
 				})
 				return
 			}
-			var p codex.ThreadGoalSetParams
+			var p appserver.ThreadGoalSetParams
 			_ = json.Unmarshal(params, &p)
 			obj := ""
 			if p.Objective != nil {
@@ -114,7 +114,7 @@ func TestCodexBridgeGoalNotificationsSubagentIsolationAndRPCs(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
 
-	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -266,7 +266,7 @@ func TestCodexBridgeGoalSurvivesConversationBindingAndThreadSwitch(t *testing.T)
 	d.saved[s.ID()] = savedSession{Info: s.Info()}
 	d.sessionMu.Unlock()
 
-	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

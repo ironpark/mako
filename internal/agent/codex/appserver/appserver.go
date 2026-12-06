@@ -1,4 +1,4 @@
-package codex
+package appserver
 
 import (
 	"bufio"
@@ -25,6 +25,13 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 )
+
+// ErrResponseUncertain is wrapped around errors from Call when the JSON-RPC
+// request frame was already written to the transport before the response was
+// lost (for example, context timeout or connection drop while awaiting reply).
+// Callers must not fall back to PTY typing or automatically retry on uncertain
+// delivery to prevent duplicate prompt submission.
+var ErrResponseUncertain = errors.New("codex app-server: request sent but response was not received")
 
 // RPCError is a JSON-RPC 2.0 error returned by codex app-server.
 type RPCError struct {
@@ -797,7 +804,11 @@ func (c *AppServerClient) Call(ctx context.Context, method string, params, out a
 	select {
 	case resp := <-ch:
 		if resp.err != nil {
-			return resp.err
+			var rpcErr *RPCError
+			if errors.As(resp.err, &rpcErr) {
+				return resp.err
+			}
+			return fmt.Errorf("%w: %w", ErrResponseUncertain, resp.err)
 		}
 		if out != nil && len(resp.result) > 0 {
 			if err := json.Unmarshal(resp.result, out); err != nil {
@@ -807,7 +818,7 @@ func (c *AppServerClient) Call(ctx context.Context, method string, params, out a
 		return nil
 	case <-ctx.Done():
 		c.dropPending(id)
-		return ctx.Err()
+		return fmt.Errorf("%w: %w", ErrResponseUncertain, ctx.Err())
 	}
 }
 

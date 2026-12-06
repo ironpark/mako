@@ -523,7 +523,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 				d.log.Warn("handoff prompt: acp send failed", "session", sessionID, "err", err)
 			}
 		} else if b := d.codexBridge(sessionID); b != nil {
-			if b.threadID() == "" || !d.deliverViaCodexBridge(d.ctx, sessionID, slice.Prompt) {
+			if b.threadID() == "" {
+				go d.deliverCodexOrInitialPrompt(nextSession, b, slice.Prompt)
+			} else if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, sessionID, slice.Prompt); st != DeliveryAccepted && st != DeliveryUncertain {
 				go d.deliverCodexOrInitialPrompt(nextSession, b, slice.Prompt)
 			}
 		} else {
@@ -698,13 +700,13 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexBridge,
 	for {
 		if !triedBridge && d.codexBridge(s.ID()) == b && b.threadID() != "" {
 			triedBridge = true
-			if d.deliverViaCodexBridge(d.ctx, s.ID(), prompt) {
+			if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
 				return
 			}
 		}
 		if d.initialPromptReady(s, time.Now()) {
 			if !triedBridge && d.codexBridge(s.ID()) == b {
-				if d.deliverViaCodexBridge(d.ctx, s.ID(), prompt) {
+				if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
 					return
 				}
 			}

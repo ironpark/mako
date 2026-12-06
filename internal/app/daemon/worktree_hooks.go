@@ -638,8 +638,10 @@ func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, n
 		return true
 	}
 	if b := d.codexBridge(id); b != nil {
-		if b.threadID() != "" && d.deliverViaCodexBridge(ctx, id, notice) {
-			return true
+		if b.threadID() != "" {
+			if st, _ := d.deliverViaCodexBridgeStatus(ctx, id, notice); st == DeliveryAccepted || st == DeliveryUncertain {
+				return true
+			}
 		}
 		go d.deliverCodexOrInitialPrompt(s, b, notice)
 		return true

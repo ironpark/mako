@@ -8,7 +8,10 @@ import (
 	"sync"
 	"time"
 
+	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
+
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -45,7 +48,8 @@ func (g *goalActionGuard) acquire(sessionID string) (func(), bool) {
 	}, true
 }
 
-// handleGoalAction sets, edits, or clears a session's tracked long-running goal.
+// handleGoalAction sets, edits, clears, pauses, resumes, or drops a session's
+// tracked long-running goal.
 func (d *Daemon) handleGoalAction(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.GoalAction) (*protocol.SessionInfo, error) {
 		return d.goalAction(ctx, r)
@@ -66,12 +70,13 @@ func (d *Daemon) goalAction(ctx context.Context, req *protocol.GoalAction) (*pro
 
 	action := strings.ToLower(strings.TrimSpace(req.GetAction()))
 	objective := strings.TrimSpace(req.GetObjective())
+	targetRev := strings.TrimSpace(req.GetTargetRevision())
 	switch action {
 	case protocol.GoalActionSet, protocol.GoalActionEdit:
 		if objective == "" {
 			return nil, errors.New("goal objective cannot be empty")
 		}
-	case protocol.GoalActionClear:
+	case protocol.GoalActionClear, protocol.GoalActionPause, protocol.GoalActionResume, protocol.GoalActionDrop:
 	default:
 		return nil, fmt.Errorf("unsupported goal action %q", req.GetAction())
 	}
@@ -87,26 +92,78 @@ func (d *Daemon) goalAction(ctx context.Context, req *protocol.GoalAction) (*pro
 	if info.GetState() != protocol.StateRunning {
 		return nil, errors.New("session is not running")
 	}
+	if targetRev != "" {
+		cur := info.GetGoal()
+		if !cur.Active() || cur.GetSourceRevision() != targetRev {
+			return nil, errors.New("the goal changed; review the current goal and try again")
+		}
+	}
 
-	if info.GetAgent() == "codex" {
-		return d.codexGoalAction(ctx, s, action, objective)
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
+		return d.ompRPCGoalAction(ctx, s, info, action, objective, targetRev)
+	}
+	if b := d.codexBridge(s.ID()); b != nil {
+		return d.codexGoalAction(ctx, s, b, action, objective)
 	}
 	return d.commandGoalAction(ctx, s, info, action, objective)
 }
 
-func (d *Daemon) codexGoalAction(ctx context.Context, s *session.Session, action, objective string) (*protocol.SessionInfo, error) {
-	b := d.codexBridge(s.ID())
-	if b == nil {
+func (d *Daemon) ompRPCGoalAction(ctx context.Context, s *session.Session, info *protocol.SessionInfo, action, objective, targetRev string) (*protocol.SessionInfo, error) {
+	b, err := d.requireOMPRPCBridge(s.ID())
+	if err != nil {
+		return nil, err
+	}
+	switch action {
+	case protocol.GoalActionSet:
+		if err := b.ompWorkGoal(ctx, omprpc.GoalCommand{
+			Op:        omprpc.GoalOpCreate,
+			Objective: &objective,
+		}, ""); err != nil {
+			return nil, err
+		}
+		return s.Info(), nil
+	case protocol.GoalActionPause, protocol.GoalActionResume, protocol.GoalActionDrop:
+		cur := info.GetGoal()
+		if !cur.Active() {
+			return nil, fmt.Errorf("no active goal to %s", action)
+		}
+		id := targetRev
+		if id == "" {
+			id = cur.GetSourceRevision()
+		}
+		var op omprpc.GoalOp
+		switch action {
+		case protocol.GoalActionPause:
+			op = omprpc.GoalOpPause
+		case protocol.GoalActionResume:
+			op = omprpc.GoalOpResume
+		case protocol.GoalActionDrop:
+			op = omprpc.GoalOpDrop
+		}
+		if err := b.ompWorkGoal(ctx, omprpc.GoalCommand{Op: op}, id); err != nil {
+			return nil, err
+		}
+		return s.Info(), nil
+	default:
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
-			Message: "Codex goal actions require a managed codex app-server session",
+			Message: fmt.Sprintf("goal action %q is not supported on this session", action),
 		}
 	}
+}
+
+func (d *Daemon) codexGoalAction(ctx context.Context, s *session.Session, b *codexBridge, action, objective string) (*protocol.SessionInfo, error) {
 	var err error
-	if action == protocol.GoalActionClear {
+	switch action {
+	case protocol.GoalActionClear:
 		err = b.clearGoal(ctx, s)
-	} else {
+	case protocol.GoalActionSet, protocol.GoalActionEdit:
 		err = b.setGoal(ctx, s, objective)
+	default:
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: fmt.Sprintf("goal action %q is not supported on this session", action),
+		}
 	}
 	if err != nil {
 		return nil, err
@@ -144,6 +201,12 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 				Code:    protocol.CodeUnsupported,
 				Message: "editing the goal is not supported on this session",
 			}
+		}
+	case protocol.GoalActionSet:
+	default:
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: fmt.Sprintf("goal action %q is not supported on this session", action),
 		}
 	}
 

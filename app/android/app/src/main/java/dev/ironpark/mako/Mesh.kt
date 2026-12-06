@@ -510,16 +510,22 @@ class Mesh(
         refreshSessions()
     }
 
-    /** Sets, edits, or clears a session's tracked long-running goal (revision 51). */
-    suspend fun goalAction(s: SessionInfo, action: String, objective: String = ""): SessionInfo {
-        val updated = daemon.goalAction(
-            GoalAction.newBuilder()
-                .setNodeId(s.nodeId)
-                .setSessionId(s.id)
-                .setAction(action)
-                .setObjective(objective)
-                .build(),
-        )
+    /** Sets, edits, clears, pauses, resumes, or drops a session's tracked long-running goal (rev 51; pause/resume/drop rev 77). */
+    suspend fun goalAction(
+        s: SessionInfo,
+        action: String,
+        objective: String = "",
+        targetRevision: String = "",
+    ): SessionInfo {
+        val builder = GoalAction.newBuilder()
+            .setNodeId(s.nodeId)
+            .setSessionId(s.id)
+            .setAction(action)
+            .setObjective(objective)
+        if (targetRevision.isNotEmpty()) {
+            builder.setTargetRevision(targetRevision)
+        }
+        val updated = daemon.goalAction(builder.build())
         if (updated.id.isNotEmpty()) replaceSession(updated)
         refreshSessions()
         return updated
@@ -530,13 +536,33 @@ class Mesh(
         daemon.accountUsage(node, refresh)
 
     /** Non-destructively forks a session's conversation before a chosen user turn (revision 50). */
-    suspend fun rewindSession(s: SessionInfo, messageId: String, userTurnIndex: Int): SessionInfo {
+    suspend fun rewindSession(
+        s: SessionInfo,
+        messageId: String,
+        userTurnIndex: Int,
+        expectedConversationId: String = "",
+    ): SessionInfo {
+        val builder = RewindSession.newBuilder()
+            .setNodeId(s.nodeId)
+            .setSessionId(s.id)
+            .setMessageId(messageId)
+            .setUserTurnIndex(userTurnIndex)
+        if (expectedConversationId.isNotEmpty()) {
+            builder.setExpectedConversationId(expectedConversationId)
+        }
+        val forked = daemon.rewindSession(builder.build())
+        refreshSessions()
+        return forked
+    }
+
+    /** Clones the session's current conversation tip into a new session (revision 77). */
+    suspend fun forkConversationTip(s: SessionInfo): SessionInfo {
         val forked = daemon.rewindSession(
             RewindSession.newBuilder()
                 .setNodeId(s.nodeId)
                 .setSessionId(s.id)
-                .setMessageId(messageId)
-                .setUserTurnIndex(userTurnIndex)
+                .setForkTip(true)
+                .setExpectedConversationId(s.conversationId)
                 .build(),
         )
         refreshSessions()
@@ -620,6 +646,9 @@ class Mesh(
 
     /** Whether node asks for secrets with a card, sealed to its key (revision 62). */
     fun supportsSecrets(node: String): Boolean = revision(node) >= REVISION_SECRET_PROMPT
+
+    /** Whether node supports dynamic rewind/fork caps and unified GoalAction pause/resume/drop (revision 77). */
+    fun supportsProviderParity(node: String): Boolean = revision(node) >= REVISION_PROVIDER_PARITY
 
     /** Whether node takes send, typing into its sessions without an attach. */
     fun canSend(node: String): Boolean = revision(node) >= REVISION_SEND
@@ -908,6 +937,9 @@ class Mesh(
 
         /** Secrets an agent asks for, typed into a card and sealed to its daemon (protocol.RevisionSecretPrompt). */
         const val REVISION_SECRET_PROMPT = 62L
+
+        /** Dynamic rewind/fork caps, explicit tip fork, and unified goal pause/resume/drop (protocol.RevisionProviderParity). */
+        const val REVISION_PROVIDER_PARITY = 77L
 
         /** How a node's link stands, as Node.link says (protocol.Link*). */
         const val LINK_LINKING = "linking"

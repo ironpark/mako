@@ -62,6 +62,7 @@ internal data class CodeCheckpoint(
 internal data class RewindTarget(
     val message: ChatMessage,
     val userTurnIndex: Int,
+    val fullHistory: Boolean = false,
 )
 
 /**
@@ -139,6 +140,8 @@ internal fun RewindSessionDialog(
     session: SessionInfo,
     target: RewindTarget,
     messages: List<ChatMessage>,
+    canRewindConversation: Boolean,
+    supportsProviderParity: Boolean,
     onDismiss: () -> Unit,
     onForked: (SessionInfo) -> Unit,
     onCodeRestored: (String) -> Unit,
@@ -189,7 +192,7 @@ internal fun RewindSessionDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    stringResource(R.string.rewind_body),
+                    stringResource(if (canRewindConversation) R.string.rewind_body else R.string.rewind_code_only_body),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -277,7 +280,7 @@ internal fun RewindSessionDialog(
                 if (error.isNotEmpty()) {
                     Text(error, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
                 }
-                if (selectedCheckpoint != null) {
+                if (canRewindConversation && selectedCheckpoint != null) {
                     OutlinedButton(
                         enabled = !busy,
                         onClick = {
@@ -303,32 +306,62 @@ internal fun RewindSessionDialog(
             }
         },
         confirmButton = {
-            Button(
-                enabled = !busy,
-                onClick = {
-                    busy = true
-                    act {
-                        try {
-                            if (selectedCheckpoint != null) {
+            if (canRewindConversation) {
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        act {
+                            try {
+                                val expectedConv = if (supportsProviderParity) session.conversationId else ""
+                                // Rewind the conversation FIRST so a rejected conversation RPC
+                                // never leaves working-tree files restored out of sync.
+                                val forked = mesh.rewindSession(
+                                    session,
+                                    target.message.id,
+                                    target.userTurnIndex,
+                                    expectedConversationId = expectedConv,
+                                )
+                                if (selectedCheckpoint != null) {
+                                    val res = mesh.restoreCheckpoint(session, selectedCheckpoint.commit)
+                                    val safety = parseSafetySnapshotCommit(res.output)
+                                    onCodeRestored(safety.ifEmpty { selectedCheckpoint.commit.take(8) })
+                                }
+                                onDismiss()
+                                onForked(forked)
+                            } finally {
+                                busy = false
+                            }
+                        }
+                    },
+                ) {
+                    if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    else Text(
+                        stringResource(
+                            if (selectedCheckpoint != null) R.string.rewind_both else R.string.rewind_conversation,
+                        ),
+                    )
+                }
+            } else if (selectedCheckpoint != null) {
+                Button(
+                    enabled = !busy,
+                    onClick = {
+                        busy = true
+                        act {
+                            try {
                                 val res = mesh.restoreCheckpoint(session, selectedCheckpoint.commit)
                                 val safety = parseSafetySnapshotCommit(res.output)
+                                onDismiss()
                                 onCodeRestored(safety.ifEmpty { selectedCheckpoint.commit.take(8) })
+                            } finally {
+                                busy = false
                             }
-                            val forked = mesh.rewindSession(session, target.message.id, target.userTurnIndex)
-                            onDismiss()
-                            onForked(forked)
-                        } finally {
-                            busy = false
                         }
-                    }
-                },
-            ) {
-                if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                else Text(
-                    stringResource(
-                        if (selectedCheckpoint != null) R.string.rewind_both else R.string.rewind_conversation,
-                    ),
-                )
+                    },
+                ) {
+                    if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    else Text(stringResource(R.string.rewind_code_only))
+                }
             }
         },
         dismissButton = {

@@ -151,4 +151,48 @@ class SessionFeaturesTest {
         assertFalse(GoalStatus.newBuilder().setStatus(GOAL_STATUS_ACTIVE).setText("   ").build().isActiveGoal())
         assertFalse((null as GoalStatus?).isActiveGoal())
     }
+
+    @Test
+    fun rewindCapabilitiesAndForkTipParity() {
+        val msgWithId = ChatMessage.newBuilder().setRole("user").setId("u-1").setText("hello").build()
+        val msgNoId = ChatMessage.newBuilder().setRole("user").setText("hello").build()
+
+        // Rev 77 agy (CAP_CHAT only) -> no conversation rewind (code-only dialog remains available).
+        val agy = SessionInfo.newBuilder()
+            .setId("s-agy")
+            .setAgent("agy")
+            .setState("running")
+            .setConversationId("conv-agy")
+            .setCaps(CAP_CHAT)
+            .build()
+        assertFalse(agy.canRewindConversation(msgWithId, 0, fullHistory = true, supportsProviderParity = true))
+        assertFalse(agy.canForkConversationTip(supportsProviderParity = true))
+
+        // Rev 77 ACP session with CAP_REWIND_FRESH | CAP_FORK_TIP -> turn 0 fresh only + session-level fork tip.
+        val acp = SessionInfo.newBuilder()
+            .setId("s-acp")
+            .setAgent("omp")
+            .setHeadless(true)
+            .setState("running")
+            .setConversationId("conv-acp")
+            .setCaps(CAP_CHAT or CAP_REWIND_FRESH or CAP_FORK_TIP)
+            .build()
+        assertTrue(acp.canRewindConversation(msgNoId, 0, fullHistory = true, supportsProviderParity = true))
+        assertFalse(acp.canRewindConversation(msgNoId, 1, fullHistory = true, supportsProviderParity = true))
+        assertFalse(acp.canRewindConversation(msgNoId, 0, fullHistory = false, supportsProviderParity = true))
+        assertTrue(acp.canForkConversationTip(supportsProviderParity = true))
+        assertFalse(acp.canForkConversationTip(supportsProviderParity = false))
+
+        // Rev 77 Claude with CAP_REWIND | CAP_REWIND_BY_MESSAGE_ID | CAP_REWIND_FRESH.
+        val claude = SessionInfo.newBuilder()
+            .setId("s-c")
+            .setAgent("claude")
+            .setState("running")
+            .setConversationId("conv-c")
+            .setCaps(CAP_CHAT or CAP_REWIND or CAP_REWIND_BY_MESSAGE_ID or CAP_REWIND_FRESH)
+            .build()
+        assertTrue(claude.canRewindConversation(msgWithId, 3, fullHistory = false, supportsProviderParity = true))
+        assertFalse(claude.canRewindConversation(msgNoId, 3, fullHistory = false, supportsProviderParity = true))
+        assertTrue(claude.canRewindConversation(msgNoId, 3, fullHistory = true, supportsProviderParity = true))
+    }
 }

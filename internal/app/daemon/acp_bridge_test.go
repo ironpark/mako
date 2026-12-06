@@ -974,23 +974,27 @@ func TestACPV2FullLifecycle(t *testing.T) {
 		t.Fatalf("unexpected usage: %+v", u)
 	}
 
-	// Mid-conversation rewind (turn 1 of 2) must be rejected because ACP
-	// session/fork cannot truncate history mid-conversation.
-	if _, err := d.rewindSession(t.Context(), &protocol.RewindSession{
-		SessionId:     s.ID(),
-		UserTurnIndex: 1,
-	}); err == nil || !strings.Contains(err.Error(), "latest turn") {
-		t.Fatalf("expected mid-turn rewind rejection, got err=%v", err)
+	// Mid-conversation rewind (turn 1) and tip index without fork_tip must both
+	// be rejected because ACP session/fork clones the current tip rather than
+	// rewinding before an earlier user turn.
+	for _, idx := range []int32{1, 2} {
+		if _, err := d.rewindSession(t.Context(), &protocol.RewindSession{
+			SessionId:     s.ID(),
+			UserTurnIndex: idx,
+		}); err == nil || !strings.Contains(err.Error(), "turn 0") {
+			t.Fatalf("expected turn %d rewind rejection without fork_tip, got err=%v", idx, err)
+		}
 	}
 
-	// Rewind / Fork from the latest turn (turn 2) succeeds via ACP session/fork
-	// and preserves prior Mako transcript messages in the forked session.
+	// Tip fork with explicit fork_tip=true and matching expected_conversation_id
+	// succeeds via ACP session/fork and preserves prior Mako transcript messages.
 	forkedInfo, err := d.rewindSession(t.Context(), &protocol.RewindSession{
-		SessionId:     s.ID(),
-		UserTurnIndex: 2,
+		SessionId:              s.ID(),
+		ForkTip:                true,
+		ExpectedConversationId: s.Info().GetConversationId(),
 	})
 	if err != nil {
-		t.Fatalf("rewindSession at tip: %v", err)
+		t.Fatalf("rewindSession(fork_tip): %v", err)
 	}
 	forkedBridge := d.acpBridge(forkedInfo.GetId())
 	if forkedBridge == nil || !strings.Contains(forkedBridge.acpSessionID, "v2-fork-") {

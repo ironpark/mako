@@ -102,6 +102,8 @@ func (b *ompRPCBridge) projectOMPWorkGoal(goal *omprpc.Goal) {
 			Source: "omp", Status: protocol.GoalActive, Text: goal.Objective,
 			ProviderStatus: string(goal.Status), SourceSessionId: b.sessionID,
 			SourceRevision: goal.ID,
+			CanPause:       true,
+			CanDrop:        true,
 		})
 	default:
 		b.session.ReportBridgeGoal(nil)
@@ -260,10 +262,15 @@ func (b *ompRPCBridge) ompWorkGoal(ctx context.Context, command omprpc.GoalComma
 			return errors.New("the goal changed; review the current goal and try again")
 		}
 	}
-	if _, err := b.commands.Goal(ctx, command); err != nil {
+	res, err := b.commands.Goal(ctx, command)
+	if err != nil {
 		return err
 	}
-	w.changed()
+	w.mu.Lock()
+	w.markChangedLocked()
+	w.seenGoalEvent = true
+	b.projectOMPWorkGoal(res.Goal)
+	w.mu.Unlock()
 	return nil
 }
 

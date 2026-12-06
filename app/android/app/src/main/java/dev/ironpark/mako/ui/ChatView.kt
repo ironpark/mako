@@ -159,7 +159,8 @@ fun ChatView(
     pending: List<PendingMessage> = emptyList(),
     onMessages: (List<ChatMessage>) -> Unit = {},
     onSuggestion: (String) -> Unit = {},
-    onRewindUserTurn: ((ChatMessage, Int) -> Unit)? = null,
+    canRewindTurn: ((ChatMessage, Int, Boolean) -> Boolean)? = null,
+    onRewindUserTurn: ((ChatMessage, Int, Boolean) -> Unit)? = null,
     extraWorkingSubagents: Int = 0,
 ) {
     var selectedAgent by rememberSaveable(session.id, agent) { mutableStateOf("") }
@@ -503,11 +504,15 @@ fun ChatView(
                             else {
                                 val msg = t.messages.first()
                                 val uIdx = userTurnIndices[msg] ?: -1
+                                val fullHistory = chat != null && start == 0L
+                                val rewindAllowed = agent.isEmpty() && msg.role == "user" && uIdx >= 0 &&
+                                    onRewindUserTurn != null &&
+                                    (canRewindTurn == null || canRewindTurn(msg, uIdx, fullHistory))
                                 MessageItem(
                                     msg, mesh, session, links, openImage,
                                     onAnchor = { follow = false },
-                                    onRewind = if (agent.isEmpty() && msg.role == "user" && uIdx >= 0 && onRewindUserTurn != null) ({
-                                        onRewindUserTurn(msg, uIdx)
+                                    onRewind = if (rewindAllowed) ({
+                                        onRewindUserTurn(msg, uIdx, fullHistory)
                                     }) else null,
                                     modifier = itemMod,
                                 )

@@ -11,8 +11,10 @@ import (
 	"github.com/ironpark/mako/internal/agent/agy"
 	"github.com/ironpark/mako/internal/agent/claude"
 	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/opencode"
 	"github.com/ironpark/mako/internal/agent/pi"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestDriverCapabilities(t *testing.T) {
@@ -101,7 +103,7 @@ func TestDriverCapabilities(t *testing.T) {
 		t.Fatalf("codex should satisfy agent.SandboxArgCleaner")
 	}
 	got := cleaner.WithoutOwnSandboxTopLevel([]string{"codex", "--approve-for-me"})
-	want := []string{"codex", "-s", codex.FullAccess, "-c", `sandbox_mode="danger-full-access"`, "--approve-for-me"}
+	want := []string{"codex", "-s", appserver.FullAccess, "-c", `sandbox_mode="danger-full-access"`, "--approve-for-me"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("codex WithoutOwnSandboxTopLevel = %q, want %q", got, want)
 	}
@@ -112,5 +114,34 @@ func TestDriverCapabilities(t *testing.T) {
 		if _, ok := tc.drv.(agent.SandboxArgCleaner); ok {
 			t.Fatalf("%s should not satisfy agent.SandboxArgCleaner", tc.name)
 		}
+	}
+
+	// Invariant I2: agent.Caps(d) stays strictly in bits 0..7 (never dynamic 8..11 or launch 12..16).
+	const staticCapMask uint32 = 0xff
+	claudeDrv := agent.Driver(claude.New())
+	allDrivers := append([]struct {
+		name string
+		drv  agent.Driver
+	}{
+		{"codex", codexDrv},
+		{"agy", agyDrv},
+	}, otherDrivers...)
+	for _, tc := range allDrivers {
+		if got := agent.Caps(tc.drv); got&^staticCapMask != 0 {
+			t.Fatalf("%s agent.Caps() = %#x sets non-static bits outside 0..7", tc.name, got)
+		}
+	}
+
+	// Node-level AgentInfo launch caps (bits 12..16).
+	wantClaudeLaunch := protocol.CapLaunchFastFlag | protocol.CapCommitSignature |
+		protocol.CapAgentsMDFallback | protocol.CapAutoMemory | protocol.CapNoToolsOneShot
+	if got := agent.LaunchCaps(claudeDrv); got != wantClaudeLaunch {
+		t.Fatalf("claude LaunchCaps = %#x, want %#x", got, wantClaudeLaunch)
+	}
+	if got := agent.LaunchCaps(codexDrv); got != protocol.CapLaunchFastFlag {
+		t.Fatalf("codex LaunchCaps = %#x, want %#x", got, protocol.CapLaunchFastFlag)
+	}
+	if got := agent.LaunchCaps(agyDrv); got != 0 {
+		t.Fatalf("agy LaunchCaps = %#x, want 0", got)
 	}
 }

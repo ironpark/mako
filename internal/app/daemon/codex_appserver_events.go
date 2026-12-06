@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -88,14 +88,14 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 	}
 }
 
-func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n codex.Notification, epoch uint64) {
+func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n appserver.Notification, epoch uint64) {
 	if !b.isCurrentEpoch(epoch) {
 		return
 	}
 	defer d.observeCodexAuthNotification(s, b, n, epoch)
 	switch n.Method {
 	case "thread/started":
-		var p codex.ThreadStartedNotification
+		var p appserver.ThreadStartedNotification
 		if json.Unmarshal(n.Params, &p) != nil || p.Thread.ID == "" {
 			return
 		}
@@ -138,7 +138,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 			s.ClearGoal()
 			if p.Thread.Goal != nil {
 				canEdit, canClear := b.goalActionCapabilities()
-				if goal := codex.MapThreadGoal(p.Thread.Goal, p.Thread.ID, canEdit, canClear, time.Now()); goal != nil {
+				if goal := appserver.MapThreadGoal(p.Thread.Goal, p.Thread.ID, canEdit, canClear, time.Now()); goal != nil {
 					s.ReportBridgeGoal(goal)
 				}
 			}
@@ -147,7 +147,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		b.scheduleBackgroundRefresh(s)
 
 	case "thread/status/changed":
-		var p codex.ThreadStatusChangedNotification
+		var p appserver.ThreadStatusChangedNotification
 		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID == "" {
 			return
 		}
@@ -252,7 +252,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		}
 
 	case "turn/started":
-		var p codex.TurnNotification
+		var p appserver.TurnNotification
 		if json.Unmarshal(n.Params, &p) != nil {
 			return
 		}
@@ -277,7 +277,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		d.live.take(livePost{Session: s.ID(), Step: step})
 
 	case "item/started":
-		var p codex.ItemNotification
+		var p appserver.ItemNotification
 		if json.Unmarshal(n.Params, &p) != nil || p.Item.ID == "" {
 			return
 		}
@@ -331,7 +331,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		}
 
 	case "item/agentMessage/delta":
-		var p codex.AgentMessageDeltaNotification
+		var p appserver.AgentMessageDeltaNotification
 		if json.Unmarshal(n.Params, &p) != nil || p.Delta == "" {
 			return
 		}
@@ -357,7 +357,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		})
 
 	case "item/reasoning/summaryTextDelta", "item/reasoning/textDelta":
-		var p codex.ReasoningDeltaNotification
+		var p appserver.ReasoningDeltaNotification
 		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
 			return
 		}
@@ -378,7 +378,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		})
 
 	case "item/completed":
-		var p codex.ItemNotification
+		var p appserver.ItemNotification
 		if json.Unmarshal(n.Params, &p) != nil {
 			return
 		}
@@ -409,7 +409,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		}
 
 	case "turn/completed":
-		var p codex.TurnNotification
+		var p appserver.TurnNotification
 		if json.Unmarshal(n.Params, &p) != nil {
 			return
 		}
@@ -427,7 +427,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		d.completeCodexTurn(s, b, epoch, p.Turn.ID, p.Turn.Status == "completed", n.EmittedAtMs)
 
 	case "thread/tokenUsage/updated":
-		var p codex.ThreadTokenUsageNotification
+		var p appserver.ThreadTokenUsageNotification
 		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID != b.threadID() {
 			return
 		}
@@ -437,7 +437,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		}
 
 	case "account/rateLimits/updated":
-		var p codex.AccountRateLimitsUpdatedNotification
+		var p appserver.AccountRateLimitsUpdatedNotification
 		if json.Unmarshal(n.Params, &p) != nil {
 			return
 		}
@@ -448,21 +448,21 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		}
 
 	case "thread/settings/updated":
-		var p codex.ThreadSettingsUpdatedNotification
+		var p appserver.ThreadSettingsUpdatedNotification
 		if json.Unmarshal(n.Params, &p) != nil || p.ThreadID == "" {
 			return
 		}
 		hasServiceTier := p.ThreadSettings.ServiceTier != nil || threadSettingsHasServiceTier(n.Params)
 		var fast bool
 		if p.ThreadSettings.ServiceTier != nil {
-			fast = codex.IsFastServiceTier(*p.ThreadSettings.ServiceTier)
+			fast = appserver.IsFastServiceTier(*p.ThreadSettings.ServiceTier)
 		}
 		b.mu.Lock()
 		sameEpoch := b.epoch == epoch
 		curTID := b.tid
 		if sameEpoch && curTID != "" && p.ThreadID == curTID && hasServiceTier {
 			b.fastMode = fast
-			b.serviceTierOverride = codex.ServiceTierForFastMode(fast)
+			b.serviceTierOverride = appserver.ServiceTierForFastMode(fast)
 			b.serviceTierDirty = false
 		}
 		b.mu.Unlock()
@@ -482,7 +482,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		}
 
 	case "thread/goal/updated":
-		var p codex.ThreadGoalUpdatedNotification
+		var p appserver.ThreadGoalUpdatedNotification
 		if json.Unmarshal(n.Params, &p) != nil {
 			return
 		}
@@ -501,12 +501,12 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 			observed = time.UnixMilli(n.EmittedAtMs)
 		}
 		canEdit, canClear := b.goalActionCapabilities()
-		if goal := codex.MapGoalUpdated(p, curTID, canEdit, canClear, observed); goal != nil && b.isCurrentEpoch(epoch) {
+		if goal := appserver.MapGoalUpdated(p, curTID, canEdit, canClear, observed); goal != nil && b.isCurrentEpoch(epoch) {
 			s.ReportBridgeGoal(goal)
 		}
 
 	case "thread/goal/cleared":
-		var p codex.ThreadGoalClearedNotification
+		var p appserver.ThreadGoalClearedNotification
 		if json.Unmarshal(n.Params, &p) != nil {
 			return
 		}
@@ -524,7 +524,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n c
 		if n.EmittedAtMs > 0 {
 			observed = time.UnixMilli(n.EmittedAtMs)
 		}
-		if goal := codex.MapGoalCleared(p, curTID, observed); goal != nil && b.isCurrentEpoch(epoch) {
+		if goal := appserver.MapGoalCleared(p, curTID, observed); goal != nil && b.isCurrentEpoch(epoch) {
 			s.ReportBridgeGoal(goal)
 		}
 
@@ -649,9 +649,9 @@ func (d *Daemon) maybeSwitchCodexThread(s *session.Session, b *codexBridge, thre
 	b.subscribed = false
 	b.bound = false
 	if res.ServiceTier != "" && !b.serviceTierDirty {
-		fastModeVal = codex.IsFastServiceTier(res.ServiceTier)
+		fastModeVal = appserver.IsFastServiceTier(res.ServiceTier)
 		b.fastMode = fastModeVal
-		b.serviceTierOverride = codex.ServiceTierForFastMode(fastModeVal)
+		b.serviceTierOverride = appserver.ServiceTierForFastMode(fastModeVal)
 		reportFast = true
 	}
 	b.settleTurnLocked()
@@ -665,7 +665,7 @@ func (d *Daemon) maybeSwitchCodexThread(s *session.Session, b *codexBridge, thre
 		s.ClearGoal()
 		if res.Thread.Goal != nil {
 			canEdit, canClear := b.goalActionCapabilities()
-			if goal := codex.MapThreadGoal(res.Thread.Goal, threadID, canEdit, canClear, time.Now()); goal != nil {
+			if goal := appserver.MapThreadGoal(res.Thread.Goal, threadID, canEdit, canClear, time.Now()); goal != nil {
 				s.ReportBridgeGoal(goal)
 			}
 		}
@@ -681,7 +681,7 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 	}
 	ctx, cancel := context.WithTimeout(b.ctx, 3*time.Second)
 	defer cancel()
-	res, err := resumeCodexThread(ctx, client, codex.ThreadResumeParams{
+	res, err := resumeCodexThread(ctx, client, appserver.ThreadResumeParams{
 		ThreadID:     threadID,
 		ExcludeTurns: true,
 	})
@@ -699,9 +699,9 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 			b.pendingPath = res.Thread.Path
 		}
 		if res.ServiceTier != "" && !b.serviceTierDirty {
-			fastModeVal = codex.IsFastServiceTier(res.ServiceTier)
+			fastModeVal = appserver.IsFastServiceTier(res.ServiceTier)
 			b.fastMode = fastModeVal
-			b.serviceTierOverride = codex.ServiceTierForFastMode(fastModeVal)
+			b.serviceTierOverride = appserver.ServiceTierForFastMode(fastModeVal)
 			reportFast = true
 		}
 	}
@@ -719,7 +719,7 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 	}
 	if res.Thread.Goal != nil && s != nil && b.isCurrentEpoch(epoch) && b.threadID() == threadID {
 		canEdit, canClear := b.goalActionCapabilities()
-		if goal := codex.MapThreadGoal(res.Thread.Goal, threadID, canEdit, canClear, time.Now()); goal != nil {
+		if goal := appserver.MapThreadGoal(res.Thread.Goal, threadID, canEdit, canClear, time.Now()); goal != nil {
 			s.ReportBridgeGoal(goal)
 		}
 	}
@@ -779,7 +779,7 @@ func verifiedTranscriptPath(s *session.Session, threadID, path string) string {
 	return ""
 }
 
-func tokenUsageToProto(tu codex.ThreadTokenUsage) *protocol.Usage {
+func tokenUsageToProto(tu appserver.ThreadTokenUsage) *protocol.Usage {
 	input := max(tu.Total.InputTokens-tu.Total.CachedInputTokens, 0)
 	u := &protocol.Usage{
 		Input:       input,
@@ -793,8 +793,8 @@ func tokenUsageToProto(tu codex.ThreadTokenUsage) *protocol.Usage {
 	return u
 }
 
-func applyRateLimits(u *protocol.Usage, snap codex.RateLimitSnapshot) {
-	for _, w := range []*codex.RateLimitWindow{snap.Primary, snap.Secondary} {
+func applyRateLimits(u *protocol.Usage, snap appserver.RateLimitSnapshot) {
+	for _, w := range []*appserver.RateLimitWindow{snap.Primary, snap.Secondary} {
 		if w != nil && w.WindowDurationMins > 0 {
 			u.SetLimit(&protocol.RateLimit{
 				Minutes: w.WindowDurationMins,

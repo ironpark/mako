@@ -7,8 +7,9 @@ package dev.ironpark.mako.v2;
 
 /**
  * <pre>
- * GoalAction sets, edits, or clears a session's tracked agent goal. The
- * reply is its SessionInfo (revision 51).
+ * GoalAction sets, edits, clears, pauses, resumes, or drops a session's
+ * tracked agent goal. The reply is its SessionInfo (revision 51; pause,
+ * resume, drop, and target_revision added in revision 77).
  * </pre>
  *
  * Protobuf type {@code mako.v2.GoalAction}
@@ -24,6 +25,7 @@ public  final class GoalAction extends
     sessionId_ = "";
     action_ = "";
     objective_ = "";
+    targetRevision_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -123,7 +125,7 @@ public  final class GoalAction extends
   private java.lang.String action_;
   /**
    * <pre>
-   * action is "set", "edit", or "clear".
+   * action is "set", "edit", "clear", "pause", "resume", or "drop".
    * </pre>
    *
    * <code>string action = 3 [json_name = "action"];</code>
@@ -135,7 +137,7 @@ public  final class GoalAction extends
   }
   /**
    * <pre>
-   * action is "set", "edit", or "clear".
+   * action is "set", "edit", "clear", "pause", "resume", or "drop".
    * </pre>
    *
    * <code>string action = 3 [json_name = "action"];</code>
@@ -148,7 +150,7 @@ public  final class GoalAction extends
   }
   /**
    * <pre>
-   * action is "set", "edit", or "clear".
+   * action is "set", "edit", "clear", "pause", "resume", or "drop".
    * </pre>
    *
    * <code>string action = 3 [json_name = "action"];</code>
@@ -162,7 +164,7 @@ public  final class GoalAction extends
   }
   /**
    * <pre>
-   * action is "set", "edit", or "clear".
+   * action is "set", "edit", "clear", "pause", "resume", or "drop".
    * </pre>
    *
    * <code>string action = 3 [json_name = "action"];</code>
@@ -173,7 +175,7 @@ public  final class GoalAction extends
   }
   /**
    * <pre>
-   * action is "set", "edit", or "clear".
+   * action is "set", "edit", "clear", "pause", "resume", or "drop".
    * </pre>
    *
    * <code>string action = 3 [json_name = "action"];</code>
@@ -250,6 +252,78 @@ public  final class GoalAction extends
       com.google.protobuf.ByteString value) {
     checkByteStringIsUtf8(value);
     objective_ = value.toStringUtf8();
+
+  }
+
+  public static final int TARGET_REVISION_FIELD_NUMBER = 5;
+  private java.lang.String targetRevision_;
+  /**
+   * <pre>
+   * target_revision, when non-empty, validates against the active goal's
+   * source_revision before applying the mutation (revision 77).
+   * </pre>
+   *
+   * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+   * @return The targetRevision.
+   */
+  @java.lang.Override
+  public java.lang.String getTargetRevision() {
+    return targetRevision_;
+  }
+  /**
+   * <pre>
+   * target_revision, when non-empty, validates against the active goal's
+   * source_revision before applying the mutation (revision 77).
+   * </pre>
+   *
+   * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+   * @return The bytes for targetRevision.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getTargetRevisionBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(targetRevision_);
+  }
+  /**
+   * <pre>
+   * target_revision, when non-empty, validates against the active goal's
+   * source_revision before applying the mutation (revision 77).
+   * </pre>
+   *
+   * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+   * @param value The targetRevision to set.
+   */
+  private void setTargetRevision(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    targetRevision_ = value;
+  }
+  /**
+   * <pre>
+   * target_revision, when non-empty, validates against the active goal's
+   * source_revision before applying the mutation (revision 77).
+   * </pre>
+   *
+   * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+   */
+  private void clearTargetRevision() {
+
+    targetRevision_ = getDefaultInstance().getTargetRevision();
+  }
+  /**
+   * <pre>
+   * target_revision, when non-empty, validates against the active goal's
+   * source_revision before applying the mutation (revision 77).
+   * </pre>
+   *
+   * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+   * @param value The bytes for targetRevision to set.
+   */
+  private void setTargetRevisionBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    targetRevision_ = value.toStringUtf8();
 
   }
 
@@ -338,8 +412,9 @@ public  final class GoalAction extends
 
   /**
    * <pre>
-   * GoalAction sets, edits, or clears a session's tracked agent goal. The
-   * reply is its SessionInfo (revision 51).
+   * GoalAction sets, edits, clears, pauses, resumes, or drops a session's
+   * tracked agent goal. The reply is its SessionInfo (revision 51; pause,
+   * resume, drop, and target_revision added in revision 77).
    * </pre>
    *
    * Protobuf type {@code mako.v2.GoalAction}
@@ -455,7 +530,7 @@ public  final class GoalAction extends
 
     /**
      * <pre>
-     * action is "set", "edit", or "clear".
+     * action is "set", "edit", "clear", "pause", "resume", or "drop".
      * </pre>
      *
      * <code>string action = 3 [json_name = "action"];</code>
@@ -467,7 +542,7 @@ public  final class GoalAction extends
     }
     /**
      * <pre>
-     * action is "set", "edit", or "clear".
+     * action is "set", "edit", "clear", "pause", "resume", or "drop".
      * </pre>
      *
      * <code>string action = 3 [json_name = "action"];</code>
@@ -480,7 +555,7 @@ public  final class GoalAction extends
     }
     /**
      * <pre>
-     * action is "set", "edit", or "clear".
+     * action is "set", "edit", "clear", "pause", "resume", or "drop".
      * </pre>
      *
      * <code>string action = 3 [json_name = "action"];</code>
@@ -495,7 +570,7 @@ public  final class GoalAction extends
     }
     /**
      * <pre>
-     * action is "set", "edit", or "clear".
+     * action is "set", "edit", "clear", "pause", "resume", or "drop".
      * </pre>
      *
      * <code>string action = 3 [json_name = "action"];</code>
@@ -508,7 +583,7 @@ public  final class GoalAction extends
     }
     /**
      * <pre>
-     * action is "set", "edit", or "clear".
+     * action is "set", "edit", "clear", "pause", "resume", or "drop".
      * </pre>
      *
      * <code>string action = 3 [json_name = "action"];</code>
@@ -591,6 +666,80 @@ public  final class GoalAction extends
       return this;
     }
 
+    /**
+     * <pre>
+     * target_revision, when non-empty, validates against the active goal's
+     * source_revision before applying the mutation (revision 77).
+     * </pre>
+     *
+     * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+     * @return The targetRevision.
+     */
+    @java.lang.Override
+    public java.lang.String getTargetRevision() {
+      return instance.getTargetRevision();
+    }
+    /**
+     * <pre>
+     * target_revision, when non-empty, validates against the active goal's
+     * source_revision before applying the mutation (revision 77).
+     * </pre>
+     *
+     * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+     * @return The bytes for targetRevision.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getTargetRevisionBytes() {
+      return instance.getTargetRevisionBytes();
+    }
+    /**
+     * <pre>
+     * target_revision, when non-empty, validates against the active goal's
+     * source_revision before applying the mutation (revision 77).
+     * </pre>
+     *
+     * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+     * @param value The targetRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTargetRevision(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setTargetRevision(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * target_revision, when non-empty, validates against the active goal's
+     * source_revision before applying the mutation (revision 77).
+     * </pre>
+     *
+     * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearTargetRevision() {
+      copyOnWrite();
+      instance.clearTargetRevision();
+      return this;
+    }
+    /**
+     * <pre>
+     * target_revision, when non-empty, validates against the active goal's
+     * source_revision before applying the mutation (revision 77).
+     * </pre>
+     *
+     * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+     * @param value The bytes for targetRevision to set.
+     * @return This builder for chaining.
+     */
+    public Builder setTargetRevisionBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setTargetRevisionBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GoalAction)
   }
   @java.lang.Override
@@ -611,10 +760,11 @@ public  final class GoalAction extends
             "sessionId_",
             "action_",
             "objective_",
+            "targetRevision_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0208";
+              "\u0000\u0005\u0000\u0000\u0001\u0005\u0005\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0208\u0005\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

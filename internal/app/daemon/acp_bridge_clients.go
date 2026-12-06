@@ -1152,30 +1152,32 @@ func (d *Daemon) wrapACPOneShotError(agentName string, err error) error {
 	return fmt.Errorf("%s failed: %w", agentName, err)
 }
 
-// rewindACPSession forks an active ACP session that advertises session/fork.
-// ACP session/fork forks from the current conversation tip (without mid-turn
-// truncation), so userTurnIndex==0 starts a fresh session, tip indices fork
-// and copy the Mako transcript records, and mid-conversation rewind indices
-// return an explicit error instead of silently retaining later turns.
+// rewindACPSession handles fresh turn-0 restarts (forkTip == false,
+// userTurnIndex == 0) and full conversation-tip forks (forkTip == true) for
+// ACP sessions. Mid-conversation truncation (forkTip == false, userTurnIndex > 0)
+// is explicitly rejected because ACP session/fork clones the current tip rather
+// than rewinding before an earlier user turn.
 func (d *Daemon) rewindACPSession(
 	ctx context.Context,
 	sessionID string,
 	info *protocol.SessionInfo,
 	saved savedSession,
 	userTurnIndex int,
+	forkTip bool,
+	expectedConvID string,
 ) (forkedConvID, forkedPath, forkedACPSessionID string, zeroTurns bool, err error) {
-	if userTurnIndex == 0 {
-		return "", "", "", true, nil
+	if !forkTip {
+		if userTurnIndex == 0 {
+			return "", "", "", true, nil
+		}
+		return "", "", "", false, errors.New("acp conversation rewind only supports starting fresh from turn 0; use Fork conversation to clone the current tip")
 	}
 	b := d.acpBridge(sessionID)
 	if b == nil {
-		return "", "", "", false, fmt.Errorf("acp rewind requires a running %q session", info.GetAgent())
+		return "", "", "", false, fmt.Errorf("acp fork requires a running %q session", info.GetAgent())
 	}
-	srcPath := cmp.Or(b.transcriptPath, saved.TranscriptPath)
-	if srcPath != "" {
-		if totalTurns := countACPUserTurns(srcPath); totalTurns > 0 && userTurnIndex < totalTurns {
-			return "", "", "", false, fmt.Errorf("acp session/fork only forks from the latest turn (%d); rewind to turn 0 to start fresh", totalTurns)
-		}
+	if expectedConvID != "" && b.conversationID != "" && b.conversationID != expectedConvID {
+		return "", "", "", false, fmt.Errorf("acp fork: conversation changed (expected %q, active %q)", expectedConvID, b.conversationID)
 	}
 	forkedACPID, err := b.forkSession(ctx)
 	if err != nil {
@@ -1191,31 +1193,19 @@ func (d *Daemon) rewindACPSession(
 	if err != nil {
 		return "", "", "", false, err
 	}
+	srcPath := cmp.Or(b.transcriptPath, saved.TranscriptPath)
 	if srcPath != "" {
-		_ = copyACPTranscriptBody(srcPath, w)
+		if copyErr := copyACPTranscriptBody(srcPath, w); copyErr != nil {
+			_ = w.Close()
+			_ = os.Remove(dstPath)
+			return "", "", "", false, fmt.Errorf("acp fork: copy transcript: %w", copyErr)
+		}
 	}
-	_ = w.Close()
+	if closeErr := w.Close(); closeErr != nil {
+		_ = os.Remove(dstPath)
+		return "", "", "", false, fmt.Errorf("acp fork: close transcript: %w", closeErr)
+	}
 	return convID, dstPath, forkedACPID, false, nil
-}
-
-func countACPUserTurns(path string) int {
-	f, err := os.Open(path)
-	if err != nil {
-		return 0
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	sc.Buffer(make([]byte, 64<<10), 4<<20)
-	count := 0
-	for sc.Scan() {
-		var rec struct {
-			Type string `json:"type"`
-		}
-		if json.Unmarshal(sc.Bytes(), &rec) == nil && rec.Type == "user" {
-			count++
-		}
-	}
-	return count
 }
 
 func copyACPTranscriptBody(srcPath string, dst *acp.Writer) error {

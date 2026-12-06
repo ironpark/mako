@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -171,13 +171,13 @@ func (c *codexStartupCoordinator) acquire(ctx context.Context, key string) (func
 // resumeCodexThread calls thread/resume and, if Codex reports the thread is
 // archived, calls thread/unarchive (ignoring "no archived rollout found") and
 // retries thread/resume once.
-func resumeCodexThread(ctx context.Context, client *codex.AppServerClient, params codex.ThreadResumeParams) (codex.ThreadResumeResult, error) {
+func resumeCodexThread(ctx context.Context, client *appserver.AppServerClient, params appserver.ThreadResumeParams) (appserver.ThreadResumeResult, error) {
 	res, err := client.ThreadResume(ctx, params)
 	if err == nil || !isCodexArchivedThreadError(err) {
 		return res, err
 	}
 	if unarchErr := client.ThreadUnarchive(ctx, params.ThreadID); unarchErr != nil && !isCodexNoArchivedRolloutError(unarchErr) {
-		return codex.ThreadResumeResult{}, unarchErr
+		return appserver.ThreadResumeResult{}, unarchErr
 	}
 	return client.ThreadResume(ctx, params)
 }
@@ -186,7 +186,7 @@ type codexServerLaunchConfig struct {
 	runDir          string
 	sessionID       string
 	project         string
-	split           codex.RemoteLaunchSplit
+	split           appserver.RemoteLaunchSplit
 	serverEnv       map[string]string
 	stateDirKey     string
 	CoreBinary      string
@@ -204,9 +204,9 @@ type codexStartedServer struct {
 	codexRunID string
 	cmd        *exec.Cmd
 	exited     chan struct{}
-	client     *codex.AppServerClient
+	client     *appserver.AppServerClient
 	remoteAddr string
-	initRes    codex.InitializeResult
+	initRes    appserver.InitializeResult
 }
 
 type codexAbortOptions struct {
@@ -230,7 +230,7 @@ type inFlightAbort struct {
 // codexRestartOutcome holds the newly started server and TUI launch spec
 // produced during force-recovery restart.
 type codexRestartOutcome struct {
-	client        *codex.AppServerClient
+	client        *appserver.AppServerClient
 	coreClient    *core.Client
 	codexRunID    string
 	cmd           *exec.Cmd
@@ -267,7 +267,7 @@ type codexBridge struct {
 	cmd                 *exec.Cmd
 	coreClient          *core.Client
 	exited              chan struct{}
-	client              *codex.AppServerClient
+	client              *appserver.AppServerClient
 	cleanupFiles        func()
 	serverUserAgent     string
 	tid                 string
@@ -381,7 +381,7 @@ func (w *codexSideWaiter) result() (string, error) {
 	return strings.TrimSpace(w.chunks.String()), nil
 }
 
-func newCodexBridge(parent context.Context, sessionID string, client *codex.AppServerClient, cmd *exec.Cmd, exited chan struct{}, cleanupFiles func()) *codexBridge {
+func newCodexBridge(parent context.Context, sessionID string, client *appserver.AppServerClient, cmd *exec.Cmd, exited chan struct{}, cleanupFiles func()) *codexBridge {
 	if parent == nil {
 		parent = context.Background()
 	}
@@ -476,7 +476,7 @@ func (b *codexBridge) signalSwapLocked() {
 	b.swapped = make(chan struct{})
 }
 
-func (b *codexBridge) currentClient() *codex.AppServerClient {
+func (b *codexBridge) currentClient() *appserver.AppServerClient {
 	if b == nil {
 		return nil
 	}
@@ -485,7 +485,7 @@ func (b *codexBridge) currentClient() *codex.AppServerClient {
 	return b.client
 }
 
-func (b *codexBridge) activeStream() (*codex.AppServerClient, uint64, <-chan struct{}, bool) {
+func (b *codexBridge) activeStream() (*appserver.AppServerClient, uint64, <-chan struct{}, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ensureInitLocked()
@@ -636,7 +636,7 @@ func (b *codexBridge) hasCore() bool {
 	return b.coreClient != nil
 }
 
-func (b *codexBridge) beginTeardownLocked() (*codex.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func()) {
+func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func()) {
 	b.closed = true
 	b.epoch++
 	b.restarting = false
@@ -766,7 +766,7 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session) {
 			return
 		}
 		if err != nil {
-			if codex.IsMethodNotFound(err) {
+			if appserver.IsMethodNotFound(err) {
 				b.bgUnsupported = true
 				b.bgInFlight = false
 				b.bgDirty = false
@@ -848,7 +848,7 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session) {
 	}
 }
 
-func (b *codexBridge) listBackgroundTerminals(client *codex.AppServerClient, tid string) ([]codex.BackgroundTerminal, error) {
+func (b *codexBridge) listBackgroundTerminals(client *appserver.AppServerClient, tid string) ([]appserver.BackgroundTerminal, error) {
 	if client == nil {
 		return nil, errors.New("codex app-server: disconnected")
 	}
@@ -857,7 +857,7 @@ func (b *codexBridge) listBackgroundTerminals(client *codex.AppServerClient, tid
 	return client.ThreadBackgroundTerminalsList(tctx, tid)
 }
 
-func (b *codexBridge) resolveThreadID(ctx context.Context, client *codex.AppServerClient) (string, error) {
+func (b *codexBridge) resolveThreadID(ctx context.Context, client *appserver.AppServerClient) (string, error) {
 	tid := b.threadID()
 	if tid == "" && client != nil {
 		// On a brand-new session where the TUI creates the thread, ThreadLoadedList
@@ -900,10 +900,10 @@ func (b *codexBridge) markGoalUnsupported(s *session.Session) {
 }
 
 func isCodexGoalUnsupportedError(err error) bool {
-	if codex.IsMethodNotFound(err) {
+	if appserver.IsMethodNotFound(err) {
 		return true
 	}
-	if rpcErr, ok := errors.AsType[*codex.RPCError](err); ok {
+	if rpcErr, ok := errors.AsType[*appserver.RPCError](err); ok {
 		msg := strings.ToLower(rpcErr.Message)
 		return strings.Contains(msg, "unknown method") || strings.Contains(msg, "method not found") || strings.Contains(msg, "unsupported")
 	}
@@ -932,7 +932,7 @@ func (b *codexBridge) setGoal(ctx context.Context, s *session.Session, objective
 	if err != nil {
 		return err
 	}
-	res, err := client.ThreadGoalSet(tctx, codex.ThreadGoalSetParams{
+	res, err := client.ThreadGoalSet(tctx, appserver.ThreadGoalSetParams{
 		ThreadID:  tid,
 		Objective: &objective,
 	})
@@ -945,7 +945,7 @@ func (b *codexBridge) setGoal(ctx context.Context, s *session.Session, objective
 	}
 	if s != nil && res.Goal != nil {
 		canEdit, canClear := b.goalActionCapabilities()
-		if goal := codex.MapThreadGoal(res.Goal, tid, canEdit, canClear, time.Now()); goal != nil {
+		if goal := appserver.MapThreadGoal(res.Goal, tid, canEdit, canClear, time.Now()); goal != nil {
 			s.ReportBridgeGoal(goal)
 		}
 	}
@@ -983,7 +983,7 @@ func (b *codexBridge) clearGoal(ctx context.Context, s *session.Session) error {
 		return err
 	}
 	if s != nil && (res.Cleared == nil || *res.Cleared) {
-		if goal := codex.MapGoalCleared(codex.ThreadGoalClearedNotification{ThreadID: tid}, tid, time.Now()); goal != nil {
+		if goal := appserver.MapGoalCleared(appserver.ThreadGoalClearedNotification{ThreadID: tid}, tid, time.Now()); goal != nil {
 			s.ReportBridgeGoal(goal)
 		}
 	}
@@ -1016,10 +1016,10 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 		return errors.New("codex app-server: disconnected")
 	}
 
-	tier := codex.ServiceTierForFastMode(enabled)
+	tier := appserver.ServiceTierForFastMode(enabled)
 	dirty := true
 	if tid != "" && !turnActive {
-		_, err := resumeCodexThread(tctx, client, codex.ThreadResumeParams{
+		_, err := resumeCodexThread(tctx, client, appserver.ThreadResumeParams{
 			ThreadID:     tid,
 			ExcludeTurns: true,
 			ServiceTier:  tier,
@@ -1027,7 +1027,7 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 		switch {
 		case err == nil:
 			dirty = false
-		case codex.IsInvalidRequest(err):
+		case appserver.IsInvalidRequest(err):
 			// 0-turn unmaterialized rollout (-32600): defer to the next turn/start.
 			dirty = true
 		default:
@@ -1064,6 +1064,11 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 // pending and idle, `turn/start` is attempted first so the tier override takes
 // effect for this and subsequent turns.
 func (b *codexBridge) deliverMessage(ctx context.Context, text string) error {
+	_, err := b.deliverMessageStatus(ctx, text)
+	return err
+}
+
+func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (DeliveryStatus, error) {
 	if ctx == nil {
 		ctx = b.ctx
 	}
@@ -1073,17 +1078,17 @@ func (b *codexBridge) deliverMessage(ctx context.Context, text string) error {
 	// Serialize behind any in-flight abort/restart so a stale interrupt cannot
 	// race past and abort the newly delivered turn.
 	if err := b.waitAbort(tctx); err != nil {
-		return err
+		return DeliveryUnsentError, err
 	}
 
 	client := b.currentClient()
 	if client == nil {
-		return errors.New("codex app-server: disconnected")
+		return DeliveryUnsentError, errors.New("codex app-server: disconnected")
 	}
 
 	tid, err := b.resolveThreadID(tctx, client)
 	if err != nil {
-		return err
+		return DeliveryUnsentError, err
 	}
 
 	b.mu.Lock()
@@ -1092,11 +1097,11 @@ func (b *codexBridge) deliverMessage(ctx context.Context, text string) error {
 	turnActive := b.turnActive
 	b.mu.Unlock()
 
-	input := []codex.UserInput{{Type: "text", Text: text}}
+	input := []appserver.UserInput{{Type: "text", Text: text}}
 	triedTurnStart := false
 	if dirty && tier != "" && !turnActive {
 		triedTurnStart = true
-		res, startErr := client.TurnStart(tctx, codex.TurnStartParams{
+		res, startErr := client.TurnStart(tctx, appserver.TurnStartParams{
 			ThreadID:    tid,
 			Input:       input,
 			ServiceTier: tier,
@@ -1110,24 +1115,30 @@ func (b *codexBridge) deliverMessage(ctx context.Context, text string) error {
 				b.noteTurnStartedLocked(res.Turn.ID)
 			}
 			b.mu.Unlock()
-			return nil
+			return DeliveryAccepted, nil
 		}
-		if !codex.IsInvalidRequest(startErr) && !isCodexTurnBusyError(startErr) {
-			return startErr
+		if errors.Is(startErr, appserver.ErrResponseUncertain) {
+			return DeliveryUncertain, startErr
+		}
+		if !appserver.IsInvalidRequest(startErr) && !isCodexTurnBusyError(startErr) {
+			return DeliveryUnsentError, startErr
 		}
 		// Busy or -32600: fall back to thread/queue/add keeping serviceTierDirty = true.
 	}
 
-	_, err = client.ThreadQueueAdd(tctx, codex.ThreadQueueAddParams{
+	_, err = client.ThreadQueueAdd(tctx, appserver.ThreadQueueAddParams{
 		ThreadID:            tid,
 		ClientUserMessageID: conversationUUID(),
 		Input:               input,
 	})
 	if err == nil {
-		return nil
+		return DeliveryAccepted, nil
 	}
-	if codex.IsInvalidRequest(err) && !triedTurnStart {
-		params := codex.TurnStartParams{
+	if errors.Is(err, appserver.ErrResponseUncertain) {
+		return DeliveryUncertain, err
+	}
+	if appserver.IsInvalidRequest(err) && !triedTurnStart {
+		params := appserver.TurnStartParams{
 			ThreadID: tid,
 			Input:    input,
 		}
@@ -1144,8 +1155,12 @@ func (b *codexBridge) deliverMessage(ctx context.Context, text string) error {
 				b.noteTurnStartedLocked(res.Turn.ID)
 			}
 			b.mu.Unlock()
+			return DeliveryAccepted, nil
 		}
-		return startErr
+		if errors.Is(startErr, appserver.ErrResponseUncertain) {
+			return DeliveryUncertain, startErr
+		}
+		return DeliveryUnsentError, startErr
 	}
-	return err
+	return DeliveryUnsentError, err
 }

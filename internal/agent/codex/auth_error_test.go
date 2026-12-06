@@ -5,12 +5,13 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 func TestClassifyTurnError(t *testing.T) {
 	t.Run("structured unauthorized with refresh token reuse", func(t *testing.T) {
-		ae := ClassifyTurnError(TurnError{
+		ae := appserver.ClassifyTurnError(appserver.TurnError{
 			CodexErrorInfo:    json.RawMessage(`"unauthorized"`),
 			Message:           "Your access token could not be refreshed because your refresh token was already used (refresh_token_reused). Please log out and sign in again. token=eyJsecret https://auth.internal.example",
 			AdditionalDetails: "refresh_token_reused",
@@ -21,7 +22,7 @@ func TestClassifyTurnError(t *testing.T) {
 		if ae.GetKind() != protocol.AuthErrorOAuthExpired {
 			t.Fatalf("kind = %q, want %q", ae.GetKind(), protocol.AuthErrorOAuthExpired)
 		}
-		if ae.GetProvider() != "codex" || ae.GetCommand() != LoginCommand {
+		if ae.GetProvider() != "codex" || ae.GetCommand() != appserver.LoginCommand {
 			t.Fatalf("unexpected provider/command: %+v", ae)
 		}
 		for _, want := range []string{"codex login", "same OS user", "separate from Mako node access", "has not retried"} {
@@ -37,7 +38,7 @@ func TestClassifyTurnError(t *testing.T) {
 	})
 
 	t.Run("structured unauthorized with API key does not claim expired", func(t *testing.T) {
-		ae := ClassifyTurnError(TurnError{
+		ae := appserver.ClassifyTurnError(appserver.TurnError{
 			CodexErrorInfo: json.RawMessage(`"unauthorized"`),
 			Message:        "Incorrect API key provided: sk-proj-secret123",
 		})
@@ -60,7 +61,7 @@ func TestClassifyTurnError(t *testing.T) {
 			"Provided authentication token is expired.",
 		} {
 			for _, info := range []json.RawMessage{nil, json.RawMessage(`"other"`)} {
-				ae := ClassifyTurnError(TurnError{Message: msg, CodexErrorInfo: info})
+				ae := appserver.ClassifyTurnError(appserver.TurnError{Message: msg, CodexErrorInfo: info})
 				if ae == nil || ae.GetKind() != protocol.AuthErrorOAuthExpired {
 					t.Fatalf("msg=%q info=%s: got %+v, want oauth_expired", msg, info, ae)
 				}
@@ -71,47 +72,47 @@ func TestClassifyTurnError(t *testing.T) {
 	t.Run("non-auth codexErrorInfo variants and arbitrary 401s never trigger", func(t *testing.T) {
 		negatives := []struct {
 			name string
-			err  TurnError
+			err  appserver.TurnError
 		}{
 			{
 				name: "rateLimitExceeded",
-				err:  TurnError{CodexErrorInfo: json.RawMessage(`"rateLimitExceeded"`), Message: "Your access token could not be refreshed"},
+				err:  appserver.TurnError{CodexErrorInfo: json.RawMessage(`"rateLimitExceeded"`), Message: "Your access token could not be refreshed"},
 			},
 			{
 				name: "usageLimitExceeded",
-				err:  TurnError{CodexErrorInfo: json.RawMessage(`"usageLimitExceeded"`), Message: "usage limit"},
+				err:  appserver.TurnError{CodexErrorInfo: json.RawMessage(`"usageLimitExceeded"`), Message: "usage limit"},
 			},
 			{
 				name: "contextWindowExceeded",
-				err:  TurnError{CodexErrorInfo: json.RawMessage(`"contextWindowExceeded"`), Message: "context window"},
+				err:  appserver.TurnError{CodexErrorInfo: json.RawMessage(`"contextWindowExceeded"`), Message: "context window"},
 			},
 			{
 				name: "sandboxError",
-				err:  TurnError{CodexErrorInfo: json.RawMessage(`"sandboxError"`), Message: "sandbox"},
+				err:  appserver.TurnError{CodexErrorInfo: json.RawMessage(`"sandboxError"`), Message: "sandbox"},
 			},
 			{
 				name: "httpConnectionFailed with 401",
-				err:  TurnError{CodexErrorInfo: json.RawMessage(`{"httpConnectionFailed":{"httpStatusCode":401}}`), Message: "Your access token could not be refreshed"},
+				err:  appserver.TurnError{CodexErrorInfo: json.RawMessage(`{"httpConnectionFailed":{"httpStatusCode":401}}`), Message: "Your access token could not be refreshed"},
 			},
 			{
 				name: "responseStreamDisconnected with 401",
-				err:  TurnError{CodexErrorInfo: json.RawMessage(`{"responseStreamDisconnected":{"httpStatusCode":401}}`), Message: "401 Unauthorized"},
+				err:  appserver.TurnError{CodexErrorInfo: json.RawMessage(`{"responseStreamDisconnected":{"httpStatusCode":401}}`), Message: "401 Unauthorized"},
 			},
 			{
 				name: "bare 401 without codexErrorInfo",
-				err:  TurnError{Message: "401 Unauthorized"},
+				err:  appserver.TurnError{Message: "401 Unauthorized"},
 			},
 			{
 				name: "MCP prefix with refresh text",
-				err:  TurnError{Message: "MCP server github: Your access token could not be refreshed"},
+				err:  appserver.TurnError{Message: "MCP server github: Your access token could not be refreshed"},
 			},
 			{
 				name: "quoted conversation text",
-				err:  TurnError{Message: `User asked about "Your access token could not be refreshed"`},
+				err:  appserver.TurnError{Message: `User asked about "Your access token could not be refreshed"`},
 			},
 		}
 		for _, tc := range negatives {
-			if ae := ClassifyTurnError(tc.err); ae != nil {
+			if ae := appserver.ClassifyTurnError(tc.err); ae != nil {
 				t.Errorf("%s: unexpected AuthError %+v", tc.name, ae)
 			}
 		}
@@ -190,13 +191,13 @@ func TestRolloutAuthErrorEvent(t *testing.T) {
 }
 
 func TestCodexClassifyOneShotError(t *testing.T) {
-	if ae := ClassifyOneShotError(nil, []byte("Your access token could not be refreshed because your refresh token was revoked.")); ae == nil || ae.GetKind() != protocol.AuthErrorOAuthExpired {
+	if ae := appserver.ClassifyOneShotError(nil, []byte("Your access token could not be refreshed because your refresh token was revoked.")); ae == nil || ae.GetKind() != protocol.AuthErrorOAuthExpired {
 		t.Fatalf("expected oauth_expired, got %+v", ae)
 	}
-	if ae := ClassifyOneShotError(nil, []byte("401 Unauthorized")); ae != nil {
+	if ae := appserver.ClassifyOneShotError(nil, []byte("401 Unauthorized")); ae != nil {
 		t.Fatalf("bare 401 should not match: %+v", ae)
 	}
-	if ae := ClassifyOneShotError(nil, []byte("MCP error: Your access token could not be refreshed")); ae != nil {
+	if ae := appserver.ClassifyOneShotError(nil, []byte("MCP error: Your access token could not be refreshed")); ae != nil {
 		t.Fatalf("MCP prefix should not match: %+v", ae)
 	}
 }

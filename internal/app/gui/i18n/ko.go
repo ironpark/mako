@@ -2629,5 +2629,9 @@ var catalogKo = gguii18n.Catalog{
 		"No matching options": "일치하는 항목 없음",
 		"Search or choose…":   "검색 또는 선택…",
 		"Toggle options":      "옵션 열기/닫기",
+
+		// Revision 77: Provider parity (tip fork)
+		"Fork conversation":           "대화 복제",
+		"Could not fork conversation": "대화를 복제하지 못했습니다",
 	},
 }

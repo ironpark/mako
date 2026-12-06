@@ -3,14 +3,22 @@ package gui
 import (
 	"encoding/json"
 	"errors"
+	"net"
+	"os"
+	"path/filepath"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 func userMsgs(texts ...string) []*protocol.ChatMessage {
@@ -164,4 +172,171 @@ func TestCodeRewindRequiresNewerPeerRevision(t *testing.T) {
 	if code, why := m.codeRewind(remote); !code || why != "" {
 		t.Fatalf("updated peer codeRewind = %v, %q; want allowed", code, why)
 	}
+}
+
+func TestRewindCapabilitiesParityAndTipFork(t *testing.T) {
+	conn77 := connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}}
+	nodes := []*protocol.Node{
+		{Id: "self", Revision: protocol.RevisionProviderParity},
+		{Id: "peer-old", Revision: protocol.RevisionProviderParity - 1},
+	}
+	msgWithID := &protocol.ChatMessage{Role: "user", Id: "m1", Text: "first"}
+	msgNoID := &protocol.ChatMessage{Role: "user", Text: "first"}
+
+	// Rev 77 ACP session with CapRewindFresh|CapForkTip: only turn 0 with fullHistory is rewindable.
+	acpInfo := &protocol.SessionInfo{
+		Id: "s-acp", NodeId: "self", Agent: "omp", Headless: true, State: protocol.StateRunning,
+		ConversationId: "conv-1", Caps: protocol.CapChat | protocol.CapACP | protocol.CapRewindFresh | protocol.CapForkTip,
+	}
+	if !canRewindConversationAt(conn77, nodes, acpInfo, msgNoID, 0, true) {
+		t.Fatal("ACP turn 0 with fullHistory should be rewindable via CapRewindFresh")
+	}
+	if canRewindConversationAt(conn77, nodes, acpInfo, msgNoID, 1, true) {
+		t.Fatal("ACP turn 1 must not be rewindable via CapRewindFresh")
+	}
+	if canRewindConversationAt(conn77, nodes, acpInfo, msgNoID, 0, false) {
+		t.Fatal("ACP turn 0 without fullHistory must not be rewindable")
+	}
+	if !canForkConversationTipAt(conn77, nodes, acpInfo) {
+		t.Fatal("running ACP session with CapForkTip should allow session-level Fork conversation")
+	}
+	acpStopped := &protocol.SessionInfo{
+		Id: "s-acp", NodeId: "self", Agent: "omp", Headless: true, State: protocol.StateStopped,
+		ConversationId: "conv-1", Caps: protocol.CapChat | protocol.CapACP | protocol.CapRewindFresh | protocol.CapForkTip,
+	}
+	if canForkConversationTipAt(conn77, nodes, acpStopped) {
+		t.Fatal("stopped session must not allow Fork conversation")
+	}
+
+	// Rev 77 PTY agy (no rewind caps) -> conversation rewind is false, code-only still allowed.
+	agyInfo := &protocol.SessionInfo{
+		Id: "s-agy", NodeId: "self", Agent: "agy", State: protocol.StateRunning,
+		ConversationId: "conv-agy", Caps: protocol.CapChat,
+	}
+	if canRewindConversationAt(conn77, nodes, agyInfo, msgWithID, 0, true) {
+		t.Fatal("agy without dynamic rewind caps must not offer conversation rewind")
+	}
+	if !canRewindTurnAt(conn77, nodes, agyInfo, msgWithID, 0, true, true) {
+		t.Fatal("agy with code checkpoints should still allow code-only rewind")
+	}
+
+	// Rev 77 Claude with CapRewind|CapRewindByMessageID|CapRewindFresh.
+	claude77 := &protocol.SessionInfo{
+		Id: "s-c", NodeId: "self", Agent: "claude", ConversationId: "conv-c",
+		Caps: protocol.CapChat | protocol.CapRewind | protocol.CapRewindByMessageID | protocol.CapRewindFresh,
+	}
+	if !canRewindConversationAt(conn77, nodes, claude77, msgWithID, 2, false) {
+		t.Fatal("CapRewindByMessageID should allow partial history when msg.Id is set")
+	}
+	if canRewindConversationAt(conn77, nodes, claude77, msgNoID, 2, false) {
+		t.Fatal("partial history without msg.Id must not be rewindable")
+	}
+
+	// Rev < 77 peer falls back to driver capability interfaces (zero dynamic caps on wire).
+	codexOld := &protocol.SessionInfo{Id: "s-old", NodeId: "peer-old", Agent: "codex", ConversationId: "th-1", Caps: protocol.CapChat}
+	if !canRewindConversationAt(conn77, nodes, codexOld, msgNoID, 1, true) {
+		t.Fatal("rev < 77 codex with fullHistory should remain rewindable via legacy fallback")
+	}
+	if canRewindConversationAt(conn77, nodes, codexOld, msgNoID, 1, false) {
+		t.Fatal("rev < 77 codex without fullHistory must not be rewindable")
+	}
+}
+
+func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
+	// Verify that on combined "Rewind conversation & code", RewindSession runs
+	// first and a rejected conversation RPC never calls GitOpRestoreCheckpoint.
+	tmpDir, err := os.MkdirTemp("/tmp", "mako-rw-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+	sock := filepath.Join(tmpDir, "daemon.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	var (
+		mu    sync.Mutex
+		calls []string
+	)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				s := transport.NewStream(c)
+				for {
+					env, err := s.Recv()
+					if err != nil {
+						return
+					}
+					switch env.Type() {
+					case protocol.TypeHello:
+						_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+							Node: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity},
+						})
+					case protocol.TypeRewindSession:
+						mu.Lock()
+						calls = append(calls, "rewind")
+						mu.Unlock()
+						_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{
+							Code:    protocol.CodeNotTaken,
+							Message: "conversation changed",
+						})
+					case protocol.TypeGitRun:
+						mu.Lock()
+						calls = append(calls, "git_run")
+						mu.Unlock()
+						_ = s.Send(protocol.TypeGitResult, env.GetId(), &protocol.GitResult{Output: `{"commit":"abc1234"}`})
+					default:
+						_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected"})
+					}
+				}
+			}(c)
+		}
+	}()
+
+	m, _ := rewindModel(t)
+	m.Conn.Set(connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	m.Nodes.Set([]*protocol.Node{{Id: "self", Revision: protocol.RevisionProviderParity}})
+	m.link = newDaemonLink(sock, "")
+	m.link.setLinked(true)
+	m.toaster = ui.NewToaster()
+
+	info := &protocol.SessionInfo{
+		Id: "s1", NodeId: "self", Agent: "claude", ConversationId: "conv-1", Project: "/repo", Branch: "main",
+		Caps: protocol.CapChat | protocol.CapRewind | protocol.CapRewindByMessageID | protocol.CapRewindFresh,
+	}
+	cp := gitops.CheckpointEntry{Key: "cp1", Kind: gitops.CheckpointTurn, Commit: "deadbeef"}
+
+	done := make(chan struct{})
+	m.post = func(fn func()) {
+		fn()
+		select {
+		case <-done:
+		default:
+			close(done)
+		}
+	}
+	m.rewindSessionThen("s1", info, "m1", 1, "retry me", func() {
+		m.restoreCodeCheckpoint(info, cp, nil)
+	})
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for rewindSessionThen callback")
+	}
+
+	mu.Lock()
+	gotCalls := append([]string(nil), calls...)
+	mu.Unlock()
+	if len(gotCalls) != 1 || gotCalls[0] != "rewind" {
+		t.Fatalf("RPC call sequence = %v, want [rewind] only (no git_run restore when rewind fails)", gotCalls)
+	}
+	_ = proto.CloneOf(info)
 }

@@ -195,4 +195,21 @@ public interface GoalStatusOrBuilder extends
    * @return The canClear.
    */
   boolean getCanClear();
+
+  /**
+   * <pre>
+   * can_pause and can_drop advertise whether GoalAction may pause/resume or
+   * drop the active goal on this session (revision 77).
+   * </pre>
+   *
+   * <code>bool can_pause = 11 [json_name = "canPause"];</code>
+   * @return The canPause.
+   */
+  boolean getCanPause();
+
+  /**
+   * <code>bool can_drop = 12 [json_name = "canDrop"];</code>
+   * @return The canDrop.
+   */
+  boolean getCanDrop();
 }

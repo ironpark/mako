@@ -19,7 +19,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/sys/repotrust"
@@ -237,7 +237,7 @@ func TestCodexTurnDoneRunsOnceWithItsStopHookOrWithout(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d.handleCodexNotification(s, b, codex.Notification{Method: method, Params: raw, EmittedAtMs: when.UnixMilli()}, 1)
+		d.handleCodexNotification(s, b, appserver.Notification{Method: method, Params: raw, EmittedAtMs: when.UnixMilli()}, 1)
 	}
 	stop := func(when time.Time) {
 		t.Helper()
