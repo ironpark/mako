@@ -14,6 +14,7 @@ import (
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
@@ -428,10 +429,11 @@ func (d *Daemon) syncProjectAgents() {
 
 	snap := d.agentMCPSnapshot()
 	type tracked struct {
-		peer    *agentPeer
-		session *session.Session
-		servers []*sdk.Server
-		refresh func(context.Context, *protocol.SessionInfo)
+		peer          *agentPeer
+		session       *session.Session
+		servers       []*sdk.Server
+		refresh       func(context.Context, *protocol.SessionInfo)
+		leasedRefresh func(context.Context, *protocol.SessionInfo) (mcpLeaseRefreshPlan, bool)
 	}
 	var list []tracked
 	d.projectAgents.mu.Lock()
@@ -443,10 +445,11 @@ func (d *Daemon) syncProjectAgents() {
 			continue
 		}
 		list = append(list, tracked{
-			peer:    peer,
-			session: peer.session,
-			servers: slices.Collect(maps.Keys(peer.servers)),
-			refresh: peer.refresh,
+			peer:          peer,
+			session:       peer.session,
+			servers:       slices.Collect(maps.Keys(peer.servers)),
+			refresh:       peer.refresh,
+			leasedRefresh: peer.leasedRefresh,
 		})
 	}
 	d.projectAgents.mu.Unlock()
@@ -455,16 +458,49 @@ func (d *Daemon) syncProjectAgents() {
 	if baseCtx == nil {
 		baseCtx = context.Background()
 	}
+	type leasedGroupKey struct {
+		runDir    string
+		canonPath string
+	}
+	type leasedGroup struct {
+		driver  agent.LeasedMCPConfig
+		updates []mcpLeaseRefreshUpdate
+	}
+	leasedGroups := map[leasedGroupKey]*leasedGroup{}
+	var leasedOrder []leasedGroupKey
+
 	for _, item := range list {
 		info := item.session.Info()
 		enabled := d.sessionAgentMCPEnabled(info)
 		for _, srv := range item.servers {
 			d.syncPeerServerLocked(item.peer, srv, snap, enabled)
 		}
+		if item.leasedRefresh != nil {
+			rctx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
+			plan, ok := item.leasedRefresh(rctx, info)
+			cancel()
+			if ok && plan.Driver != nil && plan.CanonPath != "" {
+				key := leasedGroupKey{runDir: plan.RunDir, canonPath: plan.CanonPath}
+				g := leasedGroups[key]
+				if g == nil {
+					g = &leasedGroup{driver: plan.Driver}
+					leasedGroups[key] = g
+					leasedOrder = append(leasedOrder, key)
+				}
+				g.updates = append(g.updates, plan.Update)
+			}
+			continue
+		}
 		if item.refresh != nil {
 			rctx, cancel := context.WithTimeout(baseCtx, 5*time.Second)
 			item.refresh(rctx, info)
 			cancel()
+		}
+	}
+	for _, key := range leasedOrder {
+		g := leasedGroups[key]
+		if err := d.mcpLeases.refreshGroup(g.driver, key.runDir, key.canonPath, g.updates); err != nil {
+			d.log.Warn("mcp: leased config refresh rejected", "path", key.canonPath, "err", err)
 		}
 	}
 }

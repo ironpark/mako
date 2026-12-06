@@ -2,9 +2,12 @@ package agy
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -14,20 +17,37 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // agy takes hooks from no command line, only from the hooks.json files of
 // its customization roots: mako keeps an entry of its own in the global
 // one, which runs its hook in every agy, and the hook passes on only what
-// a session of mako's runs. agy's input does not name its event, so each
-// event's command names it after the hook's own arguments.
+// a session of mako's runs. Each event's command names its event after the
+// hook's own arguments so mako can dispatch even when agy omits hookEventName.
 
-// hookEvents are the events mako hooks. PreInvocation comes before each
-// call of the model, so it says the agent works; agy says nothing when it
-// waits on the user, nor hooks its own approvals.
+const (
+	// preToolHookTimeout is the timeout (seconds) registered with agy for
+	// PreToolUse hooks, leaving headroom above preToolClientTimeoutMs so
+	// mako-core always emits its fail-closed fallback before agy times out.
+	preToolHookTimeout = 15
+
+	// preToolClientTimeoutMs is the single monotonic deadline (ms) enforced by
+	// mako-core hook on PreToolUse requests (< preToolHookTimeout).
+	preToolClientTimeoutMs = 8000
+
+	defaultPreToolFallbackReason = "Blocked by Mako fail-closed policy: policy service unavailable"
+)
+
+// hookEvents are the events mako hooks. PreInvocation comes before each call
+// of the model, PreToolUse gates tool calls synchronously against Mako policy,
+// PostToolUse tracks tool completion, and Stop reports turn completion/errors.
 var hookEvents = []agent.HookEvent{
-	{Name: "SessionStart", Timeout: agent.HookTimeout}, {Name: "PreInvocation", Timeout: agent.HookTimeout},
-	{Name: "PostToolUse", Timeout: agent.HookTimeout}, {Name: "Stop", Timeout: agent.HookTimeout},
+	{Name: "SessionStart", Timeout: agent.HookTimeout},
+	{Name: "PreInvocation", Timeout: agent.HookTimeout},
+	{Name: "PreToolUse", Timeout: preToolHookTimeout},
+	{Name: "PostToolUse", Timeout: agent.HookTimeout},
+	{Name: "Stop", Timeout: agent.HookTimeout},
 }
 
 // hooksFile is agy's global hooks.json, honoring HOME in env when set.
@@ -197,7 +217,11 @@ func writeHooks(path, hook string) error {
 }
 
 // hookEntry is mako's entry in hooks.json: hook on each event, the event
-// named after it.
+// named after it. PreToolUse uses trailing flags (--reply, --timeout-ms,
+// --fallback-b64) so mako-core enforces a single 8s monotonic deadline and
+// fails closed on any outage without shell-quoting hazards. Outside Mako
+// sessions, mako-core emits empty stdout (empirically verified on agy 1.5.25
+// as the non-interfering pass-through, whereas "{}" causes agy to deny).
 func hookEntry(hook string) map[string]any {
 	type handler struct {
 		Type    string `json:"type"`
@@ -208,11 +232,17 @@ func hookEntry(hook string) map[string]any {
 		Matcher string    `json:"matcher"`
 		Hooks   []handler `json:"hooks"`
 	}
+	fallbackB64 := base64.RawURLEncoding.EncodeToString(preToolDenyReply(defaultPreToolFallbackReason))
 	entry := map[string]any{}
 	for _, e := range hookEvents {
-		h := handler{Type: "command", Command: hook + " " + e.Name, Timeout: e.Timeout}
-		// A tool's event groups its handlers under a matcher.
-		if e.Name == "PostToolUse" {
+		cmd := hook + " " + e.Name + " --agent agy"
+		if e.Name == "PreToolUse" {
+			cmd = fmt.Sprintf("%s %s --agent agy --reply --timeout-ms %d --fallback-b64 %s",
+				hook, e.Name, preToolClientTimeoutMs, fallbackB64)
+		}
+		h := handler{Type: "command", Command: cmd, Timeout: e.Timeout}
+		// Tool events (PreToolUse, PostToolUse) group their handlers under a matcher.
+		if e.Name == "PreToolUse" || e.Name == "PostToolUse" {
 			entry[e.Name] = []group{{Matcher: "*", Hooks: []handler{h}}}
 		} else {
 			entry[e.Name] = []handler{h}
@@ -228,9 +258,15 @@ type hookInput struct {
 	CamelEvent           string `json:"hookEventName"`
 	ConversationID       string `json:"conversationId"`
 	SnakeConversationID  string `json:"conversation_id"`
+	RootConversationID   string `json:"rootConversationId"`
+	SnakeRootConvID      string `json:"root_conversation_id"`
 	SessionID            string `json:"session_id"`
 	TranscriptPath       string `json:"transcriptPath"`
 	SnakeTranscriptPath  string `json:"transcript_path"`
+	Cwd                  string `json:"cwd"`
+	TerminationReason    string `json:"terminationReason"`
+	SnakeTermReason      string `json:"termination_reason"`
+	Error                string `json:"error"`
 	AgentID              string `json:"agent_id"`
 	CamelAgentID         string `json:"agentId"`
 	SubagentID           string `json:"subagentId"`
@@ -250,43 +286,44 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 	if json.Unmarshal(input, &in) != nil {
 		return agent.Event{}, false
 	}
-	eventName := in.Event
-	if eventName == "" {
-		eventName = in.CamelEvent
-	}
-	convID := in.ConversationID
-	if convID == "" {
-		convID = in.SnakeConversationID
-	}
-	if convID == "" {
-		convID = in.SessionID
-	}
+	eventName := cmp.Or(in.Event, in.CamelEvent)
+	convID := cmp.Or(in.ConversationID, in.SnakeConversationID, in.SessionID)
 	transcript := normalizeTranscriptPath(in.TranscriptPath)
 	if transcript == "" {
 		transcript = normalizeTranscriptPath(in.SnakeTranscriptPath)
 	}
-	// If agy marks the hook payload as belonging to a subagent, only surface
-	// explicit subagent lifecycle events and never let it overwrite parent state.
-	agentID := in.AgentID
-	if agentID == "" {
-		agentID = in.CamelAgentID
+	agentID := cmp.Or(in.AgentID, in.CamelAgentID, in.SubagentID, in.SnakeSubagentID)
+	parentID := cmp.Or(in.ParentConversationID, in.SnakeParentID)
+	rootID := cmp.Or(in.RootConversationID, in.SnakeRootConvID)
+	isSubagent := in.IsSubagent || in.SnakeIsSubagent || agentID != "" ||
+		(parentID != "" && parentID != convID) ||
+		(rootID != "" && convID != "" && rootID != convID)
+
+	// PreToolUse must always be evaluated by the daemon's policy gate —
+	// including for subagents and malformed tool payloads — without touching
+	// parent UI state.
+	if eventName == "PreToolUse" {
+		return agent.Event{
+			Kind:       agent.PreTool,
+			SessionID:  convID,
+			AgentID:    agentID,
+			Subagent:   isSubagent,
+			Transcript: transcript,
+			Cwd:        strings.TrimSpace(in.Cwd),
+			Tool:       in.ToolCall.Name,
+			Input:      in.ToolCall.Args,
+		}, true
 	}
-	if agentID == "" {
-		agentID = in.SubagentID
-	}
-	if agentID == "" {
-		agentID = in.SnakeSubagentID
-	}
-	parentID := in.ParentConversationID
-	if parentID == "" {
-		parentID = in.SnakeParentID
-	}
-	if in.IsSubagent || in.SnakeIsSubagent || agentID != "" || (parentID != "" && parentID != convID) {
+
+	// If agy marks a non-PreToolUse hook payload as belonging to a subagent,
+	// only surface explicit subagent lifecycle events and never let it
+	// overwrite parent state.
+	if isSubagent {
 		if agentID == "" {
 			agentID = convID
 		}
 		if parentID == "" {
-			parentID = convID
+			parentID = cmp.Or(rootID, convID)
 		}
 		switch eventName {
 		case "SubagentStart":
@@ -296,7 +333,13 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 		}
 		return agent.Event{}, false
 	}
-	ev := agent.Event{SessionID: convID, Transcript: transcript, Tool: in.ToolCall.Name, Input: in.ToolCall.Args}
+	ev := agent.Event{
+		SessionID:  convID,
+		Transcript: transcript,
+		Cwd:        strings.TrimSpace(in.Cwd),
+		Tool:       in.ToolCall.Name,
+		Input:      in.ToolCall.Args,
+	}
 	switch eventName {
 	case "SessionStart":
 		ev.Kind = agent.Started
@@ -305,7 +348,16 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 	case "PostToolUse":
 		ev.Kind = agent.ToolDone
 	case "Stop":
-		ev.Kind = agent.Stopped
+		reason := strings.TrimSpace(cmp.Or(in.TerminationReason, in.SnakeTermReason))
+		switch reason {
+		case "ERROR":
+			ev.Kind = agent.Idle
+			ev.AuthError = ClassifyAuthErrorText(in.Error)
+		case "USER_CANCELED":
+			ev.Kind = agent.Idle
+		default:
+			ev.Kind = agent.Stopped
+		}
 	default:
 		return agent.Event{}, false
 	}
@@ -638,5 +690,47 @@ func classifyStepFields(source, typ string) agent.ConversationRole {
 	return agent.ConversationUnknown
 }
 
-// Reply: mako does not hook agy's approvals, so it never answers one.
-func (*Agent) Reply(string, string) []byte { return []byte("{}\n") }
+// Reply formats a permission decision for agy.
+func (*Agent) Reply(decision, message string) []byte {
+	return (&Agent{}).PreToolReply(decision, message)
+}
+
+// PreToolReply formats a PreTool policy verdict as agy PreToolUse stdout JSON.
+func (*Agent) PreToolReply(decision, reason string) []byte {
+	switch decision {
+	case protocol.DecisionAllow:
+		return []byte("{\"decision\":\"allow\"}\n")
+	case protocol.DecisionDeny:
+		return preToolDenyReply(reason)
+	default:
+		return nil
+	}
+}
+
+// PreToolPassReply returns nil (empty stdout) so agy delegates unmatched or
+// interactive tool calls to its own permission mode. Empirically verified on
+// agy 1.5.25: "{}" with no decision causes agy to deny even in YOLO mode,
+// whereas empty stdout preserves default/accept-edits/YOLO behavior.
+func (*Agent) PreToolPassReply() []byte { return nil }
+
+// PreToolFallbackReply returns a fail-closed deny response for agy PreToolUse.
+// Empirically verified on agy 1.5.25: "force_ask" still executes tools under
+// --dangerously-skip-permissions, whereas "deny" blocks execution across every
+// mode (default, accept-edits, auto, YOLO, and headless -p).
+func (*Agent) PreToolFallbackReply(reason string) []byte {
+	if strings.TrimSpace(reason) == "" {
+		reason = defaultPreToolFallbackReason
+	}
+	return preToolDenyReply(reason)
+}
+
+func preToolDenyReply(reason string) []byte {
+	out, _ := json.Marshal(struct {
+		Decision string `json:"decision"`
+		Reason   string `json:"reason,omitempty"`
+	}{
+		Decision: protocol.DecisionDeny,
+		Reason:   strings.TrimSpace(reason),
+	})
+	return append(out, '\n')
+}

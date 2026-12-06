@@ -225,9 +225,10 @@ type agentPeer struct {
 	ctx                           context.Context
 	cancel                        context.CancelFunc
 	ready                         chan struct{}
-	session                       *session.Session                             // guarded by projectAgents.mu
-	servers                       map[*sdk.Server]string                       // live SDK servers -> last synced signature or "disabled"; guarded by projectAgents.mu
-	refresh                       func(context.Context, *protocol.SessionInfo) // rewrites per-session MCP files on config change; guarded by projectAgents.mu
+	session                       *session.Session                                                         // guarded by projectAgents.mu
+	servers                       map[*sdk.Server]string                                                   // live SDK servers -> last synced signature or "disabled"; guarded by projectAgents.mu
+	refresh                       func(context.Context, *protocol.SessionInfo)                             // rewrites per-session MCP files on config change; guarded by projectAgents.mu
+	leasedRefresh                 func(context.Context, *protocol.SessionInfo) (mcpLeaseRefreshPlan, bool) // computes leased shared MCP update for atomic group refresh; guarded by projectAgents.mu
 }
 
 func (p *projectAgents) bindTokenDir(dir string) error {
@@ -342,6 +343,14 @@ func (p *projectAgents) setRefresh(id string, fn func(context.Context, *protocol
 	defer p.mu.Unlock()
 	if peer := p.peers[id]; peer != nil && peer.ctx.Err() == nil {
 		peer.refresh = fn
+	}
+}
+
+func (p *projectAgents) setLeasedRefresh(id string, fn func(context.Context, *protocol.SessionInfo) (mcpLeaseRefreshPlan, bool)) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if peer := p.peers[id]; peer != nil && peer.ctx.Err() == nil {
+		peer.leasedRefresh = fn
 	}
 }
 

@@ -94,6 +94,7 @@ type AgentMCPHello struct {
 type HookMessage struct {
 	Session string          `json:"session"`
 	Token   string          `json:"token,omitempty"`
+	Agent   string          `json:"agent,omitempty"`
 	Seq     int64           `json:"seq"`
 	Kind    string          `json:"kind,omitempty"`
 	Input   json.RawMessage `json:"input"`

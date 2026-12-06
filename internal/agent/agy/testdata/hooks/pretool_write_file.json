@@ -1,0 +1,22 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/6b8e7218-3022-4eae-aba2-17076adf2059",
+  "conversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "cwd": "/workspace/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Write new.txt",
+  "modelName": "gemini-4-hydrogen-low",
+  "rootConversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "stepIdx": 8,
+  "toolCall": {
+    "args": {
+      "Content": "test",
+      "Path": "/workspace/project/new.txt"
+    },
+    "id": "call_9907493580551805123",
+    "name": "write_file"
+  },
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/6b8e7218-3022-4eae-aba2-17076adf2059/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/workspace/project"
+  ]
+}

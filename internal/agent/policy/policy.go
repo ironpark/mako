@@ -5,6 +5,7 @@ package policy
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -140,16 +141,8 @@ func (r Rule) Validate() error {
 	return nil
 }
 
-// Normalized returns r with trimmed fields and a generated ID if missing.
-// An empty Tool stays empty, for Validate to refuse: it never widens to
-// every tool. Agents are trimmed, the blank among them dropped; a list of
-// blank names alone keeps one, for Validate to refuse, as it never widens
-// to every agent either.
-func (r Rule) Normalized() Rule {
+func (r Rule) normalizedFields() Rule {
 	r.ID = strings.TrimSpace(r.ID)
-	if r.ID == "" {
-		r.ID = NewID("pol")
-	}
 	r.Name = strings.TrimSpace(r.Name)
 	// "Deny" is deny, not an action Validate refuses and a rule lost.
 	r.Action = Action(strings.ToLower(strings.TrimSpace(string(r.Action))))
@@ -166,6 +159,82 @@ func (r Rule) Normalized() Rule {
 	return r
 }
 
+func deterministicRuleID(r Rule, index int) string {
+	h := sha256.New()
+	fmt.Fprintf(h, "%d\x00%s\x00%t\x00%s\x00%s\x00%s\x00%s\x00",
+		index, r.Name, r.Enabled, r.Action, r.Tool, r.Pattern, r.Message)
+	for _, a := range r.Agents {
+		h.Write([]byte(a))
+		h.Write([]byte{0})
+	}
+	sum := h.Sum(nil)
+	return "pol-" + hex.EncodeToString(sum[:5])
+}
+
+func (r Rule) normalizedForLoad(index int) Rule {
+	r = r.normalizedFields()
+	if r.ID == "" {
+		r.ID = deterministicRuleID(r, index)
+	}
+	return r
+}
+
+// Normalized returns r with trimmed fields and a generated ID if missing.
+// An empty Tool stays empty, for Validate to refuse: it never widens to
+// every tool. Agents are trimmed, the blank among them dropped; a list of
+// blank names alone keeps one, for Validate to refuse, as it never widens
+// to every agent either.
+func (r Rule) Normalized() Rule {
+	r = r.normalizedFields()
+	if r.ID == "" {
+		r.ID = NewID("pol")
+	}
+	return r
+}
+
+const maxRuleParseCacheEntries = 64
+
+type ruleParseCache struct {
+	mu      sync.RWMutex
+	entries map[[32]byte][]Rule
+}
+
+func (c *ruleParseCache) get(sum [32]byte) ([]Rule, bool) {
+	c.mu.RLock()
+	rules, ok := c.entries[sum]
+	c.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return cloneRules(rules), true
+}
+
+func (c *ruleParseCache) put(sum [32]byte, rules []Rule) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil || len(c.entries) >= maxRuleParseCacheEntries {
+		c.entries = make(map[[32]byte][]Rule, 8)
+	}
+	c.entries[sum] = cloneRules(rules)
+}
+
+func cloneRules(rules []Rule) []Rule {
+	if len(rules) == 0 {
+		return nil
+	}
+	out := make([]Rule, len(rules))
+	for i, r := range rules {
+		r.Agents = slices.Clone(r.Agents)
+		out[i] = r
+	}
+	return out
+}
+
+var (
+	globalRuleCache  ruleParseCache
+	projectRuleCache ruleParseCache
+)
+
 // LoadRules reads global permission policy rules from configDir/policies.json.
 func LoadRules(configDir string) ([]Rule, error) {
 	if strings.TrimSpace(configDir) == "" {
@@ -179,13 +248,18 @@ func LoadRules(configDir string) ([]Rule, error) {
 	if err != nil {
 		return nil, fmt.Errorf("policy: read %s: %w", path, err)
 	}
+	sum := sha256.Sum256(data)
+	if cached, ok := globalRuleCache.get(sum); ok {
+		return cached, nil
+	}
 	var list []Rule
 	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, fmt.Errorf("policy: read %s: %w", path, err)
 	}
 	for i := range list {
-		list[i] = list[i].Normalized()
+		list[i] = list[i].normalizedForLoad(i)
 	}
+	globalRuleCache.put(sum, list)
 	return list, nil
 }
 
@@ -246,22 +320,34 @@ func LoadProjectDenyRules(projectDir string) ([]Rule, error) {
 			errs = append(errs, fmt.Errorf("policy: read %s: %w", path, err))
 			continue
 		}
+		sum := sha256.Sum256(data)
+		if cached, ok := projectRuleCache.get(sum); ok {
+			out = append(out, cached...)
+			continue
+		}
 		var doc projectPolicyDoc
 		if _, err := toml.Decode(string(data), &doc); err != nil {
 			errs = append(errs, fmt.Errorf("policy: read %s: %w", path, err))
 			continue
 		}
+		var parsed []Rule
+		fileHadErr := false
 		for i, r := range doc.Rules {
-			r = r.Normalized()
+			r = r.normalizedForLoad(i)
 			if r.Action == ActionAllow {
 				continue
 			}
 			if err := r.Validate(); err != nil {
+				fileHadErr = true
 				errs = append(errs, fmt.Errorf("policy: rule %d of %s: %w", i+1, path, err))
 				continue
 			}
-			out = append(out, r)
+			parsed = append(parsed, r)
 		}
+		if !fileHadErr {
+			projectRuleCache.put(sum, parsed)
+		}
+		out = append(out, parsed...)
 	}
 	return out, errors.Join(errs...)
 }

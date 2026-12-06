@@ -222,6 +222,31 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		return nil, fmt.Errorf("agent %q does not support one-shot prompts", agentName)
 	}
 
+	if !opts.noTools {
+		if _, isPreTool := entry.Driver.(agent.PreToolHooks); isPreTool {
+			if d.hookCommand != "" && d.hookRun != "" {
+				d.registerOneShotHook(runID, agentName, workDir)
+				defer d.unregisterOneShotHook(runID)
+				if err := d.giveHookToken(runID); err != nil {
+					if gateErr := d.checkPreToolGateFailure(agentName, workDir, fmt.Sprintf("failed to write hook token (%v)", err)); gateErr != nil {
+						return nil, gateErr
+					}
+					d.log.Warn("hooks: no token for one-shot run", "id", runID, "err", err)
+				} else {
+					launch.SetEnv("MAKO_SESSION", runID)
+					launch.SetEnv("AGENT_MAKO_SESSION", runID)
+					if err := d.attachHooksWithPreToolGate(ctx, agentName, workDir, &launch.Launch, entry.Driver, false); err != nil {
+						return nil, err
+					}
+				}
+			} else {
+				if err := d.attachHooksWithPreToolGate(ctx, agentName, workDir, &launch.Launch, entry.Driver, false); err != nil {
+					return nil, err
+				}
+			}
+		}
+	}
+
 	var box *sandbox.Spec
 	var tempDir string
 	if launch.Sandbox != "" {
@@ -298,7 +323,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		if runCtx.Err() != nil {
 			return nil, runCtx.Err()
 		}
-		if authErr := classifyOneShotAuthError(agentName, stdout.buf.Bytes(), stderr.buf.Bytes()); authErr != nil {
+		if authErr := classifyOneShotAuthError(agentName, launch.Env, stdout.buf.Bytes(), stderr.buf.Bytes()); authErr != nil {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeAuthError,
 				Message: authErr.GetSummary() + ". " + authErr.GetGuidance(),
@@ -319,6 +344,12 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 
 	out, err := prep.Parse(stdout.buf.Bytes(), stderr.buf.Bytes())
 	if err != nil {
+		if authErr := classifyOneShotAuthError(agentName, launch.Env, stdout.buf.Bytes(), stderr.buf.Bytes()); authErr != nil {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeAuthError,
+				Message: authErr.GetSummary() + ". " + authErr.GetGuidance(),
+			}
+		}
 		return nil, fmt.Errorf("%s output parse failed: %w", agentName, err)
 	}
 	return &protocol.AgentPromptResult{Output: out, Format: format}, nil

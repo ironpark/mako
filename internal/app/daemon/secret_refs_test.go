@@ -79,7 +79,10 @@ func TestSecretMCPServersReachDriversAsTheLauncher(t *testing.T) {
 
 	t.Run("claude", func(t *testing.T) {
 		launch := &agentspec.Launch{Command: []string{"claude"}}
-		cleanup := d.withContextServers(t.Context(), launch, "secret-claude", "")
+		cleanup, err := d.withContextServers(t.Context(), launch, "secret-claude", "")
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer cleanup()
 		body, err := os.ReadFile(filepath.Join(run, "mcp-secret-claude.json"))
 		if err != nil {
@@ -108,7 +111,10 @@ func TestSecretMCPServersReachDriversAsTheLauncher(t *testing.T) {
 
 	t.Run("codex", func(t *testing.T) {
 		launch := &agentspec.Launch{Command: []string{"codex"}}
-		cleanup := d.withContextServers(t.Context(), launch, "secret-codex", "")
+		cleanup, err := d.withContextServers(t.Context(), launch, "secret-codex", "")
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer cleanup()
 		argv := strings.Join(launch.Command, "\n")
 		assertNoSecret(t, "codex's argv", argv)
@@ -123,7 +129,10 @@ func TestSecretMCPServersReachDriversAsTheLauncher(t *testing.T) {
 	t.Run("agy", func(t *testing.T) {
 		home := t.TempDir()
 		launch := &agentspec.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}
-		cleanup := d.withContextServers(t.Context(), launch, "secret-agy", "")
+		cleanup, err := d.withContextServers(t.Context(), launch, "secret-agy", "")
+		if err != nil {
+			t.Fatal(err)
+		}
 		defer cleanup()
 		body, err := os.ReadFile(filepath.Join(home, ".gemini", "config", "mcp_config.json"))
 		if err != nil {
@@ -150,7 +159,10 @@ func TestSecretMCPServerLeftOutWithoutTheLauncher(t *testing.T) {
 	d.mcp = &mcpresolver.Resolver{}
 	d.hookBinary = ""
 	launch := &agentspec.Launch{Command: []string{"codex"}}
-	cleanup := d.withContextServers(t.Context(), launch, "no-launcher", "")
+	cleanup, err := d.withContextServers(t.Context(), launch, "no-launcher", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer cleanup()
 	argv := strings.Join(launch.Command, " ")
 	if strings.Contains(argv, "mcp_servers.gh") {

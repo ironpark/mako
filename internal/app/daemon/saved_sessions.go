@@ -1077,6 +1077,11 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		// to the hook socket they are its own with; without it they are
 		// refused, and the daemon watches the agent's files alone.
 		if err := d.giveHookToken(id); err != nil {
+			if _, isPreTool := agentreg.As[agent.PreToolHooks](req.GetAgent()); isPreTool {
+				if gateErr := d.checkPreToolGateFailure(req.GetAgent(), req.GetProject(), fmt.Sprintf("failed to write hook token (%v)", err)); gateErr != nil {
+					return nil, gateErr
+				}
+			}
 			d.log.Warn("hooks: no token for the session", "id", id, "err", err)
 		}
 	}
@@ -1138,7 +1143,10 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 			return nil, fmt.Errorf("prepare OMP RPC MCP: %w", err)
 		}
 	} else {
-		cleanup = d.withContextServers(ctx, &launch, id, parent)
+		cleanup, err = d.withContextServers(ctx, &launch, id, parent)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if parentNode != "" {
 		d.projectAgents.setParentNode(id, parentNode)
@@ -1589,6 +1597,11 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 		return "", "", fmt.Errorf("cannot resume %s through a custom wrapper; configure the native %s command", conversationID, req.GetAgent())
 	}
 	if !ok {
+		if _, isPreTool := agentreg.As[agent.PreToolHooks](req.GetAgent()); isPreTool {
+			if err := d.checkPreToolGateFailure(req.GetAgent(), req.GetProject(), "custom wrapper bypasses native hook installation"); err != nil {
+				return "", "", err
+			}
+		}
 		return conversationID, transcriptPath, nil
 	}
 	// The launch has not started: the daemon's environment with its overrides.
@@ -1644,18 +1657,8 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 		launch.Command = withOptionalFlag(ctx, launch.Command, flag)
 	}
 	launch.Shown = slices.Clone(launch.Command)
-	if hooks, ok := driver.(agent.Hooks); ok && d.hookCommand != "" && hasFeature(ctx, launch.Command, driver) {
-		status := ""
-		if _, ok := driver.(agent.StatusLine); ok && d.statusCommand != "" {
-			status = d.statusCommand + " " + agentspec.CommandLine([]string{req.GetAgent()})
-		}
-		run, err := d.runDir()
-		if err != nil {
-			d.log.Warn("hooks: no directory for the agent's files", "err", err)
-		}
-		if !hooks.WithHooks(&launch.Launch, d.hookCommand, status, run) {
-			d.log.Warn("hooks: could not attach agent hooks; check config file permissions", "agent", req.GetAgent())
-		}
+	if err := d.attachHooksWithPreToolGate(ctx, req.GetAgent(), req.GetProject(), &launch.Launch, driver, true); err != nil {
+		return "", "", err
 	}
 	return conversationID, transcriptPath, nil
 }
@@ -1824,6 +1827,7 @@ func (d *Daemon) closeSession(id string) error {
 	d.sideForks.forget(id)
 	d.removeLiveToken(id)
 	d.removeHookToken(id)
+	d.releaseMCPLease(id)
 	d.projectAgents.removeTokenFile(id)
 	d.loggedCommands.forget(id)
 	d.forgetHost(id)

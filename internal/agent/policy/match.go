@@ -18,9 +18,14 @@ type Call struct {
 	// Input is the call's arguments, whole: in the form protocol gives
 	// Kind, or as the agent wrote them for a call of no kind.
 	Input map[string]any
-	// Dir is the directory the call's relative paths are of, its
-	// session's project; "" for none known.
+	// Dir is the session's trusted project root; canonical allow/deny paths
+	// are relativized against Dir. "" for none known.
 	Dir string
+	// WorkDir is the call's execution working directory (such as a hook
+	// payload's cwd) when it differs from Dir. Relative paths in Input are
+	// resolved against WorkDir (falling back to Dir), while canonical forms
+	// remain relativized against Dir.
+	WorkDir string
 }
 
 // toolKinds are the kinds of call a rule's tool names, whatever each agent
@@ -88,6 +93,10 @@ type subjects struct {
 	ok    bool
 	// deny are what a deny pattern may match, any of them.
 	deny []string
+	// dirTargets are normalized target directories for recursive directory
+	// operations (such as delete_directory and move), so ActionDeny patterns
+	// protecting descendants inside those directories also match.
+	dirTargets []string
 }
 
 // patternMatches reports whether r's pattern holds for a call of subjects
@@ -97,9 +106,65 @@ type subjects struct {
 func patternMatches(r Rule, s subjects) bool {
 	match := func(v string) bool { return matchGlobFold(r.Pattern, v) }
 	if r.Action == ActionDeny {
-		return slices.ContainsFunc(s.deny, match)
+		return slices.ContainsFunc(s.deny, match) || dirOpMatchesPattern(r.Pattern, s.dirTargets)
 	}
 	return s.ok && len(s.allow) > 0 && !slices.ContainsFunc(s.allow, func(v string) bool { return !match(v) })
+}
+
+func hasWindowsDrivePrefix(p string) bool {
+	return len(p) >= 2 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= 'A' && p[0] <= 'Z')) && p[1] == ':'
+}
+
+// dirOpMatchesPattern reports whether a deny pattern protects a descendant
+// located inside any directory in dirTargets (e.g. pattern "secrets/*" or
+// "secrets/**" or "secrets/api.key" against target directory "secrets").
+func dirOpMatchesPattern(pattern string, dirTargets []string) bool {
+	if len(dirTargets) == 0 {
+		return false
+	}
+	p := strings.ToLower(strings.TrimSpace(filepath.ToSlash(pattern)))
+	p = strings.TrimPrefix(p, "./")
+	if p == "" {
+		return false
+	}
+	for _, rawDir := range dirTargets {
+		d := strings.ToLower(strings.TrimSpace(filepath.ToSlash(rawDir)))
+		d = strings.TrimPrefix(d, "./")
+		if d != "/" {
+			d = strings.TrimRight(d, "/")
+		}
+		if d == "" {
+			continue
+		}
+		if d == "." {
+			if !strings.HasPrefix(p, "/") && !hasWindowsDrivePrefix(p) {
+				return true
+			}
+			continue
+		}
+		if d == "/" {
+			if strings.HasPrefix(p, "/") {
+				return true
+			}
+			continue
+		}
+		if matchGlobFold(p, d+"/") {
+			return true
+		}
+		for i := 0; i < len(p); i++ {
+			if p[i] != '/' {
+				continue
+			}
+			prefix := p[:i]
+			if prefix == "" || strings.Trim(prefix, "*?/") == "" {
+				continue
+			}
+			if matchGlobFold(prefix, d) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // readCall is what rules read of call, untruncated: the command it runs and
@@ -108,7 +173,7 @@ func patternMatches(r Rule, s subjects) bool {
 // every string its arguments hold.
 func readCall(call Call) subjects {
 	in := call.Input
-	pl := newPlaces(call.Dir)
+	pl := newPlaces(call.Dir, call.WorkDir)
 	var s subjects
 	both := func(v ...string) {
 		v = present(v...)
@@ -126,11 +191,19 @@ func readCall(call Call) subjects {
 		s.allow, s.ok = cmds, simple
 		s.deny = append(present(line), cmds...)
 		// A command line run elsewhere is not the one a rule vouched for
-		// in the session's project.
+		// in the session's project. Only add cwd as a shell deny subject when
+		// the tool args explicitly supplied Cwd; otherwise use call.WorkDir
+		// strictly to verify whether execution remains within call.Dir.
 		if cwd := strings.TrimSpace(str(in, "cwd")); cwd != "" {
 			canon, all := pl.forms(cwd)
 			s.ok = s.ok && slices.Equal(canon, []string{"."})
 			s.deny = append(s.deny, all...)
+		} else if strings.TrimSpace(call.WorkDir) != "" && len(pl.dirs) > 0 {
+			canon, _ := pl.forms(pl.workDir)
+			inProject := len(canon) > 0 && !slices.ContainsFunc(canon, func(c string) bool {
+				return c == ".." || strings.HasPrefix(c, "../") || filepath.IsAbs(filepath.FromSlash(c))
+			})
+			s.ok = s.ok && inProject
 		}
 	case protocol.ToolPatch:
 		blob := str(in, "patch")
@@ -149,7 +222,23 @@ func readCall(call Call) subjects {
 			s.deny = present(blob)
 		}
 	case protocol.ToolEdit, protocol.ToolMultiEdit, protocol.ToolWrite, protocol.ToolRead:
-		path(str(in, "path"))
+		dirOp, _ := in["dir_op"].(bool)
+		addPath := func(p string) {
+			canon, all := pl.forms(p)
+			s.allow, s.deny = append(s.allow, canon...), append(s.deny, all...)
+			if dirOp {
+				s.dirTargets = append(s.dirTargets, all...)
+			}
+		}
+		addPath(str(in, "path"))
+		for _, p := range strSlice(in, "paths") {
+			addPath(p)
+		}
+		if dirOp {
+			// Recursive directory deletes/moves can affect denied descendants,
+			// so a broad allow rule must never auto-approve them.
+			s.ok = false
+		}
 	case protocol.ToolSearch:
 		// A search reads the files under its path, the project without one,
 		// that its glob, or its pattern for a search by name, picks.
@@ -158,6 +247,9 @@ func readCall(call Call) subjects {
 			root = "."
 		}
 		path(root)
+		for _, extra := range strSlice(in, "paths") {
+			path(extra)
+		}
 		for _, g := range present(str(in, "glob"), str(in, "pattern")) {
 			parts, unsafe := splitSearchGlobs(g)
 			// A glob that climbs out of its path or uses brace expansion is
@@ -183,24 +275,35 @@ func readCall(call Call) subjects {
 	default:
 		both(stringsIn(in, nil)...)
 	}
-	s.allow, s.deny = unique(s.allow), unique(s.deny)
+	s.allow, s.deny, s.dirTargets = unique(s.allow), unique(s.deny), unique(s.dirTargets)
 	return s
 }
 
 // places places the paths a call names against its directory.
 type places struct {
-	dirs []string // the directory, and the one its links resolve to
+	dirs    []string // the project root, and the one its links resolve to
+	workDir string   // base directory for relative paths (WorkDir or Dir)
 }
 
-func newPlaces(dir string) places {
+func newPlaces(dir, workDir string) places {
 	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return places{}
+	workDir = strings.TrimSpace(workDir)
+	var pl places
+	if dir != "" {
+		dir = filepath.Clean(filepath.FromSlash(dir))
+		pl.dirs = []string{dir}
+		if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+			pl.dirs = append(pl.dirs, real)
+		}
 	}
-	dir = filepath.Clean(dir)
-	pl := places{dirs: []string{dir}}
-	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
-		pl.dirs = append(pl.dirs, real)
+	if workDir != "" {
+		w := filepath.Clean(filepath.FromSlash(workDir))
+		if !filepath.IsAbs(w) && len(pl.dirs) > 0 {
+			w = filepath.Join(pl.dirs[0], w)
+		}
+		pl.workDir = w
+	} else if len(pl.dirs) > 0 {
+		pl.workDir = pl.dirs[0]
 	}
 	return pl
 }
@@ -216,8 +319,8 @@ func (pl places) forms(p string) (canon, all []string) {
 		return nil, nil
 	}
 	abs := filepath.Clean(filepath.FromSlash(p))
-	if !filepath.IsAbs(abs) && len(pl.dirs) > 0 {
-		abs = filepath.Join(pl.dirs[0], abs)
+	if !filepath.IsAbs(abs) && pl.workDir != "" {
+		abs = filepath.Join(pl.workDir, abs)
 	}
 	canon = []string{pl.rel(abs)}
 	all = []string{canon[0], filepath.ToSlash(abs), p}
@@ -578,6 +681,23 @@ func hunkLines(line string) (old, cur int, ok bool) {
 func str(in map[string]any, key string) string {
 	s, _ := in[key].(string)
 	return s
+}
+
+// strSlice extracts string elements from in[key] when it is []string or []any.
+func strSlice(in map[string]any, key string) []string {
+	switch v := in[key].(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, elem := range v {
+			if s, ok := elem.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // present are those of ss that are not blank, trimmed.

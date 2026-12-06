@@ -149,7 +149,7 @@ func TestHooksJoinTheUsersOwn(t *testing.T) {
 		if name == "mine" {
 			continue
 		}
-		if entry["Stop"][0]["command"] != "/bin/mako hook /s Stop" {
+		if entry["Stop"][0]["command"] != "/bin/mako hook /s Stop --agent agy" {
 			t.Errorf("stop %v", entry["Stop"])
 		}
 		if group := entry["PostToolUse"][0]; group["matcher"] != "*" || group["hooks"] == nil {
@@ -407,8 +407,11 @@ func TestWithServers(t *testing.T) {
 		t.Fatalf("remote entry: %v", remoteEntry)
 	}
 
+	// Clean up l1 before testing a fresh standalone session l2 with a pre-existing user entry.
+	cleanup1()
+
 	// Write a user server alongside and verify session 2 keeps it and sets its own token in l2.Env.
-	doc["mcpServers"]["user-tool"] = map[string]any{"command": "/usr/local/bin/user-mcp"}
+	doc = map[string]map[string]map[string]any{"mcpServers": {"user-tool": {"command": "/usr/local/bin/user-mcp"}}}
 	updated, _ := json.MarshalIndent(doc, "", "  ")
 	if err := os.WriteFile(cfgPath, append([]byte("\xef\xbb\xbf"), updated...), 0o600); err != nil {
 		t.Fatal(err)
@@ -423,17 +426,28 @@ func TestWithServers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cleanup2()
 	if l2.Env["MAKO_SESSION"] != "s2" || l2.Env["MAKO_AGENT_MCP_TOKEN"] != "tok2" {
 		t.Fatalf("second launch env missing credentials: %v", l2.Env)
 	}
+	body, _ = os.ReadFile(cfgPath)
+	var during map[string]map[string]map[string]any
+	if err := json.Unmarshal(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), &during); err != nil {
+		t.Fatal(err)
+	}
+	if during["mcpServers"]["user-tool"] == nil || during["mcpServers"]["mako"] == nil {
+		t.Fatalf("expected user-tool and mako present while active, got: %s", body)
+	}
+	cleanup2()
 	body, _ = os.ReadFile(cfgPath)
 	var after map[string]map[string]map[string]any
 	if err := json.Unmarshal(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")), &after); err != nil {
 		t.Fatal(err)
 	}
-	if after["mcpServers"]["user-tool"] == nil || after["mcpServers"]["mako"] == nil {
-		t.Fatalf("expected user-tool and mako preserved, got: %s", body)
+	if after["mcpServers"]["user-tool"] == nil {
+		t.Fatalf("expected user-tool preserved after cleanup, got: %s", body)
+	}
+	if after["mcpServers"]["mako"] != nil {
+		t.Fatalf("expected untouched mako entry removed after cleanup, got: %s", body)
 	}
 
 	// A loopback HTTP serverUrl adds NO_PROXY and no_proxy bypass while keeping existing entries.

@@ -125,15 +125,21 @@ func (d *Daemon) resolveExternalServers(ctx context.Context, picks *[]string) []
 
 // withContextServers gives an agent that takes MCP servers those this node
 // has, or those its profile picks, in its launch, and returns what to clean
-// up after the session. Any other launch stays as it is.
-func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launch, session, parent string) func() {
+// up after the session. Any other launch stays as it is. For drivers backed by
+// a shared MCP config file (LeasedMCPConfig, such as agy), an incompatible
+// concurrent server set returns an explicit pre-launch error.
+func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launch, session, parent string) (func(), error) {
 	var takes agent.Servers
+	var agentName string
 	if len(launch.Command) > 0 {
 		driver, _ := agentreg.ByProgram(launch.Command[0])
 		takes, _ = driver.Driver.(agent.Servers)
+		if driver.Driver != nil {
+			agentName = driver.Driver.Info().Name
+		}
 	}
 	if takes == nil {
-		return func() {}
+		return func() {}, nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, resolveTimeout)
 	defer cancel()
@@ -164,44 +170,92 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 		sharedConfig = true
 	}
 	servers = d.withSecretShims(servers, session, !sharedConfig)
-	if len(servers) == 0 {
-		return release
+	leased, isLeased := takes.(agent.LeasedMCPConfig)
+	if len(servers) == 0 && !isLeased {
+		return release, nil
 	}
 	run, err := d.runDir()
 	if err != nil {
 		release()
 		d.log.Warn("mcp: no directory for the agent's configuration", "err", err)
-		return func() {}
+		return func() {}, nil
 	}
 	cmd0 := launch.Command[0]
 	launchEnv := maps.Clone(launch.Env)
-	cleanup, err := takes.WithServers(&launch.Launch, servers, run, session)
-	if err != nil {
-		release()
-		d.log.Warn("mcp: servers not given to the session", "session", session, "err", err)
-		return func() {}
+	var cleanup func()
+	var leaseGen uint64
+	if isLeased {
+		leaseGen, cleanup, err = d.mcpLeases.acquire(leased, run, session, agentName, &launch.Launch, servers)
+		if err != nil {
+			release()
+			return nil, err
+		}
+	} else {
+		cleanup, err = takes.WithServers(&launch.Launch, servers, run, session)
+		if err != nil {
+			release()
+			d.log.Warn("mcp: servers not given to the session", "session", session, "err", err)
+			return func() {}, nil
+		}
 	}
 	if agent.HasLoopbackURL(servers) {
 		agent.EnsureLocalProxyBypass(&launch.Launch)
 	}
 	if hasAgentMCP {
-		d.projectAgents.setRefresh(session, func(rctx context.Context, info *protocol.SessionInfo) {
-			a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
-			picks := profileContextServers(a, info.GetProfile())
-			next := d.resolveExternalServers(rctx, picks)
-			if d.sessionAgentMCPEnabled(info) && builtin.Command != "" {
-				next = append(next, builtin)
-			}
-			next = d.withSecretShims(next, session, !sharedConfig)
-			_, _ = takes.WithServers(&agent.Launch{Command: []string{cmd0}, Env: maps.Clone(launchEnv)}, next, run, session)
-		})
+		if isLeased {
+			d.projectAgents.setLeasedRefresh(session, func(rctx context.Context, info *protocol.SessionInfo) (mcpLeaseRefreshPlan, bool) {
+				a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
+				picks := profileContextServers(a, info.GetProfile())
+				next := d.resolveExternalServers(rctx, picks)
+				if d.sessionAgentMCPEnabled(info) && builtin.Command != "" {
+					next = append(next, builtin)
+				}
+				next = d.withSecretShims(next, session, !sharedConfig)
+				refreshLaunch := &agent.Launch{Command: []string{cmd0}, Env: maps.Clone(launchEnv)}
+				cfgPath, err := leased.MCPConfigPath(refreshLaunch.Env)
+				if err != nil {
+					return mcpLeaseRefreshPlan{}, false
+				}
+				entries, _, err := leased.FormatMCPServers(refreshLaunch, next)
+				if err != nil {
+					return mcpLeaseRefreshPlan{}, false
+				}
+				return mcpLeaseRefreshPlan{
+					Driver:    leased,
+					RunDir:    run,
+					CanonPath: canonicalConfigPath(cfgPath),
+					Update: mcpLeaseRefreshUpdate{
+						SessionID:  session,
+						Agent:      agentName,
+						Gen:        leaseGen,
+						ConfigPath: cfgPath,
+						Entries:    entries,
+					},
+				}, true
+			})
+		} else {
+			d.projectAgents.setRefresh(session, func(rctx context.Context, info *protocol.SessionInfo) {
+				a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
+				picks := profileContextServers(a, info.GetProfile())
+				next := d.resolveExternalServers(rctx, picks)
+				if d.sessionAgentMCPEnabled(info) && builtin.Command != "" {
+					next = append(next, builtin)
+				}
+				next = d.withSecretShims(next, session, !sharedConfig)
+				refreshLaunch := &agent.Launch{Command: []string{cmd0}, Env: maps.Clone(launchEnv)}
+				_, _ = takes.WithServers(refreshLaunch, next, run, session)
+			})
+		}
+	}
+	if len(servers) == 0 {
+		return func() { release(); cleanup() }, nil
 	}
 	ids := make([]string, len(servers))
 	for i, s := range servers {
 		ids[i] = s.ID
 	}
 	d.log.Info("mcp: servers given to the session", "session", session, "servers", ids)
-	return func() { release(); cleanup() }
+	return func() { release(); cleanup() }, nil
 }
 
 func (d *Daemon) agentMCPEnabled(picks *[]string) bool {

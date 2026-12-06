@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/decision"
+	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
@@ -196,9 +197,13 @@ type Daemon struct {
 	hookBinary        string // the program agents run as their hook; see HookMain
 	hookCommand       string // the shell command agents run as their hook; "" for none
 	// hookTokens holds each session's 256-bit random hook token; see hookToken.
-	hookTokens   sessionTokens
-	hookRun      string       // the folder of the hook socket and the sessions' token files; "" before it listens
-	hookRefusals hookRefusals // the hook connections refused, logged now and then
+	hookTokens     sessionTokens
+	hookRun        string                      // the folder of the hook socket and the sessions' token files; "" before it listens
+	hookRefusals   hookRefusals                // the hook connections refused, logged now and then
+	oneShotHooksMu sync.Mutex                  // guards oneShotHooks
+	oneShotHooks   map[string]oneShotHookScope // ephemeral PreTool hook scopes for active RunAgentPrompt runs
+	preToolAudit   *policy.AllowCoalescer      // coalesces high-frequency PreTool ActionAllow audit writes
+	mcpLeases      sharedMCPLeaseManager       // per-session leases for shared MCP configs (e.g. agy mcp_config.json)
 	// statusCommand is the one Claude runs as its status line, which
 	// reports the account's limits; "" for none.
 	statusCommand string
@@ -246,15 +251,16 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	}
 	snap := cloneConfig(cfg)
 	d := &Daemon{
-		log:         log,
-		sessions:    newRegistry(),
-		peers:       newPeerTable(),
-		linking:     map[string]*linkTry{},
-		ctx:         context.Background(),
-		ready:       make(chan struct{}),
-		mcp:         newResolver(log),
-		kinds:       deviceKinds(snap),
-		fileWatcher: defaultFileWatcher(),
+		log:          log,
+		sessions:     newRegistry(),
+		peers:        newPeerTable(),
+		linking:      map[string]*linkTry{},
+		ctx:          context.Background(),
+		ready:        make(chan struct{}),
+		mcp:          newResolver(log),
+		preToolAudit: policy.NewAllowCoalescer(0),
+		kinds:        deviceKinds(snap),
+		fileWatcher:  defaultFileWatcher(),
 		// One poke waits however many sessions change before watchState
 		// takes it.
 		statusPoke:        make(chan struct{}, 1),
@@ -460,6 +466,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if cand := makoenv.LegacyRunDir(dir); cand != "" && cand != run && makoenv.IsSecureExistingDir(cand) {
 		legacyRun = cand
 	}
+	d.mcpLeases.load(run)
 	liveIDs, liveMetas, quarantine, err := d.reattachCoresWithLegacy(ctx, run, legacyRun)
 	if err != nil {
 		return err
@@ -470,6 +477,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := plan.run(run); err != nil {
 		d.log.Warn("core artifact GC had errors", "err", err)
 	}
+	d.mcpLeases.gc(run, plan.keepSessionIDs)
 	if err := gcOMPRPCMCP(run); err != nil {
 		d.log.Warn("OMP RPC MCP artifact cleanup had errors", "err", err)
 	}

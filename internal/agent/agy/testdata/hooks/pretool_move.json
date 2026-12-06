@@ -1,0 +1,22 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/6b8e7218-3022-4eae-aba2-17076adf2059",
+  "conversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "cwd": "/workspace/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Move file to .env",
+  "modelName": "gemini-4-hydrogen-low",
+  "rootConversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "stepIdx": 10,
+  "toolCall": {
+    "args": {
+      "SrcAbsolutePathUri": "file:///workspace/project/src/tmp.txt",
+      "DstAbsolutePathUri": "file:///workspace/project/.env"
+    },
+    "id": "call_move_01",
+    "name": "move"
+  },
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/6b8e7218-3022-4eae-aba2-17076adf2059/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/workspace/project"
+  ]
+}

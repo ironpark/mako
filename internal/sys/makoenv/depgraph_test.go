@@ -487,7 +487,7 @@ func TestDaemonDirectDriverImports(t *testing.T) {
 func TestRuntimeProviderSwitchAllowlist(t *testing.T) {
 	t.Parallel()
 
-	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}").CombinedOutput()
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/ironpark/mako").CombinedOutput()
 	if err != nil {
 		t.Fatalf("go list -m: %v\n%s", err, out)
 	}

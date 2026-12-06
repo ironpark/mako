@@ -1030,7 +1030,10 @@ func TestSandboxedAgySkipsEnsureSidecarAndRunDirUsesConfigDir(t *testing.T) {
 		Command: []string{"agy"}, Env: map[string]string{"HOME": boxedHome},
 		Sandbox: agentspec.SandboxWorkspace,
 	}
-	cleanupBoxed := d.withContextServers(t.Context(), boxedLaunch, "agy-boxed", "")
+	cleanupBoxed, err := d.withContextServers(t.Context(), boxedLaunch, "agy-boxed", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer cleanupBoxed()
 	manifest := filepath.Join(boxedHome, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
 	if _, err := os.Stat(manifest); err == nil {
@@ -1042,7 +1045,10 @@ func TestSandboxedAgySkipsEnsureSidecarAndRunDirUsesConfigDir(t *testing.T) {
 	openLaunch := &agentspec.Launch{
 		Command: []string{"agy"}, Env: map[string]string{"HOME": openHome},
 	}
-	cleanupOpen := d.withContextServers(t.Context(), openLaunch, "agy-open", "")
+	cleanupOpen, err := d.withContextServers(t.Context(), openLaunch, "agy-open", "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer cleanupOpen()
 	openManifest := filepath.Join(openHome, ".gemini", "config", "sidecars", "mako-bridge", "sidecar.json")
 	if _, err := os.Stat(openManifest); err != nil {
