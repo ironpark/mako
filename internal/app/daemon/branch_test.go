@@ -18,6 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"google.golang.org/protobuf/proto"
 )
 
 func startTestDaemonForBranch(t *testing.T, agentCmd []string) (*Daemon, *client.Client) {
@@ -164,19 +165,17 @@ func TestBranchSessionFromTurnCutoffAnchorsGoalAndDraft(t *testing.T) {
 		SourceSessionId:        src.ID(),
 		ExpectedConversationId: "stale-conv-id",
 		PromptSha256:           protocol.PromptSHA256("continue"),
-		HasSegmentTurn:         true,
-		SegmentUserTurn:        3,
+		SegmentUserTurn:        proto.Uint32(3),
 	})
 	if !protocol.HasCode(err, protocol.CodeChanged) {
 		t.Fatalf("stale convID err = %v, want CodeChanged", err)
 	}
 
-	// 2. Partial-history (HasSegmentTurn=false) with duplicate prompt "continue" must reject as ambiguous.
+	// 2. Partial-history (SegmentUserTurn == nil) with duplicate prompt "continue" must reject as ambiguous.
 	_, err = cli.BranchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
 		SourceSessionId:        src.ID(),
 		ExpectedConversationId: convID,
 		PromptSha256:           protocol.PromptSHA256("continue"),
-		HasSegmentTurn:         false,
 	})
 	if !protocol.HasCode(err, protocol.CodeChanged) {
 		t.Fatalf("ambiguous duplicate prompt err = %v, want CodeChanged", err)
@@ -187,8 +186,7 @@ func TestBranchSessionFromTurnCutoffAnchorsGoalAndDraft(t *testing.T) {
 		SourceSessionId:        src.ID(),
 		ExpectedConversationId: convID,
 		PromptSha256:           protocol.PromptSHA256("wrong prompt"),
-		HasSegmentTurn:         true,
-		SegmentUserTurn:        3,
+		SegmentUserTurn:        proto.Uint32(3),
 	})
 	if !protocol.HasCode(err, protocol.CodeChanged) {
 		t.Fatalf("mismatched prompt hash err = %v, want CodeChanged", err)
@@ -203,8 +201,7 @@ func TestBranchSessionFromTurnCutoffAnchorsGoalAndDraft(t *testing.T) {
 		SourceSessionId:        src.ID(),
 		ExpectedConversationId: convID,
 		PromptSha256:           protocol.PromptSHA256("continue"),
-		HasSegmentTurn:         true,
-		SegmentUserTurn:        3,
+		SegmentUserTurn:        proto.Uint32(3),
 	})
 	if err != nil {
 		t.Fatalf("BranchSessionFromTurn(turn 3): %v", err)
@@ -268,8 +265,7 @@ func TestBranchSessionFromTurnCutoffAnchorsGoalAndDraft(t *testing.T) {
 		SourceSessionId:        src.ID(),
 		ExpectedConversationId: convID,
 		PromptSha256:           protocol.PromptSHA256("initial request ALPHA"),
-		HasSegmentTurn:         true,
-		SegmentUserTurn:        0,
+		SegmentUserTurn:        proto.Uint32(0),
 	})
 	if err != nil {
 		t.Fatalf("BranchSessionFromTurn(turn 0): %v", err)
@@ -323,14 +319,13 @@ func TestBranchSessionFromTurnCutoffAnchorsGoalAndDraft(t *testing.T) {
 	d.saved[src.ID()] = entry
 	d.sessionMu.Unlock()
 
-	// Branch at current segment (latest, HasSegmentIndex=false) Turn 1 ("/goal early active goal EARLY_GOAL"):
+	// Branch at current segment (latest, SegmentIndex == nil) Turn 1 ("/goal early active goal EARLY_GOAL"):
 	// priorTurns should include Segment 0's 1 turn + Segment 1's Turn 0 = 2 total turns!
 	resSeg, err := cli.BranchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
 		SourceSessionId:        src.ID(),
 		ExpectedConversationId: convID,
 		PromptSha256:           protocol.PromptSHA256("/goal early active goal EARLY_GOAL"),
-		HasSegmentTurn:         true,
-		SegmentUserTurn:        1,
+		SegmentUserTurn:        proto.Uint32(1),
 	})
 	if err != nil {
 		t.Fatalf("BranchSessionFromTurn(multi-segment): %v", err)

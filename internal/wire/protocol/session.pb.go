@@ -5334,14 +5334,16 @@ type BranchSessionFromTurn struct {
 	NodeId          string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
 	SourceSessionId string                 `protobuf:"bytes,2,opt,name=source_session_id,json=sourceSessionId,proto3" json:"source_session_id,omitempty"`
 	// expected_conversation_id verifies the target segment's conversation ID on
-	// the owning node before branching.
+	// the owning node before branching. Required whenever the target segment has
+	// a non-empty conversation ID.
 	ExpectedConversationId string `protobuf:"bytes,3,opt,name=expected_conversation_id,json=expectedConversationId,proto3" json:"expected_conversation_id,omitempty"`
-	// segment_index selects the 0-based handoff segment when has_segment_index is
-	// true; when has_segment_index is false, the latest (current) segment is used.
-	SegmentIndex uint32 `protobuf:"varint,4,opt,name=segment_index,json=segmentIndex,proto3" json:"segment_index,omitempty"`
+	// segment_index selects the 0-based handoff segment when present; when unset,
+	// the latest (current) segment is used.
+	SegmentIndex *uint32 `protobuf:"varint,4,opt,name=segment_index,json=segmentIndex,proto3,oneof" json:"segment_index,omitempty"`
 	// segment_user_turn is the 0-based user turn ordinal within the target
-	// segment when has_segment_turn is true.
-	SegmentUserTurn uint32 `protobuf:"varint,5,opt,name=segment_user_turn,json=segmentUserTurn,proto3" json:"segment_user_turn,omitempty"`
+	// segment when present; when unset, a partial-history caller resolves by
+	// unique message_id / prompt_sha256.
+	SegmentUserTurn *uint32 `protobuf:"varint,5,opt,name=segment_user_turn,json=segmentUserTurn,proto3,oneof" json:"segment_user_turn,omitempty"`
 	// message_id anchors the target user turn when the driver assigns message IDs.
 	MessageId string `protobuf:"bytes,6,opt,name=message_id,json=messageId,proto3" json:"message_id,omitempty"`
 	// prompt_sha256 is the lowercase hex SHA-256 of the normalized target user
@@ -5352,14 +5354,8 @@ type BranchSessionFromTurn struct {
 	TargetAgent string `protobuf:"bytes,8,opt,name=target_agent,json=targetAgent,proto3" json:"target_agent,omitempty"`
 	// target_profile optionally selects a profile for target_agent.
 	TargetProfile string `protobuf:"bytes,9,opt,name=target_profile,json=targetProfile,proto3" json:"target_profile,omitempty"`
-	// has_segment_turn distinguishes an explicit segment_user_turn (including 0)
-	// from a partial-history caller resolving by unique message_id / prompt_sha256.
-	HasSegmentTurn bool `protobuf:"varint,10,opt,name=has_segment_turn,json=hasSegmentTurn,proto3" json:"has_segment_turn,omitempty"`
-	// has_segment_index distinguishes an explicit segment_index (including 0)
-	// from defaulting to the latest (current) segment.
-	HasSegmentIndex bool `protobuf:"varint,11,opt,name=has_segment_index,json=hasSegmentIndex,proto3" json:"has_segment_index,omitempty"`
-	unknownFields   protoimpl.UnknownFields
-	sizeCache       protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *BranchSessionFromTurn) Reset() {
@@ -5414,15 +5410,15 @@ func (x *BranchSessionFromTurn) GetExpectedConversationId() string {
 }
 
 func (x *BranchSessionFromTurn) GetSegmentIndex() uint32 {
-	if x != nil {
-		return x.SegmentIndex
+	if x != nil && x.SegmentIndex != nil {
+		return *x.SegmentIndex
 	}
 	return 0
 }
 
 func (x *BranchSessionFromTurn) GetSegmentUserTurn() uint32 {
-	if x != nil {
-		return x.SegmentUserTurn
+	if x != nil && x.SegmentUserTurn != nil {
+		return *x.SegmentUserTurn
 	}
 	return 0
 }
@@ -5453,20 +5449,6 @@ func (x *BranchSessionFromTurn) GetTargetProfile() string {
 		return x.TargetProfile
 	}
 	return ""
-}
-
-func (x *BranchSessionFromTurn) GetHasSegmentTurn() bool {
-	if x != nil {
-		return x.HasSegmentTurn
-	}
-	return false
-}
-
-func (x *BranchSessionFromTurn) GetHasSegmentIndex() bool {
-	if x != nil {
-		return x.HasSegmentIndex
-	}
-	return false
 }
 
 // BranchSessionResult answers BranchSessionFromTurn (revision 78).
@@ -6023,21 +6005,20 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x04mode\x18\x02 \x01(\tR\x04mode\x12\x1f\n" +
 	"\vmoved_files\x18\x03 \x01(\x05R\n" +
 	"movedFiles\x12\x1a\n" +
-	"\bwarnings\x18\x04 \x03(\tR\bwarnings\"\xcb\x03\n" +
+	"\bwarnings\x18\x04 \x03(\tR\bwarnings\"\xa7\x03\n" +
 	"\x15BranchSessionFromTurn\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12*\n" +
 	"\x11source_session_id\x18\x02 \x01(\tR\x0fsourceSessionId\x128\n" +
-	"\x18expected_conversation_id\x18\x03 \x01(\tR\x16expectedConversationId\x12#\n" +
-	"\rsegment_index\x18\x04 \x01(\rR\fsegmentIndex\x12*\n" +
-	"\x11segment_user_turn\x18\x05 \x01(\rR\x0fsegmentUserTurn\x12\x1d\n" +
+	"\x18expected_conversation_id\x18\x03 \x01(\tR\x16expectedConversationId\x12(\n" +
+	"\rsegment_index\x18\x04 \x01(\rH\x00R\fsegmentIndex\x88\x01\x01\x12/\n" +
+	"\x11segment_user_turn\x18\x05 \x01(\rH\x01R\x0fsegmentUserTurn\x88\x01\x01\x12\x1d\n" +
 	"\n" +
 	"message_id\x18\x06 \x01(\tR\tmessageId\x12#\n" +
 	"\rprompt_sha256\x18\a \x01(\tR\fpromptSha256\x12!\n" +
 	"\ftarget_agent\x18\b \x01(\tR\vtargetAgent\x12%\n" +
-	"\x0etarget_profile\x18\t \x01(\tR\rtargetProfile\x12(\n" +
-	"\x10has_segment_turn\x18\n" +
-	" \x01(\bR\x0ehasSegmentTurn\x12*\n" +
-	"\x11has_segment_index\x18\v \x01(\bR\x0fhasSegmentIndex\"\x9b\x01\n" +
+	"\x0etarget_profile\x18\t \x01(\tR\rtargetProfileB\x10\n" +
+	"\x0e_segment_indexB\x14\n" +
+	"\x12_segment_user_turn\"\x9b\x01\n" +
 	"\x13BranchSessionResult\x12.\n" +
 	"\asession\x18\x01 \x01(\v2\x14.mako.v2.SessionInfoR\asession\x121\n" +
 	"\ahandoff\x18\x02 \x01(\v2\x17.mako.v2.HandoffSummaryR\ahandoff\x12!\n" +
@@ -6190,6 +6171,7 @@ func file_mako_v2_session_proto_init() {
 	file_mako_v2_session_proto_msgTypes[26].OneofWrappers = []any{}
 	file_mako_v2_session_proto_msgTypes[50].OneofWrappers = []any{}
 	file_mako_v2_session_proto_msgTypes[60].OneofWrappers = []any{}
+	file_mako_v2_session_proto_msgTypes[62].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{

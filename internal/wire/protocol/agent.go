@@ -808,11 +808,18 @@ const (
 	PromoteModeStopped = "stopped"
 )
 
+// TrimPromptSpace trims only ASCII horizontal/vertical prompt boundary
+// whitespace (' ', '\t', '\n', '\r') so Go and Kotlin/JVM clients agree on
+// every Unicode input (including U+0085 NEL, U+001C FS, U+00A0 NBSP).
+func TrimPromptSpace(s string) string {
+	return strings.Trim(s, " \t\n\r")
+}
+
 // PromptSHA256 returns the canonical lowercase hex SHA-256 hash of a user
 // prompt normalized for BranchSessionFromTurn anchor verification across Go
 // and Android clients.
 func PromptSHA256(text string) string {
-	norm := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"))
+	norm := TrimPromptSpace(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"))
 	sum := sha256.Sum256([]byte(norm))
 	return hex.EncodeToString(sum[:])
 }

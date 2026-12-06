@@ -32,6 +32,7 @@ public  final class BranchSessionFromTurn extends
     targetAgent_ = "";
     targetProfile_ = "";
   }
+  private int bitField0_;
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
   /**
@@ -131,7 +132,8 @@ public  final class BranchSessionFromTurn extends
   /**
    * <pre>
    * expected_conversation_id verifies the target segment's conversation ID on
-   * the owning node before branching.
+   * the owning node before branching. Required whenever the target segment has
+   * a non-empty conversation ID.
    * </pre>
    *
    * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -144,7 +146,8 @@ public  final class BranchSessionFromTurn extends
   /**
    * <pre>
    * expected_conversation_id verifies the target segment's conversation ID on
-   * the owning node before branching.
+   * the owning node before branching. Required whenever the target segment has
+   * a non-empty conversation ID.
    * </pre>
    *
    * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -158,7 +161,8 @@ public  final class BranchSessionFromTurn extends
   /**
    * <pre>
    * expected_conversation_id verifies the target segment's conversation ID on
-   * the owning node before branching.
+   * the owning node before branching. Required whenever the target segment has
+   * a non-empty conversation ID.
    * </pre>
    *
    * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -173,7 +177,8 @@ public  final class BranchSessionFromTurn extends
   /**
    * <pre>
    * expected_conversation_id verifies the target segment's conversation ID on
-   * the owning node before branching.
+   * the owning node before branching. Required whenever the target segment has
+   * a non-empty conversation ID.
    * </pre>
    *
    * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -185,7 +190,8 @@ public  final class BranchSessionFromTurn extends
   /**
    * <pre>
    * expected_conversation_id verifies the target segment's conversation ID on
-   * the owning node before branching.
+   * the owning node before branching. Required whenever the target segment has
+   * a non-empty conversation ID.
    * </pre>
    *
    * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -202,11 +208,24 @@ public  final class BranchSessionFromTurn extends
   private int segmentIndex_;
   /**
    * <pre>
-   * segment_index selects the 0-based handoff segment when has_segment_index is
-   * true; when has_segment_index is false, the latest (current) segment is used.
+   * segment_index selects the 0-based handoff segment when present; when unset,
+   * the latest (current) segment is used.
    * </pre>
    *
-   * <code>uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+   * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+   * @return Whether the segmentIndex field is set.
+   */
+  @java.lang.Override
+  public boolean hasSegmentIndex() {
+    return ((bitField0_ & 0x00000001) != 0);
+  }
+  /**
+   * <pre>
+   * segment_index selects the 0-based handoff segment when present; when unset,
+   * the latest (current) segment is used.
+   * </pre>
+   *
+   * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
    * @return The segmentIndex.
    */
   @java.lang.Override
@@ -215,27 +234,27 @@ public  final class BranchSessionFromTurn extends
   }
   /**
    * <pre>
-   * segment_index selects the 0-based handoff segment when has_segment_index is
-   * true; when has_segment_index is false, the latest (current) segment is used.
+   * segment_index selects the 0-based handoff segment when present; when unset,
+   * the latest (current) segment is used.
    * </pre>
    *
-   * <code>uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+   * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
    * @param value The segmentIndex to set.
    */
   private void setSegmentIndex(int value) {
-    
+    bitField0_ |= 0x00000001;
     segmentIndex_ = value;
   }
   /**
    * <pre>
-   * segment_index selects the 0-based handoff segment when has_segment_index is
-   * true; when has_segment_index is false, the latest (current) segment is used.
+   * segment_index selects the 0-based handoff segment when present; when unset,
+   * the latest (current) segment is used.
    * </pre>
    *
-   * <code>uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+   * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
    */
   private void clearSegmentIndex() {
-
+    bitField0_ = (bitField0_ & ~0x00000001);
     segmentIndex_ = 0;
   }
 
@@ -244,10 +263,25 @@ public  final class BranchSessionFromTurn extends
   /**
    * <pre>
    * segment_user_turn is the 0-based user turn ordinal within the target
-   * segment when has_segment_turn is true.
+   * segment when present; when unset, a partial-history caller resolves by
+   * unique message_id / prompt_sha256.
    * </pre>
    *
-   * <code>uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+   * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+   * @return Whether the segmentUserTurn field is set.
+   */
+  @java.lang.Override
+  public boolean hasSegmentUserTurn() {
+    return ((bitField0_ & 0x00000002) != 0);
+  }
+  /**
+   * <pre>
+   * segment_user_turn is the 0-based user turn ordinal within the target
+   * segment when present; when unset, a partial-history caller resolves by
+   * unique message_id / prompt_sha256.
+   * </pre>
+   *
+   * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
    * @return The segmentUserTurn.
    */
   @java.lang.Override
@@ -257,26 +291,28 @@ public  final class BranchSessionFromTurn extends
   /**
    * <pre>
    * segment_user_turn is the 0-based user turn ordinal within the target
-   * segment when has_segment_turn is true.
+   * segment when present; when unset, a partial-history caller resolves by
+   * unique message_id / prompt_sha256.
    * </pre>
    *
-   * <code>uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+   * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
    * @param value The segmentUserTurn to set.
    */
   private void setSegmentUserTurn(int value) {
-    
+    bitField0_ |= 0x00000002;
     segmentUserTurn_ = value;
   }
   /**
    * <pre>
    * segment_user_turn is the 0-based user turn ordinal within the target
-   * segment when has_segment_turn is true.
+   * segment when present; when unset, a partial-history caller resolves by
+   * unique message_id / prompt_sha256.
    * </pre>
    *
-   * <code>uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+   * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
    */
   private void clearSegmentUserTurn() {
-
+    bitField0_ = (bitField0_ & ~0x00000002);
     segmentUserTurn_ = 0;
   }
 
@@ -558,88 +594,6 @@ public  final class BranchSessionFromTurn extends
 
   }
 
-  public static final int HAS_SEGMENT_TURN_FIELD_NUMBER = 10;
-  private boolean hasSegmentTurn_;
-  /**
-   * <pre>
-   * has_segment_turn distinguishes an explicit segment_user_turn (including 0)
-   * from a partial-history caller resolving by unique message_id / prompt_sha256.
-   * </pre>
-   *
-   * <code>bool has_segment_turn = 10 [json_name = "hasSegmentTurn"];</code>
-   * @return The hasSegmentTurn.
-   */
-  @java.lang.Override
-  public boolean getHasSegmentTurn() {
-    return hasSegmentTurn_;
-  }
-  /**
-   * <pre>
-   * has_segment_turn distinguishes an explicit segment_user_turn (including 0)
-   * from a partial-history caller resolving by unique message_id / prompt_sha256.
-   * </pre>
-   *
-   * <code>bool has_segment_turn = 10 [json_name = "hasSegmentTurn"];</code>
-   * @param value The hasSegmentTurn to set.
-   */
-  private void setHasSegmentTurn(boolean value) {
-    
-    hasSegmentTurn_ = value;
-  }
-  /**
-   * <pre>
-   * has_segment_turn distinguishes an explicit segment_user_turn (including 0)
-   * from a partial-history caller resolving by unique message_id / prompt_sha256.
-   * </pre>
-   *
-   * <code>bool has_segment_turn = 10 [json_name = "hasSegmentTurn"];</code>
-   */
-  private void clearHasSegmentTurn() {
-
-    hasSegmentTurn_ = false;
-  }
-
-  public static final int HAS_SEGMENT_INDEX_FIELD_NUMBER = 11;
-  private boolean hasSegmentIndex_;
-  /**
-   * <pre>
-   * has_segment_index distinguishes an explicit segment_index (including 0)
-   * from defaulting to the latest (current) segment.
-   * </pre>
-   *
-   * <code>bool has_segment_index = 11 [json_name = "hasSegmentIndex"];</code>
-   * @return The hasSegmentIndex.
-   */
-  @java.lang.Override
-  public boolean getHasSegmentIndex() {
-    return hasSegmentIndex_;
-  }
-  /**
-   * <pre>
-   * has_segment_index distinguishes an explicit segment_index (including 0)
-   * from defaulting to the latest (current) segment.
-   * </pre>
-   *
-   * <code>bool has_segment_index = 11 [json_name = "hasSegmentIndex"];</code>
-   * @param value The hasSegmentIndex to set.
-   */
-  private void setHasSegmentIndex(boolean value) {
-    
-    hasSegmentIndex_ = value;
-  }
-  /**
-   * <pre>
-   * has_segment_index distinguishes an explicit segment_index (including 0)
-   * from defaulting to the latest (current) segment.
-   * </pre>
-   *
-   * <code>bool has_segment_index = 11 [json_name = "hasSegmentIndex"];</code>
-   */
-  private void clearHasSegmentIndex() {
-
-    hasSegmentIndex_ = false;
-  }
-
   public static dev.ironpark.mako.v2.BranchSessionFromTurn parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -847,7 +801,8 @@ public  final class BranchSessionFromTurn extends
     /**
      * <pre>
      * expected_conversation_id verifies the target segment's conversation ID on
-     * the owning node before branching.
+     * the owning node before branching. Required whenever the target segment has
+     * a non-empty conversation ID.
      * </pre>
      *
      * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -860,7 +815,8 @@ public  final class BranchSessionFromTurn extends
     /**
      * <pre>
      * expected_conversation_id verifies the target segment's conversation ID on
-     * the owning node before branching.
+     * the owning node before branching. Required whenever the target segment has
+     * a non-empty conversation ID.
      * </pre>
      *
      * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -874,7 +830,8 @@ public  final class BranchSessionFromTurn extends
     /**
      * <pre>
      * expected_conversation_id verifies the target segment's conversation ID on
-     * the owning node before branching.
+     * the owning node before branching. Required whenever the target segment has
+     * a non-empty conversation ID.
      * </pre>
      *
      * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -890,7 +847,8 @@ public  final class BranchSessionFromTurn extends
     /**
      * <pre>
      * expected_conversation_id verifies the target segment's conversation ID on
-     * the owning node before branching.
+     * the owning node before branching. Required whenever the target segment has
+     * a non-empty conversation ID.
      * </pre>
      *
      * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -904,7 +862,8 @@ public  final class BranchSessionFromTurn extends
     /**
      * <pre>
      * expected_conversation_id verifies the target segment's conversation ID on
-     * the owning node before branching.
+     * the owning node before branching. Required whenever the target segment has
+     * a non-empty conversation ID.
      * </pre>
      *
      * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -920,11 +879,24 @@ public  final class BranchSessionFromTurn extends
 
     /**
      * <pre>
-     * segment_index selects the 0-based handoff segment when has_segment_index is
-     * true; when has_segment_index is false, the latest (current) segment is used.
+     * segment_index selects the 0-based handoff segment when present; when unset,
+     * the latest (current) segment is used.
      * </pre>
      *
-     * <code>uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+     * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+     * @return Whether the segmentIndex field is set.
+     */
+    @java.lang.Override
+    public boolean hasSegmentIndex() {
+      return instance.hasSegmentIndex();
+    }
+    /**
+     * <pre>
+     * segment_index selects the 0-based handoff segment when present; when unset,
+     * the latest (current) segment is used.
+     * </pre>
+     *
+     * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
      * @return The segmentIndex.
      */
     @java.lang.Override
@@ -933,11 +905,11 @@ public  final class BranchSessionFromTurn extends
     }
     /**
      * <pre>
-     * segment_index selects the 0-based handoff segment when has_segment_index is
-     * true; when has_segment_index is false, the latest (current) segment is used.
+     * segment_index selects the 0-based handoff segment when present; when unset,
+     * the latest (current) segment is used.
      * </pre>
      *
-     * <code>uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+     * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
      * @param value The segmentIndex to set.
      * @return This builder for chaining.
      */
@@ -948,11 +920,11 @@ public  final class BranchSessionFromTurn extends
     }
     /**
      * <pre>
-     * segment_index selects the 0-based handoff segment when has_segment_index is
-     * true; when has_segment_index is false, the latest (current) segment is used.
+     * segment_index selects the 0-based handoff segment when present; when unset,
+     * the latest (current) segment is used.
      * </pre>
      *
-     * <code>uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+     * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
      * @return This builder for chaining.
      */
     public Builder clearSegmentIndex() {
@@ -964,10 +936,25 @@ public  final class BranchSessionFromTurn extends
     /**
      * <pre>
      * segment_user_turn is the 0-based user turn ordinal within the target
-     * segment when has_segment_turn is true.
+     * segment when present; when unset, a partial-history caller resolves by
+     * unique message_id / prompt_sha256.
      * </pre>
      *
-     * <code>uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+     * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+     * @return Whether the segmentUserTurn field is set.
+     */
+    @java.lang.Override
+    public boolean hasSegmentUserTurn() {
+      return instance.hasSegmentUserTurn();
+    }
+    /**
+     * <pre>
+     * segment_user_turn is the 0-based user turn ordinal within the target
+     * segment when present; when unset, a partial-history caller resolves by
+     * unique message_id / prompt_sha256.
+     * </pre>
+     *
+     * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
      * @return The segmentUserTurn.
      */
     @java.lang.Override
@@ -977,10 +964,11 @@ public  final class BranchSessionFromTurn extends
     /**
      * <pre>
      * segment_user_turn is the 0-based user turn ordinal within the target
-     * segment when has_segment_turn is true.
+     * segment when present; when unset, a partial-history caller resolves by
+     * unique message_id / prompt_sha256.
      * </pre>
      *
-     * <code>uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+     * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
      * @param value The segmentUserTurn to set.
      * @return This builder for chaining.
      */
@@ -992,10 +980,11 @@ public  final class BranchSessionFromTurn extends
     /**
      * <pre>
      * segment_user_turn is the 0-based user turn ordinal within the target
-     * segment when has_segment_turn is true.
+     * segment when present; when unset, a partial-history caller resolves by
+     * unique message_id / prompt_sha256.
      * </pre>
      *
-     * <code>uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+     * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
      * @return This builder for chaining.
      */
     public Builder clearSegmentUserTurn() {
@@ -1290,92 +1279,6 @@ public  final class BranchSessionFromTurn extends
       return this;
     }
 
-    /**
-     * <pre>
-     * has_segment_turn distinguishes an explicit segment_user_turn (including 0)
-     * from a partial-history caller resolving by unique message_id / prompt_sha256.
-     * </pre>
-     *
-     * <code>bool has_segment_turn = 10 [json_name = "hasSegmentTurn"];</code>
-     * @return The hasSegmentTurn.
-     */
-    @java.lang.Override
-    public boolean getHasSegmentTurn() {
-      return instance.getHasSegmentTurn();
-    }
-    /**
-     * <pre>
-     * has_segment_turn distinguishes an explicit segment_user_turn (including 0)
-     * from a partial-history caller resolving by unique message_id / prompt_sha256.
-     * </pre>
-     *
-     * <code>bool has_segment_turn = 10 [json_name = "hasSegmentTurn"];</code>
-     * @param value The hasSegmentTurn to set.
-     * @return This builder for chaining.
-     */
-    public Builder setHasSegmentTurn(boolean value) {
-      copyOnWrite();
-      instance.setHasSegmentTurn(value);
-      return this;
-    }
-    /**
-     * <pre>
-     * has_segment_turn distinguishes an explicit segment_user_turn (including 0)
-     * from a partial-history caller resolving by unique message_id / prompt_sha256.
-     * </pre>
-     *
-     * <code>bool has_segment_turn = 10 [json_name = "hasSegmentTurn"];</code>
-     * @return This builder for chaining.
-     */
-    public Builder clearHasSegmentTurn() {
-      copyOnWrite();
-      instance.clearHasSegmentTurn();
-      return this;
-    }
-
-    /**
-     * <pre>
-     * has_segment_index distinguishes an explicit segment_index (including 0)
-     * from defaulting to the latest (current) segment.
-     * </pre>
-     *
-     * <code>bool has_segment_index = 11 [json_name = "hasSegmentIndex"];</code>
-     * @return The hasSegmentIndex.
-     */
-    @java.lang.Override
-    public boolean getHasSegmentIndex() {
-      return instance.getHasSegmentIndex();
-    }
-    /**
-     * <pre>
-     * has_segment_index distinguishes an explicit segment_index (including 0)
-     * from defaulting to the latest (current) segment.
-     * </pre>
-     *
-     * <code>bool has_segment_index = 11 [json_name = "hasSegmentIndex"];</code>
-     * @param value The hasSegmentIndex to set.
-     * @return This builder for chaining.
-     */
-    public Builder setHasSegmentIndex(boolean value) {
-      copyOnWrite();
-      instance.setHasSegmentIndex(value);
-      return this;
-    }
-    /**
-     * <pre>
-     * has_segment_index distinguishes an explicit segment_index (including 0)
-     * from defaulting to the latest (current) segment.
-     * </pre>
-     *
-     * <code>bool has_segment_index = 11 [json_name = "hasSegmentIndex"];</code>
-     * @return This builder for chaining.
-     */
-    public Builder clearHasSegmentIndex() {
-      copyOnWrite();
-      instance.clearHasSegmentIndex();
-      return this;
-    }
-
     // @@protoc_insertion_point(builder_scope:mako.v2.BranchSessionFromTurn)
   }
   @java.lang.Override
@@ -1392,6 +1295,7 @@ public  final class BranchSessionFromTurn extends
       }
       case BUILD_MESSAGE_INFO: {
           java.lang.Object[] objects = new java.lang.Object[] {
+            "bitField0_",
             "nodeId_",
             "sourceSessionId_",
             "expectedConversationId_",
@@ -1401,13 +1305,10 @@ public  final class BranchSessionFromTurn extends
             "promptSha256_",
             "targetAgent_",
             "targetProfile_",
-            "hasSegmentTurn_",
-            "hasSegmentIndex_",
           };
           java.lang.String info =
-              "\u0000\u000b\u0000\u0000\u0001\u000b\u000b\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u000b\u0005\u000b\u0006\u0208\u0007\u0208\b\u0208\t\u0208\n\u0007" +
-              "\u000b\u0007";
+              "\u0000\t\u0000\u0001\u0001\t\t\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u100b\u0000\u0005\u100b\u0001\u0006\u0208\u0007\u0208\b\u0208\t\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

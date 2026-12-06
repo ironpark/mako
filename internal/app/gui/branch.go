@@ -124,11 +124,10 @@ func (m *model) submitBranchSession() {
 		PromptSha256:           protocol.PromptSHA256(st.PromptText),
 		TargetAgent:            targetAgent,
 		TargetProfile:          targetProfile,
-		HasSegmentIndex:        false,
 	}
 	if st.FullHist && st.TurnIndex >= 0 {
-		req.HasSegmentTurn = true
-		req.SegmentUserTurn = uint32(st.TurnIndex)
+		turn := uint32(st.TurnIndex)
+		req.SegmentUserTurn = &turn
 	}
 	promptFallback := st.PromptText
 	st.Err.Set("")

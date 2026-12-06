@@ -383,7 +383,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	// Resolve target segment index (defaulting to latest segment when unspecified).
 	totalSegments := len(saved.Segments) + 1
 	targetSegIdx := len(saved.Segments)
-	if req.GetHasSegmentIndex() {
+	if req.SegmentIndex != nil {
 		targetSegIdx = int(req.GetSegmentIndex())
 		if targetSegIdx < 0 || targetSegIdx >= totalSegments {
 			return nil, &protocol.CodedError{
@@ -440,7 +440,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	}
 
 	var resolvedTurn int
-	if req.GetHasSegmentTurn() {
+	if req.SegmentUserTurn != nil {
 		turnIdx := int(req.GetSegmentUserTurn())
 		if turnIdx < 0 || turnIdx >= len(userMsgIndices) {
 			return nil, &protocol.CodedError{

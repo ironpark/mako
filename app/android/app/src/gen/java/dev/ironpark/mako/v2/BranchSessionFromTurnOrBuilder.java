@@ -37,7 +37,8 @@ public interface BranchSessionFromTurnOrBuilder extends
   /**
    * <pre>
    * expected_conversation_id verifies the target segment's conversation ID on
-   * the owning node before branching.
+   * the owning node before branching. Required whenever the target segment has
+   * a non-empty conversation ID.
    * </pre>
    *
    * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -47,7 +48,8 @@ public interface BranchSessionFromTurnOrBuilder extends
   /**
    * <pre>
    * expected_conversation_id verifies the target segment's conversation ID on
-   * the owning node before branching.
+   * the owning node before branching. Required whenever the target segment has
+   * a non-empty conversation ID.
    * </pre>
    *
    * <code>string expected_conversation_id = 3 [json_name = "expectedConversationId"];</code>
@@ -58,11 +60,21 @@ public interface BranchSessionFromTurnOrBuilder extends
 
   /**
    * <pre>
-   * segment_index selects the 0-based handoff segment when has_segment_index is
-   * true; when has_segment_index is false, the latest (current) segment is used.
+   * segment_index selects the 0-based handoff segment when present; when unset,
+   * the latest (current) segment is used.
    * </pre>
    *
-   * <code>uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+   * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
+   * @return Whether the segmentIndex field is set.
+   */
+  boolean hasSegmentIndex();
+  /**
+   * <pre>
+   * segment_index selects the 0-based handoff segment when present; when unset,
+   * the latest (current) segment is used.
+   * </pre>
+   *
+   * <code>optional uint32 segment_index = 4 [json_name = "segmentIndex"];</code>
    * @return The segmentIndex.
    */
   int getSegmentIndex();
@@ -70,10 +82,22 @@ public interface BranchSessionFromTurnOrBuilder extends
   /**
    * <pre>
    * segment_user_turn is the 0-based user turn ordinal within the target
-   * segment when has_segment_turn is true.
+   * segment when present; when unset, a partial-history caller resolves by
+   * unique message_id / prompt_sha256.
    * </pre>
    *
-   * <code>uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+   * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
+   * @return Whether the segmentUserTurn field is set.
+   */
+  boolean hasSegmentUserTurn();
+  /**
+   * <pre>
+   * segment_user_turn is the 0-based user turn ordinal within the target
+   * segment when present; when unset, a partial-history caller resolves by
+   * unique message_id / prompt_sha256.
+   * </pre>
+   *
+   * <code>optional uint32 segment_user_turn = 5 [json_name = "segmentUserTurn"];</code>
    * @return The segmentUserTurn.
    */
   int getSegmentUserTurn();
@@ -161,26 +185,4 @@ public interface BranchSessionFromTurnOrBuilder extends
    */
   com.google.protobuf.ByteString
       getTargetProfileBytes();
-
-  /**
-   * <pre>
-   * has_segment_turn distinguishes an explicit segment_user_turn (including 0)
-   * from a partial-history caller resolving by unique message_id / prompt_sha256.
-   * </pre>
-   *
-   * <code>bool has_segment_turn = 10 [json_name = "hasSegmentTurn"];</code>
-   * @return The hasSegmentTurn.
-   */
-  boolean getHasSegmentTurn();
-
-  /**
-   * <pre>
-   * has_segment_index distinguishes an explicit segment_index (including 0)
-   * from defaulting to the latest (current) segment.
-   * </pre>
-   *
-   * <code>bool has_segment_index = 11 [json_name = "hasSegmentIndex"];</code>
-   * @return The hasSegmentIndex.
-   */
-  boolean getHasSegmentIndex();
 }

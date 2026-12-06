@@ -622,12 +622,10 @@ class Mesh(
             .setPromptSha256(promptSha256)
             .setTargetAgent(targetAgent)
             .setTargetProfile(targetProfile)
-            .setHasSegmentIndex(false)
         if (expectedConversationId.isNotEmpty()) {
             builder.setExpectedConversationId(expectedConversationId)
         }
         if (fullHistory && userTurnIndex >= 0) {
-            builder.setHasSegmentTurn(true)
             builder.setSegmentUserTurn(userTurnIndex)
         }
         val res = daemon.branchSessionFromTurn(builder.build())
