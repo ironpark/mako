@@ -63,6 +63,7 @@ internal data class RewindTarget(
     val message: ChatMessage,
     val userTurnIndex: Int,
     val fullHistory: Boolean = false,
+    val expectedConversationId: String = "",
 )
 
 /**
@@ -115,7 +116,8 @@ internal fun findTurnCheckpointKey(
     userTurnIndex: Int,
     checkpoints: List<CodeCheckpoint>,
 ): String {
-    val keys = messages.filter { it.role == "user" }.map { checkpointPromptKey(it.text) }
+    val lastHandoff = messages.indexOfLast { it.role == "handoff" }
+    val keys = messages.drop(lastHandoff + 1).filter { it.role == "user" }.map { checkpointPromptKey(it.text) }
     if (userTurnIndex !in keys.indices) return ""
     val targetKey = keys[userTurnIndex]
     if (targetKey.isEmpty()) return ""
@@ -145,6 +147,7 @@ internal fun RewindSessionDialog(
     onDismiss: () -> Unit,
     onForked: (SessionInfo) -> Unit,
     onCodeRestored: (String) -> Unit,
+    onCodeRestoreError: (String) -> Unit = {},
 ) {
     val canCode = remember(session.nodeId, session.branch, session.project) {
         session.branch.isNotEmpty() && session.project.isNotEmpty() && mesh.supportsCodeCheckpoints(session.nodeId)
@@ -313,19 +316,26 @@ internal fun RewindSessionDialog(
                         busy = true
                         act {
                             try {
-                                val expectedConv = if (supportsProviderParity) session.conversationId else ""
+                                val expectedConv = if (supportsProviderParity) target.expectedConversationId else ""
+                                val convTurnIndex = if (target.fullHistory) target.userTurnIndex else -1
                                 // Rewind the conversation FIRST so a rejected conversation RPC
                                 // never leaves working-tree files restored out of sync.
                                 val forked = mesh.rewindSession(
                                     session,
                                     target.message.id,
-                                    target.userTurnIndex,
+                                    convTurnIndex,
                                     expectedConversationId = expectedConv,
                                 )
                                 if (selectedCheckpoint != null) {
-                                    val res = mesh.restoreCheckpoint(session, selectedCheckpoint.commit)
-                                    val safety = parseSafetySnapshotCommit(res.output)
-                                    onCodeRestored(safety.ifEmpty { selectedCheckpoint.commit.take(8) })
+                                    try {
+                                        val res = mesh.restoreCheckpoint(session, selectedCheckpoint.commit)
+                                        val safety = parseSafetySnapshotCommit(res.output)
+                                        onCodeRestored(safety.ifEmpty { selectedCheckpoint.commit.take(8) })
+                                    } catch (e: CancellationException) {
+                                        throw e
+                                    } catch (e: Exception) {
+                                        onCodeRestoreError(e.message ?: e.toString())
+                                    }
                                 }
                                 onDismiss()
                                 onForked(forked)

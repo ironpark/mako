@@ -65,11 +65,18 @@ const val CAP_ANSWER_KEYS = 8
 /** CapSideQuestion is the bit of SessionInfo.caps saying side questions (/btw) are answered natively. */
 const val CAP_SIDE_QUESTION = 16
 
+/** CapOMPRPC is the bit of SessionInfo.caps saying the session uses OMP's native RPC protocol. */
+const val CAP_OMP_RPC = 1 shl 7
+
 /** Dynamic per-session rewind & tip-fork capability bits (revision 77, bits 8..11). */
 const val CAP_REWIND = 1 shl 8
 const val CAP_REWIND_BY_MESSAGE_ID = 1 shl 9
 const val CAP_REWIND_FRESH = 1 shl 10
 const val CAP_FORK_TIP = 1 shl 11
+
+/** Reports whether the session uses OMP's native RPC control plane. */
+fun SessionInfo.isOmpRpc(): Boolean =
+    (caps and CAP_OMP_RPC) != 0 || agentProtocol == "omp-rpc"
 
 /**
  * Reports whether [msg] at [userTurnIndex] supports conversation rewind on this

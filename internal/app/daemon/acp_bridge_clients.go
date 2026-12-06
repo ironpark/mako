@@ -2,12 +2,14 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -1176,12 +1178,35 @@ func (d *Daemon) rewindACPSession(
 	if b == nil {
 		return "", "", "", false, fmt.Errorf("acp fork requires a running %q session", info.GetAgent())
 	}
-	if expectedConvID != "" && b.conversationID != "" && b.conversationID != expectedConvID {
+	if expectedConvID == "" {
+		return "", "", "", false, errors.New("acp fork: expected_conversation_id is required")
+	}
+	if b.conversationID != "" && b.conversationID != expectedConvID {
 		return "", "", "", false, fmt.Errorf("acp fork: conversation changed (expected %q, active %q)", expectedConvID, b.conversationID)
+	}
+	srcPath := cmp.Or(b.transcriptPath, saved.TranscriptPath)
+	if srcPath == "" {
+		return "", "", "", false, errors.New("acp fork: source transcript path is missing")
+	}
+	if _, err := os.Stat(srcPath); err != nil {
+		return "", "", "", false, fmt.Errorf("acp fork: source transcript unavailable: %w", err)
 	}
 	forkedACPID, err := b.forkSession(ctx)
 	if err != nil {
 		return "", "", "", false, err
+	}
+	// Capture a consistent byte-length boundary under transcriptMu right after
+	// forkSession completes so concurrent appendRecord writes cannot produce
+	// torn lines or leak post-fork turns into the cloned transcript.
+	b.transcriptMu.Lock()
+	fi, statErr := os.Stat(srcPath)
+	var snapSize int64
+	if statErr == nil {
+		snapSize = fi.Size()
+	}
+	b.transcriptMu.Unlock()
+	if statErr != nil {
+		return "", "", "", false, fmt.Errorf("acp fork: stat source transcript: %w", statErr)
 	}
 	makoDir, err := d.configDir()
 	if err != nil {
@@ -1193,13 +1218,10 @@ func (d *Daemon) rewindACPSession(
 	if err != nil {
 		return "", "", "", false, err
 	}
-	srcPath := cmp.Or(b.transcriptPath, saved.TranscriptPath)
-	if srcPath != "" {
-		if copyErr := copyACPTranscriptBody(srcPath, w); copyErr != nil {
-			_ = w.Close()
-			_ = os.Remove(dstPath)
-			return "", "", "", false, fmt.Errorf("acp fork: copy transcript: %w", copyErr)
-		}
+	if copyErr := copyACPTranscriptBody(srcPath, snapSize, w); copyErr != nil {
+		_ = w.Close()
+		_ = os.Remove(dstPath)
+		return "", "", "", false, fmt.Errorf("acp fork: copy transcript: %w", copyErr)
 	}
 	if closeErr := w.Close(); closeErr != nil {
 		_ = os.Remove(dstPath)
@@ -1208,18 +1230,34 @@ func (d *Daemon) rewindACPSession(
 	return convID, dstPath, forkedACPID, false, nil
 }
 
-func copyACPTranscriptBody(srcPath string, dst *acp.Writer) error {
+func copyACPTranscriptBody(srcPath string, limit int64, dst *acp.Writer) error {
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return err
 	}
 	defer f.Close()
-	sc := bufio.NewScanner(f)
+	var r io.Reader = f
+	if limit >= 0 {
+		r = io.LimitReader(f, limit)
+	}
+	sc := bufio.NewScanner(r)
 	sc.Buffer(make([]byte, 64<<10), 4<<20)
+	lineNum := 0
 	for sc.Scan() {
-		var rec acp.Record
-		if json.Unmarshal(sc.Bytes(), &rec) != nil || rec.Type == "header" || rec.Type == "" {
+		lineNum++
+		raw := bytes.TrimSpace(sc.Bytes())
+		if len(raw) == 0 {
 			continue
+		}
+		var rec acp.Record
+		if err := json.Unmarshal(raw, &rec); err != nil {
+			return fmt.Errorf("line %d: malformed transcript record: %w", lineNum, err)
+		}
+		if rec.Type == "header" {
+			continue
+		}
+		if rec.Type == "" {
+			return fmt.Errorf("line %d: transcript record missing type", lineNum)
 		}
 		if err := dst.Append(rec); err != nil {
 			return err

@@ -6,6 +6,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 	"time"
@@ -131,7 +132,7 @@ func TestRewindOfCodeNeedsMakodOverSSH(t *testing.T) {
 		t.Fatalf("direct SSH code rewind: %v %q", code, why)
 	}
 	msg := &protocol.ChatMessage{Role: "user", Text: "x"}
-	if canRewindTurn(ssh, msg, 0, true, code) {
+	if canRewindTurnAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), ssh, msg, 0, true, code) {
 		t.Fatal("rewind offered with nothing to rewind")
 	}
 	m.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
@@ -243,14 +244,19 @@ func TestRewindCapabilitiesParityAndTipFork(t *testing.T) {
 }
 
 func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
-	// Verify that on combined "Rewind conversation & code", RewindSession runs
-	// first and a rejected conversation RPC never calls GitOpRestoreCheckpoint.
-	tmpDir, err := os.MkdirTemp("/tmp", "mako-rw-*")
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket fake daemon test runs on unix")
+	}
+	// Verify that on combined "Rewind conversation & code", startCombinedRewind
+	// reserves Restoring, runs RewindSession first, releases Restoring on failure
+	// without calling GitOpRestoreCheckpoint, and runs GitOpRestoreCheckpoint when
+	// RewindSession succeeds. Also verify partial-history sends UserTurnIndex = -1.
+	tmpDir, err := os.MkdirTemp("", "mk-rw-")
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
-	sock := filepath.Join(tmpDir, "daemon.sock")
+	sock := filepath.Join(tmpDir, "d.sock")
 	ln, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
@@ -258,8 +264,10 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 	defer ln.Close()
 
 	var (
-		mu    sync.Mutex
-		calls []string
+		mu         sync.Mutex
+		calls      []string
+		rewindReqs []*protocol.RewindSession
+		failRewind = true
 	)
 	go func() {
 		for {
@@ -281,13 +289,22 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 							Node: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity},
 						})
 					case protocol.TypeRewindSession:
+						req, _ := protocol.Body[*protocol.RewindSession](env)
 						mu.Lock()
 						calls = append(calls, "rewind")
+						rewindReqs = append(rewindReqs, proto.CloneOf(req))
+						shouldFail := failRewind
 						mu.Unlock()
-						_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{
-							Code:    protocol.CodeNotTaken,
-							Message: "conversation changed",
-						})
+						if shouldFail {
+							_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{
+								Code:    protocol.CodeNotTaken,
+								Message: "conversation changed",
+							})
+						} else {
+							_ = s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
+								Id: "s-forked", NodeId: "self", Agent: "claude", ConversationId: "conv-2",
+							})
+						}
 					case protocol.TypeGitRun:
 						mu.Lock()
 						calls = append(calls, "git_run")
@@ -314,29 +331,54 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 	}
 	cp := gitops.CheckpointEntry{Key: "cp1", Kind: gitops.CheckpointTurn, Commit: "deadbeef"}
 
-	done := make(chan struct{})
+	posts := make(chan struct{}, 8)
 	m.post = func(fn func()) {
 		fn()
-		select {
-		case <-done:
-		default:
-			close(done)
-		}
+		posts <- struct{}{}
 	}
-	m.rewindSessionThen("s1", info, "m1", 1, "retry me", func() {
-		m.restoreCodeCheckpoint(info, cp, nil)
-	})
+
+	// 1. RewindSession fails -> Restoring reserved then released, GitRun NEVER called.
+	m.startCombinedRewind("s1", info, "m1", -1, "retry me", cp)
+	if !ggui.Peek(m.Rewind.Restoring) {
+		t.Fatal("startCombinedRewind did not reserve Restoring immediately")
+	}
 	select {
-	case <-done:
+	case <-posts:
 	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for rewindSessionThen callback")
+		t.Fatal("timed out waiting for failed combined rewind callback")
+	}
+	if ggui.Peek(m.Rewind.Restoring) {
+		t.Fatal("Restoring was not released after RewindSession failed")
 	}
 
 	mu.Lock()
 	gotCalls := append([]string(nil), calls...)
+	gotReqs := append([]*protocol.RewindSession(nil), rewindReqs...)
+	failRewind = false
 	mu.Unlock()
 	if len(gotCalls) != 1 || gotCalls[0] != "rewind" {
 		t.Fatalf("RPC call sequence = %v, want [rewind] only (no git_run restore when rewind fails)", gotCalls)
 	}
-	_ = proto.CloneOf(info)
+	if len(gotReqs) != 1 || gotReqs[0].GetUserTurnIndex() != -1 || gotReqs[0].GetMessageId() != "m1" || gotReqs[0].GetExpectedConversationId() != "conv-1" {
+		t.Fatalf("unexpected RewindSession request: %+v", gotReqs[0])
+	}
+
+	// 2. RewindSession succeeds -> GitRun restore executes next and releases Restoring.
+	m.startCombinedRewind("s1", info, "m1", 1, "retry me", cp)
+	for i := range 2 {
+		select {
+		case <-posts:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for combined rewind callback %d", i+1)
+		}
+	}
+	if ggui.Peek(m.Rewind.Restoring) {
+		t.Fatal("Restoring was not released after combined rewind completed")
+	}
+	mu.Lock()
+	gotCalls = append([]string(nil), calls...)
+	mu.Unlock()
+	if len(gotCalls) != 3 || gotCalls[1] != "rewind" || gotCalls[2] != "git_run" {
+		t.Fatalf("RPC call sequence after success = %v, want [rewind rewind git_run]", gotCalls)
+	}
 }

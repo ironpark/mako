@@ -45,22 +45,31 @@ func (d *Daemon) deliverAgentMessages(peer *agentPeer) {
 				delivered = time.Now()
 				if err := d.projectAgents.messages.delivered(peer.id, batch[len(batch)-1].ID); err != nil {
 					d.log.Warn("agent messages: native delivery not recorded", "session", peer.id, "err", err)
+					poll = time.After(deliveryPoll)
+					break
 				}
 				continue
 			case DeliveryUncertain:
 				// Request left on the wire without an ack: never fall back to PTY
 				// and never auto-resend the same batch IDs to prevent duplicate prompts.
-				d.log.Warn("agent messages: native delivery uncertain; settling batch watermark without PTY fallback",
+				// Only advance the loop once the uncertain watermark is durably recorded.
+				d.log.Warn("agent messages: native delivery uncertain; recording uncertain watermark without PTY fallback",
 					"session", peer.id, "through", batch[len(batch)-1].ID, "err", err)
+				if recErr := d.projectAgents.messages.deliveredUncertain(peer.id, batch[len(batch)-1].ID); recErr != nil {
+					d.log.Warn("agent messages: uncertain watermark not recorded", "session", peer.id, "err", recErr)
+					poll = time.After(deliveryPoll)
+					break
+				}
 				delivered = time.Now()
-				if err := d.projectAgents.messages.delivered(peer.id, batch[len(batch)-1].ID); err != nil {
-					d.log.Warn("agent messages: uncertain watermark not recorded", "session", peer.id, "err", err)
+				if s, serr := d.projectCaller(peer); serr == nil {
+					s.PostNotice("Agent message delivery uncertain",
+						fmt.Sprintf("Message batch through #%d was sent but acknowledgment was lost; check the conversation before resending (%s)", batch[len(batch)-1].ID, err.Error()))
 				}
 				continue
 			case DeliveryUnsentError:
 				d.log.Warn("agent messages: native delivery failed before acceptance", "session", peer.id, "err", err)
 			}
-			if !d.projectAgents.hasCLIWaiter(peer.id) {
+			if (st == DeliveryUnsupported || st == DeliveryUnsentError) && !d.projectAgents.hasCLIWaiter(peer.id) {
 				if s, ok := d.readyForMessages(peer, delivered); ok {
 					batch := deliveryOf(inbox)
 					if err := s.Prompt(d.agentPrompt(batch)); err != nil {
@@ -74,7 +83,9 @@ func (d *Daemon) deliverAgentMessages(peer *agentPeer) {
 					}
 				}
 			}
-			poll = time.After(deliveryPoll)
+			if poll == nil {
+				poll = time.After(deliveryPoll)
+			}
 		}
 		select {
 		case <-changed:
@@ -83,12 +94,6 @@ func (d *Daemon) deliverAgentMessages(peer *agentPeer) {
 			return
 		}
 	}
-}
-
-// deliverNativeMessage reports whether batch was accepted natively.
-func (d *Daemon) deliverNativeMessage(peer *agentPeer, batch []agentMessage) bool {
-	st, _ := d.deliverNativeAgentMessages(peer, batch)
-	return st == DeliveryAccepted
 }
 
 // readyForMessages reports whether peer's agent has waited at its prompt a

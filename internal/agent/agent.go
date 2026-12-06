@@ -126,6 +126,11 @@ type SidecarInstaller interface {
 	EnsureSidecar(env map[string]string, binary string, args []string) error
 }
 
+// ErrDeliveryUncertain marks a native message delivery failure after request
+// bytes or a delivery subprocess already started, where the backend may have
+// accepted the message before the acknowledgment was lost or timed out.
+var ErrDeliveryUncertain = errors.New("delivery uncertain: prompt was sent but acknowledgment was lost; check the conversation before resending")
+
 // MessageDeliverer is an agent that can receive incoming messages natively
 // without typing into its PTY (for example, via agy's agentapi send-message).
 type MessageDeliverer interface {

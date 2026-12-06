@@ -587,7 +587,7 @@ func sendHostAction(ctx context.Context, dial func(context.Context) (hostActor, 
 			if res, err = c.SessionAction(ctx, req); err == nil {
 				return res, nil
 			}
-			if protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported) {
+			if protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported) || protocol.HasCode(err, protocol.CodeDeliveryUncertain) {
 				return nil, err
 			}
 		}

@@ -2,6 +2,7 @@ package helper
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,7 +28,10 @@ const (
 	sidecarUnauthBackoff = 200 * time.Millisecond
 )
 
-var errSidecarUnauthorized = errors.New("unauthorized sidecar subscription")
+var (
+	errSidecarUnauthorized      = errors.New("unauthorized sidecar subscription")
+	errSidecarDeliveryUncertain = errors.New("delivery uncertain after process start")
+)
 
 type sidecarDeliverFunc func(ctx context.Context, conversationID, title, text string, env map[string]string) error
 
@@ -170,6 +174,7 @@ func runAgySidecarOnce(socket string, deliver sidecarDeliverFunc) (progressed bo
 		ack := agentcli.SidecarAck{ID: frame.ID, OK: derr == nil}
 		if derr != nil {
 			ack.Error = derr.Error()
+			ack.Uncertain = errors.Is(derr, errSidecarDeliveryUncertain)
 		}
 		if err := enc.Encode(ack); err != nil {
 			return progressed, false, err
@@ -193,15 +198,31 @@ func deliverAgyMessage(ctx context.Context, conversationID, title, text string, 
 	}
 	args = append(args, conversationID, text)
 
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	tctx, cancel := context.WithTimeout(ctx, agyDeliverTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, bin, args...)
 	if len(env) > 0 {
 		cmd.Env = mergeEnv(os.Environ(), env)
 	}
-	out, err := safeexec.CombinedOutput(cmd)
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := safeexec.Start(cmd); err != nil {
+		return fmt.Errorf("agy agentapi send-message: %w", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		msg := strings.TrimSpace(out.String())
+		// Once the child process started, a timeout or cancellation means
+		// agentapi may already have accepted the message before it was killed.
+		if tctx.Err() != nil {
+			if msg != "" {
+				return fmt.Errorf("agy agentapi send-message: %w: %w: %s", errSidecarDeliveryUncertain, tctx.Err(), msg)
+			}
+			return fmt.Errorf("agy agentapi send-message: %w: %w", errSidecarDeliveryUncertain, tctx.Err())
+		}
 		if msg != "" {
 			return fmt.Errorf("agy agentapi send-message: %w: %s", err, msg)
 		}

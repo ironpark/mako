@@ -193,6 +193,11 @@ class SessionHostTest {
         attempt.onError(MakoException("session busy", MakoException.NOT_TAKEN))
         assertEquals(103L, attempt.seqFor("deploy now --dry-run"))
 
+        // DeliveryUncertain MUST NOT release the pending attempt so re-tapping
+        // the same text keeps the same client_seq and cannot submit twice.
+        attempt.onError(MakoException("ack lost", MakoException.DELIVERY_UNCERTAIN))
+        assertEquals(103L, attempt.seqFor("deploy now --dry-run"))
+
         // After success, sending identical text later allocates a fresh client_seq.
         attempt.onSuccess()
         assertEquals(104L, attempt.seqFor("deploy now --dry-run"))

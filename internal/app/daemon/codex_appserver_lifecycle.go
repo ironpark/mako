@@ -979,18 +979,6 @@ func (d *Daemon) deliverViaCodexBridge(ctx context.Context, sessionID, text stri
 	return st == DeliveryAccepted
 }
 
-func (d *Daemon) abortViaCodexBridge(ctx context.Context, s *session.Session) bool {
-	if s == nil {
-		return false
-	}
-	b := d.codexBridge(s.ID())
-	if b == nil {
-		return false
-	}
-	res := d.abortCodexTurn(ctx, s, b, codexAbortOptions{})
-	return res.HadActiveTurn
-}
-
 // abortCodexTurn requests graceful turn cancellation (`turn/interrupt`) and
 // waits up to the configured grace period for the turn to settle. If the turn
 // stays wedged past the grace period, it force-restarts the managed

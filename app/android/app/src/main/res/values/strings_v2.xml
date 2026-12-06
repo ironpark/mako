@@ -66,6 +66,7 @@
     <string name="rewind_safety_snapshot">Pre-restore safety snapshot</string>
     <string name="rewind_forked">Opened rewound session</string>
     <string name="rewind_code_restored">Code restored (safety snapshot %1$s)</string>
+    <string name="rewind_code_restore_failed">Session forked, but code restore failed: %1$s</string>
 
     <!-- Repository trust (rev 55) -->
     <string name="repo_trust_skipped_title">Worktree setup commands skipped</string>

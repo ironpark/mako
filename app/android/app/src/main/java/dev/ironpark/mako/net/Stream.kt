@@ -36,6 +36,13 @@ class MakoException(message: String, val code: String = "") : IOException(messag
          * changing anything (protocol.CodeNotTaken).
          */
         const val NOT_TAKEN = "not_taken"
+
+        /**
+         * The code of a SessionAction whose request left on the wire before
+         * acknowledgment was lost or timed out (protocol.CodeDeliveryUncertain).
+         * Callers must treat it as settled without resetting idempotency state.
+         */
+        const val DELIVERY_UNCERTAIN = "delivery_uncertain"
     }
 }
 

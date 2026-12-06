@@ -1106,7 +1106,7 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 			Input:       input,
 			ServiceTier: tier,
 		})
-		if startErr == nil {
+		if startErr == nil || errors.Is(startErr, appserver.ErrResponseDecode) {
 			b.mu.Lock()
 			if b.serviceTierOverride == tier {
 				b.serviceTierDirty = false
@@ -1131,7 +1131,7 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 		ClientUserMessageID: conversationUUID(),
 		Input:               input,
 	})
-	if err == nil {
+	if err == nil || errors.Is(err, appserver.ErrResponseDecode) {
 		return DeliveryAccepted, nil
 	}
 	if errors.Is(err, appserver.ErrResponseUncertain) {
@@ -1146,7 +1146,7 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 			params.ServiceTier = tier
 		}
 		res, startErr := client.TurnStart(tctx, params)
-		if startErr == nil {
+		if startErr == nil || errors.Is(startErr, appserver.ErrResponseDecode) {
 			b.mu.Lock()
 			if dirty && b.serviceTierOverride == tier {
 				b.serviceTierDirty = false

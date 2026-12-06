@@ -230,7 +230,10 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 func isSkillCommand(c *protocol.Command) bool { return strings.HasPrefix(c.GetName(), skillPrefix) }
 
 func isOMPRPCSession(s *protocol.SessionInfo) bool {
-	return s.GetAgent() == "omp" && s.GetAgentProtocol() == agentspec.ProtocolOMPRPC
+	if s == nil {
+		return false
+	}
+	return s.GetCaps()&protocol.CapOMPRPC != 0 || s.GetAgentProtocol() == agentspec.ProtocolOMPRPC
 }
 
 func isOMPStructuredSession(s *protocol.SessionInfo) bool {
@@ -249,16 +252,6 @@ func isOMPStructuredSession(s *protocol.SessionInfo) bool {
 
 func isRunningOMPStructuredSession(s *protocol.SessionInfo) bool {
 	return isOMPStructuredSession(s) && s.GetState() == protocol.StateRunning
-}
-
-// forcedSessionChatView reports whether a session's backend fixes it to a
-// single presentation (chat-only or terminal-only) rather than offering a
-// chat/terminal toggle.
-func forcedSessionChatView(s *protocol.SessionInfo) (chat, forced bool) {
-	if s == nil || s.GetAgent() != "omp" {
-		return false, false
-	}
-	return isOMPStructuredSession(s), true
 }
 
 // readCommands asks the session's node for its agent's commands, unless

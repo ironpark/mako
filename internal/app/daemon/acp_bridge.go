@@ -130,9 +130,32 @@ type acpConfigChoice struct {
 	values   []string
 }
 
+const (
+	acpPromptQueued int32 = iota
+	acpPromptDispatching
+	acpPromptCancelled
+)
+
+type acpDispatchResult struct {
+	status DeliveryStatus
+	err    error
+}
+
 type acpQueuedPrompt struct {
 	text               string
 	resolveAttachments bool
+	state              *atomic.Int32
+	dispatched         chan acpDispatchResult
+}
+
+func (q acpQueuedPrompt) finish(status DeliveryStatus, err error) {
+	if q.dispatched == nil {
+		return
+	}
+	select {
+	case q.dispatched <- acpDispatchResult{status: status, err: err}:
+	default:
+	}
 }
 
 // acpBridge owns a single Mako session's live ACP subprocess (v2 or v1),

@@ -324,7 +324,7 @@ func TestARewindKeepsTheSandboxOfTheSession(t *testing.T) {
 	// child is; rewound to before its first turn, it starts anew.
 	d.sessionMu.Lock()
 	d.saved["boxed"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "boxed", Agent: "claude", Profile: "open", Project: project},
+		Info:    &protocol.SessionInfo{Id: "boxed", Agent: "claude", Profile: "open", Project: project, ConversationId: "conv-boxed"},
 		Request: &protocol.OpenSession{Agent: "claude", Profile: "open", Project: project},
 		Sandbox: agentspec.SandboxWorkspace,
 	}

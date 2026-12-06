@@ -26,12 +26,39 @@ import (
 	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
-// ErrResponseUncertain is wrapped around errors from Call when the JSON-RPC
-// request frame was already written to the transport before the response was
-// lost (for example, context timeout or connection drop while awaiting reply).
+// ErrResponseUncertain marks errors from Call when the JSON-RPC request frame
+// was already written to the transport before the response was lost (for
+// example, context timeout or connection drop while awaiting reply).
 // Callers must not fall back to PTY typing or automatically retry on uncertain
 // delivery to prevent duplicate prompt submission.
 var ErrResponseUncertain = errors.New("codex app-server: request sent but response was not received")
+
+// ErrResponseDecode marks errors from Call when the JSON-RPC server returned a
+// successful result payload (confirming the request was accepted), but local
+// JSON unmarshaling into out failed. Prompt callers treat this as accepted so
+// they never retry or fall back to PTY typing.
+var ErrResponseDecode = errors.New("codex app-server: response accepted but failed to decode")
+
+// callStageError attaches a transport-stage sentinel to cause without altering
+// cause.Error() so non-prompt RPC error messages stay clean for users.
+type callStageError struct {
+	stage error
+	cause error
+}
+
+func (e *callStageError) Error() string {
+	if e.cause != nil {
+		return e.cause.Error()
+	}
+	return e.stage.Error()
+}
+
+func (e *callStageError) Unwrap() []error {
+	if e.cause != nil {
+		return []error{e.stage, e.cause}
+	}
+	return []error{e.stage}
+}
 
 // RPCError is a JSON-RPC 2.0 error returned by codex app-server.
 type RPCError struct {
@@ -808,17 +835,20 @@ func (c *AppServerClient) Call(ctx context.Context, method string, params, out a
 			if errors.As(resp.err, &rpcErr) {
 				return resp.err
 			}
-			return fmt.Errorf("%w: %w", ErrResponseUncertain, resp.err)
+			return &callStageError{stage: ErrResponseUncertain, cause: resp.err}
 		}
 		if out != nil && len(resp.result) > 0 {
 			if err := json.Unmarshal(resp.result, out); err != nil {
-				return fmt.Errorf("codex app-server decode %s: %w", method, err)
+				return &callStageError{
+					stage: ErrResponseDecode,
+					cause: fmt.Errorf("codex app-server decode %s: %w", method, err),
+				}
 			}
 		}
 		return nil
 	case <-ctx.Done():
 		c.dropPending(id)
-		return fmt.Errorf("%w: %w", ErrResponseUncertain, ctx.Err())
+		return &callStageError{stage: ErrResponseUncertain, cause: ctx.Err()}
 	}
 }
 

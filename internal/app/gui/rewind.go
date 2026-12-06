@@ -33,6 +33,7 @@ type rewindDialogState struct {
 	Info          *protocol.SessionInfo
 	MessageID     string
 	UserTurnIndex int
+	FullHistory   bool
 	PromptText    string
 	CanConv       bool
 	// Code says whether the session's code can be rewound; CodeNote, when
@@ -137,29 +138,40 @@ func (m *model) directSSH(node string) bool {
 	return directSSHIn(ggui.Peek(m.Nodes), node)
 }
 
-// codeRewind says whether a session's code can be rewound, and when it is
-// in a repository and cannot, why.
-func (m *model) codeRewind(info *protocol.SessionInfo) (bool, string) {
+// codeRewindIn says whether a session's code can be rewound given nodes, and
+// when it is in a repository and cannot, why.
+func (m *model) codeRewindIn(nodes []*protocol.Node, info *protocol.SessionInfo) (bool, string) {
 	switch {
 	case info.GetBranch() == "" || info.GetProject() == "":
 		return false, ""
-	case m.directSSH(info.GetNodeId()):
+	case directSSHIn(nodes, info.GetNodeId()):
 		return false, T("Code checkpoints need makod on this SSH host, so only the conversation can be rewound here.")
 	}
-	if n, ok := nodeIn(ggui.Peek(m.Nodes), info.GetNodeId()); ok && n.GetRevision() > 0 && n.GetRevision() < protocol.RevisionCodeCheckpoints {
+	if n, ok := nodeIn(nodes, info.GetNodeId()); ok && n.GetRevision() > 0 && n.GetRevision() < protocol.RevisionCodeCheckpoints {
 		return false, T("Code checkpoints need a newer makod on this node, so only the conversation can be rewound here.")
 	}
 	return true, ""
 }
 
+// codeRewind says whether a session's code can be rewound, and when it is
+// in a repository and cannot, why.
+func (m *model) codeRewind(info *protocol.SessionInfo) (bool, string) {
+	return m.codeRewindIn(ggui.Peek(m.Nodes), info)
+}
+
 func (m *model) openRewindDialog(id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, canConv bool) {
+	m.openRewindDialogAt(id, info, msg, turnRewind{UserTurnIndex: userTurnIndex, FullHistory: true}, canConv)
+}
+
+func (m *model) openRewindDialogAt(id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, at turnRewind, canConv bool) {
 	st := m.Rewind
 	st.gen++
 	gen := st.gen
 	st.SessionID = id
 	st.Info = info
 	st.MessageID = msg.GetId()
-	st.UserTurnIndex = userTurnIndex
+	st.UserTurnIndex = at.UserTurnIndex
+	st.FullHistory = at.FullHistory
 	st.PromptText = msg.GetText()
 	st.CanConv = canConv
 	code, note := m.codeRewind(info)
@@ -171,7 +183,7 @@ func (m *model) openRewindDialog(id string, info *protocol.SessionInfo, msg *pro
 	for _, p := range ggui.Peek(state.pending) {
 		sent = append(sent, p.Text)
 	}
-	st.Turn, _ = userTurnPrompt(messages, sent, userTurnIndex)
+	st.Turn, _ = userTurnPrompt(messages, sent, at.UserTurnIndex)
 	for _, msg := range messages {
 		if msg.GetRole() == "user" {
 			st.Texts[gitops.PromptKey(msg.GetText())] = msg.GetText()
@@ -232,9 +244,14 @@ func (m *model) closeRewindDialog() {
 // them, reads the open diffs again, and runs after once it has.
 func (m *model) restoreCodeCheckpoint(info *protocol.SessionInfo, cp gitops.CheckpointEntry, after func()) {
 	if ggui.Peek(m.Rewind.Restoring) {
+		m.toaster.Push(ui.Toast(T("Could not restore code checkpoint"), T("Another code restore is already in progress.")).Destructive())
 		return
 	}
 	m.Rewind.Restoring.Set(true)
+	m.restoreCodeCheckpointReserved(info, cp, after)
+}
+
+func (m *model) restoreCodeCheckpointReserved(info *protocol.SessionInfo, cp gitops.CheckpointEntry, after func()) {
 	req := &protocol.GitRun{
 		NodeId: m.remoteID(info.GetNodeId()),
 		Root:   info.GetProject(),
@@ -260,6 +277,22 @@ func (m *model) restoreCodeCheckpoint(info *protocol.SessionInfo, cp gitops.Chec
 		if after != nil {
 			after()
 		}
+	})
+}
+
+// startCombinedRewind reserves m.Rewind.Restoring before launching RewindSession
+// so a concurrent code restore cannot cause the post-fork restore to be silently
+// skipped. If RewindSession fails, the reservation is released and no files change.
+func (m *model) startCombinedRewind(sid string, info *protocol.SessionInfo, msgID string, convTurnIdx int, prompt string, cp gitops.CheckpointEntry) {
+	if ggui.Peek(m.Rewind.Restoring) {
+		m.toaster.Push(ui.Toast(T("Could not restore code checkpoint"), T("Another code restore is already in progress.")).Destructive())
+		return
+	}
+	m.Rewind.Restoring.Set(true)
+	m.rewindSessionThen(sid, info, msgID, convTurnIdx, prompt, func() {
+		m.restoreCodeCheckpointReserved(info, cp, nil)
+	}, func() {
+		m.Rewind.Restoring.Set(false)
 	})
 }
 
@@ -362,22 +395,25 @@ func rewindDialog(m *model) ggui.Widget {
 		}
 
 		hasCP := selected.Commit != "" && !restoring
-		info, sid, msgID, turnIdx, prompt := st.Info, st.SessionID, st.MessageID, st.UserTurnIndex, st.PromptText
+		info, sid, msgID, turnIdx, fullHistory, prompt := st.Info, st.SessionID, st.MessageID, st.UserTurnIndex, st.FullHistory, st.PromptText
+		convTurnIdx := turnIdx
+		if !fullHistory {
+			convTurnIdx = -1
+		}
 		var buttons []ggui.Widget
 		if st.CanConv && hasCP {
 			buttons = append(buttons, ui.Button(T("Rewind conversation & code"), func() {
 				m.closeRewindDialog()
-				// Rewind the conversation FIRST so a rejected conversation RPC
-				// never leaves working-tree files restored out of sync.
-				m.rewindSessionThen(sid, info, msgID, turnIdx, prompt, func() {
-					m.restoreCodeCheckpoint(info, selected, nil)
-				})
+				// Reserve Restoring and rewind the conversation FIRST so a
+				// rejected conversation RPC never changes files and a successful
+				// fork never silently skips restoring the chosen checkpoint.
+				m.startCombinedRewind(sid, info, msgID, convTurnIdx, prompt, selected)
 			}))
 		}
 		if st.CanConv {
 			btn := ui.Button(T("Conversation only"), func() {
 				m.closeRewindDialog()
-				m.rewindSession(sid, info, msgID, turnIdx, prompt)
+				m.rewindSession(sid, info, msgID, convTurnIdx, prompt)
 			})
 			if hasCP {
 				btn = btn.Outline()

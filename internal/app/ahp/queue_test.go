@@ -1198,3 +1198,18 @@ func serveFakeSubscribeConn(conn net.Conn, subs chan<- *protocol.SubscribeSessio
 		return
 	}
 }
+
+func TestIsSettledErrorHandlesDeliveryUncertainAndTransientErrors(t *testing.T) {
+	if !isSettledError(&protocol.CodedError{Code: protocol.CodeDeliveryUncertain, Message: "ack lost"}) {
+		t.Fatal("CodeDeliveryUncertain must be treated as settled (no auto-retry)")
+	}
+	if !isSettledError(&protocol.CodedError{Code: protocol.CodeNotTaken, Message: "refused"}) {
+		t.Fatal("CodeNotTaken must be treated as settled")
+	}
+	if !isSettledError(&protocol.CodedError{Code: protocol.CodeUnsupported, Message: "unsupported"}) {
+		t.Fatal("CodeUnsupported must be treated as settled")
+	}
+	if isSettledError(errors.New("acp prompt queue is full")) {
+		t.Fatal("uncoded transient error must remain retryable")
+	}
+}

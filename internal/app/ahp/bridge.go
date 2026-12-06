@@ -644,7 +644,9 @@ func (b *Bridge) retryWait() time.Duration {
 }
 
 func isSettledError(err error) bool {
-	return protocol.HasCode(err, protocol.CodeNotTaken) || protocol.HasCode(err, protocol.CodeUnsupported)
+	return protocol.HasCode(err, protocol.CodeNotTaken) ||
+		protocol.HasCode(err, protocol.CodeUnsupported) ||
+		protocol.HasCode(err, protocol.CodeDeliveryUncertain)
 }
 
 func (b *Bridge) doAction(ctx context.Context, req *protocol.SessionAction) (*protocol.SessionActionResult, error) {

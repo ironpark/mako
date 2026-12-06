@@ -456,15 +456,22 @@ func TestDaemonDirectDriverImports(t *testing.T) {
 	}
 	for _, goos := range []string{"darwin", "linux", "windows"} {
 		t.Run(goos, func(t *testing.T) {
-			cmd := exec.Command("go", "list", "-f", "{{join .Imports \"\\n\"}}", "github.com/ironpark/mako/internal/app/daemon")
+			cmd := exec.Command("go", "list", "-f", "{{.ImportPath}} {{join .Imports \" \"}}", "github.com/ironpark/mako/internal/app/daemon/...")
 			cmd.Env = append(os.Environ(), "GOOS="+goos)
 			out, err := cmd.CombinedOutput()
 			if err != nil {
-				t.Fatalf("GOOS=%s go list internal/app/daemon: %v\n%s", goos, err, out)
+				t.Fatalf("GOOS=%s go list internal/app/daemon/...: %v\n%s", goos, err, out)
 			}
-			for imp := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-				if forbidden[imp] {
-					t.Errorf("GOOS=%s: internal/app/daemon directly imports concrete driver %q; use internal/agent capability interfaces via registry or codex/appserver", goos, imp)
+			for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) < 2 {
+					continue
+				}
+				pkg := fields[0]
+				for _, imp := range fields[1:] {
+					if forbidden[imp] {
+						t.Errorf("GOOS=%s: %s directly imports concrete driver %q; use internal/agent capability interfaces via registry or codex/appserver", goos, pkg, imp)
+					}
 				}
 			}
 		})
@@ -502,7 +509,6 @@ func TestRuntimeProviderSwitchAllowlist(t *testing.T) {
 		"internal/app/daemon/migrate/config.go":      true,
 		"internal/app/daemon/migrate/migrate.go":     true,
 		"internal/app/daemon/migrate/sessions.go":    true,
-		"internal/app/daemon/omp_rpc_tree.go":        true,
 		"internal/app/daemon/promote.go":             true,
 		"internal/app/daemon/reattach.go":            true,
 		"internal/app/daemon/saved_sessions.go":      true,
@@ -581,6 +587,16 @@ func TestRuntimeProviderSwitchAllowlist(t *testing.T) {
 						if p, ok := isProviderLiteral(expr); ok {
 							pos := fset.Position(expr.Pos())
 							t.Errorf("%s:%d: forbidden provider string switch case (%q); dispatch via capabilities/interfaces instead", rel, pos.Line, p)
+						}
+					}
+				case *ast.CallExpr:
+					sel, ok := node.Fun.(*ast.SelectorExpr)
+					if ok && sel.Sel.Name == "EqualFold" && len(node.Args) == 2 {
+						for _, arg := range node.Args {
+							if p, ok := isProviderLiteral(arg); ok {
+								pos := fset.Position(arg.Pos())
+								t.Errorf("%s:%d: forbidden provider strings.EqualFold comparison (%q); dispatch via capabilities/interfaces instead", rel, pos.Line, p)
+							}
 						}
 					}
 				}

@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 )
 
@@ -25,11 +27,6 @@ type agySidecarClient struct {
 	closed chan struct{} // closed once reader loop finishes
 	ackMu  sync.Mutex
 	acks   map[uint64]chan sidecarAck
-}
-
-func (c *agySidecarClient) deliver(ctx context.Context, push sidecarPush) error {
-	_, err := c.deliverStatus(ctx, push)
-	return err
 }
 
 func (c *agySidecarClient) deliverStatus(ctx context.Context, push sidecarPush) (DeliveryStatus, error) {
@@ -82,10 +79,14 @@ func (c *agySidecarClient) deliverStatus(ctx context.Context, push sidecarPush) 
 	select {
 	case ack := <-ackCh:
 		if !ack.OK {
-			if ack.Error != "" {
-				return DeliveryUnsentError, errors.New(ack.Error)
+			msg := ack.Error
+			if msg == "" {
+				msg = "sidecar delivery failed"
 			}
-			return DeliveryUnsentError, errors.New("sidecar delivery failed")
+			if ack.Uncertain {
+				return DeliveryUncertain, fmt.Errorf("%w: %s", agent.ErrDeliveryUncertain, msg)
+			}
+			return DeliveryUnsentError, errors.New(msg)
 		}
 		return DeliveryAccepted, nil
 	case <-c.closed:
@@ -170,9 +171,4 @@ func (d *Daemon) deliverViaAgySidecarStatus(ctx context.Context, push sidecarPus
 	d.projectAgents.mu.Unlock()
 	_ = client.conn.Close()
 	return st, err
-}
-
-func (d *Daemon) deliverViaAgySidecar(ctx context.Context, push sidecarPush) bool {
-	st, _ := d.deliverViaAgySidecarStatus(ctx, push)
-	return st == DeliveryAccepted
 }

@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"reflect"
 	"strconv"
 	"strings"
@@ -12,10 +13,13 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/ompview"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 type ompWorkSubmit func(op string, input any, applied func())
+type ompWorkGoalSubmit func(action, goalID string)
 
 func ompWorkGoalButton(m *model, id, goalID, op, glyph, label string) ggui.Widget {
 	button := ui.ButtonWith(icon(glyph).Size(13).Color(skin.Muted), func() {
@@ -112,6 +116,50 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 		})
 	}
 
+	submitGoal := func(action, goalID string) {
+		if ggui.Peek(pending) != "" {
+			return
+		}
+		s, ok := m.session(id)
+		if !ok {
+			return
+		}
+		if !nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s.GetNodeId(), protocol.RevisionProviderParity) {
+			legacyOp := "drop_goal"
+			switch action {
+			case protocol.GoalActionPause:
+				legacyOp = "pause_goal"
+			case protocol.GoalActionResume:
+				legacyOp = "resume_goal"
+			}
+			submit(legacyOp, ompview.WorkGoalTarget{ID: goalID}, nil)
+			return
+		}
+		errText.Set("")
+		pending.Set(action)
+		req := &protocol.GoalAction{
+			NodeId:         m.remoteID(s.GetNodeId()),
+			SessionId:      id,
+			Action:         action,
+			TargetRevision: goalID,
+		}
+		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
+			return c.GoalAction(ctx, req)
+		}, func(updated *protocol.SessionInfo, err error) {
+			if disposed || !ggui.Peek(open) {
+				return
+			}
+			pending.Set("")
+			if err != nil {
+				errText.Set(err.Error())
+			} else {
+				m.editSession(id, func(cur *protocol.SessionInfo) { cur.Goal = updated.GetGoal() })
+				m.link.pollNow()
+			}
+			refresh(true)
+		})
+	}
+
 	settings := ompWorkSettings(snapshot, status, pending, busy, compacted, submit)
 	gotState := ggui.Map(snapshot, func(v ompview.WorkSnapshot) bool { return v.Revision != 0 })
 	lanes := ggui.View(gotState, func(loaded bool) ggui.Widget {
@@ -119,7 +167,7 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 			return widget.Row(ui.Spinner().Size(14), muted(widget.Text(T("Loading work controls…")))).Gap(8).Align(widget.AlignCenter)
 		}
 		return widget.Column(
-			ompWorkGoalCard(snapshot, busy, errText, submit),
+			ompWorkGoalCard(snapshot, busy, errText, submit, submitGoal),
 			ompWorkTodoCard(snapshot, busy, submit),
 		).Gap(18).Stretch()
 	})
@@ -217,30 +265,29 @@ func ompWorkCacheLabel(mode omprpc.CacheWarmingMode) string {
 	}
 }
 
-func ompWorkGoalCard(snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Readable[bool], errText *ggui.StateValue[string], submit ompWorkSubmit) ggui.Widget {
+func ompWorkGoalCard(snapshot ggui.Readable[ompview.WorkSnapshot], busy ggui.Readable[bool], errText *ggui.StateValue[string], submit ompWorkSubmit, submitGoal ompWorkGoalSubmit) ggui.Widget {
 	objective, budget := ggui.State(""), ggui.State("")
 	return ggui.View(snapshot, func(state ompview.WorkSnapshot) ggui.Widget {
 		title := widget.Text(T("Goal")).Weight(ggui.WeightMedium)
 		if g := state.Goal; g != nil {
 			label := T("Active")
 			var controls []ggui.Widget
-			target := ompview.WorkGoalTarget{ID: g.ID}
+			goalID := g.ID
 			switch g.Status {
-			case omprpc.GoalStatusActive, omprpc.GoalStatusBudgetLimited:
-				if g.Status == omprpc.GoalStatusBudgetLimited {
-					label = T("Budget limited")
-				}
-				controls = append(controls, ui.Button(T("Pause goal"), func() { submit("pause_goal", target, nil) }).Outline().BindDisabled(busy))
+			case omprpc.GoalStatusActive:
+				controls = append(controls, ui.Button(T("Pause goal"), func() { submitGoal(protocol.GoalActionPause, goalID) }).Outline().BindDisabled(busy))
+			case omprpc.GoalStatusBudgetLimited:
+				label = T("Budget limited")
 			case omprpc.GoalStatusPaused:
 				label = T("Paused")
-				controls = append(controls, ui.Button(T("Resume goal"), func() { submit("resume_goal", target, nil) }).Outline().BindDisabled(busy))
+				controls = append(controls, ui.Button(T("Resume goal"), func() { submitGoal(protocol.GoalActionResume, goalID) }).Outline().BindDisabled(busy))
 			case omprpc.GoalStatusComplete:
 				label = T("Completed")
 			case omprpc.GoalStatusDropped:
 				label = T("Dropped")
 			}
 			if g.Status != omprpc.GoalStatusComplete && g.Status != omprpc.GoalStatusDropped {
-				controls = append(controls, ui.Button(T("Drop goal"), func() { submit("drop_goal", target, nil) }).Ghost().BindDisabled(busy))
+				controls = append(controls, ui.Button(T("Drop goal"), func() { submitGoal(protocol.GoalActionDrop, goalID) }).Ghost().BindDisabled(busy))
 			}
 			usage := Tf("%d tokens used", g.TokensUsed)
 			if g.TokenBudget != nil {

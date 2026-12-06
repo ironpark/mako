@@ -1036,31 +1036,42 @@ func (h *sessionHost) deliver(ctx context.Context, s *session.Session) {
 	}
 	h.mu.Unlock()
 	err := h.d.sendToSession(ctx, s, first.item.GetText(), first.keys)
+	var noticeTitle, noticeBody string
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.shut || len(h.queue) == 0 || h.queue[0].item != first.item {
+		h.mu.Unlock()
 		return
 	}
 	if err != nil {
 		if errors.Is(err, ErrDeliveryUncertain) {
 			// Delivery left on the wire without an ack: settle the queued item
-			// immediately without retrying so the prompt is never submitted twice.
+			// immediately without retrying so the prompt is never submitted twice,
+			// and publish a terminal notice so front-ends do not see it vanish silently.
 			h.d.log.Warn("session host: queued prompt delivery uncertain; settling without retry", "session", h.id, "queued", first.item.GetId(), "err", err)
 			h.delivered = time.Now()
 			h.failed = 0
 			h.queue = h.queue[1:]
 			h.queueChangedLocked(nil)
+			noticeTitle = "Queued prompt delivery uncertain"
+			noticeBody = fmt.Sprintf("Queued prompt %s was sent but acknowledgment was lost; check the conversation before resending (%s)", first.item.GetId(), err.Error())
+			h.mu.Unlock()
+			s.PostNotice(noticeTitle, noticeBody)
 			return
 		}
 		h.failed++
 		h.d.log.Warn("session host: queued prompt not typed", "session", h.id, "tries", h.failed, "err", err)
 		if h.failed < hostDeliverTries {
+			h.mu.Unlock()
 			return
 		}
 		h.d.log.Warn("session host: queued prompt given up", "session", h.id, "queued", first.item.GetId())
 		h.queue = h.queue[1:]
 		h.failed = 0
 		h.queueChangedLocked(nil)
+		noticeTitle = "Queued prompt failed"
+		noticeBody = fmt.Sprintf("Queued prompt %s could not be delivered after %d attempts (%s)", first.item.GetId(), hostDeliverTries, err.Error())
+		h.mu.Unlock()
+		s.PostNotice(noticeTitle, noticeBody)
 		return
 	}
 	h.delivered = time.Now()
@@ -1068,6 +1079,7 @@ func (h *sessionHost) deliver(ctx context.Context, s *session.Session) {
 	h.queue = h.queue[1:]
 	h.queueChangedLocked(first.item.GetOrigin())
 	h.emitLocked(first.item.GetOrigin(), &protocol.HostEvent{Body: &protocol.HostEvent_Prompt{Prompt: &protocol.HostPrompt{Text: first.item.GetText(), QueuedId: first.item.GetId()}}})
+	h.mu.Unlock()
 }
 
 // deliverable reports whether the agent of s is ready for the first queued
@@ -1460,6 +1472,13 @@ func (d *Daemon) handleSessionAction(ctx context.Context, stream *transport.Stre
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionActionResult, func(r *protocol.SessionAction) (*protocol.SessionActionResult, error) {
 		res, err := d.sessionAction(ctx, r, fromPeer)
 		if err != nil {
+			var coded *protocol.CodedError
+			if errors.As(err, &coded) {
+				return nil, coded
+			}
+			if errors.Is(err, errDeliveryTransient) {
+				return nil, err
+			}
 			return nil, &protocol.CodedError{Code: protocol.CodeNotTaken, Message: err.Error()}
 		}
 		return res, nil

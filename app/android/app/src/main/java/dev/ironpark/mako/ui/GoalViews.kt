@@ -52,6 +52,10 @@ internal const val GOAL_ACTION_DROP = "drop"
 internal fun GoalStatus?.isActiveGoal(): Boolean =
     this != null && status == GOAL_STATUS_ACTIVE && text.isNotBlank()
 
+/** Whether [GoalStatus] is currently budget-limited (pause is unavailable). */
+internal fun GoalStatus?.isBudgetLimited(): Boolean =
+    this != null && (providerStatus == "budgetLimited" || providerStatus == "budget-limited")
+
 @Composable
 internal fun goalStatusLabel(providerStatus: String): String {
     val base = stringResource(R.string.goal_label)
@@ -121,7 +125,7 @@ internal fun GoalBanner(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (onPauseResume != null && goal.canPause) {
+            if (onPauseResume != null && !goal.isBudgetLimited()) {
                 val paused = goal.providerStatus == "paused"
                 IconButton(onClick = onPauseResume, modifier = Modifier.size(34.dp)) {
                     Icon(
@@ -132,7 +136,7 @@ internal fun GoalBanner(
                     )
                 }
             }
-            if (onDrop != null && goal.canDrop) {
+            if (onDrop != null) {
                 IconButton(onClick = onDrop, modifier = Modifier.size(34.dp)) {
                     Icon(
                         Icons.Outlined.Close,

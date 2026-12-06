@@ -459,6 +459,21 @@ func (m *agentMessages) pending(id string) ([]agentMessage, <-chan struct{}) {
 // delivered takes the messages through, typed into id's terminal, out of
 // its inbox: the agent has them as a prompt and need not read them.
 func (m *agentMessages) delivered(id string, through uint64) error {
+	return m.settle(id, through, "delivered")
+}
+
+// deliveredUncertain takes messages through out of id's inbox after request
+// bytes left on the wire without an acknowledgment, recording them distinctly
+// as "uncertain" in history rather than "delivered" so they are neither
+// auto-retried nor misreported as confirmed delivered.
+func (m *agentMessages) deliveredUncertain(id string, through uint64) error {
+	if err := m.settle(id, through, "uncertain"); err != nil {
+		return err
+	}
+	return m.flush()
+}
+
+func (m *agentMessages) settle(id string, through uint64, state string) error {
 	return m.mutate(func() (messageFile, bool, error) {
 		next := m.copyLocked()
 		var kept []agentMessage
@@ -473,7 +488,7 @@ func (m *agentMessages) delivered(id string, through uint64) error {
 		next.Inboxes[id] = kept
 		for i := range next.History {
 			if next.History[i].Message.To == id && next.History[i].Message.ID <= through && next.History[i].State == "pending" {
-				next.History[i].State = "delivered"
+				next.History[i].State = state
 			}
 		}
 		return next, true, nil

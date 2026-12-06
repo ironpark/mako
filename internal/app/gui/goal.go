@@ -62,14 +62,14 @@ func goalBanner(m *model, id string) ggui.Widget {
 			}
 		} else if m.ompRPCControls(id) {
 			// Legacy <77 peer fallback via ompAction.
-			label, op, glyph := T("Pause goal"), "pause_goal", "pause"
-			if g.GetProviderStatus() == "paused" {
-				label, op, glyph = T("Resume goal"), "resume_goal", "play"
+			if g.GetProviderStatus() != "budgetLimited" && g.GetProviderStatus() != "budget-limited" {
+				label, op, glyph := T("Pause goal"), "pause_goal", "pause"
+				if g.GetProviderStatus() == "paused" {
+					label, op, glyph = T("Resume goal"), "resume_goal", "play"
+				}
+				items = append(items, ompWorkGoalButton(m, id, g.GetSourceRevision(), op, glyph, label))
 			}
-			items = append(items,
-				ompWorkGoalButton(m, id, g.GetSourceRevision(), op, glyph, label),
-				ompWorkGoalButton(m, id, g.GetSourceRevision(), "drop_goal", "x", T("Drop goal")),
-			)
+			items = append(items, ompWorkGoalButton(m, id, g.GetSourceRevision(), "drop_goal", "x", T("Drop goal")))
 		} else {
 			if g.GetCanEdit() {
 				items = append(items, ui.Tooltip(
@@ -162,7 +162,11 @@ func (m *model) submitGoal() {
 
 // clearGoal clears the active goal of session id.
 func (m *model) clearGoal(id string) {
-	m.runGoalAction(id, protocol.GoalActionClear, "")
+	rev := ""
+	if s, ok := m.session(id); ok && nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s.GetNodeId(), protocol.RevisionProviderParity) {
+		rev = s.GetGoal().GetSourceRevision()
+	}
+	m.runGoalAction(id, protocol.GoalActionClear, rev)
 }
 
 // runGoalAction executes a non-objective GoalAction ("clear", "pause", "resume",

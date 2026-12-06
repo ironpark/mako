@@ -36,8 +36,12 @@ func (*Agent) ForkTranscriptBefore(srcPath, targetUUID string, userTurnIndex int
 //
 // targetUUID is matched against record uuid (or a queued_command attachment's
 // source_uuid for steered messages, in which case the fork keeps records up to
-// and including the attachment's parentUuid). When targetUUID is empty or not
-// found, userTurnIndex (0-based visible user message index) is used.
+// and including the attachment's parentUuid). When targetUUID is non-empty it is
+// authoritative: if it is not found in the transcript, ForkTranscriptBefore
+// returns an explicit error instead of falling back to userTurnIndex (which on
+// a paginated chat window is page-local and would fork the wrong earlier turn).
+// When targetUUID is empty, userTurnIndex (0-based visible user message index)
+// is used.
 //
 // If the cut falls before any prior user/assistant turn exists, zeroTurns is
 // true and no file is written so the caller can open a fresh session instead.
@@ -137,6 +141,9 @@ func findClaudeCutIndex(lines [][]byte, targetUUID string, userTurnIndex int) in
 				return i
 			}
 		}
+		// Authoritative message ID was requested but not found: never fall back
+		// to page-local userTurnIndex, which could rewind the wrong earlier turn.
+		return -1
 	}
 
 	// 3. Fallback: match by 0-based visible user message index using the same

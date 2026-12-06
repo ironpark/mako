@@ -1,3 +1,5 @@
+//go:build unix
+
 package daemon
 
 import (
@@ -293,16 +295,42 @@ func TestACPTipForkStaleConversationAndCopyFailure(t *testing.T) {
 		ExpectedConversationId: s.Info().GetConversationId(),
 	})
 	b.transcriptPath = origSrc
-	if err == nil || !strings.Contains(err.Error(), "copy transcript") {
-		t.Fatalf("expected copy transcript error when source transcript is missing, got %v", err)
+	if err == nil || !strings.Contains(err.Error(), "source transcript unavailable") {
+		t.Fatalf("expected source transcript unavailable error when missing, got %v", err)
+	}
+
+	// Empty expected_conversation_id must be rejected when fork_tip == true.
+	if _, err := d.rewindSession(t.Context(), &protocol.RewindSession{
+		SessionId: s.ID(),
+		ForkTip:   true,
+	}); err == nil || !strings.Contains(err.Error(), "expected_conversation_id") {
+		t.Fatalf("expected fork_tip missing expected_conversation_id rejection, got %v", err)
+	}
+
+	// Malformed transcript JSONL line must fail copyACPTranscriptBody instead of silently skipping.
+	badSrc := filepath.Join(dir, "malformed.acp.jsonl")
+	if err := os.WriteFile(badSrc, []byte("{not-json}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.transcriptPath = badSrc
+	_, err = d.rewindSession(t.Context(), &protocol.RewindSession{
+		SessionId:              s.ID(),
+		ForkTip:                true,
+		ExpectedConversationId: s.Info().GetConversationId(),
+	})
+	b.transcriptPath = origSrc
+	if err == nil || !strings.Contains(err.Error(), "copy transcript") || !strings.Contains(err.Error(), "malformed") {
+		t.Fatalf("expected copy transcript malformed error, got %v", err)
 	}
 }
 
 // TestDeliveryUncertainPreventsPTYFallbackAndHostRetries verifies:
-//  1. Codex app-server drop after request write returns DeliveryUncertain (ErrDeliveryUncertain + CodeNotTaken)
-//     and NEVER falls back to PTY typing.
-//  2. sessionHost.act remembers the settled uncertain error by client_seq so retries never double-submit.
-//  3. sessionHost.deliver settles queued prompts immediately on DeliveryUncertain without retrying.
+//  1. Codex app-server drop after request write returns DeliveryUncertain
+//     (ErrDeliveryUncertain + CodeDeliveryUncertain) and NEVER falls back to PTY typing.
+//  2. sessionHost.act remembers the settled uncertain error by client_seq so retries never double-submit,
+//     and handleSessionAction preserves CodeDeliveryUncertain over the wire.
+//  3. sessionHost.deliver settles queued prompts immediately on DeliveryUncertain without retrying
+//     and publishes a terminal notice on SessionInfo.
 func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("unix PTY test")
@@ -360,8 +388,11 @@ func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 	if !errors.Is(err, ErrDeliveryUncertain) {
 		t.Fatalf("sendToSession err = %v, want ErrDeliveryUncertain", err)
 	}
-	if !protocol.HasCode(err, protocol.CodeNotTaken) {
-		t.Fatalf("sendToSession err = %v, want protocol.CodeNotTaken for settled retry suppression", err)
+	if !protocol.HasCode(err, protocol.CodeDeliveryUncertain) {
+		t.Fatalf("sendToSession err = %v, want protocol.CodeDeliveryUncertain for settled retry suppression", err)
+	}
+	if protocol.HasCode(err, protocol.CodeNotTaken) {
+		t.Fatalf("sendToSession err must not carry CodeNotTaken (which restores draft as unsent): %v", err)
 	}
 	if rpcCalls.Load() != 1 {
 		t.Fatalf("rpcCalls = %d, want 1", rpcCalls.Load())
@@ -384,8 +415,8 @@ func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 		},
 	}, false, "")
 	actCancel()
-	if !errors.Is(err, ErrDeliveryUncertain) || !protocol.HasCode(err, protocol.CodeNotTaken) {
-		t.Fatalf("first host.act err = %v, want ErrDeliveryUncertain + CodeNotTaken", err)
+	if !errors.Is(err, ErrDeliveryUncertain) || !protocol.HasCode(err, protocol.CodeDeliveryUncertain) {
+		t.Fatalf("first host.act err = %v, want ErrDeliveryUncertain + CodeDeliveryUncertain", err)
 	}
 	if rpcCalls.Load() != 2 {
 		t.Fatalf("rpcCalls after first host.act = %d, want 2", rpcCalls.Load())
@@ -400,14 +431,30 @@ func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 			SendPrompt: &protocol.HostSendPrompt{Text: "idempotent prompt"},
 		},
 	}, false, "")
-	if !errors.Is(err2, ErrDeliveryUncertain) || !protocol.HasCode(err2, protocol.CodeNotTaken) {
-		t.Fatalf("replayed host.act err = %v, want settled ErrDeliveryUncertain + CodeNotTaken", err2)
+	if !errors.Is(err2, ErrDeliveryUncertain) || !protocol.HasCode(err2, protocol.CodeDeliveryUncertain) {
+		t.Fatalf("replayed host.act err = %v, want settled ErrDeliveryUncertain + CodeDeliveryUncertain", err2)
 	}
 	if rpcCalls.Load() != 2 {
 		t.Fatalf("replayed client_seq re-submitted RPC! rpcCalls = %d, want 2", rpcCalls.Load())
 	}
 
-	// 3. Queued delivery settles immediately on DeliveryUncertain without retrying.
+	// Wire-level handleSessionAction must preserve CodeDeliveryUncertain (not overwrite with CodeNotTaken).
+	stopWire, wireCli := dialTestDaemon(t, d)
+	defer stopWire()
+	_, wireErr := wireCli.SessionAction(t.Context(), &protocol.SessionAction{
+		SessionId: s.ID(),
+		ClientId:  "ahp-client-1",
+		ClientSeq: 42,
+		Action: &protocol.SessionAction_SendPrompt{
+			SendPrompt: &protocol.HostSendPrompt{Text: "idempotent prompt"},
+		},
+	})
+	if !protocol.HasCode(wireErr, protocol.CodeDeliveryUncertain) {
+		t.Fatalf("wire SessionAction err = %v, want CodeDeliveryUncertain preserved", wireErr)
+	}
+
+	// 3. Queued delivery settles immediately on DeliveryUncertain without retrying
+	// and publishes a terminal notice on the session.
 	h.mu.Lock()
 	h.queue = []hostQueued{{
 		item: &protocol.HostQueued{Id: "q1", Text: "queued uncertain"},
@@ -416,19 +463,19 @@ func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 	h.delivered = time.Time{}
 	h.mu.Unlock()
 	s.SetStatus(protocol.AgentIdle)
-	// Deliver directly with short ctx timeout.
 	qCtx, qCancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
-	// Force deliverable window by calling sendToSession through deliver after settling AtPrompt.
-	// Since s has no driver Screen/Hooks, s.LastInput().IsZero() and initialPromptReady may gate deliver();
-	// verify via direct queue delivery with a settled timestamp.
 	h.deliver(qCtx, s)
 	qCancel()
-	// If deliverable ran, queue must be empty (0 retries) and failed == 0.
 	h.mu.Lock()
 	qLen, failed := len(h.queue), h.failed
 	h.mu.Unlock()
-	if qLen == 0 && failed != 0 {
-		t.Fatalf("queued uncertain delivery incremented failed=%d instead of settling", failed)
+	if qLen == 0 {
+		if failed != 0 {
+			t.Fatalf("queued uncertain delivery incremented failed=%d instead of settling", failed)
+		}
+		if notice := s.Info().GetNotice(); notice == nil || !strings.Contains(notice.GetTitle(), "uncertain") {
+			t.Fatalf("queued uncertain delivery did not publish terminal notice: %+v", notice)
+		}
 	}
 }
 
@@ -648,12 +695,166 @@ func TestOMPRPCGoalActionPauseResumeDropAndTargetRevision(t *testing.T) {
 	if len(gotOps) != 3 || gotOps[0] != omprpc.GoalOpPause || gotOps[1] != omprpc.GoalOpResume || gotOps[2] != omprpc.GoalOpDrop {
 		t.Fatalf("recorded OMP goal ops = %v, want [pause resume drop]", gotOps)
 	}
+
+	// Budget-limited goals must NOT set CanPause.
+	b.projectOMPWorkGoal(&omprpc.Goal{ID: "goal-budget", Objective: "Work", Status: omprpc.GoalStatusBudgetLimited})
+	bg := s.Info().GetGoal()
+	if !bg.Active() || bg.GetCanPause() || !bg.GetCanDrop() {
+		t.Fatalf("budgetLimited goal flags = %+v, want active, CanPause=false, CanDrop=true", bg)
+	}
+}
+
+// TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted verifies:
+//  1. A saved PTY session (Headless == false, non-ACP evidence) is NOT reclassified
+//     into ACP when the user later changes the agent's default protocol to ACP.
+//  2. A Codex JSON-RPC response whose payload fails decoding is treated as DeliveryAccepted
+//     (never falling back to PTY or retrying), and Call stage errors do not pollute
+//     non-prompt RPC error messages.
+//  3. Real deliverAgentMessages loop records "uncertain" (not "delivered") in message
+//     history when sidecar returns SidecarAck{OK: false, Uncertain: true}.
+func TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.NodeID = "node-pty-keep"
+	cfg.Agents = map[string]agentspec.Agent{
+		"agy": {
+			Command:  []string{"agy"},
+			Protocol: agentspec.ProtocolACP,
+			ACP:      &agentspec.ACPSettings{Transport: "stdio"},
+		},
+	}
+	d := New(cfg, slog.New(slog.DiscardHandler))
+	d.ctx = t.Context()
+	d.sessionPath = filepath.Join(dir, "sessions.json")
+	d.saved = map[string]savedSession{
+		"agy-pty-old": {
+			Info: &protocol.SessionInfo{
+				Id:             "agy-pty-old",
+				NodeId:         cfg.NodeID,
+				Agent:          "agy",
+				Project:        dir,
+				ConversationId: "conv-pty-1",
+				Headless:       false,
+				State:          protocol.StateStopped,
+			},
+			Request:        &protocol.OpenSession{Agent: "agy", Project: dir},
+			TranscriptPath: filepath.Join(dir, "conv-pty-1.pb"),
+		},
+	}
+	d.sessionMu.Lock()
+	if err := d.saveSessionsLocked(); err != nil {
+		d.sessionMu.Unlock()
+		t.Fatal(err)
+	}
+	d.sessionMu.Unlock()
+
+	reloaded := New(cfg, slog.New(slog.DiscardHandler))
+	reloaded.ctx = t.Context()
+	if err := reloaded.loadSessions(dir); err != nil {
+		t.Fatal(err)
+	}
+	saved := reloaded.saved["agy-pty-old"]
+	if saved.isACPFor(saved.Info, reloaded.agents()) {
+		t.Fatal("existing saved PTY agy session was reclassified into ACP after default protocol changed")
+	}
+	if saved.Info.GetCaps()&protocol.CapACP != 0 || saved.Info.GetCaps()&session.DynamicSessionCapMask != 0 {
+		t.Fatalf("saved PTY agy caps = %#x, want no CapACP or ACP dynamic rewind caps", saved.Info.GetCaps())
+	}
+
+	// 2. Codex JSON-RPC decode error after successful response -> DeliveryAccepted, no retry.
+	var queueCalls atomic.Int32
+	srv := startMockCodexWSServer(t, func(id json.RawMessage, method string, _ json.RawMessage, reply func(any)) {
+		if method == "thread/queue/add" {
+			queueCalls.Add(1)
+			// Return a valid JSON-RPC result whose shape fails decoding into ThreadQueueAddResult
+			// (a JSON array instead of an object), confirming the server accepted the request.
+			reply(map[string]any{"jsonrpc": "2.0", "id": id, "result": []string{"unexpected-shape"}})
+			return
+		}
+	})
+	wsClient, err := appserver.DialAppServerWS(t.Context(), srv.wsURL(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer wsClient.Close()
+	bctx, bcancel := context.WithCancel(t.Context())
+	defer bcancel()
+	cb := &codexBridge{
+		sessionID: "codex-decode",
+		client:    wsClient,
+		ctx:       bctx,
+		cancel:    bcancel,
+		tid:       "th-decode",
+	}
+	st, err := cb.deliverMessageStatus(t.Context(), "do not type twice")
+	if st != DeliveryAccepted || err != nil {
+		t.Fatalf("deliverMessageStatus on result decode mismatch = (%v, %v), want (DeliveryAccepted, nil)", st, err)
+	}
+	if queueCalls.Load() != 1 {
+		t.Fatalf("queueCalls = %d, want 1 (no fallback/retry)", queueCalls.Load())
+	}
+
+	// 3. Real deliverAgentMessages loop with SidecarAck{OK: false, Uncertain: true}
+	// records "uncertain" (NOT "delivered") in message history without PTY fallback.
+	msgDir := t.TempDir()
+	d2 := New(config.Default(), slog.New(slog.DiscardHandler))
+	d2.ctx = t.Context()
+	if err := d2.projectAgents.messages.load(msgDir); err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.StartHeadless(session.Spec{
+		ID: "agy-loop-1", NodeID: "node-1", Agent: "agy", Project: msgDir,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.ExitHeadless(0)
+	s.SetConversation("conv-loop-1", "")
+	d2.sessions.add(s)
+
+	serverConn, clientConn := net.Pipe()
+	go func() {
+		defer serverConn.Close()
+		dec := json.NewDecoder(serverConn)
+		enc := json.NewEncoder(serverConn)
+		var p sidecarPush
+		if err := dec.Decode(&p); err == nil {
+			_ = enc.Encode(sidecarAck{ID: p.ID, OK: false, Uncertain: true, Error: "agentapi timed out"})
+		}
+	}()
+	go d2.serveAgySidecar(t.Context(), clientConn)
+	waitFor(t, "agy sidecar registered", func() bool {
+		d2.projectAgents.mu.Lock()
+		defer d2.projectAgents.mu.Unlock()
+		return d2.projectAgents.agySidecar != nil
+	})
+
+	peerCtx, peerCancel := context.WithCancel(t.Context())
+	defer peerCancel()
+	peer := &agentPeer{id: s.ID(), session: s, ctx: peerCtx}
+	d2.projectAgents.mu.Lock()
+	if d2.projectAgents.peers == nil {
+		d2.projectAgents.peers = map[string]*agentPeer{}
+	}
+	d2.projectAgents.peers[s.ID()] = peer
+	d2.projectAgents.mu.Unlock()
+	if _, err := d2.projectAgents.messages.send("parent", s.ID(), "check status", msgDir); err != nil {
+		t.Fatal(err)
+	}
+	go d2.deliverAgentMessages(peer)
+	waitFor(t, "uncertain watermark recorded in history", func() bool {
+		pending, history := d2.projectAgents.messages.monitor(msgDir, map[string]bool{s.ID(): true}, 10)
+		return pending[s.ID()] == 0 && len(history) == 1 && history[0].GetState() == "uncertain"
+	})
+	if notice := s.Info().GetNotice(); notice == nil || !strings.Contains(notice.GetTitle(), "uncertain") {
+		t.Fatalf("expected uncertain notice on session, got %+v", notice)
+	}
 }
 
 // dialTestDaemon starts an in-process unix socket listener for d and returns a connected client.
 func dialTestDaemon(t *testing.T, d *Daemon) (func(), *client.Client) {
 	t.Helper()
-	sockDir, err := os.MkdirTemp("/tmp", "mako-dyn-*")
+	sockDir, err := os.MkdirTemp("", "mako-dyn-*")
 	if err != nil {
 		t.Fatal(err)
 	}

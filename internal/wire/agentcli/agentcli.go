@@ -506,9 +506,10 @@ type SidecarPush struct {
 
 // SidecarAck acknowledges delivery of a SidecarPush from agy-sidecar to the daemon.
 type SidecarAck struct {
-	ID    uint64 `json:"id"`
-	OK    bool   `json:"ok"`
-	Error string `json:"error,omitempty"`
+	ID        uint64 `json:"id"`
+	OK        bool   `json:"ok"`
+	Uncertain bool   `json:"uncertain,omitempty"`
+	Error     string `json:"error,omitempty"`
 }
 
 // SidecarFrame is a single newline-delimited JSON frame sent to agy-sidecar.

@@ -475,7 +475,6 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 			AllowTemplate: &allowTemplate,
 		}
 		var hasServers, hasPrompter bool
-		var drv agent.Driver
 		if a.IsACP() {
 			acpInfo := acp.Default().Info()
 			if name == "omp" {
@@ -489,7 +488,6 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 		} else if e, ok := agentreg.Lookup(name); ok {
 			c := e.Info.Color
 			info.Icon, info.Caps, info.Color = e.Info.Icon, e.Caps, protocol.RGBA(c.R, c.G, c.B, c.A)
-			drv = e.Driver
 			_, hasServers = e.Driver.(agent.Servers)
 			_, hasPrompter = e.Driver.(agent.Prompter)
 		}
@@ -502,15 +500,14 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 		}
 		if !hasServers && len(a.Command) > 0 {
 			if found, ok := agentreg.ByProgram(a.Command[0]); ok {
-				if drv == nil && !a.IsACP() {
-					drv = found.Driver
-				}
 				_, hasServers = found.Driver.(agent.Servers)
 				_, hasPrompter = found.Driver.(agent.Prompter)
 			}
 		}
-		if drv != nil && !a.IsACP() {
-			info.Caps |= agent.LaunchCaps(drv)
+		if !a.IsACP() {
+			if nativeDrv, ok := nativeAgentDriver(name, a.Command); ok {
+				info.Caps |= agent.LaunchCaps(nativeDrv)
+			}
 		}
 		info.Spawnable = len(a.Command) > 0 && hasServers && hasPrompter && d.agentMCPEnabled(nil) && allowAgent
 		if len(a.Profiles) > 0 {

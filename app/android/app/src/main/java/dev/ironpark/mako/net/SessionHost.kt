@@ -99,6 +99,9 @@ internal class IdempotentAttempt(private val nextSeq: () -> Long) {
     }
 
     fun onError(e: Throwable) {
+        // Only an explicit refusal that changed nothing (NOT_TAKEN) releases
+        // the pending attempt. DELIVERY_UNCERTAIN and transport errors keep
+        // lastSeq pinned so re-tapping the same prompt cannot submit it twice.
         if (e is MakoException && e.code == MakoException.NOT_TAKEN) {
             lastText = null
             lastSeq = 0L

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
 	"strings"
 
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
@@ -42,7 +43,13 @@ const (
 
 // ErrDeliveryUncertain marks an error whose underlying request left on the wire
 // without an acknowledgment.
-var ErrDeliveryUncertain = errors.New("delivery uncertain: prompt was sent but acknowledgment was lost; check the conversation before resending")
+var ErrDeliveryUncertain = agent.ErrDeliveryUncertain
+
+// errDeliveryTransient marks a pre-write delivery rejection that is transient
+// (for example, a full prompt queue) so handleSessionAction does not wrap it
+// as a permanent CodeNotTaken refusal and AHP/front-ends can retry with the
+// same client_seq.
+var errDeliveryTransient = errors.New("delivery transiently rejected")
 
 type uncertainDeliveryErr struct {
 	coded *protocol.CodedError
@@ -65,7 +72,7 @@ func newUncertainDeliveryError(cause error) error {
 	}
 	return &uncertainDeliveryErr{
 		coded: &protocol.CodedError{
-			Code:    protocol.CodeNotTaken,
+			Code:    protocol.CodeDeliveryUncertain,
 			Message: msg,
 		},
 		cause: cause,
@@ -108,6 +115,13 @@ func classifyACPPromptError(err error) DeliveryStatus {
 	if errors.As(err, &reqErr) {
 		return DeliveryUnsentError
 	}
+	if errors.Is(err, acpgo.ErrTurnInProgress) {
+		return DeliveryUnsentError
+	}
+	msg := err.Error()
+	if strings.Contains(msg, "encode params for ") || strings.Contains(msg, "encode jsonrpc message:") {
+		return DeliveryUnsentError
+	}
 	return DeliveryUncertain
 }
 
@@ -138,7 +152,7 @@ func (b *ompRPCBridge) promptStatus(ctx context.Context, text string) (DeliveryS
 	if ctx != nil && ctx.Err() != nil {
 		return DeliveryUnsentError, ctx.Err()
 	}
-	if b.closing.Load() || (b.ctx != nil && b.ctx.Err() != nil) {
+	if b.closing.Load() || (b.ctx != nil && b.ctx.Err() != nil) || (b.client != nil && b.client.Err() != nil) || (b.client == nil && b.commands.Transport == nil) {
 		return DeliveryUnsentError, errors.New("OMP RPC session is closed")
 	}
 	_, err := b.commands.Prompt(ctx, omprpc.PromptCommand{
@@ -149,7 +163,7 @@ func (b *ompRPCBridge) promptStatus(ctx context.Context, text string) (DeliveryS
 		return DeliveryAccepted, nil
 	}
 	var cmdErr *omprpc.CommandError
-	if errors.As(err, &cmdErr) {
+	if errors.As(err, &cmdErr) || errors.Is(err, omprpc.ErrClosed) {
 		return DeliveryUnsentError, err
 	}
 	return DeliveryUncertain, err
@@ -205,6 +219,9 @@ func (d *Daemon) turnSubmitterFor(s *session.Session) (turnSubmitter, error) {
 func (d *Daemon) deliverNativeAgentMessages(peer *agentPeer, batch []agentMessage) (DeliveryStatus, error) {
 	if len(batch) == 0 {
 		return DeliveryUnsupported, nil
+	}
+	if peer.ctx != nil && peer.ctx.Err() != nil {
+		return DeliveryUnsentError, peer.ctx.Err()
 	}
 	s, err := d.projectCaller(peer)
 	if err != nil {
@@ -268,13 +285,122 @@ func (d *Daemon) deliverNativeAgentMessages(peer *agentPeer, batch []agentMessag
 			d.log.Warn("sidecar delivery failed; trying direct message deliverer", "session", peer.id, "agent", info.GetAgent(), "err", err)
 		}
 	}
+	if peer.ctx != nil && peer.ctx.Err() != nil {
+		return DeliveryUnsentError, peer.ctx.Err()
+	}
 	if err := deliverer.DeliverMessage(peer.ctx, convID, title, body, env); err != nil {
-		if errors.Is(err, ErrDeliveryUncertain) || (peer.ctx != nil && peer.ctx.Err() != nil) {
+		if errors.Is(err, agent.ErrDeliveryUncertain) {
 			return DeliveryUncertain, err
 		}
 		return DeliveryUnsentError, err
 	}
 	return DeliveryAccepted, nil
+}
+
+type rewindBackend int
+
+const (
+	rewindBackendNone rewindBackend = iota
+	rewindBackendACP
+	rewindBackendTranscript
+	rewindBackendThread
+)
+
+type sessionRewindEligibility struct {
+	backend     rewindBackend
+	dynamicCaps uint32
+	reason      string
+	code        string
+}
+
+func (e sessionRewindEligibility) err() error {
+	if e.backend != rewindBackendNone {
+		return nil
+	}
+	msg := e.reason
+	if msg == "" {
+		msg = "conversation rewind is not supported for this session"
+	}
+	if e.code != "" {
+		return &protocol.CodedError{Code: e.code, Message: msg}
+	}
+	return errors.New(msg)
+}
+
+// evaluateSessionRewindEligibility is the single source of truth shared by
+// computeDynamicSessionCaps and rewindSession. Pure state only — does not
+// acquire d.sessionMu or bridge locks.
+func (d *Daemon) evaluateSessionRewindEligibility(
+	info *protocol.SessionInfo,
+	saved savedSession,
+	hasLiveACPForkTip bool,
+	liveThreadID string,
+	configured map[string]agentspec.Agent,
+) sessionRewindEligibility {
+	if info == nil {
+		return sessionRewindEligibility{reason: "rewind: missing session info"}
+	}
+	if config.IsSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0 {
+		return sessionRewindEligibility{
+			code:   protocol.CodeUnsupported,
+			reason: "rewind requires a remote makod daemon on SSH hosts",
+		}
+	}
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC() {
+		return sessionRewindEligibility{
+			reason: "conversation rewind is not supported for OMP RPC sessions",
+		}
+	}
+	if saved.isACPFor(info, configured) {
+		caps := protocol.CapRewindFresh
+		if hasLiveACPForkTip && info.GetConversationId() != "" {
+			caps |= protocol.CapForkTip
+		}
+		return sessionRewindEligibility{
+			backend:     rewindBackendACP,
+			dynamicCaps: caps,
+		}
+	}
+	agentName := info.GetAgent()
+	if _, ok := agentreg.As[agent.TranscriptForker](agentName); ok {
+		if info.GetConversationId() == "" {
+			return sessionRewindEligibility{
+				reason: fmt.Sprintf("%s rewind: session has no conversation to rewind", agentName),
+			}
+		}
+		return sessionRewindEligibility{
+			backend:     rewindBackendTranscript,
+			dynamicCaps: protocol.CapRewind | protocol.CapRewindByMessageID | protocol.CapRewindFresh,
+		}
+	}
+	if tr, ok := agentreg.As[agent.ThreadRewinder](agentName); ok && tr.SupportsThreadRewind() {
+		if saved.ExternalRemote || (saved.Request != nil && appserver.HasExternalRemoteFlag(saved.Request.GetArgs())) {
+			return sessionRewindEligibility{
+				reason: fmt.Sprintf("%s rewind: external --remote sessions are not supported", agentName),
+			}
+		}
+		convID := info.GetConversationId()
+		if convID == "" {
+			convID = liveThreadID
+		}
+		if convID == "" {
+			return sessionRewindEligibility{
+				reason: fmt.Sprintf("%s rewind: session has no conversation to rewind", agentName),
+			}
+		}
+		if !d.hasNativeAgentCLI(agentName, configured) {
+			return sessionRewindEligibility{
+				reason: fmt.Sprintf("%s rewind: requires native CLI", agentName),
+			}
+		}
+		return sessionRewindEligibility{
+			backend:     rewindBackendThread,
+			dynamicCaps: protocol.CapRewind | protocol.CapRewindFresh,
+		}
+	}
+	return sessionRewindEligibility{
+		reason: fmt.Sprintf("conversation rewind is not supported for %q sessions", agentName),
+	}
 }
 
 // computeDynamicSessionCaps computes the dynamic capability bits (bits 8..11)
@@ -285,42 +411,32 @@ func (d *Daemon) computeDynamicSessionCaps(
 	hasLiveACPForkTip bool,
 	configured map[string]agentspec.Agent,
 ) uint32 {
-	if info == nil || config.IsSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0 {
-		return 0
+	return d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, "", configured).dynamicCaps
+}
+
+// nativeAgentDriver resolves command[0] via agent.Find / exec.LookPath and
+// returns the driver when it is the native executable for agentName. Shared by
+// hasNativeAgentCLI (dynamic rewind eligibility) and agentInfo (LaunchCaps).
+func nativeAgentDriver(agentName string, command []string) (agent.Driver, bool) {
+	if len(command) == 0 || strings.TrimSpace(command[0]) == "" {
+		return nil, false
 	}
-	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC() {
-		return 0
+	prog := command[0]
+	var dirs []string
+	if e, ok := agentreg.ByProgram(prog); ok {
+		dirs = e.Info.Dirs
+	} else if e, ok := agentreg.Lookup(agentName); ok {
+		dirs = e.Info.Dirs
 	}
-	if saved.isACPFor(info, configured) {
-		caps := protocol.CapRewindFresh
-		if hasLiveACPForkTip {
-			caps |= protocol.CapForkTip
-		}
-		return caps
+	if resolved, err := agent.Find(prog, dirs...); err == nil && resolved != "" {
+		prog = resolved
+	} else if resolved, err := exec.LookPath(prog); err == nil && resolved != "" {
+		prog = resolved
 	}
-	agentName := info.GetAgent()
-	if _, ok := agentreg.As[agent.TranscriptForker](agentName); ok {
-		if info.GetConversationId() != "" {
-			return protocol.CapRewind | protocol.CapRewindByMessageID | protocol.CapRewindFresh
-		}
-		return 0
+	if e, ok := agentreg.Native(agentName, prog); ok {
+		return e.Driver, true
 	}
-	if tr, ok := agentreg.As[agent.ThreadRewinder](agentName); ok && tr.SupportsThreadRewind() {
-		if saved.ExternalRemote {
-			return 0
-		}
-		if saved.Request != nil && appserver.HasExternalRemoteFlag(saved.Request.GetArgs()) {
-			return 0
-		}
-		if info.GetConversationId() == "" {
-			return 0
-		}
-		if !d.hasNativeAgentCLI(agentName, configured) {
-			return 0
-		}
-		return protocol.CapRewind | protocol.CapRewindFresh
-	}
-	return 0
+	return nil, false
 }
 
 func (d *Daemon) hasNativeAgentCLI(agentName string, configured map[string]agentspec.Agent) bool {
@@ -328,20 +444,28 @@ func (d *Daemon) hasNativeAgentCLI(agentName string, configured map[string]agent
 	if !ok || len(a.Command) == 0 {
 		return false
 	}
-	_, native := agentreg.Native(agentName, a.Command[0])
+	_, native := nativeAgentDriver(agentName, a.Command)
 	return native
 }
 
 // refreshSessionDynamicCaps recomputes and atomically publishes s's dynamic
-// capability bits (bits 8..11). Must be called WITHOUT holding d.sessionMu.
+// capability bits (bits 8..11). Serialized via d.dynCapsMu so an older
+// concurrent refresh cannot overwrite a newer bindConversation or bridge
+// teardown. Must be called WITHOUT holding d.sessionMu, d.acpMu, or s locks.
 func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 	if d == nil || s == nil {
 		return
 	}
+	d.dynCapsMu.Lock()
+	defer d.dynCapsMu.Unlock()
 	info := s.Info()
 	saved, _ := d.savedEntry(s.ID())
 	b := d.acpBridge(s.ID())
 	hasLiveACPForkTip := b != nil && b.canFork() && info.GetState() == protocol.StateRunning
-	dyn := d.computeDynamicSessionCaps(info, saved, hasLiveACPForkTip, d.agents())
+	liveThreadID := ""
+	if cb := d.codexBridge(s.ID()); cb != nil {
+		liveThreadID = cb.threadID()
+	}
+	dyn := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, d.agents()).dynamicCaps
 	s.SetDynamicCaps(dyn)
 }

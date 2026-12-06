@@ -94,6 +94,13 @@ func TestForkTranscriptBeforeByUUIDAndIndex(t *testing.T) {
 	if err != nil || !zero0 || id0 != "" || path0 != "" {
 		t.Fatalf("turn 0 rewind = (%q, %q, %v, %v), want zeroTurns=true", id0, path0, zero0, err)
 	}
+
+	// 4. Non-empty targetUUID is authoritative: when not found in the transcript,
+	// ForkTranscriptBefore MUST fail instead of falling back to userTurnIndex
+	// (which on a paginated window is page-local and would fork the wrong turn).
+	if idBad, pathBad, zeroBad, err := ForkTranscriptBefore(src, "missing-uuid", 1); err == nil {
+		t.Fatalf("expected error for unknown targetUUID, got id=%q path=%q zero=%v", idBad, pathBad, zeroBad)
+	}
 }
 
 func TestForkTranscriptBeforeSteeredQueuedCommand(t *testing.T) {

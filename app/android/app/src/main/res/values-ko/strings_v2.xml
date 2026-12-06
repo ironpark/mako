@@ -66,6 +66,7 @@
     <string name="rewind_safety_snapshot">복원 전 안전 스냅샷</string>
     <string name="rewind_forked">되돌린 새 세션을 열었습니다</string>
     <string name="rewind_code_restored">코드를 복원했습니다 (안전 스냅샷 %1$s)</string>
+    <string name="rewind_code_restore_failed">세션은 분기되었으나 코드 복원에 실패했습니다: %1$s</string>
 
     <!-- Repository trust (rev 55) -->
     <string name="repo_trust_skipped_title">워크트리 설정 명령을 건너뛰었습니다</string>

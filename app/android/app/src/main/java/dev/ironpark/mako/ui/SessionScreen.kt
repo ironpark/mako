@@ -158,6 +158,7 @@ internal fun SessionScreen(
     footer: @Composable () -> Unit = {},
 ) {
     val sessions by mesh.sessions.collectAsState()
+    val selfNode by mesh.self.collectAsState()
     val nodes by mesh.nodes.collectAsState()
     val session = sessions.firstOrNull { it.id == id }
     val scope = rememberCoroutineScope()
@@ -193,9 +194,10 @@ internal fun SessionScreen(
     val canSend = remember(nodes, node) { mesh.canSend(node) }
     val canSee = remember(nodes, node) { mesh.seesSession(node) }
     val canSleep = remember(nodes, node) { mesh.sleepsSession(node) }
-    val canGoal = remember(nodes, node) { mesh.supportsGoal(node) }
-    val canRewind = remember(nodes, node) { mesh.supportsRewind(node) }
-    val supportsParity = remember(nodes, node) { mesh.supportsProviderParity(node) }
+    val canGoal = remember(selfNode, nodes, node) { mesh.supportsGoal(node) }
+    val canRewind = remember(selfNode, nodes, node) { mesh.supportsRewind(node) }
+    val supportsParity = remember(selfNode, nodes, node) { mesh.supportsProviderParity(node) }
+    val supportsLegacyOmpControls = remember(selfNode, nodes, node) { mesh.supportsOmpRpcControls(node) }
     val canCodeCheckpoints = remember(nodes, node, session?.branch, session?.project) {
         session != null && session.branch.isNotEmpty() && session.project.isNotEmpty() && mesh.supportsCodeCheckpoints(node)
     }
@@ -587,19 +589,34 @@ internal fun SessionScreen(
                 ) {
                     if (showGoal) {
                         val goal = session.goal
+                        val legacyOmpGoal = !supportsParity && supportsLegacyOmpControls && session.isOmpRpc() && goal.sourceRevision.isNotEmpty()
                         GoalBanner(
                             goal = goal,
                             onEdit = if (canGoal && goal.canEdit) ({ goalEditorOpen = true }) else null,
                             onClear = if (canGoal && goal.canClear) ({
-                                act { mesh.goalAction(session, GOAL_ACTION_CLEAR, targetRevision = goal.sourceRevision) }
+                                val rev = if (supportsParity) goal.sourceRevision else ""
+                                act { mesh.goalAction(session, GOAL_ACTION_CLEAR, targetRevision = rev) }
                             }) else null,
-                            onPauseResume = if (supportsParity && goal.canPause) ({
-                                val op = if (goal.providerStatus == "paused") GOAL_ACTION_RESUME else GOAL_ACTION_PAUSE
-                                act { mesh.goalAction(session, op, targetRevision = goal.sourceRevision) }
-                            }) else null,
-                            onDrop = if (supportsParity && goal.canDrop) ({
-                                act { mesh.goalAction(session, GOAL_ACTION_DROP, targetRevision = goal.sourceRevision) }
-                            }) else null,
+                            onPauseResume = when {
+                                supportsParity && goal.canPause && !goal.isBudgetLimited() -> ({
+                                    val op = if (goal.providerStatus == "paused") GOAL_ACTION_RESUME else GOAL_ACTION_PAUSE
+                                    act { mesh.goalAction(session, op, targetRevision = goal.sourceRevision) }
+                                })
+                                legacyOmpGoal && !goal.isBudgetLimited() -> ({
+                                    val op = if (goal.providerStatus == "paused") "resume_goal" else "pause_goal"
+                                    act { mesh.ompWorkGoalAction(session, op, goal.sourceRevision) }
+                                })
+                                else -> null
+                            },
+                            onDrop = when {
+                                supportsParity && goal.canDrop -> ({
+                                    act { mesh.goalAction(session, GOAL_ACTION_DROP, targetRevision = goal.sourceRevision) }
+                                })
+                                legacyOmpGoal -> ({
+                                    act { mesh.ompWorkGoalAction(session, "drop_goal", goal.sourceRevision) }
+                                })
+                                else -> null
+                            },
                         )
                     }
                 }
@@ -728,7 +745,7 @@ internal fun SessionScreen(
                         }) else null,
                         onRewindUserTurn = if ((canRewind || canCodeCheckpoints) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            rewindTarget = RewindTarget(msg, idx, fullHistory)
+                            rewindTarget = RewindTarget(msg, idx, fullHistory, expectedConversationId = session.conversationId)
                         }) else null,
                         extraWorkingSubagents = if (family.firstOrNull()?.id == session.id) {
                             family.drop(1).count { it.working() }
@@ -972,6 +989,9 @@ internal fun SessionScreen(
             },
             onCodeRestored = { commit ->
                 Toast.makeText(context, resources.getString(R.string.rewind_code_restored, commit), Toast.LENGTH_SHORT).show()
+            },
+            onCodeRestoreError = { err ->
+                Toast.makeText(context, resources.getString(R.string.rewind_code_restore_failed, err), Toast.LENGTH_LONG).show()
             },
         )
     }

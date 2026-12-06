@@ -230,7 +230,7 @@ func (d *Daemon) savedSession(id string) (savedSession, bool) {
 }
 
 func (e savedSession) hasACPEvidence() bool {
-	return !e.isOMPRPC() && (e.Info.GetHeadless() || e.Request.GetOmpAcp() || e.ACPSessionID != "" || acp.IsLogPath(e.TranscriptPath))
+	return !e.isOMPRPC() && (e.Info.GetHeadless() || e.Info.GetCaps()&protocol.CapACP != 0 || e.Request.GetOmpAcp() || e.ACPSessionID != "" || acp.IsLogPath(e.TranscriptPath))
 }
 
 func (e savedSession) isOMPACPFor(info *protocol.SessionInfo) bool {
@@ -249,7 +249,16 @@ func (e savedSession) isACPFor(info *protocol.SessionInfo, configured map[string
 		origin.Info = info
 		return origin.hasACPEvidence()
 	}
-	return info.GetCaps()&protocol.CapACP != 0 || info.GetHeadless() || e.hasACPEvidence() || agentspec.IsACP(info.GetAgent(), configured)
+	if info.GetCaps()&protocol.CapACP != 0 || info.GetHeadless() || e.hasACPEvidence() {
+		return true
+	}
+	// Do not reclassify an existing saved PTY session (Headless == false and no
+	// ACP evidence) into ACP just because the user later changed the agent's
+	// default protocol to ACP.
+	if e.Info != nil {
+		return false
+	}
+	return agentspec.IsACP(info.GetAgent(), configured)
 }
 
 // The configured protocol is a default for new OMP sessions, not a property
@@ -409,7 +418,7 @@ func (d *Daemon) loadSessions(dir string) error {
 			if entry.isOMPRPC() {
 				entry.Info.Headless = true
 				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent()) | ompRPCCaps
-			} else if entry.hasACPEvidence() || (entry.Info.GetAgent() != "omp" && agentspec.IsACP(entry.Info.GetAgent(), configured)) {
+			} else if entry.hasACPEvidence() {
 				if entry.Info.GetAgent() == "omp" {
 					entry.Info.Headless = true
 				}

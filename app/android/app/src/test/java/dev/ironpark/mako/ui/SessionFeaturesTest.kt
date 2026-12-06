@@ -1,11 +1,14 @@
 package dev.ironpark.mako.ui
 
+import dev.ironpark.mako.Mesh
+import dev.ironpark.mako.nodeSupportsRevision
 import dev.ironpark.mako.v2.AccountLimit
 import dev.ironpark.mako.v2.AgentAccountUsage
 import dev.ironpark.mako.v2.Approval
 import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.GoalStatus
 import dev.ironpark.mako.v2.LiveBlock
+import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.Routine
 import dev.ironpark.mako.v2.SessionInfo
 import org.junit.Assert.assertEquals
@@ -194,5 +197,46 @@ class SessionFeaturesTest {
         assertTrue(claude.canRewindConversation(msgWithId, 3, fullHistory = false, supportsProviderParity = true))
         assertFalse(claude.canRewindConversation(msgNoId, 3, fullHistory = false, supportsProviderParity = true))
         assertTrue(claude.canRewindConversation(msgNoId, 3, fullHistory = true, supportsProviderParity = true))
+    }
+
+    @Test
+    fun computeUserTurnIndicesIgnoresArchivedPreHandoffMessages() {
+        val archivedUser = ChatMessage.newBuilder().setRole("user").setText("old turn").build()
+        val archivedAsst = ChatMessage.newBuilder().setRole("assistant").setText("old reply").build()
+        val divider = ChatMessage.newBuilder().setRole("handoff").setText("switched agent").build()
+        val postUser0 = ChatMessage.newBuilder().setRole("user").setText("new turn 0").build()
+        val postUser1 = ChatMessage.newBuilder().setRole("user").setText("new turn 1").build()
+        val msgs = listOf(archivedUser, archivedAsst, divider, postUser0, postUser1)
+
+        val indices = computeUserTurnIndices(msgs)
+        assertEquals(-1, indices[archivedUser])
+        assertEquals(-1, indices[archivedAsst])
+        assertEquals(-1, indices[divider])
+        assertEquals(0, indices[postUser0])
+        assertEquals(1, indices[postUser1])
+    }
+
+    @Test
+    fun nodeSupportsRevisionChecksLocalDaemonAndPeerRevisions() {
+        val selfOld = Node.newBuilder().setId("self").setRevision(76).build()
+        val selfNew = Node.newBuilder().setId("self").setRevision(77).build()
+        val peerOld = Node.newBuilder().setId("peer-old").setRevision(76).build()
+        val peerNew = Node.newBuilder().setId("peer-new").setRevision(77).build()
+        val peers = listOf(peerOld, peerNew)
+
+        assertFalse(nodeSupportsRevision(null, peers, "peer-new", Mesh.REVISION_PROVIDER_PARITY))
+        assertFalse(nodeSupportsRevision(selfOld, peers, "self", Mesh.REVISION_PROVIDER_PARITY))
+        assertFalse(nodeSupportsRevision(selfOld, peers, "peer-new", Mesh.REVISION_PROVIDER_PARITY))
+        assertTrue(nodeSupportsRevision(selfNew, peers, "self", Mesh.REVISION_PROVIDER_PARITY))
+        assertFalse(nodeSupportsRevision(selfNew, peers, "peer-old", Mesh.REVISION_PROVIDER_PARITY))
+        assertTrue(nodeSupportsRevision(selfNew, peers, "peer-new", Mesh.REVISION_PROVIDER_PARITY))
+    }
+
+    @Test
+    fun goalBudgetLimitedDisablesPause() {
+        assertTrue(GoalStatus.newBuilder().setProviderStatus("budgetLimited").build().isBudgetLimited())
+        assertTrue(GoalStatus.newBuilder().setProviderStatus("budget-limited").build().isBudgetLimited())
+        assertFalse(GoalStatus.newBuilder().setProviderStatus("active").build().isBudgetLimited())
+        assertFalse(GoalStatus.newBuilder().setProviderStatus("paused").build().isBudgetLimited())
     }
 }

@@ -20,7 +20,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/sandbox"
-	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -66,15 +65,19 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		info = proto.CloneOf(saved.Info)
 		transcriptPath = saved.TranscriptPath
 	}
-	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
-		return nil, errors.New("conversation rewind is not supported for OMP RPC sessions")
+	agentName := info.GetAgent()
+	configured := d.agents()
+	acpB := d.acpBridge(sessionID)
+	hasLiveACPForkTip := acpB != nil && acpB.canFork() && info.GetState() == protocol.StateRunning
+	liveThreadID := ""
+	if cb := d.codexBridge(sessionID); cb != nil {
+		liveThreadID = cb.threadID()
 	}
-	if config.IsSSHNodeID(info.GetNodeId()) {
-		return nil, &protocol.CodedError{
-			Code:    protocol.CodeUnsupported,
-			Message: "rewind requires a remote makod daemon on SSH hosts",
-		}
+	elig := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, configured)
+	if elig.backend == rewindBackendNone {
+		return nil, elig.err()
 	}
+
 	if transcriptPath == "" && hasSaved {
 		transcriptPath = saved.TranscriptPath
 	}
@@ -90,23 +93,16 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		}
 	}
 
-	agentName := info.GetAgent()
-	configured := d.agents()
-	isACP := saved.isACPFor(info, configured)
-	_, hasTranscriptForker := agentreg.As[agent.TranscriptForker](agentName)
-	threadRewinder, hasThreadRewinder := agentreg.As[agent.ThreadRewinder](agentName)
-	canThreadRewind := hasThreadRewinder && threadRewinder.SupportsThreadRewind()
-	if !isACP && !hasTranscriptForker && !canThreadRewind {
-		return nil, fmt.Errorf("conversation rewind is not supported for %q sessions", agentName)
-	}
-
 	expectedConvID := strings.TrimSpace(req.GetExpectedConversationId())
+	forkTip := req.GetForkTip()
+	if forkTip && expectedConvID == "" {
+		return nil, errors.New("rewind: fork_tip requires expected_conversation_id")
+	}
 	if expectedConvID != "" && info.GetConversationId() != expectedConvID {
 		return nil, fmt.Errorf("rewind: conversation changed (expected %q, active %q)", expectedConvID, info.GetConversationId())
 	}
 
-	forkTip := req.GetForkTip()
-	if forkTip && !isACP {
+	if forkTip && elig.backend != rewindBackendACP {
 		return nil, fmt.Errorf("conversation tip fork is not supported for %q sessions", agentName)
 	}
 
@@ -132,7 +128,8 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	}
 
 	userTurnIdx := int(req.GetUserTurnIndex())
-	if !forkTip && userTurnIdx < 0 {
+	hasMessageID := strings.TrimSpace(req.GetMessageId()) != ""
+	if !forkTip && userTurnIdx < 0 && !(elig.backend == rewindBackendTranscript && hasMessageID) {
 		return nil, fmt.Errorf("rewind: invalid user_turn_index %d", userTurnIdx)
 	}
 
@@ -150,13 +147,13 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		err                error
 	)
 
-	switch {
-	case isACP:
+	switch elig.backend {
+	case rewindBackendACP:
 		forkedID, forkedPath, forkedACPSessionID, zeroTurns, err = d.rewindACPSession(tctx, sessionID, info, saved, userTurnIdx, forkTip, expectedConvID)
-	case hasTranscriptForker:
+	case rewindBackendTranscript:
 		forkedID, forkedPath, zeroTurns, err = d.rewindTranscriptSession(tctx, info, saved.Sandbox, transcriptPath, req.GetMessageId(), userTurnIdx)
-	case canThreadRewind:
-		forkedID, forkedPath, zeroTurns, err = d.rewindCodexSession(tctx, sessionID, info, nextReq, saved, userTurnIdx)
+	case rewindBackendThread:
+		forkedID, forkedPath, zeroTurns, err = d.rewindCodexSession(tctx, sessionID, info, nextReq, saved, userTurnIdx, expectedConvID)
 	}
 	if err != nil {
 		return nil, err
@@ -253,9 +250,10 @@ func (d *Daemon) rewindCodexSession(
 	nextReq *protocol.OpenSession,
 	saved savedSession,
 	userTurnIndex int,
+	expectedConvID string,
 ) (forkedID, forkedPath string, zeroTurns bool, err error) {
 	agentName := info.GetAgent()
-	if saved.ExternalRemote {
+	if saved.ExternalRemote || (saved.Request != nil && appserver.HasExternalRemoteFlag(saved.Request.GetArgs())) {
 		return "", "", false, fmt.Errorf("%s rewind: external --remote sessions are not supported", agentName)
 	}
 	if userTurnIndex == 0 {
@@ -313,6 +311,9 @@ func (d *Daemon) rewindCodexSession(
 	b := d.codexBridge(sessionID)
 	threadID := info.GetConversationId()
 	if b != nil && b.threadID() != "" {
+		if expectedConvID != "" && b.threadID() != expectedConvID {
+			return "", "", false, fmt.Errorf("%s rewind: conversation changed (expected %q, active %q)", agentName, expectedConvID, b.threadID())
+		}
 		threadID = b.threadID()
 	}
 	if threadID == "" {
