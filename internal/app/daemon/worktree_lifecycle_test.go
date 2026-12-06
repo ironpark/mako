@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/repotrust"
@@ -70,6 +71,28 @@ func waitForCond(t *testing.T, timeout time.Duration, fn func() bool, desc strin
 		time.Sleep(25 * time.Millisecond)
 	}
 	t.Fatalf("timed out waiting for %s", desc)
+}
+
+// plainShell makes the shell sessions t opens run /bin/sh with no startup
+// file. The user's own shell runs the commands of its startup files in the
+// foreground and is idle between two of them: seen idle once, it is refused
+// a moment later as running a foreground command.
+func plainShell(t *testing.T) {
+	t.Helper()
+	t.Setenv("SHELL", "/bin/sh")
+	t.Setenv("ENV", "")
+}
+
+// idleShell returns d's live shell session id once it is at its prompt: one
+// that is not is refused promotion as running a foreground command.
+func idleShell(t *testing.T, d *Daemon, id string) *session.Session {
+	t.Helper()
+	s, ok := d.sessions.get(id)
+	if !ok {
+		t.Fatalf("session %s is not live", id)
+	}
+	waitForCond(t, 5*time.Second, func() bool { return s.Info().GetIdle() }, "shell idle at its prompt")
+	return s
 }
 
 func TestSandboxedWorktreesPersistedAcrossRestart(t *testing.T) {
@@ -477,6 +500,7 @@ func TestPromoteSessionToWorktreeUnitAndEndToEnd(t *testing.T) {
 	})
 
 	t.Run("rpc_live_shell_promotion_and_concurrent_session_keeps_main", func(t *testing.T) {
+		plainShell(t)
 		cfgDir := t.TempDir()
 		repo, _ := initDaemonGitRepo(t, "")
 		if err := os.WriteFile(filepath.Join(repo, "app.txt"), []byte("live-edit\n"), 0o600); err != nil {
@@ -516,6 +540,8 @@ func TestPromoteSessionToWorktreeUnitAndEndToEnd(t *testing.T) {
 			_ = c.Kill(context.Background(), &protocol.CloseSession{SessionId: s1.GetId()})
 			_ = c.Kill(context.Background(), &protocol.CloseSession{SessionId: s2.GetId()})
 		})
+
+		idleShell(t, d, s1.GetId())
 
 		res, err := c.PromoteToWorktree(t.Context(), &protocol.PromoteToWorktree{
 			SessionId: s1.GetId(),
@@ -979,8 +1005,7 @@ func TestPromotionRefusesBusyShellAndRechecksMainOccupancy(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
-	t.Setenv("SHELL", "/bin/sh")
-	t.Setenv("ENV", "")
+	plainShell(t)
 	cfgDir := t.TempDir()
 	barrierDir := t.TempDir()
 	enterFile := filepath.Join(barrierDir, "entered")
@@ -1022,8 +1047,7 @@ setup_cmd = "touch '` + enterFile + `'; while [ ! -f '` + releaseFile + `' ]; do
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Kill(context.Background(), &protocol.CloseSession{SessionId: sBusy.GetId()}) })
-	liveBusy, _ := d.sessions.get(sBusy.GetId())
-	waitForCond(t, 5*time.Second, func() bool { return liveBusy.Info().GetIdle() }, "shell reaches idle prompt")
+	liveBusy := idleShell(t, d, sBusy.GetId())
 	sleepFile := filepath.Join(barrierDir, "sleeping")
 	_, _ = liveBusy.Write([]byte("sh -c 'touch \"" + sleepFile + "\"; exec sleep 30'\n"))
 	waitForCond(t, 5*time.Second, func() bool {
@@ -1346,6 +1370,7 @@ func TestPromotionPreflightBranchConflictLeavesLiveSessionRunning(t *testing.T) 
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell test")
 	}
+	plainShell(t)
 	cfgDir := t.TempDir()
 	repo, _ := initDaemonGitRepo(t, "")
 
@@ -1374,8 +1399,7 @@ func TestPromotionPreflightBranchConflictLeavesLiveSessionRunning(t *testing.T) 
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = c.Kill(context.Background(), &protocol.CloseSession{SessionId: s1.GetId()}) })
-	live, _ := d.sessions.get(s1.GetId())
-	waitForCond(t, 5*time.Second, func() bool { return live.Info().GetIdle() }, "shell idle")
+	idleShell(t, d, s1.GetId())
 
 	// Branch "main" already exists -> must fail preflight BEFORE stopping s1!
 	if _, err := c.PromoteToWorktree(t.Context(), &protocol.PromoteToWorktree{
