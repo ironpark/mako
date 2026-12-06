@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 // TranscriptEnv returns only the paths needed to find this process's native
@@ -45,8 +46,16 @@ func (s *Session) SetConversation(id, path string) {
 			s.authErrorSeq = max(time.Now().UnixNano(), s.authErrorSeq+1)
 			s.recomputeLocked(time.Now())
 		}
+		changed := false
+		if id != "" && len(s.tasks) > 0 {
+			s.tasks = nil
+			changed = true
+		}
 		if s.goal != nil && (s.goal.GetSourceSessionId() == "" || s.goal.GetSourceSessionId() != id) {
 			s.goal = nil
+			changed = true
+		}
+		if changed && s.state != protocol.StateExited {
 			s.changedLocked()
 		}
 	}

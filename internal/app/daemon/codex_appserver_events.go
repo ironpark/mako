@@ -146,8 +146,8 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 				}
 			}
 		}
-		d.maybeBindCodexThread(s, b, epoch)
 		b.rebindTaskBridge(s, epoch)
+		d.maybeBindCodexThread(s, b, epoch)
 		b.scheduleBackgroundRefresh(s)
 
 	case "thread/status/changed":

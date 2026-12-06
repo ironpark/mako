@@ -46,12 +46,13 @@ const (
 )
 
 // DynamicSessionCapMask is the bitmask of per-session dynamic capability bits
-// owned exclusively by Session.SetDynamicCaps (bits 8..11, revision 77).
+// owned exclusively by Session.SetDynamicCaps (bits 8..11 rev 77, bit 17 rev 78).
 // Static driver caps (registry.Caps) and Spec.Caps must never set these bits.
 const DynamicSessionCapMask = protocol.CapRewind |
 	protocol.CapRewindByMessageID |
 	protocol.CapRewindFresh |
-	protocol.CapForkTip
+	protocol.CapForkTip |
+	protocol.CapGoal
 
 // LifecycleEvent describes an accepted report with the session as it stood
 // at that transition. Turn and approval IDs are scoped to the session.
@@ -570,10 +571,10 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 }
 
 // SetDynamicCaps atomically replaces the session's dynamic capability bits
-// (bits 8..11, DynamicSessionCapMask). When the effective bitmask changes, it
-// calls changedLocked() under s.mu so both Session.Changed() (SubscribeSession)
-// and Spec.OnChange (mesh state) wake immediately. Remote (direct-SSH) sessions
-// always mask dynamic session capabilities to zero.
+// (DynamicSessionCapMask: bits 8..11 rev 77, bit 17 rev 78). When the effective
+// bitmask changes, it calls changedLocked() under s.mu so both Session.Changed()
+// (SubscribeSession) and Spec.OnChange (mesh state) wake immediately. Remote
+// (direct-SSH) sessions always mask dynamic session capabilities to zero.
 func (s *Session) SetDynamicCaps(next uint32) {
 	next &= DynamicSessionCapMask
 	s.mu.Lock()
@@ -673,16 +674,16 @@ func (s *Session) ReportTasks(id string, tasks []*protocol.BackgroundTask) {
 
 // ReportBridgeTasks replaces a live session's background tasks from a native
 // control bridge (such as Codex app-server's thread/backgroundTerminals/list)
-// when epoch matches the active bound bridge generation and convID matches the
-// session's conversation (if both are known), waking both Session.Changed()
-// and OnChange when the task set changes.
+// when epoch matches the active bound bridge generation and (when convID is
+// non-empty) convID matches the session's bound conversation ID, waking both
+// Session.Changed() and OnChange when the task set changes.
 func (s *Session) ReportBridgeTasks(convID string, epoch uint64, tasks []*protocol.BackgroundTask) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.state == protocol.StateExited || s.taskSource != taskSourceBridge || s.taskBridgeEpoch != epoch {
 		return
 	}
-	if convID != "" && s.conversationID != "" && s.conversationID != convID {
+	if convID != "" && s.conversationID != convID {
 		return
 	}
 	if protocol.Equal(s.tasks, tasks) {
