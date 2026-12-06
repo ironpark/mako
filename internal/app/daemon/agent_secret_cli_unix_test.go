@@ -23,15 +23,30 @@ import (
 // goes to the command, and mako-secret exec removes its --file secret
 // before it ends, as it does a quit's.
 func TestSecretExecFileGoneOnHangUp(t *testing.T) {
-	for _, sig := range []syscall.Signal{syscall.SIGHUP, syscall.SIGQUIT, syscall.SIGTERM} {
-		t.Run(sig.String(), func(t *testing.T) {
+	const script = `trap 'kill $!; exit 71' HUP; trap 'kill $!; exit 72' QUIT; trap 'kill $!; exit 73' TERM; sleep 30 & echo "$F" > "$READY.tmp" && mv "$READY.tmp" "$READY"; wait`
+	for _, c := range []struct {
+		sig    syscall.Signal
+		status int
+	}{
+		{syscall.SIGHUP, 71},
+		{syscall.SIGQUIT, 72},
+		{syscall.SIGTERM, 73},
+	} {
+		t.Run(c.sig.String(), func(t *testing.T) {
 			tmp := t.TempDir()
 			ready := filepath.Join(tmp, "ready")
-			cmd := exec.Command(os.Args[0], "--file", "F=id", "--", "sh", "-c", `echo "$F" > "$READY.tmp" && mv "$READY.tmp" "$READY"; exec sleep 30`)
+			cmd := exec.Command(os.Args[0], "--file", "F=id", "--", "sh", "-c", script)
 			cmd.Env = append(os.Environ(), "MAKO_TEST_SECRET_EXEC=hunter2-secret", "TMPDIR="+tmp, "READY="+ready, "AGENT_MAKO_SESSION=0123abcd")
+			cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 			if err := cmd.Start(); err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() {
+				if cmd.ProcessState == nil {
+					_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+					_ = cmd.Wait()
+				}
+			})
 			var path string
 			for deadline := time.Now().Add(10 * time.Second); ; {
 				if b, err := os.ReadFile(ready); err == nil {
@@ -39,7 +54,6 @@ func TestSecretExecFileGoneOnHangUp(t *testing.T) {
 					break
 				}
 				if time.Now().After(deadline) {
-					_ = cmd.Process.Kill()
 					t.Fatal("the command did not start")
 				}
 				time.Sleep(20 * time.Millisecond)
@@ -47,16 +61,16 @@ func TestSecretExecFileGoneOnHangUp(t *testing.T) {
 			if b, err := os.ReadFile(path); err != nil || string(b) != "hunter2-secret" {
 				t.Fatalf("the file: %q %v", b, err)
 			}
-			if err := cmd.Process.Signal(sig); err != nil {
+			if err := cmd.Process.Signal(c.sig); err != nil {
 				t.Fatal(err)
 			}
 			err := cmd.Wait()
 			var exit *exec.ExitError
-			if !errors.As(err, &exit) || !exit.Exited() {
-				t.Fatalf("mako-secret exec ended by the signal, not by itself: %v", err)
+			if !errors.As(err, &exit) || exit.ExitCode() != c.status {
+				t.Fatalf("mako-secret exec exit = %v, want status %d", err, c.status)
 			}
 			if _, err := os.Stat(filepath.Dir(path)); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("the secret's folder outlived the %s: %v", sig, err)
+				t.Fatalf("the secret's folder outlived the %s: %v", c.sig, err)
 			}
 		})
 	}
