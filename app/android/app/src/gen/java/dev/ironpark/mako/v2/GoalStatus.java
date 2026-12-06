@@ -656,6 +656,73 @@ public  final class GoalStatus extends
     canClear_ = false;
   }
 
+  public static final int CAN_PAUSE_FIELD_NUMBER = 11;
+  private boolean canPause_;
+  /**
+   * <pre>
+   * can_pause and can_drop advertise whether GoalAction may pause/resume or
+   * drop the active goal on this session (revision 77).
+   * </pre>
+   *
+   * <code>bool can_pause = 11 [json_name = "canPause"];</code>
+   * @return The canPause.
+   */
+  @java.lang.Override
+  public boolean getCanPause() {
+    return canPause_;
+  }
+  /**
+   * <pre>
+   * can_pause and can_drop advertise whether GoalAction may pause/resume or
+   * drop the active goal on this session (revision 77).
+   * </pre>
+   *
+   * <code>bool can_pause = 11 [json_name = "canPause"];</code>
+   * @param value The canPause to set.
+   */
+  private void setCanPause(boolean value) {
+    
+    canPause_ = value;
+  }
+  /**
+   * <pre>
+   * can_pause and can_drop advertise whether GoalAction may pause/resume or
+   * drop the active goal on this session (revision 77).
+   * </pre>
+   *
+   * <code>bool can_pause = 11 [json_name = "canPause"];</code>
+   */
+  private void clearCanPause() {
+
+    canPause_ = false;
+  }
+
+  public static final int CAN_DROP_FIELD_NUMBER = 12;
+  private boolean canDrop_;
+  /**
+   * <code>bool can_drop = 12 [json_name = "canDrop"];</code>
+   * @return The canDrop.
+   */
+  @java.lang.Override
+  public boolean getCanDrop() {
+    return canDrop_;
+  }
+  /**
+   * <code>bool can_drop = 12 [json_name = "canDrop"];</code>
+   * @param value The canDrop to set.
+   */
+  private void setCanDrop(boolean value) {
+    
+    canDrop_ = value;
+  }
+  /**
+   * <code>bool can_drop = 12 [json_name = "canDrop"];</code>
+   */
+  private void clearCanDrop() {
+
+    canDrop_ = false;
+  }
+
   public static dev.ironpark.mako.v2.GoalStatus parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -1407,6 +1474,77 @@ public  final class GoalStatus extends
       return this;
     }
 
+    /**
+     * <pre>
+     * can_pause and can_drop advertise whether GoalAction may pause/resume or
+     * drop the active goal on this session (revision 77).
+     * </pre>
+     *
+     * <code>bool can_pause = 11 [json_name = "canPause"];</code>
+     * @return The canPause.
+     */
+    @java.lang.Override
+    public boolean getCanPause() {
+      return instance.getCanPause();
+    }
+    /**
+     * <pre>
+     * can_pause and can_drop advertise whether GoalAction may pause/resume or
+     * drop the active goal on this session (revision 77).
+     * </pre>
+     *
+     * <code>bool can_pause = 11 [json_name = "canPause"];</code>
+     * @param value The canPause to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCanPause(boolean value) {
+      copyOnWrite();
+      instance.setCanPause(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * can_pause and can_drop advertise whether GoalAction may pause/resume or
+     * drop the active goal on this session (revision 77).
+     * </pre>
+     *
+     * <code>bool can_pause = 11 [json_name = "canPause"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCanPause() {
+      copyOnWrite();
+      instance.clearCanPause();
+      return this;
+    }
+
+    /**
+     * <code>bool can_drop = 12 [json_name = "canDrop"];</code>
+     * @return The canDrop.
+     */
+    @java.lang.Override
+    public boolean getCanDrop() {
+      return instance.getCanDrop();
+    }
+    /**
+     * <code>bool can_drop = 12 [json_name = "canDrop"];</code>
+     * @param value The canDrop to set.
+     * @return This builder for chaining.
+     */
+    public Builder setCanDrop(boolean value) {
+      copyOnWrite();
+      instance.setCanDrop(value);
+      return this;
+    }
+    /**
+     * <code>bool can_drop = 12 [json_name = "canDrop"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearCanDrop() {
+      copyOnWrite();
+      instance.clearCanDrop();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.GoalStatus)
   }
   @java.lang.Override
@@ -1434,10 +1572,13 @@ public  final class GoalStatus extends
             "sourceRevision_",
             "canEdit_",
             "canClear_",
+            "canPause_",
+            "canDrop_",
           };
           java.lang.String info =
-              "\u0000\n\u0000\u0001\u0001\n\n\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
-              "\u0004\u0208\u0005\u0208\u0006\u1009\u0000\u0007\u0208\b\u0208\t\u0007\n\u0007";
+              "\u0000\f\u0000\u0001\u0001\f\f\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +
+              "\u0004\u0208\u0005\u0208\u0006\u1009\u0000\u0007\u0208\b\u0208\t\u0007\n\u0007\u000b" +
+              "\u0007\f\u0007";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

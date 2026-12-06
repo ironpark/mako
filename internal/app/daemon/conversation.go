@@ -720,13 +720,14 @@ func (d *Daemon) checkReported(s *session.Session) {
 
 func (d *Daemon) bindConversation(s *session.Session, id, path string) error {
 	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	live, ok := d.sessions.get(s.ID())
 	if !ok || live != s {
+		d.sessionMu.Unlock()
 		return nil
 	}
 	previous, ok := d.saved[s.ID()]
 	if !ok {
+		d.sessionMu.Unlock()
 		return nil
 	}
 	next := previous
@@ -736,9 +737,12 @@ func (d *Daemon) bindConversation(s *session.Session, id, path string) error {
 	d.saved[s.ID()] = next
 	if err := d.saveSessionsLocked(); err != nil {
 		d.saved[s.ID()] = previous
+		d.sessionMu.Unlock()
 		return err
 	}
 	s.SetConversation(id, path)
+	d.sessionMu.Unlock()
+	d.refreshSessionDynamicCaps(s)
 	return nil
 }
 

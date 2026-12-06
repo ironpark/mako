@@ -220,6 +220,10 @@ func (m *model) submit(id string, conn *termConn, draft, text string) error {
 					m.commitDraft(id, state, "")
 				}
 			}
+		case protocol.HasCode(err, protocol.CodeDeliveryUncertain):
+			// Uncertain delivery after provider write: never fall back to PTY
+			// or restore the prompt as unsent (risks duplicate submission).
+			m.chatState(id).host.setSendNote(Tf("The message may not have been sent: %s", err.Error()))
 		case !rpc && (hosted == nil || protocol.HasCode(err, protocol.CodeUnsupported)):
 			if conn == nil {
 				m.promptRefused(id, text, err)

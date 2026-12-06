@@ -31,7 +31,14 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 76
+const Revision = 77
+
+// RevisionProviderParity adds dynamic per-session rewind/tip-fork capability
+// bits (CapRewind..CapForkTip), node-level AgentInfo launch capability bits
+// (CapLaunchFastFlag..CapNoToolsOneShot), explicit RewindSession.fork_tip and
+// expected_conversation_id, GoalStatus.can_pause/can_drop, and unified
+// GoalAction pause/resume/drop with target_revision validation.
+const RevisionProviderParity = 77
 
 // RevisionHostObserver adds SubscribeSession.observer (field 9): a subscriber
 // that follows a session's host without being one of its front-ends. A host
@@ -449,8 +456,10 @@ func (a *AgentInfo) Channels() (r, g, b, alpha uint8) {
 	return uint8(c >> 24), uint8(c >> 16), uint8(c >> 8), uint8(c)
 }
 
-// Caps are what mako follows of an agent, SessionInfo.Caps: each bit is a
-// capability the agent's driver has.
+// Caps are what mako follows of an agent, SessionInfo.Caps and AgentInfo.Caps:
+// bits 0..7 are static driver/backend capabilities, bits 8..11 are dynamic
+// per-session capabilities (owned exclusively by Session.SetDynamicCaps), and
+// bits 12..16 are node-level AgentInfo launch/execution capabilities.
 const (
 	CapChat         uint32 = 1 << iota // its conversation reads from a log: chat, usage
 	CapHooks                           // its hooks report: status, approvals
@@ -460,6 +469,19 @@ const (
 	CapDirectSSH                       // direct-SSH PTY managed locally with no remote makod (no chat/hooks)
 	CapACP                             // new sessions use ACP rather than an interactive terminal
 	CapOMPRPC                          // new sessions use OMP native RPC
+
+	// Dynamic per-session capabilities (revision 77, bits 8..11).
+	CapRewind            // arbitrary user-turn conversation rewind (requires fullHistory by default)
+	CapRewindByMessageID // partial-history rewind using ChatMessage.Id
+	CapRewindFresh       // fresh restart from user turn index 0 (fullHistory && userTurnIndex == 0)
+	CapForkTip           // clone the current conversation tip into a new session (RewindSession.fork_tip = true)
+
+	// Node-level AgentInfo launch/execution capabilities (revision 77, bits 12..16).
+	CapLaunchFastFlag   // supports FastFlag at launch
+	CapCommitSignature  // supports CommitSignatureFlag at launch
+	CapAgentsMDFallback // supports AgentsMDFallbackFlag at launch
+	CapAutoMemory       // supports AutoMemoryFlag at launch
+	CapNoToolsOneShot   // guarantees zero-tool one-shot execution (SupportsNoToolsOneShot)
 )
 
 // Modes reported on SideQuestionAnswer.Mode.
@@ -539,9 +561,12 @@ const (
 	GoalReasonMalformed   = "malformed"
 	GoalReasonUnsupported = "unsupported"
 
-	GoalActionSet   = "set"
-	GoalActionEdit  = "edit"
-	GoalActionClear = "clear"
+	GoalActionSet    = "set"
+	GoalActionEdit   = "edit"
+	GoalActionClear  = "clear"
+	GoalActionPause  = "pause"
+	GoalActionResume = "resume"
+	GoalActionDrop   = "drop"
 )
 
 // Active reports whether g describes an active goal with an objective.
@@ -567,7 +592,9 @@ func SameGoal(a, b *GoalStatus) bool {
 		a.GetSourceSessionId() == b.GetSourceSessionId() &&
 		a.GetSourceRevision() == b.GetSourceRevision() &&
 		a.GetCanEdit() == b.GetCanEdit() &&
-		a.GetCanClear() == b.GetCanClear()
+		a.GetCanClear() == b.GetCanClear() &&
+		a.GetCanPause() == b.GetCanPause() &&
+		a.GetCanDrop() == b.GetCanDrop()
 }
 
 // RunningTasks is how many of a session's background tasks run.

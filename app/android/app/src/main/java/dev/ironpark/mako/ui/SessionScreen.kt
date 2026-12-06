@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Terminal
 import androidx.compose.material3.Badge
@@ -111,6 +112,7 @@ import com.google.protobuf.ByteString
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.net.HostFrame
+import dev.ironpark.mako.net.MakoException
 import dev.ironpark.mako.net.SecretSeal
 import dev.ironpark.mako.net.applyHostEvent
 import dev.ironpark.mako.net.applyHostSubscribed
@@ -157,6 +159,7 @@ internal fun SessionScreen(
     footer: @Composable () -> Unit = {},
 ) {
     val sessions by mesh.sessions.collectAsState()
+    val selfNode by mesh.self.collectAsState()
     val nodes by mesh.nodes.collectAsState()
     val session = sessions.firstOrNull { it.id == id }
     val scope = rememberCoroutineScope()
@@ -192,8 +195,14 @@ internal fun SessionScreen(
     val canSend = remember(nodes, node) { mesh.canSend(node) }
     val canSee = remember(nodes, node) { mesh.seesSession(node) }
     val canSleep = remember(nodes, node) { mesh.sleepsSession(node) }
-    val canGoal = remember(nodes, node) { mesh.supportsGoal(node) }
-    val canRewind = remember(nodes, node) { mesh.supportsRewind(node) }
+    val canGoal = remember(selfNode, nodes, node) { mesh.supportsGoal(node) }
+    val canRewind = remember(selfNode, nodes, node) { mesh.supportsRewind(node) }
+    val supportsParity = remember(selfNode, nodes, node) { mesh.supportsProviderParity(node) }
+    val supportsLegacyOmpControls = remember(selfNode, nodes, node) { mesh.supportsOmpRpcControls(node) }
+    val canCodeCheckpoints = remember(selfNode, nodes, node, session?.branch, session?.project) {
+        session != null && session.branch.isNotEmpty() && session.project.isNotEmpty() && mesh.supportsCodeCheckpoints(node)
+    }
+    val canForkTip = session?.canForkConversationTip(supportsParity) == true
     val canSideQuestion = remember(nodes, node, session?.caps) {
         session != null && mesh.supportsSideQuestion(node) && session.supportsSideQuestion()
     }
@@ -281,13 +290,14 @@ internal fun SessionScreen(
     }
     LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt) {
         if (!canSessionHost || session?.state != "running" || sendingPrompt) return@LaunchedEffect
+        if (sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft)) return@LaunchedEffect
         if (lastAdoptedHostDraft == draft) {
             lastAdoptedHostDraft = null
             return@LaunchedEffect
         }
         if (hostState?.hasDraft() == true && hostState?.draft?.text == draft) return@LaunchedEffect
         delay(350L)
-        if (sendingPrompt) return@LaunchedEffect
+        if (sendingPrompt || sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft)) return@LaunchedEffect
         runCatching {
             val seq = mesh.nextClientSeq()
             mesh.daemon.sessionAction(
@@ -432,6 +442,20 @@ internal fun SessionScreen(
                 onClick = { close(); openSideQuestion() },
             )
         }
+        if (canForkTip && session != null) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.fork_conversation)) },
+                leadingIcon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, null) },
+                onClick = {
+                    close()
+                    act {
+                        val forked = mesh.forkConversationTip(session)
+                        Toast.makeText(context, R.string.fork_conversation_done, Toast.LENGTH_SHORT).show()
+                        onOpenSession(forked)
+                    }
+                },
+            )
+        }
         if (canGoal) {
             val activeGoal = session?.goal.isActiveGoal()
             DropdownMenuItem(
@@ -564,12 +588,35 @@ internal fun SessionScreen(
                     exit = MakoMotion.cardExit,
                 ) {
                     if (showGoal) {
+                        val goal = session.goal
+                        val legacyOmpGoal = !supportsParity && supportsLegacyOmpControls && session.isOmpRpc() && goal.sourceRevision.isNotEmpty()
                         GoalBanner(
-                            goal = session.goal,
-                            onEdit = if (canGoal && session.goal.canEdit) ({ goalEditorOpen = true }) else null,
-                            onClear = if (canGoal && session.goal.canClear) ({
-                                act { mesh.goalAction(session, GOAL_ACTION_CLEAR) }
+                            goal = goal,
+                            onEdit = if (canGoal && goal.canEdit) ({ goalEditorOpen = true }) else null,
+                            onClear = if (canGoal && goal.canClear) ({
+                                val rev = if (supportsParity) goal.sourceRevision else ""
+                                act { mesh.goalAction(session, GOAL_ACTION_CLEAR, targetRevision = rev) }
                             }) else null,
+                            onPauseResume = when {
+                                supportsParity && goal.canPause && !goal.isBudgetLimited() -> ({
+                                    val op = if (goal.providerStatus == "paused") GOAL_ACTION_RESUME else GOAL_ACTION_PAUSE
+                                    act { mesh.goalAction(session, op, targetRevision = goal.sourceRevision) }
+                                })
+                                legacyOmpGoal && !goal.isBudgetLimited() -> ({
+                                    val op = if (goal.providerStatus == "paused") "resume_goal" else "pause_goal"
+                                    act { mesh.ompWorkGoalAction(session, op, goal.sourceRevision) }
+                                })
+                                else -> null
+                            },
+                            onDrop = when {
+                                supportsParity && goal.canDrop -> ({
+                                    act { mesh.goalAction(session, GOAL_ACTION_DROP, targetRevision = goal.sourceRevision) }
+                                })
+                                legacyOmpGoal -> ({
+                                    act { mesh.ompWorkGoalAction(session, "drop_goal", goal.sourceRevision) }
+                                })
+                                else -> null
+                            },
                         )
                     }
                 }
@@ -693,9 +740,12 @@ internal fun SessionScreen(
                             promptSuggestion = s
                             if (s.isEmpty() || s != dismissedSuggestion) dismissedSuggestion = ""
                         },
-                        onRewindUserTurn = if (canRewind && session.caps and CAP_CHAT != 0) ({ msg, idx ->
+                        canRewindTurn = if ((canRewind || canCodeCheckpoints) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
+                            (canRewind && session.canRewindConversation(msg, idx, fullHistory, supportsParity)) || canCodeCheckpoints
+                        }) else null,
+                        onRewindUserTurn = if ((canRewind || canCodeCheckpoints) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            rewindTarget = RewindTarget(msg, idx)
+                            rewindTarget = RewindTarget(msg, idx, fullHistory, expectedConversationId = session.conversationId)
                         }) else null,
                         extraWorkingSubagents = if (family.firstOrNull()?.id == session.id) {
                             family.drop(1).count { it.working() }
@@ -766,6 +816,10 @@ internal fun SessionScreen(
                                 }
                             } catch (e: Throwable) {
                                 if (canSessionHost) sendAttempt.onError(e)
+                                if (e is MakoException && e.code == MakoException.DELIVERY_UNCERTAIN && drafts[node, id] == text) {
+                                    if (canSessionHost) lastAdoptedHostDraft = ""
+                                    drafts[node, id] = ""
+                                }
                                 pendingMessages = pendingMessages.filterNot { it.id == msgId }
                                 throw e
                             } finally {
@@ -919,11 +973,19 @@ internal fun SessionScreen(
     }
     val activeRewind = rewindTarget
     if (activeRewind != null && session != null) {
+        val canConvRewind = canRewind && session.canRewindConversation(
+            activeRewind.message,
+            activeRewind.userTurnIndex,
+            activeRewind.fullHistory,
+            supportsParity,
+        )
         RewindSessionDialog(
             mesh = mesh,
             session = session,
             target = activeRewind,
             messages = latestMessages,
+            canRewindConversation = canConvRewind,
+            supportsProviderParity = supportsParity,
             onDismiss = { rewindTarget = null },
             onForked = { forked ->
                 Toast.makeText(context, R.string.rewind_forked, Toast.LENGTH_SHORT).show()
@@ -931,6 +993,9 @@ internal fun SessionScreen(
             },
             onCodeRestored = { commit ->
                 Toast.makeText(context, resources.getString(R.string.rewind_code_restored, commit), Toast.LENGTH_SHORT).show()
+            },
+            onCodeRestoreError = { err ->
+                Toast.makeText(context, resources.getString(R.string.rewind_code_restore_failed, err), Toast.LENGTH_LONG).show()
             },
         )
     }

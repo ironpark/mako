@@ -622,7 +622,14 @@ func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, n
 	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
 		b, err := d.requireOMPRPCBridge(id)
 		if err == nil {
-			err = b.prompt(ctx, notice)
+			var st DeliveryStatus
+			st, err = b.promptStatus(ctx, notice)
+			if st == DeliveryAccepted || st == DeliveryUncertain {
+				if st == DeliveryUncertain {
+					d.log.Warn("session notice: OMP RPC delivery uncertain; settling to avoid replay", "session", id, "err", err)
+				}
+				return true
+			}
 		}
 		if err != nil {
 			d.log.Warn("session notice: OMP RPC delivery failed", "session", id, "err", err)
@@ -631,15 +638,21 @@ func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, n
 		return true
 	}
 	if b := d.acpBridge(id); b != nil {
-		if err := b.sendPrompt(ctx, notice); err != nil {
-			d.log.Warn("session notice: acp delivery failed", "session", id, "err", err)
-			return false
+		st, err := b.dispatchPromptStatus(ctx, notice, false)
+		if st == DeliveryAccepted || st == DeliveryUncertain {
+			if st == DeliveryUncertain {
+				d.log.Warn("session notice: acp delivery uncertain; settling to avoid replay", "session", id, "err", err)
+			}
+			return true
 		}
-		return true
+		d.log.Warn("session notice: acp delivery failed", "session", id, "err", err)
+		return false
 	}
 	if b := d.codexBridge(id); b != nil {
-		if b.threadID() != "" && d.deliverViaCodexBridge(ctx, id, notice) {
-			return true
+		if b.threadID() != "" {
+			if st, _ := d.deliverViaCodexBridgeStatus(ctx, id, notice); st == DeliveryAccepted || st == DeliveryUncertain {
+				return true
+			}
 		}
 		go d.deliverCodexOrInitialPrompt(s, b, notice)
 		return true

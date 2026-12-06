@@ -20,6 +20,7 @@ import dev.ironpark.mako.v2.GoalAction
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.QuestionAnswer
 import dev.ironpark.mako.v2.Node
+import dev.ironpark.mako.v2.OMPAction
 import dev.ironpark.mako.v2.RepoTrust
 import dev.ironpark.mako.v2.RepoTrustInfo
 import dev.ironpark.mako.v2.RewindSession
@@ -510,19 +511,54 @@ class Mesh(
         refreshSessions()
     }
 
-    /** Sets, edits, or clears a session's tracked long-running goal (revision 51). */
-    suspend fun goalAction(s: SessionInfo, action: String, objective: String = ""): SessionInfo {
-        val updated = daemon.goalAction(
-            GoalAction.newBuilder()
-                .setNodeId(s.nodeId)
-                .setSessionId(s.id)
-                .setAction(action)
-                .setObjective(objective)
-                .build(),
-        )
+    /** Sets, edits, clears, pauses, resumes, or drops a session's tracked long-running goal (rev 51; pause/resume/drop rev 77). */
+    suspend fun goalAction(
+        s: SessionInfo,
+        action: String,
+        objective: String = "",
+        targetRevision: String = "",
+    ): SessionInfo {
+        val builder = GoalAction.newBuilder()
+            .setNodeId(s.nodeId)
+            .setSessionId(s.id)
+            .setAction(action)
+            .setObjective(objective)
+        if (targetRevision.isNotEmpty()) {
+            builder.setTargetRevision(targetRevision)
+        }
+        val updated = daemon.goalAction(builder.build())
         if (updated.id.isNotEmpty()) replaceSession(updated)
         refreshSessions()
         return updated
+    }
+
+    /**
+     * Legacy (< rev 77) OMP RPC goal control via OMPAction ("pause_goal",
+     * "resume_goal", "drop_goal") for peers running rev 75..76.
+     */
+    suspend fun ompWorkGoalAction(s: SessionInfo, op: String, goalId: String) {
+        val escaped = buildString(goalId.length + 2) {
+            append('"')
+            for (ch in goalId) {
+                when (ch) {
+                    '"' -> append("\\\"")
+                    '\\' -> append("\\\\")
+                    '\n' -> append("\\n")
+                    '\r' -> append("\\r")
+                    '\t' -> append("\\t")
+                    else -> append(ch)
+                }
+            }
+            append('"')
+        }
+        val req = OMPAction.newBuilder()
+            .setNodeId(s.nodeId)
+            .setSessionId(s.id)
+            .setCommand("work.$op")
+            .setInput(ByteString.copyFromUtf8("{\"id\":$escaped}"))
+            .build()
+        daemon.ompAction(req)
+        refreshSessions()
     }
 
     /** Reads session-independent account usage/quotas on [node] (revision 50). */
@@ -530,13 +566,33 @@ class Mesh(
         daemon.accountUsage(node, refresh)
 
     /** Non-destructively forks a session's conversation before a chosen user turn (revision 50). */
-    suspend fun rewindSession(s: SessionInfo, messageId: String, userTurnIndex: Int): SessionInfo {
+    suspend fun rewindSession(
+        s: SessionInfo,
+        messageId: String,
+        userTurnIndex: Int,
+        expectedConversationId: String = "",
+    ): SessionInfo {
+        val builder = RewindSession.newBuilder()
+            .setNodeId(s.nodeId)
+            .setSessionId(s.id)
+            .setMessageId(messageId)
+            .setUserTurnIndex(userTurnIndex)
+        if (expectedConversationId.isNotEmpty()) {
+            builder.setExpectedConversationId(expectedConversationId)
+        }
+        val forked = daemon.rewindSession(builder.build())
+        refreshSessions()
+        return forked
+    }
+
+    /** Clones the session's current conversation tip into a new session (revision 77). */
+    suspend fun forkConversationTip(s: SessionInfo): SessionInfo {
         val forked = daemon.rewindSession(
             RewindSession.newBuilder()
                 .setNodeId(s.nodeId)
                 .setSessionId(s.id)
-                .setMessageId(messageId)
-                .setUserTurnIndex(userTurnIndex)
+                .setForkTip(true)
+                .setExpectedConversationId(s.conversationId)
                 .build(),
         )
         refreshSessions()
@@ -621,6 +677,14 @@ class Mesh(
     /** Whether node asks for secrets with a card, sealed to its key (revision 62). */
     fun supportsSecrets(node: String): Boolean = revision(node) >= REVISION_SECRET_PROMPT
 
+    /** Whether both this device's connected daemon and [node] support dynamic rewind/fork caps and unified GoalAction pause/resume/drop (revision 77). */
+    fun supportsProviderParity(node: String): Boolean =
+        nodeSupportsRevision(_self.value, _nodes.value, node, REVISION_PROVIDER_PARITY)
+
+    /** Whether both this device's connected daemon and [node] support legacy OMP RPC actions (revision 75). */
+    fun supportsOmpRpcControls(node: String): Boolean =
+        nodeSupportsRevision(_self.value, _nodes.value, node, REVISION_OMP_RPC_CONTROLS)
+
     /** Whether node takes send, typing into its sessions without an attach. */
     fun canSend(node: String): Boolean = revision(node) >= REVISION_SEND
 
@@ -631,9 +695,9 @@ class Mesh(
     /** Whether node's daemon copies files itself, and says how its links stand. */
     fun copiesFiles(node: String): Boolean = revision(node) >= REVISION_LINKS
 
-    /** node's protocol revision; this device's own node reads as current. */
+    /** node's protocol revision; this device's own node reports the connected daemon's actual revision. */
     private fun revision(node: String): Long =
-        if (node == _self.value?.id) Long.MAX_VALUE else _nodes.value.firstOrNull { it.id == node }?.revision ?: 0
+        if (node == _self.value?.id) (_self.value?.revision ?: 0L) else _nodes.value.firstOrNull { it.id == node }?.revision ?: 0L
 
     /** Has this device's node try its link to node again now. */
     suspend fun relink(node: String) {
@@ -909,6 +973,12 @@ class Mesh(
         /** Secrets an agent asks for, typed into a card and sealed to its daemon (protocol.RevisionSecretPrompt). */
         const val REVISION_SECRET_PROMPT = 62L
 
+        /** Native OMP RPC session actions (protocol.RevisionOMPRPCControls). */
+        const val REVISION_OMP_RPC_CONTROLS = 75L
+
+        /** Dynamic rewind/fork caps, explicit tip fork, and unified goal pause/resume/drop (protocol.RevisionProviderParity). */
+        const val REVISION_PROVIDER_PARITY = 77L
+
         /** How a node's link stands, as Node.link says (protocol.Link*). */
         const val LINK_LINKING = "linking"
         const val LINK_DOWN = "down"
@@ -928,6 +998,17 @@ class Mesh(
             return if (model.startsWith(maker, ignoreCase = true)) model else "$maker $model".trim()
         }
     }
+}
+
+/**
+ * Reports whether both the connected local daemon ([self]) and [node] advertise
+ * at least [minRevision]. Mirrors Desktop `nodeSupportsRevision` (`gui/resume.go`).
+ */
+internal fun nodeSupportsRevision(self: Node?, nodes: List<Node>, node: String, minRevision: Long): Boolean {
+    val me = self ?: return false
+    if (me.revision < minRevision) return false
+    if (node == me.id) return true
+    return (nodes.firstOrNull { it.id == node }?.revision ?: 0L) >= minRevision
 }
 
 /**

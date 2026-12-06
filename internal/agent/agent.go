@@ -126,6 +126,11 @@ type SidecarInstaller interface {
 	EnsureSidecar(env map[string]string, binary string, args []string) error
 }
 
+// ErrDeliveryUncertain marks a native message delivery failure after request
+// bytes or a delivery subprocess already started, where the backend may have
+// accepted the message before the acknowledgment was lost or timed out.
+var ErrDeliveryUncertain = errors.New("delivery uncertain: prompt was sent but acknowledgment was lost; check the conversation before resending")
+
 // MessageDeliverer is an agent that can receive incoming messages natively
 // without typing into its PTY (for example, via agy's agentapi send-message).
 type MessageDeliverer interface {
@@ -766,7 +771,17 @@ type TranscriptForker interface {
 	ForkTranscriptBefore(srcPath, targetUUID string, userTurnIndex int) (newSessionID, newPath string, zeroTurns bool, err error)
 }
 
-// Caps are the protocol's Cap bits for what d has.
+// ThreadRewinder is an optional capability for drivers whose conversations
+// are rewound via a native local thread/app-server protocol (such as Codex)
+// rather than direct transcript file forking.
+type ThreadRewinder interface {
+	SupportsThreadRewind() bool
+}
+
+// Caps are the protocol's static driver Cap bits (bits 0..7) for what d has.
+// Dynamic per-session capabilities (bits 8..11) belong exclusively on
+// Session.SetDynamicCaps, and node-level launch capabilities (bits 12..16)
+// belong on LaunchCaps / AgentInfo.Caps.
 func Caps(d Driver) uint32 {
 	var caps uint32
 	if _, ok := d.(Logs); ok {
@@ -783,6 +798,31 @@ func Caps(d Driver) uint32 {
 	}
 	if _, ok := d.(SideQuestion); ok {
 		caps |= protocol.CapSideQuestion
+	}
+	return caps
+}
+
+// LaunchCaps are the node-level AgentInfo capability bits (bits 12..16) for
+// what driver d supports at launch or in zero-tool one-shot execution.
+func LaunchCaps(d Driver) uint32 {
+	if d == nil {
+		return 0
+	}
+	var caps uint32
+	if _, ok := d.(FastFlag); ok {
+		caps |= protocol.CapLaunchFastFlag
+	}
+	if _, ok := d.(CommitSignatureFlag); ok {
+		caps |= protocol.CapCommitSignature
+	}
+	if _, ok := d.(AgentsMDFallbackFlag); ok {
+		caps |= protocol.CapAgentsMDFallback
+	}
+	if _, ok := d.(AutoMemoryFlag); ok {
+		caps |= protocol.CapAutoMemory
+	}
+	if nt, ok := d.(NoToolsOneShot); ok && nt.SupportsNoToolsOneShot() {
+		caps |= protocol.CapNoToolsOneShot
 	}
 	return caps
 }

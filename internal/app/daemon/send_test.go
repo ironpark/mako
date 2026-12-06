@@ -15,7 +15,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -292,7 +292,7 @@ func TestHandleSendRoutesCodexUserPromptViaBridgeWithFallback(t *testing.T) {
 		}
 	})
 
-	client, err := codex.DialAppServerWS(t.Context(), srv.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), srv.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

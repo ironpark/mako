@@ -153,6 +153,7 @@ func (m *model) commands() []command {
 		{ID: "New session…", Category: "Session", Keys: []string{"terminal", "agent"}, Shortcut: m.shortcutChord("new_session"), Run: func() { m.openNew("", "") }},
 		{ID: "Resume session", Category: "Session", Keys: []string{"restart", "recover", "exited"}, Disabled: !m.canResume(selected) || ggui.Peek(m.Resuming)[selected], Run: func() { m.resumeSession(selected) }},
 		{ID: "Rename session…", Category: "Session", Keys: []string{"name", "title"}, Disabled: !isSessionTab(selected), Run: func() { m.askRename(selected) }},
+		{ID: "Fork conversation", Category: "Session", Keys: []string{"clone", "branch", "tip", "duplicate"}, Disabled: !m.canForkConversationTip(selected), Run: func() { m.forkConversationTip(selected) }},
 		{ID: "Move to worktree…", Category: "Session", Keys: []string{"worktree", "promote", "branch", "isolate"}, Disabled: func() bool { ok, _ := m.canPromoteToWorktree(selected); return !ok }(), Run: func() { m.askPromoteWorktree(selected) }},
 		{ID: pick(m.pinned(selected), "Unpin session", "Pin session to the top"), Category: "Session", Keys: []string{"pin", "favorite"},
 			Disabled: !isSessionTab(selected), Run: func() { m.togglePin(selected) }},

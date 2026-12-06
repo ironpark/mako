@@ -1,7 +1,14 @@
 package makoenv_test
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -433,24 +440,172 @@ func TestAppIsolationBoundary(t *testing.T) {
 }
 
 // TestDaemonDirectDriverImports guards internal/app/daemon against directly
-// importing lightweight concrete drivers (agy, claude, opencode, pi) whose
-// capabilities belong on internal/agent interfaces looked up via registry.
+// importing concrete drivers (agy, claude, codex, opencode, pi) whose
+// capabilities belong on internal/agent interfaces looked up via registry or
+// isolated protocol helper subpackages (such as codex/appserver). Checked across
+// darwin, linux, and windows build tags.
 func TestDaemonDirectDriverImports(t *testing.T) {
 	t.Parallel()
 
-	out, err := exec.Command("go", "list", "-f", "{{join .Imports \"\\n\"}}", "github.com/ironpark/mako/internal/app/daemon").CombinedOutput()
-	if err != nil {
-		t.Fatalf("go list internal/app/daemon: %v\n%s", err, out)
-	}
 	forbidden := map[string]bool{
 		"github.com/ironpark/mako/internal/agent/agy":      true,
 		"github.com/ironpark/mako/internal/agent/claude":   true,
+		"github.com/ironpark/mako/internal/agent/codex":    true,
 		"github.com/ironpark/mako/internal/agent/opencode": true,
 		"github.com/ironpark/mako/internal/agent/pi":       true,
 	}
-	for imp := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
-		if forbidden[imp] {
-			t.Errorf("internal/app/daemon directly imports concrete driver %q; use internal/agent capability interfaces via registry", imp)
+	for _, goos := range []string{"darwin", "linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			cmd := exec.Command("go", "list", "-f", "{{.ImportPath}} {{join .Imports \" \"}}", "github.com/ironpark/mako/internal/app/daemon/...")
+			cmd.Env = append(os.Environ(), "GOOS="+goos)
+			out, err := cmd.CombinedOutput()
+			if err != nil {
+				t.Fatalf("GOOS=%s go list internal/app/daemon/...: %v\n%s", goos, err, out)
+			}
+			for line := range strings.SplitSeq(strings.TrimSpace(string(out)), "\n") {
+				fields := strings.Fields(line)
+				if len(fields) < 2 {
+					continue
+				}
+				pkg := fields[0]
+				for _, imp := range fields[1:] {
+					if forbidden[imp] {
+						t.Errorf("GOOS=%s: %s directly imports concrete driver %q; use internal/agent capability interfaces via registry or codex/appserver", goos, pkg, imp)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestRuntimeProviderSwitchAllowlist enforces Invariant I1: runtime session
+// control paths and UI action gating in internal/app/daemon and internal/app/gui
+// must dispatch by capabilities/protocols rather than comparing provider name
+// string literals ("claude", "codex", "agy", "omp"). Only explicitly allowlisted
+// launch, configuration, protocol-selection, migration, and preview files may
+// match concrete provider names.
+func TestRuntimeProviderSwitchAllowlist(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -m: %v\n%s", err, out)
+	}
+	repoRoot := strings.TrimSpace(string(out))
+
+	// Explicit allowlist of launch/config/migration/protocol-selection files.
+	// Runtime dispatch files (handlers.go, host.go, agent_delivery.go, goal.go,
+	// side_question.go, rewind.go, gui/chat.go, gui/goal.go, gui/rewind.go)
+	// must NEVER appear here.
+	allowlist := map[string]bool{
+		// Daemon: launch resolution, OMP 3-mode protocol selection, migration,
+		// worktree promotion/handoff config, and reattachment.
+		"internal/app/daemon/acp_bridge_clients.go":  true,
+		"internal/app/daemon/acp_bridge_controls.go": true,
+		"internal/app/daemon/agent_mcp_tools.go":     true,
+		"internal/app/daemon/agent_models.go":        true,
+		"internal/app/daemon/agents.go":              true,
+		"internal/app/daemon/handoff.go":             true,
+		"internal/app/daemon/migrate/config.go":      true,
+		"internal/app/daemon/migrate/migrate.go":     true,
+		"internal/app/daemon/migrate/sessions.go":    true,
+		"internal/app/daemon/promote.go":             true,
+		"internal/app/daemon/reattach.go":            true,
+		"internal/app/daemon/saved_sessions.go":      true,
+		"internal/app/daemon/ssh_hosts.go":           true,
+		// GUI: agent settings/launchers, OMP protocol helpers, team launch, preview.
+		"internal/app/gui/agents.go":           true,
+		"internal/app/gui/commands.go":         true,
+		"internal/app/gui/launchers.go":        true,
+		"internal/app/gui/launchmodels.go":     true,
+		"internal/app/gui/preview_template.go": true,
+		"internal/app/gui/teams.go":            true,
+	}
+
+	providers := map[string]bool{
+		"claude": true,
+		"codex":  true,
+		"agy":    true,
+		"omp":    true,
+	}
+	isProviderLiteral := func(e ast.Expr) (string, bool) {
+		lit, ok := e.(*ast.BasicLit)
+		if !ok || lit.Kind != token.STRING {
+			return "", false
+		}
+		v, err := strconv.Unquote(lit.Value)
+		if err != nil {
+			return "", false
+		}
+		return v, providers[v]
+	}
+
+	fset := token.NewFileSet()
+	for _, relRoot := range []string{"internal/app/daemon", "internal/app/gui"} {
+		absRoot := filepath.Join(repoRoot, relRoot)
+		err := filepath.WalkDir(absRoot, func(path string, d fs.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
+			}
+			if d.IsDir() {
+				if d.Name() == "i18n" {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !strings.HasSuffix(d.Name(), ".go") || strings.HasSuffix(d.Name(), "_test.go") {
+				return nil
+			}
+			rel, err := filepath.Rel(repoRoot, path)
+			if err != nil {
+				return err
+			}
+			rel = filepath.ToSlash(rel)
+			if allowlist[rel] {
+				return nil
+			}
+			file, err := parser.ParseFile(fset, path, nil, 0)
+			if err != nil {
+				t.Errorf("parse %s: %v", rel, err)
+				return nil
+			}
+			ast.Inspect(file, func(n ast.Node) bool {
+				switch node := n.(type) {
+				case *ast.BinaryExpr:
+					if node.Op == token.EQL || node.Op == token.NEQ {
+						if p, ok := isProviderLiteral(node.X); ok {
+							pos := fset.Position(node.Pos())
+							t.Errorf("%s:%d: forbidden provider string comparison (%q); dispatch via capabilities/interfaces instead", rel, pos.Line, p)
+						}
+						if p, ok := isProviderLiteral(node.Y); ok {
+							pos := fset.Position(node.Pos())
+							t.Errorf("%s:%d: forbidden provider string comparison (%q); dispatch via capabilities/interfaces instead", rel, pos.Line, p)
+						}
+					}
+				case *ast.CaseClause:
+					for _, expr := range node.List {
+						if p, ok := isProviderLiteral(expr); ok {
+							pos := fset.Position(expr.Pos())
+							t.Errorf("%s:%d: forbidden provider string switch case (%q); dispatch via capabilities/interfaces instead", rel, pos.Line, p)
+						}
+					}
+				case *ast.CallExpr:
+					sel, ok := node.Fun.(*ast.SelectorExpr)
+					if ok && sel.Sel.Name == "EqualFold" && len(node.Args) == 2 {
+						for _, arg := range node.Args {
+							if p, ok := isProviderLiteral(arg); ok {
+								pos := fset.Position(arg.Pos())
+								t.Errorf("%s:%d: forbidden provider strings.EqualFold comparison (%q); dispatch via capabilities/interfaces instead", rel, pos.Line, p)
+							}
+						}
+					}
+				}
+				return true
+			})
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("walk %s: %v", relRoot, err)
 		}
 	}
 }

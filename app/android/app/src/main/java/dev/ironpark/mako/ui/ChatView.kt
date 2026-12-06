@@ -144,6 +144,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import java.util.IdentityHashMap
 
 /**
  * ChatView is a session's conversation, as its agent's log has it: streamed
@@ -159,7 +160,8 @@ fun ChatView(
     pending: List<PendingMessage> = emptyList(),
     onMessages: (List<ChatMessage>) -> Unit = {},
     onSuggestion: (String) -> Unit = {},
-    onRewindUserTurn: ((ChatMessage, Int) -> Unit)? = null,
+    canRewindTurn: ((ChatMessage, Int, Boolean) -> Boolean)? = null,
+    onRewindUserTurn: ((ChatMessage, Int, Boolean) -> Unit)? = null,
     extraWorkingSubagents: Int = 0,
 ) {
     var selectedAgent by rememberSaveable(session.id, agent) { mutableStateOf("") }
@@ -332,10 +334,7 @@ fun ChatView(
     val latest = chat?.messagesList.orEmpty()
     val messages = remember(older, latest) { joinMessages(older, latest) }
     val turns = remember(messages) { chatTurns(messages) }
-    val userTurnIndices = remember(messages) {
-        var uIdx = 0
-        messages.associateWith { m -> if (m.role == "user") uIdx++ else -1 }
-    }
+    val userTurnIndices = remember(messages) { computeUserTurnIndices(messages) }
     LaunchedEffect(messages) { messagesChanged(messages) }
 
     val activeLiveBlocks = if (session.state == "running") liveBlocks else emptyList()
@@ -503,11 +502,15 @@ fun ChatView(
                             else {
                                 val msg = t.messages.first()
                                 val uIdx = userTurnIndices[msg] ?: -1
+                                val fullHistory = chat != null && start == 0L
+                                val rewindAllowed = agent.isEmpty() && msg.role == "user" && uIdx >= 0 &&
+                                    onRewindUserTurn != null &&
+                                    (canRewindTurn == null || canRewindTurn(msg, uIdx, fullHistory))
                                 MessageItem(
                                     msg, mesh, session, links, openImage,
                                     onAnchor = { follow = false },
-                                    onRewind = if (agent.isEmpty() && msg.role == "user" && uIdx >= 0 && onRewindUserTurn != null) ({
-                                        onRewindUserTurn(msg, uIdx)
+                                    onRewind = if (rewindAllowed) ({
+                                        onRewindUserTurn(msg, uIdx, fullHistory)
                                     }) else null,
                                     modifier = itemMod,
                                 )
@@ -1423,4 +1426,20 @@ private fun SubagentRow(sub: SubAgent, sessionRunning: Boolean, modifier: Modifi
             Icon(Icons.Filled.ChevronRight, null, Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/**
+ * Computes 0-based visible user turn indices only for user messages AFTER the
+ * last `role == "handoff"` divider, assigning `-1` to archived pre-handoff
+ * turns and non-user messages so archived turns cannot trigger conversation
+ * rewind with shifted ordinals. Mirrors Desktop `chatTurns` (`gui/chat.go`).
+ */
+internal fun computeUserTurnIndices(messages: List<ChatMessage>): Map<ChatMessage, Int> {
+    val lastHandoff = messages.indexOfLast { it.role == "handoff" }
+    val indices = IdentityHashMap<ChatMessage, Int>(messages.size)
+    var uIdx = 0
+    messages.forEachIndexed { i, m ->
+        indices[m] = if (m.role == "user" && i > lastHandoff) uIdx++ else -1
+    }
+    return indices
 }

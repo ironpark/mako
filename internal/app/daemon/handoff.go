@@ -14,7 +14,10 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -475,14 +478,29 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	switchedSaved.Info.Profile = targetProfile
 	switchedSaved.Info.ConversationId = ""
 	switchedSaved.Info.Command = nil
-	switchedSaved.Info.Headless = targetAgent == "omp" && (resolved.IsACP() || nextOMPRPC)
+	switchedSaved.Info.Headless = resolved.IsACP() || nextOMPRPC
 	switchedSaved.Info.AgentProtocol = ""
-	if nextOMPRPC {
+	var targetCaps uint32
+	switch {
+	case nextOMPRPC:
 		switchedSaved.Info.AgentProtocol = agentspec.ProtocolOMPRPC
+		targetCaps = agentreg.Caps(targetAgent) | ompRPCCaps
 		switchedSaved.PendingHandoff = slice.Prompt
-	} else if fromOMPRPC {
-		switchedSaved.PendingHandoff = ""
+	case resolved.IsACP():
+		switchedSaved.Info.AgentProtocol = agentspec.ProtocolACP
+		targetCaps = acp.Caps
+		if fromOMPRPC {
+			switchedSaved.PendingHandoff = ""
+		}
+	default:
+		targetCaps = agentreg.Caps(targetAgent)
+		if fromOMPRPC {
+			switchedSaved.PendingHandoff = ""
+		}
 	}
+	switchedSaved.Info.Caps = targetCaps &^ session.DynamicSessionCapMask
+	switchedSaved.ExternalRemote = appserver.SplitRemoteLaunch(resolved.Command).ExternalRemote ||
+		(nextReq != nil && appserver.HasExternalRemoteFlag(nextReq.GetArgs()))
 	switchedSaved.Info.State = protocol.StateStopped
 	switchedSaved.Info.Status = ""
 	switchedSaved.Info.Approval = nil
@@ -523,7 +541,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 				d.log.Warn("handoff prompt: acp send failed", "session", sessionID, "err", err)
 			}
 		} else if b := d.codexBridge(sessionID); b != nil {
-			if b.threadID() == "" || !d.deliverViaCodexBridge(d.ctx, sessionID, slice.Prompt) {
+			if b.threadID() == "" {
+				go d.deliverCodexOrInitialPrompt(nextSession, b, slice.Prompt)
+			} else if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, sessionID, slice.Prompt); st != DeliveryAccepted && st != DeliveryUncertain {
 				go d.deliverCodexOrInitialPrompt(nextSession, b, slice.Prompt)
 			}
 		} else {
@@ -698,13 +718,13 @@ func (d *Daemon) deliverCodexOrInitialPrompt(s *session.Session, b *codexBridge,
 	for {
 		if !triedBridge && d.codexBridge(s.ID()) == b && b.threadID() != "" {
 			triedBridge = true
-			if d.deliverViaCodexBridge(d.ctx, s.ID(), prompt) {
+			if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
 				return
 			}
 		}
 		if d.initialPromptReady(s, time.Now()) {
 			if !triedBridge && d.codexBridge(s.ID()) == b {
-				if d.deliverViaCodexBridge(d.ctx, s.ID(), prompt) {
+				if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, s.ID(), prompt); st == DeliveryAccepted || st == DeliveryUncertain {
 					return
 				}
 			}

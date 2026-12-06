@@ -9,7 +9,8 @@ package dev.ironpark.mako.v2;
  * <pre>
  * RewindSession non-destructively forks an agent's conversation just before
  * a chosen user turn and starts a new session resumed at that fork point
- * (revision 50). The reply is the newly opened SessionInfo.
+ * (revision 50), or forks the current conversation tip when fork_tip is set
+ * (revision 77). The reply is the newly opened SessionInfo.
  * </pre>
  *
  * Protobuf type {@code mako.v2.RewindSession}
@@ -24,6 +25,7 @@ public  final class RewindSession extends
     nodeId_ = "";
     sessionId_ = "";
     messageId_ = "";
+    expectedConversationId_ = "";
   }
   public static final int NODE_ID_FIELD_NUMBER = 1;
   private java.lang.String nodeId_;
@@ -227,6 +229,119 @@ public  final class RewindSession extends
     userTurnIndex_ = 0;
   }
 
+  public static final int FORK_TIP_FIELD_NUMBER = 5;
+  private boolean forkTip_;
+  /**
+   * <pre>
+   * fork_tip clones the current conversation tip (including the latest reply)
+   * into a new session without truncating to an earlier turn (revision 77).
+   * </pre>
+   *
+   * <code>bool fork_tip = 5 [json_name = "forkTip"];</code>
+   * @return The forkTip.
+   */
+  @java.lang.Override
+  public boolean getForkTip() {
+    return forkTip_;
+  }
+  /**
+   * <pre>
+   * fork_tip clones the current conversation tip (including the latest reply)
+   * into a new session without truncating to an earlier turn (revision 77).
+   * </pre>
+   *
+   * <code>bool fork_tip = 5 [json_name = "forkTip"];</code>
+   * @param value The forkTip to set.
+   */
+  private void setForkTip(boolean value) {
+    
+    forkTip_ = value;
+  }
+  /**
+   * <pre>
+   * fork_tip clones the current conversation tip (including the latest reply)
+   * into a new session without truncating to an earlier turn (revision 77).
+   * </pre>
+   *
+   * <code>bool fork_tip = 5 [json_name = "forkTip"];</code>
+   */
+  private void clearForkTip() {
+
+    forkTip_ = false;
+  }
+
+  public static final int EXPECTED_CONVERSATION_ID_FIELD_NUMBER = 6;
+  private java.lang.String expectedConversationId_;
+  /**
+   * <pre>
+   * expected_conversation_id, when non-empty, requires the session's active
+   * conversation ID to match before rewinding or forking (revision 77).
+   * </pre>
+   *
+   * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+   * @return The expectedConversationId.
+   */
+  @java.lang.Override
+  public java.lang.String getExpectedConversationId() {
+    return expectedConversationId_;
+  }
+  /**
+   * <pre>
+   * expected_conversation_id, when non-empty, requires the session's active
+   * conversation ID to match before rewinding or forking (revision 77).
+   * </pre>
+   *
+   * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+   * @return The bytes for expectedConversationId.
+   */
+  @java.lang.Override
+  public com.google.protobuf.ByteString
+      getExpectedConversationIdBytes() {
+    return com.google.protobuf.ByteString.copyFromUtf8(expectedConversationId_);
+  }
+  /**
+   * <pre>
+   * expected_conversation_id, when non-empty, requires the session's active
+   * conversation ID to match before rewinding or forking (revision 77).
+   * </pre>
+   *
+   * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+   * @param value The expectedConversationId to set.
+   */
+  private void setExpectedConversationId(
+      java.lang.String value) {
+    java.util.Objects.requireNonNull(value);
+
+    expectedConversationId_ = value;
+  }
+  /**
+   * <pre>
+   * expected_conversation_id, when non-empty, requires the session's active
+   * conversation ID to match before rewinding or forking (revision 77).
+   * </pre>
+   *
+   * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+   */
+  private void clearExpectedConversationId() {
+
+    expectedConversationId_ = getDefaultInstance().getExpectedConversationId();
+  }
+  /**
+   * <pre>
+   * expected_conversation_id, when non-empty, requires the session's active
+   * conversation ID to match before rewinding or forking (revision 77).
+   * </pre>
+   *
+   * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+   * @param value The bytes for expectedConversationId to set.
+   */
+  private void setExpectedConversationIdBytes(
+      com.google.protobuf.ByteString value) {
+    checkByteStringIsUtf8(value);
+    expectedConversationId_ = value.toStringUtf8();
+
+  }
+
   public static dev.ironpark.mako.v2.RewindSession parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -314,7 +429,8 @@ public  final class RewindSession extends
    * <pre>
    * RewindSession non-destructively forks an agent's conversation just before
    * a chosen user turn and starts a new session resumed at that fork point
-   * (revision 50). The reply is the newly opened SessionInfo.
+   * (revision 50), or forks the current conversation tip when fork_tip is set
+   * (revision 77). The reply is the newly opened SessionInfo.
    * </pre>
    *
    * Protobuf type {@code mako.v2.RewindSession}
@@ -540,6 +656,123 @@ public  final class RewindSession extends
       return this;
     }
 
+    /**
+     * <pre>
+     * fork_tip clones the current conversation tip (including the latest reply)
+     * into a new session without truncating to an earlier turn (revision 77).
+     * </pre>
+     *
+     * <code>bool fork_tip = 5 [json_name = "forkTip"];</code>
+     * @return The forkTip.
+     */
+    @java.lang.Override
+    public boolean getForkTip() {
+      return instance.getForkTip();
+    }
+    /**
+     * <pre>
+     * fork_tip clones the current conversation tip (including the latest reply)
+     * into a new session without truncating to an earlier turn (revision 77).
+     * </pre>
+     *
+     * <code>bool fork_tip = 5 [json_name = "forkTip"];</code>
+     * @param value The forkTip to set.
+     * @return This builder for chaining.
+     */
+    public Builder setForkTip(boolean value) {
+      copyOnWrite();
+      instance.setForkTip(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * fork_tip clones the current conversation tip (including the latest reply)
+     * into a new session without truncating to an earlier turn (revision 77).
+     * </pre>
+     *
+     * <code>bool fork_tip = 5 [json_name = "forkTip"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearForkTip() {
+      copyOnWrite();
+      instance.clearForkTip();
+      return this;
+    }
+
+    /**
+     * <pre>
+     * expected_conversation_id, when non-empty, requires the session's active
+     * conversation ID to match before rewinding or forking (revision 77).
+     * </pre>
+     *
+     * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+     * @return The expectedConversationId.
+     */
+    @java.lang.Override
+    public java.lang.String getExpectedConversationId() {
+      return instance.getExpectedConversationId();
+    }
+    /**
+     * <pre>
+     * expected_conversation_id, when non-empty, requires the session's active
+     * conversation ID to match before rewinding or forking (revision 77).
+     * </pre>
+     *
+     * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+     * @return The bytes for expectedConversationId.
+     */
+    @java.lang.Override
+    public com.google.protobuf.ByteString
+        getExpectedConversationIdBytes() {
+      return instance.getExpectedConversationIdBytes();
+    }
+    /**
+     * <pre>
+     * expected_conversation_id, when non-empty, requires the session's active
+     * conversation ID to match before rewinding or forking (revision 77).
+     * </pre>
+     *
+     * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+     * @param value The expectedConversationId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setExpectedConversationId(
+        java.lang.String value) {
+      copyOnWrite();
+      instance.setExpectedConversationId(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * expected_conversation_id, when non-empty, requires the session's active
+     * conversation ID to match before rewinding or forking (revision 77).
+     * </pre>
+     *
+     * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+     * @return This builder for chaining.
+     */
+    public Builder clearExpectedConversationId() {
+      copyOnWrite();
+      instance.clearExpectedConversationId();
+      return this;
+    }
+    /**
+     * <pre>
+     * expected_conversation_id, when non-empty, requires the session's active
+     * conversation ID to match before rewinding or forking (revision 77).
+     * </pre>
+     *
+     * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+     * @param value The bytes for expectedConversationId to set.
+     * @return This builder for chaining.
+     */
+    public Builder setExpectedConversationIdBytes(
+        com.google.protobuf.ByteString value) {
+      copyOnWrite();
+      instance.setExpectedConversationIdBytes(value);
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.RewindSession)
   }
   @java.lang.Override
@@ -560,10 +793,12 @@ public  final class RewindSession extends
             "sessionId_",
             "messageId_",
             "userTurnIndex_",
+            "forkTip_",
+            "expectedConversationId_",
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
-              "\u0003\u0208\u0004\u0004";
+              "\u0000\u0006\u0000\u0000\u0001\u0006\u0006\u0000\u0000\u0000\u0001\u0208\u0002\u0208" +
+              "\u0003\u0208\u0004\u0004\u0005\u0007\u0006\u0208";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

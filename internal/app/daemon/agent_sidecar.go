@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 )
 
@@ -27,19 +29,19 @@ type agySidecarClient struct {
 	acks   map[uint64]chan sidecarAck
 }
 
-func (c *agySidecarClient) deliver(ctx context.Context, push sidecarPush) error {
+func (c *agySidecarClient) deliverStatus(ctx context.Context, push sidecarPush) (DeliveryStatus, error) {
 	select {
 	case c.mu <- struct{}{}:
 		defer func() { <-c.mu }()
 	case <-c.closed:
-		return errors.New("sidecar disconnected")
+		return DeliveryUnsentError, errors.New("sidecar disconnected")
 	case <-ctx.Done():
-		return ctx.Err()
+		return DeliveryUnsentError, ctx.Err()
 	}
 
 	select {
 	case <-c.closed:
-		return errors.New("sidecar disconnected")
+		return DeliveryUnsentError, errors.New("sidecar disconnected")
 	default:
 	}
 
@@ -63,7 +65,7 @@ func (c *agySidecarClient) deliver(ctx context.Context, push sidecarPush) error 
 	_ = c.conn.SetWriteDeadline(deadline)
 	if err := c.enc.Encode(push); err != nil {
 		_ = c.conn.Close()
-		return err
+		return DeliveryUnsentError, err
 	}
 	_ = c.conn.SetWriteDeadline(time.Time{})
 
@@ -77,20 +79,24 @@ func (c *agySidecarClient) deliver(ctx context.Context, push sidecarPush) error 
 	select {
 	case ack := <-ackCh:
 		if !ack.OK {
-			if ack.Error != "" {
-				return errors.New(ack.Error)
+			msg := ack.Error
+			if msg == "" {
+				msg = "sidecar delivery failed"
 			}
-			return errors.New("sidecar delivery failed")
+			if ack.Uncertain {
+				return DeliveryUncertain, fmt.Errorf("%w: %s", agent.ErrDeliveryUncertain, msg)
+			}
+			return DeliveryUnsentError, errors.New(msg)
 		}
-		return nil
+		return DeliveryAccepted, nil
 	case <-c.closed:
-		return errors.New("sidecar disconnected")
+		return DeliveryUncertain, errors.New("sidecar disconnected after request write")
 	case <-ctx.Done():
 		_ = c.conn.Close()
-		return ctx.Err()
+		return DeliveryUncertain, ctx.Err()
 	case <-timer.C:
 		_ = c.conn.Close()
-		return errors.New("sidecar delivery timed out")
+		return DeliveryUncertain, errors.New("sidecar delivery timed out awaiting ack")
 	}
 }
 
@@ -146,22 +152,23 @@ func (d *Daemon) serveAgySidecar(ctx context.Context, conn net.Conn) {
 	}
 }
 
-func (d *Daemon) deliverViaAgySidecar(ctx context.Context, push sidecarPush) bool {
+func (d *Daemon) deliverViaAgySidecarStatus(ctx context.Context, push sidecarPush) (DeliveryStatus, error) {
 	d.projectAgents.mu.Lock()
 	client := d.projectAgents.agySidecar
 	d.projectAgents.mu.Unlock()
 	if client == nil {
-		return false
+		return DeliveryUnsupported, nil
 	}
-	if err := client.deliver(ctx, push); err != nil {
-		d.log.Warn("agy sidecar delivery failed; falling back", "session", push.SessionID, "err", err)
-		d.projectAgents.mu.Lock()
-		if d.projectAgents.agySidecar == client {
-			d.projectAgents.agySidecar = nil
-		}
-		d.projectAgents.mu.Unlock()
-		_ = client.conn.Close()
-		return false
+	st, err := client.deliverStatus(ctx, push)
+	if st == DeliveryAccepted {
+		return DeliveryAccepted, nil
 	}
-	return true
+	d.log.Warn("agy sidecar delivery failed", "session", push.SessionID, "uncertain", st == DeliveryUncertain, "err", err)
+	d.projectAgents.mu.Lock()
+	if d.projectAgents.agySidecar == client {
+		d.projectAgents.agySidecar = nil
+	}
+	d.projectAgents.mu.Unlock()
+	_ = client.conn.Close()
+	return st, err
 }

@@ -36,7 +36,7 @@ public interface GoalActionOrBuilder extends
 
   /**
    * <pre>
-   * action is "set", "edit", or "clear".
+   * action is "set", "edit", "clear", "pause", "resume", or "drop".
    * </pre>
    *
    * <code>string action = 3 [json_name = "action"];</code>
@@ -45,7 +45,7 @@ public interface GoalActionOrBuilder extends
   java.lang.String getAction();
   /**
    * <pre>
-   * action is "set", "edit", or "clear".
+   * action is "set", "edit", "clear", "pause", "resume", or "drop".
    * </pre>
    *
    * <code>string action = 3 [json_name = "action"];</code>
@@ -73,4 +73,26 @@ public interface GoalActionOrBuilder extends
    */
   com.google.protobuf.ByteString
       getObjectiveBytes();
+
+  /**
+   * <pre>
+   * target_revision, when non-empty, validates against the active goal's
+   * source_revision before applying the mutation (revision 77).
+   * </pre>
+   *
+   * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+   * @return The targetRevision.
+   */
+  java.lang.String getTargetRevision();
+  /**
+   * <pre>
+   * target_revision, when non-empty, validates against the active goal's
+   * source_revision before applying the mutation (revision 77).
+   * </pre>
+   *
+   * <code>string target_revision = 5 [json_name = "targetRevision"];</code>
+   * @return The bytes for targetRevision.
+   */
+  com.google.protobuf.ByteString
+      getTargetRevisionBytes();
 }

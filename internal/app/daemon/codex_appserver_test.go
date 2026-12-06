@@ -22,7 +22,8 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
+	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -183,7 +184,7 @@ func TestCodexBridgeNativeDeliveryAndFallback(t *testing.T) {
 	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		switch method {
 		case "thread/queue/add":
-			var p codex.ThreadQueueAddParams
+			var p appserver.ThreadQueueAddParams
 			_ = json.Unmarshal(params, &p)
 			mu.Lock()
 			reject := rejectQueue
@@ -203,7 +204,7 @@ func TestCodexBridgeNativeDeliveryAndFallback(t *testing.T) {
 				"result": map[string]any{"queuedSubmission": map[string]any{"id": "q-1", "clientUserMessageId": p.ClientUserMessageID}},
 			})
 		case "turn/start":
-			var p codex.TurnStartParams
+			var p appserver.TurnStartParams
 			_ = json.Unmarshal(params, &p)
 			mu.Lock()
 			if len(p.Input) > 0 {
@@ -217,7 +218,7 @@ func TestCodexBridgeNativeDeliveryAndFallback(t *testing.T) {
 		}
 	})
 
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +280,7 @@ func TestCodexBridgeLiveStreamingQuotaStatusAndCleanup(t *testing.T) {
 	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		switch method {
 		case "thread/read":
-			var p codex.ThreadReadParams
+			var p appserver.ThreadReadParams
 			_ = json.Unmarshal(params, &p)
 			path := ""
 			if p.ThreadID == "th-2" {
@@ -290,7 +291,7 @@ func TestCodexBridgeLiveStreamingQuotaStatusAndCleanup(t *testing.T) {
 				"result": map[string]any{"thread": map[string]any{"id": p.ThreadID, "path": path}},
 			})
 		case "thread/resume":
-			var p codex.ThreadResumeParams
+			var p appserver.ThreadResumeParams
 			_ = json.Unmarshal(params, &p)
 			mu.Lock()
 			resumedIDs = append(resumedIDs, p.ThreadID)
@@ -306,7 +307,7 @@ func TestCodexBridgeLiveStreamingQuotaStatusAndCleanup(t *testing.T) {
 		}
 	})
 
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -452,7 +453,7 @@ func TestCodexBridgeDefersConversationBindUntilRolloutExists(t *testing.T) {
 			})
 		}
 	})
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -514,7 +515,7 @@ func TestCodexBridgeIgnoresSubagentEphemeralAndAbandonedThreads(t *testing.T) {
 	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		switch method {
 		case "thread/read":
-			var p codex.ThreadReadParams
+			var p appserver.ThreadReadParams
 			_ = json.Unmarshal(params, &p)
 			thread := map[string]any{"id": p.ThreadID}
 			switch p.ThreadID {
@@ -529,13 +530,13 @@ func TestCodexBridgeIgnoresSubagentEphemeralAndAbandonedThreads(t *testing.T) {
 			}
 			reply(map[string]any{"id": id, "result": map[string]any{"thread": thread}})
 		case "thread/resume":
-			var p codex.ThreadResumeParams
+			var p appserver.ThreadResumeParams
 			_ = json.Unmarshal(params, &p)
 			reply(map[string]any{"id": id, "result": map[string]any{"thread": map[string]any{"id": p.ThreadID, "path": thNewPath}}})
 		}
 	})
 
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -610,7 +611,7 @@ func TestCodexBridgeIgnoresSubagentEphemeralAndAbandonedThreads(t *testing.T) {
 
 func TestCodexBridgeApprovalPreservationAndSeqAnchoring(t *testing.T) {
 	mock := startMockCodexWSServer(t, nil)
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -684,13 +685,21 @@ func TestCodexLiveAppServerSmoke(t *testing.T) {
 	if os.Getenv("MAKO_LIVE_CODEX_SMOKE") != "1" {
 		t.Skip("set MAKO_LIVE_CODEX_SMOKE=1 to run live codex app-server smoke test")
 	}
-	program, err := agent.Find("codex", codex.New().Info().Dirs...)
+	entry, ok := agentreg.Lookup("codex")
+	if !ok {
+		t.Fatal("codex driver not registered")
+	}
+	program, err := agent.Find("codex", entry.Info.Dirs...)
 	if err != nil {
 		t.Skipf("codex binary not installed: %v", err)
 	}
 
 	// 1. Live Catalog(refresh=true) via `codex app-server --stdio` model/list.
-	models, err := codex.New().Catalog(t.Context(), nil, true)
+	cat, ok := agentreg.As[agent.ModelCatalog]("codex")
+	if !ok {
+		t.Fatal("codex driver does not implement ModelCatalog")
+	}
+	models, err := cat.Catalog(t.Context(), nil, true)
 	if err != nil {
 		t.Fatalf("Catalog(refresh=true): %v", err)
 	}
@@ -844,13 +853,13 @@ func TestCodexResumeAutoUnarchive(t *testing.T) {
 		}
 	})
 
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer client.Close()
 
-	res, err := resumeCodexThread(t.Context(), client, codex.ThreadResumeParams{ThreadID: "th-arc", ExcludeTurns: true})
+	res, err := resumeCodexThread(t.Context(), client, appserver.ThreadResumeParams{ThreadID: "th-arc", ExcludeTurns: true})
 	if err != nil {
 		t.Fatalf("resumeCodexThread: %v", err)
 	}
@@ -899,7 +908,7 @@ func TestCodexBridgeBackgroundTerminalsAndForegroundFilter(t *testing.T) {
 		}
 	})
 
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -976,7 +985,7 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 					}},
 				})
 			case "thread/fork":
-				var p codex.ThreadForkParams
+				var p appserver.ThreadForkParams
 				_ = json.Unmarshal(params, &p)
 				gotBeforeTurn = p.BeforeTurnID
 				reply(map[string]any{
@@ -985,13 +994,13 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 				})
 			}
 		})
-		client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+		client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer client.Close()
 
-		res, err := codex.RewindThread(t.Context(), client, codex.RewindThreadOptions{
+		res, err := appserver.RewindThread(t.Context(), client, appserver.RewindThreadOptions{
 			ThreadID:      "th-orig",
 			UserTurnIndex: 1,
 			Cwd:           "/tmp/proj",
@@ -1023,7 +1032,7 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 					"result": map[string]any{"thread": map[string]any{"id": "th-leg-fork", "path": "/tmp/th-leg-fork.jsonl"}},
 				})
 			case "thread/rollback":
-				var p codex.ThreadRollbackParams
+				var p appserver.ThreadRollbackParams
 				_ = json.Unmarshal(params, &p)
 				rolledTurns = p.NumTurns
 				reply(map[string]any{
@@ -1032,13 +1041,13 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 				})
 			}
 		})
-		client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+		client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer client.Close()
 
-		res, err := codex.RewindThread(t.Context(), client, codex.RewindThreadOptions{
+		res, err := appserver.RewindThread(t.Context(), client, appserver.RewindThreadOptions{
 			ThreadID:        "th-leg",
 			UserTurnIndex:   1,
 			ServerUserAgent: "codex/0.150.0",
@@ -1054,12 +1063,12 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 
 func TestCodexAbortGracefulInterruptAndStaleTurnGuard(t *testing.T) {
 	var mu sync.Mutex
-	var interrupts []codex.TurnInterruptParams
+	var interrupts []appserver.TurnInterruptParams
 	var restartCalled atomic.Int32
 	var mock *mockCodexWSServer
 	mock = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		if method == "turn/interrupt" {
-			var p codex.TurnInterruptParams
+			var p appserver.TurnInterruptParams
 			_ = json.Unmarshal(params, &p)
 			mu.Lock()
 			interrupts = append(interrupts, p)
@@ -1087,7 +1096,7 @@ func TestCodexAbortGracefulInterruptAndStaleTurnGuard(t *testing.T) {
 		}
 	})
 
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1204,7 +1213,7 @@ func TestCodexAbortPendingApprovalDeniedFirst(t *testing.T) {
 			reply(map[string]any{"id": id, "result": map[string]any{}})
 		}
 	})
-	client, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1283,7 +1292,7 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 	srv2 := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		switch method {
 		case "thread/resume":
-			var p codex.ThreadResumeParams
+			var p appserver.ThreadResumeParams
 			_ = json.Unmarshal(params, &p)
 			mu2.Lock()
 			resumedIDs = append(resumedIDs, p.ThreadID)
@@ -1293,7 +1302,7 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 				"result": map[string]any{"thread": map[string]any{"id": p.ThreadID, "path": ""}},
 			})
 		case "thread/queue/add":
-			var p codex.ThreadQueueAddParams
+			var p appserver.ThreadQueueAddParams
 			_ = json.Unmarshal(params, &p)
 			if len(p.Input) > 0 {
 				mu2.Lock()
@@ -1309,7 +1318,7 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 		}
 	})
 
-	client1, err := codex.DialAppServerWS(t.Context(), srv1.wsURL(), "")
+	client1, err := appserver.DialAppServerWS(t.Context(), srv1.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1371,11 +1380,11 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 	var restartCount atomic.Int32
 	b.restartServer = func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error) {
 		restartCount.Add(1)
-		c2, err := codex.DialAppServerWS(ctx, srv2.wsURL(), "")
+		c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 		if err != nil {
 			return nil, err
 		}
-		res, err := resumeCodexThread(ctx, c2, codex.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
+		res, err := resumeCodexThread(ctx, c2, appserver.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
 		if err != nil {
 			_ = c2.Close()
 			return nil, err
@@ -1517,7 +1526,7 @@ func TestCodexAbortStaleEpochExitAndNotificationsIgnored(t *testing.T) {
 			reply(map[string]any{"id": id, "result": map[string]any{"thread": map[string]any{"id": "th-epoch"}}})
 		}
 	})
-	c1, err := codex.DialAppServerWS(t.Context(), srv1.wsURL(), "")
+	c1, err := appserver.DialAppServerWS(t.Context(), srv1.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1537,11 +1546,11 @@ func TestCodexAbortStaleEpochExitAndNotificationsIgnored(t *testing.T) {
 	b := newCodexBridge(t.Context(), s.ID(), c1, nil, oldExited, nil)
 	b.setThread("th-epoch", true)
 	b.restartServer = func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error) {
-		c2, err := codex.DialAppServerWS(ctx, srv2.wsURL(), "")
+		c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 		if err != nil {
 			return nil, err
 		}
-		_, _ = c2.ThreadResume(ctx, codex.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
+		_, _ = c2.ThreadResume(ctx, appserver.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
 		return &codexRestartOutcome{
 			client:        c2,
 			threadID:      prevThreadID,
@@ -1581,7 +1590,7 @@ func TestCodexAbortStaleEpochExitAndNotificationsIgnored(t *testing.T) {
 		"threadId": "th-epoch",
 		"turn":     map[string]any{"id": "turn-2", "status": "interrupted"},
 	})
-	d.handleCodexNotification(s, b, codex.Notification{Method: "turn/completed", Params: staleParams}, 1)
+	d.handleCodexNotification(s, b, appserver.Notification{Method: "turn/completed", Params: staleParams}, 1)
 
 	// Epoch 2's active turn must remain completely untouched.
 	b.mu.Lock()
@@ -1610,7 +1619,7 @@ func TestCodexAbortConcurrentDeduplicatedAndDeliverSerialized(t *testing.T) {
 		case "thread/resume":
 			reply(map[string]any{"id": id, "result": map[string]any{"thread": map[string]any{"id": "th-conc"}}})
 		case "thread/queue/add":
-			var p codex.ThreadQueueAddParams
+			var p appserver.ThreadQueueAddParams
 			_ = json.Unmarshal(params, &p)
 			if len(p.Input) > 0 {
 				deliveredMu.Lock()
@@ -1621,7 +1630,7 @@ func TestCodexAbortConcurrentDeduplicatedAndDeliverSerialized(t *testing.T) {
 		}
 	})
 
-	c1, err := codex.DialAppServerWS(t.Context(), srv1.wsURL(), "")
+	c1, err := appserver.DialAppServerWS(t.Context(), srv1.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1648,11 +1657,11 @@ func TestCodexAbortConcurrentDeduplicatedAndDeliverSerialized(t *testing.T) {
 		default:
 		}
 		time.Sleep(40 * time.Millisecond)
-		c2, err := codex.DialAppServerWS(ctx, srv2.wsURL(), "")
+		c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 		if err != nil {
 			return nil, err
 		}
-		_, _ = c2.ThreadResume(ctx, codex.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
+		_, _ = c2.ThreadResume(ctx, appserver.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
 		return &codexRestartOutcome{
 			client:        c2,
 			threadID:      prevThreadID,
@@ -1720,7 +1729,7 @@ func TestCodexAbortResumeFailureFallsBackCleanly(t *testing.T) {
 			})
 		}
 	})
-	c1, err := codex.DialAppServerWS(t.Context(), srv1.wsURL(), "")
+	c1, err := appserver.DialAppServerWS(t.Context(), srv1.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1739,11 +1748,11 @@ func TestCodexAbortResumeFailureFallsBackCleanly(t *testing.T) {
 	b := newCodexBridge(t.Context(), s.ID(), c1, nil, nil, nil)
 	b.setThread("th-missing", true)
 	b.restartServer = func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error) {
-		c2, err := codex.DialAppServerWS(ctx, srv2.wsURL(), "")
+		c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 		if err != nil {
 			return nil, err
 		}
-		_, err = resumeCodexThread(ctx, c2, codex.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
+		_, err = resumeCodexThread(ctx, c2, appserver.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
 		return &codexRestartOutcome{
 			client:        c2,
 			resumedThread: err == nil,
@@ -1774,7 +1783,7 @@ func TestCodexAbortResumeFailureFallsBackCleanly(t *testing.T) {
 }
 
 func TestBuildCodexRemoteTUICommandRestartOmitsInitialPrompt(t *testing.T) {
-	split := codex.SplitRemoteLaunch([]string{
+	split := appserver.SplitRemoteLaunch([]string{
 		"codex", "--model", "gpt-6.2-sol", "--dangerously-bypass-approvals-and-sandbox", "--", "-initial-task",
 	})
 	tr := &codexAppServerTransport{
@@ -1821,7 +1830,7 @@ func TestCodexAbortIdleFallsBackToPTYAndDiscoversTurnViaThreadRead(t *testing.T)
 	defer s.Close()
 
 	var mu sync.Mutex
-	var gotInterrupt codex.TurnInterruptParams
+	var gotInterrupt appserver.TurnInterruptParams
 	var srv *mockCodexWSServer
 	srv = startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		switch method {
@@ -1839,7 +1848,7 @@ func TestCodexAbortIdleFallsBackToPTYAndDiscoversTurnViaThreadRead(t *testing.T)
 				},
 			})
 		case "turn/interrupt":
-			var p codex.TurnInterruptParams
+			var p appserver.TurnInterruptParams
 			_ = json.Unmarshal(params, &p)
 			mu.Lock()
 			gotInterrupt = p
@@ -1852,7 +1861,7 @@ func TestCodexAbortIdleFallsBackToPTYAndDiscoversTurnViaThreadRead(t *testing.T)
 		}
 	})
 
-	client, err := codex.DialAppServerWS(t.Context(), srv.wsURL(), "")
+	client, err := appserver.DialAppServerWS(t.Context(), srv.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1918,7 +1927,7 @@ func TestCodexAbortStaleEpochGoalAndAuthNotificationsIgnored(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d.handleCodexNotification(s, b, codex.Notification{
+		d.handleCodexNotification(s, b, appserver.Notification{
 			Method:      method,
 			Params:      raw,
 			EmittedAtMs: time.Now().UnixMilli(),
@@ -2005,7 +2014,7 @@ func TestCodexAbortRestartPropagatesAndClearsGoal(t *testing.T) {
 				})
 			case "thread/goal/set":
 				setCalls.Add(1)
-				var p codex.ThreadGoalSetParams
+				var p appserver.ThreadGoalSetParams
 				_ = json.Unmarshal(params, &p)
 				obj := ""
 				if p.Objective != nil {
@@ -2027,7 +2036,7 @@ func TestCodexAbortRestartPropagatesAndClearsGoal(t *testing.T) {
 			}
 		})
 
-		c1, err := codex.DialAppServerWS(t.Context(), srv1.wsURL(), "")
+		c1, err := appserver.DialAppServerWS(t.Context(), srv1.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2046,18 +2055,18 @@ func TestCodexAbortRestartPropagatesAndClearsGoal(t *testing.T) {
 		b := newCodexBridge(t.Context(), s.ID(), c1, nil, nil, nil)
 		b.setThread("th-goal-r", true)
 		b.restartServer = func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error) {
-			c2, err := codex.DialAppServerWS(ctx, srv2.wsURL(), "")
+			c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 			if err != nil {
 				return nil, err
 			}
-			res, err := resumeCodexThread(ctx, c2, codex.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
+			res, err := resumeCodexThread(ctx, c2, appserver.ThreadResumeParams{ThreadID: prevThreadID, ExcludeTurns: true})
 			if err != nil {
 				_ = c2.Close()
 				return nil, err
 			}
 			var initGoal *protocol.GoalStatus
 			if res.Thread.Goal != nil {
-				initGoal = codex.MapThreadGoal(res.Thread.Goal, res.Thread.ID, true, true, time.Now())
+				initGoal = appserver.MapThreadGoal(res.Thread.Goal, res.Thread.ID, true, true, time.Now())
 			}
 			return &codexRestartOutcome{
 				client:        c2,
@@ -2100,7 +2109,7 @@ func TestCodexAbortRestartPropagatesAndClearsGoal(t *testing.T) {
 		})
 		srv2 := startMockCodexWSServer(t, nil)
 
-		c1, err := codex.DialAppServerWS(t.Context(), srv1.wsURL(), "")
+		c1, err := appserver.DialAppServerWS(t.Context(), srv1.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2119,7 +2128,7 @@ func TestCodexAbortRestartPropagatesAndClearsGoal(t *testing.T) {
 		b := newCodexBridge(t.Context(), s.ID(), c1, nil, nil, nil)
 		b.setThread("th-goal-fail", true)
 		b.restartServer = func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error) {
-			c2, err := codex.DialAppServerWS(ctx, srv2.wsURL(), "")
+			c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 			if err != nil {
 				return nil, err
 			}
@@ -2244,7 +2253,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 				mu.Unlock()
 				reply(map[string]any{"id": id, "result": map[string]any{}})
 			case "thread/resume":
-				var p codex.ThreadResumeParams
+				var p appserver.ThreadResumeParams
 				_ = json.Unmarshal(params, &p)
 				mu.Lock()
 				resumeTiers = append(resumeTiers, p.ServiceTier)
@@ -2263,7 +2272,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			}
 		})
 
-		wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+		wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2358,7 +2367,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 					"error": map[string]any{"code": code, "message": "no rollout found for thread id th-0"},
 				})
 			case "turn/start":
-				var p codex.TurnStartParams
+				var p appserver.TurnStartParams
 				_ = json.Unmarshal(params, &p)
 				mu.Lock()
 				turnStartTiers = append(turnStartTiers, p.ServiceTier)
@@ -2378,7 +2387,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			}
 		})
 
-		wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+		wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2456,7 +2465,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 				mu.Unlock()
 				reply(map[string]any{"id": id, "result": map[string]any{"thread": map[string]any{"id": "th-busy"}}})
 			case "turn/start":
-				var p codex.TurnStartParams
+				var p appserver.TurnStartParams
 				_ = json.Unmarshal(params, &p)
 				mu.Lock()
 				busy := turnStartBusy
@@ -2484,7 +2493,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			}
 		})
 
-		wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+		wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2583,7 +2592,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			}
 		})
 
-		c1, err := codex.DialAppServerWS(t.Context(), srv1.wsURL(), "")
+		c1, err := appserver.DialAppServerWS(t.Context(), srv1.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2602,7 +2611,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 		b := newCodexBridge(t.Context(), s.ID(), c1, nil, nil, nil)
 		b.setThread("th-settings", false)
 		b.restartServer = func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error) {
-			c2, err := codex.DialAppServerWS(ctx, srv2.wsURL(), "")
+			c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 			if err != nil {
 				return nil, err
 			}
@@ -2691,7 +2700,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			"threadId":       "th-settings",
 			"threadSettings": map[string]any{"serviceTier": "default"},
 		})
-		d.handleCodexNotification(s, b, codex.Notification{Method: "thread/settings/updated", Params: raw}, epoch)
+		d.handleCodexNotification(s, b, appserver.Notification{Method: "thread/settings/updated", Params: raw}, epoch)
 		if !s.Info().GetFastMode() {
 			t.Fatal("stale epoch thread/settings/updated clobbered post-restart fastMode")
 		}
@@ -2734,7 +2743,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 		})
 		srv2 := startMockCodexWSServer(t, nil)
 
-		c1, err := codex.DialAppServerWS(t.Context(), srv1.wsURL(), "")
+		c1, err := appserver.DialAppServerWS(t.Context(), srv1.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2802,7 +2811,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 		b.serviceTierOverride = "fast"
 		b.mu.Unlock()
 		b.restartServer = func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error) {
-			c2, err := codex.DialAppServerWS(ctx, srv2.wsURL(), "")
+			c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 			if err != nil {
 				return nil, err
 			}
@@ -2848,7 +2857,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 					},
 				})
 			case "turn/start":
-				var p codex.TurnStartParams
+				var p appserver.TurnStartParams
 				_ = json.Unmarshal(params, &p)
 				mu.Lock()
 				turnStartThread = p.ThreadID
@@ -2861,7 +2870,7 @@ func TestCodexBridgeFastModeEndToEnd(t *testing.T) {
 			}
 		})
 
-		wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+		wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 		if err != nil {
 			t.Fatal(err)
 		}

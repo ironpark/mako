@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 )
 
 const catalogQueryTimeout = 5 * time.Second
@@ -20,7 +21,7 @@ var queryCatalogModels = func(ctx context.Context, env map[string]string) ([]age
 	if err != nil {
 		return nil, err
 	}
-	return QueryModelsStdio(ctx, program, env)
+	return appserver.QueryModelsStdio(ctx, program, env)
 }
 
 // Catalog discovers Codex's available models and reasoning effort levels.

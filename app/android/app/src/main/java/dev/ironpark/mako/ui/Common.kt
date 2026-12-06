@@ -52,6 +52,7 @@ import androidx.compose.ui.unit.sp
 import com.google.protobuf.Timestamp
 import dev.ironpark.mako.R
 import dev.ironpark.mako.v2.AgentInfo
+import dev.ironpark.mako.v2.ChatMessage
 import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
 
@@ -63,6 +64,53 @@ const val CAP_ANSWER_KEYS = 8
 
 /** CapSideQuestion is the bit of SessionInfo.caps saying side questions (/btw) are answered natively. */
 const val CAP_SIDE_QUESTION = 16
+
+/** CapOMPRPC is the bit of SessionInfo.caps saying the session uses OMP's native RPC protocol. */
+const val CAP_OMP_RPC = 1 shl 7
+
+/** Dynamic per-session rewind & tip-fork capability bits (revision 77, bits 8..11). */
+const val CAP_REWIND = 1 shl 8
+const val CAP_REWIND_BY_MESSAGE_ID = 1 shl 9
+const val CAP_REWIND_FRESH = 1 shl 10
+const val CAP_FORK_TIP = 1 shl 11
+
+/** Reports whether the session uses OMP's native RPC control plane. */
+fun SessionInfo.isOmpRpc(): Boolean =
+    (caps and CAP_OMP_RPC) != 0 || agentProtocol == "omp-rpc"
+
+/**
+ * Reports whether [msg] at [userTurnIndex] supports conversation rewind on this
+ * session, using dynamic SessionInfo.caps on revision >= 77 nodes and a
+ * legacy compatibility fallback on older daemons.
+ */
+fun SessionInfo.canRewindConversation(
+    msg: ChatMessage,
+    userTurnIndex: Int,
+    fullHistory: Boolean,
+    supportsProviderParity: Boolean,
+): Boolean {
+    if (msg.role != "user" || userTurnIndex < 0) return false
+    if (supportsProviderParity) {
+        if ((caps and CAP_REWIND) != 0) {
+            if (conversationId.isEmpty()) return false
+            return ((caps and CAP_REWIND_BY_MESSAGE_ID) != 0 && msg.id.isNotEmpty()) || fullHistory
+        }
+        if ((caps and CAP_REWIND_FRESH) != 0) {
+            return fullHistory && userTurnIndex == 0
+        }
+        return false
+    }
+    if (conversationId.isEmpty()) return false
+    return when (agent) {
+        "claude" -> msg.id.isNotEmpty() || fullHistory
+        "codex" -> fullHistory
+        else -> headless && agentProtocol != "omp-rpc" && fullHistory && userTurnIndex == 0
+    }
+}
+
+/** Reports whether the session supports cloning its current conversation tip (revision 77). */
+fun SessionInfo.canForkConversationTip(supportsProviderParity: Boolean): Boolean =
+    supportsProviderParity && state == "running" && conversationId.isNotEmpty() && (caps and CAP_FORK_TIP) != 0
 
 /** Whether the session can answer side questions natively or through a read-only chat fallback. */
 fun SessionInfo.supportsSideQuestion(): Boolean =

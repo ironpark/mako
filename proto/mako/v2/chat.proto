@@ -195,7 +195,8 @@ message AccountLimit {
 
 // RewindSession non-destructively forks an agent's conversation just before
 // a chosen user turn and starts a new session resumed at that fork point
-// (revision 50). The reply is the newly opened SessionInfo.
+// (revision 50), or forks the current conversation tip when fork_tip is set
+// (revision 77). The reply is the newly opened SessionInfo.
 message RewindSession {
   string node_id = 1;
   string session_id = 2;
@@ -204,6 +205,12 @@ message RewindSession {
   // user_turn_index is the 0-based index of the target user turn in the
   // conversation (used by Codex and as a fallback when message_id is empty).
   int32 user_turn_index = 4;
+  // fork_tip clones the current conversation tip (including the latest reply)
+  // into a new session without truncating to an earlier turn (revision 77).
+  bool fork_tip = 5;
+  // expected_conversation_id, when non-empty, requires the session's active
+  // conversation ID to match before rewinding or forking (revision 77).
+  string expected_conversation_id = 6;
 }
 
 // AskSideQuestion asks a quick side question (/btw or /side) about a session

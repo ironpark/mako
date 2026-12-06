@@ -528,6 +528,11 @@ const (
 	// other error of one, as a daemon passing it on fails, may come after
 	// the host took it.
 	CodeNotTaken = "not_taken"
+	// CodeDeliveryUncertain is a session action whose request bytes were
+	// already written to the agent backend before the acknowledgment was
+	// lost or timed out. Callers must treat it as settled (do not auto-retry
+	// and do not restore the draft as unsent).
+	CodeDeliveryUncertain = "delivery_uncertain"
 )
 
 // HasFeature reports whether a node speaks a protocol extension.

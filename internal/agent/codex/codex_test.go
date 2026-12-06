@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 )
 
 func TestServersAreOverrides(t *testing.T) {
@@ -91,7 +92,7 @@ func TestSplitRemoteLaunch(t *testing.T) {
 		"--no-daemon",
 		"fix the tests",
 	}
-	got := SplitRemoteLaunch(cmd)
+	got := appserver.SplitRemoteLaunch(cmd)
 	if got.SkipRemote {
 		t.Fatal("unexpected SkipRemote")
 	}
@@ -134,7 +135,7 @@ func TestSplitRemoteLaunch(t *testing.T) {
 	}
 
 	// Resumed launch preserves thread ID and strips resume + permission flags from TUIArgs.
-	resumed := SplitRemoteLaunch([]string{
+	resumed := appserver.SplitRemoteLaunch([]string{
 		"codex", "-c", `model_reasoning_effort="low"`, "resume", "01a1fa9c-4bba-78b2-8feb-b560a85e0978",
 		"-a", "on-request", "-s", "workspace-write", "--no-daemon",
 	})
@@ -161,7 +162,7 @@ func TestSplitRemoteLaunch(t *testing.T) {
 
 	// --approve-for-me moves to app-server config (guardian_subagent + workspace-write),
 	// stays off TUIArgs for resume, and propagates via NewTUIArgs for new sessions.
-	afm := SplitRemoteLaunch([]string{"codex", "--approve-for-me", "--", "-fix-me"})
+	afm := appserver.SplitRemoteLaunch([]string{"codex", "--approve-for-me", "--", "-fix-me"})
 	if afm.SkipRemote || afm.Sandbox != "workspace-write" || !afm.HasPrompt || afm.Prompt != "-fix-me" {
 		t.Fatalf("approve-for-me + dash prompt = %+v", afm)
 	}
@@ -181,11 +182,11 @@ func TestSplitRemoteLaunch(t *testing.T) {
 
 	// --full-auto translates to -a/-s in NewTUIArgs (newer Codex CLIs removed --full-auto),
 	// and a later --yolo overrides an earlier --approve-for-me cleanly.
-	fa := SplitRemoteLaunch([]string{"codex", "--full-auto"})
+	fa := appserver.SplitRemoteLaunch([]string{"codex", "--full-auto"})
 	if !slices.Equal(fa.NewTUIArgs, []string{"-a", "on-request", "-s", "workspace-write"}) {
 		t.Fatalf("full-auto NewTUIArgs = %q", fa.NewTUIArgs)
 	}
-	override := SplitRemoteLaunch([]string{"codex", "--approve-for-me", "--yolo"})
+	override := appserver.SplitRemoteLaunch([]string{"codex", "--approve-for-me", "--yolo"})
 	if !slices.Equal(override.NewTUIArgs, []string{"--dangerously-bypass-approvals-and-sandbox"}) {
 		t.Fatalf("approve-for-me + yolo NewTUIArgs = %q", override.NewTUIArgs)
 	}
@@ -203,9 +204,21 @@ func TestSplitRemoteLaunch(t *testing.T) {
 		{"codex", "-V"},
 		{"codex", "--version"},
 	} {
-		if s := SplitRemoteLaunch(skip); !s.SkipRemote {
+		if s := appserver.SplitRemoteLaunch(skip); !s.SkipRemote {
 			t.Fatalf("expected SkipRemote for %q, got %+v", skip, s)
 		}
+	}
+	if !appserver.SplitRemoteLaunch([]string{"codex", "--remote", "ws://127.0.0.1:9999"}).ExternalRemote {
+		t.Fatal("expected ExternalRemote for --remote")
+	}
+	if appserver.SplitRemoteLaunch([]string{"codex", "--last"}).ExternalRemote {
+		t.Fatal("--last must not mark ExternalRemote")
+	}
+	if !appserver.SplitRemoteLaunch([]string{"codex", "--last", "--remote=ws://127.0.0.1:9999"}).ExternalRemote {
+		t.Fatal("expected ExternalRemote when --remote appears after --last")
+	}
+	if appserver.SplitRemoteLaunch([]string{"codex", "--", "--remote", "ws://127.0.0.1:9999"}).ExternalRemote {
+		t.Fatal("--remote after -- must not mark ExternalRemote")
 	}
 }
 
@@ -213,7 +226,7 @@ func TestCodexWithFastAndSplitRemoteLaunchServiceTier(t *testing.T) {
 	c := New()
 	l := agent.Launch{Command: []string{"codex", "--model", "gpt-5.4"}}
 	c.WithFast(&l, true)
-	split := SplitRemoteLaunch(l.Command)
+	split := appserver.SplitRemoteLaunch(l.Command)
 	if split.ServiceTier != "fast" {
 		t.Fatalf("SplitRemoteLaunch ServiceTier = %q, want fast", split.ServiceTier)
 	}
@@ -223,7 +236,7 @@ func TestCodexWithFastAndSplitRemoteLaunchServiceTier(t *testing.T) {
 
 	lOff := agent.Launch{Command: []string{"codex"}}
 	c.WithFast(&lOff, false)
-	if splitOff := SplitRemoteLaunch(lOff.Command); splitOff.ServiceTier != "default" {
+	if splitOff := appserver.SplitRemoteLaunch(lOff.Command); splitOff.ServiceTier != "default" {
 		t.Fatalf("SplitRemoteLaunch ServiceTier(off) = %q, want default", splitOff.ServiceTier)
 	}
 }
@@ -231,65 +244,65 @@ func TestCodexWithFastAndSplitRemoteLaunchServiceTier(t *testing.T) {
 func TestWithoutOwnSandbox(t *testing.T) {
 	// Codex takes -s once: one the command has is changed, not added to.
 	in := []string{"codex", "-a", "on-request", "-s", "read-only", "resume", "abc", "--", "-s", "prompt"}
-	got := WithoutOwnSandboxTopLevel(in)
-	want := []string{"codex", "-c", `sandbox_mode="danger-full-access"`, "-a", "on-request", "-s", FullAccess, "resume", "abc", "--", "-s", "prompt"}
+	got := appserver.WithoutOwnSandboxTopLevel(in)
+	want := []string{"codex", "-c", `sandbox_mode="danger-full-access"`, "-a", "on-request", "-s", appserver.FullAccess, "resume", "abc", "--", "-s", "prompt"}
 	if !slices.Equal(got, want) {
 		t.Fatalf("WithoutOwnSandboxTopLevel = %q\nwant %q", got, want)
 	}
-	got = WithoutOwnSandboxTopLevel([]string{"codex", "--sandbox=workspace-write", "--", "-s"})
-	if want := []string{"codex", "-c", `sandbox_mode="danger-full-access"`, "--sandbox=" + FullAccess, "--", "-s"}; !slices.Equal(got, want) {
+	got = appserver.WithoutOwnSandboxTopLevel([]string{"codex", "--sandbox=workspace-write", "--", "-s"})
+	if want := []string{"codex", "-c", `sandbox_mode="danger-full-access"`, "--sandbox=" + appserver.FullAccess, "--", "-s"}; !slices.Equal(got, want) {
 		t.Fatalf("WithoutOwnSandboxTopLevel = %q\nwant %q", got, want)
 	}
-	got = WithoutOwnSandbox([]string{"codex", "-c", `sandbox_mode="read-only"`, "-c", "model=x"})
+	got = appserver.WithoutOwnSandbox([]string{"codex", "-c", `sandbox_mode="read-only"`, "-c", "model=x"})
 	if want := []string{"codex", "-c", `sandbox_mode="danger-full-access"`, "-c", `sandbox_mode="danger-full-access"`, "-c", "model=x"}; !slices.Equal(got, want) {
 		t.Fatalf("WithoutOwnSandbox = %q\nwant %q", got, want)
 	}
-	got = WithoutOwnSandboxTopLevel([]string{"codex", "--", "-s"})
-	if want := []string{"codex", "-s", FullAccess, "-c", `sandbox_mode="danger-full-access"`, "--", "-s"}; !slices.Equal(got, want) {
+	got = appserver.WithoutOwnSandboxTopLevel([]string{"codex", "--", "-s"})
+	if want := []string{"codex", "-s", appserver.FullAccess, "-c", `sandbox_mode="danger-full-access"`, "--", "-s"}; !slices.Equal(got, want) {
 		t.Fatalf("WithoutOwnSandboxTopLevel = %q\nwant %q", got, want)
 	}
-	split := SplitRemoteLaunch(got)
-	if split.Sandbox != FullAccess || !slices.Contains(split.NewTUIArgs, FullAccess) {
+	split := appserver.SplitRemoteLaunch(got)
+	if split.Sandbox != appserver.FullAccess || !slices.Contains(split.NewTUIArgs, appserver.FullAccess) {
 		t.Fatalf("split = %+v", split)
 	}
 	if !slices.Contains(split.ServerArgs, `sandbox_mode="danger-full-access"`) {
 		t.Fatalf("server args = %q", split.ServerArgs)
 	}
-	approve := SplitRemoteLaunch(WithoutOwnSandboxTopLevel([]string{"codex", "--approve-for-me"}))
-	if approve.Sandbox != FullAccess {
+	approve := appserver.SplitRemoteLaunch(appserver.WithoutOwnSandboxTopLevel([]string{"codex", "--approve-for-me"}))
+	if approve.Sandbox != appserver.FullAccess {
 		t.Fatalf("--approve-for-me took back Codex's own sandbox: %+v", approve)
 	}
-	if got := WithoutOwnSandbox([]string{"codex"}); !slices.Equal(got, []string{"codex", "-c", `sandbox_mode="danger-full-access"`}) {
+	if got := appserver.WithoutOwnSandbox([]string{"codex"}); !slices.Equal(got, []string{"codex", "-c", `sandbox_mode="danger-full-access"`}) {
 		t.Fatalf("WithoutOwnSandbox = %q", got)
 	}
 	// Each form Codex takes an option in.
 	full := `sandbox_mode="danger-full-access"`
-	got = WithoutOwnSandbox([]string{"codex", `--config=sandbox_mode="read-only"`, `-c=sandbox_mode="read-only"`, `-csandbox_mode="read-only"`, "-sread-only", "-s=read-only", "-cmodel=x", "--config", "model=y"})
-	if want := []string{"codex", "-c", full, "--config=" + full, "-c=" + full, "-c" + full, "-s" + FullAccess, "-s=" + FullAccess, "-cmodel=x", "--config", "model=y"}; !slices.Equal(got, want) {
+	got = appserver.WithoutOwnSandbox([]string{"codex", `--config=sandbox_mode="read-only"`, `-c=sandbox_mode="read-only"`, `-csandbox_mode="read-only"`, "-sread-only", "-s=read-only", "-cmodel=x", "--config", "model=y"})
+	if want := []string{"codex", "-c", full, "--config=" + full, "-c=" + full, "-c" + full, "-s" + appserver.FullAccess, "-s=" + appserver.FullAccess, "-cmodel=x", "--config", "model=y"}; !slices.Equal(got, want) {
 		t.Fatalf("WithoutOwnSandbox = %q\nwant %q", got, want)
 	}
-	if got := WithoutOwnSandboxTopLevel([]string{"codex", "-sread-only"}); slices.Contains(got, "-s") {
+	if got := appserver.WithoutOwnSandboxTopLevel([]string{"codex", "-sread-only"}); slices.Contains(got, "-s") {
 		t.Fatalf("WithoutOwnSandboxTopLevel added a second -s: %q", got)
 	}
 	// codex exec, which --approve-for-me would give Codex's own sandbox
 	// back without a top-level -s.
-	got = WithoutOwnSandboxTopLevel([]string{"codex", "--approve-for-me"})
-	if want := []string{"codex", "-s", FullAccess, "-c", full, "--approve-for-me"}; !slices.Equal(got, want) {
+	got = appserver.WithoutOwnSandboxTopLevel([]string{"codex", "--approve-for-me"})
+	if want := []string{"codex", "-s", appserver.FullAccess, "-c", full, "--approve-for-me"}; !slices.Equal(got, want) {
 		t.Fatalf("WithoutOwnSandboxTopLevel = %q\nwant %q", got, want)
 	}
 	// Attached -s<val> and -c<val> (no space) rewritten by WithoutOwnSandbox
 	// must be recognized by SplitRemoteLaunch without leaking -sdanger-full-access
 	// into TUIArgs (which `codex --remote ... resume` rejects).
-	attached := SplitRemoteLaunch(WithoutOwnSandboxTopLevel([]string{
+	attached := appserver.SplitRemoteLaunch(appserver.WithoutOwnSandboxTopLevel([]string{
 		"codex", "-sread-only", `-csandbox_mode="read-only"`, "resume", "01a1fa9c-4bba-78b2-8feb-b560a85e0978",
 	}))
-	if attached.SkipRemote || attached.Sandbox != FullAccess {
-		t.Fatalf("attached split = %+v, want Sandbox=%q", attached, FullAccess)
+	if attached.SkipRemote || attached.Sandbox != appserver.FullAccess {
+		t.Fatalf("attached split = %+v, want Sandbox=%q", attached, appserver.FullAccess)
 	}
 	if len(attached.TUIArgs) != 0 {
 		t.Fatalf("attached -s/-c leaked into TUIArgs: %q", attached.TUIArgs)
 	}
-	if !slices.Equal(attached.NewTUIArgs, []string{"-s", FullAccess}) {
+	if !slices.Equal(attached.NewTUIArgs, []string{"-s", appserver.FullAccess}) {
 		t.Fatalf("attached NewTUIArgs = %q", attached.NewTUIArgs)
 	}
 	if !slices.Contains(attached.ServerArgs, full) {

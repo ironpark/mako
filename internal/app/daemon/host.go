@@ -411,6 +411,7 @@ type hostKnown struct {
 	streams int    // active subscriptions, including observers
 	last    time.Time
 	results map[uint64]*protocol.SessionActionResult
+	errors  map[uint64]error
 	order   []uint64
 }
 
@@ -596,7 +597,11 @@ func clientName(name string) string {
 func (h *sessionHost) knowLocked(client, origin string) (*hostKnown, error) {
 	k := h.known[client]
 	if k == nil {
-		k = &hostKnown{origin: origin, results: map[uint64]*protocol.SessionActionResult{}}
+		k = &hostKnown{
+			origin:  origin,
+			results: map[uint64]*protocol.SessionActionResult{},
+			errors:  map[uint64]error{},
+		}
 		h.known[client] = k
 	} else if k.origin != origin {
 		return nil, fmt.Errorf("client_id %q is another front-end's", client)
@@ -1031,21 +1036,42 @@ func (h *sessionHost) deliver(ctx context.Context, s *session.Session) {
 	}
 	h.mu.Unlock()
 	err := h.d.sendToSession(ctx, s, first.item.GetText(), first.keys)
+	var noticeTitle, noticeBody string
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.shut || len(h.queue) == 0 || h.queue[0].item != first.item {
+		h.mu.Unlock()
 		return
 	}
 	if err != nil {
+		if errors.Is(err, ErrDeliveryUncertain) {
+			// Delivery left on the wire without an ack: settle the queued item
+			// immediately without retrying so the prompt is never submitted twice,
+			// and publish a terminal notice so front-ends do not see it vanish silently.
+			h.d.log.Warn("session host: queued prompt delivery uncertain; settling without retry", "session", h.id, "queued", first.item.GetId(), "err", err)
+			h.delivered = time.Now()
+			h.failed = 0
+			h.queue = h.queue[1:]
+			h.queueChangedLocked(nil)
+			noticeTitle = "Queued prompt delivery uncertain"
+			noticeBody = fmt.Sprintf("Queued prompt %s was sent but acknowledgment was lost; check the conversation before resending (%s)", first.item.GetId(), err.Error())
+			h.mu.Unlock()
+			s.PostNotice(noticeTitle, noticeBody)
+			return
+		}
 		h.failed++
 		h.d.log.Warn("session host: queued prompt not typed", "session", h.id, "tries", h.failed, "err", err)
 		if h.failed < hostDeliverTries {
+			h.mu.Unlock()
 			return
 		}
 		h.d.log.Warn("session host: queued prompt given up", "session", h.id, "queued", first.item.GetId())
 		h.queue = h.queue[1:]
 		h.failed = 0
 		h.queueChangedLocked(nil)
+		noticeTitle = "Queued prompt failed"
+		noticeBody = fmt.Sprintf("Queued prompt %s could not be delivered after %d attempts (%s)", first.item.GetId(), hostDeliverTries, err.Error())
+		h.mu.Unlock()
+		s.PostNotice(noticeTitle, noticeBody)
 		return
 	}
 	h.delivered = time.Now()
@@ -1053,6 +1079,7 @@ func (h *sessionHost) deliver(ctx context.Context, s *session.Session) {
 	h.queue = h.queue[1:]
 	h.queueChangedLocked(first.item.GetOrigin())
 	h.emitLocked(first.item.GetOrigin(), &protocol.HostEvent{Body: &protocol.HostEvent_Prompt{Prompt: &protocol.HostPrompt{Text: first.item.GetText(), QueuedId: first.item.GetId()}}})
+	h.mu.Unlock()
 }
 
 // deliverable reports whether the agent of s is ready for the first queued
@@ -1094,8 +1121,10 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 	}
 	k, err := h.knowLocked(client, origin)
 	var took *protocol.SessionActionResult
+	var settledErr error
 	if err == nil && seq != 0 {
 		took = k.results[seq]
+		settledErr = k.errors[seq]
 	}
 	h.mu.Unlock()
 	if err != nil {
@@ -1105,6 +1134,9 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 		out := proto.CloneOf(took)
 		out.Duplicate = true
 		return out, nil
+	}
+	if settledErr != nil {
+		return nil, settledErr
 	}
 	by := &protocol.HostOrigin{ClientId: client, ClientSeq: seq}
 	var res *protocol.SessionActionResult
@@ -1121,6 +1153,11 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 		err = errors.New("a session action names what to do")
 	}
 	if err != nil {
+		if seq != 0 && errors.Is(err, ErrDeliveryUncertain) {
+			h.mu.Lock()
+			h.rememberErrorLocked(k, seq, err)
+			h.mu.Unlock()
+		}
 		return nil, err
 	}
 	if seq != 0 {
@@ -1133,10 +1170,29 @@ func (h *sessionHost) act(ctx context.Context, r *protocol.SessionAction, fromPe
 
 func (h *sessionHost) rememberLocked(k *hostKnown, seq uint64, res *protocol.SessionActionResult) {
 	k.results[seq] = res
+	delete(k.errors, seq)
 	k.order = append(k.order, seq)
 	k.last = time.Now()
 	for len(k.order) > hostRemembered {
-		delete(k.results, k.order[0])
+		old := k.order[0]
+		delete(k.results, old)
+		delete(k.errors, old)
+		k.order = k.order[1:]
+	}
+}
+
+func (h *sessionHost) rememberErrorLocked(k *hostKnown, seq uint64, err error) {
+	if k.errors == nil {
+		k.errors = map[uint64]error{}
+	}
+	k.errors[seq] = err
+	delete(k.results, seq)
+	k.order = append(k.order, seq)
+	k.last = time.Now()
+	for len(k.order) > hostRemembered {
+		old := k.order[0]
+		delete(k.results, old)
+		delete(k.errors, old)
 		k.order = k.order[1:]
 	}
 }
@@ -1201,6 +1257,13 @@ func (h *sessionHost) sendPrompt(ctx context.Context, origin *protocol.HostOrigi
 		return nil, errHostClosed
 	}
 	if err := h.d.sendToSession(ctx, s, text, keys); err != nil {
+		if errors.Is(err, ErrDeliveryUncertain) && p.GetClearDraft() {
+			h.mu.Lock()
+			if !h.shut {
+				h.clearDraftLocked(origin, text)
+			}
+			h.mu.Unlock()
+		}
 		return nil, err
 	}
 	h.mu.Lock()
@@ -1416,6 +1479,13 @@ func (d *Daemon) handleSessionAction(ctx context.Context, stream *transport.Stre
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionActionResult, func(r *protocol.SessionAction) (*protocol.SessionActionResult, error) {
 		res, err := d.sessionAction(ctx, r, fromPeer)
 		if err != nil {
+			var coded *protocol.CodedError
+			if errors.As(err, &coded) {
+				return nil, coded
+			}
+			if errors.Is(err, errDeliveryTransient) {
+				return nil, err
+			}
 			return nil, &protocol.CodedError{Code: protocol.CodeNotTaken, Message: err.Error()}
 		}
 		return res, nil

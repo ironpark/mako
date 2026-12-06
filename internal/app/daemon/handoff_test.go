@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -838,7 +838,7 @@ func TestSwitchSessionAgentCodexBridgeHandoffDelivery(t *testing.T) {
 	var delivered []string
 	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
 		if method == "thread/queue/add" {
-			var p codex.ThreadQueueAddParams
+			var p appserver.ThreadQueueAddParams
 			_ = json.Unmarshal(params, &p)
 			mu.Lock()
 			if len(p.Input) > 0 {
@@ -852,7 +852,7 @@ func TestSwitchSessionAgentCodexBridgeHandoffDelivery(t *testing.T) {
 		}
 	})
 
-	wsClient, err := codex.DialAppServerWS(t.Context(), mock.wsURL(), "")
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
 		t.Fatal(err)
 	}

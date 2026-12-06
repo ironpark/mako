@@ -15,7 +15,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/detect"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -200,12 +200,12 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 			RecordId: recordID,
 		}, nil
 	}
-	ompACP := agentName == "omp" && (info.GetHeadless() || saved.hasACPEvidence())
+	ompACP := saved.isOMPACPFor(info)
 	history := trimSideHistory(req.GetHistory())
 
-	// 1. Codex managed app-server sessions: use an ephemeral forked thread so
+	// 1. Managed app-server sessions (Codex): use an ephemeral forked thread so
 	// we never touch the terminal screen or interrupt an active turn.
-	if running && agentName == "codex" {
+	if running {
 		if b := d.codexBridge(sessionID); b != nil {
 			ans, err := b.askSideQuestionWithHistory(runCtx, question, history)
 			if err == nil && strings.TrimSpace(ans) != "" {
@@ -1304,7 +1304,7 @@ func (b *codexBridge) hasSideWaiters() bool {
 	return n > 0
 }
 
-func (b *codexBridge) failSideToolAttempt(client *codex.AppServerClient, w *codexSideWaiter, tid, turnID, reason string) {
+func (b *codexBridge) failSideToolAttempt(client *appserver.AppServerClient, w *codexSideWaiter, tid, turnID, reason string) {
 	w.finish(fmt.Errorf("%w (%s)", errCodexSideToolAttempt, reason))
 	if client == nil {
 		client = b.currentClient()
@@ -1314,13 +1314,13 @@ func (b *codexBridge) failSideToolAttempt(client *codex.AppServerClient, w *code
 			turnID = w.getTurnID()
 		}
 		if turnID != "" {
-			go func(c *codex.AppServerClient, threadID, tID string) {
+			go func(c *appserver.AppServerClient, threadID, tID string) {
 				ictx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 				defer cancel()
 				// Send turn/interrupt directly so ephemeral side-thread
 				// interrupts do not trigger AppServerClient's global
 				// WaitPendingInterrupt barrier for the main or retry thread.
-				_ = c.Call(ictx, "turn/interrupt", codex.TurnInterruptParams{ThreadID: threadID, TurnID: tID}, nil)
+				_ = c.Call(ictx, "turn/interrupt", appserver.TurnInterruptParams{ThreadID: threadID, TurnID: tID}, nil)
 			}(client, tid, turnID)
 		}
 	}
@@ -1330,7 +1330,7 @@ func (b *codexBridge) failSideToolAttempt(client *codex.AppServerClient, w *code
 // synchronously in AppServerClient.readLoop so side-thread tool refusals and
 // completion events are never dropped even if the bounded UI notification
 // channel overflows.
-func (b *codexBridge) handleSideNotification(client *codex.AppServerClient, n codex.Notification) bool {
+func (b *codexBridge) handleSideNotification(client *appserver.AppServerClient, n appserver.Notification) bool {
 	if !b.hasSideWaiters() {
 		return false
 	}
@@ -1344,22 +1344,22 @@ func (b *codexBridge) handleSideNotification(client *codex.AppServerClient, n co
 	}
 	switch n.Method {
 	case "turn/started":
-		var p codex.TurnNotification
+		var p appserver.TurnNotification
 		if json.Unmarshal(n.Params, &p) == nil {
 			w.setTurnID(p.Turn.ID)
 		}
 	case "item/started":
-		var p codex.ItemNotification
+		var p appserver.ItemNotification
 		if json.Unmarshal(n.Params, &p) == nil && !isCodexSideAllowedItemType(p.Item.Type) {
 			b.failSideToolAttempt(client, w, p.ThreadID, p.TurnID, p.Item.Type)
 		}
 	case "item/agentMessage/delta":
-		var p codex.AgentMessageDeltaNotification
+		var p appserver.AgentMessageDeltaNotification
 		if json.Unmarshal(n.Params, &p) == nil && p.Delta != "" {
 			w.appendDelta(p.Delta)
 		}
 	case "item/completed":
-		var p codex.ItemNotification
+		var p appserver.ItemNotification
 		if json.Unmarshal(n.Params, &p) == nil {
 			switch {
 			case p.Item.Type == "agentMessage":
@@ -1371,7 +1371,7 @@ func (b *codexBridge) handleSideNotification(client *codex.AppServerClient, n co
 			}
 		}
 	case "turn/completed":
-		var p codex.TurnNotification
+		var p appserver.TurnNotification
 		if json.Unmarshal(n.Params, &p) == nil {
 			if p.Turn.Status != "" && p.Turn.Status != "completed" {
 				w.finish(errors.New("codex side turn ended with status " + p.Turn.Status))
@@ -1383,14 +1383,14 @@ func (b *codexBridge) handleSideNotification(client *codex.AppServerClient, n co
 	return true
 }
 
-func (b *codexBridge) attachSideRequestHandler(client *codex.AppServerClient) {
+func (b *codexBridge) attachSideRequestHandler(client *appserver.AppServerClient) {
 	if b == nil || client == nil {
 		return
 	}
-	client.SetNotificationInterceptor(func(n codex.Notification) bool {
+	client.SetNotificationInterceptor(func(n appserver.Notification) bool {
 		return b.handleSideNotification(client, n)
 	})
-	client.SetServerRequestHandler(func(_ json.RawMessage, method string, params json.RawMessage) (bool, any, *codex.RPCError) {
+	client.SetServerRequestHandler(func(_ json.RawMessage, method string, params json.RawMessage) (bool, any, *appserver.RPCError) {
 		tid := extractCodexThreadID(params)
 		if tid == "" {
 			return false, nil, nil
@@ -1400,7 +1400,7 @@ func (b *codexBridge) attachSideRequestHandler(client *codex.AppServerClient) {
 			return false, nil, nil
 		}
 		b.failSideToolAttempt(client, w, tid, "", "tool or approval request: "+method)
-		return true, nil, &codex.RPCError{
+		return true, nil, &appserver.RPCError{
 			Code:    -32000,
 			Message: "side question is read-only; tool and approval requests are denied",
 		}
@@ -1440,15 +1440,15 @@ func (b *codexBridge) askSideQuestionWithHistory(ctx context.Context, question s
 	defer finishFork()
 
 	// Avoid requesting nested macOS Seatbelt inside Mako's active workspace
-	// sandbox (codex.WithoutOwnSandbox); outside Mako's sandbox use "read-only".
+	// sandbox (appserver.WithoutOwnSandbox); outside Mako's sandbox use "read-only".
 	// Never auto-approve tools ("untrusted").
 	sandboxMode := "read-only"
 	if b.launchCfg != nil && b.launchCfg.sandbox != nil {
-		sandboxMode = codex.FullAccess
+		sandboxMode = appserver.FullAccess
 	}
 
 	ephemeral := true
-	forked, err := client.ThreadFork(ctx, codex.ThreadForkParams{
+	forked, err := client.ThreadFork(ctx, appserver.ThreadForkParams{
 		ThreadID:          tid,
 		Ephemeral:         &ephemeral,
 		ExcludeTurns:      true,
@@ -1506,7 +1506,7 @@ func (b *codexBridge) askSideQuestionWithHistory(ctx context.Context, question s
 					// client-wide WaitPendingInterrupt barrier) so slow teardown
 					// of an abandoned ephemeral side thread never stalls the
 					// main thread or an immediate side-question retry.
-					_ = client.Call(cleanupCtx, "turn/interrupt", codex.TurnInterruptParams{
+					_ = client.Call(cleanupCtx, "turn/interrupt", appserver.TurnInterruptParams{
 						ThreadID: sideTID,
 						TurnID:   turnID,
 					}, nil)
@@ -1545,9 +1545,9 @@ func (b *codexBridge) askSideQuestionWithHistory(ctx context.Context, question s
 	// wrapped with errCodexSideFallback) so we never fall back to typing /side
 	// into the live PTY. Preserve any errCodexSideToolAttempt recorded before
 	// turn/start returned an error or disconnected.
-	turnRes, err := client.TurnStart(ctx, codex.TurnStartParams{
+	turnRes, err := client.TurnStart(ctx, appserver.TurnStartParams{
 		ThreadID: sideTID,
-		Input:    []codex.UserInput{{Type: "text", Text: userInput}},
+		Input:    []appserver.UserInput{{Type: "text", Text: userInput}},
 	})
 	if err != nil {
 		if recErr := waiter.recordedErr(); errors.Is(recErr, errCodexSideToolAttempt) {

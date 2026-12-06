@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
@@ -30,25 +31,76 @@ func (b *acpBridge) sendUserPrompt(ctx context.Context, text string) error {
 }
 
 func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAttachments bool) error {
+	_, err := b.dispatchPromptStatus(ctx, text, resolveAttachments)
+	return err
+}
+
+func (b *acpBridge) dispatchPromptStatus(ctx context.Context, text string, resolveAttachments bool) (DeliveryStatus, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
-		return nil
+		return DeliveryAccepted, nil
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return DeliveryUnsentError, ctx.Err()
 	}
 	if b.ctx.Err() != nil {
-		return errors.New("acp session is closed")
+		return DeliveryUnsentError, errors.New("acp session is closed")
 	}
 
 	if b.protoVersion == "v1" {
 		// ACP v1 executes one turn at a time; enqueue FIRST before mutating
 		// transcript/streaming buffers so queued prompts never corrupt an
 		// in-flight turn's output or write phantom records on full queue.
+		q := acpQueuedPrompt{text: text, resolveAttachments: resolveAttachments}
+		if b.v1Sess != nil {
+			q.state = &atomic.Int32{}
+			q.dispatched = make(chan acpDispatchResult, 1)
+		}
 		select {
-		case b.v1Queue <- acpQueuedPrompt{text: text, resolveAttachments: resolveAttachments}:
-			return nil
+		case b.v1Queue <- q:
 		case <-b.ctx.Done():
-			return errors.New("acp session is closed")
+			return DeliveryUnsentError, errors.New("acp session is closed")
 		default:
-			return errors.New("acp prompt queue is full")
+			return DeliveryUnsentError, fmt.Errorf("%w: acp prompt queue is full", errDeliveryTransient)
+		}
+		if q.dispatched == nil {
+			return DeliveryAccepted, nil
+		}
+		var ctxDone <-chan struct{}
+		if ctx != nil {
+			ctxDone = ctx.Done()
+		}
+		awaitClosed := func() (DeliveryStatus, error) {
+			select {
+			case res := <-q.dispatched:
+				return res.status, res.err
+			default:
+				if q.state.Load() == acpPromptCancelled {
+					res := <-q.dispatched
+					return res.status, res.err
+				}
+				return DeliveryUncertain, errors.New("acp session is closed")
+			}
+		}
+		select {
+		case res := <-q.dispatched:
+			return res.status, res.err
+		case <-b.ctx.Done():
+			if q.state.CompareAndSwap(acpPromptQueued, acpPromptCancelled) {
+				return DeliveryUnsentError, errors.New("acp session is closed")
+			}
+			return awaitClosed()
+		case <-ctxDone:
+			if q.state.CompareAndSwap(acpPromptQueued, acpPromptCancelled) {
+				return DeliveryUnsentError, ctx.Err()
+			}
+			// executeV1Turn already claimed q and is dispatching it now.
+			select {
+			case res := <-q.dispatched:
+				return res.status, res.err
+			case <-b.ctx.Done():
+				return awaitClosed()
+			}
 		}
 	}
 
@@ -58,26 +110,41 @@ func (b *acpBridge) dispatchPrompt(ctx context.Context, text string, resolveAtta
 	b.v2PromptMu.Lock()
 	defer b.v2PromptMu.Unlock()
 
+	if ctx != nil && ctx.Err() != nil {
+		return DeliveryUnsentError, ctx.Err()
+	}
+	if b.ctx.Err() != nil || b.agent == nil || b.agent.V2 == nil {
+		return DeliveryUnsentError, errors.New("acp session is closed")
+	}
+
 	blocks, images := b.buildV2PromptBlocks(text, resolveAttachments)
 	if err := b.beginTurnState(ctx, text, images); err != nil {
 		b.handlePromptError(err)
-		return err
+		return DeliveryUnsentError, err
 	}
 	promptCtx, cancel := context.WithTimeout(b.ctx, acpInitTimeout)
 	defer cancel()
+	if ctx != nil {
+		stop := context.AfterFunc(ctx, cancel)
+		defer stop()
+	}
 	if _, err := b.agent.V2.Prompt(promptCtx, &acp2.PromptRequest{
 		SessionID: acp2.SessionID(b.acpSessionID),
 		Prompt:    blocks,
 	}); err != nil {
 		b.handlePromptError(err)
-		return err
+		return classifyACPPromptError(err), err
 	}
-	return nil
+	return DeliveryAccepted, nil
 }
 
 func (b *acpBridge) beginTurnState(ctx context.Context, text string, images []string) error {
 	b.applyMu.Lock()
 	defer b.applyMu.Unlock()
+	return b.commitTurnStateLocked(ctx, text, images)
+}
+
+func (b *acpBridge) commitTurnStateLocked(ctx context.Context, text string, images []string) error {
 	b.transcriptMu.Lock()
 	b.replayRecords = nil
 	b.transcriptMu.Unlock()
@@ -123,6 +190,74 @@ func (b *acpBridge) beginTurnState(ctx context.Context, text string, images []st
 	return nil
 }
 
+func (b *acpBridge) dispatchV1Turn(turnCtx context.Context, text string, images []string, blocks []acp1.ContentBlock) (*acp1.Turn, DeliveryStatus, error) {
+	b.applyMu.Lock()
+	defer b.applyMu.Unlock()
+
+	// Prepare clean turn state and capture the pre-turn code checkpoint BEFORE
+	// sending the prompt so fast agents cannot stream updates into a buffer
+	// about to be reset or edit files before the checkpoint runs.
+	b.flushOpenMessage()
+	s := b.session()
+	seq := b.nextSeq()
+	if s != nil {
+		b.d.checkpointTurn(b.ctx, s, seq, agent.Event{Prompt: text})
+	}
+	b.stateMu.Lock()
+	b.stepNum++
+	b.curStep = fmt.Sprintf("acp:%d", b.stepNum)
+	b.textIdx = 0
+	b.thoughtIdx = 1
+	b.toolBlockIdx = 2
+	b.curMsgID = ""
+	b.curText.Reset()
+	b.curThought.Reset()
+	b.curImages = nil
+	b.stateMu.Unlock()
+
+	// Hold transcriptMu across v1Sess.Prompt and writing the user record so
+	// (a) pre-write Prompt errors never write a phantom user record, and
+	// (b) incoming session/update records cannot land in the transcript before
+	// the user record. v1Sess.Prompt only encodes and queues onto the write
+	// channel without waiting for notifications or responses.
+	b.transcriptMu.Lock()
+	turn, err := b.v1Sess.Prompt(turnCtx, blocks...)
+	if err != nil {
+		b.transcriptMu.Unlock()
+		return nil, DeliveryUnsentError, err
+	}
+	b.replayRecords = nil
+	if w := b.logWriter.Load(); w != nil {
+		if werr := w.Append(acp.Record{
+			Type:   "user",
+			ID:     conversationUUID(),
+			Text:   text,
+			Images: slices.Clone(images),
+		}); werr != nil {
+			b.d.log.Warn("acp transcript append failed", "session", b.sessionID, "type", "user", "err", werr)
+		}
+	}
+	b.transcriptMu.Unlock()
+
+	if s != nil {
+		s.ReportStatus(protocol.AgentWorking, seq)
+		s.ClearAuthErrorNow()
+		s.FeedVirtual([]byte(fmt.Sprintf("\r\n\x1b[1;36m>\x1b[0m %s\r\n", text)))
+		b.d.live.clearSuggestion(b.sessionID)
+	}
+
+	if b.checkpointReady.Load() {
+		p, err := b.checkpointLocked()
+		if err != nil {
+			return turn, DeliveryUncertain, err
+		}
+		if err := b.stdio.SendACPCheckpoint(p); err != nil {
+			return turn, DeliveryUncertain, err
+		}
+	}
+	return turn, DeliveryAccepted, nil
+}
+
 func (b *acpBridge) runV1TurnQueue() {
 	if b.restoredTurn != nil {
 		select {
@@ -142,6 +277,9 @@ func (b *acpBridge) runV1TurnQueue() {
 }
 
 func (b *acpBridge) executeV1Turn(q acpQueuedPrompt) {
+	if q.state != nil && !q.state.CompareAndSwap(acpPromptQueued, acpPromptDispatching) {
+		return
+	}
 	b.turnMu.Lock()
 	startGen := b.cancelGen
 	b.turnMu.Unlock()
@@ -153,6 +291,7 @@ func (b *acpBridge) executeV1Turn(q acpQueuedPrompt) {
 	if b.cancelGen != startGen || b.ctx.Err() != nil {
 		b.turnMu.Unlock()
 		cancel()
+		q.finish(DeliveryUnsentError, errors.New("acp turn cancelled"))
 		return
 	}
 	b.turnCancel = cancel
@@ -164,15 +303,15 @@ func (b *acpBridge) executeV1Turn(q acpQueuedPrompt) {
 		b.turnMu.Unlock()
 	}()
 
-	if err := b.beginTurnState(b.ctx, q.text, images); err != nil {
-		b.handlePromptError(err)
-		return
-	}
-
-	turn, err := b.v1Sess.Prompt(turnCtx, blocks...)
+	turn, status, err := b.dispatchV1Turn(turnCtx, q.text, images, blocks)
+	q.finish(status, err)
 	if err != nil {
-		b.handlePromptError(err)
-		return
+		if turn == nil {
+			b.handlePromptError(err)
+			return
+		}
+		// Prompt was already dispatched before checkpoint failed: keep waiting
+		// for turn completion so bridge state stays synchronized.
 	}
 	resp, err := turn.Wait()
 	b.applyMu.Lock()
@@ -222,7 +361,10 @@ func (b *acpBridge) cancelTurn(ctx context.Context) {
 
 	for {
 		select {
-		case <-b.v1Queue:
+		case q := <-b.v1Queue:
+			if q.state == nil || q.state.CompareAndSwap(acpPromptQueued, acpPromptCancelled) {
+				q.finish(DeliveryUnsentError, errors.New("acp turn cancelled"))
+			}
 		default:
 			goto drained
 		}

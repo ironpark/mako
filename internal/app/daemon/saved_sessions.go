@@ -18,7 +18,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -93,6 +93,10 @@ type savedSession struct {
 	Restored bool
 	// WorkDir records the effective restored working directory when Restored is true.
 	WorkDir string
+	// ExternalRemote records whether the user's pre-rewrite launch command
+	// explicitly targeted an external remote server (for example Codex
+	// `--remote`), distinct from Mako's managed local app-server `--remote`.
+	ExternalRemote bool
 }
 
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
@@ -144,6 +148,7 @@ type savedJSON struct {
 	WasRunning       bool                 `json:"was_running,omitempty"`
 
 	OMPTranscriptExpected bool `json:"omp_transcript_expected,omitempty"`
+	ExternalRemote        bool `json:"external_remote,omitempty"`
 }
 
 var (
@@ -169,7 +174,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		Sandbox: e.Sandbox, Segments: e.Segments,
 		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
 		TurnCheckpoint: e.TurnCheckpoint,
-		ResumeHint:     e.ResumeHint, WasRunning: e.WasRunning,
+		ResumeHint:     e.ResumeHint, WasRunning: e.WasRunning, ExternalRemote: e.ExternalRemote,
 	})
 }
 
@@ -195,6 +200,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.TurnCheckpoint = raw.TurnCheckpoint
 	e.ResumeHint = raw.ResumeHint
 	e.WasRunning = raw.WasRunning
+	e.ExternalRemote = raw.ExternalRemote
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
 			return fmt.Errorf("info: %w", err)
@@ -224,7 +230,35 @@ func (d *Daemon) savedSession(id string) (savedSession, bool) {
 }
 
 func (e savedSession) hasACPEvidence() bool {
-	return !e.isOMPRPC() && (e.Info.GetHeadless() || e.Request.GetOmpAcp() || e.ACPSessionID != "" || acp.IsLogPath(e.TranscriptPath))
+	return !e.isOMPRPC() && (e.Info.GetHeadless() || e.Info.GetCaps()&protocol.CapACP != 0 || e.Request.GetOmpAcp() || e.ACPSessionID != "" || acp.IsLogPath(e.TranscriptPath))
+}
+
+func (e savedSession) isOMPACPFor(info *protocol.SessionInfo) bool {
+	if info == nil || info.GetAgent() != "omp" {
+		return false
+	}
+	return info.GetHeadless() || e.hasACPEvidence()
+}
+
+func (e savedSession) isACPFor(info *protocol.SessionInfo, configured map[string]agentspec.Agent) bool {
+	if info == nil || info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || e.isOMPRPC() {
+		return false
+	}
+	if info.GetAgent() == "omp" {
+		origin := e
+		origin.Info = info
+		return origin.hasACPEvidence()
+	}
+	if info.GetCaps()&protocol.CapACP != 0 || info.GetHeadless() || e.hasACPEvidence() {
+		return true
+	}
+	// Do not reclassify an existing saved PTY session (Headless == false and no
+	// ACP evidence) into ACP just because the user later changed the agent's
+	// default protocol to ACP.
+	if e.Info != nil {
+		return false
+	}
+	return agentspec.IsACP(info.GetAgent(), configured)
 }
 
 // The configured protocol is a default for new OMP sessions, not a property
@@ -380,10 +414,11 @@ func (d *Daemon) loadSessions(dir string) error {
 		entry.Info.State, entry.Info.Busy = protocol.StateStopped, false
 		entry.Info.Status, entry.Info.StatusAt, entry.Info.Approval, entry.Info.AuthError, entry.Info.ProgramStatus = "", nil, nil, nil, nil
 		if !config.IsSSHNodeID(entryNode) {
+			configured := d.agents()
 			if entry.isOMPRPC() {
 				entry.Info.Headless = true
 				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent()) | ompRPCCaps
-			} else if entry.hasACPEvidence() || (entry.Info.GetAgent() != "omp" && agentspec.IsACP(entry.Info.GetAgent(), d.agents())) {
+			} else if entry.hasACPEvidence() {
 				if entry.Info.GetAgent() == "omp" {
 					entry.Info.Headless = true
 				}
@@ -391,8 +426,10 @@ func (d *Daemon) loadSessions(dir string) error {
 			} else {
 				entry.Info.Caps = agentreg.Caps(entry.Info.GetAgent())
 			}
+			entry.Info.Caps = (entry.Info.Caps &^ session.DynamicSessionCapMask) |
+				d.computeDynamicSessionCaps(entry.Info, entry, false, configured)
 		} else {
-			entry.Info.Caps = (agentreg.Caps(entry.Info.GetAgent()) &^ (protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents)) | protocol.CapDirectSSH
+			entry.Info.Caps = (agentreg.Caps(entry.Info.GetAgent()) &^ (protocol.CapChat | protocol.CapHooks | protocol.CapSubAgents | session.DynamicSessionCapMask)) | protocol.CapDirectSSH
 		}
 		if entry.TurnCheckpoint != nil && entry.TurnCheckpoint.Captured {
 			d.turns.restore(id, turnCheckpointRecord{
@@ -456,6 +493,7 @@ func (d *Daemon) savedEntry(id string) (savedSession, bool) {
 }
 
 func (d *Daemon) listSessions() []*protocol.SessionInfo {
+	configured := d.agents()
 	d.sessionMu.Lock()
 	out := d.sessions.list()
 	live := map[string]bool{}
@@ -464,7 +502,10 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 	}
 	for id, entry := range d.saved {
 		if !live[id] {
-			out = append(out, proto.CloneOf(entry.Info)) // the listing fills in its git
+			cloned := proto.CloneOf(entry.Info)
+			cloned.Caps = (cloned.GetCaps() &^ session.DynamicSessionCapMask) |
+				d.computeDynamicSessionCaps(cloned, entry, false, configured)
+			out = append(out, cloned) // the listing fills in its git
 		}
 	}
 	// Each says the session that spawned it, which only the daemon keeps.
@@ -1129,7 +1170,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 			removeTemp()
 		}
 		if req.GetAgent() == "codex" && len(launch.Command) > 0 && isNative("codex", launch.Command[0]) {
-			launch.Command = codex.WithoutOwnSandboxTopLevel(launch.Command)
+			launch.Command = appserver.WithoutOwnSandboxTopLevel(launch.Command)
 			removeCodexSock, err := d.withCodexSocket(box)
 			if err != nil {
 				cleanup()
@@ -1163,6 +1204,13 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	entry.PluginID, entry.PluginInstallID = pluginID, installID
 	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
 	entry.ForceFresh = false
+	// Capture pre-rewrite external --remote provenance before
+	// prepareCodexAppServerWithCore injects Mako's managed --remote flag.
+	if req.GetAgent() == "codex" {
+		entry.ExternalRemote = appserver.HasExternalRemoteFlag(launch.Command)
+	} else {
+		entry.ExternalRemote = false
+	}
 	if isOMPRPC {
 		entry.ACPSessionID, entry.ACP, entry.ACPInit = "", nil, nil
 		entry.Intent, entry.RunID, entry.CodexRunID, entry.AgentPID = "", "", "", 0
@@ -1362,6 +1410,7 @@ func (d *Daemon) wireLiveSessionLocked(s *session.Session, entry savedSession) c
 }
 
 func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cleanup func(), cleanupDone chan struct{}) {
+	d.refreshSessionDynamicCaps(s)
 	d.seedDynamicModels(s)
 	id, req := s.ID(), entry.Request
 	if wtRoot := cmp.Or(req.GetWorktree().GetPath(), linkedWorktreeForPath(req.GetProject()).GetPath()); wtRoot != "" {
@@ -1821,6 +1870,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 			}
 		}
 	}
+	configured := d.agents()
 	d.sessionMu.Lock()
 	s, live := d.sessions.get(id)
 	entry, kept := d.saved[id]
@@ -1839,6 +1889,8 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	next.Info.Command = nil // as a start saves it: no ephemeral paths or secrets
 	next.Info.State, next.Info.Busy, next.Info.Idle, next.Info.ExitCode = protocol.StateStopped, false, false, nil
 	next.Info.Tasks, next.Info.Dialog, next.Info.AuthError, next.Info.ProgramStatus = nil, nil, nil, nil
+	next.Info.Caps = (next.Info.GetCaps() &^ session.DynamicSessionCapMask) |
+		d.computeDynamicSessionCaps(next.Info, next, false, configured)
 	next, _ = next.clearRestoreState()
 	d.saved[id] = next
 	if err := d.saveSessionsLocked(); err != nil {

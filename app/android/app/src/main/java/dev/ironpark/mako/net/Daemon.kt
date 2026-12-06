@@ -28,6 +28,8 @@ import dev.ironpark.mako.v2.ListNodes
 import dev.ironpark.mako.v2.ListRoutines
 import dev.ironpark.mako.v2.ListSessions
 import dev.ironpark.mako.v2.Node
+import dev.ironpark.mako.v2.OMPAction
+import dev.ironpark.mako.v2.OMPActionResult
 import dev.ironpark.mako.v2.OpenSession
 import dev.ironpark.mako.v2.PluginAction
 import dev.ironpark.mako.v2.PluginDone
@@ -191,6 +193,10 @@ class Daemon(private val socket: () -> String?) {
     /** Sets, edits, or clears a session's tracked long-running goal (revision 51). */
     suspend fun goalAction(req: GoalAction): SessionInfo =
         call(envelope { goalAction = req }).sessionInfo
+
+    /** Applies an OMP RPC session control action (revision 75). */
+    suspend fun ompAction(req: OMPAction): OMPActionResult =
+        call(envelope { ompAction = req }).ompActionResult
 
     /** Reads session-independent account usage/quotas on [node] (revision 50). */
     suspend fun accountUsage(node: String, refresh: Boolean = false): AccountUsage =

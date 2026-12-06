@@ -230,7 +230,10 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 func isSkillCommand(c *protocol.Command) bool { return strings.HasPrefix(c.GetName(), skillPrefix) }
 
 func isOMPRPCSession(s *protocol.SessionInfo) bool {
-	return s.GetAgent() == "omp" && s.GetAgentProtocol() == agentspec.ProtocolOMPRPC
+	if s == nil {
+		return false
+	}
+	return s.GetCaps()&protocol.CapOMPRPC != 0 || s.GetAgentProtocol() == agentspec.ProtocolOMPRPC
 }
 
 func isOMPStructuredSession(s *protocol.SessionInfo) bool {

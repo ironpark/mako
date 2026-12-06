@@ -499,9 +499,14 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 			info.SignInNote = diag.SignInDiagnostic(a.Env)
 		}
 		if !hasServers && len(a.Command) > 0 {
-			if drv, ok := agentreg.ByProgram(a.Command[0]); ok {
-				_, hasServers = drv.Driver.(agent.Servers)
-				_, hasPrompter = drv.Driver.(agent.Prompter)
+			if found, ok := agentreg.ByProgram(a.Command[0]); ok {
+				_, hasServers = found.Driver.(agent.Servers)
+				_, hasPrompter = found.Driver.(agent.Prompter)
+			}
+		}
+		if !a.IsACP() {
+			if nativeDrv, ok := nativeAgentDriver(name, a.Command); ok {
+				info.Caps |= agent.LaunchCaps(nativeDrv)
 			}
 		}
 		info.Spawnable = len(a.Command) > 0 && hasServers && hasPrompter && d.agentMCPEnabled(nil) && allowAgent

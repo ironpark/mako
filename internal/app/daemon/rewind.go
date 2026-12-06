@@ -14,13 +14,12 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/sandbox"
-	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -66,15 +65,19 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		info = proto.CloneOf(saved.Info)
 		transcriptPath = saved.TranscriptPath
 	}
-	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC {
-		return nil, errors.New("conversation rewind is not supported for OMP RPC sessions")
+	agentName := info.GetAgent()
+	configured := d.agents()
+	acpB := d.acpBridge(sessionID)
+	hasLiveACPForkTip := acpB != nil && acpB.canFork() && info.GetState() == protocol.StateRunning
+	liveThreadID := ""
+	if cb := d.codexBridge(sessionID); cb != nil {
+		liveThreadID = cb.threadID()
 	}
-	if config.IsSSHNodeID(info.GetNodeId()) {
-		return nil, &protocol.CodedError{
-			Code:    protocol.CodeUnsupported,
-			Message: "rewind requires a remote makod daemon on SSH hosts",
-		}
+	elig := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, configured)
+	if elig.backend == rewindBackendNone {
+		return nil, elig.err()
 	}
+
 	if transcriptPath == "" && hasSaved {
 		transcriptPath = saved.TranscriptPath
 	}
@@ -90,15 +93,17 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		}
 	}
 
-	agentName := info.GetAgent()
-	isACP := info.GetHeadless() || baseReq.GetOmpAcp() || agentspec.IsACP(agentName, d.agents())
-	if agentName == "omp" {
-		origin := saved
-		origin.Info = info
-		isACP = origin.hasACPEvidence()
+	expectedConvID := strings.TrimSpace(req.GetExpectedConversationId())
+	forkTip := req.GetForkTip()
+	if forkTip && expectedConvID == "" {
+		return nil, errors.New("rewind: fork_tip requires expected_conversation_id")
 	}
-	if agentName != "claude" && agentName != "codex" && !isACP {
-		return nil, fmt.Errorf("conversation rewind is not supported for %q sessions", agentName)
+	if expectedConvID != "" && info.GetConversationId() != expectedConvID {
+		return nil, fmt.Errorf("rewind: conversation changed (expected %q, active %q)", expectedConvID, info.GetConversationId())
+	}
+
+	if forkTip && elig.backend != rewindBackendACP {
+		return nil, fmt.Errorf("conversation tip fork is not supported for %q sessions", agentName)
 	}
 
 	nextReq := proto.CloneOf(baseReq)
@@ -115,11 +120,16 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 
 	forkedName := ""
 	if origName := strings.TrimSpace(info.GetName()); origName != "" {
-		forkedName = origName + " (rewind)"
+		if forkTip {
+			forkedName = origName + " (fork)"
+		} else {
+			forkedName = origName + " (rewind)"
+		}
 	}
 
 	userTurnIdx := int(req.GetUserTurnIndex())
-	if userTurnIdx < 0 {
+	hasMessageID := strings.TrimSpace(req.GetMessageId()) != ""
+	if !forkTip && userTurnIdx < 0 && !(elig.backend == rewindBackendTranscript && hasMessageID) {
 		return nil, fmt.Errorf("rewind: invalid user_turn_index %d", userTurnIdx)
 	}
 
@@ -137,19 +147,19 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		err                error
 	)
 
-	switch {
-	case isACP:
-		forkedID, forkedPath, forkedACPSessionID, zeroTurns, err = d.rewindACPSession(tctx, sessionID, info, saved, userTurnIdx)
-	case agentName == "claude":
-		forkedID, forkedPath, zeroTurns, err = d.rewindClaudeSession(tctx, info, saved.Sandbox, transcriptPath, req.GetMessageId(), userTurnIdx)
-	case agentName == "codex":
-		forkedID, forkedPath, zeroTurns, err = d.rewindCodexSession(tctx, sessionID, info, nextReq, saved.Sandbox, userTurnIdx)
+	switch elig.backend {
+	case rewindBackendACP:
+		forkedID, forkedPath, forkedACPSessionID, zeroTurns, err = d.rewindACPSession(tctx, sessionID, info, saved, userTurnIdx, forkTip, expectedConvID)
+	case rewindBackendTranscript:
+		forkedID, forkedPath, zeroTurns, err = d.rewindTranscriptSession(tctx, info, saved.Sandbox, transcriptPath, req.GetMessageId(), userTurnIdx)
+	case rewindBackendThread:
+		forkedID, forkedPath, zeroTurns, err = d.rewindCodexSession(tctx, sessionID, info, nextReq, saved, userTurnIdx, expectedConvID)
 	}
 	if err != nil {
 		return nil, err
 	}
 
-	freshOMPACP := zeroTurns && agentName == "omp"
+	freshOMPACP := zeroTurns && saved.isOMPACPFor(info)
 	if zeroTurns && !freshOMPACP {
 		// A conversation of its own, in the sandbox the session ran in
 		// at least, which its parent may have given it and its agent's
@@ -187,9 +197,9 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	return d.withHead(s.Info()), nil
 }
 
-// rewindClaudeSession forks the Claude conversation of a session that ran
-// in sandboxMode at transcriptPath, or where its home keeps it.
-func (d *Daemon) rewindClaudeSession(
+// rewindTranscriptSession forks the conversation transcript of a TranscriptForker
+// session that ran in sandboxMode at transcriptPath, or where its home keeps it.
+func (d *Daemon) rewindTranscriptSession(
 	ctx context.Context,
 	info *protocol.SessionInfo,
 	sandboxMode, transcriptPath, messageID string,
@@ -198,40 +208,37 @@ func (d *Daemon) rewindClaudeSession(
 	if userTurnIndex == 0 && strings.TrimSpace(messageID) == "" {
 		return "", "", true, nil
 	}
-	callEnv := agentspec.IsolatedHomeEnvForAgent("claude", d.isolateHome(), d.agents())
+	agentName := info.GetAgent()
+	callEnv := agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
 	if sandboxMode != "" {
 		// A sandboxed session's conversation is in its sandbox home,
 		// and nowhere else: the path its agent reported is the agent's
 		// to choose, and the fork is written beside it.
-		env, home, err := agentspec.SandboxHomeEnv("claude")
+		env, home, err := agentspec.SandboxHomeEnv(agentName)
 		if err != nil {
-			return "", "", false, fmt.Errorf("claude rewind: sandbox home: %w", err)
+			return "", "", false, fmt.Errorf("%s rewind: sandbox home: %w", agentName, err)
 		}
 		if transcriptPath != "" && !homefs.Within(transcriptPath, home) {
-			return "", "", false, fmt.Errorf("claude rewind: the transcript %s of a sandboxed session is outside its sandbox home", transcriptPath)
+			return "", "", false, fmt.Errorf("%s rewind: the transcript %s of a sandboxed session is outside its sandbox home", agentName, transcriptPath)
 		}
 		callEnv = env
 	}
 	if transcriptPath == "" {
 		if info.GetConversationId() == "" {
-			return "", "", false, errors.New("claude rewind: session has no conversation to rewind")
+			return "", "", false, fmt.Errorf("%s rewind: session has no conversation to rewind", agentName)
 		}
 		env := transcript.Env(os.Environ(), callEnv)
 		transcriptPath, err = transcript.Locate(ctx, info, env)
 		if err != nil {
-			return "", "", false, fmt.Errorf("claude rewind: locate transcript: %w", err)
+			return "", "", false, fmt.Errorf("%s rewind: locate transcript: %w", agentName, err)
 		}
 		if transcriptPath == "" {
-			return "", "", false, errors.New("claude rewind: conversation transcript not found")
+			return "", "", false, fmt.Errorf("%s rewind: conversation transcript not found", agentName)
 		}
 	}
-	entry, ok := agentreg.Lookup("claude")
+	forker, ok := agentreg.As[agent.TranscriptForker](agentName)
 	if !ok {
-		return "", "", false, errors.New("claude rewind: driver not registered")
-	}
-	forker, ok := entry.Driver.(agent.TranscriptForker)
-	if !ok {
-		return "", "", false, errors.New("claude rewind: driver does not support transcript forking")
+		return "", "", false, fmt.Errorf("%s rewind: driver does not support transcript forking", agentName)
 	}
 	return forker.ForkTranscriptBefore(transcriptPath, messageID, userTurnIndex)
 }
@@ -241,9 +248,14 @@ func (d *Daemon) rewindCodexSession(
 	sessionID string,
 	info *protocol.SessionInfo,
 	nextReq *protocol.OpenSession,
-	sandboxMode string,
+	saved savedSession,
 	userTurnIndex int,
+	expectedConvID string,
 ) (forkedID, forkedPath string, zeroTurns bool, err error) {
+	agentName := info.GetAgent()
+	if saved.ExternalRemote || (saved.Request != nil && appserver.HasExternalRemoteFlag(saved.Request.GetArgs())) {
+		return "", "", false, fmt.Errorf("%s rewind: external --remote sessions are not supported", agentName)
+	}
 	if userTurnIndex == 0 {
 		return "", "", true, nil
 	}
@@ -255,55 +267,60 @@ func (d *Daemon) rewindCodexSession(
 		WorkDir: info.GetProject(),
 	}, d.agents())
 	if err != nil {
-		return "", "", false, fmt.Errorf("codex rewind: resolve launch: %w", err)
+		return "", "", false, fmt.Errorf("%s rewind: resolve launch: %w", agentName, err)
 	}
 	// The thread is in the home of the sandbox the session ran in, or of
 	// none, whatever its agent's settings say now.
-	launch.Sandbox = sandboxMode
+	launch.Sandbox = saved.Sandbox
 	roots := sandboxRoots(info.GetProject(), d.projectDirs(info.GetProject()))
 	runID := "rewind-" + newSessionID()
 	if launch.Sandbox != "" {
-		if err := d.checkSandbox(runID, "codex", &launch, roots); err != nil {
-			return "", "", false, fmt.Errorf("codex rewind: %w", err)
+		if err := d.checkSandbox(runID, agentName, &launch, roots); err != nil {
+			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, err)
 		}
 	}
-	sandboxHome, err := d.withSandboxHome("codex", &launch)
+	sandboxHome, err := d.withSandboxHome(agentName, &launch)
 	if err != nil {
-		return "", "", false, fmt.Errorf("codex rewind: agent home: %w", err)
+		return "", "", false, fmt.Errorf("%s rewind: agent home: %w", agentName, err)
 	}
 	if len(launch.Command) == 0 {
-		return "", "", false, errors.New("codex rewind: missing codex command")
+		return "", "", false, fmt.Errorf("%s rewind: missing command", agentName)
 	}
-	if _, native := agentreg.Native("codex", launch.Command[0]); !native {
-		return "", "", false, errors.New("codex rewind: requires native codex CLI")
+	if _, native := agentreg.Native(agentName, launch.Command[0]); !native {
+		return "", "", false, fmt.Errorf("%s rewind: requires native CLI", agentName)
 	}
-	// The app-server a rewind starts reads the session's Codex
-	// configuration, which a sandboxed session wrote: it runs in the
-	// sandbox too.
+	// The app-server a rewind starts reads the session's configuration,
+	// which a sandboxed session wrote: it runs in the sandbox too.
 	var wrap func([]string) ([]string, error)
 	if launch.Sandbox != "" {
-		box, removeTemp, err := d.newSandbox(runID, "codex", launch.Sandbox, roots, sandboxHome, &launch.Launch)
+		box, removeTemp, err := d.newSandbox(runID, agentName, launch.Sandbox, roots, sandboxHome, &launch.Launch)
 		if err != nil {
-			return "", "", false, fmt.Errorf("codex rewind: %w", err)
+			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, err)
 		}
 		defer removeTemp()
-		launch.Command = codex.WithoutOwnSandbox(launch.Command)
+		launch.Command = appserver.WithoutOwnSandbox(launch.Command)
 		wrap = func(argv []string) ([]string, error) {
-			return sandbox.Command(*box, codex.WithoutOwnSandbox(argv))
+			return sandbox.Command(*box, appserver.WithoutOwnSandbox(argv))
 		}
 	}
-	split := codex.SplitRemoteLaunch(launch.Command)
+	split := appserver.SplitRemoteLaunch(launch.Command)
+	if split.ExternalRemote {
+		return "", "", false, fmt.Errorf("%s rewind: external --remote sessions are not supported", agentName)
+	}
 
 	b := d.codexBridge(sessionID)
 	threadID := info.GetConversationId()
 	if b != nil && b.threadID() != "" {
+		if expectedConvID != "" && b.threadID() != expectedConvID {
+			return "", "", false, fmt.Errorf("%s rewind: conversation changed (expected %q, active %q)", agentName, expectedConvID, b.threadID())
+		}
 		threadID = b.threadID()
 	}
 	if threadID == "" {
-		return "", "", false, errors.New("codex rewind: session has no conversation to rewind")
+		return "", "", false, fmt.Errorf("%s rewind: session has no conversation to rewind", agentName)
 	}
 
-	opts := codex.RewindThreadOptions{
+	opts := appserver.RewindThreadOptions{
 		ThreadID:       threadID,
 		UserTurnIndex:  userTurnIndex,
 		Cwd:            cmp.Or(split.Cwd, info.GetProject()),
@@ -312,17 +329,17 @@ func (d *Daemon) rewindCodexSession(
 		Sandbox:        split.Sandbox,
 	}
 
-	var res codex.RewindThreadResult
+	var res appserver.RewindThreadResult
 	if client := b.currentClient(); client != nil {
 		opts.ServerUserAgent = b.userAgent()
-		res, err = codex.RewindThread(ctx, client, opts)
+		res, err = appserver.RewindThread(ctx, client, opts)
 	} else {
 		// The app-server is a process of this node's the agent's
 		// configuration starts: it reads its secret references.
 		if err := d.resolveLaunchSecrets(ctx, nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetEnv(), &launch); err != nil {
 			return "", "", false, fmt.Errorf("codex rewind: %w", err)
 		}
-		res, err = codex.RewindThreadStdio(ctx, split.Program, launch.Env, opts, wrap)
+		res, err = appserver.RewindThreadStdio(ctx, split.Program, launch.Env, opts, wrap)
 	}
 	if err != nil {
 		return "", "", false, err

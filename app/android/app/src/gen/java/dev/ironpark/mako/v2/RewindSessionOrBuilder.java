@@ -64,4 +64,37 @@ public interface RewindSessionOrBuilder extends
    * @return The userTurnIndex.
    */
   int getUserTurnIndex();
+
+  /**
+   * <pre>
+   * fork_tip clones the current conversation tip (including the latest reply)
+   * into a new session without truncating to an earlier turn (revision 77).
+   * </pre>
+   *
+   * <code>bool fork_tip = 5 [json_name = "forkTip"];</code>
+   * @return The forkTip.
+   */
+  boolean getForkTip();
+
+  /**
+   * <pre>
+   * expected_conversation_id, when non-empty, requires the session's active
+   * conversation ID to match before rewinding or forking (revision 77).
+   * </pre>
+   *
+   * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+   * @return The expectedConversationId.
+   */
+  java.lang.String getExpectedConversationId();
+  /**
+   * <pre>
+   * expected_conversation_id, when non-empty, requires the session's active
+   * conversation ID to match before rewinding or forking (revision 77).
+   * </pre>
+   *
+   * <code>string expected_conversation_id = 6 [json_name = "expectedConversationId"];</code>
+   * @return The bytes for expectedConversationId.
+   */
+  com.google.protobuf.ByteString
+      getExpectedConversationIdBytes();
 }

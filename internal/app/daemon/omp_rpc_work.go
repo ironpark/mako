@@ -20,6 +20,7 @@ type ompRPCWorkState struct {
 	mu            sync.Mutex
 	status        ompview.WorkStatus
 	seenGoalEvent bool
+	goalEventSeq  uint64
 	editMu        sync.Mutex
 }
 
@@ -49,6 +50,7 @@ func (b *ompRPCBridge) ompWorkEvent(frame omprpc.RpcServerFrame) {
 		w.mu.Lock()
 		w.markChangedLocked()
 		w.seenGoalEvent = true
+		w.goalEventSeq++
 		b.projectOMPWorkGoal(ev.Goal)
 		w.mu.Unlock()
 	case omprpc.ConfigUpdateEvent, omprpc.TodoReminderEvent, omprpc.TodoAutoClearEvent, omprpc.SessionSettledEvent:
@@ -98,10 +100,13 @@ func (b *ompRPCBridge) projectOMPWorkGoal(goal *omprpc.Goal) {
 	}
 	switch goal.Status {
 	case omprpc.GoalStatusActive, omprpc.GoalStatusPaused, omprpc.GoalStatusBudgetLimited:
+		canPause := goal.Status != omprpc.GoalStatusBudgetLimited && !strings.EqualFold(string(goal.Status), "budget-limited")
 		b.session.ReportBridgeGoal(&protocol.GoalStatus{
 			Source: "omp", Status: protocol.GoalActive, Text: goal.Objective,
 			ProviderStatus: string(goal.Status), SourceSessionId: b.sessionID,
 			SourceRevision: goal.ID,
+			CanPause:       canPause,
+			CanDrop:        true,
 		})
 	default:
 		b.session.ReportBridgeGoal(nil)
@@ -260,10 +265,20 @@ func (b *ompRPCBridge) ompWorkGoal(ctx context.Context, command omprpc.GoalComma
 			return errors.New("the goal changed; review the current goal and try again")
 		}
 	}
-	if _, err := b.commands.Goal(ctx, command); err != nil {
+	w.mu.Lock()
+	beforeSeq := w.goalEventSeq
+	w.mu.Unlock()
+	res, err := b.commands.Goal(ctx, command)
+	if err != nil {
 		return err
 	}
-	w.changed()
+	w.mu.Lock()
+	w.markChangedLocked()
+	w.seenGoalEvent = true
+	if w.goalEventSeq == beforeSeq {
+		b.projectOMPWorkGoal(res.Goal)
+	}
+	w.mu.Unlock()
 	return nil
 }
 

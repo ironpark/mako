@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
@@ -89,7 +89,7 @@ func codexSocketPath(runDir, sessionID string) string {
 	return sockPath
 }
 
-func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan struct{}, stderr io.Reader, tail *stderrTail) (*codex.AppServerClient, string, error) {
+func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan struct{}, stderr io.Reader, tail *stderrTail) (*appserver.AppServerClient, string, error) {
 	if stderr != nil {
 		go func() {
 			if tail != nil {
@@ -105,7 +105,7 @@ func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan
 	for {
 		if _, err := os.Stat(t.sockPath); err == nil {
 			dialCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-			client, err := codex.DialAppServerUnix(dialCtx, t.sockPath)
+			client, err := appserver.DialAppServerUnix(dialCtx, t.sockPath)
 			cancel()
 			if err == nil {
 				return client, t.remoteArg, nil
@@ -147,7 +147,7 @@ func (t *codexAppServerTransport) coreCleanupPaths() []string {
 	return []string{t.sockPath}
 }
 
-func (t *codexAppServerTransport) waitReadyCore(ctx context.Context, coreClient *core.Client, procDone chan struct{}, tail *stderrTail) (*codex.AppServerClient, string, error) {
+func (t *codexAppServerTransport) waitReadyCore(ctx context.Context, coreClient *core.Client, procDone chan struct{}, tail *stderrTail) (*appserver.AppServerClient, string, error) {
 	if coreClient == nil {
 		return nil, "", errors.New("codex app-server: nil core client")
 	}

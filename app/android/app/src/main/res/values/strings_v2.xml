@@ -24,6 +24,9 @@
     <string name="goal_set">Set goal</string>
     <string name="goal_edit">Edit goal</string>
     <string name="goal_clear">Clear goal</string>
+    <string name="goal_pause">Pause goal</string>
+    <string name="goal_resume">Resume goal</string>
+    <string name="goal_drop">Drop goal</string>
     <string name="goal_hint">Describe the objective to work toward</string>
     <string name="goal_save">Save</string>
 
@@ -50,6 +53,9 @@
     <!-- Conversation & code checkpoint rewind (rev 50, 53) -->
     <string name="rewind_title">Rewind from turn</string>
     <string name="rewind_body">Fork this conversation before the chosen message, or restore files to a captured code checkpoint.</string>
+    <string name="rewind_code_only_body">Conversation rewind is not supported for this session. Restore files to a captured code checkpoint.</string>
+    <string name="fork_conversation">Fork conversation</string>
+    <string name="fork_conversation_done">Opened forked session</string>
     <string name="rewind_conversation">Rewind conversation</string>
     <string name="rewind_both">Rewind code &amp; conversation</string>
     <string name="rewind_code_only">Restore code only</string>
@@ -60,6 +66,7 @@
     <string name="rewind_safety_snapshot">Pre-restore safety snapshot</string>
     <string name="rewind_forked">Opened rewound session</string>
     <string name="rewind_code_restored">Code restored (safety snapshot %1$s)</string>
+    <string name="rewind_code_restore_failed">Session forked, but code restore failed: %1$s</string>
 
     <!-- Repository trust (rev 55) -->
     <string name="repo_trust_skipped_title">Worktree setup commands skipped</string>

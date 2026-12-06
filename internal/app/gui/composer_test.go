@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -16,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 // Enter sends what is written at once; Shift+Enter breaks the line, and
@@ -647,4 +649,123 @@ type hostActorFunc func(context.Context, *protocol.SessionAction) (*protocol.Ses
 
 func (f hostActorFunc) SessionAction(ctx context.Context, req *protocol.SessionAction) (*protocol.SessionActionResult, error) {
 	return f(ctx, req)
+}
+
+// When hosted == nil (direct Send RPC path) and the daemon answers with
+// CodeDeliveryUncertain, Desktop MUST take the uncertain-note path: it must
+// never fall back to conn.SendText (PTY double-submit on Codex) and must never
+// call promptRefused (restoring the uncertain draft on ACP/headless).
+func TestSubmitDeliveryUncertainNeverFallsBackToPTYOrRestoresDraft(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket fake daemon test runs on unix")
+	}
+	t.Setenv("MAKO_HOME", t.TempDir())
+	tmpDir, err := os.MkdirTemp("", "mk-send-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(tmpDir) })
+	sock := filepath.Join(tmpDir, "d.sock")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer c.Close()
+				s := transport.NewStream(c)
+				for {
+					env, err := s.Recv()
+					if err != nil {
+						return
+					}
+					switch env.Type() {
+					case protocol.TypeHello:
+						_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+							Node: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost - 1},
+						})
+					case protocol.TypeSend:
+						_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{
+							Code:    protocol.CodeDeliveryUncertain,
+							Message: "delivery uncertain after write",
+						})
+					default:
+						_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected"})
+					}
+				}
+			}(c)
+		}
+	}()
+
+	m := newModel(config.Default(), "")
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost - 1}})
+	m.link = newDaemonLink(sock, "")
+	m.link.setLinked(true)
+	m.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "s-codex", NodeId: "local", Agent: "codex", Project: "/tmp"},
+		{Id: "s-acp", NodeId: "local", Agent: "omp", Headless: true, Caps: protocol.CapChat | protocol.CapACP, Project: "/tmp"},
+	})
+
+	// Case 1: Codex with live termConn (conn != nil, hosted == nil).
+	link := newFakeLink()
+	conn, err := newTermConn("s-codex", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { close(link.in); conn.Close() }()
+	m.conns["s-codex"] = conn
+
+	pCodex := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s-codex", m.chatState("s-codex")) }, ggui.Sz(400, 200))
+	defer pCodex.Close()
+	pCodex.Frame()
+
+	m.setComposerDraft("s-codex", "do not double submit")
+	m.sendComposer("s-codex")
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		pCodex.Frame()
+		if note := ggui.Peek(m.chatState("s-codex").host.note); note != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if note := ggui.Peek(m.chatState("s-codex").host.note); !strings.Contains(note, "may not have been sent") {
+		t.Fatalf("codex note = %q, want uncertain delivery note", note)
+	}
+	if draft := m.composerDraft("s-codex"); draft != "" {
+		t.Fatalf("codex draft restored to %q on CodeDeliveryUncertain, want empty", draft)
+	}
+	time.Sleep(80 * time.Millisecond)
+	if got := link.typed(); got != "" {
+		t.Fatalf("CodeDeliveryUncertain fell back to PTY conn.SendText: %q", got)
+	}
+
+	// Case 2: ACP headless with conn == nil, hosted == nil.
+	pACP := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s-acp", m.chatState("s-acp")) }, ggui.Sz(400, 200))
+	defer pACP.Close()
+	pACP.Frame()
+
+	m.setComposerDraft("s-acp", "acp uncertain prompt")
+	m.sendComposer("s-acp")
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		pACP.Frame()
+		if note := ggui.Peek(m.chatState("s-acp").host.note); note != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if note := ggui.Peek(m.chatState("s-acp").host.note); !strings.Contains(note, "may not have been sent") {
+		t.Fatalf("acp note = %q, want uncertain delivery note", note)
+	}
+	if draft := m.composerDraft("s-acp"); draft != "" {
+		t.Fatalf("acp draft restored to %q on CodeDeliveryUncertain (promptRefused called), want empty", draft)
+	}
 }

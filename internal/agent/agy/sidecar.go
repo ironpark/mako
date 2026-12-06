@@ -43,15 +43,31 @@ func (*Agent) DeliverMessage(ctx context.Context, conversationID, title, text st
 	}
 	args = append(args, conversationID, text)
 
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	tctx, cancel := context.WithTimeout(ctx, deliverTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(tctx, bin, args...)
 	if len(env) > 0 {
 		cmd.Env = mergeEnv(os.Environ(), env)
 	}
-	out, err := safeexec.CombinedOutput(cmd)
-	if err != nil {
-		msg := strings.TrimSpace(string(out))
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	cmd.Stderr = &out
+	if err := safeexec.Start(cmd); err != nil {
+		return fmt.Errorf("agy agentapi send-message: %w", err)
+	}
+	if err := cmd.Wait(); err != nil {
+		msg := strings.TrimSpace(out.String())
+		// Once the child process started, a timeout or cancellation means
+		// agentapi may already have accepted the message before it was killed.
+		if tctx.Err() != nil {
+			if msg != "" {
+				return fmt.Errorf("agy agentapi send-message: %w: %w: %s", agent.ErrDeliveryUncertain, tctx.Err(), msg)
+			}
+			return fmt.Errorf("agy agentapi send-message: %w: %w", agent.ErrDeliveryUncertain, tctx.Err())
+		}
 		if msg != "" {
 			return fmt.Errorf("agy agentapi send-message: %w: %s", err, msg)
 		}
