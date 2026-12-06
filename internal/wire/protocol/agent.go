@@ -464,9 +464,9 @@ func (a *AgentInfo) Channels() (r, g, b, alpha uint8) {
 }
 
 // Caps are what mako follows of an agent, SessionInfo.Caps and AgentInfo.Caps:
-// bits 0..7 are static driver/backend capabilities, bits 8..11 are dynamic
-// per-session capabilities (owned exclusively by Session.SetDynamicCaps), and
-// bits 12..16 are node-level AgentInfo launch/execution capabilities.
+// bits 0..7 are static driver/backend capabilities, bits 8..11 and 17 are
+// dynamic per-session capabilities (owned exclusively by Session.SetDynamicCaps),
+// and bits 12..16 are node-level AgentInfo launch/execution capabilities.
 const (
 	CapChat         uint32 = 1 << iota // its conversation reads from a log: chat, usage
 	CapHooks                           // its hooks report: status, approvals
@@ -489,6 +489,9 @@ const (
 	CapAgentsMDFallback // supports AgentsMDFallbackFlag at launch
 	CapAutoMemory       // supports AutoMemoryFlag at launch
 	CapNoToolsOneShot   // guarantees zero-tool one-shot execution (SupportsNoToolsOneShot)
+
+	// Dynamic per-session goal capability (revision 78, bit 17).
+	CapGoal // session backend supports setting/managing goals via GoalAction
 )
 
 // Modes reported on SideQuestionAnswer.Mode.
