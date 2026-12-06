@@ -625,13 +625,33 @@ type GoalEvent struct {
 	Tokens     int64
 }
 
-// GoalCommands is an agent whose long-running goal can be updated or cleared
-// through slash commands submitted at its prompt (such as Claude Code's
-// `/goal <objective>` and `/goal clear`).
-type GoalCommands interface {
+// GoalSetter is an agent whose long-running goal can be started through a
+// slash command submitted at its prompt (such as Claude Code's or agy's
+// `/goal <objective>`).
+type GoalSetter interface {
 	GoalCommandName() string
 	GoalSetCommand(objective string) string
+}
+
+// GoalEditor is an agent whose active long-running goal can be edited in place
+// through a slash command submitted at its prompt.
+type GoalEditor interface {
+	GoalEditCommand(objective string) string
+}
+
+// GoalClearer is an agent whose active long-running goal can be cleared
+// through a slash command submitted at its prompt (such as Claude Code's
+// `/goal clear`).
+type GoalClearer interface {
 	GoalClearCommand() string
+}
+
+// GoalCommands composes GoalSetter, GoalEditor, and GoalClearer for agents
+// that support full slash-command goal lifecycle management.
+type GoalCommands interface {
+	GoalSetter
+	GoalEditor
+	GoalClearer
 }
 
 // SideQuestionState describes the state of a native side-question overlay

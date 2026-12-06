@@ -2233,5 +2233,35 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.OMPActionResult getOmpActionResult();
 
+  /**
+   * <pre>
+   * Non-destructive session branching from a verified user turn (revision 78).
+   * </pre>
+   *
+   * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+   * @return Whether the branchSessionFromTurn field is set.
+   */
+  boolean hasBranchSessionFromTurn();
+  /**
+   * <pre>
+   * Non-destructive session branching from a verified user turn (revision 78).
+   * </pre>
+   *
+   * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+   * @return The branchSessionFromTurn.
+   */
+  dev.ironpark.mako.v2.BranchSessionFromTurn getBranchSessionFromTurn();
+
+  /**
+   * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+   * @return Whether the branchSessionResult field is set.
+   */
+  boolean hasBranchSessionResult();
+  /**
+   * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+   * @return The branchSessionResult.
+   */
+  dev.ironpark.mako.v2.BranchSessionResult getBranchSessionResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

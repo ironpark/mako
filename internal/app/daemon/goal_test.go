@@ -515,6 +515,102 @@ func TestGoalActionRejectsUnsupportedAgentsAndUnbridgedCodex(t *testing.T) {
 	}
 }
 
+func TestAgyGoalTrackingSetterOnlyAndRejectsEditClear(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell PTY fixture")
+	}
+	prevWait, prevPoll := claudeGoalConfirmWait, claudeGoalConfirmPoll
+	claudeGoalConfirmWait = 5 * time.Second
+	claudeGoalConfirmPoll = 20 * time.Millisecond
+	t.Cleanup(func() {
+		claudeGoalConfirmWait, claudeGoalConfirmPoll = prevWait, prevPoll
+	})
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	d, cli := startTestDaemonForGoal(t)
+
+	convID := "44444444-5555-6666-7777-888888888888"
+	logPath := filepath.Join(home, ".gemini", "antigravity-cli", "brain", convID, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T01:00:00Z","content":"<USER_REQUEST>\nhello\n</USER_REQUEST>"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmdLog := filepath.Join(t.TempDir(), "agy-stdin.log")
+	s, err := session.Start(session.Spec{
+		ID:       "agy-goal-sess",
+		NodeID:   d.config().NodeID,
+		Agent:    "agy",
+		Project:  t.TempDir(),
+		Command:  []string{"sh", "-c", "stty -echo 2>/dev/null; cat > " + cmdLog},
+		OnChange: d.pokeStatus,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.SetConversation(convID, logPath)
+	s.SetStatus(protocol.AgentIdle)
+	d.sessions.add(s)
+	d.trackConversation(s)
+
+	// Confirm transcript line once `/goal ship agy goals` reaches PTY stdin.
+	go func() {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if raw, _ := os.ReadFile(cmdLog); strings.Contains(string(raw), "/goal ship agy goals") {
+				f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0)
+				if err == nil {
+					_, _ = f.WriteString(`{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T01:01:00Z","content":"<USER_REQUEST>\n/goal ship agy goals\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n/goal is a [Slash Command]:\n</ADDITIONAL_METADATA>"}` + "\n")
+					_ = f.Close()
+				}
+				return
+			}
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+
+	// 1. GoalAction set succeeds on agy and produces CanEdit=false, CanClear=false.
+	updated, err := cli.GoalAction(t.Context(), &protocol.GoalAction{
+		SessionId: s.ID(),
+		Action:    protocol.GoalActionSet,
+		Objective: "ship agy goals",
+	})
+	if err != nil {
+		t.Fatalf("agy GoalAction set: %v", err)
+	}
+	g := updated.GetGoal()
+	if !g.Active() || g.GetSource() != "agy" || g.GetText() != "ship agy goals" {
+		t.Fatalf("unexpected agy goal after set: %+v", g)
+	}
+	if g.GetCanEdit() || g.GetCanClear() {
+		t.Fatalf("agy active goal must have CanEdit=false, CanClear=false; got %+v", g)
+	}
+
+	// 2. Edit and Clear are cleanly rejected with CodeUnsupported on agy.
+	if _, err := cli.GoalAction(t.Context(), &protocol.GoalAction{
+		SessionId: s.ID(),
+		Action:    protocol.GoalActionEdit,
+		Objective: "cannot edit",
+	}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+		t.Fatalf("agy GoalAction edit err = %v, want CodeUnsupported", err)
+	}
+	if _, err := cli.GoalAction(t.Context(), &protocol.GoalAction{
+		SessionId: s.ID(),
+		Action:    protocol.GoalActionClear,
+	}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+		t.Fatalf("agy GoalAction clear err = %v, want CodeUnsupported", err)
+	}
+}
+
 func waitUntil(t *testing.T, timeout time.Duration, cond func() bool, msg string) {
 	t.Helper()
 	deadline := time.Now().Add(timeout)

@@ -191,6 +191,8 @@ const (
 	TypeCaptureSession           Type = "capture_session"
 	TypeCapturedScreen           Type = "captured_screen"
 	TypeWaitSession              Type = "wait_session"
+	TypeBranchSessionFromTurn    Type = "branch_session_from_turn"
+	TypeBranchSessionResult      Type = "branch_session_result"
 )
 
 // CaptureSession output formats.

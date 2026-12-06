@@ -20,6 +20,8 @@ import dev.ironpark.mako.v2.Envelope
 import dev.ironpark.mako.v2.GetWorkspace
 import dev.ironpark.mako.v2.GitResult
 import dev.ironpark.mako.v2.GitRun
+import dev.ironpark.mako.v2.BranchSessionFromTurn
+import dev.ironpark.mako.v2.BranchSessionResult
 import dev.ironpark.mako.v2.GoalAction
 import dev.ironpark.mako.v2.HostEvent
 import dev.ironpark.mako.v2.HostSubscribed
@@ -210,6 +212,10 @@ class Daemon(private val socket: () -> String?) {
     /** Non-destructively forks a session's conversation before a chosen user turn (revision 50). */
     suspend fun rewindSession(req: RewindSession): SessionInfo =
         call(envelope { rewindSession = req }).sessionInfo
+
+    /** Non-destructively branches a new session from strictly before a verified user turn (revision 78). */
+    suspend fun branchSessionFromTurn(req: BranchSessionFromTurn): BranchSessionResult =
+        call(envelope { branchSessionFromTurn = req }).branchSessionResult
 
     /** Asks a quick side question (/btw) without interrupting an active turn (revision 59). */
     suspend fun askSideQuestion(node: String, sessionId: String, question: String): SideQuestionAnswer =

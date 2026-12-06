@@ -198,9 +198,17 @@ internal fun SessionScreen(
     val canGoal = remember(selfNode, nodes, node) { mesh.supportsGoal(node) }
     val canRewind = remember(selfNode, nodes, node) { mesh.supportsRewind(node) }
     val supportsParity = remember(selfNode, nodes, node) { mesh.supportsProviderParity(node) }
+    val supportsBranch = remember(selfNode, nodes, node) { mesh.supportsBranchSession(node) }
     val supportsLegacyOmpControls = remember(selfNode, nodes, node) { mesh.supportsOmpRpcControls(node) }
     val canCodeCheckpoints = remember(selfNode, nodes, node, session?.branch, session?.project) {
         session != null && session.branch.isNotEmpty() && session.project.isNotEmpty() && mesh.supportsCodeCheckpoints(node)
+    }
+    val canBranch = remember(supportsBranch, session?.caps, session?.agent, session?.nodeId) {
+        session != null && supportsBranch &&
+            (session.caps and CAP_CHAT) != 0 &&
+            (session.caps and CAP_DIRECT_SSH) == 0 &&
+            !session.nodeId.startsWith("ssh:") &&
+            session.agent.isNotEmpty() && session.agent != "shell"
     }
     val canForkTip = session?.canForkConversationTip(supportsParity) == true
     val canSideQuestion = remember(nodes, node, session?.caps) {
@@ -319,6 +327,7 @@ internal fun SessionScreen(
     var sideQuestion by remember(node, id) { mutableStateOf(SideQuestionUiState()) }
     var sideQuestionJob by remember(node, id) { mutableStateOf<Job?>(null) }
     var rewindTarget by remember(node, id) { mutableStateOf<RewindTarget?>(null) }
+    var branchTarget by remember(node, id) { mutableStateOf<RewindTarget?>(null) }
     var skippedHooksDismissed by remember(node, id) { mutableStateOf(false) }
     var repoTrustPath by remember(node, id) { mutableStateOf("") }
 
@@ -740,12 +749,20 @@ internal fun SessionScreen(
                             promptSuggestion = s
                             if (s.isEmpty() || s != dismissedSuggestion) dismissedSuggestion = ""
                         },
-                        canRewindTurn = if ((canRewind || canCodeCheckpoints) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
-                            (canRewind && session.canRewindConversation(msg, idx, fullHistory, supportsParity)) || canCodeCheckpoints
+                        canRewindTurn = if ((canRewind || canCodeCheckpoints || canBranch) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
+                            (canRewind && session.canRewindConversation(msg, idx, fullHistory, supportsParity)) ||
+                                canCodeCheckpoints ||
+                                session.canBranchFromTurn(msg, idx, supportsBranch)
                         }) else null,
-                        onRewindUserTurn = if ((canRewind || canCodeCheckpoints) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
+                        onRewindUserTurn = if ((canRewind || canCodeCheckpoints || canBranch) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            rewindTarget = RewindTarget(msg, idx, fullHistory, expectedConversationId = session.conversationId)
+                            val target = RewindTarget(msg, idx, fullHistory, expectedConversationId = session.conversationId)
+                            val convAllowed = canRewind && session.canRewindConversation(msg, idx, fullHistory, supportsParity)
+                            if (!convAllowed && !canCodeCheckpoints && session.canBranchFromTurn(msg, idx, supportsBranch)) {
+                                branchTarget = target
+                            } else {
+                                rewindTarget = target
+                            }
                         }) else null,
                         extraWorkingSubagents = if (family.firstOrNull()?.id == session.id) {
                             family.drop(1).count { it.working() }
@@ -986,6 +1003,11 @@ internal fun SessionScreen(
             messages = latestMessages,
             canRewindConversation = canConvRewind,
             supportsProviderParity = supportsParity,
+            canBranch = session.canBranchFromTurn(activeRewind.message, activeRewind.userTurnIndex, supportsBranch),
+            onBranch = {
+                rewindTarget = null
+                branchTarget = activeRewind
+            },
             onDismiss = { rewindTarget = null },
             onForked = { forked ->
                 Toast.makeText(context, R.string.rewind_forked, Toast.LENGTH_SHORT).show()
@@ -996,6 +1018,23 @@ internal fun SessionScreen(
             },
             onCodeRestoreError = { err ->
                 Toast.makeText(context, resources.getString(R.string.rewind_code_restore_failed, err), Toast.LENGTH_LONG).show()
+            },
+        )
+    }
+    val activeBranch = branchTarget
+    if (activeBranch != null && session != null) {
+        val hostNode = remember(nodes, selfNode, session.nodeId) {
+            if (selfNode?.id == session.nodeId) selfNode else nodes.firstOrNull { it.id == session.nodeId }
+        }
+        BranchSessionDialog(
+            mesh = mesh,
+            session = session,
+            node = hostNode,
+            target = activeBranch,
+            onDismiss = { branchTarget = null },
+            onBranched = { branched ->
+                Toast.makeText(context, R.string.branch_created, Toast.LENGTH_SHORT).show()
+                onOpenSession(branched)
             },
         )
     }

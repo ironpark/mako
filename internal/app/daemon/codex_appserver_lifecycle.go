@@ -639,7 +639,22 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 	initGoal := b.initGoal
 	initFastMode := b.initFastMode || b.fastMode
 	b.fastMode = initFastMode
+	b.session = s
+	b.onTaskRelease = func() { d.refreshActivity(s) }
+	unsupported := b.bgUnsupported
 	b.mu.Unlock()
+
+	if !unsupported {
+		taskEpoch := s.BindTaskBridge()
+		b.mu.Lock()
+		if b.closed || b.bgUnsupported {
+			b.mu.Unlock()
+			s.ReleaseTaskBridge(taskEpoch)
+			return
+		}
+		b.taskEpoch = taskEpoch
+		b.mu.Unlock()
+	}
 
 	d.codexMu.Lock()
 	if d.codexBridges == nil {
@@ -1213,6 +1228,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	// or late notifications from the previous generation are ignored.
 	b.epoch++
 	targetEpoch := b.epoch
+	b.taskEpoch = 0
 	b.restarting = true
 	b.settleTurnLocked()
 	b.resetTurnLocked("")
@@ -1220,6 +1236,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	b.completedTurns = map[string]bool{}
 	b.bgStarted = map[string]int64{}
 	b.bgHasTasks = false
+	bgUnsupported := b.bgUnsupported
 	oldClient := b.client
 	oldCoreClient := b.coreClient
 	oldCmd := b.cmd
@@ -1244,7 +1261,17 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 
 	if s != nil {
 		d.live.clear(s.ID())
-		s.ReportBridgeTasks(nil)
+		if !bgUnsupported {
+			newTaskEpoch := s.BindTaskBridge()
+			b.mu.Lock()
+			if !b.closed && b.epoch == targetEpoch && !b.bgUnsupported {
+				b.taskEpoch = newTaskEpoch
+				b.mu.Unlock()
+			} else {
+				b.mu.Unlock()
+				s.ReleaseTaskBridge(newTaskEpoch)
+			}
+		}
 		s.SetStatus(protocol.AgentIdle)
 	}
 

@@ -122,6 +122,10 @@ func (m *model) closeAllSecondaryWindows() {
 			m.SwitchAgent.Open.Set(false)
 			m.SwitchAgent.WindowID.Set("")
 		}
+		if ggui.Peek(m.Branch.WindowID) == id {
+			m.Branch.Open.Set(false)
+			m.Branch.WindowID.Set("")
+		}
 		if ggui.Peek(m.PromoteWorktree.WindowID) == id {
 			m.PromoteWorktree.Open.Set(false)
 			m.PromoteWorktree.WindowID.Set("")
@@ -1018,6 +1022,10 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 		m.SwitchAgent.Open.Set(false)
 		m.SwitchAgent.WindowID.Set("")
 	}
+	if ggui.Peek(m.Branch.WindowID) == spaceID {
+		m.Branch.Open.Set(false)
+		m.Branch.WindowID.Set("")
+	}
 	if ggui.Peek(m.PromoteWorktree.WindowID) == spaceID {
 		m.PromoteWorktree.Open.Set(false)
 		m.PromoteWorktree.WindowID.Set("")
@@ -1198,6 +1206,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 		// Below the confirmation, which picking a race's winner asks in.
 		raceDialogFor(m, sw.spaceID),
 		switchAgentDialogIn(m, sw.spaceID),
+		branchDialogIn(m, sw.spaceID),
 		promoteWorktreeDialogIn(m, sw.spaceID),
 		confirmDialogFor(m, sw.spaceID),
 		repoTrustDialogFor(m, sw.spaceID),

@@ -92,6 +92,9 @@ func (a *Activity) Read(info *protocol.SessionInfo, path string) (ActivityState,
 		}
 		if hasGoals {
 			if ev, ok := goals.GoalEvent(line); ok {
+				if ev.SessionID == "" {
+					ev.SessionID = convID
+				}
 				a.goal.take(ev, convID)
 			}
 		}

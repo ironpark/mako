@@ -261,6 +261,7 @@ type model struct {
 	DraftReviewOpen *ggui.StateValue[bool] // the draft review's drawer, under every diff tab
 	draftReviewSeq  int
 	Rewind          *rewindDialogState
+	Branch          *branchDialogState
 	RepoPick        *ggui.StateValue[repoPick]
 	// Roots are the folders the Files, Git and forge tabs show; see
 	// panelRoots.
@@ -502,6 +503,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		DraftReview:          ggui.State([]draftReviewComment(nil)),
 		DraftReviewOpen:      ggui.State(false),
 		Rewind:               newRewindDialogState(),
+		Branch:               newBranchDialogState(),
 		RepoPick:             ggui.State(repoPick{}),
 		// Its functions do not compare: each asking is new.
 		Confirmation:    ggui.State(confirmation{}).WithEqual(func(a, b confirmation) bool { return false }),

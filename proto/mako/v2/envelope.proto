@@ -289,6 +289,10 @@ message Envelope {
     // Native OMP desktop session actions (revision 75).
     OMPAction omp_action = 215;
     OMPActionResult omp_action_result = 216;
+
+    // Non-destructive session branching from a verified user turn (revision 78).
+    BranchSessionFromTurn branch_session_from_turn = 217;
+    BranchSessionResult branch_session_result = 218;
   }
 }
 

@@ -212,20 +212,22 @@ type Session struct {
 
 	// What the agent's hooks last reported, and the approval it waits
 	// for; guarded by mu.
-	status         protocol.AgentStatus
-	statusAt       time.Time
-	changed        chan struct{}
-	statusSeq      int64
-	workEndedAt    int64 // explicit terminal inactivity, for late work hooks
-	agentsWorking  bool
-	childHooks     map[string]childStatus
-	childLogs      []*protocol.SubAgent
-	tasks          []*protocol.BackgroundTask // its agent's in the background, as its log says
-	goal           *protocol.GoalStatus       // its agent's tracked goal, guarded by mu
-	approval       *protocol.Approval
-	approvalDone   chan struct{}
-	approvalNumber uint64
-	lastMessage    time.Time // when the conversation last said something, as its log has it
+	status          protocol.AgentStatus
+	statusAt        time.Time
+	changed         chan struct{}
+	statusSeq       int64
+	workEndedAt     int64 // explicit terminal inactivity, for late work hooks
+	agentsWorking   bool
+	childHooks      map[string]childStatus
+	childLogs       []*protocol.SubAgent
+	tasks           []*protocol.BackgroundTask // its agent's in the background, as its log or bridge says
+	taskSource      taskSource                 // authoritative owner for tasks; guarded by mu
+	taskBridgeEpoch uint64                     // monotonic epoch for bridge task ownership; guarded by mu
+	goal            *protocol.GoalStatus       // its agent's tracked goal, guarded by mu
+	approval        *protocol.Approval
+	approvalDone    chan struct{}
+	approvalNumber  uint64
+	lastMessage     time.Time // when the conversation last said something, as its log has it
 	// turnAt is the seq of the report that last put the agent at work,
 	// and turnTold says the end of that turn was told; convAt is the seq
 	// of the agent's last start of a conversation, and endTold says the
@@ -268,6 +270,13 @@ type Session struct {
 // before it is taken to have stopped: one at work redraws its spinner, and
 // an interrupted turn reports no end.
 const staleWork = time.Minute
+
+type taskSource uint8
+
+const (
+	taskSourceLog taskSource = iota
+	taskSourceBridge
+)
 
 type childStatus struct {
 	running bool
@@ -603,13 +612,51 @@ func (s *Session) changedLocked() {
 	}
 }
 
+// BindTaskBridge transfers background-task authority on s to a native control
+// bridge under a newly allocated monotonic epoch, clearing any stale tasks
+// from a previous log scan or bridge generation and waking listeners if tasks
+// changed.
+func (s *Session) BindTaskBridge() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.taskBridgeEpoch++
+	epoch := s.taskBridgeEpoch
+	s.taskSource = taskSourceBridge
+	if len(s.tasks) > 0 {
+		s.tasks = nil
+		if s.state != protocol.StateExited {
+			s.changedLocked()
+		}
+	}
+	return epoch
+}
+
+// ReleaseTaskBridge returns background-task authority on s to log polling when
+// epoch is still the active bridge generation, clearing stale bridge tasks and
+// waking listeners if tasks changed.
+func (s *Session) ReleaseTaskBridge(epoch uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.taskSource != taskSourceBridge || s.taskBridgeEpoch != epoch {
+		return
+	}
+	s.taskSource = taskSourceLog
+	if len(s.tasks) > 0 {
+		s.tasks = nil
+		if s.state != protocol.StateExited {
+			s.changedLocked()
+		}
+	}
+}
+
 // ReportTasks keeps the commands the agent of conversation id runs in the
 // background, as its log says. One started before this process was is
-// not running, whatever the log says: it was the last process's.
+// not running, whatever the log says: it was the last process's. Reports are
+// ignored while a native control bridge owns task authority.
 func (s *Session) ReportTasks(id string, tasks []*protocol.BackgroundTask) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state == protocol.StateExited || s.conversationID != id {
+	if s.state == protocol.StateExited || s.taskSource != taskSourceLog || s.conversationID != id {
 		return
 	}
 	for _, t := range tasks {
@@ -617,37 +664,32 @@ func (s *Session) ReportTasks(id string, tasks []*protocol.BackgroundTask) {
 			t.Running, t.Status = false, protocol.TaskStopped
 		}
 	}
+	if protocol.Equal(s.tasks, tasks) {
+		return
+	}
 	s.tasks = tasks
+	s.changedLocked()
 }
 
 // ReportBridgeTasks replaces a live session's background tasks from a native
 // control bridge (such as Codex app-server's thread/backgroundTerminals/list)
-// and notifies listeners when the task set changes.
-func (s *Session) ReportBridgeTasks(tasks []*protocol.BackgroundTask) {
+// when epoch matches the active bound bridge generation and convID matches the
+// session's conversation (if both are known), waking both Session.Changed()
+// and OnChange when the task set changes.
+func (s *Session) ReportBridgeTasks(convID string, epoch uint64, tasks []*protocol.BackgroundTask) {
 	s.mu.Lock()
-	if s.state == protocol.StateExited {
-		s.mu.Unlock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited || s.taskSource != taskSourceBridge || s.taskBridgeEpoch != epoch {
 		return
 	}
-	same := len(s.tasks) == len(tasks)
-	if same {
-		for i := range tasks {
-			if !protocol.Same(s.tasks[i], tasks[i]) {
-				same = false
-				break
-			}
-		}
+	if convID != "" && s.conversationID != "" && s.conversationID != convID {
+		return
 	}
-	if same {
-		s.mu.Unlock()
+	if protocol.Equal(s.tasks, tasks) {
 		return
 	}
 	s.tasks = tasks
-	onChange := s.spec.OnChange
-	s.mu.Unlock()
-	if onChange != nil {
-		onChange()
-	}
+	s.changedLocked()
 }
 
 // tasksLocked is the tasks Info reports: none once the session has ended.

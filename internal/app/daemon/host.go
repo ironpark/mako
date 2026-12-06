@@ -173,6 +173,39 @@ func (hub *hostHub) setDraft(h *sessionHost, dr *protocol.HostDraft, log func(er
 	hub.saveSoonLocked(log)
 }
 
+// seedSessionDraft pre-populates the shared composer draft of sessionID (for
+// example on a newly branched session) so every Desktop and Android client
+// subscribing to sessionID receives text ready to edit and send.
+func (d *Daemon) seedSessionDraft(sessionID, text string) {
+	if sessionID == "" || strings.TrimSpace(text) == "" {
+		return
+	}
+	if len(text) > hostDraftMax {
+		text = strings.ToValidUTF8(text[:hostDraftMax], "")
+	}
+	hub := &d.hosts
+	hub.mu.Lock()
+	if hub.stopped || hub.closed[sessionID] {
+		hub.mu.Unlock()
+		return
+	}
+	h := hub.hosts[sessionID]
+	if h == nil {
+		if hub.drafts == nil {
+			hub.drafts = map[string]*protocol.HostDraft{}
+		}
+		hub.drafts[sessionID] = &protocol.HostDraft{
+			Text: text,
+			At:   timestamppb.Now(),
+		}
+		hub.saveSoonLocked(func(err error) { d.log.Warn("session host: drafts not saved", "err", err) })
+		hub.mu.Unlock()
+		return
+	}
+	hub.mu.Unlock()
+	_, _ = h.setDraft(&protocol.HostOrigin{ClientId: "branch"}, text)
+}
+
 // saveSoonLocked has host.json written in a moment, with what changes of
 // it meanwhile.
 func (hub *hostHub) saveSoonLocked(log func(error)) {

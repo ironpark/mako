@@ -216,6 +216,51 @@ func ReadAllOMPBranch(info *protocol.SessionInfo, path, leaf string) (msgs []*pr
 	return readAllOMPBranchWithLimits(info, path, leaf, maxHandoffLogRead, maxHandoffHeadRead, maxHandoffMessages)
 }
 
+// ReadFullOMPBranchSequential reads every message along the active OMP branch
+// from root to leaf WITHOUT head+tail eliding or message-count trimming, for
+// verified-anchor branching (BranchSessionFromTurn).
+func ReadFullOMPBranchSequential(info *protocol.SessionInfo, path, leaf string) ([]*protocol.ChatMessage, error) {
+	a, ok := logsFor(info.GetAgent(), path)
+	if err := homefs.CheckConfined(path); err != nil {
+		return nil, err
+	}
+	stat, err := homefs.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if err := verify(a, ok, info, path); err != nil {
+		return nil, err
+	}
+	f, err := homefs.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	if !os.SameFile(stat, opened) {
+		return nil, errors.New("OMP transcript changed while opening it")
+	}
+	j := &ompJournal{path: path, entries: make(map[string]ompRecord)}
+	if err := j.scan(f, opened); err != nil {
+		return nil, err
+	}
+	if leaf == "" {
+		leaf = j.activeLeaf()
+	}
+	branch, err := j.collectBranch(leaf)
+	if err != nil {
+		return nil, err
+	}
+	if len(branch) == 0 {
+		return nil, nil
+	}
+	messages, _, _, _, err := decodeOMPBranchRecords(f, a, branch, false)
+	return messages, err
+}
+
 func readAllOMPBranchWithLimits(info *protocol.SessionInfo, path, leaf string, maxBytes, maxHeadBytes int64, maxMessages int) ([]*protocol.ChatMessage, bool, error) {
 	a, ok := logsFor(info.GetAgent(), path)
 	if err := homefs.CheckConfined(path); err != nil {

@@ -65,6 +65,9 @@ const val CAP_ANSWER_KEYS = 8
 /** CapSideQuestion is the bit of SessionInfo.caps saying side questions (/btw) are answered natively. */
 const val CAP_SIDE_QUESTION = 16
 
+/** CapDirectSSH is the bit of SessionInfo.caps marking a direct-SSH session with no remote makod. */
+const val CAP_DIRECT_SSH = 1 shl 5
+
 /** CapOMPRPC is the bit of SessionInfo.caps saying the session uses OMP's native RPC protocol. */
 const val CAP_OMP_RPC = 1 shl 7
 
@@ -111,6 +114,31 @@ fun SessionInfo.canRewindConversation(
 /** Reports whether the session supports cloning its current conversation tip (revision 77). */
 fun SessionInfo.canForkConversationTip(supportsProviderParity: Boolean): Boolean =
     supportsProviderParity && state == "running" && conversationId.isNotEmpty() && (caps and CAP_FORK_TIP) != 0
+
+/**
+ * Reports whether [msg] at [userTurnIndex] supports verified-anchor
+ * BranchSessionFromTurn (revision 78). Strictly requires both
+ * [supportsBranchSession] (>= 78) and [CAP_CHAT], rejecting direct-SSH and
+ * plain shell sessions.
+ */
+fun SessionInfo.canBranchFromTurn(
+    msg: ChatMessage,
+    userTurnIndex: Int,
+    supportsBranchSession: Boolean,
+): Boolean {
+    if (!supportsBranchSession) return false
+    if (msg.role != "user" || userTurnIndex < 0) return false
+    if (agent.isEmpty() || agent == "shell") return false
+    if ((caps and CAP_DIRECT_SSH) != 0 || nodeId.startsWith("ssh:")) return false
+    return (caps and CAP_CHAT) != 0
+}
+
+/** Canonical lowercase hex SHA-256 of a normalized user prompt, matching Go protocol.PromptSHA256. */
+fun promptSha256(text: String): String {
+    val norm = text.replace("\r\n", "\n").replace('\r', '\n').trim()
+    val digest = java.security.MessageDigest.getInstance("SHA-256").digest(norm.toByteArray(Charsets.UTF_8))
+    return digest.joinToString("") { "%02x".format(it) }
+}
 
 /** Whether the session can answer side questions natively or through a read-only chat fallback. */
 fun SessionInfo.supportsSideQuestion(): Boolean =

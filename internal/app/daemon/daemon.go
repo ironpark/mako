@@ -890,6 +890,8 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleOMPAction(ctx, stream, env, fromPeer)
 	case protocol.TypeSwitchSessionAgent:
 		return d.handleSwitchSessionAgent(ctx, stream, env)
+	case protocol.TypeBranchSessionFromTurn:
+		return d.handleBranchSessionFromTurn(ctx, stream, env)
 	case protocol.TypePromoteToWorktree:
 		return d.handlePromoteToWorktree(ctx, stream, env)
 	case protocol.TypeListRoutines:

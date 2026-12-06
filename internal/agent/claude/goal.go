@@ -164,6 +164,8 @@ func ReduceGoalEvents(events []agent.GoalEvent, currentSessionID string, canEdit
 	return latest
 }
 
+var _ agent.GoalCommands = (*Agent)(nil)
+
 // GoalCommandName returns Claude Code's goal slash command name.
 func (*Agent) GoalCommandName() string { return "goal" }
 
@@ -175,6 +177,12 @@ func (*Agent) GoalSetCommand(objective string) string {
 		return ""
 	}
 	return "/goal " + clean
+}
+
+// GoalEditCommand builds the single-line `/goal <objective>` edit command for
+// Claude Code, returning "" when objective has no non-whitespace content.
+func (a *Agent) GoalEditCommand(objective string) string {
+	return a.GoalSetCommand(objective)
 }
 
 // GoalClearCommand returns the `/goal clear` command for Claude Code.

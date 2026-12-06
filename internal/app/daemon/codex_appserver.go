@@ -262,6 +262,9 @@ type codexBridge struct {
 	mu                  sync.Mutex
 	closed              bool
 	epoch               uint64
+	session             *session.Session
+	taskEpoch           uint64
+	onTaskRelease       func()
 	restarting          bool
 	swapped             chan struct{} // closed and replaced on client/restart state changes
 	cmd                 *exec.Cmd
@@ -636,7 +639,7 @@ func (b *codexBridge) hasCore() bool {
 	return b.coreClient != nil
 }
 
-func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func()) {
+func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func(), *session.Session, uint64) {
 	b.closed = true
 	b.epoch++
 	b.restarting = false
@@ -651,12 +654,56 @@ func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.C
 	cmd := b.cmd
 	exited := b.exited
 	cleanupFiles := b.cleanupFiles
+	sess := b.session
+	taskEpoch := b.taskEpoch
 	b.client = nil
 	b.coreClient = nil
 	b.cmd = nil
 	b.cleanupFiles = nil
+	b.session = nil
+	b.taskEpoch = 0
 	b.signalSwapLocked()
-	return client, coreClient, cmd, exited, cleanupFiles
+	return client, coreClient, cmd, exited, cleanupFiles, sess, taskEpoch
+}
+
+func (b *codexBridge) releaseTaskBridge(fallback *session.Session) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	sess := b.session
+	if sess == nil {
+		sess = fallback
+	}
+	taskEpoch := b.taskEpoch
+	b.taskEpoch = 0
+	b.mu.Unlock()
+	if sess != nil && taskEpoch != 0 {
+		sess.ReleaseTaskBridge(taskEpoch)
+	}
+}
+
+func (b *codexBridge) rebindTaskBridge(s *session.Session, epoch uint64) {
+	if b == nil || s == nil {
+		return
+	}
+	b.mu.Lock()
+	if b.closed || b.epoch != epoch || b.bgUnsupported {
+		b.mu.Unlock()
+		return
+	}
+	b.bgStarted = map[string]int64{}
+	b.bgHasTasks = false
+	b.mu.Unlock()
+	newTaskEpoch := s.BindTaskBridge()
+	b.mu.Lock()
+	if !b.closed && b.epoch == epoch && !b.bgUnsupported {
+		b.taskEpoch = newTaskEpoch
+		b.mu.Unlock()
+		return
+	}
+	b.mu.Unlock()
+	s.ReleaseTaskBridge(newTaskEpoch)
 }
 
 // Detach disconnects from the WebSocket client and core control socket without
@@ -678,8 +725,11 @@ func (b *codexBridge) Detach() {
 	b.closeOnce.Do(func() {
 		b.cancel()
 		b.mu.Lock()
-		client, coreClient, _, _, _ := b.beginTeardownLocked()
+		client, coreClient, _, _, _, sess, taskEpoch := b.beginTeardownLocked()
 		b.mu.Unlock()
+		if sess != nil && taskEpoch != 0 {
+			sess.ReleaseTaskBridge(taskEpoch)
+		}
 		if client != nil {
 			_ = client.Close()
 		}
@@ -699,8 +749,11 @@ func (b *codexBridge) Close() {
 	b.closeOnce.Do(func() {
 		b.cancel()
 		b.mu.Lock()
-		client, coreClient, cmd, exited, cleanupFiles := b.beginTeardownLocked()
+		client, coreClient, cmd, exited, cleanupFiles, sess, taskEpoch := b.beginTeardownLocked()
 		b.mu.Unlock()
+		if sess != nil && taskEpoch != 0 {
+			sess.ReleaseTaskBridge(taskEpoch)
+		}
 		if client != nil {
 			_ = client.Close()
 		}
@@ -747,8 +800,9 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session) {
 		unsupported := b.bgUnsupported
 		client := b.client
 		epoch := b.epoch
+		taskEpoch := b.taskEpoch
 		b.mu.Unlock()
-		if unsupported || tid == "" || client == nil || b.ctx.Err() != nil {
+		if unsupported || tid == "" || client == nil || taskEpoch == 0 || b.ctx.Err() != nil {
 			b.mu.Lock()
 			b.bgInFlight = false
 			b.bgDirty = false
@@ -759,18 +813,29 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session) {
 		rows, err := b.listBackgroundTerminals(client, tid)
 
 		b.mu.Lock()
-		if b.epoch != epoch || b.closed {
+		if b.epoch != epoch || b.taskEpoch != taskEpoch || b.closed {
 			b.bgInFlight = false
 			b.bgDirty = false
 			b.mu.Unlock()
 			return
+		}
+		if b.tid != tid {
+			b.bgDirty = false
+			b.mu.Unlock()
+			continue
 		}
 		if err != nil {
 			if appserver.IsMethodNotFound(err) {
 				b.bgUnsupported = true
 				b.bgInFlight = false
 				b.bgDirty = false
+				b.taskEpoch = 0
+				onRelease := b.onTaskRelease
 				b.mu.Unlock()
+				s.ReleaseTaskBridge(taskEpoch)
+				if onRelease != nil {
+					onRelease()
+				}
 				return
 			}
 			// Transient error: re-poll later if we previously saw live tasks.
@@ -840,7 +905,7 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session) {
 		}
 		b.mu.Unlock()
 
-		s.ReportBridgeTasks(tasks)
+		s.ReportBridgeTasks(tid, taskEpoch, tasks)
 
 		if !dirty {
 			return

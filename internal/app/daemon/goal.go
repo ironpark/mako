@@ -172,27 +172,30 @@ func (d *Daemon) codexGoalAction(ctx context.Context, s *session.Session, b *cod
 }
 
 func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info *protocol.SessionInfo, action, objective string) (*protocol.SessionInfo, error) {
-	gc, ok := agentreg.As[agent.GoalCommands](info.GetAgent())
-	if !ok {
-		return nil, &protocol.CodedError{
-			Code:    protocol.CodeUnsupported,
-			Message: fmt.Sprintf("agent %q does not support goal actions", info.GetAgent()),
-		}
-	}
-
 	cur := info.GetGoal()
+	var (
+		cmd      string
+		wantText string
+	)
 	switch action {
-	case protocol.GoalActionClear:
-		if !cur.Active() {
-			return nil, errors.New("no active goal to clear")
-		}
-		if !cur.GetCanClear() {
+	case protocol.GoalActionSet:
+		gs, ok := agentreg.As[agent.GoalSetter](info.GetAgent())
+		if !ok {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeUnsupported,
-				Message: "clearing the goal is not supported on this session",
+				Message: fmt.Sprintf("agent %q does not support goal actions", info.GetAgent()),
 			}
 		}
+		cmd = gs.GoalSetCommand(objective)
+		wantText = stripGoalCommandPrefix(cmd, gs.GoalCommandName())
 	case protocol.GoalActionEdit:
+		ge, ok := agentreg.As[agent.GoalEditor](info.GetAgent())
+		if !ok {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "editing the goal is not supported on this session",
+			}
+		}
 		if !cur.Active() {
 			return nil, errors.New("no active goal to edit")
 		}
@@ -202,7 +205,30 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 				Message: "editing the goal is not supported on this session",
 			}
 		}
-	case protocol.GoalActionSet:
+		cmd = ge.GoalEditCommand(objective)
+		if gs, ok := agentreg.As[agent.GoalSetter](info.GetAgent()); ok {
+			wantText = stripGoalCommandPrefix(cmd, gs.GoalCommandName())
+		} else {
+			wantText = strings.TrimSpace(objective)
+		}
+	case protocol.GoalActionClear:
+		gc, ok := agentreg.As[agent.GoalClearer](info.GetAgent())
+		if !ok {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "clearing the goal is not supported on this session",
+			}
+		}
+		if !cur.Active() {
+			return nil, errors.New("no active goal to clear")
+		}
+		if !cur.GetCanClear() {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "clearing the goal is not supported on this session",
+			}
+		}
+		cmd = gc.GoalClearCommand()
 	default:
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
@@ -222,14 +248,6 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 		return nil, errors.New("goal action is only available while the agent is idle at its prompt")
 	}
 
-	var cmd string
-	var wantText string
-	if action == protocol.GoalActionClear {
-		cmd = gc.GoalClearCommand()
-	} else {
-		cmd = gc.GoalSetCommand(objective)
-		wantText = strings.TrimSpace(strings.TrimPrefix(cmd, "/"+gc.GoalCommandName()))
-	}
 	if cmd == "" {
 		return nil, errors.New("goal objective cannot be empty")
 	}
@@ -245,6 +263,11 @@ func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info
 		}
 	}
 	return s.Info(), nil
+}
+
+func stripGoalCommandPrefix(cmd, commandName string) string {
+	prefix := "/" + strings.TrimPrefix(strings.TrimSpace(commandName), "/")
+	return strings.TrimSpace(strings.TrimPrefix(cmd, prefix))
 }
 
 // waitForGoalTranscript polls refreshActivity briefly after submitting a slash

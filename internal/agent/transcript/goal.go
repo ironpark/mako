@@ -19,11 +19,17 @@ type goalTracker struct {
 
 // take applies ev if it belongs to sessionID and has not already been seen.
 func (g *goalTracker) take(ev agent.GoalEvent, sessionID string) {
+	if ev.SessionID == "" && sessionID != "" {
+		ev.SessionID = sessionID
+	}
 	if sessionID != "" && ev.SessionID != sessionID {
 		return
 	}
+	if ev.Revision == "" || ev.SessionID == "" {
+		return
+	}
 	cond := strings.TrimSpace(ev.Condition)
-	if ev.Revision == "" || ev.SessionID == "" || cond == "" {
+	if cond == "" && !ev.Met {
 		return
 	}
 	if g.seen == nil {
@@ -43,6 +49,20 @@ func (g *goalTracker) take(ev agent.GoalEvent, sessionID string) {
 		source = "claude"
 	}
 	if ev.Met {
+		if cond == "" {
+			// Terminal completion/cancellation markers without an embedded
+			// condition (e.g. agy) only fold an active goal for this session;
+			// they never create a phantom inactive goal when none is active.
+			if !g.status.Active() {
+				return
+			}
+			if curSess := g.status.GetSourceSessionId(); curSess != "" && ev.SessionID != curSess {
+				return
+			}
+			if ev.Source == "" && g.status.GetSource() != "" {
+				source = g.status.GetSource()
+			}
+		}
 		reason := protocol.GoalReasonCompleted
 		if ev.Sentinel {
 			reason = protocol.GoalReasonCleared

@@ -17,7 +17,10 @@ import (
 )
 
 func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
-	defer d.removeCodexBridge(s.ID(), b)
+	defer func() {
+		b.releaseTaskBridge(s)
+		d.removeCodexBridge(s.ID(), b)
+	}()
 	var daemonDone <-chan struct{}
 	if d.ctx != nil {
 		daemonDone = d.ctx.Done()
@@ -144,6 +147,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			}
 		}
 		d.maybeBindCodexThread(s, b, epoch)
+		b.rebindTaskBridge(s, epoch)
 		b.scheduleBackgroundRefresh(s)
 
 	case "thread/status/changed":
@@ -670,6 +674,7 @@ func (d *Daemon) maybeSwitchCodexThread(s *session.Session, b *codexBridge, thre
 			}
 		}
 	}
+	b.rebindTaskBridge(s, epoch)
 	b.scheduleBackgroundRefresh(s)
 	return true
 }
@@ -760,10 +765,14 @@ func (d *Daemon) maybeBindCodexThread(s *session.Session, b *codexBridge, epoch 
 	}
 	if err := d.bindConversation(s, tid, verified); err == nil {
 		b.mu.Lock()
-		if b.epoch == epoch && b.tid == tid {
+		same := b.epoch == epoch && b.tid == tid
+		if same {
 			b.bound = true
 		}
 		b.mu.Unlock()
+		if same {
+			b.scheduleBackgroundRefresh(s)
+		}
 	}
 }
 

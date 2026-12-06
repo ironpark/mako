@@ -2634,5 +2634,11 @@ var catalogKo = gguii18n.Catalog{
 		// Revision 77: Provider parity (tip fork)
 		"Fork conversation":           "대화 복제",
 		"Could not fork conversation": "대화를 복제하지 못했습니다",
+
+		// Revision 78: Verified-anchor session branching
+		"Branch from here": "여기서 분기",
+		"Branch session":   "세션 분기",
+		"Branching…":       "분기 중…",
+		"Start a new session from right before this turn. Earlier turns are handed off, this prompt is placed in the new composer draft so you can edit it before sending, and the current session stays untouched.": "이 턴 바로 이전 시점에서 새 세션을 시작합니다. 이전 턴의 맥락은 핸드오프로 전달되고, 이 프롬프트는 새 세션의 입력 초안에 채워져 수정 후 전송할 수 있으며 현재 세션은 그대로 유지됩니다.",
 	},
 }

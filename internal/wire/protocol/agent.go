@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 
@@ -31,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 77
+const Revision = 78
+
+// RevisionBranchSession adds verified-anchor non-destructive session branching
+// from any prior user turn (BranchSessionFromTurn / BranchSessionResult,
+// Envelope 217-218).
+const RevisionBranchSession = 78
 
 // RevisionProviderParity adds dynamic per-session rewind/tip-fork capability
 // bits (CapRewind..CapForkTip), node-level AgentInfo launch capability bits
@@ -800,3 +807,12 @@ const (
 	PromoteModeFresh   = "fresh"
 	PromoteModeStopped = "stopped"
 )
+
+// PromptSHA256 returns the canonical lowercase hex SHA-256 hash of a user
+// prompt normalized for BranchSessionFromTurn anchor verification across Go
+// and Android clients.
+func PromptSHA256(text string) string {
+	norm := strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"))
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:])
+}

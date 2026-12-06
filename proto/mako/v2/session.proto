@@ -866,3 +866,48 @@ message PromoteToWorktreeResult {
   int32 moved_files = 3;
   repeated string warnings = 4;
 }
+
+// BranchSessionFromTurn creates a brand-new session branched from strictly
+// before a verified user turn in an existing session without stopping,
+// mutating, or truncating the source session (revision 78). Turns strictly
+// before the selected user turn (0..T-1) and any goal active at T-1 are handed
+// off into the new session, while turn T's prompt text is pre-populated into
+// the new session's shared composer draft.
+message BranchSessionFromTurn {
+  string node_id = 1;
+  string source_session_id = 2;
+  // expected_conversation_id verifies the target segment's conversation ID on
+  // the owning node before branching.
+  string expected_conversation_id = 3;
+  // segment_index selects the 0-based handoff segment when has_segment_index is
+  // true; when has_segment_index is false, the latest (current) segment is used.
+  uint32 segment_index = 4;
+  // segment_user_turn is the 0-based user turn ordinal within the target
+  // segment when has_segment_turn is true.
+  uint32 segment_user_turn = 5;
+  // message_id anchors the target user turn when the driver assigns message IDs.
+  string message_id = 6;
+  // prompt_sha256 is the lowercase hex SHA-256 of the normalized target user
+  // prompt text, used to verify the turn anchor on every driver.
+  string prompt_sha256 = 7;
+  // target_agent optionally selects a different agent for the branched session;
+  // empty keeps the source session's agent.
+  string target_agent = 8;
+  // target_profile optionally selects a profile for target_agent.
+  string target_profile = 9;
+  // has_segment_turn distinguishes an explicit segment_user_turn (including 0)
+  // from a partial-history caller resolving by unique message_id / prompt_sha256.
+  bool has_segment_turn = 10;
+  // has_segment_index distinguishes an explicit segment_index (including 0)
+  // from defaulting to the latest (current) segment.
+  bool has_segment_index = 11;
+}
+
+// BranchSessionResult answers BranchSessionFromTurn (revision 78).
+message BranchSessionResult {
+  SessionInfo session = 1;
+  HandoffSummary handoff = 2;
+  // draft_prompt is the selected turn T's prompt text pre-populated into the
+  // new session's shared composer draft.
+  string draft_prompt = 3;
+}

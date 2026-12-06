@@ -103,4 +103,11 @@
     <string name="block_scope_needs_folder_detail">Open a project folder or start a session on this computer to view folder-scoped panels.</string>
     <string name="timeline">Timeline</string>
     <string name="timeline_empty">No timeline lanes</string>
+
+    <!-- Verified-anchor session branching (rev 78) -->
+    <string name="branch_from_here">Branch from here</string>
+    <string name="branch_body">Start a new session from right before this turn. Earlier turns are handed off, this prompt is placed in the new composer draft so you can edit it before sending, and the current session stays untouched.</string>
+    <string name="branch_target_agent">Target agent</string>
+    <string name="branch_action">Branch session</string>
+    <string name="branch_created">Branched into new session</string>
 </resources>

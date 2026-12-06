@@ -1136,7 +1136,17 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 				code, _ := m.codeRewindIn(nodes, liveInfo)
 				return canRewindTurnAt(m.Conn.Get(), nodes, liveInfo, msg, at.UserTurnIndex, at.FullHistory, code)
 			})
+			canBranch := ggui.Derived(func() bool {
+				liveInfo, ok := sessionIn(m.Sessions.Get(), id)
+				if !ok {
+					return false
+				}
+				return canBranchTurnAt(m.Conn.Get(), m.Nodes.Get(), liveInfo, msg, at.UserTurnIndex)
+			})
 			actions = widget.Row(
+				ggui.If(canBranch, func() ggui.Widget {
+					return branchButton(m, id, msg, at)
+				}),
 				ggui.If(canRewind, func() ggui.Widget {
 					return rewindButton(m, id, msg, at)
 				}),

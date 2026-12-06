@@ -539,16 +539,14 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 		s.ReportActivity(info.GetConversationId(), activity.Status, activity.At, activity.Said, activity.Agents)
 		authErr := enrichAuthError(info.GetAgent(), d.sessionAuthEnv(s), activity.AuthError)
 		s.ReportLogAuthError(info.GetConversationId(), authErr, activity.AuthErrorAt, activity.AuthClearedAt)
-		if len(activity.Tasks) > 0 || d.codexBridge(s.ID()) == nil {
-			s.ReportTasks(info.GetConversationId(), activity.Tasks)
-		}
+		s.ReportTasks(info.GetConversationId(), activity.Tasks)
 		if activity.Goal != nil {
 			goal := proto.CloneOf(activity.Goal)
 			if goal.GetStatus() == protocol.GoalActive {
-				if _, ok := agentreg.As[agent.GoalCommands](info.GetAgent()); ok {
-					goal.CanEdit = true
-					goal.CanClear = true
-				}
+				_, canEdit := agentreg.As[agent.GoalEditor](info.GetAgent())
+				_, canClear := agentreg.As[agent.GoalClearer](info.GetAgent())
+				goal.CanEdit = canEdit
+				goal.CanClear = canClear
 			}
 			s.ReportGoal(info.GetConversationId(), goal)
 		}

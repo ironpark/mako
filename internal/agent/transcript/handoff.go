@@ -114,6 +114,129 @@ func ReadAllBound(info *protocol.SessionInfo, path string) (msgs []*protocol.Cha
 	return readAllLog(path, a)
 }
 
+// GoalAtCutoff captures the folded goal state strictly before a user turn or
+// at the end of a segment. HasEvent is true once at least one goal event has
+// been observed in the segment (distinguishing "no goal events seen" from
+// "a goal was observed and later completed/cleared").
+type GoalAtCutoff struct {
+	HasEvent   bool
+	ActiveText string
+}
+
+// SequentialSegment holds the complete, un-elided message sequence of one
+// verified conversation log together with exact per-user-turn goal cutoffs.
+type SequentialSegment struct {
+	Messages       []*protocol.ChatMessage
+	GoalBeforeUser []GoalAtCutoff // indexed by 0-based user turn ordinal T
+	FinalGoal      GoalAtCutoff   // folded goal state at EOF of this segment
+}
+
+// ReadFullSequential reads the entire verified conversation log at path from
+// byte 0 to EOF WITHOUT head+tail eliding or message-count trimming, merging
+// tool outputs onto their calls. When the driver implements agent.LogGoals, it
+// also folds goal events sequentially and snapshots the active goal strictly
+// BEFORE each user turn so branching at turn T never leaks goals set on or
+// after turn T.
+func ReadFullSequential(info *protocol.SessionInfo, path string) (SequentialSegment, error) {
+	a, ok := logsFor(info.GetAgent(), path)
+	if err := verify(a, ok, info, path); err != nil {
+		return SequentialSegment{}, err
+	}
+	if err := homefs.CheckConfined(path); err != nil {
+		return SequentialSegment{}, err
+	}
+	f, err := homefs.Open(path)
+	if err != nil {
+		return SequentialSegment{}, err
+	}
+	defer f.Close()
+
+	dec := a.NewDecoder()
+	tools, _ := a.(agent.Tools)
+	goals, hasGoals := a.(agent.LogGoals)
+	convID := info.GetConversationId()
+	var tracker goalTracker
+	var sawGoalEvent bool
+	snapshotGoal := func() GoalAtCutoff {
+		if !sawGoalEvent {
+			return GoalAtCutoff{}
+		}
+		if g := tracker.snapshot(); g.Active() {
+			return GoalAtCutoff{HasEvent: true, ActiveText: g.GetText()}
+		}
+		return GoalAtCutoff{HasEvent: true}
+	}
+
+	reader := agent.BorrowReader(f)
+	var long []byte
+	defer func() { agent.GiveBack(reader, long) }()
+
+	var (
+		messages       []*protocol.ChatMessage
+		goalBeforeUser []GoalAtCutoff
+		calls          = map[string]int{}
+	)
+	for {
+		line, err := agent.ReadRecord(reader, &long)
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			return SequentialSegment{}, err
+		}
+		// Snapshot the goal state BEFORE any goal event on this line is folded
+		// so a `/goal ...` user turn at index T sees only goals from 0..T-1.
+		preLineGoal := snapshotGoal()
+		for _, m := range dec.Line(line) {
+			if m.GetRole() == "user" {
+				goalBeforeUser = append(goalBeforeUser, preLineGoal)
+			}
+			for _, s := range []*string{&m.Text, &m.Result} {
+				if len(*s) > maxText {
+					*s = trimUTF8(*s, maxText) + "\n…"
+				}
+			}
+			if m.GetRole() == "tool" && m.GetOutput() && m.GetId() != "" {
+				if i, ok := calls[m.GetId()]; ok && i < len(messages) {
+					call := messages[i]
+					call.Result, call.Error, call.ExitCode, call.Pending = m.GetText(), m.GetError(), m.ExitCode, false
+					call.Detail = cmp.Or(call.GetDetail(), m.GetDetail())
+					if tools != nil {
+						res, exit := tools.Output(call.GetKind(), call.GetResult())
+						call.Result = res
+						if exit >= 0 {
+							ec := int32(exit)
+							call.ExitCode = &ec
+						}
+					}
+					continue
+				}
+			}
+			if m.GetRole() == "tool" && !m.GetOutput() && m.GetId() != "" {
+				calls[m.GetId()] = len(messages)
+				m.Pending = m.GetResult() == ""
+			}
+			messages = append(messages, m)
+		}
+		if hasGoals {
+			if ev, ok := goals.GoalEvent(line); ok {
+				if ev.SessionID == "" {
+					ev.SessionID = convID
+				}
+				tracker.take(ev, convID)
+				if tracker.snapshot() != nil {
+					sawGoalEvent = true
+				}
+			}
+		}
+	}
+	return SequentialSegment{
+		Messages:       messages,
+		GoalBeforeUser: goalBeforeUser,
+		FinalGoal:      snapshotGoal(),
+	}, nil
+}
+
 func readAllLog(path string, a agent.Logs) ([]*protocol.ChatMessage, bool, error) {
 	return readAllLogWithLimits(path, a, maxHandoffLogRead, maxHandoffHeadRead, maxHandoffMessages)
 }

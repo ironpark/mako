@@ -406,6 +406,77 @@ func nodeTargets(nodes []*protocol.Node, nodeID string, local []string) []string
 	return local
 }
 
+// nodeInfoIn finds nodeID in conn.Self or nodes.
+func nodeInfoIn(conn connState, nodes []*protocol.Node, nodeID string) *protocol.Node {
+	if nodeID == "" || conn.Self.GetId() == nodeID {
+		return conn.Self
+	}
+	for _, n := range nodes {
+		if n.GetId() == nodeID {
+			return n
+		}
+	}
+	return nil
+}
+
+// nodeAgentLaunchCaps resolves node-level AgentInfo launch capability bits
+// (bits 12..16: CapLaunchFastFlag..CapNoToolsOneShot) for agentName on nodeID.
+// When nodeID supports RevisionProviderParity (>= 77), it uses that node's
+// advertised AgentInfo.Caps as authoritative (falling back to local registry
+// only for uninstalled/unoffered local built-in drafts on self). Legacy (< 77)
+// or disconnected nodes fall back to local registry.Lookup.
+func nodeAgentLaunchCaps(conn connState, nodes []*protocol.Node, nodeID, agentName string) uint32 {
+	if nodeID == "" {
+		nodeID = conn.Self.GetId()
+	}
+	if nodeID != "" && nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionProviderParity) {
+		if n := nodeInfoIn(conn, nodes, nodeID); n != nil {
+			for _, ag := range n.GetAgents() {
+				if ag.GetName() == agentName {
+					return ag.GetCaps()
+				}
+			}
+			// Remote >= 77 node does not advertise agentName: never guess from local registry.
+			if conn.Self.GetId() != nodeID {
+				return 0
+			}
+		}
+	}
+	if e, ok := registry.Lookup(agentName); ok {
+		return agent.LaunchCaps(e.Driver)
+	}
+	return 0
+}
+
+// nodeOneShotTargets returns the agent/profile targets offered on nodeID for
+// one-shot prompts. When noTools is true on a RevisionProviderParity (>= 77)
+// node, only agents advertising CapNoToolsOneShot are included; normal
+// one-shot and session pickers (noTools == false) remain unrestricted.
+func nodeOneShotTargets(conn connState, nodes []*protocol.Node, nodeID string, local []string, noTools bool) []string {
+	targets := sessionAgentTargets(nodeTargets(nodes, nodeID, local))
+	if !noTools {
+		return targets
+	}
+	if nodeID == "" {
+		nodeID = conn.Self.GetId()
+	}
+	parity := nodeID != "" && nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionProviderParity)
+	out := make([]string, 0, len(targets))
+	for _, t := range targets {
+		ag, _ := agentspec.SplitTarget(t)
+		if parity {
+			if nodeAgentLaunchCaps(conn, nodes, nodeID, ag)&protocol.CapNoToolsOneShot != 0 {
+				out = append(out, t)
+			}
+			continue
+		}
+		if nt, ok := registry.As[agent.NoToolsOneShot](ag); ok && nt.SupportsNoToolsOneShot() {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
 // Editing ---------------------------------------------------------------------
 
 // agentField binds one field of the draft row id.
@@ -1088,26 +1159,28 @@ func advancedOptionsSection(m *model, rowDraft agentDraft, target string, mono g
 }
 
 func fastModeSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
-	entry, ok := registry.Lookup(agentName)
-	if !ok {
-		return nil
-	}
-	if _, ok := entry.Driver.(agent.FastFlag); !ok {
-		return nil
-	}
-	fastBind := m.agentField(id, func(d *agentDraft) *string { return &d.Fast })
-	fastCtrl := ui.Select(fastBind).Options([]string{"", "on", "off"}).Format(func(s string) string {
-		return fastOptionLabel(s, isProfile)
-	}).Name(Tf("%s fast mode", target))
-	row := widget.Row(
-		widget.Expanded(widget.Column(
-			widget.Text(T("Fast mode")).Size(12.5).Weight(ggui.WeightMedium),
-			muted(widget.Text(T("Start sessions with fast mode enabled or disabled, over the agent's default.")).Size(11.5)),
-		).Gap(2).Stretch()),
-		widget.Box(fastCtrl).Width(164),
-	).Gap(10).Align(widget.AlignCenter)
-	return widget.Box(row).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	return ggui.Reactive(func() ggui.Widget {
+		if m.isDraftACP(agentName) {
+			return widget.Box()
+		}
+		caps := nodeAgentLaunchCaps(m.Conn.Get(), m.Nodes.Get(), "", agentName)
+		if caps&protocol.CapLaunchFastFlag == 0 {
+			return widget.Box()
+		}
+		fastBind := m.agentField(id, func(d *agentDraft) *string { return &d.Fast })
+		fastCtrl := ui.Select(fastBind).Options([]string{"", "on", "off"}).Format(func(s string) string {
+			return fastOptionLabel(s, isProfile)
+		}).Name(Tf("%s fast mode", target))
+		row := widget.Row(
+			widget.Expanded(widget.Column(
+				widget.Text(T("Fast mode")).Size(12.5).Weight(ggui.WeightMedium),
+				muted(widget.Text(T("Start sessions with fast mode enabled or disabled, over the agent's default.")).Size(11.5)),
+			).Gap(2).Stretch()),
+			widget.Box(fastCtrl).Width(164),
+		).Gap(10).Align(widget.AlignCenter)
+		return widget.Box(row).
+			Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	})
 }
 
 func claudeSettingsFromDraft(r agentDraft) agentspec.ClaudeSettings {
@@ -1130,92 +1203,94 @@ func claudeOverrideOptionLabel(mode string) string {
 }
 
 func claudeSettingsSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
-	entry, ok := registry.Lookup(agentName)
-	if !ok {
-		return nil
-	}
-	_, hasCommitSig := entry.Driver.(agent.CommitSignatureFlag)
-	_, hasAgentsMD := entry.Driver.(agent.AgentsMDFallbackFlag)
-	_, hasAutoMemory := entry.Driver.(agent.AutoMemoryFlag)
-	if !hasCommitSig && !hasAgentsMD && !hasAutoMemory {
-		return nil
-	}
-	items := []ggui.Widget{
-		widget.Text(T("Claude settings")).Size(12).Weight(ggui.WeightSemibold).Color(skin.Muted),
-		hline(),
-	}
-	if hasCommitSig {
-		items = append(items, widget.Row(
-			widget.Expanded(widget.Column(
-				widget.Text(T("Commit signature")).Size(12.5).Weight(ggui.WeightMedium),
-				muted(widget.Text(T("Include Claude's commit and PR attribution signatures (Co-Authored-By / Generated with Claude Code). Off by default.")).Size(11.5)),
-			).Gap(2).Stretch()),
-			ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.ClaudeCommitSignature }), "").
-				Name(Tf("%s commit signature", target)),
-		).Gap(10).Align(widget.AlignCenter))
-	}
-	if hasAgentsMD {
-		desc := T("Read AGENTS.md as project instructions when no CLAUDE.md is present. On by default.")
-		var ctrl ggui.Widget
-		if isProfile {
-			desc = T("Read AGENTS.md as project instructions when no CLAUDE.md is present. Inherits from the agent by default.")
-			ctrl = widget.Box(ui.Select(m.agentField(id, func(d *agentDraft) *string { return &d.ClaudeAgentsMDFallback })).
-				Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
-				Name(Tf("%s AGENTS.md fallback", target))).Width(164)
-		} else {
-			bind := ggui.Bind(func() bool {
-				return m.agentRow(id).ClaudeAgentsMDFallback != "off"
-			}, func(v bool) {
-				rows := slices.Clone(ggui.Peek(m.AgentDraft))
-				for i := range rows {
-					if rows[i].ID == id {
-						rows[i].ClaudeAgentsMDFallback = pick(v, "", "off")
-					}
-				}
-				m.AgentDraft.Set(rows)
-			})
-			ctrl = ui.Switch(bind, "").Name(Tf("%s AGENTS.md fallback", target))
+	return ggui.Reactive(func() ggui.Widget {
+		if m.isDraftACP(agentName) {
+			return widget.Box()
 		}
-		items = append(items, widget.Row(
-			widget.Expanded(widget.Column(
-				widget.Text(T("AGENTS.md fallback")).Size(12.5).Weight(ggui.WeightMedium),
-				muted(widget.Text(desc).Size(11.5)),
-			).Gap(2).Stretch()),
-			ctrl,
-		).Gap(10).Align(widget.AlignCenter))
-	}
-	if hasAutoMemory {
-		desc := T("Allow Claude to automatically save project memories across sessions. On by default.")
-		var ctrl ggui.Widget
-		if isProfile {
-			desc = T("Allow Claude to automatically save project memories across sessions. Inherits from the agent by default.")
-			ctrl = widget.Box(ui.Select(m.agentField(id, func(d *agentDraft) *string { return &d.ClaudeAutoMemory })).
-				Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
-				Name(Tf("%s auto memory", target))).Width(164)
-		} else {
-			bind := ggui.Bind(func() bool {
-				return m.agentRow(id).ClaudeAutoMemory != "off"
-			}, func(v bool) {
-				rows := slices.Clone(ggui.Peek(m.AgentDraft))
-				for i := range rows {
-					if rows[i].ID == id {
-						rows[i].ClaudeAutoMemory = pick(v, "", "off")
-					}
-				}
-				m.AgentDraft.Set(rows)
-			})
-			ctrl = ui.Switch(bind, "").Name(Tf("%s auto memory", target))
+		caps := nodeAgentLaunchCaps(m.Conn.Get(), m.Nodes.Get(), "", agentName)
+		hasCommitSig := caps&protocol.CapCommitSignature != 0
+		hasAgentsMD := caps&protocol.CapAgentsMDFallback != 0
+		hasAutoMemory := caps&protocol.CapAutoMemory != 0
+		if !hasCommitSig && !hasAgentsMD && !hasAutoMemory {
+			return widget.Box()
 		}
-		items = append(items, widget.Row(
-			widget.Expanded(widget.Column(
-				widget.Text(T("Auto memory")).Size(12.5).Weight(ggui.WeightMedium),
-				muted(widget.Text(desc).Size(11.5)),
-			).Gap(2).Stretch()),
-			ctrl,
-		).Gap(10).Align(widget.AlignCenter))
-	}
-	return widget.Box(widget.Column(items...).Gap(8).Stretch()).
-		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+		items := []ggui.Widget{
+			widget.Text(T("Claude settings")).Size(12).Weight(ggui.WeightSemibold).Color(skin.Muted),
+			hline(),
+		}
+		if hasCommitSig {
+			items = append(items, widget.Row(
+				widget.Expanded(widget.Column(
+					widget.Text(T("Commit signature")).Size(12.5).Weight(ggui.WeightMedium),
+					muted(widget.Text(T("Include Claude's commit and PR attribution signatures (Co-Authored-By / Generated with Claude Code). Off by default.")).Size(11.5)),
+				).Gap(2).Stretch()),
+				ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.ClaudeCommitSignature }), "").
+					Name(Tf("%s commit signature", target)),
+			).Gap(10).Align(widget.AlignCenter))
+		}
+		if hasAgentsMD {
+			desc := T("Read AGENTS.md as project instructions when no CLAUDE.md is present. On by default.")
+			var ctrl ggui.Widget
+			if isProfile {
+				desc = T("Read AGENTS.md as project instructions when no CLAUDE.md is present. Inherits from the agent by default.")
+				ctrl = widget.Box(ui.Select(m.agentField(id, func(d *agentDraft) *string { return &d.ClaudeAgentsMDFallback })).
+					Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
+					Name(Tf("%s AGENTS.md fallback", target))).Width(164)
+			} else {
+				bind := ggui.Bind(func() bool {
+					return m.agentRow(id).ClaudeAgentsMDFallback != "off"
+				}, func(v bool) {
+					rows := slices.Clone(ggui.Peek(m.AgentDraft))
+					for i := range rows {
+						if rows[i].ID == id {
+							rows[i].ClaudeAgentsMDFallback = pick(v, "", "off")
+						}
+					}
+					m.AgentDraft.Set(rows)
+				})
+				ctrl = ui.Switch(bind, "").Name(Tf("%s AGENTS.md fallback", target))
+			}
+			items = append(items, widget.Row(
+				widget.Expanded(widget.Column(
+					widget.Text(T("AGENTS.md fallback")).Size(12.5).Weight(ggui.WeightMedium),
+					muted(widget.Text(desc).Size(11.5)),
+				).Gap(2).Stretch()),
+				ctrl,
+			).Gap(10).Align(widget.AlignCenter))
+		}
+		if hasAutoMemory {
+			desc := T("Allow Claude to automatically save project memories across sessions. On by default.")
+			var ctrl ggui.Widget
+			if isProfile {
+				desc = T("Allow Claude to automatically save project memories across sessions. Inherits from the agent by default.")
+				ctrl = widget.Box(ui.Select(m.agentField(id, func(d *agentDraft) *string { return &d.ClaudeAutoMemory })).
+					Options([]string{"", "on", "off"}).Format(claudeOverrideOptionLabel).
+					Name(Tf("%s auto memory", target))).Width(164)
+			} else {
+				bind := ggui.Bind(func() bool {
+					return m.agentRow(id).ClaudeAutoMemory != "off"
+				}, func(v bool) {
+					rows := slices.Clone(ggui.Peek(m.AgentDraft))
+					for i := range rows {
+						if rows[i].ID == id {
+							rows[i].ClaudeAutoMemory = pick(v, "", "off")
+						}
+					}
+					m.AgentDraft.Set(rows)
+				})
+				ctrl = ui.Switch(bind, "").Name(Tf("%s auto memory", target))
+			}
+			items = append(items, widget.Row(
+				widget.Expanded(widget.Column(
+					widget.Text(T("Auto memory")).Size(12.5).Weight(ggui.WeightMedium),
+					muted(widget.Text(desc).Size(11.5)),
+				).Gap(2).Stretch()),
+				ctrl,
+			).Gap(10).Align(widget.AlignCenter))
+		}
+		return widget.Box(widget.Column(items...).Gap(8).Stretch()).
+			Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
+	})
 }
 
 // acpProtocolSection selects the launch protocol and shows the ACP options

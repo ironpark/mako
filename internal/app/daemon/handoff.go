@@ -264,6 +264,492 @@ func (d *Daemon) handleSwitchSessionAgent(ctx context.Context, stream *transport
 	})
 }
 
+func (d *Daemon) handleBranchSessionFromTurn(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	return serveWithDirect(d, ctx, stream, env, protocol.TypeBranchSessionResult, func(r *protocol.BranchSessionFromTurn) (*protocol.BranchSessionResult, error) {
+		return d.branchSessionFromTurn(ctx, r)
+	})
+}
+
+func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.BranchSessionFromTurn) (*protocol.BranchSessionResult, error) {
+	sourceID := strings.TrimSpace(req.GetSourceSessionId())
+	if sourceID == "" {
+		return nil, errors.New("branch: missing source_session_id")
+	}
+
+	target := req.GetNodeId()
+	d.sessionMu.Lock()
+	live, hasLive := d.sessions.get(sourceID)
+	if hasLive && !d.sessionMatchesTarget(target, live.Info().GetNodeId()) {
+		live, hasLive = nil, false
+	}
+	saved, hasSaved := d.saved[sourceID]
+	if hasSaved && (saved.Info == nil || !d.sessionMatchesTarget(target, saved.Info.GetNodeId())) {
+		saved, hasSaved = savedSession{}, false
+	}
+	d.sessionMu.Unlock()
+	if !hasLive && !hasSaved {
+		return nil, fmt.Errorf("unknown session %q", sourceID)
+	}
+
+	var info *protocol.SessionInfo
+	if hasLive {
+		info = live.Info()
+	} else {
+		info = proto.CloneOf(saved.Info)
+	}
+
+	directSSH := d.isDirectSSH(target) ||
+		d.isDirectSSH(info.GetNodeId()) ||
+		(config.IsSSHNodeID(info.GetNodeId()) && !d.local(info.GetNodeId())) ||
+		info.GetCaps()&protocol.CapDirectSSH != 0
+	if directSSH {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "branching is not supported for direct-SSH sessions",
+		}
+	}
+	if info.GetAgent() == "" || info.GetAgent() == agentspec.ShellName {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "branching is not supported for shell sessions",
+		}
+	}
+
+	targetAgent := strings.TrimSpace(req.GetTargetAgent())
+	targetProfile := strings.TrimSpace(req.GetTargetProfile())
+	if targetAgent == "" {
+		targetAgent = info.GetAgent()
+		if targetProfile == "" {
+			targetProfile = info.GetProfile()
+		}
+	}
+	if targetAgent == agentspec.ShellName {
+		return nil, errors.New("branch: cannot branch to a plain shell session")
+	}
+
+	wantMsgID := strings.TrimSpace(req.GetMessageId())
+	wantSHA := strings.ToLower(strings.TrimSpace(req.GetPromptSha256()))
+	if wantMsgID == "" && wantSHA == "" {
+		return nil, errors.New("branch: message_id or prompt_sha256 anchor is required")
+	}
+
+	// Build and validate the new session's OpenSession request before scanning.
+	var baseReq *protocol.OpenSession
+	if hasSaved && saved.Request != nil {
+		baseReq = proto.CloneOf(saved.Request)
+	} else {
+		baseReq = &protocol.OpenSession{
+			Agent:   info.GetAgent(),
+			Profile: info.GetProfile(),
+			Project: info.GetProject(),
+			Cols:    info.GetCols(),
+			Rows:    info.GetRows(),
+		}
+	}
+	nextReq := proto.CloneOf(baseReq)
+	nextReq.NodeId = ""
+	nextReq.Agent = targetAgent
+	nextReq.Profile = targetProfile
+	nextReq.Prompt = ""
+	nextReq.ParentSessionId = ""
+	nextReq.Name = ""
+	if targetAgent != info.GetAgent() {
+		nextReq.OmpAcp = false
+		nextReq.Model = ""
+		nextReq.Effort = ""
+	}
+	if targetAgent != info.GetAgent() || targetProfile != info.GetProfile() {
+		nextReq.Args = nil
+	}
+	if nextReq.Project == "" {
+		nextReq.Project = info.GetProject()
+	}
+	if nextReq.Cols == 0 {
+		nextReq.Cols = info.GetCols()
+	}
+	if nextReq.Rows == 0 {
+		nextReq.Rows = info.GetRows()
+	}
+
+	outgoing := saved
+	outgoing.Info = info
+	configured := outgoing.launchAgents(nextReq, d.agents())
+	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
+	if err != nil {
+		return nil, fmt.Errorf("branch: %w", err)
+	}
+	nextOMPRPC := resolved.Protocol == agentspec.ProtocolOMPRPC
+
+	// Resolve target segment index (defaulting to latest segment when unspecified).
+	totalSegments := len(saved.Segments) + 1
+	targetSegIdx := len(saved.Segments)
+	if req.GetHasSegmentIndex() {
+		targetSegIdx = int(req.GetSegmentIndex())
+		if targetSegIdx < 0 || targetSegIdx >= totalSegments {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeChanged,
+				Message: fmt.Sprintf("branch: segment %d out of range (have %d)", targetSegIdx, totalSegments),
+			}
+		}
+	}
+
+	// Verify expected_conversation_id against the target segment.
+	var actualConvID string
+	if targetSegIdx < len(saved.Segments) {
+		actualConvID = saved.Segments[targetSegIdx].ConversationID
+	} else {
+		actualConvID = info.GetConversationId()
+	}
+	expectedConvID := strings.TrimSpace(req.GetExpectedConversationId())
+	if expectedConvID != "" && actualConvID != expectedConvID {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeChanged,
+			Message: fmt.Sprintf("branch: conversation changed (expected %q, active %q)", expectedConvID, actualConvID),
+		}
+	}
+
+	// Read target segment sequentially from byte 0 (NEVER head+tail elided).
+	var targetSeg transcript.SequentialSegment
+	if targetSegIdx < len(saved.Segments) {
+		targetSeg, err = d.readSegmentSequential(ctx, info.GetProject(), saved.Segments[targetSegIdx], saved.Sandbox)
+	} else {
+		targetSeg, err = d.readCurrentSequential(ctx, sourceID, info, live, hasLive, saved, hasSaved)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("branch: read source transcript: %w", err)
+	}
+
+	var userMsgIndices []int
+	for i, m := range targetSeg.Messages {
+		if m != nil && m.GetRole() == "user" {
+			userMsgIndices = append(userMsgIndices, i)
+		}
+	}
+
+	matchesAnchor := func(m *protocol.ChatMessage) bool {
+		if m == nil || m.GetRole() != "user" {
+			return false
+		}
+		if wantMsgID != "" && m.GetId() != wantMsgID {
+			return false
+		}
+		if wantSHA != "" && protocol.PromptSHA256(m.GetText()) != wantSHA {
+			return false
+		}
+		return true
+	}
+
+	var resolvedTurn int
+	if req.GetHasSegmentTurn() {
+		turnIdx := int(req.GetSegmentUserTurn())
+		if turnIdx < 0 || turnIdx >= len(userMsgIndices) {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeChanged,
+				Message: fmt.Sprintf("branch: user turn %d not found in segment %d", turnIdx, targetSegIdx),
+			}
+		}
+		if !matchesAnchor(targetSeg.Messages[userMsgIndices[turnIdx]]) {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeChanged,
+				Message: "branch: target turn anchor does not match current transcript",
+			}
+		}
+		resolvedTurn = turnIdx
+	} else {
+		var matched []int
+		for u, msgIdx := range userMsgIndices {
+			if matchesAnchor(targetSeg.Messages[msgIdx]) {
+				matched = append(matched, u)
+			}
+		}
+		if len(matched) == 0 {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeChanged,
+				Message: "branch: target turn anchor not found in transcript",
+			}
+		}
+		if len(matched) > 1 {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeChanged,
+				Message: fmt.Sprintf("branch: target turn anchor is ambiguous (%d matching turns); load full history to disambiguate", len(matched)),
+			}
+		}
+		resolvedTurn = matched[0]
+	}
+
+	// Re-verify live conversation ID did not switch concurrently while scanning.
+	if hasLive && targetSegIdx == len(saved.Segments) && expectedConvID != "" {
+		if curID := live.Info().GetConversationId(); curID != expectedConvID {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeChanged,
+				Message: fmt.Sprintf("branch: conversation changed during scan (expected %q, active %q)", expectedConvID, curID),
+			}
+		}
+	}
+
+	selectedMsg := targetSeg.Messages[userMsgIndices[resolvedTurn]]
+	draftPrompt := selectedMsg.GetText()
+
+	// Collect ONLY turns strictly before (targetSegIdx, resolvedTurn):
+	// prior segments 0..targetSegIdx-1 in full + messages[:userMsgIndices[resolvedTurn]].
+	// Zero bytes from turn >= T may enter the handoff slice, and goal state is
+	// folded strictly over 0..T-1 (never live SessionInfo.Goal).
+	var (
+		priorTurns []transcript.Turn
+		priorGoal  transcript.GoalAtCutoff
+		nextIdx    = 1
+	)
+	for segIdx := 0; segIdx < targetSegIdx; segIdx++ {
+		seg := saved.Segments[segIdx]
+		segData, segErr := d.readSegmentSequential(ctx, info.GetProject(), seg, saved.Sandbox)
+		if segErr != nil {
+			return nil, fmt.Errorf("branch: read prior segment %d: %w", segIdx, segErr)
+		}
+		segTurns := transcript.GroupTurns(segData.Messages, transcript.TurnMeta{
+			Segment: segIdx,
+			Agent:   seg.Agent,
+			Profile: seg.Profile,
+			Model:   seg.Model,
+		}, nextIdx)
+		priorTurns = append(priorTurns, segTurns...)
+		nextIdx += len(segTurns)
+		if segData.FinalGoal.HasEvent {
+			priorGoal = segData.FinalGoal
+		}
+	}
+
+	var targetMeta transcript.TurnMeta
+	if targetSegIdx < len(saved.Segments) {
+		seg := saved.Segments[targetSegIdx]
+		targetMeta = transcript.TurnMeta{
+			Segment: targetSegIdx,
+			Agent:   seg.Agent,
+			Profile: seg.Profile,
+			Model:   seg.Model,
+		}
+	} else {
+		targetMeta = transcript.TurnMeta{
+			Segment: targetSegIdx,
+			Agent:   info.GetAgent(),
+			Profile: info.GetProfile(),
+			Model:   d.sessionCurrentModel(info, live, hasLive, saved),
+		}
+	}
+
+	preMsgs := targetSeg.Messages[:userMsgIndices[resolvedTurn]]
+	if len(preMsgs) > 0 {
+		preTurns := transcript.GroupTurns(preMsgs, targetMeta, nextIdx)
+		priorTurns = append(priorTurns, preTurns...)
+	}
+
+	goalText := ""
+	if len(priorTurns) > 0 {
+		if resolvedTurn < len(targetSeg.GoalBeforeUser) && targetSeg.GoalBeforeUser[resolvedTurn].HasEvent {
+			goalText = targetSeg.GoalBeforeUser[resolvedTurn].ActiveText
+		} else if priorGoal.HasEvent {
+			goalText = priorGoal.ActiveText
+		}
+	}
+
+	budget := d.handoffBudgetTokens()
+	hasMCP := d.supportsAgentMCP(targetAgent, targetProfile, configured)
+	var slice transcript.HandoffSlice
+	if len(priorTurns) > 0 {
+		slice = transcript.BuildHandoff(transcript.HandoffRequest{
+			SessionID:    sourceID,
+			Project:      nextReq.GetProject(),
+			FromAgent:    targetMeta.Agent,
+			FromProfile:  targetMeta.Profile,
+			FromModel:    targetMeta.Model,
+			ToAgent:      targetAgent,
+			ToProfile:    targetProfile,
+			ToModel:      nextReq.GetModel(),
+			Goal:         goalText,
+			Turns:        priorTurns,
+			BudgetTokens: budget,
+			HasMakoMCP:   hasMCP,
+		})
+	} else {
+		slice = transcript.HandoffSlice{BudgetTokens: budget}
+	}
+
+	// Start a brand-new session inheriting saved.Sandbox without touching the
+	// source session's process, state, or transcript.
+	newID := newSessionID()
+	if saved.Sandbox != "" {
+		d.sessionMu.Lock()
+		if d.sandboxSeeds == nil {
+			d.sandboxSeeds = map[string]string{}
+		}
+		d.sandboxSeeds[newID] = saved.Sandbox
+		d.sessionMu.Unlock()
+	}
+	nextSession, err := d.startSessionAs(ctx, newID, nextReq, "")
+	if err != nil {
+		d.sessionMu.Lock()
+		delete(d.sandboxSeeds, newID)
+		d.sessionMu.Unlock()
+		return nil, fmt.Errorf("branch: start %s: %w", targetAgent, err)
+	}
+	if origName := strings.TrimSpace(info.GetName()); origName != "" {
+		_, _ = d.renameSession(nextSession.ID(), origName+" (branch)")
+	}
+
+	// Pre-populate the new session's shared composer draft with turn T's prompt
+	// text (never auto-submitted).
+	d.seedSessionDraft(nextSession.ID(), draftPrompt)
+
+	// Deliver prior-turn handoff context (if any) into the new session.
+	if slice.Prompt != "" {
+		switch {
+		case nextOMPRPC:
+			if !d.deliverSessionNotice(d.ctx, nextSession, slice.Prompt) {
+				d.log.Warn("branch handoff prompt: omp rpc delivery failed", "session", nextSession.ID())
+			}
+		case d.acpBridge(nextSession.ID()) != nil:
+			if err := d.acpBridge(nextSession.ID()).sendPrompt(d.ctx, slice.Prompt); err != nil {
+				d.log.Warn("branch handoff prompt: acp send failed", "session", nextSession.ID(), "err", err)
+			}
+		case d.codexBridge(nextSession.ID()) != nil:
+			b := d.codexBridge(nextSession.ID())
+			if b.threadID() == "" {
+				go d.deliverCodexOrInitialPrompt(nextSession, b, slice.Prompt)
+			} else if st, _ := d.deliverViaCodexBridgeStatus(d.ctx, nextSession.ID(), slice.Prompt); st != DeliveryAccepted && st != DeliveryUncertain {
+				go d.deliverCodexOrInitialPrompt(nextSession, b, slice.Prompt)
+			}
+		default:
+			go d.deliverInitialPrompt(nextSession, slice.Prompt)
+		}
+	}
+
+	omittedCount := 0
+	if slice.OmittedFrom > 0 && slice.OmittedTo >= slice.OmittedFrom {
+		omittedCount = slice.OmittedTo - slice.OmittedFrom + 1
+	}
+	summary := &protocol.HandoffSummary{
+		FromAgent:       targetMeta.Agent,
+		FromProfile:     targetMeta.Profile,
+		FromModel:       targetMeta.Model,
+		ToAgent:         targetAgent,
+		ToProfile:       targetProfile,
+		ToModel:         nextReq.GetModel(),
+		TotalTurns:      int32(slice.TotalTurns),
+		IncludedTurns:   int32(len(slice.IncludedTurns)),
+		OmittedTurns:    int32(omittedCount),
+		EstimatedTokens: int32(slice.EstimatedTokens),
+		BudgetTokens:    int32(slice.BudgetTokens),
+		McpPointers:     hasMCP && omittedCount > 0,
+	}
+	d.log.Info("session branched from turn",
+		"source", sourceID,
+		"branch", nextSession.ID(),
+		"segment", targetSegIdx,
+		"turn", resolvedTurn,
+		"prior_turns", slice.TotalTurns,
+		"target_agent", targetAgent,
+	)
+	return &protocol.BranchSessionResult{
+		Session:     d.withHead(nextSession.Info()),
+		Handoff:     summary,
+		DraftPrompt: draftPrompt,
+	}, nil
+}
+
+func (d *Daemon) readSegmentSequential(ctx context.Context, project string, seg transcriptSegment, sandboxMode string) (transcript.SequentialSegment, error) {
+	sandboxMode = segmentSandbox(seg, sandboxMode)
+	segProject := cmp.Or(seg.Project, project)
+	segInfo := &protocol.SessionInfo{
+		Agent:          seg.Agent,
+		AgentProtocol:  seg.AgentProtocol,
+		Profile:        seg.Profile,
+		Project:        segProject,
+		ConversationId: seg.ConversationID,
+	}
+	isOMPRPC := seg.AgentProtocol == agentspec.ProtocolOMPRPC
+	if isOMPRPC && seg.OMPLeafKnown && seg.OMPLeaf == "" {
+		return transcript.SequentialSegment{}, nil
+	}
+	readPath := func(path string) (transcript.SequentialSegment, error) {
+		if isOMPRPC {
+			msgs, err := transcript.ReadFullOMPBranchSequential(segInfo, path, seg.OMPLeaf)
+			return transcript.SequentialSegment{Messages: msgs}, err
+		}
+		return transcript.ReadFullSequential(segInfo, path)
+	}
+	if seg.TranscriptPath != "" {
+		if out, err := readPath(seg.TranscriptPath); err == nil {
+			return out, nil
+		}
+	}
+	if seg.ConversationID != "" {
+		env := d.savedTranscriptEnv(savedSession{
+			Info:           segInfo,
+			Request:        &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
+			TranscriptPath: seg.TranscriptPath,
+			ACPSessionID:   seg.ACPSessionID,
+			Sandbox:        sandboxMode,
+		})
+		path, err := transcript.Locate(ctx, segInfo, env)
+		if err != nil {
+			return transcript.SequentialSegment{}, err
+		}
+		if path != "" {
+			return readPath(path)
+		}
+	}
+	return transcript.SequentialSegment{}, errors.New("segment transcript not found")
+}
+
+func (d *Daemon) readCurrentSequential(
+	ctx context.Context,
+	sessionID string,
+	info *protocol.SessionInfo,
+	live *session.Session,
+	hasLive bool,
+	saved savedSession,
+	hasSaved bool,
+) (transcript.SequentialSegment, error) {
+	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || (hasSaved && saved.isOMPRPC())
+	var (
+		ompLeaf      string
+		ompLeafKnown bool
+	)
+	if isOMPRPC && hasLive && info.GetState() == protocol.StateRunning {
+		if leaf, ok, err := d.liveOMPRPCLeaf(ctx, cmp.Or(sessionID, info.GetId())); err == nil && ok {
+			ompLeaf, ompLeafKnown = leaf, true
+		}
+	}
+	if isOMPRPC && ompLeafKnown && ompLeaf == "" {
+		return transcript.SequentialSegment{}, nil
+	}
+	path := ""
+	if hasLive {
+		path = live.TranscriptPath()
+	}
+	if path == "" && hasSaved {
+		path = saved.TranscriptPath
+	}
+	if path == "" && info.GetConversationId() != "" {
+		var env map[string]string
+		if hasLive {
+			env = live.TranscriptEnv()
+		} else if hasSaved {
+			env = d.savedTranscriptEnv(saved)
+		}
+		if located, err := transcript.Locate(ctx, info, env); err == nil && located != "" {
+			path = located
+		}
+	}
+	if path == "" {
+		return transcript.SequentialSegment{}, errors.New("source session transcript not found")
+	}
+	if isOMPRPC {
+		msgs, err := transcript.ReadFullOMPBranchSequential(info, path, ompLeaf)
+		return transcript.SequentialSegment{Messages: msgs}, err
+	}
+	return transcript.ReadFullSequential(info, path)
+}
+
 func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSessionAgent) (*protocol.SwitchSessionAgentResult, error) {
 	sessionID := strings.TrimSpace(req.GetSessionId())
 	if sessionID == "" {
