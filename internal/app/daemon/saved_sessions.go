@@ -1602,6 +1602,9 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 				return "", "", err
 			}
 		}
+		if isSwitching(ctx) {
+			return "", "", nil
+		}
 		return conversationID, transcriptPath, nil
 	}
 	// The launch has not started: the daemon's environment with its overrides.

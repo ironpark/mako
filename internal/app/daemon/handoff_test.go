@@ -504,7 +504,8 @@ func TestSwitchSessionAgentPriorSegmentsCacheAndTruncated(t *testing.T) {
 		t.Fatalf("expected 3 archived + 1 divider + 1 current = 5 messages, got %d", len(first.GetMessages()))
 	}
 	div := first.GetMessages()[3]
-	if div.GetRole() != "handoff" || div.GetResult() != `{"turns":3,"tokens":420}` || !strings.Contains(div.GetText(), "Switched from claude to codex") {
+	wantResult := fmt.Sprintf(`{"segment":0,"conversation_id":%q,"turns":3,"tokens":420}`, convID)
+	if div.GetRole() != "handoff" || div.GetResult() != wantResult || !strings.Contains(div.GetText(), "Switched from claude to codex") {
 		t.Fatalf("unexpected handoff divider: role=%q text=%q result=%q", div.GetRole(), div.GetText(), div.GetResult())
 	}
 

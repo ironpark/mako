@@ -2,6 +2,8 @@ package transcript
 
 import (
 	"cmp"
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"slices"
@@ -30,6 +32,17 @@ const (
 	maxHandoffLogRead  = 16 << 20
 	maxHandoffHeadRead = 128 << 10
 	maxHandoffMessages = 4000
+
+	// MaxBranchDraftBytes caps raw un-truncated user turn prompt text preserved
+	// during sequential branch scans so prompts > maxText (32 KiB) up to
+	// hostDraftMax (64 KiB) hash and seed without "\n…" truncation.
+	MaxBranchDraftBytes = 64 << 10
+
+	// maxBranchStreamMessages and maxBranchStreamBytes bound in-memory message
+	// retention during sequential branch streaming while still counting exact
+	// 0-based user turn ordinals from byte 0.
+	maxBranchStreamMessages = maxHandoffMessages * 2
+	maxBranchStreamBytes    = maxHandoffLogRead
 )
 
 // NormalizeHandoffBudget clamps a requested token budget into the supported
@@ -114,6 +127,27 @@ func ReadAllBound(info *protocol.SessionInfo, path string) (msgs []*protocol.Cha
 	return readAllLog(path, a)
 }
 
+// BranchAnchor identifies the target user turn to branch from inside one
+// conversation segment. At least one of MessageID or PromptSHA256 must be set.
+type BranchAnchor struct {
+	HasUserTurn  bool   // true when UserTurn is an exact 0-based user turn ordinal
+	UserTurn     int    // 0-based user turn ordinal in the target segment
+	MessageID    string // optional expected ChatMessage.Id
+	PromptSHA256 string // optional expected protocol.PromptSHA256 hex digest (lowercase)
+}
+
+var (
+	// ErrBranchAnchorNotFound indicates the requested user turn index or anchor
+	// was not found in the transcript segment.
+	ErrBranchAnchorNotFound = errors.New("target turn anchor not found in transcript")
+	// ErrBranchAnchorMismatch indicates the user turn at UserTurn did not match
+	// MessageID or PromptSHA256.
+	ErrBranchAnchorMismatch = errors.New("target turn anchor does not match current transcript")
+	// ErrBranchAnchorAmbiguous indicates more than one user turn matched when
+	// HasUserTurn is false.
+	ErrBranchAnchorAmbiguous = errors.New("target turn anchor is ambiguous")
+)
+
 // GoalAtCutoff captures the folded goal state strictly before a user turn or
 // at the end of a segment. HasEvent is true once at least one goal event has
 // been observed in the segment (distinguishing "no goal events seen" from
@@ -123,21 +157,333 @@ type GoalAtCutoff struct {
 	ActiveText string
 }
 
-// SequentialSegment holds the complete, un-elided message sequence of one
-// verified conversation log together with exact per-user-turn goal cutoffs.
+// SequentialSegment holds the sequentially-scanned message sequence of one
+// verified conversation log. When scanned with a non-nil BranchAnchor,
+// Messages, FinalGoal, and PriorModel contain ONLY records strictly BEFORE
+// the selected user turn T's record (zero post-T messages, tool results,
+// goals, or model changes).
 type SequentialSegment struct {
 	Messages       []*protocol.ChatMessage
-	GoalBeforeUser []GoalAtCutoff // indexed by 0-based user turn ordinal T
-	FinalGoal      GoalAtCutoff   // folded goal state at EOF of this segment
+	FinalGoal      GoalAtCutoff // folded goal state at EOF (anchor == nil) or strictly before turn T (anchor != nil)
+	PriorModel     string       // last observed model strictly before cutoff (or EOF when anchor == nil)
+	ResolvedTurn   int          // 0-based user turn ordinal T (when anchor != nil)
+	DraftPrompt    string       // raw un-truncated user prompt text for turn T, capped at MaxBranchDraftBytes
+	TotalUserTurns int          // exact sequential count of user turns strictly before cutoff (or total when anchor == nil)
+	Truncated      bool         // true if in-memory pre-cutoff messages were compacted to stay bounded
 }
 
-// ReadFullSequential reads the entire verified conversation log at path from
-// byte 0 to EOF WITHOUT head+tail eliding or message-count trimming, merging
-// tool outputs onto their calls. When the driver implements agent.LogGoals, it
-// also folds goal events sequentially and snapshots the active goal strictly
-// BEFORE each user turn so branching at turn T never leaks goals set on or
-// after turn T.
-func ReadFullSequential(info *protocol.SessionInfo, path string) (SequentialSegment, error) {
+func clipDisplayText(s string) string {
+	if len(s) > maxText {
+		return trimUTF8(s, maxText) + "\n…"
+	}
+	return s
+}
+
+func clipRawDraft(s string) string {
+	if len(s) > MaxBranchDraftBytes {
+		return trimUTF8(s, MaxBranchDraftBytes)
+	}
+	return s
+}
+
+func promptMatchesSHA(rawFull, displayText, wantSHA string) bool {
+	if protocol.PromptSHA256(rawFull) == wantSHA {
+		return true
+	}
+	if displayText != rawFull && protocol.PromptSHA256(displayText) == wantSHA {
+		return true
+	}
+	return false
+}
+
+func anchorMatches(anchor *BranchAnchor, msgID, rawFull, displayText string) bool {
+	if anchor == nil || (anchor.MessageID == "" && anchor.PromptSHA256 == "") {
+		return false
+	}
+	if anchor.MessageID != "" && msgID != anchor.MessageID {
+		return false
+	}
+	if anchor.PromptSHA256 != "" && !promptMatchesSHA(rawFull, displayText, anchor.PromptSHA256) {
+		return false
+	}
+	return true
+}
+
+func approxMsgBytes(m *protocol.ChatMessage) int {
+	if m == nil {
+		return 0
+	}
+	return len(m.GetText()) + len(m.GetResult()) + len(m.GetDetail()) + len(m.GetTool()) + len(m.GetId()) + 64
+}
+
+// branchFold streams decoded transcript records sequentially, resolving an
+// optional BranchAnchor while guaranteeing that ZERO messages, tool results,
+// goal events, or model updates at or after user turn T's record can ever be
+// folded into pre-cutoff state.
+type branchFold struct {
+	tools  agent.Tools
+	goals  agent.LogGoals
+	usage  agent.Usage
+	convID string
+	anchor *BranchAnchor
+
+	messages      []*protocol.ChatMessage
+	retainedBytes int
+	truncated     bool
+	calls         map[string]*protocol.ChatMessage
+	tracker       goalTracker
+	sawGoalEvent  bool
+	usageTotals   protocol.Usage
+	userTurns     int
+
+	matched      bool
+	matchCount   int
+	resolvedTurn int
+	draftPrompt  string
+	frozenGoal   GoalAtCutoff
+	frozenModel  string
+	frozenTurns  int
+	stop         bool
+	err          error
+}
+
+func newBranchFold(a agent.Logs, convID string, anchor *BranchAnchor) *branchFold {
+	var norm *BranchAnchor
+	if anchor != nil {
+		cp := *anchor
+		cp.MessageID = strings.TrimSpace(cp.MessageID)
+		cp.PromptSHA256 = strings.ToLower(strings.TrimSpace(cp.PromptSHA256))
+		norm = &cp
+	}
+	f := &branchFold{
+		convID: convID,
+		anchor: norm,
+		calls:  map[string]*protocol.ChatMessage{},
+	}
+	if a != nil {
+		f.tools, _ = a.(agent.Tools)
+		f.goals, _ = a.(agent.LogGoals)
+		f.usage = a.NewUsage()
+	}
+	if norm != nil {
+		if norm.MessageID == "" && norm.PromptSHA256 == "" {
+			f.stop = true
+			f.err = ErrBranchAnchorNotFound
+		} else if norm.HasUserTurn && norm.UserTurn < 0 {
+			f.stop = true
+			f.err = ErrBranchAnchorNotFound
+		}
+	}
+	return f
+}
+
+func (f *branchFold) snapshotGoal() GoalAtCutoff {
+	if !f.sawGoalEvent {
+		return GoalAtCutoff{}
+	}
+	if g := f.tracker.snapshot(); g.Active() {
+		return GoalAtCutoff{HasEvent: true, ActiveText: g.GetText()}
+	}
+	return GoalAtCutoff{HasEvent: true}
+}
+
+func (f *branchFold) freezeCutoff(turnIdx int, rawFull string) {
+	f.matched = true
+	f.matchCount = 1
+	f.resolvedTurn = turnIdx
+	f.draftPrompt = clipRawDraft(rawFull)
+	f.frozenGoal = f.snapshotGoal()
+	f.frozenModel = f.usageTotals.GetModel()
+	f.frozenTurns = f.userTurns
+	f.calls = nil
+}
+
+func (f *branchFold) compact() {
+	if len(f.messages) > maxBranchStreamMessages {
+		f.messages, _ = trimHandoffMessages(f.messages, maxHandoffMessages)
+		f.truncated = true
+	}
+	f.retainedBytes = 0
+	for _, m := range f.messages {
+		f.retainedBytes += approxMsgBytes(m)
+	}
+	targetBytes := maxBranchStreamBytes / 2
+	for f.retainedBytes > maxBranchStreamBytes && len(f.messages) > 2 {
+		nextCap := max(len(f.messages)/2, 2)
+		f.messages, _ = trimHandoffMessages(f.messages, nextCap)
+		f.truncated = true
+		f.retainedBytes = 0
+		for _, m := range f.messages {
+			f.retainedBytes += approxMsgBytes(m)
+		}
+		if f.retainedBytes <= targetBytes {
+			break
+		}
+	}
+	f.calls = map[string]*protocol.ChatMessage{}
+	for _, m := range f.messages {
+		if m != nil && m.GetRole() == "tool" && !m.GetOutput() && m.GetId() != "" {
+			f.calls[m.GetId()] = m
+		}
+	}
+}
+
+func (f *branchFold) takeRecord(line []byte, decoded []*protocol.ChatMessage) {
+	if f.stop {
+		return
+	}
+	if f.anchor != nil && f.matched {
+		// Pre-cutoff state is frozen; scan subsequent user turns ONLY for
+		// ambiguity detection when HasUserTurn is false.
+		for _, m := range decoded {
+			if m == nil || m.GetRole() != "user" {
+				continue
+			}
+			rawFull := m.GetText()
+			if anchorMatches(f.anchor, m.GetId(), rawFull, clipDisplayText(rawFull)) {
+				f.matchCount++
+				f.stop = true
+				f.err = fmt.Errorf("%w (%d matching turns); load full history to disambiguate", ErrBranchAnchorAmbiguous, f.matchCount)
+				return
+			}
+		}
+		return
+	}
+	if f.anchor != nil {
+		// Check whether this record contains the target user turn BEFORE folding
+		// any message, tool result, goal, or usage from this record so nothing at
+		// or after turn T's record position can leak into turns < T.
+		u := f.userTurns
+		for i, m := range decoded {
+			if m == nil || m.GetRole() != "user" {
+				continue
+			}
+			rawFull := m.GetText()
+			displayText := clipDisplayText(rawFull)
+			if f.anchor.HasUserTurn {
+				if u == f.anchor.UserTurn {
+					if !anchorMatches(f.anchor, m.GetId(), rawFull, displayText) {
+						f.stop = true
+						f.err = ErrBranchAnchorMismatch
+						return
+					}
+					f.freezeCutoff(u, rawFull)
+					f.stop = true
+					return
+				}
+			} else if anchorMatches(f.anchor, m.GetId(), rawFull, displayText) {
+				f.freezeCutoff(u, rawFull)
+				for _, rem := range decoded[i+1:] {
+					if rem == nil || rem.GetRole() != "user" {
+						continue
+					}
+					rFull := rem.GetText()
+					if anchorMatches(f.anchor, rem.GetId(), rFull, clipDisplayText(rFull)) {
+						f.matchCount++
+						f.stop = true
+						f.err = fmt.Errorf("%w (%d matching turns); load full history to disambiguate", ErrBranchAnchorAmbiguous, f.matchCount)
+						return
+					}
+				}
+				return
+			}
+			u++
+		}
+	}
+
+	for _, m := range decoded {
+		if m == nil {
+			continue
+		}
+		if m.GetRole() == "user" {
+			f.userTurns++
+		}
+		m.Text = clipDisplayText(m.Text)
+		m.Result = clipDisplayText(m.Result)
+		if m.GetRole() == "tool" && m.GetOutput() && m.GetId() != "" {
+			if call, ok := f.calls[m.GetId()]; ok {
+				oldBytes := approxMsgBytes(call)
+				call.Result, call.Error, call.ExitCode, call.Pending = m.GetText(), m.GetError(), m.ExitCode, false
+				call.Detail = cmp.Or(call.GetDetail(), m.GetDetail())
+				if f.tools != nil {
+					res, exit := f.tools.Output(call.GetKind(), call.GetResult())
+					call.Result = clipDisplayText(res)
+					if exit >= 0 {
+						ec := int32(exit)
+						call.ExitCode = &ec
+					}
+				}
+				f.retainedBytes += approxMsgBytes(call) - oldBytes
+				if f.retainedBytes > maxBranchStreamBytes {
+					f.compact()
+				}
+				continue
+			}
+		}
+		if m.GetRole() == "tool" && !m.GetOutput() && m.GetId() != "" {
+			f.calls[m.GetId()] = m
+			m.Pending = m.GetResult() == ""
+		}
+		f.messages = append(f.messages, m)
+		f.retainedBytes += approxMsgBytes(m)
+		if len(f.messages) > maxBranchStreamMessages || f.retainedBytes > maxBranchStreamBytes {
+			f.compact()
+		}
+	}
+
+	if f.goals != nil && len(line) > 0 {
+		if ev, ok := f.goals.GoalEvent(line); ok {
+			if ev.SessionID == "" {
+				ev.SessionID = f.convID
+			}
+			f.tracker.take(ev, f.convID)
+			if f.tracker.snapshot() != nil {
+				f.sawGoalEvent = true
+			}
+		}
+	}
+	if f.usage != nil && len(line) > 0 {
+		f.usage.Count(line, &f.usageTotals)
+	}
+}
+
+func (f *branchFold) finish() (SequentialSegment, error) {
+	if f.err != nil {
+		return SequentialSegment{}, f.err
+	}
+	if f.anchor != nil {
+		if !f.matched {
+			return SequentialSegment{}, ErrBranchAnchorNotFound
+		}
+		return SequentialSegment{
+			Messages:       f.messages,
+			FinalGoal:      f.frozenGoal,
+			PriorModel:     f.frozenModel,
+			ResolvedTurn:   f.resolvedTurn,
+			DraftPrompt:    f.draftPrompt,
+			TotalUserTurns: f.frozenTurns,
+			Truncated:      f.truncated,
+		}, nil
+	}
+	return SequentialSegment{
+		Messages:       f.messages,
+		FinalGoal:      f.snapshotGoal(),
+		PriorModel:     f.usageTotals.GetModel(),
+		TotalUserTurns: f.userTurns,
+		Truncated:      f.truncated,
+	}, nil
+}
+
+// ReadFullSequential streams the verified conversation log at path sequentially
+// from byte 0 without head+tail byte eliding, honoring ctx cancellation. When
+// anchor is non-nil, folding of messages, tool results, goals, and model usage
+// stops strictly BEFORE the selected user turn T's record so zero post-cutoff
+// state can leak into turns < T, while preserving raw un-truncated user turn
+// text (up to MaxBranchDraftBytes) for anchor hashing and draft seeding.
+func ReadFullSequential(ctx context.Context, info *protocol.SessionInfo, path string, anchor *BranchAnchor) (SequentialSegment, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return SequentialSegment{}, ctx.Err()
+	}
 	a, ok := logsFor(info.GetAgent(), path)
 	if err := verify(a, ok, info, path); err != nil {
 		return SequentialSegment{}, err
@@ -152,31 +498,19 @@ func ReadFullSequential(info *protocol.SessionInfo, path string) (SequentialSegm
 	defer f.Close()
 
 	dec := a.NewDecoder()
-	tools, _ := a.(agent.Tools)
-	goals, hasGoals := a.(agent.LogGoals)
-	convID := info.GetConversationId()
-	var tracker goalTracker
-	var sawGoalEvent bool
-	snapshotGoal := func() GoalAtCutoff {
-		if !sawGoalEvent {
-			return GoalAtCutoff{}
-		}
-		if g := tracker.snapshot(); g.Active() {
-			return GoalAtCutoff{HasEvent: true, ActiveText: g.GetText()}
-		}
-		return GoalAtCutoff{HasEvent: true}
+	fold := newBranchFold(a, info.GetConversationId(), anchor)
+	if fold.stop {
+		return fold.finish()
 	}
 
 	reader := agent.BorrowReader(f)
 	var long []byte
 	defer func() { agent.GiveBack(reader, long) }()
 
-	var (
-		messages       []*protocol.ChatMessage
-		goalBeforeUser []GoalAtCutoff
-		calls          = map[string]int{}
-	)
 	for {
+		if ctx != nil && ctx.Err() != nil {
+			return SequentialSegment{}, ctx.Err()
+		}
 		line, err := agent.ReadRecord(reader, &long)
 		if err == io.EOF {
 			break
@@ -184,57 +518,12 @@ func ReadFullSequential(info *protocol.SessionInfo, path string) (SequentialSegm
 		if err != nil {
 			return SequentialSegment{}, err
 		}
-		// Snapshot the goal state BEFORE any goal event on this line is folded
-		// so a `/goal ...` user turn at index T sees only goals from 0..T-1.
-		preLineGoal := snapshotGoal()
-		for _, m := range dec.Line(line) {
-			if m.GetRole() == "user" {
-				goalBeforeUser = append(goalBeforeUser, preLineGoal)
-			}
-			for _, s := range []*string{&m.Text, &m.Result} {
-				if len(*s) > maxText {
-					*s = trimUTF8(*s, maxText) + "\n…"
-				}
-			}
-			if m.GetRole() == "tool" && m.GetOutput() && m.GetId() != "" {
-				if i, ok := calls[m.GetId()]; ok && i < len(messages) {
-					call := messages[i]
-					call.Result, call.Error, call.ExitCode, call.Pending = m.GetText(), m.GetError(), m.ExitCode, false
-					call.Detail = cmp.Or(call.GetDetail(), m.GetDetail())
-					if tools != nil {
-						res, exit := tools.Output(call.GetKind(), call.GetResult())
-						call.Result = res
-						if exit >= 0 {
-							ec := int32(exit)
-							call.ExitCode = &ec
-						}
-					}
-					continue
-				}
-			}
-			if m.GetRole() == "tool" && !m.GetOutput() && m.GetId() != "" {
-				calls[m.GetId()] = len(messages)
-				m.Pending = m.GetResult() == ""
-			}
-			messages = append(messages, m)
-		}
-		if hasGoals {
-			if ev, ok := goals.GoalEvent(line); ok {
-				if ev.SessionID == "" {
-					ev.SessionID = convID
-				}
-				tracker.take(ev, convID)
-				if tracker.snapshot() != nil {
-					sawGoalEvent = true
-				}
-			}
+		fold.takeRecord(line, dec.Line(line))
+		if fold.stop {
+			break
 		}
 	}
-	return SequentialSegment{
-		Messages:       messages,
-		GoalBeforeUser: goalBeforeUser,
-		FinalGoal:      snapshotGoal(),
-	}, nil
+	return fold.finish()
 }
 
 func readAllLog(path string, a agent.Logs) ([]*protocol.ChatMessage, bool, error) {
