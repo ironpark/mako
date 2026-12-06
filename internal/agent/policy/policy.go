@@ -5,6 +5,7 @@ package policy
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -166,6 +167,49 @@ func (r Rule) Normalized() Rule {
 	return r
 }
 
+const maxRuleParseCacheEntries = 64
+
+type ruleParseCache struct {
+	mu      sync.RWMutex
+	entries map[[32]byte][]Rule
+}
+
+func (c *ruleParseCache) get(sum [32]byte) ([]Rule, bool) {
+	c.mu.RLock()
+	rules, ok := c.entries[sum]
+	c.mu.RUnlock()
+	if !ok {
+		return nil, false
+	}
+	return cloneRules(rules), true
+}
+
+func (c *ruleParseCache) put(sum [32]byte, rules []Rule) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil || len(c.entries) >= maxRuleParseCacheEntries {
+		c.entries = make(map[[32]byte][]Rule, 8)
+	}
+	c.entries[sum] = cloneRules(rules)
+}
+
+func cloneRules(rules []Rule) []Rule {
+	if len(rules) == 0 {
+		return nil
+	}
+	out := make([]Rule, len(rules))
+	for i, r := range rules {
+		r.Agents = slices.Clone(r.Agents)
+		out[i] = r
+	}
+	return out
+}
+
+var (
+	globalRuleCache  ruleParseCache
+	projectRuleCache ruleParseCache
+)
+
 // LoadRules reads global permission policy rules from configDir/policies.json.
 func LoadRules(configDir string) ([]Rule, error) {
 	if strings.TrimSpace(configDir) == "" {
@@ -179,12 +223,23 @@ func LoadRules(configDir string) ([]Rule, error) {
 	if err != nil {
 		return nil, fmt.Errorf("policy: read %s: %w", path, err)
 	}
+	sum := sha256.Sum256(data)
+	if cached, ok := globalRuleCache.get(sum); ok {
+		return cached, nil
+	}
 	var list []Rule
 	if err := json.Unmarshal(data, &list); err != nil {
 		return nil, fmt.Errorf("policy: read %s: %w", path, err)
 	}
+	allHaveID := true
 	for i := range list {
+		if strings.TrimSpace(list[i].ID) == "" {
+			allHaveID = false
+		}
 		list[i] = list[i].Normalized()
+	}
+	if allHaveID {
+		globalRuleCache.put(sum, list)
 	}
 	return list, nil
 }
@@ -246,22 +301,38 @@ func LoadProjectDenyRules(projectDir string) ([]Rule, error) {
 			errs = append(errs, fmt.Errorf("policy: read %s: %w", path, err))
 			continue
 		}
+		sum := sha256.Sum256(data)
+		if cached, ok := projectRuleCache.get(sum); ok {
+			out = append(out, cached...)
+			continue
+		}
 		var doc projectPolicyDoc
 		if _, err := toml.Decode(string(data), &doc); err != nil {
 			errs = append(errs, fmt.Errorf("policy: read %s: %w", path, err))
 			continue
 		}
+		var parsed []Rule
+		fileHadErr := false
+		allHaveID := true
 		for i, r := range doc.Rules {
+			if strings.TrimSpace(r.ID) == "" {
+				allHaveID = false
+			}
 			r = r.Normalized()
 			if r.Action == ActionAllow {
 				continue
 			}
 			if err := r.Validate(); err != nil {
+				fileHadErr = true
 				errs = append(errs, fmt.Errorf("policy: rule %d of %s: %w", i+1, path, err))
 				continue
 			}
-			out = append(out, r)
+			parsed = append(parsed, r)
 		}
+		if !fileHadErr && allHaveID {
+			projectRuleCache.put(sum, parsed)
+		}
+		out = append(out, parsed...)
 	}
 	return out, errors.Join(errs...)
 }

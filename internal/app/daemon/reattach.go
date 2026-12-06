@@ -481,21 +481,24 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 	id := m.SessionID
 	d.hookTokens.restore(id, hookTokenFile(run, id))
 	d.liveTokens.restore(id, liveTokenFile(run, id))
+	releaseLease := d.mcpLeases.restoreSession(run, id, launch.Command)
 	raw, err := os.ReadFile(agentTokenFile(run, id))
 	if err != nil || len(raw) == 0 {
-		return func() {}
+		return releaseLease
 	}
 	release := d.projectAgents.registerPeer(d.ctx, id, e.ParentID, e.ParentNodeID, string(raw))
+	both := func() { release(); releaseLease() }
 	if len(launch.Command) == 0 {
-		return release
+		return both
 	}
 	driver, _ := agentreg.ByProgram(launch.Command[0])
 	takes, ok := driver.Driver.(agent.Servers)
 	if !ok {
-		return release
+		return both
 	}
 	shared, ok := takes.(agent.SharedMCPConfig)
 	perSession := !ok || !shared.SharesMCPConfig()
+	leased, isLeased := takes.(agent.LeasedMCPConfig)
 	d.projectAgents.setRefresh(id, func(ctx context.Context, info *protocol.SessionInfo) {
 		a, _ := agentspec.Lookup(info.GetAgent(), d.agents())
 		next := d.resolveExternalServers(ctx, profileContextServers(a, info.GetProfile()))
@@ -503,9 +506,14 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 			next = append(next, agent.Server{ID: agentMCPName, Command: d.hookBinary, Args: []string{agentMCPArg, filepath.Join(run, "agents.sock")}, Env: map[string]string{"MAKO_SESSION": id}})
 		}
 		next = d.withSecretShims(next, id, perSession)
-		_, _ = takes.WithServers(&agent.Launch{Command: []string{launch.Command[0]}, Env: maps.Clone(m.TranscriptEnv)}, next, run, id)
+		refreshLaunch := &agent.Launch{Command: []string{launch.Command[0]}, Env: maps.Clone(m.TranscriptEnv)}
+		if isLeased {
+			_ = d.mcpLeases.replaceOnRefresh(leased, run, id, info.GetAgent(), refreshLaunch, next)
+			return
+		}
+		_, _ = takes.WithServers(refreshLaunch, next, run, id)
 	})
-	return release
+	return both
 }
 
 // closeUnattachedCores retries a quarantined session on an explicit close.

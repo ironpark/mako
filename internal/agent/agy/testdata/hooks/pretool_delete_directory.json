@@ -1,0 +1,22 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/6b8e7218-3022-4eae-aba2-17076adf2059",
+  "conversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "cwd": "/workspace/project/sub",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Delete directory",
+  "modelName": "gemini-4-hydrogen-low",
+  "rootConversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "stepIdx": 11,
+  "toolCall": {
+    "args": {
+      "DirectoryPathUri": "file:///workspace/project/secrets",
+      "Force": true
+    },
+    "id": "call_del_01",
+    "name": "delete_directory"
+  },
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/6b8e7218-3022-4eae-aba2-17076adf2059/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/workspace/project"
+  ]
+}

@@ -16,10 +16,14 @@ type Agent struct {
 }
 
 var (
-	_ agent.SignInDiagnoser  = (*Agent)(nil)
-	_ agent.SharedMCPConfig  = (*Agent)(nil)
-	_ agent.SidecarInstaller = (*Agent)(nil)
-	_ agent.YoloArgsDetector = (*Agent)(nil)
+	_ agent.SignInDiagnoser        = (*Agent)(nil)
+	_ agent.SharedMCPConfig        = (*Agent)(nil)
+	_ agent.LeasedMCPConfig        = (*Agent)(nil)
+	_ agent.SidecarInstaller       = (*Agent)(nil)
+	_ agent.YoloArgsDetector       = (*Agent)(nil)
+	_ agent.PreToolHooks           = (*Agent)(nil)
+	_ agent.LogAuthErrors          = (*Agent)(nil)
+	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 )
 
 // New is the agy driver. agy picks a new conversation's ID itself.

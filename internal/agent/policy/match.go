@@ -18,9 +18,14 @@ type Call struct {
 	// Input is the call's arguments, whole: in the form protocol gives
 	// Kind, or as the agent wrote them for a call of no kind.
 	Input map[string]any
-	// Dir is the directory the call's relative paths are of, its
-	// session's project; "" for none known.
+	// Dir is the session's trusted project root; canonical allow/deny paths
+	// are relativized against Dir. "" for none known.
 	Dir string
+	// WorkDir is the call's execution working directory (such as a hook
+	// payload's cwd) when it differs from Dir. Relative paths in Input are
+	// resolved against WorkDir (falling back to Dir), while canonical forms
+	// remain relativized against Dir.
+	WorkDir string
 }
 
 // toolKinds are the kinds of call a rule's tool names, whatever each agent
@@ -108,7 +113,7 @@ func patternMatches(r Rule, s subjects) bool {
 // every string its arguments hold.
 func readCall(call Call) subjects {
 	in := call.Input
-	pl := newPlaces(call.Dir)
+	pl := newPlaces(call.Dir, call.WorkDir)
 	var s subjects
 	both := func(v ...string) {
 		v = present(v...)
@@ -150,6 +155,9 @@ func readCall(call Call) subjects {
 		}
 	case protocol.ToolEdit, protocol.ToolMultiEdit, protocol.ToolWrite, protocol.ToolRead:
 		path(str(in, "path"))
+		for _, p := range strSlice(in, "paths") {
+			path(p)
+		}
 	case protocol.ToolSearch:
 		// A search reads the files under its path, the project without one,
 		// that its glob, or its pattern for a search by name, picks.
@@ -189,18 +197,25 @@ func readCall(call Call) subjects {
 
 // places places the paths a call names against its directory.
 type places struct {
-	dirs []string // the directory, and the one its links resolve to
+	dirs    []string // the project root, and the one its links resolve to
+	workDir string   // base directory for relative paths (WorkDir or Dir)
 }
 
-func newPlaces(dir string) places {
+func newPlaces(dir, workDir string) places {
 	dir = strings.TrimSpace(dir)
-	if dir == "" {
-		return places{}
+	workDir = strings.TrimSpace(workDir)
+	var pl places
+	if dir != "" {
+		dir = filepath.Clean(dir)
+		pl.dirs = []string{dir}
+		if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
+			pl.dirs = append(pl.dirs, real)
+		}
 	}
-	dir = filepath.Clean(dir)
-	pl := places{dirs: []string{dir}}
-	if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
-		pl.dirs = append(pl.dirs, real)
+	if workDir != "" {
+		pl.workDir = filepath.Clean(workDir)
+	} else if len(pl.dirs) > 0 {
+		pl.workDir = pl.dirs[0]
 	}
 	return pl
 }
@@ -216,8 +231,8 @@ func (pl places) forms(p string) (canon, all []string) {
 		return nil, nil
 	}
 	abs := filepath.Clean(filepath.FromSlash(p))
-	if !filepath.IsAbs(abs) && len(pl.dirs) > 0 {
-		abs = filepath.Join(pl.dirs[0], abs)
+	if !filepath.IsAbs(abs) && pl.workDir != "" {
+		abs = filepath.Join(pl.workDir, abs)
 	}
 	canon = []string{pl.rel(abs)}
 	all = []string{canon[0], filepath.ToSlash(abs), p}
@@ -578,6 +593,23 @@ func hunkLines(line string) (old, cur int, ok bool) {
 func str(in map[string]any, key string) string {
 	s, _ := in[key].(string)
 	return s
+}
+
+// strSlice extracts string elements from in[key] when it is []string or []any.
+func strSlice(in map[string]any, key string) []string {
+	switch v := in[key].(type) {
+	case []string:
+		return v
+	case []any:
+		out := make([]string, 0, len(v))
+		for _, elem := range v {
+			if s, ok := elem.(string); ok {
+				out = append(out, s)
+			}
+		}
+		return out
+	}
+	return nil
 }
 
 // present are those of ss that are not blank, trimmed.

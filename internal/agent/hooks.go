@@ -15,6 +15,7 @@ const (
 	// logged at Event.Transcript.
 	Started      EventKind = iota + 1
 	Prompted               // the user gave it a turn
+	PreTool                // it is about to run Event.Tool with Event.Input (synchronous policy gate)
 	ToolDone               // a tool it ran finished
 	Approval               // it asks leave to run Event.Tool with Event.Input
 	Compacting             // it compacts the conversation
@@ -31,7 +32,9 @@ type Event struct {
 	Kind       EventKind
 	SessionID  string
 	AgentID    string
+	Subagent   bool
 	Transcript string
+	Cwd        string
 	Tool       string
 	Input      json.RawMessage
 	// Suggestions are what else than once the agent offers to allow an

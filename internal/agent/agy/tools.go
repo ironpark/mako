@@ -2,6 +2,7 @@ package agy
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
@@ -10,20 +11,39 @@ import (
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// tools are agy's tools.
+// tools are agy's tools (covering both legacy and CORTEX_STEP_TYPE_*-derived names).
 var tools = map[string]string{
 	"run_command":                protocol.ToolShell,
+	"shell_exec":                 protocol.ToolShell,
 	"replace_file_content":       protocol.ToolEdit,
 	"edit_file":                  protocol.ToolEdit,
+	"code_action":                protocol.ToolEdit,
+	"move":                       protocol.ToolEdit,
+	"delete_directory":           protocol.ToolEdit,
 	"multi_replace_file_content": protocol.ToolMultiEdit,
 	"write_to_file":              protocol.ToolWrite, "write_file": protocol.ToolWrite,
 	"view_file": protocol.ToolRead, "read_file": protocol.ToolRead,
-	"grep_search": protocol.ToolSearch, "find_by_name": protocol.ToolSearch, "list_dir": protocol.ToolSearch,
+	"view_file_outline": protocol.ToolRead, "view_code_item": protocol.ToolRead,
+	"grep_search": protocol.ToolSearch, "find_by_name": protocol.ToolSearch,
+	"find": protocol.ToolSearch, "list_dir": protocol.ToolSearch, "list_directory": protocol.ToolSearch,
 	"read_url_content": protocol.ToolFetch,
 	"search_web":       protocol.ToolWebSearch,
 	"invoke_subagent":  protocol.ToolTask,
 	"ask_question":     protocol.ToolQuestion,
 	"update_steps":     protocol.ToolPlan,
+}
+
+// cleanFileURI strips a file:// URI prefix when present so agy proto URI args
+// (e.g. SrcAbsolutePathUri, DirectoryPathUri) match standard path policy rules.
+func cleanFileURI(p string) string {
+	p = strings.TrimSpace(p)
+	if !strings.HasPrefix(strings.ToLower(p), "file://") {
+		return p
+	}
+	if u, err := url.Parse(p); err == nil && u.Path != "" {
+		return u.Path
+	}
+	return strings.TrimPrefix(p, "file://")
 }
 
 // Tool reads a call's arguments as agy's tools write them.
@@ -33,10 +53,52 @@ func (*Agent) Tool(name string, args json.RawMessage) (string, map[string]any) {
 	if kind == "" || in == nil {
 		return kind, nil
 	}
-	path := agent.Str(in, "TargetFile", "AbsolutePath", "Path")
+	path := cleanFileURI(agent.Str(in, "TargetFile", "AbsolutePath", "AbsolutePathUri", "Path", "FilePath"))
+	if name == "code_action" && path == "" {
+		if spec, ok := in["ActionSpec"].(map[string]any); ok {
+			path = cleanFileURI(agent.Str(spec, "TargetFile", "AbsolutePath", "AbsolutePathUri", "Path"))
+		}
+	}
+	switch name {
+	case "move":
+		src := cleanFileURI(agent.Str(in, "SrcAbsolutePathUri", "SourcePath", "SrcPath", "From", "Source", "OldPath"))
+		dst := cleanFileURI(agent.Str(in, "DstAbsolutePathUri", "DestinationPath", "DestPath", "DstPath", "To", "Destination", "NewPath"))
+		var paths []any
+		if src != "" {
+			paths = append(paths, src)
+		}
+		if dst != "" {
+			paths = append(paths, dst)
+		}
+		primary := dst
+		if primary == "" {
+			primary = src
+		}
+		return protocol.ToolEdit, agent.Canon(map[string]any{"path": primary, "paths": paths})
+	case "delete_directory":
+		dir := cleanFileURI(agent.Str(in, "DirectoryPathUri", "DirectoryPath", "TargetDirectory", "AbsolutePath", "Path"))
+		return protocol.ToolEdit, agent.Canon(map[string]any{"path": dir, "old": "__delete__"})
+	case "edit_file":
+		if rawEdits := agent.List(in, "Edits"); len(rawEdits) > 0 {
+			var edits []any
+			for _, e := range rawEdits {
+				if e, ok := e.(map[string]any); ok {
+					edits = append(edits, map[string]any{
+						"old": agent.Str(e, "Target", "TargetContent", "old", "old_string"),
+						"new": agent.Str(e, "Replacement", "ReplacementContent", "new", "new_string"),
+					})
+				}
+			}
+			return protocol.ToolMultiEdit, agent.Canon(map[string]any{"path": path, "edits": edits})
+		}
+	}
 	switch kind {
 	case protocol.ToolShell:
-		return kind, agent.Canon(map[string]any{"command": agent.Str(in, "CommandLine"), "cwd": agent.Str(in, "Cwd"), "description": agent.Str(in, "toolSummary")})
+		return kind, agent.Canon(map[string]any{
+			"command":     agent.Str(in, "CommandLine", "Command", "command"),
+			"cwd":         agent.Str(in, "Cwd", "cwd"),
+			"description": agent.Str(in, "toolSummary"),
+		})
 	case protocol.ToolEdit:
 		return kind, agent.Canon(map[string]any{
 			"path": path,
@@ -71,7 +133,7 @@ func (*Agent) Tool(name string, args json.RawMessage) (string, map[string]any) {
 	case protocol.ToolSearch:
 		return kind, agent.Canon(map[string]any{
 			"pattern": agent.Str(in, "Query", "Pattern"),
-			"path":    agent.Str(in, "SearchPath", "SearchDirectory", "DirectoryPath"),
+			"path":    cleanFileURI(agent.Str(in, "SearchPath", "SearchPathUri", "SearchDirectory", "DirectoryPath", "DirectoryPathUri", "Path")),
 			"glob":    strings.Join(strs(agent.List(in, "Includes")), ","),
 		})
 	case protocol.ToolFetch:

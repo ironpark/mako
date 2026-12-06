@@ -298,7 +298,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		if runCtx.Err() != nil {
 			return nil, runCtx.Err()
 		}
-		if authErr := classifyOneShotAuthError(agentName, stdout.buf.Bytes(), stderr.buf.Bytes()); authErr != nil {
+		if authErr := classifyOneShotAuthError(agentName, launch.Env, stdout.buf.Bytes(), stderr.buf.Bytes()); authErr != nil {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeAuthError,
 				Message: authErr.GetSummary() + ". " + authErr.GetGuidance(),
@@ -319,6 +319,12 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 
 	out, err := prep.Parse(stdout.buf.Bytes(), stderr.buf.Bytes())
 	if err != nil {
+		if authErr := classifyOneShotAuthError(agentName, launch.Env, stdout.buf.Bytes(), stderr.buf.Bytes()); authErr != nil {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeAuthError,
+				Message: authErr.GetSummary() + ". " + authErr.GetGuidance(),
+			}
+		}
 		return nil, fmt.Errorf("%s output parse failed: %w", agentName, err)
 	}
 	return &protocol.AgentPromptResult{Output: out, Format: format}, nil

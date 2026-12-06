@@ -1097,7 +1097,10 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 			return nil, fmt.Errorf("prepare OMP RPC MCP: %w", err)
 		}
 	} else {
-		cleanup = d.withContextServers(ctx, &launch, id, parent)
+		cleanup, err = d.withContextServers(ctx, &launch, id, parent)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if parentNode != "" {
 		d.projectAgents.setParentNode(id, parentNode)
@@ -1605,6 +1608,9 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 			d.log.Warn("hooks: no directory for the agent's files", "err", err)
 		}
 		if !hooks.WithHooks(&launch.Launch, d.hookCommand, status, run) {
+			if err := d.checkHookInstallFailure(req.GetAgent(), req.GetProject(), hooks); err != nil {
+				return "", "", err
+			}
 			d.log.Warn("hooks: could not attach agent hooks; check config file permissions", "agent", req.GetAgent())
 		}
 	}

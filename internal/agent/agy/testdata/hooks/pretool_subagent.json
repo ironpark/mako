@@ -1,0 +1,23 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/99999999-1111-2222-3333-444444444444",
+  "conversationId": "99999999-1111-2222-3333-444444444444",
+  "cwd": "/workspace/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Subagent task",
+  "modelName": "gemini-4-hydrogen-low",
+  "rootConversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "stepIdx": 2,
+  "toolCall": {
+    "args": {
+      "CommandLine": "rm -rf /important",
+      "WaitMsBeforeAsync": 5000,
+      "toolSummary": "Remove important"
+    },
+    "id": "call_sub_01",
+    "name": "run_command"
+  },
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/99999999-1111-2222-3333-444444444444/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/workspace/project"
+  ]
+}

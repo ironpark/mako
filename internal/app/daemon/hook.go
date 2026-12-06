@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -206,6 +207,9 @@ func (d *Daemon) giveHookToken(session string) error {
 // removeHookToken removes session's hook token from memory and disk, if present.
 func (d *Daemon) removeHookToken(session string) {
 	d.hookTokens.delete(session)
+	if d.preToolAudit != nil {
+		d.preToolAudit.DropSession(session)
+	}
 	if d.hookRun != "" && session != "" {
 		_ = os.Remove(hookTokenFile(d.hookRun, session))
 	}
@@ -455,8 +459,28 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	if !ok {
 		return
 	}
+	preTool, hasPreTool := hooks.(agent.PreToolHooks)
 	ev, ok := hooks.Event(msg.Input)
 	if !ok {
+		if hasPreTool {
+			var reply hookReply
+			if isPreToolPayload(msg.Input) {
+				reason := "Blocked by Mako fail-closed policy: malformed tool payload"
+				reply = hookReply{
+					Decision: protocol.DecisionDeny,
+					Message:  reason,
+					Output:   preTool.PreToolFallbackReply(reason),
+				}
+			} else {
+				reply = hookReply{Output: preTool.PreToolPassReply()}
+			}
+			_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+			_ = json.NewEncoder(conn).Encode(reply)
+		}
+		return
+	}
+	if ev.Kind == agent.PreTool {
+		d.servePreToolHook(conn, s, name, preTool, ev)
 		return
 	}
 	if _, hasSubFilter := agentreg.As[agent.SubAgentHooks](name); hasSubFilter && ev.SessionID != "" {
@@ -572,7 +596,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			s.ReportStatus(protocol.AgentIdle, msg.Seq)
 		}
 		if ev.AuthError != nil {
-			s.ReportAuthError(ev.AuthError, msg.Seq)
+			s.ReportAuthError(enrichAuthError(name, s.TranscriptEnv(), ev.AuthError), msg.Seq)
 		}
 		if ended {
 			d.sessionEndHooks(s)
@@ -644,6 +668,149 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		}
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 		_ = json.NewEncoder(conn).Encode(reply)
+	}
+}
+
+// checkHookInstallFailure enforces Fail-Closed session launch for PreToolHooks
+// drivers (such as agy) when active ActionDeny policy rules apply to the
+// session or policy files cannot be read, and WithHooks failed to install hooks.
+func (d *Daemon) checkHookInstallFailure(agentName, project string, hooks agent.Hooks) error {
+	if _, ok := hooks.(agent.PreToolHooks); !ok {
+		return nil
+	}
+	hasDeny, err := policy.HasActiveDenyRules(d.dir, project, agentName)
+	if err != nil {
+		return fmt.Errorf("cannot start %s: failed to install hooks while policy rules could not be read (%v)", agentName, err)
+	}
+	if hasDeny {
+		return fmt.Errorf("cannot start %s: failed to install hooks required by active deny policy", agentName)
+	}
+	return nil
+}
+
+func isPreToolPayload(raw json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || !json.Valid(trimmed) {
+		return true
+	}
+	var h struct {
+		Event      string `json:"hook_event_name"`
+		CamelEvent string `json:"hookEventName"`
+	}
+	if json.Unmarshal(trimmed, &h) != nil {
+		return true
+	}
+	return h.Event == "PreToolUse" || h.CamelEvent == "PreToolUse"
+}
+
+// servePreToolHook synchronously evaluates Mako policy rules for a PreTool
+// hook call and ALWAYS writes an explicit HookReply on conn (never silent EOF)
+// without modifying parent UI state or conversation binding. Policy file
+// discovery is strictly pinned to the session's trusted project root, while
+// ev.Cwd is passed only for subject/relative-path matching.
+func (d *Daemon) servePreToolHook(conn net.Conn, s *session.Session, name string, preTool agent.PreToolHooks, ev agent.Event) {
+	writeReply := func(reply hookReply) {
+		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
+		_ = json.NewEncoder(conn).Encode(reply)
+	}
+	if preTool == nil {
+		writeReply(hookReply{})
+		return
+	}
+	trimmedArgs := bytes.TrimSpace(ev.Input)
+	argsInvalid := len(trimmedArgs) > 0 && !bytes.Equal(trimmedArgs, []byte("null")) && agent.Fields(trimmedArgs) == nil
+	if strings.TrimSpace(ev.Tool) == "" || argsInvalid {
+		reason := "Blocked by Mako fail-closed policy: malformed tool payload"
+		writeReply(hookReply{
+			Decision: protocol.DecisionDeny,
+			Message:  reason,
+			Output:   preTool.PreToolFallbackReply(reason),
+		})
+		return
+	}
+
+	kind, canon := "", agent.Fields(ev.Input)
+	if tools, ok := agentreg.As[agent.Tools](name); ok {
+		var read map[string]any
+		if kind, read = tools.Tool(ev.Tool, ev.Input); read != nil {
+			canon = read
+		}
+	}
+	if kind == protocol.ToolShell && strings.TrimSpace(ev.Cwd) != "" {
+		if canon == nil {
+			canon = map[string]any{}
+		}
+		if cur, _ := canon["cwd"].(string); strings.TrimSpace(cur) == "" {
+			canon["cwd"] = ev.Cwd
+		}
+	}
+
+	project := s.Info().GetProject()
+	call := policy.Call{
+		Agent:   name,
+		Tool:    ev.Tool,
+		Kind:    kind,
+		Input:   canon,
+		Dir:     project,
+		WorkDir: ev.Cwd,
+	}
+	dec, evalErr := policy.Evaluate(d.dir, project, call)
+	verdict := policy.DecidePreTool(dec, evalErr, policy.IsInteractive(kind))
+
+	switch verdict {
+	case policy.VerdictDeny:
+		if err := policy.AppendAudit(d.dir, policy.AuditEntry{
+			Session: s.ID(),
+			Agent:   name,
+			Tool:    ev.Tool,
+			Detail:  agent.Detail(kind, canon),
+			Action:  policy.ActionDeny,
+			RuleID:  dec.Rule.ID,
+			Rule:    dec.Rule.Name,
+		}); err != nil {
+			d.log.Warn("policy: pre-tool deny decision not logged", "session", s.ID(), "err", err)
+		}
+		writeReply(hookReply{
+			Decision: protocol.DecisionDeny,
+			Message:  dec.Reason,
+			Output:   preTool.PreToolReply(protocol.DecisionDeny, dec.Reason),
+		})
+	case policy.VerdictAllow:
+		if logNow, suppressed := d.preToolAudit.Record(s.ID(), dec.Rule.ID, time.Now()); logNow {
+			detail := agent.Detail(kind, canon)
+			if suppressed > 0 {
+				if detail != "" {
+					detail = fmt.Sprintf("%s (+%d coalesced)", detail, suppressed)
+				} else {
+					detail = fmt.Sprintf("+%d coalesced", suppressed)
+				}
+			}
+			if err := policy.AppendAudit(d.dir, policy.AuditEntry{
+				Session: s.ID(),
+				Agent:   name,
+				Tool:    ev.Tool,
+				Detail:  detail,
+				Action:  policy.ActionAllow,
+				RuleID:  dec.Rule.ID,
+				Rule:    dec.Rule.Name,
+			}); err != nil {
+				d.log.Warn("policy: pre-tool allow decision not logged", "session", s.ID(), "err", err)
+			}
+		}
+		writeReply(hookReply{
+			Decision: protocol.DecisionAllow,
+			Output:   preTool.PreToolReply(protocol.DecisionAllow, ""),
+		})
+	case policy.VerdictFallback:
+		d.log.Warn("policy: pre-tool rules unreadable, failing closed", "session", s.ID(), "tool", ev.Tool, "err", evalErr)
+		reason := "Blocked by Mako fail-closed policy: rules could not be evaluated"
+		writeReply(hookReply{
+			Decision: protocol.DecisionDeny,
+			Message:  reason,
+			Output:   preTool.PreToolFallbackReply(reason),
+		})
+	default:
+		writeReply(hookReply{Output: preTool.PreToolPassReply()})
 	}
 }
 

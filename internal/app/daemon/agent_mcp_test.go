@@ -352,7 +352,10 @@ func TestProjectMCPRespectsProfilesAndKeepsExternalServers(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			launch := &agentspec.Launch{Command: []string{"claude"}, ContextServers: tc.picks}
-			cleanup := d.withContextServers(t.Context(), launch, "config-"+tc.name, "")
+			cleanup, err := d.withContextServers(t.Context(), launch, "config-"+tc.name, "")
+			if err != nil {
+				t.Fatal(err)
+			}
 			defer cleanup()
 			if !tc.builtin && !tc.custom {
 				if len(launch.Command) != 1 {

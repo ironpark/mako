@@ -120,6 +120,18 @@ type SharedMCPConfig interface {
 	SharesMCPConfig() bool
 }
 
+// LeasedMCPConfig is implemented by SharedMCPConfig drivers whose shared MCP
+// config file is managed via per-session daemon leases so entries are written
+// on launch/refresh, checked for cross-session conflicts before spawning,
+// restored across daemon reattach, and removed on session exit only when
+// untouched by the user.
+type LeasedMCPConfig interface {
+	SharedMCPConfig
+	MCPConfigPath(env map[string]string) (string, error)
+	FormatMCPServers(l *Launch, servers []Server) (entries map[string]json.RawMessage, hasLoopbackHTTP bool, err error)
+	ApplyMCPConfigDiff(path string, upsert map[string]json.RawMessage, removeIfHashMatches map[string]string) error
+}
+
 // SidecarInstaller is an optional capability for drivers whose runtime
 // supervises a managed sidecar process alongside unsandboxed agent sessions.
 type SidecarInstaller interface {
@@ -145,6 +157,19 @@ type Hooks interface {
 	// Reply is what the hook answers an approval with: decision is
 	// protocol's allow or deny, and message why it denies.
 	Reply(decision, message string) []byte
+}
+
+// PreToolHooks is an optional capability for Hooks drivers that gate tool
+// executions synchronously via a pre-tool hook (such as agy's PreToolUse).
+type PreToolHooks interface {
+	// PreToolReply formats a PreTool policy verdict as hook stdout bytes.
+	PreToolReply(decision, reason string) []byte
+	// PreToolPassReply returns the non-interfering pass-through stdout bytes
+	// when no policy rule matched or the tool is interactive.
+	PreToolPassReply() []byte
+	// PreToolFallbackReply returns the fail-closed stdout bytes when policy
+	// evaluation cannot safely complete (unreadable rules or malformed payload).
+	PreToolFallbackReply(reason string) []byte
 }
 
 // HookGate is an agent not every version of which takes hooks.

@@ -2,6 +2,9 @@ package daemon
 
 import (
 	"encoding/json"
+	"strings"
+
+	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex"
@@ -68,7 +71,7 @@ func (d *Daemon) observeCodexAuthNotification(s *session.Session, b *codexBridge
 	}
 }
 
-func classifyOneShotAuthError(agentName string, stdout, stderr []byte) *protocol.AuthError {
+func classifyOneShotAuthError(agentName string, env map[string]string, stdout, stderr []byte) *protocol.AuthError {
 	entry, ok := agentreg.Lookup(agentName)
 	if !ok {
 		return nil
@@ -77,5 +80,30 @@ func classifyOneShotAuthError(agentName string, stdout, stderr []byte) *protocol
 	if !ok {
 		return nil
 	}
-	return classifier.ClassifyOneShotError(stdout, stderr)
+	return enrichAuthError(agentName, env, classifier.ClassifyOneShotError(stdout, stderr))
+}
+
+func enrichAuthError(agentName string, env map[string]string, authErr *protocol.AuthError) *protocol.AuthError {
+	if authErr == nil {
+		return nil
+	}
+	entry, ok := agentreg.Lookup(agentName)
+	if !ok {
+		return authErr
+	}
+	diag, ok := entry.Driver.(agent.SignInDiagnoser)
+	if !ok {
+		return authErr
+	}
+	note := strings.TrimSpace(diag.SignInDiagnostic(env))
+	if note == "" || strings.Contains(authErr.GetGuidance(), note) {
+		return authErr
+	}
+	cp := proto.CloneOf(authErr)
+	if cp.Guidance != "" {
+		cp.Guidance += " " + note
+	} else {
+		cp.Guidance = note
+	}
+	return cp
 }

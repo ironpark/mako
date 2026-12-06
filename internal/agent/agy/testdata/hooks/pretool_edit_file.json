@@ -1,0 +1,23 @@
+{
+  "artifactDirectoryPath": "/home/user/.gemini/antigravity-cli/brain/6b8e7218-3022-4eae-aba2-17076adf2059",
+  "conversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "cwd": "/workspace/project",
+  "hookEventName": "PreToolUse",
+  "lastUserInput": "Edit a.txt replacing hello with hi",
+  "modelName": "gemini-4-hydrogen-low",
+  "rootConversationId": "6b8e7218-3022-4eae-aba2-17076adf2059",
+  "stepIdx": 7,
+  "toolCall": {
+    "args": {
+      "Path": "/workspace/project/a.txt",
+      "Replacement": "hi",
+      "Target": "hello"
+    },
+    "id": "call_9907493580551803688",
+    "name": "edit_file"
+  },
+  "transcriptPath": "/home/user/.gemini/antigravity-cli/brain/6b8e7218-3022-4eae-aba2-17076adf2059/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": [
+    "/workspace/project"
+  ]
+}
