@@ -931,6 +931,7 @@ func TestPresenceNamesTheActiveClients(t *testing.T) {
 		{[]ahptypes.SessionActiveClient{{ClientId: "a", DisplayName: name(" ")}}, "AHP"},
 		{[]ahptypes.SessionActiveClient{{ClientId: "a", DisplayName: name("VS Code")}}, "VS Code (AHP)"},
 		{[]ahptypes.SessionActiveClient{{ClientId: "a", DisplayName: name("VS Code")}, {ClientId: "b", DisplayName: name("VS Code")}, {ClientId: "c", DisplayName: name("web")}}, "VS Code, web (AHP)"},
+		{[]ahptypes.SessionActiveClient{{ClientId: "c", DisplayName: name("web")}, {ClientId: "b", DisplayName: name("VS Code")}, {ClientId: "a", DisplayName: name("VS Code")}}, "VS Code, web (AHP)"},
 	}
 	for _, tc := range cases {
 		if got := presence(tc.active); got != tc.want {
@@ -1033,11 +1034,13 @@ func TestMirrorClaimsAQueuedPromptAlreadyDelivered(t *testing.T) {
 	}
 	// ...and the session delivers it before the turn claims it.
 	m.applyEvent(withQueue(state(protocol.AgentWorking, nil)), &protocol.HostEvent{Body: &protocol.HostEvent_Queue{}})
-	waiting, ok := m.claim(&host.Turn{ID: "t", Message: userMessage("next")})
-	if !ok || waiting {
-		t.Fatalf("claim = waiting %v, ok %v; want a claim of a prompt no longer queued", waiting, ok)
+	if !m.claim(&host.Turn{ID: "t", Message: queuedMessage("q1", "next")}) {
+		t.Fatal("claim = false, want a claim of a prompt no longer queued")
 	}
-	if _, ok := m.claim(&host.Turn{ID: "t2", Message: userMessage("next")}); ok {
+	if m.stands("q1") {
+		t.Fatal("already-delivered prompt should not stand as waiting in host queue")
+	}
+	if m.claim(&host.Turn{ID: "t2", Message: queuedMessage("q1", "next")}) {
 		t.Fatal("a prompt was claimed twice")
 	}
 
@@ -1049,7 +1052,7 @@ func TestMirrorClaimsAQueuedPromptAlreadyDelivered(t *testing.T) {
 	}
 	m.applyEvent(withQueue(state(protocol.AgentWorking, nil)), &protocol.HostEvent{Body: &protocol.HostEvent_Queue{}})
 	m.dropQueued("q2")
-	if _, ok := m.claim(&host.Turn{ID: "t3", Message: userMessage("again")}); ok {
+	if m.claim(&host.Turn{ID: "t3", Message: queuedMessage("q2", "again")}) {
 		t.Fatal("a turn claimed a prompt a client took out")
 	}
 }
