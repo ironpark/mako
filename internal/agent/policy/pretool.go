@@ -202,6 +202,16 @@ func (c *AllowCoalescer) RecordMeta(sessionID, ruleID, ruleName, agentName, tool
 	return true, sup
 }
 
+// Len reports the number of tracked (session, rule) entries currently held.
+func (c *AllowCoalescer) Len() int {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.entries)
+}
+
 // DropSession removes coalescing state for a closed session and returns any
 // pending suppressed summaries so callers can flush them to the audit log.
 func (c *AllowCoalescer) DropSession(sessionID string) []SuppressedSummary {

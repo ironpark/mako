@@ -572,6 +572,10 @@ func TestRunHook_ProbeNonMakoStdinStaleEnvMalformedArgsAndNoHTMLEscape(t *testin
 		cases := [][]string{
 			{"/sock", "PreToolUse", "--reply", "--fallback-b64", "!!!bad-base64!!!"},
 			{"/sock", "PreToolUse", "--reply", "--timeout-ms", "not-a-num"},
+			{"/sock", "PreToolUse", "--reply", "--timeout-ms", "0"},
+			{"/sock", "PreToolUse", "--reply", "--timeout-ms", "-1"},
+			{"/sock", "PreToolUse", "--reply", "--timeout-ms", "9223372036855"},
+			{"/sock", "PreToolUse", "--reply", "--timeout-ms", "18446744073710"},
 			{"/sock", "PreToolUse", "--unknown-flag"},
 			{"/sock", "--reply", "--agent"},
 		}
@@ -583,6 +587,10 @@ func TestRunHook_ProbeNonMakoStdinStaleEnvMalformedArgsAndNoHTMLEscape(t *testin
 			if out.String() != malformedHookArgsReply {
 				t.Fatalf("args %q: out = %q, want %q", args, out.String(), malformedHookArgsReply)
 			}
+		}
+		// Max safe millisecond value (math.MaxInt64 / int64(time.Millisecond)) parses cleanly without overflow.
+		if opts, ok := parseHookArgs([]string{"/sock", "PreToolUse", "--reply", "--timeout-ms", "9223372036854"}); !ok || opts.timeout <= 0 {
+			t.Fatalf("max valid --timeout-ms parseHookArgs = (%+v, %v), want positive duration", opts, ok)
 		}
 	})
 
@@ -615,6 +623,9 @@ func FuzzParseHookArgs(f *testing.F) {
 	f.Add("/tmp/hooks.sock PreToolUse --agent agy --reply --timeout-ms 8000 --fallback-b64 e30")
 	f.Add("/tmp/hooks.sock Stop --agent=agy")
 	f.Add("/tmp/hooks.sock PreToolUse --reply=true --timeout-ms=-1")
+	f.Add("/tmp/hooks.sock PreToolUse --reply=true --timeout-ms=0")
+	f.Add("/tmp/hooks.sock PreToolUse --reply=true --timeout-ms=9223372036855")
+	f.Add("/tmp/hooks.sock PreToolUse --reply=true --timeout-ms=18446744073710")
 	f.Add("/tmp/hooks.sock PreToolUse --fallback-b64 !!!")
 	f.Add("--reply")
 	f.Add("")

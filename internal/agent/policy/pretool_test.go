@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -407,5 +408,114 @@ func TestDeterministicRuleIDsAndDropSessionFlush(t *testing.T) {
 	}
 	if again := c.DropSession("s1"); len(again) != 0 {
 		t.Fatalf("second DropSession = %+v, want empty", again)
+	}
+}
+
+func TestRelativeWorkDirResolutionSymlinkEscapeTraversalAndShell(t *testing.T) {
+	outer := t.TempDir()
+	proj := filepath.Join(outer, "a", "b")
+	sub := filepath.Join(proj, "sub")
+	outside := filepath.Join(outer, "outside")
+	for _, d := range []string{sub, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(proj, ".env"), []byte("SECRET=1\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("../.env", filepath.Join(sub, "link.txt")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+	if err := os.Symlink(outside, filepath.Join(proj, "escape-dir")); err != nil {
+		t.Skip("symlinks unavailable:", err)
+	}
+
+	rules := []Rule{
+		{ID: "deny-env", Enabled: true, Action: ActionDeny, Tool: "Read", Pattern: "*.env*"},
+		{ID: "deny-passwd", Enabled: true, Action: ActionDeny, Tool: "Read", Pattern: "/etc/passwd"},
+		{ID: "allow-sub-read", Enabled: true, Action: ActionAllow, Tool: "Read", Pattern: "sub/*"},
+		{ID: "allow-ls", Enabled: true, Action: ActionAllow, Tool: "Bash", Pattern: "ls*"},
+	}
+
+	// 1. Relative WorkDir="sub" with symlink sub/link.txt -> ../.env MUST resolve
+	//    against Dir, follow symlink, and match deny Read *.env* (NOT allow sub/*).
+	dec := EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "read_file",
+		Kind:    protocol.ToolRead,
+		Dir:     proj,
+		WorkDir: "sub",
+		Input:   map[string]any{"path": "link.txt"},
+	})
+	if !dec.Matched || dec.Action != ActionDeny || dec.Rule.ID != "deny-env" {
+		t.Fatalf("relative WorkDir symlink escape = %+v, want deny-env", dec)
+	}
+
+	// Even without deny-env, allow-sub-read MUST NOT allow sub/link.txt -> ../.env.
+	allowOnly := []Rule{{ID: "allow-sub-read", Enabled: true, Action: ActionAllow, Tool: "Read", Pattern: "sub/*"}}
+	if dec := EvaluateRules(allowOnly, Call{
+		Agent:   "agy",
+		Tool:    "read_file",
+		Kind:    protocol.ToolRead,
+		Dir:     proj,
+		WorkDir: "sub",
+		Input:   map[string]any{"path": "link.txt"},
+	}); dec.Matched {
+		t.Fatalf("allow-sub-read matched symlink escape = %+v, want unmatched", dec)
+	}
+
+	// 2. Relative WorkDir climbing out of Dir ("../../../../../../etc") resolves
+	//    to /etc/passwd and matches deny Read /etc/passwd.
+	upToEtc := strings.Repeat("../", 16) + "etc"
+	dec = EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "read_file",
+		Kind:    protocol.ToolRead,
+		Dir:     proj,
+		WorkDir: upToEtc,
+		Input:   map[string]any{"path": "passwd"},
+	})
+	if !dec.Matched || dec.Action != ActionDeny || dec.Rule.ID != "deny-passwd" {
+		t.Fatalf("relative WorkDir traversal to /etc/passwd = %+v, want deny-passwd", dec)
+	}
+
+	// 3. ToolShell with relative WorkDir="sub" (inside Dir, not double-joined to sub/sub) allows ls.
+	dec = EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "run_command",
+		Kind:    protocol.ToolShell,
+		Dir:     proj,
+		WorkDir: "sub",
+		Input:   map[string]any{"command": "ls -la"},
+	})
+	if !dec.Matched || dec.Action != ActionAllow {
+		t.Fatalf("ToolShell relative WorkDir inside project = %+v, want allow", dec)
+	}
+
+	// 4. ToolShell with relative WorkDir="../../etc" (escaping Dir) clears s.ok -> NOT allowed.
+	dec = EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "run_command",
+		Kind:    protocol.ToolShell,
+		Dir:     proj,
+		WorkDir: "../../etc",
+		Input:   map[string]any{"command": "ls -la"},
+	})
+	if dec.Matched {
+		t.Fatalf("ToolShell relative WorkDir escaping project = %+v, want unmatched (s.ok=false)", dec)
+	}
+
+	// 5. ToolShell with relative WorkDir pointing through a symlink outside Dir clears s.ok -> NOT allowed.
+	dec = EvaluateRules(rules, Call{
+		Agent:   "agy",
+		Tool:    "run_command",
+		Kind:    protocol.ToolShell,
+		Dir:     proj,
+		WorkDir: "escape-dir",
+		Input:   map[string]any{"command": "ls -la"},
+	})
+	if dec.Matched {
+		t.Fatalf("ToolShell relative WorkDir symlink escaping project = %+v, want unmatched (s.ok=false)", dec)
 	}
 }

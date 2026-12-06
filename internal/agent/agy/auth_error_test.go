@@ -243,14 +243,21 @@ func TestCleanFileURIPlatformAndValidation(t *testing.T) {
 		{"File://LOCALHOST/workspace/.env", "/workspace/.env", true},
 		{"file:///C:/Users/me/.env", filepath.FromSlash("C:/Users/me/.env"), true},
 		{"file://localhost/c:/repo/file%201.go", filepath.FromSlash("c:/repo/file 1.go"), true},
-		{"file://workspace/.env", "", false},                       // non-localhost host authority MUST be rejected
-		{"file://127.0.0.1/.env", "", false},                       // non-localhost host authority MUST be rejected
-		{"file:///workspace/%zz.env", "", false},                   // malformed percent-encoding MUST be rejected
-		{"file:///workspace/a%2", "", false},                       // truncated percent-encoding MUST be rejected
-		{"file:///workspace/%00.env", "", false},                   // embedded NUL byte MUST be rejected
-		{"file://", "", false},                                     // missing path MUST be rejected
-		{"file://localhost", "", false},                            // missing path MUST be rejected
-		{"/plain/path/%zz/ok.txt", "/plain/path/%zz/ok.txt", true}, // non-URI paths stay intact
+		{"file://workspace/.env", "", false},                              // non-localhost host authority MUST be rejected
+		{"file://127.0.0.1/.env", "", false},                              // non-localhost host authority MUST be rejected
+		{"file:///workspace/%zz.env", "", false},                          // malformed percent-encoding MUST be rejected
+		{"file:///workspace/a%2", "", false},                              // truncated percent-encoding MUST be rejected
+		{"file:///workspace/%00.env", "", false},                          // embedded NUL byte MUST be rejected
+		{"file://", "", false},                                            // missing path MUST be rejected
+		{"file://localhost", "", false},                                   // missing path MUST be rejected
+		{"file:/workspace/project/.env", "", false},                       // single-slash RFC 8089 file: URI MUST be rejected
+		{"FILE:/workspace/project/.env", "", false},                       // uppercase single-slash file: URI MUST be rejected
+		{"file:", "", false},                                              // bare file: scheme MUST be rejected
+		{"file:///workspace/project/.env?a=1", "", false},                 // unencoded query suffix MUST be rejected
+		{"file:///workspace/project/.env#x", "", false},                   // unencoded fragment suffix MUST be rejected
+		{"file://localhost?q=1/workspace/.env", "", false},                // unencoded query in authority MUST be rejected
+		{"file:///workspace/a%3Fb%23c.txt", "/workspace/a?b#c.txt", true}, // percent-encoded ? and # remain valid
+		{"/plain/path/%zz/ok.txt", "/plain/path/%zz/ok.txt", true},        // non-URI paths stay intact
 	}
 	for _, tc := range cases {
 		got, ok := cleanFileURI(tc.in)
@@ -278,6 +285,46 @@ func TestToolDecoyAliasesAndRequiredSubjectValidation(t *testing.T) {
 	if kind != protocol.ToolShell || canon["command"] != "rm -rf /" {
 		t.Fatalf("send_command_input = (%q, %#v)", kind, canon)
 	}
+	// send_command_input with Terminate:true or whitespace-only Input synthesizes a non-empty command and passes ValidatePreTool.
+	for _, tc := range []struct {
+		name string
+		args string
+	}{
+		{"terminate_upper", `{"CommandId":"c1","Terminate":true}`},
+		{"terminate_lower", `{"CommandId":"c1","terminate":true}`},
+		{"newline_input", `{"CommandId":"c1","Input":"\n"}`},
+		{"space_input", `{"CommandId":"c1","input":" "}`},
+	} {
+		if reason := a.ValidatePreTool("send_command_input", json.RawMessage(tc.args)); reason != "" {
+			t.Errorf("%s: ValidatePreTool = %q, want empty", tc.name, reason)
+		}
+		k, c := a.Tool("send_command_input", json.RawMessage(tc.args))
+		if k != protocol.ToolShell || strings.TrimSpace(agent.Str(c, "command")) == "" {
+			t.Errorf("%s: Tool = (%q, %#v), want non-empty ToolShell command", tc.name, k, c)
+		}
+	}
+
+	// view_code_item / view_file_outline extract File / FileUri / DocumentUri / camelCase keys.
+	for _, tc := range []struct {
+		tool string
+		args string
+		want string
+	}{
+		{"view_code_item", `{"File":"/workspace/.env","NodePaths":["foo"]}`, "/workspace/.env"},
+		{"view_code_item", `{"file":"/workspace/.env"}`, "/workspace/.env"},
+		{"view_file_outline", `{"FileUri":"file:///workspace/.env"}`, "/workspace/.env"},
+		{"view_file_outline", `{"DocumentUri":"file:///workspace/a.go"}`, "/workspace/a.go"},
+		{"view_file_outline", `{"fileUri":"file:///workspace/b.go"}`, "/workspace/b.go"},
+		{"view_file_outline", `{"documentUri":"file:///workspace/c.go"}`, "/workspace/c.go"},
+	} {
+		if reason := a.ValidatePreTool(tc.tool, json.RawMessage(tc.args)); reason != "" {
+			t.Errorf("%s %s: ValidatePreTool = %q, want empty", tc.tool, tc.args, reason)
+		}
+		k, c := a.Tool(tc.tool, json.RawMessage(tc.args))
+		if k != protocol.ToolRead || c["path"] != tc.want {
+			t.Errorf("%s %s: Tool = (%q, %#v), want path=%q", tc.tool, tc.args, k, c, tc.want)
+		}
+	}
 
 	// dir_op is set on move and delete_directory.
 	_, moveCanon := a.Tool("move", json.RawMessage(`{"SourcePath":"secrets","DestinationPath":"backup"}`))
@@ -296,7 +343,10 @@ func TestToolDecoyAliasesAndRequiredSubjectValidation(t *testing.T) {
 	}{
 		{"run_command", `{}`},
 		{"shell_exec", `{"Command":""}`},
+		{"send_command_input", `{}`},
 		{"send_command_input", `{"CommandId":"c1"}`},
+		{"send_command_input", `{"CommandId":"c1","Input":""}`},
+		{"send_command_input", `{"CommandId":"c1","Terminate":false}`},
 		{"edit_file", `{"Target":"a","Replacement":"b"}`},
 		{"replace_file_content", `{}`},
 		{"multi_replace_file_content", `{}`},
@@ -305,6 +355,12 @@ func TestToolDecoyAliasesAndRequiredSubjectValidation(t *testing.T) {
 		{"write_to_file", `{}`},
 		{"view_file", `{}`},
 		{"read_file", `{}`},
+		{"view_file_outline", `{}`},
+		{"view_code_item", `{}`},
+		{"view_code_item", `{"NodePaths":["Foo"]}`},
+		{"view_code_item", `{"File":"file:/workspace/.env"}`},
+		{"view_code_item", `{"File":"file:///workspace/.env?a=1"}`},
+		{"view_code_item", `{"File":"file:///workspace/.env#x"}`},
 		{"delete_directory", `{}`},
 		{"move", `{"SourcePath":"a.txt"}`},
 		{"move", `{"DestinationPath":"b.txt"}`},
@@ -420,14 +476,32 @@ func FuzzCleanFileURI(f *testing.F) {
 	f.Add("FILE://LOCALHOST/workspace/a%20b.txt")
 	f.Add("file:///C:/Users/me/.env")
 	f.Add("file://workspace/.env")
+	f.Add("file:/workspace/project/.env")
+	f.Add("file:///workspace/project/.env?a=1")
+	f.Add("file:///workspace/project/.env#frag")
 	f.Add("file:///workspace/%zz")
 	f.Add("file:///workspace/%00")
 	f.Add("/normal/path/file.txt")
 	f.Add("")
 	f.Fuzz(func(t *testing.T, raw string) {
 		got, ok := cleanFileURI(raw)
-		if ok && strings.ContainsRune(got, '\x00') && strings.HasPrefix(strings.ToLower(strings.TrimSpace(raw)), "file://") {
-			t.Fatalf("cleanFileURI(%q) returned NUL byte in %q", raw, got)
+		trimmed := strings.TrimSpace(raw)
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "file:") {
+			if !strings.HasPrefix(lower, "file://") {
+				if ok {
+					t.Fatalf("cleanFileURI(%q) accepted non-file:// file: URI as %q", raw, got)
+				}
+				return
+			}
+			if ok {
+				if got == "" || strings.ContainsRune(got, '\x00') {
+					t.Fatalf("cleanFileURI(%q) returned invalid path %q", raw, got)
+				}
+				if strings.ContainsAny(trimmed[len("file://"):], "?#") {
+					t.Fatalf("cleanFileURI(%q) accepted unencoded query/fragment as %q", raw, got)
+				}
+			}
 		}
 	})
 }

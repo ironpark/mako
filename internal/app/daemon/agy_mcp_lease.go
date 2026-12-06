@@ -285,7 +285,7 @@ func (m *sharedMCPLeaseManager) upsert(driver agent.LeasedMCPConfig, runDir, ses
 	prev, hadPrev := m.leases[sessionID]
 	existingOwned := m.ownedHashesLocked(canonPath)
 	var removeOld map[string]string
-	if hadPrev && !prev.PendingCleanup {
+	if hadPrev {
 		if prev.CanonPath == canonPath {
 			removeOld = m.orphanedOwnedHashesLocked(map[string]bool{sessionID: true}, prev.CanonPath, prev.OwnedHashes, hashes)
 		} else {
@@ -293,6 +293,17 @@ func (m *sharedMCPLeaseManager) upsert(driver agent.LeasedMCPConfig, runDir, ses
 			if len(otherRemove) > 0 {
 				if _, rmErr := driver.ApplyMCPConfigDiff(prev.ConfigPath, nil, nil, otherRemove); rmErr != nil {
 					return 0, rmErr
+				}
+			}
+		}
+	}
+	if pendingRemove := m.pendingCleanupHashesLocked(map[string]bool{sessionID: true}, canonPath, hashes); len(pendingRemove) > 0 {
+		if removeOld == nil {
+			removeOld = pendingRemove
+		} else {
+			for id, h := range pendingRemove {
+				if _, exists := removeOld[id]; !exists {
+					removeOld[id] = h
 				}
 			}
 		}
@@ -347,8 +358,8 @@ func (m *sharedMCPLeaseManager) upsert(driver agent.LeasedMCPConfig, runDir, ses
 
 	nextRec.OwnedHashes = owned
 	m.leases[sessionID] = nextRec
-	adoptedPending := m.clearAdoptedPendingLocked(canonPath, owned)
-	if adoptedPending || !maps.Equal(tentativeOwned, owned) {
+	prunedPending := m.prunePendingCleanupLocked(canonPath, owned, removeOld)
+	if prunedPending || !maps.Equal(tentativeOwned, owned) {
 		if err := m.saveLocked(runDir); err != nil {
 			// Best-effort rollback of newly added entries if finalizing lease fails.
 			if len(owned) > 0 {
@@ -437,6 +448,17 @@ func (m *sharedMCPLeaseManager) refreshGroup(driver agent.LeasedMCPConfig, runDi
 		maps.Copy(combinedPrevOwned, item.cur.OwnedHashes)
 	}
 	removeOld := m.orphanedOwnedHashesLocked(inBatch, canonPath, combinedPrevOwned, first.hashes)
+	if pendingRemove := m.pendingCleanupHashesLocked(inBatch, canonPath, first.hashes); len(pendingRemove) > 0 {
+		if removeOld == nil {
+			removeOld = pendingRemove
+		} else {
+			for id, h := range pendingRemove {
+				if _, exists := removeOld[id]; !exists {
+					removeOld[id] = h
+				}
+			}
+		}
+	}
 
 	// Persist durable intent BEFORE mutating mcp_config.json.
 	prevSnap := make(map[string]mcpLeaseRecord, len(live))
@@ -482,8 +504,8 @@ func (m *sharedMCPLeaseManager) refreshGroup(driver agent.LeasedMCPConfig, runDi
 		rec.OwnedHashes = maps.Clone(owned)
 		m.leases[item.u.SessionID] = rec
 	}
-	adoptedPending := m.clearAdoptedPendingLocked(canonPath, owned)
-	if adoptedPending || !maps.Equal(tentativeOwned, owned) {
+	prunedPending := m.prunePendingCleanupLocked(canonPath, owned, removeOld)
+	if prunedPending || !maps.Equal(tentativeOwned, owned) {
 		if err := m.saveLocked(runDir); err != nil {
 			return fmt.Errorf("finalize MCP lease refresh state: %w", err)
 		}
@@ -524,8 +546,34 @@ func (m *sharedMCPLeaseManager) ownedHashesLocked(canonPath string) map[string]s
 	return out
 }
 
-func (m *sharedMCPLeaseManager) clearAdoptedPendingLocked(canonPath string, adopted map[string]string) bool {
-	if len(adopted) == 0 {
+// pendingCleanupHashesLocked collects orphaned OwnedHashes from all
+// PendingCleanup records sharing canonPath that are neither in keeping nor
+// owned by another active non-pending lease on canonPath.
+func (m *sharedMCPLeaseManager) pendingCleanupHashesLocked(excluding map[string]bool, canonPath string, keeping map[string]string) map[string]string {
+	var out map[string]string
+	for _, sid := range slices.Sorted(maps.Keys(m.leases)) {
+		rec := m.leases[sid]
+		if !rec.PendingCleanup || rec.CanonPath != canonPath {
+			continue
+		}
+		for id, hash := range rec.OwnedHashes {
+			if _, keep := keeping[id]; keep {
+				continue
+			}
+			if m.serverOwnedByOtherLocked(excluding, canonPath, id) {
+				continue
+			}
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[id] = hash
+		}
+	}
+	return out
+}
+
+func (m *sharedMCPLeaseManager) prunePendingCleanupLocked(canonPath string, adopted, removed map[string]string) bool {
+	if len(adopted) == 0 && len(removed) == 0 {
 		return false
 	}
 	changed := false
@@ -534,6 +582,12 @@ func (m *sharedMCPLeaseManager) clearAdoptedPendingLocked(canonPath string, adop
 			continue
 		}
 		for id := range adopted {
+			if _, ok := rec.OwnedHashes[id]; ok {
+				delete(rec.OwnedHashes, id)
+				changed = true
+			}
+		}
+		for id := range removed {
 			if _, ok := rec.OwnedHashes[id]; ok {
 				delete(rec.OwnedHashes, id)
 				changed = true
@@ -697,13 +751,12 @@ func (d *Daemon) releaseMCPLease(sessionID string) {
 	if sessionID == "" {
 		return
 	}
-	run := d.hookRun
+	run, err := d.runDir()
+	if err != nil || run == "" {
+		run = d.hookRun
+	}
 	if run == "" {
-		var err error
-		run, err = d.runDir()
-		if err != nil {
-			return
-		}
+		return
 	}
 	d.mcpLeases.releaseSession(run, sessionID)
 }

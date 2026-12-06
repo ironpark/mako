@@ -40,15 +40,23 @@ func isASCIIAlpha(b byte) bool {
 }
 
 // cleanFileURI converts a file:// URI to a local filesystem path, or returns
-// trimmed p unchanged when p is not a file:// URI. Returns ok=false when p is
-// a file:// URI with a non-empty host authority other than "localhost",
-// malformed percent-encoding, embedded NUL bytes, or an empty resulting path.
+// trimmed p unchanged when p does not start with the file: scheme. Returns
+// ok=false for non-file:// file: URIs (such as RFC 8089 single-slash file:/...),
+// file:// URIs containing unencoded query (?) or fragment (#) components,
+// non-empty host authorities other than "localhost", malformed percent-encoding,
+// embedded NUL bytes, or an empty resulting path.
 func cleanFileURI(p string) (string, bool) {
 	p = strings.TrimSpace(p)
-	if len(p) < len("file://") || !strings.EqualFold(p[:len("file://")], "file://") {
+	if len(p) < len("file:") || !strings.EqualFold(p[:len("file:")], "file:") {
 		return p, true
 	}
+	if len(p) < len("file://") || !strings.EqualFold(p[:len("file://")], "file://") {
+		return "", false
+	}
 	rest := p[len("file://"):]
+	if strings.ContainsAny(rest, "?#") {
+		return "", false
+	}
 	slash := strings.IndexByte(rest, '/')
 	if slash < 0 {
 		return "", false
@@ -71,7 +79,11 @@ func cleanFileURI(p string) (string, bool) {
 }
 
 var (
-	filePathKeys   = []string{"TargetFile", "AbsolutePath", "AbsolutePathUri", "Path", "FilePath", "file_path", "path"}
+	filePathKeys = []string{
+		"TargetFile", "AbsolutePath", "AbsolutePathUri", "Path", "FilePath",
+		"File", "FileUri", "DocumentUri",
+		"file_path", "path", "file", "fileUri", "documentUri",
+	}
 	moveSrcKeys    = []string{"SrcAbsolutePathUri", "SourcePath", "SrcPath", "From", "Source", "OldPath"}
 	moveDstKeys    = []string{"DstAbsolutePathUri", "DestinationPath", "DestPath", "DstPath", "To", "Destination", "NewPath"}
 	deleteDirKeys  = []string{"DirectoryPathUri", "DirectoryPath", "TargetDirectory", "AbsolutePath", "AbsolutePathUri", "Path", "TargetFile", "FilePath", "file_path", "path"}
@@ -146,6 +158,24 @@ func collectCommands(in map[string]any, keys ...string) string {
 		cmds = append(cmds, raw)
 	}
 	return strings.Join(cmds, "\n")
+}
+
+func hasBoolTrue(in map[string]any, keys ...string) bool {
+	for _, k := range keys {
+		if b, ok := in[k].(bool); ok && b {
+			return true
+		}
+	}
+	return false
+}
+
+func firstNonEmptyRawString(in map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s, ok := in[k].(string); ok && s != "" {
+			return s
+		}
+	}
+	return ""
 }
 
 // Tool reads a call's arguments as agy's tools write them.
@@ -258,6 +288,17 @@ func normalizeTool(name string, in map[string]any) (kind string, canon map[strin
 		var cmd string
 		if name == "send_command_input" {
 			cmd = collectCommands(in, "Input", "input", "CommandLine", "Command", "command")
+			if cmd == "" {
+				if hasBoolTrue(in, "Terminate", "terminate") {
+					cmd = "terminate"
+				} else if raw := firstNonEmptyRawString(in, "Input", "input"); raw != "" {
+					if strings.ContainsAny(raw, "\r\n") {
+						cmd = "enter"
+					} else {
+						cmd = "whitespace"
+					}
+				}
+			}
 		} else {
 			cmd = collectCommands(in, "CommandLine", "Command", "command")
 		}
@@ -329,7 +370,7 @@ func normalizeTool(name string, in map[string]any) (kind string, canon map[strin
 	case protocol.ToolRead:
 		if pathInvalid {
 			invalidReason = "invalid file URI in " + name
-		} else if (name == "view_file" || name == "read_file") && len(allPaths) == 0 {
+		} else if len(allPaths) == 0 {
 			invalidReason = name + " requires a target file path"
 		}
 		var offset, limit float64

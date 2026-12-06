@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/rand/v2"
 	"net"
 	"os"
@@ -188,8 +189,8 @@ func parseHookArgs(args []string) (hookOptions, bool) {
 			if !ok {
 				return hookOptions{}, false
 			}
-			ms, err := strconv.Atoi(raw)
-			if err != nil || ms < 0 {
+			ms, err := strconv.ParseInt(raw, 10, 64)
+			if err != nil || ms <= 0 || ms > math.MaxInt64/int64(time.Millisecond) {
 				return hookOptions{}, false
 			}
 			opts.timeout = time.Duration(ms) * time.Millisecond

@@ -862,3 +862,102 @@ func TestServePreToolHookRejectsInvalidURIAndDecoyAliasesAndFlushesOnClose(t *te
 		t.Fatalf("expected flushed coalesced allow summary on session close, got audit: %+v", audit)
 	}
 }
+
+func TestAgyPreToolViewCodeItemSendCommandInputAndUnknownCoalescerBounds(t *testing.T) {
+	t.Run("view_code_item_matches_deny_read_and_empty_read_fails_closed", func(t *testing.T) {
+		d, s := policyDaemon(t, "agy",
+			policy.Rule{ID: "deny-read-env", Enabled: true, Action: policy.ActionDeny, Tool: "Read", Pattern: "*.env*", Message: "no reading env"},
+		)
+		proj := s.Info().GetProject()
+
+		// view_code_item uses "File" key -> MUST match deny Read *.env*.
+		envRead := `{"hook_event_name":"PreToolUse","cwd":"` + proj + `","toolCall":{"name":"view_code_item","args":{"File":"` + filepath.Join(proj, ".env") + `","NodePaths":["SECRET"]}}}`
+		if r := hook(t, d, s, 1, envRead); r.Decision != protocol.DecisionDeny || r.Message != "no reading env" {
+			t.Fatalf("view_code_item on .env = %+v, want deny-read-env", r)
+		}
+
+		// Empty-arg view_file_outline and view_code_item MUST fail closed via PreToolValidator.
+		for i, tool := range []string{"view_file_outline", "view_code_item"} {
+			emptyRead := `{"hook_event_name":"PreToolUse","cwd":"` + proj + `","toolCall":{"name":"` + tool + `","args":{}}}`
+			if r := hook(t, d, s, int64(2+i), emptyRead); r.Decision != protocol.DecisionDeny {
+				t.Fatalf("empty %s = %+v, want fail-closed deny", tool, r)
+			}
+		}
+	})
+
+	t.Run("send_command_input_terminate_and_newline_passthrough_and_deny_bash_star", func(t *testing.T) {
+		// With zero rules: Terminate:true and Input:"\n" pass through cleanly, while empty args fail closed.
+		dEmpty, sEmpty := policyDaemon(t, "agy")
+		projEmpty := sEmpty.Info().GetProject()
+		for i, args := range []string{
+			`{"CommandId":"c1","Terminate":true}`,
+			`{"CommandId":"c1","Input":"\n"}`,
+		} {
+			payload := `{"hook_event_name":"PreToolUse","cwd":"` + projEmpty + `","toolCall":{"name":"send_command_input","args":` + args + `}}`
+			if r := hook(t, dEmpty, sEmpty, int64(1+i), payload); r.Decision != "" || len(r.Output) != 0 {
+				t.Fatalf("zero-rule send_command_input %s = %+v, want pass-through", args, r)
+			}
+		}
+		emptyPayload := `{"hook_event_name":"PreToolUse","cwd":"` + projEmpty + `","toolCall":{"name":"send_command_input","args":{"CommandId":"c1"}}}`
+		if r := hook(t, dEmpty, sEmpty, 10, emptyPayload); r.Decision != protocol.DecisionDeny {
+			t.Fatalf("zero-rule empty send_command_input = %+v, want fail-closed deny", r)
+		}
+
+		// With deny Bash *: BOTH Terminate:true and Input:"\n" MUST be blocked!
+		dDeny, sDeny := policyDaemon(t, "agy",
+			policy.Rule{ID: "deny-all-bash", Enabled: true, Action: policy.ActionDeny, Tool: "Bash", Pattern: "*", Message: "bash disabled"},
+		)
+		projDeny := sDeny.Info().GetProject()
+		for i, args := range []string{
+			`{"CommandId":"c1","Terminate":true}`,
+			`{"CommandId":"c1","Input":"\n"}`,
+		} {
+			payload := `{"hook_event_name":"PreToolUse","cwd":"` + projDeny + `","toolCall":{"name":"send_command_input","args":` + args + `}}`
+			if r := hook(t, dDeny, sDeny, int64(1+i), payload); r.Decision != protocol.DecisionDeny || r.Message != "bash disabled" {
+				t.Fatalf("deny Bash * on send_command_input %s = %+v, want deny-all-bash", args, r)
+			}
+		}
+	})
+
+	t.Run("unknown_sessions_do_not_grow_allow_coalescer_unboundedly", func(t *testing.T) {
+		d, _ := policyDaemon(t, "agy",
+			policy.Rule{ID: "allow-read", Enabled: true, Action: policy.ActionAllow, Agents: []string{"agy"}, Tool: "Read"},
+		)
+		for i := 0; i < 40; i++ {
+			client, server := net.Pipe()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				d.serveHook(t.Context(), server)
+			}()
+			msg := hookMessage{
+				Session: "unknown-session-" + string(rune('a'+i%26)) + "-" + strings.Repeat("x", i%5+1),
+				Agent:   "agy",
+				Seq:     int64(i + 1),
+				Input:   json.RawMessage(`{"hook_event_name":"PreToolUse","toolCall":{"name":"read_file","args":{"Path":"/workspace/a.go"}}}`),
+			}
+			if err := json.NewEncoder(client).Encode(msg); err != nil {
+				t.Fatal(err)
+			}
+			var reply hookReply
+			if err := json.NewDecoder(client).Decode(&reply); err != nil {
+				t.Fatalf("unknown session %d decode reply: %v", i, err)
+			}
+			_ = client.Close()
+			<-done
+			if reply.Decision != protocol.DecisionAllow {
+				t.Fatalf("unknown session %d decision = %q, want allow", i, reply.Decision)
+			}
+		}
+		if n := d.preToolAudit.Len(); n > 1 {
+			t.Fatalf("preToolAudit.Len() = %d after 40 distinct unknown sessions, want <= 1 (bounded)", n)
+		}
+		audit, err := policy.LoadAudit(d.dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(audit) != 1 {
+			t.Fatalf("audit entries = %d, want 1 (unknown sessions coalesced under fixed key)", len(audit))
+		}
+	})
+}

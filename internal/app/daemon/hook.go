@@ -403,7 +403,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 		_ = json.NewEncoder(conn).Encode(reply)
 	}
-	handlePreToolDriver := func(sessionID, agentName, project string, hooks agent.Hooks, preTool agent.PreToolHooks) bool {
+	handlePreToolDriver := func(sessionID string, knownSession bool, agentName, project string, hooks agent.Hooks, preTool agent.PreToolHooks) bool {
 		ev, ok := hooks.Event(msg.Input)
 		if !ok {
 			if isPreToolPayload(msg.Input) {
@@ -419,7 +419,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			return true
 		}
 		if ev.Kind == agent.PreTool {
-			d.servePreToolHook(conn, sessionID, agentName, project, preTool, ev)
+			d.servePreToolHook(conn, sessionID, knownSession, agentName, project, preTool, ev)
 			return true
 		}
 		return false
@@ -438,7 +438,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		// HookReply rather than closing with silent EOF.
 		if !knownSession && msg.Session != "" && msg.Kind == "" {
 			if agentName, hooks, preTool := preToolDriverFor(msg.Agent, msg.Input); preTool != nil {
-				if !handlePreToolDriver(msg.Session, agentName, "", hooks, preTool) {
+				if !handlePreToolDriver(msg.Session, false, agentName, "", hooks, preTool) {
 					writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
 				}
 				return
@@ -452,7 +452,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 			agentName := cmp.Or(msg.Agent, osScope.agent)
 			if hooks, ok := agentreg.As[agent.Hooks](agentName); ok {
 				if preTool, hasPreTool := hooks.(agent.PreToolHooks); hasPreTool {
-					if !handlePreToolDriver(msg.Session, agentName, osScope.project, hooks, preTool) {
+					if !handlePreToolDriver(msg.Session, true, agentName, osScope.project, hooks, preTool) {
 						writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
 					}
 					return
@@ -461,7 +461,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 		}
 		if msg.Kind == "" {
 			if agentName, hooks, preTool := preToolDriverFor(msg.Agent, msg.Input); preTool != nil {
-				if !handlePreToolDriver(msg.Session, agentName, "", hooks, preTool) {
+				if !handlePreToolDriver(msg.Session, true, agentName, "", hooks, preTool) {
 					writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
 				}
 			}
@@ -587,7 +587,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	hookAgent := cmp.Or(msg.Agent, name)
 	if hookHooks, ok := agentreg.As[agent.Hooks](hookAgent); ok {
 		if preTool, hasPreTool := hookHooks.(agent.PreToolHooks); hasPreTool {
-			if handlePreToolDriver(s.ID(), hookAgent, s.Info().GetProject(), hookHooks, preTool) {
+			if handlePreToolDriver(s.ID(), true, hookAgent, s.Info().GetProject(), hookHooks, preTool) {
 				return
 			}
 			if msg.Agent != "" && msg.Agent != name {
@@ -601,7 +601,7 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 	if msg.Agent == "" && isExplicitPreToolEvent(msg.Input) {
 		if agentName, hookHooks, preTool := preToolDriverFor("", msg.Input); preTool != nil {
-			if !handlePreToolDriver(s.ID(), agentName, s.Info().GetProject(), hookHooks, preTool) {
+			if !handlePreToolDriver(s.ID(), true, agentName, s.Info().GetProject(), hookHooks, preTool) {
 				writePreToolReply(hookReply{Output: preTool.PreToolPassReply()})
 			}
 			return
@@ -995,7 +995,7 @@ func isPreToolPayload(raw json.RawMessage) bool {
 // discovery is strictly pinned to the trusted project root, while ev.Cwd is
 // passed only via Call.WorkDir for relative-path resolution and project-bounds
 // checks.
-func (d *Daemon) servePreToolHook(conn net.Conn, sessionID, name, project string, preTool agent.PreToolHooks, ev agent.Event) {
+func (d *Daemon) servePreToolHook(conn net.Conn, sessionID string, knownSession bool, name, project string, preTool agent.PreToolHooks, ev agent.Event) {
 	writeReply := func(reply hookReply) {
 		_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
 		_ = json.NewEncoder(conn).Encode(reply)
@@ -1066,7 +1066,14 @@ func (d *Daemon) servePreToolHook(conn net.Conn, sessionID, name, project string
 		})
 	case policy.VerdictAllow:
 		detail := agent.Detail(kind, canon)
-		if logNow, suppressed := d.preToolAudit.RecordMeta(sessionID, dec.Rule.ID, dec.Rule.Name, name, ev.Tool, detail, time.Now()); logNow {
+		// Unknown/closed sessions never trigger removeHookToken -> DropSession,
+		// so coalesce them under a fixed empty session key rather than keying
+		// d.preToolAudit.entries on arbitrary caller-supplied msg.Session IDs.
+		coalesceSession := sessionID
+		if !knownSession {
+			coalesceSession = ""
+		}
+		if logNow, suppressed := d.preToolAudit.RecordMeta(coalesceSession, dec.Rule.ID, dec.Rule.Name, name, ev.Tool, detail, time.Now()); logNow {
 			if suppressed > 0 {
 				if detail != "" {
 					detail = fmt.Sprintf("%s (+%d coalesced)", detail, suppressed)

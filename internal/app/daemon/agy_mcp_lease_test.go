@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/wire/config"
 )
 
 func agyLeasedDriver(t *testing.T) agent.LeasedMCPConfig {
@@ -352,4 +353,167 @@ func TestAgyMCPLeaseEmptySetCanonicalPathAtomicRefreshAndHardening(t *testing.T)
 			t.Fatalf("expected empty lease store removed after GC, stat err = %v", err)
 		}
 	})
+
+	t.Run("pending_cleanup_reconciled_on_subsequent_upsert_and_refresh_and_fails_closed_when_unwritable", func(t *testing.T) {
+		srvB := agent.Server{ID: "srv-b", Command: "/bin/srv-b"}
+		srvC := agent.Server{ID: "srv-c", Command: "/bin/srv-c"}
+
+		// (a) s1 release fails (read-only dir) -> still unwritable -> s2 0-server launch MUST fail closed!
+		runDir := t.TempDir()
+		home := t.TempDir()
+		cfgPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+		cfgDir := filepath.Dir(cfgPath)
+		var lm sharedMCPLeaseManager
+
+		_, clean1, err := lm.acquire(leased, runDir, "s1", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, []agent.Server{srvA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(cfgDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(cfgDir, 0o700) })
+		clean1()
+
+		if _, _, err := lm.acquire(leased, runDir, "s2-blocked", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, nil); err == nil {
+			t.Fatal("expected 0-server acquire to fail closed while PendingCleanup cannot remove srv-a")
+		}
+		lm.mu.Lock()
+		_, hasBlocked := lm.leases["s2-blocked"]
+		s1Rec, hasS1 := lm.leases["s1"]
+		lm.mu.Unlock()
+		if hasBlocked {
+			t.Fatal("failed 0-server acquire was not rolled back")
+		}
+		if !hasS1 || !s1Rec.PendingCleanup {
+			t.Fatalf("expected s1 PendingCleanup retained after failed s2 acquire, got has=%v rec=%+v", hasS1, s1Rec)
+		}
+
+		// (b) Permissions recovered -> s2 launch with {srv-b} cleans up srv-a and prunes PendingCleanup!
+		if err := os.Chmod(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, clean2, err := lm.acquire(leased, runDir, "s2-srvb", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, []agent.Server{srvB})
+		if err != nil {
+			t.Fatalf("s2 acquire with srv-b after recovery: %v", err)
+		}
+		servers := readMCPServersMap(t, cfgPath)
+		if servers["srv-a"] != nil {
+			t.Fatalf("srv-a was left exposed after s2 acquire with srv-b: %+v", servers)
+		}
+		if servers["srv-b"] == nil {
+			t.Fatalf("srv-b missing after s2 acquire: %+v", servers)
+		}
+		lm.mu.Lock()
+		_, s1Still := lm.leases["s1"]
+		lm.mu.Unlock()
+		if s1Still {
+			t.Fatal("s1 PendingCleanup was not pruned after s2 acquire with srv-b")
+		}
+		clean2()
+
+		// (c) s3 release fails -> permissions recovered -> s4 launch with nil (0 servers) cleans up srv-a and prunes PendingCleanup!
+		_, clean3, err := lm.acquire(leased, runDir, "s3", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, []agent.Server{srvA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(cfgDir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+		clean3()
+		if err := os.Chmod(cfgDir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		_, clean4, err := lm.acquire(leased, runDir, "s4-empty", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, nil)
+		if err != nil {
+			t.Fatalf("s4 0-server acquire after recovery: %v", err)
+		}
+		servers = readMCPServersMap(t, cfgPath)
+		if servers["srv-a"] != nil {
+			t.Fatalf("srv-a was left exposed after s4 0-server acquire: %+v", servers)
+		}
+		lm.mu.Lock()
+		_, s3Still := lm.leases["s3"]
+		lm.mu.Unlock()
+		if s3Still {
+			t.Fatal("s3 PendingCleanup was not pruned after s4 0-server acquire")
+		}
+		// Verify persisted disk store also pruned s3.
+		var reloaded sharedMCPLeaseManager
+		reloaded.load(runDir)
+		reloaded.mu.Lock()
+		_, s3OnDisk := reloaded.leases["s3"]
+		reloaded.mu.Unlock()
+		if s3OnDisk {
+			t.Fatal("s3 PendingCleanup remained in persisted lease store after s4 0-server acquire")
+		}
+
+		// (d) refreshGroup also reconciles a PendingCleanup record sharing canonPath.
+		canonPath := canonicalConfigPath(cfgPath)
+		entriesA, _, err := leased.FormatMCPServers(nil, []agent.Server{srvA})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ownedA, err := leased.ApplyMCPConfigDiff(cfgPath, entriesA, nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		lm.mu.Lock()
+		lm.leases["s-stale-pending"] = mcpLeaseRecord{
+			SessionID:      "s-stale-pending",
+			Agent:          "agy",
+			ConfigPath:     cfgPath,
+			CanonPath:      canonPath,
+			OwnedHashes:    ownedA,
+			PendingCleanup: true,
+		}
+		lm.mu.Unlock()
+		entriesC, _, err := leased.FormatMCPServers(nil, []agent.Server{srvC})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := lm.refreshGroup(leased, runDir, canonPath, []mcpLeaseRefreshUpdate{
+			{SessionID: "s4-empty", Agent: "agy", ConfigPath: cfgPath, Entries: entriesC},
+		}); err != nil {
+			t.Fatalf("refreshGroup reconciling pending cleanup: %v", err)
+		}
+		servers = readMCPServersMap(t, cfgPath)
+		if servers["srv-a"] != nil || servers["srv-c"] == nil {
+			t.Fatalf("after refreshGroup, servers = %+v, want srv-a removed and srv-c present", servers)
+		}
+		lm.mu.Lock()
+		_, pendingStill := lm.leases["s-stale-pending"]
+		lm.mu.Unlock()
+		if pendingStill {
+			t.Fatal("s-stale-pending was not pruned by refreshGroup")
+		}
+		clean4()
+	})
+}
+
+func TestReleaseMCPLeasePrefersRunDirOverHookRun(t *testing.T) {
+	leased := agyLeasedDriver(t)
+	d := New(&config.Config{NodeID: "node"}, nil)
+	d.dir = t.TempDir()
+	d.hookRun = t.TempDir() // distinct from d.runDir() (d.dir/run)
+
+	runDir, err := d.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, ".gemini", "config", "mcp_config.json")
+	srvA := agent.Server{ID: "srv-a", Command: "/bin/srv-a"}
+
+	// Acquire lease stored under d.runDir() (matching mcp.go / daemon.go / reattach.go).
+	var writer sharedMCPLeaseManager
+	if _, _, err := writer.acquire(leased, runDir, "s-rundir", "agy", &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}, []agent.Server{srvA}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Daemon.releaseMCPLease must consult d.runDir() first (not d.hookRun) and release s-rundir!
+	d.releaseMCPLease("s-rundir")
+	if servers := readMCPServersMap(t, cfgPath); servers["srv-a"] != nil {
+		t.Fatalf("releaseMCPLease did not release lease from d.runDir(): %+v", servers)
+	}
 }

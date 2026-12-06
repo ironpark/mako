@@ -198,8 +198,8 @@ func readCall(call Call) subjects {
 			canon, all := pl.forms(cwd)
 			s.ok = s.ok && slices.Equal(canon, []string{"."})
 			s.deny = append(s.deny, all...)
-		} else if workDir := strings.TrimSpace(call.WorkDir); workDir != "" && len(pl.dirs) > 0 {
-			canon, _ := pl.forms(workDir)
+		} else if strings.TrimSpace(call.WorkDir) != "" && len(pl.dirs) > 0 {
+			canon, _ := pl.forms(pl.workDir)
 			inProject := len(canon) > 0 && !slices.ContainsFunc(canon, func(c string) bool {
 				return c == ".." || strings.HasPrefix(c, "../") || filepath.IsAbs(filepath.FromSlash(c))
 			})
@@ -290,14 +290,18 @@ func newPlaces(dir, workDir string) places {
 	workDir = strings.TrimSpace(workDir)
 	var pl places
 	if dir != "" {
-		dir = filepath.Clean(dir)
+		dir = filepath.Clean(filepath.FromSlash(dir))
 		pl.dirs = []string{dir}
 		if real, err := filepath.EvalSymlinks(dir); err == nil && real != dir {
 			pl.dirs = append(pl.dirs, real)
 		}
 	}
 	if workDir != "" {
-		pl.workDir = filepath.Clean(workDir)
+		w := filepath.Clean(filepath.FromSlash(workDir))
+		if !filepath.IsAbs(w) && len(pl.dirs) > 0 {
+			w = filepath.Join(pl.dirs[0], w)
+		}
+		pl.workDir = w
 	} else if len(pl.dirs) > 0 {
 		pl.workDir = pl.dirs[0]
 	}
