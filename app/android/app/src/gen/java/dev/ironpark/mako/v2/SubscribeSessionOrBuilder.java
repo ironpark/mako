@@ -132,7 +132,7 @@ public interface SubscribeSessionOrBuilder extends
    * front-ends: it is not among its clients and holds none of its
    * approvals, whatever approvals says. A bridge that keeps a session's
    * state for front-ends of its own (AHP) follows so while none of them
-   * is on the session.
+   * is on the session (revision 76).
    * </pre>
    *
    * <code>bool observer = 9 [json_name = "observer"];</code>

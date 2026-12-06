@@ -55,7 +55,7 @@ type SubscribeSession struct {
 	// front-ends: it is not among its clients and holds none of its
 	// approvals, whatever approvals says. A bridge that keeps a session's
 	// state for front-ends of its own (AHP) follows so while none of them
-	// is on the session.
+	// is on the session (revision 76).
 	Observer      bool `protobuf:"varint,9,opt,name=observer,proto3" json:"observer,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache

@@ -31,7 +31,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 75
+const Revision = 76
+
+// RevisionHostObserver adds SubscribeSession.observer (field 9): a subscriber
+// that follows a session's host without being one of its front-ends. A host
+// of an older revision takes it for a front-end.
+const RevisionHostObserver = 76
 
 // RevisionOMPRPCControls adds native desktop session actions and form approvals.
 const RevisionOMPRPCControls = 75

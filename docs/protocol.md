@@ -1200,8 +1200,9 @@ front-end:
   with a `client_id` binds it to where the request came from: this
   daemon's socket, or the peer daemon that passed it on. The host refuses
   a subscription or an action with that `client_id` from anywhere else,
-  until it forgets the front-end, 10 minutes after its last stream ended
-  and its last action.
+  and never forgets a front-end (including an `observer`) while it has an
+  active subscription; it forgets the front-end 10 minutes after its last
+  stream ended and its last action.
 - `client_name` is how the other front-ends show it, as `desktop (laptop)`.
   The host shows it on one line, with control characters escaped, and cuts
   it to 64 characters.
@@ -1211,7 +1212,10 @@ front-end:
   and for 2 minutes after it leaves, the session's approvals wait for an
   answer in a window. They do not go to the agent's terminal. A front-end
   that hands the session to another one does not lose an approval on the
-  way.
+  way. That grace ends immediately when the same `client_id` resubscribes
+  (or already holds another stream), applying the new subscription's role:
+  switching to an `observer` releases the hold at once, while
+  resubscribing with `approvals` keeps it held without a gap.
 - With `external`, the subscriber is an external front-end (such as AHP)
   that can answer tool approvals but not Mako's structured questions, so
   the host holds tool approvals while leaving structured questions to the
@@ -1219,11 +1223,13 @@ front-end:
 - With `secrets` besides `approvals`, the front-end also takes the secrets
   the session's agent asks for, as `approvals` holds its approvals (revision
   62; see [Secrets](#secrets)). An external subscriber's is not counted.
-- With `observer`, the subscriber follows the host but is not one of the
-  session's front-ends. It is not in `clients`, and it holds no approvals,
-  whatever `approvals` says. Its actions are taken as any front-end's. A
-  bridge that keeps a session's state for front-ends of its own, as the
-  AHP bridge does, subscribes so while none of them is on the session.
+- With `observer`, the subscriber follows the host without being one of
+  the session's front-ends (revision 76). It is not in `clients`, and it
+  holds no approvals, whatever `approvals` says. Its actions are taken as
+  any front-end's. A bridge that keeps a session's state for front-ends of
+  its own, as the AHP bridge does, subscribes so while none of them is on
+  the session. A host of an older revision ignores the field, treats the
+  observer as a regular front-end, and lists it in `clients`.
 
 The first frame is a `host_subscribed` (`HostSubscribed`). If the host still
 holds every event after `last_seen_seq`, it carries those events in
@@ -1586,7 +1592,7 @@ Within version 2, the protocol changes by addition, as protobuf allows:
   daemon answers one it does not know with code `unsupported`.
 - **Features** (`Node.features`) name extensions a peer must speak before
   they are used on it. None are defined in version 2 yet.
-- **Revision** (`Node.revision`, `protocol.Revision`, currently 68) counts what
+- **Revision** (`Node.revision`, `protocol.Revision`) counts what
   a build's daemon reports. A front-end that finds a daemon on a lower
   revision tells the user it is out of date, rather than leaving the newer
   parts blank. Bump it when a daemon starts reporting something a front-end
