@@ -49,7 +49,7 @@ func buildTestMakoCoreAndFakeCodex(t *testing.T) (coreBin, buildHash, fakeCodex,
 	}
 	t.Setenv("MAKO_CORE_BIN", rawCore)
 
-	coreBin, buildHash, err = core.PrepareBinary(runDir)
+	coreBin, buildHash, err = core.PrepareBinary(runDir, core.SearchOwn)
 	if err != nil {
 		t.Fatalf("PrepareBinary: %v", err)
 	}

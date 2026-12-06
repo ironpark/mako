@@ -43,7 +43,7 @@ func TestPrepareBinary(t *testing.T) {
 	t.Setenv("MAKO_CORE_BIN", testCoreBin)
 	runDir := t.TempDir()
 
-	p1, h1, err := PrepareBinary(runDir)
+	p1, h1, err := PrepareBinary(runDir, SearchOwn)
 	if err != nil {
 		t.Fatalf("PrepareBinary 1: %v", err)
 	}
@@ -53,7 +53,7 @@ func TestPrepareBinary(t *testing.T) {
 	if !strings.HasSuffix(p1, filepath.Join("cores", "bin", "mako-core-"+h1)) {
 		t.Fatalf("unexpected binPath %q", p1)
 	}
-	p2, h2, err := PrepareBinary(runDir)
+	p2, h2, err := PrepareBinary(runDir, SearchOwn)
 	if err != nil {
 		t.Fatalf("PrepareBinary 2: %v", err)
 	}
@@ -65,7 +65,7 @@ func TestPrepareBinary(t *testing.T) {
 func TestPTYDetachReattachAndControlGen(t *testing.T) {
 	t.Setenv("MAKO_CORE_BIN", testCoreBin)
 	runDir := t.TempDir()
-	binPath, buildHash, err := PrepareBinary(runDir)
+	binPath, buildHash, err := PrepareBinary(runDir, SearchOwn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,7 +208,7 @@ func TestPTYDetachReattachAndControlGen(t *testing.T) {
 func TestExecModeStderrRingAndUpdateMeta(t *testing.T) {
 	t.Setenv("MAKO_CORE_BIN", testCoreBin)
 	runDir := t.TempDir()
-	binPath, buildHash, err := PrepareBinary(runDir)
+	binPath, buildHash, err := PrepareBinary(runDir, SearchOwn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -286,7 +286,7 @@ func TestExecModeStderrRingAndUpdateMeta(t *testing.T) {
 func TestExitedLingerAndReap(t *testing.T) {
 	t.Setenv("MAKO_CORE_BIN", testCoreBin)
 	runDir := t.TempDir()
-	binPath, buildHash, err := PrepareBinary(runDir)
+	binPath, buildHash, err := PrepareBinary(runDir, SearchOwn)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -379,7 +379,7 @@ func TestExitedLingerAndReap(t *testing.T) {
 func TestCloseSweepSyncDescendants(t *testing.T) {
 	t.Setenv("MAKO_CORE_BIN", testCoreBin)
 	runDir := t.TempDir()
-	binPath, buildHash, err := PrepareBinary(runDir)
+	binPath, buildHash, err := PrepareBinary(runDir, SearchOwn)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -9,15 +9,16 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/app/ahp"
 	"github.com/ironpark/mako/internal/app/daemon"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/shellenv"
 	"github.com/ironpark/mako/internal/wire/config"
-	"path/filepath"
 )
 
 func main() {
@@ -94,6 +95,8 @@ func main() {
 
 	d := daemon.New(cfg, log)
 	d.HoldLock(dirLock)
+	// makod is installed with its mako-core, beside it or apart on PATH.
+	d.SetCoreSearch(core.SearchInstalled)
 	d.SetAHP(func(ctx context.Context, c daemon.AHPRunConfig) {
 		ahp.ServeDaemon(ctx, ahp.DaemonOptions{
 			Dir: c.Dir, Run: c.Run, Config: c.Config, NodeID: c.NodeID, Log: c.Log, DialConn: c.DialConn, OnListen: c.OnListen,

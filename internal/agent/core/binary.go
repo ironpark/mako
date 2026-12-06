@@ -14,15 +14,31 @@ import (
 
 const coreBinEnv = "MAKO_CORE_BIN"
 
+// BinarySearch is how far PrepareBinary looks for the mako-core executable.
+type BinarySearch int
+
+const (
+	// SearchOwn takes the mako-core MAKO_CORE_BIN names, else the one
+	// beside the executable: the program's own core, or none.
+	SearchOwn BinarySearch = iota
+	// SearchInstalled takes, after those, the mako-core on PATH.
+	SearchInstalled
+)
+
 // PrepareBinary locates the mako-core executable (MAKO_CORE_BIN -> adjacent to
-// os.Executable() -> exec.LookPath("mako-core")), computes its SHA-256 first
-// 12 hex characters (buildHash), and stages it at
-// filepath.Join(runDir, "cores", "bin", "mako-core-"+buildHash+exe).
-func PrepareBinary(runDir string) (binPath, buildHash string, err error) {
+// os.Executable() -> with SearchInstalled, exec.LookPath("mako-core")),
+// computes its SHA-256 first 12 hex characters (buildHash), and stages it at
+// filepath.Join(runDir, "cores", "bin", "mako-core-"+buildHash+exe). With no
+// mako-core to take, the error is exec.ErrNotFound's.
+func PrepareBinary(runDir string, search BinarySearch) (binPath, buildHash string, err error) {
 	if runDir == "" {
 		return "", "", errors.New("core: empty runDir")
 	}
-	src, err := locateCoreBinary()
+	exeDir := ""
+	if exe, err := os.Executable(); err == nil {
+		exeDir = filepath.Dir(exe)
+	}
+	src, err := locateBinary(os.Getenv(coreBinEnv), exeDir, search)
 	if err != nil {
 		return "", "", err
 	}
@@ -43,15 +59,11 @@ func PrepareBinary(runDir string) (binPath, buildHash string, err error) {
 		return "", "", fmt.Errorf("core: hash mako-core %q: %w", realSrc, err)
 	}
 
-	exeExt := ""
-	if runtime.GOOS == "windows" {
-		exeExt = ".exe"
-	}
 	binDir := filepath.Join(filepath.Clean(runDir), "cores", "bin")
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		return "", "", err
 	}
-	dst := filepath.Join(binDir, "mako-core-"+buildHash+exeExt)
+	dst := filepath.Join(binDir, "mako-core-"+buildHash+exeExt())
 
 	if existing, err := os.Stat(dst); err == nil && existing.Mode().IsRegular() && existing.Size() == st.Size() {
 		return dst, buildHash, nil
@@ -63,28 +75,34 @@ func PrepareBinary(runDir string) (binPath, buildHash string, err error) {
 	return dst, buildHash, nil
 }
 
-func locateCoreBinary() (string, error) {
-	exeExt := ""
-	if runtime.GOOS == "windows" {
-		exeExt = ".exe"
-	}
-	if envBin := os.Getenv(coreBinEnv); envBin != "" {
+func locateBinary(envBin, exeDir string, search BinarySearch) (string, error) {
+	if envBin != "" {
 		if st, err := os.Stat(envBin); err == nil && !st.IsDir() {
 			return envBin, nil
 		}
 		return "", fmt.Errorf("core: %s=%q is not a valid executable", coreBinEnv, envBin)
 	}
-	if exe, err := os.Executable(); err == nil {
-		candidate := filepath.Join(filepath.Dir(exe), "mako-core"+exeExt)
+	if exeDir != "" {
+		candidate := filepath.Join(exeDir, "mako-core"+exeExt())
 		if st, err := os.Stat(candidate); err == nil && !st.IsDir() {
 			return candidate, nil
 		}
+	}
+	if search != SearchInstalled {
+		return "", fmt.Errorf("core: locate mako-core: %w", exec.ErrNotFound)
 	}
 	lp, err := exec.LookPath("mako-core")
 	if err != nil {
 		return "", fmt.Errorf("core: locate mako-core: %w", err)
 	}
 	return lp, nil
+}
+
+func exeExt() string {
+	if runtime.GOOS == "windows" {
+		return ".exe"
+	}
+	return ""
 }
 
 func fileSHA256Prefix12(path string) (string, error) {

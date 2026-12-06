@@ -189,6 +189,7 @@ type Daemon struct {
 
 	coreBinary        string
 	coreBuildHash     string
+	coreSearch        core.BinarySearch
 	reuseSidecarToken bool
 	shuttingDown      bool   // guarded by sessionMu; blocks new starts during --kill-sessions shutdown
 	hookBinary        string // the program agents run as their hook; see HookMain
@@ -227,6 +228,15 @@ func (d *Daemon) SetSocketControl(fn func(network, address string, c syscall.Raw
 // SetLANOnly restricts IVNP to a single loopback/direct LAN network with no
 // internet overlay or reseed traffic, used by in-process test harnesses.
 func (d *Daemon) SetLANOnly(v bool) { d.lanOnly = v }
+
+// SetCoreSearch sets how far Run looks for the mako-core executable. A
+// daemon looks no further than the one MAKO_CORE_BIN names or the one beside
+// its program, and runs its sessions in its own process with neither: the
+// mako-core installed on the machine is another build than that of a
+// program that carries a daemon, a test's among them, and the sessions it
+// hosts outlive that daemon. makod, installed with its core, also takes the
+// one on PATH. Must be called before Run.
+func (d *Daemon) SetCoreSearch(s core.BinarySearch) { d.coreSearch = s }
 
 // New builds a daemon from configuration.
 func New(cfg *config.Config, log *slog.Logger) *Daemon {
@@ -366,7 +376,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	// Stage 1. Pin the helper executable under the directory lock. Embedded
 	// daemons and unit tests without a helper executable use direct sessions.
-	dst, hash, err := core.PrepareBinary(run)
+	dst, hash, err := core.PrepareBinary(run, d.coreSearch)
 	if err != nil {
 		if !errors.Is(err, exec.ErrNotFound) || (hookProgram != "" && !d.mobile) {
 			return err
