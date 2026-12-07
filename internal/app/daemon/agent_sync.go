@@ -68,7 +68,7 @@ func (a *agentConfigSync) load(dir, nodeID string) {
 	a.dir = dir
 	a.path = filepath.Join(dir, "agent-sync.pb")
 	st := &protocol.AgentSyncState{}
-	healed := false
+	changed := false
 	if data, err := os.ReadFile(a.path); err == nil {
 		if proto.Unmarshal(data, st) != nil {
 			st = &protocol.AgentSyncState{}
@@ -77,21 +77,44 @@ func (a *agentConfigSync) load(dir, nodeID string) {
 			// revisions 47–78) so they are removed from disk and cannot skew
 			// DigestAgentConfig.
 			st.ProtoReflect().SetUnknown(nil)
-			healed = true
+			changed = true
 		}
 	}
 	now := physNow()
-	a.clock = crdt.NewClock(nodeID, true)
-	syncstate.ObserveAgentConfig(st, a.clock, now)
-	if syncstate.HealAgentConfig(st, a.clock, now) {
-		healed = true
-	}
-	a.state = st
+	a.state, a.clock = st, nil
+	a.ensureLocked(nodeID, now)
+	// Stamped while this node's clock was wrong, and since put right.
+	changed = syncstate.HealAgentConfig(st, a.clock, now) || changed
+	changed = syncstate.CompactAgentConfig(st, now) || changed
 	a.digest = syncstate.DigestAgentConfig(st)
 	a.mu.Unlock()
-	if healed {
+	if changed {
 		a.save()
 	}
+}
+
+// ensureLocked makes sure there is a state, and a clock for node that
+// carries on from it and is anchored as it says.
+func (a *agentConfigSync) ensureLocked(node string, now int64) {
+	if a.state == nil {
+		a.state = &protocol.AgentSyncState{}
+	}
+	if a.clock == nil {
+		a.clock = crdt.NewClock(node, syncstate.AnchoredAgentConfig(a.state, node))
+		syncstate.ObserveAgentConfig(a.state, a.clock, now)
+	}
+}
+
+// settleLocked compacts the state, takes its digest, and reports whether
+// that changed, as pluginConfigSync.settleLocked does.
+func (a *agentConfigSync) settleLocked(now int64) bool {
+	syncstate.CompactAgentConfig(a.state, now)
+	digest := syncstate.DigestAgentConfig(a.state)
+	if bytes.Equal(digest, a.digest) {
+		return false
+	}
+	a.digest = digest
+	return true
 }
 
 func (a *agentConfigSync) save() {
@@ -132,19 +155,18 @@ func (a *agentConfigSync) currentDigest() []byte {
 	return bytes.Clone(a.digest)
 }
 
-func (a *agentConfigSync) merge(remote *protocol.AgentSyncState) (merged *protocol.AgentSyncState, changed bool) {
+// merge merges a peer's state into this node's, for the node node, and
+// reports whether it changed; the clock times its stamps from then on, as
+// pluginConfigSync.merge does.
+func (a *agentConfigSync) merge(node string, remote *protocol.AgentSyncState) (merged *protocol.AgentSyncState, changed bool) {
 	a.mu.Lock()
-	if a.state == nil {
-		a.state = &protocol.AgentSyncState{}
-	}
-	if a.clock == nil {
-		a.clock = crdt.NewClock("", true)
-	}
 	now := physNow()
-	changed = syncstate.MergeAgentConfig(a.state, remote, a.clock, now)
-	if changed {
-		a.digest = syncstate.DigestAgentConfig(a.state)
+	a.ensureLocked(node, now)
+	if remote != nil {
+		syncstate.MergeAgentConfig(a.state, remote, a.clock, now)
+		a.clock.Anchor()
 	}
+	changed = a.settleLocked(now)
 	merged = proto.CloneOf(a.state)
 	a.mu.Unlock()
 	if changed {
@@ -273,15 +295,10 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 
 	a := &d.agentSync
 	a.mu.Lock()
-	if a.state == nil {
-		a.state = &protocol.AgentSyncState{}
-	}
-	if a.clock == nil {
-		a.clock = crdt.NewClock(d.config().NodeID, true)
-	}
 	now := physNow()
+	a.ensureLocked(d.config().NodeID, now)
 	st := a.state
-	changed := syncstate.HealAgentConfig(st, a.clock, now)
+	syncstate.HealAgentConfig(st, a.clock, now)
 
 	// 1. Agents (skip untouched built-in defaults unless already tracked in CRDT state,
 	// and once baseline is ready only re-stamp already-tracked entries that changed locally)
@@ -303,7 +320,6 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 				Value: bytes.Clone(val),
 				Clock: syncstate.FromHLC(a.clock.Now(now)),
 			}
-			changed = true
 		}
 	}
 	if a.base.ready {
@@ -314,7 +330,6 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 						Deleted: true,
 						Clock:   syncstate.FromHLC(a.clock.Now(now)),
 					}
-					changed = true
 				}
 			}
 		}
@@ -337,7 +352,6 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 					Value: bytes.Clone(val),
 					Clock: syncstate.FromHLC(a.clock.Now(now)),
 				}
-				changed = true
 			}
 		}
 		if a.base.ready {
@@ -348,7 +362,6 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 							Deleted: true,
 							Clock:   syncstate.FromHLC(a.clock.Now(now)),
 						}
-						changed = true
 					}
 				}
 			}
@@ -364,9 +377,7 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	a.base.skills = cloneBytesMap(skillsSnap)
 	a.base.metaPrompts = cloneBytesMap(metaPromptsSnap)
 
-	if changed {
-		a.digest = syncstate.DigestAgentConfig(st)
-	}
+	changed := a.settleLocked(now)
 	a.mu.Unlock()
 	if changed {
 		a.save()
@@ -830,7 +841,7 @@ func (d *Daemon) syncAgentConfigOnce(nodeID string) bool {
 	if !supportsMetaPrompts {
 		remoteState = stripMetaPrompts(remoteState)
 	}
-	if _, changed := d.agentSync.merge(remoteState); changed {
+	if _, changed := d.agentSync.merge(d.config().NodeID, remoteState); changed {
 		d.applyAgentConfigSync()
 	}
 	return true
@@ -850,7 +861,7 @@ func (d *Daemon) handleSyncAgentConfig(ctx context.Context, stream *transport.St
 	if !supportsMetaPrompts {
 		incoming = stripMetaPrompts(incoming)
 	}
-	merged, changed := d.agentSync.merge(incoming)
+	merged, changed := d.agentSync.merge(d.config().NodeID, incoming)
 	if changed {
 		d.applyAgentConfigSync()
 	}

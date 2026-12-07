@@ -77,6 +77,7 @@ func (w *workspaces) load(dir, node string) {
 	workspace.Observe(st, w.clock, now)
 	// Stamped while this node's clock was wrong, and since put right.
 	changed = workspace.Heal(st, w.clock, now) || changed
+	changed = workspace.Compact(st, now) || changed
 	w.setLocked(st)
 	w.mu.Unlock()
 	if changed {
@@ -190,15 +191,25 @@ func (w *workspaces) merge(ws *protocol.Workspace) bool {
 }
 
 // change changes a copy of the state with fn, which reports whether it
-// changed it, and holds and writes down the copy if it did.
+// changed it, compacts it (workspace.Compact), and holds and writes down
+// the copy if either changed it. Whether it did is the digest's to say: a
+// peer's state may bring back only the tombstones this node let go of
+// already, which compacting drops again, and the node that holds them
+// still lets them go when it takes in this node's.
 func (w *workspaces) change(fn func(next *protocol.WorkspaceState, now int64) bool) bool {
 	w.mu.Lock()
-	next := proto.CloneOf(w.state)
-	if !fn(next, physNow()) {
+	next, now := proto.CloneOf(w.state), physNow()
+	changed := fn(next, now)
+	if compacted := workspace.Compact(next, now); !changed && !compacted {
 		w.mu.Unlock()
 		return false
 	}
-	w.setLocked(next)
+	digest := workspace.Digest(next)
+	if bytes.Equal(digest, w.digest) {
+		w.mu.Unlock()
+		return false
+	}
+	w.state, w.digest = next, digest
 	w.mu.Unlock()
 	w.save()
 	return true

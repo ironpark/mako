@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -242,8 +243,14 @@ func TestAgentConfigSyncAcrossMesh(t *testing.T) {
 	}
 	writeConfigJSON(t, cfgPathB, cfgB)
 	b.FollowAgents(cfgPathB)
-	// Ensure Node A's subsequent edits carry strictly later timestamps than Node B's initial state.
-	time.Sleep(5 * time.Millisecond)
+	// Node A's subsequent edits come after Node B's initial state once A has
+	// joined it: both fresh nodes count their stamps until they first merge a
+	// peer's state, and only then time them.
+	b.pokeStatus()
+	waitFor(t, "B's initial agent state merged into A", func() bool {
+		st, _ := a.agentSync.snapshot()
+		return st.GetAgents()["claude"] != nil
+	})
 
 	// Node A configures custom agent, claude profile, MCP server, skill override, and meta prompt.
 	cfgA := cloneConfig(a.config())
@@ -418,7 +425,7 @@ func TestAgentSyncMetaPromptsMigrationAndRejection(t *testing.T) {
 			"clean.md":    {Value: validV2, Clock: clk},
 		},
 	}
-	if _, changed := d.agentSync.merge(st); !changed {
+	if _, changed := d.agentSync.merge(d.config().NodeID, st); !changed {
 		t.Fatal("expected merge to report changed")
 	}
 	d.applyAgentConfigSync()
@@ -891,5 +898,209 @@ func TestAgentConfigSyncLoadPurgesLegacyTag4(t *testing.T) {
 		if strings.Contains(r.Message, "synced meta prompt rejected") {
 			t.Fatalf("unexpected rejected meta prompt log after loading legacy tag-4: %q", r.Message)
 		}
+	}
+}
+
+// TestAgentConfigSyncFreshNodeYieldsToMesh: a node that never joined a peer
+// counts its stamps, so that what it captured on its own loses to the
+// mesh's settings once it joins, however much later in real time it was
+// made; from then on it times them, its edits winning as anyone's, and a
+// restart keeps that it joined.
+func TestAgentConfigSyncFreshNodeYieldsToMesh(t *testing.T) {
+	d := meshDaemon(t, "fresh")
+	node := d.config().NodeID
+	if d.agentSync.clock.Anchored() {
+		t.Fatal("a node that never joined a peer times its stamps")
+	}
+
+	mpPath := filepath.Join(d.metaPromptsDir(), "review.md")
+	if err := os.MkdirAll(filepath.Dir(mpPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mpPath, []byte("---\ndescription: local\n---\nLocal.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.captureLocalAgentConfig()
+	if st, _ := d.agentSync.snapshot(); st.GetMetaPrompts()["review.md"] == nil {
+		t.Fatal("capture stamped nothing")
+	} else if st.GetMetaPrompts()["review.md"].GetClock().GetWallTime() != 0 {
+		t.Fatalf("fresh node timed its stamp: %v", st.GetMetaPrompts()["review.md"])
+	}
+
+	meshContent := []byte("---\ndescription: mesh\n---\nMesh.\n")
+	mesh := &protocol.AgentSyncState{MetaPrompts: map[string]*protocol.BytesReg{
+		"review.md": {Value: meshContent, Clock: syncstate.FromHLC(crdt.HLC{WallTime: physNow() - 3_600_000, NodeID: "old-node"})},
+	}}
+	if _, changed := d.agentSync.merge(node, mesh); !changed {
+		t.Fatal("merging the mesh changed nothing")
+	}
+	d.applyAgentConfigSync()
+	if got, _ := os.ReadFile(mpPath); !bytes.Equal(got, meshContent) {
+		t.Fatalf("fresh node's meta prompt won over the mesh's: %q", got)
+	}
+	if !d.agentSync.clock.Anchored() {
+		t.Fatal("clock not anchored on joining")
+	}
+
+	edited := []byte("---\ndescription: edited\n---\nEdited.\n")
+	if err := os.WriteFile(mpPath, edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d.captureLocalAgentConfig()
+	st, _ := d.agentSync.snapshot()
+	if !bytes.Equal(st.GetMetaPrompts()["review.md"].GetValue(), edited) || st.GetMetaPrompts()["review.md"].GetClock().GetWallTime() == 0 {
+		t.Fatalf("joined node's edit = %v", st.GetMetaPrompts()["review.md"])
+	}
+	peer := proto.CloneOf(mesh)
+	syncstate.MergeAgentConfig(peer, st, nil, physNow())
+	if !bytes.Equal(peer.GetMetaPrompts()["review.md"].GetValue(), edited) {
+		t.Fatal("joined node's edit lost to the mesh")
+	}
+
+	var restarted agentConfigSync
+	restarted.load(d.dir, node)
+	if !restarted.clock.Anchored() {
+		t.Fatal("restart forgot the node joined")
+	}
+}
+
+// TestPluginConfigSyncAnchoredFromState: the plugin config clock is
+// anchored as the kept state says, and by merging a peer's.
+func TestPluginConfigSyncAnchoredFromState(t *testing.T) {
+	dir := t.TempDir()
+	var p pluginConfigSync
+	p.load(dir, "self")
+	if p.clock.Anchored() {
+		t.Fatal("empty state anchored")
+	}
+	key := syncstate.SettingSyncKey("p", "", "k")
+	// What capture does with a setting customised before the node joined.
+	p.mu.Lock()
+	h := p.clock.Now(physNow())
+	p.state.Settings = map[string]*protocol.BytesReg{key: {Value: []byte(`"local"`), Clock: syncstate.FromHLC(h)}}
+	p.mu.Unlock()
+	if h.WallTime != 0 {
+		t.Fatalf("fresh node stamp %v is timed", h)
+	}
+	mesh := &protocol.PluginConfigSyncState{Settings: map[string]*protocol.BytesReg{
+		key: {Value: []byte(`"mesh"`), Clock: syncstate.FromHLC(crdt.HLC{WallTime: physNow() - 3_600_000, NodeID: "peer"})},
+	}}
+	merged, _ := p.merge("self", mesh)
+	if got := string(merged.GetSettings()[key].GetValue()); got != `"mesh"` {
+		t.Fatalf("fresh node's setting won over the mesh's: %s", got)
+	}
+	if !p.clock.Anchored() {
+		t.Fatal("clock not anchored on merging a peer's state")
+	}
+	var again pluginConfigSync
+	again.load(dir, "self")
+	if !again.clock.Anchored() {
+		t.Fatal("restart forgot the node joined")
+	}
+}
+
+// TestConfigSyncLoadHealsInOrderAndCompacts: a state stamped while the
+// node's clock was ahead is healed on load without reordering a registry
+// removed and added again, and expired tombstones are dropped and the
+// state written back.
+func TestConfigSyncLoadHealsInOrderAndCompacts(t *testing.T) {
+	dir := t.TempDir()
+	now := physNow()
+	ahead, expired := now+3_600_000, now-int64(crdt.TombstoneRetention/time.Millisecond)-60_000
+	st := &protocol.PluginConfigSyncState{
+		Registries: map[string]*protocol.ElementMeta{},
+		Settings: map[string]*protocol.BytesReg{
+			syncstate.SettingSyncKey("p", "", "gone"): {Deleted: true, Clock: syncstate.FromHLC(crdt.HLC{WallTime: expired, NodeID: "peer"})},
+		},
+	}
+	for i := range 6 {
+		st.Registries[fmt.Sprintf("https://reg.example/%d", i)] = &protocol.ElementMeta{
+			RemovedAt: syncstate.FromHLC(crdt.HLC{WallTime: ahead, Logical: uint32(2 * i), NodeID: "self"}),
+			AddedAt:   syncstate.FromHLC(crdt.HLC{WallTime: ahead, Logical: uint32(2*i + 1), NodeID: "self"}),
+		}
+	}
+	data, err := proto.Marshal(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "plugin-config-sync.pb")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	var p pluginConfigSync
+	p.load(dir, "self")
+	got, digest := p.snapshot()
+	if live := syncstate.LiveRegistries(got); len(live) != 6 {
+		t.Fatalf("healing flipped registries to removed: live %v", live)
+	}
+	if len(got.GetSettings()) != 0 {
+		t.Fatalf("expired tombstone kept: %v", got.GetSettings())
+	}
+	var disk protocol.PluginConfigSyncState
+	if data, err := os.ReadFile(path); err != nil || proto.Unmarshal(data, &disk) != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if !bytes.Equal(syncstate.DigestPluginConfig(&disk), digest) {
+		t.Fatal("healed state not written back")
+	}
+}
+
+// TestConfigSyncCompactedNodeSettles: a node that compacted merging a peer
+// that has not yet takes back nothing and keeps its digest, so the two do
+// not sync again and again over tombstones one of them let go of.
+func TestConfigSyncCompactedNodeSettles(t *testing.T) {
+	expired := syncstate.FromHLC(crdt.HLC{WallTime: physNow() - int64(crdt.TombstoneRetention/time.Millisecond) - 60_000, NodeID: "peer"})
+	live := syncstate.FromHLC(crdt.HLC{WallTime: physNow() - 1000, NodeID: "peer"})
+
+	var a agentConfigSync
+	a.load(t.TempDir(), "self")
+	a.merge("self", &protocol.AgentSyncState{MetaPrompts: map[string]*protocol.BytesReg{"live.md": {Value: []byte("x"), Clock: live}}})
+	before := a.currentDigest()
+	peer := &protocol.AgentSyncState{MetaPrompts: map[string]*protocol.BytesReg{
+		"live.md": {Value: []byte("x"), Clock: live},
+		"gone.md": {Deleted: true, Clock: expired},
+	}}
+	if _, changed := a.merge("self", peer); changed || !bytes.Equal(before, a.currentDigest()) {
+		t.Fatalf("merging an expired tombstone changed the state (changed=%v)", changed)
+	}
+
+	var w workspaces
+	w.load(t.TempDir(), "self")
+	w.merge(&protocol.Workspace{State: &protocol.WorkspaceState{NoAll: &protocol.BoolReg{Value: true, Clock: live}}})
+	wbefore := w.currentDigest()
+	stale := &protocol.WorkspaceState{
+		NoAll:          &protocol.BoolReg{Value: true, Clock: live},
+		PinnedSessions: map[string]*protocol.ElementMeta{"s": {AddedAt: syncstate.FromHLC(crdt.HLC{WallTime: 1, NodeID: "peer"}), RemovedAt: expired}},
+		Layouts:        map[string]*protocol.LayoutEntry{"x|y": {Deleted: true, Clock: expired}},
+	}
+	if w.merge(&protocol.Workspace{State: stale}) || !bytes.Equal(wbefore, w.currentDigest()) {
+		t.Fatal("merging expired workspace tombstones changed the state")
+	}
+}
+
+// TestConfigSyncCompactedToEmptyRestartsUnanchored pins a deliberate
+// choice: a state that held only tombstones, all expired, holds nothing,
+// and the node it is kept by is then as a fresh one, counting until it
+// joins a peer's state again.
+func TestConfigSyncCompactedToEmptyRestartsUnanchored(t *testing.T) {
+	dir := t.TempDir()
+	expired := syncstate.FromHLC(crdt.HLC{WallTime: physNow() - int64(crdt.TombstoneRetention/time.Millisecond) - 60_000, NodeID: "peer"})
+	data, err := proto.Marshal(&protocol.AgentSyncState{Agents: map[string]*protocol.BytesReg{"bot": {Deleted: true, Clock: expired}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "agent-sync.pb"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var a agentConfigSync
+	a.load(dir, "self")
+	if st, _ := a.snapshot(); !syncstate.EmptyAgentConfig(st) {
+		t.Fatalf("expired tombstone kept: %v", st)
+	}
+	var again agentConfigSync
+	again.load(dir, "self")
+	if again.clock.Anchored() {
+		t.Fatal("a state compacted to nothing still anchors the clock")
 	}
 }

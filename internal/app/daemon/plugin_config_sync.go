@@ -54,6 +54,8 @@ type pluginConfigSync struct {
 	base   pluginLocalBaseline
 }
 
+// load reads the state kept in dir, for the node nodeID. Whether the clock
+// times its stamps is the state's to say (syncstate.AnchoredPluginConfig).
 func (p *pluginConfigSync) load(dir, nodeID string) {
 	p.mu.Lock()
 	p.dir = dir
@@ -65,15 +67,41 @@ func (p *pluginConfigSync) load(dir, nodeID string) {
 		}
 	}
 	now := physNow()
-	p.clock = crdt.NewClock(nodeID, true)
-	syncstate.ObservePluginConfig(st, p.clock, now)
-	healed := syncstate.HealPluginConfig(st, p.clock, now)
-	p.state = st
+	p.state, p.clock = st, nil
+	p.ensureLocked(nodeID, now)
+	// Stamped while this node's clock was wrong, and since put right.
+	changed := syncstate.HealPluginConfig(st, p.clock, now)
+	changed = syncstate.CompactPluginConfig(st, now) || changed
 	p.digest = syncstate.DigestPluginConfig(st)
 	p.mu.Unlock()
-	if healed {
+	if changed {
 		p.save()
 	}
+}
+
+// ensureLocked makes sure there is a state, and a clock for node that
+// carries on from it and is anchored as it says.
+func (p *pluginConfigSync) ensureLocked(node string, now int64) {
+	if p.state == nil {
+		p.state = &protocol.PluginConfigSyncState{}
+	}
+	if p.clock == nil {
+		p.clock = crdt.NewClock(node, syncstate.AnchoredPluginConfig(p.state, node))
+		syncstate.ObservePluginConfig(p.state, p.clock, now)
+	}
+}
+
+// settleLocked compacts the state, takes its digest, and reports whether
+// that changed: what a merge or a capture brought in may be only what
+// compacting drops again, a tombstone this node let go of already.
+func (p *pluginConfigSync) settleLocked(now int64) bool {
+	syncstate.CompactPluginConfig(p.state, now)
+	digest := syncstate.DigestPluginConfig(p.state)
+	if bytes.Equal(digest, p.digest) {
+		return false
+	}
+	p.digest = digest
+	return true
 }
 
 func (p *pluginConfigSync) save() {
@@ -114,19 +142,19 @@ func (p *pluginConfigSync) currentDigest() []byte {
 	return bytes.Clone(p.digest)
 }
 
-func (p *pluginConfigSync) merge(remote *protocol.PluginConfigSyncState) (merged *protocol.PluginConfigSyncState, changed bool) {
+// merge merges a peer's state into this node's, for the node node, and
+// reports whether it changed; the clock times its stamps from then on, so
+// that a node that only counted, never having joined another, yields to
+// the settings the mesh had before it.
+func (p *pluginConfigSync) merge(node string, remote *protocol.PluginConfigSyncState) (merged *protocol.PluginConfigSyncState, changed bool) {
 	p.mu.Lock()
-	if p.state == nil {
-		p.state = &protocol.PluginConfigSyncState{}
-	}
-	if p.clock == nil {
-		p.clock = crdt.NewClock("", true)
-	}
 	now := physNow()
-	changed = syncstate.MergePluginConfig(p.state, remote, p.clock, now)
-	if changed {
-		p.digest = syncstate.DigestPluginConfig(p.state)
+	p.ensureLocked(node, now)
+	if remote != nil {
+		syncstate.MergePluginConfig(p.state, remote, p.clock, now)
+		p.clock.Anchor()
 	}
+	changed = p.settleLocked(now)
 	merged = proto.CloneOf(p.state)
 	p.mu.Unlock()
 	if changed {
@@ -173,15 +201,10 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 
 	p := &d.pluginConfigSync
 	p.mu.Lock()
-	if p.state == nil {
-		p.state = &protocol.PluginConfigSyncState{}
-	}
-	if p.clock == nil {
-		p.clock = crdt.NewClock(d.config().NodeID, true)
-	}
 	now := physNow()
+	p.ensureLocked(d.config().NodeID, now)
 	st := p.state
-	changed := syncstate.HealPluginConfig(st, p.clock, now)
+	syncstate.HealPluginConfig(st, p.clock, now)
 
 	curAdded := map[string]bool{}
 	for _, u := range storeSnap.Added {
@@ -203,7 +226,6 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 				st.Registries[u] = m
 			}
 			m.AddedAt = syncstate.FromHLC(p.clock.Now(now))
-			changed = true
 		}
 	}
 	if p.base.ready {
@@ -218,7 +240,6 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 					st.Registries[u] = m
 				}
 				m.RemovedAt = syncstate.FromHLC(p.clock.Now(now))
-				changed = true
 			}
 		}
 	}
@@ -227,12 +248,10 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	if storeSnap.NoDefault {
 		if (st.NoDefaultRegistry == nil || !p.base.ready || !p.base.noDefault) && (st.NoDefaultRegistry == nil || !st.NoDefaultRegistry.GetValue()) {
 			st.NoDefaultRegistry = &protocol.BoolReg{Value: true, Clock: syncstate.FromHLC(p.clock.Now(now))}
-			changed = true
 		}
 	} else if p.base.ready && p.base.noDefault {
 		if st.NoDefaultRegistry == nil || st.NoDefaultRegistry.GetValue() {
 			st.NoDefaultRegistry = &protocol.BoolReg{Value: false, Clock: syncstate.FromHLC(p.clock.Now(now))}
-			changed = true
 		}
 	}
 
@@ -255,7 +274,6 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 				Version:   in.Version,
 				Clock:     syncstate.FromHLC(p.clock.Now(now)),
 			}
-			changed = true
 		}
 	}
 	if p.base.ready {
@@ -269,7 +287,6 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 						Installed: false,
 						Clock:     syncstate.FromHLC(p.clock.Now(now)),
 					}
-					changed = true
 				}
 			}
 		}
@@ -285,7 +302,6 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 					st.Disabled = map[string]*protocol.BoolReg{}
 				}
 				st.Disabled[id] = &protocol.BoolReg{Value: true, Clock: syncstate.FromHLC(p.clock.Now(now))}
-				changed = true
 			}
 		} else if p.base.ready && hadBase && wasOff {
 			if cur == nil || cur.GetValue() {
@@ -293,7 +309,6 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 					st.Disabled = map[string]*protocol.BoolReg{}
 				}
 				st.Disabled[id] = &protocol.BoolReg{Value: false, Clock: syncstate.FromHLC(p.clock.Now(now))}
-				changed = true
 			}
 		}
 	}
@@ -314,7 +329,6 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 				Value: bytes.Clone(val),
 				Clock: syncstate.FromHLC(p.clock.Now(now)),
 			}
-			changed = true
 		}
 	}
 	if p.base.ready {
@@ -332,7 +346,6 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 							Deleted: true,
 							Clock:   syncstate.FromHLC(p.clock.Now(now)),
 						}
-						changed = true
 					}
 				}
 			}
@@ -347,9 +360,7 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	p.base.disabled = maps.Clone(disabledSnap)
 	p.base.settings = cloneBytesMap(settingsSnap)
 
-	if changed {
-		p.digest = syncstate.DigestPluginConfig(st)
-	}
+	changed := p.settleLocked(now)
 	p.mu.Unlock()
 	if changed {
 		p.save()
@@ -643,7 +654,7 @@ func (d *Daemon) syncPluginConfigOnce(nodeID string) bool {
 	if err != nil {
 		return false
 	}
-	if _, changed := d.pluginConfigSync.merge(remoteState); changed {
+	if _, changed := d.pluginConfigSync.merge(d.config().NodeID, remoteState); changed {
 		applyCtx, applyCancel := context.WithTimeout(d.ctx, 2*time.Minute)
 		defer applyCancel()
 		d.applyPluginConfigSync(applyCtx)
@@ -660,7 +671,7 @@ func (d *Daemon) handleSyncPluginConfig(ctx context.Context, stream *transport.S
 		return err
 	}
 	d.captureLocalPluginConfig()
-	merged, changed := d.pluginConfigSync.merge(req.GetState())
+	merged, changed := d.pluginConfigSync.merge(d.config().NodeID, req.GetState())
 	if changed && d.ctx.Err() == nil {
 		d.configSyncWG.Go(func() {
 			ctx, cancel := context.WithTimeout(d.ctx, 2*time.Minute)
