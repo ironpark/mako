@@ -560,3 +560,90 @@ func TestProbeCacheCanceledContextNotCachedAndConcurrencySafe(t *testing.T) {
 		t.Fatalf("cache metadata polluted by caller mutation: %+v", check.Metadata)
 	}
 }
+
+func TestProbeCacheTransientTimeoutNotCachedAndRealSubprocessTimeout(t *testing.T) {
+	t.Parallel()
+
+	bin := filepath.Join(t.TempDir(), "fake-codex")
+	if err := os.WriteFile(bin, []byte("stub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. ProbeDriver must not cache a transient per-probe timeout even when the
+	// caller context is still alive, whereas deterministic SupportedUnknown IS cached.
+	var calls atomic.Int32
+	cache := agent.NewProbeCacheWithRunner(agent.ProbeRunnerFunc(func(_ context.Context, _ string, _ []string, _ time.Duration, _ map[string]string) agent.ProbeOutput {
+		switch calls.Add(1) {
+		case 1:
+			return agent.ProbeOutput{ExitCode: -1, Err: context.DeadlineExceeded}
+		default:
+			return agent.ProbeOutput{Stdout: "hooks  beta  true\n"}
+		}
+	}))
+	r1 := cache.ProbeDriver(t.Context(), codex.New(), agent.ProbeCodexHooks, agent.ProbeRequest{Program: bin})
+	if r1.Status != agent.SupportedUnknown || r1.Cached {
+		t.Fatalf("first call on timeout = %+v, want SupportedUnknown uncached", r1)
+	}
+	r2 := cache.ProbeDriver(t.Context(), codex.New(), agent.ProbeCodexHooks, agent.ProbeRequest{Program: bin})
+	if r2.Status != agent.SupportedTrue || r2.Cached {
+		t.Fatalf("second call after transient timeout = %+v, want SupportedTrue uncached", r2)
+	}
+	r3 := cache.ProbeDriver(t.Context(), codex.New(), agent.ProbeCodexHooks, agent.ProbeRequest{Program: bin})
+	if r3.Status != agent.SupportedTrue || !r3.Cached {
+		t.Fatalf("third call = %+v, want SupportedTrue cached", r3)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("runner calls = %d, want 2", calls.Load())
+	}
+
+	// 2. ResolveBinary must ignore directories (Known == false).
+	dirBin := t.TempDir()
+	if id := agent.ResolveBinary(dirBin); id.Known {
+		t.Fatalf("ResolveBinary(dir) = %+v, want Known=false", id)
+	}
+	if id := agent.ResolveBinary("nonexistent-mako-probe-binary-xyz"); id.Known {
+		t.Fatalf("ResolveBinary(nonexistent bare name) = %+v, want Known=false", id)
+	}
+
+	// 3. Real subprocess timeout through defaultProbeRunner must classify as
+	// StartOrTimeout() == true -> SupportedUnknown (never SupportedFalse) and
+	// must not poison ProbeCache.
+	if runtime.GOOS == "windows" {
+		return
+	}
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "fast-mode")
+	script := filepath.Join(dir, "slow-once")
+	body := "#!/bin/sh\nif [ ! -f \"" + marker + "\" ]; then\n  exec sleep 10\nfi\necho '--listen'\n"
+	if err := os.WriteFile(script, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	realCache := agent.NewProbeCache()
+	eval := func(out agent.ProbeOutput) agent.ProbeResult {
+		if out.StartOrTimeout() {
+			return agent.ProbeResult{Status: agent.SupportedUnknown, Detail: out.Err.Error()}
+		}
+		if out.Err == nil && strings.Contains(out.Combined(), "--listen") {
+			return agent.ProbeResult{Status: agent.SupportedTrue}
+		}
+		return agent.ProbeResult{Status: agent.SupportedFalse}
+	}
+	first := realCache.ProbeCommand(t.Context(), "real-timeout", script, nil, 150*time.Millisecond, eval)
+	if first.Status != agent.SupportedUnknown || first.Cached {
+		t.Fatalf("real subprocess timeout = %+v, want SupportedUnknown uncached", first)
+	}
+	// Flip the external marker without modifying script's (ModTime, Size): if
+	// the transient timeout had been cached, the second call would return a hit.
+	if err := os.WriteFile(marker, []byte("ok"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	second := realCache.ProbeCommand(t.Context(), "real-timeout", script, nil, 2*time.Second, eval)
+	if second.Status != agent.SupportedTrue || second.Cached {
+		t.Fatalf("retry after real timeout = %+v, want SupportedTrue uncached", second)
+	}
+	third := realCache.ProbeCommand(t.Context(), "real-timeout", script, nil, 2*time.Second, eval)
+	if third.Status != agent.SupportedTrue || !third.Cached {
+		t.Fatalf("cached after recovery = %+v, want SupportedTrue cached", third)
+	}
+}

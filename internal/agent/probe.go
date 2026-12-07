@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
@@ -209,12 +210,14 @@ func ResolveBinary(program string) BinaryIdentity {
 	path := program
 	if looked, err := exec.LookPath(program); err == nil {
 		path = looked
+	} else if !strings.ContainsAny(program, "/\\") {
+		return BinaryIdentity{Program: program}
 	}
 	if realPath, err := filepath.EvalSymlinks(path); err == nil {
 		path = realPath
 	}
 	fi, err := os.Stat(path)
-	if err != nil {
+	if err != nil || fi.IsDir() {
 		return BinaryIdentity{Program: program, Resolved: path}
 	}
 	return BinaryIdentity{
@@ -324,13 +327,14 @@ func (c *ProbeCache) ProbeDriver(ctx context.Context, driver Driver, probeID str
 		}
 	}
 
-	res := spec.Run(ctx, c.getRunner(), req)
+	tr := &transientTrackingRunner{inner: c.getRunner()}
+	res := spec.Run(ctx, tr, req)
 	res.ID = spec.ID
 	if res.Binary == "" && !spec.Static {
 		res.Binary = bin.Resolved
 	}
 	res.Cached = false
-	if cacheable && ctx.Err() == nil {
+	if cacheable && ctx.Err() == nil && !tr.transient.Load() {
 		c.store(key, res)
 	}
 	return res.clone()
@@ -427,7 +431,7 @@ func (c *ProbeCache) ProbeCommand(
 		res.Binary = bin.Resolved
 	}
 	res.Cached = false
-	if cacheable && ctx.Err() == nil {
+	if cacheable && ctx.Err() == nil && !out.StartOrTimeout() {
 		c.store(key, res)
 	}
 	return res.clone()
@@ -490,6 +494,22 @@ func encodeStringsKey(args []string) string {
 	return b.String()
 }
 
+// transientTrackingRunner records whether any subprocess invocation inside a
+// ProbeSpec failed to start, was canceled, or timed out so ProbeCache does not
+// permanently cache transient failures.
+type transientTrackingRunner struct {
+	inner     ProbeRunner
+	transient atomic.Bool
+}
+
+func (r *transientTrackingRunner) Run(ctx context.Context, program string, args []string, timeout time.Duration, env map[string]string) ProbeOutput {
+	out := r.inner.Run(ctx, program, args, timeout, env)
+	if out.StartOrTimeout() {
+		r.transient.Store(true)
+	}
+	return out
+}
+
 // defaultProbeRunner executes CLI probe commands via safeexec with sanitized
 // environment, bounded output capture, and per-probe timeout.
 type defaultProbeRunner struct{}
@@ -505,6 +525,7 @@ func (defaultProbeRunner) Run(ctx context.Context, program string, args []string
 	defer cancel()
 
 	cmd := exec.CommandContext(runCtx, program, args...)
+	cmd.WaitDelay = 250 * time.Millisecond
 	cmd.Env = probeEnv(env)
 	stdout := &boundedBuffer{limit: maxProbeOutputBytes}
 	stderr := &boundedBuffer{limit: maxProbeOutputBytes}
@@ -514,7 +535,10 @@ func (defaultProbeRunner) Run(ctx context.Context, program string, args []string
 	err := safeexec.Run(cmd)
 	exitCode := 0
 	if err != nil {
-		if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
+		if runCtx.Err() != nil {
+			err = runCtx.Err()
+			exitCode = -1
+		} else if exitErr, ok := errors.AsType[*exec.ExitError](err); ok {
 			exitCode = exitErr.ExitCode()
 		} else {
 			exitCode = -1

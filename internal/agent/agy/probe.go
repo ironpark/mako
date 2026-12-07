@@ -10,8 +10,9 @@ import (
 const agyProbeTimeout = 3 * time.Second
 
 // minPreToolVersion is the minimum agy CLI release verified for Mako's
-// PreToolUse hook contract (empty-stdout pass-through, fail-closed deny, and
-// force_ask support).
+// PreToolUse hook contract (empty-stdout pass-through and fail-closed deny;
+// PreToolFallbackReply emits "deny" because force_ask on 1.5.25 still executes
+// tools under YOLO).
 var minPreToolVersion = agent.SemVer{Major: 1, Minor: 5, Patch: 25}
 
 // ProbeSpecs declares Antigravity CLI (`agy`) capability probes.
@@ -24,7 +25,7 @@ func (a *Agent) ProbeSpecs() []agent.ProbeSpec {
 		},
 		{
 			ID:          agent.ProbePreToolForceAsk,
-			Description: "agy CLI version >= 1.5.25 for PreToolUse force_ask support",
+			Description: "agy CLI version >= 1.5.25 for PreToolUse fail-closed gate (force_ask probe)",
 			Run:         probeAgyPreToolForceAsk,
 		},
 		{
