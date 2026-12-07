@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -142,7 +143,8 @@ type mirror struct {
 	// while the session's queue still holds them.
 	dropped map[string]bool
 	// lane serializes queue operations for this mirror in FIFO order.
-	lane queueLane
+	lane        queueLane
+	observedSeq atomic.Int64 // latest accepted client ActionEvent.ServerSeq handled by ObserveAction
 }
 
 type mTurn struct {

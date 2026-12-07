@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -302,12 +303,42 @@ func (h *fakeQueueHost) recordedAttempts() []*protocol.SessionAction {
 // ahpTestClient is a real AHP client connected to Bridge over jsonrpc.Pipe.
 type ahpTestClient struct {
 	id   string
+	b    *Bridge
 	conn *jsonrpc.Conn
 
 	mu        sync.Mutex
 	seq       int64
 	envelopes map[int64]ahptypes.ActionEnvelope
 	waiters   map[int64]chan ahptypes.ActionEnvelope
+}
+
+type acceptedSeqKey struct {
+	b       *Bridge
+	channel string
+}
+
+var acceptedClientSeqs sync.Map // map[acceptedSeqKey]*atomic.Int64
+
+func recordAcceptedClientSeq(b *Bridge, channel string, seq int64) {
+	if b == nil || seq <= 0 {
+		return
+	}
+	v, _ := acceptedClientSeqs.LoadOrStore(acceptedSeqKey{b: b, channel: channel}, &atomic.Int64{})
+	cell := v.(*atomic.Int64)
+	for {
+		cur := cell.Load()
+		if seq <= cur || cell.CompareAndSwap(cur, seq) {
+			return
+		}
+	}
+}
+
+func targetAcceptedClientSeq(b *Bridge, channel string) int64 {
+	v, ok := acceptedClientSeqs.Load(acceptedSeqKey{b: b, channel: channel})
+	if !ok {
+		return 0
+	}
+	return v.(*atomic.Int64).Load()
 }
 
 func connectTestClient(t testing.TB, b *Bridge, id string, subs ...string) *ahpTestClient {
@@ -322,6 +353,7 @@ func connectTestClient(t testing.TB, b *Bridge, id string, subs ...string) *ahpT
 
 	tc := &ahpTestClient{
 		id:        id,
+		b:         b,
 		envelopes: map[int64]ahptypes.ActionEnvelope{},
 		waiters:   map[int64]chan ahptypes.ActionEnvelope{},
 	}
@@ -396,6 +428,7 @@ func (tc *ahpTestClient) dispatch(t testing.TB, channel string, action ahptypes.
 		if env.RejectionReason != nil {
 			return *env.RejectionReason
 		}
+		recordAcceptedClientSeq(tc.b, channel, env.ServerSeq)
 		return ""
 	case <-time.After(5 * time.Second):
 		t.Fatalf("client %s timed out waiting for action echo (seq=%d)", tc.id, seq)
@@ -434,12 +467,24 @@ func setupQueueTest(t testing.TB) (*Bridge, *mirror, *fakeQueueHost) {
 	b.sessions[key] = m
 	b.byURI[uri] = m
 	b.byChat[chat] = m
+	t.Cleanup(func() { acceptedClientSeqs.Delete(acceptedSeqKey{b: b, channel: chat}) })
 	return b, m, fh
 }
 
-// drainLane waits until all queued operations currently on m.lane have finished.
+// drainLane waits until go-ahp's per-session observer queue has handed all
+// accepted client actions on m.chat to ObserveAction and all queued operations
+// on m.lane have finished.
 func drainLane(t testing.TB, b *Bridge, m *mirror) {
 	t.Helper()
+	if target := targetAcceptedClientSeq(b, m.chat); target > 0 {
+		deadline := time.Now().Add(5 * time.Second)
+		for m.observedSeq.Load() < target {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for go-ahp session observer queue (got %d, want >= %d)", m.observedSeq.Load(), target)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 	done := make(chan struct{})
 	if !m.lane.enqueue(b, m.ctx, func() { close(done) }) {
 		return

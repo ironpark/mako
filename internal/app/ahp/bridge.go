@@ -859,6 +859,7 @@ func (be backend) ObserveAction(ctx context.Context, e host.ActionEvent) {
 	if m == nil {
 		return
 	}
+	defer m.observedSeq.Store(e.ServerSeq)
 	switch a := e.Action.Value.(type) {
 	case *ahptypes.ChatDraftChangedAction:
 		text := ""
