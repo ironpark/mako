@@ -28,11 +28,15 @@ func TestChatMarksReadWhatMakoTyped(t *testing.T) {
 	}
 }
 
-func TestChatMarksReadATemplatesPrompt(t *testing.T) {
-	got := chatMarks(templateMark("review") + "\nReview the diff.")
-	want := []chatMark{{Kind: markTemplate, From: "review", Text: "Review the diff."}}
+func TestChatMarksReadAMetaPromptsPrompt(t *testing.T) {
+	got := chatMarks(metaPromptMark("review") + "\nReview the diff.")
+	want := []chatMark{{Kind: markMetaPrompt, From: "review", Text: "Review the diff."}}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("marks = %+v, want %+v", got, want)
+	}
+	// Legacy [Mako template //name] markers in historical logs still parse cleanly.
+	if legacy := chatMarks("[Mako template //review]\nReview the diff."); !reflect.DeepEqual(legacy, want) {
+		t.Fatalf("legacy marks = %+v, want %+v", legacy, want)
 	}
 	// A session without a name is named by its ID; plain text has no marks.
 	got = chatMarks("[Mako message 3 from session ef56. Answer with send_message to ef56 if it asks for one.]\nhi")

@@ -76,7 +76,7 @@ Routines (self-hosted scheduled & event-triggered agent runs):
   mako routines add -name <name> -project <dir> -agent <target> (-schedule <cron> | -trigger forge_pr_opened|forge_ci_failed) -prompt <text> [-worktree] [-branch-prefix <prefix>]
                     [-allow-external] [-max-concurrent N] [-max-per-poll N] [-cooldown 10m]
                                      add a scheduled or Forge-triggered routine; the prompt is
-                                     typed into the agent as it is (//template calls are not expanded).
+                                     typed into the agent as it is (//meta-prompt calls are not expanded).
                                      Forge triggers run for the repository's own branches and members
                                      unless -allow-external, and give the event after the prompt as
                                      untrusted data
@@ -141,6 +141,18 @@ secret, which is read only as the process that takes it starts):
   mako secrets approve              review and allow the commands a peer's sync
                                      changed, which read no secret until then
 
+Meta prompts (reusable //name prompts and workflows across project, user, and builtin scopes):
+  mako meta [list] [--project <dir>] [--all] [--json]
+                                     list resolved meta prompts
+  mako meta show <name> [--project <dir>] [--json]
+                                     show metadata, trust status, and source of a meta prompt
+  mako meta check [<name-or-file>...] [--project <dir>] [--json]
+                                     validate meta prompts (front matter, syntax, and QuickJS)
+  mako meta run <name> [args...] [--dry-run] [--project <dir>] [--session <id>] [--json]
+                                     run a meta prompt, streaming progress to stderr
+  mako meta migrate [--dry-run] [--force] [--with-agent <agent[:profile]>] [--yes] [--json]
+                                     migrate legacy v1 prompt templates to Meta Prompts v2
+
 Plugins (docs/plugins.md; each a folder of plugins/ in the configuration directory):
   mako plugins [--json]             list this node's plugins and how they stand
   mako plugins inspect <id> [--json] show a plugin's state, subscriptions, watchers and jobs
@@ -149,6 +161,8 @@ Plugins (docs/plugins.md; each a folder of plugins/ in the configuration directo
   mako plugins enable|disable|reload <id>
   mako plugins run <id> <command>   run a plugin's command
   mako plugins tools [id]           list tools contributed by plugins
+  mako plugins migrate [<id>] [--with-agent <agent[:profile]>] [--json]
+                                     list legacy api = 1 plugins or start an agent migration session
   mako plugins set <id> <key> [value] [--scope <scope>]
                                      set a plugin's setting (no value unsets it)
   mako plugins allow-agent <id> once|always
@@ -237,6 +251,10 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	}
 	if args[0] == "daemon" {
 		return daemonCmd(args[1:], daemonAddr, os.Stdout, os.Stderr)
+	}
+	if args[0] == "meta" && len(args) > 1 && (args[1] == "-h" || args[1] == "--help" || args[1] == "help") {
+		_, err := io.WriteString(os.Stdout, metaCmdUsage)
+		return err
 	}
 	if args[0] == "plugins" && len(args) > 1 && publishOps[args[1]] {
 		return publish(args[1], args[2:])
@@ -398,6 +416,8 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 		return err
 	case "goal":
 		return goalCmd(ctx, c, nodeID, args[1:])
+	case "meta":
+		return metaCmd(ctx, c, nodeID, project, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "plugins":
 		return plugins(ctx, c, args[1:])
 	case "projects":

@@ -89,9 +89,8 @@ type chatState struct {
 	ompPanel    *ggui.StateValue[string]
 	ompSteering *ggui.StateValue[bool]
 	media       ompRPCMediaState
-	// templates are the prompt templates a draft that begins with two
-	// slashes calls.
-	templates *templateMenu
+	// metaPrompts are the meta prompts a draft that begins with two slashes calls.
+	metaPrompts *metaPromptMenu
 	// agent is the subagent whose conversation the pane shows in place of
 	// the session's, "" for none, and sub the read of the one shown last.
 	agent *ggui.StateValue[string]
@@ -148,7 +147,7 @@ func newChatState() *chatState {
 		skillPicker:         newModelPickerState(),
 		ompPanel:            ggui.State(""),
 		ompSteering:         ggui.State(false),
-		templates:           newTemplateMenu(),
+		metaPrompts:         newMetaPromptMenu(),
 		agent:               ggui.State(""),
 		live:                ggui.State[[]*protocol.LiveBlock](nil).WithEqual(deepEqual),
 		suggestion:          ggui.State(""),

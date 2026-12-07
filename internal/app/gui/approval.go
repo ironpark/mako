@@ -107,7 +107,7 @@ func approvalCard(m *model, id string) ggui.Widget {
 		case a.GetKind() == protocol.ToolExitPlan:
 			return planCard(m, id, a)
 		case a.GetKind() == protocol.ToolMetaPrompt:
-			return templateApprovalCard(m, id, a)
+			return metaPromptApprovalCard(m, id, a)
 		case a.GetKind() == protocol.ToolLayout:
 			head := widget.Row(
 				icon("layout-grid").Size(16).Color(skin.DotWaiting),
@@ -271,8 +271,8 @@ func approvalBar(m *model, id string) ggui.Widget {
 			glyph, ask, buttons = "layout-grid", T("Change the window layout?"), layoutApprovalButtons(m, id, a.GetId())
 		}
 		if a.GetKind() == protocol.ToolMetaPrompt {
-			// The template is read in Chat before it is saved.
-			glyph, ask = "file-text", T("Save a template?")
+			// The meta prompt is read in Chat before it is saved.
+			glyph, ask = "file-text", T("Save a meta prompt?")
 			buttons = []ggui.Widget{
 				ui.Button(T("Review in Chat"), func() { m.setChatMode(id, true) }).Outline(),
 				ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),

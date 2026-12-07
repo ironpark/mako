@@ -2,6 +2,7 @@ package gui
 
 import (
 	"context"
+	"image/color"
 	"slices"
 	"strings"
 	"time"
@@ -10,7 +11,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
+	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -18,7 +19,7 @@ import (
 
 // The composer's menu: a draft that begins with a slash, and has no space
 // yet, lists the commands of the session's agent that it begins, or holds;
-// one that begins with two lists the templates for it (templates.go). ↑
+// one that begins with two lists the meta prompts for it (metaprompts.go). ↑
 // and ↓ choose, Enter takes the one chosen and Tab completes the draft to
 // it. The commands are those the session's node finds for its agent, read
 // when a draft first begins with a slash, and again once they are a while
@@ -103,23 +104,32 @@ func matchByName[T any](items []T, query string, name func(T) string) []T {
 	return out
 }
 
-// menuItem is a line of the composer's menu: a command, template, or arg value.
+// menuBadge is a small colored badge shown in a composer menu row (e.g. scope
+// or workflow mode).
+type menuBadge struct {
+	label string
+	color color.Color
+}
+
+// menuItem is a line of the composer's menu: a command, meta prompt, or arg value.
 type menuItem struct {
 	name, usage, description, tag string
+	badges                        []menuBadge
+	tags                          []string
 	complete                      string // draft for Tab, or empty to take the item
 	passEnter                     bool   // plain Enter submits when not navigated via arrows
 	take                          func() // what Enter or a click does
 }
 
-// menuItems are what the composer's draft lists: the templates it calls,
+// menuItems are what the composer's draft lists: the meta prompts it calls,
 // or the commands it begins; none while the menu is closed. Reactive.
 func (m *model) menuItems(id string, state *chatState) []menuItem {
 	draft := state.draft.Get()
 	if draft == state.menu.closed.Get() {
 		return nil
 	}
-	if _, ok := prompttmpl.ParseDraft(draft); ok {
-		return m.templateItems(id, state, draft)
+	if _, ok := spec.ParseDraft(draft); ok {
+		return m.metaPromptItems(id, state, draft)
 	}
 	query, ok := commandQuery(draft)
 	if !ok {
@@ -367,19 +377,25 @@ func (m *model) takeCommand(id string, c *protocol.Command) {
 }
 
 // composerMenu shows what the composer's draft lists, over it, the one
-// chosen marked; or, once a template's name has arguments after it, what
-// the template takes.
+// chosen marked; or, once a meta prompt's name has arguments after it, what
+// the meta prompt takes.
 func composerMenu(m *model, id string, state *chatState) ggui.Widget {
-	// A draft that begins with two slashes reads the templates, one with a
+	// A draft that begins with two slashes reads the meta prompts, one with a
 	// slash the commands, and a new query chooses its first match again.
 	ggui.Watch(state.draft, func(draft string) {
-		if _, ok := prompttmpl.ParseDraft(draft); ok {
-			m.readTemplates(state, false)
+		if _, ok := spec.ParseDraft(draft); ok {
+			m.readMetaPrompts(id, state, false)
+			m.primeMetaPromptCompletions(id, state, draft)
 		} else if _, ok := commandQuery(draft); ok {
 			m.readCommands(id, state, false)
 		}
 		state.menu.pick.Set(0)
 		state.menu.navigated = false
+	})
+	ggui.Watch(state.metaPrompts.entries, func(_ []metaPromptEntry) {
+		if draft := ggui.Peek(state.draft); strings.HasPrefix(draft, "//") {
+			m.primeMetaPromptCompletions(id, state, draft)
+		}
 	})
 	refresh := ggui.Derived(func() bool {
 		s, _ := sessionIn(m.Sessions.Get(), id)
@@ -402,16 +418,21 @@ func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 				rows[i] = menuRow(it, i == pick)
 			}
 			rowsCol := widget.Column(rows...).Gap(2).Stretch()
-			if hint := m.templateHint(id, state); hint != nil {
+			if hint := m.metaPromptHint(id, state); hint != nil {
 				content = widget.Column(hint, hline(), rowsCol).Gap(4).Stretch()
 			} else {
 				content = rowsCol
 			}
-		} else if content = m.templateHint(id, state); content == nil {
+		} else if content = m.metaPromptHint(id, state); content == nil {
 			return widget.Box()
 		}
 		return widget.Box(menuPanel(content)).Pad(0, 0, 6, 0)
 	})
+}
+
+func menuBadgeWidget(b menuBadge) ggui.Widget {
+	return widget.Box(widget.Text(b.label).Size(10.5).Color(b.color).NoWrap()).
+		Pad(1, 5).Border(1, b.color).Radius(4)
 }
 
 func menuRow(it menuItem, chosen bool) ggui.Widget {
@@ -423,10 +444,19 @@ func menuRow(it menuItem, chosen bool) ggui.Widget {
 		widget.Row(name...).Gap(6),
 		widget.Expanded(muted(widget.Text(it.description).Size(12).NoWrap().Ellipsis())),
 	}
+	for i, tag := range it.tags {
+		if i >= 3 {
+			break
+		}
+		parts = append(parts, widget.Text("#"+tag).Size(11).Color(skin.ExtraMuted).NoWrap())
+	}
+	for _, b := range it.badges {
+		parts = append(parts, menuBadgeWidget(b))
+	}
 	if it.tag != "" {
 		parts = append(parts, widget.Text(it.tag).Size(11).Color(skin.ExtraMuted).NoWrap())
 	}
-	return menuRowBox(widget.Row(parts...).Gap(12), chosen, it.take)
+	return menuRowBox(widget.Row(parts...).Gap(8).Align(widget.AlignCenter), chosen, it.take)
 }
 
 // menuPanel is the box a menu's rows are listed in, as the composer's

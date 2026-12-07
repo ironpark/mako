@@ -6,9 +6,11 @@ import (
 	"encoding/json"
 	"io"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -117,5 +119,129 @@ func TestPluginsLegacyDiagnostic(t *testing.T) {
 		if p.Legacy.Got != 1 || p.Legacy.Want != 2 || p.Legacy.Hint != info.LegacyApi.MigrationHint {
 			t.Fatalf("legacy JSON: %s", out.String())
 		}
+	}
+}
+
+func TestPluginsMigrateListAndWithAgent(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		runReqs  []*protocol.RunMetaPrompt
+		openReqs []*protocol.OpenSession
+	)
+	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
+		switch env.Type() {
+		case protocol.TypeMigrateMetaPrompts:
+			req, _ := protocol.Body[*protocol.MigrateMetaPrompts](env)
+			if !req.GetDryRun() {
+				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "expected dry_run=true"})
+				return
+			}
+			_ = s.Send(protocol.TypeMetaPromptMigrationResult, env.GetId(), &protocol.MetaPromptMigrationResult{
+				Items: []*protocol.MigrationItemInfo{
+					{
+						Kind:        "meta-prompt",
+						Name:        "ignored-prompt",
+						Path:        "/home/.mako/templates/ignored-prompt.md",
+						Status:      "needs_agent",
+						Diagnostics: []string{"template diagnostic"},
+					},
+					{
+						Kind:        "plugin",
+						Name:        "old-clock",
+						Path:        "/home/.mako/plugins/old-clock/plugin.toml",
+						Status:      "needs_agent",
+						Diagnostics: []string{"api = 1 requires migration to api = 2"},
+					},
+					{
+						Kind:        "plugin",
+						Name:        "old-notes",
+						Path:        "/home/.mako/plugins/old-notes/plugin.toml",
+						Status:      "needs_agent",
+						Diagnostics: []string{"api = 1 manifest"},
+					},
+				},
+			})
+		case protocol.TypeRunMetaPrompt:
+			req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
+			mu.Lock()
+			runReqs = append(runReqs, req)
+			mu.Unlock()
+			_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{
+				Done:   true,
+				Output: "Expanded migrate prompt for " + req.GetArgs(),
+				Mode:   "prompt",
+			})
+		case protocol.TypeOpenSession:
+			req, _ := protocol.Body[*protocol.OpenSession](env)
+			mu.Lock()
+			openReqs = append(openReqs, req)
+			mu.Unlock()
+			_ = s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
+				Id:      "sess-" + req.GetName(),
+				NodeId:  "local-node",
+				Agent:   req.GetAgent(),
+				Profile: req.GetProfile(),
+				Project: req.GetProject(),
+			})
+		default:
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
+		}
+	})
+
+	// 1. Listing legacy plugins filters out meta-prompt items and prints diagnostics.
+	var out, errBuf bytes.Buffer
+	if err := migratePluginsCmd(t.Context(), c, nil, &out, &errBuf); err != nil {
+		t.Fatalf("migratePluginsCmd list: %v", err)
+	}
+	text := out.String()
+	for _, want := range []string{"PLUGIN", "old-clock", "old-notes", "api = 1 requires migration to api = 2", "--with-agent"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("plugins migrate output missing %q:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "ignored-prompt") {
+		t.Errorf("plugins migrate output unexpectedly included meta-prompt item:\n%s", text)
+	}
+
+	// 2. Targeted --with-agent launches session with expanded //migrate kind=plugin target=<id>.
+	out.Reset()
+	errBuf.Reset()
+	if err := migratePluginsCmd(t.Context(), c, []string{"old-clock", "--with-agent", "claude:fast", "--json"}, &out, &errBuf); err != nil {
+		t.Fatalf("migratePluginsCmd --with-agent: %v", err)
+	}
+	var report pluginMigrateReportJSON
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatalf("unmarshal plugins migrate JSON: %v\n%s", err, out.String())
+	}
+	if len(report.Items) != 1 || report.Items[0].Name != "old-clock" {
+		t.Fatalf("unexpected items: %+v", report.Items)
+	}
+	if len(report.Sessions) != 1 || report.Sessions[0].Plugin != "old-clock" || report.Sessions[0].Agent != "claude:fast" || report.Sessions[0].Command != "//migrate kind=plugin target=old-clock" {
+		t.Fatalf("unexpected sessions: %+v", report.Sessions)
+	}
+	mu.Lock()
+	if len(runReqs) != 1 || runReqs[0].GetName() != "migrate" || runReqs[0].GetArgs() != "kind=plugin target=old-clock" || runReqs[0].GetProjectDir() != "/home/.mako/plugins/old-clock" {
+		mu.Unlock()
+		t.Fatalf("unexpected RunMetaPrompt req: %+v", runReqs)
+	}
+	if len(openReqs) != 1 || openReqs[0].GetAgent() != "claude" || openReqs[0].GetProfile() != "fast" || openReqs[0].GetProject() != "/home/.mako/plugins/old-clock" || !strings.Contains(openReqs[0].GetPrompt(), "kind=plugin target=old-clock") {
+		mu.Unlock()
+		t.Fatalf("unexpected OpenSession req: %+v", openReqs)
+	}
+	mu.Unlock()
+
+	// 3. Unknown plugin ID returns an error.
+	if err := migratePluginsCmd(t.Context(), c, []string{"nonexistent"}, &out, &errBuf); err == nil || !strings.Contains(err.Error(), "not found") {
+		t.Fatalf("expected not found error for unknown plugin, got %v", err)
+	}
+
+	// 4. Revision gate rejects old daemons.
+	oldNode := &protocol.Node{Id: "old", Name: "old-box", Revision: protocol.RevisionMetaPrompts - 1}
+	oldClient := dialFakeDaemon(t, oldNode, func(s *transport.Stream, env *protocol.Envelope) {
+		t.Errorf("unexpected RPC %s sent to old daemon", env.Type())
+		_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected"})
+	})
+	if err := migratePluginsCmd(t.Context(), oldClient, nil, &out, &errBuf); err == nil || !strings.Contains(err.Error(), "protocol revision") {
+		t.Fatalf("old daemon err = %v, want revision gate error", err)
 	}
 }

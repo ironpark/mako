@@ -737,7 +737,7 @@ func agentSettings(m *model) ggui.Widget {
 func agentSyncCard(m *model) ggui.Widget {
 	return card(row(
 		T("Sync agents across nodes"),
-		T("Share agent profiles, MCP servers, customized skills and prompt templates with mutually trusted nodes. Environment variables stay on each node."),
+		T("Share agent profiles, MCP servers, customized skills and meta prompts with mutually trusted nodes. Environment variables stay on each node."),
 		ui.Switch(ggui.Bind(m.AgentSync.Get, m.setAgentSync), "").Name(T("Sync agents across nodes")).
 			BindDisabled(ggui.Not(m.WorkspaceSync)),
 	))
@@ -1493,10 +1493,10 @@ func sandboxSection(m *model, id int, target string, isProfile bool) ggui.Widget
 
 func executionSwitches(m *model, id int, target string, isProfile bool) ggui.Widget {
 	agentDesc := T("Let AI models discover and spawn this agent's default configuration via MCP.")
-	tmplDesc := T("Let prompt templates execute this agent's default configuration via mako.ask or mako.spawn.")
+	metaDesc := T("Let meta prompts execute this agent's default configuration via mako.ask or mako.spawn.")
 	if isProfile {
 		agentDesc = T("Let AI models discover and spawn this profile via MCP.")
-		tmplDesc = T("Let prompt templates execute this profile via mako.ask or mako.spawn.")
+		metaDesc = T("Let meta prompts execute this profile via mako.ask or mako.spawn.")
 	}
 	agentSwitch := widget.Row(
 		widget.Expanded(widget.Column(
@@ -1506,15 +1506,15 @@ func executionSwitches(m *model, id int, target string, isProfile bool) ggui.Wid
 		ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.AllowAgent }), "").
 			Name(Tf("%s allow agent spawning", target)),
 	).Gap(10).Align(widget.AlignCenter)
-	templateSwitch := widget.Row(
+	metaPromptSwitch := widget.Row(
 		widget.Expanded(widget.Column(
-			widget.Text(T("Allow in templates")).Size(12.5).Weight(ggui.WeightMedium),
-			muted(widget.Text(tmplDesc).Size(11.5)),
+			widget.Text(T("Allow Meta Prompts")).Size(12.5).Weight(ggui.WeightMedium),
+			muted(widget.Text(metaDesc).Size(11.5)),
 		).Gap(2).Stretch()),
 		ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.AllowMetaPrompt }), "").
-			Name(Tf("%s allow in templates", target)),
+			Name(Tf("%s allow meta prompts", target)),
 	).Gap(10).Align(widget.AlignCenter)
-	return widget.Box(widget.Column(agentSwitch, hline(), templateSwitch).Gap(8).Stretch()).
+	return widget.Box(widget.Column(agentSwitch, hline(), metaPromptSwitch).Gap(8).Stretch()).
 		Fill(skin.Surface0).Border(1, skin.Border).Radius(8).Pad(10, 12)
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -43,6 +45,9 @@ func plugins(ctx context.Context, c *client.Client, args []string) error {
 	}
 	if op == "tools" {
 		return listPluginTools(ctx, c, rest)
+	}
+	if op == "migrate" {
+		return migratePluginsCmd(ctx, c, rest, os.Stdout, os.Stderr)
 	}
 	if storeOps[op] {
 		return pluginStore(ctx, c, op, rest)
@@ -520,5 +525,163 @@ export default {
 	}
 	fmt.Printf("Created plugin %s in %s\n", id, dir)
 	fmt.Println("Next: allow permissions in Settings ▸ Plugins (or `mako plugins grant " + id + "`) and open the block from Settings ▸ Plugins or the command palette.")
+	return nil
+}
+
+type pluginMigrateSessionJSON struct {
+	Plugin    string `json:"plugin"`
+	Path      string `json:"path,omitempty"`
+	SessionID string `json:"session_id"`
+	NodeID    string `json:"node_id,omitempty"`
+	Agent     string `json:"agent"`
+	Command   string `json:"command"`
+}
+
+type pluginMigrateReportJSON struct {
+	Items    []metaMigrationJSON        `json:"items"`
+	Sessions []pluginMigrateSessionJSON `json:"sessions,omitempty"`
+}
+
+// migratePluginsCmd handles `mako plugins migrate [<id>] [--with-agent <agent[:profile]>] [--json]`.
+func migratePluginsCmd(ctx context.Context, c *client.Client, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("plugins migrate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	withAgent := fs.String("with-agent", "", "start an agent session (agent or agent:profile) running //migrate kind=plugin")
+	asJSON := fs.Bool("json", false, "output JSON")
+
+	pos, err := parseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	if len(pos) > 1 {
+		return fmt.Errorf("usage: mako plugins migrate [<id>] [--with-agent <agent[:profile]>] [--json]")
+	}
+	targetID := ""
+	if len(pos) == 1 {
+		targetID = strings.TrimSpace(pos[0])
+	}
+	if err := ensureRevisionSupport(ctx, c, "", protocol.RevisionMetaPrompts, "plugins migrate"); err != nil {
+		return err
+	}
+
+	res, err := c.MigrateMetaPrompts(ctx, &protocol.MigrateMetaPrompts{DryRun: true})
+	if err != nil {
+		return err
+	}
+	var pluginItems []*protocol.MigrationItemInfo
+	for _, it := range res.GetItems() {
+		if it.GetKind() != "plugin" {
+			continue
+		}
+		if targetID != "" && it.GetName() != targetID {
+			continue
+		}
+		pluginItems = append(pluginItems, it)
+	}
+	if targetID != "" && len(pluginItems) == 0 {
+		return fmt.Errorf("legacy api = 1 plugin %q not found", targetID)
+	}
+
+	report := pluginMigrateReportJSON{
+		Items: make([]metaMigrationJSON, 0, len(pluginItems)),
+	}
+	for _, it := range pluginItems {
+		report.Items = append(report.Items, migrationItemToJSON(it))
+	}
+
+	agentTarget := strings.TrimSpace(*withAgent)
+	if agentTarget != "" && len(pluginItems) > 0 {
+		agentName, profile := agentspec.SplitTarget(agentTarget)
+		if agentName == "" {
+			return fmt.Errorf("invalid --with-agent target %q", agentTarget)
+		}
+		cols, rows := client.WindowSize()
+		for _, it := range pluginItems {
+			migrateArgs := "kind=plugin target=" + quoteMetaCallWord(it.GetName())
+			workDir := ""
+			if p := strings.TrimSpace(it.GetPath()); p != "" {
+				workDir = filepath.Dir(p)
+			} else if cwd, err := os.Getwd(); err == nil {
+				workDir = cwd
+			}
+			ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+				ProjectDir: workDir,
+				Name:       "migrate",
+				Args:       migrateArgs,
+			}, func(progress *protocol.MetaPromptEvent) {
+				if msg := progress.GetMessage(); msg != "" {
+					fmt.Fprintf(stderr, "[meta] %s\n", protocol.PrintableLine(msg))
+				}
+			})
+			if err != nil {
+				return fmt.Errorf("expand //migrate for plugin %s: %w", it.GetName(), err)
+			}
+			sess, err := c.Open(ctx, &protocol.OpenSession{
+				Agent:   agentName,
+				Profile: profile,
+				Project: workDir,
+				Name:    "migrate-plugin-" + it.GetName(),
+				Prompt:  ev.GetOutput(),
+				Cols:    uint32(cols),
+				Rows:    uint32(rows),
+			})
+			if err != nil {
+				return fmt.Errorf("start migration session for plugin %s: %w", it.GetName(), err)
+			}
+			report.Sessions = append(report.Sessions, pluginMigrateSessionJSON{
+				Plugin:    it.GetName(),
+				Path:      it.GetPath(),
+				SessionID: sess.GetId(),
+				NodeID:    sess.GetNodeId(),
+				Agent:     agentspec.Target(sess.GetAgent(), sess.GetProfile()),
+				Command:   "//migrate " + migrateArgs,
+			})
+		}
+	}
+
+	if *asJSON {
+		return writeIndentedJSON(stdout, report)
+	}
+
+	if len(report.Items) == 0 {
+		fmt.Fprintln(stdout, "No legacy api = 1 plugins found.")
+		return nil
+	}
+
+	w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "PLUGIN\tSTATUS\tPATH")
+	for _, it := range report.Items {
+		fmt.Fprintf(w, "%s\t%s\t%s\n",
+			protocol.PrintableLine(it.Name),
+			it.Status,
+			protocol.PrintableLine(it.Path),
+		)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	for _, it := range report.Items {
+		if len(it.Diagnostics) == 0 {
+			continue
+		}
+		fmt.Fprintf(stdout, "\n%s:\n", protocol.PrintableLine(it.Name))
+		for _, d := range it.Diagnostics {
+			fmt.Fprintf(stdout, "  - %s\n", protocol.PrintableLine(d))
+		}
+	}
+	if len(report.Sessions) > 0 {
+		fmt.Fprintln(stdout)
+		for _, s := range report.Sessions {
+			fmt.Fprintf(stdout, "Started migration session %s (%s) for plugin %s (%s)\n",
+				protocol.PrintableLine(s.SessionID),
+				protocol.PrintableLine(s.Agent),
+				protocol.PrintableLine(s.Plugin),
+				protocol.PrintableLine(s.Command),
+			)
+			fmt.Fprintf(stdout, "  Attach with: mako attach %s\n", protocol.PrintableLine(s.SessionID))
+		}
+		return nil
+	}
+	fmt.Fprintln(stdout, "\nRun `mako plugins migrate [<id>] --with-agent <agent[:profile]>` to migrate with an agent.")
 	return nil
 }

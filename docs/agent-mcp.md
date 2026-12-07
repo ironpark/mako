@@ -167,36 +167,39 @@ reads it within a second; the window asks the user to allow what it asks
 for, and it runs in the same sandbox as any plugin. Its block goes into
 the layout with `patch_layout`, which the user allows as any change.
 
-## Prompt templates
+## Meta prompts
 
-The user's [prompt templates](usage.md#prompt-templates), called in Chat
-as `//name`, are the window's: Markdown files in the `templates/` folder
-beside the window's `config.json`, filled in there whichever node your
-session is on. So you do not write one into a folder; you hand it to the
-user's window with one more tool, as the built-in `//template` asks.
+The user's [Meta Prompts (v2)](usage.md#meta-prompts), called in Chat as
+`//name`, are owned and resolved by `makod` across three scopes in priority
+order: project (`<repo>/.mako/meta-prompts/*.md`), user
+(`~/.mako/meta-prompts/*.md`, synced across mutually trusted peers), and
+built-ins (`//meta`, `//migrate`, `//plugin`). Rather than writing meta prompt
+files directly, agents inspect and save them with two `mako` MCP server tools:
 
 | Tool | Arguments | Result |
 | --- | --- | --- |
-| `save_template` | `name`, `content`, optional `replace` | The template's `name` and `call`, how the user calls it: `//name` and the arguments it takes. |
+| `list_meta_prompts` | optional `include_migration` | Resolved `items` across project, user, and builtin scopes (name, scope, description, mode, tags, trust status). When `include_migration: true`, also returns `migration_items` for legacy v1 templates and `api = 1` plugins needing agent migration with original source and diagnostics. |
+| `save_meta_prompt` | `name`, `content`, optional `scope` (`"user"` or `"project"`), optional `replace` | The saved meta prompt's `name`, `scope`, `path`, and `call` (`//name` and its arguments). |
 
-`name` is letters, digits, `.`, `_` and `-`, beginning with a letter or
-digit, at most 64; `content` is the whole file, front matter and prompt,
-at most 32 KiB. The template is checked first as mako reads templates, and
-what is wrong is returned as the error, word for word, as the window says
-it: an unknown front matter field, an argument's unknown type, a
-`{#match}` that misses a value, a name defined nowhere, JavaScript that
-does not parse. Fix it and call again.
+`name` matches `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` (at most 64 characters);
+`content` is the complete file (optional YAML front matter and prompt body), at
+most 256 KiB. `scope` defaults to `"user"`; `"project"` writes under
+`<repo>/.mako/meta-prompts/` for the session's Git repository. The daemon
+validates front matter, static AST rules (argument types, exhaustive `{#match}`,
+shared `js run` scope rules), and QuickJS JavaScript syntax first, returning
+any exact error so you can fix it and retry.
 
-Then the user is asked, as an approval on your session that every window
-watching may show: Chat shows the template, or what it changes in one of
-the user's it replaces. The template is saved in the folder of the window
-the user allows it in, and is in that window's `//` at once; declined,
-the tool returns an error with what the user said. A name the user has a
-template of is declined by the window unless `replace` is set, and a
-built-in template's name is refused unless it is, when the file stands in
-for the built-in. With no window watching, the tool is refused at once,
-and it gives up after 10 minutes without an answer. Nothing is saved
-without the user.
+Once valid, the daemon holds an approval (`kind: "meta_prompt"`) on your
+session for any watching front-end to review: Chat displays the name, target
+scope, replace flag, and content/diff. When the user approves, **the daemon
+itself atomically writes the file** (so desktop, mobile, and remote sessions
+behave identically) and automatically records repository trust (`repotrust`)
+for approved project-scoped writes. Declined, the tool returns an error with
+any message the user entered. An existing name in the target scope or a
+built-in name (`//meta`, `//migrate`, `//plugin`) is refused unless
+`replace: true`. With no approval watcher connected, the tool is refused at
+once, and it times out after 10 minutes without an answer. Nothing is written
+without user approval.
 
 ## Secrets
 
@@ -470,13 +473,13 @@ disables all MCP servers for the profile. For example:
 As with explicitly selected extension servers, selecting `mako` in a
 profile enables it even if it is disabled at node level. `spawn_agent`
 rejects a profile that would disable the child's communication tools or
-whose `allow_agent` switch is `false`. Likewise, prompt templates
-(`mako.ask` / `mako.spawn`) reject a profile whose `allow_template` switch
+whose `allow_agent` switch is `false`. Likewise, meta prompts
+(`mako.ask` / `mako.spawn`) reject a profile whose `allow_meta_prompt` switch
 is `false`. Both switches default to `true` when omitted and can be toggled
 per profile in **Settings ▸ Agents**:
 
 ```json
-{"name":"manual-only","allow_agent":false,"allow_template":false}
+{"name":"manual-only","allow_agent":false,"allow_meta_prompt":false}
 ```
 
 Saved changes to agent profiles and to the built-in `mako` server apply to

@@ -30,10 +30,11 @@ func TestBuiltinSkillsHaveFrontmatterFoldersAndMarker(t *testing.T) {
 	wantFiles := []string{
 		"SKILL.md",
 		"cli/projects-and-agents.md",
+		"meta-prompts/migration.md",
+		"meta-prompts/scripting.md",
+		"meta-prompts/syntax.md",
 		"plugins/authoring.md",
 		"plugins/ui-components.md",
-		"templates/scripting.md",
-		"templates/syntax.md",
 	}
 	var gotFiles []string
 	for _, f := range sk.Files {
@@ -73,7 +74,7 @@ func TestSyncToDirInstallsUpdatesPreservesUserOverridesAndPrunesLegacy(t *testin
 	if err := SyncToDir(root); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{"SKILL.md", "cli/projects-and-agents.md", "plugins/authoring.md", "plugins/ui-components.md", "templates/syntax.md", "templates/scripting.md"} {
+	for _, rel := range []string{"SKILL.md", "cli/projects-and-agents.md", "meta-prompts/migration.md", "meta-prompts/scripting.md", "meta-prompts/syntax.md", "plugins/authoring.md", "plugins/ui-components.md"} {
 		b, err := os.ReadFile(filepath.Join(root, "mako", filepath.FromSlash(rel)))
 		if err != nil {
 			t.Fatalf("missing installed file mako/%s: %v", rel, err)
@@ -179,7 +180,7 @@ func TestEnsureAgentSkillsResolvesPerAgentEnv(t *testing.T) {
 		filepath.Join(claudeDir, "skills", "mako", "SKILL.md"),
 		filepath.Join(claudeDir, "skills", "mako", "plugins", "authoring.md"),
 		filepath.Join(codexDir, "skills", "mako", "SKILL.md"),
-		filepath.Join(codexDir, "skills", "mako", "templates", "syntax.md"),
+		filepath.Join(codexDir, "skills", "mako", "meta-prompts", "syntax.md"),
 		filepath.Join(piDir, "skills", "mako", "SKILL.md"),
 		filepath.Join(piHome, ".pi", "agent", "skills", "mako", "SKILL.md"),
 		filepath.Join(ompDir, "skills", "mako", "SKILL.md"),

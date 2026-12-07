@@ -98,13 +98,14 @@ take it out before you commit.
     │   ├── helper/           lightweight mako-core helper subcommands (hooks, MCP, clipboard, CLI)
     │   ├── kitty/            Kitty graphics and keyboard protocol helpers
     │   ├── lifecycle/        session lifecycle hooks (hooks.json and .mako/hooks.toml)
+    │   ├── metaprompt/       //name Meta Prompts v2 QuickJS runtime, host runner and DryRunHost
+    │   │   ├── migrate/      pure-Go deterministic v1 template migrator and api=1 plugin scanner
+    │   │   └── spec/         pure-Go meta prompt parser, static validator, completion, plain filler and built-ins
     │   ├── opencode/         OpenCode (and OmO) driver
     │   ├── osc7501/          OSC 7501 Program Status Protocol streaming scanner and tracker
     │   ├── pi/               pi (and omp) driver
     │   ├── policy/           tool-call auto-allow/deny rules and shell command matching
     │   ├── procscope/        process-tree scoping for session cleanup (minimal TCB)
-    │   ├── prompttmpl/       //name prompt template QuickJS runtime and host runner
-    │   │   └── spec/         pure-Go prompt template parser, static validator, completion and plain filler
     │   ├── registry/         built-in launcher registry and transcript log lookup
     │   ├── resume/           OSC 7577 resume hint parser and declarative restore trust policy
     │   ├── routines/         scheduled and event-driven agent routines
@@ -180,7 +181,7 @@ take it out before you commit.
         ├── crdtwire/         protocol.HLC <-> crdt.HLC conversion helpers
         ├── layoutdoc/        window layout document parsing and patching
         ├── protocol/         generated messages, their framing and constants
-        ├── syncstate/        CRDT sync for agent, MCP, skill, template and plugin configs
+        ├── syncstate/        CRDT sync for agent, MCP, skill, meta prompt and plugin configs
         ├── transport/        frames on a stream; the daemon's Unix socket
         ├── uiblock/          UI block trees from plugins or agents: reading, events, streams
         │   └── agentstore/   in-memory store for blocks agents show via show_ui
@@ -317,7 +318,7 @@ replace the newer state.
 
 A secret an agent asks for (`request_secret`, `mako-secret`;
 `internal/daemon/agent_secrets.go`) is an approval of kind `secret` the
-daemon holds itself, as a template's is. It is shown only while a front-end
+daemon holds itself, as a meta prompt approval is. It is shown only while a front-end
 that says it takes secrets (`secrets` on its watch, listing or
 subscription, revision 62) watches, waits for an approval the session
 already holds, and carries a P-256 key made for the request: the window
@@ -502,15 +503,21 @@ writes into it. A block's events go to the agent as messages from
 form through the window, filled in and sent as the user would
 (`internal/gui/preview_agentui.go`).
 
-Prompt templates (`internal/prompttmpl`) are the window's, kept beside
-its `config.json`, with built-ins embedded in the binary
-(`internal/prompttmpl/builtin`). The built-in `//template` has the agent
-call `save_template` (`internal/daemon/agent_templates.go`), which checks
-the template and asks for it as an approval on the session; the window
-the user allows it in saves it (`internal/gui/templateapproval.go`).
-`MAKO_PREVIEW_TEMPLATE` with `-render-dir` renders that way through the
-window, as an agent driven by something else answers it
-(`internal/gui/preview_template.go`).
+Meta Prompts v2 (`internal/agent/metaprompt`, with pure-Go parsing and built-ins
+in `internal/agent/metaprompt/spec` and deterministic v1→v2 migration in
+`internal/agent/metaprompt/migrate`) are owned and executed by `makod`
+(`internal/app/daemon/metaprompts.go`) across three scopes in priority order:
+project (`<repo>/.mako/meta-prompts/*.md`), user (`~/.mako/meta-prompts/*.md`,
+synced via `AgentSyncState.meta_prompts`), and embedded built-ins (`//meta`,
+`//migrate`, `//plugin`). Project meta prompts that use scripts, expressions,
+control flow, or `{@use}` composition are gated by `internal/sys/repotrust`.
+The built-in `//meta` has the agent call `list_meta_prompts` and
+`save_meta_prompt` (`internal/app/daemon/agent_metaprompts.go`), which validates
+the file and holds an approval of kind `meta_prompt` on the session; once
+approved in any watching window (`internal/app/gui/metapromptapproval.go`),
+the daemon itself atomically writes the file (and auto-trusts project-scoped
+writes). `MAKO_PREVIEW_METAPROMPT` with `-render-dir` renders that flow through
+the window (`internal/app/gui/preview_metaprompt.go`).
 
 ## The desktop app
 

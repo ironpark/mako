@@ -636,19 +636,25 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 		Placeholder(defaultPlaceholder).
 		Name(T("Message")).
 		BindDisabled(disabled).
-		// Tab completes a command, template, or ghost text suggestion rather
-		// than moving focus on.
+		// Tab completes a command, meta prompt, or ghost text suggestion rather
+		// than moving focus on; Escape cancels a running meta prompt.
 		ClaimKeys(func(ev ggui.KeyEvent) bool {
+			if ev.Key == ggui.KeyEscape && plainKey(ev) && state.metaPrompts != nil && ggui.Peek(state.metaPrompts.running) {
+				return true
+			}
 			return m.menuClaims(id, state, ev) || m.ghostClaims(id, state, field.Input(), ev)
 		}).
 		OnKey(func(ev ggui.KeyEvent) bool {
+			plain := !ev.Mods.Shift && !ev.Mods.Alt && !ev.Mods.Ctrl && !ev.Mods.Meta
+			if ev.Key == ggui.KeyEscape && plain && m.cancelMetaPrompt(state) {
+				return true
+			}
 			if m.menuKey(id, state, ev) {
 				return true
 			}
 			if m.ghostKey(id, state, field.Input(), ev) {
 				return true
 			}
-			plain := !ev.Mods.Shift && !ev.Mods.Alt && !ev.Mods.Ctrl && !ev.Mods.Meta
 			switch {
 			case (ev.Key == ggui.KeyEnter || ev.Key == ggui.KeyNumpadEnter) && !ev.Mods.Shift && !ev.Mods.Alt:
 				m.sendComposer(id)
@@ -691,6 +697,7 @@ func composer(m *model, id string, state *chatState) ggui.Widget {
 	return &lane{child: widget.Box(widget.Column(
 		m.ompDesktopPanels(id, state),
 		m.ompQueueInline(id, state.ompPanelOpen("queue")),
+		m.metaPromptRunningBar(state),
 		composerMenu(m, id, state), files,
 	).Stretch()).Pad(10, 0, 14, 0)}
 }

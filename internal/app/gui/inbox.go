@@ -714,7 +714,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 			)
 		} else if a.GetKind() == protocol.ToolMetaPrompt {
 			rows = append(rows,
-				widget.Text(T("Save a template?")).Size(13).Weight(ggui.WeightMedium),
+				widget.Text(T("Save a meta prompt?")).Size(13).Weight(ggui.WeightMedium),
 				widget.Wrap(
 					ui.Button(T("Review in Chat"), openChat),
 					ui.Button(T("Decline"), m.decide(id, a, protocol.DecisionDeny)).Outline(),

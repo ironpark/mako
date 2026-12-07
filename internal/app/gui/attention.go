@@ -524,8 +524,8 @@ func (m *model) answerSelected(decision string) {
 	}
 	if a.GetKind() == protocol.ToolMetaPrompt && decision == protocol.DecisionAllow {
 		// Allowed, the daemon writes the validated meta prompt atomically.
-		if r := readTemplateRequest(a); r.validate() == nil {
-			m.saveTemplateApproval(id, a)
+		if r := readMetaPromptRequest(a); r.validate() == nil {
+			m.saveMetaPromptApproval(id, a)
 		}
 		return
 	}

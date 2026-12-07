@@ -1,0 +1,734 @@
+package gui
+
+import (
+	"context"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
+	"github.com/ironpark/mako/internal/app/daemon"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
+)
+
+func startTestMetaDaemon(t *testing.T, mutate func(*config.Config)) (*daemon.Daemon, *config.Config) {
+	t.Helper()
+	cfg := config.Default()
+	cfg.P2P.Disabled = true
+	cfg.Discovery = config.Discovery{}
+	cfg.Agents = map[string]agentspec.Agent{
+		"claude": {
+			Command: []string{"claude"},
+			Profiles: []agentspec.Profile{
+				{Name: "reviewer"},
+			},
+		},
+		"codex": {Command: []string{"codex"}},
+	}
+	if mutate != nil {
+		mutate(cfg)
+	}
+	d := daemon.New(cfg, slog.New(slog.DiscardHandler))
+	dctx, dcancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- d.Run(dctx) }()
+	t.Cleanup(func() {
+		dcancel()
+		<-done
+	})
+	select {
+	case <-d.Ready():
+	case err := <-done:
+		t.Fatalf("daemon exited before ready: %v", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("daemon did not become ready")
+	}
+	return d, cfg
+}
+
+func initTestGitRepo(t *testing.T, dir string) {
+	t.Helper()
+	run := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(),
+			"GIT_AUTHOR_NAME=Test",
+			"GIT_AUTHOR_EMAIL=test@example.com",
+			"GIT_COMMITTER_NAME=Test",
+			"GIT_COMMITTER_EMAIL=test@example.com",
+		)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	run("init", "-b", "main")
+	if err := os.WriteFile(filepath.Join(dir, "README.md"), []byte("hello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	run("add", "README.md")
+	run("commit", "-m", "init")
+}
+
+// Daemon-backed // menu lists project, user, and built-in meta prompts with
+// scope badges, tags, and workflow indicators; Tab completes; Enter executes
+// via the daemon RunMetaPrompt RPC and rejects invalid calls cleanly.
+func TestComposerDaemonBackedMetaPromptsAndBadges(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	repo := t.TempDir()
+	initTestGitRepo(t, repo)
+
+	userDir, err := config.MetaPromptsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(userDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	projDir := filepath.Join(repo, ".mako", "meta-prompts")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, "review.md"), []byte("---\ndescription: Review a file\ntags: [code, quality]\nargs:\n  - {name: file, type: file, required: true}\n  - {name: depth, type: integer, default: 1}\n---\nReview {{file}} {{depth}} deep as {{agent}} in {{project}}.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(userDir, "codex.md"), []byte("---\nagents: [codex]\n---\nOnly for Codex\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(projDir, "ship.md"), []byte("---\ndescription: Ship release workflow\nmode: workflow\ntags: [release]\n---\nShipped from {{branch}}.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d, cfg := startTestMetaDaemon(t, nil)
+	m := newModel(cfg, d.Socket())
+	m.link.setEmbedded(d.Socket())
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	link := newFakeLink()
+	conn, err := newTermConn("s", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { close(link.in); conn.Close() }()
+	m.conns["s"] = conn
+	m.Attached.Set([]string{"s"})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	state := m.chatState("s")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	field, ok := p.Semantics().Find(ggui.RoleTextField, T("Message"))
+	if !ok {
+		t.Fatal("no message field")
+	}
+	p.Click(field.Rect.Origin.Add(ggui.Pt(10, field.Rect.Size.H/2)))
+
+	p.Text("//")
+	probeUntil(t, p, "daemon ListMetaPrompts loaded", func() bool {
+		return ggui.Untrack(func() bool {
+			return len(m.menuItems("s", state)) >= 4
+		})
+	})
+
+	items := ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	var names []string
+	var shipItem, reviewItem menuItem
+	for _, it := range items {
+		names = append(names, it.name)
+		if it.name == "//ship" {
+			shipItem = it
+		}
+		if it.name == "//review" {
+			reviewItem = it
+		}
+	}
+	if slices.Contains(names, "//codex") {
+		t.Fatalf("listed codex-only meta prompt for claude session: %v", names)
+	}
+	for _, want := range []string{"//meta", "//migrate", "//plugin", "//review", "//ship"} {
+		if !slices.Contains(names, want) {
+			t.Fatalf("missing %s in %v", want, names)
+		}
+	}
+	// Check scope badges, workflow badge, and tags on menu items.
+	if !slices.ContainsFunc(shipItem.badges, func(b menuBadge) bool { return b.label == T("project") }) {
+		t.Fatalf("ship item missing project badge: %+v", shipItem.badges)
+	}
+	if !slices.ContainsFunc(shipItem.badges, func(b menuBadge) bool { return b.label == T("workflow") }) {
+		t.Fatalf("ship item missing workflow badge: %+v", shipItem.badges)
+	}
+	if !slices.Equal(reviewItem.tags, []string{"code", "quality"}) {
+		t.Fatalf("review item tags = %v, want [code quality]", reviewItem.tags)
+	}
+
+	p.Text("rev")
+	p.Frame()
+	p.Type(ggui.Mods{}, ggui.KeyTab)
+	p.Frame()
+	if d := ggui.Peek(state.draft); d != "//review " {
+		t.Fatalf("Tab completed to %q", d)
+	}
+
+	p.Text("README.md depth=x")
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	p.Frame()
+	if d := ggui.Peek(state.draft); d != "//review README.md depth=x" {
+		t.Fatalf("wrong call modified draft to %q", d)
+	}
+	if f := ggui.Peek(state.metaPrompts.failed); !strings.Contains(f.why, "depth") {
+		t.Fatalf("wrong call failure = %q", f.why)
+	}
+	if typed := link.typed(); typed != "" {
+		t.Fatalf("wrong call sent %q", typed)
+	}
+
+	m.setComposerDraft("s", `//review "my file.go" 3`)
+	p.Frame()
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	wantSent := "[Mako meta prompt //review]\rReview my file.go 3 deep as claude in " + repo + ".\r"
+	if got := sentThrough(p, link); got != wantSent {
+		t.Fatalf("sent %q, want %q", got, wantSent)
+	}
+
+	// Unknown //name is sent literally.
+	m.setComposerDraft("s", "//nothing here")
+	p.Frame()
+	p.Type(ggui.Mods{}, ggui.KeyEnter)
+	if got, want := sentThrough(p, link), "//nothing here\r"; got != want {
+		t.Fatalf("sent %q, want %q", got, want)
+	}
+}
+
+// Domain argument completions: select, boolean, agent, branch, file, and files
+// (including comma-separated token completion after the last unquoted comma).
+func TestDomainArgumentCompletions(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	repo := t.TempDir()
+	initTestGitRepo(t, repo)
+	// Create a second Git branch and a subdirectory with files.
+	cmd := exec.Command("git", "branch", "feature/login")
+	cmd.Dir = repo
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git branch: %v\n%s", err, out)
+	}
+	if err := os.MkdirAll(filepath.Join(repo, "src"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"src/app.go", "src/auth.go", "go.mod"} {
+		if err := os.WriteFile(filepath.Join(repo, rel), []byte("package x\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	userDir, _ := config.MetaPromptsDir()
+	_ = os.MkdirAll(userDir, 0o755)
+	src := `---
+description: Domain test
+args:
+  - name: env
+    type: select
+    required: true
+    options: [dev, staging, prod]
+  - name: who
+    type: agent
+  - name: br
+    type: branch
+  - name: target
+    type: file
+  - name: batch
+    type: files
+---
+{{env}} {{who}} {{br}} {{target}} {{batch}}
+`
+	if err := os.WriteFile(filepath.Join(userDir, "domain.md"), []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d, cfg := startTestMetaDaemon(t, nil)
+	m := newModel(cfg, d.Socket())
+	m.link.setEmbedded(d.Socket())
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	m.Nodes.Set([]*protocol.Node{d.Self()})
+	m.Agents.Set([]string{"claude", "claude:reviewer", "codex"})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	state := m.chatState("s")
+	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	// Load meta prompts from daemon.
+	m.setComposerDraft("s", "//domain ")
+	probeUntil(t, p, "domain meta prompt loaded", func() bool {
+		return ggui.Untrack(func() bool {
+			return len(m.menuItems("s", state)) > 0
+		})
+	})
+
+	// 1. Select completion: "st" -> "staging ".
+	m.setComposerDraft("s", "//domain st")
+	p.Frame()
+	items := ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	if len(items) == 0 || items[0].name != "staging" || items[0].complete != "//domain staging " {
+		t.Fatalf("select completion = %+v", items)
+	}
+
+	// 2. Agent completion: "claude:" -> "claude:reviewer ".
+	m.setComposerDraft("s", "//domain dev claude:")
+	p.Frame()
+	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	if len(items) == 0 || items[0].name != "claude:reviewer" || items[0].complete != "//domain dev claude:reviewer " {
+		t.Fatalf("agent completion = %+v", items)
+	}
+
+	// 3. Branch completion from daemon GitStatus: "feat" -> "feature/login ".
+	m.setComposerDraft("s", "//domain dev claude feat")
+	probeUntil(t, p, "branch candidates loaded", func() bool {
+		return ggui.Untrack(func() bool {
+			for _, it := range m.menuItems("s", state) {
+				if it.name == "feature/login" {
+					return true
+				}
+			}
+			return false
+		})
+	})
+	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	if items[0].name != "feature/login" || items[0].complete != "//domain dev claude feature/login " {
+		t.Fatalf("branch completion = %+v", items)
+	}
+
+	// 4. File completion: root directory -> "src/" (no trailing space so user descends).
+	m.setComposerDraft("s", "//domain dev claude main sr")
+	probeUntil(t, p, "root dir files loaded", func() bool {
+		return ggui.Untrack(func() bool {
+			for _, it := range m.menuItems("s", state) {
+				if it.name == "src/" {
+					return true
+				}
+			}
+			return false
+		})
+	})
+	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	if items[0].name != "src/" || items[0].complete != "//domain dev claude main src/" {
+		t.Fatalf("file dir completion = %+v", items)
+	}
+
+	// Descend into src/ and complete src/au -> src/auth.go.
+	m.setComposerDraft("s", "//domain dev claude main src/au")
+	probeUntil(t, p, "src/ files loaded", func() bool {
+		return ggui.Untrack(func() bool {
+			for _, it := range m.menuItems("s", state) {
+				if it.name == "src/auth.go" {
+					return true
+				}
+			}
+			return false
+		})
+	})
+
+	// 5. Files multi-value completion after last unquoted comma!
+	m.setComposerDraft("s", "//domain dev claude main README.md go.mod,src/ap")
+	p.Frame()
+	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	if len(items) == 0 || items[0].name != "src/app.go" || items[0].complete != "//domain dev claude main README.md go.mod,src/app.go" {
+		t.Fatalf("files multi-value completion = %+v", items)
+	}
+
+	// Named files= multi-value completion with a quoted comma in the first item.
+	m.setComposerDraft("s", `//domain dev batch="a,b.txt",src/au`)
+	p.Frame()
+	items = ggui.Untrack(func() []menuItem { return m.menuItems("s", state) })
+	if len(items) == 0 || items[0].name != "src/auth.go" || items[0].complete != `//domain dev batch="a,b.txt",src/auth.go` {
+		t.Fatalf("quoted comma files completion = %+v", items)
+	}
+}
+
+func TestSplitMultiArgToken(t *testing.T) {
+	cases := []struct {
+		raw        string
+		wantPrefix string
+		wantCur    string
+	}{
+		{"a.go", "", "a.go"},
+		{"a.go,b.go", "a.go,", "b.go"},
+		{"a.go, b.go", "a.go, ", "b.go"},
+		{`"a,b.go",c.go`, `"a,b.go",`, "c.go"},
+		{`'a,b.go', src/x`, `'a,b.go', `, "src/x"},
+		{`"a,b`, "", "a,b"},
+	}
+	for _, tc := range cases {
+		prefix, cur := splitMultiArgToken(tc.raw)
+		if prefix != tc.wantPrefix || cur != tc.wantCur {
+			t.Errorf("splitMultiArgToken(%q) = (%q, %q), want (%q, %q)", tc.raw, prefix, cur, tc.wantPrefix, tc.wantCur)
+		}
+	}
+}
+
+// Untrusted project meta prompt with JS triggers the Repository Trust modal;
+// clicking "Trust & Run" calls RepoTrustAllow and automatically re-runs the
+// meta prompt to completion.
+func TestUntrustedProjectMetaPromptTrustAndRun(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	repo := t.TempDir()
+	initTestGitRepo(t, repo)
+
+	projDir := filepath.Join(repo, ".mako", "meta-prompts")
+	if err := os.MkdirAll(projDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	scriptMP := "---\ndescription: Dynamic project prompt\n---\n```js\nconst st = await mako.git.status();\nreturn 'branch:' + st.branch;\n```\n"
+	if err := os.WriteFile(filepath.Join(projDir, "dyn.md"), []byte(scriptMP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d, cfg := startTestMetaDaemon(t, nil)
+	m := newModel(cfg, d.Socket())
+	m.link.setEmbedded(d.Socket())
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	link := newFakeLink()
+	conn, err := newTermConn("s", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { close(link.in); conn.Close() }()
+	m.conns["s"] = conn
+	m.Attached.Set([]string{"s"})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	state := m.chatState("s")
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Provide(ggui.ReducedMotionKey, true, widgetStack(composer(m, "s", state), repoTrustDialog(m)))
+	}, ggui.Sz(800, 700))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	// Run //dyn — must surface UntrustedFile modal rather than executing.
+	m.setComposerDraft("s", "//dyn")
+	m.sendComposer("s")
+	probeUntil(t, p, "untrusted project meta prompt modal shown", func() bool {
+		return ggui.Peek(m.RepoTrust).File != nil
+	})
+	sem := p.Semantics().String()
+	for _, want := range []string{T("Trust this project meta prompt?"), T("Trust & Run"), T("Cancel"), ".mako/meta-prompts/dyn.md"} {
+		if !strings.Contains(sem, want) {
+			t.Fatalf("trust modal missing %q:\n%s", want, sem)
+		}
+	}
+	if link.typed() != "" {
+		t.Fatalf("untrusted meta prompt should not have sent anything, got %q", link.typed())
+	}
+
+	// Click "Trust & Run" — trusts file via daemon and auto-reruns //dyn.
+	p.Tap(T("Trust & Run"))
+	probeUntil(t, p, "trusted meta prompt auto-ran and sent output", func() bool {
+		return strings.Contains(link.typed(), "branch:main")
+	})
+	if ggui.Peek(m.RepoTrust).File != nil {
+		t.Fatal("trust modal stayed open after Trust & Run")
+	}
+}
+
+// mode: workflow does NOT send an empty chat turn; it clears the composer
+// draft, attaches any spawned sessions, and surfaces non-empty output as a toast.
+func TestWorkflowModeClearsDraftAndToastsWithoutSendingChatTurn(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	userDir, _ := config.MetaPromptsDir()
+	_ = os.MkdirAll(userDir, 0o755)
+	wf := "---\ndescription: Notify workflow\nmode: workflow\n---\nWorkflow finished cleanly.\n"
+	if err := os.WriteFile(filepath.Join(userDir, "notify.md"), []byte(wf), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	d, cfg := startTestMetaDaemon(t, nil)
+	m := newModel(cfg, d.Socket())
+	m.link.setEmbedded(d.Socket())
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	toaster := ui.NewToaster()
+	m.toaster = toaster
+
+	link := newFakeLink()
+	conn, err := newTermConn("s", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { close(link.in); conn.Close() }()
+	m.conns["s"] = conn
+	m.Attached.Set([]string{"s"})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: t.TempDir()}})
+	state := m.chatState("s")
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return widgetStack(composer(m, "s", state), toaster) }, ggui.Sz(700, 500))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	m.setComposerDraft("s", "//notify")
+	m.sendComposer("s")
+
+	probeUntil(t, p, "workflow cleared draft", func() bool {
+		return ggui.Peek(state.draft) == "" && !ggui.Peek(state.metaPrompts.running)
+	})
+	if typed := link.typed(); typed != "" {
+		t.Fatalf("workflow mode sent a chat turn %q; expected none", typed)
+	}
+	sem := p.Semantics().String()
+	if !strings.Contains(sem, "Workflow finished cleanly.") {
+		t.Fatalf("workflow output was not toasted:\n%s", sem)
+	}
+}
+
+// Streaming RunMetaPrompt displays live mako.status(...) updates above the
+// composer and cancels cleanly on Escape.
+func TestStreamingMetaPromptProgressAndEscapeCancel(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	sockDir, err := os.MkdirTemp("", "mk-mp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "fake.sock")
+	ln, err := transport.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var (
+		mu       sync.Mutex
+		canceled = make(chan struct{})
+	)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				s := transport.NewStream(conn)
+				defer s.Close()
+				for {
+					env, err := s.Recv()
+					if err != nil {
+						return
+					}
+					switch env.Type() {
+					case protocol.TypeHello:
+						_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+							Node: &protocol.Node{Id: "local", Name: "local", Revision: protocol.RevisionMetaPrompts},
+						})
+					case protocol.TypeListMetaPrompts:
+						_ = s.Send(protocol.TypeMetaPrompts, env.GetId(), &protocol.MetaPrompts{
+							Items: []*protocol.MetaPromptInfo{
+								{Name: "slow", Scope: "user", Mode: "prompt", Description: "Slow progress"},
+							},
+						})
+					case protocol.TypeRunMetaPrompt:
+						_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{
+							Done:    false,
+							Message: "Scanning 42 files…",
+						})
+						// Wait for client stream hangup (cancellation).
+						_, _ = s.Recv()
+						mu.Lock()
+						select {
+						case <-canceled:
+						default:
+							close(canceled)
+						}
+						mu.Unlock()
+						return
+					}
+				}
+			}()
+		}
+	}()
+
+	cfg := config.Default()
+	cfg.NodeID = "local"
+	m := newModel(cfg, sock)
+	m.link.setEmbedded(sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	link := newFakeLink()
+	conn, err := newTermConn("s", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { close(link.in); conn.Close() }()
+	m.conns["s"] = conn
+	m.Attached.Set([]string{"s"})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	state := m.chatState("s")
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	field, ok := p.Semantics().Find(ggui.RoleTextField, T("Message"))
+	if !ok {
+		t.Fatal("no message field")
+	}
+	p.Click(field.Rect.Origin.Add(ggui.Pt(10, field.Rect.Size.H/2)))
+	m.setComposerDraft("s", "//slow")
+	m.sendComposer("s")
+
+	probeUntil(t, p, "live status message rendered", func() bool {
+		return strings.Contains(p.Semantics().String(), "Scanning 42 files…")
+	})
+
+	// Press Escape to cancel the running meta prompt.
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Frame()
+	if ggui.Peek(state.metaPrompts.running) {
+		t.Fatal("Escape did not cancel running meta prompt")
+	}
+	select {
+	case <-canceled:
+	case <-time.After(3 * time.Second):
+		t.Fatal("daemon stream was not hung up on Escape cancel")
+	}
+	if f := ggui.Peek(state.metaPrompts.failed); f.why != "" {
+		t.Fatalf("cancel should not record failure error, got %q", f.why)
+	}
+}
+
+func TestMetaPromptHintRespectsAgentAndProfile(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Sessions.Set([]*protocol.SessionInfo{
+		{Id: "s-claude-rev", Agent: "claude", Profile: "reviewer", Project: "/tmp/p"},
+		{Id: "s-claude-writer", Agent: "claude", Profile: "writer", Project: "/tmp/p"},
+		{Id: "s-codex", Agent: "codex", Project: "/tmp/p"},
+	})
+
+	loaded := []metaPromptEntry{
+		{scope: spec.ScopeUser, mp: &spec.MetaPrompt{Name: "claudeonly", Agents: []string{"claude"}, Args: []spec.Arg{{Name: "target", Type: spec.String, Required: true}}}},
+		{scope: spec.ScopeUser, mp: &spec.MetaPrompt{Name: "codexonly", Agents: []string{"codex"}, Args: []spec.Arg{{Name: "target", Type: spec.String, Required: true}}}},
+		{scope: spec.ScopeUser, mp: &spec.MetaPrompt{Name: "revieweronly", Agents: []string{"claude:reviewer"}, Args: []spec.Arg{{Name: "target", Type: spec.String, Required: true}}}},
+		{scope: spec.ScopeUser, mp: &spec.MetaPrompt{Name: "universal", Args: []spec.Arg{{Name: "target", Type: spec.String, Required: true}}}},
+	}
+
+	cases := []struct {
+		sessionID string
+		draft     string
+		wantHint  bool
+	}{
+		{"s-claude-rev", "//claudeonly ", true},
+		{"s-claude-rev", "//revieweronly ", true},
+		{"s-claude-rev", "//codexonly ", false},
+		{"s-claude-rev", "//universal ", true},
+		{"s-claude-writer", "//claudeonly ", true},
+		{"s-claude-writer", "//revieweronly ", false},
+		{"s-claude-writer", "//codexonly ", false},
+		{"s-claude-writer", "//universal ", true},
+		{"s-codex", "//codexonly ", true},
+		{"s-codex", "//claudeonly ", false},
+		{"s-codex", "//revieweronly ", false},
+		{"s-codex", "//universal ", true},
+		{"s-missing", "//claudeonly ", false},
+		{"s-missing", "//universal ", true},
+	}
+
+	for _, tc := range cases {
+		st := m.chatState(tc.sessionID)
+		st.metaPrompts.entries.Set(loaded)
+		st.draft.Set(tc.draft)
+		got := ggui.Untrack(func() ggui.Widget {
+			return m.metaPromptHint(tc.sessionID, st)
+		})
+		if (got != nil) != tc.wantHint {
+			t.Errorf("session=%s draft=%q: metaPromptHint != nil is %v, want %v", tc.sessionID, tc.draft, got != nil, tc.wantHint)
+		}
+	}
+}
+
+func TestMetaPromptHostDoesNotCloseSharedDaemonClient(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MAKO_HOME", home)
+	d, cfg := startTestMetaDaemon(t, nil)
+
+	m := newModel(cfg, d.Socket())
+	m.link.setEmbedded(d.Socket())
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+
+	shared, err := m.link.client(ctx)
+	if err != nil {
+		t.Fatalf("initial link.client: %v", err)
+	}
+	if _, err := shared.Nodes(ctx); err != nil {
+		t.Fatalf("initial Nodes: %v", err)
+	}
+
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: home}})
+	m.Nodes.Set([]*protocol.Node{d.Self()})
+
+	res, err := shared.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		Name:      "agents",
+		Source:    []byte("```js\nconst cat = await mako.agents();\nreturn cat.nodeId;\n```\n"),
+		SessionId: "s",
+		NodeId:    cfg.NodeID,
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunMetaPrompt agents: %v", err)
+	}
+	if res.GetOutput() != cfg.NodeID {
+		t.Fatalf("RunMetaPrompt output = %q, want %q", res.GetOutput(), cfg.NodeID)
+	}
+
+	after, err := m.link.client(ctx)
+	if err != nil {
+		t.Fatalf("link.client after RunMetaPrompt: %v", err)
+	}
+	if after != shared {
+		t.Fatal("RunMetaPrompt replaced the shared daemon client")
+	}
+	if _, err := shared.Nodes(ctx); err != nil {
+		t.Fatalf("shared daemon client was closed by RunMetaPrompt: %v", err)
+	}
+}
+
+func widgetStack(children ...ggui.Widget) ggui.Widget {
+	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
+		var maxW, maxH float64
+		for _, ch := range children {
+			sz := ch.Layout(c, env)
+			maxW = max(maxW, sz.W)
+			maxH = max(maxH, sz.H)
+		}
+		return c.Constrain(ggui.Sz(maxW, maxH))
+	}, func(dst *ggui.Canvas, r ggui.Rect) {
+		for _, ch := range children {
+			dst.Paint(ch, r)
+		}
+	})
+}

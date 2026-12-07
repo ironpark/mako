@@ -277,11 +277,6 @@ func relWithinRoot(root, target string) (string, bool) {
 	return rel, true
 }
 
-func isWithinRoot(root, target string) bool {
-	_, ok := relWithinRoot(root, target)
-	return ok
-}
-
 func isGitSegment(seg string) bool {
 	if foldCase {
 		return strings.EqualFold(seg, ".git")

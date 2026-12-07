@@ -690,7 +690,7 @@ func TestCompiledWherePreservationForEachAndSnippet(t *testing.T) {
 }
 
 func TestMatchRangesAndExhaustiveness(t *testing.T) {
-	// Ported from v1 prompttmpl/match_test.go: ranges, exhaustiveness, and pattern checks.
+	// Ranges, exhaustiveness, and pattern checks for {#match}.
 	if !Matches("1..=2", "2") || Matches("1..2", "2") || !Matches("3..", "5") || Matches("3..", "2") || !Matches("..0", "-1") || Matches("..0", "0") {
 		t.Fatal("Matches numeric range checks failed")
 	}

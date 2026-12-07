@@ -76,5 +76,6 @@ mako-msg inspect [--turns <n>] <session-id>             # read another agent: st
 - **Agents**: `list_agents`, `list_agent_profiles`, `spawn_agent`, `send_message`, `read_messages`, `watch_agent`, `read_agent`, `stop_agent`
 - **Window layout**: `get_layout`, `list_blocks` (returns `plugin_dir`), `patch_layout`, `set_layout`, `undo_layout`
 - **Ephemeral UI**: `show_ui`, `update_ui`, `close_ui` (for temporary forms/views; build a plugin for persistent panels)
-- **Templates**: `save_template` (validates and writes `<configDir>/templates/<name>.md`)
+- **Meta Prompts**: `list_meta_prompts` (lists resolved `project`/`user`/`builtin` meta prompts and optional `include_migration` diagnostics), `save_meta_prompt` (validates and atomically writes user `~/.mako/meta-prompts/<name>.md` or project `<repo>/.mako/meta-prompts/<name>.md` on approval)
+- **CLI outside a session**: `mako meta list|show|check|run|migrate` and `mako plugins migrate`
 <!-- mako-managed-skill -->

@@ -295,13 +295,14 @@ func TestSettingsWideScreenLayout(t *testing.T) {
 		"terminal":  "appearance",
 		"host":      "daemon",
 		"discovery": "daemon",
+		"templates": "metaprompts",
 	} {
 		if got := canonicalSettingsSection(legacy); got != want {
 			t.Fatalf("canonicalSettingsSection(%q) = %q, want %q", legacy, got, want)
 		}
 	}
 
-	// Verify Agents, API keys, Teams, Templates, Plugins (when present), and Extensions
+	// Verify Agents, API keys, Teams, Meta Prompts, Plugins (when present), and Extensions
 	// live together under "Agents & extensions".
 	var agentIDs []string
 	for _, g := range settingsGroups(true) {
@@ -311,7 +312,7 @@ func TestSettingsWideScreenLayout(t *testing.T) {
 			}
 		}
 	}
-	wantAgentIDs := []string{"agents", "apikeys", "teams", "templates", "skills", "plugins", "extensions", "routines", "policies"}
+	wantAgentIDs := []string{"agents", "apikeys", "teams", "metaprompts", "skills", "plugins", "extensions", "routines", "policies"}
 	if !slices.Equal(agentIDs, wantAgentIDs) {
 		t.Fatalf("Agents & extensions sections = %v, want %v", agentIDs, wantAgentIDs)
 	}

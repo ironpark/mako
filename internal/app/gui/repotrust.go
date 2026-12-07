@@ -2,6 +2,7 @@ package gui
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -26,12 +27,16 @@ import (
 // repoTrustAsk is a command file the user is asked to trust, as its node
 // showed it; File is nil when nothing is asked.
 type repoTrustAsk struct {
-	Owner string // the window that asks: "" for the main window, or a Space window's spaceID
-	Node  string // the node the repository is on, as a request names it
-	Path  string // the file, as it was asked about
-	Note  string // what asking it is for, such as the commands skipped
-	File  *protocol.TrustedFile
-	Err   string
+	Owner       string // the window that asks: "" for the main window, or a Space window's spaceID
+	Node        string // the node the repository is on, as a request names it
+	Path        string // the file, as it was asked about
+	Note        string // what asking it is for, such as the commands skipped
+	Title       string // optional dialog title override
+	Body        string // optional warning body override
+	ActionLabel string // optional primary button label override (default "Trust")
+	OnTrusted   func() // optional callback invoked after RepoTrustAllow succeeds
+	File        *protocol.TrustedFile
+	Err         string
 	// Busy is a request about the file under way. The dialog stays open
 	// for its answer, whatever closes it otherwise: a trust sent is not
 	// taken back by closing it.
@@ -113,6 +118,11 @@ func (m *model) trustRepoFile() {
 			return
 		}
 		m.RepoTrust.Set(repoTrustAsk{})
+		m.invalidateSessionMetaPrompts()
+		if cur.OnTrusted != nil {
+			cur.OnTrusted()
+			return
+		}
 		m.toastIn(cur.Owner, ui.Toast(T("Trusted"), Tf("Mako runs the commands of %s while it reads as you saw it.", protocol.Printable(repoFilePath(a.File)))))
 	})
 }
@@ -138,6 +148,11 @@ func (m *model) reloadRepoFile() {
 			cur.Err = err.Error()
 		case f.GetTrusted(): // trusted as it reads now, from elsewhere
 			m.RepoTrust.Set(repoTrustAsk{})
+			m.invalidateSessionMetaPrompts()
+			if cur.OnTrusted != nil {
+				cur.OnTrusted()
+				return
+			}
 			m.toastIn(cur.Owner, ui.Toast(T("Already trusted"), protocol.Printable(repoFilePath(f))))
 			return
 		default:
@@ -224,8 +239,9 @@ func repoTrustDialogFor(m *model, owner string) ggui.Widget {
 			rows = append(rows, widget.Text(a.Note).Size(13).Selectable())
 		}
 		mono := ggui.DefaultMonoFont()
+		bodyText := cmp.Or(a.Body, T("Mako runs the commands this file gives with your permissions. Trust it only if you have read all of it and know what it does. If the file changes, it is not trusted until you trust it again."))
 		rows = append(rows,
-			muted(widget.Text(T("Mako runs the commands this file gives with your permissions. Trust it only if you have read all of it and know what it does. If the file changes, it is not trusted until you trust it again.")).Size(12.5)),
+			muted(widget.Text(bodyText).Size(12.5)),
 			widget.Text(protocol.Printable(repoFilePath(a.File))).Font(mono).Size(12.5).Selectable(),
 			shown.of(a.File.GetContent()),
 			muted(widget.Text(Tf("SHA-256 %s", a.File.GetSha256())).Font(mono).Size(11.5).Selectable()),
@@ -240,9 +256,11 @@ func repoTrustDialogFor(m *model, owner string) ggui.Widget {
 		if a.Changed {
 			buttons = append(buttons, ui.Button(T("Reload"), m.reloadRepoFile).Disabled(a.Busy))
 		}
-		buttons = append(buttons, ui.Button(T("Trust"), m.trustRepoFile).Destructive().Disabled(a.Busy || a.Changed))
+		actionLabel := cmp.Or(a.ActionLabel, T("Trust"))
+		titleText := cmp.Or(a.Title, T("Trust this repository's commands?"))
+		buttons = append(buttons, ui.Button(actionLabel, m.trustRepoFile).Destructive().Disabled(a.Busy || a.Changed))
 		return keyedDialog(open, widget.Column(rows...).Gap(10).Stretch()).
-			Title(T("Trust this repository's commands?")).
+			Title(titleText).
 			Width(600).
 			Footer(widget.Row(buttons...).Gap(8))
 	})
