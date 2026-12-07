@@ -114,7 +114,8 @@ const RevisionWorktreeLifecycle = 64
 
 // RevisionDaemonTools adds Node.p2p_error (IVNP startup failure reporting),
 // ListMCPExtensionConfigs (Envelope 185-186), TestSSHHost / InstallSSHHost
-// (Envelope 187-190), and RunTemplate (Envelope 191-192).
+// (Envelope 187-190), and the legacy template runner RPC (Envelope 191-192,
+// superseded by Meta Prompts v2 in RevisionMetaPrompts).
 const RevisionDaemonTools = 63
 
 // RevisionSecretPrompt adds the secrets an agent asks the user for out of
@@ -329,9 +330,9 @@ const RevisionPeerBlocks = 30
 // blocked, and the plugin state blocked.
 const RevisionPluginStore = 29
 
-// RevisionTemplates adds the approvals of kind template, which ask the
-// window to save a prompt template an agent wrote (save_template), and
-// the option TemplateSaved, with which a window answers one it saved.
+// RevisionTemplates originally added the legacy template save approval
+// (superseded by Approval kind "meta_prompt" and daemon-managed writes in
+// RevisionMetaPrompts).
 const RevisionTemplates = 28
 
 // RevisionAgentUI adds the blocks agents show in the window (show_ui):

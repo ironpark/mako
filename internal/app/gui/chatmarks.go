@@ -32,7 +32,7 @@ const (
 	markNote
 	markPlugin
 	markEvent
-	markTemplate
+	markMetaPrompt
 )
 
 // chatMark is one marked prompt of a user turn: what it is, who or what
@@ -40,17 +40,17 @@ const (
 // markNone.
 type chatMark struct {
 	Kind    markKind
-	From    string // a sender's name or a plugin's; a template's name
+	From    string // a sender's name or a plugin's; a meta prompt's name
 	Session string // the sender's session, or the one a note is about
 	Number  string // the message's number
 	Text    string
 }
 
-// templateMark heads the prompt template name made.
-func templateMark(name string) string { return "[Mako template //" + name + "]" }
+// metaPromptMark heads the prompt made by meta prompt name.
+func metaPromptMark(name string) string { return "[Mako meta prompt //" + name + "]" }
 
 var (
-	markLine = regexp.MustCompile(`^\[Mako (message|note|window event|template) ([^\]\n]*)\]$`)
+	markLine = regexp.MustCompile(`^\[Mako (message|note|window event|meta prompt|template) ([^\]\n]*)\]$`)
 	// A session as agentLabel names it: "id", "id (name)", "id (name, on
 	// node)" or "id (on node)".
 	markSession = regexp.MustCompile(`^(\S+)(?: \(([^)]*)\))?`)
@@ -99,12 +99,12 @@ func parseMark(line string) (chatMark, bool) {
 		return chatMark{}, false
 	}
 	kind, rest := sub[1], sub[2]
-	if kind == "template" {
+	if kind == "meta prompt" || kind == "template" {
 		name, ok := strings.CutPrefix(rest, "//")
 		if !ok || name == "" {
 			return chatMark{}, false
 		}
-		return chatMark{Kind: markTemplate, From: name}, true
+		return chatMark{Kind: markMetaPrompt, From: name}, true
 	}
 	if kind == "window event" {
 		return chatMark{Kind: markEvent, Number: markNumber.FindString(rest)}, true
@@ -175,14 +175,14 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 			glyph, title, detail = icon("sparkles").Size(14).Color(skin.Muted), mk.From, T("Plugin message")
 		case markEvent:
 			glyph, title, detail = icon("info").Size(14).Color(skin.Muted), T("Window event"), mk.Number
-		case markTemplate:
-			glyph, title, detail = icon("file-text").Size(14).Color(skin.AccentBright), "//"+mk.From, T("Prompt template")
+		case markMetaPrompt:
+			glyph, title, detail = icon("file-text").Size(14).Color(skin.AccentBright), "//"+mk.From, T("Meta prompt")
 		}
-		// A template's prompt is the user's, said at length: folded, as a
+		// A meta prompt's rendered prompt is the user's, said at length: folded, as a
 		// message from an agent is not. Long open messages preview up to
 		// markPreviewMaxHeight (~20 lines) with expand and full-collapse actions.
 		key := chatMessageKey(msg) + "\x00mark" + strconv.Itoa(i)
-		open := state.toolOpen(key, mk.Kind != markTemplate)
+		open := state.toolOpen(key, mk.Kind != markMetaPrompt)
 		expanded := state.toolOpen(key+"\x00full", false)
 		header := foldHeader(open, glyph, widget.Text(title).Size(13).Weight(ggui.WeightMedium).NoWrap(), detail, title)
 		body := reveal(open, func() ggui.Widget {
@@ -207,7 +207,7 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 		card := widget.Box(widget.Column(header, body).Stretch()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(12).Pad(4).MaxWidth(680)
 		var w ggui.Widget = &withCopy{content: card, button: copyButton(m, mk.Text)}
-		rows = append(rows, widget.Align(w).At(pick(mk.Kind == markTemplate, 1.0, 0.0), 0))
+		rows = append(rows, widget.Align(w).At(pick(mk.Kind == markMetaPrompt, 1.0, 0.0), 0))
 	}
 	return widget.Column(rows...).Gap(8).Stretch()
 }

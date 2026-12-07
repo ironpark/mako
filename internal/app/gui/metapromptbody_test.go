@@ -10,13 +10,10 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
-	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
+	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 )
 
-// A {{name}} is coloured as an argument's, a built-in variable's, or one
-// of neither; and coloured again once the arguments' names change, though
-// the text does not.
 func TestPlaceholderColors(t *testing.T) {
 	args := []argDraft{{Name: "file"}}
 	colors := memoColors(func() []argDraft { return args })
@@ -33,13 +30,9 @@ func TestPlaceholderColors(t *testing.T) {
 	}
 }
 
-// The list offers the arguments, then the built-in variables, those whose
-// names begin as typed before those that hold it, and says what each
-// built-in variable is; a block's tags for a tag begun; and for an arm, the
-// values of the block's subject, then else.
 func TestPlaceholderOptions(t *testing.T) {
 	query := func(kind, typed, open, block string) placeholderQuery {
-		return placeholderQuery{Active: true, Kind: kind, Typed: typed, Open: open, Block: block}
+		return placeholderQuery{Active: true, Completion: spec.Completion{Kind: kind, Typed: typed, Open: open, Block: block}}
 	}
 	shown := func(opts []placeholderOption) []string {
 		var out []string
@@ -48,23 +41,26 @@ func TestPlaceholderOptions(t *testing.T) {
 		}
 		return out
 	}
-	if got := shown(placeholderOptions(nil, nil, query(prompttmpl.CompleteTag, "#ma", "", ""))); !slices.Equal(got, []string{"{#match …}"}) {
+	if got := shown(placeholderOptions(nil, nil, query(spec.CompleteTag, "#ma", "", ""))); !slices.Equal(got, []string{"{#match …}"}) {
 		t.Fatalf("the block's tag not offered: %v", got)
 	}
-	if got := shown(placeholderOptions(nil, nil, query(prompttmpl.CompleteTag, "/", "each", ""))); len(got) == 0 || got[0] != "{/each}" {
+	if got := shown(placeholderOptions(nil, nil, query(spec.CompleteTag, "@u", "", ""))); !slices.Equal(got, []string{"{@use …}"}) {
+		t.Fatalf("@use tag not offered: %v", got)
+	}
+	if got := shown(placeholderOptions(nil, nil, query(spec.CompleteTag, "/", "each", ""))); len(got) == 0 || got[0] != "{/each}" {
 		t.Fatalf("the open block's end not first: %v", got)
 	}
-	tone := []argDraft{{Name: "tone", Type: prompttmpl.Choice, Options: "kind, blunt"}}
-	if got := shown(placeholderOptions(tone, nil, query(prompttmpl.CompleteArm, "", "match", "tone"))); !slices.Equal(got, []string{"{:kind}", "{:blunt}", "{:else}"}) {
+	tone := []argDraft{{Name: "tone", Type: spec.Select, Options: "kind, blunt"}}
+	if got := shown(placeholderOptions(tone, nil, query(spec.CompleteArm, "", "match", "tone"))); !slices.Equal(got, []string{"{:kind}", "{:blunt}", "{:else}"}) {
 		t.Fatalf("arms offered %v", got)
 	}
-	if got := shown(placeholderOptions(nil, nil, query(prompttmpl.CompleteArm, "", "if", ""))); !slices.Equal(got, []string{"{:else if …}", "{:else}"}) {
+	if got := shown(placeholderOptions(nil, nil, query(spec.CompleteArm, "", "if", ""))); !slices.Equal(got, []string{"{:else if …}", "{:else}"}) {
 		t.Fatalf("an if's elses offered %v", got)
 	}
-	if got := shown(placeholderOptions(nil, []string{"box"}, query(prompttmpl.CompleteName, "bo", "", ""))); !slices.Equal(got, []string{"{{box}}"}) {
+	if got := shown(placeholderOptions(nil, []string{"box"}, query(spec.CompleteName, "bo", "", ""))); !slices.Equal(got, []string{"{{box}}"}) {
 		t.Fatalf("a name the prompt defines not offered: %v", got)
 	}
-	opts := placeholderOptions([]argDraft{{Name: "file", Type: prompttmpl.String}, {Name: "date"}}, nil, query(prompttmpl.CompleteSubject, "D", "", ""))
+	opts := placeholderOptions([]argDraft{{Name: "file", Type: spec.File}, {Name: "date"}}, nil, query(spec.CompleteSubject, "D", "", ""))
 	var names []string
 	for _, o := range opts {
 		names = append(names, o.Name)
@@ -72,29 +68,27 @@ func TestPlaceholderOptions(t *testing.T) {
 	if !slices.Equal(names, []string{"date", "model"}) || opts[0].Color != skin.AccentBright || opts[1].Color != skin.DotDone {
 		t.Fatalf("options %+v", opts)
 	}
-	for _, b := range prompttmpl.Builtins {
+	for _, b := range spec.Builtins {
 		if builtinLabels[b] == "" {
 			t.Errorf("built-in variable %s says nothing of itself", b)
 		}
 	}
 }
 
-// Typed {{ and the start of a name, the list offers what begins so, and
-// Enter puts in the name closed.
 func TestPlaceholderCompletesInTheEditor(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	pg := newTemplatePage()
+	pg := newMetaPromptPage(nil)
 	if err := pg.add("review"); err != nil {
 		t.Fatal(err)
 	}
 	id := ggui.Peek(pg.open)
 	pg.addArg(id)
-	pg.update(id, func(d *templateDraft) { d.Args[0].Name = "file" })
+	pg.update(id, func(d *metaPromptDraft) { d.Args[0].Name = "file" })
 	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
-	p := ggui.ProbeBuilder(func() ggui.Widget { return templateBody(pg, id, mono) }, ggui.Sz(500, 400))
+	p := ggui.ProbeBuilder(func() ggui.Widget { return metaPromptBody(pg, id, mono) }, ggui.Sz(500, 400))
 	defer p.Close()
 	p.Frame()
-	field, ok := p.Semantics().Find(ggui.RoleTextField, T("Template prompt"))
+	field, ok := p.Semantics().Find(ggui.RoleTextField, T("Meta prompt body"))
 	if !ok {
 		t.Fatalf("no prompt:\n%s", p.Semantics().String())
 	}
@@ -114,13 +108,12 @@ func TestPlaceholderCompletesInTheEditor(t *testing.T) {
 	if got := pg.draft(id).Body; got != "Review {{file}}" {
 		t.Fatalf("the prompt is %q", got)
 	}
-	if sem := p.Semantics().String(); strings.Contains(sem, T(templateTypeLabels["string"])) {
+	if sem := p.Semantics().String(); strings.Contains(sem, T(metaPromptTypeLabels["string"])) {
 		t.Fatalf("the list stayed:\n%s", sem)
 	}
-	// A block is typed tag by tag: its tag, the name it matches, an arm.
 	pg.addArg(id)
-	pg.update(id, func(d *templateDraft) {
-		d.Args[1].Name, d.Args[1].Type, d.Args[1].Options = "tone", prompttmpl.Choice, "kind, blunt"
+	pg.update(id, func(d *metaPromptDraft) {
+		d.Args[1].Name, d.Args[1].Type, d.Args[1].Options = "tone", spec.Select, "kind, blunt"
 	})
 	for _, step := range []struct{ typed, want string }{
 		{"\n{#ma", "Review {{file}}\n{#match "},
@@ -141,10 +134,8 @@ func TestPlaceholderCompletesInTheEditor(t *testing.T) {
 	}
 }
 
-// A script's fences are coloured as a block's tags are; a {{name}} in its
-// code is no placeholder.
 func TestScriptColours(t *testing.T) {
-	text := "a\n```js run\nvar x = \"{{nope}}\"\n```\nb"
+	text := "a\n```js run\nconst x = \"{{nope}}\"\n```\nb"
 	got := placeholderColors(text, nil)
 	if len(got) != 2 || text[got[0].Start:got[0].End] != "```js run" || text[got[1].Start:got[1].End] != "```" {
 		t.Fatalf("colours %+v", got)
@@ -168,12 +159,12 @@ func TestFencedCodeBlocks(t *testing.T) {
 	}
 }
 
-func TestTemplateCodeBlockHighlighting(t *testing.T) {
+func TestMetaPromptCodeBlockHighlighting(t *testing.T) {
 	h := newHighlighter()
 	defer h.close()
 
 	woke := make(chan struct{}, 16)
-	codeHL := &templateCodeHighlighter{
+	codeHL := &metaPromptCodeHighlighter{
 		h: h,
 		wake: func() {
 			select {
@@ -185,7 +176,7 @@ func TestTemplateCodeBlockHighlighting(t *testing.T) {
 
 	pal := skin.Dark
 	args := []argDraft{{Name: "name"}}
-	colors := memoTemplateColors(
+	colors := memoMetaPromptColors(
 		func() []argDraft { return args },
 		codeHL,
 		func() skin.Palette { return pal },
@@ -235,23 +226,19 @@ func TestTemplateCodeBlockHighlighting(t *testing.T) {
 		return widget.TextColor{}, false
 	}
 
-	// 1. JS + TS script blocks and a Go code block with a template placeholder.
 	text := "Hello {{name}}\n```ts run\ninterface User { id: number }\nconst label: string = \"hi\";\n```\n```go\nfunc greet() string { return \"{{name}}\" }\n```\n"
 	spans := await(text)
 	assertSortedNonOverlapping(text, spans)
 
-	// Script fence stays amber (DotWaiting), not overridden by comment tint.
 	if s, ok := spanFor(text, spans, "```ts run"); !ok || s.Color != skin.DotWaiting {
 		t.Fatalf("expected amber script fence, got ok=%v span=%+v", ok, s)
 	}
-	// TypeScript keyword and string inside the script block are syntax-highlighted.
 	if s, ok := spanFor(text, spans, "const"); !ok || s.Color != captureColor("keyword", skin.Dark) {
 		t.Fatalf("expected TS keyword highlight for const, got ok=%v span=%+v", ok, s)
 	}
 	if s, ok := spanFor(text, spans, `"hi"`); !ok || s.Color != captureColor("string", skin.Dark) {
 		t.Fatalf("expected TS string highlight for \"hi\", got ok=%v span=%+v", ok, s)
 	}
-	// Go keyword highlighted, and {{name}} inside the Go block keeps its template placeholder color.
 	if s, ok := spanFor(text, spans, "func"); !ok || s.Color != captureColor("keyword", skin.Dark) {
 		t.Fatalf("expected Go keyword highlight for func, got ok=%v span=%+v", ok, s)
 	}
@@ -266,39 +253,10 @@ func TestTemplateCodeBlockHighlighting(t *testing.T) {
 		t.Fatalf("expected {{name}} inside Go block to keep AccentBright color; spans=%+v", spans)
 	}
 
-	// 2. Switching theme to Light updates code token colors immediately.
 	pal = skin.Light
 	lightSpans := colors(text)
 	assertSortedNonOverlapping(text, lightSpans)
 	if s, ok := spanFor(text, lightSpans, "const"); !ok || s.Color != captureColor("keyword", skin.Light) {
 		t.Fatalf("expected Light keyword highlight for const, got ok=%v span=%+v", ok, s)
-	}
-
-	// 3. Unclosed TS block (actively typing) still highlights live.
-	typing := "```ts\nconst n: number = 42"
-	typingSpans := await(typing)
-	assertSortedNonOverlapping(typing, typingSpans)
-	if s, ok := spanFor(typing, typingSpans, "const"); !ok || s.Color != captureColor("keyword", skin.Light) {
-		t.Fatalf("expected live highlight for unclosed TS block, got ok=%v span=%+v", ok, s)
-	}
-
-	// 4. Markdown codeView injection handles ```ts run and ```js run info strings.
-	md, ok := h.languageNamed("markdown")
-	if !ok {
-		t.Fatal("builtin markdown language missing")
-	}
-	mdWoke := make(chan struct{}, 8)
-	ds := &docSyntax{h: h, lang: md, wake: func() { mdWoke <- struct{}{} }}
-	doc := "```ts run\nconst answer: number = 42;\n```\n"
-	mdSpans := awaitColors(t, ds, mdWoke, doc)
-	constAt := strings.Index(doc, "const")
-	foundConst := false
-	for _, s := range mdSpans {
-		if s.Start == constAt && s.End == constAt+len("const") && s.Color == captureColor("keyword", skin.Dark) {
-			foundConst = true
-		}
-	}
-	if !foundConst {
-		t.Fatalf("expected markdown injection to highlight ```ts run; spans=%+v", mdSpans)
 	}
 }

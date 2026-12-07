@@ -49,7 +49,7 @@ var settingsNav = []settingsGroup{
 		{"agents", "Agents", "bot"},
 		{"apikeys", "API keys", "key-round"},
 		{"teams", "Teams", "users"},
-		{"templates", "Templates", "file-text"},
+		{"metaprompts", "Meta Prompts", "file-text"},
 		{"skills", "Skills", "sparkles"},
 		{"extensions", "Extensions", "layers"},
 		{"routines", "Routines", "clock"},
@@ -74,6 +74,8 @@ func canonicalSettingsSection(id string) string {
 		return "appearance"
 	case "host", "discovery":
 		return "daemon"
+	case "templates":
+		return "metaprompts"
 	default:
 		return id
 	}
@@ -190,8 +192,8 @@ func settingsContent(m *model, id string) ggui.Widget {
 		return spacesSettings(m)
 	case "shortcuts":
 		return shortcutsSettings(m)
-	case "templates":
-		return templateSettings(m)
+	case "metaprompts":
+		return metaPromptSettings(m)
 	case "skills":
 		return skillSettings(m)
 	case "teams":
@@ -344,7 +346,7 @@ func generalSettings(m *model) ggui.Widget {
 			row(T("Sync plugins"), T("Share plugin registries, store-installed plugins, non-secret settings and enabled states with mutually trusted nodes. Permissions and secrets stay on each node."),
 				ui.Switch(ggui.Bind(m.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins")).
 					BindDisabled(ggui.Not(m.WorkspaceSync))),
-			row(T("Sync agents"), T("Share agent profiles, MCP servers, customized skills and prompt templates with mutually trusted nodes. Environment variables stay on each node."),
+			row(T("Sync agents"), T("Share agent profiles, MCP servers, customized skills and meta prompts with mutually trusted nodes. Environment variables stay on each node."),
 				ui.Switch(ggui.Bind(m.AgentSync.Get, m.setAgentSync), "").Name(T("Sync agents")).
 					BindDisabled(ggui.Not(m.WorkspaceSync))),
 			row(T("Confirm before killing"), T("Ask before a session is stopped from the window."),

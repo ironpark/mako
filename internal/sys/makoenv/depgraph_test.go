@@ -124,13 +124,6 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
-			target: "github.com/ironpark/mako/internal/agent/prompttmpl/spec",
-			forbidden: []string{
-				"github.com/ironpark/qngg",
-				"github.com/ironpark/wasmtime-pure-go",
-			},
-		},
-		{
 			target: "github.com/ironpark/mako/internal/agent/metaprompt/spec",
 			forbidden: []string{
 				"github.com/ironpark/qngg",
@@ -158,7 +151,6 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/mako/internal/app/daemon",
 				"github.com/ironpark/mako/internal/agent/session",
 				"github.com/ironpark/mako/internal/agent/registry",
-				"github.com/ironpark/mako/internal/agent/prompttmpl",
 				"github.com/ironpark/mako/internal/agent/metaprompt",
 				"github.com/ironpark/mako/internal/dev/gitops",
 				"github.com/ironpark/mako/internal/dev/forge",
@@ -176,7 +168,6 @@ func TestDependencyBoundaries(t *testing.T) {
 				"modernc.org/sqlite",
 				"github.com/go-git/go-git/v5",
 				"github.com/ironpark/qngg",
-				"github.com/ironpark/mako/internal/agent/prompttmpl",
 				"github.com/ironpark/mako/internal/agent/metaprompt",
 				"github.com/ironpark/mako/internal/dev/gitops",
 				"github.com/ironpark/mako/internal/dev/mcp/resolver",
@@ -531,12 +522,12 @@ func TestRuntimeProviderSwitchAllowlist(t *testing.T) {
 		"internal/app/daemon/saved_sessions.go":      true,
 		"internal/app/daemon/ssh_hosts.go":           true,
 		// GUI: agent settings/launchers, OMP protocol helpers, team launch, preview.
-		"internal/app/gui/agents.go":           true,
-		"internal/app/gui/commands.go":         true,
-		"internal/app/gui/launchers.go":        true,
-		"internal/app/gui/launchmodels.go":     true,
-		"internal/app/gui/preview_template.go": true,
-		"internal/app/gui/teams.go":            true,
+		"internal/app/gui/agents.go":             true,
+		"internal/app/gui/commands.go":           true,
+		"internal/app/gui/launchers.go":          true,
+		"internal/app/gui/launchmodels.go":       true,
+		"internal/app/gui/preview_metaprompt.go": true,
+		"internal/app/gui/teams.go":              true,
 	}
 
 	providers := map[string]bool{

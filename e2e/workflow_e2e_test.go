@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -254,21 +254,21 @@ exec sleep 30
 		t.Fatalf("stored active block = %q, want %q", got, layoutdoc.BlockGit)
 	}
 
-	// Pair workspace layout with prompttmpl.LoadAll and ExpandWith (Scenario 4).
-	tmplDir := t.TempDir()
-	tmplSrc := "---\ndescription: Workflow handoff\nargs:\n  - name: block\n    type: string\n    required: true\n---\nActive details block: {{block}}"
-	if err := os.WriteFile(filepath.Join(tmplDir, "handoff.md"), []byte(tmplSrc), 0o644); err != nil {
+	// Pair workspace layout with metaprompt.LoadAll and ExpandWith (Scenario 4).
+	mpDir := t.TempDir()
+	mpSrc := "---\ndescription: Workflow handoff\nargs:\n  - name: block\n    type: string\n    required: true\n---\nActive details block: {{block}}"
+	if err := os.WriteFile(filepath.Join(mpDir, "handoff.md"), []byte(mpSrc), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	loadedTmpls, brokenTmpls := prompttmpl.LoadAll(tmplDir)
-	if len(brokenTmpls) != 0 || len(loadedTmpls) == 0 {
-		t.Fatalf("LoadAll: loaded=%d broken=%+v", len(loadedTmpls), brokenTmpls)
+	loadedMPs, brokenMPs := metaprompt.LoadAll(mpDir)
+	if len(brokenMPs) != 0 || len(loadedMPs) == 0 {
+		t.Fatalf("LoadAll: loaded=%d broken=%+v", len(loadedMPs), brokenMPs)
 	}
-	handoffTmpl, err := prompttmpl.Find(tmplDir, "handoff")
+	handoffMP, err := metaprompt.Find(mpDir, "handoff")
 	if err != nil {
 		t.Fatalf("Find(handoff): %v", err)
 	}
-	expanded, err := handoffTmpl.ExpandWith(ctx, parsedDoc.Node(layoutdoc.DetailsNode).ActiveBlock(), nil, nil)
+	expanded, err := handoffMP.ExpandWith(ctx, parsedDoc.Node(layoutdoc.DetailsNode).ActiveBlock(), nil, nil)
 	if err != nil || strings.TrimSpace(expanded) != "Active details block: "+layoutdoc.BlockGit {
 		t.Fatalf("ExpandWith: got=%q err=%v", expanded, err)
 	}

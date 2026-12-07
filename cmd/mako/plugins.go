@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -14,6 +16,8 @@ import (
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 
+	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
+	metaspec "github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -23,7 +27,7 @@ import (
 // plugins lists the node's plugins, or acts on one as the window would
 // for the user: allowing what it asks for is the user's to do, from the
 // window or from here.
-func plugins(ctx context.Context, c *client.Client, args []string) error {
+func plugins(ctx context.Context, c *client.Client, nodeID string, args []string) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		if len(args) > 0 && (len(args) != 1 || !pluginJSONFlag(args[0])) {
 			return fmt.Errorf("usage: mako plugins [--json]")
@@ -43,6 +47,9 @@ func plugins(ctx context.Context, c *client.Client, args []string) error {
 	}
 	if op == "tools" {
 		return listPluginTools(ctx, c, rest)
+	}
+	if op == "migrate" {
+		return migratePluginsCmd(ctx, c, nodeID, rest, os.Stdout, os.Stderr)
 	}
 	if storeOps[op] {
 		return pluginStore(ctx, c, op, rest)
@@ -520,5 +527,221 @@ export default {
 	}
 	fmt.Printf("Created plugin %s in %s\n", id, dir)
 	fmt.Println("Next: allow permissions in Settings ▸ Plugins (or `mako plugins grant " + id + "`) and open the block from Settings ▸ Plugins or the command palette.")
+	return nil
+}
+
+type pluginMigrateSessionJSON struct {
+	Plugin    string `json:"plugin"`
+	Path      string `json:"path,omitempty"`
+	SessionID string `json:"session_id"`
+	NodeID    string `json:"node_id,omitempty"`
+	Agent     string `json:"agent"`
+	Command   string `json:"command"`
+}
+
+type pluginMigrateReportJSON struct {
+	Items    []metaMigrationJSON        `json:"items"`
+	Sessions []pluginMigrateSessionJSON `json:"sessions,omitempty"`
+}
+
+// remoteOrLocalDir returns the parent directory of p, handling both POSIX
+// paths and Windows backslash paths returned from remote nodes.
+func remoteOrLocalDir(p string) string {
+	if strings.Contains(p, `\`) && !strings.Contains(p, "/") {
+		trimmed := strings.TrimRight(p, `\`)
+		if i := strings.LastIndexByte(trimmed, '\\'); i > 0 {
+			return trimmed[:i]
+		}
+		return trimmed
+	}
+	return filepath.Dir(p)
+}
+
+// migratePluginsCmd handles `mako plugins migrate [<id>] [--with-agent <agent[:profile]>] [--json]`.
+func migratePluginsCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("plugins migrate", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	withAgent := fs.String("with-agent", "", "start an agent session (agent or agent:profile) running //migrate kind=plugin")
+	asJSON := fs.Bool("json", false, "output JSON")
+
+	pos, err := parseInterleaved(fs, args)
+	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako plugins migrate [<id>] [--with-agent <agent[:profile]>] [--json]", fs)
+		}
+		return err
+	}
+	if len(pos) > 1 {
+		return fmt.Errorf("usage: mako plugins migrate [<id>] [--with-agent <agent[:profile]>] [--json]")
+	}
+	targetID := ""
+	if len(pos) == 1 {
+		targetID = strings.TrimSpace(pos[0])
+	}
+	agentTarget := strings.TrimSpace(*withAgent)
+	var agentName, profile string
+	if agentTarget != "" {
+		agentName, profile = agentspec.SplitTarget(agentTarget)
+		if agentName == "" {
+			return fmt.Errorf("invalid --with-agent target %q", agentTarget)
+		}
+	}
+	if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionMetaPrompts, "plugins migrate"); err != nil {
+		return err
+	}
+
+	res, err := c.MigrateMetaPrompts(ctx, &protocol.MigrateMetaPrompts{
+		NodeId: nodeID,
+		DryRun: true,
+	})
+	if err != nil {
+		return err
+	}
+	var pluginItems []*protocol.MigrationItemInfo
+	for _, it := range res.GetItems() {
+		if it.GetKind() != "plugin" {
+			continue
+		}
+		if targetID != "" && it.GetName() != targetID {
+			continue
+		}
+		pluginItems = append(pluginItems, it)
+	}
+	if targetID != "" && len(pluginItems) == 0 {
+		return fmt.Errorf("legacy api = 1 plugin %q not found", targetID)
+	}
+
+	report := pluginMigrateReportJSON{
+		Items: make([]metaMigrationJSON, 0, len(pluginItems)),
+	}
+	for _, it := range pluginItems {
+		report.Items = append(report.Items, migrationItemToJSON(it))
+	}
+
+	if len(report.Items) == 0 {
+		if *asJSON {
+			return writeIndentedJSON(stdout, report)
+		}
+		fmt.Fprintln(stdout, "No legacy api = 1 plugins found.")
+		return nil
+	}
+
+	if !*asJSON {
+		w := tabwriter.NewWriter(stdout, 0, 4, 2, ' ', 0)
+		fmt.Fprintln(w, "PLUGIN\tSTATUS\tPATH")
+		for _, it := range report.Items {
+			fmt.Fprintf(w, "%s\t%s\t%s\n",
+				protocol.PrintableLine(it.Name),
+				it.Status,
+				protocol.PrintableLine(it.Path),
+			)
+		}
+		if err := w.Flush(); err != nil {
+			return err
+		}
+		for _, it := range report.Items {
+			if len(it.Diagnostics) == 0 {
+				continue
+			}
+			fmt.Fprintf(stdout, "\n%s:\n", protocol.PrintableLine(it.Name))
+			for _, d := range it.Diagnostics {
+				fmt.Fprintf(stdout, "  - %s\n", protocol.PrintableLine(d))
+			}
+		}
+	}
+
+	if agentTarget != "" && len(pluginItems) > 0 {
+		builtinSrc := metaspec.BuiltinSource(metaspec.MigrateName)
+		if len(builtinSrc) == 0 {
+			return fmt.Errorf("built-in //%s meta prompt source is unavailable", metaspec.MigrateName)
+		}
+		cols, rows := client.WindowSize()
+		printedHeader := false
+		for _, it := range pluginItems {
+			migrateArgs := "kind=plugin target=" + quoteMetaCallWord(it.GetName())
+			workDir := ""
+			if p := strings.TrimSpace(it.GetPath()); p != "" {
+				workDir = remoteOrLocalDir(p)
+			} else if !isRemoteTargetNode(c, nodeID) {
+				if cwd, err := os.Getwd(); err == nil {
+					workDir = cwd
+				}
+			}
+			ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+				NodeId: nodeID,
+				Name:   metaspec.MigrateName,
+				Source: builtinSrc,
+				Args:   migrateArgs,
+			}, func(progress *protocol.MetaPromptEvent) {
+				if msg := progress.GetMessage(); msg != "" {
+					fmt.Fprintf(stderr, "[meta] %s\n", protocol.PrintableLine(msg))
+				}
+			})
+			if err != nil {
+				if *asJSON && len(report.Sessions) > 0 {
+					_ = writeIndentedJSON(stdout, report)
+				}
+				return fmt.Errorf("expand //%s for plugin %s: %w", metaspec.MigrateName, it.GetName(), err)
+			}
+			if ev.GetUntrustedFile() != nil {
+				if *asJSON && len(report.Sessions) > 0 {
+					_ = writeIndentedJSON(stdout, report)
+				}
+				return fmt.Errorf("expand //%s for plugin %s: unexpected repository trust block", metaspec.MigrateName, it.GetName())
+			}
+			prompt := strings.TrimSpace(ev.GetOutput())
+			if prompt == "" {
+				if *asJSON && len(report.Sessions) > 0 {
+					_ = writeIndentedJSON(stdout, report)
+				}
+				return fmt.Errorf("expand //%s for plugin %s: empty expanded prompt", metaspec.MigrateName, it.GetName())
+			}
+			sess, err := c.Open(ctx, &protocol.OpenSession{
+				NodeId:  nodeID,
+				Agent:   agentName,
+				Profile: profile,
+				Project: workDir,
+				Name:    "migrate-plugin-" + it.GetName(),
+				Prompt:  prompt,
+				Cols:    uint32(cols),
+				Rows:    uint32(rows),
+			})
+			if err != nil {
+				if *asJSON && len(report.Sessions) > 0 {
+					_ = writeIndentedJSON(stdout, report)
+				}
+				return fmt.Errorf("start migration session for plugin %s: %w", it.GetName(), err)
+			}
+			entry := pluginMigrateSessionJSON{
+				Plugin:    it.GetName(),
+				Path:      it.GetPath(),
+				SessionID: sess.GetId(),
+				NodeID:    sess.GetNodeId(),
+				Agent:     agentspec.Target(sess.GetAgent(), sess.GetProfile()),
+				Command:   "//" + metaspec.MigrateName + " " + migrateArgs,
+			}
+			report.Sessions = append(report.Sessions, entry)
+			if !*asJSON {
+				if !printedHeader {
+					fmt.Fprintln(stdout)
+					printedHeader = true
+				}
+				fmt.Fprintf(stdout, "Started migration session %s (%s) for plugin %s (%s)\n",
+					protocol.PrintableLine(entry.SessionID),
+					protocol.PrintableLine(entry.Agent),
+					protocol.PrintableLine(entry.Plugin),
+					protocol.PrintableLine(entry.Command),
+				)
+				fmt.Fprintf(stdout, "  Attach with: mako attach %s\n", protocol.PrintableLine(entry.SessionID))
+			}
+		}
+	}
+
+	if *asJSON {
+		return writeIndentedJSON(stdout, report)
+	}
+	if len(report.Sessions) == 0 {
+		fmt.Fprintln(stdout, "\nRun `mako plugins migrate [<id>] --with-agent <agent[:profile]>` to migrate with an agent.")
+	}
 	return nil
 }

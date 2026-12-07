@@ -8,7 +8,9 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -318,5 +320,87 @@ printf 'codex=%s;cc=%s;ccs=%s;agy=%s;ms=%s;scope=%s;live=%s;mcp=%s;parent=%s;pro
 	want := "codex=;cc=;ccs=;agy=;ms=;scope=;live=;mcp=;parent=;prof=;keep=keep-me;explicit=from-agent"
 	if res.GetOutput() != want {
 		t.Fatalf("output = %q, want %q", res.GetOutput(), want)
+	}
+}
+
+func TestRunAgentPromptCancelsOnClientDisconnect(t *testing.T) {
+	binDir := t.TempDir()
+	workDir := t.TempDir()
+	startedFile := filepath.Join(workDir, "started")
+	claudeBin := filepath.Join(binDir, "claude")
+	script := `#!/bin/sh
+cat >/dev/null
+printf '%d' "$$" > "` + startedFile + `"
+exec sleep 30
+`
+	if err := os.WriteFile(claudeBin, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	d := meshDaemonWith(t, "oneshot-cancel", func(cfg *config.Config) {
+		on := true
+		cfg.Agents = map[string]agentspec.Agent{
+			"claude": {
+				Command: []string{claudeBin},
+				Enabled: &on,
+			},
+		}
+	})
+	c := dialDaemon(t, d)
+
+	reqCtx, cancel := context.WithCancel(t.Context())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := c.RunAgentPrompt(reqCtx, &protocol.RunAgentPrompt{
+			Agent:   "claude",
+			Project: workDir,
+			Prompt:  "slow",
+		})
+		errCh <- err
+	}()
+
+	// Wait until the subprocess actually starts and records its PID.
+	deadline := time.Now().Add(5 * time.Second)
+	var pid int
+	for {
+		if data, err := os.ReadFile(startedFile); err == nil && len(data) > 0 {
+			if p, perr := strconv.Atoi(strings.TrimSpace(string(data))); perr == nil && p > 0 {
+				pid = p
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			cancel()
+			t.Fatal("timed out waiting for one-shot subprocess to start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	startCancel := time.Now()
+	cancel()
+
+	select {
+	case err := <-errCh:
+		if err == nil {
+			t.Fatal("expected cancellation error")
+		}
+		if elapsed := time.Since(startCancel); elapsed > 5*time.Second {
+			t.Fatalf("RunAgentPrompt took %v to cancel", elapsed)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("RunAgentPrompt did not return after client cancel")
+	}
+
+	// Verify the daemon's requestContext actually killed the subprocess promptly.
+	killDeadline := time.Now().Add(3 * time.Second)
+	for {
+		if err := syscall.Kill(pid, 0); err != nil {
+			break
+		}
+		if time.Now().After(killDeadline) {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			t.Fatalf("one-shot subprocess pid %d still alive 3s after client disconnect", pid)
+		}
+		time.Sleep(20 * time.Millisecond)
 	}
 }

@@ -650,7 +650,7 @@ func (m *model) rebaseFromDisk() {
 	if !rebaseRep.Empty() {
 		m.HostNote.Set(formatMergeNote("", rebaseRep))
 	}
-	m.invalidateSessionTemplates()
+	m.invalidateSessionMetaPrompts()
 }
 
 func restoreSectionFromBase(dst, oldBase *config.Config, sec string) {

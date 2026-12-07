@@ -128,7 +128,7 @@ func routineSpec(nodeID string, args []string) (*protocol.Routine, error) {
 	agent := fs.String("agent", "claude", "agent or agent:profile")
 	trigger := fs.String("trigger", string(routines.TriggerCron), "trigger kind: cron, forge_pr_opened, forge_ci_failed")
 	schedule := fs.String("schedule", "", "cron expression or @hourly/@daily/@every 30m")
-	prompt := fs.String("prompt", "", "prompt text, typed into the agent as it is (//template calls are not expanded)")
+	prompt := fs.String("prompt", "", "prompt text, typed into the agent as it is (//meta-prompt calls are not expanded)")
 	worktree := fs.Bool("worktree", false, "run each execution in a new git worktree")
 	branchPrefix := fs.String("branch-prefix", "", "optional worktree branch prefix")
 	disabled := fs.Bool("disabled", false, "create the routine disabled")

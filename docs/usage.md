@@ -150,10 +150,12 @@ reattaches to them.
   deploy `makod` and `mako-core` to `~/.mako/bin/` on the remote server. SSH
   connections share the remote host's default local `makod` daemon and session
   list.
-- **Prompt templates.** Type `//` in Chat's composer to pick one of your
-  [prompt templates](#prompt-templates) by name; Tab completes it, and
-  Enter sends the prompt it makes from the arguments after it.
-  `//template` and a description has the agent write one for you.
+- **Meta prompts.** Type `//` in Chat's composer to pick one of your
+  [Meta Prompts (v2)](#meta-prompts) by name (with `project`/`user`/`builtin`
+  scope badges, tags, and domain argument completion); Tab completes it, and
+  Enter executes it on `makod` with live progress streaming. `//meta` and a
+  description has the agent author one for you; `//migrate` upgrades legacy v1
+  templates and `api = 1` plugins; `//plugin` builds a Plugin API v2 plugin.
 
 ## The Android app
 
@@ -688,50 +690,75 @@ Peers on a mesh are added and let in as on any network: by `.b32.i2p`
 address in `peers`, with Settings ▸ Access deciding who is let in. The
 allowlist decides which routers may carry the mesh's traffic at all.
 
-### Prompt templates
+### Meta prompts
 
-Prompt templates are edited in Settings ▸ Templates, and kept as Markdown
-files in `templates/` beside `config.json`: the window's own, which fills
-a template in and sends the prompt to whichever node the session is on.
-The page checks a template as Chat would read it before saving it; saving
-rewrites the file, so comments in a file written by hand are not kept.
+Meta Prompts (v2) are managed in **Settings ▸ Meta Prompts** or via the
+`mako meta` CLI (`mako meta list`, `show`, `check`, `run`, `migrate`), and are
+owned and executed by `makod`. They are resolved across three scopes in strict
+priority order:
 
-mako also comes with **built-in templates**, listed in Chat and in
-Settings ▸ Templates as built in. A file of yours of the same name stands
-in for one: **Copy to edit** on its page makes that file, and deleting it
-brings the built-in back. There is one so far, `//template`, which has the
-session's agent write a template from what you describe after it, no
-quotes needed:
+1. **Project**: `<repo>/.mako/meta-prompts/<name>.md` (repository-shared; scripted
+   prompts require repository trust approval via the GUI trust modal or
+   `mako repo-trust allow`).
+2. **User**: `~/.mako/meta-prompts/<name>.md` (synced across mutually trusted
+   peers via CRDT).
+3. **Built-in**: embedded in Mako (`//meta`, `//migrate`, `//plugin`).
 
-```
-//template review a Go file for data races, with how strict as a choice
-```
+A higher-priority file of the same name overrides a lower-priority one; in
+**Settings ▸ Meta Prompts**, **Copy to edit** copies a built-in to user scope,
+and deleting the user copy restores the built-in. **Settings ▸ Meta Prompts**
+also offers a live **Dry-Run** preview that runs read-only `mako.*` calls live
+while stubbing side effects (`mako.ask`, `mako.spawn`, `mako.decide`,
+`mako.tool`) and showing the recorded call trace.
 
-The agent saves it with the mako MCP server's
-[`save_template`](agent-mcp.md#prompt-templates), which checks it as this
-page does. Chat shows you the template, and replacing one of yours shows
-what changes; it is saved among your templates, in the folder of the
-window you allow it in, only once you do, and is in `//` at once. It is
-offered to the agents that get the mako MCP server. What it tells the
-agent of the language is the reference below, word for word.
+Built-in meta prompts:
 
-<!-- prompttmpl:reference: the built-in //template's own, in internal/prompttmpl/builtin/maker.md; go test ./internal/prompttmpl -run TestReferenceInDocs -update writes it here -->
-A template is a Markdown file named for it: `review.md` is `//review`. A
-name has no spaces, slashes, backslashes or colons, and does not begin
-with a dot. YAML front matter says what a template is for, which agents
-it is offered to and the arguments it takes; the rest is the prompt,
-written as Svelte writes markup, its values in double braces so that the
-braces of JSON and code in a prompt stay text.
+- **`//meta`**: has the session's agent author a Meta Prompt (v2) from your
+  description and save it via [`save_meta_prompt`](agent-mcp.md#meta-prompts):
+
+  ```
+  //meta review a Go file for data races, with how strict as a select
+  ```
+
+- **`//migrate`**: inspects legacy v1 prompt templates (`~/.mako/templates/`)
+  and `api = 1` plugins (`~/.mako/plugins/`) via `list_meta_prompts` and
+  upgrades any items that require agent-assisted migration (also triggered via
+  **Migrate with Agent** in Settings, `mako meta migrate --with-agent`, or
+  `mako plugins migrate --with-agent`).
+- **`//plugin`**: builds and installs a Plugin API v2 plugin from your
+  description.
+
+When an agent calls [`save_meta_prompt`](agent-mcp.md#meta-prompts), `makod`
+validates front matter, static AST rules, and QuickJS syntax, then shows an
+approval card in Chat. Once you approve, the daemon atomically writes the file
+to `~/.mako/meta-prompts/` (user scope) or `<repo>/.mako/meta-prompts/`
+(project scope, auto-trusted for that hash), and it appears in `//` immediately.
+What `//meta` tells the agent of the language is the reference below:
+
+<!-- metaprompt:reference: from internal/agent/metaprompt/spec/builtin/meta.md -->
+A Meta Prompt is a Markdown file named for how it is called: `review.md` is
+`//review`. A name must match `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`. Meta prompts
+are resolved across three scopes in priority order: project
+(`<repo>/.mako/meta-prompts/*.md`), user (`~/.mako/meta-prompts/*.md`), and
+built-in (`//meta`, `//migrate`, `//plugin`).
+
+YAML front matter declares metadata and typed arguments; the body uses
+Svelte-style markup with values in double braces `{{...}}` so single braces in
+JSON and code stay plain text.
 
 ```markdown
 ---
-description: Review a file
-agents: [claude, codex:fast]   # by agent, or agent:profile; left out, every agent
+description: Review changed files against a base branch
+agents: [claude, codex:fast]   # agent or agent:profile; omit for every agent
+tags: [review, git]            # lowercase [a-z0-9_-], up to 16
+mode: prompt                   # prompt (default) or workflow
 args:
-  - name: file
-    type: string
-    required: true
-    description: The file to review
+  - name: files
+    type: files
+    description: Files to focus on (comma-separated or JSON array)
+  - name: base
+    type: branch
+    default: main
   - name: depth
     type: integer
     default: 2
@@ -740,167 +767,168 @@ args:
     options: [kind, blunt]
     default: kind
 ---
-Review {{file}} {{depth}} levels deep, in a {{tone}} tone.
+Review {{files}} against {{base}} ({{depth}} levels deep, {{tone}} tone).
 You are {{agent}} ({{model}}) working in {{project}} on {{branch}}.
 ```
 
-The front matter has `description`, `agents` and `args`, and an argument
-`name`, `type`, `description`, `required`, `default`, `options` and
-`rest`; a field of another name is refused. An argument's name is letters,
-digits, `_` and `-`, beginning with a letter or `_`, and is not a built-in
-variable's. Its `type` is `string` (one line, the default), `text` (lines
-and all), `integer`, `number`, `boolean` (`true`/`false`, `yes`/`no`) or
-`select` (one of its `options`; `choice` is accepted as an alias). It can be `required`, or have a
-`default`; otherwise it is empty when left out. The last argument, if it
-is a `string` or `text`, can take the `rest` of a call as it is typed,
-spaces and quotes and all, once those before it are given: with `rest:
-true` on an argument `ask` after `file`, `//explain main.go why it leaks`
-gives `ask` the text `why it leaks`.
+#### Front matter & argument types
 
-The built-in variables are `agent`, `profile`, `model` (as the agent's
-latest reply reports it), `project`, `branch`, `repo` and `date`.
+Allowed front matter fields are `description`, `agents`, `tags`, `mode`, and
+`args`; unknown fields are rejected. Each argument supports `name`, `type`,
+`description`, `required`, `default`, `options`, and `rest`.
 
-`{{name}}` is an argument's value, as the call gave it, or a built-in
-variable's; `{{expression}}` is a JavaScript expression's, which reads the
-arguments by name (numbers and booleans as their types say) or as `args`,
-and the built-in variables by name or as `vars`. Text is put in as it is,
-`undefined` and `null` as nothing, anything else as JSON. A name that is
-none of these, nor defined before it, is refused; a `{{…}}` that holds no
-JavaScript, as another template language's `{{.Field}}`, is text.
+- Argument names match `^[A-Za-z_][A-Za-z0-9_-]*$` and cannot shadow built-in
+  variables or `mako`.
+- Scalar types:
+  - `string` (default): single line of text
+  - `text`: multi-line text
+  - `integer`: whole number (JS `number`)
+  - `number`: floating-point number (JS `number`)
+  - `boolean`: `true`/`false`, `yes`/`no`, `on`/`off`, `1`/`0` (JS `boolean`)
+  - `select`: one of `options` (`choice` was removed in v2; always use `select`)
+  - `file`: single file path (single line, trimmed)
+  - `branch`: git branch name (single line, trimmed)
+  - `agent`: agent or `agent:profile` target (single line, trimmed)
+- Multi-value types (JS `Array<string>`):
+  - `files`: list of file paths
+  - `list`: list of strings
+  - Pass as comma-separated items (`a.go,b.go`, quoting items containing commas
+    like `"a,b.go",c.go`) or a JSON string array (`["a.go","b.go"]`).
+  - With `rest: true` on the last argument (`string`, `text`, `files`, or
+    `list`), `files`/`list` split on whitespace and/or commas outside quotes
+    (or decode a JSON array).
+  - Interpolating a multi-value argument by bare name (`{{files}}`) joins its
+    items with `", "`; iterating with `{#each files as f}` iterates the array
+    directly.
 
-The blocks are Svelte's:
+Built-in variables available in every meta prompt: `agent`, `profile`, `model`,
+`project`, `branch`, `repo`, and `date`.
+
+#### Markup, control flow, and composition
+
+`{{name}}` inserts an argument or built-in variable; `{{expression}}` evaluates
+a JavaScript expression (supporting `await`) reading arguments by name or
+`args["..."]` and built-ins by name or `vars["..."]`. Text is inserted as-is,
+`undefined`/`null` as empty, and objects as JSON.
 
 ```svelte
-{#if args.depth > 2}
+{#if depth > 2}
 Read every line.
-{:else if args.depth === 2}
-Read it.
+{:else if depth === 2}
+Read it carefully.
 {:else}
 Skim it.
 {/if}
 
 {#each files as file, i}
-  {@const name = file.split("/").pop()}
-  {{i + 1}}. {{name}}
+  {@const base = file.split("/").pop()}
+  {{i + 1}}. {{base}}
 {:else}
-No files.
+No files specified.
 {/each}
 
 {#snippet rules(strict)}
-- Keep functions short.
+- Keep functions focused.
 {#if strict}
 - No TODOs.
 {/if}
 {/snippet}
 {@render rules(true)}
+
+{@use checklist target=base strict=true}
 ```
 
-`{#each}` takes anything `Array.from` does, or a number for that many
-indexes; `{@const}` names a value within the block it is in; a snippet is
-a function its `{@render}` calls, known throughout the block it is in. A
-line of tags alone goes with them, so blocks over lines of their own leave
-no blank line; a `{` that begins no tag, as JSON's, is text.
+- `{#match subject}` matches a name or expression against `{:pattern}` arms
+  (`word`, `"quoted"`, numeric ranges `1..=3` / `1..3` / `3..` / `..=10`, `_`,
+  joined by `|`) and `{:else}`. Every possible value of a `select` or `boolean`
+  argument must be covered.
+- `{@const decl}` binds a constant in the current block scope.
+- `{#snippet name(params)}...{/snippet}` and `{@render name(args)}` define and
+  call reusable async markup helpers.
+- `{@use name key=expr ...}` composes another meta prompt (`await mako.use(...)`)
+  with typed arguments (max nesting depth 4, cycle-checked).
+- `{#raw}...{/raw}` preserves its contents literally (nesting pairs of `{#raw}`
+  and `{/raw}` match each other).
+- Standalone lines containing only tags are stripped so control blocks leave no
+  extra blank lines.
 
-`{#match subject}` picks text by a value as Rust's `match` does: each
-`{:pattern}` begins an arm for the values its pattern matches, `{:else}`
-one for the rest. The subject is a name, matched by its value as text, or
-a JavaScript expression.
+#### Shared-scope JavaScript / TypeScript blocks
 
-```markdown
-{#match tone}
-{:kind | "plain"}
-Be encouraging.
-{:blunt}
-Be direct.
-{/match}
-Read it {#match args.depth}{:1..=2}quickly{:else}closely{/match}.
-```
+Fenced `js`, `javascript`, `ts`, or `typescript` blocks execute in a shared
+outer `async` scope:
 
-A pattern is a word, as the value is spelt; a `"quoted"` text; a range of
-numbers (`1..=3` with its end, `1..3` without, `3..`, `..=10`); or `_`, any
-value, as `else` is; `|` joins patterns. As in Rust, a block must cover
-every value, or the template is not saved: each of a choice's options,
-`true` and `false`, or the rest with `{:else}`. A pattern its argument
-cannot take, as an option a choice does not have, is refused too.
-
-A fenced ` ```js ` block runs its JavaScript where it is and gives way to
-the value it ends on: its last expression, or what it returns when it
-returns or awaits outside the functions it defines. A ` ```js run ` block
-only runs, in the global scope, so what it defines with `var` or
-`function` every later expression and block reads; what it defines with
-`let`, `const` or `class` only it sees. One that returns or awaits runs as
-a function, whose names are all its own: it shares what it sets as
-`globalThis.name = …`. A later piece that reads a name a run block keeps to
-itself is refused when the template is saved, saying how to share it.
+- **` ```js run ` (or `ts run`)**: executes statements directly in the shared
+  scope and emits no output. Top-level `const`, `let`, `var`, `function`, and
+  `class` declarations are directly visible to all subsequent `{{...}}` holes,
+  control tags, `{@use}` arguments, and script blocks.
+  - Top-level `return` is forbidden in `js run` (use `if`/`else` or a value
+    `js` block instead).
+  - Duplicate top-level `const`/`let`/`class` redeclarations (including
+    colliding with an argument or built-in variable in the same scope) are
+    rejected at compile time.
+- **` ```js ` (value block, without `run`)**: evaluates and inserts its result
+  into the output. If it uses top-level `return` or `await`, it runs as an
+  `async` IIFE closing over all outer `const`/`let` variables; otherwise its
+  last expression's completion value is inserted.
 
 ````markdown
 ```js run
-var lines = n => n === 1 ? "one line" : n + " lines";
+mako.status("Checking repository status...");
+const status = await mako.git.status();
+const diff = await mako.git.diff({ staged: true });
 ```
-Review {{file}}, about {{lines(depth * 40)}}.
 
-```js run
-globalThis.plan = await mako.ask("claude", `Plan a review of ${file} in three steps.`);
+Branch: {{status.branch}} (clean: {{status.clean}})
+
+```js
+return diff ? "```diff\n" + diff + "\n```" : "No staged changes.";
 ```
-Follow this plan: {{plan}}
 ````
 
-A script's `{{…}}` is not filled in: it reads the arguments and built-in
-variables by name, or as `args` and `vars`. An argument whose name
-JavaScript cannot spell as a variable's, as `my-file` or `default`, is
-read as `args["my-file"]`.
+#### Host API (`mako.*`)
 
-Inside scripts, `{@const ...}`, `{#if ...}`, `{#each ...}`, `{#match ...}`, and
-`{{...}}` expressions, a frozen `mako` host object is available for multi-agent
-and decision workflows (with `await`). It works when the template is sent
-to a session; Settings ▸ Templates' preview has none to call. An agent is
-named as `agent`, `profile` and `target` (`"agent:profile"`), and a call
-takes the target and the prompt as two strings for short:
-`mako.ask("claude:fast", "…")`.
+Inside scripts and expressions, the frozen `mako` host object provides:
 
-- `await mako.agents(agentOrOpts?)` — lists offered agents (`agy`, `claude`,
-  `codex`, `pi`, `omp`, `omo`, `opencode`, etc.), their profiles, models, and
-  effort levels (`{ nodeId, agents }`). Pass `"claude"` or
-  `{ agent: "claude", refresh: true }` to inspect a specific agent's models.
-- `await mako.spawn(optsOrPrompt)` — spawns a new Mako sub-agent session and
-  returns `{ sessionId, agent, profile, name, project }`. Pass
-  `{ agent, model, effort, yolo, name, project, prompt }` or
-  `{ profile, target: "claude:reviewer", prompt }`.
-- `await mako.ask(optsOrPrompt)` (alias `mako.prompt`) — runs a one-off
-  non-interactive prompt without keeping a session alive. Accepts
-  `{ agent, profile, target, model, effort, yolo, project, prompt, format, schema }`.
-  Set `format: "json"` (or provide `schema`) to get a parsed JSON value back,
-  or `"text"` (default) for a string.
-- `await mako.decide(opts)` — calls the configured decision model (TypeSafe AI,
-  OpenRouter, OpenAI, or Google AI Studio) with `{ state, type, options, criteria, levels, questions, provider, model }`.
-  It answers `{ provider, model, answers, choice, yes, score, level, label,
-  probability, confidence, probabilities }`, the last fields for a single
-  question; `type` is `choice`, `noul` (yes or no) or `score`, or left out
-  for one by what is given. Shorthand helpers:
-  `await mako.decide.choice(state, optionsOrCriteria, extra?)` gives the
-  option chosen, `await mako.decide.yes(state, instructions?, extra?)`
-  `true` or `false`, and `await mako.decide.score(state, levelsOrCriteria, extra?)`
-  the whole answer.
+- `await mako.agents(agentOrOpts?)` — lists configured agents, profiles
+  (`allowMetaPrompt`), models, and effort levels (`{ nodeId, agents }`).
+- `await mako.spawn(optsOrPrompt)` — spawns a Mako sub-agent session and returns
+  `{ sessionId, agent, profile, name, project }`.
+- `await mako.ask(optsOrPrompt)` — runs a one-off non-interactive prompt
+  (`{ agent, profile, target, model, effort, yolo, project, prompt, format, schema }`).
+  Set `format: "json"` or `schema` for structured JSON output.
+- `await mako.decide(opts)` — calls the configured decision model; shorthands:
+  `mako.decide.choice(state, optionsOrCriteria, extra?)`,
+  `mako.decide.yes(state, instructions?, extra?)`,
+  `mako.decide.noul(state, instructions?, extra?)`,
+  `mako.decide.score(state, levelsOrCriteria, extra?)`.
+- `await mako.git.status()` — returns `{ branch, head, clean, files: [{ path, index, worktree }] }`.
+- `await mako.git.diff(opts?)` — returns diff text (`{ staged, base, paths, maxBytes }`, default cap 128 KiB).
+- `await mako.git.log(opts?)` — returns commits `[{ hash, shortHash, author, date, subject }]` (`{ limit, base, path }`, default 10, max 100).
+- `await mako.fs.read(path, opts?)` — reads a regular file inside the project root sandbox (default cap 256 KiB; symlinks escaping the repo and special files are blocked).
+- `await mako.fs.glob(pattern)` — lists sorted regular files inside the project root matching a glob including `**` (max 500 results).
+- `await mako.session.info()` — returns `{ sessionId, nodeId, agent, profile, model, project, branch }`.
+- `await mako.session.recent(limit?)` — returns recent turns `[{ role, text }]` (default 6, max 30).
+- `await mako.use(name, args?)` — renders another meta prompt (max depth 4, cycle-checked).
+- `mako.status(message)` — emits a real-time progress message to the client.
+- `await mako.tool(name, args?)` — invokes a Plugin API v2 contributed MCP tool.
 
-`{#raw}` … `{/raw}` keeps the text it holds as it is written: its `{{…}}`s,
-tags and ` ```js ` fences are text, for a prompt that shows an agent
-another template. A raw block in it pairs with its own end, so one can
-show one too.
+#### Sandbox, Dry-Run, and Trust
 
-A prompt compiles to JavaScript, run on QuickJS in a sandbox of its own
-([qngg](https://github.com/ironpark/qngg): no files, no network, nothing
-printed) for at most five seconds and in 64 MiB, the time it waits on
-`mako` aside, and five minutes in all; a prompt of text and names alone
-is filled without it. JavaScript that does not parse is
-refused when the template is saved; one that throws, or runs too long,
-stops the call, saying where.
+Scripts execute in a sandboxed QuickJS runtime (5s CPU budget, 64 MiB heap, 5m
+wall timeout for host calls). Plain meta prompts (text and bare argument/built-in
+placeholders only) run in pure Go without QuickJS and need no trust approval.
+Project-scoped meta prompts containing scripts, expressions, control flow, or
+`{@use}` require repository trust (`mako repo-trust allow` or the GUI trust
+modal) before execution. Dry-run previews execute read-only `mako.*` calls
+while stubbing side-effectful calls (`spawn`, `ask`, `decide`, `tool`) and
+recording a call trace.
 
-Call a template in Chat with its arguments in order, or by name, quoting
-what has spaces: `//review "src/my file.go" tone=blunt`. The line over the
-composer shows the arguments the template takes and what is wrong with
-those given, and a wrong call is not sent. A template not for the session's
-agent is not listed, and a `//` draft naming no template is sent as typed.
-<!-- /prompttmpl:reference -->
+Call a meta prompt in Chat with its arguments in order, or by name, quoting
+what has spaces: `//review "src/my file.go" tone=blunt`. In `mode: workflow`,
+Chat clears the composer and surfaces spawned sessions or summary notifications
+without forcing an empty chat turn. A meta prompt not matching the session's
+agent is filtered out, and a `//` draft naming no meta prompt is sent as typed.
+<!-- /metaprompt:reference -->
 
 ### Lifecycle hooks
 

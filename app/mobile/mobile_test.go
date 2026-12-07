@@ -452,7 +452,7 @@ func TestMobileBinaryExcludesDesktopRuntimes(t *testing.T) {
 		"github.com/ironpark/mako/internal/app/daemon",
 		"github.com/ironpark/mako/internal/agent/session",
 		"github.com/ironpark/mako/internal/agent/registry",
-		"github.com/ironpark/mako/internal/agent/prompttmpl",
+		"github.com/ironpark/mako/internal/agent/metaprompt",
 		"github.com/ironpark/mako/internal/dev/gitops",
 		"github.com/ironpark/mako/internal/dev/forge",
 		"github.com/ironpark/mako/internal/dev/zedhost",

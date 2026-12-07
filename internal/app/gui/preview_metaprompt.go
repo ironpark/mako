@@ -9,19 +9,16 @@ import (
 
 	"github.com/ironpark/ggui"
 
-	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
+	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// templatePreview renders the built-in //template through the window, as
-// an agent, driven by something else, answers it: the // list with the
-// built-in; the call, with a description, as Chat sends it to the session
-// of the agent the window shows; the approval of the template the agent
-// writes, in Chat and over the terminal; saved as the user would; then
-// the list with it, and Settings ▸ Templates. Between steps it leaves a
-// file in sig, named for what it did, for the agent to go on.
-func templatePreview(m *model, p func() *ggui.Probe, sig, call string, do func(func()) previewStep,
+// metaPromptPreview renders the built-in //meta workflow through the window:
+// the // list with the built-ins; the call as Chat sends it to the agent;
+// the save_meta_prompt approval in Chat and over the terminal; saved via the
+// daemon; then the refreshed // list and Settings ▸ Meta Prompts.
+func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func(func()) previewStep,
 	frames func(int) previewStep, shot func(string) previewStep) []previewStep {
 	waitFor := func(what string, cond func() bool) previewStep {
 		var since time.Time
@@ -44,7 +41,7 @@ func templatePreview(m *model, p func() *ggui.Probe, sig, call string, do func(f
 	var id string
 	agent := func() bool {
 		for _, s := range ggui.Peek(m.Sessions) {
-			if s.GetAgent() == "claude" && s.GetState() == protocol.StateRunning {
+			if s.GetAgent() != "" && !isShellTarget(s.GetAgent()) && s.GetState() == protocol.StateRunning {
 				id = s.GetId()
 				return true
 			}
@@ -53,7 +50,7 @@ func templatePreview(m *model, p func() *ggui.Probe, sig, call string, do func(f
 	}
 	asks := func() bool { return ggui.Peek(m.approvalOfSession(id)).GetKind() == protocol.ToolMetaPrompt }
 	draft := func(text string) previewStep {
-		return do(func() { m.setComposerDraft(id, text); m.readTemplates(m.chatState(id), true) })
+		return do(func() { m.setComposerDraft(id, text); m.readMetaPrompts(id, m.chatState(id), true) })
 	}
 	saved := func() bool {
 		dir, _ := config.MetaPromptsDir()
@@ -66,20 +63,20 @@ func templatePreview(m *model, p func() *ggui.Probe, sig, call string, do func(f
 		waitFor("the agent's session", agent),
 		do(func() { m.selectSession(id); m.setChatMode(id, true) }),
 		waitFor("the session attached", func() bool { return m.conns[id] != nil }),
-		draft("//"), frames(30), shot("80-template-list"),
-		draft("//" + prompttmpl.MakerName + " " + call), frames(20), shot("81-template-call"),
+		draft("//"), frames(30), shot("80-metaprompt-list"),
+		draft("//" + spec.MetaName + " " + call), frames(20), shot("81-metaprompt-call"),
 		do(func() { m.sendComposer(id) }),
 		waitFor("the call sent", func() bool { return strings.TrimSpace(m.composerDraft(id)) == "" }),
 		signal("sent"),
-		waitFor("the agent's template", asks), frames(60), shot("82-template-approval"),
-		do(func() { m.setChatMode(id, false) }), frames(20), shot("83-template-bar"),
+		waitFor("the agent's meta prompt", asks), frames(60), shot("82-metaprompt-approval"),
+		do(func() { m.setChatMode(id, false) }), frames(20), shot("83-metaprompt-bar"),
 		do(func() { m.setChatMode(id, true) }), frames(20),
-		do(func() { p().Tap(T("Save template")) }),
-		waitFor("the template saved", saved), signal("saved"),
-		draft("//"), frames(30), shot("84-template-list-after"),
+		do(func() { p().Tap(T("Save meta prompt")) }),
+		waitFor("the meta prompt saved", saved), signal("saved"),
+		draft("//"), frames(30), shot("84-metaprompt-list-after"),
 		draft(""),
-		do(func() { m.Page.Set("settings"); m.Section.Set("templates") }), frames(30), shot("85-template-settings"),
-		do(func() { p().Tap(Tf("%s template", prompttmpl.MakerName)) }), frames(30), shot("86-template-builtin"),
+		do(func() { m.Page.Set("settings"); m.Section.Set("metaprompts") }), frames(30), shot("85-metaprompt-settings"),
+		do(func() { p().Tap(Tf("%s meta prompt", spec.MetaName)) }), frames(30), shot("86-metaprompt-builtin"),
 		signal("done"),
 	}
 }

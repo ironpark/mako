@@ -11,18 +11,18 @@ import (
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
 
-	prompttmpl "github.com/ironpark/mako/internal/agent/prompttmpl/spec"
+	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/syntax"
 )
 
-// A template's prompt is edited with its {{name}}s coloured, an
-// argument's, a built-in variable's and a name that is neither apart, and
-// while the caret is in a {{ not yet closed, a list under it of the
-// arguments and built-in variables named as typed, to complete one: Up
-// and Down choose, Enter or Tab take it, Escape puts the list away.
+// A meta prompt's body is edited with its {{name}}s coloured, an argument's,
+// a built-in variable's, and an unknown name apart, and while the caret is
+// in a {{ or { tag not yet closed, a list under it completes arguments,
+// built-ins, locals, tags ({#if}, {#each}, {#match}, {#snippet}, {#raw},
+// {@const}, {@render}, {@use}), and mako.* host calls.
 
-// builtinLabels say what each built-in variable is, in English for T.
+// builtinLabels describe each built-in variable, in English for T.
 var builtinLabels = map[string]string{
 	"agent":   "The agent's name",
 	"profile": "The agent's profile",
@@ -33,43 +33,40 @@ var builtinLabels = map[string]string{
 	"date":    "Today's date",
 }
 
-// placeholderColor is how a {{name}} is coloured: an argument's in the
-// accent, a built-in variable's in blue, and one of neither in red, as
-// saving it would fail.
+// placeholderColor colours a {{name}}: an argument's in accent, a built-in
+// variable's in blue, and one of neither in red (as saving would fail).
 func placeholderColor(name string, args []argDraft) color.Color {
 	switch {
 	case slices.ContainsFunc(args, func(a argDraft) bool { return a.Name == name }):
 		return skin.AccentBright
-	case prompttmpl.IsBuiltin(name):
+	case spec.IsBuiltin(name):
 		return skin.DotDone
 	}
 	return uitheme.Destructive
 }
 
-// placeholderColors colours the {{…}}s of text, of a template whose
-// arguments are args: an argument's, a built-in variable's, a name the
-// prompt defines or an expression, or red for a name that is none of
-// them; and its tags, in amber, or red for a match of such a name.
+// placeholderColors colours the {{…}}s, tags, and script fences of text for a
+// meta prompt whose arguments are args.
 func placeholderColors(text string, args []argDraft) []widget.TextColor {
 	var out []widget.TextColor
-	locals := prompttmpl.Locals(text)
-	for _, p := range prompttmpl.Placeholders(text) {
+	locals := spec.Locals(text)
+	for _, p := range spec.Placeholders(text) {
 		c := placeholderColor(p.Name, args)
 		if p.Expr != "" || slices.Contains(locals, p.Name) {
 			c = localColor
 		}
 		out = append(out, widget.TextColor{Start: p.Start, End: p.End, Color: c})
 	}
-	for _, t := range prompttmpl.Tags(text) {
+	for _, t := range spec.Tags(text) {
 		c := color.Color(skin.DotWaiting)
-		if t.Kind == prompttmpl.TagMatch && prompttmpl.IsName(t.Arg) && !slices.Contains(locals, t.Arg) && placeholderColor(t.Arg, args) == uitheme.Destructive {
+		if t.Kind == spec.TagMatch && spec.IsName(t.Arg) && !slices.Contains(locals, t.Arg) && placeholderColor(t.Arg, args) == uitheme.Destructive {
 			c = uitheme.Destructive
 		}
 		out = append(out, widget.TextColor{Start: t.Start, End: t.End, Color: c})
 	}
 	// A script's fences, in amber too; its code is highlighted by the
 	// background tree-sitter worker when available.
-	for _, s := range prompttmpl.Scripts(text) {
+	for _, s := range spec.Scripts(text) {
 		open := s.Start + strings.IndexByte(text[s.Start:], '\n')
 		closeEnd := s.End
 		if strings.HasSuffix(text[s.Start:s.End], "\n") {
@@ -84,31 +81,24 @@ func placeholderColors(text string, args []argDraft) []widget.TextColor {
 	return out
 }
 
-// placeholderOption is what the list offers, coloured as the editor
-// colours it, and what it is: an argument's type, what a built-in
-// variable stands for, or what a tag or an arm's value does.
+// placeholderOption is one editor completion suggestion.
 type placeholderOption struct {
 	Name, About, Shown string
 	Color              color.Color
 }
 
-// placeholderOptions are what the list offers for q, of a template whose
-// arguments are args and whose prompt defines locals, as typed, as the
-// composer's menu matches names: for a {{name}} or a match's subject, the
-// arguments, the built-in variables, then the names the prompt defines;
-// for a tag begun, the tags, the open block's end first; and for an arm or
-// an else, what the block it is in takes.
+// placeholderOptions returns the completion options for q given args and locals.
 func placeholderOptions(args []argDraft, locals []string, q placeholderQuery) []placeholderOption {
 	var all []placeholderOption
 	tag := func(name, about string) placeholderOption {
 		return placeholderOption{Name: name, About: about, Color: skin.DotWaiting}
 	}
 	switch q.Kind {
-	case prompttmpl.CompleteTag:
+	case spec.CompleteTag:
 		if q.Open != "" {
 			all = append(all, tag("/"+q.Open, T("Close the block")))
 		}
-		if q.Open == prompttmpl.TagRaw {
+		if q.Open == spec.TagRaw {
 			break // what it holds is text, up to its end
 		}
 		all = append(all,
@@ -118,8 +108,9 @@ func placeholderOptions(args []argDraft, locals []string, q placeholderQuery) []
 			tag("#snippet", T("Define text to render again")),
 			tag("#raw", T("Keep text as it is written, tags and all")),
 			tag("@const", T("Name a value within a block")),
-			tag("@render", T("Put a snippet's text here")))
-	case prompttmpl.CompleteArm:
+			tag("@render", T("Put a snippet's text here")),
+			tag("@use", T("Compose another meta prompt here")))
+	case spec.CompleteArm:
 		switch q.Open {
 		case "match":
 			for _, v := range armValues(args, q.Block) {
@@ -134,10 +125,10 @@ func placeholderOptions(args []argDraft, locals []string, q placeholderQuery) []
 	default:
 		for _, a := range args {
 			if a.Name != "" {
-				all = append(all, placeholderOption{Name: a.Name, About: T(templateTypeLabels[string(a.Type)]), Color: skin.AccentBright})
+				all = append(all, placeholderOption{Name: a.Name, About: T(metaPromptTypeLabels[string(a.Type)]), Color: skin.AccentBright})
 			}
 		}
-		for _, b := range prompttmpl.Builtins {
+		for _, b := range spec.Builtins {
 			if !slices.ContainsFunc(all, func(o placeholderOption) bool { return o.Name == b }) {
 				all = append(all, placeholderOption{Name: b, About: T(builtinLabels[b]), Color: skin.DotDone})
 			}
@@ -147,8 +138,17 @@ func placeholderOptions(args []argDraft, locals []string, q placeholderQuery) []
 				all = append(all, placeholderOption{Name: l, About: T("Defined in this prompt"), Color: localColor})
 			}
 		}
-		if q.Kind == prompttmpl.CompleteName && strings.HasPrefix(strings.ToLower(q.Typed), "ma") {
+		if q.Kind == spec.CompleteName && strings.HasPrefix(strings.ToLower(q.Typed), "ma") {
 			all = append(all,
+				placeholderOption{Name: `await mako.git.status()`, About: T("Read Git branch and changed files"), Color: localColor},
+				placeholderOption{Name: `await mako.git.diff()`, About: T("Read Git diff in the project"), Color: localColor},
+				placeholderOption{Name: `await mako.git.log()`, About: T("Read recent Git commits"), Color: localColor},
+				placeholderOption{Name: `await mako.fs.read("")`, About: T("Read a project file"), Color: localColor},
+				placeholderOption{Name: `await mako.fs.glob("*")`, About: T("List project files matching a glob"), Color: localColor},
+				placeholderOption{Name: `await mako.session.info()`, About: T("Inspect the current session"), Color: localColor},
+				placeholderOption{Name: `await mako.use("", {})`, About: T("Compose another meta prompt"), Color: localColor},
+				placeholderOption{Name: `mako.status("")`, About: T("Stream a live progress message"), Color: localColor},
+				placeholderOption{Name: `await mako.tool("", {})`, About: T("Call a plugin MCP tool"), Color: localColor},
 				placeholderOption{Name: `await mako.agents()`, About: T("List offered agents, models, efforts, and profiles"), Color: localColor},
 				placeholderOption{Name: `await mako.spawn({ prompt: "" })`, About: T("Spawn a Mako sub-agent session"), Color: localColor},
 				placeholderOption{Name: `await mako.ask({ prompt: "", format: "text" })`, About: T("Run a one-off agent prompt (text or json)"), Color: localColor},
@@ -165,21 +165,20 @@ func placeholderOptions(args []argDraft, locals []string, q placeholderQuery) []
 	return out
 }
 
-// localColor is a name the prompt defines, or an expression, as coloured:
-// a value, as an argument is.
+// localColor is a name the prompt defines, or an expression, as coloured.
 var localColor = skin.AccentBright
 
-// shownAs is name written as what completes a query of kind.
+// shownAs formats name as the syntax completing a query of kind.
 func shownAs(kind, name string) string {
 	switch kind {
-	case prompttmpl.CompleteName:
+	case spec.CompleteName:
 		return "{{" + name + "}}"
-	case prompttmpl.CompleteArm:
+	case spec.CompleteArm:
 		if name == "else if" {
 			return "{:else if …}"
 		}
 		return "{:" + name + "}"
-	case prompttmpl.CompleteTag:
+	case spec.CompleteTag:
 		if name[0] == '/' {
 			return "{" + name + "}"
 		}
@@ -188,67 +187,64 @@ func shownAs(kind, name string) string {
 	return name
 }
 
-// armValues are the values a block's subject takes, as its arms name
-// them: a choice argument's options, a boolean's true and false; none for
-// another, or a built-in variable or an expression.
+// armValues returns the discrete values a {#match} subject takes.
 func armValues(args []argDraft, subject string) []string {
 	i := slices.IndexFunc(args, func(a argDraft) bool { return a.Name == subject })
 	if i < 0 {
 		return nil
 	}
 	switch args[i].Type {
-	case prompttmpl.Choice, prompttmpl.Select:
+	case spec.Select:
 		return splitOptions(args[i].Options)
-	case prompttmpl.Boolean:
+	case spec.Boolean:
 		return []string{"true", "false"}
 	}
 	return nil
 }
 
-// placeholderQuery is what the caret is in, not yet closed, and where the
-// caret is.
+// placeholderQuery is what the caret is in, not yet closed, and its offset.
 type placeholderQuery struct {
 	Active bool
-	prompttmpl.Completion
+	spec.Completion
 	Caret int
 }
 
-// queryAt is what the caret is in, as st has the editor.
+// queryAt inspects the current editor state for an open placeholder or tag.
 func queryAt(st widget.TextInputState) placeholderQuery {
 	if !st.Focused || st.Composing || st.Anchor != st.Caret {
 		return placeholderQuery{}
 	}
-	c, ok := prompttmpl.Complete(st.Text[:st.Caret])
+	c, ok := spec.Complete(st.Text[:st.Caret])
 	if !ok {
 		return placeholderQuery{}
 	}
 	return placeholderQuery{Active: true, Completion: c, Caret: st.Caret}
 }
 
-// templateBody is the prompt's editor of draft id: its field, and under
-// it the list of names to complete the placeholder the caret is in with.
-func templateBody(pg *templatePage, id int, mono ggui.TextStyle) ggui.Widget {
+// metaPromptBody is the prompt body editor of draft id, with syntax coloring
+// and inline completion popup.
+func metaPromptBody(pg *metaPromptPage, id int, mono ggui.TextStyle) ggui.Widget {
 	query := ggui.State(placeholderQuery{})
 	pick := ggui.State(0)
-	dismissed := ggui.State(false) // Escape put the list away, until the caret is in another
+	dismissed := ggui.State(false)
 	options := ggui.Derived(func() []placeholderOption {
 		q := query.Get()
 		if !q.Active || dismissed.Get() {
 			return nil
 		}
-		return placeholderOptions(pg.draft(id).Args, prompttmpl.Locals(pg.draft(id).Body), q)
+		return placeholderOptions(pg.draft(id).Args, spec.Locals(pg.draft(id).Body), q)
 	})
-	var codeHL *templateCodeHighlighter
+	var codeHL *metaPromptCodeHighlighter
 	if pg.hl != nil {
-		codeHL = &templateCodeHighlighter{h: pg.hl, wake: pg.wake}
+		codeHL = &metaPromptCodeHighlighter{h: pg.hl, wake: pg.wake}
 	}
 	palFn := pg.palette
 	if palFn == nil {
 		palFn = func() skin.Palette { return skin.Dark }
 	}
-	field := ui.TextField(pg.field(id, func(d *templateDraft) *string { return &d.Body })).
-		Multiline().Lines(6).Style(mono).Placeholder("Review {{file}} as {{agent}}.").Name(T("Template prompt")).
-		Colors(memoTemplateColors(
+	field := ui.TextField(pg.field(id, func(d *metaPromptDraft) *string { return &d.Body })).
+		Multiline().Lines(6).Style(mono).Placeholder("Review {{file}} as {{agent}}.").Name(T("Meta prompt body")).
+		Colors(memoMetaPromptColors(
 			func() []argDraft { return ggui.Untrack(func() []argDraft { return pg.draft(id).Args }) },
 			codeHL,
 			func() skin.Palette { return ggui.Untrack(palFn) },
@@ -257,31 +253,27 @@ func templateBody(pg *templatePage, id int, mono ggui.TextStyle) ggui.Widget {
 	take := func(o placeholderOption) {
 		q := ggui.Peek(query)
 		after := input.EditingState().Text[q.Caret:]
-		// What was typed, and the brace after it, are put in as one edit,
-		// which undo takes back whole.
 		switch q.Kind {
-		case prompttmpl.CompleteName:
-			input.Select(q.Start, q.Caret+prompttmpl.Closing(after))
+		case spec.CompleteName:
+			input.Select(q.Start, q.Caret+spec.Closing(after))
 			input.Replace(o.Name + "}}")
-		case prompttmpl.CompleteTag:
-			input.Select(q.Brace, q.Caret+prompttmpl.ClosingOne(after))
+		case spec.CompleteTag:
+			input.Select(q.Brace, q.Caret+spec.ClosingOne(after))
 			if o.Name[0] == '/' || o.Name == "#raw" {
-				input.Replace("{" + o.Name + "}") // it takes nothing
+				input.Replace("{" + o.Name + "}")
 				break
 			}
-			// What the tag takes is written next; a match's name is
-			// picked from the list again.
 			input.Replace("{" + o.Name + " ")
 			return
-		case prompttmpl.CompleteArm:
-			input.Select(q.Start, q.Caret+prompttmpl.ClosingOne(after))
+		case spec.CompleteArm:
+			input.Select(q.Start, q.Caret+spec.ClosingOne(after))
 			if o.Name == "else if" {
 				input.Replace("else if ")
 				return
 			}
 			input.Replace(o.Name + "}")
-		default: // a subject, an arm
-			input.Select(q.Start, q.Caret+prompttmpl.ClosingOne(after))
+		default:
+			input.Select(q.Start, q.Caret+spec.ClosingOne(after))
 			input.Replace(o.Name + "}")
 		}
 		query.Set(placeholderQuery{})
@@ -303,8 +295,6 @@ func templateBody(pg *templatePage, id int, mono ggui.TextStyle) ggui.Widget {
 	}).ClaimKeys(func(ev ggui.KeyEvent) bool {
 		return (ev.Key == ggui.KeyTab || ev.Key == ggui.KeyEscape) && len(ggui.Peek(options)) > 0
 	})
-	// What the caret is in is read after each paint: a click or an arrow
-	// moves it with no edit to follow.
 	follow := &afterPaint{fn: func(*ggui.Canvas) {
 		q, last := queryAt(input.EditingState()), ggui.Peek(query)
 		if q == last {
@@ -331,19 +321,16 @@ func templateBody(pg *templatePage, id int, mono ggui.TextStyle) ggui.Widget {
 	return widget.Stack(widget.Column(field, list).Gap(4).Stretch(), follow)
 }
 
-// memoColors colours a prompt's {{name}}s, of a template whose arguments
-// args gives, answering again what it last did while the text and the
-// arguments' names are the same: a field asks on each paint, the caret's
-// blink's too.
+// memoColors caches placeholder/tag colours across repaints while text and arg
+// names are unchanged.
 func memoColors(args func() []argDraft) func(string) []widget.TextColor {
-	return memoTemplateColors(args, nil, nil)
+	return memoMetaPromptColors(args, nil, nil)
 }
 
-// memoTemplateColors colours a prompt's placeholders, tags, script fences,
+// memoMetaPromptColors colours a prompt's placeholders, tags, script fences,
 // and fenced code blocks (asynchronously via tree-sitter when codeHL is set),
-// caching the merged result across repaints until text, arguments, theme, or
-// background parse revision changes.
-func memoTemplateColors(args func() []argDraft, codeHL *templateCodeHighlighter, palette func() skin.Palette) func(string) []widget.TextColor {
+// caching the merged result across repaints.
+func memoMetaPromptColors(args func() []argDraft, codeHL *metaPromptCodeHighlighter, palette func() skin.Palette) func(string) []widget.TextColor {
 	var text string
 	var names []string
 	var palName string
@@ -369,7 +356,7 @@ func memoTemplateColors(args func() []argDraft, codeHL *templateCodeHighlighter,
 			}
 			base := placeholderColors(s, now)
 			if codeHL != nil {
-				base = mergeTemplateColors(base, code)
+				base = mergeMetaPromptColors(base, code)
 			}
 			text, palName, codeRev, last, asked = s, pal.Name, rev, base, true
 		}
@@ -377,9 +364,7 @@ func memoTemplateColors(args func() []argDraft, codeHL *templateCodeHighlighter,
 	}
 }
 
-// fencedBlock is a markdown fenced code block in a prompt body: its info-string
-// language token and byte ranges of its fence lines and code body. An unclosed
-// fence (while typing) has closeStart == -1 and codeEnd == len(text).
+// fencedBlock is a markdown fenced code block in a prompt body.
 type fencedBlock struct {
 	lang       string
 	openStart  int
@@ -464,10 +449,9 @@ func fencedCodeBlocks(text string) []fencedBlock {
 	return out
 }
 
-// templateCodeHighlighter parses fenced code blocks inside a prompt template
-// body on a background worker using the shared tree-sitter highlighter, so
-// typing stays responsive while code blocks receive full syntax highlighting.
-type templateCodeHighlighter struct {
+// metaPromptCodeHighlighter parses fenced code blocks inside a meta prompt
+// body on a background worker using the shared tree-sitter highlighter.
+type metaPromptCodeHighlighter struct {
 	h    *highlighter
 	wake func()
 
@@ -478,7 +462,6 @@ type templateCodeHighlighter struct {
 	layers  []hlLayer
 	rev     uint64
 
-	// On the window's goroutine: the last coloured spans, shifted on edits.
 	painted struct {
 		src, text string
 		pal       string
@@ -487,7 +470,7 @@ type templateCodeHighlighter struct {
 	}
 }
 
-func (d *templateCodeHighlighter) request(text string) {
+func (d *metaPromptCodeHighlighter) request(text string) {
 	if d == nil || d.h == nil {
 		return
 	}
@@ -503,7 +486,7 @@ func (d *templateCodeHighlighter) request(text string) {
 	}
 }
 
-func (d *templateCodeHighlighter) work() {
+func (d *metaPromptCodeHighlighter) work() {
 	var parsed string
 	hasParsed := false
 	for {
@@ -531,7 +514,7 @@ func (d *templateCodeHighlighter) work() {
 	}
 }
 
-func (d *templateCodeHighlighter) highlightBlocks(text string) []hlLayer {
+func (d *metaPromptCodeHighlighter) highlightBlocks(text string) []hlLayer {
 	blocks := fencedCodeBlocks(text)
 	if len(blocks) == 0 {
 		return nil
@@ -572,7 +555,7 @@ func (d *templateCodeHighlighter) highlightBlocks(text string) []hlLayer {
 	return layers
 }
 
-func (d *templateCodeHighlighter) colors(text string, pal skin.Palette) ([]styleSpan, uint64) {
+func (d *metaPromptCodeHighlighter) colors(text string, pal skin.Palette) ([]styleSpan, uint64) {
 	d.request(text)
 	d.mu.Lock()
 	src, layers, rev := d.src, d.layers, d.rev
@@ -587,9 +570,6 @@ func (d *templateCodeHighlighter) colors(text string, pal skin.Palette) ([]style
 		p.out = shiftSpans(p.out, editBetween(p.text, text))
 		p.text = text
 	}
-	// Fence lines of non-script code blocks (e.g. ```go, ```json) get a
-	// muted comment tint; executable script fences already in base (amber)
-	// take precedence via mergeTemplateColors.
 	if fenceColor := captureColor("comment", pal); fenceColor != nil {
 		var fences []styleSpan
 		for _, b := range fencedCodeBlocks(text) {
@@ -611,10 +591,9 @@ func (d *templateCodeHighlighter) colors(text string, pal skin.Palette) ([]style
 	return p.out, rev
 }
 
-// mergeTemplateColors overlays syntax-highlighted code spans underneath
-// template spans (placeholders, tags, script fences) so template syntax always
-// keeps priority and the resulting slice is non-overlapping and sorted.
-func mergeTemplateColors(base []widget.TextColor, code []styleSpan) []widget.TextColor {
+// mergeMetaPromptColors overlays syntax-highlighted code spans underneath
+// meta prompt spans (placeholders, tags, script fences).
+func mergeMetaPromptColors(base []widget.TextColor, code []styleSpan) []widget.TextColor {
 	if len(code) == 0 {
 		return base
 	}
@@ -640,8 +619,6 @@ func mergeTemplateColors(base []widget.TextColor, code []styleSpan) []widget.Tex
 	return out
 }
 
-// placeholderRow is what the list offers, as it is written in, coloured
-// as the editor colours it, and what it is.
 func placeholderRow(o placeholderOption, chosen bool, take func()) ggui.Widget {
 	return menuRowBox(widget.Row(
 		widget.Text(o.Shown).Font(ggui.DefaultMonoFont()).Size(12.5).Color(o.Color).NoWrap(),

@@ -598,9 +598,9 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 
 	for _, label := range []string{
 		Tf("%s allow agent spawning", "claude"),
-		Tf("%s allow in templates", "claude"),
+		Tf("%s allow meta prompts", "claude"),
 		Tf("%s allow agent spawning", "claude:reviewer"),
-		Tf("%s allow in templates", "claude:reviewer"),
+		Tf("%s allow meta prompts", "claude:reviewer"),
 	} {
 		sw, ok := p.Find(label)
 		if !ok {

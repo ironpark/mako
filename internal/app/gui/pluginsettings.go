@@ -1,6 +1,7 @@
 package gui
 
 import (
+	"context"
 	"fmt"
 	"image/color"
 	"maps"
@@ -14,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -55,6 +57,80 @@ func settingsGroups(hasPlugins bool) []settingsGroup {
 }
 
 func pluginSettings(m *model) ggui.Widget {
+	pluginMigrations := ggui.State[[]*protocol.MigrationItemInfo](nil).WithEqual(deepEqual)
+	if m != nil && m.link != nil && m.link.isLinked() {
+		apply := func(res *protocol.MetaPrompts, err error) {
+			if err != nil || res == nil {
+				return
+			}
+			var items []*protocol.MigrationItemInfo
+			for _, mi := range res.GetMigrationItems() {
+				if mi.GetKind() == "plugin" {
+					items = append(items, mi)
+				}
+			}
+			pluginMigrations.Set(items)
+		}
+		req := &protocol.ListMetaPrompts{IncludeMigration: true}
+		if m.post == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+			defer cancel()
+			if c, err := m.link.client(ctx); err == nil {
+				res, rerr := c.ListMetaPrompts(ctx, req)
+				apply(res, rerr)
+			}
+		} else {
+			fetch(m, 8*time.Second, func(ctx context.Context, c *client.Client) (*protocol.MetaPrompts, error) {
+				return c.ListMetaPrompts(ctx, req)
+			}, apply)
+		}
+	}
+	migrationCard := ggui.Reactive(func() ggui.Widget {
+		list := m.plugins.List.Get()
+		shownLegacy := map[string]bool{}
+		for _, p := range list {
+			if !p.GetBundled() && !p.GetInstalled() && p.GetLegacyApi() != nil {
+				shownLegacy[p.GetId()] = true
+			}
+		}
+		var extra []*protocol.MigrationItemInfo
+		for _, mi := range pluginMigrations.Get() {
+			if !shownLegacy[mi.GetName()] {
+				extra = append(extra, mi)
+			}
+		}
+		if len(extra) == 0 {
+			return widget.Box()
+		}
+		rows := []ggui.Widget{
+			widget.Box(widget.Row(
+				icon("sparkles").Size(16).Color(skin.DotWaiting),
+				widget.Expanded(widget.Column(
+					widget.Text(T("Legacy api = 1 plugins need migration")).Size(13.5).Weight(ggui.WeightMedium),
+					muted(widget.Text(T("These local plugins use Plugin API v1 and must be upgraded to API v2 to run.")).Size(12)),
+				).Gap(3).Stretch()),
+			).Gap(12).Align(widget.AlignCenter)).Pad(12, 16),
+		}
+		for _, item := range extra {
+			it := item
+			var lines []ggui.Widget
+			lines = append(lines, widget.Row(
+				widget.Text(it.GetName()).Size(13).Font(ggui.DefaultMonoFont()).Weight(ggui.WeightMedium),
+				muted(widget.Text(prettyPath(it.GetPath())).Size(11.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()),
+			).Gap(8).Align(widget.AlignCenter))
+			for _, d := range it.GetDiagnostics() {
+				lines = append(lines, muted(widget.Text("• "+d).Size(12)))
+			}
+			rows = append(rows, widget.Box(widget.Row(
+				widget.Expanded(widget.Column(lines...).Gap(3).Stretch()),
+				ui.Button(T("Migrate with Agent"), func() {
+					m.startMigrationWithAgent("plugin", it.GetName())
+				}).Name(Tf("Migrate %s with Agent", it.GetName())),
+			).Gap(12).Align(widget.AlignCenter)).Pad(10, 16))
+		}
+		return card(rows...)
+	})
+
 	installed := ggui.View(m.plugins.List, func(list []*protocol.PluginInfo) ggui.Widget {
 		cards := make([]ggui.Widget, 0, len(list))
 		for _, p := range list {
@@ -71,7 +147,7 @@ func pluginSettings(m *model) ggui.Widget {
 		}
 		return widget.Column(cards...).Gap(sectionGap).Stretch()
 	})
-	installed = widget.Column(pluginSyncCard(m), secretsNote(m), installed).Gap(sectionGap).Stretch()
+	installed = widget.Column(pluginSyncCard(m), secretsNote(m), migrationCard, installed).Gap(sectionGap).Stretch()
 	about := T("The plugins this node's daemon runs, each in a sandbox of its own, from the plugins folder beside its configuration. A plugin runs once you allow what it asks for.")
 	if !m.storeOpen() {
 		return page(T("Plugins"), about, installed)
@@ -199,6 +275,22 @@ func pluginCardBody(m *model, p *protocol.PluginInfo) ggui.Widget {
 		widget.Row(buttons...).Gap(10).Align(widget.AlignCenter),
 	).Gap(10).Align(widget.AlignCenter)).Pad(14, 16)
 	rows := []ggui.Widget{head}
+	if leg := p.GetLegacyApi(); leg != nil && !p.GetBundled() && !p.GetInstalled() {
+		hint := leg.GetMigrationHint()
+		if hint == "" {
+			hint = Tf("This local plugin targets Plugin API v%d; upgrade it to API v%d.", leg.GetGot(), leg.GetWant())
+		}
+		rows = append(rows, widget.Box(widget.Row(
+			icon("sparkles").Size(16).Color(skin.DotWaiting),
+			widget.Expanded(widget.Column(
+				widget.Text(Tf("Legacy Plugin API v%d", leg.GetGot())).Size(12.5).Weight(ggui.WeightMedium),
+				muted(widget.Text(hint).Size(12)),
+			).Gap(2).Stretch()),
+			ui.Button(T("Migrate with Agent"), func() {
+				m.startMigrationWithAgent("plugin", id)
+			}).Name(Tf("Migrate %s with Agent", id)),
+		).Gap(10).Align(widget.AlignCenter)).Pad(12, 16))
+	}
 	if p.GetBlocked() != "" {
 		rows = append(rows, widget.Box(warnLine("circle-slash", skin.DiffRemoved,
 			Tf("It does not run: %s. It cannot be enabled while the registry blocks it; removing that registry lifts its list.", p.GetBlocked()))).Pad(12, 16))
