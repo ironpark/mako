@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -28,7 +27,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
-	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -812,54 +810,24 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 }
 
-var preToolProbeCache sync.Map // cacheKey -> bool
-
-// hookBinarySupportsPreTool probes d.hookBinary once (cached by binary path
-// and build hash / file identity) to verify it supports PreTool --reply /
-// --fallback-b64 / --agent flags.
+// hookBinarySupportsPreTool probes d.hookBinary once (cached by resolved
+// binary path, mtime, and size via ProbeCache) to verify it supports PreTool
+// --reply / --fallback-b64 / --agent flags.
 func (d *Daemon) hookBinarySupportsPreTool(ctx context.Context) bool {
 	bin := strings.TrimSpace(d.hookBinary)
 	if bin == "" {
 		return false
 	}
-	path := bin
-	if resolved, err := exec.LookPath(bin); err == nil {
-		path = resolved
-	}
-	cacheable := false
-	key := path
-	if d.coreBuildHash != "" && (bin == d.coreBinary || path == d.coreBinary) {
-		key += "\x00" + d.coreBuildHash
-		cacheable = true
-	} else if fi, err := os.Stat(path); err == nil {
-		key += fmt.Sprintf("\x00%d\x00%d", fi.Size(), fi.ModTime().UnixNano())
-		if fi.Mode().IsRegular() && fi.Size() <= 64<<10 {
-			if raw, err := os.ReadFile(path); err == nil {
-				sum := sha256.Sum256(raw)
-				key += "\x00" + hex.EncodeToString(sum[:8])
-			}
+	res := d.probes.ProbeCommand(ctx, "hook_binary_pretool", bin, []string{hookArg, helper.PreToolProbeFlag}, 2*time.Second, func(out agent.ProbeOutput) agent.ProbeResult {
+		if out.Err == nil && strings.TrimSpace(out.Stdout) == helper.PreToolProbeReply {
+			return agent.ProbeResult{Status: agent.SupportedTrue}
 		}
-		cacheable = true
-	}
-	if cacheable {
-		if v, ok := preToolProbeCache.Load(key); ok {
-			return v.(bool)
+		if out.StartOrTimeout() {
+			return agent.ProbeResult{Status: agent.SupportedUnknown, Detail: out.Err.Error()}
 		}
-	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(probeCtx, path, hookArg, helper.PreToolProbeFlag)
-	cmd.Stdin = strings.NewReader("")
-	cmd.Env = agent.SanitizeEnv(os.Environ())
-	out, err := safeexec.Output(cmd)
-	supported := err == nil && strings.TrimSpace(string(out)) == helper.PreToolProbeReply
-	if cacheable {
-		preToolProbeCache.Store(key, supported)
-	}
-	return supported
+		return agent.ProbeResult{Status: agent.SupportedFalse}
+	})
+	return res.Status.Supported()
 }
 
 // attachHooksWithPreToolGate attaches hooks for driver and evaluates one
@@ -878,7 +846,7 @@ func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, proj
 	switch {
 	case d.hookCommand == "" || d.hookRun == "":
 		reason = "hook listener is not active"
-	case !hasFeature(ctx, launch.Command, driver):
+	case !d.hasHookSupport(ctx, launch.Command, driver):
 		reason = "agent binary does not support hooks"
 	case isPreTool && !d.hookBinarySupportsPreTool(ctx):
 		reason = "hook helper binary lacks PreTool --reply/--fallback-b64 support"

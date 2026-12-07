@@ -19,7 +19,10 @@ import (
 func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 	defer func() {
 		b.releaseTaskBridge(s)
-		d.removeCodexBridge(s.ID(), b)
+		if d.removeCodexBridge(s.ID(), b) {
+			s.SetFastModeSupported(false)
+			d.refreshSessionDynamicCaps(s)
+		}
 	}()
 	var daemonDone <-chan struct{}
 	if d.ctx != nil {

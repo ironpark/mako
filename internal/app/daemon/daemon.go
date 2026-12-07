@@ -20,6 +20,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/decision"
@@ -119,10 +120,11 @@ type Daemon struct {
 	shutdownMu sync.Mutex         // serialize local shutdown requests
 
 	mu         sync.Mutex
-	dynCapsMu  sync.Mutex // serializes refreshSessionDynamicCaps transitions per daemon
-	ahpRunner  AHPRunner  // registered by desktop/daemon binaries; nil on mobile
-	ahpAddr    string     // bound TCP address of AHP endpoint, "" when off
-	ahpStopped bool       // the AHP endpoint stopped or failed to start
+	dynCapsMu  sync.Mutex       // serializes refreshSessionDynamicCaps transitions per daemon
+	probes     agent.ProbeCache // binary-stat cached CLI capability probes
+	ahpRunner  AHPRunner        // registered by desktop/daemon binaries; nil on mobile
+	ahpAddr    string           // bound TCP address of AHP endpoint, "" when off
+	ahpStopped bool             // the AHP endpoint stopped or failed to start
 
 	// p2p links this daemon to its peers over IVNP; nil when it is off
 	// or could not start, leaving the daemon to itself.

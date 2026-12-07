@@ -50,12 +50,6 @@ func (*Agent) LiveMod(dir string) (string, error) {
 	return folder, err
 }
 
-// LiveCheck validates the mod: a version that loads mods says the event
-// it hooks.
-func (*Agent) LiveCheck(folder string) ([]string, string) {
-	return []string{"plugin", "validate", folder}, "turn.step"
-}
-
 func (*Agent) WithLive(l *agent.Launch, folder string) {
 	l.Command = append(l.Command, "--plugin-dir", folder)
 }
