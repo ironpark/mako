@@ -2266,11 +2266,10 @@ type blockForm struct {
 	appearing  map[string]*ggui.Motion
 
 	// Optional creation hooks invoked when persistent per-node view states
-	// are allocated (or cleared/copied), used by thin host adapters.
+	// are allocated, used by thin host adapters.
 	OnGraphState    func(id string, st *GraphState)
 	OnCanvasState   func(id string, st *CanvasState)
 	OnTimelineState func(id string, st *TimelineState)
-	OnReset         func()
 }
 
 // NewForm creates a fresh block Form.
@@ -2300,63 +2299,14 @@ func (f *blockForm) redraw() { f.drawn = map[string]bool{} }
 // Turn advances enter-motion tracking for a new render pass.
 func (f *blockForm) Turn() { f.turn() }
 
-// Reset clears all field and local UI state, used when a scoped block switches scope.
-func (f *blockForm) Reset() { f.reset() }
-
-// reset clears all field and local UI state, used when a scoped block switches scope.
-func (f *blockForm) reset() {
+// Close stops what the form runs in the background: pending debounced
+// events, background graph layouts and graph animations. A form is closed
+// when its owner drops it, as when a block cache evicts it. Closing is not
+// terminal: a closed form drawn again starts what it needs anew.
+func (f *blockForm) Close() {
 	f.cancelAllDebounces()
 	for _, st := range f.graphs {
 		st.close()
-	}
-	f.fields = map[string]*ggui.StateValue[string]{}
-	f.given = map[string]string{}
-	f.drawn = map[string]bool{}
-	f.locals = map[string]*ggui.StateValue[string]{}
-	f.localGiven = map[string]string{}
-	f.graphs = map[string]*graphViewState{}
-	f.dags = map[string]*dagViewState{}
-	f.canvases = map[string]*canvasViewState{}
-	f.timelines = map[string]*timelineViewState{}
-	f.motions, f.seen, f.seenBefore, f.appearing = nil, nil, nil, nil
-	f.heatmapSel = map[string]*[2]int{}
-	if f.OnReset != nil {
-		f.OnReset()
-	}
-}
-
-// CopyFrom restores cached field, local, graph, and dag state from src into f.
-func (f *blockForm) CopyFrom(src *Form) { f.copyFrom(src) }
-
-// copyFrom restores cached field, local, graph, and dag state from src into f.
-func (f *blockForm) copyFrom(src *blockForm) {
-	if src == nil || src == f {
-		return
-	}
-	f.fields = src.fields
-	f.given = src.given
-	f.drawn = src.drawn
-	f.locals = src.locals
-	f.localGiven = src.localGiven
-	f.graphs = src.graphs
-	f.dags = src.dags
-	f.canvases = src.canvases
-	f.timelines = src.timelines
-	f.heatmapSel = src.heatmapSel
-	if f.OnGraphState != nil {
-		for id, st := range f.graphs {
-			f.OnGraphState(id, st)
-		}
-	}
-	if f.OnCanvasState != nil {
-		for id, st := range f.canvases {
-			f.OnCanvasState(id, st)
-		}
-	}
-	if f.OnTimelineState != nil {
-		for id, st := range f.timelines {
-			f.OnTimelineState(id, st)
-		}
 	}
 }
 

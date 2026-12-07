@@ -1,6 +1,7 @@
 package blockview
 
 import (
+	"context"
 	"math"
 	"sort"
 	"strconv"
@@ -75,21 +76,21 @@ func graphCardBaseSize(nd *protocol.UiGraphNode) (float64, float64) {
 	return graphCardW, h
 }
 
-func runGraphLayoutMode(mode string, nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, idxByID map[string]int, isCards bool) ([]float64, []float64) {
+func runGraphLayoutMode(ctx context.Context, mode string, nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, idxByID map[string]int, isCards bool) ([]float64, []float64) {
 	switch normalizeGraphLayoutMode(mode) {
 	case graphLayoutHierarchy:
 		return layoutHierarchy(nodes, edges, idxByID, isCards)
 	case graphLayoutRadial:
 		return layoutRadial(nodes, edges, idxByID, isCards)
 	default:
-		return layoutForce(nodes, edges, idxByID, isCards)
+		return layoutForce(ctx, nodes, edges, idxByID, isCards)
 	}
 }
 
 // layoutCards places card-variant nodes group by group: each group is laid out
 // on its own, then the groups (plus ungrouped nodes) are arranged as boxes so
 // group hulls never overlap each other or foreign cards.
-func layoutCards(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, mode string) ([]float64, []float64) {
+func layoutCards(ctx context.Context, nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, mode string) ([]float64, []float64) {
 	n := len(nodes)
 	ws := make([]float64, n)
 	hs := make([]float64, n)
@@ -105,7 +106,7 @@ func layoutCards(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, m
 		for i := range all {
 			all[i] = i
 		}
-		xs, ys := layoutCardSet(nodes, edges, all, ws, hs, mode)
+		xs, ys := layoutCardSet(ctx, nodes, edges, all, ws, hs, mode)
 		return xs, ys
 	}
 
@@ -140,7 +141,7 @@ func layoutCards(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, m
 	xs := make([]float64, n)
 	ys := make([]float64, n)
 	for _, b := range boxes {
-		lx, ly := layoutCardSet(nodes, edges, b.members, ws, hs, mode)
+		lx, ly := layoutCardSet(ctx, nodes, edges, b.members, ws, hs, mode)
 		minX, minY := math.Inf(1), math.Inf(1)
 		maxX, maxY := math.Inf(-1), math.Inf(-1)
 		for k, idx := range b.members {
@@ -203,7 +204,7 @@ func layoutCards(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, m
 	for bi, b := range boxes {
 		bws[bi], bhs[bi] = b.w, b.h
 	}
-	bx, by := arrangeCardRects(superNodes, superEdges, superIdx, bws, bhs, mode, graphGroupGapX, graphGroupGapY)
+	bx, by := arrangeCardRects(ctx, superNodes, superEdges, superIdx, bws, bhs, mode, graphGroupGapX, graphGroupGapY)
 	for bi, b := range boxes {
 		for _, idx := range b.members {
 			xs[idx] += bx[bi] + b.ox
@@ -215,7 +216,7 @@ func layoutCards(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, m
 
 // layoutCardSet lays out the member nodes (indices into nodes) using only the
 // edges among them, returning positions aligned with members.
-func layoutCardSet(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, members []int, ws, hs []float64, mode string) ([]float64, []float64) {
+func layoutCardSet(ctx context.Context, nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, members []int, ws, hs []float64, mode string) ([]float64, []float64) {
 	m := len(members)
 	if m == 1 {
 		return []float64{0}, []float64{0}
@@ -237,18 +238,18 @@ func layoutCardSet(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge,
 			subEdges = append(subEdges, e)
 		}
 	}
-	return arrangeCardRects(sub, subEdges, subIdx, sw, sh, mode, graphCardGapX, graphCardGapY)
+	return arrangeCardRects(ctx, sub, subEdges, subIdx, sw, sh, mode, graphCardGapX, graphCardGapY)
 }
 
 // arrangeCardRects positions rectangles of the given sizes: hierarchy packs
 // each layer left to right; force/radial scale the abstract layout to card
 // pixels and then push apart whatever still overlaps.
-func arrangeCardRects(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, idxByID map[string]int, ws, hs []float64, mode string, gapX, gapY float64) ([]float64, []float64) {
+func arrangeCardRects(ctx context.Context, nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, idxByID map[string]int, ws, hs []float64, mode string, gapX, gapY float64) ([]float64, []float64) {
 	n := len(nodes)
 	if n == 1 {
 		return []float64{0}, []float64{0}
 	}
-	ax, ay := runGraphLayoutMode(mode, nodes, edges, idxByID, true)
+	ax, ay := runGraphLayoutMode(ctx, mode, nodes, edges, idxByID, true)
 	if normalizeGraphLayoutMode(mode) == graphLayoutHierarchy {
 		return packGraphLayers(ax, ay, ws, hs, gapX, gapY)
 	}

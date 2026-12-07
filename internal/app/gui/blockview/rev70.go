@@ -652,6 +652,9 @@ func (f *blockForm) cancelAllDebounces() {
 	}
 	f.debounces.mu.Lock()
 	for id, t := range f.debounces.timers {
+		// Bump the sequence too: a timer that already fired has posted
+		// its run, which must now find itself superseded.
+		f.debounces.seq[id]++
 		t.Stop()
 		delete(f.debounces.timers, id)
 	}
