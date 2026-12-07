@@ -354,3 +354,151 @@ func TestMetaPromptRPCsAndStreaming(t *testing.T) {
 		t.Fatal("server did not observe hangup after RunMetaPrompt cancel")
 	}
 }
+
+// tunnelDaemon listens at a socket of its own and greets each connection,
+// as daemon "d": it answers a Tunnel and then echoes the tunnel's bytes,
+// and leaves any other request unanswered, as a busy daemon does. stop
+// takes the daemon away, as when it exits, leaving the connections it
+// holds open.
+func tunnelDaemon(t *testing.T) (path string, stop func()) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "mako")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path = filepath.Join(dir, "d.sock")
+	ln, err := transport.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				s := transport.NewStream(conn)
+				if _, err := protocol.ReadFrame(s); err != nil {
+					return
+				}
+				_ = s.Send(protocol.TypeWelcome, "", &protocol.Welcome{Node: &protocol.Node{Id: "d"}})
+				env, err := protocol.ReadFrame(s)
+				if err != nil {
+					return
+				}
+				if env.Type() == protocol.TypeTunnel {
+					_ = s.Send(protocol.TypeTunneled, env.GetId(), &protocol.Tunneled{})
+				}
+				_, _ = io.Copy(conn, conn)
+			}(conn)
+		}
+	}()
+	return path, func() { ln.Close() }
+}
+
+// echoes reports whether rw sends back what is written to it, in time.
+func echoes(rw io.ReadWriter) bool {
+	done := make(chan bool, 1)
+	go func() {
+		buf := make([]byte, 4)
+		_, err := rw.Write([]byte("ping"))
+		if err == nil {
+			_, err = io.ReadFull(rw, buf)
+		}
+		done <- err == nil && string(buf) == "ping"
+	}()
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
+}
+
+// A request that fails, past its deadline on a busy daemon, leaves the
+// streams the client holds open, and is not taken for the daemon's being
+// out of reach; one to a daemon gone is. Only Close hangs those streams up.
+func TestClientStreamsOutliveAFailedRequest(t *testing.T) {
+	path, stop := tunnelDaemon(t)
+	c, err := Dial(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	tun, err := c.Tunnel(context.Background(), &protocol.Tunnel{Port: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tun.Close()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	_, err = c.Nodes(ctx)
+	cancel()
+	if !errors.Is(err, context.DeadlineExceeded) || Unreachable(err) {
+		t.Fatalf("a request to a busy daemon: %v", err)
+	}
+	if !echoes(tun) {
+		t.Fatal("a request timing out cut the tunnel")
+	}
+
+	stop()
+	if _, err := c.Nodes(context.Background()); !Unreachable(err) {
+		t.Fatalf("a request to a daemon gone: %v", err)
+	}
+	if !echoes(tun) {
+		t.Fatal("the client hung up of itself")
+	}
+
+	c.Close()
+	if echoes(tun) {
+		t.Fatal("the tunnel outlived the client's Close")
+	}
+	if _, err := c.Nodes(context.Background()); !errors.Is(err, net.ErrClosed) || Unreachable(err) {
+		t.Fatalf("a request on a closed client: %v", err)
+	}
+}
+
+// A daemon too busy to greet in time is not taken for one out of reach,
+// however the deadline's timer and the connection's own race.
+func TestClientTakesAGreetingPastItsDeadlineForBusy(t *testing.T) {
+	path, _ := tunnelDaemon(t)
+	c, err := Dial(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	dir, err := os.MkdirTemp("", "mako")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	busy := filepath.Join(dir, "b.sock")
+	ln, err := transport.Listen(busy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			defer conn.Close() // held, and never greeted
+		}
+	}()
+	c.path = busy
+	for i := range 200 {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond)
+		_, err := c.Nodes(ctx)
+		cancel()
+		if err == nil || Unreachable(err) {
+			t.Fatalf("try %d: a daemon that did not greet in time: %v", i, err)
+		}
+	}
+}

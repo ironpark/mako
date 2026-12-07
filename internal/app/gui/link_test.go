@@ -200,3 +200,143 @@ func TestClientWaitsForLinkedBeforeDialing(t *testing.T) {
 		t.Fatal("client timed out waiting for dial")
 	}
 }
+
+// flakyDaemon listens at a socket of its own and greets each connection:
+// it answers a Tunnel and then echoes the tunnel's bytes, and cuts off any
+// other request, as a daemon too busy to answer the poll or the watch.
+// stop takes the daemon away, as when it exits, leaving the connections it
+// holds open.
+func flakyDaemon(t *testing.T) (sock string, stop func()) {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "mk") // short: a socket's path is
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	sock = filepath.Join(dir, "d.sock")
+	ln, err := transport.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				s := transport.NewStream(conn)
+				if _, err := protocol.ReadFrame(s); err != nil {
+					return
+				}
+				_ = s.Send(protocol.TypeWelcome, "", &protocol.Welcome{Node: &protocol.Node{Id: "d"}})
+				env, err := protocol.ReadFrame(s)
+				if err != nil || env.Type() != protocol.TypeTunnel {
+					return
+				}
+				_ = s.Send(protocol.TypeTunneled, env.GetId(), &protocol.Tunneled{})
+				_, _ = io.Copy(conn, conn)
+			}(conn)
+		}
+	}()
+	return sock, func() { ln.Close() }
+}
+
+// echoes reports whether rw sends back what is written to it, in time.
+func echoes(rw io.ReadWriter) bool {
+	done := make(chan bool, 1)
+	go func() {
+		buf := make([]byte, 4)
+		_, err := rw.Write([]byte("ping"))
+		if err == nil {
+			_, err = io.ReadFull(rw, buf)
+		}
+		done <- err == nil && string(buf) == "ping"
+	}()
+	select {
+	case ok := <-done:
+		return ok
+	case <-time.After(2 * time.Second):
+		return false
+	}
+}
+
+// linkedModel is a window linked to the daemon at sock, holding a tunnel
+// through the link's client, as a terminal or a forwarded port does.
+func linkedModel(t *testing.T, sock string) (*model, io.ReadWriteCloser) {
+	t.Helper()
+	m := newModel(config.Default(), sock)
+	m.post = func(func()) {}
+	m.link.setLinked(true)
+	c, err := m.link.client(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tun, err := c.Tunnel(context.Background(), &protocol.Tunnel{Port: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { tun.Close() })
+	if !echoes(tun) {
+		t.Fatal("the tunnel does not carry bytes")
+	}
+	return m, tun
+}
+
+// A poll the daemon fails to answer keeps the link's client, and the
+// streams open through it; a poll that finds the daemon gone drops the
+// client, and those streams with it.
+func TestAFailedPollLeavesTheLinksStreamsOpen(t *testing.T) {
+	sock, stop := flakyDaemon(t)
+	m, tun := linkedModel(t, sock)
+	c := m.link.cli
+
+	for range 3 {
+		m.poll(context.Background())
+	}
+	if m.link.cli != c {
+		t.Fatal("a poll the daemon cut off dropped the link's client")
+	}
+	if !echoes(tun) {
+		t.Fatal("a poll the daemon cut off cut the tunnel")
+	}
+
+	stop()
+	m.poll(context.Background())
+	if m.link.cli != nil {
+		t.Fatal("a poll that found the daemon gone kept the link's client")
+	}
+	if echoes(tun) {
+		t.Fatal("the tunnel outlived the daemon's going")
+	}
+}
+
+// A watch stream the daemon cuts off is watched again, keeping the link's
+// client and the streams open through it.
+func TestABrokenWatchLeavesTheLinksStreamsOpen(t *testing.T) {
+	sock, _ := flakyDaemon(t)
+	m, tun := linkedModel(t, sock)
+	c := m.link.cli
+
+	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
+	defer cancel()
+	m.watch(ctx) // cut off at once, then again a second later
+	if m.link.cli != c {
+		t.Fatal("a watch the daemon cut off dropped the link's client")
+	}
+	if !echoes(tun) {
+		t.Fatal("a watch the daemon cut off cut the tunnel")
+	}
+}
+
+// Pointing the link elsewhere hangs up the streams open through it.
+func TestRetargetingTheLinkClosesItsStreams(t *testing.T) {
+	sock, _ := flakyDaemon(t)
+	m, tun := linkedModel(t, sock)
+	m.link.hangUp()
+	if echoes(tun) {
+		t.Fatal("the tunnel outlived the link's hang-up")
+	}
+}

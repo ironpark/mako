@@ -5,7 +5,9 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -15,13 +17,20 @@ import (
 
 // Stream is a bidirectional stream carrying protocol frames: a front-end's
 // connection to its daemon's socket, or an IVNP stream from a peer.
+//
+// Its frames may be sent from several goroutines at once: each is packed
+// and written whole before the next, so a frame never interleaves with
+// another and frames packed as one stream go out in the order packed.
 type Stream struct {
 	io.ReadWriteCloser
-	mu         sync.Mutex
+	// wmu is held while a frame is packed and written. Close never takes
+	// it: closing the connection is what unblocks a write stuck on it.
+	wmu        sync.Mutex
+	mu         sync.Mutex // guards closed and packer
 	closed     bool
 	pack       bool             // frames that compress well go compressed
 	packer     *protocol.Packer // frames go packed as one stream, once asked
-	hailed     bool             // a hello was sent whose welcome is not read yet
+	hailed     atomic.Bool      // a hello was sent whose welcome is not read yet
 	closeOnce  sync.Once
 	closeErr   error
 	peekMu     sync.Mutex
@@ -178,10 +187,20 @@ func (s *Stream) Send(t protocol.Type, id string, msg proto.Message) error {
 	return s.send(env)
 }
 
+// send writes env as one frame, under wmu: a packed stream's encoder moves
+// on with each frame it packs, so the frames must reach the wire in the
+// order they were packed, which two sends racing between packing and
+// writing would not keep.
 func (s *Stream) send(env *protocol.Envelope) error {
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
 	s.mu.Lock()
-	p := s.packer
+	p, closed := s.packer, s.closed
 	s.mu.Unlock()
+	if closed {
+		// Not written plain in place of packed: the packer is gone.
+		return net.ErrClosed
+	}
 	if p != nil {
 		return protocol.WriteStreamed(s, env, p)
 	}
@@ -200,10 +219,13 @@ func (s *Stream) Recv() (*protocol.Envelope, error) {
 // follow it at once, saving a round trip on a stream across the mesh.
 // The welcome is read before the first reply, or by Welcomed.
 func (s *Stream) Hail(hello *protocol.Hello) error {
+	// Marked before the hello goes out, so a reader can never take the
+	// welcome for the reply to a request.
+	s.hailed.Store(true)
 	if err := s.Send(protocol.TypeHello, "", hello); err != nil {
+		s.hailed.Store(false)
 		return err
 	}
-	s.hailed = true
 	return nil
 }
 
@@ -211,10 +233,9 @@ func (s *Stream) Hail(hello *protocol.Hello) error {
 // returns the node it names. A stream whose bytes are copied without
 // reading frames reads it first.
 func (s *Stream) Welcomed() (*protocol.Node, error) {
-	if !s.hailed {
+	if !s.hailed.Swap(false) {
 		return nil, nil
 	}
-	s.hailed = false
 	env, err := protocol.ReadFrame(s)
 	if err != nil {
 		return nil, err

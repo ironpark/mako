@@ -194,9 +194,16 @@ func (l *daemonLink) client(ctx context.Context) (*client.Client, error) {
 	}
 }
 
-// drop closes c, and forgets it if it is still the link's client, so the
-// next request dials again.
-func (l *daemonLink) drop(c *client.Client) {
+// lost closes c, and forgets it if it is still the link's client, so the
+// next request dials again, when err says the daemon is out of reach: the
+// streams c holds, terminals, tunnels and watches, then go with it. A
+// request that failed otherwise, past its deadline on a busy daemon or cut
+// off on the way, leaves c and those streams be: each request is a
+// connection of its own, and the next asks again.
+func (l *daemonLink) lost(c *client.Client, err error) {
+	if !client.Unreachable(err) {
+		return
+	}
 	l.mu.Lock()
 	if l.cli == c {
 		l.cli = nil
@@ -346,7 +353,9 @@ func (m *model) watch(ctx context.Context) {
 				case rewatched:
 					wait = 0
 				default:
-					m.link.drop(c)
+					// The stream broke off: watched again in a second,
+					// on a client kept but for a daemon gone.
+					m.link.lost(c, err)
 					if m.link.watching.Swap(false) {
 						m.link.pollNow()
 					}
@@ -430,7 +439,7 @@ func (m *model) poll(ctx context.Context) {
 	defer cancel()
 	nodes, err := c.Nodes(reqCtx)
 	if err != nil {
-		m.link.drop(c)
+		m.link.lost(c, err)
 		fail(err)
 		return
 	}
@@ -439,7 +448,7 @@ func (m *model) poll(ctx context.Context) {
 	pollStart := time.Now()
 	sessions, err := c.ListSessions(reqCtx, &protocol.ListSessions{Approvals: approvals, Secrets: approvals})
 	if err != nil {
-		m.link.drop(c)
+		m.link.lost(c, err)
 		fail(err)
 		return
 	}
