@@ -381,13 +381,16 @@ func (t *View) paintBanner(dst *ggui.Canvas, r ggui.Rect, f frameSnapshot) {
 
 // HandleKey implements ggui.KeyHandler.
 func (t *View) HandleKey(ev ggui.KeyEvent) {
+	// The session takes the size of the view typed in. Each window keeps
+	// its own focused widget, so going back to a window whose view had the
+	// keyboard all along brings no focus event: a key does.
+	if ev.Kind == ggui.KeyFocus || ev.Kind == ggui.KeyPress || ev.Kind == ggui.KeyText {
+		t.conn.claimSize(t)
+	}
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		t.focused = ev.Kind == ggui.KeyFocus
 		t.conn.focusView(t.focused)
-		if t.focused {
-			t.conn.claimSize(t) // the session takes the size of the view typed in
-		}
 		t.blink = time.Time{}
 		t.ime.HandleKey(ev)
 		t.flushText(true)
@@ -797,6 +800,7 @@ func (t *View) HandlePointer(ev ggui.PointerEvent) bool {
 	pc := t.cellAt(ev.Pos)
 	switch ev.Kind {
 	case ggui.PointerDown:
+		t.conn.claimSize(t) // as a key does
 		t.dragMods = ev.Mods
 		// A link is followed before the program hears of the click.
 		if ev.Button == ggui.MouseButtonLeft && linkMods(ev.Mods) && t.onLink != nil {

@@ -81,7 +81,10 @@ func (p *persister) loop() {
 		if then != nil {
 			p.results = append(p.results, then)
 			if len(p.results) == 1 {
+				// Posted unlocked: a post that runs it at once takes the lock.
+				p.mu.Unlock()
 				p.post()(p.takeResults)
+				p.mu.Lock()
 			}
 		}
 	}

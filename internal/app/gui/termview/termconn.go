@@ -1110,8 +1110,19 @@ func (t *Conn) Send(p []byte) error {
 }
 
 // write sends p to the program as it is. It queues p and returns at
-// once: what fails to go later fails the terminal (see sendFailed).
+// once: what fails to go later fails the terminal (see sendFailed). A
+// stream already known broken, its reader or a send having found it so,
+// refuses p at once, so a caller can send it another way.
 func (t *Conn) write(p []byte) error {
+	t.mu.Lock()
+	closed, err := t.closed, t.err
+	t.mu.Unlock()
+	switch {
+	case closed:
+		return errDetached
+	case err != nil:
+		return err
+	}
 	return t.out.sendInput(p)
 }
 

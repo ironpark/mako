@@ -309,3 +309,40 @@ func FuzzPaneWindowOwner(f *testing.F) {
 		}
 	})
 }
+
+// close_tab in a Space window closes the tab that window shows, in its own
+// layout, as its tab bar would, and asks there to kill a session's; the
+// main window's layout and selection are left alone.
+func TestMultiWindowCloseTabShortcutActsInItsWindow(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-work", Name: "Work"}, {ID: "sp-oss", Name: "OSS"}}})
+	m.ws.layoutKey = layoutKey("sp-work", "")
+	m.showTab("s-main")
+	sw := m.openSpaceWindow("sp-oss")
+	if sw == nil {
+		t.Fatal("no Space window")
+	}
+	key := sw.peekLayoutKey()
+	if key == m.ws.layoutKey {
+		t.Fatalf("the Space window shows the main window's layout %q", key)
+	}
+	m.openPluginTabIn(sw, pluginTab{Block: "plugin:demo/graph", PluginID: "demo", Key: "default", Title: "Demo Graph"})
+	tab := m.spaceWindowActiveTab(sw)
+	if !isPluginTab(tab) {
+		t.Fatalf("the Space window shows %q; want the plugin tab", tab)
+	}
+	mainBefore, _ := json.Marshal(ggui.Peek(m.Layout))
+
+	m.closeTabByShortcut(sw.spaceID, sw, key, tab)
+	if root := m.peekLayoutForKey(key); root != nil && root.groupOf(tab) != nil {
+		t.Fatal("the plugin tab is still in the Space window's layout")
+	}
+	if got, _ := json.Marshal(ggui.Peek(m.Layout)); !bytes.Equal(got, mainBefore) || ggui.Peek(m.Selected) != "s-main" {
+		t.Fatalf("the main window changed: layout %s, selected %q", got, ggui.Peek(m.Selected))
+	}
+
+	m.closeTabByShortcut(sw.spaceID, sw, key, "s-oss")
+	if c := ggui.Peek(m.Confirmation); c.Title != T("Kill this session?") || c.Owner != sw.spaceID {
+		t.Fatalf("closing a session's tab asked %+v; want the kill asked in the Space window", c)
+	}
+}
