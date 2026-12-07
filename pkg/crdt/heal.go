@@ -25,6 +25,9 @@ import (
 // generic over the place so that a state of any message type can be healed
 // in place without this package knowing it.
 func Heal[P comparable](stamps iter.Seq[P], get func(P) HLC, set func(P, HLC), clock *Clock, physNow int64) bool {
+	if clock.Ahead(physNow) {
+		clock.rewind(physNow)
+	}
 	type ahead struct {
 		at  P
 		old HLC

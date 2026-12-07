@@ -29,3 +29,31 @@ func TestExpired(t *testing.T) {
 		}
 	}
 }
+
+func TestHealWithAheadInMemoryClockKeepsOrderAboveNearOwnStamps(t *testing.T) {
+	const now = int64(1_763_000_000_000)
+	clock := NewClock("self", true)
+	removedAt := clock.Now(now + 10_000)  // within MaxClockDrift, not quarantined
+	addedAt := clock.Now(now + 3_600_000) // +1h ahead, quarantined; leaves clock.last at +1h
+
+	stamps := []HLC{removedAt, addedAt}
+	healed := Heal(
+		func(yield func(int) bool) {
+			for i := range stamps {
+				if !yield(i) {
+					return
+				}
+			}
+		},
+		func(i int) HLC { return stamps[i] },
+		func(i int, h HLC) { stamps[i] = h },
+		clock,
+		now,
+	)
+	if !healed {
+		t.Fatal("expected quarantined stamp to be healed")
+	}
+	if !stamps[1].After(stamps[0], "reg") {
+		t.Fatalf("healed AddedAt %v did not stay after non-quarantined RemovedAt %v", stamps[1], stamps[0])
+	}
+}
