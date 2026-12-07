@@ -457,9 +457,11 @@ func (r *logRead) own(i int) *protocol.ChatMessage {
 
 // trim keeps the window small enough to send, dropping the oldest
 // messages. The messages of one record go together, so the window starts
-// at a record and a read up to there ends at it.
+// at a record and a read up to there ends at it. The latest record's stay
+// however many they are, so a window is never left empty by its own
+// record and a read before it always goes back.
 func (r *logRead) trim() {
-	for len(r.messages) > 0 && (len(r.messages) > 200 || r.size > 512<<10) {
+	for len(r.messages) > 0 && r.offsets[0] != r.offsets[len(r.offsets)-1] && (len(r.messages) > 200 || r.size > 512<<10) {
 		gone := r.offsets[0]
 		for len(r.messages) > 0 && r.offsets[0] == gone {
 			r.size -= len(r.messages[0].GetText()) + len(r.messages[0].GetResult())

@@ -24,13 +24,35 @@ func userRecord(i, size int) string {
 	return head + strings.Repeat("x", max(size-len(head)-len(tail), 0)) + tail
 }
 
-// prompts is which prompts messages are, in order, -1 for any other.
+// callsRecord is Claude's record of an assistant's n tool calls at once,
+// each reading the file "m<i>:<k>", so that each is a message of its own.
+func callsRecord(i, n int) string {
+	calls := make([]string, n)
+	for k := range calls {
+		calls[k] = fmt.Sprintf(`{"type":"tool_use","id":"t%d-%d","name":"Read","input":{"file_path":"m%d:%d"}}`, i, k, i, k)
+	}
+	return fmt.Sprintf(`{"type":"assistant","uuid":"a%d","timestamp":%q,"message":{"role":"assistant","content":[%s]}}`,
+		i, promptAt(i).Format(time.RFC3339), strings.Join(calls, ",")) + "\n"
+}
+
+// prompts is which prompts or calls' records messages are, in order, -1
+// for any other.
 func prompts(messages []*protocol.ChatMessage) []int {
 	var out []int
 	for _, m := range messages {
 		i := -1
-		_, _ = fmt.Sscanf(m.GetText(), "m%d:", &i)
+		if _, err := fmt.Sscanf(m.GetText(), "m%d:", &i); err != nil {
+			_, _ = fmt.Sscanf(m.GetDetail(), "m%d:", &i)
+		}
 		out = append(out, i)
+	}
+	return out
+}
+
+func repeat(i, n int) []int {
+	out := make([]int, n)
+	for k := range out {
+		out[k] = i
 	}
 	return out
 }
@@ -232,9 +254,24 @@ func TestTranscriptIdentityInALongFirstRecord(t *testing.T) {
 	}
 }
 
+// A record of more messages than a window keeps is kept whole rather than
+// left out, so the window is not blank and a read before it goes back.
+func TestTranscriptRecordOfMoreMessagesThanAWindow(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "log.jsonl")
+	writeLog(t, path, userRecord(0, 100)+callsRecord(1, 230)+userRecord(2, 100)+callsRecord(3, 201))
+	latest, err := readWindow(path, claudeLogs(t), Span{})
+	if got := prompts(latest.messages); err != nil || !equalInts(got, repeat(3, 201)) || !latest.truncated {
+		t.Fatalf("latest: %v, truncated %v, %v", got, latest.truncated, err)
+	}
+	want := append(append(append([]int{0}, repeat(1, 230)...), 2), repeat(3, 201)...)
+	if got := pageBack(t, path, 4); !equalInts(got, want) {
+		t.Fatalf("paged back: %v", got)
+	}
+}
+
 // FuzzTranscriptReadBound reads logs of records short and long, around
-// and past a window's length, with lines that are no records and a last
-// record still being written: the latest window is blank only when the
+// and past a window's length, of more messages than a window keeps, with
+// lines that are no records and a last record still being written: the latest window is blank only when the
 // log holds no prompt, and paging back from it ends at the log's start,
 // each page further back, every prompt read once and in order.
 func FuzzTranscriptReadBound(f *testing.F) {
@@ -243,6 +280,7 @@ func FuzzTranscriptReadBound(f *testing.F) {
 	f.Add([]byte{3, 0x13, 1, 4, 0xff})
 	f.Add([]byte{2, 2, 5, 4, 0x80})
 	f.Add([]byte{4, 4, 4, 4})
+	f.Add([]byte{6, 0xfe, 0, 0x7e})
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		if len(ops) > 6 {
 			ops = ops[:6]
@@ -251,7 +289,7 @@ func FuzzTranscriptReadBound(f *testing.F) {
 		var want []int
 		for i, op := range ops {
 			n := int(op >> 3)
-			switch op % 6 {
+			switch op % 7 {
 			case 0:
 				body.WriteString(userRecord(i, 80+n))
 			case 1:
@@ -265,6 +303,10 @@ func FuzzTranscriptReadBound(f *testing.F) {
 				body.WriteString(userRecord(i, 2*maxRead+n*4099))
 			case 5:
 				body.WriteString("\n")
+				continue
+			case 6:
+				body.WriteString(callsRecord(i, 150+n*4))
+				want = append(want, repeat(i, 150+n*4)...)
 				continue
 			}
 			want = append(want, i)
