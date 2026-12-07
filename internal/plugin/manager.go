@@ -201,10 +201,11 @@ type Manager struct {
 	watchersOnce  sync.Once
 	watchers      *watcherRegistry
 
-	syncClock       *syncClock
-	syncDigestMu    sync.Mutex
-	syncDigest      []byte
-	syncDigestValid bool
+	syncClock         *syncClock
+	syncDigestMu      sync.Mutex
+	syncDigest        []byte
+	syncDigestPlugins []string
+	syncDigestValid   bool
 }
 
 // New makes a Manager; Run starts it.
