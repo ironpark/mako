@@ -1,0 +1,6 @@
+go test fuzz v1
+string("wrbte_file")
+[]byte("{}")
+byte('\a')
+byte('\x02')
+[]byte("")

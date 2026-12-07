@@ -1,0 +1,2 @@
+go test fuzz v1
+string("codex\x00--full-auto\x00-c\x00sandbox_mode=\"read-only\"\x00-C\x00/repo\x00ship it")

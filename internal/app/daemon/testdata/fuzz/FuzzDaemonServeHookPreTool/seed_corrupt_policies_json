@@ -1,0 +1,6 @@
+go test fuzz v1
+string("read_file")
+[]byte("{\"Path\":\"README.md\"}")
+byte(0x01)
+byte(0x00)
+[]byte("bad-json")

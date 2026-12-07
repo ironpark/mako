@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("{\"hook_event_name\":\"PreToolUse\",\"isSubagent\":true,\"agentId\":\"sub-1\",\"toolCall\":{\"name\":\"edit_file\",\"args\":{\"Path\":\".env\"}}}")
+string("")
+[]byte("{\"source\":{\"type\":\"SYSTEM_MESSAGE\"},\"padding\":\"")
+bool(true)

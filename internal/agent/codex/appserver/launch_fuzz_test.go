@@ -87,10 +87,14 @@ func FuzzSplitRemoteLaunch(f *testing.F) {
 		}
 
 		// Invariant 6: WithoutOwnSandbox and WithoutOwnSandboxTopLevel must never
-		// mutate input or lose ExternalRemote classification.
+		// mutate input, change ExternalRemote classification, leak any non-FullAccess
+		// sandbox override, or drop user flags / prompts / `--` positional tails.
 		stripped := WithoutOwnSandbox(cmd)
 		if !slices.Equal(cmd, orig) {
 			t.Fatalf("WithoutOwnSandbox mutated input slice: got %q, want %q", cmd, orig)
+		}
+		if len(stripped) < 3 || stripped[0] != cmd[0] || stripped[1] != "-c" || stripped[2] != "sandbox_mode="+tomlString(FullAccess) {
+			t.Fatalf("WithoutOwnSandbox(%q) missing leading sandbox_mode override: %q", cmd, stripped)
 		}
 		if HasExternalRemoteFlag(stripped[1:]) != wantExt {
 			t.Fatalf("WithoutOwnSandbox changed ExternalRemote from %v for %q -> %q", wantExt, cmd, stripped)
@@ -99,8 +103,114 @@ func FuzzSplitRemoteLaunch(f *testing.F) {
 		if !slices.Equal(cmd, orig) {
 			t.Fatalf("WithoutOwnSandboxTopLevel mutated input slice: got %q, want %q", cmd, orig)
 		}
+		if len(top) < 3 || top[0] != cmd[0] {
+			t.Fatalf("WithoutOwnSandboxTopLevel(%q) corrupted program prefix: %q", cmd, top)
+		}
+		if !hasSandboxFlag(top) {
+			t.Fatalf("WithoutOwnSandboxTopLevel(%q) lacks top-level -s/--sandbox flag: %q", cmd, top)
+		}
 		if HasExternalRemoteFlag(top[1:]) != wantExt {
 			t.Fatalf("WithoutOwnSandboxTopLevel changed ExternalRemote from %v for %q -> %q", wantExt, cmd, top)
+		}
+
+		// No non-FullAccess sandbox flag or sandbox_mode config override may leak before `--`.
+		assertNoOwnSandboxLeak := func(label string, args []string) {
+			t.Helper()
+			fullKV := "sandbox_mode=" + tomlString(FullAccess)
+			for i := 1; i < len(args); i++ {
+				arg := args[i]
+				if arg == "--" {
+					return
+				}
+				name, val, hasEq := strings.Cut(arg, "=")
+				short := !strings.HasPrefix(arg, "--") && len(arg) > 2
+				hasNext := !hasEq && i+1 < len(args) && args[i+1] != "--"
+				switch {
+				case (name == "-s" || name == "--sandbox") && hasEq:
+					if val != FullAccess {
+						t.Fatalf("%s leaked sandbox %q in %q (from %q)", label, arg, args, cmd)
+					}
+				case (name == "-s" || name == "--sandbox") && hasNext:
+					if args[i+1] != FullAccess {
+						t.Fatalf("%s leaked sandbox %q %q in %q (from %q)", label, arg, args[i+1], args, cmd)
+					}
+					i++
+				case short && strings.HasPrefix(arg, "-s"):
+					if arg[2:] != FullAccess {
+						t.Fatalf("%s leaked attached sandbox %q in %q (from %q)", label, arg, args, cmd)
+					}
+				case (name == "-c" || name == "--config") && hasEq:
+					if isSandboxMode(val) && val != fullKV {
+						t.Fatalf("%s leaked config sandbox_mode %q in %q (from %q)", label, arg, args, cmd)
+					}
+				case (name == "-c" || name == "--config") && hasNext:
+					if isSandboxMode(args[i+1]) && args[i+1] != fullKV {
+						t.Fatalf("%s leaked config sandbox_mode %q %q in %q (from %q)", label, arg, args[i+1], args, cmd)
+					}
+					i++
+				case short && strings.HasPrefix(arg, "-c"):
+					if isSandboxMode(arg[2:]) && arg[2:] != fullKV {
+						t.Fatalf("%s leaked attached config sandbox_mode %q in %q (from %q)", label, arg, args, cmd)
+					}
+				case codexFlagTakesValue(name) && hasNext:
+					i++
+				}
+			}
+		}
+		assertNoOwnSandboxLeak("WithoutOwnSandbox", stripped)
+		assertNoOwnSandboxLeak("WithoutOwnSandboxTopLevel", top)
+
+		// Positional `--` tail (when `--` is an actual separator, not a flag value)
+		// must be preserved verbatim by WithoutOwnSandbox and WithoutOwnSandboxTopLevel.
+		findDoubleDashTail := func(args []string) ([]string, bool) {
+			for i := 1; i < len(args); i++ {
+				if args[i] == "--" {
+					return args[i:], true
+				}
+				name, _, hasEq := strings.Cut(args[i], "=")
+				if !hasEq && codexFlagTakesValue(name) && i+1 < len(args) && args[i+1] != "--" {
+					i++
+				}
+			}
+			return nil, false
+		}
+		if wantTail, hasTail := findDoubleDashTail(cmd); hasTail {
+			if gotTail, ok := findDoubleDashTail(stripped); !ok || !slices.Equal(gotTail, wantTail) {
+				t.Fatalf("WithoutOwnSandbox lost `--` tail: got %q, want %q (cmd=%q)", gotTail, wantTail, cmd)
+			}
+			if gotTail, ok := findDoubleDashTail(top); !ok || !slices.Equal(gotTail, wantTail) {
+				t.Fatalf("WithoutOwnSandboxTopLevel lost `--` tail: got %q, want %q (cmd=%q)", gotTail, wantTail, cmd)
+			}
+		}
+
+		// No user flag or prompt loss across WithoutOwnSandbox / WithoutOwnSandboxTopLevel.
+		splitStripped := SplitRemoteLaunch(stripped)
+		splitTop := SplitRemoteLaunch(top)
+		if splitStripped.SkipRemote != split.SkipRemote {
+			t.Fatalf("WithoutOwnSandbox changed SkipRemote %v -> %v for %q", split.SkipRemote, splitStripped.SkipRemote, cmd)
+		}
+		if splitTop.SkipRemote != split.SkipRemote {
+			t.Fatalf("WithoutOwnSandboxTopLevel changed SkipRemote %v -> %v for %q", split.SkipRemote, splitTop.SkipRemote, cmd)
+		}
+		if !split.SkipRemote {
+			for _, check := range []struct {
+				label string
+				got   RemoteLaunchSplit
+			}{
+				{"WithoutOwnSandbox", splitStripped},
+				{"WithoutOwnSandboxTopLevel", splitTop},
+			} {
+				if check.got.Model != split.Model ||
+					check.got.Cwd != split.Cwd ||
+					check.got.ServiceTier != split.ServiceTier ||
+					check.got.ApprovalPolicy != split.ApprovalPolicy ||
+					check.got.ResumeID != split.ResumeID ||
+					check.got.HasPrompt != split.HasPrompt ||
+					check.got.Prompt != split.Prompt {
+					t.Fatalf("%s altered launch metadata for %q:\n  got:  %+v\n  want: %+v",
+						check.label, cmd, check.got, split)
+				}
+			}
 		}
 	})
 }

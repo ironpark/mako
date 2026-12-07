@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("{\"hook_event_name\":\"SubagentStart\",\"parentConversationId\":\"p1\",\"subagentId\":\"s1\"}")
+string("   \t\n  ")
+[]byte("{\"meta\":{\"nested\":[1,2,{\"a\":\"b\"}]},\"type\":\"USER_INPUT\",\"blob\":\"")
+bool(true)

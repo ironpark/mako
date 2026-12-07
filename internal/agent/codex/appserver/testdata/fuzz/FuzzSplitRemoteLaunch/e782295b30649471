@@ -1,0 +1,2 @@
+go test fuzz v1
+string("\x00--add-dir\x00\xf2\x96砋\xd7J\x8e")

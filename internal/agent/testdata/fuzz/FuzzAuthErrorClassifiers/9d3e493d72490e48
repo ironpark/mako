@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("{\"aaaaa\":{}}")
+string("t\xab0")
+[]byte("0")

@@ -1,0 +1,6 @@
+go test fuzz v1
+string("shell_exec")
+[]byte("{\"Command\":\"git status\"}")
+string("Bash")
+string("git *")
+byte(0x02)

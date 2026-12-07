@@ -1,0 +1,6 @@
+go test fuzz v1
+string("edit_file")
+[]byte("{\"File\":\"0000\"}")
+string("Edit")
+string("*.\xbf\xbf\xbf0")
+byte('\a')

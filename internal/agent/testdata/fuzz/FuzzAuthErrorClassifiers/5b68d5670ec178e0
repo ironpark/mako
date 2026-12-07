@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("0")
+string("!")
+[]byte("!\xf400\xdd  \xa7\xa7\xa7\xa7\xa7\xa70A00000A00")

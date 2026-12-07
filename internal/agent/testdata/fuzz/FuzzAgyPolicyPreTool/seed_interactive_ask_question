@@ -1,0 +1,6 @@
+go test fuzz v1
+string("ask_question")
+[]byte("{\"questions\":[{\"question\":\"Ship?\",\"options\":[\"Yes\",\"No\"]}]}")
+string("*")
+string("*")
+byte(0x0f)
