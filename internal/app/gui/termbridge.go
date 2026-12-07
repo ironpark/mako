@@ -42,10 +42,6 @@ func dialTerm(ctx context.Context, c *client.Client, info *protocol.SessionInfo,
 	return termview.Dial(ctx, c, info, goos, tapIf, wake, titleChanged)
 }
 
-func newTermConn(id string, link sessionLink, cols, rows uint16, wake func(), titleChanged ...func()) (*termConn, error) {
-	return termview.New(id, link, cols, rows, wake, titleChanged...)
-}
-
 func newTerminalView(conn *termConn, prefsFn func() prefs, autoFocus bool) *terminalView {
 	return termview.NewView(conn, func() termview.Style { return termStyleOf(prefsFn()) }, autoFocus)
 }

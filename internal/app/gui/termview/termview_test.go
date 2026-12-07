@@ -65,7 +65,19 @@ func (f *fakeLink) Colors(c *protocol.TerminalColors) error {
 
 func (f *fakeLink) Close() error { return nil }
 
+// flushed waits until what the terminals on f queued has reached it: their
+// sends go on a goroutine of their own.
+func (f *fakeLink) flushed() {
+	liveTerms.Range(func(k, _ any) bool {
+		if c := k.(*Conn); c.att == SessionLink(f) {
+			c.Flush()
+		}
+		return true
+	})
+}
+
 func (f *fakeLink) typed() string {
+	f.flushed()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	s := f.input.String()
@@ -181,6 +193,7 @@ func TestPasteIsBracketedWhenAsked(t *testing.T) {
 func TestResizeFollowsTheWidget(t *testing.T) {
 	link, _, p := newTestTerminal(t)
 	p.Frame()
+	link.flushed()
 	link.mu.Lock()
 	defer link.mu.Unlock()
 	if len(link.resizes) == 0 {

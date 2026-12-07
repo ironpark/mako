@@ -47,6 +47,7 @@ func TestTheDaemonIsToldTheTerminalsColours(t *testing.T) {
 	link, _, p := newTestTerminal(t)
 	p.Frame()
 	p.Frame()
+	link.flushed()
 	link.mu.Lock()
 	defer link.mu.Unlock()
 	if len(link.colors) != 1 {
