@@ -1739,7 +1739,7 @@ func collectDeclaratorIdents(toks []spec.JSToken, startIdx int) []string {
 							goto typeDone
 						}
 					}
-				} else if depth == 0 && angleDepth == 0 && t.NewlineBefore && i > 0 && !spec.ContinuesExpr(toks[i-1], t) {
+				} else if depth == 0 && angleDepth == 0 && t.NewlineBefore && i > 0 && !spec.ContinuesExpr(toks, i) {
 					goto typeDone
 				}
 				i++
@@ -1768,7 +1768,7 @@ func collectDeclaratorIdents(toks []spec.JSToken, startIdx int) []string {
 						}
 					}
 				}
-				if depth == 0 && i > 0 && t.NewlineBefore && !spec.ContinuesExpr(toks[i-1], t) {
+				if depth == 0 && i > 0 && t.NewlineBefore && !spec.ContinuesExpr(toks, i) {
 					goto initDone
 				}
 				i++
@@ -1896,7 +1896,7 @@ func (s *jsContainerStack) beforeToken(toks []spec.JSToken, i int) {
 	t := toks[i]
 	top := &s.frames[len(s.frames)-1]
 	if top.openTok == "{" && top.braceKind == spec.BraceClass &&
-		t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !spec.ContinuesExpr(toks[i-1], t) {
+		t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !spec.ContinuesExpr(toks, i) {
 		top.inFieldInit = false
 		top.afterTypeColon = false
 	}
@@ -2195,23 +2195,7 @@ func isStatementStart(toks []spec.JSToken, i int, lastParenWasControl bool) bool
 		case "]":
 			return toks[i].NewlineBefore
 		case "++", "--":
-			if !toks[i].NewlineBefore {
-				return false
-			}
-			// Only postfix `expr++` / `expr--` can end a statement via ASI; prefix
-			// `a = ++\nx` continues into its operand `x`.
-			if i < 2 || toks[i-1].NewlineBefore {
-				return false
-			}
-			prev2 := toks[i-2]
-			switch prev2.Kind {
-			case spec.JSTokIdent:
-				return !nonStmtStartKeywords[prev2.Text]
-			case spec.JSTokPunct:
-				return prev2.Text == ")" || prev2.Text == "]"
-			default:
-				return false
-			}
+			return toks[i].NewlineBefore && spec.IsPostfixUpdate(toks, i-1)
 		default:
 			return false
 		}
@@ -2243,7 +2227,7 @@ func assignRHSClean(toks []spec.JSToken, braces []spec.BraceKind, eqIdx int, id 
 			if t.Kind == spec.JSTokPunct && t.Text == "," {
 				return false
 			}
-			if k > eqIdx+1 && t.NewlineBefore && !spec.ContinuesExpr(toks[k-1], t) {
+			if k > eqIdx+1 && t.NewlineBefore && !spec.ContinuesExpr(toks, k) {
 				return true
 			}
 		}

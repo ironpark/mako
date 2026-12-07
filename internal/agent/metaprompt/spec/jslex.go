@@ -118,18 +118,59 @@ func IsAssignOp(s string) bool {
 	}
 }
 
-// ContinuesExpr reports whether a newline between prev and curr does not trigger
-// automatic semicolon insertion (ASI) and instead continues the same expression.
-func ContinuesExpr(prev, curr JSToken) bool {
+// IsPostfixUpdate reports whether toks[opIdx] (`++` or `--`) is a postfix
+// update operator attached to a preceding primary/member expression on the same
+// line, rather than a prefix update operator continuing into the following
+// operand.
+func IsPostfixUpdate(toks []JSToken, opIdx int) bool {
+	if opIdx <= 0 || opIdx >= len(toks) || toks[opIdx].NewlineBefore {
+		return false
+	}
+	if toks[opIdx].Kind != JSTokPunct || (toks[opIdx].Text != "++" && toks[opIdx].Text != "--") {
+		return false
+	}
+	prev := toks[opIdx-1]
+	switch prev.Kind {
+	case JSTokIdent:
+		if opIdx >= 2 && isDotPunct(toks[opIdx-2]) {
+			return true
+		}
+		return !nonStmtStartKeywords[prev.Text] && prev.Text != "break" && prev.Text != "continue"
+	case JSTokPunct:
+		return prev.Text == ")" || prev.Text == "]"
+	default:
+		return false
+	}
+}
+
+// ContinuesExpr reports whether a newline before toks[currIdx] does not trigger
+// automatic semicolon insertion (ASI) in an expression context and instead
+// continues the expression from toks[currIdx-1].
+func ContinuesExpr(toks []JSToken, currIdx int) bool {
+	if currIdx <= 0 || currIdx >= len(toks) {
+		return false
+	}
+	prev, curr := toks[currIdx-1], toks[currIdx]
 	if prev.Kind == JSTokPunct {
 		switch prev.Text {
-		case ";", ")", "]", "}", "++", "--":
+		case ";", ")", "]", "}":
+		case "++", "--":
+			if !IsPostfixUpdate(toks, currIdx-1) {
+				return true
+			}
 		default:
 			return true
 		}
 	}
-	if prev.Kind == JSTokIdent && nonStmtStartKeywords[prev.Text] {
-		return true
+	if prev.Kind == JSTokIdent && !(currIdx >= 2 && isDotPunct(toks[currIdx-2])) {
+		switch prev.Text {
+		case "return", "throw", "break", "continue", "yield":
+			return false
+		default:
+			if nonStmtStartKeywords[prev.Text] {
+				return true
+			}
+		}
 	}
 	if curr.Kind == JSTokPunct {
 		if IsAssignOp(curr.Text) {
@@ -143,19 +184,19 @@ func ContinuesExpr(prev, curr JSToken) bool {
 	if curr.Kind == JSTokLiteral && strings.HasPrefix(curr.Text, "`") {
 		switch prev.Kind {
 		case JSTokIdent:
-			switch prev.Text {
-			case "return", "throw", "break", "continue", "yield":
-			default:
-				return true
+			if currIdx < 2 || !isDotPunct(toks[currIdx-2]) {
+				switch prev.Text {
+				case "return", "throw", "break", "continue", "yield":
+					return false
+				}
 			}
+			return true
 		case JSTokPunct:
-			if prev.Text == ")" || prev.Text == "]" {
+			if prev.Text == ")" || prev.Text == "]" || prev.Text == "}" {
 				return true
 			}
 		case JSTokLiteral:
-			if strings.HasSuffix(prev.Text, "`") {
-				return true
-			}
+			return true
 		}
 	}
 	if curr.Kind == JSTokIdent && (curr.Text == "in" || curr.Text == "instanceof") {
@@ -988,7 +1029,7 @@ func classifyBracesMode(toks []JSToken, exprContext bool) []BraceKind {
 					top.afterColon = false
 				}
 			} else if top.openTok == "{" && top.braceKind == BraceClass {
-				if t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !ContinuesExpr(toks[i-1], t) {
+				if t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !ContinuesExpr(toks, i) {
 					top.inFieldInit = false
 					top.afterTypeColon = false
 				}
@@ -1957,7 +1998,7 @@ func collectDeclaratorNames(toks []JSToken, startIdx int) []string {
 						}
 					}
 				}
-				if depth == 0 && i > 0 && t.NewlineBefore && !ContinuesExpr(toks[i-1], t) {
+				if depth == 0 && i > 0 && t.NewlineBefore && !ContinuesExpr(toks, i) {
 					goto initDone
 				}
 				i++
@@ -2148,7 +2189,7 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 					top.afterColon = false
 				}
 			} else if top.openTok == "{" && top.braceKind == BraceClass {
-				if t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !ContinuesExpr(toks[i-1], t) {
+				if t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !ContinuesExpr(toks, i) {
 					top.inFieldInit = false
 					top.afterTypeColon = false
 				}

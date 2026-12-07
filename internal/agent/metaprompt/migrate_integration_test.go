@@ -360,6 +360,17 @@ args:
 				"{{globalThis.x}}|{{a}}|{{t}}\n",
 			wantOut: "2|2|2",
 		},
+		{
+			name:     "postfix update on keyword property across newline triggers ASI and migrates cleanly",
+			callArgs: "",
+			v1: "```js run\n" +
+				"const obj = { default: 5 };\n" +
+				"obj.default++\n" +
+				"globalThis.x = obj.default;\n" +
+				"```\n" +
+				"{{globalThis.x}}\n",
+			wantOut: "6",
+		},
 	}
 
 	for _, tc := range migratedCases {
@@ -541,6 +552,41 @@ args:
 			name:     "class field multiline logical assignment &&= globalThis() disqualifies migration",
 			v1:       "```js run\nlet f = false;\nclass C {\n  static a = f\n    &&= globalThis()\n}\nglobalThis.x = 1;\n```\n{{globalThis.x}}\n",
 			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "RHS prefix increment across newline before typeof x avoids self-TDZ",
+			v1:       "```js run\nlet a = 0;\nglobalThis.x = ++\n  a + typeof x;\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = ++`,
+		},
+		{
+			name:     "declarator list prefix increment across newline detects shadowed x",
+			v1:       "```js run\nlet b = 0;\nglobalThis.x = 1;\nlet out = 0;\n{\n  const a = ++\n    b, x = 2;\n  out = globalThis.x * 10 + x;\n}\n```\n{{out}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "class field prefix increment across newline before ternary arrow calling globalThis",
+			v1:       "```js run\nlet a = 0;\nconst g = () => ({});\nglobalThis.x = 1;\nclass C {\n  static f = ++\n    a ? g() : () => { globalThis() }\n}\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "RHS function expression tagged template across newline avoids self-TDZ",
+			v1:       "```js run\nglobalThis.x = function() { return \"tagged:\" + arguments[1]; }\n  `${typeof x}`;\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = function()`,
+		},
+		{
+			name:     "class field function expression tagged template across newline before ternary arrow calling globalThis",
+			v1:       "```js run\nconst f = () => ({});\nglobalThis.x = 1;\nclass C {\n  static a = function() { return false; }\n    `t` ? f() : () => { globalThis() }\n}\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "declarator list function expression tagged template across newline detects shadowed x",
+			v1:       "```js run\nglobalThis.x = 1;\nlet out = 0;\n{\n  const f = function() { return 1; }\n    `a`, x = 2;\n  out = globalThis.x * 10 + x;\n}\n```\n{{out}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "RHS dead-branch literal tagged template across newline avoids self-TDZ",
+			v1:       "```js run\nglobalThis.x = false ? 1\n  `t` : typeof x;\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = false ? 1`,
 		},
 	}
 
