@@ -214,9 +214,7 @@ func (m *model) setThemeColor(theme string, c skin.Color, v color.RGBA) {
 	themes = maps.Clone(themes)
 	themes[theme] = p
 	m.Themes.Set(themes)
-	if err := saveTheme(theme, p); err != nil {
-		m.toaster.Push(ui.Toast(T("Could not save the theme"), err.Error()).Destructive())
-	}
+	m.writeTheme(theme, p)
 }
 
 // duplicateTheme makes a theme of the user's from the one in use, and
@@ -226,10 +224,7 @@ func (m *model) duplicateTheme() {
 	p := skin.Pick(ggui.Peek(m.Prefs).Theme, ggui.Peek(ggui.SystemDark()), themes)
 	name := skin.NewName(themes)
 	p.Name = name
-	if err := saveTheme(name, p); err != nil {
-		m.toaster.Push(ui.Toast(T("Could not save the theme"), err.Error()).Destructive())
-		return
-	}
+	m.writeTheme(name, p)
 	themes = maps.Clone(themes)
 	themes[name] = p
 	m.Themes.Set(themes)
@@ -243,12 +238,10 @@ func (m *model) deleteTheme() {
 	if skin.IsBuiltin(name) {
 		return
 	}
-	if err := removeTheme(name); err != nil && !os.IsNotExist(err) {
-		m.toaster.Push(ui.Toast(T("Could not delete the theme"), err.Error()).Destructive())
-		return
-	}
-	m.Prefs.Update(func(pr prefs) prefs { pr.Theme = "system"; return pr })
-	m.reloadThemes()
+	m.deleteThemeFile(name, func() {
+		m.Prefs.Update(func(pr prefs) prefs { pr.Theme = "system"; return pr })
+		m.reloadThemes()
+	})
 }
 
 // openFolder shows the folder dir names in the desktop's file manager,
