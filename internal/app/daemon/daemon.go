@@ -395,6 +395,14 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	} else {
 		d.coreBinary, d.hookBinary, d.coreBuildHash = dst, dst, hash
+		// Agents keep the helper's path in their own files (hook commands,
+		// agy's shared mcp_config.json): name the build-independent link
+		// so those files read the same after an update.
+		if stable, err := core.LinkStable(dst); err == nil {
+			d.hookBinary = stable
+		} else {
+			d.log.Warn("core: no stable helper link; agents name this build", "err", err)
+		}
 	}
 
 	// Stage 2. Load all state consumed by session activation.

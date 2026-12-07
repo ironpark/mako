@@ -471,6 +471,65 @@ func TestApplyMCPConfigDiffUserProtectionBoundedIOAnd0600(t *testing.T) {
 	}
 }
 
+// Versions before the stable core link named the staged build in agy's
+// mcp_config.json and kept no lease of it; after an update that entry must be
+// taken back as Mako's rather than refused as the user's.
+func TestApplyMCPConfigDiffAdoptsStaleStagedCoreEntry(t *testing.T) {
+	a := New()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mcp_config.json")
+	bin := filepath.Join(dir, "run", "cores", "bin")
+	sock := filepath.Join(dir, "run", "agents.sock")
+	entry := func(command string, args ...string) map[string]json.RawMessage {
+		t.Helper()
+		e, _, err := a.FormatMCPServers(nil, []agent.Server{{ID: "mako", Command: command, Args: args}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return e
+	}
+	seed := func(command string, args ...string) {
+		t.Helper()
+		doc, _ := json.Marshal(map[string]any{"mcpServers": entry(command, args...)})
+		if err := os.WriteFile(path, doc, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := entry(filepath.Join(bin, "mako-core"), "agent-mcp", sock)
+
+	seed(filepath.Join(bin, "mako-core-ff8f09f759ab"), "agent-mcp", sock)
+	owned, err := a.ApplyMCPConfigDiff(path, want, nil, nil)
+	if err != nil {
+		t.Fatalf("stale staged-core entry refused: %v", err)
+	}
+	if owned["mako"] == "" {
+		t.Fatalf("adopted entry not owned, so release would leave it: %+v", owned)
+	}
+	var doc struct{ MCPServers map[string]json.RawMessage }
+	raw, _ := os.ReadFile(path)
+	if err := json.Unmarshal(raw, &doc); err != nil || hashCompactJSON(doc.MCPServers["mako"]) != hashCompactJSON(want["mako"]) {
+		t.Fatalf("entry not replaced: %s", raw)
+	}
+	if _, err := a.ApplyMCPConfigDiff(path, nil, nil, owned); err != nil {
+		t.Fatal(err)
+	}
+	if raw, _ := os.ReadFile(path); bytes.Contains(raw, []byte(`"mako"`)) {
+		t.Fatalf("release left the adopted entry: %s", raw)
+	}
+
+	// What only looks like Mako's stays the user's.
+	for name, args := range map[string][]any{
+		"another directory": {filepath.Join(dir, "bin", "mako-core-ff8f09f759ab"), []string{"agent-mcp", sock}},
+		"other arguments":   {filepath.Join(bin, "mako-core-ff8f09f759ab"), []string{"agent-mcp", filepath.Join(dir, "other.sock")}},
+		"not a staged core": {filepath.Join(bin, "gh"), []string{"agent-mcp", sock}},
+	} {
+		seed(args[0].(string), args[1].([]string)...)
+		if _, err := a.ApplyMCPConfigDiff(path, want, nil, nil); err == nil {
+			t.Errorf("%s: user entry overwritten", name)
+		}
+	}
+}
+
 func FuzzCleanFileURI(f *testing.F) {
 	f.Add("file:///workspace/.env")
 	f.Add("FILE://LOCALHOST/workspace/a%20b.txt")

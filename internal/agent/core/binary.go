@@ -10,9 +10,18 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 )
 
 const coreBinEnv = "MAKO_CORE_BIN"
+
+// stagedPrefix names a staged build: stagedPrefix+buildHash+exeExt().
+// StableName, without the dash, names the link to the current one.
+const stagedPrefix = "mako-core-"
+
+// StableName is the base name of the build-independent link LinkStable keeps
+// beside the staged builds.
+func StableName() string { return "mako-core" + exeExt() }
 
 // BinarySearch is how far PrepareBinary looks for the mako-core executable.
 type BinarySearch int
@@ -63,7 +72,7 @@ func PrepareBinary(runDir string, search BinarySearch) (binPath, buildHash strin
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		return "", "", err
 	}
-	dst := filepath.Join(binDir, "mako-core-"+buildHash+exeExt())
+	dst := filepath.Join(binDir, stagedPrefix+buildHash+exeExt())
 
 	if existing, err := os.Stat(dst); err == nil && existing.Mode().IsRegular() && existing.Size() == st.Size() {
 		return dst, buildHash, nil
@@ -73,6 +82,63 @@ func PrepareBinary(runDir string, search BinarySearch) (binPath, buildHash strin
 		return "", "", err
 	}
 	return dst, buildHash, nil
+}
+
+// LinkStable points StableName, beside the staged build binPath, at it and
+// returns the link's path. Paths written into files other programs keep (an
+// agent's hook commands, a shared MCP configuration) name the link rather
+// than the build, so they read the same across updates; processes that must
+// stay on one build (session cores) keep binPath. The link is relative and
+// swapped by rename, so a reader sees the old build or the new, never none.
+// Where links cannot be made (Windows without the privilege) it fails, and
+// the caller keeps binPath.
+func LinkStable(binPath string) (string, error) {
+	dir, target := filepath.Split(binPath)
+	stable := filepath.Join(dir, StableName())
+	if cur, err := os.Readlink(stable); err == nil && cur == target {
+		return stable, nil
+	}
+	tmp, err := os.CreateTemp(dir, ".mako-core-link-*")
+	if err != nil {
+		return "", err
+	}
+	tmpPath := tmp.Name()
+	_ = tmp.Close()
+	_ = os.Remove(tmpPath)
+	if err := os.Symlink(target, tmpPath); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmpPath, stable); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", err
+	}
+	return stable, nil
+}
+
+// StagedBuildHash returns the build hash a staged build's path names, or ""
+// when binPath is not a staged build (StableName among them).
+func StagedBuildHash(binPath string) string {
+	base := strings.TrimSuffix(filepath.Base(binPath), ".exe")
+	hash, ok := strings.CutPrefix(base, stagedPrefix)
+	if !ok || len(hash) != 12 {
+		return ""
+	}
+	for _, c := range hash {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return ""
+		}
+	}
+	return hash
+}
+
+// IsStaged reports whether path names a staged build or the StableName link
+// in the directory PrepareBinary stages into.
+func IsStaged(path string) bool {
+	dir, base := filepath.Split(filepath.Clean(path))
+	if filepath.Base(filepath.Clean(dir)) != "bin" || filepath.Base(filepath.Dir(filepath.Clean(dir))) != "cores" {
+		return false
+	}
+	return base == StableName() || StagedBuildHash(base) != ""
 }
 
 func locateBinary(envBin, exeDir string, search BinarySearch) (string, error) {

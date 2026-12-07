@@ -12,6 +12,7 @@ import (
 	"sync"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
@@ -160,6 +161,31 @@ func (a *Agent) WithServers(l *agent.Launch, servers []agent.Server, _, _ string
 	}), nil
 }
 
+// supersedesStagedCore reports whether prev is a stdio entry Mako wrote
+// for another staged build of its own core: its command a staged mako-core
+// in the directory want's command is in, the rest of it as want has it. Such
+// an entry is Mako's whatever its lease says; earlier versions named the
+// build itself and recorded no lease, so without this it read as the user's
+// and blocked every agy launch after an update.
+func supersedesStagedCore(prev, want []byte) bool {
+	var p, w map[string]json.RawMessage
+	if json.Unmarshal(prev, &p) != nil || json.Unmarshal(want, &w) != nil {
+		return false
+	}
+	var pc, wc string
+	if json.Unmarshal(p["command"], &pc) != nil || json.Unmarshal(w["command"], &wc) != nil {
+		return false
+	}
+	if pc == wc || !core.IsStaged(pc) || !core.IsStaged(wc) || filepath.Dir(pc) != filepath.Dir(wc) {
+		return false
+	}
+	delete(p, "command")
+	delete(w, "command")
+	pr, err1 := json.Marshal(p)
+	wr, err2 := json.Marshal(w)
+	return err1 == nil && err2 == nil && hashCompactJSON(pr) == hashCompactJSON(wr)
+}
+
 func hashCompactJSON(raw []byte) string {
 	var v any
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -276,7 +302,7 @@ func applyMCPConfigDiff(path string, upsert map[string]json.RawMessage, ownedHas
 		wantHash := hashCompactJSON(encoded)
 		if prev, exists := mcpServers[id]; exists {
 			prevHash := hashCompactJSON(prev)
-			if ownedHash := ownedHashes[id]; ownedHash != "" && ownedHash == prevHash {
+			if ownedHash := ownedHashes[id]; (ownedHash != "" && ownedHash == prevHash) || supersedesStagedCore(prev, encoded) {
 				owned[id] = wantHash
 			} else if prevHash != wantHash {
 				return nil, fmt.Errorf("cannot configure MCP server %q in %s: conflicts with an existing user-authored entry; rename or remove the user entry or isolate HOME", id, path)
