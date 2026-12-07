@@ -2,6 +2,7 @@ package blockview
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"fmt"
 	"hash/fnv"
@@ -94,6 +95,12 @@ type graphViewState struct {
 	camBounds    graphLayout
 	hasCamBounds bool
 	draggingID   string
+
+	// Background force layout (graph_layout_async.go): layoutGen counts
+	// layout requests, so a worker's result commits only while its own is
+	// the latest; layoutCancel stops the one in flight.
+	layoutGen    uint64
+	layoutCancel context.CancelFunc
 
 	// Selection, focus & double-tap tracking (F1.5, F1.9, F1.10).
 	givenSelected string
@@ -249,10 +256,18 @@ func newGraphCtxPopup(st *graphViewState, windowKey any) *widget.PopupWidget {
 		BindOpen(cs.open)
 }
 
+// close stops what the state runs: a background layout and the animations
+// of the view drawing it. The state stays usable; drawn again, it mounts anew.
 func (s *graphViewState) close() {
 	if s == nil {
 		return
 	}
+	if s.layoutPending() {
+		// Forget the topology the cancelled layout was for, so the state
+		// drawn again lays it out anew instead of keeping the interim.
+		s.sig = 0
+	}
+	s.cancelLayout()
 	if s.dispose != nil {
 		s.dispose()
 	}
@@ -568,46 +583,44 @@ func computeGraphLayout(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraph
 // computeGraphLayoutWithMode computes deterministic coordinates using the requested
 // mode ("force", "hierarchy", "radial") and applies explicit/pinned overrides.
 func computeGraphLayoutWithMode(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, mode string, pinned map[string]ggui.Point, isCards bool) graphLayout {
-	n := len(nodes)
-	pos := make(map[string]ggui.Point, n)
-	if n == 0 {
-		return refreshGraphBounds(graphLayout{pos: pos, cards: isCards})
-	}
-	if n == 1 {
-		id := nodes[0].GetId()
-		pt := ggui.Pt(0, 0)
-		if nodes[0].GetHasPos() {
-			pt = ggui.Pt(nodes[0].GetX(), nodes[0].GetY())
-		}
-		if p, ok := pinned[id]; ok {
-			pt = p
-		}
-		pos[id] = pt
-		return refreshGraphBounds(graphLayout{pos: pos, cards: isCards})
-	}
+	xs, ys := rawGraphLayout(context.Background(), nodes, edges, mode, isCards)
+	return placeGraphLayout(nodes, xs, ys, pinned, isCards)
+}
 
+// rawGraphLayout runs the layout algorithm for mode, returning algorithmic
+// coordinates aligned with nodes. It reads only its arguments, so it may run
+// on a worker; a cancelled ctx ends a force layout early with partial
+// coordinates the caller discards.
+func rawGraphLayout(ctx context.Context, nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, mode string, isCards bool) ([]float64, []float64) {
+	n := len(nodes)
+	if n < 2 {
+		return make([]float64, n), make([]float64, n)
+	}
+	if isCards {
+		return layoutCards(ctx, nodes, edges, mode)
+	}
 	idxByID := make(map[string]int, n)
 	for i, nd := range nodes {
 		idxByID[nd.GetId()] = i
 	}
+	return runGraphLayoutMode(ctx, mode, nodes, edges, idxByID, isCards)
+}
 
-	var xs, ys []float64
-	if isCards {
-		xs, ys = layoutCards(nodes, edges, mode)
-	} else {
-		xs, ys = runGraphLayoutMode(mode, nodes, edges, idxByID, isCards)
+// placeGraphLayout centres algorithmic coordinates xs, ys and applies each
+// node's explicit position, then pinned overrides.
+func placeGraphLayout(nodes []*protocol.UiGraphNode, xs, ys []float64, pinned map[string]ggui.Point, isCards bool) graphLayout {
+	pos := make(map[string]ggui.Point, len(nodes))
+	var cx, cy float64
+	if len(nodes) > 1 {
+		minX, maxX := xs[0], xs[0]
+		minY, maxY := ys[0], ys[0]
+		for i := range nodes {
+			minX, maxX = min(minX, xs[i]), max(maxX, xs[i])
+			minY, maxY = min(minY, ys[i]), max(maxY, ys[i])
+		}
+		cx = (minX + maxX) / 2
+		cy = (minY + maxY) / 2
 	}
-
-	// Center algorithmic coordinates before applying explicit/pinned positions.
-	minX, maxX := xs[0], xs[0]
-	minY, maxY := ys[0], ys[0]
-	for i := range n {
-		minX, maxX = min(minX, xs[i]), max(maxX, xs[i])
-		minY, maxY = min(minY, ys[i]), max(maxY, ys[i])
-	}
-	cx := (minX + maxX) / 2
-	cy := (minY + maxY) / 2
-
 	for i, nd := range nodes {
 		id := nd.GetId()
 		pt := ggui.Pt(xs[i]-cx, ys[i]-cy)
@@ -619,25 +632,34 @@ func computeGraphLayoutWithMode(nodes []*protocol.UiGraphNode, edges []*protocol
 		}
 		pos[id] = pt
 	}
-
 	return refreshGraphBounds(graphLayout{pos: pos, cards: isCards})
 }
 
-func layoutForce(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, idxByID map[string]int, isCards bool) ([]float64, []float64) {
-	n := len(nodes)
-	xs := make([]float64, n)
-	ys := make([]float64, n)
-	groups := make([]string, n)
-
+// forceSeed is where the force layout starts each node: a deterministic
+// golden-angle spiral jittered by the node's id.
+func forceSeed(nodes []*protocol.UiGraphNode) ([]float64, []float64) {
+	xs := make([]float64, len(nodes))
+	ys := make([]float64, len(nodes))
 	const goldenAngle = 2.399963229728653
 	for i, nd := range nodes {
-		id := nd.GetId()
-		groups[i] = nd.GetGroup()
-		h := hashString64(id)
+		h := hashString64(nd.GetId())
 		angle := float64(h%3600)*math.Pi/1800.0 + float64(i)*goldenAngle*0.05
 		rad := 1.0 + math.Sqrt(float64(i+1))*0.85 + float64((h>>16)%100)/250.0
 		xs[i] = math.Cos(angle) * rad
 		ys[i] = math.Sin(angle) * rad
+	}
+	return xs, ys
+}
+
+// layoutForce runs a deterministic force-directed layout: O(n²) per
+// iteration, so it is what graphViewState.requestLayout moves off the UI
+// goroutine. ctx is checked once per iteration.
+func layoutForce(ctx context.Context, nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, idxByID map[string]int, isCards bool) ([]float64, []float64) {
+	n := len(nodes)
+	xs, ys := forceSeed(nodes)
+	groups := make([]string, n)
+	for i, nd := range nodes {
+		groups[i] = nd.GetGroup()
 	}
 
 	type edgeIdx struct{ a, b int }
@@ -665,6 +687,9 @@ func layoutForce(nodes []*protocol.UiGraphNode, edges []*protocol.UiGraphEdge, i
 	dy := make([]float64, n)
 
 	for iter := range iterations {
+		if ctx.Err() != nil {
+			return xs, ys
+		}
 		for i := range n {
 			dx[i], dy[i] = 0, 0
 		}
@@ -1053,18 +1078,7 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		for _, nd := range nodes {
 			st.givenHasPos[nd.GetId()] = nd.GetHasPos()
 		}
-		st.layout = computeGraphLayoutWithMode(nodes, edges, st.layoutMode, st.pinnedPos, isCards)
-		if !preserveCamBounds {
-			st.setCamBounds(st.layout, false)
-		}
-		if st.layoutTarget != nil {
-			posCopy := maps.Clone(st.layout.pos)
-			st.layoutTarget.Set(posCopy)
-			if !st.tweenInit && st.layoutTween != nil {
-				st.layoutTween.Jump(posCopy)
-			}
-			st.tweenInit = true
-		}
+		st.requestLayout(nodes, edges, st.layoutMode, isCards, preserveCamBounds, false)
 	}
 
 	// Track selection changes coming from plugin re-render for auto camera focus.
@@ -1182,13 +1196,9 @@ func (v *treeView) graphNode(n *protocol.UiNode) ggui.Widget {
 		st.layoutMode = mode
 		st.sig = graphSignatureWithMode(nodes, edges, mode, isCards)
 		st.structSig = graphStructSignatureWithMode(nodes, edges, mode, isCards)
-		st.layout = computeGraphLayoutWithMode(nodes, edges, mode, st.pinnedPos, isCards)
 		// Tween the camera bounds with the node positions so nodes that are
 		// still travelling from the old layout stay on screen.
-		st.setCamBounds(st.layout, true)
-		if st.layoutTarget != nil {
-			st.layoutTarget.Set(maps.Clone(st.layout.pos))
-		}
+		st.requestLayout(nodes, edges, mode, isCards, false, true)
 		st.syncOut()
 		bump()
 	}
@@ -1379,6 +1389,10 @@ func (g *pluginGraphCanvas) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 	g.Sync()
 	if g.tick != nil {
 		_ = g.tick.Get()
+	}
+	if g.state.layoutTarget != nil {
+		// A background layout lands here: lay the canvas out again on it.
+		_ = g.state.layoutTarget.Get()
 	}
 	g.env = env
 	g.reduced = env.ReducedMotion()

@@ -124,10 +124,33 @@ type blockCacheKey struct {
 	instance string
 }
 
+// blockCacheCap bounds the idle entries m.plugins.blockCache keeps. Entries a
+// live view has pinned are never evicted, so the cache holds at most this
+// many entries plus the ones on screen.
+const blockCacheCap = 64
+
+// cachedBlockState is what a (block, scope, instance) keeps across remounts
+// and scope switches: its last feed and its own form. Each entry owns a
+// distinct form; a view switching scope swaps to the other entry's form by
+// reference, so no two scopes ever share fields, locals or widget state.
 type cachedBlockState struct {
 	feed blockFeed
 	form *blockForm
+	key  blockCacheKey
+	// pins counts the live views drawing this entry's form. A pinned entry
+	// is never evicted; dropping it forgets its feed at once and removes it
+	// when the last pin is released.
+	pins int
+	// dropped marks a pinned entry to remove on its last release.
+	dropped bool
+	// used is the entry's least-recently-used stamp.
+	used uint64
 }
+
+// blockCacheClock stamps cache entries in use order across all models.
+var blockCacheClock atomic.Uint64
+
+func (c *cachedBlockState) touch() { c.used = blockCacheClock.Add(1) }
 
 func (m *model) cachedBlock(name, scope string) *cachedBlockState {
 	return m.cachedBlockInstance(name, scope, "")
@@ -137,24 +160,137 @@ func (m *model) cachedBlockInstance(name, scope, instance string) *cachedBlockSt
 	if m == nil || m.plugins == nil || name == "" {
 		return nil
 	}
-	return m.plugins.blockCache[blockCacheKey{block: name, scope: scope, instance: instance}]
+	c := m.plugins.blockCache[blockCacheKey{block: name, scope: scope, instance: instance}]
+	if c != nil {
+		c.touch()
+	}
+	return c
 }
 
 func (m *model) saveCachedBlock(name, scope string, feed blockFeed, form *blockForm) {
 	m.saveCachedBlockInstance(name, scope, "", feed, form)
 }
 
+// saveCachedBlockInstance records feed and form for (name, scope, instance),
+// evicting the least recently used idle entries beyond blockCacheCap.
 func (m *model) saveCachedBlockInstance(name, scope, instance string, feed blockFeed, form *blockForm) {
 	if m == nil || m.plugins == nil || name == "" {
 		return
 	}
+	k := blockCacheKey{block: name, scope: scope, instance: instance}
+	if c := m.plugins.blockCache[k]; c != nil {
+		c.feed = feed
+		c.dropped = false
+		c.touch()
+		if c.form != form {
+			old := c.form
+			c.form = form
+			m.closeUnownedBlockForm(old)
+		}
+		return
+	}
+	m.insertCachedBlock(k, &cachedBlockState{feed: feed, form: form})
+}
+
+// acquireCachedBlock returns the entry for (name, scope), creating it with a
+// fresh form of its own, and pins it for a live view until releaseCachedBlock.
+func (m *model) acquireCachedBlock(name, scope string) *cachedBlockState {
+	k := blockCacheKey{block: name, scope: scope}
+	c := m.plugins.blockCache[k]
+	if c == nil {
+		c = &cachedBlockState{feed: blockFeed{Scope: scope}, form: newBlockForm()}
+		m.insertCachedBlock(k, c)
+	} else if c.form == nil {
+		c.form = newBlockForm()
+	}
+	c.pins++
+	c.touch()
+	return c
+}
+
+// keepFeed records feed as the last a live view had for its pinned entry c.
+// A feed coming after a drop (the block back after it was gone) keeps the
+// entry cached after all.
+func (c *cachedBlockState) keepFeed(feed blockFeed) {
+	c.feed = feed
+	c.dropped = false
+	c.touch()
+}
+
+// releaseCachedBlock unpins c. The entry stays cached, now evictable (the
+// next insertion trims the cache back to its bound), unless it was dropped
+// while pinned: then the last release removes it and closes its form.
+func (m *model) releaseCachedBlock(c *cachedBlockState) {
+	if c == nil || c.pins == 0 {
+		return
+	}
+	c.pins--
+	if c.pins == 0 && c.dropped && m.plugins.blockCache[c.key] == c {
+		delete(m.plugins.blockCache, c.key)
+		m.closeUnownedBlockForm(c.form)
+	}
+}
+
+func (m *model) insertCachedBlock(k blockCacheKey, c *cachedBlockState) {
 	if m.plugins.blockCache == nil {
 		m.plugins.blockCache = map[blockCacheKey]*cachedBlockState{}
 	}
-	m.plugins.blockCache[blockCacheKey{block: name, scope: scope, instance: instance}] = &cachedBlockState{
-		feed: feed,
-		form: form,
+	c.key = k
+	c.touch()
+	m.plugins.blockCache[k] = c
+	m.trimBlockCache(k)
+}
+
+// trimBlockCache evicts the least recently used unpinned entries, never keep,
+// until the cache is back within blockCacheCap, closing each evicted form.
+func (m *model) trimBlockCache(keep blockCacheKey) {
+	cache := m.plugins.blockCache
+	for len(cache) > blockCacheCap {
+		var victim blockCacheKey
+		var oldest *cachedBlockState
+		for k, c := range cache {
+			if k == keep || c.pins > 0 {
+				continue
+			}
+			if oldest == nil || c.used < oldest.used {
+				victim, oldest = k, c
+			}
+		}
+		if oldest == nil {
+			return // everything else is on screen
+		}
+		delete(cache, victim)
+		m.closeUnownedBlockForm(oldest.form)
 	}
+}
+
+// dropCachedBlock removes the entry under k and closes its form. A pinned
+// entry is in use: it forgets its feed now and goes when its view does.
+func (m *model) dropCachedBlock(k blockCacheKey) {
+	c := m.plugins.blockCache[k]
+	if c == nil {
+		return
+	}
+	if c.pins > 0 {
+		c.feed = blockFeed{Scope: k.scope}
+		c.dropped = true
+		return
+	}
+	delete(m.plugins.blockCache, k)
+	m.closeUnownedBlockForm(c.form)
+}
+
+// closeUnownedBlockForm closes f unless another cache entry still owns it.
+func (m *model) closeUnownedBlockForm(f *blockForm) {
+	if f == nil {
+		return
+	}
+	for _, c := range m.plugins.blockCache {
+		if c.form == f {
+			return
+		}
+	}
+	f.close()
 }
 
 func (m *model) deleteCachedBlock(name, scope string) {
@@ -165,7 +301,7 @@ func (m *model) deleteCachedBlockInstance(name, scope, instance string) {
 	if m == nil || m.plugins == nil || name == "" {
 		return
 	}
-	delete(m.plugins.blockCache, blockCacheKey{block: name, scope: scope, instance: instance})
+	m.dropCachedBlock(blockCacheKey{block: name, scope: scope, instance: instance})
 }
 
 func (m *model) evictCachedBlock(name string) {
@@ -174,7 +310,7 @@ func (m *model) evictCachedBlock(name string) {
 	}
 	for k := range m.plugins.blockCache {
 		if k.block == name {
-			delete(m.plugins.blockCache, k)
+			m.dropCachedBlock(k)
 		}
 	}
 	if name == gitTab {
@@ -593,17 +729,21 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		}
 		return m.resolveActiveScopeIn(at.SpaceWindow, blockScope)
 	})
+	// Each scope has a cache entry with a form of its own. The view draws
+	// the entry of the scope it shows and, switching scope, swaps to the
+	// other entry by reference: the scope left keeps its form untouched.
 	initScope := ggui.Untrack(resolved.Get)
-	var initFeed blockFeed
-	var form *blockForm
-	if cached := m.cachedBlock(name, initScope); cached != nil && cached.form != nil {
-		initFeed = cached.feed
-		form = cached.form
-	} else {
-		initFeed = blockFeed{Scope: initScope}
-		form = newBlockForm()
-		m.saveCachedBlock(name, initScope, initFeed, form)
+	initEntry := m.cachedBlock(name, initScope)
+	if initEntry == nil || initEntry.form == nil {
+		m.saveCachedBlock(name, initScope, blockFeed{Scope: initScope}, newBlockForm())
+		initEntry = m.cachedBlock(name, initScope)
 	}
+	initFeed := initEntry.feed
+	if initFeed.Scope != initScope {
+		initFeed = blockFeed{Scope: initScope}
+	}
+	entry := ggui.State(initEntry)
+	formOf := func() *blockForm { return entry.Get().form }
 	feed := ggui.State(initFeed)
 	solo := ggui.State(at.Solo)
 
@@ -638,30 +778,25 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 			isSolo := solo.Get()
 			params := viewerParams.Get()
 			gen := blockTreeGen.Add(1)
+			cached := m.acquireCachedBlock(name, scopeKey)
+			entry.Set(cached)
 			if ggui.Peek(feed).Scope != scopeKey {
-				if cached := m.cachedBlock(name, scopeKey); cached != nil && cached.feed.Scope == scopeKey {
+				if cached.feed.Scope == scopeKey {
 					feed.Set(cached.feed)
-					form.reset()
-					if cached.form != nil && cached.form != form {
-						form.copyFrom(cached.form)
-					}
-					m.saveCachedBlock(name, scopeKey, cached.feed, form)
 				} else {
-					next := blockFeed{Scope: scopeKey}
-					feed.Set(next)
-					form.reset()
-					m.saveCachedBlock(name, scopeKey, next, form)
+					feed.Set(blockFeed{Scope: scopeKey})
 				}
 			}
+			release := func() { m.releaseCachedBlock(cached) }
 			if isScoped(blockScope) && scopeKey == "" {
 				clearBlockTree(m, name, scopeKey, 0)
-				return nil // empty-scope: do not open a stream
+				return release // empty-scope: do not open a stream
 			}
 			if cur := ggui.Peek(feed); cur.Scope == scopeKey && cur.Update != nil && cur.Update.GetTree() != nil {
 				recordBlockTree(m, name, scopeKey, cur.Update.GetTree(), gen)
 			}
 			if m.post == nil && watchBlockFunc == nil && watchBlockRequestFunc == nil {
-				return nil // not started, as under a test without a watch hook
+				return release // not started, as under a test without a watch hook
 			}
 			post := m.post
 			if post == nil {
@@ -682,20 +817,21 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 					if u.GetGone() {
 						m.deleteCachedBlock(name, scopeKey)
 					} else {
-						m.saveCachedBlock(name, scopeKey, next, form)
+						cached.keepFeed(next)
 					}
 				})
 			})
 			return func() {
 				cancel()
 				clearBlockTree(m, name, scopeKey, gen)
+				release()
 			}
 		})
 		return ggui.Reactive(func() ggui.Widget {
 			scopeKey := resolved.Get()
 			u := currentUpdate()
 			st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: scopeKey}
-			return blockBodyContentIn(m, name, viewerInst, origin, st, u, form, true, at.SpaceWindow)
+			return blockBodyContentIn(m, name, viewerInst, origin, st, u, formOf(), true, at.SpaceWindow)
 		})
 	})
 
@@ -709,7 +845,7 @@ func treeBlockView(m *model, name string, origin blockOrigin, title, blockScope 
 		if tb == nil {
 			return widget.Box()
 		}
-		return renderTreeNodeInstanceIn(m, name, resolved.Get(), viewerInst, origin.plugin, form, tree, tb, at.SpaceWindow)
+		return renderTreeNodeInstanceIn(m, name, resolved.Get(), viewerInst, origin.plugin, formOf(), tree, tb, at.SpaceWindow)
 	})
 
 	var accessory ggui.Widget
@@ -800,13 +936,17 @@ func treeBlock(m *model, name string, origin blockOrigin, title, blockScope stri
 			return m.resolveActiveScope(blockScope)
 		})
 		feed := ggui.State(blockFeed{})
-		form := newBlockForm()
+		// A scope switch starts a fresh form; the old one is closed.
+		form := ggui.State(newBlockForm())
+		ggui.OnCleanup(func() { ggui.Peek(form).close() })
 		ggui.Effect(func() ggui.Cleanup {
 			scopeKey := resolved.Get()
 			locale := m.activeLocale()
 			if ggui.Peek(feed).Scope != scopeKey {
 				feed.Set(blockFeed{Scope: scopeKey})
-				form.reset()
+				old := ggui.Peek(form)
+				form.Set(newBlockForm())
+				old.close()
 			}
 			if isScoped(blockScope) && scopeKey == "" {
 				return nil // empty-scope: do not open a stream
@@ -844,7 +984,7 @@ func treeBlock(m *model, name string, origin blockOrigin, title, blockScope stri
 				u = f.Update
 			}
 			st := blockScopeState{BlockScope: blockScope, Pinned: pinned, Key: scopeKey}
-			return blockFrame(m, name, origin, title, st, u, form)
+			return blockFrame(m, name, origin, title, st, u, form.Get())
 		})
 	})
 }
@@ -1768,11 +1908,6 @@ func newBlockForm() *blockForm {
 	f.inner.OnTimelineState = func(id string, st *blockview.TimelineState) {
 		f.timelines[id] = wrapTimelineState(st)
 	}
-	f.inner.OnReset = func() {
-		f.graphs = map[string]*graphViewState{}
-		f.canvases = map[string]*canvasViewState{}
-		f.timelines = map[string]*timelineViewState{}
-	}
 	return f
 }
 
@@ -1786,10 +1921,15 @@ func (f *blockForm) ensureInner() *blockview.Form {
 	return f.inner
 }
 
-func (f *blockForm) redraw()                 { f.ensureInner().Redraw() }
-func (f *blockForm) turn()                   { f.ensureInner().Turn() }
-func (f *blockForm) reset()                  { f.ensureInner().Reset() }
-func (f *blockForm) copyFrom(src *blockForm) { f.ensureInner().CopyFrom(src.ensureInner()) }
+func (f *blockForm) redraw() { f.ensureInner().Redraw() }
+func (f *blockForm) turn()   { f.ensureInner().Turn() }
+
+// close stops what the form runs in the background; see blockview.Form.Close.
+func (f *blockForm) close() {
+	if f != nil && f.inner != nil {
+		f.inner.Close()
+	}
+}
 func (f *blockForm) field(id, given string) *ggui.StateValue[string] {
 	return f.ensureInner().Field(id, given)
 }
