@@ -23,6 +23,11 @@ import (
 // subprocess spawned by RunIsolatedCommand / RunIsolatedConfiguration.
 const WorkerEnv = "MAKO_ZEDHOST_WORKER"
 
+// runningInWorker is set by MaybeRunWorker before unsetting WorkerEnv so
+// platform subprocess helpers know they are executing inside a dedicated
+// worker process group.
+var runningInWorker atomic.Bool
+
 const (
 	workerOpCommand       = "command"
 	workerOpConfiguration = "configuration"
@@ -151,6 +156,8 @@ func MaybeRunWorker() bool {
 	if os.Getenv(WorkerEnv) != "1" {
 		return false
 	}
+	runningInWorker.Store(true)
+	defer runningInWorker.Store(false)
 	_ = os.Unsetenv(WorkerEnv)
 	out := os.Stdout
 	os.Stdout = os.Stderr

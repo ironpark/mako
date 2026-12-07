@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -321,6 +322,7 @@ func TestASavedSessionCloneSharesNothing(t *testing.T) {
 		TurnCheckpoint:   &savedTurnCheckpoint{Commit: "c"},
 		ResumeHint:       &resume.Hint{Argv: []string{"vim", "f"}, CWD: "/w"},
 		WasRunning:       true, Restored: true, WorkDir: "/w", ExternalRemote: true,
+		ExemptADBPorts: []int{25038},
 	}
 	v := reflect.ValueOf(orig)
 	for i := range v.NumField() {
@@ -338,6 +340,12 @@ func TestASavedSessionCloneSharesNothing(t *testing.T) {
 		t.Fatalf("clone differs:\n%s\n%s", after, before)
 	}
 	mutate(reflect.ValueOf(&clone).Elem())
+	if !slices.Equal(clone.ExemptADBPorts, []int{25039}) {
+		t.Fatalf("mutate did not mutate clone.ExemptADBPorts in place: got %v, want [25039]", clone.ExemptADBPorts)
+	}
+	if !slices.Equal(orig.ExemptADBPorts, []int{25038}) {
+		t.Fatalf("orig.ExemptADBPorts mutated: got %v, want [25038]", orig.ExemptADBPorts)
+	}
 	if after, _ := json.Marshal(orig); string(after) != string(before) {
 		t.Fatalf("changing the clone changed the original:\n%s\n%s", after, before)
 	}

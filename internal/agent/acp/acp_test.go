@@ -109,10 +109,80 @@ func TestNormalizeToolAndDiff(t *testing.T) {
 	if kind != protocol.ToolShell || canon["command"] != "go test ./..." {
 		t.Fatalf("execute -> (%q, %#v)", kind, canon)
 	}
-	// Array args containing whitespace must be shell-quoted for policy matching.
-	kind, canon = NormalizeTool("execute", "Run shell", map[string]any{"command": "sh", "args": []any{"-c", "rm -rf /tmp/x"}}, nil)
+	// Array args containing whitespace must be shell-quoted for policy matching,
+	// and redundant shell alias/arg keys must be removed while keeping env/cwd.
+	kind, canon = NormalizeTool("execute", "Run shell", map[string]any{
+		"command": "sh",
+		"args":    []any{"-c", "rm -rf /tmp/x"},
+		"cwd":     "/tmp",
+		"env":     map[string]any{"FOO": "bar"},
+	}, nil)
 	if kind != protocol.ToolShell || canon["command"] != "sh -c 'rm -rf /tmp/x'" {
 		t.Fatalf("execute(args) -> (%q, %#v)", kind, canon)
+	}
+	if _, hasArgs := canon["args"]; hasArgs {
+		t.Fatalf("execute(args) retained redundant args key: %#v", canon)
+	}
+	if canon["cwd"] != "/tmp" {
+		t.Fatalf("execute(args) lost cwd: %#v", canon)
+	}
+	if envMap, ok := canon["env"].(map[string]any); !ok || envMap["FOO"] != "bar" {
+		t.Fatalf("execute(args) lost env: %#v", canon)
+	}
+
+	// Alias keys (argv, program/executable + args, cmd, script) must normalize to
+	// a single "command" key without leaving redundant keys in either "execute"
+	// or inferred ("other") tool kinds.
+	aliasCases := []struct {
+		name    string
+		acpKind string
+		input   map[string]any
+		wantCmd string
+	}{
+		{
+			name:    "execute argv",
+			acpKind: "execute",
+			input:   map[string]any{"argv": []any{"/bin/sh", "-c", "echo hi"}, "cwd": "/tmp"},
+			wantCmd: "/bin/sh -c 'echo hi'",
+		},
+		{
+			name:    "execute program+args",
+			acpKind: "execute",
+			input:   map[string]any{"program": "/bin/sh", "args": []any{"-c", "echo hi"}, "env": map[string]any{"FOO": "bar"}},
+			wantCmd: "/bin/sh -c 'echo hi'",
+		},
+		{
+			name:    "inferred executable+args",
+			acpKind: "other",
+			input:   map[string]any{"executable": "git", "args": []any{"status"}},
+			wantCmd: "git status",
+		},
+		{
+			name:    "inferred cmd",
+			acpKind: "",
+			input:   map[string]any{"cmd": "git status"},
+			wantCmd: "git status",
+		},
+		{
+			name:    "inferred script",
+			acpKind: "other",
+			input:   map[string]any{"script": "echo ok"},
+			wantCmd: "echo ok",
+		},
+	}
+	for _, tc := range aliasCases {
+		gotKind, gotCanon := NormalizeTool(tc.acpKind, "", tc.input, nil)
+		if gotKind != protocol.ToolShell || gotCanon["command"] != tc.wantCmd {
+			t.Fatalf("%s: NormalizeTool = (%q, %#v), want (%q, command=%q)", tc.name, gotKind, gotCanon, protocol.ToolShell, tc.wantCmd)
+		}
+		for _, redundant := range []string{"args", "argv", "cmd", "script", "program", "executable"} {
+			if _, exists := gotCanon[redundant]; exists {
+				t.Fatalf("%s: NormalizeTool retained redundant key %q in %#v", tc.name, redundant, gotCanon)
+			}
+		}
+		if reSpec := ParseShellCommand(gotCanon); reSpec.Conflict != "" || len(reSpec.Argv) != 0 || reSpec.Command != tc.wantCmd {
+			t.Fatalf("%s: ParseShellCommand(canon) = %+v, want single command %q", tc.name, reSpec, tc.wantCmd)
+		}
 	}
 	// Unknown tool kinds with a path must NOT silently downgrade to ToolRead.
 	kind, canon = NormalizeTool("other", "Custom tool", map[string]any{"path": "secret.env"}, nil)
@@ -351,6 +421,39 @@ func FuzzParseShellCommand(f *testing.F) {
 			rtCmd := ParseShellCommand(map[string]any{"command": spec1.Command})
 			if rtCmd.Conflict != "" || len(rtCmd.Argv) != 0 || rtCmd.Command != spec1.Command {
 				t.Fatalf("command round-trip failed: %+v -> %+v", spec1, rtCmd)
+			}
+		}
+
+		// 5. NormalizeTool on non-conflicting ToolShell inputs strips redundant
+		// shell alias/arg keys and parses cleanly without conflict or double-joining.
+		for _, acpKind := range []string{"execute", "other"} {
+			kind, canon := NormalizeTool(acpKind, "", m, nil)
+			if kind != protocol.ToolShell {
+				if acpKind == "execute" || spec1.Command != "" || len(spec1.Argv) > 0 {
+					t.Fatalf("NormalizeTool(%q) kind = %q, want %q for %s", acpKind, kind, protocol.ToolShell, raw)
+				}
+				continue
+			}
+			for _, redundant := range []string{"args", "argv", "cmd", "script", "program", "executable"} {
+				if _, exists := canon[redundant]; exists {
+					t.Fatalf("NormalizeTool(%q) kept redundant key %q in canon=%#v for %s", acpKind, redundant, canon, raw)
+				}
+			}
+			wantCmd := spec1.Command
+			if len(spec1.Argv) > 0 {
+				wantCmd = joinShellArgs(spec1.Argv)
+			}
+			if wantCmd != "" {
+				if gotCmd, _ := canon["command"].(string); gotCmd != wantCmd {
+					t.Fatalf("NormalizeTool(%q) canon[command] = %q, want %q for %s", acpKind, gotCmd, wantCmd, raw)
+				}
+			}
+			reSpec := ParseShellCommand(canon)
+			if reSpec.Conflict != "" || len(reSpec.Argv) != 0 {
+				t.Fatalf("ParseShellCommand(NormalizeTool(%q)) = %+v (canon=%#v), want conflict-free single command", acpKind, reSpec, canon)
+			}
+			if reSpec.Command != strings.TrimSpace(wantCmd) {
+				t.Fatalf("ParseShellCommand(NormalizeTool(%q)).Command = %q, want %q (canon=%#v)", acpKind, reSpec.Command, strings.TrimSpace(wantCmd), canon)
 			}
 		}
 	})

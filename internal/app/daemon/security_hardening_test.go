@@ -1486,7 +1486,8 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crAllow.TerminalID})
 
 	// Same command with custom env FOO=bar must prompt, and approval card must
-	// display command, args, cwd, and env.
+	// display canonical {"command": policyCmdLine, "cwd": resolvedCwd} without
+	// redundant args/argv/env keys that would double-join in the UI.
 	if err := policy.SaveRules(d.dir, []policy.Rule{
 		{ID: "allow-echo-ok", Enabled: true, Action: policy.ActionAllow, Tool: "bash", Pattern: "echo ok"},
 	}); err != nil {
@@ -1511,8 +1512,25 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 		}
 		return false
 	})
-	if !strings.Contains(card.GetInput(), `"FOO": "bar"`) || !strings.Contains(card.GetInput(), subdir) || !strings.Contains(card.GetInput(), `"args"`) {
-		t.Fatalf("approval card input missing cwd/args/env:\n%s", card.GetInput())
+	var cardInput map[string]any
+	if err := json.Unmarshal([]byte(card.GetInput()), &cardInput); err != nil {
+		t.Fatalf("approval card input is not valid JSON: %v\n%s", err, card.GetInput())
+	}
+	wantCmd := "FOO=bar echo ok"
+	if gotCmd, _ := cardInput["command"].(string); gotCmd != wantCmd {
+		t.Fatalf("approval card input command = %q, want %q\n%s", gotCmd, wantCmd, card.GetInput())
+	}
+	wantCwd := resolveACPPath(filepath.Clean(subdir))
+	if gotCwd, _ := cardInput["cwd"].(string); gotCwd != wantCwd {
+		t.Fatalf("approval card input cwd = %q, want %q\n%s", gotCwd, wantCwd, card.GetInput())
+	}
+	for _, forbidden := range []string{"args", "argv", "env"} {
+		if _, exists := cardInput[forbidden]; exists {
+			t.Fatalf("approval card input must not include redundant %q key:\n%s", forbidden, card.GetInput())
+		}
+	}
+	if len(cardInput) != 2 {
+		t.Fatalf("approval card input has unexpected extra keys: %#v", cardInput)
 	}
 	if !strings.Contains(card.GetDetail(), "FOO=bar") {
 		t.Fatalf("approval card detail %q missing FOO=bar", card.GetDetail())

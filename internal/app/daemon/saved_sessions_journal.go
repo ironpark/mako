@@ -212,5 +212,6 @@ func (e savedSession) clone() savedSession {
 		e.TurnCheckpoint = &c
 	}
 	e.ResumeHint = e.ResumeHint.Clone()
+	e.ExemptADBPorts = slices.Clone(e.ExemptADBPorts)
 	return e
 }

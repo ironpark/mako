@@ -269,6 +269,7 @@ func NormalizeTool(acpKind, title string, rawInput map[string]any, locations []s
 			if cmdStr != "" {
 				canon["command"] = cmdStr
 			}
+			deleteRedundantShellKeys(canon)
 		}
 	case "fetch":
 		if urlStr != "" {
@@ -289,6 +290,7 @@ func NormalizeTool(acpKind, title string, rawInput map[string]any, locations []s
 		case cmdStr != "":
 			kind = protocol.ToolShell
 			canon["command"] = cmdStr
+			deleteRedundantShellKeys(canon)
 		case urlStr != "":
 			kind = protocol.ToolFetch
 			canon["url"] = urlStr
@@ -358,6 +360,15 @@ func DetailForCall(kind string, canon map[string]any, title string, locations []
 		}
 	}
 	return cmp.Or(strings.TrimSpace(title), kind)
+}
+
+func deleteRedundantShellKeys(canon map[string]any) {
+	delete(canon, "args")
+	delete(canon, "argv")
+	delete(canon, "cmd")
+	delete(canon, "script")
+	delete(canon, "program")
+	delete(canon, "executable")
 }
 
 func firstNonEmptyString(vals ...any) string {

@@ -1070,25 +1070,18 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 	}, nil)
 	normCmd, _ := normCanon["command"].(string)
 
-	argsCopy := slices.Clone(params.Args)
-	if argsCopy == nil {
-		argsCopy = []string{}
+	resolvedCwd := ""
+	if cwd != "" {
+		resolvedCwd = resolveACPPath(filepath.Clean(cwd))
 	}
 	canon := map[string]any{
 		"command": policyCmdLine,
-		"args":    argsCopy,
-		"cwd":     cwd,
 	}
-	if len(sortedEnv) > 0 {
-		envMap := make(map[string]string, len(sortedEnv))
-		for _, kv := range sortedEnv {
-			envMap[kv[0]] = kv[1]
-		}
-		canon["env"] = envMap
+	if resolvedCwd != "" {
+		canon["cwd"] = resolvedCwd
 	}
 	detail := policyCmdLine
-	resolvedCwd := resolveACPPath(filepath.Clean(cwd))
-	if cwd != "" && resolvedCwd != resolveACPPath(filepath.Clean(b.project)) {
+	if resolvedCwd != "" && (b.project == "" || resolvedCwd != resolveACPPath(filepath.Clean(b.project))) {
 		detail = fmt.Sprintf("%s (cwd: %s)", detail, cwd)
 	}
 	grantTargets := []string{
