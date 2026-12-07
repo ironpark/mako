@@ -18,12 +18,12 @@ require (
 	github.com/ironpark/acp-go v0.8.0
 	github.com/ironpark/exits v0.1.0
 	github.com/ironpark/fswatch v0.5.0
-	github.com/ironpark/ggfx v0.4.1
-	github.com/ironpark/ggui v0.19.2
-	github.com/ironpark/ggwd v0.2.2
+	github.com/ironpark/ggfx v0.6.0
+	github.com/ironpark/ggui v0.19.4
+	github.com/ironpark/ggwd v0.2.3
 	github.com/ironpark/gostty v0.1.0
 	github.com/ironpark/keychain v0.1.1
-	github.com/ironpark/qngg v0.1.0
+	github.com/ironpark/qngg v0.2.0
 	github.com/ironpark/svgx v0.1.1
 	github.com/ironpark/wasmtime-pure-go v0.51.1
 	github.com/kevinburke/ssh_config v1.6.0
