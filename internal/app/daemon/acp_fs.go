@@ -5,7 +5,6 @@ import (
 	"cmp"
 	"context"
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -376,55 +375,6 @@ func isProtectedControlPath(p, _ string) bool {
 func isSandboxProtectedRel(relPath string) bool {
 	_, blocked := sandbox.IsProtectedRelPath(relPath)
 	return blocked
-}
-
-// openConfinedDir walks each component of dirRel beneath root, verifying via
-// Lstat that no directory component is a symbolic link before opening it as a
-// nested *os.Root. This eliminates intra-root symlink TOCTOU races into
-// protected directories (e.g. .git/hooks or .claude).
-func openConfinedDir(root *os.Root, dirRel string, create bool) (*os.Root, error) {
-	dirRel = filepath.Clean(dirRel)
-	if dirRel == "." || dirRel == "" {
-		return root.OpenRoot(".")
-	}
-	parts := strings.Split(filepath.ToSlash(dirRel), "/")
-	cur, err := root.OpenRoot(".")
-	if err != nil {
-		return nil, err
-	}
-	for _, seg := range parts {
-		if seg == "" || seg == "." || seg == ".." {
-			_ = cur.Close()
-			return nil, fmt.Errorf("acp fs: invalid path segment %q", seg)
-		}
-		info, err := cur.Lstat(seg)
-		switch {
-		case errors.Is(err, fs.ErrNotExist) && create:
-			if err := cur.Mkdir(seg, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-				_ = cur.Close()
-				return nil, err
-			}
-			info, err = cur.Lstat(seg)
-			if err != nil {
-				_ = cur.Close()
-				return nil, err
-			}
-		case err != nil:
-			_ = cur.Close()
-			return nil, err
-		}
-		if info.Mode()&fs.ModeSymlink != 0 || !info.IsDir() {
-			_ = cur.Close()
-			return nil, fmt.Errorf("acp fs: refusing to traverse non-directory or symlink %q", seg)
-		}
-		next, err := cur.OpenRoot(seg)
-		_ = cur.Close()
-		if err != nil {
-			return nil, err
-		}
-		cur = next
-	}
-	return cur, nil
 }
 
 func isReadOnlyModeID(mode string) bool {
@@ -842,7 +792,9 @@ func (b *acpBridge) readTextFile(ctx context.Context, params *acp1.ReadTextFileR
 	defer root.Close()
 
 	dir, base := filepath.Split(rel)
-	leafDir, err := openConfinedDir(root, dir, false)
+	leafDir, err := sandbox.OpenConfinedDir(root, dir, sandbox.ConfinedDirOptions{
+		CreateDirs: false,
+	})
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, acpgo.ResourceNotFound(params.Path)
@@ -875,6 +827,9 @@ func (b *acpBridge) readTextFile(ctx context.Context, params *acp1.ReadTextFileR
 	fi, err := f.Stat()
 	if err != nil {
 		return nil, err
+	}
+	if !os.SameFile(linfo, fi) {
+		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: %q changed concurrently during open", params.Path))
 	}
 	if err := checkRegularNoHardlink(fi); err != nil {
 		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: %q: %v", params.Path, err))
@@ -939,53 +894,16 @@ func (b *acpBridge) writeTextFile(ctx context.Context, params *acp1.WriteTextFil
 	}
 	defer root.Close()
 
-	dir, base := filepath.Split(rel)
-	leafDir, err := openConfinedDir(root, dir, true)
-	if err != nil {
-		return nil, err
-	}
-	defer leafDir.Close()
-
-	// Preserve existing mode when updating an existing file; otherwise 0644.
-	perm := fs.FileMode(0o644)
-	if info, err := leafDir.Lstat(base); err == nil {
-		if info.Mode()&fs.ModeSymlink != 0 {
-			return nil, fmt.Errorf("acp fs: refusing to write through symlink %q", params.Path)
-		}
-		if info.IsDir() {
-			return nil, fmt.Errorf("acp fs: %q is a directory", params.Path)
-		}
-		perm = info.Mode().Perm()
-	}
-	// Atomic temp file + rename strictly confined inside leafDir.
-	var tmp string
-	var f *os.File
-	for range 100 {
-		var rnd [6]byte
-		_, _ = rand.Read(rnd[:])
-		tmp = "." + base + "-acp-" + hex.EncodeToString(rnd[:])
-		f, err = leafDir.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
-		if !errors.Is(err, fs.ErrExist) {
-			break
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	defer leafDir.Remove(tmp)
-	if _, err := f.WriteString(params.Content); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		return nil, err
-	}
-	if err := f.Close(); err != nil {
-		return nil, err
-	}
-	if err := leafDir.Rename(tmp, base); err != nil {
-		return nil, err
+	if err := sandbox.WriteConfinedFile(root, rel, []byte(params.Content), sandbox.ConfinedWriteOptions{
+		CreateDirs:    true,
+		DirPerm:       0o755,
+		FilePerm:      0o644,
+		PreservePerm:  true,
+		DenyProtected: b.box != nil,
+		DenyGit:       true,
+		TempPrefix:    "." + filepath.Base(rel) + "-acp-",
+	}); err != nil {
+		return nil, fmt.Errorf("acp fs: %w", err)
 	}
 	return &acp1.WriteTextFileResponse{}, nil
 }

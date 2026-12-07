@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/sys/homefs"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -350,7 +351,9 @@ func (b *acpBridge) inspectPromptAttachment(
 	defer root.Close()
 
 	dir, base := filepath.Split(relPath)
-	leafDir, err := openConfinedDir(root, dir, false)
+	leafDir, err := sandbox.OpenConfinedDir(root, dir, sandbox.ConfinedDirOptions{
+		CreateDirs: false,
+	})
 	if err != nil {
 		return acpPromptAttachment{}, false
 	}
@@ -368,7 +371,7 @@ func (b *acpBridge) inspectPromptAttachment(
 	defer f.Close()
 
 	fi, err := f.Stat()
-	if err != nil || checkRegularNoHardlink(fi) != nil {
+	if err != nil || !os.SameFile(linfo, fi) || checkRegularNoHardlink(fi) != nil {
 		return acpPromptAttachment{}, false
 	}
 
