@@ -131,8 +131,21 @@ func CloseWith(s *Stream, ctx context.Context) {
 	s.ReadWriteCloser = &closing{rw, stop}
 }
 
+// OnClose runs fn once when s is closed or hung up.
+func OnClose(s *Stream, fn func()) {
+	var once sync.Once
+	s.ReadWriteCloser = &closing{s.ReadWriteCloser, func() bool {
+		ran := false
+		once.Do(func() {
+			ran = true
+			fn()
+		})
+		return ran
+	}}
+}
+
 // closing is a connection that stops watching for its hang-up on Close,
-// keeping its own methods, as Hangup and SetReadDeadline want them.
+// keeping its own methods, as Hangup, Splice and SetReadDeadline want them.
 type closing struct {
 	io.ReadWriteCloser
 	stop func() bool

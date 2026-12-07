@@ -171,14 +171,11 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 			return nil, c.unreached(ctx, err)
 		}
 	}
-	s.ReadWriteCloser = &clientConn{
-		ReadWriteCloser: s.ReadWriteCloser,
-		drop: func() {
-			c.mu.Lock()
-			delete(c.open, s)
-			c.mu.Unlock()
-		},
-	}
+	transport.OnClose(s, func() {
+		c.mu.Lock()
+		delete(c.open, s)
+		c.mu.Unlock()
+	})
 	c.mu.Lock()
 	c.node = node
 	if c.closed {
@@ -192,36 +189,6 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 	c.open[s] = struct{}{}
 	c.mu.Unlock()
 	return s, nil
-}
-
-type clientConn struct {
-	io.ReadWriteCloser
-	dropOnce sync.Once
-	drop     func()
-}
-
-func (c *clientConn) untrack() { c.dropOnce.Do(c.drop) }
-
-func (c *clientConn) Close() error {
-	c.untrack()
-	return c.ReadWriteCloser.Close()
-}
-
-func (c *clientConn) unwrap() io.ReadWriteCloser { return c.ReadWriteCloser }
-func (c *clientConn) stopWatch()                 { c.untrack() }
-
-func (c *clientConn) SetWriteDeadline(t time.Time) error {
-	if r, ok := c.ReadWriteCloser.(interface{ SetWriteDeadline(time.Time) error }); ok {
-		return r.SetWriteDeadline(t)
-	}
-	return errors.ErrUnsupported
-}
-
-func (c *clientConn) SetReadDeadline(t time.Time) error {
-	if r, ok := c.ReadWriteCloser.(interface{ SetReadDeadline(time.Time) error }); ok {
-		return r.SetReadDeadline(t)
-	}
-	return errors.ErrUnsupported
 }
 
 // ShutdownDaemon requests a local daemon shutdown and returns the number of
