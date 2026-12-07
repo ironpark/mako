@@ -266,7 +266,6 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		ready:        make(chan struct{}),
 		mcp:          newResolver(log),
 		preToolAudit: policy.NewAllowCoalescer(0),
-		kinds:        deviceKinds(snap),
 		fileWatcher:  defaultFileWatcher(),
 		// One poke waits however many sessions change before watchState
 		// takes it.
@@ -279,6 +278,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	}
 	d.sessionMu.journal.log = log
 	d.cfgSnap.Store(snap)
+	d.kinds = deviceKinds(snap, d.sandboxDenyLoopbackPort)
 	d.sessions.afterClose = d.waitAllSessionCleanups
 	d.ssh = newSSHManager(d)
 	d.agentUI = agentstore.New(d.changes.fireAgentBlocks)

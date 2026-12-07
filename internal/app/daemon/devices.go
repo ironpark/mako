@@ -93,9 +93,12 @@ func (d *Daemon) borrowedADBPorts() []int {
 }
 
 // deviceKinds are the kinds of device a node lends and borrows.
-func deviceKinds(cfg *config.Config) map[string]device.Kind {
+func deviceKinds(cfg *config.Config, denyLoopbackPort func(int) bool) map[string]device.Kind {
 	return map[string]device.Kind{
-		protocol.DeviceADB: &device.ADB{Server: cfg.Devices.ADBServer},
+		protocol.DeviceADB: &device.ADB{
+			Server:           cfg.Devices.ADBServer,
+			DenyLoopbackPort: denyLoopbackPort,
+		},
 	}
 }
 

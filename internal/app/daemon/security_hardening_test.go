@@ -27,6 +27,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/mcp"
+	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
@@ -343,17 +344,27 @@ func TestSandboxDeniesADBAndP2PPorts(t *testing.T) {
 	}
 
 	d.setAHPAddr("127.0.0.1:18788")
-	if !d.sandboxDenyLoopbackPort(5037) {
-		t.Fatal("sandboxDenyLoopbackPort(5037) = false, want true")
+	adbKind, ok := d.kinds[protocol.DeviceADB].(*device.ADB)
+	if !ok || adbKind.DenyLoopbackPort == nil {
+		t.Fatal("device.ADB.DenyLoopbackPort is not wired on daemon")
 	}
-	if !d.sandboxDenyLoopbackPort(18788) {
-		t.Fatal("sandboxDenyLoopbackPort(AHP) = false, want true")
+	for _, denied := range []int{5037, adbLeasePort, 18788, p2pPort} {
+		if !d.sandboxDenyLoopbackPort(denied) {
+			t.Fatalf("sandboxDenyLoopbackPort(%d) = false, want true", denied)
+		}
+		if !adbKind.DenyLoopbackPort(denied) {
+			t.Fatalf("device.ADB.DenyLoopbackPort(%d) = false, want true", denied)
+		}
 	}
-	if !d.sandboxDenyLoopbackPort(p2pPort) {
-		t.Fatalf("sandboxDenyLoopbackPort(p2p=%d) = false, want true", p2pPort)
+	unblocked := 54321
+	if unblocked == adbLeasePort || unblocked == p2pPort {
+		unblocked = 54322
 	}
-	if d.sandboxDenyLoopbackPort(54321) {
-		t.Fatal("sandboxDenyLoopbackPort(54321) = true, want false")
+	if d.sandboxDenyLoopbackPort(unblocked) {
+		t.Fatalf("sandboxDenyLoopbackPort(%d) = true, want false", unblocked)
+	}
+	if adbKind.DenyLoopbackPort(unblocked) {
+		t.Fatalf("device.ADB.DenyLoopbackPort(%d) = true, want false", unblocked)
 	}
 
 	spec, err := d.sandboxSpec("s1", "claude", agentspec.SandboxWorkspace, []string{t.TempDir()}, "")

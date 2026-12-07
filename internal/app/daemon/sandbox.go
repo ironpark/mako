@@ -349,14 +349,12 @@ func (d *Daemon) sandboxDenyAnyHostPorts() []int {
 
 // sandboxDenyLoopbackPort reports whether loopback TCP port must be blocked
 // from host-side device forwarding / sandbox access (local ADB server 5037,
-// AHP deny ports, and makod's P2P listen port(s)).
+// borrowed ADB lease listeners, AHP deny ports, and makod's P2P listen port(s)).
 func (d *Daemon) sandboxDenyLoopbackPort(port int) bool {
 	if port < 1 || port > 65535 {
 		return false
 	}
-	return slices.Contains(d.adbServerPorts(), port) ||
-		slices.Contains(d.ahpDenyPorts(), port) ||
-		slices.Contains(d.p2pListenPorts(), port)
+	return slices.Contains(d.sandboxDenyLoopbackPorts(), port)
 }
 
 // checkSandbox refuses an unsupported workspace before anything is made for it.
