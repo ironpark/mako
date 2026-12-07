@@ -3,6 +3,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -69,10 +70,44 @@ func (c *Client) Node() *protocol.Node {
 	return proto.CloneOf(c.node)
 }
 
+// UnreachableError is a request's failure to reach the daemon at all: its
+// socket refused the connection, or dropped it before the daemon greeted
+// it. A request that fails otherwise, past its deadline on a busy daemon,
+// refused by it, or cut off after the greeting, says nothing of the
+// connections other requests hold: each is a connection of its own.
+type UnreachableError struct{ Err error }
+
+func (e *UnreachableError) Error() string { return e.Err.Error() }
+func (e *UnreachableError) Unwrap() error { return e.Err }
+
+// Unreachable reports whether err says the daemon could not be reached.
+func Unreachable(err error) bool {
+	_, ok := errors.AsType[*UnreachableError](err)
+	return ok
+}
+
 // Close hangs up every connection the client has open.
 func (c *Client) Close() error {
 	c.cancel()
 	return nil
+}
+
+// unreached is err, a stream's failure to open, as the error stream
+// returns: net.ErrClosed once the client closed; err as it is when ctx
+// ended, the connection's deadline passed, or the daemon answered it; an
+// UnreachableError otherwise. The connection's deadline is ctx's, and
+// may pass before ctx says it ended: a daemon too slow to greet is busy.
+func (c *Client) unreached(ctx context.Context, err error) error {
+	if c.ctx.Err() != nil {
+		return net.ErrClosed
+	}
+	if ctx.Err() != nil || errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) {
+		return err
+	}
+	if _, ok := errors.AsType[*protocol.CodedError](err); ok {
+		return err
+	}
+	return &UnreachableError{Err: err}
 }
 
 // stream opens a greeted request stream: a connection of its own, hung up
@@ -96,10 +131,7 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 	if c.dial != nil {
 		conn, derr := c.dial(dialCtx)
 		if derr != nil {
-			if c.ctx.Err() != nil {
-				return nil, net.ErrClosed
-			}
-			return nil, derr
+			return nil, c.unreached(ctx, derr)
 		}
 		s = transport.NewStream(conn)
 		if deadline, ok := dialCtx.Deadline(); ok {
@@ -118,15 +150,12 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 		_ = conn.SetDeadline(time.Time{})
 		if err != nil {
 			conn.Close()
-			return nil, err
+			return nil, c.unreached(ctx, err)
 		}
 	} else {
 		s, node, err = transport.Dial(dialCtx, c.path, hello)
 		if err != nil {
-			if c.ctx.Err() != nil {
-				return nil, net.ErrClosed
-			}
-			return nil, err
+			return nil, c.unreached(ctx, err)
 		}
 	}
 	c.mu.Lock()

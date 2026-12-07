@@ -3,8 +3,10 @@ package transport
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -224,4 +226,157 @@ func TestStreamConcurrentSendCloseRace(t *testing.T) {
 		_ = s.Close()
 	}()
 	wg.Wait()
+}
+
+// packedReceiver reads what a packing stream wrote to b as a front-end
+// does, unpacking each frame, and hands back the envelopes in the order
+// they came; the channel closes when b ends or a frame fails to unpack,
+// whose error is then sent on errc. b is closed then, so the writes of a
+// sender to it fail rather than wait.
+func packedReceiver(b net.Conn) (<-chan *protocol.Envelope, <-chan error) {
+	pr, pw := io.Pipe()
+	errc := make(chan error, 1)
+	go func() {
+		err := protocol.UnpackFrames(pw, b)
+		b.Close()
+		pw.CloseWithError(err)
+	}()
+	got := make(chan *protocol.Envelope, 64)
+	go func() {
+		defer close(got)
+		for {
+			env, err := protocol.ReadFrame(pr)
+			if err != nil {
+				if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrClosedPipe) {
+					errc <- err
+				}
+				return
+			}
+			got <- env
+		}
+	}()
+	return got, errc
+}
+
+// Frames sent at once from many goroutines on a stream packed as one zstd
+// stream all reach the client whole, each goroutine's in the order it sent
+// them: the frames go out in the order the encoder packed them.
+func TestConcurrentPackedSendsReachTheClientWhole(t *testing.T) {
+	const senders, each = 8, 200
+	a, b := net.Pipe()
+	defer b.Close()
+	s := NewPeerStream(a)
+	s.PackStream()
+	got, errc := packedReceiver(b)
+
+	var wg sync.WaitGroup
+	for g := range senders {
+		wg.Go(func() {
+			for i := range each {
+				// Alike enough that each piece refers back to those before.
+				data := fmt.Appendf(nil, "%d:%d %s", g, i, strings.Repeat("spinner redrawn ", 8+i%16))
+				if err := s.Send(protocol.TypeOutput, "", &protocol.Output{SessionId: fmt.Sprint(g), Data: data}); err != nil {
+					t.Errorf("send %d:%d: %v", g, i, err)
+					return
+				}
+			}
+		})
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); s.Close(); close(done) }()
+
+	next := make([]int, senders)
+	n := 0
+	for env := range got {
+		out := env.GetOutput()
+		var g, i int
+		if _, err := fmt.Sscanf(string(out.GetData()), "%d:%d", &g, &i); err != nil {
+			t.Fatalf("frame %d came garbled: %q", n, out.GetData())
+		}
+		want := fmt.Appendf(nil, "%d:%d %s", g, i, strings.Repeat("spinner redrawn ", 8+i%16))
+		if out.GetSessionId() != fmt.Sprint(g) || string(out.GetData()) != string(want) {
+			t.Fatalf("frame %d came garbled: %q", n, out.GetData())
+		}
+		if i != next[g] {
+			t.Fatalf("sender %d: frame %d came where %d was due", g, i, next[g])
+		}
+		next[g]++
+		n++
+	}
+	<-done
+	select {
+	case err := <-errc:
+		t.Fatalf("after %d frames: %v", n, err)
+	default:
+	}
+	if n != senders*each {
+		t.Fatalf("%d frames came of %d", n, senders*each)
+	}
+}
+
+// Closing a packing stream while sends are under way, some of them stuck
+// on a write nobody reads, returns at once and fails those sends; what
+// was written before the close unpacks whole.
+func TestClosingAPackedStreamUnderConcurrentSends(t *testing.T) {
+	for range 20 {
+		a, b := net.Pipe()
+		s := NewPeerStream(a)
+		s.PackStream()
+		got, errc := packedReceiver(b)
+		// Read a few frames, then stop reading, so the sends block.
+		var read sync.WaitGroup
+		read.Go(func() {
+			for range 5 {
+				if _, ok := <-got; !ok {
+					return
+				}
+			}
+		})
+
+		var wg sync.WaitGroup
+		for g := range 4 {
+			wg.Go(func() {
+				for i := 0; ; i++ {
+					data := fmt.Appendf(nil, "%d:%d %s", g, i, strings.Repeat("x", 64))
+					if s.Send(protocol.TypeOutput, "", &protocol.Output{SessionId: "s", Data: data}) != nil {
+						return
+					}
+				}
+			})
+		}
+		read.Wait()
+		// Until nothing is read any more, and a send is stuck on its write.
+		for len(got) < cap(got) {
+			time.Sleep(time.Millisecond)
+		}
+		time.Sleep(20 * time.Millisecond)
+		closed := make(chan error, 1)
+		go func() { closed <- s.Close() }()
+		select {
+		case <-closed:
+		case <-time.After(2 * time.Second):
+			t.Fatal("Close waited for a stuck write")
+		}
+		sent := make(chan struct{})
+		go func() { wg.Wait(); close(sent) }()
+		select {
+		case <-sent:
+		case <-time.After(2 * time.Second):
+			t.Fatal("sends stayed stuck after Close")
+		}
+		b.Close()
+		for range got {
+		}
+		select {
+		case err := <-errc:
+			// A frame cut off by the close is no fault; one garbled is.
+			if !errors.Is(err, io.ErrUnexpectedEOF) {
+				t.Fatalf("a frame written before the close: %v", err)
+			}
+		default:
+		}
+		if err := s.Send(protocol.TypeOutput, "", &protocol.Output{SessionId: "s"}); err == nil {
+			t.Fatal("a send after Close succeeded")
+		}
+	}
 }
