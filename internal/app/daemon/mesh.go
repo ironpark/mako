@@ -515,13 +515,7 @@ func (d *Daemon) linkState(node *protocol.Node) {
 func (d *Daemon) state() *protocol.NodeState {
 	node := d.Self()
 	node.LastSeen = nil
-	all := d.listSessions()
-	sessions := make([]*protocol.SessionInfo, 0, len(all))
-	for _, info := range all {
-		if !config.IsSSHNodeID(info.GetNodeId()) {
-			sessions = append(sessions, info)
-		}
-	}
+	sessions := d.listSessionsForCaller(true)
 	d.shareScopes(sessions)
 	st := &protocol.NodeState{Node: node, Sessions: sessions, WatchingApprovals: d.approvals.watchedHere(), WatchingSecrets: d.approvals.watchedSecretsHere()}
 	if d.syncsWorkspace() {

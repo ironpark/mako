@@ -220,7 +220,7 @@ func (d *Daemon) handleAccess(ctx context.Context, stream *transport.Stream, env
 	}
 	// SSH host reconnect works even when IVNP is disabled.
 	if r.GetOp() == "relink" && config.IsSSHNodeID(r.GetNodeId()) && d.ssh != nil {
-		if err := d.ssh.reconnect(r.GetNodeId()); err != nil {
+		if err := d.ssh.reconnect(ctx, r.GetNodeId()); err != nil {
 			return err
 		}
 		info := &protocol.AccessInfo{}

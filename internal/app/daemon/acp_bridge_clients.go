@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -47,21 +46,23 @@ func (b *acpBridge) resolvePermission(
 ) (selectedID string, cancelled bool) {
 	fields := agent.Fields(rawInput)
 	kind, canon := acp.NormalizeTool(acpKind, cmp.Or(title, toolName), fields, locations)
-	grantCanon := maps.Clone(canon)
-	invalidShellEnv := false
-	if kind == protocol.ToolShell {
-		if rawEnv, hasEnv := fields["env"]; hasEnv && rawEnv != nil {
-			if sortedEnv, ok := extractSortedEnvPairs(rawEnv); !ok {
-				invalidShellEnv = true
-			} else if len(sortedEnv) > 0 {
-				if cmd, _ := canon["command"].(string); cmd != "" {
-					canon["command"] = formatEnvPrefixedCommand(cmd, sortedEnv)
-				}
-			}
-		}
-	}
 	displayTool := cmp.Or(toolName, title, acpKind, "tool")
 	detail := acp.DetailForCall(kind, canon, cmp.Or(title, toolName), locations)
+
+	var shellPerm parsedACPShell
+	if kind == protocol.ToolShell {
+		shellPerm = parseACPShellPermission(fields, canon, rawInput, cmp.Or(title, toolName), b.project)
+		if canon == nil {
+			canon = map[string]any{}
+		}
+		if shellPerm.policyCmd != "" {
+			canon["command"] = shellPerm.policyCmd
+		}
+		if shellPerm.detail != "" {
+			detail = shellPerm.detail
+		}
+	}
+	shellUnsafe := kind == protocol.ToolShell && (shellPerm.conflict || shellPerm.invalidEnv)
 
 	// 1. Evaluate Mako cross-agent permission policy rules first (fail closed on allow).
 	cfgDir, cfgErr := b.policyConfigDir()
@@ -101,7 +102,7 @@ func (b *acpBridge) resolvePermission(
 			}
 			return "", true
 		}
-		if dec.Action == policy.ActionAllow && !invalidShellEnv && !(isMutating && b.isReadOnlyMode()) {
+		if dec.Action == policy.ActionAllow && !shellUnsafe && !(isMutating && b.isReadOnlyMode()) {
 			if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
 				return id, false
 			}
@@ -109,9 +110,9 @@ func (b *acpBridge) resolvePermission(
 	}
 
 	// 2. Honor session YOLO permission only when no policy rule matched, rules
-	// were readable, and the session is not in a read-only/plan mode for
-	// mutating or shell operations.
-	if perr == nil && !dec.Matched && b.launch.Permission == agentspec.PermissionYOLO && !(isMutating && b.isReadOnlyMode()) {
+	// were readable, shell fields are unambiguous/valid, and the session is not
+	// in a read-only/plan mode for mutating or shell operations.
+	if perr == nil && !dec.Matched && !shellUnsafe && b.launch.Permission == agentspec.PermissionYOLO && !(isMutating && b.isReadOnlyMode()) {
 		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
 			return id, false
 		}
@@ -151,11 +152,20 @@ func (b *acpBridge) resolvePermission(
 	if ans.Cancelled {
 		return "", true
 	}
+	recordApprovedGrant := func() {
+		if kind == protocol.ToolShell {
+			if !shellUnsafe && shellPerm.grantKey != "" {
+				b.recordPermGrantKey(protocol.ToolShell, shellPerm.grantKey)
+			}
+			return
+		}
+		b.recordPermGrantWithFields(kind, fields, canon)
+	}
 	if ans.Option != "" {
 		for _, opt := range options {
 			if opt.id == ans.Option {
 				if opt.kind == "allow_once" || opt.kind == "allow_always" {
-					b.recordPermGrantWithFields(kind, fields, grantCanon)
+					recordApprovedGrant()
 				}
 				return opt.id, false
 			}
@@ -163,12 +173,12 @@ func (b *acpBridge) resolvePermission(
 	}
 	if ans.Decision == protocol.DecisionAllow {
 		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
-			b.recordPermGrantWithFields(kind, fields, grantCanon)
+			recordApprovedGrant()
 			return id, false
 		}
 		if len(options) > 0 {
 			if options[0].kind == "allow_once" || options[0].kind == "allow_always" {
-				b.recordPermGrantWithFields(kind, fields, grantCanon)
+				recordApprovedGrant()
 			}
 			return options[0].id, false
 		}

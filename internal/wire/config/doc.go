@@ -832,7 +832,7 @@ func (doc *Document) marshalServersMap() (json.RawMessage, bool, error) {
 	}
 	for _, id := range slices.Sorted(maps.Keys(keys)) {
 		s, ok := doc.Config.ContextServers[id]
-		if !ok || (s.Enabled == nil && len(s.Settings) == 0 && s.Command == nil) {
+		if !ok || (s.Enabled == nil && len(s.Settings) == 0 && s.Command == nil && !s.AllowExtensionExec) {
 			entries = applyMemberUpdate(entries, id, id, nil, false, false)
 			continue
 		}

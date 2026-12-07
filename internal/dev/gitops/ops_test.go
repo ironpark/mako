@@ -6,9 +6,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -503,5 +505,55 @@ func TestLightweightTagIgnoresTagGPGSign(t *testing.T) {
 	}
 	if target := strings.TrimSpace(git("rev-parse", "refs/tags/v0.1.0")); target != head {
 		t.Fatalf("tag target = %q, want %q", target, head)
+	}
+}
+
+func TestIgnoreRefusesSymlinkedGitignore(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlink creation requires elevated privileges on Windows")
+	}
+	root, _ := cliRepo(t)
+	ctx := context.Background()
+
+	gitConfigPath := filepath.Join(root, ".git", "config")
+	origConfig, err := os.ReadFile(gitConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	gitignorePath := filepath.Join(root, ".gitignore")
+	if err := os.Symlink(filepath.Join(".git", "config"), gitignorePath); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := Run(ctx, &protocol.GitRun{
+		Root:  root,
+		Op:    protocol.GitOpIgnore,
+		Paths: []string{"build"},
+	}); !errors.Is(err, sandbox.ErrSymlink) {
+		t.Fatalf("Ignore on symlinked .gitignore -> .git/config err = %v, want sandbox.ErrSymlink", err)
+	}
+
+	afterConfig, err := os.ReadFile(gitConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(afterConfig) != string(origConfig) {
+		t.Fatalf(".git/config was modified through symlinked .gitignore:\nwant:\n%s\ngot:\n%s", origConfig, afterConfig)
+	}
+
+	// Also refuse a directory at .gitignore.
+	if err := os.Remove(gitignorePath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(gitignorePath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Run(ctx, &protocol.GitRun{
+		Root:  root,
+		Op:    protocol.GitOpIgnore,
+		Paths: []string{"build"},
+	}); err == nil {
+		t.Fatal("Ignore succeeded when .gitignore is a directory")
 	}
 }

@@ -1,9 +1,11 @@
 package device
 
 import (
+	"bytes"
 	"context"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -40,7 +42,7 @@ func TestARequestGoesToTheDeviceLentAlone(t *testing.T) {
 		{req: "host-transport-id:3:features", want: "host-transport-id:3:features"},
 		{req: "host-transport-id:9:features", refused: true},
 		{req: "host:get-state", want: "host-serial:S1:get-state"},
-		{req: "host:forward:tcp:8000;tcp:8000", want: "host-serial:S1:forward:tcp:8000;tcp:8000"},
+		{req: "host:forward:tcp:8000;tcp:8000", refused: true},
 		{req: "host:wait-for-any-device", want: "host-serial:S1:wait-for-any-device"},
 		{req: "host:host-features", want: "host:host-features"},
 		{req: "host:track-devices-proto-text", refused: true},
@@ -183,6 +185,21 @@ func TestPlanRejectsHostCommandInjection(t *testing.T) {
 		"host-serial:S1:host:kill",
 		"host-serial:S1:emulator:5554",
 		"host-serial:S1:unknown-cmd",
+		// Forward/killforward commands are borrower-local (adbLent) and must
+		// never be accepted on the lender proxy.
+		"host-serial:S1:killforward-all",
+		"host-serial:S1:killforward:tcp:8080",
+		"host-serial:S1:forward:tcp:0;tcp:8080",
+		"host-serial:S1:forward:norebind:tcp:1234;localabstract:chrome_devtools_remote",
+		"host-serial:S1:forward:tcp:1234;jdwp:42",
+		"host-usb:forward:tcp:1234;tcp:5678",
+		"host-usb:killforward-all",
+		"host-local:killforward:tcp:8080",
+		"host-transport-id:3:forward:tcp:1234;tcp:5678",
+		"host-transport-id:3:killforward:tcp:8080",
+		"host-transport-id:3:killforward-all",
+		"host:forward:tcp:1234;tcp:5678",
+		"host:killforward:tcp:8080",
 		// Unsafe forward/killforward specs via host-serial:<serial>:
 		"host-serial:S1:forward:tcp:1234;localfilesystem:/tmp/x",
 		"host-serial:S1:forward:localfilesystem:/tmp/x;tcp:1234",
@@ -278,11 +295,6 @@ func TestPlanRejectsHostCommandInjection(t *testing.T) {
 		{req: "host-serial:S1:wait-for-usb-device", want: "host-serial:S1:wait-for-usb-device"},
 		{req: "host-serial:S1:wait-for-local-recovery", want: "host-serial:S1:wait-for-local-recovery"},
 		{req: "host-serial:S1:list-forward", want: "host-serial:S1:list-forward", wantFilter: true},
-		{req: "host-serial:S1:killforward-all", want: "host-serial:S1:killforward-all"},
-		{req: "host-serial:S1:killforward:tcp:8080", want: "host-serial:S1:killforward:tcp:8080"},
-		{req: "host-serial:S1:forward:tcp:0;tcp:8080", want: "host-serial:S1:forward:tcp:0;tcp:8080"},
-		{req: "host-serial:S1:forward:norebind:tcp:1234;localabstract:chrome_devtools_remote", want: "host-serial:S1:forward:norebind:tcp:1234;localabstract:chrome_devtools_remote"},
-		{req: "host-serial:S1:forward:tcp:1234;jdwp:42", want: "host-serial:S1:forward:tcp:1234;jdwp:42"},
 		{req: "host-usb:get-state", want: "host-serial:S1:get-state"},
 		{req: "host-usb:list-forward", want: "host-serial:S1:list-forward", wantFilter: true},
 		{req: "host-local:features", want: "host-serial:S1:features"},
@@ -334,10 +346,15 @@ func TestADBServeRejectsHostAndPostTransportInjection(t *testing.T) {
 		want string
 	}{
 		{"host-serial kill", []string{"host-serial:S1:kill"}, "FAIL"},
+		{"host-serial forward", []string{"host-serial:S1:forward:tcp:8080;tcp:8080"}, "FAIL"},
+		{"host-serial killforward", []string{"host-serial:S1:killforward:tcp:8080"}, "FAIL"},
+		{"host-serial killforward-all", []string{"host-serial:S1:killforward-all"}, "FAIL"},
 		{"host-usb kill", []string{"host-usb:kill"}, "FAIL"},
 		{"host-local kill", []string{"host-local:kill"}, "FAIL"},
 		{"host-transport-id kill", []string{"host-transport-id:2:kill"}, "FAIL"},
 		{"post-transport host:kill", []string{"host:transport:S1", "host:kill"}, "OKAYFAIL"},
+		{"post-transport host:forward", []string{"host:transport:S1", "host:forward:tcp:8080;tcp:8080"}, "OKAYFAIL"},
+		{"post-transport host:killforward", []string{"host:transport:S1", "host:killforward:tcp:8080"}, "OKAYFAIL"},
 		{"post-transport switch serial", []string{"host:transport:S1", "host:transport:S0", "shell:id"}, "OKAYFAIL"},
 		{"post-transport reverse localfilesystem", []string{"host:transport:S1", "reverse:forward:tcp:9998;localfilesystem:/tmp/daemon.sock"}, "OKAYFAIL"},
 		{"direct reverse localfilesystem", []string{"reverse:forward:tcp:9998;localfilesystem:/tmp/daemon.sock"}, "FAIL"},
@@ -353,7 +370,8 @@ func TestADBServeRejectsHostAndPostTransportInjection(t *testing.T) {
 		t.Error("adb server was killed")
 	}
 	for _, r := range srv.Requests() {
-		if strings.Contains(r, "localfilesystem:") || r == "host:transport:S0" || strings.HasSuffix(r, ":kill") {
+		if strings.Contains(r, "localfilesystem:") || r == "host:transport:S0" || strings.HasSuffix(r, ":kill") ||
+			strings.Contains(r, ":forward:") || strings.Contains(r, ":killforward") {
 			t.Errorf("forbidden request reached adb server: %q", r)
 		}
 	}
@@ -454,9 +472,10 @@ func FuzzPlan(f *testing.F) {
 				cmd = strings.TrimPrefix(p.req, "host-transport-id:3:")
 			}
 			if cmd == "kill" || cmd == "disconnect" || cmd == "start-server" || cmd == "reconnect" ||
-				cmd == "devices" || cmd == "devices-l" ||
+				cmd == "devices" || cmd == "devices-l" || cmd == "killforward-all" ||
 				strings.HasPrefix(cmd, "connect:") || strings.HasPrefix(cmd, "disconnect:") ||
 				strings.HasPrefix(cmd, "pair:") || strings.HasPrefix(cmd, "mdns:") ||
+				strings.HasPrefix(cmd, "forward:") || strings.HasPrefix(cmd, "killforward:") ||
 				strings.HasPrefix(cmd, "host:") {
 				t.Fatalf("plan(%q) smuggled forbidden host command %q in %q", req, cmd, p.req)
 			}
@@ -520,4 +539,136 @@ func TestADBServeEnforcesDenyLoopbackPortOnReverseForward(t *testing.T) {
 			t.Errorf("denied reverse request reached adb server: %q", r)
 		}
 	}
+}
+
+func isASCIIHex(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
+
+func FuzzReadMessage(f *testing.F) {
+	for _, seed := range [][]byte{
+		{},
+		[]byte("000"),
+		[]byte("0000"),
+		[]byte("0004OKAY"),
+		[]byte("000chost:version"),
+		[]byte("000aS1\tdevice\n"),
+		[]byte("0010short"),
+		[]byte("ffff"),
+		[]byte("zzzzhello"),
+		[]byte("+001a"),
+		[]byte("-001a"),
+		[]byte("0x01a"),
+		[]byte("00_1a"),
+		[]byte(" 001a"),
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		msg, err := readMessage(bytes.NewReader(data))
+		if err != nil {
+			return
+		}
+		if len(data) < 4 {
+			t.Fatalf("readMessage succeeded on short frame %q", data)
+		}
+		for i := range 4 {
+			if !isASCIIHex(data[i]) {
+				t.Fatalf("readMessage accepted non-hex length byte %q in %q", data[i], data[:4])
+			}
+		}
+		wantLen, parseErr := strconv.ParseUint(string(data[:4]), 16, 16)
+		if parseErr != nil {
+			t.Fatalf("unexpected parse error on validated hex header %q: %v", data[:4], parseErr)
+		}
+		if len(msg) > maxMessage || uint64(len(msg)) != wantLen {
+			t.Fatalf("readMessage len = %d, want %d (max %d)", len(msg), wantLen, maxMessage)
+		}
+		if len(data) < 4+len(msg) || msg != string(data[4:4+len(msg)]) {
+			t.Fatalf("readMessage payload mismatch for header %q", data[:4])
+		}
+		var buf bytes.Buffer
+		if err := writeMessage(&buf, msg); err != nil {
+			t.Fatalf("writeMessage failed on readMessage output (len=%d): %v", len(msg), err)
+		}
+		roundTrip, err := readMessage(&buf)
+		if err != nil || roundTrip != msg {
+			t.Fatalf("round-trip mismatch: got (%q, %v), want (%q, nil)", roundTrip, err, msg)
+		}
+	})
+}
+
+func FuzzValidatePostTransport(f *testing.F) {
+	for _, seed := range []string{
+		"",
+		"shell:id",
+		"sync:",
+		"tcp:8080",
+		"shell:id\x00extra",
+		"host:kill",
+		"host:version",
+		"host:transport:S0",
+		"host:forward:tcp:8080;tcp:8080",
+		"host:killforward:tcp:8080",
+		"host:killforward-all",
+		"host-serial:S1:get-state",
+		"host-usb:kill",
+		"host-local:forward:tcp:1;tcp:2",
+		"host-transport-id:3:features",
+		"reverse:list-forward",
+		"reverse:killforward-all",
+		"reverse:killforward:tcp:8080",
+		"reverse:killforward:localfilesystem:/tmp/x",
+		"reverse:forward:tcp:9998;tcp:8080",
+		"reverse:forward:norebind:tcp:0;tcp:5037",
+		"reverse:forward:tcp:9998;tcp:18788",
+		"reverse:forward:tcp:9998;localfilesystem:/tmp/daemon.sock",
+		"reverse:forward:tcp:9998;localabstract:foo",
+		"reverse:forward:tcp:9998;dev:/dev/null",
+		"reverse:forward:tcp:9998;tcp:0",
+		"reverse:forward:tcp:9998;tcp:08080",
+		"reverse:forward:tcp:9998;tcp:70000",
+		"reverse:unknown",
+	} {
+		f.Add(seed)
+	}
+	denyPort := func(p int) bool { return p == 5037 || p == 18788 }
+	f.Fuzz(func(t *testing.T, req string) {
+		err := validatePostTransport(req, denyPort)
+		if err != nil {
+			return
+		}
+		if req == "" || strings.ContainsRune(req, 0) {
+			t.Fatalf("validatePostTransport accepted empty/NUL request %q", req)
+		}
+		if strings.HasPrefix(req, "host:") || strings.HasPrefix(req, "host-") {
+			t.Fatalf("validatePostTransport accepted post-transport host request %q", req)
+		}
+		if svc, ok := strings.CutPrefix(req, "reverse:"); ok {
+			if strings.Contains(svc, "localfilesystem:") || strings.Contains(svc, "dev:") {
+				t.Fatalf("validatePostTransport accepted unsafe reverse endpoint in %q", req)
+			}
+			switch {
+			case svc == "list-forward", svc == "killforward-all":
+			case strings.HasPrefix(svc, "killforward:"):
+				dev := strings.TrimPrefix(svc, "killforward:")
+				if !validDeviceEndpoint(dev, false) {
+					t.Fatalf("validatePostTransport accepted invalid reverse killforward %q", req)
+				}
+			case strings.HasPrefix(svc, "forward:"):
+				spec := strings.TrimPrefix(svc, "forward:")
+				rest, _ := strings.CutPrefix(spec, "norebind:")
+				dev, host, cutOK := strings.Cut(rest, ";")
+				if !cutOK || !validDeviceEndpoint(dev, true) {
+					t.Fatalf("validatePostTransport accepted malformed reverse forward %q", req)
+				}
+				port, portOK := parseTCPPort(host, false)
+				if !portOK || port < 1 || port > 65535 || denyPort(port) {
+					t.Fatalf("validatePostTransport accepted forbidden reverse host target %q in %q", host, req)
+				}
+			default:
+				t.Fatalf("validatePostTransport accepted unknown reverse command %q", req)
+			}
+		}
+	})
 }

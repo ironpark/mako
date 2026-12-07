@@ -192,7 +192,7 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 		Readable:          readable,
 		ReadOnly:          []string{run},
 		Sockets:           sockets,
-		DenyLoopbackPorts: d.sandboxDenyLoopbackPorts(),
+		DenyLoopbackPorts: d.sandboxDenyLoopbackPortsForSession(id),
 		DenyPorts:         d.sandboxDenyAnyHostPorts(),
 	}, nil
 }
@@ -343,11 +343,12 @@ func (d *Daemon) p2pListenPorts() []int {
 	return p2pListenPortsFrom(port, addrs, d.config().P2P)
 }
 
-// sandboxDenyLoopbackPorts returns all loopback TCP ports workspace sandboxes
-// must not reach: AHP endpoints, local ADB server (5037), the reserved
-// borrowed-ADB lease port range (25038..25069) plus any dynamic active borrowed
-// ADB lease ports, and makod's own P2P listen port(s).
-func (d *Daemon) sandboxDenyLoopbackPorts() []int {
+// sandboxDenyLoopbackPortsForSession returns all loopback TCP ports workspace
+// sandboxes must not reach for sessionID: AHP endpoints, local ADB server
+// ports (5037 + overrides), makod's own P2P listen port(s), and all reserved
+// borrowed-ADB lease ports (25038..25069) EXCEPT any active ADB lease port
+// explicitly owned by sessionID.
+func (d *Daemon) sandboxDenyLoopbackPortsForSession(sessionID string) []int {
 	var ports []int
 	addAll := func(ps []int) {
 		for _, p := range ps {
@@ -356,13 +357,23 @@ func (d *Daemon) sandboxDenyLoopbackPorts() []int {
 			}
 		}
 	}
+	exempt := d.sessionBorrowedADBPorts(sessionID)
+	for _, p := range reservedADBLeasePorts() {
+		if !slices.Contains(exempt, p) {
+			ports = append(ports, p)
+		}
+	}
 	addAll(d.ahpDenyPorts())
 	addAll(d.adbServerPorts())
-	addAll(reservedADBLeasePorts())
-	addAll(d.borrowedADBPorts())
 	addAll(d.p2pListenPorts())
 	slices.Sort(ports)
 	return ports
+}
+
+// sandboxDenyLoopbackPorts returns all loopback TCP ports blocked globally
+// (including the entire reserved borrowed-ADB lease range 25038..25069).
+func (d *Daemon) sandboxDenyLoopbackPorts() []int {
+	return d.sandboxDenyLoopbackPortsForSession("")
 }
 
 // sandboxDenyAnyHostPorts returns all TCP ports workspace sandboxes must not

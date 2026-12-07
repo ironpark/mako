@@ -65,7 +65,7 @@ func TestAgentsOfOneProjectMessageAcrossNodes(t *testing.T) {
 	if prompt := b.agentPrompt(inbox); !strings.Contains(prompt, "on relay-a") {
 		t.Fatalf("the prompt does not say the node: %q", prompt)
 	}
-	agents, err := b.readProjectAgents(&protocol.ReadProjectAgents{Path: mustSession(t, b, "web-agent").Info().GetProject()})
+	agents, err := b.readProjectAgents(t.Context(), &protocol.ReadProjectAgents{Path: mustSession(t, b, "web-agent").Info().GetProject()})
 	if err != nil || len(agents.GetAgents()) != 2 || len(agents.GetMessages()) != 1 {
 		t.Fatalf("monitor %v %v", agents, err)
 	}
@@ -374,7 +374,7 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 	})
 
 	// ReadProjectAgents on a shows the remote child with ParentSessionId set.
-	mon, err := a.readProjectAgents(&protocol.ReadProjectAgents{Path: dirA})
+	mon, err := a.readProjectAgents(t.Context(), &protocol.ReadProjectAgents{Path: dirA})
 	if err != nil {
 		t.Fatal(err)
 	}

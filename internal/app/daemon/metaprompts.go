@@ -1090,6 +1090,9 @@ func serveMetaPrompt[Req routed, Reply proto.Message](d *Daemon, ctx context.Con
 	if err != nil {
 		return err
 	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+		return err
+	}
 	if d.isDirectSSH(req.GetNodeId()) {
 		return errMetaPromptDirectSSH
 	}
@@ -1143,6 +1146,9 @@ func (d *Daemon) handleRunMetaPrompt(ctx context.Context, stream *transport.Stre
 	}
 	req, err := protocol.Body[*protocol.RunMetaPrompt](env)
 	if err != nil {
+		return err
+	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), strings.TrimSpace(req.GetSessionId())); err != nil {
 		return err
 	}
 	if d.isDirectSSH(req.GetNodeId()) {
@@ -1218,6 +1224,10 @@ func (d *Daemon) forwardRunMetaPrompt(ctx context.Context, stop func(), client *
 }
 
 func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *transport.Stream, envID string, req *protocol.RunMetaPrompt) error {
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), strings.TrimSpace(req.GetSessionId())); err != nil {
+		stop()
+		return err
+	}
 	d.ensureMetaPromptsMigrated()
 
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), req.GetBuiltins())

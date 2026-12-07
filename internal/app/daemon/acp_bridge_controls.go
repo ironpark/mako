@@ -486,6 +486,7 @@ func (b *acpBridge) setMode(ctx context.Context, mode string) error {
 		b.cfgMu.Lock()
 		b.userMode = mode
 		b.cfgMu.Unlock()
+		b.requestCheckpoint()
 		return nil
 	}
 	if b.agent.V1 != nil && hasLegacy {

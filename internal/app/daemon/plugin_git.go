@@ -313,7 +313,7 @@ func (g daemonGitHost) scopedReadPrefix(ctx context.Context, t plugin.GitTarget)
 		return folder, filepath.ToSlash(rel), true, nil
 	}
 	if d.isDirectSSH(t.Node) {
-		scope, serr := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
+		scope, serr := onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
 			return sshdirect.ResolveGitWorkTree(ctx, host, ctrl, home, t.Path, nil)
 		})
 		if serr != nil {
@@ -368,7 +368,7 @@ func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base stri
 	}
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
-		ch, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitChanges, error) {
+		ch, err := onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitChanges, error) {
 			return sshdirect.GitStatusIn(ctx, host, ctrl, home, req, pathPrefix)
 		})
 		if err == nil && restricted && ch != nil {
@@ -391,7 +391,7 @@ func (g daemonGitHost) LogWithBase(ctx context.Context, t plugin.GitTarget, max 
 	}
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
-		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitHistory, error) {
+		return onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitHistory, error) {
 			return sshdirect.GitLog(ctx, host, ctrl, home, req)
 		})
 	}
@@ -427,7 +427,7 @@ func (g daemonGitHost) ScopedChanges(ctx context.Context, t plugin.GitTarget, r 
 	}
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
-		res, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitScopedChangesResult, error) {
+		res, err := onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitScopedChangesResult, error) {
 			return sshdirect.GitScopedChangesIn(ctx, host, ctrl, home, req, pathPrefix)
 		})
 		if err == nil && restricted && res != nil {
@@ -452,7 +452,7 @@ func (g daemonGitHost) Show(ctx context.Context, t plugin.GitTarget, hash string
 	}
 	req.NodeId = t.Node
 	if d.isDirectSSH(t.Node) {
-		return onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitCommitInfo, error) {
+		return onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitCommitInfo, error) {
 			return sshdirect.GitShow(ctx, host, ctrl, home, req)
 		})
 	}
@@ -492,7 +492,7 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 				return "", fmt.Errorf("path %q is outside the target folder", p)
 			}
 		}
-		scope, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
+		scope, err := onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
 			return sshdirect.ResolveGitWorkTree(ctx, host, ctrl, home, t.Path, req.GetPaths())
 		})
 		if err != nil {
@@ -535,7 +535,7 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 	}
 	req.NodeId = t.Node
 	if directSSH {
-		res, err := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitResult, error) {
+		res, err := onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (*protocol.GitResult, error) {
 			return sshdirect.GitRun(ctx, host, ctrl, home, req)
 		})
 		return res.GetOutput(), err
@@ -639,7 +639,7 @@ func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req pl
 				return &plugin.GitDraftResult{Available: true, Model: cfg.Model, Error: fmt.Sprintf("path %q is outside the target folder", p)}, nil
 			}
 		}
-		scope, serr := onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
+		scope, serr := onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (sshdirect.GitWorkTreeScope, error) {
 			return sshdirect.ResolveGitWorkTree(ctx, host, ctrl, home, t.Path, opts.Paths)
 		})
 		if serr != nil {
@@ -671,7 +671,7 @@ func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req pl
 				}
 			}
 		}
-		draftRes, err = onDirectSSH(d, t.Node, func(host config.SSHHost, ctrl, home string) (gitops.DraftContextResult, error) {
+		draftRes, err = onDirectSSH(ctx, d, t.Node, func(host config.SSHHost, ctrl, home string) (gitops.DraftContextResult, error) {
 			return sshdirect.GitDraftContext(ctx, host, ctrl, home, root, opts)
 		})
 	default:

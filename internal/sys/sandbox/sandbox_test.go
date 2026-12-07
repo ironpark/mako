@@ -116,8 +116,8 @@ func TestProfileKeepsControlFilesOutOfReach(t *testing.T) {
 		"(allow default)",
 		"(deny file-write*)",
 		`(subpath "` + f.worktree + `")`,
-		`(regex #"^` + quoteRegex(f.worktree) + `/(.*/)?(\.git|\.mako|\.claude|\.codex|\.gemini|\.opencode|\.pi|\.omp|\.omo|\.agents|\.cursor|\.direnv)(/.*)?$")`,
-		`(regex #"^` + quoteRegex(f.worktree) + `/(.*/)?(\.mcp\.json|opencode\.json|opencode\.jsonc|\.envrc|\.npmrc|\.cargo/config\.toml|\.cargo/config|\.gitmodules)$")`,
+		`(regex #"^` + quoteRegex(f.worktree) + `/(.*/)?(\.git|\.mako|\.claude|\.codex|\.gemini|\.opencode|\.pi|\.omp|\.omo|\.agents|\.cursor|\.direnv|\.mise)(/.*)?$")`,
+		`(regex #"^` + quoteRegex(f.worktree) + `/(.*/)?(\.mcp\.json|opencode\.json|opencode\.jsonc|\.envrc|\.npmrc|\.cargo/config\.toml|\.cargo/config|\.gitmodules|\.devcontainer\.json|mise\.toml|\.mise\.toml)$")`,
 		`(regex #"^` + quoteRegex(f.worktree) + `/(\.vscode|\.zed|\.idea|\.husky|\.githooks|\.devcontainer)(/.*)?$")`,
 		`(regex #"^` + quoteRegex(f.worktree) + `/(\.Rprofile|\.lfsconfig|\.gitattributes|\.bashrc|\.bash_profile|\.bash_logout|\.profile|\.zshrc|\.zshenv|\.zprofile|\.zlogin)$")`,
 		`(subpath "` + admin + `")`,
@@ -218,9 +218,21 @@ func TestCommandRefusesWithoutASafeSandbox(t *testing.T) {
 }
 
 // TestHelperProcess connects to the Unix socket in SANDBOX_DIAL, dials the TCP
-// address in SANDBOX_DIAL_TCP, or binds the TCP address in SANDBOX_BIND_TCP
-// when the sandboxed tests run this test binary as their client.
+// address in SANDBOX_DIAL_TCP, executes a raw syscall connect for
+// SANDBOX_RAW_CONNECT_TCP, or binds the TCP address in SANDBOX_BIND_TCP when
+// the sandboxed tests run this test binary as their client.
 func TestHelperProcess(t *testing.T) {
+	if rawSpec := os.Getenv("SANDBOX_RAW_CONNECT_TCP"); rawSpec != "" {
+		isEPERM, err := rawConnectTCP(rawSpec)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			if isEPERM {
+				os.Exit(4)
+			}
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
 	if addr := os.Getenv("SANDBOX_BIND_TCP"); addr != "" {
 		ln, err := net.Listen("tcp", addr)
 		if err != nil {
@@ -309,6 +321,14 @@ func TestSandboxedSessionWritesOnlyItsWorkspace(t *testing.T) {
 		"mkdir -p .omp && echo '{}' > .omp/settings.json",
 		"mkdir -p sub/.omo && echo '{}' > sub/.omo/config.json",
 		"mkdir -p .devcontainer && echo '{}' > .devcontainer/devcontainer.json",
+		"echo '{}' > .devcontainer.json",
+		"mkdir -p sub && echo '{}' > sub/.devcontainer.json",
+		"mkdir -p .mise && echo x > .mise/config.toml",
+		"mkdir -p sub/.mise && echo x > sub/.mise/tasks.toml",
+		"echo x > mise.toml",
+		"echo x > .mise.toml",
+		"mkdir -p sub && echo x > sub/mise.toml",
+		"mkdir -p sub && echo x > sub/.mise.toml",
 		"echo '{}' > .mcp.json",
 		"mkdir -p .mako && echo x > .mako/hooks.toml",
 		"mkdir -p .vscode && echo '{}' > .vscode/tasks.json",
@@ -755,18 +775,22 @@ func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	deniedPortStr := strings.Split(deniedLn.Addr().String(), ":")[1]
+	allowedPortStr := strings.Split(allowedLn.Addr().String(), ":")[1]
 	for _, want := range []string{
 		"(deny network-outbound",
 		"(deny network-bind",
-		`(remote tcp "localhost:` + deniedPortStr + `")`,
-		`(local tcp "localhost:` + deniedPortStr + `")`,
-		`(remote tcp "localhost:25038")`,
-		`(local tcp "localhost:25038")`,
-		`(local tcp "localhost:5037")`,
+		`(remote tcp "*:` + deniedPortStr + `")`,
+		`(local tcp "*:` + deniedPortStr + `")`,
+		`(remote tcp "*:25038")`,
+		`(local tcp "*:25038")`,
+		`(local tcp "*:5037")`,
 	} {
 		if !strings.Contains(prof, want) {
 			t.Fatalf("profile missing %s:\n%s", want, prof)
 		}
+	}
+	if strings.Contains(prof, `(remote tcp "localhost:`) || strings.Contains(prof, `(local tcp "localhost:`) {
+		t.Fatalf("profile must use \"*:<port>\" instead of \"localhost:<port>\" to block AF_INET6 [::ffff:0.0.0.0]:\n%s", prof)
 	}
 
 	canSandbox(t)
@@ -789,6 +813,33 @@ func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
 	}
 	if out, err := runHelper("SANDBOX_DIAL_TCP=" + allowedLn.Addr().String()); err != nil {
 		t.Fatalf("sandboxed process was blocked from allowed loopback TCP port %s: %v\n%s", allowedLn.Addr(), err, out)
+	}
+
+	// Raw syscall matrix: verify XNU routes AF_INET6 [::ffff:0.0.0.0]:allowedPort
+	// (plus 127.0.0.1, 0.0.0.0, ::ffff:127.0.0.1) to the 127.0.0.1 listener when
+	// the port is allowed, and Seatbelt denies ALL 6 address forms on deniedPort
+	// with EPERM (exit code 4).
+	for _, form := range []string{"ipv4-loopback", "ipv4-any", "ipv6-v4mapped-loopback", "ipv6-v4mapped-any"} {
+		if out, err := runHelper("SANDBOX_RAW_CONNECT_TCP=" + form + ":" + allowedPortStr); err != nil {
+			t.Fatalf("allowed raw connect(%s:%s) failed: %v\n%s", form, allowedPortStr, err, out)
+		}
+	}
+	for _, form := range []string{
+		"ipv4-loopback",
+		"ipv4-any",
+		"ipv6-loopback",
+		"ipv6-any",
+		"ipv6-v4mapped-loopback",
+		"ipv6-v4mapped-any",
+	} {
+		out, err := runHelper("SANDBOX_RAW_CONNECT_TCP=" + form + ":" + deniedPortStr)
+		if err == nil {
+			t.Fatalf("sandboxed raw connect(%s:%s) bypassed Seatbelt and connected!", form, deniedPortStr)
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 4 {
+			t.Fatalf("sandboxed raw connect(%s:%s) failed with %v (want exit 4 / EPERM):\n%s", form, deniedPortStr, err, out)
+		}
 	}
 
 	// Closing deniedLn frees deniedPort so we prove Seatbelt denies local bind
@@ -946,8 +997,16 @@ func TestCheckProtectedRelPath(t *testing.T) {
 		"sub/.mako/hooks.toml",
 		".cursor/mcp.json",
 		".direnv/env",
+		".mise/config.toml",
+		"sub/.MISE/tasks/build",
 		".mcp.json",
 		"sub/.MCP.JSON",
+		".devcontainer.json",
+		"sub/.devcontainer.json",
+		"mise.toml",
+		"sub/MISE.TOML",
+		".mise.toml",
+		"sub/.mise.toml",
 		"opencode.json",
 		"sub/opencode.jsonc",
 		".envrc",
@@ -1010,7 +1069,8 @@ func TestCheckProtectedRelPath(t *testing.T) {
 func FuzzCheckProtectedRelPath(f *testing.F) {
 	for _, seed := range []string{
 		"", ".", "..", "../.git", ".git/hooks/post-checkout", `sub\.claude\settings.json`,
-		".omp/config.json", ".omo/config.json", ".mcp.json", ".Rprofile", ".bashrc",
+		".omp/config.json", ".omo/config.json", ".mise/config.toml", ".devcontainer.json", "mise.toml", ".mise.toml",
+		".mcp.json", ".Rprofile", ".bashrc",
 		"/abs/path", `C:\foo`, "src/app.go", "a/b/../c", "a\x00b",
 	} {
 		f.Add(seed)
@@ -1034,7 +1094,7 @@ func FuzzCheckProtectedRelPath(f *testing.F) {
 				t.Fatalf("allowed absolute path %q", rel)
 			}
 			for seg := range strings.SplitSeq(norm, "/") {
-				if seg == ".." || strings.EqualFold(seg, ".git") || strings.EqualFold(seg, ".omp") || strings.EqualFold(seg, ".omo") || strings.EqualFold(seg, ".claude") {
+				if seg == ".." || strings.EqualFold(seg, ".git") || strings.EqualFold(seg, ".omp") || strings.EqualFold(seg, ".omo") || strings.EqualFold(seg, ".claude") || strings.EqualFold(seg, ".mise") {
 					t.Fatalf("allowed dangerous segment %q in %q", seg, rel)
 				}
 			}

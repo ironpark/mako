@@ -141,6 +141,7 @@ flowchart LR
 
 > [!NOTE]
 > 플러그인 기여 도구(Contributed Tools)는 MCP 스키마 비대화를 막기 위해 MCP에 등록하지 않고 **`mako-plugin` CLI 전용**(`mako-plugin list` / `help` / `call`)으로 노출되며, 세션 스코프(`global`/`session`/`project`/`space`) 및 `AGENT_MAKO_PLUGINS` 환경변수 필터가 적용됩니다.
+> `AGENT_MAKO_PLUGINS`(미설정 시 `MAKO_PLUGINS` 폴백)가 **설정되지 않은 경우** 활성화된 모든 플러그인을 허용하고, **빈 값(`""`), `"none"`, `"-"`** 으로 명시적으로 설정하면 모든 플러그인을 거부합니다. `"*"` 같은 와일드카드는 플러그인 ID로 취급되지 않으므로(전체 허용 아님), 특정 플러그인이나 도구만 허용할 때는 쉼표로 구분된 `<plugin>` 또는 `<plugin>:<tool>` 토큰을 직접 나열해야 합니다.
 
 ### 3.5 로그·사용량·도구·서브에이전트·화면 제어
 

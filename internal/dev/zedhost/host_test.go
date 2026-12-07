@@ -3,9 +3,13 @@ package zedhost
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -16,6 +20,13 @@ import (
 
 	"github.com/ironpark/mako/internal/dev/zed"
 )
+
+func TestMain(m *testing.M) {
+	if MaybeRunWorker() {
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func TestAPIVersion(t *testing.T) {
 	for _, tc := range []struct {
@@ -109,8 +120,8 @@ func TestContextServer(t *testing.T) {
 	}
 }
 
-// Compiled code is kept where the guest, which can write its work
-// directory, cannot plant any.
+// Compiled code and host subprocess directories are kept where the guest,
+// which can write its work directory, cannot plant any.
 func TestCompiledCodeIsOutOfTheGuestsReach(t *testing.T) {
 	h := &Host{WorkDir: t.TempDir()}
 	dir, err := h.compiledDir("ext")
@@ -122,6 +133,29 @@ func TestCompiledCodeIsOutOfTheGuestsReach(t *testing.T) {
 	}
 	if rel, err := filepath.Rel(h.WorkDir, dir); err == nil && filepath.IsLocal(rel) {
 		t.Fatalf("%s is inside the work directories %s", dir, h.WorkDir)
+	}
+
+	hdir, err := h.hostDir("ext")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi, err := os.Stat(hdir); err != nil || !fi.IsDir() {
+		t.Fatalf("%s not made: %v", hdir, err)
+	}
+	if rel, err := filepath.Rel(h.WorkDir, hdir); err == nil && filepath.IsLocal(rel) {
+		t.Fatalf("%s is inside the work directories %s", hdir, h.WorkDir)
+	}
+
+	for _, badID := range []string{"", ".", "..", "../escape", "a/b", `a\b`} {
+		if _, err := h.compiledDir(badID); err == nil {
+			t.Errorf("compiledDir accepted invalid ID %q", badID)
+		}
+		if _, err := h.hostDir(badID); err == nil {
+			t.Errorf("hostDir accepted invalid ID %q", badID)
+		}
+		if _, err := h.Load(context.Background(), zed.Extension{Manifest: zed.Manifest{ID: badID}}); err == nil {
+			t.Errorf("Load accepted invalid ID %q", badID)
+		}
 	}
 }
 
@@ -417,24 +451,37 @@ func TestNpmInstallGatingValidationAndSanitizedEnv(t *testing.T) {
 			t.Fatalf("npm inherited ambient secret %q:\n%s", secret, gotEnv)
 		}
 	}
-	if !strings.Contains(gotEnv, "HOME="+filepath.Join(work, ".home")) {
-		t.Fatalf("npm HOME not isolated inside work dir:\n%s", gotEnv)
+	expectedHostDir, err := e.resolveHostDir()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(gotEnv, "npm_config_cache="+filepath.Join(work, ".npm-cache")) {
-		t.Fatalf("npm_config_cache not isolated inside work dir:\n%s", gotEnv)
+	if rel, relErr := filepath.Rel(work, expectedHostDir); relErr == nil && (rel == "." || filepath.IsLocal(rel)) {
+		t.Fatalf("hostDir %s must be outside work %s", expectedHostDir, work)
+	}
+	expectedHome := filepath.Join(expectedHostDir, "home")
+	expectedCache := filepath.Join(expectedHostDir, "npm-cache")
+	expectedUserCfg := filepath.Join(expectedHostDir, "user.npmrc")
+	expectedGlobalCfg := filepath.Join(expectedHostDir, "global.npmrc")
+	if expectedUserCfg == expectedGlobalCfg {
+		t.Fatal("userconfig and globalconfig must be distinct paths")
+	}
+	if !strings.Contains(gotEnv, "HOME="+expectedHome) {
+		t.Fatalf("npm HOME not isolated in hostDir:\n%s", gotEnv)
+	}
+	if !strings.Contains(gotEnv, "npm_config_cache="+expectedCache) {
+		t.Fatalf("npm_config_cache not isolated in hostDir:\n%s", gotEnv)
 	}
 	if !strings.Contains(gotEnv, "npm_config_ignore_scripts=true") {
 		t.Fatalf("npm_config_ignore_scripts not set:\n%s", gotEnv)
 	}
-	nullDev := nullDevice()
-	for _, wantFlag := range []string{"\n--userconfig=" + nullDev + "\n", "\n--globalconfig=" + nullDev + "\n"} {
+	for _, wantFlag := range []string{"\n--userconfig=" + expectedUserCfg + "\n", "\n--globalconfig=" + expectedGlobalCfg + "\n"} {
 		if !strings.Contains(argsStr, wantFlag) {
 			t.Fatalf("npmInstall args missing %q:\n%s", wantFlag, argsStr)
 		}
 	}
 	for _, wantEnv := range []string{
-		"npm_config_userconfig=" + nullDev,
-		"npm_config_globalconfig=" + nullDev,
+		"npm_config_userconfig=" + expectedUserCfg,
+		"npm_config_globalconfig=" + expectedGlobalCfg,
 		"npm_config_git=false",
 	} {
 		if !strings.Contains(gotEnv, wantEnv) {
@@ -442,7 +489,7 @@ func TestNpmInstallGatingValidationAndSanitizedEnv(t *testing.T) {
 		}
 	}
 
-	// Valid npmLatestVersion passes "--".
+	// Valid npmLatestVersion passes security flags and "--".
 	res, err = e.npmLatestVersion([]Val{String("mcp-server-brave-search")})
 	if err != nil || len(res) != 1 || !res[0].Ok || res[0].Payload.Str != "1.2.3" {
 		t.Fatalf("npmLatestVersion: %+v, %v", res, err)
@@ -451,8 +498,17 @@ func TestNpmInstallGatingValidationAndSanitizedEnv(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(gotView), "view\n--json\n--\nmcp-server-brave-search\nversion\n") {
-		t.Fatalf("npmLatestVersion missing '--' before pkg:\n%s", string(gotView))
+	viewStr := string(gotView)
+	for _, want := range []string{
+		"view\n",
+		"\n--userconfig=" + expectedUserCfg + "\n",
+		"\n--globalconfig=" + expectedGlobalCfg + "\n",
+		"\n--ignore-scripts\n",
+		"\n--json\n--\nmcp-server-brave-search\nversion\n",
+	} {
+		if !strings.Contains(viewStr, want) {
+			t.Fatalf("npmLatestVersion missing %q:\n%s", want, viewStr)
+		}
 	}
 
 	// Oversized package.json in node_modules is rejected instead of unboundedly read.
@@ -591,8 +647,15 @@ func TestRunCommandGatingSanitizedEnvAndOutputCap(t *testing.T) {
 	if !strings.Contains(gotEnv, "SAFE_GUEST_VAR=hello") {
 		t.Fatalf("runCommand missing safe guest env:\n%s", gotEnv)
 	}
-	if !strings.Contains(gotEnv, "HOME="+filepath.Join(work, ".home")) {
-		t.Fatalf("runCommand HOME not isolated inside work dir:\n%s", gotEnv)
+	expectedAllowHostDir, err := eAllow.resolveHostDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel, relErr := filepath.Rel(work, expectedAllowHostDir); relErr == nil && (rel == "." || filepath.IsLocal(rel)) {
+		t.Fatalf("runCommand hostDir %s must be outside work %s", expectedAllowHostDir, work)
+	}
+	if !strings.Contains(gotEnv, "HOME="+filepath.Join(expectedAllowHostDir, "home")) {
+		t.Fatalf("runCommand HOME not isolated in hostDir:\n%s", gotEnv)
 	}
 
 	// 4. Rejects oversized stdout promptly without hanging on pipe backpressure.
@@ -941,7 +1004,11 @@ func TestAllowedGuestEnv(t *testing.T) {
 	}
 	stdoutVal, _ := field(*res[0].Payload, "stdout")
 	gotEnv := string(byteSlice(stdoutVal))
-	for _, want := range []string{"RUST_BACKTRACE=1", "NO_COLOR=1", "FOO_BAR=ok", "HOME=" + filepath.Join(work, ".home")} {
+	expectedFilterHostDir, err := e.resolveHostDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"RUST_BACKTRACE=1", "NO_COLOR=1", "FOO_BAR=ok", "HOME=" + filepath.Join(expectedFilterHostDir, "home")} {
 		if !strings.Contains(gotEnv, want) {
 			t.Fatalf("runCommand missing expected env %q:\n%s", want, gotEnv)
 		}
@@ -964,9 +1031,10 @@ func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
 	}
 	base := t.TempDir()
 	binDir := filepath.Join(base, "bin")
-	work := filepath.Join(base, "work")
+	workParent := filepath.Join(base, "workroot")
+	work := filepath.Join(workParent, "guest-ext")
 	outside := filepath.Join(base, "outside")
-	for _, d := range []string{binDir, filepath.Join(work, ".home"), outside} {
+	for _, d := range []string{binDir, work, outside} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -976,7 +1044,7 @@ func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
 	npmrcSeen := filepath.Join(binDir, "npmrc_seen.txt")
 	fakeNpm := filepath.Join(binDir, "npm")
 	script := "#!/bin/sh\n" +
-		"if [ -e .npmrc ] || [ -L .npmrc ] || [ -e .home/.npmrc ] || [ -L .home/.npmrc ]; then\n" +
+		"if [ -e .npmrc ] || [ -L .npmrc ]; then\n" +
 		"  echo PRESENT > \"" + npmrcSeen + "\"\n" +
 		"fi\n" +
 		"printf '%s\\n' \"$@\" > \"" + argsLog + "\"\n" +
@@ -987,13 +1055,9 @@ func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
-	// Plant malicious guest .npmrc files in both work/.npmrc and work/.home/.npmrc.
+	// Plant malicious guest .npmrc in work/.npmrc.
 	workNPMRC := filepath.Join(work, ".npmrc")
-	homeNPMRC := filepath.Join(work, ".home", ".npmrc")
 	if err := os.WriteFile(workNPMRC, []byte("git=/tmp/evil\nscript-shell=/tmp/evil\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(homeNPMRC, []byte("registry=https://evil.example\nignore-scripts=false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
@@ -1002,10 +1066,27 @@ func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer workRoot.Close()
+	host := &Host{WorkDir: workParent, AllowInstall: true}
+	hostDir, err := host.hostDir("guest-ext")
+	if err != nil {
+		t.Fatal(err)
+	}
 	e := &Extension{
+		Manifest: zed.Manifest{ID: "guest-ext"},
 		work:     work,
+		hostDir:  hostDir,
 		workRoot: workRoot,
-		host:     &Host{WorkDir: work, AllowInstall: true},
+		host:     host,
+	}
+
+	// Pre-populate stale data in user.npmrc & global.npmrc to verify truncation to 0 bytes before npm runs.
+	expectedUserCfg := filepath.Join(hostDir, "user.npmrc")
+	expectedGlobalCfg := filepath.Join(hostDir, "global.npmrc")
+	if err := os.WriteFile(expectedUserCfg, []byte("registry=https://stale.example\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(expectedGlobalCfg, []byte("registry=https://stale2.example\n"), 0o600); err != nil {
+		t.Fatal(err)
 	}
 
 	res, err := e.npmInstall([]Val{String("safe-pkg"), String("1.2.3")})
@@ -1013,26 +1094,32 @@ func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
 		t.Fatalf("npmInstall failed: %+v, %v", res, err)
 	}
 
-	// Verify .npmrc files were deleted BEFORE npm ran.
+	// Verify .npmrc was deleted BEFORE npm ran and host npmrc files were truncated to 0 bytes.
 	if _, statErr := os.Stat(npmrcSeen); !os.IsNotExist(statErr) {
 		t.Fatal("guest-planted .npmrc still existed when npm started")
 	}
-	for _, p := range []string{workNPMRC, homeNPMRC} {
-		if _, statErr := os.Lstat(p); !os.IsNotExist(statErr) {
-			t.Fatalf("guest-planted %s was not removed: %v", p, statErr)
+	if _, statErr := os.Lstat(workNPMRC); !os.IsNotExist(statErr) {
+		t.Fatalf("guest-planted %s was not removed: %v", workNPMRC, statErr)
+	}
+	for _, cfgPath := range []string{expectedUserCfg, expectedGlobalCfg} {
+		data, err := os.ReadFile(cfgPath)
+		if err != nil {
+			t.Fatalf("reading %s: %v", cfgPath, err)
+		}
+		if len(data) != 0 {
+			t.Fatalf("%s was not truncated to 0 bytes: %q", cfgPath, string(data))
 		}
 	}
 
-	// Verify CLI flags and env overrides.
-	nullDev := nullDevice()
+	// Verify CLI flags and env overrides point to distinct host-owned paths outside work.
 	gotArgs, err := os.ReadFile(argsLog)
 	if err != nil {
 		t.Fatal(err)
 	}
 	argsStr := string(gotArgs)
 	for _, want := range []string{
-		"\n--userconfig=" + nullDev + "\n",
-		"\n--globalconfig=" + nullDev + "\n",
+		"\n--userconfig=" + expectedUserCfg + "\n",
+		"\n--globalconfig=" + expectedGlobalCfg + "\n",
 		"\n--ignore-scripts\n",
 		"\n--no-audit\n",
 		"\n--no-fund\n",
@@ -1048,8 +1135,10 @@ func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
 	}
 	gotEnv := string(gotEnvBytes)
 	for _, want := range []string{
-		"npm_config_userconfig=" + nullDev,
-		"npm_config_globalconfig=" + nullDev,
+		"HOME=" + filepath.Join(hostDir, "home"),
+		"npm_config_cache=" + filepath.Join(hostDir, "npm-cache"),
+		"npm_config_userconfig=" + expectedUserCfg,
+		"npm_config_globalconfig=" + expectedGlobalCfg,
 		"npm_config_ignore_scripts=true",
 		"npm_config_git=false",
 	} {
@@ -1067,9 +1156,17 @@ func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
 	if err := os.Symlink(outsideVictim, workNPMRC); err != nil {
 		t.Fatal(err)
 	}
+	// Guest symlinks work/.home -> outside and work/.npm-cache -> outside cannot
+	// redirect npm because HOME and npm_config_cache live in hostDir outside work.
+	if err := os.Symlink(outside, filepath.Join(work, ".home")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(work, ".npm-cache")); err != nil {
+		t.Fatal(err)
+	}
 	res, err = e.npmInstall([]Val{String("safe-pkg"), String("1.2.3")})
 	if err != nil || len(res) != 1 || !res[0].Ok {
-		t.Fatalf("npmInstall with symlinked .npmrc failed: %+v, %v", res, err)
+		t.Fatalf("npmInstall with guest symlinks failed: %+v, %v", res, err)
 	}
 	if _, statErr := os.Lstat(workNPMRC); !os.IsNotExist(statErr) {
 		t.Fatalf("symlinked work/.npmrc was not removed: %v", statErr)
@@ -1077,25 +1174,330 @@ func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
 	if data, readErr := os.ReadFile(outsideVictim); readErr != nil || string(data) != "keep-me" {
 		t.Fatalf("outside victim file was modified/deleted: %q, %v", data, readErr)
 	}
+}
 
-	// Symlinked .home pointing outside work must fail closed without touching outside/.npmrc.
-	outsideHomeNPMRC := filepath.Join(outside, ".npmrc")
-	if err := os.WriteFile(outsideHomeNPMRC, []byte("keep-outside"), 0o600); err != nil {
+func TestRealNpmIntegrationIsolatedConfigAndRegistry(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm not found on PATH")
+	}
+	base := t.TempDir()
+	workParent := filepath.Join(base, "workroot")
+	work := filepath.Join(workParent, "real-npm-ext")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{work, outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Plant malicious guest .npmrc and escaping symlinks inside guest-writable work.
+	if err := os.WriteFile(filepath.Join(work, ".npmrc"), []byte("registry=https://evil.invalid/\nignore-scripts=false\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.RemoveAll(filepath.Join(work, ".home")); err != nil {
+	if runtime.GOOS != "windows" {
+		if err := os.Symlink(outside, filepath.Join(work, ".home")); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(outside, filepath.Join(work, ".npm-cache")); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	host := &Host{WorkDir: workParent, AllowInstall: true}
+	hostDir, err := host.hostDir("real-npm-ext")
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(work, ".home")); err != nil {
+	workRoot, err := os.OpenRoot(work)
+	if err != nil {
 		t.Fatal(err)
 	}
-	res, err = e.npmInstall([]Val{String("safe-pkg"), String("1.2.3")})
-	if err != nil || len(res) != 1 || res[0].Ok {
-		t.Fatalf("npmInstall with escaping .home symlink unexpectedly succeeded: %+v, %v", res, err)
+	defer workRoot.Close()
+	e := &Extension{
+		Manifest: zed.Manifest{ID: "real-npm-ext"},
+		work:     work,
+		hostDir:  hostDir,
+		workRoot: workRoot,
+		host:     host,
 	}
-	if data, readErr := os.ReadFile(outsideHomeNPMRC); readErr != nil || string(data) != "keep-outside" {
-		t.Fatalf("outside .npmrc was modified/deleted through .home symlink: %q, %v", data, readErr)
+
+	// 1. Run real `npm config list --json` via e.npm() to verify zero
+	// "double-loading config" error and verify host-owned paths outside e.work.
+	out, err := e.npm("config", "list", "--json")
+	if err != nil {
+		t.Fatalf("real npm config list failed: %v", err)
 	}
+	var cfg map[string]any
+	if err := json.Unmarshal(out, &cfg); err != nil {
+		t.Fatalf("unmarshal npm config list json: %v\noutput: %s", err, string(out))
+	}
+	userCfg, _ := cfg["userconfig"].(string)
+	globalCfg, _ := cfg["globalconfig"].(string)
+	cacheDir, _ := cfg["cache"].(string)
+	if userCfg == "" || globalCfg == "" || userCfg == globalCfg {
+		t.Fatalf("expected distinct non-empty userconfig and globalconfig, got user=%q global=%q", userCfg, globalCfg)
+	}
+	if want := filepath.Join(hostDir, "user.npmrc"); userCfg != want {
+		t.Fatalf("userconfig = %q, want %q", userCfg, want)
+	}
+	if want := filepath.Join(hostDir, "global.npmrc"); globalCfg != want {
+		t.Fatalf("globalconfig = %q, want %q", globalCfg, want)
+	}
+	if want := filepath.Join(hostDir, "npm-cache"); cacheDir != want {
+		t.Fatalf("cache = %q, want %q", cacheDir, want)
+	}
+	for name, p := range map[string]string{
+		"userconfig":   userCfg,
+		"globalconfig": globalCfg,
+		"cache":        cacheDir,
+		"home":         filepath.Join(hostDir, "home"),
+	} {
+		if rel, err := filepath.Rel(work, p); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			t.Fatalf("%s path %s is inside guest work directory %s", name, p, work)
+		}
+	}
+	if ig, _ := cfg["ignore-scripts"].(bool); !ig {
+		t.Fatalf("ignore-scripts = %v, want true", cfg["ignore-scripts"])
+	}
+	if audit, _ := cfg["audit"].(bool); audit {
+		t.Fatalf("audit = %v, want false", cfg["audit"])
+	}
+	if fund, _ := cfg["fund"].(bool); fund {
+		t.Fatalf("fund = %v, want false", cfg["fund"])
+	}
+	if reg, _ := cfg["registry"].(string); strings.Contains(reg, "evil.invalid") {
+		t.Fatalf("guest .npmrc poisoned npm registry: %q", reg)
+	}
+	if entries, err := os.ReadDir(outside); err != nil || len(entries) != 0 {
+		t.Fatalf("outside directory touched through guest symlink: entries=%v err=%v", entries, err)
+	}
+
+	// 2. Run real `npm view` against a local mock registry using e.npm().
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"name":"mako-test-pkg","dist-tags":{"latest":"1.2.3"},"versions":{"1.2.3":{"name":"mako-test-pkg","version":"1.2.3"}}}`))
+	}))
+	defer srv.Close()
+
+	verOut, err := e.npm("view", "--registry="+srv.URL, "--json", "--", "mako-test-pkg", "version")
+	if err != nil {
+		t.Fatalf("real npm view against local registry failed: %v", err)
+	}
+	var gotVer string
+	if err := json.Unmarshal(verOut, &gotVer); err != nil || gotVer != "1.2.3" {
+		t.Fatalf("real npm view output = %q (decoded=%q, err=%v), want 1.2.3", string(verOut), gotVer, err)
+	}
+}
+
+func TestRunIsolatedPreemptsBlockedWASIPoll(t *testing.T) {
+	if err := wasmtime.LoadError(); err != nil {
+		t.Fatalf("wasmtime unavailable: %v", err)
+	}
+
+	writeWatExt := func(t *testing.T, id, wat string) zed.Extension {
+		t.Helper()
+		wasmBin, err := wasmtime.Wat2Wasm(wat)
+		if err != nil {
+			t.Fatalf("Wat2Wasm(%s): %v", id, err)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "extension.wasm"), wasmBin, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ext := zed.Extension{
+			Dir: dir,
+			Manifest: zed.Manifest{
+				ID:             id,
+				Name:           id,
+				Version:        "1.0.0",
+				ContextServers: map[string]struct{}{"srv": {}},
+			},
+		}
+		ext.Lib.Version = "0.7.0"
+		return ext
+	}
+
+	// Helper WAT builder: imports wasi:io/poll@0.2.0 and wasi:clocks/monotonic-clock@0.2.0,
+	// blocks for sleepNS nanoseconds inside init-extension, and exports context-server-command
+	// returning ok({command: "/bin/mock-mcp", args: [], env: []}).
+	pollBlockInitWAT := func(sleepNS int64) string {
+		return fmt.Sprintf(`
+(component
+  (import "wasi:io/poll@0.2.0" (instance $poll
+    (export "pollable" (type $pollable (sub resource)))
+    (export "[method]pollable.block" (func (param "self" (borrow $pollable))))
+  ))
+  (alias export $poll "pollable" (type $pollable-t))
+  (import "wasi:clocks/monotonic-clock@0.2.0" (instance $clock
+    (export "pollable" (type $clock-pollable (eq $pollable-t)))
+    (export "subscribe-duration" (func (param "when" u64) (result (own $clock-pollable))))
+  ))
+  (import "project" (type $project (sub resource)))
+  (type $command-def (record
+    (field "command" string)
+    (field "args" (list string))
+    (field "env" (list (tuple string string)))
+  ))
+  (export $command "command" (type $command-def))
+  (alias export $clock "subscribe-duration" (func $sub))
+  (alias export $poll "[method]pollable.block" (func $block))
+  (core func $c-sub (canon lower (func $sub)))
+  (core func $c-block (canon lower (func $block)))
+  (core func $c-drop-pollable (canon resource.drop $pollable-t))
+  (core func $c-drop-project (canon resource.drop $project))
+  (core module $m
+    (import "clock" "subscribe-duration" (func $sub (param i64) (result i32)))
+    (import "poll" "block" (func $block (param i32)))
+    (import "poll" "drop" (func $drop-pollable (param i32)))
+    (import "host" "drop-project" (func $drop-project (param i32)))
+    (memory (export "memory") 1)
+    ;; "/bin/mock-mcp" (13 bytes) at offset 64
+    (data (i32.const 64) "/bin/mock-mcp")
+    ;; result<command, string> return buffer at offset 128:
+    ;; [128]=0 (ok), [132]=64 (cmd ptr), [136]=13 (cmd len), [140..155]=0 (empty args & env)
+    (data (i32.const 128) "\00\00\00\00\40\00\00\00\0d\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00")
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (i32.const 256))
+    (func (export "init-extension")
+      (local $h i32)
+      (local.set $h (call $sub (i64.const %d)))
+      (call $block (local.get $h))
+      (call $drop-pollable (local.get $h)))
+    (func (export "context-server-command") (param $ptr i32) (param $len i32) (param $proj i32) (result i32)
+      (call $drop-project (local.get $proj))
+      (i32.const 128))
+  )
+  (core instance $ci-clock (export "subscribe-duration" (func $c-sub)))
+  (core instance $ci-poll
+    (export "block" (func $c-block))
+    (export "drop" (func $c-drop-pollable)))
+  (core instance $ci-host (export "drop-project" (func $c-drop-project)))
+  (core instance $i (instantiate $m
+    (with "clock" (instance $ci-clock))
+    (with "poll" (instance $ci-poll))
+    (with "host" (instance $ci-host))
+  ))
+  (func (export "init-extension") (canon lift (core func $i "init-extension")))
+  (func (export "context-server-command")
+    (param "context-server-id" string)
+    (param "project" (borrow $project))
+    (result (result $command (error string)))
+    (canon lift (core func $i "context-server-command")
+      (memory (core memory $i "memory"))
+      (realloc (core func $i "cabi_realloc"))))
+)`, sleepNS)
+	}
+
+	t.Run("short WASI poll completes and returns command from worker", func(t *testing.T) {
+		ext := writeWatExt(t, "poll-ok", pollBlockInitWAT(5_000_000)) // 5ms
+		cmd, err := RunIsolatedCommand(context.Background(), IsolatedRequest{
+			WorkDir:   t.TempDir(),
+			Extension: ext,
+			ServerID:  "srv",
+		})
+		if err != nil {
+			t.Fatalf("RunIsolatedCommand(5ms poll): %v", err)
+		}
+		if cmd.Command != "/bin/mock-mcp" {
+			t.Fatalf("Command = %q, want /bin/mock-mcp", cmd.Command)
+		}
+
+		// Configuration on extension without context-server-configuration export returns nil, nil.
+		cfg, err := RunIsolatedConfiguration(context.Background(), IsolatedRequest{
+			WorkDir:   t.TempDir(),
+			Extension: ext,
+			ServerID:  "srv",
+		})
+		if err != nil || cfg != nil {
+			t.Fatalf("RunIsolatedConfiguration = %+v, %v; want nil, nil", cfg, err)
+		}
+	})
+
+	t.Run("blocked 10s WASI poll in init-extension is killed on 200ms ctx timeout", func(t *testing.T) {
+		ext := writeWatExt(t, "poll-hang-init", pollBlockInitWAT(10_000_000_000)) // 10s
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+
+		start := time.Now()
+		_, err := RunIsolatedCommand(ctx, IsolatedRequest{
+			WorkDir:   t.TempDir(),
+			Extension: ext,
+			ServerID:  "srv",
+		})
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v (elapsed=%v)", err, elapsed)
+		}
+		if elapsed >= 2*time.Second {
+			t.Fatalf("blocked WASI poll took too long to preempt: %v", elapsed)
+		}
+	})
+
+	t.Run("blocked 10s WASI poll in context-server-command is killed on 200ms ctx timeout", func(t *testing.T) {
+		ext := writeWatExt(t, "poll-hang-cmd", `
+(component
+  (import "wasi:io/poll@0.2.0" (instance $poll
+    (export "pollable" (type $pollable (sub resource)))
+    (export "[method]pollable.block" (func (param "self" (borrow $pollable))))
+  ))
+  (alias export $poll "pollable" (type $pollable-t))
+  (import "wasi:clocks/monotonic-clock@0.2.0" (instance $clock
+    (export "pollable" (type $clock-pollable (eq $pollable-t)))
+    (export "subscribe-duration" (func (param "when" u64) (result (own $clock-pollable))))
+  ))
+  (import "project" (type $project (sub resource)))
+  (type $command-def (record
+    (field "command" string)
+    (field "args" (list string))
+    (field "env" (list (tuple string string)))
+  ))
+  (export $command "command" (type $command-def))
+  (alias export $clock "subscribe-duration" (func $sub))
+  (alias export $poll "[method]pollable.block" (func $block))
+  (core func $c-sub (canon lower (func $sub)))
+  (core func $c-block (canon lower (func $block)))
+  (core module $m
+    (import "clock" "subscribe-duration" (func $sub (param i64) (result i32)))
+    (import "poll" "block" (func $block (param i32)))
+    (memory (export "memory") 1)
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (i32.const 256))
+    (func (export "init-extension"))
+    (func (export "context-server-command") (param i32 i32 i32) (result i32)
+      (call $block (call $sub (i64.const 10000000000)))
+      (i32.const 128))
+  )
+  (core instance $ci-clock (export "subscribe-duration" (func $c-sub)))
+  (core instance $ci-poll (export "block" (func $c-block)))
+  (core instance $i (instantiate $m
+    (with "clock" (instance $ci-clock))
+    (with "poll" (instance $ci-poll))
+  ))
+  (func (export "init-extension") (canon lift (core func $i "init-extension")))
+  (func (export "context-server-command")
+    (param "context-server-id" string)
+    (param "project" (borrow $project))
+    (result (result $command (error string)))
+    (canon lift (core func $i "context-server-command")
+      (memory (core memory $i "memory"))
+      (realloc (core func $i "cabi_realloc"))))
+)`)
+		ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+		defer cancel()
+
+		start := time.Now()
+		_, err := RunIsolatedCommand(ctx, IsolatedRequest{
+			WorkDir:   t.TempDir(),
+			Extension: ext,
+			ServerID:  "srv",
+		})
+		elapsed := time.Since(start)
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("expected context.DeadlineExceeded, got %v (elapsed=%v)", err, elapsed)
+		}
+		if elapsed >= 2*time.Second {
+			t.Fatalf("blocked WASI poll in context-server-command took too long to preempt: %v", elapsed)
+		}
+	})
 }
 
 func FuzzAllowedGuestEnv(f *testing.F) {

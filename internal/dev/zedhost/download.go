@@ -19,6 +19,10 @@ import (
 // maxDownload caps what download-file writes, unpacked.
 const maxDownload = 1 << 30
 
+// maxArchiveEntries caps the number of entries unpacked from a tar or zip
+// archive so bombs containing millions of empty entries fail fast.
+const maxArchiveEntries = 32768
+
 // downloadWithClient fetches url to dst using client while enforcing limit.
 func downloadWithClient(ctx context.Context, client *http.Client, rawURL, dst, kind string, limit int64) error {
 	root, err := openRoot(filepath.Dir(dst))
@@ -72,7 +76,7 @@ func downloadToRootLimit(ctx context.Context, rawURL string, root *os.Root, rel,
 			return err
 		}
 		defer cleanup()
-		return untarRootLimit(gz, sub, limit)
+		return untarRootLimit(ctx, gz, sub, limit)
 	case "zip":
 		// A zip is read from its end, so it lands in a file first.
 		tmp, err := os.CreateTemp(workDir, ".download-*.zip")
@@ -93,7 +97,7 @@ func downloadToRootLimit(ctx context.Context, rawURL string, root *os.Root, rel,
 			return err
 		}
 		defer cleanup()
-		return unzipRootLimit(tmp, n, sub, limit)
+		return unzipRootLimit(ctx, tmp, n, sub, limit)
 	}
 	return fmt.Errorf("unknown file type %q", kind)
 }
@@ -166,23 +170,29 @@ func writeIn(root *os.Root, name string, r io.Reader, mode os.FileMode, left *in
 // untar unpacks files, directories and links that stay inside dir,
 // keeping files' permissions, so a binary stays executable.
 func untar(r io.Reader, dir string) error {
-	return untarLimit(r, dir, maxDownload)
+	return untarLimit(context.Background(), r, dir, maxDownload)
 }
 
-func untarLimit(r io.Reader, dir string, limit int64) error {
+func untarLimit(ctx context.Context, r io.Reader, dir string, limit int64) error {
 	root, err := openRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	return untarRootLimit(r, root, limit)
+	return untarRootLimit(ctx, r, root, limit)
 }
 
-func untarRootLimit(r io.Reader, root *os.Root, limit int64) error {
+func untarRootLimit(ctx context.Context, r io.Reader, root *os.Root, limit int64) error {
 	left := limit
 	limited := &io.LimitedReader{R: r, N: limit + max(limit, 16<<20)}
 	tr := tar.NewReader(limited)
+	entries := 0
 	for {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		h, err := tr.Next()
 		if errors.Is(err, io.EOF) {
 			if limited.N == 0 {
@@ -195,6 +205,10 @@ func untarRootLimit(r io.Reader, root *os.Root, limit int64) error {
 				return errors.New("download exceeds maximum unpacked size")
 			}
 			return err
+		}
+		entries++
+		if entries > maxArchiveEntries {
+			return fmt.Errorf("archive exceeds maximum %d entries", maxArchiveEntries)
 		}
 		name, err := local(h.Name)
 		if err != nil {
@@ -233,22 +247,30 @@ func untarRootLimit(r io.Reader, root *os.Root, limit int64) error {
 	}
 }
 
-func unzipLimit(f io.ReaderAt, size int64, dir string, limit int64) error {
+func unzipLimit(ctx context.Context, f io.ReaderAt, size int64, dir string, limit int64) error {
 	root, err := openRoot(dir)
 	if err != nil {
 		return err
 	}
 	defer root.Close()
-	return unzipRootLimit(f, size, root, limit)
+	return unzipRootLimit(ctx, f, size, root, limit)
 }
 
-func unzipRootLimit(f io.ReaderAt, size int64, root *os.Root, limit int64) error {
+func unzipRootLimit(ctx context.Context, f io.ReaderAt, size int64, root *os.Root, limit int64) error {
 	zr, err := zip.NewReader(f, size)
 	if err != nil {
 		return err
 	}
+	if len(zr.File) > maxArchiveEntries {
+		return fmt.Errorf("archive exceeds maximum %d entries", maxArchiveEntries)
+	}
 	left := limit
 	for _, zf := range zr.File {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		name, err := local(zf.Name)
 		if err != nil {
 			return err

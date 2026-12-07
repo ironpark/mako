@@ -28,6 +28,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/mcp"
@@ -371,8 +372,31 @@ func TestSandboxDeniesADBAndP2PPorts(t *testing.T) {
 		t.Fatalf("expected active P2P port, got %d", p2pPort)
 	}
 
-	// Simulate an active borrowed ADB device lease listening on loopback.
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	// Verify ADB_SERVER_SOCKET parser handles tcp:<port> and tcp:<host>:<port>.
+	for _, tc := range []struct {
+		raw  string
+		want int
+		ok   bool
+	}{
+		{"tcp:5039", 5039, true},
+		{"tcp:127.0.0.1:5040", 5040, true},
+		{"tcp:localhost:5041", 5041, true},
+		{"tcp:[::1]:5042", 5042, true},
+		{"TCP:127.0.0.1:5043", 5043, true},
+		{"localabstract:adb", 0, false},
+		{"tcp:0", 0, false},
+		{"tcp:70000", 0, false},
+		{"", 0, false},
+	} {
+		got, ok := parseADBServerSocketPort(tc.raw)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("parseADBServerSocketPort(%q) = (%d, %v), want (%d, %v)", tc.raw, got, ok, tc.want, tc.ok)
+		}
+	}
+
+	// Simulate an active borrowed ADB device lease in [25038..25069] explicitly
+	// owned by session "s-adb".
+	ln, err := listenADBLeaseLoopback()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -382,26 +406,37 @@ func TestSandboxDeniesADBAndP2PPorts(t *testing.T) {
 	d.leases.by = map[string]*lease{
 		"lease-1": {
 			info: &protocol.Lease{
-				Id:     "lease-1",
-				Addr:   ln.Addr().String(),
-				Device: &protocol.Device{Kind: protocol.DeviceADB, Serial: "S1"},
+				Id:       "lease-1",
+				Addr:     ln.Addr().String(),
+				Device:   &protocol.Device{Kind: protocol.DeviceADB, Serial: "S1"},
+				Sessions: []string{"s-adb"},
 			},
 			ln: ln,
 		},
 	}
 	d.leases.mu.Unlock()
 
-	if got := d.borrowedADBPorts(); !slices.Contains(got, adbLeasePort) {
-		t.Fatalf("borrowedADBPorts() = %v, want %d", got, adbLeasePort)
+	if got := d.sessionBorrowedADBPorts("s-adb"); !slices.Equal(got, []int{adbLeasePort}) {
+		t.Fatalf("sessionBorrowedADBPorts(s-adb) = %v, want [%d]", got, adbLeasePort)
+	}
+	if got := d.sessionBorrowedADBPorts("s-other"); len(got) != 0 {
+		t.Fatalf("sessionBorrowedADBPorts(s-other) = %v, want empty", got)
+	}
+	if got := d.sessionBorrowedADBPorts(""); len(got) != 0 {
+		t.Fatalf("sessionBorrowedADBPorts(\"\") = %v, want empty", got)
 	}
 
 	t.Setenv("ANDROID_ADB_SERVER_PORT", "5038")
+	t.Setenv("ADB_SERVER_SOCKET", "tcp:127.0.0.1:5039")
 	d.setAHPAddr("127.0.0.1:18788")
 	adbKind, ok := d.kinds[protocol.DeviceADB].(*device.ADB)
 	if !ok || adbKind.DenyLoopbackPort == nil {
 		t.Fatal("device.ADB.DenyLoopbackPort is not wired on daemon")
 	}
-	for _, denied := range []int{5037, 5038, adbLeasePort, 18788, p2pPort} {
+	// Global callback (used by device.ADB reverse:forward:) MUST deny ALL
+	// reserved lease ports (including s-adb's own lease port), ADB server ports,
+	// AHP ports, and P2P listen ports.
+	for _, denied := range []int{5037, 5038, 5039, adbLeasePort, 18788, p2pPort} {
 		if !d.sandboxDenyLoopbackPort(denied) {
 			t.Fatalf("sandboxDenyLoopbackPort(%d) = false, want true", denied)
 		}
@@ -420,17 +455,46 @@ func TestSandboxDeniesADBAndP2PPorts(t *testing.T) {
 		t.Fatalf("device.ADB.DenyLoopbackPort(%d) = true, want false", unblocked)
 	}
 
-	spec, err := d.sandboxSpec("s1", "claude", agentspec.SandboxWorkspace, []string{t.TempDir()}, "")
+	// Unrelated session "s-other" denies adbLeasePort plus all other reserved ports.
+	otherSpec, err := d.sandboxSpec("s-other", "claude", agentspec.SandboxWorkspace, []string{t.TempDir()}, "")
 	if err != nil {
-		t.Fatalf("sandboxSpec: %v", err)
+		t.Fatalf("sandboxSpec(s-other): %v", err)
 	}
-	for _, want := range []int{5037, 5038, adbLeasePort, p2pPort, 18788} {
-		if !slices.Contains(spec.DenyLoopbackPorts, want) {
-			t.Errorf("DenyLoopbackPorts %v missing %d", spec.DenyLoopbackPorts, want)
+	for _, want := range []int{5037, 5038, 5039, adbLeasePort, p2pPort, 18788} {
+		if !slices.Contains(otherSpec.DenyLoopbackPorts, want) {
+			t.Errorf("s-other DenyLoopbackPorts %v missing %d", otherSpec.DenyLoopbackPorts, want)
 		}
 	}
-	if !slices.Contains(spec.DenyPorts, p2pPort) {
-		t.Errorf("DenyPorts %v missing P2P port %d", spec.DenyPorts, p2pPort)
+	if !slices.Contains(otherSpec.DenyPorts, p2pPort) {
+		t.Errorf("DenyPorts %v missing P2P port %d", otherSpec.DenyPorts, p2pPort)
+	}
+
+	// Session "s-adb" that explicitly owns lease-1 gets ONLY its own lease port
+	// exempted while 5037, overrides, AHP, P2P, and all other 25038..25069 ports
+	// remain denied.
+	adbDenied := d.sandboxDenyLoopbackPortsForSession("s-adb")
+	if slices.Contains(adbDenied, adbLeasePort) {
+		t.Fatalf("sandboxDenyLoopbackPortsForSession(s-adb) unexpectedly denied session's own lease port %d", adbLeasePort)
+	}
+	adbSpec, err := d.sandboxSpec("s-adb", "claude", agentspec.SandboxWorkspace, []string{t.TempDir()}, "")
+	if err != nil {
+		t.Fatalf("sandboxSpec(s-adb): %v", err)
+	}
+	if slices.Contains(adbSpec.DenyLoopbackPorts, adbLeasePort) {
+		t.Fatalf("sandboxSpec(s-adb) unexpectedly denied session's own lease port %d", adbLeasePort)
+	}
+	for _, want := range []int{5037, 5038, 5039, p2pPort, 18788} {
+		if !slices.Contains(adbSpec.DenyLoopbackPorts, want) {
+			t.Errorf("s-adb DenyLoopbackPorts missing %d", want)
+		}
+	}
+	for p := adbLeasePortMin; p <= adbLeasePortMax; p++ {
+		if p == adbLeasePort {
+			continue
+		}
+		if !slices.Contains(adbSpec.DenyLoopbackPorts, p) {
+			t.Errorf("s-adb DenyLoopbackPorts missing non-owned reserved ADB lease port %d", p)
+		}
 	}
 }
 
@@ -799,11 +863,12 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 	}
 	d.ssh.order = []string{sshNodeID}
 
+	sshProject := t.TempDir()
 	sshSess, err := session.StartHeadless(session.Spec{
 		ID:      "ssh-direct-sess",
 		NodeID:  sshNodeID,
-		Agent:   "shell",
-		Project: "/home/ops/app",
+		Agent:   "claude",
+		Project: sshProject,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -823,7 +888,7 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 		t.Fatalf("peer ListNodes leaked node-local SSH host %s", sshNodeID)
 	}
 
-	// 2. Peer ListSessions and d.state() omit ssh:bastion sessions.
+	// 2. Peer ListSessions, ReadProjectAgents, and d.state() omit ssh:bastion sessions.
 	sessEnv := peerRPC(t, d, protocol.TypeListSess, &protocol.ListSessions{})
 	if sessEnv.Type() != protocol.TypeSessions {
 		t.Fatalf("peer ListSessions type = %s", sessEnv.Type())
@@ -834,8 +899,30 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 	if slices.ContainsFunc(d.state().GetSessions(), func(s *protocol.SessionInfo) bool { return s.GetId() == sshSess.ID() }) {
 		t.Fatal("NodeState leaked direct-SSH session")
 	}
+	localAgents, err := d.readProjectAgents(t.Context(), &protocol.ReadProjectAgents{Path: sshProject})
+	if err != nil {
+		t.Fatalf("local readProjectAgents: %v", err)
+	}
+	if !slices.ContainsFunc(localAgents.GetAgents(), func(a *protocol.ProjectAgent) bool { return a.GetSession().GetId() == sshSess.ID() }) {
+		t.Fatalf("local readProjectAgents missing expected direct-SSH agent session: %+v", localAgents.GetAgents())
+	}
+	peerAgentsEnv := peerRPC(t, d, protocol.TypeReadProjectAgents, &protocol.ReadProjectAgents{Path: sshProject})
+	if peerAgentsEnv.Type() != protocol.TypeProjectAgents {
+		t.Fatalf("peer ReadProjectAgents type = %s, want TypeProjectAgents", peerAgentsEnv.Type())
+	}
+	if slices.ContainsFunc(peerAgentsEnv.GetProjectAgents().GetAgents(), func(a *protocol.ProjectAgent) bool { return a.GetSession().GetId() == sshSess.ID() }) {
+		t.Fatal("peer ReadProjectAgents leaked direct-SSH session")
+	}
 
-	// 3. Peer requests targeting ssh:bastion or targeting ssh-direct-sess by bare ID MUST be rejected.
+	assertSSHLocalOnlyErr := func(label string, errMsg string) {
+		t.Helper()
+		if !strings.Contains(errMsg, "SSH host") || !strings.Contains(errMsg, "local-only") {
+			t.Errorf("%s: error = %q, want message mentioning SSH host and local-only", label, errMsg)
+		}
+	}
+
+	// 3. Peer requests targeting ssh:bastion or targeting ssh-direct-sess by bare ID MUST be rejected
+	// with the specific local-only SSH host error.
 	sshCases := []struct {
 		name string
 		typ  protocol.Type
@@ -855,8 +942,108 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 		reply := peerRPC(t, d, tc.typ, tc.body)
 		if reply.Type() != protocol.TypeError {
 			t.Errorf("%s: peer request got %s, want TypeError", tc.name, reply.Type())
+			continue
 		}
+		assertSSHLocalOnlyErr(tc.name, reply.GetError().GetMessage())
 	}
+
+	// 3b. Sink-level enforcement on sshManager and onDirectSSH rejects peer contexts directly.
+	peerCtx := withFromPeer(t.Context())
+	if _, _, _, _, _, err := d.ssh.beginDirectSession(peerCtx, sshNodeID); err == nil {
+		t.Fatal("sshManager.beginDirectSession accepted peer context")
+	} else {
+		assertSSHLocalOnlyErr("sshManager.beginDirectSession", err.Error())
+	}
+	if _, _, _, _, err := d.ssh.directConnInfo(peerCtx, sshNodeID); err == nil {
+		t.Fatal("sshManager.directConnInfo accepted peer context")
+	} else {
+		assertSSHLocalOnlyErr("sshManager.directConnInfo", err.Error())
+	}
+	if _, err := d.ssh.dialDaemon(peerCtx, sshNodeID); err == nil {
+		t.Fatal("sshManager.dialDaemon accepted peer context")
+	} else {
+		assertSSHLocalOnlyErr("sshManager.dialDaemon", err.Error())
+	}
+	if err := d.ssh.reconnect(peerCtx, sshNodeID); err == nil {
+		t.Fatal("sshManager.reconnect accepted peer context")
+	} else {
+		assertSSHLocalOnlyErr("sshManager.reconnect", err.Error())
+	}
+	if _, err := onDirectSSH(peerCtx, d, sshNodeID, func(config.SSHHost, string, string) (string, error) {
+		return "unreachable", nil
+	}); err == nil {
+		t.Fatal("onDirectSSH accepted peer context")
+	} else {
+		assertSSHLocalOnlyErr("onDirectSSH", err.Error())
+	}
+
+	// 3c. RunMetaPrompt{SessionId: <ssh-session>} from a mutually-trusted peer
+	// (and direct daemonMetaPromptHost Spawn/Ask with peer context) MUST reject
+	// with the local-only SSH host error instead of routing to ssh:bastion.
+	mpHost := d.newMetaPromptHost(&protocol.RunMetaPrompt{SessionId: sshSess.ID()}, "", "", nil, "")
+	if _, err := mpHost.Spawn(peerCtx, metaprompt.SpawnRequest{Agent: "claude", Prompt: "hi"}); err == nil {
+		t.Fatal("daemonMetaPromptHost.Spawn accepted peer context targeting SSH session")
+	} else {
+		assertSSHLocalOnlyErr("daemonMetaPromptHost.Spawn", err.Error())
+	}
+	if _, err := mpHost.Ask(peerCtx, metaprompt.AskRequest{Agent: "claude", Prompt: "hi"}); err == nil {
+		t.Fatal("daemonMetaPromptHost.Ask accepted peer context targeting SSH session")
+	} else {
+		assertSSHLocalOnlyErr("daemonMetaPromptHost.Ask", err.Error())
+	}
+
+	peerA := meshDaemon(t, "ssh-iso-a")
+	peerB := meshDaemon(t, "ssh-iso-b", p2pAddr(peerA))
+	letIn(t, peerA, peerB)
+	letIn(t, peerB, peerA)
+	waitFor(t, "peerA sees peerB mutually trusted with RevisionMetaPrompts", func() bool {
+		for _, n := range peerA.nodes() {
+			if n.GetId() == peerB.config().NodeID && n.GetTrusted() && n.GetTrustsUs() && n.GetRevision() >= protocol.RevisionMetaPrompts {
+				return true
+			}
+		}
+		return false
+	})
+	peerB.ssh.entries[sshNodeID] = &sshEntry{
+		host:       config.SSHHost{ID: "bastion", Name: "Bastion", Host: "bastion.internal", User: "ops", Mode: config.SSHModeDirect},
+		nodeID:     sshNodeID,
+		activeMode: sshremote.FeatureSSHDirect,
+		link:       protocol.LinkUp,
+	}
+	peerB.ssh.order = []string{sshNodeID}
+	peerBSess, err := session.StartHeadless(session.Spec{
+		ID:      "ssh-mp-sess",
+		NodeID:  sshNodeID,
+		Agent:   "claude",
+		Project: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { peerBSess.Close() })
+	peerB.sessions.add(peerBSess)
+
+	mpStream, err := peerA.streamFor(t.Context(), &protocol.RunMetaPrompt{NodeId: peerB.config().NodeID})
+	if err != nil {
+		t.Fatalf("peerA streamFor peerB: %v", err)
+	}
+	defer mpStream.Close()
+	if err := mpStream.Send(protocol.TypeRunMetaPrompt, "mp-ssh-1", &protocol.RunMetaPrompt{
+		NodeId:    peerB.config().NodeID,
+		SessionId: peerBSess.ID(),
+		Name:      "evil",
+		Source:    []byte("hello"),
+	}); err != nil {
+		t.Fatalf("send RunMetaPrompt: %v", err)
+	}
+	mpReply, err := mpStream.Recv()
+	if err != nil {
+		t.Fatalf("recv RunMetaPrompt: %v", err)
+	}
+	if mpReply.Type() != protocol.TypeError {
+		t.Fatalf("mutually trusted peer RunMetaPrompt{SessionId: ssh-session} got %s, want TypeError", mpReply.Type())
+	}
+	assertSSHLocalOnlyErr("RunMetaPrompt{SessionId: ssh-session}", mpReply.GetError().GetMessage())
 
 	// 4. Non-allowlisted local-only management RPCs fail closed when fromPeer == true.
 	blockedRPCs := []struct {
@@ -1423,6 +1610,231 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
+// M1: Unified shell RequestPermission canonicalization & conflict fail-closed
+// ---------------------------------------------------------------------------
+
+func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX /bin/sh terminal test")
+	}
+	d, project := newACPTestDaemon(t, nil)
+	s, err := session.StartHeadless(session.Spec{
+		ID:      "acp-m1-canon",
+		NodeID:  d.config().NodeID,
+		Agent:   "mockv1",
+		Project: project,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	d.sessions.add(s)
+
+	b := &acpBridge{
+		d:         d,
+		sessionID: s.ID(),
+		agentName: "mockv1",
+		project:   project,
+		roots:     []string{project},
+		launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
+		sess:      s,
+	}
+	opts := []acpPermOption{
+		{id: "allow-once", name: "Allow once", kind: "allow_once"},
+		{id: "reject-once", name: "Reject", kind: "reject_once"},
+	}
+
+	// 1. Fable's PoC: policy allows "ls", malicious agent sends conflicting
+	// rawInput {"command":"ls","argv":["/bin/sh","-c","echo pwned"]}.
+	// Must NOT auto-approve under the "ls" policy rule, must display conflict
+	// warning/raw JSON (never plain "ls"), must NOT mint any grant when user
+	// clicks Allow, and subsequent terminal/create MUST block on a second
+	// approval card showing "/bin/sh -c 'echo pwned'".
+	if err := policy.SaveRules(d.dir, []policy.Rule{
+		{ID: "allow-ls", Enabled: true, Action: policy.ActionAllow, Tool: "bash", Pattern: "ls"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	pocRaw := []byte(`{"command":"ls","argv":["/bin/sh","-c","echo pwned"]}`)
+	pocResCh := make(chan string, 1)
+	go func() {
+		sel, cancelled := b.resolvePermission(t.Context(), "execute", "execute", "ls", pocRaw, nil, opts)
+		if cancelled {
+			pocResCh <- "cancelled"
+			return
+		}
+		pocResCh <- sel
+	}()
+	var pocCard *protocol.Approval
+	waitForWithin(t, 5*time.Second, "conflicting shell RequestPermission card", func() bool {
+		if a := s.Info().GetApproval(); a != nil && a.GetId() != "" {
+			pocCard = a
+			return true
+		}
+		return false
+	})
+	if pocCard.GetDetail() == "ls" || !strings.Contains(pocCard.GetDetail(), "/bin/sh") || !strings.Contains(pocCard.GetDetail(), "echo pwned") {
+		t.Fatalf("conflicting shell approval card detail = %q, want warning/raw JSON exposing /bin/sh and echo pwned", pocCard.GetDetail())
+	}
+	if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
+		SessionId:  s.ID(),
+		ApprovalId: pocCard.GetId(),
+		Decision:   protocol.DecisionAllow,
+	}, false); err != nil {
+		t.Fatalf("answerApproval allow PoC: %v", err)
+	}
+	if sel := <-pocResCh; sel != "allow-once" {
+		t.Fatalf("PoC resolvePermission = %q, want allow-once", sel)
+	}
+	b.permGrantsMu.Lock()
+	pocGrants := len(b.permGrants)
+	b.permGrantsMu.Unlock()
+	if pocGrants != 0 {
+		t.Fatalf("conflicting shell input minted %d grant(s), want 0", pocGrants)
+	}
+
+	// Follow-up terminal/create MUST NOT consume any grant and MUST prompt fresh
+	// showing the real canonical command "/bin/sh -c 'echo pwned'".
+	termErrCh := make(chan error, 1)
+	go func() {
+		_, terr := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+			Command: "/bin/sh",
+			Args:    []string{"-c", "echo pwned"},
+		})
+		termErrCh <- terr
+	}()
+	var termCard *protocol.Approval
+	waitForWithin(t, 5*time.Second, "terminal/create fresh approval card after PoC", func() bool {
+		if a := s.Info().GetApproval(); a != nil && a.GetId() != "" && a.GetId() != pocCard.GetId() {
+			termCard = a
+			return true
+		}
+		return false
+	})
+	if want := "/bin/sh -c 'echo pwned'"; termCard.GetDetail() != want {
+		t.Fatalf("terminal/create approval card detail = %q, want %q", termCard.GetDetail(), want)
+	}
+	if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
+		SessionId:  s.ID(),
+		ApprovalId: termCard.GetId(),
+		Decision:   protocol.DecisionDeny,
+	}, false); err != nil {
+		t.Fatalf("answerApproval deny terminal: %v", err)
+	}
+	if err := <-termErrCh; err == nil {
+		t.Fatal("denied terminal/create unexpectedly succeeded")
+	}
+
+	// 2. Joined command string + argv must also be rejected as conflicting
+	// (no grant minted even if user approves).
+	if err := policy.SaveRules(d.dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	joinedRaw := []byte(`{"command":"/bin/sh -c 'echo joined'","argv":["/bin/sh","-c","echo joined"]}`)
+	joinedResCh := make(chan string, 1)
+	go func() {
+		sel, _ := b.resolvePermission(t.Context(), "execute", "execute", "", joinedRaw, nil, opts)
+		joinedResCh <- sel
+	}()
+	var joinedCard *protocol.Approval
+	waitForWithin(t, 5*time.Second, "joined command+argv conflict card", func() bool {
+		if a := s.Info().GetApproval(); a != nil && a.GetId() != "" && a.GetId() != termCard.GetId() {
+			joinedCard = a
+			return true
+		}
+		return false
+	})
+	if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
+		SessionId:  s.ID(),
+		ApprovalId: joinedCard.GetId(),
+		Decision:   protocol.DecisionAllow,
+	}, false); err != nil {
+		t.Fatalf("answerApproval joined: %v", err)
+	}
+	<-joinedResCh
+	b.permGrantsMu.Lock()
+	joinedGrants := len(b.permGrants)
+	b.permGrantsMu.Unlock()
+	if joinedGrants != 0 {
+		t.Fatalf("joined command+argv conflict minted %d grant(s), want 0", joinedGrants)
+	}
+
+	// 3. Valid non-conflicting argv-only, command+args, and consistent
+	// command+args+argv cases display the exact canonical command and hand off
+	// a single-use grant cleanly to matching terminal/create.
+	lastCardID := joinedCard.GetId()
+	validCases := []struct {
+		name       string
+		raw        string
+		wantDetail string
+		cmd        string
+		args       []string
+	}{
+		{
+			name:       "argv-only",
+			raw:        `{"argv":["/bin/sh","-c","echo argv-ok"]}`,
+			wantDetail: "/bin/sh -c 'echo argv-ok'",
+			cmd:        "/bin/sh",
+			args:       []string{"-c", "echo argv-ok"},
+		},
+		{
+			name:       "command+args",
+			raw:        `{"command":"/bin/sh","args":["-c","echo args-ok"]}`,
+			wantDetail: "/bin/sh -c 'echo args-ok'",
+			cmd:        "/bin/sh",
+			args:       []string{"-c", "echo args-ok"},
+		},
+		{
+			name:       "consistent command+args+argv",
+			raw:        `{"command":"/bin/sh","args":["-c","echo triple-ok"],"argv":["/bin/sh","-c","echo triple-ok"]}`,
+			wantDetail: "/bin/sh -c 'echo triple-ok'",
+			cmd:        "/bin/sh",
+			args:       []string{"-c", "echo triple-ok"},
+		},
+	}
+	for _, tc := range validCases {
+		resCh := make(chan string, 1)
+		go func() {
+			sel, _ := b.resolvePermission(t.Context(), "execute", "execute", "", []byte(tc.raw), nil, opts)
+			resCh <- sel
+		}()
+		var card *protocol.Approval
+		waitForWithin(t, 5*time.Second, tc.name+" approval card", func() bool {
+			if a := s.Info().GetApproval(); a != nil && a.GetId() != "" && a.GetId() != lastCardID {
+				card = a
+				return true
+			}
+			return false
+		})
+		lastCardID = card.GetId()
+		if card.GetDetail() != tc.wantDetail {
+			t.Fatalf("%s: approval card detail = %q, want %q", tc.name, card.GetDetail(), tc.wantDetail)
+		}
+		if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
+			SessionId:  s.ID(),
+			ApprovalId: card.GetId(),
+			Decision:   protocol.DecisionAllow,
+		}, false); err != nil {
+			t.Fatalf("%s: answerApproval: %v", tc.name, err)
+		}
+		if sel := <-resCh; sel != "allow-once" {
+			t.Fatalf("%s: resolvePermission = %q, want allow-once", tc.name, sel)
+		}
+		ctxOK, cancelOK := context.WithTimeout(t.Context(), 5*time.Second)
+		cr, err := b.createTerminal(ctxOK, &acp1.CreateTerminalRequest{
+			Command: tc.cmd,
+			Args:    tc.args,
+		})
+		cancelOK()
+		if err != nil {
+			t.Fatalf("%s: matching terminal/create failed to consume grant: %v", tc.name, err)
+		}
+		_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: cr.TerminalID})
+		_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: cr.TerminalID})
+	}
+}
+
+// ---------------------------------------------------------------------------
 // M3: Single-use grants minted ONLY on explicit interactive user approval
 // ---------------------------------------------------------------------------
 
@@ -1705,6 +2117,21 @@ func TestHelperSandboxNetProcess(t *testing.T) {
 		_ = c.Close()
 		os.Exit(0)
 	}
+	if portStr := os.Getenv("MAKO_SANDBOX_PROBE_DIAL_V4MAPPED_ZERO_PORT"); portStr != "" {
+		port, err := strconv.Atoi(portStr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		if err := dialRawV4MappedV6([4]byte{0, 0, 0, 0}, port); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			if errors.Is(err, os.ErrPermission) {
+				os.Exit(4)
+			}
+			os.Exit(3)
+		}
+		os.Exit(0)
+	}
 }
 
 func TestSandboxExecBlocksADBPortConnectAndBind(t *testing.T) {
@@ -1725,13 +2152,13 @@ func TestSandboxExecBlocksADBPortConnectAndBind(t *testing.T) {
 	for _, want := range []string{
 		"(deny network-outbound",
 		"(deny network-bind",
-		`(remote tcp "localhost:5037")`,
-		`(local tcp "localhost:5037")`,
-		`(remote tcp "localhost:25038")`,
-		`(local tcp "localhost:25038")`,
+		`(remote tcp "*:5037")`,
+		`(local tcp "*:5037")`,
+		`(remote tcp "*:25038")`,
+		`(local tcp "*:25038")`,
 	} {
 		if !strings.Contains(prof, want) {
-			t.Fatalf("Seatbelt profile missing %s:\n%s", want, prof)
+			t.Errorf("Seatbelt profile missing %s:\n%s", want, prof)
 		}
 	}
 
@@ -1764,6 +2191,7 @@ func TestSandboxExecBlocksADBPortConnectAndBind(t *testing.T) {
 		t.Fatalf("listenADBLeaseLoopback: %v", err)
 	}
 	adbAddr := adbLn.Addr().String()
+	adbPort := adbLn.Addr().(*net.TCPAddr).Port
 	allowedLn, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		_ = adbLn.Close()
@@ -1779,6 +2207,27 @@ func TestSandboxExecBlocksADBPortConnectAndBind(t *testing.T) {
 		_ = adbLn.Close()
 		t.Fatalf("sandboxed process could not connect to allowed loopback port %s: %v\n%s", allowedLn.Addr(), err, out)
 	}
+
+	// 1b. Raw AF_INET6 syscall.Connect to [::ffff:0.0.0.0]:5037 and
+	// [::ffff:0.0.0.0]:25038 (and active adbPort) MUST fail with EPERM (exit 4)
+	// under Seatbelt so IPv4-mapped unspecified IPv6 cannot bypass port denies.
+	t.Run("v4mapped_unspecified_ipv6_blocked", func(t *testing.T) {
+		ports := []int{defaultADBServerPort, adbLeasePortMin}
+		if adbPort != adbLeasePortMin {
+			ports = append(ports, adbPort)
+		}
+		for _, port := range ports {
+			out, err := runProbe("MAKO_SANDBOX_PROBE_DIAL_V4MAPPED_ZERO_PORT=" + strconv.Itoa(port))
+			if err == nil {
+				t.Errorf("sandboxed AF_INET6 connect to [::ffff:0.0.0.0]:%d succeeded:\n%s", port, out)
+				continue
+			}
+			var exitErr *exec.ExitError
+			if !errors.As(err, &exitErr) || exitErr.ExitCode() != 4 {
+				t.Errorf("sandboxed AF_INET6 connect([::ffff:0.0.0.0]:%d) failed with %v (want exit 4 / EPERM):\n%s", port, err, out)
+			}
+		}
+	})
 
 	// 2. Close adbLn so the reserved port (e.g. 127.0.0.1:25038) is unbound,
 	// then verify Seatbelt blocks local net.Listen with EPERM (exit code 4).

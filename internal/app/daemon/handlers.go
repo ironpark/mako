@@ -33,7 +33,7 @@ func (d *Daemon) handleListSessions(ctx context.Context, stream *transport.Strea
 			d.approvals.watchSecrets(!fromPeer)
 		}
 	}
-	sessions := d.listSessions()
+	sessions := d.listSessionsForCaller(fromPeer)
 	// A peer asking is already fanning out itself; answering with local
 	// sessions only keeps a mesh cycle from recursing. A local-scoped AHP
 	// endpoint is likewise restricted to this node's sessions.

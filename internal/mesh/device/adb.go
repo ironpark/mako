@@ -460,24 +460,6 @@ func validWaitFor(cmd string) bool {
 	return false
 }
 
-// validateForwardSpec validates "[norebind:]<local>;<remote>". The host-side
-// local endpoint must be a TCP port (0..65535) and the device-side remote
-// endpoint must be a safe device endpoint (never localfilesystem: or dev:).
-func validateForwardSpec(spec string) error {
-	rest, _ := strings.CutPrefix(spec, "norebind:")
-	local, remote, ok := strings.Cut(rest, ";")
-	if !ok {
-		return fmt.Errorf("malformed forward spec %q", spec)
-	}
-	if _, ok := parseTCPPort(local, true); !ok {
-		return fmt.Errorf("forward local endpoint must be a TCP port, not %q", local)
-	}
-	if !validDeviceEndpoint(remote, false) {
-		return fmt.Errorf("forward remote endpoint %q is not allowed", remote)
-	}
-	return nil
-}
-
 // validateReverseRequest validates a reverse:* request. Any reverse:forward:
 // must target a valid host TCP port (1..65535) and a safe device endpoint,
 // never localfilesystem:, localabstract:, or dev: on the host.
@@ -524,7 +506,9 @@ func validateReverseRequestWithDeny(req string, denyLoopbackPort func(int) bool)
 
 // validateDeviceHostCmd checks that cmd is an explicitly safe per-device host
 // command (the suffix after host-serial:<serial>:, host-usb:, host-local:,
-// host-transport-id:<id>:, or a device-scoped host: request). It reports
+// host-transport-id:<id>:, or a device-scoped host: request). Forward commands
+// (forward:, killforward:, killforward-all) are handled locally on the borrower
+// by adbLent and are never allowed to reach the lender's adb server. It reports
 // whether the response listing must be filtered to serial.
 func validateDeviceHostCmd(cmd string) (filterLines bool, err error) {
 	switch cmd {
@@ -533,22 +517,8 @@ func validateDeviceHostCmd(cmd string) (filterLines bool, err error) {
 		return false, nil
 	case "list-forward":
 		return true, nil
-	case "killforward-all":
-		return false, nil
 	}
 	if validWaitFor(cmd) {
-		return false, nil
-	}
-	if local, ok := strings.CutPrefix(cmd, "killforward:"); ok {
-		if _, ok := parseTCPPort(local, false); !ok {
-			return false, fmt.Errorf("killforward requires a TCP port, not %q", local)
-		}
-		return false, nil
-	}
-	if spec, ok := strings.CutPrefix(cmd, "forward:"); ok {
-		if err := validateForwardSpec(spec); err != nil {
-			return false, err
-		}
 		return false, nil
 	}
 	return false, fmt.Errorf("host command %q is not allowed on a lent device", cmd)
@@ -556,25 +526,14 @@ func validateDeviceHostCmd(cmd string) (filterLines bool, err error) {
 
 // validatePostTransport validates the service request sent after selecting a
 // transport on an ADB smart socket. AOSP adb still dispatches host:* and
-// reverse:* commands after transport selection, so host-global commands,
-// transport re-selection, and non-TCP reverse targets must be blocked.
+// reverse:* commands after transport selection, so all host:* / host-*
+// commands (including host-side forwards, which adbLent answers locally on the
+// borrower) and non-TCP reverse targets must be blocked.
 func validatePostTransport(req string, denyLoopbackPort func(int) bool) error {
 	if req == "" || strings.ContainsRune(req, 0) {
 		return errors.New("empty or invalid adb request")
 	}
-	if strings.HasPrefix(req, "host-") {
-		return fmt.Errorf("host request %q is not allowed after transport selection", req)
-	}
-	if cmd, ok := strings.CutPrefix(req, "host:"); ok {
-		if spec, ok := strings.CutPrefix(cmd, "forward:"); ok {
-			return validateForwardSpec(spec)
-		}
-		if local, ok := strings.CutPrefix(cmd, "killforward:"); ok {
-			if _, ok := parseTCPPort(local, false); !ok {
-				return fmt.Errorf("killforward requires a TCP port, not %q", local)
-			}
-			return nil
-		}
+	if strings.HasPrefix(req, "host-") || strings.HasPrefix(req, "host:") {
 		return fmt.Errorf("host request %q is not allowed after transport selection", req)
 	}
 	if strings.HasPrefix(req, "reverse:") {

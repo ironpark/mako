@@ -133,3 +133,69 @@ func TestNormalizeToolAndDiff(t *testing.T) {
 		t.Fatalf("unexpected diff:\n%s", diff)
 	}
 }
+
+func TestParseShellCommandConflictsAndCanonicalCases(t *testing.T) {
+	// Conflicting command vs argv (Fable's PoC) must fail closed and never
+	// surface canon["command"] = "ls".
+	poc := map[string]any{
+		"command": "ls",
+		"argv":    []any{"/bin/sh", "-c", "echo pwned > pwned.txt"},
+	}
+	if spec := ParseShellCommand(poc); spec.Conflict == "" {
+		t.Fatalf("ParseShellCommand(PoC) = %+v, want conflict", spec)
+	}
+	kind, canon := NormalizeTool("execute", "ls", poc, nil)
+	if kind != protocol.ToolShell {
+		t.Fatalf("NormalizeTool(PoC) kind = %q, want %q", kind, protocol.ToolShell)
+	}
+	if _, hasCmd := canon["command"]; hasCmd {
+		t.Fatalf("NormalizeTool(PoC) leaked canon[command] = %#v", canon["command"])
+	}
+
+	// Joined command string + argv must also be treated as conflicting (quoting ambiguity).
+	if spec := ParseShellCommand(map[string]any{
+		"command": "/bin/sh -c 'echo hi'",
+		"argv":    []any{"/bin/sh", "-c", "echo hi"},
+	}); spec.Conflict == "" {
+		t.Fatalf("joined command + argv should conflict, got %+v", spec)
+	}
+
+	// Conflicting command/cmd/script, args without command, empty/non-string argv/args.
+	conflicts := []map[string]any{
+		{"command": "ls", "cmd": "rm -rf /"},
+		{"command": "ls", "script": "rm -rf /"},
+		{"command": "ls", "argv": []any{"ls", "-la"}},
+		{"command": "ls", "args": []any{"-l"}, "argv": []any{"ls", "-a"}},
+		{"args": []any{"-c", "id"}},
+		{"command": "echo", "args": []any{123}},
+		{"argv": []any{}},
+		{"argv": []any{""}},
+		{"argv": []any{"echo", 42}},
+		{"command": 123},
+	}
+	for _, tc := range conflicts {
+		if spec := ParseShellCommand(tc); spec.Conflict == "" {
+			t.Errorf("ParseShellCommand(%#v) = %+v, want conflict", tc, spec)
+		}
+	}
+
+	// Valid non-conflicting cases.
+	if spec := ParseShellCommand(map[string]any{
+		"argv": []any{"/bin/sh", "-c", "echo ok"},
+	}); spec.Conflict != "" || len(spec.Argv) != 3 || spec.Argv[0] != "/bin/sh" {
+		t.Fatalf("argv-only = %+v", spec)
+	}
+	if spec := ParseShellCommand(map[string]any{
+		"command": "/bin/sh",
+		"args":    []any{"-c", "echo ok"},
+		"argv":    []any{"/bin/sh", "-c", "echo ok"},
+	}); spec.Conflict != "" || len(spec.Argv) != 3 {
+		t.Fatalf("consistent command+args+argv = %+v", spec)
+	}
+	if spec := ParseShellCommand(map[string]any{
+		"command": "ls",
+		"argv":    []any{"ls"},
+	}); spec.Conflict != "" || len(spec.Argv) != 1 || spec.Argv[0] != "ls" {
+		t.Fatalf("consistent single-arg command+argv = %+v", spec)
+	}
+}

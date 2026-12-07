@@ -295,6 +295,9 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 		return protocol.WriteError(stream, env.GetId(), err)
 	}
 	if fromPeer {
+		if hello.GetHops() >= maxHops {
+			return protocol.WriteError(stream, env.GetId(), fmt.Errorf("request exceeded maximum mesh hops (%d)", maxHops))
+		}
 		ctx = withHops(ctx, hello.GetHops()+1)
 	}
 	if err := stream.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{Node: d.Self()}); err != nil {

@@ -36,7 +36,7 @@ func (d *Daemon) handleSearch(ctx context.Context, stream *transport.Stream, env
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSearchResult,
 		func(r *protocol.Search) (*protocol.SearchResult, error) {
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}

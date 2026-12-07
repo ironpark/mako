@@ -683,8 +683,9 @@ func MergeLocalAgentEnv(synced, local agentspec.Agent) agentspec.Agent {
 	return out
 }
 
-// SanitizeMCPServer returns a deep copy of s with Command.Env stripped and
-// Settings canonicalized so node-local env secrets are never replicated.
+// SanitizeMCPServer returns a deep copy of s with node-local fields
+// (Command.Env and AllowExtensionExec) stripped and Settings canonicalized so
+// node-local env secrets and host execution trust flags are never replicated.
 func SanitizeMCPServer(s mcp.Server) mcp.Server {
 	out := mcp.Server{
 		Enabled: cloneBoolPtr(s.Enabled),
@@ -719,10 +720,12 @@ func MarshalMCPServer(s mcp.Server) ([]byte, error) {
 	return json.Marshal(SanitizeMCPServer(s))
 }
 
-// MergeLocalMCPEnv applies synced on top of local while preserving local's
-// Command.Env untouched when both declare a Command.
+// MergeLocalMCPEnv applies synced on top of local while preserving node-local
+// fields untouched: local's Command.Env (when both declare a Command) and
+// local's AllowExtensionExec trust flag.
 func MergeLocalMCPEnv(synced, local mcp.Server) mcp.Server {
 	out := SanitizeMCPServer(synced)
+	out.AllowExtensionExec = local.AllowExtensionExec
 	if out.Command != nil && local.Command != nil && len(local.Command.Env) > 0 {
 		out.Command.Env = maps.Clone(local.Command.Env)
 	}

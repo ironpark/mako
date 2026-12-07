@@ -228,7 +228,10 @@ func (e *sshEntry) triggerReconnect() {
 }
 
 // reconnect immediately retries connecting to nodeID.
-func (m *sshManager) reconnect(nodeID string) error {
+func (m *sshManager) reconnect(ctx context.Context, nodeID string) error {
+	if isFromPeer(ctx) {
+		return errPeerSSHHostDenied
+	}
 	m.mu.Lock()
 	e, ok := m.entries[nodeID]
 	m.mu.Unlock()
@@ -944,6 +947,9 @@ func (m *sshManager) isDirect(nodeID string) bool {
 
 // dialDaemon opens a hailed mako protocol stream to a daemon-mode SSH host.
 func (m *sshManager) dialDaemon(ctx context.Context, nodeID string) (*transport.Stream, error) {
+	if isFromPeer(ctx) {
+		return nil, errPeerSSHHostDenied
+	}
 	e, ok := m.entry(nodeID)
 	if !ok {
 		return nil, fmt.Errorf("unknown SSH host %q", nodeID)
@@ -1026,7 +1032,10 @@ var errSSHDirectModeEnded = errors.New("SSH host switched from direct mode to da
 // beginDirectSession reserves an in-flight direct-SSH session start on nodeID
 // so auto-recovery will not switch nodeID to daemon mode before the session is
 // registered in d.sessions.
-func (m *sshManager) beginDirectSession(nodeID string) (config.SSHHost, string, string, string, func(), error) {
+func (m *sshManager) beginDirectSession(ctx context.Context, nodeID string) (config.SSHHost, string, string, string, func(), error) {
+	if isFromPeer(ctx) {
+		return config.SSHHost{}, "", "", "", nil, errPeerSSHHostDenied
+	}
 	e, ok := m.entry(nodeID)
 	if !ok {
 		return config.SSHHost{}, "", "", "", nil, fmt.Errorf("unknown SSH host %q", nodeID)
@@ -1056,7 +1065,10 @@ func (m *sshManager) beginDirectSession(nodeID string) (config.SSHHost, string, 
 
 // directConnInfo returns the host config, control socket path, and remote home
 // directory for a connected direct-mode SSH host.
-func (m *sshManager) directConnInfo(nodeID string) (config.SSHHost, string, string, string, error) {
+func (m *sshManager) directConnInfo(ctx context.Context, nodeID string) (config.SSHHost, string, string, string, error) {
+	if isFromPeer(ctx) {
+		return config.SSHHost{}, "", "", "", errPeerSSHHostDenied
+	}
 	e, ok := m.entry(nodeID)
 	if !ok {
 		return config.SSHHost{}, "", "", "", fmt.Errorf("unknown SSH host %q", nodeID)
@@ -1284,7 +1296,7 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 	if d.ssh == nil {
 		return nil, errors.New("SSH hosts are not active")
 	}
-	host, ctrl, remoteHome, remoteShell, releaseDirect, err := d.ssh.beginDirectSession(nodeID)
+	host, ctrl, remoteHome, remoteShell, releaseDirect, err := d.ssh.beginDirectSession(ctx, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -1406,7 +1418,7 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 // handleDirectSSHTunnel serves a Tunnel request targeting a direct SSH node via
 // `ssh -W 127.0.0.1:<port>`.
 func (d *Daemon) handleDirectSSHTunnel(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, req *protocol.Tunnel) error {
-	host, ctrl, _, _, err := d.ssh.directConnInfo(req.GetNodeId())
+	host, ctrl, _, _, err := d.ssh.directConnInfo(ctx, req.GetNodeId())
 	if err != nil {
 		return err
 	}

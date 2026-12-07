@@ -15,6 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
+	"time"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
@@ -425,17 +426,103 @@ var allowedEnvVars = []string{
 	"PROCESSOR_ARCHITECTURE",
 }
 
-func nullDevice() string {
-	if runtime.GOOS == "windows" {
-		return "NUL"
+type hostSubprocessPaths struct {
+	hostDir     string
+	homeDir     string
+	cacheDir    string
+	userNpmrc   string
+	globalNpmrc string
+}
+
+// resolveHostDir returns a host-owned directory for subprocess state (HOME,
+// npm cache, and distinct empty npmrc files) guaranteed to lie outside the
+// guest-writable e.work directory.
+func (e *Extension) resolveHostDir() (string, error) {
+	var dir string
+	switch {
+	case e.hostDir != "":
+		dir = e.hostDir
+	case e.host != nil && e.host.WorkDir != "" && validExtID(e.Manifest.ID):
+		var err error
+		dir, err = e.host.hostDir(e.Manifest.ID)
+		if err != nil {
+			return "", err
+		}
+	case e.work != "":
+		workAbs, err := filepath.Abs(e.work)
+		if err != nil {
+			return "", err
+		}
+		dir = workAbs + ".host"
+	default:
+		return "", errors.New("zedhost: no work or host directory configured")
 	}
-	return "/dev/null"
+	hostAbs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	if e.work != "" {
+		workAbs, err := filepath.Abs(e.work)
+		if err != nil {
+			return "", err
+		}
+		if rel, err := filepath.Rel(workAbs, hostAbs); err == nil && (rel == "." || filepath.IsLocal(rel)) {
+			return "", fmt.Errorf("zedhost: host directory %s must be outside work directory %s", hostAbs, workAbs)
+		}
+	}
+	if err := os.MkdirAll(hostAbs, 0o700); err != nil {
+		return "", err
+	}
+	return hostAbs, nil
+}
+
+func writeEmptyFile0600(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		_ = f.Chmod(0o600)
+	}
+	return f.Close()
+}
+
+func (e *Extension) prepareHostPaths(forNPM bool) (hostSubprocessPaths, error) {
+	hostDir, err := e.resolveHostDir()
+	if err != nil {
+		return hostSubprocessPaths{}, err
+	}
+	homeDir := filepath.Join(hostDir, "home")
+	if err := os.MkdirAll(homeDir, 0o700); err != nil {
+		return hostSubprocessPaths{}, err
+	}
+	p := hostSubprocessPaths{
+		hostDir: hostDir,
+		homeDir: homeDir,
+	}
+	if forNPM {
+		p.cacheDir = filepath.Join(hostDir, "npm-cache")
+		if err := os.MkdirAll(p.cacheDir, 0o700); err != nil {
+			return hostSubprocessPaths{}, err
+		}
+		p.userNpmrc = filepath.Join(hostDir, "user.npmrc")
+		p.globalNpmrc = filepath.Join(hostDir, "global.npmrc")
+		if err := writeEmptyFile0600(p.userNpmrc); err != nil {
+			return hostSubprocessPaths{}, err
+		}
+		if err := writeEmptyFile0600(p.globalNpmrc); err != nil {
+			return hostSubprocessPaths{}, err
+		}
+		_ = os.Remove(filepath.Join(homeDir, ".npmrc"))
+	}
+	return p, nil
 }
 
 // sanitizedEnv returns a minimal environment for extension subprocesses so
 // ambient host secrets (Mako tokens, SSH agent, cloud keys, user ~/.npmrc)
-// are never inherited.
-func sanitizedEnv(work string, forNPM bool) []string {
+// are never inherited, and HOME / npm config paths point strictly into the
+// host-owned directory outside guest-writable e.work.
+func sanitizedEnv(paths hostSubprocessPaths, forNPM bool) []string {
 	env := make([]string, 0, len(allowedEnvVars)+8)
 	seen := make(map[string]bool, len(allowedEnvVars))
 	for _, k := range allowedEnvVars {
@@ -451,27 +538,36 @@ func sanitizedEnv(work string, forNPM bool) []string {
 			env = append(env, k+"="+v)
 		}
 	}
-	if work != "" {
-		homeDir := filepath.Join(work, ".home")
-		_ = os.MkdirAll(homeDir, 0o700)
-		env = setEnvVar(env, "HOME", homeDir)
+	if paths.homeDir != "" {
+		env = setEnvVar(env, "HOME", paths.homeDir)
 		if runtime.GOOS == "windows" {
-			env = setEnvVar(env, "USERPROFILE", homeDir)
-		}
-		if forNPM {
-			cacheDir := filepath.Join(work, ".npm-cache")
-			_ = os.MkdirAll(cacheDir, 0o700)
-			env = setEnvVar(env, "npm_config_cache", cacheDir)
+			env = setEnvVar(env, "USERPROFILE", paths.homeDir)
 		}
 	}
 	if forNPM {
-		nullDev := nullDevice()
-		env = setEnvVar(env, "npm_config_userconfig", nullDev)
-		env = setEnvVar(env, "npm_config_globalconfig", nullDev)
+		if paths.cacheDir != "" {
+			env = setEnvVar(env, "npm_config_cache", paths.cacheDir)
+		}
+		if paths.userNpmrc != "" {
+			env = setEnvVar(env, "npm_config_userconfig", paths.userNpmrc)
+		}
+		if paths.globalNpmrc != "" {
+			env = setEnvVar(env, "npm_config_globalconfig", paths.globalNpmrc)
+		}
 		env = setEnvVar(env, "npm_config_ignore_scripts", "true")
 		env = setEnvVar(env, "npm_config_git", "false")
 	}
 	return env
+}
+
+func configureKillCancel(cmd *exec.Cmd) {
+	cmd.Cancel = func() error {
+		if cmd.Process == nil {
+			return nil
+		}
+		return cmd.Process.Kill()
+	}
+	cmd.WaitDelay = 500 * time.Millisecond
 }
 
 var blockedGuestEnvPrefixes = []string{
@@ -669,8 +765,8 @@ func (e *Extension) nodeBinaryPath(args []Val) ([]Val, error) {
 	return []Val{Ok(String(p))}, nil
 }
 
-// removeGuestNPMRC removes any .npmrc files a WASM guest may have written into
-// its WASI-writable work directory before npm is spawned.
+// removeGuestNPMRC removes any .npmrc a WASM guest may have written into its
+// WASI-writable work directory before npm is spawned.
 func (e *Extension) removeGuestNPMRC() error {
 	if e.work == "" {
 		return nil
@@ -680,29 +776,51 @@ func (e *Extension) removeGuestNPMRC() error {
 		return err
 	}
 	defer cleanup()
-	for _, p := range []string{".npmrc", ".home/.npmrc"} {
-		if err := root.RemoveAll(p); err != nil {
-			return fmt.Errorf("removing guest %s: %w", p, err)
-		}
+	if err := root.RemoveAll(".npmrc"); err != nil {
+		return fmt.Errorf("removing guest .npmrc: %w", err)
 	}
 	return nil
 }
 
-// npm runs npm in the work directory with a scrubbed environment and bounded
-// output capture, returning what it printed to stdout.
-func (e *Extension) npm(args ...string) ([]byte, error) {
-	npm, err := exec.LookPath("npm")
+// npmCommand builds an exec.Cmd for npm with distinct host-owned empty user
+// and global npmrc files, host-owned HOME and cache outside e.work, scrubbed
+// environment, and forceful cancel/wait settings.
+func (e *Extension) npmCommand(ctx context.Context, npmBin string, paths hostSubprocessPaths, subcmd string, extraArgs ...string) *exec.Cmd {
+	argv := make([]string, 0, 6+len(extraArgs))
+	argv = append(argv,
+		subcmd,
+		"--userconfig="+paths.userNpmrc,
+		"--globalconfig="+paths.globalNpmrc,
+		"--ignore-scripts",
+		"--no-audit",
+		"--no-fund",
+	)
+	argv = append(argv, extraArgs...)
+	cmd := exec.CommandContext(ctx, npmBin, argv...)
+	cmd.Dir = e.work
+	cmd.Env = sanitizedEnv(paths, true)
+	configureKillCancel(cmd)
+	return cmd
+}
+
+// npm runs npm in the work directory with a scrubbed environment, host-owned
+// config/cache paths outside e.work, and bounded output capture, returning what
+// it printed to stdout.
+func (e *Extension) npm(subcmd string, extraArgs ...string) ([]byte, error) {
+	npmBin, err := exec.LookPath("npm")
 	if err != nil {
 		return nil, errors.New("npm is not installed: no npm on the PATH")
 	}
 	if err := e.removeGuestNPMRC(); err != nil {
 		return nil, err
 	}
+	paths, err := e.prepareHostPaths(true)
+	if err != nil {
+		return nil, err
+	}
 	ctx, cancel := withCallTimeout(e.context())
 	defer cancel()
-	cmd := exec.CommandContext(ctx, npm, args...)
-	cmd.Dir = e.work
-	cmd.Env = sanitizedEnv(e.work, true)
+	cmd := e.npmCommand(ctx, npmBin, paths, subcmd, extraArgs...)
 	budget := newOutputBudget(maxCommandOutput, cancel)
 	stdout := &limitedBuffer{budget: budget}
 	stderr := &limitedBuffer{budget: budget}
@@ -710,13 +828,13 @@ func (e *Extension) npm(args ...string) ([]byte, error) {
 	cmd.Stderr = stderr
 	err = safeexec.Run(cmd)
 	if budget.exceeded.Load() {
-		return nil, fmt.Errorf("npm %s: output exceeds %d bytes limit", args[0], maxCommandOutput)
+		return nil, fmt.Errorf("npm %s: output exceeds %d bytes limit", subcmd, maxCommandOutput)
 	}
 	if err != nil {
 		if msg := strings.TrimSpace(stderr.buf.String()); msg != "" {
-			return nil, fmt.Errorf("npm %s: %v: %s", args[0], err, msg)
+			return nil, fmt.Errorf("npm %s: %v: %s", subcmd, err, msg)
 		}
-		return nil, fmt.Errorf("npm %s: %v", args[0], err)
+		return nil, fmt.Errorf("npm %s: %v", subcmd, err)
 	}
 	return stdout.buf.Bytes(), nil
 }
@@ -787,11 +905,8 @@ func (e *Extension) npmInstall(args []Val) ([]Val, error) {
 		return []Val{Errf("invalid npm package version %q", ver)}, nil
 	}
 	spec := name + "@" + ver
-	nullDev := nullDevice()
 	e.logger().Info("npm install", "package", spec)
 	if _, err := e.npm("install", "--prefix", e.work, "--save-exact",
-		"--userconfig="+nullDev, "--globalconfig="+nullDev,
-		"--ignore-scripts", "--no-audit", "--no-fund",
 		"--fetch-retry-mintimeout", "2000", "--fetch-retry-maxtimeout", "5000", "--", spec); err != nil {
 		return []Val{Err(err.Error())}, nil
 	}
@@ -816,11 +931,16 @@ func (e *Extension) runCommandLimit(args []Val, limit int64) ([]Val, error) {
 	if !e.Manifest.AllowsExec(name.Str, cmdArgs) {
 		return []Val{Errf("the extension may not run %s: its manifest does not ask to", name.Str)}, nil
 	}
+	paths, err := e.prepareHostPaths(false)
+	if err != nil {
+		return []Val{Err(err.Error())}, nil
+	}
 	ctx, cancel := withCallTimeout(e.context())
 	defer cancel()
 	cmd := exec.CommandContext(ctx, name.Str, cmdArgs...)
 	cmd.Dir = e.work
-	cmd.Env = sanitizedEnv(e.work, false)
+	cmd.Env = sanitizedEnv(paths, false)
+	configureKillCancel(cmd)
 	for _, kv := range pairsOf(env) {
 		if !allowedGuestEnv(kv[0], kv[1]) {
 			continue
@@ -831,7 +951,7 @@ func (e *Extension) runCommandLimit(args []Val, limit int64) ([]Val, error) {
 	stdout := &limitedBuffer{budget: budget}
 	stderr := &limitedBuffer{budget: budget}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err := safeexec.Run(cmd)
+	err = safeexec.Run(cmd)
 	if stdout.over.Load() {
 		return []Val{Errf("command stdout exceeds %d bytes limit", limit)}, nil
 	}

@@ -41,7 +41,7 @@ func (d *Daemon) handleListDir(ctx context.Context, stream *transport.Stream, en
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeDir,
 		func(r *protocol.ListDir) (*protocol.Dir, error) {
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -55,7 +55,7 @@ func (d *Daemon) handleReadFile(ctx context.Context, stream *transport.Stream, e
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeFile,
 		func(r *protocol.ReadFile) (*protocol.File, error) {
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -76,7 +76,7 @@ func (d *Daemon) handleWriteFile(ctx context.Context, stream *transport.Stream, 
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeFile,
 		func(r *protocol.WriteFile) (*protocol.File, error) {
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -93,7 +93,7 @@ func (d *Daemon) handleGitStatus(ctx context.Context, stream *transport.Stream, 
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeGitChanges,
 		func(r *protocol.GitStatus) (*protocol.GitChanges, error) {
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -142,7 +142,7 @@ func (d *Daemon) handleGitDiff(ctx context.Context, stream *transport.Stream, en
 				return nil, err
 			}
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -336,7 +336,7 @@ func (d *Daemon) handleGitScopedChanges(ctx context.Context, stream *transport.S
 				return nil, err
 			}
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(reqCtx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -420,7 +420,7 @@ func (d *Daemon) handleGitDiffSearch(ctx context.Context, stream *transport.Stre
 			searchCtx, cancel := context.WithTimeout(reqCtx, gitops.DiffSearchTimeout)
 			defer cancel()
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(searchCtx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -503,7 +503,7 @@ func (d *Daemon) gitDiffSearchLocal(ctx context.Context, r *protocol.GitDiffSear
 func (d *Daemon) handleFileOp(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeFile, func(r *protocol.FileOp) (*protocol.File, error) {
 		if d.isDirectSSH(r.GetNodeId()) {
-			host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+			host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 			if err != nil {
 				return nil, err
 			}
@@ -548,7 +548,7 @@ func (d *Daemon) handleGitLog(ctx context.Context, stream *transport.Stream, env
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeGitHistory,
 		func(r *protocol.GitLog) (*protocol.GitHistory, error) {
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -572,7 +572,7 @@ func (d *Daemon) handleGitShow(ctx context.Context, stream *transport.Stream, en
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeGitCommitInfo,
 		func(r *protocol.GitShow) (*protocol.GitCommitInfo, error) {
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}
@@ -592,7 +592,7 @@ func (d *Daemon) handleGitRun(ctx context.Context, stream *transport.Stream, env
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeGitResult,
 		func(r *protocol.GitRun) (*protocol.GitResult, error) {
 			if d.isDirectSSH(r.GetNodeId()) {
-				host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+				host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 				if err != nil {
 					return nil, err
 				}

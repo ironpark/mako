@@ -26,6 +26,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/dev/zedhost"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -55,6 +56,9 @@ var hookProgram string
 // program can be one, so the daemons it runs give their agents a hook;
 // without it they only watch the agents' open files.
 func HookMain() bool {
+	if zedhost.MaybeRunWorker() {
+		return true
+	}
 	if len(os.Args) > 1 && os.Args[1] == protocol.ArgSSHBridgeCheck {
 		return true
 	}

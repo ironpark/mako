@@ -110,7 +110,7 @@ func TestOpenConfinedDirCatchesTOCTOUSymlinkSwapWhenUnprotected(t *testing.T) {
 
 func TestOpenConfinedDirProtectedSameFileIdentity(t *testing.T) {
 	base := t.TempDir()
-	for _, d := range []string{".git", ".claude", ".vscode", ".cargo", "sub/.git", "sub/.vscode"} {
+	for _, d := range []string{".git", ".claude", ".mise", ".vscode", ".cargo", "sub/.git", "sub/.mise", "sub/.vscode"} {
 		if err := os.MkdirAll(filepath.Join(base, filepath.FromSlash(d)), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -124,7 +124,7 @@ func TestOpenConfinedDirProtectedSameFileIdentity(t *testing.T) {
 
 	// Root-level protected dirs include ProtectedDirs and ProtectedTopDirs.
 	topProtected := statProtectedDirs(root, true, true, true)
-	for _, want := range []string{".git", ".claude", ".vscode"} {
+	for _, want := range []string{".git", ".claude", ".mise", ".vscode"} {
 		info, err := os.Stat(filepath.Join(base, want, "."))
 		if err != nil {
 			t.Fatal(err)
@@ -148,6 +148,13 @@ func TestOpenConfinedDirProtectedSameFileIdentity(t *testing.T) {
 	}
 	if matched, ok := matchProtectedFileInfo(gitInfo, nestedProtected); !ok || matched != ".git" {
 		t.Errorf("nested .git match = (%q, %v), want (\".git\", true)", matched, ok)
+	}
+	miseInfo, err := os.Stat(filepath.Join(base, "sub", ".mise", "."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if matched, ok := matchProtectedFileInfo(miseInfo, nestedProtected); !ok || matched != ".mise" {
+		t.Errorf("nested .mise match = (%q, %v), want (\".mise\", true)", matched, ok)
 	}
 	vscodeInfo, err := os.Stat(filepath.Join(base, "sub", ".vscode", "."))
 	if err != nil {
@@ -186,7 +193,7 @@ func TestOpenConfinedDirProtectedSameFileIdentity(t *testing.T) {
 
 func TestCheckConfinedLeafAndHardlinkAliases(t *testing.T) {
 	base := t.TempDir()
-	for _, rel := range []string{".mcp.json", ".Rprofile", ".git", ".cargo/config.toml", ".cargo/other.txt", "sub/.Rprofile", "regular.txt"} {
+	for _, rel := range []string{".mcp.json", ".devcontainer.json", "mise.toml", ".mise.toml", ".Rprofile", ".git", ".cargo/config.toml", ".cargo/other.txt", "sub/.Rprofile", "regular.txt"} {
 		p := filepath.Join(base, filepath.FromSlash(rel))
 		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
 			t.Fatal(err)
@@ -205,6 +212,9 @@ func TestCheckConfinedLeafAndHardlinkAliases(t *testing.T) {
 		// Hardlinks simulate same-inode aliases (as Windows 8.3 short names do).
 		for src, dst := range map[string]string{
 			".mcp.json":          "MCP_ALIAS",
+			".devcontainer.json": "DEVCONTAINER_ALIAS",
+			"mise.toml":          "MISE_ALIAS",
+			".mise.toml":         "DOTMISE_ALIAS",
 			".Rprofile":          "RPROF_ALIAS",
 			".git":               "GIT_ALIAS",
 			".cargo/config.toml": ".cargo/CONFIG_ALIAS",
@@ -234,7 +244,7 @@ func TestCheckConfinedLeafAndHardlinkAliases(t *testing.T) {
 		t.Fatalf("adir: err=%v, want not a regular file", err)
 	}
 	// Lexical protected leaves rejected.
-	for _, bad := range []string{".mcp.json", ".MCP.JSON", ".Rprofile", ".git", ".vscode"} {
+	for _, bad := range []string{".mcp.json", ".MCP.JSON", ".devcontainer.json", "mise.toml", "MISE.TOML", ".mise.toml", ".mise", ".Rprofile", ".git", ".vscode"} {
 		if _, err := CheckConfinedLeaf(root, bad, true, true); !errors.Is(err, ErrProtectedPath) {
 			t.Errorf("CheckConfinedLeaf(%q) = %v, want ErrProtectedPath", bad, err)
 		}
@@ -270,7 +280,7 @@ func TestCheckConfinedLeafAndHardlinkAliases(t *testing.T) {
 			t.Errorf("leaf-link: err=%v, want ErrSymlink + not a regular file", err)
 		}
 		// Hardlink (os.SameFile) aliases of protected leaves rejected.
-		for _, alias := range []string{"MCP_ALIAS", "RPROF_ALIAS", "GIT_ALIAS"} {
+		for _, alias := range []string{"MCP_ALIAS", "DEVCONTAINER_ALIAS", "MISE_ALIAS", "DOTMISE_ALIAS", "RPROF_ALIAS", "GIT_ALIAS"} {
 			if _, err := CheckConfinedLeaf(root, alias, true, true); !errors.Is(err, ErrProtectedPath) {
 				t.Errorf("hardlink alias %q: err=%v, want ErrProtectedPath", alias, err)
 			}

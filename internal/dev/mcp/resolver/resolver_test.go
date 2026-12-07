@@ -13,9 +13,19 @@ import (
 	"testing"
 	"time"
 
+	wasmtime "github.com/ironpark/wasmtime-pure-go"
+
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/dev/zed"
+	"github.com/ironpark/mako/internal/dev/zedhost"
 )
+
+func TestMain(m *testing.M) {
+	if zedhost.MaybeRunWorker() {
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func TestResolveConfigured(t *testing.T) {
 	off := false
@@ -86,8 +96,8 @@ func TestResolveWaitsForContext(t *testing.T) {
 	writeFakeExtension(t, extsDir, "ext-a", "srv-a")
 	r := &Resolver{Extensions: extsDir, Work: t.TempDir()}
 
-	// Hold server "srv-a"'s turn lock to simulate an in-flight resolution.
-	turnA := r.serverTurn("srv-a")
+	// Hold extension "ext-a"'s turn lock to simulate an in-flight resolution.
+	turnA := r.serverTurn("ext-a")
 	turnA <- struct{}{}
 	defer func() { <-turnA }()
 
@@ -228,8 +238,8 @@ func TestResolvePerServerConcurrency(t *testing.T) {
 	}
 	r.mu.Unlock()
 
-	// Hold srv-a's turn while running concurrent ResolveOnly calls for srv-b and static servers.
-	turnA := r.serverTurn("srv-a")
+	// Hold ext-a's turn while running concurrent ResolveOnly calls for srv-b and static servers.
+	turnA := r.serverTurn("ext-a")
 	turnA <- struct{}{}
 
 	var wg sync.WaitGroup
@@ -288,39 +298,206 @@ func TestResolveSkipsSecretReferencesInSettings(t *testing.T) {
 
 func TestAllowExtensionExecGatesHostPolicy(t *testing.T) {
 	r := &Resolver{Extensions: t.TempDir(), Work: t.TempDir()}
+	ext := zed.Extension{
+		Manifest: zed.Manifest{
+			ID:             "ext",
+			Version:        "1.0.0",
+			ContextServers: map[string]struct{}{"srv": {}},
+		},
+	}
 
-	// Default mcp.Server leaves AllowExtensionExec false -> Host.AllowExec false, AllowInstall true.
-	defaultSrv := mcp.Server{}
+	// Default mcp.Server leaves AllowExtensionExec false -> AllowExec false, AllowInstall true.
+	defaultSrv := mcp.Server{Settings: json.RawMessage(`{"k":"v"}`)}
 	if defaultSrv.AllowExtensionExec {
 		t.Fatal("default mcp.Server.AllowExtensionExec must be false")
 	}
-	hDefault := r.hostFor(map[string]mcp.Server{"srv": defaultSrv}, defaultSrv)
-	if hDefault.AllowExec {
-		t.Fatal("default resolver Host must set AllowExec=false")
+	servers := map[string]mcp.Server{
+		"srv":       defaultSrv,
+		"other-ext": {Settings: json.RawMessage(`{"secret":"must-not-leak"}`)},
 	}
-	if !hDefault.AllowInstall {
-		t.Fatal("resolver Host must set AllowInstall=true for safe --ignore-scripts installs")
+	reqDefault := r.isolatedRequestFor("srv", servers, ext)
+	if reqDefault.AllowExec {
+		t.Fatal("default resolver request must set AllowExec=false")
+	}
+	if !reqDefault.AllowInstall {
+		t.Fatal("resolver request must set AllowInstall=true for safe --ignore-scripts installs")
+	}
+	if reqDefault.Settings["srv"] != `{"settings":{"k":"v"}}` {
+		t.Fatalf("resolver request missing own server settings: %+v", reqDefault.Settings)
+	}
+	if _, leaked := reqDefault.Settings["other-ext"]; leaked {
+		t.Fatalf("resolver request leaked settings of unrelated server: %+v", reqDefault.Settings)
+	}
+	if reqDefault.DefaultContextServerSettings != `{"settings":null}` {
+		t.Fatalf("DefaultContextServerSettings = %q, want {\"settings\":null}", reqDefault.DefaultContextServerSettings)
 	}
 
-	// Explicit opt-in enables Host.AllowExec.
+	// Explicit opt-in enables AllowExec.
 	execSrv := mcp.Server{AllowExtensionExec: true}
-	hExec := r.hostFor(map[string]mcp.Server{"srv": execSrv}, execSrv)
-	if !hExec.AllowExec {
-		t.Fatal("opt-in AllowExtensionExec must set Host.AllowExec=true")
+	reqExec := r.isolatedRequestFor("srv", map[string]mcp.Server{"srv": execSrv}, ext)
+	if !reqExec.AllowExec {
+		t.Fatal("opt-in AllowExtensionExec must set AllowExec=true")
 	}
-	if !hExec.AllowInstall {
-		t.Fatal("opt-in resolver Host must still set AllowInstall=true")
+	if !reqExec.AllowInstall {
+		t.Fatal("opt-in resolver request must still set AllowInstall=true")
 	}
 
-	// Configuration preview host must leave BOTH AllowExec and AllowInstall false.
-	hCfg := configurationHost(r.Work)
-	if hCfg.AllowExec || hCfg.AllowInstall {
-		t.Fatalf("Configuration host must keep AllowExec=false and AllowInstall=false, got AllowExec=%v AllowInstall=%v", hCfg.AllowExec, hCfg.AllowInstall)
+	// Configuration preview request must leave BOTH AllowExec and AllowInstall false.
+	reqCfg := configurationRequest(ext, r.Work, "srv")
+	if reqCfg.AllowExec || reqCfg.AllowInstall {
+		t.Fatalf("Configuration request must keep AllowExec=false and AllowInstall=false, got AllowExec=%v AllowInstall=%v", reqCfg.AllowExec, reqCfg.AllowInstall)
 	}
 
 	// Toggling AllowExtensionExec invalidates cached launches.
-	ext := zed.Extension{Manifest: zed.Manifest{ID: "ext", Version: "1.0.0"}}
 	if cacheKey(defaultSrv, ext) == cacheKey(execSrv, ext) {
 		t.Fatal("cacheKey must distinguish AllowExtensionExec=false vs true")
+	}
+}
+
+func TestSharedExtensionServersSerializeOnExtensionTurn(t *testing.T) {
+	extsDir := t.TempDir()
+	dir := filepath.Join(extsDir, "shared-ext")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	manifest := "id = \"shared-ext\"\nname = \"shared-ext\"\nversion = \"1.0.0\"\n\n[context_servers.srv-1]\n[context_servers.srv-2]\n"
+	if err := os.WriteFile(filepath.Join(dir, "extension.toml"), []byte(manifest), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := &Resolver{Extensions: extsDir, Work: t.TempDir()}
+
+	// Holding the shared extension's turn blocks BOTH srv-1 and srv-2 so they
+	// never race on the extension's shared work directory.
+	turn := r.serverTurn("shared-ext")
+	turn <- struct{}{}
+	defer func() { <-turn }()
+
+	for _, id := range []string{"srv-1", "srv-2"} {
+		ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+		got := r.ResolveOnly(ctx, map[string]mcp.Server{id: {}}, []string{id})
+		cancel()
+		if len(got) != 0 {
+			t.Fatalf("ResolveOnly(%s) proceeded while shared-ext turn held: %+v", id, got)
+		}
+	}
+}
+
+func TestResolveIsolatedWorkerEndToEndAndPreemption(t *testing.T) {
+	if err := wasmtime.LoadError(); err != nil {
+		t.Fatalf("wasmtime unavailable: %v", err)
+	}
+
+	extsDir := t.TempDir()
+	installWatExt := func(t *testing.T, extID, serverID, wat string) {
+		t.Helper()
+		wasmBin, err := wasmtime.Wat2Wasm(wat)
+		if err != nil {
+			t.Fatalf("Wat2Wasm(%s): %v", extID, err)
+		}
+		dir := filepath.Join(extsDir, extID)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		manifest := "id = \"" + extID + "\"\nname = \"" + extID + "\"\nversion = \"1.0.0\"\n\n[lib]\nkind = \"Rust\"\nversion = \"0.7.0\"\n\n[context_servers." + serverID + "]\n"
+		if err := os.WriteFile(filepath.Join(dir, "extension.toml"), []byte(manifest), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "extension.wasm"), wasmBin, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	installWatExt(t, "good-ext", "good-srv", `
+(component
+  (import "project" (type $project (sub resource)))
+  (type $command-def (record
+    (field "command" string)
+    (field "args" (list string))
+    (field "env" (list (tuple string string)))
+  ))
+  (export $command "command" (type $command-def))
+  (core func $c-drop-project (canon resource.drop $project))
+  (core module $m
+    (import "host" "drop-project" (func $drop-project (param i32)))
+    (memory (export "memory") 1)
+    (data (i32.const 64) "mock-srv-bin")
+    (data (i32.const 128) "\00\00\00\00\40\00\00\00\0c\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00")
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32) (i32.const 256))
+    (func (export "init-extension"))
+    (func (export "context-server-command") (param i32 i32) (param $proj i32) (result i32)
+      (call $drop-project (local.get $proj))
+      (i32.const 128))
+  )
+  (core instance $ci-host (export "drop-project" (func $c-drop-project)))
+  (core instance $i (instantiate $m (with "host" (instance $ci-host))))
+  (func (export "init-extension") (canon lift (core func $i "init-extension")))
+  (func (export "context-server-command")
+    (param "context-server-id" string)
+    (param "project" (borrow $project))
+    (result (result $command (error string)))
+    (canon lift (core func $i "context-server-command")
+      (memory (core memory $i "memory"))
+      (realloc (core func $i "cabi_realloc"))))
+)`)
+
+	installWatExt(t, "hang-ext", "hang-srv", `
+(component
+  (import "wasi:io/poll@0.2.0" (instance $poll
+    (export "pollable" (type $pollable (sub resource)))
+    (export "[method]pollable.block" (func (param "self" (borrow $pollable))))
+  ))
+  (alias export $poll "pollable" (type $pollable-t))
+  (import "wasi:clocks/monotonic-clock@0.2.0" (instance $clock
+    (export "pollable" (type $clock-pollable (eq $pollable-t)))
+    (export "subscribe-duration" (func (param "when" u64) (result (own $clock-pollable))))
+  ))
+  (alias export $clock "subscribe-duration" (func $sub))
+  (alias export $poll "[method]pollable.block" (func $block))
+  (core func $c-sub (canon lower (func $sub)))
+  (core func $c-block (canon lower (func $block)))
+  (core module $m
+    (import "clock" "subscribe-duration" (func $sub (param i64) (result i32)))
+    (import "poll" "block" (func $block (param i32)))
+    (func (export "init-extension")
+      (call $block (call $sub (i64.const 10000000000))))
+  )
+  (core instance $ci-clock (export "subscribe-duration" (func $c-sub)))
+  (core instance $ci-poll (export "block" (func $c-block)))
+  (core instance $i (instantiate $m
+    (with "clock" (instance $ci-clock))
+    (with "poll" (instance $ci-poll))
+  ))
+  (func (export "init-extension") (canon lift (core func $i "init-extension")))
+)`)
+
+	r := &Resolver{Extensions: extsDir, Work: t.TempDir()}
+
+	// 1. Healthy extension resolves via isolated worker subprocess.
+	got := r.ResolveOnly(t.Context(), map[string]mcp.Server{"good-srv": {}}, []string{"good-srv"})
+	if len(got) != 1 || got[0].ID != "good-srv" || got[0].Command != "mock-srv-bin" {
+		t.Fatalf("ResolveOnly(good-srv) = %+v", got)
+	}
+
+	// 2. Configuration preview runs via isolated worker subprocess.
+	extGood, err := Find(extsDir, "good-srv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Configuration(t.Context(), extGood, r.Work, "good-srv")
+	if err != nil || cfg != nil {
+		t.Fatalf("Configuration(good-srv) = %+v, %v; want nil, nil", cfg, err)
+	}
+
+	// 3. Rogue extension blocking in WASI pollable.block is preempted promptly on ctx timeout.
+	ctxHang, cancelHang := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancelHang()
+	start := time.Now()
+	gotHang := r.ResolveOnly(ctxHang, map[string]mcp.Server{"hang-srv": {}}, []string{"hang-srv"})
+	elapsed := time.Since(start)
+	if len(gotHang) != 0 {
+		t.Fatalf("ResolveOnly(hang-srv) unexpectedly succeeded: %+v", gotHang)
+	}
+	if elapsed >= 2*time.Second {
+		t.Fatalf("ResolveOnly(hang-srv) took too long to preempt: %v", elapsed)
 	}
 }

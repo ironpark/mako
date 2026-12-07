@@ -535,6 +535,22 @@ func (d *Daemon) listSessions() []*protocol.SessionInfo {
 	return out
 }
 
+// listSessionsForCaller returns this daemon's sessions visible to the caller,
+// filtering out node-local SSH host ("ssh:*") sessions whenever fromPeer is true.
+func (d *Daemon) listSessionsForCaller(fromPeer bool) []*protocol.SessionInfo {
+	all := d.listSessions()
+	if !fromPeer {
+		return all
+	}
+	out := make([]*protocol.SessionInfo, 0, len(all))
+	for _, info := range all {
+		if !config.IsSSHNodeID(info.GetNodeId()) {
+			out = append(out, info)
+		}
+	}
+	return out
+}
+
 // withHead fills in info's git as its project's repository has it: its
 // branch, the repository, its owner and remote, and its stamp. A
 // front-end places a session by them, in its project's section.

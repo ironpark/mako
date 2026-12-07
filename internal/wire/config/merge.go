@@ -288,9 +288,12 @@ func normalizeOneSSHHost(h SSHHost) SSHHost {
 }
 
 // SameMCPServer reports whether two MCP server entries have equivalent
-// enabled state, command, and settings.
+// enabled state, execution trust flag, command, and settings.
 func SameMCPServer(a, b mcp.Server) bool {
 	if a.On() != b.On() {
+		return false
+	}
+	if a.AllowExtensionExec != b.AllowExtensionExec {
 		return false
 	}
 	if !mcp.SameSettings(a.Settings, b.Settings) {
@@ -1381,6 +1384,7 @@ func MergeMCPServer(id string, base, ours, theirs mcp.Server, hasBase, hasOurs, 
 	}
 
 	out.Command = mergeMCPCommand(prefix+".command", base.Command, ours.Command, theirs.Command, rep)
+	out.AllowExtensionExec = MergeScalar(prefix+".allow_extension_exec", base.AllowExtensionExec, ours.AllowExtensionExec, theirs.AllowExtensionExec, eqBool, rep)
 	if isDefaultMCPServer(out) {
 		return mcp.Server{}, false
 	}
@@ -1388,7 +1392,7 @@ func MergeMCPServer(id string, base, ours, theirs mcp.Server, hasBase, hasOurs, 
 }
 
 func isDefaultMCPServer(s mcp.Server) bool {
-	return s.On() && s.Enabled == nil && len(bytes.TrimSpace(s.Settings)) == 0 && s.Command == nil
+	return s.On() && s.Enabled == nil && len(bytes.TrimSpace(s.Settings)) == 0 && s.Command == nil && !s.AllowExtensionExec
 }
 
 func mergeMCPCommand(prefix string, base, ours, theirs *mcp.Command, rep *MergeReport) *mcp.Command {

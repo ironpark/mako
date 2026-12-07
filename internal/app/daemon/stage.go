@@ -46,7 +46,7 @@ func (d *Daemon) stageRoot() (string, error) {
 func (d *Daemon) handleStageFile(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeStaged, func(r *protocol.StageFile) (*protocol.Staged, error) {
 		if d.isDirectSSH(r.GetNodeId()) {
-			host, ctrl, home, _, err := d.ssh.directConnInfo(r.GetNodeId())
+			host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, r.GetNodeId())
 			if err != nil {
 				return nil, err
 			}

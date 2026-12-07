@@ -307,3 +307,70 @@ func TestMergeAgentsAndProfilesAllowMetaPrompt(t *testing.T) {
 	}
 	_ = rep2
 }
+
+func TestMergeContextServersPreservesAllowExtensionExec(t *testing.T) {
+	// 1. SameMCPServer distinguishes AllowExtensionExec.
+	if SameMCPServer(mcp.Server{AllowExtensionExec: false}, mcp.Server{AllowExtensionExec: true}) {
+		t.Fatal("SameMCPServer must distinguish AllowExtensionExec")
+	}
+
+	// 2. Local AllowExtensionExec: true survives 3-way merge when ours edits Settings
+	// or Enabled without touching AllowExtensionExec, and when theirs enables it.
+	off := false
+	base := map[string]mcp.Server{
+		"ext-a": {Settings: []byte(`{"k":"old"}`), AllowExtensionExec: true},
+		"ext-b": {Settings: []byte(`{"k":"old"}`)},
+		"ext-c": {},
+	}
+	ours := map[string]mcp.Server{
+		"ext-a": {Enabled: &off, Settings: []byte(`{"k":"new"}`), AllowExtensionExec: true},
+		"ext-b": {Settings: []byte(`{"k":"ours"}`)},
+		"ext-c": {AllowExtensionExec: true}, // ONLY non-default field
+	}
+	theirs := map[string]mcp.Server{
+		"ext-a": {Settings: []byte(`{"k":"old"}`), AllowExtensionExec: true},
+		"ext-b": {Settings: []byte(`{"k":"old"}`), AllowExtensionExec: true},
+		"ext-c": {},
+	}
+
+	var rep MergeReport
+	merged, dirty := MergeContextServers(base, ours, theirs, &rep)
+
+	if !merged["ext-a"].AllowExtensionExec || merged["ext-a"].On() || !mcp.SameSettings(merged["ext-a"].Settings, []byte(`{"k":"new"}`)) {
+		t.Fatalf("ext-a lost AllowExtensionExec or ours edits: %+v", merged["ext-a"])
+	}
+	if !merged["ext-b"].AllowExtensionExec || !mcp.SameSettings(merged["ext-b"].Settings, []byte(`{"k":"ours"}`)) {
+		t.Fatalf("ext-b lost theirs AllowExtensionExec during ours Settings edit: %+v", merged["ext-b"])
+	}
+	if s, ok := merged["ext-c"]; !ok || !s.AllowExtensionExec {
+		t.Fatalf("ext-c with only AllowExtensionExec=true was dropped or zeroed: ok=%v s=%+v", ok, s)
+	}
+	if !dirty["ext-c"] {
+		t.Fatalf("expected ext-c to be marked dirty: %#v", dirty)
+	}
+
+	// 3. Document save/reload preserves a server whose only non-default field is AllowExtensionExec=true.
+	doc, err := ParseDocument([]byte(`{"context_servers":{"only-exec":{"allow_extension_exec":true}}}`))
+	if err != nil {
+		t.Fatalf("ParseDocument: %v", err)
+	}
+	if !doc.Config.ContextServers["only-exec"].AllowExtensionExec {
+		t.Fatalf("ParseDocument lost AllowExtensionExec: %+v", doc.Config.ContextServers["only-exec"])
+	}
+	cloned := doc.Config.Clone()
+	if !cloned.ContextServers["only-exec"].AllowExtensionExec {
+		t.Fatalf("Config.Clone lost AllowExtensionExec: %+v", cloned.ContextServers["only-exec"])
+	}
+	doc.MarkServer("only-exec")
+	raw, err := doc.MarshalIndent()
+	if err != nil {
+		t.Fatalf("Document.MarshalIndent: %v", err)
+	}
+	reloaded, err := ParseDocument(raw)
+	if err != nil {
+		t.Fatalf("re-ParseDocument: %v", err)
+	}
+	if !reloaded.Config.ContextServers["only-exec"].AllowExtensionExec {
+		t.Fatalf("Document round-trip dropped AllowExtensionExec: %s", string(raw))
+	}
+}

@@ -75,9 +75,34 @@ func listenADBLeaseLoopback() (net.Listener, error) {
 	return nil, fmt.Errorf("no free reserved ADB lease loopback port in %d..%d", adbLeasePortMin, adbLeasePortMax)
 }
 
+// parseADBServerSocketPort parses the TCP port from an ADB_SERVER_SOCKET value
+// of the form "tcp:<port>" or "tcp:<host>:<port>".
+func parseADBServerSocketPort(raw string) (int, bool) {
+	s := strings.TrimSpace(raw)
+	if len(s) < 4 || !strings.EqualFold(s[:4], "tcp:") {
+		return 0, false
+	}
+	rest := strings.TrimSpace(s[4:])
+	if rest == "" {
+		return 0, false
+	}
+	if p, err := strconv.Atoi(rest); err == nil {
+		if p >= 1 && p <= 65535 {
+			return p, true
+		}
+		return 0, false
+	}
+	if _, portStr, err := net.SplitHostPort(rest); err == nil {
+		if p, err := strconv.Atoi(portStr); err == nil && p >= 1 && p <= 65535 {
+			return p, true
+		}
+	}
+	return 0, false
+}
+
 // adbServerPorts returns the local ADB server TCP port(s) that sandboxes must
-// not reach (always 5037, ANDROID_ADB_SERVER_PORT if set, plus any custom
-// loopback port configured in devices.adb_server).
+// not reach (always 5037, ANDROID_ADB_SERVER_PORT and ADB_SERVER_SOCKET if
+// set, plus any custom loopback port configured in devices.adb_server).
 func (d *Daemon) adbServerPorts() []int {
 	ports := []int{defaultADBServerPort}
 	addPort := func(p int) {
@@ -90,6 +115,9 @@ func (d *Daemon) adbServerPorts() []int {
 			addPort(p)
 		}
 	}
+	if p, ok := parseADBServerSocketPort(os.Getenv("ADB_SERVER_SOCKET")); ok {
+		addPort(p)
+	}
 	if srv := strings.TrimSpace(d.config().Devices.ADBServer); srv != "" {
 		if _, portStr, err := net.SplitHostPort(srv); err == nil {
 			if p, err := strconv.Atoi(portStr); err == nil {
@@ -101,34 +129,49 @@ func (d *Daemon) adbServerPorts() []int {
 	return ports
 }
 
-// borrowedADBPorts returns the local loopback TCP ports of all active borrowed
-// ADB device leases on this daemon.
-func (d *Daemon) borrowedADBPorts() []int {
+// leaseADBPort extracts the local loopback TCP port of an active ADB lease,
+// or 0 if l is not an ADB lease or has no valid port. Caller holds d.leases.mu.
+func leaseADBPort(l *lease) int {
+	kind := ""
+	if l.info != nil && l.info.GetDevice() != nil {
+		kind = l.info.GetDevice().GetKind()
+	}
+	if kind == "" && l.claim != nil {
+		kind = l.claim.GetKind()
+	}
+	if kind != protocol.DeviceADB {
+		return 0
+	}
+	addr := ""
+	if l.info != nil {
+		addr = l.info.GetAddr()
+	}
+	if addr == "" && l.ln != nil {
+		addr = l.ln.Addr().String()
+	}
+	if _, portStr, err := net.SplitHostPort(addr); err == nil {
+		if p, err := strconv.Atoi(portStr); err == nil && p >= 1 && p <= 65535 {
+			return p
+		}
+	}
+	return 0
+}
+
+// sessionBorrowedADBPorts returns the local loopback TCP port(s) of active
+// borrowed ADB device leases explicitly owned by sessionID.
+func (d *Daemon) sessionBorrowedADBPorts(sessionID string) []int {
+	if sessionID == "" {
+		return nil
+	}
 	d.leases.mu.Lock()
 	defer d.leases.mu.Unlock()
 	var ports []int
 	for _, l := range d.leases.by {
-		kind := ""
-		if l.info != nil && l.info.GetDevice() != nil {
-			kind = l.info.GetDevice().GetKind()
-		}
-		if kind == "" && l.claim != nil {
-			kind = l.claim.GetKind()
-		}
-		if kind != protocol.DeviceADB {
+		if l.info == nil || !slices.Contains(l.info.GetSessions(), sessionID) {
 			continue
 		}
-		addr := ""
-		if l.info != nil {
-			addr = l.info.GetAddr()
-		}
-		if addr == "" && l.ln != nil {
-			addr = l.ln.Addr().String()
-		}
-		if _, portStr, err := net.SplitHostPort(addr); err == nil {
-			if p, err := strconv.Atoi(portStr); err == nil && p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
-				ports = append(ports, p)
-			}
+		if p := leaseADBPort(l); p != 0 && !slices.Contains(ports, p) {
+			ports = append(ports, p)
 		}
 	}
 	slices.Sort(ports)

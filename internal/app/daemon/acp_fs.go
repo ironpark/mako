@@ -421,25 +421,6 @@ func firstMapString(m map[string]any, keys ...string) string {
 	return ""
 }
 
-func anyStringSlice(v any) ([]string, bool) {
-	switch xs := v.(type) {
-	case []string:
-		return slices.Clone(xs), true
-	case []any:
-		out := make([]string, 0, len(xs))
-		for _, item := range xs {
-			s, ok := item.(string)
-			if !ok {
-				return nil, false
-			}
-			out = append(out, s)
-		}
-		return out, true
-	default:
-		return nil, false
-	}
-}
-
 func sortEnvMap(m map[string]string) [][2]string {
 	if len(m) == 0 {
 		return nil
@@ -495,60 +476,168 @@ func extractSortedEnvPairs(v any) ([][2]string, bool) {
 	}
 }
 
-func extractShellGrantKey(fields, canon map[string]any, defaultCwd string) string {
-	cwd := firstMapString(fields, "cwd")
-	if cwd == "" {
-		cwd = firstMapString(canon, "cwd")
+type parsedACPShell struct {
+	argv        []string
+	cmd         string
+	cwd         string
+	resolvedCwd string
+	env         [][2]string
+	policyCmd   string
+	detail      string
+	grantKey    string
+	conflict    bool
+	conflictMsg string
+	invalidEnv  bool
+}
+
+func compactRawShellInput(rawInput []byte, fields map[string]any) string {
+	var raw []byte
+	if len(rawInput) > 0 {
+		var buf bytes.Buffer
+		if json.Compact(&buf, rawInput) == nil {
+			raw = buf.Bytes()
+		} else {
+			raw = bytes.TrimSpace(rawInput)
+		}
+	} else if len(fields) > 0 {
+		raw, _ = json.Marshal(fields)
 	}
-	if cwd == "" {
-		cwd = defaultCwd
-	} else if !filepath.IsAbs(cwd) && defaultCwd != "" {
-		cwd = filepath.Join(defaultCwd, cwd)
+	if len(raw) == 0 {
+		return ""
 	}
-	if cwd != "" {
-		cwd = resolveACPPath(filepath.Clean(cwd))
+	const maxLen = 512
+	if len(raw) > maxLen {
+		return truncateUTF8(string(raw), maxLen) + "..."
+	}
+	return string(raw)
+}
+
+// parseACPShellPermission is the single authoritative parser and canonicalizer
+// for ACP shell permission requests. It inspects all shell-related keys
+// (command, cmd, script, program, executable, args, argv, cwd, env), fails
+// closed on any conflict or malformed field, and derives the policy/display
+// command string and structured grant key from the exact same parsed command.
+func parseACPShellPermission(fields, canon map[string]any, rawInput []byte, title, defaultCwd string) parsedACPShell {
+	var out parsedACPShell
+
+	spec := acp.ParseShellCommand(fields)
+	if spec.Conflict != "" {
+		out.conflict = true
+		out.conflictMsg = spec.Conflict
+	} else if len(spec.Argv) > 0 {
+		out.argv = spec.Argv
+	} else if spec.Command != "" {
+		out.cmd = spec.Command
+	} else {
+		// Only fall back to normalized canon/title when fields supplied no
+		// shell command keys at all (and no conflict).
+		if fallback := firstMapString(canon, "command"); fallback != "" {
+			out.cmd = fallback
+		} else if t := strings.TrimSpace(title); t != "" {
+			out.cmd = t
+		}
+	}
+
+	if v, exists := fields["cwd"]; exists && v != nil {
+		s, ok := v.(string)
+		if !ok {
+			out.conflict = true
+			if out.conflictMsg == "" {
+				out.conflictMsg = `non-string "cwd" field`
+			}
+		} else {
+			out.cwd = strings.TrimSpace(s)
+		}
+	}
+	if out.cwd == "" && !out.conflict {
+		out.cwd = firstMapString(canon, "cwd")
+	}
+	effCwd := out.cwd
+	if effCwd == "" {
+		effCwd = defaultCwd
+	} else if !filepath.IsAbs(effCwd) && defaultCwd != "" {
+		effCwd = filepath.Join(defaultCwd, effCwd)
+	}
+	if effCwd != "" {
+		out.resolvedCwd = resolveACPPath(filepath.Clean(effCwd))
 	}
 
 	rawEnv, hasEnv := fields["env"]
 	if !hasEnv || rawEnv == nil {
 		rawEnv, hasEnv = canon["env"]
 	}
-	var sortedEnv [][2]string
 	if hasEnv && rawEnv != nil {
-		var ok bool
-		sortedEnv, ok = extractSortedEnvPairs(rawEnv)
+		sortedEnv, ok := extractSortedEnvPairs(rawEnv)
 		if !ok {
-			return ""
+			out.invalidEnv = true
+		} else {
+			out.env = sortedEnv
 		}
 	}
 
-	if rawArgv, ok := fields["argv"]; ok && rawArgv != nil {
-		if argv, ok := anyStringSlice(rawArgv); ok && len(argv) > 0 {
-			return marshalShellGrant(acpShellGrant{Argv: argv, Cwd: cwd, Env: sortedEnv})
+	if out.conflict || out.invalidEnv {
+		reason := out.conflictMsg
+		if reason == "" && out.invalidEnv {
+			reason = "invalid env field"
 		}
-	}
-	if rawArgs, hasArgs := fields["args"]; hasArgs {
-		if prog := firstMapString(fields, "command", "program", "executable"); prog != "" {
-			if rawArgs == nil {
-				return marshalShellGrant(acpShellGrant{Argv: []string{prog}, Cwd: cwd, Env: sortedEnv})
-			}
-			if args, ok := anyStringSlice(rawArgs); ok {
-				return marshalShellGrant(acpShellGrant{Argv: append([]string{prog}, args...), Cwd: cwd, Env: sortedEnv})
-			}
+		snippet := compactRawShellInput(rawInput, fields)
+		if snippet != "" {
+			out.detail = fmt.Sprintf("Warning: %s: %s", reason, snippet)
+		} else {
+			out.detail = fmt.Sprintf("Warning: %s", reason)
 		}
+		out.policyCmd = out.detail
+		out.grantKey = ""
+		return out
 	}
-	cmd := firstMapString(canon, "command")
-	if cmd == "" {
-		cmd = firstMapString(fields, "command")
+
+	var cmdLine string
+	if len(out.argv) > 0 {
+		cmdLine = agentspec.CommandLine(out.argv)
+		out.policyCmd = formatEnvPrefixedCommand(cmdLine, out.env)
+		out.grantKey = marshalShellGrant(acpShellGrant{
+			Argv: out.argv,
+			Cwd:  out.resolvedCwd,
+			Env:  out.env,
+		})
+	} else if out.cmd != "" {
+		cmdLine = out.cmd
+		out.policyCmd = formatEnvPrefixedCommand(cmdLine, out.env)
+		out.grantKey = marshalShellGrant(acpShellGrant{
+			Cmd: out.cmd,
+			Cwd: out.resolvedCwd,
+			Env: out.env,
+		})
 	}
-	if cmd == "" {
-		return ""
+
+	out.detail = out.policyCmd
+	if out.detail != "" && out.cwd != "" && out.resolvedCwd != "" &&
+		(defaultCwd == "" || out.resolvedCwd != resolveACPPath(filepath.Clean(defaultCwd))) {
+		out.detail = fmt.Sprintf("%s (cwd: %s)", out.detail, out.cwd)
 	}
-	return marshalShellGrant(acpShellGrant{Cmd: cmd, Cwd: cwd, Env: sortedEnv})
+	return out
 }
 
 func (b *acpBridge) recordPermGrant(kind string, canon map[string]any) {
 	b.recordPermGrantWithFields(kind, canon, canon)
+}
+
+func (b *acpBridge) recordPermGrantKey(grantKind, target string) {
+	if grantKind == "" || target == "" {
+		return
+	}
+	now := time.Now()
+	b.permGrantsMu.Lock()
+	defer b.permGrantsMu.Unlock()
+	b.prunePermGrantsLocked(now)
+	if len(b.permGrants) >= maxACPPermGrants {
+		b.permGrants = b.permGrants[len(b.permGrants)-maxACPPermGrants+1:]
+	}
+	b.permGrants = append(b.permGrants, acpPermGrant{
+		kind:      grantKind,
+		target:    target,
+		expiresAt: now.Add(acpPermGrantTTL),
+	})
 }
 
 func (b *acpBridge) recordPermGrantWithFields(kind string, fields, canon map[string]any) {
@@ -572,26 +661,16 @@ func (b *acpBridge) recordPermGrantWithFields(kind string, fields, canon map[str
 		grantKind = protocol.ToolWrite
 		target = resolveACPPath(filepath.Clean(rawPath))
 	case protocol.ToolShell:
-		target = extractShellGrantKey(fields, canon, b.project)
-		if target == "" {
+		parsed := parseACPShellPermission(fields, canon, nil, "", b.project)
+		if parsed.conflict || parsed.invalidEnv || parsed.grantKey == "" {
 			return
 		}
 		grantKind = protocol.ToolShell
+		target = parsed.grantKey
 	default:
 		return
 	}
-	now := time.Now()
-	b.permGrantsMu.Lock()
-	defer b.permGrantsMu.Unlock()
-	b.prunePermGrantsLocked(now)
-	if len(b.permGrants) >= maxACPPermGrants {
-		b.permGrants = b.permGrants[len(b.permGrants)-maxACPPermGrants+1:]
-	}
-	b.permGrants = append(b.permGrants, acpPermGrant{
-		kind:      grantKind,
-		target:    target,
-		expiresAt: now.Add(acpPermGrantTTL),
-	})
+	b.recordPermGrantKey(grantKind, target)
 }
 
 func (b *acpBridge) consumePermGrant(kind string, targets ...string) bool {

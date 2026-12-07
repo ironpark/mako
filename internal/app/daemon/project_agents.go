@@ -3,19 +3,23 @@ package daemon
 import (
 	"context"
 
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 func (d *Daemon) handleReadProjectAgents(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serve(d, ctx, stream, env, protocol.TypeProjectAgents, d.readProjectAgents)
+	return serve(d, ctx, stream, env, protocol.TypeProjectAgents, func(req *protocol.ReadProjectAgents) (*protocol.ProjectAgents, error) {
+		return d.readProjectAgents(ctx, req)
+	})
 }
 
-func (d *Daemon) readProjectAgents(req *protocol.ReadProjectAgents) (*protocol.ProjectAgents, error) {
+func (d *Daemon) readProjectAgents(ctx context.Context, req *protocol.ReadProjectAgents) (*protocol.ProjectAgents, error) {
 	if err := absolute(req.GetPath()); err != nil {
 		return nil, err
 	}
-	all := d.listSessions()
+	fromPeer := isFromPeer(ctx)
+	all := d.listSessionsForCaller(fromPeer)
 	// Each session's project, worked out once: it reads the folders.
 	scopes := make([]string, len(all))
 	for i, info := range all {
@@ -48,6 +52,9 @@ func (d *Daemon) readProjectAgents(req *protocol.ReadProjectAgents) (*protocol.P
 	}
 	// The project's agents on other nodes, whose inboxes are theirs.
 	for _, info := range d.remoteAgents(scope) {
+		if fromPeer && config.IsSSHNodeID(info.GetNodeId()) {
+			continue
+		}
 		out.Agents = append(out.Agents, &protocol.ProjectAgent{Session: withoutCommand(info), ParentSessionId: info.GetParentSessionId(), Messaging: info.GetAgentMessaging()})
 	}
 	limit := int(min(req.GetMessageLimit(), 100))

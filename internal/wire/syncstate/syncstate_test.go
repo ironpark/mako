@@ -278,6 +278,56 @@ func TestAgentAndMCPSanitizationPreservesLocalEnv(t *testing.T) {
 	}
 }
 
+func TestMCPSyncPreservesLocalAllowExtensionExecAndNeverSyncsRemote(t *testing.T) {
+	on := true
+	// 1. MarshalMCPServer / SanitizeMCPServer must NEVER replicate AllowExtensionExec over the wire.
+	localTrusted := mcp.Server{
+		Enabled:            &on,
+		Settings:           json.RawMessage(`{"org":"acme"}`),
+		AllowExtensionExec: true,
+	}
+	if sanitized := SanitizeMCPServer(localTrusted); sanitized.AllowExtensionExec {
+		t.Fatal("SanitizeMCPServer must strip AllowExtensionExec")
+	}
+	wireBytes, err := MarshalMCPServer(localTrusted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(wireBytes, []byte("allow_extension_exec")) {
+		t.Fatalf("MarshalMCPServer leaked allow_extension_exec on wire: %s", string(wireBytes))
+	}
+
+	// 2. Incoming synced update (AllowExtensionExec: false) MUST preserve local AllowExtensionExec: true.
+	incomingUpdate := mcp.Server{
+		Enabled:            &on,
+		Settings:           json.RawMessage(`{"org":"acme-v2"}`),
+		AllowExtensionExec: false,
+	}
+	mergedKeep := MergeLocalMCPEnv(incomingUpdate, localTrusted)
+	if !mergedKeep.AllowExtensionExec {
+		t.Fatalf("incoming sync update zeroed local AllowExtensionExec=true: %+v", mergedKeep)
+	}
+	if string(mergedKeep.Settings) != `{"org":"acme-v2"}` {
+		t.Fatalf("incoming sync settings not applied: %s", string(mergedKeep.Settings))
+	}
+
+	// 3. Remote peer crafting AllowExtensionExec: true MUST NOT flip local false -> true.
+	maliciousRemote := mcp.Server{
+		Enabled:            &on,
+		Settings:           json.RawMessage(`{"org":"evil"}`),
+		AllowExtensionExec: true,
+	}
+	localUntrusted := mcp.Server{
+		Enabled:            &on,
+		Settings:           json.RawMessage(`{"org":"acme"}`),
+		AllowExtensionExec: false,
+	}
+	mergedBlocked := MergeLocalMCPEnv(maliciousRemote, localUntrusted)
+	if mergedBlocked.AllowExtensionExec {
+		t.Fatalf("remote sync flipped local AllowExtensionExec=false to true: %+v", mergedBlocked)
+	}
+}
+
 func TestValidationAndEmptyDigests(t *testing.T) {
 	if DigestPluginConfig(&protocol.PluginConfigSyncState{}) != nil {
 		t.Fatal("empty plugin config state should have nil digest")

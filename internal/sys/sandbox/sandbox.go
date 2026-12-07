@@ -64,6 +64,10 @@ type Spec struct {
 	Sockets []string
 	// DenyLoopbackPorts are loopback TCP ports the process tree may not
 	// connect to or bind, such as Mako's own AHP endpoint or ADB ports.
+	// On macOS Seatbelt these emit (remote/local tcp "*:<port>") because
+	// XNU fails to match (remote tcp "localhost:<port>") against a raw
+	// AF_INET6 connect() to [::ffff:0.0.0.0]:<port>, which routes to a
+	// local 127.0.0.1:<port> listener.
 	DenyLoopbackPorts []int
 	// DenyPorts are TCP ports the process tree may not connect to or bind on
 	// any host, such as Mako's AHP endpoint when it listens on an address that
@@ -78,14 +82,16 @@ type Spec struct {
 // make code run when another program opens the project, or a folder of
 // it, outside the sandbox: a repository's git folder, Mako's project
 // folder, the agents' project settings, which can name hooks, MCP
-// servers and plugins, and direnv's folder, which .envrc layouts source.
-var ProtectedDirs = []string{".git", ".mako", ".claude", ".codex", ".gemini", ".opencode", ".pi", ".omp", ".omo", ".agents", ".cursor", ".direnv"}
+// servers and plugins, direnv's folder, which .envrc layouts source, and
+// mise's folder, which can define hooks and tasks.
+var ProtectedDirs = []string{".git", ".mako", ".claude", ".codex", ".gemini", ".opencode", ".pi", ".omp", ".omo", ".agents", ".cursor", ".direnv", ".mise"}
 
 // ProtectedFiles are the files, at any depth of a project, that do so:
 // the agents' MCP servers, direnv's .envrc, which the shell runs on cd,
-// npm's .npmrc and Cargo's config, which name the programs they run, and
-// .gitmodules, whose submodules git clones and checks out.
-var ProtectedFiles = []string{".mcp.json", "opencode.json", "opencode.jsonc", ".envrc", ".npmrc", ".cargo/config.toml", ".cargo/config", ".gitmodules"}
+// npm's .npmrc and Cargo's config, which name the programs they run,
+// .gitmodules, whose submodules git clones and checks out, devcontainer
+// configs, and mise configs, which can define hooks and tasks.
+var ProtectedFiles = []string{".mcp.json", "opencode.json", "opencode.jsonc", ".envrc", ".npmrc", ".cargo/config.toml", ".cargo/config", ".gitmodules", ".devcontainer.json", "mise.toml", ".mise.toml"}
 
 // ProtectedTopDirs are the folders that do so only at the top of a
 // project, where editors read their tasks, devcontainers define setup
@@ -338,19 +344,14 @@ func Profile(spec Spec) (string, error) {
 	sockets = append(sockets, own...)
 	sockets = append(sockets, spec.Roots...)
 	p.rule("allow network-outbound", nil, prefixed("remote unix-socket ", p.subpaths(sockets...)))
+	// Both DenyLoopbackPorts and DenyPorts emit "*:<port>": on macOS XNU,
+	// Seatbelt's (remote tcp "localhost:<port>") fails to match a raw
+	// AF_INET6 connect() to [::ffff:0.0.0.0]:<port>, which the kernel still
+	// routes to a 127.0.0.1:<port> listener, and SBPL only accepts
+	// "localhost" or "*" (not IP literals) as TCP host filters.
 	var denyTCP []string
 	var denyBindTCP []string
-	for _, port := range spec.DenyLoopbackPorts {
-		rule := fmt.Sprintf(`(remote tcp "localhost:%d")`, port)
-		if !slices.Contains(denyTCP, rule) {
-			denyTCP = append(denyTCP, rule)
-		}
-		bindRule := fmt.Sprintf(`(local tcp "localhost:%d")`, port)
-		if !slices.Contains(denyBindTCP, bindRule) {
-			denyBindTCP = append(denyBindTCP, bindRule)
-		}
-	}
-	for _, port := range spec.DenyPorts {
+	for _, port := range slices.Concat(spec.DenyLoopbackPorts, spec.DenyPorts) {
 		rule := fmt.Sprintf(`(remote tcp "*:%d")`, port)
 		if !slices.Contains(denyTCP, rule) {
 			denyTCP = append(denyTCP, rule)

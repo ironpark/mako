@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -268,9 +270,38 @@ func ignore(root string, paths []string) error {
 	}
 	defer dir.Close()
 	const file = ".gitignore"
-	old, err := dir.ReadFile(file)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	var old []byte
+	info, err := dir.Lstat(file)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
 		return err
+	case info.Mode()&os.ModeSymlink != 0:
+		return fmt.Errorf("%s is a symbolic link: %w", file, sandbox.ErrSymlink)
+	case !info.Mode().IsRegular():
+		return fmt.Errorf("%s is not a regular file", file)
+	default:
+		f, err := dir.Open(file)
+		if err != nil {
+			return err
+		}
+		opened, statErr := f.Stat()
+		if statErr != nil {
+			_ = f.Close()
+			return statErr
+		}
+		if !opened.Mode().IsRegular() || !os.SameFile(info, opened) {
+			_ = f.Close()
+			return fmt.Errorf("%s changed during open: %w", file, sandbox.ErrSymlink)
+		}
+		old, err = io.ReadAll(f)
+		closeErr := f.Close()
+		if err != nil {
+			return err
+		}
+		if closeErr != nil {
+			return closeErr
+		}
 	}
 	have := map[string]bool{}
 	for l := range strings.SplitSeq(string(old), "\n") {
@@ -291,7 +322,10 @@ func ignore(root string, paths []string) error {
 			have[line] = true
 		}
 	}
-	return dir.WriteFile(file, []byte(b.String()), 0o644)
+	return sandbox.WriteConfinedFile(dir, file, []byte(b.String()), sandbox.ConfinedWriteOptions{
+		FilePerm: 0o644,
+		DenyGit:  true,
+	})
 }
 
 // tag makes Tag at Commit, annotated when there is a message.

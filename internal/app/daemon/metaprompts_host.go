@@ -294,6 +294,9 @@ func (h *daemonMetaPromptHost) checkMetaPromptProfileAllowed(agentName, profile 
 }
 
 func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRequest) (metaprompt.SpawnResult, error) {
+	if err := h.d.denyPeerSSHTarget(ctx, h.nodeID, h.sessionID); err != nil {
+		return metaprompt.SpawnResult{}, err
+	}
 	agentName, profile := metaprompt.SplitTarget(req.Target, req.Agent, req.Profile)
 	if agentName == "" {
 		agentName = h.defAgent
@@ -359,6 +362,9 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 }
 
 func (h *daemonMetaPromptHost) Ask(ctx context.Context, req metaprompt.AskRequest) (metaprompt.AskResult, error) {
+	if err := h.d.denyPeerSSHTarget(ctx, h.nodeID, h.sessionID); err != nil {
+		return metaprompt.AskResult{}, err
+	}
 	agentName, profile := metaprompt.SplitTarget(req.Target, req.Agent, req.Profile)
 	if req.Target == "" && req.Agent == "" {
 		agentName = h.defAgent

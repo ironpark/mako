@@ -25,7 +25,7 @@ func TestProjectMonitorKeepsAcknowledgedMessagesAndDoesNotConsumeInboxes(t *test
 	req := &protocol.ReadProjectAgents{Path: project}
 	read := func() *protocol.ProjectAgents {
 		t.Helper()
-		got, err := d.readProjectAgents(req)
+		got, err := d.readProjectAgents(t.Context(), req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -137,7 +137,7 @@ func TestAProjectsAgentsLeaveOutItsShells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := d.readProjectAgents(&protocol.ReadProjectAgents{Path: project})
+	got, err := d.readProjectAgents(t.Context(), &protocol.ReadProjectAgents{Path: project})
 	if err != nil {
 		t.Fatal(err)
 	}

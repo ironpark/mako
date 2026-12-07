@@ -11,9 +11,11 @@ package acp
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"image/color"
 	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -75,6 +77,121 @@ func LogPath(makoDir, conversationID string) string {
 	return filepath.Join(LogDir(makoDir), conversationID+LogExt)
 }
 
+// ShellCommandSpec is the parsed shell command representation from an ACP tool
+// call's raw input fields. Either Argv or Command is populated on success,
+// unless Conflict is non-empty (conflicting or malformed shell fields) or no
+// shell command fields were supplied.
+type ShellCommandSpec struct {
+	Argv     []string
+	Command  string
+	Conflict string
+}
+
+// ParseShellCommand parses and cross-validates shell command fields (command,
+// cmd, script, program, executable, args, argv) from rawInput. Any ambiguity,
+// type mismatch, or discrepancy between fields sets Conflict so callers fail
+// closed instead of displaying one command while authorizing another.
+func ParseShellCommand(fields map[string]any) ShellCommandSpec {
+	if len(fields) == 0 {
+		return ShellCommandSpec{}
+	}
+	var cmdStr string
+	for _, key := range []string{"command", "cmd", "script"} {
+		v, exists := fields[key]
+		if !exists || v == nil {
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			return ShellCommandSpec{Conflict: fmt.Sprintf("non-string %q field", key)}
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if cmdStr != "" && cmdStr != s {
+			return ShellCommandSpec{Conflict: "conflicting command/cmd/script fields"}
+		}
+		cmdStr = s
+	}
+
+	var progStr string
+	for _, key := range []string{"program", "executable"} {
+		v, exists := fields[key]
+		if !exists || v == nil {
+			continue
+		}
+		s, ok := v.(string)
+		if !ok {
+			return ShellCommandSpec{Conflict: fmt.Sprintf("non-string %q field", key)}
+		}
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if progStr != "" && progStr != s {
+			return ShellCommandSpec{Conflict: "conflicting program/executable fields"}
+		}
+		progStr = s
+	}
+	if cmdStr != "" && progStr != "" && cmdStr != progStr {
+		return ShellCommandSpec{Conflict: "conflicting command and program/executable fields"}
+	}
+	primary := cmp.Or(cmdStr, progStr)
+
+	rawArgs, hasArgsKey := fields["args"]
+	hasArgs := hasArgsKey && rawArgs != nil
+	var args []string
+	if hasArgs {
+		parsed, ok := stringSlice(rawArgs)
+		if !ok {
+			return ShellCommandSpec{Conflict: "non-string args field"}
+		}
+		args = slices.Clone(parsed)
+	}
+
+	rawArgv, hasArgvKey := fields["argv"]
+	hasArgv := hasArgvKey && rawArgv != nil
+	var argv []string
+	if hasArgv {
+		parsed, ok := stringSlice(rawArgv)
+		if !ok || len(parsed) == 0 || strings.TrimSpace(parsed[0]) == "" {
+			return ShellCommandSpec{Conflict: "invalid or empty argv field"}
+		}
+		argv = slices.Clone(parsed)
+	}
+
+	if hasArgv {
+		if primary != "" {
+			if primary != argv[0] {
+				return ShellCommandSpec{Conflict: "conflicting command and argv fields"}
+			}
+			if hasArgs {
+				if !slices.Equal(args, argv[1:]) {
+					return ShellCommandSpec{Conflict: "conflicting args and argv fields"}
+				}
+			} else if len(argv) != 1 {
+				return ShellCommandSpec{Conflict: "conflicting command and argv fields"}
+			}
+		} else if hasArgs && !slices.Equal(args, argv[1:]) {
+			return ShellCommandSpec{Conflict: "conflicting args and argv fields"}
+		}
+		return ShellCommandSpec{Argv: argv}
+	}
+
+	if hasArgs {
+		if primary == "" {
+			return ShellCommandSpec{Conflict: "args provided without command"}
+		}
+		return ShellCommandSpec{Argv: append([]string{primary}, args...)}
+	}
+
+	if primary != "" {
+		return ShellCommandSpec{Command: primary}
+	}
+	return ShellCommandSpec{}
+}
+
 // NormalizeTool maps an ACP ToolKind, display title, raw input object, and
 // optional file locations into Mako's canonical protocol.Tool* kind and
 // canonical field map (used for both ChatMessage detail rendering and
@@ -100,23 +217,16 @@ func NormalizeTool(acpKind, title string, rawInput map[string]any, locations []s
 		canon["filename"],
 		firstLoc,
 	)
-	cmdStr := firstNonEmptyString(
-		canon["command"],
-		canon["cmd"],
-		canon["script"],
-	)
-	if cmdStr != "" {
-		if args, ok := stringSlice(canon["args"]); ok && len(args) > 0 {
-			cmdStr = joinShellArgs(append([]string{cmdStr}, args...))
-		}
-	} else {
-		if argv, ok := stringSlice(canon["argv"]); ok && len(argv) > 0 {
-			cmdStr = joinShellArgs(argv)
-		} else if args, ok := stringSlice(canon["args"]); ok && len(args) > 0 {
-			if prog := firstNonEmptyString(canon["program"], canon["executable"]); prog != "" {
-				cmdStr = joinShellArgs(append([]string{prog}, args...))
-			}
-		}
+	shellSpec := ParseShellCommand(rawInput)
+	cmdStr := ""
+	switch {
+	case shellSpec.Conflict != "":
+		// Never surface a single potentially spoofed field when shell fields conflict.
+		cmdStr = ""
+	case len(shellSpec.Argv) > 0:
+		cmdStr = joinShellArgs(shellSpec.Argv)
+	case shellSpec.Command != "":
+		cmdStr = shellSpec.Command
 	}
 	pattern := firstNonEmptyString(canon["pattern"], canon["query"], canon["glob"], canon["regex"])
 	urlStr := firstNonEmptyString(canon["url"], canon["uri"])
@@ -150,11 +260,15 @@ func NormalizeTool(acpKind, title string, rawInput map[string]any, locations []s
 		}
 	case "execute":
 		kind = protocol.ToolShell
-		if cmdStr == "" {
-			cmdStr = strings.TrimSpace(title)
-		}
-		if cmdStr != "" {
-			canon["command"] = cmdStr
+		if shellSpec.Conflict != "" {
+			delete(canon, "command")
+		} else {
+			if cmdStr == "" {
+				cmdStr = strings.TrimSpace(title)
+			}
+			if cmdStr != "" {
+				canon["command"] = cmdStr
+			}
 		}
 	case "fetch":
 		if urlStr != "" {
@@ -169,6 +283,9 @@ func NormalizeTool(acpKind, title string, rawInput map[string]any, locations []s
 	default:
 		// Best-effort inference when an ACP agent reports "other" or omits kind.
 		switch {
+		case shellSpec.Conflict != "":
+			kind = protocol.ToolShell
+			delete(canon, "command")
 		case cmdStr != "":
 			kind = protocol.ToolShell
 			canon["command"] = cmdStr

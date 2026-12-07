@@ -119,6 +119,7 @@ type Extension struct {
 	api        apiVersion
 	dir        string
 	work       string
+	hostDir    string
 	workRoot   *os.Root
 	httpClient *http.Client // nil uses shared SSRF-hardened clients
 	host       *Host
@@ -135,9 +136,16 @@ type Extension struct {
 	closed bool
 }
 
+func validExtID(id string) bool {
+	return id != "" && id != "." && id != ".." && !strings.ContainsAny(id, `/\`) && filepath.IsLocal(id)
+}
+
 // Load compiles and instantiates an installed extension's wasm and runs
 // its init-extension.
 func (h *Host) Load(ctx context.Context, ext zed.Extension) (*Extension, error) {
+	if !validExtID(ext.ID) {
+		return nil, fmt.Errorf("zedhost: invalid extension ID %q", ext.ID)
+	}
 	bin, err := os.ReadFile(filepath.Join(ext.Dir, "extension.wasm"))
 	if err != nil {
 		return nil, fmt.Errorf("zedhost: %s: %w", ext.ID, err)
@@ -154,6 +162,10 @@ func (h *Host) Load(ctx context.Context, ext zed.Extension) (*Extension, error) 
 	if err != nil {
 		return nil, err
 	}
+	hostDir, err := h.hostDir(ext.ID)
+	if err != nil {
+		return nil, err
+	}
 	workRoot, err := os.OpenRoot(work)
 	if err != nil {
 		return nil, err
@@ -163,7 +175,7 @@ func (h *Host) Load(ctx context.Context, ext zed.Extension) (*Extension, error) 
 		log = slog.New(slog.DiscardHandler)
 	}
 	e := &Extension{
-		Manifest: ext.Manifest, api: api, dir: ext.Dir, work: work, workRoot: workRoot, host: h,
+		Manifest: ext.Manifest, api: api, dir: ext.Dir, work: work, hostDir: hostDir, workRoot: workRoot, host: h,
 		log: log.With("extension", ext.ID),
 	}
 	compiled, err := h.compiledDir(ext.ID)
@@ -198,12 +210,31 @@ func (h *Host) Load(ctx context.Context, ext zed.Extension) (*Extension, error) 
 // deserializes as machine code, so code the guest planted there would run
 // outside its sandbox.
 func (h *Host) compiledDir(id string) (string, error) {
+	if !validExtID(id) {
+		return "", fmt.Errorf("zedhost: invalid extension ID %q", id)
+	}
 	work, err := filepath.Abs(h.WorkDir)
 	if err != nil {
 		return "", err
 	}
 	dir := filepath.Join(work+".compiled", id)
 	return dir, os.MkdirAll(dir, 0o755)
+}
+
+// hostDir is the host-owned directory for an extension's subprocess HOME,
+// npm cache, and empty npmrc files: beside the work directories and never
+// preopened into WASI, so a malicious guest cannot plant symlinks or config
+// files there.
+func (h *Host) hostDir(id string) (string, error) {
+	if !validExtID(id) {
+		return "", fmt.Errorf("zedhost: invalid extension ID %q", id)
+	}
+	work, err := filepath.Abs(h.WorkDir)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(work+".host", id)
+	return dir, os.MkdirAll(dir, 0o700)
 }
 
 // compile compiles a component, or reads the machine code a compile

@@ -115,10 +115,16 @@ proxy answers as a server with one device:
   which the server would give any device, has the device's transport
   chosen first.
 - **It refuses another device**, by serial or by transport ID.
-- **It does not let the server be stopped.** `host:kill` is refused: the
-  server belongs to the device's node and serves its other programs.
-  `host:killforward-all`, which would remove every device's forwards
-  there, is refused too.
+- **It enforces a strict lender allowlist.** Beyond `host:version`,
+  `host:host-features`, filtered device/forward listings, and transport
+  selection for the lent device, the lender proxy accepts only per-device
+  state and wait commands (`get-state`, `get-serialno`, `get-devpath`,
+  `features`, `get-product`, `get-model`, `get-device`, `list-forward`,
+  and `wait-for-…`). Server-management commands (`host:kill`, `connect`,
+  `disconnect`, `pair`, `emulator`, `mdns`), host-side forward commands
+  (`forward:`, `killforward:`, `killforward-all`), and any `host:` or
+  `host-` request sent after transport selection are refused on the
+  lender.
 
 The filter keeps a borrower to the device it asked for. It is not a
 security boundary: see [Trust](#trust).
@@ -128,20 +134,23 @@ security boundary: see [Trust](#trust).
 A forward or reverse listens where the borrower's programs are, as it
 would with the device attached to the borrower:
 
-- **`adb forward`** is answered on the borrower. It listens on the
-  borrower's loopback, as the adb server would on its own, and opens each
-  connection made there to the device as the server would: the device's
-  transport, then the forward's remote service (`tcp:…`,
-  `localabstract:…`, `jdwp:…`). `forward --list`, `--remove` and
+- **`adb forward`** is answered locally on the borrower (`adblend`),
+  never on the lender's host `adb` server. It listens on the borrower's
+  loopback, as the adb server would on its own, and opens each connection
+  made there to the device as the server would: the device's transport,
+  then the forward's remote service (`tcp:…`, `localabstract:…`,
+  `localreserved:…`, `jdwp:…`). `forward --list`, `--remove` and
   `--remove-all` are the borrower's own forwards. adb asks for a forward
   on a connection whose transport it chose first, and the borrower answers
-  it there too. Only TCP ports are forwarded from the borrower.
-- **`adb reverse`** to a TCP port has the device's node listen on a port of
-  its own loopback for the borrower, and the device reverse to that port
-  in place of the one asked for; each connection the device makes is
-  carried back to the port asked for, on the borrower's loopback.
-  `reverse --list` shows the borrower's port. A reverse to another kind of
-  socket goes to the device's node as it is.
+  it locally there too. Only TCP ports are forwarded from the borrower.
+- **`adb reverse`** to a TCP port (`tcp:<1..65535>`, subject to loopback
+  port denylists) has the device's node listen on a port of its own
+  loopback for the borrower, and the device reverse to that port in place
+  of the one asked for; each connection the device makes is carried back
+  to the port asked for, on the borrower's loopback. `reverse --list`
+  shows the borrower's port. Reverses to non-TCP host targets (such as
+  `localfilesystem:`, `localabstract:`, or `dev:`) are refused on both
+  borrower and lender.
 
 ### What to know
 

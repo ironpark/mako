@@ -45,7 +45,7 @@ func localSessionID(req any) string {
 	return ""
 }
 
-var errPeerSSHHostDenied = errors.New("SSH hosts are local to their configured node and cannot be accessed by mesh peers")
+var errPeerSSHHostDenied = errors.New("SSH host targets are local-only")
 
 // isLocalSSHSession reports whether session id (live or saved) belongs to a
 // node-local SSH host ("ssh:<id>").
@@ -141,12 +141,16 @@ func (d *Daemon) scopedSavedSession(targetNodeID, id string) (savedSession, bool
 // plain SSH: its configuration, control socket, and home folder. Such a host
 // has no daemon to forward a request to, so a caller inside this daemon
 // must take this way rather than forward, which only reaches daemons.
-func onDirectSSH[R any](d *Daemon, nodeID string, work func(host config.SSHHost, ctrl, home string) (R, error)) (R, error) {
+func onDirectSSH[R any](ctx context.Context, d *Daemon, nodeID string, work func(host config.SSHHost, ctrl, home string) (R, error)) (R, error) {
+	if isFromPeer(ctx) {
+		var zero R
+		return zero, errPeerSSHHostDenied
+	}
 	if d == nil || d.ssh == nil {
 		var zero R
 		return zero, errors.New("SSH hosts are not active")
 	}
-	host, ctrl, home, _, err := d.ssh.directConnInfo(nodeID)
+	host, ctrl, home, _, err := d.ssh.directConnInfo(ctx, nodeID)
 	if err != nil {
 		var zero R
 		return zero, err
