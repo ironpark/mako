@@ -25,17 +25,21 @@ import (
 
 func startTestMetaDaemon(t *testing.T, mutate func(*config.Config)) (*daemon.Daemon, *config.Config) {
 	t.Helper()
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
 	cfg := config.Default()
 	cfg.P2P.Disabled = true
 	cfg.Discovery = config.Discovery{}
 	cfg.Agents = map[string]agentspec.Agent{
 		"claude": {
-			Command: []string{"claude"},
+			Command: []string{exe},
 			Profiles: []agentspec.Profile{
 				{Name: "reviewer"},
 			},
 		},
-		"codex": {Command: []string{"codex"}},
+		"codex": {Command: []string{exe}},
 	}
 	if mutate != nil {
 		mutate(cfg)
