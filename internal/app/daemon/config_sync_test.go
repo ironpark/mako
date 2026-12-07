@@ -893,3 +893,252 @@ func TestAgentConfigSyncLoadPurgesLegacyTag4(t *testing.T) {
 		}
 	}
 }
+
+// TestFreshUnjoinedNodeYieldsToExistingMeshConfig checks unjoined HLC anchoring.
+// An unjoined node stamps pre-join config at WallTime 0 across restarts.
+// When paired, it yields overlapping keys to existing mesh config and keeps unique keys.
+// Post-join edits anchor the clock and replicate with timed stamps.
+func TestFreshUnjoinedNodeYieldsToExistingMeshConfig(t *testing.T) {
+	testRegistries = true
+	t.Cleanup(func() { testRegistries = false })
+
+	_, priv, _ := ed25519.GenerateKey(rand.Reader)
+	manifest := `id = "hello"
+version = "1.0.0"
+publisher = "test"
+api = 2
+entry = "main.js"
+permissions = ["storage"]
+
+[[contributes.block]]
+id = "hi"
+title = "Hello"
+
+[contributes.settings.greeting]
+type = "string"
+label = "Greeting"
+`
+	pkgBytes, pkg, err := pack.Build(map[string][]byte{
+		"plugin.toml": []byte(manifest),
+		"main.js":     []byte(`export default { activate(m) { m.blocks.register("hi", { state: {}, render: (s, ui) => ui.text("hi") }) } }`),
+	}, priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	sum := sha256.Sum256(pkgBytes)
+	idx := &pluginregistry.Index{
+		Format: pluginregistry.Format,
+		Name:   "mesh-reg",
+		Plugins: []*pluginregistry.Entry{{
+			ID:        "hello",
+			Publisher: "test",
+			Key:       pack.PublicKey(priv),
+			Versions: []*pluginregistry.Version{{
+				Version:     "1.0.0",
+				API:         pkg.Manifest.API,
+				URL:         srv.URL + "/hello.makoplugin",
+				SHA256:      hex.EncodeToString(sum[:]),
+				Size:        int64(len(pkgBytes)),
+				Permissions: []string{"storage"},
+			}},
+		}},
+	}
+	indexJSON, err := idx.Marshal(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	emptyIdxJSON, err := (&pluginregistry.Index{Format: pluginregistry.Format, Name: "fresh-reg"}).Marshal(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.HandleFunc("/mesh/mako-registry.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(indexJSON) })
+	mux.HandleFunc("/fresh/mako-registry.json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(emptyIdxJSON) })
+	mux.HandleFunc("/hello.makoplugin", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(pkgBytes) })
+	meshRegURL := srv.URL + "/mesh/mako-registry.json"
+	freshRegURL := srv.URL + "/fresh/mako-registry.json"
+
+	// Start a two-node mesh (m1 and m2) with timed config stamps.
+	m1 := meshDaemon(t, "mesh-1")
+	m2 := meshDaemon(t, "mesh-2", p2pAddr(m1))
+	letIn(t, m1, m2)
+	letIn(t, m2, m1)
+	waitFor(t, "m1 and m2 mutually trusted", func() bool {
+		return trustedBy(m1, m2) && trustedBy(m2, m1)
+	})
+
+	cfgPathM1 := filepath.Join(m1.dir, "config.json")
+	cfgM1 := cloneConfig(m1.config())
+	cfgM1.Agents["claude"] = agentspec.Agent{
+		Command: []string{"claude"},
+		Model:   "claude-opus-4-6",
+	}
+	on := true
+	cfgM1.ContextServers = map[string]mcp.Server{
+		"sharedmcp": {Enabled: &on, Command: &mcp.Command{Path: "npx", Args: []string{"-y", "mesh-mcp"}}},
+	}
+	writeConfigJSON(t, cfgPathM1, cfgM1)
+	m1.FollowAgents(cfgPathM1)
+
+	meshMP := "---\ndescription: Mesh review\n---\nEstablished mesh prompt.\n"
+	mpDirM1 := filepath.Join(m1.dir, "meta-prompts")
+	if err := os.MkdirAll(mpDirM1, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mpDirM1, "review.md"), []byte(meshMP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m1.captureLocalAgentConfig()
+
+	cm1 := dialDaemon(t, m1)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := cm1.RegistryAction(ctx, &protocol.RegistryAction{Op: protocol.RegistryAdd, Url: meshRegURL}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cm1.InstallPlugin(ctx, &protocol.InstallPlugin{Op: protocol.InstallOp, Id: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "hello loaded on m1", func() bool {
+		list, err := cm1.Plugins(ctx)
+		return err == nil && findPlugin(list.GetPlugins(), "hello") != nil
+	})
+	if _, err := cm1.PluginAction(ctx, &protocol.PluginAction{PluginId: "hello", Op: protocol.PluginSet, Key: "greeting", Value: "from-mesh"}); err != nil {
+		t.Fatal(err)
+	}
+
+	waitFor(t, "m2 converged with m1 before fresh node exists", func() bool {
+		data, err := os.ReadFile(filepath.Join(m2.dir, "meta-prompts", "review.md"))
+		return err == nil && string(data) == meshMP
+	})
+
+	// Start a fresh unjoined node at a later wall-clock time.
+	time.Sleep(15 * time.Millisecond)
+	fresh := meshDaemon(t, "fresh")
+	cfresh := dialDaemon(t, fresh)
+
+	cfgPathFresh := filepath.Join(fresh.dir, "config.json")
+	cfgFresh := cloneConfig(fresh.config())
+	cfgFresh.Agents["claude"] = agentspec.Agent{
+		Command: []string{"claude"},
+		Model:   "fresh-default-haiku",
+	}
+	cfgFresh.ContextServers = map[string]mcp.Server{
+		"sharedmcp": {Enabled: &on, Command: &mcp.Command{Path: "npx", Args: []string{"-y", "fresh-mcp"}}},
+	}
+	writeConfigJSON(t, cfgPathFresh, cfgFresh)
+	fresh.FollowAgents(cfgPathFresh)
+
+	freshMPDir := filepath.Join(fresh.dir, "meta-prompts")
+	if err := os.MkdirAll(freshMPDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(freshMPDir, "review.md"), []byte("---\ndescription: Fresh default\n---\nFresh local prompt.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	freshOnlyMP := "---\ndescription: Unique to fresh\n---\nKeep me.\n"
+	if err := os.WriteFile(filepath.Join(freshMPDir, "fresh-only.md"), []byte(freshOnlyMP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fresh.captureLocalAgentConfig()
+
+	// Write an overlapping plugin setting and a unique registry while unjoined.
+	if _, err := cfresh.RegistryAction(ctx, &protocol.RegistryAction{Op: protocol.RegistryAdd, Url: meshRegURL}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfresh.RegistryAction(ctx, &protocol.RegistryAction{Op: protocol.RegistryAdd, Url: freshRegURL}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cfresh.InstallPlugin(ctx, &protocol.InstallPlugin{Op: protocol.InstallOp, Id: "hello"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "hello loaded on fresh", func() bool {
+		list, err := cfresh.Plugins(ctx)
+		return err == nil && findPlugin(list.GetPlugins(), "hello") != nil
+	})
+	if _, err := cfresh.PluginAction(ctx, &protocol.PluginAction{PluginId: "hello", Op: protocol.PluginSet, Key: "greeting", Value: "from-fresh-default"}); err != nil {
+		t.Fatal(err)
+	}
+	fresh.captureLocalPluginConfig()
+
+	// Check that pre-join stamps keep WallTime 0 across reload.
+	agentSnap, _ := fresh.agentSync.snapshot()
+	if got := agentSnap.GetAgents()["claude"].GetClock().GetWallTime(); got != 0 {
+		t.Fatalf("unjoined fresh agent WallTime = %d, want 0", got)
+	}
+	if got := agentSnap.GetMetaPrompts()["review.md"].GetClock().GetWallTime(); got != 0 {
+		t.Fatalf("unjoined fresh meta prompt WallTime = %d, want 0", got)
+	}
+	pluginSnap, _ := fresh.pluginConfigSync.snapshot()
+	settingKey := syncstate.SettingSyncKey("hello", "", "greeting")
+	if got := pluginSnap.GetSettings()[settingKey].GetClock().GetWallTime(); got != 0 {
+		t.Fatalf("unjoined fresh plugin setting WallTime = %d, want 0", got)
+	}
+
+	var reloadedAgent agentConfigSync
+	reloadedAgent.load(fresh.dir, fresh.config().NodeID)
+	if reloadedAgent.clock.Anchored() {
+		t.Fatal("reloaded unjoined agentConfigSync should remain unanchored")
+	}
+	var reloadedPlugin pluginConfigSync
+	reloadedPlugin.load(fresh.dir, fresh.config().NodeID)
+	if reloadedPlugin.clock.Anchored() {
+		t.Fatal("reloaded unjoined pluginConfigSync should remain unanchored")
+	}
+
+	// Pair fresh with m1.
+	letIn(t, fresh, m1)
+	letIn(t, m1, fresh)
+	if err := fresh.p2p.Ensure(ctx, m1.peerID(), m1.p2p.Addrs()); err != nil {
+		t.Fatal(err)
+	}
+	fresh.pokeStatus()
+	m1.pokeStatus()
+
+	// Mesh config on m1 wins on overlapping keys. Unique entries from fresh remain.
+	waitForWithin(t, 15*time.Second, "fresh adopts established mesh config and keeps unique entries", func() bool {
+		ff := fresh.followed()
+		cl := ff.agents["claude"]
+		srv := ff.servers["sharedmcp"]
+		mpReview, err1 := os.ReadFile(filepath.Join(freshMPDir, "review.md"))
+		mpUniqueOnM1, err2 := os.ReadFile(filepath.Join(mpDirM1, "fresh-only.md"))
+		plugSt, _ := fresh.pluginConfigSync.snapshot()
+		regs := syncstate.LiveRegistries(plugSt)
+		list, err3 := cfresh.Plugins(ctx)
+		var greeting string
+		if err3 == nil {
+			if p := findPlugin(list.GetPlugins(), "hello"); p != nil {
+				for _, s := range p.GetSettings() {
+					if s.GetKey() == "greeting" {
+						greeting = s.GetValue()
+					}
+				}
+			}
+		}
+		return cl.Model == "claude-opus-4-6" &&
+			srv.Command != nil && slices.Equal(srv.Command.Args, []string{"-y", "mesh-mcp"}) &&
+			err1 == nil && string(mpReview) == meshMP &&
+			err2 == nil && string(mpUniqueOnM1) == freshOnlyMP &&
+			greeting == "from-mesh" &&
+			slices.Contains(regs, meshRegURL) && slices.Contains(regs, freshRegURL)
+	})
+
+	// Post-join edits on fresh use timed stamps (WallTime > 0) and win on the mesh.
+	postJoinMP := "---\ndescription: Edited after join\n---\nPost-join update.\n"
+	if err := os.WriteFile(filepath.Join(freshMPDir, "review.md"), []byte(postJoinMP), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	fresh.captureLocalAgentConfig()
+	fresh.pokeStatus()
+	postSnap, _ := fresh.agentSync.snapshot()
+	if got := postSnap.GetMetaPrompts()["review.md"].GetClock().GetWallTime(); got <= 0 {
+		t.Fatalf("post-join fresh edit WallTime = %d, want > 0", got)
+	}
+	waitForWithin(t, 15*time.Second, "post-join edit on fresh replicates to m1", func() bool {
+		data, err := os.ReadFile(filepath.Join(mpDirM1, "review.md"))
+		return err == nil && string(data) == postJoinMP
+	})
+}

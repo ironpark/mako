@@ -81,7 +81,7 @@ func (a *agentConfigSync) load(dir, nodeID string) {
 		}
 	}
 	now := physNow()
-	a.clock = crdt.NewClock(nodeID, true)
+	a.clock = crdt.NewClock(nodeID, syncstate.AnchoredAgentConfig(st, nodeID))
 	syncstate.ObserveAgentConfig(st, a.clock, now)
 	if syncstate.HealAgentConfig(st, a.clock, now) {
 		healed = true
@@ -132,16 +132,26 @@ func (a *agentConfigSync) currentDigest() []byte {
 	return bytes.Clone(a.digest)
 }
 
+func (a *agentConfigSync) anchor() {
+	a.mu.Lock()
+	if a.clock != nil {
+		a.clock.Anchor()
+	}
+	a.mu.Unlock()
+}
+
 func (a *agentConfigSync) merge(remote *protocol.AgentSyncState) (merged *protocol.AgentSyncState, changed bool) {
 	a.mu.Lock()
 	if a.state == nil {
 		a.state = &protocol.AgentSyncState{}
 	}
-	if a.clock == nil {
-		a.clock = crdt.NewClock("", true)
-	}
 	now := physNow()
+	if a.clock == nil {
+		a.clock = crdt.NewClock("", syncstate.AnchoredAgentConfig(a.state, ""))
+		syncstate.ObserveAgentConfig(a.state, a.clock, now)
+	}
 	changed = syncstate.MergeAgentConfig(a.state, remote, a.clock, now)
+	a.clock.Anchor()
 	if changed {
 		a.digest = syncstate.DigestAgentConfig(a.state)
 	}
@@ -271,21 +281,28 @@ func (d *Daemon) captureLocalAgentConfig() bool {
 func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	curAgents, agentsSnap, serversSnap, skillsSnap, metaPromptsSnap := d.readCurrentAgentSnapshot()
 
+	joined := d.joinedMesh()
 	a := &d.agentSync
 	a.mu.Lock()
 	if a.state == nil {
 		a.state = &protocol.AgentSyncState{}
 	}
-	if a.clock == nil {
-		a.clock = crdt.NewClock(d.config().NodeID, true)
-	}
 	now := physNow()
+	if a.clock == nil {
+		nodeID := d.config().NodeID
+		a.clock = crdt.NewClock(nodeID, syncstate.AnchoredAgentConfig(a.state, nodeID))
+		syncstate.ObserveAgentConfig(a.state, a.clock, now)
+	}
+	if joined {
+		a.clock.Anchor()
+	}
 	st := a.state
 	changed := syncstate.HealAgentConfig(st, a.clock, now)
 
 	// 1. Agents (skip untouched built-in defaults unless already tracked in CRDT state,
 	// and once baseline is ready only re-stamp already-tracked entries that changed locally)
-	for name, val := range agentsSnap {
+	for _, name := range slices.Sorted(maps.Keys(agentsSnap)) {
+		val := agentsSnap[name]
 		cur := st.GetAgents()[name]
 		if cur == nil && syncstate.IsDefaultAgent(name, curAgents[name]) {
 			continue
@@ -307,7 +324,7 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 		}
 	}
 	if a.base.ready {
-		for name := range a.base.agents {
+		for _, name := range slices.Sorted(maps.Keys(a.base.agents)) {
 			if _, still := agentsSnap[name]; !still {
 				if cur := st.GetAgents()[name]; cur != nil && !cur.GetDeleted() {
 					st.Agents[name] = &protocol.BytesReg{
@@ -322,7 +339,8 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 
 	// 2. MCP Context Servers, Skill Overrides, and Meta Prompts
 	syncBytesMap := func(dst *map[string]*protocol.BytesReg, curSnap, prevSnap map[string][]byte) {
-		for k, val := range curSnap {
+		for _, k := range slices.Sorted(maps.Keys(curSnap)) {
+			val := curSnap[k]
 			cur := (*dst)[k]
 			if cur != nil && a.base.ready {
 				if prevVal, hadPrev := prevSnap[k]; hadPrev && bytes.Equal(prevVal, val) {
@@ -341,7 +359,7 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 			}
 		}
 		if a.base.ready {
-			for k := range prevSnap {
+			for _, k := range slices.Sorted(maps.Keys(prevSnap)) {
 				if _, still := curSnap[k]; !still {
 					if cur := (*dst)[k]; cur != nil && !cur.GetDeleted() {
 						(*dst)[k] = &protocol.BytesReg{
@@ -717,6 +735,7 @@ func (d *Daemon) takeAgentSyncDigest(fromNodeID string, remoteDigest []byte) {
 	if !d.syncsAgents() {
 		return
 	}
+	d.agentSync.anchor()
 	localDigest := d.agentSync.currentDigest()
 	if len(remoteDigest) == 0 && len(localDigest) == 0 {
 		return

@@ -5,6 +5,7 @@ package syncstate
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
 	"maps"
@@ -40,6 +41,32 @@ func takeClock(h crdt.HLC, clock *crdt.Clock, physNow int64) bool {
 	return true
 }
 
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	}
+	return 1
+}
+
+func compareBytesReg(a, b *protocol.BytesReg) int {
+	if c := compareBool(a.GetDeleted(), b.GetDeleted()); c != 0 {
+		return c
+	}
+	return bytes.Compare(a.GetValue(), b.GetValue())
+}
+
+func compareInstallEntry(a, b *protocol.PluginInstallSyncEntry) int {
+	return cmp.Or(
+		compareBool(a.GetInstalled(), b.GetInstalled()),
+		strings.Compare(a.GetRegistry(), b.GetRegistry()),
+		strings.Compare(a.GetKey(), b.GetKey()),
+		strings.Compare(a.GetVersion(), b.GetVersion()),
+	)
+}
+
 func mergeBoolReg(dst **protocol.BoolReg, src *protocol.BoolReg, key string, clock *crdt.Clock, physNow int64) bool {
 	if src == nil {
 		return false
@@ -48,11 +75,11 @@ func mergeBoolReg(dst **protocol.BoolReg, src *protocol.BoolReg, key string, clo
 	if !takeClock(sh, clock, physNow) {
 		return false
 	}
-	dh := ToHLC((*dst).GetClock())
-	if !sh.After(dh, key) {
+	r := crdt.Register[bool]{Value: (*dst).GetValue(), Clock: ToHLC((*dst).GetClock())}
+	if !crdt.MergeBy(&r, crdt.Register[bool]{Value: src.GetValue(), Clock: sh}, key, compareBool) {
 		return false
 	}
-	*dst = &protocol.BoolReg{Value: src.GetValue(), Clock: FromHLC(sh)}
+	*dst = &protocol.BoolReg{Value: r.Value, Clock: FromHLC(r.Clock)}
 	return true
 }
 
@@ -65,38 +92,64 @@ func mergeBytesReg(dst **protocol.BytesReg, src *protocol.BytesReg, key string, 
 		return false
 	}
 	dh := ToHLC((*dst).GetClock())
-	if !sh.After(dh, key) {
+	c := crdt.Compare(sh, dh, key)
+	if c < 0 || (c == 0 && *dst != nil && compareBytesReg(src, *dst) <= 0) {
 		return false
 	}
+	var val []byte
+	if len(src.GetValue()) > 0 {
+		val = bytes.Clone(src.GetValue())
+	}
 	*dst = &protocol.BytesReg{
-		Value:   bytes.Clone(src.GetValue()),
+		Value:   val,
 		Deleted: src.GetDeleted(),
 		Clock:   FromHLC(sh),
 	}
 	return true
 }
 
+func metaOf(m *protocol.ElementMeta) crdt.ElementMeta {
+	var e crdt.ElementMeta
+	if m == nil {
+		return e
+	}
+	e.AddedAt = ToHLC(m.GetAddedAt())
+	e.RemovedAt = ToHLC(m.GetRemovedAt())
+	if rk := ToHLC(m.GetRankClock()); !rk.IsZero() {
+		e.Rank, e.RankClock = m.GetRank(), rk
+	}
+	return e
+}
+
+func pbMeta(e crdt.ElementMeta) *protocol.ElementMeta {
+	return &protocol.ElementMeta{
+		AddedAt:   FromHLC(e.AddedAt),
+		RemovedAt: FromHLC(e.RemovedAt),
+		Rank:      e.Rank,
+		RankClock: FromHLC(e.RankClock),
+	}
+}
+
 func mergeElementMeta(dst **protocol.ElementMeta, src *protocol.ElementMeta, key string, clock *crdt.Clock, physNow int64) bool {
 	if src == nil {
 		return false
 	}
-	if *dst == nil {
-		*dst = &protocol.ElementMeta{}
+	var o crdt.ElementMeta
+	if sa := ToHLC(src.GetAddedAt()); takeClock(sa, clock, physNow) {
+		o.AddedAt = sa
 	}
-	d := *dst
-	changed := false
-	if sa := ToHLC(src.GetAddedAt()); takeClock(sa, clock, physNow) && sa.After(ToHLC(d.GetAddedAt()), key+":add") {
-		d.AddedAt = FromHLC(sa)
-		changed = true
+	if sr := ToHLC(src.GetRemovedAt()); takeClock(sr, clock, physNow) {
+		o.RemovedAt = sr
 	}
-	if sr := ToHLC(src.GetRemovedAt()); takeClock(sr, clock, physNow) && sr.After(ToHLC(d.GetRemovedAt()), key+":rem") {
-		d.RemovedAt = FromHLC(sr)
-		changed = true
+	if rk := ToHLC(src.GetRankClock()); takeClock(rk, clock, physNow) {
+		o.Rank, o.RankClock = src.GetRank(), rk
 	}
-	if !changed && d.GetAddedAt() == nil && d.GetRemovedAt() == nil {
-		*dst = nil
+	e := metaOf(*dst)
+	if !e.Merge(o, key) {
+		return false
 	}
-	return changed
+	*dst = pbMeta(e)
+	return true
 }
 
 func mergeInstallEntry(dst **protocol.PluginInstallSyncEntry, src *protocol.PluginInstallSyncEntry, key string, clock *crdt.Clock, physNow int64) bool {
@@ -108,7 +161,8 @@ func mergeInstallEntry(dst **protocol.PluginInstallSyncEntry, src *protocol.Plug
 		return false
 	}
 	dh := ToHLC((*dst).GetClock())
-	if !sh.After(dh, key) {
+	c := crdt.Compare(sh, dh, key)
+	if c < 0 || (c == 0 && *dst != nil && compareInstallEntry(src, *dst) <= 0) {
 		return false
 	}
 	*dst = &protocol.PluginInstallSyncEntry{
@@ -121,24 +175,135 @@ func mergeInstallEntry(dst **protocol.PluginInstallSyncEntry, src *protocol.Plug
 	return true
 }
 
-// ElementLive reports whether an ElementMeta set member is currently present.
+// ElementLive reports whether an ElementMeta set member is currently active.
 func ElementLive(m *protocol.ElementMeta, key string) bool {
-	if m == nil {
+	return metaOf(m).Active(key)
+}
+
+func anchoredClocks(nodeID string, visit func(func(key string, p **protocol.HLC))) bool {
+	anchored := false
+	visit(func(_ string, p **protocol.HLC) {
+		if p == nil || *p == nil {
+			return
+		}
+		h := *p
+		if h.GetWallTime() > 0 || (h.GetNodeId() != "" && h.GetNodeId() != nodeID) {
+			anchored = true
+		}
+	})
+	return anchored
+}
+
+func observeClocks(clock *crdt.Clock, physNow int64, visit func(func(key string, p **protocol.HLC))) {
+	if clock == nil {
+		return
+	}
+	visit(func(_ string, p **protocol.HLC) {
+		if p != nil && *p != nil {
+			takeClock(ToHLC(*p), clock, physNow)
+		}
+	})
+}
+
+func healClocks(clock *crdt.Clock, physNow int64, visit func(func(key string, p **protocol.HLC))) bool {
+	if clock == nil {
 		return false
 	}
-	add := ToHLC(m.GetAddedAt())
-	if add.IsZero() {
+	type ahead struct {
+		key string
+		ptr **protocol.HLC
+		old crdt.HLC
+	}
+	self := clock.NodeID()
+	var own []ahead
+	var kept []crdt.HLC
+	visit(func(key string, p **protocol.HLC) {
+		if p == nil || *p == nil {
+			return
+		}
+		c := ToHLC(*p)
+		if c.IsZero() {
+			return
+		}
+		if c.NodeID == self && crdt.Quarantined(c, physNow) {
+			own = append(own, ahead{key: key, ptr: p, old: c})
+			return
+		}
+		if !crdt.Quarantined(c, physNow) {
+			kept = append(kept, c)
+		}
+	})
+	if len(own) == 0 {
+		for _, c := range kept {
+			clock.Observe(c, physNow)
+		}
 		return false
 	}
-	rem := ToHLC(m.GetRemovedAt())
-	if rem.IsZero() {
-		return true
+	clock.Anchor()
+	if clock.Ahead(physNow) {
+		_ = clock.Now(physNow)
 	}
-	// Add-wins bias on equal clock, otherwise strictly newer clock wins.
-	return crdt.Compare(add, rem, key) >= 0
+	for _, c := range kept {
+		clock.Observe(c, physNow)
+	}
+	slices.SortFunc(own, func(a, b ahead) int {
+		return cmp.Or(
+			cmp.Compare(a.old.WallTime, b.old.WallTime),
+			cmp.Compare(a.old.Logical, b.old.Logical),
+			cmp.Compare(a.key, b.key),
+		)
+	})
+	var tick crdt.HLC
+	for i, a := range own {
+		if i == 0 || a.old != own[i-1].old {
+			tick = clock.Now(physNow)
+		}
+		*a.ptr = FromHLC(tick)
+	}
+	return true
 }
 
 // PluginConfigSyncState CRDT --------------------------------------------------
+
+func eachPluginConfigClock(st *protocol.PluginConfigSyncState, fn func(key string, p **protocol.HLC)) {
+	if st == nil {
+		return
+	}
+	for url, m := range st.GetRegistries() {
+		if m == nil {
+			continue
+		}
+		fn("plugin:reg:"+url+"\x00add", &m.AddedAt)
+		fn("plugin:reg:"+url+"\x00rem", &m.RemovedAt)
+		fn("plugin:reg:"+url+"\x00rank", &m.RankClock)
+	}
+	if r := st.GetNoDefaultRegistry(); r != nil {
+		fn("plugin:no_default_registry", &r.Clock)
+	}
+	for id, e := range st.GetInstalls() {
+		if e != nil {
+			fn("plugin:inst:"+id, &e.Clock)
+		}
+	}
+	for id, b := range st.GetDisabled() {
+		if b != nil {
+			fn("plugin:dis:"+id, &b.Clock)
+		}
+	}
+	for k, r := range st.GetSettings() {
+		if r != nil {
+			fn("plugin:set:"+k, &r.Clock)
+		}
+	}
+}
+
+// AnchoredPluginConfig reports whether st holds a timed stamp or a stamp from
+// a node other than nodeID.
+func AnchoredPluginConfig(st *protocol.PluginConfigSyncState, nodeID string) bool {
+	return anchoredClocks(nodeID, func(fn func(string, **protocol.HLC)) {
+		eachPluginConfigClock(st, fn)
+	})
+}
 
 // EmptyPluginConfig reports whether st holds no replicated entries.
 func EmptyPluginConfig(st *protocol.PluginConfigSyncState) bool {
@@ -171,54 +336,20 @@ func ObservePluginConfig(st *protocol.PluginConfigSyncState, clock *crdt.Clock, 
 	if st == nil || clock == nil {
 		return
 	}
-	for _, m := range st.GetRegistries() {
-		takeClock(ToHLC(m.GetAddedAt()), clock, physNow)
-		takeClock(ToHLC(m.GetRemovedAt()), clock, physNow)
-	}
-	takeClock(ToHLC(st.GetNoDefaultRegistry().GetClock()), clock, physNow)
-	for _, e := range st.GetInstalls() {
-		takeClock(ToHLC(e.GetClock()), clock, physNow)
-	}
-	for _, b := range st.GetDisabled() {
-		takeClock(ToHLC(b.GetClock()), clock, physNow)
-	}
-	for _, r := range st.GetSettings() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
-	}
+	observeClocks(clock, physNow, func(fn func(string, **protocol.HLC)) {
+		eachPluginConfigClock(st, fn)
+	})
 }
 
-// HealPluginConfig re-stamps any entries authored by clock.NodeID() that were
-// stamped ahead of physNow + MaxClockDrift (clock jump recovery).
+// HealPluginConfig re-stamps entries from clock.NodeID() that stand ahead of
+// physNow + MaxClockDrift while preserving their causal order.
 func HealPluginConfig(st *protocol.PluginConfigSyncState, clock *crdt.Clock, physNow int64) bool {
 	if st == nil || clock == nil {
 		return false
 	}
-	self := clock.NodeID()
-	changed := false
-	heal := func(p **protocol.HLC) {
-		h := ToHLC(*p)
-		if h.NodeID == self && crdt.Quarantined(h, physNow) {
-			*p = FromHLC(clock.Now(physNow))
-			changed = true
-		}
-	}
-	for _, m := range st.GetRegistries() {
-		heal(&m.AddedAt)
-		heal(&m.RemovedAt)
-	}
-	if r := st.GetNoDefaultRegistry(); r != nil {
-		heal(&r.Clock)
-	}
-	for _, e := range st.GetInstalls() {
-		heal(&e.Clock)
-	}
-	for _, b := range st.GetDisabled() {
-		heal(&b.Clock)
-	}
-	for _, r := range st.GetSettings() {
-		heal(&r.Clock)
-	}
-	return changed
+	return healClocks(clock, physNow, func(fn func(string, **protocol.HLC)) {
+		eachPluginConfigClock(st, fn)
+	})
 }
 
 // MergePluginConfig merges src into dst field by field and returns whether dst
@@ -235,11 +366,11 @@ func MergePluginConfig(dst, src *protocol.PluginConfigSyncState, clock *crdt.Clo
 		if url == "" {
 			continue
 		}
-		if dst.Registries == nil {
-			dst.Registries = map[string]*protocol.ElementMeta{}
-		}
 		cur := dst.Registries[url]
 		if mergeElementMeta(&cur, sm, "plugin:reg:"+url, clock, physNow) {
+			if dst.Registries == nil {
+				dst.Registries = map[string]*protocol.ElementMeta{}
+			}
 			dst.Registries[url] = cur
 			changed = true
 		}
@@ -248,11 +379,11 @@ func MergePluginConfig(dst, src *protocol.PluginConfigSyncState, clock *crdt.Clo
 		if id == "" {
 			continue
 		}
-		if dst.Installs == nil {
-			dst.Installs = map[string]*protocol.PluginInstallSyncEntry{}
-		}
 		cur := dst.Installs[id]
 		if mergeInstallEntry(&cur, se, "plugin:inst:"+id, clock, physNow) {
+			if dst.Installs == nil {
+				dst.Installs = map[string]*protocol.PluginInstallSyncEntry{}
+			}
 			dst.Installs[id] = cur
 			changed = true
 		}
@@ -261,11 +392,11 @@ func MergePluginConfig(dst, src *protocol.PluginConfigSyncState, clock *crdt.Clo
 		if id == "" {
 			continue
 		}
-		if dst.Disabled == nil {
-			dst.Disabled = map[string]*protocol.BoolReg{}
-		}
 		cur := dst.Disabled[id]
 		if mergeBoolReg(&cur, sb, "plugin:dis:"+id, clock, physNow) {
+			if dst.Disabled == nil {
+				dst.Disabled = map[string]*protocol.BoolReg{}
+			}
 			dst.Disabled[id] = cur
 			changed = true
 		}
@@ -274,11 +405,11 @@ func MergePluginConfig(dst, src *protocol.PluginConfigSyncState, clock *crdt.Clo
 		if _, _, _, ok := ParseSettingSyncKey(k); !ok {
 			continue
 		}
-		if dst.Settings == nil {
-			dst.Settings = map[string]*protocol.BytesReg{}
-		}
 		cur := dst.Settings[k]
 		if mergeBytesReg(&cur, sr, "plugin:set:"+k, clock, physNow) {
+			if dst.Settings == nil {
+				dst.Settings = map[string]*protocol.BytesReg{}
+			}
 			dst.Settings[k] = cur
 			changed = true
 		}
@@ -314,6 +445,40 @@ func ParseSettingSyncKey(k string) (pluginID, scopeKey, settingKey string, ok bo
 
 // AgentSyncState CRDT ---------------------------------------------------------
 
+func eachAgentConfigClock(st *protocol.AgentSyncState, fn func(key string, p **protocol.HLC)) {
+	if st == nil {
+		return
+	}
+	for name, r := range st.GetAgents() {
+		if r != nil {
+			fn("agent:def:"+name, &r.Clock)
+		}
+	}
+	for id, r := range st.GetContextServers() {
+		if r != nil {
+			fn("agent:mcp:"+id, &r.Clock)
+		}
+	}
+	for name, r := range st.GetSkills() {
+		if r != nil {
+			fn("agent:skill:"+name, &r.Clock)
+		}
+	}
+	for file, r := range st.GetMetaPrompts() {
+		if r != nil {
+			fn("agent:mp:"+file, &r.Clock)
+		}
+	}
+}
+
+// AnchoredAgentConfig reports whether st holds a timed stamp or a stamp from
+// a node other than nodeID.
+func AnchoredAgentConfig(st *protocol.AgentSyncState, nodeID string) bool {
+	return anchoredClocks(nodeID, func(fn func(string, **protocol.HLC)) {
+		eachAgentConfigClock(st, fn)
+	})
+}
+
 // EmptyAgentConfig reports whether st holds no replicated entries.
 func EmptyAgentConfig(st *protocol.AgentSyncState) bool {
 	if st == nil {
@@ -344,48 +509,20 @@ func ObserveAgentConfig(st *protocol.AgentSyncState, clock *crdt.Clock, physNow 
 	if st == nil || clock == nil {
 		return
 	}
-	for _, r := range st.GetAgents() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
-	}
-	for _, r := range st.GetContextServers() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
-	}
-	for _, r := range st.GetSkills() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
-	}
-	for _, r := range st.GetMetaPrompts() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
-	}
+	observeClocks(clock, physNow, func(fn func(string, **protocol.HLC)) {
+		eachAgentConfigClock(st, fn)
+	})
 }
 
-// HealAgentConfig re-stamps any entries authored by clock.NodeID() that were
-// stamped ahead of physNow + MaxClockDrift.
+// HealAgentConfig re-stamps entries from clock.NodeID() that stand ahead of
+// physNow + MaxClockDrift while preserving their causal order.
 func HealAgentConfig(st *protocol.AgentSyncState, clock *crdt.Clock, physNow int64) bool {
 	if st == nil || clock == nil {
 		return false
 	}
-	self := clock.NodeID()
-	changed := false
-	heal := func(p **protocol.HLC) {
-		h := ToHLC(*p)
-		if h.NodeID == self && crdt.Quarantined(h, physNow) {
-			*p = FromHLC(clock.Now(physNow))
-			changed = true
-		}
-	}
-	for _, r := range st.GetAgents() {
-		heal(&r.Clock)
-	}
-	for _, r := range st.GetContextServers() {
-		heal(&r.Clock)
-	}
-	for _, r := range st.GetSkills() {
-		heal(&r.Clock)
-	}
-	for _, r := range st.GetMetaPrompts() {
-		heal(&r.Clock)
-	}
-	return changed
+	return healClocks(clock, physNow, func(fn func(string, **protocol.HLC)) {
+		eachAgentConfigClock(st, fn)
+	})
 }
 
 // MergeAgentConfig merges src into dst field by field and returns whether dst
@@ -399,11 +536,11 @@ func MergeAgentConfig(dst, src *protocol.AgentSyncState, clock *crdt.Clock, phys
 		if name == "" || name == agentspec.ShellName || !agentspec.ValidName(name) {
 			continue
 		}
-		if dst.Agents == nil {
-			dst.Agents = map[string]*protocol.BytesReg{}
-		}
 		cur := dst.Agents[name]
 		if mergeBytesReg(&cur, sr, "agent:def:"+name, clock, physNow) {
+			if dst.Agents == nil {
+				dst.Agents = map[string]*protocol.BytesReg{}
+			}
 			dst.Agents[name] = cur
 			changed = true
 		}
@@ -412,11 +549,11 @@ func MergeAgentConfig(dst, src *protocol.AgentSyncState, clock *crdt.Clock, phys
 		if id == "" {
 			continue
 		}
-		if dst.ContextServers == nil {
-			dst.ContextServers = map[string]*protocol.BytesReg{}
-		}
 		cur := dst.ContextServers[id]
 		if mergeBytesReg(&cur, sr, "agent:mcp:"+id, clock, physNow) {
+			if dst.ContextServers == nil {
+				dst.ContextServers = map[string]*protocol.BytesReg{}
+			}
 			dst.ContextServers[id] = cur
 			changed = true
 		}
@@ -425,11 +562,11 @@ func MergeAgentConfig(dst, src *protocol.AgentSyncState, clock *crdt.Clock, phys
 		if !ValidSkillKey(name) {
 			continue
 		}
-		if dst.Skills == nil {
-			dst.Skills = map[string]*protocol.BytesReg{}
-		}
 		cur := dst.Skills[name]
 		if mergeBytesReg(&cur, sr, "agent:skill:"+name, clock, physNow) {
+			if dst.Skills == nil {
+				dst.Skills = map[string]*protocol.BytesReg{}
+			}
 			dst.Skills[name] = cur
 			changed = true
 		}
@@ -438,11 +575,11 @@ func MergeAgentConfig(dst, src *protocol.AgentSyncState, clock *crdt.Clock, phys
 		if !ValidMetaPromptFilename(file) {
 			continue
 		}
-		if dst.MetaPrompts == nil {
-			dst.MetaPrompts = map[string]*protocol.BytesReg{}
-		}
 		cur := dst.MetaPrompts[file]
 		if mergeBytesReg(&cur, sr, "agent:mp:"+file, clock, physNow) {
+			if dst.MetaPrompts == nil {
+				dst.MetaPrompts = map[string]*protocol.BytesReg{}
+			}
 			dst.MetaPrompts[file] = cur
 			changed = true
 		}

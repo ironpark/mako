@@ -3,6 +3,8 @@ package syncstate
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"math"
 	"testing"
 
 	"google.golang.org/protobuf/encoding/protowire"
@@ -374,4 +376,538 @@ func TestAgentSyncStateMetaPromptsUsesTag5AndIgnoresLegacyTag4(t *testing.T) {
 	if len(decoded.ProtoReflect().GetUnknown()) == 0 {
 		t.Fatal("expected legacy tag-4 bytes to remain in unknown fields until cleared")
 	}
+}
+
+func TestHealPluginConfigPreservesRegistryAddRemoveOrder(t *testing.T) {
+	const (
+		now    = int64(1_700_000_000_000)
+		future = now + 180_000
+		self   = "node-a"
+	)
+	for trial := range 32 {
+		readdedURL := fmt.Sprintf("https://reg.example/readded-%d", trial)
+		removedURL := fmt.Sprintf("https://reg.example/removed-%d", trial)
+		simultaneousURL := fmt.Sprintf("https://reg.example/same-%d", trial)
+		nearOwn := crdt.HLC{WallTime: now + 10_000, Logical: 3, NodeID: self}
+		peerFuture := crdt.HLC{WallTime: future + 50_000, Logical: 9, NodeID: "node-b"}
+
+		st := &protocol.PluginConfigSyncState{
+			Registries: map[string]*protocol.ElementMeta{
+				// Removed at Logical 1, then re-added at Logical 2 (active before heal).
+				readdedURL: {
+					RemovedAt: FromHLC(crdt.HLC{WallTime: future, Logical: 1, NodeID: self}),
+					AddedAt:   FromHLC(crdt.HLC{WallTime: future, Logical: 2, NodeID: self}),
+				},
+				// Added at Logical 3, then removed at Logical 4 (removed before heal).
+				removedURL: {
+					AddedAt:   FromHLC(crdt.HLC{WallTime: future, Logical: 3, NodeID: self}),
+					RemovedAt: FromHLC(crdt.HLC{WallTime: future, Logical: 4, NodeID: self}),
+				},
+				// Added and removed with one stamp (active before heal).
+				simultaneousURL: {
+					AddedAt:   FromHLC(crdt.HLC{WallTime: future + 5, Logical: 0, NodeID: self}),
+					RemovedAt: FromHLC(crdt.HLC{WallTime: future + 5, Logical: 0, NodeID: self}),
+				},
+			},
+			NoDefaultRegistry: &protocol.BoolReg{
+				Value: true,
+				Clock: FromHLC(nearOwn),
+			},
+			Installs: map[string]*protocol.PluginInstallSyncEntry{
+				"first":  {Installed: true, Registry: readdedURL, Key: "k1", Version: "1.0.0", Clock: FromHLC(crdt.HLC{WallTime: future + 1, Logical: 0, NodeID: self})},
+				"second": {Installed: true, Registry: readdedURL, Key: "k1", Version: "2.0.0", Clock: FromHLC(crdt.HLC{WallTime: future + 2, Logical: 0, NodeID: self})},
+				"peer":   {Installed: true, Registry: readdedURL, Key: "k2", Version: "1.0.0", Clock: FromHLC(peerFuture)},
+			},
+			Disabled: map[string]*protocol.BoolReg{
+				"first": {Value: true, Clock: FromHLC(crdt.HLC{WallTime: future + 3, Logical: 0, NodeID: self})},
+			},
+			Settings: map[string]*protocol.BytesReg{
+				SettingSyncKey("first", "", "theme"): {Value: []byte(`"dark"`), Clock: FromHLC(crdt.HLC{WallTime: future + 4, Logical: 0, NodeID: self})},
+			},
+		}
+
+		// Advance the in-memory clock ahead of now to simulate a forward clock jump.
+		clock := crdt.NewClock(self, false)
+		clock.Anchor()
+		_ = clock.Now(future + 10_000)
+
+		if !HealPluginConfig(st, clock, now) {
+			t.Fatal("expected HealPluginConfig to restamp quarantined entries")
+		}
+		if HealPluginConfig(st, clock, now) {
+			t.Fatal("expected second HealPluginConfig call to be a no-op")
+		}
+
+		if !ElementLive(st.Registries[readdedURL], "plugin:reg:"+readdedURL) {
+			t.Fatalf("trial %d: re-added registry flipped to deleted: %+v", trial, st.Registries[readdedURL])
+		}
+		if ElementLive(st.Registries[removedURL], "plugin:reg:"+removedURL) {
+			t.Fatalf("trial %d: removed registry flipped to live: %+v", trial, st.Registries[removedURL])
+		}
+		if !ElementLive(st.Registries[simultaneousURL], "plugin:reg:"+simultaneousURL) {
+			t.Fatalf("trial %d: equal-stamp registry flipped to deleted: %+v", trial, st.Registries[simultaneousURL])
+		}
+		if ToHLC(st.Registries[simultaneousURL].GetAddedAt()) != ToHLC(st.Registries[simultaneousURL].GetRemovedAt()) {
+			t.Fatalf("trial %d: equal stamps diverged after heal: %+v", trial, st.Registries[simultaneousURL])
+		}
+
+		// Check causal order across all healed fields.
+		chain := []crdt.HLC{
+			ToHLC(st.NoDefaultRegistry.GetClock()),
+			ToHLC(st.Registries[readdedURL].GetRemovedAt()),
+			ToHLC(st.Registries[readdedURL].GetAddedAt()),
+			ToHLC(st.Registries[removedURL].GetAddedAt()),
+			ToHLC(st.Registries[removedURL].GetRemovedAt()),
+			ToHLC(st.Installs["first"].GetClock()),
+			ToHLC(st.Installs["second"].GetClock()),
+			ToHLC(st.Disabled["first"].GetClock()),
+			ToHLC(st.Settings[SettingSyncKey("first", "", "theme")].GetClock()),
+			ToHLC(st.Registries[simultaneousURL].GetAddedAt()),
+		}
+		for i, h := range chain {
+			if crdt.Quarantined(h, now) {
+				t.Fatalf("trial %d: chain[%d] still quarantined: %+v", trial, i, h)
+			}
+			if i > 0 && !h.After(chain[i-1], "order") {
+				t.Fatalf("trial %d: causal order broken at %d: %+v not after %+v", trial, i, h, chain[i-1])
+			}
+		}
+		if got := ToHLC(st.Installs["peer"].GetClock()); got != peerFuture {
+			t.Fatalf("trial %d: foreign peer stamp modified: got %+v, want %+v", trial, got, peerFuture)
+		}
+	}
+}
+
+func TestHealAgentConfigPreservesCausalOrderAcrossAllMaps(t *testing.T) {
+	const (
+		now    = int64(1_700_000_000_000)
+		future = now + 240_000
+		self   = "node-a"
+	)
+	for trial := range 32 {
+		nearOwn := crdt.HLC{WallTime: now + 5_000, Logical: 2, NodeID: self}
+		peerFuture := crdt.HLC{WallTime: future + 30_000, Logical: 1, NodeID: "node-b"}
+		st := &protocol.AgentSyncState{
+			Agents: map[string]*protocol.BytesReg{
+				"near":  {Value: []byte(`{"command":["near"]}`), Clock: FromHLC(nearOwn)},
+				"zeta":  {Value: []byte(`{"command":["zeta"]}`), Clock: FromHLC(crdt.HLC{WallTime: future, Logical: 1, NodeID: self})},
+				"alpha": {Value: []byte(`{"command":["alpha"]}`), Clock: FromHLC(crdt.HLC{WallTime: future, Logical: 5, NodeID: self})},
+				"peer":  {Value: []byte(`{"command":["peer"]}`), Clock: FromHLC(peerFuture)},
+			},
+			ContextServers: map[string]*protocol.BytesReg{
+				"mcp1": {Value: []byte(`{}`), Clock: FromHLC(crdt.HLC{WallTime: future, Logical: 2, NodeID: self})},
+			},
+			Skills: map[string]*protocol.BytesReg{
+				"mako": {Value: []byte("# skill"), Clock: FromHLC(crdt.HLC{WallTime: future, Logical: 3, NodeID: self})},
+			},
+			MetaPrompts: map[string]*protocol.BytesReg{
+				"mp-early.md": {Value: []byte("early"), Clock: FromHLC(crdt.HLC{WallTime: future, Logical: 4, NodeID: self})},
+				"mp-late.md":  {Value: []byte("late"), Clock: FromHLC(crdt.HLC{WallTime: future + 10, Logical: 0, NodeID: self})},
+			},
+		}
+
+		clock := crdt.NewClock(self, false)
+		if !HealAgentConfig(st, clock, now) {
+			t.Fatal("expected HealAgentConfig to restamp quarantined entries")
+		}
+		if !clock.Anchored() {
+			t.Fatal("expected HealAgentConfig to anchor clock")
+		}
+		chain := []crdt.HLC{
+			ToHLC(st.Agents["near"].GetClock()),
+			ToHLC(st.Agents["zeta"].GetClock()),
+			ToHLC(st.ContextServers["mcp1"].GetClock()),
+			ToHLC(st.Skills["mako"].GetClock()),
+			ToHLC(st.MetaPrompts["mp-early.md"].GetClock()),
+			ToHLC(st.Agents["alpha"].GetClock()),
+			ToHLC(st.MetaPrompts["mp-late.md"].GetClock()),
+		}
+		for i, h := range chain {
+			if crdt.Quarantined(h, now) {
+				t.Fatalf("trial %d: chain[%d] still quarantined: %+v", trial, i, h)
+			}
+			if i > 0 && !h.After(chain[i-1], "order") {
+				t.Fatalf("trial %d: causal order broken at %d: %+v not after %+v", trial, i, h, chain[i-1])
+			}
+		}
+		if got := ToHLC(st.Agents["peer"].GetClock()); got != peerFuture {
+			t.Fatalf("trial %d: peer stamp mutated: got %+v, want %+v", trial, got, peerFuture)
+		}
+	}
+}
+
+func TestEqualHLCTieBreakAndElementMetaKeyConsistency(t *testing.T) {
+	const now = int64(1_700_000_000_000)
+	same := FromHLC(crdt.HLC{WallTime: now, Logical: 7, NodeID: "node-a"})
+
+	plugA := &protocol.PluginConfigSyncState{
+		NoDefaultRegistry: &protocol.BoolReg{Value: false, Clock: same},
+		Registries: map[string]*protocol.ElementMeta{
+			"https://reg.example/tie": {AddedAt: same, Rank: "a", RankClock: same},
+		},
+		Installs: map[string]*protocol.PluginInstallSyncEntry{
+			"p1": {Installed: true, Registry: "https://r1", Key: "k1", Version: "1.0.0", Clock: same},
+			"p2": {Installed: false, Clock: same},
+		},
+		Disabled: map[string]*protocol.BoolReg{
+			"p1": {Value: false, Clock: same},
+		},
+		Settings: map[string]*protocol.BytesReg{
+			SettingSyncKey("p1", "", "mode"): {Value: []byte(`"alpha"`), Clock: same},
+			SettingSyncKey("p1", "", "gone"): {Value: []byte(`"live"`), Deleted: false, Clock: same},
+		},
+	}
+	plugB := &protocol.PluginConfigSyncState{
+		NoDefaultRegistry: &protocol.BoolReg{Value: true, Clock: same},
+		Registries: map[string]*protocol.ElementMeta{
+			"https://reg.example/tie": {AddedAt: same, Rank: "b", RankClock: same},
+		},
+		Installs: map[string]*protocol.PluginInstallSyncEntry{
+			"p1": {Installed: true, Registry: "https://r1", Key: "k1", Version: "1.1.0", Clock: same},
+			"p2": {Installed: true, Registry: "https://r1", Key: "k1", Version: "1.0.0", Clock: same},
+		},
+		Disabled: map[string]*protocol.BoolReg{
+			"p1": {Value: true, Clock: same},
+		},
+		Settings: map[string]*protocol.BytesReg{
+			SettingSyncKey("p1", "", "mode"): {Value: []byte(`"beta"`), Clock: same},
+			SettingSyncKey("p1", "", "gone"): {Deleted: true, Clock: same},
+		},
+	}
+
+	abPlug := proto.CloneOf(plugA)
+	MergePluginConfig(abPlug, plugB, crdt.NewClock("x", true), now+100)
+	baPlug := proto.CloneOf(plugB)
+	MergePluginConfig(baPlug, plugA, crdt.NewClock("y", true), now+100)
+	if !proto.Equal(abPlug, baPlug) || !bytes.Equal(DigestPluginConfig(abPlug), DigestPluginConfig(baPlug)) {
+		t.Fatalf("equal-HLC PluginConfigSyncState did not converge:\nab=%+v\nba=%+v", abPlug, baPlug)
+	}
+	if MergePluginConfig(abPlug, baPlug, nil, math.MaxInt64) {
+		t.Fatal("merged equal-HLC PluginConfigSyncState was not idempotent")
+	}
+
+	agentA := &protocol.AgentSyncState{
+		Agents:         map[string]*protocol.BytesReg{"claude": {Value: []byte(`{"model":"a"}`), Clock: same}},
+		ContextServers: map[string]*protocol.BytesReg{"mcp": {Value: []byte(`{"a":1}`), Clock: same}},
+		Skills:         map[string]*protocol.BytesReg{"mako": {Value: []byte("v1"), Clock: same}},
+		MetaPrompts: map[string]*protocol.BytesReg{
+			"review.md": {Value: []byte("prompt-a"), Clock: same},
+			"gone.md":   {Value: []byte("alive"), Deleted: false, Clock: same},
+		},
+	}
+	agentB := &protocol.AgentSyncState{
+		Agents:         map[string]*protocol.BytesReg{"claude": {Value: []byte(`{"model":"b"}`), Clock: same}},
+		ContextServers: map[string]*protocol.BytesReg{"mcp": {Value: []byte(`{"a":2}`), Clock: same}},
+		Skills:         map[string]*protocol.BytesReg{"mako": {Value: []byte("v2"), Clock: same}},
+		MetaPrompts: map[string]*protocol.BytesReg{
+			"review.md": {Value: []byte("prompt-b"), Clock: same},
+			"gone.md":   {Deleted: true, Clock: same},
+		},
+	}
+
+	abAgent := proto.CloneOf(agentA)
+	MergeAgentConfig(abAgent, agentB, crdt.NewClock("x", true), now+100)
+	baAgent := proto.CloneOf(agentB)
+	MergeAgentConfig(baAgent, agentA, crdt.NewClock("y", true), now+100)
+	if !proto.Equal(abAgent, baAgent) || !bytes.Equal(DigestAgentConfig(abAgent), DigestAgentConfig(baAgent)) {
+		t.Fatalf("equal-HLC AgentSyncState did not converge:\nab=%+v\nba=%+v", abAgent, baAgent)
+	}
+	if MergeAgentConfig(abAgent, baAgent, nil, math.MaxInt64) {
+		t.Fatal("merged equal-HLC AgentSyncState was not idempotent")
+	}
+
+	// Check that ElementMeta merge and ElementLive share one tie-break key.
+	// Two active replicas with equal concurrent stamps must stay active after merge.
+	hA := FromHLC(crdt.HLC{WallTime: now, Logical: 1, NodeID: "node-a"})
+	hB := FromHLC(crdt.HLC{WallTime: now, Logical: 1, NodeID: "node-b"})
+	for i := range 64 {
+		u := fmt.Sprintf("https://reg.example/%d", i)
+		s1 := &protocol.PluginConfigSyncState{
+			Registries: map[string]*protocol.ElementMeta{u: {AddedAt: hA, RemovedAt: hA}},
+		}
+		s2 := &protocol.PluginConfigSyncState{
+			Registries: map[string]*protocol.ElementMeta{u: {AddedAt: hB, RemovedAt: hB}},
+		}
+		if !ElementLive(s1.Registries[u], "plugin:reg:"+u) || !ElementLive(s2.Registries[u], "plugin:reg:"+u) {
+			t.Fatalf("precondition failed for %s: expected both replicas live", u)
+		}
+		m12 := proto.CloneOf(s1)
+		MergePluginConfig(m12, s2, nil, math.MaxInt64)
+		m21 := proto.CloneOf(s2)
+		MergePluginConfig(m21, s1, nil, math.MaxInt64)
+		if !proto.Equal(m12, m21) {
+			t.Fatalf("ElementMeta merge not commutative for %s", u)
+		}
+		if !ElementLive(m12.Registries[u], "plugin:reg:"+u) {
+			t.Fatalf("merging two live replicas flipped %s to deleted: %+v", u, m12.Registries[u])
+		}
+	}
+}
+
+func TestAnchoredPluginAndAgentConfig(t *testing.T) {
+	const self = "node-self"
+	countedSelf := FromHLC(crdt.HLC{Logical: 3, NodeID: self})
+	countedPeer := FromHLC(crdt.HLC{Logical: 1, NodeID: "node-peer"})
+	timedSelf := FromHLC(crdt.HLC{WallTime: 1000, Logical: 0, NodeID: self})
+
+	if AnchoredPluginConfig(nil, self) || AnchoredPluginConfig(&protocol.PluginConfigSyncState{}, self) {
+		t.Fatal("empty PluginConfigSyncState reported anchored")
+	}
+	unanchoredPlug := &protocol.PluginConfigSyncState{
+		Registries:        map[string]*protocol.ElementMeta{"https://r": {AddedAt: countedSelf}},
+		NoDefaultRegistry: &protocol.BoolReg{Value: true, Clock: countedSelf},
+		Installs:          map[string]*protocol.PluginInstallSyncEntry{"p": {Installed: true, Clock: countedSelf}},
+		Disabled:          map[string]*protocol.BoolReg{"p": {Value: true, Clock: countedSelf}},
+		Settings:          map[string]*protocol.BytesReg{SettingSyncKey("p", "", "k"): {Value: []byte("1"), Clock: countedSelf}},
+	}
+	if AnchoredPluginConfig(unanchoredPlug, self) {
+		t.Fatal("counted own stamps reported anchored on PluginConfigSyncState")
+	}
+	if !AnchoredPluginConfig(&protocol.PluginConfigSyncState{
+		NoDefaultRegistry: &protocol.BoolReg{Value: true, Clock: timedSelf},
+	}, self) {
+		t.Fatal("timed own stamp did not report anchored on PluginConfigSyncState")
+	}
+	if !AnchoredPluginConfig(&protocol.PluginConfigSyncState{
+		Registries: map[string]*protocol.ElementMeta{"https://r": {RemovedAt: countedPeer}},
+	}, self) {
+		t.Fatal("peer counted stamp did not report anchored on PluginConfigSyncState")
+	}
+
+	if AnchoredAgentConfig(nil, self) || AnchoredAgentConfig(&protocol.AgentSyncState{}, self) {
+		t.Fatal("empty AgentSyncState reported anchored")
+	}
+	unanchoredAgent := &protocol.AgentSyncState{
+		Agents:         map[string]*protocol.BytesReg{"claude": {Value: []byte("{}"), Clock: countedSelf}},
+		ContextServers: map[string]*protocol.BytesReg{"m": {Value: []byte("{}"), Clock: countedSelf}},
+		Skills:         map[string]*protocol.BytesReg{"mako": {Value: []byte("x"), Clock: countedSelf}},
+		MetaPrompts:    map[string]*protocol.BytesReg{"review.md": {Value: []byte("x"), Clock: countedSelf}},
+	}
+	if AnchoredAgentConfig(unanchoredAgent, self) {
+		t.Fatal("counted own stamps reported anchored on AgentSyncState")
+	}
+	if !AnchoredAgentConfig(&protocol.AgentSyncState{
+		MetaPrompts: map[string]*protocol.BytesReg{"review.md": {Value: []byte("x"), Clock: timedSelf}},
+	}, self) {
+		t.Fatal("timed MetaPrompts stamp did not report anchored on AgentSyncState")
+	}
+	if !AnchoredAgentConfig(&protocol.AgentSyncState{
+		MetaPrompts: map[string]*protocol.BytesReg{"review.md": {Value: []byte("x"), Clock: countedPeer}},
+	}, self) {
+		t.Fatal("peer MetaPrompts stamp did not report anchored on AgentSyncState")
+	}
+}
+
+type byteCursor struct {
+	data []byte
+	pos  int
+}
+
+func (c *byteCursor) next() byte {
+	if len(c.data) == 0 {
+		return 0
+	}
+	b := c.data[c.pos%len(c.data)]
+	c.pos++
+	return b
+}
+
+func (c *byteCursor) hlc() *protocol.HLC {
+	nodes := []string{"node-a", "node-b", "node-c"}
+	wall := int64(c.next() % 4)
+	logical := uint32(c.next()%3) + 1
+	return FromHLC(crdt.HLC{
+		WallTime: wall * 1000,
+		Logical:  logical,
+		NodeID:   nodes[int(c.next())%len(nodes)],
+	})
+}
+
+func decodeFuzzPluginState(c *byteCursor, count int) *protocol.PluginConfigSyncState {
+	st := &protocol.PluginConfigSyncState{}
+	regURLs := []string{"https://reg.example/a", "https://reg.example/b"}
+	plugIDs := []string{"kanban", "notes"}
+	setKeys := []string{SettingSyncKey("kanban", "", "cols"), SettingSyncKey("notes", "proj", "font")}
+	vals := [][]byte{nil, []byte(`"a"`), []byte(`"b"`)}
+	ranks := []string{"", "a", "b"}
+	versions := []string{"1.0.0", "1.1.0", "2.0.0"}
+
+	for range count {
+		switch c.next() % 5 {
+		case 0:
+			st.NoDefaultRegistry = &protocol.BoolReg{Value: c.next()%2 == 1, Clock: c.hlc()}
+		case 1:
+			if st.Registries == nil {
+				st.Registries = map[string]*protocol.ElementMeta{}
+			}
+			u := regURLs[int(c.next())%len(regURLs)]
+			m := &protocol.ElementMeta{}
+			mode := c.next() % 4
+			if mode != 1 {
+				m.AddedAt = c.hlc()
+			}
+			if mode != 0 {
+				if mode == 3 && m.AddedAt != nil {
+					m.RemovedAt = proto.CloneOf(m.AddedAt)
+				} else {
+					m.RemovedAt = c.hlc()
+				}
+			}
+			if c.next()%2 == 1 {
+				m.Rank = ranks[int(c.next())%len(ranks)]
+				m.RankClock = c.hlc()
+			}
+			st.Registries[u] = m
+		case 2:
+			if st.Installs == nil {
+				st.Installs = map[string]*protocol.PluginInstallSyncEntry{}
+			}
+			id := plugIDs[int(c.next())%len(plugIDs)]
+			inst := c.next()%2 == 1
+			st.Installs[id] = &protocol.PluginInstallSyncEntry{
+				Installed: inst,
+				Registry:  regURLs[int(c.next())%len(regURLs)],
+				Key:       fmt.Sprintf("k%d", c.next()%2),
+				Version:   versions[int(c.next())%len(versions)],
+				Clock:     c.hlc(),
+			}
+		case 3:
+			if st.Disabled == nil {
+				st.Disabled = map[string]*protocol.BoolReg{}
+			}
+			id := plugIDs[int(c.next())%len(plugIDs)]
+			st.Disabled[id] = &protocol.BoolReg{Value: c.next()%2 == 1, Clock: c.hlc()}
+		case 4:
+			if st.Settings == nil {
+				st.Settings = map[string]*protocol.BytesReg{}
+			}
+			k := setKeys[int(c.next())%len(setKeys)]
+			st.Settings[k] = &protocol.BytesReg{
+				Value:   bytes.Clone(vals[int(c.next())%len(vals)]),
+				Deleted: c.next()%2 == 1,
+				Clock:   c.hlc(),
+			}
+		}
+	}
+	return st
+}
+
+func decodeFuzzAgentState(c *byteCursor, count int) *protocol.AgentSyncState {
+	st := &protocol.AgentSyncState{}
+	agentNames := []string{"claude", "codex", "mybot"}
+	mcpIDs := []string{"m1", "m2"}
+	skillKeys := []string{"mako", "mako/cli/guide.md"}
+	mpFiles := []string{"review.md", "commit.md"}
+	vals := [][]byte{nil, []byte("alpha"), []byte("beta")}
+
+	for range count {
+		reg := &protocol.BytesReg{
+			Value:   bytes.Clone(vals[int(c.next())%len(vals)]),
+			Deleted: c.next()%2 == 1,
+			Clock:   c.hlc(),
+		}
+		switch c.next() % 4 {
+		case 0:
+			if st.Agents == nil {
+				st.Agents = map[string]*protocol.BytesReg{}
+			}
+			st.Agents[agentNames[int(c.next())%len(agentNames)]] = reg
+		case 1:
+			if st.ContextServers == nil {
+				st.ContextServers = map[string]*protocol.BytesReg{}
+			}
+			st.ContextServers[mcpIDs[int(c.next())%len(mcpIDs)]] = reg
+		case 2:
+			if st.Skills == nil {
+				st.Skills = map[string]*protocol.BytesReg{}
+			}
+			st.Skills[skillKeys[int(c.next())%len(skillKeys)]] = reg
+		case 3:
+			if st.MetaPrompts == nil {
+				st.MetaPrompts = map[string]*protocol.BytesReg{}
+			}
+			st.MetaPrompts[mpFiles[int(c.next())%len(mpFiles)]] = reg
+		}
+	}
+	return st
+}
+
+func FuzzMergePluginConfigLattice(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 7})
+	f.Add([]byte{1, 1, 1, 1, 1, 1, 1, 1, 2, 2, 2, 2})
+	f.Add([]byte{4, 0, 0, 1, 4, 0, 0, 2, 3, 1, 0, 0})
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) == 0 {
+			return
+		}
+		cur := &byteCursor{data: raw}
+		a := decodeFuzzPluginState(cur, int(cur.next()%6)+1)
+		b := decodeFuzzPluginState(cur, int(cur.next()%6)+1)
+		c := decodeFuzzPluginState(cur, int(cur.next()%6)+1)
+
+		merge := func(x, y *protocol.PluginConfigSyncState) *protocol.PluginConfigSyncState {
+			dst := proto.CloneOf(x)
+			srcBefore := proto.CloneOf(y)
+			changed := MergePluginConfig(dst, y, nil, math.MaxInt64)
+			if !proto.Equal(y, srcBefore) {
+				t.Fatal("MergePluginConfig mutated src")
+			}
+			if changed == proto.Equal(x, dst) {
+				t.Fatalf("MergePluginConfig changed=%v disagreed with proto.Equal:\nbefore=%+v\nafter=%+v", changed, x, dst)
+			}
+			return dst
+		}
+
+		ab, ba := merge(a, b), merge(b, a)
+		if !proto.Equal(ab, ba) || !bytes.Equal(DigestPluginConfig(ab), DigestPluginConfig(ba)) {
+			t.Fatalf("PluginConfigSyncState merge not commutative:\nab=%+v\nba=%+v", ab, ba)
+		}
+		abc1, abc2 := merge(ab, c), merge(a, merge(b, c))
+		if !proto.Equal(abc1, abc2) || !bytes.Equal(DigestPluginConfig(abc1), DigestPluginConfig(abc2)) {
+			t.Fatalf("PluginConfigSyncState merge not associative:\n(ab)c=%+v\na(bc)=%+v", abc1, abc2)
+		}
+		if MergePluginConfig(proto.CloneOf(a), a, nil, math.MaxInt64) {
+			t.Fatal("PluginConfigSyncState self-merge reported changed=true")
+		}
+	})
+}
+
+func FuzzMergeAgentConfigLattice(f *testing.F) {
+	f.Add([]byte{0, 1, 2, 3, 4, 5, 6, 7})
+	f.Add([]byte{3, 0, 0, 0, 3, 1, 0, 0, 3, 2, 0, 0})
+	f.Add([]byte{0, 1, 0, 1, 0, 0, 3, 0, 0, 2, 0, 1, 0, 0, 3, 0, 0, 0, 0, 1, 0, 0, 3, 0})
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		if len(raw) == 0 {
+			return
+		}
+		cur := &byteCursor{data: raw}
+		a := decodeFuzzAgentState(cur, int(cur.next()%6)+1)
+		b := decodeFuzzAgentState(cur, int(cur.next()%6)+1)
+		c := decodeFuzzAgentState(cur, int(cur.next()%6)+1)
+
+		merge := func(x, y *protocol.AgentSyncState) *protocol.AgentSyncState {
+			dst := proto.CloneOf(x)
+			srcBefore := proto.CloneOf(y)
+			changed := MergeAgentConfig(dst, y, nil, math.MaxInt64)
+			if !proto.Equal(y, srcBefore) {
+				t.Fatal("MergeAgentConfig mutated src")
+			}
+			if changed == proto.Equal(x, dst) {
+				t.Fatalf("MergeAgentConfig changed=%v disagreed with proto.Equal:\nbefore=%+v\nafter=%+v", changed, x, dst)
+			}
+			return dst
+		}
+
+		ab, ba := merge(a, b), merge(b, a)
+		if !proto.Equal(ab, ba) || !bytes.Equal(DigestAgentConfig(ab), DigestAgentConfig(ba)) {
+			t.Fatalf("AgentSyncState merge not commutative:\nab=%+v\nba=%+v", ab, ba)
+		}
+		abc1, abc2 := merge(ab, c), merge(a, merge(b, c))
+		if !proto.Equal(abc1, abc2) || !bytes.Equal(DigestAgentConfig(abc1), DigestAgentConfig(abc2)) {
+			t.Fatalf("AgentSyncState merge not associative:\n(ab)c=%+v\na(bc)=%+v", abc1, abc2)
+		}
+		if MergeAgentConfig(proto.CloneOf(a), a, nil, math.MaxInt64) {
+			t.Fatal("AgentSyncState self-merge reported changed=true")
+		}
+	})
 }

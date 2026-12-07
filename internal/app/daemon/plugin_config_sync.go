@@ -65,7 +65,7 @@ func (p *pluginConfigSync) load(dir, nodeID string) {
 		}
 	}
 	now := physNow()
-	p.clock = crdt.NewClock(nodeID, true)
+	p.clock = crdt.NewClock(nodeID, syncstate.AnchoredPluginConfig(st, nodeID))
 	syncstate.ObservePluginConfig(st, p.clock, now)
 	healed := syncstate.HealPluginConfig(st, p.clock, now)
 	p.state = st
@@ -114,16 +114,26 @@ func (p *pluginConfigSync) currentDigest() []byte {
 	return bytes.Clone(p.digest)
 }
 
+func (p *pluginConfigSync) anchor() {
+	p.mu.Lock()
+	if p.clock != nil {
+		p.clock.Anchor()
+	}
+	p.mu.Unlock()
+}
+
 func (p *pluginConfigSync) merge(remote *protocol.PluginConfigSyncState) (merged *protocol.PluginConfigSyncState, changed bool) {
 	p.mu.Lock()
 	if p.state == nil {
 		p.state = &protocol.PluginConfigSyncState{}
 	}
-	if p.clock == nil {
-		p.clock = crdt.NewClock("", true)
-	}
 	now := physNow()
+	if p.clock == nil {
+		p.clock = crdt.NewClock("", syncstate.AnchoredPluginConfig(p.state, ""))
+		syncstate.ObservePluginConfig(p.state, p.clock, now)
+	}
 	changed = syncstate.MergePluginConfig(p.state, remote, p.clock, now)
+	p.clock.Anchor()
 	if changed {
 		p.digest = syncstate.DigestPluginConfig(p.state)
 	}
@@ -133,6 +143,22 @@ func (p *pluginConfigSync) merge(remote *protocol.PluginConfigSyncState) (merged
 		p.save()
 	}
 	return merged, changed
+}
+
+func (d *Daemon) joinedMesh() bool {
+	h := d.p2pPtr.Load()
+	if h == nil {
+		return false
+	}
+	if len(h.Keys().List()) > 0 {
+		return true
+	}
+	for _, p := range h.Peers() {
+		if p.Trusts && p.TrustedBy {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Daemon) syncsPlugins() bool {
@@ -171,15 +197,21 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	settingsSnap := d.plugins.NonSecretSettingsSnapshot()
 	loaded := d.plugins.LoadedPluginIDs()
 
+	joined := d.joinedMesh()
 	p := &d.pluginConfigSync
 	p.mu.Lock()
 	if p.state == nil {
 		p.state = &protocol.PluginConfigSyncState{}
 	}
-	if p.clock == nil {
-		p.clock = crdt.NewClock(d.config().NodeID, true)
-	}
 	now := physNow()
+	if p.clock == nil {
+		nodeID := d.config().NodeID
+		p.clock = crdt.NewClock(nodeID, syncstate.AnchoredPluginConfig(p.state, nodeID))
+		syncstate.ObservePluginConfig(p.state, p.clock, now)
+	}
+	if joined {
+		p.clock.Anchor()
+	}
 	st := p.state
 	changed := syncstate.HealPluginConfig(st, p.clock, now)
 
@@ -189,7 +221,7 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	}
 
 	// 1. Custom registries
-	for u := range curAdded {
+	for _, u := range slices.Sorted(maps.Keys(curAdded)) {
 		if st.GetRegistries()[u] != nil && p.base.ready && p.base.added[u] {
 			continue
 		}
@@ -207,7 +239,7 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 		}
 	}
 	if p.base.ready {
-		for u := range p.base.added {
+		for _, u := range slices.Sorted(maps.Keys(p.base.added)) {
 			if !curAdded[u] && syncstate.ElementLive(st.GetRegistries()[u], "plugin:reg:"+u) {
 				if st.Registries == nil {
 					st.Registries = map[string]*protocol.ElementMeta{}
@@ -237,7 +269,8 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	}
 
 	// 3. Store-installed plugins
-	for id, in := range storeSnap.Installs {
+	for _, id := range slices.Sorted(maps.Keys(storeSnap.Installs)) {
+		in := storeSnap.Installs[id]
 		cur := st.GetInstalls()[id]
 		if cur != nil && p.base.ready {
 			if prev, hadPrev := p.base.installs[id]; hadPrev && prev.Registry == in.Registry && prev.Key == in.Key && prev.Version == in.Version {
@@ -259,7 +292,7 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 		}
 	}
 	if p.base.ready {
-		for id := range p.base.installs {
+		for _, id := range slices.Sorted(maps.Keys(p.base.installs)) {
 			if _, still := storeSnap.Installs[id]; !still {
 				if cur := st.GetInstalls()[id]; cur == nil || cur.GetInstalled() {
 					if st.Installs == nil {
@@ -276,7 +309,8 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	}
 
 	// 4. Disabled states (only stamp true on initial scan, or changes relative to baseline)
-	for id, off := range disabledSnap {
+	for _, id := range slices.Sorted(maps.Keys(disabledSnap)) {
+		off := disabledSnap[id]
 		cur := st.GetDisabled()[id]
 		wasOff, hadBase := p.base.disabled[id]
 		if off {
@@ -299,7 +333,8 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 	}
 
 	// 5. Non-secret settings for loaded plugins
-	for k, val := range settingsSnap {
+	for _, k := range slices.Sorted(maps.Keys(settingsSnap)) {
+		val := settingsSnap[k]
 		cur := st.GetSettings()[k]
 		if cur != nil && p.base.ready {
 			if prev, hadPrev := p.base.settings[k]; hadPrev && bytes.Equal(prev, val) {
@@ -318,7 +353,7 @@ func (d *Daemon) captureLocalPluginConfig() bool {
 		}
 	}
 	if p.base.ready {
-		for k := range p.base.settings {
+		for _, k := range slices.Sorted(maps.Keys(p.base.settings)) {
 			if _, still := settingsSnap[k]; !still {
 				pluginID, _, _, ok := syncstate.ParseSettingSyncKey(k)
 				// Only emit an unset tombstone if the plugin is still loaded here
@@ -565,6 +600,7 @@ func (d *Daemon) takePluginConfigSyncDigest(fromNodeID string, remoteDigest []by
 	if d.plugins == nil || d.store == nil || !d.syncsPlugins() {
 		return
 	}
+	d.pluginConfigSync.anchor()
 	localDigest := d.pluginConfigSync.currentDigest()
 	if len(remoteDigest) == 0 && len(localDigest) == 0 {
 		return
