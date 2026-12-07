@@ -112,15 +112,20 @@ type Conn struct {
 	asked   atomic.Uint64
 	overdue atomic.Pointer[time.Timer]
 	// repaint, once the window gives one, asks for the terminal's region
-	// alone to be painted again; paintedAt is where (and in which window) a
-	// view last painted it, nil when that could not be told.
-	repaint   atomic.Pointer[func(ggui.Rect)]
-	paintedAt atomic.Pointer[paintedPlace]
+	// alone to be painted again; places are where (and in which window)
+	// the views showing it last painted it, the latest last. A view whose
+	// place could not be told has none.
+	repaint  atomic.Pointer[func(ggui.Rect)]
+	placesMu sync.Mutex
+	places   []viewPlace
 	// whole is that the paint pending was asked of all of the terminal,
-	// not of the rows output changed alone; rowsAt is where a view last
-	// painted its rows.
-	whole  atomic.Bool
-	rowsAt atomic.Pointer[termRows]
+	// not of the rows output changed alone.
+	whole atomic.Bool
+	// sizer is the view whose size the session takes, when more than one
+	// shows it (under mu): two panes of different sizes, each telling the
+	// session its own, would have the program redraw for one and then the
+	// other without end. See resize.
+	sizer *View
 
 	progress activity.Progress // what the program says of its work
 	copied   *string           // what the program last put on the clipboard, until the view takes it
@@ -325,7 +330,7 @@ func (t *Conn) read() {
 			t.progress.Restore(snap.GetProgress(), time.Now())
 			t.hasFrame = false
 			t.mu.Unlock()
-			t.wake()
+			t.wakeShown()
 		case protocol.EventOutput:
 			t.mu.Lock()
 			t.feedOutputLocked(ev.Data)
@@ -380,9 +385,13 @@ func (t *Conn) fedLocked() {
 		if ev.Kind == gostty.StreamEventTitleChanged {
 			t.setTitleLocked(ev.Title)
 		}
+		busy, known := t.progress.Busy(now), t.progress.Known()
 		t.progress.Report(ev, now)
-		if ev.Kind == gostty.StreamEventProgressReport {
-			// Hidden terminals may have an outstanding paint forever.
+		if busy != t.progress.Busy(now) || known != t.progress.Known() {
+			// What the windows show of the session's work, the sidebar's
+			// dot say, changed: they are all asked, as a hidden terminal
+			// may have an outstanding paint forever. A report that changes
+			// nothing, a spinner's, wakes nothing.
 			t.wake()
 		}
 		if ev.Kind == gostty.StreamEventRenderHold {
@@ -460,7 +469,7 @@ func (t *Conn) holdLocked(held bool, now time.Time) {
 	}
 	t.heldSince = now
 	if t.holdTimer == nil {
-		t.holdTimer = time.AfterFunc(renderHoldLimit, t.wake)
+		t.holdTimer = time.AfterFunc(renderHoldLimit, t.wakeShown)
 	} else {
 		t.holdTimer.Reset(renderHoldLimit)
 	}
@@ -476,47 +485,86 @@ func (t *Conn) setTitleLocked(title string) {
 	}
 }
 
-// requestPaint asks for the terminal to be painted again: where a view
-// last painted it, and only there, when the window can do that; else the
-// window whole.
+// requestPaint asks for the terminal to be painted again: where the views
+// showing it last painted it, and only there, when their windows can do
+// that; else the windows whole.
 func (t *Conn) requestPaint() {
 	if was := t.pending.Swap(true); t.whole.Swap(true) && was {
 		return
 	}
-	if at := t.paintedAt.Load(); at != nil {
+	places := t.placesNow()
+	repaint := t.repaint.Load()
+	if !reachable(places, repaint) {
+		t.wake()
+		return
+	}
+	for _, at := range places {
 		if at.win != nil {
 			at.win.RepaintRect(at.rect)
-			t.watchPaint()
-			return
-		}
-		if repaint := t.repaint.Load(); repaint != nil {
+		} else {
 			(*repaint)(at.rect)
-			t.watchPaint()
-			return
 		}
 	}
-	t.wake()
+	t.watchPaint()
 }
 
-// paintedPlace is the window and window-space rectangle where a view most
-// recently painted a terminal.
-type paintedPlace struct {
+// reachable reports whether every place can be asked to paint again in
+// part: by its window, or by the repaint callback.
+func reachable(places []viewPlace, repaint *func(ggui.Rect)) bool {
+	if len(places) == 0 {
+		return false
+	}
+	for _, at := range places {
+		if at.win == nil && repaint == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// wakeShown asks for the windows showing the terminal to be painted whole,
+// for a change of all of it, a new screen say; every window when which
+// they are cannot be told.
+func (t *Conn) wakeShown() {
+	places := t.placesNow()
+	if len(places) == 0 || slices.ContainsFunc(places, func(at viewPlace) bool { return at.win == nil }) {
+		t.wake()
+		return
+	}
+	for _, at := range places {
+		at.win.Repaint()
+	}
+}
+
+// viewPlace is where a view last painted the terminal: the window, nil
+// when the view paints off screen, the rectangle in it, and its rows.
+type viewPlace struct {
+	view *View
 	win  *ggui.Window
 	rect ggui.Rect
+	rows termRows
 }
 
 // termRows is where a view painted a terminal's rows: the top of the
-// first in the window, and how tall each is.
+// first in the window, and how tall each is, zero when not known.
 type termRows struct{ top, height float64 }
 
+// placesNow is a copy of where the views last painted the terminal.
+func (t *Conn) placesNow() []viewPlace {
+	t.placesMu.Lock()
+	defer t.placesMu.Unlock()
+	return slices.Clone(t.places)
+}
+
 // paintOutput asks for what output changed to be painted again: the rows
-// it wrote and those the cursor left and came to, when they are few and a
-// view's place for them is known, so that an agent's spinner turning at
-// the foot of a terminal that fills the window does not have the window
+// it wrote and those the cursor left and came to, when they are few and
+// the views' places for them are known, so that an agent's spinner turning
+// at the foot of a terminal that fills the window does not have the window
 // painted whole; else all of the terminal, as requestPaint does.
 func (t *Conn) paintOutput() {
-	repaint, at, rows := t.repaint.Load(), t.paintedAt.Load(), t.rowsAt.Load()
-	if at == nil || (at.win == nil && repaint == nil) || rows == nil || t.pending.Load() && t.whole.Load() {
+	repaint, places := t.repaint.Load(), t.placesNow()
+	if !reachable(places, repaint) || t.pending.Load() && t.whole.Load() ||
+		slices.ContainsFunc(places, func(at viewPlace) bool { return at.rows.height <= 0 }) {
 		t.requestPaint()
 		return
 	}
@@ -527,18 +575,23 @@ func (t *Conn) paintOutput() {
 		t.requestPaint()
 		return
 	}
-	// A row more each way, for what a glyph draws past its cell.
-	top := rows.top + float64(y0-1)*rows.height
-	band := ggui.Rct(ggui.Pt(at.rect.Origin.X, top), ggui.Sz(at.rect.Size.W, float64(y1-y0+3)*rows.height)).Intersect(at.rect)
-	if band.Empty() {
-		t.requestPaint()
-		return
+	bands := make([]ggui.Rect, len(places))
+	for i, at := range places {
+		// A row more each way, for what a glyph draws past its cell.
+		top := at.rows.top + float64(y0-1)*at.rows.height
+		bands[i] = ggui.Rct(ggui.Pt(at.rect.Origin.X, top), ggui.Sz(at.rect.Size.W, float64(y1-y0+3)*at.rows.height)).Intersect(at.rect)
+		if bands[i].Empty() {
+			t.requestPaint()
+			return
+		}
 	}
 	was := t.pending.Swap(true)
-	if at.win != nil {
-		at.win.RepaintRect(band)
-	} else {
-		(*repaint)(band)
+	for i, at := range places {
+		if at.win != nil {
+			at.win.RepaintRect(bands[i])
+		} else {
+			(*repaint)(bands[i])
+		}
 	}
 	if !was {
 		t.watchPaint()
@@ -613,23 +666,40 @@ func (t *Conn) watchPaint() {
 // painted notes where a view painted the terminal, in the window, or that
 // it cannot be told.
 func (t *Conn) painted(at ggui.Rect, known bool) {
-	t.setPaintedAt(nil, at, known)
+	t.setPaintedAt(nil, nil, at, known)
 }
 
-func (t *Conn) setPaintedAt(win *ggui.Window, at ggui.Rect, known bool) {
-	switch old := t.paintedAt.Load(); {
-	case !known:
-		t.paintedAt.Store(nil)
-	case old == nil || *old != (paintedPlace{win: win, rect: at}):
-		t.paintedAt.Store(&paintedPlace{win: win, rect: at})
+// setPaintedAt notes where view v painted the terminal, in window win, or
+// that it cannot be told, which forgets its place.
+func (t *Conn) setPaintedAt(v *View, win *ggui.Window, at ggui.Rect, known bool) {
+	t.placesMu.Lock()
+	defer t.placesMu.Unlock()
+	i := slices.IndexFunc(t.places, func(p viewPlace) bool { return p.view == v })
+	if !known {
+		if i >= 0 {
+			t.places = slices.Delete(t.places, i, i+1)
+		}
+		return
 	}
+	place := viewPlace{view: v, win: win, rect: at}
+	if i >= 0 {
+		place.rows = t.places[i].rows
+		if i == len(t.places)-1 {
+			t.places[i] = place
+			return
+		}
+		t.places = slices.Delete(t.places, i, i+1)
+	}
+	t.places = append(t.places, place)
 }
 
 // PaintedWindow returns the window that most recently painted the terminal at
 // a known window rectangle, or nil when unpainted or painted offscreen.
 func (t *Conn) PaintedWindow() *ggui.Window {
-	if p := t.paintedAt.Load(); p != nil {
-		return p.win
+	t.placesMu.Lock()
+	defer t.placesMu.Unlock()
+	if n := len(t.places); n > 0 {
+		return t.places[n-1].win
 	}
 	return nil
 }
@@ -638,11 +708,34 @@ func (t *Conn) PaintedWindow() *ggui.Window {
 // window: the top of the first and the height of each, none when that
 // cannot be told.
 func (t *Conn) paintedRows(top, height float64, known bool) {
-	switch old := t.rowsAt.Load(); {
+	t.setPaintedRows(nil, top, height, known)
+}
+
+func (t *Conn) setPaintedRows(v *View, top, height float64, known bool) {
+	t.placesMu.Lock()
+	defer t.placesMu.Unlock()
+	i := slices.IndexFunc(t.places, func(p viewPlace) bool { return p.view == v })
+	switch {
+	case i < 0:
 	case !known || height <= 0:
-		t.rowsAt.Store(nil)
-	case old == nil || *old != (termRows{top, height}):
-		t.rowsAt.Store(&termRows{top, height})
+		t.places[i].rows = termRows{}
+	default:
+		t.places[i].rows = termRows{top, height}
+	}
+}
+
+// forgetView forgets where v painted the terminal, and lets go of the
+// session's size if v held it: v is no longer shown.
+func (t *Conn) forgetView(v *View) {
+	t.setPaintedAt(v, nil, ggui.Rect{}, false)
+	t.mu.Lock()
+	released := t.sizer == v
+	if released {
+		t.sizer = nil
+	}
+	t.mu.Unlock()
+	if released {
+		t.wake() // another view showing it may take the size
 	}
 }
 
@@ -671,8 +764,10 @@ func (t *Conn) Frame() (frameSnapshot, error) {
 	cols, rows := int(t.state.Cols()), int(t.state.Rows())
 	n := cols * rows
 	if len(t.cells) != n {
-		t.cells = slices.Grow(t.cells[:0], n)[:n]
-		t.clusters = slices.Grow(t.clusters[:0], n)[:n]
+		// Fresh, not regrown in place: a copy handed out before, at the old
+		// size, keeps the cells it was made of.
+		t.cells = make([]gostty.RenderCell, n)
+		t.clusters = make([]string, n)
 		t.hasFrame = false
 	}
 
@@ -736,6 +831,14 @@ func (t *Conn) Frame() (frameSnapshot, error) {
 	return t.last, nil
 }
 
+// lastFrame is the screen as the last paint copied it, false when there is
+// none to paint from.
+func (t *Conn) lastFrame() (frameSnapshot, bool) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.last, !t.closed && t.hasFrame && t.last.cols > 0
+}
+
 // shownFor is how long a terminal keeps a copy of its screen after a view
 // last painted it: every session's terminal is followed, and a screen of
 // 300 by 80 cells is 900 KB of cells and their clusters, which only the
@@ -778,13 +881,19 @@ func (t *Conn) refreshClustersLocked(y0, y1, cols int) {
 	}
 }
 
-// resize follows the widget's size, cols by rows of cells cellW by cellH
+// resize follows view v's size, cols by rows of cells cellW by cellH
 // device pixels: the local terminal at once, the session PTY by a message
-// to the daemon.
-func (t *Conn) resize(cols, rows, cellW, cellH uint16) {
+// to the daemon. A terminal has one size, and more than one view may show
+// it, in two panes or windows: the size is the sizer's, the view that last
+// had the keyboard or, before any did, the first to paint it, until it is
+// no longer shown (see Release). The others show the screen at that size.
+func (t *Conn) resize(v *View, cols, rows, cellW, cellH uint16) {
 	cols, rows = max(cols, 2), max(rows, 2)
 	t.mu.Lock()
-	if t.closed || (cols == t.cols && rows == t.rows && cellW == t.cellW && cellH == t.cellH) {
+	if t.sizer == nil {
+		t.sizer = v
+	}
+	if t.closed || t.sizer != v || (cols == t.cols && rows == t.rows && cellW == t.cellW && cellH == t.cellH) {
 		t.mu.Unlock()
 		return
 	}
@@ -804,6 +913,14 @@ func (t *Conn) resize(cols, rows, cellW, cellH uint16) {
 	if send {
 		t.out.sendSize(cols, rows, cellW, cellH)
 	}
+}
+
+// claimSize makes v the view whose size the terminal takes; its next
+// paint sizes it.
+func (t *Conn) claimSize(v *View) {
+	t.mu.Lock()
+	t.sizer = v
+	t.mu.Unlock()
 }
 
 // resizeSettle is how long the size must hold before the daemon hears of

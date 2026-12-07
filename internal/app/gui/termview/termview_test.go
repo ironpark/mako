@@ -521,7 +521,7 @@ func TestATerminalNotShownKeepsTheScreenItCopied(t *testing.T) {
 	waitFor(t, func() bool { return strings.Contains(screenText(conn), "hello world") })
 
 	shownHello := func() bool {
-		f := view.shown
+		f, _ := conn.lastFrame()
 		for i := range min(11, len(f.cells)) {
 			if f.textAt(i) == "h" {
 				return true
@@ -531,7 +531,7 @@ func TestATerminalNotShownKeepsTheScreenItCopied(t *testing.T) {
 	}
 	// Above the terminal only.
 	p.Draw(img.SubImage(image.Rect(0, 0, 800, 40)).(*ggfx.Image))
-	if !view.shownOK || shownHello() {
+	if _, ok := conn.lastFrame(); !ok || shownHello() {
 		t.Fatal("a frame that did not show the terminal copied its screen")
 	}
 	p.Draw(img)

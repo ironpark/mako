@@ -154,12 +154,6 @@ type View struct {
 	cols, rows   int
 	runBuf       []byte // the text of a run of cells, kept between paints
 	paintMemo    paintMemo
-	// shown is the screen as the last paint that showed it copied it: a
-	// frame painted in part elsewhere, around a chat's scroll say, paints
-	// the terminal from it rather than copying the screen again for
-	// drawing nobody sees. shownOK is whether there is one.
-	shown   frameSnapshot
-	shownOK bool
 }
 
 const (
@@ -176,6 +170,12 @@ func NewView(conn *Conn, Style func() Style, autoFocus bool) *View {
 		pal: skin.Dark, lastCell: [2]int{-1, -1}, probed: [2]int{-1, -1},
 	}
 }
+
+// Release tells the terminal the view is no longer shown: it is not asked
+// to paint again, and another view showing the terminal takes its size.
+// Call it when the view is let go of, as from ggui.OnCleanup where it is
+// built.
+func (t *View) Release() { t.conn.forgetView(t) }
 
 // OnPasteImage takes a paste of a clipboard holding an image and no text:
 // fn hands the image over and calls typed with the path to type.
@@ -221,8 +221,8 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	t.conn.configure(termOptionsFor(p, t.pal))
 	t.rect = r
 	at, placed := dst.WindowRect(r)
-	t.conn.setPaintedAt(dst.Window(), at, placed)
-	t.conn.paintedRows(at.Origin.Y+termPad/2, math.Ceil(p.FontSize*p.LineHeight), placed)
+	t.conn.setPaintedAt(t, dst.Window(), at, placed)
+	t.conn.setPaintedRows(t, at.Origin.Y+termPad/2, math.Ceil(p.FontSize*p.LineHeight), placed)
 	fillGround(dst, r, t.ground)
 	dst.HitKey(r, t)
 	dst.HitPointer(r, t)
@@ -252,19 +252,21 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		return
 	}
 	// A cell in device pixels, as a program sizes the images it shows.
-	t.conn.resize(uint16(t.cols), uint16(t.rows), uint16(math.Round(t.cellW*dst.Scale())), uint16(math.Round(t.cellH*dst.Scale())))
+	t.conn.resize(t, uint16(t.cols), uint16(t.rows), uint16(math.Round(t.cellW*dst.Scale())), uint16(math.Round(t.cellH*dst.Scale())))
 
-	// Only a paint known to fall outside what is drawn reuses the last
-	// copy; one into no image, as a test's probe paints, may not know.
-	f := t.shown
-	if !t.shownOK || dst.Image == nil || dst.Shows(r) {
+	// A frame painted in part elsewhere, around a chat's scroll say, paints
+	// the terminal from the screen last copied rather than copying it again
+	// for drawing nobody sees. Only a paint known to fall outside what is
+	// drawn does; one into no image, as a test's probe paints, may not know.
+	// The copy is the terminal's latest, whichever view made it, so a view
+	// never paints from cells another's paint has since rewritten.
+	f, ok := t.conn.lastFrame()
+	if !ok || dst.Image == nil || dst.Shows(r) {
 		var err error
 		f, err = t.conn.Frame()
 		if err != nil && f.cols == 0 {
-			t.shown, t.shownOK = frameSnapshot{}, false
 			return
 		}
-		t.shown, t.shownOK = f, true
 	}
 	g := grid{origin: t.origin, cellW: t.cellW, cellH: t.cellH, size: p.FontSize, font: font, italic: italic, pal: t.pal, scale: dst.Scale(), runBuf: &t.runBuf, memo: &t.paintMemo}
 	clip := dst.Clip(r)
@@ -383,6 +385,9 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		t.focused = ev.Kind == ggui.KeyFocus
 		t.conn.focusView(t.focused)
+		if t.focused {
+			t.conn.claimSize(t) // the session takes the size of the view typed in
+		}
 		t.blink = time.Time{}
 		t.ime.HandleKey(ev)
 		t.flushText(true)
