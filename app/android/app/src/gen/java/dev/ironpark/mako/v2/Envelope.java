@@ -177,8 +177,6 @@ public  final class Envelope extends
     SSH_HOST_TEST_RESULT(188),
     INSTALL_SSH_HOST(189),
     SSH_HOST_INSTALL_EVENT(190),
-    RUN_TEMPLATE(191),
-    TEMPLATE_RESULT(192),
     GET_TEXT_MODEL(193),
     TEXT_MODEL_STATUS(194),
     SET_TEXT_MODEL(195),
@@ -201,6 +199,16 @@ public  final class Envelope extends
     OMP_ACTION_RESULT(216),
     BRANCH_SESSION_FROM_TURN(217),
     BRANCH_SESSION_RESULT(218),
+    LIST_META_PROMPTS(219),
+    META_PROMPTS(220),
+    SAVE_META_PROMPT(221),
+    META_PROMPT_SAVED(222),
+    DELETE_META_PROMPT(223),
+    META_PROMPT_DELETED(224),
+    RUN_META_PROMPT(225),
+    META_PROMPT_EVENT(226),
+    MIGRATE_META_PROMPTS(227),
+    META_PROMPT_MIGRATION_RESULT(228),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -367,8 +375,6 @@ public  final class Envelope extends
         case 188: return SSH_HOST_TEST_RESULT;
         case 189: return INSTALL_SSH_HOST;
         case 190: return SSH_HOST_INSTALL_EVENT;
-        case 191: return RUN_TEMPLATE;
-        case 192: return TEMPLATE_RESULT;
         case 193: return GET_TEXT_MODEL;
         case 194: return TEXT_MODEL_STATUS;
         case 195: return SET_TEXT_MODEL;
@@ -391,6 +397,16 @@ public  final class Envelope extends
         case 216: return OMP_ACTION_RESULT;
         case 217: return BRANCH_SESSION_FROM_TURN;
         case 218: return BRANCH_SESSION_RESULT;
+        case 219: return LIST_META_PROMPTS;
+        case 220: return META_PROMPTS;
+        case 221: return SAVE_META_PROMPT;
+        case 222: return META_PROMPT_SAVED;
+        case 223: return DELETE_META_PROMPT;
+        case 224: return META_PROMPT_DELETED;
+        case 225: return RUN_META_PROMPT;
+        case 226: return META_PROMPT_EVENT;
+        case 227: return MIGRATE_META_PROMPTS;
+        case 228: return META_PROMPT_MIGRATION_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -8347,8 +8363,7 @@ public  final class Envelope extends
   public static final int LIST_MCP_EXTENSION_CONFIGS_FIELD_NUMBER = 185;
   /**
    * <pre>
-   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-   * template script execution (revision 63).
+   * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
    * </pre>
    *
    * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -8359,8 +8374,7 @@ public  final class Envelope extends
   }
   /**
    * <pre>
-   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-   * template script execution (revision 63).
+   * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
    * </pre>
    *
    * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -8374,8 +8388,7 @@ public  final class Envelope extends
   }
   /**
    * <pre>
-   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-   * template script execution (revision 63).
+   * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
    * </pre>
    *
    * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -8387,8 +8400,7 @@ public  final class Envelope extends
   }
   /**
    * <pre>
-   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-   * template script execution (revision 63).
+   * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
    * </pre>
    *
    * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -8406,8 +8418,7 @@ public  final class Envelope extends
   }
   /**
    * <pre>
-   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-   * template script execution (revision 63).
+   * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
    * </pre>
    *
    * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -8664,106 +8675,6 @@ public  final class Envelope extends
    */
   private void clearSshHostInstallEvent() {
     if (bodyCase_ == 190) {
-      bodyCase_ = 0;
-      body_ = null;
-    }
-  }
-
-  public static final int RUN_TEMPLATE_FIELD_NUMBER = 191;
-  /**
-   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-   */
-  @java.lang.Override
-  public boolean hasRunTemplate() {
-    return bodyCase_ == 191;
-  }
-  /**
-   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-   */
-  @java.lang.Override
-  public dev.ironpark.mako.v2.RunTemplate getRunTemplate() {
-    if (bodyCase_ == 191) {
-       return (dev.ironpark.mako.v2.RunTemplate) body_;
-    }
-    return dev.ironpark.mako.v2.RunTemplate.getDefaultInstance();
-  }
-  /**
-   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-   */
-  private void setRunTemplate(dev.ironpark.mako.v2.RunTemplate value) {
-    java.util.Objects.requireNonNull(value);
-    body_ = value;
-    bodyCase_ = 191;
-  }
-  /**
-   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-   */
-  private void mergeRunTemplate(dev.ironpark.mako.v2.RunTemplate value) {
-    java.util.Objects.requireNonNull(value);
-    if (bodyCase_ == 191 &&
-        body_ != dev.ironpark.mako.v2.RunTemplate.getDefaultInstance()) {
-      body_ = dev.ironpark.mako.v2.RunTemplate.newBuilder((dev.ironpark.mako.v2.RunTemplate) body_)
-          .mergeFrom(value).buildPartial();
-    } else {
-      body_ = value;
-    }
-    bodyCase_ = 191;
-  }
-  /**
-   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-   */
-  private void clearRunTemplate() {
-    if (bodyCase_ == 191) {
-      bodyCase_ = 0;
-      body_ = null;
-    }
-  }
-
-  public static final int TEMPLATE_RESULT_FIELD_NUMBER = 192;
-  /**
-   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-   */
-  @java.lang.Override
-  public boolean hasTemplateResult() {
-    return bodyCase_ == 192;
-  }
-  /**
-   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-   */
-  @java.lang.Override
-  public dev.ironpark.mako.v2.TemplateResult getTemplateResult() {
-    if (bodyCase_ == 192) {
-       return (dev.ironpark.mako.v2.TemplateResult) body_;
-    }
-    return dev.ironpark.mako.v2.TemplateResult.getDefaultInstance();
-  }
-  /**
-   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-   */
-  private void setTemplateResult(dev.ironpark.mako.v2.TemplateResult value) {
-    java.util.Objects.requireNonNull(value);
-    body_ = value;
-    bodyCase_ = 192;
-  }
-  /**
-   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-   */
-  private void mergeTemplateResult(dev.ironpark.mako.v2.TemplateResult value) {
-    java.util.Objects.requireNonNull(value);
-    if (bodyCase_ == 192 &&
-        body_ != dev.ironpark.mako.v2.TemplateResult.getDefaultInstance()) {
-      body_ = dev.ironpark.mako.v2.TemplateResult.newBuilder((dev.ironpark.mako.v2.TemplateResult) body_)
-          .mergeFrom(value).buildPartial();
-    } else {
-      body_ = value;
-    }
-    bodyCase_ = 192;
-  }
-  /**
-   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-   */
-  private void clearTemplateResult() {
-    if (bodyCase_ == 192) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -10009,6 +9920,526 @@ public  final class Envelope extends
    */
   private void clearBranchSessionResult() {
     if (bodyCase_ == 218) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int LIST_META_PROMPTS_FIELD_NUMBER = 219;
+  /**
+   * <pre>
+   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListMetaPrompts() {
+    return bodyCase_ == 219;
+  }
+  /**
+   * <pre>
+   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListMetaPrompts getListMetaPrompts() {
+    if (bodyCase_ == 219) {
+       return (dev.ironpark.mako.v2.ListMetaPrompts) body_;
+    }
+    return dev.ironpark.mako.v2.ListMetaPrompts.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+   */
+  private void setListMetaPrompts(dev.ironpark.mako.v2.ListMetaPrompts value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 219;
+  }
+  /**
+   * <pre>
+   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+   */
+  private void mergeListMetaPrompts(dev.ironpark.mako.v2.ListMetaPrompts value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 219 &&
+        body_ != dev.ironpark.mako.v2.ListMetaPrompts.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListMetaPrompts.newBuilder((dev.ironpark.mako.v2.ListMetaPrompts) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 219;
+  }
+  /**
+   * <pre>
+   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+   */
+  private void clearListMetaPrompts() {
+    if (bodyCase_ == 219) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int META_PROMPTS_FIELD_NUMBER = 220;
+  /**
+   * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+   */
+  @java.lang.Override
+  public boolean hasMetaPrompts() {
+    return bodyCase_ == 220;
+  }
+  /**
+   * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.MetaPrompts getMetaPrompts() {
+    if (bodyCase_ == 220) {
+       return (dev.ironpark.mako.v2.MetaPrompts) body_;
+    }
+    return dev.ironpark.mako.v2.MetaPrompts.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+   */
+  private void setMetaPrompts(dev.ironpark.mako.v2.MetaPrompts value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 220;
+  }
+  /**
+   * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+   */
+  private void mergeMetaPrompts(dev.ironpark.mako.v2.MetaPrompts value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 220 &&
+        body_ != dev.ironpark.mako.v2.MetaPrompts.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.MetaPrompts.newBuilder((dev.ironpark.mako.v2.MetaPrompts) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 220;
+  }
+  /**
+   * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+   */
+  private void clearMetaPrompts() {
+    if (bodyCase_ == 220) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int SAVE_META_PROMPT_FIELD_NUMBER = 221;
+  /**
+   * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+   */
+  @java.lang.Override
+  public boolean hasSaveMetaPrompt() {
+    return bodyCase_ == 221;
+  }
+  /**
+   * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.SaveMetaPrompt getSaveMetaPrompt() {
+    if (bodyCase_ == 221) {
+       return (dev.ironpark.mako.v2.SaveMetaPrompt) body_;
+    }
+    return dev.ironpark.mako.v2.SaveMetaPrompt.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+   */
+  private void setSaveMetaPrompt(dev.ironpark.mako.v2.SaveMetaPrompt value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 221;
+  }
+  /**
+   * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+   */
+  private void mergeSaveMetaPrompt(dev.ironpark.mako.v2.SaveMetaPrompt value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 221 &&
+        body_ != dev.ironpark.mako.v2.SaveMetaPrompt.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.SaveMetaPrompt.newBuilder((dev.ironpark.mako.v2.SaveMetaPrompt) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 221;
+  }
+  /**
+   * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+   */
+  private void clearSaveMetaPrompt() {
+    if (bodyCase_ == 221) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int META_PROMPT_SAVED_FIELD_NUMBER = 222;
+  /**
+   * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+   */
+  @java.lang.Override
+  public boolean hasMetaPromptSaved() {
+    return bodyCase_ == 222;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.MetaPromptSaved getMetaPromptSaved() {
+    if (bodyCase_ == 222) {
+       return (dev.ironpark.mako.v2.MetaPromptSaved) body_;
+    }
+    return dev.ironpark.mako.v2.MetaPromptSaved.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+   */
+  private void setMetaPromptSaved(dev.ironpark.mako.v2.MetaPromptSaved value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 222;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+   */
+  private void mergeMetaPromptSaved(dev.ironpark.mako.v2.MetaPromptSaved value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 222 &&
+        body_ != dev.ironpark.mako.v2.MetaPromptSaved.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.MetaPromptSaved.newBuilder((dev.ironpark.mako.v2.MetaPromptSaved) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 222;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+   */
+  private void clearMetaPromptSaved() {
+    if (bodyCase_ == 222) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int DELETE_META_PROMPT_FIELD_NUMBER = 223;
+  /**
+   * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+   */
+  @java.lang.Override
+  public boolean hasDeleteMetaPrompt() {
+    return bodyCase_ == 223;
+  }
+  /**
+   * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.DeleteMetaPrompt getDeleteMetaPrompt() {
+    if (bodyCase_ == 223) {
+       return (dev.ironpark.mako.v2.DeleteMetaPrompt) body_;
+    }
+    return dev.ironpark.mako.v2.DeleteMetaPrompt.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+   */
+  private void setDeleteMetaPrompt(dev.ironpark.mako.v2.DeleteMetaPrompt value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 223;
+  }
+  /**
+   * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+   */
+  private void mergeDeleteMetaPrompt(dev.ironpark.mako.v2.DeleteMetaPrompt value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 223 &&
+        body_ != dev.ironpark.mako.v2.DeleteMetaPrompt.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.DeleteMetaPrompt.newBuilder((dev.ironpark.mako.v2.DeleteMetaPrompt) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 223;
+  }
+  /**
+   * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+   */
+  private void clearDeleteMetaPrompt() {
+    if (bodyCase_ == 223) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int META_PROMPT_DELETED_FIELD_NUMBER = 224;
+  /**
+   * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+   */
+  @java.lang.Override
+  public boolean hasMetaPromptDeleted() {
+    return bodyCase_ == 224;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.MetaPromptDeleted getMetaPromptDeleted() {
+    if (bodyCase_ == 224) {
+       return (dev.ironpark.mako.v2.MetaPromptDeleted) body_;
+    }
+    return dev.ironpark.mako.v2.MetaPromptDeleted.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+   */
+  private void setMetaPromptDeleted(dev.ironpark.mako.v2.MetaPromptDeleted value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 224;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+   */
+  private void mergeMetaPromptDeleted(dev.ironpark.mako.v2.MetaPromptDeleted value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 224 &&
+        body_ != dev.ironpark.mako.v2.MetaPromptDeleted.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.MetaPromptDeleted.newBuilder((dev.ironpark.mako.v2.MetaPromptDeleted) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 224;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+   */
+  private void clearMetaPromptDeleted() {
+    if (bodyCase_ == 224) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int RUN_META_PROMPT_FIELD_NUMBER = 225;
+  /**
+   * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+   */
+  @java.lang.Override
+  public boolean hasRunMetaPrompt() {
+    return bodyCase_ == 225;
+  }
+  /**
+   * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.RunMetaPrompt getRunMetaPrompt() {
+    if (bodyCase_ == 225) {
+       return (dev.ironpark.mako.v2.RunMetaPrompt) body_;
+    }
+    return dev.ironpark.mako.v2.RunMetaPrompt.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+   */
+  private void setRunMetaPrompt(dev.ironpark.mako.v2.RunMetaPrompt value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 225;
+  }
+  /**
+   * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+   */
+  private void mergeRunMetaPrompt(dev.ironpark.mako.v2.RunMetaPrompt value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 225 &&
+        body_ != dev.ironpark.mako.v2.RunMetaPrompt.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.RunMetaPrompt.newBuilder((dev.ironpark.mako.v2.RunMetaPrompt) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 225;
+  }
+  /**
+   * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+   */
+  private void clearRunMetaPrompt() {
+    if (bodyCase_ == 225) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int META_PROMPT_EVENT_FIELD_NUMBER = 226;
+  /**
+   * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+   */
+  @java.lang.Override
+  public boolean hasMetaPromptEvent() {
+    return bodyCase_ == 226;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.MetaPromptEvent getMetaPromptEvent() {
+    if (bodyCase_ == 226) {
+       return (dev.ironpark.mako.v2.MetaPromptEvent) body_;
+    }
+    return dev.ironpark.mako.v2.MetaPromptEvent.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+   */
+  private void setMetaPromptEvent(dev.ironpark.mako.v2.MetaPromptEvent value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 226;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+   */
+  private void mergeMetaPromptEvent(dev.ironpark.mako.v2.MetaPromptEvent value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 226 &&
+        body_ != dev.ironpark.mako.v2.MetaPromptEvent.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.MetaPromptEvent.newBuilder((dev.ironpark.mako.v2.MetaPromptEvent) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 226;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+   */
+  private void clearMetaPromptEvent() {
+    if (bodyCase_ == 226) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int MIGRATE_META_PROMPTS_FIELD_NUMBER = 227;
+  /**
+   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+   */
+  @java.lang.Override
+  public boolean hasMigrateMetaPrompts() {
+    return bodyCase_ == 227;
+  }
+  /**
+   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.MigrateMetaPrompts getMigrateMetaPrompts() {
+    if (bodyCase_ == 227) {
+       return (dev.ironpark.mako.v2.MigrateMetaPrompts) body_;
+    }
+    return dev.ironpark.mako.v2.MigrateMetaPrompts.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+   */
+  private void setMigrateMetaPrompts(dev.ironpark.mako.v2.MigrateMetaPrompts value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 227;
+  }
+  /**
+   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+   */
+  private void mergeMigrateMetaPrompts(dev.ironpark.mako.v2.MigrateMetaPrompts value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 227 &&
+        body_ != dev.ironpark.mako.v2.MigrateMetaPrompts.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.MigrateMetaPrompts.newBuilder((dev.ironpark.mako.v2.MigrateMetaPrompts) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 227;
+  }
+  /**
+   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+   */
+  private void clearMigrateMetaPrompts() {
+    if (bodyCase_ == 227) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int META_PROMPT_MIGRATION_RESULT_FIELD_NUMBER = 228;
+  /**
+   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasMetaPromptMigrationResult() {
+    return bodyCase_ == 228;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.MetaPromptMigrationResult getMetaPromptMigrationResult() {
+    if (bodyCase_ == 228) {
+       return (dev.ironpark.mako.v2.MetaPromptMigrationResult) body_;
+    }
+    return dev.ironpark.mako.v2.MetaPromptMigrationResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+   */
+  private void setMetaPromptMigrationResult(dev.ironpark.mako.v2.MetaPromptMigrationResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 228;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+   */
+  private void mergeMetaPromptMigrationResult(dev.ironpark.mako.v2.MetaPromptMigrationResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 228 &&
+        body_ != dev.ironpark.mako.v2.MetaPromptMigrationResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.MetaPromptMigrationResult.newBuilder((dev.ironpark.mako.v2.MetaPromptMigrationResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 228;
+  }
+  /**
+   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+   */
+  private void clearMetaPromptMigrationResult() {
+    if (bodyCase_ == 228) {
       bodyCase_ = 0;
       body_ = null;
     }
@@ -17889,8 +18320,7 @@ public  final class Envelope extends
 
     /**
      * <pre>
-     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-     * template script execution (revision 63).
+     * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
      * </pre>
      *
      * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -17901,8 +18331,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-     * template script execution (revision 63).
+     * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
      * </pre>
      *
      * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -17913,8 +18342,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-     * template script execution (revision 63).
+     * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
      * </pre>
      *
      * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -17926,8 +18354,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-     * template script execution (revision 63).
+     * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
      * </pre>
      *
      * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -17940,8 +18367,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-     * template script execution (revision 63).
+     * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
      * </pre>
      *
      * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -17953,8 +18379,7 @@ public  final class Envelope extends
     }
     /**
      * <pre>
-     * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-     * template script execution (revision 63).
+     * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
      * </pre>
      *
      * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -18202,102 +18627,6 @@ public  final class Envelope extends
     public Builder clearSshHostInstallEvent() {
       copyOnWrite();
       instance.clearSshHostInstallEvent();
-      return this;
-    }
-
-    /**
-     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-     */
-    @java.lang.Override
-    public boolean hasRunTemplate() {
-      return instance.hasRunTemplate();
-    }
-    /**
-     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-     */
-    @java.lang.Override
-    public dev.ironpark.mako.v2.RunTemplate getRunTemplate() {
-      return instance.getRunTemplate();
-    }
-    /**
-     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-     */
-    public Builder setRunTemplate(dev.ironpark.mako.v2.RunTemplate value) {
-      copyOnWrite();
-      instance.setRunTemplate(value);
-      return this;
-    }
-    /**
-     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-     */
-    public Builder setRunTemplate(
-        dev.ironpark.mako.v2.RunTemplate.Builder builderForValue) {
-      copyOnWrite();
-      instance.setRunTemplate(builderForValue.build());
-      return this;
-    }
-    /**
-     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-     */
-    public Builder mergeRunTemplate(dev.ironpark.mako.v2.RunTemplate value) {
-      copyOnWrite();
-      instance.mergeRunTemplate(value);
-      return this;
-    }
-    /**
-     * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-     */
-    public Builder clearRunTemplate() {
-      copyOnWrite();
-      instance.clearRunTemplate();
-      return this;
-    }
-
-    /**
-     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-     */
-    @java.lang.Override
-    public boolean hasTemplateResult() {
-      return instance.hasTemplateResult();
-    }
-    /**
-     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-     */
-    @java.lang.Override
-    public dev.ironpark.mako.v2.TemplateResult getTemplateResult() {
-      return instance.getTemplateResult();
-    }
-    /**
-     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-     */
-    public Builder setTemplateResult(dev.ironpark.mako.v2.TemplateResult value) {
-      copyOnWrite();
-      instance.setTemplateResult(value);
-      return this;
-    }
-    /**
-     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-     */
-    public Builder setTemplateResult(
-        dev.ironpark.mako.v2.TemplateResult.Builder builderForValue) {
-      copyOnWrite();
-      instance.setTemplateResult(builderForValue.build());
-      return this;
-    }
-    /**
-     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-     */
-    public Builder mergeTemplateResult(dev.ironpark.mako.v2.TemplateResult value) {
-      copyOnWrite();
-      instance.mergeTemplateResult(value);
-      return this;
-    }
-    /**
-     * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-     */
-    public Builder clearTemplateResult() {
-      copyOnWrite();
-      instance.clearTemplateResult();
       return this;
     }
 
@@ -19531,6 +19860,510 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListMetaPrompts() {
+      return instance.hasListMetaPrompts();
+    }
+    /**
+     * <pre>
+     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListMetaPrompts getListMetaPrompts() {
+      return instance.getListMetaPrompts();
+    }
+    /**
+     * <pre>
+     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+     */
+    public Builder setListMetaPrompts(dev.ironpark.mako.v2.ListMetaPrompts value) {
+      copyOnWrite();
+      instance.setListMetaPrompts(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+     */
+    public Builder setListMetaPrompts(
+        dev.ironpark.mako.v2.ListMetaPrompts.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListMetaPrompts(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+     */
+    public Builder mergeListMetaPrompts(dev.ironpark.mako.v2.ListMetaPrompts value) {
+      copyOnWrite();
+      instance.mergeListMetaPrompts(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+     * </pre>
+     *
+     * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+     */
+    public Builder clearListMetaPrompts() {
+      copyOnWrite();
+      instance.clearListMetaPrompts();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+     */
+    @java.lang.Override
+    public boolean hasMetaPrompts() {
+      return instance.hasMetaPrompts();
+    }
+    /**
+     * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.MetaPrompts getMetaPrompts() {
+      return instance.getMetaPrompts();
+    }
+    /**
+     * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+     */
+    public Builder setMetaPrompts(dev.ironpark.mako.v2.MetaPrompts value) {
+      copyOnWrite();
+      instance.setMetaPrompts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+     */
+    public Builder setMetaPrompts(
+        dev.ironpark.mako.v2.MetaPrompts.Builder builderForValue) {
+      copyOnWrite();
+      instance.setMetaPrompts(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+     */
+    public Builder mergeMetaPrompts(dev.ironpark.mako.v2.MetaPrompts value) {
+      copyOnWrite();
+      instance.mergeMetaPrompts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+     */
+    public Builder clearMetaPrompts() {
+      copyOnWrite();
+      instance.clearMetaPrompts();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+     */
+    @java.lang.Override
+    public boolean hasSaveMetaPrompt() {
+      return instance.hasSaveMetaPrompt();
+    }
+    /**
+     * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.SaveMetaPrompt getSaveMetaPrompt() {
+      return instance.getSaveMetaPrompt();
+    }
+    /**
+     * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+     */
+    public Builder setSaveMetaPrompt(dev.ironpark.mako.v2.SaveMetaPrompt value) {
+      copyOnWrite();
+      instance.setSaveMetaPrompt(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+     */
+    public Builder setSaveMetaPrompt(
+        dev.ironpark.mako.v2.SaveMetaPrompt.Builder builderForValue) {
+      copyOnWrite();
+      instance.setSaveMetaPrompt(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+     */
+    public Builder mergeSaveMetaPrompt(dev.ironpark.mako.v2.SaveMetaPrompt value) {
+      copyOnWrite();
+      instance.mergeSaveMetaPrompt(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+     */
+    public Builder clearSaveMetaPrompt() {
+      copyOnWrite();
+      instance.clearSaveMetaPrompt();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+     */
+    @java.lang.Override
+    public boolean hasMetaPromptSaved() {
+      return instance.hasMetaPromptSaved();
+    }
+    /**
+     * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.MetaPromptSaved getMetaPromptSaved() {
+      return instance.getMetaPromptSaved();
+    }
+    /**
+     * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+     */
+    public Builder setMetaPromptSaved(dev.ironpark.mako.v2.MetaPromptSaved value) {
+      copyOnWrite();
+      instance.setMetaPromptSaved(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+     */
+    public Builder setMetaPromptSaved(
+        dev.ironpark.mako.v2.MetaPromptSaved.Builder builderForValue) {
+      copyOnWrite();
+      instance.setMetaPromptSaved(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+     */
+    public Builder mergeMetaPromptSaved(dev.ironpark.mako.v2.MetaPromptSaved value) {
+      copyOnWrite();
+      instance.mergeMetaPromptSaved(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+     */
+    public Builder clearMetaPromptSaved() {
+      copyOnWrite();
+      instance.clearMetaPromptSaved();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+     */
+    @java.lang.Override
+    public boolean hasDeleteMetaPrompt() {
+      return instance.hasDeleteMetaPrompt();
+    }
+    /**
+     * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.DeleteMetaPrompt getDeleteMetaPrompt() {
+      return instance.getDeleteMetaPrompt();
+    }
+    /**
+     * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+     */
+    public Builder setDeleteMetaPrompt(dev.ironpark.mako.v2.DeleteMetaPrompt value) {
+      copyOnWrite();
+      instance.setDeleteMetaPrompt(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+     */
+    public Builder setDeleteMetaPrompt(
+        dev.ironpark.mako.v2.DeleteMetaPrompt.Builder builderForValue) {
+      copyOnWrite();
+      instance.setDeleteMetaPrompt(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+     */
+    public Builder mergeDeleteMetaPrompt(dev.ironpark.mako.v2.DeleteMetaPrompt value) {
+      copyOnWrite();
+      instance.mergeDeleteMetaPrompt(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+     */
+    public Builder clearDeleteMetaPrompt() {
+      copyOnWrite();
+      instance.clearDeleteMetaPrompt();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+     */
+    @java.lang.Override
+    public boolean hasMetaPromptDeleted() {
+      return instance.hasMetaPromptDeleted();
+    }
+    /**
+     * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.MetaPromptDeleted getMetaPromptDeleted() {
+      return instance.getMetaPromptDeleted();
+    }
+    /**
+     * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+     */
+    public Builder setMetaPromptDeleted(dev.ironpark.mako.v2.MetaPromptDeleted value) {
+      copyOnWrite();
+      instance.setMetaPromptDeleted(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+     */
+    public Builder setMetaPromptDeleted(
+        dev.ironpark.mako.v2.MetaPromptDeleted.Builder builderForValue) {
+      copyOnWrite();
+      instance.setMetaPromptDeleted(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+     */
+    public Builder mergeMetaPromptDeleted(dev.ironpark.mako.v2.MetaPromptDeleted value) {
+      copyOnWrite();
+      instance.mergeMetaPromptDeleted(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+     */
+    public Builder clearMetaPromptDeleted() {
+      copyOnWrite();
+      instance.clearMetaPromptDeleted();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+     */
+    @java.lang.Override
+    public boolean hasRunMetaPrompt() {
+      return instance.hasRunMetaPrompt();
+    }
+    /**
+     * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.RunMetaPrompt getRunMetaPrompt() {
+      return instance.getRunMetaPrompt();
+    }
+    /**
+     * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+     */
+    public Builder setRunMetaPrompt(dev.ironpark.mako.v2.RunMetaPrompt value) {
+      copyOnWrite();
+      instance.setRunMetaPrompt(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+     */
+    public Builder setRunMetaPrompt(
+        dev.ironpark.mako.v2.RunMetaPrompt.Builder builderForValue) {
+      copyOnWrite();
+      instance.setRunMetaPrompt(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+     */
+    public Builder mergeRunMetaPrompt(dev.ironpark.mako.v2.RunMetaPrompt value) {
+      copyOnWrite();
+      instance.mergeRunMetaPrompt(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+     */
+    public Builder clearRunMetaPrompt() {
+      copyOnWrite();
+      instance.clearRunMetaPrompt();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+     */
+    @java.lang.Override
+    public boolean hasMetaPromptEvent() {
+      return instance.hasMetaPromptEvent();
+    }
+    /**
+     * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.MetaPromptEvent getMetaPromptEvent() {
+      return instance.getMetaPromptEvent();
+    }
+    /**
+     * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+     */
+    public Builder setMetaPromptEvent(dev.ironpark.mako.v2.MetaPromptEvent value) {
+      copyOnWrite();
+      instance.setMetaPromptEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+     */
+    public Builder setMetaPromptEvent(
+        dev.ironpark.mako.v2.MetaPromptEvent.Builder builderForValue) {
+      copyOnWrite();
+      instance.setMetaPromptEvent(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+     */
+    public Builder mergeMetaPromptEvent(dev.ironpark.mako.v2.MetaPromptEvent value) {
+      copyOnWrite();
+      instance.mergeMetaPromptEvent(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+     */
+    public Builder clearMetaPromptEvent() {
+      copyOnWrite();
+      instance.clearMetaPromptEvent();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+     */
+    @java.lang.Override
+    public boolean hasMigrateMetaPrompts() {
+      return instance.hasMigrateMetaPrompts();
+    }
+    /**
+     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.MigrateMetaPrompts getMigrateMetaPrompts() {
+      return instance.getMigrateMetaPrompts();
+    }
+    /**
+     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+     */
+    public Builder setMigrateMetaPrompts(dev.ironpark.mako.v2.MigrateMetaPrompts value) {
+      copyOnWrite();
+      instance.setMigrateMetaPrompts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+     */
+    public Builder setMigrateMetaPrompts(
+        dev.ironpark.mako.v2.MigrateMetaPrompts.Builder builderForValue) {
+      copyOnWrite();
+      instance.setMigrateMetaPrompts(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+     */
+    public Builder mergeMigrateMetaPrompts(dev.ironpark.mako.v2.MigrateMetaPrompts value) {
+      copyOnWrite();
+      instance.mergeMigrateMetaPrompts(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+     */
+    public Builder clearMigrateMetaPrompts() {
+      copyOnWrite();
+      instance.clearMigrateMetaPrompts();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasMetaPromptMigrationResult() {
+      return instance.hasMetaPromptMigrationResult();
+    }
+    /**
+     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.MetaPromptMigrationResult getMetaPromptMigrationResult() {
+      return instance.getMetaPromptMigrationResult();
+    }
+    /**
+     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+     */
+    public Builder setMetaPromptMigrationResult(dev.ironpark.mako.v2.MetaPromptMigrationResult value) {
+      copyOnWrite();
+      instance.setMetaPromptMigrationResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+     */
+    public Builder setMetaPromptMigrationResult(
+        dev.ironpark.mako.v2.MetaPromptMigrationResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setMetaPromptMigrationResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+     */
+    public Builder mergeMetaPromptMigrationResult(dev.ironpark.mako.v2.MetaPromptMigrationResult value) {
+      copyOnWrite();
+      instance.mergeMetaPromptMigrationResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+     */
+    public Builder clearMetaPromptMigrationResult() {
+      copyOnWrite();
+      instance.clearMetaPromptMigrationResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -19702,8 +20535,6 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.SSHHostTestResult.class,
             dev.ironpark.mako.v2.InstallSSHHost.class,
             dev.ironpark.mako.v2.SSHHostInstallEvent.class,
-            dev.ironpark.mako.v2.RunTemplate.class,
-            dev.ironpark.mako.v2.TemplateResult.class,
             dev.ironpark.mako.v2.GetTextModel.class,
             dev.ironpark.mako.v2.TextModelStatus.class,
             dev.ironpark.mako.v2.SetTextModel.class,
@@ -19726,9 +20557,19 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.OMPActionResult.class,
             dev.ironpark.mako.v2.BranchSessionFromTurn.class,
             dev.ironpark.mako.v2.BranchSessionResult.class,
+            dev.ironpark.mako.v2.ListMetaPrompts.class,
+            dev.ironpark.mako.v2.MetaPrompts.class,
+            dev.ironpark.mako.v2.SaveMetaPrompt.class,
+            dev.ironpark.mako.v2.MetaPromptSaved.class,
+            dev.ironpark.mako.v2.DeleteMetaPrompt.class,
+            dev.ironpark.mako.v2.MetaPromptDeleted.class,
+            dev.ironpark.mako.v2.RunMetaPrompt.class,
+            dev.ironpark.mako.v2.MetaPromptEvent.class,
+            dev.ironpark.mako.v2.MigrateMetaPrompts.class,
+            dev.ironpark.mako.v2.MetaPromptMigrationResult.class,
           };
           java.lang.String info =
-              "\u0000\u00b1\u0001\u0000\u0001\u00da\u00b1\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00b9\u0001\u0000\u0001\u00e4\u00b9\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -19748,10 +20589,12 @@ public  final class Envelope extends
               "<\u0000\u00ab<\u0000\u00ac<\u0000\u00ad<\u0000\u00ae<\u0000\u00af<\u0000\u00b0<\u0000" +
               "\u00b1<\u0000\u00b2<\u0000\u00b3<\u0000\u00b4<\u0000\u00b5<\u0000\u00b6<\u0000\u00b7" +
               "<\u0000\u00b8<\u0000\u00b9<\u0000\u00ba<\u0000\u00bb<\u0000\u00bc<\u0000\u00bd<\u0000" +
-              "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
-              "<\u0000\u00c5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000" +
-              "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5" +
-              "<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000\u00d9<\u0000\u00da<\u0000";
+              "\u00be<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4<\u0000\u00c5<\u0000\u00c8" +
+              "<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000\u00cf<\u0000\u00d0<\u0000" +
+              "\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7" +
+              "<\u0000\u00d8<\u0000\u00d9<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000" +
+              "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
+              "<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

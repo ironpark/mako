@@ -1,0 +1,147 @@
+syntax = "proto3";
+
+package mako.v2;
+
+import "mako/v2/repotrust.proto";
+import "mako/v2/session.proto";
+
+option go_package = "github.com/ironpark/mako/internal/wire/protocol";
+
+// MetaPromptArg describes one declared argument of a meta prompt (revision 79).
+message MetaPromptArg {
+  string name = 1;
+  string type = 2;
+  string description = 3;
+  bool required = 4;
+  optional string default_value = 5;
+  repeated string options = 6;
+  bool rest = 7;
+}
+
+// MetaPromptInfo describes one resolved meta prompt across the project, user,
+// and builtin scopes (revision 79).
+message MetaPromptInfo {
+  string name = 1;
+  string scope = 2; // "project", "user", or "builtin"
+  string description = 3;
+  repeated string agents = 4;
+  repeated string tags = 5;
+  string mode = 6; // "prompt" or "workflow"
+  repeated MetaPromptArg args = 7;
+  bytes content = 8; // populated when ListMetaPrompts.include_content is true
+  string path = 9;
+  string sha256 = 10;
+  bool needs_trust = 11;
+  bool trusted = 12;
+  string repo_root = 13;
+  string rel_path = 14;
+  bool overrides_builtin = 15;
+  string shadowed_by = 16;
+  string parse_error = 17;
+}
+
+// MigrationItemInfo describes one legacy template or plugin migration item
+// reported by ListMetaPrompts or MigrateMetaPrompts (revision 79).
+message MigrationItemInfo {
+  string kind = 1; // "meta-prompt" or "plugin"
+  string name = 2;
+  string path = 3;
+  string status = 4; // "migrated", "needs_agent", or "skipped"
+  string original = 5;
+  repeated string diagnostics = 6;
+}
+
+// ListMetaPrompts lists resolved meta prompts on a node across project, user,
+// and builtin scopes (revision 79).
+message ListMetaPrompts {
+  string node_id = 1;
+  string session_id = 2;
+  string project_dir = 3;
+  bool include_content = 4;
+  bool include_shadowed = 5;
+  bool include_migration = 6;
+}
+
+// MetaPrompts answers ListMetaPrompts (revision 79).
+message MetaPrompts {
+  repeated MetaPromptInfo items = 1;
+  repeated MigrationItemInfo migration_items = 2;
+}
+
+// SaveMetaPrompt validates and atomically writes a user or project meta prompt
+// on a node, or validates without writing when check_only is true (revision 79).
+message SaveMetaPrompt {
+  string node_id = 1;
+  string project_dir = 2;
+  string scope = 3; // "user" (default) or "project"
+  string name = 4;
+  bytes content = 5;
+  bool replace = 6;
+  bool check_only = 7;
+}
+
+// MetaPromptSaved answers SaveMetaPrompt (revision 79).
+message MetaPromptSaved {
+  MetaPromptInfo item = 1;
+}
+
+// DeleteMetaPrompt removes a user or project meta prompt on a node (revision 79).
+message DeleteMetaPrompt {
+  string node_id = 1;
+  string project_dir = 2;
+  string scope = 3; // "user" or "project"
+  string name = 4;
+}
+
+// MetaPromptDeleted answers DeleteMetaPrompt (revision 79).
+message MetaPromptDeleted {
+  string name = 1;
+  string scope = 2;
+}
+
+// RunMetaPrompt executes a meta prompt (including sandboxed JS and mako.* host
+// calls) on a node, streaming MetaPromptEvent frames until done=true (revision 79).
+message RunMetaPrompt {
+  string node_id = 1;
+  string session_id = 2;
+  string project_dir = 3;
+  string name = 4;
+  bytes source = 5; // unsaved preview source; empty loads from resolved storage
+  string args = 6;
+  map<string, string> builtins = 7;
+  bool dry_run = 8;
+}
+
+// MetaPromptTrace records one host call made during a meta prompt dry-run
+// (revision 79).
+message MetaPromptTrace {
+  string method = 1;
+  string summary = 2;
+  bool stubbed = 3;
+  int64 duration_ms = 4;
+}
+
+// MetaPromptEvent is one progress or completion frame streamed by RunMetaPrompt
+// (revision 79).
+message MetaPromptEvent {
+  bool done = 1;
+  string message = 2;
+  string output = 3;
+  string mode = 4; // "prompt" or "workflow"
+  repeated SessionInfo spawned = 5;
+  repeated MetaPromptTrace trace = 6;
+  TrustedFile untrusted_file = 7;
+}
+
+// MigrateMetaPrompts runs deterministic v1 template migration on a node
+// (revision 79).
+message MigrateMetaPrompts {
+  string node_id = 1;
+  bool dry_run = 2;
+  bool force = 3;
+}
+
+// MetaPromptMigrationResult answers MigrateMetaPrompts (revision 79).
+message MetaPromptMigrationResult {
+  repeated MigrationItemInfo items = 1;
+}

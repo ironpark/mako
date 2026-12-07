@@ -407,7 +407,7 @@ func SameAgentOwnFields(name string, a, b agentspec.Agent) bool {
 	if !sameBoolPtr3(a.Fast, b.Fast) || !sameBoolPtr3(a.Enabled, b.Enabled) {
 		return false
 	}
-	if a.AgentAllowed() != b.AgentAllowed() || a.TemplateAllowed() != b.TemplateAllowed() {
+	if a.AgentAllowed() != b.AgentAllowed() || a.MetaPromptAllowed() != b.MetaPromptAllowed() {
 		return false
 	}
 	if a.Claude.CommitSignature != b.Claude.CommitSignature ||
@@ -461,7 +461,7 @@ func SameProfile(agentName string, a, b agentspec.Profile) bool {
 	if !sameBoolPtr3(a.Fast, b.Fast) {
 		return false
 	}
-	if a.AgentAllowed() != b.AgentAllowed() || a.TemplateAllowed() != b.TemplateAllowed() {
+	if a.AgentAllowed() != b.AgentAllowed() || a.MetaPromptAllowed() != b.MetaPromptAllowed() {
 		return false
 	}
 	if a.Claude.CommitSignature != b.Claude.CommitSignature ||
@@ -1015,12 +1015,12 @@ func mergeSingleAgent(
 		out.AllowAgent = cloneBoolPtr(theirs.AllowAgent)
 	}
 
-	allowTmpl := MergeScalar(prefix+".allow_template", base.TemplateAllowed(), ours.TemplateAllowed(), theirs.TemplateAllowed(), eqBool, rep)
-	if !allowTmpl {
+	allowMeta := MergeScalar(prefix+".allow_meta_prompt", base.MetaPromptAllowed(), ours.MetaPromptAllowed(), theirs.MetaPromptAllowed(), eqBool, rep)
+	if !allowMeta {
 		off := false
-		out.AllowTemplate = &off
-	} else if ours.TemplateAllowed() == base.TemplateAllowed() {
-		out.AllowTemplate = cloneBoolPtr(theirs.AllowTemplate)
+		out.AllowMetaPrompt = &off
+	} else if ours.MetaPromptAllowed() == base.MetaPromptAllowed() {
+		out.AllowMetaPrompt = cloneBoolPtr(theirs.AllowMetaPrompt)
 	}
 
 	out.Claude.CommitSignature = MergeScalar(prefix+".claude.commit_signature", base.Claude.CommitSignature, ours.Claude.CommitSignature, theirs.Claude.CommitSignature, eqBool, rep)
@@ -1243,12 +1243,12 @@ func mergeSingleProfile(
 	} else if ours.AgentAllowed() == base.AgentAllowed() {
 		out.AllowAgent = cloneBoolPtr(theirs.AllowAgent)
 	}
-	allowTmpl := MergeScalar(prefix+".allow_template", base.TemplateAllowed(), ours.TemplateAllowed(), theirs.TemplateAllowed(), eqBool, rep)
-	if !allowTmpl {
+	allowMeta := MergeScalar(prefix+".allow_meta_prompt", base.MetaPromptAllowed(), ours.MetaPromptAllowed(), theirs.MetaPromptAllowed(), eqBool, rep)
+	if !allowMeta {
 		off := false
-		out.AllowTemplate = &off
-	} else if ours.TemplateAllowed() == base.TemplateAllowed() {
-		out.AllowTemplate = cloneBoolPtr(theirs.AllowTemplate)
+		out.AllowMetaPrompt = &off
+	} else if ours.MetaPromptAllowed() == base.MetaPromptAllowed() {
+		out.AllowMetaPrompt = cloneBoolPtr(theirs.AllowMetaPrompt)
 	}
 
 	out.Claude.CommitSignature = MergeScalar(prefix+".claude.commit_signature", base.Claude.CommitSignature, ours.Claude.CommitSignature, theirs.Claude.CommitSignature, eqBool, rep)

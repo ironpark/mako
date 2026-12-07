@@ -227,3 +227,131 @@ func TestDocumentDuplicateSectionIsolationAndLegacyShellMigration(t *testing.T) 
 	}
 	_ = json.Valid(savedBytes)
 }
+
+func TestDocumentNormalizesLegacyAllowTemplateOnLoadAndSave(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+	path := filepath.Join(dir, "config.json")
+
+	raw := `{
+  "node_id": "n-meta",
+  "agents": {
+    "claude": {
+      "command": ["claude"],
+      "allow_template": false,
+      "future_agent_field": "keep",
+      "profiles": [
+        {"name": "legacy-off", "allow_template": false, "future_prof_field": 7},
+        {"name": "both-explicit", "allow_meta_prompt": true, "allow_template": false},
+        {"name": "null-meta", "allow_meta_prompt": null, "allow_template": false}
+      ]
+    },
+    "codex": {
+      "command": ["codex"],
+      "allow_meta_prompt": true,
+      "allow_template": false
+    },
+    "omp": ["omp", "--fast"],
+    "broken": 42
+  }
+}
+`
+	if err := os.WriteFile(path, []byte(raw), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Load promotes legacy allow_template into AllowMetaPrompt on both agents and profiles.
+	doc, err := ReadDocument(path)
+	if err != nil {
+		t.Fatalf("ReadDocument: %v", err)
+	}
+	claude := doc.Config.Agents["claude"]
+	if claude.MetaPromptAllowed() {
+		t.Fatalf("expected claude.MetaPromptAllowed() == false, got true")
+	}
+	if p, ok := claude.Profile("legacy-off"); !ok || p.MetaPromptAllowed() {
+		t.Fatalf("expected legacy-off profile MetaPromptAllowed()==false: %+v", p)
+	}
+	if p, ok := claude.Profile("both-explicit"); !ok || !p.MetaPromptAllowed() {
+		t.Fatalf("expected both-explicit profile MetaPromptAllowed()==true: %+v", p)
+	}
+	if p, ok := claude.Profile("null-meta"); !ok || p.MetaPromptAllowed() {
+		t.Fatalf("expected null-meta profile MetaPromptAllowed()==false: %+v", p)
+	}
+	if codex := doc.Config.Agents["codex"]; !codex.MetaPromptAllowed() {
+		t.Fatalf("expected codex explicit allow_meta_prompt=true to win over allow_template=false")
+	}
+
+	// Editing an unrelated section still strips legacy allow_template keys from
+	// saved JSON while keeping unknown keys, legacy command arrays, and broken entries.
+	res, err := Edit(EditOptions{}, func(doc *Document) (MergeReport, error) {
+		doc.Config.Handoff = Handoff{BudgetTokens: 12000}
+		doc.MarkSection("handoff")
+		return MergeReport{}, nil
+	})
+	if err != nil {
+		t.Fatalf("Edit: %v", err)
+	}
+	if !res.Changed {
+		t.Fatal("expected Changed=true")
+	}
+
+	saved, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	savedText := string(saved)
+	if strings.Contains(savedText, `"allow_template"`) {
+		t.Fatalf("saved config.json still contains legacy allow_template:\n%s", savedText)
+	}
+	for _, want := range []string{
+		`"allow_meta_prompt": false`,
+		`"allow_meta_prompt": true`,
+		`"future_agent_field": "keep"`,
+		`"future_prof_field": 7`,
+		`"broken": 42`,
+		`"omp": [`,
+	} {
+		if !strings.Contains(savedText, want) {
+			t.Errorf("saved config.json missing %q:\n%s", want, savedText)
+		}
+	}
+
+	// Re-parsing saved JSON yields identical decoded AllowMetaPrompt values with no duplicates.
+	reloaded, err := ReadDocument(path)
+	if err != nil {
+		t.Fatalf("reload ReadDocument: %v", err)
+	}
+	if reloaded.Config.Agents["claude"].MetaPromptAllowed() {
+		t.Fatal("reloaded claude should have MetaPromptAllowed() == false")
+	}
+	if !reloaded.Config.Agents["codex"].MetaPromptAllowed() {
+		t.Fatal("reloaded codex should have MetaPromptAllowed() == true")
+	}
+	if p, _ := reloaded.Config.Agents["claude"].Profile("both-explicit"); !p.MetaPromptAllowed() {
+		t.Fatal("reloaded both-explicit should keep MetaPromptAllowed() == true")
+	}
+	if p, _ := reloaded.Config.Agents["claude"].Profile("null-meta"); p.MetaPromptAllowed() {
+		t.Fatal("reloaded null-meta should have MetaPromptAllowed() == false")
+	}
+}
+
+func TestMetaPromptsDirAndTemplatesLegacyDir(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("MAKO_HOME", dir)
+
+	mpDir, err := MetaPromptsDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mpDir != filepath.Join(dir, "meta-prompts") {
+		t.Fatalf("MetaPromptsDir() = %q, want %q", mpDir, filepath.Join(dir, "meta-prompts"))
+	}
+	legacyDir, err := TemplatesLegacyDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if legacyDir != filepath.Join(dir, "templates") {
+		t.Fatalf("TemplatesLegacyDir() = %q, want %q", legacyDir, filepath.Join(dir, "templates"))
+	}
+}

@@ -139,7 +139,7 @@ func TestOKFExampleAsk(t *testing.T) {
 		choices: []AgentChoice{
 			{Agent: "claude", Profile: "explorer", Description: "Fast read-only explorer", Model: "sonnet", Installed: true, Askable: true},
 			{Agent: "claude", Profile: "", Description: "Default claude", Installed: true, Askable: true},
-			{Agent: "codex", Profile: "off", Description: "Disabled profile", Installed: true, Askable: false, Reason: "allow_template is off"},
+			{Agent: "codex", Profile: "off", Description: "Disabled profile", Installed: true, Askable: false, Reason: "allow_meta_prompt is off"},
 		},
 		answer: func(q AgentQuestion) (string, error) {
 			return `{"answer":"OKF stores documents in sandboxed datafs per [[decisions/001-storage.md]] and connects nodes via [[architecture/mesh.md]].","citations":["decisions/001-storage.md","architecture/mesh.md"],"confidence":"high","follow_ups":["How does mesh replication work?"],"missing":[]}`, nil

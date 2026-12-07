@@ -1,27 +1,38 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"google.golang.org/protobuf/encoding/protowire"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/dev/mcp"
+	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/plugin/pack"
 	pluginregistry "github.com/ironpark/mako/internal/plugin/registry"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/syncstate"
+	"github.com/ironpark/mako/internal/wire/transport"
+	"github.com/ironpark/mako/pkg/crdt"
 )
 
 // TestPluginConfigSyncAcrossMesh verifies end-to-end P2P sync of registries,
@@ -234,7 +245,7 @@ func TestAgentConfigSyncAcrossMesh(t *testing.T) {
 	// Ensure Node A's subsequent edits carry strictly later timestamps than Node B's initial state.
 	time.Sleep(5 * time.Millisecond)
 
-	// Node A configures custom agent, claude profile, MCP server, skill override, and prompt template.
+	// Node A configures custom agent, claude profile, MCP server, skill override, and meta prompt.
 	cfgA := cloneConfig(a.config())
 	cfgA.Agents["claude"] = agentspec.Agent{
 		Command: []string{"claude"},
@@ -273,19 +284,19 @@ func TestAgentConfigSyncAcrossMesh(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	tmplContent := "---\ndescription: Quick review\n---\nPlease review the diff.\n"
-	tmplPathA := filepath.Join(a.dir, "templates", "review.md")
-	if err := os.MkdirAll(filepath.Dir(tmplPathA), 0o755); err != nil {
+	mpContent := "---\ndescription: Quick review\n---\nPlease review the diff.\n"
+	mpPathA := filepath.Join(a.dir, "meta-prompts", "review.md")
+	if err := os.MkdirAll(filepath.Dir(mpPathA), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(tmplPathA, []byte(tmplContent), 0o644); err != nil {
+	if err := os.WriteFile(mpPathA, []byte(mpContent), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a.pokeStatus()
 
 	// Wait for everything to converge on Node B.
 	skillPathB := filepath.Join(b.dir, "skills", "mako", "SKILL.md")
-	tmplPathB := filepath.Join(b.dir, "templates", "review.md")
+	mpPathB := filepath.Join(b.dir, "meta-prompts", "review.md")
 
 	deadline := time.Now().Add(15 * time.Second)
 	for {
@@ -294,21 +305,21 @@ func TestAgentConfigSyncAcrossMesh(t *testing.T) {
 		_, hasMybot := fb.agents["mybot"]
 		srv, hasMCP := fb.servers["localmcp"]
 		skData, skErr := os.ReadFile(skillPathB)
-		tmData, tmErr := os.ReadFile(tmplPathB)
+		mpData, mpErr := os.ReadFile(mpPathB)
 		if hasClaude && cl.Yolo && slices.Equal(cl.Args, []string{"--verbose"}) &&
 			hasMybot &&
 			hasMCP && srv.Command != nil && slices.Equal(srv.Command.Args, []string{"-y", "srv"}) &&
 			skErr == nil && string(skData) == skillContent &&
-			tmErr == nil && string(tmData) == tmplContent {
+			mpErr == nil && string(mpData) == mpContent {
 			break
 		}
 		if time.Now().After(deadline) {
 			stA, digA := a.agentSync.snapshot()
 			stB, digB := b.agentSync.snapshot()
-			t.Fatalf("agent config, MCP server, skill, and template not synced to B:\n"+
-				"claude=%+v mybot=%v mcp=%+v skErr=%v tmErr=%v\n"+
+			t.Fatalf("agent config, MCP server, skill, and meta prompt not synced to B:\n"+
+				"claude=%+v mybot=%v mcp=%+v skErr=%v mpErr=%v\n"+
 				"digA=%x digB=%x\nstA=%+v\nstB=%+v",
-				cl, hasMybot, srv, skErr, tmErr, digA, digB, stA, stB)
+				cl, hasMybot, srv, skErr, mpErr, digA, digB, stA, stB)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -327,13 +338,13 @@ func TestAgentConfigSyncAcrossMesh(t *testing.T) {
 		t.Fatalf("localmcp local env = %+v, want b-mcp-secret", fb.servers["localmcp"].Command.Env)
 	}
 
-	// Deleting template on A propagates deletion to B.
-	if err := os.Remove(tmplPathA); err != nil {
+	// Deleting meta prompt on A propagates deletion to B.
+	if err := os.Remove(mpPathA); err != nil {
 		t.Fatal(err)
 	}
 	a.pokeStatus()
-	waitFor(t, "deleted template removed on B", func() bool {
-		_, err := os.Stat(tmplPathB)
+	waitFor(t, "deleted meta prompt removed on B", func() bool {
+		_, err := os.Stat(mpPathB)
 		return os.IsNotExist(err)
 	})
 
@@ -364,11 +375,11 @@ func TestSyncTogglesRespected(t *testing.T) {
 	letIn(t, a, b)
 	letIn(t, b, a)
 
-	tmplPathA := filepath.Join(a.dir, "templates", "only-a.md")
-	if err := os.MkdirAll(filepath.Dir(tmplPathA), 0o755); err != nil {
+	mpPathA := filepath.Join(a.dir, "meta-prompts", "only-a.md")
+	if err := os.MkdirAll(filepath.Dir(mpPathA), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(tmplPathA, []byte("# only on a\n"), 0o644); err != nil {
+	if err := os.WriteFile(mpPathA, []byte("# only on a\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	a.captureLocalAgentConfig()
@@ -384,7 +395,501 @@ func TestSyncTogglesRespected(t *testing.T) {
 		return false
 	})
 	time.Sleep(300 * time.Millisecond)
-	if _, err := os.Stat(filepath.Join(b.dir, "templates", "only-a.md")); !os.IsNotExist(err) {
-		t.Fatalf("expected template not synced while SyncAgents=false, err=%v", err)
+	if _, err := os.Stat(filepath.Join(b.dir, "meta-prompts", "only-a.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected meta prompt not synced while SyncAgents=false, err=%v", err)
+	}
+}
+
+// TestAgentSyncMetaPromptsMigrationAndRejection verifies that applySyncedMetaPrompts
+// auto-upgrades incoming migratable legacy v1 CRDT entries to v2 and rejects
+// unmigratable/invalid v1 entries so they never pollute ~/.mako/meta-prompts.
+func TestAgentSyncMetaPromptsMigrationAndRejection(t *testing.T) {
+	d := meshDaemon(t, "mp-sync-validate")
+
+	migratableV1 := []byte("---\nargs:\n  - name: tone\n    type: choice\n    options: [kind, blunt]\n    default: kind\n---\nBe {{tone}}.\n")
+	unmigratableV1 := []byte("```js run\nreturn 'early';\n```\nBody\n")
+	validV2 := []byte("---\ndescription: Clean v2\n---\nHello {{agent}}.\n")
+
+	clk := syncstate.FromHLC(crdt.NewClock("peer", true).Now(physNow()))
+	st := &protocol.AgentSyncState{
+		MetaPrompts: map[string]*protocol.BytesReg{
+			"upgraded.md": {Value: migratableV1, Clock: clk},
+			"rejected.md": {Value: unmigratableV1, Clock: clk},
+			"clean.md":    {Value: validV2, Clock: clk},
+		},
+	}
+	if _, changed := d.agentSync.merge(st); !changed {
+		t.Fatal("expected merge to report changed")
+	}
+	d.applyAgentConfigSync()
+
+	// 1. Clean v2 written verbatim.
+	gotClean, err := os.ReadFile(filepath.Join(d.metaPromptsDir(), "clean.md"))
+	if err != nil || string(gotClean) != string(validV2) {
+		t.Fatalf("clean.md = %q, err=%v", string(gotClean), err)
+	}
+	// 2. Migratable v1 auto-upgraded to v2 (type: select).
+	gotUpgraded, err := os.ReadFile(filepath.Join(d.metaPromptsDir(), "upgraded.md"))
+	if err != nil || !strings.Contains(string(gotUpgraded), "type: select") {
+		t.Fatalf("upgraded.md = %q, err=%v", string(gotUpgraded), err)
+	}
+	// 3. Unmigratable v1 rejected (never written to disk).
+	if _, err := os.Stat(filepath.Join(d.metaPromptsDir(), "rejected.md")); !os.IsNotExist(err) {
+		t.Fatalf("expected unmigratable rejected.md to be skipped, err=%v", err)
+	}
+}
+
+func encodeLegacyTag4Template(t *testing.T, key string, reg *protocol.BytesReg) []byte {
+	t.Helper()
+	regBytes, err := proto.Marshal(reg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry []byte
+	entry = protowire.AppendTag(entry, 1, protowire.BytesType)
+	entry = protowire.AppendString(entry, key)
+	entry = protowire.AppendTag(entry, 2, protowire.BytesType)
+	entry = protowire.AppendBytes(entry, regBytes)
+
+	var wire []byte
+	wire = protowire.AppendTag(wire, 4, protowire.BytesType)
+	wire = protowire.AppendBytes(wire, entry)
+	return wire
+}
+
+// TestAgentConfigSyncMixedRevisionPeer verifies that a Revision >= RevisionMetaPrompts
+// node syncing with a pre-79 peer (e.g. Revision 78) still syncs agents,
+// context_servers, and skills cleanly in both directions while stripping
+// MetaPrompts in both outbound (syncAgentConfigOnce) and inbound
+// (handleSyncAgentConfig) exchanges, and resumes full MetaPrompts sync once the
+// peer advertises Revision >= RevisionMetaPrompts.
+func TestAgentConfigSyncMixedRevisionPeer(t *testing.T) {
+	a := meshDaemon(t, "rev79")
+
+	// Seed node A with an agent, an MCP server, a skill override, and a v2 meta prompt.
+	cfgPathA := filepath.Join(a.dir, "config.json")
+	cfgA := cloneConfig(a.config())
+	cfgA.Agents["rev79bot"] = agentspec.Agent{Command: []string{"rev79bot"}, Args: []string{"--v2"}}
+	on := true
+	cfgA.ContextServers = map[string]mcp.Server{
+		"rev79mcp": {Enabled: &on, Command: &mcp.Command{Path: "npx", Args: []string{"-y", "rev79"}}},
+	}
+	writeConfigJSON(t, cfgPathA, cfgA)
+	a.FollowAgents(cfgPathA)
+
+	skillA := "---\nname: mako\ndescription: Rev79 skill\n---\n# Rev79\n"
+	skillPathA := filepath.Join(a.dir, "skills", "mako", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(skillPathA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(skillPathA, []byte(skillA), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	mpA := "---\ndescription: Rev79 meta prompt\n---\nHello from rev 79.\n"
+	mpPathA := filepath.Join(a.dir, "meta-prompts", "rev79-mp.md")
+	if err := os.MkdirAll(filepath.Dir(mpPathA), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(mpPathA, []byte(mpA), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	a.captureLocalAgentConfig()
+
+	// Spin up a peer IVNP host simulating a Revision-78 peer.
+	const peerNodeID = "legacy-node"
+	hostCtx, cancelHost := context.WithCancel(context.Background())
+	peerHost, err := p2p.New(hostCtx, p2p.Config{
+		Dir:            t.TempDir(),
+		Host:           "127.0.0.1",
+		Port:           0,
+		ExplicitListen: true,
+		Node:           peerNodeID,
+		Name:           "legacy",
+		LANOnly:        true,
+		NoNAT:          true,
+		Log:            slog.New(slog.NewTextHandler(io.Discard, nil)),
+	})
+	if err != nil {
+		cancelHost()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		cancelHost()
+		_ = peerHost.Close()
+	})
+
+	// Mutual trust between node A and peerHost.
+	if err := a.p2p.Keys().Add(peerHost.Key(), "legacy"); err != nil {
+		t.Fatal(err)
+	}
+	a.p2p.Reconsider()
+	if err := peerHost.Keys().Add(a.p2p.Key(), "rev79"); err != nil {
+		t.Fatal(err)
+	}
+	peerHost.Reconsider()
+
+	var (
+		mu          sync.Mutex
+		nextReply   *protocol.AgentSyncState
+		capturedOut *protocol.AgentSyncState
+	)
+	peerHost.HandleStreams(func(s *p2p.Stream) {
+		defer s.Close()
+		stream := transport.NewPeerStream(s)
+		env, err := stream.Recv()
+		if err != nil || env.Type() != protocol.TypeHello {
+			return
+		}
+		if err := stream.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+			Node: &protocol.Node{Id: peerNodeID, Name: "legacy"},
+		}); err != nil {
+			return
+		}
+		reqEnv, err := stream.Recv()
+		if err != nil || reqEnv.Type() != protocol.TypeSyncAgentConfig {
+			return
+		}
+		req, err := protocol.Body[*protocol.SyncAgentConfig](reqEnv)
+		if err != nil {
+			return
+		}
+		mu.Lock()
+		capturedOut = proto.CloneOf(req.GetState())
+		reply := proto.CloneOf(nextReply)
+		mu.Unlock()
+		if reply == nil {
+			reply = &protocol.AgentSyncState{}
+		}
+		_ = stream.Send(protocol.TypeAgentSyncState, reqEnv.GetId(), reply)
+	})
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	if err := peerHost.Ensure(ctx, a.peerID(), a.p2p.Addrs()); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "mutual trust between rev79 and legacy peer", func() bool {
+		p1, ok1 := a.p2p.Peer(peerHost.ID().String())
+		p2, ok2 := peerHost.Peer(a.peerID())
+		return ok1 && p1.Trusts && p1.TrustedBy && ok2 && p2.Trusts && p2.TrustedBy
+	})
+
+	advertiseRevision := func(rev int64) {
+		t.Helper()
+		rawState, err := proto.Marshal(&protocol.NodeState{
+			Node: &protocol.Node{
+				Id:         peerNodeID,
+				Name:       "legacy",
+				Revision:   rev,
+				PeerId:     peerHost.ID().String(),
+				Multiaddrs: peerHost.Addrs(),
+			},
+			// Match A's current digest so takeAgentSyncDigest does not trigger a
+			// background sync racing with our explicit outbound/inbound calls.
+			AgentSyncDigest: a.agentSyncDigest(),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := peerHost.SendState(ctx, a.p2p.ID(), protocol.Compress(rawState)); err != nil {
+			t.Fatal(err)
+		}
+		waitFor(t, "rev79 learns peer revision", func() bool {
+			n, err := a.node(peerNodeID)
+			return err == nil && n.GetRevision() == rev
+		})
+	}
+
+	// Advertise pre-79 revision (78).
+	advertiseRevision(protocol.RevisionMetaPrompts - 1)
+
+	peerClock := crdt.NewClock(peerNodeID, true)
+	now := physNow() + 50
+	legacyAgentRaw, err := syncstate.MarshalAgent(agentspec.Agent{Command: []string{"legacybot"}, Args: []string{"--old"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyMCPRaw, err := syncstate.MarshalMCPServer(mcp.Server{Enabled: &on, Command: &mcp.Command{Path: "npx", Args: []string{"legacy"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacySkill := "---\nname: mako\ndescription: Skill from rev78\n---\n# From rev78\n"
+
+	// 1. Outbound syncAgentConfigOnce to a Revision-78 peer:
+	//    - A must omit MetaPrompts when sending to the rev-78 peer.
+	//    - A must merge agents, context_servers, and skills returned by the peer.
+	//    - A must ignore both tag-5 MetaPrompts and legacy tag-4 template bytes from the peer.
+	outReply := &protocol.AgentSyncState{
+		Agents: map[string]*protocol.BytesReg{
+			"legacybot": {Value: legacyAgentRaw, Clock: syncstate.FromHLC(peerClock.Now(now))},
+		},
+		ContextServers: map[string]*protocol.BytesReg{
+			"legacymcp": {Value: legacyMCPRaw, Clock: syncstate.FromHLC(peerClock.Now(now + 1))},
+		},
+		Skills: map[string]*protocol.BytesReg{
+			"mako": {Value: []byte(legacySkill), Clock: syncstate.FromHLC(peerClock.Now(now + 2))},
+		},
+		MetaPrompts: map[string]*protocol.BytesReg{
+			"outbound-blocked.md": {Value: []byte("---\ndescription: Blocked\n---\nShould not merge.\n"), Clock: syncstate.FromHLC(peerClock.Now(now + 3))},
+		},
+	}
+	outReply.ProtoReflect().SetUnknown(encodeLegacyTag4Template(t, "legacy-v1.md", &protocol.BytesReg{
+		Value: []byte("```js run\nreturn 'v1';\n```\n"),
+		Clock: syncstate.FromHLC(peerClock.Now(now + 4)),
+	}))
+	mu.Lock()
+	nextReply = outReply
+	capturedOut = nil
+	mu.Unlock()
+
+	if !a.syncAgentConfigOnce(peerNodeID) {
+		t.Fatal("outbound syncAgentConfigOnce to rev-78 peer failed")
+	}
+
+	mu.Lock()
+	sentOut := capturedOut
+	mu.Unlock()
+	if sentOut == nil {
+		t.Fatal("legacy peer did not receive outbound SyncAgentConfig")
+	}
+	if _, ok := sentOut.GetAgents()["rev79bot"]; !ok {
+		t.Fatalf("outbound Agents missing rev79bot: %+v", sentOut.GetAgents())
+	}
+	if _, ok := sentOut.GetContextServers()["rev79mcp"]; !ok {
+		t.Fatalf("outbound ContextServers missing rev79mcp: %+v", sentOut.GetContextServers())
+	}
+	if _, ok := sentOut.GetSkills()["mako"]; !ok {
+		t.Fatalf("outbound Skills missing mako: %+v", sentOut.GetSkills())
+	}
+	if len(sentOut.GetMetaPrompts()) != 0 {
+		t.Fatalf("outbound MetaPrompts pushed to rev-78 peer: %+v", sentOut.GetMetaPrompts())
+	}
+
+	fb := a.followed()
+	if _, ok := fb.agents["legacybot"]; !ok {
+		t.Fatalf("rev79 did not apply legacybot from outbound sync: %+v", fb.agents)
+	}
+	if _, ok := fb.servers["legacymcp"]; !ok {
+		t.Fatalf("rev79 did not apply legacymcp from outbound sync: %+v", fb.servers)
+	}
+	if skData, err := os.ReadFile(skillPathA); err != nil || string(skData) != legacySkill {
+		t.Fatalf("rev79 skill = %q, err=%v, want %q", string(skData), err, legacySkill)
+	}
+	if stA, _ := a.agentSync.snapshot(); stA.GetMetaPrompts()["outbound-blocked.md"] != nil || stA.GetMetaPrompts()["legacy-v1.md"] != nil {
+		t.Fatalf("rev79 merged MetaPrompts from rev-78 peer: %+v", stA.GetMetaPrompts())
+	}
+	if _, err := os.Stat(filepath.Join(a.metaPromptsDir(), "outbound-blocked.md")); !os.IsNotExist(err) {
+		t.Fatalf("outbound-blocked.md should not exist on disk, err=%v", err)
+	}
+
+	// 2. Inbound handleSyncAgentConfig from a Revision-78 peer:
+	//    - A must merge agents, context_servers, and skills sent by the peer.
+	//    - A must ignore incoming MetaPrompts and legacy tag-4 bytes.
+	//    - A must strip MetaPrompts from its reply.
+	inboundAgentRaw, err := syncstate.MarshalAgent(agentspec.Agent{Command: []string{"inboundbot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboundMCPRaw, err := syncstate.MarshalMCPServer(mcp.Server{Enabled: &on, Command: &mcp.Command{Path: "npx", Args: []string{"inbound"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inboundSkill := "---\nname: mako\ndescription: Inbound skill from rev78\n---\n# Inbound rev78\n"
+	inboundReq := &protocol.AgentSyncState{
+		Agents: map[string]*protocol.BytesReg{
+			"inboundbot": {Value: inboundAgentRaw, Clock: syncstate.FromHLC(peerClock.Now(now + 10))},
+		},
+		ContextServers: map[string]*protocol.BytesReg{
+			"inboundmcp": {Value: inboundMCPRaw, Clock: syncstate.FromHLC(peerClock.Now(now + 11))},
+		},
+		Skills: map[string]*protocol.BytesReg{
+			"mako": {Value: []byte(inboundSkill), Clock: syncstate.FromHLC(peerClock.Now(now + 12))},
+		},
+		MetaPrompts: map[string]*protocol.BytesReg{
+			"inbound-blocked.md": {Value: []byte("---\ndescription: Blocked inbound\n---\nNo.\n"), Clock: syncstate.FromHLC(peerClock.Now(now + 13))},
+		},
+	}
+	inboundReq.ProtoReflect().SetUnknown(encodeLegacyTag4Template(t, "legacy-inbound-v1.md", &protocol.BytesReg{
+		Value: []byte("legacy inbound v1"),
+		Clock: syncstate.FromHLC(peerClock.Now(now + 14)),
+	}))
+
+	callInbound := func(state *protocol.AgentSyncState) *protocol.AgentSyncState {
+		t.Helper()
+		s, err := peerHost.Open(ctx, a.peerID(), a.p2p.Addrs())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		stream := transport.NewPeerStream(s)
+		if err := stream.Hail(&protocol.Hello{Name: "legacy", Version: "0.0.0"}); err != nil {
+			t.Fatal(err)
+		}
+		reply, err := transport.Ask[*protocol.AgentSyncState](ctx, stream, protocol.TypeSyncAgentConfig, &protocol.SyncAgentConfig{State: state})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+
+	inReply := callInbound(inboundReq)
+	if _, ok := inReply.GetAgents()["rev79bot"]; !ok {
+		t.Fatalf("inbound reply missing rev79bot: %+v", inReply.GetAgents())
+	}
+	if _, ok := inReply.GetAgents()["inboundbot"]; !ok {
+		t.Fatalf("inbound reply missing inboundbot: %+v", inReply.GetAgents())
+	}
+	if _, ok := inReply.GetContextServers()["inboundmcp"]; !ok {
+		t.Fatalf("inbound reply missing inboundmcp: %+v", inReply.GetContextServers())
+	}
+	if len(inReply.GetMetaPrompts()) != 0 {
+		t.Fatalf("inbound reply leaked MetaPrompts to rev-78 peer: %+v", inReply.GetMetaPrompts())
+	}
+
+	fb = a.followed()
+	if _, ok := fb.agents["inboundbot"]; !ok {
+		t.Fatalf("rev79 did not apply inboundbot: %+v", fb.agents)
+	}
+	if _, ok := fb.servers["inboundmcp"]; !ok {
+		t.Fatalf("rev79 did not apply inboundmcp: %+v", fb.servers)
+	}
+	if skData, err := os.ReadFile(skillPathA); err != nil || string(skData) != inboundSkill {
+		t.Fatalf("rev79 skill after inbound = %q, err=%v, want %q", string(skData), err, inboundSkill)
+	}
+	if stA, _ := a.agentSync.snapshot(); stA.GetMetaPrompts()["inbound-blocked.md"] != nil || stA.GetMetaPrompts()["legacy-inbound-v1.md"] != nil {
+		t.Fatalf("rev79 merged inbound MetaPrompts from rev-78 peer: %+v", stA.GetMetaPrompts())
+	}
+	if _, err := os.Stat(filepath.Join(a.metaPromptsDir(), "inbound-blocked.md")); !os.IsNotExist(err) {
+		t.Fatalf("inbound-blocked.md should not exist on disk, err=%v", err)
+	}
+
+	// 3. Upgrade peer to RevisionMetaPrompts (79): MetaPrompts now sync cleanly
+	//    in both inbound and outbound exchanges.
+	advertiseRevision(protocol.RevisionMetaPrompts)
+
+	v2PeerMP := "---\ndescription: Peer v2\n---\nSynced at rev 79.\n"
+	v2Reply := callInbound(&protocol.AgentSyncState{
+		MetaPrompts: map[string]*protocol.BytesReg{
+			"peer-v2.md": {Value: []byte(v2PeerMP), Clock: syncstate.FromHLC(peerClock.Now(now + 20))},
+		},
+	})
+	if reg := v2Reply.GetMetaPrompts()["rev79-mp.md"]; reg == nil || string(reg.GetValue()) != mpA {
+		t.Fatalf("rev-79 inbound reply missing rev79-mp.md: %+v", v2Reply.GetMetaPrompts())
+	}
+	if got, err := os.ReadFile(filepath.Join(a.metaPromptsDir(), "peer-v2.md")); err != nil || string(got) != v2PeerMP {
+		t.Fatalf("peer-v2.md = %q, err=%v, want %q", string(got), err, v2PeerMP)
+	}
+
+	mu.Lock()
+	nextReply = &protocol.AgentSyncState{}
+	capturedOut = nil
+	mu.Unlock()
+	if !a.syncAgentConfigOnce(peerNodeID) {
+		t.Fatal("outbound syncAgentConfigOnce to rev-79 peer failed")
+	}
+	mu.Lock()
+	sentV2Out := capturedOut
+	mu.Unlock()
+	if sentV2Out.GetMetaPrompts()["rev79-mp.md"] == nil || sentV2Out.GetMetaPrompts()["peer-v2.md"] == nil {
+		t.Fatalf("rev-79 outbound sync missing MetaPrompts: %+v", sentV2Out.GetMetaPrompts())
+	}
+}
+
+type capturingLogHandler struct {
+	mu      sync.Mutex
+	records []slog.Record
+}
+
+func (h *capturingLogHandler) Enabled(context.Context, slog.Level) bool { return true }
+func (h *capturingLogHandler) Handle(_ context.Context, r slog.Record) error {
+	h.mu.Lock()
+	h.records = append(h.records, r.Clone())
+	h.mu.Unlock()
+	return nil
+}
+func (h *capturingLogHandler) WithAttrs([]slog.Attr) slog.Handler { return h }
+func (h *capturingLogHandler) WithGroup(string) slog.Handler      { return h }
+
+// TestAgentConfigSyncLoadPurgesLegacyTag4 verifies that loading an agent-sync.pb
+// containing legacy tag-4 ("templates") wire bytes ignores and purges tag 4
+// from disk, does not skew DigestAgentConfig, does not populate MetaPrompts,
+// and does not emit rejected meta prompt warnings during apply.
+func TestAgentConfigSyncLoadPurgesLegacyTag4(t *testing.T) {
+	logs := &capturingLogHandler{}
+	cfg := config.Default()
+	cfg.Name = "legacy-load"
+	d := New(cfg, slog.New(logs))
+	d.dir = t.TempDir()
+
+	clk := syncstate.FromHLC(crdt.NewClock("old-node", true).Now(physNow()))
+	savedAgentRaw, err := syncstate.MarshalAgent(agentspec.Agent{Command: []string{"savedbot"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanState := &protocol.AgentSyncState{
+		Agents: map[string]*protocol.BytesReg{
+			"savedbot": {Value: savedAgentRaw, Clock: clk},
+		},
+	}
+	cleanBytes, err := proto.Marshal(cleanState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyTag4 := encodeLegacyTag4Template(t, "old-v1.md", &protocol.BytesReg{
+		Value: []byte("```js run\nreturn 'unmigratable';\n```\nBody\n"),
+		Clock: clk,
+	})
+	pbPath := filepath.Join(d.dir, "agent-sync.pb")
+	if err := os.WriteFile(pbPath, append(cleanBytes, legacyTag4...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	d.agentSync.load(d.dir, cfg.NodeID)
+
+	st, dig := d.agentSync.snapshot()
+	if st.GetAgents()["savedbot"] == nil {
+		t.Fatalf("savedbot missing after load: %+v", st.GetAgents())
+	}
+	if len(st.GetMetaPrompts()) != 0 {
+		t.Fatalf("legacy tag-4 populated MetaPrompts: %+v", st.GetMetaPrompts())
+	}
+	if len(st.ProtoReflect().GetUnknown()) != 0 {
+		t.Fatalf("unknown fields not cleared after load: %x", st.ProtoReflect().GetUnknown())
+	}
+	wantDig := syncstate.DigestAgentConfig(cleanState)
+	if !bytes.Equal(dig, wantDig) {
+		t.Fatalf("digest = %x, want clean digest %x", dig, wantDig)
+	}
+
+	// Verify agent-sync.pb on disk was rewritten without legacy tag-4 bytes.
+	diskData, err := os.ReadFile(pbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reloaded protocol.AgentSyncState
+	if err := proto.Unmarshal(diskData, &reloaded); err != nil {
+		t.Fatal(err)
+	}
+	if len(reloaded.ProtoReflect().GetUnknown()) != 0 {
+		t.Fatalf("legacy tag-4 bytes still present on disk: %x", reloaded.ProtoReflect().GetUnknown())
+	}
+	if reloaded.GetAgents()["savedbot"] == nil {
+		t.Fatalf("savedbot lost from rewritten agent-sync.pb: %+v", reloaded.GetAgents())
+	}
+
+	// Apply synced config and ensure no rejected meta prompt warnings are logged.
+	d.applyAgentConfigSync()
+	if _, ok := d.followed().agents["savedbot"]; !ok {
+		t.Fatalf("savedbot not applied after load: %+v", d.followed().agents)
+	}
+	if _, err := os.Stat(filepath.Join(d.metaPromptsDir(), "old-v1.md")); !os.IsNotExist(err) {
+		t.Fatalf("legacy old-v1.md should not be written to meta-prompts, err=%v", err)
+	}
+	logs.mu.Lock()
+	defer logs.mu.Unlock()
+	for _, r := range logs.records {
+		if strings.Contains(r.Message, "synced meta prompt rejected") {
+			t.Fatalf("unexpected rejected meta prompt log after loading legacy tag-4: %q", r.Message)
+		}
 	}
 }

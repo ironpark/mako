@@ -51,12 +51,12 @@ func templatePreview(m *model, p func() *ggui.Probe, sig, call string, do func(f
 		}
 		return false
 	}
-	asks := func() bool { return ggui.Peek(m.approvalOfSession(id)).GetKind() == protocol.ToolTemplate }
+	asks := func() bool { return ggui.Peek(m.approvalOfSession(id)).GetKind() == protocol.ToolMetaPrompt }
 	draft := func(text string) previewStep {
 		return do(func() { m.setComposerDraft(id, text); m.readTemplates(m.chatState(id), true) })
 	}
 	saved := func() bool {
-		dir, _ := config.TemplatesDir()
+		dir, _ := config.MetaPromptsDir()
 		entries, _ := os.ReadDir(dir)
 		return ggui.Peek(m.approvalOfSession(id)) == nil && len(entries) > 0
 	}

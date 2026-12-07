@@ -386,6 +386,142 @@ func (x *SettingsChanged) GetKey() string {
 	return ""
 }
 
+type MetaPromptCompleted struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Scope         string                 `protobuf:"bytes,2,opt,name=scope,proto3" json:"scope,omitempty"`
+	Mode          string                 `protobuf:"bytes,3,opt,name=mode,proto3" json:"mode,omitempty"`
+	DurationMs    uint32                 `protobuf:"varint,4,opt,name=duration_ms,json=durationMs,proto3" json:"duration_ms,omitempty"`
+	SpawnedCount  uint32                 `protobuf:"varint,5,opt,name=spawned_count,json=spawnedCount,proto3" json:"spawned_count,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetaPromptCompleted) Reset() {
+	*x = MetaPromptCompleted{}
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetaPromptCompleted) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetaPromptCompleted) ProtoMessage() {}
+
+func (x *MetaPromptCompleted) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetaPromptCompleted.ProtoReflect.Descriptor instead.
+func (*MetaPromptCompleted) Descriptor() ([]byte, []int) {
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *MetaPromptCompleted) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MetaPromptCompleted) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *MetaPromptCompleted) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *MetaPromptCompleted) GetDurationMs() uint32 {
+	if x != nil {
+		return x.DurationMs
+	}
+	return 0
+}
+
+func (x *MetaPromptCompleted) GetSpawnedCount() uint32 {
+	if x != nil {
+		return x.SpawnedCount
+	}
+	return 0
+}
+
+type MetaPromptFailed struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Scope         string                 `protobuf:"bytes,2,opt,name=scope,proto3" json:"scope,omitempty"`
+	Error         string                 `protobuf:"bytes,3,opt,name=error,proto3" json:"error,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MetaPromptFailed) Reset() {
+	*x = MetaPromptFailed{}
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MetaPromptFailed) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MetaPromptFailed) ProtoMessage() {}
+
+func (x *MetaPromptFailed) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MetaPromptFailed.ProtoReflect.Descriptor instead.
+func (*MetaPromptFailed) Descriptor() ([]byte, []int) {
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *MetaPromptFailed) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *MetaPromptFailed) GetScope() string {
+	if x != nil {
+		return x.Scope
+	}
+	return ""
+}
+
+func (x *MetaPromptFailed) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
 // The selected payload arm identifies the topic. resync asks the consumer to
 // refresh its snapshot after loss or watcher recovery.
 type PluginEvent struct {
@@ -414,6 +550,8 @@ type PluginEvent struct {
 	//	*PluginEvent_GitChanged
 	//	*PluginEvent_DbSynced
 	//	*PluginEvent_SettingsChanged
+	//	*PluginEvent_MetaCompleted
+	//	*PluginEvent_MetaFailed
 	Payload       isPluginEvent_Payload `protobuf_oneof:"payload"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -421,7 +559,7 @@ type PluginEvent struct {
 
 func (x *PluginEvent) Reset() {
 	*x = PluginEvent{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[7]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -433,7 +571,7 @@ func (x *PluginEvent) String() string {
 func (*PluginEvent) ProtoMessage() {}
 
 func (x *PluginEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[7]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -446,7 +584,7 @@ func (x *PluginEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginEvent.ProtoReflect.Descriptor instead.
 func (*PluginEvent) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{7}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PluginEvent) GetId() string {
@@ -636,6 +774,24 @@ func (x *PluginEvent) GetSettingsChanged() *SettingsChanged {
 	return nil
 }
 
+func (x *PluginEvent) GetMetaCompleted() *MetaPromptCompleted {
+	if x != nil {
+		if x, ok := x.Payload.(*PluginEvent_MetaCompleted); ok {
+			return x.MetaCompleted
+		}
+	}
+	return nil
+}
+
+func (x *PluginEvent) GetMetaFailed() *MetaPromptFailed {
+	if x != nil {
+		if x, ok := x.Payload.(*PluginEvent_MetaFailed); ok {
+			return x.MetaFailed
+		}
+	}
+	return nil
+}
+
 type isPluginEvent_Payload interface {
 	isPluginEvent_Payload()
 }
@@ -692,6 +848,14 @@ type PluginEvent_SettingsChanged struct {
 	SettingsChanged *SettingsChanged `protobuf:"bytes,22,opt,name=settings_changed,json=settingsChanged,proto3,oneof"`
 }
 
+type PluginEvent_MetaCompleted struct {
+	MetaCompleted *MetaPromptCompleted `protobuf:"bytes,23,opt,name=meta_completed,json=metaCompleted,proto3,oneof"`
+}
+
+type PluginEvent_MetaFailed struct {
+	MetaFailed *MetaPromptFailed `protobuf:"bytes,24,opt,name=meta_failed,json=metaFailed,proto3,oneof"`
+}
+
 func (*PluginEvent_JobStarted) isPluginEvent_Payload() {}
 
 func (*PluginEvent_JobCompleted) isPluginEvent_Payload() {}
@@ -718,6 +882,10 @@ func (*PluginEvent_DbSynced) isPluginEvent_Payload() {}
 
 func (*PluginEvent_SettingsChanged) isPluginEvent_Payload() {}
 
+func (*PluginEvent_MetaCompleted) isPluginEvent_Payload() {}
+
+func (*PluginEvent_MetaFailed) isPluginEvent_Payload() {}
+
 type Subscription struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	Id            string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
@@ -732,7 +900,7 @@ type Subscription struct {
 
 func (x *Subscription) Reset() {
 	*x = Subscription{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[8]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -744,7 +912,7 @@ func (x *Subscription) String() string {
 func (*Subscription) ProtoMessage() {}
 
 func (x *Subscription) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[8]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -757,7 +925,7 @@ func (x *Subscription) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Subscription.ProtoReflect.Descriptor instead.
 func (*Subscription) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{8}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Subscription) GetId() string {
@@ -813,7 +981,7 @@ type EnableSubscriptionRequest struct {
 
 func (x *EnableSubscriptionRequest) Reset() {
 	*x = EnableSubscriptionRequest{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[9]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -825,7 +993,7 @@ func (x *EnableSubscriptionRequest) String() string {
 func (*EnableSubscriptionRequest) ProtoMessage() {}
 
 func (x *EnableSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[9]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -838,7 +1006,7 @@ func (x *EnableSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnableSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*EnableSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{9}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *EnableSubscriptionRequest) GetId() string {
@@ -864,7 +1032,7 @@ type EnableSubscriptionResponse struct {
 
 func (x *EnableSubscriptionResponse) Reset() {
 	*x = EnableSubscriptionResponse{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[10]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -876,7 +1044,7 @@ func (x *EnableSubscriptionResponse) String() string {
 func (*EnableSubscriptionResponse) ProtoMessage() {}
 
 func (x *EnableSubscriptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[10]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -889,7 +1057,7 @@ func (x *EnableSubscriptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EnableSubscriptionResponse.ProtoReflect.Descriptor instead.
 func (*EnableSubscriptionResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{10}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *EnableSubscriptionResponse) GetSubscription() *Subscription {
@@ -908,7 +1076,7 @@ type DisableSubscriptionRequest struct {
 
 func (x *DisableSubscriptionRequest) Reset() {
 	*x = DisableSubscriptionRequest{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[11]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -920,7 +1088,7 @@ func (x *DisableSubscriptionRequest) String() string {
 func (*DisableSubscriptionRequest) ProtoMessage() {}
 
 func (x *DisableSubscriptionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[11]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -933,7 +1101,7 @@ func (x *DisableSubscriptionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableSubscriptionRequest.ProtoReflect.Descriptor instead.
 func (*DisableSubscriptionRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{11}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *DisableSubscriptionRequest) GetId() string {
@@ -952,7 +1120,7 @@ type DisableSubscriptionResponse struct {
 
 func (x *DisableSubscriptionResponse) Reset() {
 	*x = DisableSubscriptionResponse{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[12]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -964,7 +1132,7 @@ func (x *DisableSubscriptionResponse) String() string {
 func (*DisableSubscriptionResponse) ProtoMessage() {}
 
 func (x *DisableSubscriptionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[12]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -977,7 +1145,7 @@ func (x *DisableSubscriptionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DisableSubscriptionResponse.ProtoReflect.Descriptor instead.
 func (*DisableSubscriptionResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{12}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *DisableSubscriptionResponse) GetSubscription() *Subscription {
@@ -995,7 +1163,7 @@ type ListSubscriptionsRequest struct {
 
 func (x *ListSubscriptionsRequest) Reset() {
 	*x = ListSubscriptionsRequest{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[13]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1007,7 +1175,7 @@ func (x *ListSubscriptionsRequest) String() string {
 func (*ListSubscriptionsRequest) ProtoMessage() {}
 
 func (x *ListSubscriptionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[13]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1020,7 +1188,7 @@ func (x *ListSubscriptionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSubscriptionsRequest.ProtoReflect.Descriptor instead.
 func (*ListSubscriptionsRequest) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{13}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{15}
 }
 
 type ListSubscriptionsResponse struct {
@@ -1032,7 +1200,7 @@ type ListSubscriptionsResponse struct {
 
 func (x *ListSubscriptionsResponse) Reset() {
 	*x = ListSubscriptionsResponse{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[14]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1044,7 +1212,7 @@ func (x *ListSubscriptionsResponse) String() string {
 func (*ListSubscriptionsResponse) ProtoMessage() {}
 
 func (x *ListSubscriptionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[14]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1057,7 +1225,7 @@ func (x *ListSubscriptionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListSubscriptionsResponse.ProtoReflect.Descriptor instead.
 func (*ListSubscriptionsResponse) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{14}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListSubscriptionsResponse) GetSubscriptions() []*Subscription {
@@ -1079,7 +1247,7 @@ type BlockSubscription struct {
 
 func (x *BlockSubscription) Reset() {
 	*x = BlockSubscription{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[15]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1091,7 +1259,7 @@ func (x *BlockSubscription) String() string {
 func (*BlockSubscription) ProtoMessage() {}
 
 func (x *BlockSubscription) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[15]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1104,7 +1272,7 @@ func (x *BlockSubscription) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlockSubscription.ProtoReflect.Descriptor instead.
 func (*BlockSubscription) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{15}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *BlockSubscription) GetTopic() string {
@@ -1146,7 +1314,7 @@ type BlockInstance struct {
 
 func (x *BlockInstance) Reset() {
 	*x = BlockInstance{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[16]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1158,7 +1326,7 @@ func (x *BlockInstance) String() string {
 func (*BlockInstance) ProtoMessage() {}
 
 func (x *BlockInstance) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[16]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1171,7 +1339,7 @@ func (x *BlockInstance) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BlockInstance.ProtoReflect.Descriptor instead.
 func (*BlockInstance) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{16}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *BlockInstance) GetBlockId() string {
@@ -1213,7 +1381,7 @@ type ScopeContext struct {
 
 func (x *ScopeContext) Reset() {
 	*x = ScopeContext{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[17]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1225,7 +1393,7 @@ func (x *ScopeContext) String() string {
 func (*ScopeContext) ProtoMessage() {}
 
 func (x *ScopeContext) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[17]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1238,7 +1406,7 @@ func (x *ScopeContext) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ScopeContext.ProtoReflect.Descriptor instead.
 func (*ScopeContext) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{17}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *ScopeContext) GetScope() string {
@@ -1318,7 +1486,7 @@ type EffectsEnvelope struct {
 
 func (x *EffectsEnvelope) Reset() {
 	*x = EffectsEnvelope{}
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[18]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1330,7 +1498,7 @@ func (x *EffectsEnvelope) String() string {
 func (*EffectsEnvelope) ProtoMessage() {}
 
 func (x *EffectsEnvelope) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_plugin_v2_events_proto_msgTypes[18]
+	mi := &file_mako_plugin_v2_events_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1343,7 +1511,7 @@ func (x *EffectsEnvelope) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use EffectsEnvelope.ProtoReflect.Descriptor instead.
 func (*EffectsEnvelope) Descriptor() ([]byte, []int) {
-	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{18}
+	return file_mako_plugin_v2_events_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *EffectsEnvelope) GetOutput() []byte {
@@ -1411,7 +1579,18 @@ const file_mako_plugin_v2_events_proto_rawDesc = "" +
 	"\x06tables\x18\x01 \x03(\tR\x06tables\x12\x12\n" +
 	"\x04rows\x18\x02 \x01(\rR\x04rows\"#\n" +
 	"\x0fSettingsChanged\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\"\xaa\x0f\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\"\x99\x01\n" +
+	"\x13MetaPromptCompleted\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x12\n" +
+	"\x04mode\x18\x03 \x01(\tR\x04mode\x12\x1f\n" +
+	"\vduration_ms\x18\x04 \x01(\rR\n" +
+	"durationMs\x12#\n" +
+	"\rspawned_count\x18\x05 \x01(\rR\fspawnedCount\"R\n" +
+	"\x10MetaPromptFailed\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
+	"\x05scope\x18\x02 \x01(\tR\x05scope\x12\x14\n" +
+	"\x05error\x18\x03 \x01(\tR\x05error\"\xa0\x11\n" +
 	"\vPluginEvent\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12'\n" +
 	"\x0fsubscription_id\x18\x02 \x01(\tR\x0esubscriptionId\x12\x14\n" +
@@ -1439,7 +1618,10 @@ const file_mako_plugin_v2_events_proto_rawDesc = "" +
 	"\vgit_changed\x18\x14 \x01(\v2\x1a.mako.plugin.v2.GitChangedB3\xa2\xb2\x19\vgit.changed\xaa\xb2\x19\bgit:read\xb0\xb2\x19\x02\xb8\xb2\x19\x01²\x19\x04pathʲ\x19\x04pathH\x00R\n" +
 	"gitChanged\x12k\n" +
 	"\tdb_synced\x18\x15 \x01(\v2\x18.mako.plugin.v2.DbSyncedB2\xa2\xb2\x19\tdb.synced\xaa\xb2\x19\adb:sync\xb0\xb2\x19\x02\xb8\xb2\x19\x01²\x19\x05scopeʲ\x19\x05scopeH\x00R\bdbSynced\x12\x90\x01\n" +
-	"\x10settings_changed\x18\x16 \x01(\v2\x1f.mako.plugin.v2.SettingsChangedBB\xa2\xb2\x19\x10settings.changed\xaa\xb2\x19\x04none\xb0\xb2\x19\x02\xb8\xb2\x19\x01²\x19\x05scopeʲ\x19\x11scope,payload.keyH\x00R\x0fsettingsChangedB\t\n" +
+	"\x10settings_changed\x18\x16 \x01(\v2\x1f.mako.plugin.v2.SettingsChangedBB\xa2\xb2\x19\x10settings.changed\xaa\xb2\x19\x04none\xb0\xb2\x19\x02\xb8\xb2\x19\x01²\x19\x05scopeʲ\x19\x11scope,payload.keyH\x00R\x0fsettingsChanged\x12\x7f\n" +
+	"\x0emeta_completed\x18\x17 \x01(\v2#.mako.plugin.v2.MetaPromptCompletedB1\xa2\xb2\x19\x0emeta.completed\xaa\xb2\x19\x04none\xb0\xb2\x19\x01\xb8\xb2\x19\x01²\x19\asessionʲ\x19\x00H\x00R\rmetaCompleted\x12s\n" +
+	"\vmeta_failed\x18\x18 \x01(\v2 .mako.plugin.v2.MetaPromptFailedB.\xa2\xb2\x19\vmeta.failed\xaa\xb2\x19\x04none\xb0\xb2\x19\x01\xb8\xb2\x19\x01²\x19\asessionʲ\x19\x00H\x00R\n" +
+	"metaFailedB\t\n" +
 	"\apayload\"\xb5\x01\n" +
 	"\fSubscription\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x16\n" +
@@ -1512,7 +1694,7 @@ func file_mako_plugin_v2_events_proto_rawDescGZIP() []byte {
 	return file_mako_plugin_v2_events_proto_rawDescData
 }
 
-var file_mako_plugin_v2_events_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_mako_plugin_v2_events_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_mako_plugin_v2_events_proto_goTypes = []any{
 	(*EventFilter)(nil),                 // 0: mako.plugin.v2.EventFilter
 	(*SessionStatusChange)(nil),         // 1: mako.plugin.v2.SessionStatusChange
@@ -1521,62 +1703,66 @@ var file_mako_plugin_v2_events_proto_goTypes = []any{
 	(*GitChanged)(nil),                  // 4: mako.plugin.v2.GitChanged
 	(*DbSynced)(nil),                    // 5: mako.plugin.v2.DbSynced
 	(*SettingsChanged)(nil),             // 6: mako.plugin.v2.SettingsChanged
-	(*PluginEvent)(nil),                 // 7: mako.plugin.v2.PluginEvent
-	(*Subscription)(nil),                // 8: mako.plugin.v2.Subscription
-	(*EnableSubscriptionRequest)(nil),   // 9: mako.plugin.v2.EnableSubscriptionRequest
-	(*EnableSubscriptionResponse)(nil),  // 10: mako.plugin.v2.EnableSubscriptionResponse
-	(*DisableSubscriptionRequest)(nil),  // 11: mako.plugin.v2.DisableSubscriptionRequest
-	(*DisableSubscriptionResponse)(nil), // 12: mako.plugin.v2.DisableSubscriptionResponse
-	(*ListSubscriptionsRequest)(nil),    // 13: mako.plugin.v2.ListSubscriptionsRequest
-	(*ListSubscriptionsResponse)(nil),   // 14: mako.plugin.v2.ListSubscriptionsResponse
-	(*BlockSubscription)(nil),           // 15: mako.plugin.v2.BlockSubscription
-	(*BlockInstance)(nil),               // 16: mako.plugin.v2.BlockInstance
-	(*ScopeContext)(nil),                // 17: mako.plugin.v2.ScopeContext
-	(*EffectsEnvelope)(nil),             // 18: mako.plugin.v2.EffectsEnvelope
-	(SessionStatus)(0),                  // 19: mako.plugin.v2.SessionStatus
-	(*EventOrigin)(nil),                 // 20: mako.plugin.v2.EventOrigin
-	(*Job)(nil),                         // 21: mako.plugin.v2.Job
-	(*Session)(nil),                     // 22: mako.plugin.v2.Session
-	(*AgentMessage)(nil),                // 23: mako.plugin.v2.AgentMessage
-	(*WriteRequest)(nil),                // 24: mako.plugin.v2.WriteRequest
+	(*MetaPromptCompleted)(nil),         // 7: mako.plugin.v2.MetaPromptCompleted
+	(*MetaPromptFailed)(nil),            // 8: mako.plugin.v2.MetaPromptFailed
+	(*PluginEvent)(nil),                 // 9: mako.plugin.v2.PluginEvent
+	(*Subscription)(nil),                // 10: mako.plugin.v2.Subscription
+	(*EnableSubscriptionRequest)(nil),   // 11: mako.plugin.v2.EnableSubscriptionRequest
+	(*EnableSubscriptionResponse)(nil),  // 12: mako.plugin.v2.EnableSubscriptionResponse
+	(*DisableSubscriptionRequest)(nil),  // 13: mako.plugin.v2.DisableSubscriptionRequest
+	(*DisableSubscriptionResponse)(nil), // 14: mako.plugin.v2.DisableSubscriptionResponse
+	(*ListSubscriptionsRequest)(nil),    // 15: mako.plugin.v2.ListSubscriptionsRequest
+	(*ListSubscriptionsResponse)(nil),   // 16: mako.plugin.v2.ListSubscriptionsResponse
+	(*BlockSubscription)(nil),           // 17: mako.plugin.v2.BlockSubscription
+	(*BlockInstance)(nil),               // 18: mako.plugin.v2.BlockInstance
+	(*ScopeContext)(nil),                // 19: mako.plugin.v2.ScopeContext
+	(*EffectsEnvelope)(nil),             // 20: mako.plugin.v2.EffectsEnvelope
+	(SessionStatus)(0),                  // 21: mako.plugin.v2.SessionStatus
+	(*EventOrigin)(nil),                 // 22: mako.plugin.v2.EventOrigin
+	(*Job)(nil),                         // 23: mako.plugin.v2.Job
+	(*Session)(nil),                     // 24: mako.plugin.v2.Session
+	(*AgentMessage)(nil),                // 25: mako.plugin.v2.AgentMessage
+	(*WriteRequest)(nil),                // 26: mako.plugin.v2.WriteRequest
 }
 var file_mako_plugin_v2_events_proto_depIdxs = []int32{
-	19, // 0: mako.plugin.v2.SessionStatusChange.status:type_name -> mako.plugin.v2.SessionStatus
-	19, // 1: mako.plugin.v2.SessionStatusChange.previous_status:type_name -> mako.plugin.v2.SessionStatus
-	20, // 2: mako.plugin.v2.PluginEvent.origin:type_name -> mako.plugin.v2.EventOrigin
-	21, // 3: mako.plugin.v2.PluginEvent.job_started:type_name -> mako.plugin.v2.Job
-	21, // 4: mako.plugin.v2.PluginEvent.job_completed:type_name -> mako.plugin.v2.Job
-	21, // 5: mako.plugin.v2.PluginEvent.job_failed:type_name -> mako.plugin.v2.Job
-	22, // 6: mako.plugin.v2.PluginEvent.session_started:type_name -> mako.plugin.v2.Session
-	22, // 7: mako.plugin.v2.PluginEvent.session_ended:type_name -> mako.plugin.v2.Session
-	22, // 8: mako.plugin.v2.PluginEvent.session_slept:type_name -> mako.plugin.v2.Session
+	21, // 0: mako.plugin.v2.SessionStatusChange.status:type_name -> mako.plugin.v2.SessionStatus
+	21, // 1: mako.plugin.v2.SessionStatusChange.previous_status:type_name -> mako.plugin.v2.SessionStatus
+	22, // 2: mako.plugin.v2.PluginEvent.origin:type_name -> mako.plugin.v2.EventOrigin
+	23, // 3: mako.plugin.v2.PluginEvent.job_started:type_name -> mako.plugin.v2.Job
+	23, // 4: mako.plugin.v2.PluginEvent.job_completed:type_name -> mako.plugin.v2.Job
+	23, // 5: mako.plugin.v2.PluginEvent.job_failed:type_name -> mako.plugin.v2.Job
+	24, // 6: mako.plugin.v2.PluginEvent.session_started:type_name -> mako.plugin.v2.Session
+	24, // 7: mako.plugin.v2.PluginEvent.session_ended:type_name -> mako.plugin.v2.Session
+	24, // 8: mako.plugin.v2.PluginEvent.session_slept:type_name -> mako.plugin.v2.Session
 	1,  // 9: mako.plugin.v2.PluginEvent.session_status:type_name -> mako.plugin.v2.SessionStatusChange
 	2,  // 10: mako.plugin.v2.PluginEvent.session_turn_completed:type_name -> mako.plugin.v2.TurnCompleted
 	3,  // 11: mako.plugin.v2.PluginEvent.session_approval_requested:type_name -> mako.plugin.v2.ApprovalRequested
-	23, // 12: mako.plugin.v2.PluginEvent.session_message:type_name -> mako.plugin.v2.AgentMessage
+	25, // 12: mako.plugin.v2.PluginEvent.session_message:type_name -> mako.plugin.v2.AgentMessage
 	4,  // 13: mako.plugin.v2.PluginEvent.git_changed:type_name -> mako.plugin.v2.GitChanged
 	5,  // 14: mako.plugin.v2.PluginEvent.db_synced:type_name -> mako.plugin.v2.DbSynced
 	6,  // 15: mako.plugin.v2.PluginEvent.settings_changed:type_name -> mako.plugin.v2.SettingsChanged
-	0,  // 16: mako.plugin.v2.Subscription.filter:type_name -> mako.plugin.v2.EventFilter
-	0,  // 17: mako.plugin.v2.EnableSubscriptionRequest.filter:type_name -> mako.plugin.v2.EventFilter
-	8,  // 18: mako.plugin.v2.EnableSubscriptionResponse.subscription:type_name -> mako.plugin.v2.Subscription
-	8,  // 19: mako.plugin.v2.DisableSubscriptionResponse.subscription:type_name -> mako.plugin.v2.Subscription
-	8,  // 20: mako.plugin.v2.ListSubscriptionsResponse.subscriptions:type_name -> mako.plugin.v2.Subscription
-	0,  // 21: mako.plugin.v2.BlockSubscription.filter:type_name -> mako.plugin.v2.EventFilter
-	16, // 22: mako.plugin.v2.EffectsEnvelope.reloads:type_name -> mako.plugin.v2.BlockInstance
-	15, // 23: mako.plugin.v2.EffectsEnvelope.subscribes:type_name -> mako.plugin.v2.BlockSubscription
-	24, // 24: mako.plugin.v2.EffectsEnvelope.logs:type_name -> mako.plugin.v2.WriteRequest
-	9,  // 25: mako.plugin.v2.EventsService.EnableSubscription:input_type -> mako.plugin.v2.EnableSubscriptionRequest
-	11, // 26: mako.plugin.v2.EventsService.DisableSubscription:input_type -> mako.plugin.v2.DisableSubscriptionRequest
-	13, // 27: mako.plugin.v2.EventsService.ListSubscriptions:input_type -> mako.plugin.v2.ListSubscriptionsRequest
-	10, // 28: mako.plugin.v2.EventsService.EnableSubscription:output_type -> mako.plugin.v2.EnableSubscriptionResponse
-	12, // 29: mako.plugin.v2.EventsService.DisableSubscription:output_type -> mako.plugin.v2.DisableSubscriptionResponse
-	14, // 30: mako.plugin.v2.EventsService.ListSubscriptions:output_type -> mako.plugin.v2.ListSubscriptionsResponse
-	28, // [28:31] is the sub-list for method output_type
-	25, // [25:28] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	7,  // 16: mako.plugin.v2.PluginEvent.meta_completed:type_name -> mako.plugin.v2.MetaPromptCompleted
+	8,  // 17: mako.plugin.v2.PluginEvent.meta_failed:type_name -> mako.plugin.v2.MetaPromptFailed
+	0,  // 18: mako.plugin.v2.Subscription.filter:type_name -> mako.plugin.v2.EventFilter
+	0,  // 19: mako.plugin.v2.EnableSubscriptionRequest.filter:type_name -> mako.plugin.v2.EventFilter
+	10, // 20: mako.plugin.v2.EnableSubscriptionResponse.subscription:type_name -> mako.plugin.v2.Subscription
+	10, // 21: mako.plugin.v2.DisableSubscriptionResponse.subscription:type_name -> mako.plugin.v2.Subscription
+	10, // 22: mako.plugin.v2.ListSubscriptionsResponse.subscriptions:type_name -> mako.plugin.v2.Subscription
+	0,  // 23: mako.plugin.v2.BlockSubscription.filter:type_name -> mako.plugin.v2.EventFilter
+	18, // 24: mako.plugin.v2.EffectsEnvelope.reloads:type_name -> mako.plugin.v2.BlockInstance
+	17, // 25: mako.plugin.v2.EffectsEnvelope.subscribes:type_name -> mako.plugin.v2.BlockSubscription
+	26, // 26: mako.plugin.v2.EffectsEnvelope.logs:type_name -> mako.plugin.v2.WriteRequest
+	11, // 27: mako.plugin.v2.EventsService.EnableSubscription:input_type -> mako.plugin.v2.EnableSubscriptionRequest
+	13, // 28: mako.plugin.v2.EventsService.DisableSubscription:input_type -> mako.plugin.v2.DisableSubscriptionRequest
+	15, // 29: mako.plugin.v2.EventsService.ListSubscriptions:input_type -> mako.plugin.v2.ListSubscriptionsRequest
+	12, // 30: mako.plugin.v2.EventsService.EnableSubscription:output_type -> mako.plugin.v2.EnableSubscriptionResponse
+	14, // 31: mako.plugin.v2.EventsService.DisableSubscription:output_type -> mako.plugin.v2.DisableSubscriptionResponse
+	16, // 32: mako.plugin.v2.EventsService.ListSubscriptions:output_type -> mako.plugin.v2.ListSubscriptionsResponse
+	30, // [30:33] is the sub-list for method output_type
+	27, // [27:30] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_mako_plugin_v2_events_proto_init() }
@@ -1588,7 +1774,7 @@ func file_mako_plugin_v2_events_proto_init() {
 	file_mako_plugin_v2_jobs_proto_init()
 	file_mako_plugin_v2_options_proto_init()
 	file_mako_plugin_v2_events_proto_msgTypes[1].OneofWrappers = []any{}
-	file_mako_plugin_v2_events_proto_msgTypes[7].OneofWrappers = []any{
+	file_mako_plugin_v2_events_proto_msgTypes[9].OneofWrappers = []any{
 		(*PluginEvent_JobStarted)(nil),
 		(*PluginEvent_JobCompleted)(nil),
 		(*PluginEvent_JobFailed)(nil),
@@ -1602,16 +1788,18 @@ func file_mako_plugin_v2_events_proto_init() {
 		(*PluginEvent_GitChanged)(nil),
 		(*PluginEvent_DbSynced)(nil),
 		(*PluginEvent_SettingsChanged)(nil),
+		(*PluginEvent_MetaCompleted)(nil),
+		(*PluginEvent_MetaFailed)(nil),
 	}
-	file_mako_plugin_v2_events_proto_msgTypes[17].OneofWrappers = []any{}
-	file_mako_plugin_v2_events_proto_msgTypes[18].OneofWrappers = []any{}
+	file_mako_plugin_v2_events_proto_msgTypes[19].OneofWrappers = []any{}
+	file_mako_plugin_v2_events_proto_msgTypes[20].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_plugin_v2_events_proto_rawDesc), len(file_mako_plugin_v2_events_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

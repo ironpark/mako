@@ -1142,7 +1142,7 @@ func (d *Daemon) applyStatusEventLocked(s *session.Session, kind agent.EventKind
 		s.ReportToolStatus(protocol.AgentWaiting, seq)
 	case agent.Prompted:
 		// Periodic statusLine heartbeats while a tool runs must not
-		// clear an active in-app approval (e.g. save_template, layout).
+		// clear an active in-app approval (e.g. save_meta_prompt, layout).
 		s.ReportToolStatus(protocol.AgentWorking, seq)
 	case agent.Idle:
 		d.turns.end(s.ID(), seq)

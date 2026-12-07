@@ -785,6 +785,20 @@ interface types {
     key: string,
   }
 
+  record meta-prompt-completed {
+    name: string,
+    scope: string,
+    mode: string,
+    duration-ms: u32,
+    spawned-count: u32,
+  }
+
+  record meta-prompt-failed {
+    name: string,
+    scope: string,
+    error: string,
+  }
+
   variant plugin-event-payload {
     job-started(job),
     job-completed(job),
@@ -799,6 +813,8 @@ interface types {
     git-changed(git-changed),
     db-synced(db-synced),
     settings-changed(settings-changed),
+    meta-completed(meta-prompt-completed),
+    meta-failed(meta-prompt-failed),
   }
 
   /// The selected payload arm identifies the topic. resync asks the consumer to

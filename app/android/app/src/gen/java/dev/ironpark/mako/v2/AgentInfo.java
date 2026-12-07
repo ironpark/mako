@@ -538,54 +538,54 @@ public  final class AgentInfo extends
     allowAgent_ = false;
   }
 
-  public static final int ALLOW_TEMPLATE_FIELD_NUMBER = 9;
-  private boolean allowTemplate_;
+  public static final int ALLOW_META_PROMPT_FIELD_NUMBER = 9;
+  private boolean allowMetaPrompt_;
   /**
    * <pre>
-   * Revision 39: allow prompt templates to run default (no-profile) agent
+   * Revision 79: allow meta prompts to run default (no-profile) agent
    * </pre>
    *
-   * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
-   * @return Whether the allowTemplate field is set.
+   * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
+   * @return Whether the allowMetaPrompt field is set.
    */
   @java.lang.Override
-  public boolean hasAllowTemplate() {
+  public boolean hasAllowMetaPrompt() {
     return ((bitField0_ & 0x00000002) != 0);
   }
   /**
    * <pre>
-   * Revision 39: allow prompt templates to run default (no-profile) agent
+   * Revision 79: allow meta prompts to run default (no-profile) agent
    * </pre>
    *
-   * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
-   * @return The allowTemplate.
+   * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
+   * @return The allowMetaPrompt.
    */
   @java.lang.Override
-  public boolean getAllowTemplate() {
-    return allowTemplate_;
+  public boolean getAllowMetaPrompt() {
+    return allowMetaPrompt_;
   }
   /**
    * <pre>
-   * Revision 39: allow prompt templates to run default (no-profile) agent
+   * Revision 79: allow meta prompts to run default (no-profile) agent
    * </pre>
    *
-   * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
-   * @param value The allowTemplate to set.
+   * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
+   * @param value The allowMetaPrompt to set.
    */
-  private void setAllowTemplate(boolean value) {
+  private void setAllowMetaPrompt(boolean value) {
     bitField0_ |= 0x00000002;
-    allowTemplate_ = value;
+    allowMetaPrompt_ = value;
   }
   /**
    * <pre>
-   * Revision 39: allow prompt templates to run default (no-profile) agent
+   * Revision 79: allow meta prompts to run default (no-profile) agent
    * </pre>
    *
-   * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
+   * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
    */
-  private void clearAllowTemplate() {
+  private void clearAllowMetaPrompt() {
     bitField0_ = (bitField0_ & ~0x00000002);
-    allowTemplate_ = false;
+    allowMetaPrompt_ = false;
   }
 
   public static final int SPAWNABLE_FIELD_NUMBER = 10;
@@ -1336,53 +1336,53 @@ public  final class AgentInfo extends
 
     /**
      * <pre>
-     * Revision 39: allow prompt templates to run default (no-profile) agent
+     * Revision 79: allow meta prompts to run default (no-profile) agent
      * </pre>
      *
-     * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
-     * @return Whether the allowTemplate field is set.
+     * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
+     * @return Whether the allowMetaPrompt field is set.
      */
     @java.lang.Override
-    public boolean hasAllowTemplate() {
-      return instance.hasAllowTemplate();
+    public boolean hasAllowMetaPrompt() {
+      return instance.hasAllowMetaPrompt();
     }
     /**
      * <pre>
-     * Revision 39: allow prompt templates to run default (no-profile) agent
+     * Revision 79: allow meta prompts to run default (no-profile) agent
      * </pre>
      *
-     * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
-     * @return The allowTemplate.
+     * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
+     * @return The allowMetaPrompt.
      */
     @java.lang.Override
-    public boolean getAllowTemplate() {
-      return instance.getAllowTemplate();
+    public boolean getAllowMetaPrompt() {
+      return instance.getAllowMetaPrompt();
     }
     /**
      * <pre>
-     * Revision 39: allow prompt templates to run default (no-profile) agent
+     * Revision 79: allow meta prompts to run default (no-profile) agent
      * </pre>
      *
-     * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
-     * @param value The allowTemplate to set.
+     * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
+     * @param value The allowMetaPrompt to set.
      * @return This builder for chaining.
      */
-    public Builder setAllowTemplate(boolean value) {
+    public Builder setAllowMetaPrompt(boolean value) {
       copyOnWrite();
-      instance.setAllowTemplate(value);
+      instance.setAllowMetaPrompt(value);
       return this;
     }
     /**
      * <pre>
-     * Revision 39: allow prompt templates to run default (no-profile) agent
+     * Revision 79: allow meta prompts to run default (no-profile) agent
      * </pre>
      *
-     * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
+     * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
      * @return This builder for chaining.
      */
-    public Builder clearAllowTemplate() {
+    public Builder clearAllowMetaPrompt() {
       copyOnWrite();
-      instance.clearAllowTemplate();
+      instance.clearAllowMetaPrompt();
       return this;
     }
 
@@ -1526,7 +1526,7 @@ public  final class AgentInfo extends
             dev.ironpark.mako.v2.AgentProfileInfo.class,
             "yolo_",
             "allowAgent_",
-            "allowTemplate_",
+            "allowMetaPrompt_",
             "spawnable_",
             "signInNote_",
           };

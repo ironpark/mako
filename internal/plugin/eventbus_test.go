@@ -566,3 +566,79 @@ func TestDBSyncEnvelopeClampsRowsAndDropsEmptyNames(t *testing.T) {
 		t.Fatalf("summary %v resync %v", db, got[0].Resync)
 	}
 }
+
+func TestMetaPromptBusPublishAndScopeMatching(t *testing.T) {
+	p := mailboxPlugin(t)
+	p.m.cfg.NodeID = "here"
+	p.m.cfg.Projects = func() []ProjectRoots {
+		return []ProjectRoots{{ID: "proj-1", Roots: []string{"/repo"}}}
+	}
+
+	var got []BusEvent
+	p.subscribeBus(busSubscription{
+		ID:     "meta-all",
+		Topics: []string{TopicMetaCompleted, TopicMetaFailed},
+		Wake:   true,
+		Handle: recordBus(&got),
+	})
+
+	p.m.PublishMetaPromptCompleted("here", "sess-1", "/repo", "review", "project", "workflow", 1234, 2)
+	p.m.PublishMetaPromptFailed("", "", "/repo", "broken", "user", "parse error")
+	p.m.PublishMetaPromptCompleted("", "", "", "global-mp", "builtin", "prompt", -5, 0)
+	p.drainMailbox()
+	p.drainMailbox()
+	p.drainMailbox()
+
+	if len(got) != 3 {
+		t.Fatalf("received %d events, want 3: %+v", len(got), got)
+	}
+	if got[0].Topic != TopicMetaCompleted || got[0].Scope != "session:sess-1" || got[0].Session != "sess-1" || got[0].Project != "/repo" {
+		t.Fatalf("event 0 envelope = %+v", got[0])
+	}
+	c0 := got[0].Payload.(*hostapi.MetaPromptCompleted)
+	if c0.GetName() != "review" || c0.GetScope() != "project" || c0.GetMode() != "workflow" || c0.GetDurationMs() != 1234 || c0.GetSpawnedCount() != 2 {
+		t.Fatalf("event 0 payload = %+v", c0)
+	}
+
+	if got[1].Topic != TopicMetaFailed || got[1].Scope != "project:proj-1" || got[1].Session != "" || got[1].Project != "/repo" {
+		t.Fatalf("event 1 envelope = %+v", got[1])
+	}
+	f1 := got[1].Payload.(*hostapi.MetaPromptFailed)
+	if f1.GetName() != "broken" || f1.GetScope() != "user" || f1.GetError() != "parse error" {
+		t.Fatalf("event 1 payload = %+v", f1)
+	}
+
+	if got[2].Topic != TopicMetaCompleted || got[2].Scope != protocol.ScopeGlobal {
+		t.Fatalf("event 2 envelope = %+v", got[2])
+	}
+	if c2 := got[2].Payload.(*hostapi.MetaPromptCompleted); c2.GetDurationMs() != 0 {
+		t.Fatalf("negative duration not clamped to 0: %+v", c2)
+	}
+
+	// Block scope matching for meta.* events mirrors session.* project/folder matching.
+	for _, tc := range []struct {
+		scope string
+		ev    BusEvent
+		want  bool
+	}{
+		{"session:sess-1", got[0], true},
+		{"session:other", got[0], false},
+		{"project:proj-1", got[0], true},
+		{"project:other", got[0], false},
+		{protocol.FolderScope("", "/repo"), got[0], true},
+		{protocol.FolderScope("here", "/repo"), got[0], true},
+		{protocol.FolderScope("peer", "/repo"), got[0], false},
+		{"project:proj-1", got[1], true},
+		{protocol.FolderScope("", "/repo"), got[1], true},
+		{protocol.ScopeGlobal, got[2], true},
+		{"project:proj-1", got[2], false},
+	} {
+		sub := busSubscription{
+			Topics: []string{TopicMetaCompleted, TopicMetaFailed},
+			block:  &blockRoute{instance: &instance{scopeKey: tc.scope}},
+		}
+		if matched := sub.matches(tc.ev); matched != tc.want {
+			t.Errorf("scope %q against topic=%s scope=%s: got %v, want %v", tc.scope, tc.ev.Topic, tc.ev.Scope, matched, tc.want)
+		}
+	}
+}

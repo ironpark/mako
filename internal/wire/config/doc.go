@@ -64,11 +64,12 @@ type Document struct {
 	Config   Config
 	rawBytes []byte
 
-	members         []rawMember
-	sectionErr      map[string]error
-	dirty           map[string]bool
-	hasLegacyShell  bool
-	consumerRenames map[string]string
+	members                []rawMember
+	sectionErr             map[string]error
+	dirty                  map[string]bool
+	hasLegacyShell         bool
+	hasLegacyAllowTemplate bool
+	consumerRenames        map[string]string
 
 	agentMembers []rawMember
 	badAgents    map[string]error
@@ -321,7 +322,7 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 		for _, m := range entries {
 			seen[m.Key]++
 		}
-		for _, m := range entries {
+		for i, m := range entries {
 			if seen[m.Key] > 1 {
 				doc.badAgents[m.Key] = fmt.Errorf("agents.%s is written %d times", m.Key, seen[m.Key])
 				continue
@@ -333,6 +334,10 @@ func (doc *Document) decodeSection(sec string, val json.RawMessage, fullBody []b
 			if err := json.Unmarshal(m.Value, &a); err != nil {
 				doc.badAgents[m.Key] = err
 				continue
+			}
+			if normVal, changed := normalizeLegacyAgentRaw(m.Value); changed {
+				entries[i].Value = normVal
+				doc.hasLegacyAllowTemplate = true
 			}
 			if doc.Config.Agents == nil {
 				doc.Config.Agents = map[string]agentspec.Agent{}
@@ -655,6 +660,13 @@ func (doc *Document) MarshalIndent() ([]byte, error) {
 	out := slices.Clone(doc.members)
 	for _, sec := range knownSections {
 		if !doc.dirty[sec] {
+			if sec == "agents" && doc.hasLegacyAllowTemplate && doc.sectionErr["agents"] == nil {
+				raw, err := formatCompactMembers(doc.agentMembers)
+				if err != nil {
+					return nil, err
+				}
+				out = applyMemberUpdate(out, sec, sec, raw, len(doc.agentMembers) > 0, true)
+			}
 			continue
 		}
 		val, present, err := doc.marshalSectionValue(sec)
@@ -972,7 +984,7 @@ func cloneAgentSpec(a agentspec.Agent) agentspec.Agent {
 	a.Enabled = cloneBoolPtr(a.Enabled)
 	a.Fast = cloneBoolPtr(a.Fast)
 	a.AllowAgent = cloneBoolPtr(a.AllowAgent)
-	a.AllowTemplate = cloneBoolPtr(a.AllowTemplate)
+	a.AllowMetaPrompt = cloneBoolPtr(a.AllowMetaPrompt)
 	a.Claude.AgentsMDFallback = cloneBoolPtr(a.Claude.AgentsMDFallback)
 	a.Claude.AutoMemory = cloneBoolPtr(a.Claude.AutoMemory)
 	if a.ACP != nil {
@@ -995,7 +1007,7 @@ func cloneProfileSpec(p agentspec.Profile) agentspec.Profile {
 	p.Fast = cloneBoolPtr(p.Fast)
 	p.Yolo = cloneBoolPtr(p.Yolo)
 	p.AllowAgent = cloneBoolPtr(p.AllowAgent)
-	p.AllowTemplate = cloneBoolPtr(p.AllowTemplate)
+	p.AllowMetaPrompt = cloneBoolPtr(p.AllowMetaPrompt)
 	p.Claude.AgentsMDFallback = cloneBoolPtr(p.Claude.AgentsMDFallback)
 	p.Claude.AutoMemory = cloneBoolPtr(p.Claude.AutoMemory)
 	if p.ContextServers != nil {
@@ -1015,6 +1027,123 @@ func cloneMCPServer(s mcp.Server) mcp.Server {
 		s.Command = &cmd
 	}
 	return s
+}
+
+// normalizeLegacyAllowTemplateMembers rewrites legacy "allow_template" keys on
+// a JSON object's members into "allow_meta_prompt" while preserving explicit
+// "allow_meta_prompt" values and all other keys verbatim.
+func normalizeLegacyAllowTemplateMembers(members []rawMember) ([]rawMember, bool) {
+	hasLegacy := false
+	hasExplicitMeta := false
+	var legacyVal json.RawMessage
+	for _, m := range members {
+		switch m.Folded {
+		case "allow_template":
+			hasLegacy = true
+			if !isJSONNull(m.Value) {
+				legacyVal = m.Value
+			}
+		case "allow_meta_prompt":
+			if !isJSONNull(m.Value) {
+				hasExplicitMeta = true
+			}
+		}
+	}
+	if !hasLegacy {
+		return members, false
+	}
+	out := make([]rawMember, 0, len(members))
+	promoted := false
+	for _, m := range members {
+		switch m.Folded {
+		case "allow_template":
+			if !hasExplicitMeta && !promoted && len(legacyVal) > 0 {
+				out = append(out, rawMember{
+					Key:    "allow_meta_prompt",
+					Folded: "allow_meta_prompt",
+					Value:  bytes.Clone(legacyVal),
+				})
+				promoted = true
+			}
+		case "allow_meta_prompt":
+			if !hasExplicitMeta && isJSONNull(m.Value) && len(legacyVal) > 0 {
+				continue
+			}
+			out = append(out, m)
+		default:
+			out = append(out, m)
+		}
+	}
+	return out, true
+}
+
+func normalizeLegacyAllowTemplateObject(raw json.RawMessage) (json.RawMessage, bool) {
+	members, err := scanObjectMembers(raw, true)
+	if err != nil {
+		return raw, false
+	}
+	norm, changed := normalizeLegacyAllowTemplateMembers(members)
+	if !changed {
+		return raw, false
+	}
+	compact, err := formatCompactMembers(norm)
+	if err != nil {
+		return raw, false
+	}
+	return compact, true
+}
+
+func normalizeLegacyAgentRaw(raw json.RawMessage) (json.RawMessage, bool) {
+	members, err := scanObjectMembers(raw, true)
+	if err != nil {
+		return raw, false
+	}
+	out, changed := normalizeLegacyAllowTemplateMembers(members)
+	for i, m := range out {
+		if m.Folded != "profiles" || isJSONNull(m.Value) {
+			continue
+		}
+		var elems []json.RawMessage
+		if err := json.Unmarshal(m.Value, &elems); err != nil {
+			continue
+		}
+		profilesChanged := false
+		for j, elem := range elems {
+			normElem, elemChanged := normalizeLegacyAllowTemplateObject(elem)
+			if elemChanged {
+				elems[j] = normElem
+				profilesChanged = true
+			}
+		}
+		if profilesChanged {
+			var b bytes.Buffer
+			b.WriteByte('[')
+			for j, elem := range elems {
+				if j > 0 {
+					b.WriteByte(',')
+				}
+				var compact bytes.Buffer
+				if err := json.Compact(&compact, elem); err != nil {
+					profilesChanged = false
+					break
+				}
+				b.Write(compact.Bytes())
+			}
+			b.WriteByte(']')
+			if profilesChanged {
+				out[i].Value = json.RawMessage(b.Bytes())
+				changed = true
+			}
+		}
+	}
+	if !changed {
+		return raw, false
+	}
+	compact, err := formatCompactMembers(out)
+	if err != nil {
+		return raw, false
+	}
+	return compact, true
 }
 
 // Edit executes fn inside LockFile(path), marshaling only modified sections

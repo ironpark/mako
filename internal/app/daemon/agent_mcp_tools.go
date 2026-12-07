@@ -142,7 +142,7 @@ const agentMCPSigDisabled = "disabled"
 var agentMCPToolNames = []string{
 	"list_agents", "list_agent_profiles", "spawn_agent", "send_message", "read_messages", "watch_agent", "read_agent", "stop_agent",
 	toolListBlocks, toolGetLayout, toolSetLayout, toolPatchLayout, toolUndoLayout,
-	toolShowUI, toolUpdateUI, toolCloseUI, toolSaveTemplate, toolRequestSecret,
+	toolShowUI, toolUpdateUI, toolCloseUI, toolSaveMetaPrompt, toolListMetaPrompts, toolRequestSecret,
 }
 
 type agentMCPSnapshot struct {
@@ -385,7 +385,7 @@ func (d *Daemon) registerProjectAgentTools(server *sdk.Server, peer *agentPeer, 
 	})
 	d.addStaticLayoutTools(server, peer)
 	d.addUITools(server, peer)
-	d.addTemplateTools(server, peer)
+	d.addMetaPromptTools(server, peer)
 	d.addSecretTools(server, peer)
 }
 

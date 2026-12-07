@@ -409,5 +409,15 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 			Message: "branching from a turn requires an updated daemon on the target node",
 		}
 	}
+	switch req.(type) {
+	case *protocol.ListMetaPrompts, *protocol.SaveMetaPrompt, *protocol.DeleteMetaPrompt,
+		*protocol.RunMetaPrompt, *protocol.MigrateMetaPrompts:
+		if node.GetRevision() < protocol.RevisionMetaPrompts {
+			return nil, &protocol.CodedError{
+				Code:    protocol.CodeUnsupported,
+				Message: "meta prompts require an updated daemon on the target node",
+			}
+		}
+	}
 	return d.peerStream(ctx, node)
 }

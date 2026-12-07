@@ -72,7 +72,7 @@ type Config struct {
 	// projects and layouts.
 	Workspace Workspace `json:"workspace,omitzero"`
 	// Decision configures the default provider and model used by decision
-	// model calls in prompt templates.
+	// model calls in meta prompts.
 	Decision Decision `json:"decision,omitzero"`
 	// TextModel configures an optional node-local lightweight text-generation
 	// model for housekeeping tasks (session titles, branch names, commit
@@ -265,8 +265,8 @@ type Workspace struct {
 	// Sync is on. Nil defaults to true.
 	SyncPlugins *bool `json:"sync_plugins,omitempty"`
 	// SyncAgents shares agent definitions/profiles (without env), MCP
-	// context servers (without command env), skill overrides, and prompt
-	// templates across mutually trusted peers while Sync is on. Nil defaults
+	// context servers (without command env), skill overrides, and user meta
+	// prompts across mutually trusted peers while Sync is on. Nil defaults
 	// to true.
 	SyncAgents *bool `json:"sync_agents,omitempty"`
 }
@@ -303,7 +303,7 @@ func (w Workspace) AgentsEnabled() bool { return w.SyncAgents == nil || *w.SyncA
 func (w Workspace) SyncsPlugins(dir string) bool { return w.Syncs(dir) && w.PluginsEnabled() }
 
 // SyncsAgents reports whether this node replicates agent definitions, MCP
-// servers, skill overrides, and prompt templates with mutually trusted peers.
+// servers, skill overrides, and user meta prompts with mutually trusted peers.
 func (w Workspace) SyncsAgents(dir string) bool { return w.Syncs(dir) && w.AgentsEnabled() }
 
 // Devices configures the devices a node lends.
@@ -487,9 +487,13 @@ func Path() (string, error) { return makoenv.Path() }
 func ExtensionsDir() (string, error)     { return subdir("extensions") }
 func ExtensionsWorkDir() (string, error) { return subdir("extension-work") }
 
-// TemplatesDir is where the window's prompt templates are kept.
-func TemplatesDir() (string, error) { return subdir("templates") }
-func SkillsDir() (string, error)    { return subdir("skills") }
+// MetaPromptsDir is where the user's meta prompts are kept.
+func MetaPromptsDir() (string, error) { return subdir("meta-prompts") }
+
+// TemplatesLegacyDir returns the legacy prompt templates directory for
+// read-only migration helpers.
+func TemplatesLegacyDir() (string, error) { return subdir("templates") }
+func SkillsDir() (string, error)          { return subdir("skills") }
 
 func subdir(name string) (string, error) {
 	dir, err := Dir()

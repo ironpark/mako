@@ -143,7 +143,7 @@ func (pg *templatePage) id() int { pg.nextID++; return pg.nextID }
 
 // reload reads the templates from their folder again, dropping edits.
 func (pg *templatePage) reload() {
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err != nil {
 		return
 	}
@@ -311,7 +311,7 @@ func (pg *templatePage) save(id int) {
 		fail(err)
 		return
 	}
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err == nil {
 		err = os.MkdirAll(dir, 0o700)
 	}
@@ -352,7 +352,7 @@ func (pg *templatePage) revert(id int) {
 func (pg *templatePage) remove(m *model, id int) {
 	d := ggui.Untrack(func() templateDraft { return pg.draft(id) })
 	if d.File != "" {
-		dir, err := config.TemplatesDir()
+		dir, err := config.MetaPromptsDir()
 		if err == nil {
 			err = os.Remove(filepath.Join(dir, d.File+".md"))
 		}
@@ -461,7 +461,7 @@ func templateSettings(m *model) ggui.Widget {
 	}
 	addCard := func(compact bool) ggui.Widget {
 		files := widget.Row(
-			ui.Button(T("Open folder"), openFolder(config.TemplatesDir)).Ghost(),
+			ui.Button(T("Open folder"), openFolder(config.MetaPromptsDir)).Ghost(),
 			ui.Button(T("Reload"), pg.reload).Ghost(),
 			ui.Button(T("Language reference"), func() { pg.help.Set(true) }).Ghost(),
 		).Gap(6)

@@ -16,6 +16,7 @@ import "mako/v2/git.proto";
 import "mako/v2/forge.proto";
 import "mako/v2/host.proto";
 import "mako/v2/mesh.proto";
+import "mako/v2/metaprompts.proto";
 import "mako/v2/omp_rpc.proto";
 import "mako/v2/plugins.proto";
 import "mako/v2/policy.proto";
@@ -43,6 +44,8 @@ message Envelope {
 
   reserved 22; // gossip, between daemons before libp2p
   reserved "gossip";
+  reserved 191, 192; // run_template, template_result (replaced by meta_prompts in revision 79)
+  reserved "run_template", "template_result";
   oneof body {
     // The handshake, which opens every stream.
     Hello hello = 10;
@@ -246,16 +249,13 @@ message Envelope {
     // Restart an exited or stopped session in place (revision 61).
     ResumeSession resume_session = 184;
 
-    // Daemon-side MCP extension config lookup, SSH test/install, and prompt
-    // template script execution (revision 63).
+    // Daemon-side MCP extension config lookup and SSH test/install (revision 63).
     ListMCPExtensionConfigs list_mcp_extension_configs = 185;
     MCPExtensionConfigs mcp_extension_configs = 186;
     TestSSHHost test_ssh_host = 187;
     SSHHostTestResult ssh_host_test_result = 188;
     InstallSSHHost install_ssh_host = 189;
     SSHHostInstallEvent ssh_host_install_event = 190;
-    RunTemplate run_template = 191;
-    TemplateResult template_result = 192;
 
     // Node-local lightweight text-generation model configuration and testing
     // (revision 65).
@@ -293,6 +293,18 @@ message Envelope {
     // Non-destructive session branching from a verified user turn (revision 78).
     BranchSessionFromTurn branch_session_from_turn = 217;
     BranchSessionResult branch_session_result = 218;
+
+    // Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+    ListMetaPrompts list_meta_prompts = 219;
+    MetaPrompts meta_prompts = 220;
+    SaveMetaPrompt save_meta_prompt = 221;
+    MetaPromptSaved meta_prompt_saved = 222;
+    DeleteMetaPrompt delete_meta_prompt = 223;
+    MetaPromptDeleted meta_prompt_deleted = 224;
+    RunMetaPrompt run_meta_prompt = 225;
+    MetaPromptEvent meta_prompt_event = 226;
+    MigrateMetaPrompts migrate_meta_prompts = 227;
+    MetaPromptMigrationResult meta_prompt_migration_result = 228;
   }
 }
 

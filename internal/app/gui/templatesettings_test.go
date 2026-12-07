@@ -18,7 +18,7 @@ import (
 // deletes it.
 func TestTemplateSettingsSaveRenameAndDelete(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, _ := config.TemplatesDir()
+	dir, _ := config.MetaPromptsDir()
 	m := newModel(config.Default(), "")
 	pg := newTemplatePage()
 	if err := pg.add("bad name"); err == nil {
@@ -88,7 +88,7 @@ func TestTemplateSettingsSaveRenameAndDelete(t *testing.T) {
 // not read.
 func TestTemplateSettingsRenders(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, _ := config.TemplatesDir()
+	dir, _ := config.MetaPromptsDir()
 	_ = os.MkdirAll(dir, 0o700)
 	_ = os.WriteFile(filepath.Join(dir, "a.md"), []byte("---\nargs: [{name: x, type: choice, options: [p, q]}]\n---\n{{x}}\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "broken.md"), []byte("{{nope}}"), 0o600)
@@ -119,7 +119,7 @@ func TestTemplateSettingsRenders(t *testing.T) {
 // until another is tapped.
 func TestTemplateSettingsBesideTheList(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, _ := config.TemplatesDir()
+	dir, _ := config.MetaPromptsDir()
 	_ = os.MkdirAll(dir, 0o700)
 	_ = os.WriteFile(filepath.Join(dir, "a.md"), []byte("{{date}}\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "b.md"), []byte("{{repo}}\n"), 0o600)
@@ -177,7 +177,7 @@ func TestTemplateAgentsPicker(t *testing.T) {
 
 func TestSelectArgumentEditorRoundTripAndOptionChips(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, _ := config.TemplatesDir()
+	dir, _ := config.MetaPromptsDir()
 	_ = os.MkdirAll(dir, 0o700)
 	_ = os.WriteFile(filepath.Join(dir, "deploy.md"), []byte("---\nargs:\n  - name: env\n    type: select\n    options: [dev, fast mode, prod]\n    default: fast mode\n---\n{{env}}\n"), 0o600)
 
@@ -213,7 +213,7 @@ func TestSelectArgumentEditorRoundTripAndOptionChips(t *testing.T) {
 // //template's, word for word.
 func TestTemplateSettingsOpenTheReference(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, _ := config.TemplatesDir()
+	dir, _ := config.MetaPromptsDir()
 	_ = os.MkdirAll(dir, 0o700)
 	_ = os.WriteFile(filepath.Join(dir, "a.md"), []byte("{{date}}\n"), 0o600)
 	m := newModel(config.Default(), "")

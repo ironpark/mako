@@ -193,8 +193,6 @@ type Envelope struct {
 	//	*Envelope_SshHostTestResult
 	//	*Envelope_InstallSshHost
 	//	*Envelope_SshHostInstallEvent
-	//	*Envelope_RunTemplate
-	//	*Envelope_TemplateResult
 	//	*Envelope_GetTextModel
 	//	*Envelope_TextModelStatus
 	//	*Envelope_SetTextModel
@@ -217,6 +215,16 @@ type Envelope struct {
 	//	*Envelope_OmpActionResult
 	//	*Envelope_BranchSessionFromTurn
 	//	*Envelope_BranchSessionResult
+	//	*Envelope_ListMetaPrompts
+	//	*Envelope_MetaPrompts
+	//	*Envelope_SaveMetaPrompt
+	//	*Envelope_MetaPromptSaved
+	//	*Envelope_DeleteMetaPrompt
+	//	*Envelope_MetaPromptDeleted
+	//	*Envelope_RunMetaPrompt
+	//	*Envelope_MetaPromptEvent
+	//	*Envelope_MigrateMetaPrompts
+	//	*Envelope_MetaPromptMigrationResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1632,24 +1640,6 @@ func (x *Envelope) GetSshHostInstallEvent() *SSHHostInstallEvent {
 	return nil
 }
 
-func (x *Envelope) GetRunTemplate() *RunTemplate {
-	if x != nil {
-		if x, ok := x.Body.(*Envelope_RunTemplate); ok {
-			return x.RunTemplate
-		}
-	}
-	return nil
-}
-
-func (x *Envelope) GetTemplateResult() *TemplateResult {
-	if x != nil {
-		if x, ok := x.Body.(*Envelope_TemplateResult); ok {
-			return x.TemplateResult
-		}
-	}
-	return nil
-}
-
 func (x *Envelope) GetGetTextModel() *GetTextModel {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_GetTextModel); ok {
@@ -1843,6 +1833,96 @@ func (x *Envelope) GetBranchSessionResult() *BranchSessionResult {
 	if x != nil {
 		if x, ok := x.Body.(*Envelope_BranchSessionResult); ok {
 			return x.BranchSessionResult
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetListMetaPrompts() *ListMetaPrompts {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_ListMetaPrompts); ok {
+			return x.ListMetaPrompts
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetMetaPrompts() *MetaPrompts {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_MetaPrompts); ok {
+			return x.MetaPrompts
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetSaveMetaPrompt() *SaveMetaPrompt {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_SaveMetaPrompt); ok {
+			return x.SaveMetaPrompt
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetMetaPromptSaved() *MetaPromptSaved {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_MetaPromptSaved); ok {
+			return x.MetaPromptSaved
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetDeleteMetaPrompt() *DeleteMetaPrompt {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_DeleteMetaPrompt); ok {
+			return x.DeleteMetaPrompt
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetMetaPromptDeleted() *MetaPromptDeleted {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_MetaPromptDeleted); ok {
+			return x.MetaPromptDeleted
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetRunMetaPrompt() *RunMetaPrompt {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_RunMetaPrompt); ok {
+			return x.RunMetaPrompt
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetMetaPromptEvent() *MetaPromptEvent {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_MetaPromptEvent); ok {
+			return x.MetaPromptEvent
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetMigrateMetaPrompts() *MigrateMetaPrompts {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_MigrateMetaPrompts); ok {
+			return x.MigrateMetaPrompts
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetMetaPromptMigrationResult() *MetaPromptMigrationResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_MetaPromptMigrationResult); ok {
+			return x.MetaPromptMigrationResult
 		}
 	}
 	return nil
@@ -2462,8 +2542,7 @@ type Envelope_ResumeSession struct {
 }
 
 type Envelope_ListMcpExtensionConfigs struct {
-	// Daemon-side MCP extension config lookup, SSH test/install, and prompt
-	// template script execution (revision 63).
+	// Daemon-side MCP extension config lookup and SSH test/install (revision 63).
 	ListMcpExtensionConfigs *ListMCPExtensionConfigs `protobuf:"bytes,185,opt,name=list_mcp_extension_configs,json=listMcpExtensionConfigs,proto3,oneof"`
 }
 
@@ -2485,14 +2564,6 @@ type Envelope_InstallSshHost struct {
 
 type Envelope_SshHostInstallEvent struct {
 	SshHostInstallEvent *SSHHostInstallEvent `protobuf:"bytes,190,opt,name=ssh_host_install_event,json=sshHostInstallEvent,proto3,oneof"`
-}
-
-type Envelope_RunTemplate struct {
-	RunTemplate *RunTemplate `protobuf:"bytes,191,opt,name=run_template,json=runTemplate,proto3,oneof"`
-}
-
-type Envelope_TemplateResult struct {
-	TemplateResult *TemplateResult `protobuf:"bytes,192,opt,name=template_result,json=templateResult,proto3,oneof"`
 }
 
 type Envelope_GetTextModel struct {
@@ -2589,6 +2660,47 @@ type Envelope_BranchSessionFromTurn struct {
 
 type Envelope_BranchSessionResult struct {
 	BranchSessionResult *BranchSessionResult `protobuf:"bytes,218,opt,name=branch_session_result,json=branchSessionResult,proto3,oneof"`
+}
+
+type Envelope_ListMetaPrompts struct {
+	// Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+	ListMetaPrompts *ListMetaPrompts `protobuf:"bytes,219,opt,name=list_meta_prompts,json=listMetaPrompts,proto3,oneof"`
+}
+
+type Envelope_MetaPrompts struct {
+	MetaPrompts *MetaPrompts `protobuf:"bytes,220,opt,name=meta_prompts,json=metaPrompts,proto3,oneof"`
+}
+
+type Envelope_SaveMetaPrompt struct {
+	SaveMetaPrompt *SaveMetaPrompt `protobuf:"bytes,221,opt,name=save_meta_prompt,json=saveMetaPrompt,proto3,oneof"`
+}
+
+type Envelope_MetaPromptSaved struct {
+	MetaPromptSaved *MetaPromptSaved `protobuf:"bytes,222,opt,name=meta_prompt_saved,json=metaPromptSaved,proto3,oneof"`
+}
+
+type Envelope_DeleteMetaPrompt struct {
+	DeleteMetaPrompt *DeleteMetaPrompt `protobuf:"bytes,223,opt,name=delete_meta_prompt,json=deleteMetaPrompt,proto3,oneof"`
+}
+
+type Envelope_MetaPromptDeleted struct {
+	MetaPromptDeleted *MetaPromptDeleted `protobuf:"bytes,224,opt,name=meta_prompt_deleted,json=metaPromptDeleted,proto3,oneof"`
+}
+
+type Envelope_RunMetaPrompt struct {
+	RunMetaPrompt *RunMetaPrompt `protobuf:"bytes,225,opt,name=run_meta_prompt,json=runMetaPrompt,proto3,oneof"`
+}
+
+type Envelope_MetaPromptEvent struct {
+	MetaPromptEvent *MetaPromptEvent `protobuf:"bytes,226,opt,name=meta_prompt_event,json=metaPromptEvent,proto3,oneof"`
+}
+
+type Envelope_MigrateMetaPrompts struct {
+	MigrateMetaPrompts *MigrateMetaPrompts `protobuf:"bytes,227,opt,name=migrate_meta_prompts,json=migrateMetaPrompts,proto3,oneof"`
+}
+
+type Envelope_MetaPromptMigrationResult struct {
+	MetaPromptMigrationResult *MetaPromptMigrationResult `protobuf:"bytes,228,opt,name=meta_prompt_migration_result,json=metaPromptMigrationResult,proto3,oneof"`
 }
 
 func (*Envelope_Hello) isEnvelope_Body() {}
@@ -2893,10 +3005,6 @@ func (*Envelope_InstallSshHost) isEnvelope_Body() {}
 
 func (*Envelope_SshHostInstallEvent) isEnvelope_Body() {}
 
-func (*Envelope_RunTemplate) isEnvelope_Body() {}
-
-func (*Envelope_TemplateResult) isEnvelope_Body() {}
-
 func (*Envelope_GetTextModel) isEnvelope_Body() {}
 
 func (*Envelope_TextModelStatus) isEnvelope_Body() {}
@@ -2940,6 +3048,26 @@ func (*Envelope_OmpActionResult) isEnvelope_Body() {}
 func (*Envelope_BranchSessionFromTurn) isEnvelope_Body() {}
 
 func (*Envelope_BranchSessionResult) isEnvelope_Body() {}
+
+func (*Envelope_ListMetaPrompts) isEnvelope_Body() {}
+
+func (*Envelope_MetaPrompts) isEnvelope_Body() {}
+
+func (*Envelope_SaveMetaPrompt) isEnvelope_Body() {}
+
+func (*Envelope_MetaPromptSaved) isEnvelope_Body() {}
+
+func (*Envelope_DeleteMetaPrompt) isEnvelope_Body() {}
+
+func (*Envelope_MetaPromptDeleted) isEnvelope_Body() {}
+
+func (*Envelope_RunMetaPrompt) isEnvelope_Body() {}
+
+func (*Envelope_MetaPromptEvent) isEnvelope_Body() {}
+
+func (*Envelope_MigrateMetaPrompts) isEnvelope_Body() {}
+
+func (*Envelope_MetaPromptMigrationResult) isEnvelope_Body() {}
 
 // Error reports a failed request, in place of its reply.
 type Error struct {
@@ -3010,7 +3138,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xa9T\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x19mako/v2/metaprompts.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xccY\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3190,9 +3318,7 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\rtest_ssh_host\x18\xbb\x01 \x01(\v2\x14.mako.v2.TestSSHHostH\x00R\vtestSshHost\x12N\n" +
 	"\x14ssh_host_test_result\x18\xbc\x01 \x01(\v2\x1a.mako.v2.SSHHostTestResultH\x00R\x11sshHostTestResult\x12D\n" +
 	"\x10install_ssh_host\x18\xbd\x01 \x01(\v2\x17.mako.v2.InstallSSHHostH\x00R\x0einstallSshHost\x12T\n" +
-	"\x16ssh_host_install_event\x18\xbe\x01 \x01(\v2\x1c.mako.v2.SSHHostInstallEventH\x00R\x13sshHostInstallEvent\x12:\n" +
-	"\frun_template\x18\xbf\x01 \x01(\v2\x14.mako.v2.RunTemplateH\x00R\vrunTemplate\x12C\n" +
-	"\x0ftemplate_result\x18\xc0\x01 \x01(\v2\x17.mako.v2.TemplateResultH\x00R\x0etemplateResult\x12>\n" +
+	"\x16ssh_host_install_event\x18\xbe\x01 \x01(\v2\x1c.mako.v2.SSHHostInstallEventH\x00R\x13sshHostInstallEvent\x12>\n" +
 	"\x0eget_text_model\x18\xc1\x01 \x01(\v2\x15.mako.v2.GetTextModelH\x00R\fgetTextModel\x12G\n" +
 	"\x11text_model_status\x18\xc2\x01 \x01(\v2\x18.mako.v2.TextModelStatusH\x00R\x0ftextModelStatus\x12>\n" +
 	"\x0eset_text_model\x18\xc3\x01 \x01(\v2\x15.mako.v2.SetTextModelH\x00R\fsetTextModel\x12A\n" +
@@ -3215,8 +3341,18 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"omp_action\x18\xd7\x01 \x01(\v2\x12.mako.v2.OMPActionH\x00R\tompAction\x12G\n" +
 	"\x11omp_action_result\x18\xd8\x01 \x01(\v2\x18.mako.v2.OMPActionResultH\x00R\x0fompActionResult\x12Z\n" +
 	"\x18branch_session_from_turn\x18\xd9\x01 \x01(\v2\x1e.mako.v2.BranchSessionFromTurnH\x00R\x15branchSessionFromTurn\x12S\n" +
-	"\x15branch_session_result\x18\xda\x01 \x01(\v2\x1c.mako.v2.BranchSessionResultH\x00R\x13branchSessionResultB\x06\n" +
-	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
+	"\x15branch_session_result\x18\xda\x01 \x01(\v2\x1c.mako.v2.BranchSessionResultH\x00R\x13branchSessionResult\x12G\n" +
+	"\x11list_meta_prompts\x18\xdb\x01 \x01(\v2\x18.mako.v2.ListMetaPromptsH\x00R\x0flistMetaPrompts\x12:\n" +
+	"\fmeta_prompts\x18\xdc\x01 \x01(\v2\x14.mako.v2.MetaPromptsH\x00R\vmetaPrompts\x12D\n" +
+	"\x10save_meta_prompt\x18\xdd\x01 \x01(\v2\x17.mako.v2.SaveMetaPromptH\x00R\x0esaveMetaPrompt\x12G\n" +
+	"\x11meta_prompt_saved\x18\xde\x01 \x01(\v2\x18.mako.v2.MetaPromptSavedH\x00R\x0fmetaPromptSaved\x12J\n" +
+	"\x12delete_meta_prompt\x18\xdf\x01 \x01(\v2\x19.mako.v2.DeleteMetaPromptH\x00R\x10deleteMetaPrompt\x12M\n" +
+	"\x13meta_prompt_deleted\x18\xe0\x01 \x01(\v2\x1a.mako.v2.MetaPromptDeletedH\x00R\x11metaPromptDeleted\x12A\n" +
+	"\x0frun_meta_prompt\x18\xe1\x01 \x01(\v2\x16.mako.v2.RunMetaPromptH\x00R\rrunMetaPrompt\x12G\n" +
+	"\x11meta_prompt_event\x18\xe2\x01 \x01(\v2\x18.mako.v2.MetaPromptEventH\x00R\x0fmetaPromptEvent\x12P\n" +
+	"\x14migrate_meta_prompts\x18\xe3\x01 \x01(\v2\x1b.mako.v2.MigrateMetaPromptsH\x00R\x12migrateMetaPrompts\x12f\n" +
+	"\x1cmeta_prompt_migration_result\x18\xe4\x01 \x01(\v2\".mako.v2.MetaPromptMigrationResultH\x00R\x19metaPromptMigrationResultB\x06\n" +
+	"\x04bodyJ\x04\b\x16\x10\x17J\x06\b\xbf\x01\x10\xc0\x01J\x06\b\xc0\x01\x10\xc1\x01R\x06gossipR\frun_templateR\x0ftemplate_result\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
 	"\x04code\x18\x02 \x01(\tR\x04code\x12\x12\n" +
@@ -3236,182 +3372,190 @@ func file_mako_v2_envelope_proto_rawDescGZIP() []byte {
 
 var file_mako_v2_envelope_proto_msgTypes = make([]protoimpl.MessageInfo, 2)
 var file_mako_v2_envelope_proto_goTypes = []any{
-	(*Envelope)(nil),                 // 0: mako.v2.Envelope
-	(*Error)(nil),                    // 1: mako.v2.Error
-	(*Hello)(nil),                    // 2: mako.v2.Hello
-	(*Welcome)(nil),                  // 3: mako.v2.Welcome
-	(*ListNodes)(nil),                // 4: mako.v2.ListNodes
-	(*Nodes)(nil),                    // 5: mako.v2.Nodes
-	(*Watch)(nil),                    // 6: mako.v2.Watch
-	(*Changed)(nil),                  // 7: mako.v2.Changed
-	(*Access)(nil),                   // 8: mako.v2.Access
-	(*AccessInfo)(nil),               // 9: mako.v2.AccessInfo
-	(*GetWorkspace)(nil),             // 10: mako.v2.GetWorkspace
-	(*Workspace)(nil),                // 11: mako.v2.Workspace
-	(*LayoutDecision)(nil),           // 12: mako.v2.LayoutDecision
-	(*ListSessions)(nil),             // 13: mako.v2.ListSessions
-	(*Sessions)(nil),                 // 14: mako.v2.Sessions
-	(*OpenSession)(nil),              // 15: mako.v2.OpenSession
-	(*SessionInfo)(nil),              // 16: mako.v2.SessionInfo
-	(*CloseSession)(nil),             // 17: mako.v2.CloseSession
-	(*RenameSession)(nil),            // 18: mako.v2.RenameSession
-	(*AnswerApproval)(nil),           // 19: mako.v2.AnswerApproval
-	(*Send)(nil),                     // 20: mako.v2.Send
-	(*ListCommands)(nil),             // 21: mako.v2.ListCommands
-	(*Commands)(nil),                 // 22: mako.v2.Commands
-	(*AnswerQuestion)(nil),           // 23: mako.v2.AnswerQuestion
-	(*AnswerDialog)(nil),             // 24: mako.v2.AnswerDialog
-	(*ConfigureAgent)(nil),           // 25: mako.v2.ConfigureAgent
-	(*SleepSession)(nil),             // 26: mako.v2.SleepSession
-	(*Attach)(nil),                   // 27: mako.v2.Attach
-	(*Input)(nil),                    // 28: mako.v2.Input
-	(*Output)(nil),                   // 29: mako.v2.Output
-	(*Resize)(nil),                   // 30: mako.v2.Resize
-	(*Snapshot)(nil),                 // 31: mako.v2.Snapshot
-	(*Exited)(nil),                   // 32: mako.v2.Exited
-	(*ListDir)(nil),                  // 33: mako.v2.ListDir
-	(*Dir)(nil),                      // 34: mako.v2.Dir
-	(*ReadFile)(nil),                 // 35: mako.v2.ReadFile
-	(*File)(nil),                     // 36: mako.v2.File
-	(*WriteFile)(nil),                // 37: mako.v2.WriteFile
-	(*FileOp)(nil),                   // 38: mako.v2.FileOp
-	(*Search)(nil),                   // 39: mako.v2.Search
-	(*SearchResult)(nil),             // 40: mako.v2.SearchResult
-	(*StageFile)(nil),                // 41: mako.v2.StageFile
-	(*Staged)(nil),                   // 42: mako.v2.Staged
-	(*Tunnel)(nil),                   // 43: mako.v2.Tunnel
-	(*Tunneled)(nil),                 // 44: mako.v2.Tunneled
-	(*GitStatus)(nil),                // 45: mako.v2.GitStatus
-	(*GitChanges)(nil),               // 46: mako.v2.GitChanges
-	(*GitDiff)(nil),                  // 47: mako.v2.GitDiff
-	(*Diff)(nil),                     // 48: mako.v2.Diff
-	(*GitLog)(nil),                   // 49: mako.v2.GitLog
-	(*GitHistory)(nil),               // 50: mako.v2.GitHistory
-	(*GitShow)(nil),                  // 51: mako.v2.GitShow
-	(*GitCommitInfo)(nil),            // 52: mako.v2.GitCommitInfo
-	(*GitRun)(nil),                   // 53: mako.v2.GitRun
-	(*GitResult)(nil),                // 54: mako.v2.GitResult
-	(*ReadChat)(nil),                 // 55: mako.v2.ReadChat
-	(*Chat)(nil),                     // 56: mako.v2.Chat
-	(*ReadProjectAgents)(nil),        // 57: mako.v2.ReadProjectAgents
-	(*ProjectAgents)(nil),            // 58: mako.v2.ProjectAgents
-	(*SetProjects)(nil),              // 59: mako.v2.SetProjects
-	(*Projects)(nil),                 // 60: mako.v2.Projects
-	(*RelayAgentMessage)(nil),        // 61: mako.v2.RelayAgentMessage
-	(*AgentMessage)(nil),             // 62: mako.v2.AgentMessage
-	(*WatchChat)(nil),                // 63: mako.v2.WatchChat
-	(*ChatLive)(nil),                 // 64: mako.v2.ChatLive
-	(*ForgeList)(nil),                // 65: mako.v2.ForgeList
-	(*ForgeItems)(nil),               // 66: mako.v2.ForgeItems
-	(*ForgeView)(nil),                // 67: mako.v2.ForgeView
-	(*ForgeDetail)(nil),              // 68: mako.v2.ForgeDetail
-	(*ForgeRun)(nil),                 // 69: mako.v2.ForgeRun
-	(*ListDevices)(nil),              // 70: mako.v2.ListDevices
-	(*Devices)(nil),                  // 71: mako.v2.Devices
-	(*Borrow)(nil),                   // 72: mako.v2.Borrow
-	(*Lease)(nil),                    // 73: mako.v2.Lease
-	(*GiveBack)(nil),                 // 74: mako.v2.GiveBack
-	(*ListLeases)(nil),               // 75: mako.v2.ListLeases
-	(*Leases)(nil),                   // 76: mako.v2.Leases
-	(*Claim)(nil),                    // 77: mako.v2.Claim
-	(*Claimed)(nil),                  // 78: mako.v2.Claimed
-	(*DeviceConn)(nil),               // 79: mako.v2.DeviceConn
-	(*DeviceListen)(nil),             // 80: mako.v2.DeviceListen
-	(*DeviceAccept)(nil),             // 81: mako.v2.DeviceAccept
-	(*ListPlugins)(nil),              // 82: mako.v2.ListPlugins
-	(*Plugins)(nil),                  // 83: mako.v2.Plugins
-	(*PluginAction)(nil),             // 84: mako.v2.PluginAction
-	(*PluginDone)(nil),               // 85: mako.v2.PluginDone
-	(*WatchBlock)(nil),               // 86: mako.v2.WatchBlock
-	(*BlockUpdate)(nil),              // 87: mako.v2.BlockUpdate
-	(*BlockEvent)(nil),               // 88: mako.v2.BlockEvent
-	(*ListAgentBlocks)(nil),          // 89: mako.v2.ListAgentBlocks
-	(*AgentBlocks)(nil),              // 90: mako.v2.AgentBlocks
-	(*ListRegistries)(nil),           // 91: mako.v2.ListRegistries
-	(*Registries)(nil),               // 92: mako.v2.Registries
-	(*RegistryAction)(nil),           // 93: mako.v2.RegistryAction
-	(*SearchPlugins)(nil),            // 94: mako.v2.SearchPlugins
-	(*PluginListings)(nil),           // 95: mako.v2.PluginListings
-	(*InstallPlugin)(nil),            // 96: mako.v2.InstallPlugin
-	(*PluginInstalled)(nil),          // 97: mako.v2.PluginInstalled
-	(*ListPanels)(nil),               // 98: mako.v2.ListPanels
-	(*Panels)(nil),                   // 99: mako.v2.Panels
-	(*SeeSession)(nil),               // 100: mako.v2.SeeSession
-	(*WatchFiles)(nil),               // 101: mako.v2.WatchFiles
-	(*FilesChanged)(nil),             // 102: mako.v2.FilesChanged
-	(*ListAgentModels)(nil),          // 103: mako.v2.ListAgentModels
-	(*AgentModels)(nil),              // 104: mako.v2.AgentModels
-	(*InspectAgentHome)(nil),         // 105: mako.v2.InspectAgentHome
-	(*AgentHomeInfo)(nil),            // 106: mako.v2.AgentHomeInfo
-	(*MigrateAgentHome)(nil),         // 107: mako.v2.MigrateAgentHome
-	(*AgentHomeMigrated)(nil),        // 108: mako.v2.AgentHomeMigrated
-	(*RunAgentPrompt)(nil),           // 109: mako.v2.RunAgentPrompt
-	(*AgentPromptResult)(nil),        // 110: mako.v2.AgentPromptResult
-	(*ListProviders)(nil),            // 111: mako.v2.ListProviders
-	(*Providers)(nil),                // 112: mako.v2.Providers
-	(*ProviderAction)(nil),           // 113: mako.v2.ProviderAction
-	(*RunDecision)(nil),              // 114: mako.v2.RunDecision
-	(*DecisionResult)(nil),           // 115: mako.v2.DecisionResult
-	(*SyncPluginDB)(nil),             // 116: mako.v2.SyncPluginDB
-	(*PluginSyncBundle)(nil),         // 117: mako.v2.PluginSyncBundle
-	(*SyncPluginConfig)(nil),         // 118: mako.v2.SyncPluginConfig
-	(*PluginConfigSyncState)(nil),    // 119: mako.v2.PluginConfigSyncState
-	(*SyncAgentConfig)(nil),          // 120: mako.v2.SyncAgentConfig
-	(*AgentSyncState)(nil),           // 121: mako.v2.AgentSyncState
-	(*RelaySpawnAgent)(nil),          // 122: mako.v2.RelaySpawnAgent
-	(*RelayStopAgent)(nil),           // 123: mako.v2.RelayStopAgent
-	(*ReadAccountUsage)(nil),         // 124: mako.v2.ReadAccountUsage
-	(*AccountUsage)(nil),             // 125: mako.v2.AccountUsage
-	(*RewindSession)(nil),            // 126: mako.v2.RewindSession
-	(*GoalAction)(nil),               // 127: mako.v2.GoalAction
-	(*ListRoutines)(nil),             // 128: mako.v2.ListRoutines
-	(*Routines)(nil),                 // 129: mako.v2.Routines
-	(*RoutineAction)(nil),            // 130: mako.v2.RoutineAction
-	(*SubscribeSession)(nil),         // 131: mako.v2.SubscribeSession
-	(*HostSubscribed)(nil),           // 132: mako.v2.HostSubscribed
-	(*HostEvent)(nil),                // 133: mako.v2.HostEvent
-	(*SessionAction)(nil),            // 134: mako.v2.SessionAction
-	(*SessionActionResult)(nil),      // 135: mako.v2.SessionActionResult
-	(*ListPolicies)(nil),             // 136: mako.v2.ListPolicies
-	(*SetPolicies)(nil),              // 137: mako.v2.SetPolicies
-	(*Policies)(nil),                 // 138: mako.v2.Policies
-	(*RepoTrust)(nil),                // 139: mako.v2.RepoTrust
-	(*RepoTrustInfo)(nil),            // 140: mako.v2.RepoTrustInfo
-	(*AskSideQuestion)(nil),          // 141: mako.v2.AskSideQuestion
-	(*SideQuestionAnswer)(nil),       // 142: mako.v2.SideQuestionAnswer
-	(*SwitchSessionAgent)(nil),       // 143: mako.v2.SwitchSessionAgent
-	(*SwitchSessionAgentResult)(nil), // 144: mako.v2.SwitchSessionAgentResult
-	(*ResumeSession)(nil),            // 145: mako.v2.ResumeSession
-	(*ListMCPExtensionConfigs)(nil),  // 146: mako.v2.ListMCPExtensionConfigs
-	(*MCPExtensionConfigs)(nil),      // 147: mako.v2.MCPExtensionConfigs
-	(*TestSSHHost)(nil),              // 148: mako.v2.TestSSHHost
-	(*SSHHostTestResult)(nil),        // 149: mako.v2.SSHHostTestResult
-	(*InstallSSHHost)(nil),           // 150: mako.v2.InstallSSHHost
-	(*SSHHostInstallEvent)(nil),      // 151: mako.v2.SSHHostInstallEvent
-	(*RunTemplate)(nil),              // 152: mako.v2.RunTemplate
-	(*TemplateResult)(nil),           // 153: mako.v2.TemplateResult
-	(*GetTextModel)(nil),             // 154: mako.v2.GetTextModel
-	(*TextModelStatus)(nil),          // 155: mako.v2.TextModelStatus
-	(*SetTextModel)(nil),             // 156: mako.v2.SetTextModel
-	(*TestTextModel)(nil),            // 157: mako.v2.TestTextModel
-	(*TextModelTestResult)(nil),      // 158: mako.v2.TextModelTestResult
-	(*GitScopedChanges)(nil),         // 159: mako.v2.GitScopedChanges
-	(*GitScopedChangesResult)(nil),   // 160: mako.v2.GitScopedChangesResult
-	(*GitDiffSearch)(nil),            // 161: mako.v2.GitDiffSearch
-	(*GitDiffSearchResult)(nil),      // 162: mako.v2.GitDiffSearchResult
-	(*PromoteToWorktree)(nil),        // 163: mako.v2.PromoteToWorktree
-	(*PromoteToWorktreeResult)(nil),  // 164: mako.v2.PromoteToWorktreeResult
-	(*ShutdownDaemon)(nil),           // 165: mako.v2.ShutdownDaemon
-	(*ShutdownDaemonResult)(nil),     // 166: mako.v2.ShutdownDaemonResult
-	(*InspectPluginRequest)(nil),     // 167: mako.v2.InspectPluginRequest
-	(*PluginInspection)(nil),         // 168: mako.v2.PluginInspection
-	(*CaptureSession)(nil),           // 169: mako.v2.CaptureSession
-	(*CapturedScreen)(nil),           // 170: mako.v2.CapturedScreen
-	(*WaitSession)(nil),              // 171: mako.v2.WaitSession
-	(*OMPAction)(nil),                // 172: mako.v2.OMPAction
-	(*OMPActionResult)(nil),          // 173: mako.v2.OMPActionResult
-	(*BranchSessionFromTurn)(nil),    // 174: mako.v2.BranchSessionFromTurn
-	(*BranchSessionResult)(nil),      // 175: mako.v2.BranchSessionResult
+	(*Envelope)(nil),                  // 0: mako.v2.Envelope
+	(*Error)(nil),                     // 1: mako.v2.Error
+	(*Hello)(nil),                     // 2: mako.v2.Hello
+	(*Welcome)(nil),                   // 3: mako.v2.Welcome
+	(*ListNodes)(nil),                 // 4: mako.v2.ListNodes
+	(*Nodes)(nil),                     // 5: mako.v2.Nodes
+	(*Watch)(nil),                     // 6: mako.v2.Watch
+	(*Changed)(nil),                   // 7: mako.v2.Changed
+	(*Access)(nil),                    // 8: mako.v2.Access
+	(*AccessInfo)(nil),                // 9: mako.v2.AccessInfo
+	(*GetWorkspace)(nil),              // 10: mako.v2.GetWorkspace
+	(*Workspace)(nil),                 // 11: mako.v2.Workspace
+	(*LayoutDecision)(nil),            // 12: mako.v2.LayoutDecision
+	(*ListSessions)(nil),              // 13: mako.v2.ListSessions
+	(*Sessions)(nil),                  // 14: mako.v2.Sessions
+	(*OpenSession)(nil),               // 15: mako.v2.OpenSession
+	(*SessionInfo)(nil),               // 16: mako.v2.SessionInfo
+	(*CloseSession)(nil),              // 17: mako.v2.CloseSession
+	(*RenameSession)(nil),             // 18: mako.v2.RenameSession
+	(*AnswerApproval)(nil),            // 19: mako.v2.AnswerApproval
+	(*Send)(nil),                      // 20: mako.v2.Send
+	(*ListCommands)(nil),              // 21: mako.v2.ListCommands
+	(*Commands)(nil),                  // 22: mako.v2.Commands
+	(*AnswerQuestion)(nil),            // 23: mako.v2.AnswerQuestion
+	(*AnswerDialog)(nil),              // 24: mako.v2.AnswerDialog
+	(*ConfigureAgent)(nil),            // 25: mako.v2.ConfigureAgent
+	(*SleepSession)(nil),              // 26: mako.v2.SleepSession
+	(*Attach)(nil),                    // 27: mako.v2.Attach
+	(*Input)(nil),                     // 28: mako.v2.Input
+	(*Output)(nil),                    // 29: mako.v2.Output
+	(*Resize)(nil),                    // 30: mako.v2.Resize
+	(*Snapshot)(nil),                  // 31: mako.v2.Snapshot
+	(*Exited)(nil),                    // 32: mako.v2.Exited
+	(*ListDir)(nil),                   // 33: mako.v2.ListDir
+	(*Dir)(nil),                       // 34: mako.v2.Dir
+	(*ReadFile)(nil),                  // 35: mako.v2.ReadFile
+	(*File)(nil),                      // 36: mako.v2.File
+	(*WriteFile)(nil),                 // 37: mako.v2.WriteFile
+	(*FileOp)(nil),                    // 38: mako.v2.FileOp
+	(*Search)(nil),                    // 39: mako.v2.Search
+	(*SearchResult)(nil),              // 40: mako.v2.SearchResult
+	(*StageFile)(nil),                 // 41: mako.v2.StageFile
+	(*Staged)(nil),                    // 42: mako.v2.Staged
+	(*Tunnel)(nil),                    // 43: mako.v2.Tunnel
+	(*Tunneled)(nil),                  // 44: mako.v2.Tunneled
+	(*GitStatus)(nil),                 // 45: mako.v2.GitStatus
+	(*GitChanges)(nil),                // 46: mako.v2.GitChanges
+	(*GitDiff)(nil),                   // 47: mako.v2.GitDiff
+	(*Diff)(nil),                      // 48: mako.v2.Diff
+	(*GitLog)(nil),                    // 49: mako.v2.GitLog
+	(*GitHistory)(nil),                // 50: mako.v2.GitHistory
+	(*GitShow)(nil),                   // 51: mako.v2.GitShow
+	(*GitCommitInfo)(nil),             // 52: mako.v2.GitCommitInfo
+	(*GitRun)(nil),                    // 53: mako.v2.GitRun
+	(*GitResult)(nil),                 // 54: mako.v2.GitResult
+	(*ReadChat)(nil),                  // 55: mako.v2.ReadChat
+	(*Chat)(nil),                      // 56: mako.v2.Chat
+	(*ReadProjectAgents)(nil),         // 57: mako.v2.ReadProjectAgents
+	(*ProjectAgents)(nil),             // 58: mako.v2.ProjectAgents
+	(*SetProjects)(nil),               // 59: mako.v2.SetProjects
+	(*Projects)(nil),                  // 60: mako.v2.Projects
+	(*RelayAgentMessage)(nil),         // 61: mako.v2.RelayAgentMessage
+	(*AgentMessage)(nil),              // 62: mako.v2.AgentMessage
+	(*WatchChat)(nil),                 // 63: mako.v2.WatchChat
+	(*ChatLive)(nil),                  // 64: mako.v2.ChatLive
+	(*ForgeList)(nil),                 // 65: mako.v2.ForgeList
+	(*ForgeItems)(nil),                // 66: mako.v2.ForgeItems
+	(*ForgeView)(nil),                 // 67: mako.v2.ForgeView
+	(*ForgeDetail)(nil),               // 68: mako.v2.ForgeDetail
+	(*ForgeRun)(nil),                  // 69: mako.v2.ForgeRun
+	(*ListDevices)(nil),               // 70: mako.v2.ListDevices
+	(*Devices)(nil),                   // 71: mako.v2.Devices
+	(*Borrow)(nil),                    // 72: mako.v2.Borrow
+	(*Lease)(nil),                     // 73: mako.v2.Lease
+	(*GiveBack)(nil),                  // 74: mako.v2.GiveBack
+	(*ListLeases)(nil),                // 75: mako.v2.ListLeases
+	(*Leases)(nil),                    // 76: mako.v2.Leases
+	(*Claim)(nil),                     // 77: mako.v2.Claim
+	(*Claimed)(nil),                   // 78: mako.v2.Claimed
+	(*DeviceConn)(nil),                // 79: mako.v2.DeviceConn
+	(*DeviceListen)(nil),              // 80: mako.v2.DeviceListen
+	(*DeviceAccept)(nil),              // 81: mako.v2.DeviceAccept
+	(*ListPlugins)(nil),               // 82: mako.v2.ListPlugins
+	(*Plugins)(nil),                   // 83: mako.v2.Plugins
+	(*PluginAction)(nil),              // 84: mako.v2.PluginAction
+	(*PluginDone)(nil),                // 85: mako.v2.PluginDone
+	(*WatchBlock)(nil),                // 86: mako.v2.WatchBlock
+	(*BlockUpdate)(nil),               // 87: mako.v2.BlockUpdate
+	(*BlockEvent)(nil),                // 88: mako.v2.BlockEvent
+	(*ListAgentBlocks)(nil),           // 89: mako.v2.ListAgentBlocks
+	(*AgentBlocks)(nil),               // 90: mako.v2.AgentBlocks
+	(*ListRegistries)(nil),            // 91: mako.v2.ListRegistries
+	(*Registries)(nil),                // 92: mako.v2.Registries
+	(*RegistryAction)(nil),            // 93: mako.v2.RegistryAction
+	(*SearchPlugins)(nil),             // 94: mako.v2.SearchPlugins
+	(*PluginListings)(nil),            // 95: mako.v2.PluginListings
+	(*InstallPlugin)(nil),             // 96: mako.v2.InstallPlugin
+	(*PluginInstalled)(nil),           // 97: mako.v2.PluginInstalled
+	(*ListPanels)(nil),                // 98: mako.v2.ListPanels
+	(*Panels)(nil),                    // 99: mako.v2.Panels
+	(*SeeSession)(nil),                // 100: mako.v2.SeeSession
+	(*WatchFiles)(nil),                // 101: mako.v2.WatchFiles
+	(*FilesChanged)(nil),              // 102: mako.v2.FilesChanged
+	(*ListAgentModels)(nil),           // 103: mako.v2.ListAgentModels
+	(*AgentModels)(nil),               // 104: mako.v2.AgentModels
+	(*InspectAgentHome)(nil),          // 105: mako.v2.InspectAgentHome
+	(*AgentHomeInfo)(nil),             // 106: mako.v2.AgentHomeInfo
+	(*MigrateAgentHome)(nil),          // 107: mako.v2.MigrateAgentHome
+	(*AgentHomeMigrated)(nil),         // 108: mako.v2.AgentHomeMigrated
+	(*RunAgentPrompt)(nil),            // 109: mako.v2.RunAgentPrompt
+	(*AgentPromptResult)(nil),         // 110: mako.v2.AgentPromptResult
+	(*ListProviders)(nil),             // 111: mako.v2.ListProviders
+	(*Providers)(nil),                 // 112: mako.v2.Providers
+	(*ProviderAction)(nil),            // 113: mako.v2.ProviderAction
+	(*RunDecision)(nil),               // 114: mako.v2.RunDecision
+	(*DecisionResult)(nil),            // 115: mako.v2.DecisionResult
+	(*SyncPluginDB)(nil),              // 116: mako.v2.SyncPluginDB
+	(*PluginSyncBundle)(nil),          // 117: mako.v2.PluginSyncBundle
+	(*SyncPluginConfig)(nil),          // 118: mako.v2.SyncPluginConfig
+	(*PluginConfigSyncState)(nil),     // 119: mako.v2.PluginConfigSyncState
+	(*SyncAgentConfig)(nil),           // 120: mako.v2.SyncAgentConfig
+	(*AgentSyncState)(nil),            // 121: mako.v2.AgentSyncState
+	(*RelaySpawnAgent)(nil),           // 122: mako.v2.RelaySpawnAgent
+	(*RelayStopAgent)(nil),            // 123: mako.v2.RelayStopAgent
+	(*ReadAccountUsage)(nil),          // 124: mako.v2.ReadAccountUsage
+	(*AccountUsage)(nil),              // 125: mako.v2.AccountUsage
+	(*RewindSession)(nil),             // 126: mako.v2.RewindSession
+	(*GoalAction)(nil),                // 127: mako.v2.GoalAction
+	(*ListRoutines)(nil),              // 128: mako.v2.ListRoutines
+	(*Routines)(nil),                  // 129: mako.v2.Routines
+	(*RoutineAction)(nil),             // 130: mako.v2.RoutineAction
+	(*SubscribeSession)(nil),          // 131: mako.v2.SubscribeSession
+	(*HostSubscribed)(nil),            // 132: mako.v2.HostSubscribed
+	(*HostEvent)(nil),                 // 133: mako.v2.HostEvent
+	(*SessionAction)(nil),             // 134: mako.v2.SessionAction
+	(*SessionActionResult)(nil),       // 135: mako.v2.SessionActionResult
+	(*ListPolicies)(nil),              // 136: mako.v2.ListPolicies
+	(*SetPolicies)(nil),               // 137: mako.v2.SetPolicies
+	(*Policies)(nil),                  // 138: mako.v2.Policies
+	(*RepoTrust)(nil),                 // 139: mako.v2.RepoTrust
+	(*RepoTrustInfo)(nil),             // 140: mako.v2.RepoTrustInfo
+	(*AskSideQuestion)(nil),           // 141: mako.v2.AskSideQuestion
+	(*SideQuestionAnswer)(nil),        // 142: mako.v2.SideQuestionAnswer
+	(*SwitchSessionAgent)(nil),        // 143: mako.v2.SwitchSessionAgent
+	(*SwitchSessionAgentResult)(nil),  // 144: mako.v2.SwitchSessionAgentResult
+	(*ResumeSession)(nil),             // 145: mako.v2.ResumeSession
+	(*ListMCPExtensionConfigs)(nil),   // 146: mako.v2.ListMCPExtensionConfigs
+	(*MCPExtensionConfigs)(nil),       // 147: mako.v2.MCPExtensionConfigs
+	(*TestSSHHost)(nil),               // 148: mako.v2.TestSSHHost
+	(*SSHHostTestResult)(nil),         // 149: mako.v2.SSHHostTestResult
+	(*InstallSSHHost)(nil),            // 150: mako.v2.InstallSSHHost
+	(*SSHHostInstallEvent)(nil),       // 151: mako.v2.SSHHostInstallEvent
+	(*GetTextModel)(nil),              // 152: mako.v2.GetTextModel
+	(*TextModelStatus)(nil),           // 153: mako.v2.TextModelStatus
+	(*SetTextModel)(nil),              // 154: mako.v2.SetTextModel
+	(*TestTextModel)(nil),             // 155: mako.v2.TestTextModel
+	(*TextModelTestResult)(nil),       // 156: mako.v2.TextModelTestResult
+	(*GitScopedChanges)(nil),          // 157: mako.v2.GitScopedChanges
+	(*GitScopedChangesResult)(nil),    // 158: mako.v2.GitScopedChangesResult
+	(*GitDiffSearch)(nil),             // 159: mako.v2.GitDiffSearch
+	(*GitDiffSearchResult)(nil),       // 160: mako.v2.GitDiffSearchResult
+	(*PromoteToWorktree)(nil),         // 161: mako.v2.PromoteToWorktree
+	(*PromoteToWorktreeResult)(nil),   // 162: mako.v2.PromoteToWorktreeResult
+	(*ShutdownDaemon)(nil),            // 163: mako.v2.ShutdownDaemon
+	(*ShutdownDaemonResult)(nil),      // 164: mako.v2.ShutdownDaemonResult
+	(*InspectPluginRequest)(nil),      // 165: mako.v2.InspectPluginRequest
+	(*PluginInspection)(nil),          // 166: mako.v2.PluginInspection
+	(*CaptureSession)(nil),            // 167: mako.v2.CaptureSession
+	(*CapturedScreen)(nil),            // 168: mako.v2.CapturedScreen
+	(*WaitSession)(nil),               // 169: mako.v2.WaitSession
+	(*OMPAction)(nil),                 // 170: mako.v2.OMPAction
+	(*OMPActionResult)(nil),           // 171: mako.v2.OMPActionResult
+	(*BranchSessionFromTurn)(nil),     // 172: mako.v2.BranchSessionFromTurn
+	(*BranchSessionResult)(nil),       // 173: mako.v2.BranchSessionResult
+	(*ListMetaPrompts)(nil),           // 174: mako.v2.ListMetaPrompts
+	(*MetaPrompts)(nil),               // 175: mako.v2.MetaPrompts
+	(*SaveMetaPrompt)(nil),            // 176: mako.v2.SaveMetaPrompt
+	(*MetaPromptSaved)(nil),           // 177: mako.v2.MetaPromptSaved
+	(*DeleteMetaPrompt)(nil),          // 178: mako.v2.DeleteMetaPrompt
+	(*MetaPromptDeleted)(nil),         // 179: mako.v2.MetaPromptDeleted
+	(*RunMetaPrompt)(nil),             // 180: mako.v2.RunMetaPrompt
+	(*MetaPromptEvent)(nil),           // 181: mako.v2.MetaPromptEvent
+	(*MigrateMetaPrompts)(nil),        // 182: mako.v2.MigrateMetaPrompts
+	(*MetaPromptMigrationResult)(nil), // 183: mako.v2.MetaPromptMigrationResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3565,35 +3709,43 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	149, // 148: mako.v2.Envelope.ssh_host_test_result:type_name -> mako.v2.SSHHostTestResult
 	150, // 149: mako.v2.Envelope.install_ssh_host:type_name -> mako.v2.InstallSSHHost
 	151, // 150: mako.v2.Envelope.ssh_host_install_event:type_name -> mako.v2.SSHHostInstallEvent
-	152, // 151: mako.v2.Envelope.run_template:type_name -> mako.v2.RunTemplate
-	153, // 152: mako.v2.Envelope.template_result:type_name -> mako.v2.TemplateResult
-	154, // 153: mako.v2.Envelope.get_text_model:type_name -> mako.v2.GetTextModel
-	155, // 154: mako.v2.Envelope.text_model_status:type_name -> mako.v2.TextModelStatus
-	156, // 155: mako.v2.Envelope.set_text_model:type_name -> mako.v2.SetTextModel
-	157, // 156: mako.v2.Envelope.test_text_model:type_name -> mako.v2.TestTextModel
-	158, // 157: mako.v2.Envelope.text_model_test_result:type_name -> mako.v2.TextModelTestResult
-	159, // 158: mako.v2.Envelope.git_scoped_changes:type_name -> mako.v2.GitScopedChanges
-	160, // 159: mako.v2.Envelope.git_scoped_changes_result:type_name -> mako.v2.GitScopedChangesResult
-	161, // 160: mako.v2.Envelope.git_diff_search:type_name -> mako.v2.GitDiffSearch
-	162, // 161: mako.v2.Envelope.git_diff_search_result:type_name -> mako.v2.GitDiffSearchResult
-	163, // 162: mako.v2.Envelope.promote_to_worktree:type_name -> mako.v2.PromoteToWorktree
-	164, // 163: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
-	165, // 164: mako.v2.Envelope.shutdown_daemon:type_name -> mako.v2.ShutdownDaemon
-	166, // 165: mako.v2.Envelope.shutdown_daemon_result:type_name -> mako.v2.ShutdownDaemonResult
-	167, // 166: mako.v2.Envelope.inspect_plugin:type_name -> mako.v2.InspectPluginRequest
-	168, // 167: mako.v2.Envelope.plugin_inspection:type_name -> mako.v2.PluginInspection
-	169, // 168: mako.v2.Envelope.capture_session:type_name -> mako.v2.CaptureSession
-	170, // 169: mako.v2.Envelope.captured_screen:type_name -> mako.v2.CapturedScreen
-	171, // 170: mako.v2.Envelope.wait_session:type_name -> mako.v2.WaitSession
-	172, // 171: mako.v2.Envelope.omp_action:type_name -> mako.v2.OMPAction
-	173, // 172: mako.v2.Envelope.omp_action_result:type_name -> mako.v2.OMPActionResult
-	174, // 173: mako.v2.Envelope.branch_session_from_turn:type_name -> mako.v2.BranchSessionFromTurn
-	175, // 174: mako.v2.Envelope.branch_session_result:type_name -> mako.v2.BranchSessionResult
-	175, // [175:175] is the sub-list for method output_type
-	175, // [175:175] is the sub-list for method input_type
-	175, // [175:175] is the sub-list for extension type_name
-	175, // [175:175] is the sub-list for extension extendee
-	0,   // [0:175] is the sub-list for field type_name
+	152, // 151: mako.v2.Envelope.get_text_model:type_name -> mako.v2.GetTextModel
+	153, // 152: mako.v2.Envelope.text_model_status:type_name -> mako.v2.TextModelStatus
+	154, // 153: mako.v2.Envelope.set_text_model:type_name -> mako.v2.SetTextModel
+	155, // 154: mako.v2.Envelope.test_text_model:type_name -> mako.v2.TestTextModel
+	156, // 155: mako.v2.Envelope.text_model_test_result:type_name -> mako.v2.TextModelTestResult
+	157, // 156: mako.v2.Envelope.git_scoped_changes:type_name -> mako.v2.GitScopedChanges
+	158, // 157: mako.v2.Envelope.git_scoped_changes_result:type_name -> mako.v2.GitScopedChangesResult
+	159, // 158: mako.v2.Envelope.git_diff_search:type_name -> mako.v2.GitDiffSearch
+	160, // 159: mako.v2.Envelope.git_diff_search_result:type_name -> mako.v2.GitDiffSearchResult
+	161, // 160: mako.v2.Envelope.promote_to_worktree:type_name -> mako.v2.PromoteToWorktree
+	162, // 161: mako.v2.Envelope.promote_to_worktree_result:type_name -> mako.v2.PromoteToWorktreeResult
+	163, // 162: mako.v2.Envelope.shutdown_daemon:type_name -> mako.v2.ShutdownDaemon
+	164, // 163: mako.v2.Envelope.shutdown_daemon_result:type_name -> mako.v2.ShutdownDaemonResult
+	165, // 164: mako.v2.Envelope.inspect_plugin:type_name -> mako.v2.InspectPluginRequest
+	166, // 165: mako.v2.Envelope.plugin_inspection:type_name -> mako.v2.PluginInspection
+	167, // 166: mako.v2.Envelope.capture_session:type_name -> mako.v2.CaptureSession
+	168, // 167: mako.v2.Envelope.captured_screen:type_name -> mako.v2.CapturedScreen
+	169, // 168: mako.v2.Envelope.wait_session:type_name -> mako.v2.WaitSession
+	170, // 169: mako.v2.Envelope.omp_action:type_name -> mako.v2.OMPAction
+	171, // 170: mako.v2.Envelope.omp_action_result:type_name -> mako.v2.OMPActionResult
+	172, // 171: mako.v2.Envelope.branch_session_from_turn:type_name -> mako.v2.BranchSessionFromTurn
+	173, // 172: mako.v2.Envelope.branch_session_result:type_name -> mako.v2.BranchSessionResult
+	174, // 173: mako.v2.Envelope.list_meta_prompts:type_name -> mako.v2.ListMetaPrompts
+	175, // 174: mako.v2.Envelope.meta_prompts:type_name -> mako.v2.MetaPrompts
+	176, // 175: mako.v2.Envelope.save_meta_prompt:type_name -> mako.v2.SaveMetaPrompt
+	177, // 176: mako.v2.Envelope.meta_prompt_saved:type_name -> mako.v2.MetaPromptSaved
+	178, // 177: mako.v2.Envelope.delete_meta_prompt:type_name -> mako.v2.DeleteMetaPrompt
+	179, // 178: mako.v2.Envelope.meta_prompt_deleted:type_name -> mako.v2.MetaPromptDeleted
+	180, // 179: mako.v2.Envelope.run_meta_prompt:type_name -> mako.v2.RunMetaPrompt
+	181, // 180: mako.v2.Envelope.meta_prompt_event:type_name -> mako.v2.MetaPromptEvent
+	182, // 181: mako.v2.Envelope.migrate_meta_prompts:type_name -> mako.v2.MigrateMetaPrompts
+	183, // 182: mako.v2.Envelope.meta_prompt_migration_result:type_name -> mako.v2.MetaPromptMigrationResult
+	183, // [183:183] is the sub-list for method output_type
+	183, // [183:183] is the sub-list for method input_type
+	183, // [183:183] is the sub-list for extension type_name
+	183, // [183:183] is the sub-list for extension extendee
+	0,   // [0:183] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3609,6 +3761,7 @@ func file_mako_v2_envelope_proto_init() {
 	file_mako_v2_forge_proto_init()
 	file_mako_v2_host_proto_init()
 	file_mako_v2_mesh_proto_init()
+	file_mako_v2_metaprompts_proto_init()
 	file_mako_v2_omp_rpc_proto_init()
 	file_mako_v2_plugins_proto_init()
 	file_mako_v2_policy_proto_init()
@@ -3771,8 +3924,6 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_SshHostTestResult)(nil),
 		(*Envelope_InstallSshHost)(nil),
 		(*Envelope_SshHostInstallEvent)(nil),
-		(*Envelope_RunTemplate)(nil),
-		(*Envelope_TemplateResult)(nil),
 		(*Envelope_GetTextModel)(nil),
 		(*Envelope_TextModelStatus)(nil),
 		(*Envelope_SetTextModel)(nil),
@@ -3795,6 +3946,16 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_OmpActionResult)(nil),
 		(*Envelope_BranchSessionFromTurn)(nil),
 		(*Envelope_BranchSessionResult)(nil),
+		(*Envelope_ListMetaPrompts)(nil),
+		(*Envelope_MetaPrompts)(nil),
+		(*Envelope_SaveMetaPrompt)(nil),
+		(*Envelope_MetaPromptSaved)(nil),
+		(*Envelope_DeleteMetaPrompt)(nil),
+		(*Envelope_MetaPromptDeleted)(nil),
+		(*Envelope_RunMetaPrompt)(nil),
+		(*Envelope_MetaPromptEvent)(nil),
+		(*Envelope_MigrateMetaPrompts)(nil),
+		(*Envelope_MetaPromptMigrationResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

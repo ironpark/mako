@@ -18,7 +18,7 @@ import (
 // deleted gives it back.
 func TestTemplateSettingsBuiltins(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, _ := config.TemplatesDir()
+	dir, _ := config.MetaPromptsDir()
 	m := newModel(config.Default(), "")
 	pg := newTemplatePage()
 	shown := func() []string {

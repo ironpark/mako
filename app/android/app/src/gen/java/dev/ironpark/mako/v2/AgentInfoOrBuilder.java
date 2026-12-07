@@ -144,22 +144,22 @@ public interface AgentInfoOrBuilder extends
 
   /**
    * <pre>
-   * Revision 39: allow prompt templates to run default (no-profile) agent
+   * Revision 79: allow meta prompts to run default (no-profile) agent
    * </pre>
    *
-   * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
-   * @return Whether the allowTemplate field is set.
+   * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
+   * @return Whether the allowMetaPrompt field is set.
    */
-  boolean hasAllowTemplate();
+  boolean hasAllowMetaPrompt();
   /**
    * <pre>
-   * Revision 39: allow prompt templates to run default (no-profile) agent
+   * Revision 79: allow meta prompts to run default (no-profile) agent
    * </pre>
    *
-   * <code>optional bool allow_template = 9 [json_name = "allowTemplate"];</code>
-   * @return The allowTemplate.
+   * <code>optional bool allow_meta_prompt = 9 [json_name = "allowMetaPrompt"];</code>
+   * @return The allowMetaPrompt.
    */
-  boolean getAllowTemplate();
+  boolean getAllowMetaPrompt();
 
   /**
    * <pre>

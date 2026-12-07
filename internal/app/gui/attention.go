@@ -522,9 +522,9 @@ func (m *model) answerSelected(decision string) {
 		}
 		return
 	}
-	if a.GetKind() == protocol.ToolTemplate && decision == protocol.DecisionAllow {
-		// Allowed, it is this window's to save.
-		if r := readTemplateRequest(a); r.err == nil && !r.taken() {
+	if a.GetKind() == protocol.ToolMetaPrompt && decision == protocol.DecisionAllow {
+		// Allowed, the daemon writes the validated meta prompt atomically.
+		if r := readTemplateRequest(a); r.validate() == nil {
 			m.saveTemplateApproval(id, a)
 		}
 		return

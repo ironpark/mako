@@ -11,7 +11,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/ironpark/mako/internal/agent/prompttmpl"
+	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
 	"github.com/ironpark/mako/internal/sys/keychain"
@@ -88,7 +88,7 @@ func (d *Daemon) blockSource(name string) (blockSource, error) {
 func (d *Daemon) configurePlugins(dir string) {
 	d.pluginsDir = filepath.Join(dir, "plugins")
 	pluginDataDir := filepath.Join(dir, "plugin-data")
-	prompttmpl.SetCacheDir(filepath.Join(pluginDataDir, ".compiled", "_qngg"))
+	metaprompt.SetCacheDir(filepath.Join(pluginDataDir, ".compiled", "_qngg"))
 	d.store = newPluginStore(pluginDataDir, d.log)
 	// Plugins' secrets go in the system's keychain; a node without one
 	// keeps them in a file of each plugin's, and says so.

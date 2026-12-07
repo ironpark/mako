@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/qngg"
@@ -663,7 +665,7 @@ func (b *scriptBudget) Err() error {
 	return b.err
 }
 
-const makoPreludeJS = `const mako = (() => {
+const makoPreludeJS = `const [mako, __makoReportErr, __makoFinish] = (() => {
   const __call = globalThis.__makoCall;
   delete globalThis.__makoCall;
   const __status = globalThis.__makoStatus;
@@ -676,6 +678,23 @@ const makoPreludeJS = `const mako = (() => {
   delete globalThis.__makoPing;
   const __idleEpoch = globalThis.__makoIdleEpoch;
   delete globalThis.__makoIdleEpoch;
+  const __reportErrRaw = globalThis.__makoReportErr;
+  delete globalThis.__makoReportErr;
+  const __finishRaw = globalThis.__makoFinish;
+  delete globalThis.__makoFinish;
+
+  const __hostErrSym = Symbol("makoHostErr");
+  const __hasOwn = Object.prototype.hasOwnProperty;
+  let __finished = false;
+  function __reportErr(err) {
+    const id = (err && typeof err === "object" && __hasOwn.call(err, __hostErrSym)) ? err[__hostErrSym] : 0;
+    __reportErrRaw(typeof id === "number" ? id : 0);
+  }
+  function __finish() {
+    __finished = true;
+    __clearIdleTimer();
+    __finishRaw();
+  }
 
   const __rawSetTimeout = globalThis.setTimeout;
   const __rawClearTimeout = globalThis.clearTimeout;
@@ -713,6 +732,9 @@ const makoPreludeJS = `const mako = (() => {
   }
   function __scheduleIdle() {
     __clearIdleTimer();
+    if (__finished) {
+      return;
+    }
     const ep = __idleEpoch();
     if (ep > 0) {
       __idleTimer = __rawSetTimeout(() => {
@@ -769,12 +791,29 @@ const makoPreludeJS = `const mako = (() => {
   async function __callHost(op, payload) {
     const p = __call(op, payload);
     __scheduleIdle();
+    let raw;
     try {
-      return await p;
+      raw = await p;
     } finally {
       __active();
       __scheduleIdle();
     }
+    if (typeof raw === "string" && raw.length > 0) {
+      if (raw[0] === "0") {
+        return raw.slice(1);
+      }
+      if (raw[0] === "1") {
+        const sep = raw.indexOf(":");
+        const id = sep > 1 ? Number(raw.slice(1, sep)) : 0;
+        const msg = sep >= 0 ? raw.slice(sep + 1) : raw.slice(1);
+        const e = new Error(msg);
+        if (id > 0) {
+          e[__hostErrSym] = id;
+        }
+        throw e;
+      }
+    }
+    return raw;
   }
 
   function normalizeSpawnOrAsk(arg0, arg1, extra) {
@@ -967,7 +1006,7 @@ const makoPreludeJS = `const mako = (() => {
     return JSON.parse(await __callHost("tool", JSON.stringify({ name, args: argObj })));
   }
 
-  return Object.freeze({
+  return [Object.freeze({
     agents,
     spawn,
     ask,
@@ -978,7 +1017,7 @@ const makoPreludeJS = `const mako = (() => {
     use,
     status,
     tool,
-  });
+  }), __reportErr, __finish];
 })();
 `
 
@@ -1000,6 +1039,48 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 		return "", fmt.Errorf("JavaScript: %w", err)
 	}
 	defer closeQuietly(rt)
+
+	hostCtx, cancelHost := context.WithCancel(b)
+	var (
+		hostWG        sync.WaitGroup
+		evalFinishing atomic.Bool
+		evalDone      atomic.Bool
+	)
+	stopHostCalls := func() {
+		evalFinishing.Store(true)
+		evalDone.Store(true)
+		cancelHost()
+		hostWG.Wait()
+	}
+	defer stopHostCalls()
+
+	var (
+		hostErrMu      sync.Mutex
+		hostErrs       = map[int]error{}
+		nextErrID      int
+		unhandledErrID int
+	)
+	recordHostErr := func(callErr error) int {
+		hostErrMu.Lock()
+		defer hostErrMu.Unlock()
+		nextErrID++
+		id := nextErrID
+		hostErrs[id] = callErr
+		return id
+	}
+	reportUnhandledHostErr := func(id int) {
+		hostErrMu.Lock()
+		unhandledErrID = id
+		hostErrMu.Unlock()
+	}
+	takeUnhandledHostErr := func() error {
+		hostErrMu.Lock()
+		defer hostErrMu.Unlock()
+		if unhandledErrID == 0 {
+			return nil
+		}
+		return hostErrs[unhandledErrID]
+	}
 
 	if raw == nil {
 		raw = map[string]string{}
@@ -1026,13 +1107,18 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 			payload = args[1].String()
 		}
 		promise, res := rt.NewPromise()
+		if evalFinishing.Load() {
+			res.Resolve("0{}")
+			return promise, nil
+		}
 		if host == nil {
 			res.Reject(fmt.Errorf("mako.%s requires an active Mako session", op))
 			return promise, nil
 		}
-		callCtx := call.Context()
 		b.beginHostCall()
+		hostWG.Add(1)
 		go func() {
+			defer hostWG.Done()
 			var (
 				out     []byte
 				callErr error
@@ -1042,20 +1128,32 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 					callErr = fmt.Errorf("mako.%s panic: %v", op, r)
 				}
 				b.endHostCall()
+				if evalDone.Load() {
+					return
+				}
+				if evalFinishing.Load() {
+					res.Resolve("0{}")
+					return
+				}
 				if callErr != nil {
-					res.Reject(callErr)
+					errID := recordHostErr(callErr)
+					res.Resolve("1" + strconv.Itoa(errID) + ":" + callErr.Error())
 				} else {
-					res.Resolve(string(out))
+					res.Resolve("0" + string(out))
 				}
 			}()
+			if hostCtx.Err() != nil {
+				callErr = hostCtx.Err()
+				return
+			}
 			select {
 			case sem <- struct{}{}:
-			case <-callCtx.Done():
-				callErr = callCtx.Err()
+			case <-hostCtx.Done():
+				callErr = hostCtx.Err()
 				return
 			}
 			defer func() { <-sem }()
-			out, callErr = dispatchHostCall(callCtx, host, op, []byte(payload))
+			out, callErr = dispatchHostCall(hostCtx, host, op, []byte(payload))
 		}()
 		return promise, nil
 	}); err != nil {
@@ -1067,7 +1165,7 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 		}
 		b.pauseSync()
 		defer b.resumeSync()
-		host.Status(b, msg)
+		host.Status(hostCtx, msg)
 	}); err != nil {
 		return "", err
 	}
@@ -1091,6 +1189,15 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 	}); err != nil {
 		return "", err
 	}
+	if err := rt.Set("__makoReportErr", reportUnhandledHostErr); err != nil {
+		return "", err
+	}
+	if err := rt.Set("__makoFinish", func() {
+		evalFinishing.Store(true)
+		cancelHost()
+	}); err != nil {
+		return "", err
+	}
 
 	if initV, err := rt.Eval(b, "mako-prelude.js", makoPreludeJS); err != nil {
 		return "", scriptErrorWithBudget(b, err)
@@ -1098,13 +1205,21 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 		initV.Free()
 	}
 
+	wrappedProgram := "try {\n" + program + "\n} catch (__makoUncaught) {\n__makoReportErr(__makoUncaught);\nthrow __makoUncaught;\n} finally {\n__makoFinish();\n}\n"
+
 	resume()
-	v, err := rt.Eval(b, m.Name+".md", program, qngg.TopLevelAwait())
+	v, err := rt.Eval(b, m.Name+".md", wrappedProgram, qngg.TopLevelAwait())
+	stopHostCalls()
 	if err != nil {
-		return "", scriptErrorWithBudget(b, err)
+		baseErr := scriptErrorWithBudget(b, err)
+		if unhandledErr := takeUnhandledHostErr(); unhandledErr != nil {
+			return "", &causedError{err: baseErr, cause: unhandledErr}
+		}
+		return "", baseErr
 	}
-	defer v.Free()
-	return strings.TrimRight(v.String(), "\n"), nil
+	out := strings.TrimRight(v.String(), "\n")
+	v.Free()
+	return out, nil
 }
 
 func dispatchHostCall(ctx context.Context, host Host, op string, raw []byte) ([]byte, error) {

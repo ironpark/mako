@@ -93,11 +93,11 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if !opts.skipTemplateGate {
 		if a, ok := agentspec.Lookup(agentName, configured); ok {
 			if profName := strings.TrimSpace(req.GetProfile()); profName != "" {
-				if p, ok := a.Profile(profName); ok && !p.TemplateAllowed() {
-					return nil, fmt.Errorf("profile %q is not enabled for prompt templates", profName)
+				if p, ok := a.Profile(profName); ok && !p.MetaPromptAllowed() {
+					return nil, fmt.Errorf("profile %q is not enabled for meta prompts", profName)
 				}
-			} else if !a.TemplateAllowed() {
-				return nil, fmt.Errorf("agent %q default configuration is not enabled for prompt templates", agentName)
+			} else if !a.MetaPromptAllowed() {
+				return nil, fmt.Errorf("agent %q default configuration is not enabled for meta prompts", agentName)
 			}
 		}
 	}

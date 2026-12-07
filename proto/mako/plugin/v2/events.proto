@@ -44,6 +44,20 @@ message SettingsChanged {
   string key = 1;
 }
 
+message MetaPromptCompleted {
+  string name = 1;
+  string scope = 2;
+  string mode = 3;
+  uint32 duration_ms = 4;
+  uint32 spawned_count = 5;
+}
+
+message MetaPromptFailed {
+  string name = 1;
+  string scope = 2;
+  string error = 3;
+}
+
 // The selected payload arm identifies the topic. resync asks the consumer to
 // refresh its snapshot after loss or watcher recovery.
 message PluginEvent {
@@ -160,6 +174,22 @@ message PluginEvent {
       (wake_allowed) = true,
       (entity_key) = "scope",
       (coalesce_key) = "scope,payload.key"
+    ];
+    MetaPromptCompleted meta_completed = 23 [
+      (topic_name) = "meta.completed",
+      (topic_permission) = "none",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = ""
+    ];
+    MetaPromptFailed meta_failed = 24 [
+      (topic_name) = "meta.failed",
+      (topic_permission) = "none",
+      (delivery_class) = DELIVERY_ORDERED,
+      (wake_allowed) = true,
+      (entity_key) = "session",
+      (coalesce_key) = ""
     ];
   }
 }

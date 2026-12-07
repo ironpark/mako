@@ -33,7 +33,14 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 78
+const Revision = RevisionMetaPrompts
+
+// RevisionMetaPrompts replaces legacy prompt templates with Meta Prompts v2
+// (ListMetaPrompts, SaveMetaPrompt, DeleteMetaPrompt, streaming RunMetaPrompt,
+// MigrateMetaPrompts, Envelope 219-228), renames allow_template to
+// allow_meta_prompt on AgentInfo/AgentProfileInfo, and renames
+// AgentSyncState.templates to meta_prompts.
+const RevisionMetaPrompts = 79
 
 // RevisionBranchSession adds verified-anchor non-destructive session branching
 // from any prior user turn (BranchSessionFromTurn / BranchSessionResult,
@@ -528,25 +535,25 @@ const (
 // wraps it in: a read's text without line numbers, a command's output
 // without a header and its exit code apart, in ChatMessage.ExitCode.
 const (
-	ToolShell     = "shell"
-	ToolPatch     = "patch" // a patch in its own format, as Codex's apply_patch
-	ToolEdit      = "edit"
-	ToolMultiEdit = "multiedit"
-	ToolWrite     = "write"
-	ToolRead      = "read"
-	ToolSearch    = "search"
-	ToolTodo      = "todo" // a todo list, as Claude's TodoWrite
-	ToolPlan      = "plan" // a plan's steps, as Codex's update_plan
-	ToolFetch     = "fetch"
-	ToolWebSearch = "websearch"
-	ToolTask      = "task"      // starts a subagent
-	ToolQuestion  = "question"  // asks the user
-	ToolExitPlan  = "exit_plan" // puts a plan to the user, as Claude's ExitPlanMode
-	ToolLayout    = "layout"    // changes a window layout document; see LayoutStage
-	ToolTemplate  = "template"  // saves a prompt template in the window; see TemplateSaved
-	ToolSecret    = "secret"    // asks the user for a secret, sealed to Approval.secret_pub
-	ToolCommand   = "command"   // what a slash command the user typed printed
-	ToolSummary   = "summary"   // the summary a compaction leaves
+	ToolShell      = "shell"
+	ToolPatch      = "patch" // a patch in its own format, as Codex's apply_patch
+	ToolEdit       = "edit"
+	ToolMultiEdit  = "multiedit"
+	ToolWrite      = "write"
+	ToolRead       = "read"
+	ToolSearch     = "search"
+	ToolTodo       = "todo" // a todo list, as Claude's TodoWrite
+	ToolPlan       = "plan" // a plan's steps, as Codex's update_plan
+	ToolFetch      = "fetch"
+	ToolWebSearch  = "websearch"
+	ToolTask       = "task"        // starts a subagent
+	ToolQuestion   = "question"    // asks the user
+	ToolExitPlan   = "exit_plan"   // puts a plan to the user, as Claude's ExitPlanMode
+	ToolLayout     = "layout"      // changes a window layout document; see LayoutStage
+	ToolMetaPrompt = "meta_prompt" // saves a meta prompt on the daemon (save_meta_prompt)
+	ToolSecret     = "secret"      // asks the user for a secret, sealed to Approval.secret_pub
+	ToolCommand    = "command"     // what a slash command the user typed printed
+	ToolSummary    = "summary"     // the summary a compaction leaves
 )
 
 // How a BackgroundTask ended, as BackgroundTask.status says.

@@ -86,29 +86,31 @@ type Daemon struct {
 	sandboxedWorktreesBroken    bool
 	worktreeHooks               worktreeHookManager
 
-	sessions      *registry
-	codexMu       sync.Mutex
-	codexBridges  map[string]*codexBridge
-	codexStartup  codexStartupCoordinator
-	acpMu         sync.Mutex
-	acpBridges    map[string]*acpBridge
-	acpCatalog    acpCatalogCache
-	ompRPCBridges map[string]*ompRPCBridge // guarded by sessionMu
-	goalActions   goalActionGuard
-	sideQuestions sideQuestionGuard
-	switchGuard   sideQuestionGuard
-	cleanupMu     sync.Mutex
-	cleanups      map[*session.Session]chan struct{}
-	conversations conversations
-	approvals     approvals
-	turns         turnCheckpoints // whether each session's turn has its checkpoint; see checkpoints.go
-	layouts       windowLayouts   // the window layouts' changes staged here, and what is node-local of them; see layouts.go
-	templateAsks  templateAsks    // the templates agents ask the user to save; see agent_templates.go
-	secretAsks    secretAsks      // the secrets agents ask the user for, waiting; see agent_secrets.go
-	secrets       sessionSecrets  // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
-	routines      routineRunner   // the routines' files and the runs they start; see routines.go
-	peers         *peerTable
-	ssh           *sshManager
+	sessions        *registry
+	codexMu         sync.Mutex
+	codexBridges    map[string]*codexBridge
+	codexStartup    codexStartupCoordinator
+	acpMu           sync.Mutex
+	acpBridges      map[string]*acpBridge
+	acpCatalog      acpCatalogCache
+	ompRPCBridges   map[string]*ompRPCBridge // guarded by sessionMu
+	goalActions     goalActionGuard
+	sideQuestions   sideQuestionGuard
+	switchGuard     sideQuestionGuard
+	cleanupMu       sync.Mutex
+	cleanups        map[*session.Session]chan struct{}
+	conversations   conversations
+	approvals       approvals
+	turns           turnCheckpoints // whether each session's turn has its checkpoint; see checkpoints.go
+	layouts         windowLayouts   // the window layouts' changes staged here, and what is node-local of them; see layouts.go
+	metaPromptAsks  metaPromptAsks  // the meta prompts agents ask the user to save; see agent_metaprompts.go
+	metaMigrateMu   sync.Mutex      // guards one-time v1 template migration per target directory
+	metaMigratedDir string          // last meta-prompts directory auto-migrated
+	secretAsks      secretAsks      // the secrets agents ask the user for, waiting; see agent_secrets.go
+	secrets         sessionSecrets  // the secrets the user gave sessions, held in memory alone; see agent_secrets.go
+	routines        routineRunner   // the routines' files and the runs they start; see routines.go
+	peers           *peerTable
+	ssh             *sshManager
 
 	// ln is the socket front-ends reach the daemon on, at socket; only
 	// this user can.
@@ -143,7 +145,7 @@ type Daemon struct {
 	statusPoke           chan struct{}             // a session's status changed; see watchState
 	workspace            workspaces                // the spaces, projects and layouts; see workspace.go
 	pluginConfigSync     pluginConfigSync          // plugin registries, installs, disabled & non-secret settings; see plugin_config_sync.go
-	agentSync            agentConfigSync           // agent definitions, MCP servers, skills & templates; see agent_sync.go
+	agentSync            agentConfigSync           // agent definitions, MCP servers, skills & meta prompts; see agent_sync.go
 	configSyncWG         sync.WaitGroup            // background config-sync goroutines awaited on shutdown
 	fetching             map[string]bool           // the peers whose workspace is being asked for
 	syncingPluginDB      map[string]bool           // the peers whose plugin DB sync is in flight
@@ -501,6 +503,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		return err
 	}
 	pluginsDone := d.startPlugins(ctx, dir)
+	d.ensureMetaPromptsMigrated()
 	d.captureLocalPluginConfig()
 	d.captureLocalAgentConfig()
 	defer func() {
@@ -928,8 +931,16 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleSetPolicies(stream, env, fromPeer)
 	case protocol.TypeListMCPExtensionConfigs:
 		return d.handleListMCPExtensionConfigs(ctx, stream, env, fromPeer)
-	case protocol.TypeRunTemplate:
-		return d.handleRunTemplate(ctx, stream, env, fromPeer)
+	case protocol.TypeListMetaPrompts:
+		return d.handleListMetaPrompts(ctx, stream, env, fromPeer)
+	case protocol.TypeSaveMetaPrompt:
+		return d.handleSaveMetaPrompt(ctx, stream, env, fromPeer)
+	case protocol.TypeDeleteMetaPrompt:
+		return d.handleDeleteMetaPrompt(ctx, stream, env, fromPeer)
+	case protocol.TypeRunMetaPrompt:
+		return d.handleRunMetaPrompt(ctx, stream, env, fromPeer)
+	case protocol.TypeMigrateMetaPrompts:
+		return d.handleMigrateMetaPrompts(ctx, stream, env, fromPeer)
 	case protocol.TypeTestSSHHost:
 		return d.handleTestSSHHost(ctx, stream, env, fromPeer)
 	case protocol.TypeInstallSSHHost:

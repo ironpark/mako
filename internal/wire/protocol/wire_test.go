@@ -46,7 +46,11 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypeListMCPExtensionConfigs, TypeMCPExtensionConfigs,
 		TypeTestSSHHost, TypeSSHHostTestResult,
 		TypeInstallSSHHost, TypeSSHHostInstallEvent,
-		TypeRunTemplate, TypeTemplateResult,
+		TypeListMetaPrompts, TypeMetaPrompts,
+		TypeSaveMetaPrompt, TypeMetaPromptSaved,
+		TypeDeleteMetaPrompt, TypeMetaPromptDeleted,
+		TypeRunMetaPrompt, TypeMetaPromptEvent,
+		TypeMigrateMetaPrompts, TypeMetaPromptMigrationResult,
 		TypeGetTextModel, TypeTextModelStatus, TypeSetTextModel, TypeTestTextModel, TypeTextModelTestResult,
 		TypeGitScopedChanges, TypeGitScopedChangesResult,
 		TypeGitDiffSearch, TypeGitDiffSearchResult,
@@ -118,6 +122,157 @@ func TestWaitSessionRoundTrip(t *testing.T) {
 	decoded, err := Body[*WaitSession](got)
 	if err != nil || !proto.Equal(decoded, req) {
 		t.Fatalf("got %v, %v; want %v", decoded, err, req)
+	}
+}
+
+func TestMetaPromptMessagesRoundTrip(t *testing.T) {
+	defVal := "main"
+	cases := []struct {
+		typ Type
+		id  string
+		msg proto.Message
+	}{
+		{
+			typ: TypeListMetaPrompts,
+			id:  "mp-list",
+			msg: &ListMetaPrompts{
+				NodeId:           "node-1",
+				SessionId:        "sess-1",
+				ProjectDir:       "/repo",
+				IncludeContent:   true,
+				IncludeShadowed:  true,
+				IncludeMigration: true,
+			},
+		},
+		{
+			typ: TypeMetaPrompts,
+			id:  "mp-list-res",
+			msg: &MetaPrompts{
+				Items: []*MetaPromptInfo{{
+					Name:             "review",
+					Scope:            "project",
+					Description:      "Review changes",
+					Agents:           []string{"claude"},
+					Tags:             []string{"git", "review"},
+					Mode:             "prompt",
+					Args:             []*MetaPromptArg{{Name: "branch", Type: "branch", Required: false, DefaultValue: &defVal, Options: []string{"main", "dev"}, Rest: false}},
+					Content:          []byte("---\ndescription: Review changes\n---\nHello"),
+					Path:             "/repo/.mako/meta-prompts/review.md",
+					Sha256:           "deadbeef",
+					NeedsTrust:       true,
+					Trusted:          false,
+					RepoRoot:         "/repo",
+					RelPath:          ".mako/meta-prompts/review.md",
+					OverridesBuiltin: false,
+					ShadowedBy:       "",
+					ParseError:       "",
+				}},
+				MigrationItems: []*MigrationItemInfo{{
+					Kind:        "meta-prompt",
+					Name:        "old",
+					Path:        "/home/.mako/templates/old.md",
+					Status:      "needs_agent",
+					Original:    "raw",
+					Diagnostics: []string{"unsupported directive"},
+				}},
+			},
+		},
+		{
+			typ: TypeSaveMetaPrompt,
+			id:  "mp-save",
+			msg: &SaveMetaPrompt{
+				NodeId:     "node-1",
+				ProjectDir: "/repo",
+				Scope:      "user",
+				Name:       "review",
+				Content:    []byte("hi"),
+				Replace:    true,
+				CheckOnly:  true,
+			},
+		},
+		{
+			typ: TypeMetaPromptSaved,
+			id:  "mp-saved",
+			msg: &MetaPromptSaved{Item: &MetaPromptInfo{Name: "review", Scope: "user"}},
+		},
+		{
+			typ: TypeDeleteMetaPrompt,
+			id:  "mp-del",
+			msg: &DeleteMetaPrompt{NodeId: "node-1", ProjectDir: "/repo", Scope: "project", Name: "review"},
+		},
+		{
+			typ: TypeMetaPromptDeleted,
+			id:  "mp-deleted",
+			msg: &MetaPromptDeleted{Name: "review", Scope: "project"},
+		},
+		{
+			typ: TypeRunMetaPrompt,
+			id:  "mp-run",
+			msg: &RunMetaPrompt{
+				NodeId:     "node-1",
+				SessionId:  "sess-1",
+				ProjectDir: "/repo",
+				Name:       "review",
+				Source:     []byte("hi"),
+				Args:       "main",
+				Builtins:   map[string]string{"agent": "claude"},
+				DryRun:     true,
+			},
+		},
+		{
+			typ: TypeMetaPromptEvent,
+			id:  "mp-ev",
+			msg: &MetaPromptEvent{
+				Done:    true,
+				Message: "finished",
+				Output:  "result",
+				Mode:    "workflow",
+				Spawned: []*SessionInfo{{Id: "s-2", Agent: "claude"}},
+				Trace:   []*MetaPromptTrace{{Method: "mako.git.status", Summary: "clean", Stubbed: false, DurationMs: 12}},
+				UntrustedFile: &TrustedFile{
+					Root:    "/repo",
+					Path:    ".mako/meta-prompts/review.md",
+					Sha256:  "abc",
+					Trusted: false,
+				},
+			},
+		},
+		{
+			typ: TypeMigrateMetaPrompts,
+			id:  "mp-mig",
+			msg: &MigrateMetaPrompts{NodeId: "node-1", DryRun: true, Force: false},
+		},
+		{
+			typ: TypeMetaPromptMigrationResult,
+			id:  "mp-mig-res",
+			msg: &MetaPromptMigrationResult{
+				Items: []*MigrationItemInfo{{Kind: "meta-prompt", Name: "old", Status: "migrated"}},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(string(tc.typ), func(t *testing.T) {
+			env, err := Encode(tc.typ, tc.id, tc.msg)
+			if err != nil {
+				t.Fatalf("Encode(%s): %v", tc.typ, err)
+			}
+			var wire bytes.Buffer
+			if err := WriteFrame(&wire, env, false); err != nil {
+				t.Fatalf("WriteFrame: %v", err)
+			}
+			got, err := ReadFrame(&wire)
+			if err != nil {
+				t.Fatalf("ReadFrame: %v", err)
+			}
+			if got.Type() != tc.typ || got.GetId() != tc.id {
+				t.Fatalf("got type=%q id=%q, want %q %q", got.Type(), got.GetId(), tc.typ, tc.id)
+			}
+			decoded, err := Body[proto.Message](got)
+			if err != nil || !proto.Equal(decoded, tc.msg) {
+				t.Fatalf("decoded = %v (%v), want %v", decoded, err, tc.msg)
+			}
+		})
 	}
 }
 

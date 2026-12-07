@@ -1216,6 +1216,19 @@ func (m *sshManager) prepareDaemonRequest(nodeID string, req routed) routed {
 		if spec := r.GetSpec(); spec != nil {
 			spec.Project = expand(spec.GetProject())
 		}
+	case *protocol.ListMetaPrompts:
+		r.ProjectDir = expand(r.GetProjectDir())
+	case *protocol.SaveMetaPrompt:
+		r.ProjectDir = expand(r.GetProjectDir())
+	case *protocol.DeleteMetaPrompt:
+		r.ProjectDir = expand(r.GetProjectDir())
+	case *protocol.RunMetaPrompt:
+		r.ProjectDir = expand(r.GetProjectDir())
+		if r.Builtins != nil {
+			if p := r.Builtins["project"]; p != "" {
+				r.Builtins["project"] = expand(p)
+			}
+		}
 	}
 	return cp
 }

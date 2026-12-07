@@ -139,7 +139,7 @@ func (m *model) readTemplates(state *chatState, force bool) {
 	if !force && time.Since(menu.read) < templatesStale {
 		return
 	}
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err != nil {
 		return
 	}
@@ -478,7 +478,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 		return
 	}
 	fail := func(why string) { state.templates.failed.Set(templateFailure{draft, why}) }
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err != nil {
 		send(draft)
 		return
@@ -528,7 +528,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 		source = prompttmpl.BuiltinSource(t.Name)
 	}
 	conn := ggui.Peek(m.Conn)
-	req := &protocol.RunTemplate{
+	req := &protocol.RunMetaPrompt{
 		Name:      t.Name,
 		Source:    source,
 		Args:      call.Args,
@@ -540,7 +540,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 	post := m.post
 	go func() {
 		var (
-			res *protocol.TemplateResult
+			res *protocol.MetaPromptEvent
 			err error
 		)
 		if m.link == nil {
@@ -550,7 +550,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 			if cerr != nil {
 				err = cerr
 			} else {
-				res, err = c.RunTemplate(context.Background(), req)
+				res, err = c.RunMetaPrompt(context.Background(), req, nil)
 			}
 		}
 		finish := func() {

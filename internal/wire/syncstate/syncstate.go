@@ -322,7 +322,7 @@ func EmptyAgentConfig(st *protocol.AgentSyncState) bool {
 	return len(st.GetAgents()) == 0 &&
 		len(st.GetContextServers()) == 0 &&
 		len(st.GetSkills()) == 0 &&
-		len(st.GetTemplates()) == 0
+		len(st.GetMetaPrompts()) == 0
 }
 
 // DigestAgentConfig returns a deterministic 32-byte SHA-256 hash of st, or nil
@@ -353,7 +353,7 @@ func ObserveAgentConfig(st *protocol.AgentSyncState, clock *crdt.Clock, physNow 
 	for _, r := range st.GetSkills() {
 		takeClock(ToHLC(r.GetClock()), clock, physNow)
 	}
-	for _, r := range st.GetTemplates() {
+	for _, r := range st.GetMetaPrompts() {
 		takeClock(ToHLC(r.GetClock()), clock, physNow)
 	}
 }
@@ -382,7 +382,7 @@ func HealAgentConfig(st *protocol.AgentSyncState, clock *crdt.Clock, physNow int
 	for _, r := range st.GetSkills() {
 		heal(&r.Clock)
 	}
-	for _, r := range st.GetTemplates() {
+	for _, r := range st.GetMetaPrompts() {
 		heal(&r.Clock)
 	}
 	return changed
@@ -434,16 +434,16 @@ func MergeAgentConfig(dst, src *protocol.AgentSyncState, clock *crdt.Clock, phys
 			changed = true
 		}
 	}
-	for file, sr := range src.GetTemplates() {
-		if !ValidTemplateFilename(file) {
+	for file, sr := range src.GetMetaPrompts() {
+		if !ValidMetaPromptFilename(file) {
 			continue
 		}
-		if dst.Templates == nil {
-			dst.Templates = map[string]*protocol.BytesReg{}
+		if dst.MetaPrompts == nil {
+			dst.MetaPrompts = map[string]*protocol.BytesReg{}
 		}
-		cur := dst.Templates[file]
-		if mergeBytesReg(&cur, sr, "agent:tmpl:"+file, clock, physNow) {
-			dst.Templates[file] = cur
+		cur := dst.MetaPrompts[file]
+		if mergeBytesReg(&cur, sr, "agent:mp:"+file, clock, physNow) {
+			dst.MetaPrompts[file] = cur
 			changed = true
 		}
 	}
@@ -475,18 +475,18 @@ func cloneStringSlicePtr(p *[]string) *[]string {
 // variables stripped so node-local secrets/tokens are never replicated.
 func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 	out := agentspec.Agent{
-		Command:       slices.Clone(a.Command),
-		Args:          slices.Clone(a.Args),
-		Model:         a.Model,
-		Effort:        a.Effort,
-		Fast:          cloneBoolPtr(a.Fast),
-		Permission:    a.Permission,
-		Yolo:          a.Yolo,
-		Enabled:       cloneBoolPtr(a.Enabled),
-		AllowAgent:    cloneBoolPtr(a.AllowAgent),
-		AllowTemplate: cloneBoolPtr(a.AllowTemplate),
-		Claude:        a.Claude.Clone(),
-		Sandbox:       a.Sandbox,
+		Command:         slices.Clone(a.Command),
+		Args:            slices.Clone(a.Args),
+		Model:           a.Model,
+		Effort:          a.Effort,
+		Fast:            cloneBoolPtr(a.Fast),
+		Permission:      a.Permission,
+		Yolo:            a.Yolo,
+		Enabled:         cloneBoolPtr(a.Enabled),
+		AllowAgent:      cloneBoolPtr(a.AllowAgent),
+		AllowMetaPrompt: cloneBoolPtr(a.AllowMetaPrompt),
+		Claude:          a.Claude.Clone(),
+		Sandbox:         a.Sandbox,
 	}
 	if len(out.Command) == 0 {
 		out.Command = nil
@@ -498,20 +498,20 @@ func SanitizeAgent(a agentspec.Agent) agentspec.Agent {
 		out.Profiles = make([]agentspec.Profile, len(a.Profiles))
 		for i, p := range a.Profiles {
 			np := agentspec.Profile{
-				Name:           p.Name,
-				Description:    p.Description,
-				Args:           slices.Clone(p.Args),
-				ReplaceArgs:    p.ReplaceArgs,
-				Model:          p.Model,
-				Effort:         p.Effort,
-				Fast:           cloneBoolPtr(p.Fast),
-				Permission:     p.Permission,
-				Yolo:           cloneBoolPtr(p.Yolo),
-				ContextServers: cloneStringSlicePtr(p.ContextServers),
-				AllowAgent:     cloneBoolPtr(p.AllowAgent),
-				AllowTemplate:  cloneBoolPtr(p.AllowTemplate),
-				Claude:         p.Claude.Clone(),
-				Sandbox:        p.Sandbox,
+				Name:            p.Name,
+				Description:     p.Description,
+				Args:            slices.Clone(p.Args),
+				ReplaceArgs:     p.ReplaceArgs,
+				Model:           p.Model,
+				Effort:          p.Effort,
+				Fast:            cloneBoolPtr(p.Fast),
+				Permission:      p.Permission,
+				Yolo:            cloneBoolPtr(p.Yolo),
+				ContextServers:  cloneStringSlicePtr(p.ContextServers),
+				AllowAgent:      cloneBoolPtr(p.AllowAgent),
+				AllowMetaPrompt: cloneBoolPtr(p.AllowMetaPrompt),
+				Claude:          p.Claude.Clone(),
+				Sandbox:         p.Sandbox,
 			}
 			if len(np.Args) == 0 {
 				np.Args = nil
@@ -535,7 +535,7 @@ func IsDefaultAgent(name string, a agentspec.Agent) bool {
 		return false
 	}
 	s := SanitizeAgent(a)
-	if len(s.Args) > 0 || len(s.Profiles) > 0 || s.Model != "" || s.Effort != "" || s.Fast != nil || s.Permission != "" || s.Yolo || s.Enabled != nil || s.AllowAgent != nil || s.AllowTemplate != nil || !s.Claude.IsDefault() || s.Sandbox != "" {
+	if len(s.Args) > 0 || len(s.Profiles) > 0 || s.Model != "" || s.Effort != "" || s.Fast != nil || s.Permission != "" || s.Yolo || s.Enabled != nil || s.AllowAgent != nil || s.AllowMetaPrompt != nil || !s.Claude.IsDefault() || s.Sandbox != "" {
 		return false
 	}
 	return len(s.Command) == 0 || slices.Equal(s.Command, defCmd)
@@ -646,10 +646,32 @@ func ValidSkillKey(key string) bool {
 	return strings.HasSuffix(parts[len(parts)-1], ".md")
 }
 
-// ValidTemplateFilename reports whether name is a safe base Markdown filename.
-func ValidTemplateFilename(name string) bool {
-	if name == "" || strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".md") || strings.ContainsAny(name, `/\`) {
+// ValidMetaPromptFilename reports whether name is a safe base Markdown filename
+// matching the meta prompt naming rules (<name>.md where <name> starts with an
+// ASCII letter or digit followed by up to 63 ASCII letters, digits, '.', '_', or '-').
+func ValidMetaPromptFilename(name string) bool {
+	if !strings.HasSuffix(name, ".md") || strings.ContainsAny(name, `/\`) {
 		return false
 	}
-	return filepath.Base(name) == name && name != ".md"
+	if filepath.Base(name) != name {
+		return false
+	}
+	stem := strings.TrimSuffix(name, ".md")
+	if len(stem) == 0 || len(stem) > 64 {
+		return false
+	}
+	for i := range len(stem) {
+		c := stem[i]
+		isAlnum := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9')
+		if i == 0 {
+			if !isAlnum {
+				return false
+			}
+			continue
+		}
+		if !isAlnum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
 }

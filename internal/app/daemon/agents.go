@@ -49,7 +49,7 @@ func cloneAgent(a agentspec.Agent) agentspec.Agent {
 	a.Env = maps.Clone(a.Env)
 	a.Enabled = cloneBoolPtr(a.Enabled)
 	a.AllowAgent = cloneBoolPtr(a.AllowAgent)
-	a.AllowTemplate = cloneBoolPtr(a.AllowTemplate)
+	a.AllowMetaPrompt = cloneBoolPtr(a.AllowMetaPrompt)
 	a.ACP = a.ACP.Clone()
 	if a.Profiles != nil {
 		profiles := make([]agentspec.Profile, len(a.Profiles))
@@ -59,7 +59,7 @@ func cloneAgent(a agentspec.Agent) agentspec.Agent {
 			p.Yolo = cloneBoolPtr(p.Yolo)
 			p.ContextServers = cloneStringSlicePtr(p.ContextServers)
 			p.AllowAgent = cloneBoolPtr(p.AllowAgent)
-			p.AllowTemplate = cloneBoolPtr(p.AllowTemplate)
+			p.AllowMetaPrompt = cloneBoolPtr(p.AllowMetaPrompt)
 			profiles[i] = p
 		}
 		a.Profiles = profiles
@@ -466,13 +466,13 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 	for i, name := range names {
 		a, _ := agentspec.Lookup(name, configured)
 		allowAgent := a.AgentAllowed()
-		allowTemplate := a.TemplateAllowed()
+		allowMetaPrompt := a.MetaPromptAllowed()
 		info := &protocol.AgentInfo{
-			Name:          name,
-			Profiles:      a.ProfileNames(),
-			Yolo:          a.EffectiveYolo(name),
-			AllowAgent:    &allowAgent,
-			AllowTemplate: &allowTemplate,
+			Name:            name,
+			Profiles:        a.ProfileNames(),
+			Yolo:            a.EffectiveYolo(name),
+			AllowAgent:      &allowAgent,
+			AllowMetaPrompt: &allowMetaPrompt,
 		}
 		var hasServers, hasPrompter bool
 		if a.IsACP() {
@@ -515,16 +515,16 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 			for j, p := range a.Profiles {
 				yolo := p.EffectiveYolo(name, a)
 				allowAgent := p.AgentAllowed()
-				allowTemplate := p.TemplateAllowed()
+				allowMetaPrompt := p.MetaPromptAllowed()
 				details[j] = &protocol.AgentProfileInfo{
-					Name:          p.Name,
-					Description:   p.Description,
-					Model:         cmp.Or(p.Model, a.Model),
-					Effort:        cmp.Or(p.Effort, a.Effort),
-					Yolo:          yolo,
-					Spawnable:     hasServers && hasPrompter && d.agentMCPEnabled(p.ContextServers) && allowAgent,
-					AllowAgent:    &allowAgent,
-					AllowTemplate: &allowTemplate,
+					Name:            p.Name,
+					Description:     p.Description,
+					Model:           cmp.Or(p.Model, a.Model),
+					Effort:          cmp.Or(p.Effort, a.Effort),
+					Yolo:            yolo,
+					Spawnable:       hasServers && hasPrompter && d.agentMCPEnabled(p.ContextServers) && allowAgent,
+					AllowAgent:      &allowAgent,
+					AllowMetaPrompt: &allowMetaPrompt,
 				}
 			}
 			info.ProfileDetails = details
