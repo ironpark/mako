@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("{\"type\":\"ERROR_MESSAGE\",\"error\":\"authentication expired; please sign in again\"}")
+string("authentication expired; please sign in again")
+[]byte("authentication expired; please sign in again")

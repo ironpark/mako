@@ -1,0 +1,6 @@
+go test fuzz v1
+string("edit_file")
+[]byte("{\"TargetFile\":\".env\",\"Target\":\"a\",\"Replacement\":\"b\"}")
+byte(0x02)
+byte(0x01)
+[]byte("bad-toml")

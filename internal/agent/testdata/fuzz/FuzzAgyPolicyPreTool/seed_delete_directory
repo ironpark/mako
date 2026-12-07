@@ -1,0 +1,6 @@
+go test fuzz v1
+string("delete_directory")
+[]byte("{\"DirectoryPath\":\"secrets\"}")
+string("Edit")
+string("secrets/*")
+byte(0x06)

@@ -1,0 +1,6 @@
+go test fuzz v1
+string("run_command")
+[]byte("{\"CommandLine\":\"echo ok\"}")
+byte(0x04)
+byte(0x01)
+[]byte("")

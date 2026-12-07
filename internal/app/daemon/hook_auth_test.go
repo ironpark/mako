@@ -278,6 +278,7 @@ func writeHookedAgent(t *testing.T, program, outDir string) string {
 	script := `#!/bin/sh
 case "$1" in
   --help|app-server|plugin) exit 0 ;;
+  --version) echo "agy 1.5.25"; exit 0 ;;
   features) echo "hooks under_development true"; exit 0 ;;
 esac
 out=` + agentspec.JoinArgs([]string{outDir}) + `/"${MAKO_SESSION}"

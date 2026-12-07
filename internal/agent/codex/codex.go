@@ -24,6 +24,7 @@ var (
 	_ agent.SandboxArgCleaner      = (*Agent)(nil)
 	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 	_ agent.ThreadRewinder         = (*Agent)(nil)
+	_ agent.DriverProber           = (*Agent)(nil)
 )
 
 // New is the Codex driver.

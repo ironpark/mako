@@ -1,0 +1,4 @@
+go test fuzz v1
+[]byte("{\"type\":\"PLANNER_RESPONSE\",\"status\":\"DONE\",\"content\":\"recovered\"}")
+string("rpc error: code = Unauthenticated")
+[]byte("")

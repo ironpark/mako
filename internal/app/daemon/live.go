@@ -894,8 +894,12 @@ func (d *Daemon) removeLiveToken(session string) {
 // load mako's mod, when its version loads mods, with what its posts go to
 // and carry.
 func (d *Daemon) withLive(ctx context.Context, l *agent.Launch, agentName, id string) {
-	live, ok := agentreg.As[agent.LiveReplies](agentName)
+	entry, ok := agentreg.Lookup(agentName)
 	if !ok || d.liveSocket == "" || len(l.Command) == 0 {
+		return
+	}
+	live, ok := entry.Driver.(agent.LiveReplies)
+	if !ok {
 		return
 	}
 	run, err := d.runDir()
@@ -907,8 +911,20 @@ func (d *Daemon) withLive(ctx context.Context, l *agent.Launch, agentName, id st
 		d.log.Warn("live replies: no mod", "err", err)
 		return
 	}
-	args, want := live.LiveCheck(folder)
-	if !probed(ctx, l.Command[0], args, want, 15*time.Second, func(out string) bool { return strings.Contains(out, want) }) {
+	res := d.probes.ProbeDriver(ctx, entry.Driver, agent.ProbeLiveReplies, agent.ProbeRequest{
+		Program: l.Command[0],
+		ModDir:  folder,
+		Env:     agent.SanitizeEnvMap(l.Env),
+	})
+	if !res.Status.Supported() {
+		if res.Status == agent.SupportedUnknown {
+			d.log.Warn("live replies: capability probe inconclusive",
+				"agent", agentName,
+				"probe", res.ID,
+				"status", res.Status.String(),
+				"detail", res.Detail,
+			)
+		}
 		return
 	}
 	if err := d.giveLiveToken(id); err != nil {

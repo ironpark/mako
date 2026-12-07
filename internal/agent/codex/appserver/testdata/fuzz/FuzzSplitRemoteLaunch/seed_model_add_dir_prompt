@@ -1,0 +1,2 @@
+go test fuzz v1
+string("codex\x00--model\x00o3\x00--add-dir\x00/tmp/a\x00hello")

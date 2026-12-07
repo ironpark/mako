@@ -1,0 +1,2 @@
+go test fuzz v1
+string("codex\x00--remote\x00ws://10.0.0.1:8765\x00hello")

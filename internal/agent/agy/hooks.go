@@ -640,6 +640,10 @@ func classifyLongRecordPrefix(buf []byte) agent.ConversationRole {
 				if stepSource != "" && stepType != "" {
 					return classifyStepFields(stepSource, stepType)
 				}
+			} else if d, ok := valTok.(json.Delim); ok {
+				if !skipJSONDelim(dec, d) {
+					break
+				}
 			}
 			continue
 		}
@@ -659,7 +663,11 @@ func skipJSONValue(dec *json.Decoder) bool {
 	if !ok {
 		return true
 	}
-	if d != '{' && d != '[' {
+	return skipJSONDelim(dec, d)
+}
+
+func skipJSONDelim(dec *json.Decoder, open json.Delim) bool {
+	if open != '{' && open != '[' {
 		return false
 	}
 	depth := 1

@@ -1,0 +1,5 @@
+go test fuzz v1
+[]byte("{\"hookEventName\":\"Stop\",\"terminationReason\":\"ERROR\",\"error\":\"authentication expired; please sign in again\"}")
+string("line1\nline2\t\"quoted\"\\")
+[]byte("{\"step_index\":0,\"source\":\"SYSTEM\",\"type\":\"SYSTEM_MESSAGE\",\"content\":\"subagent\"}")
+bool(true)

@@ -7,9 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
-	"os/exec"
 	"slices"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,7 +17,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/homefs"
-	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/proto"
@@ -35,62 +32,41 @@ func conversationUUID() string {
 	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:])
 }
 
-// optionalFlags remembers, per program as it is on disk and question,
-// what the program's version answered.
-var optionalFlags sync.Map
-
-// probed runs program with args, at most for timeout, and reports whether
-// it succeeds and accept takes what it printed: asked once for each build
-// of the program and question, so an update is asked again.
-func probed(ctx context.Context, program string, args []string, question string, timeout time.Duration, accept func(string) bool) bool {
-	key := program + "\x00" + strings.Join(args, "\x00") + "\x00" + question
-	if path, err := exec.LookPath(program); err == nil {
-		if fi, err := os.Stat(path); err == nil {
-			key += "\x00" + fi.ModTime().String()
-		}
-	}
-	if value, ok := optionalFlags.Load(key); ok {
-		return value.(bool)
-	}
-	check, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	cmd := exec.CommandContext(check, program, args...)
-	cmd.Env = agent.SanitizeEnv(os.Environ())
-	out, err := safeexec.Output(cmd)
-	value := err == nil && accept(string(out))
-	optionalFlags.Store(key, value)
-	return value
-}
-
 // withOptionalFlag adds flag to command when the program's --help lists it.
-func withOptionalFlag(ctx context.Context, command []string, flag string) []string {
-	if probed(ctx, command[0], []string{"--help"}, flag, 2*time.Second, func(help string) bool { return strings.Contains(help, flag) }) {
+func (d *Daemon) withOptionalFlag(ctx context.Context, command []string, env map[string]string, flag string) []string {
+	if len(command) == 0 || flag == "" {
+		return command
+	}
+	res := d.probes.ProbeFlag(ctx, agent.ProbeRequest{
+		Program: command[0],
+		Env:     agent.SanitizeEnvMap(env),
+	}, flag)
+	if res.Status.Supported() {
 		return append(command, flag)
+	}
+	if res.Status == agent.SupportedUnknown {
+		d.log.Warn("probe: optional flag check inconclusive",
+			"program", command[0],
+			"flag", flag,
+			"status", res.Status.String(),
+			"detail", res.Detail,
+		)
 	}
 	return command
 }
 
-// hasFeature reports whether the agent command runs takes hooks: not every
-// version of every agent does.
-func hasFeature(ctx context.Context, command []string, driver agent.Driver) bool {
-	gate, ok := driver.(agent.HookGate)
-	if !ok {
-		return true
+// probeHookSupport evaluates whether the agent binary run by command supports
+// hooks according to its DriverProber hook-gate probe (if any), returning the
+// full tri-state ProbeResult.
+func (d *Daemon) probeHookSupport(ctx context.Context, command []string, env map[string]string, driver agent.Driver) agent.ProbeResult {
+	program := ""
+	if len(command) > 0 {
+		program = command[0]
 	}
-	args, feature := gate.HookFeature()
-	return probed(ctx, command[0], args, feature, 3*time.Second, func(listing string) bool { return featureOn(listing, feature) })
-}
-
-// featureOn reads a features listing, a line a feature: its name, its
-// stage, and whether it is on.
-func featureOn(listing, feature string) bool {
-	for line := range strings.Lines(listing) {
-		f := strings.Fields(line)
-		if len(f) >= 2 && f[0] == feature {
-			return f[len(f)-1] == "true"
-		}
-	}
-	return false
+	return d.probes.ProbeHookSupport(ctx, driver, agent.ProbeRequest{
+		Program: program,
+		Env:     agent.SanitizeEnvMap(env),
+	})
 }
 
 // conversations follows the native conversation of every running agent

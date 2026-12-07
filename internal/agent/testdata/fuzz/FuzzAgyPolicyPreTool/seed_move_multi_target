@@ -1,0 +1,6 @@
+go test fuzz v1
+string("move")
+[]byte("{\"SrcAbsolutePathUri\":\"file:///workspace/proj/a.txt\",\"DstAbsolutePathUri\":\"file:///workspace/proj/.env\"}")
+string("Edit")
+string("*.env*")
+byte(0x06)

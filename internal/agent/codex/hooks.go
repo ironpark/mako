@@ -73,9 +73,6 @@ func (*Agent) Event(input []byte) (agent.Event, bool) {
 	return in.Base()
 }
 
-// HookFeature is the listing that says whether this version has hooks.
-func (*Agent) HookFeature() ([]string, string) { return []string{"features", "list"}, "hooks" }
-
 // WithHooks gives the hooks as overrides, before any subcommand, as the
 // program's own options, with the trust each needs. The status line is
 // Claude's alone.

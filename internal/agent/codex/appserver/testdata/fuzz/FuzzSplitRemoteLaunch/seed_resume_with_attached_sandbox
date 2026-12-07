@@ -1,0 +1,2 @@
+go test fuzz v1
+string("codex\x00-c\x00service_tier=\"fast\"\x00--no-daemon\x00-sworkspace-write\x00resume\x00th-123\x00fix it")

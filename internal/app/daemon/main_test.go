@@ -1,9 +1,106 @@
 package daemon
 
 import (
+	"bufio"
+	"io"
 	"os"
+	"os/exec"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 )
+
+var (
+	testMainCleanupMu sync.Mutex
+	testMainCleanups  []func()
+)
+
+// registerTestMainCleanup registers a process-level cleanup function invoked
+// by TestMain after m.Run() completes and before os.Exit(code).
+func registerTestMainCleanup(fn func()) {
+	if fn == nil {
+		return
+	}
+	testMainCleanupMu.Lock()
+	testMainCleanups = append(testMainCleanups, fn)
+	testMainCleanupMu.Unlock()
+}
+
+func runTestMainCleanups() {
+	testMainCleanupMu.Lock()
+	fns := testMainCleanups
+	testMainCleanups = nil
+	testMainCleanupMu.Unlock()
+	for i := len(fns) - 1; i >= 0; i-- {
+		fns[i]()
+	}
+}
+
+// preserveGoCacheEnv resolves and exports GOCACHE and GOMODCACHE before
+// TestMain overrides HOME to a temporary directory, ensuring offline
+// (GOPROXY=off) `go build` invocations in tests reuse the real module/build
+// caches instead of failing on an empty temp HOME.
+func preserveGoCacheEnv() {
+	needGoCache := os.Getenv("GOCACHE") == ""
+	needModCache := os.Getenv("GOMODCACHE") == ""
+	if !needGoCache && !needModCache {
+		return
+	}
+	out, err := exec.Command("go", "env", "GOCACHE", "GOMODCACHE").Output()
+	if err != nil {
+		return
+	}
+	lines := strings.Split(strings.TrimSpace(strings.ReplaceAll(string(out), "\r\n", "\n")), "\n")
+	if needGoCache && len(lines) >= 1 {
+		if v := strings.TrimSpace(lines[0]); v != "" {
+			_ = os.Setenv("GOCACHE", v)
+		}
+	}
+	if needModCache && len(lines) >= 2 {
+		if v := strings.TrimSpace(lines[1]); v != "" {
+			_ = os.Setenv("GOMODCACHE", v)
+		}
+	}
+}
+
+// gateACPInitializeFromEnv optionally intercepts the first NDJSON message
+// (ACP initialize) on stdin, writes MAKO_TEST_ACP_INIT_READY to signal the
+// test, and holds delivery until MAKO_TEST_ACP_INIT_RELEASE appears so tests
+// can subscribe to Session.Changed() before the mock ACP initialize response
+// is emitted.
+func gateACPInitializeFromEnv() {
+	readyPath := os.Getenv("MAKO_TEST_ACP_INIT_READY")
+	releasePath := os.Getenv("MAKO_TEST_ACP_INIT_RELEASE")
+	if readyPath == "" || releasePath == "" {
+		return
+	}
+	realStdin := os.Stdin
+	pr, pw, err := os.Pipe()
+	if err != nil {
+		return
+	}
+	os.Stdin = pr
+	go func() {
+		defer pw.Close()
+		br := bufio.NewReader(realStdin)
+		firstLine, readErr := br.ReadBytes('\n')
+		if len(firstLine) > 0 {
+			_ = os.WriteFile(readyPath, []byte("ready\n"), 0o600)
+			deadline := time.Now().Add(30 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, err := os.Stat(releasePath); err == nil {
+					break
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			_, _ = pw.Write(firstLine)
+		}
+		if readErr == nil {
+			_, _ = io.Copy(pw, br)
+		}
+	}()
+}
 
 // TestMain gives the tests a mako folder of their own: a daemon reads its
 // extensions, and compiles them into, the folder MAKO_HOME names, which
@@ -13,6 +110,7 @@ import (
 // other and list keys the tests did not.
 func TestMain(m *testing.M) {
 	if mode := os.Getenv("MAKO_TEST_ACP_SERVER"); mode != "" {
+		gateACPInitializeFromEnv()
 		runFakeACPTestServer(mode)
 		os.Exit(0)
 	}
@@ -34,6 +132,7 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	preserveGoCacheEnv()
 	home, err := os.MkdirTemp("", "mako-daemon-test-")
 	if err != nil {
 		panic(err)
@@ -46,6 +145,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("HOME", user)
 	os.Unsetenv("SSH_AUTH_SOCK")
 	code := m.Run()
+	runTestMainCleanups()
 	os.RemoveAll(home)
 	os.RemoveAll(user)
 	os.Exit(code)

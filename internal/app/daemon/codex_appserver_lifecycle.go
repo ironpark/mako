@@ -99,15 +99,25 @@ func drainCoreExecEvents(c *core.Client, exited chan struct{}, tail *stderrTail,
 	}
 }
 
-func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string) bool {
+func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string, env map[string]string) bool {
 	if program == "" {
 		return false
 	}
-	return probed(ctx, program, []string{"app-server", "--help"}, "--listen", 3*time.Second, func(out string) bool {
-		return strings.Contains(out, "--listen")
-	}) && probed(ctx, program, []string{"--help"}, "--remote", 3*time.Second, func(out string) bool {
-		return strings.Contains(out, "--remote")
+	entry, ok := agentreg.ByProgram(program)
+	if !ok {
+		entry, ok = agentreg.Lookup("codex")
+	}
+	if !ok {
+		return false
+	}
+	res := d.probes.ProbeDriver(ctx, entry.Driver, agent.ProbeAppServer, agent.ProbeRequest{
+		Program: program,
+		Env:     agent.SanitizeEnvMap(env),
 	})
+	if res.Status == agent.SupportedUnknown {
+		d.log.Warn("codex: app-server capability probe inconclusive", "program", program, "detail", res.Detail)
+	}
+	return res.Status.Supported()
 }
 
 func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServerLaunchConfig) (*codexStartedServer, error) {
@@ -477,7 +487,7 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	if split.SkipRemote {
 		return nil, noop
 	}
-	if !d.supportsCodexAppServer(ctx, split.Program) {
+	if !d.supportsCodexAppServer(ctx, split.Program, launch.Env) {
 		return nil, noop
 	}
 
@@ -670,9 +680,9 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 		d.codexBridges = map[string]*codexBridge{}
 	}
 	d.codexBridges[s.ID()] = b
+	s.SetFastModeSupported(true)
 	d.codexMu.Unlock()
 
-	s.SetFastModeSupported(true)
 	s.ReportFastMode(initFastMode)
 	if initUsage != nil && !initUsage.IsZero() {
 		s.Report(initUsage)
@@ -692,12 +702,14 @@ func (d *Daemon) codexBridge(sessionID string) *codexBridge {
 	return d.codexBridges[sessionID]
 }
 
-func (d *Daemon) removeCodexBridge(sessionID string, b *codexBridge) {
+func (d *Daemon) removeCodexBridge(sessionID string, b *codexBridge) bool {
 	d.codexMu.Lock()
-	if d.codexBridges[sessionID] == b {
+	removed := d.codexBridges[sessionID] == b
+	if removed {
 		delete(d.codexBridges, sessionID)
 	}
 	d.codexMu.Unlock()
+	return removed
 }
 
 func (d *Daemon) closeAllCodexBridges() {
@@ -975,9 +987,7 @@ func (d *Daemon) reattachCodexBridge(
 	}
 
 	d.attachCodexBridge(s, bridge)
-	if threadID != "" {
-		d.refreshSessionDynamicCaps(s)
-	}
+	d.refreshSessionDynamicCaps(s)
 	if threadID != "" && !bridge.bound && threadPath != "" {
 		d.maybeBindCodexThread(s, bridge, 1)
 	}
@@ -1237,6 +1247,8 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	// or late notifications from the previous generation are ignored.
 	b.epoch++
 	targetEpoch := b.epoch
+	oldTaskEpoch := b.taskEpoch
+	oldSess := b.session
 	b.taskEpoch = 0
 	b.restarting = true
 	b.settleTurnLocked()
@@ -1272,12 +1284,19 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 
 	if s != nil {
 		d.live.clear(s.ID())
+		rebound := false
 		b.mu.Lock()
 		if !b.closed && b.epoch == targetEpoch {
 			b.taskEpoch = s.BindTaskBridge()
+			rebound = true
 		}
 		b.mu.Unlock()
+		if !rebound && oldTaskEpoch != 0 {
+			s.ReleaseTaskBridge(oldTaskEpoch)
+		}
 		s.SetStatus(protocol.AgentIdle)
+	} else if oldSess != nil && oldTaskEpoch != 0 {
+		oldSess.ReleaseTaskBridge(oldTaskEpoch)
 	}
 
 	var teardownOnce sync.Once

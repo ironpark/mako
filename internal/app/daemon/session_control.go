@@ -510,30 +510,49 @@ func (d *Daemon) hasNativeAgentCLI(agentName string, configured map[string]agent
 }
 
 // refreshSessionDynamicCaps recomputes and atomically publishes s's dynamic
-// capability bits (bits 8..11 and bit 17 / CapGoal). Serialized via d.dynCapsMu
-// so an older concurrent refresh cannot overwrite a newer bindConversation or
-// bridge teardown. Must be called WITHOUT holding d.sessionMu, d.acpMu, or s locks.
+// capability bits (bits 8..11 and bit 17 / CapGoal), keeping bridge-owned
+// fast-mode capability coherent with live Codex bridge state without
+// disturbing OMP RPC's independently managed fast-mode capability. Serialized
+// via d.dynCapsMu so an older concurrent refresh cannot overwrite a newer
+// bindConversation or bridge transition. Must be called WITHOUT holding
+// d.sessionMu, d.acpMu, d.codexMu, or s locks.
 func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 	if d == nil || s == nil {
 		return
 	}
 	d.dynCapsMu.Lock()
 	defer d.dynCapsMu.Unlock()
-	info := s.Info()
-	saved, _ := d.savedEntry(s.ID())
-	b := d.acpBridge(s.ID())
-	hasLiveACPForkTip := b != nil && b.canFork() && info.GetState() == protocol.StateRunning
-	liveThreadID := ""
-	hasLiveCodexGoal := false
-	if cb := d.codexBridge(s.ID()); cb != nil {
-		liveThreadID = cb.threadID()
-		if info.GetState() == protocol.StateRunning {
-			canEdit, _ := cb.goalActionCapabilities()
-			hasLiveCodexGoal = canEdit
+	for {
+		info := s.Info()
+		saved, _ := d.savedEntry(s.ID())
+		b := d.acpBridge(s.ID())
+		hasLiveACPForkTip := b != nil && b.canFork() && info.GetState() == protocol.StateRunning
+		cb := d.codexBridge(s.ID())
+		liveThreadID := ""
+		hasLiveCodexGoal := false
+		if cb != nil {
+			liveThreadID = cb.threadID()
+			if info.GetState() == protocol.StateRunning {
+				canEdit, _ := cb.goalActionCapabilities()
+				hasLiveCodexGoal = canEdit
+			}
 		}
+		configured := d.agents()
+		dyn := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, configured).dynamicCaps |
+			d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured)
+		var fastSupported *bool
+		isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC()
+		if !isOMPRPC && !saved.isACPFor(info, configured) {
+			live := cb != nil && info.GetState() == protocol.StateRunning
+			fastSupported = &live
+		}
+		d.codexMu.Lock()
+		if d.codexBridges[s.ID()] != cb {
+			d.codexMu.Unlock()
+			continue
+		}
+		s.SetDynamicCapsAndFastMode(dyn, fastSupported)
+		d.codexMu.Unlock()
+		return
 	}
-	configured := d.agents()
-	dyn := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, configured).dynamicCaps |
-		d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured)
-	s.SetDynamicCaps(dyn)
 }

@@ -576,18 +576,7 @@ func (s *Session) infoLocked() *protocol.SessionInfo {
 // (SubscribeSession) and Spec.OnChange (mesh state) wake immediately. Remote
 // (direct-SSH) sessions always mask dynamic session capabilities to zero.
 func (s *Session) SetDynamicCaps(next uint32) {
-	next &= DynamicSessionCapMask
-	s.mu.Lock()
-	if s.spec.Remote {
-		next = 0
-	}
-	if s.dynCaps == next {
-		s.mu.Unlock()
-		return
-	}
-	s.dynCaps = next
-	s.changedLocked()
-	s.mu.Unlock()
+	s.SetDynamicCapsAndFastMode(next, nil)
 }
 
 // Changed is a channel closed the next time the agent's status, approval

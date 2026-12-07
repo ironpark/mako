@@ -1,0 +1,6 @@
+go test fuzz v1
+string("run_command")
+[]byte("{\"CommandLine\":\"rm -rf /tmp/x\"}")
+byte(0x00)
+byte(0x00)
+[]byte("")

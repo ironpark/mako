@@ -27,6 +27,7 @@ var (
 	_ agent.OneShotErrorClassifier = (*Agent)(nil)
 	_ agent.LogGoals               = (*Agent)(nil)
 	_ agent.GoalSetter             = (*Agent)(nil)
+	_ agent.DriverProber           = (*Agent)(nil)
 )
 
 // New is the agy driver. agy picks a new conversation's ID itself.

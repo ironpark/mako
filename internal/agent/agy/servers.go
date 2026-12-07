@@ -15,7 +15,10 @@ import (
 	"github.com/ironpark/mako/internal/sys/homefs"
 )
 
-const maxMCPConfigRead = 1 << 20
+const (
+	maxMCPConfigRead = 1 << 20
+	mcpURLKey        = "serverUrl"
+)
 
 // agy reads MCP servers from its global mcp_config.json, not from a CLI flag.
 // Mako merges its servers there while keeping the user's own entries intact.
@@ -79,8 +82,8 @@ func (*Agent) FormatMCPServers(l *agent.Launch, servers []agent.Server) (map[str
 			}
 		case s.URL != "":
 			spec = map[string]any{
-				"serverUrl": s.URL,
-				"disabled":  false,
+				mcpURLKey:  s.URL,
+				"disabled": false,
 			}
 			if s.BearerToken != "" {
 				spec["headers"] = map[string]string{"Authorization": "Bearer " + s.BearerToken}

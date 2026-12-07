@@ -14,7 +14,6 @@ import (
 	"log/slog"
 	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -28,7 +27,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
-	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -812,60 +810,71 @@ func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	}
 }
 
-var preToolProbeCache sync.Map // cacheKey -> bool
-
-// hookBinarySupportsPreTool probes d.hookBinary once (cached by binary path
-// and build hash / file identity) to verify it supports PreTool --reply /
-// --fallback-b64 / --agent flags.
-func (d *Daemon) hookBinarySupportsPreTool(ctx context.Context) bool {
+// hookBinarySupportsPreTool probes d.hookBinary once (cached by resolved
+// binary path, mtime, size, and content digest via ProbeCache) to verify it
+// supports PreTool --reply / --fallback-b64 / --agent flags.
+func (d *Daemon) hookBinarySupportsPreTool(ctx context.Context) agent.ProbeResult {
 	bin := strings.TrimSpace(d.hookBinary)
 	if bin == "" {
-		return false
+		return agent.ProbeResult{
+			ID:     "hook_binary_pretool",
+			Status: agent.SupportedFalse,
+			Detail: "hook binary is not configured",
+		}
 	}
-	path := bin
-	if resolved, err := exec.LookPath(bin); err == nil {
-		path = resolved
-	}
-	cacheable := false
-	key := path
-	if d.coreBuildHash != "" && (bin == d.coreBinary || path == d.coreBinary) {
-		key += "\x00" + d.coreBuildHash
-		cacheable = true
-	} else if fi, err := os.Stat(path); err == nil {
-		key += fmt.Sprintf("\x00%d\x00%d", fi.Size(), fi.ModTime().UnixNano())
-		if fi.Mode().IsRegular() && fi.Size() <= 64<<10 {
-			if raw, err := os.ReadFile(path); err == nil {
-				sum := sha256.Sum256(raw)
-				key += "\x00" + hex.EncodeToString(sum[:8])
+	return d.probes.ProbeCommand(ctx, "hook_binary_pretool", agent.ProbeRequest{Program: bin}, []string{hookArg, helper.PreToolProbeFlag}, 2*time.Second, func(out agent.ProbeOutput) agent.ProbeResult {
+		if out.StartOrTimeout() {
+			return agent.ProbeResult{Status: agent.SupportedUnknown, Detail: out.Err.Error()}
+		}
+		if out.Err != nil {
+			if agent.IndicatesUnsupportedCLI(out.Combined()) {
+				return agent.ProbeResult{
+					Status: agent.SupportedFalse,
+					Detail: fmt.Sprintf("hook helper rejected %s (%v)", helper.PreToolProbeFlag, out.Err),
+				}
+			}
+			return agent.ProbeResult{
+				Status: agent.SupportedUnknown,
+				Detail: fmt.Sprintf("hook helper probe failed unexpectedly (%v)", out.Err),
 			}
 		}
-		cacheable = true
-	}
-	if cacheable {
-		if v, ok := preToolProbeCache.Load(key); ok {
-			return v.(bool)
+		got := strings.TrimSpace(out.Stdout)
+		if got == helper.PreToolProbeReply {
+			return agent.ProbeResult{Status: agent.SupportedTrue}
 		}
+		if got == "" {
+			return agent.ProbeResult{
+				Status: agent.SupportedFalse,
+				Detail: fmt.Sprintf("hook helper lacks PreTool support (expected %q, got empty output)", helper.PreToolProbeReply),
+			}
+		}
+		return agent.ProbeResult{
+			Status: agent.SupportedFalse,
+			Detail: fmt.Sprintf("hook helper lacks PreTool support (expected %q, got %q)", helper.PreToolProbeReply, clipped(got)),
+		}
+	})
+}
+
+func probeFailureReason(subject string, res agent.ProbeResult) string {
+	detail := strings.TrimSpace(res.Detail)
+	switch res.Status {
+	case agent.SupportedUnknown:
+		if detail != "" {
+			return fmt.Sprintf("%s probe inconclusive/timed out (%s)", subject, detail)
+		}
+		return fmt.Sprintf("%s probe inconclusive/timed out", subject)
+	default:
+		if detail != "" {
+			return fmt.Sprintf("%s unsupported (%s)", subject, detail)
+		}
+		return fmt.Sprintf("%s unsupported", subject)
 	}
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	probeCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	cmd := exec.CommandContext(probeCtx, path, hookArg, helper.PreToolProbeFlag)
-	cmd.Stdin = strings.NewReader("")
-	cmd.Env = agent.SanitizeEnv(os.Environ())
-	out, err := safeexec.Output(cmd)
-	supported := err == nil && strings.TrimSpace(string(out)) == helper.PreToolProbeReply
-	if cacheable {
-		preToolProbeCache.Store(key, supported)
-	}
-	return supported
 }
 
 // attachHooksWithPreToolGate attaches hooks for driver and evaluates one
 // unified fail-closed gate for every PreToolHooks driver across missing hook
-// listeners, unsupported agent features, older hook helper binaries, and
-// WithHooks write failures.
+// listeners, unsupported or inconclusive agent/helper probes, and WithHooks
+// write failures.
 func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, project string, launch *agent.Launch, driver agent.Driver, includeStatus bool) error {
 	hooks, ok := driver.(agent.Hooks)
 	if !ok {
@@ -875,14 +884,31 @@ func (d *Daemon) attachHooksWithPreToolGate(ctx context.Context, agentName, proj
 	preToolGateActive := false
 	var reason string
 
-	switch {
-	case d.hookCommand == "" || d.hookRun == "":
+	if d.hookCommand == "" || d.hookRun == "" {
 		reason = "hook listener is not active"
-	case !hasFeature(ctx, launch.Command, driver):
-		reason = "agent binary does not support hooks"
-	case isPreTool && !d.hookBinarySupportsPreTool(ctx):
-		reason = "hook helper binary lacks PreTool --reply/--fallback-b64 support"
-	default:
+	} else {
+		hookRes := d.probeHookSupport(ctx, launch.Command, launch.Env, driver)
+		if !hookRes.Status.Supported() {
+			d.log.Warn("hooks: agent hook support probe did not pass",
+				"agent", agentName,
+				"probe", hookRes.ID,
+				"status", hookRes.Status.String(),
+				"detail", hookRes.Detail,
+			)
+			reason = probeFailureReason("agent hooks", hookRes)
+		} else if isPreTool {
+			if binRes := d.hookBinarySupportsPreTool(ctx); !binRes.Status.Supported() {
+				d.log.Warn("hooks: hook helper PreTool probe did not pass",
+					"agent", agentName,
+					"probe", binRes.ID,
+					"status", binRes.Status.String(),
+					"detail", binRes.Detail,
+				)
+				reason = probeFailureReason("hook helper PreTool support", binRes)
+			}
+		}
+	}
+	if reason == "" {
 		status := ""
 		if includeStatus {
 			if _, ok := driver.(agent.StatusLine); ok && d.statusCommand != "" {
