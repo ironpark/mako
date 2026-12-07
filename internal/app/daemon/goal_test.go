@@ -763,20 +763,18 @@ func TestCapGoalAndGoalActionBackendEnforcement(t *testing.T) {
 	}
 
 	// 2. GoalAction{"set"} must reject ACP agy sessions with CodeUnsupported (never typing into a backend).
-	acpSess, err := session.Start(session.Spec{
+	acpSess, err := session.StartHeadless(session.Spec{
 		ID:       "agy-acp-goal-reject",
 		NodeID:   nodeID,
 		Agent:    "agy",
 		Project:  t.TempDir(),
-		Command:  []string{"agy"},
-		Headless: true,
 		Caps:     protocol.CapACP,
 		OnChange: d.pokeStatus,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = acpSess.Close() })
+	t.Cleanup(func() { acpSess.ExitHeadless(0) })
 	d.sessions.add(acpSess)
 	if _, err := cli.GoalAction(t.Context(), &protocol.GoalAction{
 		SessionId: acpSess.ID(),

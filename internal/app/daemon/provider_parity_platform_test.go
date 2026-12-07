@@ -4,6 +4,7 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -21,6 +22,17 @@ import (
 func TestPlatformSandboxSupportAndDeliveryContract(t *testing.T) {
 	cfgDir := t.TempDir()
 	project := t.TempDir()
+	binDir := t.TempDir()
+	if runtime.GOOS == "windows" {
+		if err := os.WriteFile(filepath.Join(binDir, "agy.cmd"), []byte("@echo 1.5.25\r\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	} else {
+		if err := os.WriteFile(filepath.Join(binDir, "agy"), []byte("#!/bin/sh\necho 1.5.25\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	cfg := config.Default()
 	cfg.NodeID = "node-platform-sandbox"

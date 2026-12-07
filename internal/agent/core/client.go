@@ -534,10 +534,27 @@ func (c *Client) Reap() error {
 }
 
 // Detach closes the controller socket without terminating the core or child.
+// Half-closing the write side first ensures all frames already written by this
+// client (such as FrameUpdateMeta or FrameCheckpoint) are read and flushed by
+// mako-core before closing the socket, avoiding Linux AF_UNIX ECONNRESET drops
+// when unread server output sits in the client receive buffer.
 func (c *Client) Detach() error {
 	var err error
 	c.detachOnce.Do(func() {
 		close(c.closing)
+		if cw, ok := c.conn.(interface{ CloseWrite() error }); ok {
+			c.writeMu.Lock()
+			cwErr := cw.CloseWrite()
+			c.writeMu.Unlock()
+			if cwErr == nil {
+				select {
+				case <-c.done:
+					err = c.conn.Close()
+					return
+				case <-time.After(time.Second):
+				}
+			}
+		}
 		err = c.conn.Close()
 	})
 	<-c.done

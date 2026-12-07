@@ -99,6 +99,13 @@ func TestDynamicCapsWakeIdleSubscribeSession(t *testing.T) {
 // 3. Node-level AgentInfo.Caps advertises launch capability bits 12..16.
 func TestCodexExternalRemoteProvenanceAndNodeLaunchCaps(t *testing.T) {
 	dir := t.TempDir()
+	binDir := t.TempDir()
+	for _, name := range []string{"claude", "codex", "agy"} {
+		if err := os.WriteFile(filepath.Join(binDir, name), []byte("#!/bin/sh\necho 1.5.25\n"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	cfg := config.Default()
 	cfg.NodeID = "node-prov"
 	cfg.Agents = map[string]agentspec.Agent{
