@@ -40,6 +40,7 @@ type StreamTap interface {
 type Conn struct {
 	id  string
 	att SessionLink
+	out *outbox // what goes to the session: input, sizes, colours
 
 	mu        sync.Mutex // guards everything below, the terminal included
 	vt        *gostty.Session
@@ -179,6 +180,7 @@ func New(id string, link SessionLink, cols, rows uint16, wake func(), titleChang
 	// three the line.
 	gesture.SetBehaviors(gostty.GestureBehaviorCell, gostty.GestureBehaviorWord, gostty.GestureBehaviorLine)
 	t := &Conn{id: id, att: link, vt: vt, state: state, gesture: gesture, cols: cols, rows: rows, wake: wake}
+	t.out = newOutbox(link, t.sendFailed)
 	t.compressTimer = time.AfterFunc(time.Hour, t.compressPass)
 	t.compressTimer.Stop()
 	liveTerms.Store(t, struct{}{})
@@ -246,7 +248,7 @@ func (t *Conn) configure(o termOptions) {
 	if tell {
 		// The daemon's terminal answers the program's questions, so it
 		// must know the colours this one draws with.
-		_ = t.att.Colors(terminalColors(o.palette))
+		t.out.sendColors(terminalColors(o.palette))
 	}
 }
 
@@ -800,7 +802,7 @@ func (t *Conn) resize(cols, rows, cellW, cellH uint16) {
 	}
 	t.mu.Unlock()
 	if send {
-		_ = t.att.Resize(cols, rows, cellW, cellH)
+		t.out.sendSize(cols, rows, cellW, cellH)
 	}
 }
 
@@ -817,7 +819,7 @@ func (t *Conn) sendSize() {
 	live := !t.closed && !t.exited && t.err == nil
 	t.mu.Unlock()
 	if live {
-		_ = t.att.Resize(cols, rows, cellW, cellH)
+		t.out.sendSize(cols, rows, cellW, cellH)
 	}
 }
 
@@ -827,7 +829,7 @@ func (t *Conn) key(ev input.KeyEvent, text string) error {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		return errors.New("terminal connection closed")
+		return errDetached
 	}
 	var err error
 	if seq, ok := consoleKey(ev, t.nodeOS, kitty.Flags(t.vt.Terminal())); ok {
@@ -924,7 +926,7 @@ func (t *Conn) Paste(text string) error {
 	t.mu.Lock()
 	if t.closed {
 		t.mu.Unlock()
-		return errors.New("terminal connection closed")
+		return errDetached
 	}
 	err := input.EncodePaste(&buf, t.vt.Terminal(), []byte(text))
 	t.mu.Unlock()
@@ -990,19 +992,26 @@ func (t *Conn) Send(p []byte) error {
 	return t.write(p)
 }
 
-// write sends p to the program as it is.
+// write sends p to the program as it is. It queues p and returns at
+// once: what fails to go later fails the terminal (see sendFailed).
 func (t *Conn) write(p []byte) error {
-	if err := t.att.Input(p); err != nil {
-		t.mu.Lock()
-		if t.err == nil && !t.exited {
-			t.err = err
-		}
-		t.mu.Unlock()
-		t.requestPaint()
-		return err
-	}
-	return nil
+	return t.out.sendInput(p)
 }
+
+// sendFailed takes in that the stream did not take what was sent: the
+// terminal shows it broke off.
+func (t *Conn) sendFailed(err error) {
+	t.mu.Lock()
+	if t.err == nil && !t.exited {
+		t.err = err
+	}
+	t.mu.Unlock()
+	t.requestPaint()
+}
+
+// Flush waits until the input, size and colours given so far have gone to
+// the session, or will not, the terminal having closed or failed.
+func (t *Conn) Flush() { t.out.flush() }
 
 // Selection -----------------------------------------------------------------
 //
@@ -1421,8 +1430,11 @@ func (t *Conn) WindowTitle() (string, bool) {
 }
 
 // close detaches and releases the terminal. The session keeps running.
+// What was not yet sent is let go of; a send under way ends as the link
+// closes, and is not waited on.
 func (t *Conn) Close() {
 	_ = t.att.Close()
+	t.out.close()
 	t.mu.Lock()
 	tap := t.tap
 	if tap != nil {
