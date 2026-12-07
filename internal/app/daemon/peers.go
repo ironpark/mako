@@ -29,6 +29,9 @@ func (d *Daemon) hello() *protocol.Hello {
 // way. A node that lets this one in nowhere along a chain cannot be asked
 // anything.
 func (d *Daemon) peerStream(ctx context.Context, node *protocol.Node) (*transport.Stream, error) {
+	if isFromPeer(ctx) && config.IsSSHNodeID(node.GetId()) {
+		return nil, errPeerSSHHostDenied
+	}
 	if d.ssh != nil && d.ssh.isDaemonTunnel(node.GetId()) {
 		return d.ssh.dialDaemon(ctx, node.GetId())
 	}
@@ -92,6 +95,9 @@ func (d *Daemon) node(nodeID string) (*protocol.Node, error) {
 // relay copies the bytes both ways without reading them, as both legs
 // speak the same.
 func (d *Daemon) relayToPeer(ctx context.Context, typ protocol.Type, req routed, client *transport.Stream) error {
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+		return err
+	}
 	node, err := d.node(req.GetNodeId())
 	if err != nil {
 		return err

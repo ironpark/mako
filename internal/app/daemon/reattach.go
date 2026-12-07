@@ -487,6 +487,7 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 		return releaseLease
 	}
 	release := d.projectAgents.registerPeer(d.ctx, id, e.ParentID, e.ParentNodeID, string(raw))
+	d.projectAgents.setPluginAllowFromEnv(id, launch.Env)
 	both := func() { release(); releaseLease() }
 	if len(launch.Command) == 0 {
 		return both
@@ -603,7 +604,7 @@ func cleanupRecoveredFiles(run, id string, e savedSession, metas []corewire.Meta
 		}
 		sock := strings.TrimPrefix(m.Codex.Addr, "unix://")
 		remove(sock)
-		if match, _ := filepath.Match("/tmp/mako-cx-*/s.sock", sock); match {
+		if isPrivateCodexSocketDir(sock, "mako-cx-") || isPrivateCodexSocketDir(sock, "mako-codex-") {
 			remove(filepath.Dir(sock))
 		}
 	}
@@ -611,6 +612,29 @@ func cleanupRecoveredFiles(run, id string, e savedSession, metas []corewire.Meta
 		errs = append(errs, os.RemoveAll(filepath.Join(os.TempDir(), "mako-sandbox-"+id)))
 	}
 	return errors.Join(errs...)
+}
+
+func isPrivateCodexSocketDir(sockPath, prefix string) bool {
+	if filepath.Base(sockPath) != "s.sock" {
+		return false
+	}
+	dir := filepath.Dir(sockPath)
+	if !strings.HasPrefix(filepath.Base(dir), prefix) {
+		return false
+	}
+	parent := filepath.Clean(filepath.Dir(dir))
+	if parent == "/tmp" || parent == filepath.Clean(os.TempDir()) {
+		return true
+	}
+	if realParent, err := filepath.EvalSymlinks(parent); err == nil {
+		if realTmp, err := filepath.EvalSymlinks("/tmp"); err == nil && realParent == realTmp {
+			return true
+		}
+		if realOS, err := filepath.EvalSymlinks(os.TempDir()); err == nil && realParent == realOS {
+			return true
+		}
+	}
+	return false
 }
 
 func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta) bool {
@@ -627,7 +651,14 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 		return false
 	}
 	if e.Sandbox == "" {
-		return path == codexSocketPath(run, id)
+		if path == filepath.Join(run, "codex-"+id+".sock") {
+			return true
+		}
+		if !isPrivateCodexSocketDir(path, "mako-codex-") {
+			return false
+		}
+		st, err := os.Lstat(filepath.Dir(path))
+		return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700
 	}
 	if path == filepath.Join(os.TempDir(), "mako-sandbox-"+id, "codex.sock") {
 		return true
@@ -638,7 +669,7 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 		return false
 	}
 	st, err := os.Lstat(dir)
-	return err == nil && st.IsDir() && st.Mode().Perm() == 0700
+	return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700
 }
 
 func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID, tier string) (*codexRestartOutcome, error) {

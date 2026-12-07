@@ -52,6 +52,79 @@ func writeAgentSecretTool(dir, program, socket string) error {
 	return fsutil.WriteMode(filepath.Join(dir, "mako-secret"), []byte(script), 0o700)
 }
 
+// parsePluginAllowFilter parses an AGENT_MAKO_PLUGINS / MAKO_PLUGINS spec
+// into a server-side allow predicate matching helper.pluginEnvFilter:
+//   - unset or blank: allow all
+//   - "none" or "-": deny all
+//   - comma-separated "pluginID" or "pluginID:toolID" entries: allow listed only
+func parsePluginAllowFilter(raw string, set bool) func(pluginID, toolID string) bool {
+	if !set {
+		return func(string, string) bool { return true }
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return func(string, string) bool { return true }
+	}
+	if strings.EqualFold(trimmed, "none") || trimmed == "-" {
+		return func(string, string) bool { return false }
+	}
+	allowedPlugins := map[string]bool{}
+	allowedTools := map[string]bool{}
+	for entry := range strings.SplitSeq(trimmed, ",") {
+		e := strings.TrimSpace(entry)
+		if e == "" {
+			continue
+		}
+		if strings.Contains(e, ":") {
+			allowedTools[e] = true
+		} else {
+			allowedPlugins[e] = true
+		}
+	}
+	return func(pluginID, toolID string) bool {
+		return allowedPlugins[pluginID] || allowedTools[pluginID+":"+toolID]
+	}
+}
+
+// sessionPluginAllow returns the server-side plugin/tool allowlist predicate
+// for peer, enforcing AGENT_MAKO_PLUGINS / MAKO_PLUGINS configured on the
+// session (or inherited from agent/profile config or daemon environment) so a
+// session cannot bypass mako-plugin CLI filtering by speaking directly to
+// agent-cli.sock.
+func (d *Daemon) sessionPluginAllow(peer *agentPeer) func(pluginID, toolID string) bool {
+	if spec, ok := d.projectAgents.pluginAllowSpec(peer); ok {
+		return parsePluginAllowFilter(spec, true)
+	}
+	if peer != nil {
+		if saved, ok := d.savedSession(peer.id); ok {
+			if spec, found := pluginAllowSpecFromEnv(saved.Request.GetEnv()); found {
+				return parsePluginAllowFilter(spec, true)
+			}
+			agentName := saved.Info.GetAgent()
+			profileName := saved.Info.GetProfile()
+			if a, ok := agentspec.Lookup(agentName, d.agents()); ok {
+				if profileName != "" {
+					if p, ok := a.Profile(profileName); ok {
+						if spec, found := pluginAllowSpecFromEnv(p.Env); found {
+							return parsePluginAllowFilter(spec, true)
+						}
+					}
+				}
+				if spec, found := pluginAllowSpecFromEnv(a.Env); found {
+					return parsePluginAllowFilter(spec, true)
+				}
+			}
+		}
+	}
+	if raw, ok := os.LookupEnv("AGENT_MAKO_PLUGINS"); ok {
+		return parsePluginAllowFilter(raw, true)
+	}
+	if raw, ok := os.LookupEnv("MAKO_PLUGINS"); ok {
+		return parsePluginAllowFilter(raw, true)
+	}
+	return func(string, string) bool { return true }
+}
+
 // toolUsableInScope reports whether a contributed tool declaring scope can be
 // invoked by a session whose resolved ScopeContext is sc.
 func toolUsableInScope(scope string, sc plugin.ScopeContext) bool {
@@ -386,9 +459,13 @@ func (d *Daemon) serveAgentCLI(ctx context.Context, conn net.Conn) {
 		}
 		var tools []plugin.ContributedTool
 		if d.plugins != nil && !d.sandboxed(peer.id) {
+			allow := d.sessionPluginAllow(peer)
 			scopeCtx := d.sessionScopeContext(s.ID(), s.Info())
 			for _, tl := range d.plugins.Tools() {
 				if req.PluginID != "" && tl.PluginID != req.PluginID {
+					continue
+				}
+				if !allow(tl.PluginID, tl.ID) {
 					continue
 				}
 				if !toolUsableInScope(tl.Scope, scopeCtx) {
@@ -415,6 +492,10 @@ func (d *Daemon) serveAgentCLI(ctx context.Context, conn net.Conn) {
 		}
 		if d.sandboxed(peer.id) {
 			writeResp(agentCLIResponse{Error: errSandboxPlugins.Error()})
+			return
+		}
+		if !d.sessionPluginAllow(peer)(req.PluginID, req.ToolID) {
+			writeResp(agentCLIResponse{Error: fmt.Sprintf("plugin tool %s %s is not enabled for this session", req.PluginID, req.ToolID)})
 			return
 		}
 		scopeCtx := d.sessionScopeContext(s.ID(), s.Info())

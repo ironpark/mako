@@ -38,15 +38,13 @@ func (d *Daemon) handleListSessions(ctx context.Context, stream *transport.Strea
 	// sessions only keeps a mesh cycle from recursing. A local-scoped AHP
 	// endpoint is likewise restricted to this node's sessions.
 	if fromPeer || isLocalOnlyAHP(ctx) {
-		if isLocalOnlyAHP(ctx) {
-			localOnly := make([]*protocol.SessionInfo, 0, len(sessions))
-			for _, info := range sessions {
-				if d.local(info.GetNodeId()) {
-					localOnly = append(localOnly, info)
-				}
+		localOnly := make([]*protocol.SessionInfo, 0, len(sessions))
+		for _, info := range sessions {
+			if d.local(info.GetNodeId()) {
+				localOnly = append(localOnly, info)
 			}
-			sessions = localOnly
 		}
+		sessions = localOnly
 		return stream.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{Sessions: sessions})
 	}
 	// A front-end asking a single daemon for sessions expects the whole mesh,
@@ -244,6 +242,9 @@ func (d *Daemon) handleCaptureSession(ctx context.Context, stream *transport.Str
 func (d *Daemon) handleWaitSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	req, err := protocol.Body[*protocol.WaitSession](env)
 	if err != nil {
+		return err
+	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), req.GetSessionId()); err != nil {
 		return err
 	}
 	if !d.local(req.GetNodeId()) {
@@ -872,6 +873,9 @@ func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Strea
 func (d *Daemon) handleAttach(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	req, err := protocol.Body[*protocol.Attach](env)
 	if err != nil {
+		return err
+	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), req.GetSessionId()); err != nil {
 		return err
 	}
 	if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {

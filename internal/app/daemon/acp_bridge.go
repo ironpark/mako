@@ -287,6 +287,13 @@ type acpBridge struct {
 	// queue cleanly instead of superseding/cancelling one another.
 	permMu sync.Mutex
 
+	// Short-lived, single-use approval grants recorded when RequestPermission
+	// approves a tool call so a legitimate ACP v1 agent that follows up with
+	// fs/write_text_file or terminal/create for the exact same target is not
+	// double-prompted.
+	permGrantsMu sync.Mutex
+	permGrants   []acpPermGrant
+
 	// Turn serialization, cancellation generation, and V1 turn queue.
 	v2PromptMu       sync.Mutex
 	turnMu           sync.Mutex

@@ -45,6 +45,37 @@ func localSessionID(req any) string {
 	return ""
 }
 
+var errPeerSSHHostDenied = errors.New("SSH hosts are local to their configured node and cannot be accessed by mesh peers")
+
+// isLocalSSHSession reports whether session id (live or saved) belongs to a
+// node-local SSH host ("ssh:<id>").
+func (d *Daemon) isLocalSSHSession(id string) bool {
+	if d == nil || id == "" {
+		return false
+	}
+	if d.sessions != nil {
+		if s, ok := d.sessions.get(id); ok && config.IsSSHNodeID(s.Info().GetNodeId()) {
+			return true
+		}
+	}
+	d.sessionMu.Lock()
+	saved, kept := d.saved[id]
+	d.sessionMu.Unlock()
+	return kept && config.IsSSHNodeID(saved.Info.GetNodeId())
+}
+
+// denyPeerSSHTarget rejects requests from mesh peers targeting any SSH host
+// ("ssh:<id>") or any locally-held direct-SSH session.
+func (d *Daemon) denyPeerSSHTarget(ctx context.Context, nodeID, sessionID string) error {
+	if !isFromPeer(ctx) {
+		return nil
+	}
+	if config.IsSSHNodeID(nodeID) || (sessionID != "" && d.isLocalSSHSession(sessionID)) {
+		return errPeerSSHHostDenied
+	}
+	return nil
+}
+
 // ownsLocalSSHSession reports whether this daemon holds a direct-SSH session id
 // belonging to SSH host nodeID (for example an exited direct session kept
 // locally after nodeID switched to daemon mode).
@@ -132,6 +163,9 @@ func serveWithDirect[Req routed, Reply proto.Message](d *Daemon, ctx context.Con
 	if err != nil {
 		return err
 	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+		return err
+	}
 	var reply Reply
 	if d.local(req.GetNodeId()) || d.isDirectSSH(req.GetNodeId()) || d.ownsLocalSSHSession(req.GetNodeId(), localSessionID(req)) {
 		reply, err = work(req)
@@ -158,6 +192,9 @@ func serveWithDirectCtx[Req routed, Reply proto.Message](d *Daemon, ctx context.
 	replyType protocol.Type, work func(context.Context, Req) (Reply, error)) error {
 	req, err := protocol.Body[Req](env)
 	if err != nil {
+		return err
+	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
 		return err
 	}
 	reqCtx, stop := requestContext(ctx, stream, env)
@@ -250,6 +287,9 @@ func serve[Req routed, Reply proto.Message](d *Daemon, ctx context.Context, stre
 	replyType protocol.Type, work func(Req) (Reply, error)) error {
 	req, err := protocol.Body[Req](env)
 	if err != nil {
+		return err
+	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
 		return err
 	}
 	var reply Reply
@@ -387,6 +427,9 @@ func stampTunnelReply[R proto.Message](d *Daemon, nodeID string, reply R) R {
 
 // streamFor opens a stream to a peer for the node req is addressed to.
 func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, error) {
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), localSessionID(req)); err != nil {
+		return nil, err
+	}
 	node, err := d.node(req.GetNodeId())
 	if err != nil {
 		return nil, err

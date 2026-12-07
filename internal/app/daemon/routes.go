@@ -193,3 +193,18 @@ func peerOf(ctx context.Context) string {
 	p, _ := ctx.Value(peerKey{}).(string)
 	return p
 }
+
+type fromPeerKey struct{}
+
+// withFromPeer marks ctx as originating from an IVNP mesh peer stream.
+func withFromPeer(ctx context.Context) context.Context {
+	return context.WithValue(ctx, fromPeerKey{}, true)
+}
+
+// isFromPeer reports whether ctx came from a remote IVNP peer stream.
+func isFromPeer(ctx context.Context) bool {
+	if v, _ := ctx.Value(fromPeerKey{}).(bool); v {
+		return true
+	}
+	return peerOf(ctx) != "" || hopsOf(ctx) > 0
+}

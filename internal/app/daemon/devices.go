@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -36,9 +37,60 @@ import (
 // stream ends, and deviceListTimeout how long a node is asked for its
 // devices.
 const (
-	claimGrace        = 30 * time.Second
-	deviceListTimeout = 5 * time.Second
+	claimGrace           = 30 * time.Second
+	deviceListTimeout    = 5 * time.Second
+	defaultADBServerPort = 5037
 )
+
+// adbServerPorts returns the local ADB server TCP port(s) that sandboxes must
+// not reach (always 5037, plus any custom loopback port configured in
+// devices.adb_server).
+func (d *Daemon) adbServerPorts() []int {
+	ports := []int{defaultADBServerPort}
+	if srv := strings.TrimSpace(d.config().Devices.ADBServer); srv != "" {
+		if _, portStr, err := net.SplitHostPort(srv); err == nil {
+			if p, err := strconv.Atoi(portStr); err == nil && p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
+				ports = append(ports, p)
+			}
+		}
+	}
+	slices.Sort(ports)
+	return ports
+}
+
+// borrowedADBPorts returns the local loopback TCP ports of all active borrowed
+// ADB device leases on this daemon.
+func (d *Daemon) borrowedADBPorts() []int {
+	d.leases.mu.Lock()
+	defer d.leases.mu.Unlock()
+	var ports []int
+	for _, l := range d.leases.by {
+		kind := ""
+		if l.info != nil && l.info.GetDevice() != nil {
+			kind = l.info.GetDevice().GetKind()
+		}
+		if kind == "" && l.claim != nil {
+			kind = l.claim.GetKind()
+		}
+		if kind != protocol.DeviceADB {
+			continue
+		}
+		addr := ""
+		if l.info != nil {
+			addr = l.info.GetAddr()
+		}
+		if addr == "" && l.ln != nil {
+			addr = l.ln.Addr().String()
+		}
+		if _, portStr, err := net.SplitHostPort(addr); err == nil {
+			if p, err := strconv.Atoi(portStr); err == nil && p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
+				ports = append(ports, p)
+			}
+		}
+	}
+	slices.Sort(ports)
+	return ports
+}
 
 // deviceKinds are the kinds of device a node lends and borrows.
 func deviceKinds(cfg *config.Config) map[string]device.Kind {

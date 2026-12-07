@@ -288,8 +288,12 @@ func TestTheSandboxSpecKeepsWhatAgentsOutsideItRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(ssh.Sockets, os.Getenv("SSH_AUTH_SOCK")) || !slices.Contains(ssh.Readable, filepath.Join(home, ".ssh", "known_hosts")) {
-		t.Errorf("the SSH agent is not in the sandbox that gives it: %q, %q", ssh.Sockets, ssh.Readable)
+	proxySock := sshAgentProxyPath(run)
+	if !slices.Contains(ssh.Sockets, proxySock) || !slices.Contains(ssh.Readable, filepath.Join(home, ".ssh", "known_hosts")) {
+		t.Errorf("the filtered SSH agent proxy is not in the sandbox that gives it: %q, %q", ssh.Sockets, ssh.Readable)
+	}
+	if slices.Contains(ssh.Sockets, os.Getenv("SSH_AUTH_SOCK")) {
+		t.Errorf("raw host SSH_AUTH_SOCK leaked into sandbox sockets: %q", ssh.Sockets)
 	}
 	if slices.Contains(ssh.Readable, filepath.Join(home, ".ssh", "id_ed25519")) {
 		t.Errorf("the sandbox reads SSH keys: %q", ssh.Readable)

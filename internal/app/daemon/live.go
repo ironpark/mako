@@ -954,6 +954,9 @@ func (d *Daemon) handleWatchChat(ctx context.Context, stream *transport.Stream, 
 	if err != nil {
 		return err
 	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), req.GetSessionId()); err != nil {
+		return err
+	}
 	if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) && !d.ownsLocalSSHSession(req.GetNodeId(), req.GetSessionId()) {
 		return d.relayToPeer(ctx, protocol.TypeWatchChat, req, stream)
 	}

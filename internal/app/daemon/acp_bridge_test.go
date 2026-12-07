@@ -1394,10 +1394,11 @@ func TestACPV1FSAndTerminalSecurity(t *testing.T) {
 			ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1},
 		},
 		"v1optin": {
-			Protocol: agentspec.ProtocolACP,
-			Command:  []string{os.Args[0]},
-			Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v1"},
-			ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1, AllowFS: true, AllowTerminal: true},
+			Protocol:   agentspec.ProtocolACP,
+			Command:    []string{os.Args[0]},
+			Env:        map[string]string{"MAKO_TEST_ACP_SERVER": "v1"},
+			Permission: agentspec.PermissionYOLO,
+			ACP:        &agentspec.ACPSettings{Version: agentspec.ACPVersion1, AllowFS: true, AllowTerminal: true},
 		},
 	})
 
@@ -1548,11 +1549,12 @@ func TestACPSandboxTerminalIsolation(t *testing.T) {
 
 	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{
 		"v1boxed": {
-			Protocol: agentspec.ProtocolACP,
-			Command:  []string{os.Args[0]},
-			Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v1"},
-			Sandbox:  agentspec.SandboxWorkspace,
-			ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion1, AllowFS: true, AllowTerminal: true},
+			Protocol:   agentspec.ProtocolACP,
+			Command:    []string{os.Args[0]},
+			Env:        map[string]string{"MAKO_TEST_ACP_SERVER": "v1"},
+			Permission: agentspec.PermissionYOLO,
+			Sandbox:    agentspec.SandboxWorkspace,
+			ACP:        &agentspec.ACPSettings{Version: agentspec.ACPVersion1, AllowFS: true, AllowTerminal: true},
 		},
 	})
 	peerKey := filepath.Join(d.dir, "peer.key")

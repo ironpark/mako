@@ -149,6 +149,7 @@ func (d *Daemon) withContextServers(ctx context.Context, launch *agentspec.Launc
 	hasAgentMCP := d.projectAgents.socket != ""
 	if hasAgentMCP {
 		builtin, release = d.projectAgents.server(d.ctx, d.hookBinary, session, parent)
+		d.projectAgents.setPluginAllowFromEnv(session, launch.Env)
 		if d.agentMCPEnabled(launch.ContextServers) {
 			if builtin.Command != "" {
 				servers = append(servers, builtin)

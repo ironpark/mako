@@ -88,14 +88,19 @@ func (b *acpBridge) resolvePermission(
 		}
 		if dec.Action == policy.ActionAllow {
 			if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
+				b.recordPermGrant(kind, canon)
 				return id, false
 			}
 		}
 	}
 
-	// 2. Honor session YOLO permission only when no policy rule denied and rules were readable.
-	if perr == nil && b.launch.Permission == agentspec.PermissionYOLO {
+	// 2. Honor session YOLO permission only when no policy rule matched, rules
+	// were readable, and the session is not in a read-only/plan mode for
+	// mutating or shell operations.
+	isMutating := kind == protocol.ToolWrite || kind == protocol.ToolEdit || kind == protocol.ToolShell
+	if perr == nil && !dec.Matched && b.launch.Permission == agentspec.PermissionYOLO && !(isMutating && b.isReadOnlyMode()) {
 		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
+			b.recordPermGrant(kind, canon)
 			return id, false
 		}
 	}
@@ -137,15 +142,20 @@ func (b *acpBridge) resolvePermission(
 	if ans.Option != "" {
 		for _, opt := range options {
 			if opt.id == ans.Option {
+				if opt.kind == "allow_once" || opt.kind == "allow_always" {
+					b.recordPermGrant(kind, canon)
+				}
 				return opt.id, false
 			}
 		}
 	}
 	if ans.Decision == protocol.DecisionAllow {
 		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
+			b.recordPermGrant(kind, canon)
 			return id, false
 		}
 		if len(options) > 0 {
+			b.recordPermGrant(kind, canon)
 			return options[0].id, false
 		}
 		return "", true
@@ -767,6 +777,7 @@ func (d *Daemon) resolveACPMCPServers(ctx context.Context, launch *agentspec.Lau
 	if hasAgentMCP {
 		var builtin agent.Server
 		builtin, release = d.projectAgents.server(d.ctx, d.hookBinary, sessionID, parent)
+		d.projectAgents.setPluginAllowFromEnv(sessionID, launch.Env)
 		if d.agentMCPEnabled(launch.ContextServers) {
 			if builtin.Command != "" {
 				servers = append(servers, builtin)

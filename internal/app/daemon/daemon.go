@@ -214,6 +214,9 @@ type Daemon struct {
 	// clipTools is the folder of the clipboard tools put first in a
 	// session's PATH; see clipboard.go. "" for none.
 	clipTools string
+	// sshAgentProxy is the daemon's filtered SSH-agent proxy Unix socket path
+	// for workspace-ssh sandboxes; "" before listenSSHAgentProxy starts.
+	sshAgentProxy string
 
 	fileWatcher       FileWatcher
 	socketControl     func(network, address string, c syscall.RawConn) error
@@ -515,6 +518,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	d.listenHooks(ctx, run)
 	d.listenLive(ctx, run)
+	d.listenSSHAgentProxy(ctx, run)
 	if err := d.listenAgentMCP(ctx, run); err != nil {
 		return err
 	}
@@ -620,7 +624,10 @@ func (d *Daemon) serveStream(ctx context.Context, stream *transport.Stream, from
 		return protocol.WriteError(stream, env.GetId(), err)
 	}
 	if fromPeer {
-		ctx = withHops(ctx, hello.GetHops()+1)
+		if hello.GetHops() >= maxHops {
+			return protocol.WriteError(stream, env.GetId(), fmt.Errorf("request exceeded maximum mesh hops (%d)", maxHops))
+		}
+		ctx = withFromPeer(withHops(ctx, hello.GetHops()+1))
 	}
 	if err := stream.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{Node: d.Self()}); err != nil {
 		return err
@@ -744,11 +751,76 @@ func (d *Daemon) closeShutdownSessions() (uint32, error) {
 	return closed, errs
 }
 
+// peerAllowedMessageType is the explicit fail-closed allowlist of protocol
+// message types accepted over IVNP peer streams (fromPeer == true). All
+// local-only management, config, policy, provider/secret, plugin-admin,
+// SSH-host management, agent-home migration, and daemon-shutdown RPCs fail
+// closed when absent from this allowlist.
+func peerAllowedMessageType(t protocol.Type) bool {
+	switch t {
+	case protocol.TypeListNodes,
+		protocol.TypeGetWorkspace, protocol.TypeWorkspace,
+		protocol.TypeSetProjects,
+		protocol.TypeRelayAgentMessage, protocol.TypeRelaySpawnAgent, protocol.TypeRelayStopAgent,
+		protocol.TypeListSess, protocol.TypeWatch, protocol.TypeWatchChat,
+		protocol.TypeOpenSession, protocol.TypeCloseSess, protocol.TypeRenameSess,
+		protocol.TypeListCommands, protocol.TypeAttach,
+		protocol.TypeWatchFiles, protocol.TypeListDir, protocol.TypeReadFile, protocol.TypeWriteFile, protocol.TypeStageFile,
+		protocol.TypeTunnel,
+		protocol.TypeListDevices, protocol.TypeBorrow, protocol.TypeGiveBack, protocol.TypeListLeases,
+		protocol.TypeClaim, protocol.TypeDeviceConn, protocol.TypeDeviceListen, protocol.TypeDeviceAccept,
+		protocol.TypeGitStatus, protocol.TypeGitDiff, protocol.TypeFileOp, protocol.TypeGitLog,
+		protocol.TypeGitShow, protocol.TypeGitRun, protocol.TypeGitScopedChanges, protocol.TypeGitDiffSearch,
+		protocol.TypeRepoTrust,
+		protocol.TypeForgeList, protocol.TypeForgeView, protocol.TypeForgeRun,
+		protocol.TypeReadChat, protocol.TypeReadProjectAgents,
+		protocol.TypeAnswerApproval,
+		protocol.TypeSend, protocol.TypeCaptureSession, protocol.TypeWaitSession,
+		protocol.TypeAnswerQuestion, protocol.TypeAnswerDialog, protocol.TypeSeeSession,
+		protocol.TypeConfigureAgent, protocol.TypeSleepSession, protocol.TypeResumeSession,
+		protocol.TypeListAgentModels, protocol.TypeReadAccountUsage, protocol.TypeRewindSession,
+		protocol.TypeGoalAction, protocol.TypeAskSideQuestion, protocol.TypeOMPAction,
+		protocol.TypeSwitchSessionAgent, protocol.TypeBranchSessionFromTurn, protocol.TypePromoteToWorktree,
+		protocol.TypeListRoutines, protocol.TypeRoutineAction,
+		protocol.TypeSubscribeSession, protocol.TypeSessionAction,
+		protocol.TypeRunAgentPrompt,
+		protocol.TypeListMetaPrompts, protocol.TypeSaveMetaPrompt, protocol.TypeDeleteMetaPrompt,
+		protocol.TypeRunMetaPrompt, protocol.TypeMigrateMetaPrompts,
+		protocol.TypeSearch,
+		protocol.TypeWatchBlock, protocol.TypeBlockEvent, protocol.TypeListAgentBlocks, protocol.TypeListPanels,
+		protocol.TypeSyncPluginDB, protocol.TypeSyncPluginConfig, protocol.TypeSyncAgentConfig,
+		protocol.TypeResize, protocol.TypeInput:
+		return true
+	default:
+		return false
+	}
+}
+
+func peerRejectedError(t protocol.Type) error {
+	switch t {
+	case protocol.TypeListPlugins, protocol.TypeInspectPlugin, protocol.TypePluginAction:
+		return errPluginPeer
+	case protocol.TypeListRegistries, protocol.TypeRegistryAction, protocol.TypeSearchPlugins, protocol.TypeInstallPlugin:
+		return errStorePeer
+	default:
+		return fmt.Errorf("%s is only allowed on the local daemon socket", t)
+	}
+}
+
 // fromPeer marks a stream from another daemon, on IVNP, rather than from
 // a front-end.
 func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+	if fromPeer {
+		ctx = withFromPeer(ctx)
+		if !peerAllowedMessageType(env.Type()) {
+			return peerRejectedError(env.Type())
+		}
+	}
 	switch env.Type() {
 	case protocol.TypeListNodes:
+		if fromPeer {
+			return stream.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{Nodes: d.nodesForPeer()})
+		}
 		return stream.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{Nodes: d.nodes()})
 
 	case protocol.TypeAccess:
@@ -997,6 +1069,9 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		if !ok {
 			return fmt.Errorf("unknown session %q", payload.GetSessionId())
 		}
+		if fromPeer && config.IsSSHNodeID(s.Info().GetNodeId()) {
+			return errPeerSSHHostDenied
+		}
 		if err := resize(s, payload); err != nil {
 			return err
 		}
@@ -1010,6 +1085,9 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		s, ok := d.sessions.get(payload.GetSessionId())
 		if !ok {
 			return fmt.Errorf("unknown session %q", payload.GetSessionId())
+		}
+		if fromPeer && config.IsSSHNodeID(s.Info().GetNodeId()) {
+			return errPeerSSHHostDenied
 		}
 		_, err = s.Write(payload.GetData())
 		return err

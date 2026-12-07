@@ -741,6 +741,11 @@ func dialCodexAppServerMeta(ctx context.Context, meta corewire.CodexMeta) (*apps
 		cleanupFiles := func() {
 			if sockPath != "" {
 				_ = os.Remove(sockPath)
+				dir := filepath.Dir(sockPath)
+				base := filepath.Base(dir)
+				if filepath.Base(sockPath) == "s.sock" && (strings.HasPrefix(base, "mako-codex-") || strings.HasPrefix(base, "mako-cx-")) {
+					_ = os.Remove(dir)
+				}
 			}
 		}
 		return client, cleanupFiles, nil

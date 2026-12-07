@@ -23,6 +23,9 @@ func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, e
 	if err != nil {
 		return err
 	}
+	if err := d.denyPeerSSHTarget(ctx, r.GetNodeId(), r.GetSessionId()); err != nil {
+		return err
+	}
 	var reply *protocol.Chat
 	if d.local(r.GetNodeId()) || d.isDirectSSH(r.GetNodeId()) || d.ownsLocalSSHSession(r.GetNodeId(), r.GetSessionId()) {
 		reply, err = d.readChatLocal(ctx, r)

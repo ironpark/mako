@@ -18,8 +18,12 @@ import (
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
+const maxUnixSocketPathLen = 96
+
 type codexAppServerTransport struct {
 	sockPath        string
+	tempDir         string
+	cleanupDir      func()
 	listenArg       string
 	remoteArg       string
 	extraServerArgs []string
@@ -28,7 +32,11 @@ type codexAppServerTransport struct {
 }
 
 func newCodexAppServerTransport(runDir, sandboxSockPath, sessionID string) (*codexAppServerTransport, error) {
-	var sockPath string
+	var (
+		sockPath   string
+		tempDir    string
+		cleanupDir func()
+	)
 	if sandboxSockPath != "" {
 		sockPath = sandboxSockPath
 		dir := filepath.Dir(sockPath)
@@ -42,14 +50,23 @@ func newCodexAppServerTransport(runDir, sandboxSockPath, sessionID string) (*cod
 		if err := os.MkdirAll(runDir, 0o700); err != nil {
 			return nil, err
 		}
-		sockPath = codexSocketPath(runDir, sessionID)
+		var err error
+		sockPath, cleanupDir, err = codexSocketPath(runDir, sessionID)
+		if err != nil {
+			return nil, err
+		}
+		if filepath.Dir(sockPath) != filepath.Clean(runDir) {
+			tempDir = filepath.Dir(sockPath)
+		}
 	}
 	_ = os.Remove(sockPath)
 	uri := "unix://" + sockPath
 	return &codexAppServerTransport{
-		sockPath:  sockPath,
-		listenArg: uri,
-		remoteArg: uri,
+		sockPath:   sockPath,
+		tempDir:    tempDir,
+		cleanupDir: cleanupDir,
+		listenArg:  uri,
+		remoteArg:  uri,
 	}, nil
 }
 
@@ -61,7 +78,7 @@ func newCodexAppServerTransport(runDir, sandboxSockPath, sessionID string) (*cod
 func codexSandboxSocketPath(tempDir string) (sockPath string, cleanup func(), err error) {
 	if tempDir != "" {
 		candidate := filepath.Join(tempDir, "codex.sock")
-		if len(candidate) <= 96 {
+		if len(candidate) <= maxUnixSocketPathLen {
 			return candidate, func() {}, nil
 		}
 	}
@@ -76,17 +93,32 @@ func codexSandboxSocketPath(tempDir string) (sockPath string, cleanup func(), er
 	return filepath.Join(dir, "s.sock"), func() { _ = os.RemoveAll(dir) }, nil
 }
 
-// codexSocketPath is where session sessionID's codex app-server listens.
-func codexSocketPath(runDir, sessionID string) string {
-	sockPath := filepath.Join(runDir, "codex-"+sessionID+".sock")
+// codexSocketPath returns the Unix socket path for an unsandboxed Codex
+// app-server: inside runDir whenever it fits maxUnixSocketPathLen, or inside a
+// dedicated 0700 private temp directory (removed by cleanup) when runDir is
+// too long. It never binds directly in world-writable /tmp.
+func codexSocketPath(runDir, sessionID string) (sockPath string, cleanup func(), err error) {
+	candidate := filepath.Join(runDir, "codex-"+sessionID+".sock")
 	// Unix domain socket paths are limited to 104 bytes on macOS and 108 on Linux.
-	if len(sockPath) > 96 {
-		sockPath = filepath.Join(os.TempDir(), "mako-codex-"+sessionID+".sock")
+	if len(candidate) <= maxUnixSocketPathLen {
+		return candidate, func() {}, nil
 	}
-	if len(sockPath) > 96 {
-		sockPath = filepath.Join("/tmp", "mako-codex-"+sessionID+".sock")
+	dir, err := os.MkdirTemp("", "mako-codex-*")
+	if err != nil {
+		return "", nil, err
 	}
-	return sockPath
+	if len(filepath.Join(dir, "s.sock")) > maxUnixSocketPathLen {
+		_ = os.RemoveAll(dir)
+		dir, err = os.MkdirTemp("/tmp", "mako-codex-*")
+		if err != nil {
+			return "", nil, err
+		}
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", nil, err
+	}
+	return filepath.Join(dir, "s.sock"), func() { _ = os.RemoveAll(dir) }, nil
 }
 
 func (t *codexAppServerTransport) waitReady(ctx context.Context, procDone <-chan struct{}, stderr io.Reader, tail *stderrTail) (*appserver.AppServerClient, string, error) {
@@ -144,6 +176,9 @@ func (t *codexAppServerTransport) coreCleanupPaths() []string {
 	if t == nil || t.sockPath == "" {
 		return nil
 	}
+	if t.tempDir != "" {
+		return []string{t.sockPath, t.tempDir}
+	}
 	return []string{t.sockPath}
 }
 
@@ -159,8 +194,14 @@ func (t *codexAppServerTransport) waitReadyCore(ctx context.Context, coreClient 
 }
 
 func (t *codexAppServerTransport) cleanupFiles() {
-	if t != nil && t.sockPath != "" {
+	if t == nil {
+		return
+	}
+	if t.sockPath != "" {
 		_ = os.Remove(t.sockPath)
+	}
+	if t.cleanupDir != nil {
+		t.cleanupDir()
 	}
 }
 

@@ -1458,6 +1458,9 @@ func (d *Daemon) handleSubscribeSession(ctx context.Context, stream *transport.S
 	if err != nil {
 		return err
 	}
+	if err := d.denyPeerSSHTarget(ctx, req.GetNodeId(), req.GetSessionId()); err != nil {
+		return err
+	}
 	if !d.local(req.GetNodeId()) {
 		if isLocalOnlyAHP(ctx) {
 			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", req.GetNodeId())

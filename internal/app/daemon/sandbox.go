@@ -5,15 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/dev/gitops"
+	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -132,13 +135,12 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 		filepath.Join(run, "mako-live"),
 		filepath.Join(run, "mcp-"+id+".json"),
 		filepath.Join(run, "pi-mcp-"+id+".js"),
-		filepath.Join(makoDir, "extensions"),
-		filepath.Join(makoDir, "extension-work"),
 		// Its own hook, agent-MCP/CLI, and live tokens — never another session's.
 		hookTokenFile(cmp.Or(d.hookRun, run), id),
 		agentTokenFile(cmp.Or(d.projectAgents.tokenDir(), run), id),
 		liveTokenFile(cmp.Or(d.liveRun, run), id),
 	}
+	readable = append(readable, d.configuredExtensionMCPPaths(makoDir, agentName)...)
 	for _, pattern := range []string{"opencode-mako-*.js", "*-hooks-*.js"} {
 		matches, _ := filepath.Glob(filepath.Join(run, pattern))
 		readable = append(readable, matches...)
@@ -171,10 +173,11 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 	}
 	// The SSH agent signs in to hosts and remotes, where what the session
 	// runs is outside the sandbox: only a sandbox that gives it has it,
-	// with what ssh reads of the user's to know the hosts.
+	// routed through Mako's filtered SSH-agent proxy (never the raw host
+	// SSH_AUTH_SOCK), with what ssh reads of the user's to know the hosts.
 	if mode == agentspec.SandboxWorkspaceSSH {
 		if sock := os.Getenv("SSH_AUTH_SOCK"); filepath.IsAbs(sock) {
-			sockets = append(sockets, sock)
+			sockets = append(sockets, cmp.Or(d.sshAgentProxy, sshAgentProxyPath(run)))
 		}
 		if userHome != "" {
 			for _, name := range []string{"known_hosts", "known_hosts2", "config", "config.d"} {
@@ -189,9 +192,171 @@ func (d *Daemon) sandboxSpec(id, agentName, mode string, roots []string, home st
 		Readable:          readable,
 		ReadOnly:          []string{run},
 		Sockets:           sockets,
-		DenyLoopbackPorts: d.ahpDenyPorts(),
-		DenyPorts:         d.ahpDenyAnyHostPorts(),
+		DenyLoopbackPorts: d.sandboxDenyLoopbackPorts(),
+		DenyPorts:         d.sandboxDenyAnyHostPorts(),
 	}, nil
+}
+
+// configuredExtensionMCPPaths returns only the specific per-extension
+// directories under <makoDir>/extensions and <makoDir>/extension-work that
+// back configured/enabled extension MCP servers. When no extension-backed MCP
+// servers are configured, neither extensions nor extension-work is exposed.
+func (d *Daemon) configuredExtensionMCPPaths(makoDir, agentName string) []string {
+	servers := d.externalContextServers()
+	wantedServers := map[string]bool{}
+	for id, s := range servers {
+		if s.On() && (s.Command == nil || s.Command.Path == "") {
+			wantedServers[id] = true
+		}
+	}
+	if a, ok := agentspec.Lookup(agentName, d.agents()); ok {
+		addPicks := func(picks *[]string) {
+			if picks == nil {
+				return
+			}
+			for _, id := range *picks {
+				if id == "" || id == agentMCPName {
+					continue
+				}
+				if s, exists := servers[id]; exists && s.Command != nil && s.Command.Path != "" {
+					continue
+				}
+				wantedServers[id] = true
+			}
+		}
+		for _, p := range a.Profiles {
+			addPicks(p.ContextServers)
+		}
+	}
+	if len(wantedServers) == 0 {
+		return nil
+	}
+	extDir := filepath.Join(makoDir, "extensions")
+	workDir := filepath.Join(makoDir, "extension-work")
+	if d.mcp != nil {
+		if d.mcp.Extensions != "" && pathscope.Within(d.mcp.Extensions, makoDir) {
+			extDir = d.mcp.Extensions
+		}
+		if d.mcp.Work != "" && pathscope.Within(d.mcp.Work, makoDir) {
+			workDir = d.mcp.Work
+		}
+	}
+	exts, err := (&zed.Store{Dir: extDir}).Installed()
+	if err != nil || len(exts) == 0 {
+		return nil
+	}
+	var out []string
+	for _, e := range exts {
+		if e.ID == "" || e.ID == "." || e.ID == ".." || filepath.Base(e.ID) != e.ID {
+			continue
+		}
+		needed := false
+		for _, sid := range e.ContextServerIDs() {
+			if wantedServers[sid] {
+				needed = true
+				break
+			}
+		}
+		if !needed {
+			continue
+		}
+		for _, p := range []string{filepath.Join(extDir, e.ID), filepath.Join(workDir, e.ID)} {
+			if !slices.Contains(out, p) {
+				out = append(out, p)
+			}
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// p2pListenPorts returns the local TCP port(s) makod's IVNP host listens on.
+func (d *Daemon) p2pListenPorts() []int {
+	var ports []int
+	addPort := func(p int) {
+		if p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
+			ports = append(ports, p)
+		}
+	}
+	addAddr := func(addr string) {
+		if addr == "" {
+			return
+		}
+		_, portStr, err := net.SplitHostPort(addr)
+		if err != nil {
+			return
+		}
+		if p, err := strconv.Atoi(portStr); err == nil {
+			addPort(p)
+		}
+	}
+	h := d.p2pPtr.Load()
+	if h == nil {
+		h = d.p2p
+	}
+	if h != nil {
+		addPort(h.Port())
+		for _, a := range h.Addrs() {
+			addAddr(a)
+		}
+	}
+	cfg := d.config()
+	if !cfg.P2P.Disabled && strings.TrimSpace(cfg.P2P.Listen) != "" {
+		if _, p, err := cfg.P2P.HostPort(); err == nil {
+			addPort(p)
+		}
+	}
+	slices.Sort(ports)
+	return ports
+}
+
+// sandboxDenyLoopbackPorts returns all loopback TCP ports workspace sandboxes
+// must not reach: AHP endpoints, local ADB server (5037), active borrowed ADB
+// device lease ports, and makod's own P2P listen port(s).
+func (d *Daemon) sandboxDenyLoopbackPorts() []int {
+	var ports []int
+	addAll := func(ps []int) {
+		for _, p := range ps {
+			if p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
+				ports = append(ports, p)
+			}
+		}
+	}
+	addAll(d.ahpDenyPorts())
+	addAll(d.adbServerPorts())
+	addAll(d.borrowedADBPorts())
+	addAll(d.p2pListenPorts())
+	slices.Sort(ports)
+	return ports
+}
+
+// sandboxDenyAnyHostPorts returns all TCP ports workspace sandboxes must not
+// reach on any host (remote-accessible AHP ports and makod's P2P listen ports).
+func (d *Daemon) sandboxDenyAnyHostPorts() []int {
+	var ports []int
+	addAll := func(ps []int) {
+		for _, p := range ps {
+			if p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
+				ports = append(ports, p)
+			}
+		}
+	}
+	addAll(d.ahpDenyAnyHostPorts())
+	addAll(d.p2pListenPorts())
+	slices.Sort(ports)
+	return ports
+}
+
+// sandboxDenyLoopbackPort reports whether loopback TCP port must be blocked
+// from host-side device forwarding / sandbox access (local ADB server 5037,
+// AHP deny ports, and makod's P2P listen port(s)).
+func (d *Daemon) sandboxDenyLoopbackPort(port int) bool {
+	if port < 1 || port > 65535 {
+		return false
+	}
+	return slices.Contains(d.adbServerPorts(), port) ||
+		slices.Contains(d.ahpDenyPorts(), port) ||
+		slices.Contains(d.p2pListenPorts(), port)
 }
 
 // checkSandbox refuses an unsupported workspace before anything is made for it.
@@ -250,6 +415,16 @@ func (d *Daemon) newSandbox(id, agentName, mode string, roots []string, home str
 	}
 	if mode != agentspec.SandboxWorkspaceSSH {
 		// Out of reach either way; empty, ssh and git say so at once.
+		l.SetEnv("SSH_AUTH_SOCK", "")
+	} else if sock := os.Getenv("SSH_AUTH_SOCK"); filepath.IsAbs(sock) {
+		proxySock := d.sshAgentProxy
+		if proxySock == "" {
+			if run, rerr := d.runDir(); rerr == nil && run != "" {
+				proxySock = sshAgentProxyPath(run)
+			}
+		}
+		l.SetEnv("SSH_AUTH_SOCK", proxySock)
+	} else {
 		l.SetEnv("SSH_AUTH_SOCK", "")
 	}
 	return spec, cleanup, nil

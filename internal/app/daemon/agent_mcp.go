@@ -229,6 +229,48 @@ type agentPeer struct {
 	servers                       map[*sdk.Server]string                                                   // live SDK servers -> last synced signature or "disabled"; guarded by projectAgents.mu
 	refresh                       func(context.Context, *protocol.SessionInfo)                             // rewrites per-session MCP files on config change; guarded by projectAgents.mu
 	leasedRefresh                 func(context.Context, *protocol.SessionInfo) (mcpLeaseRefreshPlan, bool) // computes leased shared MCP update for atomic group refresh; guarded by projectAgents.mu
+	pluginAllowSpec               string                                                                   // resolved AGENT_MAKO_PLUGINS / MAKO_PLUGINS allowlist; guarded by projectAgents.mu
+	hasPluginAllowSpec            bool                                                                     // whether pluginAllowSpec was explicitly configured on the session; guarded by projectAgents.mu
+}
+
+func pluginAllowSpecFromEnv(env map[string]string) (string, bool) {
+	if len(env) == 0 {
+		return "", false
+	}
+	if v, ok := env["AGENT_MAKO_PLUGINS"]; ok {
+		return v, true
+	}
+	if v, ok := env["MAKO_PLUGINS"]; ok {
+		return v, true
+	}
+	return "", false
+}
+
+func (p *projectAgents) setPluginAllowFromEnv(id string, env map[string]string) {
+	spec, ok := pluginAllowSpecFromEnv(env)
+	if !ok {
+		return
+	}
+	p.setPluginAllow(id, spec)
+}
+
+func (p *projectAgents) setPluginAllow(id, spec string) {
+	p.mu.Lock()
+	if peer := p.peers[id]; peer != nil {
+		peer.pluginAllowSpec = spec
+		peer.hasPluginAllowSpec = true
+	}
+	p.mu.Unlock()
+}
+
+func (p *projectAgents) pluginAllowSpec(peer *agentPeer) (string, bool) {
+	if peer == nil {
+		return "", false
+	}
+	p.mu.Lock()
+	spec, ok := peer.pluginAllowSpec, peer.hasPluginAllowSpec
+	p.mu.Unlock()
+	return spec, ok
 }
 
 func (p *projectAgents) bindTokenDir(dir string) error {

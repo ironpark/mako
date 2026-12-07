@@ -2,9 +2,11 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -23,6 +25,7 @@ import (
 	"github.com/ironpark/acp-go/acp1"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/sys/homefs"
@@ -39,7 +42,15 @@ const (
 	defaultACPTerminalOutSize = 256 << 10
 	maxACPTerminalOutSize     = 2 << 20
 	acpTerminalWaitDelay      = 2 * time.Second
+	acpPermGrantTTL           = 60 * time.Second
+	maxACPPermGrants          = 64
 )
+
+type acpPermGrant struct {
+	kind      string
+	target    string
+	expiresAt time.Time
+}
 
 type acpTerminalSnapshot struct {
 	output   string
@@ -439,16 +450,199 @@ func openConfinedDir(root *os.Root, dirRel string, create bool) (*os.Root, error
 	return cur, nil
 }
 
-func (b *acpBridge) evaluateFSPolicy(toolName, kind, absPath string) error {
-	return b.evaluateFSPolicyMode(toolName, kind, absPath, false)
+func (b *acpBridge) isReadOnlyMode() bool {
+	b.cfgMu.RLock()
+	cur := cmp.Or(b.modeOpt.current, b.currentMode, b.launch.Permission)
+	b.cfgMu.RUnlock()
+	switch strings.ToLower(strings.TrimSpace(cur)) {
+	case "plan", "read-only", "readonly", "read_only":
+		return true
+	default:
+		return false
+	}
+}
+
+func (b *acpBridge) recordPermGrant(kind string, canon map[string]any) {
+	if len(canon) == 0 {
+		return
+	}
+	var grantKind, target string
+	switch kind {
+	case protocol.ToolWrite, protocol.ToolEdit:
+		rawPath, _ := canon["file_path"].(string)
+		if strings.TrimSpace(rawPath) == "" {
+			rawPath, _ = canon["path"].(string)
+		}
+		rawPath = strings.TrimSpace(rawPath)
+		if rawPath == "" {
+			return
+		}
+		if !filepath.IsAbs(rawPath) && b.project != "" {
+			rawPath = filepath.Join(b.project, rawPath)
+		}
+		grantKind = protocol.ToolWrite
+		target = resolveACPPath(filepath.Clean(rawPath))
+	case protocol.ToolShell:
+		cmd, _ := canon["command"].(string)
+		cmd = strings.TrimSpace(cmd)
+		if cmd == "" {
+			return
+		}
+		grantKind = protocol.ToolShell
+		target = cmd
+	default:
+		return
+	}
+	now := time.Now()
+	b.permGrantsMu.Lock()
+	defer b.permGrantsMu.Unlock()
+	b.prunePermGrantsLocked(now)
+	if len(b.permGrants) >= maxACPPermGrants {
+		b.permGrants = b.permGrants[len(b.permGrants)-maxACPPermGrants+1:]
+	}
+	b.permGrants = append(b.permGrants, acpPermGrant{
+		kind:      grantKind,
+		target:    target,
+		expiresAt: now.Add(acpPermGrantTTL),
+	})
+}
+
+func (b *acpBridge) consumePermGrant(kind string, targets ...string) bool {
+	now := time.Now()
+	b.permGrantsMu.Lock()
+	defer b.permGrantsMu.Unlock()
+	b.prunePermGrantsLocked(now)
+	for i, g := range b.permGrants {
+		if g.kind != kind {
+			continue
+		}
+		for _, want := range targets {
+			if want != "" && g.target == want {
+				b.permGrants = slices.Delete(b.permGrants, i, i+1)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (b *acpBridge) prunePermGrantsLocked(now time.Time) {
+	if len(b.permGrants) == 0 {
+		return
+	}
+	b.permGrants = slices.DeleteFunc(b.permGrants, func(g acpPermGrant) bool {
+		return !g.expiresAt.After(now)
+	})
+}
+
+func (b *acpBridge) promptV1Approval(ctx context.Context, toolName, kind, detail string, canon map[string]any) error {
+	s := b.session()
+	if s == nil {
+		return fmt.Errorf("acp: %s requires user approval (denied in non-interactive session)", toolName)
+	}
+	b.permMu.Lock()
+	defer b.permMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	shownInput, _ := json.Marshal(canon)
+	ans := b.d.approvals.askACP(ctx, s, toolName, kind, detail, shownInput, nil)
+	if ans.Cancelled {
+		return fmt.Errorf("acp: %s approval cancelled", toolName)
+	}
+	if ans.Decision != protocol.DecisionAllow {
+		if msg := strings.TrimSpace(ans.Message); msg != "" {
+			return fmt.Errorf("acp: %s denied: %s", toolName, msg)
+		}
+		return fmt.Errorf("acp: %s denied by user", toolName)
+	}
+	return nil
+}
+
+// authorizeV1Tool enforces Mako permission policies, session permission mode
+// (YOLO vs interactive / read-only), and single-use RequestPermission grants
+// for ACP v1 fs/* and terminal/create callbacks.
+func (b *acpBridge) authorizeV1Tool(
+	ctx context.Context,
+	toolName, kind, detail string,
+	canon map[string]any,
+	promptWhenUnmatched bool,
+	grantTargets ...string,
+) error {
+	cfgDir, err := b.policyConfigDir()
+	if err != nil {
+		return fmt.Errorf("acp: cannot resolve policy config dir: %w", err)
+	}
+	dec, perr := policy.Evaluate(cfgDir, b.project, policy.Call{
+		Agent: b.agentName,
+		Tool:  toolName,
+		Kind:  kind,
+		Input: canon,
+		Dir:   b.project,
+	})
+	if dec.Matched && dec.Action == policy.ActionDeny {
+		_ = policy.AppendAudit(cfgDir, policy.AuditEntry{
+			Session: b.sessionID,
+			Agent:   b.agentName,
+			Tool:    toolName,
+			Detail:  detail,
+			Action:  dec.Action,
+			RuleID:  dec.Rule.ID,
+			Rule:    dec.Rule.Name,
+		})
+		if dec.Reason != "" {
+			return errors.New(dec.Reason)
+		}
+		return fmt.Errorf("acp: %s blocked by permission policy", toolName)
+	}
+	if perr != nil {
+		// Fail closed when policy rules are unreadable or invalid.
+		b.d.log.Warn("acp v1: policy unreadable; denying call", "session", b.sessionID, "tool", toolName, "err", perr)
+		return fmt.Errorf("acp: permission policy could not be evaluated: %w", perr)
+	}
+	if dec.Matched {
+		_ = policy.AppendAudit(cfgDir, policy.AuditEntry{
+			Session: b.sessionID,
+			Agent:   b.agentName,
+			Tool:    toolName,
+			Detail:  detail,
+			Action:  dec.Action,
+			RuleID:  dec.Rule.ID,
+			Rule:    dec.Rule.Name,
+		})
+		if dec.Action == policy.ActionAllow {
+			if (kind == protocol.ToolWrite || kind == protocol.ToolShell) && b.isReadOnlyMode() {
+				return b.promptV1Approval(ctx, toolName, kind, detail, canon)
+			}
+			return nil
+		}
+		// Any non-allow, non-deny matched action (e.g. ask) must always prompt,
+		// even in YOLO mode.
+		return b.promptV1Approval(ctx, toolName, kind, detail, canon)
+	}
+	if !promptWhenUnmatched {
+		return nil
+	}
+	if b.launch.Permission == agentspec.PermissionYOLO && !b.isReadOnlyMode() {
+		_ = policy.AppendAudit(cfgDir, policy.AuditEntry{
+			Session: b.sessionID,
+			Agent:   b.agentName,
+			Tool:    toolName,
+			Detail:  detail,
+			Action:  policy.ActionAllow,
+			RuleID:  "yolo",
+			Rule:    "YOLO mode",
+		})
+		return nil
+	}
+	if b.consumePermGrant(kind, grantTargets...) {
+		return nil
+	}
+	return b.promptV1Approval(ctx, toolName, kind, detail, canon)
 }
 
 func (b *acpBridge) evaluateStrictFSPolicy(toolName, kind, absPath string) error {
-	return b.evaluateFSPolicyMode(toolName, kind, absPath, true)
-}
-
-func (b *acpBridge) evaluateFSPolicyMode(toolName, kind, absPath string, denyOnAsk bool) error {
-	cfgDir, err := b.d.configDir()
+	cfgDir, err := b.policyConfigDir()
 	if err != nil {
 		return fmt.Errorf("acp fs: cannot resolve policy config dir: %w", err)
 	}
@@ -463,7 +657,7 @@ func (b *acpBridge) evaluateFSPolicyMode(toolName, kind, absPath string, denyOnA
 		Input: canon,
 		Dir:   b.project,
 	})
-	if dec.Matched && (dec.Action == policy.ActionDeny || (denyOnAsk && dec.Action != policy.ActionAllow)) {
+	if dec.Matched && dec.Action != policy.ActionAllow {
 		_ = policy.AppendAudit(cfgDir, policy.AuditEntry{
 			Session: b.sessionID,
 			Agent:   b.agentName,
@@ -486,7 +680,7 @@ func (b *acpBridge) evaluateFSPolicyMode(toolName, kind, absPath string, denyOnA
 	return nil
 }
 
-func (b *acpBridge) readTextFile(_ context.Context, params *acp1.ReadTextFileRequest) (*acp1.ReadTextFileResponse, error) {
+func (b *acpBridge) readTextFile(ctx context.Context, params *acp1.ReadTextFileRequest) (*acp1.ReadTextFileResponse, error) {
 	if params == nil {
 		return nil, acpgo.InvalidParams("acp fs: missing read request")
 	}
@@ -497,7 +691,11 @@ func (b *acpBridge) readTextFile(_ context.Context, params *acp1.ReadTextFileReq
 	if rel == "." {
 		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: %q is a directory", params.Path))
 	}
-	if err := b.evaluateFSPolicy("fs/read_text_file", protocol.ToolRead, absPath); err != nil {
+	canon := map[string]any{
+		"path":      absPath,
+		"file_path": absPath,
+	}
+	if err := b.authorizeV1Tool(ctx, "fs/read_text_file", protocol.ToolRead, absPath, canon, false); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(rootPath)
@@ -577,7 +775,7 @@ func sliceLines(text string, linePtr, limitPtr *uint32) string {
 	return strings.Join(lines, "")
 }
 
-func (b *acpBridge) writeTextFile(_ context.Context, params *acp1.WriteTextFileRequest) (*acp1.WriteTextFileResponse, error) {
+func (b *acpBridge) writeTextFile(ctx context.Context, params *acp1.WriteTextFileRequest) (*acp1.WriteTextFileResponse, error) {
 	if params == nil {
 		return nil, acpgo.InvalidParams("acp fs: missing write request")
 	}
@@ -591,7 +789,11 @@ func (b *acpBridge) writeTextFile(_ context.Context, params *acp1.WriteTextFileR
 	if rel == "." {
 		return nil, acpgo.InvalidParams(fmt.Sprintf("acp fs: cannot overwrite root directory %q", params.Path))
 	}
-	if err := b.evaluateFSPolicy("fs/write_text_file", protocol.ToolWrite, absPath); err != nil {
+	canon := map[string]any{
+		"path":      absPath,
+		"file_path": absPath,
+	}
+	if err := b.authorizeV1Tool(ctx, "fs/write_text_file", protocol.ToolWrite, absPath, canon, true, absPath); err != nil {
 		return nil, err
 	}
 	root, err := os.OpenRoot(rootPath)
@@ -651,7 +853,7 @@ func (b *acpBridge) writeTextFile(_ context.Context, params *acp1.WriteTextFileR
 	return &acp1.WriteTextFileResponse{}, nil
 }
 
-func (b *acpBridge) createTerminal(_ context.Context, params *acp1.CreateTerminalRequest) (*acp1.CreateTerminalResponse, error) {
+func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTerminalRequest) (*acp1.CreateTerminalResponse, error) {
 	if params == nil || strings.TrimSpace(params.Command) == "" {
 		return nil, acpgo.InvalidParams("acp terminal: command is required")
 	}
@@ -667,34 +869,16 @@ func (b *acpBridge) createTerminal(_ context.Context, params *acp1.CreateTermina
 		cwd = resolvedCwd
 	}
 
-	cfgDir, err := b.d.configDir()
-	if err != nil {
-		return nil, fmt.Errorf("acp terminal: cannot resolve policy config dir: %w", err)
-	}
 	rawArgv := append([]string{params.Command}, params.Args...)
 	cmdLine := agentspec.CommandLine(rawArgv)
-	dec, perr := policy.Evaluate(cfgDir, b.project, policy.Call{
-		Agent: b.agentName,
-		Tool:  "terminal/create",
-		Kind:  protocol.ToolShell,
-		Input: map[string]any{"command": cmdLine, "cwd": cwd},
-		Dir:   b.project,
-	})
-	if dec.Matched && dec.Action == policy.ActionDeny {
-		_ = policy.AppendAudit(cfgDir, policy.AuditEntry{
-			Session: b.sessionID,
-			Agent:   b.agentName,
-			Tool:    "terminal/create",
-			Detail:  cmdLine,
-			Action:  dec.Action,
-			RuleID:  dec.Rule.ID,
-			Rule:    dec.Rule.Name,
-		})
-		return nil, errors.New(dec.Reason)
-	}
-	if perr != nil {
-		b.d.log.Warn("acp terminal: policy unreadable; denying command", "session", b.sessionID, "err", perr)
-		return nil, fmt.Errorf("acp terminal: permission policy could not be evaluated: %w", perr)
+	_, normCanon := acp.NormalizeTool("execute", "", map[string]any{
+		"command": params.Command,
+		"args":    params.Args,
+	}, nil)
+	normCmd, _ := normCanon["command"].(string)
+	canon := map[string]any{"command": cmdLine, "cwd": cwd}
+	if err := b.authorizeV1Tool(ctx, "terminal/create", protocol.ToolShell, cmdLine, canon, true, cmdLine, normCmd); err != nil {
+		return nil, err
 	}
 
 	argv := rawArgv

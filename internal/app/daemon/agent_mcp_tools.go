@@ -296,11 +296,12 @@ func (d *Daemon) usablePluginIDs(peer *agentPeer) []string {
 	if d.plugins == nil || peer == nil || peer.session == nil || d.sandboxed(peer.id) {
 		return nil
 	}
+	allow := d.sessionPluginAllow(peer)
 	scopeCtx := d.sessionScopeContext(peer.session.ID(), peer.session.Info())
 	seen := map[string]bool{}
 	var ids []string
 	for _, tl := range d.plugins.Tools() {
-		if !toolUsableInScope(tl.Scope, scopeCtx) || seen[tl.PluginID] {
+		if !allow(tl.PluginID, tl.ID) || !toolUsableInScope(tl.Scope, scopeCtx) || seen[tl.PluginID] {
 			continue
 		}
 		seen[tl.PluginID] = true

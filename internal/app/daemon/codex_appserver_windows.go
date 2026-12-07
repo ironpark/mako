@@ -40,7 +40,7 @@ type codexAppServerTransport struct {
 
 // codexSocketPath is where session sessionID's codex app-server listens:
 // nowhere on Windows, where it listens on loopback.
-func codexSocketPath(_, _ string) string { return "" }
+func codexSocketPath(_, _ string) (string, func(), error) { return "", func() {}, nil }
 
 func codexSandboxSocketPath(string) (string, func(), error) { return "", func() {}, nil }
 
