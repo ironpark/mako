@@ -43,10 +43,7 @@ func TestRevisionFallsBackToStampedVersion(t *testing.T) {
 			}
 		}
 	}
-	old := config.Version
-	t.Cleanup(func() { config.Version = old })
-	config.Version = "9.8.7"
-	if got := revision(); got != "9.8.7" {
-		t.Fatalf("revision() = %q, want the stamped version", got)
+	if got := revision(); got != config.Version {
+		t.Fatalf("revision() = %q, want the stamped version %q", got, config.Version)
 	}
 }

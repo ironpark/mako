@@ -44,6 +44,9 @@ func startConflict(t *testing.T, root, op, side string) {
 		r.Op, r.Branch = protocol.GitOpRebase, "main"
 	case "cherry-pick":
 		r.Op, r.Commit = protocol.GitOpCherryPick, side
+	case "revert":
+		// Taking side's change back out of main meets main's own.
+		r.Op, r.Commit = protocol.GitOpRevert, side
 	}
 	if op == "rebase" {
 		if _, err := run(context.Background(), root, nil, "switch", "-q", "side"); err != nil {
@@ -59,7 +62,7 @@ func startConflict(t *testing.T, root, op, side string) {
 }
 
 func TestResumeRefusesConflictMarkers(t *testing.T) {
-	for _, op := range []string{"merge", "rebase", "cherry-pick"} {
+	for _, op := range []string{"merge", "rebase", "cherry-pick", "revert"} {
 		t.Run(op, func(t *testing.T) {
 			root, git, side := conflictRepo(t)
 			startConflict(t, root, op, side)
@@ -80,10 +83,17 @@ func TestResumeRefusesConflictMarkers(t *testing.T) {
 			}
 		})
 	}
+	// Taking out the sides' markers alone leaves the one between them.
+	root, _, side := conflictRepo(t)
+	startConflict(t, root, "merge", side)
+	write(t, root, "a.txt", "main\n=======\nside\n")
+	if _, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpContinue}); err == nil {
+		t.Fatal("continued with a ======= marker left")
+	}
 }
 
 func TestResumeStagesOnlyTheResolution(t *testing.T) {
-	for _, op := range []string{"merge", "cherry-pick"} {
+	for _, op := range []string{"merge", "cherry-pick", "revert"} {
 		t.Run(op, func(t *testing.T) {
 			root, git, side := conflictRepo(t)
 			startConflict(t, root, op, side)
@@ -110,6 +120,38 @@ func TestResumeStagesOnlyTheResolution(t *testing.T) {
 				t.Fatalf("staged after continue %q", got)
 			}
 		})
+	}
+}
+
+// A rebase will not go on beside an unrelated edit, which resume neither
+// sweeps into the rebased commit nor leaves git to misreport as a conflict.
+func TestResumeRebaseNamesUnstagedChanges(t *testing.T) {
+	root, git, side := conflictRepo(t)
+	startConflict(t, root, "rebase", side)
+	write(t, root, "a.txt", "both\n")
+	write(t, root, "other.txt", "unrelated edit\n")
+
+	_, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpContinue})
+	if err == nil || !strings.Contains(err.Error(), "unstaged changes to other.txt") {
+		t.Fatalf("continue beside an unrelated edit: %v", err)
+	}
+	if got := strings.TrimSpace(git("diff", "--name-only")); got != "other.txt" {
+		t.Fatalf("unstaged %q, want other.txt", got)
+	}
+
+	// Stashed, the edit is out of the way and the rebase goes on.
+	git("stash", "push", "-q", "--", "other.txt")
+	if _, err := Run(t.Context(), &protocol.GitRun{Root: root, Op: protocol.GitOpContinue}); err != nil {
+		t.Fatalf("continue: %v", err)
+	}
+	if got := Operation(t.Context(), root); got != "" {
+		t.Fatalf("operation %q still under way", got)
+	}
+	if got := git("show", "HEAD:a.txt"); got != "both\n" {
+		t.Fatalf("rebased a.txt %q", got)
+	}
+	if got := git("show", "HEAD:other.txt"); got != "other\n" {
+		t.Fatalf("other.txt %q was rebased in", got)
 	}
 }
 
@@ -194,7 +236,8 @@ func TestHasConflictMarker(t *testing.T) {
 		{"a\n||||||| base\nb\n", true},
 		{"<<<<<<<\n", true},
 		{"text\n<<<<<<<", true},
-		{"title\n=======\n", false},
+		{"main\n=======\nside\n", true},
+		{"title\n========\n", false},
 		{"<<<<<<<< eight\n", false},
 		{"<<<<<<x\n", false},
 		{" <<<<<<< indented\n", false},
@@ -219,7 +262,7 @@ func FuzzHasConflictMarker(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte, size int) {
 		size = 1 + (size%16+16)%16
 		n := strconv.Itoa(size)
-		re := regexp.MustCompile(`(?m)^(?:<{` + n + `}|>{` + n + `}|\|{` + n + `})(?:[ \t\n\r\v\f]|$)`)
+		re := regexp.MustCompile(`(?m)^(?:<{` + n + `}|={` + n + `}|>{` + n + `}|\|{` + n + `})(?:[ \t\n\r\v\f]|$)`)
 		want := !bytes.Contains(data, []byte{0}) && re.Match(data)
 		if got := hasConflictMarker(data, size); got != want {
 			t.Fatalf("hasConflictMarker(%q, %d) = %v, want %v", data, size, got, want)

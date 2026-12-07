@@ -325,9 +325,20 @@ func resume(ctx context.Context, root string, abort bool) (string, error) {
 	if err := stageResolved(ctx, root); err != nil {
 		return "", err
 	}
-	if op == "merge" {
+	switch op {
+	case "merge":
 		// A merge goes on as a commit of what was resolved.
 		return run(ctx, root, nil, "commit", "--no-edit")
+	case "rebase":
+		// A rebase will not go on beside unstaged changes, and git says
+		// only that conflicts remain.
+		out, err := gitOut(ctx, root, nil, "diff", "--name-only", "-z")
+		if err != nil {
+			return "", cmp.Or(ctx.Err(), err)
+		}
+		if files := strings.FieldsFunc(string(out), func(r rune) bool { return r == 0 }); len(files) > 0 {
+			return "", fmt.Errorf("the rebase cannot go on with unstaged changes to %s: stash or discard them first", strings.Join(files, ", "))
+		}
 	}
 	return run(ctx, root, nil, op, "--continue")
 }
@@ -413,10 +424,8 @@ func conflictMarkerSizes(ctx context.Context, root string, paths []string) (map[
 }
 
 // hasConflictMarker reports whether data, a text file, has a line that
-// opens a conflict, closes one or starts the base of one in diff3 style:
-// size of '<', '>' or '|' followed by white space or the line's end, as
-// git writes them. The '=' between the sides is left out: a line of them
-// alone is common in text, and the conflict it parts has the others.
+// is a conflict marker as `git diff --check` sees one: size of '<', '=',
+// '>' or '|' followed by white space or the line's end.
 func hasConflictMarker(data []byte, size int) bool {
 	if size <= 0 || bytes.IndexByte(data, 0) >= 0 {
 		return false
@@ -426,7 +435,7 @@ func hasConflictMarker(data []byte, size int) bool {
 			continue
 		}
 		c := line[0]
-		if c != '<' && c != '>' && c != '|' {
+		if c != '<' && c != '=' && c != '>' && c != '|' {
 			continue
 		}
 		if bytes.Count(line[:size], []byte{c}) != size {
