@@ -3,6 +3,8 @@
 package session
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +12,8 @@ import (
 	"github.com/ironpark/gostty/input"
 
 	"github.com/ironpark/mako/internal/agent/agy"
+	"github.com/ironpark/mako/internal/agent/claude"
+	"github.com/ironpark/mako/internal/agent/codex"
 	"github.com/ironpark/mako/internal/agent/detect"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -202,4 +206,133 @@ func TestEncodeKeysEncodesSpace(t *testing.T) {
 	if string(got) != "\x1b[B \r" {
 		t.Fatalf("encodeKeys = %q, want %q", got, "\x1b[B \r")
 	}
+}
+
+// A dialog that scrolled into scrollback does not make the session wait.
+func TestScrolledOffPromptsDoNotBlockScreenScan(t *testing.T) {
+	t.Run("codex trust_directory in scrollback", func(t *testing.T) {
+		term, err := gostty.New(80, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer term.Close()
+
+		started := time.Now().Add(-10 * time.Second)
+		s := &Session{
+			spec:    Spec{ID: "codex-scroll", Agent: "codex", Cols: 80, Rows: 10},
+			state:   protocol.StateRunning,
+			started: started,
+			term:    term,
+			title:   "mako",
+			screen:  &screenWatch{rules: codex.New().ScreenRules()},
+		}
+
+		_, _ = term.Write([]byte("> You are in /tmp/x\r\n\r\n  Do you trust the contents of this directory?\r\n\r\n› 1. Yes, continue\r\n  2. No, quit\r\n"))
+		s.outputs.Add(1)
+		t0 := started.Add(4 * time.Second)
+		s.scanScreen(t0)
+		if s.screen.state != detect.Blocked || pubOf(s).status != protocol.AgentWaiting {
+			t.Fatalf("active trust_directory: screen=%v status=%q, want blocked/%q", s.screen.state, pubOf(s).status, protocol.AgentWaiting)
+		}
+
+		for i := range 12 {
+			_, _ = fmt.Fprintf(term, "• Step %d finished.\r\n", i)
+		}
+		_, _ = term.Write([]byte("• Done.\r\n\r\n› Ask Codex to do anything\r\n\r\n  100% context left"))
+		s.outputs.Add(1)
+		t1 := t0.Add(time.Second)
+		s.scanScreen(t1)
+
+		if s.screen.state != detect.Idle {
+			t.Fatalf("scrolled trust_directory: screen state = %v, want %v", s.screen.state, detect.Idle)
+		}
+		if got := pubOf(s).status; got != protocol.AgentIdle {
+			t.Fatalf("scrolled trust_directory: status = %q, want %q", got, protocol.AgentIdle)
+		}
+		if ok, _ := s.AtPrompt(); !ok {
+			t.Fatal("scrolled trust_directory kept AtPrompt false")
+		}
+
+		screen, title, ok := s.ScreenState()
+		if !ok || title != "mako" {
+			t.Fatalf("ScreenState() = (_, %q, %v), want (_, %q, true)", title, ok, "mako")
+		}
+		if strings.Contains(screen, "Do you trust the contents") {
+			t.Fatalf("ScreenState() included scrollback:\n%s", screen)
+		}
+		if !strings.Contains(screen, "Ask Codex to do anything") {
+			t.Fatalf("ScreenState() missed active viewport:\n%s", screen)
+		}
+
+		unwrapped, err := s.PlainTextUnwrapped()
+		if err != nil || !strings.Contains(unwrapped, "Do you trust the contents") {
+			t.Fatalf("PlainTextUnwrapped() lost scrollback: err=%v text=%q", err, unwrapped)
+		}
+		snap, err := s.Snapshot(false)
+		if err != nil || !strings.Contains(snap.GetText(), "Do you trust the contents") {
+			t.Fatalf("Snapshot(false) lost scrollback: err=%v text=%q", err, snap.GetText())
+		}
+
+		s.ReportStatus(protocol.AgentIdle, t1.UnixNano())
+		s.outputs.Add(1)
+		s.scanScreen(t1.Add(time.Second))
+		if got := pubOf(s).status; got != protocol.AgentIdle {
+			t.Fatalf("redraw after hook idle: status = %q, want %q", got, protocol.AgentIdle)
+		}
+	})
+
+	t.Run("claude whole-screen dialog in scrollback", func(t *testing.T) {
+		term, err := gostty.New(80, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer term.Close()
+
+		started := time.Now().Add(-10 * time.Second)
+		s := &Session{
+			spec:    Spec{ID: "claude-scroll", Agent: "claude", Cols: 80, Rows: 10},
+			state:   protocol.StateRunning,
+			started: started,
+			term:    term,
+			title:   "✳ Fix the build",
+			screen:  &screenWatch{rules: claude.New().ScreenRules()},
+		}
+
+		_, _ = term.Write([]byte("────────────────────────────────────────────────\r\n MCP server \"github\" requests your input\r\n\r\n ❯ Accept\r\n   Decline\r\n\r\n Esc to cancel\r\n"))
+		s.outputs.Add(1)
+		t0 := started.Add(4 * time.Second)
+		s.scanScreen(t0)
+		if s.screen.state != detect.Blocked || pubOf(s).status != protocol.AgentWaiting {
+			t.Fatalf("active mcp_elicitation: screen=%v status=%q, want blocked/%q", s.screen.state, pubOf(s).status, protocol.AgentWaiting)
+		}
+
+		for i := range 12 {
+			_, _ = fmt.Fprintf(term, "⏺ Step %d complete.\r\n", i)
+		}
+		_, _ = term.Write([]byte("⏺ Done.\r\n────────────────────────────────────────────────\r\n❯ \r\n────────────────────────────────────────────────\r\n  ? for shortcuts"))
+		s.outputs.Add(1)
+		t1 := t0.Add(time.Second)
+		s.scanScreen(t1)
+
+		if s.screen.state != detect.Idle {
+			t.Fatalf("scrolled mcp_elicitation: screen state = %v, want %v", s.screen.state, detect.Idle)
+		}
+		if got := pubOf(s).status; got != protocol.AgentIdle {
+			t.Fatalf("scrolled mcp_elicitation: status = %q, want %q", got, protocol.AgentIdle)
+		}
+		if ok, _ := s.AtPrompt(); !ok {
+			t.Fatal("scrolled mcp_elicitation kept AtPrompt false")
+		}
+
+		screen, _, ok := s.ScreenState()
+		if !ok {
+			t.Fatal("ScreenState() returned ok=false")
+		}
+		if strings.Contains(screen, "requests your input") {
+			t.Fatalf("ScreenState() included scrollback:\n%s", screen)
+		}
+		if !strings.Contains(screen, "? for shortcuts") {
+			t.Fatalf("ScreenState() missed active viewport:\n%s", screen)
+		}
+	})
 }

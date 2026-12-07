@@ -1503,7 +1503,7 @@ func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 			text = modesAround(s.term.Terminal(), text)
 		}
 	} else {
-		text, err = s.plainTextLocked()
+		text, err = s.term.FormatString(gostty.FormatOptions{Format: gostty.FormatterFormatPlain})
 	}
 	if err != nil {
 		return nil, err
@@ -1520,9 +1520,12 @@ func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 	}, nil
 }
 
-// plainTextLocked is the text the screen shows, without its styles.
+// plainTextLocked returns the active viewport text without scrollback or styles.
 func (s *Session) plainTextLocked() (string, error) {
-	return s.term.FormatString(gostty.FormatOptions{Format: gostty.FormatterFormatPlain})
+	if s.term == nil {
+		return "", errors.New("session: terminal closed")
+	}
+	return s.term.Terminal().PlainString()
 }
 
 // ScreenState returns the active plain-text terminal screen and title while
