@@ -1,8 +1,7 @@
 package workspace
 
 import (
-	"cmp"
-	"slices"
+	"iter"
 
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/crdt"
@@ -144,102 +143,100 @@ func Observe(st *protocol.WorkspaceState, clock *crdt.Clock, physNow int64) {
 // comes out as it did: an element added and then removed stays removed.
 // The node had timed its stamps, so clock is anchored if it was not.
 func Heal(st *protocol.WorkspaceState, clock *crdt.Clock, physNow int64) bool {
-	type ahead struct {
-		h   *protocol.HLC
-		old crdt.HLC
+	return crdt.Heal(stamps(st), hlc, setStamp, clock, physNow)
+}
+
+// setStamp writes h's time and count to the stamp at; its node stays.
+func setStamp(at *protocol.HLC, h crdt.HLC) { at.WallTime, at.Logical = h.WallTime, h.Logical }
+
+// stamps yields every stamp st holds.
+func stamps(st *protocol.WorkspaceState) iter.Seq[*protocol.HLC] {
+	return func(yield func(*protocol.HLC) bool) {
+		stop := false
+		eachClock(st, func(h *protocol.HLC) { stop = stop || !yield(h) })
 	}
-	var own []ahead
-	seen := map[*protocol.HLC]bool{}
-	eachClock(st, func(h *protocol.HLC) {
-		c := hlc(h)
-		if c.NodeID == clock.NodeID() && crdt.Quarantined(c, physNow) {
-			if !seen[h] {
-				seen[h] = true
-				own = append(own, ahead{h, c})
-			}
-			return
-		}
-		clock.Observe(c, physNow)
-	})
-	if len(own) == 0 {
-		return false
-	}
-	clock.Anchor()
-	slices.SortStableFunc(own, func(a, b ahead) int {
-		return cmp.Or(cmp.Compare(a.old.WallTime, b.old.WallTime), cmp.Compare(a.old.Logical, b.old.Logical))
-	})
-	var tick crdt.HLC
-	for i, a := range own {
-		if i == 0 || a.old != own[i-1].old {
-			tick = clock.Now(physNow)
-		}
-		a.h.WallTime, a.h.Logical = tick.WallTime, tick.Logical
-	}
-	return true
 }
 
 // eachClock calls fn with every stamp st holds.
 func eachClock(st *protocol.WorkspaceState, fn func(*protocol.HLC)) {
-	visit := func(hs ...*protocol.HLC) {
-		for _, h := range hs {
-			if h != nil {
-				fn(h)
-			}
-		}
-	}
-	set := func(set map[string]*protocol.ElementMeta) {
-		for _, e := range set {
-			visit(e.GetAddedAt(), e.GetRemovedAt(), e.GetRankClock())
-		}
-	}
-	visit(st.GetNoAll().GetClock(), st.GetDefaultSpace().GetClock())
+	visit(fn, st.GetNoAll().GetClock(), st.GetDefaultSpace().GetClock())
 	for _, sp := range st.GetSpaces() {
-		visit(sp.GetCreatedAt(), sp.GetDeletedAt(), sp.GetName().GetClock(), sp.GetRank().GetClock(),
-			sp.GetColor().GetClock(), sp.GetLayout().GetClock())
-		set(sp.GetOwners())
-		set(sp.GetProjects())
-		set(sp.GetHidden())
+		spaceClocks(sp, fn)
 	}
 	for _, p := range st.GetProjects() {
-		visit(p.GetCreatedAt(), p.GetDeletedAt(), p.GetName().GetClock(), p.GetNoJoin().GetClock(),
-			p.GetGiveDirs().GetClock(), p.GetRank().GetClock())
-		for _, r := range p.GetRoots() {
-			visit(r.GetCreatedAt(), r.GetDeletedAt(), r.GetRank().GetClock(), r.GetLabel().GetClock(),
-				r.GetRemote().GetClock(), r.GetOwner().GetClock())
-			set(r.GetLocations())
-			set(r.GetDeclined())
-		}
+		projectClocks(p, fn)
 	}
 	for _, n := range st.GetNames() {
-		visit(n.GetClock())
+		visit(fn, n.GetClock())
 	}
 	for _, l := range st.GetLooks() {
-		visit(l.GetIcon().GetClock(), l.GetColor().GetClock())
+		visit(fn, l.GetIcon().GetClock(), l.GetColor().GetClock())
 	}
-	set(st.GetPinnedProjects())
-	set(st.GetPinnedSessions())
+	setClocks(st.GetPinnedProjects(), fn)
+	setClocks(st.GetPinnedSessions(), fn)
 	for _, l := range st.GetLayouts() {
-		visit(l.GetClock())
+		visit(fn, l.GetClock())
 	}
 	for _, l := range st.GetWindowLayouts() {
-		visit(l.GetClock())
+		visit(fn, l.GetClock())
 	}
 }
 
+// visit calls fn with each of hs that is not nil.
+func visit(fn func(*protocol.HLC), hs ...*protocol.HLC) {
+	for _, h := range hs {
+		if h != nil {
+			fn(h)
+		}
+	}
+}
+
+// metaClocks calls fn with every stamp of one element of a set.
+func metaClocks(e *protocol.ElementMeta, fn func(*protocol.HLC)) {
+	visit(fn, e.GetAddedAt(), e.GetRemovedAt(), e.GetRankClock())
+}
+
+// setClocks calls fn with every stamp of a set.
+func setClocks(set map[string]*protocol.ElementMeta, fn func(*protocol.HLC)) {
+	for _, e := range set {
+		metaClocks(e, fn)
+	}
+}
+
+// spaceClocks calls fn with every stamp of a space.
+func spaceClocks(sp *protocol.SpaceEntry, fn func(*protocol.HLC)) {
+	visit(fn, sp.GetCreatedAt(), sp.GetDeletedAt(), sp.GetName().GetClock(), sp.GetRank().GetClock(),
+		sp.GetColor().GetClock(), sp.GetLayout().GetClock())
+	setClocks(sp.GetOwners(), fn)
+	setClocks(sp.GetProjects(), fn)
+	setClocks(sp.GetHidden(), fn)
+}
+
+// projectClocks calls fn with every stamp of a project and its roots.
+func projectClocks(p *protocol.ProjectEntry, fn func(*protocol.HLC)) {
+	visit(fn, p.GetCreatedAt(), p.GetDeletedAt(), p.GetName().GetClock(), p.GetNoJoin().GetClock(),
+		p.GetGiveDirs().GetClock(), p.GetRank().GetClock())
+	for _, r := range p.GetRoots() {
+		rootClocks(r, fn)
+	}
+}
+
+// rootClocks calls fn with every stamp of a project's root.
+func rootClocks(r *protocol.ProjectRootEntry, fn func(*protocol.HLC)) {
+	visit(fn, r.GetCreatedAt(), r.GetDeletedAt(), r.GetRank().GetClock(), r.GetLabel().GetClock(),
+		r.GetRemote().GetClock(), r.GetOwner().GetClock())
+	setClocks(r.GetLocations(), fn)
+	setClocks(r.GetDeclined(), fn)
+}
+
 // Anchored reports whether the clock of node, keeping st, is to time its
-// stamps: whether st holds a timed stamp, or one of another node. A
-// node's clock times them from the first state of a peer it merges, or the
-// first timed workspace it takes up, and either leaves in its state a
-// timed stamp or another node's; a node that has only counted, never
-// having joined another, holds neither. So the state itself keeps whether
-// its clock is anchored. Another node's counted stamp counts too, as two
-// nodes that join while both still count hold no timed stamp until one of
-// them edits again. A stamp of no node, as a window's workspace given back
-// whole has, is none of another node's.
+// stamps: whether st holds a stamp that anchors it (crdt.Anchors). So the
+// state itself keeps whether its clock is anchored.
 func Anchored(st *protocol.WorkspaceState, node string) bool {
-	anchored := false
-	eachClock(st, func(h *protocol.HLC) {
-		anchored = anchored || h.GetWallTime() > 0 || h.GetNodeId() != "" && h.GetNodeId() != node
-	})
-	return anchored
+	for h := range stamps(st) {
+		if crdt.Anchors(hlc(h), node) {
+			return true
+		}
+	}
+	return false
 }

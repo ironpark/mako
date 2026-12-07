@@ -5,8 +5,10 @@ package syncstate
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/sha256"
 	"encoding/json"
+	"iter"
 	"maps"
 	"path/filepath"
 	"reflect"
@@ -30,14 +32,36 @@ func ToHLC(p *protocol.HLC) crdt.HLC { return crdtwire.ToHLC(p) }
 // FromHLC converts a crdt.HLC to a protocol HLC message.
 func FromHLC(h crdt.HLC) *protocol.HLC { return crdtwire.FromHLC(h) }
 
-func takeClock(h crdt.HLC, clock *crdt.Clock, physNow int64) bool {
-	if h.IsZero() || crdt.Quarantined(h, physNow) {
+// keep reports whether to merge what h stamps: it is a stamp, and not
+// quarantined at physNow. clock, when not nil, takes it in.
+func keep(h crdt.HLC, clock *crdt.Clock, physNow int64) bool {
+	if h.IsZero() {
 		return false
 	}
 	if clock != nil {
-		clock.Observe(h, physNow)
+		return clock.Observe(h, physNow)
 	}
-	return true
+	return !crdt.Quarantined(h, physNow)
+}
+
+// wins reports whether a register stamped src, holding what tie orders
+// against dst's value, is to replace dst's, stamped dst, in the order of
+// key. One stamp is one edit, so equal stamps with different values arise
+// only from a node that lost its state and counted again; settling that tie
+// by value, the same way everywhere, keeps the nodes agreeing.
+func wins(src, dst crdt.HLC, key string, tie func() int) bool {
+	c := crdt.Compare(src, dst, key)
+	return c > 0 || c == 0 && tie() > 0
+}
+
+func compareBool(a, b bool) int {
+	switch {
+	case a == b:
+		return 0
+	case b:
+		return -1
+	}
+	return 1
 }
 
 func mergeBoolReg(dst **protocol.BoolReg, src *protocol.BoolReg, key string, clock *crdt.Clock, physNow int64) bool {
@@ -45,15 +69,19 @@ func mergeBoolReg(dst **protocol.BoolReg, src *protocol.BoolReg, key string, clo
 		return false
 	}
 	sh := ToHLC(src.GetClock())
-	if !takeClock(sh, clock, physNow) {
-		return false
-	}
-	dh := ToHLC((*dst).GetClock())
-	if !sh.After(dh, key) {
+	if !keep(sh, clock, physNow) || !wins(sh, ToHLC((*dst).GetClock()), key, func() int {
+		return compareBool(src.GetValue(), (*dst).GetValue())
+	}) {
 		return false
 	}
 	*dst = &protocol.BoolReg{Value: src.GetValue(), Clock: FromHLC(sh)}
 	return true
+}
+
+// compareBytesReg orders two byte registers of the same stamp by what they
+// hold: a deletion over a value, then the greater value.
+func compareBytesReg(a, b *protocol.BytesReg) int {
+	return cmp.Or(compareBool(a.GetDeleted(), b.GetDeleted()), bytes.Compare(a.GetValue(), b.GetValue()))
 }
 
 func mergeBytesReg(dst **protocol.BytesReg, src *protocol.BytesReg, key string, clock *crdt.Clock, physNow int64) bool {
@@ -61,11 +89,7 @@ func mergeBytesReg(dst **protocol.BytesReg, src *protocol.BytesReg, key string, 
 		return false
 	}
 	sh := ToHLC(src.GetClock())
-	if !takeClock(sh, clock, physNow) {
-		return false
-	}
-	dh := ToHLC((*dst).GetClock())
-	if !sh.After(dh, key) {
+	if !keep(sh, clock, physNow) || !wins(sh, ToHLC((*dst).GetClock()), key, func() int { return compareBytesReg(src, *dst) }) {
 		return false
 	}
 	*dst = &protocol.BytesReg{
@@ -76,27 +100,48 @@ func mergeBytesReg(dst **protocol.BytesReg, src *protocol.BytesReg, key string, 
 	return true
 }
 
+// metaOf is a set element's message as crdt has it, and pbMeta back.
+func metaOf(e *protocol.ElementMeta) crdt.ElementMeta {
+	return crdt.ElementMeta{AddedAt: ToHLC(e.GetAddedAt()), RemovedAt: ToHLC(e.GetRemovedAt()), Rank: e.GetRank(), RankClock: ToHLC(e.GetRankClock())}
+}
+
+func pbMeta(e crdt.ElementMeta) *protocol.ElementMeta {
+	return &protocol.ElementMeta{AddedAt: FromHLC(e.AddedAt), RemovedAt: FromHLC(e.RemovedAt), Rank: e.Rank, RankClock: FromHLC(e.RankClock)}
+}
+
+// mergeElementMeta merges one element of a set, each of its stamps on its
+// own, as crdt.ElementMeta does, in the order of key, the element's.
 func mergeElementMeta(dst **protocol.ElementMeta, src *protocol.ElementMeta, key string, clock *crdt.Clock, physNow int64) bool {
 	if src == nil {
 		return false
 	}
-	if *dst == nil {
-		*dst = &protocol.ElementMeta{}
+	var o crdt.ElementMeta
+	if h := ToHLC(src.GetAddedAt()); keep(h, clock, physNow) {
+		o.AddedAt = h
 	}
-	d := *dst
-	changed := false
-	if sa := ToHLC(src.GetAddedAt()); takeClock(sa, clock, physNow) && sa.After(ToHLC(d.GetAddedAt()), key+":add") {
-		d.AddedAt = FromHLC(sa)
-		changed = true
+	if h := ToHLC(src.GetRemovedAt()); keep(h, clock, physNow) {
+		o.RemovedAt = h
 	}
-	if sr := ToHLC(src.GetRemovedAt()); takeClock(sr, clock, physNow) && sr.After(ToHLC(d.GetRemovedAt()), key+":rem") {
-		d.RemovedAt = FromHLC(sr)
-		changed = true
+	if h := ToHLC(src.GetRankClock()); keep(h, clock, physNow) {
+		o.Rank, o.RankClock = src.GetRank(), h
 	}
-	if !changed && d.GetAddedAt() == nil && d.GetRemovedAt() == nil {
-		*dst = nil
+	e := metaOf(*dst)
+	if !e.Merge(o, key) {
+		return false
 	}
-	return changed
+	*dst = pbMeta(e)
+	return true
+}
+
+// compareInstall orders two install records of the same stamp by what they
+// hold, field by field.
+func compareInstall(a, b *protocol.PluginInstallSyncEntry) int {
+	return cmp.Or(
+		compareBool(a.GetInstalled(), b.GetInstalled()),
+		strings.Compare(a.GetRegistry(), b.GetRegistry()),
+		strings.Compare(a.GetKey(), b.GetKey()),
+		strings.Compare(a.GetVersion(), b.GetVersion()),
+	)
 }
 
 func mergeInstallEntry(dst **protocol.PluginInstallSyncEntry, src *protocol.PluginInstallSyncEntry, key string, clock *crdt.Clock, physNow int64) bool {
@@ -104,11 +149,7 @@ func mergeInstallEntry(dst **protocol.PluginInstallSyncEntry, src *protocol.Plug
 		return false
 	}
 	sh := ToHLC(src.GetClock())
-	if !takeClock(sh, clock, physNow) {
-		return false
-	}
-	dh := ToHLC((*dst).GetClock())
-	if !sh.After(dh, key) {
+	if !keep(sh, clock, physNow) || !wins(sh, ToHLC((*dst).GetClock()), key, func() int { return compareInstall(src, *dst) }) {
 		return false
 	}
 	*dst = &protocol.PluginInstallSyncEntry{
@@ -121,21 +162,81 @@ func mergeInstallEntry(dst **protocol.PluginInstallSyncEntry, src *protocol.Plug
 	return true
 }
 
-// ElementLive reports whether an ElementMeta set member is currently present.
+// ElementLive reports whether an ElementMeta set member is currently present:
+// added, and not removed since. An add and a removal of the same stamp leave
+// it in. key is the element's, as merging orders its stamps by.
 func ElementLive(m *protocol.ElementMeta, key string) bool {
-	if m == nil {
+	return metaOf(m).Active(key)
+}
+
+// Stamp walks, healing, anchoring and compaction --------------------------------
+
+// visit yields each of hs that is not nil, and reports whether to go on.
+func visit(yield func(*protocol.HLC) bool, hs ...*protocol.HLC) bool {
+	for _, h := range hs {
+		if h != nil && !yield(h) {
+			return false
+		}
+	}
+	return true
+}
+
+// heal re-stamps the stamps yields, as crdt.Heal does.
+func heal(stamps iter.Seq[*protocol.HLC], clock *crdt.Clock, physNow int64) bool {
+	if clock == nil {
 		return false
 	}
-	add := ToHLC(m.GetAddedAt())
-	if add.IsZero() {
-		return false
+	return crdt.Heal(stamps, ToHLC, setStamp, clock, physNow)
+}
+
+// setStamp writes h's time and count to the stamp at; its node stays.
+func setStamp(at *protocol.HLC, h crdt.HLC) { at.WallTime, at.Logical = h.WallTime, h.Logical }
+
+// observe takes every stamp yields into clock.
+func observe(stamps iter.Seq[*protocol.HLC], clock *crdt.Clock, physNow int64) {
+	if clock == nil {
+		return
 	}
-	rem := ToHLC(m.GetRemovedAt())
-	if rem.IsZero() {
-		return true
+	for h := range stamps {
+		clock.Observe(ToHLC(h), physNow)
 	}
-	// Add-wins bias on equal clock, otherwise strictly newer clock wins.
-	return crdt.Compare(add, rem, key) >= 0
+}
+
+// anchored reports whether a stamp yields anchors node's clock (crdt.Anchors).
+func anchored(stamps iter.Seq[*protocol.HLC], node string) bool {
+	for h := range stamps {
+		if crdt.Anchors(ToHLC(h), node) {
+			return true
+		}
+	}
+	return false
+}
+
+// expiredTombstone reports whether a register stamped h, gone when deleted
+// is true, is a tombstone older than crdt.TombstoneRetention at physNow.
+func expiredTombstone(deleted bool, h *protocol.HLC, physNow int64) bool {
+	return deleted && crdt.Expired(ToHLC(h), physNow)
+}
+
+// allExpired reports whether each of hs that is not nil has expired.
+func allExpired(physNow int64, hs ...*protocol.HLC) bool {
+	for _, h := range hs {
+		if h != nil && !crdt.Expired(ToHLC(h), physNow) {
+			return false
+		}
+	}
+	return true
+}
+
+// compactBytes drops the expired tombstones of a map of byte registers.
+func compactBytes(m map[string]*protocol.BytesReg, physNow int64) (changed bool) {
+	for k, r := range m {
+		if expiredTombstone(r.GetDeleted(), r.GetClock(), physNow) {
+			delete(m, k)
+			changed = true
+		}
+	}
+	return changed
 }
 
 // PluginConfigSyncState CRDT --------------------------------------------------
@@ -166,59 +267,78 @@ func DigestPluginConfig(st *protocol.PluginConfigSyncState) []byte {
 	return sum[:]
 }
 
-// ObservePluginConfig advances clock with every non-quarantined stamp in st.
-func ObservePluginConfig(st *protocol.PluginConfigSyncState, clock *crdt.Clock, physNow int64) {
-	if st == nil || clock == nil {
-		return
-	}
-	for _, m := range st.GetRegistries() {
-		takeClock(ToHLC(m.GetAddedAt()), clock, physNow)
-		takeClock(ToHLC(m.GetRemovedAt()), clock, physNow)
-	}
-	takeClock(ToHLC(st.GetNoDefaultRegistry().GetClock()), clock, physNow)
-	for _, e := range st.GetInstalls() {
-		takeClock(ToHLC(e.GetClock()), clock, physNow)
-	}
-	for _, b := range st.GetDisabled() {
-		takeClock(ToHLC(b.GetClock()), clock, physNow)
-	}
-	for _, r := range st.GetSettings() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
+// pluginConfigStamps yields every stamp st holds.
+func pluginConfigStamps(st *protocol.PluginConfigSyncState) iter.Seq[*protocol.HLC] {
+	return func(yield func(*protocol.HLC) bool) {
+		for _, m := range st.GetRegistries() {
+			if !visit(yield, m.GetAddedAt(), m.GetRemovedAt(), m.GetRankClock()) {
+				return
+			}
+		}
+		if !visit(yield, st.GetNoDefaultRegistry().GetClock()) {
+			return
+		}
+		for _, e := range st.GetInstalls() {
+			if !visit(yield, e.GetClock()) {
+				return
+			}
+		}
+		for _, b := range st.GetDisabled() {
+			if !visit(yield, b.GetClock()) {
+				return
+			}
+		}
+		for _, r := range st.GetSettings() {
+			if !visit(yield, r.GetClock()) {
+				return
+			}
+		}
 	}
 }
 
-// HealPluginConfig re-stamps any entries authored by clock.NodeID() that were
-// stamped ahead of physNow + MaxClockDrift (clock jump recovery).
+// ObservePluginConfig advances clock with every non-quarantined stamp in st.
+func ObservePluginConfig(st *protocol.PluginConfigSyncState, clock *crdt.Clock, physNow int64) {
+	observe(pluginConfigStamps(st), clock, physNow)
+}
+
+// HealPluginConfig re-stamps, in place, the entries clock's own node stamped
+// further ahead of physNow than crdt.MaxClockDrift (clock jump recovery), in
+// the order their stamps had among themselves and after every other stamp
+// of st, so that no comparison within st changes: a registry removed and
+// added again stays added. See crdt.Heal.
 func HealPluginConfig(st *protocol.PluginConfigSyncState, clock *crdt.Clock, physNow int64) bool {
-	if st == nil || clock == nil {
+	return heal(pluginConfigStamps(st), clock, physNow)
+}
+
+// AnchoredPluginConfig reports whether the clock of node, keeping st, is to
+// time its stamps: whether st holds a timed stamp or one of another node.
+// A node that has never merged a peer's state counts its stamps, so that the
+// defaults it stamps on its own lose to the mesh's settings once it joins.
+func AnchoredPluginConfig(st *protocol.PluginConfigSyncState, node string) bool {
+	return anchored(pluginConfigStamps(st), node)
+}
+
+// CompactPluginConfig drops from st, in place, the tombstones older than
+// crdt.TombstoneRetention at physNow: registries removed, plugins
+// uninstalled and settings unset. Nothing live, counted or quarantined is
+// dropped. It reports whether it dropped any.
+func CompactPluginConfig(st *protocol.PluginConfigSyncState, physNow int64) (changed bool) {
+	if st == nil {
 		return false
 	}
-	self := clock.NodeID()
-	changed := false
-	heal := func(p **protocol.HLC) {
-		h := ToHLC(*p)
-		if h.NodeID == self && crdt.Quarantined(h, physNow) {
-			*p = FromHLC(clock.Now(physNow))
+	for url, m := range st.GetRegistries() {
+		if !ElementLive(m, registryKey(url)) && allExpired(physNow, m.GetAddedAt(), m.GetRemovedAt(), m.GetRankClock()) {
+			delete(st.Registries, url)
 			changed = true
 		}
 	}
-	for _, m := range st.GetRegistries() {
-		heal(&m.AddedAt)
-		heal(&m.RemovedAt)
+	for id, e := range st.GetInstalls() {
+		if expiredTombstone(!e.GetInstalled(), e.GetClock(), physNow) {
+			delete(st.Installs, id)
+			changed = true
+		}
 	}
-	if r := st.GetNoDefaultRegistry(); r != nil {
-		heal(&r.Clock)
-	}
-	for _, e := range st.GetInstalls() {
-		heal(&e.Clock)
-	}
-	for _, b := range st.GetDisabled() {
-		heal(&b.Clock)
-	}
-	for _, r := range st.GetSettings() {
-		heal(&r.Clock)
-	}
-	return changed
+	return compactBytes(st.GetSettings(), physNow) || changed
 }
 
 // MergePluginConfig merges src into dst field by field and returns whether dst
@@ -239,7 +359,7 @@ func MergePluginConfig(dst, src *protocol.PluginConfigSyncState, clock *crdt.Clo
 			dst.Registries = map[string]*protocol.ElementMeta{}
 		}
 		cur := dst.Registries[url]
-		if mergeElementMeta(&cur, sm, "plugin:reg:"+url, clock, physNow) {
+		if mergeElementMeta(&cur, sm, registryKey(url), clock, physNow) {
 			dst.Registries[url] = cur
 			changed = true
 		}
@@ -290,13 +410,16 @@ func MergePluginConfig(dst, src *protocol.PluginConfigSyncState, clock *crdt.Clo
 func LiveRegistries(st *protocol.PluginConfigSyncState) []string {
 	var out []string
 	for url, m := range st.GetRegistries() {
-		if ElementLive(m, "plugin:reg:"+url) {
+		if ElementLive(m, registryKey(url)) {
 			out = append(out, url)
 		}
 	}
 	slices.Sort(out)
 	return out
 }
+
+// registryKey is the key a custom registry's set element is ordered by.
+func registryKey(url string) string { return "plugin:reg:" + url }
 
 // SettingSyncKey formats the CRDT map key for one non-secret plugin setting.
 func SettingSyncKey(pluginID, scopeKey, settingKey string) string {
@@ -339,51 +462,47 @@ func DigestAgentConfig(st *protocol.AgentSyncState) []byte {
 	return sum[:]
 }
 
-// ObserveAgentConfig advances clock with every non-quarantined stamp in st.
-func ObserveAgentConfig(st *protocol.AgentSyncState, clock *crdt.Clock, physNow int64) {
-	if st == nil || clock == nil {
-		return
-	}
-	for _, r := range st.GetAgents() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
-	}
-	for _, r := range st.GetContextServers() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
-	}
-	for _, r := range st.GetSkills() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
-	}
-	for _, r := range st.GetMetaPrompts() {
-		takeClock(ToHLC(r.GetClock()), clock, physNow)
+// agentConfigStamps yields every stamp st holds.
+func agentConfigStamps(st *protocol.AgentSyncState) iter.Seq[*protocol.HLC] {
+	return func(yield func(*protocol.HLC) bool) {
+		for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts()} {
+			for _, r := range m {
+				if !visit(yield, r.GetClock()) {
+					return
+				}
+			}
+		}
 	}
 }
 
-// HealAgentConfig re-stamps any entries authored by clock.NodeID() that were
-// stamped ahead of physNow + MaxClockDrift.
+// ObserveAgentConfig advances clock with every non-quarantined stamp in st.
+func ObserveAgentConfig(st *protocol.AgentSyncState, clock *crdt.Clock, physNow int64) {
+	observe(agentConfigStamps(st), clock, physNow)
+}
+
+// HealAgentConfig re-stamps, in place, the entries clock's own node stamped
+// further ahead of physNow than crdt.MaxClockDrift, in the order their
+// stamps had among themselves and after every other stamp of st. See
+// crdt.Heal.
 func HealAgentConfig(st *protocol.AgentSyncState, clock *crdt.Clock, physNow int64) bool {
-	if st == nil || clock == nil {
+	return heal(agentConfigStamps(st), clock, physNow)
+}
+
+// AnchoredAgentConfig reports whether the clock of node, keeping st, is to
+// time its stamps, as AnchoredPluginConfig does.
+func AnchoredAgentConfig(st *protocol.AgentSyncState, node string) bool {
+	return anchored(agentConfigStamps(st), node)
+}
+
+// CompactAgentConfig drops from st, in place, the deletions of agents,
+// context servers, skill overrides and meta prompts older than
+// crdt.TombstoneRetention at physNow, and reports whether it dropped any.
+func CompactAgentConfig(st *protocol.AgentSyncState, physNow int64) (changed bool) {
+	if st == nil {
 		return false
 	}
-	self := clock.NodeID()
-	changed := false
-	heal := func(p **protocol.HLC) {
-		h := ToHLC(*p)
-		if h.NodeID == self && crdt.Quarantined(h, physNow) {
-			*p = FromHLC(clock.Now(physNow))
-			changed = true
-		}
-	}
-	for _, r := range st.GetAgents() {
-		heal(&r.Clock)
-	}
-	for _, r := range st.GetContextServers() {
-		heal(&r.Clock)
-	}
-	for _, r := range st.GetSkills() {
-		heal(&r.Clock)
-	}
-	for _, r := range st.GetMetaPrompts() {
-		heal(&r.Clock)
+	for _, m := range []map[string]*protocol.BytesReg{st.GetAgents(), st.GetContextServers(), st.GetSkills(), st.GetMetaPrompts()} {
+		changed = compactBytes(m, physNow) || changed
 	}
 	return changed
 }
