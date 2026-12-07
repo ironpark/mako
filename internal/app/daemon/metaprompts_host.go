@@ -822,6 +822,11 @@ func (h *daemonMetaPromptHost) Tool(ctx context.Context, name string, args map[s
 	if match == nil {
 		return nil, fmt.Errorf("unknown plugin tool %q", name)
 	}
+	if h.sessionID != "" {
+		if allow := h.d.sessionPluginAllowByID(h.sessionID); !allow(match.PluginID, match.ID) {
+			return nil, fmt.Errorf("plugin tool %s:%s is not enabled for session %s", match.PluginID, match.ID, h.sessionID)
+		}
+	}
 	rawArgs := []byte("{}")
 	if len(args) > 0 {
 		var err error

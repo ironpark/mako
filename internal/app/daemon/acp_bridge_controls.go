@@ -480,7 +480,13 @@ func (b *acpBridge) setMode(ctx context.Context, mode string) error {
 	b.cfgMu.RUnlock()
 
 	if modeOpt.configID != "" {
-		return b.sendSetConfigOption(ctx, modeOpt.configID, mode)
+		if err := b.sendSetConfigOption(ctx, modeOpt.configID, mode); err != nil {
+			return err
+		}
+		b.cfgMu.Lock()
+		b.userMode = mode
+		b.cfgMu.Unlock()
+		return nil
 	}
 	if b.agent.V1 != nil && hasLegacy {
 		if _, err := b.agent.V1.SetSessionMode(ctx, &acp1.SetSessionModeRequest{
@@ -491,6 +497,7 @@ func (b *acpBridge) setMode(ctx context.Context, mode string) error {
 		}
 		b.cfgMu.Lock()
 		b.currentMode = mode
+		b.userMode = mode
 		b.cfgMu.Unlock()
 		b.syncSessionControls()
 		return nil

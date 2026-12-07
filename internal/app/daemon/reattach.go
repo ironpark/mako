@@ -658,7 +658,7 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 			return false
 		}
 		st, err := os.Lstat(filepath.Dir(path))
-		return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700
+		return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700 && dirOwnedByCurrentUser(st)
 	}
 	if path == filepath.Join(os.TempDir(), "mako-sandbox-"+id, "codex.sock") {
 		return true
@@ -669,7 +669,7 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 		return false
 	}
 	st, err := os.Lstat(dir)
-	return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700
+	return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700 && dirOwnedByCurrentUser(st)
 }
 
 func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID, tier string) (*codexRestartOutcome, error) {

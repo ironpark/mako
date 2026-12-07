@@ -41,7 +41,33 @@ const (
 	claimGrace           = 30 * time.Second
 	deviceListTimeout    = 5 * time.Second
 	defaultADBServerPort = 5037
+	adbLeasePortMin      = 25038
+	adbLeasePortMax      = 25069
 )
+
+// reservedADBLeasePorts returns the fixed loopback port range reserved for
+// borrowed-ADB lease listeners so workspace sandboxes deny them proactively
+// even before any device is borrowed.
+func reservedADBLeasePorts() []int {
+	ports := make([]int, 0, adbLeasePortMax-adbLeasePortMin+1)
+	for p := adbLeasePortMin; p <= adbLeasePortMax; p++ {
+		ports = append(ports, p)
+	}
+	return ports
+}
+
+// listenADBLeaseLoopback binds a loopback TCP listener inside the reserved
+// [adbLeasePortMin, adbLeasePortMax] range, falling back to an ephemeral
+// loopback port only if all 32 reserved ports are already occupied.
+func listenADBLeaseLoopback() (net.Listener, error) {
+	for port := adbLeasePortMin; port <= adbLeasePortMax; port++ {
+		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
+		if err == nil {
+			return ln, nil
+		}
+	}
+	return net.Listen("tcp", "127.0.0.1:0")
+}
 
 // adbServerPorts returns the local ADB server TCP port(s) that sandboxes must
 // not reach (always 5037, ANDROID_ADB_SERVER_PORT if set, plus any custom
@@ -757,7 +783,12 @@ func (d *Daemon) borrow(ctx context.Context, r *protocol.Borrow, session string)
 	if err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	var ln net.Listener
+	if kind == protocol.DeviceADB {
+		ln, err = listenADBLeaseLoopback()
+	} else {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
 	if err != nil {
 		undo()
 		return nil, err

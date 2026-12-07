@@ -11,40 +11,13 @@ import (
 	"strings"
 	"text/tabwriter"
 
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 )
 
 func pluginEnvFilter() func(pluginID, toolID string) bool {
-	raw, ok := os.LookupEnv("AGENT_MAKO_PLUGINS")
-	if !ok {
-		raw, ok = os.LookupEnv("MAKO_PLUGINS")
-	}
-	if !ok {
-		return func(string, string) bool { return true }
-	}
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return func(string, string) bool { return true }
-	}
-	if strings.EqualFold(trimmed, "none") || trimmed == "-" {
-		return func(string, string) bool { return false }
-	}
-	allowedPlugins := map[string]bool{}
-	allowedTools := map[string]bool{}
-	for entry := range strings.SplitSeq(trimmed, ",") {
-		e := strings.TrimSpace(entry)
-		if e == "" {
-			continue
-		}
-		if strings.Contains(e, ":") {
-			allowedTools[e] = true
-		} else {
-			allowedPlugins[e] = true
-		}
-	}
-	return func(pluginID, toolID string) bool {
-		return allowedPlugins[pluginID] || allowedTools[pluginID+":"+toolID]
-	}
+	allow, _ := makoenv.LookupPluginAllowFilter(os.LookupEnv)
+	return allow
 }
 
 func filterToolsByEnv(tools []agentcli.ContributedTool, allow func(pluginID, toolID string) bool) []agentcli.ContributedTool {

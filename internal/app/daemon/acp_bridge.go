@@ -271,6 +271,7 @@ type acpBridge struct {
 	cfgMu           sync.RWMutex
 	legacyModes     []string
 	currentMode     string
+	userMode        string // user-selected mode (launch.Permission or explicit setMode); never overwritten by agent updates
 	modeOpt         acpConfigChoice
 	modelOpt        acpConfigChoice
 	effortOpt       acpConfigChoice
@@ -533,6 +534,7 @@ func (d *Daemon) newACPBridge(sess *session.Session, sessionID, agentName, profi
 		cancel:         bridgeCancel,
 		procExited:     make(chan struct{}),
 		sess:           sess,
+		userMode:       strings.TrimSpace(launch.Permission),
 		tools:          map[string]*acpToolState{},
 		v2Terms:        map[string]*strings.Builder{},
 		v2TermCodes:    map[string]*int32{},

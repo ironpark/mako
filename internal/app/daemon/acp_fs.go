@@ -427,11 +427,8 @@ func openConfinedDir(root *os.Root, dirRel string, create bool) (*os.Root, error
 	return cur, nil
 }
 
-func (b *acpBridge) isReadOnlyMode() bool {
-	b.cfgMu.RLock()
-	cur := cmp.Or(b.modeOpt.current, b.currentMode, b.launch.Permission)
-	b.cfgMu.RUnlock()
-	switch strings.ToLower(strings.TrimSpace(cur)) {
+func isReadOnlyModeID(mode string) bool {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "plan", "read-only", "readonly", "read_only":
 		return true
 	default:
@@ -439,8 +436,173 @@ func (b *acpBridge) isReadOnlyMode() bool {
 	}
 }
 
+func (b *acpBridge) isReadOnlyMode() bool {
+	b.cfgMu.RLock()
+	userMode := cmp.Or(b.userMode, b.launch.Permission)
+	optMode := b.modeOpt.current
+	curMode := b.currentMode
+	b.cfgMu.RUnlock()
+	return isReadOnlyModeID(userMode) || isReadOnlyModeID(optMode) || isReadOnlyModeID(curMode)
+}
+
+type acpShellGrant struct {
+	Argv []string    `json:"argv,omitempty"`
+	Cmd  string      `json:"cmd,omitempty"`
+	Cwd  string      `json:"cwd"`
+	Env  [][2]string `json:"env,omitempty"`
+}
+
+func marshalShellGrant(g acpShellGrant) string {
+	raw, err := json.Marshal(g)
+	if err != nil {
+		return ""
+	}
+	return string(raw)
+}
+
+func firstMapString(m map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if v, ok := m[k].(string); ok {
+			if s := strings.TrimSpace(v); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func anyStringSlice(v any) ([]string, bool) {
+	switch xs := v.(type) {
+	case []string:
+		return slices.Clone(xs), true
+	case []any:
+		out := make([]string, 0, len(xs))
+		for _, item := range xs {
+			s, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	default:
+		return nil, false
+	}
+}
+
+func sortEnvMap(m map[string]string) [][2]string {
+	if len(m) == 0 {
+		return nil
+	}
+	keys := slices.Sorted(maps.Keys(m))
+	out := make([][2]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, [2]string{k, m[k]})
+	}
+	return out
+}
+
+func extractSortedEnvPairs(v any) ([][2]string, bool) {
+	if v == nil {
+		return nil, true
+	}
+	switch ev := v.(type) {
+	case map[string]string:
+		return sortEnvMap(ev), true
+	case map[string]any:
+		m := make(map[string]string, len(ev))
+		for k, val := range ev {
+			s, ok := val.(string)
+			if !ok {
+				return nil, false
+			}
+			m[k] = s
+		}
+		return sortEnvMap(m), true
+	case []acp1.EnvVariable:
+		m := make(map[string]string, len(ev))
+		for _, kv := range ev {
+			m[kv.Name] = kv.Value
+		}
+		return sortEnvMap(m), true
+	case []any:
+		m := make(map[string]string, len(ev))
+		for _, item := range ev {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			name, okName := obj["name"].(string)
+			val, okVal := obj["value"].(string)
+			if !okName || !okVal {
+				return nil, false
+			}
+			m[name] = val
+		}
+		return sortEnvMap(m), true
+	default:
+		return nil, false
+	}
+}
+
+func extractShellGrantKey(fields, canon map[string]any, defaultCwd string) string {
+	cwd := firstMapString(fields, "cwd")
+	if cwd == "" {
+		cwd = firstMapString(canon, "cwd")
+	}
+	if cwd == "" {
+		cwd = defaultCwd
+	} else if !filepath.IsAbs(cwd) && defaultCwd != "" {
+		cwd = filepath.Join(defaultCwd, cwd)
+	}
+	if cwd != "" {
+		cwd = resolveACPPath(filepath.Clean(cwd))
+	}
+
+	rawEnv, hasEnv := fields["env"]
+	if !hasEnv || rawEnv == nil {
+		rawEnv, hasEnv = canon["env"]
+	}
+	var sortedEnv [][2]string
+	if hasEnv && rawEnv != nil {
+		var ok bool
+		sortedEnv, ok = extractSortedEnvPairs(rawEnv)
+		if !ok {
+			return ""
+		}
+	}
+
+	if rawArgv, ok := fields["argv"]; ok && rawArgv != nil {
+		if argv, ok := anyStringSlice(rawArgv); ok && len(argv) > 0 {
+			return marshalShellGrant(acpShellGrant{Argv: argv, Cwd: cwd, Env: sortedEnv})
+		}
+	}
+	if rawArgs, hasArgs := fields["args"]; hasArgs {
+		if prog := firstMapString(fields, "command", "program", "executable"); prog != "" {
+			if rawArgs == nil {
+				return marshalShellGrant(acpShellGrant{Argv: []string{prog}, Cwd: cwd, Env: sortedEnv})
+			}
+			if args, ok := anyStringSlice(rawArgs); ok {
+				return marshalShellGrant(acpShellGrant{Argv: append([]string{prog}, args...), Cwd: cwd, Env: sortedEnv})
+			}
+		}
+	}
+	cmd := firstMapString(canon, "command")
+	if cmd == "" {
+		cmd = firstMapString(fields, "command")
+	}
+	if cmd == "" {
+		return ""
+	}
+	return marshalShellGrant(acpShellGrant{Cmd: cmd, Cwd: cwd, Env: sortedEnv})
+}
+
 func (b *acpBridge) recordPermGrant(kind string, canon map[string]any) {
-	if len(canon) == 0 {
+	b.recordPermGrantWithFields(kind, canon, canon)
+}
+
+func (b *acpBridge) recordPermGrantWithFields(kind string, fields, canon map[string]any) {
+	if len(canon) == 0 && len(fields) == 0 {
 		return
 	}
 	var grantKind, target string
@@ -460,13 +622,11 @@ func (b *acpBridge) recordPermGrant(kind string, canon map[string]any) {
 		grantKind = protocol.ToolWrite
 		target = resolveACPPath(filepath.Clean(rawPath))
 	case protocol.ToolShell:
-		cmd, _ := canon["command"].(string)
-		cmd = strings.TrimSpace(cmd)
-		if cmd == "" {
+		target = extractShellGrantKey(fields, canon, b.project)
+		if target == "" {
 			return
 		}
 		grantKind = protocol.ToolShell
-		target = cmd
 	default:
 		return
 	}
@@ -846,15 +1006,49 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 		cwd = resolvedCwd
 	}
 
+	sortedEnv, err := validateTerminalEnv(params.Env)
+	if err != nil {
+		return nil, acpgo.InvalidParams(err.Error())
+	}
+
 	rawArgv := append([]string{params.Command}, params.Args...)
 	cmdLine := agentspec.CommandLine(rawArgv)
+	policyCmdLine := formatEnvPrefixedCommand(cmdLine, sortedEnv)
 	_, normCanon := acp.NormalizeTool("execute", "", map[string]any{
 		"command": params.Command,
 		"args":    params.Args,
 	}, nil)
 	normCmd, _ := normCanon["command"].(string)
-	canon := map[string]any{"command": cmdLine, "cwd": cwd}
-	if err := b.authorizeV1Tool(ctx, "terminal/create", protocol.ToolShell, cmdLine, canon, true, cmdLine, normCmd); err != nil {
+
+	argsCopy := slices.Clone(params.Args)
+	if argsCopy == nil {
+		argsCopy = []string{}
+	}
+	canon := map[string]any{
+		"command": policyCmdLine,
+		"args":    argsCopy,
+		"cwd":     cwd,
+	}
+	if len(sortedEnv) > 0 {
+		envMap := make(map[string]string, len(sortedEnv))
+		for _, kv := range sortedEnv {
+			envMap[kv[0]] = kv[1]
+		}
+		canon["env"] = envMap
+	}
+	detail := policyCmdLine
+	resolvedCwd := resolveACPPath(filepath.Clean(cwd))
+	if cwd != "" && resolvedCwd != resolveACPPath(filepath.Clean(b.project)) {
+		detail = fmt.Sprintf("%s (cwd: %s)", detail, cwd)
+	}
+	grantTargets := []string{
+		marshalShellGrant(acpShellGrant{Argv: rawArgv, Cwd: resolvedCwd, Env: sortedEnv}),
+		marshalShellGrant(acpShellGrant{Cmd: cmdLine, Cwd: resolvedCwd, Env: sortedEnv}),
+	}
+	if normCmd != "" && normCmd != cmdLine {
+		grantTargets = append(grantTargets, marshalShellGrant(acpShellGrant{Cmd: normCmd, Cwd: resolvedCwd, Env: sortedEnv}))
+	}
+	if err := b.authorizeV1Tool(ctx, "terminal/create", protocol.ToolShell, detail, canon, true, grantTargets...); err != nil {
 		return nil, err
 	}
 
@@ -871,14 +1065,8 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 	if env == nil {
 		env = map[string]string{}
 	}
-	for _, kv := range params.Env {
-		if kv.Name == "" || strings.ContainsAny(kv.Name, "=\x00") {
-			continue
-		}
-		if b.box != nil && isProtectedSandboxEnv(kv.Name) {
-			continue
-		}
-		env[kv.Name] = kv.Value
+	for _, kv := range sortedEnv {
+		env[kv[0]] = kv[1]
 	}
 
 	// Atomically reserve a terminal slot before starting the subprocess so
@@ -976,14 +1164,97 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 	return &acp1.CreateTerminalResponse{TerminalID: termID}, nil
 }
 
-func isProtectedSandboxEnv(name string) bool {
+func isValidTerminalEnvName(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		isLetter := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 {
+			if !isLetter {
+				return false
+			}
+		} else if !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+var deniedTerminalEnvPrefixes = []string{
+	"LD_",
+	"DYLD_",
+	"GIT_CONFIG",
+	"GIT_SSH",
+	"PYTHON",
+	"PERL",
+	"RUBY",
+	"NPM_CONFIG_",
+	"MAKO_",
+	"AGENT_MAKO_",
+}
+
+// isDeniedTerminalEnv reports whether name is a dangerous execution, loader,
+// interpreter, hook, path, or sandbox-protected environment variable that
+// terminal/create must refuse unconditionally.
+func isDeniedTerminalEnv(name string) bool {
 	upper := strings.ToUpper(name)
+	for _, prefix := range deniedTerminalEnvPrefixes {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
 	switch upper {
-	case "TMPDIR", "TMPPREFIX", "CLAUDE_CODE_TMPDIR", "SSH_AUTH_SOCK", "HOME",
-		"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "GOCACHE":
+	case "BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "PS4", "IFS", "CDPATH", "GLOBIGNORE", "PROMPT_COMMAND",
+		"NODE_OPTIONS", "NODE_PATH",
+		"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+		"GIT_EXEC_PATH", "GIT_EXTERNAL_DIFF", "GIT_ASKPASS", "GIT_TEMPLATE_DIR", "GIT_DIR", "GIT_WORK_TREE",
+		"SSH_ASKPASS", "SSH_AUTH_SOCK", "SUDO_ASKPASS",
+		"PATH", "HOME", "USERPROFILE", "TMPDIR", "TMP", "TEMP", "SHELL", "COMSPEC", "PATHEXT",
+		"TMPPREFIX", "CLAUDE_CODE_TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME", "GOCACHE":
 		return true
 	}
-	return strings.HasPrefix(upper, "MAKO_") || strings.HasPrefix(upper, "AGENT_MAKO_")
+	return false
+}
+
+func validateTerminalEnv(vars []acp1.EnvVariable) ([][2]string, error) {
+	if len(vars) == 0 {
+		return nil, nil
+	}
+	dedup := make(map[string]string, len(vars))
+	for _, kv := range vars {
+		if !isValidTerminalEnvName(kv.Name) {
+			return nil, fmt.Errorf("acp terminal: refusing invalid env variable name %q", kv.Name)
+		}
+		if strings.ContainsRune(kv.Value, '\x00') {
+			return nil, fmt.Errorf("acp terminal: refusing NUL byte in env variable %q", kv.Name)
+		}
+		if isDeniedTerminalEnv(kv.Name) {
+			return nil, fmt.Errorf("acp terminal: refusing dangerous env override %q", kv.Name)
+		}
+		dedup[kv.Name] = kv.Value
+	}
+	return sortEnvMap(dedup), nil
+}
+
+func formatEnvPrefixedCommand(cmdLine string, sortedEnv [][2]string) string {
+	if len(sortedEnv) == 0 {
+		return cmdLine
+	}
+	parts := make([]string, 0, len(sortedEnv)+1)
+	for _, kv := range sortedEnv {
+		val := kv[1]
+		if strings.ContainsRune(val, '\r') {
+			val = "'" + strings.ReplaceAll(val, "'", `'\''`) + "'"
+		} else {
+			val = agentspec.JoinArgs([]string{val})
+		}
+		parts = append(parts, kv[0]+"="+val)
+	}
+	parts = append(parts, cmdLine)
+	return strings.Join(parts, " ")
 }
 
 func lostACPTerminal(id acp1.TerminalID) error {

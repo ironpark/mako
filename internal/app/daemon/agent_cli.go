@@ -19,6 +19,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/plugin"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -52,38 +53,37 @@ func writeAgentSecretTool(dir, program, socket string) error {
 	return fsutil.WriteMode(filepath.Join(dir, "mako-secret"), []byte(script), 0o700)
 }
 
-// parsePluginAllowFilter parses an AGENT_MAKO_PLUGINS / MAKO_PLUGINS spec
-// into a server-side allow predicate matching helper.pluginEnvFilter:
-//   - unset or blank: allow all
-//   - "none" or "-": deny all
-//   - comma-separated "pluginID" or "pluginID:toolID" entries: allow listed only
-func parsePluginAllowFilter(raw string, set bool) func(pluginID, toolID string) bool {
-	if !set {
-		return func(string, string) bool { return true }
+// sessionPluginAllowByID returns the server-side plugin/tool allowlist
+// predicate for sessionID, enforcing AGENT_MAKO_PLUGINS / MAKO_PLUGINS
+// configured on the live peer, saved session request, agent/profile config, or
+// daemon environment.
+func (d *Daemon) sessionPluginAllowByID(sessionID string) func(pluginID, toolID string) bool {
+	if spec, ok := d.projectAgents.pluginAllowSpecByID(sessionID); ok {
+		return makoenv.ParsePluginAllowFilter(spec, true)
 	}
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return func(string, string) bool { return true }
-	}
-	if strings.EqualFold(trimmed, "none") || trimmed == "-" {
-		return func(string, string) bool { return false }
-	}
-	allowedPlugins := map[string]bool{}
-	allowedTools := map[string]bool{}
-	for entry := range strings.SplitSeq(trimmed, ",") {
-		e := strings.TrimSpace(entry)
-		if e == "" {
-			continue
+	if sessionID != "" {
+		if saved, ok := d.savedSession(sessionID); ok {
+			if spec, found := pluginAllowSpecFromEnv(saved.Request.GetEnv()); found {
+				return makoenv.ParsePluginAllowFilter(spec, true)
+			}
+			agentName := saved.Info.GetAgent()
+			profileName := saved.Info.GetProfile()
+			if a, ok := agentspec.Lookup(agentName, d.agents()); ok {
+				if profileName != "" {
+					if p, ok := a.Profile(profileName); ok {
+						if spec, found := pluginAllowSpecFromEnv(p.Env); found {
+							return makoenv.ParsePluginAllowFilter(spec, true)
+						}
+					}
+				}
+				if spec, found := pluginAllowSpecFromEnv(a.Env); found {
+					return makoenv.ParsePluginAllowFilter(spec, true)
+				}
+			}
 		}
-		if strings.Contains(e, ":") {
-			allowedTools[e] = true
-		} else {
-			allowedPlugins[e] = true
-		}
 	}
-	return func(pluginID, toolID string) bool {
-		return allowedPlugins[pluginID] || allowedTools[pluginID+":"+toolID]
-	}
+	allow, _ := makoenv.LookupPluginAllowFilter(os.LookupEnv)
+	return allow
 }
 
 // sessionPluginAllow returns the server-side plugin/tool allowlist predicate
@@ -93,36 +93,13 @@ func parsePluginAllowFilter(raw string, set bool) func(pluginID, toolID string) 
 // agent-cli.sock.
 func (d *Daemon) sessionPluginAllow(peer *agentPeer) func(pluginID, toolID string) bool {
 	if spec, ok := d.projectAgents.pluginAllowSpec(peer); ok {
-		return parsePluginAllowFilter(spec, true)
+		return makoenv.ParsePluginAllowFilter(spec, true)
 	}
 	if peer != nil {
-		if saved, ok := d.savedSession(peer.id); ok {
-			if spec, found := pluginAllowSpecFromEnv(saved.Request.GetEnv()); found {
-				return parsePluginAllowFilter(spec, true)
-			}
-			agentName := saved.Info.GetAgent()
-			profileName := saved.Info.GetProfile()
-			if a, ok := agentspec.Lookup(agentName, d.agents()); ok {
-				if profileName != "" {
-					if p, ok := a.Profile(profileName); ok {
-						if spec, found := pluginAllowSpecFromEnv(p.Env); found {
-							return parsePluginAllowFilter(spec, true)
-						}
-					}
-				}
-				if spec, found := pluginAllowSpecFromEnv(a.Env); found {
-					return parsePluginAllowFilter(spec, true)
-				}
-			}
-		}
+		return d.sessionPluginAllowByID(peer.id)
 	}
-	if raw, ok := os.LookupEnv("AGENT_MAKO_PLUGINS"); ok {
-		return parsePluginAllowFilter(raw, true)
-	}
-	if raw, ok := os.LookupEnv("MAKO_PLUGINS"); ok {
-		return parsePluginAllowFilter(raw, true)
-	}
-	return func(string, string) bool { return true }
+	allow, _ := makoenv.LookupPluginAllowFilter(os.LookupEnv)
+	return allow
 }
 
 // toolUsableInScope reports whether a contributed tool declaring scope can be

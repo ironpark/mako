@@ -46,6 +46,15 @@ func (b *acpBridge) resolvePermission(
 ) (selectedID string, cancelled bool) {
 	fields := agent.Fields(rawInput)
 	kind, canon := acp.NormalizeTool(acpKind, cmp.Or(title, toolName), fields, locations)
+	if kind == protocol.ToolShell {
+		if rawEnv, hasEnv := fields["env"]; hasEnv && rawEnv != nil {
+			if sortedEnv, ok := extractSortedEnvPairs(rawEnv); ok && len(sortedEnv) > 0 {
+				if cmd, _ := canon["command"].(string); cmd != "" {
+					canon["command"] = formatEnvPrefixedCommand(cmd, sortedEnv)
+				}
+			}
+		}
+	}
 	displayTool := cmp.Or(toolName, title, acpKind, "tool")
 	detail := acp.DetailForCall(kind, canon, cmp.Or(title, toolName), locations)
 
@@ -89,7 +98,6 @@ func (b *acpBridge) resolvePermission(
 		}
 		if dec.Action == policy.ActionAllow && !(isMutating && b.isReadOnlyMode()) {
 			if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
-				b.recordPermGrant(kind, canon)
 				return id, false
 			}
 		}
@@ -100,7 +108,6 @@ func (b *acpBridge) resolvePermission(
 	// mutating or shell operations.
 	if perr == nil && !dec.Matched && b.launch.Permission == agentspec.PermissionYOLO && !(isMutating && b.isReadOnlyMode()) {
 		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
-			b.recordPermGrant(kind, canon)
 			return id, false
 		}
 	}
@@ -143,7 +150,7 @@ func (b *acpBridge) resolvePermission(
 		for _, opt := range options {
 			if opt.id == ans.Option {
 				if opt.kind == "allow_once" || opt.kind == "allow_always" {
-					b.recordPermGrant(kind, canon)
+					b.recordPermGrantWithFields(kind, fields, canon)
 				}
 				return opt.id, false
 			}
@@ -151,11 +158,13 @@ func (b *acpBridge) resolvePermission(
 	}
 	if ans.Decision == protocol.DecisionAllow {
 		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
-			b.recordPermGrant(kind, canon)
+			b.recordPermGrantWithFields(kind, fields, canon)
 			return id, false
 		}
 		if len(options) > 0 {
-			b.recordPermGrant(kind, canon)
+			if options[0].kind == "allow_once" || options[0].kind == "allow_always" {
+				b.recordPermGrantWithFields(kind, fields, canon)
+			}
 			return options[0].id, false
 		}
 		return "", true

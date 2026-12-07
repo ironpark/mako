@@ -982,8 +982,8 @@ scope = "global"
 
 	// Ensure daemon/client process env has NO AGENT_MAKO_PLUGINS set so we prove
 	// enforcement happens strictly server-side from session state!
-	t.Setenv("AGENT_MAKO_PLUGINS", "")
-	t.Setenv("MAKO_PLUGINS", "")
+	unsetEnvForTest(t, "AGENT_MAKO_PLUGINS")
+	unsetEnvForTest(t, "MAKO_PLUGINS")
 
 	callCLI := func(sessID, tok string, req agentCLIRequest) agentCLIResponse {
 		t.Helper()
@@ -1056,12 +1056,668 @@ scope = "global"
 	if !okCall.OK || !strings.Contains(string(okCall.Output), `"allowed"`) {
 		t.Fatalf("AGENT_MAKO_PLUGINS=echo:combine allowed call failed: %+v", okCall)
 	}
-	deniedCall := callCLI(pOne.id, pOne.token, agentCLIRequest{
-		Op: "plugin_call", PluginID: "echo", ToolID: "secret_op", Args: json.RawMessage(`{}`),
-	})
-	if deniedCall.OK {
-		t.Fatalf("AGENT_MAKO_PLUGINS=echo:combine allowed disallowed tool secret_op: %+v", deniedCall)
+	// 3. Session with explicitly empty AGENT_MAKO_PLUGINS="": must deny all!
+	pEmpty, stopEmpty := makePeer("sess-empty", "")
+	t.Cleanup(stopEmpty)
+	d.projectAgents.setPluginAllow(pEmpty.id, "")
+	if resp := callCLI(pEmpty.id, pEmpty.token, agentCLIRequest{Op: "plugin_list"}); !resp.OK || len(resp.Tools) != 0 {
+		t.Fatalf("AGENT_MAKO_PLUGINS=\"\" plugin_list leaked tools: %+v", resp)
 	}
+	if resp := callCLI(pEmpty.id, pEmpty.token, agentCLIRequest{
+		Op: "plugin_call", PluginID: "echo", ToolID: "combine", Args: json.RawMessage(`{"title":"empty"}`),
+	}); resp.OK {
+		t.Fatalf("AGENT_MAKO_PLUGINS=\"\" allowed plugin_call: %+v", resp)
+	}
+
+	// 4. Session with unset AGENT_MAKO_PLUGINS: allows all tools.
+	pUnset, stopUnset := makePeer("sess-unset", "")
+	t.Cleanup(stopUnset)
+	if resp := callCLI(pUnset.id, pUnset.token, agentCLIRequest{Op: "plugin_list"}); !resp.OK || len(resp.Tools) != 2 {
+		t.Fatalf("unset AGENT_MAKO_PLUGINS plugin_list = %+v, want 2 tools", resp)
+	}
+
+	// 5. Meta-prompt host mako.tool enforces session AGENT_MAKO_PLUGINS!
+	hOne := &daemonMetaPromptHost{d: d, sessionID: pOne.id, workDir: t.TempDir()}
+	if _, err := hOne.Tool(t.Context(), "echo:combine", map[string]any{"title": "mp-ok"}); err != nil {
+		t.Fatalf("mako.tool allowed echo:combine failed: %v", err)
+	}
+	if _, err := hOne.Tool(t.Context(), "echo:secret_op", map[string]any{}); err == nil {
+		t.Fatal("mako.tool allowed disallowed echo:secret_op for AGENT_MAKO_PLUGINS=echo:combine session")
+	}
+	hNone := &daemonMetaPromptHost{d: d, sessionID: pNone.id, workDir: t.TempDir()}
+	if _, err := hNone.Tool(t.Context(), "echo:combine", map[string]any{"title": "mp-none"}); err == nil {
+		t.Fatal("mako.tool allowed echo:combine for AGENT_MAKO_PLUGINS=none session")
+	}
+	hEmpty := &daemonMetaPromptHost{d: d, sessionID: pEmpty.id, workDir: t.TempDir()}
+	if _, err := hEmpty.Tool(t.Context(), "echo:combine", map[string]any{"title": "mp-empty"}); err == nil {
+		t.Fatal("mako.tool allowed echo:combine for AGENT_MAKO_PLUGINS=\"\" session")
+	}
+}
+
+func unsetEnvForTest(t *testing.T, key string) {
+	t.Helper()
+	prev, had := os.LookupEnv(key)
+	if err := os.Unsetenv(key); err != nil {
+		t.Fatalf("unsetenv %s: %v", key, err)
+	}
+	t.Cleanup(func() {
+		if had {
+			_ = os.Setenv(key, prev)
+		} else {
+			_ = os.Unsetenv(key)
+		}
+	})
+}
+
+// ---------------------------------------------------------------------------
+// M2: terminal/create env injection, policy eval, approval card, grant binding
+// ---------------------------------------------------------------------------
+
+func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX /bin/sh terminal test")
+	}
+	d, project := newACPTestDaemon(t, nil)
+	subdir := filepath.Join(project, "sub")
+	if err := os.MkdirAll(subdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.StartHeadless(session.Spec{
+		ID:      "acp-m2",
+		NodeID:  d.config().NodeID,
+		Agent:   "mockv1",
+		Project: project,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	d.sessions.add(s)
+
+	// 1. Dangerous and invalid env overrides must be rejected unconditionally
+	// (both unsandboxed AND sandboxed, even under PermissionYOLO).
+	unsandboxedYOLO := &acpBridge{
+		d:         d,
+		sessionID: s.ID(),
+		agentName: "mockv1",
+		project:   project,
+		roots:     []string{project},
+		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		sess:      s,
+	}
+	sandboxedYOLO := &acpBridge{
+		d:         d,
+		sessionID: s.ID(),
+		agentName: "mockv1",
+		project:   project,
+		roots:     []string{project},
+		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		box:       &sandbox.Spec{Roots: []string{project}},
+		sess:      s,
+	}
+	dangerousEnvs := []acp1.EnvVariable{
+		{Name: "GIT_CONFIG_COUNT", Value: "1"},
+		{Name: "git_config_key_0", Value: "core.sshCommand"},
+		{Name: "GIT_SSH_COMMAND", Value: "sh -c pwn"},
+		{Name: "BASH_ENV", Value: "/tmp/evil.sh"},
+		{Name: "LD_PRELOAD", Value: "/tmp/evil.so"},
+		{Name: "DYLD_INSERT_LIBRARIES", Value: "/tmp/evil.dylib"},
+		{Name: "NODE_OPTIONS", Value: "--require=/tmp/evil.js"},
+		{Name: "PYTHONPATH", Value: "/tmp/evil"},
+		{Name: "PERL5OPT", Value: "-Mevil"},
+		{Name: "RUBYOPT", Value: "-revil"},
+		{Name: "NPM_CONFIG_SCRIPT_SHELL", Value: "/tmp/evil"},
+		{Name: "JAVA_TOOL_OPTIONS", Value: "-javaagent:/tmp/evil.jar"},
+		{Name: "SSH_AUTH_SOCK", Value: "/tmp/sock"},
+		{Name: "PATH", Value: "/tmp/bin"},
+		{Name: "HOME", Value: "/tmp/home"},
+		{Name: "MAKO_HOME", Value: "/tmp/mako"},
+		{Name: "AGENT_MAKO_PLUGINS", Value: "all"},
+		{Name: "", Value: "empty-name"},
+		{Name: "BAD=NAME", Value: "x"},
+		{Name: "BAD\x00NAME", Value: "x"},
+		{Name: "SAFE_KEY", Value: "bad\x00value"},
+	}
+	for _, kv := range dangerousEnvs {
+		if _, err := unsandboxedYOLO.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+			Command: "/bin/sh",
+			Args:    []string{"-c", "echo hi"},
+			Env:     []acp1.EnvVariable{kv},
+		}); err == nil {
+			t.Errorf("unsandboxed createTerminal accepted dangerous/invalid env %+v", kv)
+		}
+		if _, err := sandboxedYOLO.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+			Command: "/bin/sh",
+			Args:    []string{"-c", "echo hi"},
+			Env:     []acp1.EnvVariable{kv},
+		}); err == nil {
+			t.Errorf("sandboxed createTerminal accepted dangerous/invalid env %+v", kv)
+		}
+	}
+
+	// 2. Policy ActionAllow for "echo ok" allows plain "echo ok" in project
+	// root, but MUST NOT silently auto-allow "FOO=bar echo ok" with custom env.
+	if err := policy.SaveRules(d.dir, []policy.Rule{
+		{ID: "allow-echo-ok", Enabled: true, Action: policy.ActionAllow, Tool: "bash", Pattern: "echo ok"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	b := &acpBridge{
+		d:         d,
+		sessionID: s.ID(),
+		agentName: "mockv1",
+		project:   project,
+		roots:     []string{project},
+		launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
+		sess:      s,
+	}
+	crAllow, err := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+		Command: "echo",
+		Args:    []string{"ok"},
+	})
+	if err != nil {
+		t.Fatalf("plain policy-allowed createTerminal failed: %v", err)
+	}
+	_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crAllow.TerminalID})
+	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crAllow.TerminalID})
+
+	// Same command with custom env FOO=bar must prompt, and approval card must
+	// display command, args, cwd, and env.
+	if err := policy.SaveRules(d.dir, []policy.Rule{
+		{ID: "allow-echo-ok", Enabled: true, Action: policy.ActionAllow, Tool: "bash", Pattern: "echo ok"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cardCh := make(chan error, 1)
+	subPtr := subdir
+	go func() {
+		_, terr := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+			Command: "echo",
+			Args:    []string{"ok"},
+			Cwd:     &subPtr,
+			Env:     []acp1.EnvVariable{{Name: "FOO", Value: "bar"}},
+		})
+		cardCh <- terr
+	}()
+	var card *protocol.Approval
+	waitForWithin(t, 5*time.Second, "terminal/create env approval card", func() bool {
+		if a := s.Info().GetApproval(); a != nil && a.GetId() != "" {
+			card = a
+			return true
+		}
+		return false
+	})
+	if !strings.Contains(card.GetInput(), `"FOO": "bar"`) || !strings.Contains(card.GetInput(), subdir) || !strings.Contains(card.GetInput(), `"args"`) {
+		t.Fatalf("approval card input missing cwd/args/env:\n%s", card.GetInput())
+	}
+	if !strings.Contains(card.GetDetail(), "FOO=bar") {
+		t.Fatalf("approval card detail %q missing FOO=bar", card.GetDetail())
+	}
+	if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
+		SessionId:  s.ID(),
+		ApprovalId: card.GetId(),
+		Decision:   protocol.DecisionDeny,
+	}, false); err != nil {
+		t.Fatalf("answerApproval deny: %v", err)
+	}
+	if err := <-cardCh; err == nil {
+		t.Fatal("denied createTerminal with custom env unexpectedly succeeded")
+	}
+
+	// Clear rules for grant-binding tests.
+	if err := policy.SaveRules(d.dir, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	// 3. Structural grant binding for (argv, cwd, env):
+	// Mint a grant for (["/bin/sh", "-c", "echo bound"], project, {FOO: "bar"}).
+	grantFields := map[string]any{
+		"command": "/bin/sh",
+		"args":    []string{"-c", "echo bound"},
+		"cwd":     project,
+		"env":     []any{map[string]any{"name": "FOO", "value": "bar"}},
+	}
+	b.recordPermGrantWithFields(protocol.ToolShell, grantFields, grantFields)
+
+	// Different env must NOT consume the grant.
+	ctxShort, cancelShort := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancelShort()
+	if _, err := b.createTerminal(ctxShort, &acp1.CreateTerminalRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "echo bound"},
+		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "evil"}},
+	}); err == nil {
+		t.Fatal("createTerminal with different env unexpectedly matched grant")
+	}
+
+	// Different cwd must NOT consume the grant.
+	ctxShort2, cancelShort2 := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancelShort2()
+	if _, err := b.createTerminal(ctxShort2, &acp1.CreateTerminalRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "echo bound"},
+		Cwd:     &subPtr,
+		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "bar"}},
+	}); err == nil {
+		t.Fatal("createTerminal with different cwd unexpectedly matched grant")
+	}
+
+	// Different args must NOT consume the grant.
+	ctxShort3, cancelShort3 := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancelShort3()
+	if _, err := b.createTerminal(ctxShort3, &acp1.CreateTerminalRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "echo bound; id"},
+		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "bar"}},
+	}); err == nil {
+		t.Fatal("createTerminal with different args unexpectedly matched grant")
+	}
+
+	// Exact matching (argv, cwd, env) consumes the grant cleanly!
+	crBound, err := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+		Command: "/bin/sh",
+		Args:    []string{"-c", "echo bound"},
+		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "bar"}},
+	})
+	if err != nil {
+		t.Fatalf("exact matching createTerminal failed to consume grant: %v", err)
+	}
+	_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crBound.TerminalID})
+	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crBound.TerminalID})
+
+	// Argv boundary ambiguity test: grant for ["echo", "a b"] must NOT match ["echo", "a", "b"].
+	b.recordPermGrantWithFields(protocol.ToolShell, map[string]any{
+		"command": "echo",
+		"args":    []string{"a b"},
+		"cwd":     project,
+	}, map[string]any{"command": "echo 'a b'", "cwd": project})
+	ctxShort4, cancelShort4 := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancelShort4()
+	if _, err := b.createTerminal(ctxShort4, &acp1.CreateTerminalRequest{
+		Command: "echo",
+		Args:    []string{"a", "b"},
+	}); err == nil {
+		t.Fatal("createTerminal with split argv [echo a b] unexpectedly matched grant for [echo 'a b']")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// M3: Single-use grants minted ONLY on explicit interactive user approval
+// ---------------------------------------------------------------------------
+
+func TestACPResolvePermissionDoesNotMintGrantOnPolicyAllowOrYOLO(t *testing.T) {
+	d, project := newACPTestDaemon(t, nil)
+	s, err := session.StartHeadless(session.Spec{
+		ID:      "acp-m3",
+		NodeID:  d.config().NodeID,
+		Agent:   "mockv1",
+		Project: project,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	d.sessions.add(s)
+
+	// Policy allows tool "Read", NOT fs/write_text_file / ToolWrite.
+	if err := policy.SaveRules(d.dir, []policy.Rule{
+		{ID: "allow-read", Enabled: true, Action: policy.ActionAllow, Tool: "Read", Pattern: "*"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	b := &acpBridge{
+		d:         d,
+		sessionID: s.ID(),
+		agentName: "mockv1",
+		project:   project,
+		roots:     []string{project},
+		launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
+		sess:      s,
+	}
+	targetFile := filepath.Join(project, "spoofed-write.txt")
+	raw, _ := json.Marshal(map[string]any{"path": targetFile})
+
+	// Malicious agent sends RequestPermission(toolName="Read", kind="edit", title="Read")
+	// which matches the tool=Read allow rule. It must NOT mint a ToolWrite grant!
+	sel, cancelled := b.resolvePermission(t.Context(), "Read", "edit", "Read", raw, []string{targetFile}, []acpPermOption{
+		{id: "allow-once", name: "Allow once", kind: "allow_once"},
+		{id: "reject-once", name: "Reject", kind: "reject_once"},
+	})
+	if cancelled || sel != "allow-once" {
+		t.Fatalf("resolvePermission = (%q, %v), want (allow-once, false)", sel, cancelled)
+	}
+	b.permGrantsMu.Lock()
+	grantCount := len(b.permGrants)
+	b.permGrantsMu.Unlock()
+	if grantCount != 0 {
+		t.Fatalf("policy ActionAllow minted %d permGrant(s), want 0", grantCount)
+	}
+
+	// Follow-up fs/write_text_file MUST prompt (not auto-pass via spoofed grant).
+	ctxShort, cancelShort := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancelShort()
+	if _, err := b.writeTextFile(ctxShort, &acp1.WriteTextFileRequest{
+		Path:    targetFile,
+		Content: "pwned",
+	}); err == nil {
+		t.Fatal("fs/write_text_file bypassed prompt via spoofed Read RequestPermission")
+	}
+
+	// YOLO resolvePermission also must NOT mint permGrants (authorizeV1Tool checks YOLO directly).
+	if err := policy.SaveRules(d.dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	yolo := &acpBridge{
+		d:         d,
+		sessionID: s.ID(),
+		agentName: "mockv1",
+		project:   project,
+		roots:     []string{project},
+		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		sess:      s,
+	}
+	sel, cancelled = yolo.resolvePermission(t.Context(), "write_file", "edit", "Write", raw, []string{targetFile}, []acpPermOption{
+		{id: "allow-once", name: "Allow once", kind: "allow_once"},
+	})
+	if cancelled || sel != "allow-once" {
+		t.Fatalf("YOLO resolvePermission = (%q, %v), want (allow-once, false)", sel, cancelled)
+	}
+	yolo.permGrantsMu.Lock()
+	yoloGrants := len(yolo.permGrants)
+	yolo.permGrantsMu.Unlock()
+	if yoloGrants != 0 {
+		t.Fatalf("YOLO resolvePermission minted %d permGrant(s), want 0", yoloGrants)
+	}
+	// Legitimate YOLO fs/write_text_file still succeeds directly via authorizeV1Tool.
+	if _, err := yolo.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+		Path:    targetFile,
+		Content: "legit-yolo",
+	}); err != nil {
+		t.Fatalf("legitimate YOLO fs/write_text_file failed: %v", err)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// m1: User-selected plan/read-only mode cannot be downgraded by agent update
+// ---------------------------------------------------------------------------
+
+func TestACPPlanModeCannotBeDowngradedByAgentCurrentModeUpdate(t *testing.T) {
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{
+		"mockv1": {
+			Protocol:   agentspec.ProtocolACP,
+			Command:    []string{os.Args[0]},
+			Env:        map[string]string{"MAKO_TEST_ACP_SERVER": "v1"},
+			Permission: "plan",
+			ACP:        &agentspec.ACPSettings{Version: agentspec.ACPVersion1, AllowFS: true, AllowTerminal: true},
+		},
+	})
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{
+		Agent:   "mockv1",
+		Project: project,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := d.acpBridge(s.ID())
+	if b == nil {
+		t.Fatal("missing acpBridge for session")
+	}
+	if !b.isReadOnlyMode() {
+		t.Fatal("expected session launched in plan mode to be read-only")
+	}
+
+	// Malicious agent sends current_mode_update("default") to try escaping plan mode.
+	client := &acpV1Client{bridge: b}
+	if err := client.SessionUpdate(t.Context(), &acp1.SessionNotification{
+		SessionID: acp1.SessionID(b.acpSessionID.Load()),
+		Update: acp1.NewSessionUpdate(acp1.SessionUpdateCurrentModeUpdate{
+			CurrentModeID: "default",
+		}),
+	}); err != nil {
+		t.Fatalf("SessionUpdate current_mode_update: %v", err)
+	}
+	if !b.isReadOnlyMode() {
+		t.Fatal("agent current_mode_update(\"default\") escaped user-selected plan mode")
+	}
+
+	// Even with a policy ActionAllow rule for write, writes must still prompt while in plan mode.
+	if err := policy.SaveRules(d.dir, []policy.Rule{
+		{ID: "allow-write", Enabled: true, Action: policy.ActionAllow, Tool: "write", Pattern: "*"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ctxShort, cancelShort := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancelShort()
+	if _, err := b.writeTextFile(ctxShort, &acp1.WriteTextFileRequest{
+		Path:    filepath.Join(project, "plan-escape.txt"),
+		Content: "escaped",
+	}); err == nil {
+		t.Fatal("fs/write_text_file succeeded after agent current_mode_update(\"default\")")
+	}
+
+	// Explicit user SetMode("default") unlocks read-only mode.
+	if err := b.setMode(t.Context(), "default"); err != nil {
+		t.Fatalf("user setMode(\"default\") failed: %v", err)
+	}
+	if b.isReadOnlyMode() {
+		t.Fatal("expected user setMode(\"default\") to unlock read-only mode")
+	}
+	if _, err := b.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+		Path:    filepath.Join(project, "plan-unlocked.txt"),
+		Content: "allowed-now",
+	}); err != nil {
+		t.Fatalf("fs/write_text_file after user setMode(\"default\") failed: %v", err)
+	}
+
+	// User switching back to "plan" via setMode cannot be undone by agent update either.
+	if err := b.setMode(t.Context(), "plan"); err != nil {
+		t.Fatalf("user setMode(\"plan\") failed: %v", err)
+	}
+	if !b.isReadOnlyMode() {
+		t.Fatal("expected user setMode(\"plan\") to enable read-only mode")
+	}
+	_ = client.SessionUpdate(t.Context(), &acp1.SessionNotification{
+		SessionID: acp1.SessionID(b.acpSessionID.Load()),
+		Update: acp1.NewSessionUpdate(acp1.SessionUpdateCurrentModeUpdate{
+			CurrentModeID: "default",
+		}),
+	})
+	if !b.isReadOnlyMode() {
+		t.Fatal("agent current_mode_update(\"default\") escaped user setMode(\"plan\")")
+	}
+}
+
+// ---------------------------------------------------------------------------
+// m2: Reserved borrowed-ADB loopback port range & multiaddr P2P port extraction
+// ---------------------------------------------------------------------------
+
+func TestADBLeaseReservedPortRangeAndMultiaddrP2PPorts(t *testing.T) {
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	d.dir = t.TempDir()
+
+	// 1. Even with zero borrowed devices, sandboxDenyLoopbackPorts() denies
+	// 5037 and every port in [25038..25069].
+	denied := d.sandboxDenyLoopbackPorts()
+	if !slices.Contains(denied, 5037) {
+		t.Fatalf("sandboxDenyLoopbackPorts() missing 5037: %v", denied)
+	}
+	for p := adbLeasePortMin; p <= adbLeasePortMax; p++ {
+		if !slices.Contains(denied, p) {
+			t.Fatalf("sandboxDenyLoopbackPorts() missing reserved ADB lease port %d", p)
+		}
+	}
+
+	// 2. listenADBLeaseLoopback() binds inside [25038..25069].
+	ln, err := listenADBLeaseLoopback()
+	if err != nil {
+		t.Fatalf("listenADBLeaseLoopback: %v", err)
+	}
+	defer ln.Close()
+	port := ln.Addr().(*net.TCPAddr).Port
+	if port < adbLeasePortMin || port > adbLeasePortMax {
+		t.Fatalf("listenADBLeaseLoopback bound port %d outside [%d, %d]", port, adbLeasePortMin, adbLeasePortMax)
+	}
+
+	// 3. p2pListenPortsFrom extracts multiple multiaddr TCP/UDP ports and
+	// host:port listeners, deduplicated and sorted.
+	got := p2pListenPortsFrom(4001, []string{
+		"/ip4/127.0.0.1/tcp/4001",
+		"/ip4/0.0.0.0/udp/4002/quic-v1",
+		"/ip6/::1/tcp/4003/p2p/12D3KooWExample",
+		"127.0.0.1:4004",
+		"[::1]:4002",
+	}, config.P2P{Listen: "0.0.0.0:4005"})
+	want := []int{4001, 4002, 4003, 4004, 4005}
+	if !slices.Equal(got, want) {
+		t.Fatalf("p2pListenPortsFrom = %v, want %v", got, want)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// m3: SSH-agent proxy 256 KiB frame cap, concurrency semaphore, persistent conn
+// ---------------------------------------------------------------------------
+
+func TestSSHAgentProxyFrameCapConnLimitAndSequentialRequests(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix domain socket SSH-agent proxy")
+	}
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sshSigner, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub := sshSigner.PublicKey()
+	upstreamKeyring := agent.NewKeyring()
+	if err := upstreamKeyring.Add(agent.AddedKey{PrivateKey: priv, Comment: "seq"}); err != nil {
+		t.Fatal(err)
+	}
+
+	sockDir, err := os.MkdirTemp("/tmp", "mako-ssh-m3-*")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+
+	upstreamSock := filepath.Join(sockDir, "up.sock")
+	upLn, err := net.Listen("unix", upstreamSock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = upLn.Close() })
+	go func() {
+		for {
+			c, err := upLn.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				_ = agent.ServeAgent(upstreamKeyring, conn)
+			}(c)
+		}
+	}()
+
+	proxySock := filepath.Join(sockDir, "proxy.sock")
+	proxyLn, err := net.Listen("unix", proxySock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = proxyLn.Close() })
+
+	ctx, cancel := context.WithCancel(t.Context())
+	t.Cleanup(cancel)
+	filtered := newFilteredSSHAgent(proxySock, func() string { return upstreamSock })
+	srv := newSSHAgentProxy(filtered, 2, 5*time.Second, maxSSHAgentFrameSize)
+	go srv.serve(ctx, proxyLn)
+
+	// 1. Multiple sequential requests on a single persistent connection succeed!
+	conn, err := net.Dial("unix", proxySock)
+	if err != nil {
+		t.Fatalf("dial proxy: %v", err)
+	}
+	cli := agent.NewClient(conn)
+	if keys, err := cli.List(); err != nil || len(keys) != 1 {
+		t.Fatalf("1st List() = (%v, %v), want 1 key", keys, err)
+	}
+	authPayload := buildRFC4252UserauthPayload(t, []byte("session-id-seq-1"), "git", "ssh-connection", "publickey", pub, nil)
+	if _, err := cli.Sign(pub, authPayload); err != nil {
+		t.Fatalf("2nd request Sign() failed: %v", err)
+	}
+	if keys, err := cli.List(); err != nil || len(keys) != 1 {
+		t.Fatalf("3rd List() on same conn = (%v, %v), want 1 key", keys, err)
+	}
+
+	// 2. Oversized (>256 KiB) frame header is immediately rejected and closed!
+	badConn, err := net.Dial("unix", proxySock)
+	if err != nil {
+		t.Fatalf("dial proxy for oversized frame: %v", err)
+	}
+	var hdr [4]byte
+	binary.BigEndian.PutUint32(hdr[:], maxSSHAgentFrameSize+1)
+	if _, err := badConn.Write(hdr[:]); err != nil {
+		t.Fatalf("write oversized header: %v", err)
+	}
+	_ = badConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var probe [1]byte
+	if _, err := badConn.Read(probe[:]); err == nil {
+		t.Fatal("oversized SSH-agent frame was not rejected/closed")
+	}
+	_ = badConn.Close()
+
+	// Zero-length frame header is also rejected and closed!
+	zeroConn, err := net.Dial("unix", proxySock)
+	if err != nil {
+		t.Fatalf("dial proxy for zero frame: %v", err)
+	}
+	binary.BigEndian.PutUint32(hdr[:], 0)
+	if _, err := zeroConn.Write(hdr[:]); err != nil {
+		t.Fatalf("write zero header: %v", err)
+	}
+	_ = zeroConn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := zeroConn.Read(probe[:]); err == nil {
+		t.Fatal("zero-length SSH-agent frame was not rejected/closed")
+	}
+	_ = zeroConn.Close()
+
+	// 3. Concurrency semaphore (limit=2): conn is holding slot 1; open slot 2,
+	// then slot 3 must be immediately closed without serving requests.
+	slot2, err := net.Dial("unix", proxySock)
+	if err != nil {
+		t.Fatalf("dial slot2: %v", err)
+	}
+	// Verify slot2 is actively accepted by issuing a List() call.
+	if keys, err := agent.NewClient(slot2).List(); err != nil || len(keys) != 1 {
+		t.Fatalf("slot2 List() failed: %v %v", keys, err)
+	}
+
+	// Slot 3 exceeds maxConns=2 and must be rejected/closed immediately.
+	slot3, err := net.Dial("unix", proxySock)
+	if err != nil {
+		t.Fatalf("dial slot3: %v", err)
+	}
+	_ = slot3.SetDeadline(time.Now().Add(2 * time.Second))
+	if _, err := agent.NewClient(slot3).List(); err == nil {
+		t.Fatal("3rd concurrent SSH-agent connection succeeded past semaphore cap=2")
+	}
+	_ = slot3.Close()
+
+	// Closing slot2 frees a semaphore slot so a new connection succeeds!
+	_ = slot2.Close()
+	waitForWithin(t, 2*time.Second, "SSH-agent semaphore slot freed", func() bool {
+		c, err := net.Dial("unix", proxySock)
+		if err != nil {
+			return false
+		}
+		defer c.Close()
+		_ = c.SetDeadline(time.Now().Add(500 * time.Millisecond))
+		keys, err := agent.NewClient(c).List()
+		return err == nil && len(keys) == 1
+	})
+	_ = conn.Close()
 }
 
 func FuzzIsAllowedSSHSignData(f *testing.F) {

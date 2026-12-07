@@ -1594,13 +1594,9 @@ func TestACPSandboxTerminalIsolation(t *testing.T) {
 		sendAndWaitTurn(t, d, s, "FS_WRITE:"+intraLink+":pwned", "sandbox-protected path")
 	}
 
-	// terminal/create MUST strip protected sandbox env overrides AND env names containing '='!
-	chatEnv := sendAndWaitTurn(t, d, s, "TERM_ENV:"+project+"|XDG_CONFIG_HOME=/evil|ignored|/bin/sh|-c|printf %s \"$XDG_CONFIG_HOME\"", "envout=")
-	for _, m := range chatEnv.GetMessages() {
-		if m.GetRole() == "assistant" && strings.Contains(m.GetText(), "/evil") {
-			t.Fatalf("terminal/create allowed env injection: %s", m.GetText())
-		}
-	}
+	// terminal/create MUST reject protected sandbox env overrides AND invalid env names containing '='!
+	sendAndWaitTurn(t, d, s, "TERM_ENV:"+project+"|XDG_CONFIG_HOME=/evil|ignored|/bin/sh|-c|printf %s \"$XDG_CONFIG_HOME\"", "refusing invalid env variable name")
+	sendAndWaitTurn(t, d, s, "TERM_ENV:"+project+"|XDG_CONFIG_HOME|/evil|/bin/sh|-c|printf %s \"$XDG_CONFIG_HOME\"", "refusing dangerous env override")
 }
 
 func TestACPSpawnAndNativeMailboxDelivery(t *testing.T) {

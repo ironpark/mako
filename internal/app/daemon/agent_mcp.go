@@ -20,6 +20,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/agentcli"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -237,13 +238,10 @@ func pluginAllowSpecFromEnv(env map[string]string) (string, bool) {
 	if len(env) == 0 {
 		return "", false
 	}
-	if v, ok := env["AGENT_MAKO_PLUGINS"]; ok {
-		return v, true
-	}
-	if v, ok := env["MAKO_PLUGINS"]; ok {
-		return v, true
-	}
-	return "", false
+	return makoenv.LookupPluginAllowSpec(func(k string) (string, bool) {
+		v, ok := env[k]
+		return v, ok
+	})
 }
 
 func (p *projectAgents) setPluginAllowFromEnv(id string, env map[string]string) {
@@ -271,6 +269,19 @@ func (p *projectAgents) pluginAllowSpec(peer *agentPeer) (string, bool) {
 	spec, ok := peer.pluginAllowSpec, peer.hasPluginAllowSpec
 	p.mu.Unlock()
 	return spec, ok
+}
+
+func (p *projectAgents) pluginAllowSpecByID(id string) (string, bool) {
+	if id == "" {
+		return "", false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	peer := p.peers[id]
+	if peer == nil {
+		return "", false
+	}
+	return peer.pluginAllowSpec, peer.hasPluginAllowSpec
 }
 
 func (p *projectAgents) bindTokenDir(dir string) error {

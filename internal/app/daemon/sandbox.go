@@ -270,39 +270,56 @@ func (d *Daemon) configuredExtensionMCPPaths(makoDir, agentName string) []string
 	return out
 }
 
-// p2pListenPorts returns the local TCP port(s) makod's IVNP host listens on.
-func (d *Daemon) p2pListenPorts() []int {
+// extractAddrPorts parses local TCP/UDP port numbers from either host:port
+// strings (e.g. "127.0.0.1:4001", "[::1]:4001") or multiaddr strings
+// (e.g. "/ip4/127.0.0.1/tcp/4001", "/ip6/::1/udp/4002/quic-v1").
+func extractAddrPorts(addrs []string) []int {
 	var ports []int
 	addPort := func(p int) {
 		if p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
 			ports = append(ports, p)
 		}
 	}
-	addAddr := func(addr string) {
+	for _, raw := range addrs {
+		addr := strings.TrimSpace(raw)
 		if addr == "" {
-			return
+			continue
 		}
-		_, portStr, err := net.SplitHostPort(addr)
-		if err != nil {
-			return
+		if strings.HasPrefix(addr, "/") {
+			parts := strings.Split(addr, "/")
+			for i := 1; i+1 < len(parts); i++ {
+				switch strings.ToLower(parts[i]) {
+				case "tcp", "udp":
+					if p, err := strconv.Atoi(parts[i+1]); err == nil {
+						addPort(p)
+					}
+				}
+			}
+			continue
 		}
-		if p, err := strconv.Atoi(portStr); err == nil {
-			addPort(p)
+		if _, portStr, err := net.SplitHostPort(addr); err == nil {
+			if p, err := strconv.Atoi(portStr); err == nil {
+				addPort(p)
+			}
 		}
 	}
-	h := d.p2pPtr.Load()
-	if h == nil {
-		h = d.p2p
-	}
-	if h != nil {
-		addPort(h.Port())
-		for _, a := range h.Addrs() {
-			addAddr(a)
+	slices.Sort(ports)
+	return ports
+}
+
+func p2pListenPortsFrom(port int, addrs []string, cfgP2P config.P2P) []int {
+	var ports []int
+	addPort := func(p int) {
+		if p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
+			ports = append(ports, p)
 		}
 	}
-	cfg := d.config()
-	if !cfg.P2P.Disabled && strings.TrimSpace(cfg.P2P.Listen) != "" {
-		if _, p, err := cfg.P2P.HostPort(); err == nil {
+	addPort(port)
+	for _, p := range extractAddrPorts(addrs) {
+		addPort(p)
+	}
+	if !cfgP2P.Disabled && strings.TrimSpace(cfgP2P.Listen) != "" {
+		if _, p, err := cfgP2P.HostPort(); err == nil {
 			addPort(p)
 		}
 	}
@@ -310,9 +327,26 @@ func (d *Daemon) p2pListenPorts() []int {
 	return ports
 }
 
+// p2pListenPorts returns all local TCP/UDP listener ports makod's IVNP host
+// listens on (from both Port() and Addrs(), plus configured listen port).
+func (d *Daemon) p2pListenPorts() []int {
+	h := d.p2pPtr.Load()
+	if h == nil {
+		h = d.p2p
+	}
+	var port int
+	var addrs []string
+	if h != nil {
+		port = h.Port()
+		addrs = h.Addrs()
+	}
+	return p2pListenPortsFrom(port, addrs, d.config().P2P)
+}
+
 // sandboxDenyLoopbackPorts returns all loopback TCP ports workspace sandboxes
-// must not reach: AHP endpoints, local ADB server (5037), active borrowed ADB
-// device lease ports, and makod's own P2P listen port(s).
+// must not reach: AHP endpoints, local ADB server (5037), the reserved
+// borrowed-ADB lease port range (25038..25069) plus any dynamic active borrowed
+// ADB lease ports, and makod's own P2P listen port(s).
 func (d *Daemon) sandboxDenyLoopbackPorts() []int {
 	var ports []int
 	addAll := func(ps []int) {
@@ -324,6 +358,7 @@ func (d *Daemon) sandboxDenyLoopbackPorts() []int {
 	}
 	addAll(d.ahpDenyPorts())
 	addAll(d.adbServerPorts())
+	addAll(reservedADBLeasePorts())
 	addAll(d.borrowedADBPorts())
 	addAll(d.p2pListenPorts())
 	slices.Sort(ports)
