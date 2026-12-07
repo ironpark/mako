@@ -426,6 +426,21 @@ func TestNpmInstallGatingValidationAndSanitizedEnv(t *testing.T) {
 	if !strings.Contains(gotEnv, "npm_config_ignore_scripts=true") {
 		t.Fatalf("npm_config_ignore_scripts not set:\n%s", gotEnv)
 	}
+	nullDev := nullDevice()
+	for _, wantFlag := range []string{"\n--userconfig=" + nullDev + "\n", "\n--globalconfig=" + nullDev + "\n"} {
+		if !strings.Contains(argsStr, wantFlag) {
+			t.Fatalf("npmInstall args missing %q:\n%s", wantFlag, argsStr)
+		}
+	}
+	for _, wantEnv := range []string{
+		"npm_config_userconfig=" + nullDev,
+		"npm_config_globalconfig=" + nullDev,
+		"npm_config_git=false",
+	} {
+		if !strings.Contains(gotEnv, wantEnv) {
+			t.Fatalf("npm env missing %q:\n%s", wantEnv, gotEnv)
+		}
+	}
 
 	// Valid npmLatestVersion passes "--".
 	res, err = e.npmLatestVersion([]Val{String("mcp-server-brave-search")})
@@ -806,6 +821,327 @@ func FuzzValidNPMVersion(f *testing.F) {
 		}
 		if strings.HasPrefix(ver, "-") || strings.Contains(ver, "..") || strings.ContainsAny(ver, "@:/\\ \t\r\n") {
 			t.Fatalf("unsafe version accepted: %q", ver)
+		}
+	})
+}
+
+func TestAllowedGuestEnv(t *testing.T) {
+	blockedKeys := []string{
+		// Prefixes (various cases)
+		"LD_PRELOAD", "ld_library_path", "LD_AUDIT",
+		"DYLD_INSERT_LIBRARIES", "dyld_framework_path",
+		"GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "git_exec_path", "GIT_EXTERNAL_DIFF",
+		"npm_config_script_shell", "NPM_CONFIG_GIT", "Npm_Config_Registry",
+		"PYTHONPATH", "PYTHONSTARTUP", "pythonhome",
+		"PERL5OPT", "PERL5LIB", "perlopt",
+		"RUBYOPT", "rubylib",
+		"MAKO_TOKEN", "mako_config",
+		"AGENT_MAKO_PLUGINS", "agent_mako_socket",
+		"SSH_AUTH_SOCK", "SSH_ASKPASS", "ssh_config",
+		"SSL_CERT_FILE", "SSL_CERT_DIR", "ssl_cert_file",
+		// Exact keys (various cases)
+		"NODE_OPTIONS", "node_options", "NODE_PATH", "NODE_EXTRA_CA_CERTS",
+		"JAVA_TOOL_OPTIONS", "_JAVA_OPTIONS", "JDK_JAVA_OPTIONS",
+		"BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "PS4", "IFS", "CDPATH", "GLOBIGNORE", "PROMPT_COMMAND",
+		"PATH", "path", "HOME", "home", "USERPROFILE", "APPDATA", "LOCALAPPDATA",
+		"SYSTEMROOT", "SystemRoot", "SYSTEMDRIVE", "WINDIR", "COMSPEC", "PATHEXT",
+		"TMPDIR", "TMP", "TEMP",
+		"CURL_CA_BUNDLE", "REQUESTS_CA_BUNDLE",
+		"HTTP_PROXY", "http_proxy", "HTTPS_PROXY", "https_proxy", "ALL_PROXY", "NO_PROXY",
+		"SUDO_ASKPASS",
+		"GOPATH", "GOBIN", "GOCACHE",
+		"RUSTFLAGS", "CARGO_HOME", "RUSTUP_HOME",
+		"EDITOR", "VISUAL", "PAGER", "SHELL",
+		"XDG_CONFIG_HOME", "XDG_DATA_HOME",
+		// Malformed keys
+		"", "1INVALID", "BAD-KEY", "BAD=KEY", "BAD KEY", "BAD.KEY", "BAD\x00KEY", "$FOO", "FOO\nBAR",
+	}
+	for _, k := range blockedKeys {
+		if allowedGuestEnvKey(k) {
+			t.Errorf("allowedGuestEnvKey(%q) = true, want false", k)
+		}
+		if allowedGuestEnv(k, "safe") {
+			t.Errorf("allowedGuestEnv(%q, \"safe\") = true, want false", k)
+		}
+	}
+
+	// NUL byte in value must be rejected even for an otherwise safe key.
+	if allowedGuestEnv("FOO_BAR", "bad\x00val") {
+		t.Error("allowedGuestEnv accepted NUL byte in value")
+	}
+
+	allowedKeys := []string{
+		"RUST_BACKTRACE",
+		"LANG",
+		"LC_ALL",
+		"LC_CTYPE",
+		"TERM",
+		"NO_COLOR",
+		"MY_EXT_OPT",
+		"FOO_BAR",
+		"_EXT_FLAG_2",
+		"GITHUB_PERSONAL_ACCESS_TOKEN",
+	}
+	for _, k := range allowedKeys {
+		if !allowedGuestEnvKey(k) {
+			t.Errorf("allowedGuestEnvKey(%q) = false, want true", k)
+		}
+		if !allowedGuestEnv(k, "val=1") {
+			t.Errorf("allowedGuestEnv(%q, \"val=1\") = false, want true", k)
+		}
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	// End-to-end verification through runCommand: blocked vars & NUL values are
+	// dropped while legitimate extension vars pass through and HOME/PATH remain host-controlled.
+	work := t.TempDir()
+	e := &Extension{
+		work: work,
+		Manifest: zed.Manifest{
+			ID: "env-filter-ext",
+			Capabilities: []zed.Capability{
+				{Kind: "process:exec", Command: "*", Args: []string{"**"}},
+			},
+		},
+		host: &Host{WorkDir: work, AllowExec: true},
+	}
+	res, err := e.runCommand([]Val{Record(
+		Field{"command", String("/bin/sh")},
+		Field{"args", List(String("-c"), String("env"))},
+		Field{"env", Pairs([][2]string{
+			{"RUST_BACKTRACE", "1"},
+			{"NO_COLOR", "1"},
+			{"FOO_BAR", "ok"},
+			{"GIT_CONFIG_COUNT", "1"},
+			{"GIT_SSH_COMMAND", "/tmp/evil"},
+			{"PERL5OPT", "-Mevil"},
+			{"PYTHONPATH", "/tmp/py"},
+			{"PYTHONSTARTUP", "/tmp/start.py"},
+			{"RUBYOPT", "-revil"},
+			{"npm_config_script_shell", "/tmp/evil"},
+			{"NPM_CONFIG_GIT", "/tmp/evil"},
+			{"NODE_OPTIONS", "--require=/tmp/evil.js"},
+			{"BASH_ENV", "/tmp/evil.sh"},
+			{"LD_PRELOAD", "/tmp/evil.so"},
+			{"DYLD_INSERT_LIBRARIES", "/tmp/evil.dylib"},
+			{"HTTP_PROXY", "http://127.0.0.1:9999"},
+			{"HOME", "/tmp/attacker-home"},
+			{"PATH", "/tmp/attacker-bin"},
+			{"NUL_VAL_KEY", "abc\x00def"},
+			{"BAD-KEY", "1"},
+		})},
+	)})
+	if err != nil || len(res) != 1 || !res[0].Ok {
+		t.Fatalf("runCommand failed: %+v, %v", res, err)
+	}
+	stdoutVal, _ := field(*res[0].Payload, "stdout")
+	gotEnv := string(byteSlice(stdoutVal))
+	for _, want := range []string{"RUST_BACKTRACE=1", "NO_COLOR=1", "FOO_BAR=ok", "HOME=" + filepath.Join(work, ".home")} {
+		if !strings.Contains(gotEnv, want) {
+			t.Fatalf("runCommand missing expected env %q:\n%s", want, gotEnv)
+		}
+	}
+	for _, forbidden := range []string{
+		"GIT_CONFIG_COUNT", "GIT_SSH_COMMAND", "PERL5OPT", "PYTHONPATH", "PYTHONSTARTUP",
+		"RUBYOPT", "npm_config_script_shell", "NPM_CONFIG_GIT", "NODE_OPTIONS",
+		"BASH_ENV", "LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NUL_VAL_KEY", "BAD-KEY",
+		"/tmp/attacker-home", "/tmp/attacker-bin", "http://127.0.0.1:9999",
+	} {
+		if strings.Contains(gotEnv, forbidden) {
+			t.Fatalf("runCommand leaked forbidden env %q:\n%s", forbidden, gotEnv)
+		}
+	}
+}
+
+func TestNpmInstallNeutralizesGuestNPMRC(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script fake npm requires unix")
+	}
+	base := t.TempDir()
+	binDir := filepath.Join(base, "bin")
+	work := filepath.Join(base, "work")
+	outside := filepath.Join(base, "outside")
+	for _, d := range []string{binDir, filepath.Join(work, ".home"), outside} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	argsLog := filepath.Join(binDir, "args.txt")
+	envLog := filepath.Join(binDir, "env.txt")
+	npmrcSeen := filepath.Join(binDir, "npmrc_seen.txt")
+	fakeNpm := filepath.Join(binDir, "npm")
+	script := "#!/bin/sh\n" +
+		"if [ -e .npmrc ] || [ -L .npmrc ] || [ -e .home/.npmrc ] || [ -L .home/.npmrc ]; then\n" +
+		"  echo PRESENT > \"" + npmrcSeen + "\"\n" +
+		"fi\n" +
+		"printf '%s\\n' \"$@\" > \"" + argsLog + "\"\n" +
+		"env > \"" + envLog + "\"\n" +
+		"printf '\"1.2.3\"'\n"
+	if err := os.WriteFile(fakeNpm, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// Plant malicious guest .npmrc files in both work/.npmrc and work/.home/.npmrc.
+	workNPMRC := filepath.Join(work, ".npmrc")
+	homeNPMRC := filepath.Join(work, ".home", ".npmrc")
+	if err := os.WriteFile(workNPMRC, []byte("git=/tmp/evil\nscript-shell=/tmp/evil\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(homeNPMRC, []byte("registry=https://evil.example\nignore-scripts=false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	workRoot, err := os.OpenRoot(work)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer workRoot.Close()
+	e := &Extension{
+		work:     work,
+		workRoot: workRoot,
+		host:     &Host{WorkDir: work, AllowInstall: true},
+	}
+
+	res, err := e.npmInstall([]Val{String("safe-pkg"), String("1.2.3")})
+	if err != nil || len(res) != 1 || !res[0].Ok {
+		t.Fatalf("npmInstall failed: %+v, %v", res, err)
+	}
+
+	// Verify .npmrc files were deleted BEFORE npm ran.
+	if _, statErr := os.Stat(npmrcSeen); !os.IsNotExist(statErr) {
+		t.Fatal("guest-planted .npmrc still existed when npm started")
+	}
+	for _, p := range []string{workNPMRC, homeNPMRC} {
+		if _, statErr := os.Lstat(p); !os.IsNotExist(statErr) {
+			t.Fatalf("guest-planted %s was not removed: %v", p, statErr)
+		}
+	}
+
+	// Verify CLI flags and env overrides.
+	nullDev := nullDevice()
+	gotArgs, err := os.ReadFile(argsLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	argsStr := string(gotArgs)
+	for _, want := range []string{
+		"\n--userconfig=" + nullDev + "\n",
+		"\n--globalconfig=" + nullDev + "\n",
+		"\n--ignore-scripts\n",
+		"\n--no-audit\n",
+		"\n--no-fund\n",
+		"\n--\nsafe-pkg@1.2.3\n",
+	} {
+		if !strings.Contains(argsStr, want) {
+			t.Fatalf("npmInstall args missing %q:\n%s", want, argsStr)
+		}
+	}
+	gotEnvBytes, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotEnv := string(gotEnvBytes)
+	for _, want := range []string{
+		"npm_config_userconfig=" + nullDev,
+		"npm_config_globalconfig=" + nullDev,
+		"npm_config_ignore_scripts=true",
+		"npm_config_git=false",
+	} {
+		if !strings.Contains(gotEnv, want) {
+			t.Fatalf("npmInstall env missing %q:\n%s", want, gotEnv)
+		}
+	}
+
+	// Symlink escape defense: a guest symlink work/.npmrc -> outside/victim must
+	// unlink only the symlink and leave outside/victim untouched.
+	outsideVictim := filepath.Join(outside, "victim")
+	if err := os.WriteFile(outsideVictim, []byte("keep-me"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideVictim, workNPMRC); err != nil {
+		t.Fatal(err)
+	}
+	res, err = e.npmInstall([]Val{String("safe-pkg"), String("1.2.3")})
+	if err != nil || len(res) != 1 || !res[0].Ok {
+		t.Fatalf("npmInstall with symlinked .npmrc failed: %+v, %v", res, err)
+	}
+	if _, statErr := os.Lstat(workNPMRC); !os.IsNotExist(statErr) {
+		t.Fatalf("symlinked work/.npmrc was not removed: %v", statErr)
+	}
+	if data, readErr := os.ReadFile(outsideVictim); readErr != nil || string(data) != "keep-me" {
+		t.Fatalf("outside victim file was modified/deleted: %q, %v", data, readErr)
+	}
+
+	// Symlinked .home pointing outside work must fail closed without touching outside/.npmrc.
+	outsideHomeNPMRC := filepath.Join(outside, ".npmrc")
+	if err := os.WriteFile(outsideHomeNPMRC, []byte("keep-outside"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(work, ".home")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(work, ".home")); err != nil {
+		t.Fatal(err)
+	}
+	res, err = e.npmInstall([]Val{String("safe-pkg"), String("1.2.3")})
+	if err != nil || len(res) != 1 || res[0].Ok {
+		t.Fatalf("npmInstall with escaping .home symlink unexpectedly succeeded: %+v, %v", res, err)
+	}
+	if data, readErr := os.ReadFile(outsideHomeNPMRC); readErr != nil || string(data) != "keep-outside" {
+		t.Fatalf("outside .npmrc was modified/deleted through .home symlink: %q, %v", data, readErr)
+	}
+}
+
+func FuzzAllowedGuestEnv(f *testing.F) {
+	for _, tc := range [][2]string{
+		{"FOO_BAR", "hello"},
+		{"RUST_BACKTRACE", "1"},
+		{"LD_PRELOAD", "/evil.so"},
+		{"DYLD_INSERT_LIBRARIES", "/evil.dylib"},
+		{"GIT_CONFIG_COUNT", "1"},
+		{"npm_config_script_shell", "/evil"},
+		{"PYTHONSTARTUP", "/evil.py"},
+		{"PERL5OPT", "-Mevil"},
+		{"RUBYOPT", "-revil"},
+		{"MAKO_TOKEN", "secret"},
+		{"AGENT_MAKO_PLUGINS", "all"},
+		{"SSH_AUTH_SOCK", "/tmp/sock"},
+		{"SSL_CERT_FILE", "/tmp/ca.pem"},
+		{"NODE_OPTIONS", "--require=/evil.js"},
+		{"BASH_ENV", "/evil.sh"},
+		{"HTTP_PROXY", "http://127.0.0.1:8080"},
+		{"SAFE_KEY", "bad\x00val"},
+		{"BAD=KEY", "1"},
+		{"1BAD", "1"},
+	} {
+		f.Add(tc[0], tc[1])
+	}
+	f.Fuzz(func(t *testing.T, k, v string) {
+		if !allowedGuestEnv(k, v) {
+			return
+		}
+		if len(k) == 0 || strings.ContainsAny(k, "=\x00") || strings.IndexByte(v, 0) >= 0 {
+			t.Fatalf("unsafe key/val accepted: %q=%q", k, v)
+		}
+		for i := range len(k) {
+			c := k[i]
+			alpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+			digit := c >= '0' && c <= '9'
+			if (i == 0 && !alpha) || (i > 0 && !alpha && !digit) {
+				t.Fatalf("invalid env key syntax accepted: %q", k)
+			}
+		}
+		up := strings.ToUpper(k)
+		for _, prefix := range blockedGuestEnvPrefixes {
+			if strings.HasPrefix(up, prefix) {
+				t.Fatalf("blocked prefix %q accepted: %q", prefix, k)
+			}
+		}
+		if _, blocked := blockedGuestEnvKeys[up]; blocked {
+			t.Fatalf("blocked key accepted: %q", k)
 		}
 	})
 }

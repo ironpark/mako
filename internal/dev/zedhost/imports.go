@@ -425,11 +425,18 @@ var allowedEnvVars = []string{
 	"PROCESSOR_ARCHITECTURE",
 }
 
+func nullDevice() string {
+	if runtime.GOOS == "windows" {
+		return "NUL"
+	}
+	return "/dev/null"
+}
+
 // sanitizedEnv returns a minimal environment for extension subprocesses so
 // ambient host secrets (Mako tokens, SSH agent, cloud keys, user ~/.npmrc)
 // are never inherited.
 func sanitizedEnv(work string, forNPM bool) []string {
-	env := make([]string, 0, len(allowedEnvVars)+4)
+	env := make([]string, 0, len(allowedEnvVars)+8)
 	seen := make(map[string]bool, len(allowedEnvVars))
 	for _, k := range allowedEnvVars {
 		keyNorm := k
@@ -455,27 +462,123 @@ func sanitizedEnv(work string, forNPM bool) []string {
 			cacheDir := filepath.Join(work, ".npm-cache")
 			_ = os.MkdirAll(cacheDir, 0o700)
 			env = setEnvVar(env, "npm_config_cache", cacheDir)
-			env = setEnvVar(env, "npm_config_ignore_scripts", "true")
 		}
-	} else if forNPM {
+	}
+	if forNPM {
+		nullDev := nullDevice()
+		env = setEnvVar(env, "npm_config_userconfig", nullDev)
+		env = setEnvVar(env, "npm_config_globalconfig", nullDev)
 		env = setEnvVar(env, "npm_config_ignore_scripts", "true")
+		env = setEnvVar(env, "npm_config_git", "false")
 	}
 	return env
 }
 
+var blockedGuestEnvPrefixes = []string{
+	"LD_",
+	"DYLD_",
+	"GIT_",
+	"NPM_CONFIG_",
+	"PYTHON",
+	"PERL",
+	"RUBY",
+	"MAKO_",
+	"AGENT_MAKO_",
+	"SSH_",
+	"SSL_CERT_",
+}
+
+var blockedGuestEnvKeys = map[string]struct{}{
+	// Node.js / JVM
+	"NODE_OPTIONS":        {},
+	"NODE_PATH":           {},
+	"NODE_EXTRA_CA_CERTS": {},
+	"JAVA_TOOL_OPTIONS":   {},
+	"_JAVA_OPTIONS":       {},
+	"JDK_JAVA_OPTIONS":    {},
+	// Shell startup & behavior
+	"BASH_ENV":       {},
+	"ENV":            {},
+	"ZDOTDIR":        {},
+	"SHELLOPTS":      {},
+	"PS4":            {},
+	"IFS":            {},
+	"CDPATH":         {},
+	"GLOBIGNORE":     {},
+	"PROMPT_COMMAND": {},
+	"SHELL":          {},
+	// OS paths, runtime & temp directories
+	"PATH":            {},
+	"HOME":            {},
+	"USERPROFILE":     {},
+	"APPDATA":         {},
+	"LOCALAPPDATA":    {},
+	"SYSTEMROOT":      {},
+	"SYSTEMDRIVE":     {},
+	"WINDIR":          {},
+	"COMSPEC":         {},
+	"PATHEXT":         {},
+	"TMPDIR":          {},
+	"TMP":             {},
+	"TEMP":            {},
+	"XDG_CONFIG_HOME": {},
+	"XDG_DATA_HOME":   {},
+	// TLS & proxy
+	"CURL_CA_BUNDLE":     {},
+	"REQUESTS_CA_BUNDLE": {},
+	"HTTP_PROXY":         {},
+	"HTTPS_PROXY":        {},
+	"ALL_PROXY":          {},
+	"NO_PROXY":           {},
+	// Privilege escalation, toolchains & editors
+	"SUDO_ASKPASS": {},
+	"GOPATH":       {},
+	"GOBIN":        {},
+	"GOCACHE":      {},
+	"RUSTFLAGS":    {},
+	"CARGO_HOME":   {},
+	"RUSTUP_HOME":  {},
+	"EDITOR":       {},
+	"VISUAL":       {},
+	"PAGER":        {},
+}
+
+func validEnvKey(k string) bool {
+	if len(k) == 0 {
+		return false
+	}
+	for i := range len(k) {
+		c := k[i]
+		alpha := (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'
+		if i == 0 {
+			if !alpha {
+				return false
+			}
+			continue
+		}
+		if !alpha && (c < '0' || c > '9') {
+			return false
+		}
+	}
+	return true
+}
+
 func allowedGuestEnvKey(k string) bool {
-	if k == "" || strings.ContainsAny(k, "=\x00") {
+	if !validEnvKey(k) {
 		return false
 	}
 	up := strings.ToUpper(k)
-	if strings.HasPrefix(up, "LD_") || strings.HasPrefix(up, "DYLD_") {
-		return false
+	for _, prefix := range blockedGuestEnvPrefixes {
+		if strings.HasPrefix(up, prefix) {
+			return false
+		}
 	}
-	switch up {
-	case "BASH_ENV", "ENV", "IFS", "NODE_OPTIONS":
-		return false
-	}
-	return true
+	_, blocked := blockedGuestEnvKeys[up]
+	return !blocked
+}
+
+func allowedGuestEnv(k, v string) bool {
+	return allowedGuestEnvKey(k) && strings.IndexByte(v, 0) < 0
 }
 
 func setEnvVar(env []string, key, val string) []string {
@@ -557,12 +660,34 @@ func (e *Extension) nodeBinaryPath(args []Val) ([]Val, error) {
 	return []Val{Ok(String(p))}, nil
 }
 
+// removeGuestNPMRC removes any .npmrc files a WASM guest may have written into
+// its WASI-writable work directory before npm is spawned.
+func (e *Extension) removeGuestNPMRC() error {
+	if e.work == "" {
+		return nil
+	}
+	root, cleanup, err := e.openWorkRoot()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	for _, p := range []string{".npmrc", ".home/.npmrc"} {
+		if err := root.RemoveAll(p); err != nil {
+			return fmt.Errorf("removing guest %s: %w", p, err)
+		}
+	}
+	return nil
+}
+
 // npm runs npm in the work directory with a scrubbed environment and bounded
 // output capture, returning what it printed to stdout.
 func (e *Extension) npm(args ...string) ([]byte, error) {
 	npm, err := exec.LookPath("npm")
 	if err != nil {
 		return nil, errors.New("npm is not installed: no npm on the PATH")
+	}
+	if err := e.removeGuestNPMRC(); err != nil {
+		return nil, err
 	}
 	ctx, cancel := withCallTimeout(e.context())
 	defer cancel()
@@ -653,8 +778,10 @@ func (e *Extension) npmInstall(args []Val) ([]Val, error) {
 		return []Val{Errf("invalid npm package version %q", ver)}, nil
 	}
 	spec := name + "@" + ver
+	nullDev := nullDevice()
 	e.logger().Info("npm install", "package", spec)
 	if _, err := e.npm("install", "--prefix", e.work, "--save-exact",
+		"--userconfig="+nullDev, "--globalconfig="+nullDev,
 		"--ignore-scripts", "--no-audit", "--no-fund",
 		"--fetch-retry-mintimeout", "2000", "--fetch-retry-maxtimeout", "5000", "--", spec); err != nil {
 		return []Val{Err(err.Error())}, nil
@@ -686,7 +813,7 @@ func (e *Extension) runCommandLimit(args []Val, limit int64) ([]Val, error) {
 	cmd.Dir = e.work
 	cmd.Env = sanitizedEnv(e.work, false)
 	for _, kv := range pairsOf(env) {
-		if !allowedGuestEnvKey(kv[0]) {
+		if !allowedGuestEnv(kv[0], kv[1]) {
 			continue
 		}
 		cmd.Env = setEnvVar(cmd.Env, kv[0], kv[1])
