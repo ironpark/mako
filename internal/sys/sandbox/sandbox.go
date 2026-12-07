@@ -63,10 +63,10 @@ type Spec struct {
 	// socket is out of reach, Mako's own control socket among them.
 	Sockets []string
 	// DenyLoopbackPorts are loopback TCP ports the process tree may not
-	// connect to, such as Mako's own AHP endpoint.
+	// connect to or bind, such as Mako's own AHP endpoint or ADB ports.
 	DenyLoopbackPorts []int
-	// DenyPorts are TCP ports the process tree may not connect to on any
-	// host, such as Mako's AHP endpoint when it listens on an address that
+	// DenyPorts are TCP ports the process tree may not connect to or bind on
+	// any host, such as Mako's AHP endpoint when it listens on an address that
 	// is not loopback.
 	DenyPorts []int
 	// UserHome is the user's home folder, which no root may be or hold;
@@ -339,10 +339,15 @@ func Profile(spec Spec) (string, error) {
 	sockets = append(sockets, spec.Roots...)
 	p.rule("allow network-outbound", nil, prefixed("remote unix-socket ", p.subpaths(sockets...)))
 	var denyTCP []string
+	var denyBindTCP []string
 	for _, port := range spec.DenyLoopbackPorts {
 		rule := fmt.Sprintf(`(remote tcp "localhost:%d")`, port)
 		if !slices.Contains(denyTCP, rule) {
 			denyTCP = append(denyTCP, rule)
+		}
+		bindRule := fmt.Sprintf(`(local tcp "localhost:%d")`, port)
+		if !slices.Contains(denyBindTCP, bindRule) {
+			denyBindTCP = append(denyBindTCP, bindRule)
 		}
 	}
 	for _, port := range spec.DenyPorts {
@@ -350,8 +355,13 @@ func Profile(spec Spec) (string, error) {
 		if !slices.Contains(denyTCP, rule) {
 			denyTCP = append(denyTCP, rule)
 		}
+		bindRule := fmt.Sprintf(`(local tcp "*:%d")`, port)
+		if !slices.Contains(denyBindTCP, bindRule) {
+			denyBindTCP = append(denyBindTCP, bindRule)
+		}
 	}
 	p.rule("deny network-outbound", nil, denyTCP)
+	p.rule("deny network-bind", nil, denyBindTCP)
 
 	// The ways one program asks another, outside the sandbox, to run
 	// something: opening a file or app, an Apple event, a launchd job.

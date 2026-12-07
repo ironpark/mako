@@ -482,6 +482,8 @@ var blockedGuestEnvPrefixes = []string{
 	"PYTHON",
 	"PERL",
 	"RUBY",
+	"CARGO_",
+	"LUA_",
 	"MAKO_",
 	"AGENT_MAKO_",
 	"SSH_",
@@ -489,13 +491,16 @@ var blockedGuestEnvPrefixes = []string{
 }
 
 var blockedGuestEnvKeys = map[string]struct{}{
-	// Node.js / JVM
-	"NODE_OPTIONS":        {},
-	"NODE_PATH":           {},
-	"NODE_EXTRA_CA_CERTS": {},
-	"JAVA_TOOL_OPTIONS":   {},
-	"_JAVA_OPTIONS":       {},
-	"JDK_JAVA_OPTIONS":    {},
+	// Node.js / JVM / .NET / glibc
+	"NODE_OPTIONS":         {},
+	"NODE_PATH":            {},
+	"NODE_EXTRA_CA_CERTS":  {},
+	"JAVA_TOOL_OPTIONS":    {},
+	"_JAVA_OPTIONS":        {},
+	"JDK_JAVA_OPTIONS":     {},
+	"CLASSPATH":            {},
+	"DOTNET_STARTUP_HOOKS": {},
+	"GCONV_PATH":           {},
 	// Shell startup & behavior
 	"BASH_ENV":       {},
 	"ENV":            {},
@@ -531,16 +536,20 @@ var blockedGuestEnvKeys = map[string]struct{}{
 	"ALL_PROXY":          {},
 	"NO_PROXY":           {},
 	// Privilege escalation, toolchains & editors
-	"SUDO_ASKPASS": {},
-	"GOPATH":       {},
-	"GOBIN":        {},
-	"GOCACHE":      {},
-	"RUSTFLAGS":    {},
-	"CARGO_HOME":   {},
-	"RUSTUP_HOME":  {},
-	"EDITOR":       {},
-	"VISUAL":       {},
-	"PAGER":        {},
+	"SUDO_ASKPASS":            {},
+	"GOPATH":                  {},
+	"GOBIN":                   {},
+	"GOCACHE":                 {},
+	"GOFLAGS":                 {},
+	"RUSTFLAGS":               {},
+	"RUSTC_WRAPPER":           {},
+	"RUSTC_WORKSPACE_WRAPPER": {},
+	"RUSTUP_HOME":             {},
+	"EDITOR":                  {},
+	"VISUAL":                  {},
+	"PAGER":                   {},
+	"LESSOPEN":                {},
+	"LESSCLOSE":               {},
 }
 
 func validEnvKey(k string) bool {

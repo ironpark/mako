@@ -6,14 +6,18 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1173,6 +1177,25 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 		{Name: "HOME", Value: "/tmp/home"},
 		{Name: "MAKO_HOME", Value: "/tmp/mako"},
 		{Name: "AGENT_MAKO_PLUGINS", Value: "all"},
+		{Name: "GCONV_PATH", Value: "/tmp/gconv"},
+		{Name: "GIT_PROXY_COMMAND", Value: "/tmp/evil.sh"},
+		{Name: "GIT_PAGER", Value: "/tmp/evil.sh"},
+		{Name: "PAGER", Value: "/tmp/evil.sh"},
+		{Name: "GIT_EDITOR", Value: "/tmp/evil.sh"},
+		{Name: "EDITOR", Value: "/tmp/evil.sh"},
+		{Name: "VISUAL", Value: "/tmp/evil.sh"},
+		{Name: "LESSOPEN", Value: "|/tmp/evil.sh %s"},
+		{Name: "LESSCLOSE", Value: "/tmp/evil.sh %s %s"},
+		{Name: "GOFLAGS", Value: "-toolexec=/tmp/evil.sh"},
+		{Name: "RUSTC_WRAPPER", Value: "/tmp/evil.sh"},
+		{Name: "RUSTC_WORKSPACE_WRAPPER", Value: "/tmp/evil.sh"},
+		{Name: "CARGO_BUILD_RUSTC", Value: "/tmp/evil.sh"},
+		{Name: "cargo_home", Value: "/tmp/cargo"},
+		{Name: "LUA_INIT", Value: "@evil.lua"},
+		{Name: "LUA_INIT_5_4", Value: "@evil.lua"},
+		{Name: "lua_path", Value: "/tmp/?.lua"},
+		{Name: "DOTNET_STARTUP_HOOKS", Value: "/tmp/evil.dll"},
+		{Name: "CLASSPATH", Value: "/tmp/evil.jar"},
 		{Name: "", Value: "empty-name"},
 		{Name: "BAD=NAME", Value: "x"},
 		{Name: "BAD\x00NAME", Value: "x"},
@@ -1606,16 +1629,42 @@ func TestADBLeaseReservedPortRangeAndMultiaddrP2PPorts(t *testing.T) {
 		}
 	}
 
-	// 2. listenADBLeaseLoopback() binds inside [25038..25069].
+	// 2. listenADBLeaseLoopback() binds inside [25038..25069] and fails closed
+	// when all 32 reserved ports are occupied (never falling back to :0).
 	ln, err := listenADBLeaseLoopback()
 	if err != nil {
 		t.Fatalf("listenADBLeaseLoopback: %v", err)
 	}
-	defer ln.Close()
 	port := ln.Addr().(*net.TCPAddr).Port
 	if port < adbLeasePortMin || port > adbLeasePortMax {
+		_ = ln.Close()
 		t.Fatalf("listenADBLeaseLoopback bound port %d outside [%d, %d]", port, adbLeasePortMin, adbLeasePortMax)
 	}
+	held := []net.Listener{ln}
+	t.Cleanup(func() {
+		for _, l := range held {
+			_ = l.Close()
+		}
+	})
+	for p := adbLeasePortMin; p <= adbLeasePortMax; p++ {
+		if p == port {
+			continue
+		}
+		if l, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(p))); err == nil {
+			held = append(held, l)
+		}
+	}
+	if extra, err := listenADBLeaseLoopback(); err == nil {
+		extraAddr := extra.Addr().String()
+		_ = extra.Close()
+		t.Fatalf("listenADBLeaseLoopback fell back to %s when all reserved ports were occupied", extraAddr)
+	} else if !strings.Contains(err.Error(), "no free reserved ADB lease loopback port") {
+		t.Fatalf("listenADBLeaseLoopback exhaustion error = %v, want fail-closed message", err)
+	}
+	for _, l := range held {
+		_ = l.Close()
+	}
+	held = nil
 
 	// 3. p2pListenPortsFrom extracts multiple multiaddr TCP/UDP ports and
 	// host:port listeners, deduplicated and sorted.
@@ -1629,6 +1678,134 @@ func TestADBLeaseReservedPortRangeAndMultiaddrP2PPorts(t *testing.T) {
 	want := []int{4001, 4002, 4003, 4004, 4005}
 	if !slices.Equal(got, want) {
 		t.Fatalf("p2pListenPortsFrom = %v, want %v", got, want)
+	}
+}
+
+// TestHelperSandboxNetProcess is invoked inside Seatbelt by
+// TestSandboxExecBlocksADBPortConnectAndBind to probe TCP dial and bind.
+func TestHelperSandboxNetProcess(t *testing.T) {
+	if addr := os.Getenv("MAKO_SANDBOX_PROBE_BIND_TCP"); addr != "" {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			if errors.Is(err, os.ErrPermission) {
+				os.Exit(4)
+			}
+			os.Exit(3)
+		}
+		_ = ln.Close()
+		os.Exit(0)
+	}
+	if addr := os.Getenv("MAKO_SANDBOX_PROBE_DIAL_TCP"); addr != "" {
+		c, err := net.DialTimeout("tcp", addr, 2*time.Second)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(3)
+		}
+		_ = c.Close()
+		os.Exit(0)
+	}
+}
+
+func TestSandboxExecBlocksADBPortConnectAndBind(t *testing.T) {
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	d.dir = t.TempDir()
+	project := t.TempDir()
+
+	spec, err := d.sandboxSpec("s-adb-bind", "claude", agentspec.SandboxWorkspace, []string{project}, "")
+	if err != nil {
+		t.Fatalf("sandboxSpec: %v", err)
+	}
+	spec.Temp = t.TempDir()
+
+	prof, err := sandbox.Profile(*spec)
+	if err != nil {
+		t.Fatalf("sandbox.Profile: %v", err)
+	}
+	for _, want := range []string{
+		"(deny network-outbound",
+		"(deny network-bind",
+		`(remote tcp "localhost:5037")`,
+		`(local tcp "localhost:5037")`,
+		`(remote tcp "localhost:25038")`,
+		`(local tcp "localhost:25038")`,
+	} {
+		if !strings.Contains(prof, want) {
+			t.Fatalf("Seatbelt profile missing %s:\n%s", want, prof)
+		}
+	}
+
+	if sandbox.Supported() != nil || exec.Command("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true").Run() != nil {
+		t.Skip("sandbox-exec cannot apply a profile here")
+	}
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runProbe := func(envKV string) ([]byte, error) {
+		argv, err := sandbox.Command(*spec, []string{exe, "-test.run=^TestHelperSandboxNetProcess$"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cmd := exec.Command(argv[0], argv[1:]...)
+		cmd.Dir = project
+		env := slices.DeleteFunc(os.Environ(), func(kv string) bool {
+			return strings.HasPrefix(kv, "TMPDIR=")
+		})
+		cmd.Env = append(env, "TMPDIR="+spec.Temp, envKV)
+		return cmd.CombinedOutput()
+	}
+
+	// 1. Outbound TCP connect to an active reserved ADB lease listener is blocked,
+	// while connect to an unblocked ephemeral loopback listener succeeds.
+	adbLn, err := listenADBLeaseLoopback()
+	if err != nil {
+		t.Fatalf("listenADBLeaseLoopback: %v", err)
+	}
+	adbAddr := adbLn.Addr().String()
+	allowedLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		_ = adbLn.Close()
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = allowedLn.Close() })
+
+	if out, err := runProbe("MAKO_SANDBOX_PROBE_DIAL_TCP=" + adbAddr); err == nil {
+		_ = adbLn.Close()
+		t.Fatalf("sandboxed process connected to reserved ADB lease port %s:\n%s", adbAddr, out)
+	}
+	if out, err := runProbe("MAKO_SANDBOX_PROBE_DIAL_TCP=" + allowedLn.Addr().String()); err != nil {
+		_ = adbLn.Close()
+		t.Fatalf("sandboxed process could not connect to allowed loopback port %s: %v\n%s", allowedLn.Addr(), err, out)
+	}
+
+	// 2. Close adbLn so the reserved port (e.g. 127.0.0.1:25038) is unbound,
+	// then verify Seatbelt blocks local net.Listen with EPERM (exit code 4).
+	_ = adbLn.Close()
+	expectBindEPERM := func(addr string) {
+		t.Helper()
+		out, err := runProbe("MAKO_SANDBOX_PROBE_BIND_TCP=" + addr)
+		if err == nil {
+			t.Fatalf("sandboxed process bound reserved ADB port %s:\n%s", addr, out)
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 4 {
+			t.Fatalf("sandboxed bind(%s) failed with %v (want exit 4 / EPERM):\n%s", addr, err, out)
+		}
+	}
+	expectBindEPERM(adbAddr)
+	if _, portStr, err := net.SplitHostPort(adbAddr); err == nil {
+		expectBindEPERM(net.JoinHostPort("0.0.0.0", portStr))
+	}
+	if probeLn, err := net.Listen("tcp", "127.0.0.1:25038"); err == nil {
+		_ = probeLn.Close()
+		expectBindEPERM("127.0.0.1:25038")
+	}
+
+	// 3. Binding an unblocked ephemeral loopback port still succeeds.
+	if out, err := runProbe("MAKO_SANDBOX_PROBE_BIND_TCP=127.0.0.1:0"); err != nil {
+		t.Fatalf("sandboxed process could not bind allowed ephemeral loopback port: %v\n%s", err, out)
 	}
 }
 

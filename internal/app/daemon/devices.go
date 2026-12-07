@@ -57,16 +57,22 @@ func reservedADBLeasePorts() []int {
 }
 
 // listenADBLeaseLoopback binds a loopback TCP listener inside the reserved
-// [adbLeasePortMin, adbLeasePortMax] range, falling back to an ephemeral
-// loopback port only if all 32 reserved ports are already occupied.
+// [adbLeasePortMin, adbLeasePortMax] range. It fails closed rather than
+// falling back to an unblocked ephemeral port when all reserved ports are
+// already occupied.
 func listenADBLeaseLoopback() (net.Listener, error) {
+	var lastErr error
 	for port := adbLeasePortMin; port <= adbLeasePortMax; port++ {
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err == nil {
 			return ln, nil
 		}
+		lastErr = err
 	}
-	return net.Listen("tcp", "127.0.0.1:0")
+	if lastErr != nil {
+		return nil, fmt.Errorf("no free reserved ADB lease loopback port in %d..%d: %w", adbLeasePortMin, adbLeasePortMax, lastErr)
+	}
+	return nil, fmt.Errorf("no free reserved ADB lease loopback port in %d..%d", adbLeasePortMin, adbLeasePortMax)
 }
 
 // adbServerPorts returns the local ADB server TCP port(s) that sandboxes must

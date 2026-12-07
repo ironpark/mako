@@ -217,10 +217,22 @@ func TestCommandRefusesWithoutASafeSandbox(t *testing.T) {
 	}
 }
 
-// TestHelperProcess connects to the Unix socket in SANDBOX_DIAL or TCP address
-// in SANDBOX_DIAL_TCP when the sandboxed tests run this test binary as their
-// client.
+// TestHelperProcess connects to the Unix socket in SANDBOX_DIAL, dials the TCP
+// address in SANDBOX_DIAL_TCP, or binds the TCP address in SANDBOX_BIND_TCP
+// when the sandboxed tests run this test binary as their client.
 func TestHelperProcess(t *testing.T) {
+	if addr := os.Getenv("SANDBOX_BIND_TCP"); addr != "" {
+		ln, err := net.Listen("tcp", addr)
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			if errors.Is(err, os.ErrPermission) {
+				os.Exit(4)
+			}
+			os.Exit(3)
+		}
+		_ = ln.Close()
+		os.Exit(0)
+	}
 	if addr := os.Getenv("SANDBOX_DIAL_TCP"); addr != "" {
 		conn, err := net.Dial("tcp", addr)
 		if err != nil {
@@ -742,8 +754,19 @@ func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := `(remote tcp "localhost:` + strings.Split(deniedLn.Addr().String(), ":")[1] + `")`; !strings.Contains(prof, want) {
-		t.Fatalf("profile missing %s:\n%s", want, prof)
+	deniedPortStr := strings.Split(deniedLn.Addr().String(), ":")[1]
+	for _, want := range []string{
+		"(deny network-outbound",
+		"(deny network-bind",
+		`(remote tcp "localhost:` + deniedPortStr + `")`,
+		`(local tcp "localhost:` + deniedPortStr + `")`,
+		`(remote tcp "localhost:25038")`,
+		`(local tcp "localhost:25038")`,
+		`(local tcp "localhost:5037")`,
+	} {
+		if !strings.Contains(prof, want) {
+			t.Fatalf("profile missing %s:\n%s", want, prof)
+		}
 	}
 
 	canSandbox(t)
@@ -751,21 +774,47 @@ func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dialInSandbox := func(addr string) error {
+	runHelper := func(envKV string) ([]byte, error) {
 		argv, err := Command(spec, []string{exe, "-test.run=^TestHelperProcess$"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = f.repo
-		cmd.Env = append(os.Environ(), "SANDBOX_DIAL_TCP="+addr)
-		return cmd.Run()
+		cmd.Env = append(os.Environ(), envKV)
+		return cmd.CombinedOutput()
 	}
-	if err := dialInSandbox(deniedLn.Addr().String()); err == nil {
+	if _, err := runHelper("SANDBOX_DIAL_TCP=" + deniedLn.Addr().String()); err == nil {
 		t.Fatalf("sandboxed process connected to denied loopback TCP port %s", deniedLn.Addr())
 	}
-	if err := dialInSandbox(allowedLn.Addr().String()); err != nil {
-		t.Fatalf("sandboxed process was blocked from allowed loopback TCP port %s: %v", allowedLn.Addr(), err)
+	if out, err := runHelper("SANDBOX_DIAL_TCP=" + allowedLn.Addr().String()); err != nil {
+		t.Fatalf("sandboxed process was blocked from allowed loopback TCP port %s: %v\n%s", allowedLn.Addr(), err, out)
+	}
+
+	// Closing deniedLn frees deniedPort so we prove Seatbelt denies local bind
+	// with EPERM (exit code 4) rather than EADDRINUSE.
+	deniedAddr := deniedLn.Addr().String()
+	_ = deniedLn.Close()
+	expectBindDenied := func(addr string) {
+		t.Helper()
+		out, err := runHelper("SANDBOX_BIND_TCP=" + addr)
+		if err == nil {
+			t.Fatalf("sandboxed process bound denied loopback TCP address %s", addr)
+		}
+		var exitErr *exec.ExitError
+		if !errors.As(err, &exitErr) || exitErr.ExitCode() != 4 {
+			t.Fatalf("sandboxed bind(%s) failed with %v (want exit 4 / EPERM):\n%s", addr, err, out)
+		}
+	}
+	expectBindDenied(deniedAddr)
+	expectBindDenied(net.JoinHostPort("0.0.0.0", deniedPortStr))
+	if probeLn, err := net.Listen("tcp", "127.0.0.1:25038"); err == nil {
+		_ = probeLn.Close()
+		expectBindDenied("127.0.0.1:25038")
+		expectBindDenied("0.0.0.0:25038")
+	}
+	if out, err := runHelper("SANDBOX_BIND_TCP=127.0.0.1:0"); err != nil {
+		t.Fatalf("sandboxed process was blocked from binding allowed ephemeral loopback port: %v\n%s", err, out)
 	}
 }
 
@@ -814,8 +863,13 @@ func TestSandboxDeniesConfiguredPortsOnAnyHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := fmt.Sprintf(`(remote tcp "*:%d")`, deniedPort); !strings.Contains(prof, want) {
-		t.Fatalf("profile missing %s:\n%s", want, prof)
+	for _, want := range []string{
+		fmt.Sprintf(`(remote tcp "*:%d")`, deniedPort),
+		fmt.Sprintf(`(local tcp "*:%d")`, deniedPort),
+	} {
+		if !strings.Contains(prof, want) {
+			t.Fatalf("profile missing %s:\n%s", want, prof)
+		}
 	}
 
 	canSandbox(t)
@@ -823,21 +877,37 @@ func TestSandboxDeniesConfiguredPortsOnAnyHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dialInSandbox := func(addr string) error {
+	runHelper := func(envKV string) ([]byte, error) {
 		argv, err := Command(spec, []string{exe, "-test.run=^TestHelperProcess$"})
 		if err != nil {
 			t.Fatal(err)
 		}
 		cmd := exec.Command(argv[0], argv[1:]...)
 		cmd.Dir = f.repo
-		cmd.Env = append(os.Environ(), "SANDBOX_DIAL_TCP="+addr)
-		return cmd.Run()
+		cmd.Env = append(os.Environ(), envKV)
+		return cmd.CombinedOutput()
 	}
-	if err := dialInSandbox(deniedLn.Addr().String()); err == nil {
+	if _, err := runHelper("SANDBOX_DIAL_TCP=" + deniedLn.Addr().String()); err == nil {
 		t.Fatalf("sandboxed process connected to denied TCP port %s", deniedLn.Addr())
 	}
-	if err := dialInSandbox(allowedLn.Addr().String()); err != nil {
-		t.Fatalf("sandboxed process was blocked from allowed TCP port %s: %v", allowedLn.Addr(), err)
+	if out, err := runHelper("SANDBOX_DIAL_TCP=" + allowedLn.Addr().String()); err != nil {
+		t.Fatalf("sandboxed process was blocked from allowed TCP port %s: %v\n%s", allowedLn.Addr(), err, out)
+	}
+
+	// Closing deniedLn frees deniedPort on the non-loopback IP so we verify
+	// Seatbelt denies local bind on that interface with EPERM (exit code 4).
+	deniedAddr := deniedLn.Addr().String()
+	_ = deniedLn.Close()
+	out, err := runHelper("SANDBOX_BIND_TCP=" + deniedAddr)
+	if err == nil {
+		t.Fatalf("sandboxed process bound denied TCP address %s", deniedAddr)
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 4 {
+		t.Fatalf("sandboxed bind(%s) failed with %v (want exit 4 / EPERM):\n%s", deniedAddr, err, out)
+	}
+	if out, err := runHelper("SANDBOX_BIND_TCP=" + net.JoinHostPort(ip, "0")); err != nil {
+		t.Fatalf("sandboxed process was blocked from binding allowed ephemeral port on %s: %v\n%s", ip, err, out)
 	}
 }
 
