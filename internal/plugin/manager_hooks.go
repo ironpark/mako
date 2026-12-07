@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/binary"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -28,6 +29,8 @@ const (
 	TopicSessionTurnCompleted     = "session.turnCompleted"
 	TopicSessionApprovalRequested = "session.approvalRequested"
 	TopicSessionMessage           = "session.message"
+	TopicMetaCompleted            = "meta.completed"
+	TopicMetaFailed               = "meta.failed"
 )
 
 // SessionLifecycleEvent carries a snapshot taken at the transition.
@@ -148,6 +151,78 @@ func (m *Manager) lifecycleBusEvent(ev SessionLifecycleEvent) BusEvent {
 	event := BusEvent{ID: nonce(), Topic: ev.Topic, Node: cmp.Or(s.GetNodeId(), m.cfg.NodeID), Project: s.GetProject(),
 		Session: s.GetId(), Scope: "session:" + s.GetId(), Payload: payload}
 	m.resolveSessionProject(&event)
+	return event
+}
+
+// PublishMetaPromptCompleted publishes a meta.completed event to subscribed plugins.
+func (m *Manager) PublishMetaPromptCompleted(nodeID, sessionID, project, name, scope, mode string, durationMs int64, spawnedCount uint32) {
+	m.publishMetaPromptEvent(TopicMetaCompleted, nodeID, sessionID, project, &v2.MetaPromptCompleted{
+		Name:         name,
+		Scope:        scope,
+		Mode:         mode,
+		DurationMs:   clampDurationMs(durationMs),
+		SpawnedCount: spawnedCount,
+	})
+}
+
+// PublishMetaPromptFailed publishes a meta.failed event to subscribed plugins.
+func (m *Manager) PublishMetaPromptFailed(nodeID, sessionID, project, name, scope, errMsg string) {
+	errMsg, _ = cut(errMsg, maxEventText)
+	m.publishMetaPromptEvent(TopicMetaFailed, nodeID, sessionID, project, &v2.MetaPromptFailed{
+		Name:  name,
+		Scope: scope,
+		Error: errMsg,
+	})
+}
+
+func clampDurationMs(d int64) uint32 {
+	if d <= 0 {
+		return 0
+	}
+	if d > math.MaxUint32 {
+		return math.MaxUint32
+	}
+	return uint32(d)
+}
+
+func (m *Manager) publishMetaPromptEvent(topic, nodeID, sessionID, project string, payload proto.Message) {
+	if m == nil {
+		return
+	}
+	var event BusEvent
+	for _, p := range m.all() {
+		if !p.busWanted(topic) {
+			continue
+		}
+		if event.Topic == "" {
+			event = m.metaPromptBusEvent(topic, nodeID, sessionID, project, payload)
+		}
+		p.publishBusEvent(event)
+	}
+}
+
+func (m *Manager) metaPromptBusEvent(topic, nodeID, sessionID, project string, payload proto.Message) BusEvent {
+	if project == "" && sessionID != "" && m.cfg.Sessions != nil {
+		if s := m.sessionOf(sessionID); s != nil {
+			project = s.GetProject()
+			nodeID = cmp.Or(nodeID, s.GetNodeId())
+		}
+	}
+	event := BusEvent{
+		ID:      nonce(),
+		Topic:   topic,
+		Node:    cmp.Or(nodeID, m.cfg.NodeID),
+		Project: project,
+		Session: sessionID,
+		Payload: payload,
+	}
+	if sessionID != "" {
+		event.Scope = "session:" + sessionID
+	}
+	m.resolveSessionProject(&event)
+	if event.Scope == "" {
+		event.Scope = cmp.Or(event.projectScope, event.folderScope, protocol.ScopeGlobal)
+	}
 	return event
 }
 

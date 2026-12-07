@@ -240,9 +240,9 @@ type Agent struct {
 	// AllowAgent controls whether AI models/agents may delegate to the default
 	// (no-profile) agent configuration via MCP. Nil defaults to true.
 	AllowAgent *bool `json:"allow_agent,omitempty"`
-	// AllowTemplate controls whether prompt templates may run the default
+	// AllowMetaPrompt controls whether meta prompts may run the default
 	// (no-profile) agent configuration via mako.ask / mako.spawn. Nil defaults to true.
-	AllowTemplate *bool `json:"allow_template,omitempty"`
+	AllowMetaPrompt *bool `json:"allow_meta_prompt,omitempty"`
 	// Claude holds Claude Code-specific settings.
 	Claude ClaudeSettings `json:"claude,omitzero"`
 	// Protocol selects PTY (default), "acp", or OMP's native "omp-rpc".
@@ -291,8 +291,8 @@ func IsACP(name string, configured map[string]Agent) bool {
 // AgentAllowed reports whether models/agents may spawn this agent's default configuration via MCP.
 func (a Agent) AgentAllowed() bool { return a.AllowAgent == nil || *a.AllowAgent }
 
-// TemplateAllowed reports whether prompt templates may execute this agent's default configuration.
-func (a Agent) TemplateAllowed() bool { return a.AllowTemplate == nil || *a.AllowTemplate }
+// MetaPromptAllowed reports whether meta prompts may execute this agent's default configuration.
+func (a Agent) MetaPromptAllowed() bool { return a.AllowMetaPrompt == nil || *a.AllowMetaPrompt }
 
 // EffectivePermission returns the agent's resolved startup permission mode,
 // honoring explicit Permission, Yolo, and legacy YOLO flags in Args.
@@ -356,9 +356,9 @@ type Profile struct {
 	// AllowAgent controls whether AI models/agents may delegate to this profile
 	// via MCP (spawn_agent / list_agent_profiles). Nil defaults to true.
 	AllowAgent *bool `json:"allow_agent,omitempty"`
-	// AllowTemplate controls whether prompt templates may run this profile via
+	// AllowMetaPrompt controls whether meta prompts may run this profile via
 	// mako.ask / mako.spawn. Nil defaults to true.
-	AllowTemplate *bool `json:"allow_template,omitempty"`
+	AllowMetaPrompt *bool `json:"allow_meta_prompt,omitempty"`
 	// Claude holds Claude Code-specific settings for this profile.
 	Claude ClaudeSettings `json:"claude,omitzero"`
 }
@@ -366,8 +366,8 @@ type Profile struct {
 // AgentAllowed reports whether models/agents may spawn this profile via MCP.
 func (p Profile) AgentAllowed() bool { return p.AllowAgent == nil || *p.AllowAgent }
 
-// TemplateAllowed reports whether prompt templates may execute this profile.
-func (p Profile) TemplateAllowed() bool { return p.AllowTemplate == nil || *p.AllowTemplate }
+// MetaPromptAllowed reports whether meta prompts may execute this profile.
+func (p Profile) MetaPromptAllowed() bool { return p.AllowMetaPrompt == nil || *p.AllowMetaPrompt }
 
 // EffectivePermission returns the profile's resolved startup permission mode
 // ("" for the agent's built-in default without extra flags, "yolo" for YOLO,
@@ -458,7 +458,8 @@ func (p Profile) EffectiveAutoMemory(a Agent) bool {
 }
 
 // UnmarshalJSON also reads an agent written as its command alone, as
-// configurations did before agents had flags and profiles.
+// configurations did before agents had flags and profiles, and absorbs legacy
+// "allow_template" into AllowMetaPrompt when "allow_meta_prompt" is unset.
 func (a *Agent) UnmarshalJSON(b []byte) error {
 	var command []string
 	if err := json.Unmarshal(b, &command); err == nil {
@@ -466,7 +467,34 @@ func (a *Agent) UnmarshalJSON(b []byte) error {
 		return nil
 	}
 	type plain Agent
-	return json.Unmarshal(b, (*plain)(a))
+	aux := struct {
+		*plain
+		LegacyAllowTemplate *bool `json:"allow_template"`
+	}{plain: (*plain)(a)}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	if a.AllowMetaPrompt == nil && aux.LegacyAllowTemplate != nil {
+		a.AllowMetaPrompt = aux.LegacyAllowTemplate
+	}
+	return nil
+}
+
+// UnmarshalJSON decodes a profile, absorbing legacy "allow_template" into
+// AllowMetaPrompt when "allow_meta_prompt" is unset.
+func (p *Profile) UnmarshalJSON(b []byte) error {
+	type plain Profile
+	aux := struct {
+		*plain
+		LegacyAllowTemplate *bool `json:"allow_template"`
+	}{plain: (*plain)(p)}
+	if err := json.Unmarshal(b, &aux); err != nil {
+		return err
+	}
+	if p.AllowMetaPrompt == nil && aux.LegacyAllowTemplate != nil {
+		p.AllowMetaPrompt = aux.LegacyAllowTemplate
+	}
+	return nil
 }
 
 // Profile returns the profile called name.

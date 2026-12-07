@@ -300,38 +300,38 @@ public  final class AgentProfileInfo extends
     allowAgent_ = false;
   }
 
-  public static final int ALLOW_TEMPLATE_FIELD_NUMBER = 8;
-  private boolean allowTemplate_;
+  public static final int ALLOW_META_PROMPT_FIELD_NUMBER = 8;
+  private boolean allowMetaPrompt_;
   /**
-   * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
-   * @return Whether the allowTemplate field is set.
+   * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
+   * @return Whether the allowMetaPrompt field is set.
    */
   @java.lang.Override
-  public boolean hasAllowTemplate() {
+  public boolean hasAllowMetaPrompt() {
     return ((bitField0_ & 0x00000002) != 0);
   }
   /**
-   * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
-   * @return The allowTemplate.
+   * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
+   * @return The allowMetaPrompt.
    */
   @java.lang.Override
-  public boolean getAllowTemplate() {
-    return allowTemplate_;
+  public boolean getAllowMetaPrompt() {
+    return allowMetaPrompt_;
   }
   /**
-   * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
-   * @param value The allowTemplate to set.
+   * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
+   * @param value The allowMetaPrompt to set.
    */
-  private void setAllowTemplate(boolean value) {
+  private void setAllowMetaPrompt(boolean value) {
     bitField0_ |= 0x00000002;
-    allowTemplate_ = value;
+    allowMetaPrompt_ = value;
   }
   /**
-   * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
+   * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
    */
-  private void clearAllowTemplate() {
+  private void clearAllowMetaPrompt() {
     bitField0_ = (bitField0_ & ~0x00000002);
-    allowTemplate_ = false;
+    allowMetaPrompt_ = false;
   }
 
   public static dev.ironpark.mako.v2.AgentProfileInfo parseFrom(
@@ -725,38 +725,38 @@ public  final class AgentProfileInfo extends
     }
 
     /**
-     * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
-     * @return Whether the allowTemplate field is set.
+     * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
+     * @return Whether the allowMetaPrompt field is set.
      */
     @java.lang.Override
-    public boolean hasAllowTemplate() {
-      return instance.hasAllowTemplate();
+    public boolean hasAllowMetaPrompt() {
+      return instance.hasAllowMetaPrompt();
     }
     /**
-     * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
-     * @return The allowTemplate.
+     * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
+     * @return The allowMetaPrompt.
      */
     @java.lang.Override
-    public boolean getAllowTemplate() {
-      return instance.getAllowTemplate();
+    public boolean getAllowMetaPrompt() {
+      return instance.getAllowMetaPrompt();
     }
     /**
-     * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
-     * @param value The allowTemplate to set.
+     * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
+     * @param value The allowMetaPrompt to set.
      * @return This builder for chaining.
      */
-    public Builder setAllowTemplate(boolean value) {
+    public Builder setAllowMetaPrompt(boolean value) {
       copyOnWrite();
-      instance.setAllowTemplate(value);
+      instance.setAllowMetaPrompt(value);
       return this;
     }
     /**
-     * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
+     * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
      * @return This builder for chaining.
      */
-    public Builder clearAllowTemplate() {
+    public Builder clearAllowMetaPrompt() {
       copyOnWrite();
-      instance.clearAllowTemplate();
+      instance.clearAllowMetaPrompt();
       return this;
     }
 
@@ -784,7 +784,7 @@ public  final class AgentProfileInfo extends
             "yolo_",
             "spawnable_",
             "allowAgent_",
-            "allowTemplate_",
+            "allowMetaPrompt_",
           };
           java.lang.String info =
               "\u0000\b\u0000\u0001\u0001\b\b\u0000\u0000\u0000\u0001\u0208\u0002\u0208\u0003\u0208" +

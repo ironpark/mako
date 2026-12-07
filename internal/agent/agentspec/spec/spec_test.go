@@ -181,3 +181,111 @@ func TestLiftYoloArgsAndEffectivePermission(t *testing.T) {
 		t.Fatal("unexpected EffectiveYolo")
 	}
 }
+
+func TestAllowMetaPromptLegacyAbsorptionAndMarshal(t *testing.T) {
+	t.Run("agent absorbs legacy allow_template when allow_meta_prompt absent", func(t *testing.T) {
+		var a Agent
+		if err := json.Unmarshal([]byte(`{"command":["claude"],"allow_template":false}`), &a); err != nil {
+			t.Fatal(err)
+		}
+		if a.AllowMetaPrompt == nil || *a.AllowMetaPrompt || a.MetaPromptAllowed() {
+			t.Fatalf("got AllowMetaPrompt=%v allowed=%v, want &false", a.AllowMetaPrompt, a.MetaPromptAllowed())
+		}
+		raw, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := string(raw)
+		if !strings.Contains(s, `"allow_meta_prompt":false`) || strings.Contains(s, `"allow_template"`) {
+			t.Fatalf("unexpected marshaled JSON: %s", s)
+		}
+	})
+
+	t.Run("agent explicit allow_meta_prompt takes precedence over legacy allow_template", func(t *testing.T) {
+		var a1, a2 Agent
+		if err := json.Unmarshal([]byte(`{"command":["claude"],"allow_meta_prompt":true,"allow_template":false}`), &a1); err != nil {
+			t.Fatal(err)
+		}
+		if a1.AllowMetaPrompt == nil || !*a1.AllowMetaPrompt || !a1.MetaPromptAllowed() {
+			t.Fatalf("a1: got %v, want &true", a1.AllowMetaPrompt)
+		}
+		if err := json.Unmarshal([]byte(`{"command":["claude"],"allow_meta_prompt":false,"allow_template":true}`), &a2); err != nil {
+			t.Fatal(err)
+		}
+		if a2.AllowMetaPrompt == nil || *a2.AllowMetaPrompt || a2.MetaPromptAllowed() {
+			t.Fatalf("a2: got %v, want &false", a2.AllowMetaPrompt)
+		}
+	})
+
+	t.Run("agent null allow_meta_prompt falls back to legacy allow_template", func(t *testing.T) {
+		var a Agent
+		if err := json.Unmarshal([]byte(`{"command":["claude"],"allow_meta_prompt":null,"allow_template":false}`), &a); err != nil {
+			t.Fatal(err)
+		}
+		if a.AllowMetaPrompt == nil || *a.AllowMetaPrompt {
+			t.Fatalf("got %v, want &false", a.AllowMetaPrompt)
+		}
+	})
+
+	t.Run("agent defaults to allowed when unset", func(t *testing.T) {
+		var a Agent
+		if err := json.Unmarshal([]byte(`{"command":["claude"]}`), &a); err != nil {
+			t.Fatal(err)
+		}
+		if a.AllowMetaPrompt != nil || !a.MetaPromptAllowed() {
+			t.Fatalf("got AllowMetaPrompt=%v allowed=%v, want nil / true", a.AllowMetaPrompt, a.MetaPromptAllowed())
+		}
+		raw, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(raw), "allow_meta_prompt") || strings.Contains(string(raw), "allow_template") {
+			t.Fatalf("unset AllowMetaPrompt should be omitted: %s", raw)
+		}
+	})
+
+	t.Run("profile absorbs legacy allow_template and respects explicit allow_meta_prompt", func(t *testing.T) {
+		var a Agent
+		rawIn := `{
+			"command": ["claude"],
+			"profiles": [
+				{"name": "legacy-off", "allow_template": false},
+				{"name": "legacy-on", "allow_template": true},
+				{"name": "both-meta-true", "allow_meta_prompt": true, "allow_template": false},
+				{"name": "both-meta-false", "allow_meta_prompt": false, "allow_template": true},
+				{"name": "unset"}
+			]
+		}`
+		if err := json.Unmarshal([]byte(rawIn), &a); err != nil {
+			t.Fatal(err)
+		}
+		if len(a.Profiles) != 5 {
+			t.Fatalf("got %d profiles, want 5", len(a.Profiles))
+		}
+		if p := a.Profiles[0]; p.AllowMetaPrompt == nil || *p.AllowMetaPrompt || p.MetaPromptAllowed() {
+			t.Fatalf("legacy-off: %+v", p)
+		}
+		if p := a.Profiles[1]; p.AllowMetaPrompt == nil || !*p.AllowMetaPrompt || !p.MetaPromptAllowed() {
+			t.Fatalf("legacy-on: %+v", p)
+		}
+		if p := a.Profiles[2]; p.AllowMetaPrompt == nil || !*p.AllowMetaPrompt || !p.MetaPromptAllowed() {
+			t.Fatalf("both-meta-true: %+v", p)
+		}
+		if p := a.Profiles[3]; p.AllowMetaPrompt == nil || *p.AllowMetaPrompt || p.MetaPromptAllowed() {
+			t.Fatalf("both-meta-false: %+v", p)
+		}
+		if p := a.Profiles[4]; p.AllowMetaPrompt != nil || !p.MetaPromptAllowed() {
+			t.Fatalf("unset: %+v", p)
+		}
+		out, err := json.Marshal(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(out), `"allow_template"`) {
+			t.Fatalf("marshaled profiles leaked allow_template: %s", out)
+		}
+		if !strings.Contains(string(out), `"allow_meta_prompt":false`) || !strings.Contains(string(out), `"allow_meta_prompt":true`) {
+			t.Fatalf("marshaled profiles missing allow_meta_prompt: %s", out)
+		}
+	})
+}

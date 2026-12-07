@@ -61,8 +61,8 @@ message AgentSyncState {
   map<string, BytesReg> context_servers = 2;
   // Built-in skill overrides by skill name (Markdown contents of skills/<name>/SKILL.md).
   map<string, BytesReg> skills = 3;
-  // Custom prompt templates by filename (e.g. "review.md" -> Markdown contents).
-  map<string, BytesReg> templates = 4;
+  // Custom user meta prompts by filename (e.g. "review.md" -> Markdown contents).
+  map<string, BytesReg> meta_prompts = 4;
 }
 
 // SyncAgentConfig exchanges a peer's AgentSyncState and receives the receiver's

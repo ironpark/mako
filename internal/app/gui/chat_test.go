@@ -74,7 +74,7 @@ func TestChatSwitchKeepsLiveSessionAndComposer(t *testing.T) {
 	})
 	// A template's JavaScript runs off the UI goroutine, and what it makes
 	// is sent once it has.
-	tdir, _ := config.TemplatesDir()
+	tdir, _ := config.MetaPromptsDir()
 	_ = os.MkdirAll(tdir, 0o700)
 	_ = os.WriteFile(filepath.Join(tdir, "calc.md"), []byte("---\nargs: [{name: n, type: integer}]\n---\n```js\nargs.n * 3 + \" apples\"\n```\n"), 0o600)
 	m.setComposerDraft(id, "//calc 7")

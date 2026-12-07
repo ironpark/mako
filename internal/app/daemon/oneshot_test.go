@@ -210,7 +210,7 @@ func TestRunAgentPromptValidation(t *testing.T) {
 	}
 }
 
-func TestRunAgentPromptAllowTemplateAndEnv(t *testing.T) {
+func TestRunAgentPromptAllowMetaPromptAndEnv(t *testing.T) {
 	binDir := t.TempDir()
 	workDir := t.TempDir()
 	claudeBin := filepath.Join(binDir, "claude")
@@ -227,12 +227,12 @@ printf 'proj=%s;mode=%s;node=%s;prof=%s;parent=%s' "$AGENT_MAKO_PROJECT" "$AGENT
 		off := false
 		cfg.Agents = map[string]agentspec.Agent{
 			"claude": {
-				Command:       []string{claudeBin},
-				Enabled:       &on,
-				AllowTemplate: &off,
+				Command:         []string{claudeBin},
+				Enabled:         &on,
+				AllowMetaPrompt: &off,
 				Profiles: []agentspec.Profile{
 					{Name: "tmpl-ok", Model: "sonnet"},
-					{Name: "no-tmpl", Model: "sonnet", AllowTemplate: &off},
+					{Name: "no-tmpl", Model: "sonnet", AllowMetaPrompt: &off},
 				},
 			},
 		}
@@ -244,15 +244,15 @@ printf 'proj=%s;mode=%s;node=%s;prof=%s;parent=%s' "$AGENT_MAKO_PROJECT" "$AGENT
 	// Disallowed bare agent default is rejected.
 	if _, err := c.RunAgentPrompt(ctx, &protocol.RunAgentPrompt{
 		Agent: "claude", Project: workDir, Prompt: "hi",
-	}); err == nil || !strings.Contains(err.Error(), "not enabled for prompt templates") {
-		t.Fatalf("expected agent default template restriction error, got %v", err)
+	}); err == nil || !strings.Contains(err.Error(), "not enabled for meta prompts") {
+		t.Fatalf("expected agent default meta prompt restriction error, got %v", err)
 	}
 
 	// Disallowed profile is rejected.
 	if _, err := c.RunAgentPrompt(ctx, &protocol.RunAgentPrompt{
 		Agent: "claude", Profile: "no-tmpl", Project: workDir, Prompt: "hi",
-	}); err == nil || !strings.Contains(err.Error(), "not enabled for prompt templates") {
-		t.Fatalf("expected template restriction error, got %v", err)
+	}); err == nil || !strings.Contains(err.Error(), "not enabled for meta prompts") {
+		t.Fatalf("expected meta prompt restriction error, got %v", err)
 	}
 
 	// Allowed profile runs with full AGENT_MAKO_* env vars including parent & profile.

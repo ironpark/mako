@@ -755,10 +755,64 @@ func (c *Client) ListMCPExtensionConfigs(ctx context.Context) (*protocol.MCPExte
 	return request[*protocol.MCPExtensionConfigs](ctx, c, protocol.TypeListMCPExtensionConfigs, &protocol.ListMCPExtensionConfigs{})
 }
 
-// RunTemplate executes a prompt template (including sandboxed JS scripts and
-// mako.* host calls) on the local daemon.
-func (c *Client) RunTemplate(ctx context.Context, req *protocol.RunTemplate) (*protocol.TemplateResult, error) {
-	return request[*protocol.TemplateResult](ctx, c, protocol.TypeRunTemplate, req)
+// ListMetaPrompts lists resolved meta prompts across project, user, and builtin
+// scopes on a node.
+func (c *Client) ListMetaPrompts(ctx context.Context, req *protocol.ListMetaPrompts) (*protocol.MetaPrompts, error) {
+	return request[*protocol.MetaPrompts](ctx, c, protocol.TypeListMetaPrompts, req)
+}
+
+// SaveMetaPrompt validates and writes (or check-only validates) a meta prompt
+// on a node.
+func (c *Client) SaveMetaPrompt(ctx context.Context, req *protocol.SaveMetaPrompt) (*protocol.MetaPromptSaved, error) {
+	return request[*protocol.MetaPromptSaved](ctx, c, protocol.TypeSaveMetaPrompt, req)
+}
+
+// DeleteMetaPrompt deletes a user or project meta prompt on a node.
+func (c *Client) DeleteMetaPrompt(ctx context.Context, req *protocol.DeleteMetaPrompt) (*protocol.MetaPromptDeleted, error) {
+	return request[*protocol.MetaPromptDeleted](ctx, c, protocol.TypeDeleteMetaPrompt, req)
+}
+
+// RunMetaPrompt executes a meta prompt (including sandboxed JS scripts and
+// mako.* host calls) on a node, calling onEvent for each progress frame
+// (!ev.GetDone()) until the final frame (ev.GetDone()) arrives or ctx ends.
+func (c *Client) RunMetaPrompt(ctx context.Context, req *protocol.RunMetaPrompt, onEvent func(*protocol.MetaPromptEvent)) (*protocol.MetaPromptEvent, error) {
+	s, err := c.stream(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Hangup()
+	stop := context.AfterFunc(ctx, func() { _ = s.Hangup() })
+	defer stop()
+	if err := s.Send(protocol.TypeRunMetaPrompt, "", req); err != nil {
+		if !stop() {
+			return nil, ctx.Err()
+		}
+		return nil, err
+	}
+	for {
+		env, err := s.Recv()
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			return nil, err
+		}
+		ev, err := transport.Reply[*protocol.MetaPromptEvent](env)
+		if err != nil {
+			return nil, err
+		}
+		if ev.GetDone() {
+			return ev, nil
+		}
+		if onEvent != nil {
+			onEvent(ev)
+		}
+	}
+}
+
+// MigrateMetaPrompts runs deterministic v1 template migration on a node.
+func (c *Client) MigrateMetaPrompts(ctx context.Context, req *protocol.MigrateMetaPrompts) (*protocol.MetaPromptMigrationResult, error) {
+	return request[*protocol.MetaPromptMigrationResult](ctx, c, protocol.TypeMigrateMetaPrompts, req)
 }
 
 // TestSSHHost probes an SSH host from the daemon without leaving a persistent

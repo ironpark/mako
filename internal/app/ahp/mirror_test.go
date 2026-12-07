@@ -171,7 +171,7 @@ func TestMirrorApprovalFilteringAndNoActiveTurn(t *testing.T) {
 
 	for _, a := range []*protocol.Approval{
 		{Id: "lay1", Tool: "set_layout", Kind: protocol.ToolLayout},
-		{Id: "tmpl1", Tool: "save_template", Kind: protocol.ToolTemplate},
+		{Id: "tmpl1", Tool: "save_meta_prompt", Kind: protocol.ToolMetaPrompt},
 		{Id: "q1", Tool: "AskUserQuestion", Kind: protocol.ToolQuestion},
 		{Id: "q2", Tool: "Ask", Questions: []*protocol.Question{{Question: "Pick one"}}},
 	} {

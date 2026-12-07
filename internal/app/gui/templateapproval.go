@@ -16,7 +16,6 @@ import (
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 // A prompt template an agent wrote (save_template, as the built-in
@@ -64,7 +63,7 @@ func readTemplateRequest(a *protocol.Approval) templateRequest {
 	if r.t, r.err = prompttmpl.ParseStatic(r.Name, []byte(r.Content)); r.err != nil {
 		return r
 	}
-	if dir, err := config.TemplatesDir(); err == nil {
+	if dir, err := config.MetaPromptsDir(); err == nil {
 		r.old, _ = os.ReadFile(filepath.Join(dir, r.Name+".md"))
 	}
 	return r
@@ -76,50 +75,39 @@ func (r templateRequest) taken() bool {
 	return !r.Replace && (r.old != nil || prompttmpl.BuiltinTemplate(r.Name) != nil)
 }
 
-// save writes r into the templates folder, as it was read.
-func (r templateRequest) save() error {
+// validate reports whether r is valid and allowed to be saved by the daemon.
+func (r templateRequest) validate() error {
 	switch {
 	case r.err != nil:
 		return r.err
 	case r.taken():
 		return errTemplateTaken
 	}
-	dir, err := config.TemplatesDir()
-	if err != nil {
-		return err
-	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return err
-	}
-	return fsutil.Write(filepath.Join(dir, r.Name+".md"), []byte(r.Content))
+	return nil
 }
 
-// saveTemplateApproval saves the template approval a of session id's
-// agent asks for, and answers it as answerTemplate says. Saved, it is in
-// // at once: every composer reads the templates again.
+// saveTemplateApproval validates the meta prompt approval a of session id's
+// agent asks for and answers it as answerTemplate says. Upon DecisionAllow the
+// daemon writes the file atomically, so every composer invalidates its cached
+// templates to pick up the saved file on the next read.
 func (m *model) saveTemplateApproval(id string, a *protocol.Approval) {
 	answer := m.answerTemplate(a)
 	m.answerApproval(id, answer)
-	if answer.GetOption() == protocol.TemplateSaved {
-		for _, state := range m.chats {
-			m.readTemplates(state, true)
-		}
+	if answer.GetDecision() == protocol.DecisionAllow {
+		m.invalidateSessionTemplates()
 	}
 }
 
-// answerTemplate saves the template approval a asks for, and is the
-// answer to it: allowed, as saved, once it is; declined, with why it
-// could not be, to the agent, otherwise.
+// answerTemplate validates the meta prompt approval a asks for, and returns the
+// answer to it: allowed (so the daemon saves it atomically) when valid, or
+// declined with why it could not be saved otherwise.
 func (m *model) answerTemplate(a *protocol.Approval) *protocol.AnswerApproval {
 	r := readTemplateRequest(a)
-	if err := r.save(); err != nil {
-		if r.err == nil && !errors.Is(err, errTemplateTaken) {
-			m.toaster.Push(ui.Toast(T("Could not save the template"), err.Error()).Destructive())
-		}
+	if err := r.validate(); err != nil {
 		return &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionDeny,
 			Message: "the window could not save it: " + err.Error()}
 	}
-	return &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionAllow, Option: protocol.TemplateSaved}
+	return &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionAllow}
 }
 
 // templateApprovalCard is a template's approval at the foot of Chat: what

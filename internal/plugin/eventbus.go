@@ -760,7 +760,7 @@ func (s busSubscription) matches(e BusEvent) bool {
 	if e.Topic == "settings.changed" {
 		return slices.Contains(b.inheritedScopes, e.Scope)
 	}
-	if strings.HasPrefix(e.Topic, "session.") && e.Project != "" {
+	if (strings.HasPrefix(e.Topic, "session.") || strings.HasPrefix(e.Topic, "meta.")) && e.Project != "" {
 		if b.instance.scopeKey == e.projectScope {
 			return true
 		}

@@ -54,8 +54,8 @@ printf 'yolo=%s|prompt=%s' "$yolo" "$prompt"
 						Args:        []string{"--dangerously-skip-permissions"},
 					},
 					{
-						Name:          "no-auto",
-						AllowTemplate: &off,
+						Name:            "no-auto",
+						AllowMetaPrompt: &off,
 					},
 				},
 			},
@@ -74,7 +74,7 @@ printf 'yolo=%s|prompt=%s' "$yolo" "$prompt"
 		}
 		if c.Agent == "claude" && c.Profile == "no-auto" {
 			foundNoAuto = true
-			if c.Askable || !strings.Contains(c.Reason, "allow_template") {
+			if c.Askable || !strings.Contains(c.Reason, "allow_meta_prompt") {
 				t.Fatalf("unexpected no-auto choice: %+v", c)
 			}
 		}

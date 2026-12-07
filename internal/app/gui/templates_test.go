@@ -23,7 +23,7 @@ import (
 // draft and says what is wrong.
 func TestTheComposerSendsATemplatesPrompt(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestTheComposerSendsATemplatesPrompt(t *testing.T) {
 
 func TestComposerSelectArgumentAutocompleteAndSubmit(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -200,7 +200,7 @@ Deploy to {{env}} (dry={{dry_run}}).
 
 func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -304,7 +304,7 @@ func TestReadTemplatesUsesMetadataAndStampCache(t *testing.T) {
 
 func TestReadTemplatesAsyncPostAndInvalidation(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestReadTemplatesAsyncPostAndInvalidation(t *testing.T) {
 
 func TestTemplateHintRespectsAgentAndProfile(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
-	dir, err := config.TemplatesDir()
+	dir, err := config.MetaPromptsDir()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -483,27 +483,27 @@ func TestTemplateHostDoesNotCloseSharedDaemonClient(t *testing.T) {
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: home}})
 	m.Nodes.Set([]*protocol.Node{d.Self()})
 
-	res, err := shared.RunTemplate(ctx, &protocol.RunTemplate{
+	res, err := shared.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
 		Name:      "agents",
 		Source:    []byte("```js\nconst cat = await mako.agents();\nreturn cat.nodeId;\n```\n"),
 		SessionId: "s",
 		NodeId:    cfg.NodeID,
-	})
+	}, nil)
 	if err != nil {
-		t.Fatalf("RunTemplate agents: %v", err)
+		t.Fatalf("RunMetaPrompt agents: %v", err)
 	}
 	if res.GetOutput() != cfg.NodeID {
-		t.Fatalf("RunTemplate output = %q, want %q", res.GetOutput(), cfg.NodeID)
+		t.Fatalf("RunMetaPrompt output = %q, want %q", res.GetOutput(), cfg.NodeID)
 	}
 
 	after, err := m.link.client(ctx)
 	if err != nil {
-		t.Fatalf("link.client after RunTemplate: %v", err)
+		t.Fatalf("link.client after RunMetaPrompt: %v", err)
 	}
 	if after != shared {
-		t.Fatal("RunTemplate replaced the shared daemon client")
+		t.Fatal("RunMetaPrompt replaced the shared daemon client")
 	}
 	if _, err := shared.Nodes(ctx); err != nil {
-		t.Fatalf("shared daemon client was closed by RunTemplate: %v", err)
+		t.Fatalf("shared daemon client was closed by RunMetaPrompt: %v", err)
 	}
 }

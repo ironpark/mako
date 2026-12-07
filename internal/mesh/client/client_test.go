@@ -200,3 +200,157 @@ func TestWaitSession(t *testing.T) {
 		}
 	})
 }
+
+func TestMetaPromptRPCsAndStreaming(t *testing.T) {
+	dir, err := os.MkdirTemp("", "mako-mp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	path := filepath.Join(dir, "d.sock")
+	ln, err := transport.Listen(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+
+	hangupSeen := make(chan struct{}, 1)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func(conn net.Conn) {
+				defer conn.Close()
+				s := transport.NewStream(conn)
+				if _, err := protocol.ReadFrame(s); err != nil {
+					return
+				}
+				if err := s.Send(protocol.TypeWelcome, "", &protocol.Welcome{Node: &protocol.Node{Id: "d"}}); err != nil {
+					return
+				}
+				env, err := protocol.ReadFrame(s)
+				if err != nil {
+					return
+				}
+				switch env.Type() {
+				case protocol.TypeListMetaPrompts:
+					_ = s.Send(protocol.TypeMetaPrompts, env.GetId(), &protocol.MetaPrompts{
+						Items: []*protocol.MetaPromptInfo{{Name: "review", Scope: "project"}},
+					})
+				case protocol.TypeSaveMetaPrompt:
+					req, _ := protocol.Body[*protocol.SaveMetaPrompt](env)
+					_ = s.Send(protocol.TypeMetaPromptSaved, env.GetId(), &protocol.MetaPromptSaved{
+						Item: &protocol.MetaPromptInfo{Name: req.GetName(), Scope: req.GetScope()},
+					})
+				case protocol.TypeDeleteMetaPrompt:
+					req, _ := protocol.Body[*protocol.DeleteMetaPrompt](env)
+					_ = s.Send(protocol.TypeMetaPromptDeleted, env.GetId(), &protocol.MetaPromptDeleted{
+						Name: req.GetName(), Scope: req.GetScope(),
+					})
+				case protocol.TypeMigrateMetaPrompts:
+					_ = s.Send(protocol.TypeMetaPromptMigrationResult, env.GetId(), &protocol.MetaPromptMigrationResult{
+						Items: []*protocol.MigrationItemInfo{{Kind: "meta-prompt", Name: "old", Status: "migrated"}},
+					})
+				case protocol.TypeRunMetaPrompt:
+					req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
+					switch req.GetName() {
+					case "stream-ok":
+						_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{Done: false, Message: "step 1"})
+						_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{Done: false, Message: "step 2"})
+						_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{
+							Done:   true,
+							Output: "final output",
+							Mode:   "prompt",
+							Trace:  []*protocol.MetaPromptTrace{{Method: "mako.git.status", Summary: "ok", DurationMs: 5}},
+						})
+					case "stream-err":
+						_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{Done: false, Message: "working"})
+						_ = protocol.WriteError(s, env.GetId(), errors.New("boom"))
+					case "stream-hang":
+						_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{Done: false, Message: "started"})
+						_, _ = io.Copy(io.Discard, conn)
+						select {
+						case hangupSeen <- struct{}{}:
+						default:
+						}
+					}
+				}
+			}(conn)
+		}
+	}()
+
+	c, err := Dial(context.Background(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+
+	list, err := c.ListMetaPrompts(context.Background(), &protocol.ListMetaPrompts{IncludeContent: true})
+	if err != nil || len(list.GetItems()) != 1 || list.GetItems()[0].GetName() != "review" {
+		t.Fatalf("ListMetaPrompts = %+v, %v", list, err)
+	}
+	saved, err := c.SaveMetaPrompt(context.Background(), &protocol.SaveMetaPrompt{Name: "review", Scope: "user", Content: []byte("hi")})
+	if err != nil || saved.GetItem().GetName() != "review" || saved.GetItem().GetScope() != "user" {
+		t.Fatalf("SaveMetaPrompt = %+v, %v", saved, err)
+	}
+	deleted, err := c.DeleteMetaPrompt(context.Background(), &protocol.DeleteMetaPrompt{Name: "review", Scope: "user"})
+	if err != nil || deleted.GetName() != "review" || deleted.GetScope() != "user" {
+		t.Fatalf("DeleteMetaPrompt = %+v, %v", deleted, err)
+	}
+	migrated, err := c.MigrateMetaPrompts(context.Background(), &protocol.MigrateMetaPrompts{DryRun: true})
+	if err != nil || len(migrated.GetItems()) != 1 || migrated.GetItems()[0].GetStatus() != "migrated" {
+		t.Fatalf("MigrateMetaPrompts = %+v, %v", migrated, err)
+	}
+
+	var progress []string
+	finalEv, err := c.RunMetaPrompt(context.Background(), &protocol.RunMetaPrompt{Name: "stream-ok"}, func(ev *protocol.MetaPromptEvent) {
+		progress = append(progress, ev.GetMessage())
+	})
+	if err != nil {
+		t.Fatalf("RunMetaPrompt(stream-ok): %v", err)
+	}
+	if !finalEv.GetDone() || finalEv.GetOutput() != "final output" || len(finalEv.GetTrace()) != 1 {
+		t.Fatalf("unexpected final event: %+v", finalEv)
+	}
+	if len(progress) != 2 || progress[0] != "step 1" || progress[1] != "step 2" {
+		t.Fatalf("progress = %v, want [step 1 step 2]", progress)
+	}
+
+	if _, err := c.RunMetaPrompt(context.Background(), &protocol.RunMetaPrompt{Name: "stream-err"}, nil); err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("RunMetaPrompt(stream-err) = %v, want boom", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	gotFirst := make(chan struct{}, 1)
+	doneCh := make(chan error, 1)
+	go func() {
+		_, runErr := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{Name: "stream-hang"}, func(ev *protocol.MetaPromptEvent) {
+			select {
+			case gotFirst <- struct{}{}:
+			default:
+			}
+		})
+		doneCh <- runErr
+	}()
+	select {
+	case <-gotFirst:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for first progress frame")
+	}
+	cancel()
+	select {
+	case runErr := <-doneCh:
+		if !errors.Is(runErr, context.Canceled) {
+			t.Fatalf("expected context.Canceled, got %v", runErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunMetaPrompt did not return promptly on cancel")
+	}
+	select {
+	case <-hangupSeen:
+	case <-time.After(2 * time.Second):
+		t.Fatal("server did not observe hangup after RunMetaPrompt cancel")
+	}
+}

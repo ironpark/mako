@@ -44,7 +44,7 @@ func TestEvaluatePolicyDenyWinsAndInteractiveProtected(t *testing.T) {
 		t.Fatalf("question approval must never be auto-approved: %+v", d)
 	}
 	// Nor by the rules alone.
-	for _, kind := range []string{protocol.ToolQuestion, protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolTemplate} {
+	for _, kind := range []string{protocol.ToolQuestion, protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolMetaPrompt} {
 		if d := EvaluateRules([]Rule{{ID: "all", Enabled: true, Action: ActionAllow, Tool: "*"}}, Call{Agent: "claude", Tool: "x", Kind: kind}); d.Matched {
 			t.Fatalf("EvaluateRules decided a %s approval: %+v", kind, d)
 		}

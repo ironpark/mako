@@ -985,16 +985,16 @@ func TestAHPExternalStreamRefusesLocalOnlyApprovalsAndRemoteNodes(t *testing.T) 
 		t.Fatal("AHP stream was allowed to answer a local-only layout approval")
 	}
 
-	// Open a template approval owned by d.templateAsks.
-	_ = d.templateAsks.open("tmpl-1", "s1")
-	defer d.templateAsks.close("tmpl-1")
+	// Open a meta prompt approval owned by d.metaPromptAsks.
+	_ = d.metaPromptAsks.open("mp-1", "s1")
+	defer d.metaPromptAsks.close("mp-1")
 	if _, err := ahpClient.SessionAction(t.Context(), &protocol.SessionAction{
 		SessionId: "s1", ClientId: "ahp-test", ClientSeq: 2,
 		Action: &protocol.SessionAction_AnswerApproval{AnswerApproval: &protocol.AnswerApproval{
-			SessionId: "s1", ApprovalId: "tmpl-1", Decision: protocol.DecisionAllow, Option: protocol.TemplateSaved,
+			SessionId: "s1", ApprovalId: "mp-1", Decision: protocol.DecisionAllow,
 		}},
 	}); err == nil {
-		t.Fatal("AHP stream was allowed to answer a template approval")
+		t.Fatal("AHP stream was allowed to answer a meta prompt approval")
 	}
 
 	// Open a structured question approval in d.approvals.

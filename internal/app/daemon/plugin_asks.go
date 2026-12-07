@@ -38,7 +38,7 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 				_, oneShot = e.Driver.(agent.OneShot)
 			}
 		}
-		makeChoice := func(profile, desc, model, effort string, tmplAllowed bool) plugin.AgentChoice {
+		makeChoice := func(profile, desc, model, effort string, metaAllowed bool) plugin.AgentChoice {
 			ch := plugin.AgentChoice{
 				Agent:       name,
 				Profile:     profile,
@@ -52,16 +52,16 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 				ch.Reason = "not installed"
 			case !oneShot:
 				ch.Reason = "takes no one-shot prompts"
-			case !tmplAllowed:
-				ch.Reason = "not allowed for automation (allow_template is off)"
+			case !metaAllowed:
+				ch.Reason = "not allowed for automation (allow_meta_prompt is off)"
 			default:
 				ch.Askable = true
 			}
 			return ch
 		}
-		out = append(out, makeChoice("", "", "", "", ag.TemplateAllowed()))
+		out = append(out, makeChoice("", "", "", "", ag.MetaPromptAllowed()))
 		for _, prof := range ag.Profiles {
-			out = append(out, makeChoice(prof.Name, prof.Description, prof.Model, prof.Effort, prof.TemplateAllowed()))
+			out = append(out, makeChoice(prof.Name, prof.Description, prof.Model, prof.Effort, prof.MetaPromptAllowed()))
 		}
 	}
 	return out

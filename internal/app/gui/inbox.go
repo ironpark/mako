@@ -122,7 +122,7 @@ func isBatchSafeApproval(a *protocol.Approval) bool {
 		return false
 	}
 	switch a.GetKind() {
-	case protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolTemplate, protocol.ToolSecret:
+	case protocol.ToolExitPlan, protocol.ToolLayout, protocol.ToolMetaPrompt, protocol.ToolSecret:
 		return false
 	}
 	return true
@@ -712,7 +712,7 @@ func inboxCard(m *model, sw *spaceWindowState, it inboxItem, nodes []*protocol.N
 					inTerminalButton(m.decide(id, a, protocol.DecisionTerminal)),
 				).Gap(8).RunGap(8),
 			)
-		} else if a.GetKind() == protocol.ToolTemplate {
+		} else if a.GetKind() == protocol.ToolMetaPrompt {
 			rows = append(rows,
 				widget.Text(T("Save a template?")).Size(13).Weight(ggui.WeightMedium),
 				widget.Wrap(

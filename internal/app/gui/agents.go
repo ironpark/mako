@@ -51,7 +51,7 @@ type agentDraft struct {
 	Fast                   string // "", "on", or "off"
 	Permission             string // "", "default", driver mode, or "yolo"
 	AllowAgent             bool   // allow models/agents to spawn via MCP
-	AllowTemplate          bool   // allow prompt templates to run
+	AllowMetaPrompt        bool   // allow meta prompts to run
 	ClaudeCommitSignature  bool   // claude: include commit and PR attribution signatures (off by default)
 	ClaudeAgentsMDFallback string // claude: "", "on", or "off" (agent: default on; profile: inherit)
 	ClaudeAutoMemory       string // claude: "", "on", or "off" (agent: default on; profile: inherit)
@@ -86,7 +86,7 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 			ID: len(out) + 1, Agent: name, OrigAgent: name,
 			Command: agentspec.JoinArgs(a.Command), Args: agentspec.JoinArgs(agentArgs), Env: agentspec.FormatEnv(a.Env),
 			Model: a.Model, Effort: a.Effort, Fast: boolOptionString(a.Fast), Permission: agentPerm,
-			AllowAgent: a.AgentAllowed(), AllowTemplate: a.TemplateAllowed(),
+			AllowAgent: a.AgentAllowed(), AllowMetaPrompt: a.MetaPromptAllowed(),
 			ClaudeCommitSignature:  a.Claude.CommitSignature,
 			ClaudeAgentsMDFallback: boolOptionString(a.Claude.AgentsMDFallback),
 			ClaudeAutoMemory:       boolOptionString(a.Claude.AutoMemory),
@@ -130,7 +130,7 @@ func draftAgents(configured map[string]agentspec.Agent) []agentDraft {
 				ID: len(out) + 1, Agent: name, OrigAgent: name, Profile: p.Name, OrigProfile: p.Name, IsProfile: true,
 				Description: p.Description, Args: agentspec.JoinArgs(pArgs), ReplaceArgs: p.ReplaceArgs, Env: agentspec.FormatEnv(p.Env),
 				Model: p.Model, Effort: p.Effort, Fast: boolOptionString(p.Fast), Permission: profPerm,
-				AllowAgent: p.AgentAllowed(), AllowTemplate: p.TemplateAllowed(),
+				AllowAgent: p.AgentAllowed(), AllowMetaPrompt: p.MetaPromptAllowed(),
 				ClaudeCommitSignature:  p.Claude.CommitSignature,
 				ClaudeAgentsMDFallback: boolOptionString(p.Claude.AgentsMDFallback),
 				ClaudeAutoMemory:       boolOptionString(p.Claude.AutoMemory),
@@ -262,9 +262,9 @@ func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, conf
 			off := false
 			a.AllowAgent = &off
 		}
-		if !r.AllowTemplate {
+		if !r.AllowMetaPrompt {
 			off := false
-			a.AllowTemplate = &off
+			a.AllowMetaPrompt = &off
 		}
 		out[agentName] = a
 	}
@@ -318,9 +318,9 @@ func applyAgentsWithRenames(rows []agentDraft) (map[string]agentspec.Agent, conf
 			off := false
 			p.AllowAgent = &off
 		}
-		if !r.AllowTemplate {
+		if !r.AllowMetaPrompt {
 			off := false
-			p.AllowTemplate = &off
+			p.AllowMetaPrompt = &off
 		}
 		switch perm {
 		case agentspec.PermissionYOLO:
@@ -603,7 +603,7 @@ func (m *model) addProfile(agent string) {
 	for n := 2; taken[name]; n++ {
 		name = "profile" + strconv.Itoa(n)
 	}
-	row := agentDraft{ID: m.nextAgentID(), Agent: agent, OrigAgent: agent, Profile: name, IsProfile: true, AllowAgent: true, AllowTemplate: true}
+	row := agentDraft{ID: m.nextAgentID(), Agent: agent, OrigAgent: agent, Profile: name, IsProfile: true, AllowAgent: true, AllowMetaPrompt: true}
 	m.AgentDraft.Set(slices.Insert(rows, at, row))
 }
 
@@ -617,7 +617,7 @@ func (m *model) addAgent(name string) error {
 	if slices.ContainsFunc(rows, func(r agentDraft) bool { return strings.TrimSpace(r.Agent) == name }) {
 		return fmt.Errorf(T("there is already an agent named %s"), name)
 	}
-	m.AgentDraft.Set(append(slices.Clone(rows), agentDraft{ID: m.nextAgentID(), Agent: name, Command: name, AllowAgent: true, AllowTemplate: true}))
+	m.AgentDraft.Set(append(slices.Clone(rows), agentDraft{ID: m.nextAgentID(), Agent: name, Command: name, AllowAgent: true, AllowMetaPrompt: true}))
 	return nil
 }
 
@@ -1511,7 +1511,7 @@ func executionSwitches(m *model, id int, target string, isProfile bool) ggui.Wid
 			widget.Text(T("Allow in templates")).Size(12.5).Weight(ggui.WeightMedium),
 			muted(widget.Text(tmplDesc).Size(11.5)),
 		).Gap(2).Stretch()),
-		ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.AllowTemplate }), "").
+		ui.Switch(m.agentBoolField(id, func(d *agentDraft) *bool { return &d.AllowMetaPrompt }), "").
 			Name(Tf("%s allow in templates", target)),
 	).Gap(10).Align(widget.AlignCenter)
 	return widget.Box(widget.Column(agentSwitch, hline(), templateSwitch).Gap(8).Stretch()).

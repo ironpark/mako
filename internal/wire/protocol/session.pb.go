@@ -5024,145 +5024,6 @@ func (x *MCPExtensionConfigs) GetConfigs() []*MCPExtensionConfig {
 	return nil
 }
 
-// RunTemplate executes a prompt template (including sandboxed JS scripts) on
-// the daemon so front-ends do not link the JS runtime (revision 63).
-type RunTemplate struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Source        []byte                 `protobuf:"bytes,2,opt,name=source,proto3" json:"source,omitempty"`
-	Args          string                 `protobuf:"bytes,3,opt,name=args,proto3" json:"args,omitempty"`
-	Builtins      map[string]string      `protobuf:"bytes,4,rep,name=builtins,proto3" json:"builtins,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	SessionId     string                 `protobuf:"bytes,5,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	NodeId        string                 `protobuf:"bytes,6,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RunTemplate) Reset() {
-	*x = RunTemplate{}
-	mi := &file_mako_v2_session_proto_msgTypes[58]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RunTemplate) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RunTemplate) ProtoMessage() {}
-
-func (x *RunTemplate) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_session_proto_msgTypes[58]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RunTemplate.ProtoReflect.Descriptor instead.
-func (*RunTemplate) Descriptor() ([]byte, []int) {
-	return file_mako_v2_session_proto_rawDescGZIP(), []int{58}
-}
-
-func (x *RunTemplate) GetName() string {
-	if x != nil {
-		return x.Name
-	}
-	return ""
-}
-
-func (x *RunTemplate) GetSource() []byte {
-	if x != nil {
-		return x.Source
-	}
-	return nil
-}
-
-func (x *RunTemplate) GetArgs() string {
-	if x != nil {
-		return x.Args
-	}
-	return ""
-}
-
-func (x *RunTemplate) GetBuiltins() map[string]string {
-	if x != nil {
-		return x.Builtins
-	}
-	return nil
-}
-
-func (x *RunTemplate) GetSessionId() string {
-	if x != nil {
-		return x.SessionId
-	}
-	return ""
-}
-
-func (x *RunTemplate) GetNodeId() string {
-	if x != nil {
-		return x.NodeId
-	}
-	return ""
-}
-
-// TemplateResult answers RunTemplate (revision 63).
-type TemplateResult struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Output        string                 `protobuf:"bytes,1,opt,name=output,proto3" json:"output,omitempty"`
-	Spawned       []*SessionInfo         `protobuf:"bytes,2,rep,name=spawned,proto3" json:"spawned,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *TemplateResult) Reset() {
-	*x = TemplateResult{}
-	mi := &file_mako_v2_session_proto_msgTypes[59]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *TemplateResult) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*TemplateResult) ProtoMessage() {}
-
-func (x *TemplateResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_session_proto_msgTypes[59]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use TemplateResult.ProtoReflect.Descriptor instead.
-func (*TemplateResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_session_proto_rawDescGZIP(), []int{59}
-}
-
-func (x *TemplateResult) GetOutput() string {
-	if x != nil {
-		return x.Output
-	}
-	return ""
-}
-
-func (x *TemplateResult) GetSpawned() []*SessionInfo {
-	if x != nil {
-		return x.Spawned
-	}
-	return nil
-}
-
 // PromoteToWorktree moves an existing session from a repository's main
 // checkout into a freshly created git worktree in place, keeping the same
 // session_id (revision 64).
@@ -5182,7 +5043,7 @@ type PromoteToWorktree struct {
 
 func (x *PromoteToWorktree) Reset() {
 	*x = PromoteToWorktree{}
-	mi := &file_mako_v2_session_proto_msgTypes[60]
+	mi := &file_mako_v2_session_proto_msgTypes[58]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5194,7 +5055,7 @@ func (x *PromoteToWorktree) String() string {
 func (*PromoteToWorktree) ProtoMessage() {}
 
 func (x *PromoteToWorktree) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_session_proto_msgTypes[60]
+	mi := &file_mako_v2_session_proto_msgTypes[58]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5207,7 +5068,7 @@ func (x *PromoteToWorktree) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteToWorktree.ProtoReflect.Descriptor instead.
 func (*PromoteToWorktree) Descriptor() ([]byte, []int) {
-	return file_mako_v2_session_proto_rawDescGZIP(), []int{60}
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{58}
 }
 
 func (x *PromoteToWorktree) GetNodeId() string {
@@ -5267,7 +5128,7 @@ type PromoteToWorktreeResult struct {
 
 func (x *PromoteToWorktreeResult) Reset() {
 	*x = PromoteToWorktreeResult{}
-	mi := &file_mako_v2_session_proto_msgTypes[61]
+	mi := &file_mako_v2_session_proto_msgTypes[59]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5279,7 +5140,7 @@ func (x *PromoteToWorktreeResult) String() string {
 func (*PromoteToWorktreeResult) ProtoMessage() {}
 
 func (x *PromoteToWorktreeResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_session_proto_msgTypes[61]
+	mi := &file_mako_v2_session_proto_msgTypes[59]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5292,7 +5153,7 @@ func (x *PromoteToWorktreeResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PromoteToWorktreeResult.ProtoReflect.Descriptor instead.
 func (*PromoteToWorktreeResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_session_proto_rawDescGZIP(), []int{61}
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{59}
 }
 
 func (x *PromoteToWorktreeResult) GetSession() *SessionInfo {
@@ -5360,7 +5221,7 @@ type BranchSessionFromTurn struct {
 
 func (x *BranchSessionFromTurn) Reset() {
 	*x = BranchSessionFromTurn{}
-	mi := &file_mako_v2_session_proto_msgTypes[62]
+	mi := &file_mako_v2_session_proto_msgTypes[60]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5372,7 +5233,7 @@ func (x *BranchSessionFromTurn) String() string {
 func (*BranchSessionFromTurn) ProtoMessage() {}
 
 func (x *BranchSessionFromTurn) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_session_proto_msgTypes[62]
+	mi := &file_mako_v2_session_proto_msgTypes[60]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5385,7 +5246,7 @@ func (x *BranchSessionFromTurn) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BranchSessionFromTurn.ProtoReflect.Descriptor instead.
 func (*BranchSessionFromTurn) Descriptor() ([]byte, []int) {
-	return file_mako_v2_session_proto_rawDescGZIP(), []int{62}
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{60}
 }
 
 func (x *BranchSessionFromTurn) GetNodeId() string {
@@ -5465,7 +5326,7 @@ type BranchSessionResult struct {
 
 func (x *BranchSessionResult) Reset() {
 	*x = BranchSessionResult{}
-	mi := &file_mako_v2_session_proto_msgTypes[63]
+	mi := &file_mako_v2_session_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5477,7 +5338,7 @@ func (x *BranchSessionResult) String() string {
 func (*BranchSessionResult) ProtoMessage() {}
 
 func (x *BranchSessionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_mako_v2_session_proto_msgTypes[63]
+	mi := &file_mako_v2_session_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5490,7 +5351,7 @@ func (x *BranchSessionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BranchSessionResult.ProtoReflect.Descriptor instead.
 func (*BranchSessionResult) Descriptor() ([]byte, []int) {
-	return file_mako_v2_session_proto_rawDescGZIP(), []int{63}
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{61}
 }
 
 func (x *BranchSessionResult) GetSession() *SessionInfo {
@@ -5975,21 +5836,7 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x19installation_instructions\x18\x05 \x01(\tR\x18installationInstructions\x12\x14\n" +
 	"\x05error\x18\x06 \x01(\tR\x05error\"L\n" +
 	"\x13MCPExtensionConfigs\x125\n" +
-	"\aconfigs\x18\x01 \x03(\v2\x1b.mako.v2.MCPExtensionConfigR\aconfigs\"\x82\x02\n" +
-	"\vRunTemplate\x12\x12\n" +
-	"\x04name\x18\x01 \x01(\tR\x04name\x12\x16\n" +
-	"\x06source\x18\x02 \x01(\fR\x06source\x12\x12\n" +
-	"\x04args\x18\x03 \x01(\tR\x04args\x12>\n" +
-	"\bbuiltins\x18\x04 \x03(\v2\".mako.v2.RunTemplate.BuiltinsEntryR\bbuiltins\x12\x1d\n" +
-	"\n" +
-	"session_id\x18\x05 \x01(\tR\tsessionId\x12\x17\n" +
-	"\anode_id\x18\x06 \x01(\tR\x06nodeId\x1a;\n" +
-	"\rBuiltinsEntry\x12\x10\n" +
-	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"X\n" +
-	"\x0eTemplateResult\x12\x16\n" +
-	"\x06output\x18\x01 \x01(\tR\x06output\x12.\n" +
-	"\aspawned\x18\x02 \x03(\v2\x14.mako.v2.SessionInfoR\aspawned\"\xd9\x01\n" +
+	"\aconfigs\x18\x01 \x03(\v2\x1b.mako.v2.MCPExtensionConfigR\aconfigs\"\xd9\x01\n" +
 	"\x11PromoteToWorktree\x12\x17\n" +
 	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x1d\n" +
 	"\n" +
@@ -6036,7 +5883,7 @@ func file_mako_v2_session_proto_rawDescGZIP() []byte {
 	return file_mako_v2_session_proto_rawDescData
 }
 
-var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 66)
+var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 63)
 var file_mako_v2_session_proto_goTypes = []any{
 	(*ListSessions)(nil),             // 0: mako.v2.ListSessions
 	(*Sessions)(nil),                 // 1: mako.v2.Sessions
@@ -6096,27 +5943,24 @@ var file_mako_v2_session_proto_goTypes = []any{
 	(*ListMCPExtensionConfigs)(nil),  // 55: mako.v2.ListMCPExtensionConfigs
 	(*MCPExtensionConfig)(nil),       // 56: mako.v2.MCPExtensionConfig
 	(*MCPExtensionConfigs)(nil),      // 57: mako.v2.MCPExtensionConfigs
-	(*RunTemplate)(nil),              // 58: mako.v2.RunTemplate
-	(*TemplateResult)(nil),           // 59: mako.v2.TemplateResult
-	(*PromoteToWorktree)(nil),        // 60: mako.v2.PromoteToWorktree
-	(*PromoteToWorktreeResult)(nil),  // 61: mako.v2.PromoteToWorktreeResult
-	(*BranchSessionFromTurn)(nil),    // 62: mako.v2.BranchSessionFromTurn
-	(*BranchSessionResult)(nil),      // 63: mako.v2.BranchSessionResult
-	nil,                              // 64: mako.v2.OpenSession.EnvEntry
-	nil,                              // 65: mako.v2.RunTemplate.BuiltinsEntry
-	(*timestamppb.Timestamp)(nil),    // 66: google.protobuf.Timestamp
-	(*OMPForm)(nil),                  // 67: mako.v2.OMPForm
+	(*PromoteToWorktree)(nil),        // 58: mako.v2.PromoteToWorktree
+	(*PromoteToWorktreeResult)(nil),  // 59: mako.v2.PromoteToWorktreeResult
+	(*BranchSessionFromTurn)(nil),    // 60: mako.v2.BranchSessionFromTurn
+	(*BranchSessionResult)(nil),      // 61: mako.v2.BranchSessionResult
+	nil,                              // 62: mako.v2.OpenSession.EnvEntry
+	(*timestamppb.Timestamp)(nil),    // 63: google.protobuf.Timestamp
+	(*OMPForm)(nil),                  // 64: mako.v2.OMPForm
 }
 var file_mako_v2_session_proto_depIdxs = []int32{
 	4,  // 0: mako.v2.Sessions.sessions:type_name -> mako.v2.SessionInfo
-	64, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
+	62, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
 	3,  // 2: mako.v2.OpenSession.worktree:type_name -> mako.v2.Worktree
-	66, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
-	66, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
-	66, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
+	63, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
+	63, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
+	63, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
 	16, // 6: mako.v2.SessionInfo.approval:type_name -> mako.v2.Approval
 	3,  // 7: mako.v2.SessionInfo.worktree:type_name -> mako.v2.Worktree
-	66, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
+	63, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
 	15, // 9: mako.v2.SessionInfo.tasks:type_name -> mako.v2.BackgroundTask
 	14, // 10: mako.v2.SessionInfo.notice:type_name -> mako.v2.Notice
 	12, // 11: mako.v2.SessionInfo.dialog:type_name -> mako.v2.ScreenDialog
@@ -6125,14 +5969,14 @@ var file_mako_v2_session_proto_depIdxs = []int32{
 	8,  // 14: mako.v2.SessionInfo.goal:type_name -> mako.v2.GoalStatus
 	5,  // 15: mako.v2.SessionInfo.worktree_setup:type_name -> mako.v2.WorktreeSetupStatus
 	6,  // 16: mako.v2.SessionInfo.program_status:type_name -> mako.v2.ProgramStatus
-	66, // 17: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
-	66, // 18: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
-	66, // 19: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
+	63, // 17: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
+	63, // 18: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
+	63, // 19: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
 	44, // 20: mako.v2.AgentControls.model_catalog:type_name -> mako.v2.AgentModel
-	66, // 21: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
+	63, // 21: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
 	18, // 22: mako.v2.Approval.questions:type_name -> mako.v2.Question
 	17, // 23: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
-	67, // 24: mako.v2.Approval.omp_form:type_name -> mako.v2.OMPForm
+	64, // 24: mako.v2.Approval.omp_form:type_name -> mako.v2.OMPForm
 	19, // 25: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
 	20, // 26: mako.v2.AnswerApproval.answers:type_name -> mako.v2.QuestionAnswer
 	18, // 27: mako.v2.AnswerQuestion.questions:type_name -> mako.v2.Question
@@ -6145,16 +5989,14 @@ var file_mako_v2_session_proto_depIdxs = []int32{
 	4,  // 34: mako.v2.SwitchSessionAgentResult.session:type_name -> mako.v2.SessionInfo
 	54, // 35: mako.v2.SwitchSessionAgentResult.handoff:type_name -> mako.v2.HandoffSummary
 	56, // 36: mako.v2.MCPExtensionConfigs.configs:type_name -> mako.v2.MCPExtensionConfig
-	65, // 37: mako.v2.RunTemplate.builtins:type_name -> mako.v2.RunTemplate.BuiltinsEntry
-	4,  // 38: mako.v2.TemplateResult.spawned:type_name -> mako.v2.SessionInfo
-	4,  // 39: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
-	4,  // 40: mako.v2.BranchSessionResult.session:type_name -> mako.v2.SessionInfo
-	54, // 41: mako.v2.BranchSessionResult.handoff:type_name -> mako.v2.HandoffSummary
-	42, // [42:42] is the sub-list for method output_type
-	42, // [42:42] is the sub-list for method input_type
-	42, // [42:42] is the sub-list for extension type_name
-	42, // [42:42] is the sub-list for extension extendee
-	0,  // [0:42] is the sub-list for field type_name
+	4,  // 37: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
+	4,  // 38: mako.v2.BranchSessionResult.session:type_name -> mako.v2.SessionInfo
+	54, // 39: mako.v2.BranchSessionResult.handoff:type_name -> mako.v2.HandoffSummary
+	40, // [40:40] is the sub-list for method output_type
+	40, // [40:40] is the sub-list for method input_type
+	40, // [40:40] is the sub-list for extension type_name
+	40, // [40:40] is the sub-list for extension extendee
+	0,  // [0:40] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_session_proto_init() }
@@ -6170,15 +6012,15 @@ func file_mako_v2_session_proto_init() {
 	file_mako_v2_session_proto_msgTypes[15].OneofWrappers = []any{}
 	file_mako_v2_session_proto_msgTypes[26].OneofWrappers = []any{}
 	file_mako_v2_session_proto_msgTypes[50].OneofWrappers = []any{}
+	file_mako_v2_session_proto_msgTypes[58].OneofWrappers = []any{}
 	file_mako_v2_session_proto_msgTypes[60].OneofWrappers = []any{}
-	file_mako_v2_session_proto_msgTypes[62].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_session_proto_rawDesc), len(file_mako_v2_session_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   66,
+			NumMessages:   63,
 			NumExtensions: 0,
 			NumServices:   0,
 		},

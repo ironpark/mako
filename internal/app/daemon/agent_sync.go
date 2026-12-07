@@ -18,6 +18,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/metaprompt"
+	"github.com/ironpark/mako/internal/agent/metaprompt/migrate"
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/sys/secretref"
@@ -29,11 +31,11 @@ import (
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
-// Peer-to-peer agent config CRDT sync (revision 47).
+// Peer-to-peer agent config CRDT sync (revision 47, meta prompts v2 at revision 79).
 //
 // Replicates agent definitions and profiles (excluding env), MCP context
 // servers (excluding command env), built-in skill overrides (skills/<name>/SKILL.md),
-// and custom prompt templates (templates/*.md) across mutually trusted peers
+// and custom user meta prompts (meta-prompts/*.md) across mutually trusted peers
 // while Follow other nodes and Sync agents are both enabled.
 
 const maxSyncedFileBytes = 512 << 10
@@ -41,11 +43,11 @@ const maxSyncedFileBytes = 512 << 10
 var errAgentSyncPeer = errors.New("agent config sync is only accepted from a mutually trusted peer")
 
 type agentLocalBaseline struct {
-	ready     bool
-	agents    map[string][]byte
-	servers   map[string][]byte
-	skills    map[string][]byte
-	templates map[string][]byte
+	ready       bool
+	agents      map[string][]byte
+	servers     map[string][]byte
+	skills      map[string][]byte
+	metaPrompts map[string][]byte
 }
 
 type agentConfigSync struct {
@@ -180,14 +182,6 @@ func (d *Daemon) skillsDir() string {
 	return dir
 }
 
-func (d *Daemon) templatesDir() string {
-	if dir := d.syncDir(); dir != "" {
-		return filepath.Join(dir, "templates")
-	}
-	dir, _ := config.TemplatesDir()
-	return dir
-}
-
 func (d *Daemon) agentSyncDigest() []byte {
 	if !d.syncsAgents() {
 		return nil
@@ -195,7 +189,7 @@ func (d *Daemon) agentSyncDigest() []byte {
 	return d.agentSync.currentDigest()
 }
 
-func (d *Daemon) readCurrentAgentSnapshot() (curAgents map[string]agentspec.Agent, agentsMap, serversMap, skillsMap, templatesMap map[string][]byte) {
+func (d *Daemon) readCurrentAgentSnapshot() (curAgents map[string]agentspec.Agent, agentsMap, serversMap, skillsMap, metaPromptsMap map[string][]byte) {
 	f := d.followedSnapshot()
 	curAgents = f.agents
 	agentsMap = map[string][]byte{}
@@ -233,28 +227,28 @@ func (d *Daemon) readCurrentAgentSnapshot() (curAgents map[string]agentspec.Agen
 			}
 		}
 	}
-	templatesMap = map[string][]byte{}
-	if tdir := d.templatesDir(); tdir != "" {
-		if entries, err := os.ReadDir(tdir); err == nil {
+	metaPromptsMap = map[string][]byte{}
+	if mdir := d.metaPromptsDir(); mdir != "" {
+		if entries, err := os.ReadDir(mdir); err == nil {
 			for _, e := range entries {
 				name := e.Name()
-				if e.IsDir() || !syncstate.ValidTemplateFilename(name) {
+				if e.IsDir() || !syncstate.ValidMetaPromptFilename(name) {
 					continue
 				}
-				p := filepath.Join(tdir, name)
+				p := filepath.Join(mdir, name)
 				if fi, err := os.Stat(p); err == nil && !fi.IsDir() && fi.Size() <= maxSyncedFileBytes {
 					if data, err := os.ReadFile(p); err == nil {
-						templatesMap[name] = data
+						metaPromptsMap[name] = data
 					}
 				}
 			}
 		}
 	}
-	return curAgents, agentsMap, serversMap, skillsMap, templatesMap
+	return curAgents, agentsMap, serversMap, skillsMap, metaPromptsMap
 }
 
 // captureLocalAgentConfig diffs local agent definitions, MCP servers, skill
-// overrides, and prompt templates against the CRDT state and baseline, stamping
+// overrides, and user meta prompts against the CRDT state and baseline, stamping
 // only real local customizations, edits, and deletions.
 func (d *Daemon) captureLocalAgentConfig() bool {
 	_ = d.followed()
@@ -266,7 +260,7 @@ func (d *Daemon) captureLocalAgentConfig() bool {
 // captureLocalAgentConfigLocked runs captureLocalAgentConfig while the caller
 // already holds d.agentSync.applyMu.
 func (d *Daemon) captureLocalAgentConfigLocked() bool {
-	curAgents, agentsSnap, serversSnap, skillsSnap, templatesSnap := d.readCurrentAgentSnapshot()
+	curAgents, agentsSnap, serversSnap, skillsSnap, metaPromptsSnap := d.readCurrentAgentSnapshot()
 
 	a := &d.agentSync
 	a.mu.Lock()
@@ -317,7 +311,7 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 		}
 	}
 
-	// 2. MCP Context Servers, Skill Overrides, and Prompt Templates
+	// 2. MCP Context Servers, Skill Overrides, and Meta Prompts
 	syncBytesMap := func(dst *map[string]*protocol.BytesReg, curSnap, prevSnap map[string][]byte) {
 		for k, val := range curSnap {
 			cur := (*dst)[k]
@@ -353,13 +347,13 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 	}
 	syncBytesMap(&st.ContextServers, serversSnap, a.base.servers)
 	syncBytesMap(&st.Skills, skillsSnap, a.base.skills)
-	syncBytesMap(&st.Templates, templatesSnap, a.base.templates)
+	syncBytesMap(&st.MetaPrompts, metaPromptsSnap, a.base.metaPrompts)
 
 	a.base.ready = true
 	a.base.agents = cloneBytesMap(agentsSnap)
 	a.base.servers = cloneBytesMap(serversSnap)
 	a.base.skills = cloneBytesMap(skillsSnap)
-	a.base.templates = cloneBytesMap(templatesSnap)
+	a.base.metaPrompts = cloneBytesMap(metaPromptsSnap)
 
 	if changed {
 		a.digest = syncstate.DigestAgentConfig(st)
@@ -372,7 +366,7 @@ func (d *Daemon) captureLocalAgentConfigLocked() bool {
 }
 
 // applyAgentConfigSync reconciles local config.json (agents & context_servers,
-// preserving local env), skill overrides, and prompt templates to match the
+// preserving local env), skill overrides, and user meta prompts to match the
 // merged CRDT state.
 func (d *Daemon) applyAgentConfigSync() {
 	a := &d.agentSync
@@ -393,7 +387,7 @@ func (d *Daemon) applyAgentConfigSync() {
 		d.log.Warn("synced agent config not applied", "err", err)
 	}
 	skillsChanged := d.applySyncedSkills(st.GetSkills())
-	templatesChanged := d.applySyncedTemplates(st.GetTemplates())
+	metaPromptsChanged := d.applySyncedMetaPrompts(st.GetMetaPrompts())
 
 	// Refresh baseline only for keys reconciled from st so concurrent unrelated
 	// local writes are never swallowed as already-captured.
@@ -403,7 +397,7 @@ func (d *Daemon) applyAgentConfigSync() {
 	if skillsChanged && d.ctx.Err() == nil {
 		d.configSyncWG.Go(func() { d.syncBuiltinSkills(d.ctx) })
 	}
-	if configChanged || skillsChanged || templatesChanged {
+	if configChanged || skillsChanged || metaPromptsChanged {
 		d.syncProjectAgents()
 		d.changes.fireConfig()
 		d.pokeStatus()
@@ -411,7 +405,7 @@ func (d *Daemon) applyAgentConfigSync() {
 }
 
 func (d *Daemon) refreshAgentLocalBaselineLocked(st *protocol.AgentSyncState) {
-	_, agentsSnap, serversSnap, skillsSnap, templatesSnap := d.readCurrentAgentSnapshot()
+	_, agentsSnap, serversSnap, skillsSnap, metaPromptsSnap := d.readCurrentAgentSnapshot()
 	a := &d.agentSync
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -420,7 +414,7 @@ func (d *Daemon) refreshAgentLocalBaselineLocked(st *protocol.AgentSyncState) {
 		a.base.agents = cloneBytesMap(agentsSnap)
 		a.base.servers = cloneBytesMap(serversSnap)
 		a.base.skills = cloneBytesMap(skillsSnap)
-		a.base.templates = cloneBytesMap(templatesSnap)
+		a.base.metaPrompts = cloneBytesMap(metaPromptsSnap)
 		return
 	}
 	updateMap := func(dst *map[string][]byte, regs map[string]*protocol.BytesReg, snap map[string][]byte) {
@@ -438,7 +432,7 @@ func (d *Daemon) refreshAgentLocalBaselineLocked(st *protocol.AgentSyncState) {
 	updateMap(&a.base.agents, st.GetAgents(), agentsSnap)
 	updateMap(&a.base.servers, st.GetContextServers(), serversSnap)
 	updateMap(&a.base.skills, st.GetSkills(), skillsSnap)
-	updateMap(&a.base.templates, st.GetTemplates(), templatesSnap)
+	updateMap(&a.base.metaPrompts, st.GetMetaPrompts(), metaPromptsSnap)
 }
 
 func (d *Daemon) applySyncedAgentsAndServers(agentRegs, serverRegs map[string]*protocol.BytesReg) (bool, error) {
@@ -656,20 +650,20 @@ func (d *Daemon) applySyncedSkills(skillRegs map[string]*protocol.BytesReg) bool
 	return changed
 }
 
-func (d *Daemon) applySyncedTemplates(tmplRegs map[string]*protocol.BytesReg) bool {
-	if len(tmplRegs) == 0 {
+func (d *Daemon) applySyncedMetaPrompts(mpRegs map[string]*protocol.BytesReg) bool {
+	if len(mpRegs) == 0 {
 		return false
 	}
-	tdir := d.templatesDir()
-	if tdir == "" {
+	mdir := d.metaPromptsDir()
+	if mdir == "" {
 		return false
 	}
 	changed := false
-	for file, reg := range tmplRegs {
-		if !syncstate.ValidTemplateFilename(file) {
+	for file, reg := range mpRegs {
+		if !syncstate.ValidMetaPromptFilename(file) {
 			continue
 		}
-		dst := filepath.Join(tdir, file)
+		dst := filepath.Join(mdir, file)
 		if reg.GetDeleted() {
 			if _, err := os.Stat(dst); err == nil {
 				if os.Remove(dst) == nil {
@@ -678,18 +672,31 @@ func (d *Daemon) applySyncedTemplates(tmplRegs map[string]*protocol.BytesReg) bo
 			}
 			continue
 		}
-		if len(reg.GetValue()) > maxSyncedFileBytes {
+		val := reg.GetValue()
+		if len(val) > maxSyncedFileBytes || len(val) > maxMetaPromptBytes {
 			continue
 		}
-		if existing, err := os.ReadFile(dst); err == nil && bytes.Equal(existing, reg.GetValue()) {
+		name := strings.TrimSuffix(file, ".md")
+		if !metaprompt.ValidName(name) {
 			continue
 		}
-		if err := os.MkdirAll(tdir, 0o755); err != nil {
-			d.log.Warn("synced templates mkdir failed", "err", err)
+		if err := metaprompt.Validate(name, val); err != nil {
+			res := migrate.MigrateContent(name, val, metaprompt.Validate)
+			if res.Status != migrate.StatusMigrated {
+				d.log.Warn("synced meta prompt rejected: invalid or unmigratable v1 content", "file", file, "err", err)
+				continue
+			}
+			val = res.Content
+		}
+		if existing, err := os.ReadFile(dst); err == nil && bytes.Equal(existing, val) {
 			continue
 		}
-		if err := fsutil.Write(dst, reg.GetValue()); err != nil {
-			d.log.Warn("synced template write failed", "template", file, "err", err)
+		if err := os.MkdirAll(mdir, 0o755); err != nil {
+			d.log.Warn("synced meta prompts mkdir failed", "err", err)
+			continue
+		}
+		if err := fsutil.Write(dst, val); err != nil {
+			d.log.Warn("synced meta prompt write failed", "file", file, "err", err)
 			continue
 		}
 		changed = true

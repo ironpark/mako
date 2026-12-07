@@ -249,7 +249,7 @@ func TestAssistAgentsAskLifecycle(t *testing.T) {
 		choices: []AgentChoice{
 			{Agent: "claude", Profile: "explorer", Description: "Fast explorer", Model: "sonnet", Installed: true, Askable: true},
 			{Agent: "claude", Profile: "writer", Description: "Writer", Model: "opus", Installed: true, Askable: true},
-			{Agent: "codex", Profile: "disabled", Installed: true, Askable: false, Reason: "not allowed for automation (allow_template is off)"},
+			{Agent: "codex", Profile: "disabled", Installed: true, Askable: false, Reason: "not allowed for automation (allow_meta_prompt is off)"},
 		},
 		answer: func(q AgentQuestion) (string, error) {
 			return fmt.Sprintf(`{"answer":"from %s/%s in %s (%s)"}`, q.Agent, q.Profile, q.Root, q.Format), nil
@@ -327,7 +327,7 @@ export default {
 	}
 	p, _ := r.m.plugin("ask-p")
 	listJSON, _, _ := p.store.getScoped("", "list")
-	if !strings.Contains(listJSON, `"label":"claude · explorer"`) || !strings.Contains(listJSON, `"askable":false`) || !strings.Contains(listJSON, `allow_template is off`) {
+	if !strings.Contains(listJSON, `"label":"claude · explorer"`) || !strings.Contains(listJSON, `"askable":false`) || !strings.Contains(listJSON, `allow_meta_prompt is off`) {
 		t.Fatalf("list output = %s", listJSON)
 	}
 
@@ -439,7 +439,7 @@ func TestAssistAgentsAskBoundsCancelTimeoutAndTruncation(t *testing.T) {
 	asksHost := &fakeAsks{
 		choices: []AgentChoice{
 			{Agent: "claude", Profile: "", Installed: true, Askable: true},
-			{Agent: "codex", Profile: "off", Installed: true, Askable: false, Reason: "allow_template is off"},
+			{Agent: "codex", Profile: "off", Installed: true, Askable: false, Reason: "allow_meta_prompt is off"},
 		},
 		block: blk,
 		answer: func(q AgentQuestion) (string, error) {
@@ -597,7 +597,7 @@ export default {
 		Rate  string `json:"rate"`
 	}
 	_ = json.Unmarshal([]byte(raw), &errs)
-	if !strings.Contains(errs.Unask, "allow_template is off") {
+	if !strings.Contains(errs.Unask, "allow_meta_prompt is off") {
 		t.Fatalf("unaskable err = %q", errs.Unask)
 	}
 	if !strings.Contains(errs.Root, "knows no project") {

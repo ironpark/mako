@@ -369,4 +369,6 @@ var Topics = map[string]TopicMeta{
 	"git.changed":               {Permission: "git:read", DeliveryClass: DeliveryClass_DELIVERY_MERGED, WakeAllowed: true, EntityKey: "path", CoalesceKey: "path", Field: "git_changed", Payload: "GitChanged"},
 	"db.synced":                 {Permission: "db:sync", DeliveryClass: DeliveryClass_DELIVERY_MERGED, WakeAllowed: true, EntityKey: "scope", CoalesceKey: "scope", Field: "db_synced", Payload: "DbSynced"},
 	"settings.changed":          {Permission: "none", DeliveryClass: DeliveryClass_DELIVERY_MERGED, WakeAllowed: true, EntityKey: "scope", CoalesceKey: "scope,payload.key", Field: "settings_changed", Payload: "SettingsChanged"},
+	"meta.completed":            {Permission: "none", DeliveryClass: DeliveryClass_DELIVERY_ORDERED, WakeAllowed: true, EntityKey: "session", CoalesceKey: "", Field: "meta_completed", Payload: "MetaPromptCompleted"},
+	"meta.failed":               {Permission: "none", DeliveryClass: DeliveryClass_DELIVERY_ORDERED, WakeAllowed: true, EntityKey: "session", CoalesceKey: "", Field: "meta_failed", Payload: "MetaPromptFailed"},
 }

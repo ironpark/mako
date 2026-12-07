@@ -2286,6 +2286,20 @@ export interface SettingsChanged {
   key?: string;
 }
 
+export interface MetaPromptCompleted {
+  name?: string;
+  scope?: string;
+  mode?: string;
+  durationMs?: number;
+  spawnedCount?: number;
+}
+
+export interface MetaPromptFailed {
+  name?: string;
+  scope?: string;
+  error?: string;
+}
+
 /**
  * The selected payload arm identifies the topic. resync asks the consumer to
  * refresh its snapshot after loss or watcher recovery.
@@ -2313,7 +2327,9 @@ export type PluginEvent = {
   { topic: "session.message"; payload: AgentMessage } |
   { topic: "git.changed"; payload: GitChanged } |
   { topic: "db.synced"; payload: DbSynced } |
-  { topic: "settings.changed"; payload: SettingsChanged }
+  { topic: "settings.changed"; payload: SettingsChanged } |
+  { topic: "meta.completed"; payload: MetaPromptCompleted } |
+  { topic: "meta.failed"; payload: MetaPromptFailed }
 );
 
 export interface Subscription {

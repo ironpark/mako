@@ -83,7 +83,7 @@ func TestQuarantineAndHeal(t *testing.T) {
 	future := crdt.HLC{WallTime: now + 120_000, Logical: 1, NodeID: "bad-node"}
 	dst := &protocol.AgentSyncState{}
 	src := &protocol.AgentSyncState{
-		Templates: map[string]*protocol.BytesReg{
+		MetaPrompts: map[string]*protocol.BytesReg{
 			"future.md": {Value: []byte("bad"), Clock: FromHLC(future)},
 		},
 	}
@@ -91,8 +91,8 @@ func TestQuarantineAndHeal(t *testing.T) {
 	if MergeAgentConfig(dst, src, clock, now) {
 		t.Fatal("expected future-drifted entry to be quarantined")
 	}
-	if len(dst.GetTemplates()) != 0 {
-		t.Fatalf("expected quarantined template ignored, got %+v", dst.GetTemplates())
+	if len(dst.GetMetaPrompts()) != 0 {
+		t.Fatalf("expected quarantined meta prompt ignored, got %+v", dst.GetMetaPrompts())
 	}
 
 	// Self-healing when bad-node's own clock is fixed back to now.
@@ -100,7 +100,7 @@ func TestQuarantineAndHeal(t *testing.T) {
 	if !HealAgentConfig(src, badClock, now) {
 		t.Fatal("expected HealAgentConfig to restamp future self entry")
 	}
-	if crdt.Quarantined(ToHLC(src.Templates["future.md"].GetClock()), now) {
+	if crdt.Quarantined(ToHLC(src.MetaPrompts["future.md"].GetClock()), now) {
 		t.Fatal("healed entry still quarantined")
 	}
 }
@@ -215,6 +215,18 @@ func TestAgentAndMCPSanitizationPreservesLocalEnv(t *testing.T) {
 	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, Sandbox: agentspec.SandboxWorkspace}) {
 		t.Fatal("a built-in in the sandbox should not count as default")
 	}
+	metaOff := false
+	if IsDefaultAgent("claude", agentspec.Agent{Command: []string{"claude"}, AllowMetaPrompt: &metaOff}) {
+		t.Fatal("a built-in with AllowMetaPrompt set should not count as default")
+	}
+	sanitizedMeta := SanitizeAgent(agentspec.Agent{
+		Command:         []string{"claude"},
+		AllowMetaPrompt: &metaOff,
+		Profiles:        []agentspec.Profile{{Name: "p", AllowMetaPrompt: &metaOff}},
+	})
+	if sanitizedMeta.AllowMetaPrompt == nil || *sanitizedMeta.AllowMetaPrompt || sanitizedMeta.Profiles[0].AllowMetaPrompt == nil || *sanitizedMeta.Profiles[0].AllowMetaPrompt {
+		t.Fatalf("SanitizeAgent dropped AllowMetaPrompt: %+v", sanitizedMeta)
+	}
 
 	// Explicit true overrides on a profile must survive MarshalAgent (omitzero
 	// must not drop non-nil true pointers needed to override agent-level false).
@@ -272,8 +284,12 @@ func TestValidationAndEmptyDigests(t *testing.T) {
 	if DigestAgentConfig(&protocol.AgentSyncState{}) != nil {
 		t.Fatal("empty agent config state should have nil digest")
 	}
-	if !ValidTemplateFilename("review.md") || ValidTemplateFilename("../evil.md") || ValidTemplateFilename(".hidden.md") || ValidTemplateFilename("plain.txt") {
-		t.Fatal("ValidTemplateFilename failed")
+	if !ValidMetaPromptFilename("review.md") || !ValidMetaPromptFilename("my_prompt-1.v2.md") ||
+		ValidMetaPromptFilename("../evil.md") || ValidMetaPromptFilename(".hidden.md") ||
+		ValidMetaPromptFilename("plain.txt") || ValidMetaPromptFilename(".md") ||
+		ValidMetaPromptFilename("-bad.md") || ValidMetaPromptFilename("a/b.md") ||
+		ValidMetaPromptFilename("space name.md") {
+		t.Fatal("ValidMetaPromptFilename failed")
 	}
 	if !ValidSkillName("mako") || ValidSkillName("../etc") || ValidSkillName(".git") {
 		t.Fatal("ValidSkillName failed")

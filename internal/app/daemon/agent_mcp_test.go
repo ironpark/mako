@@ -111,7 +111,7 @@ func TestProjectMCPSpawnMessageAndStop(t *testing.T) {
 	d, parent := projectMCPDaemon(t)
 	client := projectMCPClient(t, d, parent)
 	tools, err := client.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 18 {
+	if err != nil || len(tools.Tools) != len(agentMCPToolNames) {
 		t.Fatalf("tools: %v, %v", tools, err)
 	}
 	if !strings.Contains(client.InitializeResult().Instructions, parent.ID()) {
@@ -657,7 +657,7 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 		t.Fatal("existing stdio MCP connection did not receive tools/list_changed on config reload")
 	}
 	tools, err := firstClient.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != 18 {
+	if err != nil || len(tools.Tools) != len(agentMCPToolNames) {
 		t.Fatalf("tools before disable: %+v, %v", tools, err)
 	}
 	findAvail := func(list []availableAgent, name string) (availableAgent, bool) {
@@ -727,8 +727,8 @@ func TestProjectMCPSettingsReflectLiveAcrossSessions(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("existing stdio MCP connection did not receive tools/list_changed when re-enabled")
 	}
-	if gotTools, err := firstClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != 18 {
-		t.Fatalf("first session tools after re-enable = %d (err=%v), want 18", len(gotTools.Tools), err)
+	if gotTools, err := firstClient.ListTools(t.Context(), nil); err != nil || len(gotTools.Tools) != len(agentMCPToolNames) {
+		t.Fatalf("first session tools after re-enable = %d (err=%v), want %d", len(gotTools.Tools), err, len(agentMCPToolNames))
 	}
 	if res := callProjectTool[listAgentsResult](t, stdioClient, "list_agents", struct{}{}); func() bool {
 		cl, ok := findAvail(res.Available, "claude")

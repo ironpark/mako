@@ -402,17 +402,17 @@ func (x *Node) GetP2PError() string {
 // for the agent still shows it: none of those for an agent the node knows
 // only by its command.
 type AgentInfo struct {
-	state          protoimpl.MessageState `protogen:"open.v1"`
-	Name           string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Profiles       []string               `protobuf:"bytes,2,rep,name=profiles,proto3" json:"profiles,omitempty"`
-	Icon           string                 `protobuf:"bytes,3,opt,name=icon,proto3" json:"icon,omitempty"`                                               // the glyph's name
-	Color          uint32                 `protobuf:"varint,4,opt,name=color,proto3" json:"color,omitempty"`                                            // 0xRRGGBBAA, 0 for none
-	Caps           uint32                 `protobuf:"varint,5,opt,name=caps,proto3" json:"caps,omitempty"`                                              // protocol's Cap bits
-	ProfileDetails []*AgentProfileInfo    `protobuf:"bytes,6,rep,name=profile_details,json=profileDetails,proto3" json:"profile_details,omitempty"`     // Revision 39
-	Yolo           bool                   `protobuf:"varint,7,opt,name=yolo,proto3" json:"yolo,omitempty"`                                              // Revision 39
-	AllowAgent     *bool                  `protobuf:"varint,8,opt,name=allow_agent,json=allowAgent,proto3,oneof" json:"allow_agent,omitempty"`          // Revision 39: allow AI models to spawn default (no-profile) agent via MCP
-	AllowTemplate  *bool                  `protobuf:"varint,9,opt,name=allow_template,json=allowTemplate,proto3,oneof" json:"allow_template,omitempty"` // Revision 39: allow prompt templates to run default (no-profile) agent
-	Spawnable      bool                   `protobuf:"varint,10,opt,name=spawnable,proto3" json:"spawnable,omitempty"`                                   // Revision 48: whether default (no-profile) agent can be spawned via MCP
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Name            string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Profiles        []string               `protobuf:"bytes,2,rep,name=profiles,proto3" json:"profiles,omitempty"`
+	Icon            string                 `protobuf:"bytes,3,opt,name=icon,proto3" json:"icon,omitempty"`                                                       // the glyph's name
+	Color           uint32                 `protobuf:"varint,4,opt,name=color,proto3" json:"color,omitempty"`                                                    // 0xRRGGBBAA, 0 for none
+	Caps            uint32                 `protobuf:"varint,5,opt,name=caps,proto3" json:"caps,omitempty"`                                                      // protocol's Cap bits
+	ProfileDetails  []*AgentProfileInfo    `protobuf:"bytes,6,rep,name=profile_details,json=profileDetails,proto3" json:"profile_details,omitempty"`             // Revision 39
+	Yolo            bool                   `protobuf:"varint,7,opt,name=yolo,proto3" json:"yolo,omitempty"`                                                      // Revision 39
+	AllowAgent      *bool                  `protobuf:"varint,8,opt,name=allow_agent,json=allowAgent,proto3,oneof" json:"allow_agent,omitempty"`                  // Revision 39: allow AI models to spawn default (no-profile) agent via MCP
+	AllowMetaPrompt *bool                  `protobuf:"varint,9,opt,name=allow_meta_prompt,json=allowMetaPrompt,proto3,oneof" json:"allow_meta_prompt,omitempty"` // Revision 79: allow meta prompts to run default (no-profile) agent
+	Spawnable       bool                   `protobuf:"varint,10,opt,name=spawnable,proto3" json:"spawnable,omitempty"`                                           // Revision 48: whether default (no-profile) agent can be spawned via MCP
 	// Revision 50: optional diagnostic note about the agent's runtime sign-in
 	// context on this node (e.g. agy SSH token file vs OS keyring).
 	SignInNote    string `protobuf:"bytes,11,opt,name=sign_in_note,json=signInNote,proto3" json:"sign_in_note,omitempty"`
@@ -506,9 +506,9 @@ func (x *AgentInfo) GetAllowAgent() bool {
 	return false
 }
 
-func (x *AgentInfo) GetAllowTemplate() bool {
-	if x != nil && x.AllowTemplate != nil {
-		return *x.AllowTemplate
+func (x *AgentInfo) GetAllowMetaPrompt() bool {
+	if x != nil && x.AllowMetaPrompt != nil {
+		return *x.AllowMetaPrompt
 	}
 	return false
 }
@@ -530,17 +530,17 @@ func (x *AgentInfo) GetSignInNote() string {
 // AgentProfileInfo describes a configured agent profile for callers choosing
 // profiles programmatically (such as prompt templates). Revision 39.
 type AgentProfileInfo struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
-	Description   string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
-	Model         string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
-	Effort        string                 `protobuf:"bytes,4,opt,name=effort,proto3" json:"effort,omitempty"`
-	Yolo          bool                   `protobuf:"varint,5,opt,name=yolo,proto3" json:"yolo,omitempty"`
-	Spawnable     bool                   `protobuf:"varint,6,opt,name=spawnable,proto3" json:"spawnable,omitempty"`
-	AllowAgent    *bool                  `protobuf:"varint,7,opt,name=allow_agent,json=allowAgent,proto3,oneof" json:"allow_agent,omitempty"`
-	AllowTemplate *bool                  `protobuf:"varint,8,opt,name=allow_template,json=allowTemplate,proto3,oneof" json:"allow_template,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	Name            string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	Description     string                 `protobuf:"bytes,2,opt,name=description,proto3" json:"description,omitempty"`
+	Model           string                 `protobuf:"bytes,3,opt,name=model,proto3" json:"model,omitempty"`
+	Effort          string                 `protobuf:"bytes,4,opt,name=effort,proto3" json:"effort,omitempty"`
+	Yolo            bool                   `protobuf:"varint,5,opt,name=yolo,proto3" json:"yolo,omitempty"`
+	Spawnable       bool                   `protobuf:"varint,6,opt,name=spawnable,proto3" json:"spawnable,omitempty"`
+	AllowAgent      *bool                  `protobuf:"varint,7,opt,name=allow_agent,json=allowAgent,proto3,oneof" json:"allow_agent,omitempty"`
+	AllowMetaPrompt *bool                  `protobuf:"varint,8,opt,name=allow_meta_prompt,json=allowMetaPrompt,proto3,oneof" json:"allow_meta_prompt,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *AgentProfileInfo) Reset() {
@@ -622,9 +622,9 @@ func (x *AgentProfileInfo) GetAllowAgent() bool {
 	return false
 }
 
-func (x *AgentProfileInfo) GetAllowTemplate() bool {
-	if x != nil && x.AllowTemplate != nil {
-		return *x.AllowTemplate
+func (x *AgentProfileInfo) GetAllowMetaPrompt() bool {
+	if x != nil && x.AllowMetaPrompt != nil {
+		return *x.AllowMetaPrompt
 	}
 	return false
 }
@@ -2282,7 +2282,7 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\trelink_at\x18\x16 \x01(\v2\x1a.google.protobuf.TimestampR\brelinkAt\x12)\n" +
 	"\x10workspace_digest\x18\x17 \x01(\fR\x0fworkspaceDigest\x121\n" +
 	"\bprojects\x18\x18 \x03(\v2\x15.mako.v2.ProjectScopeR\bprojects\x12\x1b\n" +
-	"\tp2p_error\x18\x19 \x01(\tR\bp2pError\"\x86\x03\n" +
+	"\tp2p_error\x18\x19 \x01(\tR\bp2pError\"\x8e\x03\n" +
 	"\tAgentInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x1a\n" +
 	"\bprofiles\x18\x02 \x03(\tR\bprofiles\x12\x12\n" +
@@ -2292,14 +2292,14 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x0fprofile_details\x18\x06 \x03(\v2\x19.mako.v2.AgentProfileInfoR\x0eprofileDetails\x12\x12\n" +
 	"\x04yolo\x18\a \x01(\bR\x04yolo\x12$\n" +
 	"\vallow_agent\x18\b \x01(\bH\x00R\n" +
-	"allowAgent\x88\x01\x01\x12*\n" +
-	"\x0eallow_template\x18\t \x01(\bH\x01R\rallowTemplate\x88\x01\x01\x12\x1c\n" +
+	"allowAgent\x88\x01\x01\x12/\n" +
+	"\x11allow_meta_prompt\x18\t \x01(\bH\x01R\x0fallowMetaPrompt\x88\x01\x01\x12\x1c\n" +
 	"\tspawnable\x18\n" +
 	" \x01(\bR\tspawnable\x12 \n" +
 	"\fsign_in_note\x18\v \x01(\tR\n" +
 	"signInNoteB\x0e\n" +
-	"\f_allow_agentB\x11\n" +
-	"\x0f_allow_template\"\x9d\x02\n" +
+	"\f_allow_agentB\x14\n" +
+	"\x12_allow_meta_prompt\"\xa5\x02\n" +
 	"\x10AgentProfileInfo\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12 \n" +
 	"\vdescription\x18\x02 \x01(\tR\vdescription\x12\x14\n" +
@@ -2308,10 +2308,10 @@ const file_mako_v2_mesh_proto_rawDesc = "" +
 	"\x04yolo\x18\x05 \x01(\bR\x04yolo\x12\x1c\n" +
 	"\tspawnable\x18\x06 \x01(\bR\tspawnable\x12$\n" +
 	"\vallow_agent\x18\a \x01(\bH\x00R\n" +
-	"allowAgent\x88\x01\x01\x12*\n" +
-	"\x0eallow_template\x18\b \x01(\bH\x01R\rallowTemplate\x88\x01\x01B\x0e\n" +
-	"\f_allow_agentB\x11\n" +
-	"\x0f_allow_template\"\v\n" +
+	"allowAgent\x88\x01\x01\x12/\n" +
+	"\x11allow_meta_prompt\x18\b \x01(\bH\x01R\x0fallowMetaPrompt\x88\x01\x01B\x0e\n" +
+	"\f_allow_agentB\x14\n" +
+	"\x12_allow_meta_prompt\"\v\n" +
 	"\tListNodes\",\n" +
 	"\x05Nodes\x12#\n" +
 	"\x05nodes\x18\x01 \x03(\v2\r.mako.v2.NodeR\x05nodes\"\xa6\x03\n" +

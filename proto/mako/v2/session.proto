@@ -826,23 +826,6 @@ message MCPExtensionConfigs {
   repeated MCPExtensionConfig configs = 1;
 }
 
-// RunTemplate executes a prompt template (including sandboxed JS scripts) on
-// the daemon so front-ends do not link the JS runtime (revision 63).
-message RunTemplate {
-  string name = 1;
-  bytes source = 2;
-  string args = 3;
-  map<string, string> builtins = 4;
-  string session_id = 5;
-  string node_id = 6;
-}
-
-// TemplateResult answers RunTemplate (revision 63).
-message TemplateResult {
-  string output = 1;
-  repeated SessionInfo spawned = 2;
-}
-
 // PromoteToWorktree moves an existing session from a repository's main
 // checkout into a freshly created git worktree in place, keeping the same
 // session_id (revision 64).

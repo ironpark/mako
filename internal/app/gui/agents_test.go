@@ -552,11 +552,11 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 	off := false
 	in := map[string]agentspec.Agent{
 		"claude": {
-			AllowAgent:    &off,
-			AllowTemplate: &off,
+			AllowAgent:      &off,
+			AllowMetaPrompt: &off,
 			Profiles: []agentspec.Profile{
 				{Name: "default-on"},
-				{Name: "restricted", AllowAgent: &off, AllowTemplate: &off},
+				{Name: "restricted", AllowAgent: &off, AllowMetaPrompt: &off},
 			},
 		},
 	}
@@ -572,11 +572,11 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)
 	}
-	if got["claude"].AgentAllowed() || got["claude"].TemplateAllowed() {
+	if got["claude"].AgentAllowed() || got["claude"].MetaPromptAllowed() {
 		t.Fatalf("agent-level switches lost in round-trip: %+v", got["claude"])
 	}
 	ps := got["claude"].Profiles
-	if len(ps) != 2 || !ps[0].AgentAllowed() || !ps[0].TemplateAllowed() || ps[1].AgentAllowed() || ps[1].TemplateAllowed() {
+	if len(ps) != 2 || !ps[0].AgentAllowed() || !ps[0].MetaPromptAllowed() || ps[1].AgentAllowed() || ps[1].MetaPromptAllowed() {
 		t.Fatalf("round-trip profiles = %+v", ps)
 	}
 
@@ -614,11 +614,11 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if after["claude"].AgentAllowed() || after["claude"].TemplateAllowed() {
+	if after["claude"].AgentAllowed() || after["claude"].MetaPromptAllowed() {
 		t.Fatalf("expected agent-level switches off after toggling, got %+v", after["claude"])
 	}
 	rp := after["claude"].Profiles[0]
-	if rp.AgentAllowed() || rp.TemplateAllowed() {
+	if rp.AgentAllowed() || rp.MetaPromptAllowed() {
 		t.Fatalf("expected both profile switches off after toggling, got %+v", rp)
 	}
 }

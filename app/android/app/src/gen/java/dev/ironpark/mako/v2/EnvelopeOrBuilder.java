@@ -1867,8 +1867,7 @@ public interface EnvelopeOrBuilder extends
 
   /**
    * <pre>
-   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-   * template script execution (revision 63).
+   * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
    * </pre>
    *
    * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -1877,8 +1876,7 @@ public interface EnvelopeOrBuilder extends
   boolean hasListMcpExtensionConfigs();
   /**
    * <pre>
-   * Daemon-side MCP extension config lookup, SSH test/install, and prompt
-   * template script execution (revision 63).
+   * Daemon-side MCP extension config lookup and SSH test/install (revision 63).
    * </pre>
    *
    * <code>.mako.v2.ListMCPExtensionConfigs list_mcp_extension_configs = 185 [json_name = "listMcpExtensionConfigs"];</code>
@@ -1940,28 +1938,6 @@ public interface EnvelopeOrBuilder extends
    * @return The sshHostInstallEvent.
    */
   dev.ironpark.mako.v2.SSHHostInstallEvent getSshHostInstallEvent();
-
-  /**
-   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-   * @return Whether the runTemplate field is set.
-   */
-  boolean hasRunTemplate();
-  /**
-   * <code>.mako.v2.RunTemplate run_template = 191 [json_name = "runTemplate"];</code>
-   * @return The runTemplate.
-   */
-  dev.ironpark.mako.v2.RunTemplate getRunTemplate();
-
-  /**
-   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-   * @return Whether the templateResult field is set.
-   */
-  boolean hasTemplateResult();
-  /**
-   * <code>.mako.v2.TemplateResult template_result = 192 [json_name = "templateResult"];</code>
-   * @return The templateResult.
-   */
-  dev.ironpark.mako.v2.TemplateResult getTemplateResult();
 
   /**
    * <pre>
@@ -2262,6 +2238,124 @@ public interface EnvelopeOrBuilder extends
    * @return The branchSessionResult.
    */
   dev.ironpark.mako.v2.BranchSessionResult getBranchSessionResult();
+
+  /**
+   * <pre>
+   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+   * @return Whether the listMetaPrompts field is set.
+   */
+  boolean hasListMetaPrompts();
+  /**
+   * <pre>
+   * Meta Prompts v2 storage, streaming execution, and migration (revision 79).
+   * </pre>
+   *
+   * <code>.mako.v2.ListMetaPrompts list_meta_prompts = 219 [json_name = "listMetaPrompts"];</code>
+   * @return The listMetaPrompts.
+   */
+  dev.ironpark.mako.v2.ListMetaPrompts getListMetaPrompts();
+
+  /**
+   * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+   * @return Whether the metaPrompts field is set.
+   */
+  boolean hasMetaPrompts();
+  /**
+   * <code>.mako.v2.MetaPrompts meta_prompts = 220 [json_name = "metaPrompts"];</code>
+   * @return The metaPrompts.
+   */
+  dev.ironpark.mako.v2.MetaPrompts getMetaPrompts();
+
+  /**
+   * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+   * @return Whether the saveMetaPrompt field is set.
+   */
+  boolean hasSaveMetaPrompt();
+  /**
+   * <code>.mako.v2.SaveMetaPrompt save_meta_prompt = 221 [json_name = "saveMetaPrompt"];</code>
+   * @return The saveMetaPrompt.
+   */
+  dev.ironpark.mako.v2.SaveMetaPrompt getSaveMetaPrompt();
+
+  /**
+   * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+   * @return Whether the metaPromptSaved field is set.
+   */
+  boolean hasMetaPromptSaved();
+  /**
+   * <code>.mako.v2.MetaPromptSaved meta_prompt_saved = 222 [json_name = "metaPromptSaved"];</code>
+   * @return The metaPromptSaved.
+   */
+  dev.ironpark.mako.v2.MetaPromptSaved getMetaPromptSaved();
+
+  /**
+   * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+   * @return Whether the deleteMetaPrompt field is set.
+   */
+  boolean hasDeleteMetaPrompt();
+  /**
+   * <code>.mako.v2.DeleteMetaPrompt delete_meta_prompt = 223 [json_name = "deleteMetaPrompt"];</code>
+   * @return The deleteMetaPrompt.
+   */
+  dev.ironpark.mako.v2.DeleteMetaPrompt getDeleteMetaPrompt();
+
+  /**
+   * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+   * @return Whether the metaPromptDeleted field is set.
+   */
+  boolean hasMetaPromptDeleted();
+  /**
+   * <code>.mako.v2.MetaPromptDeleted meta_prompt_deleted = 224 [json_name = "metaPromptDeleted"];</code>
+   * @return The metaPromptDeleted.
+   */
+  dev.ironpark.mako.v2.MetaPromptDeleted getMetaPromptDeleted();
+
+  /**
+   * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+   * @return Whether the runMetaPrompt field is set.
+   */
+  boolean hasRunMetaPrompt();
+  /**
+   * <code>.mako.v2.RunMetaPrompt run_meta_prompt = 225 [json_name = "runMetaPrompt"];</code>
+   * @return The runMetaPrompt.
+   */
+  dev.ironpark.mako.v2.RunMetaPrompt getRunMetaPrompt();
+
+  /**
+   * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+   * @return Whether the metaPromptEvent field is set.
+   */
+  boolean hasMetaPromptEvent();
+  /**
+   * <code>.mako.v2.MetaPromptEvent meta_prompt_event = 226 [json_name = "metaPromptEvent"];</code>
+   * @return The metaPromptEvent.
+   */
+  dev.ironpark.mako.v2.MetaPromptEvent getMetaPromptEvent();
+
+  /**
+   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+   * @return Whether the migrateMetaPrompts field is set.
+   */
+  boolean hasMigrateMetaPrompts();
+  /**
+   * <code>.mako.v2.MigrateMetaPrompts migrate_meta_prompts = 227 [json_name = "migrateMetaPrompts"];</code>
+   * @return The migrateMetaPrompts.
+   */
+  dev.ironpark.mako.v2.MigrateMetaPrompts getMigrateMetaPrompts();
+
+  /**
+   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+   * @return Whether the metaPromptMigrationResult field is set.
+   */
+  boolean hasMetaPromptMigrationResult();
+  /**
+   * <code>.mako.v2.MetaPromptMigrationResult meta_prompt_migration_result = 228 [json_name = "metaPromptMigrationResult"];</code>
+   * @return The metaPromptMigrationResult.
+   */
+  dev.ironpark.mako.v2.MetaPromptMigrationResult getMetaPromptMigrationResult();
 
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

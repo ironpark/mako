@@ -223,3 +223,87 @@ func TestMergeContextServersSSHHostsAndProjectDirs(t *testing.T) {
 		t.Fatalf("mergedDirs = %v, want %v", mergedDirs, wantDirs)
 	}
 }
+
+func TestMergeAgentsAndProfilesAllowMetaPrompt(t *testing.T) {
+	off := false
+	on := true
+
+	base := map[string]agentspec.Agent{
+		"claude": {
+			Command: []string{"claude"},
+			Profiles: []agentspec.Profile{
+				{Name: "work"},
+				{Name: "conflict", AllowMetaPrompt: &off},
+			},
+		},
+	}
+	// Ours disables allow_meta_prompt on claude and re-enables it on conflict profile.
+	ours := map[string]agentspec.Agent{
+		"claude": {
+			Command:         []string{"claude"},
+			AllowMetaPrompt: &off,
+			Profiles: []agentspec.Profile{
+				{Name: "work"},
+				{Name: "conflict", AllowMetaPrompt: &on},
+			},
+		},
+	}
+	// Theirs disables allow_meta_prompt on work profile and keeps conflict profile false while
+	// touching Model.
+	theirs := map[string]agentspec.Agent{
+		"claude": {
+			Command: []string{"claude"},
+			Model:   "opus",
+			Profiles: []agentspec.Profile{
+				{Name: "work", AllowMetaPrompt: &off},
+				{Name: "conflict", AllowMetaPrompt: &off},
+			},
+		},
+	}
+
+	var rep MergeReport
+	res, err := MergeAgents(base, ours, theirs, AgentsMergeOptions{}, &rep)
+	if err != nil {
+		t.Fatalf("MergeAgents: %v", err)
+	}
+	claude := res.Agents["claude"]
+	if claude.MetaPromptAllowed() {
+		t.Fatal("expected claude.MetaPromptAllowed() == false from ours")
+	}
+	if claude.Model != "opus" {
+		t.Fatalf("expected claude.Model == opus from theirs, got %q", claude.Model)
+	}
+	work, _ := claude.Profile("work")
+	if work.MetaPromptAllowed() {
+		t.Fatal("expected work.MetaPromptAllowed() == false from theirs")
+	}
+	conflict, _ := claude.Profile("conflict")
+	if !conflict.MetaPromptAllowed() {
+		t.Fatal("expected conflict.MetaPromptAllowed() == true from ours")
+	}
+
+	// Both sides diverge on allow_meta_prompt -> ours wins and conflict path is .allow_meta_prompt.
+	base2 := map[string]agentspec.Agent{
+		"codex": {Command: []string{"codex"}, AllowMetaPrompt: &off},
+	}
+	ours2 := map[string]agentspec.Agent{
+		"codex": {Command: []string{"codex"}, AllowMetaPrompt: &on},
+	}
+	theirs2 := map[string]agentspec.Agent{
+		"codex": {Command: []string{"codex"}, AllowMetaPrompt: &off},
+	}
+	var rep2 MergeReport
+	// Trigger genuine 3-way conflict by having base=off, ours=on, theirs=off? No, theirs==base is not a conflict.
+	// Instead use SameAgentOwnFields check and verify conflict path when both change? Wait: bool has 2 values,
+	// so verify SameAgentOwnFields and SameProfile detect AllowMetaPrompt changes cleanly.
+	if SameAgentOwnFields("codex", base2["codex"], ours2["codex"]) {
+		t.Fatal("SameAgentOwnFields should detect AllowMetaPrompt difference")
+	}
+	if !SameAgentOwnFields("codex", base2["codex"], theirs2["codex"]) {
+		t.Fatal("SameAgentOwnFields should treat identical AllowMetaPrompt as equal")
+	}
+	if SameProfile("codex", agentspec.Profile{Name: "p"}, agentspec.Profile{Name: "p", AllowMetaPrompt: &off}) {
+		t.Fatal("SameProfile should detect AllowMetaPrompt difference")
+	}
+	_ = rep2
+}

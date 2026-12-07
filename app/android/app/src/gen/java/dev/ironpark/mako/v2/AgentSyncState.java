@@ -374,8 +374,8 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
     return internalGetMutableSkills();
   }
 
-  public static final int TEMPLATES_FIELD_NUMBER = 4;
-  private static final class TemplatesDefaultEntryHolder {
+  public static final int META_PROMPTS_FIELD_NUMBER = 4;
+  private static final class MetaPromptsDefaultEntryHolder {
     static final com.google.protobuf.MapEntryLite<
         java.lang.String, dev.ironpark.mako.v2.BytesReg> defaultEntry =
             com.google.protobuf.MapEntryLite
@@ -386,93 +386,93 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
                 dev.ironpark.mako.v2.BytesReg.getDefaultInstance());
   }
   private com.google.protobuf.MapFieldLite<
-      java.lang.String, dev.ironpark.mako.v2.BytesReg> templates_ =
+      java.lang.String, dev.ironpark.mako.v2.BytesReg> metaPrompts_ =
           com.google.protobuf.MapFieldLite.emptyMapField();
   private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.BytesReg>
-  internalGetTemplates() {
-    return templates_;
+  internalGetMetaPrompts() {
+    return metaPrompts_;
   }
   private com.google.protobuf.MapFieldLite<java.lang.String, dev.ironpark.mako.v2.BytesReg>
-  internalGetMutableTemplates() {
-    if (!templates_.isMutable()) {
-      templates_ = templates_.mutableCopy();
+  internalGetMutableMetaPrompts() {
+    if (!metaPrompts_.isMutable()) {
+      metaPrompts_ = metaPrompts_.mutableCopy();
     }
-    return templates_;
+    return metaPrompts_;
   }
   @java.lang.Override
 
-  public int getTemplatesCount() {
-    return internalGetTemplates().size();
+  public int getMetaPromptsCount() {
+    return internalGetMetaPrompts().size();
   }
   /**
    * <pre>
-   * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+   * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
    */
   @java.lang.Override
 
-  public boolean containsTemplates(
+  public boolean containsMetaPrompts(
       java.lang.String key) {
     java.util.Objects.requireNonNull(key);
-    return internalGetTemplates().containsKey(key);
+    return internalGetMetaPrompts().containsKey(key);
   }
   /**
-   * Use {@link #getTemplatesMap()} instead.
+   * Use {@link #getMetaPromptsMap()} instead.
    */
   @java.lang.Override
   @java.lang.Deprecated
-  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getTemplates() {
-    return getTemplatesMap();
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getMetaPrompts() {
+    return getMetaPromptsMap();
   }
   /**
    * <pre>
-   * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+   * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
    */
   @java.lang.Override
 
-  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getTemplatesMap() {
+  public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getMetaPromptsMap() {
     return java.util.Collections.unmodifiableMap(
-        internalGetTemplates());
+        internalGetMetaPrompts());
   }
   /**
    * <pre>
-   * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+   * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
    */
   @java.lang.Override
 
   public /* nullable */
-dev.ironpark.mako.v2.BytesReg getTemplatesOrDefault(
+dev.ironpark.mako.v2.BytesReg getMetaPromptsOrDefault(
       java.lang.String key,
       /* nullable */
 dev.ironpark.mako.v2.BytesReg defaultValue) {
     java.util.Objects.requireNonNull(key);
     java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> map =
-        internalGetTemplates();
+        internalGetMetaPrompts();
     dev.ironpark.mako.v2.BytesReg v = map.get(key);
     return v != null ? v : defaultValue;
   }
   /**
    * <pre>
-   * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+   * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
    */
   @java.lang.Override
 
-  public dev.ironpark.mako.v2.BytesReg getTemplatesOrThrow(
+  public dev.ironpark.mako.v2.BytesReg getMetaPromptsOrThrow(
       java.lang.String key) {
     java.util.Objects.requireNonNull(key);
     java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> map =
-        internalGetTemplates();
+        internalGetMetaPrompts();
     dev.ironpark.mako.v2.BytesReg v = map.get(key);
     if (v == null) {
       throw new java.lang.IllegalArgumentException();
@@ -481,14 +481,14 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
   }
   /**
    * <pre>
-   * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+   * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
    */
   private java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg>
-  getMutableTemplatesMap() {
-    return internalGetMutableTemplates();
+  getMutableMetaPromptsMap() {
+    return internalGetMutableMetaPrompts();
   }
 
   public static dev.ironpark.mako.v2.AgentSyncState parseFrom(
@@ -981,97 +981,97 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
 
     @java.lang.Override
 
-    public int getTemplatesCount() {
-      return instance.getTemplatesMap().size();
+    public int getMetaPromptsCount() {
+      return instance.getMetaPromptsMap().size();
     }
     /**
      * <pre>
-     * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+     * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
      */
     @java.lang.Override
 
-    public boolean containsTemplates(
+    public boolean containsMetaPrompts(
         java.lang.String key) {
       java.util.Objects.requireNonNull(key);
-      return instance.getTemplatesMap().containsKey(key);
+      return instance.getMetaPromptsMap().containsKey(key);
     }
 
-    public Builder clearTemplates() {
+    public Builder clearMetaPrompts() {
       copyOnWrite();
-      instance.getMutableTemplatesMap().clear();
+      instance.getMutableMetaPromptsMap().clear();
       return this;
     }
     /**
      * <pre>
-     * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+     * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
      */
 
-    public Builder removeTemplates(
+    public Builder removeMetaPrompts(
         java.lang.String key) {
       java.util.Objects.requireNonNull(key);
       copyOnWrite();
-      instance.getMutableTemplatesMap().remove(key);
+      instance.getMutableMetaPromptsMap().remove(key);
       return this;
     }
     /**
-     * Use {@link #getTemplatesMap()} instead.
+     * Use {@link #getMetaPromptsMap()} instead.
      */
     @java.lang.Override
     @java.lang.Deprecated
-    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getTemplates() {
-      return getTemplatesMap();
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getMetaPrompts() {
+      return getMetaPromptsMap();
     }
     /**
      * <pre>
-     * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+     * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
      */
     @java.lang.Override
-    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getTemplatesMap() {
+    public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getMetaPromptsMap() {
       return java.util.Collections.unmodifiableMap(
-          instance.getTemplatesMap());
+          instance.getMetaPromptsMap());
     }
     /**
      * <pre>
-     * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+     * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
      */
     @java.lang.Override
 
     public /* nullable */
-dev.ironpark.mako.v2.BytesReg getTemplatesOrDefault(
+dev.ironpark.mako.v2.BytesReg getMetaPromptsOrDefault(
         java.lang.String key,
         /* nullable */
 dev.ironpark.mako.v2.BytesReg defaultValue) {
       java.util.Objects.requireNonNull(key);
       java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> map =
-          instance.getTemplatesMap();
+          instance.getMetaPromptsMap();
       return map.containsKey(key) ? map.get(key) : defaultValue;
     }
     /**
      * <pre>
-     * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+     * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
      */
     @java.lang.Override
 
-    public dev.ironpark.mako.v2.BytesReg getTemplatesOrThrow(
+    public dev.ironpark.mako.v2.BytesReg getMetaPromptsOrThrow(
         java.lang.String key) {
       java.util.Objects.requireNonNull(key);
       java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> map =
-          instance.getTemplatesMap();
+          instance.getMetaPromptsMap();
       if (!map.containsKey(key)) {
         throw new java.lang.IllegalArgumentException();
       }
@@ -1079,31 +1079,31 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
     }
     /**
      * <pre>
-     * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+     * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
      */
-    public Builder putTemplates(
+    public Builder putMetaPrompts(
         java.lang.String key,
         dev.ironpark.mako.v2.BytesReg value) {
       java.util.Objects.requireNonNull(key);
       java.util.Objects.requireNonNull(value);
       copyOnWrite();
-      instance.getMutableTemplatesMap().put(key, value);
+      instance.getMutableMetaPromptsMap().put(key, value);
       return this;
     }
     /**
      * <pre>
-     * Custom prompt templates by filename (e.g. "review.md" -&gt; Markdown contents).
+     * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; templates = 4 [json_name = "templates"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
      */
-    public Builder putAllTemplates(
+    public Builder putAllMetaPrompts(
         java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> values) {
       copyOnWrite();
-      instance.getMutableTemplatesMap().putAll(values);
+      instance.getMutableMetaPromptsMap().putAll(values);
       return this;
     }
 
@@ -1129,8 +1129,8 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
             ContextServersDefaultEntryHolder.defaultEntry,
             "skills_",
             SkillsDefaultEntryHolder.defaultEntry,
-            "templates_",
-            TemplatesDefaultEntryHolder.defaultEntry,
+            "metaPrompts_",
+            MetaPromptsDefaultEntryHolder.defaultEntry,
           };
           java.lang.String info =
               "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0004\u0000\u0000\u00012\u00022\u0003" +

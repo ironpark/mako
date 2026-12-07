@@ -307,8 +307,8 @@ type AgentSyncState struct {
 	ContextServers map[string]*BytesReg `protobuf:"bytes,2,rep,name=context_servers,json=contextServers,proto3" json:"context_servers,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Built-in skill overrides by skill name (Markdown contents of skills/<name>/SKILL.md).
 	Skills map[string]*BytesReg `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	// Custom prompt templates by filename (e.g. "review.md" -> Markdown contents).
-	Templates     map[string]*BytesReg `protobuf:"bytes,4,rep,name=templates,proto3" json:"templates,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Custom user meta prompts by filename (e.g. "review.md" -> Markdown contents).
+	MetaPrompts   map[string]*BytesReg `protobuf:"bytes,4,rep,name=meta_prompts,json=metaPrompts,proto3" json:"meta_prompts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -364,9 +364,9 @@ func (x *AgentSyncState) GetSkills() map[string]*BytesReg {
 	return nil
 }
 
-func (x *AgentSyncState) GetTemplates() map[string]*BytesReg {
+func (x *AgentSyncState) GetMetaPrompts() map[string]*BytesReg {
 	if x != nil {
-		return x.Templates
+		return x.MetaPrompts
 	}
 	return nil
 }
@@ -453,12 +453,12 @@ const file_mako_v2_sync_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
 	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\"H\n" +
 	"\x10SyncPluginConfig\x124\n" +
-	"\x05state\x18\x01 \x01(\v2\x1e.mako.v2.PluginConfigSyncStateR\x05state\"\xe9\x04\n" +
+	"\x05state\x18\x01 \x01(\v2\x1e.mako.v2.PluginConfigSyncStateR\x05state\"\xf2\x04\n" +
 	"\x0eAgentSyncState\x12;\n" +
 	"\x06agents\x18\x01 \x03(\v2#.mako.v2.AgentSyncState.AgentsEntryR\x06agents\x12T\n" +
 	"\x0fcontext_servers\x18\x02 \x03(\v2+.mako.v2.AgentSyncState.ContextServersEntryR\x0econtextServers\x12;\n" +
-	"\x06skills\x18\x03 \x03(\v2#.mako.v2.AgentSyncState.SkillsEntryR\x06skills\x12D\n" +
-	"\ttemplates\x18\x04 \x03(\v2&.mako.v2.AgentSyncState.TemplatesEntryR\ttemplates\x1aL\n" +
+	"\x06skills\x18\x03 \x03(\v2#.mako.v2.AgentSyncState.SkillsEntryR\x06skills\x12K\n" +
+	"\fmeta_prompts\x18\x04 \x03(\v2(.mako.v2.AgentSyncState.MetaPromptsEntryR\vmetaPrompts\x1aL\n" +
 	"\vAgentsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
 	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\x1aT\n" +
@@ -467,8 +467,8 @@ const file_mako_v2_sync_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\x1aL\n" +
 	"\vSkillsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
-	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\x1aO\n" +
-	"\x0eTemplatesEntry\x12\x10\n" +
+	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\x1aQ\n" +
+	"\x10MetaPromptsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
 	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\"@\n" +
 	"\x0fSyncAgentConfig\x12-\n" +
@@ -501,7 +501,7 @@ var file_mako_v2_sync_proto_goTypes = []any{
 	nil,                            // 10: mako.v2.AgentSyncState.AgentsEntry
 	nil,                            // 11: mako.v2.AgentSyncState.ContextServersEntry
 	nil,                            // 12: mako.v2.AgentSyncState.SkillsEntry
-	nil,                            // 13: mako.v2.AgentSyncState.TemplatesEntry
+	nil,                            // 13: mako.v2.AgentSyncState.MetaPromptsEntry
 	(*HLC)(nil),                    // 14: mako.v2.HLC
 	(*BoolReg)(nil),                // 15: mako.v2.BoolReg
 	(*ElementMeta)(nil),            // 16: mako.v2.ElementMeta
@@ -518,7 +518,7 @@ var file_mako_v2_sync_proto_depIdxs = []int32{
 	10, // 8: mako.v2.AgentSyncState.agents:type_name -> mako.v2.AgentSyncState.AgentsEntry
 	11, // 9: mako.v2.AgentSyncState.context_servers:type_name -> mako.v2.AgentSyncState.ContextServersEntry
 	12, // 10: mako.v2.AgentSyncState.skills:type_name -> mako.v2.AgentSyncState.SkillsEntry
-	13, // 11: mako.v2.AgentSyncState.templates:type_name -> mako.v2.AgentSyncState.TemplatesEntry
+	13, // 11: mako.v2.AgentSyncState.meta_prompts:type_name -> mako.v2.AgentSyncState.MetaPromptsEntry
 	4,  // 12: mako.v2.SyncAgentConfig.state:type_name -> mako.v2.AgentSyncState
 	16, // 13: mako.v2.PluginConfigSyncState.RegistriesEntry.value:type_name -> mako.v2.ElementMeta
 	1,  // 14: mako.v2.PluginConfigSyncState.InstallsEntry.value:type_name -> mako.v2.PluginInstallSyncEntry
@@ -527,7 +527,7 @@ var file_mako_v2_sync_proto_depIdxs = []int32{
 	0,  // 17: mako.v2.AgentSyncState.AgentsEntry.value:type_name -> mako.v2.BytesReg
 	0,  // 18: mako.v2.AgentSyncState.ContextServersEntry.value:type_name -> mako.v2.BytesReg
 	0,  // 19: mako.v2.AgentSyncState.SkillsEntry.value:type_name -> mako.v2.BytesReg
-	0,  // 20: mako.v2.AgentSyncState.TemplatesEntry.value:type_name -> mako.v2.BytesReg
+	0,  // 20: mako.v2.AgentSyncState.MetaPromptsEntry.value:type_name -> mako.v2.BytesReg
 	21, // [21:21] is the sub-list for method output_type
 	21, // [21:21] is the sub-list for method input_type
 	21, // [21:21] is the sub-list for extension type_name

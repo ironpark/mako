@@ -82,13 +82,13 @@ public interface AgentProfileInfoOrBuilder extends
   boolean getAllowAgent();
 
   /**
-   * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
-   * @return Whether the allowTemplate field is set.
+   * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
+   * @return Whether the allowMetaPrompt field is set.
    */
-  boolean hasAllowTemplate();
+  boolean hasAllowMetaPrompt();
   /**
-   * <code>optional bool allow_template = 8 [json_name = "allowTemplate"];</code>
-   * @return The allowTemplate.
+   * <code>optional bool allow_meta_prompt = 8 [json_name = "allowMetaPrompt"];</code>
+   * @return The allowMetaPrompt.
    */
-  boolean getAllowTemplate();
+  boolean getAllowMetaPrompt();
 }

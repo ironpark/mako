@@ -574,3 +574,52 @@ func TestSessionBlockScopeMatching(t *testing.T) {
 		}
 	}
 }
+
+func TestMetaPromptEventsEndToEnd(t *testing.T) {
+	r := startRig(t, Config{
+		Limits: testLimits,
+		NodeID: "local-node",
+		Projects: func() []ProjectRoots {
+			return []ProjectRoots{{ID: "p1", Name: "Alpha", Roots: []string{"/alpha"}}}
+		},
+	})
+	r.write("meta-watcher", map[string]string{
+		ManifestName: manifest("meta-watcher", []string{"storage"}, `
+[[contributes.events]]
+id = "meta"
+wake = true
+topics = ["meta.*"]
+`),
+		"main.js": `let mako;
+async function note(line) {
+  const kept = await mako.storage.getItem({ key: "seen" });
+  await mako.storage.setItem({ key: "seen", value: (kept.found ? kept.value + ";" : "") + line });
+}
+export default {
+  activate(m) {
+    mako = m;
+    m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("ok") });
+    m.events.on("meta.completed", e => note("ok:" + e.payload.name + ":" + e.payload.scope + ":" + e.payload.mode + ":" + e.payload.durationMs + ":" + e.payload.spawnedCount + ":" + e.scope));
+    m.events.on("meta.failed", e => note("err:" + e.payload.name + ":" + e.payload.scope + ":" + e.payload.error + ":" + e.scope));
+  },
+};`,
+	})
+	r.state("meta-watcher", protocol.PluginWaiting)
+	r.grant("meta-watcher")
+
+	r.m.PublishMetaPromptCompleted("local-node", "s1", "/alpha", "review", "project", "workflow", 42, 3)
+	r.m.PublishMetaPromptFailed("local-node", "", "/alpha", "bad", "user", "syntax boom")
+
+	want := "ok:review:project:workflow:42:3:session:s1;err:bad:user:syntax boom:project:p1"
+	p, _ := r.m.plugin("meta-watcher")
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		v, _, _ := p.store.getScoped("", "seen")
+		if v == want {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	v, _, _ := p.store.getScoped("", "seen")
+	t.Fatalf("seen = %q, want %q", v, want)
+}

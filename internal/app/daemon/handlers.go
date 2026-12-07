@@ -132,13 +132,13 @@ func markExternalAnswer(ctx context.Context, r *protocol.AnswerApproval) {
 // question.
 func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *protocol.AnswerApproval, fromPeer bool) error {
 	external := isExternalFrontEnd(ctx) || r.GetExternal()
-	// A template is saved by the window that allows it, on whichever
-	// node that is. External (AHP) front-ends cannot save Mako templates.
-	if d.templateAsks.owns(r.GetApprovalId()) {
+	// A meta prompt is saved atomically by the daemon once approved in Mako.
+	// External (AHP) front-ends cannot approve saving Mako meta prompts.
+	if d.metaPromptAsks.owns(r.GetApprovalId()) {
 		if external {
-			return fmt.Errorf("a template is saved in a Mako window")
+			return fmt.Errorf("a meta prompt is saved in Mako")
 		}
-		return d.templateAsks.answer(r.GetApprovalId(), templateAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
+		return d.metaPromptAsks.answer(r.GetApprovalId(), metaPromptAnswer{decision: r.GetDecision(), option: r.GetOption(), message: r.GetMessage()})
 	}
 	// A secret is given in a Mako window, sealed to the request's key; a
 	// front-end that cannot seal it may still decline it.
@@ -185,7 +185,7 @@ func (d *Daemon) answerApproval(ctx context.Context, s *session.Session, r *prot
 // kind it is, and whether one waits as id: a template's and a layout
 // change's say the session whose agent asked, "" for none.
 func (d *Daemon) approvalSession(id string) (string, bool) {
-	if sid, ok := d.templateAsks.sessionOf(id); ok {
+	if sid, ok := d.metaPromptAsks.sessionOf(id); ok {
 		return sid, true
 	}
 	if sid, ok := d.layouts.sessionOf(id); ok {
