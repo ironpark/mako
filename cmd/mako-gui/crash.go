@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/config"
@@ -65,24 +66,34 @@ func exitWith(err error) {
 	os.Exit(1)
 }
 
-// revision is the commit the program was built from, as the build
-// recorded it.
+// revision returns the VCS commit hash from build info, or config.Version
+// when VCS metadata is absent.
 func revision() string {
 	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "unknown"
-	}
-	rev, dirty := "unknown", false
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			rev = s.Value[:min(len(s.Value), 7)]
-		case "vcs.modified":
-			dirty = s.Value == "true"
+	return revisionFrom(info, ok, config.Version)
+}
+
+func revisionFrom(info *debug.BuildInfo, ok bool, version string) string {
+	if ok && info != nil {
+		var rev string
+		var dirty bool
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				rev = s.Value[:min(len(s.Value), 7)]
+			case "vcs.modified":
+				dirty = s.Value == "true"
+			}
+		}
+		if rev != "" {
+			if dirty {
+				rev += "-dirty"
+			}
+			return rev
 		}
 	}
-	if dirty {
-		rev += "-dirty"
+	if v := strings.TrimSpace(version); v != "" {
+		return v
 	}
-	return rev
+	return "unknown"
 }

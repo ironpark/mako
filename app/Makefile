@@ -1,6 +1,9 @@
 # The Android app: the node in Go, bound with gomobile into an AAR, and the
 # app around it in Kotlin. See README.md.
 
+VERSION ?= $(shell git -C .. describe --tags --always --dirty 2>/dev/null || echo dev)
+LDFLAGS := -s -w -X github.com/ironpark/mako/internal/wire/config.Version=$(VERSION)
+
 ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ANDROID_NDK_HOME ?= $(lastword $(sort $(wildcard $(ANDROID_HOME)/ndk/*)))
 export ANDROID_HOME ANDROID_NDK_HOME
@@ -19,7 +22,7 @@ core:
 	cd mobile && GOWORK=off gomobile bind \
 		-target=android/arm64,android/amd64 -androidapi 26 \
 		-javapkg dev.ironpark.mako.core \
-		-ldflags "-s -w" \
+		-ldflags "$(LDFLAGS)" \
 		-o ../$(AAR) .
 
 # proto generates the protocol's messages for the app alone; the root's
