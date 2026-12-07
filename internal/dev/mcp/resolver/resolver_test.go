@@ -285,3 +285,42 @@ func TestResolveSkipsSecretReferencesInSettings(t *testing.T) {
 		t.Fatalf("no guidance logged: %s", logged.String())
 	}
 }
+
+func TestAllowExtensionExecGatesHostPolicy(t *testing.T) {
+	r := &Resolver{Extensions: t.TempDir(), Work: t.TempDir()}
+
+	// Default mcp.Server leaves AllowExtensionExec false -> Host.AllowExec false, AllowInstall true.
+	defaultSrv := mcp.Server{}
+	if defaultSrv.AllowExtensionExec {
+		t.Fatal("default mcp.Server.AllowExtensionExec must be false")
+	}
+	hDefault := r.hostFor(map[string]mcp.Server{"srv": defaultSrv}, defaultSrv)
+	if hDefault.AllowExec {
+		t.Fatal("default resolver Host must set AllowExec=false")
+	}
+	if !hDefault.AllowInstall {
+		t.Fatal("resolver Host must set AllowInstall=true for safe --ignore-scripts installs")
+	}
+
+	// Explicit opt-in enables Host.AllowExec.
+	execSrv := mcp.Server{AllowExtensionExec: true}
+	hExec := r.hostFor(map[string]mcp.Server{"srv": execSrv}, execSrv)
+	if !hExec.AllowExec {
+		t.Fatal("opt-in AllowExtensionExec must set Host.AllowExec=true")
+	}
+	if !hExec.AllowInstall {
+		t.Fatal("opt-in resolver Host must still set AllowInstall=true")
+	}
+
+	// Configuration preview host must leave BOTH AllowExec and AllowInstall false.
+	hCfg := configurationHost(r.Work)
+	if hCfg.AllowExec || hCfg.AllowInstall {
+		t.Fatalf("Configuration host must keep AllowExec=false and AllowInstall=false, got AllowExec=%v AllowInstall=%v", hCfg.AllowExec, hCfg.AllowInstall)
+	}
+
+	// Toggling AllowExtensionExec invalidates cached launches.
+	ext := zed.Extension{Manifest: zed.Manifest{ID: "ext", Version: "1.0.0"}}
+	if cacheKey(defaultSrv, ext) == cacheKey(execSrv, ext) {
+		t.Fatal("cacheKey must distinguish AllowExtensionExec=false vs true")
+	}
+}

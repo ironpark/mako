@@ -95,6 +95,11 @@ func cloneLaunch(l Launch) Launch {
 	return l
 }
 
+type loadedKey struct {
+	extID     string
+	allowExec bool
+}
+
 func (r *Resolver) resolveAll(ctx context.Context, servers map[string]mcp.Server, on func(string, mcp.Server) bool) []Launch {
 	byServer := map[string]zed.Extension{}
 	if r.Extensions != "" {
@@ -117,7 +122,7 @@ func (r *Resolver) resolveAll(ctx context.Context, servers map[string]mcp.Server
 	slices.Sort(ids)
 
 	var out []Launch
-	loaded := map[string]*zedhost.Extension{}
+	loaded := map[loadedKey]*zedhost.Extension{}
 	defer func() {
 		for _, e := range loaded {
 			e.Close()
@@ -155,7 +160,7 @@ func (r *Resolver) resolveAll(ctx context.Context, servers map[string]mcp.Server
 	return out
 }
 
-func (r *Resolver) resolveServer(ctx context.Context, id string, servers map[string]mcp.Server, ext zed.Extension, loaded map[string]*zedhost.Extension) (Launch, bool) {
+func (r *Resolver) resolveServer(ctx context.Context, id string, servers map[string]mcp.Server, ext zed.Extension, loaded map[loadedKey]*zedhost.Extension) (Launch, bool) {
 	s := servers[id]
 	if l, ok := r.cached(id, s, ext); ok {
 		return l, true
@@ -187,23 +192,38 @@ func (r *Resolver) resolveServer(ctx context.Context, id string, servers map[str
 	return l, true
 }
 
-func (r *Resolver) resolve(ctx context.Context, id string, servers map[string]mcp.Server, ext zed.Extension, loaded map[string]*zedhost.Extension) (Launch, error) {
+func (r *Resolver) hostFor(servers map[string]mcp.Server, s mcp.Server) *zedhost.Host {
+	return &zedhost.Host{
+		WorkDir:      r.Work,
+		Settings:     func(category, key string) (string, error) { return settingsFor(category, servers[key]) },
+		AllowInstall: true,
+		AllowExec:    s.AllowExtensionExec,
+		Log:          r.log(),
+	}
+}
+
+func configurationHost(work string) *zedhost.Host {
+	return &zedhost.Host{
+		WorkDir:      work,
+		AllowInstall: false,
+		AllowExec:    false,
+	}
+}
+
+func (r *Resolver) resolve(ctx context.Context, id string, servers map[string]mcp.Server, ext zed.Extension, loaded map[loadedKey]*zedhost.Extension) (Launch, error) {
 	s := servers[id]
 	if l, ok := r.cached(id, s, ext); ok {
 		return l, nil
 	}
-	e := loaded[ext.ID]
+	key := loadedKey{extID: ext.ID, allowExec: s.AllowExtensionExec}
+	e := loaded[key]
 	if e == nil {
-		host := &zedhost.Host{
-			WorkDir:  r.Work,
-			Settings: func(category, key string) (string, error) { return settingsFor(category, servers[key]) },
-			Log:      r.log(),
-		}
+		host := r.hostFor(servers, s)
 		var err error
 		if e, err = host.Load(ctx, ext); err != nil {
 			return Launch{}, err
 		}
-		loaded[ext.ID] = e
+		loaded[key] = e
 	}
 	start := time.Now()
 	cmd, err := e.ContextServerCommand(ctx, id)
@@ -225,7 +245,7 @@ func (r *Resolver) resolve(ctx context.Context, id string, servers map[string]mc
 }
 
 func cacheKey(s mcp.Server, ext zed.Extension) string {
-	return ext.ID + "@" + ext.Version + "\x00" + string(s.Settings)
+	return fmt.Sprintf("%s@%s\x00%t\x00%s", ext.ID, ext.Version, s.AllowExtensionExec, string(s.Settings))
 }
 
 // cached is what the extension answered for the server before, while it
@@ -258,9 +278,10 @@ func settingsFor(category string, s mcp.Server) (string, error) {
 }
 
 // Configuration asks the extension that has the server how to set it up,
-// for the settings page: its instructions and default settings.
+// for the settings page: its instructions and default settings. Previewing
+// configuration never permits npm installs or host command execution.
 func Configuration(ctx context.Context, ext zed.Extension, work, id string) (*zedhost.ContextServerConfiguration, error) {
-	e, err := (&zedhost.Host{WorkDir: work}).Load(ctx, ext)
+	e, err := configurationHost(work).Load(ctx, ext)
 	if err != nil {
 		return nil, err
 	}

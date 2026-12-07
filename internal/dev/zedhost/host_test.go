@@ -12,6 +12,8 @@ import (
 	"testing"
 	"time"
 
+	wasmtime "github.com/ironpark/wasmtime-pure-go"
+
 	"github.com/ironpark/mako/internal/dev/zed"
 )
 
@@ -64,7 +66,7 @@ func TestContextServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := &Host{WorkDir: t.TempDir(), Settings: func(category, key string) (string, error) {
+	h := &Host{WorkDir: t.TempDir(), AllowInstall: true, Settings: func(category, key string) (string, error) {
 		if category == "context_servers" {
 			return `{"settings":{"github_personal_access_token":"x","brave_api_key":"x","database_url":"postgres://localhost/x"}}`, nil
 		}
@@ -291,34 +293,142 @@ func TestSSRFBlockedAndFetchTruncation(t *testing.T) {
 	}
 }
 
-func TestNpmInstallAndLatestVersionPassDoubleDash(t *testing.T) {
+func TestNpmInstallGatingValidationAndSanitizedEnv(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("shell script fake npm requires unix")
 	}
 	binDir := t.TempDir()
 	work := t.TempDir()
 	argsLog := filepath.Join(binDir, "args.txt")
+	envLog := filepath.Join(binDir, "env.txt")
 	fakeNpm := filepath.Join(binDir, "npm")
-	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argsLog + "\"\nprintf '\"1.2.3\"'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"" + argsLog + "\"\nenv > \"" + envLog + "\"\nprintf '\"1.2.3\"'\n"
 	if err := os.WriteFile(fakeNpm, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("MAKO_TOKEN", "super-secret-mako-token")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/secret-ssh-agent.sock")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "aws-secret-key")
+	t.Setenv("GITHUB_TOKEN", "ghp_secret_token")
 
-	e := &Extension{work: work}
-	res, err := e.npmInstall([]Val{String("-malicious-flag"), String("1.0.0")})
+	// Default Host (AllowInstall: false) and nil Host must fail closed without spawning npm.
+	for name, ext := range map[string]*Extension{
+		"nil host":     {work: work},
+		"allow=false":  {work: work, host: &Host{WorkDir: work}},
+		"explicit-off": {work: work, host: &Host{WorkDir: work, AllowInstall: false}},
+	} {
+		res, err := ext.npmInstall([]Val{String("@modelcontextprotocol/server-postgres"), String("1.0.0")})
+		if err != nil || len(res) != 1 || res[0].Ok {
+			t.Fatalf("%s: npmInstall unexpectedly succeeded: %+v, %v", name, res, err)
+		}
+		if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+			t.Fatalf("%s: npm was executed despite AllowInstall=false", name)
+		}
+	}
+
+	e := &Extension{work: work, host: &Host{WorkDir: work, AllowInstall: true}}
+
+	// Reject malicious package names (flags, URLs, git specs, file specs, path traversal, github shorthand).
+	badNames := []string{
+		"",
+		"-malicious-flag",
+		"--registry=https://evil.example",
+		"https://evil.example/pkg.tgz",
+		"http://evil.example/pkg.tgz",
+		"file:../evil",
+		"git+https://github.com/attacker/repo.git",
+		"github:attacker/repo",
+		"attacker/repo",
+		"@scope/a/b",
+		"@scope/",
+		"@/pkg",
+		"../escape",
+		"@scope/../escape",
+		"foo..bar",
+		".hidden",
+		"_private",
+		"pkg with space",
+		"pkg\nnewline",
+		`pkg\evil`,
+		"pkg@1.0.0",
+	}
+	for _, bad := range badNames {
+		if res, err := e.npmInstall([]Val{String(bad), String("1.0.0")}); err != nil || len(res) != 1 || res[0].Ok {
+			t.Errorf("npmInstall accepted invalid package name %q: %+v, %v", bad, res, err)
+		}
+		if res, err := e.npmLatestVersion([]Val{String(bad)}); err != nil || len(res) != 1 || res[0].Ok {
+			t.Errorf("npmLatestVersion accepted invalid package name %q: %+v, %v", bad, res, err)
+		}
+		if res, err := e.npmInstalledVersion([]Val{String(bad)}); err != nil || len(res) != 1 || res[0].Ok {
+			t.Errorf("npmInstalledVersion accepted invalid package name %q: %+v, %v", bad, res, err)
+		}
+	}
+	if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+		t.Fatal("npm was invoked for rejected package name")
+	}
+
+	// Reject malicious versions.
+	badVersions := []string{
+		"",
+		"-1.0.0",
+		"--ignore-scripts=false",
+		"1.0.0@evil",
+		"https://evil.example/p.tgz",
+		"file:../evil",
+		"git+https://evil.example/r.git",
+		"../evil",
+		"1.0.0 --registry=evil",
+		"1.0.0\n",
+		`1.0.0\evil`,
+		".1.0.0",
+	}
+	for _, bad := range badVersions {
+		if res, err := e.npmInstall([]Val{String("safe-pkg"), String(bad)}); err != nil || len(res) != 1 || res[0].Ok {
+			t.Errorf("npmInstall accepted invalid version %q: %+v, %v", bad, res, err)
+		}
+	}
+	if _, statErr := os.Stat(argsLog); !os.IsNotExist(statErr) {
+		t.Fatal("npm was invoked for rejected version")
+	}
+
+	// Valid scoped package succeeds with --ignore-scripts, --no-audit, --no-fund, --, and scrubbed env.
+	res, err := e.npmInstall([]Val{String("@modelcontextprotocol/server-postgres"), String("0.6.2-beta.1")})
 	if err != nil || len(res) != 1 || !res[0].Ok {
-		t.Fatalf("npmInstall: %+v, %v", res, err)
+		t.Fatalf("valid npmInstall failed: %+v, %v", res, err)
 	}
 	gotInstall, err := os.ReadFile(argsLog)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(gotInstall), "\n--\n-malicious-flag@1.0.0\n") {
-		t.Fatalf("npmInstall missing '--' before spec:\n%s", string(gotInstall))
+	argsStr := string(gotInstall)
+	for _, want := range []string{"\n--ignore-scripts\n", "\n--no-audit\n", "\n--no-fund\n", "\n--\n@modelcontextprotocol/server-postgres@0.6.2-beta.1\n"} {
+		if !strings.Contains(argsStr, want) {
+			t.Fatalf("npmInstall args missing %q:\n%s", want, argsStr)
+		}
+	}
+	gotEnvBytes, err := os.ReadFile(envLog)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gotEnv := string(gotEnvBytes)
+	for _, secret := range []string{"MAKO_TOKEN", "SSH_AUTH_SOCK", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN", "super-secret-mako-token"} {
+		if strings.Contains(gotEnv, secret) {
+			t.Fatalf("npm inherited ambient secret %q:\n%s", secret, gotEnv)
+		}
+	}
+	if !strings.Contains(gotEnv, "HOME="+filepath.Join(work, ".home")) {
+		t.Fatalf("npm HOME not isolated inside work dir:\n%s", gotEnv)
+	}
+	if !strings.Contains(gotEnv, "npm_config_cache="+filepath.Join(work, ".npm-cache")) {
+		t.Fatalf("npm_config_cache not isolated inside work dir:\n%s", gotEnv)
+	}
+	if !strings.Contains(gotEnv, "npm_config_ignore_scripts=true") {
+		t.Fatalf("npm_config_ignore_scripts not set:\n%s", gotEnv)
 	}
 
-	res, err = e.npmLatestVersion([]Val{String("-malicious-pkg")})
+	// Valid npmLatestVersion passes "--".
+	res, err = e.npmLatestVersion([]Val{String("mcp-server-brave-search")})
 	if err != nil || len(res) != 1 || !res[0].Ok || res[0].Payload.Str != "1.2.3" {
 		t.Fatalf("npmLatestVersion: %+v, %v", res, err)
 	}
@@ -326,7 +436,376 @@ func TestNpmInstallAndLatestVersionPassDoubleDash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(gotView), "view\n--json\n--\n-malicious-pkg\nversion\n") {
+	if !strings.Contains(string(gotView), "view\n--json\n--\nmcp-server-brave-search\nversion\n") {
 		t.Fatalf("npmLatestVersion missing '--' before pkg:\n%s", string(gotView))
 	}
+
+	// Oversized package.json in node_modules is rejected instead of unboundedly read.
+	pkgDir := filepath.Join(work, "node_modules", "huge-pkg")
+	if err := os.MkdirAll(pkgDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(pkgDir, "package.json"), bytes.Repeat([]byte(" "), maxPackageJSON+1), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = e.npmInstalledVersion([]Val{String("huge-pkg")})
+	if err != nil || len(res) != 1 || res[0].Ok || !strings.Contains(res[0].Payload.Str, "exceeds") {
+		t.Fatalf("expected error for oversized package.json, got %+v, %v", res, err)
+	}
+}
+
+func TestFetchMaxCapEnforced(t *testing.T) {
+	if maxFetch != 1<<20 {
+		t.Fatalf("maxFetch = %d, want %d (1 MiB)", maxFetch, 1<<20)
+	}
+	overPayload := bytes.Repeat([]byte("a"), maxFetch+1)
+	okPayload := bytes.Repeat([]byte("b"), 4096)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/over" {
+			_, _ = w.Write(overPayload)
+			return
+		}
+		_, _ = w.Write(okPayload)
+	}))
+	defer srv.Close()
+
+	e := &Extension{
+		work:       t.TempDir(),
+		httpClient: newSSRFClient(10*time.Second, strings.TrimPrefix(srv.URL, "http://")),
+	}
+	reqVal := func(path string) Val {
+		return Record(
+			Field{"method", String("GET")},
+			Field{"url", String(srv.URL + path)},
+			Field{"headers", List()},
+			Field{"body", None()},
+			Field{"redirect-policy", Enum("no-follow")},
+		)
+	}
+
+	res, err := e.fetch([]Val{reqVal("/over")})
+	if err != nil || len(res) != 1 || res[0].Ok || !strings.Contains(res[0].Payload.Str, "exceeds") {
+		t.Fatalf("expected error for >maxFetch response, got %+v, %v", res, err)
+	}
+
+	res, err = e.fetch([]Val{reqVal("/ok")})
+	if err != nil || len(res) != 1 || !res[0].Ok {
+		t.Fatalf("expected ok response within cap, got %+v, %v", res, err)
+	}
+	bodyVal, ok := field(*res[0].Payload, "body")
+	if !ok || !bytes.Equal(byteSlice(bodyVal), okPayload) {
+		t.Fatalf("fetched body mismatch: len=%d", len(bodyVal.Elems))
+	}
+}
+
+func TestRunCommandGatingSanitizedEnvAndOutputCap(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell script test requires unix")
+	}
+	work := t.TempDir()
+	t.Setenv("MAKO_TOKEN", "mako-secret-val")
+	t.Setenv("SSH_AUTH_SOCK", "/tmp/ssh-secret.sock")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "aws-secret-val")
+	t.Setenv("GITHUB_TOKEN", "gh-secret-val")
+
+	wildcardManifest := zed.Manifest{
+		ID: "test-ext",
+		Capabilities: []zed.Capability{
+			{Kind: "process:exec", Command: "*", Args: []string{"**"}},
+		},
+	}
+	cmdArg := func(prog string, args []string, env [][2]string) Val {
+		av := make([]Val, len(args))
+		for i, a := range args {
+			av[i] = String(a)
+		}
+		return Record(
+			Field{"command", String(prog)},
+			Field{"args", List(av...)},
+			Field{"env", Pairs(env)},
+		)
+	}
+
+	// 1. Fails closed when Host.AllowExec == false (even if manifest has process:exec *).
+	for name, ext := range map[string]*Extension{
+		"nil host":    {work: work, Manifest: wildcardManifest},
+		"allow=false": {work: work, Manifest: wildcardManifest, host: &Host{WorkDir: work}},
+	} {
+		res, err := ext.runCommand([]Val{cmdArg("/bin/sh", []string{"-c", "echo pwned"}, nil)})
+		if err != nil || len(res) != 1 || res[0].Ok {
+			t.Fatalf("%s: runCommand succeeded with AllowExec=false: %+v, %v", name, res, err)
+		}
+	}
+
+	// 2. Fails closed when Host.AllowExec == true but manifest does NOT allow the command.
+	eNoCap := &Extension{
+		work:     work,
+		Manifest: zed.Manifest{ID: "no-cap"},
+		host:     &Host{WorkDir: work, AllowExec: true},
+	}
+	res, err := eNoCap.runCommand([]Val{cmdArg("/bin/sh", []string{"-c", "echo pwned"}, nil)})
+	if err != nil || len(res) != 1 || res[0].Ok {
+		t.Fatalf("runCommand succeeded without manifest capability: %+v, %v", res, err)
+	}
+
+	// 3. Succeeds when BOTH Host.AllowExec == true AND manifest allows it, with scrubbed env.
+	eAllow := &Extension{
+		work:     work,
+		Manifest: wildcardManifest,
+		host:     &Host{WorkDir: work, AllowExec: true},
+	}
+	res, err = eAllow.runCommand([]Val{cmdArg("/bin/sh", []string{"-c", "env"}, [][2]string{
+		{"SAFE_GUEST_VAR", "hello"},
+		{"LD_PRELOAD", "/tmp/evil.so"},
+		{"DYLD_INSERT_LIBRARIES", "/tmp/evil.dylib"},
+		{"NODE_OPTIONS", "--require=/tmp/evil.js"},
+	})})
+	if err != nil || len(res) != 1 || !res[0].Ok {
+		t.Fatalf("allowed runCommand failed: %+v, %v", res, err)
+	}
+	stdoutVal, _ := field(*res[0].Payload, "stdout")
+	gotEnv := string(byteSlice(stdoutVal))
+	for _, forbidden := range []string{
+		"MAKO_TOKEN", "SSH_AUTH_SOCK", "AWS_SECRET_ACCESS_KEY", "GITHUB_TOKEN",
+		"LD_PRELOAD", "DYLD_INSERT_LIBRARIES", "NODE_OPTIONS",
+	} {
+		if strings.Contains(gotEnv, forbidden) {
+			t.Fatalf("runCommand leaked/permitted forbidden env %q:\n%s", forbidden, gotEnv)
+		}
+	}
+	if !strings.Contains(gotEnv, "SAFE_GUEST_VAR=hello") {
+		t.Fatalf("runCommand missing safe guest env:\n%s", gotEnv)
+	}
+	if !strings.Contains(gotEnv, "HOME="+filepath.Join(work, ".home")) {
+		t.Fatalf("runCommand HOME not isolated inside work dir:\n%s", gotEnv)
+	}
+
+	// 4. Rejects oversized stdout promptly without hanging on pipe backpressure.
+	start := time.Now()
+	res, err = eAllow.runCommandLimit([]Val{cmdArg("/bin/sh", []string{"-c", "dd if=/dev/zero bs=4096 count=256 2>/dev/null"}, nil)}, 1024)
+	if err != nil || len(res) != 1 || res[0].Ok || !strings.Contains(res[0].Payload.Str, "stdout exceeds") {
+		t.Fatalf("expected stdout limit error, got %+v, %v", res, err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("oversized stdout took too long to abort: %v", elapsed)
+	}
+
+	// 5. Rejects oversized stderr promptly.
+	res, err = eAllow.runCommandLimit([]Val{cmdArg("/bin/sh", []string{"-c", "dd if=/dev/zero bs=4096 count=256 >&2 2>/dev/null || dd if=/dev/zero bs=1024 count=4 1>&2"}, nil)}, 1024)
+	if err != nil || len(res) != 1 || res[0].Ok || !strings.Contains(res[0].Payload.Str, "stderr exceeds") {
+		t.Fatalf("expected stderr limit error, got %+v, %v", res, err)
+	}
+
+	// 6. Rejects combined stdout+stderr exceeding cap.
+	res, err = eAllow.runCommandLimit([]Val{cmdArg("/bin/sh", []string{"-c", "head -c 700 /dev/zero; head -c 700 /dev/zero >&2"}, nil)}, 1024)
+	if err != nil || len(res) != 1 || res[0].Ok || !strings.Contains(res[0].Payload.Str, "exceeds") {
+		t.Fatalf("expected combined output limit error, got %+v, %v", res, err)
+	}
+
+	// 7. Preserves non-zero exit code when output is within cap.
+	res, err = eAllow.runCommandLimit([]Val{cmdArg("/bin/sh", []string{"-c", "echo fail >&2; exit 7"}, nil)}, maxCommandOutput)
+	if err != nil || len(res) != 1 || !res[0].Ok {
+		t.Fatalf("non-zero exit runCommand failed unexpectedly: %+v, %v", res, err)
+	}
+	statusVal, _ := field(*res[0].Payload, "status")
+	if statusVal.Payload == nil || statusVal.Payload.Int != 7 {
+		t.Fatalf("expected exit status 7, got %+v", statusVal)
+	}
+
+	// 8. limitedBuffer never buffers past its configured limit.
+	canceled := false
+	budget := newOutputBudget(64, func() { canceled = true })
+	lb := &limitedBuffer{budget: budget}
+	if _, err := lb.Write(make([]byte, 40)); err != nil {
+		t.Fatalf("first write failed: %v", err)
+	}
+	if _, err := lb.Write(make([]byte, 40)); err == nil || !canceled || lb.buf.Len() > 64 {
+		t.Fatalf("expected overflow abort without growing buffer: err=%v canceled=%v len=%d", err, canceled, lb.buf.Len())
+	}
+}
+
+func TestWasmEpochInterruptionAndResourceLimits(t *testing.T) {
+	if err := wasmtime.LoadError(); err != nil {
+		t.Fatalf("wasmtime unavailable: %v", err)
+	}
+
+	writeTestExt := func(t *testing.T, id, wat string) zed.Extension {
+		t.Helper()
+		wasmBin, err := wasmtime.Wat2Wasm(wat)
+		if err != nil {
+			t.Fatalf("Wat2Wasm(%s): %v", id, err)
+		}
+		dir := t.TempDir()
+		if err := os.WriteFile(filepath.Join(dir, "extension.wasm"), wasmBin, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		ext := zed.Extension{
+			Dir: dir,
+			Manifest: zed.Manifest{
+				ID:      id,
+				Name:    id,
+				Version: "1.0.0",
+			},
+		}
+		ext.Lib.Version = "0.7.0"
+		return ext
+	}
+
+	t.Run("infinite loop in init-extension traps on ctx timeout", func(t *testing.T) {
+		ext := writeTestExt(t, "inf-init", `
+(component
+  (core module $m
+    (func (export "init-extension")
+      (loop $l (br $l))))
+  (core instance $i (instantiate $m))
+  (func (export "init-extension") (canon lift (core func $i "init-extension"))))`)
+		h := &Host{WorkDir: t.TempDir()}
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		e, err := h.Load(ctx, ext)
+		elapsed := time.Since(start)
+		if e != nil {
+			e.Close()
+		}
+		if err == nil {
+			t.Fatal("infinite-loop guest unexpectedly succeeded")
+		}
+		if elapsed > 3*time.Second {
+			t.Fatalf("infinite-loop guest took too long to interrupt: %v (err=%v)", elapsed, err)
+		}
+	})
+
+	t.Run("infinite loop in export call traps on ctx timeout", func(t *testing.T) {
+		ext := writeTestExt(t, "inf-call", `
+(component
+  (core module $m
+    (func (export "init-extension"))
+    (func (export "spin")
+      (loop $l (br $l))))
+  (core instance $i (instantiate $m))
+  (func (export "init-extension") (canon lift (core func $i "init-extension")))
+  (func (export "spin") (canon lift (core func $i "spin"))))`)
+		h := &Host{WorkDir: t.TempDir()}
+		e, err := h.Load(context.Background(), ext)
+		if err != nil {
+			t.Fatalf("Load: %v", err)
+		}
+		defer e.Close()
+		ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+		defer cancel()
+		start := time.Now()
+		_, err = e.call(ctx, "spin", 0)
+		elapsed := time.Since(start)
+		if err == nil {
+			t.Fatal("spin call unexpectedly succeeded")
+		}
+		if elapsed > 3*time.Second {
+			t.Fatalf("spin call took too long to interrupt: %v (err=%v)", elapsed, err)
+		}
+	})
+
+	t.Run("memory exceeding store limiter fails instantiation", func(t *testing.T) {
+		// 1100 pages * 64 KiB = ~70.4 MiB > maxWasmMemory (64 MiB).
+		ext := writeTestExt(t, "oom-mem", `
+(component
+  (core module $m
+    (memory 1100)
+    (func (export "init-extension")))
+  (core instance $i (instantiate $m))
+  (func (export "init-extension") (canon lift (core func $i "init-extension"))))`)
+		h := &Host{WorkDir: t.TempDir()}
+		e, err := h.Load(context.Background(), ext)
+		if e != nil {
+			e.Close()
+		}
+		if err == nil {
+			t.Fatal("guest declaring >64 MiB memory unexpectedly instantiated")
+		}
+	})
+
+	t.Run("unbounded recursion traps on max wasm stack", func(t *testing.T) {
+		ext := writeTestExt(t, "stack-overflow", `
+(component
+  (core module $m
+    (func $rec (export "init-extension")
+      (call $rec)))
+  (core instance $i (instantiate $m))
+  (func (export "init-extension") (canon lift (core func $i "init-extension"))))`)
+		h := &Host{WorkDir: t.TempDir()}
+		e, err := h.Load(context.Background(), ext)
+		if e != nil {
+			e.Close()
+		}
+		if err == nil {
+			t.Fatal("unbounded recursion guest unexpectedly succeeded")
+		}
+	})
+}
+
+func FuzzValidNPMPackageName(f *testing.F) {
+	for _, seed := range []string{
+		"lodash",
+		"@modelcontextprotocol/server-postgres",
+		"-flag",
+		"file:../evil",
+		"https://evil.example/pkg.tgz",
+		"git+https://github.com/a/b.git",
+		"user/repo",
+		"../escape",
+		"@scope/../escape",
+		".hidden",
+		"pkg@1.0.0",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		if !validNPMPackageName(name) {
+			return
+		}
+		if len(name) == 0 || len(name) > 214 {
+			t.Fatalf("invalid length accepted: %q", name)
+		}
+		if strings.Contains(name, "..") || strings.ContainsAny(name, " \t\r\n:\\") {
+			t.Fatalf("unsafe characters accepted: %q", name)
+		}
+		if strings.HasPrefix(name, "-") || strings.HasPrefix(name, ".") || strings.HasPrefix(name, "_") || strings.HasPrefix(name, "/") {
+			t.Fatalf("unsafe prefix accepted: %q", name)
+		}
+		slashes := strings.Count(name, "/")
+		if strings.HasPrefix(name, "@") {
+			if slashes != 1 {
+				t.Fatalf("scoped package must have exactly 1 slash: %q", name)
+			}
+		} else if slashes != 0 {
+			t.Fatalf("unscoped package must have 0 slashes: %q", name)
+		}
+	})
+}
+
+func FuzzValidNPMVersion(f *testing.F) {
+	for _, seed := range []string{
+		"1.2.3",
+		"0.6.2-beta.1+build.4",
+		"latest",
+		"^1.2.3",
+		"-flag",
+		"1.0.0@evil",
+		"https://evil/a.tgz",
+		"../evil",
+		"1.0.0 --registry=x",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, ver string) {
+		if !validNPMVersion(ver) {
+			return
+		}
+		if len(ver) == 0 || len(ver) > 128 {
+			t.Fatalf("invalid length accepted: %q", ver)
+		}
+		if strings.HasPrefix(ver, "-") || strings.Contains(ver, "..") || strings.ContainsAny(ver, "@:/\\ \t\r\n") {
+			t.Fatalf("unsafe version accepted: %q", ver)
+		}
+	})
 }

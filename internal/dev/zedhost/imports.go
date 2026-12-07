@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
@@ -194,7 +195,7 @@ func (e *Extension) getSettings(args []Val) ([]Val, error) {
 	if k := arg(args, 2); k.Payload != nil {
 		key = k.Payload.Str
 	}
-	if e.host.Settings != nil {
+	if e.host != nil && e.host.Settings != nil {
 		s, err := e.host.Settings(category, key)
 		if err != nil {
 			return []Val{Err(err.Error())}, nil
@@ -346,6 +347,206 @@ func (e *Extension) currentPlatform(args []Val) ([]Val, error) {
 	return []Val{Tuple(Enum(os), Enum(arch))}, nil
 }
 
+// Subprocess isolation & output bounds -----------------------------------
+
+// maxCommandOutput caps combined stdout+stderr bytes captured from a
+// subprocess (runCommand or npm). Because wasmtime.ComponentVal expands each
+// byte of a list<u8> into a ~112 B Go struct, capping at 1 MiB bounds peak Go
+// heap amplification to ~112 MiB instead of unbounded growth.
+const maxCommandOutput = 1 << 20
+
+// maxPackageJSON caps the package.json read by npmInstalledVersion.
+const maxPackageJSON = 1 << 20
+
+var errOutputLimitExceeded = errors.New("output exceeds limit")
+
+type outputBudget struct {
+	left     atomic.Int64
+	exceeded atomic.Bool
+	onExceed func()
+}
+
+func newOutputBudget(limit int64, onExceed func()) *outputBudget {
+	b := &outputBudget{onExceed: onExceed}
+	b.left.Store(limit)
+	return b
+}
+
+type limitedBuffer struct {
+	budget *outputBudget
+	over   atomic.Bool
+	buf    bytes.Buffer
+}
+
+func (l *limitedBuffer) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if l.budget.left.Add(-int64(len(p))) < 0 {
+		l.over.Store(true)
+		l.budget.exceeded.Store(true)
+		if l.budget.onExceed != nil {
+			l.budget.onExceed()
+		}
+		return 0, errOutputLimitExceeded
+	}
+	return l.buf.Write(p)
+}
+
+var allowedEnvVars = []string{
+	"PATH",
+	"TMPDIR",
+	"TMP",
+	"TEMP",
+	"LANG",
+	"LC_ALL",
+	"LC_CTYPE",
+	"TZ",
+	"SSL_CERT_FILE",
+	"SSL_CERT_DIR",
+	"HTTP_PROXY",
+	"HTTPS_PROXY",
+	"NO_PROXY",
+	"http_proxy",
+	"https_proxy",
+	"no_proxy",
+	// Windows system variables required for process/network startup.
+	"SYSTEMROOT",
+	"SystemRoot",
+	"COMSPEC",
+	"ComSpec",
+	"WINDIR",
+	"windir",
+	"PATHEXT",
+	"SYSTEMDRIVE",
+	"SystemDrive",
+	"OS",
+	"NUMBER_OF_PROCESSORS",
+	"PROCESSOR_ARCHITECTURE",
+}
+
+// sanitizedEnv returns a minimal environment for extension subprocesses so
+// ambient host secrets (Mako tokens, SSH agent, cloud keys, user ~/.npmrc)
+// are never inherited.
+func sanitizedEnv(work string, forNPM bool) []string {
+	env := make([]string, 0, len(allowedEnvVars)+4)
+	seen := make(map[string]bool, len(allowedEnvVars))
+	for _, k := range allowedEnvVars {
+		keyNorm := k
+		if runtime.GOOS == "windows" {
+			keyNorm = strings.ToUpper(k)
+		}
+		if seen[keyNorm] {
+			continue
+		}
+		if v, ok := os.LookupEnv(k); ok {
+			seen[keyNorm] = true
+			env = append(env, k+"="+v)
+		}
+	}
+	if work != "" {
+		homeDir := filepath.Join(work, ".home")
+		_ = os.MkdirAll(homeDir, 0o700)
+		env = setEnvVar(env, "HOME", homeDir)
+		if runtime.GOOS == "windows" {
+			env = setEnvVar(env, "USERPROFILE", homeDir)
+		}
+		if forNPM {
+			cacheDir := filepath.Join(work, ".npm-cache")
+			_ = os.MkdirAll(cacheDir, 0o700)
+			env = setEnvVar(env, "npm_config_cache", cacheDir)
+			env = setEnvVar(env, "npm_config_ignore_scripts", "true")
+		}
+	} else if forNPM {
+		env = setEnvVar(env, "npm_config_ignore_scripts", "true")
+	}
+	return env
+}
+
+func allowedGuestEnvKey(k string) bool {
+	if k == "" || strings.ContainsAny(k, "=\x00") {
+		return false
+	}
+	up := strings.ToUpper(k)
+	if strings.HasPrefix(up, "LD_") || strings.HasPrefix(up, "DYLD_") {
+		return false
+	}
+	switch up {
+	case "BASH_ENV", "ENV", "IFS", "NODE_OPTIONS":
+		return false
+	}
+	return true
+}
+
+func setEnvVar(env []string, key, val string) []string {
+	prefix := key + "="
+	for i, kv := range env {
+		k, _, _ := strings.Cut(kv, "=")
+		if k == key || (runtime.GOOS == "windows" && strings.EqualFold(k, key)) {
+			env[i] = prefix + val
+			return env
+		}
+	}
+	return append(env, prefix+val)
+}
+
+func validNPMPackageName(name string) bool {
+	if len(name) == 0 || len(name) > 214 || strings.Contains(name, "..") {
+		return false
+	}
+	if strings.HasPrefix(name, "@") {
+		scope, pkg, ok := strings.Cut(name[1:], "/")
+		if !ok || strings.Contains(pkg, "/") {
+			return false
+		}
+		return validNPMSegment(scope) && validNPMSegment(pkg)
+	}
+	if strings.Contains(name, "/") {
+		return false
+	}
+	return validNPMSegment(name)
+}
+
+func validNPMSegment(s string) bool {
+	if len(s) == 0 {
+		return false
+	}
+	for i := range len(s) {
+		c := s[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 {
+			if !alnum {
+				return false
+			}
+			continue
+		}
+		if !alnum && c != '.' && c != '_' && c != '-' {
+			return false
+		}
+	}
+	return true
+}
+
+func validNPMVersion(ver string) bool {
+	if len(ver) == 0 || len(ver) > 128 || strings.Contains(ver, "..") {
+		return false
+	}
+	for i := range len(ver) {
+		c := ver[i]
+		alnum := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+		if i == 0 {
+			if !alnum && c != '^' && c != '~' && c != '=' && c != '<' && c != '>' && c != '*' {
+				return false
+			}
+			continue
+		}
+		if !alnum && c != '.' && c != '-' && c != '_' && c != '+' && c != '^' && c != '~' && c != '=' && c != '<' && c != '>' && c != '*' {
+			return false
+		}
+	}
+	return true
+}
+
 // Node.js ----------------------------------------------------------------
 
 func (e *Extension) nodeBinaryPath(args []Val) ([]Val, error) {
@@ -356,40 +557,57 @@ func (e *Extension) nodeBinaryPath(args []Val) ([]Val, error) {
 	return []Val{Ok(String(p))}, nil
 }
 
-// npm runs npm in the work directory and returns what it printed.
+// npm runs npm in the work directory with a scrubbed environment and bounded
+// output capture, returning what it printed to stdout.
 func (e *Extension) npm(args ...string) ([]byte, error) {
 	npm, err := exec.LookPath("npm")
 	if err != nil {
 		return nil, errors.New("npm is not installed: no npm on the PATH")
 	}
-	cmd := exec.CommandContext(e.context(), npm, args...)
+	ctx, cancel := withCallTimeout(e.context())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, npm, args...)
 	cmd.Dir = e.work
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	out, err := safeexec.Output(cmd)
+	cmd.Env = sanitizedEnv(e.work, true)
+	budget := newOutputBudget(maxCommandOutput, cancel)
+	stdout := &limitedBuffer{budget: budget}
+	stderr := &limitedBuffer{budget: budget}
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+	err = safeexec.Run(cmd)
+	if budget.exceeded.Load() {
+		return nil, fmt.Errorf("npm %s: output exceeds %d bytes limit", args[0], maxCommandOutput)
+	}
 	if err != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+		if msg := strings.TrimSpace(stderr.buf.String()); msg != "" {
 			return nil, fmt.Errorf("npm %s: %v: %s", args[0], err, msg)
 		}
 		return nil, fmt.Errorf("npm %s: %v", args[0], err)
 	}
-	return out, nil
+	return stdout.buf.Bytes(), nil
 }
 
 func (e *Extension) npmLatestVersion(args []Val) ([]Val, error) {
-	out, err := e.npm("view", "--json", "--", arg(args, 0).Str, "version")
+	name := arg(args, 0).Str
+	if !validNPMPackageName(name) {
+		return []Val{Errf("invalid npm package name %q", name)}, nil
+	}
+	out, err := e.npm("view", "--json", "--", name, "version")
 	if err != nil {
 		return []Val{Err(err.Error())}, nil
 	}
 	var v string
 	if err := json.Unmarshal(out, &v); err != nil || v == "" {
-		return []Val{Errf("npm view %s: no version", arg(args, 0).Str)}, nil
+		return []Val{Errf("npm view %s: no version", name)}, nil
 	}
 	return []Val{Ok(String(v))}, nil
 }
 
 func (e *Extension) npmInstalledVersion(args []Val) ([]Val, error) {
 	name := arg(args, 0).Str
+	if !validNPMPackageName(name) {
+		return []Val{Errf("invalid npm package name %q", name)}, nil
+	}
 	rel, err := e.relPath(filepath.Join("node_modules", filepath.FromSlash(name), "package.json"))
 	if err != nil {
 		return []Val{Err(err.Error())}, nil
@@ -399,12 +617,20 @@ func (e *Extension) npmInstalledVersion(args []Val) ([]Val, error) {
 		return []Val{Err(err.Error())}, nil
 	}
 	defer cleanup()
-	b, err := root.ReadFile(rel)
+	f, err := root.Open(rel)
 	if errors.Is(err, os.ErrNotExist) {
 		return []Val{Ok(None())}, nil
 	}
 	if err != nil {
 		return []Val{Err(err.Error())}, nil
+	}
+	b, err := io.ReadAll(io.LimitReader(f, maxPackageJSON+1))
+	_ = f.Close()
+	if err != nil {
+		return []Val{Err(err.Error())}, nil
+	}
+	if int64(len(b)) > maxPackageJSON {
+		return []Val{Errf("package.json exceeds %d bytes limit", maxPackageJSON)}, nil
 	}
 	var pkg struct {
 		Version string `json:"version"`
@@ -416,9 +642,20 @@ func (e *Extension) npmInstalledVersion(args []Val) ([]Val, error) {
 }
 
 func (e *Extension) npmInstall(args []Val) ([]Val, error) {
-	spec := arg(args, 0).Str + "@" + arg(args, 1).Str
+	if e.host == nil || !e.host.AllowInstall {
+		return []Val{Err("npm-install-package is not permitted")}, nil
+	}
+	name, ver := arg(args, 0).Str, arg(args, 1).Str
+	if !validNPMPackageName(name) {
+		return []Val{Errf("invalid npm package name %q", name)}, nil
+	}
+	if !validNPMVersion(ver) {
+		return []Val{Errf("invalid npm package version %q", ver)}, nil
+	}
+	spec := name + "@" + ver
 	e.logger().Info("npm install", "package", spec)
-	if _, err := e.npm("install", "--prefix", e.work, "--save-exact", "--no-audit", "--no-fund",
+	if _, err := e.npm("install", "--prefix", e.work, "--save-exact",
+		"--ignore-scripts", "--no-audit", "--no-fund",
 		"--fetch-retry-mintimeout", "2000", "--fetch-retry-maxtimeout", "5000", "--", spec); err != nil {
 		return []Val{Err(err.Error())}, nil
 	}
@@ -428,22 +665,43 @@ func (e *Extension) npmInstall(args []Val) ([]Val, error) {
 // Processes --------------------------------------------------------------
 
 func (e *Extension) runCommand(args []Val) ([]Val, error) {
+	return e.runCommandLimit(args, maxCommandOutput)
+}
+
+func (e *Extension) runCommandLimit(args []Val, limit int64) ([]Val, error) {
 	c := arg(args, 0)
 	name, _ := field(c, "command")
 	argv, _ := field(c, "args")
 	env, _ := field(c, "env")
-	if !e.Manifest.AllowsExec(name.Str, strs(argv)) {
+	if e.host == nil || !e.host.AllowExec {
+		return []Val{Errf("the extension may not run %s: process execution is disabled", name.Str)}, nil
+	}
+	cmdArgs := strs(argv)
+	if !e.Manifest.AllowsExec(name.Str, cmdArgs) {
 		return []Val{Errf("the extension may not run %s: its manifest does not ask to", name.Str)}, nil
 	}
-	cmd := exec.CommandContext(e.context(), name.Str, strs(argv)...)
+	ctx, cancel := withCallTimeout(e.context())
+	defer cancel()
+	cmd := exec.CommandContext(ctx, name.Str, cmdArgs...)
 	cmd.Dir = e.work
-	cmd.Env = os.Environ()
+	cmd.Env = sanitizedEnv(e.work, false)
 	for _, kv := range pairsOf(env) {
-		cmd.Env = append(cmd.Env, kv[0]+"="+kv[1])
+		if !allowedGuestEnvKey(kv[0]) {
+			continue
+		}
+		cmd.Env = setEnvVar(cmd.Env, kv[0], kv[1])
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	budget := newOutputBudget(limit, cancel)
+	stdout := &limitedBuffer{budget: budget}
+	stderr := &limitedBuffer{budget: budget}
+	cmd.Stdout, cmd.Stderr = stdout, stderr
 	err := safeexec.Run(cmd)
+	if stdout.over.Load() {
+		return []Val{Errf("command stdout exceeds %d bytes limit", limit)}, nil
+	}
+	if stderr.over.Load() {
+		return []Val{Errf("command stderr exceeds %d bytes limit", limit)}, nil
+	}
 	status := None()
 	var exit *exec.ExitError
 	switch {
@@ -458,15 +716,19 @@ func (e *Extension) runCommand(args []Val) ([]Val, error) {
 	}
 	return []Val{Ok(Record(
 		Field{"status", status},
-		Field{"stdout", Bytes(stdout.Bytes())},
-		Field{"stderr", Bytes(stderr.Bytes())},
+		Field{"stdout", Bytes(stdout.buf.Bytes())},
+		Field{"stderr", Bytes(stderr.buf.Bytes())},
 	))}, nil
 }
 
 // HTTP -------------------------------------------------------------------
 
-// maxFetch caps a response read whole for the guest.
-const maxFetch = 64 << 20
+// maxFetch caps an HTTP response read whole for the guest. Because
+// wasmtime.ComponentVal expands each byte of a list<u8> into a ~112 B Go
+// struct, 1 MiB bounds peak Go heap amplification to ~112 MiB (down from
+// ~7.17 GiB at 64 MiB) while comfortably fitting API JSON payloads; binary
+// downloads use download-file, which streams directly to disk.
+const maxFetch = 1 << 20
 
 func (e *Extension) fetch(args []Val) ([]Val, error) {
 	return e.fetchLimit(args, maxFetch)

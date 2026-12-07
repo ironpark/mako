@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -28,6 +29,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 
@@ -41,15 +43,37 @@ const (
 	resKeyValueStore
 )
 
+const (
+	wasmEpochTick        = 10 * time.Millisecond
+	defaultCallTimeout   = 30 * time.Second
+	maxWasmStack         = 2 << 20
+	maxWasmMemory        = 64 << 20
+	maxWasmTableElements = 10000
+	maxWasmInstances     = 16
+	maxWasmTables        = 16
+	maxWasmMemories      = 4
+)
+
 // sharedEngine is the process's one engine, for compiling and running;
-// it fails when wasmtime's library cannot be loaded.
+// it fails when wasmtime's library cannot be loaded. Epoch interruption
+// and stack bounds are enabled so misbehaving guests can be preempted.
 var sharedEngine = sync.OnceValues(func() (*wasmtime.Engine, error) {
 	if err := wasmtime.LoadError(); err != nil {
 		return nil, err
 	}
 	cfg := wasmtime.NewConfig()
 	cfg.SetWasmComponentModel(true)
-	return wasmtime.NewEngineWithConfig(cfg), nil
+	cfg.SetEpochInterruption(true)
+	cfg.SetMaxWasmStack(maxWasmStack)
+	eng := wasmtime.NewEngineWithConfig(cfg)
+	go func() {
+		t := time.NewTicker(wasmEpochTick)
+		defer t.Stop()
+		for range t.C {
+			eng.IncrementEpoch()
+		}
+	}()
+	return eng, nil
 })
 
 // Host runs extensions. Its fields are read when an extension loads.
@@ -62,7 +86,15 @@ type Host struct {
 	// key, such as a context server's ID. Nil, or "" with no error, is
 	// the defaults.
 	Settings func(category, key string) (string, error)
-	Log      *slog.Logger
+	// AllowInstall permits extensions to install npm packages into their
+	// work directory via npm-install-package (always with --ignore-scripts).
+	// Default false.
+	AllowInstall bool
+	// AllowExec permits extensions to run host commands via run-command
+	// when their extension.toml also declares matching process:exec
+	// capabilities. Default false.
+	AllowExec bool
+	Log       *slog.Logger
 }
 
 // ContextServerConfiguration is what an extension says about setting up
@@ -93,7 +125,8 @@ type Extension struct {
 	log        *slog.Logger
 
 	mu     sync.Mutex
-	ctx    context.Context // the call in progress, for host imports
+	ctx    context.Context // the call in progress, for host imports & epoch callback
+	engine *wasmtime.Engine
 	store  *wasmtime.Store
 	linker *wasmtime.ComponentLinker
 	comp   *wasmtime.Component
@@ -135,10 +168,12 @@ func (h *Host) Load(ctx context.Context, ext zed.Extension) (*Extension, error) 
 	}
 	compiled, err := h.compiledDir(ext.ID)
 	if err != nil {
+		e.Close()
 		return nil, err
 	}
 	e.comp, err = compile(compiled, bin)
 	if err != nil {
+		e.Close()
 		return nil, fmt.Errorf("zedhost: %s: %w", ext.ID, err)
 	}
 	// Builds before kept the compiled code in the work directory.
@@ -146,7 +181,7 @@ func (h *Host) Load(ctx context.Context, ext zed.Extension) (*Extension, error) 
 	for _, s := range stale {
 		os.Remove(s)
 	}
-	if err := e.instantiate(); err != nil {
+	if err := e.instantiate(ctx); err != nil {
 		e.Close()
 		return nil, fmt.Errorf("zedhost: %s: %w", ext.ID, err)
 	}
@@ -242,12 +277,44 @@ func writeCompiled(path string, code []byte) error {
 	return os.Rename(tmp.Name(), path)
 }
 
-func (e *Extension) instantiate() error {
+func withCallTimeout(ctx context.Context) (context.Context, context.CancelFunc) {
+	if ctx == nil {
+		return context.WithTimeout(context.Background(), defaultCallTimeout)
+	}
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		return context.WithTimeout(ctx, defaultCallTimeout)
+	}
+	return ctx, func() {}
+}
+
+func (e *Extension) armBudget(ctx context.Context) func() {
+	e.store.SetEpochDeadline(1)
+	if ctx == nil || e.engine == nil {
+		return func() {}
+	}
+	stop := context.AfterFunc(ctx, func() {
+		e.engine.IncrementEpoch()
+	})
+	return func() { stop() }
+}
+
+func (e *Extension) instantiate(ctx context.Context) error {
 	engine, err := sharedEngine()
 	if err != nil {
 		return err
 	}
+	e.engine = engine
 	e.store = wasmtime.NewStore(engine)
+	e.store.Limiter(maxWasmMemory, maxWasmTableElements, maxWasmInstances, maxWasmTables, maxWasmMemories)
+	e.store.SetEpochDeadline(1)
+	e.store.SetEpochDeadlineCallback(func() (uint64, error) {
+		if c := e.ctx; c != nil {
+			if err := c.Err(); err != nil {
+				return 0, err
+			}
+		}
+		return 1, nil
+	})
 	if err := e.setWASI(); err != nil {
 		return err
 	}
@@ -258,6 +325,15 @@ func (e *Extension) instantiate() error {
 	if err := e.defineImports(); err != nil {
 		return err
 	}
+	callCtx, cancel := withCallTimeout(ctx)
+	defer cancel()
+	if err := callCtx.Err(); err != nil {
+		return err
+	}
+	e.ctx = callCtx
+	defer func() { e.ctx = nil }()
+	stop := e.armBudget(callCtx)
+	defer stop()
 	e.inst, err = e.linker.Instantiate(e.store, e.comp)
 	return err
 }
@@ -267,6 +343,8 @@ func (e *Extension) instantiate() error {
 func (e *Extension) setWASI() error {
 	wasi := wasmtime.NewWasiConfig()
 	wasi.SetEnv([]string{"PWD", "RUST_BACKTRACE"}, []string{e.work, "full"})
+	_ = wasi.SetStdoutWriter(io.Discard)
+	_ = wasi.SetStderrWriter(io.Discard)
 	if err := wasi.PreopenDir(e.work, ".", true); err != nil {
 		return fmt.Errorf("wasi: cannot open the extension's work directory: %w", err)
 	}
@@ -319,8 +397,9 @@ func (e *Extension) export(name string) *wasmtime.ComponentFunc {
 // an extension built against an older API lacks the newer ones.
 var errNoExport = errors.New("zedhost: the extension does not export it")
 
-// call runs an export with args and nresults results. ctx bounds the host
-// imports it calls (downloads, installs); the guest's own code runs on.
+// call runs an export with args and nresults results. ctx bounds both host
+// imports and guest CPU execution via Wasmtime epoch interruption (defaulting
+// to defaultCallTimeout when ctx carries no deadline).
 func (e *Extension) call(ctx context.Context, name string, nresults int, args ...Val) ([]Val, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
@@ -334,8 +413,15 @@ func (e *Extension) call(ctx context.Context, name string, nresults int, args ..
 	if f == nil {
 		return nil, errNoExport
 	}
-	e.ctx = ctx
+	callCtx, cancel := withCallTimeout(ctx)
+	defer cancel()
+	if err := callCtx.Err(); err != nil {
+		return nil, err
+	}
+	e.ctx = callCtx
 	defer func() { e.ctx = nil }()
+	stop := e.armBudget(callCtx)
+	defer stop()
 	out, err := f.Call(e.store, args, nresults)
 	if err != nil {
 		e.err = fmt.Errorf("zedhost: %s trapped in %s: %w", e.Manifest.ID, name, err)

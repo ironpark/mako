@@ -23,6 +23,10 @@ type Server struct {
 	Settings json.RawMessage `json:"settings,omitempty"`
 	// Command starts the server instead of what its extension says.
 	Command *Command `json:"command,omitempty"`
+	// AllowExtensionExec opts in to letting this server's Zed extension
+	// execute host commands via run-command when its manifest also declares
+	// matching process:exec capabilities. Default false.
+	AllowExtensionExec bool `toml:"allow_extension_exec,omitempty" json:"allow_extension_exec,omitempty"`
 }
 
 // On reports whether the server is enabled.

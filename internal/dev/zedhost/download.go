@@ -292,6 +292,9 @@ type ghRelease struct {
 	} `json:"assets"`
 }
 
+// maxGitHubResponse caps a GitHub API JSON response decoded into memory.
+const maxGitHubResponse = 8 << 20
+
 // gitHub GETs a path of GitHub's API into v, with GITHUB_TOKEN if set, as
 // the anonymous rate limit is low.
 func gitHub(ctx context.Context, path string, v any) error {
@@ -312,7 +315,7 @@ func gitHub(ctx context.Context, path string, v any) error {
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("GitHub answered %s for %s", resp.Status, path)
 	}
-	return json.NewDecoder(io.LimitReader(resp.Body, 32<<20)).Decode(v)
+	return json.NewDecoder(io.LimitReader(resp.Body, maxGitHubResponse)).Decode(v)
 }
 
 // releaseVal is a release as github-release: the API since 0.8.0 adds

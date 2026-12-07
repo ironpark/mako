@@ -69,6 +69,11 @@ func Record(fields ...Field) Val {
 }
 
 // Bytes is a list<u8>.
+//
+// wasmtime.ComponentVal has no packed byte-slice representation in
+// wasmtime-pure-go@v0.51.1, so each byte expands to one ComponentVal (~112 B
+// on 64-bit platforms). Callers MUST bound len(b) (see maxFetch and
+// maxCommandOutput) before calling Bytes.
 func Bytes(b []byte) Val {
 	e := make([]Val, len(b))
 	for i, c := range b {

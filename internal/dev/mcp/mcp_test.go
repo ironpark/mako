@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"encoding/json"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -15,6 +17,36 @@ func TestServerOn(t *testing.T) {
 	}
 	if (Server{Enabled: &off}).On() {
 		t.Error("explicitly disabled Server should be off")
+	}
+}
+
+func TestServerAllowExtensionExecDefaultAndJSON(t *testing.T) {
+	var zero Server
+	if zero.AllowExtensionExec {
+		t.Fatal("zero Server must default AllowExtensionExec to false")
+	}
+	raw, err := json.Marshal(zero)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "allow_extension_exec") {
+		t.Fatalf("false AllowExtensionExec should be omitted from JSON: %s", raw)
+	}
+
+	enabled := Server{AllowExtensionExec: true}
+	raw, err = json.Marshal(enabled)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"allow_extension_exec":true`) {
+		t.Fatalf("true AllowExtensionExec missing from JSON: %s", raw)
+	}
+	var decoded Server
+	if err := json.Unmarshal(raw, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if !decoded.AllowExtensionExec {
+		t.Fatal("decoded AllowExtensionExec should be true")
 	}
 }
 
