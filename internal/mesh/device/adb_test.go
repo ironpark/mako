@@ -472,3 +472,52 @@ func FuzzPlan(f *testing.F) {
 		}
 	})
 }
+
+func TestADBServeEnforcesDenyLoopbackPortOnReverseForward(t *testing.T) {
+	srv := adbfake.Start(t, "S1")
+	a := &ADB{
+		Server: srv.Addr,
+		DenyLoopbackPort: func(p int) bool {
+			return p == 5037 || p == 18788
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go a.Serve(ctx, "S1", c)
+		}
+	}()
+	addr := ln.Addr().String()
+
+	for _, tc := range []struct {
+		name string
+		reqs []string
+		want string
+	}{
+		{"direct reverse denied 5037", []string{"reverse:forward:tcp:9998;tcp:5037"}, "FAIL"},
+		{"post-transport reverse denied 18788", []string{"host:transport:S1", "reverse:forward:tcp:9998;tcp:18788"}, "OKAYFAIL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := adbfake.Request(addr, tc.reqs...)
+			if !strings.HasPrefix(got, tc.want) {
+				t.Errorf("%v: got %q, want prefix %q", tc.reqs, got, tc.want)
+			}
+		})
+	}
+	for _, r := range srv.Requests() {
+		if strings.HasPrefix(r, "reverse:") {
+			t.Errorf("denied reverse request reached adb server: %q", r)
+		}
+	}
+}

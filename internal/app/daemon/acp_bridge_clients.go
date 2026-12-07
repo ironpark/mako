@@ -70,6 +70,7 @@ func (b *acpBridge) resolvePermission(
 	if perr != nil {
 		b.d.log.Warn("acp permission: policy rules unreadable", "session", b.sessionID, "err", perr)
 	}
+	isMutating := kind == protocol.ToolWrite || kind == protocol.ToolEdit || kind == protocol.ToolShell
 	if dec.Matched {
 		_ = policy.AppendAudit(cfgDir, policy.AuditEntry{
 			Session: b.sessionID,
@@ -86,7 +87,7 @@ func (b *acpBridge) resolvePermission(
 			}
 			return "", true
 		}
-		if dec.Action == policy.ActionAllow {
+		if dec.Action == policy.ActionAllow && !(isMutating && b.isReadOnlyMode()) {
 			if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
 				b.recordPermGrant(kind, canon)
 				return id, false
@@ -97,7 +98,6 @@ func (b *acpBridge) resolvePermission(
 	// 2. Honor session YOLO permission only when no policy rule matched, rules
 	// were readable, and the session is not in a read-only/plan mode for
 	// mutating or shell operations.
-	isMutating := kind == protocol.ToolWrite || kind == protocol.ToolEdit || kind == protocol.ToolShell
 	if perr == nil && !dec.Matched && b.launch.Permission == agentspec.PermissionYOLO && !(isMutating && b.isReadOnlyMode()) {
 		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
 			b.recordPermGrant(kind, canon)

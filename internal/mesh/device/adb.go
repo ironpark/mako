@@ -259,7 +259,7 @@ func (a *ADB) Serve(ctx context.Context, serial string, conn io.ReadWriteCloser)
 	if err != nil {
 		return err
 	}
-	p, err := plan(req, serial, func() (string, error) { return a.transportID(ctx, serial) })
+	p, err := planWithDeny(req, serial, func() (string, error) { return a.transportID(ctx, serial) }, a.DenyLoopbackPort)
 	if err != nil {
 		return writeFail(conn, "mako: "+err.Error())
 	}
@@ -299,7 +299,7 @@ func (a *ADB) Serve(ctx context.Context, serial string, conn io.ReadWriteCloser)
 			}
 			return err
 		}
-		if err := validatePostTransport(next); err != nil {
+		if err := validatePostTransport(next, a.DenyLoopbackPort); err != nil {
 			return writeFail(conn, "mako: "+err.Error())
 		}
 		if err := writeMessage(server, next); err != nil {
@@ -482,6 +482,10 @@ func validateForwardSpec(spec string) error {
 // must target a valid host TCP port (1..65535) and a safe device endpoint,
 // never localfilesystem:, localabstract:, or dev: on the host.
 func validateReverseRequest(req string) error {
+	return validateReverseRequestWithDeny(req, nil)
+}
+
+func validateReverseRequestWithDeny(req string, denyLoopbackPort func(int) bool) error {
 	svc, ok := strings.CutPrefix(req, "reverse:")
 	if !ok {
 		return fmt.Errorf("invalid reverse request %q", req)
@@ -505,8 +509,12 @@ func validateReverseRequest(req string) error {
 		if !validDeviceEndpoint(dev, true) {
 			return fmt.Errorf("reverse forward device endpoint %q is not allowed", dev)
 		}
-		if _, ok := parseTCPPort(host, false); !ok {
+		hostPort, ok := parseTCPPort(host, false)
+		if !ok {
 			return fmt.Errorf("reverse forward requires a TCP port, not %q", host)
+		}
+		if denyLoopbackPort != nil && denyLoopbackPort(hostPort) {
+			return fmt.Errorf("reverse forward to loopback port %d is not allowed", hostPort)
 		}
 		return nil
 	default:
@@ -550,7 +558,7 @@ func validateDeviceHostCmd(cmd string) (filterLines bool, err error) {
 // transport on an ADB smart socket. AOSP adb still dispatches host:* and
 // reverse:* commands after transport selection, so host-global commands,
 // transport re-selection, and non-TCP reverse targets must be blocked.
-func validatePostTransport(req string) error {
+func validatePostTransport(req string, denyLoopbackPort func(int) bool) error {
 	if req == "" || strings.ContainsRune(req, 0) {
 		return errors.New("empty or invalid adb request")
 	}
@@ -570,7 +578,7 @@ func validatePostTransport(req string) error {
 		return fmt.Errorf("host request %q is not allowed after transport selection", req)
 	}
 	if strings.HasPrefix(req, "reverse:") {
-		return validateReverseRequest(req)
+		return validateReverseRequestWithDeny(req, denyLoopbackPort)
 	}
 	return nil
 }
@@ -578,6 +586,10 @@ func validatePostTransport(req string) error {
 // plan is how a client's request goes to the server, as one for serial
 // alone, or why it does not.
 func plan(req, serial string, transportID func() (string, error)) (adbPlan, error) {
+	return planWithDeny(req, serial, transportID, nil)
+}
+
+func planWithDeny(req, serial string, transportID func() (string, error), denyLoopbackPort func(int) bool) (adbPlan, error) {
 	if req == "" || strings.ContainsRune(req, 0) {
 		return adbPlan{}, errors.New("empty or invalid adb request")
 	}
@@ -678,7 +690,7 @@ func plan(req, serial string, transportID func() (string, error)) (adbPlan, erro
 		}
 		return onSerial(cmd, filterLines), nil
 	case strings.HasPrefix(req, "reverse:"):
-		if err := validateReverseRequest(req); err != nil {
+		if err := validateReverseRequestWithDeny(req, denyLoopbackPort); err != nil {
 			return adbPlan{}, err
 		}
 		return adbPlan{req: req, selectFirst: true}, nil

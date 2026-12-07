@@ -149,10 +149,41 @@ func isAllowedSSHSignData(data []byte) bool {
 	if bytes.HasPrefix(data, []byte("mako-")) {
 		return false
 	}
-	if bytes.HasPrefix(data, []byte("SSHSIG")) {
+	if isOpenSSHSSHSIGSignData(data) {
 		return true
 	}
 	return isRFC4252UserauthSignData(data)
+}
+
+// isOpenSSHSSHSIGSignData validates the OpenSSH PROTOCOL.sshsig signing blob:
+// "SSHSIG" || string(namespace) || string(reserved) || string(hash_algorithm) || string(H(message)).
+func isOpenSSHSSHSIGSignData(data []byte) bool {
+	rest, ok := bytes.CutPrefix(data, []byte("SSHSIG"))
+	if !ok {
+		return false
+	}
+	namespace, rest, ok := readSSHWireString(rest)
+	if !ok || len(namespace) == 0 {
+		return false
+	}
+	reserved, rest, ok := readSSHWireString(rest)
+	if !ok || len(reserved) != 0 {
+		return false
+	}
+	hashAlgo, rest, ok := readSSHWireString(rest)
+	if !ok {
+		return false
+	}
+	switch string(hashAlgo) {
+	case "sha256", "sha512":
+	default:
+		return false
+	}
+	hash, rest, ok := readSSHWireString(rest)
+	if !ok || len(hash) == 0 {
+		return false
+	}
+	return len(rest) == 0
 }
 
 func isRFC4252UserauthSignData(data []byte) bool {

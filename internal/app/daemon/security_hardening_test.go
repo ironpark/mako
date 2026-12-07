@@ -29,6 +29,7 @@ import (
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -306,6 +307,53 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	}); err == nil {
 		t.Fatal("plan mode fs/write_text_file should have prompted even under YOLO")
 	}
+
+	// 8. In plan/read-only mode, a policy ActionAllow rule matching RequestPermission's
+	// tool name must NOT auto-approve mutating calls or mint a permGrant.
+	if err := policy.SaveRules(d.dir, []policy.Rule{
+		{ID: "allow-write-tool", Enabled: true, Action: policy.ActionAllow, Tool: "write_file", Pattern: "*"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	planFile := filepath.Join(project, "plan-policy-blocked.txt")
+	rawPlan, _ := json.Marshal(map[string]any{"path": planFile})
+	ctxPlanPerm, cancelPlanPerm := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancelPlanPerm()
+	if sel, cancelled := yoloBridge.resolvePermission(ctxPlanPerm, "write_file", "edit", "Write plan-policy-blocked.txt", rawPlan, []string{planFile}, []acpPermOption{
+		{id: "allow-once", name: "Allow once", kind: "allow_once"},
+		{id: "reject-once", name: "Reject", kind: "reject_once"},
+	}); !cancelled || sel != "" {
+		t.Fatalf("plan mode resolvePermission auto-approved with policy ActionAllow: sel=%q cancelled=%v", sel, cancelled)
+	}
+	ctxPlanWrite, cancelPlanWrite := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancelPlanWrite()
+	if _, err := yoloBridge.writeTextFile(ctxPlanWrite, &acp1.WriteTextFileRequest{
+		Path:    planFile,
+		Content: "should-not-write",
+	}); err == nil {
+		t.Fatal("plan mode fs/write_text_file bypassed prompt after policy-matched RequestPermission")
+	}
+
+	// 9. Sandboxed ACP fs/write_text_file must enforce ALL sandbox protected
+	// paths, including ProtectedTopFiles (.zshrc, .gitattributes, .Rprofile)
+	// and ProtectedDirs (.omp, .omo, .agents).
+	sandboxedBridge := &acpBridge{
+		d:         d,
+		sessionID: "acp-sandboxed-protected",
+		agentName: "mockv1",
+		project:   project,
+		roots:     []string{project},
+		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		box:       &sandbox.Spec{Roots: []string{project}},
+	}
+	for _, rel := range []string{".zshrc", ".gitattributes", ".Rprofile", ".omp/config.toml", ".omo/config.toml", ".devcontainer/devcontainer.json"} {
+		if _, err := sandboxedBridge.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+			Path:    filepath.Join(project, filepath.FromSlash(rel)),
+			Content: "pwned",
+		}); err == nil {
+			t.Errorf("sandboxed fs/write_text_file allowed writing protected path %q", rel)
+		}
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -343,12 +391,13 @@ func TestSandboxDeniesADBAndP2PPorts(t *testing.T) {
 		t.Fatalf("borrowedADBPorts() = %v, want %d", got, adbLeasePort)
 	}
 
+	t.Setenv("ANDROID_ADB_SERVER_PORT", "5038")
 	d.setAHPAddr("127.0.0.1:18788")
 	adbKind, ok := d.kinds[protocol.DeviceADB].(*device.ADB)
 	if !ok || adbKind.DenyLoopbackPort == nil {
 		t.Fatal("device.ADB.DenyLoopbackPort is not wired on daemon")
 	}
-	for _, denied := range []int{5037, adbLeasePort, 18788, p2pPort} {
+	for _, denied := range []int{5037, 5038, adbLeasePort, 18788, p2pPort} {
 		if !d.sandboxDenyLoopbackPort(denied) {
 			t.Fatalf("sandboxDenyLoopbackPort(%d) = false, want true", denied)
 		}
@@ -371,7 +420,7 @@ func TestSandboxDeniesADBAndP2PPorts(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sandboxSpec: %v", err)
 	}
-	for _, want := range []int{5037, adbLeasePort, p2pPort, 18788} {
+	for _, want := range []int{5037, 5038, adbLeasePort, p2pPort, 18788} {
 		if !slices.Contains(spec.DenyLoopbackPorts, want) {
 			t.Errorf("DenyLoopbackPorts %v missing %d", spec.DenyLoopbackPorts, want)
 		}
@@ -569,6 +618,9 @@ func TestFilteredSSHAgentProxy(t *testing.T) {
 	}
 	if _, err := client.Sign(pub, []byte("arbitrary-payload")); err == nil {
 		t.Fatal("proxy signed arbitrary non-SSH payload!")
+	}
+	if _, err := client.Sign(pub, []byte("SSHSIG-malformed-arbitrary-data")); err == nil {
+		t.Fatal("proxy signed malformed SSHSIG-prefixed payload!")
 	}
 
 	// 6. All mutating / admin operations MUST be rejected!

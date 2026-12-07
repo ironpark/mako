@@ -8,6 +8,7 @@ import (
 	"io"
 	"maps"
 	"net"
+	"os"
 	"slices"
 	"strconv"
 	"strings"
@@ -43,14 +44,24 @@ const (
 )
 
 // adbServerPorts returns the local ADB server TCP port(s) that sandboxes must
-// not reach (always 5037, plus any custom loopback port configured in
-// devices.adb_server).
+// not reach (always 5037, ANDROID_ADB_SERVER_PORT if set, plus any custom
+// loopback port configured in devices.adb_server).
 func (d *Daemon) adbServerPorts() []int {
 	ports := []int{defaultADBServerPort}
+	addPort := func(p int) {
+		if p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
+			ports = append(ports, p)
+		}
+	}
+	if envPort := strings.TrimSpace(os.Getenv("ANDROID_ADB_SERVER_PORT")); envPort != "" {
+		if p, err := strconv.Atoi(envPort); err == nil {
+			addPort(p)
+		}
+	}
 	if srv := strings.TrimSpace(d.config().Devices.ADBServer); srv != "" {
 		if _, portStr, err := net.SplitHostPort(srv); err == nil {
-			if p, err := strconv.Atoi(portStr); err == nil && p >= 1 && p <= 65535 && !slices.Contains(ports, p) {
-				ports = append(ports, p)
+			if p, err := strconv.Atoi(portStr); err == nil {
+				addPort(p)
 			}
 		}
 	}

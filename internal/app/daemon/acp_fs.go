@@ -370,35 +370,12 @@ func isProtectedControlPath(p, _ string) bool {
 	return false
 }
 
-// isSandboxProtectedRel mirrors internal/sandbox's ProtectedDirs,
-// ProtectedFiles, and ProtectedTopDirs deny rules for daemon-executed
-// fs/write_text_file callbacks of sandboxed ACP sessions.
+// isSandboxProtectedRel delegates to sandbox.IsProtectedRelPath so daemon-side
+// fs/write_text_file enforces the exact same ProtectedDirs, ProtectedFiles,
+// ProtectedTopDirs, and ProtectedTopFiles rules as the OS sandbox profile.
 func isSandboxProtectedRel(relPath string) bool {
-	slash := filepath.ToSlash(filepath.Clean(relPath))
-	if slash == "." || slash == "" {
-		return true
-	}
-	parts := strings.Split(slash, "/")
-	for _, seg := range parts {
-		for _, dir := range sandbox.ProtectedDirs {
-			if strings.EqualFold(seg, dir) {
-				return true
-			}
-		}
-	}
-	for _, top := range sandbox.ProtectedTopDirs {
-		if strings.EqualFold(parts[0], top) {
-			return true
-		}
-	}
-	lowerSlash := strings.ToLower(slash)
-	for _, pf := range sandbox.ProtectedFiles {
-		lowerPF := strings.ToLower(pf)
-		if lowerSlash == lowerPF || strings.HasSuffix(lowerSlash, "/"+lowerPF) {
-			return true
-		}
-	}
-	return false
+	_, blocked := sandbox.IsProtectedRelPath(relPath)
+	return blocked
 }
 
 // openConfinedDir walks each component of dirRel beneath root, verifying via
