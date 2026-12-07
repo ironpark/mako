@@ -172,6 +172,7 @@ type model struct {
 	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
 	ws              *wsState                     // how the workspace is kept and written down; see wsstate.go
 	prefsWriter     *fileWriter                  // writes gui.json
+	persist         *persister                   // writes config.json and themes; see editConfig
 	titleCache      *titleCache                  // titles.json; see titlecache.go
 	// tabNodes are the nodes of session tabs, and missing when each tab's
 	// session went missing from the list; see leftover.go.
@@ -566,6 +567,7 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.Pick = newFolderPick(m)
 	m.Proj = newProjectAsk()
 	m.projectsSent = map[string][]*protocol.ProjectScope{}
+	m.persist = newPersister(func() func(func()) { return m.post })
 	return m
 }
 
@@ -1182,6 +1184,7 @@ func (m *model) shutdown() {
 	}
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
+	m.persist.wait()
 	for _, chat := range m.chats {
 		if chat.side.history != nil {
 			chat.side.history.writer.wait()

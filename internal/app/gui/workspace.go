@@ -16,7 +16,6 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
-	"github.com/ironpark/ggui/ui"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -900,109 +899,62 @@ func workspaceSyncs(cfg *config.Config) bool {
 
 // setWorkspaceSync has the node share its workspace or not: config.json
 // says so, which the daemon follows as it changes. The window gives its
-// daemon its edits and takes its workspace either way.
+// daemon its edits and takes its workspace either way. The switch shows
+// the change at once; the file is written on the persister.
 func (m *model) setWorkspaceSync(on bool) {
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
-		v := on
-		doc.Config.Workspace.Sync = &v
+	m.WorkspaceSync.Set(on)
+	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.Workspace.Sync = &on
 		doc.MarkSection("workspace")
 		return config.MergeReport{}, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
+	}, takeWorkspaceSection, nil)
 }
 
 // setPluginSync toggles peer-to-peer plugin config sync in config.json.
 func (m *model) setPluginSync(on bool) {
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
-		v := on
-		doc.Config.Workspace.SyncPlugins = &v
+	m.PluginSync.Set(on)
+	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.Workspace.SyncPlugins = &on
 		doc.MarkSection("workspace")
 		return config.MergeReport{}, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
+	}, takeWorkspaceSection, nil)
 }
 
 // setAgentSync toggles peer-to-peer agent config sync in config.json.
 func (m *model) setAgentSync(on bool) {
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
-		v := on
-		doc.Config.Workspace.SyncAgents = &v
+	m.AgentSync.Set(on)
+	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
+		doc.Config.Workspace.SyncAgents = &on
 		doc.MarkSection("workspace")
 		return config.MergeReport{}, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
+	}, takeWorkspaceSection, nil)
 }
 
 // setProjectDirs persists this node's default project storage locations in
 // config.json by 3-way merging dirs against m.cfg.ProjectDirs and disk.
 func (m *model) setProjectDirs(dirs []string) {
 	baseDirs := slices.Clone(m.cfg.ProjectDirs)
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	dirs = slices.Clone(dirs)
+	m.editConfig("project_dirs", func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		doc.Config.ProjectDirs = config.MergeProjectDirs(baseDirs, dirs, doc.Config.ProjectDirs, &rep)
 		doc.MarkSection("project_dirs")
 		return rep, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	m.notifyMergeReportToast(res.Report)
+	}, takeProjectDirs, nil)
 }
 
+// addProjectDir adds dir to this node's project locations, reporting
+// whether there was one to add; the file is written on the persister.
 func (m *model) addProjectDir(dir string) bool {
 	dir = strings.TrimSpace(dir)
 	if dir == "" {
 		return false
 	}
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	m.editConfig("project_dirs", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.ProjectDirs = config.NormalizeProjectDirs(append(slices.Clone(doc.Config.ProjectDirs), dir))
 		doc.MarkSection("project_dirs")
 		return config.MergeReport{}, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return false
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
+	}, takeProjectDirs, nil)
 	return true
 }
 
@@ -1011,7 +963,7 @@ func (m *model) setDefaultProjectDir(dir string) {
 	if dir == "" {
 		return
 	}
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	m.editConfig("project_dirs", func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		cur := config.NormalizeProjectDirs(doc.Config.ProjectDirs)
 		targetKey := expandCleanPath(dir)
@@ -1026,40 +978,19 @@ func (m *model) setDefaultProjectDir(dir string) {
 		doc.Config.ProjectDirs = cur
 		doc.MarkSection("project_dirs")
 		return rep, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
-	m.notifyMergeReportToast(res.Report)
+	}, takeProjectDirs, nil)
 }
 
 func (m *model) removeProjectDir(dir string) {
 	targetKey := expandCleanPath(dir)
-	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
+	m.editConfig("project_dirs", func(doc *config.Document) (config.MergeReport, error) {
 		cur := slices.DeleteFunc(config.NormalizeProjectDirs(doc.Config.ProjectDirs), func(p string) bool {
 			return expandCleanPath(p) == targetKey
 		})
 		doc.Config.ProjectDirs = cur
 		doc.MarkSection("project_dirs")
 		return config.MergeReport{}, nil
-	})
-	if err != nil {
-		if m.toaster != nil {
-			m.toaster.Push(ui.Toast(Tf("Could not save: %v", err), "").Destructive())
-		}
-		return
-	}
-	m.applyImmediateSave(res)
-	if res.Changed && m.link != nil {
-		m.link.pollNow()
-	}
+	}, takeProjectDirs, nil)
 }
 
 // reloadSyncedConfig reloads config.json after the daemon applies peer-synced
