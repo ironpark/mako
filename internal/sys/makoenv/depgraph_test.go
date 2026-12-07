@@ -110,6 +110,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/qngg",
 				"modernc.org/sqlite",
 				"github.com/ironpark/gostty",
+				"github.com/ironpark/mako/internal/agent/metaprompt",
 				"github.com/ironpark/mako/internal/agent/registry",
 				"github.com/ironpark/mako/internal/dev/mcp/resolver",
 				"github.com/ironpark/mako/internal/plugin",
@@ -130,6 +131,20 @@ func TestDependencyBoundaries(t *testing.T) {
 			},
 		},
 		{
+			target: "github.com/ironpark/mako/internal/agent/metaprompt/spec",
+			forbidden: []string{
+				"github.com/ironpark/qngg",
+				"github.com/ironpark/wasmtime-pure-go",
+			},
+		},
+		{
+			target: "github.com/ironpark/mako/internal/agent/metaprompt/migrate",
+			forbidden: []string{
+				"github.com/ironpark/qngg",
+				"github.com/ironpark/wasmtime-pure-go",
+			},
+		},
+		{
 			target: "github.com/ironpark/mako/internal/app/mobiled",
 			forbidden: []string{
 				"modernc.org/sqlite",
@@ -144,6 +159,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/ironpark/mako/internal/agent/session",
 				"github.com/ironpark/mako/internal/agent/registry",
 				"github.com/ironpark/mako/internal/agent/prompttmpl",
+				"github.com/ironpark/mako/internal/agent/metaprompt",
 				"github.com/ironpark/mako/internal/dev/gitops",
 				"github.com/ironpark/mako/internal/dev/forge",
 				"github.com/ironpark/mako/internal/dev/zedhost",
@@ -161,6 +177,7 @@ func TestDependencyBoundaries(t *testing.T) {
 				"github.com/go-git/go-git/v5",
 				"github.com/ironpark/qngg",
 				"github.com/ironpark/mako/internal/agent/prompttmpl",
+				"github.com/ironpark/mako/internal/agent/metaprompt",
 				"github.com/ironpark/mako/internal/dev/gitops",
 				"github.com/ironpark/mako/internal/dev/mcp/resolver",
 				"github.com/ironpark/mako/internal/dev/zedhost",
