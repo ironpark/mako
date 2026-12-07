@@ -15,7 +15,9 @@ func TestMigrateContent_FrontMatterChoiceToSelect(t *testing.T) {
 	t.Parallel()
 
 	src := `---
-description: "Keep type: choice in description"
+description: Default {type:choice} example
+# Top comment stays untouched
+
 args:
   - name: mode
     type: choice # pick a mode
@@ -31,7 +33,11 @@ args:
     type: 'choice'
     options: [md, json]
   - { name: tone, options: [kind, blunt], type: choice }
-  - { name: extra, description: "type: choice", type: "choice", options: [a, b] }
+  - { name: extra, description: "모드 선택 🎯 Default {type:choice}", type: "choice", options: [a, b] }
+  - name: note
+    description: Default {type:choice} example
+    type: 'choice'
+    options: [x, y]
 ---
 Body text mentioning type: choice stays unchanged.
 {#raw}
@@ -42,7 +48,7 @@ args:
     options: [x, y]
 ---
 {/raw}
-Mode={{mode}}, Style={{style}}, Format={{format}}, Tone={{tone}}, Extra={{extra}}
+Mode={{mode}}, Style={{style}}, Format={{format}}, Tone={{tone}}, Extra={{extra}}, Note={{note}}
 `
 
 	res := MigrateContent("review", []byte(src), nil)
@@ -55,13 +61,14 @@ Mode={{mode}}, Style={{style}}, Format={{format}}, Tone={{tone}}, Extra={{extra}
 
 	got := string(res.Content)
 	mustContain := []string{
-		`description: "Keep type: choice in description"`,
+		"description: Default {type:choice} example\n# Top comment stays untouched\n\nargs:\n",
 		"    type: select # pick a mode",
 		"      type: choice should stay untouched here",
 		"    type: select\n    options: [brief, detailed]",
 		"    type: select\n    options: [md, json]",
 		"  - { name: tone, options: [kind, blunt], type: select }",
-		`  - { name: extra, description: "type: choice", type: select, options: [a, b] }`,
+		`  - { name: extra, description: "모드 선택 🎯 Default {type:choice}", type: select, options: [a, b] }`,
+		"    description: Default {type:choice} example\n    type: select\n    options: [x, y]",
 		"Body text mentioning type: choice stays unchanged.",
 		"    type: choice\n    options: [x, y]",
 	}
@@ -79,13 +86,14 @@ Mode={{mode}}, Style={{style}}, Format={{format}}, Tone={{tone}}, Extra={{extra}
 func TestMigrateContent_FrontMatterFlowArgsLine(t *testing.T) {
 	t.Parallel()
 
-	src := "---\nargs: [{name: level, type: choice, options: [low, high]}]\n---\nLevel: {{level}}\n"
+	src := "---\nargs: [{name: level, description: \"레벨 🚀\", type: choice, options: [low, high]}, {name: mode, description: \"모드\", type: \"choice\", options: [a, b]}]\n---\nLevel: {{level}} {{mode}}\n"
 	res := MigrateContent("flow", []byte(src), nil)
 	if res.Status != StatusMigrated || !res.Changed {
 		t.Fatalf("unexpected result: status=%q changed=%v diags=%v", res.Status, res.Changed, res.Diagnostics)
 	}
-	if !strings.Contains(string(res.Content), "type: select") {
-		t.Fatalf("expected type: select, got:\n%s", res.Content)
+	want := "---\nargs: [{name: level, description: \"레벨 🚀\", type: select, options: [low, high]}, {name: mode, description: \"모드\", type: select, options: [a, b]}]\n---\nLevel: {{level}} {{mode}}\n"
+	if string(res.Content) != want {
+		t.Fatalf("unexpected migrated flow args:\ngot:  %q\nwant: %q", string(res.Content), want)
 	}
 }
 
@@ -110,22 +118,25 @@ const re = /mako\.prompt\(/;
 const allowTemplate = true;
 const tpl = ` + "`literal mako.prompt(x) .allowTemplate ${await mako.prompt (\"claude\", target)}`" + `;
 const list = (await mako.agents()).agents.filter(a => a.allowTemplate && !a.allowTemplateFoo && a?.allowTemplate);
+const firstAllowed = (await mako.agents()).agents[0].allowTemplate;
+const profileAllowed = (await mako.agents()).agents[0].profiles[0].allowTemplate;
+const anyProfileAllowed = (await mako.agents()).agents.some(a => a.profiles.some(p => p.allowTemplate));
 const ignored1 = foo_mako.prompt("a", "b");
 const ignored2 = obj.mako.prompt("a", "b");
 const ignored3 = mako.promptFoo("a", "b");
 const reply = await mako.prompt("claude:fast", "Review " + target);
 ` + "```" + `
 
-{#if list.some(a => a.allowTemplate)}
+{#if (await mako.agents()).agents.some(a => a.allowTemplate)}
   {@const check = await mako.prompt("claude", "ok")}
   {{await mako.prompt ("codex", target)}}
   {@render fmt(check)}
-{:else if list.length > 0 && list[0].allowTemplate}
+{:else if (await mako.agents()).agents[0]?.allowTemplate}
   fallback
 {/if}
 
-{#each list.filter(a => a.allowTemplate) as item}
-  - {{item.allowTemplate}}
+{#each (await mako.agents()).agents.filter(a => a.allowTemplate) as item}
+  - {{item.name}}
 {/each}
 
 {#match (await mako.prompt("claude", "yes/no"))}
@@ -139,7 +150,7 @@ const reply = await mako.prompt("claude:fast", "Review " + target);
   {{v}}
 {/snippet}
 
-{@use foo.allowTemplate note="mako.prompt(x)" who=list[0].allowTemplate val=(await mako.prompt("claude", target))}
+{@use foo.allowTemplate note="mako.prompt(x)" who=(await mako.agents()).agents[0].allowTemplate val=(await mako.prompt("claude", target))}
 
 {#raw}
 ` + "```js run" + `
@@ -169,18 +180,20 @@ const rawFlag = a.allowTemplate;
 		`const allowTemplate = true;`,
 		"`literal mako.prompt(x) .allowTemplate ${await mako.ask (\"claude\", target)}`",
 		`a.allowMetaPrompt && !a.allowTemplateFoo && a?.allowMetaPrompt`,
+		`const firstAllowed = (await mako.agents()).agents[0].allowMetaPrompt;`,
+		`const profileAllowed = (await mako.agents()).agents[0].profiles[0].allowMetaPrompt;`,
+		`const anyProfileAllowed = (await mako.agents()).agents.some(a => a.profiles.some(p => p.allowMetaPrompt));`,
 		`const ignored1 = foo_mako.prompt("a", "b");`,
 		`const ignored2 = obj.mako.prompt("a", "b");`,
 		`const ignored3 = mako.promptFoo("a", "b");`,
 		`const reply = await mako.ask("claude:fast", "Review " + target);`,
-		`{#if list.some(a => a.allowMetaPrompt)}`,
+		`{#if (await mako.agents()).agents.some(a => a.allowMetaPrompt)}`,
 		`{@const check = await mako.ask("claude", "ok")}`,
 		`{{await mako.ask ("codex", target)}}`,
-		`{:else if list.length > 0 && list[0].allowMetaPrompt}`,
-		`{#each list.filter(a => a.allowMetaPrompt) as item}`,
-		`{{item.allowMetaPrompt}}`,
+		`{:else if (await mako.agents()).agents[0]?.allowMetaPrompt}`,
+		`{#each (await mako.agents()).agents.filter(a => a.allowMetaPrompt) as item}`,
 		`{#match (await mako.ask("claude", "yes/no"))}`,
-		`{@use foo.allowTemplate note="mako.prompt(x)" who=list[0].allowMetaPrompt val=(await mako.ask("claude", target))}`,
+		`{@use foo.allowTemplate note="mako.prompt(x)" who=(await mako.agents()).agents[0].allowMetaPrompt val=(await mako.ask("claude", target))}`,
 		`const rawKeep = await mako.prompt("claude", "stay");`,
 		`const rawFlag = a.allowTemplate;`,
 		`{{mako.prompt("claude", "stay")}} {{a.allowTemplate}}`,
@@ -189,6 +202,142 @@ const rawFlag = a.allowTemplate;
 		if !strings.Contains(got, want) {
 			t.Errorf("migrated output missing %q\n--- got ---\n%s", want, got)
 		}
+	}
+}
+
+func TestMigrateContent_AllowTemplateUnprovableNeedsAgent(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		src      string
+		mustKeep string
+	}{
+		{
+			name:     "arbitrary user object property",
+			src:      "```js\nconst a = { allowTemplate: 7 };\nreturn a.allowTemplate;\n```\n",
+			mustKeep: "return a.allowTemplate;",
+		},
+		{
+			name:     "indirect variable from mako.agents",
+			src:      "```js run\nconst list = (await mako.agents()).agents;\n```\n{{list[0].allowTemplate}}\n",
+			mustKeep: "{{list[0].allowTemplate}}",
+		},
+		{
+			name:     "map transforms agent entries into arbitrary object",
+			src:      "```js\nreturn (await mako.agents()).agents.map(a => ({ allowTemplate: 7 }))[0].allowTemplate;\n```\n",
+			mustKeep: "[0].allowTemplate;",
+		},
+		{
+			name:     "shadowed callback parameter",
+			src:      "```js run\nconst xs = (await mako.agents()).agents.filter(a => { const a = { allowTemplate: 1 }; return a.allowTemplate; });\n```\n",
+			mustKeep: "return a.allowTemplate;",
+		},
+		{
+			name:     "shadowed mako prevents mako.agents chain rewrite",
+			src:      "```js run\nconst fn = (mako) => mako.agents().agents[0].allowTemplate;\n```\n",
+			mustKeep: "mako.agents().agents[0].allowTemplate;",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := MigrateContent("allow", []byte(tc.src), nil)
+			if res.Status != StatusNeedsAgent {
+				t.Fatalf("expected StatusNeedsAgent, got %q (content:\n%s)", res.Status, res.Content)
+			}
+			if !strings.Contains(string(res.Content), tc.mustKeep) {
+				t.Errorf("expected %q to stay untouched, got:\n%s", tc.mustKeep, res.Content)
+			}
+			foundDiag := false
+			for _, d := range res.Diagnostics {
+				if strings.Contains(d, ".allowTemplate") && strings.Contains(d, ".allowMetaPrompt") {
+					foundDiag = true
+					break
+				}
+			}
+			if !foundDiag {
+				t.Errorf("expected diagnostic explaining .allowTemplate -> .allowMetaPrompt, got %v", res.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestMigrateContent_MakoPromptShadowedAndResidualNeedsAgent(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		src      string
+		mustKeep string
+	}{
+		{
+			name:     "arrow param shadows mako",
+			src:      "```js run\nconst run = (mako) => mako.prompt(\"claude\", \"hi\");\n```\n",
+			mustKeep: `mako.prompt("claude", "hi")`,
+		},
+		{
+			name:     "single-ident arrow param shadows mako",
+			src:      "```js run\nconst run = mako => mako.prompt(\"claude\", \"hi\");\n```\n",
+			mustKeep: `mako.prompt("claude", "hi")`,
+		},
+		{
+			name:     "nested const shadows mako",
+			src:      "```js run\n{\n  const mako = { prompt: () => \"ok\" };\n  mako.prompt(\"claude\", \"hi\");\n}\n```\n",
+			mustKeep: `mako.prompt("claude", "hi")`,
+		},
+		{
+			name:     "catch param shadows mako",
+			src:      "```js run\ntry {} catch (mako) { mako.prompt(\"claude\", \"hi\"); }\n```\n",
+			mustKeep: `mako.prompt("claude", "hi")`,
+		},
+		{
+			name:     "each binding shadows mako",
+			src:      "{#each [1] as mako}\n{{mako.prompt(\"claude\", \"hi\")}}\n{/each}\n",
+			mustKeep: `mako.prompt("claude", "hi")`,
+		},
+		{
+			name:     "snippet param shadows mako",
+			src:      "{#snippet run(mako)}\n{{mako.prompt(\"claude\", \"hi\")}}\n{/snippet}\n",
+			mustKeep: `mako.prompt("claude", "hi")`,
+		},
+		{
+			name:     "const tag shadows mako",
+			src:      "{#if true}\n{@const mako = { prompt: () => \"ok\" }}\n{{mako.prompt(\"claude\", \"hi\")}}\n{/if}\n",
+			mustKeep: `mako.prompt("claude", "hi")`,
+		},
+		{
+			name:     "front-matter arg shadows mako",
+			src:      "---\nargs:\n  - name: mako\n    type: string\n---\n{{mako.prompt(\"claude\", \"hi\")}}\n",
+			mustKeep: `mako.prompt("claude", "hi")`,
+		},
+		{
+			name:     "aliased mako.prompt without call",
+			src:      "```js run\nconst p = mako.prompt;\n```\n",
+			mustKeep: `const p = mako.prompt;`,
+		},
+		{
+			name:     "optional-chained mako?.prompt",
+			src:      "```js run\nconst r = await mako?.prompt(\"claude\", \"hi\");\n```\n",
+			mustKeep: `mako?.prompt("claude", "hi")`,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := MigrateContent("mako-shadow", []byte(tc.src), nil)
+			if res.Status != StatusNeedsAgent {
+				t.Fatalf("expected StatusNeedsAgent, got %q (content:\n%s)", res.Status, res.Content)
+			}
+			if !strings.Contains(string(res.Content), tc.mustKeep) {
+				t.Errorf("expected %q to stay untouched, got:\n%s", tc.mustKeep, res.Content)
+			}
+			if len(res.Diagnostics) == 0 {
+				t.Errorf("expected non-empty diagnostics")
+			}
+		})
 	}
 }
 
@@ -282,16 +431,34 @@ func TestMigrateContent_GlobalThisAmbiguousLeftUntouched(t *testing.T) {
 	t.Parallel()
 
 	cases := []struct {
-		name           string
-		src            string
-		mustKeep       string
-		expectNeedAgnt bool
+		name     string
+		src      string
+		mustKeep string
 	}{
 		{
-			name:           "dynamic bracket key",
-			src:            "```js run\nconst k = \"foo\";\nglobalThis[k] = 42;\n```\n{{foo}}\n",
-			mustKeep:       `globalThis[k] = 42;`,
-			expectNeedAgnt: true,
+			name:     "dynamic bracket key",
+			src:      "```js run\nconst k = \"foo\";\nglobalThis[k] = 42;\n```\n{{foo}}\n",
+			mustKeep: `globalThis[k] = 42;`,
+		},
+		{
+			name:     "dynamic bracket disqualifies sibling globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nconst k = \"x\";\nconst v = globalThis[k];\n```\n{{v}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "bare globalThis aliasing disqualifies globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nconst g = globalThis;\nconst v = g.x;\n```\n{{v}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "Object.keys(globalThis) disqualifies globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nconst ks = Object.keys(globalThis);\n```\n{{ks}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "optional chaining globalThis?.x disqualifies",
+			src:      "```js run\nglobalThis.x = 1;\nconst v = globalThis?.x;\n```\n{{v}}\n",
+			mustKeep: `globalThis.x = 1;`,
 		},
 		{
 			name:     "conditional block assignment",
@@ -306,6 +473,36 @@ func TestMigrateContent_GlobalThisAmbiguousLeftUntouched(t *testing.T) {
 		{
 			name:     "multiline if without braces",
 			src:      "---\nargs:\n  - name: flag\n    type: boolean\n---\n```js run\nif (flag)\n  globalThis.y = 1;\n```\n",
+			mustKeep: `globalThis.y = 1;`,
+		},
+		{
+			name:     "ternary assignment",
+			src:      "---\nargs:\n  - name: flag\n    type: boolean\n---\n```js run\nflag ? globalThis.y = 1 : 0;\n```\n",
+			mustKeep: `globalThis.y = 1`,
+		},
+		{
+			name:     "short-circuit assignment",
+			src:      "---\nargs:\n  - name: flag\n    type: boolean\n---\n```js run\nflag && (globalThis.y = 1);\n```\n",
+			mustKeep: `globalThis.y = 1`,
+		},
+		{
+			name:     "compound assignment first mutation",
+			src:      "```js run\nglobalThis.y += 1;\n```\n",
+			mustKeep: `globalThis.y += 1;`,
+		},
+		{
+			name:     "postfix increment first mutation",
+			src:      "```js run\nglobalThis.y++;\n```\n",
+			mustKeep: `globalThis.y++;`,
+		},
+		{
+			name:     "prefix increment first mutation",
+			src:      "```js run\n++globalThis.y;\n```\n",
+			mustKeep: `++globalThis.y;`,
+		},
+		{
+			name:     "delete globalThis property",
+			src:      "```js run\nglobalThis.y = 1;\ndelete globalThis.y;\n```\n",
 			mustKeep: `globalThis.y = 1;`,
 		},
 		{
@@ -324,13 +521,103 @@ func TestMigrateContent_GlobalThisAmbiguousLeftUntouched(t *testing.T) {
 			mustKeep: `globalThis.branch = "override";`,
 		},
 		{
+			name:     "compiler internal name collision",
+			src:      "```js run\nglobalThis.__o = \"bad\";\n```\n",
+			mustKeep: `globalThis.__o = "bad";`,
+		},
+		{
 			name:     "existing top-level const collision",
 			src:      "```js run\nconst dup = 1;\nglobalThis.dup = 2;\n```\n{{dup}}\n",
 			mustKeep: `globalThis.dup = 2;`,
 		},
 		{
+			name:     "nested block const shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\n{\n  const x = 2;\n  const v = globalThis.x + x;\n}\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "nested function declaration shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\n{\n  function x() { return globalThis.x; }\n}\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "nested class declaration shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\n{\n  class x {}\n}\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "for-loop let binding shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nfor (let x = 0; x < 1; x++) { void globalThis.x; }\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "js value block local shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\n```\n```js\nconst x = 2;\nreturn globalThis.x + x;\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "single-ident arrow param shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nconst f = x => globalThis.x + x;\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "destructured arrow params shadow globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nconst f = (a, { b: x = 2 }, ...rest) => globalThis.x + x;\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "rest arrow param shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nconst f = (...x) => globalThis.x;\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "function param shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nfunction f(a, x) { return globalThis.x + x; }\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "object method and setter param shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\nconst o = { set p(x) { void globalThis.x; } };\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "catch param shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\ntry {} catch (x) { void globalThis.x; }\n```\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "nested each item shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\n```\n{#if true}\n{#each [2] as x}\n{{globalThis.x}} {{x}}\n{/each}\n{/if}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "nested each index shadows globalThis.idx",
+			src:      "```js run\nglobalThis.idx = 99;\n```\n{#if true}\n{#each [2] as item, idx}\n{{globalThis.idx}} {{idx}}\n{/each}\n{/if}\n",
+			mustKeep: `globalThis.idx = 99;`,
+		},
+		{
+			name:     "nested snippet name shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\n```\n{#if true}\n{#snippet x()}hi{/snippet}\n{{globalThis.x}}\n{/if}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "nested snippet param shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\n```\n{#if true}\n{#snippet show(x)}{{globalThis.x}} {{x}}{/snippet}\n{/if}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "nested const tag shadows globalThis.x",
+			src:      "```js run\nglobalThis.x = 1;\n```\n{#if true}\n{@const x = 2}\n{{globalThis.x}} {{x}}\n{/if}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
 			name:     "read before first assignment",
 			src:      "{{globalThis.late}}\n```js run\nglobalThis.late = 1;\n```\n",
+			mustKeep: `globalThis.late = 1;`,
+		},
+		{
+			name:     "bare read before first assignment",
+			src:      "```js run\nconst before = late;\nglobalThis.late = 1;\n```\n",
 			mustKeep: `globalThis.late = 1;`,
 		},
 		{
@@ -357,13 +644,11 @@ func TestMigrateContent_GlobalThisAmbiguousLeftUntouched(t *testing.T) {
 			if !strings.Contains(string(res.Content), tc.mustKeep) {
 				t.Errorf("expected %q to stay untouched, got:\n%s", tc.mustKeep, res.Content)
 			}
-			if tc.expectNeedAgnt {
-				if res.Status != StatusNeedsAgent {
-					t.Errorf("expected StatusNeedsAgent, got %q", res.Status)
-				}
-				if len(res.Diagnostics) == 0 {
-					t.Errorf("expected non-empty diagnostics")
-				}
+			if res.Status != StatusNeedsAgent {
+				t.Errorf("expected StatusNeedsAgent, got %q (content:\n%s)", res.Status, res.Content)
+			}
+			if len(res.Diagnostics) == 0 {
+				t.Errorf("expected non-empty diagnostics")
 			}
 		})
 	}
@@ -558,6 +843,182 @@ return "not allowed at top level in js run";
 	}
 }
 
+func TestMigrateUserDir_InvalidFilenamesBothPasses(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	legacyDir := filepath.Join(root, "templates")
+	targetDir := filepath.Join(root, "meta-prompts")
+
+	badFiles := []string{
+		"리뷰.md",
+		"_draft.md",
+		"a+b.md",
+		strings.Repeat("a", 65) + ".md",
+	}
+	body := "Hello {{branch}}\n"
+	for _, fname := range badFiles {
+		writeFile(t, filepath.Join(legacyDir, fname), body)
+	}
+	writeFile(t, filepath.Join(legacyDir, "valid.md"), body)
+
+	// Pass 1 (initial)
+	rep1, err := MigrateUserDir(legacyDir, targetDir, "", Options{})
+	if err != nil {
+		t.Fatalf("pass 1: %v", err)
+	}
+	checkBad := func(pass string, rep Report, wantCount int) {
+		t.Helper()
+		byName := map[string]Item{}
+		for _, it := range rep.Items {
+			byName[it.Name] = it
+		}
+		if len(rep.Items) != wantCount {
+			t.Fatalf("%s: expected %d items, got %d: %+v", pass, wantCount, len(rep.Items), rep.Items)
+		}
+		for _, fname := range badFiles {
+			name := strings.TrimSuffix(fname, ".md")
+			it, ok := byName[name]
+			if !ok {
+				t.Errorf("%s: missing report item for invalid filename %q", pass, fname)
+				continue
+			}
+			if it.Status != StatusNeedsAgent {
+				t.Errorf("%s: %q status = %q, want StatusNeedsAgent", pass, fname, it.Status)
+			}
+			if it.Path != filepath.Join(legacyDir, fname) {
+				t.Errorf("%s: %q path = %q, want %q", pass, fname, it.Path, filepath.Join(legacyDir, fname))
+			}
+			if len(it.Diagnostics) == 0 || !strings.Contains(it.Diagnostics[0], "rename") {
+				t.Errorf("%s: %q diagnostics = %v, want rename guidance", pass, fname, it.Diagnostics)
+			}
+			if _, err := os.Stat(filepath.Join(targetDir, fname)); !errors.Is(err, os.ErrNotExist) {
+				t.Errorf("%s: invalid filename %q must never be written to targetMetaDir (stat err=%v)", pass, fname, err)
+			}
+		}
+	}
+
+	checkBad("pass 1", rep1, len(badFiles)+1)
+
+	// Pass 2 (marker exists)
+	rep2, err := MigrateUserDir(legacyDir, targetDir, "", Options{})
+	if err != nil {
+		t.Fatalf("pass 2: %v", err)
+	}
+	checkBad("pass 2", rep2, len(badFiles))
+
+	// Force run must ALSO never write invalid filenames
+	repForce, err := MigrateUserDir(legacyDir, targetDir, "", Options{Force: true})
+	if err != nil {
+		t.Fatalf("force pass: %v", err)
+	}
+	checkBad("force pass", repForce, len(badFiles)+1)
+}
+
+func TestMigrateUserDir_DirectoryAliasingGuard(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	legacyDir := filepath.Join(root, "templates")
+	writeFile(t, filepath.Join(legacyDir, "hello.md"), "Hello {{branch}}\n")
+
+	symlinkTarget := filepath.Join(root, "meta-link")
+	if err := os.Symlink(legacyDir, symlinkTarget); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	symlinkRoot := filepath.Join(root, "root-link")
+	if err := os.Symlink(root, symlinkRoot); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		legacy string
+		target string
+		force  bool
+	}{
+		{name: "identical path", legacy: legacyDir, target: legacyDir, force: false},
+		{name: "identical path with Force", legacy: legacyDir, target: legacyDir, force: true},
+		{name: "target symlink to legacy", legacy: legacyDir, target: symlinkTarget, force: false},
+		{name: "target symlink to legacy with Force", legacy: legacyDir, target: symlinkTarget, force: true},
+		{name: "legacy symlink to target", legacy: symlinkTarget, target: legacyDir, force: true},
+		{name: "nonexistent aliased via symlinked parent", legacy: filepath.Join(root, "missing"), target: filepath.Join(symlinkRoot, "missing"), force: true},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			if _, err := MigrateUserDir(tc.legacy, tc.target, "", Options{Force: tc.force}); err == nil {
+				t.Fatalf("expected error for aliased directories (%q vs %q, force=%v)", tc.legacy, tc.target, tc.force)
+			}
+		})
+	}
+}
+
+func TestMigrateUserDir_BrokenExistingTargetBothPasses(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	legacyDir := filepath.Join(root, "templates")
+	targetDir := filepath.Join(root, "meta-prompts")
+
+	validLegacy := "Hello {{branch}}\n"
+	brokenTarget := "---\nargs:\n  - name: mode\n    type: choice\n    options: [a, b]\n---\n{{mode}}\n"
+
+	writeFile(t, filepath.Join(legacyDir, "clash.md"), validLegacy)
+	writeFile(t, filepath.Join(targetDir, "clash.md"), brokenTarget)
+
+	// Pass 1: broken existing target must be reported as StatusNeedsAgent (not StatusSkipped) and untouched.
+	rep1, err := MigrateUserDir(legacyDir, targetDir, "", Options{})
+	if err != nil {
+		t.Fatalf("pass 1: %v", err)
+	}
+	if len(rep1.Items) != 1 {
+		t.Fatalf("pass 1: expected 1 item, got %+v", rep1.Items)
+	}
+	if rep1.Items[0].Status != StatusNeedsAgent || rep1.Items[0].Path != filepath.Join(targetDir, "clash.md") || len(rep1.Items[0].Diagnostics) == 0 {
+		t.Fatalf("pass 1: unexpected item: %+v", rep1.Items[0])
+	}
+	if got := readFile(t, filepath.Join(targetDir, "clash.md")); got != brokenTarget {
+		t.Fatalf("pass 1 must not clobber existing target without Force")
+	}
+
+	// Pass 2 (marker exists): must agree with pass 1 -> StatusNeedsAgent with same path and diagnostic.
+	rep2, err := MigrateUserDir(legacyDir, targetDir, "", Options{})
+	if err != nil {
+		t.Fatalf("pass 2: %v", err)
+	}
+	if len(rep2.Items) != 1 {
+		t.Fatalf("pass 2: expected 1 item, got %+v", rep2.Items)
+	}
+	if rep2.Items[0].Status != StatusNeedsAgent || rep2.Items[0].Path != filepath.Join(targetDir, "clash.md") || len(rep2.Items[0].Diagnostics) == 0 {
+		t.Fatalf("pass 2: unexpected item: %+v", rep2.Items[0])
+	}
+}
+
+func TestWriteFileAtomicExclusive_NoClobber(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "prompt.md")
+
+	if err := writeFileAtomicExclusive(path, []byte("first"), 0o600); err != nil {
+		t.Fatalf("first writeFileAtomicExclusive: %v", err)
+	}
+	if got := readFile(t, path); got != "first" {
+		t.Fatalf("got %q, want %q", got, "first")
+	}
+
+	err := writeFileAtomicExclusive(path, []byte("second"), 0o600)
+	if !errors.Is(err, os.ErrExist) {
+		t.Fatalf("second writeFileAtomicExclusive err = %v, want os.ErrExist", err)
+	}
+	if got := readFile(t, path); got != "first" {
+		t.Fatalf("existing file was clobbered: got %q, want %q", got, "first")
+	}
+}
+
 func TestMigrateUserDir_MissingDirs(t *testing.T) {
 	t.Parallel()
 
@@ -579,10 +1040,12 @@ func TestMigrateUserDir_MissingDirs(t *testing.T) {
 func FuzzMigrateMetaPrompt(f *testing.F) {
 	seeds := []string{
 		"---\ndescription: Simple\nargs:\n  - name: mode\n    type: choice\n    options: [a, b]\n---\nMode: {{mode}}\n",
+		"---\ndescription: Default {type:choice} example\nargs:\n  - { name: m, description: \"한글\", type: \"choice\", options: [a, b] }\n---\n{{m}}\n",
 		"```js run\nglobalThis.x = await mako.prompt(\"claude\", \"hi\");\n```\n{{globalThis.x}}\n",
 		"```js run\nglobalThis.c = 0;\nglobalThis.c++;\n```\n{{globalThis.c}}\n",
 		"```js run\nif (true) { globalThis.y = 1; }\n```\n{{y}}\n",
 		"```js run\nconst a = (await mako.agents()).agents.filter(x => x.allowTemplate);\n```\n",
+		"```js\nconst a = { allowTemplate: 7 };\nreturn a.allowTemplate;\n```\n",
 		"{#raw}\n```js run\nglobalThis.x = mako.prompt('a', 'b');\n```\n{/raw}\n",
 		"---\nargs: [{name: t, type: \"choice\", options: [x]}]\n---\n{@use child a=globalThis.x b=\"mako.prompt(\"}\n",
 		"---\nunclosed front matter\ntype: choice\n",
@@ -602,6 +1065,9 @@ func FuzzMigrateMetaPrompt(f *testing.F) {
 			t.Fatalf("unexpected status %q", res.Status)
 		}
 		if res.Status == StatusMigrated {
+			if len(res.Diagnostics) != 0 {
+				t.Fatalf("StatusMigrated must have empty Diagnostics, got %v", res.Diagnostics)
+			}
 			if _, err := spec.ParseStatic("fuzz", res.Content); err != nil {
 				t.Fatalf("StatusMigrated but spec.ParseStatic failed: %v\ninput=%q\noutput=%q", err, input, string(res.Content))
 			}
@@ -609,6 +1075,9 @@ func FuzzMigrateMetaPrompt(f *testing.F) {
 			res2 := MigrateContent("fuzz", res.Content, nil)
 			if res2.Status != StatusMigrated {
 				t.Fatalf("second migration pass failed: status=%q diags=%v\npass1=%q", res2.Status, res2.Diagnostics, string(res.Content))
+			}
+			if res2.Changed {
+				t.Fatalf("second migration pass reported Changed=true\npass1=%q\npass2=%q", string(res.Content), string(res2.Content))
 			}
 			if !bytes.Equal(res2.Content, res.Content) {
 				t.Fatalf("migration not idempotent:\npass1=%q\npass2=%q", string(res.Content), string(res2.Content))

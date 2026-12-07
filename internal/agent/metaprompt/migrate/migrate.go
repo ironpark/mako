@@ -5,14 +5,18 @@ package migrate
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/BurntSushi/toml"
+	"go.yaml.in/yaml/v3"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 )
@@ -42,14 +46,21 @@ const (
 )
 
 // ValidateFunc checks whether migrated meta-prompt content is valid v2.
-// When nil, MigrateContent and MigrateUserDir default to spec.ParseStatic.
+//
+// When nil, MigrateContent and MigrateUserDir perform static-only validation
+// via spec.ParseStatic (front matter, tags, static scope, and JS delimiter
+// checks, without QuickJS). Callers requiring full JavaScript syntax
+// verification should pass metaprompt.Validate.
 type ValidateFunc func(name string, content []byte) error
 
 // Options controls directory migration behavior.
 type Options struct {
-	DryRun   bool
-	Force    bool
-	Validate ValidateFunc // nil defaults to spec.ParseStatic
+	DryRun bool
+	Force  bool
+	// Validate checks migrated v2 content. When nil, MigrateUserDir performs
+	// static-only validation via spec.ParseStatic; pass metaprompt.Validate
+	// when full QuickJS syntax verification is required.
+	Validate ValidateFunc
 }
 
 // ContentResult is the outcome of migrating a single meta-prompt's content.
@@ -82,6 +93,15 @@ func defaultValidate(name string, content []byte) error {
 
 // MigrateContent deterministically upgrades a legacy v1 prompt template's
 // content to Meta Prompts v2 and validates the result.
+//
+// When validate is nil, MigrateContent performs static-only validation via
+// spec.ParseStatic. Callers requiring full JavaScript syntax verification
+// should pass metaprompt.Validate.
+//
+// Any residual v1 construct that cannot be safely rewritten with strict
+// semantic preservation (such as shadowed/ambiguous globalThis access,
+// unprovable .allowTemplate access, or shadowed/aliased mako.prompt) is left
+// untouched and reported with StatusNeedsAgent and concrete diagnostics.
 func MigrateContent(name string, content []byte, validate ValidateFunc) ContentResult {
 	if validate == nil {
 		validate = defaultValidate
@@ -110,13 +130,15 @@ func MigrateContent(name string, content []byte, validate ValidateFunc) ContentR
 		}
 	}
 
+	var residualDiags []string
 	if !unclosedFront {
-		argNames := extractArgNames(name, outNorm, hasFront, frontStart, frontEnd)
+		argNames := extractArgNames(outNorm, hasFront, frontStart, frontEnd)
 		body := outNorm[bodyStart:]
 		rewrittenBody := rewriteBody(body, argNames)
 		if rewrittenBody != body {
 			outNorm = outNorm[:bodyStart] + rewrittenBody
 		}
+		residualDiags = detectResidualV1(rewrittenBody)
 	}
 
 	var out []byte
@@ -129,12 +151,17 @@ func MigrateContent(name string, content []byte, validate ValidateFunc) ContentR
 		out = []byte(outNorm)
 	}
 
+	var diags []string
+	diags = append(diags, residualDiags...)
 	if err := validate(name, out); err != nil {
+		diags = append(diags, err.Error())
+	}
+	if len(diags) > 0 {
 		return ContentResult{
 			Content:     out,
 			Changed:     changed,
 			Status:      StatusNeedsAgent,
-			Diagnostics: []string{err.Error()},
+			Diagnostics: diags,
 		}
 	}
 	return ContentResult{
@@ -147,10 +174,27 @@ func MigrateContent(name string, content []byte, validate ValidateFunc) ContentR
 // MigrateUserDir migrates legacy templates from legacyTemplatesDir into
 // targetMetaDir without deleting or mutating any file in legacyTemplatesDir,
 // and scans pluginsDir for legacy api = 1 plugins.
+//
+// When opts.Validate is nil, static-only validation via spec.ParseStatic is
+// used; callers requiring full JavaScript syntax verification should set
+// opts.Validate to metaprompt.Validate.
+//
+// MigrateUserDir refuses to run if legacyTemplatesDir and targetMetaDir refer
+// to the same directory (including via symlinks), even when opts.Force is true.
 func MigrateUserDir(legacyTemplatesDir, targetMetaDir, pluginsDir string, opts Options) (Report, error) {
 	validate := opts.Validate
 	if validate == nil {
 		validate = defaultValidate
+	}
+
+	if legacyTemplatesDir != "" && targetMetaDir != "" {
+		same, err := sameDirectory(legacyTemplatesDir, targetMetaDir)
+		if err != nil {
+			return Report{}, err
+		}
+		if same {
+			return Report{}, fmt.Errorf("legacy templates directory %q and target meta-prompts directory %q refer to the same directory", legacyTemplatesDir, targetMetaDir)
+		}
 	}
 
 	var report Report
@@ -186,22 +230,36 @@ func MigrateUserDir(legacyTemplatesDir, targetMetaDir, pluginsDir string, opts O
 				for _, fname := range mdFiles {
 					name := strings.TrimSuffix(fname, ".md")
 					srcPath := filepath.Join(legacyTemplatesDir, fname)
+
+					if !spec.ValidName(name) {
+						raw, err := os.ReadFile(srcPath)
+						if err != nil {
+							return Report{}, err
+						}
+						report.Items = append(report.Items, Item{
+							Kind:        KindMetaPrompt,
+							Name:        name,
+							Path:        srcPath,
+							Status:      StatusNeedsAgent,
+							Original:    string(raw),
+							Diagnostics: []string{invalidFilenameDiagnostic(fname)},
+						})
+						continue
+					}
+
 					dstPath := srcPath
 					if targetMetaDir != "" {
 						dstPath = filepath.Join(targetMetaDir, fname)
 					}
 
 					if !opts.Force && targetMetaDir != "" {
-						if _, err := os.Stat(dstPath); err == nil {
-							report.Items = append(report.Items, Item{
-								Kind:   KindMetaPrompt,
-								Name:   name,
-								Path:   dstPath,
-								Status: StatusSkipped,
-							})
-							continue
-						} else if !errors.Is(err, os.ErrNotExist) {
+						item, exists, err := checkExistingTarget(name, srcPath, dstPath, validate)
+						if err != nil {
 							return Report{}, err
+						}
+						if exists {
+							report.Items = append(report.Items, item)
+							continue
 						}
 					}
 
@@ -212,8 +270,25 @@ func MigrateUserDir(legacyTemplatesDir, targetMetaDir, pluginsDir string, opts O
 					res := MigrateContent(name, raw, validate)
 					if res.Status == StatusMigrated {
 						if !opts.DryRun && targetMetaDir != "" {
-							if err := writeFileAtomic(dstPath, res.Content, 0o644); err != nil {
-								return Report{}, err
+							if opts.Force {
+								if err := writeFileAtomic(dstPath, res.Content, 0o600); err != nil {
+									return Report{}, err
+								}
+							} else {
+								err := writeFileAtomicExclusive(dstPath, res.Content, 0o600)
+								if errors.Is(err, os.ErrExist) {
+									item, exists, cerr := checkExistingTarget(name, srcPath, dstPath, validate)
+									if cerr != nil {
+										return Report{}, cerr
+									}
+									if exists {
+										report.Items = append(report.Items, item)
+										continue
+									}
+								}
+								if err != nil {
+									return Report{}, err
+								}
 							}
 						}
 						report.Items = append(report.Items, Item{
@@ -235,27 +310,45 @@ func MigrateUserDir(legacyTemplatesDir, targetMetaDir, pluginsDir string, opts O
 				}
 
 				if !opts.DryRun && targetMetaDir != "" {
-					if err := writeFileAtomic(markerPath, []byte("v2\n"), 0o644); err != nil {
+					if err := writeFileAtomic(markerPath, []byte("v2\n"), 0o600); err != nil {
 						return Report{}, err
 					}
 				}
 			} else {
 				// Marker exists and !Force: never write files, but report any legacy
-				// template that lacks a valid migrated counterpart in targetMetaDir.
+				// template with an invalid filename or lacking a valid migrated
+				// counterpart in targetMetaDir.
 				for _, fname := range mdFiles {
 					name := strings.TrimSuffix(fname, ".md")
 					srcPath := filepath.Join(legacyTemplatesDir, fname)
-					dstPath := filepath.Join(targetMetaDir, fname)
 
-					var dstErr error
-					existing, err := os.ReadFile(dstPath)
-					if err == nil {
-						dstErr = validate(name, existing)
-						if dstErr == nil {
+					if !spec.ValidName(name) {
+						raw, err := os.ReadFile(srcPath)
+						if err != nil {
+							return Report{}, err
+						}
+						report.Items = append(report.Items, Item{
+							Kind:        KindMetaPrompt,
+							Name:        name,
+							Path:        srcPath,
+							Status:      StatusNeedsAgent,
+							Original:    string(raw),
+							Diagnostics: []string{invalidFilenameDiagnostic(fname)},
+						})
+						continue
+					}
+
+					dstPath := filepath.Join(targetMetaDir, fname)
+					item, exists, err := checkExistingTarget(name, srcPath, dstPath, validate)
+					if err != nil {
+						return Report{}, err
+					}
+					if exists {
+						if item.Status == StatusSkipped {
 							continue
 						}
-					} else if !errors.Is(err, os.ErrNotExist) {
-						return Report{}, err
+						report.Items = append(report.Items, item)
+						continue
 					}
 
 					raw, err := os.ReadFile(srcPath)
@@ -265,11 +358,7 @@ func MigrateUserDir(legacyTemplatesDir, targetMetaDir, pluginsDir string, opts O
 					res := MigrateContent(name, raw, validate)
 					diags := res.Diagnostics
 					if len(diags) == 0 {
-						if dstErr != nil {
-							diags = []string{dstErr.Error()}
-						} else {
-							diags = []string{"legacy template has no migrated counterpart in meta-prompts directory"}
-						}
+						diags = []string{"legacy template has no migrated counterpart in meta-prompts directory"}
 					}
 					report.Items = append(report.Items, Item{
 						Kind:        KindMetaPrompt,
@@ -293,6 +382,114 @@ func MigrateUserDir(legacyTemplatesDir, targetMetaDir, pluginsDir string, opts O
 	}
 
 	return report, nil
+}
+
+func invalidFilenameDiagnostic(fname string) string {
+	return fmt.Sprintf("legacy template filename %q is not a valid v2 meta-prompt name (must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$); rename before migrating", fname)
+}
+
+func checkExistingTarget(name, srcPath, dstPath string, validate ValidateFunc) (Item, bool, error) {
+	existing, err := os.ReadFile(dstPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return Item{}, false, nil
+		}
+		return Item{}, false, err
+	}
+	if dstErr := validate(name, existing); dstErr != nil {
+		raw, readErr := os.ReadFile(srcPath)
+		if readErr != nil {
+			return Item{}, false, readErr
+		}
+		return Item{
+			Kind:        KindMetaPrompt,
+			Name:        name,
+			Path:        dstPath,
+			Status:      StatusNeedsAgent,
+			Original:    string(raw),
+			Diagnostics: []string{fmt.Sprintf("existing migrated file is invalid: %v", dstErr)},
+		}, true, nil
+	}
+	return Item{
+		Kind:   KindMetaPrompt,
+		Name:   name,
+		Path:   dstPath,
+		Status: StatusSkipped,
+	}, true, nil
+}
+
+func sameDirectory(dirA, dirB string) (bool, error) {
+	canonA, err := canonicalPath(dirA)
+	if err != nil {
+		return false, err
+	}
+	canonB, err := canonicalPath(dirB)
+	if err != nil {
+		return false, err
+	}
+	if infoA, errA := os.Stat(canonA); errA == nil {
+		if infoB, errB := os.Stat(canonB); errB == nil && os.SameFile(infoA, infoB) {
+			return true, nil
+		}
+	}
+	if canonA == canonB {
+		return true, nil
+	}
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(canonA, canonB), nil
+	}
+	return false, nil
+}
+
+func canonicalPath(p string) (string, error) {
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return "", err
+	}
+	abs = filepath.Clean(abs)
+
+	const maxSymlinkHops = 40
+	for range maxSymlinkHops {
+		if resolved, err := filepath.EvalSymlinks(abs); err == nil {
+			return filepath.Clean(resolved), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		// If abs itself is a dangling symlink, resolve its link target and retry.
+		if info, lerr := os.Lstat(abs); lerr == nil && info.Mode()&os.ModeSymlink != 0 {
+			target, rerr := os.Readlink(abs)
+			if rerr != nil {
+				return "", rerr
+			}
+			if !filepath.IsAbs(target) {
+				target = filepath.Join(filepath.Dir(abs), target)
+			}
+			abs = filepath.Clean(target)
+			continue
+		}
+		// Walk up to the nearest existing ancestor and resolve symlinks there.
+		cur := abs
+		var tail []string
+		for {
+			parent := filepath.Dir(cur)
+			if parent == cur {
+				return abs, nil
+			}
+			tail = append(tail, filepath.Base(cur))
+			cur = parent
+			if resolved, rerr := filepath.EvalSymlinks(cur); rerr == nil {
+				parts := make([]string, 0, len(tail)+1)
+				parts = append(parts, resolved)
+				for i := len(tail) - 1; i >= 0; i-- {
+					parts = append(parts, tail[i])
+				}
+				return filepath.Clean(filepath.Join(parts...)), nil
+			} else if !errors.Is(rerr, os.ErrNotExist) {
+				return "", rerr
+			}
+		}
+	}
+	return abs, nil
 }
 
 func scanLegacyPlugins(pluginsDir string) ([]Item, error) {
@@ -395,7 +592,58 @@ func writeFileAtomic(path string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-// --- Front matter splitting and rewriting ---
+// writeFileAtomicExclusive writes data to path without ever clobbering an
+// existing file. It stages data in a temp file and atomically links it into
+// place via os.Link; on filesystems that do not support hard links it falls
+// back to O_CREATE|O_EXCL. Returns os.ErrExist if path already exists.
+func writeFileAtomicExclusive(path string, data []byte, perm os.FileMode) error {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".migrate-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmpName := tmp.Name()
+	defer func() {
+		_ = os.Remove(tmpName)
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(perm); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Link(tmpName, path); err == nil {
+		return nil
+	} else if errors.Is(err, os.ErrExist) {
+		return err
+	}
+
+	// Fallback for filesystems without hard-link support.
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(path)
+		return err
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(path)
+		return err
+	}
+	return nil
+}
+
+// --- Front matter splitting and YAML AST rewriting ---
 
 func splitFrontMatter(s string) (frontStart, frontEnd, bodyStart int, hasFront, unclosed bool) {
 	if !strings.HasPrefix(s, "---\n") {
@@ -417,293 +665,185 @@ func splitFrontMatter(s string) (frontStart, frontEnd, bodyStart int, hasFront, 
 	return 0, 0, 0, false, true
 }
 
-var (
-	frontChoiceLineRe = regexp.MustCompile(`^([ \t]*(?:-[ \t]+)?type[ \t]*:[ \t]*)(?:choice|"choice"|'choice')([ \t]*(?:#.*)?)$`)
-	blockScalarValRe  = regexp.MustCompile(`^[|>][+-]?[1-9]?[+-]?(?:[ \t]+#.*)?$`)
-	frontArgNameRe    = regexp.MustCompile(`^[ \t]*(?:-[ \t]+)?name[ \t]*:[ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s#]+))`)
-)
-
+// rewriteFrontMatter parses YAML front matter into a yaml.Node AST and splices
+// ONLY exact args[*].type scalar nodes whose decoded value is "choice" to
+// `select`, preserving all other scalars, comments, blank lines, and
+// indentation byte-for-byte.
 func rewriteFrontMatter(front string) string {
 	if front == "" {
 		return front
 	}
-	lines := strings.SplitAfter(front, "\n")
-	inArgs := false
-	blockScalarIndent := -1
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(front), &doc); err != nil {
+		return front
+	}
+	argsSeq := findArgsSequence(&doc)
+	if argsSeq == nil {
+		return front
+	}
 
-	var b strings.Builder
-	b.Grow(len(front))
+	lineStarts := computeLineStarts(front)
+	var edits []textEdit
 
-	for _, rawLine := range lines {
-		line, nl := strings.CutSuffix(rawLine, "\n")
-		indent := leadingIndent(line)
-		trimmed := strings.TrimSpace(line)
-
-		if blockScalarIndent >= 0 {
-			if trimmed == "" || indent > blockScalarIndent {
-				b.WriteString(rawLine)
+	for _, item := range argsSeq.Content {
+		if item.Kind != yaml.MappingNode {
+			continue
+		}
+		for k := 0; k+1 < len(item.Content); k += 2 {
+			keyNode, valNode := item.Content[k], item.Content[k+1]
+			if keyNode.Kind != yaml.ScalarNode || keyNode.Value != "type" {
 				continue
 			}
-			blockScalarIndent = -1
-		}
-
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			b.WriteString(rawLine)
-			continue
-		}
-
-		if indent == 0 {
-			if isTopLevelArgsLine(trimmed) {
-				inArgs = true
-				colon := strings.IndexByte(line, ':')
-				rewritten := line[:colon+1] + rewriteFlowChoice(line[colon+1:])
-				b.WriteString(rewritten)
-				if nl {
-					b.WriteByte('\n')
-				}
+			if valNode.Kind != yaml.ScalarNode || valNode.Value != "choice" {
 				continue
 			}
-			if !strings.HasPrefix(trimmed, "-") {
-				inArgs = false
-				if startsBlockScalar(trimmed) {
-					blockScalarIndent = 0
-				}
-				b.WriteString(rawLine)
+			start, ok := lineColToByteOffset(front, lineStarts, valNode.Line, valNode.Column)
+			if !ok {
 				continue
 			}
-		}
-
-		if !inArgs {
-			if startsBlockScalar(trimmed) {
-				blockScalarIndent = indent
+			end, ok := matchChoiceScalarSpan(front, start, valNode.Style)
+			if !ok {
+				continue
 			}
-			b.WriteString(rawLine)
-			continue
+			edits = append(edits, textEdit{start: start, end: end, repl: "select"})
 		}
-
-		if startsBlockScalar(trimmed) {
-			blockScalarIndent = indent
-			b.WriteString(rawLine)
-			continue
-		}
-
-		if m := frontChoiceLineRe.FindStringSubmatch(line); m != nil {
-			b.WriteString(m[1])
-			b.WriteString("select")
-			b.WriteString(m[2])
-			if nl {
-				b.WriteByte('\n')
-			}
-			continue
-		}
-
-		if strings.ContainsRune(line, '{') {
-			b.WriteString(rewriteFlowChoice(line))
-			if nl {
-				b.WriteByte('\n')
-			}
-			continue
-		}
-
-		b.WriteString(rawLine)
 	}
-	return b.String()
+
+	if len(edits) == 0 {
+		return front
+	}
+	return applyEdits(front, edits)
 }
 
-func leadingIndent(line string) int {
-	n := 0
-	for n < len(line) && (line[n] == ' ' || line[n] == '\t') {
-		n++
+func findArgsSequence(doc *yaml.Node) *yaml.Node {
+	if doc == nil || doc.Kind != yaml.DocumentNode || len(doc.Content) == 0 {
+		return nil
 	}
-	return n
+	root := doc.Content[0]
+	if root.Kind != yaml.MappingNode {
+		return nil
+	}
+	for k := 0; k+1 < len(root.Content); k += 2 {
+		keyNode, valNode := root.Content[k], root.Content[k+1]
+		if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "args" && valNode.Kind == yaml.SequenceNode {
+			return valNode
+		}
+	}
+	return nil
 }
 
-func isTopLevelArgsLine(trimmed string) bool {
-	if !strings.HasPrefix(trimmed, "args:") {
-		return false
-	}
-	if len(trimmed) == len("args:") {
-		return true
-	}
-	c := trimmed[len("args:")]
-	return c == ' ' || c == '\t' || c == '#'
-}
-
-func startsBlockScalar(trimmed string) bool {
-	// Find first ':' outside single/double quotes that is followed by whitespace or EOL.
-	var quote byte
-	colon := -1
-	for i := 0; i < len(trimmed); i++ {
-		c := trimmed[i]
-		if quote != 0 {
-			if c == '\\' && quote == '"' {
+func computeLineStarts(s string) []int {
+	starts := []int{0}
+	for i := 0; i < len(s); i++ {
+		if s[i] == '\n' {
+			starts = append(starts, i+1)
+		} else if s[i] == '\r' {
+			if i+1 < len(s) && s[i+1] == '\n' {
 				i++
-			} else if c == quote {
-				quote = 0
 			}
-			continue
-		}
-		if c == '"' || c == '\'' {
-			quote = c
-			continue
-		}
-		if c == '#' && (i == 0 || trimmed[i-1] == ' ' || trimmed[i-1] == '\t') {
-			break
-		}
-		if c == ':' && (i+1 == len(trimmed) || trimmed[i+1] == ' ' || trimmed[i+1] == '\t') {
-			colon = i
-			break
+			starts = append(starts, i+1)
 		}
 	}
-	if colon < 0 {
-		return false
-	}
-	val := strings.TrimSpace(trimmed[colon+1:])
-	return blockScalarValRe.MatchString(val)
+	return starts
 }
 
-// rewriteFlowChoice replaces `type: choice` / `type: "choice"` / `type: 'choice'`
-// inside YAML flow mappings `{ ... }` while ignoring quotes and `#` comments.
-func rewriteFlowChoice(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	var flowStack []byte
-	var quote byte
-	expectKey := false
-
-	inMapping := func() bool {
-		return len(flowStack) > 0 && flowStack[len(flowStack)-1] == '{'
+// lineColToByteOffset converts a 1-based (line, column) from yaml.v3 (where
+// column counts UTF-8 runes) into a byte offset in s.
+func lineColToByteOffset(s string, lineStarts []int, line, col int) (int, bool) {
+	if line < 1 || col < 1 || line > len(lineStarts) {
+		return 0, false
 	}
-
-	for i := 0; i < len(s); {
-		c := s[i]
-		if quote != 0 {
-			b.WriteByte(c)
-			if c == '\\' && quote == '"' && i+1 < len(s) {
-				i++
-				b.WriteByte(s[i])
-			} else if c == quote {
-				quote = 0
-			}
-			i++
-			continue
-		}
-		if c == '#' && (i == 0 || s[i-1] == ' ' || s[i-1] == '\t') {
-			b.WriteString(s[i:])
-			break
-		}
-		if c == '"' || c == '\'' {
-			quote = c
-			expectKey = false
-			b.WriteByte(c)
-			i++
-			continue
-		}
-		if c == '{' || c == '[' {
-			flowStack = append(flowStack, c)
-			expectKey = c == '{'
-			b.WriteByte(c)
-			i++
-			continue
-		}
-		if c == '}' || c == ']' {
-			if len(flowStack) > 0 {
-				flowStack = flowStack[:len(flowStack)-1]
-			}
-			expectKey = false
-			b.WriteByte(c)
-			i++
-			continue
-		}
-		if c == ',' && inMapping() {
-			expectKey = true
-			b.WriteByte(c)
-			i++
-			continue
-		}
-		if c == ' ' || c == '\t' {
-			b.WriteByte(c)
-			i++
-			continue
-		}
-
-		if inMapping() && expectKey && strings.HasPrefix(s[i:], "type") {
-			j := i + len("type")
-			for j < len(s) && (s[j] == ' ' || s[j] == '\t') {
-				j++
-			}
-			if j < len(s) && s[j] == ':' {
-				k := j + 1
-				for k < len(s) && (s[k] == ' ' || s[k] == '\t') {
-					k++
-				}
-				valEnd := -1
-				switch {
-				case strings.HasPrefix(s[k:], `"choice"`):
-					valEnd = k + len(`"choice"`)
-				case strings.HasPrefix(s[k:], `'choice'`):
-					valEnd = k + len(`'choice'`)
-				case strings.HasPrefix(s[k:], "choice"):
-					valEnd = k + len("choice")
-				}
-				if valEnd > 0 {
-					after := valEnd
-					for after < len(s) && (s[after] == ' ' || s[after] == '\t') {
-						after++
-					}
-					if after < len(s) && (s[after] == ',' || s[after] == '}') {
-						b.WriteString(s[i:k])
-						b.WriteString("select")
-						expectKey = false
-						i = valEnd
-						continue
-					}
-				}
-			}
-		}
-
-		expectKey = false
-		b.WriteByte(c)
-		i++
+	pos := lineStarts[line-1]
+	lineEnd := len(s)
+	if line < len(lineStarts) {
+		lineEnd = lineStarts[line]
 	}
-	return b.String()
+	for r := 1; r < col; r++ {
+		if pos >= lineEnd || s[pos] == '\n' || s[pos] == '\r' {
+			return 0, false
+		}
+		_, sz := utf8.DecodeRuneInString(s[pos:lineEnd])
+		if sz == 0 {
+			return 0, false
+		}
+		pos += sz
+	}
+	if pos > lineEnd {
+		return 0, false
+	}
+	return pos, true
 }
 
-func extractArgNames(name, norm string, hasFront bool, frontStart, frontEnd int) map[string]bool {
+func matchChoiceScalarSpan(s string, start int, style yaml.Style) (int, bool) {
+	if start < 0 || start >= len(s) {
+		return 0, false
+	}
+	switch style {
+	case yaml.DoubleQuotedStyle:
+		if strings.HasPrefix(s[start:], `"choice"`) {
+			return start + len(`"choice"`), true
+		}
+		return 0, false
+	case yaml.SingleQuotedStyle:
+		if strings.HasPrefix(s[start:], `'choice'`) {
+			return start + len(`'choice'`), true
+		}
+		return 0, false
+	case 0: // plain scalar
+		if !strings.HasPrefix(s[start:], "choice") {
+			return 0, false
+		}
+		end := start + len("choice")
+		if end == len(s) {
+			return end, true
+		}
+		switch s[end] {
+		case ' ', '\t', '\n', '\r', ',', '}', ']':
+			return end, true
+		default:
+			return 0, false
+		}
+	default:
+		return 0, false
+	}
+}
+
+var malformedArgNameRe = regexp.MustCompile(`^[ \t]*(?:-[ \t]+)?name[ \t]*:[ \t]*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s#]+))`)
+
+func extractArgNames(norm string, hasFront bool, frontStart, frontEnd int) map[string]bool {
 	out := map[string]bool{}
-	if mp, err := spec.ParseMetadata(name, []byte(norm)); err == nil && mp != nil {
-		for _, a := range mp.Args {
-			if a.Name != "" {
-				out[a.Name] = true
-			}
-		}
-		return out
-	}
 	if !hasFront {
 		return out
 	}
-	// Best-effort fallback when front matter has another error (e.g. invalid default).
-	inArgs := false
-	for _, rawLine := range strings.Split(norm[frontStart:frontEnd], "\n") {
-		indent := leadingIndent(rawLine)
-		trimmed := strings.TrimSpace(rawLine)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		if indent == 0 {
-			if isTopLevelArgsLine(trimmed) {
-				inArgs = true
-				continue
+	front := norm[frontStart:frontEnd]
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(front), &doc); err == nil {
+		if argsSeq := findArgsSequence(&doc); argsSeq != nil {
+			for _, item := range argsSeq.Content {
+				if item.Kind == yaml.AliasNode && item.Alias != nil {
+					item = item.Alias
+				}
+				if item.Kind != yaml.MappingNode {
+					continue
+				}
+				for k := 0; k+1 < len(item.Content); k += 2 {
+					keyNode, valNode := item.Content[k], item.Content[k+1]
+					if valNode.Kind == yaml.AliasNode && valNode.Alias != nil {
+						valNode = valNode.Alias
+					}
+					if keyNode.Kind == yaml.ScalarNode && keyNode.Value == "name" &&
+						valNode.Kind == yaml.ScalarNode && valNode.Value != "" {
+						out[valNode.Value] = true
+					}
+				}
 			}
-			if !strings.HasPrefix(trimmed, "-") {
-				inArgs = false
-				continue
-			}
 		}
-		if !inArgs {
-			continue
-		}
-		if m := frontArgNameRe.FindStringSubmatch(rawLine); m != nil {
+		return out
+	}
+
+	// Best-effort fallback only when YAML front matter is syntactically malformed.
+	for rawLine := range strings.SplitSeq(front, "\n") {
+		if m := malformedArgNameRe.FindStringSubmatch(rawLine); m != nil {
 			argName := m[1] + m[2] + m[3]
 			if argName != "" {
 				out[argName] = true
@@ -728,7 +868,8 @@ type codeRegion struct {
 	end       int
 	kind      regionKind
 	tmplDepth int
-	tokens    []jsToken
+	tokens    []spec.JSToken
+	braces    []spec.BraceKind
 }
 
 type textEdit struct {
@@ -752,56 +893,56 @@ func rewriteBody(body string, argNames map[string]bool) string {
 	}
 
 	for i := range regions {
-		regions[i].tokens = lexJS(body[regions[i].start:regions[i].end])
+		regions[i].tokens = spec.LexJS(body[regions[i].start:regions[i].end])
+		regions[i].braces = spec.ClassifyBraces(regions[i].tokens)
 	}
 
-	forbidden := buildForbiddenNames(argNames, tmplDeclared, regions)
+	userBound := collectAllUserBoundNames(argNames, tmplDeclared, regions)
+	forbidden := buildForbiddenNames(userBound)
 	candidates := analyzeGlobalThis(regions, forbidden)
+	makoShadowed := userBound["mako"]
 
 	var edits []textEdit
 	for rIdx, r := range regions {
 		toks := r.tokens
+		safeAllowTemplate := findSafeAllowTemplateIndices(toks, r.braces, makoShadowed)
+
 		for i := 0; i < len(toks); i++ {
 			t := toks[i]
 
-			// 1. mako.prompt( -> mako.ask(
-			if t.kind == tokIdent && t.text == "mako" &&
-				(i == 0 || (toks[i-1].text != "." && toks[i-1].text != "?.")) &&
+			// 1. mako.prompt( -> mako.ask( (only when mako is unshadowed)
+			if !makoShadowed &&
+				t.Kind == spec.JSTokIdent && t.Text == "mako" &&
+				!isMemberProp(toks, i) &&
 				i+3 < len(toks) &&
-				toks[i+1].kind == tokPunct && toks[i+1].text == "." &&
-				toks[i+2].kind == tokIdent && toks[i+2].text == "prompt" &&
-				toks[i+3].kind == tokPunct && toks[i+3].text == "(" {
+				toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "." &&
+				toks[i+2].Kind == spec.JSTokIdent && toks[i+2].Text == "prompt" &&
+				toks[i+3].Kind == spec.JSTokPunct && toks[i+3].Text == "(" {
 				edits = append(edits, textEdit{
-					start: r.start + toks[i+2].start,
-					end:   r.start + toks[i+2].end,
+					start: r.start + toks[i+2].Start,
+					end:   r.start + toks[i+2].End,
 					repl:  "ask",
 				})
 				continue
 			}
 
-			// 2. .allowTemplate -> .allowMetaPrompt (skip if globalThis.allowTemplate is being rewritten)
-			if t.kind == tokIdent && t.text == "allowTemplate" &&
-				i > 0 && toks[i-1].kind == tokPunct && (toks[i-1].text == "." || toks[i-1].text == "?.") {
-				isGlobalCand := i >= 2 && toks[i-2].kind == tokIdent && toks[i-2].text == "globalThis" &&
-					(i == 2 || (toks[i-3].text != "." && toks[i-3].text != "?.")) &&
-					candidates["allowTemplate"] != nil && !candidates["allowTemplate"].disqualified
-				if !isGlobalCand {
-					edits = append(edits, textEdit{
-						start: r.start + t.start,
-						end:   r.start + t.end,
-						repl:  "allowMetaPrompt",
-					})
-				}
+			// 2. .allowTemplate -> .allowMetaPrompt ONLY when provably chained on mako.agents(...)
+			if safeAllowTemplate[i] {
+				edits = append(edits, textEdit{
+					start: r.start + t.Start,
+					end:   r.start + t.End,
+					repl:  "allowMetaPrompt",
+				})
 				continue
 			}
 
 			// 3. Unambiguous globalThis.<id> rewrites
-			if t.kind == tokIdent && t.text == "globalThis" &&
-				(i == 0 || (toks[i-1].text != "." && toks[i-1].text != "?.")) &&
+			if t.Kind == spec.JSTokIdent && t.Text == "globalThis" &&
+				!isMemberProp(toks, i) &&
 				i+2 < len(toks) &&
-				toks[i+1].kind == tokPunct && toks[i+1].text == "." &&
-				toks[i+2].kind == tokIdent {
-				cand := candidates[toks[i+2].text]
+				toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "." &&
+				toks[i+2].Kind == spec.JSTokIdent {
+				cand := candidates[toks[i+2].Text]
 				if cand != nil && !cand.disqualified {
 					repl := cand.name
 					if rIdx == cand.firstReg && i == cand.firstTok {
@@ -812,8 +953,8 @@ func rewriteBody(body string, argNames map[string]bool) string {
 						}
 					}
 					edits = append(edits, textEdit{
-						start: r.start + t.start,
-						end:   r.start + toks[i+2].end,
+						start: r.start + t.Start,
+						end:   r.start + toks[i+2].End,
 						repl:  repl,
 					})
 				}
@@ -825,6 +966,62 @@ func rewriteBody(body string, argNames map[string]bool) string {
 		return body
 	}
 	return applyEdits(body, edits)
+}
+
+// detectResidualV1 re-scans all code regions of the rewritten body and reports
+// human-readable diagnostics for any remaining v1 construct that could not be
+// safely upgraded automatically.
+func detectResidualV1(body string) []string {
+	regions, _ := collectCodeRegions(body)
+	if len(regions) == 0 {
+		return nil
+	}
+
+	seen := map[string]bool{}
+	var diags []string
+	addDiag := func(msg string) {
+		if !seen[msg] {
+			seen[msg] = true
+			diags = append(diags, msg)
+		}
+	}
+
+	for _, r := range regions {
+		toks := spec.LexJS(body[r.start:r.end])
+		for i, t := range toks {
+			// Residual globalThis.<id>, globalThis?.<id>, globalThis[...], globalThis?.[...].
+			if t.Kind == spec.JSTokIdent && t.Text == "globalThis" && !isMemberProp(toks, i) {
+				if i+2 < len(toks) && isDotPunct(toks[i+1]) && toks[i+2].Kind == spec.JSTokIdent {
+					addDiag(fmt.Sprintf("residual globalThis.%s reference could not be safely rewritten to a lexical binding; migrate manually", toks[i+2].Text))
+					continue
+				}
+				if i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "[" {
+					addDiag("residual dynamic globalThis[...] access cannot be automatically migrated to v2 lexical bindings")
+					continue
+				}
+				if i+2 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "?." &&
+					toks[i+2].Kind == spec.JSTokPunct && toks[i+2].Text == "[" {
+					addDiag("residual dynamic globalThis?.[... ] access cannot be automatically migrated to v2 lexical bindings")
+					continue
+				}
+			}
+
+			// Residual mako.prompt or mako?.prompt (shadowed, aliased, or optional-chained).
+			if t.Kind == spec.JSTokIdent && t.Text == "mako" && !isMemberProp(toks, i) &&
+				i+2 < len(toks) && isDotPunct(toks[i+1]) &&
+				toks[i+2].Kind == spec.JSTokIdent && toks[i+2].Text == "prompt" {
+				addDiag("residual mako.prompt reference could not be automatically rewritten to mako.ask (may be shadowed, aliased, or optional-chained); migrate manually")
+				continue
+			}
+
+			// Residual .allowTemplate / ?.allowTemplate not provably chained on mako.agents(...).
+			if t.Kind == spec.JSTokIdent && t.Text == "allowTemplate" &&
+				i > 0 && isDotPunct(toks[i-1]) {
+				addDiag("residual .allowTemplate property access could not be proven to come from mako.agents(); review and upgrade to .allowMetaPrompt if it accesses Mako agent catalog entries")
+			}
+		}
+	}
+	return diags
 }
 
 func applyEdits(src string, edits []textEdit) string {
@@ -854,10 +1051,7 @@ type depthEvent struct {
 	delta int
 }
 
-var (
-	snippetHeadRe = regexp.MustCompile(`^([A-Za-z_$][\w$]*)\s*\(`)
-	jsIdentRe     = regexp.MustCompile(`^[A-Za-z_$][\w$]*$`)
-)
+var snippetRe = regexp.MustCompile(`^([A-Za-z_$][\w$]*)\s*\((.*)\)\s*$`)
 
 func collectCodeRegions(body string) ([]codeRegion, map[string]bool) {
 	tags := spec.Tags(body)
@@ -943,21 +1137,38 @@ func collectCodeRegions(body string) ([]codeRegion, map[string]bool) {
 			}
 		case spec.TagEach:
 			if s, e, ok := tagArgSpan(body, t.Start, t.End); ok {
-				if at := lastTopLevel(body[s:e], " as "); at > 0 {
+				argStr := body[s:e]
+				if at := lastTopLevel(argStr, " as "); at > 0 {
 					regions = append(regions, codeRegion{start: s, end: s + at, kind: regionExpr, tmplDepth: d})
+					rest := strings.TrimSpace(argStr[at+4:])
+					// Strip optional trailing key expression `(key)`.
+					if k := strings.LastIndexByte(rest, '('); k > 0 && strings.HasSuffix(rest, ")") && isTopLevelPos(rest, k) {
+						rest = strings.TrimSpace(rest[:k])
+					}
+					itemPat, indexPat := rest, ""
+					if c := lastTopLevel(rest, ","); c >= 0 {
+						itemPat = strings.TrimSpace(rest[:c])
+						indexPat = strings.TrimSpace(rest[c+1:])
+					}
+					for _, id := range spec.ExtractBindingIdents(spec.LexJS(itemPat)) {
+						tmplDeclared[id] = true
+					}
+					if indexPat != "" {
+						for _, id := range spec.ExtractBindingIdents(spec.LexJS(indexPat)) {
+							tmplDeclared[id] = true
+						}
+					}
 				}
 			}
 		case spec.TagConst:
 			if s, e, ok := tagArgSpan(body, t.Start, t.End); ok {
 				regions = append(regions, codeRegion{start: s, end: e, kind: regionExpr, tmplDepth: d})
-				if d == 0 {
-					lhs := body[s:e]
-					if eq := firstTopLevelAssign(lhs); eq >= 0 {
-						lhs = lhs[:eq]
-					}
-					for _, id := range bindingIdents(lexJS(lhs)) {
-						tmplDeclared[id] = true
-					}
+				lhs := body[s:e]
+				if eq := firstTopLevelAssign(lhs); eq >= 0 {
+					lhs = lhs[:eq]
+				}
+				for _, id := range spec.ExtractBindingIdents(spec.LexJS(lhs)) {
+					tmplDeclared[id] = true
 				}
 			}
 		case spec.TagUse:
@@ -967,9 +1178,20 @@ func collectCodeRegions(body string) ([]codeRegion, map[string]bool) {
 				}
 			}
 		case spec.TagSnippet:
-			if d == 0 {
-				if m := snippetHeadRe.FindStringSubmatch(t.Arg); m != nil {
-					tmplDeclared[m[1]] = true
+			if m := snippetRe.FindStringSubmatch(t.Arg); m != nil {
+				tmplDeclared[m[1]] = true
+				for _, id := range spec.ExtractBindingIdents(spec.LexJS(m[2])) {
+					tmplDeclared[id] = true
+				}
+			}
+			// Include `(params)` as an expression region so default-value
+			// expressions (e.g. `a = globalThis.x` or `a = mako.prompt(...)`)
+			// are analyzed with parenDepth > 0.
+			if s, e, ok := tagArgSpan(body, t.Start, t.End); ok {
+				if openP := strings.IndexByte(body[s:e], '('); openP >= 0 {
+					if closeP := strings.LastIndexByte(body[s:e], ')'); closeP > openP {
+						regions = append(regions, codeRegion{start: s + openP, end: s + closeP + 1, kind: regionExpr, tmplDepth: d})
+					}
 				}
 			}
 		}
@@ -1163,25 +1385,54 @@ func isTopLevelPos(s string, pos int) bool {
 	return depth == 0 && quote == 0
 }
 
-// --- Forbidden names and globalThis analysis ---
+// --- Complete binding analysis, forbidden names, and globalThis analysis ---
 
-var jsReserved = func() map[string]bool {
-	m := map[string]bool{}
-	words := "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await async arguments eval undefined NaN Infinity globalThis args vars mako __o __where __e __s __num __list __val __raw __join __a __i __v __n"
-	for w := range strings.FieldsSeq(words) {
-		m[w] = true
-	}
-	return m
-}()
+var compilerInternals = map[string]bool{
+	"globalThis":  true,
+	"__o":         true,
+	"__where":     true,
+	"__prevWhere": true,
+	"__e":         true,
+	"__s":         true,
+	"__join":      true,
+	"__num":       true,
+	"__list":      true,
+	"__val":       true,
+	"__raw":       true,
+	"__a":         true,
+	"__i":         true,
+	"__v":         true,
+	"__n":         true,
+	"__tagged":    true,
+	"__tagErr":    true,
+}
 
-func buildForbiddenNames(argNames, tmplDeclared map[string]bool, regions []codeRegion) map[string]bool {
-	out := make(map[string]bool, len(jsReserved)+len(spec.Builtins)+len(argNames)+len(tmplDeclared))
-	for k := range jsReserved {
-		out[k] = true
+var nonStmtStartKeywords = map[string]bool{
+	"else": true, "do": true, "return": true, "throw": true, "yield": true,
+	"await": true, "typeof": true, "void": true, "delete": true, "new": true,
+	"in": true, "of": true, "instanceof": true, "case": true, "const": true,
+	"let": true, "var": true, "export": true, "import": true, "extends": true,
+	"default": true,
+}
+
+func isDotPunct(t spec.JSToken) bool {
+	return t.Kind == spec.JSTokPunct && (t.Text == "." || t.Text == "?.")
+}
+
+func isMemberProp(toks []spec.JSToken, i int) bool {
+	if i <= 0 {
+		return false
 	}
-	for _, b := range spec.Builtins {
-		out[b] = true
-	}
+	prev := toks[i-1]
+	return isDotPunct(prev) || (prev.Kind == spec.JSTokPunct && prev.Text == "#")
+}
+
+// collectAllUserBoundNames gathers EVERY identifier bound anywhere in the
+// template: front-matter args, template bindings ({#each}, {#snippet} name and
+// params, {@const} at any depth), and JS/TS declarations & parameters at any
+// nesting depth across all code regions.
+func collectAllUserBoundNames(argNames, tmplDeclared map[string]bool, regions []codeRegion) map[string]bool {
+	out := make(map[string]bool, len(argNames)+len(tmplDeclared))
 	for k := range argNames {
 		out[k] = true
 	}
@@ -1189,145 +1440,226 @@ func buildForbiddenNames(argNames, tmplDeclared map[string]bool, regions []codeR
 		out[k] = true
 	}
 	for _, r := range regions {
-		if r.kind != regionRunScript {
-			continue
+		for _, d := range spec.ExtractJSDecls(r.tokens) {
+			out[d.Name] = true
 		}
-		for _, name := range topLevelDeclaredNames(r.tokens, r.tmplDepth == 0) {
-			out[name] = true
-		}
+		collectAllBoundNamesInTokens(r.tokens, r.braces, out)
 	}
 	return out
 }
 
-// topLevelDeclaredNames collects top-level const/let/var/function/class names
-// declared in a run script (plus hoisted var names at function depth 0).
-func topLevelDeclaredNames(toks []jsToken, includeLexical bool) []string {
-	var out []string
-	parenDepth, bracketDepth, braceDepth := 0, 0, 0
-	var braceIsFunc []bool
-	inFunc := func() bool { return slices.Contains(braceIsFunc, true) }
+func buildForbiddenNames(userBound map[string]bool) map[string]bool {
+	out := make(map[string]bool, len(userBound)+len(spec.Builtins)+len(compilerInternals))
+	for k := range userBound {
+		out[k] = true
+	}
+	for _, b := range spec.Builtins {
+		out[b] = true
+	}
+	for k := range compilerInternals {
+		out[k] = true
+	}
+	return out
+}
 
+// collectAllBoundNamesInTokens collects every JS/TS binding at any nesting
+// depth: const/let/var declarators, function/class/enum names, single-ident
+// and parenthesized arrow params, function/method/setter/constructor params,
+// and catch params.
+func collectAllBoundNamesInTokens(toks []spec.JSToken, braces []spec.BraceKind, out map[string]bool) {
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
-		if t.kind == tokPunct {
-			switch t.text {
-			case "(":
-				parenDepth++
-			case ")":
-				if parenDepth > 0 {
-					parenDepth--
-				}
-			case "[":
-				bracketDepth++
-			case "]":
-				if bracketDepth > 0 {
-					bracketDepth--
-				}
-			case "{", "${":
-				braceIsFunc = append(braceIsFunc, t.text == "{" && isFunctionBodyBrace(toks, i))
-				braceDepth++
-			case "}":
-				if braceDepth > 0 {
-					braceDepth--
-				}
-				if len(braceIsFunc) > 0 {
-					braceIsFunc = braceIsFunc[:len(braceIsFunc)-1]
+
+		if t.Kind == spec.JSTokIdent && !isMemberProp(toks, i) {
+			nextIsColon := i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == ":"
+
+			// Single-parameter arrow: `ident => ...`
+			if !spec.IsJSKeyword(t.Text) &&
+				i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "=>" {
+				out[t.Text] = true
+				continue
+			}
+
+			if !nextIsColon {
+				switch t.Text {
+				case "const", "let", "var":
+					if i+1 < len(toks) && canStartBindingPattern(toks[i+1]) {
+						for _, id := range collectDeclaratorIdents(toks, i+1) {
+							out[id] = true
+						}
+					}
+				case "function":
+					j := i + 1
+					if j < len(toks) && toks[j].Kind == spec.JSTokPunct && toks[j].Text == "*" {
+						j++
+					}
+					if j < len(toks) && toks[j].Kind == spec.JSTokIdent && !spec.IsJSKeyword(toks[j].Text) {
+						out[toks[j].Text] = true
+					}
+				case "class":
+					if i+1 < len(toks) && toks[i+1].Kind == spec.JSTokIdent &&
+						toks[i+1].Text != "extends" && !spec.IsJSKeyword(toks[i+1].Text) {
+						out[toks[i+1].Text] = true
+					}
+				case "enum":
+					if i+1 < len(toks) && toks[i+1].Kind == spec.JSTokIdent && !spec.IsJSKeyword(toks[i+1].Text) {
+						out[toks[i+1].Text] = true
+					}
 				}
 			}
 			continue
 		}
 
-		if t.kind != tokIdent {
-			continue
-		}
-		if i > 0 && (toks[i-1].text == "." || toks[i-1].text == "?.") {
-			continue
-		}
-
-		atTop := parenDepth == 0 && bracketDepth == 0 && braceDepth == 0
-		switch t.text {
-		case "const", "let":
-			if includeLexical && atTop {
-				out = append(out, collectVarDeclNames(toks, i+1)...)
+		// Parenthesized parameter list: catch (...), (...) => ..., function/method/setter/constructor (...) { ... }
+		if t.Kind == spec.JSTokPunct && t.Text == "(" {
+			closeParen := matchBalanced(toks, i, "(", ")")
+			if closeParen < 0 {
+				continue
 			}
-		case "var":
-			if !inFunc() && bracketDepth == 0 {
-				out = append(out, collectVarDeclNames(toks, i+1)...)
-			}
-		case "function":
-			if includeLexical && atTop {
-				j := i + 1
-				if j < len(toks) && toks[j].kind == tokPunct && toks[j].text == "*" {
-					j++
+			if i > 0 && toks[i-1].Kind == spec.JSTokIdent && toks[i-1].Text == "catch" && !isMemberProp(toks, i-1) {
+				for _, id := range spec.ExtractBindingIdents(toks[i+1 : closeParen]) {
+					out[id] = true
 				}
-				if j < len(toks) && toks[j].kind == tokIdent {
-					out = append(out, toks[j].text)
-				}
+				continue
 			}
-		case "class":
-			if includeLexical && atTop && i+1 < len(toks) && toks[i+1].kind == tokIdent {
-				out = append(out, toks[i+1].text)
+			if isParamListParen(toks, braces, i, closeParen) {
+				for _, id := range spec.ExtractBindingIdents(toks[i+1 : closeParen]) {
+					out[id] = true
+				}
 			}
 		}
 	}
-	return out
 }
 
-func isFunctionBodyBrace(toks []jsToken, braceIdx int) bool {
-	if braceIdx == 0 {
-		return false
-	}
-	prev := toks[braceIdx-1]
-	if prev.kind == tokPunct && prev.text == "=>" {
+func canStartBindingPattern(t spec.JSToken) bool {
+	if t.Kind == spec.JSTokIdent && !spec.IsJSKeyword(t.Text) {
 		return true
 	}
-	if prev.kind != tokPunct || prev.text != ")" {
+	return t.Kind == spec.JSTokPunct && (t.Text == "{" || t.Text == "[")
+}
+
+// isParamListParen reports whether toks[openParen:closeParen+1] is the
+// parameter list of an arrow function, function declaration/expression, or
+// object/class method/setter/constructor.
+func isParamListParen(toks []spec.JSToken, braces []spec.BraceKind, openParen, closeParen int) bool {
+	k := closeParen + 1
+	if k >= len(toks) {
 		return false
 	}
-	// Walk back to matching '('.
+	if toks[k].Kind == spec.JSTokPunct {
+		if toks[k].Text == "=>" {
+			return true
+		}
+		if toks[k].Text == "{" && braces[k] == spec.BraceFunction {
+			return true
+		}
+		// Optional TS return type annotation `(...) : ReturnType =>` or `{`
+		if toks[k].Text == ":" && !hasUnmatchedTernaryBefore(toks, openParen) {
+			depth := 0
+			angleDepth := 0
+			for j := k + 1; j < len(toks); j++ {
+				tj := toks[j]
+				if tj.Kind != spec.JSTokPunct {
+					continue
+				}
+				switch tj.Text {
+				case "(", "[", "${":
+					depth++
+				case ")", "]":
+					if depth == 0 {
+						return false
+					}
+					depth--
+				case "{":
+					if depth == 0 && angleDepth == 0 && braces[j] == spec.BraceFunction {
+						return true
+					}
+					depth++
+				case "}":
+					if depth == 0 {
+						return false
+					}
+					depth--
+				case "<":
+					if depth == 0 {
+						angleDepth++
+					}
+				case ">":
+					if depth == 0 && angleDepth > 0 {
+						angleDepth--
+					}
+				case ">>":
+					if depth == 0 && angleDepth > 0 {
+						angleDepth = max(0, angleDepth-2)
+					}
+				case ">>>":
+					if depth == 0 && angleDepth > 0 {
+						angleDepth = max(0, angleDepth-3)
+					}
+				case "=>":
+					if depth == 0 && angleDepth == 0 {
+						return true
+					}
+				case ";", "=", ",":
+					if depth == 0 && angleDepth == 0 {
+						return false
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
+func hasUnmatchedTernaryBefore(toks []spec.JSToken, openParen int) bool {
 	depth := 0
-	openIdx := -1
-	for k := braceIdx - 1; k >= 0; k-- {
-		if toks[k].kind == tokPunct {
-			if toks[k].text == ")" {
-				depth++
-			} else if toks[k].text == "(" {
-				depth--
-				if depth == 0 {
-					openIdx = k
-					break
+	ternaryDepth := 0
+	for k := openParen - 1; k >= 0; k-- {
+		t := toks[k]
+		if t.Kind != spec.JSTokPunct {
+			continue
+		}
+		switch t.Text {
+		case ")", "]", "}":
+			depth++
+		case "(", "[", "{", "${":
+			if depth == 0 {
+				return false
+			}
+			depth--
+		case ":":
+			if depth == 0 {
+				ternaryDepth++
+			}
+		case "?":
+			if depth == 0 {
+				if ternaryDepth == 0 {
+					return true
 				}
+				ternaryDepth--
+			}
+		case ";", ",", "=", "=>":
+			if depth == 0 {
+				return false
 			}
 		}
 	}
-	if openIdx <= 0 {
-		return false
-	}
-	head := toks[openIdx-1]
-	if head.kind != tokIdent {
-		return false
-	}
-	switch head.text {
-	case "if", "for", "while", "switch", "catch", "with":
-		return false
-	default:
-		return true
-	}
+	return false
 }
 
-// collectVarDeclNames extracts bound identifiers from a const/let/var
-// declarator list starting at startIdx, skipping initializer expressions.
-func collectVarDeclNames(toks []jsToken, startIdx int) []string {
+// collectDeclaratorIdents extracts bound identifiers from a const/let/var
+// declarator list starting at startIdx, skipping type annotations and
+// initializer expressions without mutating the caller's scan position.
+func collectDeclaratorIdents(toks []spec.JSToken, startIdx int) []string {
 	var out []string
 	i := startIdx
 	for i < len(toks) {
-		// Read one binding pattern (identifier, {...}, or [...])
 		patStart := i
 		depth := 0
 		for i < len(toks) {
 			t := toks[i]
-			if t.kind == tokPunct {
-				switch t.text {
+			if t.Kind == spec.JSTokPunct {
+				switch t.Text {
 				case "(", "[", "{", "${":
 					depth++
 				case ")":
@@ -1338,6 +1670,8 @@ func collectVarDeclNames(toks []jsToken, startIdx int) []string {
 				case "]", "}":
 					if depth > 0 {
 						depth--
+					} else {
+						goto patDone
 					}
 				case "=", ",", ";", ":":
 					if depth == 0 {
@@ -1345,38 +1679,56 @@ func collectVarDeclNames(toks []jsToken, startIdx int) []string {
 					}
 				}
 			} else if depth == 0 {
-				if t.kind == tokIdent && (t.text == "in" || t.text == "of") {
+				if t.Kind == spec.JSTokIdent && (t.Text == "in" || t.Text == "of") {
 					goto patDone
 				}
-				if i > patStart && t.newlineBefore {
+				if i > patStart && t.NewlineBefore {
 					goto patDone
 				}
 			}
 			i++
 		}
 	patDone:
-		out = append(out, bindingIdents(toks[patStart:i])...)
+		out = append(out, spec.ExtractBindingIdents(toks[patStart:i])...)
 
-		// Skip optional TypeScript type annotation `: Type`
-		if i < len(toks) && toks[i].kind == tokPunct && toks[i].text == ":" {
+		// Skip optional TS type annotation `: Type`.
+		if i < len(toks) && toks[i].Kind == spec.JSTokPunct && toks[i].Text == ":" {
 			i++
 			depth = 0
+			angleDepth := 0
 			for i < len(toks) {
 				t := toks[i]
-				if t.kind == tokPunct {
-					switch t.text {
-					case "(", "[", "{", "${", "<":
+				if t.Kind == spec.JSTokPunct {
+					switch t.Text {
+					case "(", "[", "{", "${":
 						depth++
-					case ")", "]", "}", ">":
-						if depth > 0 {
-							depth--
-						}
-					case "=", ",", ";":
+					case ")", "]", "}":
 						if depth == 0 {
 							goto typeDone
 						}
+						depth--
+					case "<":
+						if depth == 0 {
+							angleDepth++
+						}
+					case ">":
+						if depth == 0 && angleDepth > 0 {
+							angleDepth--
+						}
+					case ">>":
+						if depth == 0 && angleDepth > 0 {
+							angleDepth = max(0, angleDepth-2)
+						}
+					case ">>>":
+						if depth == 0 && angleDepth > 0 {
+							angleDepth = max(0, angleDepth-3)
+						}
+					case "=", ",", ";":
+						if depth == 0 && angleDepth == 0 {
+							goto typeDone
+						}
 					}
-				} else if depth == 0 && t.newlineBefore {
+				} else if depth == 0 && angleDepth == 0 && t.NewlineBefore && i > 0 && !spec.ContinuesExpr(toks[i-1], t) {
 					goto typeDone
 				}
 				i++
@@ -1384,27 +1736,28 @@ func collectVarDeclNames(toks []jsToken, startIdx int) []string {
 		}
 	typeDone:
 
-		// Skip optional initializer `= expr`
-		if i < len(toks) && toks[i].kind == tokPunct && toks[i].text == "=" {
+		// Skip optional initializer `= expr`.
+		if i < len(toks) && toks[i].Kind == spec.JSTokPunct && toks[i].Text == "=" {
 			i++
 			depth = 0
 			for i < len(toks) {
 				t := toks[i]
-				if t.kind == tokPunct {
-					switch t.text {
+				if t.Kind == spec.JSTokPunct {
+					switch t.Text {
 					case "(", "[", "{", "${":
 						depth++
 					case ")", "]", "}":
-						if depth > 0 {
-							depth--
+						if depth == 0 {
+							goto initDone
 						}
+						depth--
 					case ",", ";":
 						if depth == 0 {
 							goto initDone
 						}
 					}
 				}
-				if depth == 0 && i > 0 && t.newlineBefore && !continuesExpr(toks[i-1], t) {
+				if depth == 0 && i > 0 && t.NewlineBefore && !spec.ContinuesExpr(toks[i-1], t) {
 					goto initDone
 				}
 				i++
@@ -1412,7 +1765,7 @@ func collectVarDeclNames(toks []jsToken, startIdx int) []string {
 		}
 	initDone:
 
-		if i < len(toks) && toks[i].kind == tokPunct && toks[i].text == "," {
+		if i < len(toks) && toks[i].Kind == spec.JSTokPunct && toks[i].Text == "," {
 			i++
 			continue
 		}
@@ -1421,52 +1774,73 @@ func collectVarDeclNames(toks []jsToken, startIdx int) []string {
 	return out
 }
 
-func bindingIdents(toks []jsToken) []string {
-	var out []string
-	defaultDepth := 0
-	inDefault := false
-	for i := 0; i < len(toks); i++ {
-		t := toks[i]
-		if inDefault {
-			if t.kind == tokPunct {
-				switch t.text {
-				case "(", "[", "{", "${":
-					defaultDepth++
-				case ")", "]", "}":
-					if defaultDepth == 0 {
-						inDefault = false
-					} else {
-						defaultDepth--
-					}
-				case ",":
-					if defaultDepth == 0 {
-						inDefault = false
-					}
-				}
+func matchBalanced(toks []spec.JSToken, openIdx int, openStr, closeStr string) int {
+	depth := 0
+	for k := openIdx; k < len(toks); k++ {
+		if toks[k].Kind != spec.JSTokPunct {
+			continue
+		}
+		if toks[k].Text == openStr || (openStr == "{" && toks[k].Text == "${") {
+			depth++
+		} else if toks[k].Text == closeStr {
+			depth--
+			if depth == 0 {
+				return k
 			}
-			continue
-		}
-		if t.kind == tokPunct && t.text == "=" {
-			inDefault = true
-			defaultDepth = 0
-			continue
-		}
-		if t.kind != tokIdent {
-			continue
-		}
-		// Skip object destructuring property keys (`{ prop: local }`).
-		if i+1 < len(toks) && toks[i+1].kind == tokPunct && toks[i+1].text == ":" {
-			continue
-		}
-		if !jsReserved[t.text] {
-			out = append(out, t.text)
 		}
 	}
-	return out
+	return -1
+}
+
+// hasDisqualifyingGlobalThisUse reports whether ANY code region references
+// globalThis without a plain `.ident` property access (for example
+// `globalThis[k]`, `globalThis?.[k]`, `globalThis?.x`, `const g = globalThis`,
+// `Object.keys(globalThis)`). When true, all globalThis.<id> rewrites must be
+// disqualified to preserve dynamic/aliased globalThis semantics.
+func hasDisqualifyingGlobalThisUse(regions []codeRegion) bool {
+	for _, r := range regions {
+		toks := r.tokens
+		var braceStack []spec.BraceKind
+		for i, t := range toks {
+			if t.Kind == spec.JSTokPunct {
+				switch t.Text {
+				case "{", "${":
+					braceStack = append(braceStack, r.braces[i])
+				case "}":
+					if len(braceStack) > 0 {
+						braceStack = braceStack[:len(braceStack)-1]
+					}
+				}
+				continue
+			}
+			if t.Kind != spec.JSTokIdent || t.Text != "globalThis" {
+				continue
+			}
+			if isMemberProp(toks, i) {
+				continue
+			}
+			// Ignore object literal property keys (`{ globalThis: 1 }`) and method names (`{ globalThis() {} }`).
+			if len(braceStack) > 0 && (braceStack[len(braceStack)-1] == spec.BraceObject || braceStack[len(braceStack)-1] == spec.BraceClass) &&
+				i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && (toks[i+1].Text == ":" || toks[i+1].Text == "(") {
+				continue
+			}
+			// Only `globalThis.<ident>` is a candidate for automatic migration;
+			// anything else (brackets, optional chaining, bare aliasing) disqualifies all.
+			if !(i+2 < len(toks) &&
+				toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "." &&
+				toks[i+2].Kind == spec.JSTokIdent) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[string]*globalCandidate {
 	candidates := map[string]*globalCandidate{}
+	if hasDisqualifyingGlobalThisUse(regions) {
+		return candidates
+	}
 
 	for rIdx, r := range regions {
 		toks := r.tokens
@@ -1477,16 +1851,16 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 		for i := 0; i < len(toks); i++ {
 			t := toks[i]
 
-			if t.kind == tokIdent && t.text == "globalThis" &&
-				(i == 0 || (toks[i-1].text != "." && toks[i-1].text != "?.")) &&
+			if t.Kind == spec.JSTokIdent && t.Text == "globalThis" &&
+				!isMemberProp(toks, i) &&
 				i+2 < len(toks) &&
-				toks[i+1].kind == tokPunct && toks[i+1].text == "." &&
-				toks[i+2].kind == tokIdent {
+				toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "." &&
+				toks[i+2].Kind == spec.JSTokIdent {
 
-				id := toks[i+2].text
+				id := toks[i+2].Text
 				cand, exists := candidates[id]
 
-				isDelete := i > 0 && toks[i-1].kind == tokIdent && toks[i-1].text == "delete"
+				isDelete := i > 0 && toks[i-1].Kind == spec.JSTokIdent && toks[i-1].Text == "delete"
 				if !exists {
 					cand = &globalCandidate{name: id, firstReg: rIdx, firstTok: i}
 					candidates[id] = cand
@@ -1496,9 +1870,10 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 						r.tmplDepth == 0 &&
 						atTop &&
 						!forbidden[id] &&
-						jsIdentRe.MatchString(id) &&
+						spec.IsJSIdent(id) &&
+						!spec.IsJSReserved(id) &&
 						isStatementStart(toks, i, lastParenWasControl) &&
-						i+3 < len(toks) && toks[i+3].kind == tokPunct && toks[i+3].text == "=" &&
+						i+3 < len(toks) && toks[i+3].Kind == spec.JSTokPunct && toks[i+3].Text == "=" &&
 						i+4 < len(toks) &&
 						assignRHSClean(toks, i+3, id)
 					if !qualifies {
@@ -1515,10 +1890,10 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 
 			// Update depth state after inspecting token i.
 			lastParenWasControl = false
-			if t.kind == tokPunct {
-				switch t.text {
+			if t.Kind == spec.JSTokPunct {
+				switch t.Text {
 				case "(":
-					parenIsControl = append(parenIsControl, isControlParen(toks, i))
+					parenIsControl = append(parenIsControl, spec.IsControlParen(toks, i))
 					parenDepth++
 				case ")":
 					if parenDepth > 0 {
@@ -1545,31 +1920,56 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 		}
 	}
 
-	// Second pass: if any non-disqualified candidate is reassigned as a bare
-	// identifier anywhere in scripts/expressions (e.g. `count += 1` or `count++`),
-	// promote its declaration from `const` to `let`.
+	// Second pass: check bare identifier uses of each active candidate:
+	//  1. If referenced before its first assignment (TDZ risk), disqualify.
+	//  2. If reassigned anywhere as a bare identifier (e.g. `count += 1` or
+	//     `count++`), promote its declaration from `const` to `let`.
 	hasActive := false
 	for _, c := range candidates {
-		if !c.disqualified && !c.reassigned {
+		if !c.disqualified {
 			hasActive = true
 			break
 		}
 	}
 	if hasActive {
-		for _, r := range regions {
+		for rIdx, r := range regions {
 			toks := r.tokens
+			var braceStack []spec.BraceKind
 			for i, t := range toks {
-				if t.kind != tokIdent {
+				if t.Kind == spec.JSTokPunct {
+					switch t.Text {
+					case "{", "${":
+						braceStack = append(braceStack, r.braces[i])
+					case "}":
+						if len(braceStack) > 0 {
+							braceStack = braceStack[:len(braceStack)-1]
+						}
+					}
 					continue
 				}
-				cand := candidates[t.text]
-				if cand == nil || cand.disqualified || cand.reassigned {
+				if t.Kind != spec.JSTokIdent {
 					continue
 				}
-				if i > 0 && toks[i-1].kind == tokPunct && (toks[i-1].text == "." || toks[i-1].text == "?.") {
+				cand := candidates[t.Text]
+				if cand == nil || cand.disqualified {
 					continue
 				}
-				if isReassignedTarget(toks, i, i) {
+				if isMemberProp(toks, i) {
+					continue
+				}
+				// Skip object literal property keys (`{ x: 1 }`), labels, and method names.
+				if i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == ":" {
+					continue
+				}
+				if len(braceStack) > 0 && (braceStack[len(braceStack)-1] == spec.BraceObject || braceStack[len(braceStack)-1] == spec.BraceClass) &&
+					i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "(" {
+					continue
+				}
+				if rIdx < cand.firstReg || (rIdx == cand.firstReg && i < cand.firstTok) {
+					cand.disqualified = true
+					continue
+				}
+				if !cand.reassigned && isReassignedTarget(toks, i, i) {
 					cand.reassigned = true
 				}
 			}
@@ -1579,60 +1979,33 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 	return candidates
 }
 
-func isControlParen(toks []jsToken, openIdx int) bool {
-	if openIdx == 0 {
-		return false
-	}
-	prev := toks[openIdx-1]
-	if prev.kind != tokIdent {
-		return false
-	}
-	switch prev.text {
-	case "if", "for", "while", "with":
-		return true
-	case "await":
-		// `for await (...)`
-		return openIdx >= 2 && toks[openIdx-2].kind == tokIdent && toks[openIdx-2].text == "for"
-	default:
-		return false
-	}
-}
-
-var nonStmtStartKeywords = map[string]bool{
-	"else": true, "do": true, "return": true, "throw": true, "yield": true,
-	"await": true, "typeof": true, "void": true, "delete": true, "new": true,
-	"in": true, "of": true, "instanceof": true, "case": true, "const": true,
-	"let": true, "var": true, "export": true, "import": true, "extends": true,
-	"default": true,
-}
-
-func isStatementStart(toks []jsToken, i int, lastParenWasControl bool) bool {
+func isStatementStart(toks []spec.JSToken, i int, lastParenWasControl bool) bool {
 	if i == 0 {
 		return true
 	}
 	prev := toks[i-1]
-	switch prev.kind {
-	case tokPunct:
-		switch prev.text {
+	switch prev.Kind {
+	case spec.JSTokPunct:
+		switch prev.Text {
 		case ";", "}":
 			return true
 		case ")":
 			if lastParenWasControl {
 				return false
 			}
-			return toks[i].newlineBefore
+			return toks[i].NewlineBefore
 		case "]", "++", "--":
-			return toks[i].newlineBefore
+			return toks[i].NewlineBefore
 		default:
 			return false
 		}
-	case tokLiteral:
-		return toks[i].newlineBefore
-	case tokIdent:
-		if !toks[i].newlineBefore {
+	case spec.JSTokLiteral:
+		return toks[i].NewlineBefore
+	case spec.JSTokIdent:
+		if !toks[i].NewlineBefore {
 			return false
 		}
-		return !nonStmtStartKeywords[prev.text]
+		return !nonStmtStartKeywords[prev.Text]
 	default:
 		return false
 	}
@@ -1642,34 +2015,34 @@ func isStatementStart(toks []jsToken, i int, lastParenWasControl bool) bool {
 // top-level comma expression and does not self-reference `globalThis.<id>` or
 // bare `<id>` (which would trigger a TDZ ReferenceError after rewriting to
 // `const`/`let <id> = ...`).
-func assignRHSClean(toks []jsToken, eqIdx int, id string) bool {
+func assignRHSClean(toks []spec.JSToken, eqIdx int, id string) bool {
 	depth := 0
 	for k := eqIdx + 1; k < len(toks); k++ {
 		t := toks[k]
 		if depth == 0 {
-			if t.kind == tokPunct && t.text == ";" {
+			if t.Kind == spec.JSTokPunct && t.Text == ";" {
 				return true
 			}
-			if t.kind == tokPunct && t.text == "," {
+			if t.Kind == spec.JSTokPunct && t.Text == "," {
 				return false
 			}
-			if k > eqIdx+1 && t.newlineBefore && !continuesExpr(toks[k-1], t) {
+			if k > eqIdx+1 && t.NewlineBefore && !spec.ContinuesExpr(toks[k-1], t) {
 				return true
 			}
 		}
-		if t.kind == tokIdent && t.text == "globalThis" &&
-			(k == 0 || (toks[k-1].text != "." && toks[k-1].text != "?.")) &&
-			k+2 < len(toks) && toks[k+1].kind == tokPunct && toks[k+1].text == "." &&
-			toks[k+2].kind == tokIdent && toks[k+2].text == id {
+		if t.Kind == spec.JSTokIdent && t.Text == "globalThis" &&
+			!isMemberProp(toks, k) &&
+			k+2 < len(toks) && toks[k+1].Kind == spec.JSTokPunct && toks[k+1].Text == "." &&
+			toks[k+2].Kind == spec.JSTokIdent && toks[k+2].Text == id {
 			return false
 		}
-		if t.kind == tokIdent && t.text == id &&
-			(k == 0 || (toks[k-1].text != "." && toks[k-1].text != "?.")) &&
-			!(k+1 < len(toks) && toks[k+1].kind == tokPunct && toks[k+1].text == ":") {
+		if t.Kind == spec.JSTokIdent && t.Text == id &&
+			!isMemberProp(toks, k) &&
+			!(k+1 < len(toks) && toks[k+1].Kind == spec.JSTokPunct && toks[k+1].Text == ":") {
 			return false
 		}
-		if t.kind == tokPunct {
-			switch t.text {
+		if t.Kind == spec.JSTokPunct {
+			switch t.Text {
 			case "(", "[", "{", "${":
 				depth++
 			case ")", "]", "}":
@@ -1682,65 +2055,45 @@ func assignRHSClean(toks []jsToken, eqIdx int, id string) bool {
 	return true
 }
 
-func continuesExpr(prev, curr jsToken) bool {
-	if prev.kind == tokPunct {
-		switch prev.text {
-		case ";", ")", "]", "}", "++", "--":
-		default:
+func isReassignedTarget(toks []spec.JSToken, startIdx, endIdx int) bool {
+	for startIdx > 0 && endIdx+1 < len(toks) &&
+		toks[startIdx-1].Kind == spec.JSTokPunct && toks[startIdx-1].Text == "(" &&
+		toks[endIdx+1].Kind == spec.JSTokPunct && toks[endIdx+1].Text == ")" {
+		startIdx--
+		endIdx++
+	}
+	if startIdx > 0 && toks[startIdx-1].Kind == spec.JSTokPunct && (toks[startIdx-1].Text == "++" || toks[startIdx-1].Text == "--") {
+		return true
+	}
+	if endIdx+1 < len(toks) && toks[endIdx+1].Kind == spec.JSTokPunct {
+		next := toks[endIdx+1].Text
+		if spec.IsAssignOp(next) || next == "++" || next == "--" {
 			return true
 		}
 	}
-	if prev.kind == tokIdent && nonStmtStartKeywords[prev.text] {
+	if startIdx > 0 && toks[startIdx-1].Kind == spec.JSTokPunct && toks[startIdx-1].Text == "(" &&
+		spec.IsControlParen(toks, startIdx-1) &&
+		endIdx+1 < len(toks) && toks[endIdx+1].Kind == spec.JSTokIdent &&
+		(toks[endIdx+1].Text == "in" || toks[endIdx+1].Text == "of") {
 		return true
-	}
-	if curr.kind == tokPunct {
-		switch curr.text {
-		case ".", "?.", "+", "-", "*", "/", "%", "**", "&&", "||", "??", "?", ":", "(", "[", "=", "==", "===", "!=", "!==", "<", ">", "<=", ">=", "&", "|", "^", "<<", ">>", ">>>", ",":
-			return true
-		}
-	}
-	if curr.kind == tokIdent && (curr.text == "in" || curr.text == "instanceof") {
-		return true
-	}
-	return false
-}
-
-func isAssignOp(s string) bool {
-	switch s {
-	case "=", "+=", "-=", "*=", "/=", "%=", "**=", "<<=", ">>=", ">>>=", "&=", "^=", "|=", "&&=", "||=", "??=":
-		return true
-	default:
-		return false
-	}
-}
-
-func isReassignedTarget(toks []jsToken, startIdx, endIdx int) bool {
-	if startIdx > 0 && toks[startIdx-1].kind == tokPunct && (toks[startIdx-1].text == "++" || toks[startIdx-1].text == "--") {
-		return true
-	}
-	if endIdx+1 < len(toks) && toks[endIdx+1].kind == tokPunct {
-		next := toks[endIdx+1].text
-		if isAssignOp(next) || next == "++" || next == "--" {
-			return true
-		}
 	}
 	return isInDestructuringAssign(toks, startIdx, endIdx)
 }
 
-func isInDestructuringAssign(toks []jsToken, startIdx, endIdx int) bool {
+func isInDestructuringAssign(toks []spec.JSToken, startIdx, endIdx int) bool {
 	// Walk backward to find an unclosed '[' or '{' enclosing startIdx.
 	depth := 0
 	openIdx := -1
 	for k := startIdx - 1; k >= 0; k-- {
-		if toks[k].kind != tokPunct {
+		if toks[k].Kind != spec.JSTokPunct {
 			continue
 		}
-		switch toks[k].text {
+		switch toks[k].Text {
 		case "]", "}", ")":
 			depth++
 		case "[", "{", "(", "${":
 			if depth == 0 {
-				if toks[k].text == "[" || toks[k].text == "{" {
+				if toks[k].Text == "[" || toks[k].Text == "{" {
 					openIdx = k
 				}
 				goto foundOpen
@@ -1755,10 +2108,10 @@ foundOpen:
 	// Walk forward from openIdx to its matching closing bracket/brace.
 	depth = 0
 	for k := openIdx; k < len(toks); k++ {
-		if toks[k].kind != tokPunct {
+		if toks[k].Kind != spec.JSTokPunct {
 			continue
 		}
-		switch toks[k].text {
+		switch toks[k].Text {
 		case "[", "{", "(", "${":
 			depth++
 		case "]", "}", ")":
@@ -1768,317 +2121,361 @@ foundOpen:
 					return false
 				}
 				next := k + 1
-				if next < len(toks) && toks[next].kind == tokPunct && toks[next].text == ")" {
+				if next < len(toks) && toks[next].Kind == spec.JSTokPunct && toks[next].Text == ")" {
 					next++
 				}
-				return next < len(toks) && toks[next].kind == tokPunct && toks[next].text == "="
+				return next < len(toks) && toks[next].Kind == spec.JSTokPunct && toks[next].Text == "="
 			}
 		}
 	}
 	return false
 }
 
-// --- Pure Go JavaScript lexer ---
+// --- Provable mako.agents(...) chain analysis for .allowTemplate ---
 
-type jsTokKind int
+type catalogValKind int
 
 const (
-	tokIdent jsTokKind = iota
-	tokPunct
-	tokLiteral
+	catNone catalogValKind = iota
+	catCatalog
+	catAgentList
+	catAgentEntry
+	catProfileList
+	catProfileEntry
 )
 
-type jsToken struct {
-	kind          jsTokKind
-	start, end    int
-	text          string
-	newlineBefore bool
-}
-
-func lexJS(src string) []jsToken {
-	var tokens []jsToken
-	var tmplBraces []int
-	newline := false
-
-	for i := 0; i < len(src); {
-		c := src[i]
-		switch c {
-		case ' ', '\t', '\r', '\v', '\f':
-			i++
-			continue
-		case '\n':
-			newline = true
-			i++
-			continue
-		}
-
-		// Line comment `//...`
-		if c == '/' && i+1 < len(src) && src[i+1] == '/' {
-			i += 2
-			for i < len(src) && src[i] != '\n' {
-				i++
-			}
-			continue
-		}
-
-		// Block comment `/*...*/`
-		if c == '/' && i+1 < len(src) && src[i+1] == '*' {
-			i += 2
-			for i < len(src) {
-				if src[i] == '\n' {
-					newline = true
-				}
-				if src[i] == '*' && i+1 < len(src) && src[i+1] == '/' {
-					i += 2
-					break
-				}
-				i++
-			}
-			continue
-		}
-
-		// String literal `'...'` or `"..."`
-		if c == '\'' || c == '"' {
-			start := i
-			quote := c
-			i++
-			for i < len(src) {
-				if src[i] == '\\' {
-					if i+1 < len(src) && src[i+1] == '\n' {
-						newline = true
-					}
-					i += 2
-					if i > len(src) {
-						i = len(src)
-					}
-					continue
-				}
-				if src[i] == quote {
-					i++
-					break
-				}
-				if src[i] == '\n' {
-					break
-				}
-				i++
-			}
-			tokens = append(tokens, jsToken{kind: tokLiteral, start: start, end: i, text: src[start:i], newlineBefore: newline})
-			newline = false
-			continue
-		}
-
-		// Template literal `` `...` ``
-		if c == '`' {
-			start := i
-			i++
-			openedExpr := false
-			for i < len(src) {
-				if src[i] == '\\' {
-					i += 2
-					if i > len(src) {
-						i = len(src)
-					}
-					continue
-				}
-				if src[i] == '`' {
-					i++
-					break
-				}
-				if src[i] == '$' && i+1 < len(src) && src[i+1] == '{' {
-					openedExpr = true
-					break
-				}
-				i++
-			}
-			tokens = append(tokens, jsToken{kind: tokLiteral, start: start, end: i, text: src[start:i], newlineBefore: newline})
-			newline = false
-			if openedExpr {
-				tokens = append(tokens, jsToken{kind: tokPunct, start: i, end: i + 2, text: "${"})
-				tmplBraces = append(tmplBraces, 0)
-				i += 2
-			}
-			continue
-		}
-
-		// Template expression brace tracking
-		if c == '{' && len(tmplBraces) > 0 {
-			tmplBraces[len(tmplBraces)-1]++
-			tokens = append(tokens, jsToken{kind: tokPunct, start: i, end: i + 1, text: "{", newlineBefore: newline})
-			newline = false
-			i++
-			continue
-		}
-		if c == '}' && len(tmplBraces) > 0 {
-			if tmplBraces[len(tmplBraces)-1] == 0 {
-				tmplBraces = tmplBraces[:len(tmplBraces)-1]
-				tokens = append(tokens, jsToken{kind: tokPunct, start: i, end: i + 1, text: "}", newlineBefore: newline})
-				newline = false
-				i++
-				// Scan continuation of the enclosing template literal.
-				contStart := i
-				openedExpr := false
-				for i < len(src) {
-					if src[i] == '\\' {
-						i += 2
-						if i > len(src) {
-							i = len(src)
-						}
-						continue
-					}
-					if src[i] == '`' {
-						i++
-						break
-					}
-					if src[i] == '$' && i+1 < len(src) && src[i+1] == '{' {
-						openedExpr = true
-						break
-					}
-					i++
-				}
-				tokens = append(tokens, jsToken{kind: tokLiteral, start: contStart, end: i, text: src[contStart:i]})
-				if openedExpr {
-					tokens = append(tokens, jsToken{kind: tokPunct, start: i, end: i + 2, text: "${"})
-					tmplBraces = append(tmplBraces, 0)
-					i += 2
-				}
-				continue
-			}
-			tmplBraces[len(tmplBraces)-1]--
-			tokens = append(tokens, jsToken{kind: tokPunct, start: i, end: i + 1, text: "}", newlineBefore: newline})
-			newline = false
-			i++
-			continue
-		}
-
-		// Regex literal vs division `/`
-		if c == '/' && canStartRegex(tokens) {
-			if end, ok := scanRegexLiteral(src, i); ok {
-				tokens = append(tokens, jsToken{kind: tokLiteral, start: i, end: end, text: src[i:end], newlineBefore: newline})
-				newline = false
-				i = end
-				continue
-			}
-		}
-
-		// Numeric literal
-		if isASCIIDigit(c) || (c == '.' && i+1 < len(src) && isASCIIDigit(src[i+1])) {
-			start := i
-			i++
-			for i < len(src) {
-				ch := src[i]
-				if isASCIIDigit(ch) || isASCIILetter(ch) || ch == '_' || ch == '.' {
-					if (ch == 'e' || ch == 'E') && i+1 < len(src) && (src[i+1] == '+' || src[i+1] == '-') {
-						i += 2
-						continue
-					}
-					i++
-					continue
-				}
-				break
-			}
-			tokens = append(tokens, jsToken{kind: tokLiteral, start: start, end: i, text: src[start:i], newlineBefore: newline})
-			newline = false
-			continue
-		}
-
-		// Identifier or keyword
-		if isJSIdentStart(c) {
-			start := i
-			i++
-			for i < len(src) && isJSIdentPart(src[i]) {
-				i++
-			}
-			tokens = append(tokens, jsToken{kind: tokIdent, start: start, end: i, text: src[start:i], newlineBefore: newline})
-			newline = false
-			continue
-		}
-
-		// Punctuator / operator (longest match)
-		start := i
-		plen := matchPunctLen(src[i:])
-		i += plen
-		tokens = append(tokens, jsToken{kind: tokPunct, start: start, end: i, text: src[start:i], newlineBefore: newline})
-		newline = false
+// findSafeAllowTemplateIndices returns the set of token indices for
+// `.allowTemplate` / `?.allowTemplate` property accesses that are unequivocally
+// chained on an unshadowed `mako.agents(...)` call expression (including direct
+// array indexing and callback parameters of array methods on `.agents` or
+// `.profiles`).
+func findSafeAllowTemplateIndices(toks []spec.JSToken, braces []spec.BraceKind, makoShadowed bool) map[int]bool {
+	if makoShadowed {
+		return nil
 	}
-	return tokens
-}
-
-var regexAfterKeywords = map[string]bool{
-	"return": true, "throw": true, "case": true, "delete": true, "void": true,
-	"typeof": true, "in": true, "instanceof": true, "new": true, "of": true,
-	"yield": true, "await": true, "do": true, "else": true,
-}
-
-func canStartRegex(tokens []jsToken) bool {
-	if len(tokens) == 0 {
-		return true
+	var safe map[int]bool
+	mark := func(idx int) {
+		if safe == nil {
+			safe = map[int]bool{}
+		}
+		safe[idx] = true
 	}
-	prev := tokens[len(tokens)-1]
-	switch prev.kind {
-	case tokPunct:
-		return prev.text != ")" && prev.text != "]" && prev.text != "++" && prev.text != "--"
-	case tokIdent:
-		return regexAfterKeywords[prev.text]
-	default:
-		return false
+
+	for i := 0; i+3 < len(toks); i++ {
+		if toks[i].Kind != spec.JSTokIdent || toks[i].Text != "mako" || isMemberProp(toks, i) {
+			continue
+		}
+		if toks[i+1].Kind != spec.JSTokPunct || toks[i+1].Text != "." {
+			continue
+		}
+		if toks[i+2].Kind != spec.JSTokIdent || toks[i+2].Text != "agents" {
+			continue
+		}
+		if toks[i+3].Kind != spec.JSTokPunct || toks[i+3].Text != "(" {
+			continue
+		}
+		callEnd := matchBalanced(toks, i+3, "(", ")")
+		if callEnd < 0 {
+			continue
+		}
+		exprStart, exprEnd := expandAwaitAndParens(toks, i, callEnd)
+		_ = exprStart
+		walkCatalogChain(toks, braces, exprEnd+1, catCatalog, mark)
+	}
+	return safe
+}
+
+func expandAwaitAndParens(toks []spec.JSToken, start, end int) (int, int) {
+	for {
+		if start > 0 && toks[start-1].Kind == spec.JSTokIdent && toks[start-1].Text == "await" && !isMemberProp(toks, start-1) {
+			start--
+			continue
+		}
+		if start > 0 && toks[start-1].Kind == spec.JSTokPunct && toks[start-1].Text == "(" &&
+			end+1 < len(toks) && toks[end+1].Kind == spec.JSTokPunct && toks[end+1].Text == ")" {
+			start--
+			end++
+			continue
+		}
+		return start, end
 	}
 }
 
-func scanRegexLiteral(src string, start int) (int, bool) {
-	i := start + 1
-	inClass := false
-	for i < len(src) {
-		c := src[i]
-		if c == '\n' || c == '\r' {
-			return 0, false
-		}
-		if c == '\\' {
-			if i+1 >= len(src) || src[i+1] == '\n' || src[i+1] == '\r' {
-				return 0, false
+func walkCatalogChain(toks []spec.JSToken, braces []spec.BraceKind, pos int, kind catalogValKind, mark func(int)) {
+	for pos < len(toks) && kind != catNone {
+		t := toks[pos]
+		if t.Kind == spec.JSTokPunct && t.Text == "[" {
+			closeBr := matchBalanced(toks, pos, "[", "]")
+			if closeBr < 0 {
+				return
 			}
-			i += 2
+			switch kind {
+			case catAgentList:
+				kind = catAgentEntry
+			case catProfileList:
+				kind = catProfileEntry
+			default:
+				return
+			}
+			pos = closeBr + 1
 			continue
 		}
-		if c == '[' {
-			inClass = true
-		} else if c == ']' {
-			inClass = false
-		} else if c == '/' && !inClass {
-			i++
-			for i < len(src) && isASCIILetter(src[i]) {
-				i++
-			}
-			return i, true
+
+		if !isDotPunct(t) {
+			return
 		}
+		if pos+1 >= len(toks) {
+			return
+		}
+		// Optional chaining index `?.[0]`
+		if t.Text == "?." && toks[pos+1].Kind == spec.JSTokPunct && toks[pos+1].Text == "[" {
+			closeBr := matchBalanced(toks, pos+1, "[", "]")
+			if closeBr < 0 {
+				return
+			}
+			switch kind {
+			case catAgentList:
+				kind = catAgentEntry
+			case catProfileList:
+				kind = catProfileEntry
+			default:
+				return
+			}
+			pos = closeBr + 1
+			continue
+		}
+
+		if toks[pos+1].Kind != spec.JSTokIdent {
+			return
+		}
+		propIdx := pos + 1
+		prop := toks[propIdx].Text
+
+		switch kind {
+		case catCatalog:
+			if prop != "agents" {
+				return
+			}
+			kind = catAgentList
+			pos = propIdx + 1
+
+		case catAgentEntry:
+			switch prop {
+			case "allowTemplate":
+				mark(propIdx)
+				return
+			case "profiles":
+				kind = catProfileList
+				pos = propIdx + 1
+			default:
+				return
+			}
+
+		case catProfileEntry:
+			if prop == "allowTemplate" {
+				mark(propIdx)
+			}
+			return
+
+		case catAgentList, catProfileList:
+			elemKind := catAgentEntry
+			if kind == catProfileList {
+				elemKind = catProfileEntry
+			}
+			if propIdx+1 >= len(toks) || toks[propIdx+1].Kind != spec.JSTokPunct || toks[propIdx+1].Text != "(" {
+				return
+			}
+			callClose := matchBalanced(toks, propIdx+1, "(", ")")
+			if callClose < 0 {
+				return
+			}
+			switch prop {
+			case "at":
+				kind = elemKind
+				pos = callClose + 1
+			case "slice", "toReversed", "toSorted", "reverse", "sort":
+				pos = callClose + 1
+			case "filter":
+				inspectEntryCallback(toks, braces, propIdx+2, callClose, elemKind, mark)
+				pos = callClose + 1
+			case "find", "findLast":
+				inspectEntryCallback(toks, braces, propIdx+2, callClose, elemKind, mark)
+				kind = elemKind
+				pos = callClose + 1
+			case "some", "every", "findIndex", "findLastIndex", "map", "flatMap", "forEach":
+				inspectEntryCallback(toks, braces, propIdx+2, callClose, elemKind, mark)
+				return
+			default:
+				return
+			}
+		}
+	}
+}
+
+func inspectEntryCallback(toks []spec.JSToken, braces []spec.BraceKind, argStart, argEnd int, elemKind catalogValKind, mark func(int)) {
+	if argStart >= argEnd {
+		return
+	}
+	// Limit to first callback argument (up to top-level comma).
+	firstEnd := argEnd
+	depth := 0
+	for k := argStart; k < argEnd; k++ {
+		if toks[k].Kind == spec.JSTokPunct {
+			switch toks[k].Text {
+			case "(", "[", "{", "${":
+				depth++
+			case ")", "]", "}":
+				if depth > 0 {
+					depth--
+				}
+			case ",":
+				if depth == 0 {
+					firstEnd = k
+					goto gotFirstArg
+				}
+			}
+		}
+	}
+gotFirstArg:
+
+	paramName, bodyStart, bodyEnd, ok := parseCallbackParamAndBody(toks, braces, argStart, firstEnd)
+	if !ok || paramName == "" || bodyStart >= bodyEnd {
+		return
+	}
+
+	// Ensure paramName is never shadowed inside the callback body.
+	bodyToks := toks[bodyStart:bodyEnd]
+	bodyBound := map[string]bool{}
+	collectAllBoundNamesInTokens(bodyToks, spec.ClassifyBraces(bodyToks), bodyBound)
+	if bodyBound[paramName] {
+		return
+	}
+
+	for k := bodyStart; k < bodyEnd; k++ {
+		if toks[k].Kind != spec.JSTokIdent || toks[k].Text != paramName {
+			continue
+		}
+		if isMemberProp(toks, k) {
+			continue
+		}
+		if k+1 < bodyEnd && toks[k+1].Kind == spec.JSTokPunct && toks[k+1].Text == ":" {
+			continue
+		}
+		_, exprEnd := expandAwaitAndParens(toks, k, k)
+		if exprEnd >= bodyEnd {
+			exprEnd = k
+		}
+		walkCatalogChain(toks, braces, exprEnd+1, elemKind, mark)
+	}
+}
+
+func parseCallbackParamAndBody(toks []spec.JSToken, braces []spec.BraceKind, start, end int) (paramName string, bodyStart, bodyEnd int, ok bool) {
+	i := start
+	// Unwrap optional outer parens around callback expression.
+	for i < end && toks[i].Kind == spec.JSTokPunct && toks[i].Text == "(" {
+		if closeIdx := matchBalanced(toks, i, "(", ")"); closeIdx == end-1 {
+			i++
+			end--
+			continue
+		}
+		break
+	}
+	if i >= end {
+		return "", 0, 0, false
+	}
+
+	if toks[i].Kind == spec.JSTokIdent && toks[i].Text == "async" && i+1 < end {
 		i++
 	}
-	return 0, false
-}
 
-func matchPunctLen(s string) int {
-	if len(s) >= 4 && s[:4] == ">>>=" {
-		return 4
+	// 1. Single-ident arrow: `a => ...`
+	if toks[i].Kind == spec.JSTokIdent && !spec.IsJSKeyword(toks[i].Text) &&
+		i+1 < end && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "=>" {
+		return toks[i].Text, i + 2, end, true
 	}
-	if len(s) >= 3 {
-		switch s[:3] {
-		case "===", "!==", ">>>", "<<=", ">>=", "**=", "&&=", "||=", "??=", "...":
-			return 3
+
+	// 2. Parenthesized arrow: `(a, ...) => ...`
+	if toks[i].Kind == spec.JSTokPunct && toks[i].Text == "(" {
+		closeParen := matchBalanced(toks, i, "(", ")")
+		if closeParen < 0 || closeParen >= end {
+			return "", 0, 0, false
+		}
+		pName, hasParam := firstSimpleParamIdent(toks[i+1 : closeParen])
+		if !hasParam {
+			return "", 0, 0, false
+		}
+		arrowIdx := closeParen + 1
+		if arrowIdx < end && toks[arrowIdx].Kind == spec.JSTokPunct && toks[arrowIdx].Text == ":" {
+			// Skip optional return type to `=>`.
+			depth := 0
+			for arrowIdx++; arrowIdx < end; arrowIdx++ {
+				if toks[arrowIdx].Kind == spec.JSTokPunct {
+					switch toks[arrowIdx].Text {
+					case "(", "[", "{", "${", "<":
+						depth++
+					case ")", "]", "}", ">":
+						if depth > 0 {
+							depth--
+						}
+					case "=>":
+						if depth == 0 {
+							goto foundArrow
+						}
+					}
+				}
+			}
+		}
+	foundArrow:
+		if arrowIdx < end && toks[arrowIdx].Kind == spec.JSTokPunct && toks[arrowIdx].Text == "=>" {
+			return pName, arrowIdx + 1, end, true
+		}
+		return "", 0, 0, false
+	}
+
+	// 3. Function expression: `function [name](a, ...) { ... }`
+	if toks[i].Kind == spec.JSTokIdent && toks[i].Text == "function" {
+		j := i + 1
+		if j < end && toks[j].Kind == spec.JSTokIdent {
+			j++
+		}
+		if j < end && toks[j].Kind == spec.JSTokPunct && toks[j].Text == "(" {
+			closeParen := matchBalanced(toks, j, "(", ")")
+			if closeParen < 0 || closeParen >= end {
+				return "", 0, 0, false
+			}
+			pName, hasParam := firstSimpleParamIdent(toks[j+1 : closeParen])
+			if !hasParam {
+				return "", 0, 0, false
+			}
+			bodyBrace := closeParen + 1
+			for bodyBrace < end && !(toks[bodyBrace].Kind == spec.JSTokPunct && toks[bodyBrace].Text == "{" && braces[bodyBrace] == spec.BraceFunction) {
+				bodyBrace++
+			}
+			if bodyBrace < end {
+				closeBrace := matchBalanced(toks, bodyBrace, "{", "}")
+				if closeBrace > bodyBrace && closeBrace < end {
+					return pName, bodyBrace + 1, closeBrace, true
+				}
+			}
 		}
 	}
-	if len(s) >= 2 {
-		switch s[:2] {
-		case "==", "!=", "<=", ">=", "=>", "++", "--", "<<", ">>", "**", "&&", "||", "??", "?.", "+=", "-=", "*=", "/=", "%=", "&=", "^=", "|=":
-			return 2
-		}
-	}
-	return 1
+	return "", 0, 0, false
 }
 
-func isASCIILetter(c byte) bool { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') }
-func isASCIIDigit(c byte) bool  { return c >= '0' && c <= '9' }
-func isJSIdentStart(c byte) bool {
-	return isASCIILetter(c) || c == '_' || c == '$'
+func firstSimpleParamIdent(params []spec.JSToken) (string, bool) {
+	if len(params) == 0 || params[0].Kind != spec.JSTokIdent || spec.IsJSKeyword(params[0].Text) {
+		return "", false
+	}
+	if len(params) == 1 {
+		return params[0].Text, true
+	}
+	next := params[1]
+	if next.Kind == spec.JSTokPunct && (next.Text == "," || next.Text == ":" || next.Text == "?") {
+		return params[0].Text, true
+	}
+	return "", false
 }
-func isJSIdentPart(c byte) bool {
-	return isJSIdentStart(c) || isASCIIDigit(c)
+
+func isASCIILetter(c byte) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
 }

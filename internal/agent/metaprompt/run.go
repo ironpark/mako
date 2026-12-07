@@ -15,7 +15,7 @@ import (
 )
 
 // scriptTimeout bounds how long a meta prompt's JavaScript CPU execution runs.
-const scriptTimeout = 5 * time.Second
+var scriptTimeout = 5 * time.Second
 
 // scriptMemory bounds the heap a meta prompt's JavaScript has, in bytes.
 const scriptMemory = 64 << 20
@@ -122,6 +122,18 @@ func (m *MetaPrompt) HasScripts() bool {
 	return err == nil && !spec.Plain(nodes, &m.MetaPrompt)
 }
 
+// NeedsTrust reports whether a project-scoped meta prompt must pass repotrust
+// verification before running. When parsed via Parse, it inspects the immutable
+// parsed AST snapshot rather than re-parsing Body, and fails closed on parse
+// errors or any non-plain construct.
+func (m *MetaPrompt) NeedsTrust() bool {
+	nodes, err := m.read()
+	if err != nil {
+		return true
+	}
+	return !spec.Plain(nodes, &m.MetaPrompt)
+}
+
 func (m *MetaPrompt) read() ([]*spec.Node, error) {
 	if m.nodes != nil {
 		return m.nodes, nil
@@ -155,6 +167,10 @@ func (m *MetaPrompt) prepare() ([]*spec.Node, *spec.Compiled, error) {
 			return nil, nil, err
 		}
 	}
+	if nodes == nil {
+		// Keep a non-nil slice so an empty parsed body retains its immutable snapshot.
+		nodes = []*spec.Node{}
+	}
 	return nodes, comp, nil
 }
 
@@ -185,9 +201,12 @@ func (m *MetaPrompt) Fill(ctx context.Context, values map[string]any, builtins m
 // FillWith expands the meta prompt with normalized values and an optional host
 // bridge for mako.* calls.
 func (m *MetaPrompt) FillWith(ctx context.Context, values map[string]any, builtins map[string]string, host Host) (string, error) {
+	ctx, err := enterUseFrame(ctx, m.Name)
+	if err != nil {
+		return "", err
+	}
 	nodes, comp := m.nodes, m.comp
 	if nodes == nil {
-		var err error
 		if nodes, comp, err = m.prepare(); err != nil {
 			return "", err
 		}
@@ -197,20 +216,9 @@ func (m *MetaPrompt) FillWith(ctx context.Context, values map[string]any, builti
 		return "", err
 	}
 	if spec.Plain(nodes, &m.MetaPrompt) {
-		var b strings.Builder
-		for _, n := range nodes {
-			if n.Kind == "text" {
-				b.WriteString(n.Text)
-			} else if v, ok := raw[n.Text]; ok && m.ArgByName(n.Text) != nil {
-				b.WriteString(v)
-			} else {
-				b.WriteString(builtins[n.Text])
-			}
-		}
-		return strings.TrimRight(b.String(), "\n"), nil
+		return m.MetaPrompt.FillPlainNodes(nodes, raw, builtins), nil
 	}
 	if comp == nil {
-		var err error
 		if _, comp, err = m.prepare(); err != nil {
 			return "", err
 		}

@@ -10,7 +10,6 @@ args:
     description: What to migrate (auto checks both meta prompts and plugins)
   - name: target
     type: string
-    rest: true
     description: Optional specific meta prompt or plugin name to migrate
 ---
 Help the user migrate legacy Mako v1 assets to v2 cleanly and verify every result.
@@ -28,6 +27,7 @@ Focus on migrating legacy v1 prompt templates to Meta Prompts v2.
 Focus on migrating legacy `api = 1` plugins to Plugin API v2.
 {/match}
 
+{#if kind === "auto" || kind === "meta-prompt"}
 ## Migrating v1 Prompt Templates to Meta Prompts v2
 
 1. Call `list_meta_prompts` on the `mako` MCP server with `include_migration: true`
@@ -58,7 +58,9 @@ Focus on migrating legacy `api = 1` plugins to Plugin API v2.
    error, fix the exact issue and retry until it succeeds.
 4. Never delete or modify legacy files under `~/.mako/templates/` — keep them
    intact as backups.
+{/if}
 
+{#if kind === "auto" || kind === "plugin"}
 ## Migrating `api = 1` Plugins to Plugin API v2
 
 1. Call `list_blocks` on the `mako` MCP server to locate this node's
@@ -75,3 +77,4 @@ Focus on migrating legacy `api = 1` plugins to Plugin API v2.
    - For Wasm plugins, target the `plugin` world of `mako:plugin@2.0.0`.
 3. Validate each upgraded plugin with `mako plugins inspect <id>` and report
    the migrated files, any remaining manual steps, and permission grants needed.
+{/if}

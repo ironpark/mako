@@ -3,7 +3,6 @@ package spec
 import (
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -15,7 +14,58 @@ const __join = v => Array.isArray(v) ? v.map(__s).join(", ") : __s(v);
 const __num = v => v.trim() === "" ? NaN : Number(v);
 const __list = v => v == null ? [] : typeof v === "number" ? Array.from({length: v}, (_, i) => i) : Array.from(v);
 const __val = (v, nl) => { const s = __s(v); return s !== "" && nl ? s + "\n" : s; };
+const __tagged = new WeakSet();
+const __tagErr = (__e, w) => { if (w && __e instanceof Error && !__tagged.has(__e)) { __tagged.add(__e); if (!__e.message.startsWith(w + ": ")) __e.message = w + ": " + __e.message; } return __e; };
 `
+
+var hostBindings = map[string]bool{
+	"args": true,
+	"vars": true,
+	"mako": true,
+}
+
+var compilerInternalNames = map[string]bool{
+	"__o":         true,
+	"__where":     true,
+	"__prevWhere": true,
+	"__e":         true,
+	"__s":         true,
+	"__join":      true,
+	"__num":       true,
+	"__list":      true,
+	"__val":       true,
+	"__raw":       true,
+	"__a":         true,
+	"__i":         true,
+	"__v":         true,
+	"__n":         true,
+	"__tagged":    true,
+	"__tagErr":    true,
+}
+
+var stdJSGlobals = map[string]bool{
+	"undefined": true, "NaN": true, "Infinity": true, "globalThis": true,
+	"Object": true, "Function": true, "Boolean": true, "Symbol": true,
+	"Error": true, "AggregateError": true, "EvalError": true, "RangeError": true,
+	"ReferenceError": true, "SyntaxError": true, "TypeError": true, "URIError": true,
+	"Number": true, "BigInt": true, "Math": true, "Date": true,
+	"String": true, "RegExp": true, "Array": true,
+	"Int8Array": true, "Uint8Array": true, "Uint8ClampedArray": true,
+	"Int16Array": true, "Uint16Array": true, "Int32Array": true, "Uint32Array": true,
+	"Float32Array": true, "Float64Array": true, "BigInt64Array": true, "BigUint64Array": true,
+	"Map": true, "Set": true, "WeakMap": true, "WeakSet": true,
+	"ArrayBuffer": true, "SharedArrayBuffer": true, "DataView": true, "Atomics": true,
+	"JSON": true, "Promise": true, "Reflect": true, "Proxy": true, "Intl": true,
+	"isFinite": true, "isNaN": true, "parseFloat": true, "parseInt": true,
+	"decodeURI": true, "decodeURIComponent": true, "encodeURI": true, "encodeURIComponent": true,
+	"escape": true, "unescape": true,
+	"URL": true, "URLSearchParams": true, "TextEncoder": true, "TextDecoder": true,
+	"console": true, "atob": true, "btoa": true, "structuredClone": true,
+	"arguments": true,
+}
+
+func isHostBinding(name string) bool      { return hostBindings[name] }
+func isCompilerInternal(name string) bool { return compilerInternalNames[name] }
 
 // Compiled is a meta prompt as the JavaScript program that fills it in, and
 // its pieces of JavaScript, each with what to call it should it not parse.
@@ -80,10 +130,7 @@ func (m *MetaPrompt) Compile(nodes []*Node) (*Compiled, error) {
 	}
 	c.line(`return __o;`)
 	c.line(`} catch (__e) {`)
-	c.line(`if (__where && __e instanceof Error && !__e.message.startsWith(__where + ": ")) {`)
-	c.line(`__e.message = __where + ": " + __e.message;`)
-	c.line(`}`)
-	c.line(`throw __e;`)
+	c.line(`throw __tagErr(__e, __where);`)
 	c.line(`}`)
 	return &Compiled{
 		Program: prelude + "await (async () => {\n" + c.b.String() + "})()",
@@ -105,45 +152,45 @@ func (c *compiler) popScope() {
 	c.scopes = c.scopes[:len(c.scopes)-1]
 }
 
-// isLexicalKind reports whether kind is a lexical (non-var/non-function) binding
-// that cannot be redeclared in the same scope.
-func isLexicalKind(kind string) bool {
-	switch kind {
-	case "arg", "builtin", "const", "let", "class", "each", "param", "snippet":
-		return true
-	}
-	return false
-}
-
-// declareBinding checks for lexical scope collisions and registers name in the
-// current scope frame.
+// declareBinding checks reserved names and lexical/var scope collisions, then
+// registers name in the appropriate scope frame(s).
 func (c *compiler) declareBinding(name, kind, what string) error {
-	cur := &c.scopes[len(c.scopes)-1]
+	if isHostBinding(name) {
+		return fmt.Errorf("%s: cannot redeclare host binding %q", what, name)
+	}
+	if isCompilerInternal(name) {
+		return fmt.Errorf("%s: cannot declare reserved internal name %q", what, name)
+	}
+
 	if kind == "var" {
-		// In JS, var hoists to the nearest enclosing function boundary and
-		// collides with any lexical binding along the way.
-		for i := len(c.scopes) - 1; i >= 0; i-- {
-			if prev, exists := c.scopes[i].bindings[name]; exists {
-				if isLexicalKind(prev.kind) {
-					return fmt.Errorf("%s: cannot redeclare %q with var (already declared in %s)", what, name, prev.what)
-				}
-			}
-			if c.scopes[i].fnBoundary {
-				break
+		// In strict-mode JS inside a block (including our top-level and snippet
+		// try { ... } blocks), `var` hoists to the nearest enclosing function
+		// boundary and collides with any non-var binding (including strict-mode
+		// block-scoped `function`) in any frame along the hoisting path.
+		fnIdx := len(c.scopes) - 1
+		for fnIdx > 0 && !c.scopes[fnIdx].fnBoundary {
+			fnIdx--
+		}
+		for i := len(c.scopes) - 1; i >= fnIdx; i-- {
+			if prev, exists := c.scopes[i].bindings[name]; exists && prev.kind != "var" {
+				return fmt.Errorf("%s: cannot redeclare %q with var (already declared in %s)", what, name, prev.what)
 			}
 		}
-		cur.bindings[name] = binding{kind: kind, what: what}
+		// Record the hoisted var on every frame from fnIdx to the current frame
+		// so both:
+		//   1. `var` stays visible after inner blocks close (at fnIdx), and
+		//   2. later lexical declarations in fnIdx or any intermediate block
+		//      collide with the hoisted `var`, while sibling blocks may shadow it.
+		for i := fnIdx; i < len(c.scopes); i++ {
+			if _, exists := c.scopes[i].bindings[name]; !exists {
+				c.scopes[i].bindings[name] = binding{kind: "var", what: what}
+			}
+		}
 		return nil
 	}
 
+	cur := &c.scopes[len(c.scopes)-1]
 	if prev, exists := cur.bindings[name]; exists {
-		// In JS, function declarations can only co-exist with var/function in
-		// non-strict function scope; any collision involving lexical bindings
-		// (const, let, class, arg, builtin, each, param, snippet) is illegal.
-		if kind == "function" && (prev.kind == "function" || prev.kind == "var") {
-			cur.bindings[name] = binding{kind: kind, what: what}
-			return nil
-		}
 		return fmt.Errorf("%s: cannot redeclare %q (already declared in %s)", what, name, prev.what)
 	}
 	cur.bindings[name] = binding{kind: kind, what: what}
@@ -234,7 +281,7 @@ func (c *compiler) node(n *Node) error {
 			lhs = lhs[:eq]
 		}
 		c.check(what, "{ const "+n.Text+"; }", true)
-		for _, id := range extractBindingPattern(lhs) {
+		for _, id := range ExtractBindingIdents(LexJS(lhs)) {
 			if err := c.declareBinding(id, "const", what); err != nil {
 				return err
 			}
@@ -289,8 +336,9 @@ func (c *compiler) node(n *Node) error {
 		c.line(`__where = "";`)
 		c.line("if (__a.length > 0) for (let __i = 0; __i < __a.length; __i++) {")
 		c.pushScope(false)
+		c.line("__where = " + js(what) + ";")
 		c.line("const " + n.As + " = __a[__i];")
-		for _, id := range extractBindingPattern(n.As) {
+		for _, id := range ExtractBindingIdents(LexJS(n.As)) {
 			if err := c.declareBinding(id, "each", what); err != nil {
 				c.popScope()
 				return err
@@ -303,6 +351,7 @@ func (c *compiler) node(n *Node) error {
 				return err
 			}
 		}
+		c.line(`__where = "";`)
 		err := c.compileNodes(n.Body, false)
 		c.popScope()
 		if err != nil {
@@ -319,17 +368,14 @@ func (c *compiler) node(n *Node) error {
 		what := "{#snippet " + n.Expr + "(" + n.As + ")}"
 		c.check(what, "(async function "+n.Expr+"("+n.As+") {})", false)
 		c.line("async function " + n.Expr + "(" + n.As + ") {")
+		c.line(`const __prevWhere = __where;`)
 		c.line(`let __o = "";`)
+		c.line(`try {`)
 		c.pushScope(true)
-		for _, p := range topLevelParts(n.As, ",") {
-			if eq := firstTopLevel(p, "="); eq >= 0 {
-				p = p[:eq]
-			}
-			for _, id := range extractBindingPattern(p) {
-				if err := c.declareBinding(id, "param", what); err != nil {
-					c.popScope()
-					return err
-				}
+		for _, id := range ExtractBindingIdents(LexJS(n.As)) {
+			if err := c.declareBinding(id, "param", what); err != nil {
+				c.popScope()
+				return err
 			}
 		}
 		err := c.compileNodes(n.Body, false)
@@ -338,6 +384,11 @@ func (c *compiler) node(n *Node) error {
 			return err
 		}
 		c.line("return __o;")
+		c.line("} catch (__e) {")
+		c.line("throw __tagErr(__e, __where);")
+		c.line("} finally {")
+		c.line("__where = __prevWhere;")
+		c.line("}")
 		c.line("}")
 	}
 	return nil
@@ -360,6 +411,16 @@ func (c *compiler) useTag(n *Node) error {
 					jsExpr = "vars[" + js(expr) + "]"
 				}
 			}
+		} else {
+			toks, err := LexJSWithErrors(expr)
+			if err != nil {
+				return fmt.Errorf("%s: %w", what, err)
+			}
+			for _, id := range FreeJSIdentifiers(toks) {
+				if !c.isKnownUseIdent(id) {
+					return fmt.Errorf("%s: no argument, built-in variable or name defined before it is called %s", what, id)
+				}
+			}
 		}
 		c.check(what, jsExpr, true)
 		parts = append(parts, js(ua.Key)+": "+jsExpr)
@@ -372,6 +433,13 @@ func (c *compiler) useTag(n *Node) error {
 	c.line("__o += __s(await mako.use(" + js(n.Expr) + ", " + obj + "));")
 	c.line(`__where = "";`)
 	return nil
+}
+
+func (c *compiler) isKnownUseIdent(id string) bool {
+	if c.local(id) || c.m.ArgByName(id) != nil || IsBuiltin(id) {
+		return true
+	}
+	return IsJSKeyword(id) || isHostBinding(id) || stdJSGlobals[id]
 }
 
 func useLiteralOrHost(s string) bool {
@@ -407,22 +475,27 @@ func (c *compiler) script(n *Node) error {
 	what := fmt.Sprintf("block %d", num)
 	nl := strconv.FormatBool(n.NL)
 
+	toks, err := LexJSWithErrors(n.Text)
+	if err != nil {
+		return fmt.Errorf("%s: %w", what, err)
+	}
+
 	if n.Run {
-		if NeedsTopLevelReturn(n.Text) {
+		if hasTopLevelKeyword(toks, true, false) {
 			return fmt.Errorf("block %d: 'js run' shares the meta prompt scope and cannot return at top level; use if/else or a value 'js' block", num)
 		}
 		priorParams := strings.Join(c.knownJSNames(), ", ")
 		if len(c.scopes) == 1 {
-			c.check(what, "(async ("+priorParams+") => {\n"+n.Text+"\n})", false)
+			c.check(what, "(async ("+priorParams+") => {\n\"use strict\";\ntry {\n"+n.Text+"\n} catch {}\n})", false)
 		} else {
-			c.check(what, "(async ("+priorParams+") => {\n{\n"+n.Text+"\n}\n})", false)
+			c.check(what, "(async ("+priorParams+") => {\n\"use strict\";\n{\n"+n.Text+"\n}\n})", false)
 		}
-		for _, d := range topLevelDeclarations(n.Text) {
-			if err := c.declareBinding(d.name, d.kind, what); err != nil {
+		for _, d := range ExtractJSDecls(toks) {
+			if err := c.declareBinding(d.Name, d.Kind, what); err != nil {
 				return err
 			}
 		}
-		for _, id := range globalThisAssigns(n.Text) {
+		for _, id := range globalThisAssigns(toks) {
 			c.globals[id] = true
 		}
 		c.line("__where = " + js(what) + ";")
@@ -431,15 +504,15 @@ func (c *compiler) script(n *Node) error {
 		return nil
 	}
 
-	if NeedsFunction(n.Text) {
-		c.check(what, "(async () => {\n"+n.Text+"\n})", false)
+	if hasTopLevelKeyword(toks, true, true) {
+		c.check(what, "(async () => {\n\"use strict\";\n"+n.Text+"\n})", false)
 		c.line("__where = " + js(what) + ";")
 		c.line("__o += __val(await (async () => {\n" + n.Text + "\n})(), " + nl + ");")
 		c.line(`__where = "";`)
 		return nil
 	}
 
-	c.check(what, n.Text, false)
+	c.check(what, "\"use strict\";\n"+n.Text, false)
 	c.line("__where = " + js(what) + ";")
 	c.line("__o += __val((() => eval(" + js(n.Text) + "))(), " + nl + ");")
 	c.line(`__where = "";`)
@@ -447,86 +520,13 @@ func (c *compiler) script(n *Node) error {
 }
 
 // NeedsFunction reports whether a script returns or awaits at top level.
-func NeedsFunction(code string) bool { return scanTopLevelKeyword(code, true, true) }
+func NeedsFunction(code string) bool { return hasTopLevelKeyword(LexJS(code), true, true) }
 
 // NeedsTopLevelReturn reports whether a script contains a return statement at
-// top level (including inside top-level if/for/while/try/catch/switch blocks,
-// but ignoring returns inside nested functions, arrows, methods, strings,
-// comments, or property names).
-func NeedsTopLevelReturn(code string) bool { return scanTopLevelKeyword(code, true, false) }
-
-func scanTopLevelKeyword(code string, wantReturn, wantAwait bool) bool {
-	s := codeOnly(code)
-	var braces []bool
-	inFunction := func() bool { return slices.Contains(braces, true) }
-	for i := 0; i < len(s); i++ {
-		switch c := s[i]; {
-		case c == '{':
-			braces = append(braces, bodyBrace(s[:i]))
-		case c == '}':
-			if len(braces) > 0 {
-				braces = braces[:len(braces)-1]
-			}
-		case isIdentStart(c) && (i == 0 || !isIdentByte(s[i-1])):
-			j := i + 1
-			for j < len(s) && isIdentByte(s[j]) {
-				j++
-			}
-			word := s[i:j]
-			match := (wantReturn && word == "return") || (wantAwait && word == "await")
-			if match && !isPrecededByDot(s, i) && !isFollowedByColon(s, j) && !inFunction() {
-				return true
-			}
-			i = j - 1
-		}
-	}
-	return false
-}
-
-func isPrecededByDot(s string, i int) bool {
-	before := strings.TrimRight(s[:i], " \t\n\r")
-	return strings.HasSuffix(before, ".") && !strings.HasSuffix(before, "...")
-}
-
-func isFollowedByColon(s string, j int) bool {
-	after := strings.TrimLeft(s[j:], " \t\n\r")
-	return strings.HasPrefix(after, ":")
-}
-
-var blockWords = map[string]bool{"if": true, "for": true, "while": true, "switch": true, "catch": true, "with": true, "await": true}
-
-func bodyBrace(before string) bool {
-	before = strings.TrimRight(before, " \t\n\r")
-	switch {
-	case strings.HasSuffix(before, "=>"):
-		return true
-	case !strings.HasSuffix(before, ")"):
-		return false
-	}
-	depth := 0
-	for k := len(before) - 1; k >= 0; k-- {
-		switch before[k] {
-		case ')':
-			depth++
-		case '(':
-			if depth--; depth == 0 {
-				head := strings.TrimRight(before[:k], " \t\n\r")
-				w := len(head)
-				for w > 0 && isIdentByte(head[w-1]) {
-					w--
-				}
-				return !blockWords[head[w:]]
-			}
-		}
-	}
-	return false
-}
-
-func isIdentStart(c byte) bool {
-	return c == '_' || c == '$' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
-}
-
-func isIdentByte(c byte) bool { return isIdentStart(c) || c >= '0' && c <= '9' }
+// top level (including inside top-level if/for/while/try/catch/switch/standalone
+// blocks, while ignoring returns inside nested functions, arrows, methods,
+// strings, regexes, comments, or property/method names).
+func NeedsTopLevelReturn(code string) bool { return hasTopLevelKeyword(LexJS(code), true, false) }
 
 func (c *compiler) match(n *Node) error {
 	what := "{#match " + n.Expr + "}"
@@ -621,505 +621,22 @@ func js(s string) string {
 	return string(b)
 }
 
-var (
-	jsNameRe           = regexp.MustCompile(`^[A-Za-z_$][\w$]*$`)
-	globalThisAssignRe = regexp.MustCompile(`\bglobalThis\.([A-Za-z_$][\w$]*)\s*=(?:[^=>]|$)`)
-)
+func jsName(name string) bool { return IsJSIdent(name) && !IsJSReserved(name) }
 
-func jsName(name string) bool { return jsNameRe.MatchString(name) && !reserved[name] }
-
-var (
-	reserved  = map[string]bool{}
-	jsKeyword = map[string]bool{}
-)
-
-func init() {
-	const keywords = "break case catch class const continue debugger default delete do else enum export extends false finally for function if import in instanceof new null return super switch this throw true try typeof var void while with yield let static implements interface package private protected public await"
-	for w := range strings.FieldsSeq(keywords) {
-		jsKeyword[w] = true
-		reserved[w] = true
-	}
-	for w := range strings.FieldsSeq("async arguments eval undefined NaN Infinity args vars mako") {
-		reserved[w] = true
-	}
-}
-
-type decl struct {
-	name string
-	kind string
-}
-
-// topLevelDeclarations extracts only true top-level (brace/paren/bracket depth 0)
-// const, let, var, function, and class declarations from code.
-func topLevelDeclarations(code string) []decl {
-	s := codeOnly(code)
-	var out []decl
-	brace, paren, brack := 0, 0, 0
-	for i := 0; i < len(s); {
-		c := s[i]
-		switch c {
-		case '{':
-			brace++
-			i++
-			continue
-		case '}':
-			if brace > 0 {
-				brace--
-			}
-			i++
-			continue
-		case '(':
-			paren++
-			i++
-			continue
-		case ')':
-			if paren > 0 {
-				paren--
-			}
-			i++
-			continue
-		case '[':
-			brack++
-			i++
-			continue
-		case ']':
-			if brack > 0 {
-				brack--
-			}
-			i++
-			continue
-		}
-		if brace != 0 || paren != 0 || brack != 0 {
-			i++
-			continue
-		}
-		if isIdentStart(c) && (i == 0 || !isIdentByte(s[i-1])) {
-			j := i + 1
-			for j < len(s) && isIdentByte(s[j]) {
-				j++
-			}
-			word := s[i:j]
-			if isPrecededByDot(s, i) || isFollowedByColon(s, j) {
-				i = j
-				continue
-			}
-			switch word {
-			case "function":
-				k := skipWS(s, j)
-				if k < len(s) && s[k] == '*' {
-					k = skipWS(s, k+1)
-				}
-				if k < len(s) && isIdentStart(s[k]) {
-					m := k + 1
-					for m < len(s) && isIdentByte(s[m]) {
-						m++
-					}
-					name := s[k:m]
-					if !jsKeyword[name] {
-						out = append(out, decl{name: name, kind: "function"})
-					}
-					i = m
-				} else {
-					i = j
-				}
-			case "class":
-				k := skipWS(s, j)
-				if k < len(s) && isIdentStart(s[k]) {
-					m := k + 1
-					for m < len(s) && isIdentByte(s[m]) {
-						m++
-					}
-					name := s[k:m]
-					if name != "extends" && !jsKeyword[name] {
-						out = append(out, decl{name: name, kind: "class"})
-					}
-					i = m
-				} else {
-					i = j
-				}
-			case "const", "let", "var":
-				decls, nextI := parseVarDeclList(s, j, word)
-				out = append(out, decls...)
-				if nextI > j {
-					i = nextI
-				} else {
-					i = j
-				}
-			default:
-				i = j
-			}
-			continue
-		}
-		i++
-	}
-	return out
-}
-
-func parseVarDeclList(s string, pos int, kind string) ([]decl, int) {
-	var out []decl
-	i := pos
-	for i < len(s) {
-		i = skipWS(s, i)
-		if i >= len(s) {
-			break
-		}
-		prevI := i
-		switch {
-		case isIdentStart(s[i]):
-			j := i + 1
-			for j < len(s) && isIdentByte(s[j]) {
-				j++
-			}
-			name := s[i:j]
-			if !jsKeyword[name] {
-				out = append(out, decl{name: name, kind: kind})
-			}
-			i = j
-		case s[i] == '{':
-			end := matchDelim(s, i, '{', '}')
-			if end < 0 {
-				return out, len(s)
-			}
-			for _, name := range extractObjectPattern(s[i+1 : end]) {
-				out = append(out, decl{name: name, kind: kind})
-			}
-			i = end + 1
-		case s[i] == '[':
-			end := matchDelim(s, i, '[', ']')
-			if end < 0 {
-				return out, len(s)
-			}
-			for _, name := range extractArrayPattern(s[i+1 : end]) {
-				out = append(out, decl{name: name, kind: kind})
-			}
-			i = end + 1
-		default:
-			return out, i
-		}
-		if i == prevI {
-			break
-		}
-
-		i = skipHorizWS(s, i)
-		if i < len(s) && s[i] == '=' && !(i+1 < len(s) && (s[i+1] == '=' || s[i+1] == '>')) {
-			i = skipInitializer(s, i+1)
-		}
-		i = skipHorizWS(s, i)
-		if i < len(s) && s[i] == ',' {
-			i++
-			continue
-		}
-		if i < len(s) && s[i] == ';' {
-			i++
-			break
-		}
-		// Check comma-first multiline declarator list.
-		if k := skipWS(s, i); k < len(s) && s[k] == ',' {
-			i = k + 1
-			continue
-		}
-		break
-	}
-	return out, i
-}
-
-func skipInitializer(s string, from int) int {
-	paren, brack, brace := 0, 0, 0
-	inTemplate := false
-	var tmplHoles []int
-	for i := from; i < len(s); i++ {
-		c := s[i]
-		if inTemplate {
-			switch {
-			case c == '`':
-				inTemplate = false
-			case c == '$' && i+1 < len(s) && s[i+1] == '{':
-				tmplHoles = append(tmplHoles, 0)
-				inTemplate = false
-				i++
-			}
-			continue
-		}
-		switch c {
-		case '`':
-			inTemplate = true
-		case '(':
-			paren++
-		case ')':
-			if paren == 0 {
-				return i
-			}
-			paren--
-		case '[':
-			brack++
-		case ']':
-			if brack == 0 {
-				return i
-			}
-			brack--
-		case '{':
-			if len(tmplHoles) > 0 {
-				tmplHoles[len(tmplHoles)-1]++
-			} else {
-				brace++
-			}
-		case '}':
-			if len(tmplHoles) > 0 {
-				if tmplHoles[len(tmplHoles)-1] == 0 {
-					tmplHoles = tmplHoles[:len(tmplHoles)-1]
-					inTemplate = true
-				} else {
-					tmplHoles[len(tmplHoles)-1]--
-				}
-			} else {
-				if brace == 0 {
-					return i
-				}
-				brace--
-			}
-		case ',', ';':
-			if paren == 0 && brack == 0 && brace == 0 && len(tmplHoles) == 0 {
-				return i
-			}
-		case '\n':
-			if paren == 0 && brack == 0 && brace == 0 && len(tmplHoles) == 0 {
-				before := strings.TrimSpace(s[from:i])
-				if before == "" || endsWithContinuation(before) {
-					continue
-				}
-				after := strings.TrimLeft(s[i+1:], " \t\r\n")
-				if startsWithContinuation(after) {
-					continue
-				}
-				return i
-			}
-		}
-	}
-	return len(s)
-}
-
-func endsWithContinuation(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, suf := range []string{"=>", "&&", "||", "??", "==", "!=", "<=", ">=", "++", "--"} {
-		if strings.HasSuffix(s, suf) {
-			if suf == "++" || suf == "--" {
-				return false
-			}
-			return true
-		}
-	}
-	last := s[len(s)-1]
-	if strings.IndexByte("=+-*/%&|^?:,.~!", last) >= 0 {
-		return true
-	}
-	// Check trailing continuation keyword (e.g. await, new, typeof, void, in, instanceof).
-	w := len(s)
-	for w > 0 && isIdentByte(s[w-1]) {
-		w--
-	}
-	switch s[w:] {
-	case "await", "new", "typeof", "void", "delete", "in", "instanceof", "yield":
-		return true
-	}
-	return false
-}
-
-func startsWithContinuation(s string) bool {
-	if s == "" {
-		return false
-	}
-	for _, pref := range []string{"?.", "&&", "||", "??", "==", "!=", "<=", ">="} {
-		if strings.HasPrefix(s, pref) {
-			return true
-		}
-	}
-	switch s[0] {
-	case '.', '?', ':', '*', '/', '%', '&', '|', '^', '<', '>':
-		return true
-	case '+':
-		return !strings.HasPrefix(s, "++")
-	case '-':
-		return !strings.HasPrefix(s, "--")
-	}
-	return false
-}
-
-func skipWS(s string, i int) int {
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n' || s[i] == '\r') {
-		i++
-	}
-	return i
-}
-
-func skipHorizWS(s string, i int) int {
-	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\r') {
-		i++
-	}
-	return i
-}
-
-func matchDelim(s string, from int, open, close byte) int {
-	depth := 0
-	for i := from; i < len(s); i++ {
-		if s[i] == open {
-			depth++
-		} else if s[i] == close {
-			depth--
-			if depth == 0 {
-				return i
-			}
-		}
-	}
-	return -1
-}
-
-func extractBindingPattern(p string) []string {
-	p = strings.TrimSpace(p)
-	if p == "" {
-		return nil
-	}
-	if strings.HasPrefix(p, "{") && strings.HasSuffix(p, "}") {
-		return extractObjectPattern(p[1 : len(p)-1])
-	}
-	if strings.HasPrefix(p, "[") && strings.HasSuffix(p, "]") {
-		return extractArrayPattern(p[1 : len(p)-1])
-	}
-	if jsNameRe.MatchString(p) && !jsKeyword[p] {
-		return []string{p}
-	}
-	return nil
-}
-
-func extractObjectPattern(inner string) []string {
+func globalThisAssigns(toks []JSToken) []string {
 	var out []string
-	for _, part := range topLevelParts(inner, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if rest, ok := strings.CutPrefix(part, "..."); ok {
-			out = append(out, extractBindingPattern(rest)...)
-			continue
-		}
-		colon := firstTopLevel(part, ":")
-		eq := firstTopLevel(part, "=")
-		if colon >= 0 && (eq < 0 || colon < eq) {
-			target := strings.TrimSpace(part[colon+1:])
-			if teq := firstTopLevel(target, "="); teq >= 0 {
-				target = strings.TrimSpace(target[:teq])
+	for i := 0; i+3 < len(toks); i++ {
+		if toks[i].Kind == JSTokIdent && toks[i].Text == "globalThis" &&
+			(i == 0 || !isDotPunct(toks[i-1])) &&
+			toks[i+1].Kind == JSTokPunct && toks[i+1].Text == "." &&
+			toks[i+2].Kind == JSTokIdent &&
+			toks[i+3].Kind == JSTokPunct && toks[i+3].Text == "=" {
+			if name := toks[i+2].Text; !IsJSKeyword(name) {
+				out = append(out, name)
 			}
-			out = append(out, extractBindingPattern(target)...)
-		} else {
-			if eq >= 0 {
-				part = strings.TrimSpace(part[:eq])
-			}
-			out = append(out, extractBindingPattern(part)...)
 		}
 	}
 	return out
-}
-
-func extractArrayPattern(inner string) []string {
-	var out []string
-	for _, part := range topLevelParts(inner, ",") {
-		part = strings.TrimSpace(part)
-		if part == "" {
-			continue
-		}
-		if rest, ok := strings.CutPrefix(part, "..."); ok {
-			out = append(out, extractBindingPattern(rest)...)
-			continue
-		}
-		if eq := firstTopLevel(part, "="); eq >= 0 {
-			part = strings.TrimSpace(part[:eq])
-		}
-		out = append(out, extractBindingPattern(part)...)
-	}
-	return out
-}
-
-func globalThisAssigns(code string) []string {
-	s := codeOnly(code)
-	var out []string
-	for _, m := range globalThisAssignRe.FindAllStringSubmatch(s, -1) {
-		if m[1] != "" && !jsKeyword[m[1]] {
-			out = append(out, m[1])
-		}
-	}
-	return out
-}
-
-func codeOnly(code string) string {
-	b := []byte(code)
-	var holes []int
-	inTemplate := false
-	blank := func(from, to int) {
-		for k := from; k < to && k < len(b); k++ {
-			if b[k] != '\n' {
-				b[k] = ' '
-			}
-		}
-	}
-	for i := 0; i < len(b); i++ {
-		c := b[i]
-		if inTemplate {
-			switch {
-			case c == '\\':
-				blank(i, i+2)
-				i++
-			case c == '`':
-				inTemplate = false
-			case c == '$' && i+1 < len(b) && b[i+1] == '{':
-				holes = append(holes, 0)
-				inTemplate = false
-				i++
-			default:
-				blank(i, i+1)
-			}
-			continue
-		}
-		switch {
-		case c == '/' && i+1 < len(b) && b[i+1] == '/':
-			end := strings.IndexByte(string(b[i:]), '\n')
-			if end < 0 {
-				end = len(b) - i
-			}
-			blank(i, i+end)
-			i += end - 1
-		case c == '/' && i+1 < len(b) && b[i+1] == '*':
-			end := strings.Index(string(b[i+2:]), "*/")
-			if end < 0 {
-				blank(i, len(b))
-				i = len(b) - 1
-			} else {
-				blank(i, i+2+end+2)
-				i += 2 + end + 1
-			}
-		case c == '\'' || c == '"':
-			j := i + 1
-			for ; j < len(b) && b[j] != c && b[j] != '\n'; j++ {
-				if b[j] == '\\' && j+1 < len(b) {
-					j++
-				}
-			}
-			blank(i+1, j)
-			i = j
-		case c == '`':
-			inTemplate = true
-		case c == '{' && len(holes) > 0:
-			holes[len(holes)-1]++
-		case c == '}' && len(holes) > 0:
-			if holes[len(holes)-1] == 0 {
-				holes = holes[:len(holes)-1]
-				inTemplate = true
-			} else {
-				holes[len(holes)-1]--
-			}
-		}
-	}
-	return string(b)
 }
 
 func firstTopLevel(s, sep string) int {
@@ -1133,21 +650,6 @@ func firstTopLevel(s, sep string) int {
 		return i
 	}
 	return -1
-}
-
-func topLevelParts(s, sep string) []string {
-	var out []string
-	for {
-		i := firstTopLevel(s, sep)
-		if i < 0 {
-			if strings.TrimSpace(s) != "" {
-				out = append(out, strings.TrimSpace(s))
-			}
-			return out
-		}
-		out = append(out, strings.TrimSpace(s[:i]))
-		s = s[i+len(sep):]
-	}
 }
 
 // Locals are the names body defines: each's items and indexes, consts,
@@ -1168,15 +670,16 @@ func LocalsFromNodes(nodes []*Node) []string {
 		switch n.Kind {
 		case "script":
 			if n.Run {
-				for _, d := range topLevelDeclarations(n.Text) {
-					set[d.name] = true
+				toks := LexJS(n.Text)
+				for _, d := range ExtractJSDecls(toks) {
+					set[d.Name] = true
 				}
-				for _, id := range globalThisAssigns(n.Text) {
+				for _, id := range globalThisAssigns(toks) {
 					set[id] = true
 				}
 			}
 		case TagEach:
-			for _, id := range extractBindingPattern(n.As) {
+			for _, id := range ExtractBindingIdents(LexJS(n.As)) {
 				set[id] = true
 			}
 			if n.At != "" {
@@ -1187,18 +690,13 @@ func LocalsFromNodes(nodes []*Node) []string {
 			if eq := firstTopLevel(lhs, "="); eq >= 0 {
 				lhs = lhs[:eq]
 			}
-			for _, id := range extractBindingPattern(lhs) {
+			for _, id := range ExtractBindingIdents(LexJS(lhs)) {
 				set[id] = true
 			}
 		case TagSnippet:
 			set[n.Expr] = true
-			for _, p := range topLevelParts(n.As, ",") {
-				if eq := firstTopLevel(p, "="); eq >= 0 {
-					p = p[:eq]
-				}
-				for _, id := range extractBindingPattern(p) {
-					set[id] = true
-				}
+			for _, id := range ExtractBindingIdents(LexJS(n.As)) {
+				set[id] = true
 			}
 		}
 	})

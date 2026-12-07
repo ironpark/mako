@@ -47,17 +47,6 @@ func (d *DryRunHost) Trace() []TraceEntry {
 	return slices.Clone(d.trace)
 }
 
-func (d *DryRunHost) record(method, summary string, stubbed bool, start time.Time) {
-	d.mu.Lock()
-	d.trace = append(d.trace, TraceEntry{
-		Method:     method,
-		Summary:    summary,
-		Stubbed:    stubbed,
-		DurationMs: time.Since(start).Milliseconds(),
-	})
-	d.mu.Unlock()
-}
-
 func (d *DryRunHost) reserve(method, summary string, stubbed bool) int {
 	d.mu.Lock()
 	idx := len(d.trace)
@@ -78,18 +67,28 @@ func (d *DryRunHost) finish(idx int, start time.Time) {
 	d.mu.Unlock()
 }
 
+func (d *DryRunHost) finishWithSummary(idx int, summary string, start time.Time) {
+	d.mu.Lock()
+	if idx >= 0 && idx < len(d.trace) {
+		d.trace[idx].Summary = summary
+		d.trace[idx].DurationMs = time.Since(start).Milliseconds()
+	}
+	d.mu.Unlock()
+}
+
 func (d *DryRunHost) Agents(ctx context.Context, agentName string, refresh bool) (AgentCatalog, error) {
 	start := time.Now()
 	summary := agentName
 	if summary == "" {
 		summary = "all"
 	}
+	idx := d.reserve("mako.agents", summary, d.base == nil)
 	if d.base == nil {
-		d.record("mako.agents", summary, true, start)
+		d.finish(idx, start)
 		return AgentCatalog{Agents: []AgentEntry{}}, nil
 	}
 	res, err := d.base.Agents(ctx, agentName, refresh)
-	d.record("mako.agents", summary, false, start)
+	d.finish(idx, start)
 	return res, err
 }
 
@@ -103,7 +102,8 @@ func (d *DryRunHost) Spawn(_ context.Context, req SpawnRequest) (SpawnResult, er
 	if target == "" {
 		target = "default"
 	}
-	d.record("mako.spawn", target, true, start)
+	idx := d.reserve("mako.spawn", target, true)
+	d.finish(idx, start)
 	return SpawnResult{
 		SessionID: "dry-run-session",
 		Agent:     agent,
@@ -116,7 +116,8 @@ func (d *DryRunHost) Spawn(_ context.Context, req SpawnRequest) (SpawnResult, er
 func (d *DryRunHost) Ask(_ context.Context, req AskRequest) (AskResult, error) {
 	start := time.Now()
 	summary := truncateSummary(req.Prompt, 80)
-	d.record("mako.ask", summary, true, start)
+	idx := d.reserve("mako.ask", summary, true)
+	d.finish(idx, start)
 	if req.Format == "json" || req.Schema != nil {
 		return AskResult{Format: "json", Output: "{}"}, nil
 	}
@@ -135,7 +136,8 @@ func (d *DryRunHost) Decide(_ context.Context, rawJSON []byte) ([]byte, error) {
 	if kind == "" {
 		kind = "choice"
 	}
-	d.record("mako.decide", kind, true, start)
+	idx := d.reserve("mako.decide", kind, true)
+	defer d.finish(idx, start)
 	switch kind {
 	case "noul":
 		return json.Marshal(map[string]any{
@@ -170,12 +172,13 @@ func (d *DryRunHost) Decide(_ context.Context, rawJSON []byte) ([]byte, error) {
 
 func (d *DryRunHost) GitStatus(ctx context.Context) (GitStatus, error) {
 	start := time.Now()
+	idx := d.reserve("mako.git.status", "", d.base == nil)
 	if d.base == nil {
-		d.record("mako.git.status", "", true, start)
+		d.finish(idx, start)
 		return GitStatus{Clean: true, Files: []GitFileStatus{}}, nil
 	}
 	res, err := d.base.GitStatus(ctx)
-	d.record("mako.git.status", res.Branch, false, start)
+	d.finishWithSummary(idx, res.Branch, start)
 	return res, err
 }
 
@@ -192,12 +195,13 @@ func (d *DryRunHost) GitDiff(ctx context.Context, req GitDiffRequest) (string, e
 		parts = append(parts, strings.Join(req.Paths, ","))
 	}
 	summary := strings.Join(parts, " ")
+	idx := d.reserve("mako.git.diff", summary, d.base == nil)
 	if d.base == nil {
-		d.record("mako.git.diff", summary, true, start)
+		d.finish(idx, start)
 		return "", nil
 	}
 	res, err := d.base.GitDiff(ctx, req)
-	d.record("mako.git.diff", summary, false, start)
+	d.finish(idx, start)
 	return res, err
 }
 
@@ -210,86 +214,97 @@ func (d *DryRunHost) GitLog(ctx context.Context, req GitLogRequest) ([]GitCommit
 	if req.Path != "" {
 		summary += " path=" + req.Path
 	}
+	idx := d.reserve("mako.git.log", summary, d.base == nil)
 	if d.base == nil {
-		d.record("mako.git.log", summary, true, start)
+		d.finish(idx, start)
 		return []GitCommit{}, nil
 	}
 	res, err := d.base.GitLog(ctx, req)
-	d.record("mako.git.log", summary, false, start)
+	d.finish(idx, start)
 	return res, err
 }
 
 func (d *DryRunHost) FSRead(ctx context.Context, path string, maxBytes int) (string, error) {
 	start := time.Now()
+	idx := d.reserve("mako.fs.read", path, d.base == nil)
 	if d.base == nil {
-		d.record("mako.fs.read", path, true, start)
+		d.finish(idx, start)
 		return "", nil
 	}
 	res, err := d.base.FSRead(ctx, path, maxBytes)
-	d.record("mako.fs.read", path, false, start)
+	d.finish(idx, start)
 	return res, err
 }
 
 func (d *DryRunHost) FSGlob(ctx context.Context, pattern string) ([]string, error) {
 	start := time.Now()
+	idx := d.reserve("mako.fs.glob", pattern, d.base == nil)
 	if d.base == nil {
-		d.record("mako.fs.glob", pattern, true, start)
+		d.finish(idx, start)
 		return []string{}, nil
 	}
 	res, err := d.base.FSGlob(ctx, pattern)
-	d.record("mako.fs.glob", pattern, false, start)
+	d.finish(idx, start)
 	return res, err
 }
 
 func (d *DryRunHost) SessionInfo(ctx context.Context) (SessionContext, error) {
 	start := time.Now()
+	idx := d.reserve("mako.session.info", "", d.base == nil)
 	if d.base == nil {
-		d.record("mako.session.info", "", true, start)
+		d.finish(idx, start)
 		return SessionContext{}, nil
 	}
 	res, err := d.base.SessionInfo(ctx)
-	d.record("mako.session.info", res.SessionID, false, start)
+	d.finishWithSummary(idx, res.SessionID, start)
 	return res, err
 }
 
 func (d *DryRunHost) SessionRecent(ctx context.Context, limit int) ([]SessionTurn, error) {
 	start := time.Now()
 	summary := fmt.Sprintf("limit=%d", limit)
+	idx := d.reserve("mako.session.recent", summary, d.base == nil)
 	if d.base == nil {
-		d.record("mako.session.recent", summary, true, start)
+		d.finish(idx, start)
 		return []SessionTurn{}, nil
 	}
 	res, err := d.base.SessionRecent(ctx, limit)
-	d.record("mako.session.recent", summary, false, start)
+	d.finish(idx, start)
 	return res, err
 }
 
 func (d *DryRunHost) Use(ctx context.Context, name string, args map[string]any) (string, error) {
 	start := time.Now()
-	if aware, ok := d.base.(UseHostAware); ok && d.base != nil {
-		idx := d.reserve("mako.use", name, false)
-		res, err := aware.UseWithHost(ctx, name, args, d)
+	useCtx, err := ensurePendingUseFrame(ctx, name)
+	if err != nil {
+		return "", err
+	}
+	aware, ok := d.base.(UseHostAware)
+	delegated := ok && d.base != nil
+	idx := d.reserve("mako.use", name, !delegated)
+	if delegated {
+		res, err := aware.UseWithHost(useCtx, name, args, d)
 		d.finish(idx, start)
 		return res, err
 	}
-	d.record("mako.use", name, true, start)
+	d.finish(idx, start)
 	return "[dry-run use: " + name + "]", nil
 }
 
 func (d *DryRunHost) Status(ctx context.Context, message string) {
 	start := time.Now()
 	summary := truncateSummary(message, 80)
-	if d.base == nil {
-		d.record("mako.status", summary, true, start)
-		return
+	idx := d.reserve("mako.status", summary, d.base == nil)
+	if d.base != nil {
+		d.base.Status(ctx, message)
 	}
-	d.base.Status(ctx, message)
-	d.record("mako.status", summary, false, start)
+	d.finish(idx, start)
 }
 
 func (d *DryRunHost) Tool(_ context.Context, name string, _ map[string]any) (any, error) {
 	start := time.Now()
-	d.record("mako.tool", name, true, start)
+	idx := d.reserve("mako.tool", name, true)
+	d.finish(idx, start)
 	return map[string]any{
 		"dryRun": true,
 		"tool":   name,

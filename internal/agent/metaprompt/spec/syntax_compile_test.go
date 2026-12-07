@@ -247,8 +247,8 @@ func TestScopeCollisionsAndNestedShadowing(t *testing.T) {
 	if block2 == nil {
 		t.Fatal("missing JSCheck for block 2")
 	}
-	if !strings.Contains(block2.Code, "=> {\n{\n") {
-		t.Fatalf("nested js run JSCheck should wrap body in inner block, got:\n%s", block2.Code)
+	if !strings.Contains(block2.Code, "\"use strict\";\n{\n") {
+		t.Fatalf("nested js run JSCheck should wrap body in strict inner block, got:\n%s", block2.Code)
 	}
 
 	// Nested js run variable must NOT leak outside {#if}.
@@ -411,7 +411,7 @@ func TestBuiltinsValidAndReferenceComplete(t *testing.T) {
 		t.Fatalf("//meta args unexpected: %+v", meta.Args)
 	}
 
-	// Verify //migrate args.
+	// Verify //migrate args (target has rest: false so both positional and named binding work).
 	mig := BuiltinMetaPrompt(MigrateName)
 	if len(mig.Args) != 2 || mig.Args[0].Name != "kind" || mig.Args[0].Type != Select || !slices.Equal(mig.Args[0].Options, []string{"auto", "meta-prompt", "plugin"}) {
 		t.Fatalf("//migrate kind arg unexpected: %+v", mig.Args)
@@ -419,8 +419,26 @@ func TestBuiltinsValidAndReferenceComplete(t *testing.T) {
 	if mig.Args[0].Default == nil || *mig.Args[0].Default != "auto" {
 		t.Fatalf("//migrate kind default unexpected: %+v", mig.Args[0].Default)
 	}
-	if mig.Args[1].Name != "target" || mig.Args[1].Type != String || !mig.Args[1].Rest || mig.Args[1].Required {
+	if mig.Args[1].Name != "target" || mig.Args[1].Type != String || mig.Args[1].Rest || mig.Args[1].Required {
 		t.Fatalf("//migrate target arg unexpected: %+v", mig.Args[1])
+	}
+	for _, call := range []string{"meta-prompt review", "kind=meta-prompt target=review"} {
+		bound, err := mig.BindArgs(call)
+		if err != nil {
+			t.Fatalf("//migrate BindArgs(%q): %v", call, err)
+		}
+		if bound["kind"] != "meta-prompt" || bound["target"] != "review" {
+			t.Fatalf("//migrate BindArgs(%q) = %#v", call, bound)
+		}
+	}
+	migSrc := string(BuiltinSource(MigrateName))
+	for _, guard := range []string{
+		`{#if kind === "auto" || kind === "meta-prompt"}`,
+		`{#if kind === "auto" || kind === "plugin"}`,
+	} {
+		if !strings.Contains(migSrc, guard) {
+			t.Errorf("//migrate source missing section guard %q", guard)
+		}
 	}
 
 	// Verify //plugin has no legacy choice/save_template references.
@@ -451,10 +469,275 @@ func TestBuiltinsValidAndReferenceComplete(t *testing.T) {
 	}
 }
 
+func TestHostAndCompilerInternalHygiene(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"js-run-mako", "```js run\nconst mako = 1;\n```\n", `block 1: cannot redeclare host binding "mako"`},
+		{"js-run-args", "```js run\nlet args = {};\n```\n", `block 1: cannot redeclare host binding "args"`},
+		{"js-run-vars", "```js run\nvar vars = {};\n```\n", `block 1: cannot redeclare host binding "vars"`},
+		{"js-run-__o", "```js run\nconst __o = '';\n```\n", `block 1: cannot declare reserved internal name "__o"`},
+		{"js-run-__where", "```js run\nlet __where = '';\n```\n", `block 1: cannot declare reserved internal name "__where"`},
+		{"js-run-__tagErr", "```js run\nfunction __tagErr() {}\n```\n", `block 1: cannot declare reserved internal name "__tagErr"`},
+		{"js-run-__prevWhere", "```js run\nconst { __prevWhere } = {};\n```\n", `block 1: cannot declare reserved internal name "__prevWhere"`},
+		{"at-const-mako", "{@const mako = 1}\n", `cannot redeclare host binding "mako"`},
+		{"at-const-__raw", "{@const __raw = 1}\n", `cannot declare reserved internal name "__raw"`},
+		{"each-item-args", "{#each [1] as args}{{args}}{/each}\n", `cannot redeclare host binding "args"`},
+		{"each-index-__i", "{#each [1] as it, __i}{{it}}{/each}\n", `cannot declare reserved internal name "__i"`},
+		{"snippet-name-mako", "{#snippet mako()}hi{/snippet}\n", `cannot redeclare host binding "mako"`},
+		{"snippet-param-vars", "{#snippet show(vars)}{{vars}}{/snippet}\n", `cannot redeclare host binding "vars"`},
+		{"snippet-param-__tagged", "{#snippet show(__tagged)}hi{/snippet}\n", `cannot declare reserved internal name "__tagged"`},
+		{"front-matter-args", "---\nargs: [{name: args}]\n---\nhi\n", `reserved`},
+		{"front-matter-vars", "---\nargs: [{name: vars}]\n---\nhi\n", `reserved`},
+		{"front-matter-__o", "---\nargs: [{name: __o}]\n---\nhi\n", `reserved`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseStatic(tc.name, []byte(tc.src)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestVarHoistingAndStrictFunctionScope(t *testing.T) {
+	// var inside {#if} hoists to function boundary and is visible in {{x}} after {/if}.
+	okCases := []struct {
+		name string
+		src  string
+	}{
+		{
+			"var-hoisted-out-of-if",
+			"{#if true}\n```js run\nvar x = 3;\n```\n{/if}\n{{x}}\n",
+		},
+		{
+			"var-hoisted-from-nested-js-block",
+			"```js run\nif (true) { var x = 3; }\nfor (var y = 0; y < 1; y++) {}\n```\n{{x}} {{y}}\n",
+		},
+		{
+			"var-redeclared-with-var",
+			"```js run\nvar x = 1;\n```\n```js run\nvar x = 2;\n```\n{{x}}\n",
+		},
+		{
+			"var-hoisted-then-shadowed-in-sibling-if",
+			"{#if true}\n```js run\nvar q = 1;\n```\n{/if}\n{#if true}\n```js run\nlet q = 2;\n```\n{{q}}\n{/if}\n{{q}}\n",
+		},
+		{
+			"var-inside-nested-function-does-not-collide-with-outer-const",
+			"```js run\nconst x = 1;\nfunction helper() { var x = 2; return x; }\nconst arrow = () => { var x = 3; return x; };\n```\n{{x}}\n",
+		},
+		{
+			"snippet-param-and-var-isolated-from-outer",
+			"---\nargs: [{name: x}]\n---\n```js run\nconst y = 1;\n```\n{#snippet s(x)}\n```js run\nvar y = 2;\n```\n{{x}} {{y}}\n{/snippet}\n{{x}} {{y}}\n",
+		},
+		{
+			"named-func-and-class-exprs-do-not-collide-with-outer",
+			"```js run\nconst bar2 = 1;\nconst Inner = 2;\nconst f = function bar2() { return 3; };\nconst C = class Inner {};\n```\n{{bar2}} {{Inner}} {{f}} {{C}}\n",
+		},
+	}
+	for _, tc := range okCases {
+		t.Run("ok/"+tc.name, func(t *testing.T) {
+			if _, err := ParseStatic(tc.name, []byte(tc.src)); err != nil {
+				t.Fatalf("ParseStatic failed unexpectedly: %v", err)
+			}
+		})
+	}
+
+	// Conflicts must be rejected statically with block N: diagnostics.
+	badCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			"var-in-if-then-let-after-if",
+			"{#if true}\n```js run\nvar q = 1;\n```\n{/if}\n```js run\nlet q = 2;\n```\n",
+			`block 2: cannot redeclare "q"`,
+		},
+		{
+			"var-in-nested-if-then-const-in-parent-if",
+			"{#if true}\n{#if true}\n```js run\nvar q = 1;\n```\n{/if}\n```js run\nconst q = 2;\n```\n{/if}\n",
+			`block 2: cannot redeclare "q"`,
+		},
+		{
+			"var-then-function-same-block",
+			"```js run\nvar h = 1;\nfunction h() {}\n```\n",
+			`block 1: cannot redeclare "h"`,
+		},
+		{
+			"function-then-var-same-block",
+			"```js run\nfunction h() {}\nvar h = 1;\n```\n",
+			`block 1: cannot redeclare "h" with var`,
+		},
+		{
+			"var-in-if-then-function-after-if",
+			"{#if true}\n```js run\nvar h = 1;\n```\n{/if}\n```js run\nfunction h() {}\n```\n",
+			`block 2: cannot redeclare "h"`,
+		},
+		{
+			"duplicate-function-in-block",
+			"{#if true}\n```js run\nfunction f() {}\nfunction f() {}\n```\n{/if}\n",
+			`block 1: cannot redeclare "f"`,
+		},
+		{
+			"var-inside-snippet-does-not-leak-out",
+			"{#snippet s()}\n```js run\nvar localOnly = 1;\n```\n{/snippet}\n{{localOnly}}\n",
+			`localOnly`,
+		},
+		{
+			"var-inside-nested-fn-does-not-leak-out",
+			"```js run\nfunction helper() { var hidden = 1; }\n```\n{{hidden}}\n",
+			`hidden`,
+		},
+	}
+	for _, tc := range badCases {
+		t.Run("bad/"+tc.name, func(t *testing.T) {
+			if _, err := ParseStatic(tc.name, []byte(tc.src)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestUnescapableBlockDelimitersAndUseCompoundValidation(t *testing.T) {
+	// Unbalanced delimiters in js / js run blocks must fail immediately with block N:.
+	delimCases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{"escape-js-run", "```js run\n}); (async () => {\n```\n", "block 1: unexpected"},
+		{"escape-js-val", "```js\n}); (async () => {\n```\n", "block 1: unexpected"},
+		{"unclosed-string-block-2", "```js run\nconst ok = 1;\n```\n```js run\nconst bad = \"unclosed\n```\n", "block 2: unclosed string"},
+		{"unclosed-template", "```js run\nconst bad = `hi ${1\n```\n", "block 1: unclosed template"},
+		{"unclosed-comment", "```js\n/* unclosed\n```\n", "block 1: unclosed block comment"},
+		{"mismatched-bracket", "```js run\nconst x = (1 + 2];\n```\n", "block 1: mismatched"},
+	}
+	for _, tc := range delimCases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := ParseStatic(tc.name, []byte(tc.src)); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got err %v, want substring %q", err, tc.want)
+			}
+		})
+	}
+
+	// {@use} compound expression free-identifier checks.
+	useBase := "---\nargs:\n  - name: files\n    type: files\n  - name: depth\n    type: integer\n    default: 2\n  - name: my-files\n    type: files\n---\n```js run\nconst known = 'ok';\n```\n"
+	goodUse := []string{
+		`{@use child files=files.map(f => f.trim())}`,
+		`{@use child files=files.map((f, idx) => ` + "`${idx}:${f}`" + `)}`,
+		`{@use child n=Math.max(1,depth) raw=JSON.stringify(files)}`,
+		`{@use child opts={a: 1, b: known, c: agent}}`,
+		`{@use child fs=my-files}`,
+		`{@use child v=args["my-files"]}`,
+	}
+	for _, line := range goodUse {
+		if _, err := ParseStatic("good-use", []byte(useBase+line+"\n")); err != nil {
+			t.Errorf("line %q rejected unexpectedly: %v", line, err)
+		}
+	}
+
+	badUse := []struct {
+		line string
+		want string
+	}{
+		{`{@use child x=(missing + 1)}`, `{@use child}: no argument, built-in variable or name defined before it is called missing`},
+		{`{@use child a=known+unknown}`, `{@use child}: no argument, built-in variable or name defined before it is called unknown`},
+		{`{@use child opts={a: missing}}`, `missing`},
+		{`{@use child opts={missing}}`, `missing`},
+		{`{@use child msg=` + "`hi ${nope}`" + `}`, `nope`},
+		{`{@use child files=files.map((f = badDefault) => f)}`, `badDefault`},
+	}
+	for _, tc := range badUse {
+		if _, err := ParseStatic("bad-use", []byte(useBase+tc.line+"\n")); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("line %q: got err %v, want substring %q", tc.line, err, tc.want)
+		}
+	}
+}
+
+func TestCompiledWherePreservationForEachAndSnippet(t *testing.T) {
+	src := `{#snippet greet(name)}{{name}}{/snippet}
+{#each [null] as {item}}
+{{item}}
+{/each}
+`
+	m, err := ParseMetadata("where", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	nodes, err := ParseBody(m.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp, err := m.Compile(nodes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"const __tagged = new WeakSet();",
+		"const __tagErr = (__e, w) =>",
+		"const __prevWhere = __where;",
+		"throw __tagErr(__e, __where);",
+		"__where = __prevWhere;",
+		"__where = \"{#each [null] as {item}}\";\nconst {item} = __a[__i];\n__where = \"\";",
+	} {
+		if !strings.Contains(comp.Program, want) {
+			t.Errorf("compiled program missing %q\nprogram:\n%s", want, comp.Program)
+		}
+	}
+}
+
+func TestMatchRangesAndExhaustiveness(t *testing.T) {
+	// Ported from v1 prompttmpl/match_test.go: ranges, exhaustiveness, and pattern checks.
+	if !Matches("1..=2", "2") || Matches("1..2", "2") || !Matches("3..", "5") || Matches("3..", "2") || !Matches("..0", "-1") || Matches("..0", "0") {
+		t.Fatal("Matches numeric range checks failed")
+	}
+	if !Matches("_", "anything") || !Matches(`"a b"`, "a b") || Matches(`"a b"`, "a") {
+		t.Fatal("Matches wildcard/quoted checks failed")
+	}
+
+	front := "---\nargs:\n  - name: tone\n    options: [kind, blunt]\n    required: true\n  - name: n\n    type: integer\n---\n"
+	good := []string{
+		"{#match tone}{:kind}a{:blunt}b{/match}",
+		"{#match n}{:1..=2}a{:3..}b{:else}c{/match}",
+		"{#match args.n > 1}{:true}a{:false}b{/match}",
+	}
+	for _, body := range good {
+		if _, err := ParseStatic("ok-match", []byte(front+body)); err != nil {
+			t.Errorf("%q rejected unexpectedly: %v", body, err)
+		}
+	}
+
+	bad := map[string]string{
+		"{#match tone}{:kind}a{/match}":         `no arm matches "blunt"`,
+		"{#match tone}{:kind}a{:nice}b{/match}": `"nice" is not one of kind, blunt`,
+		"{#match tone}{:1..3}a{:_}b{/match}":    "a range matches only numbers",
+		"{#match n}{:a}b{:_}c{/match}":          `"a" is not a valid integer`,
+		"{#match n}{:1..3}b{/match}":            "add {:else} for the rest",
+		"{#match who}{:_}a{/match}":             "no argument",
+		"{#match tone}hello{:_}a{/match}":       "text before its first",
+		"{#match tone}{:_}a":                    "has no {/match}",
+		"{#match tone}{/match}":                 "has no arms",
+		"a {/match}":                            "{/match} with no block open",
+		"{#match tone}{:kind |}a{:_}b{/match}":  "is not a pattern",
+		"{#match args.n > 1}{:true}a{/match}":   "add {:else}",
+	}
+	for body, want := range bad {
+		if _, err := ParseStatic("bad-match", []byte(front+body)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%q: got %v, want substring %q", body, err, want)
+		}
+	}
+}
+
 func FuzzParseStaticAndBind(f *testing.F) {
 	f.Add("---\nargs:\n  - name: files\n    type: files\n---\n```js run\nconst x = 1;\n```\n{{files}} {{x}}\n", `["a.go","b.go"]`)
 	f.Add("{@use foo a=1 b=\"x y\" c=`hi ${agent}`}\n", "")
 	f.Add("---\nargs:\n  - name: items\n    type: list\n    rest: true\n---\n{#each items as it}{{it}}{/each}\n", `a, "b, c" d`)
+	f.Add("---\nargs:\n  - name: who\n    type: string\n  - name: br\n    type: branch\n---\n```ts run\nasync function f<T>(x: T): Promise<{ a: number }> { return { a: 1 }; }\n```\n{{who}} {{br}}\n", `[a b] --bad`)
+	f.Add("```js run\nif (true) { var q = 1; }\nconst re = /[\"']/g;\nMath.abs(1)\n{ return 'early'; }\n```\n", "")
+	f.Add("```js run\n}); (async () => {\n```\n", "")
 	f.Fuzz(func(t *testing.T, src, callArgs string) {
 		m, err := ParseStatic("fuzz", []byte(src))
 		if err != nil {

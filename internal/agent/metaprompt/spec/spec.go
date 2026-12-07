@@ -90,6 +90,20 @@ type MetaPrompt struct {
 	Mode        Mode     `yaml:"mode,omitempty"`
 	Args        []Arg    `yaml:"args,omitempty"`
 	Body        string   `yaml:"-"`
+	nodes       []*Node
+}
+
+// ParsedNodes returns the AST nodes snapshot captured when m was parsed via
+// ParseStatic or SetParsedNodes, or nil if m was only metadata-parsed.
+func (m *MetaPrompt) ParsedNodes() []*Node { return m.nodes }
+
+// SetParsedNodes stores an immutable parse-time AST snapshot on m.
+func (m *MetaPrompt) SetParsedNodes(nodes []*Node) {
+	if nodes == nil {
+		m.nodes = nil
+		return
+	}
+	m.nodes = nodes
 }
 
 // Builtins are the variables every meta prompt may use, filled from the
@@ -269,6 +283,10 @@ func ParseStatic(name string, content []byte) (*MetaPrompt, error) {
 	if _, err := m.Compile(nodes); err != nil {
 		return nil, err
 	}
+	if nodes == nil {
+		nodes = []*Node{}
+	}
+	m.nodes = nodes
 	return m, nil
 }
 
@@ -337,8 +355,11 @@ func (m *MetaPrompt) checkMetadata() error {
 		if IsBuiltin(a.Name) {
 			return fmt.Errorf("argument %q: a built-in variable has that name", a.Name)
 		}
-		if a.Name == "mako" {
+		if isHostBinding(a.Name) {
 			return fmt.Errorf("argument %q: reserved for mako host scripts", a.Name)
+		}
+		if isCompilerInternal(a.Name) {
+			return fmt.Errorf("argument %q: reserved for internal compiler use", a.Name)
 		}
 		seen[a.Name] = true
 
@@ -494,11 +515,20 @@ func (a *Arg) Convert(v string) (string, error) {
 		if strings.ContainsAny(v, "\n\r") {
 			return "", bad
 		}
-	case File, Branch, Agent:
+	case File, Agent:
 		if strings.ContainsAny(v, "\n\r") {
 			return "", bad
 		}
 		return strings.TrimSpace(v), nil
+	case Branch:
+		if strings.ContainsAny(v, "\n\r") {
+			return "", bad
+		}
+		trimmed := strings.TrimSpace(v)
+		if strings.HasPrefix(trimmed, "-") {
+			return "", bad
+		}
+		return trimmed, nil
 	case Files, List:
 		vals, err := ParseMultiValue(v)
 		if err != nil {
@@ -797,6 +827,32 @@ func (m *MetaPrompt) BindArgs(args string) (map[string]any, error) {
 	rest := m.restArg()
 	next := 0 // the argument the next positional value is for
 
+	nextPositional := func() *Arg {
+		for next < len(m.Args) {
+			if _, given := values[m.Args[next].Name]; !given {
+				return &m.Args[next]
+			}
+			next++
+		}
+		return nil
+	}
+
+	allowBracketFor := func(rem string) bool {
+		rem = strings.TrimLeft(rem, " \t\n")
+		if rem == "" {
+			return false
+		}
+		if rem[0] == '[' {
+			a := nextPositional()
+			return a != nil && !a.Rest && a.Type.IsMulti()
+		}
+		if eq := unquotedEqualsBeforeSpace(rem); eq > 0 && eq+1 < len(rem) && rem[eq+1] == '[' {
+			a := m.ArgByName(rem[:eq])
+			return a != nil && !a.Rest && a.Type.IsMulti()
+		}
+		return false
+	}
+
 	bindArg := func(a *Arg, raw string) error {
 		if a.Type.IsMulti() {
 			vals, err := parseCallMultiArg(raw, a)
@@ -827,18 +883,41 @@ func (m *MetaPrompt) BindArgs(args string) (map[string]any, error) {
 				}
 				return bindArg(a, rawVal)
 			}
-		}
-		for next < len(m.Args) {
-			if _, given := values[m.Args[next].Name]; !given {
-				break
+		} else if len(raw) > 0 && raw[0] != '[' {
+			// Preserve v1 shell-word named-argument handling for quoted words
+			// such as "who=Ada" when `who` is a declared non-rest argument.
+			if unquoted, err := unquoteShellWord(raw); err == nil {
+				if name, v, ok := strings.Cut(unquoted, "="); ok {
+					if a := m.ArgByName(name); a != nil && !a.Rest {
+						if _, given := values[name]; given {
+							return &ArgError{Kind: Twice, Arg: name}
+						}
+						if a.Type.IsMulti() {
+							vals, perr := ParseMultiValue(v)
+							if perr != nil {
+								return &ArgError{Kind: BadValue, Arg: a.Name, Value: v, Type: a.Type}
+							}
+							values[name] = vals
+							return nil
+						}
+						conv, cerr := a.Convert(v)
+						if cerr != nil {
+							return cerr
+						}
+						values[name] = conv
+						return nil
+					}
+				}
 			}
-			next++
 		}
-		if next >= len(m.Args) {
-			unquoted, _ := unquoteShellWord(raw)
+		a := nextPositional()
+		if a == nil {
+			unquoted, err := unquoteShellWord(raw)
+			if err != nil {
+				return &ArgError{Kind: Unquoted}
+			}
 			return &ArgError{Kind: Extra, Value: unquoted}
 		}
-		a := &m.Args[next]
 		if err := bindArg(a, raw); err != nil {
 			return err
 		}
@@ -849,7 +928,7 @@ func (m *MetaPrompt) BindArgs(args string) (map[string]any, error) {
 	if rest == nil {
 		rem := args
 		for {
-			raw, end, ok, err := nextCallWord(rem)
+			raw, end, ok, err := nextCallWord(rem, allowBracketFor(rem))
 			if err != nil {
 				return nil, err
 			}
@@ -864,7 +943,7 @@ func (m *MetaPrompt) BindArgs(args string) (map[string]any, error) {
 	} else {
 		rem := args
 		for m.waiting(values, rest) {
-			raw, end, ok, err := nextCallWord(rem)
+			raw, end, ok, err := nextCallWord(rem, allowBracketFor(rem))
 			if err != nil {
 				return nil, err
 			}
@@ -1105,7 +1184,10 @@ func normalizeScalar(a *Arg, v any) (string, any, error) {
 }
 
 func formatFloatCandidate(typ Type, f float64) string {
-	if typ == Integer && math.Trunc(f) == f && f >= math.MinInt64 && f <= math.MaxInt64 {
+	// float64(math.MaxInt64) rounds up to 2^63 (9223372036854775808.0), which
+	// overflows int64(f); use strict `< float64(1<<63)` to stay within int64.
+	const maxInt64Exclusive = float64(1 << 63)
+	if typ == Integer && math.Trunc(f) == f && f >= math.MinInt64 && f < maxInt64Exclusive {
 		return strconv.FormatInt(int64(f), 10)
 	}
 	return strconv.FormatFloat(f, 'g', -1, 64)
@@ -1151,9 +1233,11 @@ func (m *MetaPrompt) waiting(values map[string]any, rest *Arg) bool {
 	return false
 }
 
-// nextCallWord reads the next raw token from s, preserving quotes and keeping
-// balanced JSON array tokens ([...], or name=[...]) intact as single words.
-func nextCallWord(s string) (raw string, end int, ok bool, err error) {
+// nextCallWord reads the next raw token from s, preserving quotes. When
+// allowJSONBracket is true (the target argument is a multi-value files/list
+// arg), balanced JSON array tokens ([...], or name=[...]) are kept intact as
+// single words.
+func nextCallWord(s string, allowJSONBracket bool) (raw string, end int, ok bool, err error) {
 	i := 0
 	for i < len(s) && (s[i] == ' ' || s[i] == '\t' || s[i] == '\n') {
 		i++
@@ -1181,7 +1265,7 @@ func nextCallWord(s string) (raw string, end int, ok bool, err error) {
 			} else {
 				i++
 			}
-		case c == '[' && (i == start || (seenEq && s[i-1] == '=')):
+		case allowJSONBracket && c == '[' && (i == start || (seenEq && s[i-1] == '=')):
 			if closeIdx := matchJSONBracket(s, i); closeIdx >= 0 && (closeIdx+1 == len(s) || s[closeIdx+1] == ' ' || s[closeIdx+1] == '\t' || s[closeIdx+1] == '\n') {
 				return s[start : closeIdx+1], closeIdx + 1, true, nil
 			}
@@ -1204,6 +1288,18 @@ func nextCallWord(s string) (raw string, end int, ok bool, err error) {
 		return "", len(s), false, &ArgError{Kind: Unquoted}
 	}
 	return s[start:i], i, true, nil
+}
+
+func unquotedEqualsBeforeSpace(s string) int {
+	for i := 0; i < len(s); i++ {
+		switch s[i] {
+		case '\'', '"', '\\', ' ', '\t', '\n':
+			return -1
+		case '=':
+			return i
+		}
+	}
+	return -1
 }
 
 // matchJSONBracket finds the matching ']' for s[from] == '[', respecting JSON
@@ -1317,16 +1413,23 @@ func (m *MetaPrompt) ArgByName(name string) *Arg {
 
 // HasScripts reports whether the meta prompt needs JavaScript execution
 // (scripts, control-flow tags, {@use}, or expression placeholders) rather than
-// plain Go substitution.
+// plain Go substitution. When m has a parsed AST snapshot, it uses it directly.
 func (m *MetaPrompt) HasScripts() bool {
+	if m.nodes != nil {
+		return !Plain(m.nodes, m)
+	}
 	nodes, err := ParseBody(m.Body)
 	return err == nil && !Plain(nodes, m)
 }
 
 // NeedsTrust reports whether a project-scoped meta prompt must pass repotrust
 // verification before running. It fails closed: parse errors or any non-plain
-// construct (scripts, expressions, control flow, {@use}) return true.
+// construct (scripts, expressions, control flow, {@use}) return true. When m
+// has a parsed AST snapshot, it uses it directly.
 func (m *MetaPrompt) NeedsTrust() bool {
+	if m.nodes != nil {
+		return !Plain(m.nodes, m)
+	}
 	nodes, err := ParseBody(m.Body)
 	if err != nil {
 		return true
@@ -1334,21 +1437,9 @@ func (m *MetaPrompt) NeedsTrust() bool {
 	return !Plain(nodes, m)
 }
 
-// FillPlain fills a plain (non-scripted) meta prompt in pure Go. It returns an
-// error if the body has syntax errors, requires JavaScript execution, or has
-// invalid/missing argument values.
-func (m *MetaPrompt) FillPlain(values map[string]any, builtins map[string]string) (string, error) {
-	nodes, err := ParseBody(m.Body)
-	if err != nil {
-		return "", err
-	}
-	if !Plain(nodes, m) {
-		return "", errors.New("meta prompt requires JavaScript runtime")
-	}
-	raw, _, err := m.NormalizeValues(values)
-	if err != nil {
-		return "", err
-	}
+// FillPlainNodes substitutes plain (non-scripted) AST nodes using already
+// normalized raw argument strings and built-in variables.
+func (m *MetaPrompt) FillPlainNodes(nodes []*Node, raw map[string]string, builtins map[string]string) string {
 	var b strings.Builder
 	for _, n := range nodes {
 		if n.Kind == "text" {
@@ -1359,7 +1450,29 @@ func (m *MetaPrompt) FillPlain(values map[string]any, builtins map[string]string
 			b.WriteString(builtins[n.Text])
 		}
 	}
-	return strings.TrimRight(b.String(), "\n"), nil
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// FillPlain fills a plain (non-scripted) meta prompt in pure Go. It returns an
+// error if the body has syntax errors, requires JavaScript execution, or has
+// invalid/missing argument values.
+func (m *MetaPrompt) FillPlain(values map[string]any, builtins map[string]string) (string, error) {
+	nodes := m.nodes
+	if nodes == nil {
+		var err error
+		nodes, err = ParseBody(m.Body)
+		if err != nil {
+			return "", err
+		}
+	}
+	if !Plain(nodes, m) {
+		return "", errors.New("meta prompt requires JavaScript runtime")
+	}
+	raw, _, err := m.NormalizeValues(values)
+	if err != nil {
+		return "", err
+	}
+	return m.FillPlainNodes(nodes, raw, builtins), nil
 }
 
 // ExpandPlain binds args and fills a plain (non-scripted) meta prompt in pure Go.
@@ -1377,6 +1490,39 @@ type Broken struct {
 	Err        error
 }
 
+// LoadFile validates name and reads <dir>/<name>.md, returning its path and
+// raw bytes.
+func LoadFile(dir, name string) (path string, data []byte, err error) {
+	if !ValidName(name) {
+		return "", nil, fmt.Errorf("meta prompt name %q must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", name)
+	}
+	path = filepath.Join(dir, name+".md")
+	data, err = os.ReadFile(path)
+	if err != nil {
+		return "", nil, err
+	}
+	return path, data, nil
+}
+
+// LoadDir reads every *.md file in dir in sorted name order using load,
+// returning loaded items and any broken entries. A missing dir has none.
+func LoadDir[T any](dir string, load func(dir, name string) (T, error)) ([]T, []Broken) {
+	paths, _ := filepath.Glob(filepath.Join(dir, "*.md"))
+	slices.Sort(paths)
+	var out []T
+	var broken []Broken
+	for _, path := range paths {
+		name := strings.TrimSuffix(filepath.Base(path), ".md")
+		item, err := load(dir, name)
+		if err != nil {
+			broken = append(broken, Broken{Name: name, Path: path, Err: err})
+			continue
+		}
+		out = append(out, item)
+	}
+	return out, broken
+}
+
 // LoadMetadata reads the meta prompt name's front matter and raw body from dir
 // without parsing tags, compiling expressions, or instantiating a JavaScript
 // runtime.
@@ -1391,11 +1537,7 @@ func LoadStatic(dir, name string) (*MetaPrompt, error) {
 }
 
 func loadWith(dir, name string, parse func(string, []byte) (*MetaPrompt, error)) (*MetaPrompt, error) {
-	if !ValidName(name) {
-		return nil, fmt.Errorf("meta prompt name %q must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", name)
-	}
-	path := filepath.Join(dir, name+".md")
-	body, err := os.ReadFile(path)
+	path, body, err := LoadFile(dir, name)
 	if err != nil {
 		return nil, err
 	}
@@ -1410,31 +1552,14 @@ func loadWith(dir, name string, parse func(string, []byte) (*MetaPrompt, error))
 // LoadDirMetadata reads the meta prompts' metadata in dir, by name in order,
 // and those of its files whose front matter did not read. A missing dir has none.
 func LoadDirMetadata(dir string) ([]*MetaPrompt, []Broken) {
-	return loadDirWith(dir, LoadMetadata)
+	return LoadDir(dir, LoadMetadata)
 }
 
 // LoadDirStatic reads the meta prompts in dir using static validation (without
 // JavaScript compilation), by name in order, and those of its files that did
 // not read. A missing dir has none.
 func LoadDirStatic(dir string) ([]*MetaPrompt, []Broken) {
-	return loadDirWith(dir, LoadStatic)
-}
-
-func loadDirWith(dir string, load func(string, string) (*MetaPrompt, error)) ([]*MetaPrompt, []Broken) {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.md"))
-	slices.Sort(paths)
-	var out []*MetaPrompt
-	var broken []Broken
-	for _, path := range paths {
-		name := strings.TrimSuffix(filepath.Base(path), ".md")
-		m, err := load(dir, name)
-		if err != nil {
-			broken = append(broken, Broken{name, path, err})
-			continue
-		}
-		out = append(out, m)
-	}
-	return out, broken
+	return LoadDir(dir, LoadStatic)
 }
 
 // Format is the file a meta prompt is kept in: its front matter, when it

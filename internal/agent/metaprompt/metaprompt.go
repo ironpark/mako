@@ -5,11 +5,6 @@ package metaprompt
 
 import (
 	"context"
-	"errors"
-	"os"
-	"path/filepath"
-	"slices"
-	"strings"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 )
@@ -202,6 +197,7 @@ func Parse(name string, content []byte) (*MetaPrompt, error) {
 		return nil, err
 	}
 	m.nodes, m.comp = nodes, comp
+	m.MetaPrompt.SetParsedNodes(nodes)
 	return m, nil
 }
 
@@ -248,11 +244,7 @@ func LoadMetadata(dir, name string) (*MetaPrompt, error) {
 }
 
 func loadWith(dir, name string, parse func(string, []byte) (*MetaPrompt, error)) (*MetaPrompt, error) {
-	if !ValidName(name) {
-		return nil, errors.New("a meta prompt's name must start with a letter or digit and use only letters, digits, '.', '_' or '-'")
-	}
-	path := filepath.Join(dir, name+".md")
-	body, err := os.ReadFile(path)
+	path, body, err := spec.LoadFile(dir, name)
 	if err != nil {
 		return nil, err
 	}
@@ -267,29 +259,12 @@ func loadWith(dir, name string, parse func(string, []byte) (*MetaPrompt, error))
 // LoadDir reads the meta prompts in dir, by name in order, and those of its
 // files that did not read. A missing dir has none.
 func LoadDir(dir string) ([]*MetaPrompt, []Broken) {
-	return loadDirWith(dir, Load)
+	return spec.LoadDir(dir, Load)
 }
 
 // LoadDirMetadata reads the meta prompts' metadata in dir, by name in order,
 // and those of its files whose front matter did not read, without compiling
 // bodies or instantiating a JavaScript runtime. A missing dir has none.
 func LoadDirMetadata(dir string) ([]*MetaPrompt, []Broken) {
-	return loadDirWith(dir, LoadMetadata)
-}
-
-func loadDirWith(dir string, load func(string, string) (*MetaPrompt, error)) ([]*MetaPrompt, []Broken) {
-	paths, _ := filepath.Glob(filepath.Join(dir, "*.md"))
-	slices.Sort(paths)
-	var out []*MetaPrompt
-	var broken []Broken
-	for _, path := range paths {
-		name := strings.TrimSuffix(filepath.Base(path), ".md")
-		m, err := load(dir, name)
-		if err != nil {
-			broken = append(broken, Broken{Name: name, Path: path, Err: err})
-			continue
-		}
-		out = append(out, m)
-	}
-	return out, broken
+	return spec.LoadDir(dir, LoadMetadata)
 }

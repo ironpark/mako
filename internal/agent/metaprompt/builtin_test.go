@@ -28,7 +28,7 @@ func TestBuiltinsRead(t *testing.T) {
 		t.Fatalf("//%s takes %+v", MetaName, meta)
 	}
 	mig := BuiltinMetaPrompt(MigrateName)
-	if mig == nil || len(mig.Args) != 2 || mig.Args[0].Name != "kind" || mig.Args[0].Type != Select || mig.Args[1].Name != "target" || !mig.Args[1].Rest {
+	if mig == nil || len(mig.Args) != 2 || mig.Args[0].Name != "kind" || mig.Args[0].Type != Select || mig.Args[1].Name != "target" || mig.Args[1].Rest {
 		t.Fatalf("//%s takes %+v", MigrateName, mig)
 	}
 	pm := BuiltinMetaPrompt(PluginName)
@@ -73,17 +73,34 @@ func TestMigrateBuiltinExpands(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Expand default //migrate: %v", err)
 	}
-	for _, want := range []string{"list_meta_prompts", "save_meta_prompt"} {
+	for _, want := range []string{"list_meta_prompts", "save_meta_prompt", "list_blocks", "Plugin API v2"} {
 		if !strings.Contains(got, want) {
-			t.Errorf("//migrate output missing %q", want)
+			t.Errorf("//migrate auto output missing %q", want)
 		}
 	}
-	got2, err := m.Expand(t.Context(), "plugin my-plugin", map[string]string{"agent": "claude"})
+
+	gotPlugin, err := m.Expand(t.Context(), "plugin my-plugin", map[string]string{"agent": "claude"})
 	if err != nil {
 		t.Fatalf("Expand //migrate plugin: %v", err)
 	}
-	if !strings.Contains(got2, "my-plugin") {
-		t.Errorf("//migrate output missing target my-plugin")
+	if !strings.Contains(gotPlugin, "my-plugin") || !strings.Contains(gotPlugin, "Plugin API v2") {
+		t.Errorf("//migrate plugin output missing target or plugin section:\n%s", gotPlugin)
+	}
+	if strings.Contains(gotPlugin, "Migrating v1 Prompt Templates") {
+		t.Errorf("//migrate plugin output should not include meta-prompt migration section:\n%s", gotPlugin)
+	}
+
+	for _, callArgs := range []string{"meta-prompt review", "kind=meta-prompt target=review"} {
+		gotMP, err := m.Expand(t.Context(), callArgs, map[string]string{"agent": "claude"})
+		if err != nil {
+			t.Fatalf("Expand //migrate %s: %v", callArgs, err)
+		}
+		if !strings.Contains(gotMP, "Focus specifically on target: `review`.") || !strings.Contains(gotMP, "Migrating v1 Prompt Templates") {
+			t.Errorf("//migrate %s output missing target or meta-prompt section:\n%s", callArgs, gotMP)
+		}
+		if strings.Contains(gotMP, "Migrating `api = 1` Plugins") {
+			t.Errorf("//migrate %s output should not include plugin migration section:\n%s", callArgs, gotMP)
+		}
 	}
 }
 

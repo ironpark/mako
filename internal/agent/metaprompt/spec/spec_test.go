@@ -3,6 +3,7 @@ package spec
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -463,5 +464,272 @@ func TestLoadAndBuiltinOverrides(t *testing.T) {
 		if m.Name == MetaName {
 			t.Fatalf("broken override should not also return built-in %s", MetaName)
 		}
+	}
+}
+
+func TestBindArgsScalarRegressionsAndWindowsPath(t *testing.T) {
+	src := `---
+args:
+  - name: who
+    type: string
+    required: true
+---
+Hello {{who}}
+`
+	m, err := ParseStatic("greet", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// `[a b]` and `who=[a b]` for a single scalar MUST fail with Extra ("b]"),
+	// never group brackets or silently drop `b]`.
+	for _, call := range []string{`[a b]`, `who=[a b]`} {
+		_, err := m.BindArgs(call)
+		var ae *ArgError
+		if !errors.As(err, &ae) || ae.Kind != Extra || ae.Value != "b]" {
+			t.Errorf("BindArgs(%q): got err %v, want Extra %q", call, err, "b]")
+		}
+	}
+
+	// Quoted named arg `"who=Ada"` preserves v1 behavior (binds `who` to `Ada`).
+	got, err := m.BindArgs(`"who=Ada"`)
+	if err != nil || got["who"] != "Ada" {
+		t.Fatalf(`BindArgs("\"who=Ada\"") = %#v, %v; want who="Ada"`, got, err)
+	}
+
+	// Quoted unknown-name `=` stays a positional value (v1 behavior).
+	got, err = m.BindArgs(`"x=y.go"`)
+	if err != nil || got["who"] != "x=y.go" {
+		t.Fatalf(`BindArgs("\"x=y.go\"") = %#v, %v; want who="x=y.go"`, got, err)
+	}
+
+	// Windows backslash paths are preserved verbatim (ported v1 TestBindKeepsAWindowsPath).
+	for _, call := range []string{`C:\Users\ada\file.go`, `who=C:\src\a.go`} {
+		vals, err := m.BindArgs(call)
+		want := strings.TrimPrefix(call, "who=")
+		if err != nil || vals["who"] != want {
+			t.Fatalf("BindArgs(%q) = %#v, %v; want %q", call, vals, err, want)
+		}
+	}
+}
+
+func TestBranchRejectsLeadingDash(t *testing.T) {
+	src := "---\nargs:\n  - name: br\n    type: branch\n---\n{{br}}\n"
+	m, err := ParseStatic("br", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, bad := range []string{"-foo", "--output=/tmp/x", "  --flag  ", "-"} {
+		if _, err := m.BindArgs(bad); err == nil {
+			t.Errorf("BindArgs(%q) accepted leading-dash branch", bad)
+		}
+		if _, _, err := m.NormalizeValues(map[string]any{"br": bad}); err == nil {
+			t.Errorf("NormalizeValues(%q) accepted leading-dash branch", bad)
+		}
+	}
+	if _, err := ParseMetadata("bad-br-default", []byte("---\nargs:\n  - name: br\n    type: branch\n    default: --output=/tmp/x\n---\n{{br}}\n")); err == nil {
+		t.Fatal("ParseMetadata accepted leading-dash branch default")
+	}
+
+	// Valid branch names (including internal dashes and slashes) still work.
+	for _, ok := range []string{"main", "feat/my-branch", "release-2.0"} {
+		vals, err := m.BindArgs(ok)
+		if err != nil || vals["br"] != ok {
+			t.Errorf("BindArgs(%q) = %#v, %v; want %q", ok, vals, err, ok)
+		}
+	}
+}
+
+func TestNormalizeIntegerFloat2To63Boundary(t *testing.T) {
+	src := "---\nargs:\n  - name: n\n    type: integer\n---\n{{n}}\n"
+	m, err := ParseStatic("int-bound", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 2^63 (9223372036854775808.0) is exact in float64 but overflows int64; MUST reject.
+	over := float64(1 << 63)
+	if _, _, err := m.NormalizeValues(map[string]any{"n": over}); err == nil {
+		t.Fatalf("NormalizeValues(float64(1<<63)) succeeded, want BadValue error")
+	}
+	// Strictly below math.MinInt64 MUST also reject.
+	under := math.Nextafter(float64(math.MinInt64), math.Inf(-1))
+	if _, _, err := m.NormalizeValues(map[string]any{"n": under}); err == nil {
+		t.Fatalf("NormalizeValues(below MinInt64) succeeded, want BadValue error")
+	}
+
+	// Exact math.MinInt64 (-2^63) and largest float64 < 2^63 MUST succeed without overflow.
+	rawMin, _, err := m.NormalizeValues(map[string]any{"n": float64(math.MinInt64)})
+	if err != nil || rawMin["n"] != "-9223372036854775808" {
+		t.Fatalf("NormalizeValues(MinInt64) = %#v, %v", rawMin, err)
+	}
+	maxValid := math.Nextafter(float64(1<<63), 0)
+	rawMax, _, err := m.NormalizeValues(map[string]any{"n": maxValid})
+	if err != nil || rawMax["n"] != "9223372036854774784" {
+		t.Fatalf("NormalizeValues(nextafter(2^63, 0)) = %#v, %v", rawMax, err)
+	}
+}
+
+func TestParsedNodesSnapshotFillPlainNodesAndLoadHelpers(t *testing.T) {
+	src := "---\nargs:\n  - name: who\n    default: world\n---\nHello {{who}} on {{agent}}!\n"
+	m, err := ParseStatic("snap", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.ParsedNodes() == nil {
+		t.Fatal("ParseStatic did not capture ParsedNodes snapshot")
+	}
+	if m.HasScripts() || m.NeedsTrust() {
+		t.Fatal("plain snapshot should have HasScripts=false NeedsTrust=false")
+	}
+
+	// Mutating m.Body after ParseStatic must NOT change snapshot-bound NeedsTrust/HasScripts/FillPlain.
+	m.Body = "```js run\nconst x = 1;\n```\n"
+	if m.HasScripts() || m.NeedsTrust() {
+		t.Fatal("NeedsTrust/HasScripts did not bind to immutable ParsedNodes snapshot")
+	}
+	out := m.FillPlainNodes(m.ParsedNodes(), map[string]string{"who": "Ada"}, map[string]string{"agent": "claude"})
+	if out != "Hello Ada on claude!" {
+		t.Fatalf("FillPlainNodes = %q", out)
+	}
+
+	// SetParsedNodes replaces the snapshot.
+	scriptNodes, err := ParseBody("```js\n1+1\n```\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.SetParsedNodes(scriptNodes)
+	if !m.HasScripts() || !m.NeedsTrust() {
+		t.Fatal("SetParsedNodes(scriptNodes) did not update HasScripts/NeedsTrust")
+	}
+
+	// LoadFile and LoadDir[T].
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "b.md"), []byte("B"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "a.md"), []byte("A {{agent}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "bad.md"), []byte("{{nope}}"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, data, err := LoadFile(dir, "a")
+	if err != nil || filepath.Base(p) != "a.md" || string(data) != "A {{agent}}" {
+		t.Fatalf("LoadFile(a) = %q, %q, %v", p, data, err)
+	}
+	if _, _, err := LoadFile(dir, "../evil"); err == nil {
+		t.Fatal("LoadFile accepted invalid name")
+	}
+	loaded, broken := LoadDir(dir, func(d, name string) (string, error) {
+		mp, err := LoadStatic(d, name)
+		if err != nil {
+			return "", err
+		}
+		return mp.Name, nil
+	})
+	if !slices.Equal(loaded, []string{"a", "b"}) || len(broken) != 1 || broken[0].Name != "bad" {
+		t.Fatalf("LoadDir = loaded:%v broken:%v", loaded, broken)
+	}
+}
+
+func TestV1PortedUsageForCompleteClosingAndCalls(t *testing.T) {
+	src := `---
+description: Review a file
+agents: [claude, codex:fast]
+args:
+  - name: file
+    type: string
+    required: true
+  - name: depth
+    type: integer
+    default: 2
+  - name: tone
+    options: [kind, blunt]
+    default: kind
+  - name: strict
+    type: boolean
+    default: "no"
+  - name: notes
+    type: text
+    rest: true
+---
+Review {{file}}
+`
+	m, err := ParseStatic("review", []byte(src))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Usage
+	wantUsage := "<file:string> [depth:integer=2] [tone:kind|blunt=kind] [strict:boolean=false] [notes:text…]"
+	if got := m.Usage(); got != wantUsage {
+		t.Fatalf("Usage() = %q, want %q", got, wantUsage)
+	}
+
+	// For
+	for _, tc := range []struct {
+		agent, profile string
+		want           bool
+	}{
+		{"claude", "", true},
+		{"claude", "opus", true},
+		{"codex", "fast", true},
+		{"codex", "", false},
+		{"shell", "", false},
+	} {
+		if got := m.For(tc.agent, tc.profile); got != tc.want {
+			t.Errorf("For(%q, %q) = %v, want %v", tc.agent, tc.profile, got, tc.want)
+		}
+	}
+	if !(&MetaPrompt{}).For("anything", "") {
+		t.Error("empty Agents should match every agent")
+	}
+
+	// Closing & ClosingOne
+	if Closing(" }} b") != 3 || Closing("}}") != 2 || Closing(" b}}") != 0 ||
+		ClosingOne(" } b") != 2 || ClosingOne("b}") != 0 {
+		t.Fatal("Closing / ClosingOne mismatch")
+	}
+
+	// Complete
+	for _, tc := range []struct {
+		text  string
+		want  Completion
+		found bool
+	}{
+		{"Review {{fi", Completion{Kind: CompleteName, Brace: 7, Start: 9, Typed: "fi"}, true},
+		{"Review {{ \t", Completion{Kind: CompleteName, Brace: 7, Start: 11}, true},
+		{"Review {{file}} ", Completion{}, false},
+		{"{#match to", Completion{Kind: CompleteSubject, Start: 8, Typed: "to"}, true},
+		{"a {#ma", Completion{Kind: CompleteTag, Brace: 2, Start: 3, Typed: "#ma"}, true},
+		{"{#match tone}\n{:ki", Completion{Kind: CompleteArm, Brace: 14, Start: 16, Typed: "ki", Open: "match", Block: "tone"}, true},
+		{"{#if x}a{:el", Completion{Kind: CompleteArm, Brace: 8, Start: 10, Typed: "el", Open: "if"}, true},
+		{"{#each xs as x}{/", Completion{Kind: CompleteTag, Brace: 15, Start: 16, Typed: "/", Open: "each"}, true},
+		{"a {:ki", Completion{}, false},
+	} {
+		got, ok := Complete(tc.text)
+		if ok != tc.found || got != tc.want {
+			t.Errorf("Complete(%q) = %+v, %v; want %+v, %v", tc.text, got, ok, tc.want, tc.found)
+		}
+	}
+
+	// ParseCall & ParseDraft
+	for draft, want := range map[string]Call{
+		"//rev":            {Name: "rev"},
+		"//rev a b":        {Name: "rev", Args: "a b"},
+		"//rev\nmore text": {Name: "rev", Args: "more text"},
+	} {
+		got, ok := ParseCall(draft)
+		if !ok || got != want {
+			t.Errorf("ParseCall(%q) = %+v, %v", draft, got, ok)
+		}
+	}
+	if _, ok := ParseCall("//"); ok {
+		t.Error("ParseCall(\"//\") = true, want false")
+	}
+	if got, ok := ParseDraft("//"); !ok || got != (Call{}) {
+		t.Errorf("ParseDraft(\"//\") = %+v, %v", got, ok)
 	}
 }

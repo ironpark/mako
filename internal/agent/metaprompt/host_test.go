@@ -448,3 +448,321 @@ func TestSplitTargetAndSchemaJSON(t *testing.T) {
 		t.Fatalf("SchemaJSON string = (%q, %v)", s, err)
 	}
 }
+
+func TestUseRootCycleAndDepthEnforcement(t *testing.T) {
+	t.Run("direct self-cycle a -> a rejected before second run", func(t *testing.T) {
+		var aRuns int
+		prompts := map[string]*MetaPrompt{}
+		a, err := Parse("a", []byte("```js run\nmako.status('run-a');\nconst res = await mako.use('a');\n```\n{{res}}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts["a"] = a
+
+		var host *fakeHost
+		host = &fakeHost{
+			useFn: func(ctx context.Context, name string, args map[string]any) (string, error) {
+				child := prompts[name]
+				return child.FillWith(ctx, args, nil, host)
+			},
+		}
+		origStatus := func() int {
+			host.mu.Lock()
+			defer host.mu.Unlock()
+			return len(host.statuses)
+		}
+
+		_, err = a.ExpandWith(t.Context(), "", nil, host)
+		if err == nil || !strings.Contains(err.Error(), "cycle detected: a -> a") {
+			t.Fatalf("expected self-cycle a -> a error, got %v", err)
+		}
+		aRuns = origStatus()
+		if aRuns != 1 {
+			t.Fatalf("prompt a ran %d times, want 1", aRuns)
+		}
+		if len(host.useCalls) != 0 {
+			t.Fatalf("host.Use should not be invoked on cycle, got %+v", host.useCalls)
+		}
+	})
+
+	t.Run("indirect cycle a -> b -> a rejected before a runs twice", func(t *testing.T) {
+		prompts := map[string]*MetaPrompt{}
+		a, err := Parse("a", []byte("```js run\nmako.status('run-a');\n```\n{@use b}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := Parse("b", []byte("```js run\nmako.status('run-b');\n```\n{@use a}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts["a"] = a
+		prompts["b"] = b
+
+		// Minimal host that does NOT call WithUseFrame itself: runtime enforces it centrally.
+		var host *fakeHost
+		host = &fakeHost{
+			useFn: func(ctx context.Context, name string, args map[string]any) (string, error) {
+				return prompts[name].FillWith(ctx, args, nil, host)
+			},
+		}
+
+		_, err = a.ExpandWith(t.Context(), "", nil, host)
+		if err == nil || !strings.Contains(err.Error(), "cycle detected: a -> b -> a") {
+			t.Fatalf("expected cycle a -> b -> a error, got %v", err)
+		}
+		if !slices.Equal(host.statuses, []string{"run-a", "run-b"}) {
+			t.Fatalf("statuses = %v, want [run-a run-b] (a must execute only once)", host.statuses)
+		}
+	})
+
+	t.Run("depth limit enforces MaxUseDepth=4", func(t *testing.T) {
+		prompts := map[string]*MetaPrompt{}
+		var err error
+		prompts["a"], err = Parse("a", []byte("a>{@use b}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts["b"], err = Parse("b", []byte("b>{@use c}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts["c"], err = Parse("c", []byte("c>{@use d}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts["d"], err = Parse("d", []byte("d-leaf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		var host *fakeHost
+		host = &fakeHost{
+			useFn: func(ctx context.Context, name string, args map[string]any) (string, error) {
+				return prompts[name].FillWith(ctx, args, nil, host)
+			},
+		}
+
+		got, err := prompts["a"].ExpandWith(t.Context(), "", nil, host)
+		if err != nil {
+			t.Fatalf("4-level chain unexpectedly failed: %v", err)
+		}
+		if got != "a>b>c>d-leaf" {
+			t.Fatalf("got %q, want a>b>c>d-leaf", got)
+		}
+
+		// Adding a 5th level (d -> e) must exceed MaxUseDepth (4) before e executes.
+		prompts["d"], err = Parse("d", []byte("d>{@use e}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts["e"], err = Parse("e", []byte("```js run\nmako.status('run-e');\n```\ne-leaf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := prompts["a"].ExpandWith(t.Context(), "", nil, host); err == nil || !strings.Contains(err.Error(), "depth limit") {
+			t.Fatalf("expected depth limit error for 5-level chain, got %v", err)
+		}
+		if slices.Contains(host.statuses, "run-e") {
+			t.Fatal("prompt e executed despite exceeding MaxUseDepth")
+		}
+	})
+
+	t.Run("sibling use calls to same child succeed", func(t *testing.T) {
+		leaf, err := Parse("leaf", []byte("---\nargs:\n  - name: v\n---\n[{{v}}]"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		root, err := Parse("root", []byte("```js run\nconst [x, y] = await Promise.all([mako.use('leaf', {v: '1'}), mako.use('leaf', {v: '2'})]);\nconst z = await mako.use('leaf', {v: '3'});\n```\n{{x}}{{y}}{{z}}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var host *fakeHost
+		host = &fakeHost{
+			useFn: func(ctx context.Context, name string, args map[string]any) (string, error) {
+				return leaf.FillWith(ctx, args, nil, host)
+			},
+		}
+		got, err := root.ExpandWith(t.Context(), "", nil, host)
+		if err != nil || got != "[1][2][3]" {
+			t.Fatalf("sibling reuse = (%q, %v), want ([1][2][3], nil)", got, err)
+		}
+	})
+}
+
+func TestGitArgumentHardening(t *testing.T) {
+	badBases := []string{
+		"--output=/tmp/pwn",
+		"-p",
+		"  -n",
+		"main\x00evil",
+		"main\n--stat",
+	}
+	for _, base := range badBases {
+		host := &fakeHost{}
+		raw, _ := json.Marshal(GitDiffRequest{Base: base})
+		if _, err := dispatchHostCall(t.Context(), host, "git.diff", raw); err == nil {
+			t.Errorf("git.diff accepted malicious base %q", base)
+		}
+		if len(host.gitDiffReqs) != 0 {
+			t.Errorf("git.diff invoked host for malicious base %q", base)
+		}
+
+		rawLog, _ := json.Marshal(GitLogRequest{Base: base})
+		if _, err := dispatchHostCall(t.Context(), host, "git.log", rawLog); err == nil {
+			t.Errorf("git.log accepted malicious base %q", base)
+		}
+		if len(host.gitLogReqs) != 0 {
+			t.Errorf("git.log invoked host for malicious base %q", base)
+		}
+	}
+
+	badPaths := []string{
+		"",
+		"   ",
+		"-foo",
+		" -foo",
+		"../secret",
+		"/etc/passwd",
+		"\\etc\\passwd",
+		"a/../b",
+		"a/../../b",
+		"a\\..\\b",
+		"a\x00b",
+	}
+	for _, p := range badPaths {
+		host := &fakeHost{}
+		raw, _ := json.Marshal(GitDiffRequest{Paths: []string{"ok.go", p}})
+		if _, err := dispatchHostCall(t.Context(), host, "git.diff", raw); err == nil {
+			t.Errorf("git.diff accepted malicious path %q", p)
+		}
+		if len(host.gitDiffReqs) != 0 {
+			t.Errorf("git.diff invoked host for malicious path %q", p)
+		}
+
+		if p != "" {
+			rawLog, _ := json.Marshal(GitLogRequest{Path: p})
+			if _, err := dispatchHostCall(t.Context(), host, "git.log", rawLog); err == nil {
+				t.Errorf("git.log accepted malicious path %q", p)
+			}
+			if len(host.gitLogReqs) != 0 {
+				t.Errorf("git.log invoked host for malicious path %q", p)
+			}
+		}
+	}
+
+	// Valid arguments pass and trim base cleanly.
+	host := &fakeHost{gitDiffOut: "ok"}
+	raw, _ := json.Marshal(GitDiffRequest{Base: "  origin/main...HEAD  ", Paths: []string{"internal/agent/metaprompt/host.go"}})
+	if _, err := dispatchHostCall(t.Context(), host, "git.diff", raw); err != nil {
+		t.Fatalf("valid git.diff failed: %v", err)
+	}
+	if len(host.gitDiffReqs) != 1 || host.gitDiffReqs[0].Base != "origin/main...HEAD" {
+		t.Fatalf("gitDiffReqs = %+v", host.gitDiffReqs)
+	}
+}
+
+func TestActiveJSCPUBudgetUnderConcurrentAsyncHostCalls(t *testing.T) {
+	origTimeout := scriptTimeout
+	scriptTimeout = 150 * time.Millisecond
+	t.Cleanup(func() { scriptTimeout = origTimeout })
+
+	makeHost := func() *fakeHost {
+		return &fakeHost{
+			askCtxFn: func(ctx context.Context, req AskRequest) (AskResult, error) {
+				delay := 2 * time.Second
+				switch req.Prompt {
+				case "fast":
+					delay = 5 * time.Millisecond
+				case "medium":
+					delay = 300 * time.Millisecond
+				}
+				timer := time.NewTimer(delay)
+				defer timer.Stop()
+				select {
+				case <-timer.C:
+					return AskResult{Format: "text", Output: req.Prompt + "-ok"}, nil
+				case <-ctx.Done():
+					return AskResult{}, ctx.Err()
+				}
+			},
+		}
+	}
+
+	cases := []struct {
+		name string
+		src  string
+	}{
+		{
+			name: "Promise.all spin while slow host call in flight",
+			src:  "```js run\nawait Promise.all([mako.ask('slow'), (async () => { while (true) {} })()]);\n```\nok",
+		},
+		{
+			name: "spin after fast host call while slow host call still in flight",
+			src:  "```js run\nconst s = mako.ask('slow');\nawait mako.ask('fast');\nwhile (true) {}\n```\nok",
+		},
+		{
+			name: "setTimeout spin while slow host call in flight",
+			src:  "```js run\nconst s = mako.ask('slow');\nsetTimeout(() => { while (true) {} }, 10);\nawait s;\n```\nok",
+		},
+		{
+			name: "os.setTimeout spin while slow host call in flight",
+			src:  "```js run\nconst s = mako.ask('slow');\nos.setTimeout(() => { while (true) {} }, 10);\nawait s;\n```\nok",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := Parse("cpu-spin", []byte(tc.src))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+			start := time.Now()
+			_, err = m.ExpandWith(t.Context(), "", nil, makeHost())
+			elapsed := time.Since(start)
+			if !errors.Is(err, errScriptCPU) {
+				t.Fatalf("expected errScriptCPU, got %v (elapsed %v)", err, elapsed)
+			}
+			if elapsed > 1200*time.Millisecond {
+				t.Fatalf("took %v to interrupt active JS spin, expected ~150ms", elapsed)
+			}
+		})
+	}
+
+	t.Run("genuine concurrent async host waits do not consume JS CPU budget", func(t *testing.T) {
+		m, err := Parse("cpu-wait", []byte("```js run\nconst [a, b] = await Promise.all([mako.ask('medium'), mako.ask('medium')]);\n```\n{{a}}|{{b}}"))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		got, err := m.ExpandWith(t.Context(), "", nil, makeHost())
+		if err != nil {
+			t.Fatalf("ExpandWith failed: %v", err)
+		}
+		if got != "medium-ok|medium-ok" {
+			t.Fatalf("got %q, want medium-ok|medium-ok", got)
+		}
+	})
+
+	t.Run("no QuickJS value leaks across async host calls", func(t *testing.T) {
+		origLeak := jsLeakCheck
+		origErr := onJSCloseErr
+		var closeErr error
+		jsLeakCheck = true
+		onJSCloseErr = func(err error) { closeErr = err }
+		t.Cleanup(func() {
+			jsLeakCheck = origLeak
+			onJSCloseErr = origErr
+		})
+
+		m, err := Parse("leak-check", []byte("```js run\nconst a = await mako.ask('fast');\nmako.status('ok');\n```\n{{a}}"))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		got, err := m.ExpandWith(t.Context(), "", nil, makeHost())
+		if err != nil || got != "fast-ok" {
+			t.Fatalf("ExpandWith = (%q, %v)", got, err)
+		}
+		if closeErr != nil {
+			t.Fatalf("QuickJS leaked values: %v", closeErr)
+		}
+	})
+}

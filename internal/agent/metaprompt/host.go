@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -41,7 +42,28 @@ var (
 	errScriptWall = errors.New("its meta prompt script ran too long")
 )
 
-type useStackKey struct{}
+type (
+	useStackKey       struct{}
+	useFramePushedKey struct{}
+)
+
+func pendingUseFrame(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	name, _ := ctx.Value(useFramePushedKey{}).(string)
+	return name
+}
+
+func clearUseFrameMarker(ctx context.Context) context.Context {
+	if ctx == nil {
+		return context.Background()
+	}
+	if pendingUseFrame(ctx) == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, useFramePushedKey{}, "")
+}
 
 // UseStack returns a copy of the active meta-prompt use call stack stored in ctx.
 func UseStack(ctx context.Context) []string {
@@ -65,7 +87,10 @@ func UseDepth(ctx context.Context) int {
 }
 
 // WithUseFrame pushes name onto the meta-prompt use stack in ctx, rejecting
-// cycles (a -> b -> a) and nesting depths >= MaxUseDepth.
+// cycles (a -> b -> a) and nesting depths >= MaxUseDepth. If name was already
+// pushed as the pending transition for the current use hop, ctx is returned
+// unchanged so Host.Use implementations that also call WithUseFrame do not
+// double-push the same hop.
 func WithUseFrame(ctx context.Context, name string) (context.Context, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -73,6 +98,12 @@ func WithUseFrame(ctx context.Context, name string) (context.Context, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, errors.New("meta prompt use: name is required")
+	}
+	if pending := pendingUseFrame(ctx); pending != "" {
+		if pending == name {
+			return ctx, nil
+		}
+		ctx = context.WithValue(ctx, useFramePushedKey{}, "")
 	}
 	stack := UseStack(ctx)
 	if slices.Contains(stack, name) {
@@ -86,6 +117,45 @@ func WithUseFrame(ctx context.Context, name string) (context.Context, error) {
 	copy(next, stack)
 	next[len(stack)] = name
 	return context.WithValue(ctx, useStackKey{}, next), nil
+}
+
+// ensurePendingUseFrame pushes name onto ctx's use stack if not already pushed
+// for this use hop, and records it as pending until the child FillWith starts.
+func ensurePendingUseFrame(ctx context.Context, name string) (context.Context, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, errors.New("meta prompt use: name is required")
+	}
+	if pendingUseFrame(ctx) == name {
+		return ctx, nil
+	}
+	next, err := WithUseFrame(ctx, name)
+	if err != nil {
+		return nil, err
+	}
+	return context.WithValue(next, useFramePushedKey{}, name), nil
+}
+
+// enterUseFrame records a meta prompt as actively executing in ctx. When name
+// matches the pending use frame pushed for this hop, it consumes the marker
+// without double-pushing; otherwise it pushes name via WithUseFrame.
+func enterUseFrame(ctx context.Context, name string) (context.Context, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	name = strings.TrimSpace(name)
+	pending := pendingUseFrame(ctx)
+	cleared := clearUseFrameMarker(ctx)
+	if name == "" {
+		return cleared, nil
+	}
+	if pending != "" && pending == name {
+		return cleared, nil
+	}
+	return WithUseFrame(cleared, name)
 }
 
 // AgentCatalog lists agents, profiles, and models available on the node.
@@ -289,15 +359,18 @@ type scriptBudget struct {
 	done     chan struct{}
 	deadline time.Time
 
-	mu       sync.Mutex
-	err      error
-	released bool
-	left     time.Duration
-	started  time.Time
-	paused   int
-	timer    *time.Timer
-	wall     *time.Timer
-	stop     func() bool
+	mu         sync.Mutex
+	err        error
+	released   bool
+	left       time.Duration
+	started    time.Time
+	jsActive   bool
+	syncPaused int
+	inFlight   int
+	epoch      int64
+	timer      *time.Timer
+	wall       *time.Timer
+	stop       func() bool
 }
 
 func newBudget(parent context.Context, cpu, wall time.Duration) *scriptBudget {
@@ -308,7 +381,14 @@ func newBudget(parent context.Context, cpu, wall time.Duration) *scriptBudget {
 	if pd, ok := parent.Deadline(); ok && pd.Before(deadline) {
 		deadline = pd
 	}
-	b := &scriptBudget{parent: parent, done: make(chan struct{}), deadline: deadline, left: cpu, started: time.Now()}
+	b := &scriptBudget{
+		parent:   parent,
+		done:     make(chan struct{}),
+		deadline: deadline,
+		left:     cpu,
+		started:  time.Now(),
+		jsActive: true,
+	}
 	if err := parent.Err(); err != nil {
 		b.end(err)
 	}
@@ -321,7 +401,11 @@ func newBudget(parent context.Context, cpu, wall time.Duration) *scriptBudget {
 func (b *scriptBudget) endCPU() {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.paused > 0 || b.err != nil {
+	if !b.jsActive || b.syncPaused > 0 || b.err != nil || b.released {
+		return
+	}
+	if elapsed := time.Since(b.started); elapsed < b.left {
+		b.timer.Reset(b.left - elapsed)
 		return
 	}
 	b.err = errScriptCPU
@@ -338,23 +422,20 @@ func (b *scriptBudget) end(err error) {
 	close(b.done)
 }
 
-func (b *scriptBudget) pause() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.paused++
-	if b.paused == 1 && b.err == nil && !b.released {
-		b.timer.Stop()
-		b.left -= time.Since(b.started)
-	}
-}
-
-func (b *scriptBudget) resume() {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.paused--
-	if b.paused > 0 || b.err != nil || b.released {
+func (b *scriptBudget) setIdleLocked() {
+	if !b.jsActive || b.err != nil || b.released {
 		return
 	}
+	b.jsActive = false
+	b.timer.Stop()
+	b.left -= time.Since(b.started)
+}
+
+func (b *scriptBudget) setActiveLocked() {
+	if b.jsActive || b.syncPaused > 0 || b.err != nil || b.released {
+		return
+	}
+	b.jsActive = true
 	b.started = time.Now()
 	if b.left <= 0 {
 		b.err = errScriptCPU
@@ -362,6 +443,70 @@ func (b *scriptBudget) resume() {
 		return
 	}
 	b.timer.Reset(b.left)
+}
+
+func (b *scriptBudget) pauseSync() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.syncPaused++
+	if b.syncPaused == 1 {
+		b.setIdleLocked()
+	}
+}
+
+func (b *scriptBudget) resumeSync() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.syncPaused > 0 {
+		b.syncPaused--
+	}
+	if b.syncPaused == 0 {
+		b.epoch++
+		b.setActiveLocked()
+	}
+}
+
+func (b *scriptBudget) beginHostCall() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.inFlight++
+	b.epoch++
+	b.setActiveLocked()
+	return b.epoch
+}
+
+func (b *scriptBudget) endHostCall() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.inFlight > 0 {
+		b.inFlight--
+	}
+	b.epoch++
+	b.setActiveLocked()
+}
+
+func (b *scriptBudget) markActive() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.epoch++
+	b.setActiveLocked()
+}
+
+func (b *scriptBudget) markIdle(expectedEpoch int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.inFlight > 0 && b.epoch == expectedEpoch {
+		b.setIdleLocked()
+	}
+}
+
+func (b *scriptBudget) idleEpoch() int64 {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.inFlight == 0 {
+		return 0
+	}
+	return b.epoch
 }
 
 func (b *scriptBudget) release() {
@@ -414,6 +559,77 @@ const makoPreludeJS = `const mako = (() => {
   delete globalThis.__makoCall;
   const __status = globalThis.__makoStatus;
   delete globalThis.__makoStatus;
+  const __active = globalThis.__makoActive;
+  delete globalThis.__makoActive;
+  const __idle = globalThis.__makoIdle;
+  delete globalThis.__makoIdle;
+  const __idleEpoch = globalThis.__makoIdleEpoch;
+  delete globalThis.__makoIdleEpoch;
+
+  const __rawSetTimeout = globalThis.setTimeout;
+  const __rawClearTimeout = globalThis.clearTimeout;
+  const __rawSetInterval = globalThis.setInterval;
+
+  let __idleTimer = 0;
+  function __clearIdleTimer() {
+    if (__idleTimer) {
+      __rawClearTimeout(__idleTimer);
+      __idleTimer = 0;
+    }
+  }
+  function __scheduleIdle() {
+    __clearIdleTimer();
+    const ep = __idleEpoch();
+    if (ep > 0) {
+      __idleTimer = __rawSetTimeout(() => {
+        __idleTimer = 0;
+        __idle(ep);
+      }, 0);
+    }
+  }
+
+  function __wrapTimer(rawFn) {
+    if (typeof rawFn !== "function") {
+      return rawFn;
+    }
+    return function(cb, delay, ...args) {
+      if (typeof cb !== "function") {
+        return rawFn(cb, delay, ...args);
+      }
+      return rawFn(() => {
+        __active();
+        try {
+          return cb(...args);
+        } finally {
+          __scheduleIdle();
+        }
+      }, delay);
+    };
+  }
+
+  globalThis.setTimeout = __wrapTimer(__rawSetTimeout);
+  globalThis.setInterval = __wrapTimer(__rawSetInterval);
+  if (globalThis.os && typeof globalThis.os === "object") {
+    const __origOs = globalThis.os;
+    const __wrappedOs = Object.create(null);
+    for (const k of Object.keys(__origOs)) {
+      __wrappedOs[k] = __origOs[k];
+    }
+    __wrappedOs.setTimeout = globalThis.setTimeout;
+    __wrappedOs.setInterval = globalThis.setInterval;
+    globalThis.os = Object.freeze(__wrappedOs);
+  }
+
+  async function __callHost(op, payload) {
+    const p = __call(op, payload);
+    __scheduleIdle();
+    try {
+      return await p;
+    } finally {
+      __active();
+      __scheduleIdle();
+    }
+  }
 
   function normalizeSpawnOrAsk(arg0, arg1, extra) {
     let opts;
@@ -440,12 +656,12 @@ const makoPreludeJS = `const mako = (() => {
     } else if (arg && typeof arg === "object") {
       opts = arg;
     }
-    return JSON.parse(await __call("agents", JSON.stringify(opts)));
+    return JSON.parse(await __callHost("agents", JSON.stringify(opts)));
   }
 
   async function spawn(arg0, arg1, extra) {
     const opts = normalizeSpawnOrAsk(arg0, arg1, extra);
-    return JSON.parse(await __call("spawn", JSON.stringify(opts)));
+    return JSON.parse(await __callHost("spawn", JSON.stringify(opts)));
   }
 
   async function ask(arg0, arg1, extra) {
@@ -453,7 +669,7 @@ const makoPreludeJS = `const mako = (() => {
     if (!opts.format && opts.schema !== undefined && opts.schema !== null) {
       opts.format = "json";
     }
-    const res = JSON.parse(await __call("ask", JSON.stringify(opts)));
+    const res = JSON.parse(await __callHost("ask", JSON.stringify(opts)));
     if (res.format === "json") {
       return JSON.parse(res.output);
     }
@@ -464,7 +680,7 @@ const makoPreludeJS = `const mako = (() => {
     if (!opts || typeof opts !== "object") {
       throw new TypeError("mako.decide expects an options object");
     }
-    return JSON.parse(await __call("decide", JSON.stringify(opts)));
+    return JSON.parse(await __callHost("decide", JSON.stringify(opts)));
   }
 
   decide.choice = async (state, optionsOrCriteria, extra) => {
@@ -503,7 +719,7 @@ const makoPreludeJS = `const mako = (() => {
 
   const git = Object.freeze({
     async status() {
-      return JSON.parse(await __call("git.status", "{}"));
+      return JSON.parse(await __callHost("git.status", "{}"));
     },
     async diff(opts) {
       let req = {};
@@ -513,7 +729,7 @@ const makoPreludeJS = `const mako = (() => {
         }
         req = opts;
       }
-      return JSON.parse(await __call("git.diff", JSON.stringify(req)));
+      return JSON.parse(await __callHost("git.diff", JSON.stringify(req)));
     },
     async log(opts) {
       let req = {};
@@ -525,7 +741,7 @@ const makoPreludeJS = `const mako = (() => {
         }
         req = opts;
       }
-      return JSON.parse(await __call("git.log", JSON.stringify(req)));
+      return JSON.parse(await __callHost("git.log", JSON.stringify(req)));
     },
   });
 
@@ -543,19 +759,19 @@ const makoPreludeJS = `const mako = (() => {
         }
         req = Object.assign({}, opts, { path });
       }
-      return JSON.parse(await __call("fs.read", JSON.stringify(req)));
+      return JSON.parse(await __callHost("fs.read", JSON.stringify(req)));
     },
     async glob(pattern) {
       if (typeof pattern !== "string") {
         throw new TypeError("mako.fs.glob expects a pattern string");
       }
-      return JSON.parse(await __call("fs.glob", JSON.stringify({ pattern })));
+      return JSON.parse(await __callHost("fs.glob", JSON.stringify({ pattern })));
     },
   });
 
   const session = Object.freeze({
     async info() {
-      return JSON.parse(await __call("session.info", "{}"));
+      return JSON.parse(await __callHost("session.info", "{}"));
     },
     async recent(limit) {
       let req = {};
@@ -567,7 +783,7 @@ const makoPreludeJS = `const mako = (() => {
         }
         req = limit;
       }
-      return JSON.parse(await __call("session.recent", JSON.stringify(req)));
+      return JSON.parse(await __callHost("session.recent", JSON.stringify(req)));
     },
   });
 
@@ -582,11 +798,12 @@ const makoPreludeJS = `const mako = (() => {
       }
       argObj = args;
     }
-    return JSON.parse(await __call("use", JSON.stringify({ name, args: argObj })));
+    return JSON.parse(await __callHost("use", JSON.stringify({ name, args: argObj })));
   }
 
   function status(message) {
     __status(message === undefined || message === null ? "" : String(message));
+    __scheduleIdle();
     return Promise.resolve();
   }
 
@@ -601,7 +818,7 @@ const makoPreludeJS = `const mako = (() => {
       }
       argObj = args;
     }
-    return JSON.parse(await __call("tool", JSON.stringify({ name, args: argObj })));
+    return JSON.parse(await __callHost("tool", JSON.stringify({ name, args: argObj })));
   }
 
   return Object.freeze({
@@ -622,12 +839,12 @@ const makoPreludeJS = `const mako = (() => {
 func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[string]string, typed map[string]any, builtins map[string]string, host Host) (_ string, err error) {
 	defer trappedScript(&err)
 
-	b.pause()
+	b.pauseSync()
 	resumed := false
 	resume := func() {
 		if !resumed {
 			resumed = true
-			b.resume()
+			b.resumeSync()
 		}
 	}
 	defer resume()
@@ -653,34 +870,73 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 		}
 	}
 	sem := make(chan struct{}, maxConcurrentHostCalls)
-	if err := rt.Set("__makoCall", qngg.Async(func(ctx context.Context, op, payload string) (string, error) {
+	if err := rt.SetFunc("__makoCall", func(call *qngg.FunctionCall) (*qngg.Value, error) {
+		args := call.Args()
+		var op, payload string
+		if len(args) > 0 {
+			op = args[0].String()
+		}
+		if len(args) > 1 {
+			payload = args[1].String()
+		}
+		promise, res := rt.NewPromise()
 		if host == nil {
-			return "", fmt.Errorf("mako.%s requires an active Mako session", op)
+			res.Reject(fmt.Errorf("mako.%s requires an active Mako session", op))
+			return promise, nil
 		}
-		select {
-		case sem <- struct{}{}:
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
-		defer func() { <-sem }()
-		b.pause()
-		defer b.resume()
-
-		out, callErr := dispatchHostCall(ctx, host, op, []byte(payload))
-		if callErr != nil {
-			return "", callErr
-		}
-		return string(out), nil
-	})); err != nil {
+		callCtx := call.Context()
+		b.beginHostCall()
+		go func() {
+			var (
+				out     []byte
+				callErr error
+			)
+			defer func() {
+				if r := recover(); r != nil {
+					callErr = fmt.Errorf("mako.%s panic: %v", op, r)
+				}
+				b.endHostCall()
+				if callErr != nil {
+					res.Reject(callErr)
+				} else {
+					res.Resolve(string(out))
+				}
+			}()
+			select {
+			case sem <- struct{}{}:
+			case <-callCtx.Done():
+				callErr = callCtx.Err()
+				return
+			}
+			defer func() { <-sem }()
+			out, callErr = dispatchHostCall(callCtx, host, op, []byte(payload))
+		}()
+		return promise, nil
+	}); err != nil {
 		return "", err
 	}
 	if err := rt.Set("__makoStatus", func(msg string) {
 		if host == nil {
 			return
 		}
-		b.pause()
-		defer b.resume()
+		b.pauseSync()
+		defer b.resumeSync()
 		host.Status(b, msg)
+	}); err != nil {
+		return "", err
+	}
+	if err := rt.Set("__makoActive", func() {
+		b.markActive()
+	}); err != nil {
+		return "", err
+	}
+	if err := rt.Set("__makoIdle", func(expectedEpoch int64) {
+		b.markIdle(expectedEpoch)
+	}); err != nil {
+		return "", err
+	}
+	if err := rt.Set("__makoIdleEpoch", func() int64 {
+		return b.idleEpoch()
 	}); err != nil {
 		return "", err
 	}
@@ -769,6 +1025,16 @@ func dispatchHostCall(ctx context.Context, host Host, op string, raw []byte) ([]
 				return nil, fmt.Errorf("mako.git.diff: %w", err)
 			}
 		}
+		base, err := validateGitBase("mako.git.diff", req.Base)
+		if err != nil {
+			return nil, err
+		}
+		req.Base = base
+		for _, p := range req.Paths {
+			if err := validateGitPath("mako.git.diff", p); err != nil {
+				return nil, err
+			}
+		}
 		if req.MaxBytes <= 0 {
 			req.MaxBytes = DefaultGitDiffMaxBytes
 		} else if req.MaxBytes > MaxFSReadBytes {
@@ -784,6 +1050,16 @@ func dispatchHostCall(ctx context.Context, host Host, op string, raw []byte) ([]
 		if len(raw) > 0 {
 			if err := json.Unmarshal(raw, &req); err != nil {
 				return nil, fmt.Errorf("mako.git.log: %w", err)
+			}
+		}
+		base, err := validateGitBase("mako.git.log", req.Base)
+		if err != nil {
+			return nil, err
+		}
+		req.Base = base
+		if req.Path != "" {
+			if err := validateGitPath("mako.git.log", req.Path); err != nil {
+				return nil, err
 			}
 		}
 		if req.Limit <= 0 {
@@ -876,7 +1152,11 @@ func dispatchHostCall(ctx context.Context, host Host, op string, raw []byte) ([]
 		if name == "" {
 			return nil, errors.New("mako.use: meta prompt name is required")
 		}
-		res, err := host.Use(ctx, name, in.Args)
+		useCtx, err := ensurePendingUseFrame(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		res, err := host.Use(useCtx, name, in.Args)
 		if err != nil {
 			return nil, err
 		}
@@ -901,6 +1181,47 @@ func dispatchHostCall(ctx context.Context, host Host, op string, raw []byte) ([]
 	default:
 		return nil, fmt.Errorf("unknown mako call %q", op)
 	}
+}
+
+func validateGitBase(op, base string) (string, error) {
+	base = strings.TrimSpace(base)
+	if base == "" {
+		return "", nil
+	}
+	if strings.HasPrefix(base, "-") {
+		return "", fmt.Errorf("%s: base %q must not start with \"-\"", op, base)
+	}
+	for _, r := range base {
+		if r == 0 || r < 0x20 || r == 0x7f {
+			return "", fmt.Errorf("%s: base contains invalid control character", op)
+		}
+	}
+	return base, nil
+}
+
+func validateGitPath(op, p string) error {
+	if strings.TrimSpace(p) == "" {
+		return fmt.Errorf("%s: path must not be empty", op)
+	}
+	if strings.IndexByte(p, 0) >= 0 {
+		return fmt.Errorf("%s: path contains NUL byte", op)
+	}
+	if strings.HasPrefix(p, "-") || strings.HasPrefix(strings.TrimSpace(p), "-") {
+		return fmt.Errorf("%s: path %q must not start with \"-\"", op, p)
+	}
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\") || filepath.IsAbs(p) || filepath.VolumeName(p) != "" {
+		return fmt.Errorf("%s: path %q must be relative to project root", op, p)
+	}
+	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if seg == ".." {
+			return fmt.Errorf("%s: path %q must not traverse parent directories", op, p)
+		}
+	}
+	clean := filepath.Clean(filepath.FromSlash(p))
+	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
+		return fmt.Errorf("%s: path %q must not traverse parent directories", op, p)
+	}
+	return nil
 }
 
 func scriptErrorWithBudget(b *scriptBudget, err error) error {

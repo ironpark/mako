@@ -149,3 +149,162 @@ func TestDryRunHostPropagatesThroughUseHostAware(t *testing.T) {
 		t.Fatalf("trace[1] = %+v", trace[1])
 	}
 }
+
+type blockingReadHost struct {
+	*fakeHost
+	firstEntered chan struct{}
+	secondDone   chan struct{}
+}
+
+func (h *blockingReadHost) FSRead(ctx context.Context, path string, maxBytes int) (string, error) {
+	if path == "first.txt" {
+		close(h.firstEntered)
+		select {
+		case <-h.secondDone:
+		case <-ctx.Done():
+			return "", ctx.Err()
+		}
+		return "one", nil
+	}
+	res, err := h.fakeHost.FSRead(ctx, path, maxBytes)
+	if path == "second.txt" {
+		close(h.secondDone)
+	}
+	return res, err
+}
+
+func (h *blockingReadHost) Status(ctx context.Context, message string) {
+	if message == "barrier" {
+		select {
+		case <-h.firstEntered:
+		case <-ctx.Done():
+		}
+	}
+	h.fakeHost.Status(ctx, message)
+}
+
+func TestDryRunHostDeterministicInvocationOrder(t *testing.T) {
+	base := &blockingReadHost{
+		fakeHost: &fakeHost{
+			gitStatus:   GitStatus{Branch: "feat/order", Clean: true},
+			sessionInfo: SessionContext{SessionID: "sess-99"},
+			fsFiles:     map[string]string{"second.txt": "two"},
+		},
+		firstEntered: make(chan struct{}),
+		secondDone:   make(chan struct{}),
+	}
+	dry := NewDryRunHost(base)
+
+	src := "```js run\n" +
+		"const p1 = mako.fs.read('first.txt');\n" +
+		"mako.status('barrier');\n" +
+		"const p2 = mako.fs.read('second.txt');\n" +
+		"const [a, b] = await Promise.all([p1, p2]);\n" +
+		"const st = await mako.git.status();\n" +
+		"const si = await mako.session.info();\n" +
+		"```\n{{a}}|{{b}}|{{st.branch}}|{{si.sessionId}}"
+
+	m, err := Parse("dry-order", []byte(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	got, err := m.ExpandWith(t.Context(), "", nil, dry)
+	if err != nil {
+		t.Fatalf("ExpandWith: %v", err)
+	}
+	if got != "one|two|feat/order|sess-99" {
+		t.Fatalf("got %q", got)
+	}
+
+	trace := dry.Trace()
+	if len(trace) != 5 {
+		t.Fatalf("trace len = %d, want 5: %+v", len(trace), trace)
+	}
+	firstIdx, secondIdx := -1, -1
+	for i, tr := range trace {
+		if tr.Method == "mako.fs.read" && tr.Summary == "first.txt" {
+			firstIdx = i
+		}
+		if tr.Method == "mako.fs.read" && tr.Summary == "second.txt" {
+			secondIdx = i
+		}
+	}
+	if firstIdx < 0 || secondIdx < 0 || firstIdx >= secondIdx {
+		t.Fatalf("expected first.txt before second.txt in invocation order, got firstIdx=%d secondIdx=%d trace=%+v", firstIdx, secondIdx, trace)
+	}
+	if trace[3].Method != "mako.git.status" || trace[3].Summary != "feat/order" {
+		t.Fatalf("trace[3] = %+v, want branch summary", trace[3])
+	}
+	if trace[4].Method != "mako.session.info" || trace[4].Summary != "sess-99" {
+		t.Fatalf("trace[4] = %+v, want sessionId summary", trace[4])
+	}
+
+	// Direct concurrent Go calls also preserve strict entry order even when call #2 completes first.
+	directBase := &blockingReadHost{
+		fakeHost:     &fakeHost{fsFiles: map[string]string{"second.txt": "two"}},
+		firstEntered: make(chan struct{}),
+		secondDone:   make(chan struct{}),
+	}
+	directDry := NewDryRunHost(directBase)
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := directDry.FSRead(t.Context(), "first.txt", 0)
+		errCh <- err
+	}()
+	<-directBase.firstEntered
+	if _, err := directDry.FSRead(t.Context(), "second.txt", 0); err != nil {
+		t.Fatalf("second FSRead: %v", err)
+	}
+	if err := <-errCh; err != nil {
+		t.Fatalf("first FSRead: %v", err)
+	}
+	directTrace := directDry.Trace()
+	if len(directTrace) != 2 || directTrace[0].Summary != "first.txt" || directTrace[1].Summary != "second.txt" {
+		t.Fatalf("direct trace = %+v, want [first.txt, second.txt]", directTrace)
+	}
+}
+
+func TestDryRunHostUseCycleAndDepthEnforcement(t *testing.T) {
+	t.Run("indirect cycle a -> b -> a caught via DryRunHost", func(t *testing.T) {
+		a, err := Parse("a", []byte("```js run\nmako.status('run-a');\n```\n{@use b}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := Parse("b", []byte("```js run\nmako.status('run-b');\n```\n{@use a}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := &useAwareHost{
+			fakeHost: &fakeHost{},
+			children: map[string]*MetaPrompt{"a": a, "b": b},
+		}
+		dry := NewDryRunHost(base)
+		_, err = a.ExpandWith(t.Context(), "", nil, dry)
+		if err == nil || !strings.Contains(err.Error(), "cycle detected: a -> b -> a") {
+			t.Fatalf("expected cycle a -> b -> a error, got %v", err)
+		}
+		if len(base.statuses) != 2 || base.statuses[0] != "run-a" || base.statuses[1] != "run-b" {
+			t.Fatalf("statuses = %v, want [run-a run-b]", base.statuses)
+		}
+	})
+
+	t.Run("direct DryRunHost.Use enforces cycles and MaxUseDepth", func(t *testing.T) {
+		dryNil := NewDryRunHost(nil)
+		ctx, err := WithUseFrame(t.Context(), "alpha")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := dryNil.Use(ctx, "alpha", nil); err == nil || !strings.Contains(err.Error(), "cycle detected: alpha -> alpha") {
+			t.Fatalf("expected self-cycle error on direct DryRunHost.Use, got %v", err)
+		}
+		for _, n := range []string{"beta", "gamma", "delta"} {
+			ctx, err = WithUseFrame(ctx, n)
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := dryNil.Use(ctx, "epsilon", nil); err == nil || !strings.Contains(err.Error(), "depth limit") {
+			t.Fatalf("expected depth limit error on direct DryRunHost.Use, got %v", err)
+		}
+	})
+}

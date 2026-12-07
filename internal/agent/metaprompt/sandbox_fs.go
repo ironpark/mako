@@ -8,13 +8,21 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
 
+// foldCase matches repotrust's convention for case-insensitive macOS/Windows filesystems.
+var foldCase = runtime.GOOS == "darwin" || runtime.GOOS == "windows"
+
+// maxFSGlobEntries bounds total filesystem entries visited during a single GlobSandboxed walk.
+var maxFSGlobEntries = 50_000
+
 // ReadSandboxedFile reads up to maxBytes of the regular file at rel inside root.
-// It rejects empty paths, absolute paths, NUL bytes, parent traversal, symlinks
-// escaping root, and non-regular files (directories, FIFOs, devices, sockets),
+// It rejects empty paths, absolute paths, NUL bytes, parent traversal, .git
+// paths, symlinks escaping root or targeting .git, and non-regular files
+// (directories, FIFOs, devices, sockets), using a rooted non-blocking open and
 // re-verifying file identity after open to defend against TOCTOU swaps.
 func ReadSandboxedFile(root, rel string, maxBytes int) (string, error) {
 	realRoot, err := resolveSandboxRoot(root)
@@ -25,6 +33,10 @@ func ReadSandboxedFile(root, rel string, maxBytes int) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	displayRel := filepath.ToSlash(cleanRel)
+	if isGitPath(cleanRel) {
+		return "", fmt.Errorf("path %q cannot access .git", displayRel)
+	}
 	if maxBytes <= 0 {
 		maxBytes = DefaultFSReadMaxBytes
 	} else if maxBytes > MaxFSReadBytes {
@@ -33,72 +45,77 @@ func ReadSandboxedFile(root, rel string, maxBytes int) (string, error) {
 
 	joined := filepath.Join(realRoot, cleanRel)
 	if _, err := os.Lstat(joined); err != nil {
-		return "", err
+		return "", sanitizePathError(displayRel, err)
 	}
 	resolved, err := filepath.EvalSymlinks(joined)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(displayRel, err)
 	}
-	if !isWithinRoot(realRoot, resolved) {
-		return "", fmt.Errorf("path %q escapes sandbox root", rel)
+	relResolved, ok := relWithinRoot(realRoot, resolved)
+	if !ok || relResolved == "." {
+		return "", fmt.Errorf("path %q escapes sandbox root", displayRel)
 	}
-	// Stat the resolved path before opening so FIFOs/devices never block Open.
+	if isGitPath(relResolved) {
+		return "", fmt.Errorf("path %q cannot access .git", displayRel)
+	}
+	// Stat the resolved path before opening so FIFOs/devices fail early, then
+	// open non-blockingly via os.Root and re-stat to defeat TOCTOU swaps.
 	before, err := os.Lstat(resolved)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(displayRel, err)
 	}
 	if !before.Mode().IsRegular() {
-		return "", fmt.Errorf("path %q is not a regular file", filepath.ToSlash(cleanRel))
-	}
-
-	relResolved, err := filepath.Rel(realRoot, resolved)
-	if err != nil || relResolved == "." || relResolved == ".." || strings.HasPrefix(relResolved, ".."+string(filepath.Separator)) {
-		return "", fmt.Errorf("path %q escapes sandbox root", rel)
+		return "", fmt.Errorf("path %q is not a regular file", displayRel)
 	}
 
 	rootFS, err := os.OpenRoot(realRoot)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(displayRel, err)
 	}
 	defer rootFS.Close()
 
-	f, err := rootFS.Open(relResolved)
+	f, err := openSandboxedRegular(rootFS, relResolved)
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(displayRel, err)
 	}
 	defer f.Close()
 
 	after, err := f.Stat()
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(displayRel, err)
 	}
-	if !after.Mode().IsRegular() || !os.SameFile(before, after) {
-		return "", fmt.Errorf("path %q changed while opening", filepath.ToSlash(cleanRel))
+	if !after.Mode().IsRegular() {
+		return "", fmt.Errorf("path %q is not a regular file", displayRel)
+	}
+	if !os.SameFile(before, after) {
+		return "", fmt.Errorf("path %q changed while opening", displayRel)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(f, int64(maxBytes)))
 	if err != nil {
-		return "", err
+		return "", sanitizePathError(displayRel, err)
 	}
 	return string(data), nil
 }
 
 // GlobSandboxed finds regular files inside root matching pattern (supporting *,
 // ?, [...], and recursive ** segments). It never follows symlinks outside root,
-// skips .git unless pattern explicitly starts with .git, and returns sorted
-// slash-separated relative paths capped at MaxFSGlobResults.
+// skips .git unless pattern explicitly starts with .git, prunes unreachable
+// directories, bounds traversal work, and returns sorted slash-separated
+// relative paths capped at MaxFSGlobResults.
 func GlobSandboxed(root, pattern string) ([]string, error) {
 	realRoot, err := resolveSandboxRoot(root)
 	if err != nil {
 		return nil, err
 	}
-	pat, patSegs, err := normalizeGlobPattern(pattern)
+	_, patSegs, err := normalizeGlobPattern(pattern)
 	if err != nil {
 		return nil, err
 	}
-	allowGit := pat == ".git" || strings.HasPrefix(pat, ".git/")
+	allowGit := len(patSegs) > 0 && isGitSegment(patSegs[0])
 
 	matches := []string{}
+	visited := 0
 	err = filepath.WalkDir(realRoot, func(fullPath string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			if fullPath == realRoot {
@@ -109,14 +126,22 @@ func GlobSandboxed(root, pattern string) ([]string, error) {
 		if fullPath == realRoot {
 			return nil
 		}
-		relFS, err := filepath.Rel(realRoot, fullPath)
-		if err != nil {
+		visited++
+		if maxFSGlobEntries > 0 && visited > maxFSGlobEntries {
+			return fs.SkipAll
+		}
+		relFS, ok := relWithinRoot(realRoot, fullPath)
+		if !ok || relFS == "." {
 			return nil
 		}
 		relSlash := filepath.ToSlash(relFS)
+		pathSegs := strings.Split(relSlash, "/")
 
 		if d.IsDir() {
-			if d.Name() == ".git" && !allowGit {
+			if isGitSegment(d.Name()) && !allowGit {
+				return filepath.SkipDir
+			}
+			if canPruneDir(patSegs, pathSegs) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -124,7 +149,11 @@ func GlobSandboxed(root, pattern string) ([]string, error) {
 
 		if d.Type()&fs.ModeSymlink != 0 {
 			resolved, err := filepath.EvalSymlinks(fullPath)
-			if err != nil || !isWithinRoot(realRoot, resolved) {
+			if err != nil {
+				return nil
+			}
+			relResolved, ok := relWithinRoot(realRoot, resolved)
+			if !ok || relResolved == "." || (!allowGit && isGitPath(relResolved)) {
 				return nil
 			}
 			info, err := os.Lstat(resolved)
@@ -135,8 +164,11 @@ func GlobSandboxed(root, pattern string) ([]string, error) {
 			return nil
 		}
 
-		if matchGlobSegments(patSegs, strings.Split(relSlash, "/")) {
+		if matchGlobSegments(patSegs, pathSegs) {
 			matches = append(matches, relSlash)
+			if len(matches) >= MaxFSGlobResults {
+				return fs.SkipAll
+			}
 		}
 		return nil
 	})
@@ -144,9 +176,6 @@ func GlobSandboxed(root, pattern string) ([]string, error) {
 		return nil, err
 	}
 	slices.Sort(matches)
-	if len(matches) > MaxFSGlobResults {
-		matches = matches[:MaxFSGlobResults]
-	}
 	return matches, nil
 }
 
@@ -195,15 +224,107 @@ func validateRelativePath(rel string) (string, error) {
 	return clean, nil
 }
 
-func isWithinRoot(root, target string) bool {
-	rel, err := filepath.Rel(root, target)
-	if err != nil {
-		return false
-	}
+func isSafeRel(rel string) bool {
 	if rel == "." {
 		return true
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+	return rel != "" && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+func splitPathSegments(p string) []string {
+	if p == "" || p == "." {
+		return nil
+	}
+	return strings.FieldsFunc(p, func(r rune) bool { return r == filepath.Separator })
+}
+
+func relWithinRoot(root, target string) (string, bool) {
+	if rel, err := filepath.Rel(root, target); err == nil && isSafeRel(rel) {
+		return rel, true
+	}
+	if !foldCase {
+		return "", false
+	}
+	r := filepath.Clean(root)
+	t := filepath.Clean(target)
+	rv, tv := filepath.VolumeName(r), filepath.VolumeName(t)
+	if !strings.EqualFold(rv, tv) {
+		return "", false
+	}
+	rNoVol, tNoVol := r[len(rv):], t[len(tv):]
+	rAbs := len(rNoVol) > 0 && rNoVol[0] == filepath.Separator
+	tAbs := len(tNoVol) > 0 && tNoVol[0] == filepath.Separator
+	if rAbs != tAbs {
+		return "", false
+	}
+	rSegs := splitPathSegments(strings.TrimPrefix(rNoVol, string(filepath.Separator)))
+	tSegs := splitPathSegments(strings.TrimPrefix(tNoVol, string(filepath.Separator)))
+	if len(tSegs) < len(rSegs) {
+		return "", false
+	}
+	for i := range rSegs {
+		if !strings.EqualFold(rSegs[i], tSegs[i]) {
+			return "", false
+		}
+	}
+	if len(tSegs) == len(rSegs) {
+		return ".", true
+	}
+	rel := filepath.Join(tSegs[len(rSegs):]...)
+	if !isSafeRel(rel) {
+		return "", false
+	}
+	return rel, true
+}
+
+func isWithinRoot(root, target string) bool {
+	_, ok := relWithinRoot(root, target)
+	return ok
+}
+
+func isGitSegment(seg string) bool {
+	if foldCase {
+		return strings.EqualFold(seg, ".git")
+	}
+	return seg == ".git"
+}
+
+func isGitPath(rel string) bool {
+	for _, seg := range strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' }) {
+		if isGitSegment(seg) {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizePathError(displayPath string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var pathErr *os.PathError
+	if errors.As(err, &pathErr) {
+		return &os.PathError{Op: pathErr.Op, Path: displayPath, Err: pathErr.Err}
+	}
+	var linkErr *os.LinkError
+	if errors.As(err, &linkErr) {
+		return &os.PathError{Op: linkErr.Op, Path: displayPath, Err: linkErr.Err}
+	}
+	return fmt.Errorf("path %q: %w", displayPath, err)
+}
+
+func canPruneDir(patSegs, dirSegs []string) bool {
+	k := len(dirSegs)
+	for i := 0; i < k && i < len(patSegs); i++ {
+		if patSegs[i] == "**" {
+			return false
+		}
+	}
+	if len(patSegs) <= k {
+		return true
+	}
+	ok, err := path.Match(patSegs[k-1], dirSegs[k-1])
+	return err != nil || !ok
 }
 
 func normalizeGlobPattern(pattern string) (string, []string, error) {

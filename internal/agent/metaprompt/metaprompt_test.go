@@ -258,3 +258,63 @@ func TestLoadDirAndScriptErrors(t *testing.T) {
 		t.Fatalf("expected timeout error, got %v", err)
 	}
 }
+
+func TestNeedsTrustUsesImmutableParseSnapshot(t *testing.T) {
+	t.Run("demoted non-JS hole is plain after Parse", func(t *testing.T) {
+		m, err := Parse("demoted", []byte("Hello {{not valid js ???}}"))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if m.HasScripts() {
+			t.Fatal("expected HasScripts() == false after hole demotion")
+		}
+		if m.NeedsTrust() {
+			t.Fatal("expected NeedsTrust() == false for demoted plain snapshot")
+		}
+		got, err := m.Expand(t.Context(), "", nil)
+		if err != nil || got != "Hello {{not valid js ???}}" {
+			t.Fatalf("Expand = (%q, %v)", got, err)
+		}
+	})
+
+	t.Run("mutating Body after Parse does not alter NeedsTrust or execution snapshot", func(t *testing.T) {
+		m, err := Parse("plain-snap", []byte("Hello {{agent}}"))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		if m.NeedsTrust() {
+			t.Fatal("expected NeedsTrust() == false")
+		}
+		// Mutate Body to inject a script after Parse; both NeedsTrust and Fill must stay on snapshot.
+		m.Body = "```js\n1 + 1\n```"
+		if m.NeedsTrust() {
+			t.Fatal("NeedsTrust() drifted after m.Body mutation")
+		}
+		got, err := m.Expand(t.Context(), "", map[string]string{"agent": "claude"})
+		if err != nil || got != "Hello claude" {
+			t.Fatalf("Expand = (%q, %v), want (Hello claude, nil)", got, err)
+		}
+
+		// Empty body parsed via Parse also keeps an immutable non-nil snapshot.
+		empty, err := Parse("empty-snap", nil)
+		if err != nil {
+			t.Fatalf("Parse empty: %v", err)
+		}
+		empty.Body = "```js\n1 + 1\n```"
+		if empty.NeedsTrust() {
+			t.Fatal("empty parsed snapshot drifted after m.Body mutation")
+		}
+	})
+
+	t.Run("unparsed invalid body fails closed in NeedsTrust", func(t *testing.T) {
+		for _, src := range []string{"{#if x}unclosed", "```js\nlet = ;\n```"} {
+			m, err := ParseMetadata("broken-meta", []byte(src))
+			if err != nil {
+				t.Fatalf("ParseMetadata(%q): %v", src, err)
+			}
+			if !m.NeedsTrust() {
+				t.Fatalf("src=%q: expected NeedsTrust() == true (fail closed) on unparsed broken body", src)
+			}
+		}
+	})
+}
