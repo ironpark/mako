@@ -355,22 +355,41 @@ func SchemaJSON(schema any) (string, error) {
 }
 
 type scriptBudget struct {
-	parent   context.Context
-	done     chan struct{}
-	deadline time.Time
+	parent        context.Context
+	done          chan struct{}
+	deadline      time.Time
+	cpu           time.Duration
+	pingInterval  time.Duration
+	watchdogGrace time.Duration
 
-	mu         sync.Mutex
-	err        error
-	released   bool
-	left       time.Duration
-	started    time.Time
-	jsActive   bool
-	syncPaused int
-	inFlight   int
-	epoch      int64
-	timer      *time.Timer
-	wall       *time.Timer
-	stop       func() bool
+	mu            sync.Mutex
+	err           error
+	released      bool
+	left          time.Duration
+	started       time.Time
+	jsActive      bool
+	syncPaused    int
+	inFlight      int
+	epoch         int64
+	timer         *time.Timer
+	wall          *time.Timer
+	watchdog      *time.Timer
+	lastPing      time.Time
+	watchdogEpoch int64
+	stop          func() bool
+}
+
+func watchdogIntervals(cpu time.Duration) (pingInterval, watchdogGrace time.Duration) {
+	if cpu <= 0 {
+		return 10 * time.Millisecond, 30 * time.Millisecond
+	}
+	pingInterval = min(max(cpu/6, 10*time.Millisecond), 50*time.Millisecond)
+	watchdogGrace = min(max(pingInterval*3, 75*time.Millisecond), 200*time.Millisecond)
+	if capGrace := max(cpu/2, 30*time.Millisecond); watchdogGrace > capGrace {
+		watchdogGrace = capGrace
+		pingInterval = max(watchdogGrace/3, 5*time.Millisecond)
+	}
+	return pingInterval, watchdogGrace
 }
 
 func newBudget(parent context.Context, cpu, wall time.Duration) *scriptBudget {
@@ -385,16 +404,21 @@ func newBudget(parent context.Context, cpu, wall time.Duration) *scriptBudget {
 		parent:   parent,
 		done:     make(chan struct{}),
 		deadline: deadline,
+		cpu:      cpu,
 		left:     cpu,
 		started:  time.Now(),
 		jsActive: true,
 	}
+	b.pingInterval, b.watchdogGrace = watchdogIntervals(b.cpu)
+	b.mu.Lock()
 	if err := parent.Err(); err != nil {
-		b.end(err)
+		b.endLocked(err)
+	} else {
+		b.timer = time.AfterFunc(cpu, b.endCPU)
+		b.wall = time.AfterFunc(wall, func() { b.end(errScriptWall) })
+		b.stop = context.AfterFunc(parent, func() { b.end(parent.Err()) })
 	}
-	b.timer = time.AfterFunc(cpu, b.endCPU)
-	b.wall = time.AfterFunc(wall, func() { b.end(errScriptWall) })
-	b.stop = context.AfterFunc(parent, func() { b.end(parent.Err()) })
+	b.mu.Unlock()
 	return b
 }
 
@@ -405,21 +429,51 @@ func (b *scriptBudget) endCPU() {
 		return
 	}
 	if elapsed := time.Since(b.started); elapsed < b.left {
-		b.timer.Reset(b.left - elapsed)
+		if b.timer != nil {
+			b.timer.Reset(b.left - elapsed)
+		}
 		return
 	}
-	b.err = errScriptCPU
+	b.endLocked(errScriptCPU)
+}
+
+func (b *scriptBudget) endLocked(err error) {
+	if b.err != nil {
+		return
+	}
+	b.err = err
+	b.stopWatchdogLocked()
+	if b.timer != nil {
+		b.timer.Stop()
+	}
 	close(b.done)
 }
 
 func (b *scriptBudget) end(err error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.err != nil {
-		return
+	b.endLocked(err)
+}
+
+func (b *scriptBudget) stopWatchdogLocked() {
+	if b.watchdog != nil {
+		b.watchdog.Stop()
+		b.watchdog = nil
 	}
-	b.err = err
-	close(b.done)
+	b.watchdogEpoch = 0
+}
+
+func (b *scriptBudget) armWatchdogLocked(ep int64) {
+	b.stopWatchdogLocked()
+	b.lastPing = time.Now()
+	b.watchdogEpoch = ep
+	b.watchdog = time.AfterFunc(b.watchdogGrace, func() {
+		b.onWatchdog(ep)
+	})
+}
+
+func (b *scriptBudget) pingMs() int {
+	return max(int(b.pingInterval/time.Millisecond), 1)
 }
 
 func (b *scriptBudget) setIdleLocked() {
@@ -427,22 +481,26 @@ func (b *scriptBudget) setIdleLocked() {
 		return
 	}
 	b.jsActive = false
-	b.timer.Stop()
+	if b.timer != nil {
+		b.timer.Stop()
+	}
 	b.left -= time.Since(b.started)
 }
 
 func (b *scriptBudget) setActiveLocked() {
+	b.stopWatchdogLocked()
 	if b.jsActive || b.syncPaused > 0 || b.err != nil || b.released {
 		return
 	}
 	b.jsActive = true
 	b.started = time.Now()
 	if b.left <= 0 {
-		b.err = errScriptCPU
-		close(b.done)
+		b.endLocked(errScriptCPU)
 		return
 	}
-	b.timer.Reset(b.left)
+	if b.timer != nil {
+		b.timer.Reset(b.left)
+	}
 }
 
 func (b *scriptBudget) pauseSync() {
@@ -450,6 +508,7 @@ func (b *scriptBudget) pauseSync() {
 	defer b.mu.Unlock()
 	b.syncPaused++
 	if b.syncPaused == 1 {
+		b.stopWatchdogLocked()
 		b.setIdleLocked()
 	}
 }
@@ -492,12 +551,52 @@ func (b *scriptBudget) markActive() {
 	b.setActiveLocked()
 }
 
-func (b *scriptBudget) markIdle(expectedEpoch int64) {
+func (b *scriptBudget) markIdle(expectedEpoch int64) int {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if b.inFlight > 0 && b.epoch == expectedEpoch {
-		b.setIdleLocked()
+	if !b.jsActive || b.syncPaused > 0 || b.err != nil || b.released || b.inFlight == 0 || b.epoch != expectedEpoch {
+		return 0
 	}
+	b.setIdleLocked()
+	if b.left <= 0 {
+		b.endLocked(errScriptCPU)
+		return 0
+	}
+	b.armWatchdogLocked(expectedEpoch)
+	return b.pingMs()
+}
+
+func (b *scriptBudget) pingIdle(expectedEpoch int64) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.jsActive || b.syncPaused > 0 || b.err != nil || b.released || b.inFlight == 0 || b.epoch != expectedEpoch || b.watchdogEpoch != expectedEpoch {
+		return false
+	}
+	b.lastPing = time.Now()
+	if b.watchdog != nil {
+		b.watchdog.Reset(b.watchdogGrace)
+	} else {
+		b.armWatchdogLocked(expectedEpoch)
+	}
+	return true
+}
+
+func (b *scriptBudget) onWatchdog(expectedEpoch int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.jsActive || b.syncPaused > 0 || b.err != nil || b.released || b.inFlight == 0 || b.epoch != expectedEpoch || b.watchdogEpoch != expectedEpoch {
+		return
+	}
+	if elapsed := time.Since(b.lastPing); elapsed < b.watchdogGrace {
+		if b.watchdog != nil {
+			b.watchdog.Reset(b.watchdogGrace - elapsed)
+		}
+		return
+	} else {
+		b.left -= elapsed
+	}
+	b.epoch++
+	b.setActiveLocked()
 }
 
 func (b *scriptBudget) idleEpoch() int64 {
@@ -512,10 +611,20 @@ func (b *scriptBudget) idleEpoch() int64 {
 func (b *scriptBudget) release() {
 	b.mu.Lock()
 	b.released = true
+	b.stopWatchdogLocked()
+	timer := b.timer
+	wall := b.wall
+	stop := b.stop
 	b.mu.Unlock()
-	b.timer.Stop()
-	b.wall.Stop()
-	b.stop()
+	if timer != nil {
+		timer.Stop()
+	}
+	if wall != nil {
+		wall.Stop()
+	}
+	if stop != nil {
+		stop()
+	}
 }
 
 func (b *scriptBudget) exceeded() error {
@@ -559,10 +668,12 @@ const makoPreludeJS = `const mako = (() => {
   delete globalThis.__makoCall;
   const __status = globalThis.__makoStatus;
   delete globalThis.__makoStatus;
-  const __active = globalThis.__makoActive;
+  const __rawActive = globalThis.__makoActive;
   delete globalThis.__makoActive;
   const __idle = globalThis.__makoIdle;
   delete globalThis.__makoIdle;
+  const __ping = globalThis.__makoPing;
+  delete globalThis.__makoPing;
   const __idleEpoch = globalThis.__makoIdleEpoch;
   delete globalThis.__makoIdleEpoch;
 
@@ -571,11 +682,34 @@ const makoPreludeJS = `const mako = (() => {
   const __rawSetInterval = globalThis.setInterval;
 
   let __idleTimer = 0;
+  let __pingTimer = 0;
   function __clearIdleTimer() {
     if (__idleTimer) {
       __rawClearTimeout(__idleTimer);
       __idleTimer = 0;
     }
+    if (__pingTimer) {
+      __rawClearTimeout(__pingTimer);
+      __pingTimer = 0;
+    }
+  }
+  function __active() {
+    __clearIdleTimer();
+    __rawActive();
+  }
+  function __schedulePing(ep, pingMs) {
+    if (__pingTimer) {
+      __rawClearTimeout(__pingTimer);
+      __pingTimer = 0;
+    }
+    __pingTimer = __rawSetTimeout(() => {
+      __pingTimer = 0;
+      if (__ping(ep)) {
+        __schedulePing(ep, pingMs);
+      } else {
+        __scheduleIdle();
+      }
+    }, pingMs);
   }
   function __scheduleIdle() {
     __clearIdleTimer();
@@ -583,7 +717,10 @@ const makoPreludeJS = `const mako = (() => {
     if (ep > 0) {
       __idleTimer = __rawSetTimeout(() => {
         __idleTimer = 0;
-        __idle(ep);
+        const pingMs = __idle(ep);
+        if (pingMs > 0) {
+          __schedulePing(ep, pingMs);
+        }
       }, 0);
     }
   }
@@ -617,6 +754,15 @@ const makoPreludeJS = `const mako = (() => {
     }
     __wrappedOs.setTimeout = globalThis.setTimeout;
     __wrappedOs.setInterval = globalThis.setInterval;
+    if (typeof __origOs.sleepAsync === "function") {
+      const __rawSleepAsync = __origOs.sleepAsync;
+      __wrappedOs.sleepAsync = function(...args) {
+        return Promise.resolve(__rawSleepAsync(...args)).finally(() => {
+          __active();
+          __scheduleIdle();
+        });
+      };
+    }
     globalThis.os = Object.freeze(__wrappedOs);
   }
 
@@ -930,8 +1076,13 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 	}); err != nil {
 		return "", err
 	}
-	if err := rt.Set("__makoIdle", func(expectedEpoch int64) {
-		b.markIdle(expectedEpoch)
+	if err := rt.Set("__makoIdle", func(expectedEpoch int64) int {
+		return b.markIdle(expectedEpoch)
+	}); err != nil {
+		return "", err
+	}
+	if err := rt.Set("__makoPing", func(expectedEpoch int64) bool {
+		return b.pingIdle(expectedEpoch)
 	}); err != nil {
 		return "", err
 	}

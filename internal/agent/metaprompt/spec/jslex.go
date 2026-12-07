@@ -1956,23 +1956,13 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 	}
 
 	type exprFrame struct {
-		openTok       string
-		braceKind     BraceKind
-		afterColon    bool
-		pushedScope   bool
-		exprArrowEnds int // for expression-body arrows `x => expr`, depth marker
-	}
-
-	type pendingArrow struct {
-		params     []string
-		bodyStart  int
-		exprBody   bool
-		baseDepth  int
-		scopeDepth int
+		openTok     string
+		braceKind   BraceKind
+		afterColon  bool
+		pushedScope bool
 	}
 
 	var stack []exprFrame
-	var pending []pendingArrow
 	var activeExprArrows []int // stack of baseDepths for expression-body arrows whose scope is active
 
 	seen := map[string]bool{}
@@ -2087,7 +2077,6 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 		}
 	}
 
-	_ = pending
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
 
@@ -2336,11 +2325,19 @@ func hasTopLevelKeyword(toks []JSToken, wantReturn, wantAwait bool) bool {
 		if i+1 < len(toks) && toks[i+1].Kind == JSTokPunct && toks[i+1].Text == ":" {
 			continue
 		}
-		// Skip method names directly inside an object literal or class body (`{ return() {} }`, `class C { return<T>() {} }`).
+		// A `return` statement cannot appear directly inside an object literal or class body
+		// (only property/method/field names like `{ return: 1 }`, `{ return() {} }`,
+		// `class C { return = 1; }`, `class C { static return = 2; }`).
+		// Static initialization blocks (`class C { static { ... } }`) push BraceBlock,
+		// so `inObjOrClassDirect()` is false there and `return` is still caught.
+		if t.Text == "return" && inObjOrClassDirect() {
+			continue
+		}
+		// Skip method names directly inside an object literal or class body (`{ await() {} }`, `class C { await<T>() {} }`).
 		if inObjOrClassDirect() && i+1 < len(toks) && toks[i+1].Kind == JSTokPunct && (toks[i+1].Text == "(" || toks[i+1].Text == "<") {
 			continue
 		}
-		// Skip `get return()` / `set return()` / `async return()` inside object/class.
+		// Skip `get await()` / `set await()` / `async await()` inside object/class.
 		if inObjOrClassDirect() && i > 0 && toks[i-1].Kind == JSTokIdent &&
 			(toks[i-1].Text == "get" || toks[i-1].Text == "set" || toks[i-1].Text == "async") {
 			continue

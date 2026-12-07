@@ -427,6 +427,174 @@ func TestMigrateContent_GlobalThisBareReassignmentPromotesToLet(t *testing.T) {
 	}
 }
 
+func TestMigrateContent_GlobalThisDestructuringAndForLoopPromotesToLet(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name        string
+		src         string
+		wantContain []string
+	}{
+		{
+			name: "nested array destructuring globalThis",
+			src:  "```js run\nglobalThis.x = 1;\n[[globalThis.x]] = [[2]];\n```\n{{globalThis.x}}\n",
+			wantContain: []string{
+				"let x = 1;",
+				"[[x]] = [[2]];",
+				"{{x}}",
+			},
+		},
+		{
+			name: "nested object destructuring globalThis",
+			src:  "```js run\nglobalThis.x = 1;\n({ a: { b: globalThis.x } } = { a: { b: 2 } });\n```\n{{globalThis.x}}\n",
+			wantContain: []string{
+				"let x = 1;",
+				"({ a: { b: x } } = { a: { b: 2 } });",
+				"{{x}}",
+			},
+		},
+		{
+			name: "mixed array object destructuring bare ident",
+			src:  "```js run\nglobalThis.x = 1;\n[{ a: x }] = [{ a: 2 }];\n```\n{{x}}\n",
+			wantContain: []string{
+				"let x = 1;",
+				"[{ a: x }] = [{ a: 2 }];",
+			},
+		},
+		{
+			name: "multi-parenthesized destructuring bare ident",
+			src:  "```js run\nglobalThis.x = 1;\n((({ a: x })) = { a: 2 });\n```\n{{x}}\n",
+			wantContain: []string{
+				"let x = 1;",
+				"((({ a: x })) = { a: 2 });",
+			},
+		},
+		{
+			name: "for-of array destructuring globalThis",
+			src:  "```js run\nglobalThis.x = 1;\nfor ([globalThis.x] of [[2]]) {}\n```\n{{globalThis.x}}\n",
+			wantContain: []string{
+				"let x = 1;",
+				"for ([x] of [[2]]) {}",
+			},
+		},
+		{
+			name: "for-of object destructuring bare ident",
+			src:  "```js run\nglobalThis.x = 1;\nfor ({ a: x } of [{ a: 2 }]) {}\n```\n{{x}}\n",
+			wantContain: []string{
+				"let x = 1;",
+				"for ({ a: x } of [{ a: 2 }]) {}",
+			},
+		},
+		{
+			name: "for-of nested destructuring bare ident",
+			src:  "```js run\nglobalThis.x = 1;\nfor ([{ a: { b: x } }] of [[{ a: { b: 2 } }]]) {}\n```\n{{x}}\n",
+			wantContain: []string{
+				"let x = 1;",
+				"for ([{ a: { b: x } }] of [[{ a: { b: 2 } }]]) {}",
+			},
+		},
+		{
+			name: "for-await-of destructuring bare ident",
+			src:  "```js run\nglobalThis.x = 1;\nasync function* gen() { yield [2]; }\nfor await ([x] of gen()) {}\n```\n{{x}}\n",
+			wantContain: []string{
+				"let x = 1;",
+				"for await ([x] of gen()) {}",
+			},
+		},
+		{
+			name: "for-in destructuring bare ident",
+			src:  "```js run\nglobalThis.x = \"\";\nconst obj = { a: 1 };\nfor ([x] in obj) {}\n```\n{{x}}\n",
+			wantContain: []string{
+				`let x = "";`,
+				"for ([x] in obj) {}",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := MigrateContent("destr", []byte(tc.src), nil)
+			if res.Status != StatusMigrated {
+				t.Fatalf("expected StatusMigrated, got %q (diags: %v)\ncontent:\n%s", res.Status, res.Diagnostics, res.Content)
+			}
+			got := string(res.Content)
+			if strings.Contains(got, "const x =") {
+				t.Fatalf("must emit let x (not const x) for destructuring reassignment:\n%s", got)
+			}
+			for _, want := range tc.wantContain {
+				if !strings.Contains(got, want) {
+					t.Errorf("migrated output missing %q:\n%s", want, got)
+				}
+			}
+		})
+	}
+}
+
+func TestMigrateContent_GlobalThisObjectKeysAndLabelsStillMigrated(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name string
+		src  string
+		want string
+	}{
+		{
+			name: "object literal key before globalThis.x",
+			src:  "```js run\nconst o = { x: 1 };\nglobalThis.x = 2;\n```\n{{o.x}} {{globalThis.x}}\n",
+			want: "const x = 2;",
+		},
+		{
+			name: "object literal key after computed ternary key",
+			src:  "```js run\nconst o = { [true ? \"a\" : \"b\"]: 1, x: 2 };\nglobalThis.x = 3;\n```\n{{o.x}} {{globalThis.x}}\n",
+			want: "const x = 3;",
+		},
+		{
+			name: "object literal key after parenthesized ternary value",
+			src:  "```js run\nconst o = { a: (true ? 1 : 2), x: 3 };\nglobalThis.x = 4;\n```\n{{o.x}} {{globalThis.x}}\n",
+			want: "const x = 4;",
+		},
+		{
+			name: "object literal key inside RHS",
+			src:  "```js run\nglobalThis.x = { x: 1 };\n```\n{{globalThis.x.x}}\n",
+			want: "const x = { x: 1 };",
+		},
+		{
+			name: "top-level statement label before globalThis.x",
+			src:  "```js run\nx: while (false) {}\nglobalThis.x = 1;\n```\n{{globalThis.x}}\n",
+			want: "const x = 1;",
+		},
+		{
+			name: "statement label with break before globalThis.x",
+			src:  "```js run\nx: while (false) { break x; }\nglobalThis.x = 1;\n```\n{{globalThis.x}}\n",
+			want: "const x = 1;",
+		},
+		{
+			name: "block-nested statement label before globalThis.x",
+			src:  "```js run\n{ x: while (false) { break x; } }\nglobalThis.x = 1;\n```\n{{globalThis.x}}\n",
+			want: "const x = 1;",
+		},
+		{
+			name: "expression region object literal key before globalThis.x",
+			src:  "{{ { x: 1 }.x }}\n```js run\nglobalThis.x = 2;\n```\n{{globalThis.x}}\n",
+			want: "const x = 2;",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			res := MigrateContent("objlabel", []byte(tc.src), nil)
+			if res.Status != StatusMigrated {
+				t.Fatalf("expected StatusMigrated, got %q (diags: %v)\ncontent:\n%s", res.Status, res.Diagnostics, res.Content)
+			}
+			if !strings.Contains(string(res.Content), tc.want) {
+				t.Errorf("expected %q, got:\n%s", tc.want, res.Content)
+			}
+		})
+	}
+}
+
 func TestMigrateContent_GlobalThisAmbiguousLeftUntouched(t *testing.T) {
 	t.Parallel()
 
@@ -634,6 +802,56 @@ func TestMigrateContent_GlobalThisAmbiguousLeftUntouched(t *testing.T) {
 			name:     "reserved word property",
 			src:      "```js run\nglobalThis.class = \"x\";\n```\n",
 			mustKeep: `globalThis.class = "x";`,
+		},
+		{
+			name:     "ternary consequent typeof before globalThis assignment",
+			src:      "```js run\nconst t = true ? typeof x : \"\";\nglobalThis.x = 1;\n```\n{{t}} {{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "ternary consequent bare ident before globalThis assignment",
+			src:      "```js run\nconst t = false ? x : \"\";\nglobalThis.x = 1;\n```\n{{t}} {{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "ternary consequent inside RHS of globalThis assignment",
+			src:      "```js run\nglobalThis.x = true ? typeof x : \"\";\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = true ? typeof x : "";`,
+		},
+		{
+			name:     "ternary consequent inside object literal value before globalThis assignment",
+			src:      "```js run\nconst o = { a: true ? typeof x : \"\" };\nglobalThis.x = 1;\n```\n{{o.a}} {{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "ternary consequent inside parenthesized object literal value before globalThis assignment",
+			src:      "```js run\nconst o = { a: (true ? typeof x : \"\") };\nglobalThis.x = 1;\n```\n{{o.a}} {{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "ternary consequent inside computed object key before globalThis assignment",
+			src:      "```js run\nconst o = { [true ? typeof x : \"k\"]: 1 };\nglobalThis.x = 1;\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "nested ternary alternate before globalThis assignment",
+			src:      "```js run\nconst t = true ? false ? \"a\" : typeof x : \"b\";\nglobalThis.x = 1;\n```\n{{t}} {{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "ternary consequent inside object literal value in RHS",
+			src:      "```js run\nglobalThis.x = { a: true ? typeof x : \"\" };\n```\n{{globalThis.x.a}}\n",
+			mustKeep: `globalThis.x = { a: true ? typeof x : "" };`,
+		},
+		{
+			name:     "ternary consequent inside computed key in RHS",
+			src:      "```js run\nglobalThis.x = { [true ? typeof x : \"k\"]: 1 };\n```\n{{globalThis.x.undefined}}\n",
+			mustKeep: `globalThis.x = { [true ? typeof x : "k"]: 1 };`,
+		},
+		{
+			name:     "ternary aliased globalThis inside object literal value",
+			src:      "```js run\nglobalThis.x = 1;\nconst o = { a: true ? globalThis : null };\n```\n{{o.a.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
 		},
 	}
 
@@ -1054,6 +1272,9 @@ func FuzzMigrateMetaPrompt(f *testing.F) {
 		"",
 		"{{{",
 		"```ts run\nconst x: number = 1;\nglobalThis.y = x + 1;\n```\n{{y}}",
+		"```js run\nconst t = true ? typeof x : \"\";\nglobalThis.x = 1;\n```\n{{t}} {{globalThis.x}}\n",
+		"```js run\nglobalThis.x = true ? typeof x : \"\";\n```\n{{globalThis.x}}\n",
+		"```js run\nglobalThis.x = 1;\n[[globalThis.x]] = [[2]];\nfor ([globalThis.x] of [[3]]) {}\n```\n{{globalThis.x}}\n",
 	}
 	for _, s := range seeds {
 		f.Add(s)

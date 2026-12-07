@@ -894,7 +894,7 @@ func rewriteBody(body string, argNames map[string]bool) string {
 
 	for i := range regions {
 		regions[i].tokens = spec.LexJS(body[regions[i].start:regions[i].end])
-		regions[i].braces = spec.ClassifyBraces(regions[i].tokens)
+		regions[i].braces = classifyRegionBraces(regions[i].kind, regions[i].tokens)
 	}
 
 	userBound := collectAllUserBoundNames(argNames, tmplDeclared, regions)
@@ -1792,6 +1792,202 @@ func matchBalanced(toks []spec.JSToken, openIdx int, openStr, closeStr string) i
 	return -1
 }
 
+func classifyRegionBraces(kind regionKind, toks []spec.JSToken) []spec.BraceKind {
+	if kind != regionExpr || len(toks) == 0 {
+		return spec.ClassifyBraces(toks)
+	}
+	wrapped := make([]spec.JSToken, len(toks)+2)
+	wrapped[0] = spec.JSToken{Kind: spec.JSTokPunct, Text: "("}
+	copy(wrapped[1:], toks)
+	wrapped[len(wrapped)-1] = spec.JSToken{Kind: spec.JSTokPunct, Text: ")"}
+	return spec.ClassifyBraces(wrapped)[1 : len(toks)+1]
+}
+
+type jsContainerFrame struct {
+	openTok        string
+	braceKind      spec.BraceKind
+	afterColon     bool // inside BraceObject: true after `:` or `=` until `,`
+	afterFieldOp   bool // inside BraceClass: true after `=` or `:` until `;`, ASI newline, or method body `}`
+	isControlParen bool // for `(`: spec.IsControlParen(toks, i)
+}
+
+// jsContainerStack tracks nested `(`, `[`, `{`, and `${` containers in a single
+// unified stack so punctuation inside nested parens/brackets (for example
+// `{ [a ? b : c]: 1 }` or `{ a: (b ? c : d), x: 2 }`) never perturbs the
+// enclosing object literal's `afterColon` state.
+type jsContainerStack struct {
+	frames              []jsContainerFrame
+	lastParenWasControl bool
+}
+
+func (s *jsContainerStack) depth() int { return len(s.frames) }
+
+func (s *jsContainerStack) inObjectKeyPos() bool {
+	if len(s.frames) == 0 {
+		return false
+	}
+	top := s.frames[len(s.frames)-1]
+	return top.openTok == "{" && top.braceKind == spec.BraceObject && !top.afterColon
+}
+
+func (s *jsContainerStack) inClassMemberPos() bool {
+	if len(s.frames) == 0 {
+		return false
+	}
+	top := s.frames[len(s.frames)-1]
+	return top.openTok == "{" && top.braceKind == spec.BraceClass && !top.afterFieldOp
+}
+
+func (s *jsContainerStack) inStatementContext(exprRoot bool) bool {
+	if len(s.frames) == 0 {
+		return !exprRoot
+	}
+	top := s.frames[len(s.frames)-1]
+	return top.openTok == "{" && (top.braceKind == spec.BraceBlock || top.braceKind == spec.BraceFunction)
+}
+
+// isObjectKeyOrLabelColon reports whether `toks[i]` (an identifier immediately
+// followed by `:`) is genuinely an object property key, a class field name, or
+// a statement-start label — never a ternary consequent (`cond ? x : y`).
+func (s *jsContainerStack) isObjectKeyOrLabelColon(toks []spec.JSToken, i int, exprRoot bool) bool {
+	if i+1 >= len(toks) || toks[i+1].Kind != spec.JSTokPunct || toks[i+1].Text != ":" {
+		return false
+	}
+	if s.inObjectKeyPos() || s.inClassMemberPos() {
+		return true
+	}
+	return s.inStatementContext(exprRoot) &&
+		isLabelStart(toks, i, s.lastParenWasControl) &&
+		!hasUnmatchedTernaryBefore(toks, i)
+}
+
+func (s *jsContainerStack) isMethodName(toks []spec.JSToken, i int) bool {
+	if i+1 >= len(toks) || toks[i+1].Kind != spec.JSTokPunct {
+		return false
+	}
+	next := toks[i+1].Text
+	if s.inObjectKeyPos() {
+		return next == "("
+	}
+	if s.inClassMemberPos() {
+		return next == "(" || next == "<"
+	}
+	return false
+}
+
+func (s *jsContainerStack) step(toks []spec.JSToken, braces []spec.BraceKind, i int) {
+	t := toks[i]
+	if len(s.frames) > 0 {
+		top := &s.frames[len(s.frames)-1]
+		if top.openTok == "{" && top.braceKind == spec.BraceClass &&
+			t.NewlineBefore && top.afterFieldOp && i > 0 && !spec.ContinuesExpr(toks[i-1], t) {
+			top.afterFieldOp = false
+		}
+	}
+
+	s.lastParenWasControl = false
+	if t.Kind != spec.JSTokPunct {
+		return
+	}
+	switch t.Text {
+	case "(":
+		s.frames = append(s.frames, jsContainerFrame{
+			openTok:        "(",
+			isControlParen: spec.IsControlParen(toks, i),
+		})
+	case "[":
+		s.frames = append(s.frames, jsContainerFrame{openTok: "["})
+	case "${":
+		s.frames = append(s.frames, jsContainerFrame{openTok: "${", braceKind: spec.BraceTemplate})
+	case "{":
+		var bk spec.BraceKind
+		if i < len(braces) {
+			bk = braces[i]
+		}
+		s.frames = append(s.frames, jsContainerFrame{openTok: "{", braceKind: bk})
+	case ")", "]", "}":
+		if len(s.frames) > 0 {
+			top := s.frames[len(s.frames)-1]
+			matches := (t.Text == ")" && top.openTok == "(") ||
+				(t.Text == "]" && top.openTok == "[") ||
+				(t.Text == "}" && (top.openTok == "{" || top.openTok == "${"))
+			if matches {
+				s.frames = s.frames[:len(s.frames)-1]
+				if t.Text == ")" {
+					s.lastParenWasControl = top.isControlParen
+				} else if t.Text == "}" && top.openTok == "{" {
+					if len(s.frames) > 0 && s.frames[len(s.frames)-1].openTok == "{" && s.frames[len(s.frames)-1].braceKind == spec.BraceClass {
+						s.frames[len(s.frames)-1].afterFieldOp = false
+					}
+				}
+			}
+		}
+	case ":":
+		if len(s.frames) > 0 {
+			top := &s.frames[len(s.frames)-1]
+			if top.openTok == "{" && top.braceKind == spec.BraceObject {
+				top.afterColon = true
+			} else if top.openTok == "{" && top.braceKind == spec.BraceClass {
+				top.afterFieldOp = true
+			}
+		}
+	case ",":
+		if len(s.frames) > 0 {
+			top := &s.frames[len(s.frames)-1]
+			if top.openTok == "{" && top.braceKind == spec.BraceObject {
+				top.afterColon = false
+			}
+		}
+	case "=":
+		if len(s.frames) > 0 {
+			top := &s.frames[len(s.frames)-1]
+			if top.openTok == "{" && top.braceKind == spec.BraceObject {
+				top.afterColon = true
+			} else if top.openTok == "{" && top.braceKind == spec.BraceClass {
+				top.afterFieldOp = true
+			}
+		}
+	case ";":
+		if len(s.frames) > 0 {
+			top := &s.frames[len(s.frames)-1]
+			if top.openTok == "{" && top.braceKind == spec.BraceClass {
+				top.afterFieldOp = false
+			}
+		}
+	}
+}
+
+func isBreakOrContinueLabel(toks []spec.JSToken, i int) bool {
+	if i <= 0 || toks[i].NewlineBefore {
+		return false
+	}
+	prev := toks[i-1]
+	return prev.Kind == spec.JSTokIdent &&
+		(prev.Text == "break" || prev.Text == "continue") &&
+		!isMemberProp(toks, i-1)
+}
+
+func isLabelStart(toks []spec.JSToken, i int, lastParenWasControl bool) bool {
+	if isStatementStart(toks, i, lastParenWasControl) {
+		return true
+	}
+	if i <= 0 {
+		return false
+	}
+	prev := toks[i-1]
+	switch prev.Kind {
+	case spec.JSTokPunct:
+		if prev.Text == "{" {
+			return true
+		}
+		return prev.Text == ")" && lastParenWasControl
+	case spec.JSTokIdent:
+		return prev.Text == "else" || prev.Text == "do"
+	default:
+		return false
+	}
+}
+
 // hasDisqualifyingGlobalThisUse reports whether ANY code region references
 // globalThis without a plain `.ident` property access (for example
 // `globalThis[k]`, `globalThis?.[k]`, `globalThis?.x`, `const g = globalThis`,
@@ -1800,37 +1996,23 @@ func matchBalanced(toks []spec.JSToken, openIdx int, openStr, closeStr string) i
 func hasDisqualifyingGlobalThisUse(regions []codeRegion) bool {
 	for _, r := range regions {
 		toks := r.tokens
-		var braceStack []spec.BraceKind
+		exprRoot := r.kind == regionExpr
+		var stack jsContainerStack
 		for i, t := range toks {
-			if t.Kind == spec.JSTokPunct {
-				switch t.Text {
-				case "{", "${":
-					braceStack = append(braceStack, r.braces[i])
-				case "}":
-					if len(braceStack) > 0 {
-						braceStack = braceStack[:len(braceStack)-1]
+			if t.Kind == spec.JSTokIdent && t.Text == "globalThis" && !isMemberProp(toks, i) {
+				if !stack.isObjectKeyOrLabelColon(toks, i, exprRoot) &&
+					!stack.isMethodName(toks, i) &&
+					!isBreakOrContinueLabel(toks, i) {
+					// Only `globalThis.<ident>` is a candidate for automatic migration;
+					// anything else (brackets, optional chaining, bare aliasing) disqualifies all.
+					if !(i+2 < len(toks) &&
+						toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "." &&
+						toks[i+2].Kind == spec.JSTokIdent) {
+						return true
 					}
 				}
-				continue
 			}
-			if t.Kind != spec.JSTokIdent || t.Text != "globalThis" {
-				continue
-			}
-			if isMemberProp(toks, i) {
-				continue
-			}
-			// Ignore object literal property keys (`{ globalThis: 1 }`) and method names (`{ globalThis() {} }`).
-			if len(braceStack) > 0 && (braceStack[len(braceStack)-1] == spec.BraceObject || braceStack[len(braceStack)-1] == spec.BraceClass) &&
-				i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && (toks[i+1].Text == ":" || toks[i+1].Text == "(") {
-				continue
-			}
-			// Only `globalThis.<ident>` is a candidate for automatic migration;
-			// anything else (brackets, optional chaining, bare aliasing) disqualifies all.
-			if !(i+2 < len(toks) &&
-				toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "." &&
-				toks[i+2].Kind == spec.JSTokIdent) {
-				return true
-			}
+			stack.step(toks, r.braces, i)
 		}
 	}
 	return false
@@ -1875,7 +2057,7 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 						isStatementStart(toks, i, lastParenWasControl) &&
 						i+3 < len(toks) && toks[i+3].Kind == spec.JSTokPunct && toks[i+3].Text == "=" &&
 						i+4 < len(toks) &&
-						assignRHSClean(toks, i+3, id)
+						assignRHSClean(toks, r.braces, i+3, id)
 					if !qualifies {
 						cand.disqualified = true
 					}
@@ -1922,8 +2104,9 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 
 	// Second pass: check bare identifier uses of each active candidate:
 	//  1. If referenced before its first assignment (TDZ risk), disqualify.
-	//  2. If reassigned anywhere as a bare identifier (e.g. `count += 1` or
-	//     `count++`), promote its declaration from `const` to `let`.
+	//  2. If reassigned anywhere as a bare identifier (e.g. `count += 1`,
+	//     `count++`, destructuring assignment, or `for (... of/in ...)`),
+	//     promote its declaration from `const` to `let`.
 	hasActive := false
 	for _, c := range candidates {
 		if !c.disqualified {
@@ -1934,44 +2117,23 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 	if hasActive {
 		for rIdx, r := range regions {
 			toks := r.tokens
-			var braceStack []spec.BraceKind
+			exprRoot := r.kind == regionExpr
+			var stack jsContainerStack
 			for i, t := range toks {
-				if t.Kind == spec.JSTokPunct {
-					switch t.Text {
-					case "{", "${":
-						braceStack = append(braceStack, r.braces[i])
-					case "}":
-						if len(braceStack) > 0 {
-							braceStack = braceStack[:len(braceStack)-1]
+				if t.Kind == spec.JSTokIdent {
+					cand := candidates[t.Text]
+					if cand != nil && !cand.disqualified && !isMemberProp(toks, i) &&
+						!stack.isObjectKeyOrLabelColon(toks, i, exprRoot) &&
+						!stack.isMethodName(toks, i) &&
+						!isBreakOrContinueLabel(toks, i) {
+						if rIdx < cand.firstReg || (rIdx == cand.firstReg && i < cand.firstTok) {
+							cand.disqualified = true
+						} else if !cand.reassigned && isReassignedTarget(toks, i, i) {
+							cand.reassigned = true
 						}
 					}
-					continue
 				}
-				if t.Kind != spec.JSTokIdent {
-					continue
-				}
-				cand := candidates[t.Text]
-				if cand == nil || cand.disqualified {
-					continue
-				}
-				if isMemberProp(toks, i) {
-					continue
-				}
-				// Skip object literal property keys (`{ x: 1 }`), labels, and method names.
-				if i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == ":" {
-					continue
-				}
-				if len(braceStack) > 0 && (braceStack[len(braceStack)-1] == spec.BraceObject || braceStack[len(braceStack)-1] == spec.BraceClass) &&
-					i+1 < len(toks) && toks[i+1].Kind == spec.JSTokPunct && toks[i+1].Text == "(" {
-					continue
-				}
-				if rIdx < cand.firstReg || (rIdx == cand.firstReg && i < cand.firstTok) {
-					cand.disqualified = true
-					continue
-				}
-				if !cand.reassigned && isReassignedTarget(toks, i, i) {
-					cand.reassigned = true
-				}
+				stack.step(toks, r.braces, i)
 			}
 		}
 	}
@@ -2015,11 +2177,11 @@ func isStatementStart(toks []spec.JSToken, i int, lastParenWasControl bool) bool
 // top-level comma expression and does not self-reference `globalThis.<id>` or
 // bare `<id>` (which would trigger a TDZ ReferenceError after rewriting to
 // `const`/`let <id> = ...`).
-func assignRHSClean(toks []spec.JSToken, eqIdx int, id string) bool {
-	depth := 0
+func assignRHSClean(toks []spec.JSToken, braces []spec.BraceKind, eqIdx int, id string) bool {
+	var stack jsContainerStack
 	for k := eqIdx + 1; k < len(toks); k++ {
 		t := toks[k]
-		if depth == 0 {
+		if stack.depth() == 0 {
 			if t.Kind == spec.JSTokPunct && t.Text == ";" {
 				return true
 			}
@@ -2038,21 +2200,22 @@ func assignRHSClean(toks []spec.JSToken, eqIdx int, id string) bool {
 		}
 		if t.Kind == spec.JSTokIdent && t.Text == id &&
 			!isMemberProp(toks, k) &&
-			!(k+1 < len(toks) && toks[k+1].Kind == spec.JSTokPunct && toks[k+1].Text == ":") {
+			!stack.isObjectKeyOrLabelColon(toks, k, true) &&
+			!stack.isMethodName(toks, k) &&
+			!isBreakOrContinueLabel(toks, k) {
 			return false
 		}
-		if t.Kind == spec.JSTokPunct {
-			switch t.Text {
-			case "(", "[", "{", "${":
-				depth++
-			case ")", "]", "}":
-				if depth > 0 {
-					depth--
-				}
-			}
-		}
+		stack.step(toks, braces, k)
 	}
 	return true
+}
+
+func isForControlParen(toks []spec.JSToken, openIdx int) bool {
+	if !spec.IsControlParen(toks, openIdx) {
+		return false
+	}
+	prev := toks[openIdx-1]
+	return prev.Text == "for" || prev.Text == "await"
 }
 
 func isReassignedTarget(toks []spec.JSToken, startIdx, endIdx int) bool {
@@ -2071,8 +2234,7 @@ func isReassignedTarget(toks []spec.JSToken, startIdx, endIdx int) bool {
 			return true
 		}
 	}
-	if startIdx > 0 && toks[startIdx-1].Kind == spec.JSTokPunct && toks[startIdx-1].Text == "(" &&
-		spec.IsControlParen(toks, startIdx-1) &&
+	if startIdx > 0 && isForControlParen(toks, startIdx-1) &&
 		endIdx+1 < len(toks) && toks[endIdx+1].Kind == spec.JSTokIdent &&
 		(toks[endIdx+1].Text == "in" || toks[endIdx+1].Text == "of") {
 		return true
@@ -2081,54 +2243,77 @@ func isReassignedTarget(toks []spec.JSToken, startIdx, endIdx int) bool {
 }
 
 func isInDestructuringAssign(toks []spec.JSToken, startIdx, endIdx int) bool {
-	// Walk backward to find an unclosed '[' or '{' enclosing startIdx.
-	depth := 0
-	openIdx := -1
-	for k := startIdx - 1; k >= 0; k-- {
-		if toks[k].Kind != spec.JSTokPunct {
-			continue
-		}
-		switch toks[k].Text {
-		case "]", "}", ")":
-			depth++
-		case "[", "{", "(", "${":
-			if depth == 0 {
-				if toks[k].Text == "[" || toks[k].Text == "{" {
+	curStart, curEnd := startIdx, endIdx
+	inPattern := false
+
+	for {
+		// Walk backward from curStart-1 to find the innermost unclosed enclosing delimiter.
+		depth := 0
+		openIdx := -1
+		for k := curStart - 1; k >= 0; k-- {
+			if toks[k].Kind != spec.JSTokPunct {
+				continue
+			}
+			switch toks[k].Text {
+			case "]", "}", ")":
+				depth++
+			case "[", "{", "(", "${":
+				if depth == 0 {
 					openIdx = k
+					goto foundOpen
 				}
-				goto foundOpen
-			}
-			depth--
-		}
-	}
-foundOpen:
-	if openIdx < 0 {
-		return false
-	}
-	// Walk forward from openIdx to its matching closing bracket/brace.
-	depth = 0
-	for k := openIdx; k < len(toks); k++ {
-		if toks[k].Kind != spec.JSTokPunct {
-			continue
-		}
-		switch toks[k].Text {
-		case "[", "{", "(", "${":
-			depth++
-		case "]", "}", ")":
-			depth--
-			if depth == 0 {
-				if k < endIdx {
-					return false
-				}
-				next := k + 1
-				if next < len(toks) && toks[next].Kind == spec.JSTokPunct && toks[next].Text == ")" {
-					next++
-				}
-				return next < len(toks) && toks[next].Kind == spec.JSTokPunct && toks[next].Text == "="
+				depth--
 			}
 		}
+	foundOpen:
+		if openIdx < 0 {
+			return false
+		}
+
+		openTok := toks[openIdx].Text
+		if openTok == "${" {
+			return false
+		}
+
+		var closeStr string
+		switch openTok {
+		case "[":
+			closeStr = "]"
+		case "{":
+			closeStr = "}"
+		case "(":
+			closeStr = ")"
+		}
+		closeIdx := matchBalanced(toks, openIdx, openTok, closeStr)
+		if closeIdx < curEnd {
+			return false
+		}
+
+		if openTok == "(" {
+			// Only walk through pure balanced grouping parens wrapping an
+			// already-discovered destructuring pattern, e.g. `((({ a: x })) = ...)`.
+			if !inPattern || openIdx != curStart-1 || closeIdx != curEnd+1 || spec.IsControlParen(toks, openIdx) {
+				return false
+			}
+		} else {
+			inPattern = true
+		}
+
+		// Pattern assignment: `[[x]] = ...`, `({ a: { b: x } } = ...)`, `((({ a: x })) = ...)`
+		if closeIdx+1 < len(toks) && toks[closeIdx+1].Kind == spec.JSTokPunct && toks[closeIdx+1].Text == "=" {
+			return true
+		}
+		// Destructuring for-in / for-of / for-await-of header:
+		// `for ([x] of ...)`, `for ({ a: x } of ...)`, `for await ([x] of ...)`, `for ([x] in ...)`
+		if openIdx > 0 && isForControlParen(toks, openIdx-1) &&
+			closeIdx+1 < len(toks) && toks[closeIdx+1].Kind == spec.JSTokIdent &&
+			(toks[closeIdx+1].Text == "in" || toks[closeIdx+1].Text == "of") {
+			return true
+		}
+
+		curStart = openIdx
+		curEnd = closeIdx
 	}
-	return false
 }
 
 // --- Provable mako.agents(...) chain analysis for .allowTemplate ---

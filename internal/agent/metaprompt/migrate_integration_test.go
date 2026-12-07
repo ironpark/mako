@@ -291,6 +291,49 @@ args:
 				"{{globalThis.res}}\n",
 			wantOut: "plan-for-ts:target.go",
 		},
+		{
+			name:     "valid object literal keys and statement label with globalThis",
+			callArgs: "",
+			v1: "```js run\n" +
+				`const o = { [true ? "a" : "b"]: 1, x: 2 };` + "\n" +
+				`x: while (false) { break x; }` + "\n" +
+				`globalThis.x = { x: o.x + o.a };` + "\n" +
+				"```\n" +
+				"{{globalThis.x.x}}\n",
+			wantOut: "3",
+		},
+		{
+			name:     "nested destructuring reassignments emit let",
+			callArgs: "",
+			v1: "```js run\n" +
+				`globalThis.a = 1;` + "\n" +
+				`[[globalThis.a]] = [[2]];` + "\n" +
+				`globalThis.b = 1;` + "\n" +
+				`({ p: { q: globalThis.b } } = { p: { q: 3 } });` + "\n" +
+				`globalThis.c = 1;` + "\n" +
+				`[{ k: c }] = [{ k: 4 }];` + "\n" +
+				"```\n" +
+				"{{globalThis.a}}|{{globalThis.b}}|{{c}}\n",
+			wantOut: "2|3|4",
+		},
+		{
+			name:     "for-of for-in and for-await-of destructuring reassignments emit let",
+			callArgs: "",
+			v1: "```js run\n" +
+				`globalThis.a = 0;` + "\n" +
+				`for ([globalThis.a] of [[10], [20]]) {}` + "\n" +
+				`globalThis.b = 0;` + "\n" +
+				`for ({ v: b } of [{ v: 30 }, { v: 40 }]) {}` + "\n" +
+				`globalThis.c = "";` + "\n" +
+				`const obj = { z: 1 };` + "\n" +
+				`for ([c] in obj) {}` + "\n" +
+				`globalThis.d = 0;` + "\n" +
+				`async function* gen() { yield [50]; }` + "\n" +
+				`for await ([d] of gen()) {}` + "\n" +
+				"```\n" +
+				"{{globalThis.a}}|{{b}}|{{c}}|{{d}}\n",
+			wantOut: "20|40|z|50",
+		},
 	}
 
 	for _, tc := range migratedCases {
@@ -367,6 +410,26 @@ args:
 			name:     "conditional globalThis assignment",
 			v1:       "---\nargs:\n  - name: flag\n    type: boolean\n    default: \"false\"\n---\n```js run\nif (flag) { globalThis.y = 1; }\n```\n{{typeof globalThis.y}}\n",
 			mustKeep: `globalThis.y = 1;`,
+		},
+		{
+			name:     "ternary consequent before globalThis assignment avoids TDZ",
+			v1:       "```js run\nconst t = true ? typeof x : \"\";\nglobalThis.x = 1;\n```\n{{t}}|{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "ternary consequent inside RHS avoids TDZ",
+			v1:       "```js run\nglobalThis.x = true ? typeof x : \"\";\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = true ? typeof x : "";`,
+		},
+		{
+			name:     "ternary consequent inside object value before globalThis assignment avoids TDZ",
+			v1:       "```js run\nconst o = { a: true ? typeof x : \"\" };\nglobalThis.x = 1;\n```\n{{o.a}}|{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "ternary consequent inside object value in RHS avoids TDZ",
+			v1:       "```js run\nglobalThis.x = { a: true ? typeof x : \"\" };\n```\n{{globalThis.x.a}}\n",
+			mustKeep: `globalThis.x = { a: true ? typeof x : "" };`,
 		},
 	}
 

@@ -160,12 +160,33 @@ func TestClassifyBracesAndNeedsTopLevelReturn(t *testing.T) {
 		{"obj-computed-method-ts", `const o = { [sym](x: number): { ok: boolean } { return { ok: true }; } };`},
 		{"class-methods-ts", `class C { foo(x: string): void { return; } async *gen(): AsyncGenerator<number> { return 1; } }`},
 		{"class-generic-extends-ts", `class C<T extends Foo> extends Base<T> { get x(): { a: number } { return { a: 1 }; } }`},
+		{"class-return-field", `class C { return = 1; }`},
+		{"class-static-return-field", `class C { static return = 2; }`},
 		{"regex-containing-return", `const re = /return/; const re2 = /["']/g; const re3 = /a,b/;`},
 	}
 	for _, tc := range noTopReturn {
 		t.Run("allowed/"+tc.name, func(t *testing.T) {
 			if NeedsTopLevelReturn(tc.src) {
 				t.Fatalf("NeedsTopLevelReturn(%q) = true, want false", tc.src)
+			}
+		})
+	}
+
+	// Verify class fields named `return` also pass full ParseStatic in a `js run` block.
+	for _, tc := range []struct {
+		name string
+		src  string
+	}{
+		{"class-return-field", `class C { return = 1; }`},
+		{"class-static-return-field", `class C { static return = 2; }`},
+	} {
+		t.Run("parse-static/"+tc.name, func(t *testing.T) {
+			if NeedsTopLevelReturn(tc.src) {
+				t.Fatalf("NeedsTopLevelReturn(%q) = true, want false", tc.src)
+			}
+			prompt := "```js run\n" + tc.src + "\n```\n"
+			if _, err := ParseStatic(tc.name, []byte(prompt)); err != nil {
+				t.Fatalf("ParseStatic(%q) failed unexpectedly: %v", tc.src, err)
 			}
 		})
 	}
@@ -182,6 +203,7 @@ func TestClassifyBracesAndNeedsTopLevelReturn(t *testing.T) {
 		{"labeled-block", "lbl: { return 1; }"},
 		{"return-paren", "return (1);"},
 		{"after-regex-in-if", "if (x) /re/.test(y); { return 1; }"},
+		{"class-static-block-return", "class C { static { return; } }"},
 	}
 	for _, tc := range hasTopReturn {
 		t.Run("rejected/"+tc.name, func(t *testing.T) {

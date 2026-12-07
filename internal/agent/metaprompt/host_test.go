@@ -673,8 +673,8 @@ func TestActiveJSCPUBudgetUnderConcurrentAsyncHostCalls(t *testing.T) {
 				switch req.Prompt {
 				case "fast":
 					delay = 5 * time.Millisecond
-				case "medium":
-					delay = 300 * time.Millisecond
+				case "medium", "slow1", "slow2":
+					delay = 400 * time.Millisecond
 				}
 				timer := time.NewTimer(delay)
 				defer timer.Stop()
@@ -708,6 +708,18 @@ func TestActiveJSCPUBudgetUnderConcurrentAsyncHostCalls(t *testing.T) {
 			name: "os.setTimeout spin while slow host call in flight",
 			src:  "```js run\nconst s = mako.ask('slow');\nos.setTimeout(() => { while (true) {} }, 10);\nawait s;\n```\nok",
 		},
+		{
+			name: "os.sleepAsync spin while slow host call in flight",
+			src:  "```js run\nconst p = mako.ask('slow');\nawait os.sleepAsync(10);\nwhile (true) {}\n```\nok",
+		},
+		{
+			name: "qjs:os setTimeout spin while slow host call in flight",
+			src:  "```js run\nconst p = mako.ask('slow');\n(await import('qjs:os')).setTimeout(() => { while (true) {} }, 10);\nawait p;\n```\nok",
+		},
+		{
+			name: "qjs:os sleepAsync spin while slow host call in flight",
+			src:  "```js run\nconst p = mako.ask('slow');\nawait (await import('qjs:os')).sleepAsync(10);\nwhile (true) {}\n```\nok",
+		},
 	}
 
 	for _, tc := range cases {
@@ -729,7 +741,17 @@ func TestActiveJSCPUBudgetUnderConcurrentAsyncHostCalls(t *testing.T) {
 	}
 
 	t.Run("genuine concurrent async host waits do not consume JS CPU budget", func(t *testing.T) {
-		m, err := Parse("cpu-wait", []byte("```js run\nconst [a, b] = await Promise.all([mako.ask('medium'), mako.ask('medium')]);\n```\n{{a}}|{{b}}"))
+		origLeak := jsLeakCheck
+		origErr := onJSCloseErr
+		var closeErr error
+		jsLeakCheck = true
+		onJSCloseErr = func(err error) { closeErr = err }
+		t.Cleanup(func() {
+			jsLeakCheck = origLeak
+			onJSCloseErr = origErr
+		})
+
+		m, err := Parse("cpu-wait", []byte("```js run\nconst [a, b] = await Promise.all([mako.ask('slow1'), mako.ask('slow2')]);\n```\n{{a}}|{{b}}"))
 		if err != nil {
 			t.Fatalf("Parse: %v", err)
 		}
@@ -737,8 +759,11 @@ func TestActiveJSCPUBudgetUnderConcurrentAsyncHostCalls(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ExpandWith failed: %v", err)
 		}
-		if got != "medium-ok|medium-ok" {
-			t.Fatalf("got %q, want medium-ok|medium-ok", got)
+		if got != "slow1-ok|slow2-ok" {
+			t.Fatalf("got %q, want slow1-ok|slow2-ok", got)
+		}
+		if closeErr != nil {
+			t.Fatalf("QuickJS leaked values across long idle wait: %v", closeErr)
 		}
 	})
 
@@ -763,6 +788,18 @@ func TestActiveJSCPUBudgetUnderConcurrentAsyncHostCalls(t *testing.T) {
 		}
 		if closeErr != nil {
 			t.Fatalf("QuickJS leaked values: %v", closeErr)
+		}
+	})
+
+	t.Run("newBudget short CPU budget has no timer initialization race", func(t *testing.T) {
+		for range 50 {
+			b := newBudget(context.Background(), time.Nanosecond, time.Second)
+			<-b.Done()
+			if !errors.Is(b.exceeded(), errScriptCPU) {
+				b.release()
+				t.Fatalf("expected errScriptCPU, got %v", b.exceeded())
+			}
+			b.release()
 		}
 	})
 }
