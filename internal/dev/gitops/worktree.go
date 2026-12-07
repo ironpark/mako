@@ -4,10 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"context"
-	cryptorand "crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"math/rand/v2"
 	"os"
 	"path"
@@ -18,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -787,17 +787,25 @@ func DiscardHunk(root, p string, hunk []*protocol.DiffLine) error {
 		return err
 	}
 	defer r.Close()
-	parent, base, err := openConfinedParent(r, clean, p)
+	dir := path.Dir(clean)
+	base := path.Base(clean)
+	atRoot := dir == "."
+	parent, err := sandbox.OpenConfinedDir(r, dir, sandbox.ConfinedDirOptions{
+		DenyGit: true,
+	})
 	if err != nil {
 		return err
 	}
 	defer parent.Close()
-	info, err := parent.Lstat(base)
+	info, err := sandbox.CheckConfinedLeafWithOptions(parent, base, sandbox.ConfinedLeafOptions{
+		AtRoot:  atRoot,
+		DenyGit: true,
+	})
 	if err != nil {
 		return err
 	}
-	if !info.Mode().IsRegular() {
-		return fmt.Errorf("%s is not a regular file", p)
+	if info == nil {
+		return fmt.Errorf("%s: %w", p, fs.ErrNotExist)
 	}
 	data, err := readBoundedRegularInRoot(parent, base, maxCounted)
 	if err != nil {
@@ -835,78 +843,10 @@ func DiscardHunk(root, p string, hunk []*protocol.DiffLine) error {
 	if trailing || (len(next) > 0 && len(lines) == 0) {
 		out += "\n"
 	}
-	tmp, f, err := createTempInRoot(parent, ".mako-discard-", info.Mode().Perm())
-	if err != nil {
-		return err
-	}
-	_, err = f.WriteString(out)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = parent.Rename(tmp, base)
-	}
-	if err != nil {
-		_ = parent.Remove(tmp)
-		return err
-	}
-	return nil
-}
-
-// openConfinedParent walks the parent directory segments of clean beneath r
-// using Lstat and nested *os.Root handles, refusing any intermediate symlink
-// or non-directory, and returns the opened parent *os.Root and leaf filename.
-func openConfinedParent(r *os.Root, clean, orig string) (*os.Root, string, error) {
-	dir := path.Dir(clean)
-	base := path.Base(clean)
-	cur, err := r.OpenRoot(".")
-	if err != nil {
-		return nil, "", err
-	}
-	if dir == "." {
-		return cur, base, nil
-	}
-	for seg := range strings.SplitSeq(dir, "/") {
-		info, err := cur.Lstat(seg)
-		if err != nil {
-			_ = cur.Close()
-			return nil, "", err
-		}
-		if info.Mode()&os.ModeSymlink != 0 {
-			_ = cur.Close()
-			return nil, "", fmt.Errorf("%q traverses a symbolic link", orig)
-		}
-		if !info.IsDir() {
-			_ = cur.Close()
-			return nil, "", fmt.Errorf("%q traverses non-directory %q", orig, seg)
-		}
-		next, err := cur.OpenRoot(seg)
-		_ = cur.Close()
-		if err != nil {
-			return nil, "", err
-		}
-		cur = next
-	}
-	return cur, base, nil
-}
-
-func createTempInRoot(parent *os.Root, prefix string, mode os.FileMode) (string, *os.File, error) {
-	var b [8]byte
-	for range 16 {
-		if _, err := cryptorand.Read(b[:]); err != nil {
-			return "", nil, err
-		}
-		name := prefix + hex.EncodeToString(b[:]) + ".tmp"
-		f, err := parent.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-		if err == nil {
-			return name, f, nil
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return "", nil, err
-		}
-	}
-	return "", nil, errors.New("could not create temporary file")
+	return sandbox.WriteConfinedLeaf(parent, base, []byte(out), atRoot, sandbox.ConfinedWriteOptions{
+		FilePerm:     info.Mode().Perm(),
+		PreservePerm: true,
+		DenyGit:      true,
+		TempPrefix:   ".mako-discard-",
+	})
 }

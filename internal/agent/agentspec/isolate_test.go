@@ -249,3 +249,70 @@ func TestEnsureAgyIsolatedHomeAllowlistAndPurge(t *testing.T) {
 		t.Errorf("local.txt = %q, %v", b, err)
 	}
 }
+
+func TestEnsureAgyIsolatedHomePurgesExternalAndMismatchedSymlinks(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("agy home isolation is not used on windows")
+	}
+	realHome := t.TempDir()
+	makoHome := t.TempDir()
+	externalDir := t.TempDir()
+	t.Setenv("HOME", realHome)
+	t.Setenv("MAKO_HOME", makoHome)
+
+	realGitConfig := filepath.Join(realHome, ".gitconfig")
+	if err := os.WriteFile(realGitConfig, []byte("[user]\nname = Real\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	externalSecret := filepath.Join(externalDir, "secret.txt")
+	if err := os.WriteFile(externalSecret, []byte("SECRET\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// Create an alternate path alias (like macOS /System/Volumes/Data/...) pointing to realHome.
+	aliasRoot := filepath.Join(externalDir, "home-alias")
+	if err := os.Symlink(realHome, aliasRoot); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(realHome, ".ssh"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	isoDir := filepath.Join(makoHome, "sandbox", "agy")
+	if err := os.MkdirAll(isoDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Non-allowlisted symlinks pointing to an external dir, an aliased home
+	//    prefix (not lexically starting with realHome), a relative path, and a
+	//    dangling path must all be purged.
+	planted := map[string]string{
+		".ssh":          filepath.Join(aliasRoot, ".ssh"),
+		"ext-link":      externalSecret,
+		"rel-link":      filepath.Join("..", "..", "outside"),
+		"dead-link":     filepath.Join(externalDir, "does-not-exist"),
+		".gitconfig":    externalSecret,                               // allowlisted name but pointing to wrong target!
+		".editorconfig": filepath.Join(externalDir, "does-not-exist"), // allowlisted name, dangling, and absent in realHome!
+	}
+	for name, target := range planted {
+		if err := os.Symlink(target, filepath.Join(isoDir, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := EnsureAgyIsolatedHome(isoDir); err != nil {
+		t.Fatalf("EnsureAgyIsolatedHome: %v", err)
+	}
+
+	// All non-allowlisted symlinks and the absent allowlisted dangling symlink must be purged.
+	for _, gone := range []string{".ssh", "ext-link", "rel-link", "dead-link", ".editorconfig"} {
+		if _, err := os.Lstat(filepath.Join(isoDir, gone)); !os.IsNotExist(err) {
+			t.Errorf("%s should have been purged (err=%v)", gone, err)
+		}
+	}
+
+	// .gitconfig must have been replaced with a symlink pointing to realHome/.gitconfig.
+	target, err := os.Readlink(filepath.Join(isoDir, ".gitconfig"))
+	if err != nil || target != realGitConfig {
+		t.Fatalf(".gitconfig symlink = %q (err=%v), want %q", target, err, realGitConfig)
+	}
+}

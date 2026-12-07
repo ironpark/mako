@@ -199,106 +199,18 @@ func (h *host) FilesWriteFile(_ context.Context, req *hostapi.WriteFileRequest) 
 		return nil, err
 	}
 	defer r.Close()
-	parent, err := openWriteDir(r, path.Dir(req.GetPath()), req.GetMakeDirs())
+	err = sandbox.WriteConfinedFile(r, req.GetPath(), data, sandbox.ConfinedWriteOptions{
+		CreateDirs:    req.GetMakeDirs(),
+		DirPerm:       0o755,
+		FilePerm:      0o644,
+		PreservePerm:  true,
+		DenyProtected: true,
+		TempPrefix:    ".mako-plugin-",
+	})
 	if err != nil {
-		return nil, err
-	}
-	defer parent.Close()
-	base := path.Base(req.GetPath())
-	mode := fs.FileMode(0o644)
-	if info, err := parent.Lstat(base); err == nil {
-		if !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("%s is not a regular file: a plugin writes over files alone, not links or folders", req.GetPath())
-		}
-		mode = info.Mode().Perm()
-	} else if !errors.Is(err, fs.ErrNotExist) {
-		return nil, pathError(err)
-	}
-	// Written whole beside it, then moved over it: a reader finds the old
-	// file or the new, never half of one.
-	tmp := ".mako-plugin-" + nonce() + ".tmp"
-	f, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
-	if err != nil {
-		return nil, pathError(err)
-	}
-	_, err = f.Write(data)
-	if err == nil {
-		err = f.Sync()
-	}
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = parent.Rename(tmp, base)
-	}
-	if err != nil {
-		_ = parent.Remove(tmp)
 		return nil, pathError(err)
 	}
 	return &hostapi.WriteFileResponse{Size: float64(len(data))}, nil
-}
-
-// openWriteDir walks each component of slashDir beneath r using Lstat and
-// nested *os.Root handles, refusing to traverse any symlink (including
-// intra-root symlinks aliasing protected directories such as .git or .claude).
-func openWriteDir(r *os.Root, slashDir string, makeDirs bool) (*os.Root, error) {
-	cur, err := r.OpenRoot(".")
-	if err != nil {
-		return nil, pathError(err)
-	}
-	if slashDir == "." || slashDir == "" {
-		return cur, nil
-	}
-	prefix := ""
-	for seg := range strings.SplitSeq(slashDir, "/") {
-		if seg == "" || seg == "." || seg == ".." {
-			_ = cur.Close()
-			return nil, fmt.Errorf("%q is not a path relative to the folder", slashDir)
-		}
-		if prefix == "" {
-			prefix = seg
-		} else {
-			prefix += "/" + seg
-		}
-		info, err := cur.Lstat(seg)
-		switch {
-		case errors.Is(err, fs.ErrNotExist) && makeDirs:
-			if err := cur.Mkdir(seg, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
-				_ = cur.Close()
-				return nil, fmt.Errorf("%s: %w", prefix, unwrapPathErr(err))
-			}
-			info, err = cur.Lstat(seg)
-			if err != nil {
-				_ = cur.Close()
-				return nil, fmt.Errorf("%s: %w", prefix, unwrapPathErr(err))
-			}
-		case err != nil:
-			_ = cur.Close()
-			return nil, fmt.Errorf("%s: %w", prefix, unwrapPathErr(err))
-		}
-		if info.Mode()&fs.ModeSymlink != 0 {
-			_ = cur.Close()
-			return nil, fmt.Errorf("%s is a symbolic link: a plugin does not write through links", prefix)
-		}
-		if !info.IsDir() {
-			_ = cur.Close()
-			return nil, fmt.Errorf("%s is not a folder", prefix)
-		}
-		next, err := cur.OpenRoot(seg)
-		_ = cur.Close()
-		if err != nil {
-			return nil, fmt.Errorf("%s: %w", prefix, unwrapPathErr(err))
-		}
-		cur = next
-	}
-	return cur, nil
-}
-
-func unwrapPathErr(err error) error {
-	if pe, ok := errors.AsType[*fs.PathError](err); ok {
-		return pe.Err
-	}
-	return err
 }
 
 // pathError is an error of a path in a root, without the root's own

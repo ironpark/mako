@@ -367,4 +367,28 @@ func TestDiscardHunkRejectsSymlinksAndWritesAtomically(t *testing.T) {
 			t.Errorf("leftover temp file %s", e.Name())
 		}
 	}
+
+	// Normal repo dotfiles such as .vscode/settings.json and .envrc must remain discardable.
+	write(t, root, ".vscode/settings.json", "{\n  \"tabSize\": 4\n}\n")
+	write(t, root, ".envrc", "export A=1\nexport B=2\n")
+	if err := DiscardHunk(root, ".vscode/settings.json", []*protocol.DiffLine{
+		{Op: " ", Old: 1, New: 1, Text: "{"},
+		{Op: "-", Old: 2, Text: `  "tabSize": 2`},
+		{Op: "+", New: 2, Text: `  "tabSize": 4`},
+	}); err != nil {
+		t.Fatalf("DiscardHunk(.vscode/settings.json): %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, ".vscode", "settings.json")); err != nil || !strings.Contains(string(got), `"tabSize": 2`) {
+		t.Fatalf(".vscode/settings.json after DiscardHunk = %q, %v", got, err)
+	}
+	if err := DiscardHunk(root, ".envrc", []*protocol.DiffLine{
+		{Op: " ", Old: 1, New: 1, Text: "export A=1"},
+		{Op: "-", Old: 2, Text: "export B=1"},
+		{Op: "+", New: 2, Text: "export B=2"},
+	}); err != nil {
+		t.Fatalf("DiscardHunk(.envrc): %v", err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, ".envrc")); err != nil || string(got) != "export A=1\nexport B=1\n" {
+		t.Fatalf(".envrc after DiscardHunk = %q, %v", got, err)
+	}
 }
