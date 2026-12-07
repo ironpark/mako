@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"cmp"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -29,7 +32,6 @@ import (
 const (
 	maxMetaPromptBytes = repotrust.MaxSize // 256 KiB
 	projectMetaPrompts = ".mako/meta-prompts"
-	untrustedErrMarker = "requires repository trust before running"
 )
 
 var (
@@ -43,9 +45,17 @@ type untrustedMetaPromptError struct {
 
 func (e *untrustedMetaPromptError) Error() string {
 	if e == nil || e.file == nil {
-		return "project meta prompt " + untrustedErrMarker
+		return "project meta prompt requires repository trust before running"
 	}
-	return fmt.Sprintf("project meta prompt %s %s", e.file.GetPath(), untrustedErrMarker)
+	return fmt.Sprintf("project meta prompt %s requires repository trust before running", e.file.GetPath())
+}
+
+func untrustedForError(err error) *protocol.TrustedFile {
+	var ue *untrustedMetaPromptError
+	if errors.As(err, &ue) {
+		return ue.file
+	}
+	return nil
 }
 
 func (d *Daemon) peerAllowed(ctx context.Context, fromPeer bool) bool {
@@ -147,12 +157,69 @@ func (d *Daemon) resolveMetaPromptProjectDir(projectDir, sessionID string, built
 	return ""
 }
 
-// resolveMetaPromptRepoRoot maps a project directory to the canonical root
-// where <root>/.mako/meta-prompts lives. For git worktrees, it resolves to the
-// main work tree (matching repo_trust.go's trustTarget); for non-git folders,
-// it resolves symlinks so static project meta prompts work and dynamic ones
-// fail closed against repotrust.
-func resolveMetaPromptRepoRoot(projectDir string) (string, error) {
+func canonicalPath(p string) string {
+	if p == "" {
+		return ""
+	}
+	abs, err := filepath.Abs(p)
+	if err != nil {
+		return filepath.Clean(p)
+	}
+	if real, err := filepath.EvalSymlinks(abs); err == nil {
+		return filepath.Clean(real)
+	}
+	// Resolve symlinks on the deepest existing ancestor so non-existent leaf
+	// directories (e.g. ~/.mako/meta-prompts before first write) still
+	// canonicalize identically across symlinked parents such as /var -> /private/var.
+	cur := filepath.Clean(abs)
+	var tail []string
+	for {
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			return filepath.Clean(abs)
+		}
+		tail = append(tail, filepath.Base(cur))
+		cur = parent
+		if real, err := filepath.EvalSymlinks(cur); err == nil {
+			slices.Reverse(tail)
+			parts := append([]string{real}, tail...)
+			return filepath.Clean(filepath.Join(parts...))
+		}
+	}
+}
+
+func sameMetaPromptPath(a, b string) bool {
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		return strings.EqualFold(a, b)
+	}
+	return a == b
+}
+
+// aliasesUserMetaPromptsDir reports whether <worktreeRoot>/.mako/meta-prompts
+// points to the same directory as the daemon's user meta-prompts directory
+// (for example when $HOME is a Git repo or MAKO_HOME points inside .mako).
+func (d *Daemon) aliasesUserMetaPromptsDir(worktreeRoot string) bool {
+	userDir := d.metaPromptsDir()
+	if userDir == "" || worktreeRoot == "" {
+		return false
+	}
+	projDir := filepath.Join(worktreeRoot, filepath.FromSlash(projectMetaPrompts))
+	if sameMetaPromptPath(canonicalPath(projDir), canonicalPath(userDir)) {
+		return true
+	}
+	if fi1, err1 := os.Stat(projDir); err1 == nil {
+		if fi2, err2 := os.Stat(userDir); err2 == nil && os.SameFile(fi1, fi2) {
+			return true
+		}
+	}
+	return false
+}
+
+// resolveMetaPromptRepoRoot maps a project directory to the canonical active
+// Git work tree root where <root>/.mako/meta-prompts lives. Non-Git folders
+// and work trees whose .mako/meta-prompts aliases the user meta-prompts
+// directory return "" so the project tier is skipped.
+func (d *Daemon) resolveMetaPromptRepoRoot(projectDir string) (string, error) {
 	p := strings.TrimSpace(projectDir)
 	if p == "" {
 		return "", nil
@@ -161,28 +228,32 @@ func resolveMetaPromptRepoRoot(projectDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, root := gitops.WorkTree(abs); root != "" {
-		real, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			return "", err
-		}
-		return real, nil
-	}
-	evalRoot, err := filepath.EvalSymlinks(abs)
+	evalDir, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return "", nil
 		}
 		return "", err
 	}
-	fi, err := os.Stat(evalRoot)
+	fi, err := os.Stat(evalDir)
 	if err != nil || !fi.IsDir() {
 		return "", nil
 	}
-	return evalRoot, nil
+	top, _ := gitops.WorkTree(evalDir)
+	if top == "" {
+		return "", nil
+	}
+	real, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return "", err
+	}
+	if d.aliasesUserMetaPromptsDir(real) {
+		return "", nil
+	}
+	return real, nil
 }
 
-func resolveMetaPromptRepoRootStrict(projectDir string) (string, error) {
+func (d *Daemon) resolveMetaPromptRepoRootStrict(projectDir string) (string, error) {
 	p := strings.TrimSpace(projectDir)
 	if p == "" {
 		return "", errors.New("project_dir is required for project scope")
@@ -191,25 +262,29 @@ func resolveMetaPromptRepoRootStrict(projectDir string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, root := gitops.WorkTree(abs); root != "" {
-		real, err := filepath.EvalSymlinks(root)
-		if err != nil {
-			return "", err
-		}
-		return real, nil
-	}
-	evalRoot, err := filepath.EvalSymlinks(abs)
+	evalDir, err := filepath.EvalSymlinks(abs)
 	if err != nil {
 		return "", err
 	}
-	fi, err := os.Stat(evalRoot)
+	fi, err := os.Stat(evalDir)
 	if err != nil {
 		return "", err
 	}
 	if !fi.IsDir() {
 		return "", fmt.Errorf("project_dir %q is not a directory", p)
 	}
-	return evalRoot, nil
+	top, _ := gitops.WorkTree(evalDir)
+	if top == "" {
+		return "", errors.New("project meta prompts require a git repository")
+	}
+	real, err := filepath.EvalSymlinks(top)
+	if err != nil {
+		return "", err
+	}
+	if d.aliasesUserMetaPromptsDir(real) {
+		return "", errors.New("project meta prompts directory aliases the user meta prompts directory; use user scope instead")
+	}
+	return real, nil
 }
 
 type resolvedMetaPrompt struct {
@@ -577,7 +652,7 @@ func (d *Daemon) listMetaPromptsLocal(req *protocol.ListMetaPrompts) (*protocol.
 	d.ensureMetaPromptsMigrated()
 
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), nil)
-	repoRoot, _ := resolveMetaPromptRepoRoot(projectDir)
+	repoRoot, _ := d.resolveMetaPromptRepoRoot(projectDir)
 
 	projList := d.scanProjectMetaPrompts(repoRoot)
 	userList := d.scanUserMetaPrompts()
@@ -638,29 +713,37 @@ func (d *Daemon) listMetaPromptsLocal(req *protocol.ListMetaPrompts) (*protocol.
 	return reply, nil
 }
 
-// writeMetaPromptFile validates and atomically writes a meta prompt to user or
-// project scope. When checkOnly is true, no disk writes or side effects occur.
-func (d *Daemon) writeMetaPromptFile(scope, projectDir, name string, content []byte, replace, checkOnly bool) (*protocol.MetaPromptInfo, error) {
-	if !checkOnly {
-		d.ensureMetaPromptsMigrated()
-	}
-	name = strings.TrimSpace(name)
+type validatedMetaPromptWrite struct {
+	name     string
+	scope    string
+	mp       *metaprompt.MetaPrompt
+	res      *resolvedMetaPrompt
+	userDir  string
+	realRoot string
+	canonRel string
+}
+
+// validateMetaPromptWrite performs full name, size, scope, parse, target-root,
+// symlink-confinement, and replace validation shared by both RPC SaveMetaPrompt
+// and MCP save_meta_prompt. It never modifies files on disk.
+func (d *Daemon) validateMetaPromptWrite(scope, projectDir, rawName string, content []byte, replace, checkOnly bool) (*validatedMetaPromptWrite, error) {
+	name := strings.TrimSpace(rawName)
 	if !metaprompt.ValidName(name) {
-		return nil, fmt.Errorf("invalid meta prompt name %q: must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", name)
+		return nil, fmt.Errorf("the name %q is not valid for a meta prompt: must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", rawName)
 	}
 	if len(content) > maxMetaPromptBytes {
-		return nil, fmt.Errorf("meta prompt is %d bytes; maximum allowed is %d bytes", len(content), maxMetaPromptBytes)
+		return nil, fmt.Errorf("the meta prompt is %d bytes; maximum allowed is %d bytes", len(content), maxMetaPromptBytes)
 	}
 	scope = strings.TrimSpace(scope)
 	if scope == "" {
 		scope = string(metaprompt.ScopeUser)
 	}
 	if scope != string(metaprompt.ScopeUser) && scope != string(metaprompt.ScopeProject) {
-		return nil, fmt.Errorf("unsupported meta prompt scope %q (want %q or %q)", scope, metaprompt.ScopeUser, metaprompt.ScopeProject)
+		return nil, fmt.Errorf("unsupported scope %q (want %q or %q)", scope, metaprompt.ScopeUser, metaprompt.ScopeProject)
 	}
 	mp, err := metaprompt.Parse(name, content)
 	if err != nil {
-		return nil, fmt.Errorf("meta prompt %q is invalid: %w", name, err)
+		return nil, fmt.Errorf("the meta prompt does not read: %w", err)
 	}
 
 	res := &resolvedMetaPrompt{
@@ -673,7 +756,7 @@ func (d *Daemon) writeMetaPromptFile(scope, projectDir, name string, content []b
 
 	if checkOnly {
 		if scope == string(metaprompt.ScopeProject) && strings.TrimSpace(projectDir) != "" {
-			if repoRoot, rerr := resolveMetaPromptRepoRoot(projectDir); rerr == nil && repoRoot != "" {
+			if repoRoot, rerr := d.resolveMetaPromptRepoRoot(projectDir); rerr == nil && repoRoot != "" {
 				if realRoot, canonRel, kerr := repotrust.Key(repoRoot, projectMetaRelPath(name)); kerr == nil {
 					res.repoRoot = realRoot
 					res.relPath = canonRel
@@ -681,8 +764,10 @@ func (d *Daemon) writeMetaPromptFile(scope, projectDir, name string, content []b
 				}
 			}
 		}
-		return d.metaPromptInfoProto(res, false), nil
+		return &validatedMetaPromptWrite{name: name, scope: scope, mp: mp, res: res}, nil
 	}
+
+	d.ensureMetaPromptsMigrated()
 
 	switch scope {
 	case string(metaprompt.ScopeUser):
@@ -690,40 +775,101 @@ func (d *Daemon) writeMetaPromptFile(scope, projectDir, name string, content []b
 		if dir == "" {
 			return nil, errors.New("no meta-prompts directory configured")
 		}
-		dst := filepath.Join(dir, name+".md")
 		if !replace {
-			if _, err := os.Lstat(dst); err == nil {
-				return nil, fmt.Errorf("meta prompt //%s already exists in user scope; set replace to overwrite", name)
+			if _, err := os.Lstat(filepath.Join(dir, name+".md")); err == nil {
+				return nil, fmt.Errorf("//%s already exists in user scope; choose another name, or set replace to overwrite it", name)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
 			}
 			if metaprompt.BuiltinMetaPrompt(name) != nil {
-				return nil, fmt.Errorf("//%s is a built-in meta prompt; choose another name or set replace to override it", name)
+				return nil, fmt.Errorf("//%s is a built-in meta prompt; choose another name, or set replace to override it", name)
 			}
 		}
-		if err := os.MkdirAll(dir, 0o755); err != nil {
+		return &validatedMetaPromptWrite{
+			name:    name,
+			scope:   scope,
+			mp:      mp,
+			res:     res,
+			userDir: dir,
+		}, nil
+
+	case string(metaprompt.ScopeProject):
+		repoRoot, err := d.resolveMetaPromptRepoRootStrict(projectDir)
+		if err != nil {
+			return nil, err
+		}
+		realRoot, canonRel, err := repotrust.Key(repoRoot, projectMetaRelPath(name))
+		if err != nil {
+			return nil, err
+		}
+		rootFS, err := os.OpenRoot(realRoot)
+		if err != nil {
+			return nil, err
+		}
+		defer rootFS.Close()
+
+		if err := checkConfinedDirIfExists(rootFS, ".mako"); err != nil {
+			return nil, err
+		}
+		if err := checkConfinedDirIfExists(rootFS, filepath.FromSlash(projectMetaPrompts)); err != nil {
+			return nil, err
+		}
+		targetRel := filepath.FromSlash(canonRel)
+		if fi, err := rootFS.Lstat(targetRel); err == nil {
+			if fi.Mode()&os.ModeSymlink != 0 {
+				return nil, fmt.Errorf("refusing to overwrite symlink at %s", canonRel)
+			}
+			if !replace {
+				return nil, fmt.Errorf("//%s already exists in project scope; choose another name, or set replace to overwrite it", name)
+			}
+		} else if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		if !replace && metaprompt.BuiltinMetaPrompt(name) != nil {
+			return nil, fmt.Errorf("//%s is a built-in meta prompt; choose another name, or set replace to override it", name)
+		}
+		return &validatedMetaPromptWrite{
+			name:     name,
+			scope:    scope,
+			mp:       mp,
+			res:      res,
+			realRoot: realRoot,
+			canonRel: canonRel,
+		}, nil
+	}
+	return nil, fmt.Errorf("unsupported scope %q (want %q or %q)", scope, metaprompt.ScopeUser, metaprompt.ScopeProject)
+}
+
+// writeMetaPromptFile validates and atomically writes a meta prompt to user or
+// project scope. When checkOnly is true, no disk writes or side effects occur.
+func (d *Daemon) writeMetaPromptFile(scope, projectDir, name string, content []byte, replace, checkOnly bool) (*protocol.MetaPromptInfo, error) {
+	v, err := d.validateMetaPromptWrite(scope, projectDir, name, content, replace, checkOnly)
+	if err != nil {
+		return nil, err
+	}
+	if checkOnly {
+		return d.metaPromptInfoProto(v.res, false), nil
+	}
+
+	switch v.scope {
+	case string(metaprompt.ScopeUser):
+		dst := filepath.Join(v.userDir, v.name+".md")
+		if err := os.MkdirAll(v.userDir, 0o755); err != nil {
 			return nil, err
 		}
 		if err := fsutil.Write(dst, content); err != nil {
 			return nil, err
 		}
-		res.path = dst
+		v.res.path = dst
 		if d.syncsAgents() {
 			d.captureLocalAgentConfig()
 		}
 		d.changes.fireConfig()
 		d.pokeStatus()
-		return d.metaPromptInfoProto(res, false), nil
+		return d.metaPromptInfoProto(v.res, false), nil
 
 	case string(metaprompt.ScopeProject):
-		repoRoot, err := resolveMetaPromptRepoRootStrict(projectDir)
-		if err != nil {
-			return nil, err
-		}
-		relPath := projectMetaRelPath(name)
-		realRoot, canonRel, err := repotrust.Key(repoRoot, relPath)
-		if err != nil {
-			return nil, err
-		}
-		rootFS, err := os.OpenRoot(realRoot)
+		rootFS, err := os.OpenRoot(v.realRoot)
 		if err != nil {
 			return nil, err
 		}
@@ -736,33 +882,44 @@ func (d *Daemon) writeMetaPromptFile(scope, projectDir, name string, content []b
 		if err := ensureConfinedDir(rootFS, filepath.FromSlash(projectMetaPrompts)); err != nil {
 			return nil, err
 		}
-		if !replace {
-			if _, err := rootFS.Lstat(filepath.FromSlash(canonRel)); err == nil {
-				return nil, fmt.Errorf("meta prompt //%s already exists in project scope; set replace to overwrite", name)
-			} else if !errors.Is(err, fs.ErrNotExist) {
-				return nil, err
-			}
-		} else {
-			// Refuse overwriting a symlink that could redirect writes outside realRoot.
-			if fi, err := rootFS.Lstat(filepath.FromSlash(canonRel)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
-				return nil, fmt.Errorf("refusing to overwrite symlink at %s", canonRel)
-			}
-		}
-		dst := filepath.Join(realRoot, filepath.FromSlash(canonRel))
-		if err := fsutil.Write(dst, content); err != nil {
+		targetRel := filepath.FromSlash(v.canonRel)
+		if fi, err := rootFS.Lstat(targetRel); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+			return nil, fmt.Errorf("refusing to overwrite symlink at %s", v.canonRel)
+		} else if err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return nil, err
 		}
+		if err := writeFileAtomicInRoot(rootFS, targetRel, content, 0o644); err != nil {
+			return nil, err
+		}
+		dst := filepath.Join(v.realRoot, targetRel)
 		if d.repoTrust != nil {
-			if _, err := d.repoTrust.Trust(realRoot, canonRel, res.sha256); err != nil {
+			if _, err := d.repoTrust.Trust(v.realRoot, v.canonRel, v.res.sha256); err != nil {
 				d.log.Warn("failed to record repo trust for saved meta prompt", "path", dst, "err", err)
 			}
 		}
-		res.repoRoot = realRoot
-		res.relPath = canonRel
-		res.path = dst
-		return d.metaPromptInfoProto(res, false), nil
+		v.res.repoRoot = v.realRoot
+		v.res.relPath = v.canonRel
+		v.res.path = dst
+		return d.metaPromptInfoProto(v.res, false), nil
 	}
-	return nil, fmt.Errorf("unsupported meta prompt scope %q", scope)
+	return nil, fmt.Errorf("unsupported scope %q (want %q or %q)", v.scope, metaprompt.ScopeUser, metaprompt.ScopeProject)
+}
+
+func checkConfinedDirIfExists(rootFS *os.Root, relDir string) error {
+	fi, err := rootFS.Lstat(relDir)
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	if fi.Mode()&os.ModeSymlink != 0 {
+		return fmt.Errorf("%s must not be a symlink", filepath.ToSlash(relDir))
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is not a directory", filepath.ToSlash(relDir))
+	}
+	return nil
 }
 
 func ensureConfinedDir(rootFS *os.Root, relDir string) error {
@@ -778,6 +935,60 @@ func ensureConfinedDir(rootFS *os.Root, relDir string) error {
 		return err
 	}
 	return rootFS.Mkdir(relDir, 0o755)
+}
+
+// writeFileAtomicInRoot atomically writes data to relPath strictly inside
+// rootFS via a unique sibling temp file, fsync, and rootFS.Rename.
+func writeFileAtomicInRoot(rootFS *os.Root, relPath string, data []byte, perm fs.FileMode) error {
+	dir := filepath.Dir(relPath)
+	base := filepath.Base(relPath)
+
+	var (
+		f       *os.File
+		tmpName string
+		err     error
+	)
+	for range 16 {
+		var rnd [8]byte
+		if _, rerr := rand.Read(rnd[:]); rerr != nil {
+			return rerr
+		}
+		tmpName = filepath.Join(dir, "."+base+"-"+hex.EncodeToString(rnd[:])+".tmp")
+		f, err = rootFS.OpenFile(tmpName, os.O_CREATE|os.O_EXCL|os.O_WRONLY, perm)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, fs.ErrExist) {
+			return err
+		}
+	}
+	if err != nil {
+		return err
+	}
+
+	renamed := false
+	defer func() {
+		if !renamed {
+			_ = rootFS.Remove(tmpName)
+		}
+	}()
+
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	if err := rootFS.Rename(tmpName, relPath); err != nil {
+		return err
+	}
+	renamed = true
+	return nil
 }
 
 func (d *Daemon) deleteMetaPromptLocal(req *protocol.DeleteMetaPrompt) (*protocol.MetaPromptDeleted, error) {
@@ -806,7 +1017,7 @@ func (d *Daemon) deleteMetaPromptLocal(req *protocol.DeleteMetaPrompt) (*protoco
 		return &protocol.MetaPromptDeleted{Name: name, Scope: scope}, nil
 
 	case string(metaprompt.ScopeProject):
-		repoRoot, err := resolveMetaPromptRepoRootStrict(req.GetProjectDir())
+		repoRoot, err := d.resolveMetaPromptRepoRootStrict(req.GetProjectDir())
 		if err != nil {
 			return nil, err
 		}
@@ -1010,7 +1221,7 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 	d.ensureMetaPromptsMigrated()
 
 	projectDir := d.resolveMetaPromptProjectDir(req.GetProjectDir(), req.GetSessionId(), req.GetBuiltins())
-	repoRoot, _ := resolveMetaPromptRepoRoot(projectDir)
+	repoRoot, _ := d.resolveMetaPromptRepoRoot(projectDir)
 
 	var (
 		mp    *metaprompt.MetaPrompt
@@ -1067,7 +1278,7 @@ func (d *Daemon) runMetaPromptLocal(ctx context.Context, stop func(), stream *tr
 	stop()
 
 	if runErr != nil {
-		if tf := host.untrustedForError(runErr); tf != nil {
+		if tf := untrustedForError(runErr); tf != nil {
 			return stream.Send(protocol.TypeMetaPromptEvent, envID, &protocol.MetaPromptEvent{
 				Done:          true,
 				UntrustedFile: tf,

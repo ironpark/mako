@@ -205,3 +205,88 @@ func TestRepoTrustIsKeptByTheMainWorkTree(t *testing.T) {
 		t.Fatal("a folder pointing into the repository is trusted as it")
 	}
 }
+
+func TestRepoTrustProjectMetaPromptPerWorktree(t *testing.T) {
+	c, home := trustDaemon(t)
+	ctx := t.Context()
+	repo, git := gitRepo(t)
+
+	writeFile := func(root, rel, body string) string {
+		t.Helper()
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	const sharedRel = ".mako/meta-prompts/shared.md"
+	const wtOnlyRel = ".mako/meta-prompts/wt-only.md"
+	mainBody := "```js\nreturn 'main-copy';\n```\n"
+	wtBody := "```js\nreturn 'wt-copy';\n```\n"
+	wtOnlyBody := "```js\nreturn 'wt-only';\n```\n"
+
+	mainShared := writeFile(repo, sharedRel, mainBody)
+	git("add", "-A")
+	git("commit", "-q", "-m", "shared meta prompt")
+
+	linked := filepath.Join(t.TempDir(), "linked")
+	git("worktree", "add", "-q", "-b", "wt-mp", linked)
+	wtShared := writeFile(linked, sharedRel, wtBody)
+	wtOnly := writeFile(linked, wtOnlyRel, wtOnlyBody)
+
+	realMain, _ := filepath.EvalSymlinks(repo)
+	realLinked, _ := filepath.EvalSymlinks(linked)
+	store := repotrust.Open(home)
+
+	// 1. A project meta prompt that exists ONLY in the linked worktree can be shown and trusted under the linked worktree root.
+	info, err := c.RepoTrust(ctx, &protocol.RepoTrust{Path: wtOnly})
+	if err != nil || len(info.GetFiles()) != 1 {
+		t.Fatalf("show wtOnly = %+v, %v", info, err)
+	}
+	f := info.GetFiles()[0]
+	if f.GetRoot() != realLinked || f.GetPath() != wtOnlyRel || string(f.GetContent()) != wtOnlyBody || f.GetTrusted() {
+		t.Fatalf("shown wtOnly = %+v, want root=%q path=%q", f, realLinked, wtOnlyRel)
+	}
+	if _, err := c.RepoTrust(ctx, &protocol.RepoTrust{Op: protocol.RepoTrustAllow, Path: wtOnly, Sha256: f.GetSha256()}); err != nil {
+		t.Fatalf("allow wtOnly: %v", err)
+	}
+	if !store.Trusted(realLinked, wtOnlyRel, []byte(wtOnlyBody)) {
+		t.Fatal("wtOnly not trusted under linked worktree root")
+	}
+
+	// 2. Main and linked worktree copies of shared.md are shown, trusted, and revoked independently.
+	mainInfo, err := c.RepoTrust(ctx, &protocol.RepoTrust{Path: mainShared})
+	if err != nil || len(mainInfo.GetFiles()) != 1 {
+		t.Fatalf("show mainShared = %+v, %v", mainInfo, err)
+	}
+	if _, err := c.RepoTrust(ctx, &protocol.RepoTrust{Op: protocol.RepoTrustAllow, Path: mainShared, Sha256: mainInfo.GetFiles()[0].GetSha256()}); err != nil {
+		t.Fatalf("allow mainShared: %v", err)
+	}
+
+	wtInfo, err := c.RepoTrust(ctx, &protocol.RepoTrust{Path: wtShared})
+	if err != nil || len(wtInfo.GetFiles()) != 1 {
+		t.Fatalf("show wtShared = %+v, %v", wtInfo, err)
+	}
+	wf := wtInfo.GetFiles()[0]
+	if wf.GetRoot() != realLinked || string(wf.GetContent()) != wtBody || wf.GetTrusted() {
+		t.Fatalf("shown wtShared = %+v, want linked worktree's own content untrusted", wf)
+	}
+	if _, err := c.RepoTrust(ctx, &protocol.RepoTrust{Op: protocol.RepoTrustAllow, Path: wtShared, Sha256: wf.GetSha256()}); err != nil {
+		t.Fatalf("allow wtShared: %v", err)
+	}
+
+	// Revoking the linked worktree's copy must NOT revoke the main worktree's independent copy.
+	if gone, err := c.RepoTrust(ctx, &protocol.RepoTrust{Op: protocol.RepoTrustRevoke, Path: wtShared}); err != nil || len(gone.GetFiles()) != 1 {
+		t.Fatalf("revoke wtShared = %+v, %v", gone, err)
+	}
+	if store.Trusted(realLinked, sharedRel, []byte(wtBody)) {
+		t.Fatal("wtShared still trusted after revoke")
+	}
+	if !store.Trusted(realMain, sharedRel, []byte(mainBody)) {
+		t.Fatal("revoking linked worktree project meta prompt also revoked main worktree copy")
+	}
+}

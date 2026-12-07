@@ -49,6 +49,7 @@ func TestSaveMetaPromptRefusesInvalidInputs(t *testing.T) {
 		{saveMetaPromptArgs{Name: strings.Repeat("a", 65), Content: "hi"}, "is not valid for a meta prompt"},
 		{saveMetaPromptArgs{Name: "x", Scope: "builtin", Content: "hi"}, `unsupported scope "builtin"`},
 		{saveMetaPromptArgs{Name: metaprompt.MetaName, Content: "hi"}, "//" + metaprompt.MetaName + " is a built-in meta prompt; choose another name, or set replace"},
+		{saveMetaPromptArgs{Name: "proj-non-git", Scope: "project", Content: "hi"}, "project meta prompts require a git repository"},
 		{saveMetaPromptArgs{Name: "big", Content: strings.Repeat("x", maxMetaPromptBytes+1)}, "maximum allowed is"},
 	}
 	for _, c := range cases {
@@ -113,7 +114,34 @@ func TestSaveMetaPromptDaemonWritesAtomicallyOnAllow(t *testing.T) {
 		t.Fatalf("expected already exists error, got %q", why)
 	}
 
-	// 2. Project scope: daemon writes <repo>/.mako/meta-prompts/<name>.md AND records repotrust!
+	// 2. Project scope: requires a git repository; daemon writes <repo>/.mako/meta-prompts/<name>.md AND records repotrust!
+	if err := os.MkdirAll(filepath.Join(l.s.Info().GetProject(), ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// Saving a builtin name in project scope without replace is rejected before asking user.
+	if _, why := l.call(t, toolSaveMetaPrompt, saveMetaPromptArgs{
+		Name:    metaprompt.MetaName,
+		Content: "Custom project meta\n",
+		Scope:   "project",
+	}); !strings.Contains(why, "is a built-in meta prompt") {
+		t.Fatalf("expected builtin replace error in project scope, got %q", why)
+	}
+	if l.s.Info().GetApproval() != nil {
+		t.Fatal("user was asked despite builtin project conflict without replace")
+	}
+	// Saving a builtin name in project scope with replace=true succeeds on approval.
+	done = l.callLater(t, toolSaveMetaPrompt, saveMetaPromptArgs{
+		Name:    metaprompt.MetaName,
+		Content: "Custom project meta\n",
+		Scope:   "project",
+		Replace: true,
+	})
+	a = waitMetaPromptApproval(t, l)
+	answer(a, protocol.DecisionAllow, "")
+	if out, why := result(t, done); why != "" || out["name"] != metaprompt.MetaName || out["scope"] != "project" {
+		t.Fatalf("saved builtin override in project scope: %v %s", out, why)
+	}
+
 	projDyn := "```js\nreturn 'trusted-on-save';\n```\n"
 	done = l.callLater(t, toolSaveMetaPrompt, saveMetaPromptArgs{
 		Name:    "proj-script",
@@ -276,7 +304,10 @@ func TestSaveMetaPromptSurvivesStatusLineHeartbeats(t *testing.T) {
 func TestListMetaPromptsMCPWithMigration(t *testing.T) {
 	l, _ := metaPromptDaemon(t)
 
-	// Add a project meta prompt.
+	// Add a project meta prompt inside a git work tree.
+	if err := os.MkdirAll(filepath.Join(l.s.Info().GetProject(), ".git"), 0o755); err != nil {
+		t.Fatal(err)
+	}
 	projDir := filepath.Join(l.s.Info().GetProject(), ".mako", "meta-prompts")
 	if err := os.MkdirAll(projDir, 0o755); err != nil {
 		t.Fatal(err)

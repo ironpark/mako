@@ -5,10 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -18,7 +14,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/agent/metaprompt/migrate"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -178,62 +173,11 @@ func (d *Daemon) addMetaPromptTools(server *sdk.Server, peer *agentPeer) {
 }
 
 func (d *Daemon) checkMetaPromptForMCP(s *session.Session, in saveMetaPromptArgs) (*metaprompt.MetaPrompt, string, error) {
-	name := strings.TrimSpace(in.Name)
-	if !metaprompt.ValidName(name) {
-		return nil, "", fmt.Errorf("the name %q is not valid for a meta prompt: must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$", in.Name)
-	}
-	if len(in.Content) > maxMetaPromptBytes {
-		return nil, "", fmt.Errorf("the meta prompt is %d bytes; maximum allowed is %d bytes", len(in.Content), maxMetaPromptBytes)
-	}
-	scope := strings.TrimSpace(in.Scope)
-	if scope == "" {
-		scope = string(metaprompt.ScopeUser)
-	}
-	if scope != string(metaprompt.ScopeUser) && scope != string(metaprompt.ScopeProject) {
-		return nil, "", fmt.Errorf("unsupported scope %q (want %q or %q)", scope, metaprompt.ScopeUser, metaprompt.ScopeProject)
-	}
-
-	mp, err := metaprompt.Parse(name, []byte(in.Content))
+	v, err := d.validateMetaPromptWrite(in.Scope, s.Info().GetProject(), in.Name, []byte(in.Content), in.Replace, false)
 	if err != nil {
-		return nil, "", fmt.Errorf("the meta prompt does not read: %w", err)
+		return nil, "", err
 	}
-
-	d.ensureMetaPromptsMigrated()
-	switch scope {
-	case string(metaprompt.ScopeUser):
-		if !in.Replace {
-			if metaprompt.BuiltinMetaPrompt(name) != nil {
-				return nil, "", fmt.Errorf("//%s is a built-in meta prompt; choose another name, or set replace to override it", name)
-			}
-			if dir := d.metaPromptsDir(); dir != "" {
-				if _, err := os.Lstat(filepath.Join(dir, name+".md")); err == nil {
-					return nil, "", fmt.Errorf("//%s already exists in user scope; choose another name, or set replace to overwrite it", name)
-				}
-			}
-		}
-	case string(metaprompt.ScopeProject):
-		projectDir := s.Info().GetProject()
-		repoRoot, err := resolveMetaPromptRepoRootStrict(projectDir)
-		if err != nil {
-			return nil, "", fmt.Errorf("project scope unavailable: %w", err)
-		}
-		if !in.Replace {
-			realRoot, canonRel, err := repotrust.Key(repoRoot, projectMetaRelPath(name))
-			if err != nil {
-				return nil, "", err
-			}
-			if rootFS, err := os.OpenRoot(realRoot); err == nil {
-				_, statErr := rootFS.Lstat(filepath.FromSlash(canonRel))
-				_ = rootFS.Close()
-				if statErr == nil {
-					return nil, "", fmt.Errorf("//%s already exists in project scope; choose another name, or set replace to overwrite it", name)
-				} else if !errors.Is(statErr, fs.ErrNotExist) {
-					return nil, "", statErr
-				}
-			}
-		}
-	}
-	return mp, scope, nil
+	return v.mp, v.scope, nil
 }
 
 // metaPromptWindowOpen reports whether a Mako window or approval watcher is

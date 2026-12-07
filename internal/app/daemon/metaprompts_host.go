@@ -31,10 +31,11 @@ import (
 
 const (
 	metaPromptGitTimeout   = 15 * time.Second
-	metaPromptGitStatusCap = 2 << 20
 	metaPromptGitLogCap    = 2 << 20
 	metaPromptTurnMaxRunes = 4000
 )
+
+var metaPromptGitStatusCap = 2 << 20
 
 var (
 	_ metaprompt.Host         = (*daemonMetaPromptHost)(nil)
@@ -55,9 +56,8 @@ type daemonMetaPromptHost struct {
 	stream     *transport.Stream
 	envID      string
 
-	mu        sync.Mutex
-	spawned   []*protocol.SessionInfo
-	untrusted *protocol.TrustedFile
+	mu      sync.Mutex
+	spawned []*protocol.SessionInfo
 
 	sendMu sync.Mutex
 	done   bool
@@ -156,32 +156,6 @@ func (h *daemonMetaPromptHost) spawnedSessions() []*protocol.SessionInfo {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return slices.Clone(h.spawned)
-}
-
-func (h *daemonMetaPromptHost) recordUntrusted(tf *protocol.TrustedFile) {
-	if tf == nil {
-		return
-	}
-	h.mu.Lock()
-	h.untrusted = tf
-	h.mu.Unlock()
-}
-
-func (h *daemonMetaPromptHost) untrustedForError(err error) *protocol.TrustedFile {
-	if err == nil {
-		return nil
-	}
-	var ue *untrustedMetaPromptError
-	if errors.As(err, &ue) && ue.file != nil {
-		return ue.file
-	}
-	h.mu.Lock()
-	tf := h.untrusted
-	h.mu.Unlock()
-	if tf != nil && strings.Contains(err.Error(), untrustedErrMarker) {
-		return tf
-	}
-	return nil
 }
 
 func (h *daemonMetaPromptHost) finishStream() {
@@ -439,9 +413,9 @@ func (h *daemonMetaPromptHost) Decide(ctx context.Context, rawJSON []byte) ([]by
 
 // --- Read-only Git host methods ---
 
-func runGitReadOnly(ctx context.Context, dir string, maxOut int, args ...string) ([]byte, string, error) {
+func runGitReadOnly(ctx context.Context, dir string, maxOut int, args ...string) ([]byte, string, bool, error) {
 	if strings.TrimSpace(dir) == "" {
-		return nil, "", errors.New("git requires a project directory")
+		return nil, "", false, errors.New("git requires a project directory")
 	}
 	runCtx, cancel := context.WithTimeout(ctx, metaPromptGitTimeout)
 	defer cancel()
@@ -457,11 +431,11 @@ func runGitReadOnly(ctx context.Context, dir string, maxOut int, args ...string)
 	err := safeexec.Run(cmd)
 	if err != nil {
 		if runCtx.Err() != nil {
-			return nil, stderr.buf.String(), runCtx.Err()
+			return nil, stderr.buf.String(), stdout.truncated, runCtx.Err()
 		}
-		return stdout.buf.Bytes(), strings.TrimSpace(stderr.buf.String()), err
+		return stdout.buf.Bytes(), strings.TrimSpace(stderr.buf.String()), stdout.truncated, err
 	}
-	return stdout.buf.Bytes(), strings.TrimSpace(stderr.buf.String()), nil
+	return stdout.buf.Bytes(), strings.TrimSpace(stderr.buf.String()), stdout.truncated, nil
 }
 
 func validateHostGitRef(op, ref string) (string, error) {
@@ -525,12 +499,15 @@ func (h *daemonMetaPromptHost) GitStatus(ctx context.Context) (metaprompt.GitSta
 	if h.workDir == "" {
 		return metaprompt.GitStatus{}, errors.New("mako.git.status requires a project directory")
 	}
-	out, stderr, err := runGitReadOnly(ctx, h.workDir, metaPromptGitStatusCap, "status", "--porcelain=v1", "--branch", "-z")
+	out, stderr, truncated, err := runGitReadOnly(ctx, h.workDir, metaPromptGitStatusCap, "status", "--porcelain=v1", "--branch", "-z")
 	if err != nil {
 		if stderr != "" {
 			return metaprompt.GitStatus{}, fmt.Errorf("mako.git.status: %s", stderr)
 		}
 		return metaprompt.GitStatus{}, fmt.Errorf("mako.git.status: %w", err)
+	}
+	if truncated {
+		return metaprompt.GitStatus{}, fmt.Errorf("mako.git.status: output exceeded %d byte limit", metaPromptGitStatusCap)
 	}
 
 	var branch string
@@ -563,7 +540,7 @@ func (h *daemonMetaPromptHost) GitStatus(ctx context.Context) (metaprompt.GitSta
 	}
 
 	head := ""
-	if hOut, _, hErr := runGitReadOnly(ctx, h.workDir, 128, "rev-parse", "--short", "HEAD"); hErr == nil {
+	if hOut, _, _, hErr := runGitReadOnly(ctx, h.workDir, 128, "rev-parse", "--short", "HEAD"); hErr == nil {
 		head = strings.TrimSpace(string(hOut))
 	}
 
@@ -607,12 +584,15 @@ func (h *daemonMetaPromptHost) GitDiff(ctx context.Context, req metaprompt.GitDi
 		args = append(args, req.Paths...)
 	}
 
-	out, stderr, err := runGitReadOnly(ctx, h.workDir, maxBytes, args...)
+	out, stderr, truncated, err := runGitReadOnly(ctx, h.workDir, maxBytes, args...)
 	if err != nil {
 		if stderr != "" {
 			return "", fmt.Errorf("mako.git.diff: %s", stderr)
 		}
 		return "", fmt.Errorf("mako.git.diff: %w", err)
+	}
+	if truncated {
+		return string(out) + "\n... [diff truncated]", nil
 	}
 	return string(out), nil
 }
@@ -650,7 +630,7 @@ func (h *daemonMetaPromptHost) GitLog(ctx context.Context, req metaprompt.GitLog
 		args = append(args, "--", req.Path)
 	}
 
-	out, stderr, err := runGitReadOnly(ctx, h.workDir, metaPromptGitLogCap, args...)
+	out, stderr, truncated, err := runGitReadOnly(ctx, h.workDir, metaPromptGitLogCap, args...)
 	if err != nil {
 		if base == "" && strings.Contains(stderr, "does not have any commits yet") {
 			return []metaprompt.GitCommit{}, nil
@@ -659,6 +639,13 @@ func (h *daemonMetaPromptHost) GitLog(ctx context.Context, req metaprompt.GitLog
 			return nil, fmt.Errorf("mako.git.log: %s", stderr)
 		}
 		return nil, fmt.Errorf("mako.git.log: %w", err)
+	}
+	if truncated {
+		if idx := bytes.LastIndexByte(out, 0x1e); idx >= 0 {
+			out = out[:idx+1]
+		} else {
+			out = nil
+		}
 	}
 
 	commits := []metaprompt.GitCommit{}
@@ -783,7 +770,6 @@ func (h *daemonMetaPromptHost) UseWithHost(ctx context.Context, name string, arg
 	}
 	// Enforce repotrust gate on nested project meta prompts — even in dry-run!
 	if tf := h.d.checkProjectTrust(resolved); tf != nil {
-		h.recordUntrusted(tf)
 		return "", &untrustedMetaPromptError{file: tf}
 	}
 	useCtx, err := metaprompt.WithUseFrame(ctx, name)

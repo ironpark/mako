@@ -68,15 +68,24 @@ func (a *agentConfigSync) load(dir, nodeID string) {
 	a.dir = dir
 	a.path = filepath.Join(dir, "agent-sync.pb")
 	st := &protocol.AgentSyncState{}
+	healed := false
 	if data, err := os.ReadFile(a.path); err == nil {
 		if proto.Unmarshal(data, st) != nil {
 			st = &protocol.AgentSyncState{}
+		} else if len(st.ProtoReflect().GetUnknown()) > 0 {
+			// Purge unknown fields (e.g. legacy tag-4 v1 templates from
+			// revisions 47–78) so they are removed from disk and cannot skew
+			// DigestAgentConfig.
+			st.ProtoReflect().SetUnknown(nil)
+			healed = true
 		}
 	}
 	now := physNow()
 	a.clock = crdt.NewClock(nodeID, true)
 	syncstate.ObserveAgentConfig(st, a.clock, now)
-	healed := syncstate.HealAgentConfig(st, a.clock, now)
+	if syncstate.HealAgentConfig(st, a.clock, now) {
+		healed = true
+	}
 	a.state = st
 	a.digest = syncstate.DigestAgentConfig(st)
 	a.mu.Unlock()
@@ -764,6 +773,34 @@ func (d *Daemon) syncAgentConfigWithPeer(nodeID string, remoteDigest []byte) {
 	})
 }
 
+// stripMetaPrompts returns a deep copy of st with MetaPrompts and any unknown
+// fields cleared, used when exchanging AgentSyncState with peers below
+// protocol.RevisionMetaPrompts.
+func stripMetaPrompts(st *protocol.AgentSyncState) *protocol.AgentSyncState {
+	if st == nil {
+		return nil
+	}
+	cp := proto.CloneOf(st)
+	cp.MetaPrompts = nil
+	cp.ProtoReflect().SetUnknown(nil)
+	return cp
+}
+
+// peerRevision returns the advertised protocol revision for the peer calling
+// ctx, or 0 if unknown.
+func (d *Daemon) peerRevision(ctx context.Context) int64 {
+	pid := peerOf(ctx)
+	if pid == "" || d.peers == nil {
+		return 0
+	}
+	for _, n := range d.peers.list() {
+		if n.GetPeerId() == pid {
+			return n.GetRevision()
+		}
+	}
+	return 0
+}
+
 func (d *Daemon) syncAgentConfigOnce(nodeID string) bool {
 	node, err := d.node(nodeID)
 	if err != nil {
@@ -782,9 +819,16 @@ func (d *Daemon) syncAgentConfigOnce(nodeID string) bool {
 
 	d.captureLocalAgentConfig()
 	localState, _ := d.agentSync.snapshot()
+	supportsMetaPrompts := node.GetRevision() >= protocol.RevisionMetaPrompts
+	if !supportsMetaPrompts {
+		localState = stripMetaPrompts(localState)
+	}
 	remoteState, err := transport.Ask[*protocol.AgentSyncState](ctx, stream, protocol.TypeSyncAgentConfig, &protocol.SyncAgentConfig{State: localState})
 	if err != nil {
 		return false
+	}
+	if !supportsMetaPrompts {
+		remoteState = stripMetaPrompts(remoteState)
 	}
 	if _, changed := d.agentSync.merge(remoteState); changed {
 		d.applyAgentConfigSync()
@@ -801,9 +845,17 @@ func (d *Daemon) handleSyncAgentConfig(ctx context.Context, stream *transport.St
 		return err
 	}
 	d.captureLocalAgentConfig()
-	merged, changed := d.agentSync.merge(req.GetState())
+	supportsMetaPrompts := d.peerRevision(ctx) >= protocol.RevisionMetaPrompts
+	incoming := req.GetState()
+	if !supportsMetaPrompts {
+		incoming = stripMetaPrompts(incoming)
+	}
+	merged, changed := d.agentSync.merge(incoming)
 	if changed {
 		d.applyAgentConfigSync()
+	}
+	if !supportsMetaPrompts {
+		merged = stripMetaPrompts(merged)
 	}
 	return stream.Send(protocol.TypeAgentSyncState, env.GetId(), merged)
 }

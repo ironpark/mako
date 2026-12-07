@@ -183,7 +183,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue);
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
   int getMetaPromptsCount();
   /**
@@ -191,7 +191,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue);
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
   boolean containsMetaPrompts(
       java.lang.String key);
@@ -206,7 +206,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue);
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
   java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg>
   getMetaPromptsMap();
@@ -215,7 +215,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue);
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
 
   /* nullable */
@@ -228,7 +228,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue);
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
 
   dev.ironpark.mako.v2.BytesReg getMetaPromptsOrThrow(

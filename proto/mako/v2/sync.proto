@@ -52,9 +52,14 @@ message SyncPluginConfig {
 
 // AgentSyncState is the CRDT state replicated between mutually trusted peers
 // for agent definitions and profiles (without env), MCP context servers
-// (without command env), built-in skill overrides, and custom prompt templates
-// (revision 47).
+// (without command env), built-in skill overrides (revision 47), and custom
+// user meta prompts (revision 79).
 message AgentSyncState {
+  // Tag 4 held legacy v1 prompt templates in revisions 47–78; reserved so v1
+  // template wire bytes are never decoded as v2 meta_prompts.
+  reserved 4;
+  reserved "templates";
+
   // Agent definitions by name (canonical JSON of sanitized agentspec.Agent without env).
   map<string, BytesReg> agents = 1;
   // MCP context servers by server ID (canonical JSON of sanitized mcp.Server without command.env).
@@ -62,7 +67,7 @@ message AgentSyncState {
   // Built-in skill overrides by skill name (Markdown contents of skills/<name>/SKILL.md).
   map<string, BytesReg> skills = 3;
   // Custom user meta prompts by filename (e.g. "review.md" -> Markdown contents).
-  map<string, BytesReg> meta_prompts = 4;
+  map<string, BytesReg> meta_prompts = 5;
 }
 
 // SyncAgentConfig exchanges a peer's AgentSyncState and receives the receiver's

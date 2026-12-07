@@ -297,8 +297,8 @@ func (x *SyncPluginConfig) GetState() *PluginConfigSyncState {
 
 // AgentSyncState is the CRDT state replicated between mutually trusted peers
 // for agent definitions and profiles (without env), MCP context servers
-// (without command env), built-in skill overrides, and custom prompt templates
-// (revision 47).
+// (without command env), built-in skill overrides (revision 47), and custom
+// user meta prompts (revision 79).
 type AgentSyncState struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Agent definitions by name (canonical JSON of sanitized agentspec.Agent without env).
@@ -308,7 +308,7 @@ type AgentSyncState struct {
 	// Built-in skill overrides by skill name (Markdown contents of skills/<name>/SKILL.md).
 	Skills map[string]*BytesReg `protobuf:"bytes,3,rep,name=skills,proto3" json:"skills,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	// Custom user meta prompts by filename (e.g. "review.md" -> Markdown contents).
-	MetaPrompts   map[string]*BytesReg `protobuf:"bytes,4,rep,name=meta_prompts,json=metaPrompts,proto3" json:"meta_prompts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	MetaPrompts   map[string]*BytesReg `protobuf:"bytes,5,rep,name=meta_prompts,json=metaPrompts,proto3" json:"meta_prompts,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -453,12 +453,12 @@ const file_mako_v2_sync_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
 	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\"H\n" +
 	"\x10SyncPluginConfig\x124\n" +
-	"\x05state\x18\x01 \x01(\v2\x1e.mako.v2.PluginConfigSyncStateR\x05state\"\xf2\x04\n" +
+	"\x05state\x18\x01 \x01(\v2\x1e.mako.v2.PluginConfigSyncStateR\x05state\"\x83\x05\n" +
 	"\x0eAgentSyncState\x12;\n" +
 	"\x06agents\x18\x01 \x03(\v2#.mako.v2.AgentSyncState.AgentsEntryR\x06agents\x12T\n" +
 	"\x0fcontext_servers\x18\x02 \x03(\v2+.mako.v2.AgentSyncState.ContextServersEntryR\x0econtextServers\x12;\n" +
 	"\x06skills\x18\x03 \x03(\v2#.mako.v2.AgentSyncState.SkillsEntryR\x06skills\x12K\n" +
-	"\fmeta_prompts\x18\x04 \x03(\v2(.mako.v2.AgentSyncState.MetaPromptsEntryR\vmetaPrompts\x1aL\n" +
+	"\fmeta_prompts\x18\x05 \x03(\v2(.mako.v2.AgentSyncState.MetaPromptsEntryR\vmetaPrompts\x1aL\n" +
 	"\vAgentsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
 	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\x1aT\n" +
@@ -470,7 +470,7 @@ const file_mako_v2_sync_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\x1aQ\n" +
 	"\x10MetaPromptsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12'\n" +
-	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01\"@\n" +
+	"\x05value\x18\x02 \x01(\v2\x11.mako.v2.BytesRegR\x05value:\x028\x01J\x04\b\x04\x10\x05R\ttemplates\"@\n" +
 	"\x0fSyncAgentConfig\x12-\n" +
 	"\x05state\x18\x01 \x01(\v2\x17.mako.v2.AgentSyncStateR\x05stateB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"google.golang.org/protobuf/encoding/protowire"
 	"google.golang.org/protobuf/proto"
 
 	agentspec "github.com/ironpark/mako/internal/agent/agentspec/spec"
@@ -297,5 +298,80 @@ func TestValidationAndEmptyDigests(t *testing.T) {
 	if !ValidSkillKey("mako") || !ValidSkillKey("mako/cli/projects-and-agents.md") ||
 		ValidSkillKey("mako/../evil.md") || ValidSkillKey("mako/.hidden.md") || ValidSkillKey("mako/plain.txt") {
 		t.Fatal("ValidSkillKey failed")
+	}
+}
+
+func TestAgentSyncStateMetaPromptsUsesTag5AndIgnoresLegacyTag4(t *testing.T) {
+	now := int64(1_700_000_000_000)
+	clk := FromHLC(crdt.NewClock("node-a", true).Now(now))
+
+	// 1. MetaPrompts must encode on protobuf field number 5 (never reserved tag 4).
+	withMP := &protocol.AgentSyncState{
+		MetaPrompts: map[string]*protocol.BytesReg{
+			"review.md": {Value: []byte("Review body"), Clock: clk},
+		},
+	}
+	rawMP, err := proto.Marshal(withMP)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seenTags []protowire.Number
+	for b := rawMP; len(b) > 0; {
+		num, typ, n := protowire.ConsumeTag(b)
+		if n < 0 {
+			t.Fatalf("ConsumeTag failed: %v", protowire.ParseError(n))
+		}
+		seenTags = append(seenTags, num)
+		b = b[n:]
+		m := protowire.ConsumeFieldValue(num, typ, b)
+		if m < 0 {
+			t.Fatalf("ConsumeFieldValue failed: %v", protowire.ParseError(m))
+		}
+		b = b[m:]
+	}
+	if len(seenTags) != 1 || seenTags[0] != 5 {
+		t.Fatalf("MetaPrompts marshaled on tags %v, want [5]", seenTags)
+	}
+
+	// 2. Legacy tag-4 ("templates") bytes must not decode into MetaPrompts,
+	// while tag-1 ("agents") still decodes cleanly.
+	agentRaw, err := proto.Marshal(&protocol.AgentSyncState{
+		Agents: map[string]*protocol.BytesReg{
+			"mybot": {Value: []byte(`{"command":["mybot"]}`), Clock: clk},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacyRegBytes, err := proto.Marshal(&protocol.BytesReg{
+		Value: []byte("legacy v1 template"),
+		Clock: clk,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var entry []byte
+	entry = protowire.AppendTag(entry, 1, protowire.BytesType)
+	entry = protowire.AppendString(entry, "legacy.md")
+	entry = protowire.AppendTag(entry, 2, protowire.BytesType)
+	entry = protowire.AppendBytes(entry, legacyRegBytes)
+
+	var legacyWire []byte
+	legacyWire = append(legacyWire, agentRaw...)
+	legacyWire = protowire.AppendTag(legacyWire, 4, protowire.BytesType)
+	legacyWire = protowire.AppendBytes(legacyWire, entry)
+
+	var decoded protocol.AgentSyncState
+	if err := proto.Unmarshal(legacyWire, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.GetMetaPrompts()) != 0 {
+		t.Fatalf("legacy tag-4 decoded into MetaPrompts: %+v", decoded.GetMetaPrompts())
+	}
+	if len(decoded.GetAgents()) != 1 || decoded.GetAgents()["mybot"] == nil {
+		t.Fatalf("Agents = %+v, want mybot", decoded.GetAgents())
+	}
+	if len(decoded.ProtoReflect().GetUnknown()) == 0 {
+		t.Fatal("expected legacy tag-4 bytes to remain in unknown fields until cleared")
 	}
 }

@@ -9,8 +9,8 @@ package dev.ironpark.mako.v2;
  * <pre>
  * AgentSyncState is the CRDT state replicated between mutually trusted peers
  * for agent definitions and profiles (without env), MCP context servers
- * (without command env), built-in skill overrides, and custom prompt templates
- * (revision 47).
+ * (without command env), built-in skill overrides (revision 47), and custom
+ * user meta prompts (revision 79).
  * </pre>
  *
  * Protobuf type {@code mako.v2.AgentSyncState}
@@ -374,7 +374,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
     return internalGetMutableSkills();
   }
 
-  public static final int META_PROMPTS_FIELD_NUMBER = 4;
+  public static final int META_PROMPTS_FIELD_NUMBER = 5;
   private static final class MetaPromptsDefaultEntryHolder {
     static final com.google.protobuf.MapEntryLite<
         java.lang.String, dev.ironpark.mako.v2.BytesReg> defaultEntry =
@@ -409,7 +409,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
   @java.lang.Override
 
@@ -431,7 +431,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
   @java.lang.Override
 
@@ -444,7 +444,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
   @java.lang.Override
 
@@ -464,7 +464,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
   @java.lang.Override
 
@@ -484,7 +484,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
    * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
    * </pre>
    *
-   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+   * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
    */
   private java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg>
   getMutableMetaPromptsMap() {
@@ -578,8 +578,8 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
    * <pre>
    * AgentSyncState is the CRDT state replicated between mutually trusted peers
    * for agent definitions and profiles (without env), MCP context servers
-   * (without command env), built-in skill overrides, and custom prompt templates
-   * (revision 47).
+   * (without command env), built-in skill overrides (revision 47), and custom
+   * user meta prompts (revision 79).
    * </pre>
    *
    * Protobuf type {@code mako.v2.AgentSyncState}
@@ -989,7 +989,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
      * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
      */
     @java.lang.Override
 
@@ -1009,7 +1009,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
      * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
      */
 
     public Builder removeMetaPrompts(
@@ -1032,7 +1032,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
      * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
      */
     @java.lang.Override
     public java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> getMetaPromptsMap() {
@@ -1044,7 +1044,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
      * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
      */
     @java.lang.Override
 
@@ -1063,7 +1063,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
      * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
      */
     @java.lang.Override
 
@@ -1082,7 +1082,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
      * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
      */
     public Builder putMetaPrompts(
         java.lang.String key,
@@ -1098,7 +1098,7 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
      * Custom user meta prompts by filename (e.g. "review.md" -&gt; Markdown contents).
      * </pre>
      *
-     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 4 [json_name = "metaPrompts"];</code>
+     * <code>map&lt;string, .mako.v2.BytesReg&gt; meta_prompts = 5 [json_name = "metaPrompts"];</code>
      */
     public Builder putAllMetaPrompts(
         java.util.Map<java.lang.String, dev.ironpark.mako.v2.BytesReg> values) {
@@ -1133,8 +1133,8 @@ dev.ironpark.mako.v2.BytesReg defaultValue) {
             MetaPromptsDefaultEntryHolder.defaultEntry,
           };
           java.lang.String info =
-              "\u0000\u0004\u0000\u0000\u0001\u0004\u0004\u0004\u0000\u0000\u00012\u00022\u0003" +
-              "2\u00042";
+              "\u0000\u0004\u0000\u0000\u0001\u0005\u0004\u0004\u0000\u0000\u00012\u00022\u0003" +
+              "2\u00052";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

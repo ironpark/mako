@@ -10,6 +10,7 @@ import (
 
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -41,8 +42,12 @@ func (d *Daemon) repoTrustLocal(r *protocol.RepoTrust) (*protocol.RepoTrustInfo,
 		if err != nil {
 			return nil, err
 		}
-		data, err := repotrust.Read(root, rel)
-		if errors.Is(err, fs.ErrNotExist) && top != root {
+		targetRoot := root
+		if isProjectMetaPromptRel(rel) {
+			targetRoot = top
+		}
+		data, err := repotrust.Read(targetRoot, rel)
+		if errors.Is(err, fs.ErrNotExist) && top != targetRoot {
 			return nil, fmt.Errorf("%s is not in %s, the main work tree of its repository, which mako reads it from for every worktree", rel, root)
 		}
 		if err != nil {
@@ -57,18 +62,18 @@ func (d *Daemon) repoTrustLocal(r *protocol.RepoTrust) (*protocol.RepoTrustInfo,
 				return nil, &protocol.CodedError{Code: protocol.CodeChanged,
 					Message: fmt.Sprintf("%s changed since it was shown; read it again before trusting it", r.GetPath())}
 			}
-			rec, err := store.Trust(root, rel, sum)
+			rec, err := store.Trust(targetRoot, rel, sum)
 			if err != nil {
 				return nil, err
 			}
 			return &protocol.RepoTrustInfo{Files: []*protocol.TrustedFile{trustedFile(rec)}}, nil
 		}
-		real, p, err := repotrust.Key(root, rel)
+		real, p, err := repotrust.Key(targetRoot, rel)
 		if err != nil {
 			return nil, err
 		}
 		f := &protocol.TrustedFile{Root: real, Path: p, Sha256: sum, Content: data}
-		if rec, ok := store.Lookup(root, rel); ok && rec.SHA256 == sum {
+		if rec, ok := store.Lookup(targetRoot, rel); ok && rec.SHA256 == sum {
 			f.Trusted, f.TrustedAt = true, timestamppb.New(rec.TrustedAt)
 		}
 		return &protocol.RepoTrustInfo{Files: []*protocol.TrustedFile{f}}, nil
@@ -122,9 +127,26 @@ func trustTarget(path string) (root, rel, top string, err error) {
 	return root, rel, top, nil
 }
 
+// isProjectMetaPromptRel reports whether rel names a single project meta
+// prompt file directly under .mako/meta-prompts/ with a valid meta prompt name.
+// Unlike repo-wide config files (.mako/worktree.toml, .mako/commands.toml),
+// project meta prompts are read and trusted per worktree checkout.
+func isProjectMetaPromptRel(rel string) bool {
+	slash := filepath.ToSlash(filepath.Clean(rel))
+	rest, ok := strings.CutPrefix(slash, projectMetaPrompts+"/")
+	if !ok || strings.Contains(rest, "/") {
+		return false
+	}
+	name, ok := strings.CutSuffix(rest, ".md")
+	if !ok {
+		return false
+	}
+	return metaprompt.ValidName(name)
+}
+
 // mainWorkTreePath is path, a linked worktree or a file or folder in one,
 // as the same of the main work tree of its repository; "" for a path that
-// is not in a linked worktree.
+// is not in a linked worktree or for a per-worktree project meta prompt file.
 func mainWorkTreePath(path string) string {
 	if !filepath.IsAbs(path) {
 		return ""
@@ -138,7 +160,7 @@ func mainWorkTreePath(path string) string {
 		return ""
 	}
 	rel, err := filepath.Rel(top, real)
-	if err != nil {
+	if err != nil || isProjectMetaPromptRel(rel) {
 		return ""
 	}
 	return filepath.Join(root, rel)

@@ -226,7 +226,6 @@ func TestMetaPromptsThreeTierResolutionAndCRUD(t *testing.T) {
 
 func TestMetaPromptsRepoTrustGateAndLinkedWorktree(t *testing.T) {
 	repo := initMetaPromptTestRepo(t)
-	// Also create a linked worktree to verify trust keys match main repo root.
 	wtPath := filepath.Join(t.TempDir(), "wt1")
 	cmd := exec.Command("git", "worktree", "add", "-b", "wt-branch", wtPath)
 	cmd.Dir = repo
@@ -242,13 +241,13 @@ func TestMetaPromptsRepoTrustGateAndLinkedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Static project meta prompt runs without trust (normal and dry-run).
+	// 1. Static project meta prompt in main checkout runs without trust (normal and dry-run).
 	if err := os.WriteFile(filepath.Join(projDir, "static-mp.md"), []byte("---\nargs: [{name: who}]\n---\nHi {{who}}!\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	for _, dry := range []bool{false, true} {
 		ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
-			ProjectDir: wtPath,
+			ProjectDir: repo,
 			Name:       "static-mp",
 			Args:       "Mako",
 			DryRun:     dry,
@@ -258,7 +257,7 @@ func TestMetaPromptsRepoTrustGateAndLinkedWorktree(t *testing.T) {
 		}
 	}
 
-	// 2. Dynamic project meta prompt is blocked BOTH when dry_run=false AND dry_run=true!
+	// 2. Dynamic project meta prompt in main checkout is blocked BOTH when dry_run=false AND dry_run=true!
 	dynPath := filepath.Join(projDir, "dyn.md")
 	dynContent := []byte("```js\nconst st = await mako.git.status();\nreturn 'branch:' + st.branch;\n```\n")
 	if err := os.WriteFile(dynPath, dynContent, 0o644); err != nil {
@@ -268,7 +267,7 @@ func TestMetaPromptsRepoTrustGateAndLinkedWorktree(t *testing.T) {
 	for _, dry := range []bool{false, true} {
 		var statusSeen bool
 		ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
-			ProjectDir: wtPath,
+			ProjectDir: repo,
 			Name:       "dyn",
 			DryRun:     dry,
 		}, func(*protocol.MetaPromptEvent) { statusSeen = true })
@@ -294,13 +293,77 @@ func TestMetaPromptsRepoTrustGateAndLinkedWorktree(t *testing.T) {
 		t.Fatalf("RepoTrustAllow: %v", err)
 	}
 
-	// Now running from linked worktree succeeds (both normal and dry-run)!
 	ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
-		ProjectDir: wtPath,
+		ProjectDir: repo,
 		Name:       "dyn",
 	}, nil)
-	if err != nil || ev.GetUntrustedFile() != nil || ev.GetOutput() != "branch:wt-branch" {
-		t.Fatalf("trusted dyn from worktree: ev=%+v err=%v", ev, err)
+	if err != nil || ev.GetUntrustedFile() != nil || ev.GetOutput() != "branch:main" {
+		t.Fatalf("trusted dyn from main checkout: ev=%+v err=%v", ev, err)
+	}
+
+	// 3b. Linked worktree has its OWN .mako/meta-prompts/wt-dyn.md (does NOT exist in main checkout).
+	wtProjDir := filepath.Join(wtPath, ".mako", "meta-prompts")
+	if err := os.MkdirAll(wtProjDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wtDynPath := filepath.Join(wtProjDir, "wt-dyn.md")
+	wtDynContent := []byte("```js\nconst st = await mako.git.status();\nreturn 'wt:' + st.branch;\n```\n")
+	if err := os.WriteFile(wtDynPath, wtDynContent, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	wtEv, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		ProjectDir: wtPath,
+		Name:       "wt-dyn",
+	}, nil)
+	if err != nil || wtEv.GetUntrustedFile() == nil || wtEv.GetOutput() != "" {
+		t.Fatalf("untrusted wt-dyn: ev=%+v err=%v", wtEv, err)
+	}
+	realWT, _ := filepath.EvalSymlinks(wtPath)
+	wtTF := wtEv.GetUntrustedFile()
+	if wtTF.GetRoot() != realWT || wtTF.GetPath() != ".mako/meta-prompts/wt-dyn.md" {
+		t.Fatalf("wt-dyn UntrustedFile root/path = (%q, %q), want (%q, .mako/meta-prompts/wt-dyn.md)", wtTF.GetRoot(), wtTF.GetPath(), realWT)
+	}
+	// Trust wt-dyn via RepoTrustAllow and verify it runs in the linked worktree.
+	wtTrustPath := filepath.Join(wtTF.GetRoot(), filepath.FromSlash(wtTF.GetPath()))
+	if _, err := c.RepoTrust(ctx, &protocol.RepoTrust{
+		Op:     protocol.RepoTrustAllow,
+		Path:   wtTrustPath,
+		Sha256: wtTF.GetSha256(),
+	}); err != nil {
+		t.Fatalf("RepoTrustAllow wt-dyn: %v", err)
+	}
+	wtEv, err = c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		ProjectDir: wtPath,
+		Name:       "wt-dyn",
+	}, nil)
+	if err != nil || wtEv.GetUntrustedFile() != nil || wtEv.GetOutput() != "wt:wt-branch" {
+		t.Fatalf("trusted wt-dyn: ev=%+v err=%v", wtEv, err)
+	}
+
+	// 3c. SaveMetaPrompt(scope="project", projectDir=wtPath) writes into wtPath/.mako/meta-prompts/ and auto-trusts it!
+	wtSavedSrc := []byte("```js\nconst st = await mako.git.status();\nreturn 'saved:' + st.branch;\n```\n")
+	savedWT, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+		Scope:      "project",
+		ProjectDir: wtPath,
+		Name:       "wt-saved",
+		Content:    wtSavedSrc,
+	})
+	if err != nil {
+		t.Fatalf("SaveMetaPrompt in linked worktree: %v", err)
+	}
+	wantWTSavedPath := filepath.Join(realWT, ".mako", "meta-prompts", "wt-saved.md")
+	if savedWT.GetItem().GetPath() != wantWTSavedPath || !savedWT.GetItem().GetTrusted() {
+		t.Fatalf("savedWT item = %+v, want path %q trusted=true", savedWT.GetItem(), wantWTSavedPath)
+	}
+	if _, err := os.Stat(filepath.Join(projDir, "wt-saved.md")); !os.IsNotExist(err) {
+		t.Fatalf("linked worktree SaveMetaPrompt leaked into main checkout: err=%v", err)
+	}
+	wtRunSaved, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		ProjectDir: wtPath,
+		Name:       "wt-saved",
+	}, nil)
+	if err != nil || wtRunSaved.GetUntrustedFile() != nil || wtRunSaved.GetOutput() != "saved:wt-branch" {
+		t.Fatalf("running auto-trusted wt-saved: ev=%+v err=%v", wtRunSaved, err)
 	}
 
 	// 4. Tampering with the file on disk invalidates trust immediately!
@@ -315,12 +378,30 @@ func TestMetaPromptsRepoTrustGateAndLinkedWorktree(t *testing.T) {
 		t.Fatalf("tampered dyn should be blocked: ev=%+v err=%v", ev, err)
 	}
 
-	// 5. Nested {@use} targeting an untrusted project meta prompt is blocked (both normal and dry-run)!
+	// 5. Nested {@use} targeting an untrusted project meta prompt is blocked (both normal and dry-run),
+	//    including 2+ levels deep!
 	nestedPath := filepath.Join(projDir, "nested-secret.md")
 	if err := os.WriteFile(nestedPath, []byte("```js\nreturn 'secret-ran';\n```\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	callerSrc := []byte("Before {@use nested-secret} After")
+	midPath := filepath.Join(projDir, "nested-mid.md")
+	if err := os.WriteFile(midPath, []byte("Mid:{@use nested-secret}"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Trust nested-mid so execution reaches nested-secret two levels deep.
+	midShow, err := c.RepoTrust(ctx, &protocol.RepoTrust{Op: protocol.RepoTrustShow, Path: midPath})
+	if err != nil || len(midShow.GetFiles()) != 1 {
+		t.Fatalf("RepoTrustShow nested-mid: %+v err=%v", midShow, err)
+	}
+	if _, err := c.RepoTrust(ctx, &protocol.RepoTrust{
+		Op:     protocol.RepoTrustAllow,
+		Path:   midPath,
+		Sha256: midShow.GetFiles()[0].GetSha256(),
+	}); err != nil {
+		t.Fatalf("RepoTrustAllow nested-mid: %v", err)
+	}
+
+	callerSrc := []byte("Before {@use nested-mid} After")
 	for _, dry := range []bool{false, true} {
 		ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
 			ProjectDir: repo,
@@ -338,28 +419,40 @@ func TestMetaPromptsRepoTrustGateAndLinkedWorktree(t *testing.T) {
 			t.Fatalf("nested untrusted JS executed!")
 		}
 	}
+
+	// 5b. Swallowing an untrusted nested error in JS try/catch and throwing a different error
+	//     must NOT falsely return UntrustedFile!
+	swallowSrc := []byte("```js\ntry { await mako.use('nested-secret'); } catch (e) {}\nthrow new Error('unrelated-failure');\n```\n")
+	evSwallow, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		ProjectDir: repo,
+		Name:       "swallow-caller",
+		Source:     swallowSrc,
+	}, nil)
+	if err == nil || !strings.Contains(err.Error(), "unrelated-failure") {
+		t.Fatalf("swallowed untrusted error: expected unrelated-failure error, got ev=%+v err=%v", evSwallow, err)
+	}
+	if evSwallow.GetUntrustedFile() != nil {
+		t.Fatalf("swallowed untrusted error leaked UntrustedFile: %+v", evSwallow.GetUntrustedFile())
+	}
+
 	// Trust nested-secret and re-run: succeeds!
+	evNeed, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{ProjectDir: repo, Name: "caller", Source: callerSrc}, nil)
+	if err != nil || evNeed.GetUntrustedFile() == nil {
+		t.Fatalf("expected UntrustedFile before trusting nested-secret: ev=%+v err=%v", evNeed, err)
+	}
 	if _, err := c.RepoTrust(ctx, &protocol.RepoTrust{
 		Op:     protocol.RepoTrustAllow,
-		Path:   nestedPath,
-		Sha256: ev.GetUntrustedFile().GetSha256(),
+		Path:   filepath.Join(evNeed.GetUntrustedFile().GetRoot(), filepath.FromSlash(evNeed.GetUntrustedFile().GetPath())),
+		Sha256: evNeed.GetUntrustedFile().GetSha256(),
 	}); err != nil {
-		// Re-fetch sha256 from nestedPath via dry-run call if needed
-		ev2, _ := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{ProjectDir: repo, Name: "caller", Source: callerSrc}, nil)
-		if _, err2 := c.RepoTrust(ctx, &protocol.RepoTrust{
-			Op:     protocol.RepoTrustAllow,
-			Path:   filepath.Join(ev2.GetUntrustedFile().GetRoot(), filepath.FromSlash(ev2.GetUntrustedFile().GetPath())),
-			Sha256: ev2.GetUntrustedFile().GetSha256(),
-		}); err2 != nil {
-			t.Fatalf("RepoTrustAllow nested: %v", err2)
-		}
+		t.Fatalf("RepoTrustAllow nested: %v", err)
 	}
 	ev, err = c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
 		ProjectDir: repo,
 		Name:       "caller",
 		Source:     callerSrc,
 	}, nil)
-	if err != nil || ev.GetUntrustedFile() != nil || ev.GetOutput() != "Before secret-ran After" {
+	if err != nil || ev.GetUntrustedFile() != nil || ev.GetOutput() != "Before Mid:secret-ran After" {
 		t.Fatalf("trusted nested caller: ev=%+v err=%v", ev, err)
 	}
 
@@ -917,5 +1010,318 @@ func TestMetaPromptsSessionContextAndDirectSSHRejection(t *testing.T) {
 	}
 	if ev.GetOutput() != "sess-mp-1|claude|main" {
 		t.Fatalf("session info output = %q", ev.GetOutput())
+	}
+}
+
+func TestMetaPromptsNonGitAndUserDirAliasing(t *testing.T) {
+	t.Run("non-git project dir skips project tier and rejects project CRUD", func(t *testing.T) {
+		nonGitHome := t.TempDir()
+		t.Setenv("MAKO_HOME", filepath.Join(nonGitHome, ".mako"))
+		cfg := config.Default()
+		cfg.P2P.Disabled = true
+		cfg.Discovery = config.Discovery{}
+		d := New(cfg, slog.New(slog.DiscardHandler))
+		dctx, dcancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- d.Run(dctx) }()
+		t.Cleanup(func() { dcancel(); <-done })
+		<-d.Ready()
+
+		c, err := client.Dial(t.Context(), d.Socket())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		ctx := t.Context()
+
+		// Save a dynamic user-scoped meta prompt in $HOME/.mako/meta-prompts.
+		if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+			Scope:   "user",
+			Name:    "my-user-dyn",
+			Content: []byte("```js\nreturn 'user-ran';\n```\n"),
+		}); err != nil {
+			t.Fatalf("SaveMetaPrompt user: %v", err)
+		}
+
+		// Listing with ProjectDir == nonGitHome ($HOME) must show my-user-dyn strictly as user scope, never project.
+		list, err := c.ListMetaPrompts(ctx, &protocol.ListMetaPrompts{
+			ProjectDir:      nonGitHome,
+			IncludeShadowed: true,
+		})
+		if err != nil {
+			t.Fatalf("ListMetaPrompts: %v", err)
+		}
+		var sawUser bool
+		for _, it := range list.GetItems() {
+			if it.GetScope() == "project" {
+				t.Fatalf("non-git session exposed project scope item: %+v", it)
+			}
+			if it.GetName() == "my-user-dyn" && it.GetScope() == "user" {
+				sawUser = true
+			}
+		}
+		if !sawUser {
+			t.Fatalf("expected my-user-dyn in user scope, got %+v", list.GetItems())
+		}
+
+		// Running my-user-dyn from nonGitHome executes as user scope (not blocked by repotrust).
+		ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+			ProjectDir: nonGitHome,
+			Name:       "my-user-dyn",
+		}, nil)
+		if err != nil || ev.GetUntrustedFile() != nil || ev.GetOutput() != "user-ran" {
+			t.Fatalf("RunMetaPrompt user from $HOME: ev=%+v err=%v", ev, err)
+		}
+
+		// SaveMetaPrompt and DeleteMetaPrompt with scope=project must fail with clear git requirement error.
+		if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+			Scope:      "project",
+			ProjectDir: nonGitHome,
+			Name:       "proj-nope",
+			Content:    []byte("hi\n"),
+		}); err == nil || !strings.Contains(err.Error(), "project meta prompts require a git repository") {
+			t.Fatalf("SaveMetaPrompt project in non-git dir: got %v", err)
+		}
+		if _, err := c.DeleteMetaPrompt(ctx, &protocol.DeleteMetaPrompt{
+			Scope:      "project",
+			ProjectDir: nonGitHome,
+			Name:       "my-user-dyn",
+		}); err == nil || !strings.Contains(err.Error(), "project meta prompts require a git repository") {
+			t.Fatalf("DeleteMetaPrompt project in non-git dir: got %v", err)
+		}
+		// Empty project_dir fails with project_dir required error.
+		if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+			Scope:   "project",
+			Name:    "proj-empty",
+			Content: []byte("hi\n"),
+		}); err == nil || !strings.Contains(err.Error(), "project_dir is required for project scope") {
+			t.Fatalf("SaveMetaPrompt project with empty project_dir: got %v", err)
+		}
+	})
+
+	t.Run("git repo aliasing MAKO_HOME/.mako skips project tier and preserves user scope", func(t *testing.T) {
+		gitHome := initMetaPromptTestRepo(t)
+		t.Setenv("MAKO_HOME", filepath.Join(gitHome, ".mako"))
+		cfg := config.Default()
+		cfg.P2P.Disabled = true
+		cfg.Discovery = config.Discovery{}
+		d := New(cfg, slog.New(slog.DiscardHandler))
+		dctx, dcancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- d.Run(dctx) }()
+		t.Cleanup(func() { dcancel(); <-done })
+		<-d.Ready()
+
+		c, err := client.Dial(t.Context(), d.Socket())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		ctx := t.Context()
+
+		if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+			Scope:   "user",
+			Name:    "home-dyn",
+			Content: []byte("```js\nreturn 'home-user-ok';\n```\n"),
+		}); err != nil {
+			t.Fatalf("SaveMetaPrompt user: %v", err)
+		}
+
+		// ListMetaPrompts must NOT treat $HOME/.mako/meta-prompts as project scope even though $HOME is a git repo.
+		list, err := c.ListMetaPrompts(ctx, &protocol.ListMetaPrompts{
+			ProjectDir:      gitHome,
+			IncludeShadowed: true,
+		})
+		if err != nil {
+			t.Fatalf("ListMetaPrompts: %v", err)
+		}
+		var sawUser bool
+		for _, it := range list.GetItems() {
+			if it.GetScope() == "project" {
+				t.Fatalf("aliased git repo exposed project scope item: %+v", it)
+			}
+			if it.GetName() == "home-dyn" && it.GetScope() == "user" {
+				sawUser = true
+			}
+		}
+		if !sawUser {
+			t.Fatalf("expected home-dyn in user scope, got %+v", list.GetItems())
+		}
+
+		// Running home-dyn succeeds directly as user scope (not blocked by repotrust).
+		ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+			ProjectDir: gitHome,
+			Name:       "home-dyn",
+		}, nil)
+		if err != nil || ev.GetUntrustedFile() != nil || ev.GetOutput() != "home-user-ok" {
+			t.Fatalf("RunMetaPrompt aliased home-dyn: ev=%+v err=%v", ev, err)
+		}
+
+		// Project-scope Save/Delete against aliased repo must fail cleanly.
+		if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+			Scope:      "project",
+			ProjectDir: gitHome,
+			Name:       "aliased-save",
+			Content:    []byte("hi\n"),
+		}); err == nil || !strings.Contains(err.Error(), "aliases") {
+			t.Fatalf("SaveMetaPrompt on aliased repo: got %v", err)
+		}
+		if _, err := c.DeleteMetaPrompt(ctx, &protocol.DeleteMetaPrompt{
+			Scope:      "project",
+			ProjectDir: gitHome,
+			Name:       "home-dyn",
+		}); err == nil || !strings.Contains(err.Error(), "aliases") {
+			t.Fatalf("DeleteMetaPrompt on aliased repo: got %v", err)
+		}
+	})
+}
+
+func TestMetaPromptsProjectSavePermissionsSymlinkConfinementAndBuiltinReplace(t *testing.T) {
+	repo := initMetaPromptTestRepo(t)
+	d, c := startTestMetaPromptDaemon(t, nil)
+	ctx := t.Context()
+
+	// 1. Project-scoped save writes via os.Root with mode 0o644 (masked by process umask);
+	//    user-scoped save writes with mode 0o600.
+	savedProj, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+		Scope:      "project",
+		ProjectDir: repo,
+		Name:       "perm-check",
+		Content:    []byte("Hello project\n"),
+	})
+	if err != nil {
+		t.Fatalf("SaveMetaPrompt project: %v", err)
+	}
+	probePath := filepath.Join(t.TempDir(), "probe")
+	if err := os.WriteFile(probePath, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	probeInfo, err := os.Stat(probePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	projInfo, err := os.Stat(savedProj.GetItem().GetPath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if projInfo.Mode().Perm() != probeInfo.Mode().Perm() {
+		t.Fatalf("project file perm = %04o, want %04o (0644 masked by umask)", projInfo.Mode().Perm(), probeInfo.Mode().Perm())
+	}
+
+	if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+		Scope:   "user",
+		Name:    "user-perm-check",
+		Content: []byte("Hello user\n"),
+	}); err != nil {
+		t.Fatalf("SaveMetaPrompt user: %v", err)
+	}
+	userInfo, err := os.Stat(filepath.Join(d.metaPromptsDir(), "user-perm-check.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if userInfo.Mode().Perm() != 0o600 {
+		t.Fatalf("user file perm = %04o, want 0600", userInfo.Mode().Perm())
+	}
+
+	// 2. Saving a builtin name in project scope requires replace=true (consistent with user scope).
+	if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+		Scope:      "project",
+		ProjectDir: repo,
+		Name:       metaprompt.MetaName,
+		Content:    []byte("Custom project meta\n"),
+	}); err == nil || !strings.Contains(err.Error(), "built-in meta prompt") {
+		t.Fatalf("expected builtin replace error in project scope, got %v", err)
+	}
+	if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+		Scope:      "project",
+		ProjectDir: repo,
+		Name:       metaprompt.MetaName,
+		Content:    []byte("Custom project meta\n"),
+		Replace:    true,
+	}); err != nil {
+		t.Fatalf("SaveMetaPrompt builtin override in project scope with replace=true: %v", err)
+	}
+
+	// 3. Symlink file inside .mako/meta-prompts cannot be overwritten even with replace=true.
+	outsideFile := filepath.Join(t.TempDir(), "outside.md")
+	if err := os.WriteFile(outsideFile, []byte("untouched\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideFile, filepath.Join(repo, ".mako", "meta-prompts", "sym-target.md")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+		Scope:      "project",
+		ProjectDir: repo,
+		Name:       "sym-target",
+		Content:    []byte("pwned\n"),
+		Replace:    true,
+	}); err == nil {
+		t.Fatal("expected error overwriting symlink in project scope")
+	}
+	if data, _ := os.ReadFile(outsideFile); string(data) != "untouched\n" {
+		t.Fatalf("outside symlink target was modified: %q", string(data))
+	}
+
+	// 4. Symlink directory at .mako/meta-prompts cannot escape repo root.
+	repo2 := initMetaPromptTestRepo(t)
+	outsideDir := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(repo2, ".mako"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outsideDir, filepath.Join(repo2, ".mako", "meta-prompts")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.SaveMetaPrompt(ctx, &protocol.SaveMetaPrompt{
+		Scope:      "project",
+		ProjectDir: repo2,
+		Name:       "dir-escape",
+		Content:    []byte("escaped\n"),
+	}); err == nil {
+		t.Fatal("expected error when .mako/meta-prompts is a symlink")
+	}
+	if _, err := os.Stat(filepath.Join(outsideDir, "dir-escape.md")); !os.IsNotExist(err) {
+		t.Fatalf("file escaped through symlinked .mako/meta-prompts: err=%v", err)
+	}
+}
+
+func TestMetaPromptsGitHostTruncationHandling(t *testing.T) {
+	repo := initMetaPromptTestRepo(t)
+	// Produce a sizeable diff in hello.txt.
+	var big strings.Builder
+	for range 40 {
+		big.WriteString("a fairly long changed line for git diff truncation testing\n")
+	}
+	if err := os.WriteFile(filepath.Join(repo, "hello.txt"), []byte(big.String()), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, c := startTestMetaPromptDaemon(t, nil)
+	ctx := t.Context()
+
+	// 1. GitDiff appends explicit truncation marker when output exceeds maxBytes.
+	ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		ProjectDir: repo,
+		Name:       "diff-trunc",
+		Source:     []byte("```js\nreturn await mako.git.diff({ maxBytes: 64 });\n```\n"),
+	}, nil)
+	if err != nil {
+		t.Fatalf("RunMetaPrompt diff-trunc: %v", err)
+	}
+	if !strings.HasSuffix(ev.GetOutput(), "\n... [diff truncated]") {
+		t.Fatalf("expected diff truncation marker, got %q", ev.GetOutput())
+	}
+
+	// 2. GitStatus fails clearly when porcelain output exceeds metaPromptGitStatusCap.
+	origCap := metaPromptGitStatusCap
+	metaPromptGitStatusCap = 8
+	t.Cleanup(func() { metaPromptGitStatusCap = origCap })
+
+	if _, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		ProjectDir: repo,
+		Name:       "status-trunc",
+		Source:     []byte("```js\nawait mako.git.status();\n```\n"),
+	}, nil); err == nil || !strings.Contains(err.Error(), "mako.git.status: output exceeded") {
+		t.Fatalf("expected git.status truncation error, got %v", err)
 	}
 }

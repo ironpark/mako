@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -39,12 +40,13 @@ type fakeHost struct {
 	statuses []string
 	tools    []toolCall
 
-	spawnFn  func(SpawnRequest) (SpawnResult, error)
-	askFn    func(AskRequest) (AskResult, error)
-	askCtxFn func(context.Context, AskRequest) (AskResult, error)
-	decideFn func([]byte) ([]byte, error)
-	useFn    func(context.Context, string, map[string]any) (string, error)
-	toolFn   func(context.Context, string, map[string]any) (any, error)
+	spawnFn    func(SpawnRequest) (SpawnResult, error)
+	spawnCtxFn func(context.Context, SpawnRequest) (SpawnResult, error)
+	askFn      func(AskRequest) (AskResult, error)
+	askCtxFn   func(context.Context, AskRequest) (AskResult, error)
+	decideFn   func([]byte) ([]byte, error)
+	useFn      func(context.Context, string, map[string]any) (string, error)
+	toolFn     func(context.Context, string, map[string]any) (any, error)
 }
 
 type fsReadCall struct {
@@ -77,11 +79,15 @@ func (f *fakeHost) Agents(_ context.Context, agentName string, _ bool) (AgentCat
 	return AgentCatalog{NodeID: f.catalog.NodeID, Agents: filtered}, nil
 }
 
-func (f *fakeHost) Spawn(_ context.Context, req SpawnRequest) (SpawnResult, error) {
+func (f *fakeHost) Spawn(ctx context.Context, req SpawnRequest) (SpawnResult, error) {
 	f.mu.Lock()
 	f.spawns = append(f.spawns, req)
+	ctxFn := f.spawnCtxFn
 	fn := f.spawnFn
 	f.mu.Unlock()
+	if ctxFn != nil {
+		return ctxFn(ctx, req)
+	}
 	if fn != nil {
 		return fn(req)
 	}
@@ -800,6 +806,199 @@ func TestActiveJSCPUBudgetUnderConcurrentAsyncHostCalls(t *testing.T) {
 				t.Fatalf("expected errScriptCPU, got %v", b.exceeded())
 			}
 			b.release()
+		}
+	})
+}
+
+func TestDetachedAsyncHostCallCancelledBeforeExpandReturns(t *testing.T) {
+	cases := []struct {
+		name    string
+		src     string
+		wantOut string
+		wantErr string
+	}{
+		{
+			name:    "unawaited spawn when script completes normally",
+			src:     "```js run\nvoid mako.spawn({ agent: 'claude', prompt: 'slow' });\nawait mako.ask('barrier');\n```\ndone",
+			wantOut: "done",
+		},
+		{
+			name:    "unawaited spawn when script throws",
+			src:     "```js run\nvoid mako.spawn({ agent: 'claude', prompt: 'slow' });\nawait mako.ask('barrier');\nthrow new Error('early-boom');\n```\ndone",
+			wantErr: "early-boom",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			m, err := Parse("detached", []byte(tc.src))
+			if err != nil {
+				t.Fatalf("Parse: %v", err)
+			}
+
+			spawnStarted := make(chan struct{})
+			var (
+				cancelled atomic.Bool
+				finished  atomic.Bool
+			)
+			host := &fakeHost{
+				spawnCtxFn: func(ctx context.Context, _ SpawnRequest) (SpawnResult, error) {
+					close(spawnStarted)
+					<-ctx.Done()
+					cancelled.Store(errors.Is(ctx.Err(), context.Canceled))
+					time.Sleep(15 * time.Millisecond)
+					finished.Store(true)
+					return SpawnResult{}, ctx.Err()
+				},
+				askCtxFn: func(ctx context.Context, _ AskRequest) (AskResult, error) {
+					select {
+					case <-spawnStarted:
+						return AskResult{Format: "text", Output: "ok"}, nil
+					case <-ctx.Done():
+						return AskResult{}, ctx.Err()
+					}
+				},
+			}
+
+			got, err := m.ExpandWith(t.Context(), "", nil, host)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("ExpandWith err = %v, want %q", err, tc.wantErr)
+				}
+			} else {
+				if err != nil || got != tc.wantOut {
+					t.Fatalf("ExpandWith = (%q, %v), want (%q, nil)", got, err, tc.wantOut)
+				}
+			}
+			if !cancelled.Load() {
+				t.Fatal("detached spawn host callback context was not cancelled")
+			}
+			if !finished.Load() {
+				t.Fatal("ExpandWith returned before detached spawn goroutine completed")
+			}
+		})
+	}
+}
+
+type testTypedHostError struct {
+	Code string
+}
+
+func (e *testTypedHostError) Error() string {
+	return "typed host failure: " + e.Code
+}
+
+func TestStructuredHostErrorPreservationAcrossQuickJS(t *testing.T) {
+	t.Run("uncaught typed host error unwraps cleanly via errors.As", func(t *testing.T) {
+		m, err := Parse("err-direct", []byte("```js\nawait mako.ask('boom');\n```"))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		want := &testTypedHostError{Code: "E_DIRECT"}
+		host := &fakeHost{
+			askFn: func(AskRequest) (AskResult, error) {
+				return AskResult{}, want
+			},
+		}
+		_, err = m.ExpandWith(t.Context(), "", nil, host)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		var got *testTypedHostError
+		if !errors.As(err, &got) || got.Code != "E_DIRECT" {
+			t.Fatalf("errors.As(%v, *testTypedHostError) = (%v, %+v), want E_DIRECT", err, errors.As(err, &got), got)
+		}
+		if strings.Contains(err.Error(), "11:") {
+			t.Fatalf("error message polluted with wire prefix: %q", err.Error())
+		}
+	})
+
+	t.Run("nested Use 2+ levels deep preserves typed host error", func(t *testing.T) {
+		root, err := Parse("root", []byte("A>{@use mid}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		mid, err := Parse("mid", []byte("B>{@use leaf}"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		leaf, err := Parse("leaf", []byte("```js\nawait mako.ask('deep');\n```"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		prompts := map[string]*MetaPrompt{"root": root, "mid": mid, "leaf": leaf}
+		want := &testTypedHostError{Code: "E_DEEP"}
+		var host *fakeHost
+		host = &fakeHost{
+			askFn: func(AskRequest) (AskResult, error) {
+				return AskResult{}, want
+			},
+			useFn: func(ctx context.Context, name string, args map[string]any) (string, error) {
+				return prompts[name].FillWith(ctx, args, nil, host)
+			},
+		}
+		_, err = root.ExpandWith(t.Context(), "", nil, host)
+		if err == nil {
+			t.Fatal("expected error from nested Use")
+		}
+		var got *testTypedHostError
+		if !errors.As(err, &got) || got.Code != "E_DEEP" {
+			t.Fatalf("nested errors.As(%v) = %+v, want E_DEEP", err, got)
+		}
+	})
+
+	t.Run("caught and swallowed host error followed by unrelated throw does not unwrap to swallowed error", func(t *testing.T) {
+		src := "```js\n" +
+			"try {\n" +
+			"  await mako.ask('boom');\n" +
+			"} catch (e) {\n" +
+			"  // swallow typed host error\n" +
+			"}\n" +
+			"throw new Error('other');\n" +
+			"```"
+		m, err := Parse("err-swallowed", []byte(src))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		host := &fakeHost{
+			askFn: func(AskRequest) (AskResult, error) {
+				return AskResult{}, &testTypedHostError{Code: "E_SWALLOWED"}
+			},
+		}
+		_, err = m.ExpandWith(t.Context(), "", nil, host)
+		if err == nil || !strings.Contains(err.Error(), "other") {
+			t.Fatalf("expected 'other' error, got %v", err)
+		}
+		var got *testTypedHostError
+		if errors.As(err, &got) {
+			t.Fatalf("swallowed host error leaked into errors.As: %+v (err=%v)", got, err)
+		}
+	})
+
+	t.Run("caught and rethrown host error still unwraps via errors.As", func(t *testing.T) {
+		src := "```js\n" +
+			"try {\n" +
+			"  await mako.ask('boom');\n" +
+			"} catch (e) {\n" +
+			"  throw e;\n" +
+			"}\n" +
+			"```"
+		m, err := Parse("err-rethrow", []byte(src))
+		if err != nil {
+			t.Fatalf("Parse: %v", err)
+		}
+		host := &fakeHost{
+			askFn: func(AskRequest) (AskResult, error) {
+				return AskResult{}, &testTypedHostError{Code: "E_RETHROW"}
+			},
+		}
+		_, err = m.ExpandWith(t.Context(), "", nil, host)
+		if err == nil {
+			t.Fatal("expected error")
+		}
+		var got *testTypedHostError
+		if !errors.As(err, &got) || got.Code != "E_RETHROW" {
+			t.Fatalf("rethrown errors.As(%v) = %+v, want E_RETHROW", err, got)
 		}
 	})
 }
