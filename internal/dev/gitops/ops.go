@@ -305,10 +305,15 @@ func tag(ctx context.Context, r *protocol.GitRun) (string, error) {
 	if msg := strings.TrimSpace(r.GetMessage()); msg != "" {
 		return run(ctx, r.GetRoot(), []byte(msg+"\n"), "tag", "-a", "-F", "-", "--", name, c)
 	}
-	return run(ctx, r.GetRoot(), nil, "tag", "--", name, c)
+	// tag.gpgSign would make a light tag a signed annotated one, which asks
+	// for a message there is no editor to write and for a key.
+	return run(ctx, r.GetRoot(), nil, "-c", "tag.gpgSign=false", "tag", "--", name, c)
 }
 
-// resume carries on with the operation under way, or abandons it.
+// resume carries on with the operation under way, or abandons it. Going
+// on stages the files the operation left unmerged, and only those: other
+// changes to the work tree stay out of its commit. A file that still
+// holds a conflict's markers is not resolved, and nothing goes on.
 func resume(ctx context.Context, root string, abort bool) (string, error) {
 	op := Operation(ctx, root)
 	switch {
@@ -316,17 +321,126 @@ func resume(ctx context.Context, root string, abort bool) (string, error) {
 		return "", errors.New("no merge, rebase, cherry-pick or revert is under way")
 	case abort:
 		return run(ctx, root, nil, op, "--abort")
-	case op == "merge":
-		// A merge goes on as a commit of what was resolved.
-		if _, err := gitOut(ctx, root, nil, "add", "-u"); err != nil {
-			return "", err
-		}
-		return run(ctx, root, nil, "commit", "--no-edit")
 	}
-	if _, err := gitOut(ctx, root, nil, "add", "-u"); err != nil {
+	if err := stageResolved(ctx, root); err != nil {
 		return "", err
 	}
+	if op == "merge" {
+		// A merge goes on as a commit of what was resolved.
+		return run(ctx, root, nil, "commit", "--no-edit")
+	}
 	return run(ctx, root, nil, op, "--continue")
+}
+
+// stageResolved stages the unmerged files at root, as their work tree has
+// them, once none holds a conflict marker.
+func stageResolved(ctx context.Context, root string) error {
+	paths, err := unmergedPaths(ctx, root)
+	if err != nil || len(paths) == 0 {
+		return err
+	}
+	marked, err := withConflictMarkers(ctx, root, paths)
+	if err != nil {
+		return err
+	}
+	if len(marked) > 0 {
+		return fmt.Errorf("conflict markers remain in %s: resolve them before continuing", strings.Join(marked, ", "))
+	}
+	// -A stages a file the resolution deleted as removed.
+	list := []byte(strings.Join(paths, "\x00") + "\x00")
+	_, err = gitOut(ctx, root, list, "--literal-pathspecs", "add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul")
+	return err
+}
+
+// withConflictMarkers are those of paths, unmerged files at root, whose
+// work tree file still holds a conflict marker. A file the resolution
+// deleted, a link or a binary file has none.
+func withConflictMarkers(ctx context.Context, root string, paths []string) ([]string, error) {
+	sizes, err := conflictMarkerSizes(ctx, root, paths)
+	if err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(root)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	var marked []string
+	for _, p := range paths {
+		name := filepath.FromSlash(p)
+		info, err := dir.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if !info.Mode().IsRegular() {
+			continue
+		}
+		data, err := dir.ReadFile(name)
+		if err != nil {
+			return nil, err
+		}
+		if hasConflictMarker(data, cmp.Or(sizes[p], defaultConflictMarkerSize)) {
+			marked = append(marked, p)
+		}
+	}
+	return marked, nil
+}
+
+// defaultConflictMarkerSize is how long git makes a conflict's markers
+// unless the conflict-marker-size attribute says otherwise.
+const defaultConflictMarkerSize = 7
+
+// conflictMarkerSizes are the conflict-marker-size attributes of paths that
+// set one.
+func conflictMarkerSizes(ctx context.Context, root string, paths []string) (map[string]int, error) {
+	list := []byte(strings.Join(paths, "\x00") + "\x00")
+	out, err := gitOut(ctx, root, list, "check-attr", "-z", "--stdin", "conflict-marker-size")
+	if err != nil {
+		return nil, err
+	}
+	sizes := map[string]int{}
+	// Each path's answer is path NUL attribute NUL value NUL.
+	f := strings.Split(string(out), "\x00")
+	for i := 0; i+2 < len(f); i += 3 {
+		if n, err := strconv.Atoi(f[i+2]); err == nil && n > 0 {
+			sizes[f[i]] = n
+		}
+	}
+	return sizes, nil
+}
+
+// hasConflictMarker reports whether data, a text file, has a line that
+// opens a conflict, closes one or starts the base of one in diff3 style:
+// size of '<', '>' or '|' followed by white space or the line's end, as
+// git writes them. The '=' between the sides is left out: a line of them
+// alone is common in text, and the conflict it parts has the others.
+func hasConflictMarker(data []byte, size int) bool {
+	if size <= 0 || bytes.IndexByte(data, 0) >= 0 {
+		return false
+	}
+	for line := range bytes.Lines(data) {
+		if len(line) < size {
+			continue
+		}
+		c := line[0]
+		if c != '<' && c != '>' && c != '|' {
+			continue
+		}
+		if bytes.Count(line[:size], []byte{c}) != size {
+			continue
+		}
+		if len(line) == size || isSpace(line[size]) {
+			return true
+		}
+	}
+	return false
+}
+
+func isSpace(c byte) bool {
+	return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\v' || c == '\f'
 }
 
 // Operation is the merge, rebase, cherry-pick or revert under way in the
@@ -354,17 +468,30 @@ func Operation(ctx context.Context, root string) string {
 
 // conflicted are the files the operation under way left unmerged.
 func conflicted(ctx context.Context, root string) map[string]bool {
-	out, err := gitOut(ctx, root, nil, "diff", "--name-only", "--diff-filter=U", "-z")
+	paths, err := unmergedPaths(ctx, root)
 	if err != nil {
 		return nil
 	}
-	files := map[string]bool{}
-	for p := range strings.SplitSeq(string(out), "\x00") {
-		if p != "" {
-			files[p] = true
-		}
+	files := make(map[string]bool, len(paths))
+	for _, p := range paths {
+		files[p] = true
 	}
 	return files
+}
+
+// unmergedPaths are the files the operation under way left unmerged.
+func unmergedPaths(ctx context.Context, root string) ([]string, error) {
+	out, err := gitOut(ctx, root, nil, "diff", "--name-only", "--diff-filter=U", "-z")
+	if err != nil {
+		return nil, cmp.Or(ctx.Err(), err)
+	}
+	var paths []string
+	for p := range strings.SplitSeq(string(out), "\x00") {
+		if p != "" {
+			paths = append(paths, p)
+		}
+	}
+	return paths, nil
 }
 
 // stashes lists the work tree's stashes, the newest first.

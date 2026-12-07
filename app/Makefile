@@ -5,6 +5,10 @@ ANDROID_HOME ?= $(HOME)/Library/Android/sdk
 ANDROID_NDK_HOME ?= $(lastword $(sort $(wildcard $(ANDROID_HOME)/ndk/*)))
 export ANDROID_HOME ANDROID_NDK_HOME
 
+# VERSION is stamped into the node as config.Version; a release passes the
+# tag's.
+VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
+
 AAR := android/app/libs/makocore.aar
 APK := android/app/build/outputs/apk/debug/app-debug.apk
 
@@ -19,7 +23,7 @@ core:
 	cd mobile && GOWORK=off gomobile bind \
 		-target=android/arm64,android/amd64 -androidapi 26 \
 		-javapkg dev.ironpark.mako.core \
-		-ldflags "-s -w" \
+		-ldflags "-s -w -X github.com/ironpark/mako/internal/wire/config.Version=$(VERSION)" \
 		-o ../$(AAR) .
 
 # proto generates the protocol's messages for the app alone; the root's

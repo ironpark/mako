@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -66,20 +67,29 @@ func exitWith(err error) {
 }
 
 // revision is the commit the program was built from, as the build
-// recorded it.
+// recorded it, or, for a build that recorded none, as a release's
+// reproducible build does not, the version stamped into it.
 func revision() string {
-	info, ok := debug.ReadBuildInfo()
-	if !ok {
-		return "unknown"
-	}
-	rev, dirty := "unknown", false
-	for _, s := range info.Settings {
-		switch s.Key {
-		case "vcs.revision":
-			rev = s.Value[:min(len(s.Value), 7)]
-		case "vcs.modified":
-			dirty = s.Value == "true"
+	info, _ := debug.ReadBuildInfo()
+	return revisionOf(info, config.Version)
+}
+
+// revisionOf is the commit info names, else version, else "unknown".
+func revisionOf(info *debug.BuildInfo, version string) string {
+	var rev string
+	dirty := false
+	if info != nil {
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				rev = s.Value[:min(len(s.Value), 7)]
+			case "vcs.modified":
+				dirty = s.Value == "true"
+			}
 		}
+	}
+	if rev == "" {
+		return cmp.Or(version, "unknown")
 	}
 	if dirty {
 		rev += "-dirty"

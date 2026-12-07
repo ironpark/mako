@@ -77,3 +77,22 @@ jobs:
           # unauthenticated GitHub API limit fails this step at random.
           github_token: ${{ github.token }}
       - run: buf lint
+
+  # race runs the root packages' tests under the race detector, beside
+  # check. The detector needs cgo: the runner's gcc is all it takes, as
+  # nothing built for Linux links a system library through cgo.
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: go.sum
+      - name: Test root packages with the race detector
+        env:
+          CGO_ENABLED: '1'
+        run: go test -race -count=1 ./...
