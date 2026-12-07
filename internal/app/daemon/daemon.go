@@ -61,7 +61,7 @@ type Daemon struct {
 	liveTokens     sessionTokens  // per-session 256-bit random tokens for live socket auth
 	liveRun        string         // the folder of the live socket and live token files; "" before it listens
 
-	sessionMu          sync.Mutex // protects saved launches and activation
+	sessionMu          sessionMutex // protects saved launches and activation; journals them as it is released
 	saved              map[string]savedSession
 	sessionPath        string
 	hosts              hostHub     // the sessions' hosts, for their subscribers
@@ -274,6 +274,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 
 		hookBinary: hookProgram,
 	}
+	d.sessionMu.journal.log = log
 	d.cfgSnap.Store(snap)
 	d.sessions.afterClose = d.waitAllSessionCleanups
 	d.ssh = newSSHManager(d)
@@ -400,6 +401,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	if err := d.loadSessions(dir); err != nil {
 		return err
 	}
+	// Runs last: whatever the sessions' ends journaled, and a write that
+	// failed, is on disk before the daemon exits.
+	defer func() {
+		if err := d.flushSessions(); err != nil {
+			d.log.Warn("sessions: launch history not saved at exit", "err", err)
+		}
+	}()
 	d.loadSandboxedWorktrees(dir)
 	d.worktreeHooks.load(dir)
 	if err := d.hosts.load(dir, func(id string) bool { _, ok := d.savedEntry(id); return ok }); err != nil {

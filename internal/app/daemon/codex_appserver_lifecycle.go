@@ -246,6 +246,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 				tr.cleanupFiles()
 				return nil, startErr
 			}
+			startedCodexServerCmd(cmd)
 			exited = make(chan struct{})
 			go func(c *exec.Cmd, done chan struct{}) {
 				_ = c.Wait()

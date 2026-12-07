@@ -1,7 +1,10 @@
 package session
 
 import (
+	"errors"
+	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unsafe"
@@ -91,5 +94,46 @@ func TestEnvBlock(t *testing.T) {
 	}
 	if got := s.String(); got != "=C:=C:\\\x00A=1\x00b=2\x00\x00" {
 		t.Errorf("%q", got)
+	}
+}
+
+// Kills and resizes racing the program's exit, and the teardown after it,
+// never use a handle once closed: each is safe to repeat, and a resize of
+// a closed console says so.
+func TestDirectProcNeverUsesAClosedHandle(t *testing.T) {
+	p, err := startProc([]string{"cmd.exe", "/d", "/c", "exit 5"}, "", nil, 40, 5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dp := p.(*directProc)
+	go func() {
+		buf := make([]byte, 4096)
+		for {
+			if _, err := dp.Read(buf); err != nil {
+				return
+			}
+		}
+	}()
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			for range 200 {
+				_ = dp.resize(80, 24, 0, 0)
+				dp.kill()
+			}
+		})
+	}
+	codes := make(chan int64, 2)
+	wg.Go(func() { codes <- dp.wait() })
+	wg.Go(func() { codes <- dp.wait() })
+	wg.Wait()
+	if a, b := <-codes, <-codes; a != b {
+		t.Fatalf("waits disagree: %d, %d", a, b)
+	}
+	_ = dp.Close()
+	_ = dp.Close()
+	dp.kill()
+	if err := dp.resize(80, 24, 0, 0); !errors.Is(err, os.ErrClosed) {
+		t.Fatalf("resize of a closed console: %v", err)
 	}
 }

@@ -469,19 +469,30 @@ func (d *Daemon) persistTurnCheckpoint(id string, rec turnCheckpointRecord) {
 		Disabled:    rec.disabled,
 	}
 	d.saved[id] = entry
-	_ = d.saveSessionsLocked()
+	d.journalSessionsLocked()
 }
 
-// saveSessionsLocked atomically replaces the node's private launch history.
+// saveSessionsLocked atomically replaces the node's private launch history
+// now, under sessionMu, for a caller that undoes its change if it fails. A
+// caller that need not should journalSessionsLocked instead, which writes
+// it off the lock.
 func (d *Daemon) saveSessionsLocked() error {
 	if d.sessionPath == "" {
 		return nil
 	}
-	data, err := json.MarshalIndent(sessionFile{NodeID: d.config().NodeID, Sessions: d.saved}, "", "  ")
-	if err != nil {
-		return err
+	return d.sessionMu.journal.commit(d.sessionPath, d.config().NodeID, d.saved)
+}
+
+// journalSessionsLocked has the node's private launch history written as
+// d.saved has it now, once the caller releases sessionMu (sessionMutex). A
+// write that fails is logged, and retried. A caller that must not act
+// before its change is on disk checks flushSessions once it has released
+// sessionMu.
+func (d *Daemon) journalSessionsLocked() {
+	if d.sessionPath == "" {
+		return
 	}
-	return fsutil.Write(d.sessionPath, data)
+	d.sessionMu.journal.stage(d.sessionPath, d.config().NodeID, d.saved)
 }
 
 // savedEntry is what the daemon keeps of session id's launch.
@@ -1232,11 +1243,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		spec.RunID = entry.RunID
 	}
 	if entry.RunID != "" {
-		if err := d.storeSessionLocked(id, entry); err != nil {
-			d.sessionMu.Unlock()
-			cleanup()
-			return nil, err
-		}
+		d.journalSessionLocked(id, entry) // on disk before a core spawns: see flushSessions below
 	}
 	d.sessionMu.Unlock()
 	if spec.RunID != "" {
@@ -1249,13 +1256,17 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 					} else {
 						delete(d.saved, id)
 					}
-					if saveErr := d.saveSessionsLocked(); saveErr != nil {
-						err = errors.Join(err, saveErr)
-					}
+					d.journalSessionsLocked()
 				}
 				d.sessionMu.Unlock()
 			}
 		}()
+		// The launch record must be on disk before a core can exist that
+		// recovery would not know of.
+		if err := d.flushSessions(); err != nil {
+			cleanup()
+			return nil, fmt.Errorf("journal launch of session %q: %w", id, err)
+		}
 		run, err := d.runDir()
 		if err != nil {
 			cleanup()
@@ -1282,9 +1293,9 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 			}
 			entry.Info = proto.CloneOf(entry.Info)
 			entry.Info.ConversationId, entry.TranscriptPath = conversationID, transcriptPath
-			err = d.storeSessionLocked(id, entry)
+			d.journalSessionLocked(id, entry)
 			d.sessionMu.Unlock()
-			if err != nil {
+			if err = d.flushSessions(); err != nil {
 				cleanup()
 				return nil, err
 			}
@@ -1358,12 +1369,9 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	entry.ResumeHint = appliedHint.Clone()
 	entry.Restored = appliedHint != nil
 	entry.WorkDir = resumeWorkDir
-	if err := d.storeSessionLocked(id, entry); err != nil {
-		d.sessionMu.Unlock()
-		_ = s.Close()
-		cleanup()
-		return nil, err
-	}
+	// Should its write fail, the "starting" record on disk has recovery
+	// find the session's core.
+	d.journalSessionLocked(id, entry)
 	if rpcBridge != nil {
 		if d.ompRPCBridges == nil {
 			d.ompRPCBridges = make(map[string]*ompRPCBridge)
@@ -1468,9 +1476,7 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 					changed = true
 				}
 				if changed {
-					if err := d.storeSessionLocked(id, current); err != nil {
-						d.log.Error("record session exit", "id", id, "err", err)
-					}
+					d.journalSessionLocked(id, current)
 				}
 			}
 		}
@@ -1511,7 +1517,7 @@ func (d *Daemon) clearPendingHandoff(id, expected string) {
 		cur.PendingHandoff = ""
 		cur.ForceFresh = false
 		d.saved[id] = cur
-		_ = d.saveSessionsLocked()
+		d.journalSessionsLocked()
 	}
 }
 
@@ -1761,10 +1767,7 @@ func (d *Daemon) closeSession(id string) error {
 	if ok {
 		closing := entry
 		closing.Intent = "closing"
-		if err := d.storeSessionLocked(id, closing); err != nil {
-			d.sessionMu.Unlock()
-			return err
-		}
+		d.journalSessionLocked(id, closing) // on disk before CLOSE: see flushSessions below
 	}
 	// Keep an explicit user close from being reported to a parent as an
 	// unexpected agent exit while the closing record is still on disk.
@@ -1773,6 +1776,16 @@ func (d *Daemon) closeSession(id string) error {
 		defer endClose()
 	}
 	d.sessionMu.Unlock()
+	if ok {
+		// The close is journaled before CLOSE is issued, so a restart
+		// finishes it.
+		if err := d.flushSessions(); err != nil {
+			d.sessionMu.Lock()
+			d.unjournalLocked(id, func(cur savedSession) bool { return cur.Intent == "closing" }, entry, true)
+			d.sessionMu.Unlock()
+			return err
+		}
+	}
 	if live {
 		_ = s.Close()
 		d.waitSessionCleanup(s)
@@ -1788,14 +1801,9 @@ func (d *Daemon) closeSession(id string) error {
 	}
 	d.sessionMu.Lock()
 	delete(d.saved, id)
-	if err := d.saveSessionsLocked(); err != nil {
-		if ok {
-			entry.Intent = "closing"
-			d.saved[id] = entry
-		}
-		d.sessionMu.Unlock()
-		return err
-	}
+	// Should the write fail, the "closing" record left on disk has the
+	// next start finish the close.
+	d.journalSessionsLocked()
 	if live {
 		d.sessions.remove(id)
 	}
@@ -2075,6 +2083,29 @@ func (d *Daemon) storeSessionLocked(id string, entry savedSession) error {
 	return nil
 }
 
+// journalSessionLocked changes memory, and has the journal written once
+// sessionMu is released (journalSessionsLocked).
+func (d *Daemon) journalSessionLocked(id string, entry savedSession) {
+	d.saved[id] = entry
+	d.journalSessionsLocked()
+}
+
+// unjournalLocked undoes a journaled change to session id whose write
+// failed, if id's entry is still the one changed says, and stages the
+// journal again. The caller holds sessionMu.
+func (d *Daemon) unjournalLocked(id string, changed func(savedSession) bool, previous savedSession, existed bool) {
+	cur, ok := d.saved[id]
+	if !ok || !changed(cur) {
+		return
+	}
+	if existed {
+		d.saved[id] = previous
+	} else {
+		delete(d.saved, id)
+	}
+	d.journalSessionsLocked()
+}
+
 func (entry savedSession) clearRestoreState() (savedSession, bool) {
 	if !entry.WasRunning && entry.ResumeHint == nil && !entry.Restored && entry.WorkDir == "" {
 		return entry, false
@@ -2106,13 +2137,22 @@ func (d *Daemon) finishStopping(id string) error {
 func (d *Daemon) codexWriteAhead(id string) func(string) error {
 	return func(runID string) error {
 		d.sessionMu.Lock()
-		defer d.sessionMu.Unlock()
-		entry := d.saved[id]
-		if entry.Intent != "starting" && entry.Intent != "live" {
+		previous := d.saved[id]
+		if previous.Intent != "starting" && previous.Intent != "live" {
+			d.sessionMu.Unlock()
 			return fmt.Errorf("session %q no longer starting or live", id)
 		}
+		entry := previous
 		entry.CodexRunID, entry.Intent = runID, "starting"
-		return d.storeSessionLocked(id, entry)
+		d.journalSessionLocked(id, entry)
+		d.sessionMu.Unlock()
+		if err := d.flushSessions(); err != nil {
+			d.sessionMu.Lock()
+			d.unjournalLocked(id, func(cur savedSession) bool { return cur.Intent == "starting" && cur.CodexRunID == runID }, previous, true)
+			d.sessionMu.Unlock()
+			return err
+		}
+		return nil
 	}
 }
 
@@ -2148,14 +2188,21 @@ func (j journaledSpawn[P]) Spawn(ctx context.Context, req session.SpawnRequest) 
 		d.sessionMu.Unlock()
 		return zero, fmt.Errorf("session %q no longer starting or live", req.SessionID)
 	}
+	previous := entry
 	if restart {
 		entry.Intent, entry.RunID = "starting", req.RunID
-		if err := d.storeSessionLocked(req.SessionID, entry); err != nil {
+		d.journalSessionLocked(req.SessionID, entry)
+	}
+	d.sessionMu.Unlock()
+	if restart {
+		// The next generation's run ID is on disk before its process exists.
+		if err := d.flushSessions(); err != nil {
+			d.sessionMu.Lock()
+			d.unjournalLocked(req.SessionID, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == req.RunID }, previous, true)
 			d.sessionMu.Unlock()
 			return zero, err
 		}
 	}
-	d.sessionMu.Unlock()
 	proc, err := j.spawn(ctx, req)
 	if err != nil || !restart {
 		return proc, err
@@ -2167,7 +2214,7 @@ func (j journaledSpawn[P]) Spawn(ctx context.Context, req session.SpawnRequest) 
 		if j.pid != nil {
 			entry.AgentPID = *j.pid
 		}
-		err = d.storeSessionLocked(req.SessionID, entry)
+		d.journalSessionLocked(req.SessionID, entry)
 	} else {
 		err = fmt.Errorf("session %q changed during restart", req.SessionID)
 	}
