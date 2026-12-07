@@ -11,7 +11,6 @@ import (
 	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -45,21 +44,6 @@ func newCodexCoreScope() (string, error) {
 		return "", err
 	}
 	return hex.EncodeToString(raw[:]), nil
-}
-
-func parseCoreBuildHash(binPath string) string {
-	base := filepath.Base(binPath)
-	base = strings.TrimSuffix(base, ".exe")
-	hash, ok := strings.CutPrefix(base, "mako-core-")
-	if !ok || len(hash) != 12 {
-		return ""
-	}
-	for _, c := range hash {
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
-			return ""
-		}
-	}
-	return hash
 }
 
 func drainCoreExecEvents(c *core.Client, exited chan struct{}, tail *stderrTail, onOutput func([]byte), onEnd func()) {
@@ -188,7 +172,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 			}
 			buildHash := cfg.BuildHash
 			if buildHash == "" {
-				buildHash = parseCoreBuildHash(cfg.CoreBinary)
+				buildHash = core.StagedBuildHash(cfg.CoreBinary)
 			}
 			bootCfg := corewire.BootConfig{
 				SessionID:    cfg.sessionID,
