@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"runtime"
@@ -373,10 +374,32 @@ func TestDBSyncNonConvergentPeersStopChasing(t *testing.T) {
 	if !ra.m.SyncWanted("b", rb.m.SyncDigest()) {
 		t.Fatal("first exchange not wanted")
 	}
+	// An exchange that fails partway proves nothing.
+	failing := func(b *protocol.PluginSyncBundle) (*protocol.PluginSyncBundle, error) {
+		if isSyncSummary(b) {
+			return rb.m.SyncSummary(), nil
+		}
+		return nil, errors.New("stream reset")
+	}
+	if _, err := ra.m.SyncWithPeer("b", failing); err == nil {
+		t.Fatal("failing exchange succeeded")
+	}
+	if !ra.m.SyncWanted("b", rb.m.SyncDigest()) {
+		t.Fatal("a failed exchange stopped the next one")
+	}
 	exchange(t, ra.m, rb.m, "a", "b")
 	if ra.m.SyncWanted("b", rb.m.SyncDigest()) {
 		t.Fatal("fruitless exchange wanted again")
 	}
+	ra.m.syncDigestMu.Lock()
+	memo := ra.m.syncPeers["b"]
+	memo.at = memo.at.Add(-syncPeerMemoTTL)
+	ra.m.syncPeers["b"] = memo
+	ra.m.syncDigestMu.Unlock()
+	if !ra.m.SyncWanted("b", rb.m.SyncDigest()) {
+		t.Fatal("a fruitless exchange held off the next one past its TTL")
+	}
+	exchange(t, ra.m, rb.m, "a", "b")
 	if _, err := pa.db.syncPut(ctx, testSyncScope, "items", "y", `{}`); err != nil {
 		t.Fatal(err)
 	}

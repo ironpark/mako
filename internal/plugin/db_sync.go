@@ -50,6 +50,9 @@ const (
 	maxSyncPageBytes = protocol.MaxFrameSize / 2
 	// maxSyncNodeIDBytes bounds the HLC node ID of an incoming row.
 	maxSyncNodeIDBytes = 256
+	// syncPeerMemoTTL is how long a fruitless exchange holds off the next
+	// one at the same digests, in case what made it fruitless was passing.
+	syncPeerMemoTTL = 10 * time.Minute
 )
 
 // syncBucketState summarizes the synced rows of one scope database.
@@ -551,9 +554,10 @@ func isSyncSummary(b *protocol.PluginSyncBundle) bool {
 
 // SyncPages yields this node's rows of every bucket whose digest differs from
 // the one remote names, in pages bounded by maxSyncPageBytes and chunks of at
-// most maxDBSyncRowsPerBucket rows. Rows are read page by page.
-func (m *Manager) SyncPages(remote *protocol.PluginSyncBundle) iter.Seq[*protocol.PluginSyncBundle] {
-	return func(yield func(*protocol.PluginSyncBundle) bool) {
+// most maxDBSyncRowsPerBucket rows. Rows are read page by page. A failure to
+// read is yielded, and ends the pages.
+func (m *Manager) SyncPages(remote *protocol.PluginSyncBundle) iter.Seq2[*protocol.PluginSyncBundle, error] {
+	return func(yield func(*protocol.PluginSyncBundle, error) bool) {
 		type bucketID struct{ plugin, scope string }
 		theirs := map[bucketID][]byte{}
 		for _, b := range remote.GetBuckets() {
@@ -566,7 +570,7 @@ func (m *Manager) SyncPages(remote *protocol.PluginSyncBundle) iter.Seq[*protoco
 			}
 			out := page
 			page, pageBytes = &protocol.PluginSyncBundle{}, 0
-			return yield(out)
+			return yield(out, nil)
 		}
 		for _, p := range m.syncPlugins() {
 			for _, st := range p.db.syncBuckets(time.Now()) {
@@ -578,8 +582,8 @@ func (m *Manager) SyncPages(remote *protocol.PluginSyncBundle) iter.Seq[*protoco
 				for {
 					rows, size, next, done, err := p.db.exportChunk(st.scope, after, maxDBSyncRowsPerBucket, maxSyncPageBytes-pageBytes-overhead)
 					if err != nil {
-						m.cfg.Log.Warn("plugin db sync export failed", "plugin", p.id, "scope", st.scope, "err", err)
-						break
+						yield(nil, fmt.Errorf("export %s %q: %w", p.id, st.scope, err))
+						return
 					}
 					if len(rows) > 0 {
 						page.Buckets = append(page.Buckets, &protocol.PluginSyncBucket{PluginId: p.id, Scope: st.scope, Digest: st.digest, Rows: rows})
@@ -588,8 +592,8 @@ func (m *Manager) SyncPages(remote *protocol.PluginSyncBundle) iter.Seq[*protoco
 					} else if !done && pageBytes == 0 {
 						// Merge bounds every row far below a page, so a
 						// row that fits no page was not written by it.
-						m.cfg.Log.Warn("plugin db sync row exceeds a page", "plugin", p.id, "scope", st.scope)
-						break
+						yield(nil, fmt.Errorf("export %s %q: a row after %q/%q exceeds a page", p.id, st.scope, after.table, after.id))
+						return
 					}
 					if done {
 						break
@@ -655,12 +659,16 @@ func (m *Manager) MergeSyncBundle(bundle *protocol.PluginSyncBundle) bool {
 // SyncAsk sends one message of an exchange to the peer and returns its reply.
 type SyncAsk func(*protocol.PluginSyncBundle) (*protocol.PluginSyncBundle, error)
 
-type syncPeerMemo struct{ local, remote []byte }
+type syncPeerMemo struct {
+	local, remote []byte
+	at            time.Time
+}
 
 // SyncWanted reports whether to open an exchange with peer, which advertises
 // remoteDigest. It is not wanted when the digests agree, nor when the last
-// exchange at these same two digests changed neither side: digests that cannot
-// converge, such as for a plugin only one side has, are not chased forever.
+// exchange at these same two digests, within syncPeerMemoTTL, changed neither
+// side: digests that cannot converge, such as for a plugin only one side has,
+// are not chased at every state broadcast.
 func (m *Manager) SyncWanted(peer string, remoteDigest []byte) bool {
 	local := m.SyncDigest()
 	if bytes.Equal(local, remoteDigest) {
@@ -669,7 +677,7 @@ func (m *Manager) SyncWanted(peer string, remoteDigest []byte) bool {
 	m.syncDigestMu.Lock()
 	memo, ok := m.syncPeers[peer]
 	m.syncDigestMu.Unlock()
-	return !ok || !bytes.Equal(memo.local, local) || !bytes.Equal(memo.remote, remoteDigest)
+	return !ok || time.Since(memo.at) >= syncPeerMemoTTL || !bytes.Equal(memo.local, local) || !bytes.Equal(memo.remote, remoteDigest)
 }
 
 // SyncWithPeer runs the opening side of an exchange: it sends the summary,
@@ -677,28 +685,31 @@ func (m *Manager) SyncWanted(peer string, remoteDigest []byte) bool {
 // bucket the peer's summary differs on. The peer pushes back its own. It
 // reports whether local rows changed.
 func (m *Manager) SyncWithPeer(peer string, ask SyncAsk) (bool, error) {
+	forget := func() {
+		m.syncDigestMu.Lock()
+		delete(m.syncPeers, peer)
+		m.syncDigestMu.Unlock()
+	}
 	reply, err := ask(m.SyncSummary())
 	if err != nil {
+		forget()
 		return false, err
 	}
 	changed := m.MergeSyncBundle(reply)
 	pushed, remoteAfter, err := m.PushSync(reply, ask)
 	changed = changed || pushed
-	if err != nil {
+	if err != nil || changed || !bytes.Equal(reply.GetDigest(), remoteAfter) {
+		forget()
 		return changed, err
 	}
 	local := m.SyncDigest()
 	m.syncDigestMu.Lock()
 	defer m.syncDigestMu.Unlock()
-	if !changed && bytes.Equal(reply.GetDigest(), remoteAfter) {
-		if m.syncPeers == nil {
-			m.syncPeers = map[string]syncPeerMemo{}
-		}
-		m.syncPeers[peer] = syncPeerMemo{local: local, remote: slices.Clone(remoteAfter)}
-	} else {
-		delete(m.syncPeers, peer)
+	if m.syncPeers == nil {
+		m.syncPeers = map[string]syncPeerMemo{}
 	}
-	return changed, nil
+	m.syncPeers[peer] = syncPeerMemo{local: local, remote: slices.Clone(remoteAfter), at: time.Now()}
+	return false, nil
 }
 
 // PushSync sends the pages of every bucket remote's summary differs on, and
@@ -706,7 +717,10 @@ func (m *Manager) SyncWithPeer(peer string, ask SyncAsk) (bool, error) {
 // digest after the last ack.
 func (m *Manager) PushSync(remote *protocol.PluginSyncBundle, ask SyncAsk) (changed bool, remoteDigest []byte, err error) {
 	remoteDigest = remote.GetDigest()
-	for page := range m.SyncPages(remote) {
+	for page, err := range m.SyncPages(remote) {
+		if err != nil {
+			return changed, remoteDigest, err
+		}
 		ack, err := ask(page)
 		if err != nil {
 			return changed, remoteDigest, err

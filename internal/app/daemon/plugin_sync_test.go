@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -143,6 +145,83 @@ export default {
 	}
 	if err := a.dispatch(ctx, nil, env, false); err == nil || !strings.Contains(err.Error(), "mutually trusted peer") {
 		t.Fatalf("non-peer sync call: got %v, want peer-only refusal", err)
+	}
+}
+
+// TestPluginDBSyncPagesAcrossMesh: two daemons whose union of synced rows
+// exceeds one bucket chunk and one page converge over real IVNP streams,
+// each exchange carrying several messages.
+func TestPluginDBSyncPagesAcrossMesh(t *testing.T) {
+	a := meshDaemon(t, "a")
+	b := meshDaemon(t, "b", p2pAddr(a))
+	letIn(t, a, b)
+	letIn(t, b, a)
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	files := map[string]string{
+		"plugin.toml": `id = "bulk"
+version = "0.1.0"
+publisher = "test"
+api = 2
+entry = "main.js"
+permissions = ["db", "db:sync"]
+`,
+		"main.js": `export default { activate(m) {} };`,
+	}
+	for _, d := range []*Daemon{a, b} {
+		writePlugin(t, d, "bulk", files)
+		c := dialDaemon(t, d)
+		waitFor(t, "plugin listed", func() bool {
+			list, err := c.Plugins(ctx)
+			return err == nil && findPlugin(list.GetPlugins(), "bulk") != nil
+		})
+		if _, err := c.PluginAction(ctx, &protocol.PluginAction{PluginId: "bulk", Op: protocol.PluginGrant}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// Seed each node with 1,500 rows of its own, as if written by a third
+	// node: 3,000 rows of ~1.5 KB, past one 2,000-row chunk and one page.
+	scope := "project:repo:github.com/ironpark/mako"
+	doc := `{"pad":"` + strings.Repeat("x", 1500) + `"}`
+	for _, n := range []struct {
+		d    *Daemon
+		name string
+	}{{a, "a"}, {b, "b"}} {
+		for start := 0; start < 1500; start += 500 {
+			bucket := &protocol.PluginSyncBucket{PluginId: "bulk", Scope: scope}
+			for i := start; i < start+500; i++ {
+				bucket.Rows = append(bucket.Rows, &protocol.PluginSyncRow{
+					Table: "items", Id: fmt.Sprintf("%s-%04d", n.name, i), Doc: doc,
+					Clock: &protocol.HLC{WallTime: time.Now().UnixMilli(), NodeId: "seed-" + n.name},
+				})
+			}
+			if !n.d.plugins.MergeSyncBundle(&protocol.PluginSyncBundle{Buckets: []*protocol.PluginSyncBucket{bucket}}) {
+				t.Fatalf("seeding %s merged nothing", n.name)
+			}
+		}
+	}
+	if bytes.Equal(a.plugins.SyncDigest(), b.plugins.SyncDigest()) {
+		t.Fatal("seeded nodes already agree")
+	}
+	waitForWithin(t, 45*time.Second, "plugin DB digests to converge", func() bool {
+		da := a.plugins.SyncDigest()
+		return da != nil && bytes.Equal(da, b.plugins.SyncDigest())
+	})
+	for _, d := range []*Daemon{a, b} {
+		var rows int
+		for page, err := range d.plugins.SyncPages(nil) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, bk := range page.GetBuckets() {
+				rows += len(bk.GetRows())
+			}
+		}
+		if rows != 3000 {
+			t.Fatalf("converged node holds %d rows, want 3000", rows)
+		}
 	}
 }
 
