@@ -197,11 +197,17 @@ func (m *model) focusedOwner() string {
 }
 
 // toast shows t over the window the user is in.
-func (m *model) toast(t ui.ToastMessage) { m.toastIn(m.focusedOwner(), t) }
+func (m *model) toast(t ui.ToastMessage) { m.toastIn(m.focusedWindow(), t) }
 
 // toastIn shows t over the window owner, "" for the main window, or over
-// the main window once that Space window is closed.
+// the main window once that Space or pane window is closed.
 func (m *model) toastIn(owner string, t ui.ToastMessage) {
+	if ref, ok := paneOfOwner(owner); ok {
+		if pw := m.paneWindows[ref]; pw != nil && pw.toaster != nil {
+			pw.toaster.Push(t)
+			return
+		}
+	}
 	if sw := m.spaceWindows[owner]; owner != "" && sw != nil && sw.toaster != nil {
 		sw.toaster.Push(t)
 		return

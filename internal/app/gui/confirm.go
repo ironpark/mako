@@ -13,21 +13,39 @@ type confirmation struct {
 	SecondaryAction     string
 	SecondaryRun        func()
 	Safe                bool   // the action loses nothing, and is not marked as one that does
-	Owner               string // "" for the main window, or a Space window's spaceID
+	Owner               string // "" for the main window, a Space window's spaceID, or a pane window's paneWindowOwner
 }
 
-// askConfirm asks to be sure of c, in the window's confirmation dialog.
-func (m *model) askConfirm(c confirmation) { m.Confirmation.Set(c) }
+// askConfirm asks to be sure of c, in the confirmation dialog of the
+// window c.Owner names. One that names none asks in the window the user is
+// in, which is where what asks was done: a dialog opened on another, the
+// main window behind a Space or pane window say, would wait there unseen.
+// A window since closed hands its question to the main window.
+func (m *model) askConfirm(c confirmation) {
+	if c.Owner == "" {
+		c.Owner = m.focusedWindow()
+	}
+	if !m.ownerOpen(c.Owner) {
+		c.Owner = ""
+	}
+	m.Confirmation.Set(c)
+}
 
 // confirmPaste asks before pasting text whose lines would run as typed,
-// one after another, the program not holding them as a paste.
+// one after another, the program not holding them as a paste: in the
+// window pasted in, which has the keyboard.
 func (m *model) confirmPaste(text string, paste func()) {
+	m.confirmPasteIn(m.focusedWindow(), text, paste)
+}
+
+func (m *model) confirmPasteIn(owner, text string, paste func()) {
 	lines := len(strings.FieldsFunc(text, func(r rune) bool { return r == '\n' || r == '\r' }))
 	m.askConfirm(confirmation{
 		Title:  Tf("Paste %d lines?", max(lines, 1)),
 		Body:   T("The program in the terminal does not take pastes as such: each line runs as soon as it is pasted, as if typed."),
 		Action: T("Paste"),
 		Run:    paste,
+		Owner:  owner,
 	})
 }
 

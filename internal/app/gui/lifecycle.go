@@ -43,7 +43,13 @@ func (m *model) forceCloseTab(id string) {
 // to ask, its program has already exited, or it is a shell with nothing
 // running. Closing a tab does this: the
 // tab and its session go together, and "Detach tab" keeps one running.
-func (m *model) askKill(id string) {
+// It asks in the window the user is in.
+func (m *model) askKill(id string) { m.askKillIn(m.focusedWindow(), id) }
+
+// askKillIn is askKill asking in the window owner, the one it was asked
+// from: a shell is asked of its node first, and the window in focus by
+// then may be another.
+func (m *model) askKillIn(owner, id string) {
 	switch {
 	case isDocTab(id):
 		m.askCloseDoc(id)
@@ -69,6 +75,7 @@ func (m *model) askKill(id string) {
 			Body:   T("The program is stopped on its node. Its output is lost."),
 			Action: T("Kill session"),
 			Run:    func() { m.kill(id) },
+			Owner:  owner,
 		})
 	}
 	if !ok || s.GetAgent() != "shell" {

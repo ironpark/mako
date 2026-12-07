@@ -371,7 +371,7 @@ type model struct {
 	// persisted into m.Layout or workspace.json) and independent Space windows.
 	DetachedPanes *ggui.StateValue[map[paneRef]bool]
 	SpaceWindows  *ggui.StateValue[map[string]bool]
-	paneWindows   map[paneRef]*ggui.Window
+	paneWindows   map[paneRef]*paneWindow
 	paneOwners    map[paneRef]*spaceWindowState
 	spaceWindows  map[string]*spaceWindowState
 	wsRev         *ggui.StateValue[uint64]
@@ -538,7 +538,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		redials:         map[string]redial{},
 		DetachedPanes:   ggui.State(map[paneRef]bool{}).WithEqual(maps.Equal[map[paneRef]bool]),
 		SpaceWindows:    ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
-		paneWindows:     map[paneRef]*ggui.Window{},
+		paneWindows:     map[paneRef]*paneWindow{},
 		paneOwners:      map[paneRef]*spaceWindowState{},
 		spaceWindows:    map[string]*spaceWindowState{},
 		wsRev:           ggui.State(uint64(0)),
