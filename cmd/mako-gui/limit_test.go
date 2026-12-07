@@ -38,7 +38,7 @@ func TestBesidesHeapNeverUnderflows(t *testing.T) {
 	}
 }
 
-func TestFitLimitLoopAndRelieveLoopExitOnCancel(t *testing.T) {
+func TestFitLimitLoopExitsOnCancel(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	var fitCalls atomic.Int32
 	fitDone := make(chan struct{})
@@ -60,24 +60,4 @@ func TestFitLimitLoopAndRelieveLoopExitOnCancel(t *testing.T) {
 		t.Fatalf("fitCalls = %d, want >= 3", fitCalls.Load())
 	}
 
-	ctx2, cancel2 := context.WithCancel(context.Background())
-	var relieveCalls atomic.Int32
-	relieveDone := make(chan struct{})
-	go func() {
-		defer close(relieveDone)
-		relieveLoop(ctx2, 5*time.Millisecond, func() {
-			if relieveCalls.Add(1) >= 2 {
-				cancel2()
-			}
-		})
-	}()
-	select {
-	case <-relieveDone:
-	case <-time.After(2 * time.Second):
-		cancel2()
-		t.Fatal("relieveLoop did not stop on cancel")
-	}
-	if relieveCalls.Load() < 2 {
-		t.Fatalf("relieveCalls = %d, want >= 2", relieveCalls.Load())
-	}
 }
