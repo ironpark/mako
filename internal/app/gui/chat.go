@@ -185,8 +185,10 @@ func (m *model) setChatMode(id string, chat bool) {
 	m.ChatModes.Update(func(v map[string]bool) map[string]bool { v = maps.Clone(v); v[id] = chat; return v })
 }
 
-func (m *model) toggleChat() {
-	id := ggui.Peek(m.Selected)
+func (m *model) toggleChat() { m.toggleChatOf(ggui.Peek(m.Selected)) }
+
+// toggleChatOf switches session id between its terminal and its chat.
+func (m *model) toggleChatOf(id string) {
 	if !m.canSwitchSessionView(id) {
 		return
 	}

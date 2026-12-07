@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 
@@ -219,4 +220,92 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 	if root := m.workspaceDocNow().Layouts[ossKey]; root == nil || root.groupOf("s-oss") == nil {
 		t.Fatal("closing space window should not discard its saved layout")
 	}
+}
+
+// A confirmation opens in the window it was asked from: a Space window's
+// or a detached pane's own, not the main window behind it, where it would
+// wait unseen. One for a window since closed opens in the main window.
+func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
+	m := newModel(&config.Config{NodeID: "n1"}, "")
+	m.ws.layoutKey = layoutKey(allSpaceID, "")
+	m.SidebarOpen.Set(false)
+	m.DetailsOpen.Set(false)
+	m.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta"})
+	m.showTab("s1")
+	m.splitTab("s2", 1, dropRight)
+	pane := paneRef{Key: m.ws.layoutKey, GroupID: ggui.Peek(m.Layout).groups()[1].ID}
+	paneOwner := paneWindowOwner(pane)
+	killTitle := T("Kill this session?")
+
+	// Asked from the main window, it is the main window's.
+	m.askKillIn("", "s1")
+	if c := ggui.Peek(m.Confirmation); c.Title != killTitle || c.Owner != "" {
+		t.Fatalf("from the main window: %+v; want the kill asked there", c)
+	}
+	m.Confirmation.Set(confirmation{})
+
+	// Asked from a Space window, it is that window's.
+	sw := m.openSpaceWindow(allSpaceID)
+	if sw == nil {
+		t.Fatal("no Space window")
+	}
+	m.askKillIn(sw.spaceID, "s1")
+	if c := ggui.Peek(m.Confirmation); c.Owner != sw.spaceID {
+		t.Fatalf("from a Space window: owner %q; want %q", c.Owner, sw.spaceID)
+	}
+	m.Confirmation.Set(confirmation{})
+
+	// Asked from a detached pane's window, it opens there and not in the
+	// main window.
+	m.popoutPane(pane)
+	mainProbe := ggui.ProbeBuilder(func() ggui.Widget { return confirmDialog(m) }, ggui.Sz(800, 500))
+	defer mainProbe.Close()
+	paneProbe := ggui.ProbeBuilder(func() ggui.Widget {
+		return detachedPaneWindow(m, pane, func() { m.dockPane(pane) })
+	}, ggui.Sz(800, 500))
+	defer paneProbe.Close()
+	m.askKillIn(paneOwner, "s2")
+	if c := ggui.Peek(m.Confirmation); c.Owner != paneOwner {
+		t.Fatalf("from a pane window: owner %q; want %q", c.Owner, paneOwner)
+	}
+	paneProbe.Settle(time.Second)
+	mainProbe.Settle(time.Second)
+	if _, ok := paneProbe.Find(killTitle); !ok {
+		t.Fatalf("the pane window does not show the question:\n%s", paneProbe.Semantics())
+	}
+	if _, ok := mainProbe.Find(killTitle); ok {
+		t.Fatal("the main window shows the pane window's question")
+	}
+
+	// A paste asked of a pane window's terminal asks there too.
+	m.Confirmation.Set(confirmation{})
+	m.confirmPasteIn(paneOwner, "a\nb", func() {})
+	if c := ggui.Peek(m.Confirmation); c.Owner != paneOwner {
+		t.Fatalf("a paste in a pane window: owner %q; want %q", c.Owner, paneOwner)
+	}
+
+	// The pane returned, its question goes with its window, and one asked
+	// for it later opens in the main window.
+	m.dockPane(pane)
+	if c := ggui.Peek(m.Confirmation); c.Title != "" {
+		t.Fatalf("the pane window's question outlived it: %+v", c)
+	}
+	m.askKillIn(paneOwner, "s2")
+	if c := ggui.Peek(m.Confirmation); c.Owner != "" {
+		t.Fatalf("for a closed pane window: owner %q; want the main window", c.Owner)
+	}
+}
+
+// A pane window's owner key names its pane, whatever its layout key holds.
+func FuzzPaneWindowOwner(f *testing.F) {
+	f.Add(layoutKey(allSpaceID, ""), 1)
+	f.Add("sp#1|project:a#b", -3)
+	f.Add("", 0)
+	f.Fuzz(func(t *testing.T, key string, id int) {
+		ref := paneRef{Key: key, GroupID: id}
+		got, ok := paneOfOwner(paneWindowOwner(ref))
+		if !ok || got != ref {
+			t.Fatalf("paneOfOwner(paneWindowOwner(%+v)) = %+v, %v", ref, got, ok)
+		}
+	})
 }
