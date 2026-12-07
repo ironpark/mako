@@ -947,6 +947,9 @@ func (d *Daemon) endIdleLocked(l *lease) *protocol.Lease {
 		delete(d.leases.by, l.info.GetId())
 		l.info.State = protocol.LeaseReturned
 		l.cancel()
+		// Closed here, not by lend once it sees the cancel: a lease
+		// returned no longer answers on its port.
+		l.ln.Close()
 		d.log.Info("device returned", "device", l.info.GetDevice().Ref())
 	}
 	return proto.CloneOf(l.info)
