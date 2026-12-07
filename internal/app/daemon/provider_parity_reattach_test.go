@@ -1784,7 +1784,7 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		waitForWithin(t, 5*time.Second, "ACP checkpoint published", func() bool {
 			return b1.checkpointReady.Load()
 		})
-		origACPSessID := b1.acpSessionID
+		origACPSessID := b1.acpSessionID.Load()
 		origPID := b1.agentPID
 		d1.detachAllACPBridges()
 		d1.sessions.detachAll()
@@ -1814,9 +1814,9 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		if !ok || b2 == nil {
 			t.Fatalf("reattached ACP session/bridge missing: sess=%v bridge=%v", ok, b2 != nil)
 		}
-		if b2.acpSessionID != origACPSessID || b2.agentPID != origPID {
+		if b2.acpSessionID.Load() != origACPSessID || b2.agentPID != origPID {
 			t.Fatalf("ACP identity changed across reattach: sess %q->%q pid %d->%d",
-				origACPSessID, b2.acpSessionID, origPID, b2.agentPID)
+				origACPSessID, b2.acpSessionID.Load(), origPID, b2.agentPID)
 		}
 		if got := s2.Info().GetCaps() & session.DynamicSessionCapMask; got != wantDyn {
 			t.Fatalf("reattached ACP dynamic caps = %#x, want %#x (CapRewindFresh|CapForkTip)", got, wantDyn)

@@ -142,6 +142,10 @@ func (j *ompJournal) scanCtx(ctx context.Context, f *os.File, stat os.FileInfo) 
 			return ctx.Err()
 		}
 		line, err := agent.ReadRecord(r, &long)
+		if n, ok := agent.SkippedRecord(err); ok {
+			j.end += n // an entry too long to read, as one that is not the tree's
+			continue
+		}
 		if err == io.EOF {
 			j.stat = stat
 			return nil

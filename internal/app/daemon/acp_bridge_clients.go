@@ -174,7 +174,7 @@ type acpV1Client struct {
 }
 
 func (c *acpV1Client) SessionUpdate(_ context.Context, params *acp1.SessionNotification) error {
-	if params == nil {
+	if params == nil || !c.bridge.ownsUpdate(string(params.SessionID)) {
 		return nil
 	}
 	b := c.bridge
@@ -400,7 +400,7 @@ type acpV2Client struct {
 }
 
 func (c *acpV2Client) SessionUpdate(_ context.Context, params *acp2.UpdateSessionNotification) error {
-	if params == nil {
+	if params == nil || !c.bridge.ownsUpdate(string(params.SessionID)) {
 		return nil
 	}
 	b := c.bridge
@@ -998,7 +998,7 @@ func (d *Daemon) startACPSession(
 	if d.saved == nil {
 		d.saved = map[string]savedSession{}
 	}
-	entry.Info, entry.TranscriptPath, entry.ACPSessionID = s.Info(), transcriptPath, bridge.acpSessionID
+	entry.Info, entry.TranscriptPath, entry.ACPSessionID = s.Info(), transcriptPath, bridge.acpSessionID.Load()
 	entry.Info.Command = nil
 	entry.WasRunning = true
 	if d.coreBinary != "" {
@@ -1116,7 +1116,7 @@ func (d *Daemon) runACPOneShot(
 
 	var outText string
 	if bridge.protoVersion == "v2" {
-		v2Sess := bridge.agent.V2.Session(acp2.SessionID(bridge.acpSessionID))
+		v2Sess := bridge.agent.V2.Session(acp2.SessionID(bridge.acpSessionID.Load()))
 		turn := v2Sess.UntilIdle(runCtx)
 		if _, err := v2Sess.Prompt(runCtx, acp2.TextBlock(promptText)); err != nil {
 			return nil, d.wrapACPOneShotError(agentName, err)

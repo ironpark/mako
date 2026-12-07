@@ -1,8 +1,9 @@
 package agent
 
 import (
+	"bytes"
 	"cmp"
-	"encoding/json"
+	"encoding/json/jsontext"
 	"io"
 	"os"
 	"slices"
@@ -24,13 +25,16 @@ type Tail struct {
 	offset           int64
 	file             os.FileInfo
 	Started, Updated time.Time
-	stamp            struct { // a record's time, decoded in place not to allocate it
-		Timestamp time.Time `json:"timestamp"`
+	// stamps reads a record's time out of it, kept not to allocate one
+	// for each record.
+	stamps struct {
+		record bytes.Buffer
+		dec    jsontext.Decoder
 	}
 }
 
 // Read reads path's records written since the last read, handing each to
-// line. A replaced, truncated or rewritten log is read again from its
+// line, but for one longer than MaxRecord, which it passes over. A replaced, truncated or rewritten log is read again from its
 // start, after reset drops what the caller kept of it.
 //
 // The record line is given is valid only until line returns: it lies in a
@@ -77,20 +81,58 @@ func (t *Tail) Read(path string, reset func(), line func([]byte)) {
 	}
 	reader := BorrowReader(f)
 	var long []byte // a record longer than reader's buffer, put together
-	defer func() { GiveBack(reader, long) }()
+	defer func() {
+		GiveBack(reader, long)
+		t.stamps.record = bytes.Buffer{} // not to keep the last record
+		t.stamps.dec.Reset(&t.stamps.record)
+	}()
 	for {
 		l, err := ReadRecord(reader, &long)
+		if n, ok := SkippedRecord(err); ok {
+			t.offset += n
+			continue
+		}
 		if err != nil {
 			return // the writer may be in the middle of a record
 		}
 		t.offset += int64(len(l))
-		t.stamp.Timestamp = time.Time{}
-		if json.Unmarshal(l, &t.stamp) == nil && !t.stamp.Timestamp.IsZero() {
-			t.Started = cmp.Or(t.Started, t.stamp.Timestamp)
-			t.Updated = t.stamp.Timestamp
+		if at := t.stamp(l); !at.IsZero() {
+			t.Started = cmp.Or(t.Started, at)
+			t.Updated = at
 		}
 		line(l)
 	}
+}
+
+// stamp is when record says it was written, its top-level "timestamp":
+// found by passing over the members before it, not decoding the record,
+// which the reader of each line decodes as it needs.
+func (t *Tail) stamp(record []byte) time.Time {
+	s := &t.stamps
+	s.record = *bytes.NewBuffer(record)
+	s.dec.Reset(&s.record)
+	if tok, err := s.dec.ReadToken(); err != nil || tok.Kind() != '{' {
+		return time.Time{}
+	}
+	for s.dec.PeekKind() == '"' {
+		name, err := s.dec.ReadValue()
+		if err != nil {
+			return time.Time{}
+		}
+		if string(name) != `"timestamp"` {
+			if s.dec.SkipValue() != nil {
+				return time.Time{}
+			}
+			continue
+		}
+		value, err := s.dec.ReadValue()
+		var at time.Time
+		if err != nil || at.UnmarshalJSON(value) != nil {
+			return time.Time{}
+		}
+		return at
+	}
+	return time.Time{}
 }
 
 // SortAgents puts subagents in the order they started.

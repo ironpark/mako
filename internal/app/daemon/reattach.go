@@ -755,14 +755,15 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 	} else {
 		b.coreMeta = *e.ACP
 	}
-	b.protoVersion, b.acpSessionID = b.coreMeta.ProtocolVersion, b.coreMeta.AgentSessionID
+	b.protoVersion = b.coreMeta.ProtocolVersion
+	b.acpSessionID.Store(b.coreMeta.AgentSessionID)
 	if info.GetAgent() == "omp" {
-		if e.ACPSessionID != "" && b.acpSessionID != "" && b.acpSessionID != e.ACPSessionID {
+		if e.ACPSessionID != "" && b.acpSessionID.Load() != "" && b.acpSessionID.Load() != e.ACPSessionID {
 			b.cancel()
 			return false, errors.New("core ACP session ID differs from saved OMP session")
 		}
-		b.acpSessionID = cmp.Or(e.ACPSessionID, b.acpSessionID)
-		if b.acpSessionID == "" && b.coreMeta.Transport != "stdio" {
+		b.acpSessionID.Store(cmp.Or(e.ACPSessionID, b.acpSessionID.Load()))
+		if b.acpSessionID.Load() == "" && b.coreMeta.Transport != "stdio" {
 			b.cancel()
 			return false, errors.New("missing saved OMP ACP session ID")
 		}
@@ -779,7 +780,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 	s.SetName(info.GetName())
 	s.SetAutoTitle(info.GetAutoTitle())
 	s.SetTitle(info.GetTitle())
-	writer, err := acp.OpenWriter(b.transcriptPath, b.conversationID, b.acpSessionID, b.project, b.agentName, b.protoVersion)
+	writer, err := acp.OpenWriter(b.transcriptPath, b.conversationID, b.acpSessionID.Load(), b.project, b.agentName, b.protoVersion)
 	if err != nil {
 		b.cancel()
 		return false, err
@@ -822,7 +823,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		peer.client = nil
 	}
 	b.attach(s)
-	e.ACPSessionID, e.Info, e.Intent, e.AgentPID, e.ACP = b.acpSessionID, s.Info(), "live", b.agentPID, &b.coreMeta
+	e.ACPSessionID, e.Info, e.Intent, e.AgentPID, e.ACP = b.acpSessionID.Load(), s.Info(), "live", b.agentPID, &b.coreMeta
 	e.Info.Command = nil
 	if b.coreMeta.ConnectionID != "" {
 		e.ACPInit, _ = b.checkpointInitRaw()
@@ -879,7 +880,7 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *core.Client) error {
 	case event = <-sc.Events():
 	}
 	p := event.Checkpoint
-	if event.Err != nil || p == nil || p.Seq != h.CheckpointSeq || (b.acpSessionID != "" && p.AgentSessID != b.acpSessionID) || (b.protoVersion != "" && p.ProtocolVer != b.protoVersion) {
+	if event.Err != nil || p == nil || p.Seq != h.CheckpointSeq || (b.acpSessionID.Load() != "" && p.AgentSessID != b.acpSessionID.Load()) || (b.protoVersion != "" && p.ProtocolVer != b.protoVersion) {
 		_ = sc.Detach()
 		return fmt.Errorf("invalid ACP checkpoint at %d: %v", h.CheckpointSeq, event.Err)
 	}
@@ -907,7 +908,7 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *core.Client) error {
 		return err
 	}
 	if b.coreMeta.AgentSessionID == "" {
-		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID, b.protoVersion
+		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID.Load(), b.protoVersion
 		if err := b.publishACPMetadata(ctx); err != nil {
 			_ = sc.Detach()
 			return err
@@ -976,7 +977,7 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *core.Client) error {
 	if b.protoVersion == "v1" {
 		conn := acp1.ConnectAgent(b.ctx, b.transport, b.newV1Client)
 		b.agent.V1, b.agent.Connection = conn, conn
-		b.v1Sess = conn.Session(acp1.SessionID(b.acpSessionID))
+		b.v1Sess = conn.Session(acp1.SessionID(b.acpSessionID.Load()))
 	} else {
 		conn := acp2.ConnectAgent(b.ctx, b.transport, b.newV2Client)
 		b.agent.V2, b.agent.Connection = conn, conn
@@ -996,7 +997,7 @@ func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage
 			// The SDK opens its SSE stream from the first initialize response.
 			// Supply the saved response locally, then use the real session
 			// resume RPC to verify the server still holds this connection.
-			httpTransport.rt.base = newACPResumeHTTP(httpTransport.rt.base, initRaw, b.coreMeta.ConnectionID, b.acpSessionID)
+			httpTransport.rt.base = newACPResumeHTTP(httpTransport.rt.base, initRaw, b.coreMeta.ConnectionID, b.acpSessionID.Load())
 			if err := b.connectEndpoint(ctx, t); err == nil {
 				return nil
 			}
@@ -1047,7 +1048,7 @@ func (b *acpBridge) connectEndpoint(ctx context.Context, t detachableTransport) 
 		}
 	}
 	servers := b.d.resolveExternalServers(ctx, b.launch.ContextServers)
-	if err = b.openOrResumeSession(ctx, servers, b.acpSessionID, true); err != nil {
+	if err = b.openOrResumeSession(ctx, servers, b.acpSessionID.Load(), true); err != nil {
 		return err
 	}
 	if http, ok := t.(*acpHTTPTransport); ok {

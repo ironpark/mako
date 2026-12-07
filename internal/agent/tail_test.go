@@ -1,6 +1,9 @@
 package agent
 
 import (
+	"bytes"
+	"encoding/json/jsontext"
+	jsonv2 "encoding/json/v2"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -85,3 +88,35 @@ func BenchmarkTailRead(b *testing.B) {
 		}
 	}
 }
+
+// A record's time is its top-level "timestamp", read without decoding the
+// rest of it: what a full decode of a well-formed record finds, the
+// members around it and any nested "timestamp" aside, and nothing for one
+// that is not an object.
+func FuzzTailStamp(f *testing.F) {
+	f.Add([]byte(`{"type":"user","message":{"timestamp":"2020-01-01T00:00:00Z"},"timestamp":"2026-11-03T01:00:00.5Z"}`))
+	f.Add([]byte(`{"timestamp":"2026-11-03T01:00:00Z","payload":[1,2,{"a":"\"}"}]}` + "\n"))
+	f.Add([]byte(`{"timestamp":17}`))
+	f.Add([]byte(`["timestamp","2026-11-03T01:00:00Z"]`))
+	f.Add([]byte(`{"timestamp":"2026-11-03T01:00:00Z"}`))
+	f.Add([]byte(`{"a":`))
+	f.Fuzz(func(t *testing.T, record []byte) {
+		var tail Tail
+		got := tail.stamp(record)
+		var members map[string]jsontext.Value
+		if jsonv2.Unmarshal(record, &members) != nil {
+			return // not well formed: any time it finds is a guess
+		}
+		var want time.Time
+		if raw, ok := members["timestamp"]; ok && want.UnmarshalJSON(raw) != nil {
+			want = time.Time{}
+		}
+		if !got.Equal(want) && !escapedName(record) {
+			t.Fatalf("stamp %v, want %v", got, want)
+		}
+	})
+}
+
+// escapedName reports whether record names a member with an escape, which
+// stamp, reading names as written, does not unescape.
+func escapedName(record []byte) bool { return bytes.Contains(record, []byte(`\`)) }

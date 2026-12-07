@@ -3,7 +3,7 @@
 package transcript
 
 import (
-	"bufio"
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -165,12 +165,26 @@ func readIdentity(path string, a agent.Logs) (id, cwd string, created time.Time)
 		return "", "", time.Time{}
 	}
 	defer f.Close()
-	s := bufio.NewScanner(io.LimitReader(f, maxRead))
-	s.Buffer(make([]byte, 4096), maxRead)
-	for s.Scan() {
-		if id, cwd, created, done := a.Identity(s.Bytes()); done {
-			return id, cwd, created
+	// The identity is in the log's first records: those that start in its
+	// first maxRead bytes are read, each whole, however long.
+	reader := agent.BorrowReader(f)
+	var long []byte
+	defer func() { agent.GiveBack(reader, long) }()
+	for at := int64(0); at < maxRead; {
+		line, err := agent.ReadRecord(reader, &long)
+		if n, ok := agent.SkippedRecord(err); ok {
+			at += n
+			continue
 		}
+		if len(line) > 0 {
+			if id, cwd, created, done := a.Identity(line); done {
+				return id, cwd, created
+			}
+		}
+		if err != nil {
+			break
+		}
+		at += int64(len(line))
 	}
 	return "", "", time.Time{}
 }
@@ -198,12 +212,13 @@ func (w window) fill(chat *protocol.Chat) {
 
 func readWindow(path string, a agent.Logs, span Span) (window, error) {
 	tools, _ := a.(agent.Tools)
-	return readLog(path, a.NewDecoder(), tools, span)
+	return readLog(path, a.NewDecoder, tools, span)
 }
 
-// readLog reads span of the log at path with dec, as readWindow does.
-func readLog(path string, dec agent.Decoder, tools agent.Tools, span Span) (window, error) {
-	r := logRead{dec: dec, tools: tools}
+// readLog reads span of the log at path with decoders from newDec, as
+// readWindow does.
+func readLog(path string, newDec func() agent.Decoder, tools agent.Tools, span Span) (window, error) {
+	r := logRead{newDec: newDec, tools: tools}
 	err := r.read(path, span)
 	return r.window(), err
 }
@@ -213,13 +228,13 @@ func readLog(path string, dec agent.Decoder, tools agent.Tools, span Span) (wind
 // with the same decoder, as one read of it all would, rather than
 // decoding the latest maxRead of it again.
 type logRead struct {
-	dec   agent.Decoder
-	tools agent.Tools
+	newDec func() agent.Decoder // a decoder for a read from a record's start
+	dec    agent.Decoder        // the read's
+	tools  agent.Tools
 
 	begun     bool
-	skip      bool  // the read began inside a record, which it leaves out
 	pos       int64 // where the next record starts
-	start     int64 // where the read began, after what it skipped
+	start     int64 // where the read began, at a record's start
 	truncated bool
 
 	messages []*protocol.ChatMessage
@@ -255,40 +270,47 @@ func (r *logRead) read(path string, span Span) error {
 	if span.Before > 0 {
 		end = min(span.Before, end)
 	}
-	if !r.begun {
-		r.begun = true
-		begin := max(end-maxRead, span.After, 0)
-		r.truncated = begin > span.After
-		r.pos, r.start = begin, begin
-		if begin > 0 {
-			// The read may begin inside a record, and then the next one is
-			// the first. It begins a byte early, to see the end of the one
-			// before.
-			r.pos, r.skip = begin-1, true
+	if r.begun {
+		return r.readOn(f, end)
+	}
+	// A span from inside a record starts at the next.
+	after, err := nextStart(f, 0, max(span.After, 0), end)
+	if err != nil {
+		return err
+	}
+	// A window whose records show nothing, as an agent's bookkeeping after
+	// a long record may not, reaches further back, twice as far each time,
+	// until it shows a message or holds all of the span.
+	for budget := int64(maxRead); ; budget *= 2 {
+		begin, err := windowStart(f, after, end, budget)
+		if err != nil {
+			return err
+		}
+		*r = logRead{newDec: r.newDec, dec: r.newDec(), tools: r.tools, begun: true, pos: begin, start: begin, truncated: begin > after}
+		if err := r.readOn(f, end); err != nil || len(r.messages) > 0 || begin <= after {
+			return err
 		}
 	}
+}
+
+// readOn reads f's records from where the read stopped up to end.
+func (r *logRead) readOn(f *os.File, end int64) error {
 	if end <= r.pos {
 		return nil
 	}
-	if _, err = f.Seek(r.pos, io.SeekStart); err != nil {
+	if _, err := f.Seek(r.pos, io.SeekStart); err != nil {
 		return err
 	}
 	reader := agent.BorrowReader(io.LimitReader(f, end-r.pos))
 	var long []byte // a record longer than reader's buffer, put together
 	defer func() { agent.GiveBack(reader, long) }()
-	if r.skip {
-		skipped, err := agent.ReadRecord(reader, &long)
-		if err == io.EOF {
-			return nil // the record skipped is still being written
-		}
-		if err != nil {
-			return err
-		}
-		r.pos += int64(len(skipped))
-		r.start, r.skip = r.pos, false
-	}
 	for {
 		line, err := agent.ReadRecord(reader, &long)
+		if n, ok := agent.SkippedRecord(err); ok {
+			r.pos += n
+			r.truncated = true
+			continue
+		}
 		// The writer may be in the middle of a record. Wait for the next poll.
 		if err == io.EOF {
 			return nil
@@ -300,6 +322,79 @@ func (r *logRead) read(path string, span Span) error {
 		r.pos += int64(len(line))
 		r.add(at, r.dec.Line(line))
 	}
+}
+
+// windowStart is where a read of the records in [after, end) begins, at
+// a record's start: the first within budget of the end of the last
+// complete record. When that record alone is longer, the window is it and
+// up to budget before it, so a read always has a record to show and a
+// read up to where it began always goes further back. A record longer
+// than agent.MaxRecord, which no read keeps, counts for none: the window
+// is then what comes before it, the read passing over it.
+func windowStart(f io.ReaderAt, after, end, budget int64) (int64, error) {
+	stop, err := lineStart(f, after, end) // a record still being written counts for none
+	if err != nil {
+		return 0, err
+	}
+	for stop > after {
+		begin := max(stop-budget, after)
+		next, err := nextStart(f, after, begin, stop)
+		if err != nil || next < stop {
+			return next, err
+		}
+		// No record starts in [begin, stop): the last reaches back past
+		// begin, and nothing before begin-1 ends it.
+		last, err := lineStart(f, after, begin-1)
+		if err != nil {
+			return 0, err
+		}
+		if stop-last > agent.MaxRecord {
+			stop = last
+			continue
+		}
+		return nextStart(f, after, max(last-budget, after), last)
+	}
+	return after, nil
+}
+
+// nextStart is the start of the first record at or past at, which is
+// after a record's start, or stop, past at, when none starts before it.
+func nextStart(f io.ReaderAt, after, at, stop int64) (int64, error) {
+	if at <= after {
+		return after, nil
+	}
+	// A record starts at at when the byte before it ends one.
+	reader := agent.BorrowReader(io.NewSectionReader(f, at-1, stop-at+1))
+	defer agent.GiveBack(reader, nil)
+	n, err := agent.SkipRecord(reader)
+	if err == io.EOF {
+		return stop, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	return at - 1 + n, nil
+}
+
+// lineStart is where the line holding the byte before at starts: past the
+// last newline in [after, at), or after, a record's start, for none. Read
+// backward a piece at a time, however long the line.
+func lineStart(f io.ReaderAt, after, at int64) (int64, error) {
+	var buf []byte
+	for at > after {
+		if buf == nil {
+			buf = make([]byte, min(64<<10, at-after))
+		}
+		piece := buf[:min(int64(len(buf)), at-after)]
+		if n, err := f.ReadAt(piece, at-int64(len(piece))); n < len(piece) {
+			return 0, cmp.Or(err, io.ErrUnexpectedEOF)
+		}
+		if i := bytes.LastIndexByte(piece, '\n'); i >= 0 {
+			return at - int64(len(piece)) + int64(i) + 1, nil
+		}
+		at -= int64(len(piece))
+	}
+	return after, nil
 }
 
 // add keeps the messages decoded from the record at at.
@@ -511,12 +606,12 @@ func ReadAgent(info *protocol.SessionInfo, path string, span Span) (*protocol.Ch
 	if !ok {
 		return out, nil
 	}
-	dec := a.NewDecoder()
+	newDec := a.NewDecoder
 	if sub, ok := a.(agent.SubAgentLogs); ok {
-		dec = sub.NewAgentDecoder()
+		newDec = sub.NewAgentDecoder
 	}
 	tools, _ := a.(agent.Tools)
-	w, err := readLog(path, dec, tools, span)
+	w, err := readLog(path, newDec, tools, span)
 	w.fill(out)
 	return out, err
 }
@@ -666,7 +761,7 @@ func (c *Cache) ReadBound(info *protocol.SessionInfo, path string, span Span) (*
 		if c.live == nil || c.stat == nil || statErr != nil || c.chat.GetConversation() != info.GetConversationId() ||
 			!os.SameFile(c.stat, stat) || stat.Size() < c.stat.Size() {
 			tools, _ := a.(agent.Tools)
-			c.live = &logRead{dec: a.NewDecoder(), tools: tools}
+			c.live = &logRead{newDec: a.NewDecoder, tools: tools}
 		}
 		err = c.live.read(path, Span{})
 		c.live.window().fill(chat)

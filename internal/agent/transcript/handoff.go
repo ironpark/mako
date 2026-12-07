@@ -512,6 +512,9 @@ func ReadFullSequential(ctx context.Context, info *protocol.SessionInfo, path st
 			return SequentialSegment{}, ctx.Err()
 		}
 		line, err := agent.ReadRecord(reader, &long)
+		if _, ok := agent.SkippedRecord(err); ok {
+			continue
+		}
 		if err == io.EOF {
 			break
 		}
@@ -627,20 +630,25 @@ func readLogRange(r io.ReadSeeker, a agent.Logs, start, end int64, skipFirst, st
 
 	pos := start
 	if skipFirst {
-		skipped, err := agent.ReadRecord(reader, &long)
+		skipped, err := agent.SkipRecord(reader)
 		if err == io.EOF {
 			return nil, false, pos, false, nil
 		}
 		if err != nil {
 			return nil, false, pos, false, err
 		}
-		pos += int64(len(skipped))
+		pos += skipped
 	}
 
 	calls := map[string]int{}
 	seenUsers := 0
 	for {
 		line, err := agent.ReadRecord(reader, &long)
+		if n, ok := agent.SkippedRecord(err); ok {
+			pos += n
+			truncated = true
+			continue
+		}
 		if err == io.EOF {
 			break
 		}

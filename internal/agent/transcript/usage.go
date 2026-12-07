@@ -41,6 +41,10 @@ func (u *usageScan) read(path string, a agent.Logs) *protocol.Usage {
 	defer func() { agent.GiveBack(reader, long) }()
 	for {
 		line, err := agent.ReadRecord(reader, &long)
+		if n, ok := agent.SkippedRecord(err); ok {
+			u.offset += n
+			continue
+		}
 		if err != nil {
 			break // the writer may be in the middle of a record
 		}
