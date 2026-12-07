@@ -132,9 +132,30 @@ func ContinuesExpr(prev, curr JSToken) bool {
 		return true
 	}
 	if curr.Kind == JSTokPunct {
-		switch curr.Text {
-		case ".", "?.", "+", "-", "*", "/", "%", "**", "&&", "||", "??", "?", ":", "(", "[", "=", "==", "===", "!=", "!==", "<", ">", "<=", ">=", "&", "|", "^", "<<", ">>", ">>>", ",":
+		if IsAssignOp(curr.Text) {
 			return true
+		}
+		switch curr.Text {
+		case ".", "?.", "+", "-", "*", "/", "%", "**", "&&", "||", "??", "?", ":", "(", "[", "==", "===", "!=", "!==", "<", ">", "<=", ">=", "&", "|", "^", "<<", ">>", ">>>", ",":
+			return true
+		}
+	}
+	if curr.Kind == JSTokLiteral && strings.HasPrefix(curr.Text, "`") {
+		switch prev.Kind {
+		case JSTokIdent:
+			switch prev.Text {
+			case "return", "throw", "break", "continue", "yield":
+			default:
+				return true
+			}
+		case JSTokPunct:
+			if prev.Text == ")" || prev.Text == "]" {
+				return true
+			}
+		case JSTokLiteral:
+			if strings.HasSuffix(prev.Text, "`") {
+				return true
+			}
 		}
 	}
 	if curr.Kind == JSTokIdent && (curr.Text == "in" || curr.Text == "instanceof") {
@@ -914,11 +935,12 @@ func isUnicodeIdentStart(s string) bool {
 // --- Structural brace classification ---
 
 type classifyFrame struct {
-	openTok      string    // "(", "[", "{", "${"
-	braceKind    BraceKind // valid when openTok is "{" or "${"
-	blockHead    bool      // for "(": if/for/while/with/switch/catch
-	afterColon   bool      // inside BraceObject: true after `:` until `,`
-	afterFieldOp bool      // inside BraceClass: true after `=` or `:` until `;` or newline-member
+	openTok        string    // "(", "[", "{", "${"
+	braceKind      BraceKind // valid when openTok is "{" or "${"
+	blockHead      bool      // for "(": if/for/while/with/switch/catch
+	afterColon     bool      // inside BraceObject: true after `:`, `=`, or `...` until `,`
+	inFieldInit    bool      // inside BraceClass: true after `=` until `;` or ASI newline
+	afterTypeColon bool      // inside BraceClass: true after `:` (when !inFieldInit) until `=`, `;`, ASI newline, or method/static body `}`
 }
 
 // ClassifyBraces classifies every `{` and `${` token in toks (parsed as a
@@ -960,18 +982,29 @@ func classifyBracesMode(toks []JSToken, exprContext bool) []BraceKind {
 		if len(stack) > 0 {
 			top := &stack[len(stack)-1]
 			if top.openTok == "{" && top.braceKind == BraceObject {
-				if t.Kind == JSTokPunct && t.Text == ":" {
+				if t.Kind == JSTokPunct && (t.Text == ":" || t.Text == "=" || t.Text == "...") {
 					top.afterColon = true
 				} else if t.Kind == JSTokPunct && t.Text == "," {
 					top.afterColon = false
 				}
 			} else if top.openTok == "{" && top.braceKind == BraceClass {
-				if t.Kind == JSTokPunct && (t.Text == "=" || t.Text == ":") {
-					top.afterFieldOp = true
-				} else if t.Kind == JSTokPunct && t.Text == ";" {
-					top.afterFieldOp = false
-				} else if t.NewlineBefore && top.afterFieldOp && i > 0 && !ContinuesExpr(toks[i-1], t) {
-					top.afterFieldOp = false
+				if t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !ContinuesExpr(toks[i-1], t) {
+					top.inFieldInit = false
+					top.afterTypeColon = false
+				}
+				if t.Kind == JSTokPunct {
+					switch t.Text {
+					case "=":
+						top.inFieldInit = true
+						top.afterTypeColon = false
+					case ":":
+						if !top.inFieldInit {
+							top.afterTypeColon = true
+						}
+					case ";":
+						top.inFieldInit = false
+						top.afterTypeColon = false
+					}
 				}
 			}
 		}
@@ -1044,11 +1077,11 @@ func classifyBracesMode(toks []JSToken, exprContext bool) []BraceKind {
 		}
 
 		// Pre-claim object/class methods, getters, setters, constructors:
-		// directly inside BraceObject (!afterColon) or BraceClass (!afterFieldOp).
+		// directly inside BraceObject (!afterColon) or BraceClass (!inFieldInit && !afterTypeColon).
 		if t.Kind == JSTokPunct && t.Text == "(" && len(stack) > 0 {
 			top := stack[len(stack)-1]
 			inObjMethod := top.openTok == "{" && top.braceKind == BraceObject && !top.afterColon
-			inClassMethod := top.openTok == "{" && top.braceKind == BraceClass && !top.afterFieldOp
+			inClassMethod := top.openTok == "{" && top.braceKind == BraceClass && !top.inFieldInit && !top.afterTypeColon
 			if (inObjMethod || inClassMethod) && isMemberMethodParen(toks, i) {
 				if closeParen := matchBalancedDelim(toks, i, "(", ")"); closeParen >= 0 {
 					bodyIdx := closeParen + 1
@@ -1113,9 +1146,13 @@ func classifyBracesMode(toks []JSToken, exprContext bool) []BraceKind {
 						lastClosedBlockHead = top.blockHead
 					} else if t.Text == "}" && top.openTok == "{" {
 						lastClosedStmtBlock = top.braceKind == BraceBlock || top.braceKind == BraceFunction || top.braceKind == BraceClass
-						// After closing a method body in a class, reset field state.
-						if len(stack) > 0 && stack[len(stack)-1].openTok == "{" && stack[len(stack)-1].braceKind == BraceClass {
-							stack[len(stack)-1].afterFieldOp = false
+						// After closing a method/static-block body in a class, reset type-colon state.
+						if len(stack) > 0 {
+							enc := &stack[len(stack)-1]
+							if enc.openTok == "{" && enc.braceKind == BraceClass && !enc.inFieldInit &&
+								(top.braceKind == BraceFunction || top.braceKind == BraceBlock) {
+								enc.afterTypeColon = false
+							}
 						}
 					}
 				}
@@ -1956,10 +1993,12 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 	}
 
 	type exprFrame struct {
-		openTok     string
-		braceKind   BraceKind
-		afterColon  bool
-		pushedScope bool
+		openTok        string
+		braceKind      BraceKind
+		afterColon     bool
+		inFieldInit    bool
+		afterTypeColon bool
+		pushedScope    bool
 	}
 
 	var stack []exprFrame
@@ -2103,10 +2142,29 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 		if len(stack) > 0 {
 			top := &stack[len(stack)-1]
 			if top.openTok == "{" && top.braceKind == BraceObject {
-				if t.Kind == JSTokPunct && t.Text == ":" {
+				if t.Kind == JSTokPunct && (t.Text == ":" || t.Text == "=" || t.Text == "...") {
 					top.afterColon = true
 				} else if t.Kind == JSTokPunct && t.Text == "," {
 					top.afterColon = false
+				}
+			} else if top.openTok == "{" && top.braceKind == BraceClass {
+				if t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !ContinuesExpr(toks[i-1], t) {
+					top.inFieldInit = false
+					top.afterTypeColon = false
+				}
+				if t.Kind == JSTokPunct {
+					switch t.Text {
+					case "=":
+						top.inFieldInit = true
+						top.afterTypeColon = false
+					case ":":
+						if !top.inFieldInit {
+							top.afterTypeColon = true
+						}
+					case ";":
+						top.inFieldInit = false
+						top.afterTypeColon = false
+					}
 				}
 			}
 		}
@@ -2131,8 +2189,8 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 						i+2 < len(toks) && (toks[i+1].Kind == JSTokIdent || toks[i+1].Kind == JSTokLiteral || toks[i+1].Text == "*" || toks[i+1].Text == "[") {
 						isObjKey = true
 					}
-				} else if top.openTok == "{" && top.braceKind == BraceClass {
-					if i+1 < len(toks) && toks[i+1].Kind == JSTokPunct && toks[i+1].Text == "(" {
+				} else if top.openTok == "{" && top.braceKind == BraceClass && !top.inFieldInit && !top.afterTypeColon {
+					if i+1 < len(toks) && toks[i+1].Kind == JSTokPunct && (toks[i+1].Text == "(" || toks[i+1].Text == "=" || toks[i+1].Text == ":" || toks[i+1].Text == ";" || toks[i+1].Text == "?") {
 						isObjKey = true
 					}
 				}
@@ -2193,6 +2251,13 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 						stack = stack[:len(stack)-1]
 						if top.pushedScope && len(scopes) > 0 {
 							scopes = scopes[:len(scopes)-1]
+						}
+						if t.Text == "}" && top.openTok == "{" && len(stack) > 0 {
+							enc := &stack[len(stack)-1]
+							if enc.openTok == "{" && enc.braceKind == BraceClass && !enc.inFieldInit &&
+								(top.braceKind == BraceFunction || top.braceKind == BraceBlock) {
+								enc.afterTypeColon = false
+							}
 						}
 					}
 				}

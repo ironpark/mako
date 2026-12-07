@@ -334,6 +334,32 @@ args:
 				"{{globalThis.a}}|{{b}}|{{c}}|{{d}}\n",
 			wantOut: "20|40|z|50",
 		},
+		{
+			name:     "ASI-separated class methods x and globalThis after field initializer migrate cleanly",
+			callArgs: "",
+			v1: "```js run\n" +
+				"class C {\n" +
+				"  a = 1\n" +
+				"  x() { return 2; }\n" +
+				"  globalThis() { return 3; }\n" +
+				"}\n" +
+				"globalThis.x = 10;\n" +
+				"```\n" +
+				"{{new C().x()}}|{{new C().globalThis()}}|{{globalThis.x}}\n",
+			wantOut: "2|3|10",
+		},
+		{
+			name:     "ternary assignment consequent with prefix increment across newline promotes to let",
+			callArgs: "",
+			v1: "```js run\n" +
+				"globalThis.x = 1;\n" +
+				"let a = 0;\n" +
+				"const t = true ? a = ++\n" +
+				"  x : 0;\n" +
+				"```\n" +
+				"{{globalThis.x}}|{{a}}|{{t}}\n",
+			wantOut: "2|2|2",
+		},
 	}
 
 	for _, tc := range migratedCases {
@@ -475,6 +501,46 @@ args:
 			name:     "arrow expression inside ternary consequent before globalThis assignment avoids TDZ",
 			v1:       "```js run\nconst fn = true ? () => x : null;\nglobalThis.x = 7;\n```\n{{fn()}}\n",
 			mustKeep: `globalThis.x = 7;`,
+		},
+		{
+			name:     "object spread call before ternary arrow calling globalThis disqualifies migration",
+			v1:       "```js run\nconst f = () => ({});\nglobalThis.x = 1;\nconst o = { ...false ? f() : () => { globalThis() } };\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "class field call after object literal before ternary arrow calling globalThis disqualifies migration",
+			v1:       "```js run\nconst f = () => ({});\nglobalThis.x = 1;\nclass C { static a = !{ b: 1 } ? f() : () => { globalThis() }; }\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "class field call after object literal before ternary arrow referencing x before assignment",
+			v1:       "```js run\nconst f = () => (() => 0);\nclass C { static a = !{ b: 1 } ? f() : () => { return x(); }; }\nglobalThis.x = () => 1;\n```\n{{C.a()}}\n",
+			mustKeep: `globalThis.x = () => 1;`,
+		},
+		{
+			name:     "object spread in RHS with ternary arrow self-referencing x",
+			v1:       "```js run\nconst f = () => ({});\nglobalThis.x = { ...false ? f() : () => { return x(); } };\n```\n{{typeof globalThis.x}}\n",
+			mustKeep: `globalThis.x = {`,
+		},
+		{
+			name:     "ternary assignment consequent with prefix increment on globalThis across newline",
+			v1:       "```js run\nglobalThis.x = 1;\nlet a = 0;\nconst t = false ? a = ++\n  globalThis : 0;\n```\n{{globalThis.x}}|{{t}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "class field multiline compound assignment += typeof x before assignment avoids TDZ",
+			v1:       "```js run\nlet s = \"\";\nclass C {\n  static a = s\n    += typeof x < \"z\"\n}\nglobalThis.x = 1;\n```\n{{C.a}}|{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "RHS multiline compound assignment += typeof x avoids self-TDZ",
+			v1:       "```js run\nlet s = \"\";\nglobalThis.x = s\n  += typeof x;\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = s`,
+		},
+		{
+			name:     "class field multiline logical assignment &&= globalThis() disqualifies migration",
+			v1:       "```js run\nlet f = false;\nclass C {\n  static a = f\n    &&= globalThis()\n}\nglobalThis.x = 1;\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
 		},
 	}
 

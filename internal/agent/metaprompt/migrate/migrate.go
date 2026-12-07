@@ -1633,12 +1633,19 @@ func hasUnmatchedTernaryBefore(toks []spec.JSToken, pos int) bool {
 			}
 		case "?":
 			if depth == 0 {
+				// Skip TypeScript optional modifier `prop? = 1` / `param? ,` / `prop?;`
+				if k+1 < pos && toks[k+1].Kind == spec.JSTokPunct {
+					switch toks[k+1].Text {
+					case "=", ";", ",", ")":
+						continue
+					}
+				}
 				if ternaryDepth == 0 {
 					return true
 				}
 				ternaryDepth--
 			}
-		case ";", ",", "=":
+		case ";", ",":
 			if depth == 0 {
 				return false
 			}
@@ -1882,16 +1889,22 @@ func (s *jsContainerStack) isMethodName(toks []spec.JSToken, i int) bool {
 	return false
 }
 
-func (s *jsContainerStack) step(toks []spec.JSToken, braces []spec.BraceKind, i int) {
-	t := toks[i]
-	if len(s.frames) > 0 {
-		top := &s.frames[len(s.frames)-1]
-		if top.openTok == "{" && top.braceKind == spec.BraceClass &&
-			t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !spec.ContinuesExpr(toks[i-1], t) {
-			top.inFieldInit = false
-			top.afterTypeColon = false
-		}
+func (s *jsContainerStack) beforeToken(toks []spec.JSToken, i int) {
+	if len(s.frames) == 0 {
+		return
 	}
+	t := toks[i]
+	top := &s.frames[len(s.frames)-1]
+	if top.openTok == "{" && top.braceKind == spec.BraceClass &&
+		t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !spec.ContinuesExpr(toks[i-1], t) {
+		top.inFieldInit = false
+		top.afterTypeColon = false
+	}
+}
+
+func (s *jsContainerStack) step(toks []spec.JSToken, braces []spec.BraceKind, i int) {
+	s.beforeToken(toks, i)
+	t := toks[i]
 
 	s.lastParenWasControl = false
 	if t.Kind != spec.JSTokPunct {
@@ -2020,6 +2033,7 @@ func hasDisqualifyingGlobalThisUse(regions []codeRegion) bool {
 		exprRoot := r.kind == regionExpr
 		var stack jsContainerStack
 		for i, t := range toks {
+			stack.beforeToken(toks, i)
 			if t.Kind == spec.JSTokIdent && t.Text == "globalThis" && !isMemberProp(toks, i) {
 				if !stack.isObjectKeyOrLabelColon(toks, i, exprRoot) &&
 					!stack.isMethodName(toks, i) &&
@@ -2141,6 +2155,7 @@ func analyzeGlobalThis(regions []codeRegion, forbidden map[string]bool) map[stri
 			exprRoot := r.kind == regionExpr
 			var stack jsContainerStack
 			for i, t := range toks {
+				stack.beforeToken(toks, i)
 				if t.Kind == spec.JSTokIdent {
 					cand := candidates[t.Text]
 					if cand != nil && !cand.disqualified && !isMemberProp(toks, i) &&
@@ -2177,8 +2192,26 @@ func isStatementStart(toks []spec.JSToken, i int, lastParenWasControl bool) bool
 				return false
 			}
 			return toks[i].NewlineBefore
-		case "]", "++", "--":
+		case "]":
 			return toks[i].NewlineBefore
+		case "++", "--":
+			if !toks[i].NewlineBefore {
+				return false
+			}
+			// Only postfix `expr++` / `expr--` can end a statement via ASI; prefix
+			// `a = ++\nx` continues into its operand `x`.
+			if i < 2 || toks[i-1].NewlineBefore {
+				return false
+			}
+			prev2 := toks[i-2]
+			switch prev2.Kind {
+			case spec.JSTokIdent:
+				return !nonStmtStartKeywords[prev2.Text]
+			case spec.JSTokPunct:
+				return prev2.Text == ")" || prev2.Text == "]"
+			default:
+				return false
+			}
 		default:
 			return false
 		}
@@ -2201,6 +2234,7 @@ func isStatementStart(toks []spec.JSToken, i int, lastParenWasControl bool) bool
 func assignRHSClean(toks []spec.JSToken, braces []spec.BraceKind, eqIdx int, id string) bool {
 	var stack jsContainerStack
 	for k := eqIdx + 1; k < len(toks); k++ {
+		stack.beforeToken(toks, k)
 		t := toks[k]
 		if stack.depth() == 0 {
 			if t.Kind == spec.JSTokPunct && t.Text == ";" {
