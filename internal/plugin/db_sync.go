@@ -511,6 +511,7 @@ func (m *Manager) invalidateSyncDigest(notify bool) {
 	m.syncDigestGen++
 	m.syncDigestValid = false
 	m.syncDigest = nil
+	clear(m.syncPeers)
 	m.syncDigestMu.Unlock()
 	if notify && m.cfg.SyncChanged != nil {
 		m.cfg.SyncChanged()
@@ -690,7 +691,8 @@ func (m *Manager) SyncWithPeer(peer string, ask SyncAsk) (bool, error) {
 		delete(m.syncPeers, peer)
 		m.syncDigestMu.Unlock()
 	}
-	reply, err := ask(m.SyncSummary())
+	localSummary := m.SyncSummary()
+	reply, err := ask(localSummary)
 	if err != nil {
 		forget()
 		return false, err
@@ -698,7 +700,7 @@ func (m *Manager) SyncWithPeer(peer string, ask SyncAsk) (bool, error) {
 	changed := m.MergeSyncBundle(reply)
 	pushed, remoteAfter, err := m.PushSync(reply, ask)
 	changed = changed || pushed
-	if err != nil || changed || !bytes.Equal(reply.GetDigest(), remoteAfter) {
+	if err != nil || changed || !bytes.Equal(reply.GetDigest(), remoteAfter) || m.expectsPeerPushBack(localSummary, reply) {
 		forget()
 		return changed, err
 	}
@@ -710,6 +712,31 @@ func (m *Manager) SyncWithPeer(peer string, ask SyncAsk) (bool, error) {
 	}
 	m.syncPeers[peer] = syncPeerMemo{local: local, remote: slices.Clone(remoteAfter), at: time.Now()}
 	return false, nil
+}
+
+// expectsPeerPushBack reports whether remoteSummary advertises a bucket for a
+// locally db:sync-granted plugin whose digest differs from localSummary, in
+// which case convergence depends on the peer's pushBack rather than being an
+// un-convergeable digest mismatch.
+func (m *Manager) expectsPeerPushBack(localSummary, remoteSummary *protocol.PluginSyncBundle) bool {
+	if !isSyncSummary(remoteSummary) {
+		return false
+	}
+	type bucketID struct{ plugin, scope string }
+	ours := make(map[bucketID][]byte, len(localSummary.GetBuckets()))
+	for _, b := range localSummary.GetBuckets() {
+		ours[bucketID{b.GetPluginId(), b.GetScope()}] = b.GetDigest()
+	}
+	for _, b := range remoteSummary.GetBuckets() {
+		p, ok := m.plugin(b.GetPluginId())
+		if !ok || !p.hasGrant(hostapi.PermDbSync) {
+			continue
+		}
+		if d, ok := ours[bucketID{b.GetPluginId(), b.GetScope()}]; !ok || !bytes.Equal(d, b.GetDigest()) {
+			return true
+		}
+	}
+	return false
 }
 
 // PushSync sends the pages of every bucket remote's summary differs on, and

@@ -43,6 +43,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 			return nil, err
 		}
 		m.cfg.Log.Info("plugin's permissions granted", "plugin", p.id, "permissions", perms)
+		m.invalidateSyncDigest(true)
 		p.status(func() {})
 		if !p.post(func() {
 			if p.permSeq.Load() == seq {
@@ -72,6 +73,7 @@ func (m *Manager) Act(ctx context.Context, a *protocol.PluginAction) (*protocol.
 			m.cfg.Layout.Forget(p.id)
 		}
 		m.cfg.Log.Info("plugin's permissions refused", "plugin", p.id)
+		m.invalidateSyncDigest(true)
 		p.signalRecheck()
 		p.status(func() {})
 	case protocol.PluginDisable, protocol.PluginEnable:
