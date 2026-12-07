@@ -24,8 +24,8 @@ const (
 	routineForgeTimeout  = 20 * time.Second // one routine's poll of its forge
 )
 
-// routineRunner is the daemon's side of its routines. Its lock serializes
-// what the daemon reads and writes of them: routines.json and
+// routineRunner is the daemon's side of its routines. Its file lock
+// serializes what the daemon reads and writes of them: routines.json and
 // routines-history.json, which the front-ends change through it
 // (routines_requests.go), and the scheduler and the runs it starts append
 // to, and routines-state.json, where the scheduler keeps its place. The scheduler's cron ticks and its polls of the forges run apart,
@@ -33,7 +33,13 @@ const (
 // runs the scheduler starts and its poll, which the daemon's shutdown
 // waits for.
 type routineRunner struct {
-	mu sync.Mutex
+	// fileMu serializes the reads and writes of routines.json and
+	// routines-history.json. mu guards the runner's memory alone, and is
+	// never held over a disk write: the trigger states are written off it
+	// (flushRoutineState). Lock order: fileMu -> stateWriteMu -> mu.
+	fileMu       sync.Mutex
+	stateWriteMu sync.Mutex
+	mu           sync.Mutex
 
 	runs    sync.WaitGroup
 	polling atomic.Bool // a poll of the forges is under way
@@ -47,6 +53,9 @@ type routineRunner struct {
 	// state is the routines' trigger states, by routine ID, as
 	// routines-state.json keeps them; nil until first read. Guarded by mu.
 	state map[string]routines.TriggerState
+	// statePending is a copy of state to write to routines-state.json, the
+	// latest change's, nil once written. Guarded by mu.
+	statePending map[string]routines.TriggerState
 	// starting counts, by routine ID, the runs whose sessions are being
 	// started, which active does not name yet. Guarded by mu.
 	starting map[string]int
@@ -79,18 +88,19 @@ func (rr *routineRunner) start(fn func()) { rr.runs.Go(fn) }
 
 // loadRoutines reads the routines.
 func (d *Daemon) loadRoutines() ([]routines.Routine, error) {
-	d.routines.mu.Lock()
-	defer d.routines.mu.Unlock()
+	d.routines.fileMu.Lock()
+	defer d.routines.fileMu.Unlock()
 	return routines.Load(d.dir)
 }
 
 // updateRoutines changes the routines as change says, and saves them, the
-// whole read, change and write under the runner's lock. A routines.json
-// that cannot be read is left as it is. If afterSave is non-nil, it runs
-// under the same lock once Save succeeds.
+// whole read, change and write under the runner's file lock. A
+// routines.json that cannot be read is left as it is. If afterSave is
+// non-nil, it runs under the runner's lock as well once Save succeeds.
 func (d *Daemon) updateRoutines(change func([]routines.Routine) ([]routines.Routine, error), afterSave ...func()) ([]routines.Routine, error) {
-	d.routines.mu.Lock()
-	defer d.routines.mu.Unlock()
+	rr := &d.routines
+	rr.fileMu.Lock()
+	defer rr.fileMu.Unlock()
 	list, err := routines.Load(d.dir)
 	if err != nil {
 		return nil, err
@@ -102,24 +112,29 @@ func (d *Daemon) updateRoutines(change func([]routines.Routine) ([]routines.Rout
 	if err := routines.Save(d.dir, next); err != nil {
 		return nil, err
 	}
+	rr.mu.Lock()
 	for _, fn := range afterSave {
 		if fn != nil {
 			fn()
 		}
 	}
+	rr.mu.Unlock()
+	d.flushRoutineState()
 	return routines.Load(d.dir)
 }
 
 // loadRoutinesAndPruneState loads routines.json and removes trigger state
-// for deleted routines in a single lock acquisition so a routine added
+// for deleted routines under the file lock, so a routine added
 // concurrently never has its state dropped.
 func (d *Daemon) loadRoutinesAndPruneState() ([]routines.Routine, error) {
-	d.routines.mu.Lock()
-	defer d.routines.mu.Unlock()
+	rr := &d.routines
+	rr.fileMu.Lock()
+	defer rr.fileMu.Unlock()
 	list, err := routines.Load(d.dir)
 	if err != nil {
 		return nil, err
 	}
+	rr.mu.Lock()
 	st := d.routineStateLocked()
 	changed := false
 	for id := range st {
@@ -131,14 +146,16 @@ func (d *Daemon) loadRoutinesAndPruneState() ([]routines.Routine, error) {
 	if changed {
 		d.saveRoutineStateLocked()
 	}
+	rr.mu.Unlock()
+	d.flushRoutineState()
 	return list, nil
 }
 
 // recordRoutineRun appends rec to the routines' history.
 func (d *Daemon) recordRoutineRun(rec routines.RunRecord) {
-	d.routines.mu.Lock()
+	d.routines.fileMu.Lock()
 	err := routines.AppendHistory(d.dir, rec)
-	d.routines.mu.Unlock()
+	d.routines.fileMu.Unlock()
 	if err != nil {
 		d.log.Warn("routines: run not recorded", "routine", rec.RoutineName, "err", err)
 	}
@@ -150,8 +167,8 @@ func (d *Daemon) recordRoutineRun(rec routines.RunRecord) {
 // otherwise crowd the runs out of the history.
 func (d *Daemon) recordRoutineSkip(r routines.Routine, trigger, why string) {
 	d.log.Info("routines: trigger skipped", "routine", r.Name, "trigger", trigger, "why", why)
-	d.routines.mu.Lock()
-	defer d.routines.mu.Unlock()
+	d.routines.fileMu.Lock()
+	defer d.routines.fileMu.Unlock()
 	hist, err := routines.LoadHistory(d.dir)
 	if err != nil {
 		d.log.Warn("routines: run not recorded", "routine", r.Name, "err", err)
@@ -169,8 +186,8 @@ func (d *Daemon) recordRoutineSkip(r routines.Routine, trigger, why string) {
 
 // routineRuns reads the routines' history, newest first.
 func (d *Daemon) routineRuns() ([]routines.RunRecord, error) {
-	d.routines.mu.Lock()
-	defer d.routines.mu.Unlock()
+	d.routines.fileMu.Lock()
+	defer d.routines.fileMu.Unlock()
 	return routines.LoadHistory(d.dir)
 }
 
@@ -308,6 +325,10 @@ func (d *Daemon) tickForgeRoutines(ctx context.Context, list []routines.Routine)
 			cur   = r
 			valid = true
 		)
+		// The file lock keeps a change to the routine, and the reset of its
+		// state that follows it, from falling between the check and the
+		// state's change.
+		d.routines.fileMu.Lock()
 		d.changeRoutineState(func(st map[string]routines.TriggerState) bool {
 			if _, statErr := os.Stat(routines.FilePath(d.dir)); statErr == nil {
 				latest, err := routines.Load(d.dir)
@@ -331,6 +352,7 @@ func (d *Daemon) tickForgeRoutines(ctx context.Context, list []routines.Routine)
 			st[cur.ID] = s
 			return true
 		})
+		d.routines.fileMu.Unlock()
 		if !valid {
 			continue
 		}
@@ -436,14 +458,20 @@ func (d *Daemon) startRoutine(ctx context.Context, r routines.Routine, trigger, 
 // once the session starts, or releases the slot on failure.
 func (d *Daemon) claimRoutineRun(r routines.Routine, forgeEvent, checkCooldown bool, now time.Time) (onDone func(sessionID string, startedAt time.Time), why string) {
 	rr := &d.routines
+	// The history is read first, under the file lock alone: the lock
+	// order puts that before mu.
+	rr.fileMu.Lock()
+	hist, _ := routines.LoadHistory(d.dir) // unreadable, it counts none
+	rr.fileMu.Unlock()
 	rr.mu.Lock()
+	defer d.flushRoutineState() // deferred first, so it runs once mu is released
 	defer rr.mu.Unlock()
 	st := d.routineStateLocked()
 	s := st[r.ID]
 	if cd := r.CooldownPeriod(); forgeEvent && checkCooldown && cd > 0 && s.LastForgeRun > 0 && now.Sub(time.Unix(s.LastForgeRun, 0)) < cd {
 		return nil, fmt.Sprintf("in its cooldown of %s after its last Forge-triggered run", cd)
 	}
-	if n, limit := d.routineAtWorkLocked(r.ID, now), r.ConcurrencyCap(); n >= limit {
+	if n, limit := d.routineAtWorkLocked(r.ID, now, hist), r.ConcurrencyCap(); n >= limit {
 		return nil, fmt.Sprintf("%d of its sessions are at work already, its limit", n)
 	}
 	if forgeEvent {
@@ -513,11 +541,11 @@ func (d *Daemon) reserveManualRoutineStart(id string) func(sessionID string, sta
 }
 
 // routineAtWorkLocked counts the sessions of routine id at work: those
-// being started, those tracked in memory, and those in history (for
-// sessions started before a daemon restart) that are still at work, ask
-// the user something, or are too new for their status to say. The caller
-// holds the runner's lock.
-func (d *Daemon) routineAtWorkLocked(id string, now time.Time) int {
+// being started, those tracked in memory, and those in hist, the history
+// (for sessions started before a daemon restart), that are still at work,
+// ask the user something, or are too new for their status to say. The
+// caller holds the runner's lock.
+func (d *Daemon) routineAtWorkLocked(id string, now time.Time, hist []routines.RunRecord) int {
 	n := d.routines.starting[id]
 	seen := map[string]bool{}
 	isAtWork := func(sessionID string, startedAt time.Time) (running, atWork bool) {
@@ -547,10 +575,6 @@ func (d *Daemon) routineAtWorkLocked(id string, now time.Time) int {
 		if len(active) == 0 {
 			delete(d.routines.active, id)
 		}
-	}
-	hist, err := routines.LoadHistory(d.dir)
-	if err != nil {
-		return n
 	}
 	for _, rec := range hist {
 		if rec.RoutineID != id || rec.Status != routineStarted || rec.SessionID == "" || seen[rec.SessionID] {
@@ -615,10 +639,11 @@ func newFailedRuns(st *routines.TriggerState, items []*protocol.ForgeItem) []*pr
 // read is started afresh, which runs nothing until the polls after next.
 func (d *Daemon) changeRoutineState(change func(map[string]routines.TriggerState) bool) {
 	d.routines.mu.Lock()
-	defer d.routines.mu.Unlock()
 	if change(d.routineStateLocked()) {
 		d.saveRoutineStateLocked()
 	}
+	d.routines.mu.Unlock()
+	d.flushRoutineState()
 }
 
 // routineStateLocked is the routines' trigger states; the caller holds
@@ -636,17 +661,47 @@ func (d *Daemon) routineStateLocked() map[string]routines.TriggerState {
 	return rr.state
 }
 
-// saveRoutineStateLocked writes the routines' trigger states; the caller
-// holds the runner's lock.
+// saveRoutineStateLocked has the routines' trigger states written as they
+// are now: it keeps a copy of them that flushRoutineState writes once the
+// caller, who holds the runner's lock, has released it.
 func (d *Daemon) saveRoutineStateLocked() {
-	if err := routines.SaveState(d.dir, d.routineStateLocked()); err != nil {
+	st := d.routineStateLocked()
+	snap := make(map[string]routines.TriggerState, len(st))
+	for id, s := range st {
+		s.FailedRuns.IDs = slices.Clone(s.FailedRuns.IDs)
+		snap[id] = s
+	}
+	d.routines.statePending = snap
+}
+
+// flushRoutineState writes the latest trigger states saveRoutineStateLocked
+// kept, if not yet written. Writes are one at a time, each of the latest
+// copy, so an older one never replaces a newer one. The caller must not
+// hold the runner's lock.
+func (d *Daemon) flushRoutineState() {
+	rr := &d.routines
+	rr.stateWriteMu.Lock()
+	defer rr.stateWriteMu.Unlock()
+	rr.mu.Lock()
+	snap := rr.statePending
+	rr.statePending = nil
+	rr.mu.Unlock()
+	if snap == nil {
+		return
+	}
+	if err := routines.SaveState(d.dir, snap); err != nil {
 		d.log.Warn("routines: trigger state not saved", "err", err)
+		rr.mu.Lock()
+		if rr.statePending == nil { // nothing newer to write instead: retry it next time
+			rr.statePending = snap
+		}
+		rr.mu.Unlock()
 	}
 }
 
 // resetRoutineStateLocked clears routine id's Forge cursors immediately so
 // disabling and re-enabling before the next poll starts fresh. Caller holds
-// the runner's lock.
+// the runner's lock, and flushes the state once it has released it.
 func (d *Daemon) resetRoutineStateLocked(id string) {
 	st := d.routineStateLocked()
 	s, ok := st[id]
@@ -658,7 +713,8 @@ func (d *Daemon) resetRoutineStateLocked(id string) {
 }
 
 // deleteRoutineStateLocked removes routine id's persisted trigger state and
-// in-memory active session tracking. Caller holds the runner's lock.
+// in-memory active session tracking. Caller holds the runner's lock, and
+// flushes the state once it has released it.
 func (d *Daemon) deleteRoutineStateLocked(id string) {
 	delete(d.routines.active, id)
 	st := d.routineStateLocked()

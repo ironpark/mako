@@ -20,6 +20,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
+	"github.com/ironpark/mako/internal/agent/procscope"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
 
@@ -231,9 +232,39 @@ func (t *codexAppServerTransport) cleanupFiles() {
 
 func configureCodexServerCmd(*exec.Cmd) {}
 
+// codexServerJobs are the kill-on-close jobs of the app-servers the daemon
+// runs itself, by their commands, from their start to their stop.
+var codexServerJobs sync.Map // *exec.Cmd -> *procscope.Job
+
+// startedCodexServerCmd puts the app-server cmd just started in a
+// kill-on-close job, which stopCodexServerCmd closes: the tools it runs
+// end with it, and with the daemon should the daemon end first. It is put
+// in its job as it starts, before it runs a tool. Should the system not
+// nest it in a job (the daemon's own), it runs without one.
+func startedCodexServerCmd(cmd *exec.Cmd) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	job, err := procscope.NewJob()
+	if err != nil {
+		return
+	}
+	// cmd.Process holds the process's handle open, so its PID still names
+	// it.
+	if err := job.AssignPID(cmd.Process.Pid); err != nil {
+		_ = job.Close()
+		return
+	}
+	codexServerJobs.Store(cmd, job)
+}
+
 func stopCodexServerCmd(cmd *exec.Cmd, exited <-chan struct{}) {
 	if cmd == nil || cmd.Process == nil {
 		return
+	}
+	// Closing its job ends the server and every process in the job.
+	if job, ok := codexServerJobs.LoadAndDelete(cmd); ok {
+		_ = job.(*procscope.Job).Close()
 	}
 	_ = cmd.Process.Kill()
 	if exited == nil {

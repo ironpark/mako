@@ -168,6 +168,10 @@ func configureCodexServerCmd(cmd *exec.Cmd) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 }
 
+// startedCodexServerCmd has nothing to do: the server leads a process
+// group of its own, which stopCodexServerCmd signals whole.
+func startedCodexServerCmd(*exec.Cmd) {}
+
 func stopCodexServerCmd(cmd *exec.Cmd, exited <-chan struct{}) {
 	if cmd == nil || cmd.Process == nil {
 		return
