@@ -239,3 +239,132 @@ func TestALinkIsNotFollowed(t *testing.T) {
 		t.Error("a hunk was discarded through a link")
 	}
 }
+
+func TestStatusAndDiffRejectCraftedGitPointers(t *testing.T) {
+	victim := repo(t, map[string]string{"secret.txt": "TOP_SECRET\n"})
+	victimGit := filepath.Join(victim, ".git")
+
+	cases := map[string]func(t *testing.T) string{
+		"gitfile-to-victim": func(t *testing.T) string {
+			dir := t.TempDir()
+			write(t, dir, ".git", "gitdir: "+victimGit+"\n")
+			write(t, dir, "secret.txt", "modified\n")
+			return dir
+		},
+		"symlink-to-victim": func(t *testing.T) string {
+			dir := t.TempDir()
+			if err := os.Symlink(victimGit, filepath.Join(dir, ".git")); err != nil {
+				t.Skip(err)
+			}
+			write(t, dir, "secret.txt", "modified\n")
+			return dir
+		},
+		"dir-with-victim-commondir": func(t *testing.T) string {
+			dir := t.TempDir()
+			write(t, dir, ".git/HEAD", "ref: refs/heads/master\n")
+			write(t, dir, ".git/commondir", victimGit+"\n")
+			write(t, dir, "secret.txt", "modified\n")
+			return dir
+		},
+		"gitfile-with-victim-commondir": func(t *testing.T) string {
+			dir := t.TempDir()
+			write(t, dir, ".git", "gitdir: "+filepath.Join(dir, "fakegit")+"\n")
+			write(t, dir, "fakegit/HEAD", "ref: refs/heads/master\n")
+			write(t, dir, "fakegit/commondir", victimGit+"\n")
+			write(t, dir, "secret.txt", "modified\n")
+			return dir
+		},
+	}
+
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			attacker := setup(t)
+			st, err := Status(t.Context(), attacker)
+			if err != nil {
+				t.Fatalf("Status(%s): unexpected err %v", name, err)
+			}
+			if !st.GetNotRepo() || len(st.GetFiles()) != 0 {
+				t.Fatalf("Status(%s) accepted crafted .git: %+v", name, st)
+			}
+			if d, err := Diff(attacker, "secret.txt", ""); err == nil {
+				t.Fatalf("Diff(%s) accepted crafted .git: %+v", name, d)
+			}
+		})
+	}
+}
+
+func TestDiscardHunkRejectsSymlinksAndWritesAtomically(t *testing.T) {
+	outside := t.TempDir()
+	victimFile := filepath.Join(outside, "victim.txt")
+	if err := os.WriteFile(victimFile, []byte("keep\nchange\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	root := repo(t, map[string]string{"nested/file.txt": "line1\nline2\n"})
+	write(t, root, "nested/file.txt", "line1\nmodified\n")
+	if err := os.Chmod(filepath.Join(root, "nested", "file.txt"), 0o640); err != nil {
+		t.Fatal(err)
+	}
+
+	// Intermediate directory symlink escaping root.
+	if err := os.Symlink(outside, filepath.Join(root, "escape")); err != nil {
+		t.Skip(err)
+	}
+	// Intra-root intermediate directory symlink.
+	if err := os.Symlink("nested", filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	// Target file symlink pointing to a regular file in root.
+	if err := os.Symlink("nested/file.txt", filepath.Join(root, "leaf-link")); err != nil {
+		t.Fatal(err)
+	}
+
+	escapeHunk := []*protocol.DiffLine{
+		{Op: " ", Old: 1, New: 1, Text: "keep"},
+		{Op: "-", Old: 2, Text: "old"},
+		{Op: "+", New: 2, Text: "change"},
+	}
+	if err := DiscardHunk(root, "escape/victim.txt", escapeHunk); err == nil {
+		t.Fatal("DiscardHunk followed intermediate symlink outside root")
+	}
+	if b, err := os.ReadFile(victimFile); err != nil || string(b) != "keep\nchange\n" {
+		t.Fatalf("victim file mutated: %q, %v", b, err)
+	}
+
+	fileHunk := []*protocol.DiffLine{
+		{Op: " ", Old: 1, New: 1, Text: "line1"},
+		{Op: "-", Old: 2, Text: "line2"},
+		{Op: "+", New: 2, Text: "modified"},
+	}
+	if err := DiscardHunk(root, "alias/file.txt", fileHunk); err == nil {
+		t.Fatal("DiscardHunk followed intra-root intermediate symlink")
+	}
+	if err := DiscardHunk(root, "leaf-link", fileHunk); err == nil {
+		t.Fatal("DiscardHunk followed target file symlink")
+	}
+	if err := DiscardHunk(root, ".git/config", fileHunk); err == nil {
+		t.Fatal("DiscardHunk accepted .git path")
+	}
+
+	// Normal nested file discard succeeds, restores content, preserves mode, and leaves no temp file.
+	if err := DiscardHunk(root, "nested/file.txt", fileHunk); err != nil {
+		t.Fatalf("DiscardHunk(nested/file.txt): %v", err)
+	}
+	b, err := os.ReadFile(filepath.Join(root, "nested", "file.txt"))
+	if err != nil || string(b) != "line1\nline2\n" {
+		t.Fatalf("after DiscardHunk: %q, %v", b, err)
+	}
+	info, err := os.Stat(filepath.Join(root, "nested", "file.txt"))
+	if err != nil || info.Mode().Perm() != 0o640 {
+		t.Fatalf("mode after DiscardHunk = %v, err = %v, want 0640", info.Mode().Perm(), err)
+	}
+	entries, err := os.ReadDir(filepath.Join(root, "nested"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".mako-discard-") {
+			t.Errorf("leftover temp file %s", e.Name())
+		}
+	}
+}

@@ -1,7 +1,7 @@
 package gitops
 
 import (
-	"os"
+	"errors"
 	"path/filepath"
 	"sync"
 
@@ -15,8 +15,10 @@ import (
 
 // openRepo opens the repository at dir, as git.PlainOpenWithOptions does
 // with EnableDotGitCommonDir and DetectDotGit set to detectDotGit,
-// but reads its config as configAt does: go-git refuses a config whole
-// for one branch whose upstream is not a branch, as gh pr checkout sets
+// verifying the .git / commondir layout through openTrustedGitDirs so a
+// crafted .git pointer cannot redirect reads to another repository, and
+// reading its config as configAt does: go-git refuses a config whole for
+// one branch whose upstream is not a branch, as gh pr checkout sets
 // (refs/pull/n/head), and every read of the repository with it, where git
 // reads the rest.
 func openRepo(dir string, detectDotGit bool) (*git.Repository, error) {
@@ -27,33 +29,21 @@ func openRepo(dir string, detectDotGit bool) (*git.Repository, error) {
 	if err != nil {
 		return nil, err
 	}
-	gitDir, top := findGitDir(dir)
-	if gitDir == "" {
-		return nil, git.ErrRepositoryNotExists
-	}
-	if !detectDotGit && filepath.Clean(top) != filepath.Clean(dir) {
-		return nil, git.ErrRepositoryNotExists
-	}
-	if _, err := os.Stat(gitDir); err != nil {
-		if os.IsNotExist(err) {
-			return nil, git.ErrRepositoryNotExists
+	tg, err := openTrustedGitDirs(dir, detectDotGit)
+	if err != nil {
+		if errors.Is(err, errIncompleteRepo) {
+			return nil, git.ErrRepositoryIncomplete
 		}
-		return nil, err
+		return nil, git.ErrRepositoryNotExists
 	}
-	dot := osfs.New(gitDir)
+	defer tg.close()
+	dot := osfs.New(tg.gitDir)
 	fs := dot
-	common := commonDir(gitDir)
-	if filepath.Clean(common) != filepath.Clean(gitDir) {
-		if _, err := os.Stat(common); err != nil {
-			if os.IsNotExist(err) {
-				return nil, git.ErrRepositoryIncomplete
-			}
-			return nil, err
-		}
-		fs = dotgit.NewRepositoryFilesystem(dot, osfs.New(common))
+	if filepath.Clean(tg.common) != filepath.Clean(tg.gitDir) {
+		fs = dotgit.NewRepositoryFilesystem(dot, osfs.New(tg.common))
 	}
-	s := &tolerantStorage{Storage: filesystem.NewStorage(fs, cache.NewObjectLRUDefault()), common: common}
-	return git.Open(s, osfs.New(top))
+	s := &tolerantStorage{Storage: filesystem.NewStorage(fs, cache.NewObjectLRUDefault()), common: tg.common}
+	return git.Open(s, osfs.New(tg.top))
 }
 
 // tolerantStorage is a repository's storage whose config is read as

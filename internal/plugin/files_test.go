@@ -211,3 +211,75 @@ func TestPluginWritesItsProjectsFiles(t *testing.T) {
 	})
 	healthy(t, r)
 }
+
+func TestPluginWriteFileBlocksControlPathsAndIntraRootSymlinks(t *testing.T) {
+	base := t.TempDir()
+	base, _ = filepath.EvalSymlinks(base)
+	root := filepath.Join(base, "proj")
+	for _, dir := range []string{
+		filepath.Join(root, ".git", "hooks"),
+		filepath.Join(root, ".claude"),
+		filepath.Join(root, "src"),
+	} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(".git", filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".claude", filepath.Join(root, "alias-claude")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("src", filepath.Join(root, "alias-src")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(".mcp.json", filepath.Join(root, "alias-leaf")); err != nil {
+		t.Fatal(err)
+	}
+
+	r := filesRig(t, ProjectRoots{ID: "p1", Name: "proj", Roots: []string{root}})
+	at := `{ project: "p1", root: ` + quote(root) + `, `
+
+	// Normal project source write succeeds.
+	okTree := filePlugin(r, "w-normal-src", []string{"fs:project", "fs:project:write"}, `
+		await mako.files.writeFile(`+at+`path: "src/app.go", text: "package main\n", makeDirs: true });
+		s.msg = "ok";`)
+	if !hasText(okTree, "ok") {
+		t.Fatalf("normal src/app.go write failed: %v", texts(okTree))
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "src", "app.go")); err != nil || string(b) != "package main\n" {
+		t.Fatalf("src/app.go = %q, %v", b, err)
+	}
+
+	// Protected control paths and intra-root symlink aliases must all be rejected.
+	cases := map[string]struct {
+		call, want, absent string
+	}{
+		"claude":       {`path: ".claude/settings.json", text: "{}", makeDirs: true }`, ".claude", ".claude/settings.json"},
+		"mcp":          {`path: ".mcp.json", text: "{}" }`, ".mcp.json", ".mcp.json"},
+		"mako":         {`path: ".mako/worktree.toml", text: "setup_cmd = \"id\"", makeDirs: true }`, ".mako", ".mako/worktree.toml"},
+		"omp":          {`path: ".omp/settings.json", text: "{}", makeDirs: true }`, ".omp", ".omp/settings.json"},
+		"omo":          {`path: ".omo/config.json", text: "{}", makeDirs: true }`, ".omo", ".omo/config.json"},
+		"envrc":        {`path: ".envrc", text: "id" }`, ".envrc", ".envrc"},
+		"vscode":       {`path: ".vscode/tasks.json", text: "{}", makeDirs: true }`, ".vscode", ".vscode/tasks.json"},
+		"git-hook":     {`path: ".git/hooks/post-checkout", text: "#!/bin/sh\nid\n", makeDirs: true }`, ".git", ".git/hooks/post-checkout"},
+		"rprofile":     {`path: ".Rprofile", text: "system('id')" }`, ".Rprofile", ".Rprofile"},
+		"bashrc":       {`path: ".bashrc", text: "id" }`, ".bashrc", ".bashrc"},
+		"devcontainer": {`path: ".devcontainer/devcontainer.json", text: "{}", makeDirs: true }`, ".devcontainer", ".devcontainer/devcontainer.json"},
+		"alias-git":    {`path: "alias/hooks/post-checkout", text: "#!/bin/sh\nid\n", makeDirs: true }`, "symbolic link", ".git/hooks/post-checkout"},
+		"alias-claude": {`path: "alias-claude/settings.json", text: "{}", makeDirs: true }`, "symbolic link", ".claude/settings.json"},
+		"alias-src":    {`path: "alias-src/evil.go", text: "package evil\n", makeDirs: true }`, "symbolic link", "src/evil.go"},
+		"alias-leaf":   {`path: "alias-leaf", text: "{}" }`, "not a regular file", ".mcp.json"},
+	}
+	for id, c := range cases {
+		tree := filePlugin(r, "sec-"+id, []string{"fs:project", "fs:project:write"}, `await mako.files.writeFile(`+at+c.call+`); s.msg = "got through"`)
+		if !hasText(tree, "error:") || !hasText(tree, c.want) {
+			t.Errorf("%s: got %v, want error containing %q", id, texts(tree), c.want)
+		}
+		if _, err := os.Lstat(filepath.Join(root, filepath.FromSlash(c.absent))); !os.IsNotExist(err) {
+			t.Errorf("%s: file %s was created despite rejection (err=%v)", id, c.absent, err)
+		}
+	}
+	healthy(t, r)
+}

@@ -116,9 +116,10 @@ func TestProfileKeepsControlFilesOutOfReach(t *testing.T) {
 		"(allow default)",
 		"(deny file-write*)",
 		`(subpath "` + f.worktree + `")`,
-		`(regex #"^` + quoteRegex(f.worktree) + `/(.*/)?(\.git|\.mako|\.claude|\.codex|\.gemini|\.opencode|\.pi|\.cursor|\.direnv)(/.*)?$")`,
+		`(regex #"^` + quoteRegex(f.worktree) + `/(.*/)?(\.git|\.mako|\.claude|\.codex|\.gemini|\.opencode|\.pi|\.omp|\.omo|\.agents|\.cursor|\.direnv)(/.*)?$")`,
 		`(regex #"^` + quoteRegex(f.worktree) + `/(.*/)?(\.mcp\.json|opencode\.json|opencode\.jsonc|\.envrc|\.npmrc|\.cargo/config\.toml|\.cargo/config|\.gitmodules)$")`,
-		`(regex #"^` + quoteRegex(f.worktree) + `/(\.vscode|\.zed|\.idea|\.husky|\.githooks)(/.*)?$")`,
+		`(regex #"^` + quoteRegex(f.worktree) + `/(\.vscode|\.zed|\.idea|\.husky|\.githooks|\.devcontainer)(/.*)?$")`,
+		`(regex #"^` + quoteRegex(f.worktree) + `/(\.Rprofile|\.lfsconfig|\.gitattributes|\.bashrc|\.bash_profile|\.bash_logout|\.profile|\.zshrc|\.zshenv|\.zprofile|\.zlogin)$")`,
 		`(subpath "` + admin + `")`,
 		`(subpath "` + common + `")`,
 		`(subpath "` + filepath.Join(common, "config") + `")`,
@@ -293,9 +294,14 @@ func TestSandboxedSessionWritesOnlyItsWorkspace(t *testing.T) {
 		"mv .git .git-old",
 		"mkdir -p sub/.git",
 		"mkdir -p sub/.claude && echo '{}' > sub/.claude/settings.json",
+		"mkdir -p .omp && echo '{}' > .omp/settings.json",
+		"mkdir -p sub/.omo && echo '{}' > sub/.omo/config.json",
+		"mkdir -p .devcontainer && echo '{}' > .devcontainer/devcontainer.json",
 		"echo '{}' > .mcp.json",
 		"mkdir -p .mako && echo x > .mako/hooks.toml",
 		"mkdir -p .vscode && echo '{}' > .vscode/tasks.json",
+		"echo x > .Rprofile",
+		"echo x > .bashrc",
 		"git config core.hooksPath /tmp",
 		"cat " + filepath.Join(f.mako, "peer.key"),
 		"cat " + filepath.Join(f.mako, "ivnp.key"),
@@ -824,4 +830,135 @@ func TestSandboxDeniesConfiguredPortsOnAnyHost(t *testing.T) {
 	if err := dialInSandbox(allowedLn.Addr().String()); err != nil {
 		t.Fatalf("sandboxed process was blocked from allowed TCP port %s: %v", allowedLn.Addr(), err)
 	}
+}
+
+func TestCheckProtectedRelPath(t *testing.T) {
+	blocked := []string{
+		"",
+		".",
+		"./",
+		"..",
+		"../secret.txt",
+		"src/../../etc/passwd",
+		"src/../app.go",
+		"/etc/passwd",
+		`\etc\passwd`,
+		`C:\Windows\System32`,
+		"C:foo",
+		"foo\x00bar",
+		".git",
+		".git/config",
+		".git/hooks/post-checkout",
+		"sub/.GIT/hooks/pre-commit",
+		`.git\hooks\post-checkout`,
+		"./.git/config",
+		".claude/settings.json",
+		"sub/.CLAUDE/settings.json",
+		".codex/config.toml",
+		".gemini/settings.json",
+		".opencode/config.json",
+		".pi/agent/settings.json",
+		".omp/settings.json",
+		"pkg/.OMP/hooks.json",
+		".omo/config.json",
+		"pkg/.omo/rules.md",
+		".agents/skills/evil/SKILL.md",
+		".mako/worktree.toml",
+		"sub/.mako/hooks.toml",
+		".cursor/mcp.json",
+		".direnv/env",
+		".mcp.json",
+		"sub/.MCP.JSON",
+		"opencode.json",
+		"sub/opencode.jsonc",
+		".envrc",
+		"sub/.envrc",
+		".npmrc",
+		"sub/.npmrc",
+		".cargo/config.toml",
+		"sub/.cargo/config",
+		".gitmodules",
+		"sub/.gitmodules",
+		".vscode/tasks.json",
+		".VSCODE/settings.json",
+		".zed/settings.json",
+		".idea/workspace.xml",
+		".husky/pre-commit",
+		".githooks/post-checkout",
+		".devcontainer/devcontainer.json",
+		".Rprofile",
+		".rprofile",
+		".lfsconfig",
+		".gitattributes",
+		".bashrc",
+		".bash_profile",
+		".bash_logout",
+		".profile",
+		".zshrc",
+		".zshenv",
+		".zprofile",
+		".zlogin",
+	}
+	for _, p := range blocked {
+		if err := CheckProtectedRelPath(p); err == nil {
+			t.Errorf("CheckProtectedRelPath(%q) = nil, want blocked", p)
+		}
+	}
+
+	allowed := []string{
+		"src/app.go",
+		"./src/app.go",
+		"README.md",
+		"cmd/mako/main.go",
+		"node_modules/pkg/.vscode/settings.json",
+		"docs/profile.md",
+		"pkg/bashrc.txt",
+		"sub/.bashrc",
+		"internal/git/repo.go",
+		".gitignore",
+		".editorconfig",
+	}
+	for _, p := range allowed {
+		if reason, ok := IsProtectedRelPath(p); ok {
+			t.Errorf("IsProtectedRelPath(%q) = (%q, true), want allowed", p, reason)
+		}
+		if err := CheckProtectedRelPath(p); err != nil {
+			t.Errorf("CheckProtectedRelPath(%q) = %v, want nil", p, err)
+		}
+	}
+}
+
+func FuzzCheckProtectedRelPath(f *testing.F) {
+	for _, seed := range []string{
+		"", ".", "..", "../.git", ".git/hooks/post-checkout", `sub\.claude\settings.json`,
+		".omp/config.json", ".omo/config.json", ".mcp.json", ".Rprofile", ".bashrc",
+		"/abs/path", `C:\foo`, "src/app.go", "a/b/../c", "a\x00b",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, rel string) {
+		reason, blocked := IsProtectedRelPath(rel)
+		err := CheckProtectedRelPath(rel)
+		if blocked != (err != nil) {
+			t.Fatalf("mismatch for %q: blocked=%v err=%v", rel, blocked, err)
+		}
+		if blocked && reason == "" {
+			t.Fatalf("blocked %q with empty reason", rel)
+		}
+		// Invariant: any input containing NUL, "..", leading slash, or protected dir segment must be blocked.
+		if !blocked {
+			if rel == "" || strings.ContainsRune(rel, '\x00') || filepath.IsAbs(rel) {
+				t.Fatalf("allowed invalid path %q", rel)
+			}
+			norm := strings.ReplaceAll(rel, "\\", "/")
+			if strings.HasPrefix(norm, "/") {
+				t.Fatalf("allowed absolute path %q", rel)
+			}
+			for seg := range strings.SplitSeq(norm, "/") {
+				if seg == ".." || strings.EqualFold(seg, ".git") || strings.EqualFold(seg, ".omp") || strings.EqualFold(seg, ".omo") || strings.EqualFold(seg, ".claude") {
+					t.Fatalf("allowed dangerous segment %q in %q", seg, rel)
+				}
+			}
+		}
+	})
 }

@@ -363,29 +363,6 @@ func diskContentInRoot(r *os.Root, p string) (string, bool) {
 
 var errTooLarge = errors.New("too large")
 
-// readRegular reads a regular file, which it is still when it is opened,
-// through no more than max bytes of it: a file grown past its stat is
-// errTooLarge.
-func readRegular(full string, max int64) ([]byte, error) {
-	f, err := os.Open(full)
-	if err != nil {
-		return nil, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, cmp.Or(err, errors.New("not a regular file"))
-	}
-	b := bytes.NewBuffer(make([]byte, 0, min(info.Size(), max)+bytes.MinRead))
-	if _, err := b.ReadFrom(io.LimitReader(f, max+1)); err != nil {
-		return nil, err
-	}
-	if int64(b.Len()) > max {
-		return nil, errTooLarge
-	}
-	return b.Bytes(), nil
-}
-
 // readBoundedRegularInRoot reads a regular file confined to r through no more
 // than max bytes: a file grown past its stat is errTooLarge.
 func readBoundedRegularInRoot(r *os.Root, name string, max int64) ([]byte, error) {

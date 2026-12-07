@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -97,10 +98,22 @@ func AgentDataDir(name string, isolate bool) (string, error) {
 	return iso, nil
 }
 
+// agyIsolatedHomeAllowlist is the explicit minimal set of non-secret user
+// dotfiles symlinked from real HOME into an isolated/sandboxed agy HOME.
+// Credential, agent, and config directories (.ssh, .aws, .gnupg, .kube,
+// .claude, .codex, .config, .netrc, .npmrc, etc.) are never linked.
+var agyIsolatedHomeAllowlist = []string{
+	".gitconfig",
+	".gitignore_global",
+	".gitignore",
+	".editorconfig",
+}
+
 // EnsureAgyIsolatedHome initializes isolatedDir as an isolated HOME for agy:
 // creating .gemini/antigravity-cli and .gemini/config as independent directories
-// while symlinking all other top-level entries from the real HOME so tools like
-// git, ssh, and cloud CLIs continue to work normally.
+// while symlinking only the minimal non-secret allowlist (agyIsolatedHomeAllowlist)
+// from real HOME, and removing any dangling or non-allowlisted legacy symlinks
+// pointing into real HOME.
 func EnsureAgyIsolatedHome(isolatedDir string) error {
 	// A sandbox home is the agent's to write: what is made in it is made
 	// through homefs, which follows no link of the agent's out of it.
@@ -122,41 +135,64 @@ func EnsureAgyIsolatedHome(isolatedDir string) error {
 		return nil
 	}
 
-	// Clean up dangling symlinks in isolatedDir that pointed into realHome.
+	homeRoots := []string{realHome}
+	if resolved, err := filepath.EvalSymlinks(realHome); err == nil {
+		resolved = filepath.Clean(resolved)
+		if resolved != realHome {
+			homeRoots = append(homeRoots, resolved)
+		}
+	}
+	pointsIntoRealHome := func(cleanTarget string) bool {
+		for _, h := range homeRoots {
+			if cleanTarget == h || strings.HasPrefix(cleanTarget, h+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
+
+	// Purge symlinks in isolatedDir pointing into realHome that are either
+	// not in the minimal allowlist (such as legacy .ssh/.aws/.claude links)
+	// or dangling.
 	if existing, err := homefs.ReadDir(isolatedDir); err == nil {
-		prefix := realHome + string(filepath.Separator)
 		for _, entry := range existing {
 			if entry.Type()&os.ModeSymlink == 0 {
 				continue
 			}
-			linkPath := filepath.Join(isolatedDir, entry.Name())
+			name := entry.Name()
+			linkPath := filepath.Join(isolatedDir, name)
 			target, err := homefs.Readlink(linkPath)
 			if err != nil {
 				continue
 			}
-			cleanTarget := filepath.Clean(target)
-			if strings.HasPrefix(cleanTarget, prefix) || cleanTarget == realHome {
-				// The target, in the real home, is looked at, not the
-				// link, which homefs would not follow out of a sandbox
-				// home.
-				if _, err := os.Stat(cleanTarget); os.IsNotExist(err) {
-					_ = homefs.Remove(linkPath)
-				}
+			cleanTarget := target
+			if !filepath.IsAbs(cleanTarget) {
+				cleanTarget = filepath.Join(isolatedDir, cleanTarget)
+			}
+			cleanTarget = filepath.Clean(cleanTarget)
+			if !pointsIntoRealHome(cleanTarget) {
+				continue
+			}
+			if !slices.Contains(agyIsolatedHomeAllowlist, name) {
+				_ = homefs.Remove(linkPath)
+				continue
+			}
+			// The target, in the real home, is looked at, not the
+			// link, which homefs would not follow out of a sandbox
+			// home.
+			if info, err := os.Stat(cleanTarget); os.IsNotExist(err) || (err == nil && info.IsDir()) {
+				_ = homefs.Remove(linkPath)
 			}
 		}
 	}
 
-	entries, err := os.ReadDir(realHome)
-	if err != nil {
-		return err
-	}
-	for _, entry := range entries {
-		name := entry.Name()
-		if name == ".gemini" || name == ".mako" {
-			continue
-		}
+	for _, name := range agyIsolatedHomeAllowlist {
 		src := filepath.Join(realHome, name)
 		if filepath.Clean(src) == filepath.Clean(isolatedDir) {
+			continue
+		}
+		info, err := os.Stat(src)
+		if err != nil || info.IsDir() {
 			continue
 		}
 		dst := filepath.Join(isolatedDir, name)

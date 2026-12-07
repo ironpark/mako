@@ -89,10 +89,13 @@ func TestResolveWithIsolateHome(t *testing.T) {
 		if la.Env["HOME"] != wantAgy {
 			t.Fatalf("agy HOME = %q, want %q", la.Env["HOME"], wantAgy)
 		}
-		// .gitconfig and .ssh should be symlinked; .gemini must be a real isolated directory.
+		// .gitconfig should be symlinked; .ssh must NOT be symlinked; .gemini must be a real isolated directory.
 		gitLink, err := os.Readlink(filepath.Join(wantAgy, ".gitconfig"))
 		if err != nil || gitLink != filepath.Join(realHome, ".gitconfig") {
 			t.Fatalf("expected symlink for .gitconfig, got %q (err=%v)", gitLink, err)
+		}
+		if _, err := os.Lstat(filepath.Join(wantAgy, ".ssh")); !os.IsNotExist(err) {
+			t.Fatalf("expected .ssh not to be symlinked into isolated home, err=%v", err)
 		}
 		geminiInfo, err := os.Lstat(filepath.Join(wantAgy, ".gemini"))
 		if err != nil || geminiInfo.Mode()&os.ModeSymlink != 0 || !geminiInfo.IsDir() {
@@ -184,5 +187,65 @@ func TestResolveSandboxAndItsHome(t *testing.T) {
 	}
 	if home, err := ApplySandboxHome("custom-agent", &lx); err != nil || home != "" {
 		t.Fatalf("an agent Mako cannot move got sandbox home %q, %v", home, err)
+	}
+}
+
+func TestEnsureAgyIsolatedHomeAllowlistAndPurge(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("agy home isolation is not used on windows")
+	}
+	realHome := t.TempDir()
+	makoHome := t.TempDir()
+	t.Setenv("HOME", realHome)
+	t.Setenv("MAKO_HOME", makoHome)
+
+	// Populate allowlisted files and sensitive directories/files in realHome.
+	for _, f := range []string{".gitconfig", ".gitignore_global", ".gitignore", ".editorconfig", ".netrc", ".npmrc"} {
+		if err := os.WriteFile(filepath.Join(realHome, f), []byte("data\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, d := range []string{".ssh", ".aws", ".gnupg", ".kube", ".claude", ".codex", ".config"} {
+		if err := os.MkdirAll(filepath.Join(realHome, d), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	isoDir := filepath.Join(makoHome, "sandbox", "agy")
+	if err := os.MkdirAll(isoDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	// Plant pre-existing legacy symlinks from older Mako versions pointing into realHome.
+	for _, stale := range []string{".ssh", ".aws", ".claude", ".config", ".netrc"} {
+		if err := os.Symlink(filepath.Join(realHome, stale), filepath.Join(isoDir, stale)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Also keep an unrelated non-symlink file owned by the isolated home; EnsureAgyIsolatedHome must preserve it.
+	if err := os.WriteFile(filepath.Join(isoDir, "local.txt"), []byte("keep\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := EnsureAgyIsolatedHome(isoDir); err != nil {
+		t.Fatalf("EnsureAgyIsolatedHome: %v", err)
+	}
+
+	// Minimal allowlist entries are symlinked to realHome.
+	for _, allow := range []string{".gitconfig", ".gitignore_global", ".gitignore", ".editorconfig"} {
+		target, err := os.Readlink(filepath.Join(isoDir, allow))
+		want := filepath.Join(realHome, allow)
+		if err != nil || target != want {
+			t.Errorf("%s symlink = %q (err=%v), want %q", allow, target, err, want)
+		}
+	}
+	// Sensitive entries are neither newly symlinked nor left behind as stale symlinks.
+	for _, blocked := range []string{".ssh", ".aws", ".gnupg", ".kube", ".claude", ".codex", ".config", ".netrc", ".npmrc"} {
+		if _, err := os.Lstat(filepath.Join(isoDir, blocked)); !os.IsNotExist(err) {
+			t.Errorf("%s should not exist in isolatedDir (err=%v)", blocked, err)
+		}
+	}
+	// Local non-symlink files remain intact.
+	if b, err := os.ReadFile(filepath.Join(isoDir, "local.txt")); err != nil || string(b) != "keep\n" {
+		t.Errorf("local.txt = %q, %v", b, err)
 	}
 }

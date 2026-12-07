@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 )
 
 // A plugin with fs:project reads the files of the projects this node
@@ -175,16 +176,13 @@ func (h *host) FilesWriteFile(_ context.Context, req *hostapi.WriteFileRequest) 
 	if !h.p.fsWriteRate.take() {
 		return nil, fmt.Errorf("the plugin wrote files more than %d times a minute", fsWritesPerMin)
 	}
-	rel, err := relPath(req.GetPath(), false)
-	if err != nil {
+	if _, err := relPath(req.GetPath(), false); err != nil {
 		return nil, err
 	}
-	// A folder named .git is the repository's own: its hooks and config
-	// run programs when git runs, as the window's git does.
-	for part := range strings.SplitSeq(req.GetPath(), "/") {
-		if strings.EqualFold(part, ".git") {
-			return nil, errors.New("a plugin does not write under a .git folder")
-		}
+	// Reject repository, editor, shell, and agent control files/folders so a
+	// plugin with fs:project:write cannot plant code executed outside it.
+	if err := sandbox.CheckProtectedRelPath(req.GetPath()); err != nil {
+		return nil, fmt.Errorf("a plugin cannot write %w", err)
 	}
 	data := req.GetData()
 	if req.GetText() != "" {
@@ -201,14 +199,14 @@ func (h *host) FilesWriteFile(_ context.Context, req *hostapi.WriteFileRequest) 
 		return nil, err
 	}
 	defer r.Close()
-	dir := filepath.Dir(rel)
-	if req.GetMakeDirs() && dir != "." {
-		if err := r.MkdirAll(dir, 0o755); err != nil {
-			return nil, pathError(err)
-		}
+	parent, err := openWriteDir(r, path.Dir(req.GetPath()), req.GetMakeDirs())
+	if err != nil {
+		return nil, err
 	}
+	defer parent.Close()
+	base := path.Base(req.GetPath())
 	mode := fs.FileMode(0o644)
-	if info, err := r.Lstat(rel); err == nil {
+	if info, err := parent.Lstat(base); err == nil {
 		if !info.Mode().IsRegular() {
 			return nil, fmt.Errorf("%s is not a regular file: a plugin writes over files alone, not links or folders", req.GetPath())
 		}
@@ -218,8 +216,8 @@ func (h *host) FilesWriteFile(_ context.Context, req *hostapi.WriteFileRequest) 
 	}
 	// Written whole beside it, then moved over it: a reader finds the old
 	// file or the new, never half of one.
-	tmp := filepath.Join(dir, ".mako-plugin-"+nonce()+".tmp")
-	f, err := r.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+	tmp := ".mako-plugin-" + nonce() + ".tmp"
+	f, err := parent.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
 	if err != nil {
 		return nil, pathError(err)
 	}
@@ -231,13 +229,76 @@ func (h *host) FilesWriteFile(_ context.Context, req *hostapi.WriteFileRequest) 
 		err = cerr
 	}
 	if err == nil {
-		err = r.Rename(tmp, rel)
+		err = parent.Rename(tmp, base)
 	}
 	if err != nil {
-		_ = r.Remove(tmp)
+		_ = parent.Remove(tmp)
 		return nil, pathError(err)
 	}
 	return &hostapi.WriteFileResponse{Size: float64(len(data))}, nil
+}
+
+// openWriteDir walks each component of slashDir beneath r using Lstat and
+// nested *os.Root handles, refusing to traverse any symlink (including
+// intra-root symlinks aliasing protected directories such as .git or .claude).
+func openWriteDir(r *os.Root, slashDir string, makeDirs bool) (*os.Root, error) {
+	cur, err := r.OpenRoot(".")
+	if err != nil {
+		return nil, pathError(err)
+	}
+	if slashDir == "." || slashDir == "" {
+		return cur, nil
+	}
+	prefix := ""
+	for seg := range strings.SplitSeq(slashDir, "/") {
+		if seg == "" || seg == "." || seg == ".." {
+			_ = cur.Close()
+			return nil, fmt.Errorf("%q is not a path relative to the folder", slashDir)
+		}
+		if prefix == "" {
+			prefix = seg
+		} else {
+			prefix += "/" + seg
+		}
+		info, err := cur.Lstat(seg)
+		switch {
+		case errors.Is(err, fs.ErrNotExist) && makeDirs:
+			if err := cur.Mkdir(seg, 0o755); err != nil && !errors.Is(err, fs.ErrExist) {
+				_ = cur.Close()
+				return nil, fmt.Errorf("%s: %w", prefix, unwrapPathErr(err))
+			}
+			info, err = cur.Lstat(seg)
+			if err != nil {
+				_ = cur.Close()
+				return nil, fmt.Errorf("%s: %w", prefix, unwrapPathErr(err))
+			}
+		case err != nil:
+			_ = cur.Close()
+			return nil, fmt.Errorf("%s: %w", prefix, unwrapPathErr(err))
+		}
+		if info.Mode()&fs.ModeSymlink != 0 {
+			_ = cur.Close()
+			return nil, fmt.Errorf("%s is a symbolic link: a plugin does not write through links", prefix)
+		}
+		if !info.IsDir() {
+			_ = cur.Close()
+			return nil, fmt.Errorf("%s is not a folder", prefix)
+		}
+		next, err := cur.OpenRoot(seg)
+		_ = cur.Close()
+		if err != nil {
+			return nil, fmt.Errorf("%s: %w", prefix, unwrapPathErr(err))
+		}
+		cur = next
+	}
+	return cur, nil
+}
+
+func unwrapPathErr(err error) error {
+	if pe, ok := errors.AsType[*fs.PathError](err); ok {
+		return pe.Err
+	}
+	return err
 }
 
 // pathError is an error of a path in a root, without the root's own

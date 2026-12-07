@@ -18,6 +18,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -78,7 +79,7 @@ type Spec struct {
 // it, outside the sandbox: a repository's git folder, Mako's project
 // folder, the agents' project settings, which can name hooks, MCP
 // servers and plugins, and direnv's folder, which .envrc layouts source.
-var ProtectedDirs = []string{".git", ".mako", ".claude", ".codex", ".gemini", ".opencode", ".pi", ".cursor", ".direnv"}
+var ProtectedDirs = []string{".git", ".mako", ".claude", ".codex", ".gemini", ".opencode", ".pi", ".omp", ".omo", ".agents", ".cursor", ".direnv"}
 
 // ProtectedFiles are the files, at any depth of a project, that do so:
 // the agents' MCP servers, direnv's .envrc, which the shell runs on cd,
@@ -87,9 +88,84 @@ var ProtectedDirs = []string{".git", ".mako", ".claude", ".codex", ".gemini", ".
 var ProtectedFiles = []string{".mcp.json", "opencode.json", "opencode.jsonc", ".envrc", ".npmrc", ".cargo/config.toml", ".cargo/config", ".gitmodules"}
 
 // ProtectedTopDirs are the folders that do so only at the top of a
-// project, where editors read their tasks and git hook managers keep
-// their hooks. Deeper, packages ship them, and installing one must work.
-var ProtectedTopDirs = []string{".vscode", ".zed", ".idea", ".husky", ".githooks"}
+// project, where editors read their tasks, devcontainers define setup
+// commands, and git hook managers keep their hooks. Deeper, packages ship
+// them, and installing one must work.
+var ProtectedTopDirs = []string{".vscode", ".zed", ".idea", ".husky", ".githooks", ".devcontainer"}
+
+// ProtectedTopFiles are the files at the top of a project that configure
+// git, R, or interactive shells when opened or entered outside the sandbox.
+var ProtectedTopFiles = []string{
+	".Rprofile", ".lfsconfig", ".gitattributes",
+	".bashrc", ".bash_profile", ".bash_logout", ".profile",
+	".zshrc", ".zshenv", ".zprofile", ".zlogin",
+}
+
+// IsProtectedRelPath reports whether rel — a path relative to a workspace or
+// project root — targets a protected control file or directory, or is invalid
+// (empty, absolute, contains NUL, or traverses via ".."). When blocked is true,
+// reason names the matched control path or why rel was rejected.
+func IsProtectedRelPath(rel string) (reason string, blocked bool) {
+	if rel == "" || strings.ContainsRune(rel, '\x00') {
+		return "invalid path", true
+	}
+	if filepath.IsAbs(rel) {
+		return "absolute path", true
+	}
+	norm := strings.ReplaceAll(rel, "\\", "/")
+	if strings.HasPrefix(norm, "/") {
+		return "absolute path", true
+	}
+	if len(norm) >= 2 && ((norm[0] >= 'a' && norm[0] <= 'z') || (norm[0] >= 'A' && norm[0] <= 'Z')) && norm[1] == ':' {
+		return "absolute path", true
+	}
+	for seg := range strings.SplitSeq(norm, "/") {
+		if seg == ".." {
+			return "path traversal", true
+		}
+	}
+	clean := path.Clean(norm)
+	if clean == "." || clean == ".." || strings.HasPrefix(clean, "../") || strings.HasPrefix(clean, "/") {
+		return "invalid path", true
+	}
+	parts := strings.Split(clean, "/")
+	for _, seg := range parts {
+		for _, dir := range ProtectedDirs {
+			if strings.EqualFold(seg, dir) {
+				return dir, true
+			}
+		}
+	}
+	for _, top := range ProtectedTopDirs {
+		if strings.EqualFold(parts[0], top) {
+			return top, true
+		}
+	}
+	lowerClean := strings.ToLower(clean)
+	for _, pf := range ProtectedFiles {
+		lowerPF := strings.ToLower(pf)
+		if lowerClean == lowerPF || strings.HasSuffix(lowerClean, "/"+lowerPF) {
+			return pf, true
+		}
+	}
+	if len(parts) == 1 {
+		for _, pf := range ProtectedTopFiles {
+			if strings.EqualFold(parts[0], pf) {
+				return pf, true
+			}
+		}
+	}
+	return "", false
+}
+
+// CheckProtectedRelPath returns a non-nil error if rel targets a protected
+// control path or is not a valid relative path inside a project root.
+func CheckProtectedRelPath(rel string) error {
+	if reason, blocked := IsProtectedRelPath(rel); blocked {
+		return fmt.Errorf("protected control path %q (%s)", rel, reason)
+	}
+	return nil
+}
 
 // gitControl are the files and folders of a git folder that git runs or
 // takes commands from: the config with its aliases, hooks path, pagers,
@@ -166,7 +242,8 @@ func Profile(spec Spec) (string, error) {
 			controls = append(controls,
 				p.regex(r, `/(.*/)?(`+p.alternatives(ProtectedDirs)+`)(/.*)?$`),
 				p.regex(r, `/(.*/)?(`+p.alternatives(ProtectedFiles)+`)$`),
-				p.regex(r, `/(`+p.alternatives(ProtectedTopDirs)+`)(/.*)?$`))
+				p.regex(r, `/(`+p.alternatives(ProtectedTopDirs)+`)(/.*)?$`),
+				p.regex(r, `/(`+p.alternatives(ProtectedTopFiles)+`)$`))
 		}
 	}
 	p.rule("deny file-write*", nil, controls)
