@@ -102,6 +102,9 @@ func answerTerminal(m *model, id string, header ggui.Widget) ggui.Widget {
 	term := newTerminalView(m.conns[id], func() prefs { return ggui.Peek(m.Prefs) }, false).
 		OnRiskyPaste(m.confirmPaste).
 		OnLink(func(target, cwd string) { m.followLink(id, target, cwd) })
+	// A second view of the session's terminal, smaller than its pane's:
+	// gone, it lets the pane's have the size back.
+	ggui.OnCleanup(term.Release)
 	return widget.Column(header, &lane{child: widget.Box(widget.Column(
 		muted(widget.Text(T("Click below to select options or type your answer.")).Size(12)),
 		widget.Box(term).Height(320),
