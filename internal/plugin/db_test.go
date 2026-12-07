@@ -80,7 +80,7 @@ func TestDBSQLSandboxGuardrails(t *testing.T) {
 
 func TestDBQueryExecBatchFTS5AndScopeIsolation(t *testing.T) {
 	ctx := context.Background()
-	store := newDBStore(filepath.Join(t.TempDir(), "db"), defaultDBQuota, newSyncClock("node-a"), nil)
+	store := newDBStore("notes", filepath.Join(t.TempDir(), "db"), defaultDBQuota, newSyncClock("node-a"), nil)
 	defer store.closeAll()
 
 	scopeA := "project:repo:github.com/ironpark/mako"
@@ -224,11 +224,11 @@ export default {
 	}
 
 	// Exchange bundles bidirectionally.
-	bundleA := ra.m.ExportSyncBundle()
-	if len(bundleA.GetBuckets()) != 1 || len(bundleA.GetDigest()) != 32 {
-		t.Fatalf("unexpected bundleA: %+v", bundleA)
+	summaryA := ra.m.SyncSummary()
+	if len(summaryA.GetBuckets()) != 1 || len(summaryA.GetDigest()) != 32 || !isSyncSummary(summaryA) {
+		t.Fatalf("unexpected summaryA: %+v", summaryA)
 	}
-	if !rb.m.MergeSyncBundle(bundleA) {
+	if !push(t, ra.m, rb.m) {
 		t.Fatal("expected node B to merge node A's row")
 	}
 	// Node B's watched block should reload live with A's row and on.dbSync fired!
@@ -237,7 +237,7 @@ export default {
 	})
 
 	// Merge B back into A -> digests converge!
-	if !ra.m.MergeSyncBundle(rb.m.ExportSyncBundle()) {
+	if !push(t, rb.m, ra.m) {
 		t.Fatal("expected node A to merge node B's row")
 	}
 	wa.until("a saw B's row", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
@@ -259,7 +259,7 @@ export default {
 	wb.until("b deleted shared", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {
 		return !hasText(n, "shared:Hello from A") && hasText(n, "b-only:Hello from B")
 	})
-	if !ra.m.MergeSyncBundle(rb.m.ExportSyncBundle()) {
+	if !push(t, rb.m, ra.m) {
 		t.Fatal("expected node A to merge tombstone from B")
 	}
 	wa.until("a saw tombstone", func(n *protocol.UiNode, _ *protocol.BlockUpdate) bool {

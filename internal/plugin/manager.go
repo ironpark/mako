@@ -201,10 +201,13 @@ type Manager struct {
 	watchersOnce  sync.Once
 	watchers      *watcherRegistry
 
-	syncClock       *syncClock
-	syncDigestMu    sync.Mutex
-	syncDigest      []byte
-	syncDigestValid bool
+	syncClock         *syncClock
+	syncDigestMu      sync.Mutex
+	syncDigest        []byte
+	syncDigestValid   bool
+	syncDigestGen     uint64                  // bumped on every invalidation, so a fill racing a write is dropped
+	syncDigestExpires int64                   // unix ms the oldest synced tombstone expires at; 0 if none
+	syncPeers         map[string]syncPeerMemo // peer -> last exchange that changed neither side
 }
 
 // New makes a Manager; Run starts it.
