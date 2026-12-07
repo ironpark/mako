@@ -1348,19 +1348,31 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 	}
 	runID := newSessionID()
 	if b.session() != nil {
+		var previous savedSession
+		wrote := false
 		b.d.sessionMu.Lock()
-		e := b.d.saved[b.sessionID]
+		e, existed := b.d.saved[b.sessionID]
+		previous = e
 		if e.Intent != "starting" {
 			err = errors.New("missing ACP start intent")
 		} else if b.runID == "" && e.RunID != "" {
 			runID = e.RunID
 		} else {
 			e.RunID = runID
-			err = b.d.storeSessionLocked(b.sessionID, e)
+			b.d.journalSessionLocked(b.sessionID, e)
+			wrote = true
 		}
 		b.d.sessionMu.Unlock()
 		if err != nil {
 			return nil, err
+		}
+		if wrote {
+			if err := b.d.flushSessions(); err != nil {
+				b.d.sessionMu.Lock()
+				b.d.unjournalLocked(b.sessionID, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == runID }, previous, existed)
+				b.d.sessionMu.Unlock()
+				return nil, err
+			}
 		}
 	}
 	cfg := corewire.BootConfig{SessionID: b.sessionID, RunID: runID, Role: "acp", BuildHash: b.d.coreBuildHash, Argv: argv, Env: env, Dir: b.project, Scope: runID, ACP: &meta}

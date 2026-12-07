@@ -99,9 +99,7 @@ func (d *Daemon) noteOMPRPCTranscript(b *ompRPCBridge) {
 		return
 	}
 	entry.OMPTranscriptExpected = true
-	if err := d.storeSessionLocked(id, entry); err != nil {
-		d.log.Warn("record OMP RPC transcript state", "session", id, "err", err)
-	}
+	d.journalSessionLocked(id, entry)
 }
 
 type ompRPCResumeTarget struct {

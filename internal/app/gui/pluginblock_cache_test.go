@@ -301,3 +301,39 @@ func TestPluginBlockEvictedWhileMountedGoesWithItsView(t *testing.T) {
 		t.Fatal("reopened block came back with the evicted form")
 	}
 }
+
+func TestPluginTabPinsCachedBlockWhileMounted(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	i18n.Set("en")
+	const block = "plugin:demo/tab"
+	m := newModel(config.Default(), "")
+	tabID := pluginTabID(block, "k1")
+	m.PluginTabs.Set(map[string]pluginTab{
+		tabID: {Block: block, PluginID: "demo", Key: "k1", Scope: "project:p1", Title: "Demo"},
+	})
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return pluginTabView(m, tabID)
+	}, ggui.Sz(320, 200))
+	for range 3 {
+		p.Frame()
+	}
+	c := m.cachedBlockInstance(block, "project:p1", "k1")
+	if c == nil || c.pins != 1 {
+		t.Fatalf("mounted plugin tab did not pin its cache entry: %+v", c)
+	}
+	form := c.form
+	form.field("/note", "").Set("keep-me")
+
+	// Flooding the cache past blockCacheCap must never evict an open plugin tab.
+	for i := range blockCacheCap + 10 {
+		m.saveCachedBlock("plugin:other/idle", fmt.Sprintf("project:%d", i), blockFeed{}, newBlockForm())
+	}
+	if got := m.cachedBlockInstance(block, "project:p1", "k1"); got != c || got.form != form || ggui.Peek(form.field("/note", "")) != "keep-me" {
+		t.Fatal("open plugin tab cache entry was evicted under LRU pressure")
+	}
+
+	p.Close()
+	if c.pins != 0 {
+		t.Fatalf("closed plugin tab left %d pins", c.pins)
+	}
+}

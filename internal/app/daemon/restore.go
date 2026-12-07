@@ -92,9 +92,9 @@ func (d *Daemon) flushHintSave() {
 	d.hintSaveMu.Unlock()
 
 	d.sessionMu.Lock()
-	err := d.saveSessionsLocked()
+	d.journalSessionsLocked()
 	d.sessionMu.Unlock()
-	if err != nil {
+	if err := d.flushSessions(); err != nil {
 		d.log.Warn("failed to persist session resume hint", "err", err)
 		// Retain dirty state so a subsequent update or shutdown flushes again.
 		d.hintSaveMu.Lock()
@@ -257,9 +257,7 @@ func (d *Daemon) captureSessionsForShutdown() {
 		d.saved[snap.id] = cur
 	}
 	if changed {
-		if err := d.saveSessionsLocked(); err != nil {
-			d.log.Warn("failed to save session resume state on shutdown", "err", err)
-		}
+		d.journalSessionsLocked()
 	}
 }
 

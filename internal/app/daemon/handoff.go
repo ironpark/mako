@@ -804,7 +804,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		d.sessionMu.Lock()
 		delete(d.sandboxSeeds, newID)
 		delete(d.saved, newID)
-		_ = d.saveSessionsLocked()
+		d.journalSessionsLocked()
 		d.sessionMu.Unlock()
 		d.unseedSessionDraft(newID)
 		return nil, fmt.Errorf("branch: start %s: %w", targetAgent, err)

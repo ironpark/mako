@@ -445,30 +445,16 @@ func (d *Daemon) setSessionAutoTitle(id, title string) {
 		d.sessionMu.Unlock()
 		return
 	}
-	prevLive := ""
 	liveChanged := false
 	if live && s.AutoTitle() != title {
-		prevLive = s.AutoTitle()
 		s.SetAutoTitle(title)
 		liveChanged = true
 	}
 	savedChanged := false
 	if ok && entry.Info.GetAutoTitle() != title {
-		prevEntry := entry
 		entry.Info = proto.CloneOf(entry.Info)
 		entry.Info.AutoTitle = title
-		d.saved[id] = entry
-		if err := d.saveSessionsLocked(); err != nil {
-			d.saved[id] = prevEntry
-			if liveChanged {
-				s.SetAutoTitle(prevLive)
-			}
-			d.sessionMu.Unlock()
-			if d.log != nil {
-				d.log.Warn("failed to persist session auto_title", "session", id, "err", err)
-			}
-			return
-		}
+		d.journalSessionLocked(id, entry)
 		savedChanged = true
 	}
 	d.sessionMu.Unlock()
@@ -508,21 +494,9 @@ func (d *Daemon) setSessionAutoTitleIfEmpty(id, title string) bool {
 		}
 	}
 	if ok {
-		prevEntry := entry
 		entry.Info = proto.CloneOf(entry.Info)
 		entry.Info.AutoTitle = title
-		d.saved[id] = entry
-		if err := d.saveSessionsLocked(); err != nil {
-			d.saved[id] = prevEntry
-			if live {
-				s.SetAutoTitle("")
-			}
-			d.sessionMu.Unlock()
-			if d.log != nil {
-				d.log.Warn("failed to persist session auto_title", "session", id, "err", err)
-			}
-			return false
-		}
+		d.journalSessionLocked(id, entry)
 	}
 	d.sessionMu.Unlock()
 	d.changes.fire(true, false)

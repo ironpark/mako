@@ -293,18 +293,22 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 			return a == b
 		})
 		initTab := ggui.Untrack(tabSig.Get)
-		var initFeed blockFeed
-		var form *blockForm
-		if cached := m.cachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key); cached != nil && cached.form != nil {
-			initFeed = cached.feed
-			form = cached.form
-		} else {
-			initFeed = blockFeed{Scope: initTab.Scope}
-			form = newBlockForm()
-			if initTab.Block != "" {
-				m.saveCachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key, initFeed, form)
+		var initEntry *cachedBlockState
+		if initTab.Block != "" {
+			initEntry = m.cachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key)
+			if initEntry == nil || initEntry.form == nil {
+				m.saveCachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key, blockFeed{Scope: initTab.Scope}, newBlockForm())
+				initEntry = m.cachedBlockInstance(initTab.Block, initTab.Scope, initTab.Key)
 			}
+		} else {
+			initEntry = &cachedBlockState{form: newBlockForm()}
 		}
+		initFeed := initEntry.feed
+		if initFeed.Scope != initTab.Scope {
+			initFeed = blockFeed{Scope: initTab.Scope}
+		}
+		entry := ggui.State(initEntry)
+		formOf := func() *blockForm { return entry.Get().form }
 		feed := ggui.State(initFeed)
 
 		ggui.Effect(func() ggui.Cleanup {
@@ -312,10 +316,20 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 			if pt.Block == "" {
 				return nil
 			}
+			cached := m.acquireCachedBlockInstance(pt.Block, pt.Scope, pt.Key)
+			entry.Set(cached)
+			if ggui.Peek(feed).Scope != pt.Scope || cached.feed.Update != ggui.Peek(feed).Update {
+				if cached.feed.Scope == pt.Scope {
+					feed.Set(cached.feed)
+				} else {
+					feed.Set(blockFeed{Scope: pt.Scope})
+				}
+			}
+			release := func() { m.releaseCachedBlock(cached) }
 			locale := m.activeLocale()
 			gen := blockTreeGen.Add(1)
 			if m.post == nil && watchBlockFunc == nil && watchBlockRequestFunc == nil {
-				return nil
+				return release
 			}
 			post := m.post
 			if post == nil {
@@ -336,13 +350,14 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 					if u.GetGone() {
 						m.deleteCachedBlockInstance(pt.Block, pt.Scope, pt.Key)
 					} else {
-						m.saveCachedBlockInstance(pt.Block, pt.Scope, pt.Key, next, form)
+						cached.keepFeed(next)
 					}
 				})
 			})
 			return func() {
 				cancel()
 				clearBlockTreeInstance(m, pt.Block, pt.Scope, pt.Key, gen)
+				release()
 			}
 		})
 
@@ -352,6 +367,7 @@ func pluginTabViewIn(m *model, id string, sw *spaceWindowState) ggui.Widget {
 				return widget.Box()
 			}
 			f := feed.Get()
+			form := formOf()
 			u := f.Update
 			origin := blockOrigin{plugin: pt.PluginID}
 			var blockScope string

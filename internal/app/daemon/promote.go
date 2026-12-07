@@ -309,7 +309,7 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 				cur.Info.Dialog = nil
 			}
 			d.saved[sessionID] = cur
-			_ = d.saveSessionsLocked()
+			d.journalSessionsLocked()
 		}
 		d.sessionMu.Unlock()
 		d.pokeStatus()
@@ -643,7 +643,7 @@ func (d *Daemon) clearPendingPromotion(sessionID string) {
 	if cur, ok := d.saved[sessionID]; ok && cur.PendingPromotion != nil {
 		cur.PendingPromotion = nil
 		d.saved[sessionID] = cur
-		_ = d.saveSessionsLocked()
+		d.journalSessionsLocked()
 	}
 	d.sessionMu.Unlock()
 }
@@ -714,7 +714,7 @@ func (d *Daemon) sweepPendingPromotions(ctx context.Context) {
 		}
 	}
 	if dirty {
-		_ = d.saveSessionsLocked()
+		d.journalSessionsLocked()
 	}
 	d.sessionMu.Unlock()
 }

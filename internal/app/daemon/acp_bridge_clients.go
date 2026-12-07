@@ -933,9 +933,12 @@ func (d *Daemon) startACPSession(
 		if d.saved == nil {
 			d.saved = make(map[string]savedSession)
 		}
-		err := d.storeSessionLocked(id, entry)
+		d.journalSessionLocked(id, entry)
 		d.sessionMu.Unlock()
-		if err != nil {
+		if err := d.flushSessions(); err != nil {
+			d.sessionMu.Lock()
+			d.unjournalLocked(id, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == entry.RunID }, previous, existed)
+			d.sessionMu.Unlock()
 			rollbackSession()
 			return nil, err
 		}
@@ -948,9 +951,7 @@ func (d *Daemon) startACPSession(
 				} else {
 					delete(d.saved, id)
 				}
-				if err := d.saveSessionsLocked(); err != nil {
-					d.log.Error("roll back ACP start", "session", id, "err", err)
-				}
+				d.journalSessionsLocked()
 			}
 		}()
 	}
@@ -1007,12 +1008,7 @@ func (d *Daemon) startACPSession(
 			entry.ACPInit, _ = bridge.checkpointInitRaw()
 		}
 	}
-	if err := d.storeSessionLocked(id, entry); err != nil {
-		d.sessionMu.Unlock()
-		_ = bridge.Close()
-		rollbackSession()
-		return nil, fmt.Errorf("save session: %w", err)
-	}
+	d.journalSessionLocked(id, entry)
 	d.setACPBridge(id, bridge)
 	cleanupDone := d.registerSessionCleanup(s)
 	d.sessionMu.Unlock()

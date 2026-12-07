@@ -395,13 +395,14 @@ func (d *Daemon) listACPModelsLocal(
 
 		flight.models = cloneAgentModels(models)
 		flight.err = perr
-		close(flight.done)
 
 		d.acpCatalog.mu.Lock()
 		if d.acpCatalog.flights[flightKey] == flight {
 			delete(d.acpCatalog.flights, flightKey)
 		}
 		d.acpCatalog.mu.Unlock()
+
+		close(flight.done)
 	}()
 
 	select {

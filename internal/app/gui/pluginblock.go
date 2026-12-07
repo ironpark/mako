@@ -195,7 +195,14 @@ func (m *model) saveCachedBlockInstance(name, scope, instance string, feed block
 // acquireCachedBlock returns the entry for (name, scope), creating it with a
 // fresh form of its own, and pins it for a live view until releaseCachedBlock.
 func (m *model) acquireCachedBlock(name, scope string) *cachedBlockState {
-	k := blockCacheKey{block: name, scope: scope}
+	return m.acquireCachedBlockInstance(name, scope, "")
+}
+
+// acquireCachedBlockInstance returns the entry for (name, scope, instance),
+// creating it with a fresh form of its own, and pins it for a live view until
+// releaseCachedBlock.
+func (m *model) acquireCachedBlockInstance(name, scope, instance string) *cachedBlockState {
+	k := blockCacheKey{block: name, scope: scope, instance: instance}
 	c := m.plugins.blockCache[k]
 	if c == nil {
 		c = &cachedBlockState{feed: blockFeed{Scope: scope}, form: newBlockForm()}
