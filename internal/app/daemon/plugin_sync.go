@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"time"
@@ -14,9 +13,16 @@ import (
 //
 // Each node advertises a 32-byte plugin_sync_digest inside its shared
 // NodeState to mutually trusted peers while workspace sharing is enabled.
-// When a peer's digest differs from ours, we open one bidirectional
-// TypeSyncPluginDB exchange: we send our exported CRDT bundle, the peer merges
-// it and replies with its merged bundle, and we merge that reply locally.
+// When a peer's digest differs from ours, we open a TypeSyncPluginDB exchange
+// on one stream: we send our summary (buckets without rows), the peer replies
+// with its own, and we push, page by page, every bucket the peer differs on.
+// The peer, having seen our summary, pushes its differing buckets back on a
+// stream of its own. plugin.Manager holds the protocol; this is transport.
+
+const (
+	pluginSyncSessionTimeout = 5 * time.Minute  // one whole exchange, however many pages
+	pluginSyncRoundTimeout   = 15 * time.Second // one message and its reply
+)
 
 var errPluginSyncPeer = errors.New("plugin DB sync is only accepted from a mutually trusted peer")
 
@@ -31,17 +37,16 @@ func (d *Daemon) takePluginSyncDigest(fromNodeID string, remoteDigest []byte) {
 	if d.plugins == nil || !d.syncsWorkspace() {
 		return
 	}
-	localDigest := d.plugins.SyncDigest()
-	if len(remoteDigest) == 0 && len(localDigest) == 0 {
-		return
+	if d.plugins.SyncWanted(fromNodeID, remoteDigest) {
+		d.syncPluginDBWithPeer(fromNodeID, nil)
 	}
-	if bytes.Equal(remoteDigest, localDigest) {
-		return
-	}
-	d.syncPluginDBWithPeer(fromNodeID)
 }
 
-func (d *Daemon) syncPluginDBWithPeer(nodeID string) {
+// syncPluginDBWithPeer opens an exchange with nodeID, or, given the summary
+// nodeID opened one with, pushes back the buckets that summary differs on.
+// At most one runs per peer; a request meanwhile is dropped, and the digests
+// the peer keeps advertising bring it back if still needed.
+func (d *Daemon) syncPluginDBWithPeer(nodeID string, remoteSummary *protocol.PluginSyncBundle) {
 	d.mu.Lock()
 	if d.syncingPluginDB == nil {
 		d.syncingPluginDB = map[string]bool{}
@@ -63,20 +68,38 @@ func (d *Daemon) syncPluginDBWithPeer(nodeID string) {
 		if err != nil {
 			return
 		}
-		ctx, cancel := context.WithTimeout(d.ctx, 15*time.Second)
+		ctx, cancel := context.WithTimeout(d.ctx, pluginSyncSessionTimeout)
 		defer cancel()
-		stream, err := d.peerStream(ctx, node)
-		if err != nil {
-			return
+		var stream *transport.Stream
+		defer func() {
+			if stream != nil {
+				stream.Close()
+			}
+		}()
+		// The stream opens on the first message, so a push-back with
+		// nothing to push costs no stream.
+		ask := func(b *protocol.PluginSyncBundle) (*protocol.PluginSyncBundle, error) {
+			if stream == nil {
+				s, err := d.peerStream(ctx, node)
+				if err != nil {
+					return nil, err
+				}
+				stream = s
+			}
+			rctx, rcancel := context.WithTimeout(ctx, pluginSyncRoundTimeout)
+			defer rcancel()
+			return transport.Ask[*protocol.PluginSyncBundle](rctx, stream, protocol.TypeSyncPluginDB, &protocol.SyncPluginDB{Bundle: b})
 		}
-		defer stream.Close()
-
-		localBundle := d.plugins.ExportSyncBundle()
-		remoteBundle, err := transport.Ask[*protocol.PluginSyncBundle](ctx, stream, protocol.TypeSyncPluginDB, &protocol.SyncPluginDB{Bundle: localBundle})
-		if err != nil {
-			return
+		var changed bool
+		if remoteSummary == nil {
+			changed, err = d.plugins.SyncWithPeer(nodeID, ask)
+		} else {
+			changed, _, err = d.plugins.PushSync(remoteSummary, ask)
 		}
-		if d.plugins.MergeSyncBundle(remoteBundle) {
+		if err != nil {
+			d.log.Debug("plugin db sync failed", "node", nodeID, "err", err)
+		}
+		if changed {
 			d.changes.firePlugins()
 		}
 	}()
@@ -90,6 +113,19 @@ func (d *Daemon) isMutuallyTrustedPeer(ctx context.Context) bool {
 	return ok && p.Trusts && p.TrustedBy
 }
 
+// nodeOfPeer returns the ID of the node whose IVNP peer ID is peerID.
+func (d *Daemon) nodeOfPeer(peerID string) string {
+	if peerID == "" || d.peers == nil {
+		return ""
+	}
+	for _, n := range d.peers.list() {
+		if n.GetPeerId() == peerID {
+			return n.GetId()
+		}
+	}
+	return ""
+}
+
 func (d *Daemon) handleSyncPluginDB(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	if !fromPeer || d.plugins == nil || !d.syncsWorkspace() || !d.isMutuallyTrustedPeer(ctx) {
 		return errPluginSyncPeer
@@ -98,8 +134,17 @@ func (d *Daemon) handleSyncPluginDB(ctx context.Context, stream *transport.Strea
 	if err != nil {
 		return err
 	}
-	if d.plugins.MergeSyncBundle(req.GetBundle()) {
+	reply, changed, pushBack := d.plugins.HandleSyncRequest(req.GetBundle())
+	if changed {
 		d.changes.firePlugins()
 	}
-	return stream.Send(protocol.TypePluginSyncBundle, env.GetId(), d.plugins.ExportSyncBundle())
+	if err := stream.Send(protocol.TypePluginSyncBundle, env.GetId(), reply); err != nil {
+		return err
+	}
+	if pushBack {
+		if nodeID := d.nodeOfPeer(peerOf(ctx)); nodeID != "" {
+			d.syncPluginDBWithPeer(nodeID, req.GetBundle())
+		}
+	}
+	return nil
 }

@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -18,10 +17,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/ironpark/mako/internal/plugin/hostapi"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -33,19 +32,32 @@ import (
 // peers over Mako's IVNP mesh.
 
 const (
-	dbOpsPerMinute         = 300
-	defaultDBQuota         = 32 << 20 // 32 MiB total across all scopes of one plugin
-	maxDBFilePages         = 4096     // 16 MiB per single SQLite file (4 KiB pages)
-	maxDBQueryRows         = 500
-	maxDBResultBytes       = 1 << 20 // 1 MiB per query response
-	maxDBQueryTimeout      = 500 * time.Millisecond
-	maxDBBatchStmts        = 64
-	maxDBSQLBytes          = 64 << 10
-	maxDBParams            = 64
-	maxDBParamBytes        = 256 << 10
-	maxDBDocBytes          = 256 << 10
-	maxDBRowIDBytes        = 256
-	maxDBSyncTables        = 16
+	dbOpsPerMinute   = 300
+	defaultDBQuota   = 32 << 20 // 32 MiB total across all scopes of one plugin
+	maxDBFilePages   = 4096     // 16 MiB per single SQLite file (4 KiB pages)
+	maxDBQueryRows   = 500
+	maxDBResultBytes = 1 << 20 // 1 MiB per query response
+	// maxDBValueBytes is SQLITE_LIMIT_LENGTH on every connection that runs
+	// plugin SQL: no string, blob or stored row may exceed it, so a value
+	// too large for a whole response fails inside SQLite instead of being
+	// materialized and copied onto the Go heap.
+	maxDBValueBytes = maxDBResultBytes
+	// maxDBQueryColumns caps a query's result columns, checked before the
+	// statement runs, so one row costs at most maxDBQueryColumns *
+	// maxDBValueBytes. SQLITE_LIMIT_COLUMN cannot be used: it also applies
+	// to the schema, and would make databases with wider tables unreadable.
+	maxDBQueryColumns = 64
+	maxDBQueryTimeout = 500 * time.Millisecond
+	maxDBBatchStmts   = 64
+	maxDBSQLBytes     = 64 << 10
+	maxDBParams       = 64
+	maxDBParamBytes   = 256 << 10
+	maxDBDocBytes     = 256 << 10
+	maxDBRowIDBytes   = 256
+	maxDBSyncTables   = 16
+	// maxDBSyncRowsPerBucket caps the live rows a plugin may write into one
+	// synced scope database, and the rows of one bucket chunk on the wire.
+	// Merges accept any number of chunks: a union of peers may exceed it.
 	maxDBSyncRowsPerBucket = 2000
 	maxDBOpenHandles       = 16
 )
@@ -55,13 +67,15 @@ var syncTableNameRe = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
 // dbStore manages a single plugin's sandboxed SQLite files, one per scopeKey,
 // under plugin-data/<plugin-id>/db/.
 type dbStore struct {
-	dir     string
-	quota   int
-	clock   *syncClock
-	onDirty func()
+	pluginID string
+	dir      string
+	quota    int
+	clock    *syncClock
+	onDirty  func()
 
 	mu      sync.Mutex
-	handles map[string]*dbHandle // scopeKey -> open handle
+	handles map[string]*dbHandle        // scopeKey -> open handle
+	buckets map[string]*syncBucketState // file name -> synced-row summary, dropped on write
 }
 
 type dbHandle struct {
@@ -97,16 +111,18 @@ func (c *syncClock) observe(h crdt.HLC, now int64) {
 	c.clock.Observe(h, now)
 }
 
-func newDBStore(dir string, quota int, clock *syncClock, onDirty func()) *dbStore {
+func newDBStore(pluginID, dir string, quota int, clock *syncClock, onDirty func()) *dbStore {
 	if quota <= 0 {
 		quota = defaultDBQuota
 	}
 	return &dbStore{
-		dir:     dir,
-		quota:   quota,
-		clock:   clock,
-		onDirty: onDirty,
-		handles: map[string]*dbHandle{},
+		pluginID: pluginID,
+		dir:      dir,
+		quota:    quota,
+		clock:    clock,
+		onDirty:  onDirty,
+		handles:  map[string]*dbHandle{},
+		buckets:  map[string]*syncBucketState{},
 	}
 }
 
@@ -201,6 +217,40 @@ func openHardenedSQLite(path string) (*sql.DB, error) {
 		}
 	}
 	return db, nil
+}
+
+// withSandboxConn runs fn on db's connection with the limits plugin SQL runs
+// under. Limits are per connection and database/sql may replace a broken one,
+// so they are set on every use rather than once at open.
+func withSandboxConn(ctx context.Context, db *sql.DB, fn func(*sql.Conn) error) error {
+	c, err := db.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer c.Close()
+	if _, err := sqlite.Limit(c, sqlite3.SQLITE_LIMIT_LENGTH, maxDBValueBytes); err != nil {
+		return err
+	}
+	return fn(c)
+}
+
+// queryColumnCount prepares query without running it and counts its result
+// columns. The driver steps the first row inside QueryContext, so this is the
+// last point where a too-wide row has not been computed yet.
+func queryColumnCount(c *sql.Conn, query string) (int, error) {
+	var n int
+	err := c.Raw(func(dc any) error {
+		ci, ok := dc.(interface {
+			ColumnInfo(string) ([]sqlite.ColumnInfo, error)
+		})
+		if !ok {
+			return fmt.Errorf("sqlite connection %T cannot describe columns", dc)
+		}
+		info, err := ci.ColumnInfo(query)
+		n = len(info)
+		return err
+	})
+	return n, err
 }
 
 func ensureSyncSchemaTx(tx *sql.Tx, scopeKey string) error {
@@ -500,12 +550,33 @@ func (s *dbStore) query(ctx context.Context, scopeKey, sqlStr string, rawParams 
 	}
 	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
 	defer cancel()
-	rows, err := h.db.QueryContext(qctx, sqlStr, params...)
+	var out *hostapi.QueryResponse
+	err = withSandboxConn(qctx, h.db, func(c *sql.Conn) error {
+		n, err := queryColumnCount(c, sqlStr)
+		if err != nil {
+			return err
+		}
+		if n > maxDBQueryColumns {
+			return fmt.Errorf("query returns %d columns; at most %d are allowed", n, maxDBQueryColumns)
+		}
+		rows, err := c.QueryContext(qctx, sqlStr, params...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		out, err = collectQueryRows(rows)
+		return err
+	})
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
+	return out, nil
+}
 
+// collectQueryRows encodes rows as JSON arrays within maxDBQueryRows and
+// maxDBResultBytes. A row is measured before it is encoded, so a value that
+// cannot fit is never base64- or JSON-encoded.
+func collectQueryRows(rows *sql.Rows) (*hostapi.QueryResponse, error) {
 	cols, err := rows.Columns()
 	if err != nil {
 		return nil, err
@@ -524,6 +595,10 @@ func (s *dbStore) query(ctx context.Context, scopeKey, sqlStr string, rawParams 
 		}
 		if err := rows.Scan(ptrs...); err != nil {
 			return nil, err
+		}
+		if totalBytes+encodedRowFloor(vals) > maxDBResultBytes {
+			out.Truncated = true
+			break
 		}
 		row := make([]any, len(cols))
 		for i, v := range vals {
@@ -555,6 +630,26 @@ func (s *dbStore) query(ctx context.Context, scopeKey, sqlStr string, rawParams 
 	return out, nil
 }
 
+// encodedRowFloor is a lower bound on the JSON encoding of a scanned row.
+func encodedRowFloor(vals []any) int {
+	n := 1 + len(vals) // brackets and commas
+	for _, v := range vals {
+		switch b := v.(type) {
+		case []byte:
+			if utf8.Valid(b) {
+				n += len(b) + 2
+			} else {
+				n += base64.StdEncoding.EncodedLen(len(b)) + 2
+			}
+		case string:
+			n += len(b) + 2
+		default:
+			n++
+		}
+	}
+	return n
+}
+
 func (s *dbStore) checkQuotaLocked() error {
 	if s.used() >= int64(s.quota) {
 		return fmt.Errorf("plugin database quota of %d MiB reached", s.quota>>20)
@@ -581,13 +676,25 @@ func (s *dbStore) exec(ctx context.Context, scopeKey, sqlStr string, rawParams [
 	}
 	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
 	defer cancel()
-	res, err := h.db.ExecContext(qctx, sqlStr, params...)
+	var out *hostapi.ExecResponse
+	err = withSandboxConn(qctx, h.db, func(c *sql.Conn) error {
+		res, err := c.ExecContext(qctx, sqlStr, params...)
+		if err != nil {
+			return err
+		}
+		out = execResponse(res)
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
+	return out, nil
+}
+
+func execResponse(res sql.Result) *hostapi.ExecResponse {
 	aff, _ := res.RowsAffected()
 	lastID, _ := res.LastInsertId()
-	return &hostapi.ExecResponse{RowsAffected: int32(aff), LastInsertId: float64(lastID)}, nil
+	return &hostapi.ExecResponse{RowsAffected: int32(aff), LastInsertId: float64(lastID)}
 }
 
 func (s *dbStore) batch(ctx context.Context, scopeKey string, stmts []*hostapi.DbStatement) (*hostapi.BatchResponse, error) {
@@ -619,22 +726,23 @@ func (s *dbStore) batch(ctx context.Context, scopeKey string, stmts []*hostapi.D
 	}
 	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout*2)
 	defer cancel()
-	tx, err := h.db.BeginTx(qctx, nil)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = tx.Rollback() }()
 	results := make([]*hostapi.ExecResponse, len(stmts))
-	for i, st := range stmts {
-		res, err := tx.ExecContext(qctx, st.GetSql(), decoded[i]...)
+	err = withSandboxConn(qctx, h.db, func(c *sql.Conn) error {
+		tx, err := c.BeginTx(qctx, nil)
 		if err != nil {
-			return nil, fmt.Errorf("statement %d: %w", i, err)
+			return err
 		}
-		aff, _ := res.RowsAffected()
-		lastID, _ := res.LastInsertId()
-		results[i] = &hostapi.ExecResponse{RowsAffected: int32(aff), LastInsertId: float64(lastID)}
-	}
-	if err := tx.Commit(); err != nil {
+		defer func() { _ = tx.Rollback() }()
+		for i, st := range stmts {
+			res, err := tx.ExecContext(qctx, st.GetSql(), decoded[i]...)
+			if err != nil {
+				return fmt.Errorf("statement %d: %w", i, err)
+			}
+			results[i] = execResponse(res)
+		}
+		return tx.Commit()
+	})
+	if err != nil {
 		return nil, err
 	}
 	return &hostapi.BatchResponse{Results: results}, nil
@@ -723,70 +831,34 @@ func (s *dbStore) syncPut(ctx context.Context, scopeKey, table, id, docJSON stri
 	if err != nil {
 		return 0, err
 	}
-	s.mu.Lock()
-	if err := s.checkQuotaLocked(); err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	h, err := s.openLocked(scopeKey)
-	if err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
-	defer cancel()
-	tx, err := h.db.BeginTx(qctx, nil)
-	if err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := ensureSyncSchemaTx(tx, scopeKey); err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	var exists int
-	if err := tx.QueryRowContext(qctx, `SELECT COUNT(*) FROM _mako_sync_tables WHERE name = ?`, table).Scan(&exists); err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	if exists == 0 {
-		s.mu.Unlock()
-		return 0, fmt.Errorf("table %q is not enabled for sync (call syncEnable first)", table)
-	}
-	var rowCount int
-	if err := tx.QueryRowContext(qctx, `SELECT COUNT(*) FROM _mako_sync WHERE NOT (table_name = ? AND row_id = ?)`, table, id).Scan(&rowCount); err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	if rowCount >= maxDBSyncRowsPerBucket {
-		s.mu.Unlock()
-		return 0, fmt.Errorf("synced bucket reached limit of %d rows", maxDBSyncRowsPerBucket)
-	}
-	hlc := s.clock.tick()
-	if _, err := tx.ExecContext(qctx,
-		`INSERT OR REPLACE INTO _mako_sync (table_name, row_id, doc, hlc_wall, hlc_logical, hlc_node, deleted) VALUES (?, ?, ?, ?, ?, ?, 0)`,
-		table, id, doc, hlc.WallTime, hlc.Logical, hlc.NodeID,
-	); err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	projSQL := fmt.Sprintf(`INSERT OR REPLACE INTO "%s" (id, doc, updated_at, deleted) VALUES (?, ?, ?, 0)`, table)
-	if _, err := tx.ExecContext(qctx, projSQL, id, doc, hlc.WallTime); err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	if err := tx.Commit(); err != nil {
-		s.mu.Unlock()
-		return 0, err
-	}
-	s.mu.Unlock()
-	if s.onDirty != nil {
-		s.onDirty()
-	}
-	return hlc.WallTime, nil
+	wall, err := s.syncWrite(ctx, scopeKey, table, func(qctx context.Context, tx *sql.Tx) (int64, bool, error) {
+		var live int
+		if err := tx.QueryRowContext(qctx, `SELECT COUNT(*) FROM _mako_sync WHERE deleted = 0 AND NOT (table_name = ? AND row_id = ?)`, table, id).Scan(&live); err != nil {
+			return 0, false, err
+		}
+		if live >= maxDBSyncRowsPerBucket {
+			return 0, false, fmt.Errorf("synced bucket reached limit of %d live rows", maxDBSyncRowsPerBucket)
+		}
+		var hasRows int
+		if err := tx.QueryRowContext(qctx, `SELECT EXISTS (SELECT 1 FROM _mako_sync)`).Scan(&hasRows); err != nil {
+			return 0, false, err
+		}
+		if hasRows == 0 {
+			if err := s.checkNewSyncScopeLocked(scopeKey); err != nil {
+				return 0, false, err
+			}
+		}
+		hlc := s.clock.tick()
+		if err := putSyncRowTx(qctx, tx, table, id, doc, hlc, false); err != nil {
+			return 0, false, err
+		}
+		return hlc.WallTime, true, nil
+	})
+	return wall, err
 }
 
+// syncDelete tombstones a synced row. Deleting a row that was never written,
+// or is already deleted, writes nothing: a tombstone must stand for a row.
 func (s *dbStore) syncDelete(ctx context.Context, scopeKey, table, id string) (bool, error) {
 	if err := checkSyncTableName(table); err != nil {
 		return false, err
@@ -794,383 +866,98 @@ func (s *dbStore) syncDelete(ctx context.Context, scopeKey, table, id string) (b
 	if err := checkSyncRowID(id); err != nil {
 		return false, err
 	}
-	s.mu.Lock()
-	h, err := s.openLocked(scopeKey)
+	_, err := s.syncWrite(ctx, scopeKey, table, func(qctx context.Context, tx *sql.Tx) (int64, bool, error) {
+		var syncLive, projLive int
+		if err := tx.QueryRowContext(qctx, `SELECT COUNT(*) FROM _mako_sync WHERE table_name = ? AND row_id = ? AND deleted = 0`, table, id).Scan(&syncLive); err != nil {
+			return 0, false, err
+		}
+		if err := tx.QueryRowContext(qctx, fmt.Sprintf(`SELECT COUNT(*) FROM "%s" WHERE id = ? AND deleted = 0`, table), id).Scan(&projLive); err != nil {
+			return 0, false, err
+		}
+		if syncLive == 0 && projLive == 0 {
+			return 0, false, nil
+		}
+		hlc := s.clock.tick()
+		if err := putSyncRowTx(qctx, tx, table, id, "{}", hlc, true); err != nil {
+			return 0, false, err
+		}
+		return hlc.WallTime, true, nil
+	})
+	if errors.Is(err, errSyncNoop) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+var errSyncNoop = errors.New("sync write changed nothing")
+
+// syncWrite runs one local write to a synced table in a transaction, under the
+// quota, and reports the change to the store's digest cache and onDirty. write
+// returns whether it changed anything; a write that did not returns errSyncNoop.
+func (s *dbStore) syncWrite(ctx context.Context, scopeKey, table string, write func(context.Context, *sql.Tx) (int64, bool, error)) (int64, error) {
+	wall, err := func() (int64, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if err := s.checkQuotaLocked(); err != nil {
+			return 0, err
+		}
+		h, err := s.openLocked(scopeKey)
+		if err != nil {
+			return 0, err
+		}
+		qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
+		defer cancel()
+		tx, err := h.db.BeginTx(qctx, nil)
+		if err != nil {
+			return 0, err
+		}
+		defer func() { _ = tx.Rollback() }()
+		if err := ensureSyncSchemaTx(tx, scopeKey); err != nil {
+			return 0, err
+		}
+		var exists int
+		if err := tx.QueryRowContext(qctx, `SELECT COUNT(*) FROM _mako_sync_tables WHERE name = ?`, table).Scan(&exists); err != nil {
+			return 0, err
+		}
+		if exists == 0 {
+			return 0, fmt.Errorf("table %q is not enabled for sync (call syncEnable first)", table)
+		}
+		wall, changed, err := write(qctx, tx)
+		if err != nil {
+			return 0, err
+		}
+		if !changed {
+			return 0, errSyncNoop
+		}
+		if err := tx.Commit(); err != nil {
+			return 0, err
+		}
+		s.invalidateBucketLocked(scopeKey)
+		return wall, nil
+	}()
 	if err != nil {
-		s.mu.Unlock()
-		return false, err
+		return 0, err
 	}
-	qctx, cancel := context.WithTimeout(ctx, maxDBQueryTimeout)
-	defer cancel()
-	tx, err := h.db.BeginTx(qctx, nil)
-	if err != nil {
-		s.mu.Unlock()
-		return false, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := ensureSyncSchemaTx(tx, scopeKey); err != nil {
-		s.mu.Unlock()
-		return false, err
-	}
-	var exists int
-	if err := tx.QueryRowContext(qctx, `SELECT COUNT(*) FROM _mako_sync_tables WHERE name = ?`, table).Scan(&exists); err != nil {
-		s.mu.Unlock()
-		return false, err
-	}
-	if exists == 0 {
-		s.mu.Unlock()
-		return false, fmt.Errorf("table %q is not enabled for sync (call syncEnable first)", table)
-	}
-	var prevDeleted int
-	hadLive := false
-	err = tx.QueryRowContext(qctx, `SELECT deleted FROM _mako_sync WHERE table_name = ? AND row_id = ?`, table, id).Scan(&prevDeleted)
-	if err == nil && prevDeleted == 0 {
-		hadLive = true
-	}
-	hlc := s.clock.tick()
-	if _, err := tx.ExecContext(qctx,
-		`INSERT OR REPLACE INTO _mako_sync (table_name, row_id, doc, hlc_wall, hlc_logical, hlc_node, deleted) VALUES (?, ?, '{}', ?, ?, ?, 1)`,
-		table, id, hlc.WallTime, hlc.Logical, hlc.NodeID,
-	); err != nil {
-		s.mu.Unlock()
-		return false, err
-	}
-	projSQL := fmt.Sprintf(`INSERT OR REPLACE INTO "%s" (id, doc, updated_at, deleted) VALUES (?, '{}', ?, 1)`, table)
-	if _, err := tx.ExecContext(qctx, projSQL, id, hlc.WallTime); err != nil {
-		s.mu.Unlock()
-		return false, err
-	}
-	if err := tx.Commit(); err != nil {
-		s.mu.Unlock()
-		return false, err
-	}
-	s.mu.Unlock()
 	if s.onDirty != nil {
 		s.onDirty()
 	}
-	return hadLive, nil
+	return wall, nil
 }
 
-// exportBuckets reads all synced CRDT rows across every scope DB of this plugin.
-func (s *dbStore) exportBuckets(pluginID string) []*protocol.PluginSyncBucket {
-	entries, err := os.ReadDir(s.dir)
-	if err != nil {
-		return nil
+// putSyncRowTx writes one CRDT row and its projection.
+func putSyncRowTx(ctx context.Context, tx *sql.Tx, table, id, doc string, hlc crdt.HLC, deleted bool) error {
+	del := 0
+	if deleted {
+		del = 1
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var out []*protocol.PluginSyncBucket
-	for _, e := range entries {
-		if e.IsDir() || !strings.HasSuffix(e.Name(), ".sqlite") {
-			continue
-		}
-		path := filepath.Join(s.dir, e.Name())
-		// Reuse an already-open handle if present, else open briefly.
-		var db *sql.DB
-		var closeAfter bool
-		for _, h := range s.handles {
-			if h.path == path {
-				db = h.db
-				break
-			}
-		}
-		if db == nil {
-			var err error
-			db, err = openHardenedSQLite(path)
-			if err != nil {
-				continue
-			}
-			closeAfter = true
-		}
-		bucket := exportBucketFromDB(db, pluginID)
-		if closeAfter {
-			_ = db.Close()
-		}
-		if bucket != nil && len(bucket.Rows) > 0 {
-			out = append(out, bucket)
-		}
+	if _, err := tx.ExecContext(ctx,
+		`INSERT OR REPLACE INTO _mako_sync (table_name, row_id, doc, hlc_wall, hlc_logical, hlc_node, deleted) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+		table, id, doc, hlc.WallTime, hlc.Logical, hlc.NodeID, del,
+	); err != nil {
+		return err
 	}
-	slices.SortFunc(out, func(a, b *protocol.PluginSyncBucket) int {
-		return strings.Compare(a.Scope, b.Scope)
-	})
-	return out
-}
-
-func exportBucketFromDB(db *sql.DB, pluginID string) *protocol.PluginSyncBucket {
-	var scopeKey string
-	if err := db.QueryRow(`SELECT v FROM _mako_sync_meta WHERE k = 'scope_key'`).Scan(&scopeKey); err != nil {
-		return nil
-	}
-	if _, _, err := parseScopeKey(scopeKey); err != nil {
-		return nil
-	}
-	rows, err := db.Query(`SELECT table_name, row_id, doc, hlc_wall, hlc_logical, hlc_node, deleted FROM _mako_sync ORDER BY table_name, row_id`)
-	if err != nil {
-		return nil
-	}
-	defer rows.Close()
-	bucket := &protocol.PluginSyncBucket{PluginId: pluginID, Scope: scopeKey}
-	for rows.Next() {
-		var r protocol.PluginSyncRow
-		var wall int64
-		var logical uint32
-		var node string
-		var del int
-		if err := rows.Scan(&r.Table, &r.Id, &r.Doc, &wall, &logical, &node, &del); err != nil {
-			continue
-		}
-		r.Clock = &protocol.HLC{WallTime: wall, Logical: logical, NodeId: node}
-		r.Deleted = del != 0
-		bucket.Rows = append(bucket.Rows, &r)
-	}
-	if len(bucket.Rows) == 0 {
-		return nil
-	}
-	bucket.Digest = syncBucketDigest(bucket)
-	return bucket
-}
-
-// mergeBucket applies incoming CRDT rows for one (pluginID, scopeKey) database,
-// returning which tables had winning remote edits and how many rows changed.
-func (s *dbStore) mergeBucket(pluginID string, bucket *protocol.PluginSyncBucket) (tables []string, changed int, err error) {
-	if bucket == nil || len(bucket.GetRows()) == 0 {
-		return nil, 0, nil
-	}
-	if len(bucket.GetRows()) > maxDBSyncRowsPerBucket {
-		return nil, 0, fmt.Errorf("sync bucket exceeds %d rows", maxDBSyncRowsPerBucket)
-	}
-	scopeKey := bucket.GetScope()
-	if _, _, err := parseScopeKey(scopeKey); err != nil {
-		return nil, 0, err
-	}
-	now := time.Now().UnixMilli()
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if err := s.checkQuotaLocked(); err != nil {
-		return nil, 0, err
-	}
-	h, err := s.openLocked(scopeKey)
-	if err != nil {
-		return nil, 0, err
-	}
-	tx, err := h.db.Begin()
-	if err != nil {
-		return nil, 0, err
-	}
-	defer func() { _ = tx.Rollback() }()
-	if err := ensureSyncSchemaTx(tx, scopeKey); err != nil {
-		return nil, 0, err
-	}
-
-	ensured := map[string]bool{}
-	touchedTables := map[string]bool{}
-	for _, r := range bucket.GetRows() {
-		table := r.GetTable()
-		id := r.GetId()
-		if err := checkSyncTableName(table); err != nil {
-			continue
-		}
-		if err := checkSyncRowID(id); err != nil {
-			continue
-		}
-		doc := r.GetDoc()
-		if r.GetDeleted() && doc == "" {
-			doc = "{}"
-		}
-		if _, err := checkSyncDocJSON(doc); err != nil {
-			continue
-		}
-		inHLC := protoToHLC(r.GetClock())
-		if inHLC.IsZero() || crdt.Quarantined(inHLC, now) {
-			continue
-		}
-		s.clock.observe(inHLC, now)
-
-		var curWall int64
-		var curLogical uint32
-		var curNode string
-		var curHLC crdt.HLC
-		if err := tx.QueryRow(`SELECT hlc_wall, hlc_logical, hlc_node FROM _mako_sync WHERE table_name = ? AND row_id = ?`, table, id).Scan(&curWall, &curLogical, &curNode); err == nil {
-			curHLC = crdt.HLC{WallTime: curWall, Logical: curLogical, NodeID: curNode}
-		}
-		tieKey := pluginID + "\x00" + scopeKey + "\x00" + table + "\x00" + id
-		if !inHLC.After(curHLC, tieKey) {
-			continue
-		}
-		if !ensured[table] {
-			if err := ensureSyncTableTx(tx, table); err != nil {
-				return nil, 0, err
-			}
-			ensured[table] = true
-		}
-		delInt := 0
-		if r.GetDeleted() {
-			delInt = 1
-		}
-		if _, err := tx.Exec(
-			`INSERT OR REPLACE INTO _mako_sync (table_name, row_id, doc, hlc_wall, hlc_logical, hlc_node, deleted) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			table, id, doc, inHLC.WallTime, inHLC.Logical, inHLC.NodeID, delInt,
-		); err != nil {
-			return nil, 0, err
-		}
-		projSQL := fmt.Sprintf(`INSERT OR REPLACE INTO "%s" (id, doc, updated_at, deleted) VALUES (?, ?, ?, ?)`, table)
-		if _, err := tx.Exec(projSQL, id, doc, inHLC.WallTime, delInt); err != nil {
-			return nil, 0, err
-		}
-		touchedTables[table] = true
-		changed++
-	}
-	if changed == 0 {
-		return nil, 0, nil
-	}
-	if err := tx.Commit(); err != nil {
-		return nil, 0, err
-	}
-	for t := range touchedTables {
-		tables = append(tables, t)
-	}
-	slices.Sort(tables)
-	return tables, changed, nil
-}
-
-func protoToHLC(h *protocol.HLC) crdt.HLC {
-	if h == nil {
-		return crdt.HLC{}
-	}
-	return crdt.HLC{
-		WallTime: h.GetWallTime(),
-		Logical:  h.GetLogical(),
-		NodeID:   h.GetNodeId(),
-	}
-}
-
-func syncBucketDigest(b *protocol.PluginSyncBucket) []byte {
-	h := sha256.New()
-	writeLenStr(h, b.GetPluginId())
-	writeLenStr(h, b.GetScope())
-	for _, r := range b.GetRows() {
-		writeLenStr(h, r.GetTable())
-		writeLenStr(h, r.GetId())
-		writeLenStr(h, r.GetDoc())
-		var buf [13]byte
-		binary.LittleEndian.PutUint64(buf[0:8], uint64(r.GetClock().GetWallTime()))
-		binary.LittleEndian.PutUint32(buf[8:12], r.GetClock().GetLogical())
-		if r.GetDeleted() {
-			buf[12] = 1
-		}
-		h.Write(buf[:])
-		writeLenStr(h, r.GetClock().GetNodeId())
-	}
-	return h.Sum(nil)
-}
-
-func syncBundleDigest(buckets []*protocol.PluginSyncBucket) []byte {
-	if len(buckets) == 0 {
-		return nil
-	}
-	h := sha256.New()
-	for _, b := range buckets {
-		writeLenStr(h, b.GetPluginId())
-		writeLenStr(h, b.GetScope())
-		h.Write(b.GetDigest())
-	}
-	return h.Sum(nil)
-}
-
-func writeLenStr(h interface{ Write([]byte) (int, error) }, s string) {
-	var lenBuf [4]byte
-	binary.LittleEndian.PutUint32(lenBuf[:], uint32(len(s)))
-	_, _ = h.Write(lenBuf[:])
-	_, _ = h.Write([]byte(s))
-}
-
-// SyncDigest returns the cached 32-byte SHA-256 digest of all P2P-synced plugin
-// SQLite buckets on this node (nil when no plugin has synced rows).
-func (m *Manager) SyncDigest() []byte {
-	m.syncDigestMu.Lock()
-	if m.syncDigestValid {
-		out := slices.Clone(m.syncDigest)
-		m.syncDigestMu.Unlock()
-		return out
-	}
-	m.syncDigestMu.Unlock()
-
-	bundle := m.ExportSyncBundle()
-	return bundle.GetDigest()
-}
-
-func (m *Manager) invalidateSyncDigest(notify bool) {
-	m.syncDigestMu.Lock()
-	m.syncDigestValid = false
-	m.syncDigest = nil
-	m.syncDigestMu.Unlock()
-	if notify && m.cfg.SyncChanged != nil {
-		m.cfg.SyncChanged()
-	}
-}
-
-// ExportSyncBundle gathers all CRDT-synced SQLite buckets from every plugin
-// currently granted db:sync on this node.
-func (m *Manager) ExportSyncBundle() *protocol.PluginSyncBundle {
-	m.mu.Lock()
-	ps := make([]*plugin, 0, len(m.plugins))
-	for _, p := range m.plugins {
-		ps = append(ps, p)
-	}
-	m.mu.Unlock()
-	slices.SortFunc(ps, func(a, b *plugin) int { return strings.Compare(a.id, b.id) })
-
-	var buckets []*protocol.PluginSyncBucket
-	for _, p := range ps {
-		if !p.hasGrant(hostapi.PermDbSync) {
-			continue
-		}
-		buckets = append(buckets, p.db.exportBuckets(p.id)...)
-	}
-	digest := syncBundleDigest(buckets)
-	m.syncDigestMu.Lock()
-	m.syncDigest = slices.Clone(digest)
-	m.syncDigestValid = true
-	m.syncDigestMu.Unlock()
-	return &protocol.PluginSyncBundle{Digest: digest, Buckets: buckets}
-}
-
-// MergeSyncBundle merges remote CRDT-synced plugin SQLite buckets received from
-// a mutually trusted peer. Only plugins installed and granted db:sync on this
-// node accept incoming rows. Changes publish db.synced for matching subscriptions.
-func (m *Manager) MergeSyncBundle(bundle *protocol.PluginSyncBundle) bool {
-	if bundle == nil || len(bundle.GetBuckets()) == 0 {
-		return false
-	}
-	anyChanged := false
-	for _, bucket := range bundle.GetBuckets() {
-		pid := bucket.GetPluginId()
-		if pid == "" || strings.ContainsFunc(pid, unicode.IsSpace) {
-			continue
-		}
-		p, ok := m.plugin(pid)
-		if !ok {
-			continue
-		}
-		ev := p.dbSyncEnvelope(bucket.GetScope())
-		if !p.hasGrant(hostapi.PermDbSync) {
-			continue
-		}
-		tables, count, err := p.db.mergeBucket(pid, bucket)
-		if err != nil {
-			m.cfg.Log.Warn("plugin db sync merge failed", "plugin", pid, "scope", bucket.GetScope(), "err", err)
-			continue
-		}
-		if count > 0 {
-			anyChanged = true
-			p.publishDBSync(ev, tables, count)
-		}
-	}
-	if anyChanged {
-		m.invalidateSyncDigest(true)
-	}
-	return anyChanged
+	_, err := tx.ExecContext(ctx, fmt.Sprintf(`INSERT OR REPLACE INTO "%s" (id, doc, updated_at, deleted) VALUES (?, ?, ?, ?)`, table), id, doc, hlc.WallTime, del)
+	return err
 }
 
 func (p *plugin) dbSyncEnvelope(scope string) BusEvent {

@@ -262,7 +262,7 @@ func newPlugin(m *Manager, id string) *plugin {
 		settings:      newSettingsStore(filepath.Join(data, "settings.json"), v),
 		vault:         v,
 		store:         newKVStore(filepath.Join(data, "storage.json"), m.lim.Storage),
-		db:            newDBStore(filepath.Join(data, "db"), m.lim.DBQuota, m.syncClock, func() { m.invalidateSyncDigest(true) }),
+		db:            newDBStore(id, filepath.Join(data, "db"), m.lim.DBQuota, m.syncClock, func() { m.invalidateSyncDigest(true) }),
 		datafs:        newDatafsStore(filepath.Join(data, "files"), m.lim.DataFSQuota),
 		logRate:       newRateLimit(m.lim.Logs, time.Minute),
 		netRate:       newRateLimit(m.lim.HTTPPerMinute, time.Minute),
