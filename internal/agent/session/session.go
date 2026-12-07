@@ -171,7 +171,7 @@ type Session struct {
 	// final is the screen as the agent left it, plain and styled, kept
 	// when the terminal is released so an exited session can still be
 	// attached to and read. finalCaptureVT holds a single unwrapped VT dump
-	// replayed lazily by Capture on exited sessions.
+	// replayed lazily by Capture and PlainTextUnwrapped on exited sessions.
 	finalPlain, finalStyled *protocol.Snapshot
 	finalCaptureVT          string
 
@@ -464,10 +464,7 @@ func (s *Session) ExitHeadless(code int64) {
 			delete(s.subs, id)
 			sub.closeLocked()
 		}
-		s.finalPlain, _ = s.snapshotLocked(false)
-		s.finalStyled, _ = s.snapshotLocked(true)
-		s.finalCaptureVT, _ = captureFinalVTLocked(s.term)
-		s.term.Close()
+		s.releaseTermLocked()
 
 		s.recomputeLocked(time.Now())
 		s.changedLocked()
@@ -1495,6 +1492,8 @@ func (s *Session) Snapshot(styled bool) (*protocol.Snapshot, error) {
 	return s.snapshotLocked(styled)
 }
 
+// snapshotLocked renders the active screen with its scrollback, as a
+// client attaching replays it.
 func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 	var text string
 	var err error
@@ -1503,7 +1502,7 @@ func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 			text = modesAround(s.term.Terminal(), text)
 		}
 	} else {
-		text, err = s.plainTextLocked()
+		text, err = s.term.FormatString(gostty.FormatOptions{Format: gostty.FormatterFormatPlain})
 	}
 	if err != nil {
 		return nil, err
@@ -1520,9 +1519,22 @@ func (s *Session) snapshotLocked(styled bool) (*protocol.Snapshot, error) {
 	}, nil
 }
 
-// plainTextLocked is the text the screen shows, without its styles.
+// releaseTermLocked keeps the screen as the agent left it, for an exited
+// session to be attached to and read, and releases the terminal.
+func (s *Session) releaseTermLocked() {
+	s.finalPlain, _ = s.snapshotLocked(false)
+	s.finalStyled, _ = s.snapshotLocked(true)
+	s.finalCaptureVT, _ = captureFinalVTLocked(s.term)
+	_ = s.term.Close()
+}
+
+// plainTextLocked is the text the screen shows, without its styles: the
+// rows on screen and none of the scrollback above them. What the agent
+// shows now is read from it; a dialog it answered, scrolled up, is not
+// shown. It costs the screen's size, not the scrollback's, as it is read
+// on every tick of the screen's watch.
 func (s *Session) plainTextLocked() (string, error) {
-	return s.term.FormatString(gostty.FormatOptions{Format: gostty.FormatterFormatPlain})
+	return formatTerminal(s.term, gostty.FormatterFormatPlain, true, false)
 }
 
 // ScreenState returns the active plain-text terminal screen and title while
@@ -1544,14 +1556,13 @@ func (s *Session) ScreenState() (screen, title string, ok bool) {
 // with soft-wrapped terminal rows joined back into logical lines.
 func (s *Session) PlainTextUnwrapped() (string, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	if s.state == protocol.StateExited {
-		return s.finalPlain.GetText(), nil
+		vt, cols, rows, colors := s.finalCaptureVT, s.spec.Cols, s.spec.Rows, s.colors
+		s.mu.Unlock()
+		return replayCaptureVT(vt, cols, rows, colors, gostty.FormatterFormatPlain, false, true)
 	}
-	return s.term.FormatString(gostty.FormatOptions{
-		Format: gostty.FormatterFormatPlain,
-		Unwrap: true,
-	})
+	defer s.mu.Unlock()
+	return formatTerminal(s.term, gostty.FormatterFormatPlain, false, true)
 }
 
 // StyledScreen renders the rows the active screen shows, without the
@@ -1564,18 +1575,7 @@ func (s *Session) StyledScreen() (string, error) {
 	if s.state == protocol.StateExited {
 		return s.finalStyled.GetText(), nil
 	}
-	t := s.term.Terminal()
-	total := t.ActiveScreen().Scrollbar().Total
-	rows := min(uint64(t.Rows()), total)
-	if rows == 0 || t.Cols() == 0 {
-		return "", nil
-	}
-	var b strings.Builder
-	sel := gostty.Selection{StartY: uint32(total - rows), EndX: t.Cols() - 1, EndY: uint32(total - 1)}
-	if _, err := t.FormatSelection(gostty.FormatOptions{Format: gostty.FormatterFormatVt, Unwrap: true}, sel, &b); err != nil {
-		return "", err
-	}
-	return b.String(), nil
+	return formatTerminal(s.term, gostty.FormatterFormatVt, true, true)
 }
 
 // replayedModes are the DEC private modes a program sets that a terminal
@@ -1890,10 +1890,7 @@ func (s *Session) pump() {
 				delete(s.subs, id)
 				sub.closeLocked()
 			}
-			s.finalPlain, _ = s.snapshotLocked(false)
-			s.finalStyled, _ = s.snapshotLocked(true)
-			s.finalCaptureVT, _ = captureFinalVTLocked(s.term)
-			s.term.Close()
+			s.releaseTermLocked()
 
 			s.recomputeLocked(time.Now())
 			s.changedLocked()
@@ -1924,10 +1921,7 @@ func (s *Session) pump() {
 				delete(s.subs, id)
 				sub.closeLocked()
 			}
-			s.finalPlain, _ = s.snapshotLocked(false)
-			s.finalStyled, _ = s.snapshotLocked(true)
-			s.finalCaptureVT, _ = captureFinalVTLocked(s.term)
-			s.term.Close()
+			s.releaseTermLocked()
 
 			s.recomputeLocked(time.Now())
 			s.changedLocked()

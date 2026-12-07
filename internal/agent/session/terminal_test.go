@@ -157,25 +157,61 @@ func TestUnreadRepliesDoNotHoldTheSession(t *testing.T) {
 	}
 }
 
-// PlainTextUnwrapped joins soft-wrapped terminal rows back into logical lines.
-func TestPlainTextUnwrappedJoinsSoftWraps(t *testing.T) {
+// PlainTextUnwrapped is the whole buffer, scrollback and all, with
+// soft-wrapped rows joined back into logical lines, while the agent runs
+// and once it exited; the screen it shows is only the rows on screen.
+func TestPlainTextUnwrappedKeepsTheScrollback(t *testing.T) {
 	for _, b := range procBackends() {
 		t.Run(b.name, func(t *testing.T) {
 			long := strings.Repeat("abcdefghij", 6) // 60 cols on a 40-col terminal
 			s, err := Start(b.spec(t, Spec{
-				ID:      "unwrap",
-				Command: []string{"/bin/sh", "-c", `printf '%s\n' "` + long + `"; sleep 5`},
-				Cols:    40,
-				Rows:    10,
+				ID: "unwrap",
+				Command: []string{"/bin/sh", "-c",
+					`i=0; while [ $i -lt 30 ]; do echo "scrolled $i"; i=$((i+1)); done; printf '%s\n' "` + long + `"; read _`},
+				Cols: 40,
+				Rows: 6,
 			}))
 			if err != nil {
 				t.Fatal(err)
 			}
 			t.Cleanup(func() { _ = s.Close() })
+			whole := func(when string) {
+				t.Helper()
+				text, err := s.PlainTextUnwrapped()
+				if err != nil {
+					t.Fatalf("%s: %v", when, err)
+				}
+				if !strings.Contains(text, "scrolled 0\n") || !strings.Contains(text, long) {
+					t.Fatalf("%s: PlainTextUnwrapped lost the scrollback or a joined row:\n%q", when, text)
+				}
+				snap, err := s.Snapshot(false)
+				if err != nil || !strings.Contains(snap.GetText(), "scrolled 0\n") {
+					t.Fatalf("%s: the plain snapshot lost the scrollback: %v\n%q", when, err, snap.GetText())
+				}
+			}
+
 			waitFor(t, func() bool {
 				text, err := s.PlainTextUnwrapped()
 				return err == nil && strings.Contains(text, long)
 			})
+			whole("running")
+			screen, _, ok := s.ScreenState()
+			if !ok || strings.Contains(screen, "scrolled 0\n") || !strings.Contains(screen, "scrolled 29") {
+				t.Fatalf("ScreenState is not the rows on screen:\n%q", screen)
+			}
+
+			if _, err := s.Write([]byte("\n")); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-s.Done():
+			case <-time.After(5 * time.Second):
+				t.Fatal("the program did not exit")
+			}
+			whole("exited")
+			if _, _, ok := s.ScreenState(); ok {
+				t.Fatal("an exited session has a screen state")
+			}
 		})
 	}
 }
