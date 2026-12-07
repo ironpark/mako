@@ -257,4 +257,63 @@ class SessionFeaturesTest {
         assertEquals(3, rewindConversationTurnIndex(partialNoId, supportsProviderParity = true))
         assertEquals(3, rewindConversationTurnIndex(partialNoId, supportsProviderParity = false))
     }
+
+    @Test
+    fun goalActionsGateOnCanEditCanClearAndCapGoal() {
+        // Active goal with canEdit=false, canClear=false (e.g. OMP RPC or read-only agy goal).
+        val readOnlyGoal = GoalStatus.newBuilder()
+            .setStatus(GOAL_STATUS_ACTIVE)
+            .setText("Finish migration")
+            .setCanEdit(false)
+            .setCanClear(false)
+            .build()
+        val withReadOnlyGoal = SessionInfo.newBuilder()
+            .setState("running")
+            .setCaps(CAP_CHAT or CAP_GOAL)
+            .setGoal(readOnlyGoal)
+            .build()
+        assertFalse(withReadOnlyGoal.canEditGoal(supportsGoal = true))
+        assertFalse(withReadOnlyGoal.canClearGoal(supportsGoal = true))
+        assertFalse(withReadOnlyGoal.canSetGoal(supportsGoal = true, supportsCapGoal = true))
+
+        // Active goal with canEdit=true, canClear=false.
+        val editOnly = withReadOnlyGoal.toBuilder()
+            .setGoal(readOnlyGoal.toBuilder().setCanEdit(true).setCanClear(false))
+            .build()
+        assertTrue(editOnly.canEditGoal(supportsGoal = true))
+        assertFalse(editOnly.canClearGoal(supportsGoal = true))
+
+        // Active goal with canEdit=false, canClear=true.
+        val clearOnly = withReadOnlyGoal.toBuilder()
+            .setGoal(readOnlyGoal.toBuilder().setCanEdit(false).setCanClear(true))
+            .build()
+        assertFalse(clearOnly.canEditGoal(supportsGoal = true))
+        assertTrue(clearOnly.canClearGoal(supportsGoal = true))
+
+        // Active goal with both true requires running state and supportsGoal.
+        val editable = withReadOnlyGoal.toBuilder()
+            .setGoal(readOnlyGoal.toBuilder().setCanEdit(true).setCanClear(true))
+            .build()
+        assertTrue(editable.canEditGoal(supportsGoal = true))
+        assertTrue(editable.canClearGoal(supportsGoal = true))
+        assertFalse(editable.canEditGoal(supportsGoal = false))
+        assertFalse(editable.toBuilder().setState("exited").build().canEditGoal(supportsGoal = true))
+
+        // No active goal: >= 78 (supportsCapGoal=true) gates "Set goal" strictly on CAP_GOAL.
+        val noGoalWithCap = SessionInfo.newBuilder()
+            .setState("running")
+            .setCaps(CAP_CHAT or CAP_GOAL)
+            .build()
+        val noGoalWithoutCap = SessionInfo.newBuilder()
+            .setState("running")
+            .setCaps(CAP_CHAT)
+            .build()
+        assertTrue(noGoalWithCap.canSetGoal(supportsGoal = true, supportsCapGoal = true))
+        assertFalse(noGoalWithoutCap.canSetGoal(supportsGoal = true, supportsCapGoal = true))
+        assertFalse(noGoalWithCap.toBuilder().setState("exited").build().canSetGoal(supportsGoal = true, supportsCapGoal = true))
+
+        // Legacy (< 78) daemon retains fallback when supportsGoal=true.
+        assertTrue(noGoalWithoutCap.canSetGoal(supportsGoal = true, supportsCapGoal = false))
+        assertFalse(noGoalWithoutCap.canSetGoal(supportsGoal = false, supportsCapGoal = false))
+    }
 }

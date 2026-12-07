@@ -2,6 +2,7 @@ package transcript
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -120,6 +121,13 @@ func ompSameStat(a, b os.FileInfo) bool {
 }
 
 func (j *ompJournal) scan(f *os.File, stat os.FileInfo) error {
+	return j.scanCtx(context.Background(), f, stat)
+}
+
+func (j *ompJournal) scanCtx(ctx context.Context, f *os.File, stat os.FileInfo) error {
+	if ctx != nil && ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if ompSameStat(j.stat, stat) {
 		return nil
 	}
@@ -130,6 +138,9 @@ func (j *ompJournal) scan(f *os.File, stat os.FileInfo) error {
 	var long []byte
 	defer func() { agent.GiveBack(r, long) }()
 	for {
+		if ctx != nil && ctx.Err() != nil {
+			return ctx.Err()
+		}
 		line, err := agent.ReadRecord(r, &long)
 		if err == io.EOF {
 			j.stat = stat
@@ -214,6 +225,76 @@ func (j *ompJournal) readBranch(f *os.File, a agent.Logs, leaf string, span Span
 // recorded active leaf.
 func ReadAllOMPBranch(info *protocol.SessionInfo, path, leaf string) (msgs []*protocol.ChatMessage, truncated bool, err error) {
 	return readAllOMPBranchWithLimits(info, path, leaf, maxHandoffLogRead, maxHandoffHeadRead, maxHandoffMessages)
+}
+
+// ReadFullOMPBranchSequential reads the active OMP branch sequentially from
+// root to leaf without head+tail byte eliding, honoring ctx cancellation. When
+// anchor is non-nil, folding of messages, tool results, goals, and model usage
+// stops strictly BEFORE user turn T's record so zero post-cutoff state can
+// leak into turns < T, while preserving raw un-truncated user turn text (up to
+// MaxBranchDraftBytes) for anchor hashing and draft seeding.
+func ReadFullOMPBranchSequential(ctx context.Context, info *protocol.SessionInfo, path, leaf string, anchor *BranchAnchor) (SequentialSegment, error) {
+	if ctx != nil && ctx.Err() != nil {
+		return SequentialSegment{}, ctx.Err()
+	}
+	a, ok := logsFor(info.GetAgent(), path)
+	if err := homefs.CheckConfined(path); err != nil {
+		return SequentialSegment{}, err
+	}
+	stat, err := homefs.Stat(path)
+	if err != nil {
+		return SequentialSegment{}, err
+	}
+	if err := verify(a, ok, info, path); err != nil {
+		return SequentialSegment{}, err
+	}
+	f, err := homefs.Open(path)
+	if err != nil {
+		return SequentialSegment{}, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil {
+		return SequentialSegment{}, err
+	}
+	if !os.SameFile(stat, opened) {
+		return SequentialSegment{}, errors.New("OMP transcript changed while opening it")
+	}
+	j := &ompJournal{path: path, entries: make(map[string]ompRecord)}
+	if err := j.scanCtx(ctx, f, opened); err != nil {
+		return SequentialSegment{}, err
+	}
+	if leaf == "" {
+		leaf = j.activeLeaf()
+	}
+	branch, err := j.collectBranch(leaf)
+	if err != nil {
+		return SequentialSegment{}, err
+	}
+
+	dec := a.NewDecoder()
+	fold := newBranchFold(a, info.GetConversationId(), anchor)
+	if fold.stop {
+		return fold.finish()
+	}
+	var buf []byte
+	for _, e := range branch {
+		if ctx != nil && ctx.Err() != nil {
+			return SequentialSegment{}, ctx.Err()
+		}
+		if cap(buf) < int(e.size) {
+			buf = make([]byte, e.size)
+		}
+		buf = buf[:e.size]
+		if _, err := f.ReadAt(buf, e.start); err != nil {
+			return SequentialSegment{}, err
+		}
+		fold.takeRecord(buf, dec.Line(buf))
+		if fold.stop {
+			break
+		}
+	}
+	return fold.finish()
 }
 
 func readAllOMPBranchWithLimits(info *protocol.SessionInfo, path, leaf string, maxBytes, maxHeadBytes int64, maxMessages int) ([]*protocol.ChatMessage, bool, error) {

@@ -924,6 +924,7 @@ func TestCodexBridgeBackgroundTerminalsAndForegroundFilter(t *testing.T) {
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
 
+	s.SetConversation("th-bg", "")
 	b := newCodexBridge(t.Context(), s.ID(), client, nil, nil, nil)
 	b.setThread("th-bg", true)
 	// Simulate foreground command in progress before attach triggers first poll.
@@ -1375,6 +1376,7 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
 
+	s.SetConversation("th-wedged", "")
 	b := newCodexBridge(t.Context(), s.ID(), client1, oldCmd, oldExited, func() { _ = os.Remove(oldSock) })
 	b.setThread("th-wedged", true)
 	var restartCount atomic.Int32
@@ -1412,7 +1414,10 @@ func TestCodexAbortTimeoutTriggersForceRestartResumeAndPTYRespawn(t *testing.T) 
 		"threadId": "th-wedged", "turnId": "turn-wedged",
 		"item": map[string]any{"type": "commandExecution", "id": "cmd-1", "command": "sleep 9999"},
 	})
-	s.ReportBridgeTasks([]*protocol.BackgroundTask{{Id: "bg-1", Command: "old-bg", Running: true}})
+	b.mu.Lock()
+	bgEpoch := b.taskEpoch
+	b.mu.Unlock()
+	s.ReportBridgeTasks("th-wedged", bgEpoch, []*protocol.BackgroundTask{{Id: "bg-1", Command: "old-bg", Running: true}})
 	waitFor(t, "wedged turn state not established", func() bool {
 		return s.Info().GetStatus() == protocol.AgentWorking && len(d.live.blocks(liveKey(s.ID(), ""))) == 1
 	})

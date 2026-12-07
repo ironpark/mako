@@ -31,9 +31,16 @@ type sessionTargeted interface {
 	GetSessionId() string
 }
 
+type sourceSessionTargeted interface {
+	GetSourceSessionId() string
+}
+
 func localSessionID(req any) string {
 	if st, ok := req.(sessionTargeted); ok {
 		return st.GetSessionId()
+	}
+	if st, ok := req.(sourceSessionTargeted); ok {
+		return st.GetSourceSessionId()
 	}
 	return ""
 }
@@ -323,25 +330,59 @@ func open[R proto.Message](ctx context.Context, d *Daemon, typ protocol.Type, re
 	return reply, stream, nil
 }
 
-// stampTunnelReply rewrites a tunneled remote makod's internal NodeId on
-// SessionInfo replies to the SSH host's nodeID ("ssh:<id>"), matching
-// ownSessions so callers that immediately attach or address follow-up RPCs
-// route back through the SSH tunnel rather than an unreachable mesh NodeId.
-func stampTunnelReply[R proto.Message](d *Daemon, nodeID string, reply R) R {
-	si, ok := any(reply).(*protocol.SessionInfo)
-	if !ok || si == nil {
-		return reply
+func restampNodeID(si *protocol.SessionInfo, remoteID, nodeID string) (*protocol.SessionInfo, bool) {
+	if si == nil {
+		return nil, false
 	}
-	remoteID := d.ssh.remoteNodeID(nodeID)
 	if on := si.GetNodeId(); on != "" && remoteID != "" && on != remoteID {
-		return reply
+		return si, false
 	}
 	cp := proto.CloneOf(si)
 	cp.NodeId = nodeID
 	if remoteID != "" && cp.GetParentNodeId() == remoteID {
 		cp.ParentNodeId = nodeID
 	}
-	return any(cp).(R)
+	return cp, true
+}
+
+// stampTunnelReply rewrites a tunneled remote makod's internal NodeId on
+// SessionInfo replies (and result envelopes embedding SessionInfo) to the SSH
+// host's nodeID ("ssh:<id>"), matching ownSessions so callers that immediately
+// attach or address follow-up RPCs route back through the SSH tunnel rather
+// than an unreachable mesh NodeId.
+func stampTunnelReply[R proto.Message](d *Daemon, nodeID string, reply R) R {
+	remoteID := d.ssh.remoteNodeID(nodeID)
+	switch v := any(reply).(type) {
+	case *protocol.SessionInfo:
+		if cp, ok := restampNodeID(v, remoteID, nodeID); ok {
+			return any(cp).(R)
+		}
+	case *protocol.BranchSessionResult:
+		if v != nil {
+			if cpSI, ok := restampNodeID(v.GetSession(), remoteID, nodeID); ok {
+				cp := proto.CloneOf(v)
+				cp.Session = cpSI
+				return any(cp).(R)
+			}
+		}
+	case *protocol.SwitchSessionAgentResult:
+		if v != nil {
+			if cpSI, ok := restampNodeID(v.GetSession(), remoteID, nodeID); ok {
+				cp := proto.CloneOf(v)
+				cp.Session = cpSI
+				return any(cp).(R)
+			}
+		}
+	case *protocol.PromoteToWorktreeResult:
+		if v != nil {
+			if cpSI, ok := restampNodeID(v.GetSession(), remoteID, nodeID); ok {
+				cp := proto.CloneOf(v)
+				cp.Session = cpSI
+				return any(cp).(R)
+			}
+		}
+	}
+	return reply
 }
 
 // streamFor opens a stream to a peer for the node req is addressed to.
@@ -360,6 +401,12 @@ func (d *Daemon) streamFor(ctx context.Context, req routed) (*transport.Stream, 
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
 			Message: "OMP RPC controls require an updated daemon on the target node",
+		}
+	}
+	if _, ok := req.(*protocol.BranchSessionFromTurn); ok && node.GetRevision() < protocol.RevisionBranchSession {
+		return nil, &protocol.CodedError{
+			Code:    protocol.CodeUnsupported,
+			Message: "branching from a turn requires an updated daemon on the target node",
 		}
 	}
 	return d.peerStream(ctx, node)

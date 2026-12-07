@@ -120,7 +120,53 @@ func newSideQuestionState() *sideQuestionState {
 	}
 }
 
-// sideQuestionCapable reports whether session s can answer a side chat
+// canAskSideQuestion reports whether info can answer a side chat question
+// either natively (CapSideQuestion) or through a read-only transcript fallback
+// (CapChat), returning a human-readable reason when unavailable. On
+// RevisionProviderParity (>= 77) nodes, read-only fallback requires at least
+// one agent advertising CapNoToolsOneShot on the owning node.
+func canAskSideQuestion(conn connState, nodes []*protocol.Node, info *protocol.SessionInfo, local []string) (ok bool, reason string) {
+	if info == nil {
+		return false, ""
+	}
+	if isOMPRPCSession(info) {
+		if info.GetState() != protocol.StateRunning {
+			return false, T("No active session")
+		}
+		if !nodeSupportsRevision(conn, nodes, info.GetNodeId(), protocol.RevisionOMPRPCControls) {
+			return false, T("Update this node's daemon to use side chats.")
+		}
+		return true, ""
+	}
+	native := hasCap(info, protocol.CapSideQuestion)
+	if !native && !sessionChatCapable(nodes, info) {
+		return false, T("This agent does not support side chats.")
+	}
+	if info.GetNodeId() != "" && len(nodes) > 0 {
+		hasRev := false
+		if self := conn.Self; self != nil && self.GetId() == info.GetNodeId() {
+			hasRev = self.GetRevision() >= protocol.RevisionSideQuestion
+		} else {
+			for _, n := range nodes {
+				if n.GetId() == info.GetNodeId() {
+					hasRev = n.GetRevision() >= protocol.RevisionSideQuestion
+					break
+				}
+			}
+		}
+		if !hasRev {
+			return false, T("Update this node's daemon to use side chats.")
+		}
+	}
+	if !native && nodeSupportsRevision(conn, nodes, info.GetNodeId(), protocol.RevisionProviderParity) {
+		if len(nodeOneShotTargets(conn, nodes, info.GetNodeId(), local, true)) == 0 {
+			return false, T("This agent does not support side chats.")
+		}
+	}
+	return true, ""
+}
+
+// sideQuestionCapable reports whether session id can answer a side chat
 // question either natively (CapSideQuestion) or through a read-only transcript
 // fallback (CapChat), returning a human-readable reason when unavailable.
 func (m *model) sideQuestionCapable(id string) (ok bool, reason string) {
@@ -128,23 +174,7 @@ func (m *model) sideQuestionCapable(id string) (ok bool, reason string) {
 	if !found {
 		return false, ""
 	}
-	if isOMPRPCSession(s) {
-		if s.GetState() != protocol.StateRunning {
-			return false, T("No active session")
-		}
-		if !m.ompRPCControls(id) {
-			return false, T("Update this node's daemon to use side chats.")
-		}
-		return true, ""
-	}
-	nodes := ggui.Peek(m.Nodes)
-	if !hasCap(s, protocol.CapSideQuestion) && !sessionChatCapable(nodes, s) {
-		return false, T("This agent does not support side chats.")
-	}
-	if s.GetNodeId() != "" && len(ggui.Peek(m.Nodes)) > 0 && !m.nodeHas(id, protocol.RevisionSideQuestion) {
-		return false, T("Update this node's daemon to use side chats.")
-	}
-	return true, ""
+	return canAskSideQuestion(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s, ggui.Peek(m.Agents))
 }
 
 // parseSideQuestionCommand checks whether draft starts with `/side` or `/btw`
@@ -451,7 +481,7 @@ func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Rea
 	return ggui.Reactive(func() ggui.Widget {
 		info, _ := sessionIn(m.Sessions.Get(), id)
 		command := sideChatCommand(info)
-		capable, reason := m.sideQuestionCapable(id)
+		capable, reason := canAskSideQuestion(m.Conn.Get(), m.Nodes.Get(), info, m.Agents.Get())
 		if !capable {
 			if reason == "" {
 				return widget.Box()

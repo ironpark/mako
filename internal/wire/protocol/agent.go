@@ -2,6 +2,8 @@ package protocol
 
 import (
 	"cmp"
+	"crypto/sha256"
+	"encoding/hex"
 	"slices"
 	"strings"
 
@@ -31,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = 77
+const Revision = 78
+
+// RevisionBranchSession adds verified-anchor non-destructive session branching
+// from any prior user turn (BranchSessionFromTurn / BranchSessionResult,
+// Envelope 217-218).
+const RevisionBranchSession = 78
 
 // RevisionProviderParity adds dynamic per-session rewind/tip-fork capability
 // bits (CapRewind..CapForkTip), node-level AgentInfo launch capability bits
@@ -457,9 +464,9 @@ func (a *AgentInfo) Channels() (r, g, b, alpha uint8) {
 }
 
 // Caps are what mako follows of an agent, SessionInfo.Caps and AgentInfo.Caps:
-// bits 0..7 are static driver/backend capabilities, bits 8..11 are dynamic
-// per-session capabilities (owned exclusively by Session.SetDynamicCaps), and
-// bits 12..16 are node-level AgentInfo launch/execution capabilities.
+// bits 0..7 are static driver/backend capabilities, bits 8..11 and 17 are
+// dynamic per-session capabilities (owned exclusively by Session.SetDynamicCaps),
+// and bits 12..16 are node-level AgentInfo launch/execution capabilities.
 const (
 	CapChat         uint32 = 1 << iota // its conversation reads from a log: chat, usage
 	CapHooks                           // its hooks report: status, approvals
@@ -482,6 +489,9 @@ const (
 	CapAgentsMDFallback // supports AgentsMDFallbackFlag at launch
 	CapAutoMemory       // supports AutoMemoryFlag at launch
 	CapNoToolsOneShot   // guarantees zero-tool one-shot execution (SupportsNoToolsOneShot)
+
+	// Dynamic per-session goal capability (revision 78, bit 17).
+	CapGoal // session backend supports setting/managing goals via GoalAction
 )
 
 // Modes reported on SideQuestionAnswer.Mode.
@@ -800,3 +810,19 @@ const (
 	PromoteModeFresh   = "fresh"
 	PromoteModeStopped = "stopped"
 )
+
+// TrimPromptSpace trims only ASCII horizontal/vertical prompt boundary
+// whitespace (' ', '\t', '\n', '\r') so Go and Kotlin/JVM clients agree on
+// every Unicode input (including U+0085 NEL, U+001C FS, U+00A0 NBSP).
+func TrimPromptSpace(s string) string {
+	return strings.Trim(s, " \t\n\r")
+}
+
+// PromptSHA256 returns the canonical lowercase hex SHA-256 hash of a user
+// prompt normalized for BranchSessionFromTurn anchor verification across Go
+// and Android clients.
+func PromptSHA256(text string) string {
+	norm := TrimPromptSpace(strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n"))
+	sum := sha256.Sum256([]byte(norm))
+	return hex.EncodeToString(sum[:])
+}

@@ -539,15 +539,16 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 		s.ReportActivity(info.GetConversationId(), activity.Status, activity.At, activity.Said, activity.Agents)
 		authErr := enrichAuthError(info.GetAgent(), d.sessionAuthEnv(s), activity.AuthError)
 		s.ReportLogAuthError(info.GetConversationId(), authErr, activity.AuthErrorAt, activity.AuthClearedAt)
-		if len(activity.Tasks) > 0 || d.codexBridge(s.ID()) == nil {
-			s.ReportTasks(info.GetConversationId(), activity.Tasks)
-		}
+		s.ReportTasks(info.GetConversationId(), activity.Tasks)
 		if activity.Goal != nil {
 			goal := proto.CloneOf(activity.Goal)
 			if goal.GetStatus() == protocol.GoalActive {
-				if _, ok := agentreg.As[agent.GoalCommands](info.GetAgent()); ok {
-					goal.CanEdit = true
-					goal.CanClear = true
+				saved, _ := d.savedEntry(s.ID())
+				if d.acpBridge(s.ID()) == nil {
+					if drv, ok := d.nativeSessionDriver(info, saved, d.agents()); ok {
+						_, goal.CanEdit = drv.(agent.GoalEditor)
+						_, goal.CanClear = drv.(agent.GoalClearer)
+					}
 				}
 			}
 			s.ReportGoal(info.GetConversationId(), goal)

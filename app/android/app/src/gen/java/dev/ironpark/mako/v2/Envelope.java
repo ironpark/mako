@@ -199,6 +199,8 @@ public  final class Envelope extends
     WAIT_SESSION(214),
     OMP_ACTION(215),
     OMP_ACTION_RESULT(216),
+    BRANCH_SESSION_FROM_TURN(217),
+    BRANCH_SESSION_RESULT(218),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -387,6 +389,8 @@ public  final class Envelope extends
         case 214: return WAIT_SESSION;
         case 215: return OMP_ACTION;
         case 216: return OMP_ACTION_RESULT;
+        case 217: return BRANCH_SESSION_FROM_TURN;
+        case 218: return BRANCH_SESSION_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -9890,6 +9894,126 @@ public  final class Envelope extends
     }
   }
 
+  public static final int BRANCH_SESSION_FROM_TURN_FIELD_NUMBER = 217;
+  /**
+   * <pre>
+   * Non-destructive session branching from a verified user turn (revision 78).
+   * </pre>
+   *
+   * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+   */
+  @java.lang.Override
+  public boolean hasBranchSessionFromTurn() {
+    return bodyCase_ == 217;
+  }
+  /**
+   * <pre>
+   * Non-destructive session branching from a verified user turn (revision 78).
+   * </pre>
+   *
+   * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.BranchSessionFromTurn getBranchSessionFromTurn() {
+    if (bodyCase_ == 217) {
+       return (dev.ironpark.mako.v2.BranchSessionFromTurn) body_;
+    }
+    return dev.ironpark.mako.v2.BranchSessionFromTurn.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Non-destructive session branching from a verified user turn (revision 78).
+   * </pre>
+   *
+   * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+   */
+  private void setBranchSessionFromTurn(dev.ironpark.mako.v2.BranchSessionFromTurn value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 217;
+  }
+  /**
+   * <pre>
+   * Non-destructive session branching from a verified user turn (revision 78).
+   * </pre>
+   *
+   * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+   */
+  private void mergeBranchSessionFromTurn(dev.ironpark.mako.v2.BranchSessionFromTurn value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 217 &&
+        body_ != dev.ironpark.mako.v2.BranchSessionFromTurn.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.BranchSessionFromTurn.newBuilder((dev.ironpark.mako.v2.BranchSessionFromTurn) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 217;
+  }
+  /**
+   * <pre>
+   * Non-destructive session branching from a verified user turn (revision 78).
+   * </pre>
+   *
+   * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+   */
+  private void clearBranchSessionFromTurn() {
+    if (bodyCase_ == 217) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int BRANCH_SESSION_RESULT_FIELD_NUMBER = 218;
+  /**
+   * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasBranchSessionResult() {
+    return bodyCase_ == 218;
+  }
+  /**
+   * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.BranchSessionResult getBranchSessionResult() {
+    if (bodyCase_ == 218) {
+       return (dev.ironpark.mako.v2.BranchSessionResult) body_;
+    }
+    return dev.ironpark.mako.v2.BranchSessionResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+   */
+  private void setBranchSessionResult(dev.ironpark.mako.v2.BranchSessionResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 218;
+  }
+  /**
+   * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+   */
+  private void mergeBranchSessionResult(dev.ironpark.mako.v2.BranchSessionResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 218 &&
+        body_ != dev.ironpark.mako.v2.BranchSessionResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.BranchSessionResult.newBuilder((dev.ironpark.mako.v2.BranchSessionResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 218;
+  }
+  /**
+   * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+   */
+  private void clearBranchSessionResult() {
+    if (bodyCase_ == 218) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -19287,6 +19411,126 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Non-destructive session branching from a verified user turn (revision 78).
+     * </pre>
+     *
+     * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+     */
+    @java.lang.Override
+    public boolean hasBranchSessionFromTurn() {
+      return instance.hasBranchSessionFromTurn();
+    }
+    /**
+     * <pre>
+     * Non-destructive session branching from a verified user turn (revision 78).
+     * </pre>
+     *
+     * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.BranchSessionFromTurn getBranchSessionFromTurn() {
+      return instance.getBranchSessionFromTurn();
+    }
+    /**
+     * <pre>
+     * Non-destructive session branching from a verified user turn (revision 78).
+     * </pre>
+     *
+     * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+     */
+    public Builder setBranchSessionFromTurn(dev.ironpark.mako.v2.BranchSessionFromTurn value) {
+      copyOnWrite();
+      instance.setBranchSessionFromTurn(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Non-destructive session branching from a verified user turn (revision 78).
+     * </pre>
+     *
+     * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+     */
+    public Builder setBranchSessionFromTurn(
+        dev.ironpark.mako.v2.BranchSessionFromTurn.Builder builderForValue) {
+      copyOnWrite();
+      instance.setBranchSessionFromTurn(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Non-destructive session branching from a verified user turn (revision 78).
+     * </pre>
+     *
+     * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+     */
+    public Builder mergeBranchSessionFromTurn(dev.ironpark.mako.v2.BranchSessionFromTurn value) {
+      copyOnWrite();
+      instance.mergeBranchSessionFromTurn(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Non-destructive session branching from a verified user turn (revision 78).
+     * </pre>
+     *
+     * <code>.mako.v2.BranchSessionFromTurn branch_session_from_turn = 217 [json_name = "branchSessionFromTurn"];</code>
+     */
+    public Builder clearBranchSessionFromTurn() {
+      copyOnWrite();
+      instance.clearBranchSessionFromTurn();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasBranchSessionResult() {
+      return instance.hasBranchSessionResult();
+    }
+    /**
+     * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.BranchSessionResult getBranchSessionResult() {
+      return instance.getBranchSessionResult();
+    }
+    /**
+     * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+     */
+    public Builder setBranchSessionResult(dev.ironpark.mako.v2.BranchSessionResult value) {
+      copyOnWrite();
+      instance.setBranchSessionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+     */
+    public Builder setBranchSessionResult(
+        dev.ironpark.mako.v2.BranchSessionResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setBranchSessionResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+     */
+    public Builder mergeBranchSessionResult(dev.ironpark.mako.v2.BranchSessionResult value) {
+      copyOnWrite();
+      instance.mergeBranchSessionResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.BranchSessionResult branch_session_result = 218 [json_name = "branchSessionResult"];</code>
+     */
+    public Builder clearBranchSessionResult() {
+      copyOnWrite();
+      instance.clearBranchSessionResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -19480,9 +19724,11 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.WaitSession.class,
             dev.ironpark.mako.v2.OMPAction.class,
             dev.ironpark.mako.v2.OMPActionResult.class,
+            dev.ironpark.mako.v2.BranchSessionFromTurn.class,
+            dev.ironpark.mako.v2.BranchSessionResult.class,
           };
           java.lang.String info =
-              "\u0000\u00af\u0001\u0000\u0001\u00d8\u00af\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00b1\u0001\u0000\u0001\u00da\u00b1\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -19505,7 +19751,7 @@ public  final class Envelope extends
               "\u00be<\u0000\u00bf<\u0000\u00c0<\u0000\u00c1<\u0000\u00c2<\u0000\u00c3<\u0000\u00c4" +
               "<\u0000\u00c5<\u0000\u00c8<\u0000\u00c9<\u0000\u00ca<\u0000\u00cb<\u0000\u00ce<\u0000" +
               "\u00cf<\u0000\u00d0<\u0000\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5" +
-              "<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000";
+              "<\u0000\u00d6<\u0000\u00d7<\u0000\u00d8<\u0000\u00d9<\u0000\u00da<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

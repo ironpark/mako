@@ -262,6 +262,9 @@ type codexBridge struct {
 	mu                  sync.Mutex
 	closed              bool
 	epoch               uint64
+	session             *session.Session
+	taskEpoch           uint64
+	onTaskRelease       func()
 	restarting          bool
 	swapped             chan struct{} // closed and replaced on client/restart state changes
 	cmd                 *exec.Cmd
@@ -298,6 +301,7 @@ type codexBridge struct {
 	bgUnsupported       bool
 	bgInFlight          bool
 	bgDirty             bool
+	bgWorker            uint64
 	bgTimer             *time.Timer
 	bgStarted           map[string]int64
 	bgHasTasks          bool
@@ -636,7 +640,7 @@ func (b *codexBridge) hasCore() bool {
 	return b.coreClient != nil
 }
 
-func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func()) {
+func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func(), *session.Session, uint64) {
 	b.closed = true
 	b.epoch++
 	b.restarting = false
@@ -651,12 +655,47 @@ func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.C
 	cmd := b.cmd
 	exited := b.exited
 	cleanupFiles := b.cleanupFiles
+	sess := b.session
+	taskEpoch := b.taskEpoch
 	b.client = nil
 	b.coreClient = nil
 	b.cmd = nil
 	b.cleanupFiles = nil
+	b.session = nil
+	b.taskEpoch = 0
 	b.signalSwapLocked()
-	return client, coreClient, cmd, exited, cleanupFiles
+	return client, coreClient, cmd, exited, cleanupFiles, sess, taskEpoch
+}
+
+func (b *codexBridge) releaseTaskBridge(fallback *session.Session) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	sess := b.session
+	if sess == nil {
+		sess = fallback
+	}
+	taskEpoch := b.taskEpoch
+	b.taskEpoch = 0
+	b.mu.Unlock()
+	if sess != nil && taskEpoch != 0 {
+		sess.ReleaseTaskBridge(taskEpoch)
+	}
+}
+
+func (b *codexBridge) rebindTaskBridge(s *session.Session, epoch uint64) {
+	if b == nil || s == nil {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.closed || b.epoch != epoch || b.bgUnsupported {
+		return
+	}
+	b.bgStarted = map[string]int64{}
+	b.bgHasTasks = false
+	b.taskEpoch = s.BindTaskBridge()
 }
 
 // Detach disconnects from the WebSocket client and core control socket without
@@ -678,8 +717,11 @@ func (b *codexBridge) Detach() {
 	b.closeOnce.Do(func() {
 		b.cancel()
 		b.mu.Lock()
-		client, coreClient, _, _, _ := b.beginTeardownLocked()
+		client, coreClient, _, _, _, sess, taskEpoch := b.beginTeardownLocked()
 		b.mu.Unlock()
+		if sess != nil && taskEpoch != 0 {
+			sess.ReleaseTaskBridge(taskEpoch)
+		}
 		if client != nil {
 			_ = client.Close()
 		}
@@ -699,8 +741,11 @@ func (b *codexBridge) Close() {
 	b.closeOnce.Do(func() {
 		b.cancel()
 		b.mu.Lock()
-		client, coreClient, cmd, exited, cleanupFiles := b.beginTeardownLocked()
+		client, coreClient, cmd, exited, cleanupFiles, sess, taskEpoch := b.beginTeardownLocked()
 		b.mu.Unlock()
+		if sess != nil && taskEpoch != 0 {
+			sess.ReleaseTaskBridge(taskEpoch)
+		}
 		if client != nil {
 			_ = client.Close()
 		}
@@ -720,7 +765,7 @@ func (b *codexBridge) scheduleBackgroundRefresh(s *session.Session) {
 		return
 	}
 	b.mu.Lock()
-	if b.client == nil || b.bgUnsupported || b.tid == "" || b.ctx.Err() != nil {
+	if b.closed || b.client == nil || b.bgUnsupported || b.tid == "" || b.ctx.Err() != nil {
 		b.mu.Unlock()
 		return
 	}
@@ -735,54 +780,78 @@ func (b *codexBridge) scheduleBackgroundRefresh(s *session.Session) {
 	}
 	b.bgInFlight = true
 	b.bgDirty = false
+	b.bgWorker++
+	worker := b.bgWorker
 	b.mu.Unlock()
 
-	go b.runBackgroundRefresh(s)
+	go b.runBackgroundRefresh(s, worker)
 }
 
-func (b *codexBridge) runBackgroundRefresh(s *session.Session) {
+func (b *codexBridge) runBackgroundRefresh(s *session.Session, worker uint64) {
+	clearWorkerLocked := func() {
+		if b.bgWorker == worker {
+			b.bgInFlight = false
+			b.bgDirty = false
+		}
+	}
 	for {
 		b.mu.Lock()
 		tid := b.tid
 		unsupported := b.bgUnsupported
 		client := b.client
 		epoch := b.epoch
-		b.mu.Unlock()
-		if unsupported || tid == "" || client == nil || b.ctx.Err() != nil {
-			b.mu.Lock()
-			b.bgInFlight = false
-			b.bgDirty = false
+		taskEpoch := b.taskEpoch
+		if b.closed || unsupported || tid == "" || client == nil || taskEpoch == 0 || b.ctx.Err() != nil {
+			clearWorkerLocked()
 			b.mu.Unlock()
 			return
 		}
+		// Any refresh scheduled prior to this RPC is satisfied by the fetch we
+		// are about to run; clear bgDirty now so only requests arriving after we
+		// snapshot (tid, taskEpoch) trigger another pass.
+		b.bgDirty = false
+		b.mu.Unlock()
 
 		rows, err := b.listBackgroundTerminals(client, tid)
 
 		b.mu.Lock()
 		if b.epoch != epoch || b.closed {
-			b.bgInFlight = false
-			b.bgDirty = false
+			clearWorkerLocked()
 			b.mu.Unlock()
 			return
+		}
+		if b.taskEpoch != taskEpoch || b.tid != tid {
+			// Task epoch rotated or active thread switched while RPC was in
+			// flight: discard stale rows and re-loop for the new tid/taskEpoch,
+			// preserving bgDirty.
+			b.mu.Unlock()
+			continue
 		}
 		if err != nil {
 			if appserver.IsMethodNotFound(err) {
 				b.bgUnsupported = true
-				b.bgInFlight = false
-				b.bgDirty = false
+				clearWorkerLocked()
+				b.taskEpoch = 0
+				onRelease := b.onTaskRelease
 				b.mu.Unlock()
+				s.ReleaseTaskBridge(taskEpoch)
+				if onRelease != nil {
+					onRelease()
+				}
 				return
 			}
-			// Transient error: re-poll later if we previously saw live tasks.
-			retry := b.bgHasTasks && b.ctx.Err() == nil
-			dirty := b.bgDirty && b.ctx.Err() == nil
-			if dirty {
+			// Transient error: re-poll immediately if dirty, or later if we previously saw live tasks.
+			if b.bgDirty && b.ctx.Err() == nil {
 				b.bgDirty = false
 				b.mu.Unlock()
 				continue
 			}
-			b.bgInFlight = false
-			if retry {
+			retry := b.bgHasTasks && b.ctx.Err() == nil
+			clearWorkerLocked()
+			if retry && b.bgWorker == worker {
+				if b.bgTimer != nil {
+					b.bgTimer.Stop()
+				}
 				b.bgTimer = time.AfterFunc(codexBGPollInterval, func() {
 					b.scheduleBackgroundRefresh(s)
 				})
@@ -826,25 +895,39 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session) {
 			}
 		}
 		b.bgHasTasks = len(tasks) > 0
-		dirty := b.bgDirty && b.ctx.Err() == nil
-		if dirty {
-			b.bgDirty = false
-		}
-		if !dirty {
-			b.bgInFlight = false
-			if b.bgHasTasks && b.ctx.Err() == nil {
-				b.bgTimer = time.AfterFunc(codexBGPollInterval, func() {
-					b.scheduleBackgroundRefresh(s)
-				})
-			}
-		}
 		b.mu.Unlock()
 
-		s.ReportBridgeTasks(tasks)
+		// Keep bgInFlight == true until ReportBridgeTasks commits so a
+		// concurrent scheduleBackgroundRefresh cannot spawn a second worker
+		// and commit snapshots out of order on the same taskEpoch.
+		s.ReportBridgeTasks(tid, taskEpoch, tasks)
 
-		if !dirty {
+		b.mu.Lock()
+		if b.epoch != epoch || b.closed {
+			clearWorkerLocked()
+			b.mu.Unlock()
 			return
 		}
+		if b.taskEpoch != taskEpoch || b.tid != tid {
+			b.mu.Unlock()
+			continue
+		}
+		if b.bgDirty && b.ctx.Err() == nil {
+			b.bgDirty = false
+			b.mu.Unlock()
+			continue
+		}
+		clearWorkerLocked()
+		if b.bgHasTasks && !b.bgUnsupported && b.ctx.Err() == nil && b.bgWorker == worker {
+			if b.bgTimer != nil {
+				b.bgTimer.Stop()
+			}
+			b.bgTimer = time.AfterFunc(codexBGPollInterval, func() {
+				b.scheduleBackgroundRefresh(s)
+			})
+		}
+		b.mu.Unlock()
+		return
 	}
 }
 

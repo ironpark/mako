@@ -616,6 +616,8 @@ type GoalEvent struct {
 	Revision   string    // deduplication key (e.g. attachment uuid)
 	SessionID  string    // native conversation ID on the record
 	Timestamp  time.Time // record timestamp, if present
+	Ordinal    int64     // monotonic transcript position (e.g. agy step_index), when HasOrdinal is true
+	HasOrdinal bool
 	Met        bool
 	Condition  string
 	Sentinel   bool
@@ -625,13 +627,35 @@ type GoalEvent struct {
 	Tokens     int64
 }
 
-// GoalCommands is an agent whose long-running goal can be updated or cleared
-// through slash commands submitted at its prompt (such as Claude Code's
-// `/goal <objective>` and `/goal clear`).
-type GoalCommands interface {
+// GoalSetter is an agent whose long-running goal can be started through a
+// slash command submitted at its prompt (such as Claude Code's or agy's
+// `/goal <objective>`). GoalCommandName returns the bare command name without
+// a leading `/` (e.g. "goal"), while GoalSetCommand returns the full slash
+// command line (e.g. "/goal <objective>").
+type GoalSetter interface {
 	GoalCommandName() string
 	GoalSetCommand(objective string) string
+}
+
+// GoalEditor is an agent whose active long-running goal can be edited in place
+// through a slash command submitted at its prompt.
+type GoalEditor interface {
+	GoalEditCommand(objective string) string
+}
+
+// GoalClearer is an agent whose active long-running goal can be cleared
+// through a slash command submitted at its prompt (such as Claude Code's
+// `/goal clear`).
+type GoalClearer interface {
 	GoalClearCommand() string
+}
+
+// GoalCommands composes GoalSetter, GoalEditor, and GoalClearer for agents
+// that support full slash-command goal lifecycle management.
+type GoalCommands interface {
+	GoalSetter
+	GoalEditor
+	GoalClearer
 }
 
 // SideQuestionState describes the state of a native side-question overlay

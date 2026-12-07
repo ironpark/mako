@@ -79,6 +79,7 @@ func TestProviderParityCapabilityBitLayout(t *testing.T) {
 		"CapAgentsMDFallback":  {protocol.CapAgentsMDFallback, 1 << 14},
 		"CapAutoMemory":        {protocol.CapAutoMemory, 1 << 15},
 		"CapNoToolsOneShot":    {protocol.CapNoToolsOneShot, 1 << 16},
+		"CapGoal":              {protocol.CapGoal, 1 << 17},
 	}
 	for name, tc := range wantBits {
 		if tc.got != tc.want {

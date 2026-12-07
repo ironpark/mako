@@ -3,6 +3,7 @@ package gui
 import (
 	"cmp"
 	"context"
+	"encoding/json"
 	"hash/fnv"
 	"image/color"
 	"maps"
@@ -41,6 +42,21 @@ type chatResult struct {
 type chatPages struct {
 	Messages   []*protocol.ChatMessage
 	Start, End int64
+	Truncated  bool
+}
+
+// chatHistoryContiguous reports whether the loaded older pages and live tail
+// window form an unbroken history from byte offset 0 of the current segment
+// (with zero unloaded gap between older.End and chat.Start), along with
+// whether any loaded page reported truncation.
+func chatHistoryContiguous(chat *protocol.Chat, older chatPages) (fullHistory, outerTruncated bool) {
+	if chat == nil {
+		return false, false
+	}
+	if older.End > 0 {
+		return older.Start == 0 && older.End == chat.GetStart(), older.Truncated || chat.GetTruncated()
+	}
+	return chat.GetStart() == 0, chat.GetTruncated()
 }
 
 type chatState struct {
@@ -354,9 +370,11 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 				older.End = span.Before
 			}
 			older.Messages, older.Start = joinChat(chat.GetMessages(), older.Messages), chat.GetStart()
+			older.Truncated = older.Truncated || chat.GetTruncated()
 			state.older.Set(older)
 		case chat.GetStart() == span.After: // the gap, whole
 			older.Messages, older.End = joinChat(older.Messages, chat.GetMessages()), span.Before
+			older.Truncated = older.Truncated || chat.GetTruncated()
 			state.older.Set(older)
 		default: // more came between than one read holds: start over
 			state.older.Set(chatPages{})
@@ -629,16 +647,8 @@ func chatView(m *model, id string, group int) ggui.Widget {
 	})
 	logged := ggui.Derived(func() []chatTurnItem {
 		v, older := state.result.Get(), state.older.Get()
-		fullHistory := v.Chat.GetStart() == 0
-		if older.End > 0 {
-			fullHistory = older.Start == 0
-		}
-		turns := chatTurns(loaded.Get(), agentsByCall(v.Chat.GetAgents()))
-		if fullHistory {
-			for i := range turns {
-				turns[i].FullHistory = true
-			}
-		}
+		fullHistory, outerTruncated := chatHistoryContiguous(v.Chat, older)
+		turns := chatTurnsWithSegments(loaded.Get(), agentsByCall(v.Chat.GetAgents()), fullHistory, outerTruncated, v.Chat.GetConversation())
 		return append(turns, pendingTurns(state.pending.Get())...)
 	}).WithEqual(deepEqual)
 	turns := withLive(logged, state)
@@ -908,19 +918,119 @@ func chatTurns(messages []*protocol.ChatMessage, agents map[string]*protocol.Sub
 	return turns
 }
 
+// handoffSegmentMeta is the segment anchor metadata carried in a handoff
+// divider message's Result JSON (produced by daemon/handoff.go).
+type handoffSegmentMeta struct {
+	Segment        *int   `json:"segment"`
+	ConversationID string `json:"conversation_id"`
+	Truncated      bool   `json:"truncated"`
+}
+
+func parseHandoffSegmentMeta(msg *protocol.ChatMessage) (handoffSegmentMeta, bool) {
+	if msg == nil || msg.GetRole() != "handoff" {
+		return handoffSegmentMeta{}, false
+	}
+	raw := strings.TrimSpace(msg.GetResult())
+	if raw == "" {
+		return handoffSegmentMeta{}, false
+	}
+	var meta handoffSegmentMeta
+	if err := json.Unmarshal([]byte(raw), &meta); err != nil {
+		return handoffSegmentMeta{}, false
+	}
+	if meta.Segment == nil || *meta.Segment < 0 {
+		return handoffSegmentMeta{}, false
+	}
+	return meta, true
+}
+
+// turnBranch carries per-turn segment anchor metadata for BranchSessionFromTurn,
+// covering both archived pre-handoff segments and the current live segment.
+type turnBranch struct {
+	HasSegmentIndex   bool   // true for archived pre-handoff segments; false for current (latest) segment
+	SegmentIndex      int    // 0-based archived segment index when HasSegmentIndex is true
+	SegmentConvID     string // expected_conversation_id for this segment
+	SegmentUserTurn   int    // 0-based user turn ordinal within this segment
+	SegmentContiguous bool   // true iff turns 0..SegmentUserTurn are contiguous from start of segment
+}
+
+// chatTurnsWithSegments builds chatTurns and annotates each user turn with
+// FullHistory (for current-segment rewind) and per-segment Branch metadata
+// across handoff dividers (for verified-anchor BranchSessionFromTurn).
+func chatTurnsWithSegments(messages []*protocol.ChatMessage, agents map[string]*protocol.SubAgent, fullHistory, outerTruncated bool, currentConvID string) []chatTurnItem {
+	turns := chatTurns(messages, agents)
+	if fullHistory {
+		for i := range turns {
+			turns[i].FullHistory = true
+		}
+	}
+
+	var dividers []int
+	for i := range turns {
+		if len(turns[i].Messages) == 1 && turns[i].Messages[0].GetRole() == "handoff" {
+			dividers = append(dividers, i)
+		}
+	}
+
+	// Archived pre-handoff runs: each run immediately precedes its divider.
+	runStart := 0
+	for r, divIdx := range dividers {
+		if meta, ok := parseHandoffSegmentMeta(turns[divIdx].Messages[0]); ok {
+			contiguous := !meta.Truncated
+			if r == 0 && (outerTruncated || !fullHistory) {
+				contiguous = false
+			}
+			segTurn := 0
+			for j := runStart; j < divIdx; j++ {
+				if len(turns[j].Messages) == 1 && turns[j].Messages[0].GetRole() == "user" {
+					turns[j].Branch = &turnBranch{
+						HasSegmentIndex:   true,
+						SegmentIndex:      *meta.Segment,
+						SegmentConvID:     meta.ConversationID,
+						SegmentUserTurn:   segTurn,
+						SegmentContiguous: contiguous,
+					}
+					segTurn++
+				}
+			}
+		}
+		runStart = divIdx + 1
+	}
+
+	// Current (latest) segment after the last handoff divider (or all turns if none).
+	curContiguous := fullHistory
+	if len(dividers) == 0 && outerTruncated {
+		curContiguous = false
+	}
+	segTurn := 0
+	for j := runStart; j < len(turns); j++ {
+		if len(turns[j].Messages) == 1 && turns[j].Messages[0].GetRole() == "user" {
+			turns[j].Branch = &turnBranch{
+				HasSegmentIndex:   false,
+				SegmentConvID:     currentConvID,
+				SegmentUserTurn:   segTurn,
+				SegmentContiguous: curContiguous,
+			}
+			segTurn++
+		}
+	}
+	return turns
+}
+
 // chatTurnItem is one turn of the feed: a message, or a run of tool calls
 // with the sub-agent each started, if any.
 type chatTurnItem struct {
 	Key           string
 	Messages      []*protocol.ChatMessage
 	Agents        []*protocol.SubAgent
-	UserTurnIndex int    // 0-based index among user turns in the loaded chat; -1 for non-user turns
-	FullHistory   bool   // true when offset 0 of the conversation log is loaded
-	Folded        bool   // a long run folded to a line
-	SwarmSync     bool   // a coalesced run of low-signal swarm coordination calls
-	Sending       bool   // a message sent, not yet in the log
-	Thinking      bool   // the agent thinks or reports a live activity status
-	Status        string // live activity label (e.g. "Reading file…"), empty for default "Thinking…"
+	UserTurnIndex int         // 0-based index among user turns in the current segment; -1 for archived/non-user turns
+	FullHistory   bool        // true when offset 0 of the current conversation log is loaded with no pagination gap
+	Branch        *turnBranch // non-nil for user turns in a branchable segment (archived or current)
+	Folded        bool        // a long run folded to a line
+	SwarmSync     bool        // a coalesced run of low-signal swarm coordination calls
+	Sending       bool        // a message sent, not yet in the log
+	Thinking      bool        // the agent thinks or reports a live activity status
+	Status        string      // live activity label (e.g. "Reading file…"), empty for default "Thinking…"
 }
 
 // chatGap is the room between the feed's turns, and chatTurnEstimate how
@@ -949,8 +1059,12 @@ func chatTurnRow(m *model, id string, info *protocol.SessionInfo, state *chatSta
 	}
 	if t.Messages[0].GetRole() != "tool" {
 		var rewind *turnRewind
-		if ggui.Peek(state.agent) == "" && t.Messages[0].GetRole() == "user" && t.UserTurnIndex >= 0 {
-			rewind = &turnRewind{UserTurnIndex: t.UserTurnIndex, FullHistory: t.FullHistory}
+		if ggui.Peek(state.agent) == "" && t.Messages[0].GetRole() == "user" && (t.UserTurnIndex >= 0 || t.Branch != nil) {
+			rewind = &turnRewind{
+				UserTurnIndex: t.UserTurnIndex,
+				FullHistory:   t.FullHistory,
+				Branch:        t.Branch,
+			}
 		}
 		return chatTurn(m, id, info, t.Messages[0], rewind)
 	}
@@ -1104,12 +1218,20 @@ func canRewindTurnAt(conn connState, nodes []*protocol.Node, info *protocol.Sess
 	return code && info != nil && msg.GetRole() == "user" && userTurnIndex >= 0
 }
 
-// turnRewind is where a user message the session can be rewound from is
-// in its conversation: its index among the user messages loaded, and
-// whether those are the whole conversation's.
+// turnRewind is where a user message the session can be rewound or branched
+// from sits in its conversation: its current-segment index for rewind, and
+// optional per-segment anchor metadata for BranchSessionFromTurn.
 type turnRewind struct {
 	UserTurnIndex int
 	FullHistory   bool
+	Branch        *turnBranch
+}
+
+func (t turnRewind) branchUserTurnIndex() int {
+	if t.Branch != nil {
+		return t.Branch.SegmentUserTurn
+	}
+	return t.UserTurnIndex
 }
 
 // chatTurn is a message of the conversation; rewind is nil for one the
@@ -1136,7 +1258,17 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 				code, _ := m.codeRewindIn(nodes, liveInfo)
 				return canRewindTurnAt(m.Conn.Get(), nodes, liveInfo, msg, at.UserTurnIndex, at.FullHistory, code)
 			})
+			canBranch := ggui.Derived(func() bool {
+				liveInfo, ok := sessionIn(m.Sessions.Get(), id)
+				if !ok {
+					return false
+				}
+				return canBranchTurnAt(m.Conn.Get(), m.Nodes.Get(), liveInfo, msg, at.branchUserTurnIndex())
+			})
 			actions = widget.Row(
+				ggui.If(canBranch, func() ggui.Widget {
+					return branchButton(m, id, msg, at)
+				}),
 				ggui.If(canRewind, func() ggui.Widget {
 					return rewindButton(m, id, msg, at)
 				}),

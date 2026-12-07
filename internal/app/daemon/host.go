@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -171,6 +172,64 @@ func (hub *hostHub) setDraft(h *sessionHost, dr *protocol.HostDraft, log func(er
 		hub.drafts[h.id] = dr
 	}
 	hub.saveSoonLocked(log)
+}
+
+// seedSessionDraft pre-populates the shared composer draft of sessionID (for
+// example on a newly branched session) so every Desktop and Android client
+// subscribing to sessionID receives text ready to edit and send. It never
+// overwrites a draft that a user or subscriber has already written.
+func (d *Daemon) seedSessionDraft(sessionID, text string) {
+	if sessionID == "" || strings.TrimSpace(text) == "" {
+		return
+	}
+	if len(text) > hostDraftMax {
+		n := hostDraftMax
+		for n > 0 && !utf8.RuneStart(text[n]) {
+			n--
+		}
+		text = text[:n]
+	}
+	hub := &d.hosts
+	hub.mu.Lock()
+	if hub.stopped || hub.closed[sessionID] {
+		hub.mu.Unlock()
+		return
+	}
+	h := hub.hosts[sessionID]
+	if h == nil {
+		if hub.drafts == nil {
+			hub.drafts = map[string]*protocol.HostDraft{}
+		}
+		if hub.drafts[sessionID].GetText() == "" {
+			hub.drafts[sessionID] = &protocol.HostDraft{
+				Text: text,
+				At:   timestamppb.Now(),
+			}
+			hub.saveSoonLocked(func(err error) { d.log.Warn("session host: drafts not saved", "err", err) })
+		}
+		hub.mu.Unlock()
+		return
+	}
+	hub.mu.Unlock()
+	h.seedInitialDraft(&protocol.HostOrigin{ClientId: "branch"}, text)
+}
+
+// unseedSessionDraft removes a pre-seeded draft for sessionID if no host was
+// ever started for it (for example when a branched session fails to launch).
+func (d *Daemon) unseedSessionDraft(sessionID string) {
+	if sessionID == "" {
+		return
+	}
+	hub := &d.hosts
+	hub.mu.Lock()
+	defer hub.mu.Unlock()
+	if hub.hosts[sessionID] != nil {
+		return
+	}
+	if _, ok := hub.drafts[sessionID]; ok {
+		delete(hub.drafts, sessionID)
+		hub.saveSoonLocked(func(err error) { d.log.Warn("session host: drafts not saved", "err", err) })
+	}
 }
 
 // saveSoonLocked has host.json written in a moment, with what changes of
@@ -362,27 +421,28 @@ type sessionHost struct {
 
 	actMu sync.Mutex // one action, or queued prompt typed, at a time
 
-	mu        sync.Mutex
-	s         *session.Session    // the session as it runs now
-	state     *protocol.HostState // its fields are replaced, never changed in place
-	infoKey   []byte              // what of state.Info an event is sent for
-	ring      []*protocol.HostEvent
-	ringBytes int
-	floor     uint64 // every event after it is in ring
-	subs      map[*hostSub]struct{}
-	clients   map[string]*hostClient
-	known     map[string]*hostKnown // by client
-	returned  map[string][]chan struct{}
-	queue     []hostQueued
-	queuedN   uint64
-	delivered time.Time // when a queued prompt was last typed
-	failed    int       // the times the first queued prompt failed to be typed
-	holds     int       // the requests holding the host (Daemon.host)
-	linger    *time.Timer
-	stop      context.CancelFunc
-	ready     chan struct{} // closed once the host has its state
-	stopped   chan struct{} // closed when it stops
-	shut      bool
+	mu          sync.Mutex
+	s           *session.Session    // the session as it runs now
+	state       *protocol.HostState // its fields are replaced, never changed in place
+	infoKey     []byte              // what of state.Info an event is sent for
+	ring        []*protocol.HostEvent
+	ringBytes   int
+	floor       uint64 // every event after it is in ring
+	subs        map[*hostSub]struct{}
+	clients     map[string]*hostClient
+	known       map[string]*hostKnown // by client
+	returned    map[string][]chan struct{}
+	queue       []hostQueued
+	queuedN     uint64
+	delivered   time.Time // when a queued prompt was last typed
+	failed      int       // the times the first queued prompt failed to be typed
+	holds       int       // the requests holding the host (Daemon.host)
+	linger      *time.Timer
+	stop        context.CancelFunc
+	ready       chan struct{} // closed once the host has its state
+	stopped     chan struct{} // closed when it stops
+	shut        bool
+	draftEdited bool // true once any draft mutation has been emitted on this host
 }
 
 type hostSub struct {
@@ -1212,8 +1272,23 @@ func (h *sessionHost) setDraft(origin *protocol.HostOrigin, text string) (*proto
 	return &protocol.SessionActionResult{Seq: h.draftLocked(origin, text)}, nil
 }
 
+// seedInitialDraft sets the initial draft on a live host only if no draft is
+// present and no draft edit has ever been emitted on this host.
+func (h *sessionHost) seedInitialDraft(origin *protocol.HostOrigin, text string) {
+	if len(text) > hostDraftMax {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.shut || h.draftEdited || h.state.GetDraft().GetText() != "" {
+		return
+	}
+	h.draftLocked(origin, text)
+}
+
 func (h *sessionHost) draftLocked(origin *protocol.HostOrigin, text string) uint64 {
 	dr := &protocol.HostDraft{Text: text, ClientId: origin.GetClientId(), At: timestamppb.Now()}
+	h.draftEdited = true
 	h.state.Draft = dr
 	h.d.hosts.setDraft(h, dr, func(err error) { h.d.log.Warn("session host: drafts not saved", "err", err) })
 	return h.emitLocked(origin, &protocol.HostEvent{Body: &protocol.HostEvent_Draft{Draft: dr}})

@@ -15,6 +15,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.CallSplit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material3.AlertDialog
@@ -43,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import dev.ironpark.mako.Mesh
 import dev.ironpark.mako.R
 import dev.ironpark.mako.v2.ChatMessage
+import dev.ironpark.mako.v2.Node
 import dev.ironpark.mako.v2.SessionInfo
 import dev.ironpark.mako.workspace.Json
 import kotlinx.coroutines.CancellationException
@@ -58,12 +60,15 @@ internal data class CodeCheckpoint(
     val createdAtMs: Long,
 )
 
-/** Target user turn chosen for conversation and/or code rewind. */
+/** Target user turn chosen for conversation/code rewind or verified-anchor branching. */
 internal data class RewindTarget(
     val message: ChatMessage,
     val userTurnIndex: Int,
     val fullHistory: Boolean = false,
     val expectedConversationId: String = "",
+    val segmentIndex: Int? = null,
+    val segmentUserTurn: Int = userTurnIndex,
+    val segmentContiguous: Boolean = fullHistory,
 )
 
 /**
@@ -154,6 +159,8 @@ internal fun RewindSessionDialog(
     messages: List<ChatMessage>,
     canRewindConversation: Boolean,
     supportsProviderParity: Boolean,
+    canBranch: Boolean = false,
+    onBranch: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onForked: (SessionInfo) -> Unit,
     onCodeRestored: (String) -> Unit,
@@ -316,6 +323,17 @@ internal fun RewindSessionDialog(
                         Text(stringResource(R.string.rewind_code_only))
                     }
                 }
+                if (canBranch && onBranch != null) {
+                    OutlinedButton(
+                        enabled = !busy,
+                        onClick = onBranch,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Icon(Icons.AutoMirrored.Outlined.CallSplit, null, Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(stringResource(R.string.branch_from_here))
+                    }
+                }
             }
         },
         confirmButton = {
@@ -382,6 +400,152 @@ internal fun RewindSessionDialog(
                     if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     else Text(stringResource(R.string.rewind_code_only))
                 }
+            }
+        },
+        dismissButton = {
+            TextButton(enabled = !busy, onClick = onDismiss) { Text(stringResource(R.string.cancel)) }
+        },
+    )
+}
+
+/**
+ * Dialog for non-destructively branching a new session strictly before [target]
+ * (revision 78) with optional target agent/profile selection.
+ */
+@Composable
+internal fun BranchSessionDialog(
+    mesh: Mesh,
+    session: SessionInfo,
+    node: Node?,
+    target: RewindTarget,
+    onDismiss: () -> Unit,
+    onBranched: (SessionInfo) -> Unit,
+) {
+    val act = actor()
+    var busy by remember { mutableStateOf(false) }
+
+    val targets = remember(node, session.agent, session.profile) {
+        val list = mutableListOf<Pair<String, String>>()
+        val current = session.agent to session.profile
+        if (current.first.isNotEmpty() && current.first != "shell") {
+            list += current
+        }
+        node?.agentsList?.forEach { ag ->
+            if (ag.name.isNotEmpty() && ag.name != "shell") {
+                val base = ag.name to ""
+                if (base !in list) list += base
+                ag.profilesList.forEach { p ->
+                    val pair = ag.name to p
+                    if (pair !in list) list += pair
+                }
+            }
+        }
+        list
+    }
+    var selected by remember(session.agent, session.profile) {
+        mutableStateOf(session.agent to session.profile)
+    }
+
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        icon = { Icon(Icons.AutoMirrored.Outlined.CallSplit, null) },
+        title = { Text(stringResource(R.string.branch_from_here)) },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Text(
+                    stringResource(R.string.branch_body),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                if (target.message.text.isNotBlank()) {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        shape = RoundedCornerShape(10.dp),
+                    ) {
+                        Text(
+                            target.message.text.trim().lineSequence().firstOrNull().orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        )
+                    }
+                }
+                if (targets.size > 1) {
+                    Text(
+                        stringResource(R.string.branch_target_agent),
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    targets.forEach { pair ->
+                        val isSelected = selected == pair
+                        val label = if (pair.second.isEmpty()) pair.first else "${pair.first} · ${pair.second}"
+                        Surface(
+                            color = if (isSelected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                            else MaterialTheme.colorScheme.surfaceContainerLow,
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(
+                                MakoColors.hairlineWidth,
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = !busy) { selected = pair },
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = if (!busy) ({ selected = pair }) else null,
+                                )
+                                Text(
+                                    label,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = !busy,
+                onClick = {
+                    busy = true
+                    act {
+                        try {
+                            val res = mesh.branchSessionFromTurn(
+                                s = session,
+                                messageId = target.message.id,
+                                promptSha256 = promptSha256(target.message.text),
+                                segmentIndex = target.segmentIndex,
+                                segmentUserTurn = if (target.segmentContiguous && target.segmentUserTurn >= 0) target.segmentUserTurn else null,
+                                expectedConversationId = target.expectedConversationId,
+                                targetAgent = selected.first,
+                                targetProfile = selected.second,
+                            )
+                            onDismiss()
+                            if (res.hasSession()) {
+                                onBranched(res.session)
+                            }
+                        } finally {
+                            busy = false
+                        }
+                    }
+                },
+            ) {
+                if (busy) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                else Text(stringResource(R.string.branch_action))
             }
         },
         dismissButton = {

@@ -53,6 +53,7 @@ func TestEveryTypeHasABody(t *testing.T) {
 		TypePromoteToWorktree, TypePromoteToWorktreeResult,
 		TypeShutdownDaemon, TypeShutdownDaemonResult,
 		TypeCaptureSession, TypeCapturedScreen, TypeWaitSession,
+		TypeBranchSessionFromTurn, TypeBranchSessionResult,
 	}
 	for _, typ := range types {
 		if _, ok := bodyFields[typ]; !ok {
@@ -501,5 +502,45 @@ func BenchmarkFrameRoundTrip(b *testing.B) {
 		if _, err := ReadFrame(&wire); err != nil {
 			b.Fatal(err)
 		}
+	}
+}
+
+func TestPromptSHA256Golden(t *testing.T) {
+	// Golden vectors shared with Android BranchSessionTest.kt.
+	// TrimPromptSpace trims ONLY ASCII ' ', '\t', '\n', '\r' so Go and JVM agree
+	// on Unicode characters like U+0085 (NEL), U+001C (FS), and U+00A0 (NBSP).
+	cases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{
+			name:  "ascii_trim_and_crlf",
+			input: " \t\r\nhello\r\nworld\r\t \n",
+			want:  "26c60a61d01db5836ca70fefd44a6a016620413c8ef5f259a6c5612d4f79d3b8",
+		},
+		{
+			name:  "nel_not_trimmed",
+			input: "\u0085hello\u0085",
+			want:  "3496c7c6f42b15b8a519c82c3a5e62189a5d838dc13dd6931bb42ba8800ce888",
+		},
+		{
+			name:  "fs_not_trimmed",
+			input: "\u001chello\u001c",
+			want:  "a79b7c2f4be753e5df9c4743ee679df6d7b709ea9c6584d9c729178bb4e91557",
+		},
+		{
+			name:  "nbsp_not_trimmed",
+			input: "\u00a0hello\u00a0",
+			want:  "24d2a5d25cdec8a9212623c770a47999e7f36c85e91dd71ddb73682dc170882d",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := PromptSHA256(tc.input)
+			if got != tc.want {
+				t.Fatalf("PromptSHA256(%q) = %s, want %s", tc.input, got, tc.want)
+			}
+		})
 	}
 }

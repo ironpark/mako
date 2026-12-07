@@ -634,12 +634,36 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 		return
 	}
 	b.mu.Lock()
+	if b.closed {
+		b.mu.Unlock()
+		return
+	}
 	b.ensureInitLocked()
 	initUsage := b.initUsage
 	initGoal := b.initGoal
 	initFastMode := b.initFastMode || b.fastMode
 	b.fastMode = initFastMode
+	b.session = s
+	b.onTaskRelease = func() { d.refreshActivity(s) }
+	unsupported := b.bgUnsupported
 	b.mu.Unlock()
+
+	if !unsupported {
+		taskEpoch := s.BindTaskBridge()
+		b.mu.Lock()
+		if b.closed {
+			b.mu.Unlock()
+			s.ReleaseTaskBridge(taskEpoch)
+			return
+		}
+		if b.bgUnsupported {
+			b.mu.Unlock()
+			s.ReleaseTaskBridge(taskEpoch)
+		} else {
+			b.taskEpoch = taskEpoch
+			b.mu.Unlock()
+		}
+	}
 
 	d.codexMu.Lock()
 	if d.codexBridges == nil {
@@ -1213,11 +1237,15 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	// or late notifications from the previous generation are ignored.
 	b.epoch++
 	targetEpoch := b.epoch
+	b.taskEpoch = 0
 	b.restarting = true
 	b.settleTurnLocked()
 	b.resetTurnLocked("")
 	b.failSideWaitersLocked(errors.New("codex app-server: restarting"))
 	b.completedTurns = map[string]bool{}
+	b.bgUnsupported = false
+	b.bgInFlight = false
+	b.bgDirty = false
 	b.bgStarted = map[string]int64{}
 	b.bgHasTasks = false
 	oldClient := b.client
@@ -1244,7 +1272,11 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 
 	if s != nil {
 		d.live.clear(s.ID())
-		s.ReportBridgeTasks(nil)
+		b.mu.Lock()
+		if !b.closed && b.epoch == targetEpoch {
+			b.taskEpoch = s.BindTaskBridge()
+		}
+		b.mu.Unlock()
 		s.SetStatus(protocol.AgentIdle)
 	}
 
@@ -1328,6 +1360,10 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		b.cmd = outcome.cmd
 		b.exited = outcome.exited
 		b.cleanupFiles = outcome.cleanupFiles
+		b.bgUnsupported = false
+		if s != nil && b.taskEpoch == 0 {
+			b.taskEpoch = s.BindTaskBridge()
+		}
 		if b.launchCfg != nil && outcome.codexRunID != "" {
 			b.launchCfg.CodexRunID = outcome.codexRunID
 		}
@@ -1404,6 +1440,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 			b.signalSwapLocked()
 		}
 		b.mu.Unlock()
+		b.releaseTaskBridge(s)
 	}
 
 	resumed := outcome != nil && outcome.resumedThread

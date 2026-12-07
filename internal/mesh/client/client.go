@@ -640,6 +640,13 @@ func (c *Client) SwitchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	return request[*protocol.SwitchSessionAgentResult](ctx, c, protocol.TypeSwitchSessionAgent, req)
 }
 
+// BranchSessionFromTurn creates a new session branched from strictly before a
+// verified user turn in an existing session without stopping or mutating the
+// source session (revision 78).
+func (c *Client) BranchSessionFromTurn(ctx context.Context, req *protocol.BranchSessionFromTurn) (*protocol.BranchSessionResult, error) {
+	return request[*protocol.BranchSessionResult](ctx, c, protocol.TypeBranchSessionFromTurn, req)
+}
+
 // PromoteToWorktree moves an existing session from a repository's main
 // checkout into a freshly created git worktree in place, keeping its ID.
 func (c *Client) PromoteToWorktree(ctx context.Context, req *protocol.PromoteToWorktree) (*protocol.PromoteToWorktreeResult, error) {

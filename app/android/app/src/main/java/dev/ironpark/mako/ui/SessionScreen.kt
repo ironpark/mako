@@ -198,9 +198,13 @@ internal fun SessionScreen(
     val canGoal = remember(selfNode, nodes, node) { mesh.supportsGoal(node) }
     val canRewind = remember(selfNode, nodes, node) { mesh.supportsRewind(node) }
     val supportsParity = remember(selfNode, nodes, node) { mesh.supportsProviderParity(node) }
+    val supportsBranch = remember(selfNode, nodes, node) { mesh.supportsBranchSession(node) }
     val supportsLegacyOmpControls = remember(selfNode, nodes, node) { mesh.supportsOmpRpcControls(node) }
     val canCodeCheckpoints = remember(selfNode, nodes, node, session?.branch, session?.project) {
         session != null && session.branch.isNotEmpty() && session.project.isNotEmpty() && mesh.supportsCodeCheckpoints(node)
+    }
+    val canBranch = remember(supportsBranch, session?.caps, session?.agent) {
+        session?.supportsBranching(supportsBranch) == true
     }
     val canForkTip = session?.canForkConversationTip(supportsParity) == true
     val canSideQuestion = remember(nodes, node, session?.caps) {
@@ -241,6 +245,7 @@ internal fun SessionScreen(
     val queueAttempt = remember(node, id) { dev.ironpark.mako.net.IdempotentAttempt(mesh::nextClientSeq) }
     var sendingPrompt by remember(node, id) { mutableStateOf(false) }
     var lastAdoptedHostDraft by remember(node, id) { mutableStateOf<String?>(null) }
+    var localDraftDirty by remember(node, id) { mutableStateOf(false) }
     LaunchedEffect(lifecycle, node, id, session?.state, canSessionHost) {
         if (!canSessionHost || session?.state != "running") {
             hostState = null
@@ -261,6 +266,7 @@ internal fun SessionScreen(
                         .build()
                     mesh.daemon.subscribeSession(req).collect { frame ->
                         backoffMs = 1_000L
+                        val wasUninitialized = hostState == null
                         val next = when (frame) {
                             is HostFrame.Subscribed -> applyHostSubscribed(hostState, frame.value)
                             is HostFrame.Event -> hostState?.let { applyHostEvent(it, frame.value) }
@@ -270,11 +276,12 @@ internal fun SessionScreen(
                             throw IllegalStateException("host state diverged")
                         }
                         hostState = next
-                        if (next.hasDraft() && next.draft.clientId != clientId) {
-                            val remoteText = next.draft.text
-                            if (remoteText != drafts[node, id]) {
-                                lastAdoptedHostDraft = remoteText
-                                drafts[node, id] = remoteText
+                        val remoteDraft = if (next.hasDraft()) next.draft.text else ""
+                        if (next.hasDraft() && next.draft.clientId != clientId && (!wasUninitialized || !localDraftDirty || drafts[node, id].isEmpty())) {
+                            if (remoteDraft != drafts[node, id]) {
+                                lastAdoptedHostDraft = remoteDraft
+                                localDraftDirty = false
+                                drafts[node, id] = remoteDraft
                             }
                         }
                     }
@@ -288,16 +295,45 @@ internal fun SessionScreen(
             }
         }
     }
-    LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt) {
-        if (!canSessionHost || session?.state != "running" || sendingPrompt) return@LaunchedEffect
-        if (sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft)) return@LaunchedEffect
+    LaunchedEffect(draft, canSessionHost, session?.state, sendingPrompt, hostState != null, hostState?.draft?.text) {
+        val snap = hostState
+        val hostDraftText = if (snap != null && snap.hasDraft()) snap.draft.text else ""
         if (lastAdoptedHostDraft == draft) {
             lastAdoptedHostDraft = null
             return@LaunchedEffect
         }
-        if (hostState?.hasDraft() == true && hostState?.draft?.text == draft) return@LaunchedEffect
+        val pinned = sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft)
+        if (!shouldSyncLocalDraftToHost(
+                canSessionHost = canSessionHost,
+                sessionRunning = session?.state == "running",
+                sendingPrompt = sendingPrompt,
+                hasHostSnapshot = snap != null,
+                draft = draft,
+                hostDraftText = hostDraftText,
+                lastAdoptedHostDraft = lastAdoptedHostDraft,
+                pinnedInFlight = pinned,
+                localDraftDirty = localDraftDirty,
+            )
+        ) {
+            return@LaunchedEffect
+        }
         delay(350L)
-        if (sendingPrompt || sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft)) return@LaunchedEffect
+        val curSnap = hostState
+        val curHostText = if (curSnap != null && curSnap.hasDraft()) curSnap.draft.text else ""
+        if (!shouldSyncLocalDraftToHost(
+                canSessionHost = canSessionHost,
+                sessionRunning = session?.state == "running",
+                sendingPrompt = sendingPrompt,
+                hasHostSnapshot = curSnap != null,
+                draft = draft,
+                hostDraftText = curHostText,
+                lastAdoptedHostDraft = lastAdoptedHostDraft,
+                pinnedInFlight = sendAttempt.isPinned(draft) || queueAttempt.isPinned(draft),
+                localDraftDirty = localDraftDirty,
+            )
+        ) {
+            return@LaunchedEffect
+        }
         runCatching {
             val seq = mesh.nextClientSeq()
             mesh.daemon.sessionAction(
@@ -319,6 +355,7 @@ internal fun SessionScreen(
     var sideQuestion by remember(node, id) { mutableStateOf(SideQuestionUiState()) }
     var sideQuestionJob by remember(node, id) { mutableStateOf<Job?>(null) }
     var rewindTarget by remember(node, id) { mutableStateOf<RewindTarget?>(null) }
+    var branchTarget by remember(node, id) { mutableStateOf<RewindTarget?>(null) }
     var skippedHooksDismissed by remember(node, id) { mutableStateOf(false) }
     var repoTrustPath by remember(node, id) { mutableStateOf("") }
 
@@ -456,12 +493,16 @@ internal fun SessionScreen(
                 },
             )
         }
-        if (canGoal) {
-            val activeGoal = session?.goal.isActiveGoal()
+        if (session.canEditGoal(canGoal)) {
             DropdownMenuItem(
-                text = { Text(stringResource(if (activeGoal) R.string.goal_edit else R.string.goal_set)) },
+                text = { Text(stringResource(R.string.goal_edit)) },
                 leadingIcon = { Icon(Icons.Outlined.TrackChanges, null) },
-                enabled = session?.state == "running",
+                onClick = { close(); goalEditorOpen = true },
+            )
+        } else if (session.canSetGoal(canGoal, supportsBranch)) {
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.goal_set)) },
+                leadingIcon = { Icon(Icons.Outlined.TrackChanges, null) },
                 onClick = { close(); goalEditorOpen = true },
             )
         }
@@ -592,8 +633,8 @@ internal fun SessionScreen(
                         val legacyOmpGoal = !supportsParity && supportsLegacyOmpControls && session.isOmpRpc() && goal.sourceRevision.isNotEmpty()
                         GoalBanner(
                             goal = goal,
-                            onEdit = if (canGoal && goal.canEdit) ({ goalEditorOpen = true }) else null,
-                            onClear = if (canGoal && goal.canClear) ({
+                            onEdit = if (session.canEditGoal(canGoal)) ({ goalEditorOpen = true }) else null,
+                            onClear = if (session.canClearGoal(canGoal)) ({
                                 val rev = if (supportsParity) goal.sourceRevision else ""
                                 act { mesh.goalAction(session, GOAL_ACTION_CLEAR, targetRevision = rev) }
                             }) else null,
@@ -740,12 +781,31 @@ internal fun SessionScreen(
                             promptSuggestion = s
                             if (s.isEmpty() || s != dismissedSuggestion) dismissedSuggestion = ""
                         },
-                        canRewindTurn = if ((canRewind || canCodeCheckpoints) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
-                            (canRewind && session.canRewindConversation(msg, idx, fullHistory, supportsParity)) || canCodeCheckpoints
+                        canRewindTurn = if ((canRewind || canCodeCheckpoints || canBranch) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory, segMeta ->
+                            val currentSeg = idx >= 0
+                            (currentSeg && canRewind && session.canRewindConversation(msg, idx, fullHistory, supportsParity)) ||
+                                (currentSeg && canCodeCheckpoints) ||
+                                (segMeta != null && session.canBranchFromTurn(msg, segMeta.segmentUserTurn, supportsBranch))
                         }) else null,
-                        onRewindUserTurn = if ((canRewind || canCodeCheckpoints) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory ->
+                        onRewindUserTurn = if ((canRewind || canCodeCheckpoints || canBranch) && session.caps and CAP_CHAT != 0) ({ msg, idx, fullHistory, segMeta ->
                             haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                            rewindTarget = RewindTarget(msg, idx, fullHistory, expectedConversationId = session.conversationId)
+                            val target = RewindTarget(
+                                message = msg,
+                                userTurnIndex = idx,
+                                fullHistory = fullHistory,
+                                expectedConversationId = segMeta?.segmentConvId ?: session.conversationId,
+                                segmentIndex = segMeta?.segmentIndex,
+                                segmentUserTurn = segMeta?.segmentUserTurn ?: idx,
+                                segmentContiguous = segMeta?.segmentContiguous ?: fullHistory,
+                            )
+                            val currentSeg = idx >= 0
+                            val convAllowed = currentSeg && canRewind && session.canRewindConversation(msg, idx, fullHistory, supportsParity)
+                            val codeAllowed = currentSeg && canCodeCheckpoints
+                            if (!convAllowed && !codeAllowed && segMeta != null && session.canBranchFromTurn(msg, segMeta.segmentUserTurn, supportsBranch)) {
+                                branchTarget = target
+                            } else {
+                                rewindTarget = target
+                            }
                         }) else null,
                         extraWorkingSubagents = if (family.firstOrNull()?.id == session.id) {
                             family.drop(1).count { it.working() }
@@ -773,6 +833,8 @@ internal fun SessionScreen(
                                 },
                                 onSendToComposer = { answer ->
                                     val cur = drafts[node, id].trimEnd()
+                                    localDraftDirty = true
+                                    lastAdoptedHostDraft = null
                                     drafts[node, id] = if (cur.isEmpty()) answer else "$cur\n\n$answer"
                                 },
                                 onDismiss = ::dismissSideQuestion,
@@ -783,12 +845,17 @@ internal fun SessionScreen(
                     val activeSuggestion = if (promptSuggestion.isNotEmpty() && promptSuggestion != dismissedSuggestion) promptSuggestion else ""
                     val queued = hostState?.queue?.itemsList.orEmpty()
                     Composer(
-                        mesh = mesh, session = session, text = draft, onText = { drafts[node, id] = it },
+                        mesh = mesh, session = session, text = draft, onText = {
+                            localDraftDirty = true
+                            lastAdoptedHostDraft = null
+                            drafts[node, id] = it
+                        },
                         onSend = { text ->
                             val now = System.currentTimeMillis()
                             val msgId = ++pendingSeq
                             pendingMessages = notePending(pendingMessages, latestMessages, text, nowMs = now, id = msgId)
                             sendingPrompt = true
+                            localDraftDirty = false
                             try {
                                 if (canSessionHost) {
                                     val seq = sendAttempt.seqFor(text)
@@ -848,6 +915,7 @@ internal fun SessionScreen(
                         canQueue = canSessionHost,
                         onQueue = if (canSessionHost) ({ text ->
                             sendingPrompt = true
+                            localDraftDirty = false
                             try {
                                 val seq = queueAttempt.seqFor(text)
                                 mesh.daemon.sessionAction(
@@ -957,7 +1025,7 @@ internal fun SessionScreen(
 
     if (renaming && session != null) RenameDialog(mesh, session, onDismiss = { renaming = false })
     if (stopping && session != null) StopDialog(session, onDismiss = { stopping = false }) { act { mesh.closeSession(session) } }
-    if (goalEditorOpen && session != null) {
+    if (goalEditorOpen && session != null && (session.canEditGoal(canGoal) || session.canSetGoal(canGoal, supportsBranch))) {
         val active = session.goal.isActiveGoal()
         GoalEditorDialog(
             initial = if (active) session.goal.text else "",
@@ -986,6 +1054,11 @@ internal fun SessionScreen(
             messages = latestMessages,
             canRewindConversation = canConvRewind,
             supportsProviderParity = supportsParity,
+            canBranch = session.canBranchFromTurn(activeRewind.message, activeRewind.segmentUserTurn, supportsBranch),
+            onBranch = {
+                rewindTarget = null
+                branchTarget = activeRewind
+            },
             onDismiss = { rewindTarget = null },
             onForked = { forked ->
                 Toast.makeText(context, R.string.rewind_forked, Toast.LENGTH_SHORT).show()
@@ -996,6 +1069,23 @@ internal fun SessionScreen(
             },
             onCodeRestoreError = { err ->
                 Toast.makeText(context, resources.getString(R.string.rewind_code_restore_failed, err), Toast.LENGTH_LONG).show()
+            },
+        )
+    }
+    val activeBranch = branchTarget
+    if (activeBranch != null && session != null) {
+        val hostNode = remember(nodes, selfNode, session.nodeId) {
+            if (selfNode?.id == session.nodeId) selfNode else nodes.firstOrNull { it.id == session.nodeId }
+        }
+        BranchSessionDialog(
+            mesh = mesh,
+            session = session,
+            node = hostNode,
+            target = activeBranch,
+            onDismiss = { branchTarget = null },
+            onBranched = { branched ->
+                Toast.makeText(context, R.string.branch_created, Toast.LENGTH_SHORT).show()
+                onOpenSession(branched)
             },
         )
     }
@@ -1111,4 +1201,29 @@ private fun TextSizeSteps(text: TerminalText) {
             ) { Text("$glyph+", fontSize = 15.5.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.alpha(if (text.largest) 0.4f else 1f)) }
         }
     }
+}
+
+/**
+ * Decides whether a local composer draft change should be pushed to the
+ * session host via `HostSetDraft`. Crucially returns `false` before the initial
+ * host subscription snapshot arrives (`!hasHostSnapshot`), preventing the
+ * debounce effect from pushing an initial empty local draft and wiping a
+ * daemon-seeded draft (such as `seedSessionDraft` on a newly branched session).
+ */
+internal fun shouldSyncLocalDraftToHost(
+    canSessionHost: Boolean,
+    sessionRunning: Boolean,
+    sendingPrompt: Boolean,
+    hasHostSnapshot: Boolean,
+    draft: String,
+    hostDraftText: String,
+    lastAdoptedHostDraft: String?,
+    pinnedInFlight: Boolean,
+    localDraftDirty: Boolean,
+): Boolean {
+    if (!canSessionHost || !sessionRunning || sendingPrompt || pinnedInFlight) return false
+    if (!hasHostSnapshot) return false
+    if (lastAdoptedHostDraft == draft) return false
+    if (hostDraftText == draft) return false
+    return localDraftDirty || draft.isNotEmpty()
 }

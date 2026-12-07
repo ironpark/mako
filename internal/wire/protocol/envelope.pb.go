@@ -215,6 +215,8 @@ type Envelope struct {
 	//	*Envelope_WaitSession
 	//	*Envelope_OmpAction
 	//	*Envelope_OmpActionResult
+	//	*Envelope_BranchSessionFromTurn
+	//	*Envelope_BranchSessionResult
 	Body          isEnvelope_Body `protobuf_oneof:"body"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -1828,6 +1830,24 @@ func (x *Envelope) GetOmpActionResult() *OMPActionResult {
 	return nil
 }
 
+func (x *Envelope) GetBranchSessionFromTurn() *BranchSessionFromTurn {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_BranchSessionFromTurn); ok {
+			return x.BranchSessionFromTurn
+		}
+	}
+	return nil
+}
+
+func (x *Envelope) GetBranchSessionResult() *BranchSessionResult {
+	if x != nil {
+		if x, ok := x.Body.(*Envelope_BranchSessionResult); ok {
+			return x.BranchSessionResult
+		}
+	}
+	return nil
+}
+
 type isEnvelope_Body interface {
 	isEnvelope_Body()
 }
@@ -2562,6 +2582,15 @@ type Envelope_OmpActionResult struct {
 	OmpActionResult *OMPActionResult `protobuf:"bytes,216,opt,name=omp_action_result,json=ompActionResult,proto3,oneof"`
 }
 
+type Envelope_BranchSessionFromTurn struct {
+	// Non-destructive session branching from a verified user turn (revision 78).
+	BranchSessionFromTurn *BranchSessionFromTurn `protobuf:"bytes,217,opt,name=branch_session_from_turn,json=branchSessionFromTurn,proto3,oneof"`
+}
+
+type Envelope_BranchSessionResult struct {
+	BranchSessionResult *BranchSessionResult `protobuf:"bytes,218,opt,name=branch_session_result,json=branchSessionResult,proto3,oneof"`
+}
+
 func (*Envelope_Hello) isEnvelope_Body() {}
 
 func (*Envelope_Welcome) isEnvelope_Body() {}
@@ -2908,6 +2937,10 @@ func (*Envelope_OmpAction) isEnvelope_Body() {}
 
 func (*Envelope_OmpActionResult) isEnvelope_Body() {}
 
+func (*Envelope_BranchSessionFromTurn) isEnvelope_Body() {}
+
+func (*Envelope_BranchSessionResult) isEnvelope_Body() {}
+
 // Error reports a failed request, in place of its reply.
 type Error struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
@@ -2977,7 +3010,7 @@ var File_mako_v2_envelope_proto protoreflect.FileDescriptor
 
 const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\n" +
-	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xf8R\n" +
+	"\x16mako/v2/envelope.proto\x12\amako.v2\x1a\x12mako/v2/chat.proto\x1a\x16mako/v2/decision.proto\x1a\x15mako/v2/devices.proto\x1a\x13mako/v2/files.proto\x1a\x11mako/v2/git.proto\x1a\x13mako/v2/forge.proto\x1a\x12mako/v2/host.proto\x1a\x12mako/v2/mesh.proto\x1a\x15mako/v2/omp_rpc.proto\x1a\x15mako/v2/plugins.proto\x1a\x14mako/v2/policy.proto\x1a\x19mako/v2/pluginstore.proto\x1a\x17mako/v2/repotrust.proto\x1a\x16mako/v2/routines.proto\x1a\x15mako/v2/session.proto\x1a\x12mako/v2/sync.proto\x1a\x1cmako/v2/project_agents.proto\x1a\x17mako/v2/textmodel.proto\"\xa9T\n" +
 	"\bEnvelope\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1b\n" +
 	"\twithin_ms\x18\x02 \x01(\rR\bwithinMs\x12&\n" +
@@ -3180,7 +3213,9 @@ const file_mako_v2_envelope_proto_rawDesc = "" +
 	"\fwait_session\x18\xd6\x01 \x01(\v2\x14.mako.v2.WaitSessionH\x00R\vwaitSession\x124\n" +
 	"\n" +
 	"omp_action\x18\xd7\x01 \x01(\v2\x12.mako.v2.OMPActionH\x00R\tompAction\x12G\n" +
-	"\x11omp_action_result\x18\xd8\x01 \x01(\v2\x18.mako.v2.OMPActionResultH\x00R\x0fompActionResultB\x06\n" +
+	"\x11omp_action_result\x18\xd8\x01 \x01(\v2\x18.mako.v2.OMPActionResultH\x00R\x0fompActionResult\x12Z\n" +
+	"\x18branch_session_from_turn\x18\xd9\x01 \x01(\v2\x1e.mako.v2.BranchSessionFromTurnH\x00R\x15branchSessionFromTurn\x12S\n" +
+	"\x15branch_session_result\x18\xda\x01 \x01(\v2\x1c.mako.v2.BranchSessionResultH\x00R\x13branchSessionResultB\x06\n" +
 	"\x04bodyJ\x04\b\x16\x10\x17R\x06gossip\"I\n" +
 	"\x05Error\x12\x18\n" +
 	"\amessage\x18\x01 \x01(\tR\amessage\x12\x12\n" +
@@ -3375,6 +3410,8 @@ var file_mako_v2_envelope_proto_goTypes = []any{
 	(*WaitSession)(nil),              // 171: mako.v2.WaitSession
 	(*OMPAction)(nil),                // 172: mako.v2.OMPAction
 	(*OMPActionResult)(nil),          // 173: mako.v2.OMPActionResult
+	(*BranchSessionFromTurn)(nil),    // 174: mako.v2.BranchSessionFromTurn
+	(*BranchSessionResult)(nil),      // 175: mako.v2.BranchSessionResult
 }
 var file_mako_v2_envelope_proto_depIdxs = []int32{
 	2,   // 0: mako.v2.Envelope.hello:type_name -> mako.v2.Hello
@@ -3550,11 +3587,13 @@ var file_mako_v2_envelope_proto_depIdxs = []int32{
 	171, // 170: mako.v2.Envelope.wait_session:type_name -> mako.v2.WaitSession
 	172, // 171: mako.v2.Envelope.omp_action:type_name -> mako.v2.OMPAction
 	173, // 172: mako.v2.Envelope.omp_action_result:type_name -> mako.v2.OMPActionResult
-	173, // [173:173] is the sub-list for method output_type
-	173, // [173:173] is the sub-list for method input_type
-	173, // [173:173] is the sub-list for extension type_name
-	173, // [173:173] is the sub-list for extension extendee
-	0,   // [0:173] is the sub-list for field type_name
+	174, // 173: mako.v2.Envelope.branch_session_from_turn:type_name -> mako.v2.BranchSessionFromTurn
+	175, // 174: mako.v2.Envelope.branch_session_result:type_name -> mako.v2.BranchSessionResult
+	175, // [175:175] is the sub-list for method output_type
+	175, // [175:175] is the sub-list for method input_type
+	175, // [175:175] is the sub-list for extension type_name
+	175, // [175:175] is the sub-list for extension extendee
+	0,   // [0:175] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_envelope_proto_init() }
@@ -3754,6 +3793,8 @@ func file_mako_v2_envelope_proto_init() {
 		(*Envelope_WaitSession)(nil),
 		(*Envelope_OmpAction)(nil),
 		(*Envelope_OmpActionResult)(nil),
+		(*Envelope_BranchSessionFromTurn)(nil),
+		(*Envelope_BranchSessionResult)(nil),
 	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{

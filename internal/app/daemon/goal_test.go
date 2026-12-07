@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -22,10 +23,18 @@ import (
 
 func startTestDaemonForGoal(t *testing.T) (*Daemon, *client.Client) {
 	t.Helper()
+	return startTestDaemonForGoalWithConfig(t, nil)
+}
+
+func startTestDaemonForGoalWithConfig(t *testing.T, mutate func(*config.Config)) (*Daemon, *client.Client) {
+	t.Helper()
 	dir := t.TempDir()
 	t.Setenv("MAKO_HOME", dir)
 	cfg := config.Default()
 	cfg.P2P.Disabled = true
+	if mutate != nil {
+		mutate(cfg)
+	}
 	d := New(cfg, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.dir = dir
 	ctx, cancel := context.WithCancel(context.Background())
@@ -512,6 +521,341 @@ func TestGoalActionRejectsUnsupportedAgentsAndUnbridgedCodex(t *testing.T) {
 		if !protocol.HasCode(err, protocol.CodeUnsupported) {
 			t.Fatalf("%s: expected CodeUnsupported, got %v", tc.agent, err)
 		}
+	}
+}
+
+func TestAgyGoalTrackingSetterOnlyAndRejectsEditClear(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell PTY fixture")
+	}
+	prevWait, prevPoll := claudeGoalConfirmWait, claudeGoalConfirmPoll
+	claudeGoalConfirmWait = 5 * time.Second
+	claudeGoalConfirmPoll = 20 * time.Millisecond
+	t.Cleanup(func() {
+		claudeGoalConfirmWait, claudeGoalConfirmPoll = prevWait, prevPoll
+	})
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	d, cli := startTestDaemonForGoal(t)
+
+	convID := "44444444-5555-6666-7777-888888888888"
+	logPath := filepath.Join(home, ".gemini", "antigravity-cli", "brain", convID, ".system_generated", "logs", "transcript_full.jsonl")
+	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(logPath, []byte(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T01:00:00Z","content":"<USER_REQUEST>\nhello\n</USER_REQUEST>"}`+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cmdLog := filepath.Join(t.TempDir(), "agy-stdin.log")
+	s, err := session.Start(session.Spec{
+		ID:       "agy-goal-sess",
+		NodeID:   d.config().NodeID,
+		Agent:    "agy",
+		Project:  t.TempDir(),
+		Command:  []string{"sh", "-c", "stty -echo 2>/dev/null; cat > " + cmdLog},
+		OnChange: d.pokeStatus,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.SetConversation(convID, logPath)
+	s.SetStatus(protocol.AgentIdle)
+	d.sessions.add(s)
+	d.trackConversation(s)
+
+	// Confirm transcript line once `/goal ship agy goals` reaches PTY stdin.
+	go func() {
+		tick := time.NewTicker(10 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			if raw, _ := os.ReadFile(cmdLog); strings.Contains(string(raw), "/goal ship agy goals") {
+				f, err := os.OpenFile(logPath, os.O_APPEND|os.O_WRONLY, 0)
+				if err == nil {
+					_, _ = f.WriteString(`{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T01:01:00Z","content":"<USER_REQUEST>\n/goal ship agy goals\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\n/goal is a [Slash Command]:\n</ADDITIONAL_METADATA>"}` + "\n")
+					_ = f.Close()
+				}
+				return
+			}
+			select {
+			case <-t.Context().Done():
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+
+	// 1. GoalAction set succeeds on agy and produces CanEdit=false, CanClear=false.
+	updated, err := cli.GoalAction(t.Context(), &protocol.GoalAction{
+		SessionId: s.ID(),
+		Action:    protocol.GoalActionSet,
+		Objective: "ship agy goals",
+	})
+	if err != nil {
+		t.Fatalf("agy GoalAction set: %v", err)
+	}
+	g := updated.GetGoal()
+	if !g.Active() || g.GetSource() != "agy" || g.GetText() != "ship agy goals" {
+		t.Fatalf("unexpected agy goal after set: %+v", g)
+	}
+	if g.GetCanEdit() || g.GetCanClear() {
+		t.Fatalf("agy active goal must have CanEdit=false, CanClear=false; got %+v", g)
+	}
+
+	// 2. Edit and Clear are cleanly rejected with CodeUnsupported on agy.
+	if _, err := cli.GoalAction(t.Context(), &protocol.GoalAction{
+		SessionId: s.ID(),
+		Action:    protocol.GoalActionEdit,
+		Objective: "cannot edit",
+	}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+		t.Fatalf("agy GoalAction edit err = %v, want CodeUnsupported", err)
+	}
+	if _, err := cli.GoalAction(t.Context(), &protocol.GoalAction{
+		SessionId: s.ID(),
+		Action:    protocol.GoalActionClear,
+	}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+		t.Fatalf("agy GoalAction clear err = %v, want CodeUnsupported", err)
+	}
+}
+
+func TestCapGoalAndGoalActionBackendEnforcement(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell PTY fixture")
+	}
+
+	d, cli := startTestDaemonForGoal(t)
+	nodeID := d.config().NodeID
+
+	// 1. Verify computeDynamicSessionCaps advertises CapGoal ONLY when the actual backend supports goals.
+	defaultAgents := d.agents()
+	wrapperAgents := map[string]agentspec.Agent{
+		"agy":    {Command: []string{"/usr/local/bin/my-agy-wrapper"}},
+		"claude": {Command: []string{"/usr/local/bin/my-claude-wrapper"}},
+	}
+	acpAgents := map[string]agentspec.Agent{
+		"agy": {Command: []string{"agy"}, Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Transport: "stdio"}},
+	}
+
+	// Start a real Codex bridge on a running Codex session to test live-bridge CapGoal and unsupported downgrade.
+	mockCodex := startMockCodexWSServer(t, nil)
+	codexSess, err := session.Start(session.Spec{
+		ID:      "codex-bridged-cap",
+		NodeID:  nodeID,
+		Agent:   "codex",
+		Project: t.TempDir(),
+		Command: testSleepCommand(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = codexSess.Close() })
+	d.sessions.add(codexSess)
+	wsClient, err := appserver.DialAppServerWS(t.Context(), mockCodex.wsURL(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cb := newCodexBridge(d.ctx, codexSess.ID(), wsClient, nil, nil, nil)
+	cb.setThread("thread-cap", true)
+	d.attachCodexBridge(codexSess, cb)
+	t.Cleanup(cb.Close)
+
+	for _, tc := range []struct {
+		name       string
+		info       *protocol.SessionInfo
+		saved      savedSession
+		configured map[string]agentspec.Agent
+		wantCap    bool
+	}{
+		{
+			name:       "native_pty_claude_running",
+			info:       &protocol.SessionInfo{Id: "c1", NodeId: nodeID, Agent: "claude", State: protocol.StateRunning},
+			configured: defaultAgents,
+			wantCap:    true,
+		},
+		{
+			name:       "native_pty_agy_running",
+			info:       &protocol.SessionInfo{Id: "a1", NodeId: nodeID, Agent: "agy", State: protocol.StateRunning},
+			configured: defaultAgents,
+			wantCap:    true,
+		},
+		{
+			name:       "native_pty_agy_stopped",
+			info:       &protocol.SessionInfo{Id: "a-stop", NodeId: nodeID, Agent: "agy", State: protocol.StateStopped},
+			configured: defaultAgents,
+			wantCap:    false,
+		},
+		{
+			name:       "acp_agy_headless_running",
+			info:       &protocol.SessionInfo{Id: "a-acp", NodeId: nodeID, Agent: "agy", Headless: true, Caps: protocol.CapACP, State: protocol.StateRunning},
+			saved:      savedSession{ACPSessionID: "acp-1"},
+			configured: acpAgents,
+			wantCap:    false,
+		},
+		{
+			name:       "acp_claude_headless_running",
+			info:       &protocol.SessionInfo{Id: "c-acp", NodeId: nodeID, Agent: "claude", Headless: true, Caps: protocol.CapACP, State: protocol.StateRunning},
+			configured: defaultAgents,
+			wantCap:    false,
+		},
+		{
+			name:       "custom_wrapper_agy_running",
+			info:       &protocol.SessionInfo{Id: "a-wrap", NodeId: nodeID, Agent: "agy", State: protocol.StateRunning},
+			configured: wrapperAgents,
+			wantCap:    false,
+		},
+		{
+			name:       "custom_wrapper_claude_running",
+			info:       &protocol.SessionInfo{Id: "c-wrap", NodeId: nodeID, Agent: "claude", State: protocol.StateRunning},
+			configured: wrapperAgents,
+			wantCap:    false,
+		},
+		{
+			name:       "direct_ssh_claude_running",
+			info:       &protocol.SessionInfo{Id: "c-ssh", NodeId: "ssh:devbox", Agent: "claude", Caps: protocol.CapDirectSSH, State: protocol.StateRunning},
+			configured: defaultAgents,
+			wantCap:    false,
+		},
+		{
+			name:       "codex_unbridged_running",
+			info:       &protocol.SessionInfo{Id: "codex-nobridge", NodeId: nodeID, Agent: "codex", State: protocol.StateRunning},
+			configured: defaultAgents,
+			wantCap:    false,
+		},
+		{
+			name:       "codex_live_bridge_running",
+			info:       codexSess.Info(),
+			configured: defaultAgents,
+			wantCap:    true,
+		},
+		{
+			name:       "omp_rpc_running",
+			info:       &protocol.SessionInfo{Id: "omp-rpc", NodeId: nodeID, Agent: "omp", Headless: true, AgentProtocol: agentspec.ProtocolOMPRPC, State: protocol.StateRunning},
+			configured: defaultAgents,
+			wantCap:    true,
+		},
+		{
+			name:       "omp_acp_running",
+			info:       &protocol.SessionInfo{Id: "omp-acp", NodeId: nodeID, Agent: "omp", Headless: true, Caps: protocol.CapACP, State: protocol.StateRunning},
+			configured: defaultAgents,
+			wantCap:    false,
+		},
+		{
+			name:       "shell_running",
+			info:       &protocol.SessionInfo{Id: "sh-1", NodeId: nodeID, Agent: "shell", State: protocol.StateRunning},
+			configured: defaultAgents,
+			wantCap:    false,
+		},
+	} {
+		t.Run("cap/"+tc.name, func(t *testing.T) {
+			got := d.computeDynamicSessionCaps(tc.info, tc.saved, false, tc.configured)&protocol.CapGoal != 0
+			if got != tc.wantCap {
+				t.Fatalf("CapGoal = %v, want %v", got, tc.wantCap)
+			}
+		})
+	}
+
+	// Once Codex bridge marks goals unsupported, CapGoal must turn off immediately.
+	cb.markGoalUnsupported(codexSess)
+	if got := d.computeDynamicSessionCaps(codexSess.Info(), savedSession{}, false, defaultAgents) & protocol.CapGoal; got != 0 {
+		t.Fatalf("CapGoal stayed set after Codex markGoalUnsupported: %#x", got)
+	}
+
+	// 2. GoalAction{"set"} must reject ACP agy sessions with CodeUnsupported (never typing into a backend).
+	acpSess, err := session.Start(session.Spec{
+		ID:       "agy-acp-goal-reject",
+		NodeID:   nodeID,
+		Agent:    "agy",
+		Project:  t.TempDir(),
+		Command:  []string{"agy"},
+		Headless: true,
+		Caps:     protocol.CapACP,
+		OnChange: d.pokeStatus,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = acpSess.Close() })
+	d.sessions.add(acpSess)
+	if _, err := cli.GoalAction(t.Context(), &protocol.GoalAction{
+		SessionId: acpSess.ID(),
+		Action:    protocol.GoalActionSet,
+		Objective: "should be rejected on ACP",
+	}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+		t.Fatalf("ACP agy GoalAction set err = %v, want CodeUnsupported", err)
+	}
+
+	// 3. GoalAction{"set"} must reject custom-wrapper agy & claude sessions with CodeUnsupported
+	//    and NEVER type `/goal` into the wrapper's PTY; refreshActivity also clears CanEdit/CanClear.
+	wd, wcli := startTestDaemonForGoalWithConfig(t, func(cfg *config.Config) {
+		cfg.Agents = wrapperAgents
+	})
+	wNodeID := wd.config().NodeID
+
+	for _, agentName := range []string{"agy", "claude"} {
+		cmdLog := filepath.Join(t.TempDir(), agentName+"-wrapper-stdin.log")
+		ws, err := session.Start(session.Spec{
+			ID:       agentName + "-wrapper-goal-reject",
+			NodeID:   wNodeID,
+			Agent:    agentName,
+			Project:  t.TempDir(),
+			Command:  []string{"sh", "-c", "stty -echo 2>/dev/null; cat > " + cmdLog},
+			OnChange: wd.pokeStatus,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ws.Close() })
+		ws.SetStatus(protocol.AgentIdle)
+		wd.sessions.add(ws)
+
+		if _, err := wcli.GoalAction(t.Context(), &protocol.GoalAction{
+			SessionId: ws.ID(),
+			Action:    protocol.GoalActionSet,
+			Objective: "do not type into wrapper",
+		}); !protocol.HasCode(err, protocol.CodeUnsupported) {
+			t.Fatalf("custom-wrapper %s GoalAction set err = %v, want CodeUnsupported", agentName, err)
+		}
+		_ = ws.Close()
+		if raw, _ := os.ReadFile(cmdLog); len(raw) != 0 {
+			t.Fatalf("custom-wrapper %s unexpectedly received PTY input: %q", agentName, string(raw))
+		}
+	}
+
+	// Verify refreshActivity leaves CanEdit=false, CanClear=false for a custom-wrapper claude session.
+	project := t.TempDir()
+	claudeDir := filepath.Join(t.TempDir(), "claude-wrap-cfg")
+	logDir := filepath.Join(claudeDir, "projects", "wrap-proj")
+	if err := os.MkdirAll(logDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	convID := "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+	logPath := filepath.Join(logDir, convID+".jsonl")
+	if err := os.WriteFile(logPath, []byte(
+		`{"type":"user","sessionId":"`+convID+`","cwd":`+jsonQuote(project)+`,"message":{"role":"user","content":"start"}}`+"\n"+
+			`{"type":"attachment","isSidechain":false,"uuid":"rev-w1","sessionId":"`+convID+`","timestamp":"2026-06-19T14:38:48.095Z","attachment":{"type":"goal_status","met":false,"sentinel":true,"condition":"wrapper goal"}}`+"\n",
+	), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	wrapClaude, err := session.Start(session.Spec{
+		ID:      "claude-wrapper-activity",
+		NodeID:  wNodeID,
+		Agent:   "claude",
+		Project: project,
+		Command: testSleepCommand(),
+		Env:     map[string]string{"CLAUDE_CONFIG_DIR": claudeDir},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = wrapClaude.Close() })
+	wrapClaude.SetConversation(convID, logPath)
+	wd.sessions.add(wrapClaude)
+	wd.trackConversation(wrapClaude)
+	wd.refreshActivity(wrapClaude)
+	if g := wrapClaude.Info().GetGoal(); !g.Active() || g.GetCanEdit() || g.GetCanClear() {
+		t.Fatalf("custom-wrapper claude active goal must have CanEdit=false, CanClear=false; got %+v", g)
 	}
 }
 

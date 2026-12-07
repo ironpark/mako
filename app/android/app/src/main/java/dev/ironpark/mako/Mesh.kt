@@ -16,6 +16,8 @@ import dev.ironpark.mako.v2.ConfigureAgent
 import dev.ironpark.mako.v2.AnswerQuestion
 import dev.ironpark.mako.v2.GitResult
 import dev.ironpark.mako.v2.GitRun
+import dev.ironpark.mako.v2.BranchSessionFromTurn
+import dev.ironpark.mako.v2.BranchSessionResult
 import dev.ironpark.mako.v2.GoalAction
 import dev.ironpark.mako.v2.Question
 import dev.ironpark.mako.v2.QuestionAnswer
@@ -599,6 +601,36 @@ class Mesh(
         return forked
     }
 
+    /**
+     * Non-destructively branches a new session from strictly before a verified
+     * user turn without stopping or mutating [s] (revision 78).
+     */
+    suspend fun branchSessionFromTurn(
+        s: SessionInfo,
+        messageId: String,
+        promptSha256: String,
+        segmentIndex: Int? = null,
+        segmentUserTurn: Int? = null,
+        expectedConversationId: String = "",
+        targetAgent: String = "",
+        targetProfile: String = "",
+    ): BranchSessionResult {
+        val req = buildBranchSessionRequest(
+            nodeId = s.nodeId,
+            sourceSessionId = s.id,
+            messageId = messageId,
+            promptSha256 = promptSha256,
+            segmentIndex = segmentIndex,
+            segmentUserTurn = segmentUserTurn,
+            expectedConversationId = expectedConversationId,
+            targetAgent = targetAgent,
+            targetProfile = targetProfile,
+        )
+        val res = daemon.branchSessionFromTurn(req)
+        refreshSessions()
+        return res
+    }
+
     /** Lists code checkpoints for session [s] at its project root (revision 53). */
     suspend fun listCheckpoints(s: SessionInfo): GitResult =
         daemon.gitRun(
@@ -680,6 +712,10 @@ class Mesh(
     /** Whether both this device's connected daemon and [node] support dynamic rewind/fork caps and unified GoalAction pause/resume/drop (revision 77). */
     fun supportsProviderParity(node: String): Boolean =
         nodeSupportsRevision(_self.value, _nodes.value, node, REVISION_PROVIDER_PARITY)
+
+    /** Whether both this device's connected daemon and [node] support verified-anchor BranchSessionFromTurn (revision 78). */
+    fun supportsBranchSession(node: String): Boolean =
+        nodeSupportsRevision(_self.value, _nodes.value, node, REVISION_BRANCH_SESSION)
 
     /** Whether both this device's connected daemon and [node] support legacy OMP RPC actions (revision 75). */
     fun supportsOmpRpcControls(node: String): Boolean =
@@ -979,6 +1015,9 @@ class Mesh(
         /** Dynamic rewind/fork caps, explicit tip fork, and unified goal pause/resume/drop (protocol.RevisionProviderParity). */
         const val REVISION_PROVIDER_PARITY = 77L
 
+        /** Verified-anchor non-destructive session branching from any prior user turn (protocol.RevisionBranchSession). */
+        const val REVISION_BRANCH_SESSION = 78L
+
         /** How a node's link stands, as Node.link says (protocol.Link*). */
         const val LINK_LINKING = "linking"
         const val LINK_DOWN = "down"
@@ -1075,4 +1114,39 @@ internal fun mergeSeenSession(current: SessionInfo, updated: SessionInfo): Sessi
         .setStateSeq(nextState)
         .setAttentionSeq(nextAttention)
         .build()
+}
+
+/**
+ * Builds a [BranchSessionFromTurn] request setting proto3 optional
+ * `segment_index` only when branching from an explicit archived segment and
+ * `segment_user_turn` only when the target segment is contiguous from turn 0.
+ */
+internal fun buildBranchSessionRequest(
+    nodeId: String,
+    sourceSessionId: String,
+    messageId: String,
+    promptSha256: String,
+    segmentIndex: Int? = null,
+    segmentUserTurn: Int? = null,
+    expectedConversationId: String = "",
+    targetAgent: String = "",
+    targetProfile: String = "",
+): BranchSessionFromTurn {
+    val builder = BranchSessionFromTurn.newBuilder()
+        .setNodeId(nodeId)
+        .setSourceSessionId(sourceSessionId)
+        .setMessageId(messageId)
+        .setPromptSha256(promptSha256)
+        .setTargetAgent(targetAgent)
+        .setTargetProfile(targetProfile)
+    if (expectedConversationId.isNotEmpty()) {
+        builder.setExpectedConversationId(expectedConversationId)
+    }
+    if (segmentIndex != null && segmentIndex >= 0) {
+        builder.setSegmentIndex(segmentIndex)
+    }
+    if (segmentUserTurn != null && segmentUserTurn >= 0) {
+        builder.setSegmentUserTurn(segmentUserTurn)
+    }
+    return builder.build()
 }
