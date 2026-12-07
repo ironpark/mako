@@ -1657,7 +1657,7 @@ func (d *Daemon) conversationFor(ctx context.Context, req *protocol.OpenSession,
 		}
 	}
 	if flag := native.Isolate(); flag != "" {
-		launch.Command = d.withOptionalFlag(ctx, launch.Command, flag)
+		launch.Command = d.withOptionalFlag(ctx, launch.Command, launch.Env, flag)
 	}
 	launch.Shown = slices.Clone(launch.Command)
 	if err := d.attachHooksWithPreToolGate(ctx, req.GetAgent(), req.GetProject(), &launch.Launch, driver, true); err != nil {

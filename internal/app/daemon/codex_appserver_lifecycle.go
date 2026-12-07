@@ -99,7 +99,7 @@ func drainCoreExecEvents(c *core.Client, exited chan struct{}, tail *stderrTail,
 	}
 }
 
-func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string) bool {
+func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string, env map[string]string) bool {
 	if program == "" {
 		return false
 	}
@@ -110,9 +110,14 @@ func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string) boo
 	if !ok {
 		return false
 	}
-	return d.probes.ProbeDriver(ctx, entry.Driver, agent.ProbeAppServer, agent.ProbeRequest{
+	res := d.probes.ProbeDriver(ctx, entry.Driver, agent.ProbeAppServer, agent.ProbeRequest{
 		Program: program,
-	}).Status.Supported()
+		Env:     agent.SanitizeEnvMap(env),
+	})
+	if res.Status == agent.SupportedUnknown {
+		d.log.Warn("codex: app-server capability probe inconclusive", "program", program, "detail", res.Detail)
+	}
+	return res.Status.Supported()
 }
 
 func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServerLaunchConfig) (*codexStartedServer, error) {
@@ -482,7 +487,7 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	if split.SkipRemote {
 		return nil, noop
 	}
-	if !d.supportsCodexAppServer(ctx, split.Program) {
+	if !d.supportsCodexAppServer(ctx, split.Program, launch.Env) {
 		return nil, noop
 	}
 
@@ -675,9 +680,9 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 		d.codexBridges = map[string]*codexBridge{}
 	}
 	d.codexBridges[s.ID()] = b
+	s.SetFastModeSupported(true)
 	d.codexMu.Unlock()
 
-	s.SetFastModeSupported(true)
 	s.ReportFastMode(initFastMode)
 	if initUsage != nil && !initUsage.IsZero() {
 		s.Report(initUsage)
@@ -982,9 +987,7 @@ func (d *Daemon) reattachCodexBridge(
 	}
 
 	d.attachCodexBridge(s, bridge)
-	if threadID != "" {
-		d.refreshSessionDynamicCaps(s)
-	}
+	d.refreshSessionDynamicCaps(s)
 	if threadID != "" && !bridge.bound && threadPath != "" {
 		d.maybeBindCodexThread(s, bridge, 1)
 	}

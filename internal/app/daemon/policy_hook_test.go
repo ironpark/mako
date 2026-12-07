@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"os"
 	"path/filepath"
@@ -659,7 +660,11 @@ func TestLaunchGateCompletenessHelperProbeAndOneShot(t *testing.T) {
 	}
 
 	home := t.TempDir()
-	launch := &agent.Launch{Command: []string{"agy"}, Env: map[string]string{"HOME": home}}
+	goodAgy := filepath.Join(t.TempDir(), "agy")
+	if err := os.WriteFile(goodAgy, []byte("#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'agy 1.5.25'; exit 0; fi\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	launch := &agent.Launch{Command: []string{goodAgy}, Env: map[string]string{"HOME": home}}
 
 	// 1. Missing hookCommand (listener not active) MUST fail closed!
 	if err := d.attachHooksWithPreToolGate(t.Context(), "agy", proj, launch, entry.Driver, false); err == nil {
@@ -711,8 +716,9 @@ func TestLaunchGateCompletenessHelperProbeAndOneShot(t *testing.T) {
 	osHome := t.TempDir()
 	hookOutFile := filepath.Join(t.TempDir(), "hook.out")
 	fakeAgyWithHook := filepath.Join(t.TempDir(), "agy")
-	// Fake agy invokes the registered PreToolUse hook command from hooks.json with a denied `rm` call!
+	// Fake agy supports --version >= 1.5.25 and invokes the registered PreToolUse hook command from hooks.json with a denied `rm` call!
 	script := `#!/bin/sh
+if [ "$1" = "--version" ]; then echo "agy 1.5.25"; exit 0; fi
 if [ -z "$MAKO_SESSION" ]; then echo "missing MAKO_SESSION" >&2; exit 2; fi
 hook_cmd=$(python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); e=[v for k,v in d.items() if k.startswith("mako-")][0]; print(e["PreToolUse"][0]["hooks"][0]["command"])' "$HOME/.gemini/config/hooks.json")
 printf '%s' '{"cwd":"` + proj + `","toolCall":{"name":"run_command","args":{"CommandLine":"rm -rf /tmp/x"}}}' | sh -c "$hook_cmd" > "` + hookOutFile + `"
@@ -799,8 +805,10 @@ func TestAgyFirstTurnStopErrorBeforeTranscriptAndSSHEnrichment(t *testing.T) {
 	if err := os.MkdirAll(filepath.Dir(logPath), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	logLine := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":"2026-12-07T01:00:00Z","content":"hi"}` + "\n" +
-		`{"step_index":1,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"ERROR","created_at":"2026-12-07T01:00:01Z","content":"authentication expired; please sign in again"}` + "\n"
+	t0 := time.Now().UTC().Add(time.Second)
+	t1 := t0.Add(time.Second)
+	logLine := fmt.Sprintf(`{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","created_at":%q,"content":"hi"}`, t0.Format(time.RFC3339)) + "\n" +
+		fmt.Sprintf(`{"step_index":1,"source":"SYSTEM","type":"ERROR_MESSAGE","status":"ERROR","created_at":%q,"content":"authentication expired; please sign in again"}`, t1.Format(time.RFC3339)) + "\n"
 	if err := os.WriteFile(logPath, []byte(logLine), 0o600); err != nil {
 		t.Fatal(err)
 	}

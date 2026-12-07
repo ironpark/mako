@@ -177,6 +177,34 @@ func (s *Session) SetFastModeSupported(supported bool) {
 	s.changedLocked()
 }
 
+// SetDynamicCapsAndFastMode atomically replaces the session's dynamic
+// capability bits (DynamicSessionCapMask) and optionally updates its
+// fastModeSupported capability under one s.mu lock, emitting at most one
+// change notification so observers never see a half-demoted snapshot.
+// When fastSupported is nil, fastModeSupported is left untouched. For exited
+// sessions, fastModeSupported is not modified; for remote (direct-SSH)
+// sessions, dynamic capability bits are always masked to zero.
+func (s *Session) SetDynamicCapsAndFastMode(next uint32, fastSupported *bool) {
+	next &= DynamicSessionCapMask
+	s.mu.Lock()
+	if s.spec.Remote {
+		next = 0
+	}
+	changed := false
+	if s.dynCaps != next {
+		s.dynCaps = next
+		changed = true
+	}
+	if fastSupported != nil && s.state != protocol.StateExited && s.fastModeSupported != *fastSupported {
+		s.fastModeSupported = *fastSupported
+		changed = true
+	}
+	if changed {
+		s.changedLocked()
+	}
+	s.mu.Unlock()
+}
+
 // ReportFastMode records whether fast mode is currently enabled on this
 // session and notifies listeners when the state changes.
 func (s *Session) ReportFastMode(enabled bool) {

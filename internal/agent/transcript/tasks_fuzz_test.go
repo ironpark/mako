@@ -13,15 +13,28 @@ import (
 )
 
 // refTaskModel is a simple reference model of the bounded backgroundTasks
-// accumulator used by FuzzBackgroundTasks to verify state-transition fidelity.
+// accumulator (including its bounded FIFO ended-task replay tombstones) used by
+// FuzzBackgroundTasks to verify state-transition fidelity.
 type refTaskModel struct {
-	calls []agent.TaskEvent          // FIFO queue of pending TaskCalled events
-	tasks []*protocol.BackgroundTask // start-ordered tracked tasks
+	calls    []agent.TaskEvent          // FIFO queue of pending TaskCalled events
+	tasks    []*protocol.BackgroundTask // start-ordered tracked tasks
+	endedIDs []string                   // FIFO queue of pruned ended task IDs (capped at maxEndedReplayIDs)
 }
 
 func (m *refTaskModel) reset() {
 	m.calls = nil
 	m.tasks = nil
+	m.endedIDs = nil
+}
+
+func (m *refTaskModel) recordEnded(id string) {
+	if id == "" || slices.Contains(m.endedIDs, id) {
+		return
+	}
+	if len(m.endedIDs) >= maxEndedReplayIDs {
+		m.endedIDs = m.endedIDs[len(m.endedIDs)-maxEndedReplayIDs+1:]
+	}
+	m.endedIDs = append(m.endedIDs, id)
 }
 
 func (m *refTaskModel) take(ev agent.TaskEvent) {
@@ -54,10 +67,12 @@ func (m *refTaskModel) take(ev agent.TaskEvent) {
 		if callIdx < 0 {
 			return
 		}
-		for _, t := range m.tasks {
-			if t.GetId() == ev.ID {
-				return
-			}
+		alreadyTracked := slices.ContainsFunc(m.tasks, func(t *protocol.BackgroundTask) bool {
+			return t.GetId() == ev.ID
+		})
+		if alreadyTracked || slices.Contains(m.endedIDs, ev.ID) {
+			m.calls = slices.Delete(m.calls, callIdx, callIdx+1)
+			return
 		}
 		call := m.calls[callIdx]
 		m.calls = slices.Delete(m.calls, callIdx, callIdx+1)
@@ -91,7 +106,7 @@ func (m *refTaskModel) take(ev agent.TaskEvent) {
 }
 
 func (m *refTaskModel) prune() {
-	var kept []*protocol.BackgroundTask
+	keep := make([]bool, len(m.tasks))
 	ended := 0
 	for i := len(m.tasks) - 1; i >= 0; i-- {
 		t := m.tasks[i]
@@ -101,11 +116,24 @@ func (m *refTaskModel) prune() {
 				continue
 			}
 		}
-		kept = append(kept, t)
+		keep[i] = true
 	}
-	slices.Reverse(kept)
+	var kept []*protocol.BackgroundTask
+	for i, t := range m.tasks {
+		if keep[i] {
+			kept = append(kept, t)
+		} else {
+			m.recordEnded(t.GetId())
+		}
+	}
 	if len(kept) > maxTrackedTasks {
-		kept = kept[len(kept)-maxTrackedTasks:]
+		drop := len(kept) - maxTrackedTasks
+		for _, t := range kept[:drop] {
+			if !t.GetRunning() {
+				m.recordEnded(t.GetId())
+			}
+		}
+		kept = kept[drop:]
 	}
 	m.tasks = kept
 }
@@ -118,7 +146,7 @@ func (m *refTaskModel) list() []*protocol.BackgroundTask {
 	return out
 }
 
-func assertBackgroundTasksInvariants(t testing.TB, b *backgroundTasks, want []*protocol.BackgroundTask) {
+func assertBackgroundTasksInvariants(t testing.TB, b *backgroundTasks, ref *refTaskModel) {
 	t.Helper()
 	if len(b.calls) > maxTrackedCalls {
 		t.Fatalf("len(b.calls) = %d, exceeds maxTrackedCalls %d", len(b.calls), maxTrackedCalls)
@@ -126,8 +154,11 @@ func assertBackgroundTasksInvariants(t testing.TB, b *backgroundTasks, want []*p
 	if len(b.callOrder) != len(b.calls) {
 		t.Fatalf("len(b.callOrder) = %d != len(b.calls) = %d", len(b.callOrder), len(b.calls))
 	}
+	if len(b.callOrder) != len(ref.calls) {
+		t.Fatalf("len(b.callOrder) = %d != len(ref.calls) = %d", len(b.callOrder), len(ref.calls))
+	}
 	seenCalls := make(map[string]bool, len(b.callOrder))
-	for _, cid := range b.callOrder {
+	for i, cid := range b.callOrder {
 		if cid == "" {
 			t.Fatalf("empty call ID stored in callOrder")
 		}
@@ -137,6 +168,31 @@ func assertBackgroundTasksInvariants(t testing.TB, b *backgroundTasks, want []*p
 		seenCalls[cid] = true
 		if _, ok := b.calls[cid]; !ok {
 			t.Fatalf("callOrder entry %q missing from calls map", cid)
+		}
+		if cid != ref.calls[i].CallID {
+			t.Fatalf("callOrder[%d] = %q, want %q", i, cid, ref.calls[i].CallID)
+		}
+	}
+	if len(b.endedIDs) > maxEndedReplayIDs {
+		t.Fatalf("len(b.endedIDs) = %d, exceeds maxEndedReplayIDs %d", len(b.endedIDs), maxEndedReplayIDs)
+	}
+	if len(b.endedOrder) != len(b.endedIDs) {
+		t.Fatalf("len(b.endedOrder) = %d != len(b.endedIDs) = %d", len(b.endedOrder), len(b.endedIDs))
+	}
+	if !slices.Equal(b.endedOrder, ref.endedIDs) {
+		t.Fatalf("endedOrder = %v, want %v", b.endedOrder, ref.endedIDs)
+	}
+	seenEnded := make(map[string]bool, len(b.endedOrder))
+	for _, id := range b.endedOrder {
+		if id == "" {
+			t.Fatalf("empty task ID stored in endedOrder")
+		}
+		if seenEnded[id] {
+			t.Fatalf("duplicate task ID %q in endedOrder", id)
+		}
+		seenEnded[id] = true
+		if !b.endedIDs[id] {
+			t.Fatalf("endedOrder entry %q missing from endedIDs map", id)
 		}
 	}
 	if len(b.tasks) > maxTrackedTasks {
@@ -158,6 +214,7 @@ func assertBackgroundTasksInvariants(t testing.TB, b *backgroundTasks, want []*p
 		t.Fatalf("internal ended tasks = %d, exceeds keptTasks %d", internalEnded, keptTasks)
 	}
 
+	want := ref.list()
 	got := b.list()
 	gotEnded := 0
 	for _, task := range got {
@@ -183,6 +240,34 @@ func assertBackgroundTasksInvariants(t testing.TB, b *backgroundTasks, want []*p
 	}
 }
 
+func assertCloneIsolation(t testing.TB, b *backgroundTasks, want []*protocol.BackgroundTask) {
+	t.Helper()
+	got := b.list()
+	if len(got) != len(want) {
+		t.Fatalf("clone-isolation precheck len = %d, want %d", len(got), len(want))
+	}
+	for i := range got {
+		if !proto.Equal(got[i], want[i]) {
+			t.Fatalf("clone-isolation precheck[%d] mismatch:\ngot:  %v\nwant: %v", i, got[i], want[i])
+		}
+		got[i].Running = !got[i].Running
+		got[i].Status = "mutated-after-final-op"
+		got[i].Command = "mutated-cmd"
+		got[i].Output = "/mutated"
+		code := int32(99)
+		got[i].ExitCode = &code
+	}
+	recheck := b.list()
+	if len(recheck) != len(want) {
+		t.Fatalf("clone-isolation recheck len = %d, want %d", len(recheck), len(want))
+	}
+	for i := range recheck {
+		if !proto.Equal(recheck[i], want[i]) {
+			t.Fatalf("clone mutation leaked into internal state at [%d]:\ngot:  %v\nwant: %v", i, recheck[i], want[i])
+		}
+	}
+}
+
 func FuzzBackgroundTasks(f *testing.F) {
 	// Normal call -> start -> end sequence.
 	f.Add([]byte{0, 1, 1, 1, 1, 1, 2, 1, 1})
@@ -194,6 +279,16 @@ func FuzzBackgroundTasks(f *testing.F) {
 	f.Add([]byte{4, 0, 0, 5, 0, 0, 6, 0, 0})
 	// Empty IDs and unknown kinds.
 	f.Add([]byte{0, 0, 0, 1, 0, 0, 2, 0, 0, 7, 1, 2})
+	// 6 completed tasks (pruning task #1), then replay task #1's TaskCalled + TaskStarted.
+	f.Add([]byte{
+		0, 1, 1, 1, 1, 1, 2, 0, 1,
+		0, 2, 2, 1, 2, 2, 2, 0, 2,
+		0, 3, 3, 1, 3, 3, 2, 0, 3,
+		0, 4, 4, 1, 4, 4, 2, 0, 4,
+		0, 5, 5, 1, 5, 5, 2, 0, 5,
+		0, 6, 6, 1, 6, 6, 2, 0, 6,
+		0, 1, 1, 1, 1, 1,
+	})
 
 	statuses := []string{"completed", "failed", "killed", ""}
 
@@ -258,7 +353,7 @@ func FuzzBackgroundTasks(f *testing.F) {
 				b.take(ev)
 				ref.take(ev)
 			case 3: // Reset
-				b = backgroundTasks{}
+				b.Reset()
 				ref.reset()
 			case 4: // Overflow burst of orphaned TaskCalled (> maxTrackedCalls)
 				n := maxTrackedCalls + 4 + int(a%16)
@@ -316,9 +411,80 @@ func FuzzBackgroundTasks(f *testing.F) {
 				ref.take(ev)
 			}
 
-			assertBackgroundTasksInvariants(t, &b, ref.list())
+			assertBackgroundTasksInvariants(t, &b, &ref)
 		}
+
+		// Re-verify clone isolation after the final operation so mutations to
+		// the last returned snapshot are always checked against internal state.
+		assertCloneIsolation(t, &b, ref.list())
 	})
+}
+
+func TestBackgroundTasksReplayPrunedEndedTaskNotResurrected(t *testing.T) {
+	var b backgroundTasks
+	at := time.Unix(1_700_000_000, 0)
+
+	// Complete 6 tasks (> keptTasks = 5) so task #1 is pruned from display state.
+	for i := 1; i <= keptTasks+1; i++ {
+		cid := fmt.Sprintf("c%d", i)
+		tid := fmt.Sprintf("t%d", i)
+		b.take(agent.TaskEvent{Kind: agent.TaskCalled, CallID: cid, Command: "cmd " + tid, At: at})
+		b.take(agent.TaskEvent{Kind: agent.TaskStarted, CallID: cid, ID: tid, At: at})
+		b.take(agent.TaskEvent{Kind: agent.TaskEnded, ID: tid, Status: "completed", At: at.Add(time.Second)})
+	}
+
+	if !b.endedIDs["t1"] || len(b.endedOrder) != 1 || b.endedOrder[0] != "t1" {
+		t.Fatalf("expected t1 tombstone after pruning, got endedIDs=%v endedOrder=%v", b.endedIDs, b.endedOrder)
+	}
+
+	// Replay task #1's TaskCalled + TaskStarted records: must neither resurrect
+	// t1 as Running: true nor leave c1 as a dangling pending call.
+	b.take(agent.TaskEvent{Kind: agent.TaskCalled, CallID: "c1", Command: "cmd t1", At: at})
+	b.take(agent.TaskEvent{Kind: agent.TaskStarted, CallID: "c1", ID: "t1", At: at})
+
+	for _, task := range b.list() {
+		if task.GetId() == "t1" {
+			t.Fatalf("pruned ended task t1 was resurrected: %v", task)
+		}
+		if task.GetRunning() {
+			t.Fatalf("unexpected running task after replaying ended task: %v", task)
+		}
+	}
+	if len(b.calls) != 0 || len(b.callOrder) != 0 {
+		t.Fatalf("replayed TaskCalled+TaskStarted left dangling pending calls: calls=%v order=%v", b.calls, b.callOrder)
+	}
+
+	// Overflow tombstones past maxEndedReplayIDs to verify bounded FIFO eviction.
+	for i := keptTasks + 2; i <= maxEndedReplayIDs+keptTasks+10; i++ {
+		cid := fmt.Sprintf("c%d", i)
+		tid := fmt.Sprintf("t%d", i)
+		b.take(agent.TaskEvent{Kind: agent.TaskCalled, CallID: cid, Command: "cmd " + tid, At: at})
+		b.take(agent.TaskEvent{Kind: agent.TaskStarted, CallID: cid, ID: tid, At: at})
+		b.take(agent.TaskEvent{Kind: agent.TaskEnded, ID: tid, Status: "completed", At: at.Add(time.Second)})
+	}
+	if len(b.endedIDs) != maxEndedReplayIDs || len(b.endedOrder) != maxEndedReplayIDs {
+		t.Fatalf("tombstone count = (%d, %d), want %d", len(b.endedIDs), len(b.endedOrder), maxEndedReplayIDs)
+	}
+	newestPruned := fmt.Sprintf("t%d", maxEndedReplayIDs+10)
+	if !b.endedIDs[newestPruned] {
+		t.Fatalf("expected %s to remain tombstoned", newestPruned)
+	}
+	if b.endedIDs["t1"] {
+		t.Fatalf("expected oldest tombstone t1 to be evicted FIFO after > maxEndedReplayIDs completions")
+	}
+
+	// Reset clears tombstones as well as tasks and pending calls.
+	b.Reset()
+	if len(b.endedIDs) != 0 || len(b.endedOrder) != 0 || len(b.tasks) != 0 || len(b.calls) != 0 {
+		t.Fatalf("Reset did not clear all state: endedIDs=%d endedOrder=%d tasks=%d calls=%d",
+			len(b.endedIDs), len(b.endedOrder), len(b.tasks), len(b.calls))
+	}
+	b.take(agent.TaskEvent{Kind: agent.TaskCalled, CallID: "c-fresh", Command: "cmd fresh", At: at})
+	b.take(agent.TaskEvent{Kind: agent.TaskStarted, CallID: "c-fresh", ID: newestPruned, At: at})
+	got := b.list()
+	if len(got) != 1 || got[0].GetId() != newestPruned || !got[0].GetRunning() {
+		t.Fatalf("after Reset, previously tombstoned ID %s should start cleanly, got %v", newestPruned, got)
+	}
 }
 
 func TestBackgroundTasksBoundedEviction(t *testing.T) {

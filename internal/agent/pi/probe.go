@@ -2,7 +2,6 @@ package pi
 
 import (
 	"context"
-	"strings"
 	"time"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -42,7 +41,7 @@ func probeOMPRPCMode(ctx context.Context, runner agent.ProbeRunner, req agent.Pr
 		return agent.ProbeResult{ID: agent.ProbeRPCMode, Status: agent.SupportedUnknown, Detail: detail}
 	}
 	help := out.Combined()
-	if strings.Contains(help, "--mode") && strings.Contains(strings.ToLower(help), "rpc") {
+	if agent.ContainsToken(help, "--mode", false) && agent.ContainsToken(help, "rpc", true) {
 		return agent.ProbeResult{ID: agent.ProbeRPCMode, Status: agent.SupportedTrue, Detail: "--mode rpc supported"}
 	}
 	return agent.ProbeResult{ID: agent.ProbeRPCMode, Status: agent.SupportedFalse, Detail: "--mode rpc not listed in --help"}

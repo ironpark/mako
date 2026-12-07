@@ -47,14 +47,37 @@ func (a *Agent) probeLiveReplies(ctx context.Context, runner agent.ProbeRunner, 
 	if out.StartOrTimeout() {
 		return agent.ProbeResult{ID: agent.ProbeLiveReplies, Status: agent.SupportedUnknown, Detail: out.Err.Error()}
 	}
-	if out.Err == nil && strings.Contains(out.Combined(), "turn.step") {
+	combined := out.Combined()
+	if out.Err != nil {
+		if agent.IndicatesUnsupportedCLI(combined) || isClaudePluginValidationFailure(combined) {
+			return agent.ProbeResult{ID: agent.ProbeLiveReplies, Status: agent.SupportedFalse, Detail: "plugin validate failed: " + out.Err.Error()}
+		}
+		return agent.ProbeResult{ID: agent.ProbeLiveReplies, Status: agent.SupportedUnknown, Detail: "plugin validate failed unexpectedly: " + out.Err.Error()}
+	}
+	if strings.Contains(combined, "turn.step") {
 		return agent.ProbeResult{ID: agent.ProbeLiveReplies, Status: agent.SupportedTrue, Detail: "plugin validate confirmed turn.step"}
 	}
-	detail := "plugin validate did not report turn.step"
-	if out.Err != nil {
-		detail = "plugin validate failed: " + out.Err.Error()
+	return agent.ProbeResult{ID: agent.ProbeLiveReplies, Status: agent.SupportedFalse, Detail: "plugin validate did not report turn.step"}
+}
+
+func isClaudePluginValidationFailure(output string) bool {
+	lower := strings.ToLower(output)
+	for _, phrase := range []string{
+		"validation failed",
+		"invalid plugin",
+		"invalid manifest",
+		"unsupported hook",
+		"unknown hook",
+		"invalid hook",
+		"unsupported event",
+		"unknown event",
+		"invalid event",
+	} {
+		if strings.Contains(lower, phrase) {
+			return true
+		}
 	}
-	return agent.ProbeResult{ID: agent.ProbeLiveReplies, Status: agent.SupportedFalse, Detail: detail}
+	return false
 }
 
 func probeClaudeSettingsFlag(ctx context.Context, runner agent.ProbeRunner, req agent.ProbeRequest) agent.ProbeResult {

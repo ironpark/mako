@@ -33,24 +33,40 @@ func conversationUUID() string {
 }
 
 // withOptionalFlag adds flag to command when the program's --help lists it.
-func (d *Daemon) withOptionalFlag(ctx context.Context, command []string, flag string) []string {
+func (d *Daemon) withOptionalFlag(ctx context.Context, command []string, env map[string]string, flag string) []string {
 	if len(command) == 0 || flag == "" {
 		return command
 	}
-	if d.probes.ProbeFlag(ctx, command[0], flag).Status.Supported() {
+	res := d.probes.ProbeFlag(ctx, agent.ProbeRequest{
+		Program: command[0],
+		Env:     agent.SanitizeEnvMap(env),
+	}, flag)
+	if res.Status.Supported() {
 		return append(command, flag)
+	}
+	if res.Status == agent.SupportedUnknown {
+		d.log.Warn("probe: optional flag check inconclusive",
+			"program", command[0],
+			"flag", flag,
+			"status", res.Status.String(),
+			"detail", res.Detail,
+		)
 	}
 	return command
 }
 
-// hasHookSupport reports whether the agent binary run by command supports
-// hooks according to its DriverProber hook-gate probe (if any).
-func (d *Daemon) hasHookSupport(ctx context.Context, command []string, driver agent.Driver) bool {
+// probeHookSupport evaluates whether the agent binary run by command supports
+// hooks according to its DriverProber hook-gate probe (if any), returning the
+// full tri-state ProbeResult.
+func (d *Daemon) probeHookSupport(ctx context.Context, command []string, env map[string]string, driver agent.Driver) agent.ProbeResult {
 	program := ""
 	if len(command) > 0 {
 		program = command[0]
 	}
-	return d.probes.ProbeHookSupport(ctx, driver, program).Status.Supported()
+	return d.probes.ProbeHookSupport(ctx, driver, agent.ProbeRequest{
+		Program: program,
+		Env:     agent.SanitizeEnvMap(env),
+	})
 }
 
 // conversations follows the native conversation of every running agent

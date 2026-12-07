@@ -20,7 +20,6 @@ func (d *Daemon) runCodexBridge(s *session.Session, b *codexBridge) {
 	defer func() {
 		b.releaseTaskBridge(s)
 		if d.removeCodexBridge(s.ID(), b) {
-			s.SetFastModeSupported(false)
 			d.refreshSessionDynamicCaps(s)
 		}
 	}()

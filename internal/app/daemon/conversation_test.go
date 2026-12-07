@@ -35,6 +35,16 @@ func TestConversationAgentProcess(t *testing.T) {
 		fmt.Println("--no-daemon")
 		os.Exit(0)
 	}
+	if slices.Contains(args, "--version") {
+		fmt.Println("1.5.25")
+		os.Exit(0)
+	}
+	if len(args) > 0 {
+		switch args[0] {
+		case "plugin", "features", "app-server":
+			os.Exit(0)
+		}
+	}
 	id := ""
 	for i, arg := range args {
 		if (arg == "--session-id" || arg == "--resume" || arg == "resume") && i+1 < len(args) {

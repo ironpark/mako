@@ -170,6 +170,63 @@ func TestFastModeControlsStateAndExitCleanup(t *testing.T) {
 	}
 }
 
+func TestSetDynamicCapsAndFastModeAtomicSingleWakeup(t *testing.T) {
+	pokes := 0
+	s := &Session{
+		state: protocol.StateRunning,
+		spec:  Spec{ID: "codex-atomic", Agent: "codex", OnChange: func() { pokes++ }},
+	}
+	closed := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+
+	// Atomically enable CapGoal + fastModeSupported in a single wakeup.
+	wantTrue := true
+	ch := s.Changed()
+	s.SetDynamicCapsAndFastMode(protocol.CapGoal|protocol.CapRewind, &wantTrue)
+	if !closed(ch) || pokes != 1 {
+		t.Fatalf("atomic enable: closed=%v pokes=%d, want true / 1", closed(ch), pokes)
+	}
+	info := s.Info()
+	if info.GetCaps()&protocol.CapGoal == 0 || !info.GetControls().GetFastMode() {
+		t.Fatalf("after atomic enable: caps=%#x fast=%v", info.GetCaps(), info.GetControls().GetFastMode())
+	}
+
+	// Duplicate atomic update emits zero wakeups.
+	ch = s.Changed()
+	s.SetDynamicCapsAndFastMode(protocol.CapGoal|protocol.CapRewind, &wantTrue)
+	if closed(ch) || pokes != 1 {
+		t.Fatalf("duplicate atomic update announced spuriously: closed=%v pokes=%d", closed(ch), pokes)
+	}
+
+	// nil fastSupported leaves fastModeSupported untouched while updating dynCaps.
+	ch = s.Changed()
+	s.SetDynamicCapsAndFastMode(protocol.CapGoal|protocol.CapRewind|protocol.CapRewindFresh, nil)
+	if !closed(ch) || pokes != 2 || !s.Info().GetControls().GetFastMode() {
+		t.Fatalf("nil fastSupported clobbered fast mode: closed=%v pokes=%d fast=%v", closed(ch), pokes, s.Info().GetControls().GetFastMode())
+	}
+
+	// Atomically demote CapGoal + fastModeSupported in one wakeup.
+	wantFalse := false
+	ch = s.Changed()
+	s.SetDynamicCapsAndFastMode(protocol.CapRewind|protocol.CapRewindFresh, &wantFalse)
+	if !closed(ch) || pokes != 3 {
+		t.Fatalf("atomic demote: closed=%v pokes=%d, want true / 3", closed(ch), pokes)
+	}
+	info = s.Info()
+	if info.GetCaps()&protocol.CapGoal != 0 || info.GetControls().GetFastMode() {
+		t.Fatalf("after atomic demote: caps=%#x fast=%v", info.GetCaps(), info.GetControls().GetFastMode())
+	}
+	if info.GetCaps()&(protocol.CapRewind|protocol.CapRewindFresh) != (protocol.CapRewind | protocol.CapRewindFresh) {
+		t.Fatalf("after atomic demote rewind caps lost: caps=%#x", info.GetCaps())
+	}
+}
+
 func TestDynamicModelsControlsConfigureAndExit(t *testing.T) {
 	pokes := 0
 	s := &Session{

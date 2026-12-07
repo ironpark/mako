@@ -23,15 +23,51 @@ const (
 	// so adversarial logs with thousands of unclosed TaskStarted records cannot
 	// grow memory unboundedly.
 	maxTrackedTasks = 256
+
+	// maxEndedReplayIDs caps the FIFO tombstone set of pruned ended task IDs
+	// so replaying an older completed task's TaskCalled+TaskStarted records
+	// after display pruning cannot resurrect it as Running: true while keeping
+	// memory bounded.
+	maxEndedReplayIDs = 256
 )
 
 // backgroundTasks follows the commands a conversation's agent runs in the
 // background, as its log's lines tell of them (agent.BackgroundTasks).
 type backgroundTasks struct {
-	calls     map[string]agent.TaskEvent          // the calls asking for one, by call ID, until answered
-	callOrder []string                            // insertion order of pending calls, oldest first
-	tasks     []*protocol.BackgroundTask          // in the order they started
-	byID      map[string]*protocol.BackgroundTask // the same, by the task's ID
+	calls      map[string]agent.TaskEvent          // the calls asking for one, by call ID, until answered
+	callOrder  []string                            // insertion order of pending calls, oldest first
+	tasks      []*protocol.BackgroundTask          // in the order they started
+	byID       map[string]*protocol.BackgroundTask // the same, by the task's ID
+	endedIDs   map[string]bool                     // bounded FIFO tombstones for pruned ended tasks
+	endedOrder []string                            // insertion order of endedIDs, oldest first
+}
+
+// Reset clears all tracked pending calls, tasks, and ended-task replay tombstones.
+func (b *backgroundTasks) Reset() {
+	*b = backgroundTasks{}
+}
+
+func (b *backgroundTasks) deleteCall(callID string) {
+	delete(b.calls, callID)
+	if idx := slices.Index(b.callOrder, callID); idx >= 0 {
+		b.callOrder = slices.Delete(b.callOrder, idx, idx+1)
+	}
+}
+
+func (b *backgroundTasks) recordEndedID(id string) {
+	if id == "" || b.endedIDs[id] {
+		return
+	}
+	if b.endedIDs == nil {
+		b.endedIDs = map[string]bool{}
+	}
+	for len(b.endedOrder) >= maxEndedReplayIDs {
+		oldest := b.endedOrder[0]
+		b.endedOrder = slices.Delete(b.endedOrder, 0, 1)
+		delete(b.endedIDs, oldest)
+	}
+	b.endedIDs[id] = true
+	b.endedOrder = append(b.endedOrder, id)
 }
 
 // take follows what ev says.
@@ -55,13 +91,14 @@ func (b *backgroundTasks) take(ev agent.TaskEvent) {
 		b.calls[ev.CallID] = ev
 	case agent.TaskStarted:
 		call, ok := b.calls[ev.CallID]
-		if !ok || ev.ID == "" || b.byID[ev.ID] != nil {
-			return // a call out of the log, or a record written again
+		if !ok || ev.ID == "" {
+			return // a call out of the log, or missing task ID
 		}
-		delete(b.calls, ev.CallID)
-		if idx := slices.Index(b.callOrder, ev.CallID); idx >= 0 {
-			b.callOrder = slices.Delete(b.callOrder, idx, idx+1)
+		if b.byID[ev.ID] != nil || b.endedIDs[ev.ID] {
+			b.deleteCall(ev.CallID)
+			return // a record written again, or a pruned ended task replayed
 		}
+		b.deleteCall(ev.CallID)
 		t := &protocol.BackgroundTask{Id: ev.ID, CallId: ev.CallID, Command: call.Command, Description: call.Description,
 			Running: true, Started: ev.At.Unix(), Output: ev.Output}
 		b.tasks = append(b.tasks, t)
@@ -84,6 +121,8 @@ func (b *backgroundTasks) take(ev agent.TaskEvent) {
 
 // pruneTasks keeps at most keptTasks ended tasks (most recently started) and
 // enforces maxTrackedTasks total tracked tasks by evicting the oldest entries.
+// Pruned ended task IDs are recorded in a bounded FIFO tombstone set so log
+// replays within the window cannot resurrect completed tasks as running.
 func (b *backgroundTasks) pruneTasks() {
 	if len(b.tasks) == 0 {
 		return
@@ -95,7 +134,6 @@ func (b *backgroundTasks) pruneTasks() {
 		t := b.tasks[i]
 		if !t.GetRunning() {
 			if ended++; ended > keptTasks {
-				delete(b.byID, t.GetId())
 				pruned = true
 				continue
 			}
@@ -108,6 +146,9 @@ func (b *backgroundTasks) pruneTasks() {
 			if keep[i] {
 				b.tasks[n] = t
 				n++
+			} else {
+				delete(b.byID, t.GetId())
+				b.recordEndedID(t.GetId())
 			}
 		}
 		clear(b.tasks[n:])
@@ -117,6 +158,9 @@ func (b *backgroundTasks) pruneTasks() {
 		drop := len(b.tasks) - maxTrackedTasks
 		for _, t := range b.tasks[:drop] {
 			delete(b.byID, t.GetId())
+			if !t.GetRunning() {
+				b.recordEndedID(t.GetId())
+			}
 		}
 		b.tasks = slices.Delete(b.tasks, 0, drop)
 	}

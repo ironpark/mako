@@ -5,7 +5,6 @@ package daemon
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -26,12 +24,12 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
-	"github.com/ironpark/mako/internal/agent/helper"
 	"github.com/ironpark/mako/internal/agent/policy"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
+	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -54,6 +52,7 @@ func prepareParityMakoCore(t *testing.T, runDir string) (coreBin, buildHash stri
 			parityCoreErr = err
 			return
 		}
+		registerTestMainCleanup(func() { _ = os.RemoveAll(dir) })
 		bin := filepath.Join(dir, "mako-core")
 		out, err := exec.Command("go", "build", "-o", bin, "github.com/ironpark/mako/cmd/mako-core").CombinedOutput()
 		if err != nil {
@@ -114,27 +113,60 @@ type parityToolRunnerResult struct {
 	Elapsed       time.Duration
 }
 
-// runToolGatedByPreToolHook executes `mako-core hook` (or in-process
-// helper.RunHook when coreBin == "") for a PreToolUse event, parses the JSON
-// reply identically to agy's PreToolUse gate, and ONLY runs the real side-effect
-// command (creating markerPath via /bin/sh) if the hook did NOT deny or
-// force_ask the call.
-func runToolGatedByPreToolHook(
-	t *testing.T,
-	coreBin string,
-	sock string,
+// extractAgyPreToolHookCommand parses the real PreToolUse command written by
+// agy's WithHooks into <home>/.gemini/config/hooks.json.
+func extractAgyPreToolHookCommand(t *testing.T, home string) string {
+	t.Helper()
+	path := filepath.Join(home, ".gemini", "config", "hooks.json")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read agy hooks.json (%s): %v", path, err)
+	}
+	var root map[string]struct {
+		PreToolUse []struct {
+			Matcher string `json:"matcher"`
+			Hooks   []struct {
+				Type    string `json:"type"`
+				Command string `json:"command"`
+				Timeout int    `json:"timeout"`
+			} `json:"hooks"`
+		} `json:"PreToolUse"`
+	}
+	if err := json.Unmarshal(raw, &root); err != nil {
+		t.Fatalf("unmarshal agy hooks.json: %v\n%s", err, raw)
+	}
+	for k, entry := range root {
+		if !strings.HasPrefix(k, "mako-") {
+			continue
+		}
+		for _, grp := range entry.PreToolUse {
+			for _, h := range grp.Hooks {
+				if h.Command != "" {
+					return h.Command
+				}
+			}
+		}
+	}
+	t.Fatalf("no mako PreToolUse command found in %s:\n%s", path, raw)
+	return ""
+}
+
+// runToolGatedByPreToolCommand executes the exact shell command written by
+// agy's WithHooks for a PreToolUse event, parses the JSON reply identically to
+// agy's PreToolUse gate, and ONLY runs the real side-effect command (creating
+// markerPath via /bin/sh) if the hook permits execution. Safe to call from
+// background goroutines (returns error instead of calling testing.T).
+func runToolGatedByPreToolCommand(
+	hookCmd string,
 	sessionID string,
+	home string,
 	project string,
 	command string,
 	markerPath string,
-	timeoutMs int,
 	yolo bool,
-) parityToolRunnerResult {
-	t.Helper()
+) (parityToolRunnerResult, error) {
 	_ = os.Remove(markerPath)
 
-	fallback := `{"decision":"deny","reason":"Mako policy service unavailable"}` + "\n"
-	fbB64 := base64.RawURLEncoding.EncodeToString([]byte(fallback))
 	payload, err := json.Marshal(map[string]any{
 		"conversationId":     "22222222-2222-2222-2222-222222222222",
 		"rootConversationId": "22222222-2222-2222-2222-222222222222",
@@ -146,32 +178,22 @@ func runToolGatedByPreToolHook(
 		},
 	})
 	if err != nil {
-		t.Fatal(err)
-	}
-
-	hookArgs := []string{
-		sock,
-		"PreToolUse",
-		"--agent", "agy",
-		"--reply",
-		"--timeout-ms", strconv.Itoa(timeoutMs),
-		"--fallback-b64", fbB64,
+		return parityToolRunnerResult{}, err
 	}
 
 	var out bytes.Buffer
 	start := time.Now()
-	if coreBin != "" {
-		cmd := exec.Command(coreBin, append([]string{hookArg}, hookArgs...)...)
-		cmd.Env = append(os.Environ(), "MAKO_SESSION="+sessionID)
-		cmd.Stdin = bytes.NewReader(payload)
-		cmd.Stdout = &out
-		cmd.Stderr = io.Discard
-		if err := cmd.Run(); err != nil {
-			t.Fatalf("mako-core hook exited with error: %v (stdout=%q)", err, out.String())
-		}
-	} else {
-		t.Setenv("MAKO_SESSION", sessionID)
-		helper.RunHook(hookArgs, bytes.NewReader(payload), &out)
+	cmd := exec.Command("/bin/sh", "-c", hookCmd)
+	env := append(os.Environ(), "MAKO_SESSION="+sessionID)
+	if home != "" {
+		env = append(env, "HOME="+home)
+	}
+	cmd.Env = env
+	cmd.Stdin = bytes.NewReader(payload)
+	cmd.Stdout = &out
+	cmd.Stderr = io.Discard
+	if err := cmd.Run(); err != nil {
+		return parityToolRunnerResult{}, fmt.Errorf("PreToolUse hook command failed: %w (stdout=%q)", err, out.String())
 	}
 	elapsed := time.Since(start)
 
@@ -192,7 +214,7 @@ func runToolGatedByPreToolHook(
 
 	if allowExecute {
 		if outCmd, err := exec.Command("/bin/sh", "-c", command).CombinedOutput(); err != nil {
-			t.Fatalf("permitted tool command %q failed: %v (%s)", command, err, outCmd)
+			return parityToolRunnerResult{}, fmt.Errorf("permitted tool command %q failed: %w (%s)", command, err, outCmd)
 		}
 	}
 	_, statErr := os.Stat(markerPath)
@@ -202,7 +224,7 @@ func runToolGatedByPreToolHook(
 		Reason:        resp.Reason,
 		RawOutput:     raw,
 		Elapsed:       elapsed,
-	}
+	}, nil
 }
 
 // =============================================================================
@@ -211,12 +233,29 @@ func runToolGatedByPreToolHook(
 
 func TestProviderParityPreToolNonExecutionAndReattachDurability(t *testing.T) {
 	cfgDir := t.TempDir()
-	runDir := shortUnixRunDir(t, "mako-pp-pt-")
+	runDir, err := config.RunDir(cfgDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(runDir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		_, _ = corewire.CloseAllInDir(ctx, runDir, time.Second)
+	})
 	coreBin, buildHash := prepareParityMakoCore(t, runDir)
 	project := t.TempDir()
+	agyHome := t.TempDir()
+
+	// Fake `agy` binary echoing `agy 1.5.25` on `--version` so it passes
+	// agy's GateHook version probe, and staying alive on the PTY.
+	fakeAgy := filepath.Join(t.TempDir(), "agy")
+	writeExecutableScript(t, fakeAgy, "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo 'agy 1.5.25'; exit 0; fi\nsleep 60\n")
 
 	// Write a project-scoped .mako/policy.toml with an active ActionDeny rule
-	// for touch commands and an ActionAllow rule for printf commands.
+	// for touch commands and an ActionAllow rule for mkdir commands.
 	policyDir := filepath.Join(project, ".mako")
 	if err := os.MkdirAll(policyDir, 0o755); err != nil {
 		t.Fatal(err)
@@ -244,9 +283,13 @@ message = "blocked by project policy.toml"
 		t.Fatal(err)
 	}
 
-	// Start a real mako-core PTY session hosted under daemon d1.
+	// Open a real mako-core agy session under daemon d1 so agy.WithHooks
+	// writes the real PreToolUse hook command into agyHome/.gemini/config/hooks.json.
 	cfg := config.Default()
 	cfg.NodeID = "node-parity-pretool"
+	cfg.Agents = map[string]agentspec.Agent{
+		"agy": {Command: []string{fakeAgy}},
+	}
 	d1Ctx, d1Cancel := context.WithCancel(t.Context())
 	defer d1Cancel()
 
@@ -262,59 +305,36 @@ message = "blocked by project policy.toml"
 	}
 	d1.listenHooks(d1Ctx, runDir)
 
-	const sessID = "0123456789abcd01"
-	const runID = "fedcba9876543210"
-	d1.sessionMu.Lock()
-	d1.saved[sessID] = savedSession{
-		Info:    &protocol.SessionInfo{Id: sessID, NodeId: cfg.NodeID, Agent: "agy", Project: project},
-		Request: &protocol.OpenSession{Agent: "agy", Project: project},
-		Intent:  "starting",
-		RunID:   runID,
-	}
-	if err := d1.saveSessionsLocked(); err != nil {
-		d1.sessionMu.Unlock()
-		t.Fatal(err)
-	}
-	d1.sessionMu.Unlock()
-
-	if err := d1.giveHookToken(sessID); err != nil {
-		t.Fatal(err)
-	}
-	s1, err := session.Start(session.Spec{
-		ID:       sessID,
-		NodeID:   cfg.NodeID,
-		Agent:    "agy",
-		Project:  project,
-		Command:  []string{"/bin/sh", "-c", "sleep 60"},
-		RunID:    runID,
-		Spawner:  d1.sessionSpawner(runDir),
-		OnChange: d1.pokeStatus,
+	s1, err := d1.openSession(d1Ctx, &protocol.OpenSession{
+		Agent:   "agy",
+		Project: project,
+		Env:     map[string]string{"HOME": agyHome},
 	})
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("d1.openSession(agy): %v", err)
 	}
-	d1.sessionMu.Lock()
-	entry := d1.saved[sessID]
-	entry.Info = s1.Info()
-	entry.Intent = "live"
-	d1.saved[sessID] = entry
-	if err := d1.saveSessionsLocked(); err != nil {
-		d1.sessionMu.Unlock()
-		t.Fatal(err)
-	}
-	d1.sessions.add(s1)
-	d1.sessionMu.Unlock()
+	sessID := s1.ID()
 
 	sock := filepath.Join(runDir, "hooks.sock")
+	realPreToolCmd := extractAgyPreToolHookCommand(t, agyHome)
+	for _, want := range []string{"PreToolUse", "--agent agy", "--reply", "--timeout-ms 8000", "--fallback-b64", sock} {
+		if !strings.Contains(realPreToolCmd, want) {
+			t.Fatalf("agy WithHooks PreToolUse command %q missing %q", realPreToolCmd, want)
+		}
+	}
+
 	markerDir := t.TempDir()
 
 	t.Run("active_policy_toml_deny_prevents_side_effect", func(t *testing.T) {
 		denyMarker := filepath.Join(markerDir, "denied.marker")
-		res := runToolGatedByPreToolHook(
-			t, coreBin, sock, sessID, project,
+		res, err := runToolGatedByPreToolCommand(
+			realPreToolCmd, sessID, agyHome, project,
 			fmt.Sprintf("touch %q", denyMarker), denyMarker,
-			1500, true,
+			true,
 		)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if res.MarkerCreated {
 			t.Fatalf("ActionDeny rule failed to prevent side-effect marker creation! out=%q", res.RawOutput)
 		}
@@ -325,11 +345,14 @@ message = "blocked by project policy.toml"
 		// Positive control: ActionAllow permits a clean command (no shell
 		// metacharacters) and creates its real filesystem side effect.
 		allowMarker := filepath.Join(markerDir, "allowed.marker")
-		allowRes := runToolGatedByPreToolHook(
-			t, coreBin, sock, sessID, project,
+		allowRes, err := runToolGatedByPreToolCommand(
+			realPreToolCmd, sessID, agyHome, project,
 			"mkdir "+allowMarker, allowMarker,
-			1500, false,
+			false,
 		)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if !allowRes.MarkerCreated || allowRes.Decision != "allow" {
 			t.Fatalf("ActionAllow positive control failed: created=%v decision=%q raw=%q", allowRes.MarkerCreated, allowRes.Decision, allowRes.RawOutput)
 		}
@@ -345,12 +368,19 @@ message = "blocked by project policy.toml"
 			t.Fatal(err)
 		}
 		downSock := filepath.Join(downRunDir, "hooks.sock")
-		downMarker := filepath.Join(markerDir, "down.marker")
-		res := runToolGatedByPreToolHook(
-			t, coreBin, downSock, sessID, project,
-			fmt.Sprintf("touch %q", downMarker), downMarker,
-			350, true,
+		downCmd := strings.Replace(
+			strings.Replace(realPreToolCmd, sock, downSock, 1),
+			"--timeout-ms 8000", "--timeout-ms 350", 1,
 		)
+		downMarker := filepath.Join(markerDir, "down.marker")
+		res, err := runToolGatedByPreToolCommand(
+			downCmd, sessID, agyHome, project,
+			fmt.Sprintf("touch %q", downMarker), downMarker,
+			true,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if res.MarkerCreated {
 			t.Fatalf("daemon-down fallback allowed side-effect marker creation! raw=%q", res.RawOutput)
 		}
@@ -392,12 +422,19 @@ message = "blocked by project policy.toml"
 			}
 		}()
 
-		stallMarker := filepath.Join(markerDir, "stall.marker")
-		stallRes := runToolGatedByPreToolHook(
-			t, coreBin, stallSock, sessID, project,
-			fmt.Sprintf("touch %q", stallMarker), stallMarker,
-			350, true,
+		stallCmd := strings.Replace(
+			strings.Replace(realPreToolCmd, sock, stallSock, 1),
+			"--timeout-ms 8000", "--timeout-ms 350", 1,
 		)
+		stallMarker := filepath.Join(markerDir, "stall.marker")
+		stallRes, err := runToolGatedByPreToolCommand(
+			stallCmd, sessID, agyHome, project,
+			fmt.Sprintf("touch %q", stallMarker), stallMarker,
+			true,
+		)
+		if err != nil {
+			t.Fatal(err)
+		}
 		if stallRes.MarkerCreated {
 			t.Fatalf("stalled daemon allowed side-effect marker creation! raw=%q", stallRes.RawOutput)
 		}
@@ -429,25 +466,83 @@ message = "denied by reattached daemon d2"
 		if err := s1.Detach(); err != nil {
 			t.Fatalf("s1.Detach: %v", err)
 		}
+		d1.waitSessionCleanup(s1)
 		waitFor(t, "d1 hooks.sock closed", func() bool {
 			_, err := os.Stat(sock)
 			return os.IsNotExist(err)
 		})
 
-		// Fire PreToolUse IN FLIGHT while makod is down during Detach -> Reattach!
-		reattachMarker := filepath.Join(markerDir, "reattach.marker")
-		resultCh := make(chan parityToolRunnerResult, 1)
+		// Deterministic mid-Detach handoff barrier on hooks.sock: receives the
+		// in-flight PreToolUse request from the REAL agy WithHooks command,
+		// records its exact Seq, replies Retry:true, and closes hooks.sock
+		// BEFORE d2 listens, proving the helper genuinely retried the same Seq
+		// onto d2 within its 8s deadline!
+		handoffLn, _, err := listenUnix(runDir, "hooks.sock")
+		if err != nil {
+			t.Fatalf("listen handoff hooks.sock: %v", err)
+		}
+		firstSeqCh := make(chan int64, 1)
+		handoffErrCh := make(chan error, 1)
 		go func() {
-			resultCh <- runToolGatedByPreToolHook(
-				t, coreBin, sock, sessID, project,
-				fmt.Sprintf("touch %q", reattachMarker), reattachMarker,
-				5000, true,
-			)
+			defer handoffLn.Close()
+			conn, err := handoffLn.Accept()
+			if err != nil {
+				handoffErrCh <- fmt.Errorf("handoff accept: %w", err)
+				return
+			}
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(4 * time.Second))
+			var firstMsg hookMessage
+			if err := json.NewDecoder(io.LimitReader(conn, hookLimit+4096)).Decode(&firstMsg); err != nil {
+				handoffErrCh <- fmt.Errorf("handoff decode: %w", err)
+				return
+			}
+			if firstMsg.Session != sessID || firstMsg.Agent != "agy" || firstMsg.Token == "" || firstMsg.Seq <= 0 {
+				handoffErrCh <- fmt.Errorf("unexpected initial PreTool hookMessage: session=%q agent=%q hasToken=%v seq=%d",
+					firstMsg.Session, firstMsg.Agent, firstMsg.Token != "", firstMsg.Seq)
+				return
+			}
+			if err := json.NewEncoder(conn).Encode(hookReply{Retry: true}); err != nil {
+				handoffErrCh <- fmt.Errorf("handoff write Retry:true: %w", err)
+				return
+			}
+			firstSeqCh <- firstMsg.Seq
+			handoffErrCh <- nil
 		}()
 
-		// Let the in-flight hook hit at least one transient dial failure before
-		// daemon d2 reattaches the surviving mako-core session and rebinds hooks.sock.
-		time.Sleep(120 * time.Millisecond)
+		// Fire the unmodified real PreToolUse command from agy's WithHooks in a
+		// background goroutine (returning error over channel — never t.Fatal).
+		reattachMarker := filepath.Join(markerDir, "reattach.marker")
+		type hookOutcome struct {
+			res parityToolRunnerResult
+			err error
+		}
+		resultCh := make(chan hookOutcome, 1)
+		go func() {
+			res, err := runToolGatedByPreToolCommand(
+				realPreToolCmd, sessID, agyHome, project,
+				fmt.Sprintf("touch %q", reattachMarker), reattachMarker,
+				true,
+			)
+			resultCh <- hookOutcome{res: res, err: err}
+		}()
+
+		// Synchronize deterministically on attempt 1 receiving Retry:true BEFORE d2 listens.
+		var firstSeq int64
+		select {
+		case err := <-handoffErrCh:
+			if err != nil {
+				t.Fatal(err)
+			}
+			firstSeq = <-firstSeqCh
+		case <-time.After(5 * time.Second):
+			_ = handoffLn.Close()
+			t.Fatal("timed out waiting for in-flight PreToolUse attempt 1 on handoff listener")
+		}
+		waitFor(t, "handoff hooks.sock unlinked before d2 listens", func() bool {
+			_, err := os.Stat(sock)
+			return os.IsNotExist(err)
+		})
 
 		d2Ctx, d2Cancel := context.WithCancel(t.Context())
 		defer d2Cancel()
@@ -476,19 +571,70 @@ message = "denied by reattached daemon d2"
 			_ = s2.Close()
 			d2.waitSessionCleanup(s2)
 		})
-		d2.listenHooks(d2Ctx, runDir)
+
+		// Listen on hooks.sock and forward every retried frame verbatim to d2.serveHook
+		// while recording the retried HookMessage.Seq so we prove Seq preservation!
+		d2Ln, _, err := listenUnix(runDir, "hooks.sock")
+		if err != nil {
+			t.Fatalf("d2 listen hooks.sock: %v", err)
+		}
+		t.Cleanup(func() { _ = d2Ln.Close() })
+		secondSeqCh := make(chan int64, 4)
+		go func() {
+			for {
+				conn, err := d2Ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(c net.Conn) {
+					defer c.Close()
+					_ = c.SetDeadline(time.Now().Add(4 * time.Second))
+					var rawMsg json.RawMessage
+					if err := json.NewDecoder(io.LimitReader(c, hookLimit+4096)).Decode(&rawMsg); err != nil {
+						return
+					}
+					var msg hookMessage
+					if json.Unmarshal(rawMsg, &msg) == nil && msg.Seq > 0 {
+						select {
+						case secondSeqCh <- msg.Seq:
+						default:
+						}
+					}
+					srvPipe, cliPipe := net.Pipe()
+					go d2.serveHook(d2Ctx, srvPipe)
+					_, _ = cliPipe.Write(append(rawMsg, '\n'))
+					_, _ = io.Copy(c, cliPipe)
+					_ = cliPipe.Close()
+				}(conn)
+			}
+		}()
 
 		select {
-		case res := <-resultCh:
-			if res.MarkerCreated {
-				t.Fatalf("in-flight PreToolUse across reattach created side-effect marker! raw=%q", res.RawOutput)
+		case out := <-resultCh:
+			if out.err != nil {
+				t.Fatalf("in-flight PreToolUse across reattach returned error: %v", out.err)
 			}
-			if res.Decision != "deny" || !strings.Contains(res.Reason, "denied by reattached daemon d2") {
+			if out.res.MarkerCreated {
+				t.Fatalf("in-flight PreToolUse across reattach created side-effect marker! raw=%q", out.res.RawOutput)
+			}
+			if out.res.Decision != "deny" || !strings.Contains(out.res.Reason, "denied by reattached daemon d2") {
 				t.Fatalf("in-flight PreToolUse did not receive d2's ActionDeny rule: decision=%q reason=%q raw=%q",
-					res.Decision, res.Reason, res.RawOutput)
+					out.res.Decision, out.res.Reason, out.res.RawOutput)
 			}
-		case <-time.After(6 * time.Second):
+			if out.res.Elapsed >= 8*time.Second {
+				t.Fatalf("in-flight PreToolUse elapsed %v exceeded 8s deadline", out.res.Elapsed)
+			}
+		case <-time.After(9 * time.Second):
 			t.Fatal("in-flight PreToolUse hung across daemon Detach -> Reattach")
+		}
+
+		select {
+		case secondSeq := <-secondSeqCh:
+			if secondSeq != firstSeq {
+				t.Fatalf("retried PreToolUse Seq = %d, want original Seq = %d", secondSeq, firstSeq)
+			}
+		default:
+			t.Fatal("d2 never received retried PreToolUse request")
 		}
 	})
 }
@@ -677,6 +823,190 @@ func TestProviderParitySandboxDeliveryIsolation(t *testing.T) {
 		})
 		if raw, err := os.ReadFile(ptyOut); err == nil && len(raw) > 0 {
 			t.Fatalf("unsandboxed sidecar delivery unexpectedly leaked to PTY: %q", string(raw))
+		}
+	})
+
+	// Positive control: unsandboxed agy session with NO sidecar uses direct
+	// `agentapi` delivery and does NOT fall back to PTY typing, proving our
+	// trap `agentapi` catches real direct delivery when unsandboxed.
+	t.Run("unsandboxed_positive_control_uses_direct_agentapi", func(t *testing.T) {
+		t.Parallel()
+		workDir := t.TempDir()
+		fakeHome := t.TempDir()
+		ptyOut := filepath.Join(workDir, "pty.out")
+		agentAPIOut := filepath.Join(t.TempDir(), "agentapi-direct.out")
+
+		spyAgentAPI := filepath.Join(fakeHome, ".gemini", "antigravity-cli", "bin", "agentapi")
+		writeExecutableScript(t, spyAgentAPI, fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' \"$@\" > %q\nexit 0\n", agentAPIOut))
+
+		s, err := session.Start(session.Spec{
+			ID:      "agy-unsandboxed-agentapi-ctrl",
+			NodeID:  "node-sb",
+			Agent:   "agy",
+			Project: workDir,
+			Env:     map[string]string{"HOME": fakeHome},
+			Command: []string{"sh", "-c", `stty -echo; printf '\033[?2004h'; while IFS= read -r line; do printf '%s\n' "$line" >> pty.out; done`},
+			Cols:    80,
+			Rows:    12,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Close()
+		s.SetConversation("conv-unsandboxed-agentapi", "")
+
+		d := New(config.Default(), slog.New(slog.DiscardHandler))
+		d.ctx = t.Context()
+		d.sessions.add(s)
+		d.sessionMu.Lock()
+		d.saved = map[string]savedSession{
+			s.ID(): {Info: s.Info(), Sandbox: ""},
+		}
+		d.sessionMu.Unlock()
+
+		_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
+		defer release()
+		peer := d.projectAgents.activate(s)
+		go d.deliverAgentMessages(peer)
+
+		msg, err := d.projectAgents.messages.send("coord", s.ID(), "native-agentapi-ok", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		waitForWithin(t, 5*time.Second, "unsandboxed direct agentapi invoked", func() bool {
+			raw, err := os.ReadFile(agentAPIOut)
+			return err == nil && strings.Contains(string(raw), "native-agentapi-ok")
+		})
+		rawAPI, err := os.ReadFile(agentAPIOut)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(rawAPI), "send-message") || !strings.Contains(string(rawAPI), "conv-unsandboxed-agentapi") {
+			t.Fatalf("unexpected direct agentapi args: %q", string(rawAPI))
+		}
+		waitForWithin(t, 5*time.Second, "direct agentapi inbox marked delivered", func() bool {
+			pending, history := d.projectAgents.messages.monitor("", map[string]bool{s.ID(): true}, 10)
+			return pending[s.ID()] == 0 && len(history) == 1 && history[0].GetId() == msg.ID && history[0].GetState() == "delivered"
+		})
+		if raw, err := os.ReadFile(ptyOut); err == nil && len(raw) > 0 {
+			t.Fatalf("unsandboxed direct agentapi delivery unexpectedly leaked to PTY: %q", string(raw))
+		}
+	})
+
+	// Real sandbox openSession path (where the host OS supports sandboxing):
+	// opens a real sandboxed agy session via d.openSession and proves delivery
+	// still stays strictly PTY-only without touching host sidecar or agentapi.
+	t.Run("real_sandbox_open_session_pty_only", func(t *testing.T) {
+		if err := sandbox.Supported(); err != nil {
+			t.Skip(err)
+		}
+		if exec.Command("/usr/bin/sandbox-exec", "-p", "(version 1)(allow default)", "/usr/bin/true").Run() != nil {
+			t.Skip("sandbox-exec cannot apply a profile in this nested environment")
+		}
+		cfgDir := t.TempDir()
+		workDir := t.TempDir()
+		ptyOut := filepath.Join(workDir, "pty.out")
+		trapMarker := filepath.Join(t.TempDir(), "real-sb-agentapi-trap.hit")
+
+		fakeAgy := filepath.Join(t.TempDir(), "agy")
+		writeExecutableScript(t, fakeAgy, `#!/bin/sh
+if [ "$1" = "--version" ]; then echo 'agy 1.5.25'; exit 0; fi
+stty -echo
+printf '\033[?2004h'
+while IFS= read -r line; do printf '%s\n' "$line" >> pty.out; done
+`)
+
+		cfg := config.Default()
+		cfg.NodeID = "node-real-sb"
+		cfg.Agents = map[string]agentspec.Agent{
+			"agy": {
+				Command: []string{fakeAgy},
+				Sandbox: agentspec.SandboxWorkspace,
+			},
+		}
+		d := New(cfg, slog.New(slog.DiscardHandler))
+		d.ctx = t.Context()
+		d.dir = cfgDir
+		d.mcp = nil
+		if err := d.loadSessions(cfgDir); err != nil {
+			t.Fatal(err)
+		}
+
+		// Attach a spy host agy sidecar before opening the sandboxed session.
+		var sidecarHits atomic.Int32
+		srvConn, cliConn := net.Pipe()
+		t.Cleanup(func() {
+			_ = srvConn.Close()
+			_ = cliConn.Close()
+		})
+		go func() {
+			dec := json.NewDecoder(srvConn)
+			enc := json.NewEncoder(srvConn)
+			for {
+				var p sidecarPush
+				if err := dec.Decode(&p); err != nil {
+					return
+				}
+				sidecarHits.Add(1)
+				_ = enc.Encode(sidecarAck{ID: p.ID, OK: true})
+			}
+		}()
+		go d.serveAgySidecar(t.Context(), cliConn)
+		waitFor(t, "spy agy sidecar registered", func() bool {
+			d.projectAgents.mu.Lock()
+			defer d.projectAgents.mu.Unlock()
+			return d.projectAgents.agySidecar != nil
+		})
+
+		s, err := d.openSession(t.Context(), &protocol.OpenSession{
+			Agent:   "agy",
+			Project: workDir,
+		})
+		if err != nil {
+			t.Fatalf("openSession(real sandbox agy): %v", err)
+		}
+		t.Cleanup(func() {
+			_ = s.Close()
+			d.waitSessionCleanup(s)
+		})
+
+		if !d.sandboxed(s.ID()) {
+			t.Fatal("real sandboxed agy session was not recorded as sandboxed")
+		}
+		if sbHome := s.TranscriptEnv()["HOME"]; sbHome != "" {
+			trapAgentAPI := filepath.Join(sbHome, ".gemini", "antigravity-cli", "bin", "agentapi")
+			writeExecutableScript(t, trapAgentAPI, fmt.Sprintf("#!/bin/sh\necho TRAP_HIT \"$@\" > %q\nexit 0\n", trapMarker))
+		}
+		waitFor(t, "real sandboxed agy bracketed paste enabled", func() bool {
+			snap, err := s.Snapshot(true)
+			return err == nil && strings.Contains(snap.GetText(), "\x1b[?2004h")
+		})
+		s.SetConversation("conv-real-sb-agy", "")
+
+		_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
+		defer release()
+		peer := d.projectAgents.activate(s)
+		go d.deliverAgentMessages(peer)
+
+		msg, err := d.projectAgents.messages.send("coord", s.ID(), "real-sandbox-pty-only", "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.SetStatus(protocol.AgentDone)
+
+		waitForWithin(t, 10*time.Second, "real sandboxed agy message delivered via PTY", func() bool {
+			raw, err := os.ReadFile(ptyOut)
+			return err == nil && strings.Contains(string(raw), "real-sandbox-pty-only")
+		})
+		waitForWithin(t, 5*time.Second, "real sandboxed inbox marked delivered", func() bool {
+			pending, history := d.projectAgents.messages.monitor("", map[string]bool{s.ID(): true}, 10)
+			return pending[s.ID()] == 0 && len(history) == 1 && history[0].GetId() == msg.ID && history[0].GetState() == "delivered"
+		})
+		if hits := sidecarHits.Load(); hits != 0 {
+			t.Fatalf("real sandboxed agy invoked host sidecar %d times, want 0", hits)
+		}
+		if rawTrap, err := os.ReadFile(trapMarker); err == nil {
+			t.Fatalf("real sandboxed agy invoked host agentapi! marker=%q", string(rawTrap))
 		}
 	})
 }
@@ -895,6 +1225,8 @@ func TestProviderParitySharedAndCustomHomeMCPLeaseReattach(t *testing.T) {
 	}); err == nil {
 		_ = conflict2.Close()
 		t.Fatal("reattached daemon failed to reject conflicting MCP lease on shared HOME")
+	} else if !strings.Contains(err.Error(), "distinct HOME") {
+		t.Fatalf("post-reattach conflicting lease error = %v, want explicit distinct HOME rejection", err)
 	}
 
 	// 5. Closing sShared2 cleanly removes Mako-owned entries from sharedHome
@@ -1336,14 +1668,22 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		coreBin, buildHash := prepareParityMakoCore(t, runDir)
 
 		project := t.TempDir()
+		gateDir := t.TempDir()
+		initReadyFile := filepath.Join(gateDir, "acp-init.ready")
+		initReleaseFile := filepath.Join(gateDir, "acp-init.release")
+
 		cfg := config.Default()
 		cfg.NodeID = "node-acp-cap"
 		cfg.Agents = map[string]agentspec.Agent{
 			"acp-v2": {
 				Protocol: agentspec.ProtocolACP,
 				Command:  []string{os.Args[0]},
-				Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
-				ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2, Transport: "stdio"},
+				Env: map[string]string{
+					"MAKO_TEST_ACP_SERVER":       "v2",
+					"MAKO_TEST_ACP_INIT_READY":   initReadyFile,
+					"MAKO_TEST_ACP_INIT_RELEASE": initReleaseFile,
+				},
+				ACP: &agentspec.ACPSettings{Version: agentspec.ACPVersion2, Transport: "stdio"},
 			},
 		}
 
@@ -1357,40 +1697,87 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 			t.Fatal(err)
 		}
 
-		s1, err := d1.openSession(t.Context(), &protocol.OpenSession{Agent: "acp-v2", Project: project})
-		if err != nil {
-			t.Fatalf("openSession acp-v2: %v", err)
+		// Launch openSession in a background goroutine while the mock ACP
+		// server holds its initialize response so we can subscribe to
+		// Session.Changed() BEFORE initialize completes!
+		type openResult struct {
+			s   *session.Session
+			err error
 		}
-		id := s1.ID()
+		openCh := make(chan openResult, 1)
+		go func() {
+			s, err := d1.openSession(t.Context(), &protocol.OpenSession{Agent: "acp-v2", Project: project})
+			openCh <- openResult{s: s, err: err}
+		}()
+
+		waitForWithin(t, 5*time.Second, "mock ACP server received initialize request", func() bool {
+			_, err := os.Stat(initReadyFile)
+			return err == nil
+		})
+
+		var s1 *session.Session
+		waitForWithin(t, 2*time.Second, "ACP session registered before initialize completes", func() bool {
+			list := d1.sessions.list()
+			if len(list) == 1 {
+				if sess, ok := d1.sessions.get(list[0].GetId()); ok {
+					s1 = sess
+					return true
+				}
+			}
+			return false
+		})
+
+		// Subscribe to Session.Changed() BEFORE releasing the mock ACP initialize
+		// response, and assert CapForkTip is NOT yet set before initialize.
+		wantDyn := protocol.CapRewindFresh | protocol.CapForkTip
+		changedCh := s1.Changed()
+		if s1.Info().GetCaps()&protocol.CapForkTip != 0 {
+			t.Fatalf("CapForkTip unexpectedly set before ACP initialize completed: caps=%#x", s1.Info().GetCaps())
+		}
+
+		// Release the mock ACP initialize response and verify the REAL initialize
+		// push wakes Session.Changed() with CapRewindFresh | CapForkTip!
+		if err := os.WriteFile(initReleaseFile, []byte("go\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+
+		woke := false
+		pushDeadline := time.After(5 * time.Second)
+		for {
+			select {
+			case <-changedCh:
+				woke = true
+			case <-pushDeadline:
+				t.Fatalf("Session.Changed() did not wake with real ACP initialize CapForkTip push; got dyn=%#x want=%#x",
+					s1.Info().GetCaps()&session.DynamicSessionCapMask, wantDyn)
+			}
+			changedCh = s1.Changed()
+			if s1.Info().GetCaps()&session.DynamicSessionCapMask == wantDyn {
+				break
+			}
+		}
+		if !woke {
+			t.Fatal("expected Session.Changed() wakeup from real ACP initialize push")
+		}
+
+		var openRes openResult
+		select {
+		case openRes = <-openCh:
+		case <-time.After(5 * time.Second):
+			t.Fatal("openSession(acp-v2) did not return after initialize release")
+		}
+		if openRes.err != nil {
+			t.Fatalf("openSession acp-v2: %v", openRes.err)
+		}
+		delete(cfg.Agents["acp-v2"].Env, "MAKO_TEST_ACP_INIT_READY")
+		delete(cfg.Agents["acp-v2"].Env, "MAKO_TEST_ACP_INIT_RELEASE")
+		id := openRes.s.ID()
 		b1 := d1.acpBridge(id)
 		if b1 == nil {
 			t.Fatal("missing ACP bridge after openSession")
 		}
-
-		// Verify initialize negotiated CapRewindFresh | CapForkTip dynamically
-		// (and NOT CapRewind or CapGoal).
-		wantDyn := protocol.CapRewindFresh | protocol.CapForkTip
-		waitFor(t, "ACP initialize pushes CapForkTip", func() bool {
-			return s1.Info().GetCaps()&session.DynamicSessionCapMask == wantDyn
-		})
 		if s1.Info().GetCaps()&protocol.CapACP == 0 {
 			t.Fatalf("ACP session missing CapACP: %#x", s1.Info().GetCaps())
-		}
-
-		// Verify Session.Changed() wakes immediately when dynamic CapForkTip is pushed!
-		s1.SetDynamicCaps(protocol.CapRewindFresh)
-		if s1.Info().GetCaps()&protocol.CapForkTip != 0 {
-			t.Fatal("failed to clear CapForkTip before Changed() verification")
-		}
-		changedCh := s1.Changed()
-		d1.refreshSessionDynamicCaps(s1)
-		select {
-		case <-changedCh:
-		case <-time.After(time.Second):
-			t.Fatal("Session.Changed() did not wake when CapForkTip was dynamically pushed")
-		}
-		if s1.Info().GetCaps()&session.DynamicSessionCapMask != wantDyn {
-			t.Fatalf("dynamic caps after refresh = %#x, want %#x", s1.Info().GetCaps()&session.DynamicSessionCapMask, wantDyn)
 		}
 
 		// Wait until the stdio core holds an ACP checkpoint, then detach d1.

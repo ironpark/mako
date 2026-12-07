@@ -138,26 +138,29 @@ func writePolicyState(t testing.TB, cfgDir, projDir string, mode uint8, corruptB
 	}
 }
 
-func FuzzDaemonServeHookPreTool(f *testing.F) {
-	f.Add("run_command", []byte(`{"CommandLine":"rm -rf /tmp/x"}`), uint8(0), uint8(0), []byte("bad"))
-	f.Add("read_file", []byte(`{"Path":"README.md"}`), uint8(1), uint8(0), []byte("corrupt"))
-	f.Add("edit_file", []byte(`{"TargetFile":".env","Target":"a","Replacement":"b"}`), uint8(2), uint8(1), []byte("broken"))
-	f.Add("run_command", []byte(`{"CommandLine":"echo ok"}`), uint8(4), uint8(1), []byte{})
-	f.Add("run_command", []byte(`{"CommandLine":"echo ok"}`), uint8(5), uint8(2), []byte{})
-	f.Add("ask_question", []byte(`{"questions":[{"question":"Continue?","options":["Yes","No"]}]}`), uint8(3), uint8(0), []byte("x"))
-	f.Add("", []byte(`{}`), uint8(0), uint8(0), []byte{})
-	f.Add("run_command", []byte(`"not-an-object"`), uint8(0), uint8(1), []byte{})
-	f.Add("edit_file", []byte(`{"TargetFile":"file://badhost/etc/passwd"}`), uint8(0), uint8(0), []byte{})
-	f.Add("write_file", []byte(`{}`), uint8(7), uint8(2), []byte{})
-	f.Add("call_mcp_tool", []byte(`{"tool":"list"}`), uint8(6), uint8(1), []byte{})
+type preToolFuzzEnv struct {
+	d            *Daemon
+	s            *session.Session
+	cfgDir       string
+	projDir      string
+	parentConvID string
+	subConvID    string
+	otherConvID  string
+	parentLog    string
+	subLog       string
+	tok          string
+	seqCounter   atomic.Int64
+}
 
-	workDir := f.TempDir()
+func newPreToolFuzzEnv(t testing.TB) *preToolFuzzEnv {
+	t.Helper()
+	workDir := t.TempDir()
 	cfgDir := filepath.Join(workDir, "config")
 	projDir := filepath.Join(workDir, "project")
 	homeDir := filepath.Join(workDir, "home")
 	for _, dir := range []string{cfgDir, projDir, homeDir} {
 		if err := os.MkdirAll(dir, 0o755); err != nil {
-			f.Fatalf("mkdir %s: %v", dir, err)
+			t.Fatalf("mkdir %s: %v", dir, err)
 		}
 	}
 
@@ -177,10 +180,10 @@ func FuzzDaemonServeHookPreTool(f *testing.F) {
 		{subLog, `{"step_index":0,"source":"SYSTEM","type":"SYSTEM_MESSAGE","content":"subagent prompt"}` + "\n"},
 	} {
 		if err := os.MkdirAll(filepath.Dir(tc.path), 0o755); err != nil {
-			f.Fatalf("mkdir log dir: %v", err)
+			t.Fatalf("mkdir log dir: %v", err)
 		}
 		if err := os.WriteFile(tc.path, []byte(tc.body), 0o600); err != nil {
-			f.Fatalf("write log %s: %v", tc.path, err)
+			t.Fatalf("write log %s: %v", tc.path, err)
 		}
 	}
 
@@ -194,9 +197,9 @@ func FuzzDaemonServeHookPreTool(f *testing.F) {
 		Env:     map[string]string{"HOME": homeDir},
 	})
 	if err != nil {
-		f.Fatalf("StartHeadless: %v", err)
+		t.Fatalf("StartHeadless: %v", err)
 	}
-	f.Cleanup(func() { _ = s.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
 	d.trackConversation(s)
 
@@ -208,75 +211,184 @@ func FuzzDaemonServeHookPreTool(f *testing.F) {
 	d.conversations.commitStatusPin(s, parentConvID, 1)
 	d.conversations.binding.Unlock()
 	if _, ok := s.BeginApproval(1, &protocol.Approval{Id: "held-approval", Tool: "Bash"}); !ok {
-		f.Fatal("BeginApproval failed")
+		t.Fatal("BeginApproval failed")
 	}
 	const seedCheckpointCommit = "deadbeefdeadbeefdeadbeefdeadbeefdeadbeef"
 	d.turns.start(s.ID(), 1, true)
 	d.turns.record(s.ID(), gitops.CheckpointEntry{Commit: seedCheckpointCommit}, true)
 
-	tok := d.hookToken(s.ID())
-	var seqCounter atomic.Int64
-	seqCounter.Store(10)
+	env := &preToolFuzzEnv{
+		d:            d,
+		s:            s,
+		cfgDir:       cfgDir,
+		projDir:      projDir,
+		parentConvID: parentConvID,
+		subConvID:    subConvID,
+		otherConvID:  otherConvID,
+		parentLog:    parentLog,
+		subLog:       subLog,
+		tok:          d.hookToken(s.ID()),
+	}
+	env.seqCounter.Store(10)
+	return env
+}
+
+func (e *preToolFuzzEnv) buildPreToolPayload(t testing.TB, toolName string, rawArgs []byte, callerMode uint8) ([]byte, bool) {
+	t.Helper()
+	payload := map[string]any{
+		"hook_event_name": "PreToolUse",
+		"cwd":             e.projDir,
+		"toolCall": map[string]any{
+			"name": toolName,
+			"args": json.RawMessage(rawArgs),
+		},
+	}
+	if !json.Valid(rawArgs) {
+		payload["toolCall"] = map[string]any{
+			"name": toolName,
+			"args": string(rawArgs),
+		}
+	}
+
+	isSubagentCaller := false
+	switch callerMode % 4 {
+	case 0: // Foreground parent conversation
+		payload["conversationId"] = e.parentConvID
+		payload["rootConversationId"] = e.parentConvID
+		payload["transcriptPath"] = e.parentLog
+	case 1: // Explicit subagent fields
+		payload["conversationId"] = e.subConvID
+		payload["rootConversationId"] = e.parentConvID
+		payload["isSubagent"] = true
+		payload["agentId"] = "sub-worker-1"
+		payload["transcriptPath"] = e.subLog
+		isSubagentCaller = true
+	case 2: // Subagent identified via transcript classification
+		payload["conversationId"] = e.subConvID
+		payload["transcriptPath"] = e.subLog
+		isSubagentCaller = true
+	case 3: // Unknown/unflushed conversation ID
+		payload["conversationId"] = e.otherConvID
+		isSubagentCaller = true
+	}
+
+	inputBytes, err := json.Marshal(payload)
+	if err != nil {
+		t.Fatalf("marshal PreTool payload: %v", err)
+	}
+	return inputBytes, isSubagentCaller
+}
+
+type canonicalPolicyCase struct {
+	name            string
+	toolName        string
+	rawArgs         []byte
+	wantDecision    string
+	wantMsgContains string
+}
+
+var canonicalPolicyOracle = []canonicalPolicyCase{
+	{
+		name:            "deny-rm",
+		toolName:        "run_command",
+		rawArgs:         []byte(`{"CommandLine":"rm -rf /tmp/x"}`),
+		wantDecision:    protocol.DecisionDeny,
+		wantMsgContains: "no rm",
+	},
+	{
+		name:         "allow-read",
+		toolName:     "read_file",
+		rawArgs:      []byte(`{"Path":"README.md"}`),
+		wantDecision: protocol.DecisionAllow,
+	},
+	{
+		name:         "proj-deny-env",
+		toolName:     "edit_file",
+		rawArgs:      []byte(`{"TargetFile":".env","Target":"a","Replacement":"b"}`),
+		wantDecision: protocol.DecisionDeny,
+	},
+	{
+		name:         "unmatched-pass-through",
+		toolName:     "run_command",
+		rawArgs:      []byte(`{"CommandLine":"echo ok"}`),
+		wantDecision: "",
+	},
+}
+
+// assertCanonicalPolicyOracle verifies that the valid global+project policy
+// set produces exact known-answer verdicts for deny-rm, allow-read,
+// proj-deny-env, and unmatched pass-through under the given callerMode.
+func (e *preToolFuzzEnv) assertCanonicalPolicyOracle(t testing.TB, callerMode uint8) {
+	t.Helper()
+	for _, tc := range canonicalPolicyOracle {
+		inputBytes, _ := e.buildPreToolPayload(t, tc.toolName, tc.rawArgs, callerMode)
+		reply, decErr := sendServeHookPipe(t, e.d, hookMessage{
+			Session: e.s.ID(),
+			Token:   e.tok,
+			Agent:   "agy",
+			Seq:     e.seqCounter.Add(1),
+			Input:   json.RawMessage(inputBytes),
+		})
+		if decErr != nil {
+			t.Fatalf("oracle %s (callerMode=%d) decode failed: %v", tc.name, callerMode%4, decErr)
+		}
+		if reply.Decision != tc.wantDecision {
+			t.Fatalf("oracle %s (callerMode=%d) decision = %q, want %q (msg=%q output=%q)",
+				tc.name, callerMode%4, reply.Decision, tc.wantDecision, reply.Message, reply.Output)
+		}
+		if tc.wantDecision == "" {
+			if len(reply.Output) != 0 {
+				t.Fatalf("oracle %s (callerMode=%d) pass-through output = %q, want empty", tc.name, callerMode%4, reply.Output)
+			}
+		} else {
+			assertReplyOutputDecision(t, reply.Output, tc.wantDecision)
+		}
+		if tc.wantMsgContains != "" && !strings.Contains(reply.Message, tc.wantMsgContains) && !strings.Contains(string(reply.Output), tc.wantMsgContains) {
+			t.Fatalf("oracle %s (callerMode=%d) missing expected reason %q (msg=%q output=%q)",
+				tc.name, callerMode%4, tc.wantMsgContains, reply.Message, reply.Output)
+		}
+	}
+}
+
+func FuzzDaemonServeHookPreTool(f *testing.F) {
+	f.Add("run_command", []byte(`{"CommandLine":"rm -rf /tmp/x"}`), uint8(0), uint8(0), []byte("bad"))
+	f.Add("run_command", []byte(`{"CommandLine":"rm -rf /tmp/x"}`), uint8(0), uint8(1), []byte{})
+	f.Add("run_command", []byte(`{"CommandLine":"rm -rf /tmp/x"}`), uint8(0), uint8(2), []byte{})
+	f.Add("run_command", []byte(`{"CommandLine":"rm -rf /tmp/x"}`), uint8(0), uint8(3), []byte{})
+	f.Add("edit_file", []byte(`{"TargetFile":".env","Target":"a","Replacement":"b"}`), uint8(0), uint8(1), []byte{})
+	f.Add("edit_file", []byte(`{"TargetFile":".env","Target":"a","Replacement":"b"}`), uint8(0), uint8(2), []byte{})
+	f.Add("edit_file", []byte(`{"TargetFile":".env","Target":"a","Replacement":"b"}`), uint8(0), uint8(3), []byte{})
+	f.Add("read_file", []byte(`{"Path":"README.md"}`), uint8(0), uint8(0), []byte{})
+	f.Add("read_file", []byte(`{"Path":"README.md"}`), uint8(1), uint8(0), []byte("corrupt"))
+	f.Add("edit_file", []byte(`{"TargetFile":".env","Target":"a","Replacement":"b"}`), uint8(2), uint8(1), []byte("broken"))
+	f.Add("run_command", []byte(`{"CommandLine":"echo ok"}`), uint8(4), uint8(1), []byte{})
+	f.Add("run_command", []byte(`{"CommandLine":"echo ok"}`), uint8(5), uint8(2), []byte{})
+	f.Add("ask_question", []byte(`{"questions":[{"question":"Continue?","options":["Yes","No"]}]}`), uint8(3), uint8(0), []byte("x"))
+	f.Add("", []byte(`{}`), uint8(0), uint8(0), []byte{})
+	f.Add("run_command", []byte(`"not-an-object"`), uint8(0), uint8(1), []byte{})
+	f.Add("edit_file", []byte(`{"TargetFile":"file://badhost/etc/passwd"}`), uint8(0), uint8(0), []byte{})
+	f.Add("write_file", []byte(`{}`), uint8(7), uint8(2), []byte{})
+	f.Add("call_mcp_tool", []byte(`{"tool":"list"}`), uint8(6), uint8(1), []byte{})
+
+	env := newPreToolFuzzEnv(f)
 
 	f.Fuzz(func(t *testing.T, toolName string, rawArgs []byte, policyMode uint8, callerMode uint8, corruptBytes []byte) {
-		hasPolicyErr := writePolicyState(t, cfgDir, projDir, policyMode, corruptBytes)
+		hasPolicyErr := writePolicyState(t, env.cfgDir, env.projDir, policyMode, corruptBytes)
 
 		// Snapshot parent state before driving serveHook.
-		beforeInfo := s.Info()
-		beforeCP, beforeHasCP := d.turns.latest(s.ID())
-		d.turns.mu.Lock()
-		_, beforeTurnOpen := d.turns.open[s.ID()]
-		d.turns.mu.Unlock()
+		beforeInfo := env.s.Info()
+		beforeCP, beforeHasCP := env.d.turns.latest(env.s.ID())
+		env.d.turns.mu.Lock()
+		_, beforeTurnOpen := env.d.turns.open[env.s.ID()]
+		env.d.turns.mu.Unlock()
 
-		// Build PreToolUse payload for foreground, explicit subagent, transcript subagent, or unknown conv.
-		payload := map[string]any{
-			"hook_event_name": "PreToolUse",
-			"cwd":             projDir,
-			"toolCall": map[string]any{
-				"name": toolName,
-				"args": json.RawMessage(rawArgs),
-			},
-		}
-		if !json.Valid(rawArgs) {
-			// Also test malformed raw JSON payloads wrapped in a valid outer hookMessage.
-			payload["toolCall"] = map[string]any{
-				"name": toolName,
-				"args": string(rawArgs),
-			}
-		}
-
-		isSubagentCaller := false
-		switch callerMode % 4 {
-		case 0: // Foreground parent conversation
-			payload["conversationId"] = parentConvID
-			payload["rootConversationId"] = parentConvID
-			payload["transcriptPath"] = parentLog
-		case 1: // Explicit subagent fields
-			payload["conversationId"] = subConvID
-			payload["rootConversationId"] = parentConvID
-			payload["isSubagent"] = true
-			payload["agentId"] = "sub-worker-1"
-			payload["transcriptPath"] = subLog
-			isSubagentCaller = true
-		case 2: // Subagent identified via transcript classification
-			payload["conversationId"] = subConvID
-			payload["transcriptPath"] = subLog
-			isSubagentCaller = true
-		case 3: // Unknown/unflushed conversation ID
-			payload["conversationId"] = otherConvID
-			isSubagentCaller = true
-		}
-
-		inputBytes, err := json.Marshal(payload)
-		if err != nil {
-			t.Fatalf("marshal PreTool payload: %v", err)
-		}
+		inputBytes, isSubagentCaller := env.buildPreToolPayload(t, toolName, rawArgs, callerMode)
 
 		// Invariant 1: Every authenticated PreTool message receives an explicit, valid HookReply (never silent EOF).
-		seq := seqCounter.Add(1)
-		reply, decErr := sendServeHookPipe(t, d, hookMessage{
-			Session: s.ID(),
-			Token:   tok,
+		seq := env.seqCounter.Add(1)
+		reply, decErr := sendServeHookPipe(t, env.d, hookMessage{
+			Session: env.s.ID(),
+			Token:   env.tok,
 			Agent:   "agy",
 			Seq:     seq,
 			Input:   json.RawMessage(inputBytes),
@@ -307,7 +419,7 @@ func FuzzDaemonServeHookPreTool(f *testing.F) {
 		trimmedArgs := bytes.TrimSpace(rawArgs)
 		malformedTool := strings.TrimSpace(toolName) == "" ||
 			!json.Valid(rawArgs) ||
-			(len(trimmedArgs) > 0 && !bytes.Equal(trimmedArgs, []byte("null")) && (len(trimmedArgs) == 0 || trimmedArgs[0] != '{'))
+			(len(trimmedArgs) > 0 && !bytes.Equal(trimmedArgs, []byte("null")) && trimmedArgs[0] != '{')
 		if malformedTool {
 			if reply.Decision != protocol.DecisionDeny {
 				t.Fatalf("malformed PreTool (tool=%q rawArgs=%q) got decision=%q, want fail-closed deny", toolName, rawArgs, reply.Decision)
@@ -320,14 +432,32 @@ func FuzzDaemonServeHookPreTool(f *testing.F) {
 			assertReplyOutputDecision(t, reply.Output, protocol.DecisionDeny)
 		}
 
+		// Invariant 2b: Under valid policies (policyMode%8 == 0), assert exact
+		// known-answer policy decisions directly on matching canonical seeds
+		// AND across the canonical oracle suite for this callerMode (0/1/2/3).
+		if policyMode%8 == 0 {
+			for _, tc := range canonicalPolicyOracle {
+				if toolName == tc.toolName && bytes.Equal(trimmedArgs, tc.rawArgs) {
+					if reply.Decision != tc.wantDecision {
+						t.Fatalf("canonical seed %s (callerMode=%d) decision = %q, want %q", tc.name, callerMode%4, reply.Decision, tc.wantDecision)
+					}
+					if tc.wantMsgContains != "" && !strings.Contains(reply.Message, tc.wantMsgContains) && !strings.Contains(string(reply.Output), tc.wantMsgContains) {
+						t.Fatalf("canonical seed %s (callerMode=%d) missing expected reason %q (msg=%q output=%q)",
+							tc.name, callerMode%4, tc.wantMsgContains, reply.Message, reply.Output)
+					}
+				}
+			}
+			env.assertCanonicalPolicyOracle(t, callerMode)
+		}
+
 		// Also exercise malformed raw JSON hook input (not even valid JSON at top level)
 		// to guarantee serveHook still sends a fail-closed HookReply rather than silent EOF.
 		if policyMode%4 == 0 {
-			badRawReply, badErr := sendServeHookPipe(t, d, hookMessage{
-				Session: s.ID(),
-				Token:   tok,
+			badRawReply, badErr := sendServeHookPipe(t, env.d, hookMessage{
+				Session: env.s.ID(),
+				Token:   env.tok,
 				Agent:   "agy",
-				Seq:     seqCounter.Add(1),
+				Seq:     env.seqCounter.Add(1),
 				Input:   json.RawMessage(`{"hook_event_name":"PreToolUse","toolCall":123}`),
 			})
 			if badErr != nil {
@@ -340,7 +470,7 @@ func FuzzDaemonServeHookPreTool(f *testing.F) {
 		}
 
 		// Invariant 3: Subagent PreTool and subagent Stop calls NEVER mutate parent
-		// Session.Info() status, conversation ID, approval card, auth error, or turn checkpoints.
+		// Session.Info() status, turns, conversation ID, approval card, auth error, or turn checkpoints.
 		if isSubagentCaller {
 			stopPayload := map[string]any{
 				"hook_event_name":   "Stop",
@@ -349,37 +479,40 @@ func FuzzDaemonServeHookPreTool(f *testing.F) {
 			}
 			switch callerMode % 4 {
 			case 1:
-				stopPayload["conversationId"] = subConvID
-				stopPayload["rootConversationId"] = parentConvID
+				stopPayload["conversationId"] = env.subConvID
+				stopPayload["rootConversationId"] = env.parentConvID
 				stopPayload["isSubagent"] = true
 				stopPayload["agentId"] = "sub-worker-1"
 			case 2:
-				stopPayload["conversationId"] = subConvID
-				stopPayload["transcriptPath"] = subLog
+				stopPayload["conversationId"] = env.subConvID
+				stopPayload["transcriptPath"] = env.subLog
 			case 3:
-				stopPayload["conversationId"] = otherConvID
+				stopPayload["conversationId"] = env.otherConvID
 			}
 			stopBytes, err := json.Marshal(stopPayload)
 			if err != nil {
 				t.Fatalf("marshal subagent Stop: %v", err)
 			}
-			_, _ = sendServeHookPipe(t, d, hookMessage{
-				Session: s.ID(),
-				Token:   tok,
+			_, _ = sendServeHookPipe(t, env.d, hookMessage{
+				Session: env.s.ID(),
+				Token:   env.tok,
 				Agent:   "agy",
-				Seq:     seqCounter.Add(1),
+				Seq:     env.seqCounter.Add(1),
 				Input:   json.RawMessage(stopBytes),
 			})
 		}
 
-		afterInfo := s.Info()
-		afterCP, afterHasCP := d.turns.latest(s.ID())
-		d.turns.mu.Lock()
-		_, afterTurnOpen := d.turns.open[s.ID()]
-		d.turns.mu.Unlock()
+		afterInfo := env.s.Info()
+		afterCP, afterHasCP := env.d.turns.latest(env.s.ID())
+		env.d.turns.mu.Lock()
+		_, afterTurnOpen := env.d.turns.open[env.s.ID()]
+		env.d.turns.mu.Unlock()
 
 		if afterInfo.GetStatus() != beforeInfo.GetStatus() {
 			t.Fatalf("parent status mutated from %v to %v (callerMode=%d)", beforeInfo.GetStatus(), afterInfo.GetStatus(), callerMode)
+		}
+		if afterInfo.GetTurns() != beforeInfo.GetTurns() {
+			t.Fatalf("parent turns mutated from %d to %d (callerMode=%d)", beforeInfo.GetTurns(), afterInfo.GetTurns(), callerMode)
 		}
 		if afterInfo.GetConversationId() != beforeInfo.GetConversationId() {
 			t.Fatalf("parent conversationId mutated from %q to %q", beforeInfo.GetConversationId(), afterInfo.GetConversationId())
@@ -395,4 +528,31 @@ func FuzzDaemonServeHookPreTool(f *testing.F) {
 				beforeTurnOpen, afterTurnOpen, beforeHasCP, afterHasCP, beforeCP, afterCP)
 		}
 	})
+}
+
+func TestDaemonServeHookPreToolKnownPolicyOracleAllCallerModes(t *testing.T) {
+	env := newPreToolFuzzEnv(t)
+	if hasErr := writePolicyState(t, env.cfgDir, env.projDir, 0, nil); hasErr {
+		t.Fatal("mode 0 unexpectedly reported policy error")
+	}
+
+	beforeInfo := env.s.Info()
+	beforeCP, beforeHasCP := env.d.turns.latest(env.s.ID())
+
+	for callerMode := uint8(0); callerMode < 4; callerMode++ {
+		env.assertCanonicalPolicyOracle(t, callerMode)
+	}
+
+	afterInfo := env.s.Info()
+	afterCP, afterHasCP := env.d.turns.latest(env.s.ID())
+	if afterInfo.GetStatus() != beforeInfo.GetStatus() ||
+		afterInfo.GetTurns() != beforeInfo.GetTurns() ||
+		afterInfo.GetConversationId() != beforeInfo.GetConversationId() ||
+		afterInfo.GetApproval().GetId() != beforeInfo.GetApproval().GetId() ||
+		(afterInfo.GetAuthError() != nil) != (beforeInfo.GetAuthError() != nil) ||
+		afterHasCP != beforeHasCP || afterCP != beforeCP {
+		t.Fatalf("canonical PreTool oracle mutated parent session state: before=(status=%v turns=%d conv=%q approval=%q cp=%+v) after=(status=%v turns=%d conv=%q approval=%q cp=%+v)",
+			beforeInfo.GetStatus(), beforeInfo.GetTurns(), beforeInfo.GetConversationId(), beforeInfo.GetApproval().GetId(), beforeCP,
+			afterInfo.GetStatus(), afterInfo.GetTurns(), afterInfo.GetConversationId(), afterInfo.GetApproval().GetId(), afterCP)
+	}
 }
