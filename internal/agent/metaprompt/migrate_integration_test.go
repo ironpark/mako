@@ -431,6 +431,51 @@ args:
 			v1:       "```js run\nglobalThis.x = { a: true ? typeof x : \"\" };\n```\n{{globalThis.x.a}}\n",
 			mustKeep: `globalThis.x = { a: true ? typeof x : "" };`,
 		},
+		{
+			name:     "object spread ternary consequent before globalThis assignment avoids TDZ",
+			v1:       "```js run\nconst o = { ...true ? typeof x : \"\" };\nglobalThis.x = 1;\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "object spread ternary consequent inside RHS avoids TDZ",
+			v1:       "```js run\nglobalThis.x = { ...true ? typeof x : \"\" };\n```\n{{typeof globalThis.x}}\n",
+			mustKeep: `globalThis.x = { ...true ? typeof x : "" };`,
+		},
+		{
+			name:     "object spread bare globalThis alias disqualifies migration",
+			v1:       "```js run\nglobalThis.x = 1;\nconst o = { ...true ? globalThis : {} };\n```\n{{o.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "object spread globalThis call disqualifies migration",
+			v1:       "```js run\nglobalThis.x = 1;\nconst o = { ...false && globalThis() };\n```\n{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "class field initializer with object literal before ternary avoids TDZ",
+			v1:       "```js run\nclass C { static a = { b: 1 } ? typeof x : \"\"; }\nglobalThis.x = 1;\n```\n{{C.a}}|{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "class field initializer with function expr before ternary avoids TDZ",
+			v1:       "```js run\nclass C { static a = function() {} ? typeof x : \"\"; }\nglobalThis.x = 1;\n```\n{{C.a}}|{{globalThis.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "class field initializer in RHS with object literal before ternary avoids TDZ",
+			v1:       "```js run\nglobalThis.x = class C { static a = { b: 1 } ? typeof x : \"\"; };\n```\n{{globalThis.x.a}}\n",
+			mustKeep: `globalThis.x = class C`,
+		},
+		{
+			name:     "class field initializer bare globalThis alias after object literal disqualifies migration",
+			v1:       "```js run\nclass C { static a = { b: 1 } ? globalThis : null; }\nglobalThis.x = 1;\n```\n{{C.a.x}}\n",
+			mustKeep: `globalThis.x = 1;`,
+		},
+		{
+			name:     "arrow expression inside ternary consequent before globalThis assignment avoids TDZ",
+			v1:       "```js run\nconst fn = true ? () => x : null;\nglobalThis.x = 7;\n```\n{{fn()}}\n",
+			mustKeep: `globalThis.x = 7;`,
+		},
 	}
 
 	for _, tc := range unsafeCases {

@@ -1611,10 +1611,10 @@ func isParamListParen(toks []spec.JSToken, braces []spec.BraceKind, openParen, c
 	return false
 }
 
-func hasUnmatchedTernaryBefore(toks []spec.JSToken, openParen int) bool {
+func hasUnmatchedTernaryBefore(toks []spec.JSToken, pos int) bool {
 	depth := 0
 	ternaryDepth := 0
-	for k := openParen - 1; k >= 0; k-- {
+	for k := pos - 1; k >= 0; k-- {
 		t := toks[k]
 		if t.Kind != spec.JSTokPunct {
 			continue
@@ -1638,8 +1638,12 @@ func hasUnmatchedTernaryBefore(toks []spec.JSToken, openParen int) bool {
 				}
 				ternaryDepth--
 			}
-		case ";", ",", "=", "=>":
+		case ";", ",", "=":
 			if depth == 0 {
+				return false
+			}
+		case "=>":
+			if depth == 0 && ternaryDepth == 0 && k+1 < pos && toks[k+1].Kind == spec.JSTokPunct && toks[k+1].Text == "{" {
 				return false
 			}
 		}
@@ -1806,8 +1810,9 @@ func classifyRegionBraces(kind regionKind, toks []spec.JSToken) []spec.BraceKind
 type jsContainerFrame struct {
 	openTok        string
 	braceKind      spec.BraceKind
-	afterColon     bool // inside BraceObject: true after `:` or `=` until `,`
-	afterFieldOp   bool // inside BraceClass: true after `=` or `:` until `;`, ASI newline, or method body `}`
+	afterColon     bool // inside BraceObject: true after `:`, `=`, or `...` until `,`
+	inFieldInit    bool // inside BraceClass: true after `=` until `;` or ASI newline
+	afterTypeColon bool // inside BraceClass: true after `:` (when !inFieldInit) until `=`, `;`, ASI newline, or method/static body `}`
 	isControlParen bool // for `(`: spec.IsControlParen(toks, i)
 }
 
@@ -1835,7 +1840,7 @@ func (s *jsContainerStack) inClassMemberPos() bool {
 		return false
 	}
 	top := s.frames[len(s.frames)-1]
-	return top.openTok == "{" && top.braceKind == spec.BraceClass && !top.afterFieldOp
+	return top.openTok == "{" && top.braceKind == spec.BraceClass && !top.inFieldInit && !top.afterTypeColon
 }
 
 func (s *jsContainerStack) inStatementContext(exprRoot bool) bool {
@@ -1853,12 +1858,14 @@ func (s *jsContainerStack) isObjectKeyOrLabelColon(toks []spec.JSToken, i int, e
 	if i+1 >= len(toks) || toks[i+1].Kind != spec.JSTokPunct || toks[i+1].Text != ":" {
 		return false
 	}
+	if hasUnmatchedTernaryBefore(toks, i) {
+		return false
+	}
 	if s.inObjectKeyPos() || s.inClassMemberPos() {
 		return true
 	}
 	return s.inStatementContext(exprRoot) &&
-		isLabelStart(toks, i, s.lastParenWasControl) &&
-		!hasUnmatchedTernaryBefore(toks, i)
+		isLabelStart(toks, i, s.lastParenWasControl)
 }
 
 func (s *jsContainerStack) isMethodName(toks []spec.JSToken, i int) bool {
@@ -1880,8 +1887,9 @@ func (s *jsContainerStack) step(toks []spec.JSToken, braces []spec.BraceKind, i 
 	if len(s.frames) > 0 {
 		top := &s.frames[len(s.frames)-1]
 		if top.openTok == "{" && top.braceKind == spec.BraceClass &&
-			t.NewlineBefore && top.afterFieldOp && i > 0 && !spec.ContinuesExpr(toks[i-1], t) {
-			top.afterFieldOp = false
+			t.NewlineBefore && (top.inFieldInit || top.afterTypeColon) && i > 0 && !spec.ContinuesExpr(toks[i-1], t) {
+			top.inFieldInit = false
+			top.afterTypeColon = false
 		}
 	}
 
@@ -1916,10 +1924,21 @@ func (s *jsContainerStack) step(toks []spec.JSToken, braces []spec.BraceKind, i 
 				if t.Text == ")" {
 					s.lastParenWasControl = top.isControlParen
 				} else if t.Text == "}" && top.openTok == "{" {
-					if len(s.frames) > 0 && s.frames[len(s.frames)-1].openTok == "{" && s.frames[len(s.frames)-1].braceKind == spec.BraceClass {
-						s.frames[len(s.frames)-1].afterFieldOp = false
+					if len(s.frames) > 0 {
+						enc := &s.frames[len(s.frames)-1]
+						if enc.openTok == "{" && enc.braceKind == spec.BraceClass && !enc.inFieldInit &&
+							(top.braceKind == spec.BraceFunction || top.braceKind == spec.BraceBlock) {
+							enc.afterTypeColon = false
+						}
 					}
 				}
+			}
+		}
+	case "...":
+		if len(s.frames) > 0 {
+			top := &s.frames[len(s.frames)-1]
+			if top.openTok == "{" && top.braceKind == spec.BraceObject {
+				top.afterColon = true
 			}
 		}
 	case ":":
@@ -1927,8 +1946,8 @@ func (s *jsContainerStack) step(toks []spec.JSToken, braces []spec.BraceKind, i 
 			top := &s.frames[len(s.frames)-1]
 			if top.openTok == "{" && top.braceKind == spec.BraceObject {
 				top.afterColon = true
-			} else if top.openTok == "{" && top.braceKind == spec.BraceClass {
-				top.afterFieldOp = true
+			} else if top.openTok == "{" && top.braceKind == spec.BraceClass && !top.inFieldInit {
+				top.afterTypeColon = true
 			}
 		}
 	case ",":
@@ -1944,14 +1963,16 @@ func (s *jsContainerStack) step(toks []spec.JSToken, braces []spec.BraceKind, i 
 			if top.openTok == "{" && top.braceKind == spec.BraceObject {
 				top.afterColon = true
 			} else if top.openTok == "{" && top.braceKind == spec.BraceClass {
-				top.afterFieldOp = true
+				top.inFieldInit = true
+				top.afterTypeColon = false
 			}
 		}
 	case ";":
 		if len(s.frames) > 0 {
 			top := &s.frames[len(s.frames)-1]
 			if top.openTok == "{" && top.braceKind == spec.BraceClass {
-				top.afterFieldOp = false
+				top.inFieldInit = false
+				top.afterTypeColon = false
 			}
 		}
 	}
