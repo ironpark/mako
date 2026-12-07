@@ -37,15 +37,17 @@ func (a *ADB) Lend(ctx context.Context, dev *protocol.Device, link Link) Lent {
 	ctx, cancel := context.WithCancel(ctx)
 	return &adbLent{
 		ctx: ctx, cancel: cancel, serial: dev.GetSerial(), link: link,
-		forwards: map[string]*adbForward{}, reverses: map[string]*adbReverse{},
+		denyLoopbackPort: a.DenyLoopbackPort,
+		forwards:         map[string]*adbForward{}, reverses: map[string]*adbReverse{},
 	}
 }
 
 type adbLent struct {
-	ctx    context.Context
-	cancel context.CancelFunc
-	serial string
-	link   Link
+	ctx              context.Context
+	cancel           context.CancelFunc
+	serial           string
+	link             Link
+	denyLoopbackPort func(port int) bool
 
 	mu       sync.Mutex
 	forwards map[string]*adbForward // by their local side, "tcp:port"
@@ -90,6 +92,20 @@ func (l *adbLent) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 	if done, err := l.forwardRequest(conn, req); done {
 		return err
 	}
+	if svc, ok := strings.CutPrefix(req, "reverse:"); ok {
+		up, err := l.link.Dial(ctx)
+		if err != nil {
+			return writeFail(conn, "mako: "+err.Error())
+		}
+		defer up.Close()
+		if err := writeMessage(up, "host:transport:"+l.serial); err != nil {
+			return err
+		}
+		if err := readStatus(up); err != nil {
+			return writeFail(conn, err.Error())
+		}
+		return l.reverse(ctx, conn, up, svc)
+	}
 	up, err := l.link.Dial(ctx)
 	if err != nil {
 		return writeFail(conn, "mako: "+err.Error())
@@ -120,6 +136,9 @@ func (l *adbLent) Serve(ctx context.Context, conn io.ReadWriteCloser) error {
 		}
 		if svc, ok := strings.CutPrefix(next, "reverse:"); ok {
 			return l.reverse(ctx, conn, up, svc)
+		}
+		if strings.HasPrefix(next, "host:") || strings.HasPrefix(next, "host-") {
+			return writeFail(conn, "mako: host request '"+next+"' is not allowed after transport selection")
 		}
 		if err := writeMessage(up, next); err != nil {
 			return err
@@ -156,20 +175,10 @@ func (l *adbLent) hostService(req string) (string, bool) {
 		}
 	}
 	if rest, ok := strings.CutPrefix(req, "host-transport-id:"); ok {
-		_, svc, ok := strings.Cut(rest, ":")
-		return svc, ok
+		id, svc, ok := strings.Cut(rest, ":")
+		return svc, ok && id != ""
 	}
 	return "", false
-}
-
-// tcpPort is the port of a "tcp:port" socket spec.
-func tcpPort(spec string) (int, bool) {
-	p, ok := strings.CutPrefix(spec, "tcp:")
-	if !ok {
-		return 0, false
-	}
-	n, err := strconv.Atoi(p)
-	return n, err == nil && n >= 0 && n <= 65535
 }
 
 // okays answers a host request as the adb server does a forward: OKAY for
@@ -191,12 +200,14 @@ func okays(w io.Writer, msg ...string) error {
 func (l *adbLent) forward(conn io.Writer, spec string) error {
 	spec, norebind := strings.CutPrefix(spec, "norebind:")
 	local, remote, ok := strings.Cut(spec, ";")
-	port, isTCP := tcpPort(local)
+	port, isTCP := parseTCPPort(local, true)
 	switch {
 	case !ok:
 		return writeFail(conn, "malformed forward spec '"+spec+"'")
 	case !isTCP:
 		return writeFail(conn, "mako forwards TCP ports, not "+local)
+	case !validDeviceEndpoint(remote, false):
+		return writeFail(conn, "mako: unsupported forward remote endpoint '"+remote+"'")
 	}
 	l.mu.Lock()
 	if f, ok := l.forwards[local]; ok && port != 0 {
@@ -270,6 +281,9 @@ func (l *adbLent) openService(service string) (io.ReadWriteCloser, error) {
 }
 
 func (l *adbLent) killForward(conn io.Writer, local string) error {
+	if _, ok := parseTCPPort(local, false); !ok {
+		return writeFail(conn, "mako: killforward requires a TCP port, not '"+local+"'")
+	}
 	l.mu.Lock()
 	f, ok := l.forwards[local]
 	delete(l.forwards, local)
@@ -306,8 +320,8 @@ func (l *adbLent) listForwards(conn io.Writer) error {
 
 // compareSpecs orders socket specs by their port.
 func compareSpecs(a, b string) int {
-	pa, _ := tcpPort(a)
-	pb, _ := tcpPort(b)
+	pa, _ := parseTCPPort(a, true)
+	pb, _ := parseTCPPort(b, true)
 	return cmp.Or(cmp.Compare(pa, pb), cmp.Compare(a, b))
 }
 
@@ -321,14 +335,14 @@ func (l *adbLent) reverse(ctx context.Context, conn, up io.ReadWriteCloser, svc 
 		return l.listReverses(conn, up)
 	case strings.HasPrefix(svc, "killforward:"):
 		dev := strings.TrimPrefix(svc, "killforward:")
+		if !validDeviceEndpoint(dev, false) {
+			return writeFail(conn, "mako: unsupported reverse killforward endpoint '"+dev+"'")
+		}
 		return l.killReverses(conn, up, "reverse:"+svc, func(d string) bool { return d == dev })
 	case svc == "killforward-all":
 		return l.killReverses(conn, up, "reverse:"+svc, func(string) bool { return true })
 	}
-	if err := writeMessage(up, "reverse:"+svc); err != nil {
-		return err
-	}
-	return transport.Splice(ctx, conn, up)
+	return writeFail(conn, "mako: unsupported reverse request 'reverse:"+svc+"'")
 }
 
 // reverseForward has the device forward its port dev to the borrower's
@@ -336,12 +350,18 @@ func (l *adbLent) reverse(ctx context.Context, conn, up io.ReadWriteCloser, svc 
 func (l *adbLent) reverseForward(ctx context.Context, conn, up io.ReadWriteCloser, spec string) error {
 	rest, norebind := strings.CutPrefix(spec, "norebind:")
 	dev, host, ok := strings.Cut(rest, ";")
-	if _, isTCP := tcpPort(host); !ok || !isTCP {
-		// Not a port of the borrower's: the device's node's own socket.
-		if err := writeMessage(up, "reverse:forward:"+spec); err != nil {
-			return err
-		}
-		return transport.Splice(ctx, conn, up)
+	if !ok {
+		return writeFail(conn, "mako: malformed reverse forward spec '"+spec+"'")
+	}
+	if !validDeviceEndpoint(dev, true) {
+		return writeFail(conn, "mako: unsupported reverse forward device endpoint '"+dev+"'")
+	}
+	hostPort, isTCP := parseTCPPort(host, false)
+	if !isTCP {
+		return writeFail(conn, "mako: reverse forward requires a TCP port, not '"+host+"'")
+	}
+	if l.denyLoopbackPort != nil && l.denyLoopbackPort(hostPort) {
+		return writeFail(conn, fmt.Sprintf("mako: reverse forward to loopback port %d is not allowed", hostPort))
 	}
 	ln, err := l.link.Listen(ctx)
 	if err != nil {
@@ -406,7 +426,10 @@ func relayOkays(conn io.Writer, up io.Reader, port bool) (string, error) {
 // serveReverse carries each connection the device made to a reverse to
 // the borrower's port.
 func (l *adbLent) serveReverse(r *adbReverse) {
-	port, _ := tcpPort(r.host)
+	port, ok := parseTCPPort(r.host, false)
+	if !ok {
+		return
+	}
 	for {
 		c, err := r.ln.Accept(l.ctx)
 		if err != nil {
@@ -414,6 +437,9 @@ func (l *adbLent) serveReverse(r *adbReverse) {
 		}
 		go func() {
 			defer c.Close()
+			if l.denyLoopbackPort != nil && l.denyLoopbackPort(port) {
+				return
+			}
 			here, err := dialLoopback(l.ctx, port)
 			if err != nil {
 				return

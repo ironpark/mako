@@ -161,3 +161,314 @@ func TestAClientSeesTheDeviceLentAlone(t *testing.T) {
 		t.Error("a request for another device reached the server")
 	}
 }
+
+func TestPlanRejectsHostCommandInjection(t *testing.T) {
+	tid := func() (string, error) { return "3", nil }
+	emptyTID := func() (string, error) { return "", nil }
+
+	rejected := []string{
+		// Host-global commands smuggled via host-serial:<serial>:
+		"host-serial:S1:kill",
+		"host-serial:S1:disconnect",
+		"host-serial:S1:disconnect:",
+		"host-serial:S1:disconnect:1.2.3.4:5555",
+		"host-serial:S1:connect:1.2.3.4:5555",
+		"host-serial:S1:devices",
+		"host-serial:S1:devices-l",
+		"host-serial:S1:track-devices",
+		"host-serial:S1:start-server",
+		"host-serial:S1:pair:123456:1.2.3.4:5555",
+		"host-serial:S1:mdns:services",
+		"host-serial:S1:reconnect",
+		"host-serial:S1:host:kill",
+		"host-serial:S1:emulator:5554",
+		"host-serial:S1:unknown-cmd",
+		// Unsafe forward/killforward specs via host-serial:<serial>:
+		"host-serial:S1:forward:tcp:1234;localfilesystem:/tmp/x",
+		"host-serial:S1:forward:localfilesystem:/tmp/x;tcp:1234",
+		"host-serial:S1:forward:norebind:tcp:1234;localfilesystem:/tmp/x",
+		"host-serial:S1:forward:norebind:localfilesystem:/tmp/x;tcp:1234",
+		"host-serial:S1:forward:localabstract:foo;tcp:1234",
+		"host-serial:S1:forward:dev:/dev/null;tcp:1234",
+		"host-serial:S1:forward:tcp:1234;dev:/dev/null",
+		"host-serial:S1:forward:tcp:1234;tcp:0",
+		"host-serial:S1:forward:tcp:-1;tcp:1234",
+		"host-serial:S1:forward:tcp:99999;tcp:1234",
+		"host-serial:S1:forward:tcp:+1234;tcp:1234",
+		"host-serial:S1:forward:tcp:01234;tcp:1234",
+		"host-serial:S1:forward:tcp:1234;tcp:5678;extra",
+		"host-serial:S1:killforward:localfilesystem:/tmp/x",
+		"host-serial:S1:killforward:tcp:0",
+		"host-serial:S1:killforward:tcp:99999",
+		// Host-global commands via host-usb:, host-local:, host-transport-id:
+		"host-usb:kill",
+		"host-usb:disconnect",
+		"host-usb:connect:1.2.3.4:5555",
+		"host-usb:devices",
+		"host-usb:start-server",
+		"host-usb:forward:localfilesystem:/tmp/x;tcp:1234",
+		"host-local:kill",
+		"host-local:disconnect",
+		"host-local:connect:1.2.3.4:5555",
+		"host-local:devices",
+		"host-local:start-server",
+		"host-transport-id:1:kill",
+		"host-transport-id:3:kill",
+		"host-transport-id:3:disconnect",
+		"host-transport-id:3:connect:1.2.3.4:5555",
+		"host-transport-id:3:devices",
+		"host-transport-id:3:start-server",
+		"host-transport-id:3:forward:localfilesystem:/tmp/x;tcp:1234",
+		"host-transport-id:3:forward:tcp:1234;localfilesystem:/tmp/x",
+		// Unscoped host: edge cases & unknown host- prefixes
+		"host:reconnect",
+		"host:start-server",
+		"host:wait-for-kill",
+		"host:wait-for-device:kill",
+		"host:wait-for-any-any-device",
+		"host:forward:tcp:1234;localfilesystem:/tmp/x",
+		"host:forward:localfilesystem:/tmp/x;tcp:1234",
+		"host:killforward:localfilesystem:/tmp/x",
+		"host-evil:kill",
+		"host-serial:S1:get-state\x00kill",
+		"",
+		// Direct reverse:forward with non-TCP host target (bypasses transport prefix)
+		"reverse:forward:tcp:9998;localfilesystem:/tmp/daemon.sock",
+		"reverse:forward:norebind:tcp:9998;localfilesystem:/tmp/daemon.sock",
+		"reverse:forward:tcp:9998;localabstract:foo",
+		"reverse:forward:tcp:9998;tcp:0",
+		"reverse:forward:tcp:9998;tcp:-1",
+		"reverse:forward:tcp:9998;tcp:99999",
+		"reverse:unknown",
+	}
+	for _, req := range rejected {
+		p, err := plan(req, "S1", tid)
+		if err == nil {
+			t.Errorf("plan(%q) unexpectedly succeeded: %+v", req, p)
+		}
+	}
+
+	// Empty transport ID must never match an empty server transport_id.
+	for _, req := range []string{"host:transport-id:", "host-transport-id::get-state"} {
+		if p, err := plan(req, "S1", emptyTID); err == nil {
+			t.Errorf("plan(%q) with empty transport_id succeeded: %+v", req, p)
+		}
+	}
+
+	allowed := []struct {
+		req         string
+		want        string
+		wantFilter  bool
+		wantSelect  bool
+		wantTSelect bool
+	}{
+		{req: "host-serial:S1:get-state", want: "host-serial:S1:get-state"},
+		{req: "host-serial:S1:get-serialno", want: "host-serial:S1:get-serialno"},
+		{req: "host-serial:S1:get-devpath", want: "host-serial:S1:get-devpath"},
+		{req: "host-serial:S1:features", want: "host-serial:S1:features"},
+		{req: "host-serial:S1:get-product", want: "host-serial:S1:get-product"},
+		{req: "host-serial:S1:get-model", want: "host-serial:S1:get-model"},
+		{req: "host-serial:S1:get-device", want: "host-serial:S1:get-device"},
+		{req: "host-serial:S1:wait-for-device", want: "host-serial:S1:wait-for-device"},
+		{req: "host-serial:S1:wait-for-recovery", want: "host-serial:S1:wait-for-recovery"},
+		{req: "host-serial:S1:wait-for-sideload", want: "host-serial:S1:wait-for-sideload"},
+		{req: "host-serial:S1:wait-for-bootloader", want: "host-serial:S1:wait-for-bootloader"},
+		{req: "host-serial:S1:wait-for-disconnect", want: "host-serial:S1:wait-for-disconnect"},
+		{req: "host-serial:S1:wait-for-any-device", want: "host-serial:S1:wait-for-any-device"},
+		{req: "host-serial:S1:wait-for-usb-device", want: "host-serial:S1:wait-for-usb-device"},
+		{req: "host-serial:S1:wait-for-local-recovery", want: "host-serial:S1:wait-for-local-recovery"},
+		{req: "host-serial:S1:list-forward", want: "host-serial:S1:list-forward", wantFilter: true},
+		{req: "host-serial:S1:killforward-all", want: "host-serial:S1:killforward-all"},
+		{req: "host-serial:S1:killforward:tcp:8080", want: "host-serial:S1:killforward:tcp:8080"},
+		{req: "host-serial:S1:forward:tcp:0;tcp:8080", want: "host-serial:S1:forward:tcp:0;tcp:8080"},
+		{req: "host-serial:S1:forward:norebind:tcp:1234;localabstract:chrome_devtools_remote", want: "host-serial:S1:forward:norebind:tcp:1234;localabstract:chrome_devtools_remote"},
+		{req: "host-serial:S1:forward:tcp:1234;jdwp:42", want: "host-serial:S1:forward:tcp:1234;jdwp:42"},
+		{req: "host-usb:get-state", want: "host-serial:S1:get-state"},
+		{req: "host-usb:list-forward", want: "host-serial:S1:list-forward", wantFilter: true},
+		{req: "host-local:features", want: "host-serial:S1:features"},
+		{req: "host-transport-id:3:features", want: "host-transport-id:3:features"},
+		{req: "host-transport-id:3:list-forward", want: "host-transport-id:3:list-forward", wantFilter: true},
+		{req: "host:transport:S1", want: "host:transport:S1", wantTSelect: true},
+		{req: "host:tport:serial:S1", want: "host:tport:serial:S1", wantTSelect: true},
+		{req: "host:transport-id:3", want: "host:transport-id:3", wantTSelect: true},
+		{req: "shell:id", want: "shell:id", wantSelect: true},
+	}
+	for _, tc := range allowed {
+		p, err := plan(tc.req, "S1", tid)
+		if err != nil {
+			t.Errorf("plan(%q) unexpectedly failed: %v", tc.req, err)
+			continue
+		}
+		if p.req != tc.want || (p.filter != nil) != tc.wantFilter || p.selectFirst != tc.wantSelect || p.transportSelect != tc.wantTSelect {
+			t.Errorf("plan(%q) = %+v (filter=%v); want req=%q filter=%v selectFirst=%v transportSelect=%v",
+				tc.req, p, p.filter != nil, tc.want, tc.wantFilter, tc.wantSelect, tc.wantTSelect)
+		}
+	}
+}
+
+func TestADBServeRejectsHostAndPostTransportInjection(t *testing.T) {
+	srv := adbfake.Start(t, "S0", "S1")
+	a := &ADB{Server: srv.Addr}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go a.Serve(ctx, "S1", conn)
+		}
+	}()
+	addr := ln.Addr().String()
+
+	for _, tc := range []struct {
+		name string
+		reqs []string
+		want string
+	}{
+		{"host-serial kill", []string{"host-serial:S1:kill"}, "FAIL"},
+		{"host-usb kill", []string{"host-usb:kill"}, "FAIL"},
+		{"host-local kill", []string{"host-local:kill"}, "FAIL"},
+		{"host-transport-id kill", []string{"host-transport-id:2:kill"}, "FAIL"},
+		{"post-transport host:kill", []string{"host:transport:S1", "host:kill"}, "OKAYFAIL"},
+		{"post-transport switch serial", []string{"host:transport:S1", "host:transport:S0", "shell:id"}, "OKAYFAIL"},
+		{"post-transport reverse localfilesystem", []string{"host:transport:S1", "reverse:forward:tcp:9998;localfilesystem:/tmp/daemon.sock"}, "OKAYFAIL"},
+		{"direct reverse localfilesystem", []string{"reverse:forward:tcp:9998;localfilesystem:/tmp/daemon.sock"}, "FAIL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, _ := adbfake.Request(addr, tc.reqs...)
+			if !strings.HasPrefix(got, tc.want) {
+				t.Errorf("%v: got %q, want prefix %q", tc.reqs, got, tc.want)
+			}
+		})
+	}
+	if srv.Killed() {
+		t.Error("adb server was killed")
+	}
+	for _, r := range srv.Requests() {
+		if strings.Contains(r, "localfilesystem:") || r == "host:transport:S0" || strings.HasSuffix(r, ":kill") {
+			t.Errorf("forbidden request reached adb server: %q", r)
+		}
+	}
+}
+
+func FuzzPlan(f *testing.F) {
+	seeds := []string{
+		"",
+		"host:version",
+		"host:kill",
+		"host:disconnect:",
+		"host:connect:1.2.3.4:5555",
+		"host:devices",
+		"host:start-server",
+		"host:reconnect",
+		"host:transport:S1",
+		"host:transport:S2",
+		"host:transport-id:3",
+		"host:tport:serial:S1",
+		"host-serial:S1:kill",
+		"host-serial:S1:disconnect",
+		"host-serial:S1:connect:1.2.3.4:5555",
+		"host-serial:S1:devices",
+		"host-serial:S1:start-server",
+		"host-serial:S1:get-state",
+		"host-serial:S1:wait-for-disconnect",
+		"host-serial:S1:list-forward",
+		"host-serial:S1:killforward:tcp:1234",
+		"host-serial:S1:forward:tcp:1234;tcp:5678",
+		"host-serial:S1:forward:tcp:1234;localfilesystem:/tmp/x",
+		"host-serial:S1:forward:localfilesystem:/tmp/x;tcp:1234",
+		"host-serial:S1:forward:norebind:tcp:0;localabstract:app",
+		"host-usb:kill",
+		"host-local:kill",
+		"host-transport-id:3:kill",
+		"host-transport-id:1:kill",
+		"host-transport-id:3:features",
+		"host-evil:kill",
+		"reverse:forward:tcp:9998;localfilesystem:/tmp/daemon.sock",
+		"reverse:forward:tcp:9998;tcp:8080",
+		"shell:id",
+	}
+	for _, s := range seeds {
+		f.Add(s)
+	}
+	tid := func() (string, error) { return "3", nil }
+	allowedHostExact := map[string]bool{
+		"version":                    true,
+		"host-features":              true,
+		"devices":                    true,
+		"devices-l":                  true,
+		"list-forward":               true,
+		"track-devices":              true,
+		"track-devices-l":            true,
+		"track-devices-proto-binary": true,
+		"transport:S1":               true,
+		"tport:serial:S1":            true,
+		"transport-id:3":             true,
+	}
+	f.Fuzz(func(t *testing.T, req string) {
+		p, err := plan(req, "S1", tid)
+		if err != nil {
+			return
+		}
+		if strings.ContainsRune(p.req, 0) {
+			t.Fatalf("plan(%q) output contains NUL byte: %q", req, p.req)
+		}
+		if p.selectFirst {
+			if strings.HasPrefix(p.req, "host:") || strings.HasPrefix(p.req, "host-") {
+				t.Fatalf("plan(%q) selectFirst output has host prefix: %q", req, p.req)
+			}
+			if strings.HasPrefix(p.req, "reverse:") {
+				if strings.Contains(p.req, "localfilesystem:") {
+					t.Fatalf("plan(%q) smuggled localfilesystem in reverse: %q", req, p.req)
+				}
+				if err := validateReverseRequest(p.req); err != nil {
+					t.Fatalf("plan(%q) produced invalid reverse request %q: %v", req, p.req, err)
+				}
+			}
+			return
+		}
+		// Host-scoped plan: must never contain localfilesystem: anywhere,
+		// and must match an explicitly safe host query or device-scoped command.
+		if strings.Contains(p.req, "localfilesystem:") {
+			t.Fatalf("plan(%q) smuggled localfilesystem: %q", req, p.req)
+		}
+		switch {
+		case strings.HasPrefix(p.req, "host:"):
+			cmd := strings.TrimPrefix(p.req, "host:")
+			if !allowedHostExact[cmd] {
+				t.Fatalf("plan(%q) produced non-allowlisted host: command %q", req, p.req)
+			}
+		case strings.HasPrefix(p.req, "host-serial:S1:"), strings.HasPrefix(p.req, "host-transport-id:3:"):
+			var cmd string
+			if rest, ok := strings.CutPrefix(p.req, "host-serial:S1:"); ok {
+				cmd = rest
+			} else {
+				cmd = strings.TrimPrefix(p.req, "host-transport-id:3:")
+			}
+			if cmd == "kill" || cmd == "disconnect" || cmd == "start-server" || cmd == "reconnect" ||
+				cmd == "devices" || cmd == "devices-l" ||
+				strings.HasPrefix(cmd, "connect:") || strings.HasPrefix(cmd, "disconnect:") ||
+				strings.HasPrefix(cmd, "pair:") || strings.HasPrefix(cmd, "mdns:") ||
+				strings.HasPrefix(cmd, "host:") {
+				t.Fatalf("plan(%q) smuggled forbidden host command %q in %q", req, cmd, p.req)
+			}
+			filterLines, err := validateDeviceHostCmd(cmd)
+			if err != nil {
+				t.Fatalf("plan(%q) produced invalid device host cmd %q: %v", req, p.req, err)
+			}
+			if filterLines && p.filter == nil {
+				t.Fatalf("plan(%q) missed response filter for %q", req, p.req)
+			}
+		default:
+			t.Fatalf("plan(%q) non-selectFirst output has unexpected prefix: %q", req, p.req)
+		}
+	})
+}

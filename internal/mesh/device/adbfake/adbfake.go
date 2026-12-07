@@ -136,7 +136,9 @@ func (s *Server) serve(conn net.Conn) {
 			_, _ = io.Copy(conn, conn)
 			return
 		case transport != "" && strings.HasPrefix(req, "reverse:forward:"):
-			dev, host, _ := strings.Cut(strings.TrimPrefix(req, "reverse:forward:"), ";")
+			spec := strings.TrimPrefix(req, "reverse:forward:")
+			spec, _ = strings.CutPrefix(spec, "norebind:")
+			dev, host, _ := strings.Cut(spec, ";")
 			io.WriteString(conn, "OKAYOKAY")
 			reply(conn, "", strings.TrimPrefix(dev, "tcp:"))
 			go s.reverse(strings.TrimPrefix(host, "tcp:"))

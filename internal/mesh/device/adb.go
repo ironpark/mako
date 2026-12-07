@@ -33,6 +33,10 @@ type ADB struct {
 	// at ANDROID_ADB_SERVER_PORT, or 5037.
 	Server string
 
+	// DenyLoopbackPort, when non-nil, reports whether a borrower-side
+	// loopback TCP port is forbidden as a reverse-forward destination.
+	DenyLoopbackPort func(port int) bool
+
 	mu      sync.Mutex
 	started time.Time // when this last tried to start the server; guarded by mu
 	gate    safeexec.StartGate
@@ -277,6 +281,32 @@ func (a *ADB) Serve(ctx context.Context, serial string, conn io.ReadWriteCloser)
 	if err := writeMessage(server, p.req); err != nil {
 		return err
 	}
+	if p.transportSelect {
+		stop := context.AfterFunc(ctx, func() { conn.Close(); server.Close() })
+		defer stop()
+		if err := relayStatus(conn, server); err != nil {
+			return err
+		}
+		if p.tport {
+			if _, err := io.CopyN(conn, server, 8); err != nil {
+				return err
+			}
+		}
+		next, err := readMessage(conn)
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				return nil
+			}
+			return err
+		}
+		if err := validatePostTransport(next); err != nil {
+			return writeFail(conn, "mako: "+err.Error())
+		}
+		if err := writeMessage(server, next); err != nil {
+			return err
+		}
+		return transport.Splice(ctx, conn, server)
+	}
 	if p.filter == nil {
 		return transport.Splice(ctx, conn, server)
 	}
@@ -319,17 +349,15 @@ func relayStatus(client io.Writer, server io.Reader) error {
 // adbPlan is what to send the server for a client's request, and what to
 // do with what comes back.
 type adbPlan struct {
-	req         string
-	selectFirst bool // select serial's transport first
+	req             string
+	selectFirst     bool // select serial's transport first
+	transportSelect bool // request selects a transport; validate the next message
+	tport           bool // host:tport:* returns an 8-byte transport ID after OKAY
 	// filter, when not nil, is applied to the message the server answers
 	// with, or with track to each message it sends until it closes.
 	filter func(string) string
 	track  bool
 }
-
-// deviceServices are the host requests for one device, which a request
-// of no device sends to any.
-var deviceServices = []string{"get-state", "get-serialno", "get-devpath", "features", "reconnect", "forward:", "killforward:", "wait-for-"}
 
 // serverQueries are the host requests of no device that a client may send
 // as they are, which ask the server of itself and change nothing. Any
@@ -337,20 +365,245 @@ var deviceServices = []string{"get-state", "get-serialno", "get-devpath", "featu
 // device's node beyond the device lent, and is refused.
 var serverQueries = []string{"version", "host-features"}
 
+// parseTCPPort parses a canonical "tcp:<port>" socket spec.
+// When allowZero is false, port 0 is rejected.
+func parseTCPPort(spec string, allowZero bool) (int, bool) {
+	p, ok := strings.CutPrefix(spec, "tcp:")
+	if !ok || len(p) == 0 || len(p) > 5 {
+		return 0, false
+	}
+	if len(p) > 1 && p[0] == '0' {
+		return 0, false
+	}
+	for i := range len(p) {
+		if p[i] < '0' || p[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(p)
+	if err != nil || n > 65535 {
+		return 0, false
+	}
+	if !allowZero && n == 0 {
+		return 0, false
+	}
+	return n, true
+}
+
+func validPositiveInt(s string) bool {
+	if len(s) == 0 || len(s) > 10 || s[0] == '0' {
+		return false
+	}
+	for i := range len(s) {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	return err == nil && n > 0
+}
+
+func validUnixSocketName(name string) bool {
+	if len(name) == 0 || len(name) > 108 {
+		return false
+	}
+	for i := range len(name) {
+		c := name[i]
+		if (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') {
+			continue
+		}
+		switch c {
+		case '.', '_', '-', '/', '@', '+':
+			continue
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// validDeviceEndpoint reports whether spec is a safe device-side ADB socket
+// endpoint (never localfilesystem:, dev:, or host-scoped specs).
+func validDeviceEndpoint(spec string, allowZeroTCP bool) bool {
+	if _, ok := parseTCPPort(spec, allowZeroTCP); ok {
+		return true
+	}
+	if name, ok := strings.CutPrefix(spec, "localabstract:"); ok {
+		return validUnixSocketName(name)
+	}
+	if name, ok := strings.CutPrefix(spec, "localreserved:"); ok {
+		return validUnixSocketName(name)
+	}
+	if pid, ok := strings.CutPrefix(spec, "jdwp:"); ok {
+		return validPositiveInt(pid)
+	}
+	return false
+}
+
+// validWaitFor reports whether cmd is a standard ADB wait-for-* device state
+// query (wait-for-[any-|usb-|local-]<state>).
+func validWaitFor(cmd string) bool {
+	rest, ok := strings.CutPrefix(cmd, "wait-for-")
+	if !ok {
+		return false
+	}
+	for _, prefix := range []string{"any-", "usb-", "local-"} {
+		if trimmed, ok := strings.CutPrefix(rest, prefix); ok {
+			rest = trimmed
+			break
+		}
+	}
+	switch rest {
+	case "device", "recovery", "rescue", "sideload", "sideload-autoreboot", "bootloader", "disconnect":
+		return true
+	}
+	return false
+}
+
+// validateForwardSpec validates "[norebind:]<local>;<remote>". The host-side
+// local endpoint must be a TCP port (0..65535) and the device-side remote
+// endpoint must be a safe device endpoint (never localfilesystem: or dev:).
+func validateForwardSpec(spec string) error {
+	rest, _ := strings.CutPrefix(spec, "norebind:")
+	local, remote, ok := strings.Cut(rest, ";")
+	if !ok {
+		return fmt.Errorf("malformed forward spec %q", spec)
+	}
+	if _, ok := parseTCPPort(local, true); !ok {
+		return fmt.Errorf("forward local endpoint must be a TCP port, not %q", local)
+	}
+	if !validDeviceEndpoint(remote, false) {
+		return fmt.Errorf("forward remote endpoint %q is not allowed", remote)
+	}
+	return nil
+}
+
+// validateReverseRequest validates a reverse:* request. Any reverse:forward:
+// must target a valid host TCP port (1..65535) and a safe device endpoint,
+// never localfilesystem:, localabstract:, or dev: on the host.
+func validateReverseRequest(req string) error {
+	svc, ok := strings.CutPrefix(req, "reverse:")
+	if !ok {
+		return fmt.Errorf("invalid reverse request %q", req)
+	}
+	switch {
+	case svc == "list-forward", svc == "killforward-all":
+		return nil
+	case strings.HasPrefix(svc, "killforward:"):
+		dev := strings.TrimPrefix(svc, "killforward:")
+		if !validDeviceEndpoint(dev, false) {
+			return fmt.Errorf("reverse killforward endpoint %q is not allowed", dev)
+		}
+		return nil
+	case strings.HasPrefix(svc, "forward:"):
+		spec := strings.TrimPrefix(svc, "forward:")
+		rest, _ := strings.CutPrefix(spec, "norebind:")
+		dev, host, ok := strings.Cut(rest, ";")
+		if !ok {
+			return fmt.Errorf("malformed reverse forward spec %q", spec)
+		}
+		if !validDeviceEndpoint(dev, true) {
+			return fmt.Errorf("reverse forward device endpoint %q is not allowed", dev)
+		}
+		if _, ok := parseTCPPort(host, false); !ok {
+			return fmt.Errorf("reverse forward requires a TCP port, not %q", host)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unsupported reverse request %q", req)
+	}
+}
+
+// validateDeviceHostCmd checks that cmd is an explicitly safe per-device host
+// command (the suffix after host-serial:<serial>:, host-usb:, host-local:,
+// host-transport-id:<id>:, or a device-scoped host: request). It reports
+// whether the response listing must be filtered to serial.
+func validateDeviceHostCmd(cmd string) (filterLines bool, err error) {
+	switch cmd {
+	case "get-state", "get-serialno", "get-devpath", "features",
+		"get-product", "get-model", "get-device":
+		return false, nil
+	case "list-forward":
+		return true, nil
+	case "killforward-all":
+		return false, nil
+	}
+	if validWaitFor(cmd) {
+		return false, nil
+	}
+	if local, ok := strings.CutPrefix(cmd, "killforward:"); ok {
+		if _, ok := parseTCPPort(local, false); !ok {
+			return false, fmt.Errorf("killforward requires a TCP port, not %q", local)
+		}
+		return false, nil
+	}
+	if spec, ok := strings.CutPrefix(cmd, "forward:"); ok {
+		if err := validateForwardSpec(spec); err != nil {
+			return false, err
+		}
+		return false, nil
+	}
+	return false, fmt.Errorf("host command %q is not allowed on a lent device", cmd)
+}
+
+// validatePostTransport validates the service request sent after selecting a
+// transport on an ADB smart socket. AOSP adb still dispatches host:* and
+// reverse:* commands after transport selection, so host-global commands,
+// transport re-selection, and non-TCP reverse targets must be blocked.
+func validatePostTransport(req string) error {
+	if req == "" || strings.ContainsRune(req, 0) {
+		return errors.New("empty or invalid adb request")
+	}
+	if strings.HasPrefix(req, "host-") {
+		return fmt.Errorf("host request %q is not allowed after transport selection", req)
+	}
+	if cmd, ok := strings.CutPrefix(req, "host:"); ok {
+		if spec, ok := strings.CutPrefix(cmd, "forward:"); ok {
+			return validateForwardSpec(spec)
+		}
+		if local, ok := strings.CutPrefix(cmd, "killforward:"); ok {
+			if _, ok := parseTCPPort(local, false); !ok {
+				return fmt.Errorf("killforward requires a TCP port, not %q", local)
+			}
+			return nil
+		}
+		return fmt.Errorf("host request %q is not allowed after transport selection", req)
+	}
+	if strings.HasPrefix(req, "reverse:") {
+		return validateReverseRequest(req)
+	}
+	return nil
+}
+
 // plan is how a client's request goes to the server, as one for serial
 // alone, or why it does not.
 func plan(req, serial string, transportID func() (string, error)) (adbPlan, error) {
+	if req == "" || strings.ContainsRune(req, 0) {
+		return adbPlan{}, errors.New("empty or invalid adb request")
+	}
+	if serial == "" {
+		return adbPlan{}, errors.New("no device serial")
+	}
 	const hostSerial = "host-serial:"
-	onSerial := func(rest string) adbPlan { return adbPlan{req: hostSerial + serial + ":" + rest} }
-	sameID := func(id string) (adbPlan, error) {
+	onSerial := func(rest string, filterLines bool) adbPlan {
+		p := adbPlan{req: hostSerial + serial + ":" + rest}
+		if filterLines {
+			p.filter = keepLines(serial)
+		}
+		return p
+	}
+	sameID := func(id string, p adbPlan) (adbPlan, error) {
+		if id == "" {
+			return adbPlan{}, fmt.Errorf("transport %q is not the device lent, %s", id, serial)
+		}
 		ours, err := transportID()
 		if err != nil {
 			return adbPlan{}, err
 		}
-		if id != ours {
+		if ours == "" || id != ours {
 			return adbPlan{}, fmt.Errorf("transport %s is not the device lent, %s", id, serial)
 		}
-		return adbPlan{req: req}, nil
+		return p, nil
 	}
 	notLent := fmt.Errorf("only %s is lent to this node", serial)
 
@@ -365,45 +618,70 @@ func plan(req, serial string, transportID func() (string, error)) (adbPlan, erro
 		return adbPlan{req: req, filter: keepLines(serial), track: true}, nil
 	case "host:track-devices-proto-binary":
 		return adbPlan{req: req, filter: keepProto(serial), track: true}, nil
-	case "host:transport:" + serial, "host:tport:serial:" + serial:
-		return adbPlan{req: req}, nil
+	case "host:transport:" + serial:
+		return adbPlan{req: req, transportSelect: true}, nil
+	case "host:tport:serial:" + serial:
+		return adbPlan{req: req, transportSelect: true, tport: true}, nil
 	case "host:transport-any", "host:transport-usb", "host:transport-local":
-		return adbPlan{req: "host:transport:" + serial}, nil
+		return adbPlan{req: "host:transport:" + serial, transportSelect: true}, nil
 	case "host:tport:any", "host:tport:usb", "host:tport:local":
-		return adbPlan{req: "host:tport:serial:" + serial}, nil
+		return adbPlan{req: "host:tport:serial:" + serial, transportSelect: true, tport: true}, nil
 	}
 	switch {
 	case strings.HasPrefix(req, "host:track-devices"):
 		return adbPlan{}, errors.New("this listing of devices is not filtered; use track-devices or its binary form")
 	case strings.HasPrefix(req, "host:transport-id:"):
-		return sameID(strings.TrimPrefix(req, "host:transport-id:"))
+		id := strings.TrimPrefix(req, "host:transport-id:")
+		return sameID(id, adbPlan{req: req, transportSelect: true})
 	case strings.HasPrefix(req, "host:transport:"), strings.HasPrefix(req, "host:tport:"):
 		return adbPlan{}, notLent
 	case strings.HasPrefix(req, hostSerial+serial+":"):
-		return adbPlan{req: req}, nil
+		rest := strings.TrimPrefix(req, hostSerial+serial+":")
+		filterLines, err := validateDeviceHostCmd(rest)
+		if err != nil {
+			return adbPlan{}, err
+		}
+		return onSerial(rest, filterLines), nil
 	case strings.HasPrefix(req, hostSerial):
 		return adbPlan{}, notLent
 	case strings.HasPrefix(req, "host-usb:"), strings.HasPrefix(req, "host-local:"):
 		_, rest, _ := strings.Cut(req, ":")
-		return onSerial(rest), nil
+		filterLines, err := validateDeviceHostCmd(rest)
+		if err != nil {
+			return adbPlan{}, err
+		}
+		return onSerial(rest, filterLines), nil
 	case strings.HasPrefix(req, "host-transport-id:"):
-		id, _, ok := strings.Cut(strings.TrimPrefix(req, "host-transport-id:"), ":")
+		id, rest, ok := strings.Cut(strings.TrimPrefix(req, "host-transport-id:"), ":")
 		if !ok {
 			return adbPlan{}, fmt.Errorf("%q names no request", req)
 		}
-		return sameID(id)
+		filterLines, err := validateDeviceHostCmd(rest)
+		if err != nil {
+			return adbPlan{}, err
+		}
+		p := adbPlan{req: req}
+		if filterLines {
+			p.filter = keepLines(serial)
+		}
+		return sameID(id, p)
+	case strings.HasPrefix(req, "host-"):
+		return adbPlan{}, fmt.Errorf("%s acts on the adb server of the device's node, which lends %s alone", req, serial)
 	case strings.HasPrefix(req, "host:"):
 		cmd := strings.TrimPrefix(req, "host:")
-		for _, s := range deviceServices {
-			prefix := strings.HasSuffix(s, ":") || strings.HasSuffix(s, "-")
-			if cmd == s || prefix && strings.HasPrefix(cmd, s) {
-				return onSerial(cmd), nil
-			}
-		}
 		if slices.Contains(serverQueries, cmd) {
 			return adbPlan{req: req}, nil
 		}
-		return adbPlan{}, fmt.Errorf("%s acts on the adb server of the device's node, which lends %s alone", req, serial)
+		filterLines, err := validateDeviceHostCmd(cmd)
+		if err != nil {
+			return adbPlan{}, fmt.Errorf("%s acts on the adb server of the device's node, which lends %s alone: %w", req, serial, err)
+		}
+		return onSerial(cmd, filterLines), nil
+	case strings.HasPrefix(req, "reverse:"):
+		if err := validateReverseRequest(req); err != nil {
+			return adbPlan{}, err
+		}
+		return adbPlan{req: req, selectFirst: true}, nil
 	}
 	return adbPlan{req: req, selectFirst: true}, nil
 }
