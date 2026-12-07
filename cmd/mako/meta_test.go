@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"flag"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -307,7 +308,28 @@ func TestMetaRunStreamingDryRunAndUntrusted(t *testing.T) {
 		gotReq *protocol.RunMetaPrompt
 	)
 	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
-		if env.Type() != protocol.TypeRunMetaPrompt {
+		switch env.Type() {
+		case protocol.TypeListSess:
+			_ = s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{
+				Sessions: []*protocol.SessionInfo{{Id: "sess-1", NodeId: "local-node"}},
+			})
+			return
+		case protocol.TypeListMetaPrompts:
+			_ = s.Send(protocol.TypeMetaPrompts, env.GetId(), &protocol.MetaPrompts{
+				Items: []*protocol.MetaPromptInfo{
+					{
+						Name:  "review",
+						Scope: "user",
+						Args: []*protocol.MetaPromptArg{
+							{Name: "base", Type: "string"},
+							{Name: "note", Type: "string"},
+						},
+					},
+				},
+			})
+			return
+		case protocol.TypeRunMetaPrompt:
+		default:
 			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
 			return
 		}
@@ -427,7 +449,7 @@ args:
 		t.Fatalf("ParseStatic: %v", err)
 	}
 
-	encoded := encodeMetaPromptArgs([]string{
+	encoded := encodeMetaPromptArgs(mp.Args, []string{
 		"Ada Lovelace",
 		`note=it's a "great" test`,
 		`files=["a.go", "b,c.go"]`,
@@ -447,13 +469,105 @@ args:
 	}
 
 	// Positional JSON array and empty string arg also round-trip cleanly.
-	encoded2 := encodeMetaPromptArgs([]string{"", `C:\src\app`, `["x.go", "y.go"]`})
+	encoded2 := encodeMetaPromptArgs(mp.Args, []string{"", `C:\src\app`, `["x.go", "y.go"]`})
 	bound2, err := mp.BindArgs(encoded2)
 	if err != nil {
 		t.Fatalf("BindArgs(%q): %v", encoded2, err)
 	}
 	if bound2["who"] != "" || bound2["note"] != `C:\src\app` || !reflect.DeepEqual(bound2["files"], []string{"x.go", "y.go"}) {
 		t.Fatalf("unexpected bound2: %#v", bound2)
+	}
+
+	// m4: JSON array literals on scalar args are shell-quoted so BindArgs keeps
+	// them intact as literal strings, while multi args keep unquoted JSON arrays.
+	encodedScalarJSON := encodeMetaPromptArgs(mp.Args, []string{
+		`["not", "a list"]`,
+		`note=["a b", "c d"]`,
+		`["real 1.go", "real 2.go"]`,
+	})
+	boundScalarJSON, err := mp.BindArgs(encodedScalarJSON)
+	if err != nil {
+		t.Fatalf("BindArgs(%q): %v", encodedScalarJSON, err)
+	}
+	if boundScalarJSON["who"] != `["not", "a list"]` {
+		t.Errorf("scalar positional JSON who = %q, want literal JSON string", boundScalarJSON["who"])
+	}
+	if boundScalarJSON["note"] != `["a b", "c d"]` {
+		t.Errorf("scalar named JSON note = %q, want literal JSON string", boundScalarJSON["note"])
+	}
+	if !reflect.DeepEqual(boundScalarJSON["files"], []string{"real 1.go", "real 2.go"}) {
+		t.Errorf("multi files = %#v, want [real 1.go real 2.go]", boundScalarJSON["files"])
+	}
+
+	// M1: rest: true scalar prompt (like built-in //meta) joins remaining words
+	// unquoted so surrounding quotes are never bound literally.
+	metaBuiltin := metaspec.BuiltinMetaPrompt(metaspec.MetaName)
+	if metaBuiltin == nil {
+		t.Fatal("missing built-in //meta")
+	}
+	encodedMeta := encodeMetaPromptArgs(metaBuiltin.Args, []string{"a prompt that reviews code"})
+	if encodedMeta != "a prompt that reviews code" {
+		t.Fatalf("encoded //meta rest arg = %q, want unquoted %q", encodedMeta, "a prompt that reviews code")
+	}
+	boundMeta, err := metaBuiltin.BindArgs(encodedMeta)
+	if err != nil {
+		t.Fatalf("BindArgs(%q): %v", encodedMeta, err)
+	}
+	if boundMeta["text"] != "a prompt that reviews code" {
+		t.Fatalf("text = %q, want %q", boundMeta["text"], "a prompt that reviews code")
+	}
+
+	// M1: rest: true after preceding named/positional args, with quotes & equals in rest.
+	restPrompt, err := metaspec.ParseStatic("note", []byte(`---
+args:
+  - name: mode
+    type: string
+  - name: tag
+    type: string
+  - name: body
+    type: text
+    rest: true
+---
+{{mode}} {{tag}} {{body}}
+`))
+	if err != nil {
+		t.Fatalf("ParseStatic restPrompt: %v", err)
+	}
+	encodedRest := encodeMetaPromptArgs(restPrompt.Args, []string{
+		"tag=high priority",
+		"fast",
+		`keep "quotes" and user's`,
+		"k=v",
+	})
+	boundRest, err := restPrompt.BindArgs(encodedRest)
+	if err != nil {
+		t.Fatalf("BindArgs(%q): %v", encodedRest, err)
+	}
+	if boundRest["mode"] != "fast" || boundRest["tag"] != "high priority" || boundRest["body"] != `keep "quotes" and user's k=v` {
+		t.Fatalf("unexpected boundRest = %#v (encoded=%q)", boundRest, encodedRest)
+	}
+
+	// M1: rest: true multi-value (files/list) preserves spaces, commas, and quotes.
+	restFilesPrompt, err := metaspec.ParseStatic("review", []byte(`---
+args:
+  - name: base
+    type: branch
+  - name: files
+    type: files
+    rest: true
+---
+{{base}} {{files}}
+`))
+	if err != nil {
+		t.Fatalf("ParseStatic restFilesPrompt: %v", err)
+	}
+	encodedFiles := encodeMetaPromptArgs(restFilesPrompt.Args, []string{"main", "src/a b.go", "src/c,d.go", "it's.go"})
+	boundFiles, err := restFilesPrompt.BindArgs(encodedFiles)
+	if err != nil {
+		t.Fatalf("BindArgs(%q): %v", encodedFiles, err)
+	}
+	if boundFiles["base"] != "main" || !reflect.DeepEqual(boundFiles["files"], []string{"src/a b.go", "src/c,d.go", "it's.go"}) {
+		t.Fatalf("unexpected boundFiles = %#v (encoded=%q)", boundFiles, encodedFiles)
 	}
 }
 
@@ -532,6 +646,10 @@ func TestMetaMigrateDeterministicAndWithAgent(t *testing.T) {
 			callNum := agentCalls
 			agentPrompts = append(agentPrompts, req.GetPrompt())
 			mu.Unlock()
+			if req.Yolo == nil || req.GetYolo() {
+				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "expected Yolo=false on migration one-shot"})
+				return
+			}
 			if req.GetAgent() != "claude" || req.GetProfile() != "fast" {
 				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected agent/profile"})
 				return
@@ -581,11 +699,24 @@ func TestMetaMigrateDeterministicAndWithAgent(t *testing.T) {
 		t.Fatalf("declined migration should not invoke agent or save: agent=%d writes=%d", agentCalls, len(writeCalls))
 	}
 
-	// 2. --dry-run with --with-agent retries validation with error feedback and does NOT write to disk.
+	// 2a. --dry-run with --with-agent WITHOUT --yes still prompts and skips when declined.
 	out.Reset()
 	errBuf.Reset()
-	if err := metaCmd(t.Context(), c, "", "", []string{"migrate", "--dry-run", "--with-agent", "claude:fast", "--json"}, strings.NewReader(""), &out, &errBuf); err != nil {
-		t.Fatalf("meta migrate --dry-run --with-agent: %v", err)
+	if err := metaCmd(t.Context(), c, "", "", []string{"migrate", "--dry-run", "--with-agent", "claude:fast"}, strings.NewReader("n\n"), &out, &errBuf); err != nil {
+		t.Fatalf("meta migrate --dry-run decline: %v", err)
+	}
+	if !strings.Contains(errBuf.String(), "dry-run") || !strings.Contains(errBuf.String(), "Skipped agent-assisted migration") {
+		t.Errorf("expected dry-run confirmation prompt and skip message, got:\n%s", errBuf.String())
+	}
+	if agentCalls != 0 || len(writeCalls) != 0 {
+		t.Fatalf("declined dry-run migration should not invoke agent or save: agent=%d writes=%d", agentCalls, len(writeCalls))
+	}
+
+	// 2b. --dry-run with --with-agent --yes retries validation with error feedback and does NOT write to disk.
+	out.Reset()
+	errBuf.Reset()
+	if err := metaCmd(t.Context(), c, "", "", []string{"migrate", "--dry-run", "--with-agent", "claude:fast", "--yes", "--json"}, strings.NewReader(""), &out, &errBuf); err != nil {
+		t.Fatalf("meta migrate --dry-run --with-agent --yes: %v", err)
 	}
 	var dryReport metaMigrateReport
 	if err := json.Unmarshal(out.Bytes(), &dryReport); err != nil {
@@ -717,5 +848,384 @@ func TestMetaEndToEndAgainstRealDaemon(t *testing.T) {
 	}
 	if !strings.Contains(errBuf.String(), "[meta] preparing greeting") {
 		t.Fatalf("stderr missing mako.status progress:\n%s", errBuf.String())
+	}
+}
+
+func TestMetaRunRoutesRemoteSessionToOwningNode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX allow command assertion")
+	}
+
+	var (
+		mu         sync.Mutex
+		gotListReq *protocol.ListMetaPrompts
+		gotRunReq  *protocol.RunMetaPrompt
+	)
+	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
+		switch env.Type() {
+		case protocol.TypeListSess:
+			_ = s.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{
+				Sessions: []*protocol.SessionInfo{
+					{Id: "sess-remote", NodeId: "peer-remote"},
+					{Id: "sess-old", NodeId: "peer-old"},
+				},
+			})
+		case protocol.TypeListNodes:
+			_ = s.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{
+				Nodes: []*protocol.Node{
+					metaTestNode(),
+					{Id: "peer-remote", Name: "remote-box", Revision: protocol.RevisionMetaPrompts},
+					{Id: "peer-old", Name: "old-box", Revision: protocol.RevisionMetaPrompts - 1},
+				},
+			})
+		case protocol.TypeListMetaPrompts:
+			req, _ := protocol.Body[*protocol.ListMetaPrompts](env)
+			mu.Lock()
+			gotListReq = req
+			mu.Unlock()
+			_ = s.Send(protocol.TypeMetaPrompts, env.GetId(), &protocol.MetaPrompts{
+				Items: []*protocol.MetaPromptInfo{
+					{
+						Name:  "meta",
+						Scope: "builtin",
+						Args:  []*protocol.MetaPromptArg{{Name: "text", Type: "text", Rest: true}},
+					},
+				},
+			})
+		case protocol.TypeRunMetaPrompt:
+			req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
+			mu.Lock()
+			gotRunReq = req
+			mu.Unlock()
+			if req.GetName() == "untrusted-proj" {
+				_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{
+					Done: true,
+					UntrustedFile: &protocol.TrustedFile{
+						Root:   "/srv/repo",
+						Path:   ".mako/meta-prompts/untrusted-proj.md",
+						Sha256: "feedbeef",
+					},
+				})
+				return
+			}
+			_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{
+				Done:   true,
+				Output: "ran:" + req.GetArgs(),
+				Mode:   "prompt",
+			})
+		default:
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
+		}
+	})
+
+	// 1. Remote session routes ListMetaPrompts and RunMetaPrompt to peer-remote
+	// without leaking local cwd, and encodes rest: true args unquoted.
+	var out, errBuf bytes.Buffer
+	if err := metaCmd(t.Context(), c, "", "", []string{"run", "meta", "a prompt that reviews code", "--session", "sess-remote"}, strings.NewReader(""), &out, &errBuf); err != nil {
+		t.Fatalf("meta run remote session: %v", err)
+	}
+	if strings.TrimSpace(out.String()) != "ran:a prompt that reviews code" {
+		t.Fatalf("stdout = %q, want %q", out.String(), "ran:a prompt that reviews code")
+	}
+	mu.Lock()
+	if gotListReq == nil || gotListReq.GetNodeId() != "peer-remote" || gotListReq.GetSessionId() != "sess-remote" || gotListReq.GetProjectDir() != "" {
+		mu.Unlock()
+		t.Fatalf("unexpected ListMetaPrompts req: %+v", gotListReq)
+	}
+	if gotRunReq == nil || gotRunReq.GetNodeId() != "peer-remote" || gotRunReq.GetSessionId() != "sess-remote" || gotRunReq.GetProjectDir() != "" || gotRunReq.GetArgs() != "a prompt that reviews code" {
+		mu.Unlock()
+		t.Fatalf("unexpected RunMetaPrompt req: %+v", gotRunReq)
+	}
+	mu.Unlock()
+
+	// 2. Untrusted remote project meta prompt prints AllowCommand with -node peer-remote.
+	out.Reset()
+	errBuf.Reset()
+	err := metaCmd(t.Context(), c, "", "", []string{"run", "untrusted-proj", "--session", "sess-remote"}, strings.NewReader(""), &out, &errBuf)
+	var exitErr *exitCodeError
+	if !errors.As(err, &exitErr) || exitErr.code != 1 {
+		t.Fatalf("untrusted remote err = %v, want exitCodeError(1)", err)
+	}
+	wantAllow := repotrust.AllowCommand("peer-remote", "/srv/repo/.mako/meta-prompts/untrusted-proj.md")
+	if !strings.Contains(errBuf.String(), wantAllow) {
+		t.Fatalf("stderr missing remote allow command %q:\n%s", wantAllow, errBuf.String())
+	}
+
+	// 3. Remote session on an outdated node is rejected by ensureRevisionSupport.
+	out.Reset()
+	errBuf.Reset()
+	if err := metaCmd(t.Context(), c, "", "", []string{"run", "meta", "--session", "sess-old"}, strings.NewReader(""), &out, &errBuf); err == nil || !strings.Contains(err.Error(), "protocol revision") {
+		t.Fatalf("old remote session err = %v, want revision gate error", err)
+	}
+}
+
+func TestMetaMigrateSkipsInvalidV2Names(t *testing.T) {
+	var (
+		mu          sync.Mutex
+		agentCalls  []string
+		saveCalls   []string
+		itemsToSend []*protocol.MigrationItemInfo
+	)
+	itemsToSend = []*protocol.MigrationItemInfo{
+		{
+			Kind:        "meta-prompt",
+			Name:        "리뷰",
+			Path:        "/home/.mako/templates/리뷰.md",
+			Status:      "needs_agent",
+			Original:    "Review {{target}}\n",
+			Diagnostics: []string{"invalid v2 name"},
+		},
+		{
+			Kind:        "meta-prompt",
+			Name:        "_draft",
+			Path:        "/home/.mako/templates/_draft.md",
+			Status:      "needs_agent",
+			Original:    "Draft\n",
+			Diagnostics: []string{"invalid v2 name"},
+		},
+		{
+			Kind:        "meta-prompt",
+			Name:        "valid-one",
+			Path:        "/home/.mako/templates/valid-one.md",
+			Status:      "needs_agent",
+			Original:    "```js run\nreturn 1;\n```\n",
+			Diagnostics: []string{"top-level return"},
+		},
+	}
+
+	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
+		switch env.Type() {
+		case protocol.TypeMigrateMetaPrompts:
+			mu.Lock()
+			items := itemsToSend
+			mu.Unlock()
+			_ = s.Send(protocol.TypeMetaPromptMigrationResult, env.GetId(), &protocol.MetaPromptMigrationResult{Items: items})
+		case protocol.TypeRunAgentPrompt:
+			req, _ := protocol.Body[*protocol.RunAgentPrompt](env)
+			mu.Lock()
+			agentCalls = append(agentCalls, req.GetPrompt())
+			mu.Unlock()
+			_ = s.Send(protocol.TypeAgentPromptResult, env.GetId(), &protocol.AgentPromptResult{
+				Output: "---\ndescription: Valid\n---\nOK\n",
+				Format: "text",
+			})
+		case protocol.TypeSaveMetaPrompt:
+			req, _ := protocol.Body[*protocol.SaveMetaPrompt](env)
+			mu.Lock()
+			saveCalls = append(saveCalls, req.GetName())
+			mu.Unlock()
+			_ = s.Send(protocol.TypeMetaPromptSaved, env.GetId(), &protocol.MetaPromptSaved{
+				Item: &protocol.MetaPromptInfo{Name: req.GetName(), Scope: req.GetScope(), Path: "/home/.mako/meta-prompts/" + req.GetName() + ".md"},
+			})
+		default:
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
+		}
+	})
+
+	// Mixed invalid + valid names: invalid names are skipped immediately (0 agent/save calls),
+	// valid name proceeds normally.
+	var out, errBuf bytes.Buffer
+	if err := metaCmd(t.Context(), c, "", "", []string{"migrate", "--with-agent", "claude", "--yes", "--json"}, strings.NewReader(""), &out, &errBuf); err != nil {
+		t.Fatalf("meta migrate invalid+valid: %v", err)
+	}
+	var report metaMigrateReport
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
+		t.Fatalf("unmarshal report: %v\n%s", err, out.String())
+	}
+	if len(report.AgentResults) != 3 {
+		t.Fatalf("expected 3 agent results, got %+v", report.AgentResults)
+	}
+	if report.AgentResults[0].Name != "리뷰" || report.AgentResults[0].Status != "skipped" || report.AgentResults[0].Attempts != 0 || !strings.Contains(report.AgentResults[0].Error, "rename") {
+		t.Fatalf("unexpected invalid result[0]: %+v", report.AgentResults[0])
+	}
+	if report.AgentResults[1].Name != "_draft" || report.AgentResults[1].Status != "skipped" || report.AgentResults[1].Attempts != 0 {
+		t.Fatalf("unexpected invalid result[1]: %+v", report.AgentResults[1])
+	}
+	if report.AgentResults[2].Name != "valid-one" || report.AgentResults[2].Status != "migrated" || report.AgentResults[2].Attempts != 1 {
+		t.Fatalf("unexpected valid result[2]: %+v", report.AgentResults[2])
+	}
+	mu.Lock()
+	if len(agentCalls) != 1 || !strings.Contains(agentCalls[0], "Name: valid-one") {
+		mu.Unlock()
+		t.Fatalf("expected agent invoked only for valid-one, got %d calls", len(agentCalls))
+	}
+	for _, name := range saveCalls {
+		if name != "valid-one" {
+			mu.Unlock()
+			t.Fatalf("unexpected SaveMetaPrompt for invalid name %q", name)
+		}
+	}
+	// Only invalid names: does not prompt or invoke agent at all.
+	itemsToSend = itemsToSend[:1]
+	agentCalls = nil
+	saveCalls = nil
+	mu.Unlock()
+
+	out.Reset()
+	errBuf.Reset()
+	if err := metaCmd(t.Context(), c, "", "", []string{"migrate", "--with-agent", "claude"}, strings.NewReader(""), &out, &errBuf); err != nil {
+		t.Fatalf("meta migrate only-invalid: %v", err)
+	}
+	if strings.Contains(errBuf.String(), "[y/N]") {
+		t.Errorf("should not prompt when all items have invalid names:\n%s", errBuf.String())
+	}
+	if !strings.Contains(out.String(), "skipped") || !strings.Contains(out.String(), "rename") {
+		t.Errorf("expected actionable rename guidance in output:\n%s", out.String())
+	}
+	if len(agentCalls) != 0 || len(saveCalls) != 0 {
+		t.Fatalf("expected 0 agent/save calls, got agent=%d save=%d", len(agentCalls), len(saveCalls))
+	}
+}
+
+func TestMetaCheckInvalidFilenameStemStillValidatesContent(t *testing.T) {
+	dir := t.TempDir()
+	validBodyFile := filepath.Join(dir, "My Draft.md")
+	badBodyFile := filepath.Join(dir, "_bad_draft.md")
+	if err := os.WriteFile(validBodyFile, []byte("---\ndescription: Good body\n---\nHello\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(badBodyFile, []byte("```js run\nreturn 1;\n```\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var (
+		mu        sync.Mutex
+		savedReqs []*protocol.SaveMetaPrompt
+	)
+	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
+		if env.Type() != protocol.TypeSaveMetaPrompt {
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
+			return
+		}
+		req, _ := protocol.Body[*protocol.SaveMetaPrompt](env)
+		mu.Lock()
+		savedReqs = append(savedReqs, req)
+		mu.Unlock()
+		if !metaspec.ValidName(req.GetName()) {
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "invalid name"})
+			return
+		}
+		if strings.Contains(string(req.GetContent()), "return 1;") {
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "top-level return is not allowed in js run"})
+			return
+		}
+		_ = s.Send(protocol.TypeMetaPromptSaved, env.GetId(), &protocol.MetaPromptSaved{
+			Item: &protocol.MetaPromptInfo{Name: req.GetName(), Scope: req.GetScope()},
+		})
+	})
+
+	var out, errBuf bytes.Buffer
+	err := metaCmd(t.Context(), c, "", "", []string{"check", validBodyFile, badBodyFile, "--json"}, strings.NewReader(""), &out, &errBuf)
+	var exitErr *exitCodeError
+	if !errors.As(err, &exitErr) || exitErr.code != 1 {
+		t.Fatalf("expected exitCodeError(1), got %v", err)
+	}
+	var report metaCheckReport
+	if jerr := json.Unmarshal(out.Bytes(), &report); jerr != nil {
+		t.Fatalf("unmarshal check JSON: %v\n%s", jerr, out.String())
+	}
+	if report.OK || len(report.Results) != 2 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if report.Results[0].OK || !strings.Contains(report.Results[0].Error, "not a valid //name") {
+		t.Errorf("validBodyFile result = %+v, want invalid filename stem error", report.Results[0])
+	}
+	if report.Results[1].OK || !strings.Contains(report.Results[1].Error, "not a valid //name") || !strings.Contains(report.Results[1].Error, "top-level return") {
+		t.Errorf("badBodyFile result = %+v, want BOTH invalid filename stem and JS syntax error", report.Results[1])
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(savedReqs) != 2 || savedReqs[0].GetName() != "check-file" || savedReqs[1].GetName() != "check-file" || !savedReqs[0].GetCheckOnly() || !savedReqs[1].GetCheckOnly() {
+		t.Fatalf("expected SaveMetaPrompt fallback name=check-file check_only=true, got %+v", savedReqs)
+	}
+}
+
+func TestParseInterleavedDashDashAndHelp(t *testing.T) {
+	// 1. parseInterleaved stops flag parsing at "--" without consuming flags after "--",
+	// and preserves "--" when it is the value of a preceding value flag.
+	t.Run("dash-dash after positional", func(t *testing.T) {
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		dryRun := fs.Bool("dry-run", false, "")
+		pos, err := parseInterleaved(fs, []string{"calc", "--", "-5", "-6", "--dry-run"})
+		if err != nil {
+			t.Fatalf("parseInterleaved: %v", err)
+		}
+		if *dryRun {
+			t.Fatal("dry-run after -- must not be parsed as a flag")
+		}
+		want := []string{"calc", "-5", "-6", "--dry-run"}
+		if !reflect.DeepEqual(pos, want) {
+			t.Fatalf("pos = %v, want %v", pos, want)
+		}
+	})
+
+	t.Run("flag value equals dash-dash then real terminator", func(t *testing.T) {
+		fs := flag.NewFlagSet("test", flag.ContinueOnError)
+		proj := fs.String("project", "", "")
+		asJSON := fs.Bool("json", false, "")
+		pos, err := parseInterleaved(fs, []string{"--project", "--", "foo", "--", "-bar", "--json"})
+		if err != nil {
+			t.Fatalf("parseInterleaved: %v", err)
+		}
+		if *proj != "--" || *asJSON {
+			t.Fatalf("proj=%q asJSON=%v", *proj, *asJSON)
+		}
+		want := []string{"foo", "-bar", "--json"}
+		if !reflect.DeepEqual(pos, want) {
+			t.Fatalf("pos = %v, want %v", pos, want)
+		}
+	})
+
+	// 2. End-to-end `meta run calc -- -5` passes "-5" as positional arg.
+	var gotArgs string
+	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
+		switch env.Type() {
+		case protocol.TypeListMetaPrompts:
+			_ = s.Send(protocol.TypeMetaPrompts, env.GetId(), &protocol.MetaPrompts{
+				Items: []*protocol.MetaPromptInfo{{Name: "calc", Scope: "user", Args: []*protocol.MetaPromptArg{{Name: "n", Type: "integer"}}}},
+			})
+		case protocol.TypeRunMetaPrompt:
+			req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
+			gotArgs = req.GetArgs()
+			_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{Done: true, Output: "ok"})
+		default:
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
+		}
+	})
+	var out, errBuf bytes.Buffer
+	if err := metaCmd(t.Context(), c, "", "", []string{"run", "calc", "--", "-5"}, strings.NewReader(""), &out, &errBuf); err != nil {
+		t.Fatalf("meta run calc -- -5: %v", err)
+	}
+	if gotArgs != "-5" {
+		t.Fatalf("gotArgs = %q, want %q", gotArgs, "-5")
+	}
+
+	// 3. -h and --help on every meta subcommand and plugins migrate exit 0 (nil error)
+	// and write usage without making any daemon RPCs.
+	noRPCClient := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
+		t.Errorf("unexpected RPC %s on --help", env.Type())
+		_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected"})
+	})
+	for _, sub := range []string{"list", "show", "check", "run", "migrate"} {
+		for _, helpFlag := range []string{"-h", "--help"} {
+			out.Reset()
+			errBuf.Reset()
+			if err := metaCmd(t.Context(), noRPCClient, "", "", []string{sub, helpFlag}, strings.NewReader(""), &out, &errBuf); err != nil {
+				t.Errorf("meta %s %s returned error: %v", sub, helpFlag, err)
+			}
+			if !strings.Contains(out.String(), "Usage: mako meta") {
+				t.Errorf("meta %s %s missing usage:\n%s", sub, helpFlag, out.String())
+			}
+		}
+	}
+	for _, helpFlag := range []string{"-h", "--help"} {
+		out.Reset()
+		errBuf.Reset()
+		if err := migratePluginsCmd(t.Context(), noRPCClient, "", []string{helpFlag}, &out, &errBuf); err != nil {
+			t.Errorf("plugins migrate %s returned error: %v", helpFlag, err)
+		}
+		if !strings.Contains(out.String(), "Usage: mako plugins migrate") {
+			t.Errorf("plugins migrate %s missing usage:\n%s", helpFlag, out.String())
+		}
 	}
 }

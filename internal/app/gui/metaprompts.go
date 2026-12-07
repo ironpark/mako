@@ -4,11 +4,9 @@ import (
 	"cmp"
 	"context"
 	"errors"
-	"fmt"
 	"image/color"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -604,6 +602,7 @@ type argToken struct {
 func scanArgTokens(argsText string) (completed []argToken, curRaw string, curStart int, hasCur bool) {
 	var quote byte
 	inTok := false
+	seenEq := false
 	tokStart := 0
 	for i := 0; i < len(argsText); i++ {
 		c := argsText[i]
@@ -612,6 +611,7 @@ func scanArgTokens(argsText string) (completed []argToken, curRaw string, curSta
 				continue
 			}
 			inTok = true
+			seenEq = false
 			tokStart = i
 		}
 		switch {
@@ -625,6 +625,17 @@ func scanArgTokens(argsText string) (completed []argToken, curRaw string, curSta
 			} else if c == '"' {
 				quote = 0
 			}
+		case c == '[' && (i == tokStart || (seenEq && argsText[i-1] == '=')):
+			if closeIdx := matchJSONBracket(argsText, i); closeIdx >= 0 && (closeIdx+1 == len(argsText) || argsText[closeIdx+1] == ' ' || argsText[closeIdx+1] == '\t' || argsText[closeIdx+1] == '\n') {
+				if closeIdx+1 == len(argsText) {
+					return completed, argsText[tokStart:], tokStart, true
+				}
+				raw := argsText[tokStart : closeIdx+1]
+				completed = append(completed, argToken{raw: raw, value: raw, start: tokStart})
+				inTok = false
+				seenEq = false
+				i = closeIdx + 1
+			}
 		case c == '\'' || c == '"':
 			quote = c
 		case c == '\\' && i+1 < len(argsText) && strings.IndexByte(" \t\n'\"$", argsText[i+1]) >= 0:
@@ -633,6 +644,11 @@ func scanArgTokens(argsText string) (completed []argToken, curRaw string, curSta
 			raw := argsText[tokStart:i]
 			completed = append(completed, argToken{raw: raw, value: unquoteArgWord(raw), start: tokStart})
 			inTok = false
+			seenEq = false
+		default:
+			if c == '=' && !seenEq {
+				seenEq = true
+			}
 		}
 	}
 	if inTok {
@@ -641,7 +657,55 @@ func scanArgTokens(argsText string) (completed []argToken, curRaw string, curSta
 	return completed, "", len(argsText), false
 }
 
+// matchJSONBracket finds the matching ']' for s[from] == '[', respecting JSON
+// string literals and nested brackets. Returns -1 if unbalanced.
+func matchJSONBracket(s string, from int) int {
+	depth := 0
+	inStr := false
+	for i := from; i < len(s); i++ {
+		c := s[i]
+		if inStr {
+			if c == '\\' {
+				i++
+			} else if c == '"' {
+				inStr = false
+			}
+			continue
+		}
+		switch c {
+		case '"':
+			inStr = true
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func isBracketArgToken(raw string) bool {
+	if strings.HasPrefix(raw, "[") {
+		return true
+	}
+	for i := 0; i < len(raw); i++ {
+		switch raw[i] {
+		case '\'', '"', '\\', ' ', '\t', '\n':
+			return false
+		case '=':
+			return i > 0 && i+1 < len(raw) && raw[i+1] == '['
+		}
+	}
+	return false
+}
+
 func unquoteArgWord(raw string) string {
+	if isBracketArgToken(raw) {
+		return raw
+	}
 	words, err := agentspec.SplitArgs(raw)
 	if err == nil && len(words) == 1 {
 		return words[0]
@@ -656,8 +720,12 @@ func unquoteArgWord(raw string) string {
 func analyzeMetaPromptCall(mp *spec.MetaPrompt, draft string, call spec.Call) callAnalysis {
 	out := callAnalysis{bound: map[string]string{}}
 	prefixLen := len(draft) - len(call.Args)
+	if prefixLen < 0 {
+		prefixLen = 0
+	}
 	completed, curRaw, curStart, _ := scanArgTokens(call.Args)
-	out.headPrefix = draft[:prefixLen+curStart]
+	headEnd := min(prefixLen+curStart, len(draft))
+	out.headPrefix = draft[:headEnd]
 
 	nextPos := 0
 	for _, tok := range completed {
@@ -755,18 +823,41 @@ func splitMultiArgToken(raw string) (prefix, curToken string) {
 	return raw[:splitAt], unquoteArgWord(raw[splitAt:])
 }
 
+// formatArgWord quotes val using POSIX shell quoting compatible with
+// agentspec.SplitArgs and spec.BindArgs so completed values round-trip cleanly.
 func formatArgWord(val string) string {
-	if val == "" || strings.ContainsAny(val, " \t\n\"'\\") {
-		return strconv.Quote(val)
+	if val == "" {
+		return "''"
 	}
-	return val
+	if !strings.ContainsAny(val, " \t\n\"'\\$") {
+		return val
+	}
+	return "'" + strings.ReplaceAll(val, "'", `'\''`) + "'"
 }
 
+// formatMultiArgItem quotes a single item inside a comma-separated files/list
+// argument so spec.ParseMultiValue and nextCallWord round-trip it cleanly.
 func formatMultiArgItem(val string) string {
-	if val == "" || strings.ContainsAny(val, " \t\n,\"'\\") {
-		return strconv.Quote(val)
+	if val == "" {
+		return "''"
 	}
-	return val
+	if strings.TrimSpace(val) == val && !strings.HasPrefix(val, "[") && !strings.ContainsAny(val, " \t\n\r,\"'\\") {
+		return val
+	}
+	if !strings.ContainsRune(val, '\'') {
+		return "'" + val + "'"
+	}
+	var b strings.Builder
+	b.Grow(len(val) + 2)
+	b.WriteByte('"')
+	for i := 0; i < len(val); i++ {
+		if val[i] == '\\' || val[i] == '"' {
+			b.WriteByte('\\')
+		}
+		b.WriteByte(val[i])
+	}
+	b.WriteByte('"')
+	return b.String()
 }
 
 func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPrompt, draft string, call spec.Call) []menuItem {
@@ -954,6 +1045,38 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 	return items
 }
 
+// beginRun cancels any prior in-flight context so an earlier run is never
+// orphaned, advances runGen, and returns a fresh context and generation.
+func (menu *metaPromptMenu) beginRun() (context.Context, uint64) {
+	if menu.runCancel != nil {
+		cancel := menu.runCancel
+		menu.runCancel = nil
+		cancel()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	menu.runGen++
+	menu.runCancel = cancel
+	menu.running.Set(true)
+	menu.statusText.Set("")
+	return ctx, menu.runGen
+}
+
+// finishRun releases the active run's cancel function and clears running state
+// when gen is still the active generation.
+func (menu *metaPromptMenu) finishRun(gen uint64) bool {
+	if menu.runGen != gen {
+		return false
+	}
+	if menu.runCancel != nil {
+		cancel := menu.runCancel
+		menu.runCancel = nil
+		cancel()
+	}
+	menu.running.Set(false)
+	menu.statusText.Set("")
+	return true
+}
+
 // cancelMetaPrompt cancels an in-flight RunMetaPrompt execution for state,
 // reporting whether a run was active and cancelled.
 func (m *model) cancelMetaPrompt(state *chatState) bool {
@@ -961,7 +1084,7 @@ func (m *model) cancelMetaPrompt(state *chatState) bool {
 		return false
 	}
 	menu := state.metaPrompts
-	if !ggui.Peek(menu.running) {
+	if !ggui.Peek(menu.running) && menu.runCancel == nil {
 		return false
 	}
 	menu.runGen++
@@ -1043,12 +1166,7 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 	// Cache hasn't loaded yet (or is stale): resolve via daemon ListMetaPrompts
 	// first so freshly created files or programmatic sendComposer calls work
 	// while unknown //names still pass through literally.
-	ctx, cancel := context.WithCancel(context.Background())
-	menu.runGen++
-	myGen := menu.runGen
-	menu.runCancel = cancel
-	menu.running.Set(true)
-	menu.statusText.Set("")
+	ctx, myGen := menu.beginRun()
 
 	nodeID, projectDir, cacheKey := m.metaPromptCacheKey(id, s)
 	post := m.post
@@ -1068,12 +1186,9 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 		c, err := m.link.client(ctx)
 		if err != nil {
 			dispatch(func() {
-				if menu.runGen != myGen {
+				if !menu.finishRun(myGen) {
 					return
 				}
-				menu.runCancel = nil
-				menu.running.Set(false)
-				menu.statusText.Set("")
 				send(draft)
 			})
 			return
@@ -1081,12 +1196,9 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 		res, err := c.ListMetaPrompts(ctx, listReq)
 		if err != nil {
 			dispatch(func() {
-				if menu.runGen != myGen {
+				if !menu.finishRun(myGen) {
 					return
 				}
-				menu.runCancel = nil
-				menu.running.Set(false)
-				menu.statusText.Set("")
 				if !errors.Is(err, context.Canceled) {
 					send(draft)
 				}
@@ -1098,12 +1210,9 @@ func (m *model) expandDraft(id string, state *chatState, draft string, send func
 			loaded[i] = metaPromptFromInfo(info)
 		}
 		dispatch(func() {
-			if menu.runGen != myGen {
+			if !menu.finishRun(myGen) {
 				return
 			}
-			menu.runCancel = nil
-			menu.running.Set(false)
-			menu.statusText.Set("")
 			menu.cacheKey = cacheKey
 			menu.loaded = true
 			menu.read = time.Now()
@@ -1154,12 +1263,7 @@ func (m *model) runMetaPromptOnDaemon(id string, state *chatState, draft string,
 		Builtins:   m.metaPromptBuiltins(id, state),
 	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-	menu.runGen++
-	myGen := menu.runGen
-	menu.runCancel = cancel
-	menu.running.Set(true)
-	menu.statusText.Set("")
+	ctx, myGen := menu.beginRun()
 
 	post := m.post
 	dispatch := func(fn func()) {
@@ -1198,12 +1302,9 @@ func (m *model) runMetaPromptOnDaemon(id string, state *chatState, draft string,
 			}
 		}
 		dispatch(func() {
-			if menu.runGen != myGen {
+			if !menu.finishRun(myGen) {
 				return // cancelled or superseded
 			}
-			menu.runCancel = nil
-			menu.running.Set(false)
-			menu.statusText.Set("")
 
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
@@ -1217,9 +1318,11 @@ func (m *model) runMetaPromptOnDaemon(id string, state *chatState, draft string,
 				if trustNode == "" && nodeID != "" && nodeID != conn.Self.GetId() {
 					trustNode = nodeID
 				}
-				m.askMetaPromptTrust(trustNode, call.Name, tf, func() {
+				if !m.askMetaPromptTrust(trustNode, call.Name, tf, func() {
 					m.runMetaPromptOnDaemon(id, state, draft, call, send)
-				})
+				}) {
+					fail(T("Finish the active repository trust request before running this meta prompt."))
+				}
 				return
 			}
 			m.completeMetaPromptRun(id, state, draft, call.Name, res.GetMode(), res.GetOutput(), res.GetSpawned(), send)
@@ -1239,8 +1342,8 @@ func (m *model) completeMetaPromptRun(id string, state *chatState, draft, name, 
 	}
 	if mode == string(spec.ModeWorkflow) {
 		// Workflow meta prompts orchestrate via mako.* without sending an empty
-		// chat user turn. Clear the composer draft and surface non-empty output
-		// as a toast notice.
+		// chat user turn. Clear the composer draft and surface completion
+		// feedback as a toast notice.
 		if m.composerDraft(id) == draft {
 			m.composerCleared(state)
 			m.setComposerDraft(id, "")
@@ -1249,12 +1352,31 @@ func (m *model) completeMetaPromptRun(id string, state *chatState, draft, name, 
 			m.toast(ui.Toast(Tf("//%s completed", name), trimmed))
 		} else if len(spawned) > 0 {
 			m.toast(ui.Toast(Tf("//%s completed", name), Tf("Started %d session(s).", len(spawned))))
+		} else {
+			m.toast(ui.Toast(Tf("//%s completed", name), T("Meta prompt workflow completed.")))
 		}
+		return
+	}
+	trimmed := strings.TrimSpace(out)
+	if trimmed == "" {
+		if len(spawned) > 0 {
+			if m.composerDraft(id) == draft {
+				m.composerCleared(state)
+				m.setComposerDraft(id, "")
+			}
+			m.toast(ui.Toast(Tf("//%s completed", name), Tf("Started %d session(s).", len(spawned))))
+			return
+		}
+		msg := T("Meta prompt produced empty output; nothing was sent.")
+		if state != nil && state.metaPrompts != nil {
+			state.metaPrompts.failed.Set(metaPromptFailure{draft, msg})
+		}
+		m.toast(ui.Toast(Tf("//%s produced no output", name), msg))
 		return
 	}
 	// Default prompt mode: head with [Mako meta prompt //name] unless the output
 	// begins with an agent slash command, which must remain first.
-	if !strings.HasPrefix(strings.TrimSpace(out), "/") {
+	if !strings.HasPrefix(trimmed, "/") {
 		out = metaPromptMark(name) + "\n" + out
 	}
 	send(out)
@@ -1263,12 +1385,14 @@ func (m *model) completeMetaPromptRun(id string, state *chatState, draft, name, 
 // askMetaPromptTrust opens the Repository Trust modal for an untrusted project
 // meta prompt, showing its path, SHA-256, and content preview with "Trust & Run"
 // (which calls RepoTrustAllow and automatically re-runs onTrusted) and "Cancel".
-func (m *model) askMetaPromptTrust(node, name string, tf *protocol.TrustedFile, onTrusted func()) {
+// It reports false (and surfaces a toast) if the dialog could not be opened.
+func (m *model) askMetaPromptTrust(node, name string, tf *protocol.TrustedFile, onTrusted func()) bool {
 	if tf == nil {
-		return
+		return false
 	}
 	if ggui.Peek(m.RepoTrust).Busy {
-		return
+		m.toast(ui.Toast(T("Trust dialog busy"), T("Finish the active repository trust request before running this meta prompt.")).Destructive())
+		return false
 	}
 	m.RepoTrust.Set(repoTrustAsk{
 		Owner:       m.focusedOwner(),
@@ -1281,6 +1405,7 @@ func (m *model) askMetaPromptTrust(node, name string, tf *protocol.TrustedFile, 
 		File:        tf,
 		OnTrusted:   onTrusted,
 	})
+	return true
 }
 
 // metaPromptBuiltins returns the built-in variables' values for session id.
@@ -1464,7 +1589,8 @@ func metaPromptArgPill(a *spec.Arg, boundVal string, isBound, isActive bool) ggu
 }
 
 // pickMigrationAgent chooses the best available non-shell agent on the local
-// node that supports the built-in //migrate meta prompt.
+// node that supports the built-in //migrate meta prompt. Returns "" when no
+// compatible agent is enabled.
 func (m *model) pickMigrationAgent() string {
 	targets := sessionAgentTargets(nodeTargets(ggui.Peek(m.Nodes), ggui.Peek(m.Conn).Self.GetId(), ggui.Peek(m.Agents)))
 	if len(targets) == 0 {
@@ -1488,26 +1614,34 @@ func (m *model) pickMigrationAgent() string {
 			return target
 		}
 	}
-	return targets[0]
-}
-
-// migrationCallDraft formats the //migrate invocation for a legacy asset.
-func migrationCallDraft(kind, target string) string {
-	if target == "" {
-		return fmt.Sprintf("//%s kind=%s", spec.MigrateName, formatArgWord(kind))
-	}
-	return fmt.Sprintf("//%s kind=%s target=%s", spec.MigrateName, formatArgWord(kind), formatArgWord(target))
+	return ""
 }
 
 // startMigrationWithAgent opens a new agent session on the local node, switches
-// to workspace Chat view, and executes //migrate kind=<kind> target=<target>.
+// to workspace Chat view, and executes the built-in //migrate source with
+// kind=<kind> target=<target>. Passing the built-in source directly bypasses
+// project-level .mako/meta-prompts/migrate.md overrides and repotrust prompts.
 func (m *model) startMigrationWithAgent(kind, target string) {
 	if m == nil {
 		return
 	}
 	agentTarget := m.pickMigrationAgent()
 	if agentTarget == "" {
-		m.toast(ui.Toast(T("No agent available"), T("Configure an agent in Settings ▸ Agents before running migration.")).Destructive())
+		targets := sessionAgentTargets(nodeTargets(ggui.Peek(m.Nodes), ggui.Peek(m.Conn).Self.GetId(), ggui.Peek(m.Agents)))
+		if len(targets) > 0 {
+			m.toast(ui.Toast(T("No compatible agent available"), T("Enable an agent supported by //migrate in Settings ▸ Agents before running migration.")).Destructive())
+		} else {
+			m.toast(ui.Toast(T("No agent available"), T("Configure an agent in Settings ▸ Agents before running migration.")).Destructive())
+		}
+		return
+	}
+	if m.link == nil || !m.link.isLinked() {
+		m.toast(ui.Toast(T("Could not start migration"), T("Daemon link is unavailable")).Destructive())
+		return
+	}
+	src := spec.BuiltinSource(spec.MigrateName)
+	if len(src) == 0 {
+		m.toast(ui.Toast(T("Could not start migration"), T("Built-in migration meta prompt is unavailable.")).Destructive())
 		return
 	}
 	project := strings.TrimSpace(ggui.Peek(m.Prefs).DefaultProject)
@@ -1516,28 +1650,14 @@ func (m *model) startMigrationWithAgent(kind, target string) {
 			project = dirs[0]
 		}
 	}
-	args := fmt.Sprintf("kind=%s", formatArgWord(kind))
+	args := "kind=" + formatArgWord(kind)
 	if target != "" {
 		args += " target=" + formatArgWord(target)
 	}
-	callDraft := migrationCallDraft(kind, target)
-	launch := func(prompt string) {
-		m.Page.Set("workspace")
-		m.startSession("", newSession{
-			NodeID:  ggui.Peek(m.Conn).Self.GetId(),
-			Agent:   agentTarget,
-			Project: project,
-			Prompt:  prompt,
-		})
-	}
-	if m.link == nil || !m.link.isLinked() {
-		launch(callDraft)
-		return
-	}
 	req := &protocol.RunMetaPrompt{
-		Name:       spec.MigrateName,
-		Args:       args,
-		ProjectDir: project,
+		Name:   spec.MigrateName,
+		Source: src,
+		Args:   args,
 	}
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.MetaPromptEvent, error) {
 		return c.RunMetaPrompt(ctx, req, nil)
@@ -1546,13 +1666,24 @@ func (m *model) startMigrationWithAgent(kind, target string) {
 			m.toast(ui.Toast(T("Could not start migration"), err.Error()).Destructive())
 			return
 		}
+		if ev.GetUntrustedFile() != nil {
+			m.toast(ui.Toast(T("Could not start migration"), T("Built-in migration meta prompt was unexpectedly blocked by repository trust.")).Destructive())
+			return
+		}
 		prompt := strings.TrimSpace(ev.GetOutput())
-		if prompt != "" && !strings.HasPrefix(prompt, "/") {
+		if prompt == "" {
+			m.toast(ui.Toast(T("Could not start migration"), T("Migration prompt expanded to empty output.")).Destructive())
+			return
+		}
+		if !strings.HasPrefix(prompt, "/") {
 			prompt = metaPromptMark(spec.MigrateName) + "\n" + prompt
 		}
-		if prompt == "" {
-			prompt = callDraft
-		}
-		launch(prompt)
+		m.Page.Set("workspace")
+		m.startSession("", newSession{
+			NodeID:  ggui.Peek(m.Conn).Self.GetId(),
+			Agent:   agentTarget,
+			Project: project,
+			Prompt:  prompt,
+		})
 	})
 }

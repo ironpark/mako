@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/ironpark/ggui"
@@ -12,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/transport"
 )
 
 func newDaemonBackedModel(t *testing.T) (*model, string) {
@@ -272,6 +274,181 @@ func TestMetaPromptSettingsDryRunPreviewAndTrace(t *testing.T) {
 			t.Fatalf("dry-run preview missing %q:\n%s", want, sem)
 		}
 	}
+}
+
+// Regression test for M4: saving a draft (Saving=true/false) or toggling
+// preview closed and open during debounce or an in-flight dry-run RPC must
+// never leave "Running dry-run preview…" stuck.
+func TestMetaPromptSettingsDryRunPreviewNeverStuckOnSaveOrToggle(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	sockDir, err := os.MkdirTemp("", "mk-dry")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "fake.sock")
+	ln, err := transport.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var (
+		mu       sync.Mutex
+		runCount int
+		runStart = make(chan int, 8)
+		release  = make(chan struct{}, 8)
+		hungUp   = make(chan int, 8)
+	)
+
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				s := transport.NewStream(conn)
+				defer s.Close()
+				for {
+					env, err := s.Recv()
+					if err != nil {
+						return
+					}
+					switch env.Type() {
+					case protocol.TypeHello:
+						_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+							Node: &protocol.Node{Id: "local", Name: "local", Revision: protocol.RevisionMetaPrompts},
+						})
+					case protocol.TypeListMetaPrompts:
+						_ = s.Send(protocol.TypeMetaPrompts, env.GetId(), &protocol.MetaPrompts{})
+					case protocol.TypeSaveMetaPrompt:
+						req, _ := protocol.Body[*protocol.SaveMetaPrompt](env)
+						_ = s.Send(protocol.TypeMetaPromptSaved, env.GetId(), &protocol.MetaPromptSaved{
+							Item: &protocol.MetaPromptInfo{Name: req.GetName(), Scope: req.GetScope()},
+						})
+					case protocol.TypeRunMetaPrompt:
+						mu.Lock()
+						runCount++
+						n := runCount
+						mu.Unlock()
+						runStart <- n
+
+						// Race release vs client cancellation hangup.
+						closed := make(chan struct{})
+						go func() {
+							_, _ = s.Recv()
+							close(closed)
+						}()
+						select {
+						case <-closed:
+							hungUp <- n
+							return
+						case <-release:
+							_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{
+								Done:   true,
+								Output: "dry-run-ok-" + string(rune('0'+n)),
+							})
+						}
+					}
+				}
+			}()
+		}
+	}()
+
+	cfg := config.Default()
+	cfg.NodeID = "local"
+	m := newModel(cfg, sock)
+	m.link.setEmbedded(sock)
+	m.link.setLinked(true)
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	t.Cleanup(func() { m.link.hangUp() })
+
+	pg := newMetaPromptPage(m)
+	if err := pg.add("scripted"); err != nil {
+		t.Fatal(err)
+	}
+	id := ggui.Peek(pg.open)
+	pg.update(id, func(d *metaPromptDraft) {
+		d.Body = "```js run\nconst x = 1;\n```\nVal: {{x}}\n"
+	})
+
+	open := ggui.State(true)
+	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Scroll(metaPromptPreviewCard(m, pg, id, open, mono))
+	}, ggui.Sz(800, 600))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	waitRun := func(want int, label string) {
+		t.Helper()
+		probeUntil(t, p, label, func() bool {
+			select {
+			case n := <-runStart:
+				if n != want {
+					t.Fatalf("%s: got dry-run #%d, want #%d", label, n, want)
+				}
+				return true
+			default:
+				return false
+			}
+		})
+	}
+
+	// 1. Trigger save() (mutates Saving=true/false in pg.drafts) during debounce.
+	if !strings.Contains(p.Semantics().String(), T("Running dry-run preview…")) {
+		t.Fatalf("expected initial loading indicator:\n%s", p.Semantics().String())
+	}
+	pg.save(id)
+	p.Frame()
+
+	// Debounce should still fire undisturbed and reach the server.
+	waitRun(1, "dry-run #1 fired after save() during debounce")
+
+	// Mutate unrelated draft metadata while RPC #1 is in flight.
+	pg.update(id, func(d *metaPromptDraft) { d.Saving = true })
+	p.Frame()
+	pg.update(id, func(d *metaPromptDraft) { d.Saving = false })
+	p.Frame()
+
+	release <- struct{}{}
+	probeUntil(t, p, "dry-run #1 completed after in-flight metadata mutations", func() bool {
+		sem := p.Semantics().String()
+		return strings.Contains(sem, "dry-run-ok-1") && !strings.Contains(sem, T("Running dry-run preview…"))
+	})
+
+	// 2. Edit body to start dry-run #2, then close and reopen preview while RPC #2 is in flight.
+	pg.update(id, func(d *metaPromptDraft) {
+		d.Body = "```js run\nconst x = 2;\n```\nVal: {{x}}\n"
+	})
+	p.Frame()
+	waitRun(2, "dry-run #2 started")
+
+	open.Set(false)
+	p.Frame()
+	probeUntil(t, p, "closing preview canceled in-flight dry-run #2", func() bool {
+		select {
+		case n := <-hungUp:
+			if n != 2 {
+				t.Fatalf("expected dry-run #2 to cancel, got #%d", n)
+			}
+			return true
+		default:
+			return false
+		}
+	})
+
+	// Reopen preview — must re-trigger dry-run #3 and complete, never stuck on loading.
+	open.Set(true)
+	p.Frame()
+	waitRun(3, "dry-run #3 started after reopen")
+	release <- struct{}{}
+	probeUntil(t, p, "dry-run #3 completed after close/reopen", func() bool {
+		sem := p.Semantics().String()
+		return strings.Contains(sem, "dry-run-ok-3") && !strings.Contains(sem, T("Running dry-run preview…"))
+	})
 }
 
 // Legacy v1 templates needing agent migration surface in Settings ▸ Meta Prompts

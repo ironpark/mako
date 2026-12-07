@@ -419,7 +419,7 @@ func run(args []string, daemonAddr string, autoStart bool, nodeID, project strin
 	case "meta":
 		return metaCmd(ctx, c, nodeID, project, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "plugins":
-		return plugins(ctx, c, args[1:])
+		return plugins(ctx, c, nodeID, args[1:])
 	case "projects":
 		return projectsCmd(ctx, c, cfg, nodeID, args[1:])
 	default:

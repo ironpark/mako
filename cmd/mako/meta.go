@@ -194,6 +194,15 @@ func writeIndentedJSON(out io.Writer, v any) error {
 	return err
 }
 
+func writeFlagUsage(out io.Writer, usageLine string, fs *flag.FlagSet) error {
+	if _, err := fmt.Fprintln(out, usageLine); err != nil {
+		return err
+	}
+	fs.SetOutput(out)
+	fs.PrintDefaults()
+	return nil
+}
+
 // --- meta list ---
 
 func metaListCmd(ctx context.Context, c *client.Client, nodeID, defaultProject string, args []string, stdout io.Writer) error {
@@ -205,6 +214,9 @@ func metaListCmd(ctx context.Context, c *client.Client, nodeID, defaultProject s
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako meta [list] [--project <dir>] [--all] [--json]", fs)
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -310,6 +322,9 @@ func metaShowCmd(ctx context.Context, c *client.Client, nodeID, defaultProject s
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako meta show <name> [--project <dir>] [--json]", fs)
+		}
 		return err
 	}
 	if len(pos) != 1 {
@@ -437,6 +452,9 @@ func metaCheckCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako meta check [<name-or-file>...] [--project <dir>] [--json]", fs)
+		}
 		return err
 	}
 	if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionMetaPrompts, "meta check"); err != nil {
@@ -540,11 +558,27 @@ func metaCheckCmd(ctx context.Context, c *client.Client, nodeID, defaultProject 
 				}
 				stem := strings.TrimSuffix(filepath.Base(target), filepath.Ext(target))
 				entry.Name = stem
-				if cerr := checkContentOnDaemon(string(metaspec.ScopeUser), stem, data); cerr != nil {
+				checkName := stem
+				var nameErr string
+				if !metaspec.ValidName(stem) {
+					checkName = "check-file"
+					nameErr = fmt.Sprintf("filename stem %q is not a valid //name (must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$)", stem)
+				}
+				cerr := checkContentOnDaemon(string(metaspec.ScopeUser), checkName, data)
+				switch {
+				case cerr != nil && nameErr != "":
+					entry.OK = false
+					entry.Error = nameErr + "; " + cerr.Error()
+					report.OK = false
+				case cerr != nil:
 					entry.OK = false
 					entry.Error = cerr.Error()
 					report.OK = false
-				} else {
+				case nameErr != "":
+					entry.OK = false
+					entry.Error = nameErr
+					report.OK = false
+				default:
 					entry.OK = true
 				}
 				report.Results = append(report.Results, entry)
@@ -688,29 +722,152 @@ func isJSONArrayLiteral(s string) bool {
 	return len(s) >= 2 && s[0] == '[' && s[len(s)-1] == ']' && json.Valid([]byte(s))
 }
 
-// encodeMetaPromptArgs joins CLI positional arguments into the call-argument
-// string expected by metaprompt/spec.BindArgs, preserving whitespace, quotes,
-// named key=value arguments, and JSON array literals.
-func encodeMetaPromptArgs(args []string) string {
+func protoArgsToSpec(args []*protocol.MetaPromptArg) []metaspec.Arg {
+	if len(args) == 0 {
+		return nil
+	}
+	out := make([]metaspec.Arg, len(args))
+	for i, a := range args {
+		typ := metaspec.Type(a.GetType())
+		if typ == "" {
+			if len(a.GetOptions()) > 0 {
+				typ = metaspec.Select
+			} else {
+				typ = metaspec.String
+			}
+		}
+		out[i] = metaspec.Arg{
+			Name:     a.GetName(),
+			Type:     typ,
+			Required: a.GetRequired(),
+			Options:  a.GetOptions(),
+			Rest:     a.GetRest(),
+		}
+	}
+	return out
+}
+
+func resolveMetaPromptArgDefs(ctx context.Context, c *client.Client, nodeID, sessionID, projectDir, name string) []metaspec.Arg {
+	if c != nil {
+		res, err := c.ListMetaPrompts(ctx, &protocol.ListMetaPrompts{
+			NodeId:     nodeID,
+			SessionId:  sessionID,
+			ProjectDir: projectDir,
+		})
+		if err == nil {
+			for _, it := range res.GetItems() {
+				if it.GetName() == name {
+					return protoArgsToSpec(it.GetArgs())
+				}
+			}
+		}
+	}
+	if b := metaspec.BuiltinMetaPrompt(name); b != nil {
+		return b.Args
+	}
+	return nil
+}
+
+func encodeMultiRestArgs(rem []string) string {
+	if len(rem) == 0 {
+		return ""
+	}
+	if len(rem) == 1 && isJSONArrayLiteral(rem[0]) {
+		return rem[0]
+	}
+	plain := true
+	for i, tok := range rem {
+		if tok == "" || strings.ContainsAny(tok, " \t\n\r,'\"\\") || (i == 0 && strings.HasPrefix(tok, "[")) {
+			plain = false
+			break
+		}
+	}
+	if plain {
+		return strings.Join(rem, " ")
+	}
+	b, _ := json.Marshal(rem)
+	return string(b)
+}
+
+// encodeMetaPromptArgs joins CLI positional/named arguments into the call
+// argument string expected by metaprompt/spec.BindArgs, honoring rest: true
+// arguments and scalar vs multi-value (files/list) JSON array tokens.
+func encodeMetaPromptArgs(argDefs []metaspec.Arg, args []string) string {
 	if len(args) == 0 {
 		return ""
 	}
-	parts := make([]string, len(args))
-	for i, tok := range args {
+	var restArg *metaspec.Arg
+	if n := len(argDefs); n > 0 && argDefs[n-1].Rest {
+		restArg = &argDefs[n-1]
+	}
+	argByName := func(name string) *metaspec.Arg {
+		for i := range argDefs {
+			if argDefs[i].Name == name {
+				return &argDefs[i]
+			}
+		}
+		return nil
+	}
+	bound := make(map[string]bool, len(argDefs))
+	next := 0
+	nextPositional := func() *metaspec.Arg {
+		for next < len(argDefs) {
+			if !bound[argDefs[next].Name] {
+				return &argDefs[next]
+			}
+			next++
+		}
+		return nil
+	}
+	waitingBeforeRest := func() bool {
+		if restArg == nil {
+			return false
+		}
+		for i := 0; i < len(argDefs)-1; i++ {
+			if !bound[argDefs[i].Name] {
+				return true
+			}
+		}
+		return false
+	}
+	encodeValue := func(target *metaspec.Arg, val string) string {
+		if target != nil && target.Type.IsMulti() && isJSONArrayLiteral(val) {
+			return val
+		}
+		return quoteMetaCallWord(val)
+	}
+
+	parts := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		if restArg != nil && !waitingBeforeRest() {
+			rem := args[i:]
+			if restArg.Type.IsMulti() {
+				parts = append(parts, encodeMultiRestArgs(rem))
+			} else {
+				parts = append(parts, strings.Join(rem, " "))
+			}
+			break
+		}
+		tok := args[i]
 		if eq := strings.IndexByte(tok, '='); eq > 0 && metaspec.IsName(tok[:eq]) {
 			name, val := tok[:eq], tok[eq+1:]
-			if isJSONArrayLiteral(val) {
-				parts[i] = name + "=" + val
+			if len(argDefs) > 0 {
+				if a := argByName(name); a != nil && !a.Rest {
+					parts = append(parts, name+"="+encodeValue(a, val))
+					bound[a.Name] = true
+					continue
+				}
 			} else {
-				parts[i] = name + "=" + quoteMetaCallWord(val)
+				parts = append(parts, name+"="+quoteMetaCallWord(val))
+				continue
 			}
-			continue
 		}
-		if isJSONArrayLiteral(tok) {
-			parts[i] = tok
-			continue
+		target := nextPositional()
+		parts = append(parts, encodeValue(target, tok))
+		if target != nil {
+			bound[target.Name] = true
+			next++
 		}
-		parts[i] = quoteMetaCallWord(tok)
 	}
 	return strings.Join(parts, " ")
 }
@@ -723,8 +880,11 @@ func metaRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject st
 	sessionID := fs.String("session", "", "session ID context")
 	asJSON := fs.Bool("json", false, "output JSON")
 
-	pos, err := parseFlagsBeforeDashDash(fs, args)
+	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako meta run <name> [args...] [--dry-run] [--project <dir>] [--session <id>] [--json]", fs)
+		}
 		return err
 	}
 	if len(pos) < 1 {
@@ -734,14 +894,26 @@ func metaRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject st
 	if name == "" {
 		return errors.New("meta run needs a meta prompt name")
 	}
-	callArgs := encodeMetaPromptArgs(pos[1:])
+	sid := strings.TrimSpace(*sessionID)
+	if sid != "" {
+		nodeID, err = sessionNode(ctx, c, nodeID, sid)
+		if err != nil {
+			return err
+		}
+	}
 
 	if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionMetaPrompts, "meta run"); err != nil {
 		return err
 	}
-	projectDir, err := resolveMetaProjectDir(c, nodeID, *project, defaultProject, *sessionID)
+	projectDir, err := resolveMetaProjectDir(c, nodeID, *project, defaultProject, sid)
 	if err != nil {
 		return err
+	}
+
+	var callArgs string
+	if len(pos) > 1 {
+		argDefs := resolveMetaPromptArgDefs(ctx, c, nodeID, sid, projectDir, name)
+		callArgs = encodeMetaPromptArgs(argDefs, pos[1:])
 	}
 
 	runCtx, stopSig := signal.NotifyContext(ctx, os.Interrupt)
@@ -749,7 +921,7 @@ func metaRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject st
 
 	ev, err := c.RunMetaPrompt(runCtx, &protocol.RunMetaPrompt{
 		NodeId:     nodeID,
-		SessionId:  strings.TrimSpace(*sessionID),
+		SessionId:  sid,
 		ProjectDir: projectDir,
 		Name:       name,
 		Args:       callArgs,
@@ -858,7 +1030,7 @@ func metaRunCmd(ctx context.Context, c *client.Client, nodeID, defaultProject st
 
 type metaAgentMigrationResult struct {
 	Name     string `json:"name"`
-	Status   string `json:"status"` // "migrated", "validated" (dry-run), "failed"
+	Status   string `json:"status"` // "migrated", "validated" (dry-run), "skipped", "failed"
 	Attempts int    `json:"attempts"`
 	Path     string `json:"path,omitempty"`
 	Error    string `json:"error,omitempty"`
@@ -882,6 +1054,9 @@ func metaMigrateCmd(ctx context.Context, c *client.Client, nodeID string, args [
 
 	pos, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return writeFlagUsage(stdout, "Usage: mako meta migrate [--dry-run] [--force] [--with-agent <agent[:profile]>] [--yes] [--json]", fs)
+		}
 		return err
 	}
 	if len(pos) > 0 {
@@ -920,27 +1095,45 @@ func metaMigrateCmd(ctx context.Context, c *client.Client, nodeID string, args [
 		if agentName == "" {
 			return fmt.Errorf("invalid --with-agent target %q", agentTarget)
 		}
-		proceed := *yes || *dryRun
-		if !proceed {
-			fmt.Fprintf(stderr, "Rewrite %d legacy meta prompt(s) using %s and save to user scope? [y/N] ", len(needsAgent), agentTarget)
-			var answer string
-			if stdin != nil {
-				line, _ := bufio.NewReader(stdin).ReadString('\n')
-				answer = strings.ToLower(strings.TrimSpace(line))
-			}
-			if answer == "y" || answer == "yes" {
-				proceed = true
-			} else {
-				fmt.Fprintln(stderr, "Skipped agent-assisted migration (pass --yes to run non-interactively).")
-			}
-		}
-		if proceed {
-			for _, it := range needsAgent {
-				ar := migrateMetaPromptWithAgent(ctx, c, nodeID, agentName, profile, it, *dryRun, stderr)
-				if ar.Status == "failed" {
-					anyAgentFailed = true
-				}
+		var validNeedsAgent []*protocol.MigrationItemInfo
+		for _, it := range needsAgent {
+			if !metaspec.ValidName(it.GetName()) {
+				ar := invalidNameAgentSkipResult(it)
+				fmt.Fprintf(stderr, "[meta] skipping %s: %s\n", protocol.PrintableLine(it.GetName()), protocol.PrintableLine(ar.Error))
 				report.AgentResults = append(report.AgentResults, ar)
+				continue
+			}
+			validNeedsAgent = append(validNeedsAgent, it)
+		}
+		if len(validNeedsAgent) > 0 {
+			proceed := *yes
+			if !proceed {
+				if *dryRun {
+					fmt.Fprintf(stderr, "Invoke %s to dry-run rewrite %d legacy meta prompt(s) (no files will be saved)? [y/N] ", agentTarget, len(validNeedsAgent))
+				} else {
+					fmt.Fprintf(stderr, "Invoke %s to rewrite %d legacy meta prompt(s) and save to user scope? [y/N] ", agentTarget, len(validNeedsAgent))
+				}
+				var answer string
+				if stdin != nil {
+					line, _ := bufio.NewReader(stdin).ReadString('\n')
+					answer = strings.ToLower(strings.TrimSpace(line))
+				}
+				if answer == "y" || answer == "yes" {
+					proceed = true
+				} else {
+					fmt.Fprintln(stderr, "Skipped agent-assisted migration (pass --yes to run non-interactively).")
+				}
+			}
+			if proceed {
+				runCtx, stopSig := signal.NotifyContext(ctx, os.Interrupt)
+				defer stopSig()
+				for _, it := range validNeedsAgent {
+					ar := migrateMetaPromptWithAgent(runCtx, c, nodeID, agentName, profile, it, *dryRun, stderr)
+					if ar.Status == "failed" {
+						anyAgentFailed = true
+					}
+					report.AgentResults = append(report.AgentResults, ar)
+				}
 			}
 		}
 	}
@@ -1013,13 +1206,30 @@ func metaMigrateCmd(ctx context.Context, c *client.Client, nodeID string, args [
 	return nil
 }
 
+func invalidNameAgentSkipResult(item *protocol.MigrationItemInfo) metaAgentMigrationResult {
+	detail := fmt.Sprintf("invalid v2 name %q: manually rename to a valid //name (matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$) before migrating", item.GetName())
+	if p := strings.TrimSpace(item.GetPath()); p != "" {
+		detail = fmt.Sprintf("invalid v2 name %q (%s): manually rename file to a valid //name (matching ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$) before migrating", item.GetName(), filepath.Base(p))
+	}
+	return metaAgentMigrationResult{
+		Name:     item.GetName(),
+		Status:   "skipped",
+		Attempts: 0,
+		Error:    detail,
+	}
+}
+
 func migrateMetaPromptWithAgent(ctx context.Context, c *client.Client, nodeID, agentName, profile string, item *protocol.MigrationItemInfo, dryRun bool, stderr io.Writer) metaAgentMigrationResult {
+	if !metaspec.ValidName(item.GetName()) {
+		return invalidNameAgentSkipResult(item)
+	}
 	res := metaAgentMigrationResult{
 		Name:   item.GetName(),
 		Status: "failed",
 	}
 	var lastCandidate string
 	var lastErr string
+	noYolo := false
 
 	for attempt := 1; attempt <= maxAgentMigrationRetries+1; attempt++ {
 		res.Attempts = attempt
@@ -1034,6 +1244,7 @@ func migrateMetaPromptWithAgent(ctx context.Context, c *client.Client, nodeID, a
 			NodeId:  nodeID,
 			Agent:   agentName,
 			Profile: profile,
+			Yolo:    &noYolo,
 			Prompt:  prompt,
 			Format:  "text",
 		})

@@ -1177,34 +1177,75 @@ func samplePreviewBuiltins(projectDir string) map[string]string {
 
 const dryRunPreviewDebounce = 300 * time.Millisecond
 
+type dryRunPreviewInput struct {
+	open       bool
+	name       string
+	projectDir string
+	source     string
+}
+
+func dryRunPreviewKey(projectDir string, source []byte) string {
+	return projectDir + "\x00" + string(source)
+}
+
 // metaPromptPreviewCard renders the live preview section in the Settings
 // editor: plain meta prompts render immediately in pure Go, while scripted or
 // dynamic meta prompts debounce a daemon RunMetaPrompt(dry_run: true) call and
 // render both the output and the MetaPromptTrace entries.
 func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.StateValue[bool], mono ggui.TextStyle) ggui.Widget {
 	dryState := ggui.State(dryRunPreviewState{}).WithEqual(deepEqual)
+	previewInput := ggui.Derived(func() dryRunPreviewInput {
+		if !open.Get() {
+			return dryRunPreviewInput{}
+		}
+		cur := pg.draft(id)
+		mp := cur.metaPrompt()
+		return dryRunPreviewInput{
+			open:       true,
+			name:       cmp.Or(mp.Name, "preview"),
+			projectDir: cmp.Or(cur.ProjectDir, pg.activeProjectDir()),
+			source:     string(spec.Format(mp)),
+		}
+	})
 	var (
 		debounceTimer *time.Timer
 		cancelRun     context.CancelFunc
 		runSeq        uint64
 	)
 
-	triggerDryRun := func(name, projectDir string, source []byte, argsLine string, builtins map[string]string, immediate bool) {
-		if m == nil || m.link == nil || !m.link.isLinked() {
-			dryState.Set(dryRunPreviewState{
-				key: string(source),
-				err: T("Connect to a daemon to run a dry-run preview of scripted meta prompts."),
-			})
-			return
-		}
-		key := string(source)
+	cancelPending := func() {
 		if debounceTimer != nil {
 			debounceTimer.Stop()
 			debounceTimer = nil
 		}
 		if cancelRun != nil {
-			cancelRun()
+			cancel := cancelRun
 			cancelRun = nil
+			cancel()
+		}
+		runSeq++
+		if st := ggui.Peek(dryState); st.loading {
+			dryState.Set(dryRunPreviewState{})
+		}
+	}
+
+	triggerDryRun := func(name, projectDir string, source []byte, argsLine string, builtins map[string]string, immediate bool) {
+		key := dryRunPreviewKey(projectDir, source)
+		if m == nil || m.link == nil || !m.link.isLinked() {
+			dryState.Set(dryRunPreviewState{
+				key: key,
+				err: T("Connect to a daemon to run a dry-run preview of scripted meta prompts."),
+			})
+			return
+		}
+		if debounceTimer != nil {
+			debounceTimer.Stop()
+			debounceTimer = nil
+		}
+		if cancelRun != nil {
+			cancel := cancelRun
+			cancelRun = nil
+			cancel()
 		}
 		runSeq++
 		seq := runSeq
@@ -1240,9 +1281,16 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 				if runSeq != seq {
 					return
 				}
-				cancelRun = nil
+				if cancelRun != nil {
+					c := cancelRun
+					cancelRun = nil
+					c()
+				}
 				if err != nil {
 					if errors.Is(err, context.Canceled) {
+						if st := ggui.Peek(dryState); st.loading && st.key == key {
+							dryState.Set(dryRunPreviewState{})
+						}
 						return
 					}
 					dryState.Set(dryRunPreviewState{key: key, err: err.Error()})
@@ -1273,6 +1321,7 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 		debounceTimer = time.AfterFunc(dryRunPreviewDebounce, func() {
 			post(func() {
 				if runSeq == seq {
+					debounceTimer = nil
 					execDry()
 				}
 			})
@@ -1280,30 +1329,22 @@ func metaPromptPreviewCard(m *model, pg *metaPromptPage, id int, open *ggui.Stat
 	}
 
 	ggui.Effect(func() ggui.Cleanup {
-		if !open.Get() {
+		in := previewInput.Get()
+		if !in.open {
 			return nil
 		}
-		cur := pg.draft(id)
-		mp := cur.metaPrompt()
-		data := spec.Format(mp)
-		parsed, err := spec.ParseStatic(cmp.Or(mp.Name, "preview"), data)
+		data := []byte(in.source)
+		parsed, err := spec.ParseStatic(in.name, data)
 		if err != nil || !parsed.HasScripts() {
 			return nil
 		}
 		_, argLine := samplePreviewArgs(parsed)
-		builtins := samplePreviewBuiltins(cmp.Or(cur.ProjectDir, pg.activeProjectDir()))
-		key := string(data)
-		if ggui.Peek(dryState).key != key {
-			triggerDryRun(mp.Name, cmp.Or(cur.ProjectDir, pg.activeProjectDir()), data, argLine, builtins, false)
+		builtins := samplePreviewBuiltins(in.projectDir)
+		key := dryRunPreviewKey(in.projectDir, data)
+		if st := ggui.Peek(dryState); st.key != key || st.loading {
+			triggerDryRun(in.name, in.projectDir, data, argLine, builtins, false)
 		}
-		return func() {
-			if debounceTimer != nil {
-				debounceTimer.Stop()
-			}
-			if cancelRun != nil {
-				cancelRun()
-			}
-		}
+		return cancelPending
 	})
 
 	toggle := ui.ButtonWith(

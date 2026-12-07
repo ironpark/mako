@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/ironpark/mako/internal/plugin/pack"
 	"github.com/ironpark/mako/internal/plugin/registry"
@@ -42,6 +43,9 @@ func publish(op string, args []string) error {
 		out := fs.String("o", "", "the package to write (default <id>-<version>.makoplugin here)")
 		in, err := parseInterleaved(fs, args)
 		if err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
 			return err
 		}
 		if len(in) != 1 || *keyFile == "" {
@@ -84,6 +88,9 @@ func publish(op string, args []string) error {
 		want := fs.String("key", "", "the publisher key it must be signed by")
 		in, err := parseInterleaved(fs, args)
 		if err != nil {
+			if errors.Is(err, flag.ErrHelp) {
+				return nil
+			}
 			return err
 		}
 		if len(in) != 1 {
@@ -125,6 +132,9 @@ func indexPackage(args []string) error {
 	registryName := fs.String("registry-name", "", "the registry's name, for a new index")
 	in, err := parseInterleaved(fs, args)
 	if err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
 		return err
 	}
 	if len(in) != 2 || *url == "" {
@@ -215,19 +225,36 @@ func describe(path string, data []byte, pkg *pack.Package) error {
 	return nil
 }
 
-// parseInterleaved parses flags given before, between or after the
-// arguments, and returns the arguments.
+// parseInterleaved parses flags given before, between, or after positional
+// arguments, stopping flag extraction at "--" so every argument after "--" is
+// returned verbatim as a positional argument.
 func parseInterleaved(fs *flag.FlagSet, args []string) ([]string, error) {
 	var rest []string
-	for {
-		if err := fs.Parse(args); err != nil {
+	for len(args) > 0 {
+		a := args[0]
+		if a == "--" {
+			return append(rest, args[1:]...), nil
+		}
+		if len(a) < 2 || a[0] != '-' {
+			rest = append(rest, a)
+			args = args[1:]
+			continue
+		}
+		// Parse one flag unit at a time so fs.Parse cannot silently swallow a
+		// following "--" terminator in the same batch.
+		take := 1
+		if !strings.ContainsRune(a, '=') {
+			name := strings.TrimPrefix(a[1:], "-")
+			if f := fs.Lookup(name); f != nil {
+				if bf, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !bf.IsBoolFlag() {
+					take = min(2, len(args))
+				}
+			}
+		}
+		if err := fs.Parse(args[:take]); err != nil {
 			return nil, err
 		}
-		args = fs.Args()
-		if len(args) == 0 {
-			return rest, nil
-		}
-		rest = append(rest, args[0])
-		args = args[1:]
+		args = args[take:]
 	}
+	return rest, nil
 }

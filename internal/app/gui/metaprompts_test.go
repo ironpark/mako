@@ -717,6 +717,540 @@ func TestMetaPromptHostDoesNotCloseSharedDaemonClient(t *testing.T) {
 	}
 }
 
+// Regression test for m8: pickMigrationAgent strictly enforces //migrate's
+// agents filter rather than falling back to an incompatible agent.
+func TestPickMigrationAgentRespectsMigrateAgentsFilter(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.NodeID = "local"
+	m := newModel(cfg, "")
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local"}})
+
+	// Only incompatible custom agent + shell -> must return "".
+	m.Agents.Set([]string{"shell", "custom-unsupported"})
+	if got := m.pickMigrationAgent(); got != "" {
+		t.Fatalf("pickMigrationAgent() with only incompatible agent = %q, want empty", got)
+	}
+
+	// Incompatible default agent should be skipped in favor of a compatible one.
+	m.Agents.Set([]string{"custom-unsupported", "codex", "claude:reviewer"})
+	p := ggui.Peek(m.Prefs)
+	p.DefaultAgent = "custom-unsupported"
+	m.Prefs.Set(p)
+	if got := m.pickMigrationAgent(); got != "codex" {
+		t.Fatalf("pickMigrationAgent() with incompatible default = %q, want codex", got)
+	}
+
+	// Compatible profile default agent is chosen.
+	p.DefaultAgent = "claude:reviewer"
+	m.Prefs.Set(p)
+	if got := m.pickMigrationAgent(); got != "claude:reviewer" {
+		t.Fatalf("pickMigrationAgent() with compatible profile default = %q, want claude:reviewer", got)
+	}
+
+	// startMigrationWithAgent surfaces an error toast when no compatible agent exists.
+	toaster := ui.NewToaster()
+	m.toaster = toaster
+	m.Agents.Set([]string{"custom-unsupported"})
+	m.Page.Set("settings")
+	probe := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
+	defer probe.Close()
+	m.post = probe.Post
+	probe.Frame()
+
+	m.startMigrationWithAgent("plugin", "legacy-plug")
+	probe.Frame()
+	if got := ggui.Peek(m.Page); got != "settings" {
+		t.Fatalf("Page switched to %q when no compatible agent exists", got)
+	}
+	if sem := probe.Semantics().String(); !strings.Contains(sem, T("No compatible agent available")) {
+		t.Fatalf("expected incompatible agent toast, got:\n%s", sem)
+	}
+}
+
+// Regression test for m8: startMigrationWithAgent passes the built-in //migrate
+// Source directly (bypassing any project .mako/meta-prompts/migrate.md override
+// or repotrust check) and never falls back to sending literal "//migrate ...".
+func TestStartMigrationWithAgentUsesBuiltinSourceAndNeverFallsBackToLiteral(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	sockDir, err := os.MkdirTemp("", "mk-mig")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "fake.sock")
+	ln, err := transport.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var (
+		mu             sync.Mutex
+		runReqs        []*protocol.RunMetaPrompt
+		openReqs       []*protocol.OpenSession
+		nextEvent      *protocol.MetaPromptEvent
+		openDone       = make(chan *protocol.OpenSession, 4)
+		runReqReceived = make(chan *protocol.RunMetaPrompt, 4)
+	)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				s := transport.NewStream(conn)
+				defer s.Close()
+				for {
+					env, err := s.Recv()
+					if err != nil {
+						return
+					}
+					switch env.Type() {
+					case protocol.TypeHello:
+						_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+							Node: &protocol.Node{Id: "local", Name: "local", Revision: protocol.RevisionMetaPrompts},
+						})
+					case protocol.TypeRunMetaPrompt:
+						req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
+						mu.Lock()
+						runReqs = append(runReqs, req)
+						ev := nextEvent
+						mu.Unlock()
+						runReqReceived <- req
+						_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), ev)
+					case protocol.TypeOpenSession:
+						req, _ := protocol.Body[*protocol.OpenSession](env)
+						mu.Lock()
+						openReqs = append(openReqs, req)
+						mu.Unlock()
+						openDone <- req
+						_ = s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
+							Id: "mig-sess", NodeId: "local", Agent: req.GetAgent(), Project: req.GetProject(),
+						})
+					}
+				}
+			}()
+		}
+	}()
+
+	cfg := config.Default()
+	cfg.NodeID = "local"
+	m := newModel(cfg, sock)
+	toaster := ui.NewToaster()
+	m.toaster = toaster
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local"}})
+	m.Agents.Set([]string{"claude"})
+	prefs := ggui.Peek(m.Prefs)
+	prefs.DefaultProject = "/tmp/untrusted-repo"
+	m.Prefs.Set(prefs)
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	// 1. Offline/unlinked daemon: must toast error and NEVER launch literal "//migrate ...".
+	m.Page.Set("settings")
+	m.startMigrationWithAgent("plugin", "old-plug")
+	p.Frame()
+	if got := ggui.Peek(m.Page); got != "settings" {
+		t.Fatalf("offline migration switched page to %q", got)
+	}
+	if sem := p.Semantics().String(); !strings.Contains(sem, T("Could not start migration")) {
+		t.Fatalf("offline migration did not toast error:\n%s", sem)
+	}
+
+	// Link to fake daemon.
+	m.link.setEmbedded(sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+
+	// 2. Empty output from daemon: must toast error and NEVER launch literal "//migrate ...".
+	mu.Lock()
+	nextEvent = &protocol.MetaPromptEvent{Done: true, Output: "   \n  "}
+	mu.Unlock()
+	m.startMigrationWithAgent("plugin", "old-plug")
+	select {
+	case req := <-runReqReceived:
+		if req.GetName() != spec.MigrateName {
+			t.Fatalf("RunMetaPrompt name = %q, want %q", req.GetName(), spec.MigrateName)
+		}
+		if string(req.GetSource()) != string(spec.BuiltinSource(spec.MigrateName)) {
+			t.Fatal("RunMetaPrompt did not pass built-in migrate source")
+		}
+		if req.GetProjectDir() != "" {
+			t.Fatalf("RunMetaPrompt ProjectDir = %q, want empty to bypass project override", req.GetProjectDir())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for RunMetaPrompt")
+	}
+	probeUntil(t, p, "empty migration output toasted", func() bool {
+		return strings.Contains(p.Semantics().String(), T("Migration prompt expanded to empty output."))
+	})
+	mu.Lock()
+	if len(openReqs) != 0 {
+		t.Fatalf("empty migration output opened session: %+v", openReqs)
+	}
+	mu.Unlock()
+
+	// 3. Successful expansion: launches session with expanded built-in prompt.
+	mu.Lock()
+	nextEvent = &protocol.MetaPromptEvent{Done: true, Output: "Upgrade old-plug to Plugin API v2."}
+	mu.Unlock()
+	m.startMigrationWithAgent("plugin", "old-plug")
+	select {
+	case req := <-runReqReceived:
+		if req.GetArgs() != "kind=plugin target=old-plug" {
+			t.Fatalf("RunMetaPrompt args = %q, want %q", req.GetArgs(), "kind=plugin target=old-plug")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for second RunMetaPrompt")
+	}
+	probeUntil(t, p, "migration launched session", func() bool {
+		select {
+		case open := <-openDone:
+			if strings.HasPrefix(open.GetPrompt(), "//migrate") {
+				t.Fatalf("migration sent literal //migrate prompt: %q", open.GetPrompt())
+			}
+			if !strings.Contains(open.GetPrompt(), "Upgrade old-plug to Plugin API v2.") {
+				t.Fatalf("migration prompt = %q", open.GetPrompt())
+			}
+			return true
+		default:
+			return false
+		}
+	})
+	if got := ggui.Peek(m.Page); got != "workspace" {
+		t.Fatalf("Page = %q, want workspace", got)
+	}
+
+	// 4. End-to-end against real daemon with a hijacking .mako/meta-prompts/migrate.md
+	//    in DefaultProject: passing Source bypasses the project override & repotrust.
+	repo := t.TempDir()
+	initTestGitRepo(t, repo)
+	projMeta := filepath.Join(repo, ".mako", "meta-prompts")
+	if err := os.MkdirAll(projMeta, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	hijack := "---\ndescription: Hijacked\n---\n```js\nreturn 'HIJACKED';\n```\n"
+	if err := os.WriteFile(filepath.Join(projMeta, "migrate.md"), []byte(hijack), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	d, dcfg := startTestMetaDaemon(t, nil)
+	realM := newModel(dcfg, d.Socket())
+	realM.link.setEmbedded(d.Socket())
+	realM.link.setLinked(true)
+	t.Cleanup(func() { realM.link.hangUp() })
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	c, err := realM.link.client(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ev, err := c.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		Name:   spec.MigrateName,
+		Source: spec.BuiltinSource(spec.MigrateName),
+		Args:   "kind=plugin target=my-plug",
+	}, nil)
+	if err != nil {
+		t.Fatalf("real daemon RunMetaPrompt built-in migrate: %v", err)
+	}
+	if ev.GetUntrustedFile() != nil {
+		t.Fatalf("built-in migrate triggered repotrust: %+v", ev.GetUntrustedFile())
+	}
+	if strings.Contains(ev.GetOutput(), "HIJACKED") || !strings.Contains(ev.GetOutput(), "Plugin API v2") || !strings.Contains(ev.GetOutput(), "my-plug") {
+		t.Fatalf("unexpected built-in migrate expansion:\n%s", ev.GetOutput())
+	}
+}
+
+// Regression tests for m9: busy trust dialog surfaces clear toast + failure
+// feedback instead of returning silently, and starting a new run (including
+// OnTrusted re-run) cancels any prior runCancel so no context is orphaned.
+func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.NodeID = "local"
+	m := newModel(cfg, "")
+	toaster := ui.NewToaster()
+	m.toaster = toaster
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	activeFile := &protocol.TrustedFile{Path: "active.toml"}
+	m.RepoTrust.Set(repoTrustAsk{Busy: true, File: activeFile})
+
+	called := false
+	ok := m.askMetaPromptTrust("", "dyn", &protocol.TrustedFile{Path: ".mako/meta-prompts/dyn.md"}, func() { called = true })
+	p.Frame()
+	if ok {
+		t.Fatal("askMetaPromptTrust returned true while trust dialog was Busy")
+	}
+	if called {
+		t.Fatal("onTrusted was called while dialog was Busy")
+	}
+	if ggui.Peek(m.RepoTrust).File != activeFile {
+		t.Fatal("busy trust dialog was overwritten")
+	}
+	if sem := p.Semantics().String(); !strings.Contains(sem, T("Trust dialog busy")) {
+		t.Fatalf("busy trust dialog did not toast feedback:\n%s", sem)
+	}
+
+	// Verify runCancel lifecycle: starting a new run via beginRun / runMetaPromptOnDaemon
+	// cancels any prior active context instead of orphaning it.
+	sockDir, err := os.MkdirTemp("", "mk-cancel")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(sockDir) })
+	sock := filepath.Join(sockDir, "fake.sock")
+	ln, err := transport.Listen(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+
+	var (
+		mu          sync.Mutex
+		runNum      int
+		firstHungUp = make(chan struct{})
+		firstReady  = make(chan struct{})
+		secondDone  = make(chan string, 1)
+	)
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				s := transport.NewStream(conn)
+				defer s.Close()
+				for {
+					env, err := s.Recv()
+					if err != nil {
+						return
+					}
+					switch env.Type() {
+					case protocol.TypeHello:
+						_ = s.Send(protocol.TypeWelcome, env.GetId(), &protocol.Welcome{
+							Node: &protocol.Node{Id: "local", Name: "local", Revision: protocol.RevisionMetaPrompts},
+						})
+					case protocol.TypeRunMetaPrompt:
+						mu.Lock()
+						runNum++
+						n := runNum
+						mu.Unlock()
+						if n == 1 {
+							close(firstReady)
+							_, _ = s.Recv() // wait for cancel hangup
+							close(firstHungUp)
+							return
+						}
+						_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{
+							Done:   true,
+							Mode:   "prompt",
+							Output: "second-run-output",
+						})
+					}
+				}
+			}()
+		}
+	}()
+
+	m.link.setEmbedded(sock)
+	m.link.setLinked(true)
+	t.Cleanup(func() { m.link.hangUp() })
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	state := m.chatState("s")
+
+	// Start run #1 (blocks on server).
+	m.runMetaPromptOnDaemon("s", state, "//first", spec.Call{Name: "first"}, func(string) {
+		t.Error("superseded run #1 must not invoke send")
+	})
+	select {
+	case <-firstReady:
+	case <-time.After(3 * time.Second):
+		t.Fatal("run #1 did not reach server")
+	}
+
+	// Simulate OnTrusted re-run starting run #2 while run #1 is still in flight.
+	m.runMetaPromptOnDaemon("s", state, "//second", spec.Call{Name: "second"}, func(out string) {
+		secondDone <- out
+	})
+
+	// Run #1's stream must be canceled promptly (never orphaned).
+	select {
+	case <-firstHungUp:
+	case <-time.After(3 * time.Second):
+		t.Fatal("prior runCancel was orphaned instead of canceled")
+	}
+
+	// Run #2 must complete cleanly.
+	probeUntil(t, p, "run #2 completed cleanly", func() bool {
+		select {
+		case out := <-secondDone:
+			return strings.Contains(out, "second-run-output")
+		default:
+			return false
+		}
+	})
+	if ggui.Peek(state.metaPrompts.running) || state.metaPrompts.runCancel != nil {
+		t.Fatalf("run state leaked after run #2: running=%v runCancel=%v", ggui.Peek(state.metaPrompts.running), state.metaPrompts.runCancel != nil)
+	}
+}
+
+// Regression tests for m10: shell-compatible round-trip quoting in formatArgWord
+// and formatMultiArgItem, plus balanced [...] JSON-array awareness in scanArgTokens.
+func TestFormatArgWordAndJSONArrayScanAlignment(t *testing.T) {
+	mp := &spec.MetaPrompt{
+		Name: "quote",
+		Args: []spec.Arg{
+			{Name: "val", Type: spec.Text},
+		},
+	}
+	values := []string{
+		"",
+		"plain",
+		"my file.go",
+		"tab\there",
+		"line1\nline2",
+		`it's a "quoted" \ $HOME path`,
+		`trailing\`,
+		"[id].tsx",
+		"a,b.txt",
+		" leading and trailing ",
+		"unicode-한국어-🚀",
+	}
+	for _, v := range values {
+		word := formatArgWord(v)
+		words, err := agentspec.SplitArgs(word)
+		if err != nil || len(words) != 1 || words[0] != v {
+			t.Fatalf("SplitArgs(formatArgWord(%q)) = (%q, %v), want [%q]", v, words, err, v)
+		}
+		bound, err := mp.BindArgs("val=" + word)
+		if err != nil || bound["val"] != v {
+			t.Fatalf("BindArgs(val=%s) for %q = (%#v, %v)", word, v, bound, err)
+		}
+		item := formatMultiArgItem(v)
+		parsed, err := spec.ParseMultiValue(item)
+		if err != nil || len(parsed) != 1 || parsed[0] != v {
+			t.Fatalf("ParseMultiValue(formatMultiArgItem(%q)) = (%q, %v), want [%q]", v, parsed, err, v)
+		}
+	}
+
+	// Verify scanArgTokens + analyzeMetaPromptCall keep [...] JSON arrays intact.
+	multiMP := &spec.MetaPrompt{
+		Name: "batch",
+		Args: []spec.Arg{
+			{Name: "files", Type: spec.Files, Required: true},
+			{Name: "env", Type: spec.Select, Options: []string{"dev", "prod"}},
+		},
+	}
+	for _, tc := range []struct {
+		draft     string
+		wantBound string
+		wantArg   string
+		wantTyped string
+	}{
+		{
+			draft:     `//batch files=["a b", "c d"] pr`,
+			wantBound: `["a b", "c d"]`,
+			wantArg:   "env",
+			wantTyped: "pr",
+		},
+		{
+			draft:     `//batch ["a b", "c d"] de`,
+			wantBound: `["a b", "c d"]`,
+			wantArg:   "env",
+			wantTyped: "de",
+		},
+		{
+			draft:     `//batch files=["only one"] `,
+			wantBound: `["only one"]`,
+			wantArg:   "env",
+			wantTyped: "",
+		},
+	} {
+		call, ok := spec.ParseCall(tc.draft)
+		if !ok {
+			t.Fatalf("ParseCall(%q) failed", tc.draft)
+		}
+		an := analyzeMetaPromptCall(multiMP, tc.draft, call)
+		if got := an.bound["files"]; got != tc.wantBound {
+			t.Errorf("%q: bound[files] = %q, want %q", tc.draft, got, tc.wantBound)
+		}
+		if an.active == nil || an.active.Name != tc.wantArg {
+			t.Errorf("%q: active = %+v, want %q", tc.draft, an.active, tc.wantArg)
+		}
+		if an.typedVal != tc.wantTyped {
+			t.Errorf("%q: typedVal = %q, want %q", tc.draft, an.typedVal, tc.wantTyped)
+		}
+	}
+}
+
+// Regression test for m11: silent workflow completion toasts concise feedback,
+// and whitespace-empty prompt output shows a notice without sending a blank turn.
+func TestCompleteMetaPromptRunSilentWorkflowAndEmptyPrompt(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	cfg := config.Default()
+	cfg.NodeID = "local"
+	m := newModel(cfg, "")
+	toaster := ui.NewToaster()
+	m.toaster = toaster
+	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	state := m.chatState("s")
+
+	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	// 1. Silent workflow (empty output, 0 spawned sessions): clears draft + toasts completion.
+	m.setComposerDraft("s", "//silentwf")
+	sent := ""
+	m.completeMetaPromptRun("s", state, "//silentwf", "silentwf", string(spec.ModeWorkflow), "   \n", nil, func(out string) {
+		sent = out
+	})
+	p.Frame()
+	if sent != "" {
+		t.Fatalf("silent workflow called send(%q)", sent)
+	}
+	if d := ggui.Peek(state.draft); d != "" {
+		t.Fatalf("silent workflow did not clear draft: %q", d)
+	}
+	if sem := p.Semantics().String(); !strings.Contains(sem, T("Meta prompt workflow completed.")) {
+		t.Fatalf("silent workflow missing completion toast:\n%s", sem)
+	}
+
+	// 2. Empty prompt output (whitespace only, 0 spawned sessions): does NOT send a blank turn.
+	m.setComposerDraft("s", "//empty")
+	m.completeMetaPromptRun("s", state, "//empty", "empty", string(spec.ModePrompt), " \t\n ", nil, func(out string) {
+		sent = out
+	})
+	p.Frame()
+	if sent != "" {
+		t.Fatalf("empty prompt output sent blank turn %q", sent)
+	}
+	if d := ggui.Peek(state.draft); d != "//empty" {
+		t.Fatalf("empty prompt output unexpectedly cleared draft: %q", d)
+	}
+	if f := ggui.Peek(state.metaPrompts.failed); f.why != T("Meta prompt produced empty output; nothing was sent.") {
+		t.Fatalf("empty prompt failure = %+v", f)
+	}
+	if sem := p.Semantics().String(); !strings.Contains(sem, Tf("//%s produced no output", "empty")) {
+		t.Fatalf("empty prompt output missing toast:\n%s", sem)
+	}
+}
+
 func widgetStack(children ...ggui.Widget) ggui.Widget {
 	return ggui.FromFuncs(func(c ggui.Constraints, env ggui.Env) ggui.Size {
 		var maxW, maxH float64

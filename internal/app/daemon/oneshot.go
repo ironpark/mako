@@ -49,9 +49,24 @@ func (b *limitedBuffer) Write(p []byte) (int, error) {
 }
 
 func (d *Daemon) handleRunAgentPrompt(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
-	return serve(d, ctx, stream, env, protocol.TypeAgentPromptResult, func(req *protocol.RunAgentPrompt) (*protocol.AgentPromptResult, error) {
-		return d.runAgentPrompt(ctx, req)
-	})
+	req, err := protocol.Body[*protocol.RunAgentPrompt](env)
+	if err != nil {
+		return err
+	}
+	reqCtx, stop := requestContext(ctx, stream, env)
+	defer stop()
+
+	var reply *protocol.AgentPromptResult
+	if d.local(req.GetNodeId()) {
+		reply, err = d.runAgentPrompt(reqCtx, req)
+	} else {
+		reply, err = forward[*protocol.AgentPromptResult](reqCtx, d, env.Type(), req)
+	}
+	stop()
+	if err != nil {
+		return err
+	}
+	return stream.Send(protocol.TypeAgentPromptResult, env.GetId(), reply)
 }
 
 type oneShotOptions struct {

@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	metaspec "github.com/ironpark/mako/internal/agent/metaprompt/spec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 	"google.golang.org/protobuf/encoding/protojson"
@@ -61,7 +62,7 @@ func TestPluginsInspect(t *testing.T) {
 		}
 	}
 	for _, bad := range [][]string{{"-json", "--json"}, {"--json", "demo"}, {"--unknown"}} {
-		if err := plugins(t.Context(), nil, bad); err == nil {
+		if err := plugins(t.Context(), nil, "", bad); err == nil {
 			t.Fatalf("accepted invalid list args %q", bad)
 		}
 	}
@@ -190,7 +191,7 @@ func TestPluginsMigrateListAndWithAgent(t *testing.T) {
 
 	// 1. Listing legacy plugins filters out meta-prompt items and prints diagnostics.
 	var out, errBuf bytes.Buffer
-	if err := migratePluginsCmd(t.Context(), c, nil, &out, &errBuf); err != nil {
+	if err := migratePluginsCmd(t.Context(), c, "", nil, &out, &errBuf); err != nil {
 		t.Fatalf("migratePluginsCmd list: %v", err)
 	}
 	text := out.String()
@@ -203,10 +204,11 @@ func TestPluginsMigrateListAndWithAgent(t *testing.T) {
 		t.Errorf("plugins migrate output unexpectedly included meta-prompt item:\n%s", text)
 	}
 
-	// 2. Targeted --with-agent launches session with expanded //migrate kind=plugin target=<id>.
+	// 2. Targeted --with-agent expands built-in //migrate via Source (no ProjectDir hijack)
+	// and launches session with expanded prompt.
 	out.Reset()
 	errBuf.Reset()
-	if err := migratePluginsCmd(t.Context(), c, []string{"old-clock", "--with-agent", "claude:fast", "--json"}, &out, &errBuf); err != nil {
+	if err := migratePluginsCmd(t.Context(), c, "", []string{"old-clock", "--with-agent", "claude:fast", "--json"}, &out, &errBuf); err != nil {
 		t.Fatalf("migratePluginsCmd --with-agent: %v", err)
 	}
 	var report pluginMigrateReportJSON
@@ -219,10 +221,12 @@ func TestPluginsMigrateListAndWithAgent(t *testing.T) {
 	if len(report.Sessions) != 1 || report.Sessions[0].Plugin != "old-clock" || report.Sessions[0].Agent != "claude:fast" || report.Sessions[0].Command != "//migrate kind=plugin target=old-clock" {
 		t.Fatalf("unexpected sessions: %+v", report.Sessions)
 	}
+	wantBuiltinSrc := metaspec.BuiltinSource(metaspec.MigrateName)
 	mu.Lock()
-	if len(runReqs) != 1 || runReqs[0].GetName() != "migrate" || runReqs[0].GetArgs() != "kind=plugin target=old-clock" || runReqs[0].GetProjectDir() != "/home/.mako/plugins/old-clock" {
+	if len(runReqs) != 1 || runReqs[0].GetName() != "migrate" || runReqs[0].GetArgs() != "kind=plugin target=old-clock" || runReqs[0].GetProjectDir() != "" || !bytes.Equal(runReqs[0].GetSource(), wantBuiltinSrc) {
 		mu.Unlock()
-		t.Fatalf("unexpected RunMetaPrompt req: %+v", runReqs)
+		t.Fatalf("unexpected RunMetaPrompt req: name=%q args=%q project_dir=%q has_builtin_src=%v",
+			runReqs[0].GetName(), runReqs[0].GetArgs(), runReqs[0].GetProjectDir(), bytes.Equal(runReqs[0].GetSource(), wantBuiltinSrc))
 	}
 	if len(openReqs) != 1 || openReqs[0].GetAgent() != "claude" || openReqs[0].GetProfile() != "fast" || openReqs[0].GetProject() != "/home/.mako/plugins/old-clock" || !strings.Contains(openReqs[0].GetPrompt(), "kind=plugin target=old-clock") {
 		mu.Unlock()
@@ -231,7 +235,7 @@ func TestPluginsMigrateListAndWithAgent(t *testing.T) {
 	mu.Unlock()
 
 	// 3. Unknown plugin ID returns an error.
-	if err := migratePluginsCmd(t.Context(), c, []string{"nonexistent"}, &out, &errBuf); err == nil || !strings.Contains(err.Error(), "not found") {
+	if err := migratePluginsCmd(t.Context(), c, "", []string{"nonexistent"}, &out, &errBuf); err == nil || !strings.Contains(err.Error(), "not found") {
 		t.Fatalf("expected not found error for unknown plugin, got %v", err)
 	}
 
@@ -241,7 +245,113 @@ func TestPluginsMigrateListAndWithAgent(t *testing.T) {
 		t.Errorf("unexpected RPC %s sent to old daemon", env.Type())
 		_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected"})
 	})
-	if err := migratePluginsCmd(t.Context(), oldClient, nil, &out, &errBuf); err == nil || !strings.Contains(err.Error(), "protocol revision") {
+	if err := migratePluginsCmd(t.Context(), oldClient, "", nil, &out, &errBuf); err == nil || !strings.Contains(err.Error(), "protocol revision") {
 		t.Fatalf("old daemon err = %v, want revision gate error", err)
 	}
+}
+
+func TestPluginsMigrateRemoteNodeEmptyPromptAndImmediateStreaming(t *testing.T) {
+	var (
+		mu             sync.Mutex
+		migNodeID      string
+		runNodeIDs     []string
+		openNodeIDs    []string
+		failSecondOpen bool
+		emptyOutput    bool
+	)
+	c := dialFakeDaemon(t, metaTestNode(), func(s *transport.Stream, env *protocol.Envelope) {
+		switch env.Type() {
+		case protocol.TypeListNodes:
+			_ = s.Send(protocol.TypeNodes, env.GetId(), &protocol.Nodes{
+				Nodes: []*protocol.Node{
+					metaTestNode(),
+					{Id: "peer-remote", Name: "remote-box", Revision: protocol.RevisionMetaPrompts},
+				},
+			})
+		case protocol.TypeMigrateMetaPrompts:
+			req, _ := protocol.Body[*protocol.MigrateMetaPrompts](env)
+			mu.Lock()
+			migNodeID = req.GetNodeId()
+			mu.Unlock()
+			_ = s.Send(protocol.TypeMetaPromptMigrationResult, env.GetId(), &protocol.MetaPromptMigrationResult{
+				Items: []*protocol.MigrationItemInfo{
+					{Kind: "plugin", Name: "plug-a", Path: "/remote/plugins/plug-a/plugin.toml", Status: "needs_agent"},
+					{Kind: "plugin", Name: "plug-b", Path: "/remote/plugins/plug-b/plugin.toml", Status: "needs_agent"},
+				},
+			})
+		case protocol.TypeRunMetaPrompt:
+			req, _ := protocol.Body[*protocol.RunMetaPrompt](env)
+			mu.Lock()
+			runNodeIDs = append(runNodeIDs, req.GetNodeId())
+			isEmpty := emptyOutput
+			mu.Unlock()
+			if len(req.GetSource()) == 0 || req.GetProjectDir() != "" {
+				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "expected builtin Source with empty ProjectDir"})
+				return
+			}
+			outText := "Migrate " + req.GetArgs()
+			if isEmpty {
+				outText = "   \n  "
+			}
+			_ = s.Send(protocol.TypeMetaPromptEvent, env.GetId(), &protocol.MetaPromptEvent{
+				Done:   true,
+				Output: outText,
+				Mode:   "prompt",
+			})
+		case protocol.TypeOpenSession:
+			req, _ := protocol.Body[*protocol.OpenSession](env)
+			mu.Lock()
+			openNodeIDs = append(openNodeIDs, req.GetNodeId())
+			shouldFail := failSecondOpen && req.GetName() == "migrate-plugin-plug-b"
+			mu.Unlock()
+			if shouldFail {
+				_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "agent quota exceeded"})
+				return
+			}
+			_ = s.Send(protocol.TypeSessionInfo, env.GetId(), &protocol.SessionInfo{
+				Id:      "sess-" + req.GetName(),
+				NodeId:  req.GetNodeId(),
+				Agent:   req.GetAgent(),
+				Profile: req.GetProfile(),
+				Project: req.GetProject(),
+			})
+		default:
+			_ = s.Send(protocol.TypeError, env.GetId(), &protocol.Error{Message: "unexpected " + string(env.Type())})
+		}
+	})
+
+	// 1. -node forwarding + immediate streaming output when plugin 2 fails:
+	// plugin 1's session ID and attach command are already printed to stdout before error returns.
+	failSecondOpen = true
+	var out, errBuf bytes.Buffer
+	err := migratePluginsCmd(t.Context(), c, "peer-remote", []string{"--with-agent", "claude"}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "plug-b") {
+		t.Fatalf("expected error on plug-b, got %v", err)
+	}
+	if !strings.Contains(out.String(), "Started migration session sess-migrate-plugin-plug-a") || !strings.Contains(out.String(), "mako attach sess-migrate-plugin-plug-a") {
+		t.Fatalf("plugin 1 session was lost on plugin 2 failure:\n%s", out.String())
+	}
+	mu.Lock()
+	if migNodeID != "peer-remote" || len(runNodeIDs) != 2 || runNodeIDs[0] != "peer-remote" || runNodeIDs[1] != "peer-remote" || len(openNodeIDs) != 2 || openNodeIDs[0] != "peer-remote" || openNodeIDs[1] != "peer-remote" {
+		mu.Unlock()
+		t.Fatalf("nodeID not forwarded everywhere: mig=%q run=%v open=%v", migNodeID, runNodeIDs, openNodeIDs)
+	}
+	// 2. Empty expanded prompt fails cleanly without opening any session.
+	failSecondOpen = false
+	emptyOutput = true
+	openNodeIDs = nil
+	mu.Unlock()
+
+	out.Reset()
+	errBuf.Reset()
+	err = migratePluginsCmd(t.Context(), c, "peer-remote", []string{"plug-a", "--with-agent", "claude"}, &out, &errBuf)
+	if err == nil || !strings.Contains(err.Error(), "empty expanded prompt") {
+		t.Fatalf("expected empty expanded prompt error, got %v", err)
+	}
+	mu.Lock()
+	if len(openNodeIDs) != 0 {
+		mu.Unlock()
+		t.Fatalf("must not open session on empty prompt, got %d opens", len(openNodeIDs))
+	}
+	mu.Unlock()
 }
