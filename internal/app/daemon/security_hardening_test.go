@@ -1339,6 +1339,64 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	}); err == nil {
 		t.Fatal("createTerminal with split argv [echo a b] unexpectedly matched grant for [echo 'a b']")
 	}
+
+	// 4. End-to-end RequestPermission(command+env without args) -> explicit user approval -> createTerminal
+	// must NOT double-encode env into grant cmd, and malformed env must NOT match a plain ActionAllow rule.
+	if err := policy.SaveRules(d.dir, []policy.Rule{{
+		ID:      "allow-echo-plain",
+		Name:    "allow plain echo",
+		Enabled: true,
+		Action:  policy.ActionAllow,
+		Tool:    "Bash",
+		Pattern: "echo hi",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	malformedCtx, malformedCancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer malformedCancel()
+	opts := []acpPermOption{{id: "allow-once", kind: "allow_once"}, {id: "reject-once", kind: "reject_once"}}
+	if sel, cancelled := b.resolvePermission(malformedCtx, "execute", "execute", "echo hi",
+		[]byte(`{"command":"echo hi","env":{"FOO":123}}`), nil, opts); !cancelled || sel != "" {
+		t.Fatalf("resolvePermission with malformed env auto-resolved under plain ActionAllow: sel=%q cancelled=%v", sel, cancelled)
+	}
+
+	if err := policy.SaveRules(d.dir, nil); err != nil {
+		t.Fatal(err)
+	}
+	permResCh := make(chan string, 1)
+	go func() {
+		sel, _ := b.resolvePermission(t.Context(), "execute", "execute", "echo handoff",
+			[]byte(`{"command":"echo handoff","env":{"FOO":"bar"}}`), nil, opts)
+		permResCh <- sel
+	}()
+	var permCard *protocol.Approval
+	waitForWithin(t, 5*time.Second, "RequestPermission env approval card", func() bool {
+		if a := s.Info().GetApproval(); a != nil && a.GetId() != "" {
+			permCard = a
+			return true
+		}
+		return false
+	})
+	if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
+		SessionId:  s.ID(),
+		ApprovalId: permCard.GetId(),
+		Decision:   protocol.DecisionAllow,
+	}, false); err != nil {
+		t.Fatalf("answerApproval allow: %v", err)
+	}
+	if sel := <-permResCh; sel != "allow-once" {
+		t.Fatalf("resolvePermission selected %q, want allow-once", sel)
+	}
+	crHandoff, err := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+		Command: "echo",
+		Args:    []string{"handoff"},
+		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "bar"}},
+	})
+	if err != nil {
+		t.Fatalf("createTerminal failed to consume grant minted by RequestPermission(command+env): %v", err)
+	}
+	_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crHandoff.TerminalID})
+	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crHandoff.TerminalID})
 }
 
 // ---------------------------------------------------------------------------

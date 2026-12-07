@@ -63,6 +63,7 @@ type acpCheckpointControls[Option, Command any] struct {
 
 type acpCheckpointSelections struct {
 	CurrentMode     string `json:"currentMode,omitempty"`
+	UserMode        string `json:"userMode,omitempty"`
 	LastUsageModel  string `json:"lastUsageModel,omitempty"`
 	LastUsageMode   string `json:"lastUsageMode,omitempty"`
 	LastUsageEffort string `json:"lastUsageEffort,omitempty"`
@@ -92,7 +93,7 @@ type acpCheckpointCommandInput struct {
 func (b *acpBridge) checkpointControlsLocked() acpCheckpointControls[acpCheckpointOption, acpCheckpointCommand] {
 	c := acpCheckpointControls[acpCheckpointOption, acpCheckpointCommand]{
 		acpCheckpointSelections: acpCheckpointSelections{
-			CurrentMode: b.currentMode, LastUsageModel: b.lastUsageModel, LastUsageEffort: b.lastUsageEffort, LastUsageMode: b.lastUsageMode,
+			CurrentMode: b.currentMode, UserMode: b.userMode, LastUsageModel: b.lastUsageModel, LastUsageEffort: b.lastUsageEffort, LastUsageMode: b.lastUsageMode,
 		},
 	}
 	if b.protoVersion == "v1" && b.legacyModes != nil {
@@ -285,6 +286,9 @@ func (b *acpBridge) restoreACPCheckpoint(p corewire.ACPCheckpointPayload) error 
 	b.legacyModes, b.currentMode = staged.legacyModes, staged.currentMode
 	if selections.CurrentMode != "" {
 		b.currentMode = selections.CurrentMode
+	}
+	if selections.UserMode != "" {
+		b.userMode = selections.UserMode
 	}
 	b.modeOpt, b.modelOpt, b.effortOpt = staged.modeOpt, staged.modelOpt, staged.effortOpt
 	b.supportsRes, b.supportsFork, b.supportsCls, b.supportsDel = staged.supportsRes, staged.supportsFork, staged.supportsCls, staged.supportsDel

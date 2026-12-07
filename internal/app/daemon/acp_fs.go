@@ -901,7 +901,7 @@ func (b *acpBridge) writeTextFile(ctx context.Context, params *acp1.WriteTextFil
 		PreservePerm:  true,
 		DenyProtected: b.box != nil,
 		DenyGit:       true,
-		TempPrefix:    "." + filepath.Base(rel) + "-acp-",
+		TempPrefix:    ".mako-acp-",
 	}); err != nil {
 		return nil, fmt.Errorf("acp fs: %w", err)
 	}

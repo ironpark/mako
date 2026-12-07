@@ -53,6 +53,7 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 			}
 			raw = append(bytes.Clone(raw[:len(raw)-1]), []byte(`,"x-vendor":{"arbitrary":true},"authMethods":[{"id":"device","name":"Device","type":"agent"}]}`)...)
 			retainACPInitRaw(b.agent, raw)
+			b.userMode = "plan"
 			b.lastUsageMode, b.lastUsageModel, b.lastUsageEffort = b.currentMode, b.modelOpt.current, b.effortOpt.current
 			b.seq, b.stepNum, b.curStep, b.curMsgID = 923, 9, "acp:9", "msg-83"
 			b.curText.WriteString("partial answer")
@@ -91,7 +92,7 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 				got.supportsCls != b.supportsCls || got.supportsDel != b.supportsDel {
 				t.Fatal("identity or capabilities changed")
 			}
-			if !reflect.DeepEqual(got.legacyModes, b.legacyModes) || got.currentMode != b.currentMode ||
+			if !reflect.DeepEqual(got.legacyModes, b.legacyModes) || got.currentMode != b.currentMode || got.userMode != b.userMode ||
 				!reflect.DeepEqual(got.modeOpt, b.modeOpt) || !reflect.DeepEqual(got.modelOpt, b.modelOpt) || !reflect.DeepEqual(got.effortOpt, b.effortOpt) ||
 				!reflect.DeepEqual(got.discoveredModels(), b.discoveredModels()) ||
 				!reflect.DeepEqual(got.availableCommands(), b.availableCommands()) {

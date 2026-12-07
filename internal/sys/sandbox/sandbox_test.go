@@ -728,7 +728,16 @@ func TestSandboxDeniesConfiguredLoopbackPorts(t *testing.T) {
 	defer allowedLn.Close()
 
 	deniedPort := deniedLn.Addr().(*net.TCPAddr).Port
-	spec.DenyLoopbackPorts = []int{deniedPort}
+	// Include 32+ denied loopback ports (matching the reserved ADB lease range
+	// 25038..25069 plus deniedPort) to prove Seatbelt compiles and enforces
+	// large loopback deny sets cleanly.
+	denyPorts := make([]int, 0, 34)
+	denyPorts = append(denyPorts, 5037)
+	for p := 25038; p <= 25069; p++ {
+		denyPorts = append(denyPorts, p)
+	}
+	denyPorts = append(denyPorts, deniedPort)
+	spec.DenyLoopbackPorts = denyPorts
 	prof, err := Profile(spec)
 	if err != nil {
 		t.Fatal(err)

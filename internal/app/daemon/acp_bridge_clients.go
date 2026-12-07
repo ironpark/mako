@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -46,9 +47,13 @@ func (b *acpBridge) resolvePermission(
 ) (selectedID string, cancelled bool) {
 	fields := agent.Fields(rawInput)
 	kind, canon := acp.NormalizeTool(acpKind, cmp.Or(title, toolName), fields, locations)
+	grantCanon := maps.Clone(canon)
+	invalidShellEnv := false
 	if kind == protocol.ToolShell {
 		if rawEnv, hasEnv := fields["env"]; hasEnv && rawEnv != nil {
-			if sortedEnv, ok := extractSortedEnvPairs(rawEnv); ok && len(sortedEnv) > 0 {
+			if sortedEnv, ok := extractSortedEnvPairs(rawEnv); !ok {
+				invalidShellEnv = true
+			} else if len(sortedEnv) > 0 {
 				if cmd, _ := canon["command"].(string); cmd != "" {
 					canon["command"] = formatEnvPrefixedCommand(cmd, sortedEnv)
 				}
@@ -96,7 +101,7 @@ func (b *acpBridge) resolvePermission(
 			}
 			return "", true
 		}
-		if dec.Action == policy.ActionAllow && !(isMutating && b.isReadOnlyMode()) {
+		if dec.Action == policy.ActionAllow && !invalidShellEnv && !(isMutating && b.isReadOnlyMode()) {
 			if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
 				return id, false
 			}
@@ -150,7 +155,7 @@ func (b *acpBridge) resolvePermission(
 		for _, opt := range options {
 			if opt.id == ans.Option {
 				if opt.kind == "allow_once" || opt.kind == "allow_always" {
-					b.recordPermGrantWithFields(kind, fields, canon)
+					b.recordPermGrantWithFields(kind, fields, grantCanon)
 				}
 				return opt.id, false
 			}
@@ -158,12 +163,12 @@ func (b *acpBridge) resolvePermission(
 	}
 	if ans.Decision == protocol.DecisionAllow {
 		if id := pickOptionByKind(options, "allow_once", "allow_always"); id != "" {
-			b.recordPermGrantWithFields(kind, fields, canon)
+			b.recordPermGrantWithFields(kind, fields, grantCanon)
 			return id, false
 		}
 		if len(options) > 0 {
 			if options[0].kind == "allow_once" || options[0].kind == "allow_always" {
-				b.recordPermGrantWithFields(kind, fields, canon)
+				b.recordPermGrantWithFields(kind, fields, grantCanon)
 			}
 			return options[0].id, false
 		}
