@@ -3,6 +3,7 @@ package gui
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
@@ -269,7 +270,17 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 	defer p.Close()
-	p.Frame()
+	// settle runs frames on the probe's own clock until the tab strip's
+	// animations have arrived: on the wall clock a slow run, as under the
+	// race detector, finds a close button where a closing tab's reflow then
+	// moves it from under the click.
+	settle := func() {
+		t.Helper()
+		if !p.Settle(2 * time.Second) {
+			t.Fatal("the window did not settle")
+		}
+	}
+	settle()
 
 	clickClose := func(tabLabel, closeLabel string, mods ggui.Mods) {
 		t.Helper()
@@ -278,13 +289,15 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 			t.Fatalf("no tab %q:\n%s", tabLabel, p.Semantics().String())
 		}
 		p.Move(f.Center())
+		settle()
 		x, ok := p.Find(closeLabel)
 		if !ok {
 			t.Fatalf("no close button %q", closeLabel)
 		}
 		p.Move(x.Center())
+		settle()
 		p.ClickWith(x.Center(), mods)
-		p.Frame()
+		settle()
 	}
 
 	// Normal click on a running session tab asks for confirmation.
@@ -296,19 +309,19 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 		t.Fatal("normal click closed s1 before confirmation")
 	}
 	m.Confirmation.Set(confirmation{})
-	p.Frame()
+	settle()
 
 	// Ctrl+click on the tab body (selecting it) followed by a normal click on
 	// its close button must still ask for confirmation.
 	first, _ := p.Find("first")
 	p.ClickWith(first.Center(), ggui.Mods{Ctrl: true})
-	p.Frame()
+	settle()
 	clickClose("first", Tf("Close %s", "first"), ggui.Mods{})
 	if ggui.Peek(m.Confirmation).Title == "" {
 		t.Fatal("normal close click after Ctrl+click on tab body skipped confirmation")
 	}
 	m.Confirmation.Set(confirmation{})
-	p.Frame()
+	settle()
 
 	// Ctrl+click on the session tab's close button closes it immediately
 	// without opening a confirmation dialog.
@@ -329,7 +342,7 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 		t.Fatal("normal click closed dirty doc tab before confirmation")
 	}
 	m.Confirmation.Set(confirmation{})
-	p.Frame()
+	settle()
 
 	// Ctrl+click on the dirty file tab's close button closes it immediately
 	// without opening a confirmation dialog.

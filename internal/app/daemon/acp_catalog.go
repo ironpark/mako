@@ -395,13 +395,15 @@ func (d *Daemon) listACPModelsLocal(
 
 		flight.models = cloneAgentModels(models)
 		flight.err = perr
-		close(flight.done)
-
+		// Retire the flight before releasing its waiters: a refresh that a
+		// waiter makes next must start a probe of its own, not join this
+		// finished one and get its result back unprobed.
 		d.acpCatalog.mu.Lock()
 		if d.acpCatalog.flights[flightKey] == flight {
 			delete(d.acpCatalog.flights, flightKey)
 		}
 		d.acpCatalog.mu.Unlock()
+		close(flight.done)
 	}()
 
 	select {

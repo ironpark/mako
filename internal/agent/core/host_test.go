@@ -245,22 +245,28 @@ func TestExecModeStderrRingAndUpdateMeta(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("UpdateMeta: %v", err)
 	}
-	time.Sleep(50 * time.Millisecond)
 
+	// The core writes the update on its own time: wait for it on disk.
 	metaPath, _ := corewire.MetadataPath(runDir, cfg.SessionID, cfg.RunID)
-	rawMeta, err := os.ReadFile(metaPath)
-	if err != nil {
-		t.Fatal(err)
+	var rawMeta []byte
+	var updated corewire.Metadata
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		if rawMeta, err = os.ReadFile(metaPath); err != nil {
+			t.Fatal(err)
+		}
+		updated = corewire.Metadata{}
+		if err := json.Unmarshal(rawMeta, &updated); err == nil && updated.Codex != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("Codex metadata not updated: %s", rawMeta)
+		}
 	}
 	if bytes.Contains(rawMeta, []byte("SECRET_VAL")) || bytes.Contains(rawMeta, []byte("do_not_write_to_disk")) {
 		t.Fatalf("sensitive Env leaked into metadata: %s", rawMeta)
 	}
-	var updated corewire.Metadata
-	if err := json.Unmarshal(rawMeta, &updated); err != nil {
-		t.Fatal(err)
-	}
-	if updated.Codex == nil || updated.Codex.Addr != "ws://127.0.0.1:4321" {
-		t.Fatalf("Codex metadata not updated: %+v", updated.Codex)
+	if updated.Codex.Addr != "ws://127.0.0.1:4321" {
+		t.Fatalf("Codex metadata = %+v, want addr ws://127.0.0.1:4321", updated.Codex)
 	}
 
 	if err := c1.Detach(); err != nil {
