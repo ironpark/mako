@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"slices"
@@ -14,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -305,10 +307,10 @@ func tag(ctx context.Context, r *protocol.GitRun) (string, error) {
 	if msg := strings.TrimSpace(r.GetMessage()); msg != "" {
 		return run(ctx, r.GetRoot(), []byte(msg+"\n"), "tag", "-a", "-F", "-", "--", name, c)
 	}
-	return run(ctx, r.GetRoot(), nil, "tag", "--", name, c)
+	return run(ctx, r.GetRoot(), nil, "tag", "--no-sign", "--", name, c)
 }
 
-// resume carries on with the operation under way, or abandons it.
+// resume continues or aborts the operation under way.
 func resume(ctx context.Context, root string, abort bool) (string, error) {
 	op := Operation(ctx, root)
 	switch {
@@ -316,17 +318,32 @@ func resume(ctx context.Context, root string, abort bool) (string, error) {
 		return "", errors.New("no merge, rebase, cherry-pick or revert is under way")
 	case abort:
 		return run(ctx, root, nil, op, "--abort")
-	case op == "merge":
-		// A merge goes on as a commit of what was resolved.
-		if _, err := gitOut(ctx, root, nil, "add", "-u"); err != nil {
-			return "", err
-		}
-		return run(ctx, root, nil, "commit", "--no-edit")
 	}
-	if _, err := gitOut(ctx, root, nil, "add", "-u"); err != nil {
+	top, err := worktreeTop(ctx, root)
+	if err != nil {
 		return "", err
 	}
-	return run(ctx, root, nil, op, "--continue")
+	unmerged, err := unmergedFiles(ctx, top)
+	if err != nil {
+		return "", err
+	}
+	if len(unmerged) > 0 {
+		unresolved, err := conflictedWithMarkers(ctx, top, unmerged)
+		if err != nil {
+			return "", err
+		}
+		if len(unresolved) > 0 {
+			return "", fmt.Errorf("resolve conflict markers in %s before continuing", strings.Join(unresolved, ", "))
+		}
+		if _, err := gitOut(ctx, top, nil, append([]string{"--literal-pathspecs", "add", "--"}, unmerged...)...); err != nil {
+			return "", err
+		}
+	}
+	if op == "merge" {
+		// Finish a merge with a commit of the staged changes.
+		return run(ctx, top, nil, "commit", "--no-edit")
+	}
+	return run(ctx, top, nil, op, "--continue")
 }
 
 // Operation is the merge, rebase, cherry-pick or revert under way in the
@@ -352,19 +369,113 @@ func Operation(ctx context.Context, root string) string {
 	return ""
 }
 
-// conflicted are the files the operation under way left unmerged.
+// conflicted returns the unmerged files from the active operation.
 func conflicted(ctx context.Context, root string) map[string]bool {
-	out, err := gitOut(ctx, root, nil, "diff", "--name-only", "--diff-filter=U", "-z")
+	list, err := unmergedFiles(ctx, root)
 	if err != nil {
 		return nil
 	}
-	files := map[string]bool{}
-	for p := range strings.SplitSeq(string(out), "\x00") {
-		if p != "" {
-			files[p] = true
-		}
+	files := make(map[string]bool, len(list))
+	for _, p := range list {
+		files[p] = true
 	}
 	return files
+}
+
+func unmergedFiles(ctx context.Context, root string) ([]string, error) {
+	out, err := gitOut(ctx, root, nil, "diff", "--name-only", "--diff-filter=U", "-z")
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for p := range strings.SplitSeq(string(out), "\x00") {
+		if p != "" {
+			files = append(files, p)
+		}
+	}
+	slices.Sort(files)
+	return slices.Compact(files), nil
+}
+
+// conflictedWithMarkers lists unmerged paths that still have conflict markers.
+func conflictedWithMarkers(ctx context.Context, top string, unmerged []string) ([]string, error) {
+	const (
+		markerSuffix = ": leftover conflict marker"
+		noWhitespace = "-blank-at-eol,-blank-at-eof,-space-before-tab,-indent-with-non-tab,-tab-in-indent,-cr-at-eol"
+	)
+	known := make(map[string]bool, len(unmerged))
+	var batch, newlinePaths []string
+	for _, p := range unmerged {
+		known[p] = true
+		if strings.ContainsAny(p, "\n\r") {
+			newlinePaths = append(newlinePaths, p)
+		} else {
+			batch = append(batch, p)
+		}
+	}
+	runCheck := func(paths []string) (string, error) {
+		args := append([]string{
+			"-c", "core.quotePath=false",
+			"-c", "core.whitespace=" + noWhitespace,
+			"--literal-pathspecs", "diff", "--check", "--",
+		}, paths...)
+		cmd := gitCommand(ctx, top, nil, args)
+		cmd.Env = append(cmd.Env, "LC_ALL=C", "LANG=C")
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := safeexec.Output(cmd)
+		if err == nil {
+			return "", nil
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return "", ctxErr
+		}
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 2 {
+			return string(out), nil
+		}
+		return "", gitErr(err, stderr.String()+"\n"+string(out))
+	}
+	var flagged []string
+	if len(batch) > 0 {
+		out, err := runCheck(batch)
+		if err != nil {
+			return nil, err
+		}
+		for line := range strings.SplitSeq(out, "\n") {
+			line = strings.TrimSuffix(line, "\r")
+			rest, ok := strings.CutSuffix(line, markerSuffix)
+			if !ok {
+				continue
+			}
+			if i := strings.LastIndexByte(rest, ':'); i > 0 && hasOnlyDigits(rest[i+1:]) && known[rest[:i]] {
+				flagged = append(flagged, rest[:i])
+			}
+		}
+	}
+	for _, p := range newlinePaths {
+		out, err := runCheck([]string{p})
+		if err != nil {
+			return nil, err
+		}
+		if strings.Contains(out, markerSuffix) {
+			flagged = append(flagged, p)
+		}
+	}
+	slices.Sort(flagged)
+	return slices.Compact(flagged), nil
+}
+
+func hasOnlyDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // stashes lists the work tree's stashes, the newest first.

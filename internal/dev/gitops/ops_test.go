@@ -357,3 +357,151 @@ func TestDiscardFilesRejectsNonDirectoryParent(t *testing.T) {
 		t.Fatalf("regularfile altered when batch rejected: %q, %v", b, err)
 	}
 }
+
+func TestContinueRejectsUnresolvedConflictMarkers(t *testing.T) {
+	root, git := cliRepo(t)
+	ctx := context.Background()
+	write(t, root, "a.txt", "base\n")
+	git("add", "a.txt")
+	git("commit", "-qm", "base")
+	base := strings.TrimSpace(git("rev-parse", "HEAD"))
+
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpBranch, Branch: "side", Commit: base}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "a.txt", "side\n")
+	git("commit", "-qam", "side")
+	git("switch", "-q", "main")
+	write(t, root, "a.txt", "main\n")
+	git("commit", "-qam", "main")
+
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpMergeBranch, Branch: "side"}); err == nil {
+		t.Fatal("expected merge conflict")
+	}
+
+	// Unresolved conflict markers must block continue and keep the file unmerged.
+	_, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpContinue})
+	if err == nil || !strings.Contains(err.Error(), "a.txt") {
+		t.Fatalf("continue with conflict markers err = %v, want error naming a.txt", err)
+	}
+	if got := Operation(ctx, root); got != "merge" {
+		t.Fatalf("operation = %q, want merge", got)
+	}
+	if !conflicted(ctx, root)["a.txt"] {
+		t.Fatal("a.txt was staged despite unresolved conflict markers")
+	}
+
+	// A leftover divider marker must also block continue.
+	write(t, root, "a.txt", "main\n=======\nside\n")
+	_, err = Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpContinue})
+	if err == nil || !strings.Contains(err.Error(), "a.txt") {
+		t.Fatalf("continue with leftover divider err = %v, want error naming a.txt", err)
+	}
+	if !conflicted(ctx, root)["a.txt"] {
+		t.Fatal("a.txt was staged despite leftover divider marker")
+	}
+
+	// Clean resolution with trailing spaces must pass diff check and complete the merge.
+	write(t, root, "a.txt", "both   \n")
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpContinue}); err != nil {
+		t.Fatalf("continue after resolution: %v", err)
+	}
+	if got := Operation(ctx, root); got != "" {
+		t.Fatalf("operation after continue = %q, want empty", got)
+	}
+	if got := git("show", "HEAD:a.txt"); got != "both   \n" {
+		t.Fatalf("HEAD:a.txt = %q, want %q", got, "both   \n")
+	}
+}
+
+func TestContinueStagesOnlyConflictedFiles(t *testing.T) {
+	root, git := cliRepo(t)
+	ctx := context.Background()
+	write(t, root, "a.txt", "base\n")
+	write(t, root, "sub/nested.txt", "nested-base\n")
+	write(t, root, "unrelated.txt", "clean\n")
+	git("add", ".")
+	git("commit", "-qm", "base")
+	base := strings.TrimSpace(git("rev-parse", "HEAD"))
+
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpBranch, Branch: "side", Commit: base}); err != nil {
+		t.Fatal(err)
+	}
+	write(t, root, "a.txt", "side\n")
+	write(t, root, "sub/nested.txt", "nested-side\n")
+	git("commit", "-qam", "side")
+	sideCommit := strings.TrimSpace(git("rev-parse", "HEAD"))
+
+	git("switch", "-q", "main")
+	write(t, root, "a.txt", "main\n")
+	write(t, root, "sub/nested.txt", "nested-main\n")
+	git("commit", "-qam", "main")
+
+	// 1. Merge conflict resolved on disk (unstaged) from a scoped subdirectory while unrelated.txt has unstaged edits.
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpMergeBranch, Branch: "side"}); err == nil {
+		t.Fatal("expected merge conflict")
+	}
+	write(t, root, "a.txt", "merged-a\n")
+	write(t, root, "sub/nested.txt", "merged-nested\n")
+	write(t, root, "unrelated.txt", "work in progress\n")
+
+	if _, err := Run(ctx, &protocol.GitRun{Root: filepath.Join(root, "sub"), Op: protocol.GitOpContinue}); err != nil {
+		t.Fatalf("continue from subdirectory: %v", err)
+	}
+	if got := git("show", "HEAD:a.txt"); got != "merged-a\n" {
+		t.Fatalf("HEAD:a.txt = %q, want merged-a", got)
+	}
+	if got := git("show", "HEAD:sub/nested.txt"); got != "merged-nested\n" {
+		t.Fatalf("HEAD:sub/nested.txt = %q, want merged-nested", got)
+	}
+	if got := git("show", "HEAD:unrelated.txt"); got != "clean\n" {
+		t.Fatalf("unrelated.txt was committed into merge: %q", got)
+	}
+	if b, err := os.ReadFile(filepath.Join(root, "unrelated.txt")); err != nil || string(b) != "work in progress\n" {
+		t.Fatalf("unrelated.txt on disk = %q, %v", b, err)
+	}
+
+	// 2. Cherry-pick conflict where user already staged resolution (len(conflicted) == 0) and unrelated.txt remains unstaged.
+	write(t, root, "a.txt", "after-merge\n")
+	git("add", "a.txt")
+	git("commit", "-qm", "advance a.txt")
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpCherryPick, Commit: sideCommit}); err == nil {
+		t.Fatal("expected cherry-pick conflict")
+	}
+	write(t, root, "a.txt", "picked-a\n")
+	write(t, root, "sub/nested.txt", "picked-nested\n")
+	git("add", "--", "a.txt", "sub/nested.txt")
+
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpContinue}); err != nil {
+		t.Fatalf("continue cherry-pick with pre-staged resolution: %v", err)
+	}
+	if got := git("show", "HEAD:unrelated.txt"); got != "clean\n" {
+		t.Fatalf("unrelated.txt was committed into cherry-pick: %q", got)
+	}
+	if st := strings.TrimSpace(git("status", "--porcelain")); st != "M unrelated.txt" {
+		t.Fatalf("status after cherry-pick continue = %q, want %q", st, "M unrelated.txt")
+	}
+}
+
+func TestLightweightTagIgnoresTagGPGSign(t *testing.T) {
+	root, git := cliRepo(t)
+	ctx := context.Background()
+	write(t, root, "a.txt", "one\n")
+	git("add", "a.txt")
+	git("commit", "-qm", "first")
+	head := strings.TrimSpace(git("rev-parse", "HEAD"))
+
+	git("config", "tag.gpgsign", "true")
+	git("config", "tag.forceSignAnnotated", "true")
+	git("config", "gpg.program", "/usr/bin/false")
+
+	if _, err := Run(ctx, &protocol.GitRun{Root: root, Op: protocol.GitOpTag, Tag: "v0.1.0", Commit: head}); err != nil {
+		t.Fatalf("lightweight tag failed with tag.gpgsign=true: %v", err)
+	}
+	if kind := strings.TrimSpace(git("cat-file", "-t", "refs/tags/v0.1.0")); kind != "commit" {
+		t.Fatalf("tag object type = %q, want commit", kind)
+	}
+	if target := strings.TrimSpace(git("rev-parse", "refs/tags/v0.1.0")); target != head {
+		t.Fatalf("tag target = %q, want %q", target, head)
+	}
+}

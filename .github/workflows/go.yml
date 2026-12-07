@@ -77,3 +77,46 @@ jobs:
           # unauthenticated GitHub API limit fails this step at random.
           github_token: ${{ github.token }}
       - run: buf lint
+
+  race:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            app/mobile/go.sum
+
+      - name: Test concurrent packages with race detector
+        env:
+          CGO_ENABLED: '1'
+        run: |
+          go test -race -short -count=1 \
+            ./pkg/... \
+            ./internal/wire/... \
+            ./internal/sys/... \
+            ./internal/mesh/... \
+            ./internal/agent/acp/... \
+            ./internal/agent/activity/... \
+            ./internal/agent/codex/... \
+            ./internal/agent/core/... \
+            ./internal/agent/decision/... \
+            ./internal/agent/lifecycle/... \
+            ./internal/agent/policy/... \
+            ./internal/agent/routines/... \
+            ./internal/agent/session/... \
+            ./internal/app/ahp/... \
+            ./internal/app/mobiled/... \
+            ./internal/dev/gitops/...
+
+      - name: Test mobile module with race detector
+        working-directory: app/mobile
+        env:
+          CGO_ENABLED: '1'
+          GOWORK: off
+        run: go test -race -short -count=1 ./...
