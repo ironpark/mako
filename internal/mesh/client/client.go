@@ -28,8 +28,10 @@ type Client struct {
 	ctx    context.Context // done once the client is closed
 	cancel context.CancelFunc
 
-	mu   sync.Mutex
-	node *protocol.Node
+	mu     sync.Mutex
+	node   *protocol.Node
+	closed bool
+	open   map[*transport.Stream]struct{}
 }
 
 // Dial reaches the daemon on the socket at path; empty path is the socket
@@ -89,6 +91,17 @@ func Unreachable(err error) bool {
 // Close hangs up every connection the client has open.
 func (c *Client) Close() error {
 	c.cancel()
+	c.mu.Lock()
+	c.closed = true
+	open := make([]*transport.Stream, 0, len(c.open))
+	for s := range c.open {
+		open = append(open, s)
+	}
+	clear(c.open)
+	c.mu.Unlock()
+	for _, s := range open {
+		_ = s.Hangup()
+	}
 	return nil
 }
 
@@ -158,11 +171,57 @@ func (c *Client) stream(ctx context.Context) (*transport.Stream, error) {
 			return nil, c.unreached(ctx, err)
 		}
 	}
+	s.ReadWriteCloser = &clientConn{
+		ReadWriteCloser: s.ReadWriteCloser,
+		drop: func() {
+			c.mu.Lock()
+			delete(c.open, s)
+			c.mu.Unlock()
+		},
+	}
 	c.mu.Lock()
 	c.node = node
+	if c.closed {
+		c.mu.Unlock()
+		_ = s.Hangup()
+		return nil, net.ErrClosed
+	}
+	if c.open == nil {
+		c.open = make(map[*transport.Stream]struct{})
+	}
+	c.open[s] = struct{}{}
 	c.mu.Unlock()
-	transport.CloseWith(s, c.ctx)
 	return s, nil
+}
+
+type clientConn struct {
+	io.ReadWriteCloser
+	dropOnce sync.Once
+	drop     func()
+}
+
+func (c *clientConn) untrack() { c.dropOnce.Do(c.drop) }
+
+func (c *clientConn) Close() error {
+	c.untrack()
+	return c.ReadWriteCloser.Close()
+}
+
+func (c *clientConn) unwrap() io.ReadWriteCloser { return c.ReadWriteCloser }
+func (c *clientConn) stopWatch()                 { c.untrack() }
+
+func (c *clientConn) SetWriteDeadline(t time.Time) error {
+	if r, ok := c.ReadWriteCloser.(interface{ SetWriteDeadline(time.Time) error }); ok {
+		return r.SetWriteDeadline(t)
+	}
+	return errors.ErrUnsupported
+}
+
+func (c *clientConn) SetReadDeadline(t time.Time) error {
+	if r, ok := c.ReadWriteCloser.(interface{ SetReadDeadline(time.Time) error }); ok {
+		return r.SetReadDeadline(t)
+	}
+	return errors.ErrUnsupported
 }
 
 // ShutdownDaemon requests a local daemon shutdown and returns the number of
