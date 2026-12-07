@@ -923,7 +923,7 @@ func TestACPV2FullLifecycle(t *testing.T) {
 	if b == nil || b.protoVersion != "v2" {
 		t.Fatalf("bridge = %v, want v2", b)
 	}
-	origACPID := b.acpSessionID
+	origACPID := b.acpSessionID.Load()
 	if origACPID == "" {
 		t.Fatal("empty ACP session ID")
 	}
@@ -997,7 +997,7 @@ func TestACPV2FullLifecycle(t *testing.T) {
 		t.Fatalf("rewindSession(fork_tip): %v", err)
 	}
 	forkedBridge := d.acpBridge(forkedInfo.GetId())
-	if forkedBridge == nil || !strings.Contains(forkedBridge.acpSessionID, "v2-fork-") {
+	if forkedBridge == nil || !strings.Contains(forkedBridge.acpSessionID.Load(), "v2-fork-") {
 		t.Fatalf("forked bridge = %+v", forkedBridge)
 	}
 	waitForChatReply(t, d, forkedInfo.GetId(), "Hello from ACP v2: build feature")
@@ -1016,8 +1016,8 @@ func TestACPV2FullLifecycle(t *testing.T) {
 		t.Fatalf("attachSession: %v", err)
 	}
 	resumedBridge := d.acpBridge(resumed.ID())
-	if resumedBridge == nil || resumedBridge.acpSessionID != origACPID {
-		t.Fatalf("resumed ACP session ID = %q, want %q", resumedBridge.acpSessionID, origACPID)
+	if resumedBridge == nil || resumedBridge.acpSessionID.Load() != origACPID {
+		t.Fatalf("resumed ACP session ID = %q, want %q", resumedBridge.acpSessionID.Load(), origACPID)
 	}
 }
 
@@ -1162,7 +1162,7 @@ exec cat
 	if info := resumed.Info(); !info.GetHeadless() || info.GetId() != s.ID() || info.GetConversationId() != conversation {
 		t.Fatalf("resume changed the launch mode or conversation: %v", info)
 	}
-	if reopened := d.acpBridge(s.ID()); reopened == nil || reopened.acpSessionID != bridge.acpSessionID {
+	if reopened := d.acpBridge(s.ID()); reopened == nil || reopened.acpSessionID.Load() != bridge.acpSessionID.Load() {
 		t.Fatal("resume did not retain the ACP session ID")
 	}
 	rewound, err := d.rewindSession(t.Context(), &protocol.RewindSession{SessionId: s.ID()})

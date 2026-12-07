@@ -187,7 +187,7 @@ func (b *acpBridge) captureACPCheckpoint(seq uint64) corewire.ACPCheckpointPaylo
 
 // The transport should use the checked form when sending the final checkpoint.
 func (b *acpBridge) buildACPCheckpoint(seq uint64) (corewire.ACPCheckpointPayload, error) {
-	p := corewire.ACPCheckpointPayload{Seq: seq, ProtocolVer: b.protoVersion, AgentSessID: b.acpSessionID}
+	p := corewire.ACPCheckpointPayload{Seq: seq, ProtocolVer: b.protoVersion, AgentSessID: b.acpSessionID.Load()}
 	if p.AgentSessID == "" {
 		return corewire.ACPCheckpointPayload{}, errors.New("ACP checkpoint missing agent session ID")
 	}
@@ -276,7 +276,8 @@ func (b *acpBridge) restoreACPCheckpoint(p corewire.ACPCheckpointPayload) error 
 		return fmt.Errorf("unknown ACP checkpoint protocol %q", p.ProtocolVer)
 	}
 	retainACPInitRaw(agent, p.InitRaw)
-	b.agent, b.protoVersion, b.acpSessionID = agent, p.ProtocolVer, p.AgentSessID
+	b.agent, b.protoVersion = agent, p.ProtocolVer
+	b.acpSessionID.Store(p.AgentSessID)
 	b.cfgMu.Lock()
 	defer b.cfgMu.Unlock()
 	b.stateMu.Lock()

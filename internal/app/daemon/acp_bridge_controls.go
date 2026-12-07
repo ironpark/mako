@@ -129,7 +129,7 @@ func (b *acpBridge) dispatchPromptStatus(ctx context.Context, text string, resol
 		defer stop()
 	}
 	if _, err := b.agent.V2.Prompt(promptCtx, &acp2.PromptRequest{
-		SessionID: acp2.SessionID(b.acpSessionID),
+		SessionID: acp2.SessionID(b.acpSessionID.Load()),
 		Prompt:    blocks,
 	}); err != nil {
 		b.handlePromptError(err)
@@ -376,7 +376,7 @@ drained:
 	defer cancel()
 	if b.agent != nil && b.agent.V2 != nil {
 		_ = b.agent.V2.CancelSession(cancelCtx, &acp2.CancelSessionNotification{
-			SessionID: acp2.SessionID(b.acpSessionID),
+			SessionID: acp2.SessionID(b.acpSessionID.Load()),
 		})
 	} else if tc != nil {
 		// Cancelling turnCtx triggers acp1.ClientSession's AfterFunc which sends
@@ -484,7 +484,7 @@ func (b *acpBridge) setMode(ctx context.Context, mode string) error {
 	}
 	if b.agent.V1 != nil && hasLegacy {
 		if _, err := b.agent.V1.SetSessionMode(ctx, &acp1.SetSessionModeRequest{
-			SessionID: acp1.SessionID(b.acpSessionID),
+			SessionID: acp1.SessionID(b.acpSessionID.Load()),
 			ModeID:    acp1.SessionModeID(mode),
 		}); err != nil {
 			return err
@@ -516,7 +516,7 @@ func (b *acpBridge) setConfigChoice(ctx context.Context, which, value string) er
 func (b *acpBridge) sendSetConfigOption(ctx context.Context, configID, value string) error {
 	if b.agent.V2 != nil {
 		req := acp2.NewSetSessionConfigOptionRequest(acp2.SetSessionConfigOptionRequestID{
-			SessionID: acp2.SessionID(b.acpSessionID),
+			SessionID: acp2.SessionID(b.acpSessionID.Load()),
 			ConfigID:  acp2.SessionConfigID(configID),
 			Value:     acp2.SessionConfigValueID(value),
 		})
@@ -530,7 +530,7 @@ func (b *acpBridge) sendSetConfigOption(ctx context.Context, configID, value str
 		return nil
 	}
 	req := acp1.NewSetSessionConfigOptionRequest(acp1.SetSessionConfigOptionRequestUntagged{
-		SessionID: acp1.SessionID(b.acpSessionID),
+		SessionID: acp1.SessionID(b.acpSessionID.Load()),
 		ConfigID:  acp1.SessionConfigID(configID),
 		Value:     acp1.SessionConfigValueID(value),
 	})

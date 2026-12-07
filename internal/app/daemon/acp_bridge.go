@@ -158,6 +158,34 @@ func (q acpQueuedPrompt) finish(status DeliveryStatus, err error) {
 	}
 }
 
+// acpSessionRef is the agent's ACP session a bridge drives. The bridge
+// sets it as it opens, resumes, restores or deletes the session, while the
+// connection's callbacks read it to tell the session's updates from
+// another's, so it is read and set atomically.
+type acpSessionRef struct{ id atomic.Pointer[string] }
+
+// Load is the session's ID, "" for none.
+func (r *acpSessionRef) Load() string {
+	if id := r.id.Load(); id != nil {
+		return *id
+	}
+	return ""
+}
+
+// Store makes id the session's.
+func (r *acpSessionRef) Store(id string) { r.id.Store(&id) }
+
+// ownsUpdate reports whether a session/update of ACP session id is the
+// bridge's: one of the session it drives, which during session/load and
+// session/resume is the one they replay, or of any while it drives none,
+// as before session/new answers. Another session's on the same connection,
+// as a subagent's or a fork's, is not, and would mix into the session's
+// conversation and transcript.
+func (b *acpBridge) ownsUpdate(id string) bool {
+	own := b.acpSessionID.Load()
+	return own == "" || own == id
+}
+
 // acpBridge owns a single Mako session's live ACP subprocess (v2 or v1),
 // translates ACP session updates into Mako's liveHub, Session status/controls,
 // and daemon-owned JSONL transcript, and enforces Mako policies & sandbox
@@ -179,7 +207,7 @@ type acpBridge struct {
 	protoVersion string // "v1" or "v2"
 	agent        *router.Agent
 	v1Sess       *acp1.ClientSession
-	acpSessionID string
+	acpSessionID acpSessionRef
 
 	logWriter atomic.Pointer[acp.Writer]
 	stderr    *acpStderrTail
@@ -428,7 +456,7 @@ func (d *Daemon) startACPBridge(
 	}
 
 	// Open Mako-owned JSONL transcript and publish atomically.
-	writer, err := acp.OpenWriter(transcriptPath, conversationID, b.acpSessionID, project, agentName, protoVer)
+	writer, err := acp.OpenWriter(transcriptPath, conversationID, b.acpSessionID.Load(), project, agentName, protoVer)
 	if err != nil {
 		_ = b.Close()
 		return nil, fmt.Errorf("acp transcript: %w", err)
@@ -436,7 +464,7 @@ func (d *Daemon) startACPBridge(
 	b.logWriter.Store(writer)
 
 	if b.transport != nil {
-		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID, protoVer
+		b.coreMeta.AgentSessionID, b.coreMeta.ProtocolVersion = b.acpSessionID.Load(), protoVer
 		if http, ok := b.transport.(*acpHTTPTransport); ok {
 			b.coreMeta.ConnectionID = http.ConnectionID()
 		}
@@ -779,6 +807,9 @@ func (b *acpBridge) openOrResumeV1(ctx context.Context, servers []agent.Server, 
 
 	if resumeID != "" {
 		if canResume || canLoad {
+			// The session's history is replayed before the reply.
+			prev := b.acpSessionID.Load()
+			b.acpSessionID.Store(resumeID)
 			b.replaying.Store(true)
 			var (
 				modes *acp1.SessionModeState
@@ -812,12 +843,12 @@ func (b *acpBridge) openOrResumeV1(ctx context.Context, servers []agent.Server, 
 			}
 			b.replaying.Store(false)
 			if err == nil {
-				b.acpSessionID = resumeID
 				b.v1Sess = b.agent.V1.Session(acp1.SessionID(resumeID))
 				b.applyV1Modes(modes)
 				b.applyV1ConfigOptions(opts)
 				return nil
 			}
+			b.acpSessionID.Store(prev)
 			if requireResume {
 				return fmt.Errorf("acp v1 resume session %q: %w", resumeID, err)
 			}
@@ -828,6 +859,8 @@ func (b *acpBridge) openOrResumeV1(ctx context.Context, servers []agent.Server, 
 		b.resumedFallback = true
 	}
 
+	// Whatever the new session says before session/new answers is its.
+	b.acpSessionID.Store("")
 	resp, err := b.agent.V1.NewSession(ctx, &acp1.NewSessionRequest{
 		Cwd:                   b.project,
 		AdditionalDirectories: addDirs,
@@ -836,7 +869,7 @@ func (b *acpBridge) openOrResumeV1(ctx context.Context, servers []agent.Server, 
 	if err != nil {
 		return fmt.Errorf("acp v1 session/new: %w", err)
 	}
-	b.acpSessionID = string(resp.SessionID)
+	b.acpSessionID.Store(string(resp.SessionID))
 	b.v1Sess = b.agent.V1.Session(resp.SessionID)
 	b.applyV1Modes(resp.Modes)
 	b.applyV1ConfigOptions(resp.ConfigOptions)
@@ -870,6 +903,9 @@ func (b *acpBridge) openOrResumeV2(ctx context.Context, servers []agent.Server, 
 	// grow indefinitely when updates are handled via acpV2Client.SessionUpdate.
 	if resumeID != "" {
 		if hasSession {
+			// The session's history is replayed before the reply.
+			prev := b.acpSessionID.Load()
+			b.acpSessionID.Store(resumeID)
 			b.replaying.Store(true)
 			resp, err := b.agent.V2.ResumeSession(ctx, &acp2.ResumeSessionRequest{
 				SessionID:             acp2.SessionID(resumeID),
@@ -879,13 +915,13 @@ func (b *acpBridge) openOrResumeV2(ctx context.Context, servers []agent.Server, 
 			})
 			b.replaying.Store(false)
 			if err == nil {
-				b.acpSessionID = resumeID
 				if resp != nil {
 					b.applyV2ConfigOptions(resp.ConfigOptions)
 					b.applyV2Commands(resp.AvailableCommands)
 				}
 				return nil
 			}
+			b.acpSessionID.Store(prev)
 			if requireResume {
 				return fmt.Errorf("acp v2 resume session %q: %w", resumeID, err)
 			}
@@ -896,6 +932,8 @@ func (b *acpBridge) openOrResumeV2(ctx context.Context, servers []agent.Server, 
 		b.resumedFallback = true
 	}
 
+	// Whatever the new session says before session/new answers is its.
+	b.acpSessionID.Store("")
 	resp, err := b.agent.V2.NewSession(ctx, &acp2.NewSessionRequest{
 		Cwd:                   acp2.AbsolutePath(b.project),
 		AdditionalDirectories: addDirs,
@@ -904,7 +942,7 @@ func (b *acpBridge) openOrResumeV2(ctx context.Context, servers []agent.Server, 
 	if err != nil {
 		return fmt.Errorf("acp v2 session/new: %w", err)
 	}
-	b.acpSessionID = string(resp.SessionID)
+	b.acpSessionID.Store(string(resp.SessionID))
 	b.applyV2ConfigOptions(resp.ConfigOptions)
 	b.applyV2Commands(resp.AvailableCommands)
 	return nil
@@ -1020,7 +1058,7 @@ func (b *acpBridge) attach(s *session.Session) {
 	b.stderr.SetCallback(func(p []byte) {
 		s.FeedVirtual(p)
 	})
-	s.FeedVirtual([]byte(fmt.Sprintf("\x1b[2m[ACP %s · %s · session %s]\x1b[0m\r\n", b.protoVersion, b.agentName, b.acpSessionID)))
+	s.FeedVirtual([]byte(fmt.Sprintf("\x1b[2m[ACP %s · %s · session %s]\x1b[0m\r\n", b.protoVersion, b.agentName, b.acpSessionID.Load())))
 	b.syncSessionControls()
 	if b.d != nil {
 		b.d.refreshSessionDynamicCaps(s)
@@ -1139,7 +1177,8 @@ func (b *acpBridge) killTrackedProcess() {
 // deleteEphemeralSession removes a temporary probe or one-shot ACP session from
 // the agent's persisted session store when session/delete is advertised.
 func (b *acpBridge) deleteEphemeralSession() {
-	if b.agent == nil || b.acpSessionID == "" {
+	id := b.acpSessionID.Load()
+	if b.agent == nil || id == "" {
 		return
 	}
 	b.cfgMu.RLock()
@@ -1152,14 +1191,14 @@ func (b *acpBridge) deleteEphemeralSession() {
 	defer cancel()
 	if b.agent.V2 != nil {
 		_, _ = b.agent.V2.DeleteSession(delCtx, &acp2.DeleteSessionRequest{
-			SessionID: acp2.SessionID(b.acpSessionID),
+			SessionID: acp2.SessionID(id),
 		})
-		b.acpSessionID = ""
+		b.acpSessionID.Store("")
 	} else if b.agent.V1 != nil {
 		_, _ = b.agent.V1.DeleteSession(delCtx, &acp1.DeleteSessionRequest{
-			SessionID: acp1.SessionID(b.acpSessionID),
+			SessionID: acp1.SessionID(id),
 		})
-		b.acpSessionID = ""
+		b.acpSessionID.Store("")
 	}
 }
 
@@ -1181,11 +1220,11 @@ func (b *acpBridge) Close() error {
 		b.cfgMu.RLock()
 		supportsCls := b.supportsCls
 		b.cfgMu.RUnlock()
-		if supportsCls && b.agent != nil && b.acpSessionID != "" {
+		if supportsCls && b.agent != nil && b.acpSessionID.Load() != "" {
 			closeCtx, cancel := context.WithTimeout(context.Background(), acpCloseGrace)
 			if b.agent.V2 != nil {
 				_, _ = b.agent.V2.CloseSession(closeCtx, &acp2.CloseSessionRequest{
-					SessionID: acp2.SessionID(b.acpSessionID),
+					SessionID: acp2.SessionID(b.acpSessionID.Load()),
 				})
 			} else if b.v1Sess != nil {
 				_ = b.v1Sess.Close(closeCtx)
@@ -1224,7 +1263,7 @@ func (b *acpBridge) Close() error {
 func (b *acpBridge) canResume() bool {
 	b.cfgMu.RLock()
 	defer b.cfgMu.RUnlock()
-	return b.supportsRes && b.acpSessionID != ""
+	return b.supportsRes && b.acpSessionID.Load() != ""
 }
 
 func (b *acpBridge) canFork() bool {
@@ -1239,7 +1278,7 @@ func (b *acpBridge) canFork() bool {
 	}
 	b.cfgMu.RLock()
 	defer b.cfgMu.RUnlock()
-	return b.supportsFork && b.supportsRes && b.acpSessionID != ""
+	return b.supportsFork && b.supportsRes && b.acpSessionID.Load() != ""
 }
 
 func (b *acpBridge) forkSession(ctx context.Context) (string, error) {
@@ -1251,7 +1290,7 @@ func (b *acpBridge) forkSession(ctx context.Context) (string, error) {
 	b.cfgMu.RUnlock()
 	if b.agent.V2 != nil {
 		resp, err := b.agent.V2.ForkSession(ctx, &acp2.ForkSessionRequest{
-			SessionID: acp2.SessionID(b.acpSessionID),
+			SessionID: acp2.SessionID(b.acpSessionID.Load()),
 			Cwd:       acp2.AbsolutePath(b.project),
 		})
 		if err != nil {
@@ -1265,7 +1304,7 @@ func (b *acpBridge) forkSession(ctx context.Context) (string, error) {
 		return string(resp.SessionID), nil
 	}
 	resp, err := b.agent.V1.ForkSession(ctx, &acp1.ForkSessionRequest{
-		SessionID: acp1.SessionID(b.acpSessionID),
+		SessionID: acp1.SessionID(b.acpSessionID.Load()),
 		Cwd:       b.project,
 	})
 	if err != nil {

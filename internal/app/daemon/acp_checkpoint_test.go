@@ -17,7 +17,8 @@ import (
 func TestACPCheckpointRoundTrip(t *testing.T) {
 	for _, version := range []string{"v1", "v2"} {
 		t.Run(version, func(t *testing.T) {
-			b := &acpBridge{protoVersion: version, acpSessionID: "session-17", agent: &router.Agent{}}
+			b := &acpBridge{protoVersion: version, agent: &router.Agent{}}
+			b.acpSessionID.Store("session-17")
 			b.supportsRes, b.supportsFork = true, true
 			if version == "v1" {
 				a := &fakeACPV1Agent{sessions: make(map[acp1.SessionID]bool)}
@@ -85,7 +86,7 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 			if err := got.restoreACPCheckpoint(decoded); err != nil {
 				t.Fatal(err)
 			}
-			if got.protoVersion != version || got.acpSessionID != b.acpSessionID ||
+			if got.protoVersion != version || got.acpSessionID.Load() != b.acpSessionID.Load() ||
 				got.supportsRes != b.supportsRes || got.supportsFork != b.supportsFork ||
 				got.supportsCls != b.supportsCls || got.supportsDel != b.supportsDel {
 				t.Fatal("identity or capabilities changed")
@@ -117,7 +118,8 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 }
 
 func TestACPCheckpointRejectsDamagedSnapshot(t *testing.T) {
-	b := &acpBridge{acpSessionID: "prior"}
+	b := &acpBridge{}
+	b.acpSessionID.Store("prior")
 	base := corewire.ACPCheckpointPayload{ProtocolVer: "v1", AgentSessID: "replacement", InitRaw: json.RawMessage(`{"protocolVersion":1}`), ControlState: json.RawMessage(`{}`)}
 	for _, corrupt := range []func(*corewire.ACPCheckpointPayload){
 		func(p *corewire.ACPCheckpointPayload) { p.ProtocolVer = "future" },
@@ -128,7 +130,7 @@ func TestACPCheckpointRejectsDamagedSnapshot(t *testing.T) {
 	} {
 		p := base
 		corrupt(&p)
-		if b.restoreACPCheckpoint(p) == nil || b.acpSessionID != "prior" || b.agent != nil {
+		if b.restoreACPCheckpoint(p) == nil || b.acpSessionID.Load() != "prior" || b.agent != nil {
 			t.Fatalf("damaged checkpoint applied: %+v", p)
 		}
 	}

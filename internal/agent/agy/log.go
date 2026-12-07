@@ -99,6 +99,9 @@ func workspace(path, id string) string {
 	defer func() { agent.GiveBack(reader, long) }()
 	for {
 		line, err := agent.ReadRecord(reader, &long)
+		if _, ok := agent.SkippedRecord(err); ok {
+			continue
+		}
 		if bytes.Contains(line, want) {
 			var h struct {
 				Workspace      string `json:"workspace"`

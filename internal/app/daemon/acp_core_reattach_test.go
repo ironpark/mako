@@ -157,7 +157,7 @@ func TestACPCoreEndpointReattach(t *testing.T) {
 			restored := next.acpBridge(id)
 			defer next.closeAllACPBridges()
 			defer next.sessions.closeAll()
-			if restored.acpSessionID != old.acpSessionID || restored.agentPID != old.agentPID {
+			if restored.acpSessionID.Load() != old.acpSessionID.Load() || restored.agentPID != old.agentPID {
 				t.Fatal("changed server or session identity across reattach")
 			}
 			if transport == "remote" && restored.coreMeta.ConnectionID != old.coreMeta.ConnectionID {
@@ -266,7 +266,7 @@ func TestACPRemoteReattachPastStaleStreams(t *testing.T) {
 	waitForWithin(t, 5*time.Second, "initial connection and session streams open", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return taken[""] >= 1 && taken[old.acpSessionID] >= 1
+		return taken[""] >= 1 && taken[old.acpSessionID.Load()] >= 1
 	})
 	d.detachAllACPBridges()
 	d.sessions.detachAll()
@@ -287,8 +287,8 @@ func TestACPRemoteReattachPastStaleStreams(t *testing.T) {
 	if restored.coreMeta.ConnectionID != old.coreMeta.ConnectionID {
 		t.Fatalf("connection ID changed across reattach: got %q, want %q", restored.coreMeta.ConnectionID, old.coreMeta.ConnectionID)
 	}
-	if restored.acpSessionID != old.acpSessionID {
-		t.Fatalf("session ID changed across reattach: got %q, want %q", restored.acpSessionID, old.acpSessionID)
+	if restored.acpSessionID.Load() != old.acpSessionID.Load() {
+		t.Fatalf("session ID changed across reattach: got %q, want %q", restored.acpSessionID.Load(), old.acpSessionID.Load())
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()

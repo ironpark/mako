@@ -390,7 +390,7 @@ func lastLoggedTurn(path string, logs agent.Logs) (lastAssistant, lastUser strin
 
 	if offset > 0 {
 		// Discard the leading partial line after seeking into the middle.
-		if _, err := agent.ReadRecord(reader, &long); err != nil {
+		if _, err := agent.SkipRecord(reader); err != nil {
 			return "", "", false
 		}
 	}
@@ -398,6 +398,9 @@ func lastLoggedTurn(path string, logs agent.Logs) (lastAssistant, lastUser strin
 	dec := logs.NewDecoder()
 	for {
 		line, err := agent.ReadRecord(reader, &long)
+		if _, ok := agent.SkippedRecord(err); ok {
+			continue
+		}
 		if len(line) > 0 {
 			for _, msg := range dec.Line(line) {
 				switch msg.GetRole() {

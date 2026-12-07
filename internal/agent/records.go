@@ -2,6 +2,8 @@ package agent
 
 import (
 	"bufio"
+	"errors"
+	"fmt"
 	"io"
 	"sync"
 )
@@ -17,6 +19,31 @@ var (
 
 // maxLongLine is the room for a long record kept for the next.
 const maxLongLine = 1 << 20
+
+// MaxRecord is the longest record ReadRecord puts together. A longer one,
+// as a log may hold when a tool's output or an attachment is written into
+// it whole, is passed over rather than held: a read of a log never needs
+// more memory than this for one record, however long its lines.
+const MaxRecord = 64 << 20
+
+// LongRecordError reports a record longer than MaxRecord, which
+// ReadRecord passed over whole: the next read starts at the record after.
+type LongRecordError struct {
+	Size int64 // the record's length, its newline included
+}
+
+func (e *LongRecordError) Error() string {
+	return fmt.Sprintf("log record of %d bytes exceeds the %d-byte limit", e.Size, MaxRecord)
+}
+
+// SkippedRecord reports whether err is a record ReadRecord passed over,
+// and its length, which a reader keeping its offset in the log adds.
+func SkippedRecord(err error) (int64, bool) {
+	if long, ok := errors.AsType[*LongRecordError](err); ok {
+		return long.Size, true
+	}
+	return 0, false
+}
 
 // BorrowReader is a buffered reader of r, to give back with GiveBack.
 func BorrowReader(r io.Reader) *bufio.Reader {
@@ -38,7 +65,9 @@ func GiveBack(reader *bufio.Reader, long []byte) {
 // ReadRecord is the next line of reader, up to and with its newline: in
 // reader's own buffer, valid until it reads again, when it fits, else put
 // together in long, which comes from longLines when it is nil. A line
-// that does not end in a newline comes with an error.
+// that does not end in a newline comes with an error. A line longer than
+// MaxRecord is read past, not kept: it comes as a *LongRecordError, or as
+// the error that ended it with no line when it does not end.
 func ReadRecord(reader *bufio.Reader, long *[]byte) ([]byte, error) {
 	line, err := reader.ReadSlice('\n')
 	if err != bufio.ErrBufferFull {
@@ -51,9 +80,39 @@ func ReadRecord(reader *bufio.Reader, long *[]byte) ([]byte, error) {
 	}
 	buf := append((*long)[:0], line...)
 	for err == bufio.ErrBufferFull {
+		if len(buf) > MaxRecord {
+			// Not to keep a buffer this long for the records after.
+			*long = nil
+			rest, err := SkipRecord(reader)
+			if err != nil {
+				return nil, err
+			}
+			return nil, &LongRecordError{Size: int64(len(buf)) + rest}
+		}
 		line, err = reader.ReadSlice('\n')
 		buf = append(buf, line...)
 	}
 	*long = buf
+	if len(buf) > MaxRecord {
+		*long = nil
+		if err == nil {
+			return nil, &LongRecordError{Size: int64(len(buf))}
+		}
+		return nil, err
+	}
 	return buf, err
+}
+
+// SkipRecord reads past the rest of reader's line, up to and with its
+// newline, without keeping it, and is how many bytes it read. A line that
+// does not end comes with the error that ended it.
+func SkipRecord(reader *bufio.Reader) (int64, error) {
+	var n int64
+	for {
+		line, err := reader.ReadSlice('\n')
+		n += int64(len(line))
+		if err != bufio.ErrBufferFull {
+			return n, err
+		}
+	}
 }
