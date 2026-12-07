@@ -345,6 +345,7 @@ func (m *Manager) scan() {
 		p.quit()
 	}
 	if len(gone) > 0 {
+		m.invalidateSyncDigest(true)
 		m.cfg.Changed()
 	}
 }
