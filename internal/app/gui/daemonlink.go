@@ -59,7 +59,7 @@ func (m *model) applyDaemonMode() {
 				if ggui.Peek(m.Prefs).DaemonMode != "auto" {
 					return // the setting moved on while probing
 				}
-				if err == nil {
+				if !client.Unreachable(err) {
 					m.useExternal()
 				} else {
 					m.startAutoDaemon(addr)
@@ -149,7 +149,7 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 			if m.daemonGen != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
 				return // the daemon in use changed while probing
 			}
-			if dialErr == nil {
+			if !client.Unreachable(dialErr) {
 				show()
 				return
 			}
