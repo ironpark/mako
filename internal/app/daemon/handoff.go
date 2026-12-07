@@ -393,6 +393,7 @@ func applyTransitionLaunchSeed(dst *savedSession, req *protocol.OpenSession, res
 	dst.TranscriptPath = ""
 	dst.ACPSessionID = ""
 	dst.OMPTranscriptExpected = false
+	dst.ExemptADBPorts = nil
 	dst.ForceFresh = true
 }
 
@@ -487,6 +488,9 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		info = live.Info()
 	} else {
 		info = proto.CloneOf(saved.Info)
+	}
+	if err := d.denyPeerSession(ctx, target, sourceID, info); err != nil {
+		return nil, err
 	}
 
 	directSSH := d.isDirectSSH(target) ||
@@ -986,6 +990,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		info = live.Info()
 	} else {
 		info = proto.CloneOf(saved.Info)
+	}
+	if err := d.denyPeerSession(ctx, req.GetNodeId(), sessionID, info); err != nil {
+		return nil, err
 	}
 	fromOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC
 	if fromOMPRPC && hasLive && info.GetState() == protocol.StateRunning {

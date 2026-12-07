@@ -246,6 +246,49 @@ func (d *Daemon) handlePluginAction(ctx context.Context, stream *transport.Strea
 	return stream.Send(protocol.TypePluginDone, env.GetId(), done)
 }
 
+// denyPeerBlockTarget rejects peer-originated WatchBlock and BlockEvent
+// requests that target any node-local SSH host ("ssh:<id>"), any folder scope
+// referencing an SSH host, any session scope referencing a direct-SSH session,
+// or any agent UI block belonging to a direct-SSH session.
+func (d *Daemon) denyPeerBlockTarget(ctx context.Context, nodeID, block, scope string) error {
+	if !isFromPeer(ctx) {
+		return nil
+	}
+	if err := d.denyPeerSSHTarget(ctx, nodeID, ""); err != nil {
+		return err
+	}
+	trimmedBlock := strings.TrimSpace(block)
+	if rest, ok := strings.CutPrefix(trimmedBlock, "agent:"); ok {
+		sid, _, _ := strings.Cut(rest, "/")
+		if err := d.denyPeerSSHTarget(ctx, "", sid); err != nil {
+			return err
+		}
+	}
+	trimmedScope := strings.TrimSpace(scope)
+	if trimmedScope == "" {
+		return nil
+	}
+	kind, rest, ok := strings.Cut(trimmedScope, ":")
+	if !ok {
+		return nil
+	}
+	switch kind {
+	case protocol.ScopeSession:
+		return d.denyPeerSSHTarget(ctx, "", rest)
+	case protocol.ScopeFolder:
+		if scopeNode, _, parsed := protocol.ParseFolderScope(trimmedScope); parsed {
+			return d.denyPeerSSHTarget(ctx, scopeNode, "")
+		}
+		// Defense-in-depth for unparsed or non-canonical folder:ssh:... forms.
+		nodePart, _, _ := strings.Cut(rest, "/")
+		if err := d.denyPeerSSHTarget(ctx, nodePart, ""); err != nil {
+			return err
+		}
+		return d.denyPeerSSHTarget(ctx, rest, "")
+	}
+	return nil
+}
+
 // handleBlockEvent gives the block's source the user's action on a node
 // of its tree, on the node the block is on.
 func (d *Daemon) handleBlockEvent(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
@@ -253,6 +296,9 @@ func (d *Daemon) handleBlockEvent(ctx context.Context, stream *transport.Stream,
 		ctx = plugin.WithPeerOrigin(ctx)
 	}
 	return serve(d, ctx, stream, env, protocol.TypePluginDone, func(req *protocol.BlockEvent) (*protocol.PluginDone, error) {
+		if err := d.denyPeerBlockTarget(ctx, req.GetNodeId(), req.GetBlock(), req.GetScope()); err != nil {
+			return nil, err
+		}
 		src, err := d.blockSource(req.GetBlock())
 		if err != nil {
 			return nil, err
@@ -263,9 +309,16 @@ func (d *Daemon) handleBlockEvent(ctx context.Context, stream *transport.Stream,
 
 // handleWatchBlock streams a block's tree until the front-end hangs up: a
 // block of this node's, or, relayed, of the node the request names.
-func (d *Daemon) handleWatchBlock(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, _ bool) (err error) {
+func (d *Daemon) handleWatchBlock(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) (err error) {
+	if fromPeer {
+		ctx = withFromPeer(ctx)
+		ctx = plugin.WithPeerOrigin(ctx)
+	}
 	req, err := protocol.Body[*protocol.WatchBlock](env)
 	if err != nil {
+		return err
+	}
+	if err := d.denyPeerBlockTarget(ctx, req.GetNodeId(), req.GetBlock(), req.GetScope()); err != nil {
 		return err
 	}
 	if !d.local(req.GetNodeId()) {

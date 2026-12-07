@@ -171,6 +171,9 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	} else {
 		info = proto.CloneOf(saved.Info)
 	}
+	if err := d.denyPeerSession(ctx, req.GetNodeId(), sessionID, info); err != nil {
+		return nil, err
+	}
 
 	runCtx := ctx
 	if dl, hasDeadline := ctx.Deadline(); !hasDeadline || time.Until(dl) > sideQuestionTimeout {

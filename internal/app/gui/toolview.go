@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -12,6 +13,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	gitops "github.com/ironpark/mako/internal/dev/gitops/gitref"
@@ -42,6 +44,9 @@ func toolBodyFor(m *model, sessionID string, msg *protocol.ChatMessage) ggui.Wid
 	var rows []ggui.Widget
 	if !msg.GetOutput() {
 		rows = toolInputForHost(m, sessionPageHost(m, sessionID, "plan.md"), msg.GetTool(), kind, args, in)
+		if len(rows) == 0 && len(in) > 0 {
+			rows = fieldRows(in)
+		}
 	}
 	if result != "" {
 		rows = append(rows, toolOutput(m, msg, in, result, failed))
@@ -64,15 +69,15 @@ func toolInputForHost(m *model, host pageHost, tool, kind, args string, in map[s
 	path := agent.Str(in, "path")
 	switch kind {
 	case protocol.ToolShell:
-		cmd := agent.Str(in, "command")
-		if cmd == "" {
-			break
+		cmd, cwd, ok := formatShellToolInput(in)
+		if !ok {
+			return nil
 		}
 		var rows []ggui.Widget
 		if d := agent.Str(in, "description"); d != "" {
 			rows = append(rows, muted(widget.Text(d).Size(12.5)))
 		}
-		return append(rows, commandBlock(cmd, agent.Str(in, "cwd")))
+		return append(rows, commandBlock(cmd, cwd))
 	case protocol.ToolPatch:
 		return patchView(agent.Str(in, "patch"))
 	case protocol.ToolEdit:
@@ -215,6 +220,120 @@ func commandBlock(cmd, dir string) ggui.Widget {
 		rows = append(rows, widget.Text(dir).Style(mono).Color(skin.ExtraMuted).NoWrap().Ellipsis())
 	}
 	return toolFrame(widget.Column(rows...).Gap(4).Stretch()).Pad(8, 10)
+}
+
+// formatShellToolInput parses a ToolShell argument map into the full command
+// string (including sorted shell-quoted env assignments and argv quoting) and
+// optional working directory. It returns ok=false on any conflicting,
+// malformed, or missing shell fields so approval cards fail closed to the
+// daemon's warning detail and the raw Arguments viewer.
+func formatShellToolInput(in map[string]any) (cmd, cwd string, ok bool) {
+	spec := acp.ParseShellCommand(in)
+	if spec.Conflict != "" {
+		return "", "", false
+	}
+	if v, exists := in["cwd"]; exists && v != nil {
+		s, valid := v.(string)
+		if !valid {
+			return "", "", false
+		}
+		cwd = strings.TrimSpace(s)
+	}
+	var envPairs [][2]string
+	if v, exists := in["env"]; exists && v != nil {
+		pairs, valid := parseShellEnvPairs(v)
+		if !valid {
+			return "", "", false
+		}
+		envPairs = pairs
+	}
+	switch {
+	case len(spec.Argv) > 0:
+		cmd = joinShellWords(spec.Argv)
+	case spec.Command != "":
+		cmd = spec.Command
+	default:
+		return "", "", false
+	}
+	if len(envPairs) > 0 {
+		parts := make([]string, 0, len(envPairs)+1)
+		for _, kv := range envPairs {
+			parts = append(parts, kv[0]+"="+quoteShellWord(kv[1]))
+		}
+		parts = append(parts, cmd)
+		cmd = strings.Join(parts, " ")
+	}
+	return cmd, cwd, true
+}
+
+func validShellEnvKey(k string) bool {
+	return k != "" && !strings.ContainsAny(k, "=\x00 \t\n\r")
+}
+
+func parseShellEnvPairs(v any) ([][2]string, bool) {
+	switch ev := v.(type) {
+	case map[string]string:
+		if len(ev) == 0 {
+			return nil, true
+		}
+		keys := slices.Sorted(maps.Keys(ev))
+		out := make([][2]string, 0, len(keys))
+		for _, k := range keys {
+			if !validShellEnvKey(k) {
+				return nil, false
+			}
+			out = append(out, [2]string{k, ev[k]})
+		}
+		return out, true
+	case map[string]any:
+		if len(ev) == 0 {
+			return nil, true
+		}
+		m := make(map[string]string, len(ev))
+		for k, raw := range ev {
+			s, ok := raw.(string)
+			if !ok || !validShellEnvKey(k) {
+				return nil, false
+			}
+			m[k] = s
+		}
+		return parseShellEnvPairs(m)
+	case []any:
+		if len(ev) == 0 {
+			return nil, true
+		}
+		m := make(map[string]string, len(ev))
+		for _, item := range ev {
+			obj, ok := item.(map[string]any)
+			if !ok {
+				return nil, false
+			}
+			name, okName := obj["name"].(string)
+			val, okVal := obj["value"].(string)
+			if !okName || !okVal || !validShellEnvKey(name) {
+				return nil, false
+			}
+			m[name] = val
+		}
+		return parseShellEnvPairs(m)
+	default:
+		return nil, false
+	}
+}
+
+func quoteShellWord(s string) string {
+	if s == "" || strings.ContainsAny(s, " \t\n\r'\"\\|&;<>()$`*?[]#~={}") {
+		return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	}
+	return s
+}
+
+func joinShellWords(argv []string) string {
+	quoted := make([]string, len(argv))
+	for i, arg := range argv {
+		quoted[i] = quoteShellWord(arg)
+	}
+	return strings.Join(quoted, " ")
 }
 
 // exitBadge is a command's exit code, green for success.

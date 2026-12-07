@@ -15,9 +15,7 @@ import (
 	"runtime"
 	"strings"
 	"sync/atomic"
-	"time"
 
-	"github.com/ironpark/mako/internal/sys/safeexec"
 	wasmtime "github.com/ironpark/wasmtime-pure-go"
 )
 
@@ -560,16 +558,6 @@ func sanitizedEnv(paths hostSubprocessPaths, forNPM bool) []string {
 	return env
 }
 
-func configureKillCancel(cmd *exec.Cmd) {
-	cmd.Cancel = func() error {
-		if cmd.Process == nil {
-			return nil
-		}
-		return cmd.Process.Kill()
-	}
-	cmd.WaitDelay = 500 * time.Millisecond
-}
-
 var blockedGuestEnvPrefixes = []string{
 	"LD_",
 	"DYLD_",
@@ -799,7 +787,7 @@ func (e *Extension) npmCommand(ctx context.Context, npmBin string, paths hostSub
 	cmd := exec.CommandContext(ctx, npmBin, argv...)
 	cmd.Dir = e.work
 	cmd.Env = sanitizedEnv(paths, true)
-	configureKillCancel(cmd)
+	configureProcessGroup(cmd)
 	return cmd
 }
 
@@ -826,7 +814,7 @@ func (e *Extension) npm(subcmd string, extraArgs ...string) ([]byte, error) {
 	stderr := &limitedBuffer{budget: budget}
 	cmd.Stdout = stdout
 	cmd.Stderr = stderr
-	err = safeexec.Run(cmd)
+	err = runProcessTree(cmd)
 	if budget.exceeded.Load() {
 		return nil, fmt.Errorf("npm %s: output exceeds %d bytes limit", subcmd, maxCommandOutput)
 	}
@@ -940,7 +928,6 @@ func (e *Extension) runCommandLimit(args []Val, limit int64) ([]Val, error) {
 	cmd := exec.CommandContext(ctx, name.Str, cmdArgs...)
 	cmd.Dir = e.work
 	cmd.Env = sanitizedEnv(paths, false)
-	configureKillCancel(cmd)
 	for _, kv := range pairsOf(env) {
 		if !allowedGuestEnv(kv[0], kv[1]) {
 			continue
@@ -951,7 +938,7 @@ func (e *Extension) runCommandLimit(args []Val, limit int64) ([]Val, error) {
 	stdout := &limitedBuffer{budget: budget}
 	stderr := &limitedBuffer{budget: budget}
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	err = safeexec.Run(cmd)
+	err = runProcessTree(cmd)
 	if stdout.over.Load() {
 		return []Val{Errf("command stdout exceeds %d bytes limit", limit)}, nil
 	}

@@ -294,8 +294,18 @@ func (o *onceSet) stopAndWait() {
 
 // handleListAgentBlocks lists the blocks the agents of the node the
 // request names show, this one's by default.
-func (d *Daemon) handleListAgentBlocks(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, _ bool) error {
+func (d *Daemon) handleListAgentBlocks(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
 	return serve(d, ctx, stream, env, protocol.TypeAgentBlocks, func(*protocol.ListAgentBlocks) (*protocol.AgentBlocks, error) {
-		return &protocol.AgentBlocks{Blocks: d.agentUI.List()}, nil
+		blocks := d.agentUI.List()
+		if fromPeer || isFromPeer(ctx) {
+			filtered := make([]*protocol.AgentBlock, 0, len(blocks))
+			for _, b := range blocks {
+				if !d.isLocalSSHSession(b.GetSessionId()) {
+					filtered = append(filtered, b)
+				}
+			}
+			blocks = filtered
+		}
+		return &protocol.AgentBlocks{Blocks: blocks}, nil
 	})
 }

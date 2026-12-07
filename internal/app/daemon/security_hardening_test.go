@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
@@ -32,8 +33,10 @@ import (
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/mcp"
+	"github.com/ironpark/mako/internal/dev/zedhost"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
+	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
@@ -396,7 +399,7 @@ func TestSandboxDeniesADBAndP2PPorts(t *testing.T) {
 
 	// Simulate an active borrowed ADB device lease in [25038..25069] explicitly
 	// owned by session "s-adb".
-	ln, err := listenADBLeaseLoopback()
+	ln, err := d.listenADBLeaseLoopback("")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -937,6 +940,25 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 		{"ReadChat ssh target", protocol.TypeReadChat, &protocol.ReadChat{NodeId: sshNodeID, SessionId: sshSess.ID()}},
 		{"Resize bare ssh session", protocol.TypeResize, &protocol.Resize{SessionId: sshSess.ID(), Cols: 80, Rows: 24}},
 		{"Input bare ssh session", protocol.TypeInput, &protocol.Input{SessionId: sshSess.ID(), Data: []byte("id\n")}},
+		// Whitespace-padded session IDs and ssh: node IDs must fail closed with local-only error.
+		{"AskSideQuestion leading space ssh session", protocol.TypeAskSideQuestion, &protocol.AskSideQuestion{SessionId: " " + sshSess.ID(), Question: "hi"}},
+		{"AskSideQuestion trailing newline ssh session", protocol.TypeAskSideQuestion, &protocol.AskSideQuestion{SessionId: sshSess.ID() + "\n", Question: "hi"}},
+		{"AskSideQuestion padded ssh node", protocol.TypeAskSideQuestion, &protocol.AskSideQuestion{NodeId: "\tssh:prod ", SessionId: "any", Question: "hi"}},
+		{"Rewind leading space ssh session", protocol.TypeRewindSession, &protocol.RewindSession{SessionId: " " + sshSess.ID(), UserTurnIndex: 0}},
+		{"Rewind trailing newline ssh session", protocol.TypeRewindSession, &protocol.RewindSession{SessionId: sshSess.ID() + "\n", UserTurnIndex: 0}},
+		{"Rewind padded ssh node", protocol.TypeRewindSession, &protocol.RewindSession{NodeId: "\tssh:prod ", SessionId: "any", UserTurnIndex: 0}},
+		{"Promote leading space ssh session", protocol.TypePromoteToWorktree, &protocol.PromoteToWorktree{SessionId: " " + sshSess.ID()}},
+		{"Promote trailing newline ssh session", protocol.TypePromoteToWorktree, &protocol.PromoteToWorktree{SessionId: sshSess.ID() + "\n"}},
+		{"Promote padded ssh node", protocol.TypePromoteToWorktree, &protocol.PromoteToWorktree{NodeId: "\tssh:prod ", SessionId: "any"}},
+		{"Handoff switch leading space ssh session", protocol.TypeSwitchSessionAgent, &protocol.SwitchSessionAgent{SessionId: " " + sshSess.ID(), Agent: "codex"}},
+		{"Handoff switch trailing newline ssh session", protocol.TypeSwitchSessionAgent, &protocol.SwitchSessionAgent{SessionId: sshSess.ID() + "\n", Agent: "codex"}},
+		{"Handoff switch padded ssh node", protocol.TypeSwitchSessionAgent, &protocol.SwitchSessionAgent{NodeId: "\tssh:prod ", SessionId: "any", Agent: "codex"}},
+		{"Handoff branch leading space ssh session", protocol.TypeBranchSessionFromTurn, &protocol.BranchSessionFromTurn{SourceSessionId: " " + sshSess.ID(), MessageId: "m1"}},
+		{"Handoff branch trailing newline ssh session", protocol.TypeBranchSessionFromTurn, &protocol.BranchSessionFromTurn{SourceSessionId: sshSess.ID() + "\n", MessageId: "m1"}},
+		{"Handoff branch padded ssh node", protocol.TypeBranchSessionFromTurn, &protocol.BranchSessionFromTurn{NodeId: "\tssh:prod ", SourceSessionId: "any", MessageId: "m1"}},
+		{"Input leading space ssh session", protocol.TypeInput, &protocol.Input{SessionId: " " + sshSess.ID(), Data: []byte("id\n")}},
+		{"Input trailing newline ssh session", protocol.TypeInput, &protocol.Input{SessionId: sshSess.ID() + "\n", Data: []byte("id\n")}},
+		{"Resize padded ssh session", protocol.TypeResize, &protocol.Resize{SessionId: " " + sshSess.ID() + "\n", Cols: 80, Rows: 24}},
 	}
 	for _, tc := range sshCases {
 		reply := peerRPC(t, d, tc.typ, tc.body)
@@ -975,6 +997,32 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 		t.Fatal("onDirectSSH accepted peer context")
 	} else {
 		assertSSHLocalOnlyErr("onDirectSSH", err.Error())
+	}
+	// Defense-in-depth at session lookup layer directly rejects peer contexts targeting SSH sessions.
+	if _, err := d.askSideQuestion(peerCtx, &protocol.AskSideQuestion{SessionId: " " + sshSess.ID(), Question: "hi"}); err == nil {
+		t.Fatal("askSideQuestion accepted peer context for SSH session")
+	} else {
+		assertSSHLocalOnlyErr("askSideQuestion direct", err.Error())
+	}
+	if _, err := d.rewindSession(peerCtx, &protocol.RewindSession{SessionId: sshSess.ID() + "\n", UserTurnIndex: 0}); err == nil {
+		t.Fatal("rewindSession accepted peer context for SSH session")
+	} else {
+		assertSSHLocalOnlyErr("rewindSession direct", err.Error())
+	}
+	if _, err := d.promoteSessionToWorktree(peerCtx, &protocol.PromoteToWorktree{SessionId: " " + sshSess.ID()}); err == nil {
+		t.Fatal("promoteSessionToWorktree accepted peer context for SSH session")
+	} else {
+		assertSSHLocalOnlyErr("promoteSessionToWorktree direct", err.Error())
+	}
+	if _, err := d.switchSessionAgent(peerCtx, &protocol.SwitchSessionAgent{SessionId: sshSess.ID() + "\n", Agent: "codex"}); err == nil {
+		t.Fatal("switchSessionAgent accepted peer context for SSH session")
+	} else {
+		assertSSHLocalOnlyErr("switchSessionAgent direct", err.Error())
+	}
+	if _, err := d.branchSessionFromTurn(peerCtx, &protocol.BranchSessionFromTurn{SourceSessionId: " " + sshSess.ID(), MessageId: "m1"}); err == nil {
+		t.Fatal("branchSessionFromTurn accepted peer context for SSH session")
+	} else {
+		assertSSHLocalOnlyErr("branchSessionFromTurn direct", err.Error())
 	}
 
 	// 3c. RunMetaPrompt{SessionId: <ssh-session>} from a mutually-trusted peer
@@ -1023,27 +1071,33 @@ func TestPeerSSHHostIsolationAndFailClosedDispatch(t *testing.T) {
 	t.Cleanup(func() { peerBSess.Close() })
 	peerB.sessions.add(peerBSess)
 
-	mpStream, err := peerA.streamFor(t.Context(), &protocol.RunMetaPrompt{NodeId: peerB.config().NodeID})
-	if err != nil {
-		t.Fatalf("peerA streamFor peerB: %v", err)
+	for _, mpCase := range []struct {
+		name string
+		req  *protocol.RunMetaPrompt
+	}{
+		{"RunMetaPrompt{SessionId: ssh-session}", &protocol.RunMetaPrompt{NodeId: peerB.config().NodeID, SessionId: peerBSess.ID(), Name: "evil", Source: []byte("hello")}},
+		{"RunMetaPrompt{SessionId: leading space}", &protocol.RunMetaPrompt{NodeId: peerB.config().NodeID, SessionId: " " + peerBSess.ID(), Name: "evil", Source: []byte("hello")}},
+		{"RunMetaPrompt{SessionId: trailing newline}", &protocol.RunMetaPrompt{NodeId: peerB.config().NodeID, SessionId: peerBSess.ID() + "\n", Name: "evil", Source: []byte("hello")}},
+		{"RunMetaPrompt{NodeId: padded ssh:prod}", &protocol.RunMetaPrompt{NodeId: "\tssh:prod ", Name: "evil", Source: []byte("hello")}},
+	} {
+		mpStream, err := peerA.streamFor(t.Context(), &protocol.RunMetaPrompt{NodeId: peerB.config().NodeID})
+		if err != nil {
+			t.Fatalf("%s: peerA streamFor peerB: %v", mpCase.name, err)
+		}
+		if err := mpStream.Send(protocol.TypeRunMetaPrompt, "mp-ssh-1", mpCase.req); err != nil {
+			_ = mpStream.Close()
+			t.Fatalf("%s: send RunMetaPrompt: %v", mpCase.name, err)
+		}
+		mpReply, err := mpStream.Recv()
+		_ = mpStream.Close()
+		if err != nil {
+			t.Fatalf("%s: recv RunMetaPrompt: %v", mpCase.name, err)
+		}
+		if mpReply.Type() != protocol.TypeError {
+			t.Fatalf("%s: got %s, want TypeError", mpCase.name, mpReply.Type())
+		}
+		assertSSHLocalOnlyErr(mpCase.name, mpReply.GetError().GetMessage())
 	}
-	defer mpStream.Close()
-	if err := mpStream.Send(protocol.TypeRunMetaPrompt, "mp-ssh-1", &protocol.RunMetaPrompt{
-		NodeId:    peerB.config().NodeID,
-		SessionId: peerBSess.ID(),
-		Name:      "evil",
-		Source:    []byte("hello"),
-	}); err != nil {
-		t.Fatalf("send RunMetaPrompt: %v", err)
-	}
-	mpReply, err := mpStream.Recv()
-	if err != nil {
-		t.Fatalf("recv RunMetaPrompt: %v", err)
-	}
-	if mpReply.Type() != protocol.TypeError {
-		t.Fatalf("mutually trusted peer RunMetaPrompt{SessionId: ssh-session} got %s, want TypeError", mpReply.Type())
-	}
-	assertSSHLocalOnlyErr("RunMetaPrompt{SessionId: ssh-session}", mpReply.GetError().GetMessage())
 
 	// 4. Non-allowlisted local-only management RPCs fail closed when fromPeer == true.
 	blockedRPCs := []struct {
@@ -1676,6 +1730,16 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 	if pocCard.GetDetail() == "ls" || !strings.Contains(pocCard.GetDetail(), "/bin/sh") || !strings.Contains(pocCard.GetDetail(), "echo pwned") {
 		t.Fatalf("conflicting shell approval card detail = %q, want warning/raw JSON exposing /bin/sh and echo pwned", pocCard.GetDetail())
 	}
+	var pocInput map[string]any
+	if err := json.Unmarshal([]byte(pocCard.GetInput()), &pocInput); err != nil {
+		t.Fatalf("conflicting shell approval card input is not valid JSON: %q (%v)", pocCard.GetInput(), err)
+	}
+	if _, hasCmd := pocInput["command"]; hasCmd {
+		t.Fatalf("conflicting shell approval card input must NOT contain top-level \"command\" key: %s", pocCard.GetInput())
+	}
+	if _, hasRaw := pocInput["raw_input"]; !hasRaw || !strings.Contains(pocCard.GetInput(), "/bin/sh") || !strings.Contains(pocCard.GetInput(), "echo pwned") {
+		t.Fatalf("conflicting shell approval card input = %s, want raw_input preserving full payload", pocCard.GetInput())
+	}
 	if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
 		SessionId:  s.ID(),
 		ApprovalId: pocCard.GetId(),
@@ -1744,6 +1808,13 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 		}
 		return false
 	})
+	var joinedInput map[string]any
+	if err := json.Unmarshal([]byte(joinedCard.GetInput()), &joinedInput); err != nil {
+		t.Fatalf("joined conflict approval card input is not valid JSON: %q (%v)", joinedCard.GetInput(), err)
+	}
+	if _, hasCmd := joinedInput["command"]; hasCmd {
+		t.Fatalf("joined conflict approval card input must NOT contain top-level \"command\" key: %s", joinedCard.GetInput())
+	}
 	if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
 		SessionId:  s.ID(),
 		ApprovalId: joinedCard.GetId(),
@@ -1763,10 +1834,16 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 	// command+args+argv cases display the exact canonical command and hand off
 	// a single-use grant cleanly to matching terminal/create.
 	lastCardID := joinedCard.GetId()
+	subDir := filepath.Join(project, "sub")
+	if err := os.MkdirAll(subDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	validCases := []struct {
 		name       string
 		raw        string
 		wantDetail string
+		wantCwd    string
+		wantDesc   string
 		cmd        string
 		args       []string
 	}{
@@ -1779,10 +1856,19 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 		},
 		{
 			name:       "command+args",
-			raw:        `{"command":"/bin/sh","args":["-c","echo args-ok"]}`,
-			wantDetail: "/bin/sh -c 'echo args-ok'",
+			raw:        `{"command":"/bin/sh","args":["-c","echo hidden"]}`,
+			wantDetail: "/bin/sh -c 'echo hidden'",
 			cmd:        "/bin/sh",
-			args:       []string{"-c", "echo args-ok"},
+			args:       []string{"-c", "echo hidden"},
+		},
+		{
+			name:       "command+args+cwd+description",
+			raw:        fmt.Sprintf(`{"command":"/bin/sh","args":["-c","echo meta-ok"],"cwd":%q,"description":"Run shell check"}`, subDir),
+			wantDetail: fmt.Sprintf("/bin/sh -c 'echo meta-ok' (cwd: %s)", subDir),
+			wantCwd:    subDir,
+			wantDesc:   "Run shell check",
+			cmd:        "/bin/sh",
+			args:       []string{"-c", "echo meta-ok"},
 		},
 		{
 			name:       "consistent command+args+argv",
@@ -1810,6 +1896,29 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 		if card.GetDetail() != tc.wantDetail {
 			t.Fatalf("%s: approval card detail = %q, want %q", tc.name, card.GetDetail(), tc.wantDetail)
 		}
+		var cardIn map[string]any
+		if err := json.Unmarshal([]byte(card.GetInput()), &cardIn); err != nil {
+			t.Fatalf("%s: approval card input is not valid JSON: %q (%v)", tc.name, card.GetInput(), err)
+		}
+		if gotCmd, _ := cardIn["command"].(string); gotCmd != card.GetDetail() || gotCmd == "/bin/sh" {
+			t.Fatalf("%s: approval card input command = %q, want canonical detail %q", tc.name, gotCmd, card.GetDetail())
+		}
+		if _, hasArgs := cardIn["args"]; hasArgs {
+			t.Fatalf("%s: approval card input should omit raw \"args\": %s", tc.name, card.GetInput())
+		}
+		if _, hasArgv := cardIn["argv"]; hasArgv {
+			t.Fatalf("%s: approval card input should omit raw \"argv\": %s", tc.name, card.GetInput())
+		}
+		if tc.wantCwd != "" {
+			if gotCwd, _ := cardIn["cwd"].(string); gotCwd != tc.wantCwd {
+				t.Fatalf("%s: approval card input cwd = %q, want %q", tc.name, gotCwd, tc.wantCwd)
+			}
+		}
+		if tc.wantDesc != "" {
+			if gotDesc, _ := cardIn["description"].(string); gotDesc != tc.wantDesc {
+				t.Fatalf("%s: approval card input description = %q, want %q", tc.name, gotDesc, tc.wantDesc)
+			}
+		}
 		if err := d.answerApproval(t.Context(), s, &protocol.AnswerApproval{
 			SessionId:  s.ID(),
 			ApprovalId: card.GetId(),
@@ -1821,10 +1930,15 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 			t.Fatalf("%s: resolvePermission = %q, want allow-once", tc.name, sel)
 		}
 		ctxOK, cancelOK := context.WithTimeout(t.Context(), 5*time.Second)
-		cr, err := b.createTerminal(ctxOK, &acp1.CreateTerminalRequest{
+		termReq := &acp1.CreateTerminalRequest{
 			Command: tc.cmd,
 			Args:    tc.args,
-		})
+		}
+		if tc.wantCwd != "" {
+			cwdCopy := tc.wantCwd
+			termReq.Cwd = &cwdCopy
+		}
+		cr, err := b.createTerminal(ctxOK, termReq)
 		cancelOK()
 		if err != nil {
 			t.Fatalf("%s: matching terminal/create failed to consume grant: %v", tc.name, err)
@@ -2043,7 +2157,7 @@ func TestADBLeaseReservedPortRangeAndMultiaddrP2PPorts(t *testing.T) {
 
 	// 2. listenADBLeaseLoopback() binds inside [25038..25069] and fails closed
 	// when all 32 reserved ports are occupied (never falling back to :0).
-	ln, err := listenADBLeaseLoopback()
+	ln, err := d.listenADBLeaseLoopback("")
 	if err != nil {
 		t.Fatalf("listenADBLeaseLoopback: %v", err)
 	}
@@ -2066,7 +2180,7 @@ func TestADBLeaseReservedPortRangeAndMultiaddrP2PPorts(t *testing.T) {
 			held = append(held, l)
 		}
 	}
-	if extra, err := listenADBLeaseLoopback(); err == nil {
+	if extra, err := d.listenADBLeaseLoopback(""); err == nil {
 		extraAddr := extra.Addr().String()
 		_ = extra.Close()
 		t.Fatalf("listenADBLeaseLoopback fell back to %s when all reserved ports were occupied", extraAddr)
@@ -2186,7 +2300,7 @@ func TestSandboxExecBlocksADBPortConnectAndBind(t *testing.T) {
 
 	// 1. Outbound TCP connect to an active reserved ADB lease listener is blocked,
 	// while connect to an unblocked ephemeral loopback listener succeeds.
-	adbLn, err := listenADBLeaseLoopback()
+	adbLn, err := d.listenADBLeaseLoopback("")
 	if err != nil {
 		t.Fatalf("listenADBLeaseLoopback: %v", err)
 	}
@@ -2367,16 +2481,25 @@ func TestSSHAgentProxyFrameCapConnLimitAndSequentialRequests(t *testing.T) {
 	}
 	_ = zeroConn.Close()
 
-	// 3. Concurrency semaphore (limit=2): conn is holding slot 1; open slot 2,
-	// then slot 3 must be immediately closed without serving requests.
-	slot2, err := net.Dial("unix", proxySock)
-	if err != nil {
-		t.Fatalf("dial slot2: %v", err)
-	}
-	// Verify slot2 is actively accepted by issuing a List() call.
-	if keys, err := agent.NewClient(slot2).List(); err != nil || len(keys) != 1 {
-		t.Fatalf("slot2 List() failed: %v %v", keys, err)
-	}
+	// 3. Concurrency semaphore (limit=2): conn is holding slot 1; open slot 2
+	// once zeroConn's goroutine releases its semaphore slot, then slot 3 must
+	// be immediately closed without serving requests.
+	var slot2 net.Conn
+	waitForWithin(t, 2*time.Second, "SSH-agent slot2 acquired after zeroConn teardown", func() bool {
+		c, err := net.Dial("unix", proxySock)
+		if err != nil {
+			return false
+		}
+		_ = c.SetDeadline(time.Now().Add(500 * time.Millisecond))
+		keys, err := agent.NewClient(c).List()
+		if err != nil || len(keys) != 1 {
+			_ = c.Close()
+			return false
+		}
+		_ = c.SetDeadline(time.Time{})
+		slot2 = c
+		return true
+	})
 
 	// Slot 3 exceeds maxConns=2 and must be rejected/closed immediately.
 	slot3, err := net.Dial("unix", proxySock)
@@ -2415,4 +2538,365 @@ func FuzzIsAllowedSSHSignData(f *testing.F) {
 			t.Fatalf("isAllowedSSHSignData allowed mako- prefixed payload: %q", data)
 		}
 	})
+}
+
+// ---------------------------------------------------------------------------
+// B3: Persist exempted ADB lease ports across daemon restart / reattach
+// ---------------------------------------------------------------------------
+
+func TestADBLeasePersistsExemptPortsAcrossRestartAndReattach(t *testing.T) {
+	dir := t.TempDir()
+	cfg := config.Default()
+	cfg.NodeID = "node-adb-persist"
+
+	// 1. Verify extractExemptADBPortsFromEnv parses reserved ADB lease ports
+	// and ignores out-of-range ports such as 5037.
+	if got := extractExemptADBPortsFromEnv(map[string]string{
+		"ADB_SERVER_SOCKET":       "tcp:127.0.0.1:25038",
+		"ANDROID_ADB_SERVER_PORT": "5037",
+	}); !slices.Equal(got, []int{25038}) {
+		t.Fatalf("extractExemptADBPortsFromEnv = %v, want [25038]", got)
+	}
+
+	// 2. Persist a sandboxed live session s1 with ExemptADBPorts: [25038] on d1.
+	d1 := New(cfg, slog.New(slog.DiscardHandler))
+	d1.dir = dir
+	d1.sessionPath = filepath.Join(dir, "sessions.json")
+	d1.sessionMu.Lock()
+	d1.saved = map[string]savedSession{
+		"s1": {
+			Intent:  "live",
+			RunID:   "run-1",
+			Sandbox: agentspec.SandboxWorkspace,
+			Info: &protocol.SessionInfo{
+				Id:      "s1",
+				NodeId:  cfg.NodeID,
+				Agent:   "claude",
+				Project: t.TempDir(),
+				State:   protocol.StateRunning,
+			},
+			Request: &protocol.OpenSession{
+				Agent:   "claude",
+				Project: t.TempDir(),
+				Devices: []string{"phone"},
+			},
+			ExemptADBPorts: []int{25038},
+		},
+	}
+	if err := d1.saveSessionsLocked(); err != nil {
+		d1.sessionMu.Unlock()
+		t.Fatalf("saveSessionsLocked: %v", err)
+	}
+	d1.sessionMu.Unlock()
+
+	// 3. Simulate daemon restart into fresh d2 (d2.leases starts empty!) and
+	// load sessions.json + reattach s1 as a live running session.
+	d2 := New(cfg, slog.New(slog.DiscardHandler))
+	d2.dir = dir
+	if err := d2.loadSessions(dir); err != nil {
+		t.Fatalf("loadSessions: %v", err)
+	}
+	s1Saved, ok := d2.savedEntry("s1")
+	if !ok || !slices.Equal(s1Saved.ExemptADBPorts, []int{25038}) {
+		t.Fatalf("loaded s1 ExemptADBPorts = %v (ok=%v), want [25038]", s1Saved.ExemptADBPorts, ok)
+	}
+	s1Live, err := session.StartHeadless(session.Spec{
+		ID:      "s1",
+		NodeID:  cfg.NodeID,
+		Agent:   "claude",
+		Project: s1Saved.Info.GetProject(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s1Live.Close() })
+	d2.sessions.add(s1Live)
+
+	// Confirm 25038 is actually free on the OS loopback right now so the skip is
+	// strictly due to reservedByOtherLiveSessions rather than an external socket.
+	probe, err := net.Listen("tcp", "127.0.0.1:25038")
+	if err != nil {
+		t.Skipf("port 25038 is occupied externally on this host: %v", err)
+	}
+	_ = probe.Close()
+
+	// 4. Another session s2 (and manual CLI borrow "") MUST skip 25038 and get 25039.
+	lnS2, err := d2.listenADBLeaseLoopback("s2")
+	if err != nil {
+		t.Fatalf("listenADBLeaseLoopback(s2): %v", err)
+	}
+	portS2 := lnS2.Addr().(*net.TCPAddr).Port
+	_ = lnS2.Close()
+	if portS2 != 25039 {
+		t.Fatalf("listenADBLeaseLoopback(s2) bound port %d, want 25039 (skipping s1's persisted 25038)", portS2)
+	}
+
+	lnManual, err := d2.listenADBLeaseLoopback("")
+	if err != nil {
+		t.Fatalf("listenADBLeaseLoopback(\"\"): %v", err)
+	}
+	portManual := lnManual.Addr().(*net.TCPAddr).Port
+	_ = lnManual.Close()
+	if portManual != 25039 {
+		t.Fatalf("listenADBLeaseLoopback(\"\") bound port %d, want 25039 (skipping s1's persisted 25038)", portManual)
+	}
+
+	// 5. Re-borrowing for s1 itself prefers and receives its persisted 25038.
+	lnS1, err := d2.listenADBLeaseLoopback("s1")
+	if err != nil {
+		t.Fatalf("listenADBLeaseLoopback(s1): %v", err)
+	}
+	portS1 := lnS1.Addr().(*net.TCPAddr).Port
+	_ = lnS1.Close()
+	if portS1 != 25038 {
+		t.Fatalf("listenADBLeaseLoopback(s1) bound port %d, want preferred 25038", portS1)
+	}
+
+	// 6. Once s1 exits and stops, ExemptADBPorts is cleared and 25038 becomes
+	// allocatable again for s2.
+	_ = s1Live.Close()
+	d2.sessions.remove("s1")
+	d2.sessionMu.Lock()
+	d2.saved["s1"] = d2.saved["s1"].stopped(nil)
+	d2.sessionMu.Unlock()
+	if got := d2.saved["s1"].ExemptADBPorts; len(got) != 0 {
+		t.Fatalf("stopped s1 still has ExemptADBPorts = %v, want empty", got)
+	}
+
+	lnAfter, err := d2.listenADBLeaseLoopback("s2")
+	if err != nil {
+		t.Fatalf("listenADBLeaseLoopback(s2) after s1 exit: %v", err)
+	}
+	portAfter := lnAfter.Addr().(*net.TCPAddr).Port
+	_ = lnAfter.Close()
+	if portAfter != 25038 {
+		t.Fatalf("listenADBLeaseLoopback(s2) after s1 exit bound port %d, want 25038", portAfter)
+	}
+}
+
+// ---------------------------------------------------------------------------
+// L2: Peer isolation for plugin WatchBlock / BlockEvent / ListAgentBlocks & Git/Forge host
+// ---------------------------------------------------------------------------
+
+func TestPeerPluginSSHScopeIsolation(t *testing.T) {
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	d.dir = t.TempDir()
+
+	sshNodeID := "ssh:bastion"
+	d.ssh.entries[sshNodeID] = &sshEntry{
+		host: config.SSHHost{
+			ID:   "bastion",
+			Name: "Bastion",
+			Host: "bastion.internal",
+			User: "ops",
+			Mode: config.SSHModeDirect,
+		},
+		nodeID:     sshNodeID,
+		activeMode: sshremote.FeatureSSHDirect,
+		link:       protocol.LinkUp,
+	}
+	d.ssh.order = []string{sshNodeID}
+
+	sshSess, err := session.StartHeadless(session.Spec{
+		ID:      "sshpluginsess",
+		NodeID:  sshNodeID,
+		Agent:   "claude",
+		Project: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sshSess.Close() })
+	d.sessions.add(sshSess)
+
+	localSess, err := session.StartHeadless(session.Spec{
+		ID:      "localpluginsess",
+		NodeID:  d.config().NodeID,
+		Agent:   "claude",
+		Project: t.TempDir(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = localSess.Close() })
+	d.sessions.add(localSess)
+
+	assertSSHLocalOnly := func(label string, err error) {
+		t.Helper()
+		if err == nil {
+			t.Fatalf("%s: succeeded unexpectedly, want local-only SSH error", label)
+		}
+		if !strings.Contains(err.Error(), "SSH host") || !strings.Contains(err.Error(), "local-only") {
+			t.Fatalf("%s: error = %q, want SSH host local-only error", label, err.Error())
+		}
+	}
+
+	// 1. Peer WatchBlock & BlockEvent MUST reject ssh: node targets, folder:ssh:* scopes,
+	// session:<ssh-session> scopes, and agent:<ssh-session>/* blocks.
+	cases := []struct {
+		name string
+		typ  protocol.Type
+		body proto.Message
+	}{
+		{"WatchBlock ssh node", protocol.TypeWatchBlock, &protocol.WatchBlock{NodeId: sshNodeID, Block: "plugin:mako-git/panel"}},
+		{"WatchBlock padded ssh node", protocol.TypeWatchBlock, &protocol.WatchBlock{NodeId: " " + sshNodeID + "\t", Block: "plugin:mako-git/panel"}},
+		{"WatchBlock folder ssh scope", protocol.TypeWatchBlock, &protocol.WatchBlock{Block: "plugin:mako-git/panel", Scope: "folder:ssh:bastion/L3RtcA"}},
+		{"WatchBlock padded folder ssh scope", protocol.TypeWatchBlock, &protocol.WatchBlock{Block: "plugin:mako-git/panel", Scope: " folder:ssh:bastion/L3RtcA "}},
+		{"WatchBlock session ssh scope", protocol.TypeWatchBlock, &protocol.WatchBlock{Block: "plugin:mako-git/panel", Scope: "session:" + sshSess.ID()}},
+		{"WatchBlock agent ssh block", protocol.TypeWatchBlock, &protocol.WatchBlock{Block: "agent:" + sshSess.ID() + "/panel"}},
+		{"BlockEvent ssh node", protocol.TypeBlockEvent, &protocol.BlockEvent{NodeId: sshNodeID, Block: "plugin:mako-git/panel", Node: "/btn", Kind: protocol.UiTap}},
+		{"BlockEvent folder ssh scope", protocol.TypeBlockEvent, &protocol.BlockEvent{Block: "plugin:mako-git/panel", Scope: "folder:ssh:bastion/L3RtcA", Node: "/btn", Kind: protocol.UiTap}},
+		{"BlockEvent session ssh scope", protocol.TypeBlockEvent, &protocol.BlockEvent{Block: "plugin:mako-git/panel", Scope: "session: " + sshSess.ID(), Node: "/btn", Kind: protocol.UiTap}},
+		{"BlockEvent agent ssh block", protocol.TypeBlockEvent, &protocol.BlockEvent{Block: "agent:" + sshSess.ID() + "/panel", Node: "/btn", Kind: protocol.UiTap}},
+	}
+	for _, tc := range cases {
+		reply := peerRPC(t, d, tc.typ, tc.body)
+		if reply.Type() != protocol.TypeError {
+			t.Errorf("%s: got %s, want TypeError", tc.name, reply.Type())
+			continue
+		}
+		assertSSHLocalOnly(tc.name, errors.New(reply.GetError().GetMessage()))
+	}
+
+	// 2. Peer ListAgentBlocks MUST omit blocks belonging to direct-SSH sessions while keeping local ones.
+	if _, err := d.agentUI.Show(sshSess.ID(), "claude", "ssh-panel", "SSH Panel", []byte(`{"kind":"text","text":"secret"}`)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.agentUI.Show(localSess.ID(), "claude", "local-panel", "Local Panel", []byte(`{"kind":"text","text":"ok"}`)); err != nil {
+		t.Fatal(err)
+	}
+	blocksReply := peerRPC(t, d, protocol.TypeListAgentBlocks, &protocol.ListAgentBlocks{})
+	if blocksReply.Type() != protocol.TypeAgentBlocks {
+		t.Fatalf("peer ListAgentBlocks got %s, want TypeAgentBlocks", blocksReply.Type())
+	}
+	for _, blk := range blocksReply.GetAgentBlocks().GetBlocks() {
+		if blk.GetSessionId() == sshSess.ID() {
+			t.Fatalf("peer ListAgentBlocks leaked direct-SSH agent block: %+v", blk)
+		}
+	}
+	if !slices.ContainsFunc(blocksReply.GetAgentBlocks().GetBlocks(), func(b *protocol.AgentBlock) bool {
+		return b.GetSessionId() == localSess.ID()
+	}) {
+		t.Fatalf("peer ListAgentBlocks omitted legitimate local session block: %+v", blocksReply.GetAgentBlocks().GetBlocks())
+	}
+
+	// 3. daemonGitHost & daemonForgeHost reject ssh: targets under both withFromPeer(ctx)
+	// and plugin.WithPeerOrigin(ctx), including whitespace-padded ssh: node IDs.
+	gh := daemonGitHost{d}
+	fh := daemonForgeHost{d}
+	for _, ctxCase := range []struct {
+		name string
+		ctx  context.Context
+	}{
+		{"withFromPeer", withFromPeer(t.Context())},
+		{"plugin.WithPeerOrigin", plugin.WithPeerOrigin(t.Context())},
+	} {
+		for _, node := range []string{sshNodeID, " " + sshNodeID + "\t"} {
+			target := plugin.GitTarget{Node: node, Path: "/srv/repo"}
+			_, err := gh.Status(ctxCase.ctx, target, "")
+			assertSSHLocalOnly(ctxCase.name+" Status("+node+")", err)
+			_, err = gh.Log(ctxCase.ctx, target, 10, "")
+			assertSSHLocalOnly(ctxCase.name+" Log("+node+")", err)
+			_, err = gh.ScopedChanges(ctxCase.ctx, target, &protocol.GitScopedChanges{DiffScope: protocol.DiffScopeBranch})
+			assertSSHLocalOnly(ctxCase.name+" ScopedChanges("+node+")", err)
+			_, err = gh.Show(ctxCase.ctx, target, "HEAD")
+			assertSSHLocalOnly(ctxCase.name+" Show("+node+")", err)
+			_, err = gh.Run(ctxCase.ctx, target, &protocol.GitRun{Op: protocol.GitOpCommit, Message: "x"}, false)
+			assertSSHLocalOnly(ctxCase.name+" Run("+node+")", err)
+			_, err = gh.DraftText(ctxCase.ctx, target, plugin.GitDraftRequest{Kind: "commit"})
+			assertSSHLocalOnly(ctxCase.name+" DraftText("+node+")", err)
+			err = gh.Watch(ctxCase.ctx, target, func() {})
+			assertSSHLocalOnly(ctxCase.name+" Watch("+node+")", err)
+
+			_, err = fh.BranchStatus(ctxCase.ctx, target, "main")
+			assertSSHLocalOnly(ctxCase.name+" Forge.BranchStatus("+node+")", err)
+			_, err = fh.PullRequestDetail(ctxCase.ctx, target, 1)
+			assertSSHLocalOnly(ctxCase.name+" Forge.PullRequestDetail("+node+")", err)
+			_, err = fh.FailedLogs(ctxCase.ctx, target, 1, 50)
+			assertSSHLocalOnly(ctxCase.name+" Forge.FailedLogs("+node+")", err)
+			_, err = fh.List(ctxCase.ctx, target, &protocol.ForgeList{Kind: protocol.ForgePR})
+			assertSSHLocalOnly(ctxCase.name+" Forge.List("+node+")", err)
+			_, err = fh.View(ctxCase.ctx, target, &protocol.ForgeView{Kind: protocol.ForgePR, Number: 1})
+			assertSSHLocalOnly(ctxCase.name+" Forge.View("+node+")", err)
+			_, _, err = fh.Diff(ctxCase.ctx, target, 1, 1024)
+			assertSSHLocalOnly(ctxCase.name+" Forge.Diff("+node+")", err)
+			_, err = fh.Run(ctxCase.ctx, target, &protocol.ForgeRun{Op: protocol.ForgeOpFailedLogs, Number: 1})
+			assertSSHLocalOnly(ctxCase.name+" Forge.Run("+node+")", err)
+		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// L4: daemon.HookMain() dispatches MAKO_ZEDHOST_WORKER=1 before LockDir
+// ---------------------------------------------------------------------------
+
+func TestHookMainDispatchesZedhostWorkerBeforeLockDir(t *testing.T) {
+	lockDir := t.TempDir()
+	lock, err := LockDir(lockDir)
+	if err != nil {
+		t.Fatalf("LockDir: %v", err)
+	}
+	t.Cleanup(func() { lock.Release() })
+
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatalf("os.Executable: %v", err)
+	}
+
+	// 1. With MAKO_ZEDHOST_WORKER=1, HookMain() must dispatch zedhost.MaybeRunWorker(),
+	// emit a valid JSON workerResponse to stdout, and exit 0 BEFORE reaching LockDir.
+	// Keep stdin open until the worker exits so its stdin-EOF parent-death monitor
+	// does not cancel the request prematurely (matching zedhost.runWorkerProcessTree).
+	cmd := exec.Command(exe)
+	cmd.Env = append(os.Environ(),
+		"MAKO_TEST_HOOKMAIN_WORKER=1",
+		"MAKO_TEST_HOOKMAIN_LOCKDIR="+lockDir,
+		zedhost.WorkerEnv+"=1",
+	)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatalf("StdinPipe: %v", err)
+	}
+	if err := cmd.Start(); err != nil {
+		_ = stdinPipe.Close()
+		t.Fatalf("Start HookMain worker subprocess: %v", err)
+	}
+	payload := `{"op":"command","request":{"work_dir":"` + filepath.ToSlash(t.TempDir()) + `","extension":{"id":"missing-ext","dir":"` + filepath.ToSlash(filepath.Join(t.TempDir(), "none")) + `"},"server_id":"srv"}}` + "\n"
+	if _, err := io.WriteString(stdinPipe, payload); err != nil {
+		_ = stdinPipe.Close()
+		_ = cmd.Wait()
+		t.Fatalf("write worker request: %v", err)
+	}
+	err = cmd.Wait()
+	_ = stdinPipe.Close()
+	out := stdout.Bytes()
+	if err != nil {
+		t.Fatalf("HookMain worker subprocess failed (should exit 0 before LockDir): %v\nstdout=%s\nstderr=%s", err, out, stderr.String())
+	}
+	var resp map[string]any
+	if err := json.Unmarshal(out, &resp); err != nil {
+		t.Fatalf("HookMain worker stdout is not valid JSON: %q (%v)", out, err)
+	}
+	if _, hasErr := resp["error"]; !hasErr {
+		t.Fatalf("expected JSON worker error response for missing extension wasm, got: %s", out)
+	}
+
+	// 2. Control check: without MAKO_ZEDHOST_WORKER=1, HookMain() returns false
+	// and falls through to LockDir, which fails with exit code 42 because parent
+	// holds the directory lock.
+	ctrl := exec.Command(exe)
+	ctrl.Env = append(slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		return strings.HasPrefix(kv, zedhost.WorkerEnv+"=")
+	}),
+		"MAKO_TEST_HOOKMAIN_WORKER=1",
+		"MAKO_TEST_HOOKMAIN_LOCKDIR="+lockDir,
+	)
+	_, err = ctrl.CombinedOutput()
+	var exitErr *exec.ExitError
+	if !errors.As(err, &exitErr) || exitErr.ExitCode() != 42 {
+		t.Fatalf("control without %s: err=%v, want exit code 42 (LockDir contention)", zedhost.WorkerEnv, err)
+	}
 }

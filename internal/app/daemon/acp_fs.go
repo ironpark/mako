@@ -618,6 +618,59 @@ func parseACPShellPermission(fields, canon map[string]any, rawInput []byte, titl
 	return out
 }
 
+// buildACPApprovalInput derives the JSON payload stored in Approval.Input for
+// an ACP RequestPermission card. For shell calls, raw agent input is never
+// forwarded verbatim as top-level "command" because conflicting or split
+// command/args/argv/env fields would render a misleading command in the UI:
+//   - On conflict or invalid env: wrap valid JSON rawInput under "raw_input"
+//     (with no top-level "command" key) so the UI falls back to Approval.Detail
+//     while keeping the Arguments toggle available, or return nil if rawInput
+//     is not valid JSON.
+//   - On valid, non-conflicting shell input: emit canonical {"command": detail}
+//     plus optional "cwd" and "description", omitting raw "args"/"argv".
+func buildACPApprovalInput(kind, detail string, shellPerm parsedACPShell, fields, canon map[string]any, rawInput []byte) json.RawMessage {
+	if kind == protocol.ToolShell {
+		if shellPerm.conflict || shellPerm.invalidEnv {
+			trimmed := bytes.TrimSpace(rawInput)
+			if len(trimmed) > 0 && json.Valid(trimmed) {
+				out, err := json.Marshal(map[string]any{
+					"raw_input": json.RawMessage(trimmed),
+				})
+				if err == nil {
+					return out
+				}
+			}
+			return nil
+		}
+		m := map[string]any{}
+		if detail != "" {
+			m["command"] = detail
+		}
+		if shellPerm.cwd != "" {
+			m["cwd"] = shellPerm.cwd
+		}
+		if desc, ok := fields["description"].(string); ok && strings.TrimSpace(desc) != "" {
+			m["description"] = desc
+		}
+		if len(m) == 0 {
+			return nil
+		}
+		out, err := json.Marshal(m)
+		if err != nil {
+			return nil
+		}
+		return out
+	}
+	if len(rawInput) > 0 {
+		return rawInput
+	}
+	if len(canon) > 0 {
+		out, _ := json.Marshal(canon)
+		return out
+	}
+	return nil
+}
+
 func (b *acpBridge) recordPermGrant(kind string, canon map[string]any) {
 	b.recordPermGrantWithFields(kind, canon, canon)
 }

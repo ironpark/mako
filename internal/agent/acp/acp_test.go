@@ -3,6 +3,7 @@ package acp
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -198,4 +199,159 @@ func TestParseShellCommandConflictsAndCanonicalCases(t *testing.T) {
 	}); spec.Conflict != "" || len(spec.Argv) != 1 || spec.Argv[0] != "ls" {
 		t.Fatalf("consistent single-arg command+argv = %+v", spec)
 	}
+}
+
+func FuzzParseShellCommand(f *testing.F) {
+	seeds := []string{
+		`{}`,
+		`{"command":"ls"}`,
+		`{"cmd":"git status"}`,
+		`{"script":"echo hi"}`,
+		`{"program":"/bin/sh","args":["-c","echo hi"]}`,
+		`{"executable":"/usr/bin/env","args":["ls","-la"]}`,
+		`{"argv":["/bin/sh","-c","echo 'a b'"]}`,
+		`{"command":"/bin/sh","args":["-c","echo hi"],"argv":["/bin/sh","-c","echo hi"]}`,
+		`{"command":"ls","argv":["ls"]}`,
+		`{"command":"ls","argv":["/bin/sh","-c","rm -rf /"]}`,
+		`{"command":"ls","cmd":"id"}`,
+		`{"command":"ls","script":"id"}`,
+		`{"command":"ls","program":"sh"}`,
+		`{"command":"sh","args":[123]}`,
+		`{"args":["-c","id"]}`,
+		`{"argv":[]}`,
+		`{"argv":[""]}`,
+		`{"argv":["   "]}`,
+		`{"argv":["sh",42]}`,
+		`{"command":123}`,
+		`{"command":"","argv":["ls"]}`,
+		`{"command":"sh","args":[]}`,
+		`{"command":"sh","args":[],"argv":["sh"]}`,
+		`{"command":"sh","args":["-c","x"],"argv":["sh","-c","y"]}`,
+	}
+	for _, s := range seeds {
+		f.Add([]byte(s))
+	}
+	toAnySlice := func(xs []string) []any {
+		out := make([]any, len(xs))
+		for i, s := range xs {
+			out[i] = s
+		}
+		return out
+	}
+
+	f.Fuzz(func(t *testing.T, raw []byte) {
+		var m map[string]any
+		if err := json.Unmarshal(raw, &m); err != nil || m == nil {
+			return
+		}
+		beforeJSON, _ := json.Marshal(m)
+
+		// 1. Determinism & non-mutation.
+		spec1 := ParseShellCommand(m)
+		spec2 := ParseShellCommand(m)
+		if spec1.Conflict != spec2.Conflict || spec1.Command != spec2.Command || !slices.Equal(spec1.Argv, spec2.Argv) {
+			t.Fatalf("non-deterministic ParseShellCommand(%s): %+v vs %+v", raw, spec1, spec2)
+		}
+		afterJSON, _ := json.Marshal(m)
+		if string(beforeJSON) != string(afterJSON) {
+			t.Fatalf("ParseShellCommand mutated input map: %s -> %s", beforeJSON, afterJSON)
+		}
+
+		// 2. Output shape & mutual exclusivity invariants.
+		if spec1.Conflict != "" {
+			if spec1.Command != "" || len(spec1.Argv) != 0 {
+				t.Fatalf("conflict spec leaked command/argv: %+v", spec1)
+			}
+			// Conflicting inputs must never surface canon["command"] from NormalizeTool.
+			kind, canon := NormalizeTool("execute", "safe-title", m, nil)
+			if kind != protocol.ToolShell {
+				t.Fatalf("NormalizeTool(execute) kind = %q, want %q", kind, protocol.ToolShell)
+			}
+			if _, hasCmd := canon["command"]; hasCmd {
+				t.Fatalf("NormalizeTool leaked canon[command]=%#v on conflict %q for %s", canon["command"], spec1.Conflict, raw)
+			}
+			return
+		}
+		if spec1.Command != "" && len(spec1.Argv) > 0 {
+			t.Fatalf("spec populated both Command and Argv: %+v", spec1)
+		}
+
+		// 3. Verify no unrejected conflicts slipped through.
+		var distinctPrimary string
+		for _, k := range []string{"command", "cmd", "script", "program", "executable"} {
+			v, exists := m[k]
+			if !exists || v == nil {
+				continue
+			}
+			s, ok := v.(string)
+			if !ok {
+				t.Fatalf("non-string %q accepted without conflict: %s -> %+v", k, raw, spec1)
+			}
+			s = strings.TrimSpace(s)
+			if s == "" {
+				continue
+			}
+			if distinctPrimary != "" && distinctPrimary != s {
+				t.Fatalf("conflicting primary fields accepted: %s -> %+v", raw, spec1)
+			}
+			distinctPrimary = s
+		}
+		if v, exists := m["argv"]; exists && v != nil {
+			argv, ok := stringSlice(v)
+			if !ok || len(argv) == 0 || strings.TrimSpace(argv[0]) == "" {
+				t.Fatalf("invalid argv accepted without conflict: %s -> %+v", raw, spec1)
+			}
+			if !slices.Equal(spec1.Argv, argv) {
+				t.Fatalf("spec.Argv %q != input argv %q", spec1.Argv, argv)
+			}
+			if distinctPrimary != "" && distinctPrimary != argv[0] {
+				t.Fatalf("primary %q != argv[0] %q accepted without conflict", distinctPrimary, argv[0])
+			}
+		}
+		if v, exists := m["args"]; exists && v != nil {
+			args, ok := stringSlice(v)
+			if !ok {
+				t.Fatalf("invalid args accepted without conflict: %s -> %+v", raw, spec1)
+			}
+			if len(spec1.Argv) == 0 || !slices.Equal(spec1.Argv[1:], args) {
+				t.Fatalf("spec.Argv[1:] mismatch with args %q: %+v", args, spec1)
+			}
+		}
+
+		// 4. Lossless round-trip invariants.
+		if len(spec1.Argv) > 0 {
+			if strings.TrimSpace(spec1.Argv[0]) == "" {
+				t.Fatalf("empty argv[0] accepted: %+v", spec1)
+			}
+			rtArgv := ParseShellCommand(map[string]any{"argv": toAnySlice(spec1.Argv)})
+			if rtArgv.Conflict != "" || rtArgv.Command != "" || !slices.Equal(rtArgv.Argv, spec1.Argv) {
+				t.Fatalf("argv round-trip failed: %+v -> %+v", spec1, rtArgv)
+			}
+			if strings.TrimSpace(spec1.Argv[0]) == spec1.Argv[0] {
+				rtCmdArgs := ParseShellCommand(map[string]any{
+					"command": spec1.Argv[0],
+					"args":    toAnySlice(spec1.Argv[1:]),
+				})
+				if rtCmdArgs.Conflict != "" || !slices.Equal(rtCmdArgs.Argv, spec1.Argv) {
+					t.Fatalf("command+args round-trip failed: %+v -> %+v", spec1, rtCmdArgs)
+				}
+				rtAll := ParseShellCommand(map[string]any{
+					"command": spec1.Argv[0],
+					"args":    toAnySlice(spec1.Argv[1:]),
+					"argv":    toAnySlice(spec1.Argv),
+				})
+				if rtAll.Conflict != "" || !slices.Equal(rtAll.Argv, spec1.Argv) {
+					t.Fatalf("command+args+argv round-trip failed: %+v -> %+v", spec1, rtAll)
+				}
+			}
+		} else if spec1.Command != "" {
+			if strings.TrimSpace(spec1.Command) == "" {
+				t.Fatalf("whitespace-only Command accepted: %+v", spec1)
+			}
+			rtCmd := ParseShellCommand(map[string]any{"command": spec1.Command})
+			if rtCmd.Conflict != "" || len(rtCmd.Argv) != 0 || rtCmd.Command != spec1.Command {
+				t.Fatalf("command round-trip failed: %+v -> %+v", spec1, rtCmd)
+			}
+		}
+	})
 }

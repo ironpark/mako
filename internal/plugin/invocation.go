@@ -72,6 +72,9 @@ func (p *plugin) bindInvocationLocked(ctx context.Context, record invocationCont
 	record.ID = p.invocations.nextID
 	record.InstallID, record.AuthEpoch = p.currentInstallID(), p.currentAuthEpoch()
 	record.PeerOrigin = record.PeerOrigin || IsPeerOrigin(ctx)
+	if record.PeerOrigin {
+		ctx = WithPeerOrigin(ctx)
+	}
 	token := &invocationToken{p: p, record: record, secret: rand.Text()}
 	p.invocations.active, p.invocations.intents = token, 0
 	return context.WithValue(ctx, invocationKey{}, token), func() {

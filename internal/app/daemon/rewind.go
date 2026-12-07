@@ -65,6 +65,9 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		info = proto.CloneOf(saved.Info)
 		transcriptPath = saved.TranscriptPath
 	}
+	if err := d.denyPeerSession(ctx, target, sessionID, info); err != nil {
+		return nil, err
+	}
 	agentName := info.GetAgent()
 	configured := d.agents()
 	acpB := d.acpBridge(sessionID)

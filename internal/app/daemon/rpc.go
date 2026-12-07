@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -23,8 +24,12 @@ type routed interface {
 	GetNodeId() string
 }
 
+func isSSHNodeID(nodeID string) bool {
+	return config.IsSSHNodeID(strings.TrimSpace(nodeID))
+}
+
 func (d *Daemon) isDirectSSH(nodeID string) bool {
-	return d.ssh != nil && d.ssh.isDirect(nodeID)
+	return d.ssh != nil && d.ssh.isDirect(strings.TrimSpace(nodeID))
 }
 
 type sessionTargeted interface {
@@ -50,18 +55,19 @@ var errPeerSSHHostDenied = errors.New("SSH host targets are local-only")
 // isLocalSSHSession reports whether session id (live or saved) belongs to a
 // node-local SSH host ("ssh:<id>").
 func (d *Daemon) isLocalSSHSession(id string) bool {
+	id = strings.TrimSpace(id)
 	if d == nil || id == "" {
 		return false
 	}
 	if d.sessions != nil {
-		if s, ok := d.sessions.get(id); ok && config.IsSSHNodeID(s.Info().GetNodeId()) {
+		if s, ok := d.sessions.get(id); ok && isSSHNodeID(s.Info().GetNodeId()) {
 			return true
 		}
 	}
 	d.sessionMu.Lock()
 	saved, kept := d.saved[id]
 	d.sessionMu.Unlock()
-	return kept && config.IsSSHNodeID(saved.Info.GetNodeId())
+	return kept && isSSHNodeID(saved.Info.GetNodeId())
 }
 
 // denyPeerSSHTarget rejects requests from mesh peers targeting any SSH host
@@ -70,7 +76,25 @@ func (d *Daemon) denyPeerSSHTarget(ctx context.Context, nodeID, sessionID string
 	if !isFromPeer(ctx) {
 		return nil
 	}
-	if config.IsSSHNodeID(nodeID) || (sessionID != "" && d.isLocalSSHSession(sessionID)) {
+	nodeID = strings.TrimSpace(nodeID)
+	sessionID = strings.TrimSpace(sessionID)
+	if isSSHNodeID(nodeID) || (sessionID != "" && d.isLocalSSHSession(sessionID)) {
+		return errPeerSSHHostDenied
+	}
+	return nil
+}
+
+// denyPeerSession enforces local-only SSH isolation at the session lookup
+// layer after resolving a session's info, failing closed for mesh peers before
+// touching any bridge, PTY, transcript, or worktree.
+func (d *Daemon) denyPeerSession(ctx context.Context, targetNodeID, sessionID string, info *protocol.SessionInfo) error {
+	if !isFromPeer(ctx) {
+		return nil
+	}
+	if err := d.denyPeerSSHTarget(ctx, targetNodeID, sessionID); err != nil {
+		return err
+	}
+	if info != nil && (isSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0) {
 		return errPeerSSHHostDenied
 	}
 	return nil
@@ -80,7 +104,9 @@ func (d *Daemon) denyPeerSSHTarget(ctx context.Context, nodeID, sessionID string
 // belonging to SSH host nodeID (for example an exited direct session kept
 // locally after nodeID switched to daemon mode).
 func (d *Daemon) ownsLocalSSHSession(nodeID, id string) bool {
-	if d == nil || id == "" || !config.IsSSHNodeID(nodeID) {
+	nodeID = strings.TrimSpace(nodeID)
+	id = strings.TrimSpace(id)
+	if d == nil || id == "" || !isSSHNodeID(nodeID) {
 		return false
 	}
 	d.sessionMu.Lock()
@@ -102,11 +128,13 @@ func (d *Daemon) ownsLocalSSHSession(nodeID, id string) bool {
 // targets must match sessionNodeID exactly so a direct-SSH request cannot
 // address another SSH host's or the local machine's session by bare ID.
 func (d *Daemon) sessionMatchesTarget(targetNodeID, sessionNodeID string) bool {
+	targetNodeID = strings.TrimSpace(targetNodeID)
+	sessionNodeID = strings.TrimSpace(sessionNodeID)
 	if targetNodeID == "" {
 		return true
 	}
 	if d.local(targetNodeID) {
-		return !config.IsSSHNodeID(sessionNodeID)
+		return !isSSHNodeID(sessionNodeID)
 	}
 	return sessionNodeID == targetNodeID
 }
@@ -146,6 +174,7 @@ func onDirectSSH[R any](ctx context.Context, d *Daemon, nodeID string, work func
 		var zero R
 		return zero, errPeerSSHHostDenied
 	}
+	nodeID = strings.TrimSpace(nodeID)
 	if d == nil || d.ssh == nil {
 		var zero R
 		return zero, errors.New("SSH hosts are not active")

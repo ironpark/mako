@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1549,4 +1550,163 @@ func FuzzAllowedGuestEnv(f *testing.F) {
 			t.Fatalf("blocked key accepted: %q", k)
 		}
 	})
+}
+
+func TestRunIsolatedKillsGrandchildProcessesOnCancel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix process group orphan test requires unix signals")
+	}
+	if err := wasmtime.LoadError(); err != nil {
+		t.Fatalf("wasmtime unavailable: %v", err)
+	}
+
+	binDir := t.TempDir()
+	pidFile := filepath.Join(t.TempDir(), "grandchild.pid")
+	fakeNpm := filepath.Join(binDir, "npm")
+	script := "#!/bin/sh\n" +
+		"sleep 30 &\n" +
+		"gp=$!\n" +
+		"printf '%s\\n' \"$gp\" > \"" + pidFile + ".tmp\"\n" +
+		"mv \"" + pidFile + ".tmp\" \"" + pidFile + "\"\n" +
+		"wait\n"
+	if err := os.WriteFile(fakeNpm, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	// WASM component that calls zed:extension/nodejs#npm-package-latest-version
+	// inside context-server-command, which spawns our fake npm above.
+	const wat = `
+(component
+  (import "zed:extension/nodejs" (instance $nodejs
+    (export "npm-package-latest-version" (func (param "package-name" string) (result (result string (error string)))))
+  ))
+  (import "project" (type $project (sub resource)))
+  (type $command-def (record
+    (field "command" string)
+    (field "args" (list string))
+    (field "env" (list (tuple string string)))
+  ))
+  (export $command "command" (type $command-def))
+  (alias export $nodejs "npm-package-latest-version" (func $npm-latest))
+  (core func $c-drop-project (canon resource.drop $project))
+  (core module $mem-mod
+    (memory (export "memory") 1)
+    (func (export "cabi_realloc") (param i32 i32 i32 i32) (result i32)
+      (i32.const 512))
+  )
+  (core instance $mem-inst (instantiate $mem-mod))
+  (core func $c-npm-latest (canon lower (func $npm-latest)
+    (memory (core memory $mem-inst "memory"))
+    (realloc (core func $mem-inst "cabi_realloc"))))
+  (core module $m
+    (import "env" "memory" (memory 1))
+    (import "nodejs" "npm-package-latest-version" (func $npm-latest (param i32 i32 i32)))
+    (import "host" "drop-project" (func $drop-project (param i32)))
+    ;; "slow-pkg" (8 bytes) at offset 64
+    (data (i32.const 64) "slow-pkg")
+    (func (export "init-extension"))
+    (func (export "context-server-command") (param i32 i32) (param $proj i32) (result i32)
+      (call $drop-project (local.get $proj))
+      (call $npm-latest (i32.const 64) (i32.const 8) (i32.const 128))
+      (i32.const 256))
+  )
+  (core instance $ci-env (export "memory" (memory $mem-inst "memory")))
+  (core instance $ci-nodejs (export "npm-package-latest-version" (func $c-npm-latest)))
+  (core instance $ci-host (export "drop-project" (func $c-drop-project)))
+  (core instance $i (instantiate $m
+    (with "env" (instance $ci-env))
+    (with "nodejs" (instance $ci-nodejs))
+    (with "host" (instance $ci-host))
+  ))
+  (func (export "init-extension") (canon lift (core func $i "init-extension")))
+  (func (export "context-server-command")
+    (param "context-server-id" string)
+    (param "project" (borrow $project))
+    (result (result $command (error string)))
+    (canon lift (core func $i "context-server-command")
+      (memory (core memory $mem-inst "memory"))
+      (realloc (core func $mem-inst "cabi_realloc"))))
+)`
+	wasmBin, err := wasmtime.Wat2Wasm(wat)
+	if err != nil {
+		t.Fatalf("Wat2Wasm: %v", err)
+	}
+	extDir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(extDir, "extension.wasm"), wasmBin, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	ext := zed.Extension{
+		Dir: extDir,
+		Manifest: zed.Manifest{
+			ID:             "orphan-grandchild",
+			Name:           "orphan-grandchild",
+			Version:        "1.0.0",
+			ContextServers: map[string]struct{}{"srv": {}},
+		},
+	}
+	ext.Lib.Version = "0.7.0"
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, runErr := RunIsolatedCommand(ctx, IsolatedRequest{
+			WorkDir:   t.TempDir(),
+			Extension: ext,
+			ServerID:  "srv",
+		})
+		errCh <- runErr
+	}()
+
+	var grandchildPID int
+	waitPIDDeadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(waitPIDDeadline) {
+		if raw, readErr := os.ReadFile(pidFile); readErr == nil {
+			if p, parseErr := strconv.Atoi(strings.TrimSpace(string(raw))); parseErr == nil && p > 0 {
+				grandchildPID = p
+				break
+			}
+		}
+		select {
+		case runErr := <-errCh:
+			t.Fatalf("RunIsolatedCommand exited before grandchild spawned: %v", runErr)
+		default:
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	if grandchildPID <= 0 {
+		t.Fatal("timed out waiting for grandchild PID file")
+	}
+	t.Cleanup(func() { killTestPID(grandchildPID) })
+
+	if alive, _ := testProcessStatus(grandchildPID); !alive {
+		t.Fatalf("grandchild PID %d was not alive before cancel", grandchildPID)
+	}
+
+	time.Sleep(200 * time.Millisecond)
+	cancelAt := time.Now()
+	cancel()
+
+	select {
+	case runErr := <-errCh:
+		if !errors.Is(runErr, context.Canceled) {
+			t.Fatalf("RunIsolatedCommand err = %v, want context.Canceled", runErr)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RunIsolatedCommand did not return within 2s after cancel")
+	}
+	if elapsed := time.Since(cancelAt); elapsed >= 2*time.Second {
+		t.Fatalf("RunIsolatedCommand took too long after cancel: %v", elapsed)
+	}
+
+	esrchDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(esrchDeadline) {
+		if _, esrch := testProcessStatus(grandchildPID); esrch {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("grandchild PID %d survived >2s after worker cancel (orphaned)", grandchildPID)
 }

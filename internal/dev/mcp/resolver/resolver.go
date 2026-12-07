@@ -35,9 +35,40 @@ type Resolver struct {
 	Extensions, Work string
 	Log              *slog.Logger
 
-	mu    sync.Mutex // guards turns and cache
-	turns map[string]chan struct{}
+	mu    sync.Mutex // guards cache
 	cache map[string]cached
+}
+
+type extensionTurnKey struct {
+	work  string
+	extID string
+}
+
+var (
+	extensionTurnsMu sync.Mutex
+	extensionTurns   = map[extensionTurnKey]chan struct{}{}
+)
+
+// extensionTurn returns the shared per-(work, extID) serialization semaphore
+// used by both Resolver.resolveServer and Configuration so concurrent resolves
+// and settings previews never mutate the same extension work directory at once.
+func extensionTurn(work, extID string) chan struct{} {
+	if work != "" {
+		if abs, err := filepath.Abs(work); err == nil {
+			work = abs
+		} else {
+			work = filepath.Clean(work)
+		}
+	}
+	key := extensionTurnKey{work: work, extID: extID}
+	extensionTurnsMu.Lock()
+	defer extensionTurnsMu.Unlock()
+	ch, ok := extensionTurns[key]
+	if !ok {
+		ch = make(chan struct{}, 1)
+		extensionTurns[key] = ch
+	}
+	return ch
 }
 
 type cached struct {
@@ -76,17 +107,7 @@ func (r *Resolver) ResolveOnly(ctx context.Context, servers map[string]mcp.Serve
 }
 
 func (r *Resolver) serverTurn(id string) chan struct{} {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	if r.turns == nil {
-		r.turns = map[string]chan struct{}{}
-	}
-	ch, ok := r.turns[id]
-	if !ok {
-		ch = make(chan struct{}, 1)
-		r.turns[id] = ch
-	}
-	return ch
+	return extensionTurn(r.Work, id)
 }
 
 func cloneLaunch(l Launch) Launch {
@@ -280,8 +301,26 @@ func settingsFor(category string, s mcp.Server) (string, error) {
 
 // Configuration asks the extension that has the server how to set it up,
 // for the settings page: its instructions and default settings. Previewing
-// configuration never permits npm installs or host command execution.
+// configuration never permits npm installs or host command execution, and
+// serializes on the shared (work, ext.ID) turn so it never races with an
+// active Resolve on the same extension work directory.
 func Configuration(ctx context.Context, ext zed.Extension, work, id string) (*zedhost.ContextServerConfiguration, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	turn := extensionTurn(work, ext.ID)
+	select {
+	case turn <- struct{}{}:
+		defer func() { <-turn }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	return zedhost.RunIsolatedConfiguration(ctx, configurationRequest(ext, work, id))
 }
 

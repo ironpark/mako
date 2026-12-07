@@ -97,6 +97,11 @@ type savedSession struct {
 	// explicitly targeted an external remote server (for example Codex
 	// `--remote`), distinct from Mako's managed local app-server `--remote`.
 	ExternalRemote bool
+	// ExemptADBPorts records reserved borrowed-ADB loopback ports
+	// ([adbLeasePortMin, adbLeasePortMax]) exempted in this live sandboxed
+	// session's OS sandbox profile so daemon restarts/reattaches never hand
+	// those ports to another session while this process is still alive.
+	ExemptADBPorts []int
 }
 
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
@@ -147,8 +152,9 @@ type savedJSON struct {
 	ResumeHint       *resume.Hint         `json:"resume_hint,omitempty"`
 	WasRunning       bool                 `json:"was_running,omitempty"`
 
-	OMPTranscriptExpected bool `json:"omp_transcript_expected,omitempty"`
-	ExternalRemote        bool `json:"external_remote,omitempty"`
+	OMPTranscriptExpected bool  `json:"omp_transcript_expected,omitempty"`
+	ExternalRemote        bool  `json:"external_remote,omitempty"`
+	ExemptADBPorts        []int `json:"exempt_adb_ports,omitempty"`
 }
 
 var (
@@ -175,6 +181,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
 		TurnCheckpoint: e.TurnCheckpoint,
 		ResumeHint:     e.ResumeHint, WasRunning: e.WasRunning, ExternalRemote: e.ExternalRemote,
+		ExemptADBPorts: normalizeExemptADBPorts(e.ExemptADBPorts),
 	})
 }
 
@@ -201,6 +208,7 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.ResumeHint = raw.ResumeHint
 	e.WasRunning = raw.WasRunning
 	e.ExternalRemote = raw.ExternalRemote
+	e.ExemptADBPorts = normalizeExemptADBPorts(raw.ExemptADBPorts)
 	if len(raw.Info) > 0 {
 		if err := savedUnmarshal.Unmarshal(raw.Info, e.Info); err != nil {
 			return fmt.Errorf("info: %w", err)
@@ -1238,6 +1246,11 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	entry.ParentID, entry.ParentNodeID = parent, parentNode
 	entry.PluginID, entry.PluginInstallID = pluginID, installID
 	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
+	if launch.Sandbox != "" {
+		entry.ExemptADBPorts = normalizeExemptADBPorts(d.sessionBorrowedADBPorts(id))
+	} else {
+		entry.ExemptADBPorts = nil
+	}
 	entry.ForceFresh = false
 	// Capture pre-rewrite external --remote provenance before
 	// prepareCodexAppServerWithCore injects Mako's managed --remote flag.
@@ -1486,6 +1499,10 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 					var cleared bool
 					current, cleared = current.clearRestoreState()
 					changed = changed || cleared
+				}
+				if len(current.ExemptADBPorts) > 0 {
+					current.ExemptADBPorts = nil
+					changed = true
 				}
 				if current.Intent == "live" || current.Intent == "starting" {
 					current = current.stopped(s.Info().ExitCode)
@@ -2136,6 +2153,7 @@ func (entry savedSession) clearRestoreState() (savedSession, bool) {
 func (entry savedSession) stopped(exitCode *int64) savedSession {
 	entry.ACP, entry.ACPInit = nil, nil
 	entry.Intent, entry.RunID, entry.CodexRunID, entry.AgentPID = "", "", "", 0
+	entry.ExemptADBPorts = nil
 	entry.Info = proto.CloneOf(entry.Info)
 	entry.Info.State, entry.Info.Busy, entry.Info.Idle, entry.Info.ExitCode = protocol.StateStopped, false, false, exitCode
 	return entry

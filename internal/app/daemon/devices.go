@@ -56,18 +56,124 @@ func reservedADBLeasePorts() []int {
 	return ports
 }
 
+// normalizeExemptADBPorts filters ports to the reserved borrowed-ADB loopback
+// range [adbLeasePortMin, adbLeasePortMax], deduplicated and sorted.
+func normalizeExemptADBPorts(ports []int) []int {
+	if len(ports) == 0 {
+		return nil
+	}
+	var out []int
+	for _, p := range ports {
+		if p >= adbLeasePortMin && p <= adbLeasePortMax && !slices.Contains(out, p) {
+			out = append(out, p)
+		}
+	}
+	slices.Sort(out)
+	return out
+}
+
+// extractExemptADBPortsFromEnv extracts any reserved borrowed-ADB loopback
+// port recorded in a session's launch/transcript environment (ADB_SERVER_SOCKET
+// or ANDROID_ADB_SERVER_PORT).
+func extractExemptADBPortsFromEnv(env map[string]string) []int {
+	if len(env) == 0 {
+		return nil
+	}
+	var ports []int
+	if p, ok := parseADBServerSocketPort(env["ADB_SERVER_SOCKET"]); ok {
+		ports = append(ports, p)
+	}
+	if raw := strings.TrimSpace(env["ANDROID_ADB_SERVER_PORT"]); raw != "" {
+		if p, err := strconv.Atoi(raw); err == nil {
+			ports = append(ports, p)
+		}
+	}
+	return normalizeExemptADBPorts(ports)
+}
+
+// reservedByOtherLiveSessions collects every reserved ADB lease port exempted
+// in the OS sandbox profile of another currently live/running (or unattached
+// live/starting/stopping) session so makod never hands a port still reachable
+// by a live sandboxed process to another session after a daemon restart.
+func (d *Daemon) reservedByOtherLiveSessions(forSessionID string) map[int]bool {
+	if d == nil {
+		return nil
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	var reserved map[int]bool
+	for id, entry := range d.saved {
+		if id == forSessionID || len(entry.ExemptADBPorts) == 0 {
+			continue
+		}
+		live := false
+		if d.sessions != nil {
+			if s, ok := d.sessions.get(id); ok && s.Info().GetState() != protocol.StateExited {
+				live = true
+			}
+		}
+		if !live && entry.Intent != "" {
+			live = true
+		}
+		if !live {
+			continue
+		}
+		for _, p := range entry.ExemptADBPorts {
+			if p >= adbLeasePortMin && p <= adbLeasePortMax {
+				if reserved == nil {
+					reserved = map[int]bool{}
+				}
+				reserved[p] = true
+			}
+		}
+	}
+	return reserved
+}
+
+// preferredExemptADBPorts returns forSessionID's own persisted exempt ADB lease
+// ports, normalized to [adbLeasePortMin, adbLeasePortMax].
+func (d *Daemon) preferredExemptADBPorts(forSessionID string) []int {
+	if d == nil || forSessionID == "" {
+		return nil
+	}
+	d.sessionMu.Lock()
+	ports := d.saved[forSessionID].ExemptADBPorts
+	d.sessionMu.Unlock()
+	return normalizeExemptADBPorts(ports)
+}
+
 // listenADBLeaseLoopback binds a loopback TCP listener inside the reserved
-// [adbLeasePortMin, adbLeasePortMax] range. It fails closed rather than
-// falling back to an unblocked ephemeral port when all reserved ports are
-// already occupied.
-func listenADBLeaseLoopback() (net.Listener, error) {
+// [adbLeasePortMin, adbLeasePortMax] range. It skips ports still exempted in
+// other live sandboxed sessions (even across daemon restarts when d.leases is
+// empty), prefers forSessionID's own persisted exempt port if free, and fails
+// closed rather than falling back to an unblocked ephemeral port.
+func (d *Daemon) listenADBLeaseLoopback(forSessionID string) (net.Listener, error) {
+	reserved := d.reservedByOtherLiveSessions(forSessionID)
 	var lastErr error
-	for port := adbLeasePortMin; port <= adbLeasePortMax; port++ {
+	tryPort := func(port int) (net.Listener, bool) {
+		if port < adbLeasePortMin || port > adbLeasePortMax || reserved[port] {
+			return nil, false
+		}
 		ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
 		if err == nil {
-			return ln, nil
+			return ln, true
 		}
 		lastErr = err
+		return nil, false
+	}
+	preferred := d.preferredExemptADBPorts(forSessionID)
+	for _, port := range preferred {
+		if ln, ok := tryPort(port); ok {
+			return ln, nil
+		}
+	}
+	for port := adbLeasePortMin; port <= adbLeasePortMax; port++ {
+		if slices.Contains(preferred, port) {
+			continue
+		}
+		if ln, ok := tryPort(port); ok {
+			return ln, nil
+		}
 	}
 	if lastErr != nil {
 		return nil, fmt.Errorf("no free reserved ADB lease loopback port in %d..%d: %w", adbLeasePortMin, adbLeasePortMax, lastErr)
@@ -834,7 +940,7 @@ func (d *Daemon) borrow(ctx context.Context, r *protocol.Borrow, session string)
 	}
 	var ln net.Listener
 	if kind == protocol.DeviceADB {
-		ln, err = listenADBLeaseLoopback()
+		ln, err = d.listenADBLeaseLoopback(session)
 	} else {
 		ln, err = net.Listen("tcp", "127.0.0.1:0")
 	}

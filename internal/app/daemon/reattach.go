@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -433,6 +434,11 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 		s.SetTitle(info.GetTitle())
 	}
 	e.Intent, e.AgentPID = "live", s.PID()
+	if e.Sandbox != "" {
+		e.ExemptADBPorts = normalizeExemptADBPorts(append(slices.Clone(e.ExemptADBPorts), extractExemptADBPortsFromEnv(pty.meta.TranscriptEnv)...))
+	} else {
+		e.ExemptADBPorts = nil
+	}
 	e.Info = s.Info()
 	e.Info.Command = nil
 	d.sessionMu.Lock()
@@ -855,6 +861,15 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 	}
 	b.attach(s)
 	e.ACPSessionID, e.Info, e.Intent, e.AgentPID, e.ACP = b.acpSessionID.Load(), s.Info(), "live", b.agentPID, &b.coreMeta
+	if e.Sandbox != "" {
+		if peer != nil {
+			e.ExemptADBPorts = normalizeExemptADBPorts(append(slices.Clone(e.ExemptADBPorts), extractExemptADBPortsFromEnv(peer.meta.TranscriptEnv)...))
+		} else {
+			e.ExemptADBPorts = normalizeExemptADBPorts(e.ExemptADBPorts)
+		}
+	} else {
+		e.ExemptADBPorts = nil
+	}
 	e.Info.Command = nil
 	if b.coreMeta.ConnectionID != "" {
 		e.ACPInit, _ = b.checkpointInitRaw()

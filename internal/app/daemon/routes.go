@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/mesh/meshroute"
+	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -201,10 +202,11 @@ func withFromPeer(ctx context.Context) context.Context {
 	return context.WithValue(ctx, fromPeerKey{}, true)
 }
 
-// isFromPeer reports whether ctx came from a remote IVNP peer stream.
+// isFromPeer reports whether ctx came from a remote IVNP peer stream or a
+// peer-originated plugin invocation.
 func isFromPeer(ctx context.Context) bool {
 	if v, _ := ctx.Value(fromPeerKey{}).(bool); v {
 		return true
 	}
-	return peerOf(ctx) != "" || hopsOf(ctx) > 0
+	return peerOf(ctx) != "" || hopsOf(ctx) > 0 || plugin.IsPeerOrigin(ctx)
 }

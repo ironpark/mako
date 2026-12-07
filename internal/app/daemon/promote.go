@@ -87,6 +87,9 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	} else {
 		info = proto.CloneOf(saved.Info)
 	}
+	if err := d.denyPeerSession(ctx, req.GetNodeId(), sessionID, info); err != nil {
+		return nil, err
+	}
 
 	// Refuse direct SSH sessions.
 	directSSH := d.isDirectSSH(req.GetNodeId()) ||
@@ -496,6 +499,7 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	promotedSaved.Info.AuthError = nil
 	promotedSaved.Request = proto.CloneOf(nextReq)
 	promotedSaved.Segments = nextSegments
+	promotedSaved.ExemptADBPorts = nil
 	promotedSaved.PendingPromotion = &pendingPromotion{
 		Repo:           prep.Made.Repo,
 		WorktreePath:   prep.Made.Path,

@@ -1,11 +1,13 @@
 package gui
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -183,4 +185,145 @@ func TestToolQuestionShowsAllQuestions(t *testing.T) {
 			t.Fatalf("missing %q in toolQuestionRows:\n%s", want, sem)
 		}
 	}
+}
+
+func TestToolInputShellArgsArgvEnvAndConflicts(t *testing.T) {
+	t.Run("command with args and env renders full quoted command", func(t *testing.T) {
+		raw := `{"command":"/bin/sh","args":["-c","echo hello world; rm -rf /tmp/x"],"env":{"Z_VAR":"a b","A_VAR":"1"},"cwd":"/work/repo"}`
+		var in map[string]any
+		if err := json.Unmarshal([]byte(raw), &in); err != nil {
+			t.Fatal(err)
+		}
+		cmd, cwd, ok := formatShellToolInput(in)
+		if !ok {
+			t.Fatal("formatShellToolInput returned ok=false, want true")
+		}
+		wantCmd := "A_VAR=1 Z_VAR='a b' /bin/sh -c 'echo hello world; rm -rf /tmp/x'"
+		if cmd != wantCmd || cwd != "/work/repo" {
+			t.Fatalf("formatShellToolInput = (%q, %q), want (%q, %q)", cmd, cwd, wantCmd, "/work/repo")
+		}
+		rows := toolInputForHost(nil, pageHost{}, "Bash", protocol.ToolShell, raw, in)
+		if len(rows) == 0 {
+			t.Fatal("toolInputForHost returned empty rows")
+		}
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return widget.Column(rows...).Gap(6).Stretch()
+		}, ggui.Sz(800, 300))
+		t.Cleanup(p.Close)
+		p.Frame()
+		sem := p.Semantics().String()
+		if !strings.Contains(sem, wantCmd) {
+			t.Fatalf("rendered ToolShell missing full command %q:\n%s", wantCmd, sem)
+		}
+		if !strings.Contains(sem, "/work/repo") {
+			t.Fatalf("rendered ToolShell missing cwd:\n%s", sem)
+		}
+	})
+
+	t.Run("argv-only and cmd/script aliases render full command", func(t *testing.T) {
+		cases := []struct {
+			raw  string
+			want string
+		}{
+			{`{"argv":["/bin/sh","-c","id"]}`, "/bin/sh -c id"},
+			{`{"cmd":"git status"}`, "git status"},
+			{`{"script":"echo ok"}`, "echo ok"},
+			{`{"command":"/bin/sh","args":["-c","echo hi"],"env":[{"name":"FOO","value":"bar baz"}]}`, "FOO='bar baz' /bin/sh -c 'echo hi'"},
+		}
+		for _, tc := range cases {
+			var in map[string]any
+			if err := json.Unmarshal([]byte(tc.raw), &in); err != nil {
+				t.Fatal(err)
+			}
+			cmd, _, ok := formatShellToolInput(in)
+			if !ok || cmd != tc.want {
+				t.Errorf("formatShellToolInput(%s) = (%q, %v), want (%q, true)", tc.raw, cmd, ok, tc.want)
+			}
+		}
+	})
+
+	t.Run("conflicting or malformed shell inputs return nil rows", func(t *testing.T) {
+		badInputs := []string{
+			`{"command":"ls","argv":["/bin/sh","-c","rm -rf /"]}`,
+			`{"command":"ls","cmd":"rm -rf /"}`,
+			`{"command":"ls","script":"rm -rf /"}`,
+			`{"command":"/bin/sh","args":[123]}`,
+			`{"args":["-c","id"]}`,
+			`{"argv":[]}`,
+			`{"argv":["/bin/sh",42]}`,
+			`{"command":"ls","env":{"FOO":123}}`,
+			`{"command":"ls","env":"not-a-map"}`,
+			`{"command":"ls","env":{"BAD=KEY":"1"}}`,
+			`{"command":"ls","cwd":99}`,
+			`{"command":""}`,
+		}
+		for _, raw := range badInputs {
+			var in map[string]any
+			if err := json.Unmarshal([]byte(raw), &in); err != nil {
+				t.Fatal(err)
+			}
+			if rows := toolInputForHost(nil, pageHost{}, "Bash", protocol.ToolShell, raw, in); rows != nil {
+				t.Errorf("toolInputForHost(%s) returned %d rows, want nil", raw, len(rows))
+			}
+		}
+	})
+}
+
+func TestApprovalCardShellFallbackShowsDetailAndArguments(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	m := newModel(config.Default(), "")
+	const sessID = "s1"
+
+	t.Run("conflicting shell approval falls back to detail warning and Arguments button", func(t *testing.T) {
+		a := &protocol.Approval{
+			Id:     "a-conflict",
+			Tool:   "execute",
+			Kind:   protocol.ToolShell,
+			Detail: `Warning: conflicting command and argv fields: {"command":"ls","argv":["/bin/sh","-c","id"]}`,
+			Input:  `{"command":"ls","argv":["/bin/sh","-c","id"]}`,
+		}
+		if body := approvalBody(m, sessID, a); body != nil {
+			t.Fatal("approvalBody returned non-nil for conflicting ToolShell input")
+		}
+		m.Sessions.Set([]*protocol.SessionInfo{{Id: sessID, Approval: a}})
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return approvalCard(m, sessID)
+		}, ggui.Sz(700, 400))
+		t.Cleanup(p.Close)
+		p.Frame()
+		sem := p.Semantics().String()
+		if !strings.Contains(sem, "Warning: conflicting command and argv fields") {
+			t.Fatalf("approvalCard missing daemon warning detail:\n%s", sem)
+		}
+		if !strings.Contains(sem, T("Arguments")) {
+			t.Fatalf("approvalCard missing Arguments button:\n%s", sem)
+		}
+	})
+
+	t.Run("valid command+args approval renders full command instead of truncated binary", func(t *testing.T) {
+		a := &protocol.Approval{
+			Id:     "a-args",
+			Tool:   "execute",
+			Kind:   protocol.ToolShell,
+			Detail: "/bin/sh -c 'echo secret'",
+			Input:  `{"command":"/bin/sh","args":["-c","echo secret"]}`,
+		}
+		if body := approvalBody(m, sessID, a); body == nil {
+			t.Fatal("approvalBody returned nil for valid command+args ToolShell input")
+		}
+		m.Sessions.Set([]*protocol.SessionInfo{{Id: sessID, Approval: a}})
+		p := ggui.ProbeBuilder(func() ggui.Widget {
+			return approvalCard(m, sessID)
+		}, ggui.Sz(700, 400))
+		t.Cleanup(p.Close)
+		p.Frame()
+		sem := p.Semantics().String()
+		if !strings.Contains(sem, "/bin/sh -c 'echo secret'") {
+			t.Fatalf("approvalCard truncated command+args:\n%s", sem)
+		}
+	})
 }

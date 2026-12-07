@@ -349,6 +349,9 @@ func (d *Daemon) peerSupportsRevision(nodeID string, minRev int64) bool {
 
 func (g daemonGitHost) Status(ctx context.Context, t plugin.GitTarget, base string) (*protocol.GitChanges, error) {
 	d := g.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	req := &protocol.GitStatus{Path: t.Path, Base: base}
 	var pathPrefix string
 	var restricted bool
@@ -385,6 +388,9 @@ func (g daemonGitHost) Log(ctx context.Context, t plugin.GitTarget, max int, kno
 
 func (g daemonGitHost) LogWithBase(ctx context.Context, t plugin.GitTarget, max int, known, base string) (*protocol.GitHistory, error) {
 	d := g.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	req := &protocol.GitLog{Root: t.Path, Max: int64(max), Known: known, Base: base}
 	if d.isLocalGitNode(t.Node) {
 		return d.gitLogLocal(ctx, req)
@@ -405,6 +411,9 @@ func (g daemonGitHost) LogWithBase(ctx context.Context, t plugin.GitTarget, max 
 
 func (g daemonGitHost) ScopedChanges(ctx context.Context, t plugin.GitTarget, r *protocol.GitScopedChanges) (*protocol.GitScopedChangesResult, error) {
 	d := g.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	req := proto.CloneOf(r)
 	if req == nil {
 		req = &protocol.GitScopedChanges{}
@@ -446,6 +455,9 @@ func (g daemonGitHost) ScopedChanges(ctx context.Context, t plugin.GitTarget, r 
 
 func (g daemonGitHost) Show(ctx context.Context, t plugin.GitTarget, hash string) (*protocol.GitCommitInfo, error) {
 	d := g.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	req := &protocol.GitShow{Root: t.Path, Hash: hash}
 	if d.isLocalGitNode(t.Node) {
 		return d.gitShowLocal(ctx, req)
@@ -464,6 +476,9 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 		return "", errors.New("missing git run request")
 	}
 	d := g.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return "", err
+	}
 	req := proto.CloneOf(r)
 	req.Root = t.Path
 	// Never trust a caller/plugin-supplied Worktree; resolve it daemon-side.
@@ -546,6 +561,9 @@ func (g daemonGitHost) Run(ctx context.Context, t plugin.GitTarget, r *protocol.
 
 func (g daemonGitHost) DraftText(ctx context.Context, t plugin.GitTarget, req plugin.GitDraftRequest) (*plugin.GitDraftResult, error) {
 	d := g.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	kind := strings.ToLower(strings.TrimSpace(req.Kind))
 	base := strings.TrimSpace(req.Base)
 	if kind != "commit" && kind != "pr" {
@@ -819,6 +837,9 @@ func scopeRemoteGitRun(req *protocol.GitRun, top, folder string, resolvedPaths [
 func (g daemonGitHost) WatchesWorkTree() bool { return true }
 
 func (g daemonGitHost) Watch(ctx context.Context, t plugin.GitTarget, changed func()) error {
+	if err := g.d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return err
+	}
 	if g.d.isLocalGitNode(t.Node) {
 		return g.watchLocal(ctx, t, changed)
 	}
@@ -1220,6 +1241,9 @@ func (d *Daemon) repoStampFor(node, folder, top string) string {
 // forwarded to a peer.
 func (f daemonForgeHost) BranchStatus(ctx context.Context, t plugin.GitTarget, branch string) (*plugin.ForgeBranch, error) {
 	d := f.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	local := d.isLocalGitNode(t.Node)
 
 	useCurrent := branch == ""
@@ -1380,6 +1404,9 @@ func forgeRunsState(runs []*protocol.ForgeItem) string {
 // comments from its forge, locally or forwarded to a peer.
 func (f daemonForgeHost) PullRequestDetail(ctx context.Context, t plugin.GitTarget, number int32) (*plugin.ForgePRDetail, error) {
 	d := f.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	req := &protocol.ForgeView{
 		Root:    t.Path,
 		Kind:    protocol.ForgePR,
@@ -1451,6 +1478,9 @@ func (f daemonForgeHost) PullRequestDetail(ctx context.Context, t plugin.GitTarg
 // along with run metadata when available.
 func (f daemonForgeHost) FailedLogs(ctx context.Context, t plugin.GitTarget, runID int64, maxLines int32) (*plugin.ForgeFailedLogs, error) {
 	d := f.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	local := d.isLocalGitNode(t.Node)
 	runReq := &protocol.ForgeRun{
 		Root:   t.Path,
@@ -1527,6 +1557,9 @@ var _ plugin.ForgeActions = daemonForgeHost{}
 // tree at t, locally or forwarded to its node.
 func (f daemonForgeHost) List(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeList) (*protocol.ForgeItems, error) {
 	d := f.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	r := proto.CloneOf(req)
 	r.Root = t.Path
 	if d.isLocalGitNode(t.Node) {
@@ -1541,6 +1574,9 @@ func (f daemonForgeHost) List(ctx context.Context, t plugin.GitTarget, req *prot
 // at t in full, locally or forwarded to its node.
 func (f daemonForgeHost) View(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeView) (*protocol.ForgeDetail, error) {
 	d := f.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	r := proto.CloneOf(req)
 	r.Root = t.Path
 	if d.isLocalGitNode(t.Node) {
@@ -1569,6 +1605,9 @@ func (f daemonForgeHost) Run(ctx context.Context, t plugin.GitTarget, req *proto
 
 func (f daemonForgeHost) run(ctx context.Context, t plugin.GitTarget, req *protocol.ForgeRun) (*protocol.GitResult, error) {
 	d := f.d
+	if err := d.denyPeerSSHTarget(ctx, t.Node, ""); err != nil {
+		return nil, err
+	}
 	r := proto.CloneOf(req)
 	r.Root = t.Path
 	var (

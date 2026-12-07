@@ -144,10 +144,7 @@ func (b *acpBridge) resolvePermission(
 			})
 		}
 	}
-	shownInput := rawInput
-	if len(shownInput) == 0 && len(canon) > 0 {
-		shownInput, _ = json.Marshal(canon)
-	}
+	shownInput := buildACPApprovalInput(kind, detail, shellPerm, fields, canon, rawInput)
 	ans := b.d.approvals.askACP(ctx, s, displayTool, kind, detail, shownInput, protoOpts)
 	if ans.Cancelled {
 		return "", true
@@ -959,6 +956,11 @@ func (d *Daemon) startACPSession(
 	entry.ParentID, entry.ParentNodeID = parent, parentNode
 	entry.PluginID, entry.PluginInstallID = pluginID, installID
 	entry.PinnedRepo, entry.PinnedRemote, entry.Sandbox = pinnedRepo, pinnedRemote, launch.Sandbox
+	if launch.Sandbox != "" {
+		entry.ExemptADBPorts = normalizeExemptADBPorts(d.sessionBorrowedADBPorts(id))
+	} else {
+		entry.ExemptADBPorts = nil
+	}
 	if d.coreBinary != "" {
 		entry.Intent = "starting"
 		if len(launch.Command) > 0 {

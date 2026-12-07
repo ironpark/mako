@@ -208,6 +208,8 @@ func (l *adbLent) forward(conn io.Writer, spec string) error {
 		return writeFail(conn, "mako forwards TCP ports, not "+local)
 	case !validDeviceEndpoint(remote, false):
 		return writeFail(conn, "mako: unsupported forward remote endpoint '"+remote+"'")
+	case port > 0 && l.denyLoopbackPort != nil && l.denyLoopbackPort(port):
+		return writeFail(conn, fmt.Sprintf("mako: forward on loopback port %d is not allowed", port))
 	}
 	l.mu.Lock()
 	if f, ok := l.forwards[local]; ok && port != 0 {
@@ -224,7 +226,12 @@ func (l *adbLent) forward(conn io.Writer, spec string) error {
 	if err != nil {
 		return writeFail(conn, "cannot bind listener: "+err.Error())
 	}
-	port = ln.Addr().(*net.TCPAddr).Port
+	boundPort := ln.Addr().(*net.TCPAddr).Port
+	if l.denyLoopbackPort != nil && l.denyLoopbackPort(boundPort) {
+		ln.Close()
+		return writeFail(conn, fmt.Sprintf("mako: forward on loopback port %d is not allowed", boundPort))
+	}
+	port = boundPort
 	f := &adbForward{ln: ln, remote: remote}
 	l.mu.Lock()
 	if l.ctx.Err() != nil {

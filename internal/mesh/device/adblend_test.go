@@ -321,3 +321,110 @@ func TestADBLentForwardAndPostTransportValidation(t *testing.T) {
 		t.Error("adb server was killed")
 	}
 }
+
+func reserveFreeLoopbackPort(t *testing.T) int {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+	return port
+}
+
+func TestADBLentForwardDeniesProtectedLoopbackPorts(t *testing.T) {
+	srv := adbfake.Start(t, "S1")
+	deniedFreePort := reserveFreeLoopbackPort(t)
+	allowedFreePort := reserveFreeLoopbackPort(t)
+	for allowedFreePort == deniedFreePort || allowedFreePort == 5037 || allowedFreePort == 25039 {
+		allowedFreePort = reserveFreeLoopbackPort(t)
+	}
+
+	deniedSet := map[int]bool{
+		5037:           true,
+		25039:          true,
+		deniedFreePort: true,
+	}
+	addr, _ := startTestADBProxyAndLent(t, srv, "S1", func(p int) bool {
+		return deniedSet[p]
+	})
+
+	// Explicit denied ports (including ADB 5037, Mako/AHP 25039, and a free denied port)
+	// must fail immediately with FAIL and leave the port unbound.
+	for _, tc := range []struct {
+		name string
+		req  string
+	}{
+		{"adb default port 5037", "host:forward:tcp:5037;tcp:9999"},
+		{"protected port 25039", "host:forward:tcp:25039;tcp:9999"},
+		{"norebind protected port 25039", "host:forward:norebind:tcp:25039;tcp:9999"},
+		{"free denied port", fmt.Sprintf("host:forward:tcp:%d;tcp:9999", deniedFreePort)},
+		{"post-transport denied port", "host:forward:tcp:5037;tcp:9999"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var reqs []string
+			wantPrefix := "FAIL"
+			if tc.name == "post-transport denied port" {
+				reqs = []string{"host:transport:S1", tc.req}
+				wantPrefix = "OKAYFAIL"
+			} else {
+				reqs = []string{tc.req}
+			}
+			got, _ := adbfake.Request(addr, reqs...)
+			if !strings.HasPrefix(got, wantPrefix) {
+				t.Fatalf("%v: got %q, want prefix %q", reqs, got, wantPrefix)
+			}
+		})
+	}
+
+	// Verify the denied free port was never bound (we can still listen on it).
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", deniedFreePort))
+	if err != nil {
+		t.Fatalf("denied port %d was unexpectedly bound: %v", deniedFreePort, err)
+	}
+	_ = ln.Close()
+
+	// Verify no forwards were recorded.
+	if list, _ := adbfake.Request(addr, "host:list-forward"); list != "OKAY0000" {
+		t.Fatalf("host:list-forward after denied forwards = %q, want OKAY0000", list)
+	}
+
+	// Verify an allowed port succeeds (both explicit and ephemeral tcp:0).
+	gotAllowed, _ := adbfake.Request(addr, fmt.Sprintf("host:forward:tcp:%d;tcp:9999", allowedFreePort))
+	wantPortStr := fmt.Sprintf("%d", allowedFreePort)
+	wantResp := fmt.Sprintf("OKAYOKAY%04x%s", len(wantPortStr), wantPortStr)
+	if gotAllowed != wantResp {
+		t.Fatalf("allowed explicit forward got %q, want %q", gotAllowed, wantResp)
+	}
+	gotEphemeral, _ := adbfake.Request(addr, "host:forward:tcp:0;tcp:9999")
+	if !strings.HasPrefix(gotEphemeral, "OKAYOKAY") {
+		t.Fatalf("allowed ephemeral forward got %q, want OKAYOKAY...", gotEphemeral)
+	}
+
+	// Post-listen ephemeral port check: when tcp:0 binds a port that denyLoopbackPort rejects,
+	// adbLent.forward must immediately close the listener and return FAIL.
+	t.Run("ephemeral tcp:0 denied post-listen closes socket", func(t *testing.T) {
+		var deniedEphemeral atomic.Int32
+		denyAllAddr, _ := startTestADBProxyAndLent(t, srv, "S1", func(p int) bool {
+			deniedEphemeral.Store(int32(p))
+			return true
+		})
+		got, _ := adbfake.Request(denyAllAddr, "host:forward:tcp:0;tcp:9999")
+		if !strings.HasPrefix(got, "FAIL") {
+			t.Fatalf("ephemeral forward with deny-all got %q, want FAIL...", got)
+		}
+		boundPort := int(deniedEphemeral.Load())
+		if boundPort <= 0 {
+			t.Fatalf("denyLoopbackPort was not invoked with ephemeral bound port (got %d)", boundPort)
+		}
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", boundPort))
+		if err != nil {
+			t.Fatalf("denied ephemeral port %d was left bound: %v", boundPort, err)
+		}
+		_ = ln.Close()
+		if list, _ := adbfake.Request(denyAllAddr, "host:list-forward"); list != "OKAY0000" {
+			t.Fatalf("host:list-forward after denied ephemeral = %q, want OKAY0000", list)
+		}
+	})
+}

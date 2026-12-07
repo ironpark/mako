@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -499,5 +500,81 @@ func TestResolveIsolatedWorkerEndToEndAndPreemption(t *testing.T) {
 	}
 	if elapsed >= 2*time.Second {
 		t.Fatalf("ResolveOnly(hang-srv) took too long to preempt: %v", elapsed)
+	}
+}
+
+func TestConfigurationSerializesWithResolveOnExtensionTurn(t *testing.T) {
+	extsDir := t.TempDir()
+	writeFakeExtension(t, extsDir, "ext-a", "srv-a")
+	writeFakeExtension(t, extsDir, "ext-b", "srv-b")
+	workDir := t.TempDir()
+	r := &Resolver{Extensions: extsDir, Work: workDir}
+
+	extA, err := Find(extsDir, "srv-a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extB, err := Find(extsDir, "srv-b")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Holding Resolver's per-(work, ext-a) turn blocks Configuration on the same (work, ext-a)
+	// until ctx expires, while a different extension or different work dir does not block.
+	turnA := r.serverTurn("ext-a")
+	turnA <- struct{}{}
+
+	ctxTimeout, cancelTimeout := context.WithTimeout(t.Context(), 30*time.Millisecond)
+	_, cfgErr := Configuration(ctxTimeout, extA, workDir, "srv-a")
+	cancelTimeout()
+	if !errors.Is(cfgErr, context.DeadlineExceeded) {
+		<-turnA
+		t.Fatalf("Configuration while turnA held = %v, want context.DeadlineExceeded", cfgErr)
+	}
+
+	// Different extension on the same workDir is NOT blocked by ext-a's turn
+	// (it proceeds to fail because fake extension has no wasm file, not DeadlineExceeded).
+	_, errOtherExt := Configuration(t.Context(), extB, workDir, "srv-b")
+	if errors.Is(errOtherExt, context.DeadlineExceeded) || errors.Is(errOtherExt, context.Canceled) {
+		<-turnA
+		t.Fatalf("Configuration(ext-b) unexpectedly blocked on ext-a's turn: %v", errOtherExt)
+	}
+
+	// Same extension on a DIFFERENT workDir is NOT blocked by workDir's turn.
+	_, errOtherWork := Configuration(t.Context(), extA, t.TempDir(), "srv-a")
+	if errors.Is(errOtherWork, context.DeadlineExceeded) || errors.Is(errOtherWork, context.Canceled) {
+		<-turnA
+		t.Fatalf("Configuration(other workDir) unexpectedly blocked on workDir's turn: %v", errOtherWork)
+	}
+
+	// 2. Concurrent Configuration waiting on turnA acquires it as soon as Resolve releases it.
+	done := make(chan error, 1)
+	go func() {
+		_, err := Configuration(t.Context(), extA, workDir, "srv-a")
+		done <- err
+	}()
+	select {
+	case err := <-done:
+		<-turnA
+		t.Fatalf("Configuration returned before turnA was released: %v", err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	<-turnA
+	select {
+	case err := <-done:
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+			t.Fatalf("Configuration after release returned ctx error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Configuration did not proceed after turnA was released")
+	}
+
+	// 3. Already-canceled context returns context.Canceled deterministically without touching workDir.
+	canceledCtx, cancelNow := context.WithCancel(t.Context())
+	cancelNow()
+	for range 20 {
+		if _, err := Configuration(canceledCtx, extA, workDir, "srv-a"); !errors.Is(err, context.Canceled) {
+			t.Fatalf("Configuration(canceledCtx) = %v, want context.Canceled", err)
+		}
 	}
 }

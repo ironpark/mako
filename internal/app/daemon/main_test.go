@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -111,6 +112,18 @@ func gateACPInitializeFromEnv() {
 // for by the user's SSH key, which would let the tests' daemons in to each
 // other and list keys the tests did not.
 func TestMain(m *testing.M) {
+	if os.Getenv("MAKO_TEST_HOOKMAIN_WORKER") == "1" {
+		if HookMain() {
+			os.Exit(0)
+		}
+		if lockDir := os.Getenv("MAKO_TEST_HOOKMAIN_LOCKDIR"); lockDir != "" {
+			if _, err := LockDir(lockDir); err != nil {
+				fmt.Fprintln(os.Stderr, err)
+				os.Exit(42)
+			}
+		}
+		os.Exit(43)
+	}
 	if zedhost.MaybeRunWorker() {
 		return
 	}

@@ -321,6 +321,10 @@ func TestDetachedQuickJSInvocation(t *testing.T) {
 			}
 		case method == "window.openUrl":
 			loadRecord, _ = invocationFromContext(ctx)
+			if !IsPeerOrigin(ctx) {
+				loadResult <- fmt.Errorf("peer-originated invocation ctx lost IsPeerOrigin")
+				return nil, context.Canceled
+			}
 			close(loadStarted)
 			select {
 			case <-eventEntered:
@@ -336,6 +340,9 @@ func TestDetachedQuickJSInvocation(t *testing.T) {
 			return nil, err
 		default:
 			eventRecord, _ = invocationFromContext(ctx)
+			if IsPeerOrigin(ctx) {
+				return nil, fmt.Errorf("local invocation ctx unexpectedly marked IsPeerOrigin")
+			}
 			close(eventEntered)
 			select {
 			case err := <-loadResult:

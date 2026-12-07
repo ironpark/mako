@@ -89,6 +89,10 @@ func (m *model) loadMCPInfo(exts []zed.Extension) {
 	}()
 }
 
+func isDefaultMCPServer(s mcp.Server) bool {
+	return s.Enabled == nil && len(bytes.TrimSpace(s.Settings)) == 0 && s.Command == nil && !s.AllowExtensionExec
+}
+
 // saveMCPServer merges a server's configuration into config.json, where the
 // daemon reads it for the next session.
 func (m *model) saveMCPServer(id string, s mcp.Server) {
@@ -96,7 +100,7 @@ func (m *model) saveMCPServer(id string, s mcp.Server) {
 	res, err := config.Edit(config.EditOptions{Fallback: m.cfg, Base: m.cfg}, func(doc *config.Document) (config.MergeReport, error) {
 		var rep config.MergeReport
 		diskSrv, hadDisk := doc.Config.ContextServers[id]
-		hasOurs := !(s.Enabled == nil && len(bytes.TrimSpace(s.Settings)) == 0 && s.Command == nil)
+		hasOurs := !isDefaultMCPServer(s)
 		merged, keep := config.MergeMCPServer(id, baseSrv, s, diskSrv, hadBase, hasOurs, hadDisk, &rep)
 		if keep {
 			if doc.Config.ContextServers == nil {
@@ -132,7 +136,7 @@ func (m *model) setMCPServerEnabled(id string, on bool) {
 			off := false
 			cur.Enabled = &off
 		}
-		if cur.Enabled == nil && len(bytes.TrimSpace(cur.Settings)) == 0 && cur.Command == nil {
+		if isDefaultMCPServer(cur) {
 			delete(doc.Config.ContextServers, id)
 		} else {
 			if doc.Config.ContextServers == nil {
@@ -168,7 +172,7 @@ func (m *model) saveMCPServerSettings(id string, settings json.RawMessage) {
 			rep.Overrode = append(rep.Overrode, p)
 		}
 		cur.Settings = mergedSettings
-		if cur.Enabled == nil && len(bytes.TrimSpace(cur.Settings)) == 0 && cur.Command == nil {
+		if isDefaultMCPServer(cur) {
 			delete(doc.Config.ContextServers, id)
 		} else {
 			if doc.Config.ContextServers == nil {

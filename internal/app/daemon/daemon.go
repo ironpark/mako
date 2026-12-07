@@ -1065,11 +1065,14 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		if err != nil {
 			return err
 		}
+		if err := d.denyPeerSSHTarget(ctx, "", payload.GetSessionId()); err != nil {
+			return err
+		}
 		s, ok := d.sessions.get(payload.GetSessionId())
 		if !ok {
 			return fmt.Errorf("unknown session %q", payload.GetSessionId())
 		}
-		if fromPeer && config.IsSSHNodeID(s.Info().GetNodeId()) {
+		if fromPeer && isSSHNodeID(s.Info().GetNodeId()) {
 			return errPeerSSHHostDenied
 		}
 		if err := resize(s, payload); err != nil {
@@ -1082,11 +1085,14 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		if err != nil {
 			return err
 		}
+		if err := d.denyPeerSSHTarget(ctx, "", payload.GetSessionId()); err != nil {
+			return err
+		}
 		s, ok := d.sessions.get(payload.GetSessionId())
 		if !ok {
 			return fmt.Errorf("unknown session %q", payload.GetSessionId())
 		}
-		if fromPeer && config.IsSSHNodeID(s.Info().GetNodeId()) {
+		if fromPeer && isSSHNodeID(s.Info().GetNodeId()) {
 			return errPeerSSHHostDenied
 		}
 		_, err = s.Write(payload.GetData())
