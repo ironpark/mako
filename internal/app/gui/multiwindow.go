@@ -163,15 +163,47 @@ func (m *model) repaintSecondaryWindows() {
 // of them to act on.
 var windowShortcuts = [...]string{"close_tab", "toggle_chat", "side_question"}
 
+// closeTabOfWindow closes tab id of layout key from the tab bar of a
+// window, sw's or, nil, the main window's or a detached pane's, leaving
+// the session running: a plugin tab through the window that shows it, and
+// any other out of that layout alone.
+func (m *model) closeTabOfWindow(sw *spaceWindowState, key, id string) {
+	if isPluginTab(id) {
+		if sw != nil && sw.peekLayoutKey() == key {
+			m.closePluginTabIn(sw, id)
+			return
+		}
+		if sw == nil && key == m.ws.layoutKey {
+			m.closePluginTab(id)
+			return
+		}
+	}
+	m.closeTabInKey(key, id)
+}
+
+// closeTabByShortcut is close_tab in a secondary window, owner, whose
+// tabs are layout key's: a session's tab asks to kill it there, as in the
+// main window; another closes as the window's tab bar closes it.
+func (m *model) closeTabByShortcut(owner string, sw *spaceWindowState, key, id string) {
+	if isSessionTab(id) {
+		m.askKillIn(owner, id)
+		return
+	}
+	m.closeTabOfWindow(sw, key, id)
+}
+
 // bindWindowShortcuts binds on w, a secondary window, the windowShortcuts
-// for the tab active names, asking what they ask in the window owner. They
+// for the tab tab names, of layout key, asking what they ask in the window
+// owner; sw is the Space window the tabs belong to, nil for the main one.
+// Closing a session's tab asks to kill it, as in the main window; another
+// tab closes as the window's tab bar closes it, in its own layout. They
 // follow the settings while the window is open, and go with it. Call it as
 // the window builds its root.
-func (m *model) bindWindowShortcuts(w *ggui.Window, owner string, active func() string) {
-	actions := [len(windowShortcuts)]func(id string){
-		func(id string) { m.askKillIn(owner, id) },
-		m.toggleChatOf,
-		func(id string) {
+func (m *model) bindWindowShortcuts(w *ggui.Window, owner string, sw *spaceWindowState, tab func() (key, id string)) {
+	actions := [len(windowShortcuts)]func(key, id string){
+		func(key, id string) { m.closeTabByShortcut(owner, sw, key, id) },
+		func(_, id string) { m.toggleChatOf(id) },
+		func(_, id string) {
 			if isSessionTab(id) && m.chatOn(id) {
 				m.openSideQuestion(id)
 			}
@@ -192,8 +224,8 @@ func (m *model) bindWindowShortcuts(w *ggui.Window, owner string, active func() 
 				if m.isRecordingShortcut() {
 					return
 				}
-				if id := active(); id != "" {
-					act(id)
+				if key, id := tab(); id != "" {
+					act(key, id)
 				}
 			}))
 		}
@@ -684,11 +716,11 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 			}
 		})
 		ggui.OnCleanup(hEsc.Remove)
-		m.bindWindowShortcuts(w, paneWindowOwner(ref), func() string {
+		m.bindWindowShortcuts(w, paneWindowOwner(ref), sw, func() (string, string) {
 			if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil {
-				return g.Active
+				return ref.Key, g.Active
 			}
-			return ""
+			return ref.Key, ""
 		})
 		ggui.OnCleanup(closed)
 		return detachedPaneRoot(m, ref, func() { w.Close() })
@@ -1002,7 +1034,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			}
 			sw.sidebarPage.Set("")
 		})
-		m.bindWindowShortcuts(w, spaceID, func() string { return m.spaceWindowActiveTab(sw) })
+		m.bindWindowShortcuts(w, spaceID, sw, func() (string, string) { return sw.peekLayoutKey(), m.spaceWindowActiveTab(sw) })
 		title := ggui.Derived(func() string { return m.spaceTitleByIDReactive(spaceID) + " — mako" })
 		ggui.Watch(title, func(t string) { w.SetTitle(t) })
 		exists := ggui.Derived(func() bool {
@@ -1844,19 +1876,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 				}
 			}).Icon(glyph).MaxLabelWidth(168).Selected(selected).Current(focused).
 				Preview(ptabs[tid].Preview).
-				OnClose(func() {
-					if isPluginTab(tid) {
-						if sw != nil && sw.peekLayoutKey() == key {
-							m.closePluginTabIn(sw, tid)
-							return
-						}
-						if sw == nil && key == m.ws.layoutKey {
-							m.closePluginTab(tid)
-							return
-						}
-					}
-					m.closeTabInKey(key, tid)
-				}).CloseName(Tf("Close %s", label))
+				OnClose(func() { m.closeTabOfWindow(sw, key, tid) }).CloseName(Tf("Close %s", label))
 			if isSessionTab(tid) {
 				dot := m.dotFor(tid)
 				t = t.Status(&activityDot{state: dot, quiet: true}).StatusWhile(func() bool { return dot() != dotRest })

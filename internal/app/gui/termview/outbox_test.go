@@ -244,3 +244,19 @@ func TestTermFailedSendFailsTheTerminal(t *testing.T) {
 type refusingLink struct{ *fakeLink }
 
 func (refusingLink) Input([]byte) error { return errors.New("broken pipe") }
+
+// A stream whose reader found it broken refuses input at once, so what was
+// meant for it can go another way, as the chat's sending does.
+func TestTermBrokenStreamRefusesInputAtOnce(t *testing.T) {
+	link := newFakeLink()
+	conn, err := New("s1", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	close(link.in) // the stream ends
+	waitFor(t, conn.Failed)
+	if err := conn.SendText("hello"); err == nil {
+		t.Fatal("a broken stream took the text")
+	}
+}

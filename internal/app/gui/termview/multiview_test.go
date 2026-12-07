@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 )
 
 // size is the terminal's size, cols by rows.
@@ -31,6 +32,7 @@ func TestTermSharedByTwoViewsKeepsOneSize(t *testing.T) {
 	ps := ggui.NewProbe(small, ggui.Sz(420, 220))
 	t.Cleanup(func() { pb.Close(); ps.Close(); close(link.in); conn.Close() })
 
+	pb.Click(ggui.Pt(500, 300)) // the big view has its window's keyboard throughout
 	pb.Frame()
 	bigSize := conn.size()
 	for range 10 {
@@ -74,6 +76,19 @@ func TestTermSharedByTwoViewsKeepsOneSize(t *testing.T) {
 	time.Sleep(2 * resizeSettle)
 	if rs := sent(); len(rs) == 0 || [2]uint16{rs[len(rs)-1][0], rs[len(rs)-1][1]} != smallSize {
 		t.Fatalf("the session was last sized %v; want %v", rs, smallSize)
+	}
+
+	// Typed in again, the big view takes it back, though it kept the
+	// keyboard in its window all along and gains no focus.
+	pb.Type(ggui.Mods{}, ggui.KeyA)
+	pb.Frame()
+	if got := conn.size(); got != bigSize {
+		t.Fatalf("after typing in the big view the size is %v; want %v", got, bigSize)
+	}
+	ps.Click(ggui.Pt(200, 100)) // and a click in the small one, back
+	ps.Frame()
+	if got := conn.size(); got != smallSize {
+		t.Fatalf("after a click in the small view the size is %v; want %v", got, smallSize)
 	}
 
 	// No longer shown, the small view lets the other have it back.
@@ -122,5 +137,43 @@ func TestTermRepaintsEveryViewShowingIt(t *testing.T) {
 	}
 	if n := wakes.Load(); n != 0 {
 		t.Fatalf("the windows were woken whole %d times", n)
+	}
+}
+
+// A view built where it can be swapped out, as a pane's switches between
+// a session's terminal and its chat, lets go of the size once swapped out:
+// the other view showing the session takes it.
+func TestTermViewSwappedOutHandsBackTheSize(t *testing.T) {
+	link := newFakeLink()
+	conn, err := New("s1", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	terminal := ggui.State(true)
+	pb := ggui.NewProbe(NewView(conn, defaultStyle, false), ggui.Sz(1000, 600))
+	ps := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Keyed(terminal, func(on bool) ggui.Widget {
+			if !on {
+				return widget.Box()
+			}
+			v := NewView(conn, defaultStyle, false)
+			ggui.OnCleanup(v.Release)
+			return v
+		})
+	}, ggui.Sz(420, 220))
+	t.Cleanup(func() { pb.Close(); ps.Close(); close(link.in); conn.Close() })
+
+	pb.Frame()
+	bigSize := conn.size()
+	ps.Click(ggui.Pt(200, 100))
+	ps.Frame()
+	if conn.size() == bigSize {
+		t.Fatal("the small view did not take the size")
+	}
+	terminal.Set(false) // the pane shows the chat
+	ps.Frame()
+	pb.Frame()
+	if got := conn.size(); got != bigSize {
+		t.Fatalf("after the small view was swapped out the size is %v; want %v", got, bigSize)
 	}
 }
