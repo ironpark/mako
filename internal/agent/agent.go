@@ -279,6 +279,16 @@ type ScreenLiveBaseline interface {
 	ExtractBaseline(screen string) string
 }
 
+// ScreenLivePrompt is optionally implemented alongside ScreenLive by an agent
+// whose screen cannot always tell the echo of a user prompt from the reply
+// below it by layout alone. ForPrompt returns the extractors (ScreenLive,
+// and ScreenLiveBaseline and ScreenLiveTurn where the agent has them) to use
+// while prompt, as the transcript logged it, is the user's latest: they take
+// an echo of exactly that prompt as the user's, whatever it holds.
+type ScreenLivePrompt interface {
+	ForPrompt(prompt string) ScreenLive
+}
+
 // ScreenLiveTurn is optionally implemented alongside ScreenLive to report the
 // count of rendered user prompt turns and the latest prompt's text on screen,
 // so the poller can reliably detect when a newly submitted user turn has not

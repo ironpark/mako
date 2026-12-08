@@ -3,8 +3,11 @@ package agy
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/mako/internal/agent"
 )
 
 func TestExtractLiveExistingFixtures(t *testing.T) {
@@ -938,6 +941,41 @@ func TestExtractLiveAgyPromptEchoAndReplyQuotes(t *testing.T) {
 			wantPrompt: "15 PR 에 로드맵 등은 추후 재 논의로 적고 close",
 		},
 		{
+			name: "reply_quote_right_under_a_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> close 15\n\n" +
+				"● Ran (gh pr close 15) (ctrl+o to expand)\n" +
+				"  │ 닫았습니다.\n" +
+				working,
+			wantLive:   "> 닫았습니다.",
+			wantTurns:  1,
+			wantPrompt: "close 15",
+		},
+		{
+			name: "reply_quote_holding_bars_after_a_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> how do I draw a separator?\n\n" +
+				"● Ran (cat table.txt) (ctrl+o to expand)\n" +
+				"  ⎿  ok\n\n" +
+				"  │ Use │ for a vertical separator,\n" +
+				"  │ and ┃ for a heavy one.\n" +
+				working,
+			wantLive:   "> Use │ for a vertical separator,\n> and ┃ for a heavy one.",
+			wantTurns:  1,
+			wantPrompt: "how do I draw a separator?",
+		},
+		{
+			name: "prompt_line_reading_like_a_tip_stays_in_the_prompt",
+			screen: divider + "\n" +
+				"> 문서에 팁 추가\n" +
+				"  Tip: Use /tasks to view running background tasks.\n\n" +
+				"  추가했습니다.\n" +
+				working,
+			wantLive:   "추가했습니다.",
+			wantTurns:  1,
+			wantPrompt: "문서에 팁 추가 Tip: Use /tasks to view running background tasks.",
+		},
+		{
 			name:       "finished_reply_is_not_live",
 			screen:     finished,
 			wantTurns:  1,
@@ -992,17 +1030,87 @@ func TestExtractLiveAgyPromptEchoAndReplyQuotes(t *testing.T) {
 		t.Fatal("the transcript's Markdown does not suppress the extracted reply")
 	}
 
-	// A box's rows and a borderless table's rows hold more bars than a
-	// quote's leading ones, and agy's own frames start at column 0.
-	for _, line := range []string{
-		"  │ - old line                             │",
-		"              │ docker:deploy, docker:down,        │ compose.tailscale.yaml 기준",
-		"│ ▾ Thought for 4s, 170 tokens (ctrl+o to collapse)",
-		"│   Checking Taskfile.yml and run_server.sh.",
-		"  │not a token",
+	// A box's row has a right edge, a table's rows a rule in their block,
+	// and agy's own frames start at column 0; bars in a quote's text are
+	// the writer's.
+	for _, tc := range []struct {
+		block []string
+		at    int
+		want  bool
+	}{
+		{[]string{"  │ - old line                             │"}, 0, false},
+		{[]string{
+			"  작업            │ 명령                               │ 비고",
+			"  ────────────────┼────────────────────────────────────┼──────",
+			"  배포            │ docker:build,                      │",
+			"                  │ docker:deploy, docker:down,        │ compose.tailscale.yaml 기준",
+		}, 3, false},
+		{[]string{"  ╭──────────", "  │ Use │ inside", "  ╰──────────"}, 1, false},
+		{[]string{"│ ▾ Thought for 4s, 170 tokens (ctrl+o to collapse)"}, 0, false},
+		{[]string{"│   Checking Taskfile.yml and run_server.sh."}, 0, false},
+		{[]string{"  │not a token"}, 0, false},
+		{[]string{"  │ Use │ for a vertical separator,", "  │ and ┃ for a heavy one."}, 0, true},
+		{[]string{"  │ Use │ for a vertical separator,", "  │ and ┃ for a heavy one."}, 1, true},
+		{[]string{"  │ │ nested"}, 0, true},
+		{[]string{"  │"}, 0, true},
 	} {
-		if isReplyQuoteLine(line) {
-			t.Errorf("isReplyQuoteLine(%q) = true", line)
+		if got := isReplyQuoteAt(tc.block, tc.at); got != tc.want {
+			t.Errorf("isReplyQuoteAt(%q, %d) = %v, want %v", tc.block, tc.at, got, tc.want)
+		}
+	}
+}
+
+// agy echoes a blank line in a prompt as a blank row, which plain text
+// cannot tell from the one that ends the echo: by layout alone, a prompt's
+// later paragraphs are the reply's. Read against the prompt the transcript
+// logged, the echo of exactly it is the user's. The paragraphs are those of
+// a recorded agy 1.5.20 screen (testdata/screen_btw_tab_to_expand.txt),
+// wrapped as recorded and unwrapped as the daemon reads them.
+func TestExtractAgainstTheLoggedPromptKeepsItsParagraphs(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "screen_btw_tab_to_expand.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := strings.Split(string(raw), "\n")[7:14] // the divider, the prompt's two paragraphs, and the reply
+	const header = "[Mako project task: parent session 5561ba51a5e043c4. Use the mako MCP tools to coordinate and send_message to report results to the parent.]"
+	const body = "This is a test session for checking the side chat feature. Reply with the single word READY. Do not use any tools, do not read files, and do not send messages."
+	prompt := header + "\n\n" + body
+	rule := strings.Repeat("─", 90)
+	working := "⣾  Generating...\n" + rule + "\n>\n" + rule + "\n" +
+		"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n"
+
+	unwrapped := slices.Concat(recorded[:3], []string{recorded[3] + " " + strings.TrimSpace(recorded[4])}, recorded[5:])
+	for name, lines := range map[string][]string{"wrapped": recorded, "unwrapped": unwrapped} {
+		t.Run(name, func(t *testing.T) {
+			screen := strings.Join(lines, "\n") + "\n" + working
+			view := New().ForPrompt(prompt)
+			if got := view.ExtractLive(screen, ""); got != "READY" {
+				t.Errorf("ExtractLive() = %q, want only the reply", got)
+			}
+			turns, last := view.(agent.ScreenLiveTurn).ExtractTurn(screen)
+			if turns != 1 || last != header+" "+body {
+				t.Errorf("ExtractTurn() = (%d, %q), want the whole prompt", turns, last)
+			}
+			// Another prompt's anchor leaves the screen to agy's layout.
+			if got := New().ForPrompt("something else").ExtractLive(screen, ""); got != New().ExtractLive(screen, "") {
+				t.Errorf("an unmatched anchor changed the extraction: %q", got)
+			}
+		})
+	}
+}
+
+// The transcript's Markdown suppresses what the screen showed of a reply
+// with nested quotes, however the Markdown spaces their markers and however
+// the screen wrapped them.
+func TestMatchesLoggedNestedQuotes(t *testing.T) {
+	for _, tc := range []struct{ extracted, logged string }{
+		{"> > nested quote", ">> nested quote"},
+		{"> > nested quote", "> > nested quote"},
+		{"> > a nested quote long enough to wrap\n> > onto a second line", ">> a nested quote long enough to wrap onto a second line"},
+		{"> outer\n>\n> > inner", "> outer\n>\n>> inner"},
+	} {
+		if !matchesLogged(tc.extracted, tc.logged) {
+			t.Errorf("matchesLogged(%q, %q) = false", tc.extracted, tc.logged)
 		}
 	}
 }

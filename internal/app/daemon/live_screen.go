@@ -155,11 +155,12 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 			}
 			return false, 0
 		}
-		if p.baseline != nil {
-			p.idleText = p.baseline.ExtractBaseline(screen)
+		_, baseline, turn := p.extractors()
+		if baseline != nil {
+			p.idleText = baseline.ExtractBaseline(screen)
 		}
-		if p.turn != nil {
-			p.idleTurns, p.idlePrompt = p.turn.ExtractTurn(screen)
+		if turn != nil {
+			p.idleTurns, p.idlePrompt = turn.ExtractTurn(screen)
 		}
 		p.idleOutputs = outputs
 		p.hasIdleBaseline = true
@@ -229,14 +230,15 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 	}
 	p.lastOutputs = outputs
 
+	driver, _, turn := p.extractors()
 	var curTurns int
 	var curPrompt string
-	hasTurn := p.turn != nil
+	hasTurn := turn != nil
 	if hasTurn {
-		curTurns, curPrompt = p.turn.ExtractTurn(screen)
+		curTurns, curPrompt = turn.ExtractTurn(screen)
 	}
 
-	extracted := p.driver.ExtractLive(screen, p.lastLogged)
+	extracted := driver.ExtractLive(screen, p.lastLogged)
 
 	// Gate A: When a new user prompt has already been logged in the transcript
 	// (awaitingReply == true) but the TUI has not yet painted that new prompt
@@ -266,7 +268,7 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 				p.idleText = ""
 			}
 		case extracted == p.idleText ||
-			p.driver.ExtractLive(screen, p.idleText) == "" ||
+			driver.ExtractLive(screen, p.idleText) == "" ||
 			isStaleOverlap(extracted, p.idleText, samePromptTurn):
 			extracted = ""
 		default:
@@ -356,6 +358,25 @@ func (p *screenLivePoller) clearGhost() {
 func lastLoggedAssistantText(path string, logs agent.Logs) string {
 	last, _, _ := lastLoggedTurn(path, logs)
 	return last
+}
+
+// extractors are the poller's reply, baseline and turn extractors for the
+// user's latest logged prompt: anchored to it when the agent can be
+// (agent.ScreenLivePrompt), its plain ones otherwise or with none logged.
+func (p *screenLivePoller) extractors() (agent.ScreenLive, agent.ScreenLiveBaseline, agent.ScreenLiveTurn) {
+	driver, baseline, turn := p.driver, p.baseline, p.turn
+	pp, ok := driver.(agent.ScreenLivePrompt)
+	if !ok || p.lastUser == "" {
+		return driver, baseline, turn
+	}
+	driver = pp.ForPrompt(p.lastUser)
+	if b, ok := driver.(agent.ScreenLiveBaseline); ok && baseline != nil {
+		baseline = b
+	}
+	if t, ok := driver.(agent.ScreenLiveTurn); ok && turn != nil {
+		turn = t
+	}
+	return driver, baseline, turn
 }
 
 // lastLoggedTurn reads the tail of path and returns the latest logged assistant

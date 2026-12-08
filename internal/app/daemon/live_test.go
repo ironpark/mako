@@ -1386,3 +1386,58 @@ func TestLiveSuggestionEndpointRejects(t *testing.T) {
 		t.Fatalf("unknown session status = %d, want 404", code)
 	}
 }
+
+// A prompt with a blank line in it echoes as two paragraphs, the second
+// indented as a reply is: the poller reads the screen against the prompt
+// the transcript logged, so the second paragraph never streams as the
+// assistant's.
+func TestAgyScreenLiveKeepsAMultiParagraphPromptOutOfTheReply(t *testing.T) {
+	d := meshDaemon(t, "agy-live-paragraphs")
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "transcript_full.jsonl")
+	user := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\n[Mako project task: report to the parent.]\n\nReply with the single word READY.\n</USER_REQUEST>"}`
+	if err := os.WriteFile(logPath, []byte(user+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `stty -echo
+rule="────────────────────────────────────────────────────────────────────────────────"
+div="────────────────────────────────────────────────────────────"
+while IFS= read -r cmd; do
+  printf '\033[2J\033[H%s\n> [Mako project task: report to the parent.]\n\n  Reply with the single word READY.\n\n  %s\n⣾  Generating...\n%s\n>\n%s\nesc to cancel                          auto · Gemini 4 Hydrogen · medium' "$div" "$cmd" "$rule" "$rule"
+done`
+	s, err := session.Start(session.Spec{
+		ID: "agy-p", NodeID: d.config().NodeID, Agent: "agy", Project: dir,
+		Command: []string{"/bin/sh", "-c", script}, Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.SetConversation("conv-p", logPath)
+	s.SetStatus(protocol.AgentWorking)
+	d.sessions.add(s)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	got := make(chan *protocol.ChatLive, 32)
+	go func() {
+		_ = dialDaemon(t, d).WatchChat(ctx, &protocol.WatchChat{SessionId: "agy-p"}, func(l *protocol.ChatLive) { got <- l })
+	}()
+	if _, err := s.Write([]byte("READY\n")); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case l := <-got:
+			text := textBlocks(l.GetBlocks())
+			if strings.Contains(text, "single word") {
+				t.Fatalf("the prompt's second paragraph streamed as the reply: %q", text)
+			}
+			if text == "READY" {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the reply")
+		}
+	}
+}
