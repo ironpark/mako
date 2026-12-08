@@ -1067,7 +1067,10 @@ on. The blocks plugins and agents draw, `watch_block`, `block_event` and
 to a node let in as to the node's own front-ends (revision 30): a node
 let in starts sessions there already, which run any program, so seeing
 a block and tapping it gives it nothing it lacked. That is how the
-Android app shows the blocks of the computer it shows. `changed` has
+Android app shows the blocks of the computer it shows, listing them by
+`list_panels` from revision 35. One exception: a peer can neither watch
+nor act on the block of an agent in a direct-SSH session, and
+`list_agent_blocks` leaves such blocks out. `changed` has
 `plugins` set when a plugin comes, goes, or changes how it stands, for
 the front-end to list them again.
 

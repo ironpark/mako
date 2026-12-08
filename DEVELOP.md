@@ -328,11 +328,11 @@ the secret in memory for the session (`sessionSecrets`), wiped when it
 expires, is used once, or the session closes, restarts or hands off, and
 `mako-secret exec`, run by the agent in its session, reads it on
 `agent-cli.sock` and starts the command itself, masking the secret in the
-command's output (`agent_secret_cli.go`). `--askpass` gives the command
-an askpass that sends its prompt to the run's socket, which decides what
-it asks for where the secret is: a user name is answered with
-`--askpass-user` or refused, never with the secret, and a yes/no question
-refused (`askpassPromptKind`). It also empties git's `credential.helper`
+command's output (`internal/agent/helper/cli_secret.go`). `--askpass`
+gives the command an askpass that sends its prompt to the run's socket,
+which decides what it asks for where the secret is: a user name is
+answered with `--askpass-user` or refused, never with the secret, and a
+yes/no question refused (`askpassPromptKind`). It also empties git's `credential.helper`
 through `GIT_CONFIG_COUNT` (`withoutGitCredentialHelpers`), so that git
 does not hand the secret it got in to osxkeychain or `store` to keep. Go's protobuf ignores `debug_redact`, so
 `AnswerApproval.secret` prints as any field: the daemon logs no request

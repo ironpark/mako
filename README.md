@@ -38,7 +38,7 @@ mako connects your computers into a private mesh. Start Codex on a build box, re
 ## What you can do
 
 - **Manage sessions across hosts.** Group sessions by project or host, pin them, and open them in tabs or split panes. Reattach after closing the app or losing the connection.
-- **Use a terminal or Chat.** Every session has a Ghostty-based terminal. Compatible agents also offer a Chat view with Markdown replies, tool calls, and agent activity. Claude Code, Codex and ACP agents can show tool approval cards in the app. [Desktop app reference](docs/usage.md#the-desktop-app)
+- **Use a terminal or Chat.** Sessions run in a Ghostty-based terminal, except ACP agents and omp in its native RPC mode, which run headless in Chat. Compatible agents also offer a Chat view with Markdown replies, tool calls, and agent activity. Claude Code, Codex, ACP agents and omp in native RPC mode can show tool approval cards in the app. [Desktop app reference](docs/usage.md#the-desktop-app)
 - **Work with remote projects.** Browse and edit files, review diffs, create Git worktrees, open pull requests and issues from GitHub, Forgejo, or Gitea, and open remote `localhost` links through port forwarding. [Desktop app reference](docs/usage.md#the-desktop-app)
 - **Connect from Android.** Start remote sessions, open Chat or the terminal, and respond to supported approvals from notifications. [Android app and build instructions](app/README.md)
 - **Borrow Android devices.** Use `adb` with an Android device or emulator shared by another node, or lend it to an agent session. [Device sharing guide](docs/devices.md)
