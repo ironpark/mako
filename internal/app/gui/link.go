@@ -237,6 +237,17 @@ func (l *daemonLink) swap(set func()) {
 	l.stale()
 }
 
+// externalAddr returns the external daemon's socket address (Prefs.Daemon if
+// set, else the -daemon flag / default socket). Safe to call from any goroutine.
+func (l *daemonLink) externalAddr() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.daemon != "" {
+		return l.daemon
+	}
+	return l.addr
+}
+
 // generation counts the daemons the link has pointed at, so that an
 // answer of one it left can be told.
 func (l *daemonLink) generation() int {
@@ -423,21 +434,21 @@ func (m *model) tailDaemonLog() {
 	if m.daemonLogViewers.Load() <= 0 {
 		return
 	}
-	if !isDefaultDaemonSocket(m.externalAddr()) {
-		if len(m.lastTailedLog) == 0 && len(ggui.Peek(m.DaemonLog)) == 0 {
-			return
-		}
-		m.lastTailedLog = nil
-		post(func() { m.DaemonLog.Set(nil) })
-		return
-	}
 	var logs []string
-	if logPath, err := daemonctl.LogPath(""); err == nil {
-		logs, _ = daemonctl.TailLog(logPath, 400)
+	if isDefaultDaemonSocket(m.link.externalAddr()) {
+		if logPath, err := daemonctl.LogPath(""); err == nil {
+			logs, _ = daemonctl.TailLog(logPath, 400)
+		}
 	}
-	if slices.Equal(m.lastTailedLog, logs) {
+	if m.lastTailedInit && slices.Equal(m.lastTailedLog, logs) {
 		return
 	}
+	if !m.lastTailedInit && len(logs) == 0 {
+		m.lastTailedInit = true
+		m.lastTailedLog = nil
+		return
+	}
+	m.lastTailedInit = true
 	m.lastTailedLog = logs
 	post(func() { m.DaemonLog.Set(logs) })
 }

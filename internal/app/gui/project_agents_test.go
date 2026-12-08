@@ -110,9 +110,40 @@ func TestProjectAgentMonitorExplainsOlderDaemons(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.RevisionProjectAgents - 1}})
+	m.projectAgentsBusy = true
+	m.projectAgentsBusyRoot = fileRoot{Node: "n", Path: "/other"}
+	root := fileRoot{Node: "n", Path: "/project"}
+	m.loadProjectAgents(root)
+	if v := ggui.Peek(m.ProjectAgents); v.Err == "" || v.Loading || !v.Loaded {
+		t.Fatalf("old daemon was not explained: %+v", v)
+	}
+	if m.projectAgentsBusy || m.projectAgentsBusyRoot != (fileRoot{}) {
+		t.Fatalf("old daemon did not clear busy state: busy=%v root=%+v", m.projectAgentsBusy, m.projectAgentsBusyRoot)
+	}
+	gen := m.projectAgentsGen
+	if gen != 1 {
+		t.Fatalf("projectAgentsGen after old daemon error = %d, want 1", gen)
+	}
+	// Repeating for the same old-daemon root must not bump projectAgentsGen.
+	m.loadProjectAgents(root)
+	if m.projectAgentsGen != gen {
+		t.Fatalf("repeated old-daemon loadProjectAgents bumped projectAgentsGen from %d to %d", gen, m.projectAgentsGen)
+	}
+}
+
+func TestLoadProjectAgentsNilPostDoesNotMutateState(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.RevisionProjectAgents}})
 	m.loadProjectAgents(fileRoot{Node: "n", Path: "/project"})
-	if v := ggui.Peek(m.ProjectAgents); v.Err == "" || v.Loading {
-		t.Fatal("old daemon was not explained")
+	if m.projectAgentsGen != 0 {
+		t.Fatalf("projectAgentsGen with nil post = %d, want 0", m.projectAgentsGen)
+	}
+	if m.projectAgentsBusy || m.projectAgentsBusyRoot != (fileRoot{}) {
+		t.Fatalf("busy state mutated with nil post: busy=%v root=%+v", m.projectAgentsBusy, m.projectAgentsBusyRoot)
+	}
+	if v := ggui.Peek(m.ProjectAgents); v != (projectAgentsView{}) {
+		t.Fatalf("ProjectAgents mutated with nil post: %+v", v)
 	}
 }
 

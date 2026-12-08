@@ -163,7 +163,8 @@ type model struct {
 	DaemonState      *ggui.StateValue[daemonState]
 	DaemonLog        *ggui.StateValue[[]string]
 	daemonLogViewers atomic.Int32 // active Settings ▸ Daemon log views; atomic across UI and poll goroutines
-	lastTailedLogMu  sync.Mutex   // serializes background tailing and guards lastTailedLog
+	lastTailedLogMu  sync.Mutex   // serializes background tailing and guards lastTailedInit and lastTailedLog
+	lastTailedInit   bool
 	lastTailedLog    []string
 	daemonGen        int  // UI goroutine only; see startAutoDaemon
 	daemonProbing    bool // a probe of the daemon is under way; see recoverLocalDaemon

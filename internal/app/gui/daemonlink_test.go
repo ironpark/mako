@@ -532,11 +532,20 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	defer m.shutdown()
 	p.Frame()
 
+	pollBG := func() {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			m.poll(t.Context())
+		}()
+		<-done
+	}
+
 	// While on workspace, poll must not read makod.log or post DaemonLog updates.
 	if got := m.daemonLogViewers.Load(); got != 0 {
 		t.Fatalf("daemonLogViewers on workspace = %d, want 0", got)
 	}
-	m.poll(t.Context())
+	pollBG()
 	p.Frame()
 	if posts.Load() != 0 {
 		t.Fatalf("poll on workspace posted %d updates, want 0", posts.Load())
@@ -557,7 +566,7 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	afterFirst := posts.Load()
 
 	// An unchanged poll while Settings ▸ Daemon is open must skip m.post.
-	m.poll(t.Context())
+	pollBG()
 	p.Frame()
 	if got := posts.Load(); got != afterFirst {
 		t.Fatalf("unchanged poll posted %d extra updates, want 0", got-afterFirst)
@@ -567,7 +576,7 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte("first line\nsecond line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m.poll(t.Context())
+	pollBG()
 	probeUntil(t, p, "updated daemon log tail", func() bool {
 		return slices.Equal(ggui.Peek(m.DaemonLog), []string{"first line", "second line"})
 	})
@@ -585,7 +594,7 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	if err := os.WriteFile(logPath, []byte("first line\nsecond line\nthird line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	m.poll(t.Context())
+	pollBG()
 	p.Frame()
 	if got := posts.Load(); got != beforeHidden {
 		t.Fatalf("poll after leaving settings posted %d updates, want 0", got-beforeHidden)
@@ -600,15 +609,65 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	probeUntil(t, p, "reopened daemon log tail", func() bool {
 		return slices.Equal(ggui.Peek(m.DaemonLog), []string{"first line", "second line", "third line"})
 	})
-	m.Prefs.Update(func(pr prefs) prefs { pr.Daemon = filepath.Join(home, "custom.sock"); return pr })
-	m.poll(t.Context())
+	m.link.setDaemon(filepath.Join(home, "custom.sock"))
+	pollBG()
 	probeUntil(t, p, "cleared daemon log for non-default socket", func() bool {
 		return len(ggui.Peek(m.DaemonLog)) == 0
 	})
 	afterClear := posts.Load()
-	m.poll(t.Context())
+	pollBG()
 	p.Frame()
 	if got := posts.Load(); got != afterClear {
 		t.Fatalf("repeated non-default socket poll posted %d extra updates, want 0", got-afterClear)
+	}
+}
+
+func TestDaemonLogInitialEmptyAndNonDefaultSocketSkipPost(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		customSck bool
+	}{
+		{name: "empty default log"},
+		{name: "initial non-default socket", customSck: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("MAKO_HOME", home)
+			addr := ""
+			if tc.customSck {
+				addr = filepath.Join(home, "custom.sock")
+				if err := os.WriteFile(filepath.Join(home, "makod.log"), []byte("ignored\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := newModel(config.Default(), addr)
+			m.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
+			var posts atomic.Int32
+			p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+			p.Setup(func() {
+				setup(m)
+				m.post = func(fn func()) {
+					posts.Add(1)
+					p.Post(fn)
+				}
+			})
+			defer p.Close()
+			defer m.shutdown()
+			p.Frame()
+
+			m.openSettings("daemon")
+			p.Frame()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				m.tailDaemonLog()
+				m.tailDaemonLog()
+			}()
+			<-done
+			p.Frame()
+			if got := posts.Load(); got != 0 {
+				t.Fatalf("initial %s posted %d updates, want 0", tc.name, got)
+			}
+		})
 	}
 }

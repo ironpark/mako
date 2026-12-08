@@ -32,8 +32,6 @@ func (m *model) loadProjectAgents(root fileRoot) {
 	if (m.projectAgentsBusy && m.projectAgentsBusyRoot == root) || (v.Root == root && v.Loading) {
 		return
 	}
-	m.projectAgentsGen++
-	gen := m.projectAgentsGen
 	self := ggui.Peek(m.Conn).Self
 	var node *protocol.Node
 	if root.Node == "" || root.Node == self.GetId() {
@@ -47,10 +45,14 @@ func (m *model) loadProjectAgents(root fileRoot) {
 		}
 	}
 	if node != nil && node.GetRevision() < protocol.RevisionProjectAgents {
-		m.projectAgentsBusy = false
-		m.projectAgentsBusyRoot = fileRoot{}
 		wantErr := T("Update this node's daemon to monitor project agents.")
-		if !v.Loaded || v.Root != root || v.Loading || v.Err != wantErr {
+		needsUpdate := !v.Loaded || v.Root != root || v.Loading || v.Err != wantErr
+		if m.projectAgentsBusy || needsUpdate {
+			m.projectAgentsGen++
+			m.projectAgentsBusy = false
+			m.projectAgentsBusyRoot = fileRoot{}
+		}
+		if needsUpdate {
 			m.ProjectAgents.Set(projectAgentsView{Root: root, Err: wantErr, Loaded: true})
 		}
 		return
@@ -58,6 +60,8 @@ func (m *model) loadProjectAgents(root fileRoot) {
 	if m.post == nil {
 		return
 	}
+	m.projectAgentsGen++
+	gen := m.projectAgentsGen
 	m.projectAgentsBusy = true
 	m.projectAgentsBusyRoot = root
 	if v.Root != root || !v.Loaded {

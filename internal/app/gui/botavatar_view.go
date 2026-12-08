@@ -166,14 +166,13 @@ func newLiveBotAvatar(def botavatar.Definition, opts botavatar.Options, size flo
 	// Pause all avatar motion (including Working/Thinking) while the OS window
 	// is unfocused so background windows reach 0 FPS, and resume seamlessly on
 	// refocus without losing the playhead or overriding system ReducedMotion.
+	// The window's IdleMotion.Unfocused already provides DecorativePausedKey in
+	// the root layout env when unfocused, so marking the SVG decorative while
+	// unfocused is sufficient.
 	if h, ok := ggui.LookupHost(); ok {
 		if w, ok := h.(*ggui.Window); ok && w != nil {
 			return ggui.Reactive(func() ggui.Widget {
-				focused := w.Focused().Get()
-				svgW.Decorative(decorative || !focused)
-				if !focused {
-					return ggui.Provide(ggui.DecorativePausedKey, true, child)
-				}
+				svgW.Decorative(decorative || !w.Focused().Get())
 				return child
 			})
 		}
