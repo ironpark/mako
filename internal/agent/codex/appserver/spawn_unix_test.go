@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -43,9 +44,17 @@ func TestStdioHelperProcess(t *testing.T) {
 		time.Sleep(30 * time.Second)
 		return
 	case "stall":
+		// Read requests, record their methods, never answer.
 		writePID(os.Getenv("MAKO_HELPER_PIDFILE"), os.Getpid())
 		sc := bufio.NewScanner(os.Stdin)
 		for sc.Scan() {
+			var req peerRequest
+			if json.Unmarshal(sc.Bytes(), &req) == nil {
+				if f, err := os.OpenFile(os.Getenv("MAKO_HELPER_READFILE"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+					_, _ = f.WriteString(req.Method + "\n")
+					_ = f.Close()
+				}
+			}
 		}
 		return
 	}
@@ -120,6 +129,9 @@ func TestSpawnStdioServesAndCloseReapsDespiteStderrHolders(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Reaps the server and closes our pipe ends even if an assertion fails
+	// first; the timed Close below is the real check (Close is idempotent).
+	t.Cleanup(func() { _ = c.Close() })
 	gcPID := readPID(t, gcPIDFile)
 	t.Cleanup(func() { _ = syscall.Kill(gcPID, syscall.SIGKILL) })
 
@@ -153,30 +165,71 @@ func TestSpawnStdioServesAndCloseReapsDespiteStderrHolders(t *testing.T) {
 }
 
 func TestSpawnStdioContextEndKillsStalledServer(t *testing.T) {
-	pidFile := filepath.Join(t.TempDir(), "pid")
+	dir := t.TempDir()
+	pidFile, readFile := filepath.Join(dir, "pid"), filepath.Join(dir, "read")
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
-	c, err := spawnStdio(ctx, helperArgv(), map[string]string{helperEnv: "stall", "MAKO_HELPER_PIDFILE": pidFile})
+	c, err := spawnStdio(ctx, helperArgv(), map[string]string{
+		helperEnv:              "stall",
+		"MAKO_HELPER_PIDFILE":  pidFile,
+		"MAKO_HELPER_READFILE": readFile,
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer c.Close()
-	readPID(t, pidFile)
+	t.Cleanup(func() { _ = c.Close() })
+	pid := readPID(t, pidFile)
 
 	call := make(chan error, 1)
 	go func() { call <- c.Call(ctx, "model/list", nil, nil) }()
-	time.Sleep(20 * time.Millisecond)
+	for deadline := time.Now().Add(5 * time.Second); ; {
+		if b, _ := os.ReadFile(readFile); strings.Contains(string(b), "model/list") {
+			break // the request is on the server's side: delivery is uncertain from here
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("server never read the request")
+		}
+		time.Sleep(time.Millisecond)
+	}
 	cancel()
 	select {
 	case err := <-call:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatalf("call err = %v", err)
+		// Killing the server races the cancel to the waiting call: it may
+		// see the cancel or the stream's EOF first. Either way the request
+		// was sent, so the outcome must be uncertain.
+		if !errors.Is(err, ErrResponseUncertain) || !(errors.Is(err, context.Canceled) || errors.Is(err, io.EOF)) {
+			t.Fatalf("call err = %v, want uncertain with Canceled or EOF", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("call ignored the cancel")
 	}
-	// The process dies with ctx, ending the stream without any Close.
+
+	// The process dies with ctx, ending the stream without any Close; it
+	// stays a zombie until Close reaps it.
 	awaitClosed(t, c.Done(), "read loop end after ctx cancel")
+	for deadline := time.Now().Add(5 * time.Second); processState(pid) != "Z"; {
+		if time.Now().After(deadline) {
+			t.Fatalf("server %d still running after ctx cancel (state %q)", pid, processState(pid))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err := c.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := syscall.Kill(pid, 0); !errors.Is(err, syscall.ESRCH) {
+		t.Fatalf("server process %d not reaped: kill(0) = %v", pid, err)
+	}
+}
+
+// processState returns the first letter of pid's ps state ("Z" for a
+// zombie), or "" when there is no such process.
+func processState(pid int) string {
+	out, err := exec.Command("ps", "-o", "stat=", "-p", strconv.Itoa(pid)).Output()
+	stat := strings.TrimSpace(string(out))
+	if err != nil || stat == "" {
+		return ""
+	}
+	return stat[:1]
 }
 
 func TestSpawnStdioFailuresLeakNothing(t *testing.T) {
