@@ -35,13 +35,22 @@ type screenLivePoller struct {
 	logs     agent.Logs
 	gen      uint64
 
-	lastOutputs     uint64
-	lastLogPath     string
-	lastLogSize     int64
-	hadLog          bool
-	lastLogged      string
-	lastUser        string
-	awaitingReply   bool
+	lastOutputs   uint64
+	lastLogPath   string
+	lastLogSize   int64
+	hadLog        bool
+	lastLogged    string
+	lastUser      string
+	lastUserAt    int64 // where lastUser's record starts in lastLogPath, -1 for none
+	awaitingReply bool
+	idleLogPath   string
+	idleLogSize   int64
+	// answeredPath and answeredAt are the transcript and record of the
+	// prompt answered when the session was last seen idle (answeredAt -1
+	// for none): while it is still the latest logged, the turn on screen
+	// is a newer prompt's, not logged yet.
+	answeredPath    string
+	answeredAt      int64
 	lastEmitted     string
 	lastStatus      string
 	lastGhost       string
@@ -91,6 +100,9 @@ func screenPollerFactory(hub *liveHub, s *session.Session) (func(gen uint64) fun
 			ghost:    ghost,
 			logs:     logs,
 			gen:      gen,
+
+			lastUserAt: -1,
+			answeredAt: -1,
 		}
 		return p.tick
 	}, hasLive
@@ -144,7 +156,8 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 		if p.driver == nil {
 			return false, 0
 		}
-		needScan := !p.hasIdleBaseline || outputs != p.idleOutputs || p.lastEmitted != "" || wasWorking
+		logRead := p.readIdleLog(size)
+		needScan := !p.hasIdleBaseline || outputs != p.idleOutputs || p.lastEmitted != "" || wasWorking || logRead
 		if !needScan {
 			return false, 0
 		}
@@ -213,11 +226,7 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 		p.lastLogPath = logPath
 		p.lastLogSize = logSize
 		p.hadLog = true
-		if logPath != "" && logSize > 0 {
-			p.lastLogged, p.lastUser, p.awaitingReply = lastLoggedTurn(logPath, p.logs)
-		} else {
-			p.lastLogged, p.lastUser, p.awaitingReply = "", "", false
-		}
+		p.readLog(logPath, logSize)
 	}
 
 	if outputs == p.lastOutputs && !logChanged {
@@ -356,20 +365,56 @@ func (p *screenLivePoller) clearGhost() {
 // lastLoggedAssistantText returns the latest logged assistant message text from
 // path across turns, or "" if none.
 func lastLoggedAssistantText(path string, logs agent.Logs) string {
-	last, _, _ := lastLoggedTurn(path, logs)
+	last, _, _, _ := lastLoggedTurn(path, logs)
 	return last
+}
+
+// readLog reads the latest logged turn of the transcript at path, of size
+// bytes.
+func (p *screenLivePoller) readLog(path string, size int64) {
+	if path != "" && size > 0 {
+		p.lastLogged, p.lastUser, p.lastUserAt, p.awaitingReply = lastLoggedTurn(path, p.logs)
+	} else {
+		p.lastLogged, p.lastUser, p.lastUserAt, p.awaitingReply = "", "", -1, false
+	}
+}
+
+// readIdleLog reads the transcript, when it changed, while the session is
+// idle, so the idle screen is read against the user's latest prompt as a
+// working one is, and notes the prompt answered by then: one the next
+// turn's screen may not be read against until its own prompt is logged.
+// It reports whether it read the transcript.
+func (p *screenLivePoller) readIdleLog(size func() int64) bool {
+	path := p.s.TranscriptPath()
+	var n int64
+	if path != "" {
+		n = size()
+	}
+	if p.hasIdleBaseline && path == p.idleLogPath && n == p.idleLogSize {
+		return false
+	}
+	p.idleLogPath, p.idleLogSize = path, n
+	p.readLog(path, n)
+	p.answeredPath, p.answeredAt = path, -1
+	if p.lastUser != "" && !p.awaitingReply {
+		p.answeredAt = p.lastUserAt
+	}
+	return true
 }
 
 // extractors are the poller's reply, baseline and turn extractors for the
 // user's latest logged prompt: anchored to it when the agent can be
 // (agent.ScreenLivePrompt), its plain ones otherwise or with none logged.
+// The prompt is taken as answered while it is the one answered when the
+// session was last seen idle: the turn on screen since is a newer one's.
 func (p *screenLivePoller) extractors() (agent.ScreenLive, agent.ScreenLiveBaseline, agent.ScreenLiveTurn) {
 	driver, baseline, turn := p.driver, p.baseline, p.turn
 	pp, ok := driver.(agent.ScreenLivePrompt)
 	if !ok || p.lastUser == "" {
 		return driver, baseline, turn
 	}
-	driver = pp.ForPrompt(p.lastUser)
+	answered := p.wasWorking && p.answeredAt >= 0 && p.lastUserAt == p.answeredAt && p.lastLogPath == p.answeredPath
+	driver = pp.ForPrompt(p.lastUser, answered)
 	if b, ok := driver.(agent.ScreenLiveBaseline); ok && baseline != nil {
 		baseline = b
 	}
@@ -380,28 +425,30 @@ func (p *screenLivePoller) extractors() (agent.ScreenLive, agent.ScreenLiveBasel
 }
 
 // lastLoggedTurn reads the tail of path and returns the latest logged assistant
-// message text across turns, the latest logged user prompt text, and whether
-// the conversation is currently awaiting the first assistant reply to that user
-// prompt (i.e. a user message was logged after the latest assistant message).
-func lastLoggedTurn(path string, logs agent.Logs) (lastAssistant, lastUser string, awaitingReply bool) {
+// message text across turns, the latest logged user prompt text and where its
+// record starts in path (-1 for none), and whether the conversation is
+// currently awaiting the first assistant reply to that user prompt (i.e. a
+// user message was logged after the latest assistant message).
+func lastLoggedTurn(path string, logs agent.Logs) (lastAssistant, lastUser string, lastUserAt int64, awaitingReply bool) {
+	lastUserAt = -1
 	if path == "" || logs == nil {
-		return "", "", false
+		return "", "", -1, false
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return "", "", false
+		return "", "", -1, false
 	}
 	defer f.Close()
 
 	fi, err := f.Stat()
 	if err != nil || fi.Size() == 0 {
-		return "", "", false
+		return "", "", -1, false
 	}
 	var offset int64
 	if fi.Size() > screenLiveTailWindow {
 		offset = fi.Size() - screenLiveTailWindow
 		if _, err := f.Seek(offset, io.SeekStart); err != nil {
-			return "", "", false
+			return "", "", -1, false
 		}
 	}
 
@@ -409,19 +456,25 @@ func lastLoggedTurn(path string, logs agent.Logs) (lastAssistant, lastUser strin
 	var long []byte
 	defer func() { agent.GiveBack(reader, long) }()
 
+	pos := offset
 	if offset > 0 {
 		// Discard the leading partial line after seeking into the middle.
-		if _, err := agent.SkipRecord(reader); err != nil {
-			return "", "", false
+		n, err := agent.SkipRecord(reader)
+		if err != nil {
+			return "", "", -1, false
 		}
+		pos += n
 	}
 
 	dec := logs.NewDecoder()
 	for {
+		at := pos
 		line, err := agent.ReadRecord(reader, &long)
-		if _, ok := agent.SkippedRecord(err); ok {
+		if size, ok := agent.SkippedRecord(err); ok {
+			pos += size
 			continue
 		}
+		pos += int64(len(line))
 		if len(line) > 0 {
 			for _, msg := range dec.Line(line) {
 				switch msg.GetRole() {
@@ -432,7 +485,7 @@ func lastLoggedTurn(path string, logs agent.Logs) (lastAssistant, lastUser strin
 					}
 				case "user":
 					if t := strings.TrimSpace(msg.GetText()); t != "" {
-						lastUser = t
+						lastUser, lastUserAt = t, at
 						awaitingReply = true
 					}
 				}
@@ -442,7 +495,7 @@ func lastLoggedTurn(path string, logs agent.Logs) (lastAssistant, lastUser strin
 			break
 		}
 	}
-	return lastAssistant, lastUser, awaitingReply
+	return lastAssistant, lastUser, lastUserAt, awaitingReply
 }
 
 // screenPromptMatches reports whether the latest user prompt echoed on screen

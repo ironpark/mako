@@ -284,9 +284,12 @@ type ScreenLiveBaseline interface {
 // below it by layout alone. ForPrompt returns the extractors (ScreenLive,
 // and ScreenLiveBaseline and ScreenLiveTurn where the agent has them) to use
 // while prompt, as the transcript logged it, is the user's latest: they take
-// an echo of exactly that prompt as the user's, whatever it holds.
+// an echo of exactly that prompt as the user's, whatever it holds, and read
+// nothing below an echo they cannot tell the end of. answered says the
+// prompt was answered before the turn on screen began, so that turn's own
+// prompt, if it has one, is not logged yet.
 type ScreenLivePrompt interface {
-	ForPrompt(prompt string) ScreenLive
+	ForPrompt(prompt string, answered bool) ScreenLive
 }
 
 // ScreenLiveTurn is optionally implemented alongside ScreenLive to report the

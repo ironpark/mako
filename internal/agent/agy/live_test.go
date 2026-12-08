@@ -1,9 +1,11 @@
 package agy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -965,6 +967,61 @@ func TestExtractLiveAgyPromptEchoAndReplyQuotes(t *testing.T) {
 			wantPrompt: "how do I draw a separator?",
 		},
 		{
+			name: "reply_quote_right_under_a_tool_detail_is_kept",
+			screen: divider + "\n" +
+				"> run it\n\n" +
+				"● Ran (go test ./...) (ctrl+o to expand)\n" +
+				"  ⎿  ok\n" +
+				"  │ hello\n" +
+				working,
+			wantLive:   "> hello",
+			wantTurns:  1,
+			wantPrompt: "run it",
+		},
+		{
+			name: "reply_quote_ending_in_a_bar_after_a_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> how do I end a row?\n\n" +
+				"● Ran (cat table.txt) (ctrl+o to expand)\n" +
+				"  ⎿  ok\n\n" +
+				"  │ End it with │\n" +
+				working,
+			wantLive:   "> End it with │",
+			wantTurns:  1,
+			wantPrompt: "how do I end a row?",
+		},
+		{
+			name: "reply_quote_right_under_a_tool_box_is_kept",
+			screen: divider + "\n" +
+				"> edit it\n\n" +
+				"● Edit (main.go) (ctrl+o to expand)\n" +
+				"  ╭──────────────╮\n" +
+				"  │ - old line   │\n" +
+				"  │ + new line   │\n" +
+				"  ╰──────────────╯\n" +
+				"  │ Edited.\n" +
+				working,
+			wantLive:   "> Edited.",
+			wantTurns:  1,
+			wantPrompt: "edit it",
+		},
+		{
+			name: "reply_table_after_a_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> compare them\n\n" +
+				"● Ran (ls) (ctrl+o to expand)\n" +
+				"  ⎿  ok\n\n" +
+				"  ┌──────┬──────┐\n" +
+				"  │ a    │ b    │\n" +
+				"  ├──────┼──────┤\n" +
+				"  │ 1    │ 2    │\n" +
+				"  └──────┴──────┘\n" +
+				working,
+			wantLive:   "| a | b |\n| --- | --- |\n| 1 | 2 |",
+			wantTurns:  1,
+			wantPrompt: "compare them",
+		},
+		{
 			name: "prompt_line_reading_like_a_tip_stays_in_the_prompt",
 			screen: divider + "\n" +
 				"> 문서에 팁 추가\n" +
@@ -1030,15 +1087,20 @@ func TestExtractLiveAgyPromptEchoAndReplyQuotes(t *testing.T) {
 		t.Fatal("the transcript's Markdown does not suppress the extracted reply")
 	}
 
-	// A box's row has a right edge, a table's rows a rule in their block,
-	// and agy's own frames start at column 0; bars in a quote's text are
-	// the writer's.
+	// A box's rows are between its borders, a table's in a block with its
+	// rule, and agy's own frames start at column 0; bars in a quote's text,
+	// a last one too, are the writer's.
 	for _, tc := range []struct {
 		block []string
 		at    int
 		want  bool
 	}{
-		{[]string{"  │ - old line                             │"}, 0, false},
+		{[]string{"  │ - old line                             │", "  ╰──────────────────────────────────────────╯"}, 0, false},
+		{[]string{"  ╭──────────╮", "  │ - old line │"}, 1, false},
+		{[]string{"  │ a quote that ends in a bar │"}, 0, true},
+		{[]string{"  ╭──────────╮", "  │ in a box │", "  ╰──────────╯", "  │ a quote right under it"}, 3, true},
+		{[]string{"  │ a quote right over it", "  ┌────┬────┐", "  │ a  │ b  │", "  └────┴────┘"}, 0, true},
+		{[]string{"  │ a quote right over it", "  ┌────┬────┐", "  │ a  │ b  │", "  └────┴────┘"}, 2, false},
 		{[]string{
 			"  작업            │ 명령                               │ 비고",
 			"  ────────────────┼────────────────────────────────────┼──────",
@@ -1054,8 +1116,8 @@ func TestExtractLiveAgyPromptEchoAndReplyQuotes(t *testing.T) {
 		{[]string{"  │ │ nested"}, 0, true},
 		{[]string{"  │"}, 0, true},
 	} {
-		if got := isReplyQuoteAt(tc.block, tc.at); got != tc.want {
-			t.Errorf("isReplyQuoteAt(%q, %d) = %v, want %v", tc.block, tc.at, got, tc.want)
+		if got := isReplyQuote(tc.block, classifyRows(tc.block), tc.at); got != tc.want {
+			t.Errorf("isReplyQuote(%q, %d) = %v, want %v", tc.block, tc.at, got, tc.want)
 		}
 	}
 }
@@ -1083,7 +1145,7 @@ func TestExtractAgainstTheLoggedPromptKeepsItsParagraphs(t *testing.T) {
 	for name, lines := range map[string][]string{"wrapped": recorded, "unwrapped": unwrapped} {
 		t.Run(name, func(t *testing.T) {
 			screen := strings.Join(lines, "\n") + "\n" + working
-			view := New().ForPrompt(prompt)
+			view := New().ForPrompt(prompt, false)
 			if got := view.ExtractLive(screen, ""); got != "READY" {
 				t.Errorf("ExtractLive() = %q, want only the reply", got)
 			}
@@ -1092,8 +1154,56 @@ func TestExtractAgainstTheLoggedPromptKeepsItsParagraphs(t *testing.T) {
 				t.Errorf("ExtractTurn() = (%d, %q), want the whole prompt", turns, last)
 			}
 			// Another prompt's anchor leaves the screen to agy's layout.
-			if got := New().ForPrompt("something else").ExtractLive(screen, ""); got != New().ExtractLive(screen, "") {
+			if got := New().ForPrompt("something else", false).ExtractLive(screen, ""); got != New().ExtractLive(screen, "") {
 				t.Errorf("an unmatched anchor changed the extraction: %q", got)
+			}
+		})
+	}
+}
+
+// Read against the logged prompt, nothing is read below an echo whose end
+// is not known: one longer than the prompt (a newer prompt that starts with
+// all of it), one agy has painted only part of, or any while the prompt
+// is answered and the turn on screen is a newer one's.
+func TestExtractNothingBelowAnEchoOfUnknownEnd(t *testing.T) {
+	divider := strings.Repeat("─", 60)
+	rule := strings.Repeat("─", 90)
+	working := "⣾  Generating...\n" + rule + "\n>\n" + rule + "\n" +
+		"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n"
+	newer := divider + "\n> Reply with the single word READY.\n  Then stop.\n\n  READY\n" + working
+	for _, tc := range []struct {
+		name, screen, prompt string
+		answered             bool
+		want                 string
+	}{
+		{"longer than the logged prompt", newer, "Reply with the single word READY.", false, ""},
+		{"the newer prompt logged", newer, "Reply with the single word READY.\nThen stop.", false, "READY"},
+		{"answered", newer, "Reply with the single word READY.\nThen stop.", true, ""},
+		{"partly painted", divider + "\n> HEADER\n\n  FIRST PARAGRAPH\n" + working, "HEADER\n\nFIRST PARAGRAPH\n\nSECOND PARAGRAPH", false, ""},
+		{"painted whole", divider + "\n> HEADER\n\n  FIRST PARAGRAPH\n\n  SECOND PARAGRAPH\n\n  done\n" + working, "HEADER\n\nFIRST PARAGRAPH\n\nSECOND PARAGRAPH", false, "done"},
+	} {
+		if got := New().ForPrompt(tc.prompt, tc.answered).ExtractLive(tc.screen, ""); got != tc.want {
+			t.Errorf("%s: ExtractLive() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Telling quotes from boxes and tables takes one pass over a reply, so a
+// long quoted reply reads in time linear in its length.
+func BenchmarkExtractLiveLongQuote(b *testing.B) {
+	for _, n := range []int{128, 512, 2048} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			var s strings.Builder
+			s.WriteString(strings.Repeat("─", 60) + "\n> quote it\n\n")
+			for i := range n {
+				fmt.Fprintf(&s, "  │ quoted line %d\n", i)
+			}
+			rule := strings.Repeat("─", 90)
+			s.WriteString("⣾  Generating...\n" + rule + "\n>\n" + rule + "\nesc to cancel\n")
+			screen := s.String()
+			a := New()
+			for b.Loop() {
+				_ = a.ExtractLive(screen, "")
 			}
 		})
 	}
