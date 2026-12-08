@@ -5,8 +5,11 @@ package spec
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -116,6 +119,34 @@ func (s *ACPSettings) EffectiveVersion() (string, error) {
 	default:
 		return "", fmt.Errorf("unknown acp.version %q (want %q, %q or %q)", s.Version, ACPVersionAuto, ACPVersion1, ACPVersion2)
 	}
+}
+
+// LocalEndpoint reports whether the agent behind s's endpoint runs on this
+// machine and so sees its filesystem: a Unix socket, or HTTP or WebSocket
+// to a loopback host. It is false for stdio, which has no endpoint.
+func (s *ACPSettings) LocalEndpoint() bool {
+	t, err := s.EffectiveTransport()
+	if err != nil {
+		return false
+	}
+	switch t {
+	case ACPTransportUnix, ACPTransportUnixHTTP:
+		return true
+	case ACPTransportHTTP, ACPTransportWS:
+		u, err := url.Parse(s.Endpoint)
+		return err == nil && loopbackHost(u.Hostname())
+	}
+	return false
+}
+
+// loopbackHost reports whether host, as a URL names it, is this machine:
+// localhost or a loopback address.
+func loopbackHost(host string) bool {
+	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
+		return true
+	}
+	ip, err := netip.ParseAddr(host)
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 // Clone returns a shallow copy of s, or nil when s is nil.
@@ -265,6 +296,18 @@ func (a Agent) IsRemoteACP() bool {
 	t, err := a.ACP.EffectiveTransport()
 	return err == nil && t != ACPTransportStdio
 }
+
+// Launchable reports whether mako can start or reach a: it has a command to
+// run, or it is an ACP agent reached at its endpoint (IsRemoteACP). Every
+// path that starts, spawns, asks or probes an agent asks this rather than
+// whether it has a command.
+func (a Agent) Launchable() bool {
+	return len(a.Command) > 0 || a.IsRemoteACP()
+}
+
+// ErrSandboxEndpoint is why an agent mako only reaches at its ACP endpoint
+// cannot run in a sandbox: mako starts no process of it to confine.
+var ErrSandboxEndpoint = errors.New("a sandbox can't confine an ACP agent mako doesn't start (one configured with only acp.endpoint); remove sandbox or give it a command")
 
 // ValidateProtocol checks that Protocol and ACP settings are valid.
 func (a Agent) ValidateProtocol() error {
@@ -602,7 +645,7 @@ func Defaults() map[string]Agent {
 // so a node can give claude flags or profiles without restating it.
 func Lookup(name string, agents map[string]Agent) (Agent, bool) {
 	if a, ok := agents[name]; ok {
-		if len(a.Command) == 0 && !a.IsRemoteACP() {
+		if !a.Launchable() {
 			a.Command = slices.Clone(Builtin[name])
 		}
 		return a, true

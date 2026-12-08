@@ -560,6 +560,21 @@ func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (st
 // errSandboxRemote is why a sandboxed session cannot start one elsewhere.
 var errSandboxRemote = errors.New("a sandboxed session cannot start sessions on other nodes, which would run outside its sandbox")
 
+// errSandboxEndpoint is why a launch that must run in a sandbox it did not
+// configure (its parent's, or the one its saved session ran in) cannot be
+// an ACP agent mako only reaches at its endpoint. Resolve refuses one that
+// configures a sandbox itself (agentspec.ErrSandboxEndpoint).
+var errSandboxEndpoint = errors.New("a sandboxed session cannot start an ACP agent mako only reaches at its endpoint: the sandbox can't confine a process mako doesn't start")
+
+// checkConfinable fails closed when launch must run in a sandbox but is an
+// ACP agent mako only dials, before anything is made for that sandbox.
+func checkConfinable(target string, launch agentspec.Launch) error {
+	if launch.Sandbox != "" && launch.IsRemoteACP() {
+		return fmt.Errorf("agent %q: %w", target, errSandboxEndpoint)
+	}
+	return nil
+}
+
 // errSandboxWorktree is why a sandboxed session cannot ask the daemon to
 // create a new git worktree (which leaves its workspace roots and may run
 // unsandboxed setup_cmd hooks).

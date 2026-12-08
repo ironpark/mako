@@ -2,6 +2,7 @@ package agentspec
 
 import (
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -72,6 +73,41 @@ func TestResolveACPAgent(t *testing.T) {
 	stdioEmpty := Agent{Protocol: "acp", ACP: &ACPSettings{Transport: ACPTransportStdio}}
 	if _, err := Resolve("stdio-empty", "", nil, nil, map[string]Agent{"stdio-empty": stdioEmpty}); err == nil {
 		t.Fatal("expected error for stdio ACP agent with empty Command")
+	}
+}
+
+// mako can't confine an agent it only dials, so a sandbox it would run in
+// fails to resolve rather than being ignored (#172), whether the agent or
+// its profile asks for one. A stdio ACP agent keeps its sandbox.
+func TestResolveRefusesASandboxOnAnEndpointOnlyACPAgent(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "acp-agent")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	endpoint := &ACPSettings{Transport: ACPTransportUnix, Endpoint: "/run/acp.sock"}
+	configured := map[string]Agent{
+		"boxed": {Protocol: ProtocolACP, ACP: endpoint, Sandbox: SandboxWorkspace,
+			Profiles: []Profile{{Name: "open", Sandbox: SandboxOff}}},
+		"plain": {Protocol: ProtocolACP, ACP: endpoint,
+			Profiles: []Profile{{Name: "boxed", Sandbox: SandboxWorkspaceSSH}}},
+		"stdio": {Protocol: ProtocolACP, Command: []string{bin}, Sandbox: SandboxWorkspace},
+	}
+	for _, target := range []string{"boxed", "plain:boxed"} {
+		name, profile := SplitTarget(target)
+		if _, err := Resolve(name, profile, nil, nil, configured); !errors.Is(err, ErrSandboxEndpoint) {
+			t.Errorf("Resolve(%s) = %v, want ErrSandboxEndpoint", target, err)
+		}
+	}
+	for _, target := range []string{"boxed:open", "plain"} {
+		name, profile := SplitTarget(target)
+		l, err := Resolve(name, profile, nil, nil, configured)
+		if err != nil || l.Sandbox != "" || !l.IsRemoteACP() || !l.Launchable() {
+			t.Errorf("Resolve(%s) = %+v, %v; want an unsandboxed endpoint launch", target, l, err)
+		}
+	}
+	l, err := Resolve("stdio", "", nil, nil, configured)
+	if err != nil || l.Sandbox != SandboxWorkspace || l.IsRemoteACP() {
+		t.Fatalf("Resolve(stdio) = %+v, %v; want a sandboxed command launch", l, err)
 	}
 }
 

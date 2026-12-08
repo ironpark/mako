@@ -31,7 +31,7 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 		}
 		installed := ag.Installed()
 		oneShot := false
-		if len(ag.Command) > 0 {
+		if ag.Launchable() {
 			if ag.IsACP() {
 				oneShot = true
 			} else if e, ok := agentreg.Native(name, ag.Command[0]); ok {

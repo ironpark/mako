@@ -1087,9 +1087,6 @@ func (d *Daemon) runACPOneShot(
 	extraDirs []string,
 	runID, sandboxHome string,
 ) (*protocol.AgentPromptResult, error) {
-	if len(launch.Command) == 0 {
-		return nil, fmt.Errorf("agent %q has an empty command", agentName)
-	}
 	runCtx := ctx
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc

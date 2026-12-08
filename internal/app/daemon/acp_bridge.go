@@ -391,9 +391,6 @@ func (d *Daemon) startACPBridge(
 	if err != nil {
 		return nil, err
 	}
-	if len(launch.Command) == 0 && (transport == "stdio" || d.coreBinary == "") {
-		return nil, fmt.Errorf("acp agent %q has an empty command", agentName)
-	}
 	verPref, err := launch.ACP.EffectiveVersion()
 	if err != nil {
 		return nil, err
@@ -578,9 +575,19 @@ func (b *acpBridge) appendRecord(rec acp.Record) {
 	}
 }
 
+// spawnAndInitialize starts the agent's command, or dials its endpoint when
+// it is an endpoint-only agent (no command), and negotiates the protocol.
+// Interactive sessions, one-shot runs and catalog probes all connect here.
 func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allowFS, allowTerm bool) (*router.Agent, string, error) {
+	if !b.launch.Launchable() {
+		return nil, "", fmt.Errorf("acp agent %q has an empty command", b.agentName)
+	}
 	argv := slices.Clone(b.launch.Command)
-	if b.box != nil && len(argv) > 0 {
+	if b.box != nil {
+		if len(argv) == 0 {
+			// Fail closed: there is no process of an endpoint to confine.
+			return nil, "", fmt.Errorf("acp agent %q: %w", b.agentName, agentspec.ErrSandboxEndpoint)
+		}
 		wrapped, err := sandbox.Command(*b.box, argv)
 		if err != nil {
 			return nil, "", fmt.Errorf("acp sandbox: %w", err)
@@ -627,7 +634,9 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 		default:
 			conn = conn.WithV2(b.newV2Client, v2Init).WithV1(newV1, v1Init)
 		}
-		if b.d.coreBinary != "" {
+		// An endpoint-only agent is dialed (startTransport), with or
+		// without a core: there is no process for one to own.
+		if b.d.coreBinary != "" || len(argv) == 0 {
 			var init *acpInitializingTransport
 			ra, err := conn.Connect(ctx, func(ctx context.Context) (acpgo.Transport, error) {
 				t, err := b.startTransport(ctx, argv, childEnv)

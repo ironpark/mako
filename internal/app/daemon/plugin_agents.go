@@ -58,7 +58,7 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 		}
 	}
 	configured, ok := agentspec.Lookup(req.Agent, d.agents())
-	if !ok || len(configured.Command) == 0 {
+	if !ok || !configured.Launchable() {
 		return "", &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no agent %q on this node", req.Agent)}
 	}
 	if req.Profile != "" {

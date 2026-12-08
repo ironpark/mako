@@ -945,6 +945,9 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		}
 	}
 	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
+	if err := checkConfinable(agentspec.Target(req.GetAgent(), req.GetProfile()), launch); err != nil {
+		return nil, err
+	}
 	if launch.Sandbox != "" {
 		if err := sandbox.Supported(); err != nil {
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(req.GetAgent(), req.GetProfile()), err)

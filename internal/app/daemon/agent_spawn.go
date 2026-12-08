@@ -22,6 +22,50 @@ func usesProtocolPrompt(a agentspec.Agent) bool {
 	return a.IsACP() || strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC)
 }
 
+// spawnPrompter is how a spawned session of a, which must be Launchable,
+// gets its task: nil for one prompted over its protocol once its session
+// opens, else its driver's startup prompt flags. It fails for an agent that
+// can't take Mako's MCP tools or a startup prompt.
+func spawnPrompter(a agentspec.Agent) (agent.Prompter, error) {
+	if usesProtocolPrompt(a) {
+		return nil, nil
+	}
+	driver, ok := agentreg.ByProgram(a.Command[0])
+	if !ok {
+		return nil, errors.New("this agent cannot receive Mako MCP tools")
+	}
+	if _, ok := driver.Driver.(agent.Servers); !ok {
+		return nil, errors.New("this agent cannot receive Mako MCP tools")
+	}
+	prompter, ok := driver.Driver.(agent.Prompter)
+	if !ok {
+		return nil, errors.New("this agent has no interactive startup prompt")
+	}
+	return prompter, nil
+}
+
+// spawnable reports whether sessions of a can be spawned for another agent.
+func spawnable(a agentspec.Agent) bool {
+	if !a.Launchable() {
+		return false
+	}
+	_, err := spawnPrompter(a)
+	return err == nil
+}
+
+// errSpawnFolderEndpoint is why an agent reached at an ACP endpoint off this
+// machine cannot be spawned into a folder or worktree: it can't see them.
+var errSpawnFolderEndpoint = errors.New("this agent is reached at an ACP endpoint that does not share this machine's filesystem, so it cannot work in a folder or worktree of it; spawn it without folder, worktree or branch")
+
+// checkSpawnFolder fails when a spawn that picks a working folder (an
+// explicit folder, or a new worktree) asks for an agent that can't see it.
+func checkSpawnFolder(a agentspec.Agent, picksFolder bool) error {
+	if picksFolder && a.IsRemoteACP() && !a.ACP.LocalEndpoint() {
+		return errSpawnFolderEndpoint
+	}
+	return nil
+}
+
 func (d *Daemon) requireACPBridge(id string) (*acpBridge, error) {
 	b := d.acpBridge(id)
 	if b == nil {
@@ -54,20 +98,8 @@ func (d *Daemon) availableAgents() []availableAgent {
 	// What an agent may spawn: those this node offers, installed or on.
 	for _, name := range agentspec.Offered(configured) {
 		a, _ := agentspec.Lookup(name, configured)
-		if len(a.Command) == 0 {
+		if !spawnable(a) {
 			continue
-		}
-		if !usesProtocolPrompt(a) {
-			driver, ok := agentreg.ByProgram(a.Command[0])
-			if !ok {
-				continue
-			}
-			if _, ok := driver.Driver.(agent.Servers); !ok {
-				continue
-			}
-			if _, ok := driver.Driver.(agent.Prompter); !ok {
-				continue
-			}
 		}
 		available := availableAgent{Name: name, Spawnable: a.AgentAllowed() && d.agentMCPEnabled(nil), Profiles: []availableProfile{}}
 		for _, p := range a.Profiles {
@@ -85,20 +117,8 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 	out := []spawnablePreset{}
 	for _, name := range agentspec.Offered(configured) {
 		a, _ := agentspec.Lookup(name, configured)
-		if len(a.Command) == 0 {
+		if !spawnable(a) {
 			continue
-		}
-		if !usesProtocolPrompt(a) {
-			driver, ok := agentreg.ByProgram(a.Command[0])
-			if !ok {
-				continue
-			}
-			if _, ok := driver.Driver.(agent.Servers); !ok {
-				continue
-			}
-			if _, ok := driver.Driver.(agent.Prompter); !ok {
-				continue
-			}
 		}
 		if a.AgentAllowed() && d.agentMCPEnabled(nil) {
 			out = append(out, spawnablePreset{
@@ -397,23 +417,16 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 		in.Agent = info.GetAgent()
 	}
 	configured, ok := agentspec.Lookup(in.Agent, d.agents())
-	if !ok || len(configured.Command) == 0 {
+	if !ok || !configured.Launchable() {
 		return agentSummary{}, errors.New("unknown agent; use list_agents for available agents")
 	}
+	prompter, err := spawnPrompter(configured)
+	if err != nil {
+		return agentSummary{}, err
+	}
 	protocolPrompt := usesProtocolPrompt(configured)
-	var prompter agent.Prompter
-	if !protocolPrompt {
-		driver, ok := agentreg.ByProgram(configured.Command[0])
-		if !ok {
-			return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
-		}
-		if _, ok := driver.Driver.(agent.Servers); !ok {
-			return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
-		}
-		prompter, ok = driver.Driver.(agent.Prompter)
-		if !ok {
-			return agentSummary{}, errors.New("this agent has no interactive startup prompt")
-		}
+	if err := checkSpawnFolder(configured, explicitFolder || in.Worktree || strings.TrimSpace(in.Branch) != ""); err != nil {
+		return agentSummary{}, err
 	}
 	var picks *[]string
 	if in.Profile != "" {

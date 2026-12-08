@@ -184,6 +184,9 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if opts.noTools && launch.Sandbox == agentspec.SandboxWorkspaceSSH {
 		launch.Sandbox = agentspec.SandboxWorkspace
 	}
+	if err := checkConfinable(agentspec.Target(agentName, req.GetProfile()), launch); err != nil {
+		return nil, err
+	}
 	if launch.Sandbox != "" {
 		if err := sandbox.Supported(); err != nil {
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(agentName, req.GetProfile()), err)
