@@ -100,6 +100,31 @@ func SanitizeEnvMap(env map[string]string) map[string]string {
 	return out
 }
 
+// LookupChildEnv returns the value key has in the environment of a child
+// launched with overrides, as BuildChildEnv builds it: an override, an empty
+// one too, over the daemon's own environment (but for a session-scoped
+// variable), names compared without case on Windows.
+func LookupChildEnv(overrides map[string]string, key string) string {
+	return lookupChildEnv(overrides, key, runtime.GOOS == "windows", os.Getenv)
+}
+
+func lookupChildEnv(overrides map[string]string, key string, caseInsensitive bool, getenv func(string) string) string {
+	if caseInsensitive {
+		// BuildChildEnv keeps the first of a name's spellings in sorted order.
+		for _, k := range slices.Sorted(maps.Keys(overrides)) {
+			if strings.EqualFold(k, key) {
+				return overrides[k]
+			}
+		}
+	} else if v, ok := overrides[key]; ok {
+		return v
+	}
+	if IsSessionScopedEnv(key) {
+		return ""
+	}
+	return getenv(key)
+}
+
 // BuildChildEnv constructs a child process environment from a sanitized copy
 // of ambient plus explicit per-launch overrides. Explicit overrides always win
 // over sanitization and replace any inherited entries for the same variable

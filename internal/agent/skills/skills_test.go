@@ -302,6 +302,27 @@ func TestSyncAndSaveOverrideConcurrent(t *testing.T) {
 	}
 }
 
+// A selector the agent's env sets empty (CLAUDE_CONFIG_DIR=$MISSING, say)
+// is empty for the agent, so its skills are under its HOME, not under the
+// daemon's own selector.
+func TestAgentSkillsDirsTakeAnEmptyOverrideAsTheAgentDoes(t *testing.T) {
+	ambient, home := t.TempDir(), t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", ambient)
+	t.Setenv("CODEX_HOME", ambient)
+	for agentName, want := range map[string]string{
+		"claude": filepath.Join(home, ".claude", "skills"),
+		"codex":  filepath.Join(home, ".codex", "skills"),
+	} {
+		env := map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": "", "CODEX_HOME": ""}
+		if got := AgentSkillsDirs(agentName, env); len(got) != 1 || got[0] != want {
+			t.Errorf("%s: dirs = %v, want [%s]", agentName, got, want)
+		}
+	}
+	if got := AgentSkillsDirs("claude", map[string]string{"HOME": home}); len(got) != 1 || got[0] != filepath.Join(ambient, "skills") {
+		t.Errorf("an unset selector: dirs = %v, want the daemon's %s", got, ambient)
+	}
+}
+
 // opencode's skills go under XDG_CONFIG_HOME when it is set, from the
 // session's environment first and then the daemon's, as opencode reads it.
 func TestOpenCodeSkillsFollowXDGConfigHome(t *testing.T) {

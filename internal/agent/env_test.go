@@ -255,3 +255,42 @@ func TestSanitizeProcessEnv(t *testing.T) {
 		t.Errorf("SanitizeProcessEnv removed non-session var: got %q", got)
 	}
 }
+
+// LookupChildEnv reads a variable as BuildChildEnv sets it in the child:
+// for any overrides and ambient environment, and either case rule, the
+// value it returns for a name is the one the child gets.
+func FuzzLookupChildEnvMatchesBuildChildEnv(f *testing.F) {
+	f.Add("CODEX_HOME=/a\ncodex_home=/b", "CODEX_HOME=/amb\nHOME=/h", "codex_home", true)
+	f.Add("CLAUDE_CONFIG_DIR=", "CLAUDE_CONFIG_DIR=/ambient", "CLAUDE_CONFIG_DIR", false)
+	f.Add("", "MAKO_SESSION=x", "MAKO_SESSION", false)
+	f.Fuzz(func(t *testing.T, overridesText, ambientText, key string, fold bool) {
+		if key == "" || strings.ContainsAny(key, "=\x00\n") {
+			return
+		}
+		overrides := map[string]string{}
+		for line := range strings.SplitSeq(overridesText, "\n") {
+			if k, v, ok := strings.Cut(line, "="); ok && k != "" {
+				overrides[k] = v
+			}
+		}
+		ambient := strings.Split(ambientText, "\n")
+		getenv := func(name string) string {
+			v := ""
+			for _, kv := range ambient {
+				if k, val, ok := cutEnv(kv); ok && (k == name || fold && strings.EqualFold(k, name)) {
+					v = val // the last spelling wins, as BuildChildEnv keeps it
+				}
+			}
+			return v
+		}
+		want := ""
+		for _, kv := range buildChildEnv(ambient, overrides, fold) {
+			if k, v, ok := cutEnv(kv); ok && (k == key || fold && strings.EqualFold(k, key)) {
+				want = v
+			}
+		}
+		if got := lookupChildEnv(overrides, key, fold, getenv); got != want {
+			t.Fatalf("lookupChildEnv(%q) = %q, the child gets %q\noverrides %q\nambient %q", key, got, want, overrides, ambient)
+		}
+	})
+}
