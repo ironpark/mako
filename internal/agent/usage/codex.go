@@ -17,82 +17,6 @@ import (
 
 const defaultCodexUsageURL = "https://chatgpt.com/backend-api/wham/usage"
 
-type codexAuthFile struct {
-	AuthMode            string          `json:"auth_mode"`
-	OpenAIAPIKey        *string         `json:"OPENAI_API_KEY"`
-	PersonalAccessToken *string         `json:"personal_access_token"`
-	BedrockAPIKey       json.RawMessage `json:"bedrock_api_key"`
-	BedrockAccessKeys   json.RawMessage `json:"bedrock_access_keys"`
-	Tokens              *struct {
-		AccessToken string `json:"access_token"`
-		AccountID   string `json:"account_id"`
-	} `json:"tokens"`
-}
-
-// mode is the auth mode Codex resolves f to (AuthDotJson::resolved_mode,
-// codex-rs login/src/auth/manager.rs, rust-v0.174.0): an explicit
-// auth_mode first, else by which credential the file holds.
-func (f *codexAuthFile) mode() string {
-	switch {
-	case f.AuthMode != "":
-		return f.AuthMode
-	case f.PersonalAccessToken != nil:
-		return "personalAccessToken"
-	case !isJSONNull(f.BedrockAPIKey):
-		return "bedrockApiKey"
-	case !isJSONNull(f.BedrockAccessKeys):
-		return "bedrockAccessKeys"
-	case f.OpenAIAPIKey != nil:
-		return "apikey"
-	default:
-		return "chatgpt"
-	}
-}
-
-func isJSONNull(raw json.RawMessage) bool {
-	s := strings.TrimSpace(string(raw))
-	return s == "" || s == "null"
-}
-
-// codexAuthPaths are the auth.json files Codex may sign in from, its own
-// CODEX_HOME's first.
-func codexAuthPaths(env map[string]string) []string {
-	var paths []string
-	if dir := envLookup(env, "CODEX_HOME"); dir != "" {
-		paths = append(paths, filepath.Join(dir, "auth.json"))
-	}
-	if home := userHome(env); home != "" {
-		p := filepath.Join(home, ".codex", "auth.json")
-		if len(paths) == 0 || paths[0] != p {
-			paths = append(paths, p)
-		}
-	}
-	return paths
-}
-
-// codexAPIKeyDetail says why Codex, signed in with an API key in the first
-// auth.json it would read, spends no ChatGPT plan quota; "" when it is not.
-// This is what Codex itself resolves (getAuthStatus reports the same), so
-// it is certain, unlike an API key in the environment, which Codex's TUI
-// and app-server ignore.
-func codexAPIKeyDetail(env map[string]string) string {
-	for _, p := range codexAuthPaths(env) {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var f codexAuthFile
-		if json.Unmarshal(data, &f) != nil {
-			return ""
-		}
-		if f.mode() == "apikey" {
-			return "Codex is signed in with an API key, which has no ChatGPT plan quota"
-		}
-		return ""
-	}
-	return ""
-}
-
 type codexUsageWindow struct {
 	UsedPercent        *flexFloat `json:"used_percent"`
 	ResetAt            *flexFloat `json:"reset_at"`
@@ -242,18 +166,28 @@ func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec) *protocol.
 	}
 }
 
+// loadCodexAuth reads the ChatGPT tokens Codex, launched with env, keeps in
+// its home's auth.json, to ask for its plan usage as Codex does. Only that
+// home's: one Codex does not read is no one's sign-in for it.
 func loadCodexAuth(env map[string]string) (token, accountID string) {
-	for _, p := range codexAuthPaths(env) {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var f codexAuthFile
-		if json.Unmarshal(data, &f) == nil && f.Tokens != nil && strings.TrimSpace(f.Tokens.AccessToken) != "" {
-			return strings.TrimSpace(f.Tokens.AccessToken), strings.TrimSpace(f.Tokens.AccountID)
-		}
+	home := codexHome(env)
+	if home == "" {
+		return "", ""
 	}
-	return "", ""
+	data, err := os.ReadFile(filepath.Join(home, "auth.json"))
+	if err != nil {
+		return "", ""
+	}
+	var f struct {
+		Tokens *struct {
+			AccessToken string `json:"access_token"`
+			AccountID   string `json:"account_id"`
+		} `json:"tokens"`
+	}
+	if json.Unmarshal(data, &f) != nil || f.Tokens == nil {
+		return "", ""
+	}
+	return strings.TrimSpace(f.Tokens.AccessToken), strings.TrimSpace(f.Tokens.AccountID)
 }
 
 func codexLimitsFromRateLimit(rl *codexRateLimit, scopeID, group string) []*protocol.AccountLimit {

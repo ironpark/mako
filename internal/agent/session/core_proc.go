@@ -500,6 +500,7 @@ func (s *coreSpawner) Spawn(ctx context.Context, req SpawnRequest) (proc, error)
 		Cols:          cols,
 		Rows:          rows,
 		TranscriptEnv: transcript.Env(req.Env, nil),
+		UsageAccount:  req.UsageAccount,
 	}
 	client, meta, err := core.Spawn(ctx, s.binPath, s.runDir, cfg)
 	if err != nil {

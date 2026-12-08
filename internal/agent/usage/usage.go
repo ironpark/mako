@@ -61,10 +61,14 @@ type Collector struct {
 	Now                func() time.Time
 	RunCommand         func(ctx context.Context, bin string, args []string, env map[string]string) ([]byte, error)
 	ReadClaudeKeychain func(ctx context.Context, service, account string) (string, error)
-	ClaudeEndpoint     string
-	CodexEndpoint      string
+	// CodexLoginStatus, if set, stands in for running `program login status`
+	// and returns what it prints.
+	CodexLoginStatus func(ctx context.Context, program string, env map[string]string) (string, error)
+	ClaudeEndpoint   string
+	CodexEndpoint    string
 
 	mu                 sync.Mutex
+	codexSignIns       map[string]codexSignInEntry
 	diskLoaded         bool
 	lastDiskSave       time.Time
 	cache              map[string]cacheEntry
@@ -140,15 +144,17 @@ func (c *Collector) collectOne(ctx context.Context, spec AgentSpec, refresh bool
 	if !isSupportedUsageAgent(spec.Name) {
 		return nil
 	}
-	// An agent confirmed to bill an API key spends no account quota: no
-	// cached snapshot or live session of the account stands in for that.
-	if detail := apiKeyAuthDetail(spec.Name, spec.Env); detail != "" {
-		return &protocol.AgentAccountUsage{Agent: spec.Name, Status: "unavailable", Detail: detail, FetchedAt: c.now().Unix()}
-	}
 	acct := AccountOf(spec.Name, spec.Env)
+	// Codex signed in without a ChatGPT account spends no plan quota: no
+	// cached snapshot or live session of the account stands in for that.
+	if spec.Name == "codex" && !acct.Custom {
+		if signIn := c.CodexSignInOf(ctx, spec.Program, spec.Env); signIn.NoAccount {
+			return &protocol.AgentAccountUsage{Agent: spec.Name, Status: "unavailable", Detail: signIn.detail(), FetchedAt: c.now().Unix()}
+		}
+	}
 	res := c.collectAccount(ctx, spec, acct, refresh)
-	if res != nil && acct.apiKey != "" {
-		res.Detail = joinDetail(res.GetDetail(), mayBillAPIKeyNote(acct.apiKey))
+	if res != nil && acct.APIKey != "" {
+		res.Detail = joinDetail(res.GetDetail(), mayBillAPIKeyNote(acct.APIKey))
 	}
 	return res
 }
@@ -162,7 +168,7 @@ func joinDetail(a, b string) string {
 
 func (c *Collector) collectAccount(ctx context.Context, spec AgentSpec, acct Account, refresh bool) *protocol.AgentAccountUsage {
 	keyHash := sha256Hex(cacheKeyForSpec(spec, acct))
-	acctHash := acct.hash()
+	acctHash := acct.Hash
 	now := c.now()
 	ttl := c.cacheTTL()
 
@@ -422,20 +428,17 @@ func cacheKeyForSpec(spec AgentSpec, acct Account) string {
 	}
 	// Which key, never its value, and only when there is one, so the keys of
 	// caches persisted before keys were told apart still match.
-	if acct.apiKey != "" {
+	if acct.APIKey != "" {
 		b.WriteString("\x00api-key=")
-		b.WriteString(acct.apiKey)
+		b.WriteString(acct.APIKey)
 	}
 	return b.String()
 }
 
+// envLookup is key as an agent launched with env (its configured or
+// session overrides) gets it, trimmed.
 func envLookup(env map[string]string, key string) string {
-	if env != nil {
-		if v, ok := env[key]; ok {
-			return strings.TrimSpace(v)
-		}
-	}
-	return strings.TrimSpace(os.Getenv(key))
+	return strings.TrimSpace(agent.LookupChildEnv(env, key))
 }
 
 func userHome(env map[string]string) string {

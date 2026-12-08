@@ -1344,7 +1344,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	spec.WorkDir = resumeWorkDir
 	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(id, h) }
 	spec.LifecycleEventWanted, spec.OnLifecycleEvent = d.pluginLifecycleWanted, d.pluginLifecycleEvent
-	spec.OnUsageReport = d.sessionUsageReporter(req.GetAgent(), launch.Env, launch.Sandbox)
+	spec.UsageAccount, spec.OnUsageReport = d.sessionUsage(id, req.GetAgent(), launch.Command, launch.Env, launch.Sandbox)
 	spec.InitialResumeHint = appliedHint.Clone()
 	spec.Restored = appliedHint != nil
 	var s *session.Session

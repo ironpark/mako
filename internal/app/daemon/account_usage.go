@@ -1,13 +1,17 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"maps"
 	"path/filepath"
 	"slices"
+	"sync"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/usage"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -29,28 +33,117 @@ func (d *Daemon) usageCollector() *usage.Collector {
 	return d.usage
 }
 
-// sessionUsageReporter returns an OnUsageReport callback that forwards live
-// session rate-limit observations into the daemon's account-usage collector.
-// Sandboxed and non-quota agents return nil so their sessions never pollute
-// host account quotas. The session's account is resolved once, from the
-// environment it was launched with over its agent's configured one, so a
-// session that may bill an API key reports to that account alone.
-func (d *Daemon) sessionUsageReporter(agentName string, launchEnv map[string]string, sandboxMode string) func(*protocol.Usage) {
-	if sandboxMode != "" || !slices.Contains(accountUsageAgents, agentName) {
-		return nil
+// sessionUsage is the account a session launched now, as argv with
+// launchEnv, reports its live usage to, encoded to keep with its core
+// (session.Spec.UsageAccount), and its reporter; none for a session that
+// reports to no account.
+func (d *Daemon) sessionUsage(id, agentName string, argv []string, launchEnv map[string]string, sandboxMode string) (string, func(*protocol.Usage)) {
+	env, ok := d.sessionUsageEnv(agentName, launchEnv, sandboxMode)
+	if !ok {
+		return "", nil
 	}
-	env := agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
+	acct := usage.AccountOf(agentName, env)
+	return acct.Encode(), d.sessionUsageReporter(id, acct, programOf(argv), env)
+}
+
+// reattachedSessionUsage is sessionUsage for a session this daemon
+// reattaches after a restart: it reports to saved, the account it was
+// launched with, kept with its core, whatever this daemon's environment
+// would say. A core that kept none (an older mako's) reports to none.
+func (d *Daemon) reattachedSessionUsage(id, agentName, saved string, argv []string, launchEnv map[string]string, sandboxMode string) (string, func(*protocol.Usage)) {
+	acct, ok := usage.ParseAccount(saved)
+	if !ok || acct.Agent != agentName {
+		return "", nil
+	}
+	env, ok := d.sessionUsageEnv(agentName, launchEnv, sandboxMode)
+	if !ok {
+		return "", nil
+	}
+	return saved, d.sessionUsageReporter(id, acct, programOf(argv), env)
+}
+
+// sessionUsageEnv is the environment a session of agentName, launched with
+// launchEnv, picks its account with: launchEnv over its agent's configured
+// environment. ok is false for a session that reports to no account:
+// sandboxed, or of an agent without account quota.
+func (d *Daemon) sessionUsageEnv(agentName string, launchEnv map[string]string, sandboxMode string) (env map[string]string, ok bool) {
+	if sandboxMode != "" || !slices.Contains(accountUsageAgents, agentName) {
+		return nil, false
+	}
+	env = agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
 	if env == nil {
 		env = make(map[string]string, len(launchEnv))
 	}
 	maps.Copy(env, launchEnv)
-	acct := usage.AccountOf(agentName, env)
+	return env, true
+}
+
+// sessionUsageReporter returns an OnUsageReport callback that forwards the
+// live rate-limit observations of session id, which spends acct, into the
+// daemon's account-usage collector. The account is the one the session was
+// launched with, kept with its core across daemon restarts, so a session
+// that may bill an API key reports to that account alone.
+//
+// A Codex session's limits also go by what its Codex says it signs in
+// with: the managed app-server's own account (account/read, and
+// account/updated as it changes), else what `program login status`, run
+// with env, said as the session started. One signed in without a ChatGPT
+// account records none; one Codex does not vouch for records as before.
+func (d *Daemon) sessionUsageReporter(id string, acct usage.Account, program string, env map[string]string) func(*protocol.Usage) {
+	var signIn func() usage.CodexSignIn
+	if acct.Agent == "codex" {
+		asked := sync.OnceValue(func() usage.CodexSignIn {
+			return d.usageCollector().CodexSignInOf(cmp.Or(d.ctx, context.Background()), program, env)
+		})
+		go asked()
+		signIn = func() usage.CodexSignIn {
+			if b := d.codexBridge(id); b != nil {
+				if s := b.codexSignIn(); s.Known {
+					return s
+				}
+			}
+			return asked()
+		}
+	}
 	return func(u *protocol.Usage) {
 		if u == nil || len(u.GetLimits()) == 0 {
 			return
 		}
-		d.usageCollector().RecordSessionLimits(acct, u.GetLimits())
+		a := acct
+		if signIn != nil {
+			a = a.WithCodexSignIn(signIn())
+		}
+		d.usageCollector().RecordSessionLimits(a, u.GetLimits())
 	}
+}
+
+// programOf is the program argv runs, or "" for none.
+func programOf(argv []string) string {
+	if len(argv) == 0 {
+		return ""
+	}
+	return argv[0]
+}
+
+// readCodexSignIn asks a Codex app-server how it signs in (account/read).
+func readCodexSignIn(ctx context.Context, client *appserver.AppServerClient) usage.CodexSignIn {
+	var raw json.RawMessage
+	if err := client.Call(ctx, "account/read", struct{}{}, &raw); err != nil {
+		return usage.CodexSignIn{}
+	}
+	return usage.CodexSignInFromAccountRead(raw)
+}
+
+func (b *codexBridge) codexSignIn() usage.CodexSignIn {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.signIn
+}
+
+func (b *codexBridge) setSignIn(s usage.CodexSignIn) {
+	b.mu.Lock()
+	b.signIn = s
+	b.mu.Unlock()
 }
 
 func (d *Daemon) handleReadAccountUsage(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {

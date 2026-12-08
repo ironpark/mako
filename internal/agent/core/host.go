@@ -176,6 +176,7 @@ func RunHost(modeStr, metaPath string) error {
 		Cols:           cols,
 		Rows:           rows,
 		TranscriptEnv:  cfg.TranscriptEnv,
+		UsageAccount:   cfg.UsageAccount,
 		CleanupPaths:   cfg.CleanupPaths,
 		Codex:          cfg.Codex,
 		ACP:            cfg.ACP,

@@ -371,7 +371,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 			}
 		}
 	}
-	spec.OnUsageReport = d.sessionUsageReporter(info.GetAgent(), usageEnv, e.Sandbox)
+	spec.UsageAccount, spec.OnUsageReport = d.reattachedSessionUsage(id, info.GetAgent(), pty.meta.UsageAccount, launch.Command, usageEnv, e.Sandbox)
 	ptyRun := pty.runDir
 	if ptyRun == "" {
 		ptyRun = run

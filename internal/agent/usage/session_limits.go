@@ -1,9 +1,8 @@
 package usage
 
 import (
+	"encoding/json"
 	"fmt"
-	"os"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -68,43 +67,21 @@ func usesCustomEndpoint(agentName string, env map[string]string) bool {
 // where mako does not read it, so a key there means "may", never "does".
 // Codex has none: its TUI and app-server load auth with
 // enable_codex_api_key_env off and never read OPENAI_API_KEY (codex-rs
-// login/src/auth/manager.rs, load_auth, rust-v0.174.0); what it uses is
-// its auth.json's mode (codexAPIKeyDetail).
+// login/src/auth/manager.rs, load_auth, rust-v0.174.0); Codex itself says
+// how it signs in (codexAuthOf).
 var apiKeyEnvKeys = map[string][]string{
 	"claude": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"},
 }
 
 // apiKeyEnv returns which of agentName's API key variables the agent is
-// launched with, or "": env, its configured or session overrides, over the
-// daemon's own environment as agent.BuildChildEnv builds the child's, so
-// an explicit empty override unsets an inherited key. Only the name is
-// ever kept, never the value.
+// launched with, or "": env, its configured or session overrides, read as
+// the agent gets them (agent.LookupChildEnv), so an explicit empty override
+// unsets an inherited key. Only the name is ever kept, never the value.
 func apiKeyEnv(agentName string, env map[string]string) string {
-	if len(apiKeyEnvKeys[agentName]) == 0 {
-		return ""
-	}
-	return apiKeyEnvIn(agentName, agent.BuildChildEnv(os.Environ(), env), runtime.GOOS == "windows")
-}
-
-// apiKeyEnvIn is apiKeyEnv over a child environment, its names compared
-// without case where the system's are (Windows).
-func apiKeyEnvIn(agentName string, childEnv []string, foldCase bool) string {
-	for _, want := range apiKeyEnvKeys[agentName] {
-		for _, kv := range childEnv {
-			k, v, _ := strings.Cut(kv, "=")
-			if (k == want || foldCase && strings.EqualFold(k, want)) && strings.TrimSpace(v) != "" {
-				return want
-			}
+	for _, k := range apiKeyEnvKeys[agentName] {
+		if strings.TrimSpace(agent.LookupChildEnv(env, k)) != "" {
+			return k
 		}
-	}
-	return ""
-}
-
-// apiKeyAuthDetail says why agentName, as env launches it, is confirmed to
-// bill an API key rather than its account, or "" when it is not known to.
-func apiKeyAuthDetail(agentName string, env map[string]string) string {
-	if agentName == "codex" {
-		return codexAPIKeyDetail(env)
 	}
 	return ""
 }
@@ -116,55 +93,77 @@ func mayBillAPIKeyNote(key string) string {
 }
 
 // Account identifies whose quota an agent's sessions spend: the agent, the
-// environment that picks its home and endpoint, and the API key variable,
-// if any, it may bill instead. Sessions of one account share their live
-// rate-limit observations, and no other's.
+// environment that picks its home and endpoint, the API key variable, if
+// any, it may bill instead, and, for a Codex session, whether its process
+// signs in without a ChatGPT account (WithCodexSignIn). Sessions of one
+// account share their live rate-limit observations, and no other's. It
+// holds nothing secret, a hash of the environment, never its values, and a
+// key's name, never the key, so it is persisted with a session's core
+// (Encode) to report to the same account after a daemon restart. How
+// Codex signs in is not: it is asked again of the process then.
 type Account struct {
-	agent  string
-	env    map[string]string // accountEnvKeys only: no secrets
-	apiKey string            // apiKeyEnv's name, not the key
+	Agent     string `json:"agent"`
+	Hash      string `json:"hash"`
+	Custom    bool   `json:"custom,omitempty"`  // a custom endpoint: no account quota
+	APIKey    string `json:"api_key,omitempty"` // apiKeyEnv's name, not the key
+	NoAccount bool   `json:"-"`
 }
 
 // AccountOf is the account agentName, launched with env (its configured or
-// session overrides), spends.
+// session overrides), spends, as the environment says it now.
 func AccountOf(agentName string, env map[string]string) Account {
-	a := Account{agent: agentName, env: make(map[string]string, len(accountEnvKeys)), apiKey: apiKeyEnv(agentName, env)}
-	for _, k := range accountEnvKeys {
-		if v, ok := env[k]; ok {
-			a.env[k] = v
-		}
-	}
-	return a
-}
-
-// hash is a deterministic identity for a, independent of binary path or
-// diagnostic notes, so live session limits match AccountUsage specs safely.
-// An account without an API key hashes as it did before keys were told
-// apart, so persisted caches stay valid.
-func (a Account) hash() string {
+	a := Account{Agent: agentName, Custom: usesCustomEndpoint(agentName, env), APIKey: apiKeyEnv(agentName, env)}
 	var b strings.Builder
-	b.WriteString(a.agent)
+	b.WriteString(agentName)
 	for _, k := range accountEnvKeys {
 		b.WriteByte('\x00')
 		b.WriteString(k)
 		b.WriteByte('=')
-		b.WriteString(envLookup(a.env, k))
+		b.WriteString(envLookup(env, k))
 	}
-	if a.apiKey != "" {
+	// An account without an API key hashes as it did before keys were told
+	// apart, so persisted caches stay valid.
+	if a.APIKey != "" {
 		b.WriteString("\x00api-key=")
-		b.WriteString(a.apiKey)
+		b.WriteString(a.APIKey)
 	}
-	return sha256Hex(b.String())
+	a.Hash = sha256Hex(b.String())
+	return a
+}
+
+// WithCodexSignIn is a, a Codex account, as signIn, what the Codex process
+// a session's limits come from says it signs in with: one signed in without
+// a ChatGPT account has no plan quota to record limits to. A session keeps
+// what its process said, so a limit it reports late never lands on an
+// account its home has switched sign-in for since.
+func (a Account) WithCodexSignIn(signIn CodexSignIn) Account {
+	if a.Agent == "codex" {
+		a.NoAccount = signIn.NoAccount
+	}
+	return a
+}
+
+// Encode is a's persisted form.
+func (a Account) Encode() string {
+	b, _ := json.Marshal(a)
+	return string(b)
+}
+
+// ParseAccount reads an Account Encode wrote; ok is false for none.
+func ParseAccount(s string) (a Account, ok bool) {
+	if s == "" || json.Unmarshal([]byte(s), &a) != nil || a.Agent == "" || a.Hash == "" {
+		return Account{}, false
+	}
+	return a, true
 }
 
 // RecordSessionLimits ingests real-time rate-limit windows reported by a live
 // local agent session (e.g. Claude/Agy statusLine hooks or Codex app-server).
 // Observations are keyed by account so custom endpoints, alternate homes,
 // isolated profiles, or sessions that may bill an API key never pollute
-// another account; an account confirmed to bill an API key records none.
+// another account; a session of no account quota records none.
 func (c *Collector) RecordSessionLimits(acct Account, limits []*protocol.RateLimit) {
-	agentName, env := acct.agent, acct.env
-	if !isSupportedUsageAgent(agentName) || len(limits) == 0 || usesCustomEndpoint(agentName, env) || apiKeyAuthDetail(agentName, env) != "" {
+	if !isSupportedUsageAgent(acct.Agent) || len(limits) == 0 || acct.Custom || acct.NoAccount {
 		return
 	}
 	valid := sanitizeSessionLimits(limits)
@@ -172,7 +171,7 @@ func (c *Collector) RecordSessionLimits(acct Account, limits []*protocol.RateLim
 		return
 	}
 
-	acctHash := acct.hash()
+	acctHash := acct.Hash
 	now := c.now()
 	ttl := c.cacheTTL()
 

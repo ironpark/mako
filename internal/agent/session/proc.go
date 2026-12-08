@@ -43,6 +43,8 @@ type SpawnRequest struct {
 	Rows       uint16
 	CellWidth  uint16
 	CellHeight uint16
+	// UsageAccount is Spec.UsageAccount, kept with the core.
+	UsageAccount string
 }
 
 // Spawner launches a PTY process backend for a Session.
