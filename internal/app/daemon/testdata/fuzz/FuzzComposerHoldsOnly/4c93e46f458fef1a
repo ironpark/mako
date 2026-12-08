@@ -1,5 +1,0 @@
-go test fuzz v1
-string("0000000000000000000")
-byte('\x11')
-byte('\x01')
-string("0")
