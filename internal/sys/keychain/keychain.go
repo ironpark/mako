@@ -43,6 +43,13 @@ var (
 // that must not touch the user's keychain.
 const EnvVar = "MAKO_KEYCHAIN"
 
+// FileOnly reports whether MAKO_KEYCHAIN=file keeps mako off the system's
+// keychain: nothing of mako's may read or write it, another program's
+// items included.
+func FileOnly() bool {
+	return strings.EqualFold(os.Getenv(EnvVar), "file")
+}
+
 // System opens the system's store of secrets, or returns nil and why there
 // is none. Under `go test`, github.com/ironpark/keychain.System refuses to
 // touch the user's keychain and returns ErrUnavailable.
@@ -53,7 +60,7 @@ func System() (Keychain, error) {
 // SystemContext opens the system's store of secrets with ctx, honoring
 // MAKO_KEYCHAIN=file.
 func SystemContext(ctx context.Context) (Keychain, error) {
-	if strings.EqualFold(os.Getenv(EnvVar), "file") {
+	if FileOnly() {
 		return nil, fmt.Errorf("%s=file", EnvVar)
 	}
 	store, err := oskeychain.System(ctx)
@@ -84,17 +91,6 @@ func (a storeAdapter) Get(service, account string) (string, error) {
 
 func (a storeAdapter) GetContext(ctx context.Context, service, account string) (string, error) {
 	return a.store.Get(ctx, service, account)
-}
-
-// GetContext reads the secret of service and account from kc, with ctx
-// when kc reads with one.
-func GetContext(ctx context.Context, kc Keychain, service, account string) (string, error) {
-	if cg, ok := kc.(interface {
-		GetContext(context.Context, string, string) (string, error)
-	}); ok {
-		return cg.GetContext(ctx, service, account)
-	}
-	return kc.Get(service, account)
 }
 
 func (a storeAdapter) Set(service, account, value string) error {

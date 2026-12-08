@@ -409,7 +409,14 @@ func (r *Resolver) readKeychain(ctx context.Context, ref Ref) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("%s: this node has no keychain to read: %w", redactRef(ref.Raw), err)
 	}
-	v, err := keychain.GetContext(ctx, kc, ref.Service, ref.Account)
+	var v string
+	if cg, ok := kc.(interface {
+		GetContext(context.Context, string, string) (string, error)
+	}); ok {
+		v, err = cg.GetContext(ctx, ref.Service, ref.Account)
+	} else {
+		v, err = kc.Get(ref.Service, ref.Account)
+	}
 	if err != nil {
 		return "", fmt.Errorf("%s: %w", redactRef(ref.Raw), err)
 	}
