@@ -1,6 +1,7 @@
 package termview
 
 import (
+	"image"
 	"testing"
 	"time"
 
@@ -154,5 +155,95 @@ func TestTerminalCursorBlinkDisabledSchedulesNoWakes(t *testing.T) {
 	}
 	if fr.Next || !fr.Wake.IsZero() {
 		t.Fatalf("non-blinking terminal cursor asked Next=%v Wake=%v, want idle", fr.Next, fr.Wake)
+	}
+}
+
+type fakeTermIME struct {
+	h          ggui.IMEHandler
+	compose    string
+	idleHandle bool
+}
+
+func (f *fakeTermIME) Update(image.Rectangle) (bool, error) {
+	if f.compose == "" {
+		return false, nil
+	}
+	f.h.Composition(f.compose, len(f.compose))
+	return f.idleHandle, nil
+}
+
+func (f *fakeTermIME) Confirm()              { f.compose = "" }
+func (f *fakeTermIME) Cancel()               { f.compose = "" }
+func (f *fakeTermIME) Rebase(string, string) {}
+func (f *fakeTermIME) Typed(text string)     { f.h.Commit(text) }
+
+func TestTerminalCursorBlinkStopsDuringIdleIMEComposition(t *testing.T) {
+	var ime *fakeTermIME
+	t.Cleanup(ggui.SetIME(func(h ggui.IMEHandler) ggui.IME {
+		ime = &fakeTermIME{h: h, idleHandle: true}
+		return ime
+	}))
+
+	now := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	defer ggui.SetClock(func() time.Time { return now })()
+
+	link := newFakeLink()
+	conn, err := New("blink-ime", link, 80, 24, func() {})
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := NewView(conn, defaultStyle, false)
+	p := ggui.NewWindowProbe(func() ggui.Widget { return view }, ggui.Sz(640, 320))
+	t.Cleanup(func() {
+		view.Release()
+		p.Close()
+		close(link.in)
+		conn.Close()
+	})
+
+	p.Step(0)
+	p.Click(ggui.Pt(200, 150))
+	p.Step(16 * time.Millisecond)
+	if ime == nil {
+		t.Fatal("expected fake IME to be created")
+	}
+
+	// Active Korean preedit ("한") with platformIME returning handled=true on every tick.
+	ime.compose = "한"
+	fr := p.Step(16 * time.Millisecond)
+	if !view.ime.EditingState().Composing {
+		t.Fatal("expected active IME composition")
+	}
+	if fr.Wake.IsZero() {
+		t.Fatalf("expected blink wake on composition start: %+v", fr)
+	}
+
+	// Sitting idle for >10s with "한" unchanged must settle to 0 FPS.
+	frames := p.Idle(16*time.Millisecond, 12*time.Second)
+	if len(frames) == 0 {
+		t.Fatal("expected blink frames before timeout")
+	}
+	last := frames[len(frames)-1]
+	if last.Next || !last.Wake.IsZero() {
+		t.Fatalf("terminal cursor kept waking during idle IME composition: last=%+v", last)
+	}
+	if !view.ime.EditingState().Composing {
+		t.Fatal("expected IME composition to remain active at idle")
+	}
+
+	// Updating preedit ("한" -> "하") resumes blinking, then settles again after 10s.
+	ime.compose = "하"
+	p.Move(ggui.Pt(200, 150))
+	fr = p.Step(16 * time.Millisecond)
+	if fr.Wake.IsZero() {
+		t.Fatalf("updating IME preedit did not resume terminal cursor blink: %+v", fr)
+	}
+	frames = p.Idle(16*time.Millisecond, 12*time.Second)
+	if len(frames) == 0 {
+		t.Fatal("expected blink frames after preedit update")
+	}
+	last = frames[len(frames)-1]
+	if last.Next || !last.Wake.IsZero() {
+		t.Fatalf("terminal cursor did not re-settle 10 s after preedit update: last=%+v", last)
 	}
 }

@@ -631,10 +631,16 @@ func (t *View) HandleTick() bool {
 	if t.pairing {
 		t.flushText(false)
 	}
+	before := t.ime.EditingState()
 	t.tickText = ggui.Peek(t.imeText)
 	handled := t.ime.HandleTick()
-	if handled || ggui.Peek(t.imeText) != t.tickText {
+	after := t.ime.EditingState()
+	changed := after != before || ggui.Peek(t.imeText) != t.tickText
+	if changed || (handled && !after.Composing) {
 		t.blink = time.Time{}
+	}
+	if changed {
+		ggui.RepaintAll()
 	}
 	t.settleHeld()
 	t.pairing = !handled && t.conn.keyFlags().NeedsKeys()
