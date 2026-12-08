@@ -870,3 +870,139 @@ func TestExtractLiveBelowComposerDocksAndRealChrome(t *testing.T) {
 		}
 	})
 }
+
+// agy echoes a prompt's further lines hanging-indented by two columns, as
+// a reply's prose is, and renders a reply's blockquotes as glamour does:
+// "│ " inside the document margin. The screens below are taken from agy
+// 1.5 PTY recordings.
+func TestExtractLiveAgyPromptEchoAndReplyQuotes(t *testing.T) {
+	a := New()
+	rule := strings.Repeat("─", 90)
+	divider := strings.Repeat("─", 60)
+	working := "⣽  Working...\n" + rule + "\n>\n" + rule + "\n" +
+		"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n"
+	idle := rule + "\n>\n" + rule + "\n" +
+		"? for shortcuts                                               auto · Gemini 4 Neon · xhigh\n"
+	finished := divider + "\n" +
+		"> 테스트 결과 정리\n\n" +
+		"● Ran (go test ./...) (ctrl+o to expand)\n\n" +
+		"  최종 독립 검증 결과 (5afd413)\n\n" +
+		"  ✓ gofmt -l . — PASS\n" +
+		"  ✗ buf lint — FAIL\n" +
+		"  ● go vet — PASS\n\n" +
+		"  │ 참고: 실행 중인 mako-gui 앱은 이전 바이너리입니다.\n" +
+		"  │\n" +
+		"  │ │ 다시 빌드한 뒤 새 세션을 여세요.\n" +
+		idle
+
+	for _, tc := range []struct {
+		name       string
+		screen     string
+		wantLive   string
+		wantTurns  int
+		wantPrompt string
+	}{
+		{
+			name: "multi_line_prompt_while_working_leaks_nothing",
+			screen: divider + "\n" +
+				"> 지금 열려있는 PR 들 병렬로 리뷰.\n" +
+				"  병합 가능한 경우 병합, 아닌경우 리뷰 코멘트 작성\n" +
+				working,
+			wantTurns:  1,
+			wantPrompt: "지금 열려있는 PR 들 병렬로 리뷰. 병합 가능한 경우 병합, 아닌경우 리뷰 코멘트 작성",
+		},
+		{
+			name: "multi_line_list_prompt_then_reply",
+			screen: divider + "\n" +
+				"> 0. 명령옵션은 어차피 고정임으로 제거.\n" +
+				"  1. 에이전트 프로필 설정에, 각 분리된 각 프로필별 카드 UI 로 변경\n" +
+				"  2. 모델, 추론, 권한 을 일렬로 (권한에 YOLO 포함)\n\n" +
+				"  프로필 설정을 카드 UI로 정리하겠습니다.\n" +
+				working,
+			wantLive:   "프로필 설정을 카드 UI로 정리하겠습니다.",
+			wantTurns:  1,
+			wantPrompt: "0. 명령옵션은 어차피 고정임으로 제거. 1. 에이전트 프로필 설정에, 각 분리된 각 프로필별 카드 UI 로 변경 2. 모델, 추론, 권한 을 일렬로 (권한에 YOLO 포함)",
+		},
+		{
+			name: "reply_quote_after_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> 15 PR 에 로드맵 등은 추후 재 논의로 적고 close\n\n" +
+				"○ Thought for 10.0s (Request directs closing pull request fifteen with a note deferri...)\n" +
+				"● Ran (gh pr close 15 --comment \"Closing this PR for now — thank...) (ctrl+o to expand)\n\n" +
+				"  │ 현재 남아 있는 오픈 PR: #24, #25, #26, #27, #28, #40, #42, #43,\n" +
+				"  │ #44, #45. 필요하시면 이어서 리뷰하거나 정리하겠습니다.\n" +
+				working,
+			wantLive: "> 현재 남아 있는 오픈 PR: #24, #25, #26, #27, #28, #40, #42, #43,\n" +
+				"> #44, #45. 필요하시면 이어서 리뷰하거나 정리하겠습니다.",
+			wantTurns:  1,
+			wantPrompt: "15 PR 에 로드맵 등은 추후 재 논의로 적고 close",
+		},
+		{
+			name:       "finished_reply_is_not_live",
+			screen:     finished,
+			wantTurns:  1,
+			wantPrompt: "테스트 결과 정리",
+		},
+		{
+			name: "unbalanced_fence_in_prompt_does_not_hide_later_turns",
+			screen: divider + "\n" +
+				"> 이 코드 고쳐줘\n" +
+				"  ```go\n" +
+				"  func main() {\n\n" +
+				"  고쳤습니다.\n\n" +
+				divider + "\n" +
+				"> 커밋해줘\n\n" +
+				"  커밋했습니다.\n" +
+				working,
+			wantLive:   "커밋했습니다.",
+			wantTurns:  2,
+			wantPrompt: "커밋해줘",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := a.ExtractLive(tc.screen, ""); got != tc.wantLive {
+				t.Errorf("ExtractLive() =\n%q\nwant:\n%q", got, tc.wantLive)
+			}
+			if turns, prompt := a.ExtractTurn(tc.screen); turns != tc.wantTurns || prompt != tc.wantPrompt {
+				t.Errorf("ExtractTurn() = (%d, %q), want (%d, %q)", turns, prompt, tc.wantTurns, tc.wantPrompt)
+			}
+		})
+	}
+
+	// The finished reply's glyph bullets inside the margin are prose, its
+	// quotes come back as Markdown, and the transcript's Markdown suppresses
+	// what was read.
+	want := strings.Join([]string{
+		"최종 독립 검증 결과 (5afd413)",
+		"",
+		"✓ gofmt -l . — PASS",
+		"✗ buf lint — FAIL",
+		"● go vet — PASS",
+		"",
+		"> 참고: 실행 중인 mako-gui 앱은 이전 바이너리입니다.",
+		">",
+		"> > 다시 빌드한 뒤 새 세션을 여세요.",
+	}, "\n")
+	if got := a.ExtractBaseline(finished); got != want {
+		t.Fatalf("ExtractBaseline() =\n%s\n\nwant:\n%s", got, want)
+	}
+	logged := "최종 독립 검증 결과 (`5afd413`)\n\n✓ `gofmt -l .` — PASS\n✗ `buf lint` — FAIL\n● `go vet` — PASS\n\n" +
+		"> 참고: 실행 중인 `mako-gui` 앱은 이전 바이너리입니다.\n>\n> > 다시 빌드한 뒤 새 세션을 여세요."
+	if !matchesLogged(want, logged) {
+		t.Fatal("the transcript's Markdown does not suppress the extracted reply")
+	}
+
+	// A box's rows and a borderless table's rows hold more bars than a
+	// quote's leading ones, and agy's own frames start at column 0.
+	for _, line := range []string{
+		"  │ - old line                             │",
+		"              │ docker:deploy, docker:down,        │ compose.tailscale.yaml 기준",
+		"│ ▾ Thought for 4s, 170 tokens (ctrl+o to collapse)",
+		"│   Checking Taskfile.yml and run_server.sh.",
+		"  │not a token",
+	} {
+		if isReplyQuoteLine(line) {
+			t.Errorf("isReplyQuoteLine(%q) = true", line)
+		}
+	}
+}
