@@ -75,7 +75,7 @@ flowchart TB
 `agy` 세션은 PTY에 텍스트를 억지로 입력하거나 `read_messages` 폴링 루프를 돌지 않고, Antigravity의 사이드카 슈퍼바이저와 `agentapi`를 통해 메시지를 **반응형(reactive)으로 네이티브 푸시**합니다.
 
 ### 3.1 사이드카 매니페스트 자동 등록 (`EnsureSidecar`)
-세션에 내장 `mako` MCP가 활성화되면(`internal/daemon/mcp.go`), `agy.EnsureSidecar`가 다음 두 파일을 관리합니다(`HOME` 환경변수 존중):
+세션에 내장 `mako` MCP가 활성화되면(`internal/app/daemon/mcp.go`), `agy.EnsureSidecar`가 다음 두 파일을 관리합니다(`HOME` 환경변수 존중):
 1. `~/.gemini/config/sidecars/mako-bridge/sidecar.json`:
    ```json
    {
@@ -163,7 +163,7 @@ Mako는 `agy.Agent.IsSubAgent(parentID, parentLog, childID, childLog)`로 3단�
 
 ## 6. PTY 화면 기반 실시간 스트리밍 (`ScreenLive*`) & 화면 감지
 
-`agy`는 외부 스트리밍 Mod를 지원하지 않으므로, Mako는 `screenLivePoller`(`internal/daemon/live_screen.go`)와 `internal/agent/agy/live.go`를 통해 PTY 언래핑 버퍼(`PlainTextUnwrapped()`)에서 진행 중인 응답과 활동을 정밀 추출합니다.
+`agy`는 외부 스트리밍 Mod를 지원하지 않으므로, Mako는 `screenLivePoller`(`internal/app/daemon/live_screen.go`)와 `internal/agent/agy/live.go`를 통해 PTY 언래핑 버퍼(`PlainTextUnwrapped()`)에서 진행 중인 응답과 활동을 정밀 추출합니다.
 
 ### 6.1 5개 `ScreenLive*` 인터페이스 동작
 1. **`ExtractLive(screen, lastLogged)`**:
@@ -200,7 +200,7 @@ Mako는 `agy.Agent.IsSubAgent(parentID, parentLog, childID, childLog)`로 3단�
 - **동시 세션 격리 트릭**: 내장 `mako` 서버는 파일에 토큰을 쓰지 않고 정적 stdio 엔트리(`command`/`args`)만 기록한 뒤, 세션별 자격증명(`MAKO_SESSION`, `MAKO_AGENT_MCP_TOKEN`)을 프로세스 환경변수(`l.Env`)로 넘겨 여러 `agy` 세션이 같은 `mcp_config.json`을 안전하게 공유합니다.
 
 ### 7.4 격리 홈 (`EnsureAgyIsolatedHome`)
-- `agy`는 `CLAUDE_CONFIG_DIR` 같은 전용 루트 환경변수가 없으므로, Unix에서 `isolate_home` 활성화 시 `HOME=~/.mako/home/agy`로 실행합니다(`internal/agentspec/isolate.go`).
+- `agy`는 `CLAUDE_CONFIG_DIR` 같은 전용 루트 환경변수가 없으므로, Unix에서 `isolate_home` 활성화 시 `HOME=~/.mako/home/agy`로 실행합니다(`internal/agent/agentspec/isolate.go`).
 - `.gemini/antigravity-cli`와 `.gemini/config`는 독립 디렉터리로 생성하고, `.gemini`와 `.mako`를 제외한 실제 `$HOME`의 모든 항목(`.gitconfig`, `.ssh`, `.aws`, `.kube` 등)을 심볼릭 링크하며 깨진(dangling) 심볼릭 링크를 자동 정리합니다.
 
 ### 7.5 모델 카탈로그 & OneShot (`catalog.go`, `oneshot.go`)

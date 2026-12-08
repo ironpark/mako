@@ -6,9 +6,12 @@ other sessions in the same local project. It is added alongside the
 extension and custom MCP servers already configured for the session.
 
 Claude Code, Codex, Antigravity (`agy`), OpenCode, pi and omo can receive it
-through their drivers. A configured command must still be recognized as a
-supported agent executable. Shell sessions and drivers without launch-time MCP
-support do not receive these tools.
+through their drivers, omp in its native RPC mode, and any agent configured
+with `"protocol": "acp"` ([ACP agents](acp.md)) through `session/new` and
+resume. A terminal (PTY) agent's command must still be recognized as one of
+those agents' executables; an ACP agent's need not. Shell sessions and PTY
+drivers without launch-time MCP support, as omp in its terminal, do not
+receive these tools.
 
 ## Tools
 
@@ -107,8 +110,16 @@ sees it, so it is asked for as one (see above): the window shows the
 block there meanwhile and asks; once allowed, or when the user allowed
 such changes before, the block goes there. The document itself is never
 changed: where an agent's block goes is this node's alone, in its
-daemon's memory, an overlay every window of the node draws alike. No
-other node sees the block; a window of another node shows nothing of it.
+daemon's memory, an overlay every window of the node draws alike. A node
+this one lets in can list the block, with its name and title, in
+`list_panels` (revision 35) or `list_agent_blocks`, which the Android app
+falls back to for an older node; and it can follow it and act on it as the node's own front-ends do
+(`watch_block` and `block_event`), each request routed by `node_id` (see
+[protocol.md](protocol.md#plugins)). That is how the Android app shows
+the agents' blocks of the computer it shows. A block of a direct-SSH
+session cannot be followed or acted on from another node, and
+`list_agent_blocks` leaves it out. A desktop window of another node does
+not show it.
 
 **When it goes.** A block closes with `close_ui`, or when your session
 ends, and with the daemon. It is not kept read-only after.

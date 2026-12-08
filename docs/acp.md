@@ -1,6 +1,6 @@
 # Generic ACP (Agent Client Protocol) Driver
 
-Mako supports driving any CLI agent that speaks the [Agent Client Protocol (ACP)](https://agentclientprotocol.com) over stdio JSON-RPC—without requiring a dedicated built-in Go driver for each agent.
+Mako supports driving any CLI agent that speaks the [Agent Client Protocol (ACP)](https://agentclientprotocol.com)—over stdio JSON-RPC by default, or at an HTTP, WebSocket or Unix socket endpoint—without requiring a dedicated built-in Go driver for each agent.
 
 Examples include GitHub Copilot CLI (`copilot --acp`), GLM Agent, DeepSeek Harness, and custom or in-house ACP agents.
 
@@ -15,10 +15,10 @@ When an agent in `config.json` sets `"protocol": "acp"`:
 3. **Full Mako platform integration**:
    - **Live streaming** of assistant text, thinking lines, tool calls, diffs, and prompt suggestions.
    - **Cross-agent permission policies** (`policies.json` and `.mako/policy.toml`) evaluated before surfacing interactive approval cards in Mako.
-   - **Built-in Mako MCP & external MCP servers** passed in `session/new` / `session/resume` (using Mako's stdio MCP bridge with `0600` per-session token files).
+   - **Built-in Mako MCP & external MCP servers** passed in `session/new` and on resume (`session/resume`, or v1 `session/load`), filtered by the agent's MCP capabilities: v1 always takes stdio servers and takes HTTP ones only when it advertises `http`; v2 takes each transport only when it advertises it (using Mako's stdio MCP bridge with `0600` per-session token files).
    - **Dynamic controls, pre-launch model catalog & slash commands** discovered from ACP `session/modes`, `configOptions` (`model`, `mode`, `thought_level`), and `available_commands_update`. Discovered models and effort levels are cached per binary/command in `~/.mako/acp-catalog.json` and probed on demand from **Settings ▸ Agents** (or via `ListAgentModels`) even before a session starts.
    - **Multimodal attachments**: files and pasted/dropped images referenced in composer prompts are resolved safely against workspace roots and Mako's staged/clipboard directories and forwarded as ACP `image`, embedded text `resource`, or baseline `resource_link` content blocks according to the agent's advertised `promptCapabilities`. Inline images returned by ACP agents are persisted locally and rendered in the chat transcript.
-   - **Session lifecycle**: Sleep/Attach resume (`session/resume` or v1 `session/load`), Rewind (`session/fork` when advertised), one-shot execution (`RunAgentPrompt` / prompt templates), and multi-agent spawning (`spawn_agent` / inter-agent messaging).
+   - **Session lifecycle**: Sleep/Attach resume (`session/resume`; a v1 agent uses `session/resume` or `session/load`, whichever it advertises), Rewind (`session/fork` when advertised), one-shot execution (`RunAgentPrompt`, as meta prompts use it), and multi-agent spawning (`spawn_agent` / inter-agent messaging). An ACP session can itself spawn and message agents through the built-in Mako MCP server.
    - **Workspace Sandbox** (`sandbox: "workspace"` / `"workspace-ssh"`) wrapping the ACP subprocess and any opted-in client terminal commands with isolated XDG homes under `~/.mako/sandbox/acp-<name>/`.
 
 ---
@@ -54,8 +54,10 @@ Configure ACP agents in `~/.mako/config.json` under `"agents"`, or through **Set
 
 | Field | Default | Description |
 |---|---|---|
-| `protocol` | `""` (PTY) | Set to `"acp"` to drive the agent over ACP stdio JSON-RPC. |
-| `command` | required | Executable and required ACP subcommand/flags (e.g. `["copilot", "--acp"]`). |
+| `protocol` | `""` (PTY) | Set to `"acp"` to drive the agent over ACP. |
+| `command` | required for `stdio` | Executable and required ACP subcommand/flags (e.g. `["copilot", "--acp"]`). With another `acp.transport`, Mako starts it, when given, and connects to `acp.endpoint`; leave it out to connect to an agent already running there. Such an endpoint-only agent supports interactive sessions only: it still gets MCP servers, but the pre-launch model catalog, one-shot runs (`RunAgentPrompt`, meta prompts), and being started by `spawn_agent` need a command. |
+| `acp.transport` | `"stdio"` | `"stdio"`, `"http"` (Streamable HTTP), `"ws"` (WebSocket), `"unix"` (NDJSON over a Unix socket) or `"unix-http"` (HTTP over a Unix socket). |
+| `acp.endpoint` | `""` | The URL, or Unix socket path, to connect to when `acp.transport` is not `"stdio"`. |
 | `acp.version` | `"auto"` | `"auto"` negotiates v2 with fallback to v1; `"v2"` or `"v1"` pins a single version. |
 | `acp.allow_fs` | `false` | Opt-in for ACP v1 `fs/read_text_file` and `fs/write_text_file` callbacks. Strictly confined to workspace roots and checked by Mako policies. |
 | `acp.allow_terminal` | `false` | Opt-in for ACP v1 `terminal/*` callbacks. Runs inside the session's workspace sandbox (if enabled) and is checked by Mako policies. |
