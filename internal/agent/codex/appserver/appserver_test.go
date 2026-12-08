@@ -310,7 +310,7 @@ func TestQueryModelsStdioPaginationAndFiltering(t *testing.T) {
 		}
 	}()
 
-	c := newPipeClient(clientR, clientW)
+	c := newPipeClient(clientR, clientW, stdioMaxFrameBytes, discardNotifications)
 	defer c.Close()
 	got, err := queryModels(t.Context(), c)
 	if err != nil {

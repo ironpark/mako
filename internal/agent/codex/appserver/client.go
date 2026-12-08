@@ -93,8 +93,10 @@ type rpcResponse struct {
 // `codex app-server --stdio` process. One read loop correlates responses to
 // pending calls by id, delivers notifications, and answers server requests.
 type AppServerClient struct {
-	t       transport
-	writeMu sync.Mutex
+	t transport
+	// writeSem (capacity 1) serializes writeFrame; unlike a mutex, a caller
+	// can give up waiting for it when its context ends.
+	writeSem chan struct{}
 
 	nextID atomic.Int64
 
@@ -118,13 +120,31 @@ type AppServerClient struct {
 	notifHook   func(Notification) bool
 }
 
+// notificationMode says whether a client queues notifications for
+// Notifications() or only shows them to the interceptor.
+type notificationMode int
+
+const (
+	// liveNotifications queues up to 256 notifications, dropping the oldest,
+	// for a long-lived session that consumes Notifications().
+	liveNotifications notificationMode = iota
+	// discardNotifications queues none, for one-shot clients that never read
+	// Notifications(), so a burst of them retains nothing.
+	discardNotifications
+)
+
 // newClient starts the read loop over t; the client owns t from here on.
-func newClient(t transport) *AppServerClient {
+func newClient(t transport, mode notificationMode) *AppServerClient {
+	notifBuf := 256
+	if mode == discardNotifications {
+		notifBuf = 0
+	}
 	c := &AppServerClient{
-		t:       t,
-		pending: map[int64]chan rpcResponse{},
-		notifs:  make(chan Notification, 256),
-		done:    make(chan struct{}),
+		t:        t,
+		writeSem: make(chan struct{}, 1),
+		pending:  map[int64]chan rpcResponse{},
+		notifs:   make(chan Notification, notifBuf),
+		done:     make(chan struct{}),
 	}
 	go c.readLoop()
 	return c
@@ -197,8 +217,11 @@ func (c *AppServerClient) readLoop() {
 
 // dispatch routes one inbound frame: a response to its pending call, a
 // notification to the interceptor or Notifications(), a server request to
-// the registered handler. Frames that are not JSON-RPC objects, and responses
-// nobody waits for (late, after a cancelled call), are dropped.
+// the registered handler. Frames that are not JSON-RPC objects, responses
+// with neither result nor error, and responses nobody waits for (late, after
+// a cancelled call) are dropped; a pending call settles only on a real
+// answer. An explicit "result": null is a real answer: it decodes as a
+// non-nil RawMessage "null", unlike an absent member.
 func (c *AppServerClient) dispatch(frame []byte) {
 	var msg wireMessage
 	if json.Unmarshal(frame, &msg) != nil {
@@ -208,7 +231,7 @@ func (c *AppServerClient) dispatch(frame []byte) {
 	switch {
 	case hasID && msg.Method == "":
 		var id int64
-		if json.Unmarshal(msg.ID, &id) != nil {
+		if json.Unmarshal(msg.ID, &id) != nil || (msg.Result == nil && msg.Error == nil) {
 			return
 		}
 		c.mu.Lock()
@@ -235,6 +258,9 @@ func (c *AppServerClient) deliverNotification(n Notification) {
 	hook := c.notifHook
 	c.notifHookMu.RUnlock()
 	if hook != nil && hook(n) {
+		return
+	}
+	if cap(c.notifs) == 0 { // discardNotifications
 		return
 	}
 	select {
@@ -285,13 +311,20 @@ func (c *AppServerClient) handleServerRequest(msg wireMessage) {
 	}
 	if payload, err := json.Marshal(resp); err == nil {
 		go func() {
-			_ = c.writeFrame(payload)
+			_ = c.writeFrame(context.Background(), payload)
 		}()
 	}
 }
 
 // Call sends a JSON-RPC 2.0 request and decodes the response into out (if non-nil).
+//
+// A context that ends before the request is written returns the bare
+// ctx.Err(): nothing was sent. Once written, losing the response (context
+// end, disconnect) is marked ErrResponseUncertain.
 func (c *AppServerClient) Call(ctx context.Context, method string, params, out any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	id := c.nextID.Add(1)
 	ch := make(chan rpcResponse, 1)
 
@@ -323,7 +356,7 @@ func (c *AppServerClient) Call(ctx context.Context, method string, params, out a
 		c.dropPending(id)
 		return err
 	}
-	if err := c.writeFrame(payload); err != nil {
+	if err := c.writeFrame(ctx, payload); err != nil {
 		c.dropPending(id)
 		return err
 	}
@@ -367,12 +400,22 @@ func (c *AppServerClient) Notify(method string, params any) error {
 	if err != nil {
 		return err
 	}
-	return c.writeFrame(payload)
+	return c.writeFrame(context.Background(), payload)
 }
 
-func (c *AppServerClient) writeFrame(payload []byte) error {
-	c.writeMu.Lock()
-	defer c.writeMu.Unlock()
+// writeFrame writes one frame once no other write is in progress. Waiting
+// for that ends with ctx, returning the bare ctx.Err() with nothing sent; a
+// write already in progress is only interrupted by Close.
+func (c *AppServerClient) writeFrame(ctx context.Context, payload []byte) error {
+	select {
+	case c.writeSem <- struct{}{}:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	defer func() { <-c.writeSem }()
+	if err := ctx.Err(); err != nil { // both were ready; select picked at random
+		return err
+	}
 	return c.t.writeFrame(payload)
 }
 

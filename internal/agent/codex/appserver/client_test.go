@@ -21,11 +21,11 @@ import (
 
 // newPipeClient returns a stdio (NDJSON) client over in-process pipe ends,
 // standing in for a `codex app-server --stdio` child's stdout and stdin.
-func newPipeClient(r io.ReadCloser, w io.WriteCloser) *AppServerClient {
-	return newClient(newNDJSONTransport(r, w, func() error {
+func newPipeClient(r io.ReadCloser, w io.WriteCloser, maxFrame int, mode notificationMode) *AppServerClient {
+	return newClient(newNDJSONTransport(r, w, maxFrame, func() error {
 		_ = w.Close()
 		return r.Close()
-	}))
+	}), mode)
 }
 
 // testPeer is the app-server end of a test connection, speaking raw frames
@@ -74,6 +74,10 @@ func (p *testPeer) send(t *testing.T, v any) {
 	}
 }
 
+// hangUpReply, returned by a serve handler, drops the connection instead of
+// answering, as a crashing server would.
+type hangUpReply struct{}
+
 // serve answers every request with handle (nil: no reply) until the
 // connection ends. It runs on its own goroutine, so it never fails the test.
 func (p *testPeer) serve(handle func(req peerRequest) any) {
@@ -86,6 +90,10 @@ func (p *testPeer) serve(handle func(req peerRequest) any) {
 		if resp == nil {
 			continue
 		}
+		if _, ok := resp.(hangUpReply); ok {
+			p.hangUp()
+			return
+		}
 		b, err := json.Marshal(resp)
 		if err != nil || p.write(b) != nil {
 			return
@@ -96,7 +104,7 @@ func (p *testPeer) serve(handle func(req peerRequest) any) {
 func connectStdio(t *testing.T) (*AppServerClient, *testPeer) {
 	clientR, serverW := io.Pipe()
 	serverR, clientW := io.Pipe()
-	c := newPipeClient(clientR, clientW)
+	c := newPipeClient(clientR, clientW, stdioMaxFrameBytes, liveNotifications)
 	hangUp := func() {
 		_ = serverW.Close()
 		_ = serverR.Close()
@@ -418,6 +426,112 @@ func TestClientAnswersHandledServerRequests(t *testing.T) {
 		defer seenMu.Unlock()
 		if want := []string{"ignored/request", "item/tool/call", "item/commandExecution/requestApproval"}; !slices.Equal(seen, want) {
 			t.Fatalf("handler saw %q, want %q", seen, want)
+		}
+	})
+}
+
+func TestClientOneShotRetainsNoNotifications(t *testing.T) {
+	clientR, serverW := io.Pipe()
+	serverR, clientW := io.Pipe()
+	c := newPipeClient(clientR, clientW, stdioMaxFrameBytes, discardNotifications)
+	defer c.Close()
+	defer serverW.Close()
+	go func() {
+		sc := bufio.NewScanner(serverR)
+		if !sc.Scan() {
+			return
+		}
+		var req peerRequest
+		_ = json.Unmarshal(sc.Bytes(), &req)
+		// Far more than a live client's 256-slot queue holds.
+		for i := range 1000 {
+			b, _ := json.Marshal(map[string]any{"method": "item/agentMessage/delta", "params": map[string]any{"delta": strings.Repeat("x", i)}})
+			_, _ = serverW.Write(append(b, '\n'))
+		}
+		b, _ := json.Marshal(map[string]any{"id": req.ID, "result": map[string]any{"echo": "done"}})
+		_, _ = serverW.Write(append(b, '\n'))
+	}()
+	if res := await(t, goCall(t.Context(), c, "model/list")); res.err != nil || res.echo != "done" {
+		t.Fatalf("call = %+v", res)
+	}
+	if n := len(c.notifs); n != 0 {
+		t.Fatalf("one-shot client retained %d notifications", n)
+	}
+}
+
+func TestClientSendsNothingForAnEndedContext(t *testing.T) {
+	forEachTransport(t, func(t *testing.T, c *AppServerClient, p *testPeer) {
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		err := c.Call(ctx, "turn/start", nil, nil)
+		if !errors.Is(err, context.Canceled) || errors.Is(err, ErrResponseUncertain) {
+			t.Fatalf("err = %v, want bare context.Canceled", err)
+		}
+		call := goCall(t.Context(), c, "next")
+		if req := p.recv(t); req.Method != "next" {
+			t.Fatalf("first frame = %q, want next: the cancelled call must not be sent", req.Method)
+		}
+		p.hangUp()
+		await(t, call)
+	})
+}
+
+func TestClientWaitForWriteEndsWithContext(t *testing.T) {
+	// Only a pipe can stall a write: nothing drains it until the peer reads.
+	c, p := connectStdio(t)
+	stalled := goCall(t.Context(), c, "stalled") // blocks inside the write
+	for deadline := time.Now().Add(5 * time.Second); len(c.writeSem) == 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("stalled call never started writing")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 50*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := c.Call(ctx, "queued", nil, nil)
+	if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrResponseUncertain) {
+		t.Fatalf("err = %v, want bare DeadlineExceeded", err)
+	}
+	if waited := time.Since(start); waited > 2*time.Second {
+		t.Fatalf("call waited %v behind a stalled write", waited)
+	}
+
+	req := p.recv(t)
+	if req.Method != "stalled" {
+		t.Fatalf("frame = %q, want stalled", req.Method)
+	}
+	p.send(t, map[string]any{"id": req.ID, "result": map[string]any{"echo": "stalled"}})
+	if res := await(t, stalled); res.err != nil {
+		t.Fatalf("stalled call: %v", res.err)
+	}
+	next := goCall(t.Context(), c, "next")
+	if req := p.recv(t); req.Method != "next" {
+		t.Fatalf("frame = %q, want next: the timed-out call must not be sent", req.Method)
+	}
+	p.hangUp()
+	await(t, next)
+}
+
+func TestClientSettlesOnlyOnRealResponses(t *testing.T) {
+	forEachTransport(t, func(t *testing.T, c *AppServerClient, p *testPeer) {
+		call := goCall(t.Context(), c, "thread/queue/add")
+		req := p.recv(t)
+		// Neither result nor error: not an answer, so the call keeps waiting.
+		p.send(t, map[string]any{"id": req.ID})
+		p.send(t, map[string]any{"id": req.ID, "error": nil})
+		p.send(t, map[string]any{"id": req.ID, "error": map[string]any{"code": -32600, "message": "queue unsupported"}})
+		if err := await(t, call).err; !IsInvalidRequest(err) {
+			t.Fatalf("err = %v, want the real -32600", err)
+		}
+
+		// An explicit null result is a success.
+		call = goCall(t.Context(), c, "turn/interrupt")
+		req = p.recv(t)
+		p.send(t, map[string]any{"id": req.ID, "result": nil})
+		if res := await(t, call); res.err != nil {
+			t.Fatalf("null result: %v", res.err)
 		}
 	})
 }

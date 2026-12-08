@@ -3,6 +3,7 @@ package appserver
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -67,7 +68,9 @@ func (t wsTransport) close() error {
 
 // ndjsonTransport frames one JSON-RPC message per newline-terminated line, as
 // `codex app-server --stdio` does. A trailing "\r" is stripped and blank or
-// non-JSON lines reach the client, which drops them.
+// non-JSON lines reach the client, which drops them. A line, line ending
+// excluded, must be shorter than maxFrame bytes; a longer one fails the read
+// with bufio.ErrTooLong, ending the connection.
 type ndjsonTransport struct {
 	sc      *bufio.Scanner
 	w       io.Writer
@@ -76,9 +79,9 @@ type ndjsonTransport struct {
 
 // newNDJSONTransport reads frames from r and writes them to w; closeFn must
 // release both so that a pending read returns.
-func newNDJSONTransport(r io.Reader, w io.Writer, closeFn func() error) *ndjsonTransport {
+func newNDJSONTransport(r io.Reader, w io.Writer, maxFrame int, closeFn func() error) *ndjsonTransport {
 	sc := bufio.NewScanner(r)
-	sc.Buffer(make([]byte, 64<<10), stdioMaxFrameBytes)
+	sc.Buffer(make([]byte, 0, min(64<<10, maxFrame)), maxFrame)
 	return &ndjsonTransport{sc: sc, w: w, closeFn: closeFn}
 }
 
@@ -114,7 +117,7 @@ func DialAppServerUnix(ctx context.Context, sockPath string) (*AppServerClient, 
 	if err != nil {
 		return nil, fmt.Errorf("dial codex app-server unix %s: %w", sockPath, err)
 	}
-	return newClient(newWSTransport(conn)), nil
+	return newClient(newWSTransport(conn), liveNotifications), nil
 }
 
 // DialAppServerWS connects to a codex app-server listening on ws://host:port,
@@ -129,35 +132,54 @@ func DialAppServerWS(ctx context.Context, wsURL, bearerToken string) (*AppServer
 	if err != nil {
 		return nil, fmt.Errorf("dial codex app-server ws %s: %w", wsURL, err)
 	}
-	return newClient(newWSTransport(conn)), nil
+	return newClient(newWSTransport(conn), liveNotifications), nil
 }
 
 // spawnStdio starts argv (`codex app-server --stdio`, possibly wrapped in a
-// sandbox) and returns a client speaking NDJSON over its stdin and stdout.
-// The process dies with ctx; Close closes stdin, kills it and reaps it.
+// sandbox) and returns a one-shot client speaking NDJSON over its stdin and
+// stdout; it discards notifications, which one-shot callers never read. The
+// process dies with ctx; Close closes stdin, kills it and reaps it.
+//
+// stdin and stdout are plain pipes and stderr is the null device, so os/exec
+// runs no copy goroutines and Wait never waits on descendants that inherited
+// one of them. Every pipe end is closed on every path.
 func spawnStdio(ctx context.Context, argv []string, env map[string]string) (*AppServerClient, error) {
+	if len(argv) == 0 {
+		return nil, errors.New("codex app-server: empty command")
+	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Env = mergeProcessEnv(os.Environ(), env)
-	stdin, err := cmd.StdinPipe()
+	if err := safeexec.Preflight(cmd); err != nil {
+		return nil, err
+	}
+	inR, inW, err := os.Pipe()
 	if err != nil {
 		return nil, err
 	}
-	stdout, err := cmd.StdoutPipe()
+	outR, outW, err := os.Pipe()
 	if err != nil {
+		_ = inR.Close()
+		_ = inW.Close()
 		return nil, err
 	}
-	cmd.Stderr = io.Discard
-	if err := safeexec.Start(cmd); err != nil {
+	cmd.Stdin, cmd.Stdout = inR, outW
+	safeexec.HideConsole(cmd)
+	err = cmd.Start()
+	// The child holds its own copies now (or never started).
+	_ = inR.Close()
+	_ = outW.Close()
+	if err != nil {
+		_ = inW.Close()
+		_ = outR.Close()
 		return nil, err
 	}
-	return newClient(newNDJSONTransport(stdout, stdin, func() error {
-		_ = stdin.Close()
-		if cmd.Process != nil {
-			_ = cmd.Process.Kill()
-		}
+	return newClient(newNDJSONTransport(outR, inW, stdioMaxFrameBytes, func() error {
+		_ = inW.Close()
+		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
-		return nil
-	})), nil
+		// Unblocks the read loop even if a descendant still holds stdout.
+		return outR.Close()
+	}), discardNotifications), nil
 }
 
 func mergeProcessEnv(base []string, overrides map[string]string) []string {

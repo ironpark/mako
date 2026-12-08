@@ -2,6 +2,7 @@ package appserver
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -18,6 +19,11 @@ type rewindScript struct {
 	legacyForkID  string // thread id thread/fork without beforeTurnId returns
 	rollbackErr   int    // error code for thread/rollback; 0 succeeds
 	rollbackID    string // thread id thread/rollback returns
+	rollbackPath  string // rollout path thread/rollback returns
+
+	beforeForkEmpty  bool // thread/fork with beforeTurnId returns no thread id
+	hangUpBeforeFork bool // the connection drops on thread/fork with beforeTurnId
+	anonymousTurns   bool // thread/read returns turns without ids
 }
 
 // rewindServer plays a rewindScript and records the calls it saw.
@@ -58,6 +64,9 @@ func (s *rewindServer) handle(req peerRequest) any {
 		turns := make([]map[string]any, s.turns)
 		for i := range turns {
 			turns[i] = map[string]any{"id": fmt.Sprintf("t%d", i)}
+			if s.anonymousTurns {
+				turns[i] = map[string]any{"id": ""}
+			}
 		}
 		return map[string]any{"id": req.ID, "result": map[string]any{"thread": map[string]any{
 			"id": p.ThreadID, "historyMode": s.historyMode, "turns": turns,
@@ -70,8 +79,13 @@ func (s *rewindServer) handle(req peerRequest) any {
 		s.mu.Unlock()
 		if p.BeforeTurnID != "" {
 			s.record("fork@" + p.BeforeTurnID)
-			if s.beforeTurnErr != 0 {
+			switch {
+			case s.hangUpBeforeFork:
+				return hangUpReply{}
+			case s.beforeTurnErr != 0:
 				return rpcError(req.ID, s.beforeTurnErr)
+			case s.beforeForkEmpty:
+				return map[string]any{"id": req.ID, "result": map[string]any{"thread": map[string]any{"id": ""}}}
 			}
 			return map[string]any{"id": req.ID, "result": map[string]any{"thread": map[string]any{"id": "before-fork", "path": "/before.jsonl"}}}
 		}
@@ -84,7 +98,7 @@ func (s *rewindServer) handle(req peerRequest) any {
 		if s.rollbackErr != 0 {
 			return rpcError(req.ID, s.rollbackErr)
 		}
-		return map[string]any{"id": req.ID, "result": map[string]any{"thread": map[string]any{"id": s.rollbackID}}}
+		return map[string]any{"id": req.ID, "result": map[string]any{"thread": map[string]any{"id": s.rollbackID, "path": s.rollbackPath}}}
 	}
 	return rpcError(req.ID, -32601)
 }
@@ -99,6 +113,9 @@ func TestRewindThreadStateMachine(t *testing.T) {
 		calls   []string
 		want    RewindThreadResult
 		wantErr string
+		// wantUncertain: the rollback's -32601 and the retry's lost answer
+		// both show through the error.
+		wantUncertain bool
 	}{
 		{
 			name:   "paginated history forks before the turn",
@@ -162,10 +179,46 @@ func TestRewindThreadStateMachine(t *testing.T) {
 			want:   RewindThreadResult{ThreadID: "before-fork", Path: "/before.jsonl"},
 		},
 		{
-			name:    "missing rollback with a failing retry reports the rollback",
+			name:    "missing rollback with a failing retry reports both",
 			server:  rewindScript{historyMode: "legacy", turns: 3, legacyForkID: "legacy-fork", rollbackErr: -32601, beforeTurnErr: -32600},
 			index:   1,
 			calls:   []string{"read th turns=true", "fork", "rollback legacy-fork 2", "fork@t1"},
+			wantErr: "codex rewind: thread/rollback: codex app-server rpc error -32601: code -32601; retry thread/fork with beforeTurnId: codex app-server rpc error -32600: code -32600",
+		},
+		{
+			name:    "missing rollback with a retry returning no thread id",
+			server:  rewindScript{historyMode: "legacy", turns: 3, legacyForkID: "legacy-fork", rollbackErr: -32601, beforeForkEmpty: true},
+			index:   1,
+			calls:   []string{"read th turns=true", "fork", "rollback legacy-fork 2", "fork@t1"},
+			wantErr: "codex rewind: thread/rollback: codex app-server rpc error -32601: code -32601; retry thread/fork with beforeTurnId: returned empty thread id",
+		},
+		{
+			name:          "a drop during the retry leaves the fork uncertain",
+			server:        rewindScript{historyMode: "legacy", turns: 3, legacyForkID: "legacy-fork", rollbackErr: -32601, hangUpBeforeFork: true},
+			index:         1,
+			calls:         []string{"read th turns=true", "fork", "rollback legacy-fork 2", "fork@t1"},
+			wantUncertain: true,
+		},
+		{
+			name:    "beforeTurnId fork without a thread id",
+			server:  rewindScript{historyMode: "paginated", turns: 3, beforeForkEmpty: true},
+			index:   1,
+			calls:   []string{"read th turns=true", "fork@t1"},
+			wantErr: "codex rewind: thread/fork returned empty thread id",
+		},
+		{
+			name:   "turns without ids skip beforeTurnId",
+			server: rewindScript{historyMode: "paginated", turns: 3, anonymousTurns: true, legacyForkID: "legacy-fork", rollbackID: "rolled", rollbackPath: "/rolled.jsonl"},
+			ua:     "codex-cli/0.160.0",
+			index:  1,
+			calls:  []string{"read th turns=true", "fork", "rollback legacy-fork 2"},
+			want:   RewindThreadResult{ThreadID: "rolled", Path: "/rolled.jsonl"},
+		},
+		{
+			name:    "turns without ids do not retry a missing rollback",
+			server:  rewindScript{historyMode: "legacy", turns: 3, anonymousTurns: true, legacyForkID: "legacy-fork", rollbackErr: -32601},
+			index:   1,
+			calls:   []string{"read th turns=true", "fork", "rollback legacy-fork 2"},
 			wantErr: "codex rewind: thread/rollback: codex app-server rpc error -32601: code -32601",
 		},
 		{
@@ -201,11 +254,16 @@ func TestRewindThreadStateMachine(t *testing.T) {
 					got, err = c.RewindThread(t.Context(), opts)
 				}
 
-				if tc.wantErr != "" {
+				switch {
+				case tc.wantUncertain:
+					if !errors.Is(err, ErrResponseUncertain) || !IsMethodNotFound(err) {
+						t.Fatalf("err = %v, want uncertain and method-not-found", err)
+					}
+				case tc.wantErr != "":
 					if err == nil || err.Error() != tc.wantErr {
 						t.Fatalf("err = %v, want %q", err, tc.wantErr)
 					}
-				} else if err != nil || got != tc.want {
+				case err != nil || got != tc.want:
 					t.Fatalf("got %+v, %v; want %+v", got, err, tc.want)
 				}
 
@@ -229,6 +287,20 @@ func TestRewindThreadStateMachine(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestRewindThreadStdioRejectsBadCommands(t *testing.T) {
+	opts := RewindThreadOptions{ThreadID: "th", UserTurnIndex: 1}
+	if _, err := RewindThreadStdio(t.Context(), "", nil, opts, nil); err == nil || err.Error() != "codex rewind: empty program" {
+		t.Fatalf("empty program: %v", err)
+	}
+	errWrap := errors.New("no sandbox")
+	if _, err := RewindThreadStdio(t.Context(), "codex", nil, opts, func([]string) ([]string, error) { return nil, errWrap }); !errors.Is(err, errWrap) {
+		t.Fatalf("failing wrap: %v", err)
+	}
+	if _, err := RewindThreadStdio(t.Context(), "codex", nil, opts, func([]string) ([]string, error) { return nil, nil }); err == nil || err.Error() != "codex app-server: empty command" {
+		t.Fatalf("wrap to nothing: %v", err)
 	}
 }
 

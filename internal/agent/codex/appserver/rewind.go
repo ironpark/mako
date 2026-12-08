@@ -131,6 +131,12 @@ func (c *AppServerClient) rewindThread(ctx context.Context, opts RewindThreadOpt
 			if err2 == nil && fork2.Thread.ID != "" {
 				return RewindThreadResult{ThreadID: fork2.Thread.ID, Path: fork2.Thread.Path}, nil
 			}
+			if err2 == nil {
+				err2 = errors.New("returned empty thread id")
+			}
+			// Keep the retry's error too: an uncertain retry may have
+			// created a fork, and callers must be able to see that.
+			return RewindThreadResult{}, fmt.Errorf("codex rewind: thread/rollback: %w; retry thread/fork with beforeTurnId: %w", err, err2)
 		}
 		return RewindThreadResult{}, fmt.Errorf("codex rewind: thread/rollback: %w", err)
 	}
