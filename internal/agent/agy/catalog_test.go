@@ -1,10 +1,42 @@
 package agy
 
 import (
+	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/mako/internal/agent"
 )
+
+// The catalog asks the agy the user configured, not whichever agy PATH finds,
+// and keeps a separate cache entry per program.
+func TestCatalogRunsConfiguredProgram(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell script fake binaries")
+	}
+	t.Setenv("PATH", t.TempDir())
+	writeAgy := func(model string) string {
+		path := filepath.Join(t.TempDir(), "agy")
+		script := "#!/bin/sh\n[ \"$1\" = models ] && printf '" + model + "\\tConfigured\\n'\n"
+		if err := os.WriteFile(path, []byte(script), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	env := map[string]string{"HOME": t.TempDir()}
+	for _, model := range []string{"first-model", "second-model"} {
+		got, err := New().Catalog(t.Context(), agent.CatalogRequest{Program: writeAgy(model), Env: env})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 || got[0].ID != model {
+			t.Fatalf("Catalog = %+v, want %s from the configured program", got, model)
+		}
+	}
+}
 
 func TestParseModelsOutput(t *testing.T) {
 	raw := "Fetching available models...\n" +

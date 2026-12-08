@@ -41,7 +41,7 @@ func TestConversationAgentProcess(t *testing.T) {
 	}
 	if len(args) > 0 {
 		switch args[0] {
-		case "plugin", "features", "app-server":
+		case "plugin", "features", "app-server", "models":
 			os.Exit(0)
 		}
 	}

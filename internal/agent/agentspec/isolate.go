@@ -280,6 +280,17 @@ func IsolatedHomeEnvForAgent(name string, isolate bool, agents map[string]Agent)
 	return out
 }
 
+// CatalogRequestForAgent is the model catalog query for agent name as
+// configured: its own program, not whichever one of that name PATH finds,
+// and the home env IsolatedHomeEnvForAgent gives it.
+func CatalogRequestForAgent(name string, isolate bool, agents map[string]Agent, refresh bool) agent.CatalogRequest {
+	req := agent.CatalogRequest{Env: IsolatedHomeEnvForAgent(name, isolate, agents), Refresh: refresh}
+	if a, ok := Lookup(name, agents); ok && len(a.Command) > 0 {
+		req.Program = a.Command[0]
+	}
+	return req
+}
+
 // SandboxHomeBase returns the base directory of the agent homes sandboxed
 // sessions use: $MAKO_HOME/sandbox when MAKO_HOME is set, otherwise
 // ~/.mako/sandbox.

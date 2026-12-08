@@ -561,11 +561,22 @@ type ModelInfo struct {
 	Overflow bool     `json:"overflow,omitempty"`
 }
 
+// CatalogRequest is what a ModelCatalog discovers models with.
+type CatalogRequest struct {
+	// Program is the agent executable the user configured, which a catalog
+	// that asks the agent itself runs. Empty uses the driver's own program.
+	Program string
+	// Env points the agent at its settings (e.g. CLAUDE_CONFIG_DIR,
+	// CODEX_HOME, HOME).
+	Env map[string]string
+	// Refresh bypasses caches.
+	Refresh bool
+}
+
 // ModelCatalog dynamically discovers the models and supported effort levels
-// an agent offers, using env (e.g. CLAUDE_CONFIG_DIR, CODEX_HOME, HOME) and
-// bypassing caches when refresh is true.
+// an agent offers.
 type ModelCatalog interface {
-	Catalog(ctx context.Context, env map[string]string, refresh bool) ([]ModelInfo, error)
+	Catalog(ctx context.Context, req CatalogRequest) ([]ModelInfo, error)
 }
 
 // Keystroke is a step of typing into an agent's terminal: Text pasted, if

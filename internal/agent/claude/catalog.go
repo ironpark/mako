@@ -14,7 +14,8 @@ import (
 // Catalog discovers Claude Code's available models and effort levels from its
 // model-catalog cache under CLAUDE_CONFIG_DIR / ~/.claude, falling back to
 // its built-in aliases when no cache is present.
-func (a *Agent) Catalog(_ context.Context, env map[string]string, _ bool) ([]agent.ModelInfo, error) {
+func (a *Agent) Catalog(_ context.Context, req agent.CatalogRequest) ([]agent.ModelInfo, error) {
+	env := req.Env
 	roots := []string{place.Root(env)}
 	defaultRoot := place.Root(map[string]string{"HOME": env["HOME"]})
 	if defaultRoot != roots[0] {

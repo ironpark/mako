@@ -699,7 +699,7 @@ func TestCodexLiveAppServerSmoke(t *testing.T) {
 	if !ok {
 		t.Fatal("codex driver does not implement ModelCatalog")
 	}
-	models, err := cat.Catalog(t.Context(), nil, true)
+	models, err := cat.Catalog(t.Context(), agent.CatalogRequest{Program: program, Refresh: true})
 	if err != nil {
 		t.Fatalf("Catalog(refresh=true): %v", err)
 	}
