@@ -329,7 +329,6 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	if rl, err := started.client.RateLimitsRead(bootCtx); err == nil {
 		applyRateLimits(initUsage, rl.RateLimits)
 	}
-	signIn := readCodexSignIn(bootCtx, started.client)
 	var initFastMode bool
 	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
 		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
@@ -412,7 +411,6 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 		cleanupFiles:  started.tr.cleanupFiles,
 		userAgent:     started.initRes.UserAgent,
 		initUsage:     initUsage,
-		signIn:        signIn,
 		initGoal:      initGoal,
 		initFastMode:  initFastMode,
 		threadID:      threadID,
@@ -533,7 +531,6 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	if rl, err := started.client.RateLimitsRead(bootCtx); err == nil {
 		applyRateLimits(initUsage, rl.RateLimits)
 	}
-	bridge.setSignIn(readCodexSignIn(bootCtx, started.client))
 	var initFastMode bool
 	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
 		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
@@ -820,7 +817,6 @@ func (d *Daemon) reattachCodexBridge(
 	if rl, err := client.RateLimitsRead(bootCtx); err == nil {
 		applyRateLimits(initUsage, rl.RateLimits)
 	}
-	signIn := readCodexSignIn(bootCtx, client)
 	var initFastMode bool
 	if cfgRes, err := client.ConfigRead(bootCtx); err == nil {
 		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
@@ -932,7 +928,6 @@ func (d *Daemon) reattachCodexBridge(
 	}
 
 	bridge.mu.Lock()
-	bridge.signIn = signIn
 	bridge.tid = threadID
 	bridge.pendingPath = threadPath
 	bridge.subscribed = subscribed
@@ -1388,7 +1383,6 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		b.restarting = false
 		b.ignored = map[string]bool{}
 		b.abandoned = map[string]bool{}
-		b.signIn = outcome.signIn
 		b.fastMode = outcome.initFastMode
 		b.initFastMode = outcome.initFastMode
 		if outcome.resumedThread && outcome.threadID != "" {

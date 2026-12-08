@@ -13,7 +13,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
-	"github.com/ironpark/mako/internal/agent/usage"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -442,19 +441,6 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		if !u.IsZero() {
 			s.Report(u)
 		}
-
-	case "account/updated":
-		var p struct {
-			AuthMode *string `json:"authMode"`
-		}
-		if json.Unmarshal(n.Params, &p) != nil {
-			return
-		}
-		mode := ""
-		if p.AuthMode != nil {
-			mode = *p.AuthMode
-		}
-		b.setSignIn(usage.CodexSignInFromAuthMode(mode))
 
 	case "account/rateLimits/updated":
 		var p appserver.AccountRateLimitsUpdatedNotification

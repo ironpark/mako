@@ -65,10 +65,8 @@ func usesCustomEndpoint(agentName string, env map[string]string) bool {
 // have it bill an API key instead of the account it is signed in to. Claude
 // Code uses one only once the user approves it, and remembers that answer
 // where mako does not read it, so a key there means "may", never "does".
-// Codex has none: its TUI and app-server load auth with
-// enable_codex_api_key_env off and never read OPENAI_API_KEY (codex-rs
-// login/src/auth/manager.rs, load_auth, rust-v0.174.0); Codex itself says
-// how it signs in (codexAuthOf).
+// Codex has none: its TUI and app-server do not sign in with OPENAI_API_KEY
+// or CODEX_API_KEY.
 var apiKeyEnvKeys = map[string][]string{
 	"claude": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"},
 }
@@ -93,20 +91,15 @@ func mayBillAPIKeyNote(key string) string {
 }
 
 // Account identifies whose quota an agent's sessions spend: the agent, the
-// environment that picks its home and endpoint, the API key variable, if
-// any, it may bill instead, and, for a Codex session, whether its process
-// signs in without a ChatGPT account (WithCodexSignIn). Sessions of one
-// account share their live rate-limit observations, and no other's. It
-// holds nothing secret, a hash of the environment, never its values, and a
-// key's name, never the key, so it is persisted with a session's core
-// (Encode) to report to the same account after a daemon restart. How
-// Codex signs in is not: it is asked again of the process then.
+// environment that picks its home and endpoint, and the API key variable,
+// if any, it may bill instead. Sessions of one account share their live
+// rate-limit observations, and no other's. It holds nothing secret, a hash
+// of the environment, never its values, and a key's name, never the key.
 type Account struct {
-	Agent     string `json:"agent"`
-	Hash      string `json:"hash"`
-	Custom    bool   `json:"custom,omitempty"`  // a custom endpoint: no account quota
-	APIKey    string `json:"api_key,omitempty"` // apiKeyEnv's name, not the key
-	NoAccount bool   `json:"-"`
+	Agent  string `json:"agent"`
+	Hash   string `json:"hash"`
+	Custom bool   `json:"custom,omitempty"`  // a custom endpoint: no account quota
+	APIKey string `json:"api_key,omitempty"` // apiKeyEnv's name, not the key
 }
 
 // AccountOf is the account agentName, launched with env (its configured or
@@ -131,16 +124,13 @@ func AccountOf(agentName string, env map[string]string) Account {
 	return a
 }
 
-// WithCodexSignIn is a, a Codex account, as signIn, what the Codex process
-// a session's limits come from says it signs in with: one signed in without
-// a ChatGPT account has no plan quota to record limits to. A session keeps
-// what its process said, so a limit it reports late never lands on an
-// account its home has switched sign-in for since.
-func (a Account) WithCodexSignIn(signIn CodexSignIn) Account {
-	if a.Agent == "codex" {
-		a.NoAccount = signIn.NoAccount
-	}
-	return a
+// KeepsLaunchAccount reports whether a session of agentName reports to the
+// account it was launched with after a daemon restart, rather than to one
+// rebuilt then: an agent that may bill an API key its launch environment
+// names, which a restarted daemon's own environment can say otherwise of.
+// Such a session keeps its account with its core (Encode).
+func KeepsLaunchAccount(agentName string) bool {
+	return len(apiKeyEnvKeys[agentName]) > 0
 }
 
 // Encode is a's persisted form.
@@ -161,9 +151,9 @@ func ParseAccount(s string) (a Account, ok bool) {
 // local agent session (e.g. Claude/Agy statusLine hooks or Codex app-server).
 // Observations are keyed by account so custom endpoints, alternate homes,
 // isolated profiles, or sessions that may bill an API key never pollute
-// another account; a session of no account quota records none.
+// another account.
 func (c *Collector) RecordSessionLimits(acct Account, limits []*protocol.RateLimit) {
-	if !isSupportedUsageAgent(acct.Agent) || len(limits) == 0 || acct.Custom || acct.NoAccount {
+	if !isSupportedUsageAgent(acct.Agent) || len(limits) == 0 || acct.Custom {
 		return
 	}
 	valid := sanitizeSessionLimits(limits)

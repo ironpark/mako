@@ -17,6 +17,13 @@ import (
 
 const defaultCodexUsageURL = "https://chatgpt.com/backend-api/wham/usage"
 
+type codexAuthFile struct {
+	Tokens *struct {
+		AccessToken string `json:"access_token"`
+		AccountID   string `json:"account_id"`
+	} `json:"tokens"`
+}
+
 type codexUsageWindow struct {
 	UsedPercent        *flexFloat `json:"used_percent"`
 	ResetAt            *flexFloat `json:"reset_at"`
@@ -166,28 +173,28 @@ func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec) *protocol.
 	}
 }
 
-// loadCodexAuth reads the ChatGPT tokens Codex, launched with env, keeps in
-// its home's auth.json, to ask for its plan usage as Codex does. Only that
-// home's: one Codex does not read is no one's sign-in for it.
 func loadCodexAuth(env map[string]string) (token, accountID string) {
-	home := codexHome(env)
-	if home == "" {
-		return "", ""
+	var paths []string
+	if dir := envLookup(env, "CODEX_HOME"); dir != "" {
+		paths = append(paths, filepath.Join(dir, "auth.json"))
 	}
-	data, err := os.ReadFile(filepath.Join(home, "auth.json"))
-	if err != nil {
-		return "", ""
+	if home := userHome(env); home != "" {
+		p := filepath.Join(home, ".codex", "auth.json")
+		if len(paths) == 0 || paths[0] != p {
+			paths = append(paths, p)
+		}
 	}
-	var f struct {
-		Tokens *struct {
-			AccessToken string `json:"access_token"`
-			AccountID   string `json:"account_id"`
-		} `json:"tokens"`
+	for _, p := range paths {
+		data, err := os.ReadFile(p)
+		if err != nil {
+			continue
+		}
+		var f codexAuthFile
+		if json.Unmarshal(data, &f) == nil && f.Tokens != nil && strings.TrimSpace(f.Tokens.AccessToken) != "" {
+			return strings.TrimSpace(f.Tokens.AccessToken), strings.TrimSpace(f.Tokens.AccountID)
+		}
 	}
-	if json.Unmarshal(data, &f) != nil || f.Tokens == nil {
-		return "", ""
-	}
-	return strings.TrimSpace(f.Tokens.AccessToken), strings.TrimSpace(f.Tokens.AccountID)
+	return "", ""
 }
 
 func codexLimitsFromRateLimit(rl *codexRateLimit, scopeID, group string) []*protocol.AccountLimit {

@@ -61,14 +61,10 @@ type Collector struct {
 	Now                func() time.Time
 	RunCommand         func(ctx context.Context, bin string, args []string, env map[string]string) ([]byte, error)
 	ReadClaudeKeychain func(ctx context.Context, service, account string) (string, error)
-	// CodexLoginStatus, if set, stands in for running `program login status`
-	// and returns what it prints.
-	CodexLoginStatus func(ctx context.Context, program string, env map[string]string) (string, error)
-	ClaudeEndpoint   string
-	CodexEndpoint    string
+	ClaudeEndpoint     string
+	CodexEndpoint      string
 
 	mu                 sync.Mutex
-	codexSignIns       map[string]codexSignInEntry
 	diskLoaded         bool
 	lastDiskSave       time.Time
 	cache              map[string]cacheEntry
@@ -145,13 +141,6 @@ func (c *Collector) collectOne(ctx context.Context, spec AgentSpec, refresh bool
 		return nil
 	}
 	acct := AccountOf(spec.Name, spec.Env)
-	// Codex signed in without a ChatGPT account spends no plan quota: no
-	// cached snapshot or live session of the account stands in for that.
-	if spec.Name == "codex" && !acct.Custom {
-		if signIn := c.CodexSignInOf(ctx, spec.Program, spec.Env); signIn.NoAccount {
-			return &protocol.AgentAccountUsage{Agent: spec.Name, Status: "unavailable", Detail: signIn.detail(), FetchedAt: c.now().Unix()}
-		}
-	}
 	res := c.collectAccount(ctx, spec, acct, refresh)
 	if res != nil && acct.APIKey != "" {
 		res.Detail = joinDetail(res.GetDetail(), mayBillAPIKeyNote(acct.APIKey))

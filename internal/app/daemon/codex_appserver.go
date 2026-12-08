@@ -14,7 +14,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/agent/usage"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -246,7 +245,6 @@ type codexRestartOutcome struct {
 	resumedThread bool
 	tuiCmd        []string
 	tuiEnv        map[string]string
-	signIn        usage.CodexSignIn
 }
 
 // codexBridge owns a session's managed `codex app-server` subprocess and its
@@ -282,7 +280,6 @@ type codexBridge struct {
 	ignored             map[string]bool // ephemeral / subagent thread IDs to ignore
 	abandoned           map[string]bool // previous top-level thread IDs switched away from
 	initUsage           *protocol.Usage
-	signIn              usage.CodexSignIn // how the app-server says it signs in
 	initGoal            *protocol.GoalStatus
 	goalUnsupported     bool
 	fastMode            bool
