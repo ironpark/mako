@@ -100,10 +100,24 @@ func SanitizeEnvMap(env map[string]string) map[string]string {
 	return out
 }
 
+// envName is the variable a child environment holds under name k: on
+// Windows, which compares names by upper-casing them a character at a time,
+// k upper-cased; elsewhere k itself. Upper-casing is not case folding:
+// Windows holds "K" and the Kelvin sign (U+212A) apart, as strings.ToUpper does
+// and strings.EqualFold does not. Every reader and builder of a child
+// environment names its variables through it, so none can take another's
+// variable for its own.
+func envName(k string, caseInsensitive bool) string {
+	if caseInsensitive {
+		return strings.ToUpper(k)
+	}
+	return k
+}
+
 // LookupChildEnv returns the value key has in the environment of a child
 // launched with overrides, as BuildChildEnv builds it: an override, an empty
 // one too, over the daemon's own environment (but for a session-scoped
-// variable), names compared without case on Windows.
+// variable), names compared as Windows compares them there (envName).
 func LookupChildEnv(overrides map[string]string, key string) string {
 	return lookupChildEnv(overrides, key, runtime.GOOS == "windows", os.Getenv)
 }
@@ -111,8 +125,9 @@ func LookupChildEnv(overrides map[string]string, key string) string {
 func lookupChildEnv(overrides map[string]string, key string, caseInsensitive bool, getenv func(string) string) string {
 	if caseInsensitive {
 		// BuildChildEnv keeps the first of a name's spellings in sorted order.
+		name := envName(key, true)
 		for _, k := range slices.Sorted(maps.Keys(overrides)) {
-			if strings.EqualFold(k, key) {
+			if envName(k, true) == name {
 				return overrides[k]
 			}
 		}
@@ -134,12 +149,7 @@ func BuildChildEnv(ambient []string, overrides map[string]string) []string {
 }
 
 func buildChildEnv(ambient []string, overrides map[string]string, caseInsensitive bool) []string {
-	norm := func(k string) string {
-		if caseInsensitive {
-			return strings.ToUpper(k)
-		}
-		return k
-	}
+	norm := func(k string) string { return envName(k, caseInsensitive) }
 
 	overrideKeys := slices.Sorted(maps.Keys(overrides))
 	overridden := make(map[string]bool, len(overrideKeys))

@@ -256,13 +256,34 @@ func TestSanitizeProcessEnv(t *testing.T) {
 	}
 }
 
+// childValue is the value of variable name in env, a child environment
+// BuildChildEnv built, or "" for none; env must hold it once at most.
+func childValue(t *testing.T, env []string, name string, fold bool) string {
+	t.Helper()
+	v, n := "", 0
+	for _, kv := range env {
+		if k, val, ok := cutEnv(kv); ok && envName(k, fold) == envName(name, fold) {
+			v = val
+			n++
+		}
+	}
+	if n > 1 {
+		t.Fatalf("the child environment holds %s %d times: %q", name, n, env)
+	}
+	return v
+}
+
 // LookupChildEnv reads a variable as BuildChildEnv sets it in the child:
 // for any overrides and ambient environment, and either case rule, the
-// value it returns for a name is the one the child gets.
+// value it returns for a name is the one the child gets, which holds the
+// name once.
 func FuzzLookupChildEnvMatchesBuildChildEnv(f *testing.F) {
 	f.Add("CODEX_HOME=/a\ncodex_home=/b", "CODEX_HOME=/amb\nHOME=/h", "codex_home", true)
 	f.Add("CLAUDE_CONFIG_DIR=", "CLAUDE_CONFIG_DIR=/ambient", "CLAUDE_CONFIG_DIR", false)
 	f.Add("", "MAKO_SESSION=x", "MAKO_SESSION", false)
+	// Windows upper-cases names: the Kelvin sign is not "K" there, so a
+	// key spelled with it is another variable than an emptied one.
+	f.Add("anthropic_api_key=\nANTHROPIC_API_KEY=sk-ant", "", "ANTHROPIC_API_KEY", true)
 	f.Fuzz(func(t *testing.T, overridesText, ambientText, key string, fold bool) {
 		if key == "" || strings.ContainsAny(key, "=\x00\n") {
 			return
@@ -274,21 +295,12 @@ func FuzzLookupChildEnvMatchesBuildChildEnv(f *testing.F) {
 			}
 		}
 		ambient := strings.Split(ambientText, "\n")
+		// The daemon's own environment, as the system reads it: what a
+		// child built of it alone gets.
 		getenv := func(name string) string {
-			v := ""
-			for _, kv := range ambient {
-				if k, val, ok := cutEnv(kv); ok && (k == name || fold && strings.EqualFold(k, name)) {
-					v = val // the last spelling wins, as BuildChildEnv keeps it
-				}
-			}
-			return v
+			return childValue(t, buildChildEnv(ambient, nil, fold), name, fold)
 		}
-		want := ""
-		for _, kv := range buildChildEnv(ambient, overrides, fold) {
-			if k, v, ok := cutEnv(kv); ok && (k == key || fold && strings.EqualFold(k, key)) {
-				want = v
-			}
-		}
+		want := childValue(t, buildChildEnv(ambient, overrides, fold), key, fold)
 		if got := lookupChildEnv(overrides, key, fold, getenv); got != want {
 			t.Fatalf("lookupChildEnv(%q) = %q, the child gets %q\noverrides %q\nambient %q", key, got, want, overrides, ambient)
 		}
