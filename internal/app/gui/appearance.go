@@ -3,7 +3,9 @@ package gui
 import (
 	"image/color"
 	"maps"
+	"math"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -33,6 +35,31 @@ func appearanceSettings(m *model) ggui.Widget {
 		func() float64 { return float64(m.Prefs.Get().Scrollback) },
 		func(v float64) { m.Prefs.Update(func(p prefs) prefs { p.Scrollback = int(v); return p.normalized() }) },
 	)
+	uiScale := ggui.Bind(
+		func() float64 { return float64(m.Prefs.Get().UIScale) },
+		func(v float64) {
+			m.Prefs.Update(func(p prefs) prefs { p.UIScale = int(math.Round(v)); return p.normalized() })
+		},
+	)
+	isDefaultScale := ggui.Map(m.Prefs, func(p prefs) bool { return p.UIScale == defaultUIScale })
+	uiFontOpts := ggui.Derived(func() []string {
+		var cat fontCatalog
+		if m.Fonts != nil {
+			cat = m.Fonts.Get()
+		}
+		return uiFontOptions(cat, m.Prefs.Get().UIFont)
+	}).WithEqual(slices.Equal)
+	termFontOpts := ggui.Derived(func() []string {
+		var cat fontCatalog
+		if m.Fonts != nil {
+			cat = m.Fonts.Get()
+		}
+		return terminalFontOptions(cat, m.Prefs.Get().TerminalFont)
+	}).WithEqual(slices.Equal)
+	uiFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.UIFont })).
+		BindOptions(uiFontOpts).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("UI font"))
+	termFont := ui.Combobox(prefField(m, func(p *prefs) *string { return &p.TerminalFont })).
+		BindOptions(termFontOpts).Format(fontOptionLabel).Placeholder(T("System default")).Name(T("Terminal font"))
 	cursor := ui.Select(prefField(m, func(p *prefs) *string { return &p.CursorStyle })).
 		Options([]string{"block", "bar", "underline"}).
 		Format(func(s string) string { return T(cursorLabels[s]) }).Name(T("Cursor style"))
@@ -49,6 +76,23 @@ func appearanceSettings(m *model) ggui.Widget {
 				stackedRow(T("Your themes"), T("A theme of your own starts as a copy of another and keeps its colours in the themes folder, as JSON you can edit or share."), actions),
 			),
 			themeEditor(m),
+		),
+		section(T("Interface"),
+			card(
+				row(T("UI scale"), T("Scale the entire interface from 50% to 200%, or use the zoom shortcuts."),
+					widget.Row(
+						widget.Box(ui.Slider(uiScale, minUIScale, maxUIScale).Step(5).Name(T("UI scale"))).Width(160),
+						widget.Box(ggui.View(uiScale, func(v float64) ggui.Widget {
+							return muted(widget.Text(Tf("%d%%", int(math.Round(v)))).Size(12.5))
+						})).Width(44),
+						ui.Button(T("Reset"), m.zoomReset).Ghost().BindDisabled(isDefaultScale),
+					).Gap(8).Align(widget.AlignCenter)),
+				row(T("UI font"), T("Font family for the interface. System default uses the platform's interface font."),
+					widget.Row(
+						widget.Box(uiFont).Width(220),
+						ui.Button(T("Reload"), m.reloadFonts).Ghost(),
+					).Gap(6).Align(widget.AlignCenter)),
+			),
 		),
 		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, pageGap,
 			section(T("Panes"),
@@ -73,6 +117,8 @@ func appearanceSettings(m *model) ggui.Widget {
 		section(T("Terminal"),
 			responsiveGrid(settingsTwoCol, 2, settingsColumnGap, sectionGap,
 				card(
+					row(T("Terminal font"), T("Monospaced font for terminals, code editors, and diffs."),
+						widget.Box(termFont).Width(220)),
 					row(T("Font size"), T("In points, for every terminal."),
 						widget.Box(ui.NumberInput(size).Range(minFontSize, maxFontSize).Step(1).Name(T("Font size"))).Width(120)),
 					row(T("Line height"), T("Space between rows, as a multiple of the font size."),

@@ -3,6 +3,7 @@ package gui
 import (
 	"context"
 	"maps"
+	"math"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -90,10 +91,20 @@ type model struct {
 	// readings from disk, so the editor starts again on what was read.
 	Themes     *ggui.StateValue[map[string]skin.Palette]
 	ThemesRead *ggui.StateValue[int]
-	Page       *ggui.StateValue[string] // "workspace" or "settings"
-	Section    *ggui.StateValue[string] // the settings page shown
-	Host       *ggui.StateValue[hostDraft]
-	formBase   hostFormBase
+	// Fonts holds the discovered installed system font families, loaded off
+	// the UI goroutine; FontsGen advances on every refresh.
+	Fonts      *ggui.StateValue[fontCatalog]
+	FontsGen   *ggui.StateValue[uint64]
+	fontLoader *fontLoader
+	// Reactive chrome dimensions scaled by Prefs.UIScale.
+	uiScale  *ggui.DerivedValue[float64]
+	headerH  *ggui.DerivedValue[float64]
+	tabBarH  *ggui.DerivedValue[float64]
+	footerH  *ggui.DerivedValue[float64]
+	Page     *ggui.StateValue[string] // "workspace" or "settings"
+	Section  *ggui.StateValue[string] // the settings page shown
+	Host     *ggui.StateValue[hostDraft]
+	formBase hostFormBase
 	// WorkspaceSync, PluginSync, and AgentSync control whether this node
 	// shares workspace, plugin config, and agent config with mutually trusted
 	// peers (config.Workspace), editable in Settings.
@@ -422,6 +433,9 @@ func newModel(cfg *config.Config, addr string) *model {
 		Spaces:               ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
 		Themes:               ggui.State(loadThemes()).WithEqual(maps.Equal),
 		ThemesRead:           ggui.State(0),
+		Fonts:                ggui.State(fontCatalog{}),
+		FontsGen:             ggui.State(uint64(0)),
+		fontLoader:           newFontLoader(),
 		Page:                 ggui.State("workspace"),
 		Section:              ggui.State("general"),
 		Host:                 ggui.State(draftFrom(cfg)),
@@ -568,6 +582,10 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.recorder = newStreamRecorder(recordDir())
 	m.recorder.on.Store(p.RecordStreams)
 	m.Roots = ggui.Derived(m.panelRoots).WithEqual(deepEqual)
+	m.uiScale = ggui.Derived(func() float64 { return m.Prefs.Get().uiScaleFactor() })
+	m.headerH = ggui.Derived(func() float64 { return scaledHeaderHeight(m.uiScale.Get()) })
+	m.tabBarH = ggui.Derived(func() float64 { return scaledChromeHeight(tabBarHeight, m.uiScale.Get()) })
+	m.footerH = ggui.Derived(func() float64 { return scaledChromeHeight(52, m.uiScale.Get()) })
 	m.dark = ggui.Derived(func() bool { return m.themePalette().Dark })
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
 	m.ShownDoc = ggui.Combine(m.WinDoc, ggui.Map(m.Prefs, func(p prefs) bool { return p.SwapSidebars }), func(d *layoutdoc.Doc, swapped bool) *layoutdoc.Doc {
@@ -1160,6 +1178,118 @@ func (m *model) reloadThemes() {
 	}
 	m.Themes.Set(themes)
 	m.ThemesRead.Update(func(n int) int { return n + 1 })
+}
+
+func scaledChromeHeight(base, scale float64) float64 {
+	return math.Round(base * scale)
+}
+
+func scaledHeaderHeight(scale float64) float64 {
+	h := math.Round(headerHeight * scale)
+	if titlebarHidden {
+		// Keep room for the macOS traffic lights even at 50% UI scale.
+		h = max(h, 30)
+	}
+	return h
+}
+
+func (m *model) headerHeightVal() ggui.Readable[float64] {
+	if m != nil && m.headerH != nil {
+		return m.headerH
+	}
+	return ggui.Const(float64(headerHeight))
+}
+
+func (m *model) tabBarHeightVal() ggui.Readable[float64] {
+	if m != nil && m.tabBarH != nil {
+		return m.tabBarH
+	}
+	return ggui.Const(float64(tabBarHeight))
+}
+
+func (m *model) footerHeightVal() ggui.Readable[float64] {
+	if m != nil && m.footerH != nil {
+		return m.footerH
+	}
+	return ggui.Const(52.0)
+}
+
+// reloadFonts rescans installed system fonts, running off the UI goroutine
+// when a post callback is available.
+func (m *model) reloadFonts() {
+	if m == nil {
+		return
+	}
+	if m.post == nil {
+		m.loadSystemFonts(true)
+		return
+	}
+	go m.loadSystemFonts(true)
+}
+
+// loadSystemFonts scans installed system fonts off the UI goroutine and posts
+// the catalog back to m.Fonts.
+func (m *model) loadSystemFonts(refresh bool) {
+	if m == nil || m.Fonts == nil {
+		return
+	}
+	var cat fontCatalog
+	if refresh {
+		cat = refreshSystemFonts()
+	} else {
+		cat = cachedSystemFonts()
+	}
+	apply := func() {
+		m.Fonts.Set(cat)
+		if m.FontsGen != nil {
+			m.FontsGen.Update(func(n uint64) uint64 { return n + 1 })
+		}
+	}
+	if m.post != nil {
+		m.post(apply)
+		return
+	}
+	apply()
+}
+
+// zoomIn increases overall UI scale by one step (10%), up to 200%.
+func (m *model) zoomIn() {
+	m.stepUIScale(uiScaleStep)
+}
+
+// zoomOut decreases overall UI scale by one step (10%), down to 50%.
+func (m *model) zoomOut() {
+	m.stepUIScale(-uiScaleStep)
+}
+
+// zoomReset resets overall UI scale to 100%.
+func (m *model) zoomReset() {
+	m.Prefs.Update(func(p prefs) prefs {
+		p.UIScale = defaultUIScale
+		return p.normalized()
+	})
+}
+
+func (m *model) stepUIScale(delta int) {
+	m.Prefs.Update(func(p prefs) prefs {
+		cur := p.UIScale
+		if cur == 0 {
+			cur = defaultUIScale
+		}
+		// Snap onto step boundaries when stepping from an intermediate slider value.
+		var next int
+		if delta > 0 {
+			next = ((cur / uiScaleStep) + 1) * uiScaleStep
+		} else {
+			if cur%uiScaleStep == 0 {
+				next = cur - uiScaleStep
+			} else {
+				next = (cur / uiScaleStep) * uiScaleStep
+			}
+		}
+		p.UIScale = min(max(next, minUIScale), maxUIScale)
+		return p.normalized()
+	})
 }
 
 // openSettings shows the settings page, at a section when one is named.

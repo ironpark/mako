@@ -170,6 +170,9 @@ var windowShortcuts = [...]string{
 	"toggle_preview",
 	"find_next",
 	"find_prev",
+	"zoom_in",
+	"zoom_out",
+	"zoom_reset",
 }
 
 // closeTabOfWindow closes tab id of layout key from the tab bar of a
@@ -226,6 +229,13 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 		func(_, id string) { m.togglePreview(id) },
 		func(_, _ string) { m.stepFindIn(owner, 1) },
 		func(_, _ string) { m.stepFindIn(owner, -1) },
+		func(_, _ string) { m.zoomIn() },
+		func(_, _ string) { m.zoomOut() },
+		func(_, _ string) { m.zoomReset() },
+	}
+	needsTab := [len(windowShortcuts)]bool{
+		true, true, true, true, true, true, true, true,
+		false, false, false,
 	}
 	var handles []*ggui.ShortcutHandle
 	bind := func(chords [len(windowShortcuts)]string) {
@@ -233,13 +243,55 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 			h.Remove()
 		}
 		handles = handles[:0]
+		claimed := func(chord string) bool {
+			for _, c := range chords {
+				if c != "" && sameShortcutChord(c, chord) {
+					return true
+				}
+			}
+			return false
+		}
 		for i, chord := range chords {
 			if _, err := ggui.ParseChord(chord); err != nil {
 				continue
 			}
 			act := actions[i]
+			reqTab := needsTab[i]
 			handles = append(handles, w.Shortcut(chord, func() {
 				if m.isRecordingShortcut() {
+					return
+				}
+				if !reqTab {
+					act("", "")
+					return
+				}
+				if key, id := tab(); id != "" {
+					act(key, id)
+				}
+			}))
+		}
+		for _, sec := range secondaryShortcuts {
+			idx := -1
+			for i, id := range windowShortcuts {
+				if id == sec.forID {
+					idx = i
+					break
+				}
+			}
+			if idx < 0 || claimed(sec.chord) || !sameShortcutChord(chords[idx], sec.defaultRef) {
+				continue
+			}
+			if _, err := ggui.ParseChord(sec.chord); err != nil {
+				continue
+			}
+			act := actions[idx]
+			reqTab := needsTab[idx]
+			handles = append(handles, w.Shortcut(sec.chord, func() {
+				if m.isRecordingShortcut() {
+					return
+				}
+				if !reqTab {
+					act("", "")
 					return
 				}
 				if key, id := tab(); id != "" {
@@ -1445,7 +1497,7 @@ func spaceWindowSidebar(m *model, sw *spaceWindowState) ggui.Widget {
 			set := m.spaces()
 			idx, sp, ok := spaceIndexInSet(set, sw.spaceID)
 			if !ok {
-				return widget.Box().Height(headerHeight)
+				return widget.Box().BindHeight(m.headerHeightVal())
 			}
 			parts := []ggui.Widget{}
 			if sp.color() != nil {
@@ -1456,7 +1508,7 @@ func spaceWindowSidebar(m *model, sw *spaceWindowState) ggui.Widget {
 				icon("messages-square").Size(17),
 				widget.Expanded(widget.Row(parts...).Gap(6).Align(widget.AlignCenter)),
 				addProjectMenuFor(m, sw.spaceID),
-			).Gap(6).Align(widget.AlignCenter)).Pad(0, 8, 0, 12).Height(headerHeight)
+			).Gap(6).Align(widget.AlignCenter)).Pad(0, 8, 0, 12).BindHeight(m.headerHeightVal())
 		})
 		grip := spaceWindowSidebarGrip(sw)
 		body := &sidebarBody{
@@ -1766,7 +1818,7 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 		iconButton("panel-left", T("Toggle sidebar"), func() { ggui.Toggle(sw.sidebarOpen) }),
 		widget.Expanded(title),
 		raceButtonFor(m, sw.spaceID),
-	).Gap(8).Align(widget.AlignCenter)).Pad(0, 10, 0, 8).Height(headerHeight)
+	).Gap(8).Align(widget.AlignCenter)).Pad(0, 10, 0, 8).BindHeight(m.headerHeightVal())
 }
 
 // Keyed layout & pane views (used by Space windows and Detached pane windows) -
@@ -1957,7 +2009,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			children = append(children, cell)
 		}
 
-		bar := widget.Scroll(widget.Box(widget.Row(children...).Gap(2).Align(widget.AlignCenter)).Pad(0, 4).Height(tabBarHeight)).
+		bar := widget.Scroll(widget.Box(widget.Row(children...).Gap(2).Align(widget.AlignCenter)).Pad(0, 4).BindHeight(m.tabBarHeightVal())).
 			Horizontal().Shrink().Bar(color.Transparent).Overscroll(widget.OverscrollBounce).FadeEdges(24)
 
 		plus := widget.Box(widget.Column(
@@ -1967,7 +2019,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 				}
 				m.openNewInKey(key, id, nodeID, project)
 			}),
-		).Justify(widget.JustifyCenter)).Height(tabBarHeight).Pad(0, 4)
+		).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 4)
 
 		var endBtn ggui.Widget
 		if detached {
@@ -1977,12 +2029,12 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 					widget.Text(T("Return")).Size(12).NoWrap(),
 				).Gap(5).Align(widget.AlignCenter), onDock).Ghost().Pad(4, 8).Radius(6).Name(T("Return to main window")),
 					T("Return to main window")),
-			).Justify(widget.JustifyCenter)).Height(tabBarHeight).Pad(0, 6, 0, 2)
+			).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 6, 0, 2)
 		} else if len(g.Tabs) > 0 {
 			ref := paneRef{Key: key, GroupID: id}
 			endBtn = widget.Box(widget.Column(
 				iconButton("external-link", T("Open pane in new window"), func() { m.popoutPaneIn(sw, ref) }),
-			).Justify(widget.JustifyCenter)).Height(tabBarHeight).Pad(0, 4, 0, 0)
+			).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 4, 0, 0)
 		}
 
 		tabsAndPlus := ggui.Widget(widget.Row(widget.Shrinkable(bar), plus).Stretch())
@@ -1998,7 +2050,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 		}
 		return widget.Row(row...).Stretch()
 	})
-	return widget.Box(tabs).Height(tabBarHeight)
+	return widget.Box(tabs).BindHeight(m.tabBarHeightVal())
 }
 
 func keyedAgentLane(m *model, key string, id int, group ggui.Readable[tabGroup], focusGroup *ggui.StateValue[int]) ggui.Widget {

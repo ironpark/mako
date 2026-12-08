@@ -104,7 +104,7 @@ func settingsPage(m *model) ggui.Widget {
 func settingsSidebar(m *model) ggui.Widget {
 	back := ui.ButtonWith(widget.Row(icon("arrow-left").Size(16), widget.Text(T("Back to sessions")).Size(13)).Gap(10),
 		func() { m.Page.Set("workspace") }).Ghost().Pad(7, 10).Radius(7).Name(T("Back to sessions"))
-	header := titlebar(m, widget.Box(widget.Row(titlebarGap(m.titlebarRoom(), 8), back)).Pad(8, 8, 8, 0).Height(headerHeight))
+	header := titlebar(m, widget.Box(widget.Row(titlebarGap(m.titlebarRoom(), 8), back)).Pad(8, 8, 8, 0).BindHeight(m.headerHeightVal()))
 
 	// Plugins is listed while the daemon has one, or registries to
 	// install one from.

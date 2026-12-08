@@ -432,7 +432,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		children = append(children, dropSlot(m, id, len(g.Tabs)))
 		// Tabs scrolled past an end fade out there; of groups, a label
 		// sticking at the start stands in for the fade there.
-		bar := widget.Scroll(widget.Box(widget.Row(children...).Align(widget.AlignCenter)).Pad(0, 4).Height(tabBarHeight)).
+		bar := widget.Scroll(widget.Box(widget.Row(children...).Align(widget.AlignCenter)).Pad(0, 4).BindHeight(m.tabBarHeightVal())).
 			Horizontal().Shrink().Bar(color.Transparent).Overscroll(widget.OverscrollBounce).
 			// Its own identity, not the order it is built in, which tabs
 			// folded, opened or closed before it change: the bar keeps
@@ -446,7 +446,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		counter.child = bar
 		// Centred down the bar only: across, it is as wide as itself.
 		plus := widget.Box(widget.Column(launchButton(m, nodeID, project, targets, focus, newSession)).Justify(widget.JustifyCenter)).
-			Height(tabBarHeight).Pad(0, 4)
+			BindHeight(m.tabBarHeightVal()).Pad(0, 4)
 
 		// Beside the tabs: the +, and when the pane has tabs, a pop-out button.
 		var popout ggui.Widget
@@ -454,7 +454,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			ref := paneRef{Key: m.ws.layoutKey, GroupID: id}
 			popout = widget.Box(widget.Column(
 				iconButton("external-link", T("Open pane in new window"), func() { m.popoutPaneIn(nil, ref) }),
-			).Justify(widget.JustifyCenter)).Height(tabBarHeight).Pad(0, 4, 0, 0)
+			).Justify(widget.JustifyCenter)).BindHeight(m.tabBarHeightVal()).Pad(0, 4, 0, 0)
 		}
 		extra := float64(34)
 		if popout != nil {
@@ -480,7 +480,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		}
 		return widget.Row(row...).Stretch()
 	})
-	return widget.Box(tabs).Height(tabBarHeight)
+	return widget.Box(tabs).BindHeight(m.tabBarHeightVal())
 }
 
 // tabBarKey identifies a pane's scrolling tab bar across its rebuilds.

@@ -238,10 +238,10 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		ggui.CurrentClipboard().Write(text)
 	}
 
-	// The platform's mono font and its italic; both fall back to the system
-	// fonts, which carry the symbols agents print (❯ ⏵ ⏺ ⎿).
+	// The active mono font; ggui resolves its italic face (from WithItalic or
+	// the platform's italic mono) when TextStyle.Italic is set, and falls back
+	// to the system fonts for symbols agents print (❯ ⏵ ⏺ ⎿).
 	font := ggui.DefaultMonoFont()
-	_, italic := ggui.SystemItalicFonts()
 	t.cellW = cellWidth(dst.TextWidth("M", font, p.FontSize), dst.Scale())
 	t.cellH = math.Ceil(p.FontSize * p.LineHeight)
 	if t.cellW <= 0 {
@@ -270,7 +270,7 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 			return
 		}
 	}
-	g := grid{origin: t.origin, cellW: t.cellW, cellH: t.cellH, size: p.FontSize, font: font, italic: italic, pal: t.pal, scale: dst.Scale(), runBuf: &t.runBuf, memo: &t.paintMemo}
+	g := grid{origin: t.origin, cellW: t.cellW, cellH: t.cellH, size: p.FontSize, font: font, pal: t.pal, scale: dst.Scale(), runBuf: &t.runBuf, memo: &t.paintMemo}
 	clip := dst.Clip(r)
 	g.paint(clip, f)
 
@@ -1021,7 +1021,7 @@ type grid struct {
 	origin       ggui.Point
 	cellW, cellH float64
 	size         float64
-	font, italic *ggui.Font // italic is nil where there is none
+	font         *ggui.Font
 	pal          skin.Palette
 	scale        float64 // device pixels per logical pixel
 	runBuf       *[]byte
@@ -1202,14 +1202,10 @@ func (g grid) cellGlyph(dst *ggui.Canvas, c gostty.RenderCell, cluster string, r
 }
 
 // glyph draws text from a cell's top-left in the mono face, a grapheme to a
-// cell: bold along its weight axis, italic in the platform's italic mono
-// where there is one.
+// cell: bold along its weight axis, italic in the font's italic face where
+// there is one.
 func (g grid) glyph(dst *ggui.Canvas, s string, at ggui.Point, fg color.RGBA, bold, italic bool) {
-	font := g.font
-	if italic && g.italic != nil {
-		font = g.italic
-	}
-	st := ggui.TextStyle{Font: font, Size: g.size, Color: g.memo.color(fg)}
+	st := ggui.TextStyle{Font: g.font, Size: g.size, Color: g.memo.color(fg), Italic: italic}
 	if bold {
 		st.Weight = ggui.WeightBold
 	}

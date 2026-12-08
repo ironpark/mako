@@ -80,6 +80,7 @@ func Run(cfg *config.Config, addr string) error {
 		// setup's effects already fetch, and a call that fails at once
 		// hands its result back before start would have set post.
 		m.post = app.Post
+		go m.loadSystemFonts(false)
 		setup(m)
 		trayMode(app, m)
 		m.start(ctx, app.Post)
@@ -147,8 +148,31 @@ func setup(m *model) {
 		return nil
 	})
 	ggui.Effect(func() ggui.Cleanup {
+		p := m.Prefs.Get()
 		pal := m.themePalette()
-		uitheme.Set(skin.Theme(pal))
+		scale := p.uiScaleFactor()
+		var cat fontCatalog
+		if m.Fonts != nil {
+			cat = m.Fonts.Get()
+		}
+		var gen uint64
+		if m.FontsGen != nil {
+			gen = m.FontsGen.Get()
+		}
+		var uiFont, termFont *ggui.Font
+		if m.fontLoader != nil {
+			m.fontLoader.resetCatalog(gen)
+			uiFont = m.fontLoader.resolve(cat, p.UIFont)
+			termFont = m.fontLoader.resolve(cat, p.TerminalFont)
+			ggui.SetDefaultFont(uiFont)
+			ggui.SetDefaultMonoFont(termFont)
+		}
+		uitheme.Set(skin.ThemeScaled(pal, scale))
+		cur := ggui.Untrack(ggui.UseEnv)
+		next := cur.With(ggui.TextScaleKey, scale).With(fontEnvKey, fontEnvSig{ui: uiFont, term: termFont})
+		if next != cur {
+			ggui.SetEnv(next)
+		}
 		return nil
 	})
 	last := ggui.Peek(m.Prefs)

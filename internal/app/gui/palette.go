@@ -220,6 +220,9 @@ func (m *model) commands() []command {
 		command{ID: "Reset window layout", Category: "View", Keys: []string{"layout", "default", "panels", "restore"}, Run: m.resetWindowDoc},
 		command{ID: "Reload window layout", Category: "View", Keys: []string{"layout", "layout.json", "panels"}, Run: m.reloadWindowDoc},
 		command{ID: "Ask before agents change the window layout", Category: "View", Keys: []string{"layout", "agents", "allow", "approval"}, Run: m.forgetLayoutAllowances},
+		command{ID: "Zoom in", Category: "View", Keys: []string{"scale", "size", "font", "magnify", "ui"}, Shortcut: m.shortcutChord("zoom_in"), Run: m.zoomIn},
+		command{ID: "Zoom out", Category: "View", Keys: []string{"scale", "size", "font", "shrink", "ui"}, Shortcut: m.shortcutChord("zoom_out"), Run: m.zoomOut},
+		command{ID: "Reset zoom", Category: "View", Keys: []string{"scale", "size", "font", "default", "100%", "ui"}, Shortcut: m.shortcutChord("zoom_reset"), Run: m.zoomReset},
 	)
 }
 

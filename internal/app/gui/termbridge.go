@@ -23,7 +23,7 @@ type (
 
 func termStyleOf(p prefs) termview.Style {
 	return termview.Style{
-		FontSize:     p.FontSize,
+		FontSize:     p.FontSize * p.uiScaleFactor(),
 		LineHeight:   p.LineHeight,
 		CursorStyle:  p.CursorStyle,
 		CursorBlink:  p.CursorBlink,

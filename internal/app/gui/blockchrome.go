@@ -284,7 +284,7 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 
 	bar := ggui.View(dropOver, func(over bool) ggui.Widget {
 		box := widget.Box(widget.Row(rowItems...).Gap(6).Align(widget.AlignCenter)).
-			Height(headerHeight).Pad(0, 6, 0, 6)
+			BindHeight(m.headerHeightVal()).Pad(0, 6, 0, 6)
 		if over {
 			box = box.Border(1, skin.AccentBright)
 		}

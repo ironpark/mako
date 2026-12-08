@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -18,8 +19,10 @@ import (
 // notifying on a write that changes nothing.
 type prefs struct {
 	// Appearance
-	Theme    string `json:"theme"`    // system, dark, light, or one of the user's themes (themes.go)
-	Language string `json:"language"` // system, en or ko; see i18n.go
+	Theme    string `json:"theme"`              // system, dark, light, or one of the user's themes (themes.go)
+	Language string `json:"language"`           // system, en or ko; see i18n.go
+	UIScale  int    `json:"ui_scale,omitempty"` // overall UI zoom in percent (50-200), 100 default
+	UIFont   string `json:"ui_font,omitempty"`  // installed UI font family name; empty is the system default
 	// UsageOverlay shows an agent's token usage over its session, in the
 	// corner UsageCorner names: top-left, top-right, bottom-left or
 	// bottom-right. UsageDisplay is "used" (default) or "remaining".
@@ -40,6 +43,7 @@ type prefs struct {
 	BotAvatar botAvatarPrefs `json:"bot_avatar"`
 
 	// Terminal
+	TerminalFont string  `json:"terminal_font,omitempty"` // installed terminal/mono font family name; empty is the system default
 	FontSize     float64 `json:"font_size"`
 	LineHeight   float64 `json:"line_height"`  // multiple of the font size
 	CursorStyle  string  `json:"cursor_style"` // block, bar or underline, until a program asks for another
@@ -142,11 +146,21 @@ type prefs struct {
 // drops redundant writes.
 func (p prefs) Equal(o prefs) bool { return reflect.DeepEqual(p, o) }
 
+// uiScaleFactor returns the overall UI scale multiplier in [0.5, 2.0].
+func (p prefs) uiScaleFactor() float64 {
+	s := p.UIScale
+	if s == 0 {
+		s = defaultUIScale
+	}
+	return float64(min(max(s, minUIScale), maxUIScale)) / 100.0
+}
+
 func defaultPrefs() prefs {
 	home, _ := os.UserHomeDir()
 	return prefs{
 		Theme:           "system",
 		Language:        "system",
+		UIScale:         defaultUIScale,
 		UsageOverlay:    true,
 		UsageCorner:     "top-right",
 		UsageDisplay:    "used",
@@ -175,6 +189,8 @@ func defaultPrefs() prefs {
 
 // Bounds the settings page offers, also applied to a hand-edited file.
 const (
+	minUIScale, maxUIScale       = 50, 200
+	defaultUIScale, uiScaleStep  = 100, 10
 	minFontSize, maxFontSize     = 9, 24
 	minLineHeight, maxLineHeight = 1.0, 2.0
 	minScrollback, maxScrollback = 0, 100000
@@ -189,6 +205,12 @@ func (p prefs) normalized() prefs {
 	if p.Theme == "" {
 		p.Theme = d.Theme
 	}
+	if p.UIScale == 0 {
+		p.UIScale = d.UIScale
+	}
+	p.UIScale = min(max(p.UIScale, minUIScale), maxUIScale)
+	p.UIFont = strings.TrimSpace(p.UIFont)
+	p.TerminalFont = strings.TrimSpace(p.TerminalFont)
 	p.WindowBackdrop, p.SessionBackdrop = p.WindowBackdrop.normalized(), p.SessionBackdrop.normalized()
 	p.BotAvatar = p.BotAvatar.normalized()
 	if _, ok := i18n.Catalog(p.Language); !ok && p.Language != "system" {
