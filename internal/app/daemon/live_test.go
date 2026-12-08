@@ -1619,3 +1619,64 @@ func TestAgyScreenLiveIdleBaselineIsReadAgainstTheLoggedPrompt(t *testing.T) {
 	s.SetStatus(protocol.AgentWorking)
 	awaitLiveText(t, got, "Reply with the single word READY.")
 }
+
+// unloggedPromptTurns are the two ways agy's screen shows a prompt of two
+// paragraphs, "completely different question" and "NEW USER PARAGRAPH",
+// not logged yet, while the latest logged prompt is not known to be
+// answered: attached mid-turn, the latest logged prompt is an older,
+// unrelated one; attached all along, the previous reply was logged after
+// the last idle read, which so took its prompt as still awaiting one. Each
+// starts the session on that screen, working, and returns its transcript
+// and live chat.
+var unloggedPromptTurns = []struct {
+	name  string
+	start func(t *testing.T) (logPath string, got chan *protocol.ChatLive)
+}{
+	{"attached mid-turn", func(t *testing.T) (string, chan *protocol.ChatLive) {
+		s, logPath, got := startAgyScreens(t, "agy-mid-turn", agyUserRecord(0, "old topic")+agyReplyRecord(1, "old reply"), protocol.AgentWorking, map[string]string{
+			"next": agyTestDivider + "\n> old topic\n\n  old reply\n\n" + agyUnloggedTurn,
+		})
+		paint(t, s, "next")
+		return logPath, got
+	}},
+	{"previous reply logged late", func(t *testing.T) (string, chan *protocol.ChatLive) {
+		const previous = agyTestDivider + "\n> first question\n\n  first reply\n\n"
+		s, logPath, got := startAgyScreens(t, "agy-late-reply", agyUserRecord(0, "first question"), protocol.AgentDone, map[string]string{
+			"idle": previous + agyTestIdle,
+			"next": previous + agyUnloggedTurn,
+		})
+		paint(t, s, "idle")
+		noLiveText(t, got, 400*time.Millisecond) // the idle read: the prompt awaits its reply
+		paint(t, s, "next")
+		s.SetStatus(protocol.AgentWorking)
+		appendLog(t, logPath, agyReplyRecord(1, "first reply"))
+		return logPath, got
+	}},
+}
+
+const agyUnloggedTurn = agyTestDivider + "\n> completely different question\n\n  NEW USER PARAGRAPH\n\n  reply\n" + agyTestWorking
+
+// Once agy logs the prompt on screen, the reply is read below its echo,
+// whatever was read of the turn before.
+func TestAgyScreenLiveReadsAPromptOnceLoggedBelowItsEcho(t *testing.T) {
+	for _, tc := range unloggedPromptTurns {
+		t.Run(tc.name, func(t *testing.T) {
+			logPath, got := tc.start(t)
+			appendLog(t, logPath, agyUserRecord(2, "completely different question\n\nNEW USER PARAGRAPH"))
+			awaitLiveText(t, got, "reply")
+		})
+	}
+}
+
+// Before agy logs it, the prompt on screen is read by layout alone, as
+// before prompts were read against the log, and its second paragraph,
+// indented as a reply is, streams as the reply.
+func TestAgyScreenLiveKeepsAnUnloggedPromptOutOfTheReply(t *testing.T) {
+	t.Skip("an unlogged prompt's later paragraphs stream as agy's reply: #180")
+	for _, tc := range unloggedPromptTurns {
+		t.Run(tc.name, func(t *testing.T) {
+			_, got := tc.start(t)
+			awaitLiveText(t, got, "reply", "NEW USER PARAGRAPH")
+		})
+	}
+}

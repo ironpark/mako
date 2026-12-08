@@ -1083,7 +1083,8 @@ func findCurrentTurnStart(lines, anchor []string, answered bool) (start int, ok 
 		return 0, false
 	}
 	// Another prompt than the latest logged one, which is not painted yet,
-	// or not echoed as logged: its echo ends as agy lays it out.
+	// or not echoed as logged: its echo ends as agy lays it out. That reads
+	// the later paragraphs of a prompt not logged yet as the reply (#180).
 	return latest.end, true
 }
 

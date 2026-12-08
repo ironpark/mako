@@ -383,7 +383,9 @@ func (p *screenLivePoller) readLog(path string, size int64) {
 // idle, so the idle screen is read against the user's latest prompt as a
 // working one is, and notes the prompt answered by then: one the next
 // turn's screen may not be read against until its own prompt is logged.
-// It reports whether it read the transcript.
+// A reply logged after the last idle read leaves its prompt unknown as
+// answered, and the next turn read by layout (#180). It reports whether it
+// read the transcript.
 func (p *screenLivePoller) readIdleLog(size func() int64) bool {
 	path := p.s.TranscriptPath()
 	var n int64
