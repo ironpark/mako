@@ -17,19 +17,22 @@ import (
 // listing that names them: the blocks the node's window layout documents
 // place, and its agents' blocks, each by name, its title and a hint of
 // its kind; nothing of permissions, settings or registries, and nothing
-// of a plugin no document places. A node let in already watches and taps
-// these blocks (revision 30), so their titles give it nothing more.
+// of a plugin no document places. It lists only the blocks a node let in
+// may already watch and tap (revision 30), so their titles give it nothing
+// more: of the agents' blocks, none of a direct-SSH session's, which a
+// peer may neither watch nor tap (hidesAgentBlock).
 
 func (d *Daemon) handleListPanels(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serve(d, ctx, stream, env, protocol.TypePanels, func(*protocol.ListPanels) (*protocol.Panels, error) {
-		return &protocol.Panels{Panels: d.panels()}, nil
+		return &protocol.Panels{Panels: d.panels(ctx)}, nil
 	})
 }
 
 // panels are the blocks the documents place, the default first and then
 // by name, each depth first, its compact root after its root; then the
-// agents' blocks; each block once.
-func (d *Daemon) panels() []*protocol.Panel {
+// agents' blocks; each block once, and only those the asker of ctx may
+// see.
+func (d *Daemon) panels(ctx context.Context) []*protocol.Panel {
 	st := d.workspace.get(false).GetState()
 	names := []string{layoutdoc.DefaultName}
 	for n := range st.GetWindowLayouts() {
@@ -39,6 +42,7 @@ func (d *Daemon) panels() []*protocol.Panel {
 	}
 	slices.Sort(names[1:])
 	cat := d.blockCatalog()
+	agents := d.agentBlocksFor(ctx)
 	seen := map[string]bool{}
 	var out []*protocol.Panel
 	add := func(p *protocol.Panel) {
@@ -57,22 +61,28 @@ func (d *Daemon) panels() []*protocol.Panel {
 				continue
 			}
 			root.Walk(nil, func(path []*layoutdoc.Node) bool {
-				if n := path[len(path)-1]; n.Kind == layoutdoc.KindBlock && n.Block != "" {
-					add(d.panelOf(n.Block, cat))
+				n := path[len(path)-1]
+				if n.Kind == layoutdoc.KindBlock && n.Block != "" && !d.hidesAgentBlock(ctx, agentBlockSession(n.Block)) {
+					add(d.panelOf(n.Block, cat, agents))
 				}
 				return true
 			})
 		}
 	}
-	for _, b := range d.agentUI.List() {
-		add(&protocol.Panel{Block: b.GetName(), Title: protocol.Printable(b.GetTitle()), Kind: protocol.PanelAgent})
+	for _, b := range agents {
+		add(agentPanel(b))
 	}
 	return out
 }
 
+// agentPanel is an agent's block as a panel.
+func agentPanel(b *protocol.AgentBlock) *protocol.Panel {
+	return &protocol.Panel{Block: b.GetName(), Title: protocol.Printable(b.GetTitle()), Kind: protocol.PanelAgent}
+}
+
 // panelOf is the block of the name as a panel: its title as this node
-// knows it.
-func (d *Daemon) panelOf(name string, cat layoutdoc.Catalog) *protocol.Panel {
+// knows it, an agent's among the agents' blocks the asker may see.
+func (d *Daemon) panelOf(name string, cat layoutdoc.Catalog, agents []*protocol.AgentBlock) *protocol.Panel {
 	switch {
 	case strings.HasPrefix(name, "plugin:"):
 		if d.plugins != nil {
@@ -84,10 +94,8 @@ func (d *Daemon) panelOf(name string, cat layoutdoc.Catalog) *protocol.Panel {
 		}
 		return &protocol.Panel{Block: name, Kind: protocol.PanelMissing}
 	case strings.HasPrefix(name, "agent:"):
-		for _, b := range d.agentUI.List() {
-			if b.GetName() == name {
-				return &protocol.Panel{Block: name, Title: protocol.Printable(b.GetTitle()), Kind: protocol.PanelAgent}
-			}
+		if i := slices.IndexFunc(agents, func(b *protocol.AgentBlock) bool { return b.GetName() == name }); i >= 0 {
+			return agentPanel(agents[i])
 		}
 		return &protocol.Panel{Block: name, Kind: protocol.PanelMissing}
 	}

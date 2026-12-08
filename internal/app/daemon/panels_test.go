@@ -4,12 +4,17 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/internal/wire/uiblock/agentstore"
 )
 
 // panelsText is panels as name=title:kind, joined by spaces.
@@ -84,6 +89,92 @@ func TestANodeLetInListsTheComputersPanels(t *testing.T) {
 	own, err := p.c.Panels(ctx, "")
 	if err != nil || strings.Contains(panelsText(own), "plugin:") {
 		t.Fatalf("the phone's own panels: %v %v", own, err)
+	}
+}
+
+// A node let in names no block of a direct-SSH session's, by either
+// listing: list_panels keeps from it what list_agent_blocks does, the
+// blocks it may neither watch nor tap, whether an agent shows one or a
+// document places it, and lists the other agents' blocks as before. A
+// front-end on the node's own socket lists them all.
+func TestPeerListingsHideDirectSSHAgentBlocks(t *testing.T) {
+	d := New(config.Default(), slog.New(slog.DiscardHandler))
+	d.dir = t.TempDir()
+	d.workspace.load(d.dir, d.config().NodeID)
+	show := func(sessionID, node, id, title string) string {
+		t.Helper()
+		s, err := session.StartHeadless(session.Spec{ID: sessionID, NodeID: node, Agent: "claude", Project: t.TempDir()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = s.Close() })
+		d.sessions.add(s)
+		if _, err := d.agentUI.Show(sessionID, "claude", id, title, []byte(`{"kind":"text","text":"x"}`)); err != nil {
+			t.Fatal(err)
+		}
+		return agentstore.Name(sessionID, id)
+	}
+	sshBlock := show("sshsess", "ssh:bastion", "deploy", "Bastion deploy")
+	localBlock := show("localsess", d.config().NodeID, "board", "Local board")
+
+	// A document places the direct-SSH session's block ahead of a missing
+	// plugin's, so its panel comes from the document, not the agents' list.
+	doc := layoutdoc.Default()
+	details := doc.Root.Children[len(doc.Root.Children)-1]
+	details.Children = append(details.Children,
+		&layoutdoc.Node{Kind: layoutdoc.KindBlock, ID: "a1", Block: sshBlock},
+		&layoutdoc.Node{Kind: layoutdoc.KindBlock, ID: "p1", Block: "plugin:gone/ui"})
+	body, err := json.Marshal(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.editWorkspace(&protocol.WorkspaceState{WindowLayouts: map[string]*protocol.LayoutEntry{"default": {Doc: body}}}, nil, true); err != nil {
+		t.Fatal(err)
+	}
+
+	panels := func(reply *protocol.Envelope) string {
+		t.Helper()
+		if reply.Type() != protocol.TypePanels {
+			t.Fatalf("list_panels got %s: %v", reply.Type(), reply.GetError())
+		}
+		return panelsText(reply.GetPanels())
+	}
+	agentBlocks := func(reply *protocol.Envelope) []string {
+		t.Helper()
+		if reply.Type() != protocol.TypeAgentBlocks {
+			t.Fatalf("list_agent_blocks got %s: %v", reply.Type(), reply.GetError())
+		}
+		var names []string
+		for _, b := range reply.GetAgentBlocks().GetBlocks() {
+			names = append(names, b.GetName())
+		}
+		return names
+	}
+
+	sshPanel := sshBlock + "=Bastion deploy:agent"
+	localPanel := localBlock + "=Local board:agent"
+
+	peer := panels(peerRPC(t, d, protocol.TypeListPanels, &protocol.ListPanels{}))
+	if strings.Contains(peer, "sshsess") || strings.Contains(peer, "Bastion") {
+		t.Errorf("a peer's list_panels names the direct-SSH session's block: %s", peer)
+	}
+	if !strings.Contains(peer, localPanel) || !strings.Contains(peer, "plugin:gone/ui=:missing") {
+		t.Errorf("a peer's list_panels lacks what it may see: %s", peer)
+	}
+
+	local := panels(localRPC(t, d, protocol.TypeListPanels, &protocol.ListPanels{}))
+	if !strings.Contains(local, sshPanel) || !strings.Contains(local, localPanel) {
+		t.Errorf("the node's own list_panels lacks an agent's block: %s", local)
+	}
+	if strings.Index(local, sshPanel) > strings.Index(local, "plugin:gone/ui") {
+		t.Errorf("the placed direct-SSH block was not listed from the document: %s", local)
+	}
+
+	if got := agentBlocks(peerRPC(t, d, protocol.TypeListAgentBlocks, &protocol.ListAgentBlocks{})); !slices.Equal(got, []string{localBlock}) {
+		t.Errorf("a peer's list_agent_blocks = %v, want [%s]", got, localBlock)
+	}
+	if got := agentBlocks(localRPC(t, d, protocol.TypeListAgentBlocks, &protocol.ListAgentBlocks{})); !slices.Equal(got, []string{sshBlock, localBlock}) {
+		t.Errorf("the node's own list_agent_blocks = %v, want [%s %s]", got, sshBlock, localBlock)
 	}
 }
 

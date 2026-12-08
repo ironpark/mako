@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -293,19 +295,41 @@ func (o *onceSet) stopAndWait() {
 }
 
 // handleListAgentBlocks lists the blocks the agents of the node the
-// request names show, this one's by default.
-func (d *Daemon) handleListAgentBlocks(ctx context.Context, stream *transport.Stream, env *protocol.Envelope, fromPeer bool) error {
+// request names show, this one's by default, as far as the asker may see
+// them (agentBlocksFor).
+func (d *Daemon) handleListAgentBlocks(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serve(d, ctx, stream, env, protocol.TypeAgentBlocks, func(*protocol.ListAgentBlocks) (*protocol.AgentBlocks, error) {
-		blocks := d.agentUI.List()
-		if fromPeer || isFromPeer(ctx) {
-			filtered := make([]*protocol.AgentBlock, 0, len(blocks))
-			for _, b := range blocks {
-				if !d.isLocalSSHSession(b.GetSessionId()) {
-					filtered = append(filtered, b)
-				}
-			}
-			blocks = filtered
-		}
-		return &protocol.AgentBlocks{Blocks: blocks}, nil
+		return &protocol.AgentBlocks{Blocks: d.agentBlocksFor(ctx)}, nil
 	})
+}
+
+// hidesAgentBlock reports whether the asker of ctx is kept from the blocks
+// of the agent session: a mesh peer (isFromPeer, which serveStream marks
+// on every stream from one) may not list, watch or tap the blocks of a
+// direct-SSH session, which stay this node's own (rpc.go). Every path that
+// names an agent block to an asker, or lets one follow or act on it, asks
+// this, so that no path shows a peer more than another.
+func (d *Daemon) hidesAgentBlock(ctx context.Context, session string) bool {
+	return isFromPeer(ctx) && d.isLocalSSHSession(session)
+}
+
+// agentBlocksFor is the agents' blocks, in the order shown, that the asker
+// of ctx may see.
+func (d *Daemon) agentBlocksFor(ctx context.Context) []*protocol.AgentBlock {
+	return slices.DeleteFunc(d.agentUI.List(), func(b *protocol.AgentBlock) bool {
+		return d.hidesAgentBlock(ctx, b.GetSessionId())
+	})
+}
+
+// agentBlockSession is the session an agent block's name,
+// agent:<session>/<id>, embeds; "" for a name of no agent's. Unlike
+// agentstore's own parse it does not check the name's form, so a request
+// naming a malformed block of a hidden session is refused all the same.
+func agentBlockSession(name string) string {
+	rest, ok := strings.CutPrefix(strings.TrimSpace(name), "agent:")
+	if !ok {
+		return ""
+	}
+	session, _, _ := strings.Cut(rest, "/")
+	return session
 }
