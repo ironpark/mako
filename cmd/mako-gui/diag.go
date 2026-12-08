@@ -44,9 +44,10 @@ const (
 	incidentGap    = time.Hour        // between one incident's profiles and the next's
 	incidentCPU    = 10 * time.Second // the CPU profile an incident takes
 	statsLogMax    = 4 << 20
-	gcShareTrouble = .3 // of the CPU used, the collector's, over a minute
-	gcRateTrouble  = 5  // collections a second, over a minute
-	coresTrouble   = 3  // cores kept busy, over a minute
+	gcShareTrouble = .3              // of the CPU used, the collector's, over a minute
+	gcRateTrouble  = 5               // collections a second, over a minute
+	coresTrouble   = 3               // cores kept busy, over a minute
+	gpuReclaimGap  = 2 * time.Second // submission-free silence needed for Metal driver memory reclaim
 )
 
 // diagSamples are the runtime's numbers stats.log keeps, in its order.
@@ -84,16 +85,19 @@ func diagnoseDir(ctx context.Context, dir string, every, burstEvery time.Duratio
 		return
 	}
 	defer log.Close()
+	idleSampler := inspect.NewIdleSampler()
+	defer idleSampler.Close()
 	fmt.Fprintf(log, "# mako-gui %s, pid %d, started %s\n", revision(), os.Getpid(), time.Now().Format(time.RFC3339))
 	fmt.Fprintln(log, "# time live_mb goal_mb go_mb limit_mb goroutines gcs_per_s gc_cpu_share cpu_cores"+
 		" footprint_mb gpu_images_mb gpu_queue_mb fps frame_ms_per_s flushes_per_s commands_per_s vertices_per_s"+
-		" fps_for_animation fps_for_now fps_for_callback fps_for_posted fps_for_input partial_fps skipped_fps contained_fps")
+		" fps_for_animation fps_for_now fps_for_callback fps_for_posted fps_for_input partial_fps skipped_fps contained_fps longest_idle_s")
 	samples := make([]metrics.Sample, len(diagSamples))
 	for i, name := range diagSamples {
 		samples[i].Name = name
 	}
 	var last diagReading
 	var lastHeap, lastIncident time.Time
+	var minutesTotal, minutesIdle2s int
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	wg.Go(func() { watchBursts(ctx, dir, burstEvery) })
@@ -106,12 +110,19 @@ func diagnoseDir(ctx context.Context, dir string, every, burstEvery time.Duratio
 		case now := <-ticker.C:
 			metrics.Read(samples)
 			r := readDiag(samples, now)
+			idle := idleSampler.Sample()
 			if !last.at.IsZero() {
 				d := r.since(last)
-				fmt.Fprintf(log, "%s %.1f %.1f %.1f %.1f %d %.2f %.2f %.2f %.1f %.1f %.1f %.1f %.1f %.1f %.0f %.0f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f\n", now.Format(time.RFC3339),
+				minutesTotal++
+				if idle.LongestGap >= gpuReclaimGap {
+					minutesIdle2s++
+				}
+				fmt.Fprintf(log, "%s %.1f %.1f %.1f %.1f %d %.2f %.2f %.2f %.1f %.1f %.1f %.1f %.1f %.1f %.0f %.0f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f %.1f\n", now.Format(time.RFC3339),
 					mb(r.live), mb(r.goal), mb(r.total), mb(r.limit), r.goroutines, d.gcRate, d.gcShare, d.cores,
 					mb(r.footprint), mb(r.gpuImages), mb(r.gpuQueue), d.fps, d.frameMS, d.flushes, d.commands, d.vertices,
-					d.fpsFor[0], d.fpsFor[1], d.fpsFor[2], d.fpsFor[3], d.fpsFor[4], d.partialFPS, d.skippedFPS, d.containedFPS)
+					d.fpsFor[0], d.fpsFor[1], d.fpsFor[2], d.fpsFor[3], d.fpsFor[4], d.partialFPS, d.skippedFPS, d.containedFPS, idle.LongestGap.Seconds())
+				fmt.Fprintf(log, "# idle: longest %.1fs, now %.1fs, %d/%d min (%.0f%%) >=2s\n",
+					idle.LongestGap.Seconds(), idle.Idle.Seconds(), minutesIdle2s, minutesTotal, 100*float64(minutesIdle2s)/float64(minutesTotal))
 				if d.fps >= 1 {
 					fmt.Fprintln(log, "# moving:", motionLine(inspect.ReadMotionReport()))
 				}

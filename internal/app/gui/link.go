@@ -407,15 +407,55 @@ func (m *model) setLink(embedAddr string) {
 	m.attachVisible()
 }
 
+// tailDaemonLog reads the local daemon's log tail off the UI goroutine while
+// Settings ▸ Daemon is showing the log view, posting to the UI only when the
+// tailed lines actually change (or need clearing for a non-default socket).
+func (m *model) tailDaemonLog() {
+	if m.daemonLogViewers.Load() <= 0 {
+		return
+	}
+	post := m.post
+	if post == nil {
+		return
+	}
+	m.lastTailedLogMu.Lock()
+	defer m.lastTailedLogMu.Unlock()
+	if m.daemonLogViewers.Load() <= 0 {
+		return
+	}
+	if !isDefaultDaemonSocket(m.externalAddr()) {
+		if len(m.lastTailedLog) == 0 && len(ggui.Peek(m.DaemonLog)) == 0 {
+			return
+		}
+		m.lastTailedLog = nil
+		post(func() { m.DaemonLog.Set(nil) })
+		return
+	}
+	var logs []string
+	if logPath, err := daemonctl.LogPath(""); err == nil {
+		logs, _ = daemonctl.TailLog(logPath, 400)
+	}
+	if slices.Equal(m.lastTailedLog, logs) {
+		return
+	}
+	m.lastTailedLog = logs
+	post(func() { m.DaemonLog.Set(logs) })
+}
+
+// tailDaemonLogAsync triggers an immediate off-thread log tail when a Settings
+// log view mounts.
+func (m *model) tailDaemonLogAsync() {
+	if m.post == nil || m.daemonLogViewers.Load() <= 0 {
+		return
+	}
+	go m.tailDaemonLog()
+}
+
 // poll fetches the mesh view on a worker and publishes it on the UI thread.
 func (m *model) poll(ctx context.Context) {
-	var logs []string
-	if isDefaultDaemonSocket(m.externalAddr()) {
-		if logPath, err := daemonctl.LogPath(""); err == nil {
-			logs, _ = daemonctl.TailLog(logPath, 400)
-		}
+	if m.daemonLogViewers.Load() > 0 {
+		m.tailDaemonLog()
 	}
-	m.post(func() { m.DaemonLog.Set(logs) })
 	if !m.link.isLinked() {
 		return // still deciding, or starting, which daemon to talk to
 	}

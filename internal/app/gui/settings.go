@@ -626,16 +626,6 @@ func daemonSettings(m *model) ggui.Widget {
 		),
 	)
 
-	hasLogs := ggui.Map(m.DaemonLog, func(lines []string) bool { return len(lines) > 0 })
-	logLines := keyedDaemonLog(m.DaemonLog)
-	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5, Color: skin.Muted}
-	logs := ggui.If(hasLogs, func() ggui.Widget {
-		return widget.LinesKeyed(logLines, func(l daemonLogLine) int { return l.seq }, func(l daemonLogLine) []widget.TextSpan {
-			return []widget.TextSpan{widget.Span(l.text)}
-		}).Style(mono).Wrap(true)
-	}).Else(func() ggui.Widget {
-		return muted(widget.Text(T("Nothing logged yet.")).Size(12))
-	})
 	showLog := ggui.Map(m.DaemonState, func(s daemonState) bool { return canControlExternal(s) })
 	logPath, _ := daemonctl.LogPath("")
 
@@ -656,6 +646,22 @@ func daemonSettings(m *model) ggui.Widget {
 		discovery,
 		saveBar(m),
 		ggui.If(showLog, func() ggui.Widget {
+			ggui.Effect(func() ggui.Cleanup {
+				if m.daemonLogViewers.Add(1) == 1 {
+					m.tailDaemonLogAsync()
+				}
+				return func() { m.daemonLogViewers.Add(-1) }
+			})
+			hasLogs := ggui.Map(m.DaemonLog, func(lines []string) bool { return len(lines) > 0 })
+			logLines := keyedDaemonLog(m.DaemonLog)
+			mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5, Color: skin.Muted}
+			logs := ggui.If(hasLogs, func() ggui.Widget {
+				return widget.LinesKeyed(logLines, func(l daemonLogLine) int { return l.seq }, func(l daemonLogLine) []widget.TextSpan {
+					return []widget.TextSpan{widget.Span(l.text)}
+				}).Style(mono).Wrap(true)
+			}).Else(func() ggui.Widget {
+				return muted(widget.Text(T("Nothing logged yet.")).Size(12))
+			})
 			rows := []ggui.Widget{
 				widget.Box(widget.Scroll(widget.Padding(logs, 12, 4, 12, 14)).FollowEnd().Bar(skin.Surface3).Gutter()).
 					Height(320).Fill(skin.Surface1).Border(1, skin.Border).Radius(10),

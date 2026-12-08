@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -159,10 +160,13 @@ type model struct {
 	Search      *ggui.StateValue[searchView]
 	searchFocus ggui.FocusRef
 
-	DaemonState   *ggui.StateValue[daemonState]
-	DaemonLog     *ggui.StateValue[[]string]
-	daemonGen     int  // UI goroutine only; see startAutoDaemon
-	daemonProbing bool // a probe of the daemon is under way; see recoverLocalDaemon
+	DaemonState      *ggui.StateValue[daemonState]
+	DaemonLog        *ggui.StateValue[[]string]
+	daemonLogViewers atomic.Int32 // active Settings ▸ Daemon log views; atomic across UI and poll goroutines
+	lastTailedLogMu  sync.Mutex   // serializes background tailing and guards lastTailedLog
+	lastTailedLog    []string
+	daemonGen        int  // UI goroutine only; see startAutoDaemon
+	daemonProbing    bool // a probe of the daemon is under way; see recoverLocalDaemon
 
 	Conn  *ggui.StateValue[connState]
 	Nodes *ggui.StateValue[[]*protocol.Node]
@@ -318,20 +322,22 @@ type model struct {
 	// ShownDoc is WinDoc as the window draws it, with the sidebars swapped
 	// when the SwapSidebars setting is on. Layout edits always operate on
 	// WinDoc so saved documents keep their canonical order.
-	ShownDoc         ggui.Readable[*layoutdoc.Doc]
-	blocks           *blockRegistry
-	winStates        map[string]*nodeState
-	winDocBody       string
-	winDocBad        string
-	LayoutStage      *ggui.StateValue[*protocol.LayoutStage]
-	ProjectAgents    *ggui.StateValue[projectAgentsView]
-	projectAgentsGen uint64
-	Forge            forgeState                          // the GitHub tab, and the watch on the branch
-	Tunnels          *tunnelState                        // ports of other nodes forwarded here
-	Pick             *folderPick                         // the New session dialog's folder picker
-	Proj             *projectAsk                         // the project dialogs; see projectmenu.go
-	projectsSent     map[string][]*protocol.ProjectScope // by node, the projects its daemon was last told; UI goroutine only
-	Shell            *shellView                          // a background command shown in full; see tasks.go
+	ShownDoc              ggui.Readable[*layoutdoc.Doc]
+	blocks                *blockRegistry
+	winStates             map[string]*nodeState
+	winDocBody            string
+	winDocBad             string
+	LayoutStage           *ggui.StateValue[*protocol.LayoutStage]
+	ProjectAgents         *ggui.StateValue[projectAgentsView]
+	projectAgentsGen      uint64
+	projectAgentsBusy     bool                                // UI goroutine only: RPC in flight for projectAgentsBusyRoot
+	projectAgentsBusyRoot fileRoot                            // UI goroutine only
+	Forge                 forgeState                          // the GitHub tab, and the watch on the branch
+	Tunnels               *tunnelState                        // ports of other nodes forwarded here
+	Pick                  *folderPick                         // the New session dialog's folder picker
+	Proj                  *projectAsk                         // the project dialogs; see projectmenu.go
+	projectsSent          map[string][]*protocol.ProjectScope // by node, the projects its daemon was last told; UI goroutine only
+	Shell                 *shellView                          // a background command shown in full; see tasks.go
 	// launches are the new sessions' tabs' states, by tab; launchSeq
 	// numbers the next, and lastAgent is the agent the last one started.
 	// UI goroutine only.
@@ -460,7 +466,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		providers:            newProvidersState(),
 		policies:             newPoliciesState(),
 		store:                newStoreState(),
-		AgentBlocks:          ggui.State([]*protocol.AgentBlock(nil)),
+		AgentBlocks:          ggui.State([]*protocol.AgentBlock(nil)).WithEqual(protocol.Equal),
 		files:                newFilesState(),
 		ws:                   newWsState(),
 		prefsWriter:          &fileWriter{what: "settings"},
