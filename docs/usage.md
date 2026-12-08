@@ -222,13 +222,14 @@ sessions also support the **Program Status Protocol (OSC 7501)**, allowing tools
 
 - **Claude Code.** None beyond Claude's own; its approvals and status line
   need a launch that brings no `--settings` of its own.
-- **Codex.** When the CLI has a managed `app-server` (`app-server
-  --listen` and `--remote`), mako runs each session through it, and it
-  reports running tools and when Codex waits on you. Otherwise Codex runs
-  in its terminal alone: its log keeps a tool only once it has finished,
-  so a running tool does not show in Chat, and a version without the
-  hooks feature is followed through its log and screen, where only a
-  dialog on screen shows it waiting.
+- **Codex.** When mako starts a managed `app-server` for the session
+  (the CLI needs `app-server --listen` and `--remote`; some launches skip
+  it, such as one passing its own `--remote`, `--fork`, `--last` or
+  `--worktree`, or the bare `codex resume` picker), the session reports running tools and when Codex waits on you.
+  Otherwise Codex runs in its terminal alone: its log keeps a tool only
+  once it has finished, so a running tool does not show in Chat, and a
+  version without the hooks feature is followed through its log and
+  screen, where its terminal screen or title can signal that it waits.
 - **Antigravity (`agy`).** agy takes hooks from no command line, so mako
   keeps an entry named `mako-…` in `~/.gemini/config/hooks.json`. It runs
   in every agy, does nothing outside mako's sessions, and stays if mako is
