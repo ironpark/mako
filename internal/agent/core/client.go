@@ -275,13 +275,18 @@ func DialAddr(ctx context.Context, addr, token, sessionID, runID string) (*Clien
 	return c, nil
 }
 
+// readLoop delivers frames until the core closes its side of the socket.
+// Once Detach starts, events are no longer delivered but frames keep being
+// read and discarded: done must mean the core has drained this client's
+// frames and hung up, not merely that nobody is consuming Events any more.
 func (c *Client) readLoop() {
 	defer close(c.done)
 	defer close(c.events)
+	detaching := false
 	for {
 		f, err := corewire.ReadFrame(c.conn)
 		if err != nil {
-			if !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) &&
+			if !detaching && !errors.Is(err, io.EOF) && !errors.Is(err, net.ErrClosed) &&
 				!errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, syscall.ECONNRESET) &&
 				!errors.Is(err, syscall.EPIPE) {
 				select {
@@ -345,10 +350,13 @@ func (c *Client) readLoop() {
 		default:
 			ev.Data = f.Payload
 		}
+		if detaching {
+			continue
+		}
 		select {
 		case c.events <- ev:
 		case <-c.closing:
-			return
+			detaching = true
 		}
 	}
 }
