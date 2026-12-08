@@ -7,6 +7,7 @@ import (
 	goruntime "runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"github.com/ironpark/ggui"
@@ -68,10 +69,23 @@ var editorKinds = []editorKind{
 	{Name: "Cursor", Programs: []string{"cursor"}, Paths: vsCodeApp("Cursor", "cursor", "cursor"), At: atColon("-g")},
 	{Name: "Windsurf", Programs: []string{"windsurf"}, Paths: vsCodeApp("Windsurf", "windsurf", "Windsurf"), At: atColon("-g")},
 	{Name: "Zed", Programs: []string{"zed", "zeditor"}, Paths: map[string][]string{
-		"darwin": {"/Applications/Zed.app/Contents/MacOS/cli", "~/Applications/Zed.app/Contents/MacOS/cli"},
+		"darwin": {
+			"/Applications/Zed.app/Contents/MacOS/cli",
+			"~/Applications/Zed.app/Contents/MacOS/cli",
+			"/Applications/Zed Preview.app/Contents/MacOS/cli",
+			"~/Applications/Zed Preview.app/Contents/MacOS/cli",
+		},
+		"linux": {
+			"~/.local/bin/zed",
+			"/usr/local/bin/zed",
+			"/var/lib/flatpak/exports/bin/dev.zed.Zed",
+			"~/.local/share/flatpak/exports/bin/dev.zed.Zed",
+		},
+		"windows": {`$LOCALAPPDATA\Programs\Zed\bin\zed.exe`},
 	}, At: atColon()},
 	{Name: "Sublime Text", Programs: []string{"subl"}, Paths: map[string][]string{
-		"darwin": {"/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"},
+		"darwin":  {"/Applications/Sublime Text.app/Contents/SharedSupport/bin/subl"},
+		"windows": {`$ProgramFiles\Sublime Text\subl.exe`},
 	}, At: atColon()},
 	{Name: "GoLand", Programs: []string{"goland"}, At: jetBrains, Toolbox: true},
 	{Name: "IntelliJ IDEA", Programs: []string{"idea"}, At: jetBrains, Toolbox: true},
@@ -93,7 +107,29 @@ type editor struct {
 }
 
 // found is the editors this machine has, once they have been looked for.
-var found atomic.Pointer[[]editor]
+var (
+	found           atomic.Pointer[[]editor]
+	editorsOverride atomic.Pointer[[]editor]
+
+	openEditorMu   sync.RWMutex
+	openEditorHook func(editor, string, int) error
+)
+
+// setEditorsOverride replaces the discovered editor list for tests (nil
+// restores discovery) and returns the previous override.
+func setEditorsOverride(list *[]editor) *[]editor {
+	return editorsOverride.Swap(list)
+}
+
+// setOpenEditorHook replaces editor.open for tests so they never spawn real
+// desktop editor processes. Pass nil to restore the real implementation.
+func setOpenEditorHook(fn func(editor, string, int) error) func(editor, string, int) error {
+	openEditorMu.Lock()
+	prev := openEditorHook
+	openEditorHook = fn
+	openEditorMu.Unlock()
+	return prev
+}
 
 // findEditors looks for the editors this machine has, off the UI
 // goroutine: a menu built before they are found offers none.
@@ -110,10 +146,37 @@ func findEditors() {
 
 // editors are the editors this machine has, as far as they are found.
 func editors() []editor {
+	if e := editorsOverride.Load(); e != nil {
+		return *e
+	}
 	if e := found.Load(); e != nil {
 		return *e
 	}
 	return nil
+}
+
+// expandEditorPath resolves a leading ~/ against home and expands $NAME
+// environment variables, reporting false when home or a referenced variable is
+// unset so we never probe a half-expanded path.
+func expandEditorPath(p, home string) (string, bool) {
+	if rest, ok := strings.CutPrefix(p, "~/"); ok {
+		if home == "" {
+			return "", false
+		}
+		p = filepath.Join(home, rest)
+	}
+	missing := false
+	expanded := os.Expand(p, func(name string) string {
+		v := os.Getenv(name)
+		if v == "" {
+			missing = true
+		}
+		return v
+	})
+	if missing || expanded == "" {
+		return "", false
+	}
+	return expanded, true
 }
 
 // findEditor is where an editor's command is, "" when it is not here.
@@ -128,10 +191,11 @@ func findEditor(k editorKind, home string) string {
 		}
 	}
 	for _, p := range k.Paths[goruntime.GOOS] {
-		if rest, ok := strings.CutPrefix(p, "~/"); ok {
-			p = filepath.Join(home, rest)
+		expanded, ok := expandEditorPath(p, home)
+		if !ok {
+			continue
 		}
-		if p, err := agent.Find(os.ExpandEnv(p)); err == nil { // a path: there, and runnable
+		if p, err := agent.Find(expanded); err == nil { // a path: there, and runnable
 			return p
 		}
 	}
@@ -141,6 +205,12 @@ func findEditor(k editorKind, home string) string {
 // open opens path, at line when it is more than 0, in the editor. It
 // returns once the editor has the request.
 func (e editor) open(path string, line int) error {
+	openEditorMu.RLock()
+	hook := openEditorHook
+	openEditorMu.RUnlock()
+	if hook != nil {
+		return hook(e, path, line)
+	}
 	cmd := exec.Command(e.path, e.At(path, line)...)
 	if err := safeexec.Start(cmd); err != nil {
 		return err

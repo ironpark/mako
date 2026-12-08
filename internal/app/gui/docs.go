@@ -91,6 +91,7 @@ type document struct {
 	crlf   bool // its lines end in CR LF, as read
 	// preview shows a Markdown file rendered rather than its source.
 	preview *ggui.StateValue[bool]
+	mdFind  *mdview.Finder
 	images  map[string]*ggui.StateValue[mdview.Image] // what its preview shows, by path
 	folds   map[int]*ggui.StateValue[bool]            // whether its preview's details are open, in order
 	line    int                                       // the line to put the caret on once read, 0 for none
@@ -420,13 +421,17 @@ func docTab(m *model, id string, d docInfo, selected, focused bool) ggui.Widget 
 	}).Icon(icon(fileIconName(name)).Size(14).Color(fg)).
 		Status(nil).Selected(selected).Current(focused).Preview(d.Preview).Dirty(d.Dirty).
 		OnClose(func() { m.closeTabButton(id) }).CloseName(Tf("Close %s", name))
-	return t
+	return docTabMenu(m, t, "", id, func() { m.closeTabButton(id) })
 }
 
 // docView is a file's tab content: a line about the file and the caret,
 // a banner while it reads, or when it cannot be edited or saved, and the
 // editor, or for Markdown the page it renders.
 func docView(m *model, id string, focus bool) ggui.Widget {
+	return docViewIn(m, "", id, focus)
+}
+
+func docViewIn(m *model, owner, id string, focus bool) ggui.Widget {
 	doc := m.docs[id]
 	info := ggui.Derived(func() docInfo { return m.Docs.Get()[id] })
 	state := ggui.Derived(func() string {
@@ -456,7 +461,7 @@ func docView(m *model, id string, focus bool) ggui.Widget {
 			return ggui.View(doc.text, func(text string) ggui.Widget { return markdownView(m, id, text) })
 		}
 		e := m.docEditor(id)
-		e.ReadOnly(d.ReadOnly()).AutoFocus(focus)
+		e.ReadOnly(d.ReadOnly()).AutoFocus(focus && !m.findActiveFor(owner, id))
 		return e
 	})
 	banner := ggui.Reactive(func() ggui.Widget {
@@ -486,7 +491,8 @@ func docView(m *model, id string, focus bool) ggui.Widget {
 			}
 		})
 	})
-	return widget.Column(docStatus(m, id, info, state), hline(), banner, widget.Expanded(body)).Stretch()
+	return widget.Column(docStatus(m, id, info, state), hline(), banner,
+		widget.Expanded(widget.Stack(body, docFindBar(m, owner, id, state)).Expand())).Stretch()
 }
 
 // docEditor is a file's editor, made the first time it shows and kept.
@@ -636,7 +642,21 @@ const statusHeight = 30
 // togglePreview flips a Markdown file between its source and its page.
 func (m *model) togglePreview(id string) {
 	if doc := m.docs[id]; doc != nil && isMarkdown(ggui.Peek(m.Docs)[id].Name()) {
+		owner := ggui.Peek(m.FindOwner)
+		keepFind := m.findActiveFor(owner, id)
+		if keepFind {
+			if ggui.Peek(doc.preview) {
+				if doc.mdFind != nil {
+					doc.mdFind.EndFind()
+				}
+			} else if doc.editor != nil {
+				doc.editor.EndFind()
+			}
+		}
 		ggui.Toggle(doc.preview)
+		if keepFind {
+			m.findFocusFor(owner).Focus()
+		}
 	}
 }
 
@@ -670,22 +690,11 @@ func docHeader(m *model, id string, d docInfo) ggui.Widget {
 	case d.Dirty:
 		state = T("Edited")
 	}
-	items := []ggui.Widget{ui.MenuItem(T("Save"), func() { m.saveDoc(id, false) }).Shortcut("cmd+s")}
-	if doc := m.docs[id]; doc != nil && isMarkdown(d.Name()) {
-		items = append(items, ui.MenuItem(T(previewLabel(doc)), func() { m.togglePreview(id) }).Shortcut("cmd+shift+v"))
-	}
-	items = append(items,
-		ui.MenuItem(T("Reload from disk"), func() { m.readDoc(id) }),
-		ui.MenuItem(T("Copy path"), func() { ggui.CurrentClipboard().Write(d.Path) }),
-		ui.MenuItem(T("Insert path in the message"), func() { m.insertPath("", d.Path) }),
-	)
-	items = append(items, m.editorItems(d.Node, d.Path, func() int { return m.docLine(id) }, nil)...)
-	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("Close file"), func() { m.askCloseDoc(id) }))
 	return widget.Row(
 		widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap(),
 		widget.Expanded(widget.Align(whereCrumb(host, path)).Left().ShrinkHeight()),
 		muted(widget.Text(state).Size(12.5).NoWrap()),
-		iconMenu(ui.MenuWith(icon("ellipsis"), items...).Name(T("File actions")), 6),
+		iconMenu(ui.MenuWith(icon("ellipsis"), docHeaderMenuItems(m, id, d)...).Name(T("File actions")), 6),
 	).Gap(10)
 }
 

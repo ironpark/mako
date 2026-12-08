@@ -55,7 +55,7 @@ func (h pageHost) resolveFileLink(dest string) (string, int, bool) {
 		return "", 0, false
 	}
 	fileURL := isFileURL(dest)
-	if !fileURL && (strings.Contains(dest, "://") || strings.HasPrefix(dest, "mailto:")) {
+	if !fileURL && (strings.Contains(dest, "://") || strings.HasPrefix(strings.ToLower(dest), "mailto:")) {
 		return "", 0, false
 	}
 	var p string
@@ -114,6 +114,13 @@ func trimTrailingDirSep(p string) string {
 	return p
 }
 
+func destHasTrailingDirSep(dest string) bool {
+	if i := strings.IndexAny(dest, "?#"); i >= 0 {
+		dest = dest[:i]
+	}
+	return strings.HasSuffix(dest, "/") || strings.HasSuffix(dest, `\`)
+}
+
 // openRemoteTarget resolves a link target on a remote node before opening it:
 // home-relative paths (~/) are canonicalized on the owning node so saving works,
 // and directories route to the remote file browser instead of a failed editor tab.
@@ -160,10 +167,10 @@ func (h pageHost) openRemoteTarget(p string, line int) {
 // Open follows a link: web addresses in the browser, file links (including
 // file:// URLs and relative paths) in a Mako tab at the referenced line.
 func (h pageHost) Open(dest string) {
-	if dest == "" || strings.HasPrefix(dest, "#") {
+	if dest == "" || strings.HasPrefix(dest, "#") || h.m == nil {
 		return
 	}
-	if !isFileURL(dest) && (strings.Contains(dest, "://") || strings.HasPrefix(dest, "mailto:")) {
+	if !isFileURL(dest) && (strings.Contains(dest, "://") || strings.HasPrefix(strings.ToLower(dest), "mailto:")) {
 		h.m.openWeb(h.doc.Node, dest) // a server a file on another node names, as a README's
 		return
 	}
@@ -189,10 +196,10 @@ func (h pageHost) Open(dest string) {
 // OpenExternal opens a link with the OS default handler (invoked on Cmd+click
 // on macOS / Ctrl+click elsewhere), preserving OS open for file links.
 func (h pageHost) OpenExternal(dest string) {
-	if dest == "" || strings.HasPrefix(dest, "#") {
+	if dest == "" || strings.HasPrefix(dest, "#") || h.m == nil {
 		return
 	}
-	if !isFileURL(dest) && (strings.Contains(dest, "://") || strings.HasPrefix(dest, "mailto:")) {
+	if !isFileURL(dest) && (strings.Contains(dest, "://") || strings.HasPrefix(strings.ToLower(dest), "mailto:")) {
 		h.m.openWeb(h.doc.Node, dest)
 		return
 	}
@@ -207,6 +214,77 @@ func (h pageHost) OpenExternal(dest string) {
 	// Remote files cannot be opened by the local OS handler; resolve on the
 	// owning node and open in a tab or remote file browser instead.
 	h.openRemoteTarget(p, line)
+}
+
+// LinkMenu implements mdview.LinkMenuHost, returning context-menu entries for
+// web, mailto, and resolved file/directory links. Anchor-only and unresolvable
+// links return nil to suppress the menu.
+func (h pageHost) LinkMenu(dest string) []ggui.Widget {
+	if dest == "" || strings.HasPrefix(dest, "#") {
+		return nil
+	}
+	lower := strings.ToLower(dest)
+	if !isFileURL(dest) && (strings.Contains(dest, "://") || strings.HasPrefix(lower, "mailto:")) {
+		if strings.HasPrefix(lower, "mailto:") {
+			items := []ggui.Widget{
+				ui.MenuItem(T("Open link"), func() { h.Open(dest) }),
+			}
+			email := dest[len("mailto:"):]
+			if i := strings.IndexByte(email, '?'); i >= 0 {
+				email = email[:i]
+			}
+			if unescaped, err := url.PathUnescape(email); err == nil {
+				email = unescaped
+			}
+			email = strings.TrimSpace(email)
+			if email != "" {
+				items = append(items, ui.MenuItem(T("Copy email address"), func() { ggui.CurrentClipboard().Write(email) }))
+			}
+			items = append(items, ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }))
+			return items
+		}
+		return []ggui.Widget{
+			ui.MenuItem(T("Open in browser"), func() { h.Open(dest) }),
+			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+		}
+	}
+	if h.m == nil {
+		return nil
+	}
+	p, line, ok := h.resolveFileLink(dest)
+	if !ok {
+		return nil
+	}
+	isDir := strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || destHasTrailingDirSep(dest)
+	clean := trimTrailingDirSep(p)
+	local := h.m.onThisMachine(h.doc.Node)
+	if !isDir && local {
+		if fi, err := os.Stat(clean); err == nil && fi.IsDir() {
+			isDir = true
+		}
+	}
+	var items []ggui.Widget
+	if !isDir {
+		items = append(items, ui.MenuItem(T("Open"), func() { h.Open(dest) }))
+	} else if !local {
+		items = append(items, ui.MenuItem(T("Open folder"), func() { h.Open(dest) }))
+	}
+	if ext := h.m.pathExternalMenuItems(h.doc.Node, clean, isDir, h.doc.Root.Path, func() int { return line }, h.m.toastEditorErr); len(ext) > 0 {
+		if len(items) > 0 {
+			items = append(items, ui.MenuSeparator())
+		}
+		items = append(items, ext...)
+	}
+	if cp := h.m.pathCopyMenuItems(h.doc.Node, clean, h.doc.Root.Path); len(cp) > 0 {
+		if len(items) > 0 {
+			items = append(items, ui.MenuSeparator())
+		}
+		items = append(items, cp...)
+	}
+	if isFileURL(dest) || line > 0 || dest != clean {
+		items = append(items, ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }))
+	}
+	return items
 }
 
 // beside is a relative path from the file's folder, on its node.

@@ -161,7 +161,16 @@ func (m *model) repaintSecondaryWindows() {
 // those that act on the tab it shows. The main window's others act on its
 // own selection, its sidebar or its panels, and a detached window has none
 // of them to act on.
-var windowShortcuts = [...]string{"close_tab", "toggle_chat", "side_question"}
+var windowShortcuts = [...]string{
+	"close_tab",
+	"toggle_chat",
+	"side_question",
+	"find_in_session",
+	"save_file",
+	"toggle_preview",
+	"find_next",
+	"find_prev",
+}
 
 // closeTabOfWindow closes tab id of layout key from the tab bar of a
 // window, sw's or, nil, the main window's or a detached pane's, leaving
@@ -199,7 +208,8 @@ func (m *model) closeTabByShortcut(owner string, sw *spaceWindowState, key, id s
 // tab closes as the window's tab bar closes it, in its own layout. They
 // follow the settings while the window is open, and go with it. Call it as
 // the window builds its root.
-func (m *model) bindWindowShortcuts(w *ggui.Window, owner string, sw *spaceWindowState, tab func() (key, id string)) {
+func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowState, tab func() (key, id string)) {
+	activateSemantics(w)
 	actions := [len(windowShortcuts)]func(key, id string){
 		func(key, id string) { m.closeTabByShortcut(owner, sw, key, id) },
 		func(_, id string) { m.toggleChatOf(id) },
@@ -208,6 +218,15 @@ func (m *model) bindWindowShortcuts(w *ggui.Window, owner string, sw *spaceWindo
 				m.openSideQuestion(id)
 			}
 		},
+		func(_, id string) { m.openFindForTab(owner, id) },
+		func(_, id string) {
+			if isDocTab(id) {
+				m.saveDoc(id, false)
+			}
+		},
+		func(_, id string) { m.togglePreview(id) },
+		func(_, _ string) { m.stepFindIn(owner, 1) },
+		func(_, _ string) { m.stepFindIn(owner, -1) },
 	}
 	var handles []*ggui.ShortcutHandle
 	bind := func(chords [len(windowShortcuts)]string) {
@@ -238,7 +257,10 @@ func (m *model) bindWindowShortcuts(w *ggui.Window, owner string, sw *spaceWindo
 	})
 	bind(ggui.Peek(chords))
 	ggui.Watch(chords, bind)
-	ggui.OnCleanup(func() { bind([len(windowShortcuts)]string{}) })
+	ggui.OnCleanup(func() {
+		bind([len(windowShortcuts)]string{})
+		m.closeFindIn(owner)
+	})
 }
 
 // closeAllSecondaryWindows closes every open detached pane and space window.
@@ -707,8 +729,19 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 				w.Close()
 			}
 		})
+		owner := paneWindowOwner(ref)
 		hEsc := w.Shortcut("escape", func() {
-			if sem := w.Semantics(); sem != nil && escapeCapturedInSemantics(sem) {
+			if sem := w.Semantics(); sem != nil {
+				if escapeCapturedByPopup(sem) {
+					return
+				}
+				if m.closeFindIn(owner) {
+					return
+				}
+				if escapeCapturedInSemantics(sem) {
+					return
+				}
+			} else if m.closeFindIn(owner) {
 				return
 			}
 			if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil && isSessionTab(g.Active) && m.chatOn(g.Active) {
@@ -858,7 +891,7 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 	if pw := m.paneWindows[ref]; pw != nil && pw.toaster != nil {
 		layers = append(layers, pw.toaster)
 	}
-	return widget.Stack(layers...).Expand()
+	return ggui.Provide(windowOwnerKey, paneWindowOwner(ref), widget.Stack(layers...).Expand())
 }
 
 // detachedPanesPlaceholder is shown when every split pane in key is currently
@@ -1023,7 +1056,17 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			if m.closeOpenGraphCtxPopupIn(sw) {
 				return
 			}
-			if sem := w.Semantics(); sem != nil && escapeCapturedInSemantics(sem) {
+			if sem := w.Semantics(); sem != nil {
+				if escapeCapturedByPopup(sem) {
+					return
+				}
+				if m.closeFindIn(spaceID) {
+					return
+				}
+				if escapeCapturedInSemantics(sem) {
+					return
+				}
+			} else if m.closeFindIn(spaceID) {
 				return
 			}
 			if id := m.spaceWindowActiveTab(sw); id != "" && isSessionTab(id) && m.chatOn(id) && m.handleSideQuestionEscape(id) {
@@ -1382,7 +1425,7 @@ func spaceWindowView(m *model, sw *spaceWindowState) ggui.Widget {
 	if sw.toaster != nil {
 		layers = append(layers, sw.toaster)
 	}
-	return widget.Stack(layers...).Expand()
+	return ggui.Provide(windowOwnerKey, sw.spaceID, widget.Stack(layers...).Expand())
 }
 
 func spaceWindowSidebarEdge(sw *spaceWindowState) ggui.Widget {
@@ -1833,6 +1876,13 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			nodeID, project = localLocationOf(self, pt.Root.Node, pt.Root.Path, "", "", defs, sessions, kept)
 		}
 
+		owner := ""
+		if detached {
+			owner = paneWindowOwner(paneRef{Key: key, GroupID: id})
+		} else if sw != nil {
+			owner = sw.spaceID
+		}
+
 		var children []ggui.Widget
 		for idx, tabID := range g.Tabs {
 			if hosts[tabID] != "" {
@@ -1861,9 +1911,16 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 				}
 			}
 			t := ui.EditorTab(label, func() {
-				if isPluginTab(tid) {
+				if isDocTab(tid) || isDiffTab(tid) || isPluginTab(tid) {
 					if last := m.lastTap; last.id == tid && time.Since(last.at) < doubleTap {
-						m.keepPluginTab(tid)
+						switch {
+						case isDocTab(tid):
+							m.keepDoc(tid)
+						case isDiffTab(tid):
+							m.keepDiff(tid)
+						case isPluginTab(tid):
+							m.keepPluginTab(tid)
+						}
 					}
 					m.lastTap = tabTap{tid, time.Now()}
 				}
@@ -1875,15 +1932,22 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 					m.syncSpaceWindowScope(sw, tid)
 				}
 			}).Icon(glyph).MaxLabelWidth(168).Selected(selected).Current(focused).
-				Preview(ptabs[tid].Preview).
+				Preview(docs[tid].Preview || diffs[tid].Preview || ptabs[tid].Preview).
+				Dirty(docs[tid].Dirty).
 				OnClose(func() { m.closeTabOfWindow(sw, key, tid) }).CloseName(Tf("Close %s", label))
 			if isSessionTab(tid) {
 				dot := m.dotFor(tid)
 				t = t.Status(&activityDot{state: dot, quiet: true}).StatusWhile(func() bool { return dot() != dotRest })
 			}
 			var cell ggui.Widget = t
+			switch {
+			case isDocTab(tid):
+				cell = docTabMenu(m, cell, owner, tid, func() { m.closeTabOfWindow(sw, key, tid) })
+			case isDiffTab(tid):
+				cell = diffTabMenu(m, cell, tid, func() { m.closeTabOfWindow(sw, key, tid) })
+			}
 			if !detached {
-				cell = keyedTabDrop(m, key, tabBarDrag(m, t, tid), id, func(d widget.Dropped[tabDrag]) int {
+				cell = keyedTabDrop(m, key, tabBarDrag(m, cell, tid), id, func(d widget.Dropped[tabDrag]) int {
 					if d.Pos.X >= d.Size.W/2 {
 						return tabIdx + 1
 					}
@@ -2005,7 +2069,13 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 			if m.docs[p.ID] == nil {
 				return widget.Box()
 			}
-			return docView(m, p.ID, focusGroup == nil || ggui.Peek(focusGroup) == id)
+			owner := ""
+			if focusGroup == nil {
+				owner = paneWindowOwner(paneRef{Key: key, GroupID: id})
+			} else if sw != nil {
+				owner = sw.spaceID
+			}
+			return docViewIn(m, owner, p.ID, focusGroup == nil || ggui.Peek(focusGroup) == id)
 		case isDiffTab(p.ID):
 			return diffTabView(m, p.ID)
 		case isPluginTab(p.ID):

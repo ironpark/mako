@@ -135,9 +135,14 @@ type model struct {
 	GoalText             *ggui.StateValue[string]
 	GoalErr              *ggui.StateValue[string]
 	goalSession          string                   // the session GoalOpen edits
-	FindOpen             *ggui.StateValue[bool]   // the find bar is over the selected session; see find.go
+	FindOpen             *ggui.StateValue[bool]   // the find bar is over the active tab; see find.go
 	FindText             *ggui.StateValue[string] // the words it finds
-	findFocus            ggui.FocusRef            // focuses the find bar's field when opened
+	FindOwner            *ggui.StateValue[string] // window owner ("", spaceID, or paneWindowOwner) showing find
+	FindTab              *ggui.StateValue[string] // tab ID showing find ("" falls back to Selected in main window)
+	findFocus            ggui.FocusRef            // focuses the find bar's field when opened in main window
+	secFindFocus         map[string]*ggui.FocusRef
+	findStep             func(dir int) // steps the currently mounted findBar (+1 next, -1 prev)
+	findStepGen          uint64
 	quitting             bool
 	quitAsked            bool                     // a quit, not the close button, is closing the window; see tray.go
 	windowHidden         bool                     // main window is hidden into the tray
@@ -439,6 +444,8 @@ func newModel(cfg *config.Config, addr string) *model {
 		GoalErr:              ggui.State(""),
 		FindOpen:             ggui.State(false),
 		FindText:             ggui.State(""),
+		FindOwner:            ggui.State(""),
+		FindTab:              ggui.State(""),
 		GlobalToggleShortcut: ggui.State(strings.TrimSpace(os.Getenv("MAKO_GLOBAL_SHORTCUT"))),
 		SearchQuery:          ggui.State(""),
 		SearchOpen:           ggui.State(false),

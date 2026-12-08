@@ -29,9 +29,13 @@ func isMarkdown(name string) bool {
 	return false
 }
 
-// markdownView is a Markdown file rendered, scrolling; see mdview.Page.
+// markdownView is a Markdown file rendered, scrolling; see mdview.PageWithFind.
 func markdownView(m *model, id string, src string) ggui.Widget {
-	return mdview.Page(pageHost{m: m, id: id, doc: ggui.Peek(m.Docs)[id]}, src)
+	var f *mdview.Finder
+	if m != nil && id != "" {
+		f = m.docMDFinder(id)
+	}
+	return mdview.PageWithFind(pageHost{m: m, id: id, doc: ggui.Peek(m.Docs)[id]}, src, f)
 }
 
 // markdownText is Markdown written somewhere other than a file, as on

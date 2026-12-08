@@ -310,6 +310,69 @@ func (m *model) submitFile() {
 	})
 }
 
+// toastEditorErr notifies the user when opening a path in an external editor fails.
+func (m *model) toastEditorErr(msg string) {
+	if m == nil || m.toaster == nil || msg == "" {
+		return
+	}
+	m.toaster.Push(ui.Toast(T("Could not open editor"), msg).Destructive())
+}
+
+// relativePathForMenu returns path relative to rootPath when inside it,
+// falling back to the Files panel's current root on the same node when
+// rootPath is empty.
+func (m *model) relativePathForMenu(node, path, rootPath string) string {
+	if rootPath != "" {
+		return subfolder(path, rootPath)
+	}
+	if m != nil {
+		if root := ggui.Untrack(m.filesRoot); root.Node == node && root.Path != "" {
+			return subfolder(path, root.Path)
+		}
+	}
+	return ""
+}
+
+// pathExternalMenuItems builds the OS-aware menu items for revealing or opening
+// a file or folder externally: file manager, discovered editors (for files),
+// and default desktop app on this machine, or the node's file browser remotely.
+func (m *model) pathExternalMenuItems(node, path string, isDir bool, rootPath string, lineFn func() int, fail func(string)) []ggui.Widget {
+	if m.onThisMachine(node) {
+		it := fileItem{Node: node, Path: path, Name: baseName(path), Dir: isDir}
+		items := []ggui.Widget{
+			ui.MenuItem(fileManagerLabel(), func() { m.showInFileManager(it) }),
+		}
+		if !isDir {
+			items = append(items, m.editorItems(node, path, lineFn, fail)...)
+		}
+		items = append(items, ui.MenuItem(T("Open with default app"), func() { m.openExternal(path) }))
+		return items
+	}
+	sel := path
+	dir := parentDir(path)
+	if isDir {
+		sel = ""
+		dir = path
+	}
+	return []ggui.Widget{
+		ui.MenuItem(Tf("Show in %s's files", nodeName(ggui.Peek(m.Nodes), node)), func() {
+			m.openBrowser(node, dir, sel)
+		}),
+	}
+}
+
+// pathCopyMenuItems builds the shared path insertion and clipboard menu items.
+func (m *model) pathCopyMenuItems(node, path, rootPath string) []ggui.Widget {
+	items := []ggui.Widget{
+		ui.MenuItem(T("Insert path in the message"), func() { m.insertPath("", path) }),
+		ui.MenuItem(T("Copy path"), func() { ggui.CurrentClipboard().Write(path) }),
+	}
+	if rel := m.relativePathForMenu(node, path, rootPath); rel != "" {
+		items = append(items, ui.MenuItem(T("Copy relative path"), func() { ggui.CurrentClipboard().Write(rel) }))
+	}
+	return items
+}
+
 // fileMenu gives a row of the Files tab its context menu, made as it opens.
 func fileMenu(m *model, w ggui.Widget, it fileItem) ggui.Widget {
 	return ui.ContextMenuFunc(w, func() []ggui.Widget {
@@ -324,26 +387,11 @@ func fileMenu(m *model, w ggui.Widget, it fileItem) ggui.Widget {
 		default:
 			items = append(items, ui.MenuItem(T("Open"), func() { m.files.Sel.Set(it.Key); m.openFile(it) }))
 		}
-		items = append(items,
-			ui.MenuItem(T("Insert path in the message"), func() { m.insertPath("", it.Path) }),
-			ui.MenuItem(T("Copy path"), func() { ggui.CurrentClipboard().Write(it.Path) }),
-		)
-		if rel := subfolder(it.Path, root.Path); rel != "" {
-			items = append(items, ui.MenuItem(T("Copy relative path"), func() { ggui.CurrentClipboard().Write(rel) }))
+		items = append(items, m.pathCopyMenuItems(it.Node, it.Path, root.Path)...)
+		items = append(items, m.pathExternalMenuItems(it.Node, it.Path, it.Dir, root.Path, nil, m.files.Note.Set)...)
+		if it.Dir {
+			items = append(items, m.editorItems(it.Node, it.Path, nil, m.files.Note.Set)...)
 		}
-		if m.onThisMachine(it.Node) {
-			items = append(items, ui.MenuItem(fileManagerLabel(), func() { m.showInFileManager(it) }))
-		} else {
-			// Another node's files show in a window of mako's own.
-			sel := it.Path // a file is chosen in its folder
-			if it.Dir {
-				sel = ""
-			}
-			items = append(items, ui.MenuItem(Tf("Show in %s's files", nodeName(ggui.Peek(m.Nodes), it.Node)), func() {
-				m.openBrowser(it.Node, folderOf(it).Path, sel)
-			}))
-		}
-		items = append(items, m.editorItems(it.Node, it.Path, nil, m.files.Note.Set)...)
 		items = append(items, ui.MenuSeparator())
 		if it.Root {
 			// A project's folder is the project's to keep: it is copied

@@ -642,6 +642,7 @@ var catalogKo = gguii18n.Catalog{
 		"Notifications":                 "알림",
 		"Keep in the menu bar":          "메뉴 막대에 두기",
 		"Find":                          "찾기",
+		"Find in file":                  "파일에서 찾기",
 		"Find in session":               "세션에서 찾기",
 		"Find in the session":           "세션에서 찾기",
 		"No matches":                    "일치 항목 없음",
@@ -2709,5 +2710,15 @@ var catalogKo = gguii18n.Catalog{
 		"Branch session":   "세션 분기",
 		"Branching…":       "분기 중…",
 		"Start a new session from right before this turn. Earlier turns are handed off, this prompt is placed in the new composer draft so you can edit it before sending, and the current session stays untouched.": "이 턴 바로 이전 시점에서 새 세션을 시작합니다. 이전 턴의 맥락은 핸드오프로 전달되고, 이 프롬프트는 새 세션의 입력 초안에 채워져 수정 후 전송할 수 있으며 현재 세션은 그대로 유지됩니다.",
+
+		// File, diff tab, and link context menus
+		"Could not open editor": "에디터를 열지 못했습니다",
+		"Open with default app": "기본 앱으로 열기",
+		"Keep tab":              "탭 고정",
+		"Find…":                 "찾기…",
+		"Open in browser":       "브라우저에서 열기",
+		"Open link":             "링크 열기",
+		"Copy link":             "링크 복사",
+		"Copy email address":    "이메일 주소 복사",
 	},
 }

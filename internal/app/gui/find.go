@@ -2,67 +2,234 @@ package gui
 
 import (
 	"fmt"
+	"slices"
 	"unicode"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
+	"github.com/ironpark/mako/internal/app/gui/mdview"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 )
 
-// ⌘F (Ctrl+F elsewhere) finds in the session in view: its terminal's
-// scrollback, or its conversation. A bar over the session's top-right
-// corner takes the words; Enter goes to the match before, further up and
-// older, Shift+Enter to the one after, and Escape closes the bar. The
-// words stay for the next find, in this session or another.
+// ⌘F (Ctrl+F elsewhere) finds in the session or open file in view: a
+// terminal's scrollback, a conversation, a file editor, or a rendered
+// Markdown preview. A bar over the view's top-right corner takes the words.
+// For sessions, Enter goes to the match before (further up and older) and
+// Shift+Enter to the one after; for files, Enter goes to the next match down
+// and Shift+Enter to the previous match up. Escape closes the bar. The words
+// stay for the next find, in this tab or another.
+
+// windowOwnerKey carries the owning window key ("", spaceID, or
+// paneWindowOwner(ref)) through Layout env so views built without an explicit
+// owner argument (such as sessionView) scope findBar to their own window.
+var windowOwnerKey = ggui.NewEnvKey[string]("window owner")
 
 // findPlace is where a find is: the match shown, from 1, of how many; At
 // is 0 when there is none.
 type findPlace struct{ At, Count int }
 
-// finder is what a session's view finds with: run goes to the match before
-// the one shown, or after it with forward, starting afresh for new words,
-// and end lets the last one go as the bar closes.
+// finder is what a tab's view finds with: run steps to the match before or
+// after the one shown (starting afresh for new words), optional query runs an
+// incremental query without advancing past an active match, optional watch +
+// refresh update the match count on live content edits, and end releases find
+// highlights as the bar closes.
 type finder struct {
-	run func(needle string, forward bool) findPlace
-	end func()
+	run     func(needle string, forward bool) findPlace
+	query   func(needle string) findPlace
+	refresh func() findPlace
+	watch   func(onChange func())
+	end     func()
+	topDown bool   // true for files (Enter = next/down, Shift+Enter = prev/up)
+	name    string // accessible field name; defaults to T("Find in session")
 }
 
 // openFind opens cross-file diff search when a native diff tab is focused,
-// or opens the session find bar when a session tab is focused.
+// or opens the find bar when a session or searchable file tab is focused.
 func (m *model) openFind() {
-	sel := ggui.Peek(m.Selected)
-	if isDiffTab(sel) {
-		m.openDiffSearchForTab(sel)
+	m.openFindForTab("", ggui.Peek(m.Selected))
+}
+
+// openFindForTab opens find for tab id in the window named by owner ("" for
+// the main window, spaceID for a Space window, or paneWindowOwner for a
+// detached pane window).
+func (m *model) openFindForTab(owner, id string) {
+	if id == "" {
 		return
 	}
-	if !isSessionTab(sel) {
+	if isDiffTab(id) {
+		m.openDiffSearchForTab(id)
 		return
+	}
+	if isDocTab(id) {
+		d, ok := m.doc(id)
+		if !ok || m.docs[id] == nil || d.Binary || d.Loading || d.Err != "" {
+			return
+		}
+	} else if !isSessionTab(id) {
+		return
+	}
+	if owner == "" {
+		if ggui.Peek(m.Selected) != id && slices.Contains(ggui.Peek(m.Tabs), id) {
+			m.showTab(id)
+		}
+	} else if ref, ok := paneOfOwner(owner); ok {
+		if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil && g.Active != id && slices.Contains(g.Tabs, id) {
+			m.activateTabInKey(ref.Key, ref.GroupID, id)
+		}
+	} else if sw := m.spaceWindows[owner]; sw != nil {
+		if key := sw.peekLayoutKey(); m.spaceWindowActiveTab(sw) != id {
+			if g := m.peekLayoutForKey(key).groupOf(id); g != nil {
+				focus := m.activateTabInKey(key, g.ID, id)
+				sw.focusGroup.Set(focus)
+			}
+		}
 	}
 	m.closeDiffSearch()
-	m.findFocus.Focus()
+	m.FindOwner.Set(owner)
+	m.FindTab.Set(id)
+	m.findFocusFor(owner).Focus()
 	m.FindOpen.Set(true)
 }
 
-// findBar is the find bar over session id's view, while the find is open
-// and the session selected.
+func (m *model) findFocusFor(owner string) *ggui.FocusRef {
+	if owner == "" {
+		return &m.findFocus
+	}
+	if m.secFindFocus == nil {
+		m.secFindFocus = map[string]*ggui.FocusRef{}
+	}
+	ref := m.secFindFocus[owner]
+	if ref == nil {
+		ref = &ggui.FocusRef{}
+		m.secFindFocus[owner] = ref
+	}
+	return ref
+}
+
+func (m *model) findActiveFor(owner, id string) bool {
+	if !ggui.Peek(m.FindOpen) || ggui.Peek(m.FindOwner) != owner {
+		return false
+	}
+	target := ggui.Peek(m.FindTab)
+	if target == "" && owner == "" {
+		target = ggui.Peek(m.Selected)
+	}
+	return target == id
+}
+
+func (m *model) closeFindIn(owner string) bool {
+	if !ggui.Peek(m.FindOpen) || ggui.Peek(m.FindOwner) != owner {
+		return false
+	}
+	m.FindOpen.Set(false)
+	return true
+}
+
+// stepSearch steps the active main-window find bar when open, or falls back to
+// cross-file diff search stepping.
+func (m *model) stepSearch(dir int) {
+	if ggui.Peek(m.FindOpen) && ggui.Peek(m.FindOwner) == "" && m.findStep != nil {
+		m.findStep(dir)
+		return
+	}
+	m.stepDiffSearch(dir)
+}
+
+// stepFindIn steps the active find bar owned by owner (secondary windows).
+func (m *model) stepFindIn(owner string, dir int) {
+	if ggui.Peek(m.FindOpen) && ggui.Peek(m.FindOwner) == owner && m.findStep != nil {
+		m.findStep(dir)
+	}
+}
+
+// findBar is the find bar over tab id's view, scoped to its enclosing window
+// via windowOwnerKey (defaulting to the main window "").
 func findBar(m *model, id string, f finder) ggui.Widget {
-	shown := ggui.Derived(func() bool { return m.FindOpen.Get() && m.Selected.Get() == id })
+	owner := ggui.State("")
+	return &captureOwner{
+		child: findBarOwned(m, owner, id, f),
+		owner: owner,
+	}
+}
+
+// findBarIn is the find bar over tab id's view inside window owner.
+func findBarIn(m *model, owner, id string, f finder) ggui.Widget {
+	return findBarOwned(m, ggui.Const(owner), id, f)
+}
+
+func findBarOwned(m *model, owner ggui.Readable[string], id string, f finder) ggui.Widget {
+	shown := ggui.Derived(func() bool {
+		if !m.FindOpen.Get() {
+			return false
+		}
+		o := owner.Get()
+		if m.FindOwner.Get() != o {
+			return false
+		}
+		target := m.FindTab.Get()
+		if target == "" && o == "" {
+			target = m.Selected.Get()
+		}
+		return target == id
+	})
 	return ggui.If(shown, func() ggui.Widget {
+		curOwner := ggui.Peek(owner)
 		place := ggui.State(findPlace{})
-		run := func(forward bool) { place.Set(f.run(ggui.Peek(m.FindText), forward)) }
+		runStep := func(forward bool) {
+			if f.run != nil {
+				place.Set(f.run(ggui.Peek(m.FindText), forward))
+			}
+		}
+		runQuery := func() {
+			needle := ggui.Peek(m.FindText)
+			if f.query != nil {
+				place.Set(f.query(needle))
+				return
+			}
+			runStep(false)
+		}
+		runRefresh := func() {
+			if f.refresh != nil {
+				place.Set(f.refresh())
+				return
+			}
+			runQuery()
+		}
+		endFn := f.end
+		if endFn == nil {
+			endFn = func() {}
+		}
 		closeBar := func() {
-			f.end()
+			endFn()
 			m.FindOpen.Set(false)
 		}
-		ggui.OnCleanup(f.end)
+		m.findStepGen++
+		gen := m.findStepGen
+		m.findStep = func(dir int) {
+			runStep(dir > 0)
+		}
+		ggui.OnCleanup(func() {
+			endFn()
+			if m.findStepGen == gen {
+				m.findStep = nil
+			}
+		})
+		if f.watch != nil {
+			f.watch(runRefresh)
+		}
 		// The words the bar opens with are found at once.
-		run(false)
-		field := ui.TextField(m.FindText).Placeholder(T("Find")).Name(T("Find in session")).
-			OnChange(func(string) { run(false) }).
-			OnSubmit(func(string) { run(false) }).
+		runQuery()
+		fieldName := f.name
+		if fieldName == "" {
+			fieldName = T("Find in session")
+		}
+		enterForward := f.topDown
+		field := ui.TextField(m.FindText).Placeholder(T("Find")).Name(fieldName).
+			OnChange(func(string) { runQuery() }).
+			OnSubmit(func(string) { runStep(enterForward) }).
 			OnKey(func(ev ggui.KeyEvent) bool {
 				if ev.Kind != ggui.KeyPress {
 					return false
@@ -72,12 +239,15 @@ func findBar(m *model, id string, f finder) ggui.Widget {
 					closeBar()
 					return true
 				case ev.Key == ggui.KeyEnter && ev.Mods.Shift:
-					run(true)
+					runStep(!enterForward)
+					return true
+				case isDocTab(id) && chordMatches(ev, m.shortcutChord("toggle_preview")):
+					m.togglePreview(id)
 					return true
 				}
 				return false
 			})
-		focus := m.findFocus.Attach(widget.Box(field).Width(220))
+		focus := m.findFocusFor(curOwner).Attach(widget.Box(field).Width(220))
 		count := ggui.Map(place, func(p findPlace) string {
 			switch {
 			case ggui.Peek(m.FindText) == "":
@@ -93,12 +263,124 @@ func findBar(m *model, id string, f finder) ggui.Widget {
 			icon("search").Size(14).Color(skin.Muted),
 			focus,
 			widget.Box(muted(widget.TextOf(count).Size(12).NoWrap())).Width(56),
-			iconButton("chevron-up", T("Previous match"), func() { run(false) }),
-			iconButton("chevron-down", T("Next match"), func() { run(true) }),
+			iconButton("chevron-up", T("Previous match"), func() { runStep(false) }),
+			iconButton("chevron-down", T("Next match"), func() { runStep(true) }),
 			iconButton("x", T("Close find"), closeBar),
 		).Gap(6).Align(widget.AlignCenter)
 		return widget.Align(widget.Padding(widget.Box(bar).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(4, 6, 4, 10), 8, 12)).At(1, 0)
 	})
+}
+
+func chordMatches(ev ggui.KeyEvent, chord string) bool {
+	if chord == "" {
+		return false
+	}
+	if got, ok := chordFromKeyEvent(ev); ok {
+		return sameShortcutChord(got, chord)
+	}
+	return false
+}
+
+// captureOwner captures windowOwnerKey from Layout env into owner so views
+// without an explicit owner argument scope their findBar to their window.
+type captureOwner struct {
+	child ggui.Widget
+	owner *ggui.StateValue[string]
+}
+
+func (c *captureOwner) Layout(cs ggui.Constraints, env ggui.Env) ggui.Size {
+	if o, ok := env.Get(windowOwnerKey); ok && ggui.Peek(c.owner) != o {
+		c.owner.Set(o)
+	}
+	return c.child.Layout(cs, env)
+}
+
+func (c *captureOwner) Paint(dst *ggui.Canvas, r ggui.Rect) {
+	dst.Paint(c.child, r)
+}
+
+// docFindBar overlays findBar on an open file tab, automatically transitioning
+// between the source editor finder and the Markdown preview finder when state
+// flips between "text" and "preview".
+func docFindBar(m *model, owner, id string, state ggui.Readable[string]) ggui.Widget {
+	return ggui.Keyed(state, func(s string) ggui.Widget {
+		switch s {
+		case "text":
+			return findBarIn(m, owner, id, m.docEditorFinder(id))
+		case "preview":
+			return findBarIn(m, owner, id, m.docMarkdownFinder(id))
+		default:
+			return widget.Box()
+		}
+	})
+}
+
+func (m *model) docEditorFinder(id string) finder {
+	doc := m.docs[id]
+	if doc == nil {
+		return finder{topDown: true, name: T("Find in file")}
+	}
+	ed := m.docEditor(id)
+	return finder{
+		topDown: true,
+		name:    T("Find in file"),
+		query: func(needle string) findPlace {
+			at, count := ed.FindQuery(needle)
+			return findPlace{At: at, Count: count}
+		},
+		run: func(needle string, forward bool) findPlace {
+			at, count := ed.Find(needle, forward)
+			return findPlace{At: at, Count: count}
+		},
+		refresh: func() findPlace {
+			at, count := ed.FindRefresh()
+			return findPlace{At: at, Count: count}
+		},
+		watch: func(onChange func()) {
+			ggui.Watch(doc.text, func(string) { onChange() })
+		},
+		end: ed.EndFind,
+	}
+}
+
+func (m *model) docMDFinder(id string) *mdview.Finder {
+	doc := m.docs[id]
+	if doc == nil {
+		return nil
+	}
+	if doc.mdFind == nil {
+		doc.mdFind = &mdview.Finder{}
+	}
+	return doc.mdFind
+}
+
+func (m *model) docMarkdownFinder(id string) finder {
+	doc := m.docs[id]
+	mdFind := m.docMDFinder(id)
+	if doc == nil || mdFind == nil {
+		return finder{topDown: true, name: T("Find in file")}
+	}
+	return finder{
+		topDown: true,
+		name:    T("Find in file"),
+		query: func(needle string) findPlace {
+			at, count := mdFind.Query(needle)
+			return findPlace{At: at, Count: count}
+		},
+		run: func(needle string, forward bool) findPlace {
+			at, count := mdFind.Find(needle, forward)
+			return findPlace{At: at, Count: count}
+		},
+		refresh: func() findPlace {
+			at, count := mdFind.Refresh()
+			return findPlace{At: at, Count: count}
+		},
+		watch: func(onChange func()) {
+			ggui.Watch(doc.text, func(string) { onChange() })
+			ggui.Watch(mdFind.Version(), func(int) { onChange() })
+		},
+		end: mdFind.EndFind,
+	}
 }
 
 // terminalFinder finds in a terminal's scrollback.
