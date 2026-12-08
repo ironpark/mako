@@ -98,9 +98,12 @@ type BootConfig struct {
 	Token         string            `json:"token"`
 	SockPath      string            `json:"sock_path"`
 	TranscriptEnv map[string]string `json:"transcript_env,omitempty"`
-	CleanupPaths  []string          `json:"cleanup_paths,omitempty"`
-	Codex         *CodexMeta        `json:"codex,omitempty"`
-	ACP           *ACPMeta          `json:"acp,omitempty"`
+	// UsageAccount is the account the session reports its usage to, in a
+	// form that holds no secret (usage.Account.Encode).
+	UsageAccount string     `json:"usage_account,omitempty"`
+	CleanupPaths []string   `json:"cleanup_paths,omitempty"`
+	Codex        *CodexMeta `json:"codex,omitempty"`
+	ACP          *ACPMeta   `json:"acp,omitempty"`
 }
 
 // ReadyResult is written once by mako-core back to the spawner over the ready
@@ -132,6 +135,7 @@ type Metadata struct {
 	Cols           uint16            `json:"cols,omitempty"`
 	Rows           uint16            `json:"rows,omitempty"`
 	TranscriptEnv  map[string]string `json:"transcript_env,omitempty"`
+	UsageAccount   string            `json:"usage_account,omitempty"`
 	CleanupPaths   []string          `json:"cleanup_paths,omitempty"`
 	Codex          *CodexMeta        `json:"codex,omitempty"`
 	ACP            *ACPMeta          `json:"acp,omitempty"`

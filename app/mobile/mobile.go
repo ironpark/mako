@@ -467,8 +467,13 @@ func Socket() string {
 	return socket
 }
 
-// Peers is the addresses the node always links to, a line each.
+// Peers is the addresses the node always links to, a line each. It reads
+// the configuration under mu, as Start and the edits write it: Start points
+// the configuration's home at the app's files and names a new node, and a
+// read between could make, and so claim, the configuration first.
 func Peers() (string, error) {
+	mu.Lock()
+	defer mu.Unlock()
 	cfg, err := config.Load()
 	if err != nil {
 		return "", err

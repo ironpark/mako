@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net"
 	"net/http"
 	"os"
@@ -1384,5 +1385,298 @@ func TestLiveSuggestionEndpointRejects(t *testing.T) {
 	}
 	if code := post(http.MethodPost, body); code != http.StatusNotFound {
 		t.Fatalf("unknown session status = %d, want 404", code)
+	}
+}
+
+// A prompt with a blank line in it echoes as two paragraphs, the second
+// indented as a reply is: the poller reads the screen against the prompt
+// the transcript logged, so the second paragraph never streams as the
+// assistant's.
+func TestAgyScreenLiveKeepsAMultiParagraphPromptOutOfTheReply(t *testing.T) {
+	d := meshDaemon(t, "agy-live-paragraphs")
+	dir := t.TempDir()
+	logPath := filepath.Join(dir, "transcript_full.jsonl")
+	user := `{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\n[Mako project task: report to the parent.]\n\nReply with the single word READY.\n</USER_REQUEST>"}`
+	if err := os.WriteFile(logPath, []byte(user+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := `stty -echo
+rule="────────────────────────────────────────────────────────────────────────────────"
+div="────────────────────────────────────────────────────────────"
+while IFS= read -r cmd; do
+  printf '\033[2J\033[H%s\n> [Mako project task: report to the parent.]\n\n  Reply with the single word READY.\n\n  %s\n⣾  Generating...\n%s\n>\n%s\nesc to cancel                          auto · Gemini 4 Hydrogen · medium' "$div" "$cmd" "$rule" "$rule"
+done`
+	s, err := session.Start(session.Spec{
+		ID: "agy-p", NodeID: d.config().NodeID, Agent: "agy", Project: dir,
+		Command: []string{"/bin/sh", "-c", script}, Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.SetConversation("conv-p", logPath)
+	s.SetStatus(protocol.AgentWorking)
+	d.sessions.add(s)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	got := make(chan *protocol.ChatLive, 32)
+	go func() {
+		_ = dialDaemon(t, d).WatchChat(ctx, &protocol.WatchChat{SessionId: "agy-p"}, func(l *protocol.ChatLive) { got <- l })
+	}()
+	if _, err := s.Write([]byte("READY\n")); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		select {
+		case l := <-got:
+			text := textBlocks(l.GetBlocks())
+			if strings.Contains(text, "single word") {
+				t.Fatalf("the prompt's second paragraph streamed as the reply: %q", text)
+			}
+			if text == "READY" {
+				return
+			}
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for the reply")
+		}
+	}
+}
+
+// agyScreenScript is a fake agy that paints, for each line it reads, the
+// screen of that name in screens.
+func agyScreenScript(screens map[string]string) string {
+	var b strings.Builder
+	b.WriteString("stty -echo\nwhile IFS= read -r cmd; do\n  case \"$cmd\" in\n")
+	for name, screen := range screens {
+		fmt.Fprintf(&b, "    %s) printf '\\033[2J\\033[H%%s' %s ;;\n", name, shellQuote(screen))
+	}
+	b.WriteString("  esac\ndone")
+	return b.String()
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+const (
+	agyTestDivider = "────────────────────────────────────────────────────────────"
+	agyTestRule    = "────────────────────────────────────────────────────────────────────────────────"
+	agyTestIdle    = agyTestRule + "\n>\n" + agyTestRule + "\n? for shortcuts                        auto · Gemini 4 Neon · high"
+	agyTestWorking = "⣾  Generating...\n" + agyTestRule + "\n>\n" + agyTestRule + "\nesc to cancel                          auto · Gemini 4 Neon · high"
+)
+
+func agyUserRecord(step int, text string) string {
+	content, _ := json.Marshal("<USER_REQUEST>\n" + text + "\n</USER_REQUEST>")
+	return fmt.Sprintf(`{"step_index":%d,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":%s}`, step, content) + "\n"
+}
+
+func agyReplyRecord(step int, text string) string {
+	content, _ := json.Marshal(text)
+	return fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":%s}`, step, content) + "\n"
+}
+
+// startAgyScreens starts a fake agy session painting screens, its
+// transcript at logPath holding log, and watches its live chat.
+func startAgyScreens(t *testing.T, id, log string, status protocol.AgentStatus, screens map[string]string) (s *session.Session, logPath string, got chan *protocol.ChatLive) {
+	t.Helper()
+	d := meshDaemon(t, id)
+	dir := t.TempDir()
+	logPath = filepath.Join(dir, "transcript_full.jsonl")
+	if err := os.WriteFile(logPath, []byte(log), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s, err := session.Start(session.Spec{
+		ID: id, NodeID: d.config().NodeID, Agent: "agy", Project: dir,
+		Command: []string{"/bin/sh", "-c", agyScreenScript(screens)}, Cols: 80, Rows: 24,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+	s.SetConversation("conv-"+id, logPath)
+	s.SetStatus(status)
+	d.sessions.add(s)
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	t.Cleanup(cancel)
+	got = make(chan *protocol.ChatLive, 64)
+	go func() {
+		_ = dialDaemon(t, d).WatchChat(ctx, &protocol.WatchChat{SessionId: id}, func(l *protocol.ChatLive) { got <- l })
+	}()
+	return s, logPath, got
+}
+
+func paint(t *testing.T, s *session.Session, screen string) {
+	t.Helper()
+	if _, err := s.Write([]byte(screen + "\n")); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func appendLog(t *testing.T, path, records string) {
+	t.Helper()
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	if _, err := f.WriteString(records); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// awaitLiveText waits for live text want, failing on any text holding one
+// of never meanwhile.
+func awaitLiveText(t *testing.T, got chan *protocol.ChatLive, want string, never ...string) {
+	t.Helper()
+	timeout := time.After(10 * time.Second)
+	for {
+		select {
+		case l := <-got:
+			text := textBlocks(l.GetBlocks())
+			for _, n := range never {
+				if strings.Contains(text, n) {
+					t.Fatalf("live text %q holds %q", text, n)
+				}
+			}
+			if text == want {
+				return
+			}
+		case <-timeout:
+			t.Fatalf("timed out waiting for live text %q", want)
+		}
+	}
+}
+
+// noLiveText watches for d, failing on any live text.
+func noLiveText(t *testing.T, got chan *protocol.ChatLive, d time.Duration) {
+	t.Helper()
+	deadline := time.After(d)
+	for {
+		select {
+		case l := <-got:
+			if text := textBlocks(l.GetBlocks()); text != "" {
+				t.Fatalf("live text %q, want none", text)
+			}
+		case <-deadline:
+			return
+		}
+	}
+}
+
+// A newer prompt that starts with the whole previous one, painted before
+// agy logs it, while the previous turn is still the latest logged: its
+// further lines are no reply. Nothing is read of the turn until its prompt
+// is logged, and then only below the echo of all of it.
+func TestAgyScreenLiveReadsNothingBelowANewerPromptNotLoggedYet(t *testing.T) {
+	const first, second = "Reply with the single word READY.", "Reply with the single word READY.\nThen say DONE."
+	s, logPath, got := startAgyScreens(t, "agy-newer", agyUserRecord(0, first)+agyReplyRecord(1, "READY"), protocol.AgentDone, map[string]string{
+		"idle": agyTestDivider + "\n> " + first + "\n\n  READY\n\n" + agyTestIdle,
+		"next": agyTestDivider + "\n> " + first + "\n\n  READY\n\n" + agyTestDivider + "\n> " + first + "\n  Then say DONE.\n\n  DONE\n" + agyTestWorking,
+	})
+	paint(t, s, "idle")
+	noLiveText(t, got, 400*time.Millisecond) // the idle baseline is taken
+
+	paint(t, s, "next")
+	s.SetStatus(protocol.AgentWorking)
+	noLiveText(t, got, 500*time.Millisecond)
+
+	appendLog(t, logPath, agyUserRecord(2, second))
+	awaitLiveText(t, got, "DONE", "Then say")
+}
+
+// A prompt of paragraphs agy has painted only part of, the whole of it
+// logged: its painted paragraphs are no reply, as where its echo ends is
+// not known until agy paints all of it.
+func TestAgyScreenLiveReadsNothingBelowAPartlyPaintedPrompt(t *testing.T) {
+	const prompt = "HEADER\n\nFIRST PARAGRAPH\n\nSECOND PARAGRAPH"
+	s, _, got := startAgyScreens(t, "agy-partly", agyUserRecord(0, prompt), protocol.AgentWorking, map[string]string{
+		"partly": agyTestDivider + "\n> HEADER\n\n  FIRST PARAGRAPH\n" + agyTestWorking,
+		"whole":  agyTestDivider + "\n> HEADER\n\n  FIRST PARAGRAPH\n\n  SECOND PARAGRAPH\n\n  done\n" + agyTestWorking,
+	})
+	paint(t, s, "partly")
+	noLiveText(t, got, 500*time.Millisecond)
+	paint(t, s, "whole")
+	awaitLiveText(t, got, "done", "PARAGRAPH")
+}
+
+// Watching a session while idle reads its idle screen against its latest
+// logged prompt, as a working one is: the baseline is the reply alone, not
+// the prompt's later paragraphs with it, so a next reply that repeats them
+// is not taken for the previous turn's.
+func TestAgyScreenLiveIdleBaselineIsReadAgainstTheLoggedPrompt(t *testing.T) {
+	const first = "[Mako project task: report to the parent.]\n\nReply with the single word READY."
+	s, logPath, got := startAgyScreens(t, "agy-idle-anchor", agyUserRecord(0, first)+agyReplyRecord(1, "READY"), protocol.AgentDone, map[string]string{
+		"idle": agyTestDivider + "\n> [Mako project task: report to the parent.]\n\n  Reply with the single word READY.\n\n  READY\n\n" + agyTestIdle,
+		"next": agyTestDivider + "\n> [Mako project task: report to the parent.]\n\n  Reply with the single word READY.\n\n  READY\n\n" +
+			agyTestDivider + "\n> Repeat the sentence.\n\n  Reply with the single word READY.\n" + agyTestWorking,
+	})
+	paint(t, s, "idle")
+	noLiveText(t, got, 400*time.Millisecond)
+
+	appendLog(t, logPath, agyUserRecord(2, "Repeat the sentence."))
+	paint(t, s, "next")
+	s.SetStatus(protocol.AgentWorking)
+	awaitLiveText(t, got, "Reply with the single word READY.")
+}
+
+// unloggedPromptTurns are the two ways agy's screen shows a prompt of two
+// paragraphs, "completely different question" and "NEW USER PARAGRAPH",
+// not logged yet, while the latest logged prompt is not known to be
+// answered: attached mid-turn, the latest logged prompt is an older,
+// unrelated one; attached all along, the previous reply was logged after
+// the last idle read, which so took its prompt as still awaiting one. Each
+// starts the session on that screen, working, and returns its transcript
+// and live chat.
+var unloggedPromptTurns = []struct {
+	name  string
+	start func(t *testing.T) (logPath string, got chan *protocol.ChatLive)
+}{
+	{"attached mid-turn", func(t *testing.T) (string, chan *protocol.ChatLive) {
+		s, logPath, got := startAgyScreens(t, "agy-mid-turn", agyUserRecord(0, "old topic")+agyReplyRecord(1, "old reply"), protocol.AgentWorking, map[string]string{
+			"next": agyTestDivider + "\n> old topic\n\n  old reply\n\n" + agyUnloggedTurn,
+		})
+		paint(t, s, "next")
+		return logPath, got
+	}},
+	{"previous reply logged late", func(t *testing.T) (string, chan *protocol.ChatLive) {
+		const previous = agyTestDivider + "\n> first question\n\n  first reply\n\n"
+		s, logPath, got := startAgyScreens(t, "agy-late-reply", agyUserRecord(0, "first question"), protocol.AgentDone, map[string]string{
+			"idle": previous + agyTestIdle,
+			"next": previous + agyUnloggedTurn,
+		})
+		paint(t, s, "idle")
+		noLiveText(t, got, 400*time.Millisecond) // the idle read: the prompt awaits its reply
+		paint(t, s, "next")
+		s.SetStatus(protocol.AgentWorking)
+		appendLog(t, logPath, agyReplyRecord(1, "first reply"))
+		return logPath, got
+	}},
+}
+
+const agyUnloggedTurn = agyTestDivider + "\n> completely different question\n\n  NEW USER PARAGRAPH\n\n  reply\n" + agyTestWorking
+
+// Once agy logs the prompt on screen, the reply is read below its echo,
+// whatever was read of the turn before.
+func TestAgyScreenLiveReadsAPromptOnceLoggedBelowItsEcho(t *testing.T) {
+	for _, tc := range unloggedPromptTurns {
+		t.Run(tc.name, func(t *testing.T) {
+			logPath, got := tc.start(t)
+			appendLog(t, logPath, agyUserRecord(2, "completely different question\n\nNEW USER PARAGRAPH"))
+			awaitLiveText(t, got, "reply")
+		})
+	}
+}
+
+// Before agy logs it, the prompt on screen is read by layout alone, as
+// before prompts were read against the log, and its second paragraph,
+// indented as a reply is, streams as the reply.
+func TestAgyScreenLiveKeepsAnUnloggedPromptOutOfTheReply(t *testing.T) {
+	t.Skip("an unlogged prompt's later paragraphs stream as agy's reply: #180")
+	for _, tc := range unloggedPromptTurns {
+		t.Run(tc.name, func(t *testing.T) {
+			_, got := tc.start(t)
+			awaitLiveText(t, got, "reply", "NEW USER PARAGRAPH")
+		})
 	}
 }

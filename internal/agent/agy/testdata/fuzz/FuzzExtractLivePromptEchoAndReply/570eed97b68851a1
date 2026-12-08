@@ -1,0 +1,4 @@
+go test fuzz v1
+string("0\n\n0")
+string("a")
+byte('2')
