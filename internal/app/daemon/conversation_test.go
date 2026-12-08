@@ -86,7 +86,7 @@ func fakeAgent(t *testing.T, agent string) (string, string) {
 		t.Fatal(err)
 	}
 	script := filepath.Join(t.TempDir(), agent)
-	body := "#!/bin/sh\nexec '" + strings.ReplaceAll(exe, "'", `'\''`) + "' -test.run=TestConversationAgentProcess -- \"$@\"\n"
+	body := "#!/bin/sh\n" + noRaceExitSleep + "exec '" + strings.ReplaceAll(exe, "'", `'\''`) + "' -test.run=TestConversationAgentProcess -- \"$@\"\n"
 	if err := os.WriteFile(script, []byte(body), 0700); err != nil {
 		t.Fatal(err)
 	}

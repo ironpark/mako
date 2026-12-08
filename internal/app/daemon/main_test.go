@@ -14,6 +14,13 @@ import (
 	"github.com/ironpark/mako/internal/dev/zedhost"
 )
 
+// noRaceExitSleep starts a shell script line that execs this test binary as
+// a helper process, an agent or a hook. A -race binary sleeps
+// atexit_sleep_ms, 1s by default, before it exits, and the daemon gives the
+// probes it runs such helpers with 2s in all: the sleep alone took half of
+// that, and a loaded machine the rest.
+const noRaceExitSleep = `GORACE="${GORACE:+$GORACE }atexit_sleep_ms=0" `
+
 var (
 	testMainCleanupMu sync.Mutex
 	testMainCleanups  []func()

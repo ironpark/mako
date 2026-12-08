@@ -17,6 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/helper"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -254,7 +255,10 @@ func TestHookProcess(t *testing.T) {
 }
 
 // writeHookProgram is a program that runs as the daemon's own does when an
-// agent runs it as its hook.
+// agent runs it as its hook. It answers the PreTool capability probe itself,
+// with the reply helper.RunHook gives (pinned by the helper's own tests): the
+// daemon allows that probe 2s, and starting this whole -race test binary on
+// a loaded machine can take longer than that.
 func writeHookProgram(t *testing.T) string {
 	t.Helper()
 	exe, err := os.Executable()
@@ -262,7 +266,9 @@ func writeHookProgram(t *testing.T) string {
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "makod")
-	body := "#!/bin/sh\nMAKO_TEST_HOOK_PROCESS=1 exec " + agentspec.JoinArgs([]string{exe, "-test.run=^TestHookProcess$", "--"}) + " \"$@\"\n"
+	body := "#!/bin/sh\n" +
+		`if [ $# -eq 2 ] && [ "$1" = ` + hookArg + ` ] && [ "$2" = ` + helper.PreToolProbeFlag + ` ]; then echo ` + helper.PreToolProbeReply + "; exit 0; fi\n" +
+		noRaceExitSleep + "MAKO_TEST_HOOK_PROCESS=1 exec " + agentspec.JoinArgs([]string{exe, "-test.run=^TestHookProcess$", "--"}) + " \"$@\"\n"
 	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
 		t.Fatal(err)
 	}
