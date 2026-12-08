@@ -32,7 +32,12 @@ type fakeDaemon struct {
 	given []*protocol.Workspace // what windows gave it, as they gave it
 	hold  bool
 	held  []func()
+	home  string // the configuration directory of its node's windows
 }
+
+// nodeHomes are the configuration directories windowOn made for the nodes
+// of fake daemons, as against one a test set itself.
+var nodeHomes = map[string]bool{}
 
 func newFakeDaemon(node string, anchored bool) *fakeDaemon {
 	return &fakeDaemon{st: &protocol.WorkspaceState{}, clock: crdt.NewClock(node, anchored), phys: time.Now().UnixMilli()}
@@ -121,11 +126,17 @@ var inheritedMakoHome = os.Getenv("MAKO_HOME")
 // model before it is.
 func windowOn(t *testing.T, d *fakeDaemon, prep ...func(*model)) (*model, *ggui.Probe) {
 	t.Helper()
-	// A test that set its own configuration directory keeps it, and the
-	// windows of one test share one; otherwise, and never the one this
-	// process started with, which is the user's own.
-	if home := os.Getenv("MAKO_HOME"); home == "" || home == inheritedMakoHome || !filepath.IsAbs(home) {
-		t.Setenv("MAKO_HOME", t.TempDir())
+	// A test that set its own configuration directory keeps it, its
+	// windows those of one node. Otherwise each daemon's node has its own,
+	// which its windows find as they start again: windows on two nodes
+	// never share a workspace.json. Never the one this process started
+	// with, which is the user's own.
+	if home := os.Getenv("MAKO_HOME"); home == "" || home == inheritedMakoHome || !filepath.IsAbs(home) || nodeHomes[home] {
+		if d.home == "" {
+			d.home = t.TempDir()
+			nodeHomes[d.home] = true
+		}
+		t.Setenv("MAKO_HOME", d.home)
 	}
 	m := newModel(config.Default(), "")
 	m.post = func(func()) {} // no daemon but d: what the link would answer is dropped
