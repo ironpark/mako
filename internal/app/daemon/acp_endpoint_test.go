@@ -494,7 +494,7 @@ func TestEndpointACPAgentRefusesSandbox(t *testing.T) {
 			if _, err := d.runAgentPrompt(t.Context(), &protocol.RunAgentPrompt{Agent: "remote", Project: project, Prompt: "p", ParentSessionId: parent.ID()}); !errors.Is(err, errSandboxEndpoint) {
 				t.Errorf("one-shot from a sandboxed session: %v, want errSandboxEndpoint", err)
 			}
-			if err := asks.Check(plugin.AgentQuestion{Agent: "remote", Root: project, MinSandbox: agentspec.SandboxWorkspace}); !errors.Is(err, errSandboxEndpoint) {
+			if _, err := asks.Prepare("p", plugin.AgentQuestion{Agent: "remote", Root: project, MinSandbox: agentspec.SandboxWorkspace}); !errors.Is(err, errSandboxEndpoint) {
 				t.Errorf("a plugin's ask in a sandboxed folder: %v, want errSandboxEndpoint", err)
 			}
 			if n := e.accepts.Load(); n != 0 {

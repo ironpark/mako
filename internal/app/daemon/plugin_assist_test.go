@@ -85,7 +85,7 @@ printf 'yolo=%s|prompt=%s' "$yolo" "$prompt"
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	out, err := host.Ask(ctx, "okf", plugin.AgentQuestion{
+	ask, err := host.Prepare("okf", plugin.AgentQuestion{
 		Agent:   "claude",
 		Profile: "explorer",
 		Root:    workDir,
@@ -94,7 +94,11 @@ printf 'yolo=%s|prompt=%s' "$yolo" "$prompt"
 		Timeout: 10 * time.Second,
 	})
 	if err != nil {
-		t.Fatalf("pluginAsks.Ask: %v", err)
+		t.Fatalf("pluginAsks.Prepare: %v", err)
+	}
+	out, err := ask(ctx, workDir)
+	if err != nil {
+		t.Fatalf("pluginAsks ask: %v", err)
 	}
 	if !strings.HasPrefix(out, "yolo=0|prompt=[Question from the Mako plugin okf:") {
 		t.Fatalf("expected yolo stripped and plugin header prepended, got: %q", out)

@@ -16,7 +16,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -119,13 +118,6 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	if nextReq.Agent == "" {
 		nextReq.Agent = agentName
 	}
-	// The session the rewind or fork starts runs in the sandbox this one ran
-	// in, at least: one its launch can't run in is refused before the agent
-	// forks the conversation, or its transcript is copied.
-	if err := d.preflightLaunch(ctx, nextReq, saved.Sandbox); err != nil {
-		return nil, err
-	}
-
 	forkedName := ""
 	if origName := strings.TrimSpace(info.GetName()); origName != "" {
 		if forkTip {
@@ -141,6 +133,31 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		return nil, fmt.Errorf("rewind: invalid user_turn_index %d", userTurnIdx)
 	}
 
+	// The session the rewind or fork starts runs in the sandbox this one ran
+	// in, at least. Its start is begun, its launch pinned, before the agent
+	// forks the conversation or its transcript is copied: a launch that
+	// would be refused is refused before. plan begins the start of a
+	// rewind that keeps no turn (zeroTurns), or of the forked conversation.
+	plan := func(zeroTurns bool) (*startAttempt, *savedSession, error) {
+		if zeroTurns && !saved.isOMPACPFor(info) {
+			// A conversation of its own, in the sandbox the session ran in
+			// at least, which its parent may have given it and its agent's
+			// settings no longer do.
+			a, err := d.beginNewStart(ctx, newSessionID(), nextReq, startFrom{floor: saved.Sandbox})
+			return a, nil, err
+		}
+		seed := d.forkSeed(newSessionID(), nextReq, forkedName, saved, zeroTurns, elig.backend == rewindBackendACP && !zeroTurns)
+		a, err := d.beginNewStart(ctx, seed.Info.GetId(), nextReq, startFrom{prior: &seed})
+		return a, &seed, err
+	}
+	// What each backend keeps no turn of, before it forks anything.
+	expectZero := !forkTip && userTurnIdx == 0 && (elig.backend != rewindBackendTranscript || !hasMessageID)
+	a, seed, err := plan(expectZero)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { a.abort() }() // a no-op once it started
+
 	tctx, cancel := context.WithTimeout(ctx, rewindTimeout)
 	defer cancel()
 	// Its new session goes on with the conversation rewound: no session's
@@ -152,7 +169,6 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		forkedPath         string
 		forkedACPSessionID string
 		zeroTurns          bool
-		err                error
 	)
 
 	switch elig.backend {
@@ -166,43 +182,56 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	if err != nil {
 		return nil, err
 	}
-
-	freshOMPACP := zeroTurns && saved.isOMPACPFor(info)
-	if zeroTurns && !freshOMPACP {
-		// A conversation of its own, in the sandbox the session ran in
-		// at least, which its parent may have given it and its agent's
-		// settings no longer do.
-		id := newSessionID()
-		if saved.Sandbox != "" {
-			d.sessionMu.Lock()
-			if d.sandboxSeeds == nil {
-				d.sandboxSeeds = map[string]string{}
-			}
-			d.sandboxSeeds[id] = saved.Sandbox
-			d.sessionMu.Unlock()
+	if zeroTurns != expectZero {
+		if !zeroTurns {
+			return nil, errors.New("rewind: the conversation was forked where no turn was to be kept")
 		}
-		s, err := d.startSessionAs(ctx, id, nextReq, "")
-		if err != nil {
-			d.sessionMu.Lock()
-			delete(d.sandboxSeeds, id)
-			d.sessionMu.Unlock()
+		// The fork found no turn to keep, and wrote nothing: the start is
+		// of a conversation of the session's own.
+		a.abort()
+		if a, seed, err = plan(true); err != nil {
 			return nil, err
 		}
-		if forkedName != "" {
-			if _, err := d.renameSession(s.ID(), forkedName); err != nil {
-				return nil, fmt.Errorf("session %s started but could not be named: %w", s.ID(), err)
-			}
-		}
-		return d.withHead(s.Info()), nil
 	}
-
-	// The forked conversation is in the sandbox home of a sandboxed
-	// session, where only a session in the sandbox finds it.
-	s, err := d.openForkedSession(ctx, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, saved.Sandbox, saved.PinnedRepo, saved.PinnedRemote, freshOMPACP)
+	id := a.id
+	if seed != nil {
+		if forkedID == "" && !seed.ForceFresh {
+			return nil, errors.New("rewind: forked conversation ID is empty")
+		}
+		seed.Info.ConversationId, seed.TranscriptPath, seed.ACPSessionID = forkedID, forkedPath, forkedACPSessionID
+		// The forked conversation is in the sandbox home of a sandboxed
+		// session, where only a session in the sandbox finds it.
+		d.sessionMu.Lock()
+		if d.saved == nil {
+			d.saved = map[string]savedSession{}
+		}
+		d.saved[id] = *seed
+		d.sessionMu.Unlock()
+	}
+	s, err := a.start(ctx)
 	if err != nil {
+		if seed != nil {
+			d.sessionMu.Lock()
+			delete(d.saved, id)
+			d.sessionMu.Unlock()
+		}
 		return nil, err
 	}
+	if seed == nil && forkedName != "" {
+		if _, err := d.renameSession(s.ID(), forkedName); err != nil {
+			return nil, fmt.Errorf("session %s started but could not be named: %w", s.ID(), err)
+		}
+	}
 	return d.withHead(s.Info()), nil
+}
+
+// beginNewStart begins the start of a session of a new ID.
+func (d *Daemon) beginNewStart(ctx context.Context, id string, req *protocol.OpenSession, from startFrom) (*startAttempt, error) {
+	a, s, err := d.beginStart(ctx, id, req, "", "", "", from)
+	if err == nil && a == nil {
+		err = fmt.Errorf("session %q was started by another", s.ID())
+	}
+	return a, err
 }
 
 // rewindTranscriptSession forks the conversation transcript of a TranscriptForker
@@ -355,60 +384,31 @@ func (d *Daemon) rewindCodexSession(
 	return res.ThreadID, res.Path, res.ZeroTurns, nil
 }
 
-// openForkedSession starts a brand-new Mako session bound to a freshly forked
-// conversation ID and transcript path.
-// A zero-turn OMP ACP rewind uses the same seed to keep the source protocol.
-func (d *Daemon) openForkedSession(
-	ctx context.Context,
-	req *protocol.OpenSession,
-	name, conversationID, transcriptPath, acpSessionID, sandboxOf string,
-	pinnedRepo, pinnedRemote *string,
-	freshOMPACP bool,
-) (*session.Session, error) {
-	if conversationID == "" && !freshOMPACP {
-		return nil, errors.New("rewind: forked conversation ID is empty")
-	}
-	id := newSessionID()
-	nodeID := d.config().NodeID
+// forkSeed is the saved session id, of req, that a rewind of the session
+// saved opens: of the conversation forked from saved's (its ID and path
+// filled in once forked), or of a fresh OMP ACP conversation (freshOMPACP)
+// that keeps the source's protocol. acpFork says an ACP session is forked.
+func (d *Daemon) forkSeed(id string, req *protocol.OpenSession, name string, saved savedSession, freshOMPACP, acpFork bool) savedSession {
 	caps := agentreg.Caps(req.GetAgent())
-	if freshOMPACP || acpSessionID != "" || req.GetOmpAcp() || agentspec.IsACP(req.GetAgent(), d.agents()) {
+	if freshOMPACP || acpFork || req.GetOmpAcp() || agentspec.IsACP(req.GetAgent(), d.agents()) {
 		caps |= acp.Caps
 	}
-	seed := savedSession{
+	return savedSession{
 		Info: &protocol.SessionInfo{
-			Id:             id,
-			NodeId:         nodeID,
-			Agent:          req.GetAgent(),
-			Profile:        req.GetProfile(),
-			Project:        req.GetProject(),
-			ConversationId: conversationID,
-			Name:           name,
-			State:          protocol.StateStopped,
-			Caps:           caps,
-			Headless:       freshOMPACP,
+			Id:       id,
+			NodeId:   d.config().NodeID,
+			Agent:    req.GetAgent(),
+			Profile:  req.GetProfile(),
+			Project:  req.GetProject(),
+			Name:     name,
+			State:    protocol.StateStopped,
+			Caps:     caps,
+			Headless: freshOMPACP,
 		},
-		Request:        proto.CloneOf(req),
-		TranscriptPath: transcriptPath,
-		ACPSessionID:   acpSessionID,
-		ForceFresh:     freshOMPACP,
-		Sandbox:        sandboxOf,
-		PinnedRepo:     cloneStringPtr(pinnedRepo),
-		PinnedRemote:   cloneStringPtr(pinnedRemote),
+		Request:      proto.CloneOf(req),
+		ForceFresh:   freshOMPACP,
+		Sandbox:      saved.Sandbox,
+		PinnedRepo:   cloneStringPtr(saved.PinnedRepo),
+		PinnedRemote: cloneStringPtr(saved.PinnedRemote),
 	}
-
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[id] = seed
-	d.sessionMu.Unlock()
-
-	s, err := d.startSession(ctx, id, req)
-	if err != nil {
-		d.sessionMu.Lock()
-		delete(d.saved, id)
-		d.sessionMu.Unlock()
-		return nil, err
-	}
-	return s, nil
 }

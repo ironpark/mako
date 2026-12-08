@@ -308,7 +308,7 @@ func TestFolderSandboxExternalLinkedWorktreeAndSeedPrecedence(t *testing.T) {
 		t.Fatalf("folderSandbox(external linked worktree) = %q, want %q", got, agentspec.SandboxWorkspace)
 	}
 
-	// Verify sandboxSeeds precedence in startSessionAs: a stricter seed ("workspace")
+	// Verify the start's floor (startFrom.floor) takes precedence: a stricter one ("workspace")
 	// MUST win over a weaker parent sandbox ("workspace-ssh").
 	if err := sandbox.Supported(); err != nil {
 		t.Skipf("workspace sandbox unsupported on this host: %v", err)

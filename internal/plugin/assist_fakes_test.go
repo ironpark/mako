@@ -80,18 +80,23 @@ func (f *fakeAsks) Choices() []AgentChoice {
 	return slices.Clone(f.choices)
 }
 
-func (f *fakeAsks) Check(q AgentQuestion) error {
+func (f *fakeAsks) Prepare(_ string, q AgentQuestion) (Asker, error) {
 	f.mu.Lock()
 	f.checked = append(f.checked, q)
 	fn := f.check
 	f.mu.Unlock()
 	if fn != nil {
-		return fn(q)
+		if err := fn(q); err != nil {
+			return nil, err
+		}
 	}
-	return nil
+	return func(ctx context.Context, root string) (string, error) {
+		q.Root = root
+		return f.ask(ctx, q)
+	}, nil
 }
 
-func (f *fakeAsks) Ask(ctx context.Context, _ string, q AgentQuestion) (string, error) {
+func (f *fakeAsks) ask(ctx context.Context, q AgentQuestion) (string, error) {
 	f.mu.Lock()
 	f.asked = append(f.asked, q)
 	fn := f.answer

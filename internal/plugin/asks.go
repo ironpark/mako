@@ -59,15 +59,16 @@ type AgentQuestion struct {
 // AskHost is the daemon's side of agents:ask.
 type AskHost interface {
 	Choices() []AgentChoice
-	// Check reports what Ask would refuse of q, such as an agent that
-	// can't run in q.MinSandbox, so that it is refused before anything is
-	// done for it (a checkout made).
-	Check(q AgentQuestion) error
-	// Ask runs the agent once in root and returns its answer. The host adds
-	// the plugin's header, turns YOLO off, runs it in q.MinSandbox at
-	// least and bounds the run by ctx.
-	Ask(ctx context.Context, plugin string, q AgentQuestion) (string, error)
+	// Prepare resolves the launch q's agent runs, for plugin, and refuses
+	// what its run would (an agent that can't run in q.MinSandbox) before
+	// anything is done for it (a checkout made). The Asker runs that launch.
+	Prepare(plugin string, q AgentQuestion) (Asker, error)
 }
+
+// An Asker runs a prepared ask once, in root (q.Root, or a checkout of it),
+// and returns its answer. The host adds the plugin's header, turns YOLO
+// off, runs it in q.MinSandbox at least and bounds the run by ctx.
+type Asker func(ctx context.Context, root string) (string, error)
 
 // askSandboxFloor is the workspace sandbox an ask about root runs in at
 // least: the floor of the plugin's background schedule for it, and the
@@ -206,7 +207,7 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 			Timeout:    timeout,
 		},
 	}
-	if err := asksHost.Check(ask.q); err != nil {
+	if _, err := asksHost.Prepare(p.id, ask.q); err != nil {
 		return nil, hostErrorf(ErrInvalidArgument, "agent %s cannot be asked here: %v", agentLabel(agentName, profile), err)
 	}
 
@@ -311,13 +312,16 @@ func (p *plugin) runAsk(ask *agentAsk, ctx context.Context, cancel context.Cance
 	}
 	start := time.Now()
 	q := ask.q
-	// Checked again as it runs, which may be long after it was asked:
-	// refused, it makes no checkout.
+	// Prepared again as it runs, which may be long after it was asked:
+	// refused, it makes no checkout, and what runs in the checkout is the
+	// launch prepared.
 	q.MinSandbox = combineSandboxFloor(q.MinSandbox, p.askSandboxFloor(q.Root))
-	if err := p.m.cfg.Asks.Check(q); err != nil {
+	run, err := p.m.cfg.Asks.Prepare(p.id, q)
+	if err != nil {
 		p.tellAskFailed(ask, "failed", err.Error(), elapsedMillis(start))
 		return
 	}
+	root := q.Root
 	if ask.checkout != "" {
 		dir, remove, err := tempCheckout(ctx, q.Root, ask.checkout)
 		if err != nil {
@@ -325,9 +329,9 @@ func (p *plugin) runAsk(ask *agentAsk, ctx context.Context, cancel context.Cance
 			return
 		}
 		defer remove()
-		q.Root = dir
+		root = dir
 	}
-	out, err := p.m.cfg.Asks.Ask(ctx, p.id, q)
+	out, err := run(ctx, root)
 	elapsed := elapsedMillis(start)
 	if err != nil {
 		code := "failed"

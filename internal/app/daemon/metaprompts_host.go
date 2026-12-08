@@ -177,6 +177,10 @@ func (h *daemonMetaPromptHost) targetAgentInfos() []*protocol.AgentInfo {
 }
 
 func (h *daemonMetaPromptHost) Agents(ctx context.Context, agentName string, refresh bool) (metaprompt.AgentCatalog, error) {
+	// A refresh runs the agent (an ACP probe makes a session of it), here
+	// or on another node, outside the sandbox of a sandboxed caller: one
+	// is given the catalogs as cached.
+	refresh = refresh && !h.d.sandboxed(strings.TrimSpace(h.sessionID))
 	infos := h.targetAgentInfos()
 	configured := h.d.agents()
 

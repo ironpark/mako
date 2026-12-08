@@ -307,7 +307,7 @@ func TestARestartIsJournaledBeforeItSpawns(t *testing.T) {
 func TestASavedSessionCloneSharesNothing(t *testing.T) {
 	repo, remote := "repo", "remote"
 	orig := savedSession{
-		RunID: "run", CodexRunID: "codex", Intent: "live", AgentPID: 7,
+		RunID: "run", CodexRunID: "codex", Intent: "live", AgentPID: 7, StartID: "start",
 		Info: &protocol.SessionInfo{Id: "s", Name: "n", Worktree: &protocol.Worktree{Path: "/w", Branch: "b"}},
 		Request: &protocol.OpenSession{Project: "/p", Args: []string{"-x"}, Env: map[string]string{"K": "V"},
 			Worktree: &protocol.Worktree{Path: "/w"}},

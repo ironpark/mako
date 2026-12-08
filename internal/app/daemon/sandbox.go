@@ -95,15 +95,6 @@ func (d *Daemon) configuredSandbox(name, profile string) (string, error) {
 	return p.EffectiveSandbox(a)
 }
 
-// sessionSandbox is the sandbox session id runs, or ran, in ("" for none):
-// its saved entry's, which a start publishes before anything of the session
-// runs (publishStartLocked).
-func (d *Daemon) sessionSandbox(id string) string {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	return d.saved[id].Sandbox
-}
-
 // sandboxedLocked reports whether session id runs, or ran, in the
 // sandbox. The caller holds sessionMu.
 func (d *Daemon) sandboxedLocked(id string) bool {
@@ -630,12 +621,27 @@ func checkConfinable(target string, launch agentspec.Launch) error {
 // session of an endpoint-only ACP agent.
 var errEndpointSessionCore = errors.New("a session of an ACP agent reached at its endpoint needs mako-core, which keeps its connection across daemon restarts; this daemon runs without it")
 
+// checkRunnable is what any run of an agent's launch refuses, session or
+// one-shot, before anything is done for it: a sandbox it can't confine
+// (checkConfinable), or one this platform has no backend for.
+func (d *Daemon) checkRunnable(target string, launch agentspec.Launch) error {
+	if err := checkConfinable(target, launch); err != nil {
+		return err
+	}
+	if launch.Sandbox != "" {
+		if err := d.workspaceSandbox().Supported(); err != nil {
+			return fmt.Errorf("agent %q runs in the workspace sandbox: %w", target, err)
+		}
+	}
+	return nil
+}
+
 // checkLaunch is what a session's start refuses of the launch it settled
-// (its sandbox included), before anything is done for it: a sandbox it
-// can't confine (checkConfinable), a folder it was picked that it can't see
+// (its sandbox included), before anything is done for it: what no run of
+// it can do (checkRunnable), a folder it was picked that it can't see
 // (checkSpawnFolder), or an endpoint without a core to hold its connection.
 func (d *Daemon) checkLaunch(ctx context.Context, target string, launch agentspec.Launch) error {
-	if err := checkConfinable(target, launch); err != nil {
+	if err := d.checkRunnable(target, launch); err != nil {
 		return err
 	}
 	if err := checkSpawnFolder(ctx, launch); err != nil {

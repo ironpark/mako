@@ -70,19 +70,10 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 	return out
 }
 
-// Check refuses q when its agent can't run in the sandbox it would answer in
-// (implements plugin.AskHost): runAgentPromptWith refuses it too, but only
-// after the plugin has made the folder it asks in.
-func (a pluginAsks) Check(q plugin.AgentQuestion) error {
-	launch, err := agentspec.ResolveWith(q.Agent, q.Profile, nil, nil, agentspec.ResolveOptions{WorkDir: q.Root}, a.d.agents())
-	if err != nil {
-		return err
-	}
-	launch.Sandbox = agentspec.InheritedSandbox(q.MinSandbox, launch.Sandbox)
-	return checkConfinable(agentspec.Target(q.Agent, q.Profile), launch)
-}
-
-func (a pluginAsks) Ask(ctx context.Context, id string, q plugin.AgentQuestion) (string, error) {
+// Prepare plans the one-shot run of q (implements plugin.AskHost), with
+// every refusal of it (planOneShot): what the plugin then makes for it (a
+// checkout to run in) is made for the launch that runs.
+func (a pluginAsks) Prepare(id string, q plugin.AgentQuestion) (plugin.Asker, error) {
 	no := false
 	req := &protocol.RunAgentPrompt{
 		Agent:      q.Agent,
@@ -93,15 +84,21 @@ func (a pluginAsks) Ask(ctx context.Context, id string, q plugin.AgentQuestion) 
 		Format:     q.Format,
 		JsonSchema: q.JSONSchema,
 	}
-	runCtx := ctx
-	if q.Timeout > 0 {
-		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(ctx, q.Timeout)
-		defer cancel()
-	}
-	res, err := a.d.runAgentPromptWith(runCtx, req, oneShotOptions{stripYolo: true, minSandbox: q.MinSandbox})
+	o, err := a.d.planOneShot(req, oneShotOptions{stripYolo: true, minSandbox: q.MinSandbox})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return res.GetOutput(), nil
+	return func(ctx context.Context, root string) (string, error) {
+		if q.Timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, q.Timeout)
+			defer cancel()
+		}
+		o.in(root)
+		res, err := a.d.runOneShot(ctx, o)
+		if err != nil {
+			return "", err
+		}
+		return res.GetOutput(), nil
+	}, nil
 }

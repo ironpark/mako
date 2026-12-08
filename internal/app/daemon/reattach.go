@@ -127,7 +127,7 @@ func (d *Daemon) reattachCoresWithLegacy(ctx context.Context, run, legacyRun str
 				d.log.Warn("core recovery deferred", "session", id, "err", err)
 				d.noteRecoveryErr(id, err)
 				quarantine = append(quarantine, metas...)
-				if len(metas) == 0 && e.dialsEndpoint() && (e.Intent == "live" || errors.Is(err, errSandboxEndpoint)) {
+				if len(metas) == 0 && e.dialsEndpoint() && (e.Intent == "live" || errors.Is(err, errSandboxEndpoint) || errors.Is(err, errEndpointSessionCore)) {
 					// An offline remote server has no local core metadata. Protect
 					// its token files and continue booting the other sessions.
 					quarantine = append(quarantine, corewire.Metadata{SessionID: id, ACP: e.ACP})
@@ -773,6 +773,11 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		// before anything is done for it, until it is closed.
 		return false, fmt.Errorf("agent %q: %w", info.GetAgent(), errSandboxEndpoint)
 	}
+	if peer == nil && d.coreBinary == "" {
+		// Its connection is a core's to keep (errEndpointSessionCore): one
+		// this daemon, without one, neither has nor makes.
+		return false, fmt.Errorf("agent %q: %w", info.GetAgent(), errEndpointSessionCore)
+	}
 	launch, err := e.resolveLaunch(e.Request, e.Request.GetEnv(), d.agents())
 	if err != nil {
 		return false, err
@@ -784,7 +789,12 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		// The bridge speaks for the endpoint it reconnects to, which the
 		// configuration may since have moved: the model catalog it records,
 		// for one, is that endpoint's.
-		acp := *launch.ACP
+		// Its other settings are the configuration's, or none: one its
+		// agent no longer has (as a stdio agent's, with no acp block).
+		var acp agentspec.ACPSettings
+		if launch.ACP != nil {
+			acp = *launch.ACP
+		}
 		acp.Transport, acp.Endpoint = acpSpecTransport(e.ACP.Transport), e.ACP.Endpoint
 		launch.ACP, launch.Command = &acp, nil
 	}

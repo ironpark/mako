@@ -297,10 +297,13 @@ func acpUnixDialContext(path string) func(context.Context, string, string) (net.
 	}
 }
 
-// errACPLoopbackRedirect is why a loopback ACP endpoint's client follows no
-// redirect: one could take it to an agent on another host, which the session
+// errACPLoopbackRedirect is why the client of an ACP endpoint on this
+// machine (a Unix socket, or a literal loopback address) follows no
+// redirect: one could take it to an agent elsewhere, which the session
 // would take for one on this machine.
-var errACPLoopbackRedirect = errors.New("an ACP endpoint at a loopback address may not redirect elsewhere")
+var errACPLoopbackRedirect = errors.New("an ACP endpoint on this machine may not redirect elsewhere")
+
+func refuseACPRedirect(*http.Request, []*http.Request) error { return errACPLoopbackRedirect }
 
 // acpEndpointClient is the HTTP client for dialing an HTTP or WebSocket ACP
 // endpoint: for one at a literal loopback address (spec.LoopbackURL), which
@@ -315,12 +318,15 @@ func acpEndpointClient(endpoint string) *http.Client {
 	t.Proxy = nil
 	return &http.Client{
 		Transport:     t,
-		CheckRedirect: func(*http.Request, []*http.Request) error { return errACPLoopbackRedirect },
+		CheckRedirect: refuseACPRedirect,
 	}
 }
 
+// newACPUnixHTTPTransport is the transport of an HTTP ACP endpoint at the
+// Unix socket path, which, like a loopback one (acpEndpointClient), follows
+// no redirect.
 func newACPUnixHTTPTransport(path, endpoint string, opts ...acphttp.ClientOption) *acpHTTPTransport {
-	client := &http.Client{Transport: &http.Transport{DialContext: acpUnixDialContext(path)}}
+	client := &http.Client{Transport: &http.Transport{DialContext: acpUnixDialContext(path)}, CheckRedirect: refuseACPRedirect}
 	return newACPHTTPTransport(endpoint, client, opts...)
 }
 

@@ -135,7 +135,7 @@ func (c *acpCatalogCache) get(agentName, key string) ([]agent.ModelInfo, bool, b
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[agentName]
-	if !ok || (key != "" && e.key != key) {
+	if !ok || e.key != key {
 		return nil, false, false
 	}
 	if e.failed {
@@ -324,19 +324,11 @@ func (d *Daemon) listACPModelsLocal(
 	refresh bool,
 ) (*protocol.AgentModels, error) {
 	isolateHome := d.isolateHome()
+	// A catalog is the one of the launch the configuration resolves to now,
+	// by its key: of none, when it resolves to none, and never another's
+	// (the endpoint it was moved from).
 	launch, err := agentspec.ResolveWith(name, "", nil, nil, agentspec.ResolveOptions{}, configured)
 	if err != nil {
-		if !refresh {
-			if models, ok, failed := d.acpCatalog.get(name, ""); ok && !failed {
-				return &protocol.AgentModels{Models: toProtoModels(models)}, nil
-			}
-			if makoDir, cerr := d.configDir(); cerr == nil && makoDir != "" {
-				if models, ok := acp.LoadCatalogWithEmptyTTL(makoDir, name, "", acpCatalogCacheTTL, acpCatalogEmptyCacheTTL); ok {
-					return &protocol.AgentModels{Models: toProtoModels(models)}, nil
-				}
-			}
-			return &protocol.AgentModels{}, nil
-		}
 		return nil, err
 	}
 	if !launch.IsACP() {

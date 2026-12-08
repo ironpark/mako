@@ -62,6 +62,19 @@ func unconfinableReason(a agentspec.Agent, profile string) string {
 	return agentspec.ErrSandboxEndpoint.Error()
 }
 
+// sessionlessReason is why no session of a's profile ("" for none) can be
+// started on this daemon, as checkLaunch refuses one, or "": one that
+// can't be confined, or one reached at its endpoint without a core here.
+func (d *Daemon) sessionlessReason(a agentspec.Agent, profile string) string {
+	if reason := unconfinableReason(a, profile); reason != "" {
+		return reason
+	}
+	if a.IsRemoteACP() && d.coreBinary == "" {
+		return errEndpointSessionCore.Error()
+	}
+	return ""
+}
+
 // errSpawnFolderEndpoint is why an agent reached at an ACP endpoint off this
 // machine cannot be spawned into a folder or worktree: it can't see them.
 var errSpawnFolderEndpoint = errors.New("this agent is reached at an ACP endpoint that does not share this machine's filesystem (only a Unix socket or a literal loopback address such as 127.0.0.1 does), so it cannot work in a folder or worktree of it; spawn it without folder, worktree or branch")
@@ -120,10 +133,10 @@ func (d *Daemon) availableAgents() []availableAgent {
 		if !spawnable(a) {
 			continue
 		}
-		reason := unconfinableReason(a, "")
+		reason := d.sessionlessReason(a, "")
 		available := availableAgent{Name: name, Spawnable: reason == "" && a.AgentAllowed() && d.agentMCPEnabled(nil), Reason: reason, Profiles: []availableProfile{}}
 		for _, p := range a.Profiles {
-			reason := unconfinableReason(a, p.Name)
+			reason := d.sessionlessReason(a, p.Name)
 			available.Profiles = append(available.Profiles, availableProfile{
 				Name: p.Name, Description: p.Description, Spawnable: reason == "" && p.AgentAllowed() && d.agentMCPEnabled(p.ContextServers), Reason: reason,
 			})
@@ -141,7 +154,7 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 		if !spawnable(a) {
 			continue
 		}
-		if a.Confinable("") && a.AgentAllowed() && d.agentMCPEnabled(nil) {
+		if d.sessionlessReason(a, "") == "" && a.AgentAllowed() && d.agentMCPEnabled(nil) {
 			out = append(out, spawnablePreset{
 				Agent:  name,
 				Target: agentspec.Target(name, ""),
@@ -151,7 +164,7 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 			})
 		}
 		for _, p := range a.Profiles {
-			if !a.Confinable(p.Name) || !p.AgentAllowed() || !d.agentMCPEnabled(p.ContextServers) {
+			if d.sessionlessReason(a, p.Name) != "" || !p.AgentAllowed() || !d.agentMCPEnabled(p.ContextServers) {
 				continue
 			}
 			out = append(out, spawnablePreset{

@@ -795,18 +795,11 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		d.saved = map[string]savedSession{}
 	}
 	d.saved[newID] = seed
-	if saved.Sandbox != "" {
-		if d.sandboxSeeds == nil {
-			d.sandboxSeeds = map[string]string{}
-		}
-		d.sandboxSeeds[newID] = saved.Sandbox
-	}
 	d.sessionMu.Unlock()
 
-	nextSession, err := d.startSessionAs(switching(ctx), newID, nextReq, "")
+	nextSession, err := d.startSessionFrom(switching(ctx), newID, nextReq, "", "", "", startFrom{floor: saved.Sandbox})
 	if err != nil {
 		d.sessionMu.Lock()
-		delete(d.sandboxSeeds, newID)
 		delete(d.saved, newID)
 		d.journalSessionsLocked()
 		d.sessionMu.Unlock()

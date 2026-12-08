@@ -1316,10 +1316,9 @@ type fakeAutoFixAsks struct {
 	choices []plugin.AgentChoice
 }
 
-func (f fakeAutoFixAsks) Choices() []plugin.AgentChoice    { return f.choices }
-func (f fakeAutoFixAsks) Check(plugin.AgentQuestion) error { return nil }
-func (f fakeAutoFixAsks) Ask(_ context.Context, _ string, _ plugin.AgentQuestion) (string, error) {
-	return "", nil
+func (f fakeAutoFixAsks) Choices() []plugin.AgentChoice { return f.choices }
+func (f fakeAutoFixAsks) Prepare(string, plugin.AgentQuestion) (plugin.Asker, error) {
+	return func(context.Context, string) (string, error) { return "", nil }, nil
 }
 
 // checkPromptFits fails t unless text fits in a message to an agent, as

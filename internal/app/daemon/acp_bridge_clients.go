@@ -835,11 +835,7 @@ func (d *Daemon) startACPSession(
 	extraDirs []string,
 	sandboxHome string,
 ) (*session.Session, error) {
-	if s, err := d.claimStart(ctx, id); s != nil || err != nil {
-		return s, err
-	}
-	defer d.endStart(id)
-
+	// The caller's start attempt holds the session's claim (beginStart).
 	if launch.Shown == nil {
 		launch.Shown = slices.Clone(launch.Command)
 	}
@@ -950,17 +946,14 @@ func (d *Daemon) startACPSession(
 	} else {
 		entry.ExemptADBPorts = nil
 	}
-	if d.coreBinary != "" {
-		entry.Intent = "starting"
-		if len(launch.Command) > 0 {
-			entry.RunID = newSessionID()
-		}
+	if d.coreBinary != "" && len(launch.Command) > 0 {
+		entry.RunID = newSessionID()
 	}
 	// Saved, core or none, before the session is registered and its MCP
 	// peer activated: what the agent calls during session/new looks the
 	// session's sandbox up there.
 	d.sessionMu.Lock()
-	unpublish := d.publishStartLocked(id, entry, previous, existed)
+	unpublish := d.publishStartLocked(id, &entry, previous, existed)
 	d.sessionMu.Unlock()
 	started := false
 	defer func() {
@@ -1010,7 +1003,7 @@ func (d *Daemon) startACPSession(
 
 	d.sessionMu.Lock()
 	curPrev, ok := d.saved[id]
-	if (d.coreBinary == "" && !ok) || (d.coreBinary != "" && (curPrev.Intent != "starting" || bridge.runID != curPrev.RunID)) {
+	if !ok || curPrev.StartID != entry.StartID {
 		d.sessionMu.Unlock()
 		_ = bridge.Close()
 		rollbackSession()
@@ -1027,9 +1020,10 @@ func (d *Daemon) startACPSession(
 			s.SetTitle(prevTitle)
 		}
 	}
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
+	// The entry as the start left it, with what changed while it ran: a
+	// name given, a core's run journaled.
+	entry = curPrev
+	entry.StartID, entry.Intent = "", ""
 	entry.Info, entry.TranscriptPath, entry.ACPSessionID = s.Info(), transcriptPath, bridge.acpSessionID.Load()
 	entry.Info.Command = nil
 	entry.WasRunning = true
