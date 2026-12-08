@@ -160,7 +160,7 @@ func withOMPMetadataProbe[T any](ctx context.Context, d *Daemon, profile, projec
 		launch.SetEnv("TMP", dir)
 	}
 	if box != nil {
-		argv, err = sandbox.Command(*box, argv)
+		argv, err = d.workspaceSandbox().Command(*box, argv)
 		if err != nil {
 			return zero, err
 		}

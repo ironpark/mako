@@ -185,7 +185,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		launch.Sandbox = agentspec.SandboxWorkspace
 	}
 	if launch.Sandbox != "" {
-		if err := sandbox.Supported(); err != nil {
+		if err := d.workspaceSandbox().Supported(); err != nil {
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(agentName, req.GetProfile()), err)
 		}
 	}
@@ -311,7 +311,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		defer prep.Cleanup()
 	}
 	if box != nil {
-		if launch.Command, err = sandbox.Command(*box, launch.Command); err != nil {
+		if launch.Command, err = d.workspaceSandbox().Command(*box, launch.Command); err != nil {
 			return nil, err
 		}
 	}

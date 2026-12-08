@@ -581,7 +581,7 @@ func (b *acpBridge) appendRecord(rec acp.Record) {
 func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allowFS, allowTerm bool) (*router.Agent, string, error) {
 	argv := slices.Clone(b.launch.Command)
 	if b.box != nil && len(argv) > 0 {
-		wrapped, err := sandbox.Command(*b.box, argv)
+		wrapped, err := b.d.workspaceSandbox().Command(*b.box, argv)
 		if err != nil {
 			return nil, "", fmt.Errorf("acp sandbox: %w", err)
 		}

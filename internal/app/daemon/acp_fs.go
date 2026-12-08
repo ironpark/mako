@@ -1097,7 +1097,7 @@ func (b *acpBridge) createTerminal(ctx context.Context, params *acp1.CreateTermi
 
 	argv := rawArgv
 	if b.box != nil {
-		wrapped, err := sandbox.Command(*b.box, argv)
+		wrapped, err := b.d.workspaceSandbox().Command(*b.box, argv)
 		if err != nil {
 			return nil, fmt.Errorf("acp terminal: sandbox: %w", err)
 		}

@@ -76,6 +76,9 @@ type Daemon struct {
 	// first time run in, at least: a rewind's of the session it rewinds.
 	// Guarded by sessionMu; a start takes its own.
 	sandboxSeeds map[string]string
+	// confinement confines sandboxed launches; nil is the system's
+	// workspace sandbox (see workspaceSandbox).
+	confinement confinement
 	// sandboxedWorktrees remembers canonical paths of worktrees that hosted a
 	// sandboxed session even after closeSession removes it from saved, so
 	// removeWorktreeLocal and session_close_cmd never run unsandboxed hooks in
