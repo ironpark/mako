@@ -1127,8 +1127,9 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Its sessions start sandboxed, as the agent's configuration says, on
-	// any platform: confined by nothing, but with all else the daemon does
-	// for a sandboxed session from its start.
+	// any unix system this file builds for, whether or not it has a
+	// sandbox: confined by nothing, but with all else the daemon does for a
+	// sandboxed session from its start.
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
 		"claude": {Command: []string{fakeClaude}, Sandbox: agentspec.SandboxWorkspace},
 	}}
@@ -1200,8 +1201,9 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 		t.Fatalf("spawn_agent(branch=...) err = %v, want %v", err, errSandboxWorktree)
 	}
 
-	// 2. Sandboxed session skips all unsandboxed lifecycle hooks.
-	_ = os.Remove(hookMarker)
+	// 2. Sandboxed session skips all unsandboxed lifecycle hooks: neither its
+	// start queued any (hookMarker is kept from then on, so a hook that ran
+	// for it at open fails the check below) nor do they run when fired.
 	d.sessionStartHooks(boxedSess)
 	d.turnDoneHooks(boxedSess)
 	d.sessionEndHooks(boxedSess)
