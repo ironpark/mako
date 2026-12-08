@@ -1054,12 +1054,16 @@ func (e *Editor) HandleTick() bool {
 	if e.readOnly {
 		return false
 	}
+	before := e.input.EditingState()
 	more := e.input.HandleTick()
-	if more || e.input.EditingState().Composing {
+	after := e.input.EditingState()
+	changed := after != before
+	if changed || (more && !after.Composing) {
 		e.blinkFrom = time.Time{}
 	}
-	if e.input.EditingState().Composing {
+	if changed {
 		e.Publish()
+		ggui.RepaintAll()
 	}
 	return more
 }
