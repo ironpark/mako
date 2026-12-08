@@ -822,12 +822,6 @@ func peerRPC(t *testing.T, d *Daemon, typ protocol.Type, body proto.Message) *pr
 	return streamRPC(t, d, true, typ, body)
 }
 
-// localRPC makes one request of d as a front-end on its socket would.
-func localRPC(t *testing.T, d *Daemon, typ protocol.Type, body proto.Message) *protocol.Envelope {
-	t.Helper()
-	return streamRPC(t, d, false, typ, body)
-}
-
 func streamRPC(t *testing.T, d *Daemon, fromPeer bool, typ protocol.Type, body proto.Message) *protocol.Envelope {
 	t.Helper()
 	cConn, sConn := net.Pipe()

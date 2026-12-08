@@ -321,20 +321,20 @@ func TestDaemonRunWaitsForAgentUIShutdownAndWatchers(t *testing.T) {
 // it: padded, cut short or with more after the block's ID.
 func TestAgentBlockSession(t *testing.T) {
 	for name, want := range map[string]string{
-		"agent:sshsess/deploy":      "sshsess",
-		"agent:sshsess":             "sshsess",
-		"agent:sshsess/":            "sshsess",
-		"agent:sshsess/a/b":         "sshsess",
-		" \tagent:sshsess/deploy\n": "sshsess",
-		"agent: sshsess /deploy":    "sshsess",
-		"agent: sshsess/deploy":     "sshsess",
-		"agent:   ":                 "",
-		"agent:/deploy":             "",
-		"agent:":                    "",
-		"Agent:sshsess/deploy":      "",
-		"plugin:x/agent:sshsess":    "",
-		"mako.files":                "",
-		"":                          "",
+		"agent:sshsess/deploy":       "sshsess",
+		"agent:sshsess":              "sshsess",
+		"agent:sshsess/":             "sshsess",
+		"agent:sshsess/a/b":          "sshsess",
+		" \tagent:sshsess/deploy\n":  "sshsess",
+		"agent: sshsess /deploy":     "sshsess",
+		"agent:\u00a0sshsess/deploy": "sshsess",
+		"agent:   ":                  "",
+		"agent:/deploy":              "",
+		"agent:":                     "",
+		"Agent:sshsess/deploy":       "",
+		"plugin:x/agent:sshsess":     "",
+		"mako.files":                 "",
+		"":                           "",
 	} {
 		if got := agentBlockSession(name); got != want {
 			t.Errorf("agentBlockSession(%q) = %q, want %q", name, got, want)
