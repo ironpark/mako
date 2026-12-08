@@ -20,7 +20,8 @@ import (
 // of a plugin no document places. It lists only the blocks a node let in
 // may already watch and tap (revision 30), so their titles give it nothing
 // more: of the agents' blocks, none of a direct-SSH session's, which a
-// peer may neither watch nor tap (hidesAgentBlock).
+// peer may neither watch nor tap (hidesAgentBlock), and none a document
+// places that is gone, whose name alone would tell of its session.
 
 func (d *Daemon) handleListPanels(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serve(d, ctx, stream, env, protocol.TypePanels, func(*protocol.ListPanels) (*protocol.Panels, error) {
@@ -61,9 +62,10 @@ func (d *Daemon) panels(ctx context.Context) []*protocol.Panel {
 				continue
 			}
 			root.Walk(nil, func(path []*layoutdoc.Node) bool {
-				n := path[len(path)-1]
-				if n.Kind == layoutdoc.KindBlock && n.Block != "" && !d.hidesAgentBlock(ctx, agentBlockSession(n.Block)) {
-					add(d.panelOf(n.Block, cat, agents))
+				if n := path[len(path)-1]; n.Kind == layoutdoc.KindBlock && n.Block != "" {
+					if p, ok := d.panelOf(ctx, n.Block, cat, agents); ok {
+						add(p)
+					}
 				}
 				return true
 			})
@@ -80,29 +82,36 @@ func agentPanel(b *protocol.AgentBlock) *protocol.Panel {
 	return &protocol.Panel{Block: b.GetName(), Title: protocol.Printable(b.GetTitle()), Kind: protocol.PanelAgent}
 }
 
-// panelOf is the block of the name as a panel: its title as this node
-// knows it, an agent's among the agents' blocks the asker may see.
-func (d *Daemon) panelOf(name string, cat layoutdoc.Catalog, agents []*protocol.AgentBlock) *protocol.Panel {
+// panelOf is the block of the name a document places as a panel: its
+// title as this node knows it, an agent's among agents, the agents' blocks
+// the asker of ctx may see. A peer is told of an agent's block only as
+// one of those: one it may not see, or one gone, as of a session closed
+// or never on this node, is left out rather than listed as missing, as
+// its name holds the session's ID; ok is false then.
+func (d *Daemon) panelOf(ctx context.Context, name string, cat layoutdoc.Catalog, agents []*protocol.AgentBlock) (p *protocol.Panel, ok bool) {
 	switch {
 	case strings.HasPrefix(name, "plugin:"):
 		if d.plugins != nil {
 			for _, b := range d.plugins.Blocks() {
 				if b.Name == name {
-					return &protocol.Panel{Block: name, Title: b.Title, Kind: protocol.PanelPlugin}
+					return &protocol.Panel{Block: name, Title: b.Title, Kind: protocol.PanelPlugin}, true
 				}
 			}
 		}
-		return &protocol.Panel{Block: name, Kind: protocol.PanelMissing}
+		return &protocol.Panel{Block: name, Kind: protocol.PanelMissing}, true
 	case strings.HasPrefix(name, "agent:"):
 		if i := slices.IndexFunc(agents, func(b *protocol.AgentBlock) bool { return b.GetName() == name }); i >= 0 {
-			return agentPanel(agents[i])
+			return agentPanel(agents[i]), true
 		}
-		return &protocol.Panel{Block: name, Kind: protocol.PanelMissing}
+		if isFromPeer(ctx) {
+			return nil, false
+		}
+		return &protocol.Panel{Block: name, Kind: protocol.PanelMissing}, true
 	}
 	for _, b := range layoutdoc.Builtin() {
 		if b.Name == name {
-			return &protocol.Panel{Block: name, Title: b.Title, Kind: protocol.PanelBuiltin}
+			return &protocol.Panel{Block: name, Title: b.Title, Kind: protocol.PanelBuiltin}, true
 		}
 	}
-	return &protocol.Panel{Block: name, Kind: protocol.PanelMissing}
+	return &protocol.Panel{Block: name, Kind: protocol.PanelMissing}, true
 }

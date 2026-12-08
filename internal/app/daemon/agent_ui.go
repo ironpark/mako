@@ -322,7 +322,7 @@ func (d *Daemon) agentBlocksFor(ctx context.Context) []*protocol.AgentBlock {
 }
 
 // agentBlockSession is the session an agent block's name,
-// agent:<session>/<id>, embeds; "" for a name of no agent's. Unlike
+// agent:<session>/<id>, embeds, trimmed; "" for a name of no agent's. Unlike
 // agentstore's own parse it does not check the name's form, so a request
 // naming a malformed block of a hidden session is refused all the same.
 func agentBlockSession(name string) string {
@@ -331,5 +331,5 @@ func agentBlockSession(name string) string {
 		return ""
 	}
 	session, _, _ := strings.Cut(rest, "/")
-	return session
+	return strings.TrimSpace(session)
 }
