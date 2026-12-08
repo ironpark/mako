@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -240,6 +241,14 @@ type codexRestartOutcome struct {
 	initUsage     *protocol.Usage
 	initGoal      *protocol.GoalStatus
 	initFastMode  bool
+	initModels    []agent.ModelInfo
+	initEntries   []appserver.ModelListEntry
+	initModel     string
+	initEffort    string
+	initMode      string
+	initCollab    string
+	initApproval  string
+	initSandbox   string
 	threadID      string
 	threadPath    string
 	resumedThread bool
@@ -259,55 +268,70 @@ type codexBridge struct {
 	launchCfg     *codexServerLaunchConfig
 	restartServer func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error)
 
-	mu                  sync.Mutex
-	closed              bool
-	epoch               uint64
-	session             *session.Session
-	taskEpoch           uint64
-	onTaskRelease       func()
-	restarting          bool
-	swapped             chan struct{} // closed and replaced on client/restart state changes
-	cmd                 *exec.Cmd
-	coreClient          *core.Client
-	exited              chan struct{}
-	client              *appserver.AppServerClient
-	cleanupFiles        func()
-	serverUserAgent     string
-	tid                 string
-	pendingPath         string // rollout path reported by app-server, bound once written on disk
-	subscribed          bool
-	bound               bool            // true once ConversationId + verified rollout path are bound
-	ignored             map[string]bool // ephemeral / subagent thread IDs to ignore
-	abandoned           map[string]bool // previous top-level thread IDs switched away from
-	initUsage           *protocol.Usage
-	initGoal            *protocol.GoalStatus
-	goalUnsupported     bool
-	fastMode            bool
-	initFastMode        bool
-	serviceTierOverride string
-	serviceTierDirty    bool
-	lastSeq             int64
-	activeTurn          string          // active liveHub step label
-	activeTurnID        string          // server-assigned turn ID when known
-	turnActive          bool            // true while a turn is in flight
-	turnDone            chan struct{}   // closed when active turn settles
-	completedTurns      map[string]bool // dedup turn/completed and codex/event completions
-	aborting            *inFlightAbort  // non-nil while an abort is in progress
-	itemIndices         map[string]int32
-	nextBlock           int32
-	thinkingSeen        map[string]bool
-	fgItems             map[string]bool
-	fgProcesses         map[string]bool
-	bgUnsupported       bool
-	bgInFlight          bool
-	bgDirty             bool
-	bgWorker            uint64
-	bgTimer             *time.Timer
-	bgStarted           map[string]int64
-	bgHasTasks          bool
-	sideWaiters         map[string]*codexSideWaiter
-	sideForking         int
-	sideForkDone        chan struct{}
+	mu                        sync.Mutex
+	closed                    bool
+	epoch                     uint64
+	session                   *session.Session
+	taskEpoch                 uint64
+	onTaskRelease             func()
+	restarting                bool
+	swapped                   chan struct{} // closed and replaced on client/restart state changes
+	cmd                       *exec.Cmd
+	coreClient                *core.Client
+	exited                    chan struct{}
+	client                    *appserver.AppServerClient
+	cleanupFiles              func()
+	serverUserAgent           string
+	tid                       string
+	pendingPath               string // rollout path reported by app-server, bound once written on disk
+	subscribed                bool
+	bound                     bool            // true once ConversationId + verified rollout path are bound
+	ignored                   map[string]bool // ephemeral / subagent thread IDs to ignore
+	abandoned                 map[string]bool // previous top-level thread IDs switched away from
+	initUsage                 *protocol.Usage
+	initGoal                  *protocol.GoalStatus
+	goalUnsupported           bool
+	fastMode                  bool
+	initFastMode              bool
+	serviceTierOverride       string
+	serviceTierDirty          bool
+	model                     string
+	effort                    string
+	permissionMode            string
+	collabMode                string
+	approvalPolicy            string
+	sandboxMode               string
+	modelOverride             string
+	modelDirty                bool
+	effortOverride            string
+	effortDirty               bool
+	modeOverride              string
+	modeDirty                 bool
+	settingsUpdateUnsupported bool
+	modelCatalog              []agent.ModelInfo
+	modelEntries              []appserver.ModelListEntry
+	lastSeq                   int64
+	activeTurn                string          // active liveHub step label
+	activeTurnID              string          // server-assigned turn ID when known
+	turnActive                bool            // true while a turn is in flight
+	turnDone                  chan struct{}   // closed when active turn settles
+	completedTurns            map[string]bool // dedup turn/completed and codex/event completions
+	aborting                  *inFlightAbort  // non-nil while an abort is in progress
+	itemIndices               map[string]int32
+	nextBlock                 int32
+	thinkingSeen              map[string]bool
+	fgItems                   map[string]bool
+	fgProcesses               map[string]bool
+	bgUnsupported             bool
+	bgInFlight                bool
+	bgDirty                   bool
+	bgWorker                  uint64
+	bgTimer                   *time.Timer
+	bgStarted                 map[string]int64
+	bgHasTasks                bool
+	sideWaiters               map[string]*codexSideWaiter
+	sideForking               int
+	sideForkDone              chan struct{}
 }
 
 type codexSideWaiter struct {
@@ -1174,26 +1198,29 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 		return DeliveryUnsentError, err
 	}
 
+	input := []appserver.UserInput{{Type: "text", Text: text}}
+
 	b.mu.Lock()
-	dirty := b.serviceTierDirty
-	tier := b.serviceTierOverride
+	hasDirty := b.hasPendingSettingsLocked()
 	turnActive := b.turnActive
+	var turnParams appserver.TurnStartParams
+	var sentModel, sentEffort, sentMode, sentTier string
+	if hasDirty {
+		turnParams = appserver.TurnStartParams{
+			ThreadID: tid,
+			Input:    input,
+		}
+		sentModel, sentEffort, sentMode, sentTier = b.applyTurnStartOverridesLocked(&turnParams)
+	}
 	b.mu.Unlock()
 
-	input := []appserver.UserInput{{Type: "text", Text: text}}
 	triedTurnStart := false
-	if dirty && tier != "" && !turnActive {
+	if hasDirty && !turnActive {
 		triedTurnStart = true
-		res, startErr := client.TurnStart(tctx, appserver.TurnStartParams{
-			ThreadID:    tid,
-			Input:       input,
-			ServiceTier: tier,
-		})
+		res, startErr := client.TurnStart(tctx, turnParams)
 		if startErr == nil || errors.Is(startErr, appserver.ErrResponseDecode) {
 			b.mu.Lock()
-			if b.serviceTierOverride == tier {
-				b.serviceTierDirty = false
-			}
+			b.clearSentOverridesLocked(sentModel, sentEffort, sentMode, sentTier)
 			if res.Turn.ID != "" {
 				b.noteTurnStartedLocked(res.Turn.ID)
 			}
@@ -1206,7 +1233,7 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 		if !appserver.IsInvalidRequest(startErr) && !isCodexTurnBusyError(startErr) {
 			return DeliveryUnsentError, startErr
 		}
-		// Busy or -32600: fall back to thread/queue/add keeping serviceTierDirty = true.
+		// Busy or -32600: fall back to thread/queue/add keeping pending overrides dirty.
 	}
 
 	_, err = client.ThreadQueueAdd(tctx, appserver.ThreadQueueAddParams{
@@ -1225,15 +1252,13 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 			ThreadID: tid,
 			Input:    input,
 		}
-		if dirty && tier != "" {
-			params.ServiceTier = tier
-		}
+		b.mu.Lock()
+		sentModel, sentEffort, sentMode, sentTier = b.applyTurnStartOverridesLocked(&params)
+		b.mu.Unlock()
 		res, startErr := client.TurnStart(tctx, params)
 		if startErr == nil || errors.Is(startErr, appserver.ErrResponseDecode) {
 			b.mu.Lock()
-			if dirty && b.serviceTierOverride == tier {
-				b.serviceTierDirty = false
-			}
+			b.clearSentOverridesLocked(sentModel, sentEffort, sentMode, sentTier)
 			if res.Turn.ID != "" {
 				b.noteTurnStartedLocked(res.Turn.ID)
 			}

@@ -54,9 +54,9 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		var catalog []*protocol.AgentModel
 		ompStructured := isOMPStructuredSession(s)
-		if ompStructured {
-			catalog = s.GetControls().GetModelCatalog()
-		} else if agentName != "" {
+		if sessionCat := s.GetControls().GetModelCatalog(); len(sessionCat) > 0 {
+			catalog = sessionCat
+		} else if !ompStructured && agentName != "" {
 			catalog = catalogs[agentName]
 		}
 		linked := conn.OK || (m.link != nil && m.link.isLinked())
@@ -79,7 +79,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 			a.effort == b.effort && a.fastMode == b.fastMode && a.linked == b.linked && a.ompStructured == b.ompStructured &&
 			a.ompRunning == b.ompRunning && a.ompRPC == b.ompRPC &&
 			proto.Equal(a.controls, b.controls) &&
-			(a.ompStructured || slices.EqualFunc(a.catalog, b.catalog, func(x, y *protocol.AgentModel) bool { return proto.Equal(x, y) }))
+			slices.EqualFunc(a.catalog, b.catalog, func(x, y *protocol.AgentModel) bool { return proto.Equal(x, y) })
 	})
 	skills := liveSkillPicker(m, id, state, input, ggui.Map(now, func(r running) bool { return r.ompRunning }),
 		ggui.Map(now, func(r running) bool { return r.ompRPC }))
@@ -123,7 +123,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 				list := ggui.If(picker.open, func() ggui.Widget {
 					if !m.ompRPCControls(id) {
 						models := ompRPCModelPickerList(picker, choices, r.model, true, choose)
-						if effort := effortMenu(m, id, r.effort, efforts); effort != nil {
+						if effort := effortMenu(m, id, r.agent, r.effort, efforts); effort != nil {
 							return widget.Column(effort, models).Stretch()
 						}
 						return models
@@ -147,7 +147,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		}
 		items = append(items, skills)
 		if !r.ompRPC {
-			if w := effortMenu(m, id, r.effort, efforts); w != nil {
+			if w := effortMenu(m, id, r.agent, r.effort, efforts); w != nil {
 				items = append(items, w)
 			}
 		}
@@ -432,8 +432,18 @@ func liveModelChoices(ids []string, catalog []*protocol.AgentModel) []*protocol.
 	return choices
 }
 
+// modelSettingsScopeNote explains whether changing model/effort persists as
+// the agent's global default (slash-command drivers like Claude/Agy) or stays
+// scoped to this session (Codex app-server, ACP, OMP).
+func modelSettingsScopeNote(agentName string) string {
+	if _, ok := registry.As[agent.Models](agentName); ok {
+		return T("The agent keeps these as your default")
+	}
+	return T("Applies to this session only")
+}
+
 // modelMenu is the dedicated model chip, which sets the agent's model to one
-// of those it offers; the agent keeps what is set as the user's default.
+// of those it offers.
 func modelMenu(m *model, id, agentName, current, effort string, models []string, catalog []*protocol.AgentModel) ggui.Widget {
 	if len(models) == 0 {
 		if current == "" {
@@ -447,7 +457,7 @@ func modelMenu(m *model, id, agentName, current, effort string, models []string,
 			m.configureAgent(id, &protocol.ConfigureAgent{Model: to})
 		}).Checked(modelMatches(current, to, catalog)))
 	}
-	items = append(items, ui.MenuSeparator(), ui.MenuItem(T("The agent keeps these as your default"), nil).Disabled(true))
+	items = append(items, ui.MenuSeparator(), ui.MenuItem(modelSettingsScopeNote(agentName), nil).Disabled(true))
 	tip := current
 	if tip == "" {
 		tip = T("Model")
@@ -470,8 +480,8 @@ func effortChip(effort string, selectable bool) ggui.Widget {
 }
 
 // effortMenu is the dedicated reasoning effort chip, opening a stepped slider
-// popover over the offered effort tiers; the agent keeps what is set as default.
-func effortMenu(m *model, id, current string, efforts []string) ggui.Widget {
+// popover over the offered effort tiers.
+func effortMenu(m *model, id, agentName, current string, efforts []string) ggui.Widget {
 	if len(efforts) == 0 {
 		if current == "" {
 			return nil
@@ -536,15 +546,16 @@ func effortMenu(m *model, id, current string, efforts []string) ggui.Widget {
 		header,
 		widget.Column(slider, ticks).Gap(4).Stretch(),
 		widget.Box().Height(1).Fill(skin.Surface3),
-		ui.OverflowTooltip(widget.Text(T("The agent keeps these as your default")).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
+		ui.OverflowTooltip(widget.Text(modelSettingsScopeNote(agentName)).Size(11.5).Color(skin.ExtraMuted).NoWrap().Ellipsis()),
 	).Gap(10).Stretch()
 
 	tip := T("Effort")
 	if current != "" {
 		tip = Tf("%s effort", effortLabel(current))
 	}
+	popWidth := float64(min(max(264, len(efforts)*52), 360))
 	pop := ui.PopoverWith(effortChip(current, true), body).
-		Width(264).Pad(12).
+		Width(popWidth).Pad(12).
 		Side(widget.PopupTop).
 		Align(widget.PopupStart).
 		Name(T("Effort")).
@@ -629,7 +640,8 @@ func (m *model) configureAgent(id string, req *protocol.ConfigureAgent) {
 				cur.FastMode = updated.GetFastMode()
 				cur.Controls = proto.CloneOf(updated.GetControls())
 			})
-			if isOMPStructuredSession(updated) && (req.GetModel() != "" || isOMPRPCSession(updated) && req.GetEffort() != "") {
+			if (isOMPStructuredSession(updated) || updated.GetAgent() == "codex" || updated.GetCaps()&protocol.CapACP != 0) &&
+				(req.GetModel() != "" || req.GetEffort() != "" || req.GetMode() != "") {
 				if state := m.chats[id]; state != nil {
 					state.reread = state.loading
 					m.loadChat(id, state)
@@ -677,7 +689,7 @@ func effortLabel(effort string) string {
 // modelOptionLabel formats a selectable model alias or ID for the model menu,
 // preferring the agent catalog's human-readable display name when present.
 func modelOptionLabel(id string, catalog []*protocol.AgentModel) string {
-	if cm := catalogModelByID(catalog, id); cm != nil && cm.GetName() != "" && !strings.EqualFold(cm.GetName(), cm.GetId()) {
+	if cm := catalogModelByID(catalog, id); cm != nil && cm.GetName() != "" && cm.GetName() != cm.GetId() {
 		return cm.GetName()
 	}
 	if strings.HasPrefix(id, "claude-") {
@@ -721,7 +733,7 @@ func catalogModelByID(catalog []*protocol.AgentModel, id string) *protocol.Agent
 
 func isKnownEffortTier(s string) bool {
 	switch strings.ToLower(strings.TrimSpace(s)) {
-	case "low", "medium", "high", "xhigh", "max":
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra":
 		return true
 	}
 	return false

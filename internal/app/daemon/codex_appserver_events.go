@@ -118,11 +118,35 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			b.mu.Unlock()
 			return
 		}
+		var (
+			reportUsage *protocol.Usage
+			shouldFlush bool
+		)
 		if p.Thread.ID == b.tid {
 			if p.Thread.Path != "" && b.pendingPath == "" {
 				b.pendingPath = p.Thread.Path
 			}
+			u := &protocol.Usage{}
+			if p.Thread.Model != "" && !b.modelDirty {
+				b.model = p.Thread.Model
+				u.Model = p.Thread.Model
+			}
+			if p.Thread.ReasoningEffort != "" && !b.effortDirty {
+				b.effort = p.Thread.ReasoningEffort
+				u.Effort = p.Thread.ReasoningEffort
+			}
+			if !u.IsZero() {
+				reportUsage = u
+			}
+			shouldFlush = b.modelDirty || b.effortDirty || b.modeDirty
 			b.mu.Unlock()
+			if reportUsage != nil && b.isCurrentEpoch(epoch) {
+				s.Report(reportUsage)
+				d.live.notifyChanged(s.ID())
+			}
+			if shouldFlush {
+				go b.flushPendingSettings(s, epoch)
+			}
 			d.maybeBindCodexThread(s, b, epoch)
 			return
 		}
@@ -138,8 +162,25 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		b.settleTurnLocked()
 		b.fgItems = map[string]bool{}
 		b.fgProcesses = map[string]bool{}
+		u := &protocol.Usage{}
+		if p.Thread.Model != "" && !b.modelDirty {
+			b.model = p.Thread.Model
+			u.Model = p.Thread.Model
+		}
+		if p.Thread.ReasoningEffort != "" && !b.effortDirty {
+			b.effort = p.Thread.ReasoningEffort
+			u.Effort = p.Thread.ReasoningEffort
+		}
+		if !u.IsZero() {
+			reportUsage = u
+		}
+		shouldFlush = b.modelDirty || b.effortDirty || b.modeDirty
 		b.mu.Unlock()
 		if b.isCurrentEpoch(epoch) {
+			if reportUsage != nil {
+				s.Report(reportUsage)
+				d.live.notifyChanged(s.ID())
+			}
 			s.ClearGoal()
 			if p.Thread.Goal != nil {
 				canEdit, canClear := b.goalActionCapabilities()
@@ -147,6 +188,9 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 					s.ReportBridgeGoal(goal)
 				}
 			}
+		}
+		if shouldFlush {
+			go b.flushPendingSettings(s, epoch)
 		}
 		b.rebindTaskBridge(s, epoch)
 		d.maybeBindCodexThread(s, b, epoch)
@@ -463,13 +507,47 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		if p.ThreadSettings.ServiceTier != nil {
 			fast = appserver.IsFastServiceTier(*p.ThreadSettings.ServiceTier)
 		}
+		u := &protocol.Usage{}
+		applyThreadMetadata(u, p.ThreadSettings.Model, p.ThreadSettings.Effort, p.ThreadSettings.ApprovalPolicy, p.ThreadSettings.SandboxPolicy, p.ThreadSettings.CollaborationMode)
+		approval := parseCodexApproval(p.ThreadSettings.ApprovalPolicy)
+		sandboxStr := normalizeCodexSandbox(p.ThreadSettings.SandboxPolicy)
+		var collabMode string
+		if p.ThreadSettings.CollaborationMode != nil {
+			collabMode = strings.TrimSpace(p.ThreadSettings.CollaborationMode.Mode)
+		}
 		b.mu.Lock()
 		sameEpoch := b.epoch == epoch
 		curTID := b.tid
-		if sameEpoch && curTID != "" && p.ThreadID == curTID && hasServiceTier {
-			b.fastMode = fast
-			b.serviceTierOverride = appserver.ServiceTierForFastMode(fast)
-			b.serviceTierDirty = false
+		if sameEpoch && curTID != "" && p.ThreadID == curTID {
+			if hasServiceTier {
+				b.fastMode = fast
+				b.serviceTierOverride = appserver.ServiceTierForFastMode(fast)
+				b.serviceTierDirty = false
+			}
+			if u.GetModel() != "" {
+				b.model = u.GetModel()
+				b.modelOverride = u.GetModel()
+				b.modelDirty = false
+			}
+			if u.GetEffort() != "" {
+				b.effort = u.GetEffort()
+				b.effortOverride = u.GetEffort()
+				b.effortDirty = false
+			}
+			if approval != "" {
+				b.approvalPolicy = approval
+			}
+			if sandboxStr != "" {
+				b.sandboxMode = sandboxStr
+			}
+			if collabMode != "" {
+				b.collabMode = collabMode
+			}
+			if u.GetPermissionMode() != "" {
+				b.permissionMode = u.GetPermissionMode()
+				b.modeOverride = u.GetPermissionMode()
+				b.modeDirty = false
+			}
 		}
 		b.mu.Unlock()
 		if !sameEpoch || curTID == "" || p.ThreadID != curTID {
@@ -478,13 +556,12 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		if hasServiceTier && b.isCurrentEpoch(epoch) {
 			s.ReportFastMode(fast)
 		}
-		u := &protocol.Usage{}
-		applyThreadMetadata(u, p.ThreadSettings.Model, p.ThreadSettings.Effort, p.ThreadSettings.ApprovalPolicy, p.ThreadSettings.SandboxPolicy)
 		if hasServiceTier {
 			u.FastMode = new(fast)
 		}
 		if !u.IsZero() && b.isCurrentEpoch(epoch) {
 			s.Report(u)
+			d.live.notifyChanged(s.ID())
 		}
 
 	case "thread/goal/updated":
@@ -636,6 +713,7 @@ func (d *Daemon) maybeSwitchCodexThread(s *session.Session, b *codexBridge, thre
 	var (
 		reportFast  bool
 		fastModeVal bool
+		switchUsage = &protocol.Usage{}
 	)
 	b.mu.Lock()
 	if b.epoch != epoch {
@@ -654,17 +732,32 @@ func (d *Daemon) maybeSwitchCodexThread(s *session.Session, b *codexBridge, thre
 	b.pendingPath = res.Thread.Path
 	b.subscribed = false
 	b.bound = false
+	if res.Thread.Model != "" && !b.modelDirty {
+		b.model = res.Thread.Model
+		b.modelOverride = res.Thread.Model
+		switchUsage.Model = res.Thread.Model
+	}
+	if res.Thread.ReasoningEffort != "" && !b.effortDirty {
+		b.effort = res.Thread.ReasoningEffort
+		b.effortOverride = res.Thread.ReasoningEffort
+		switchUsage.Effort = res.Thread.ReasoningEffort
+	}
 	if res.ServiceTier != "" && !b.serviceTierDirty {
 		fastModeVal = appserver.IsFastServiceTier(res.ServiceTier)
 		b.fastMode = fastModeVal
 		b.serviceTierOverride = appserver.ServiceTierForFastMode(fastModeVal)
 		reportFast = true
+		switchUsage.FastMode = new(fastModeVal)
 	}
 	b.settleTurnLocked()
 	b.fgItems = map[string]bool{}
 	b.fgProcesses = map[string]bool{}
 	b.mu.Unlock()
 	if b.isCurrentEpoch(epoch) {
+		if !switchUsage.IsZero() && s != nil {
+			s.Report(switchUsage)
+			d.live.notifyChanged(s.ID())
+		}
 		if reportFast && s != nil {
 			s.ReportFastMode(fastModeVal)
 		}
@@ -698,12 +791,47 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 	var (
 		reportFast  bool
 		fastModeVal bool
+		u           = &protocol.Usage{}
 	)
+	meta := &protocol.Usage{}
+	applyThreadMetadata(meta, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox, res.CollaborationMode)
+	approval := parseCodexApproval(res.ApprovalPolicy)
+	sandboxStr := normalizeCodexSandbox(res.Sandbox)
+	var collabMode string
+	if res.CollaborationMode != nil {
+		collabMode = strings.TrimSpace(res.CollaborationMode.Mode)
+	}
 	b.mu.Lock()
 	if b.epoch == epoch && b.tid == threadID {
 		b.subscribed = true
 		if res.Thread.Path != "" {
 			b.pendingPath = res.Thread.Path
+		}
+		if meta.GetModel() != "" && !b.modelDirty {
+			b.model = meta.GetModel()
+			b.modelOverride = meta.GetModel()
+			u.Model = meta.GetModel()
+		}
+		if meta.GetEffort() != "" && !b.effortDirty {
+			b.effort = meta.GetEffort()
+			b.effortOverride = meta.GetEffort()
+			u.Effort = meta.GetEffort()
+		}
+		if !b.modeDirty {
+			if approval != "" {
+				b.approvalPolicy = approval
+			}
+			if sandboxStr != "" {
+				b.sandboxMode = sandboxStr
+			}
+			if collabMode != "" {
+				b.collabMode = collabMode
+			}
+			if meta.GetPermissionMode() != "" {
+				b.permissionMode = meta.GetPermissionMode()
+				b.modeOverride = meta.GetPermissionMode()
+				u.PermissionMode = meta.GetPermissionMode()
+			}
 		}
 		if res.ServiceTier != "" && !b.serviceTierDirty {
 			fastModeVal = appserver.IsFastServiceTier(res.ServiceTier)
@@ -713,13 +841,12 @@ func (d *Daemon) trySubscribeCodexThread(s *session.Session, b *codexBridge, thr
 		}
 	}
 	b.mu.Unlock()
-	u := &protocol.Usage{}
-	applyThreadMetadata(u, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
 	if reportFast {
 		u.FastMode = new(fastModeVal)
 	}
 	if !u.IsZero() && s != nil && b.isCurrentEpoch(epoch) {
 		s.Report(u)
+		d.live.notifyChanged(s.ID())
 	}
 	if reportFast && s != nil && b.isCurrentEpoch(epoch) {
 		s.ReportFastMode(fastModeVal)
@@ -816,28 +943,22 @@ func applyRateLimits(u *protocol.Usage, snap appserver.RateLimitSnapshot) {
 	}
 }
 
-func applyThreadMetadata(u *protocol.Usage, model, effort string, rawApproval, rawSandbox json.RawMessage) {
+func applyThreadMetadata(u *protocol.Usage, model, effort string, rawApproval, rawSandbox json.RawMessage, collab *appserver.CollaborationMode) {
 	if model != "" {
 		u.Model = model
+	}
+	if effort == "" && collab != nil && collab.Settings.ReasoningEffort != nil {
+		effort = strings.TrimSpace(*collab.Settings.ReasoningEffort)
 	}
 	if effort != "" {
 		u.Effort = effort
 	}
-	var approval string
-	_ = json.Unmarshal(rawApproval, &approval)
-	var sandbox struct {
-		Type string `json:"type"`
+	var collabMode string
+	if collab != nil {
+		collabMode = collab.Mode
 	}
-	_ = json.Unmarshal(rawSandbox, &sandbox)
-	switch {
-	case (sandbox.Type == "dangerFullAccess" || sandbox.Type == "danger-full-access") && approval == "never":
-		u.PermissionMode = "bypassPermissions"
-	case sandbox.Type == "workspaceWrite" || sandbox.Type == "workspace-write":
-		u.PermissionMode = "acceptEdits"
-	case sandbox.Type == "readOnly" || sandbox.Type == "read-only":
-		u.PermissionMode = "readOnly"
-	case sandbox.Type != "":
-		u.PermissionMode = "default"
+	if mode := codexPermissionMode(parseCodexApproval(rawApproval), normalizeCodexSandbox(rawSandbox), collabMode); mode != "" {
+		u.PermissionMode = mode
 	}
 }
 

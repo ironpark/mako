@@ -33,11 +33,11 @@ func tomlString(s string) string {
 	return b.String()
 }
 
-// parseServiceTierConfig parses a Codex `-c service_tier=<val>` override and
-// returns the unquoted service tier value when present.
-func parseServiceTierConfig(kv string) (string, bool) {
+// parseStringConfig parses a Codex `-c <key>=<val>` override and returns the
+// unquoted string value when the key matches.
+func parseStringConfig(kv, key string) (string, bool) {
 	k, v, ok := strings.Cut(kv, "=")
-	if !ok || strings.TrimSpace(k) != "service_tier" {
+	if !ok || strings.TrimSpace(k) != key {
 		return "", false
 	}
 	v = strings.TrimSpace(v)
@@ -49,6 +49,16 @@ func parseServiceTierConfig(kv string) (string, bool) {
 		return "", false
 	}
 	return v, true
+}
+
+func (out *RemoteLaunchSplit) observeConfigOverride(kv string) {
+	if tier, ok := parseStringConfig(kv, "service_tier"); ok {
+		out.ServiceTier = tier
+	} else if effort, ok := parseStringConfig(kv, "model_reasoning_effort"); ok {
+		out.Effort = effort
+	} else if model, ok := parseStringConfig(kv, "model"); ok && out.Model == "" {
+		out.Model = model
+	}
 }
 
 // codexValueFlags lists Codex CLI flags that consume the following argument
@@ -103,9 +113,11 @@ type RemoteLaunchSplit struct {
 	TUIArgs        []string // TUI-safe flags for both new and resumed `codex --remote` sessions
 	NewTUIArgs     []string // permission/sandbox flags for brand-new `codex --remote` sessions (rejected by `resume`)
 	Model          string   // -m / --model (forwarded to thread/start & TUI)
+	Effort         string   // -c model_reasoning_effort=... if explicitly supplied
 	ServiceTier    string   // -c service_tier=... if explicitly supplied
 	ApprovalPolicy string   // -a / --ask-for-approval, or "never" for YOLO
 	Sandbox        string   // -s / --sandbox, or "danger-full-access" for YOLO
+	WritableRoots  []string // --add-dir paths forwarded to workspaceWrite sandbox policies
 	Cwd            string   // -C / --cd if explicitly supplied
 	ResumeID       string   // thread ID from `resume <id>` if present
 	Prompt         string   // optional positional prompt
@@ -191,9 +203,7 @@ func SplitRemoteLaunch(command []string) RemoteLaunchSplit {
 		case "-c", "--config":
 			if v, ok := nextVal(); ok {
 				out.ServerArgs = append(out.ServerArgs, "-c", v)
-				if tier, ok := parseServiceTierConfig(v); ok {
-					out.ServiceTier = tier
-				}
+				out.observeConfigOverride(v)
 			}
 		case "--enable", "--disable":
 			if v, ok := nextVal(); ok {
@@ -258,9 +268,7 @@ func SplitRemoteLaunch(command []string) RemoteLaunchSplit {
 				case "-c":
 					v := arg[2:]
 					out.ServerArgs = append(out.ServerArgs, "-c", v)
-					if tier, ok := parseServiceTierConfig(v); ok {
-						out.ServiceTier = tier
-					}
+					out.observeConfigOverride(v)
 					continue
 				}
 			}
@@ -303,6 +311,7 @@ func SplitRemoteLaunch(command []string) RemoteLaunchSplit {
 		}
 	}
 	if len(addDirs) > 0 {
+		out.WritableRoots = slices.Clone(addDirs)
 		out.ServerArgs = append(out.ServerArgs, "-c", "sandbox_workspace_write.writable_roots="+jsonString(addDirs))
 	}
 

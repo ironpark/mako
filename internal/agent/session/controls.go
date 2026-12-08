@@ -137,6 +137,47 @@ func (s *Session) SetDynamicEfforts(efforts []string) {
 	s.changedLocked()
 }
 
+// SetDynamicControls atomically updates the session's dynamic modes, models,
+// efforts, and model catalog under one lock, notifying listeners once when
+// anything changes.
+func (s *Session) SetDynamicControls(modes, models, efforts []string, catalog []*protocol.AgentModel) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state == protocol.StateExited {
+		return
+	}
+	changed := false
+	if !slices.Equal(s.dynamicModes, modes) {
+		s.dynamicModes = slices.Clone(modes)
+		changed = true
+	}
+	if !slices.Equal(s.dynamicModels, models) {
+		s.dynamicModels = slices.Clone(models)
+		changed = true
+	}
+	if !slices.Equal(s.dynamicEfforts, efforts) {
+		s.dynamicEfforts = slices.Clone(efforts)
+		changed = true
+	}
+	if !slices.EqualFunc(s.dynamicModelCatalog, catalog, func(a, b *protocol.AgentModel) bool {
+		return proto.Equal(a, b)
+	}) {
+		if len(catalog) == 0 {
+			s.dynamicModelCatalog = nil
+		} else {
+			cloned := make([]*protocol.AgentModel, len(catalog))
+			for i, m := range catalog {
+				cloned[i] = proto.CloneOf(m)
+			}
+			s.dynamicModelCatalog = cloned
+		}
+		changed = true
+	}
+	if changed {
+		s.changedLocked()
+	}
+}
+
 // SetDynamicModelVariants records additional valid variant IDs (such as
 // "<base>-<tier>" slugs from a ModelCatalog) accepted by Configure without
 // cluttering SessionInfo.Controls.Models.
@@ -195,9 +236,21 @@ func (s *Session) SetDynamicCapsAndFastMode(next uint32, fastSupported *bool) {
 		s.dynCaps = next
 		changed = true
 	}
-	if fastSupported != nil && s.state != protocol.StateExited && s.fastModeSupported != *fastSupported {
-		s.fastModeSupported = *fastSupported
-		changed = true
+	if fastSupported != nil && s.state != protocol.StateExited {
+		if s.fastModeSupported != *fastSupported {
+			s.fastModeSupported = *fastSupported
+			changed = true
+		}
+		if !*fastSupported && s.spec.Agent == "codex" {
+			if len(s.dynamicModes) > 0 || len(s.dynamicModels) > 0 || len(s.dynamicEfforts) > 0 || len(s.dynamicModelCatalog) > 0 || len(s.dynamicModelVariants) > 0 {
+				s.dynamicModes = nil
+				s.dynamicModels = nil
+				s.dynamicEfforts = nil
+				s.dynamicModelCatalog = nil
+				s.dynamicModelVariants = nil
+				changed = true
+			}
+		}
 	}
 	if changed {
 		s.changedLocked()

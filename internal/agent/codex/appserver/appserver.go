@@ -190,31 +190,34 @@ type ThreadStartParams struct {
 }
 
 type ThreadStartResult struct {
-	Thread          ThreadInfo      `json:"thread"`
-	Model           string          `json:"model,omitempty"`
-	ServiceTier     string          `json:"serviceTier,omitempty"`
-	ReasoningEffort string          `json:"reasoningEffort,omitempty"`
-	ApprovalPolicy  json.RawMessage `json:"approvalPolicy,omitempty"`
-	Sandbox         json.RawMessage `json:"sandbox,omitempty"`
+	Thread            ThreadInfo         `json:"thread"`
+	Model             string             `json:"model,omitempty"`
+	ServiceTier       string             `json:"serviceTier,omitempty"`
+	ReasoningEffort   string             `json:"reasoningEffort,omitempty"`
+	ApprovalPolicy    json.RawMessage    `json:"approvalPolicy,omitempty"`
+	Sandbox           json.RawMessage    `json:"sandbox,omitempty"`
+	CollaborationMode *CollaborationMode `json:"collaborationMode,omitempty"`
 }
 
 type ThreadResumeParams struct {
-	ThreadID       string `json:"threadId"`
-	ExcludeTurns   bool   `json:"excludeTurns,omitempty"`
-	Cwd            string `json:"cwd,omitempty"`
-	Model          string `json:"model,omitempty"`
-	ServiceTier    string `json:"serviceTier,omitempty"`
-	ApprovalPolicy string `json:"approvalPolicy,omitempty"`
-	Sandbox        string `json:"sandbox,omitempty"`
+	ThreadID       string         `json:"threadId"`
+	ExcludeTurns   bool           `json:"excludeTurns,omitempty"`
+	Cwd            string         `json:"cwd,omitempty"`
+	Model          string         `json:"model,omitempty"`
+	ServiceTier    string         `json:"serviceTier,omitempty"`
+	ApprovalPolicy string         `json:"approvalPolicy,omitempty"`
+	Sandbox        string         `json:"sandbox,omitempty"`
+	Config         map[string]any `json:"config,omitempty"`
 }
 
 type ThreadResumeResult struct {
-	Thread          ThreadInfo      `json:"thread"`
-	Model           string          `json:"model,omitempty"`
-	ServiceTier     string          `json:"serviceTier,omitempty"`
-	ReasoningEffort string          `json:"reasoningEffort,omitempty"`
-	ApprovalPolicy  json.RawMessage `json:"approvalPolicy,omitempty"`
-	Sandbox         json.RawMessage `json:"sandbox,omitempty"`
+	Thread            ThreadInfo         `json:"thread"`
+	Model             string             `json:"model,omitempty"`
+	ServiceTier       string             `json:"serviceTier,omitempty"`
+	ReasoningEffort   string             `json:"reasoningEffort,omitempty"`
+	ApprovalPolicy    json.RawMessage    `json:"approvalPolicy,omitempty"`
+	Sandbox           json.RawMessage    `json:"sandbox,omitempty"`
+	CollaborationMode *CollaborationMode `json:"collaborationMode,omitempty"`
 }
 
 type ThreadReadParams struct {
@@ -298,10 +301,97 @@ type ThreadQueueAddResult struct {
 	} `json:"queuedSubmission"`
 }
 
+// CollaborationSettings carries the model, effort, and developer instructions
+// override for a Codex collaboration mode ("default" or "plan").
+type CollaborationSettings struct {
+	Model                 string  `json:"model"`
+	ReasoningEffort       *string `json:"reasoning_effort"`
+	DeveloperInstructions *string `json:"developer_instructions"`
+}
+
+// CollaborationMode selects Codex's collaboration preset ("default" or "plan").
+type CollaborationMode struct {
+	Mode     string                `json:"mode"`
+	Settings CollaborationSettings `json:"settings"`
+}
+
+// SandboxPolicy is a tagged Codex app-server v2 SandboxPolicy union.
+type SandboxPolicy struct {
+	Type                string   `json:"type"`
+	WritableRoots       []string `json:"-"`
+	NetworkAccess       bool     `json:"-"`
+	ExcludeTmpdirEnvVar bool     `json:"-"`
+	ExcludeSlashTmp     bool     `json:"-"`
+}
+
+// SandboxDangerFullAccess returns the dangerFullAccess sandbox policy.
+func SandboxDangerFullAccess() *SandboxPolicy {
+	return &SandboxPolicy{Type: "dangerFullAccess"}
+}
+
+// SandboxReadOnly returns the readOnly sandbox policy.
+func SandboxReadOnly() *SandboxPolicy {
+	return &SandboxPolicy{Type: "readOnly"}
+}
+
+// SandboxWorkspaceWrite returns the workspaceWrite sandbox policy with roots.
+func SandboxWorkspaceWrite(roots []string) *SandboxPolicy {
+	if roots == nil {
+		roots = []string{}
+	}
+	return &SandboxPolicy{
+		Type:          "workspaceWrite",
+		WritableRoots: slices.Clone(roots),
+	}
+}
+
+// MarshalJSON encodes SandboxPolicy with the exact fields required by each
+// variant of Codex's app-server SandboxPolicy schema.
+func (p SandboxPolicy) MarshalJSON() ([]byte, error) {
+	switch p.Type {
+	case "dangerFullAccess":
+		return json.Marshal(struct {
+			Type string `json:"type"`
+		}{Type: "dangerFullAccess"})
+	case "readOnly":
+		return json.Marshal(struct {
+			Type          string `json:"type"`
+			NetworkAccess bool   `json:"networkAccess"`
+		}{Type: "readOnly", NetworkAccess: p.NetworkAccess})
+	case "workspaceWrite":
+		roots := p.WritableRoots
+		if roots == nil {
+			roots = []string{}
+		}
+		return json.Marshal(struct {
+			Type                string   `json:"type"`
+			WritableRoots       []string `json:"writableRoots"`
+			NetworkAccess       bool     `json:"networkAccess"`
+			ExcludeTmpdirEnvVar bool     `json:"excludeTmpdirEnvVar"`
+			ExcludeSlashTmp     bool     `json:"excludeSlashTmp"`
+		}{
+			Type:                "workspaceWrite",
+			WritableRoots:       roots,
+			NetworkAccess:       p.NetworkAccess,
+			ExcludeTmpdirEnvVar: p.ExcludeTmpdirEnvVar,
+			ExcludeSlashTmp:     p.ExcludeSlashTmp,
+		})
+	default:
+		return json.Marshal(struct {
+			Type string `json:"type"`
+		}{Type: p.Type})
+	}
+}
+
 type TurnStartParams struct {
-	ThreadID    string      `json:"threadId"`
-	Input       []UserInput `json:"input"`
-	ServiceTier string      `json:"serviceTier,omitempty"`
+	ThreadID          string             `json:"threadId"`
+	Input             []UserInput        `json:"input"`
+	Model             string             `json:"model,omitempty"`
+	Effort            string             `json:"effort,omitempty"`
+	ServiceTier       string             `json:"serviceTier,omitempty"`
+	ApprovalPolicy    string             `json:"approvalPolicy,omitempty"`
+	SandboxPolicy     *SandboxPolicy     `json:"sandboxPolicy,omitempty"`
+	CollaborationMode *CollaborationMode `json:"collaborationMode,omitempty"`
 }
 
 type TurnInfo struct {
@@ -422,11 +512,12 @@ type AccountRateLimitsUpdatedNotification struct {
 
 // ThreadSettings carries the live settings snapshot emitted by thread/settings/updated.
 type ThreadSettings struct {
-	Model          string          `json:"model,omitempty"`
-	Effort         string          `json:"effort,omitempty"`
-	ApprovalPolicy json.RawMessage `json:"approvalPolicy,omitempty"`
-	SandboxPolicy  json.RawMessage `json:"sandboxPolicy,omitempty"`
-	ServiceTier    *string         `json:"serviceTier,omitempty"`
+	Model             string             `json:"model,omitempty"`
+	Effort            string             `json:"effort,omitempty"`
+	ApprovalPolicy    json.RawMessage    `json:"approvalPolicy,omitempty"`
+	SandboxPolicy     json.RawMessage    `json:"sandboxPolicy,omitempty"`
+	ServiceTier       *string            `json:"serviceTier,omitempty"`
+	CollaborationMode *CollaborationMode `json:"collaborationMode,omitempty"`
 }
 
 type ThreadSettingsUpdatedNotification struct {
@@ -434,10 +525,25 @@ type ThreadSettingsUpdatedNotification struct {
 	ThreadSettings ThreadSettings `json:"threadSettings"`
 }
 
+// ThreadSettingsUpdateParams updates sticky thread settings for subsequent turns.
+type ThreadSettingsUpdateParams struct {
+	ThreadID          string             `json:"threadId"`
+	Model             *string            `json:"model,omitempty"`
+	Effort            *string            `json:"effort,omitempty"`
+	ApprovalPolicy    *string            `json:"approvalPolicy,omitempty"`
+	SandboxPolicy     *SandboxPolicy     `json:"sandboxPolicy,omitempty"`
+	ServiceTier       *string            `json:"serviceTier,omitempty"`
+	CollaborationMode *CollaborationMode `json:"collaborationMode,omitempty"`
+}
+
 // ConfigReadResult is the subset of config/read used by Mako.
 type ConfigReadResult struct {
 	Config struct {
-		ServiceTier string `json:"service_tier,omitempty"`
+		Model                string          `json:"model,omitempty"`
+		ModelReasoningEffort string          `json:"model_reasoning_effort,omitempty"`
+		ApprovalPolicy       json.RawMessage `json:"approval_policy,omitempty"`
+		SandboxMode          string          `json:"sandbox_mode,omitempty"`
+		ServiceTier          string          `json:"service_tier,omitempty"`
 	} `json:"config"`
 }
 
@@ -1089,6 +1195,71 @@ func (c *AppServerClient) ModelList(ctx context.Context, params ModelListParams)
 	return res, err
 }
 
+// ListAllModels paginates `model/list` (excluding hidden models) and returns
+// deduplicated entries in server order.
+func (c *AppServerClient) ListAllModels(ctx context.Context) ([]ModelListEntry, error) {
+	includeHidden := false
+	var cursor *string
+	var out []ModelListEntry
+	seen := map[string]bool{}
+	for range 20 {
+		res, err := c.ModelList(ctx, ModelListParams{
+			Cursor:        cursor,
+			IncludeHidden: &includeHidden,
+		})
+		if err != nil {
+			return nil, err
+		}
+		for _, m := range res.Data {
+			id := cmp.Or(m.ID, m.Model)
+			if id == "" || m.Hidden || seen[id] {
+				continue
+			}
+			seen[id] = true
+			out = append(out, m)
+		}
+		if res.NextCursor == nil || *res.NextCursor == "" {
+			break
+		}
+		cursor = res.NextCursor
+	}
+	return out, nil
+}
+
+// ModelEntriesToInfos converts ModelListEntry rows into Mako's ModelInfo slice
+// and returns the catalog's default model ID and default reasoning effort.
+func ModelEntriesToInfos(entries []ModelListEntry) (models []agent.ModelInfo, defaultModel, defaultEffort string) {
+	models = make([]agent.ModelInfo, 0, len(entries))
+	seen := map[string]bool{}
+	for _, m := range entries {
+		id := cmp.Or(m.ID, m.Model)
+		if id == "" || m.Hidden || seen[id] {
+			continue
+		}
+		seen[id] = true
+		efforts := make([]string, 0, len(m.SupportedReasoningEfforts))
+		for _, r := range m.SupportedReasoningEfforts {
+			if r.ReasoningEffort != "" && !slices.Contains(efforts, r.ReasoningEffort) {
+				efforts = append(efforts, r.ReasoningEffort)
+			}
+		}
+		models = append(models, agent.ModelInfo{
+			ID:      id,
+			Name:    cmp.Or(m.DisplayName, id),
+			Efforts: efforts,
+		})
+		if m.IsDefault && defaultModel == "" {
+			defaultModel = id
+			defaultEffort = m.DefaultReasoningEffort
+		}
+	}
+	return models, defaultModel, defaultEffort
+}
+
+func (c *AppServerClient) ThreadSettingsUpdate(ctx context.Context, params ThreadSettingsUpdateParams) error {
+	return c.Call(ctx, "thread/settings/update", params, nil)
+}
+
 func (c *AppServerClient) ThreadGoalSet(ctx context.Context, params ThreadGoalSetParams) (ThreadGoalSetResult, error) {
 	var res ThreadGoalSetResult
 	err := c.Call(ctx, "thread/goal/set", params, &res)
@@ -1223,8 +1394,7 @@ func queryModelsStdioConn(ctx context.Context, r io.Reader, w io.Writer) ([]agen
 	// 2. Paginate model/list (includeHidden: false).
 	includeHidden := false
 	var cursor *string
-	var models []agent.ModelInfo
-	seen := map[string]bool{}
+	var entries []ModelListEntry
 	var reqID int64 = 2
 	for range 20 {
 		if err := writeLine(map[string]any{
@@ -1243,29 +1413,13 @@ func queryModelsStdioConn(ctx context.Context, r io.Reader, w io.Writer) ([]agen
 			return nil, err
 		}
 		reqID++
-		for _, m := range pageRes.Data {
-			id := cmp.Or(m.ID, m.Model)
-			if id == "" || m.Hidden || seen[id] {
-				continue
-			}
-			seen[id] = true
-			efforts := make([]string, 0, len(m.SupportedReasoningEfforts))
-			for _, r := range m.SupportedReasoningEfforts {
-				if r.ReasoningEffort != "" {
-					efforts = append(efforts, r.ReasoningEffort)
-				}
-			}
-			models = append(models, agent.ModelInfo{
-				ID:      id,
-				Name:    cmp.Or(m.DisplayName, id),
-				Efforts: efforts,
-			})
-		}
+		entries = append(entries, pageRes.Data...)
 		if pageRes.NextCursor == nil || *pageRes.NextCursor == "" {
 			break
 		}
 		cursor = pageRes.NextCursor
 	}
+	models, _, _ := ModelEntriesToInfos(entries)
 	return models, nil
 }
 

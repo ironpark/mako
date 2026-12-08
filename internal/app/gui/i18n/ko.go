@@ -1016,6 +1016,7 @@ var catalogKo = gguii18n.Catalog{
 		"Permission mode":                       "권한 모드",
 		"%s effort":                             "%s effort",
 		"The agent keeps these as your default": "에이전트가 이 값을 기본값으로 저장합니다",
+		"Applies to this session only":          "이 세션에만 적용됩니다",
 		"Model":                                 "모델",
 		"Search models":                         "모델 검색",
 		"Choose a model":                        "모델 선택",
