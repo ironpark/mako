@@ -107,8 +107,14 @@ sees it, so it is asked for as one (see above): the window shows the
 block there meanwhile and asks; once allowed, or when the user allowed
 such changes before, the block goes there. The document itself is never
 changed: where an agent's block goes is this node's alone, in its
-daemon's memory, an overlay every window of the node draws alike. No
-other node sees the block; a window of another node shows nothing of it.
+daemon's memory, an overlay every window of the node draws alike. A node
+this one lets in can list the block and follow it, and act on it, as the
+node's own front-ends do (`list_agent_blocks`, `watch_block` and
+`block_event`, routed by `node_id`; see
+[protocol.md](protocol.md#plugins)): that is how the Android app shows
+the agents' blocks of the computer it shows. A block of a direct-SSH
+session is not served to another node. A desktop window of another node
+does not show it.
 
 **When it goes.** A block closes with `close_ui`, or when your session
 ends, and with the daemon. It is not kept read-only after.

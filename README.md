@@ -21,7 +21,7 @@ mako connects your computers into a private mesh. Start Codex on a build box, re
    ./bin/mako.app/Contents/MacOS/mako-gui
    ```
 
-   On Linux and Windows, run `./bin/mako-gui`. By default, the desktop app uses an existing daemon or starts one inside the app. On a headless host, run `./bin/makod`.
+   On Linux and Windows, run `./bin/mako-gui`. By default, the desktop app uses an existing daemon or starts one in the background, which keeps your sessions running after the app quits. On a headless host, run `./bin/makod`.
 
 2. Open **Settings → Nodes** and choose **Ask to be let in** next to the other computer. On that computer, open **Settings → Access** and select **Allow**. Daemons connect over an embedded IVNP mesh (direct on LAN or Tailscale, with automatic IVNP overlay and optional I2P fallback across NAT, identified by a `.b32.i2p` address). Nodes discover each other on the local network or your Tailscale network, and you can also add `.b32.i2p` or `host:port` peer addresses manually. [Networking settings](docs/usage.md#configuration)
 3. Choose an agent in the tab bar to start a session. From the repository root, you can also use the CLI.
@@ -61,7 +61,7 @@ Approving a node lets it start programs and read or write files on the approving
 
 ## Documentation
 
-- [Usage reference](docs/usage.md) covers the desktop app, agent support, SSH trust, configuration, and prompt templates.
+- [Usage reference](docs/usage.md) covers the desktop app, agent support, SSH trust, configuration (including ACP agents, permission policies, routines and the AHP endpoint), and meta prompts.
 - [Project agents over MCP](docs/agent-mcp.md) covers agent discovery and messaging.
 - [Development guide](DEVELOP.md) covers builds, architecture, and tests.
 - [Protocol reference](docs/protocol.md) describes client and daemon communication.

@@ -30,6 +30,7 @@ mako request <node> [note]    # ask another machine to let this one in
 mako allow <node>             # let in a machine that asked
 mako whoami [--json]          # current node, connection mode, session, and project
 mako completion <shell>       # generate completions (bash, zsh, fish, powershell, nushell)
+mako routines                 # this daemon's scheduled and Forge-triggered agent runs
 ```
 
 ### Stopping and restarting the local daemon
@@ -197,11 +198,12 @@ logs read. Any other program runs as a plain terminal session.
 |---|---|---|---|---|---|---|---|
 | Claude Code | `claude` | ✓, with subagents | hooks, through `--settings`; status line for context and limits | ✓ | `--mcp-config` | `--resume` | set by mako (`--session-id`) |
 | Codex | `codex` | ✓, with subagents | hooks, through `-c` (versions with the hooks feature) | ✓ | `-c mcp_servers…` | `codex resume` | learned from its hook or log |
-| Antigravity | `agy` | ✓ | hooks, in agy's global `hooks.json` | — | — | `--conversation` | learned from its hook |
+| Antigravity | `agy` | ✓ | hooks, in agy's global `hooks.json` | — | in agy's global `mcp_config.json` | `--conversation` | learned from its hook |
 | pi | `pi` | ✓ | an extension mako writes (`--extension`) | — | the same extension | `--session` | set by mako (`--session-id`) |
 | oh-my-pi | `omp` | ✓ | an extension mako writes (`--extension`) | — | — | `--resume` | learned from its extension |
 | OmO (own edition) | `omo` | ✓, with OmO's agent tools | an extension mako writes (`--extension`) | — | the same extension | `--session` | set by mako (`--session-id`) |
 | OpenCode, OmO on it | `opencode` | ✓, as mako's plugin writes it down | a plugin mako writes, in `OPENCODE_CONFIG_CONTENT` | — | the same variable | `--session` | learned from its plugin |
+| An ACP agent | any, with `"protocol": "acp"` | ✓, from mako's own transcript | ACP session updates | ✓ | `session/new` | `session/resume` (v1 `session/load`) | set by mako |
 | Shell, anything else | `$SHELL`, any | — | — | — | — | — | — |
 
 Status is the session's dot: working, waiting for you, done, or error. Every
@@ -222,8 +224,11 @@ support the **Program Status Protocol (OSC 7501)**, allowing tools to report
 - **Antigravity (`agy`).** agy takes hooks from no command line, so mako
   keeps an entry named `mako-…` in `~/.gemini/config/hooks.json`. It runs
   in every agy, does nothing outside mako's sessions, and stays if mako is
-  removed. agy's approvals are its own, in its terminal, and its subagents
-  do not show. Conversations older than agy's prompt history have no
+  removed. MCP servers go the same way, into
+  `~/.gemini/config/mcp_config.json`, beside your own entries, and mako
+  takes its own out again when the last session using them ends, unless
+  you have edited them. agy's approvals are its own, in its terminal, and
+  its subagents do not show. Conversations older than agy's prompt history have no
   working directory, so only their hook binds them.
 - **pi, omp, omo.** A session's log keeps every branch taken back from an
   earlier message; Chat shows them in the order they were written, the
@@ -331,6 +336,32 @@ their inboxes.
   "my-server": {"command": {"path": "~/bin/my-mcp", "args": ["--stdio"]}}
 }
 ```
+
+**ACP agents.** An agent whose entry sets `"protocol": "acp"` is any
+program that speaks the [Agent Client Protocol](https://agentclientprotocol.com)
+over stdio, such as `copilot --acp`. mako drives it over ACP instead of a
+terminal and keeps its conversation itself. See [ACP agents](acp.md).
+
+**Permission policies.** Rules in `policies.json`, edited in Settings ▸
+Policies, allow or deny a tool call before its approval is shown: by
+`tool`, an optional `pattern` on what it acts on, and optionally the
+`agents` it applies to. A deny wins over an allow, and questions and
+plans are never decided by a rule. A repository can add deny rules in
+`.mako/policy.toml`; its allow rules are ignored. What the rules decided is
+logged in `policies-audit.json`, and shown on the same page.
+
+**Routines.** A routine is an agent run the daemon starts by itself, on a
+cron schedule or when the forge of its project has a new pull request or a
+failed CI run. Manage them in Settings ▸ Routines, with `mako routines`
+(`list`, `add`, `remove`, `enable`, `disable`, `run`, `history`); the
+Android app lists them, turns them on and off, and runs them. The daemon
+keeps them in `routines.json`; see [Routines](protocol.md#routines).
+
+**Agent Host Protocol.** An `ahp` section (`"ahp": {"listen":
+"127.0.0.1:8787"}`) has the daemon serve its sessions to
+[AHP](https://microsoft.github.io/agent-host-protocol/) clients such as VS
+Code. It is off by default. See [AHP endpoint](ahp.md) and
+[Connect VS Code](vscode.md).
 
 **Access.** The keys a machine lets in are in `authorized_keys` beside
 `config.json`, in OpenSSH's format: other machines' own keys, which
