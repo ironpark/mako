@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sync"
 
+	"google.golang.org/protobuf/proto"
+
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
@@ -89,31 +91,56 @@ func (d *Daemon) sessionUsageEnv(agentName string, launchEnv map[string]string, 
 // account/updated as it changes), else what `program login status`, run
 // with env, said as the session started. One signed in without a ChatGPT
 // account records none; one Codex does not vouch for records as before.
+// A report never waits for `login status`: limits that come before its
+// answer are kept, in order, and recorded once it is in.
 func (d *Daemon) sessionUsageReporter(id string, acct usage.Account, program string, env map[string]string) func(*protocol.Usage) {
-	var signIn func() usage.CodexSignIn
-	if acct.Agent == "codex" {
-		asked := sync.OnceValue(func() usage.CodexSignIn {
-			return d.usageCollector().CodexSignInOf(cmp.Or(d.ctx, context.Background()), program, env)
-		})
-		go asked()
-		signIn = func() usage.CodexSignIn {
-			if b := d.codexBridge(id); b != nil {
-				if s := b.codexSignIn(); s.Known {
-					return s
-				}
+	record := func(a usage.Account, limits []*protocol.RateLimit) {
+		d.usageCollector().RecordSessionLimits(a, limits)
+	}
+	if acct.Agent != "codex" {
+		return func(u *protocol.Usage) {
+			if u != nil && len(u.GetLimits()) > 0 {
+				record(acct, u.GetLimits())
 			}
-			return asked()
 		}
 	}
+	var (
+		mu       sync.Mutex
+		answered bool
+		asked    usage.CodexSignIn
+		pending  [][]*protocol.RateLimit
+	)
+	go func() {
+		s := d.usageCollector().CodexSignInOf(cmp.Or(d.ctx, context.Background()), program, env)
+		mu.Lock()
+		defer mu.Unlock()
+		answered, asked = true, s
+		for _, limits := range pending {
+			record(acct.WithCodexSignIn(s), limits)
+		}
+		pending = nil
+	}()
 	return func(u *protocol.Usage) {
 		if u == nil || len(u.GetLimits()) == 0 {
 			return
 		}
-		a := acct
-		if signIn != nil {
-			a = a.WithCodexSignIn(signIn())
+		if b := d.codexBridge(id); b != nil {
+			if s := b.codexSignIn(); s.Known {
+				record(acct.WithCodexSignIn(s), u.GetLimits())
+				return
+			}
 		}
-		d.usageCollector().RecordSessionLimits(a, u.GetLimits())
+		mu.Lock()
+		defer mu.Unlock()
+		if !answered {
+			limits := make([]*protocol.RateLimit, len(u.GetLimits()))
+			for i, l := range u.GetLimits() {
+				limits[i] = proto.CloneOf(l)
+			}
+			pending = append(pending, limits)
+			return
+		}
+		record(acct.WithCodexSignIn(asked), u.GetLimits())
 	}
 }
 

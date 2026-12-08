@@ -149,6 +149,40 @@ func TestCodexSessionLimitsGoByItsAppServersSignIn(t *testing.T) {
 	}
 }
 
+// A Codex session's report never waits for `codex login status`: limits
+// that come before its answer are recorded, in order, once it is in.
+func TestCodexSessionLimitsWaitForLoginStatusWithoutBlocking(t *testing.T) {
+	t.Setenv("OPENAI_BASE_URL", "")
+	d := New(config.Default(), nil)
+	d.dir = t.TempDir()
+	c := d.usageCollector()
+	release := make(chan struct{})
+	c.CodexLoginStatus = func(context.Context, string, map[string]string) (string, error) {
+		<-release
+		return "Logged in using ChatGPT\n", nil
+	}
+	env := map[string]string{"CODEX_HOME": t.TempDir()}
+	report := d.sessionUsageReporter("s", usage.AccountOf("codex", env), "/bin/codex", env)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for _, used := range []float64{30, 40} {
+			report(&protocol.Usage{Limits: []*protocol.RateLimit{{Minutes: protocol.FiveHours, Used: used, Resets: 1796396400}}})
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a report waited for codex login status")
+	}
+	close(release)
+	waitForWithin(t, 5*time.Second, "the later of the pending limits", func() bool {
+		spec := usage.AgentSpec{Name: "codex", Env: env}
+		limits := c.Collect(t.Context(), []usage.AgentSpec{spec}, true).GetAccounts()[0].GetLimits()
+		return len(limits) == 1 && limits[0].GetUsed() == 40
+	})
+}
+
 // A session reattached by a restarted daemon reports to the account it was
 // launched with, kept with its core, not to one the new daemon's own
 // environment says: a Claude launched with an API key it may bill never
