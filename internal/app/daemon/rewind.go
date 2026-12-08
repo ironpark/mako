@@ -19,7 +19,6 @@ import (
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/homefs"
-	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -303,7 +302,7 @@ func (d *Daemon) rewindCodexSession(
 		defer removeTemp()
 		launch.Command = appserver.WithoutOwnSandbox(launch.Command)
 		wrap = func(argv []string) ([]string, error) {
-			return sandbox.Command(*box, appserver.WithoutOwnSandbox(argv))
+			return d.workspaceSandbox().Command(*box, appserver.WithoutOwnSandbox(argv))
 		}
 	}
 	split := appserver.SplitRemoteLaunch(launch.Command)

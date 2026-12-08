@@ -141,7 +141,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 
 		argv := append([]string{cfg.split.Program}, serverArgs...)
 		if cfg.sandbox != nil {
-			if argv, attemptErr = sandbox.Command(*cfg.sandbox, argv); attemptErr != nil {
+			if argv, attemptErr = d.workspaceSandbox().Command(*cfg.sandbox, argv); attemptErr != nil {
 				tr.cleanupFiles()
 				return nil, attemptErr
 			}
@@ -376,7 +376,7 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	}
 
 	tuiCmd, tuiEnv := buildCodexRemoteTUICommand(cfg.split, started.tr, started.remoteAddr, threadID, false)
-	tuiCmd, err = sandboxedTUI(cfg.sandbox, tuiCmd)
+	tuiCmd, err = d.sandboxedTUI(cfg.sandbox, tuiCmd)
 	if err != nil {
 		_ = started.client.Close()
 		if started.coreClient != nil {
@@ -424,11 +424,11 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 // sandboxedTUI is the command of a restarted session's TUI, in box when
 // the session is sandboxed, as it was at the start: the TUI runs the
 // session's shell and its ! commands.
-func sandboxedTUI(box *sandbox.Spec, tuiCmd []string) ([]string, error) {
+func (d *Daemon) sandboxedTUI(box *sandbox.Spec, tuiCmd []string) ([]string, error) {
 	if box == nil {
 		return tuiCmd, nil
 	}
-	return sandbox.Command(*box, tuiCmd)
+	return d.workspaceSandbox().Command(*box, tuiCmd)
 }
 
 type codexCoreOptions struct {

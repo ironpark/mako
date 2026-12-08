@@ -33,6 +33,32 @@ import (
 // and MCP servers run, and Mako's sockets but its hooks and agent tools
 // are out of reach.
 
+// confinement is what confines a sandboxed launch to its sandbox.Spec:
+// whether this system can, and the command that runs argv confined.
+// Everything else the daemon does for a sandboxed session, from its
+// saved sandbox mode and home to the hooks it skips, does not depend on it.
+type confinement interface {
+	Supported() error
+	Command(spec sandbox.Spec, argv []string) ([]string, error)
+}
+
+// systemSandbox is the system's workspace sandbox, package sandbox's.
+type systemSandbox struct{}
+
+func (systemSandbox) Supported() error { return sandbox.Supported() }
+func (systemSandbox) Command(spec sandbox.Spec, argv []string) ([]string, error) {
+	return sandbox.Command(spec, argv)
+}
+
+// workspaceSandbox is the confinement d's sandboxed launches run in: the
+// system's unless d was given another.
+func (d *Daemon) workspaceSandbox() confinement {
+	if d.confinement == nil {
+		return systemSandbox{}
+	}
+	return d.confinement
+}
+
 // configDir is the daemon's configuration folder, which Run reads from
 // even when New left d.dir empty.
 func (d *Daemon) configDir() (string, error) {
@@ -405,7 +431,7 @@ func (d *Daemon) sandboxDenyLoopbackPort(port int) bool {
 
 // checkSandbox refuses an unsupported workspace before anything is made for it.
 func (d *Daemon) checkSandbox(id, agentName string, launch *agentspec.Launch, roots []string) error {
-	if err := sandbox.Supported(); err != nil {
+	if err := d.workspaceSandbox().Supported(); err != nil {
 		return err
 	}
 	var (
@@ -430,7 +456,7 @@ func (d *Daemon) checkSandbox(id, agentName string, launch *agentspec.Launch, ro
 // newSandbox is sandboxSpec with the run's temporary folder, which it
 // makes and gives l with the caches, and returns what removes it.
 func (d *Daemon) newSandbox(id, agentName, mode string, roots []string, home string, l *agent.Launch) (*sandbox.Spec, func(), error) {
-	if err := sandbox.Supported(); err != nil {
+	if err := d.workspaceSandbox().Supported(); err != nil {
 		return nil, nil, err
 	}
 	spec, err := d.sandboxSpec(id, agentName, mode, roots, home)

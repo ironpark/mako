@@ -94,6 +94,19 @@ func sandboxResult(t *testing.T, project, id string) map[string]string {
 	return out
 }
 
+// unconfinedSandbox confines nothing, so that a test's session starts
+// sandboxed where the system cannot confine it (Linux, or sandbox-exec
+// inside another sandbox). It refuses the specs the system's refuses.
+type unconfinedSandbox struct{}
+
+func (unconfinedSandbox) Supported() error { return nil }
+func (unconfinedSandbox) Command(spec sandbox.Spec, argv []string) ([]string, error) {
+	if err := sandbox.Check(spec); err != nil {
+		return nil, err
+	}
+	return argv, nil
+}
+
 func TestSandboxedSessionsKeepToTheirWorkspace(t *testing.T) {
 	if err := sandbox.Supported(); err != nil {
 		t.Skip(err)
@@ -370,12 +383,13 @@ func TestARefusedSandboxMakesNoHome(t *testing.T) {
 }
 
 func TestARestartedCodexTUIStaysInTheSandbox(t *testing.T) {
+	d := &Daemon{}
 	tui := []string{"codex", "--remote", "unix:///tmp/x.sock", "resume", "t1"}
-	if got, err := sandboxedTUI(nil, tui); err != nil || !slices.Equal(got, tui) {
+	if got, err := d.sandboxedTUI(nil, tui); err != nil || !slices.Equal(got, tui) {
 		t.Fatalf("an unsandboxed TUI = %q, %v", got, err)
 	}
 	box := &sandbox.Spec{Roots: []string{t.TempDir()}, UserHome: t.TempDir()}
-	got, err := sandboxedTUI(box, tui)
+	got, err := d.sandboxedTUI(box, tui)
 	if sandbox.Supported() != nil {
 		if got != nil || !errors.Is(err, sandbox.ErrUnsupported) {
 			t.Fatalf("a sandboxed TUI where there is no sandbox = %q, %v", got, err)
@@ -1112,11 +1126,15 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	if err := os.WriteFile(fakeClaude, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Its sessions start sandboxed, as the agent's configuration says, on
+	// any platform: confined by nothing, but with all else the daemon does
+	// for a sandboxed session from its start.
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
-		"claude": {Command: []string{fakeClaude}},
+		"claude": {Command: []string{fakeClaude}, Sandbox: agentspec.SandboxWorkspace},
 	}}
 	d := New(cfg, slog.New(slog.DiscardHandler))
 	d.dir, d.ctx, d.mcp, d.hookBinary = makoHome, t.Context(), nil, "/bin/makod"
+	d.confinement = unconfinedSandbox{}
 	d.repoTrust = repotrust.Open(d.dir)
 	if err := d.loadSessions(d.dir); err != nil {
 		t.Fatal(err)
@@ -1166,12 +1184,9 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Mark boxedSess as sandboxed (works on any platform regardless of nested sandbox-exec).
-	d.sessionMu.Lock()
-	saved := d.saved[boxedSess.ID()]
-	saved.Sandbox = agentspec.SandboxWorkspace
-	d.saved[boxedSess.ID()] = saved
-	d.sessionMu.Unlock()
+	if !d.sandboxed(boxedSess.ID()) {
+		t.Fatal("boxed session did not start sandboxed")
+	}
 
 	// 1. Sandboxed spawn_agent(worktree=true) and spawn_agent(branch=...) are refused.
 	boxedPeer := d.projectAgents.peer(boxedSess.ID())
@@ -1228,11 +1243,9 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	subSaved := d.saved[subSess.ID()]
-	subSaved.Sandbox = agentspec.SandboxWorkspace
-	d.saved[subSess.ID()] = subSaved
-	d.sessionMu.Unlock()
+	if !d.sandboxed(subSess.ID()) {
+		t.Fatal("boxed-sub session did not start sandboxed")
+	}
 	if err := d.closeSession(subSess.ID()); err != nil {
 		t.Fatal(err)
 	}
