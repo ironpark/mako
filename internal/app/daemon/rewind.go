@@ -334,7 +334,7 @@ func (d *Daemon) rewindCodexSession(
 	var res appserver.RewindThreadResult
 	if client := b.currentClient(); client != nil {
 		opts.ServerUserAgent = b.userAgent()
-		res, err = appserver.RewindThread(ctx, client, opts)
+		res, err = client.RewindThread(ctx, opts)
 	} else {
 		// The app-server is a process of this node's the agent's
 		// configuration starts: it reads its secret references.
