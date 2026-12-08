@@ -391,7 +391,7 @@ func lookupEnvSlice(environ []string, key string) (string, bool) {
 		if !ok {
 			continue
 		}
-		if (caseInsensitive && strings.EqualFold(k, key)) || (!caseInsensitive && k == key) {
+		if envName(k, caseInsensitive) == envName(key, caseInsensitive) {
 			val = v
 			found = true
 		}
@@ -413,11 +413,7 @@ func probeEnvDigest(effectiveEnv []string, overrides map[string]string) [32]byte
 	if len(overrides) > 0 {
 		caseInsensitive := runtime.GOOS == "windows"
 		for _, k := range slices.Sorted(maps.Keys(overrides)) {
-			checkKey := k
-			if caseInsensitive {
-				checkKey = strings.ToUpper(k)
-			}
-			if relevant[checkKey] {
+			if relevant[envName(k, caseInsensitive)] {
 				continue
 			}
 			writeKV("o", k, true, overrides[k])

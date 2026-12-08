@@ -315,3 +315,48 @@ func TestDaemonRunWaitsForAgentUIShutdownAndWatchers(t *testing.T) {
 	// Post-shutdown closeUIWith must be a safe no-op without panicking or leaking.
 	d.closeUIWith(s)
 }
+
+// agentBlockSession reads the session out of any name a request may hold,
+// as a peer's watch or tap of a direct-SSH session's block is refused by
+// it: padded, cut short or with more after the block's ID.
+func TestAgentBlockSession(t *testing.T) {
+	for name, want := range map[string]string{
+		"agent:sshsess/deploy":       "sshsess",
+		"agent:sshsess":              "sshsess",
+		"agent:sshsess/":             "sshsess",
+		"agent:sshsess/a/b":          "sshsess",
+		" \tagent:sshsess/deploy\n":  "sshsess",
+		"agent: sshsess /deploy":     "sshsess",
+		"agent:\u00a0sshsess/deploy": "sshsess",
+		"agent:   ":                  "",
+		"agent:/deploy":              "",
+		"agent:":                     "",
+		"Agent:sshsess/deploy":       "",
+		"plugin:x/agent:sshsess":     "",
+		"mako.files":                 "",
+		"":                           "",
+	} {
+		if got := agentBlockSession(name); got != want {
+			t.Errorf("agentBlockSession(%q) = %q, want %q", name, got, want)
+		}
+	}
+}
+
+// Whatever follows it, the session of a name agentstore makes is read
+// back, trimmed; and what is read of any name is trimmed, of no slash.
+func FuzzAgentBlockSession(f *testing.F) {
+	f.Add("sshsess", "deploy")
+	f.Add(" sshsess\t", "")
+	f.Add("", "a/b")
+	f.Add("s", " ")
+	f.Fuzz(func(t *testing.T, session, id string) {
+		if name := agentstore.Name(session, id); !strings.Contains(session, "/") {
+			if got := agentBlockSession(name); got != strings.TrimSpace(session) {
+				t.Fatalf("agentBlockSession(%q) = %q, want %q", name, got, strings.TrimSpace(session))
+			}
+		}
+		if got := agentBlockSession(session + id); got != strings.TrimSpace(got) || strings.Contains(got, "/") {
+			t.Fatalf("agentBlockSession(%q) = %q, untrimmed or of a slash", session+id, got)
+		}
+	})
+}

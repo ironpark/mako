@@ -1,10 +1,15 @@
 package agy
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ironpark/mako/internal/agent"
 )
 
 func TestExtractLiveExistingFixtures(t *testing.T) {
@@ -869,4 +874,353 @@ func TestExtractLiveBelowComposerDocksAndRealChrome(t *testing.T) {
 			t.Fatalf("ExtractStatus(concatenated spinner) = %q", got)
 		}
 	})
+}
+
+// agy echoes a prompt's further lines hanging-indented by two columns, as
+// a reply's prose is, and renders a reply's blockquotes as glamour does:
+// "│ " inside the document margin. The screens below are taken from agy
+// 1.5 PTY recordings.
+func TestExtractLiveAgyPromptEchoAndReplyQuotes(t *testing.T) {
+	a := New()
+	rule := strings.Repeat("─", 90)
+	divider := strings.Repeat("─", 60)
+	working := "⣽  Working...\n" + rule + "\n>\n" + rule + "\n" +
+		"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n"
+	idle := rule + "\n>\n" + rule + "\n" +
+		"? for shortcuts                                               auto · Gemini 4 Neon · xhigh\n"
+	finished := divider + "\n" +
+		"> 테스트 결과 정리\n\n" +
+		"● Ran (go test ./...) (ctrl+o to expand)\n\n" +
+		"  최종 독립 검증 결과 (5afd413)\n\n" +
+		"  ✓ gofmt -l . — PASS\n" +
+		"  ✗ buf lint — FAIL\n" +
+		"  ● go vet — PASS\n\n" +
+		"  │ 참고: 실행 중인 mako-gui 앱은 이전 바이너리입니다.\n" +
+		"  │\n" +
+		"  │ │ 다시 빌드한 뒤 새 세션을 여세요.\n" +
+		idle
+
+	for _, tc := range []struct {
+		name       string
+		screen     string
+		wantLive   string
+		wantTurns  int
+		wantPrompt string
+	}{
+		{
+			name: "multi_line_prompt_while_working_leaks_nothing",
+			screen: divider + "\n" +
+				"> 지금 열려있는 PR 들 병렬로 리뷰.\n" +
+				"  병합 가능한 경우 병합, 아닌경우 리뷰 코멘트 작성\n" +
+				working,
+			wantTurns:  1,
+			wantPrompt: "지금 열려있는 PR 들 병렬로 리뷰. 병합 가능한 경우 병합, 아닌경우 리뷰 코멘트 작성",
+		},
+		{
+			name: "multi_line_list_prompt_then_reply",
+			screen: divider + "\n" +
+				"> 0. 명령옵션은 어차피 고정임으로 제거.\n" +
+				"  1. 에이전트 프로필 설정에, 각 분리된 각 프로필별 카드 UI 로 변경\n" +
+				"  2. 모델, 추론, 권한 을 일렬로 (권한에 YOLO 포함)\n\n" +
+				"  프로필 설정을 카드 UI로 정리하겠습니다.\n" +
+				working,
+			wantLive:   "프로필 설정을 카드 UI로 정리하겠습니다.",
+			wantTurns:  1,
+			wantPrompt: "0. 명령옵션은 어차피 고정임으로 제거. 1. 에이전트 프로필 설정에, 각 분리된 각 프로필별 카드 UI 로 변경 2. 모델, 추론, 권한 을 일렬로 (권한에 YOLO 포함)",
+		},
+		{
+			name: "reply_quote_after_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> 15 PR 에 로드맵 등은 추후 재 논의로 적고 close\n\n" +
+				"○ Thought for 10.0s (Request directs closing pull request fifteen with a note deferri...)\n" +
+				"● Ran (gh pr close 15 --comment \"Closing this PR for now — thank...) (ctrl+o to expand)\n\n" +
+				"  │ 현재 남아 있는 오픈 PR: #24, #25, #26, #27, #28, #40, #42, #43,\n" +
+				"  │ #44, #45. 필요하시면 이어서 리뷰하거나 정리하겠습니다.\n" +
+				working,
+			wantLive: "> 현재 남아 있는 오픈 PR: #24, #25, #26, #27, #28, #40, #42, #43,\n" +
+				"> #44, #45. 필요하시면 이어서 리뷰하거나 정리하겠습니다.",
+			wantTurns:  1,
+			wantPrompt: "15 PR 에 로드맵 등은 추후 재 논의로 적고 close",
+		},
+		{
+			name: "reply_quote_right_under_a_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> close 15\n\n" +
+				"● Ran (gh pr close 15) (ctrl+o to expand)\n" +
+				"  │ 닫았습니다.\n" +
+				working,
+			wantLive:   "> 닫았습니다.",
+			wantTurns:  1,
+			wantPrompt: "close 15",
+		},
+		{
+			name: "reply_quote_holding_bars_after_a_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> how do I draw a separator?\n\n" +
+				"● Ran (cat table.txt) (ctrl+o to expand)\n" +
+				"  ⎿  ok\n\n" +
+				"  │ Use │ for a vertical separator,\n" +
+				"  │ and ┃ for a heavy one.\n" +
+				working,
+			wantLive:   "> Use │ for a vertical separator,\n> and ┃ for a heavy one.",
+			wantTurns:  1,
+			wantPrompt: "how do I draw a separator?",
+		},
+		{
+			name: "reply_quote_right_under_a_tool_detail_is_kept",
+			screen: divider + "\n" +
+				"> run it\n\n" +
+				"● Ran (go test ./...) (ctrl+o to expand)\n" +
+				"  ⎿  ok\n" +
+				"  │ hello\n" +
+				working,
+			wantLive:   "> hello",
+			wantTurns:  1,
+			wantPrompt: "run it",
+		},
+		{
+			name: "reply_quote_ending_in_a_bar_after_a_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> how do I end a row?\n\n" +
+				"● Ran (cat table.txt) (ctrl+o to expand)\n" +
+				"  ⎿  ok\n\n" +
+				"  │ End it with │\n" +
+				working,
+			wantLive:   "> End it with │",
+			wantTurns:  1,
+			wantPrompt: "how do I end a row?",
+		},
+		{
+			name: "reply_quote_right_under_a_tool_box_is_kept",
+			screen: divider + "\n" +
+				"> edit it\n\n" +
+				"● Edit (main.go) (ctrl+o to expand)\n" +
+				"  ╭──────────────╮\n" +
+				"  │ - old line   │\n" +
+				"  │ + new line   │\n" +
+				"  ╰──────────────╯\n" +
+				"  │ Edited.\n" +
+				working,
+			wantLive:   "> Edited.",
+			wantTurns:  1,
+			wantPrompt: "edit it",
+		},
+		{
+			name: "reply_table_after_a_tool_step_is_kept",
+			screen: divider + "\n" +
+				"> compare them\n\n" +
+				"● Ran (ls) (ctrl+o to expand)\n" +
+				"  ⎿  ok\n\n" +
+				"  ┌──────┬──────┐\n" +
+				"  │ a    │ b    │\n" +
+				"  ├──────┼──────┤\n" +
+				"  │ 1    │ 2    │\n" +
+				"  └──────┴──────┘\n" +
+				working,
+			wantLive:   "| a | b |\n| --- | --- |\n| 1 | 2 |",
+			wantTurns:  1,
+			wantPrompt: "compare them",
+		},
+		{
+			name: "prompt_line_reading_like_a_tip_stays_in_the_prompt",
+			screen: divider + "\n" +
+				"> 문서에 팁 추가\n" +
+				"  Tip: Use /tasks to view running background tasks.\n\n" +
+				"  추가했습니다.\n" +
+				working,
+			wantLive:   "추가했습니다.",
+			wantTurns:  1,
+			wantPrompt: "문서에 팁 추가 Tip: Use /tasks to view running background tasks.",
+		},
+		{
+			name:       "finished_reply_is_not_live",
+			screen:     finished,
+			wantTurns:  1,
+			wantPrompt: "테스트 결과 정리",
+		},
+		{
+			name: "unbalanced_fence_in_prompt_does_not_hide_later_turns",
+			screen: divider + "\n" +
+				"> 이 코드 고쳐줘\n" +
+				"  ```go\n" +
+				"  func main() {\n\n" +
+				"  고쳤습니다.\n\n" +
+				divider + "\n" +
+				"> 커밋해줘\n\n" +
+				"  커밋했습니다.\n" +
+				working,
+			wantLive:   "커밋했습니다.",
+			wantTurns:  2,
+			wantPrompt: "커밋해줘",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := a.ExtractLive(tc.screen, ""); got != tc.wantLive {
+				t.Errorf("ExtractLive() =\n%q\nwant:\n%q", got, tc.wantLive)
+			}
+			if turns, prompt := a.ExtractTurn(tc.screen); turns != tc.wantTurns || prompt != tc.wantPrompt {
+				t.Errorf("ExtractTurn() = (%d, %q), want (%d, %q)", turns, prompt, tc.wantTurns, tc.wantPrompt)
+			}
+		})
+	}
+
+	// The finished reply's glyph bullets inside the margin are prose, its
+	// quotes come back as Markdown, and the transcript's Markdown suppresses
+	// what was read.
+	want := strings.Join([]string{
+		"최종 독립 검증 결과 (5afd413)",
+		"",
+		"✓ gofmt -l . — PASS",
+		"✗ buf lint — FAIL",
+		"● go vet — PASS",
+		"",
+		"> 참고: 실행 중인 mako-gui 앱은 이전 바이너리입니다.",
+		">",
+		"> > 다시 빌드한 뒤 새 세션을 여세요.",
+	}, "\n")
+	if got := a.ExtractBaseline(finished); got != want {
+		t.Fatalf("ExtractBaseline() =\n%s\n\nwant:\n%s", got, want)
+	}
+	logged := "최종 독립 검증 결과 (`5afd413`)\n\n✓ `gofmt -l .` — PASS\n✗ `buf lint` — FAIL\n● `go vet` — PASS\n\n" +
+		"> 참고: 실행 중인 `mako-gui` 앱은 이전 바이너리입니다.\n>\n> > 다시 빌드한 뒤 새 세션을 여세요."
+	if !matchesLogged(want, logged) {
+		t.Fatal("the transcript's Markdown does not suppress the extracted reply")
+	}
+
+	// A box's rows are between its borders, a table's in a block with its
+	// rule, and agy's own frames start at column 0; bars in a quote's text,
+	// a last one too, are the writer's.
+	for _, tc := range []struct {
+		block []string
+		at    int
+		want  bool
+	}{
+		{[]string{"  │ - old line                             │", "  ╰──────────────────────────────────────────╯"}, 0, false},
+		{[]string{"  ╭──────────╮", "  │ - old line │"}, 1, false},
+		{[]string{"  │ a quote that ends in a bar │"}, 0, true},
+		{[]string{"  ╭──────────╮", "  │ in a box │", "  ╰──────────╯", "  │ a quote right under it"}, 3, true},
+		{[]string{"  │ a quote right over it", "  ┌────┬────┐", "  │ a  │ b  │", "  └────┴────┘"}, 0, true},
+		{[]string{"  │ a quote right over it", "  ┌────┬────┐", "  │ a  │ b  │", "  └────┴────┘"}, 2, false},
+		{[]string{
+			"  작업            │ 명령                               │ 비고",
+			"  ────────────────┼────────────────────────────────────┼──────",
+			"  배포            │ docker:build,                      │",
+			"                  │ docker:deploy, docker:down,        │ compose.tailscale.yaml 기준",
+		}, 3, false},
+		{[]string{"  ╭──────────", "  │ Use │ inside", "  ╰──────────"}, 1, false},
+		{[]string{"│ ▾ Thought for 4s, 170 tokens (ctrl+o to collapse)"}, 0, false},
+		{[]string{"│   Checking Taskfile.yml and run_server.sh."}, 0, false},
+		{[]string{"  │not a token"}, 0, false},
+		{[]string{"  │ Use │ for a vertical separator,", "  │ and ┃ for a heavy one."}, 0, true},
+		{[]string{"  │ Use │ for a vertical separator,", "  │ and ┃ for a heavy one."}, 1, true},
+		{[]string{"  │ │ nested"}, 0, true},
+		{[]string{"  │"}, 0, true},
+	} {
+		if got := isReplyQuote(tc.block, classifyRows(tc.block), tc.at); got != tc.want {
+			t.Errorf("isReplyQuote(%q, %d) = %v, want %v", tc.block, tc.at, got, tc.want)
+		}
+	}
+}
+
+// agy echoes a blank line in a prompt as a blank row, which plain text
+// cannot tell from the one that ends the echo: by layout alone, a prompt's
+// later paragraphs are the reply's. Read against the prompt the transcript
+// logged, the echo of exactly it is the user's. The paragraphs are those of
+// a recorded agy 1.5.20 screen (testdata/screen_btw_tab_to_expand.txt),
+// wrapped as recorded and unwrapped as the daemon reads them.
+func TestExtractAgainstTheLoggedPromptKeepsItsParagraphs(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "screen_btw_tab_to_expand.txt"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	recorded := strings.Split(string(raw), "\n")[7:14] // the divider, the prompt's two paragraphs, and the reply
+	const header = "[Mako project task: parent session 5561ba51a5e043c4. Use the mako MCP tools to coordinate and send_message to report results to the parent.]"
+	const body = "This is a test session for checking the side chat feature. Reply with the single word READY. Do not use any tools, do not read files, and do not send messages."
+	prompt := header + "\n\n" + body
+	rule := strings.Repeat("─", 90)
+	working := "⣾  Generating...\n" + rule + "\n>\n" + rule + "\n" +
+		"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n"
+
+	unwrapped := slices.Concat(recorded[:3], []string{recorded[3] + " " + strings.TrimSpace(recorded[4])}, recorded[5:])
+	for name, lines := range map[string][]string{"wrapped": recorded, "unwrapped": unwrapped} {
+		t.Run(name, func(t *testing.T) {
+			screen := strings.Join(lines, "\n") + "\n" + working
+			view := New().ForPrompt(prompt, false)
+			if got := view.ExtractLive(screen, ""); got != "READY" {
+				t.Errorf("ExtractLive() = %q, want only the reply", got)
+			}
+			turns, last := view.(agent.ScreenLiveTurn).ExtractTurn(screen)
+			if turns != 1 || last != header+" "+body {
+				t.Errorf("ExtractTurn() = (%d, %q), want the whole prompt", turns, last)
+			}
+			// Another prompt's anchor leaves the screen to agy's layout.
+			if got := New().ForPrompt("something else", false).ExtractLive(screen, ""); got != New().ExtractLive(screen, "") {
+				t.Errorf("an unmatched anchor changed the extraction: %q", got)
+			}
+		})
+	}
+}
+
+// Read against the logged prompt, nothing is read below an echo whose end
+// is not known: one longer than the prompt (a newer prompt that starts with
+// all of it), one agy has painted only part of, or any while the prompt
+// is answered and the turn on screen is a newer one's.
+func TestExtractNothingBelowAnEchoOfUnknownEnd(t *testing.T) {
+	divider := strings.Repeat("─", 60)
+	rule := strings.Repeat("─", 90)
+	working := "⣾  Generating...\n" + rule + "\n>\n" + rule + "\n" +
+		"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n"
+	newer := divider + "\n> Reply with the single word READY.\n  Then stop.\n\n  READY\n" + working
+	for _, tc := range []struct {
+		name, screen, prompt string
+		answered             bool
+		want                 string
+	}{
+		{"longer than the logged prompt", newer, "Reply with the single word READY.", false, ""},
+		{"the newer prompt logged", newer, "Reply with the single word READY.\nThen stop.", false, "READY"},
+		{"answered", newer, "Reply with the single word READY.\nThen stop.", true, ""},
+		{"partly painted", divider + "\n> HEADER\n\n  FIRST PARAGRAPH\n" + working, "HEADER\n\nFIRST PARAGRAPH\n\nSECOND PARAGRAPH", false, ""},
+		{"painted whole", divider + "\n> HEADER\n\n  FIRST PARAGRAPH\n\n  SECOND PARAGRAPH\n\n  done\n" + working, "HEADER\n\nFIRST PARAGRAPH\n\nSECOND PARAGRAPH", false, "done"},
+	} {
+		if got := New().ForPrompt(tc.prompt, tc.answered).ExtractLive(tc.screen, ""); got != tc.want {
+			t.Errorf("%s: ExtractLive() = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Telling quotes from boxes and tables takes one pass over a reply, so a
+// long quoted reply reads in time linear in its length.
+func BenchmarkExtractLiveLongQuote(b *testing.B) {
+	for _, n := range []int{128, 512, 2048} {
+		b.Run(strconv.Itoa(n), func(b *testing.B) {
+			var s strings.Builder
+			s.WriteString(strings.Repeat("─", 60) + "\n> quote it\n\n")
+			for i := range n {
+				fmt.Fprintf(&s, "  │ quoted line %d\n", i)
+			}
+			rule := strings.Repeat("─", 90)
+			s.WriteString("⣾  Generating...\n" + rule + "\n>\n" + rule + "\nesc to cancel\n")
+			screen := s.String()
+			a := New()
+			for b.Loop() {
+				_ = a.ExtractLive(screen, "")
+			}
+		})
+	}
+}
+
+// The transcript's Markdown suppresses what the screen showed of a reply
+// with nested quotes, however the Markdown spaces their markers and however
+// the screen wrapped them.
+func TestMatchesLoggedNestedQuotes(t *testing.T) {
+	for _, tc := range []struct{ extracted, logged string }{
+		{"> > nested quote", ">> nested quote"},
+		{"> > nested quote", "> > nested quote"},
+		{"> > a nested quote long enough to wrap\n> > onto a second line", ">> a nested quote long enough to wrap onto a second line"},
+		{"> outer\n>\n> > inner", "> outer\n>\n>> inner"},
+	} {
+		if !matchesLogged(tc.extracted, tc.logged) {
+			t.Errorf("matchesLogged(%q, %q) = false", tc.extracted, tc.logged)
+		}
+	}
 }

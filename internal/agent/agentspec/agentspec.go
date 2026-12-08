@@ -242,26 +242,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 			return Launch{}, fmt.Errorf("agent %q: %w", name, err)
 		}
 	}
-	var merged map[string]string
-	lookup := func(name string) string {
-		if v, ok := merged[name]; ok {
-			return v
-		}
-		if agent.IsSessionScopedEnv(name) {
-			return ""
-		}
-		return os.Getenv(name)
-	}
-	for _, layer := range []map[string]string{a.Env, p.Env} {
-		expanded := make(map[string]string, len(layer))
-		for k, v := range layer {
-			expanded[k] = expand(v, lookup)
-		}
-		if len(expanded) > 0 && merged == nil {
-			merged = map[string]string{}
-		}
-		maps.Copy(merged, expanded)
-	}
+	merged := expandEnv(a.Env, p.Env)
 	if len(env) > 0 && merged == nil {
 		merged = map[string]string{}
 	}
@@ -349,7 +330,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 			combinedArgs = slices.Concat(agentArgs, profileArgs)
 		}
 		for _, arg := range combinedArgs {
-			command = append(command, expand(arg, lookup))
+			command = append(command, expand(arg, func(name string) string { return lookupEnv(merged, name) }))
 		}
 		if !isACP {
 			command = append(command, modelArgs(name, path, effectiveModel)...)
@@ -518,6 +499,36 @@ func normalizeOMPMode(command []string, nativeRPC bool) []string {
 		out = append(out, "--mode", "rpc-ui")
 	}
 	return out
+}
+
+// expandEnv merges configured environment layers, agent then profile, each
+// value expanded as Resolve documents: from the layers before it and the
+// daemon's environment, never its own. Nil for no variables.
+func expandEnv(layers ...map[string]string) map[string]string {
+	var merged map[string]string
+	for _, layer := range layers {
+		expanded := make(map[string]string, len(layer))
+		for k, v := range layer {
+			expanded[k] = expand(v, func(name string) string { return lookupEnv(merged, name) })
+		}
+		if len(expanded) > 0 && merged == nil {
+			merged = map[string]string{}
+		}
+		maps.Copy(merged, expanded)
+	}
+	return merged
+}
+
+// lookupEnv is name's value for expansion: env's, else the daemon's own
+// but for a session-scoped variable.
+func lookupEnv(env map[string]string, name string) string {
+	if v, ok := env[name]; ok {
+		return v
+	}
+	if agent.IsSessionScopedEnv(name) {
+		return ""
+	}
+	return os.Getenv(name)
 }
 
 // expand writes $NAME, ${NAME} and a leading ~ out, and $$ as $.

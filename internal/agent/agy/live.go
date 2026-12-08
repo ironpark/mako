@@ -9,6 +9,7 @@ import (
 
 	"golang.org/x/text/width"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/detect"
 )
 
@@ -36,6 +37,62 @@ var (
 // active working indicator, shows only chrome/spinners/tool output, or matches
 // lastLogged (the assistant text already written to transcript_full.jsonl).
 func (*Agent) ExtractLive(screen, lastLogged string) string {
+	return promptView{}.ExtractLive(screen, lastLogged)
+}
+
+// ExtractBaseline extracts the last completed assistant text currently shown
+// above the prompt composer (including idle screens), excluding dialogs.
+// screenLivePoller snapshots this while idle so a newly submitted turn cannot
+// briefly re-emit the previous turn's response before agy paints the new turn.
+func (*Agent) ExtractBaseline(screen string) string {
+	return promptView{}.ExtractBaseline(screen)
+}
+
+// ExtractTurn counts the rendered user prompt turns in the conversation body
+// above the composer box and returns the latest user prompt text.
+func (*Agent) ExtractTurn(screen string) (int, string) {
+	return promptView{}.ExtractTurn(screen)
+}
+
+// ForPrompt returns agy's screen extractors for while prompt, as the
+// transcript logged it, is the user's latest. A blank line in a prompt's
+// echo reads, in plain text, as the blank line that ends it, so by layout
+// alone the rest of the prompt would be the reply's; an echo of exactly
+// prompt is the user's, whatever lines it holds. Below an echo that is
+// only part of prompt (agy has not painted the rest yet), or more than it
+// (a newer prompt that starts like it), nothing is read: where it ends is
+// not known. And nothing at all while prompt is answered: the turn on
+// screen is then a newer prompt's, not logged yet, whose echo may read as
+// anything, prompt and more paragraphs too.
+func (*Agent) ForPrompt(prompt string, answered bool) agent.ScreenLive {
+	return promptView{anchor: promptAnchor(prompt), answered: answered}
+}
+
+// promptView extracts from agy's screen, an echo of anchor, the lines of
+// the user's latest logged prompt, taken as the user's whole; nil for none
+// known. answered is ForPrompt's.
+type promptView struct {
+	anchor   []string
+	answered bool
+}
+
+var (
+	_ agent.ScreenLivePrompt   = (*Agent)(nil)
+	_ agent.ScreenLiveBaseline = promptView{}
+	_ agent.ScreenLiveTurn     = promptView{}
+)
+
+// promptAnchor is prompt's lines as agy echoes them, its edges' blank
+// lines dropped, nil for no prompt.
+func promptAnchor(prompt string) []string {
+	prompt = strings.TrimSpace(strings.ReplaceAll(prompt, "\r\n", "\n"))
+	if prompt == "" {
+		return nil
+	}
+	return strings.Split(prompt, "\n")
+}
+
+func (v promptView) ExtractLive(screen, lastLogged string) string {
 	norm := strings.ReplaceAll(strings.ReplaceAll(screen, "\r\n", "\n"), "\r", "\n")
 	rawLines := strings.Split(norm, "\n")
 	end := trimTrailingBlanks(rawLines)
@@ -58,7 +115,7 @@ func (*Agent) ExtractLive(screen, lastLogged string) string {
 		return ""
 	}
 
-	cleaned := extractBodyText(lines, false)
+	cleaned := extractBodyText(lines, false, v)
 	if cleaned == "" {
 		return ""
 	}
@@ -70,11 +127,7 @@ func (*Agent) ExtractLive(screen, lastLogged string) string {
 	return cleaned
 }
 
-// ExtractBaseline extracts the last completed assistant text currently shown
-// above the prompt composer (including idle screens), excluding dialogs.
-// screenLivePoller snapshots this while idle so a newly submitted turn cannot
-// briefly re-emit the previous turn's response before agy paints the new turn.
-func (*Agent) ExtractBaseline(screen string) string {
+func (v promptView) ExtractBaseline(screen string) string {
 	norm := strings.ReplaceAll(strings.ReplaceAll(screen, "\r\n", "\n"), "\r", "\n")
 	rawLines := strings.Split(norm, "\n")
 	end := trimTrailingBlanks(rawLines)
@@ -87,12 +140,10 @@ func (*Agent) ExtractBaseline(screen string) string {
 	if detected.State == detect.Blocked || detected.Hold || hasDialogFooter(lines) {
 		return ""
 	}
-	return extractBodyText(lines, true)
+	return extractBodyText(lines, true, v)
 }
 
-// ExtractTurn counts the rendered user prompt turns in the conversation body
-// above the composer box and returns the latest user prompt text.
-func (*Agent) ExtractTurn(screen string) (int, string) {
+func (v promptView) ExtractTurn(screen string) (int, string) {
 	norm := strings.ReplaceAll(strings.ReplaceAll(screen, "\r\n", "\n"), "\r", "\n")
 	rawLines := strings.Split(norm, "\n")
 	end := trimTrailingBlanks(rawLines)
@@ -104,65 +155,22 @@ func (*Agent) ExtractTurn(screen string) (int, string) {
 	if detected.State == detect.Blocked || detected.Hold || hasDialogFooter(lines) {
 		return 0, ""
 	}
-	bodyEnd, cols := stripBottomChrome(lines, true)
+	bodyEnd, _ := stripBottomChrome(lines, true)
 	if bodyEnd == 0 {
 		return 0, ""
 	}
 	body := lines[:bodyEnd]
 
-	inFence := false
-	turns := 0
-	lastIdx := -1
-	for i, line := range body {
-		if isFenceLine(line) {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
-			continue
-		}
-		if isUserPromptLine(line) {
-			// Skip contiguous multi-line "> " lines belonging to the same prompt.
-			if i > 0 && isUserPromptLine(body[i-1]) {
-				continue
-			}
-			turns++
-			lastIdx = i
-		}
-	}
-	if lastIdx < 0 {
+	echoes := userPromptEchoes(body, v.anchor)
+	if len(echoes) == 0 {
 		return 0, ""
 	}
-
+	last := echoes[len(echoes)-1]
 	var parts []string
-	parts = append(parts, strings.TrimSpace(body[lastIdx][2:]))
-	j := lastIdx + 1
-	for j < len(body) && strings.HasPrefix(body[j], "> ") {
-		parts = append(parts, strings.TrimSpace(body[j][2:]))
-		j++
+	for _, l := range body[last.start:last.end] {
+		parts = append(parts, strings.Fields(strings.TrimPrefix(l, ">"))...)
 	}
-	wrapMin := 50
-	if cols > 0 {
-		wrapMin = max(40, cols-20)
-	}
-	prevLine := body[j-1]
-	for j < len(body) {
-		curr := body[j]
-		if strings.TrimSpace(curr) == "" ||
-			isToolHeader(curr) || isThoughtHeader(curr) || isToolDetail(curr) || isSpinnerLine(curr) ||
-			isHorizontalRule(curr) || isTitledDivider(curr) || isBoxStart(curr) || isAnnouncementLine(curr) || isInterruptedBanner(curr) {
-			break
-		}
-		prevLen := displayWidth(strings.TrimRight(prevLine, " \t"))
-		if prevLen >= wrapMin && strings.HasPrefix(curr, "  ") && !startsMarkdownBlock(strings.TrimSpace(curr)) {
-			parts = append(parts, strings.TrimSpace(curr))
-			prevLine = curr
-			j++
-			continue
-		}
-		break
-	}
-	return turns, strings.TrimSpace(strings.Join(parts, " "))
+	return len(echoes), strings.Join(parts, " ")
 }
 
 // ExtractStatus extracts agy's live activity label from its bottom braille
@@ -553,7 +561,7 @@ func normalizeStatusLabel(line string) string {
 	return t
 }
 
-func extractBodyText(lines []string, includeIdleFooter bool) string {
+func extractBodyText(lines []string, includeIdleFooter bool, v promptView) string {
 	// Step 1: Strip bottom chrome (footer, stacked custom statusLine, prompt
 	// composer box, and working spinner) and infer terminal width from the
 	// prompt box rule.
@@ -564,7 +572,7 @@ func extractBodyText(lines []string, includeIdleFooter bool) string {
 	body := lines[:bodyEnd]
 
 	// Step 2: Anchor below the latest user prompt turn marker.
-	turnStart, ok := findCurrentTurnStart(body, cols)
+	turnStart, ok := findCurrentTurnStart(body, v.anchor, v.answered)
 	if !ok || turnStart >= len(body) {
 		return ""
 	}
@@ -889,8 +897,146 @@ func isComposerLine(line string) bool {
 	return t == ">" || strings.HasPrefix(t, "> ") || t == "❯" || strings.HasPrefix(t, "❯ ")
 }
 
+// agy lays its conversation out in two columns, and the plain-text screen
+// keeps only that layout to tell what is whose:
+//
+//   - agy's own items start at column 0: the echo of a user prompt ("> "
+//     and the prompt's first line, every further line hanging-indented by
+//     two columns), tool steps ("● Ran …"), thought headers and spinners.
+//     Items are separated by a blank line.
+//   - What the model writes is rendered by glamour inside a two-column
+//     document margin: prose, "• " lists, and blockquotes, whose indent
+//     token is "│ " ("  │ Note: …"). A rendered reply never puts "> " or a
+//     tool glyph at column 0.
+
+// isUserPromptLine reports whether line opens the echo of a user prompt.
 func isUserPromptLine(line string) bool {
 	return strings.HasPrefix(line, "> ") && strings.TrimSpace(line[2:]) != ""
+}
+
+// promptEcho is the echo of one user prompt: lines[start:end].
+type promptEcho struct {
+	start, end int
+	divided    bool // a turn divider sits above it
+	anchored   bool // it is one of exactly the anchor
+}
+
+// userPromptEchoes lists the user prompt echoes of body, top to bottom,
+// skipping code fences in replies. An echo of exactly anchor, the user's
+// latest prompt when known, spans all of its lines; any other ends where
+// agy's layout says (promptEchoEnd).
+func userPromptEchoes(body, anchor []string) []promptEcho {
+	var echoes []promptEcho
+	inFence := false
+	for i := 0; i < len(body); i++ {
+		line := body[i]
+		if isFenceLine(line) {
+			inFence = !inFence
+			continue
+		}
+		if inFence || !isUserPromptLine(line) {
+			continue
+		}
+		divided := i > 0 && isTurnDivider(body[i-1]) ||
+			i > 1 && strings.TrimSpace(body[i-1]) == "" && isTurnDivider(body[i-2])
+		end, anchored := anchoredEchoEnd(body, i, anchor)
+		if !anchored {
+			end = promptEchoEnd(body, i)
+		}
+		echoes = append(echoes, promptEcho{start: i, end: end, divided: divided, anchored: anchored})
+		i = end - 1
+	}
+	return echoes
+}
+
+// anchoredEchoEnd returns the end of the echo opened at lines[i] if it is
+// one of exactly anchor: each of anchor's lines in turn, hard-wrapped over
+// screen lines or not (whitespace aside, as agy wraps CJK text between
+// any two characters), each blank one a blank line.
+func anchoredEchoEnd(lines []string, i int, anchor []string) (end int, ok bool) {
+	if len(anchor) == 0 {
+		return 0, false
+	}
+	j := i
+	first := true
+	for _, want := range anchor {
+		want = withoutSpace(want)
+		if want == "" {
+			if j >= len(lines) || strings.TrimSpace(lines[j]) != "" {
+				return 0, false
+			}
+			j++
+			continue
+		}
+		var got string
+		for got != want {
+			if j >= len(lines) {
+				return 0, false
+			}
+			l := lines[j]
+			if first {
+				l, first = strings.TrimPrefix(l, "> "), false
+			} else if !strings.HasPrefix(l, "  ") || strings.TrimSpace(l) == "" {
+				return 0, false
+			}
+			got += withoutSpace(l)
+			if !strings.HasPrefix(want, got) {
+				return 0, false
+			}
+			j++
+		}
+	}
+	// The echo ends with anchor: agy puts a blank line below an echo, so a
+	// line of it there is of a longer prompt that only starts as anchor.
+	if j < len(lines) && strings.TrimSpace(lines[j]) != "" {
+		return 0, false
+	}
+	return j, true
+}
+
+func withoutSpace(s string) string {
+	return strings.Join(strings.Fields(s), "")
+}
+
+// promptEchoEnd returns the end of the prompt echo opened at lines[i]: the
+// non-blank lines below it that agy indents as the prompt's own, up to the
+// blank line that separates the echo from the next item. A prompt's text is
+// the user's, so its continuation lines may look like anything a reply
+// holds; only agy's own items, which are never part of an echo, end it.
+func promptEchoEnd(lines []string, i int) int {
+	j := i + 1
+	for j < len(lines) && isPromptContinuation(lines[j]) {
+		j++
+	}
+	return j
+}
+
+func isPromptContinuation(line string) bool {
+	if isUserPromptLine(line) {
+		return true // a prompt echoed with "> " on every line
+	}
+	if !strings.HasPrefix(line, "  ") || strings.TrimSpace(line) == "" {
+		return false
+	}
+	// Only agy's own indented items end an echo; a prompt's own text may
+	// read like any chrome that is not drawn there ("Tip: ..." included).
+	return !isToolHeader(line) && !isToolDetail(line) && !isThoughtHeader(line) &&
+		!isBoxStart(line) && !isAnnouncementLine(line) && !isInterruptedBanner(line) &&
+		!isSpinnerLine(line) && !isArtifactTipLine(line) && !isSwarmChromeLine(line) &&
+		!isTaskDockLine(line) && !isDockOverflowLine(line) && !isExpandHint(line)
+}
+
+// isArtifactTipLine reports whether line is the tip agy hangs off a tool
+// step ("  └ Tip: Press ctrl+r to review pending artifacts."), the only tip
+// drawn in the conversation; the others sit under the composer.
+func isArtifactTipLine(line string) bool {
+	t := strings.TrimSpace(line)
+	for _, branch := range []string{"└", "╰", "⎿", "├"} {
+		if rest, ok := strings.CutPrefix(t, branch); ok {
+			return strings.HasPrefix(strings.TrimSpace(rest), "Tip:")
+		}
+	}
+	return false
 }
 
 func isFenceLine(line string) bool {
@@ -908,69 +1054,47 @@ func hasSplashBanner(lines []string) bool {
 }
 
 // findCurrentTurnStart locates the first line after the latest user prompt
-// echo. Returns ok=false if only the splash banner is present.
-func findCurrentTurnStart(lines []string, cols int) (start int, ok bool) {
-	inFence := false
-	lastDivided := -1
-	lastCol0 := -1
-	for i, line := range lines {
-		if isFenceLine(line) {
-			inFence = !inFence
-			continue
-		}
-		if inFence {
-			continue
-		}
-		if isUserPromptLine(line) {
-			lastCol0 = i
-			if i > 0 && isTurnDivider(lines[i-1]) {
-				lastDivided = i
-			} else if i > 1 && strings.TrimSpace(lines[i-1]) == "" && isTurnDivider(lines[i-2]) {
-				lastDivided = i
-			}
-		}
+// echo, preferring one under a turn divider. Returns ok=false if only the
+// splash banner is present, or if where the turn on screen starts is not
+// known: with anchor, the user's latest logged prompt, when the latest echo
+// is part of anchor or more than it, and always when anchor is answered,
+// as the turn on screen is then of a prompt not logged yet, which may be
+// echoed as anything, anchor followed by more paragraphs too.
+func findCurrentTurnStart(lines, anchor []string, answered bool) (start int, ok bool) {
+	if len(anchor) > 0 && answered {
+		return 0, false
 	}
-
-	promptIdx := lastDivided
-	if promptIdx < 0 {
-		promptIdx = lastCol0
+	echoes := userPromptEchoes(lines, anchor)
+	if len(echoes) == 0 {
+		return 0, !hasSplashBanner(lines)
 	}
-	if promptIdx < 0 {
-		if hasSplashBanner(lines) {
-			return 0, false
-		}
-		return 0, true
-	}
-
-	start = promptIdx + 1
-	// Multi-line prompts prefixed with "> ".
-	for start < len(lines) && strings.HasPrefix(lines[start], "> ") {
-		promptIdx = start
-		start++
-	}
-
-	// Wrapped continuation of a long single-line user prompt.
-	wrapMin := 50
-	if cols > 0 {
-		wrapMin = max(40, cols-20)
-	}
-	prevLine := lines[promptIdx]
-	for start < len(lines) {
-		curr := lines[start]
-		if strings.TrimSpace(curr) == "" ||
-			isToolHeader(curr) || isThoughtHeader(curr) || isToolDetail(curr) || isSpinnerLine(curr) ||
-			isHorizontalRule(curr) || isTitledDivider(curr) || isBoxStart(curr) || isAnnouncementLine(curr) || isInterruptedBanner(curr) {
+	latest := echoes[len(echoes)-1]
+	for _, e := range slices.Backward(echoes) {
+		if e.divided {
+			latest = e
 			break
 		}
-		prevLen := displayWidth(strings.TrimRight(prevLine, " \t"))
-		if prevLen >= wrapMin && strings.HasPrefix(curr, "  ") && !startsMarkdownBlock(strings.TrimSpace(curr)) {
-			prevLine = curr
-			start++
-			continue
-		}
-		break
 	}
-	return start, true
+	if len(anchor) == 0 || latest.anchored {
+		return latest.end, true
+	}
+	echo, want := echoText(lines[latest.start:latest.end]), withoutSpace(strings.Join(anchor, ""))
+	if strings.HasPrefix(want, echo) || strings.HasPrefix(echo, want) {
+		return 0, false
+	}
+	// Another prompt than the latest logged one, which is not painted yet,
+	// or not echoed as logged: its echo ends as agy lays it out. That reads
+	// the later paragraphs of a prompt not logged yet as the reply (#180).
+	return latest.end, true
+}
+
+// echoText is the text of a prompt echo, whitespace aside.
+func echoText(echo []string) string {
+	var b strings.Builder
+	for _, l := range echo {
+		b.WriteString(withoutSpace(strings.TrimPrefix(l, "> ")))
+	}
+	return b.String()
 }
 
 func isToolHeader(line string) bool {
@@ -1018,6 +1142,119 @@ func isBoxLine(line string) bool {
 	return false
 }
 
+// rowKind is what a line of a reply is a row of: a blockquote, a box, a
+// table, or none of them.
+type rowKind uint8
+
+const (
+	rowOther rowKind = iota
+	rowQuote
+	rowBox
+	rowTable
+)
+
+// classifyRows tells, in one pass, what each of lines is a row of. A line
+// led by glamour's "│ " indent tokens is a blockquote's unless it is in a
+// box or a table: bars inside the quoted text are the writer's ("│ Use │
+// to separate"), so what makes a barred line a box's or a table's row is
+// the structure around it, not its own bars. A box runs from its top
+// border to its bottom one, a box table likewise, and one whose top (or
+// bottom) is off the screen from the start (to the end) of the block, the
+// lines between blank ones; a block holding a borderless table's ─┼─ rule
+// is that table's.
+func classifyRows(lines []string) []rowKind {
+	kinds := make([]rowKind, len(lines))
+	for start := 0; start < len(lines); {
+		if strings.TrimSpace(lines[start]) == "" {
+			start++
+			continue
+		}
+		end := start + 1
+		for end < len(lines) && strings.TrimSpace(lines[end]) != "" {
+			end++
+		}
+		classifyBlock(lines[start:end], kinds[start:end])
+		start = end
+	}
+	return kinds
+}
+
+func classifyBlock(lines []string, kinds []rowKind) {
+	for _, l := range lines {
+		if _, rule := isBorderlessTableMid(l); rule {
+			for k := range kinds {
+				kinds[k] = rowTable
+			}
+			return
+		}
+	}
+	open := rowOther // the box or table a line is in
+	seg := 0         // where a structure whose top is off the screen starts
+	for k, l := range lines {
+		switch {
+		case open != rowOther:
+			kinds[k] = open
+			if open == rowBox && isBoxEnd(l) || open == rowTable && isBoxTableBottom(l) {
+				open, seg = rowOther, k+1
+			}
+		case isBoxTableTop(l):
+			kinds[k], open = rowTable, rowTable
+		case isBoxStart(l):
+			kinds[k], open = rowBox, rowBox
+		case isBoxTableMid(l) || isBoxTableBottom(l) || isBoxEnd(l):
+			kind := rowTable
+			if isBoxEnd(l) && !isBoxTableBottom(l) {
+				kind = rowBox
+			}
+			for j := seg; j <= k; j++ {
+				kinds[j] = kind
+			}
+			if isBoxTableMid(l) {
+				open = rowTable
+			} else {
+				seg = k + 1
+			}
+		default:
+			if depth, _ := cutQuoteMarkers(strings.TrimLeft(l, " ")); depth > 0 {
+				kinds[k] = rowQuote
+			}
+		}
+	}
+}
+
+// isReplyQuote reports whether lines[i], of kind kinds[i], is a line of a
+// blockquote in a reply: inside the document margin, as agy's own "│"
+// frames (an expanded thought) start at column 0.
+func isReplyQuote(lines []string, kinds []rowKind, i int) bool {
+	return kinds[i] == rowQuote && leadingSpaces(lines[i]) >= 2
+}
+
+// isToolBoxLine reports whether lines[i], of kind kinds[i], is a line agy
+// draws off a tool step (a box's, a "├"/"└" branch): barred, and no
+// blockquote's or table's of the reply.
+func isToolBoxLine(lines []string, kinds []rowKind, i int) bool {
+	return isBoxLine(lines[i]) && kinds[i] != rowQuote && kinds[i] != rowTable
+}
+
+// cutQuoteMarkers splits the leading glamour blockquote tokens ("│ ", one a
+// level) off s, which starts at the quote, returning how many there were
+// and the quoted text, right-trimmed; depth is 0 when s is no blockquote
+// line.
+func cutQuoteMarkers(s string) (depth int, body string) {
+	for {
+		after, ok := strings.CutPrefix(s, "│")
+		if !ok || (after != "" && after[0] != ' ') {
+			break
+		}
+		depth++
+		s = strings.TrimPrefix(after, " ")
+	}
+	if depth == 0 {
+		return 0, ""
+	}
+	return depth, strings.TrimRight(s, " ")
+}
+
 func isAnnouncementLine(line string) bool {
 	return strings.HasPrefix(strings.TrimSpace(line), "┃")
 }
@@ -1042,6 +1279,7 @@ func isQuestionEchoLine(line string) bool {
 // after the final tool call / tool output / thinking block / bordered box.
 // Any assistant text preceding a tool call belonged to an earlier planner step.
 func skipThroughLastTool(lines []string) int {
+	kinds := classifyRows(lines)
 	inFence := false
 	afterLast := 0
 	for i := 0; i < len(lines); {
@@ -1061,10 +1299,10 @@ func skipThroughLastTool(lines []string) int {
 			afterLast = i
 		case isToolHeader(line):
 			i++
-			i = consumeToolBody(lines, i)
+			i = consumeToolBody(lines, kinds, i)
 			afterLast = i
 		case isToolDetail(line):
-			i = consumeDetailBlock(lines, i)
+			i = consumeDetailBlock(lines, kinds, i)
 			afterLast = i
 		case isQuestionEchoLine(line):
 			i = consumeQuestionEcho(lines, i)
@@ -1126,22 +1364,28 @@ func consumeQuestionEcho(lines []string, i int) int {
 	return i
 }
 
-func consumeToolBody(lines []string, i int) int {
+// consumeToolBody skips what agy hangs off a tool step's header from
+// lines[i]: its "⎿" details, boxes and branches, and a single blank line
+// only when attached tool output follows it. A blockquote or a table of
+// the reply right below (kinds) is the reply's.
+func consumeToolBody(lines []string, kinds []rowKind, i int) int {
 	for i < len(lines) {
-		// Allow a single blank line only when followed by attached tool output.
 		if strings.TrimSpace(lines[i]) == "" {
-			if i+1 < len(lines) && (isToolDetail(lines[i+1]) || isBoxStart(lines[i+1]) || isBoxLine(lines[i+1]) || isExpandHint(lines[i+1])) {
-				i++
-				continue
+			if i+1 < len(lines) {
+				next := lines[i+1]
+				if isToolDetail(next) || isBoxStart(next) || isToolBoxLine(lines, kinds, i+1) || isExpandHint(next) {
+					i++
+					continue
+				}
 			}
 			break
 		}
 		switch {
 		case isToolDetail(lines[i]):
-			i = consumeDetailBlock(lines, i)
+			i = consumeDetailBlock(lines, kinds, i)
 		case isBoxStart(lines[i]):
 			i = consumeBox(lines, i)
-		case isBoxLine(lines[i]) || isExpandHint(lines[i]) || isHorizontalRule(lines[i]):
+		case isToolBoxLine(lines, kinds, i), isExpandHint(lines[i]), isHorizontalRule(lines[i]):
 			i++
 		default:
 			return i
@@ -1150,14 +1394,17 @@ func consumeToolBody(lines []string, i int) int {
 	return i
 }
 
-func consumeDetailBlock(lines []string, i int) int {
+// consumeDetailBlock skips a tool's "⎿" detail at lines[i] and the lines
+// hanging under its text; a blockquote or table of the reply right below
+// (kinds) is the reply's.
+func consumeDetailBlock(lines []string, kinds []rowKind, i int) int {
 	i++ // consume the "⎿" line itself
 	for i < len(lines) {
 		l := lines[i]
 		if strings.TrimSpace(l) == "" || isToolHeader(l) || isToolDetail(l) {
 			break
 		}
-		if leadingSpaces(l) >= 4 || isBoxLine(l) || isExpandHint(l) {
+		if leadingSpaces(l) >= 4 && kinds[i] == rowOther || isToolBoxLine(lines, kinds, i) || isExpandHint(l) {
 			i++
 			continue
 		}
@@ -1246,10 +1493,31 @@ func formatExtractedLines(lines []string, cols int) string {
 		effCols -= minIndent
 	}
 
-	converted := convertBoxTables(trimmed)
+	converted := markdownQuotes(convertBoxTables(trimmed))
 	out := joinWrappedLines(converted, effCols)
 	out = escapeRawHTMLInLines(out)
 	return strings.TrimSpace(strings.Join(out, "\n"))
+}
+
+// markdownQuotes turns the blockquotes glamour rendered ("│ Note") back
+// into Markdown ("> Note"), outside code fences, once tables are converted
+// so no table row is taken for one.
+func markdownQuotes(lines []string) []string {
+	kinds := classifyRows(lines)
+	inFence := false
+	for i, l := range lines {
+		if isFenceLine(l) {
+			inFence = !inFence
+			continue
+		}
+		if inFence || kinds[i] != rowQuote {
+			continue
+		}
+		ind := leadingSpaces(l)
+		depth, body := cutQuoteMarkers(l[ind:])
+		lines[i] = strings.TrimRight(l[:ind]+strings.Repeat("> ", depth)+body, " ")
+	}
+	return lines
 }
 
 // convertBoxTables converts Unicode box-drawing tables rendered by agy's TUI
@@ -2194,9 +2462,10 @@ func normalizeForCompare(s string) string {
 		if hashes := strings.TrimLeft(t, "#"); len(hashes) < len(t) && (hashes == "" || strings.HasPrefix(hashes, " ") || strings.HasPrefix(hashes, "\t")) {
 			t = strings.TrimSpace(hashes)
 		}
-		// Strip line-leading blockquote marker ("> quote" -> "quote").
-		if strings.HasPrefix(t, "> ") {
-			t = strings.TrimSpace(t[2:])
+		// Strip line-leading blockquote markers, nested ones too, spaced as
+		// agy renders them or not ("> > quote", ">> quote" -> "quote").
+		for strings.HasPrefix(t, ">") {
+			t = strings.TrimSpace(t[1:])
 		}
 		// Strip line-leading bullet list markers ("- ", "+ ", "* ", "• ", "◦ ", ...).
 		if _, body, _, ok := parseListItem(t); ok {

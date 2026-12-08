@@ -140,8 +140,24 @@ func (c *Collector) collectOne(ctx context.Context, spec AgentSpec, refresh bool
 	if !isSupportedUsageAgent(spec.Name) {
 		return nil
 	}
-	keyHash := sha256Hex(cacheKeyForSpec(spec))
-	acctHash := accountKeyHash(spec.Name, spec.Env)
+	acct := AccountOf(spec.Name, spec.Env)
+	res := c.collectAccount(ctx, spec, acct, refresh)
+	if res != nil && acct.APIKey != "" {
+		res.Detail = joinDetail(res.GetDetail(), mayBillAPIKeyNote(acct.APIKey))
+	}
+	return res
+}
+
+func joinDetail(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + " · " + b
+}
+
+func (c *Collector) collectAccount(ctx context.Context, spec AgentSpec, acct Account, refresh bool) *protocol.AgentAccountUsage {
+	keyHash := sha256Hex(cacheKeyForSpec(spec, acct))
+	acctHash := acct.Hash
 	now := c.now()
 	ttl := c.cacheTTL()
 
@@ -380,7 +396,7 @@ func formatSessionFallbackDetail(errDetail string) string {
 	return fmt.Sprintf("From active session (%s)", errDetail)
 }
 
-func cacheKeyForSpec(spec AgentSpec) string {
+func cacheKeyForSpec(spec AgentSpec, acct Account) string {
 	var b strings.Builder
 	b.WriteString(spec.Name)
 	b.WriteByte('\x00')
@@ -399,16 +415,19 @@ func cacheKeyForSpec(spec AgentSpec) string {
 		b.WriteByte('=')
 		b.WriteString(envLookup(spec.Env, k))
 	}
+	// Which key, never its value, and only when there is one, so the keys of
+	// caches persisted before keys were told apart still match.
+	if acct.APIKey != "" {
+		b.WriteString("\x00api-key=")
+		b.WriteString(acct.APIKey)
+	}
 	return b.String()
 }
 
+// envLookup is key as an agent launched with env (its configured or
+// session overrides) gets it, trimmed.
 func envLookup(env map[string]string, key string) string {
-	if env != nil {
-		if v, ok := env[key]; ok {
-			return strings.TrimSpace(v)
-		}
-	}
-	return strings.TrimSpace(os.Getenv(key))
+	return strings.TrimSpace(agent.LookupChildEnv(env, key))
 }
 
 func userHome(env map[string]string) string {

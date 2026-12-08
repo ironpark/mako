@@ -816,14 +816,20 @@ func TestPeerHelloHopsUint32OverflowRejected(t *testing.T) {
 	}
 }
 
+// peerRPC makes one request of d as a mesh peer would, on a stream of its own.
 func peerRPC(t *testing.T, d *Daemon, typ protocol.Type, body proto.Message) *protocol.Envelope {
+	t.Helper()
+	return streamRPC(t, d, true, typ, body)
+}
+
+func streamRPC(t *testing.T, d *Daemon, fromPeer bool, typ protocol.Type, body proto.Message) *protocol.Envelope {
 	t.Helper()
 	cConn, sConn := net.Pipe()
 	cs, ss := transport.NewStream(cConn), transport.NewStream(sConn)
 	done := make(chan error, 1)
 	go func() {
 		defer ss.Close()
-		done <- d.serveStream(t.Context(), ss, true)
+		done <- d.serveStream(t.Context(), ss, fromPeer)
 	}()
 	t.Cleanup(func() {
 		_ = cs.Close()

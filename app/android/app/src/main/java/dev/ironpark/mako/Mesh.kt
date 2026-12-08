@@ -401,7 +401,7 @@ class Mesh(
         _peers.value = runCatching { Mobile.peers().lines().filter { it.isNotBlank() } }.getOrDefault(emptyList())
     }
 
-    /** Has the node link to addr from now on; the node starts again for it. */
+    /** Has the node link to addr from now on, without restarting it. */
     suspend fun addPeer(addr: String) = withContext(Dispatchers.IO) {
         Mobile.addPeer(addr)
         refreshPeers()

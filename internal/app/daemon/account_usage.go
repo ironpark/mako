@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -28,28 +29,68 @@ func (d *Daemon) usageCollector() *usage.Collector {
 	return d.usage
 }
 
-// sessionUsageReporter returns an OnUsageReport callback that forwards live
-// session rate-limit observations into the daemon's account-usage collector.
-// Sandboxed and non-quota agents return nil so their sessions never pollute
-// host account quotas.
-func (d *Daemon) sessionUsageReporter(agentName string, launchEnv map[string]string, sandboxMode string) func(*protocol.Usage) {
+// sessionUsage is the account a session launched now with launchEnv
+// reports its live usage to, encoded to keep with its core
+// (session.Spec.UsageAccount) where the agent keeps one
+// (usage.KeepsLaunchAccount), and its reporter; none for a session that
+// reports to no account.
+func (d *Daemon) sessionUsage(agentName string, launchEnv map[string]string, sandboxMode string) (string, func(*protocol.Usage)) {
+	env, ok := d.sessionUsageEnv(agentName, launchEnv, sandboxMode)
+	if !ok {
+		return "", nil
+	}
+	acct := usage.AccountOf(agentName, env)
+	var kept string
+	if usage.KeepsLaunchAccount(agentName) {
+		kept = acct.Encode()
+	}
+	return kept, d.sessionUsageReporter(acct)
+}
+
+// reattachedSessionUsage is sessionUsage for a session this daemon
+// reattaches after a restart. One of an agent that keeps its launch account
+// reports to saved, the account kept with its core, whatever this daemon's
+// environment would say; a core that kept none (an older mako's) reports
+// to none. Others report to the account their launch environment picks now.
+func (d *Daemon) reattachedSessionUsage(agentName, saved string, launchEnv map[string]string, sandboxMode string) (string, func(*protocol.Usage)) {
+	if !usage.KeepsLaunchAccount(agentName) {
+		return d.sessionUsage(agentName, launchEnv, sandboxMode)
+	}
+	acct, ok := usage.ParseAccount(saved)
+	if !ok || acct.Agent != agentName {
+		return "", nil
+	}
+	if _, ok := d.sessionUsageEnv(agentName, launchEnv, sandboxMode); !ok {
+		return "", nil
+	}
+	return saved, d.sessionUsageReporter(acct)
+}
+
+// sessionUsageEnv is the environment a session of agentName, launched with
+// launchEnv, picks its account with: launchEnv over its agent's configured
+// environment. ok is false for a session that reports to no account:
+// sandboxed, or of an agent without account quota.
+func (d *Daemon) sessionUsageEnv(agentName string, launchEnv map[string]string, sandboxMode string) (env map[string]string, ok bool) {
 	if sandboxMode != "" || !slices.Contains(accountUsageAgents, agentName) {
-		return nil
+		return nil, false
 	}
-	base := agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
-	acctEnv := make(map[string]string, len(usage.AccountEnvKeys))
-	for _, k := range usage.AccountEnvKeys {
-		if v, ok := launchEnv[k]; ok {
-			acctEnv[k] = v
-		} else if v, ok := base[k]; ok {
-			acctEnv[k] = v
-		}
+	env = agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
+	if env == nil {
+		env = make(map[string]string, len(launchEnv))
 	}
+	maps.Copy(env, launchEnv)
+	return env, true
+}
+
+// sessionUsageReporter returns an OnUsageReport callback that forwards the
+// live rate-limit observations of a session that spends acct into the
+// daemon's account-usage collector.
+func (d *Daemon) sessionUsageReporter(acct usage.Account) func(*protocol.Usage) {
 	return func(u *protocol.Usage) {
 		if u == nil || len(u.GetLimits()) == 0 {
 			return
 		}
-		d.usageCollector().RecordSessionLimits(agentName, acctEnv, u.GetLimits())
+		d.usageCollector().RecordSessionLimits(acct, u.GetLimits())
 	}
 }
 

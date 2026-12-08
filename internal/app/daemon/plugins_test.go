@@ -951,7 +951,7 @@ func TestBundledMakoGitAutoLoadsAndHiddenFromCatalog(t *testing.T) {
 	if _, ok := d.blockCatalog().BlockProps("plugin:mako-git/panel"); ok {
 		t.Fatal("blockCatalog().BlockProps unexpectedly exposed hidden block")
 	}
-	for _, panel := range d.panels() {
+	for _, panel := range d.panels(t.Context()) {
 		if panel.GetBlock() == "plugin:mako-git/panel" {
 			t.Fatalf("d.panels() unexpectedly exposed hidden block: %+v", panel)
 		}
