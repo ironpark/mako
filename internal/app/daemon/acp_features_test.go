@@ -61,7 +61,7 @@ func TestACPModelCatalogProbeCacheAndRefreshV2(t *testing.T) {
 	})
 
 	// 0. Non-refresh cold call must NOT spawn an external probe subprocess.
-	resCold, err := d.listAgentModelsLocal(t.Context(), "copilot-v2", false)
+	resCold, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "copilot-v2", Refresh: false})
 	if err != nil {
 		t.Fatalf("listAgentModelsLocal(cold non-refresh): %v", err)
 	}
@@ -70,7 +70,7 @@ func TestACPModelCatalogProbeCacheAndRefreshV2(t *testing.T) {
 	}
 
 	// 1. Explicit refresh=true probes the ACP binary before any session starts and caches to disk.
-	res, err := d.listAgentModelsLocal(t.Context(), "copilot-v2", true)
+	res, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "copilot-v2", Refresh: true})
 	if err != nil {
 		t.Fatalf("listAgentModelsLocal(refresh): %v", err)
 	}
@@ -91,7 +91,7 @@ func TestACPModelCatalogProbeCacheAndRefreshV2(t *testing.T) {
 	}
 
 	// 2. Second non-refresh call hits memory cache without re-spawning.
-	res2, err := d.listAgentModelsLocal(t.Context(), "copilot-v2", false)
+	res2, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "copilot-v2", Refresh: false})
 	if err != nil {
 		t.Fatalf("listAgentModelsLocal(cached): %v", err)
 	}
@@ -106,7 +106,7 @@ func TestACPModelCatalogProbeCacheAndRefreshV2(t *testing.T) {
 	d.acpCatalog.mu.Lock()
 	d.acpCatalog.entries = nil
 	d.acpCatalog.mu.Unlock()
-	res3, err := d.listAgentModelsLocal(t.Context(), "copilot-v2", false)
+	res3, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "copilot-v2", Refresh: false})
 	if err != nil {
 		t.Fatalf("listAgentModelsLocal(disk): %v", err)
 	}
@@ -115,7 +115,7 @@ func TestACPModelCatalogProbeCacheAndRefreshV2(t *testing.T) {
 	}
 
 	// 4. Explicit refresh=true bypasses cache and re-probes.
-	res4, err := d.listAgentModelsLocal(t.Context(), "copilot-v2", true)
+	res4, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "copilot-v2", Refresh: true})
 	if err != nil {
 		t.Fatalf("listAgentModelsLocal(refresh): %v", err)
 	}
@@ -136,7 +136,7 @@ func TestACPModelCatalogProbeV1(t *testing.T) {
 		},
 	})
 
-	res, err := d.listAgentModelsLocal(t.Context(), "agent-v1", true)
+	res, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "agent-v1", Refresh: true})
 	if err != nil {
 		t.Fatalf("listAgentModelsLocal(v1): %v", err)
 	}
@@ -173,7 +173,7 @@ func TestACPModelCatalogLiveSessionPopulatesCache(t *testing.T) {
 	if got := countLines(t, probeLog); got != 1 {
 		t.Fatalf("init count after session start = %d, want 1", got)
 	}
-	res, err := d.listAgentModelsLocal(t.Context(), "live-acp", false)
+	res, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "live-acp", Refresh: false})
 	if err != nil {
 		t.Fatalf("listAgentModelsLocal(live): %v", err)
 	}

@@ -1350,7 +1350,7 @@ func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *prot
 		return nil, err
 	}
 
-	if s, err := d.claimStart(ctx, id); s != nil || err != nil {
+	if s, err := d.claimStart(ctx, id, false); s != nil || err != nil {
 		return s, err
 	}
 	defer d.endStart(id)

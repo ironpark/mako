@@ -562,10 +562,33 @@ type ModelInfo struct {
 }
 
 // ModelCatalog dynamically discovers the models and supported effort levels
-// an agent offers, using env (e.g. CLAUDE_CONFIG_DIR, CODEX_HOME, HOME) and
-// bypassing caches when refresh is true.
+// an agent offers, using env (e.g. CLAUDE_CONFIG_DIR, CODEX_HOME, HOME), as
+// far as mode goes for them.
 type ModelCatalog interface {
-	Catalog(ctx context.Context, env map[string]string, refresh bool) ([]ModelInfo, error)
+	Catalog(ctx context.Context, env map[string]string, mode CatalogMode) ([]ModelInfo, error)
+}
+
+// A CatalogMode is how far a model catalog goes for an agent's models.
+type CatalogMode uint8
+
+const (
+	// CatalogCached lists the models the catalog knows, and asks the agent
+	// (running it) when it knows none.
+	CatalogCached CatalogMode = iota
+	// CatalogRefresh asks the agent afresh.
+	CatalogRefresh
+	// CatalogCacheOnly lists the models the catalog knows, and runs
+	// nothing: none, when it knows none. A caller in a sandbox has it, an
+	// agent run for which would run outside the sandbox.
+	CatalogCacheOnly
+)
+
+// CatalogModeOf is the mode of a request that does, or does not, refresh.
+func CatalogModeOf(refresh bool) CatalogMode {
+	if refresh {
+		return CatalogRefresh
+	}
+	return CatalogCached
 }
 
 // Keystroke is a step of typing into an agent's terminal: Text pasted, if

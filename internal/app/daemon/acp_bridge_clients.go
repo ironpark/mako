@@ -953,7 +953,7 @@ func (d *Daemon) startACPSession(
 	// peer activated: what the agent calls during session/new looks the
 	// session's sandbox up there.
 	d.sessionMu.Lock()
-	unpublish := d.publishStartLocked(id, &entry, previous, existed)
+	unpublish := d.publishStartLocked(id, &entry)
 	d.sessionMu.Unlock()
 	started := false
 	defer func() {

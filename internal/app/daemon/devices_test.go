@@ -295,11 +295,11 @@ func TestSessionsHoldTheirDevices(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
-	env, err := a.deviceEnv(ctx, "s1", []string{"S1"})
+	env, err := a.deviceEnv(ctx, "s1", "s1", []string{"S1"})
 	if err != nil || env["ANDROID_SERIAL"] != "S1" {
 		t.Fatalf("env %v, %v", env, err)
 	}
-	if _, err := a.deviceEnv(ctx, "s2", []string{"S0", "S1"}); err == nil {
+	if _, err := a.deviceEnv(ctx, "s2", "s2", []string{"S0", "S1"}); err == nil {
 		t.Fatal("a session took two adb devices")
 	}
 	a.releaseSession("s2")

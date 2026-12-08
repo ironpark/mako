@@ -43,7 +43,7 @@ func TestEffortArgsAndCatalog(t *testing.T) {
 	}
 
 	// Falls back to HOME's ~/.codex when CODEX_HOME is empty.
-	got, err := a.Catalog(t.Context(), map[string]string{"HOME": home, "CODEX_HOME": t.TempDir()}, false)
+	got, err := a.Catalog(t.Context(), map[string]string{"HOME": home, "CODEX_HOME": t.TempDir()}, agent.CatalogCached)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,29 +81,39 @@ func TestCatalogRefreshUsesAppServerAndFallsBackToCache(t *testing.T) {
 	env := map[string]string{"HOME": home}
 
 	// Fast path: refresh=false uses cache without invoking app-server.
-	got, err := a.Catalog(t.Context(), env, false)
+	got, err := a.Catalog(t.Context(), env, agent.CatalogCached)
 	if err != nil || len(got) != 1 || got[0].ID != "cached-model" || calls != 0 {
 		t.Fatalf("fast path got=%+v err=%v calls=%d", got, err, calls)
 	}
 
 	// refresh=true queries app-server and returns live models.
 	retModels = []agent.ModelInfo{{ID: "live-model", Name: "Live Model", Efforts: []string{"medium", "high"}}}
-	got, err = a.Catalog(t.Context(), env, true)
+	got, err = a.Catalog(t.Context(), env, agent.CatalogRefresh)
 	if err != nil || len(got) != 1 || got[0].ID != "live-model" || calls != 1 {
 		t.Fatalf("refresh live got=%+v err=%v calls=%d", got, err, calls)
 	}
 
 	// refresh=true falls back to cache when app-server query fails.
 	retModels, retErr = nil, errors.New("boom")
-	got, err = a.Catalog(t.Context(), env, true)
+	got, err = a.Catalog(t.Context(), env, agent.CatalogRefresh)
 	if err != nil || len(got) != 1 || got[0].ID != "cached-model" || calls != 2 {
 		t.Fatalf("refresh fallback got=%+v err=%v calls=%d", got, err, calls)
 	}
 
 	// Missing cache with refresh=false queries app-server.
 	retModels, retErr = []agent.ModelInfo{{ID: "fresh-model", Name: "Fresh"}}, nil
-	got, err = a.Catalog(t.Context(), map[string]string{"HOME": t.TempDir()}, false)
+	got, err = a.Catalog(t.Context(), map[string]string{"HOME": t.TempDir()}, agent.CatalogCached)
 	if err != nil || len(got) != 1 || got[0].ID != "fresh-model" || calls != 3 {
 		t.Fatalf("missing cache live got=%+v err=%v calls=%d", got, err, calls)
+	}
+
+	// Cache-only, a missing cache starts no app-server: no models.
+	got, err = a.Catalog(t.Context(), map[string]string{"HOME": t.TempDir()}, agent.CatalogCacheOnly)
+	if err != nil || len(got) != 0 || calls != 3 {
+		t.Fatalf("cache-only, missing cache got=%+v err=%v calls=%d", got, err, calls)
+	}
+	got, err = a.Catalog(t.Context(), env, agent.CatalogCacheOnly)
+	if err != nil || len(got) != 1 || got[0].ID != "cached-model" || calls != 3 {
+		t.Fatalf("cache-only got=%+v err=%v calls=%d", got, err, calls)
 	}
 }

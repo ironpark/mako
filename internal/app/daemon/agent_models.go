@@ -27,25 +27,31 @@ func (d *Daemon) handleListAgentModels(ctx context.Context, stream *transport.St
 // or auth) is not the one probed, and so is not passed off as its own.
 var errACPCatalogProfile = errors.New("an ACP agent's model catalog is its base configuration's; ask for it without a profile")
 
-func (d *Daemon) listAgentModelsLocal(ctx context.Context, name string, refresh bool) (*protocol.AgentModels, error) {
-	return d.listAgentModels(ctx, &protocol.ListAgentModels{Agent: name, Refresh: refresh})
+func (d *Daemon) listAgentModels(ctx context.Context, r *protocol.ListAgentModels) (*protocol.AgentModels, error) {
+	return d.agentModels(ctx, r, agent.CatalogModeOf(r.GetRefresh()))
 }
 
-func (d *Daemon) listAgentModels(ctx context.Context, r *protocol.ListAgentModels) (*protocol.AgentModels, error) {
-	name, refresh := r.GetAgent(), r.GetRefresh()
+// agentModels lists the models of r's agent as far as mode goes for them:
+// cache-only, it runs no agent (nor dials one), and lists none it has not
+// listed before.
+func (d *Daemon) agentModels(ctx context.Context, r *protocol.ListAgentModels, mode agent.CatalogMode) (*protocol.AgentModels, error) {
+	name := r.GetAgent()
 	if name == "" {
 		return &protocol.AgentModels{}, nil
 	}
 	configured := d.agents()
 	if a, ok := agentspec.Lookup(name, configured); name == "omp" && ok &&
 		strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC) {
+		if mode == agent.CatalogCacheOnly {
+			return &protocol.AgentModels{}, nil // OMP lists its models only when run
+		}
 		return withOMPMetadataProbe(ctx, d, r.GetProfile(), r.GetProject(), configured, ompMetadataModels, probeOMPRPCModels)
 	}
 	if agentspec.IsACP(name, configured) {
 		if profile := r.GetProfile(); profile != "" {
 			return nil, fmt.Errorf("%w: agent %q", errACPCatalogProfile, agentspec.Target(name, profile))
 		}
-		return d.listACPModelsLocal(ctx, name, configured, refresh)
+		return d.listACPModelsLocal(ctx, name, configured, mode == agent.CatalogRefresh)
 	}
 	entry, driverOK := agentreg.Lookup(name)
 	if !driverOK {
@@ -53,7 +59,7 @@ func (d *Daemon) listAgentModels(ctx context.Context, r *protocol.ListAgentModel
 	}
 	callEnv := agentspec.IsolatedHomeEnvForAgent(name, d.isolateHome(), configured)
 	if catalog, ok := entry.Driver.(agent.ModelCatalog); ok {
-		models, err := catalog.Catalog(ctx, callEnv, refresh)
+		models, err := catalog.Catalog(ctx, callEnv, mode)
 		if err != nil {
 			return nil, err
 		}

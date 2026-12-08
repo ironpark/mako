@@ -536,13 +536,18 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	}
 	nextReq := buildTransitionOpenRequest(baseReq, info, targetAgent, targetProfile, "", "", true, true)
 
+	// The branch's start is begun, its launch resolved as the session it
+	// comes from resolves it (outgoing), pinned and checked, before
+	// anything is published for it: its draft, its session.
 	outgoing := saved
 	outgoing.Info = info
-	configured := outgoing.launchAgents(nextReq, d.agents())
-	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
+	startCtx := switching(ctx)
+	a, err := d.beginNewStart(startCtx, newSessionID(), nextReq, startFrom{prior: &outgoing, floor: saved.Sandbox})
 	if err != nil {
 		return nil, fmt.Errorf("branch: %w", err)
 	}
+	defer a.abort()
+	resolved := a.launch
 
 	// Resolve target segment index (defaulting to latest segment when unspecified).
 	totalSegments := len(saved.Segments) + 1
@@ -772,37 +777,28 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	// launch state BEFORE publishing nextSession so subscribers never race with
 	// an empty draft or an unnamed/wrong-protocol session, and OMP RPC / ACP
 	// handoff context is durably backed by PendingHandoff.
-	newID := newSessionID()
+	newID := a.id
 	branchName := ""
 	if origName := strings.TrimSpace(info.GetName()); origName != "" {
 		branchName = origName + " (branch)"
 	}
 	d.seedSessionDraft(newID, draftPrompt)
 
+	// The session the start resumes, saved by the start alone.
 	seed := savedSession{
 		Info: &protocol.SessionInfo{
 			Id:      newID,
 			NodeId:  d.config().NodeID,
-			Project: nextReq.GetProject(),
+			Project: a.req.GetProject(),
 			Name:    branchName,
 		},
 		Sandbox: saved.Sandbox,
 	}
-	applyTransitionLaunchSeed(&seed, nextReq, resolved, slice.Prompt)
+	applyTransitionLaunchSeed(&seed, a.req, resolved, slice.Prompt)
+	a.prior = &seed
 
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[newID] = seed
-	d.sessionMu.Unlock()
-
-	nextSession, err := d.startSessionFrom(switching(ctx), newID, nextReq, "", "", "", startFrom{floor: saved.Sandbox})
+	nextSession, err := a.start(startCtx)
 	if err != nil {
-		d.sessionMu.Lock()
-		delete(d.saved, newID)
-		d.journalSessionsLocked()
-		d.sessionMu.Unlock()
 		d.unseedSessionDraft(newID)
 		return nil, fmt.Errorf("branch: start %s: %w", targetAgent, err)
 	}
@@ -1016,13 +1012,20 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	}
 	nextReq := buildTransitionOpenRequest(baseReq, info, targetAgent, targetProfile, targetModel, targetEffort, false, false)
 
+	// The replacement's start is begun, its launch resolved as the running
+	// session resolves it (outgoing), pinned and checked, and its devices
+	// lent, before that session is touched: one refused (a coreless
+	// endpoint, a sandbox this platform has not) leaves it running.
 	outgoing := saved
 	outgoing.Info = info
-	configured := outgoing.launchAgents(nextReq, d.agents())
-	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
+	startCtx := switching(ctx)
+	a, _, err := d.beginStart(startCtx, sessionID, nextReq, "", "", "", startFrom{prior: &outgoing, replacing: true})
 	if err != nil {
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}
+	defer a.abort()
+	configured := outgoing.launchAgents(a.req, a.configured)
+	resolved := a.launch
 
 	// Snapshot outgoing session metadata and full conversation turns across all
 	// prior segments + current segment BEFORE closing the old process.
@@ -1116,39 +1119,25 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		defer endSwitchClose()
 	}
 
-	// Update d.saved[sessionID] with cleared native conversation bindings and
-	// the archived segment before starting the replacement agent. Keep a copy
-	// of prevSaved so we can roll back if launching the new agent fails.
+	// The start resumes the session as it stopped, with its native
+	// conversation bindings cleared and its segment archived: saved by the
+	// start, which, should it fail, leaves the stopped session as it was,
+	// its conversation resumable.
 	d.sessionMu.Lock()
-	prevSaved, hadPrev := d.saved[sessionID]
-	parentID := prevSaved.ParentID
-	parentNodeID := prevSaved.ParentNodeID
-	switchedSaved := prevSaved
+	switchedSaved := d.saved[sessionID]
 	if switchedSaved.Info == nil {
 		switchedSaved.Info = proto.CloneOf(info)
 	} else {
 		switchedSaved.Info = proto.CloneOf(switchedSaved.Info)
 	}
-	applyTransitionLaunchSeed(&switchedSaved, nextReq, resolved, slice.Prompt)
-	switchedSaved.Segments = nextSegments
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[sessionID] = switchedSaved
-	if err := d.saveSessionsLocked(); err != nil {
-		d.restoreSavedSessionLocked(sessionID, prevSaved, hadPrev)
-		d.sessionMu.Unlock()
-		d.invalidatePriorSegments(sessionID)
-		return nil, fmt.Errorf("switch agent: save session: %w", err)
-	}
 	d.sessionMu.Unlock()
-	d.invalidatePriorSegments(sessionID)
+	applyTransitionLaunchSeed(&switchedSaved, a.req, resolved, slice.Prompt)
+	switchedSaved.Segments = nextSegments
+	a.prior = &switchedSaved
 
-	nextSession, err := d.startSessionWithParent(switching(ctx), sessionID, nextReq, parentID, parentNodeID)
+	nextSession, err := a.start(startCtx)
+	d.invalidatePriorSegments(sessionID)
 	if err != nil {
-		// Restore previous saved metadata on launch failure so the prior
-		// conversation remains resumable.
-		d.rollbackSavedSession(sessionID, prevSaved, hadPrev)
 		return nil, fmt.Errorf("switch agent: start %s: %w", targetAgent, err)
 	}
 
@@ -1205,6 +1194,13 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 		endSwitchClose()
 		return nil, err
 	}
+	// Stopped, core or none, as its record says: what a start replacing
+	// it leaves it as, should that start fail.
+	d.sessionMu.Lock()
+	if entry, ok := d.saved[sessionID]; ok && entry.Info.GetState() != protocol.StateStopped {
+		d.journalSessionLocked(sessionID, entry.stopped(nil))
+	}
+	d.sessionMu.Unlock()
 	return endSwitchClose, nil
 }
 

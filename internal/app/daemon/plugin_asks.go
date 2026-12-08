@@ -94,7 +94,9 @@ func (a pluginAsks) Prepare(id string, q plugin.AgentQuestion) (plugin.Asker, er
 			ctx, cancel = context.WithTimeout(ctx, q.Timeout)
 			defer cancel()
 		}
-		o.in(root)
+		if err := o.in(a.d, root); err != nil {
+			return "", err
+		}
 		res, err := a.d.runOneShot(ctx, o)
 		if err != nil {
 			return "", err

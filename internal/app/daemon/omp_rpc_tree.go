@@ -335,7 +335,7 @@ func (d *Daemon) ompTreeForkSidecar(ctx context.Context, source savedSession, st
 	if source.WorkDir != "" {
 		dir = source.WorkDir
 	}
-	home, err := d.withSandboxHome("omp", &launch)
+	home, err := d.withSandboxHome("omp", &launch, d.isolateHome())
 	if err != nil {
 		return forked, "", err
 	}

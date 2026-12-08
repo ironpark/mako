@@ -106,7 +106,7 @@ func withOMPMetadataProbe[T any](ctx context.Context, d *Daemon, profile, projec
 		return zero, errors.New("OMP metadata discovery requires a native omp executable")
 	}
 
-	home, err := d.withSandboxHome(name, &launch)
+	home, err := d.withSandboxHome(name, &launch, d.isolateHome())
 	if err != nil {
 		return zero, err
 	}

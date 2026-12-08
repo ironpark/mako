@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"maps"
 	"path/filepath"
 	"slices"
 
@@ -67,19 +66,15 @@ func (d *Daemon) reattachedSessionUsage(agentName, saved string, launchEnv map[s
 }
 
 // sessionUsageEnv is the environment a session of agentName, launched with
-// launchEnv, picks its account with: launchEnv over its agent's configured
-// environment. ok is false for a session that reports to no account:
-// sandboxed, or of an agent without account quota.
+// launchEnv, picks its account with: its launch's, which has what its
+// agent's configuration set when it was resolved, and its home, whatever
+// the configuration says now. ok is false for a session that reports to no
+// account: sandboxed, or of an agent without account quota.
 func (d *Daemon) sessionUsageEnv(agentName string, launchEnv map[string]string, sandboxMode string) (env map[string]string, ok bool) {
 	if sandboxMode != "" || !slices.Contains(accountUsageAgents, agentName) {
 		return nil, false
 	}
-	env = agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
-	if env == nil {
-		env = make(map[string]string, len(launchEnv))
-	}
-	maps.Copy(env, launchEnv)
-	return env, true
+	return launchEnv, true
 }
 
 // sessionUsageReporter returns an OnUsageReport callback that forwards the

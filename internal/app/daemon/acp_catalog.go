@@ -388,7 +388,7 @@ func (d *Daemon) listACPModelsLocal(
 
 	go func() {
 		defer probeCancel()
-		models, perr := d.probeACPModelCatalog(probeCtx, name, launch, configured)
+		models, perr := d.probeACPModelCatalog(probeCtx, name, launch, configured, isolateHome)
 		if perr == nil {
 			// Cache both non-empty and verified-empty successful probes.
 			gen := d.acpCatalog.put(name, cacheKey, models)
@@ -433,6 +433,7 @@ func (d *Daemon) probeACPModelCatalog(
 	agentName string,
 	launch agentspec.Launch,
 	configured map[string]agentspec.Agent,
+	isolate bool, // the isolated homes of its catalog's key
 ) ([]agent.ModelInfo, error) {
 	verPref, err := launch.ACP.EffectiveVersion()
 	if err != nil {
@@ -449,7 +450,7 @@ func (d *Daemon) probeACPModelCatalog(
 	}
 	defer os.RemoveAll(tempDir)
 
-	sandboxHome, err := d.withSandboxHome(agentName, &launch)
+	sandboxHome, err := d.withSandboxHome(agentName, &launch, isolate)
 	if err != nil {
 		return nil, err
 	}

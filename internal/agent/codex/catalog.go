@@ -25,13 +25,13 @@ var queryCatalogModels = func(ctx context.Context, env map[string]string) ([]age
 }
 
 // Catalog discovers Codex's available models and reasoning effort levels.
-// When refresh is false, models_cache.json under CODEX_HOME / ~/.codex is used
-// as a fast path. When refresh is true, or when the cache is missing/empty,
-// Catalog queries a short-lived `codex app-server --stdio` via `model/list`,
-// falling back to models_cache.json if the live query fails.
-func (*Agent) Catalog(ctx context.Context, env map[string]string, refresh bool) ([]agent.ModelInfo, error) {
+// Unless refreshing, models_cache.json under CODEX_HOME / ~/.codex is used
+// as a fast path. On a refresh, or when the cache is missing/empty, Catalog
+// queries a short-lived `codex app-server --stdio` via `model/list`, falling
+// back to models_cache.json if the live query fails; cache-only, it never does.
+func (*Agent) Catalog(ctx context.Context, env map[string]string, mode agent.CatalogMode) ([]agent.ModelInfo, error) {
 	cached := readCatalogCache(env)
-	if !refresh && len(cached) > 0 {
+	if mode == agent.CatalogCacheOnly || (mode == agent.CatalogCached && len(cached) > 0) {
 		return cached, nil
 	}
 	if ctx == nil {

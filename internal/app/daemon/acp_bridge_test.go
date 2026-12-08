@@ -1190,7 +1190,7 @@ func TestOMPACPStartupModel(t *testing.T) {
 			Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
 		},
 	})
-	models, err := d.listAgentModelsLocal(t.Context(), "omp", true)
+	models, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "omp", Refresh: true})
 	if err != nil {
 		t.Fatal(err)
 	}

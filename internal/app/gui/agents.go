@@ -1773,7 +1773,7 @@ func localAgentCatalog(ctx context.Context, agentName string, isolate bool, conf
 	if !testing.Testing() {
 		env := agentspec.IsolatedHomeEnvForAgent(agentName, isolate, configured)
 		if cat, ok := entry.Driver.(agent.ModelCatalog); ok {
-			got, err := cat.Catalog(ctx, env, refresh)
+			got, err := cat.Catalog(ctx, env, agent.CatalogModeOf(refresh))
 			if err != nil {
 				return nil, err
 			}

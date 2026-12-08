@@ -571,14 +571,14 @@ func isNative(name, program string) bool {
 
 // withSandboxHome gives a sandboxed launch of agentName its sandbox home,
 // and an unsandboxed one the isolated home when the node isolates them.
-func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (string, error) {
+func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch, isolate bool) (string, error) {
 	if launch.IsRemoteACP() {
 		// Mako starts no process of an agent it only dials, so makes none
 		// a home (or its skills); nor can it sandbox one.
 		return "", checkConfinable(agentName, *launch)
 	}
 	if launch.Sandbox == "" {
-		if d.isolateHome() {
+		if isolate {
 			return "", agentspec.ApplyIsolatedHome(agentName, launch)
 		}
 		return "", nil

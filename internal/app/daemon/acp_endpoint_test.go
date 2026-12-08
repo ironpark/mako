@@ -365,7 +365,7 @@ func TestEndpointACPAgentModelCatalog(t *testing.T) {
 	}
 	models := func(refresh bool) []string {
 		t.Helper()
-		res, err := d.listAgentModelsLocal(t.Context(), "remote", refresh)
+		res, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "remote", Refresh: refresh})
 		if err != nil {
 			t.Fatalf("list models (refresh=%v): %v", refresh, err)
 		}
@@ -452,7 +452,7 @@ func TestEndpointACPAgentRefusesSandbox(t *testing.T) {
 			if _, err := d.runAgentPrompt(t.Context(), &protocol.RunAgentPrompt{Agent: "boxed", Project: project, Prompt: "p"}); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
 				t.Errorf("one-shot: %v, want ErrSandboxEndpoint", err)
 			}
-			if _, err := d.listAgentModelsLocal(t.Context(), "boxed", true); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
+			if _, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "boxed", Refresh: true}); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
 				t.Errorf("catalog probe: %v, want ErrSandboxEndpoint", err)
 			}
 			for _, a := range d.availableAgents() {

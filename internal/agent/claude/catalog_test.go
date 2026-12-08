@@ -6,6 +6,8 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/ironpark/mako/internal/agent"
 )
 
 func TestCatalogReadsNewestCCFileAndFallsBack(t *testing.T) {
@@ -13,7 +15,7 @@ func TestCatalogReadsNewestCCFileAndFallsBack(t *testing.T) {
 	a := New()
 
 	// Without cache, falls back to built-in aliases.
-	got, err := a.Catalog(t.Context(), map[string]string{"HOME": home}, false)
+	got, err := a.Catalog(t.Context(), map[string]string{"HOME": home}, agent.CatalogCached)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +54,7 @@ func TestCatalogReadsNewestCCFileAndFallsBack(t *testing.T) {
 
 	// Isolated CLAUDE_CONFIG_DIR without cache yet falls back to HOME's cache.
 	iso := t.TempDir()
-	got, err = a.Catalog(t.Context(), map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": iso}, false)
+	got, err = a.Catalog(t.Context(), map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": iso}, agent.CatalogCached)
 	if err != nil {
 		t.Fatal(err)
 	}

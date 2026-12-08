@@ -102,12 +102,15 @@ type oneShot struct {
 	agentName, format string
 	workDir           string
 	configured        map[string]agentspec.Agent
+	isolate           bool // the configuration's isolated homes
 	launch            agentspec.Launch
 }
 
-// in has the one-shot run in dir, in place of the folder it was asked in.
-func (o *oneShot) in(dir string) {
+// in has the one-shot run in dir, in place of the folder it was asked in,
+// which its sandbox is checked in again.
+func (o *oneShot) in(d *Daemon, dir string) error {
 	o.workDir, o.launch.Dir = dir, dir
+	return o.checkSandbox(d)
 }
 
 // planOneShot resolves and checks the one-shot run req asks for.
@@ -130,7 +133,8 @@ func (d *Daemon) planOneShot(req *protocol.RunAgentPrompt, opts oneShotOptions) 
 	if agentName == "" {
 		return nil, errors.New("agent is required")
 	}
-	configured := d.agents()
+	f := d.followed()
+	configured := agentspec.WithShell(f.agents, f.shell)
 	if !opts.skipTemplateGate {
 		if a, ok := agentspec.Lookup(agentName, configured); ok {
 			if profName := strings.TrimSpace(req.GetProfile()); profName != "" {
@@ -213,6 +217,10 @@ func (d *Daemon) planOneShot(req *protocol.RunAgentPrompt, opts oneShotOptions) 
 	if err := d.checkRunnable(agentspec.Target(agentName, req.GetProfile()), launch); err != nil {
 		return nil, err
 	}
+	o := &oneShot{req: req, opts: opts, agentName: agentName, format: format, workDir: workDir, configured: configured, isolate: f.isolateHome, launch: launch}
+	if err := o.checkSandbox(d); err != nil {
+		return nil, err
+	}
 	if !launch.IsACP() || opts.ompSide != nil {
 		if len(launch.Command) == 0 {
 			return nil, fmt.Errorf("agent %q has an empty command", agentName)
@@ -225,7 +233,26 @@ func (d *Daemon) planOneShot(req *protocol.RunAgentPrompt, opts oneShotOptions) 
 			return nil, fmt.Errorf("agent %q does not support one-shot prompts", agentName)
 		}
 	}
-	return &oneShot{req: req, opts: opts, agentName: agentName, format: format, workDir: workDir, configured: configured, launch: launch}, nil
+	return o, nil
+}
+
+// extraDirs are the folders, besides its own, that o runs in: its
+// project's, unless it runs without tools.
+func (o *oneShot) extraDirs(d *Daemon) []string {
+	if o.opts.noTools {
+		return nil
+	}
+	return d.projectDirs(o.workDir)
+}
+
+// checkSandbox refuses a sandboxed o that its sandbox, in the folders it
+// runs in, could not run.
+func (o *oneShot) checkSandbox(d *Daemon) error {
+	if o.launch.Sandbox == "" {
+		return nil
+	}
+	launch := o.launch
+	return d.checkSandbox("oneshot-"+newSessionID(), o.agentName, &launch, sandboxRoots(o.workDir, o.extraDirs(d)))
 }
 
 // runOneShot runs o.
@@ -245,20 +272,14 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 	if parentID := strings.TrimSpace(req.GetParentSessionId()); parentID != "" {
 		launch.SetEnv("AGENT_MAKO_PARENT", parentID)
 	}
-	var extraDirs []string
-	if !opts.noTools {
-		extraDirs = d.projectDirs(workDir)
-		if !launch.IsACP() {
-			launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
-		}
+	// Its sandbox, in these folders, was checked as it was planned (or
+	// moved: in).
+	extraDirs := o.extraDirs(d)
+	if !opts.noTools && !launch.IsACP() {
+		launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
 	}
 	runID := "oneshot-" + newSessionID()
-	if launch.Sandbox != "" {
-		if err := d.checkSandbox(runID, agentName, &launch, sandboxRoots(workDir, extraDirs)); err != nil {
-			return nil, err
-		}
-	}
-	sandboxHome, err := d.withSandboxHome(agentName, &launch)
+	sandboxHome, err := d.withSandboxHome(agentName, &launch, o.isolate)
 	if err != nil {
 		return nil, err
 	}

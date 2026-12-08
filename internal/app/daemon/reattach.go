@@ -381,21 +381,22 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 		spec.Spawner = d.sessionSpawner(run)
 	}
 	// The launch command may have held secrets, so it is never journaled.
-	launch, launchErr := e.resolveLaunch(e.Request, e.Request.GetEnv(), d.agents())
+	f := d.followed()
+	configured := agentspec.WithShell(f.agents, f.shell)
+	launch, launchErr := e.resolveLaunch(e.Request, e.Request.GetEnv(), configured)
 	if launchErr == nil && len(launch.Command) > 0 {
 		spec.Shown = launch.Command[:1]
 	}
-	usageEnv := maps.Clone(pty.meta.TranscriptEnv)
-	if launchErr == nil && len(launch.Env) > 0 {
-		if usageEnv == nil {
-			usageEnv = make(map[string]string, len(launch.Env))
-		}
-		for k, v := range launch.Env {
-			if _, exists := usageEnv[k]; !exists {
-				usageEnv[k] = v
-			}
-		}
+	// The environment its core kept, over its launch's as the
+	// configuration resolves it now, in the home it gives it.
+	usageEnv := agentspec.IsolatedHomeEnvForAgent(info.GetAgent(), f.isolateHome, configured)
+	if usageEnv == nil {
+		usageEnv = map[string]string{}
 	}
+	if launchErr == nil {
+		maps.Copy(usageEnv, launch.Env)
+	}
+	maps.Copy(usageEnv, pty.meta.TranscriptEnv)
 	spec.UsageAccount, spec.OnUsageReport = d.reattachedSessionUsage(info.GetAgent(), pty.meta.UsageAccount, usageEnv, e.Sandbox)
 	ptyRun := pty.runDir
 	if ptyRun == "" {
@@ -714,7 +715,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 		return nil, fmt.Errorf("native Codex launch unavailable")
 	}
 	launch.Sandbox = e.Sandbox
-	home, err := d.withSandboxHome("codex", &launch)
+	home, err := d.withSandboxHome("codex", &launch, d.isolateHome())
 	if err != nil {
 		return nil, err
 	}
@@ -802,7 +803,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 	dirs := d.projectDirs(info.GetProject())
 	var box *sandbox.Spec
 	if e.Sandbox != "" {
-		home, err := d.withSandboxHome(info.GetAgent(), &launch)
+		home, err := d.withSandboxHome(info.GetAgent(), &launch, d.isolateHome())
 		if err != nil {
 			return false, err
 		}

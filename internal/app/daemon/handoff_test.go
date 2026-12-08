@@ -663,22 +663,18 @@ func TestSwitchSessionAgentCancelsApprovalsAndSaveRollback(t *testing.T) {
 	d.approvals.pending["appr-switch"] = p
 	d.approvals.mu.Unlock()
 
-	// Make saveSessionsLocked fail so we also exercise the save rollback path.
-	origPath := d.sessionPath
-	d.sessionMu.Lock()
-	d.sessionPath = filepath.Join(t.TempDir(), "nonexistent-dir", "sessions.json")
-	d.sessionMu.Unlock()
-	t.Cleanup(func() {
-		d.sessionMu.Lock()
-		d.sessionPath = origPath
-		d.sessionMu.Unlock()
+	// A replacement whose launch is checked, but whose agent exits before
+	// it initializes, fails once the session is stopped: its start is
+	// undone.
+	repointAgent(d, "broken", agentspec.Agent{
+		Protocol: agentspec.ProtocolACP, Command: []string{os.Args[0]},
+		Env: map[string]string{"MAKO_TEST_ACP_SERVER": "exit"}, ACP: &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
 	})
-
 	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{
 		SessionId: s.ID(),
-		Agent:     "claude",
+		Agent:     "broken",
 	}); err == nil {
-		t.Fatal("expected saveSessionsLocked failure during switch")
+		t.Fatal("expected the replacement's start to fail")
 	}
 
 	select {

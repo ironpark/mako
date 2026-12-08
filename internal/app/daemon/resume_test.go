@@ -453,17 +453,19 @@ func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
 		t.Fatalf("session %s did not transition to %q while paused in resume", id, protocol.StateStopped)
 	}
 
+	// holdStart holds the start a resume makes where it waits for the exit
+	// cleanup of another generation of the session (claimStart), once the
+	// resume has stopped the exited one.
 	holdStart := func(t *testing.T, d *Daemon, id string) func() {
 		t.Helper()
-		ch := make(chan struct{})
-		d.sessionMu.Lock()
-		if d.starting == nil {
-			d.starting = map[string]chan struct{}{}
+		other, err := session.StartHeadless(session.Spec{ID: id, NodeID: "node", Agent: "plain"})
+		if err != nil {
+			t.Fatal(err)
 		}
-		d.starting[id] = ch
-		d.sessionMu.Unlock()
+		t.Cleanup(func() { _ = other.Close() })
+		ch := d.registerSessionCleanup(other)
 		var once sync.Once
-		release := func() { once.Do(func() { d.endStart(id) }) }
+		release := func() { once.Do(func() { d.finishSessionCleanup(other, ch) }) }
 		t.Cleanup(release)
 		return release
 	}

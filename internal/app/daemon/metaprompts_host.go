@@ -177,10 +177,15 @@ func (h *daemonMetaPromptHost) targetAgentInfos() []*protocol.AgentInfo {
 }
 
 func (h *daemonMetaPromptHost) Agents(ctx context.Context, agentName string, refresh bool) (metaprompt.AgentCatalog, error) {
-	// A refresh runs the agent (an ACP probe makes a session of it), here
-	// or on another node, outside the sandbox of a sandboxed caller: one
-	// is given the catalogs as cached.
-	refresh = refresh && !h.d.sandboxed(strings.TrimSpace(h.sessionID))
+	// A catalog that asks its agent runs it (an ACP probe makes a session
+	// of it), here or on another node, outside the sandbox of a sandboxed
+	// caller: one is given the catalogs only as cached here, and none of
+	// another node's, which a request cannot keep from running its agents.
+	mode := agent.CatalogModeOf(refresh)
+	sandboxed := h.d.sandboxed(strings.TrimSpace(h.sessionID))
+	if sandboxed {
+		mode = agent.CatalogCacheOnly
+	}
 	infos := h.targetAgentInfos()
 	configured := h.d.agents()
 
@@ -253,10 +258,10 @@ func (h *daemonMetaPromptHost) Agents(ctx context.Context, agentName string, ref
 
 		var models []*protocol.AgentModel
 		if h.remoteNode == "" {
-			if res, err := h.d.listAgentModelsLocal(ctx, name, refresh); err == nil {
+			if res, err := h.d.agentModels(ctx, &protocol.ListAgentModels{Agent: name}, mode); err == nil {
 				models = res.GetModels()
 			}
-		} else {
+		} else if !sandboxed {
 			if res, err := forward[*protocol.AgentModels](ctx, h.d, protocol.TypeListAgentModels, &protocol.ListAgentModels{
 				NodeId:  h.remoteNode,
 				Agent:   name,

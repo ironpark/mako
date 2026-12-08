@@ -5,7 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -175,9 +177,9 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	case rewindBackendACP:
 		forkedID, forkedPath, forkedACPSessionID, zeroTurns, err = d.rewindACPSession(tctx, sessionID, info, saved, userTurnIdx, forkTip, expectedConvID)
 	case rewindBackendTranscript:
-		forkedID, forkedPath, zeroTurns, err = d.rewindTranscriptSession(tctx, info, saved.Sandbox, transcriptPath, req.GetMessageId(), userTurnIdx)
+		forkedID, forkedPath, zeroTurns, err = d.rewindTranscriptSession(tctx, a, info, saved.Sandbox, transcriptPath, req.GetMessageId(), userTurnIdx)
 	case rewindBackendThread:
-		forkedID, forkedPath, zeroTurns, err = d.rewindCodexSession(tctx, sessionID, info, nextReq, saved, userTurnIdx, expectedConvID)
+		forkedID, forkedPath, zeroTurns, err = d.rewindCodexSession(tctx, a, sessionID, info, saved, userTurnIdx, expectedConvID)
 	}
 	if err != nil {
 		return nil, err
@@ -187,34 +189,27 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 			return nil, errors.New("rewind: the conversation was forked where no turn was to be kept")
 		}
 		// The fork found no turn to keep, and wrote nothing: the start is
-		// of a conversation of the session's own.
+		// of a conversation of the session's own, whose own refusal
+		// leaves no attempt.
 		a.abort()
-		if a, seed, err = plan(true); err != nil {
+		fresh, freshSeed, err := plan(true)
+		if err != nil {
 			return nil, err
 		}
+		a, seed = fresh, freshSeed
 	}
-	id := a.id
 	if seed != nil {
 		if forkedID == "" && !seed.ForceFresh {
 			return nil, errors.New("rewind: forked conversation ID is empty")
 		}
+		// The session the start resumes (its prior), saved by the start
+		// alone: as it starts, and not at all if it fails. The forked
+		// conversation is in the sandbox home of a sandboxed session,
+		// where only a session in the sandbox finds it.
 		seed.Info.ConversationId, seed.TranscriptPath, seed.ACPSessionID = forkedID, forkedPath, forkedACPSessionID
-		// The forked conversation is in the sandbox home of a sandboxed
-		// session, where only a session in the sandbox finds it.
-		d.sessionMu.Lock()
-		if d.saved == nil {
-			d.saved = map[string]savedSession{}
-		}
-		d.saved[id] = *seed
-		d.sessionMu.Unlock()
 	}
 	s, err := a.start(ctx)
 	if err != nil {
-		if seed != nil {
-			d.sessionMu.Lock()
-			delete(d.saved, id)
-			d.sessionMu.Unlock()
-		}
 		return nil, err
 	}
 	if seed == nil && forkedName != "" {
@@ -235,9 +230,11 @@ func (d *Daemon) beginNewStart(ctx context.Context, id string, req *protocol.Ope
 }
 
 // rewindTranscriptSession forks the conversation transcript of a TranscriptForker
-// session that ran in sandboxMode at transcriptPath, or where its home keeps it.
+// session that ran in sandboxMode at transcriptPath, or where its home keeps it,
+// for the start a resumes it in: its home is the one of a's configuration.
 func (d *Daemon) rewindTranscriptSession(
 	ctx context.Context,
+	a *startAttempt,
 	info *protocol.SessionInfo,
 	sandboxMode, transcriptPath, messageID string,
 	userTurnIndex int,
@@ -246,7 +243,7 @@ func (d *Daemon) rewindTranscriptSession(
 		return "", "", true, nil
 	}
 	agentName := info.GetAgent()
-	callEnv := agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
+	callEnv := agentspec.IsolatedHomeEnvForAgent(agentName, a.isolate, a.configured)
 	if sandboxMode != "" {
 		// A sandboxed session's conversation is in its sandbox home,
 		// and nowhere else: the path its agent reported is the agent's
@@ -280,11 +277,14 @@ func (d *Daemon) rewindTranscriptSession(
 	return forker.ForkTranscriptBefore(transcriptPath, messageID, userTurnIndex)
 }
 
+// rewindCodexSession forks the thread of a Codex session, with the app-server
+// of the launch the start a resumes the fork in makes (pinned, with what its
+// devices set, and the secrets of its configuration).
 func (d *Daemon) rewindCodexSession(
 	ctx context.Context,
+	a *startAttempt,
 	sessionID string,
 	info *protocol.SessionInfo,
-	nextReq *protocol.OpenSession,
 	saved savedSession,
 	userTurnIndex int,
 	expectedConvID string,
@@ -297,15 +297,8 @@ func (d *Daemon) rewindCodexSession(
 		return "", "", true, nil
 	}
 
-	launch, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
-		Model:   nextReq.GetModel(),
-		Effort:  nextReq.GetEffort(),
-		Yolo:    nextReq.Yolo,
-		WorkDir: info.GetProject(),
-	}, d.agents())
-	if err != nil {
-		return "", "", false, fmt.Errorf("%s rewind: resolve launch: %w", agentName, err)
-	}
+	launch := a.launch
+	launch.Command, launch.Shown, launch.Env = slices.Clone(launch.Command), slices.Clone(launch.Shown), maps.Clone(launch.Env)
 	// The thread is in the home of the sandbox the session ran in, or of
 	// none, whatever its agent's settings say now.
 	launch.Sandbox = saved.Sandbox
@@ -316,7 +309,7 @@ func (d *Daemon) rewindCodexSession(
 			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, err)
 		}
 	}
-	sandboxHome, err := d.withSandboxHome(agentName, &launch)
+	sandboxHome, err := d.withSandboxHome(agentName, &launch, a.isolate)
 	if err != nil {
 		return "", "", false, fmt.Errorf("%s rewind: agent home: %w", agentName, err)
 	}
@@ -373,7 +366,7 @@ func (d *Daemon) rewindCodexSession(
 	} else {
 		// The app-server is a process of this node's the agent's
 		// configuration starts: it reads its secret references.
-		if err := d.resolveLaunchSecrets(ctx, nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetEnv(), &launch); err != nil {
+		if err := d.resolveLaunchSecretsWith(ctx, a.req.GetAgent(), a.req.GetProfile(), a.env, a.configured, &launch); err != nil {
 			return "", "", false, fmt.Errorf("codex rewind: %w", err)
 		}
 		res, err = appserver.RewindThreadStdio(ctx, split.Program, launch.Env, opts, wrap)
