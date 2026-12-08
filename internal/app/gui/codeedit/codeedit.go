@@ -53,6 +53,7 @@ type Editor struct {
 	Caret *ggui.StateValue[CaretPos]
 
 	focused          bool
+	winBlurred       bool // tracks OS window blur to restart caret blink on focus return
 	scrollX, scrollY float64
 	// lastText and lastCaret are what the view was last scrolled to show,
 	// so it follows the caret only when an edit or a motion moved it.
@@ -97,11 +98,12 @@ type StyleSpan struct {
 }
 
 const (
-	editorPad  = 8  // above the first line and left of the text
-	gutterGap  = 16 // between the line numbers and the text
-	defaultTab = 4
-	wheelLines = 3
-	cursorRate = 530 * time.Millisecond
+	editorPad         = 8  // above the first line and left of the text
+	gutterGap         = 16 // between the line numbers and the text
+	defaultTab        = 4
+	wheelLines        = 3
+	cursorRate        = 530 * time.Millisecond
+	caretBlinkTimeout = 10 * time.Second
 )
 
 func New(text *ggui.StateValue[string], style func() Style) *Editor {
@@ -645,16 +647,37 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		body.FillRect(ggui.Rct(ggui.Pt(colX(a), lineY(caretLine)+e.lineH-2), ggui.Sz(float64(b-a)*e.cellW, 1)), e.pal.Fg)
 	}
 	if e.focused && !e.readOnly {
-		now := ggui.FrameTime()
-		phase := now.Sub(e.blinkFrom) / cursorRate
-		if phase%2 == 0 || !p.CursorBlink {
-			body.FillRect(caret, e.pal.Fg)
-		}
-		if p.CursorBlink {
-			ggui.WakeAt(e.blinkFrom.Add((phase + 1) * cursorRate))
-		}
+		e.paintCaret(body, caret, p.CursorBlink)
 	}
 	e.input.PaintCustom(clip, r, func(*ggui.Canvas, ggui.Rect, widget.TextInputState) ggui.Rect { return caret })
+}
+
+// paintCaret draws the caret while the editor has focus, blinking until
+// caretBlinkTimeout elapses without input or the OS window loses focus,
+// after which it rests solid visible without scheduling further wakes.
+func (e *Editor) paintCaret(dst *ggui.Canvas, caret ggui.Rect, blink bool) {
+	now := ggui.FrameTime()
+	if !ggui.WindowFocused() {
+		e.winBlurred = true
+		dst.FillRect(caret, e.pal.Fg)
+		return
+	}
+	if e.winBlurred {
+		e.winBlurred = false
+		e.blinkFrom = now
+	}
+	if e.blinkFrom.IsZero() || now.Before(e.blinkFrom) {
+		e.blinkFrom = now
+	}
+	if !blink || now.Sub(e.blinkFrom) >= caretBlinkTimeout {
+		dst.FillRect(caret, e.pal.Fg)
+		return
+	}
+	phase := now.Sub(e.blinkFrom) / cursorRate
+	if phase%2 == 0 {
+		dst.FillRect(caret, e.pal.Fg)
+	}
+	ggui.WakeAt(e.blinkFrom.Add((phase + 1) * cursorRate))
 }
 
 // paintLine draws one line from its text's offset start: runs of plain
@@ -762,14 +785,15 @@ func (e *Editor) HandleKey(ev ggui.KeyEvent) {
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		e.focused = ev.Kind == ggui.KeyFocus
-		e.blinkFrom = ggui.Now()
+		e.blinkFrom = time.Time{}
 		e.input.HandleKey(ev)
 	case ggui.KeyText:
 		if !e.readOnly {
+			e.blinkFrom = time.Time{}
 			e.input.HandleKey(ev)
 		}
 	case ggui.KeyPress:
-		e.blinkFrom = ggui.Now()
+		e.blinkFrom = time.Time{}
 		if e.input.EditingState().Composing {
 			e.input.HandleKey(ev)
 			return
@@ -1031,6 +1055,9 @@ func (e *Editor) HandleTick() bool {
 		return false
 	}
 	more := e.input.HandleTick()
+	if more || e.input.EditingState().Composing {
+		e.blinkFrom = time.Time{}
+	}
 	if e.input.EditingState().Composing {
 		e.Publish()
 	}
@@ -1069,7 +1096,7 @@ func (e *Editor) HandlePointer(ev ggui.PointerEvent) bool {
 		if ev.Button != ggui.MouseButtonLeft {
 			return false
 		}
-		e.blinkFrom, e.goalCol = ggui.Now(), -1
+		e.blinkFrom, e.goalCol = time.Time{}, -1
 		now := ggui.FrameTime()
 		if now.Sub(e.lastClick) < 400*time.Millisecond && math.Abs(ev.Pos.X-e.lastPos.X) < 4 && math.Abs(ev.Pos.Y-e.lastPos.Y) < 4 {
 			e.clicks++

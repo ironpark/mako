@@ -100,11 +100,12 @@ type View struct {
 	link   *termLink
 	probed [2]int
 
-	focused  bool
-	wheelAcc float64   // lines turned, not yet scrolled; see turnLines
-	wheelAt  time.Time // the last scroll
-	wheelDy  float64   // its turn, kept for the way it went
-	blink    time.Time // when the cursor last started a lit phase
+	focused    bool
+	winBlurred bool      // tracks OS window blur to restart cursor blink on focus return
+	wheelAcc   float64   // lines turned, not yet scrolled; see turnLines
+	wheelAt    time.Time // the last scroll
+	wheelDy    float64   // its turn, kept for the way it went
+	blink      time.Time // when the cursor last started a lit phase
 
 	ime     *widget.TextInputWidget
 	imeText *ggui.StateValue[string]
@@ -157,9 +158,10 @@ type View struct {
 }
 
 const (
-	termPad    = 10
-	wheelLines = 3
-	cursorRate = 530 * time.Millisecond
+	termPad            = 10
+	wheelLines         = 3
+	cursorRate         = 530 * time.Millisecond
+	cursorBlinkTimeout = 10 * time.Second
 )
 
 func NewView(conn *Conn, Style func() Style, autoFocus bool) *View {
@@ -306,7 +308,9 @@ func (t *View) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // paintCursor draws the cursor in the shape the program asked for, lit or
-// dark in its blink. Unfocused, it is an outline that does not blink.
+// dark in its blink. Unfocused (or while the OS window is unfocused), it is
+// an outline that does not blink. After cursorBlinkTimeout without input, it
+// rests solid lit without scheduling further wakes.
 func (t *View) paintCursor(dst *ggui.Canvas, g grid, f frameSnapshot, p Style) {
 	c := f.cursor
 	if !c.Visible || !c.ViewportHasValue || int(c.X) >= f.cols || int(c.Y) >= f.rows {
@@ -325,15 +329,26 @@ func (t *View) paintCursor(dst *ggui.Canvas, g grid, f frameSnapshot, p Style) {
 		strokeRect(dst, r, t.pal.Fg)
 		return
 	}
+	if !ggui.WindowFocused() {
+		t.winBlurred = true
+		strokeRect(dst, r, t.pal.Fg)
+		return
+	}
+	if t.winBlurred {
+		t.winBlurred = false
+		t.blink = ggui.FrameTime()
+	}
 	if c.Blinking && p.CursorBlink {
 		now := ggui.FrameTime()
-		if t.blink.IsZero() {
+		if t.blink.IsZero() || now.Before(t.blink) {
 			t.blink = now
 		}
-		phase := now.Sub(t.blink) / cursorRate
-		ggui.WakeAt(t.blink.Add((phase + 1) * cursorRate))
-		if phase%2 == 1 {
-			return
+		if now.Sub(t.blink) < cursorBlinkTimeout {
+			phase := now.Sub(t.blink) / cursorRate
+			ggui.WakeAt(t.blink.Add((phase + 1) * cursorRate))
+			if phase%2 == 1 {
+				return
+			}
 		}
 	}
 	switch c.Style {
@@ -386,6 +401,7 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 	// keyboard all along brings no focus event: a key does.
 	if ev.Kind == ggui.KeyFocus || ev.Kind == ggui.KeyPress || ev.Kind == ggui.KeyText {
 		t.conn.claimSize(t)
+		t.blink = time.Time{}
 	}
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
@@ -405,7 +421,6 @@ func (t *View) HandleKey(ev ggui.KeyEvent) {
 		t.flushText(false)
 	case ggui.KeyPress:
 		t.settleWindow()
-		t.blink = time.Time{}
 		if t.chord(ev) {
 			return
 		}
@@ -618,6 +633,9 @@ func (t *View) HandleTick() bool {
 	}
 	t.tickText = ggui.Peek(t.imeText)
 	handled := t.ime.HandleTick()
+	if handled || ggui.Peek(t.imeText) != t.tickText {
+		t.blink = time.Time{}
+	}
 	t.settleHeld()
 	t.pairing = !handled && t.conn.keyFlags().NeedsKeys()
 	if t.pairing && ggui.Peek(t.imeText) != "" {
@@ -801,6 +819,7 @@ func (t *View) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerDown:
 		t.conn.claimSize(t) // as a key does
+		t.blink = time.Time{}
 		t.dragMods = ev.Mods
 		// A link is followed before the program hears of the click.
 		if ev.Button == ggui.MouseButtonLeft && linkMods(ev.Mods) && t.onLink != nil {
