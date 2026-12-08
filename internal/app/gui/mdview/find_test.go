@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ironpark/ggfx"
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/widget"
 )
@@ -295,4 +297,287 @@ func TestFinderWithLinkMenuScrolledAndInline(t *testing.T) {
 	if got := selectedSemanticsText(p); got != "" {
 		t.Fatalf("EndFind left selection %q", got)
 	}
+}
+
+func TestFinderDetailsVisibilityAndNestedFolds(t *testing.T) {
+	src := strings.Join([]string{
+		"<details>",
+		"<summary>Outer summary</summary>",
+		"",
+		"Hidden needle inside outer.",
+		"",
+		"<details open>",
+		"<summary>Inner summary</summary>",
+		"",
+		"Deep nested needle.",
+		"",
+		"</details>",
+		"",
+		"</details>Trailing needle after details.",
+		"",
+		"Final needle paragraph.",
+		"",
+	}, "\n")
+
+	f := &Finder{}
+	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, PageWithFind(Base{}, src, f)), ggui.Sz(800, 600))
+	defer p.Close()
+	p.Frame()
+
+	// Closed <details> hides outer + nested body matches without shifting areaN
+	// for visible trailing text in the same block.
+	at, count := f.Query("needle")
+	if at != 1 || count != 2 {
+		t.Fatalf("closed details Query(needle) = (%d, %d), want (1, 2)", at, count)
+	}
+	for range 3 {
+		p.Frame()
+	}
+	if got := selectedSemanticsText(p); got != "Trailing needle after details." {
+		t.Fatalf("closed details match 1 selected %q, want trailing text", got)
+	}
+
+	at, count = f.Step(true)
+	if at != 2 || count != 2 {
+		t.Fatalf("closed details Step(true) = (%d, %d), want (2, 2)", at, count)
+	}
+	for range 3 {
+		p.Frame()
+	}
+	if got := selectedSemanticsText(p); got != "Final needle paragraph." {
+		t.Fatalf("closed details match 2 selected %q, want final paragraph", got)
+	}
+
+	// Outer <summary> is always visible; nested <summary> is hidden while outer is closed.
+	if at, count := f.Query("Outer summary"); at != 1 || count != 1 {
+		t.Fatalf("Query(Outer summary) = (%d, %d), want (1, 1)", at, count)
+	}
+	if at, count := f.Query("Inner summary"); at != 0 || count != 0 {
+		t.Fatalf("closed outer Query(Inner summary) = (%d, %d), want (0, 0)", at, count)
+	}
+
+	// Expand outer <details>: Version bumps and both outer + open inner bodies become searchable & selectable.
+	f.Query("needle")
+	p.Frame()
+	v0 := ggui.Peek(f.Version())
+	outerSummary, ok := p.Semantics().Find(ggui.RoleDisclosure, "Outer summary")
+	if !ok {
+		t.Fatalf("Outer summary disclosure not found:\n%s", p.Semantics())
+	}
+	p.Click(outerSummary.Rect.Center())
+	p.Settle(time.Second)
+
+	if v1 := ggui.Peek(f.Version()); v1 <= v0 {
+		t.Fatalf("expanding <details> did not bump Finder.Version(): before=%d after=%d", v0, v1)
+	}
+	// Refresh keeps the existing anchor on "Trailing needle after details." (now 3/4).
+	if at, count := f.Refresh(); at != 3 || count != 4 {
+		t.Fatalf("open details Refresh = (%d, %d), want (3, 4)", at, count)
+	}
+	// Fresh query starts at match 1/4 inside the newly expanded outer <details> body.
+	f.EndFind()
+	at, count = f.Query("needle")
+	if at != 1 || count != 4 {
+		t.Fatalf("open details Query(needle) = (%d, %d), want (1, 4)", at, count)
+	}
+	for range 3 {
+		p.Frame()
+	}
+	if got := selectedSemanticsText(p); got != "Hidden needle inside outer." {
+		t.Fatalf("open details match 1 selected %q, want outer body", got)
+	}
+	at, count = f.Step(true)
+	if at != 2 || count != 4 {
+		t.Fatalf("open details match 2 = (%d, %d), want (2, 4)", at, count)
+	}
+	for range 3 {
+		p.Frame()
+	}
+	if got := selectedSemanticsText(p); got != "Deep nested needle." {
+		t.Fatalf("open details match 2 selected %q, want inner body", got)
+	}
+	at, count = f.Step(true)
+	if at != 3 || count != 4 {
+		t.Fatalf("open details match 3 = (%d, %d), want (3, 4)", at, count)
+	}
+	for range 3 {
+		p.Frame()
+	}
+	if got := selectedSemanticsText(p); got != "Trailing needle after details." {
+		t.Fatalf("open details match 3 selected %q, want trailing text", got)
+	}
+
+	// Collapse inner <details>: Version bumps and nested body is hidden while outer stays visible.
+	v1 := ggui.Peek(f.Version())
+	innerSummary, ok := p.Semantics().Find(ggui.RoleDisclosure, "Inner summary")
+	if !ok {
+		t.Fatalf("Inner summary disclosure not found:\n%s", p.Semantics())
+	}
+	p.Click(innerSummary.Rect.Center())
+	p.Settle(time.Second)
+
+	if v2 := ggui.Peek(f.Version()); v2 <= v1 {
+		t.Fatalf("collapsing inner <details> did not bump Finder.Version(): before=%d after=%d", v1, v2)
+	}
+	if _, count := f.Refresh(); count != 3 {
+		t.Fatalf("after collapsing inner <details>, Refresh count = %d, want 3", count)
+	}
+}
+
+type nonSelectableDiagramHost struct {
+	nonSelectableCodeHost
+	img *ggui.StateValue[Image]
+}
+
+func (h nonSelectableDiagramHost) Diagram(_, lang string) *ggui.StateValue[Image] {
+	if lang != "mermaid" {
+		return nil
+	}
+	return h.img
+}
+
+func TestFinderDiagramCodeToggleAndErrorFallback(t *testing.T) {
+	t.Run("image_code_toggle", func(t *testing.T) {
+		src := "```mermaid\ngraph TD\n  A[diagramNeedle] --> B\n```\n\nParagraph diagramNeedle below.\n"
+		pic := ggfx.NewImage(60, 30)
+		defer pic.Deallocate()
+		img := ggui.State(Image{Img: pic, Size: ggui.Sz(60, 30)})
+
+		f := &Finder{}
+		p := ggui.NewProbe(PageWithFind(diagrams{img: img}, src, f), ggui.Sz(800, 600))
+		defer p.Close()
+		p.Frame()
+
+		// While rendered as a diagram image, hidden source code is not counted.
+		at, count := f.Query("diagramNeedle")
+		if at != 1 || count != 1 {
+			t.Fatalf("diagram image mode Query = (%d, %d), want (1, 1)", at, count)
+		}
+		for range 3 {
+			p.Frame()
+		}
+		if got := selectedSemanticsText(p); got != "Paragraph diagramNeedle below." {
+			t.Fatalf("diagram image mode selected %q, want paragraph", got)
+		}
+
+		// Toggle to "Code": Version bumps and diagram source match becomes countable & selectable.
+		v0 := ggui.Peek(f.Version())
+		codeBtn, ok := p.Semantics().Find(ggui.RoleButton, "Code")
+		if !ok {
+			t.Fatalf("Code toggle button not found:\n%s", p.Semantics())
+		}
+		p.Click(codeBtn.Rect.Center())
+		p.Frame()
+		p.Frame()
+
+		if v1 := ggui.Peek(f.Version()); v1 <= v0 {
+			t.Fatalf("toggling diagram to Code did not bump Finder.Version(): before=%d after=%d", v0, v1)
+		}
+		// Refresh preserves anchor on the paragraph below (now 2/2).
+		if at, count := f.Refresh(); at != 2 || count != 2 {
+			t.Fatalf("Code mode Refresh = (%d, %d), want (2, 2)", at, count)
+		}
+		// Stepping backward (or a fresh query) selects match 1/2 inside the diagram source.
+		at, count = f.Step(false)
+		if at != 1 || count != 2 {
+			t.Fatalf("Code mode Step(false) = (%d, %d), want (1, 2)", at, count)
+		}
+		for range 3 {
+			p.Frame()
+		}
+		if got := selectedSemanticsText(p); !strings.Contains(got, "A[diagramNeedle]") {
+			t.Fatalf("Code mode match 1 selected %q, want diagram source", got)
+		}
+
+		// Toggle back to "Diagram": Version bumps and source match disappears.
+		v1 := ggui.Peek(f.Version())
+		diagBtn, ok := p.Semantics().Find(ggui.RoleButton, "Diagram")
+		if !ok {
+			t.Fatalf("Diagram toggle button not found:\n%s", p.Semantics())
+		}
+		p.Click(diagBtn.Rect.Center())
+		p.Frame()
+		p.Frame()
+
+		if v2 := ggui.Peek(f.Version()); v2 <= v1 {
+			t.Fatalf("toggling diagram back to Diagram did not bump Finder.Version(): before=%d after=%d", v1, v2)
+		}
+		if _, count := f.Refresh(); count != 1 {
+			t.Fatalf("Diagram mode Refresh count = %d, want 1", count)
+		}
+	})
+
+	t.Run("loading_to_error_fallback", func(t *testing.T) {
+		src := "```mermaid\ngraph TD\n  X[fallbackNeedle] --> Y\n```\n"
+		img := ggui.State(Image{Loading: true})
+
+		f := &Finder{}
+		p := ggui.NewProbe(PageWithFind(diagrams{img: img}, src, f), ggui.Sz(800, 600))
+		defer p.Close()
+		p.Frame()
+
+		// While loading (spinner shown), code block is not visible.
+		if at, count := f.Query("fallbackNeedle"); at != 0 || count != 0 {
+			t.Fatalf("loading diagram Query = (%d, %d), want (0, 0)", at, count)
+		}
+
+		// Diagram fails and falls back to code block: Version bumps and match becomes visible.
+		v0 := ggui.Peek(f.Version())
+		img.Set(Image{Err: "syntax error"})
+		p.Frame()
+		p.Frame()
+
+		if v1 := ggui.Peek(f.Version()); v1 <= v0 {
+			t.Fatalf("diagram error fallback did not bump Finder.Version(): before=%d after=%d", v0, v1)
+		}
+		if at, count := f.Refresh(); at != 1 || count != 1 {
+			t.Fatalf("error fallback Refresh = (%d, %d), want (1, 1)", at, count)
+		}
+	})
+
+	t.Run("non_selectable_code_inside_details_preserves_areaN", func(t *testing.T) {
+		src := strings.Join([]string{
+			"<details open>",
+			"<summary>Diagrams</summary>",
+			"",
+			"```mermaid",
+			"graph TD",
+			"  A[sameBlockNeedle] --> B",
+			"```",
+			"",
+			"Paragraph with sameBlockNeedle below diagram.",
+			"",
+			"</details>",
+			"",
+		}, "\n")
+		img := ggui.State(Image{Err: "failed"})
+
+		f := &Finder{}
+		p := ggui.NewProbe(PageWithFind(nonSelectableDiagramHost{img: img}, src, f), ggui.Sz(800, 600))
+		defer p.Close()
+		p.Frame()
+
+		at, count := f.Query("sameBlockNeedle")
+		if at != 1 || count != 2 {
+			t.Fatalf("Query(sameBlockNeedle) = (%d, %d), want (1, 2)", at, count)
+		}
+		for range 3 {
+			p.Frame()
+		}
+		// Match 1 is in non-selectable code fallback -> must not mis-select paragraph.
+		if got := selectedSemanticsText(p); got != "" {
+			t.Fatalf("non-selectable diagram code match falsely selected %q", got)
+		}
+		// Match 2 selects the paragraph cleanly with accurate areaN=0.
+		at, count = f.Step(true)
+		if at != 2 || count != 2 {
+			t.Fatalf("Step(true) = (%d, %d), want (2, 2)", at, count)
+		}
+		for range 3 {
+			p.Frame()
+		}
+		if got := selectedSemanticsText(p); got != "Paragraph with sameBlockNeedle below diagram." {
+			t.Fatalf("match 2 selected %q, want paragraph", got)
+		}
+	})
 }

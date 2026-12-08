@@ -203,7 +203,7 @@ func (m *model) showPluginToast(msg string) {
 // user, if it is a web link: the daemon checked it, and it is checked
 // again here, where it is opened.
 func openPluginLink(url string) {
-	if strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://") {
+	if isHTTPURL(url) {
 		openURLAsync(url)
 	}
 }

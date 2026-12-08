@@ -811,6 +811,7 @@ func (m *model) attach(id string) {
 // closeTab detaches a session's tab, closing its pane if it was the last
 // there; the session keeps running.
 func (m *model) closeTab(id string) {
+	m.clearFindForTab(id)
 	if !slices.Contains(ggui.Peek(m.Tabs), id) {
 		return
 	}
@@ -869,6 +870,9 @@ func (m *model) forgetClosedTabs() {
 // forgetTabs forgets the tabs gone says are, setting the window's state
 // once for them all.
 func (m *model) forgetTabs(gone func(id string) bool) {
+	if ft := ggui.Peek(m.FindTab); ft != "" && gone(ft) {
+		m.clearFindForTab(ft)
+	}
 	for id := range m.conns {
 		if gone(id) {
 			m.dropConn(id)

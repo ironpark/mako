@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/ironpark/ggui"
 
@@ -241,4 +242,58 @@ func TestFindLiveEditRefreshesWithoutStaleOffsets(t *testing.T) {
 	if at != 0 || count != 0 {
 		t.Fatalf("Find empty = (%d, %d), want (0, 0)", at, count)
 	}
+}
+
+func FuzzComputeFindMatches(f *testing.F) {
+	seeds := [][2]string{
+		{"", ""},
+		{"abc", ""},
+		{"", "abc"},
+		{"a", "A"},
+		{"İ", "i"},
+		{"ı", "I"},
+		{"İstanbul ıstanbul", "i"},
+		{"ß", "s"},
+		{"straße STRASSE", "straße"},
+		{"\u212a", "k"},
+		{"kelvin \u212a K", "k"},
+		{"ǅ Ǆ ǆ", "ǆ"},
+		{"hello\nworld\nHELLO\nWORLD", "hello"},
+		{"hello\nworld", "\n"},
+		{"\xff\xfeabc\xffABC", "abc"},
+		{"\xff\xfeabc", "\xff"},
+		{"αβγ ΑΒΓ", "β"},
+	}
+	for _, s := range seeds {
+		f.Add(s[0], s[1])
+	}
+	f.Fuzz(func(t *testing.T, text, needle string) {
+		matches := computeFindMatches(text, needle)
+		if needle == "" || text == "" {
+			if len(matches) != 0 {
+				t.Fatalf("expected no matches for text=%q needle=%q, got %v", text, needle, matches)
+			}
+			return
+		}
+		validUTF8 := utf8.ValidString(text)
+		prevHi := 0
+		for i, m := range matches {
+			lo, hi := m[0], m[1]
+			if lo < 0 || lo >= hi || hi > len(text) {
+				t.Fatalf("match[%d] = [%d, %d) out of bounds for len(text)=%d", i, lo, hi, len(text))
+			}
+			if i > 0 && lo < prevHi {
+				t.Fatalf("match[%d] = [%d, %d) overlaps or is unsorted after prevHi=%d", i, lo, hi, prevHi)
+			}
+			if validUTF8 {
+				if !utf8.RuneStart(text[lo]) {
+					t.Fatalf("match[%d] lo=%d is not a UTF-8 rune boundary in %q", i, lo, text)
+				}
+				if hi < len(text) && !utf8.RuneStart(text[hi]) {
+					t.Fatalf("match[%d] hi=%d is not a UTF-8 rune boundary in %q", i, hi, text)
+				}
+			}
+			prevHi = hi
+		}
+	})
 }

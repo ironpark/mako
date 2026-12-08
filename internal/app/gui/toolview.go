@@ -213,12 +213,12 @@ func pathLineFor(host pageHost, display, target, note string) ggui.Widget {
 		t := widget.Text(display).Size(12.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()
 		tap := widget.Tap(t, func() {
 			if ggui.CurrentMods().Cmd() {
-				host.OpenExternal(dest)
+				host.openLiteralPathExternal(dest, 0)
 				return
 			}
-			host.Open(dest)
+			host.openLiteralPath(dest, 0)
 		}).Cursor(ggui.CursorShapePointer)
-		label = ui.ContextMenuFunc(tap, func() []ggui.Widget { return host.LinkMenu(dest) }).Name(display)
+		label = ui.ContextMenuFunc(tap, func() []ggui.Widget { return host.literalPathMenu(dest, 0) }).Name(display)
 	} else {
 		label = widget.Text(display).Size(12.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis().Selectable()
 	}
@@ -240,7 +240,7 @@ func fetchURLChip(host pageHost, in map[string]any) ggui.Widget {
 		return widget.Box()
 	}
 	var val ggui.Widget = widget.Text(u).Size(12).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis().Selectable()
-	if host.m != nil || strings.Contains(u, "://") {
+	if host.m != nil {
 		tap := widget.Tap(
 			widget.Text(u).Size(12).Font(ggui.DefaultMonoFont()).Color(skin.AccentBright).NoWrap().Ellipsis(),
 			func() { host.Open(u) },

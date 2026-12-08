@@ -377,6 +377,7 @@ func (m *model) closeDoc(id string) {
 
 // forgetDoc forgets an open file whose tab has gone.
 func (m *model) forgetDoc(id string) {
+	m.clearFindForTab(id)
 	delete(m.docs, id)
 	next := maps.Clone(ggui.Peek(m.Docs))
 	delete(next, id)

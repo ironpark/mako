@@ -209,7 +209,6 @@ func (m *model) closeTabByShortcut(owner string, sw *spaceWindowState, key, id s
 // follow the settings while the window is open, and go with it. Call it as
 // the window builds its root.
 func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowState, tab func() (key, id string)) {
-	activateSemantics(w)
 	actions := [len(windowShortcuts)]func(key, id string){
 		func(key, id string) { m.closeTabByShortcut(owner, sw, key, id) },
 		func(_, id string) { m.toggleChatOf(id) },
@@ -438,6 +437,7 @@ func (m *model) closeTabInKey(key, tabID string) {
 	if root == nil || root.groupOf(tabID) == nil {
 		return
 	}
+	m.clearFindForTab(tabID)
 	if isSessionTab(tabID) {
 		if s, ok := m.session(tabID); ok {
 			m.markDetachedTab(tabID, s.GetNodeId())

@@ -13,10 +13,13 @@ import (
 // findChunk is one rendered text leaf inside a top-level Markdown block.
 // selectable is true when the leaf renders as a Selectable RichTextWidget
 // registered with SelectionAreaWidget; false when rendered by another widget
-// (such as a syntax-highlighted LinesWidget code block).
+// (such as a syntax-highlighted LinesWidget code block). visible, when non-nil,
+// reports whether the chunk is currently shown (e.g. inside an open <details>
+// fold or a diagram showing its code block).
 type findChunk struct {
 	text       string
 	selectable bool
+	visible    func() bool
 }
 
 // findBlock records the rendered text leaves of one top-level block in paint order.
@@ -55,7 +58,8 @@ type Finder struct {
 	scrollRect ggui.Rect
 	serial     int
 
-	rev *ggui.StateValue[int]
+	rev       *ggui.StateValue[int]
+	attachGen uint64
 }
 
 // PageWithFind renders src as a scrolling Markdown page wired to f for in-page
@@ -67,7 +71,7 @@ func PageWithFind(h Host, src string, f *Finder) ggui.Widget {
 		scroll := widget.Scroll(widget.Align(widget.Padding(page, 28, 36, 48, 36)).Top()).Bar(skin.Surface3)
 		return widget.Box(widget.SelectionArea(scroll)).Fill(skin.Surface0)
 	}
-	widgets, indexed := renderFindBlocks(h, src, f)
+	widgets, indexed, visDeps := renderFindBlocks(h, src, f)
 	page := widget.Box(widget.Column(widgets...).Gap(14).Stretch()).MaxWidth(880)
 	scroll := widget.Scroll(widget.Align(widget.Padding(page, 28, 36, 48, 36)).Top()).
 		Bar(skin.Surface3).
@@ -79,8 +83,12 @@ func PageWithFind(h Host, src string, f *Finder) ggui.Widget {
 		},
 	}
 	area := widget.SelectionArea(markedScroll)
-	f.attach(area, indexed)
-	return widget.Box(widget.Stack(area, &afterPaint{fn: f.painted}).Expand()).Fill(skin.Surface0)
+	gen := f.attach(area, indexed)
+	stackChildren := []ggui.Widget{area, &afterPaint{fn: f.painted}}
+	if len(visDeps) > 0 {
+		stackChildren = append(stackChildren, f.visibilityWatcher(gen, visDeps))
+	}
+	return widget.Box(widget.Stack(stackChildren...).Expand()).Fill(skin.Surface0)
 }
 
 // Version returns a reactive counter that increments whenever PageWithFind
@@ -193,16 +201,62 @@ func (f *Finder) ScrollOffset() float64 {
 	return f.scroll.Offset()
 }
 
-func (f *Finder) attach(area *widget.SelectionAreaWidget, blocks []findBlock) {
+func (f *Finder) attach(area *widget.SelectionAreaWidget, blocks []findBlock) uint64 {
+	f.attachGen++
 	f.area = area
 	f.blocks = blocks
 	f.marks = map[int]blockMark{}
 	if f.needle != "" {
 		f.recompute(true)
 	}
-	if f.rev != nil {
-		f.rev.Set(ggui.Peek(f.rev) + 1)
+	f.bumpVersion()
+	return f.attachGen
+}
+
+func (f *Finder) bumpVersion() {
+	if f.rev == nil {
+		f.rev = ggui.State(1)
+		return
 	}
+	f.rev.Set(ggui.Peek(f.rev) + 1)
+}
+
+func (f *Finder) onVisibilityChange(gen uint64) {
+	if f.attachGen != gen {
+		return
+	}
+	if f.needle != "" {
+		f.recompute(false)
+	}
+	f.bumpVersion()
+}
+
+// visibilityWatcher mounts a zero-size reactive observer that watches dynamic
+// chunk visibility signals (<details> folds, diagram image/code state) and
+// notifies f when any visibility state flips. Disposes automatically when the
+// page unmounts or rebuilds.
+func (f *Finder) visibilityWatcher(gen uint64, deps []func() bool) ggui.Widget {
+	last := make([]bool, len(deps))
+	for i, dep := range deps {
+		last[i] = ggui.Untrack(dep)
+	}
+	return ggui.Component(func() ggui.Widget {
+		ggui.Effect(func() ggui.Cleanup {
+			changed := false
+			for i, dep := range deps {
+				cur := dep()
+				if cur != last[i] {
+					last[i] = cur
+					changed = true
+				}
+			}
+			if changed {
+				f.onVisibilityChange(gen)
+			}
+			return nil
+		})
+		return widget.Box()
+	})
 }
 
 func (f *Finder) recompute(queue bool) {
@@ -298,9 +352,17 @@ func (f *Finder) revealRect(dst *ggui.Canvas, at ggui.Rect) {
 }
 
 // renderFindBlocks renders src into top-level block widgets wrapped with
-// markedBlock observers alongside each block's indexed text chunks.
-func renderFindBlocks(h Host, src string, f *Finder) ([]ggui.Widget, []findBlock) {
-	r := &mdRenderer{host: h, src: []byte(src)}
+// markedBlock observers alongside each block's indexed text chunks and any
+// reactive visibility probes (<details> folds, diagram code toggles).
+func renderFindBlocks(h Host, src string, f *Finder) ([]ggui.Widget, []findBlock, []func() bool) {
+	var visDeps []func() bool
+	r := &mdRenderer{
+		host: h,
+		src:  []byte(src),
+		onVisDep: func(dep func() bool) {
+			visDeps = append(visDeps, dep)
+		},
+	}
 	doc := markdown.Parser().Parse(text.NewReader(r.src))
 	var topNodes []ast.Node
 	for c := doc.FirstChild(); c != nil; c = c.NextSibling() {
@@ -311,8 +373,8 @@ func renderFindBlocks(h Host, src string, f *Finder) ([]ggui.Widget, []findBlock
 	indexed := make([]findBlock, 0, len(groups))
 	for _, grp := range groups {
 		var chunks []findChunk
-		r.onText = func(s string, selectable bool) {
-			chunks = append(chunks, findChunk{text: s, selectable: selectable})
+		r.onText = func(s string, selectable bool, visible func() bool) {
+			chunks = append(chunks, findChunk{text: s, selectable: selectable, visible: visible})
 		}
 		ws := r.blockList(grp)
 		r.onText = nil
@@ -338,7 +400,8 @@ func renderFindBlocks(h Host, src string, f *Finder) ([]ggui.Widget, []findBlock
 			},
 		})
 	}
-	return widgets, indexed
+	r.onVisDep = nil
+	return widgets, indexed, visDeps
 }
 
 // groupTopLevelBlocks partitions top-level AST nodes so <details>...</details>
@@ -377,27 +440,30 @@ func computeMDMatches(blocks []findBlock, needle string) []findMatch {
 	if needle == "" {
 		return nil
 	}
+	fm := gitref.NewFoldMatcher(needle)
 	var out []findMatch
 	for _, b := range blocks {
 		areaN := 0
 		baseOff := 0
 		for _, ch := range b.chunks {
-			for from := 0; from < len(ch.text); {
-				lo, hi := gitref.IndexFold(ch.text, needle, from)
-				if lo < 0 || hi <= lo {
-					break
+			if ch.visible == nil || ch.visible() {
+				for from := 0; from < len(ch.text); {
+					lo, hi := fm.Index(ch.text, from)
+					if lo < 0 || hi <= lo {
+						break
+					}
+					n := -1
+					if ch.selectable {
+						n = areaN
+						areaN++
+					}
+					out = append(out, findMatch{
+						block:  b.idx,
+						areaN:  n,
+						offset: baseOff + lo,
+					})
+					from = hi
 				}
-				n := -1
-				if ch.selectable {
-					n = areaN
-					areaN++
-				}
-				out = append(out, findMatch{
-					block:  b.idx,
-					areaN:  n,
-					offset: baseOff + lo,
-				})
-				from = hi
 			}
 			baseOff += len(ch.text) + 1
 		}

@@ -219,21 +219,9 @@ func (st *shortcutState) cancelRecording(id string) {
 	}
 }
 
-// activateSemantics enables the accessibility tree on real OS windows without
-// recursively triggering Probe.Frame when called inside a ProbeBuilder closure.
-func activateSemantics(host ggui.Host) {
-	if host == nil {
-		return
-	}
-	if _, isProbe := host.(*ggui.Probe); !isProbe {
-		_ = host.Semantics()
-	}
-}
-
 // bindShortcuts installs the customizable window shortcuts and the
 // Escape-from-Settings handler on host.
 func bindShortcuts(host ggui.Host, m *model) {
-	activateSemantics(host)
 	st := shortcutStateOf(m)
 	st.host = host
 	st.registered = nil

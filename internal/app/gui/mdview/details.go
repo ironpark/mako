@@ -101,19 +101,30 @@ func (r *mdRenderer) details(head string, body []ast.Node, tail string) ggui.Wid
 		}
 		head = head[:m[0]] + head[m[1]:]
 	}
-	var content []ggui.Widget
-	if w := r.html(head); w != nil {
-		content = append(content, w)
-	}
-	content = append(content, r.blockList(body)...)
+	// Summary is visible whenever this <details> is visible (under enclosing
+	// predicates only) and renders as a non-selectable disclosure header.
+	r.noteText(title, false)
+
+	open := r.fold(openAttr.MatchString(tag))
+	r.noteVisDep(func() bool { return open.Get() })
+
 	before, after := tail, ""
 	if end := detailsClose.FindStringIndex(tail); end != nil {
 		before, after = tail[:end[0]], tail[end[1]:]
 	}
-	if w := r.html(before); w != nil {
-		content = append(content, w)
-	}
-	fold := ui.Collapsible(r.fold(openAttr.MatchString(tag)), title,
+
+	var content []ggui.Widget
+	r.withVisible(func() bool { return ggui.Peek(open) }, func() {
+		if w := r.html(head); w != nil {
+			content = append(content, w)
+		}
+		content = append(content, r.blockList(body)...)
+		if w := r.html(before); w != nil {
+			content = append(content, w)
+		}
+	})
+
+	fold := ui.Collapsible(open, title,
 		widget.Padding(widget.Column(content...).Gap(10).Stretch(), 6, 0, 0, 18))
 	if w := r.html(after); w != nil {
 		return widget.Column(fold, w).Gap(14).Stretch()

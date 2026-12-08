@@ -301,9 +301,10 @@ func computeFindMatches(text, needle string) [][2]int {
 	if needle == "" || text == "" {
 		return nil
 	}
+	fm := gitref.NewFoldMatcher(needle)
 	var out [][2]int
 	for from := 0; from < len(text); {
-		lo, hi := gitref.IndexFold(text, needle, from)
+		lo, hi := fm.Index(text, from)
 		if lo < 0 || hi <= lo {
 			break
 		}

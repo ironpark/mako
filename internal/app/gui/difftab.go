@@ -402,6 +402,7 @@ func (m *model) followChangesWithCheckpoint(g diffGroup, ch *protocol.GitChanges
 
 // closeDiff closes a diff's tab.
 func (m *model) closeDiff(id string) {
+	m.clearFindForTab(id)
 	m.closeTab(id)
 	if m.diffSearch != nil {
 		m.diffSearch.dropScroll(id)

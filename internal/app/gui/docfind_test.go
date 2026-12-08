@@ -444,3 +444,81 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 		t.Fatal("main window unexpectedly mounted secondary window's find bar")
 	}
 }
+
+func TestDocFindClearsStateOnTabClose(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+	m := newModel(config.Default(), "")
+	path := "/tmp/closeme.go"
+	content := "alpha needle beta\n"
+	id := seedDocTab(m, path, content, false)
+	m.showTab(id)
+
+	var p *ggui.Probe
+	p = ggui.ProbeBuilder(func() ggui.Widget {
+		bindShortcuts(p, m)
+		return ggui.Reactive(func() ggui.Widget {
+			if _, ok := m.Docs.Get()[id]; !ok {
+				return widget.Box()
+			}
+			return docView(m, id, true)
+		})
+	}, ggui.Sz(800, 400))
+	defer p.Close()
+	p.Frame()
+
+	// Open find on the doc tab and match text.
+	m.openFind()
+	p.Frame()
+	p.Text("needle")
+	p.Frame()
+	if !ggui.Peek(m.FindOpen) || ggui.Peek(m.FindTab) != id || ggui.Peek(m.FindOwner) != "" {
+		t.Fatalf("unexpected open find state: open=%v tab=%q owner=%q",
+			ggui.Peek(m.FindOpen), ggui.Peek(m.FindTab), ggui.Peek(m.FindOwner))
+	}
+	if got := p.Semantics().String(); !strings.Contains(got, "1/1") {
+		t.Fatalf("expected 1/1 match before close:\n%s", got)
+	}
+
+	// Close the doc tab: find state must clear completely.
+	m.closeDoc(id)
+	p.Frame()
+	if ggui.Peek(m.FindOpen) || ggui.Peek(m.FindTab) != "" || ggui.Peek(m.FindOwner) != "" || m.findStep != nil {
+		t.Fatalf("find state leaked after closeDoc: open=%v tab=%q owner=%q stepNil=%v",
+			ggui.Peek(m.FindOpen), ggui.Peek(m.FindTab), ggui.Peek(m.FindOwner), m.findStep == nil)
+	}
+
+	// Escape must work normally afterwards (e.g. leaving Settings returns to workspace).
+	m.Page.Set("settings")
+	p.Frame()
+	p.Key("escape")
+	p.Frame()
+	if got := ggui.Peek(m.Page); got != "workspace" {
+		t.Fatalf("Escape after closing doc tab left Page=%q, want %q", got, "workspace")
+	}
+
+	// Reopening the exact same file must not resurrect the find bar.
+	id2 := seedDocTab(m, path, content, false)
+	if id2 != id {
+		t.Fatalf("reopened doc ID = %q, want %q", id2, id)
+	}
+	m.showTab(id2)
+	p.Frame()
+	if ggui.Peek(m.FindOpen) {
+		t.Fatal("reopening the same file unexpectedly left FindOpen == true")
+	}
+	if _, ok := p.Semantics().Find(ggui.RoleTextField, "Find in file"); ok {
+		t.Fatal("reopening the same file unexpectedly showed the find bar")
+	}
+
+	// Legacy fallback target (FindTab == "" && FindOwner == "" && Selected == id)
+	// also clears before closeTab changes m.Selected.
+	m.FindOwner.Set("")
+	m.FindTab.Set("")
+	m.FindOpen.Set(true)
+	m.closeDoc(id2)
+	if ggui.Peek(m.FindOpen) || ggui.Peek(m.FindTab) != "" || ggui.Peek(m.FindOwner) != "" {
+		t.Fatalf("fallback find state leaked after closeDoc: open=%v tab=%q owner=%q",
+			ggui.Peek(m.FindOpen), ggui.Peek(m.FindTab), ggui.Peek(m.FindOwner))
+	}
+}

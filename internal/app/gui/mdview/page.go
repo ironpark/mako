@@ -38,11 +38,13 @@ const mdBodySize = 14
 
 // mdRenderer turns one file's syntax tree into widgets.
 type mdRenderer struct {
-	host   Host
-	src    []byte
-	depth  int // how deep the list being rendered is nested
-	folds  int // the details rendered so far
-	onText func(text string, selectable bool)
+	host     Host
+	src      []byte
+	depth    int // how deep the list being rendered is nested
+	folds    int // the details rendered so far
+	onText   func(text string, selectable bool, visible func() bool)
+	visStack []func() bool // enclosing visibility predicates (e.g. open <details> folds)
+	onVisDep func(dep func() bool)
 }
 
 // Page is a Markdown file rendered, scrolling. Its text selects as one
@@ -217,9 +219,44 @@ func (r *mdRenderer) wrapLinks(rt *widget.RichTextWidget, hasLink bool) ggui.Wid
 	return rt
 }
 
+// currentVisible returns the composed visibility predicate for all enclosing
+// visibility scopes, or nil when unconditionally visible.
+func (r *mdRenderer) currentVisible() func() bool {
+	if len(r.visStack) == 0 {
+		return nil
+	}
+	if len(r.visStack) == 1 {
+		return r.visStack[0]
+	}
+	preds := append([]func() bool(nil), r.visStack...)
+	return func() bool {
+		for _, p := range preds {
+			if !p() {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// withVisible runs fn with pred composed onto the active visibility stack.
+func (r *mdRenderer) withVisible(pred func() bool, fn func()) {
+	r.visStack = append(r.visStack, pred)
+	defer func() { r.visStack = r.visStack[:len(r.visStack)-1] }()
+	fn()
+}
+
+// noteVisDep registers a reactive visibility probe so Finder can refresh when
+// a fold or diagram view changes what text is visible.
+func (r *mdRenderer) noteVisDep(dep func() bool) {
+	if r.onVisDep != nil && dep != nil {
+		r.onVisDep(dep)
+	}
+}
+
 func (r *mdRenderer) noteText(s string, selectable bool) {
 	if r.onText != nil && s != "" {
-		r.onText(s, selectable)
+		r.onText(s, selectable, r.currentVisible())
 	}
 }
 
@@ -232,7 +269,7 @@ func (r *mdRenderer) noteSpans(spans []widget.TextSpan) {
 		b.WriteString(sp.Text())
 	}
 	if b.Len() > 0 {
-		r.onText(b.String(), true)
+		r.onText(b.String(), true, r.currentVisible())
 	}
 }
 
@@ -625,20 +662,30 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 		lang = ""
 	}
 	src := r.segmentsText(n.Lines())
-	block := func() ggui.Widget {
+	trimmed := strings.TrimSuffix(src, "\n")
+	buildBlock := func() (ggui.Widget, bool) {
 		text := r.host.Code(src, lang)
 		_, selectable := text.(*widget.RichTextWidget)
-		r.noteText(strings.TrimSuffix(src, "\n"), selectable)
-		return widget.Box(widget.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Bar(skin.Surface3).Gutter()).
+		w := widget.Box(widget.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Bar(skin.Surface3).Gutter()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
+		return w, selectable
 	}
-	if lang == "" {
-		return block()
+	if lang != "" {
+		if img := r.host.Diagram(src, lang); img != nil {
+			block := func() ggui.Widget {
+				w, _ := buildBlock()
+				return w
+			}
+			selectable := false
+			if r.onText != nil {
+				_, selectable = r.host.Code(src, lang).(*widget.RichTextWidget)
+			}
+			return r.diagram(img, block, trimmed, selectable, lang)
+		}
 	}
-	if img := r.host.Diagram(src, lang); img != nil {
-		return r.diagram(img, block, lang)
-	}
-	return block()
+	w, selectable := buildBlock()
+	r.noteText(trimmed, selectable)
+	return w
 }
 
 // listMarks are a list's bullets, by how deep it is nested.

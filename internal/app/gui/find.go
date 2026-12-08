@@ -128,6 +128,23 @@ func (m *model) closeFindIn(owner string) bool {
 	return true
 }
 
+// clearFindForTab closes the find bar and resets its target when tab id is the
+// active find target. Call before layout edits change m.Selected.
+func (m *model) clearFindForTab(id string) {
+	if id == "" || !ggui.Peek(m.FindOpen) {
+		return
+	}
+	ft := ggui.Peek(m.FindTab)
+	fo := ggui.Peek(m.FindOwner)
+	if ft == id || (ft == "" && fo == "" && ggui.Peek(m.Selected) == id) {
+		m.FindOpen.Set(false)
+		m.FindTab.Set("")
+		m.FindOwner.Set("")
+		m.findStepGen++
+		m.findStep = nil
+	}
+}
+
 // stepSearch steps the active main-window find bar when open, or falls back to
 // cross-file diff search stepping.
 func (m *model) stepSearch(dir int) {

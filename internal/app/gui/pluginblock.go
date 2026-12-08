@@ -1649,7 +1649,7 @@ func (p pluginPage) Diagram(src, lang string) *ggui.StateValue[mdview.Image] {
 }
 func (p pluginPage) Open(dest string) {
 	if p.onLink != nil {
-		if strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "http://") {
+		if isHTTPURL(dest) {
 			openPluginLink(dest)
 			return
 		}
@@ -1662,11 +1662,13 @@ func (p pluginPage) Open(dest string) {
 func (p pluginPage) OpenExternal(dest string) { p.Open(dest) }
 
 // LinkMenu implements mdview.LinkMenuHost for plugin-rendered Markdown.
+// It never delegates to pageHost.LinkMenu so plugin Markdown cannot expose
+// host file actions or launch non-HTTP(S) OS protocol handlers.
 func (p pluginPage) LinkMenu(dest string) []ggui.Widget {
 	if dest == "" || strings.HasPrefix(dest, "#") {
 		return nil
 	}
-	if strings.HasPrefix(dest, "https://") || strings.HasPrefix(dest, "http://") {
+	if isHTTPURL(dest) {
 		return []ggui.Widget{
 			ui.MenuItem(T("Open in browser"), func() { p.Open(dest) }),
 			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
@@ -1678,7 +1680,12 @@ func (p pluginPage) LinkMenu(dest string) []ggui.Widget {
 			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
 		}
 	}
-	return p.pageHost.LinkMenu(dest)
+	if !hasOtherScheme(dest) {
+		return nil
+	}
+	return []ggui.Widget{
+		ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+	}
 }
 
 // missingPluginBlock stands for a plugin's block this node lacks.

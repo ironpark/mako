@@ -123,7 +123,7 @@ func TestLinkMenuFileAndDirectoryLinks(t *testing.T) {
 
 	relLink := "main.go#L17"
 	fileURLLink := testFileURL(goFile) + "#L17"
-	dirLink := testFileURL(subDir)
+	dirLink := testFileURL(subDir) + "/"
 	src := "Links: [main.go](" + relLink + ") [fileurl](" + fileURLLink + ") [sub](" + dirLink + ")\n"
 
 	p := ggui.NewProbe(mdview.Page(host, src), ggui.Sz(900, 300))
@@ -661,5 +661,311 @@ func TestPluginPageLinkMenu(t *testing.T) {
 	}
 	if got := noCallback.LinkMenu("https://example.com"); len(got) != 2 {
 		t.Fatalf("pluginPage without onLink web menu len = %d, want 2", len(got))
+	}
+}
+
+func TestLinkMenuSchemeEnforcementPluginAndPageHost(t *testing.T) {
+	useEnglish(t)
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	var hookMu sync.Mutex
+	var hookOpened []string
+	prevOpenHook := setOpenURLHook(func(raw string) error {
+		hookMu.Lock()
+		hookOpened = append(hookOpened, raw)
+		hookMu.Unlock()
+		return nil
+	})
+	t.Cleanup(func() { setOpenURLHook(prevOpenHook) })
+
+	m := newModel(config.Default(), "")
+	m.post = func(fn func()) { fn() }
+	var external []string
+	m.openExternalURL = func(raw string) error {
+		external = append(external, raw)
+		return nil
+	}
+
+	blockedSchemes := []string{
+		`search-ms://query=x&crumb=location:\\evil\share`,
+		"smb://evil/share",
+		"SMB://evil/upper",
+		"vscode://file/etc/passwd",
+		"ms-msdt://id/PCWDiagnostic",
+	}
+
+	// 1. pluginPage via guiBlockHost{m: m}.MarkdownHost(nil) (onLink == nil):
+	//    non-HTTP(S) schemes (including mailto:) must NEVER open and right-click
+	//    must offer ONLY "Copy link".
+	pluginHost := guiBlockHost{m: m}.MarkdownHost(nil)
+	pluginExt, ok := pluginHost.(interface{ OpenExternal(string) })
+	if !ok {
+		t.Fatalf("MarkdownHost(nil) = %T, expected OpenExternal support", pluginHost)
+	}
+	pluginBlocked := append(slices.Clone(blockedSchemes), "mailto:hi@example.com", "MAILTO:hi@example.com")
+	for _, dest := range pluginBlocked {
+		pluginHost.Open(dest)
+		pluginExt.OpenExternal(dest)
+	}
+
+	// Render blocked links in plugin Markdown and right-click each one.
+	var pluginParts []string
+	for i, dest := range pluginBlocked {
+		pluginParts = append(pluginParts, "[p"+string(rune('a'+i))+"]("+dest+")")
+	}
+	pPlugin := ggui.NewProbe(mdview.Column(pluginHost, strings.Join(pluginParts, " ")+"\n"), ggui.Sz(900, 240))
+	defer pPlugin.Close()
+	pPlugin.Frame()
+
+	for _, dest := range pluginBlocked {
+		pPlugin.ClickButton(linkCenterOf(t, pPlugin, dest), ggui.MouseButtonRight)
+		pPlugin.Frame()
+		labels := menuItemLabels(pPlugin)
+		if !slices.Equal(labels, []string{"Copy link"}) {
+			t.Fatalf("pluginPage(onLink=nil) LinkMenu(%q) = %v, want [Copy link]", dest, labels)
+		}
+		clickMenuItem(t, pPlugin, "Copy link")
+		if got := pPlugin.Clipboard().Read(); got != dest {
+			t.Fatalf("pluginPage Copy link(%q) clipboard = %q", dest, got)
+		}
+	}
+
+	// Case-insensitive HTTPS works on pluginPage and triggers openURLHook.
+	upperHTTPS := "HTTPS://example.com/plugin-upper"
+	pluginHost.Open(upperHTTPS)
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		hookMu.Lock()
+		n := len(hookOpened)
+		hookMu.Unlock()
+		if n > 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	hookMu.Lock()
+	gotHook := slices.Clone(hookOpened)
+	hookMu.Unlock()
+	if !slices.Equal(gotHook, []string{upperHTTPS}) {
+		t.Fatalf("pluginPage openURLHook calls = %v, want [%q]", gotHook, upperHTTPS)
+	}
+	if len(external) != 0 {
+		t.Fatalf("pluginPage unexpectedly triggered model.openExternalURL: %v", external)
+	}
+
+	// 2. pageHost: unknown schemes neither open via Open/OpenExternal nor offer
+	//    any Open menu item (only "Copy link"), while http(s) and mailto work.
+	host := pageHost{m: m}
+	for _, dest := range blockedSchemes {
+		host.Open(dest)
+		host.OpenExternal(dest)
+	}
+	if len(external) != 0 {
+		t.Fatalf("pageHost opened blocked schemes: %v", external)
+	}
+
+	var hostParts []string
+	for i, dest := range blockedSchemes {
+		hostParts = append(hostParts, "[h"+string(rune('a'+i))+"]("+dest+")")
+	}
+	pHost := ggui.NewProbe(mdview.Column(host, strings.Join(hostParts, " ")+"\n"), ggui.Sz(900, 240))
+	defer pHost.Close()
+	pHost.Frame()
+
+	for _, dest := range blockedSchemes {
+		pHost.ClickButton(linkCenterOf(t, pHost, dest), ggui.MouseButtonRight)
+		pHost.Frame()
+		labels := menuItemLabels(pHost)
+		if !slices.Equal(labels, []string{"Copy link"}) {
+			t.Fatalf("pageHost LinkMenu(%q) = %v, want [Copy link]", dest, labels)
+		}
+		clickMenuItem(t, pHost, "Copy link")
+		if got := pHost.Clipboard().Read(); got != dest {
+			t.Fatalf("pageHost Copy link(%q) clipboard = %q", dest, got)
+		}
+	}
+
+	// Allowed schemes on pageHost continue to open via Open and OpenExternal.
+	allowed := []string{"https://example.com/ok", "HTTPS://example.com/upper", "mailto:hi@example.com"}
+	for _, dest := range allowed {
+		host.Open(dest)
+		host.OpenExternal(dest)
+	}
+	wantExt := []string{
+		"https://example.com/ok", "https://example.com/ok",
+		"HTTPS://example.com/upper", "HTTPS://example.com/upper",
+		"mailto:hi@example.com", "mailto:hi@example.com",
+	}
+	if !slices.Equal(external, wantExt) {
+		t.Fatalf("pageHost allowed opens = %v, want %v", external, wantExt)
+	}
+}
+
+func TestLinkMenuSyntacticDirDetectionWithoutStat(t *testing.T) {
+	useEnglish(t)
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	project := t.TempDir()
+	realDir := filepath.Join(project, "realdir")
+	if err := os.MkdirAll(realDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stubZedEditor(t)
+
+	m := newModel(config.Default(), "")
+	m.post = func(fn func()) { fn() }
+	host := pageHost{
+		m:  m,
+		id: "sess-nostat",
+		doc: docInfo{
+			Node: "",
+			Path: joinPath(project, "README.md"),
+			Root: fileRoot{Node: "", Path: project},
+		},
+	}
+
+	missingDir := "does-not-exist-dir/"
+	missingFileURLDir := testFileURL(filepath.Join(project, "missing-url-dir")) + "/"
+	missingFile := "does-not-exist.go"
+	realDirNoSlash := "realdir"
+	realDirURLNoSlash := testFileURL(realDir)
+
+	src := strings.Join([]string{
+		"[mdir](" + missingDir + ")",
+		"[murl](" + missingFileURLDir + ")",
+		"[mfile](" + missingFile + ")",
+		"[rdir](" + realDirNoSlash + ")",
+		"[rurl](" + realDirURLNoSlash + ")",
+	}, " ") + "\n"
+
+	p := ggui.NewProbe(mdview.Page(host, src), ggui.Sz(900, 240))
+	defer p.Close()
+	p.Frame()
+
+	// Non-existent paths with trailing '/' are treated syntactically as directories.
+	for _, dirDest := range []string{missingDir, missingFileURLDir} {
+		p.ClickButton(linkCenterOf(t, p, dirDest), ggui.MouseButtonRight)
+		p.Frame()
+		labels := menuItemLabels(p)
+		if slices.Contains(labels, "Open") || slices.Contains(labels, "Open in Zed") {
+			t.Fatalf("trailing-slash dir %q should omit Open and editors, got %v", dirDest, labels)
+		}
+		if !slices.Contains(labels, fileManagerLabel()) || !slices.Contains(labels, "Copy path") {
+			t.Fatalf("trailing-slash dir %q missing dir items, got %v", dirDest, labels)
+		}
+		p.Click(ggui.Pt(5, 5))
+		p.Frame()
+	}
+
+	// Non-existent file and actual local directory WITHOUT trailing '/' are both
+	// treated syntactically as files (proving LinkMenu never calls os.Stat).
+	for _, fileDest := range []string{missingFile, realDirNoSlash, realDirURLNoSlash} {
+		p.ClickButton(linkCenterOf(t, p, fileDest), ggui.MouseButtonRight)
+		p.Frame()
+		labels := menuItemLabels(p)
+		if !slices.Contains(labels, "Open") || !slices.Contains(labels, "Open in Zed") {
+			t.Fatalf("no-trailing-slash path %q should be treated as file without os.Stat, got %v", fileDest, labels)
+		}
+		p.Click(ggui.Pt(5, 5))
+		p.Frame()
+	}
+}
+
+func TestToolViewLiteralPathsAndNilModelFetchChip(t *testing.T) {
+	useEnglish(t)
+	t.Setenv("MAKO_HOME", t.TempDir())
+
+	project := t.TempDir()
+	names := []string{"notes#1.md", "a?b.txt", "100%25.txt"}
+	for _, name := range names {
+		if runtime.GOOS == "windows" && strings.Contains(name, "?") {
+			continue
+		}
+		if err := os.WriteFile(filepath.Join(project, name), []byte("literal\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	m := newModel(config.Default(), "")
+	m.post = func(fn func()) { fn() }
+	var external []string
+	m.openExternalURL = func(raw string) error {
+		external = append(external, raw)
+		return nil
+	}
+	host := pageHost{
+		m:  m,
+		id: "sess-lit",
+		doc: docInfo{
+			Node: "",
+			Path: joinPath(project, "plan.md"),
+			Root: fileRoot{Node: "", Path: project},
+		},
+	}
+
+	for _, name := range names {
+		wantPath := filepath.Join(project, name)
+		rows := toolInputForHost(m, host, "Read", protocol.ToolRead, "", map[string]any{"path": name})
+		p := ggui.NewProbe(widget.Column(rows...).Stretch(), ggui.Sz(700, 120))
+		p.Frame()
+
+		node, ok := p.Semantics().Find(ggui.RoleMenu, name)
+		if !ok {
+			p.Close()
+			t.Fatalf("literal pathLine %q not found", name)
+		}
+		center := ggui.Pt(node.Rect.Origin.X+node.Rect.Size.W/2, node.Rect.Origin.Y+node.Rect.Size.H/2)
+
+		// Right-click -> Copy path preserves #, ?, %25 untouched, and omits redundant Copy link.
+		p.ClickButton(center, ggui.MouseButtonRight)
+		p.Frame()
+		labels := menuItemLabels(p)
+		if slices.Contains(labels, "Copy link") {
+			p.Close()
+			t.Fatalf("literal pathLine %q menu should omit redundant Copy link: %v", name, labels)
+		}
+		clickMenuItem(t, p, "Copy path")
+		if got := p.Clipboard().Read(); got != wantPath {
+			p.Close()
+			t.Fatalf("literal pathLine %q Copy path = %q, want %q", name, got, wantPath)
+		}
+
+		// Left-click opens the exact literal path tab.
+		p.Click(center)
+		p.Frame()
+		wantTab := docTabID("", wantPath)
+		if !slices.Contains(ggui.Peek(m.Tabs), wantTab) {
+			p.Close()
+			t.Fatalf("left-click on literal pathLine %q did not open tab %q (tabs=%v)", name, wantTab, ggui.Peek(m.Tabs))
+		}
+
+		// Cmd/Ctrl+click opens the exact literal path externally.
+		before := len(external)
+		p.ClickWith(center, testCmdMods())
+		p.Frame()
+		if len(external) != before+1 || external[before] != wantPath {
+			p.Close()
+			t.Fatalf("cmd+click on literal pathLine %q external = %v, want trailing %q", name, external, wantPath)
+		}
+		p.Close()
+	}
+
+	// fetchURLChip with host.m == nil renders plain text with no context menu.
+	fetchURL := "https://example.com/nil-model"
+	nilRows := toolInputForHost(nil, pageHost{}, "WebFetch", protocol.ToolFetch, "", map[string]any{"url": fetchURL, "prompt": "check"})
+	pNil := ggui.NewProbe(widget.Column(nilRows...).Stretch(), ggui.Sz(700, 160))
+	defer pNil.Close()
+	pNil.Frame()
+
+	if _, hasMenu := pNil.Semantics().Find(ggui.RoleMenu, fetchURL); hasMenu {
+		t.Fatal("fetchURLChip with host.m == nil unexpectedly wrapped URL in a ContextMenu")
+	}
+	for _, n := range pNil.Semantics().Nodes(ggui.RoleMenu) {
+		t.Fatalf("fetchURLChip with host.m == nil rendered RoleMenu node: %+v", n)
+	}
+	pNil.ClickButton(ggui.Pt(120, 12), ggui.MouseButtonRight)
+	pNil.Frame()
+	if labels := menuItemLabels(pNil); len(labels) != 0 {
+		t.Fatalf("right-click on nil-model fetchURLChip opened menu: %v", labels)
 	}
 }
