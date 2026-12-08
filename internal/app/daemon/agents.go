@@ -510,7 +510,8 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 			}
 		}
 		canSpawn := a.Launchable() && hasServers && hasPrompter
-		info.Spawnable = canSpawn && d.agentMCPEnabled(nil) && allowAgent
+		// Never one whose sandbox can't be honoured (Agent.Confinable).
+		info.Spawnable = canSpawn && a.Confinable("") && d.agentMCPEnabled(nil) && allowAgent
 		if len(a.Profiles) > 0 {
 			details := make([]*protocol.AgentProfileInfo, len(a.Profiles))
 			for j, p := range a.Profiles {
@@ -523,7 +524,7 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 					Model:           cmp.Or(p.Model, a.Model),
 					Effort:          cmp.Or(p.Effort, a.Effort),
 					Yolo:            yolo,
-					Spawnable:       canSpawn && d.agentMCPEnabled(p.ContextServers) && allowAgent,
+					Spawnable:       canSpawn && a.Confinable(p.Name) && d.agentMCPEnabled(p.ContextServers) && allowAgent,
 					AllowAgent:      &allowAgent,
 					AllowMetaPrompt: &allowMetaPrompt,
 				}

@@ -53,14 +53,33 @@ func spawnable(a agentspec.Agent) bool {
 	return err == nil
 }
 
+// unconfinableReason is why no session of a's profile ("" for none) can be
+// started, whatever starts it (agentspec.Agent.Confinable), or "".
+func unconfinableReason(a agentspec.Agent, profile string) string {
+	if a.Confinable(profile) {
+		return ""
+	}
+	return agentspec.ErrSandboxEndpoint.Error()
+}
+
 // errSpawnFolderEndpoint is why an agent reached at an ACP endpoint off this
 // machine cannot be spawned into a folder or worktree: it can't see them.
-var errSpawnFolderEndpoint = errors.New("this agent is reached at an ACP endpoint that does not share this machine's filesystem, so it cannot work in a folder or worktree of it; spawn it without folder, worktree or branch")
+var errSpawnFolderEndpoint = errors.New("this agent is reached at an ACP endpoint that does not share this machine's filesystem (only a Unix socket or a literal loopback address such as 127.0.0.1 does), so it cannot work in a folder or worktree of it; spawn it without folder, worktree or branch")
 
-// checkSpawnFolder fails when a spawn that picks a working folder (an
-// explicit folder, or a new worktree) asks for an agent that can't see it.
-func checkSpawnFolder(a agentspec.Agent, picksFolder bool) error {
-	if picksFolder && a.IsRemoteACP() && !a.ACP.LocalEndpoint() {
+type pickedFolderKey struct{}
+
+// pickingFolder marks a start whose requester picked its working folder: an
+// explicit folder, or a new worktree (spawn_agent's folder, worktree or
+// branch). Such a start is refused for an agent that can't see the folder.
+func pickingFolder(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pickedFolderKey{}, true)
+}
+
+// checkSpawnFolder fails when a start of launch picks a working folder of
+// this machine (pickingFolder) for an agent that can't see it. Starting a
+// session checks it on the launch it starts, before any worktree is made.
+func checkSpawnFolder(ctx context.Context, launch agentspec.Launch) error {
+	if picked, _ := ctx.Value(pickedFolderKey{}).(bool); picked && launch.IsRemoteACP() && !launch.ACP.LocalEndpoint() {
 		return errSpawnFolderEndpoint
 	}
 	return nil
@@ -101,10 +120,12 @@ func (d *Daemon) availableAgents() []availableAgent {
 		if !spawnable(a) {
 			continue
 		}
-		available := availableAgent{Name: name, Spawnable: a.AgentAllowed() && d.agentMCPEnabled(nil), Profiles: []availableProfile{}}
+		reason := unconfinableReason(a, "")
+		available := availableAgent{Name: name, Spawnable: reason == "" && a.AgentAllowed() && d.agentMCPEnabled(nil), Reason: reason, Profiles: []availableProfile{}}
 		for _, p := range a.Profiles {
+			reason := unconfinableReason(a, p.Name)
 			available.Profiles = append(available.Profiles, availableProfile{
-				Name: p.Name, Description: p.Description, Spawnable: p.AgentAllowed() && d.agentMCPEnabled(p.ContextServers),
+				Name: p.Name, Description: p.Description, Spawnable: reason == "" && p.AgentAllowed() && d.agentMCPEnabled(p.ContextServers), Reason: reason,
 			})
 		}
 		out = append(out, available)
@@ -120,7 +141,7 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 		if !spawnable(a) {
 			continue
 		}
-		if a.AgentAllowed() && d.agentMCPEnabled(nil) {
+		if a.Confinable("") && a.AgentAllowed() && d.agentMCPEnabled(nil) {
 			out = append(out, spawnablePreset{
 				Agent:  name,
 				Target: agentspec.Target(name, ""),
@@ -130,7 +151,7 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 			})
 		}
 		for _, p := range a.Profiles {
-			if !p.AgentAllowed() || !d.agentMCPEnabled(p.ContextServers) {
+			if !a.Confinable(p.Name) || !p.AgentAllowed() || !d.agentMCPEnabled(p.ContextServers) {
 				continue
 			}
 			out = append(out, spawnablePreset{
@@ -425,8 +446,8 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 		return agentSummary{}, err
 	}
 	protocolPrompt := usesProtocolPrompt(configured)
-	if err := checkSpawnFolder(configured, explicitFolder || in.Worktree || strings.TrimSpace(in.Branch) != ""); err != nil {
-		return agentSummary{}, err
+	if explicitFolder || in.Worktree || strings.TrimSpace(in.Branch) != "" {
+		ctx = pickingFolder(ctx) // checked on the launch the start resolves
 	}
 	var picks *[]string
 	if in.Profile != "" {

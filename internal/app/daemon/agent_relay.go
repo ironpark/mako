@@ -454,8 +454,8 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 		return nil, err
 	}
 	protocolPrompt := usesProtocolPrompt(configured)
-	if err := checkSpawnFolder(configured, strings.TrimSpace(req.GetFolder()) != ""); err != nil {
-		return nil, err
+	if strings.TrimSpace(req.GetFolder()) != "" {
+		ctx = pickingFolder(ctx) // checked on the launch the start resolves
 	}
 	var picks *[]string
 	profileName := req.GetProfile()

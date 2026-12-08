@@ -123,7 +123,8 @@ func (s *ACPSettings) EffectiveVersion() (string, error) {
 
 // LocalEndpoint reports whether the agent behind s's endpoint runs on this
 // machine and so sees its filesystem: a Unix socket, or HTTP or WebSocket
-// to a loopback host. It is false for stdio, which has no endpoint.
+// to a literal loopback address (LoopbackURL). It is false for stdio, which
+// has no endpoint.
 func (s *ACPSettings) LocalEndpoint() bool {
 	t, err := s.EffectiveTransport()
 	if err != nil {
@@ -133,19 +134,22 @@ func (s *ACPSettings) LocalEndpoint() bool {
 	case ACPTransportUnix, ACPTransportUnixHTTP:
 		return true
 	case ACPTransportHTTP, ACPTransportWS:
-		u, err := url.Parse(s.Endpoint)
-		return err == nil && loopbackHost(u.Hostname())
+		return LoopbackURL(s.Endpoint)
 	}
 	return false
 }
 
-// loopbackHost reports whether host, as a URL names it, is this machine:
-// localhost or a loopback address.
-func loopbackHost(host string) bool {
-	if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
-		return true
+// LoopbackURL reports whether endpoint is a URL whose host is a literal
+// loopback IP address, such as 127.0.0.1 or [::1]. A name, localhost among
+// them, is not: what it resolves to, or which proxy it goes through, is not
+// this machine's to promise. A client dialing such an endpoint must use no
+// proxy and follow no redirect, so that it reaches only that address.
+func LoopbackURL(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
 	}
-	ip, err := netip.ParseAddr(host)
+	ip, err := netip.ParseAddr(u.Hostname())
 	return err == nil && ip.Unmap().IsLoopback()
 }
 
@@ -303,6 +307,21 @@ func (a Agent) IsRemoteACP() bool {
 // whether it has a command.
 func (a Agent) Launchable() bool {
 	return len(a.Command) > 0 || a.IsRemoteACP()
+}
+
+// Confinable reports whether the sandbox a's profile ("" for none, else one
+// of a's) runs its sessions in can be applied. Only an endpoint-only ACP
+// agent's cannot, as there is no process of it to confine: one of those is
+// confinable only while it, or the profile, sets no sandbox.
+func (a Agent) Confinable(profile string) bool {
+	if !a.IsRemoteACP() {
+		return true
+	}
+	sandbox, err := a.EffectiveSandbox()
+	if p, ok := a.Profile(profile); ok && profile != "" {
+		sandbox, err = p.EffectiveSandbox(a)
+	}
+	return err == nil && sandbox == ""
 }
 
 // ErrSandboxEndpoint is why an agent mako only reaches at its ACP endpoint

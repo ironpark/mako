@@ -41,6 +41,31 @@ func TestLookupKeepsAnEndpointOnlyBuiltin(t *testing.T) {
 	}
 }
 
+func TestConfinable(t *testing.T) {
+	endpoint := &ACPSettings{Transport: ACPTransportHTTP, Endpoint: "http://127.0.0.1:9/acp"}
+	boxed := Agent{Protocol: ProtocolACP, ACP: endpoint, Sandbox: SandboxWorkspace,
+		Profiles: []Profile{{Name: "open", Sandbox: SandboxOff}, {Name: "inherits"}}}
+	plain := Agent{Protocol: ProtocolACP, ACP: endpoint, Profiles: []Profile{{Name: "boxed", Sandbox: SandboxWorkspaceSSH}}}
+	stdio := Agent{Protocol: ProtocolACP, Command: []string{"acp"}, Sandbox: SandboxWorkspace}
+	for _, tc := range []struct {
+		name    string
+		a       Agent
+		profile string
+		want    bool
+	}{
+		{"endpoint with a sandbox", boxed, "", false},
+		{"its profile turning it off", boxed, "open", true},
+		{"its profile inheriting it", boxed, "inherits", false},
+		{"endpoint without one", plain, "", true},
+		{"its profile setting one", plain, "boxed", false},
+		{"stdio with a sandbox", stdio, "", true},
+	} {
+		if got := tc.a.Confinable(tc.profile); got != tc.want {
+			t.Errorf("%s: Confinable(%q) = %v, want %v", tc.name, tc.profile, got, tc.want)
+		}
+	}
+}
+
 func TestLocalEndpoint(t *testing.T) {
 	for _, tc := range []struct {
 		transport, endpoint string
@@ -50,12 +75,13 @@ func TestLocalEndpoint(t *testing.T) {
 		{ACPTransportUnixHTTP, "unix:///tmp/acp.sock", true},
 		{ACPTransportHTTP, "http://127.0.0.1:8080/acp", true},
 		{ACPTransportHTTP, "http://127.8.9.10/acp", true},
-		{ACPTransportHTTP, "http://localhost:8080/acp", true},
-		{ACPTransportHTTP, "http://LOCALHOST./acp", true},
+		{ACPTransportHTTP, "http://localhost:8080/acp", false}, // a name: may resolve, or be proxied, elsewhere
+		{ACPTransportHTTP, "http://LOCALHOST./acp", false},
 		{ACPTransportHTTP, "https://[::1]:8443/acp", true},
 		{ACPTransportHTTP, "http://[::ffff:127.0.0.1]:1/acp", true},
 		{ACPTransportWS, "ws://127.0.0.1:9000/acp", true},
-		{"websocket", "ws://localhost/acp", true},
+		{"websocket", "ws://[::1]/acp", true},
+		{ACPTransportWS, "ws://localhost/acp", false},
 		{ACPTransportHTTP, "http://10.0.0.5:8080/acp", false},
 		{ACPTransportHTTP, "https://agent.example.com/acp", false},
 		{ACPTransportHTTP, "http://127.0.0.1@agent.example.com/acp", false},
@@ -80,7 +106,8 @@ func TestLocalEndpoint(t *testing.T) {
 
 // LocalEndpoint lets an agent work in this machine's folders, so it must
 // never call an endpoint local that the HTTP or WebSocket client would dial
-// on another host. Its oracle reads the host with net.ParseIP instead.
+// on another host. Its oracle reads the host with net.ParseIP instead, and
+// accepts no name, which a resolver or proxy could send elsewhere.
 func FuzzLocalEndpoint(f *testing.F) {
 	for _, seed := range []string{
 		"http://127.0.0.1:8080/acp",
@@ -112,9 +139,6 @@ func FuzzLocalEndpoint(f *testing.F) {
 				t.Fatalf("%s %q: local, but the client cannot parse it: %v", transport, endpoint, err)
 			}
 			host := u.Hostname()
-			if strings.EqualFold(strings.TrimSuffix(host, "."), "localhost") {
-				continue
-			}
 			if i := strings.IndexByte(host, '%'); i >= 0 {
 				host = host[:i] // an IPv6 zone
 			}

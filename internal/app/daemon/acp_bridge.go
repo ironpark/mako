@@ -26,6 +26,7 @@ import (
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
+	"github.com/ironpark/acp-go/acphttp"
 	"github.com/ironpark/acp-go/router"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -583,11 +584,11 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 		return nil, "", fmt.Errorf("acp agent %q has an empty command", b.agentName)
 	}
 	argv := slices.Clone(b.launch.Command)
-	if b.box != nil {
-		if len(argv) == 0 {
-			// Fail closed: there is no process of an endpoint to confine.
-			return nil, "", fmt.Errorf("acp agent %q: %w", b.agentName, agentspec.ErrSandboxEndpoint)
-		}
+	switch {
+	case len(argv) == 0 && b.box != nil:
+		// Fail closed: there is no process of an endpoint to confine.
+		return nil, "", fmt.Errorf("acp agent %q: %w", b.agentName, agentspec.ErrSandboxEndpoint)
+	case b.box != nil:
 		wrapped, err := sandbox.Command(*b.box, argv)
 		if err != nil {
 			return nil, "", fmt.Errorf("acp sandbox: %w", err)
@@ -635,7 +636,8 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 			conn = conn.WithV2(b.newV2Client, v2Init).WithV1(newV1, v1Init)
 		}
 		// An endpoint-only agent is dialed (startTransport), with or
-		// without a core: there is no process for one to own.
+		// without a core: there is no process for one to own. A session of
+		// one needs a core all the same (Daemon.checkLaunch).
 		if b.d.coreBinary != "" || len(argv) == 0 {
 			var init *acpInitializingTransport
 			ra, err := conn.Connect(ctx, func(ctx context.Context) (acpgo.Transport, error) {
@@ -1759,8 +1761,11 @@ func (b *acpBridge) Detach() error {
 func dialACPEndpoint(ctx context.Context, m corewire.ACPMeta) (detachableTransport, error) {
 	switch m.Transport {
 	case "acphttp", "http":
-		return newACPHTTPTransport(m.Endpoint, nil), nil
+		return newACPHTTPTransport(m.Endpoint, acpEndpointClient(m.Endpoint)), nil
 	case "acpws", "ws":
+		if c := acpEndpointClient(m.Endpoint); c != nil {
+			return dialACPWebSocket(ctx, m.Endpoint, acphttp.WithHTTPClient(c))
+		}
 		return dialACPWebSocket(ctx, m.Endpoint)
 	case "unix":
 		return dialACPUnixNDJSON(ctx, strings.TrimPrefix(m.Endpoint, "unix://"))
@@ -1877,6 +1882,19 @@ func acpMetaTransport(transport string) string {
 		return "acpws"
 	default:
 		return transport
+	}
+}
+
+// acpSpecTransport is the configured transport whose core metadata name
+// acpMetaTransport gives.
+func acpSpecTransport(meta string) string {
+	switch meta {
+	case "acphttp":
+		return agentspec.ACPTransportHTTP
+	case "acpws":
+		return agentspec.ACPTransportWS
+	default:
+		return meta
 	}
 }
 

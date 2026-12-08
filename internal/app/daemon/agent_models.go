@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -19,6 +21,12 @@ func (d *Daemon) handleListAgentModels(ctx context.Context, stream *transport.St
 	})
 }
 
+// errACPCatalogProfile is why an ACP agent's models are not listed for a
+// profile: the catalog is the agent's base configuration's, which its
+// sessions record and its probe dials. A profile's launch (its sandbox, env
+// or auth) is not the one probed, and so is not passed off as its own.
+var errACPCatalogProfile = errors.New("an ACP agent's model catalog is its base configuration's; ask for it without a profile")
+
 func (d *Daemon) listAgentModelsLocal(ctx context.Context, name string, refresh bool) (*protocol.AgentModels, error) {
 	return d.listAgentModels(ctx, &protocol.ListAgentModels{Agent: name, Refresh: refresh})
 }
@@ -34,6 +42,9 @@ func (d *Daemon) listAgentModels(ctx context.Context, r *protocol.ListAgentModel
 		return withOMPMetadataProbe(ctx, d, r.GetProfile(), r.GetProject(), configured, ompMetadataModels, probeOMPRPCModels)
 	}
 	if agentspec.IsACP(name, configured) {
+		if profile := r.GetProfile(); profile != "" {
+			return nil, fmt.Errorf("%w: agent %q", errACPCatalogProfile, agentspec.Target(name, profile))
+		}
 		return d.listACPModelsLocal(ctx, name, configured, refresh)
 	}
 	entry, driverOK := agentreg.Lookup(name)

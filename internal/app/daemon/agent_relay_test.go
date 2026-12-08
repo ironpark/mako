@@ -524,14 +524,14 @@ func TestSpawnEndpointACPAgentAcrossNodes(t *testing.T) {
 	}}
 	a := spawnableMeshDaemon(t, "endpoint-a", nil)
 	command, root := fakeAgent(t, "claude")
-	b := meshDaemonWith(t, "endpoint-b", func(cfg *config.Config) {
+	b := meshDaemonPrepared(t, "endpoint-b", func(cfg *config.Config) {
 		cfg.Workspace.SyncAgents = new(false)
 		cfg.Agents = map[string]agentspec.Agent{
 			"claude":  {Command: []string{command}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": root, "CLAUDE_CONFIG_DIR": root}},
 			"remote":  e.agent(),
 			"faraway": faraway,
 		}
-	}, p2pAddr(a))
+	}, withEndpointCore, p2pAddr(a))
 	letIn(t, b, a)
 	letIn(t, a, b)
 

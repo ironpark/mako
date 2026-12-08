@@ -68,7 +68,9 @@ type fakeAsks struct {
 	mu      sync.Mutex
 	choices []AgentChoice
 	answer  func(q AgentQuestion) (string, error)
+	check   func(q AgentQuestion) error
 	asked   []AgentQuestion
+	checked []AgentQuestion
 	block   chan struct{}
 }
 
@@ -76,6 +78,17 @@ func (f *fakeAsks) Choices() []AgentChoice {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return slices.Clone(f.choices)
+}
+
+func (f *fakeAsks) Check(q AgentQuestion) error {
+	f.mu.Lock()
+	f.checked = append(f.checked, q)
+	fn := f.check
+	f.mu.Unlock()
+	if fn != nil {
+		return fn(q)
+	}
+	return nil
 }
 
 func (f *fakeAsks) Ask(ctx context.Context, _ string, q AgentQuestion) (string, error) {

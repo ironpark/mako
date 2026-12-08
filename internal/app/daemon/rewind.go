@@ -120,6 +120,12 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	if nextReq.Agent == "" {
 		nextReq.Agent = agentName
 	}
+	// The session the rewind or fork starts runs in the sandbox this one ran
+	// in, at least: one its launch can't run in is refused before the agent
+	// forks the conversation, or its transcript is copied.
+	if err := d.preflightLaunch(ctx, nextReq, saved.Sandbox); err != nil {
+		return nil, err
+	}
 
 	forkedName := ""
 	if origName := strings.TrimSpace(info.GetName()); origName != "" {

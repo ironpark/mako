@@ -49,15 +49,38 @@ type AgentChoice struct {
 // AgentQuestion is a one-shot ask carried out for a plugin.
 type AgentQuestion struct {
 	Agent, Profile, Root, Prompt, Format, JSONSchema string
-	Timeout                                          time.Duration
+	// MinSandbox is the workspace sandbox the agent answers in at least:
+	// the floor of the folder asked about (its background schedule's, and
+	// the sandboxed sessions'), as Root names it before any checkout.
+	MinSandbox string
+	Timeout    time.Duration
 }
 
 // AskHost is the daemon's side of agents:ask.
 type AskHost interface {
 	Choices() []AgentChoice
+	// Check reports what Ask would refuse of q, such as an agent that
+	// can't run in q.MinSandbox, so that it is refused before anything is
+	// done for it (a checkout made).
+	Check(q AgentQuestion) error
 	// Ask runs the agent once in root and returns its answer. The host adds
-	// the plugin's header, turns YOLO off and bounds the run by ctx.
+	// the plugin's header, turns YOLO off, runs it in q.MinSandbox at
+	// least and bounds the run by ctx.
 	Ask(ctx context.Context, plugin string, q AgentQuestion) (string, error)
+}
+
+// askSandboxFloor is the workspace sandbox an ask about root runs in at
+// least: the floor of the plugin's background schedule for it, and the
+// host's for the folder (SandboxInspector).
+func (p *plugin) askSandboxFloor(root string) string {
+	var floor string
+	if p.bg != nil {
+		floor = combineSandboxFloor(floor, p.bg.minSandboxFor(root))
+	}
+	if inspector, ok := p.m.cfg.Agents.(SandboxInspector); ok {
+		floor = combineSandboxFloor(floor, inspector.FolderSandbox(root))
+	}
+	return floor
 }
 
 func askKey(agent, profile string) string { return agent + "/" + profile }
@@ -179,8 +202,12 @@ func (h *host) AgentsAskAgent(ctx context.Context, req *hostapi.AskAgentRequest)
 			Prompt:     prompt,
 			Format:     format,
 			JSONSchema: schema,
+			MinSandbox: p.askSandboxFloor(resolvedRoot),
 			Timeout:    timeout,
 		},
+	}
+	if err := asksHost.Check(ask.q); err != nil {
+		return nil, hostErrorf(ErrInvalidArgument, "agent %s cannot be asked here: %v", agentLabel(agentName, profile), err)
 	}
 
 	r := jobRegistryFor(p)
@@ -284,6 +311,13 @@ func (p *plugin) runAsk(ask *agentAsk, ctx context.Context, cancel context.Cance
 	}
 	start := time.Now()
 	q := ask.q
+	// Checked again as it runs, which may be long after it was asked:
+	// refused, it makes no checkout.
+	q.MinSandbox = combineSandboxFloor(q.MinSandbox, p.askSandboxFloor(q.Root))
+	if err := p.m.cfg.Asks.Check(q); err != nil {
+		p.tellAskFailed(ask, "failed", err.Error(), elapsedMillis(start))
+		return
+	}
 	if ask.checkout != "" {
 		dir, remove, err := tempCheckout(ctx, q.Root, ask.checkout)
 		if err != nil {

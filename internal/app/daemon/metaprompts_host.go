@@ -307,6 +307,11 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 	if agentName == "" {
 		return metaprompt.SpawnResult{}, errors.New("spawn requires an agent")
 	}
+	if h.remoteNode != "" {
+		if err := h.d.refuseRemoteFromSandbox(h.sessionID); err != nil {
+			return metaprompt.SpawnResult{}, err
+		}
+	}
 	if err := h.checkMetaPromptProfileAllowed(agentName, profile); err != nil {
 		return metaprompt.SpawnResult{}, err
 	}
@@ -404,7 +409,7 @@ func (h *daemonMetaPromptHost) Ask(ctx context.Context, req metaprompt.AskReques
 	var res *protocol.AgentPromptResult
 	if h.remoteNode == "" {
 		res, err = h.d.runAgentPrompt(ctx, askReq)
-	} else {
+	} else if err = h.d.refuseRemoteFromSandbox(h.sessionID); err == nil {
 		res, err = forward[*protocol.AgentPromptResult](ctx, h.d, protocol.TypeRunAgentPrompt, askReq)
 	}
 	if err != nil {

@@ -937,17 +937,6 @@ func (d *Daemon) startACPSession(
 		s.SetTitle(previous.Info.GetTitle())
 	}
 
-	// Register session and unblock MCP peer readiness before session/new so
-	// ACP agents that initialize MCP servers synchronously during session/new
-	// can complete the handshake immediately.
-	d.sessions.add(s)
-	peer := d.projectAgents.activate(s)
-	rollbackSession := func() {
-		d.sessions.remove(id)
-		_ = s.Close()
-		cleanup()
-	}
-
 	entry := previous
 	entry.ForceFresh = false
 	entry.Info, entry.Request = s.Info(), req
@@ -966,31 +955,36 @@ func (d *Daemon) startACPSession(
 		if len(launch.Command) > 0 {
 			entry.RunID = newSessionID()
 		}
-		d.sessionMu.Lock()
-		if d.saved == nil {
-			d.saved = make(map[string]savedSession)
+	}
+	// Saved, core or none, before the session is registered and its MCP
+	// peer activated: what the agent calls during session/new looks the
+	// session's sandbox up there.
+	d.sessionMu.Lock()
+	unpublish := d.publishStartLocked(id, entry, previous, existed)
+	d.sessionMu.Unlock()
+	started := false
+	defer func() {
+		if !started {
+			unpublish()
 		}
-		d.journalSessionLocked(id, entry)
-		d.sessionMu.Unlock()
+	}()
+	if d.coreBinary != "" {
 		if err := d.flushSessions(); err != nil {
-			d.sessionMu.Lock()
-			d.unjournalLocked(id, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == entry.RunID }, previous, existed)
-			d.sessionMu.Unlock()
-			rollbackSession()
+			_ = s.Close()
+			cleanup()
 			return nil, err
 		}
-		defer func() {
-			d.sessionMu.Lock()
-			defer d.sessionMu.Unlock()
-			if d.saved[id].Intent == "starting" {
-				if existed {
-					d.saved[id] = previous
-				} else {
-					delete(d.saved, id)
-				}
-				d.journalSessionsLocked()
-			}
-		}()
+	}
+
+	// Register session and unblock MCP peer readiness before session/new so
+	// ACP agents that initialize MCP servers synchronously during session/new
+	// can complete the handshake immediately.
+	d.sessions.add(s)
+	peer := d.projectAgents.activate(s)
+	rollbackSession := func() {
+		d.sessions.remove(id)
+		_ = s.Close()
+		cleanup()
 	}
 	bridge, err := d.startACPBridge(
 		ctx, s, id, req.GetAgent(), req.GetProfile(), req.GetProject(), extraDirs, *launch, box,
@@ -1016,7 +1010,7 @@ func (d *Daemon) startACPSession(
 
 	d.sessionMu.Lock()
 	curPrev, ok := d.saved[id]
-	if (d.coreBinary == "" && ok != existed) || (d.coreBinary != "" && (curPrev.Intent != "starting" || bridge.runID != curPrev.RunID)) {
+	if (d.coreBinary == "" && !ok) || (d.coreBinary != "" && (curPrev.Intent != "starting" || bridge.runID != curPrev.RunID)) {
 		d.sessionMu.Unlock()
 		_ = bridge.Close()
 		rollbackSession()
@@ -1046,6 +1040,7 @@ func (d *Daemon) startACPSession(
 		}
 	}
 	d.journalSessionLocked(id, entry)
+	started = true
 	d.setACPBridge(id, bridge)
 	cleanupDone := d.registerSessionCleanup(s)
 	d.sessionMu.Unlock()

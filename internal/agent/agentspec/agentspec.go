@@ -70,6 +70,10 @@ var Builtin = spec.Builtin
 // BuiltinYoloFlags holds the known standalone YOLO CLI flags for each built-in agent.
 var BuiltinYoloFlags = spec.BuiltinYoloFlags
 
+// LoopbackURL reports whether endpoint is a URL whose host is a literal
+// loopback IP address (spec.LoopbackURL).
+func LoopbackURL(endpoint string) bool { return spec.LoopbackURL(endpoint) }
+
 // ErrSandboxEndpoint is why an agent mako only reaches at its ACP endpoint
 // cannot run in a sandbox.
 var ErrSandboxEndpoint = spec.ErrSandboxEndpoint
@@ -318,7 +322,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	if err != nil {
 		return Launch{}, fmt.Errorf("agent %q: %w", Target(name, profile), err)
 	}
-	if effectiveSandbox != "" && remoteACP {
+	if !a.Confinable(profile) {
 		return Launch{}, fmt.Errorf("agent %q: %w", Target(name, profile), ErrSandboxEndpoint)
 	}
 	if opts.Yolo != nil {

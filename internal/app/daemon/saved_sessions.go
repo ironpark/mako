@@ -104,6 +104,12 @@ type savedSession struct {
 	ExemptADBPorts []int
 }
 
+// dialsEndpoint reports whether the session reaches its agent at an ACP
+// endpoint it dials with no core of its own: an agent mako did not start.
+func (e savedSession) dialsEndpoint() bool {
+	return e.ACP != nil && e.RunID == "" && e.ACP.Transport != "stdio"
+}
+
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
 // daemon restarts.
 type pendingPromotion struct {
@@ -656,6 +662,11 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		// grant of the configured command does not cover (resolveLaunchSecrets).
 		ctx = withPeerLaunchArgs(ctx)
 	}
+	// A launch the start would refuse is refused before the text model is
+	// asked for its branch's name.
+	if err := d.preflightLaunch(ctx, req, d.sessionSandbox(parent)); err != nil {
+		return nil, err
+	}
 	// Generate optional worktree branch slug outside lockRepo and outside
 	// WorktreeTimeout so slow/cold text models never block gitops.
 	d.maybeGenerateBranchSlug(ctx, req, rawPrompt)
@@ -675,6 +686,18 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		}
 	}
 	return s, nil
+}
+
+// preflightLaunch is checkLaunch of the launch a new session of req, in the
+// sandbox inherited at least, resolves to: what its start refuses first, for
+// a caller to refuse before it does anything for the start.
+func (d *Daemon) preflightLaunch(ctx context.Context, req *protocol.OpenSession, inherited string) error {
+	launch, err := savedSession{}.resolveLaunch(req, req.GetEnv(), d.agents())
+	if err != nil {
+		return err
+	}
+	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
+	return d.checkLaunch(ctx, agentspec.Target(req.GetAgent(), req.GetProfile()), launch)
 }
 
 func (d *Daemon) sendInitialPrompt(s *session.Session, parent, prompt string) error {
@@ -862,23 +885,6 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	// The request may be a saved entry's, which this must not change.
 	req = proto.CloneOf(req)
 	env := req.GetEnv()
-	if len(req.GetDevices()) > 0 {
-		// The session holds its devices until it ends, or fails to start.
-		defer func() {
-			if err != nil {
-				d.releaseSession(id)
-			}
-		}()
-		lent, err := d.deviceEnv(ctx, id, req.GetDevices())
-		if err != nil {
-			return nil, err
-		}
-		env = maps.Clone(env)
-		if env == nil {
-			env = map[string]string{}
-		}
-		maps.Copy(env, lent)
-	}
 	project := strings.TrimSpace(req.GetProject())
 	if project == "" {
 		project, err = os.UserHomeDir()
@@ -930,7 +936,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 			return live, nil
 		}
 		if prior.Intent != "" {
-			return nil, fmt.Errorf("session %q has unresolved core intent %q", id, prior.Intent)
+			return nil, d.unresolvedIntentError(id, prior.Intent)
 		}
 	}
 	launch, err := prior.resolveLaunch(req, env, configured)
@@ -945,7 +951,9 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		}
 	}
 	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
-	if err := checkConfinable(agentspec.Target(req.GetAgent(), req.GetProfile()), launch); err != nil {
+	// What is refused for the launch this start makes is refused before
+	// anything is done for it: devices lent, a home or worktree made.
+	if err := d.checkLaunch(ctx, agentspec.Target(req.GetAgent(), req.GetProfile()), launch); err != nil {
 		return nil, err
 	}
 	if launch.Sandbox != "" {
@@ -958,6 +966,26 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	if launch.Sandbox != "" {
 		if err := d.checkSandbox(id, req.GetAgent(), &launch, sandboxRoots(project, d.projectDirs(project))); err != nil {
 			return nil, err
+		}
+	}
+	if len(req.GetDevices()) > 0 {
+		// The session holds its devices until it ends, or fails to start.
+		defer func() {
+			if err != nil {
+				d.releaseSession(id)
+			}
+		}()
+		lent, err := d.deviceEnv(ctx, id, req.GetDevices())
+		if err != nil {
+			return nil, err
+		}
+		env = maps.Clone(env)
+		if env == nil {
+			env = map[string]string{}
+		}
+		maps.Copy(env, lent)
+		for k, v := range lent {
+			launch.SetEnv(k, v) // the request's environment's last word, as resolving it gives
 		}
 	}
 	sandboxHome, err := d.withSandboxHome(req.GetAgent(), &launch)
@@ -1274,25 +1302,16 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		}
 		spec.RunID = entry.RunID
 	}
-	if entry.RunID != "" {
-		d.journalSessionLocked(id, entry) // on disk before a core spawns: see flushSessions below
-	}
+	// Journaled before a core spawns (see flushSessions below), and, core
+	// or none, before the session runs anything that looks it up.
+	unpublish := d.publishStartLocked(id, entry, previous, existed)
 	d.sessionMu.Unlock()
+	defer func() {
+		if err != nil {
+			unpublish()
+		}
+	}()
 	if spec.RunID != "" {
-		defer func() {
-			if err != nil {
-				d.sessionMu.Lock()
-				if cur := d.saved[id]; cur.Intent == "starting" && cur.RunID == spec.RunID {
-					if existed {
-						d.saved[id] = previous
-					} else {
-						delete(d.saved, id)
-					}
-					d.journalSessionsLocked()
-				}
-				d.sessionMu.Unlock()
-			}
-		}()
 		// The launch record must be on disk before a core can exist that
 		// recovery would not know of.
 		if err := d.flushSessions(); err != nil {
@@ -2117,6 +2136,32 @@ func (d *Daemon) storeSessionLocked(id string, entry savedSession) error {
 		return err
 	}
 	return nil
+}
+
+// publishStartLocked saves entry, of session id about to start, before
+// anything of the session runs: its agent's hooks and MCP tools, and the
+// sessions it starts, look up what it runs in (its sandbox above all) in
+// the saved sessions, from the moment it can call back. The returned func,
+// for a start that failed, puts back what was saved before (previous, or
+// none when !existed) if the entry is still the one published: by its
+// "starting" intent and run, journaled for a core, or else by its info. The
+// caller holds sessionMu, and calls the func without it.
+func (d *Daemon) publishStartLocked(id string, entry, previous savedSession, existed bool) (unpublish func()) {
+	if d.saved == nil {
+		d.saved = make(map[string]savedSession)
+	}
+	d.journalSessionLocked(id, entry)
+	published := func(cur savedSession) bool {
+		if entry.Intent == "starting" {
+			return cur.Intent == "starting" && cur.RunID == entry.RunID
+		}
+		return cur.Intent == entry.Intent && cur.Info == entry.Info
+	}
+	return func() {
+		d.sessionMu.Lock()
+		defer d.sessionMu.Unlock()
+		d.unjournalLocked(id, published, previous, existed)
+	}
 }
 
 // journalSessionLocked changes memory, and has the journal written once

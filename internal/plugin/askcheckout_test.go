@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -109,4 +111,98 @@ export default {
 	}
 	run("odd")
 	r.waitSeenEnd("ask-co", "refused")
+}
+
+// An ask its host refuses, such as one of an agent that can't run in the
+// sandbox of the folder asked about, makes no checkout of that folder:
+// refused when asked, or, when the folder's floor rose while it waited to
+// be allowed, as it runs. The floor is the folder's, not the checkout's.
+func TestARefusedAskMakesNoCheckout(t *testing.T) {
+	var made atomic.Int64
+	saved := tempCheckout
+	tempCheckout = func(context.Context, string, string) (string, func(), error) {
+		made.Add(1)
+		return "/tmp/checkout", func() {}, nil
+	}
+	t.Cleanup(func() { tempCheckout = saved })
+
+	agents := &sandboxFloorFakeAgents{floors: map[string]string{"/alpha": agentspec.SandboxWorkspace}}
+	asksHost := &fakeAsks{
+		choices: []AgentChoice{{Agent: "remote", Installed: true, Askable: true}},
+		check: func(q AgentQuestion) error {
+			if q.MinSandbox != "" {
+				return errors.New("cannot run sandboxed")
+			}
+			return nil
+		},
+	}
+	r := startRig(t, Config{
+		Limits: testLimits,
+		Asks:   asksHost,
+		Agents: agents,
+		Projects: func() []ProjectRoots {
+			return []ProjectRoots{{ID: "p1", Name: "Alpha", Roots: []string{"/alpha"}}}
+		},
+		ResolveScope: func(scopeKey string) ScopeContext {
+			return ScopeContext{Scope: "project", ScopeKey: scopeKey, ProjectID: "p1", ProjectName: "Alpha", Roots: []string{"/alpha"}}
+		},
+	})
+	r.write("ask-floor", map[string]string{
+		ManifestName: manifest("ask-floor", []string{"agents:ask", "storage"}, ""),
+		"main.js": `let mako;
+async function note(line) {
+  const kept = await mako.storage.getItem({ key: "seen" });
+  await mako.storage.setItem({ key: "seen", value: (kept.found ? kept.value + ";" : "") + line });
+}
+export default {
+  activate(m) {
+    mako = m;
+    m.blocks.register("ui", { state: {}, render: (s, ui) => ui.text("ok") });
+    m.commands.register("go", async (ctx) => {
+      try {
+        await ctx.agents.ask({ agent: "remote", project: "p1", prompt: "Guide it", tag: "go", checkout: "abc1234" });
+      } catch (e) {
+        await note("refused");
+      }
+    });
+    m.events.on("job.failed", async ({payload:ev}) => note("fail:" + ev.tag + ":" + ev.error.message));
+  },
+};`,
+	})
+	r.state("ask-floor", protocol.PluginWaiting)
+	r.grant("ask-floor")
+	run := func() {
+		t.Helper()
+		if _, err := r.act(&protocol.PluginAction{PluginId: "ask-floor", Op: protocol.PluginRun, Command: "go", Scope: "project:p1"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	run()
+	r.waitSeenEnd("ask-floor", "refused")
+	asksHost.mu.Lock()
+	first := asksHost.checked[0]
+	asksHost.mu.Unlock()
+	if first.Root != "/alpha" || first.MinSandbox != agentspec.SandboxWorkspace {
+		t.Fatalf("checked %+v, want the folder's root and floor", first)
+	}
+
+	agents.mu.Lock()
+	delete(agents.floors, "/alpha")
+	agents.mu.Unlock()
+	run()
+	ask := r.ask("ask-floor")
+	agents.mu.Lock()
+	agents.floors["/alpha"] = agentspec.SandboxWorkspace
+	agents.mu.Unlock()
+	if _, err := r.act(&protocol.PluginAction{PluginId: "ask-floor", Op: protocol.PluginAllowAgent, Key: ask.GetId(), Value: protocol.AgentAlways}); err != nil {
+		t.Fatal(err)
+	}
+	r.waitSeenEnd("ask-floor", "fail:go:cannot run sandboxed")
+	if n := made.Load(); n != 0 {
+		t.Fatalf("refused asks made %d checkouts", n)
+	}
+	if n := len(asksHost.recordedAsks()); n != 0 {
+		t.Fatalf("the agent was asked %d times", n)
+	}
 }

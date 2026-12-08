@@ -39,6 +39,7 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 			}
 		}
 		makeChoice := func(profile, desc, model, effort string, metaAllowed bool) plugin.AgentChoice {
+			unconfinable := unconfinableReason(ag, profile)
 			ch := plugin.AgentChoice{
 				Agent:       name,
 				Profile:     profile,
@@ -54,6 +55,8 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 				ch.Reason = "takes no one-shot prompts"
 			case !metaAllowed:
 				ch.Reason = "not allowed for automation (allow_meta_prompt is off)"
+			case unconfinable != "":
+				ch.Reason = unconfinable
 			default:
 				ch.Askable = true
 			}
@@ -65,6 +68,18 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 		}
 	}
 	return out
+}
+
+// Check refuses q when its agent can't run in the sandbox it would answer in
+// (implements plugin.AskHost): runAgentPromptWith refuses it too, but only
+// after the plugin has made the folder it asks in.
+func (a pluginAsks) Check(q plugin.AgentQuestion) error {
+	launch, err := agentspec.ResolveWith(q.Agent, q.Profile, nil, nil, agentspec.ResolveOptions{WorkDir: q.Root}, a.d.agents())
+	if err != nil {
+		return err
+	}
+	launch.Sandbox = agentspec.InheritedSandbox(q.MinSandbox, launch.Sandbox)
+	return checkConfinable(agentspec.Target(q.Agent, q.Profile), launch)
 }
 
 func (a pluginAsks) Ask(ctx context.Context, id string, q plugin.AgentQuestion) (string, error) {
@@ -84,7 +99,7 @@ func (a pluginAsks) Ask(ctx context.Context, id string, q plugin.AgentQuestion) 
 		runCtx, cancel = context.WithTimeout(ctx, q.Timeout)
 		defer cancel()
 	}
-	res, err := a.d.runAgentPromptWith(runCtx, req, oneShotOptions{stripYolo: true})
+	res, err := a.d.runAgentPromptWith(runCtx, req, oneShotOptions{stripYolo: true, minSandbox: q.MinSandbox})
 	if err != nil {
 		return "", err
 	}

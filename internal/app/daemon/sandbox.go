@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -66,6 +67,15 @@ func (d *Daemon) configuredSandbox(name, profile string) (string, error) {
 		return "", nil
 	}
 	return p.EffectiveSandbox(a)
+}
+
+// sessionSandbox is the sandbox session id runs, or ran, in ("" for none):
+// its saved entry's, which a start publishes before anything of the session
+// runs (publishStartLocked).
+func (d *Daemon) sessionSandbox(id string) string {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	return d.saved[id].Sandbox
 }
 
 // sandboxedLocked reports whether session id runs, or ran, in the
@@ -545,6 +555,11 @@ func isNative(name, program string) bool {
 // withSandboxHome gives a sandboxed launch of agentName its sandbox home,
 // and an unsandboxed one the isolated home when the node isolates them.
 func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (string, error) {
+	if launch.IsRemoteACP() {
+		// Mako starts no process of an agent it only dials, so makes none
+		// a home (or its skills); nor can it sandbox one.
+		return "", checkConfinable(agentName, *launch)
+	}
 	if launch.Sandbox == "" {
 		if d.isolateHome() {
 			return "", agentspec.ApplyIsolatedHome(agentName, launch)
@@ -558,7 +573,17 @@ func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (st
 }
 
 // errSandboxRemote is why a sandboxed session cannot start one elsewhere.
-var errSandboxRemote = errors.New("a sandboxed session cannot start sessions on other nodes, which would run outside its sandbox")
+var errSandboxRemote = errors.New("a sandboxed session cannot start sessions, or run agents, on other nodes, which would run outside its sandbox")
+
+// refuseRemoteFromSandbox fails when session id, in the sandbox, would have
+// another node start a session or run an agent for it: no request carries
+// its sandbox there, so it would run outside it.
+func (d *Daemon) refuseRemoteFromSandbox(id string) error {
+	if d.sandboxed(strings.TrimSpace(id)) {
+		return errSandboxRemote
+	}
+	return nil
+}
 
 // errSandboxEndpoint is why a launch that must run in a sandbox it did not
 // configure (its parent's, or the one its saved session ran in) cannot be
@@ -571,6 +596,27 @@ var errSandboxEndpoint = errors.New("a sandboxed session cannot start an ACP age
 func checkConfinable(target string, launch agentspec.Launch) error {
 	if launch.Sandbox != "" && launch.IsRemoteACP() {
 		return fmt.Errorf("agent %q: %w", target, errSandboxEndpoint)
+	}
+	return nil
+}
+
+// errEndpointSessionCore is why a daemon without mako-core starts no
+// session of an endpoint-only ACP agent.
+var errEndpointSessionCore = errors.New("a session of an ACP agent reached at its endpoint needs mako-core, which keeps its connection across daemon restarts; this daemon runs without it")
+
+// checkLaunch is what a session's start refuses of the launch it settled
+// (its sandbox included), before anything is done for it: a sandbox it
+// can't confine (checkConfinable), a folder it was picked that it can't see
+// (checkSpawnFolder), or an endpoint without a core to hold its connection.
+func (d *Daemon) checkLaunch(ctx context.Context, target string, launch agentspec.Launch) error {
+	if err := checkConfinable(target, launch); err != nil {
+		return err
+	}
+	if err := checkSpawnFolder(ctx, launch); err != nil {
+		return err
+	}
+	if launch.IsRemoteACP() && d.coreBinary == "" {
+		return fmt.Errorf("agent %q: %w", target, errEndpointSessionCore)
 	}
 	return nil
 }

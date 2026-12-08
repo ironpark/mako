@@ -17,6 +17,7 @@ import (
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acphttp"
 	"github.com/ironpark/acp-go/router"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
@@ -293,6 +294,28 @@ func (t *acpHTTPTransport) Close() error  { return t.shutdown(false) }
 func acpUnixDialContext(path string) func(context.Context, string, string) (net.Conn, error) {
 	return func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+	}
+}
+
+// errACPLoopbackRedirect is why a loopback ACP endpoint's client follows no
+// redirect: one could take it to an agent on another host, which the session
+// would take for one on this machine.
+var errACPLoopbackRedirect = errors.New("an ACP endpoint at a loopback address may not redirect elsewhere")
+
+// acpEndpointClient is the HTTP client for dialing an HTTP or WebSocket ACP
+// endpoint: for one at a literal loopback address (spec.LoopbackURL), which
+// mako treats as on this machine, one that uses no proxy and follows no
+// redirect, so it reaches that address and nothing else; nil, the default,
+// for any other.
+func acpEndpointClient(endpoint string) *http.Client {
+	if !agentspec.LoopbackURL(endpoint) {
+		return nil
+	}
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	return &http.Client{
+		Transport:     t,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errACPLoopbackRedirect },
 	}
 }
 

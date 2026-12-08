@@ -1158,6 +1158,9 @@ func (d *Daemon) handleRunMetaPrompt(ctx context.Context, stream *transport.Stre
 	defer stop()
 
 	if req.GetNodeId() != "" && !d.local(req.GetNodeId()) {
+		if err := d.refuseRemoteFromSandbox(req.GetSessionId()); err != nil {
+			return err
+		}
 		return d.forwardRunMetaPrompt(reqCtx, stop, stream, env.GetId(), req)
 	}
 	return d.runMetaPromptLocal(reqCtx, stop, stream, env.GetId(), req)

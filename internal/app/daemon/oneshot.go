@@ -59,7 +59,7 @@ func (d *Daemon) handleRunAgentPrompt(ctx context.Context, stream *transport.Str
 	var reply *protocol.AgentPromptResult
 	if d.local(req.GetNodeId()) {
 		reply, err = d.runAgentPrompt(reqCtx, req)
-	} else {
+	} else if err = d.refuseRemoteFromSandbox(req.GetParentSessionId()); err == nil {
 		reply, err = forward[*protocol.AgentPromptResult](reqCtx, d, env.Type(), req)
 	}
 	stop()

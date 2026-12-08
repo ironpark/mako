@@ -1316,7 +1316,8 @@ type fakeAutoFixAsks struct {
 	choices []plugin.AgentChoice
 }
 
-func (f fakeAutoFixAsks) Choices() []plugin.AgentChoice { return f.choices }
+func (f fakeAutoFixAsks) Choices() []plugin.AgentChoice    { return f.choices }
+func (f fakeAutoFixAsks) Check(plugin.AgentQuestion) error { return nil }
 func (f fakeAutoFixAsks) Ask(_ context.Context, _ string, _ plugin.AgentQuestion) (string, error) {
 	return "", nil
 }

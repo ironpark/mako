@@ -1,8 +1,10 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -21,8 +23,11 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/metaprompt"
+	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -33,12 +38,30 @@ import (
 // fakeACPEndpoint is a fake ACP agent served at an endpoint of its own.
 type fakeACPEndpoint struct {
 	transport, endpoint string
-	hits                atomic.Int64 // HTTP requests, or Unix connections, it took
+	// accepts counts the connections its listener took: a launch that is
+	// refused never dials it, so leaves it at zero.
+	accepts atomic.Int64
+	// forks counts the session/fork requests it took (HTTP only).
+	forks atomic.Int64
 }
 
 // agent is an endpoint-only agent of e.
 func (e *fakeACPEndpoint) agent() agentspec.Agent {
 	return agentspec.Agent{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Transport: e.transport, Endpoint: e.endpoint}}
+}
+
+// countingListener counts the connections it accepts.
+type countingListener struct {
+	net.Listener
+	n *atomic.Int64
+}
+
+func (l countingListener) Accept() (net.Conn, error) {
+	c, err := l.Listener.Accept()
+	if err == nil {
+		l.n.Add(1)
+	}
+	return c, err
 }
 
 // serveFakeACPEndpoint serves the fake ACP agent of version ("v1" or "v2")
@@ -51,10 +74,18 @@ func serveFakeACPEndpoint(t *testing.T, transport, version string) *fakeACPEndpo
 	switch transport {
 	case agentspec.ACPTransportHTTP:
 		srv := acphttp.NewServer(serve)
-		h := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			e.hits.Add(1)
+		h := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Body != nil {
+				body, _ := io.ReadAll(r.Body)
+				if bytes.Contains(body, []byte(`"session/fork"`)) {
+					e.forks.Add(1)
+				}
+				r.Body = io.NopCloser(bytes.NewReader(body))
+			}
 			srv.ServeHTTP(w, r)
 		}))
+		h.Listener = countingListener{h.Listener, &e.accepts}
+		h.Start()
 		t.Cleanup(func() {
 			srv.Close()
 			h.CloseClientConnections()
@@ -85,7 +116,7 @@ func serveFakeACPEndpoint(t *testing.T, transport, version string) *fakeACPEndpo
 				if err != nil {
 					return
 				}
-				e.hits.Add(1)
+				e.accepts.Add(1)
 				mu.Lock()
 				conns = append(conns, c)
 				mu.Unlock()
@@ -108,12 +139,19 @@ func serveFakeACPEndpoint(t *testing.T, transport, version string) *fakeACPEndpo
 	return e
 }
 
-// stdioACPParent is a stdio ACP agent to open the sessions that spawn.
-var stdioACPParent = agentspec.Agent{
-	Protocol: agentspec.ProtocolACP,
-	Command:  []string{os.Args[0]},
-	Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
-	ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
+// withEndpointCore gives d a core binary, as every daemon but an embedded
+// one has: a session of an endpoint-only agent needs one to keep its
+// connection, though it spawns none.
+func withEndpointCore(d *Daemon) { d.coreBinary = "unused" }
+
+// newEndpointTestDaemon is newACPTestDaemon with a core (withEndpointCore)
+// and a fresh MAKO_HOME, under which the test looks for homes made.
+func newEndpointTestDaemon(t *testing.T, agentsCfg map[string]agentspec.Agent) (*Daemon, string) {
+	t.Helper()
+	t.Setenv("MAKO_HOME", t.TempDir())
+	d, project := newACPTestDaemon(t, agentsCfg)
+	withEndpointCore(d)
+	return d, project
 }
 
 // sandboxSession marks session id as one that runs in the sandbox, as a
@@ -126,14 +164,37 @@ func sandboxSession(d *Daemon, id string) {
 	d.sessionMu.Unlock()
 }
 
+// noHomesFor fails t if a sandbox home, or an isolated home, was made for
+// agent name.
+func noHomesFor(t *testing.T, name string) {
+	t.Helper()
+	_, acpHome, err := agentspec.ACPSandboxHomeEnv(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	homes := []string{acpHome}
+	if iso, err := agentspec.IsolatedHomeDir(name); err == nil {
+		homes = append(homes, iso)
+	}
+	if base, err := agentspec.SandboxHomeBase(); err == nil {
+		homes = append(homes, filepath.Join(base, name))
+	}
+	for _, home := range homes {
+		if _, err := os.Stat(home); !os.IsNotExist(err) {
+			t.Errorf("a home was made for %q: %s (%v)", name, home, err)
+		}
+	}
+}
+
 // An endpoint-only agent is offered to spawn, as this node lists it and as
 // other nodes see it, and spawn_agent starts it and hands it its task.
 func TestEndpointACPAgentIsSpawnable(t *testing.T) {
 	for _, transport := range []string{agentspec.ACPTransportHTTP, agentspec.ACPTransportUnix} {
 		t.Run(transport, func(t *testing.T) {
+			lead := serveFakeACPEndpoint(t, transport, "v2")
 			e := serveFakeACPEndpoint(t, transport, "v2")
-			d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"mockv2": stdioACPParent, "remote": e.agent()})
-			parent, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "mockv2", Project: project})
+			d, project := newEndpointTestDaemon(t, map[string]agentspec.Agent{"lead": lead.agent(), "remote": e.agent()})
+			parent, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "lead", Project: project})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -165,34 +226,56 @@ func TestEndpointACPAgentIsSpawnable(t *testing.T) {
 	}
 }
 
-// An agent behind an endpoint on another machine can't see this machine's
-// folders, so a spawn that picks a folder or makes a worktree is refused,
-// before any worktree is made or the endpoint dialed.
+// An agent behind an endpoint mako can't place on this machine can't see
+// its folders, so a spawn that picks a folder or makes a worktree is
+// refused, before any worktree is made or the endpoint dialed: one off it,
+// and one named by a host name (localhost too), which a resolver or proxy
+// may send anywhere. In place, the latter is spawned.
 func TestEndpointACPAgentOffThisMachineSpawnsOnlyInPlace(t *testing.T) {
+	lead := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	named := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	byName := named.agent()
+	byName.ACP.Endpoint = strings.Replace(named.endpoint, "127.0.0.1", "localhost", 1)
 	faraway := agentspec.Agent{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{
 		Transport: agentspec.ACPTransportHTTP, Endpoint: "http://192.0.2.1:9/acp", // TEST-NET-1: never dialed
 	}}
-	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"mockv2": stdioACPParent, "faraway": faraway})
-	parent, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "mockv2", Project: project})
+	d, _ := newEndpointTestDaemon(t, map[string]agentspec.Agent{"lead": lead.agent(), "faraway": faraway, "byname": byName})
+	repo, git := gitRepo(t)
+	parent, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "lead", Project: repo})
 	if err != nil {
 		t.Fatal(err)
 	}
 	peer := d.projectAgents.peer(parent.ID())
-	for _, args := range []spawnAgentArgs{
-		{Agent: "faraway", Prompt: "p", Folder: project},
-		{Agent: "faraway", Prompt: "p", Worktree: true},
-		{Agent: "faraway", Prompt: "p", Branch: "feat/x"},
-	} {
-		if _, err := d.spawnProjectAgent(t.Context(), peer, args); !errors.Is(err, errSpawnFolderEndpoint) {
-			t.Errorf("spawn_agent(%+v) = %v, want errSpawnFolderEndpoint", args, err)
+	worktrees := git("worktree", "list")
+	for _, agentName := range []string{"faraway", "byname"} {
+		for _, args := range []spawnAgentArgs{
+			{Agent: agentName, Prompt: "p", Folder: repo},
+			{Agent: agentName, Prompt: "p", Worktree: true},
+			{Agent: agentName, Prompt: "p", Branch: "feat/" + agentName},
+		} {
+			if _, err := d.spawnProjectAgent(t.Context(), peer, args); !errors.Is(err, errSpawnFolderEndpoint) {
+				t.Errorf("spawn_agent(%+v) = %v, want errSpawnFolderEndpoint", args, err)
+			}
 		}
 	}
-	if len(d.listSessions()) != 1 {
-		t.Fatalf("a refused spawn left sessions: %d", len(d.listSessions()))
+	if got := git("worktree", "list"); got != worktrees {
+		t.Fatalf("a refused spawn made a worktree:\n%s", got)
 	}
+	if n := named.accepts.Load(); n != 0 {
+		t.Fatalf("refused spawns dialed the endpoint %d times", n)
+	}
+	if got := len(d.listSessions()); got != 1 {
+		t.Fatalf("a refused spawn left sessions: %d", got)
+	}
+	child, err := d.spawnProjectAgent(t.Context(), peer, spawnAgentArgs{Agent: "byname", Prompt: "in place"})
+	if err != nil {
+		t.Fatalf("spawn_agent(byname) in place: %v", err)
+	}
+	waitForChatReply(t, d, child.ID, "in place")
 }
 
-// mako.ask and the like run a one-shot prompt on an endpoint-only agent.
+// mako.ask and the like run a one-shot prompt on an endpoint-only agent,
+// with a core or without: it has no lifecycle to keep.
 func TestEndpointACPAgentOneShot(t *testing.T) {
 	for _, transport := range []string{agentspec.ACPTransportHTTP, agentspec.ACPTransportUnix} {
 		t.Run(transport, func(t *testing.T) {
@@ -209,13 +292,70 @@ func TestEndpointACPAgentOneShot(t *testing.T) {
 	}
 }
 
+// A session of an endpoint-only agent needs mako-core, which keeps its
+// connection across daemon restarts: a daemon without one refuses it,
+// before dialing.
+func TestEndpointACPAgentSessionNeedsACore(t *testing.T) {
+	e := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"remote": e.agent()})
+	if _, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "remote", Project: project}); !errors.Is(err, errEndpointSessionCore) {
+		t.Fatalf("open without a core: %v, want errEndpointSessionCore", err)
+	}
+	if n := e.accepts.Load(); n != 0 {
+		t.Fatalf("the refused session dialed the endpoint %d times", n)
+	}
+	if got := len(d.listSessions()); got != 0 {
+		t.Fatalf("the refused session left sessions: %d", got)
+	}
+}
+
+// A loopback endpoint's client goes through no proxy and follows no
+// redirect: an agent at 127.0.0.1 is taken for one on this machine, so the
+// connection must reach it and nothing else.
+func TestLoopbackACPEndpointFollowsNoRedirectOrProxy(t *testing.T) {
+	var elsewhere atomic.Int64
+	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		elsewhere.Add(1)
+		http.Error(w, "not here", http.StatusTeapot)
+	}))
+	t.Cleanup(away.Close)
+	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, away.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirecting.Close)
+	agent := agentspec.Agent{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: redirecting.URL}}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"remote": agent})
+	if _, err := d.runAgentPrompt(t.Context(), &protocol.RunAgentPrompt{Agent: "remote", Project: project, Prompt: "p"}); err == nil {
+		t.Fatal("a one-shot through a redirecting loopback endpoint succeeded")
+	}
+	if n := elsewhere.Load(); n != 0 {
+		t.Fatalf("the client followed the redirect %d times", n)
+	}
+
+	for _, endpoint := range []string{"http://127.0.0.1:9/acp", "ws://[::1]:9/acp"} {
+		c := acpEndpointClient(endpoint)
+		if c == nil || c.CheckRedirect == nil {
+			t.Fatalf("%s: client %+v follows redirects", endpoint, c)
+		}
+		if tr, ok := c.Transport.(*http.Transport); !ok || tr.Proxy != nil {
+			t.Fatalf("%s: client transport %+v may use a proxy", endpoint, c.Transport)
+		}
+	}
+	if c := acpEndpointClient("https://agents.example/acp"); c != nil {
+		t.Fatalf("an endpoint elsewhere got the loopback client: %+v", c)
+	}
+}
+
 // Refreshing an endpoint-only agent's models probes its endpoint, and the
 // catalog is cached under a key of that endpoint: the same agent pointed at
-// another endpoint is not served the first one's models.
+// another endpoint is not served the first one's models. The catalog is the
+// agent's base configuration's, which a profile is refused, undialed.
 func TestEndpointACPAgentModelCatalog(t *testing.T) {
 	first := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
 	second := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v1")
-	d, _ := newACPTestDaemon(t, map[string]agentspec.Agent{"remote": first.agent()})
+	agent := first.agent()
+	agent.Profiles = []agentspec.Profile{{Name: "boxed", Sandbox: agentspec.SandboxWorkspace}}
+	d, _ := newACPTestDaemon(t, map[string]agentspec.Agent{"remote": agent})
 	ids := func(m *protocol.AgentModels) []string {
 		var out []string
 		for _, model := range m.GetModels() {
@@ -232,6 +372,12 @@ func TestEndpointACPAgentModelCatalog(t *testing.T) {
 		return ids(res)
 	}
 
+	if _, err := d.listAgentModels(t.Context(), &protocol.ListAgentModels{Agent: "remote", Profile: "boxed", Refresh: true}); !errors.Is(err, errACPCatalogProfile) {
+		t.Fatalf("models of a profile: %v, want errACPCatalogProfile", err)
+	}
+	if n := first.accepts.Load(); n != 0 {
+		t.Fatalf("a profile's catalog dialed the endpoint %d times", n)
+	}
 	if got := models(true); !slices.Equal(got, []string{"model-alpha", "model-beta"}) {
 		t.Fatalf("first endpoint's models = %v", got)
 	}
@@ -254,19 +400,25 @@ func TestEndpointACPAgentModelCatalog(t *testing.T) {
 		t.Fatal("the disk catalog spells out the endpoint")
 	}
 
-	d.updateConfig(func(c *config.Config) { c.Agents["remote"] = second.agent() })
-	d.agentFile.mu.Lock()
-	d.agentFile.read = false
-	d.agentFile.mu.Unlock()
+	repointAgent(d, "remote", second.agent())
 	if got := models(false); len(got) != 0 {
 		t.Fatalf("the second endpoint was served the first one's models: %v", got)
 	}
 	if got := models(true); !slices.Equal(got, []string{"v1-fast", "v1-deep"}) {
 		t.Fatalf("second endpoint's models = %v", got)
 	}
-	if first.hits.Load() == 0 || second.hits.Load() == 0 {
-		t.Fatalf("an endpoint was never probed: first=%d second=%d", first.hits.Load(), second.hits.Load())
+	if first.accepts.Load() == 0 || second.accepts.Load() == 0 {
+		t.Fatalf("an endpoint was never probed: first=%d second=%d", first.accepts.Load(), second.accepts.Load())
 	}
+}
+
+// repointAgent configures agent name of d as a, as an edit of its agents
+// file would.
+func repointAgent(d *Daemon, name string, a agentspec.Agent) {
+	d.updateConfig(func(c *config.Config) { c.Agents[name] = a })
+	d.agentFile.mu.Lock()
+	d.agentFile.read = false
+	d.agentFile.mu.Unlock()
 }
 
 // A stdio agent's catalog key is what it was before endpoints joined it, so
@@ -280,59 +432,311 @@ func TestACPCatalogKeyOfAStdioAgentIsUnchanged(t *testing.T) {
 }
 
 // mako can't confine an agent it doesn't start, so every way of starting an
-// endpoint-only agent in a sandbox fails closed, before the endpoint is
-// dialed (#172): the agent's own sandbox, or the one a sandboxed parent
-// passes on to what it spawns or asks.
+// endpoint-only agent in a sandbox fails closed (#172), before the endpoint
+// is dialed and before a home, a worktree or a session is made for it: the
+// agent's own sandbox, or the one a sandboxed session passes on to what it
+// spawns, opens, asks, or has a plugin ask in its folder. Such an agent is
+// listed as neither spawnable nor askable, saying why.
 func TestEndpointACPAgentRefusesSandbox(t *testing.T) {
-	e := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
-	boxed := e.agent()
-	boxed.Sandbox = agentspec.SandboxWorkspace
-	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"mockv2": stdioACPParent, "remote": e.agent(), "boxed": boxed})
+	for _, transport := range []string{agentspec.ACPTransportHTTP, agentspec.ACPTransportUnix} {
+		t.Run(transport, func(t *testing.T) {
+			lead := serveFakeACPEndpoint(t, transport, "v2")
+			e := serveFakeACPEndpoint(t, transport, "v2")
+			boxed := e.agent()
+			boxed.Sandbox = agentspec.SandboxWorkspace
+			d, project := newEndpointTestDaemon(t, map[string]agentspec.Agent{"lead": lead.agent(), "remote": e.agent(), "boxed": boxed})
 
-	if _, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "boxed", Project: project}); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
-		t.Errorf("open: %v, want ErrSandboxEndpoint", err)
-	}
-	if _, err := d.runAgentPrompt(t.Context(), &protocol.RunAgentPrompt{Agent: "boxed", Project: project, Prompt: "p"}); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
-		t.Errorf("one-shot: %v, want ErrSandboxEndpoint", err)
-	}
-	if _, err := d.listAgentModelsLocal(t.Context(), "boxed", true); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
-		t.Errorf("catalog probe: %v, want ErrSandboxEndpoint", err)
-	}
+			if _, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "boxed", Project: project}); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
+				t.Errorf("open: %v, want ErrSandboxEndpoint", err)
+			}
+			if _, err := d.runAgentPrompt(t.Context(), &protocol.RunAgentPrompt{Agent: "boxed", Project: project, Prompt: "p"}); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
+				t.Errorf("one-shot: %v, want ErrSandboxEndpoint", err)
+			}
+			if _, err := d.listAgentModelsLocal(t.Context(), "boxed", true); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
+				t.Errorf("catalog probe: %v, want ErrSandboxEndpoint", err)
+			}
+			for _, a := range d.availableAgents() {
+				if a.Name == "boxed" && (a.Spawnable || a.Reason != agentspec.ErrSandboxEndpoint.Error()) {
+					t.Errorf("list_agents offers boxed: %+v", a)
+				}
+			}
+			if slices.ContainsFunc(d.spawnablePresets(), func(p spawnablePreset) bool { return p.Agent == "boxed" }) {
+				t.Error("list_agent_profiles offers boxed")
+			}
+			if slices.ContainsFunc(d.agentInfo(), func(a *protocol.AgentInfo) bool { return a.GetName() == "boxed" && a.GetSpawnable() }) {
+				t.Error("the node record marks boxed spawnable")
+			}
+			asks := pluginAsks{d}
+			for _, c := range asks.Choices() {
+				if c.Agent == "boxed" && (c.Askable || c.Reason != agentspec.ErrSandboxEndpoint.Error()) {
+					t.Errorf("plugins may ask boxed: %+v", c)
+				}
+			}
 
-	parent, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "mockv2", Project: project})
+			parent, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "lead", Project: project})
+			if err != nil {
+				t.Fatal(err)
+			}
+			peer := d.projectAgents.peer(parent.ID())
+			if _, err := d.spawnProjectAgent(t.Context(), peer, spawnAgentArgs{Agent: "boxed", Prompt: "p"}); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
+				t.Errorf("spawn: %v, want ErrSandboxEndpoint", err)
+			}
+
+			sandboxSession(d, parent.ID())
+			for _, args := range []spawnAgentArgs{{Agent: "remote", Prompt: "p"}, {Agent: "remote", Prompt: "p", Folder: project}} {
+				if _, err := d.spawnProjectAgent(t.Context(), peer, args); !errors.Is(err, errSandboxEndpoint) {
+					t.Errorf("spawn_agent(%+v) from a sandboxed session: %v, want errSandboxEndpoint", args, err)
+				}
+			}
+			if _, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "remote", Project: project, ParentSessionId: parent.ID(), Prompt: "p"}); !errors.Is(err, errSandboxEndpoint) {
+				t.Errorf("open under a sandboxed session: %v, want errSandboxEndpoint", err)
+			}
+			if _, err := d.runAgentPrompt(t.Context(), &protocol.RunAgentPrompt{Agent: "remote", Project: project, Prompt: "p", ParentSessionId: parent.ID()}); !errors.Is(err, errSandboxEndpoint) {
+				t.Errorf("one-shot from a sandboxed session: %v, want errSandboxEndpoint", err)
+			}
+			if err := asks.Check(plugin.AgentQuestion{Agent: "remote", Root: project, MinSandbox: agentspec.SandboxWorkspace}); !errors.Is(err, errSandboxEndpoint) {
+				t.Errorf("a plugin's ask in a sandboxed folder: %v, want errSandboxEndpoint", err)
+			}
+			if n := e.accepts.Load(); n != 0 {
+				t.Fatalf("the endpoint was dialed %d times for sandboxed launches", n)
+			}
+			if got := len(d.listSessions()); got != 1 {
+				t.Fatalf("refused launches left sessions: %d", got)
+			}
+			noHomesFor(t, "remote")
+			noHomesFor(t, "boxed")
+
+			// The connection itself refuses a sandbox it can't apply, rather
+			// than dialing past it as it once did.
+			launch, err := agentspec.Resolve("remote", "", nil, nil, d.agents())
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := &acpBridge{d: d, agentName: "remote", launch: launch, box: &sandbox.Spec{}, stderr: newACPStderrTail(acpMaxStderrTailSize, nil)}
+			if _, _, err := b.spawnAndInitialize(t.Context(), agentspec.ACPVersionAuto, false, false); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
+				t.Fatalf("spawnAndInitialize with a sandbox: %v, want ErrSandboxEndpoint", err)
+			}
+			if n := e.accepts.Load(); n != 0 {
+				t.Fatalf("the endpoint was dialed %d times with a sandbox", n)
+			}
+		})
+	}
+}
+
+// A sandboxed session reaches no other node: what it would have one start
+// or ask there runs outside its sandbox, which no request carries.
+func TestSandboxedSessionReachesNoOtherNode(t *testing.T) {
+	lead := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	d, project := newEndpointTestDaemon(t, map[string]agentspec.Agent{"lead": lead.agent()})
+	parent, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "lead", Project: project})
 	if err != nil {
 		t.Fatal(err)
 	}
-	peer := d.projectAgents.peer(parent.ID())
-	if _, err := d.spawnProjectAgent(t.Context(), peer, spawnAgentArgs{Agent: "boxed", Prompt: "p"}); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
-		t.Errorf("spawn: %v, want ErrSandboxEndpoint", err)
-	}
-
 	sandboxSession(d, parent.ID())
-	if _, err := d.spawnProjectAgent(t.Context(), peer, spawnAgentArgs{Agent: "remote", Prompt: "p"}); !errors.Is(err, errSandboxEndpoint) {
-		t.Errorf("spawn from a sandboxed session: %v, want errSandboxEndpoint", err)
+	h := &daemonMetaPromptHost{d: d, sessionID: parent.ID(), remoteNode: "elsewhere", defProject: project}
+	if _, err := h.Ask(t.Context(), metaprompt.AskRequest{Agent: "lead", Prompt: "p"}); !errors.Is(err, errSandboxRemote) {
+		t.Errorf("meta prompt ask on another node: %v, want errSandboxRemote", err)
 	}
-	if _, err := d.runAgentPrompt(t.Context(), &protocol.RunAgentPrompt{Agent: "remote", Project: project, Prompt: "p", ParentSessionId: parent.ID()}); !errors.Is(err, errSandboxEndpoint) {
-		t.Errorf("one-shot from a sandboxed session: %v, want errSandboxEndpoint", err)
+	if _, err := h.Spawn(t.Context(), metaprompt.SpawnRequest{Agent: "lead", Prompt: "p"}); !errors.Is(err, errSandboxRemote) {
+		t.Errorf("meta prompt spawn on another node: %v, want errSandboxRemote", err)
 	}
-	if n := e.hits.Load(); n != 0 {
-		t.Fatalf("the endpoint was dialed %d times for sandboxed launches", n)
+	if err := d.refuseRemoteFromSandbox(parent.ID()); !errors.Is(err, errSandboxRemote) {
+		t.Errorf("a remote one-shot or meta prompt for a sandboxed session: %v, want errSandboxRemote", err)
+	}
+}
+
+// A fork of a session in the sandbox runs in it too, which an endpoint-only
+// agent can't: it is refused before the agent forks the conversation.
+func TestForkOfASandboxedEndpointSessionIsRefusedFirst(t *testing.T) {
+	e := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	d, project := newEndpointTestDaemon(t, map[string]agentspec.Agent{"remote": e.agent()})
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "remote", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sandboxSession(d, s.ID()) // as one saved before such sandboxes were refused
+	_, err = d.rewindSession(t.Context(), &protocol.RewindSession{SessionId: s.ID(), ForkTip: true, ExpectedConversationId: s.Info().GetConversationId()})
+	if !errors.Is(err, errSandboxEndpoint) {
+		t.Fatalf("fork: %v, want errSandboxEndpoint", err)
+	}
+	if n := e.forks.Load(); n != 0 {
+		t.Fatalf("the agent was asked to fork %d times", n)
 	}
 	if got := len(d.listSessions()); got != 1 {
-		t.Fatalf("refused launches left sessions: %d", got)
+		t.Fatalf("the refused fork left sessions: %d", got)
 	}
+}
 
-	// The connection itself refuses a sandbox it can't apply, rather than
-	// dialing past it as it once did.
-	launch, err := agentspec.Resolve("remote", "", nil, nil, d.agents())
+// Mako starts no process of an endpoint-only agent, so makes it no home,
+// even one whose name has an isolated home otherwise.
+func TestEndpointACPAgentGetsNoHome(t *testing.T) {
+	e := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	d, project := newEndpointTestDaemon(t, map[string]agentspec.Agent{"claude": e.agent()})
+	d.updateConfig(func(c *config.Config) { c.IsolateHome = true })
+	d.agentFile.mu.Lock()
+	d.agentFile.read = false
+	d.agentFile.mu.Unlock()
+	if !d.isolateHome() || !agentspec.SupportsHomeIsolation("claude") {
+		t.Fatal("claude would get no isolated home anyway")
+	}
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: project, Prompt: "hi"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := &acpBridge{d: d, agentName: "remote", launch: launch, box: &sandbox.Spec{}, stderr: newACPStderrTail(acpMaxStderrTailSize, nil)}
-	if _, _, err := b.spawnAndInitialize(t.Context(), agentspec.ACPVersionAuto, false, false); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
-		t.Fatalf("spawnAndInitialize with a sandbox: %v, want ErrSandboxEndpoint", err)
+	waitForChatReply(t, d, s.ID(), "hi")
+	noHomesFor(t, "claude")
+}
+
+// A session of an endpoint-only agent saved running in a sandbox (as one
+// could be before they were refused) is not reconnected when the daemon
+// restarts: it is left as saved, undialed and with no home made for it, and
+// opening it says why.
+func TestRestoredEndpointSessionRefusesASandbox(t *testing.T) {
+	e := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	d, project := newEndpointTestDaemon(t, map[string]agentspec.Agent{"remote": e.agent()})
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "remote", Project: project})
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n := e.hits.Load(); n != 0 {
-		t.Fatalf("the endpoint was dialed %d times with a sandbox", n)
+	id := s.ID()
+	d.detachAllACPBridges()
+	d.sessions.detachAll()
+	sandboxSession(d, id)
+	d.sessionMu.Lock()
+	d.journalSessionsLocked()
+	d.sessionMu.Unlock()
+	if err := d.flushSessions(); err != nil {
+		t.Fatal(err)
+	}
+	dialed := e.accepts.Load()
+
+	next := restartACPTestDaemon(t, d)
+	run, err := next.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, _, deferred, err := next.reattachCores(t.Context(), run)
+	if err != nil || live[id] || !slices.ContainsFunc(deferred, func(m corewire.Metadata) bool { return m.SessionID == id }) {
+		t.Fatalf("reattach: %v, live=%v, deferred=%v", err, live, deferred)
+	}
+	defer next.sessions.closeAll()
+	if n := e.accepts.Load() - dialed; n != 0 {
+		t.Fatalf("restoring the sandboxed session dialed its endpoint %d times", n)
+	}
+	noHomesFor(t, "remote")
+	entry, ok := next.savedEntry(id)
+	if !ok || entry.Intent != "live" {
+		t.Fatalf("the session was not kept as saved: %+v", entry)
+	}
+	_, err = next.startSession(t.Context(), id, entry.Request)
+	if !errors.Is(err, errSandboxEndpoint) || !strings.Contains(err.Error(), "boot could not recover it") {
+		t.Fatalf("open the unrecovered session: %v, want why it was not recovered", err)
+	}
+	if n := e.accepts.Load() - dialed; n != 0 {
+		t.Fatalf("opening the sandboxed session dialed its endpoint %d times", n)
+	}
+}
+
+// A session reconnects, after a restart, to the endpoint it was connected
+// to, which the configuration may since have moved; the bridge speaks for
+// that endpoint, whose catalog it records, not for the configured one.
+func TestRestoredEndpointSessionKeepsItsEndpoint(t *testing.T) {
+	first := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	moved := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	d, project := newEndpointTestDaemon(t, map[string]agentspec.Agent{"remote": first.agent()})
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "remote", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := s.ID()
+	d.detachAllACPBridges()
+	d.sessions.detachAll()
+
+	next := restartACPTestDaemon(t, d)
+	repointAgent(next, "remote", moved.agent())
+	run, err := next.runDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	live, _, _, err := next.reattachCores(t.Context(), run)
+	if err != nil || !live[id] {
+		t.Fatalf("reattach: %v, live=%v", err, live)
+	}
+	restored := next.acpBridge(id)
+	defer next.closeAllACPBridges()
+	defer next.sessions.closeAll()
+	if got := restored.launch.ACP.Endpoint; got != first.endpoint {
+		t.Fatalf("the restored bridge speaks for %s, want the endpoint it reconnected to, %s", got, first.endpoint)
+	}
+	configured, err := agentspec.Resolve("remote", "", nil, nil, next.agents())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if acpCatalogCacheKey(restored.launch, next.isolateHome()) == acpCatalogCacheKey(configured, next.isolateHome()) {
+		t.Fatal("the restored session's catalog would pass for the moved endpoint's")
+	}
+	if n := moved.accepts.Load(); n != 0 {
+		t.Fatalf("the moved endpoint was dialed %d times", n)
+	}
+}
+
+// A session's sandbox is saved before anything of it runs: its agent, and
+// what it starts, find it sandboxed from the moment it can call back, as
+// it initializes. A start that fails takes the saved entry back.
+func TestASessionIsSavedSandboxedBeforeItsAgentRuns(t *testing.T) {
+	if err := sandbox.Supported(); err != nil {
+		t.Skip(err)
+	}
+	t.Setenv("MAKO_HOME", t.TempDir())
+	project := t.TempDir()
+	gated := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Command:  []string{os.Args[0]},
+		Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
+		ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
+	}
+	d, _ := newACPTestDaemon(t, map[string]agentspec.Agent{"gated": gated})
+	d.sessionMu.Lock()
+	d.saved["boxparent"] = savedSession{Info: &protocol.SessionInfo{Id: "boxparent"}, Sandbox: agentspec.SandboxWorkspace}
+	d.sessionMu.Unlock()
+
+	start := func(ctx context.Context, n int) (string, string, <-chan error) {
+		ready, release := filepath.Join(project, "ready"+string(rune('0'+n))), filepath.Join(project, "release"+string(rune('0'+n)))
+		req := &protocol.OpenSession{Agent: "gated", Project: project, Env: map[string]string{"MAKO_TEST_ACP_INIT_READY": ready, "MAKO_TEST_ACP_INIT_RELEASE": release}}
+		id := newSessionID()
+		done := make(chan error, 1)
+		go func() {
+			_, err := d.startSessionAs(ctx, id, req, "boxparent")
+			done <- err
+		}()
+		waitForWithin(t, 20*time.Second, "the agent to initialize", func() bool {
+			_, err := os.Stat(ready)
+			return err == nil
+		})
+		return id, release, done
+	}
+
+	id, release, done := start(t.Context(), 1)
+	if _, ok := d.sessions.get(id); !ok {
+		t.Fatal("the session is not registered as its agent initializes")
+	}
+	if !d.sandboxed(id) {
+		t.Fatal("the session is not saved sandboxed as its agent initializes")
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	id, _, done = start(ctx, 2)
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a cancelled start succeeded")
+	}
+	if entry, ok := d.savedEntry(id); ok {
+		t.Fatalf("a failed start left its saved entry: %+v", entry)
 	}
 }
