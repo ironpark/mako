@@ -224,22 +224,30 @@ func RenderAnimatedSVG(def Definition, opts Options) string {
 	// Root group: holds body motion (hop, roll, squash-and-stretch about base)
 	// plus SVGController node hook ("oba-root").
 	out.WriteString(`<g id="oba-root">`)
+	hasBaseTilt := state == StateWaiting || (still && state == StateWorking)
+	if state == StateWaiting {
+		fmt.Fprintf(&out, `<g transform="rotate(7 %s %s)">`, fmtNum(bx), fmtNum(by))
+	} else if still && state == StateWorking {
+		fmt.Fprintf(&out, `<g transform="rotate(3 %s %s)">`, fmtNum(bx), fmtNum(by))
+	}
 	if !still {
 		writeRootMotion(&out, bx, by, state, mood)
-	} else if state == StateWaiting {
-		fmt.Fprintf(&out, `<g transform="rotate(7 %s %s)">`, fmtNum(bx), fmtNum(by))
-	} else if state == StateWorking {
-		fmt.Fprintf(&out, `<g transform="rotate(3 %s %s)">`, fmtNum(bx), fmtNum(by))
 	}
 
 	// Implied 3D layered volume body (back-to-front extruded silhouette stack).
 	out.WriteString(`<g id="oba-body">`)
-	writeVolumeLayers(&out, p.normPath, bodyRGB, colorHex, depth, cx, cy, still)
+	writeVolumeLayers(&out, p.normPath, bodyRGB, colorHex, depth, cx, cy, state, still)
 	out.WriteString(`</g>`)
 
 	// Eyes group: outer "oba-eyes" has autonomous motion, inner "oba-gaze" is
 	// left clean for interactive pointer gaze overrides via SVGController.
-	out.WriteString(`<g id="oba-eyes">`)
+	if state == StateWaiting && mood != MoodHappy {
+		rx := max(p.gaze.Right, 0.35) * GazeX * p.eyeScale
+		dy := max(p.gaze.Down, 0.35) * GazeY * p.eyeScale
+		fmt.Fprintf(&out, `<g id="oba-eyes" transform="translate(%s %s)">`, fmtNum(rx*0.45), fmtNum(dy*0.15))
+	} else {
+		out.WriteString(`<g id="oba-eyes">`)
+	}
 	if !still {
 		writeEyeWander(&out, p, state, mood)
 	}
@@ -247,7 +255,7 @@ func RenderAnimatedSVG(def Definition, opts Options) string {
 	writeEyes(&out, p, eyeHex, state, mood, still)
 	out.WriteString(`</g></g>`)
 
-	if still && (state == StateWaiting || state == StateWorking) {
+	if hasBaseTilt {
 		out.WriteString(`</g>`)
 	}
 	out.WriteString(`</g>`)
@@ -263,7 +271,7 @@ func RenderAnimatedSVG(def Definition, opts Options) string {
 
 // writeVolumeLayers draws a back-to-front stack of slightly offset, shaded
 // silhouette layers that produce open-bot-avatar's signature 3/4 extruded look.
-func writeVolumeLayers(out *strings.Builder, pathD string, bodyRGB RGB, bodyHex string, depth, cx, cy float64, still bool) {
+func writeVolumeLayers(out *strings.Builder, pathD string, bodyRGB RGB, bodyHex string, depth, cx, cy float64, state State, still bool) {
 	if depth <= 0.1 {
 		fmt.Fprintf(out, `<path d="%s" fill="%s"/>`, pathD, bodyHex)
 		return
@@ -285,8 +293,8 @@ func writeVolumeLayers(out *strings.Builder, pathD string, bodyRGB RGB, bodyHex 
 		shadeAmt := 0.20 + 0.26*frac
 		c := ToHex(Shade(bodyRGB, shadeAmt))
 		fmt.Fprintf(out, `<g transform="translate(%s %s)">`, fmtNum(dx), fmtNum(dy))
-		if !still && i == layers {
-			// Gentle 3D yaw parallax on rear extrusion.
+		if !still && state == StateWorking && i == layers {
+			// Gentle 3D yaw parallax on rear extrusion while actively working.
 			swayX := 0.55 * frac
 			fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="%s 0;%s 0;%s 0" dur="6.1s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`,
 				fmtNum(-swayX), fmtNum(swayX), fmtNum(-swayX))
@@ -301,14 +309,16 @@ func writeVolumeLayers(out *strings.Builder, pathD string, bodyRGB RGB, bodyHex 
 }
 
 // writeRootMotion attaches state-specific SMIL transform animations to oba-root.
+// Only StateWorking loops indefinitely; resting, waiting, and celebratory
+// states run a finite intro and settle cleanly onto their resting pose.
 func writeRootMotion(out *strings.Builder, bx, by float64, state State, mood Mood) {
 	bxs, bys := fmtNum(bx), fmtNum(by)
 	switch {
 	case state == StateIdle && mood == MoodHappy:
-		// Hopping joyously every 0.92s with squash on landing and playful roll.
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 -4.2;0 0;0 0.6;0 0" keyTimes="0;0.42;0.82;0.91;1" dur="0.92s" repeatCount="indefinite" calcMode="spline" keySplines="0.33 0 0.35 1;0.65 0 0.75 1;0.4 0 0.6 1;0.4 0 0.6 1"/>`)
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="-4 %s %s;4 %s %s;-4 %s %s" dur="1.84s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`,
-			bxs, bys, bxs, bys, bxs, bys)
+		// Two joyous hops (1.84s) with a gentle roll that settles back to 0°.
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 -4.2;0 0;0 0.6;0 0" keyTimes="0;0.42;0.82;0.91;1" dur="0.92s" repeatCount="2" calcMode="spline" keySplines="0.33 0 0.35 1;0.65 0 0.75 1;0.4 0 0.6 1;0.4 0 0.6 1"/>`)
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="0 %s %s;-4 %s %s;4 %s %s;0 %s %s" dur="1.84s" repeatCount="1" calcMode="spline" keyTimes="0;0.33;0.67;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"/>`,
+			bxs, bys, bxs, bys, bxs, bys, bxs, bys)
 
 	case state == StateWorking:
 		// Focused forward lean (+3°) with brisk 0.7s rhythmic work bob.
@@ -317,22 +327,22 @@ func writeRootMotion(out *strings.Builder, bx, by float64, state State, mood Moo
 			bxs, bys, bxs, bys, bxs, bys)
 
 	case state == StateWaiting:
-		// Leaning sideways (+7°) with a slow 6.5s sigh.
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="6 %s %s;8.4 %s %s;6 %s %s" dur="6.5s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.33;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`,
+		// One slow 6.5s sigh relative to the static base +7° lean, settling at +7°.
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="-1 %s %s;1.4 %s %s;0 %s %s" dur="6.5s" repeatCount="1" calcMode="spline" keyTimes="0;0.33;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`,
 			bxs, bys, bxs, bys, bxs, bys)
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 -1.1;0 0.2;0 0" keyTimes="0;0.18;0.38;1" dur="6.5s" repeatCount="indefinite" calcMode="spline" keySplines="0.4 0 0.6 1;0.4 0 0.6 1;0.4 0 0.6 1"/>`)
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 -1.1;0 0.2;0 0" keyTimes="0;0.18;0.38;1" dur="6.5s" repeatCount="1" calcMode="spline" keySplines="0.4 0 0.6 1;0.4 0 0.6 1;0.4 0 0.6 1"/>`)
 
 	case state == StateDone:
-		// Celebratory lift & joyful sway cycle.
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 -3.6;0 -0.4;0 -2.6;0 0;0 0" keyTimes="0;0.22;0.42;0.56;0.70;1" dur="4.4s" repeatCount="indefinite" calcMode="spline" keySplines="0.33 0 0.4 1;0.4 0 0.6 1;0.33 0 0.4 1;0.4 0 0.6 1;0.4 0 0.6 1"/>`)
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="0 %s %s;-6 %s %s;6 %s %s;-3 %s %s;0 %s %s;0 %s %s" keyTimes="0;0.18;0.38;0.54;0.70;1" dur="4.4s" repeatCount="indefinite" calcMode="spline" keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"/>`,
+		// One celebratory lift & joyful sway cycle settling cleanly at rest.
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 -3.6;0 -0.4;0 -2.6;0 0;0 0" keyTimes="0;0.22;0.42;0.56;0.70;1" dur="4.4s" repeatCount="1" calcMode="spline" keySplines="0.33 0 0.4 1;0.4 0 0.6 1;0.33 0 0.4 1;0.4 0 0.6 1;0.4 0 0.6 1"/>`)
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="0 %s %s;-6 %s %s;6 %s %s;-3 %s %s;0 %s %s;0 %s %s" keyTimes="0;0.18;0.38;0.54;0.70;1" dur="4.4s" repeatCount="1" calcMode="spline" keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"/>`,
 			bxs, bys, bxs, bys, bxs, bys, bxs, bys, bxs, bys, bxs, bys)
 
 	default:
-		// Calm idle breathing & gentle sway.
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 -1.1;0 0" dur="3.4s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`)
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="-2.1 %s %s;2.1 %s %s;-2.1 %s %s" dur="5.3s" repeatCount="indefinite" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`,
-			bxs, bys, bxs, bys, bxs, bys)
+		// One calm idle breath & gentle sway starting and ending at 0.
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 -1.1;0 0" dur="3.4s" repeatCount="1" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`)
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="0 %s %s;-2.1 %s %s;2.1 %s %s;0 %s %s" dur="5.3s" repeatCount="1" calcMode="spline" keyTimes="0;0.33;0.67;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1;0.42 0 0.58 1"/>`,
+			bxs, bys, bxs, bys, bxs, bys, bxs, bys)
 	}
 }
 
@@ -356,14 +366,13 @@ func writeEyeWander(out *strings.Builder, p *prepared, state State, mood Mood) {
 			fmtNum(rx*0.45), fmtNum(dy*0.55),
 			fmtNum(-lx*0.65), fmtNum(dy*0.45))
 	case StateWaiting:
-		// Glancing off to the side.
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="%s %s;%s %s;%s %s" keyTimes="0;0.5;1" dur="6.5s" repeatCount="indefinite" calcMode="spline" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`,
-			fmtNum(rx*0.45), fmtNum(dy*0.15),
-			fmtNum(rx*0.72), fmtNum(dy*0.15),
-			fmtNum(rx*0.45), fmtNum(dy*0.15))
+		// Relative glance off to the side on top of oba-eyes's static base offset.
+		dx := rx*0.72 - rx*0.45
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;%s 0;0 0" keyTimes="0;0.5;1" dur="6.5s" repeatCount="1" calcMode="spline" keySplines="0.42 0 0.58 1;0.42 0 0.58 1"/>`,
+			fmtNum(dx))
 	default:
-		// Calm idle saccades with holds at center.
-		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 0;%s %s;%s %s;0 0;0 0;%s %s;%s %s;0 0" keyTimes="0;0.22;0.26;0.46;0.50;0.72;0.76;0.94;1" dur="7.6s" repeatCount="indefinite"/>`,
+		// One calm idle saccade cycle with holds at center.
+		fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" additive="sum" values="0 0;0 0;%s %s;%s %s;0 0;0 0;%s %s;%s %s;0 0" keyTimes="0;0.22;0.26;0.46;0.50;0.72;0.76;0.94;1" dur="7.6s" repeatCount="1"/>`,
 			fmtNum(rx*0.58), fmtNum(-uy*0.25),
 			fmtNum(rx*0.58), fmtNum(-uy*0.25),
 			fmtNum(-lx*0.52), fmtNum(dy*0.20),
@@ -413,10 +422,12 @@ func writeEyes(out *strings.Builder, p *prepared, eyeHex string, state State, mo
 			fmt.Fprintf(out, `<g transform="translate(%s %s)">`, fmtNum(ex), fmtNum(ey))
 			if !still {
 				dur := "4.2s"
+				repeat := "1"
 				if working {
 					dur = "3.1s"
+					repeat = "indefinite"
 				}
-				fmt.Fprintf(out, `<g><animateTransform attributeName="transform" type="scale" values="1 1;1 1;1 0.1;1 1;1 1" keyTimes="0;0.88;0.92;0.96;1" dur="%s" repeatCount="indefinite"/>`, dur)
+				fmt.Fprintf(out, `<g><animateTransform attributeName="transform" type="scale" values="1 1;1 1;1 0.1;1 1;1 1" keyTimes="0;0.88;0.92;0.96;1" dur="%s" repeatCount="%s"/>`, dur, repeat)
 			}
 			fmt.Fprintf(out, `<rect x="%s" y="%s" width="%s" height="%s" rx="%s" fill="%s"/>`,
 				fmtNum(-w/2), fmtNum(-eh/2), fmtNum(w), fmtNum(eh), fmtNum(r), eyeHex)
@@ -496,12 +507,20 @@ func writeRibbons(out *strings.Builder, b Bounds, bodyHex string, seed uint32, c
 			}
 			laneDelay := float64(lane) * 0.11
 			begin := fmt.Sprintf("%.2fs", parseSeconds(h.begin)+laneDelay)
-			fmt.Fprintf(out, `<path d="%s" fill="none" stroke="%s" stroke-width="%s" stroke-linecap="round" stroke-dasharray="%s %s" opacity="0.92">`,
-				d, col, fmtNum(sw), fmtNum(dash), fmtNum(gap))
-			fmt.Fprintf(out, `<animate attributeName="stroke-dashoffset" values="%s;%s" dur="%s" begin="%s" repeatCount="indefinite"/>`,
-				fmtNum(startOff), fmtNum(endOff), h.dur, begin)
-			fmt.Fprintf(out, `<animate attributeName="opacity" values="0;0.95;0.95;0" keyTimes="0;0.12;0.78;1" dur="%s" begin="%s" repeatCount="indefinite"/>`,
-				h.dur, begin)
+			baseOpacity := "0.92"
+			repeat := "indefinite"
+			if cage {
+				// Celebration ribbons run two finite loops and settle invisible
+				// (opacity="0") when SMIL removes the animations.
+				baseOpacity = "0"
+				repeat = "2"
+			}
+			fmt.Fprintf(out, `<path d="%s" fill="none" stroke="%s" stroke-width="%s" stroke-linecap="round" stroke-dasharray="%s %s" opacity="%s">`,
+				d, col, fmtNum(sw), fmtNum(dash), fmtNum(gap), baseOpacity)
+			fmt.Fprintf(out, `<animate attributeName="stroke-dashoffset" values="%s;%s" dur="%s" begin="%s" repeatCount="%s"/>`,
+				fmtNum(startOff), fmtNum(endOff), h.dur, begin, repeat)
+			fmt.Fprintf(out, `<animate attributeName="opacity" values="0;0.95;0.95;0" keyTimes="0;0.12;0.78;1" dur="%s" begin="%s" repeatCount="%s"/>`,
+				h.dur, begin, repeat)
 			out.WriteString(`</path>`)
 		}
 		out.WriteString(`</g>`)
@@ -555,12 +574,12 @@ func writeStateMark(out *strings.Builder, b Bounds, colorHex string, state State
 
 		fmt.Fprintf(out, `<g transform="translate(%s %s)">`, fmtNum(cx), fmtNum(cy))
 		if !still {
-			fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="0;-10;10;-6;4;0;0" keyTimes="0;0.06;0.12;0.18;0.24;0.30;1" dur="2.6s" repeatCount="indefinite"/>`)
+			fmt.Fprintf(out, `<animateTransform attributeName="transform" type="rotate" additive="sum" values="0;-10;10;-6;4;0;0" keyTimes="0;0.06;0.12;0.18;0.24;0.30;1" dur="2.6s" repeatCount="4"/>`)
 		}
 		// Bar
 		fmt.Fprintf(out, `<g>`)
 		if !still {
-			fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" values="0 0;0 %s;0 0;0 0" keyTimes="0;0.15;0.30;1" dur="2.6s" repeatCount="indefinite" calcMode="spline" keySplines="0.33 0 0.4 1;0.4 0 0.6 1;0 0 1 1"/>`,
+			fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" values="0 0;0 %s;0 0;0 0" keyTimes="0;0.15;0.30;1" dur="2.6s" repeatCount="4" calcMode="spline" keySplines="0.33 0 0.4 1;0.4 0 0.6 1;0 0 1 1"/>`,
 				fmtNum(jump))
 		}
 		fmt.Fprintf(out, `<rect x="%s" y="%s" width="%s" height="%s" rx="%s" fill="%s"/>`,
@@ -571,7 +590,7 @@ func writeStateMark(out *strings.Builder, b Bounds, colorHex string, state State
 		// Dot (lags the bar slightly on jump)
 		fmt.Fprintf(out, `<g>`)
 		if !still {
-			fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" values="0 0;0 %s;0 0;0 0" keyTimes="0;0.16;0.30;1" dur="2.6s" repeatCount="indefinite" calcMode="spline" keySplines="0.33 0 0.4 1;0.4 0 0.6 1;0 0 1 1"/>`,
+			fmt.Fprintf(out, `<animateTransform attributeName="transform" type="translate" values="0 0;0 %s;0 0;0 0" keyTimes="0;0.16;0.30;1" dur="2.6s" repeatCount="4" calcMode="spline" keySplines="0.33 0 0.4 1;0.4 0 0.6 1;0 0 1 1"/>`,
 				fmtNum(jump*0.45))
 		}
 		fmt.Fprintf(out, `<circle cx="2.2" cy="%s" r="%s" fill="%s"/>`, fmtNum(dotY+1.6), fmtNum(dotR), shadowHex)

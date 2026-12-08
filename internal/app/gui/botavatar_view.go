@@ -141,18 +141,44 @@ func newLiveBotAvatar(def botavatar.Definition, opts botavatar.Options, size flo
 	if err != nil {
 		return widget.Box().Size(size, size)
 	}
-	ctrl := &widget.SVGController{}
-	svgW := widget.SVG(doc).Size(size, size).MaxFPS(fps).Key(key).Controller(ctrl).Alt(def.Name)
-	if !followPointer {
-		return svgW
+	// Active agent states (Working/Thinking) are progress indicators that keep
+	// animating while the user watches a focused window past IdleMotion.After.
+	// All other states are decorative and settle finitely.
+	decorative := opts.State != botavatar.StateWorking && opts.State != botavatar.StateThinking
+	svgW := widget.SVG(doc).
+		Size(size, size).
+		MaxFPS(fps).
+		Key(key).
+		Decorative(decorative).
+		Alt(def.Name)
+	var child ggui.Widget = svgW
+	if followPointer {
+		ctrl := &widget.SVGController{}
+		svgW = svgW.Controller(ctrl)
+		child = &liveBotAvatar{
+			svg:           svgW,
+			ctrl:          ctrl,
+			def:           def,
+			size:          size,
+			followPointer: true,
+		}
 	}
-	return &liveBotAvatar{
-		svg:           svgW,
-		ctrl:          ctrl,
-		def:           def,
-		size:          size,
-		followPointer: true,
+	// Pause all avatar motion (including Working/Thinking) while the OS window
+	// is unfocused so background windows reach 0 FPS, and resume seamlessly on
+	// refocus without losing the playhead or overriding system ReducedMotion.
+	if h, ok := ggui.LookupHost(); ok {
+		if w, ok := h.(*ggui.Window); ok && w != nil {
+			return ggui.Reactive(func() ggui.Widget {
+				focused := w.Focused().Get()
+				svgW.Decorative(decorative || !focused)
+				if !focused {
+					return ggui.Provide(ggui.DecorativePausedKey, true, child)
+				}
+				return child
+			})
+		}
 	}
+	return child
 }
 
 func (a *liveBotAvatar) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
@@ -161,7 +187,7 @@ func (a *liveBotAvatar) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 }
 
 func (a *liveBotAvatar) Paint(dst *ggui.Canvas, r ggui.Rect) {
-	if a.followPointer && !a.reduced && dst != nil {
+	if a.followPointer && !a.reduced && ggui.WindowFocused() && dst != nil {
 		tx, ty := 0.0, 0.0
 		if ptr, ok := dst.Pointer(); ok && r.Size.W > 0 && r.Size.H > 0 {
 			// Radial soft saturation matching open-bot-avatar's pointerGaze.
@@ -228,7 +254,7 @@ func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.
 			fill = color.NRGBA{R: r, G: g, B: b, A: 0x22}
 			border = color.NRGBA{R: r, G: g, B: b, A: 0x40}
 		}
-		bot := newLiveBotAvatar(def, opts, svgSize, 20, false, fmt.Sprintf("sess-avatar:%s:%s:%s:%.0f", id, def.ID, st, frame))
+		bot := newLiveBotAvatar(def, opts, svgSize, 15, false, fmt.Sprintf("sess-avatar:%s:%s:%s:%.0f", id, def.ID, st, frame))
 		return widget.Box(widget.Center(bot)).Size(frame, frame).Radius(radius).Fill(fill).Border(1, border)
 	})
 }

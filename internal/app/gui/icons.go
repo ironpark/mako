@@ -100,17 +100,17 @@ type busyGlyph struct {
 }
 
 // idleRate is how often the sidebar's slow motions, a hop and a breath,
-// are drawn: 20 times a second, which they need no more than. Each frame
-// paints the whole window, so at the display's 120 a single breathing
-// dot kept the app on 1.5 cores.
-const idleRate = time.Second / 20
+// are drawn: 15 times a second (a harmonic divisor of the 30 fps avatar grid).
+const idleRate = time.Second / 15
 
-// idleTick is the frame's time, for a slow motion to be drawn at, and asks
-// for the frame idleRate after it, which keeps the motion going.
-func idleTick() time.Time {
-	now := ggui.FrameTime()
-	ggui.WakeAt(now.Add(idleRate))
-	return now
+// idleTick returns the frame's time and paces the next frame on ggui's shared
+// pacing grid while the window holds OS focus. When unfocused it reports false
+// without scheduling a wake so background windows reach 0 FPS.
+func idleTick() (time.Time, bool) {
+	if !ggui.WindowFocused() {
+		return time.Time{}, false
+	}
+	return ggui.Paced(idleRate), true
 }
 
 // hopPeriod is one hop up and back; hopHeight how far it lifts.
@@ -126,8 +126,10 @@ func (g *busyGlyph) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (g *busyGlyph) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if !g.reduced && g.busy() {
-		phase := float64(idleTick().UnixNano()%int64(hopPeriod)) / float64(hopPeriod)
-		r.Origin.Y -= math.Abs(math.Sin(phase*math.Pi)) * hopHeight
+		if now, ok := idleTick(); ok {
+			phase := float64(now.UnixNano()%int64(hopPeriod)) / float64(hopPeriod)
+			r.Origin.Y -= math.Abs(math.Sin(phase*math.Pi)) * hopHeight
+		}
 	}
 	dst.Paint(g.icon, r)
 }
@@ -145,9 +147,9 @@ const (
 
 // activityDot is a session's status in the sidebar: grey at rest; a soft
 // green that breathes, its halo swelling and fading, while its program is
-// at work; amber, breathing, while its agent waits on the user; and blue
-// once it finished a turn not yet looked at. With motion reduced it does
-// not breathe.
+// at work (and the window is focused); a static amber halo while its agent
+// waits on the user; a static red halo on error; and blue once it finished a
+// turn not yet looked at. With motion reduced it does not breathe.
 type activityDot struct {
 	state   func() dotState
 	reduced bool
@@ -167,8 +169,9 @@ func (d *activityDot) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
 
 func (d *activityDot) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	center := ggui.Pt(r.Origin.X+r.Size.W/2, r.Origin.Y+r.Size.H/2)
+	st := d.state()
 	var c uitheme.Color
-	switch d.state() {
+	switch st {
 	case dotError:
 		c = skin.DotDown
 	case dotWorking:
@@ -184,10 +187,15 @@ func (d *activityDot) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		}
 		return
 	}
-	glow := 1.0
-	if !d.reduced {
-		phase := float64(idleTick().UnixNano()%int64(glowPeriod)) / float64(glowPeriod)
-		glow = (1 - math.Cos(phase*2*math.Pi)) / 2
+	glow := 0.5
+	if st == dotWorking {
+		glow = 1.0
+		if !d.reduced {
+			if now, ok := idleTick(); ok {
+				phase := float64(now.UnixNano()%int64(glowPeriod)) / float64(glowPeriod)
+				glow = (1 - math.Cos(phase*2*math.Pi)) / 2
+			}
+		}
 	}
 	dst.FillCircle(center, dotSize/2+1.5+2*glow, dotColor(c, 0.12+0.18*glow))
 	dst.FillCircle(center, dotSize/2, dotColor(c, 0.7+0.3*glow))
