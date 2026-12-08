@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/platform"
@@ -50,6 +51,7 @@ func Run(cfg *config.Config, addr string) error {
 	m := newModel(cfg, addr)
 	defer m.shutdown()
 
+	idleMotion := ggui.IdleMotion{Unfocused: true, After: 10 * time.Second}
 	app := ggui.New(ggui.Config{
 		Title:     "mako",
 		Width:     1280,
@@ -60,7 +62,9 @@ func Run(cfg *config.Config, addr string) error {
 		// On macOS the headers stand for the title bar; see titlebar.go.
 		TitlebarHidden: titlebarHidden,
 		TrafficLights:  trafficLights(),
+		IdleMotion:     idleMotion,
 	}, func() ggui.Widget { return build(m) })
+	app.SetIdleMotion(idleMotion)
 	m.app = app
 	if err := app.SingleInstance(instanceID(addr), func(platform.Launch) {
 		// ggui forwards deep-link URLs and file paths from Launch.Args to

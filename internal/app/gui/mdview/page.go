@@ -38,20 +38,20 @@ const mdBodySize = 14
 
 // mdRenderer turns one file's syntax tree into widgets.
 type mdRenderer struct {
-	host  Host
-	src   []byte
-	depth int // how deep the list being rendered is nested
-	folds int // the details rendered so far
+	host     Host
+	src      []byte
+	depth    int // how deep the list being rendered is nested
+	folds    int // the details rendered so far
+	onText   func(text string, selectable bool, visible func() bool)
+	visStack []func() bool // enclosing visibility predicates (e.g. open <details> folds)
+	onVisDep func(dep func() bool)
 }
 
 // Page is a Markdown file rendered, scrolling. Its text selects as one
 // page: a drag runs from one block into the next, and a click anywhere in
 // the view, a block or the space around them, drops the whole selection.
 func Page(h Host, src string) ggui.Widget {
-	blocks := render(h, src)
-	page := widget.Box(widget.Column(blocks...).Gap(14).Stretch()).MaxWidth(880)
-	scroll := widget.Scroll(widget.Align(widget.Padding(page, 28, 36, 48, 36)).Top()).Bar(skin.Surface3)
-	return widget.Box(widget.SelectionArea(scroll)).Fill(skin.Surface0)
+	return PageWithFind(h, src, nil)
 }
 
 // Column is Markdown's blocks alone, to set in a column of their own: a
@@ -79,7 +79,9 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 	switch n := n.(type) {
 	case *ast.Heading:
 		sizes := [...]float64{0, 26, 21, 17.5, 15.5, 14, 13.5}
-		t := r.paragraph(n, sizes[min(n.Level, 6)]).Weight(ggui.WeightSemibold).LineHeight(1.3)
+		rt, hasLink := r.paragraph(n, sizes[min(n.Level, 6)])
+		rt.Weight(ggui.WeightSemibold).LineHeight(1.3)
+		t := r.wrapLinks(rt, hasLink)
 		if n.Level <= 2 {
 			return widget.Column(widget.Padding(t, 6, 0, 0, 0), hline()).Gap(8).Stretch()
 		}
@@ -88,7 +90,8 @@ func (r *mdRenderer) block(n ast.Node) ggui.Widget {
 		if pics, ok := r.picturesOnly(n); ok {
 			return r.pictures(pics, false)
 		}
-		return r.paragraph(n, mdBodySize)
+		rt, hasLink := r.paragraph(n, mdBodySize)
+		return r.wrapLinks(rt, hasLink)
 	case *ast.ThematicBreak:
 		return hline()
 	case *ast.FencedCodeBlock:
@@ -171,12 +174,17 @@ func imgPicture(tag, link string) mdPicture {
 // pictures shows images in a row that wraps, each opening its link when
 // it has one; centred as a tag that says so has them.
 func (r *mdRenderer) pictures(pics []mdPicture, center bool) ggui.Widget {
+	mh, _ := r.host.(LinkMenuHost)
 	items := make([]ggui.Widget, len(pics))
 	for i, p := range pics {
 		items[i] = r.image(p)
 		if p.link != "" {
 			dest := p.link
-			items[i] = ui.Tooltip(widget.Tap(items[i], func() { r.open(dest) }).Cursor(ggui.CursorShapePointer), dest)
+			var w ggui.Widget = ui.Tooltip(widget.Tap(items[i], func() { r.open(dest) }).Cursor(ggui.CursorShapePointer), dest)
+			if mh != nil {
+				w = ui.ContextMenuFunc(w, func() []ggui.Widget { return mh.LinkMenu(dest) })
+			}
+			items[i] = w
 		}
 	}
 	var w ggui.Widget = items[0]
@@ -190,11 +198,79 @@ func (r *mdRenderer) pictures(pics []mdPicture, center bool) ggui.Widget {
 }
 
 // paragraph is n's inline content as one paragraph of text at size, which
-// the reader can select and copy.
-func (r *mdRenderer) paragraph(n ast.Node, size float64) *widget.RichTextWidget {
+// the reader can select and copy, plus whether it contains at least one link.
+func (r *mdRenderer) paragraph(n ast.Node, size float64) (*widget.RichTextWidget, bool) {
 	var spans []widget.TextSpan
-	r.inline(n, mdStyle{r: r, size: size}, &spans)
-	return widget.RichText(spans...).Size(size).LineHeight(1.55).Selectable()
+	hasLink := false
+	r.inline(n, mdStyle{r: r, size: size, hasLink: &hasLink}, &spans)
+	r.noteSpans(spans)
+	return widget.RichText(spans...).Size(size).LineHeight(1.55).Selectable(), hasLink
+}
+
+// wrapLinks wraps a link-bearing RichTextWidget with a link context menu when
+// the host supports LinkMenuHost.
+func (r *mdRenderer) wrapLinks(rt *widget.RichTextWidget, hasLink bool) ggui.Widget {
+	if !hasLink {
+		return rt
+	}
+	if mh, ok := r.host.(LinkMenuHost); ok {
+		return WithLinkMenu(rt, mh)
+	}
+	return rt
+}
+
+// currentVisible returns the composed visibility predicate for all enclosing
+// visibility scopes, or nil when unconditionally visible.
+func (r *mdRenderer) currentVisible() func() bool {
+	if len(r.visStack) == 0 {
+		return nil
+	}
+	if len(r.visStack) == 1 {
+		return r.visStack[0]
+	}
+	preds := append([]func() bool(nil), r.visStack...)
+	return func() bool {
+		for _, p := range preds {
+			if !p() {
+				return false
+			}
+		}
+		return true
+	}
+}
+
+// withVisible runs fn with pred composed onto the active visibility stack.
+func (r *mdRenderer) withVisible(pred func() bool, fn func()) {
+	r.visStack = append(r.visStack, pred)
+	defer func() { r.visStack = r.visStack[:len(r.visStack)-1] }()
+	fn()
+}
+
+// noteVisDep registers a reactive visibility probe so Finder can refresh when
+// a fold or diagram view changes what text is visible.
+func (r *mdRenderer) noteVisDep(dep func() bool) {
+	if r.onVisDep != nil && dep != nil {
+		r.onVisDep(dep)
+	}
+}
+
+func (r *mdRenderer) noteText(s string, selectable bool) {
+	if r.onText != nil && s != "" {
+		r.onText(s, selectable, r.currentVisible())
+	}
+}
+
+func (r *mdRenderer) noteSpans(spans []widget.TextSpan) {
+	if r.onText == nil || len(spans) == 0 {
+		return
+	}
+	var b strings.Builder
+	for _, sp := range spans {
+		b.WriteString(sp.Text())
+	}
+	if b.Len() > 0 {
+		r.onText(b.String(), true, r.currentVisible())
+	}
 }
 
 // alerts are the kinds of GitHub's alert quotes, "> [!NOTE]", and their
@@ -224,9 +300,11 @@ func (r *mdRenderer) quote(n *ast.Blockquote) ggui.Widget {
 					widget.Text(i18n.T(a.Title)).Size(mdBodySize).Weight(ggui.WeightSemibold).Color(a.Color)).Gap(8))
 				// The rest of the paragraph, after the line naming it.
 				var spans []widget.TextSpan
-				r.inlineAfter(p, first.Stop, &spans)
+				hasLink := r.inlineAfter(p, first.Stop, &spans)
 				if len(spans) > 0 {
-					body = append(body, widget.RichText(spans...).Size(mdBodySize).LineHeight(1.55).Selectable())
+					r.noteSpans(spans)
+					rt := widget.RichText(spans...).Size(mdBodySize).LineHeight(1.55).Selectable()
+					body = append(body, r.wrapLinks(rt, hasLink))
 				}
 				for c := p.NextSibling(); c != nil; c = c.NextSibling() {
 					if w := r.block(c); w != nil {
@@ -263,13 +341,16 @@ func (q *quoteBar) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 // inlineAfter is inline for the children of n that start at or after
-// the source offset from.
-func (r *mdRenderer) inlineAfter(n ast.Node, from int, out *[]widget.TextSpan) {
+// the source offset from, reporting whether any emitted span is a link.
+func (r *mdRenderer) inlineAfter(n ast.Node, from int, out *[]widget.TextSpan) bool {
+	hasLink := false
+	st := mdStyle{r: r, size: mdBodySize, hasLink: &hasLink}
 	for c := n.FirstChild(); c != nil; c = c.NextSibling() {
 		if t, ok := c.(*ast.Text); !ok || t.Segment.Start >= from {
-			r.inlineNode(c, mdStyle{r: r, size: mdBodySize}, out)
+			r.inlineNode(c, st, out)
 		}
 	}
+	return hasLink
 }
 
 // html is a block of HTML as GitHub shows what it allows: its images,
@@ -299,7 +380,9 @@ func (r *mdRenderer) html(s string) ggui.Widget {
 	}
 	text := strings.Join(strings.Fields(htmlTag.ReplaceAllString(s, " ")), " ")
 	if text != "" {
-		var t ggui.Widget = widget.Text(html.UnescapeString(text)).Size(mdBodySize).LineHeight(1.55).Selectable()
+		unescaped := html.UnescapeString(text)
+		r.noteText(unescaped, true)
+		var t ggui.Widget = widget.Text(unescaped).Size(mdBodySize).LineHeight(1.55).Selectable()
 		if center {
 			t = widget.Align(t).At(0.5, 0)
 		}
@@ -360,6 +443,7 @@ type mdStyle struct {
 	size                 float64
 	link                 string // where a click goes, or ""
 	r                    *mdRenderer
+	hasLink              *bool
 }
 
 // mdCodeScale is inline code's size, of its paragraph's: monospace runs
@@ -388,6 +472,9 @@ func (st mdStyle) span(s string) widget.TextSpan {
 		sp = sp.Strike()
 	}
 	if st.link != "" {
+		if st.hasLink != nil {
+			*st.hasLink = true
+		}
 		dest, r := st.link, st.r
 		sp = sp.Color(skin.AccentBright).Underline().OnTap(func() { r.open(dest) }).Name(dest)
 	}
@@ -575,18 +662,30 @@ func (r *mdRenderer) code(n ast.Node, lang string) ggui.Widget {
 		lang = ""
 	}
 	src := r.segmentsText(n.Lines())
-	block := func() ggui.Widget {
+	trimmed := strings.TrimSuffix(src, "\n")
+	buildBlock := func() (ggui.Widget, bool) {
 		text := r.host.Code(src, lang)
-		return widget.Box(widget.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Bar(skin.Surface3).Gutter()).
+		_, selectable := text.(*widget.RichTextWidget)
+		w := widget.Box(widget.Scroll(widget.Padding(text, 12, 14, 2, 14)).Horizontal().Bar(skin.Surface3).Gutter()).
 			Fill(skin.Surface1).Border(1, skin.Border).Radius(8)
+		return w, selectable
 	}
-	if lang == "" {
-		return block()
+	if lang != "" {
+		if img := r.host.Diagram(src, lang); img != nil {
+			block := func() ggui.Widget {
+				w, _ := buildBlock()
+				return w
+			}
+			selectable := false
+			if r.onText != nil {
+				_, selectable = r.host.Code(src, lang).(*widget.RichTextWidget)
+			}
+			return r.diagram(img, block, trimmed, selectable, lang)
+		}
 	}
-	if img := r.host.Diagram(src, lang); img != nil {
-		return r.diagram(img, block, lang)
-	}
-	return block()
+	w, selectable := buildBlock()
+	r.noteText(trimmed, selectable)
+	return w
 }
 
 // listMarks are a list's bullets, by how deep it is nested.
@@ -634,10 +733,11 @@ func (r *mdRenderer) table(t *east.Table) ggui.Widget {
 		_, head := row.(*east.TableHeader)
 		var cells []ggui.Widget
 		for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
-			p := r.paragraph(cell, 13.5)
+			rt, hasLink := r.paragraph(cell, 13.5)
 			if head {
-				p.Weight(ggui.WeightSemibold)
+				rt.Weight(ggui.WeightSemibold)
 			}
+			p := r.wrapLinks(rt, hasLink)
 			aligned := widget.Align(p).At(0, 0)
 			switch cell.(*east.TableCell).Alignment {
 			case east.AlignRight:

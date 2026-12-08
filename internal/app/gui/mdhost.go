@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -28,9 +29,26 @@ type pageHost struct {
 	doc docInfo // its node and path; Path is "" for none
 }
 
+// isHTTPURL reports whether dest uses the http:// or https:// scheme (case-insensitive).
+func isHTTPURL(dest string) bool {
+	return (len(dest) >= len("https://") && strings.EqualFold(dest[:len("https://")], "https://")) ||
+		(len(dest) >= len("http://") && strings.EqualFold(dest[:len("http://")], "http://"))
+}
+
+// isMailtoURL reports whether dest uses the mailto: scheme (case-insensitive).
+func isMailtoURL(dest string) bool {
+	return len(dest) >= len("mailto:") && strings.EqualFold(dest[:len("mailto:")], "mailto:")
+}
+
 // isFileURL reports whether dest uses the file:// scheme (case-insensitive).
 func isFileURL(dest string) bool {
 	return len(dest) >= len("file://") && strings.EqualFold(dest[:len("file://")], "file://")
+}
+
+// hasOtherScheme reports whether dest carries a non-file URL scheme
+// (any "://" scheme other than file://, or mailto:).
+func hasOtherScheme(dest string) bool {
+	return !isFileURL(dest) && (strings.Contains(dest, "://") || isMailtoURL(dest))
 }
 
 // targetGOOS returns the operating system flavor used to interpret file://
@@ -45,6 +63,42 @@ func (h pageHost) targetGOOS() string {
 	return "unix"
 }
 
+// resolveNodePath resolves an already-parsed filesystem path (expanding ~ on
+// the local machine, keeping absolute paths, and resolving relative paths
+// beside h.doc.Path) while preserving any trailing directory separator.
+func (h pageHost) resolveNodePath(p string) (string, bool) {
+	if p == "" {
+		return "", false
+	}
+	trailingSep := strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`)
+	if p == "~" || strings.HasPrefix(p, "~/") {
+		if h.m != nil && h.m.onThisMachine(h.doc.Node) {
+			if home, err := os.UserHomeDir(); err == nil && home != "" {
+				if p == "~" {
+					p = home
+				} else {
+					p = filepath.Join(home, p[2:])
+				}
+			}
+		}
+		if trailingSep && !strings.HasSuffix(p, "/") && !strings.HasSuffix(p, `\`) {
+			p += pathSep(p)
+		}
+		return p, true
+	}
+	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\\`) || filepath.IsAbs(p) || winDrive(p) {
+		return p, true
+	}
+	if h.doc.Path == "" {
+		return "", false
+	}
+	resolved := h.beside(p)
+	if trailingSep && !strings.HasSuffix(resolved, "/") && !strings.HasSuffix(resolved, `\`) {
+		resolved += pathSep(resolved)
+	}
+	return resolved, true
+}
+
 // resolveFileLink resolves a file:// URL or local/relative path link into a
 // concrete path on h.doc.Node and an optional 1-based line number. When h has
 // no document or session context (both h.doc.Path and h.id are empty), file
@@ -54,13 +108,12 @@ func (h pageHost) resolveFileLink(dest string) (string, int, bool) {
 	if dest == "" || strings.HasPrefix(dest, "#") || (h.doc.Path == "" && h.id == "") {
 		return "", 0, false
 	}
-	fileURL := isFileURL(dest)
-	if !fileURL && (strings.Contains(dest, "://") || strings.HasPrefix(dest, "mailto:")) {
+	if hasOtherScheme(dest) {
 		return "", 0, false
 	}
 	var p string
 	var line int
-	if fileURL {
+	if isFileURL(dest) {
 		p, line = termview.LinkPathForOS(dest, h.targetGOOS())
 	} else {
 		raw := dest
@@ -80,28 +133,21 @@ func (h pageHost) resolveFileLink(dest string) (string, int, bool) {
 			p = raw
 		}
 	}
-	if p == "" {
+	resolved, ok := h.resolveNodePath(p)
+	if !ok {
 		return "", 0, false
 	}
-	if p == "~" || strings.HasPrefix(p, "~/") {
-		if h.m != nil && h.m.onThisMachine(h.doc.Node) {
-			if home, err := os.UserHomeDir(); err == nil && home != "" {
-				if p == "~" {
-					p = home
-				} else {
-					p = filepath.Join(home, p[2:])
-				}
-			}
-		}
-		return p, line, true
+	return resolved, line, true
+}
+
+// resolveLiteralPath resolves a raw filesystem path on h.doc.Node without
+// Markdown/URL parsing: '#', '?', percent-escapes, and ':line' suffixes are
+// preserved verbatim.
+func (h pageHost) resolveLiteralPath(rawPath string) (string, bool) {
+	if rawPath == "" || (h.doc.Path == "" && h.id == "") {
+		return "", false
 	}
-	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, `\\`) || filepath.IsAbs(p) || winDrive(p) {
-		return p, line, true
-	}
-	if h.doc.Path == "" {
-		return "", 0, false
-	}
-	return h.beside(p), line, true
+	return h.resolveNodePath(rawPath)
 }
 
 func trimTrailingDirSep(p string) string {
@@ -112,6 +158,13 @@ func trimTrailingDirSep(p string) string {
 		p = p[:len(p)-1]
 	}
 	return p
+}
+
+func destHasTrailingDirSep(dest string) bool {
+	if i := strings.IndexAny(dest, "?#"); i >= 0 {
+		dest = dest[:i]
+	}
+	return strings.HasSuffix(dest, "/") || strings.HasSuffix(dest, `\`)
 }
 
 // openRemoteTarget resolves a link target on a remote node before opening it:
@@ -157,20 +210,7 @@ func (h pageHost) openRemoteTarget(p string, line int) {
 	})
 }
 
-// Open follows a link: web addresses in the browser, file links (including
-// file:// URLs and relative paths) in a Mako tab at the referenced line.
-func (h pageHost) Open(dest string) {
-	if dest == "" || strings.HasPrefix(dest, "#") {
-		return
-	}
-	if !isFileURL(dest) && (strings.Contains(dest, "://") || strings.HasPrefix(dest, "mailto:")) {
-		h.m.openWeb(h.doc.Node, dest) // a server a file on another node names, as a README's
-		return
-	}
-	p, line, ok := h.resolveFileLink(dest)
-	if !ok {
-		return
-	}
+func (h pageHost) openResolvedPath(p string, line int) {
 	if !h.m.onThisMachine(h.doc.Node) {
 		h.openRemoteTarget(p, line)
 		return
@@ -186,20 +226,7 @@ func (h pageHost) Open(dest string) {
 	h.m.openItem(fileItem{Key: dirKey(h.doc.Node, p), Node: h.doc.Node, Path: p, Name: baseName(p)}, line)
 }
 
-// OpenExternal opens a link with the OS default handler (invoked on Cmd+click
-// on macOS / Ctrl+click elsewhere), preserving OS open for file links.
-func (h pageHost) OpenExternal(dest string) {
-	if dest == "" || strings.HasPrefix(dest, "#") {
-		return
-	}
-	if !isFileURL(dest) && (strings.Contains(dest, "://") || strings.HasPrefix(dest, "mailto:")) {
-		h.m.openWeb(h.doc.Node, dest)
-		return
-	}
-	p, line, ok := h.resolveFileLink(dest)
-	if !ok {
-		return
-	}
+func (h pageHost) openResolvedPathExternal(p string, line int) {
 	if h.m.onThisMachine(h.doc.Node) {
 		h.m.openExternal(p)
 		return
@@ -207,6 +234,167 @@ func (h pageHost) OpenExternal(dest string) {
 	// Remote files cannot be opened by the local OS handler; resolve on the
 	// owning node and open in a tab or remote file browser instead.
 	h.openRemoteTarget(p, line)
+}
+
+// openLiteralPath opens a literal filesystem path (without Markdown link or URL
+// parsing) in a Mako tab or external directory view.
+func (h pageHost) openLiteralPath(rawPath string, line int) {
+	if h.m == nil {
+		return
+	}
+	p, ok := h.resolveLiteralPath(rawPath)
+	if !ok {
+		return
+	}
+	h.openResolvedPath(p, line)
+}
+
+// openLiteralPathExternal opens a literal filesystem path with the OS default
+// handler (or via remote resolution when on another node).
+func (h pageHost) openLiteralPathExternal(rawPath string, line int) {
+	if h.m == nil {
+		return
+	}
+	p, ok := h.resolveLiteralPath(rawPath)
+	if !ok {
+		return
+	}
+	h.openResolvedPathExternal(p, line)
+}
+
+// Open follows a link: http(s) and mailto addresses in the browser/mail app,
+// file links (including file:// URLs and relative paths) in a Mako tab at the
+// referenced line. Unknown URL schemes are refused so Markdown cannot invoke
+// arbitrary OS protocol handlers.
+func (h pageHost) Open(dest string) {
+	if dest == "" || strings.HasPrefix(dest, "#") || h.m == nil {
+		return
+	}
+	if hasOtherScheme(dest) {
+		if isHTTPURL(dest) || isMailtoURL(dest) {
+			h.m.openWeb(h.doc.Node, dest) // a server a file on another node names, as a README's
+		}
+		return
+	}
+	p, line, ok := h.resolveFileLink(dest)
+	if !ok {
+		return
+	}
+	h.openResolvedPath(p, line)
+}
+
+// OpenExternal opens a link with the OS default handler (invoked on Cmd+click
+// on macOS / Ctrl+click elsewhere), preserving OS open for file links while
+// refusing unknown URL schemes.
+func (h pageHost) OpenExternal(dest string) {
+	if dest == "" || strings.HasPrefix(dest, "#") || h.m == nil {
+		return
+	}
+	if hasOtherScheme(dest) {
+		if isHTTPURL(dest) || isMailtoURL(dest) {
+			h.m.openWeb(h.doc.Node, dest)
+		}
+		return
+	}
+	p, line, ok := h.resolveFileLink(dest)
+	if !ok {
+		return
+	}
+	h.openResolvedPathExternal(p, line)
+}
+
+// filePathMenuItems assembles the shared context-menu entries for a resolved
+// file or directory path without touching the filesystem on the UI goroutine.
+func (h pageHost) filePathMenuItems(rawDest, resolvedPath string, line int, isDir bool) []ggui.Widget {
+	clean := trimTrailingDirSep(resolvedPath)
+	local := h.m.onThisMachine(h.doc.Node)
+	var items []ggui.Widget
+	if !isDir {
+		items = append(items, ui.MenuItem(T("Open"), func() { h.openResolvedPath(resolvedPath, line) }))
+	} else if !local {
+		items = append(items, ui.MenuItem(T("Open folder"), func() { h.openResolvedPath(resolvedPath, line) }))
+	}
+	if ext := h.m.pathExternalMenuItems(h.doc.Node, clean, isDir, h.doc.Root.Path, func() int { return line }, h.m.toastEditorErr); len(ext) > 0 {
+		if len(items) > 0 {
+			items = append(items, ui.MenuSeparator())
+		}
+		items = append(items, ext...)
+	}
+	if cp := h.m.pathCopyMenuItems(h.doc.Node, clean, h.doc.Root.Path); len(cp) > 0 {
+		if len(items) > 0 {
+			items = append(items, ui.MenuSeparator())
+		}
+		items = append(items, cp...)
+	}
+	if rawDest != "" && (isFileURL(rawDest) || line > 0 || rawDest != clean) {
+		items = append(items, ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(rawDest) }))
+	}
+	return items
+}
+
+// literalPathMenu builds context-menu entries for a literal filesystem path
+// (such as tool-call file headers) without URL or Markdown link parsing.
+func (h pageHost) literalPathMenu(rawPath string, line int) []ggui.Widget {
+	if h.m == nil {
+		return nil
+	}
+	p, ok := h.resolveLiteralPath(rawPath)
+	if !ok {
+		return nil
+	}
+	isDir := strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`)
+	rawDest := ""
+	if line > 0 {
+		rawDest = trimTrailingDirSep(p) + ":" + strconv.Itoa(line)
+	}
+	return h.filePathMenuItems(rawDest, p, line, isDir)
+}
+
+// LinkMenu implements mdview.LinkMenuHost, returning context-menu entries for
+// web, mailto, unknown-scheme (copy-only), and resolved file/directory links.
+// Anchor-only and unresolvable links return nil to suppress the menu.
+func (h pageHost) LinkMenu(dest string) []ggui.Widget {
+	if dest == "" || strings.HasPrefix(dest, "#") {
+		return nil
+	}
+	if isHTTPURL(dest) {
+		return []ggui.Widget{
+			ui.MenuItem(T("Open in browser"), func() { h.Open(dest) }),
+			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+		}
+	}
+	if isMailtoURL(dest) {
+		items := []ggui.Widget{
+			ui.MenuItem(T("Open link"), func() { h.Open(dest) }),
+		}
+		email := dest[len("mailto:"):]
+		if i := strings.IndexByte(email, '?'); i >= 0 {
+			email = email[:i]
+		}
+		if unescaped, err := url.PathUnescape(email); err == nil {
+			email = unescaped
+		}
+		email = strings.TrimSpace(email)
+		if email != "" {
+			items = append(items, ui.MenuItem(T("Copy email address"), func() { ggui.CurrentClipboard().Write(email) }))
+		}
+		items = append(items, ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }))
+		return items
+	}
+	if hasOtherScheme(dest) {
+		return []ggui.Widget{
+			ui.MenuItem(T("Copy link"), func() { ggui.CurrentClipboard().Write(dest) }),
+		}
+	}
+	if h.m == nil {
+		return nil
+	}
+	p, line, ok := h.resolveFileLink(dest)
+	if !ok {
+		return nil
+	}
+	isDir := strings.HasSuffix(p, "/") || strings.HasSuffix(p, `\`) || destHasTrailingDirSep(dest)
+	return h.filePathMenuItems(dest, p, line, isDir)
 }
 
 // beside is a relative path from the file's folder, on its node.

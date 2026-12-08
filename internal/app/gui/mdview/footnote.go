@@ -28,7 +28,8 @@ func (r *mdRenderer) footnotes(n *east.FootnoteList) ggui.Widget {
 		for b := note.FirstChild(); b != nil; b = b.NextSibling() {
 			switch b.(type) {
 			case *ast.Paragraph, *ast.TextBlock:
-				body = append(body, r.paragraph(b, footnoteSize))
+				rt, hasLink := r.paragraph(b, footnoteSize)
+				body = append(body, r.wrapLinks(rt, hasLink))
 			default:
 				if w := r.block(b); w != nil {
 					body = append(body, w)

@@ -73,7 +73,7 @@ take it out before you commit.
 │   └── mako-gui/             the desktop front-end
 ├── proto/mako/
 │   ├── v2/                   the protocol's protobuf schema
-│   └── plugin/v1/            plugin Host API schema (generates dispatcher, bindings and WIT)
+│   └── plugin/v2/            plugin Host API schema (generates dispatcher, bindings and WIT)
 ├── examples/plugins/         plugins to try and to copy (ci-status, kanban, okf, ui-workbench, wasm-inspector)
 ├── app/
 │   ├── mobile/               Go mobile node built with gomobile
@@ -209,7 +209,7 @@ daemon, and an attach to a remote session is spliced stream to stream, so a
 front-end never dials a remote machine.
 
 **Daemons link over IVNP, and trust one way.** Each daemon embeds a
-[gosuda.org/ivnp](https://gosuda.org/ivnp) router (`internal/p2p`) with its
+[gosuda.org/ivnp](https://gosuda.org/ivnp) router (`internal/mesh/p2p`) with its
 own Ed25519 destination identity kept in `ivnp.key` (addressed as
 `<52>.b32.i2p`). On desktops, the router runs a 0-hop direct `"lan"` network
 (`netId=109`) on port `4243`, the `"ivnp_net"` overlay (`netId=105`), and an
@@ -258,7 +258,7 @@ daemon on a private Unix socket; see
 [the local hook socket](docs/protocol.md#the-local-hook-socket).
 
 A session's status is made in one place, `recomputeLocked` in
-`internal/session/status.go`. What tells of the agent only records its
+`internal/agent/session/status.go`. What tells of the agent only records its
 evidence: its hooks, ordered by when each ran; its log, by when each
 record was written; approvals; subagents; its screen; its terminal's
 progress. These share one clock, the wall clock of the session's node,
@@ -292,10 +292,10 @@ work that prints nothing for a minute, which falls back to idle and stays
 idle until a new work event. OSC progress reports expire after 15 seconds
 without a refresh, as Ghostty's do.
 
-The screen rules (`internal/detect`, a driver's `ScreenRules`) follow
+The screen rules (`internal/agent/detect`, a driver's `ScreenRules`) follow
 herdr's agent detection. Claude's, Codex's and agy's are written; agy,
-whose hooks say nothing of its approvals, questions or interruptions,
-depends on them most. A driver's rules are checked against its agent's
+whose hooks say nothing of its approvals or questions (its status line
+says only that a tool confirmation waits), depends on them most. A driver's rules are checked against its agent's
 real screens, kept in its `testdata`.
 
 The daemon follows subagents independently of chat readers, scanning task
@@ -317,27 +317,27 @@ or approval supersedes the old request, whose eventual cleanup cannot
 replace the newer state.
 
 A secret an agent asks for (`request_secret`, `mako-secret`;
-`internal/daemon/agent_secrets.go`) is an approval of kind `secret` the
+`internal/app/daemon/agent_secrets.go`) is an approval of kind `secret` the
 daemon holds itself, as a meta prompt approval is. It is shown only while a front-end
 that says it takes secrets (`secrets` on its watch, listing or
 subscription, revision 62) watches, waits for an approval the session
 already holds, and carries a P-256 key made for the request: the window
-answers with the secret sealed to it (`internal/secretseal`), and an answer
+answers with the secret sealed to it (`internal/sys/secretseal`), and an answer
 that does not open is refused without closing the card. The daemon keeps
 the secret in memory for the session (`sessionSecrets`), wiped when it
 expires, is used once, or the session closes, restarts or hands off, and
 `mako-secret exec`, run by the agent in its session, reads it on
 `agent-cli.sock` and starts the command itself, masking the secret in the
-command's output (`agent_secret_cli.go`). `--askpass` gives the command
-an askpass that sends its prompt to the run's socket, which decides what
-it asks for where the secret is: a user name is answered with
-`--askpass-user` or refused, never with the secret, and a yes/no question
-refused (`askpassPromptKind`). It also empties git's `credential.helper`
+command's output (`internal/agent/helper/cli_secret.go`). `--askpass`
+gives the command an askpass that sends its prompt to the run's socket,
+which decides what it asks for where the secret is: a user name is
+answered with `--askpass-user` or refused, never with the secret, and a
+yes/no question refused (`askpassPromptKind`). It also empties git's `credential.helper`
 through `GIT_CONFIG_COUNT` (`withoutGitCredentialHelpers`), so that git
 does not hand the secret it got in to osxkeychain or `store` to keep. Go's protobuf ignores `debug_redact`, so
 `AnswerApproval.secret` prints as any field: the daemon logs no request
 (`TestAnswerApprovalSecretNotLogged`). The desktop's card
-(`internal/gui/secretapproval.go`) shows what the daemon says of who asks
+(`internal/app/gui/secretapproval.go`) shows what the daemon says of who asks
 apart from the agent's own words, takes the secret in a hidden field, and
 stays until the daemon took it; the terminal bar, the inbox and the
 keyboard only send the user to it or decline.
@@ -345,7 +345,7 @@ keyboard only send the user to it or decline.
 ### Chat and conversations
 
 Chat reads Claude's and Codex's native JSONL logs on the session's node
-(`internal/transcript`). The daemon binds each session to its native
+(`internal/agent/transcript`). The daemon binds each session to its native
 conversation and persists that with the launch:
 
 - Claude is given a fixed session ID.
@@ -382,15 +382,15 @@ installed under `extensions/` beside `config.json`. mako reads an extension
 as Zed does: its languages' `config.toml` for file names, comments and tab
 size, and the tree-sitter grammar it carries, compiled to wasm. That grammar
 is run by the tree-sitter runtime, itself compiled to wasm, under
-[wasmtime](https://wasmtime.dev) (`internal/syntax`), and coloured by the
+[wasmtime](https://wasmtime.dev) (`internal/dev/syntax`), and coloured by the
 language's `highlights.scm`. The languages Zed builds in, Go, Rust, Python,
 JavaScript, TypeScript and the like, come with mako, built from their
-grammars' own repositories (`internal/syntax/builtin`). Extensions'
+grammars' own repositories (`internal/dev/syntax/builtin`). Extensions'
 language servers are not run yet.
 
 ### MCP servers
 
-The built-in `mako` server (`internal/daemon/agent_mcp.go`) uses the official
+The built-in `mako` server (`internal/app/daemon/agent_mcp.go`) uses the official
 MCP Go SDK. A stdio subprocess bridges to `agents.sock`, authenticating with
 a per-session credential before MCP initialization. Tool handlers bind the
 caller to its live session and canonical project; credentials never enter
@@ -419,7 +419,7 @@ at normal and minimum widths, without starting a daemon or agent.
 conversation, with a tick hovered.
 
 An extension's MCP server (a Zed context server) is started by the
-extension's own wasm, the component Zed would run. `internal/zedhost` runs
+extension's own wasm, the component Zed would run. `internal/dev/zedhost` runs
 it and implements the parts of Zed's extension API a context server uses:
 settings, downloading and unpacking releases, Node.js and npm, GitHub
 releases, the platform, processes the manifest allows, and HTTP. The
@@ -433,9 +433,9 @@ the session ends; Codex gets them as `-c mcp_servers.…` overrides.
 
 An env value of an agent, a profile, the shell or a server's `command.env`
 may be an external secret reference, `op://…` or `keychain://<service>/<account>`
-(`internal/secretref`), matched as a whole value. A server with one reaches
+(`internal/sys/secretref`), matched as a whole value. A server with one reaches
 the agent as the launcher `<hook binary> agent-mcp-exec <agent-cli.sock> <id>`
-(`internal/daemon/secret_refs.go`): the launcher authenticates with the
+(`internal/app/daemon/secret_refs.go`): the launcher authenticates with the
 session's token file, the daemon reads the references then, and the launcher
 execs the server, so no command line or configuration file holds a secret.
 An agent's own references are read where its process starts (a session, a
@@ -443,7 +443,7 @@ one-shot), never in `agentspec.ResolveWith`. `<configDir>/secret-grants.json`
 binds each consumer to a digest of its command, flags and references; a
 command a peer's agent sync changed reads none until the user approves it,
 in `mako secrets approve` or on the desktop's Settings › Agents
-(`internal/gui/secretgrants.go`), or edits the command locally: saving it
+(`internal/app/gui/secretgrants.go`), or edits the command locally: saving it
 unchanged grants nothing. Both list `config.HeldSecretConsumers`, each
 with its command, flags and variable names but never its references
 (each word quoted as needed and every line break or control escaped,
@@ -480,7 +480,7 @@ window draws, in Settings ▸ Plugins, or with `mako plugins grant`. A
 block's tree goes to the window whole, then as keyed patches, and the
 window draws it with its own components inside a frame naming the plugin.
 A plugin's secrets, its secret settings and what it keeps through the
-`secrets` group, go in the system's keychain (`internal/keychain`: the
+`secrets` group, go in the system's keychain (`internal/sys/keychain`: the
 Security framework through purego on macOS, the Secret Service over
 D-Bus on Linux, the Credential Manager on Windows), or, on a node with
 none, in a file of the plugin's only the user may read; a test binary
@@ -489,19 +489,19 @@ never reaches the user's keychain (`keychain.System` answers none under
 How to write one is [docs/plugins.md](docs/plugins.md); the messages are in
 [protocol.md](docs/protocol.md#plugin-blocks). `MAKO_PREVIEW_PLUGINS` with
 `-render-dir` renders a plugin's way through the window, as a driver
-answers it (`internal/gui/preview_plugins.go`). `MAKO_PREVIEW_DRIVE` names a folder a
+answers it (`internal/app/gui/preview_plugins.go`). `MAKO_PREVIEW_DRIVE` names a folder a
 driver writes commands into, a file `cmd` at a time (a theme, a page of
 Settings, a text to wait for, a shot), for a harness that brings the
-daemon to what is to be rendered (`internal/gui/preview_drive.go`).
+daemon to what is to be rendered (`internal/app/gui/preview_drive.go`).
 
 An agent shows a block of the same vocabulary with the `show_ui` tool
-(`internal/daemon/agent_ui.go`, `internal/uiblock/agentstore`): its session's own,
+(`internal/app/daemon/agent_ui.go`, `internal/wire/uiblock/agentstore`): its session's own,
 kept in the daemon's memory with where it goes, which the window lays over
 the document it draws, the right panel's last tab by default, and never
 writes into it. A block's events go to the agent as messages from
 `window`. `MAKO_PREVIEW_AGENTUI` with `-render-dir` renders an agent's
 form through the window, filled in and sent as the user would
-(`internal/gui/preview_agentui.go`).
+(`internal/app/gui/preview_agentui.go`).
 
 Meta Prompts v2 (`internal/agent/metaprompt`, with pure-Go parsing and built-ins
 in `internal/agent/metaprompt/spec` and deterministic v1→v2 migration in
@@ -521,16 +521,17 @@ the window (`internal/app/gui/preview_metaprompt.go`).
 
 ## The desktop app
 
-`mako-gui` is built with ggui (`internal/gui`) and laid out after
+`mako-gui` is built with ggui (`internal/app/gui`) and laid out after
 [Paseo](https://github.com/getpaseo/paseo). It talks to its daemon through
-`internal/client` like the CLI does, and watches it (`watch`) for changes to
+`internal/mesh/client` like the CLI does, and watches it (`watch`) for changes to
 the nodes and sessions, with a slow poll as a check.
 
 The desktop app is a client of a standalone `makod` process
-(`internal/gui/daemonlink.go`), as Settings ▸ Daemon chooses: **Auto** connects
-to a `makod` already running and otherwise spawns a detached `makod` on demand
-(so sessions survive when the desktop app quits), and **External** only talks
-to a `makod` started separately. Legacy `gui.json` files with `"embedded"`
+(`internal/app/gui/daemonlink.go`), as Settings ▸ Daemon chooses: **Auto**
+connects to a `makod` already running and otherwise, on the default local
+socket only, spawns a detached `makod` on demand (so sessions survive when
+the desktop app quits); with a custom socket it only connects. **External**
+only talks to a `makod` started separately. Legacy `gui.json` files with `"embedded"`
 normalize to `"auto"`; actual in-process daemon embedding lives in the mobile
 bridge (`app/mobile/mobile.go`).
 
@@ -545,15 +546,17 @@ notification service over D-Bus, and Windows toasts.
 
 Opened from the Finder or a desktop's menu, without `TERM`, the app (and
 `makod`, under launchd or systemd) takes the login shell's environment
-before anything else (`internal/shellenv`): it runs `$SHELL -l -i` once,
-with `MAKO_SHELL_ENV=1` set for a profile that wants to tell, so it finds
-the agents on the user's `PATH`.
+before anything else (`internal/sys/shellenv`): on Unix it runs
+`$SHELL -l -i` once, with `MAKO_SHELL_ENV=1` set for a profile that wants
+to tell, so it finds the agents on the user's `PATH`. On Windows it takes
+the `PATH` up again from the registry instead, for what an installer added
+since the user signed in.
 
 The window does not poll the files it shows. It has each node follow,
 with `watch_files`, the folders it lists, in the Files tab and the file
 browsers, the files open in its editor and preview, and the work tree the
-Git tab shows (`internal/gui/filewatch.go`); the node watches them with
-[fswatch](https://github.com/ironpark/fswatch) (`internal/daemon/watchfiles.go`), and the window
+Git tab shows (`internal/app/gui/filewatch.go`); the node watches them with
+[fswatch](https://github.com/ironpark/fswatch) (`internal/app/daemon/watchfiles.go`), and the window
 reads again what it is told changed. The folders and files are stamped
 and stated by fswatch's `Watcher`, a few of them at a time. A work tree is
 not: it may hold millions of files, as a home folder kept in git does,
@@ -571,17 +574,17 @@ changes nothing in the tree; the window's own `git status` runs with
 cannot feed itself. A node older than revision 37 is polled as before.
 
 Its settings are kept in `gui.json` beside `config.json`. The window is
-drawn from a window layout document (`internal/layoutdoc`), the
+drawn from a window layout document (`internal/wire/layoutdoc`), the
 workspace's, shared by the user's nodes, or its default built in code,
-whose leaves are blocks of a registry (`internal/gui/blocks.go`); agents
+whose leaves are blocks of a registry (`internal/app/gui/blocks.go`); agents
 change one through the MCP tools, as the user allows
-(`internal/daemon/layoutchange.go`). The format is in
+(`internal/app/daemon/layoutchange.go`). The format is in
 [Layout documents](docs/protocol.md#layout-documents). The user's
-themes are in `themes/` beside them, a JSON file each (`internal/gui/themefiles.go`):
+themes are in `themes/` beside them, a JSON file each (`internal/app/gui/themefiles.go`):
 a base, light or dark, and the colours that differ, by name. Settings ▸
 Appearance makes one by duplicating the theme in use, and edits its
 colours in place. A background image goes under the whole window, under
-each session, or both (`internal/gui/backdrop.go`): the image, the theme's
+each session, or both (`internal/app/gui/backdrop.go`): the image, the theme's
 colour over it at what of it the image leaves, and the workspace's and the
 sidebar's fills cleared above, so the image shows through them once. Sessions run with
 `TERM_PROGRAM=ghostty`, since the terminal under them is Ghostty's core.
@@ -589,7 +592,7 @@ sidebar's fills cleared above, so the image shows through them once. Sessions ru
 ## Changing the protocol
 
 The schema in `proto/mako/v2` is the only definition of the messages; the
-generated Go in `internal/protocol` is committed.
+generated Go in `internal/wire/protocol` is committed.
 
 1. Edit the `.proto` files. Add fields and message types only; never reuse
    or renumber a field. The plugin Host API's schema, `proto/mako/plugin/v2`,
@@ -611,7 +614,7 @@ would. Two need Zed extensions downloaded first, and are skipped otherwise:
 
 | Variable | |
 |---|---|
-| `MAKO_ZED_EXTENSIONS` | A folder of installed Zed extensions with context servers, for `internal/mcp` and `internal/zedhost` |
+| `MAKO_ZED_EXTENSIONS` | A folder of installed Zed extensions with context servers, for `internal/dev/mcp/resolver` and `internal/dev/zedhost` |
 
 Tests set `MAKO_HOME` to a temporary folder, so they never touch your own
 configuration.
@@ -622,19 +625,19 @@ plugin's HTTP (`MAKO_PLUGIN_NET_TEST=host=http://127.0.0.1:port`), builds
 the daemon with the `makotest` tag: `go build -tags makotest ./cmd/...`.
 Those variables relax what keeps a node's requests on the internet, so a
 build without the tag, a release among them, ignores them
-(`internal/testhooks`, whose test checks it); unit tests set the same hooks
-in the packages' own variables, as `internal/daemon`'s `testRegistries`.
+(`internal/sys/testhooks`, whose test checks it); unit tests set the same hooks
+in the packages' own variables, as `internal/app/daemon`'s `testRegistries`.
 
 ## IVNP roadmap
 
-Mako embeds `gosuda.org/ivnp v0.14.0` (`internal/p2p`). Alongside the core
+Mako embeds `gosuda.org/ivnp v0.14.0` (`internal/mesh/p2p`). Alongside the core
 `lan` + `ivnp_net` + optional `i2p` stack and self-hosted dedicated meshes
-(`p2p.mesh`, `internal/p2p/mesh.go`: `ivnp.NewDedicatedNetwork` with
+(`p2p.mesh`, `internal/mesh/p2p/mesh.go`: `ivnp.NewDedicatedNetwork` with
 `ivnp.WithPeerAdmission`; see [docs/usage.md](docs/usage.md#dedicated-meshes)),
 OS network-transition integrations are wired across both desktop and mobile:
 
 - **Android OS network-change and multi-NIC binding**: `MeshService.kt` and `NetworkMonitor.kt` register `ConnectivityManager.NetworkCallback` (`onAvailable`, `onCapabilitiesChanged`, `onLinkPropertiesChanged`, `onBlockedStatusChanged`, `onLost`) and forward debounced transitions through `app/mobile/mobile.go` into `ivnp.Router.NotifyNetworkChange(ctx, NetworkChangeEvent{...})` for immediate Wi-Fi/cellular failover without waiting for RTO timeouts, alongside `SocketBinder` (`ivnp.WithSocketControl` wrapping `android.net.Network.bindSocket(fd)`) for concurrent Wi-Fi and cellular interfaces.
-- **Desktop OS interface-change monitoring**: `internal/p2p/netwatch_*.go` hooks macOS `NWPathMonitor`, Linux `NETLINK_ROUTE`, and Windows `NotifyIpInterfaceChange` / `NotifyUnicastIpAddressChange` without cgo, recomputing filtered LAN and Tailscale addresses, calling `ivnp.Router.UpdateAdvertisedAddrs(ctx, "lan", ...)` followed by `ivnp.Router.NotifyNetworkChange(ctx, ...)`, and refreshing mDNS advertisement and browsing (`internal/daemon/discovery.go`, `internal/discovery/mdns.go`).
+- **Desktop OS interface-change monitoring**: `internal/mesh/p2p/netwatch_*.go` hooks macOS `NWPathMonitor`, Linux `NETLINK_ROUTE`, and Windows `NotifyIpInterfaceChange` / `NotifyUnicastIpAddressChange` without cgo, recomputing filtered LAN and Tailscale addresses, calling `ivnp.Router.UpdateAdvertisedAddrs(ctx, "lan", ...)` followed by `ivnp.Router.NotifyNetworkChange(ctx, ...)`, and refreshing mDNS advertisement and browsing (`internal/app/daemon/discovery.go`, `internal/mesh/discovery/mdns.go`).
 
 ## Debugging
 

@@ -19,7 +19,6 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/sys/safeexec"
-	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -352,7 +351,7 @@ func (d *Daemon) ompTreeForkSidecar(ctx context.Context, source savedSession, st
 			return forked, "", err
 		}
 		defer cleanup()
-		argv, err = sandbox.Command(*box, argv)
+		argv, err = d.workspaceSandbox().Command(*box, argv)
 		if err != nil {
 			return forked, "", err
 		}

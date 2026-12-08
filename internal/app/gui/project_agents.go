@@ -29,14 +29,9 @@ func (m *model) loadProjectAgents(root fileRoot) {
 		return
 	}
 	v := ggui.Peek(m.ProjectAgents)
-	if v.Root == root && v.Loading {
+	if (m.projectAgentsBusy && m.projectAgentsBusyRoot == root) || (v.Root == root && v.Loading) {
 		return
 	}
-	if v.Root != root {
-		v = projectAgentsView{Root: root}
-	}
-	m.projectAgentsGen++
-	gen := m.projectAgentsGen
 	self := ggui.Peek(m.Conn).Self
 	var node *protocol.Node
 	if root.Node == "" || root.Node == self.GetId() {
@@ -50,27 +45,66 @@ func (m *model) loadProjectAgents(root fileRoot) {
 		}
 	}
 	if node != nil && node.GetRevision() < protocol.RevisionProjectAgents {
-		v.Err, v.Loading, v.Loaded = T("Update this node's daemon to monitor project agents."), false, true
-		m.ProjectAgents.Set(v)
+		wantErr := T("Update this node's daemon to monitor project agents.")
+		needsUpdate := !v.Loaded || v.Root != root || v.Loading || v.Err != wantErr
+		if m.projectAgentsBusy || needsUpdate {
+			m.projectAgentsGen++
+			m.projectAgentsBusy = false
+			m.projectAgentsBusyRoot = fileRoot{}
+		}
+		if needsUpdate {
+			m.ProjectAgents.Set(projectAgentsView{Root: root, Err: wantErr, Loaded: true})
+		}
 		return
 	}
-	v.Loading = true
-	m.ProjectAgents.Set(v)
+	if m.post == nil {
+		return
+	}
+	m.projectAgentsGen++
+	gen := m.projectAgentsGen
+	m.projectAgentsBusy = true
+	m.projectAgentsBusyRoot = root
+	if v.Root != root || !v.Loaded {
+		m.ProjectAgents.Set(projectAgentsView{Root: root, Loading: true})
+	}
 	req := &protocol.ReadProjectAgents{NodeId: m.remoteID(root.Node), Path: root.Path}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.ProjectAgents, error) {
 		return c.ProjectAgents(ctx, req)
 	}, func(data *protocol.ProjectAgents, err error) {
-		if gen != m.projectAgentsGen || ggui.Peek(m.ProjectAgents).Root != root {
+		if gen != m.projectAgentsGen {
 			return
 		}
-		next := ggui.Peek(m.ProjectAgents)
-		next.Loading, next.Loaded, next.Err = false, true, ""
-		if err != nil {
-			next.Err = err.Error()
-		} else {
-			next.Data, next.Updated = data, time.Now()
+		m.projectAgentsBusy = false
+		m.projectAgentsBusyRoot = fileRoot{}
+		cur := ggui.Peek(m.ProjectAgents)
+		if cur.Root != root && cur.Root != (fileRoot{}) {
+			return
 		}
-		m.ProjectAgents.Set(next)
+		if err != nil {
+			next := projectAgentsView{
+				Root:    root,
+				Data:    cur.Data,
+				Updated: cur.Updated,
+				Loading: false,
+				Loaded:  true,
+				Err:     err.Error(),
+			}
+			if !cur.Loaded || cur.Loading || cur.Root != root || cur.Err != next.Err {
+				m.ProjectAgents.Set(next)
+			}
+			return
+		}
+		if cur.Root == root && cur.Loaded && !cur.Loading && cur.Err == "" && protocol.Same(cur.Data, data) {
+			return
+		}
+		m.ProjectAgents.Set(projectAgentsView{
+			Root:    root,
+			Data:    data,
+			Loaded:  true,
+			Loading: false,
+			Err:     "",
+			Updated: time.Now(),
+		})
 	})
 }
 

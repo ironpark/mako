@@ -352,12 +352,25 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "detached daemon connected and log loaded", func() bool {
+	probeUntil(t, p, "detached daemon connected", func() bool {
 		s := ggui.Peek(m.DaemonState)
-		logs := ggui.Peek(m.DaemonLog)
-		return s.Mode == "external" && !s.Starting && ggui.Peek(m.Conn).OK &&
-			len(logs) > 0 && strings.Contains(logs[len(logs)-1], "detached booted")
+		return s.Mode == "external" && !s.Starting && ggui.Peek(m.Conn).OK
 	})
+	if logs := ggui.Peek(m.DaemonLog); len(logs) != 0 {
+		t.Fatalf("daemon log tailed while on workspace: %v", logs)
+	}
+
+	m.openSettings("daemon")
+	p.Frame()
+	probeUntil(t, p, "daemon log loaded in Settings", func() bool {
+		logs := ggui.Peek(m.DaemonLog)
+		return len(logs) > 0 && strings.Contains(logs[len(logs)-1], "detached booted")
+	})
+	m.Page.Set("workspace")
+	p.Settle(time.Second)
+	if got := m.daemonLogViewers.Load(); got != 0 {
+		t.Fatalf("daemonLogViewers = %d after returning to workspace, want 0", got)
+	}
 
 	// Start a session so guardStop asks confirmation before stopping the detached daemon.
 	m.launch("shell", "", t.TempDir())
@@ -491,5 +504,170 @@ func TestDetachedDaemonImplicitFallbackBlockedInTests(t *testing.T) {
 	}
 	if err := stopDetachedDaemon(t.Context(), addr, false); !errors.Is(err, errTestDetachedDaemonStopBlocked) {
 		t.Fatalf("stopDetachedDaemon(nil) err = %v, want %v", err, errTestDetachedDaemonStopBlocked)
+	}
+}
+
+func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("MAKO_HOME", home)
+	logPath := filepath.Join(home, "makod.log")
+	if err := os.WriteFile(logPath, []byte("first line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := config.Default()
+	m := newModel(cfg, "")
+	m.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
+
+	var posts atomic.Int32
+	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+	p.Setup(func() {
+		setup(m)
+		m.post = func(fn func()) {
+			posts.Add(1)
+			p.Post(fn)
+		}
+	})
+	defer p.Close()
+	defer m.shutdown()
+	p.Frame()
+
+	pollBG := func() {
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			m.poll(t.Context())
+		}()
+		<-done
+	}
+
+	// While on workspace, poll must not read makod.log or post DaemonLog updates.
+	if got := m.daemonLogViewers.Load(); got != 0 {
+		t.Fatalf("daemonLogViewers on workspace = %d, want 0", got)
+	}
+	pollBG()
+	p.Frame()
+	if posts.Load() != 0 {
+		t.Fatalf("poll on workspace posted %d updates, want 0", posts.Load())
+	}
+	if logs := ggui.Peek(m.DaemonLog); len(logs) != 0 {
+		t.Fatalf("DaemonLog on workspace = %v, want empty", logs)
+	}
+
+	// Opening Settings ▸ Daemon immediately tails makod.log.
+	m.openSettings("daemon")
+	p.Frame()
+	if got := m.daemonLogViewers.Load(); got != 1 {
+		t.Fatalf("daemonLogViewers in Settings ▸ Daemon = %d, want 1", got)
+	}
+	probeUntil(t, p, "initial daemon log tail", func() bool {
+		return slices.Equal(ggui.Peek(m.DaemonLog), []string{"first line"})
+	})
+	afterFirst := posts.Load()
+
+	// An unchanged poll while Settings ▸ Daemon is open must skip m.post.
+	pollBG()
+	p.Frame()
+	if got := posts.Load(); got != afterFirst {
+		t.Fatalf("unchanged poll posted %d extra updates, want 0", got-afterFirst)
+	}
+
+	// Appending a new line causes the next poll to publish the updated tail.
+	if err := os.WriteFile(logPath, []byte("first line\nsecond line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pollBG()
+	probeUntil(t, p, "updated daemon log tail", func() bool {
+		return slices.Equal(ggui.Peek(m.DaemonLog), []string{"first line", "second line"})
+	})
+	if got := posts.Load(); got != afterFirst+1 {
+		t.Fatalf("posts after log change = %d, want %d", got, afterFirst+1)
+	}
+
+	// Returning to workspace unmounts the log viewer and stops tailing.
+	m.Page.Set("workspace")
+	p.Settle(time.Second)
+	if got := m.daemonLogViewers.Load(); got != 0 {
+		t.Fatalf("daemonLogViewers after leaving settings = %d, want 0", got)
+	}
+	beforeHidden := posts.Load()
+	if err := os.WriteFile(logPath, []byte("first line\nsecond line\nthird line\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	pollBG()
+	p.Frame()
+	if got := posts.Load(); got != beforeHidden {
+		t.Fatalf("poll after leaving settings posted %d updates, want 0", got-beforeHidden)
+	}
+	if logs := ggui.Peek(m.DaemonLog); slices.Contains(logs, "third line") {
+		t.Fatalf("DaemonLog updated while hidden: %v", logs)
+	}
+
+	// Switching to a non-default socket while viewing clears DaemonLog once.
+	m.openSettings("daemon")
+	p.Frame()
+	probeUntil(t, p, "reopened daemon log tail", func() bool {
+		return slices.Equal(ggui.Peek(m.DaemonLog), []string{"first line", "second line", "third line"})
+	})
+	m.link.setDaemon(filepath.Join(home, "custom.sock"))
+	pollBG()
+	probeUntil(t, p, "cleared daemon log for non-default socket", func() bool {
+		return len(ggui.Peek(m.DaemonLog)) == 0
+	})
+	afterClear := posts.Load()
+	pollBG()
+	p.Frame()
+	if got := posts.Load(); got != afterClear {
+		t.Fatalf("repeated non-default socket poll posted %d extra updates, want 0", got-afterClear)
+	}
+}
+
+func TestDaemonLogInitialEmptyAndNonDefaultSocketSkipPost(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		customSck bool
+	}{
+		{name: "empty default log"},
+		{name: "initial non-default socket", customSck: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("MAKO_HOME", home)
+			addr := ""
+			if tc.customSck {
+				addr = filepath.Join(home, "custom.sock")
+				if err := os.WriteFile(filepath.Join(home, "makod.log"), []byte("ignored\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			m := newModel(config.Default(), addr)
+			m.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
+			var posts atomic.Int32
+			p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
+			p.Setup(func() {
+				setup(m)
+				m.post = func(fn func()) {
+					posts.Add(1)
+					p.Post(fn)
+				}
+			})
+			defer p.Close()
+			defer m.shutdown()
+			p.Frame()
+
+			m.openSettings("daemon")
+			p.Frame()
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				m.tailDaemonLog()
+				m.tailDaemonLog()
+			}()
+			<-done
+			p.Frame()
+			if got := posts.Load(); got != 0 {
+				t.Fatalf("initial %s posted %d updates, want 0", tc.name, got)
+			}
+		})
 	}
 }

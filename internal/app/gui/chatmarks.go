@@ -149,13 +149,15 @@ func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.C
 	state := m.chatState(id)
 	sessions := ggui.Peek(m.Sessions)
 	var host mdview.Host = mdview.Base{}
+	var promptHost pageHost
 	if m != nil && info != nil {
-		host = sessionPageHostFor(m, id, info, "conversation.md")
+		promptHost = sessionPageHostFor(m, id, info, "conversation.md")
+		host = promptHost
 	}
 	rows := make([]ggui.Widget, 0, len(marks))
 	for i, mk := range marks {
 		if mk.Kind == markNone {
-			bubble := widget.Box(widget.Text(mk.Text).Size(14).Selectable()).Fill(skin.Surface2).Radius(12).Pad(10, 14).MaxWidth(680)
+			bubble := widget.Box(userPromptText(promptHost, mk.Text)).Fill(skin.Surface2).Radius(12).Pad(10, 14).MaxWidth(680)
 			rows = append(rows, widget.Align(bubble).At(1, 0))
 			continue
 		}

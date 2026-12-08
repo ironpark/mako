@@ -37,7 +37,7 @@ other words:
  └────────────────────────────────┘          └────────────────────────────────┘
 ```
 
-- **A kind** (`internal/device`) has two sides. On the device's node it
+- **A kind** (`internal/mesh/device`) has two sides. On the device's node it
   lists the devices of its sort attached there, and serves one connection a
   borrower's program made to one. On the borrower it serves each
   connection made to the lease's port, through a link to the device's

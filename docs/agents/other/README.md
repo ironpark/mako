@@ -81,5 +81,5 @@ OpenCode는 `OPENCODE_CONFIG_CONTENT` 환경변수의 JSON 설정을 사용자 �
 ### 2.3 로그 디코딩, 도구, 스킬, OneShot (`log.go`, `tools.go`, `opencode.go`)
 - **로그 및 격리 홈**: `Place{RootEnv: "XDG_DATA_HOME", HomeDir: ".local/share", Dirs: ["opencode", "mako"]}`, `LogName = "<id>.jsonl"`. 플러그인이 도구 호출과 결과를 완료 시점에 한 레코드로 기록하므로 `decoder`가 단일 행으로 디코딩합니다.
 - **도구 정규화**: OpenCode와 OmO의 도구(`bash`/`interactive_bash`, `read`/`edit`/`write`/`apply_patch`, `glob`/`grep`, `webfetch`/`websearch`, `todowrite`, `task`/`call_omo_agent`, `question`)를 지원합니다.
-- **스킬 동기화**: `~/.config/opencode/skills`에 내장 `mako-template`, `mako-plugin` 스킬이 자동 동기화됩니다.
+- **스킬 동기화**: `~/.config/opencode/skills`에 내장 `mako` 스킬이 자동 동기화됩니다.
 - **OneShot**: `opencode run <flags...> <prompt>` 형태로 비대화형 실행 후 ANSI를 제거해 결과를 파싱합니다.

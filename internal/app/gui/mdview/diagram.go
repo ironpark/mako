@@ -19,10 +19,28 @@ import (
 // it was drawn with.
 const diagramZoom = 2
 
+// diagramCodeVisible reports whether a diagram with image state v and code
+// toggle showCode currently renders its source code block instead of a spinner
+// or rendered diagram image.
+func diagramCodeVisible(v Image, showCode bool) bool {
+	if v.Loading {
+		return false
+	}
+	return v.Img == nil || showCode
+}
+
 // diagram is a diagram block: img, as the host draws it, or block, its
 // code.
-func (r *mdRenderer) diagram(img *ggui.StateValue[Image], block func() ggui.Widget, lang string) ggui.Widget {
+func (r *mdRenderer) diagram(img *ggui.StateValue[Image], block func() ggui.Widget, src string, selectable bool, lang string) ggui.Widget {
 	code, zoom := r.fold(false), r.fold(false)
+	r.noteVisDep(func() bool {
+		return diagramCodeVisible(img.Get(), code.Get())
+	})
+	r.withVisible(func() bool {
+		return diagramCodeVisible(ggui.Peek(img), ggui.Peek(code))
+	}, func() {
+		r.noteText(src, selectable)
+	})
 	return ggui.View(img, func(v Image) ggui.Widget {
 		switch {
 		case v.Loading:

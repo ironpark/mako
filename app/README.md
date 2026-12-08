@@ -106,13 +106,13 @@ and opens a session's conversation and its terminal.
   or go, and when one's record says its workspace changed; a computer
   that does not say, reached through another or older, is read again
   with the sessions while the app is on screen.
-  The reading is a port of `internal/workspace/view.go` and the
+  The reading is a port of `internal/wire/workspace/view.go` and the
   desktop's grouping (`workspace/`, `ui/SessionGroups.kt`), the projects
   and tabs made of it are `ui/Projects.kt`, and the pins
   are the deltas a desktop window gives; the computer stamps them. The
   unit tests check both against fixtures the Go tests make
-  (`src/test/resources/workspace`): `go test ./internal/workspace
-  ./internal/gui -run Android` fails while they differ from what the Go
+  (`src/test/resources/workspace`): `go test ./internal/wire/workspace
+  ./internal/app/gui -run Android` fails while they differ from what the Go
   code makes, and with `MAKO_ANDROID_FIXTURES=1` writes them again.
 - **Panels.** A project's tabs list the panels beside it, the plugins'
   of the space shown and those its sessions' agents show, and home ends
@@ -141,10 +141,10 @@ and opens a session's conversation and its terminal.
   starting it again stays the computer's: a block that waits says so.
   The ops that change a block's tree are applied with a port of the
   daemon's (`blocks/UiOps.kt`), and the pages read with a port of
-  `internal/layoutdoc` (`workspace/WindowLayout.kt`, its JSON read as
+  `internal/wire/layoutdoc` (`workspace/WindowLayout.kt`, its JSON read as
   Go's encoding/json reads it, `workspace/Json.kt`), both checked
   against fixtures the Go tests make (`src/test/resources/blocks`):
-  `go test ./internal/uiblock ./internal/layoutdoc -run Android` fails
+  `go test ./internal/wire/uiblock ./internal/wire/layoutdoc -run Android` fails
   while they differ, and with `MAKO_ANDROID_FIXTURES=1` writes them
   again.
 - **Notifications.** The main screen's **Settings** controls approval,

@@ -1,6 +1,6 @@
 # Codex CLI (`codex`) 통합 상세
 
-`internal/agent/codex` 드라이버와 `internal/daemon/codex_appserver*.go`는 OpenAI Codex CLI를 Mako에 통합합니다. 핵심은 세션마다 관리형 **`codex app-server`** 를 기동하고 TUI를 **`codex --remote`** 로 연결하는 **듀얼 클라이언트 브리지 아키텍처**이며, 여기에 **신뢰 해시 기반 `-c hooks.*` 주입**, **Rollout JSONL 디코딩**, **키스트로크 기반 질문 응답(`KeyedAnswers`)** 이 결합됩니다.
+`internal/agent/codex` 드라이버와 `internal/app/daemon/codex_appserver*.go`는 OpenAI Codex CLI를 Mako에 통합합니다. 핵심은 세션마다 관리형 **`codex app-server`** 를 기동하고 TUI를 **`codex --remote`** 로 연결하는 **듀얼 클라이언트 브리지 아키텍처**이며, 여기에 **신뢰 해시 기반 `-c hooks.*` 주입**, **Rollout JSONL 디코딩**, **키스트로크 기반 질문 응답(`KeyedAnswers`)** 이 결합됩니다.
 
 상위 공통 설계는 [공통 인터페이스 설계 문서](../README.md)를 참고하세요.
 

@@ -72,7 +72,24 @@ func chatImage(m *model, node, path string, named bool) ggui.Widget {
 			scale := min(1, thumbW/max(v.Size.W, 1), thumbH/max(v.Size.H, 1))
 			w = widget.Image(v.Img).Alt(name).Size(v.Size.W*scale, v.Size.H*scale)
 		}
-		return widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), open)
+		thumb := widget.Tap(widget.Box(w).Fill(skin.Surface1).Border(1, skin.Border).Radius(8).Pad(2), open).Cursor(ggui.CursorShapePointer)
+		if m == nil || path == "" {
+			return thumb
+		}
+		return ui.ContextMenuFunc(thumb, func() []ggui.Widget {
+			items := []ggui.Widget{
+				ui.MenuItem(T("Open"), open),
+			}
+			if ext := m.pathExternalMenuItems(node, path, false, "", nil, m.toastEditorErr); len(ext) > 0 {
+				items = append(items, ui.MenuSeparator())
+				items = append(items, ext...)
+			}
+			if cp := m.pathCopyMenuItems(node, path, ""); len(cp) > 0 {
+				items = append(items, ui.MenuSeparator())
+				items = append(items, cp...)
+			}
+			return items
+		})
 	})
 }
 

@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
 	"github.com/ironpark/ggui/widget"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -79,12 +80,12 @@ func toolInputForHost(m *model, host pageHost, tool, kind, args string, in map[s
 		}
 		return append(rows, commandBlock(cmd, cwd))
 	case protocol.ToolPatch:
-		return patchView(agent.Str(in, "patch"))
+		return patchView(host, agent.Str(in, "patch"))
 	case protocol.ToolEdit:
-		return []ggui.Widget{pathLine(path, ""), editDiff(agent.Str(in, "old"), agent.Str(in, "new"))}
+		return []ggui.Widget{pathLine(host, path, ""), editDiff(agent.Str(in, "old"), agent.Str(in, "new"))}
 	case protocol.ToolMultiEdit:
 		edits := agent.List(in, "edits")
-		rows := []ggui.Widget{pathLine(path, Tf("%d edits", len(edits)))}
+		rows := []ggui.Widget{pathLine(host, path, Tf("%d edits", len(edits)))}
 		for _, e := range edits {
 			if e, ok := e.(map[string]any); ok {
 				rows = append(rows, editDiff(agent.Str(e, "old"), agent.Str(e, "new")))
@@ -93,9 +94,9 @@ func toolInputForHost(m *model, host pageHost, tool, kind, args string, in map[s
 		return rows
 	case protocol.ToolWrite:
 		content := agent.Str(in, "content")
-		return []ggui.Widget{pathLine(path, Tf("%d lines", textLines(content))), codeView(m, path, content)}
+		return []ggui.Widget{pathLine(host, path, Tf("%d lines", textLines(content))), codeView(m, path, content)}
 	case protocol.ToolRead:
-		return []ggui.Widget{pathLine(path, readRange(in))}
+		return []ggui.Widget{pathLine(host, path, readRange(in))}
 	case protocol.ToolSearch:
 		return []ggui.Widget{fieldChips(in, "pattern", "path", "glob", "type", "mode")}
 	case protocol.ToolTodo, protocol.ToolPlan:
@@ -107,7 +108,7 @@ func toolInputForHost(m *model, host pageHost, tool, kind, args string, in map[s
 	case protocol.ToolExitPlan:
 		return []ggui.Widget{scrolled(toolFrame(mdview.Column(host, agent.Str(in, "plan"))).Pad(8, 12))}
 	case protocol.ToolFetch:
-		return []ggui.Widget{fieldChips(in, "url"), proseBlock(agent.Str(in, "prompt"))}
+		return []ggui.Widget{fetchURLChip(host, in), proseBlock(agent.Str(in, "prompt"))}
 	case protocol.ToolWebSearch:
 		return []ggui.Widget{fieldChips(in, "query", "allowed_domains", "blocked_domains")}
 	case protocol.ToolTask:
@@ -199,15 +200,57 @@ func textLines(s string) int {
 }
 
 // pathLine is the file a tool works on, with its icon, and a note after.
-func pathLine(path, note string) ggui.Widget {
+// When host is bound to a model, the path is clickable to open and
+// right-clickable for its file context menu.
+func pathLine(host pageHost, path, note string) ggui.Widget {
+	return pathLineFor(host, path, path, note)
+}
+
+func pathLineFor(host pageHost, display, target, note string) ggui.Widget {
+	var label ggui.Widget
+	if host.m != nil && target != "" {
+		dest := target
+		t := widget.Text(display).Size(12.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis()
+		tap := widget.Tap(t, func() {
+			if ggui.CurrentMods().Cmd() {
+				host.openLiteralPathExternal(dest, 0)
+				return
+			}
+			host.openLiteralPath(dest, 0)
+		}).Cursor(ggui.CursorShapePointer)
+		label = ui.ContextMenuFunc(tap, func() []ggui.Widget { return host.literalPathMenu(dest, 0) }).Name(display)
+	} else {
+		label = widget.Text(display).Size(12.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis().Selectable()
+	}
 	row := []ggui.Widget{
-		icon(fileIconName(baseName(path))).Size(14).Color(skin.Muted),
-		widget.Flex(widget.Text(path).Size(12.5).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis().Selectable(), 1),
+		icon(fileIconName(baseName(cmp.Or(target, display)))).Size(14).Color(skin.Muted),
+		widget.Flex(label, 1),
 	}
 	if note != "" {
 		row = append(row, muted(widget.Text(note).Size(12).NoWrap()))
 	}
 	return widget.Row(row...).Gap(6).Align(widget.AlignCenter)
+}
+
+// fetchURLChip renders ToolFetch's url field with left-click open and
+// right-click link context menu.
+func fetchURLChip(host pageHost, in map[string]any) ggui.Widget {
+	u := scalar(in["url"])
+	if u == "" {
+		return widget.Box()
+	}
+	var val ggui.Widget = widget.Text(u).Size(12).Font(ggui.DefaultMonoFont()).NoWrap().Ellipsis().Selectable()
+	if host.m != nil {
+		tap := widget.Tap(
+			widget.Text(u).Size(12).Font(ggui.DefaultMonoFont()).Color(skin.AccentBright).NoWrap().Ellipsis(),
+			func() { host.Open(u) },
+		).Cursor(ggui.CursorShapePointer)
+		val = ui.ContextMenuFunc(tap, func() []ggui.Widget { return host.LinkMenu(u) }).Name(u)
+	}
+	return widget.Row(
+		widget.Text("url").Size(11).Color(skin.ExtraMuted).NoWrap(),
+		widget.Flex(val, 1),
+	).Gap(6).Align(widget.AlignCenter)
 }
 
 // commandBlock is a command as a terminal shows it, with where it runs.
@@ -450,7 +493,7 @@ func parsePatch(patch string) []patchFile {
 }
 
 // patchView is a patch, a diff for each file it changes.
-func patchView(patch string) []ggui.Widget {
+func patchView(host pageHost, patch string) []ggui.Widget {
 	files := parsePatch(patch)
 	if len(files) == 0 {
 		return []ggui.Widget{toolLabel(T("Arguments")), scrolled(toolBlock(patch, false))}
@@ -458,7 +501,11 @@ func patchView(patch string) []ggui.Widget {
 	var rows []ggui.Widget
 	for _, f := range files {
 		note := map[string]string{"add": T("New file"), "delete": T("Deleted"), "update": ""}[f.Op]
-		rows = append(rows, pathLine(f.Path, note))
+		target := f.Path
+		if _, after, ok := strings.Cut(f.Path, " → "); ok {
+			target = after
+		}
+		rows = append(rows, pathLineFor(host, f.Path, target, note))
 		if len(f.Lines) > 0 {
 			rows = append(rows, diffBlock(f.Lines))
 		}

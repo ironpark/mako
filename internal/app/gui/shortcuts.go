@@ -327,9 +327,9 @@ func (m *model) shortcutAction(id string) func() {
 	case "find_in_session":
 		return m.openFind
 	case "find_next":
-		return func() { m.stepDiffSearch(1) }
+		return func() { m.stepSearch(1) }
 	case "find_prev":
-		return func() { m.stepDiffSearch(-1) }
+		return func() { m.stepSearch(-1) }
 	case "next_diff":
 		return func() { m.stepDiff(1) }
 	case "prev_diff":
@@ -386,9 +386,19 @@ func (m *model) handleEscape(host ggui.Host) {
 		return
 	}
 	if host != nil {
-		if sem := host.Semantics(); sem != nil && escapeCapturedInSemantics(sem) {
-			return
+		if sem := host.Semantics(); sem != nil {
+			if escapeCapturedByPopup(sem) {
+				return
+			}
+			if ggui.Peek(m.Page) == "workspace" && m.closeFindIn("") {
+				return
+			}
+			if escapeCapturedInSemantics(sem) {
+				return
+			}
 		}
+	} else if ggui.Peek(m.Page) == "workspace" && m.closeFindIn("") {
+		return
 	}
 	if ggui.Peek(m.Page) == "settings" {
 		m.Page.Set("workspace")
@@ -402,10 +412,7 @@ func (m *model) handleEscape(host ggui.Host) {
 	}
 }
 
-// escapeCapturedInSemantics reports whether the last painted accessibility tree
-// has an open dialog/popover, an open dropdown/menu, or a focused text/number
-// input that should keep Escape from leaving Settings.
-func escapeCapturedInSemantics(sem *ggui.SemTree) bool {
+func escapeCapturedByPopup(sem *ggui.SemTree) bool {
 	if _, ok := sem.Find(ggui.RoleDialog, ""); ok {
 		return true
 	}
@@ -418,6 +425,16 @@ func escapeCapturedInSemantics(sem *ggui.SemTree) bool {
 		case ggui.RoleOption:
 			return true
 		}
+	}
+	return false
+}
+
+// escapeCapturedInSemantics reports whether the last painted accessibility tree
+// has an open dialog/popover, an open dropdown/menu, or a focused text/number
+// input that should keep Escape from leaving Settings.
+func escapeCapturedInSemantics(sem *ggui.SemTree) bool {
+	if escapeCapturedByPopup(sem) {
+		return true
 	}
 	if focused, ok := sem.Focused(); ok {
 		switch focused.Role {

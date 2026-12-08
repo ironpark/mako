@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -135,9 +136,14 @@ type model struct {
 	GoalText             *ggui.StateValue[string]
 	GoalErr              *ggui.StateValue[string]
 	goalSession          string                   // the session GoalOpen edits
-	FindOpen             *ggui.StateValue[bool]   // the find bar is over the selected session; see find.go
+	FindOpen             *ggui.StateValue[bool]   // the find bar is over the active tab; see find.go
 	FindText             *ggui.StateValue[string] // the words it finds
-	findFocus            ggui.FocusRef            // focuses the find bar's field when opened
+	FindOwner            *ggui.StateValue[string] // window owner ("", spaceID, or paneWindowOwner) showing find
+	FindTab              *ggui.StateValue[string] // tab ID showing find ("" falls back to Selected in main window)
+	findFocus            ggui.FocusRef            // focuses the find bar's field when opened in main window
+	secFindFocus         map[string]*ggui.FocusRef
+	findStep             func(dir int) // steps the currently mounted findBar (+1 next, -1 prev)
+	findStepGen          uint64
 	quitting             bool
 	quitAsked            bool                     // a quit, not the close button, is closing the window; see tray.go
 	windowHidden         bool                     // main window is hidden into the tray
@@ -154,10 +160,14 @@ type model struct {
 	Search      *ggui.StateValue[searchView]
 	searchFocus ggui.FocusRef
 
-	DaemonState   *ggui.StateValue[daemonState]
-	DaemonLog     *ggui.StateValue[[]string]
-	daemonGen     int  // UI goroutine only; see startAutoDaemon
-	daemonProbing bool // a probe of the daemon is under way; see recoverLocalDaemon
+	DaemonState      *ggui.StateValue[daemonState]
+	DaemonLog        *ggui.StateValue[[]string]
+	daemonLogViewers atomic.Int32 // active Settings ▸ Daemon log views; atomic across UI and poll goroutines
+	lastTailedLogMu  sync.Mutex   // serializes background tailing and guards lastTailedInit and lastTailedLog
+	lastTailedInit   bool
+	lastTailedLog    []string
+	daemonGen        int  // UI goroutine only; see startAutoDaemon
+	daemonProbing    bool // a probe of the daemon is under way; see recoverLocalDaemon
 
 	Conn  *ggui.StateValue[connState]
 	Nodes *ggui.StateValue[[]*protocol.Node]
@@ -313,20 +323,22 @@ type model struct {
 	// ShownDoc is WinDoc as the window draws it, with the sidebars swapped
 	// when the SwapSidebars setting is on. Layout edits always operate on
 	// WinDoc so saved documents keep their canonical order.
-	ShownDoc         ggui.Readable[*layoutdoc.Doc]
-	blocks           *blockRegistry
-	winStates        map[string]*nodeState
-	winDocBody       string
-	winDocBad        string
-	LayoutStage      *ggui.StateValue[*protocol.LayoutStage]
-	ProjectAgents    *ggui.StateValue[projectAgentsView]
-	projectAgentsGen uint64
-	Forge            forgeState                          // the GitHub tab, and the watch on the branch
-	Tunnels          *tunnelState                        // ports of other nodes forwarded here
-	Pick             *folderPick                         // the New session dialog's folder picker
-	Proj             *projectAsk                         // the project dialogs; see projectmenu.go
-	projectsSent     map[string][]*protocol.ProjectScope // by node, the projects its daemon was last told; UI goroutine only
-	Shell            *shellView                          // a background command shown in full; see tasks.go
+	ShownDoc              ggui.Readable[*layoutdoc.Doc]
+	blocks                *blockRegistry
+	winStates             map[string]*nodeState
+	winDocBody            string
+	winDocBad             string
+	LayoutStage           *ggui.StateValue[*protocol.LayoutStage]
+	ProjectAgents         *ggui.StateValue[projectAgentsView]
+	projectAgentsGen      uint64
+	projectAgentsBusy     bool                                // UI goroutine only: RPC in flight for projectAgentsBusyRoot
+	projectAgentsBusyRoot fileRoot                            // UI goroutine only
+	Forge                 forgeState                          // the GitHub tab, and the watch on the branch
+	Tunnels               *tunnelState                        // ports of other nodes forwarded here
+	Pick                  *folderPick                         // the New session dialog's folder picker
+	Proj                  *projectAsk                         // the project dialogs; see projectmenu.go
+	projectsSent          map[string][]*protocol.ProjectScope // by node, the projects its daemon was last told; UI goroutine only
+	Shell                 *shellView                          // a background command shown in full; see tasks.go
 	// launches are the new sessions' tabs' states, by tab; launchSeq
 	// numbers the next, and lastAgent is the agent the last one started.
 	// UI goroutine only.
@@ -439,6 +451,8 @@ func newModel(cfg *config.Config, addr string) *model {
 		GoalErr:              ggui.State(""),
 		FindOpen:             ggui.State(false),
 		FindText:             ggui.State(""),
+		FindOwner:            ggui.State(""),
+		FindTab:              ggui.State(""),
 		GlobalToggleShortcut: ggui.State(strings.TrimSpace(os.Getenv("MAKO_GLOBAL_SHORTCUT"))),
 		SearchQuery:          ggui.State(""),
 		SearchOpen:           ggui.State(false),
@@ -453,7 +467,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		providers:            newProvidersState(),
 		policies:             newPoliciesState(),
 		store:                newStoreState(),
-		AgentBlocks:          ggui.State([]*protocol.AgentBlock(nil)),
+		AgentBlocks:          ggui.State([]*protocol.AgentBlock(nil)).WithEqual(protocol.Equal),
 		files:                newFilesState(),
 		ws:                   newWsState(),
 		prefsWriter:          &fileWriter{what: "settings"},
@@ -804,6 +818,7 @@ func (m *model) attach(id string) {
 // closeTab detaches a session's tab, closing its pane if it was the last
 // there; the session keeps running.
 func (m *model) closeTab(id string) {
+	m.clearFindForTab(id)
 	if !slices.Contains(ggui.Peek(m.Tabs), id) {
 		return
 	}
@@ -862,6 +877,9 @@ func (m *model) forgetClosedTabs() {
 // forgetTabs forgets the tabs gone says are, setting the window's state
 // once for them all.
 func (m *model) forgetTabs(gone func(id string) bool) {
+	if ft := ggui.Peek(m.FindTab); ft != "" && gone(ft) {
+		m.clearFindForTab(ft)
+	}
 	for id := range m.conns {
 		if gone(id) {
 			m.dropConn(id)

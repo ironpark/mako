@@ -96,15 +96,17 @@ func TestDiagnoseDirWritesStatsAndStopsOnCancel(t *testing.T) {
 
 	logPath := filepath.Join(dir, "stats.log")
 	deadline := time.Now().Add(2 * time.Second)
+	var content string
 	for {
 		data, err := os.ReadFile(logPath)
-		if err == nil && strings.Contains(string(data), "# mako-gui ") && strings.Contains(string(data), "\n20") {
+		content = string(data)
+		if err == nil && strings.Contains(content, "# mako-gui ") && strings.Contains(content, "\n# idle: longest ") {
 			break
 		}
 		if time.Now().After(deadline) {
 			cancel()
 			<-done
-			t.Fatalf("stats.log was not populated in time (err=%v, data=%q)", err, string(data))
+			t.Fatalf("stats.log was not populated in time (err=%v, data=%q)", err, content)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -114,6 +116,36 @@ func TestDiagnoseDirWritesStatsAndStopsOnCancel(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("diagnoseDir did not stop on context cancellation")
+	}
+
+	data, err := os.ReadFile(logPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	var headerFields []string
+	var metricsIdx int = -1
+	for i, line := range lines {
+		if strings.HasPrefix(line, "# time ") {
+			headerFields = strings.Fields(strings.TrimPrefix(line, "# "))
+		}
+		if metricsIdx < 0 && strings.HasPrefix(line, "20") {
+			metricsIdx = i
+		}
+	}
+	if len(headerFields) == 0 || headerFields[len(headerFields)-1] != "longest_idle_s" {
+		t.Fatalf("header missing trailing longest_idle_s column: %v", headerFields)
+	}
+	if metricsIdx < 0 || metricsIdx+1 >= len(lines) {
+		t.Fatalf("missing metrics row or following # idle line in stats.log:\n%s", string(data))
+	}
+	rowFields := strings.Fields(lines[metricsIdx])
+	if len(rowFields) != len(headerFields) {
+		t.Fatalf("metrics row has %d fields, header has %d:\nheader: %v\nrow:    %v", len(rowFields), len(headerFields), headerFields, rowFields)
+	}
+	idleLine := lines[metricsIdx+1]
+	if !strings.HasPrefix(idleLine, "# idle: longest ") || !strings.Contains(idleLine, ", now ") || !strings.Contains(idleLine, "/1 min (") || !strings.HasSuffix(idleLine, ") >=2s") {
+		t.Fatalf("unexpected # idle line right below metrics row: %q", idleLine)
 	}
 }
 

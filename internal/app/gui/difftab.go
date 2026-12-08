@@ -402,6 +402,7 @@ func (m *model) followChangesWithCheckpoint(g diffGroup, ch *protocol.GitChanges
 
 // closeDiff closes a diff's tab.
 func (m *model) closeDiff(id string) {
+	m.clearFindForTab(id)
 	m.closeTab(id)
 	if m.diffSearch != nil {
 		m.diffSearch.dropScroll(id)
@@ -497,7 +498,7 @@ func diffTabFace(m *model, id string, d diffTab, selected, focused bool) ggui.Wi
 	case d.Base != "":
 		label += " ← " + d.Base
 	}
-	return ui.EditorTab(label, func() {
+	t := ui.EditorTab(label, func() {
 		// The bar is drawn again as the first tap shows the tab, so the
 		// last tap is kept with the model.
 		if last := m.lastTap; last.id == id && time.Since(last.at) < doubleTap {
@@ -508,6 +509,7 @@ func diffTabFace(m *model, id string, d diffTab, selected, focused bool) ggui.Wi
 	}).Icon(statusIcon(d.File.GetStatus())).MaxLabelWidth(190).
 		Status(nil).Selected(selected).Current(focused).Preview(d.Preview).
 		OnClose(func() { m.closeDiff(id) }).CloseName(Tf("Close %s", label))
+	return diffTabMenu(m, t, id, func() { m.closeDiff(id) })
 }
 
 // diffTabView is a diff tab's content: the file's line and the diff's

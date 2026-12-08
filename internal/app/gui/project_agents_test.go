@@ -3,10 +3,12 @@ package gui
 import (
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/widget"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -108,9 +110,40 @@ func TestProjectAgentMonitorExplainsOlderDaemons(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.RevisionProjectAgents - 1}})
+	m.projectAgentsBusy = true
+	m.projectAgentsBusyRoot = fileRoot{Node: "n", Path: "/other"}
+	root := fileRoot{Node: "n", Path: "/project"}
+	m.loadProjectAgents(root)
+	if v := ggui.Peek(m.ProjectAgents); v.Err == "" || v.Loading || !v.Loaded {
+		t.Fatalf("old daemon was not explained: %+v", v)
+	}
+	if m.projectAgentsBusy || m.projectAgentsBusyRoot != (fileRoot{}) {
+		t.Fatalf("old daemon did not clear busy state: busy=%v root=%+v", m.projectAgentsBusy, m.projectAgentsBusyRoot)
+	}
+	gen := m.projectAgentsGen
+	if gen != 1 {
+		t.Fatalf("projectAgentsGen after old daemon error = %d, want 1", gen)
+	}
+	// Repeating for the same old-daemon root must not bump projectAgentsGen.
+	m.loadProjectAgents(root)
+	if m.projectAgentsGen != gen {
+		t.Fatalf("repeated old-daemon loadProjectAgents bumped projectAgentsGen from %d to %d", gen, m.projectAgentsGen)
+	}
+}
+
+func TestLoadProjectAgentsNilPostDoesNotMutateState(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	m := newModel(config.Default(), "")
+	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.RevisionProjectAgents}})
 	m.loadProjectAgents(fileRoot{Node: "n", Path: "/project"})
-	if v := ggui.Peek(m.ProjectAgents); v.Err == "" || v.Loading {
-		t.Fatal("old daemon was not explained")
+	if m.projectAgentsGen != 0 {
+		t.Fatalf("projectAgentsGen with nil post = %d, want 0", m.projectAgentsGen)
+	}
+	if m.projectAgentsBusy || m.projectAgentsBusyRoot != (fileRoot{}) {
+		t.Fatalf("busy state mutated with nil post: busy=%v root=%+v", m.projectAgentsBusy, m.projectAgentsBusyRoot)
+	}
+	if v := ggui.Peek(m.ProjectAgents); v != (projectAgentsView{}) {
+		t.Fatalf("ProjectAgents mutated with nil post: %+v", v)
 	}
 }
 
@@ -118,5 +151,92 @@ func TestProjectMessagePreviewPreservesUnicode(t *testing.T) {
 	text := strings.Repeat("메시지", 100) + "\ncontinued"
 	if got := projectMessagePreview(text); len([]rune(got)) != 181 || !strings.HasSuffix(got, "…") {
 		t.Fatalf("preview: %q", got)
+	}
+}
+
+func TestLoadProjectAgentsDeduplicatesUnchangedBackgroundRefreshes(t *testing.T) {
+	m, p := daemonApp(t)
+	m.DetailsOpen.Set(false)
+	p.Frame()
+
+	proj := t.TempDir()
+	c, err := m.link.client(t.Context())
+	if err != nil {
+		t.Fatalf("client: %v", err)
+	}
+	if _, err := c.Open(t.Context(), &protocol.OpenSession{Agent: "sleeper", Project: proj, Cols: 80, Rows: 24}); err != nil {
+		t.Fatalf("Open first sleeper: %v", err)
+	}
+	root := fileRoot{Node: ggui.Peek(m.Conn).Self.GetId(), Path: proj}
+
+	// Initial load flips Loading=true and populates Data + Updated.
+	m.loadProjectAgents(root)
+	if !ggui.Peek(m.ProjectAgents).Loading {
+		t.Fatal("initial loadProjectAgents did not mark Loading=true")
+	}
+	probeUntil(t, p, "initial project agents load", func() bool {
+		return ggui.Peek(m.ProjectAgents).Loaded && !m.projectAgentsBusy
+	})
+	first := ggui.Peek(m.ProjectAgents)
+	if first.Err != "" || first.Loading || first.Updated.IsZero() || len(first.Data.GetAgents()) != 1 {
+		t.Fatalf("initial ProjectAgents = %+v", first)
+	}
+
+	// Watch reactive invalidations of m.ProjectAgents.
+	var watchFires atomic.Int32
+	watchP := ggui.ProbeBuilder(func() ggui.Widget {
+		return ggui.Reactive(func() ggui.Widget {
+			_ = m.ProjectAgents.Get()
+			watchFires.Add(1)
+			return widget.Box()
+		})
+	}, ggui.Sz(100, 100))
+	defer watchP.Close()
+	watchP.Frame()
+	watchFires.Store(0)
+
+	// Background refresh with an equal snapshot must NOT flip Loading=true,
+	// must deduplicate overlapping calls, and must produce 0 reactive writes.
+	m.loadProjectAgents(root)
+	if !m.projectAgentsBusy {
+		t.Fatal("background loadProjectAgents did not set projectAgentsBusy")
+	}
+	if ggui.Peek(m.ProjectAgents).Loading {
+		t.Fatal("background loadProjectAgents flipped Loading=true on already-loaded root")
+	}
+	gen := m.projectAgentsGen
+	m.loadProjectAgents(root)
+	if m.projectAgentsGen != gen {
+		t.Fatal("overlapping loadProjectAgents for same root was not deduplicated")
+	}
+	probeUntil(t, p, "background refresh finished", func() bool { return !m.projectAgentsBusy })
+	watchP.Frame()
+
+	second := ggui.Peek(m.ProjectAgents)
+	if got := watchFires.Load(); got != 0 {
+		t.Fatalf("reactive watcher fired %d times on unchanged background refresh, want 0\nfirst:  %v\nsecond: %v", got, first.Data, second.Data)
+	}
+	if second.Data != first.Data {
+		t.Fatal("unchanged background refresh replaced Data pointer")
+	}
+	if !second.Updated.Equal(first.Updated) {
+		t.Fatalf("unchanged background refresh moved Updated from %v to %v", first.Updated, second.Updated)
+	}
+
+	// Opening another agent in the same project changes the snapshot and
+	// must publish once to reactive watchers.
+	if _, err := c.Open(t.Context(), &protocol.OpenSession{Agent: "sleeper", Project: proj, Cols: 80, Rows: 24}); err != nil {
+		t.Fatalf("Open second sleeper: %v", err)
+	}
+	m.loadProjectAgents(root)
+	probeUntil(t, p, "changed refresh finished", func() bool { return !m.projectAgentsBusy })
+	watchP.Frame()
+
+	if got := watchFires.Load(); got != 1 {
+		t.Fatalf("reactive watcher fired %d times on changed refresh, want 1", got)
+	}
+	third := ggui.Peek(m.ProjectAgents)
+	if len(third.Data.GetAgents()) != 2 || third.Data == first.Data {
+		t.Fatalf("changed refresh did not update Data: %+v", third)
 	}
 }

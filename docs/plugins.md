@@ -1253,7 +1253,7 @@ and the package; the URL may redirect, to https, 3 times at most.
 | `internal/plugin` | Manifests, the runtimes (qngg for JS, `wasm_component.go` via `wasmtime-pure-go` for `.wasm`), limits, the Host API's handlers (including `git.go`, `githost.go`, `bundled.go`), trees and the folder's reading. |
 | `internal/plugin/builtin` | Embedded bundled first-party plugins (`mako-git`), overridable from disk during development with `MAKO_DEV_BUNDLED_PLUGINS=<path>` (e.g. `MAKO_DEV_BUNDLED_PLUGINS=$PWD/internal/plugin/builtin`) for live hot-reload. |
 | `internal/app/daemon/plugins.go` | The requests of [protocol.md](protocol.md#plugins), plus `plugin_git.go` for local and peer-forwarded Git/Forge hosts. |
-| `internal/app/gui/plugin*.go`, `sidebarpages.go` | The blocks' frames and trees (`pluginui.go`, `pluginui_extra.go`), left sidebar plugin pages (`sidebarpages.go`), custom workspace plugin tabs (`plugintab.go`), the bar asking, Settings ▸ Plugins, the store (`pluginstore*.go`) and the placeholder offering to install (`pluginmissing.go`). |
+| `internal/app/gui/plugin*.go`, `internal/app/gui/blockview`, `sidebarpages.go` | The blocks' frames (`pluginblock.go`) and trees (`blockview/ui.go`, `blockview/ui_extra.go`), left sidebar plugin pages (`sidebarpages.go`), custom workspace plugin tabs (`plugintab.go`), the bar asking, Settings ▸ Plugins, the store (`pluginstore*.go`) and the placeholder offering to install (`missingPluginBlock` in `pluginblock.go`). |
 | `internal/plugin/pack` | The `.makoplugin` package: packing, signing, opening, keys. |
 | `internal/plugin/registry` | A registry's index, its URL, and the fetcher of indexes and packages. |
 | `internal/plugin/store` | Registries, installs, pins and blocklists on a node (`plugin.Installs`). |
@@ -1272,7 +1272,7 @@ requests to a test's server, for end-to-end runs; the daemon logs that it
 does. `MAKO_PLUGIN_REGISTRY_TEST=1` lets registries and packages be on
 loopback by http, and leaves the default registry out, so that a test
 reaches no registry on the internet. Both are read only by a build with
-the `makotest` tag (`internal/testhooks`); any other build ignores them.
+the `makotest` tag (`internal/sys/testhooks`); any other build ignores them.
 The daemon's own HTTP for plugins and registries reaches public addresses
 alone: none that IANA's special-purpose registries do not mark global, and
 no IPv6 form of an IPv4 address (mapped, compatible, SIIT, NAT64, 6to4)

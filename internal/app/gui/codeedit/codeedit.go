@@ -17,6 +17,7 @@ import (
 	"golang.org/x/text/width"
 
 	"github.com/ironpark/mako/internal/app/gui/skin"
+	"github.com/ironpark/mako/internal/dev/gitops/gitref"
 	"github.com/ironpark/mako/pkg/rope"
 )
 
@@ -52,6 +53,7 @@ type Editor struct {
 	Caret *ggui.StateValue[CaretPos]
 
 	focused          bool
+	winBlurred       bool // tracks OS window blur to restart caret blink on focus return
 	scrollX, scrollY float64
 	// lastText and lastCaret are what the view was last scrolled to show,
 	// so it follows the caret only when an edit or a motion moved it.
@@ -67,6 +69,13 @@ type Editor struct {
 	rope      *rope.Rope
 	linesText string
 	widest    int // the longest line's length in bytes, which bounds its cells
+
+	// In-file find state (byte ranges in st.Text, sorted top-to-bottom).
+	findNeedle    string
+	findMatches   [][2]int
+	findCur       int // index into findMatches, or -1
+	findText      string
+	revealPending bool
 
 	// From the last paint, in logical pixels.
 	pal          skin.Palette
@@ -89,18 +98,19 @@ type StyleSpan struct {
 }
 
 const (
-	editorPad  = 8  // above the first line and left of the text
-	gutterGap  = 16 // between the line numbers and the text
-	defaultTab = 4
-	wheelLines = 3
-	cursorRate = 530 * time.Millisecond
+	editorPad         = 8  // above the first line and left of the text
+	gutterGap         = 16 // between the line numbers and the text
+	defaultTab        = 4
+	wheelLines        = 3
+	cursorRate        = 530 * time.Millisecond
+	caretBlinkTimeout = 10 * time.Second
 )
 
 func New(text *ggui.StateValue[string], style func() Style) *Editor {
 	e := &Editor{
 		text:  text,
 		input: widget.TextInput(text).NoWrap(),
-		style: style, tabSize: defaultTab, goalCol: -1, dragFrom: -1, pal: skin.Dark,
+		style: style, tabSize: defaultTab, goalCol: -1, dragFrom: -1, findCur: -1, pal: skin.Dark,
 		Caret: ggui.State(CaretPos{Line: 1, Col: 1, Lines: 1}),
 	}
 	// A file opens at its start, where a text field would put the caret
@@ -132,6 +142,226 @@ func (e *Editor) GoToLine(line int) {
 		return
 	}
 	e.applyLine(line)
+}
+
+// FindQuery starts or updates an incremental in-file search for needle,
+// picking the first match at or after the start of the current selection
+// (wrapping to the top if none follows) so incremental typing ("h" -> "ha" ->
+// "hay") stays anchored on the current match. Returns 1-based match index and
+// total match count, or (0, 0) when cleared or not found.
+func (e *Editor) FindQuery(needle string) (at, count int) {
+	if needle == "" {
+		e.clearFind()
+		return 0, 0
+	}
+	st := e.input.EditingState()
+	e.findNeedle = needle
+	e.findMatches = computeFindMatches(st.Text, needle)
+	e.findText = st.Text
+	if len(e.findMatches) == 0 {
+		e.findCur = -1
+		e.revealPending = false
+		e.Publish()
+		ggui.RepaintAll()
+		return 0, 0
+	}
+	anchor := min(st.Anchor, st.Caret)
+	idx := sort.Search(len(e.findMatches), func(i int) bool { return e.findMatches[i][0] >= anchor })
+	if idx >= len(e.findMatches) {
+		idx = 0
+	}
+	e.findCur = idx
+	e.selectFindMatch(idx)
+	return e.findCur + 1, len(e.findMatches)
+}
+
+// Find searches for needle top-to-bottom. When needle differs from the active
+// query it behaves like FindQuery; when needle matches the active query it
+// steps to the next (forward == true) or previous (forward == false) match
+// with wrap-around. Returns 1-based match index and total match count.
+func (e *Editor) Find(needle string, forward bool) (at, count int) {
+	if needle == "" {
+		e.clearFind()
+		return 0, 0
+	}
+	if needle != e.findNeedle {
+		return e.FindQuery(needle)
+	}
+	st := e.input.EditingState()
+	e.syncFindMatches(st.Text)
+	if len(e.findMatches) == 0 {
+		e.findCur = -1
+		e.revealPending = false
+		e.Publish()
+		ggui.RepaintAll()
+		return 0, 0
+	}
+	if e.findCur < 0 || e.findCur >= len(e.findMatches) {
+		if forward {
+			e.findCur = 0
+		} else {
+			e.findCur = len(e.findMatches) - 1
+		}
+	} else if forward {
+		e.findCur = (e.findCur + 1) % len(e.findMatches)
+	} else {
+		e.findCur = (e.findCur - 1 + len(e.findMatches)) % len(e.findMatches)
+	}
+	e.selectFindMatch(e.findCur)
+	return e.findCur + 1, len(e.findMatches)
+}
+
+// FindRefresh recomputes matches for the active query after buffer edits
+// without stealing focus or moving the user's caret.
+func (e *Editor) FindRefresh() (at, count int) {
+	if e.findNeedle == "" {
+		return 0, 0
+	}
+	st := e.input.EditingState()
+	e.syncFindMatches(st.Text)
+	ggui.RepaintAll()
+	if len(e.findMatches) == 0 || e.findCur < 0 {
+		return 0, 0
+	}
+	return e.findCur + 1, len(e.findMatches)
+}
+
+// EndFind clears active find highlights while leaving the caret/selection at
+// the last visited match so the user can edit immediately.
+func (e *Editor) EndFind() {
+	e.clearFind()
+}
+
+func (e *Editor) clearFind() {
+	e.findNeedle = ""
+	e.findMatches = nil
+	e.findCur = -1
+	e.findText = ""
+	e.revealPending = false
+	e.Publish()
+	ggui.RepaintAll()
+}
+
+func (e *Editor) selectFindMatch(idx int) {
+	m := e.findMatches[idx]
+	e.input.Select(m[0], m[1])
+	if e.rect.Size.H > 0 && e.cellW > 0 && e.lineH > 0 {
+		st := e.input.EditingState()
+		rpe := e.ensureRope(st.Text)
+		numLines := rpe.Lines()
+		digits := max(len(strconv.Itoa(numLines)), 3)
+		gutterW := editorPad + float64(digits)*e.cellW + gutterGap
+		view := ggui.Sz(e.rect.Size.W-gutterW-editorPad, e.rect.Size.H-editorPad)
+		startLine := rpe.LineOf(m[0])
+		startLS, startLE := rpe.LineStart(startLine), rpe.LineEnd(startLine)
+		startCol := e.column(st.Text[startLS:startLE], m[0]-startLS)
+		endLine := rpe.LineOf(m[1])
+		endLS, endLE := rpe.LineStart(endLine), rpe.LineEnd(endLine)
+		endCol := e.column(st.Text[endLS:endLE], m[1]-endLS)
+		e.reveal(startLine, startCol, view)
+		e.reveal(endLine, endCol, view)
+		e.clampScroll(numLines, endCol, view)
+	}
+	e.revealPending = true
+	e.Publish()
+	ggui.RepaintAll()
+}
+
+func (e *Editor) syncFindMatches(text string) {
+	if e.findNeedle == "" {
+		e.findMatches = nil
+		e.findCur = -1
+		e.findText = ""
+		return
+	}
+	if e.findText == text {
+		return
+	}
+	prevLo := -1
+	if e.findCur >= 0 && e.findCur < len(e.findMatches) {
+		prevLo = e.findMatches[e.findCur][0]
+	}
+	e.findMatches = computeFindMatches(text, e.findNeedle)
+	e.findText = text
+	if len(e.findMatches) == 0 {
+		e.findCur = -1
+		return
+	}
+	anchor := prevLo
+	if anchor < 0 {
+		st := e.input.EditingState()
+		anchor = min(st.Anchor, st.Caret)
+	}
+	idx := sort.Search(len(e.findMatches), func(i int) bool { return e.findMatches[i][0] >= anchor })
+	if idx >= len(e.findMatches) {
+		idx = len(e.findMatches) - 1
+	}
+	e.findCur = idx
+}
+
+func computeFindMatches(text, needle string) [][2]int {
+	if needle == "" || text == "" {
+		return nil
+	}
+	fm := gitref.NewFoldMatcher(needle)
+	var out [][2]int
+	for from := 0; from < len(text); {
+		lo, hi := fm.Index(text, from)
+		if lo < 0 || hi <= lo {
+			break
+		}
+		out = append(out, [2]int{lo, hi})
+		from = hi
+	}
+	return out
+}
+
+func (e *Editor) paintRangeBg(body *ggui.Canvas, line string, start, end, mLo, mHi int, colX func(int) float64, y float64, bg color.Color) {
+	if mLo <= end && mHi > start && (mLo < end || mHi > end) {
+		a := e.column(line, max(mLo, start)-start)
+		b := e.column(line, min(mHi, end)-start)
+		if mHi > end {
+			b++
+		}
+		if b > a {
+			body.FillRect(ggui.Rct(ggui.Pt(colX(a), y), ggui.Sz(float64(b-a)*e.cellW, e.lineH)), bg)
+		}
+	}
+}
+
+func findHighlightColors(pal skin.Palette) (passive, active color.RGBA) {
+	base := pal.Surface0
+	tint := pal.DotWaiting
+	if base.A == 0 {
+		if pal.Dark {
+			base = skin.Dark.Surface0
+		} else {
+			base = skin.Light.Surface0
+		}
+	}
+	if tint.A == 0 {
+		if pal.Dark {
+			tint = skin.Dark.DotWaiting
+		} else {
+			tint = skin.Light.DotWaiting
+		}
+	}
+	if pal.Dark {
+		return lerpRGBA(base, tint, 0.24), lerpRGBA(base, tint, 0.50)
+	}
+	return lerpRGBA(base, tint, 0.26), lerpRGBA(base, tint, 0.54)
+}
+
+func lerpRGBA(a, b color.RGBA, t float64) color.RGBA {
+	mix := func(x, y uint8) uint8 {
+		return uint8(math.Round(float64(x) + (float64(y)-float64(x))*t))
+	}
+	return color.RGBA{
+		R: mix(a.R, b.R),
+		G: mix(a.G, b.G),
+		B: mix(a.B, b.B),
+		A: 0xff,
+	}
 }
 
 func (e *Editor) applyLine(line int) {
@@ -318,6 +548,7 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	}
 	st := e.input.EditingState()
 	text := st.Text
+	e.syncFindMatches(text)
 	rpe := e.ensureRope(text)
 	numLines := rpe.Lines()
 	digits := max(len(strconv.Itoa(numLines)), 3)
@@ -329,9 +560,10 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	caretLineStart := rpe.LineStart(caretLine)
 	caretLineEnd := rpe.LineEnd(caretLine)
 	caretCol := e.column(text[caretLineStart:caretLineEnd], st.Caret-caretLineStart)
-	if st.Caret != e.lastCaret || text != e.lastText {
+	if st.Caret != e.lastCaret || text != e.lastText || e.revealPending {
 		e.reveal(caretLine, caretCol, view)
 		e.lastCaret, e.lastText = st.Caret, text
+		e.revealPending = false
 	}
 	e.clampScroll(numLines, caretCol, view)
 
@@ -357,10 +589,32 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 	if e.colors != nil {
 		spans = e.colors(text, e.pal)
 	}
+	passiveBg, activeBg := findHighlightColors(e.pal)
+	mi := 0
+	if len(e.findMatches) > 0 && first >= 0 && first < numLines {
+		firstStart := rpe.LineStart(first)
+		mi = sort.Search(len(e.findMatches), func(k int) bool { return e.findMatches[k][1] > firstStart })
+	}
 	for i := max(first, 0); i <= last; i++ {
 		start, end := rpe.LineStart(i), rpe.LineEnd(i)
 		line := text[start:end]
 		y := lineY(i)
+		// Passive find matches behind selection and text, even when unfocused.
+		for mi < len(e.findMatches) && e.findMatches[mi][1] <= start {
+			mi++
+		}
+		activeOnLine := false
+		for k := mi; k < len(e.findMatches); k++ {
+			m := e.findMatches[k]
+			if m[0] > end {
+				break
+			}
+			if k == e.findCur {
+				activeOnLine = true
+				continue
+			}
+			e.paintRangeBg(body, line, start, end, m[0], m[1], colX, y, passiveBg)
+		}
 		// The selection, running past the line's end when it goes on.
 		if lo < hi && lo <= end && hi >= start {
 			a := e.column(line, max(lo, start)-start)
@@ -369,6 +623,11 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 				b++
 			}
 			body.FillRect(ggui.Rct(ggui.Pt(colX(a), y), ggui.Sz(float64(b-a)*e.cellW, e.lineH)), e.pal.Selection)
+		}
+		// Active find match on top of selection so it stays distinct even when unfocused.
+		if activeOnLine && e.findCur >= 0 && e.findCur < len(e.findMatches) {
+			m := e.findMatches[e.findCur]
+			e.paintRangeBg(body, line, start, end, m[0], m[1], colX, y, activeBg)
 		}
 		e.paintLine(body, line, start, spans, x0, y+textTop)
 		num := strconv.Itoa(i + 1)
@@ -388,16 +647,37 @@ func (e *Editor) Paint(dst *ggui.Canvas, r ggui.Rect) {
 		body.FillRect(ggui.Rct(ggui.Pt(colX(a), lineY(caretLine)+e.lineH-2), ggui.Sz(float64(b-a)*e.cellW, 1)), e.pal.Fg)
 	}
 	if e.focused && !e.readOnly {
-		now := ggui.FrameTime()
-		phase := now.Sub(e.blinkFrom) / cursorRate
-		if phase%2 == 0 || !p.CursorBlink {
-			body.FillRect(caret, e.pal.Fg)
-		}
-		if p.CursorBlink {
-			ggui.WakeAt(e.blinkFrom.Add((phase + 1) * cursorRate))
-		}
+		e.paintCaret(body, caret, p.CursorBlink)
 	}
 	e.input.PaintCustom(clip, r, func(*ggui.Canvas, ggui.Rect, widget.TextInputState) ggui.Rect { return caret })
+}
+
+// paintCaret draws the caret while the editor has focus, blinking until
+// caretBlinkTimeout elapses without input or the OS window loses focus,
+// after which it rests solid visible without scheduling further wakes.
+func (e *Editor) paintCaret(dst *ggui.Canvas, caret ggui.Rect, blink bool) {
+	now := ggui.FrameTime()
+	if !ggui.WindowFocused() {
+		e.winBlurred = true
+		dst.FillRect(caret, e.pal.Fg)
+		return
+	}
+	if e.winBlurred {
+		e.winBlurred = false
+		e.blinkFrom = now
+	}
+	if e.blinkFrom.IsZero() || now.Before(e.blinkFrom) {
+		e.blinkFrom = now
+	}
+	if !blink || now.Sub(e.blinkFrom) >= caretBlinkTimeout {
+		dst.FillRect(caret, e.pal.Fg)
+		return
+	}
+	phase := now.Sub(e.blinkFrom) / cursorRate
+	if phase%2 == 0 {
+		dst.FillRect(caret, e.pal.Fg)
+	}
+	ggui.WakeAt(e.blinkFrom.Add((phase + 1) * cursorRate))
 }
 
 // paintLine draws one line from its text's offset start: runs of plain
@@ -505,14 +785,15 @@ func (e *Editor) HandleKey(ev ggui.KeyEvent) {
 	switch ev.Kind {
 	case ggui.KeyFocus, ggui.KeyBlur:
 		e.focused = ev.Kind == ggui.KeyFocus
-		e.blinkFrom = ggui.Now()
+		e.blinkFrom = time.Time{}
 		e.input.HandleKey(ev)
 	case ggui.KeyText:
 		if !e.readOnly {
+			e.blinkFrom = time.Time{}
 			e.input.HandleKey(ev)
 		}
 	case ggui.KeyPress:
-		e.blinkFrom = ggui.Now()
+		e.blinkFrom = time.Time{}
 		if e.input.EditingState().Composing {
 			e.input.HandleKey(ev)
 			return
@@ -759,6 +1040,10 @@ func (e *Editor) ClaimsChord(ev ggui.KeyEvent) bool {
 		return !e.readOnly && !ev.Mods.Ctrl && !ev.Mods.Alt && !ev.Mods.Meta
 	case ggui.KeySlash:
 		return ev.Mods.Cmd() && !e.readOnly && e.comment != ""
+	case ggui.KeyV:
+		// Only claim plain Cmd+V for paste; let Cmd+Shift+V reach window shortcuts
+		// (such as Toggle Markdown preview).
+		return ev.Mods.Cmd() && !ev.Mods.Shift && !ev.Mods.Alt
 	}
 	return e.input.ClaimsChord(ev)
 }
@@ -769,9 +1054,16 @@ func (e *Editor) HandleTick() bool {
 	if e.readOnly {
 		return false
 	}
+	before := e.input.EditingState()
 	more := e.input.HandleTick()
-	if e.input.EditingState().Composing {
+	after := e.input.EditingState()
+	changed := after != before
+	if changed || (more && !after.Composing) {
+		e.blinkFrom = time.Time{}
+	}
+	if changed {
 		e.Publish()
+		ggui.RepaintAll()
 	}
 	return more
 }
@@ -808,7 +1100,7 @@ func (e *Editor) HandlePointer(ev ggui.PointerEvent) bool {
 		if ev.Button != ggui.MouseButtonLeft {
 			return false
 		}
-		e.blinkFrom, e.goalCol = ggui.Now(), -1
+		e.blinkFrom, e.goalCol = time.Time{}, -1
 		now := ggui.FrameTime()
 		if now.Sub(e.lastClick) < 400*time.Millisecond && math.Abs(ev.Pos.X-e.lastPos.X) < 4 && math.Abs(ev.Pos.Y-e.lastPos.Y) < 4 {
 			e.clicks++

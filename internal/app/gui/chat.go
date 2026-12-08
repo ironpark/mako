@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"image/color"
 	"maps"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1248,7 +1249,8 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 		if marks := chatMarks(msg.GetText()); marks != nil {
 			return markedTurn(m, id, info, msg, marks)
 		}
-		bubble := widget.Box(widget.Text(msg.GetText()).Size(14).Selectable()).
+		host := sessionPageHostFor(m, id, info, "conversation.md")
+		bubble := widget.Box(userPromptText(host, msg.GetText())).
 			Fill(skin.Surface2).Radius(12).Pad(10, 14).MaxWidth(680)
 		actions := copyButton(m, msg.GetText())
 		if rewind != nil {
@@ -1293,6 +1295,120 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 	}
 	host := sessionPageHostFor(m, id, info, "conversation.md")
 	return &withCopy{content: mdview.Column(host, msg.GetText()), button: copyButton(m, msg.GetText())}
+}
+
+type promptSegment struct {
+	text string
+	link bool
+}
+
+var promptURLRe = regexp.MustCompile(`(?i)(?:https?://|file://|mailto:)[^\s<>"` + "`" + `]+`)
+
+// trimPromptURL removes trailing sentence punctuation from a matched URL while
+// preserving balanced parentheses (for example Wikipedia links).
+func trimPromptURL(raw string) string {
+	for len(raw) > 0 {
+		switch raw[len(raw)-1] {
+		case '.', ',', ';', ':', '!', '?', '>', ']':
+			raw = raw[:len(raw)-1]
+		case ')':
+			if strings.Count(raw, ")") > strings.Count(raw, "(") {
+				raw = raw[:len(raw)-1]
+			} else {
+				return raw
+			}
+		default:
+			return raw
+		}
+	}
+	return raw
+}
+
+func isValidPromptURL(u string) bool {
+	lower := strings.ToLower(u)
+	switch {
+	case strings.HasPrefix(lower, "mailto:"):
+		addr := u[len("mailto:"):]
+		if i := strings.IndexByte(addr, '?'); i >= 0 {
+			addr = addr[:i]
+		}
+		at := strings.IndexByte(addr, '@')
+		return at > 0 && at < len(addr)-1
+	case strings.HasPrefix(lower, "file://"):
+		return len(u) > len("file://")
+	case strings.HasPrefix(lower, "https://"):
+		return len(u) > len("https://")
+	case strings.HasPrefix(lower, "http://"):
+		return len(u) > len("http://")
+	default:
+		return false
+	}
+}
+
+func isASCIIAlnum(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+// extractPromptSegments splits text into plain and URL segments, preserving
+// the exact input bytes when concatenated. Returns nil when text has no links.
+func extractPromptSegments(text string) []promptSegment {
+	matches := promptURLRe.FindAllStringIndex(text, -1)
+	if len(matches) == 0 {
+		return nil
+	}
+	var segs []promptSegment
+	pos := 0
+	found := false
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if start > 0 && isASCIIAlnum(text[start-1]) {
+			continue
+		}
+		trimmed := trimPromptURL(text[start:end])
+		if !isValidPromptURL(trimmed) {
+			continue
+		}
+		found = true
+		if start > pos {
+			segs = append(segs, promptSegment{text: text[pos:start]})
+		}
+		segs = append(segs, promptSegment{text: trimmed, link: true})
+		pos = start + len(trimmed)
+	}
+	if !found {
+		return nil
+	}
+	if pos < len(text) {
+		segs = append(segs, promptSegment{text: text[pos:]})
+	}
+	return segs
+}
+
+// userPromptText renders a user chat bubble's text, turning unambiguous URLs
+// into clickable links with right-click context menus while keeping plain text
+// zero-overhead.
+func userPromptText(host pageHost, text string) ggui.Widget {
+	segs := extractPromptSegments(text)
+	if len(segs) == 0 {
+		return widget.Text(text).Size(14).Selectable()
+	}
+	spans := make([]widget.TextSpan, 0, len(segs))
+	for _, seg := range segs {
+		if !seg.link {
+			spans = append(spans, widget.Span(seg.text))
+			continue
+		}
+		u := seg.text
+		spans = append(spans, widget.Span(u).Color(skin.AccentBright).Underline().OnTap(func() {
+			if ggui.CurrentMods().Cmd() {
+				host.OpenExternal(u)
+				return
+			}
+			host.Open(u)
+		}).Name(u))
+	}
+	rt := widget.RichText(spans...).Size(14).LineHeight(1.4).Selectable()
+	return mdview.WithLinkMenu(rt, host)
 }
 
 func rewindButton(m *model, id string, msg *protocol.ChatMessage, at turnRewind) ggui.Widget {

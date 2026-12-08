@@ -38,6 +38,13 @@ type ExternalOpener interface {
 	OpenExternal(dest string)
 }
 
+// LinkMenuHost is an optional Host capability that supplies context-menu
+// entries when the user right-clicks a link (text span or linked image).
+// Returning nil or an empty slice suppresses the context menu.
+type LinkMenuHost interface {
+	LinkMenu(dest string) []ggui.Widget
+}
+
 // Base is a host for a page with nowhere to go: links lead nowhere, no
 // pictures are read, code is plain and folds are forgotten.
 type Base struct{}
