@@ -546,7 +546,8 @@ func TestSpawnEndpointACPAgentAcrossNodes(t *testing.T) {
 	}
 	parentPeer := a.projectAgents.peer(parent.ID())
 	waitFor(t, "endpoint-b's endpoint-only agent listed as spawnable", func() bool {
-		if b.remoteAgent("project:product", parent.ID()) == nil {
+		// endpoint-b takes a spawn only from a session it sees messaging.
+		if !b.remoteAgent("project:product", parent.ID()).GetAgentMessaging() {
 			return false
 		}
 		listed, err := a.listAgentProfiles(parentPeer, listAgentProfilesArgs{Node: "endpoint-b"})
