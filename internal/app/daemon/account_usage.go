@@ -31,8 +31,10 @@ func (d *Daemon) usageCollector() *usage.Collector {
 
 // sessionUsageReporter returns an OnUsageReport callback that forwards live
 // session rate-limit observations into the daemon's account-usage collector.
-// Sandboxed and non-quota agents, and sessions billed to an API key, return
-// nil so their sessions never pollute host account quotas.
+// Sandboxed and non-quota agents return nil so their sessions never pollute
+// host account quotas. The session's account is resolved once, from the
+// environment it was launched with over its agent's configured one, so a
+// session that may bill an API key reports to that account alone.
 func (d *Daemon) sessionUsageReporter(agentName string, launchEnv map[string]string, sandboxMode string) func(*protocol.Usage) {
 	if sandboxMode != "" || !slices.Contains(accountUsageAgents, agentName) {
 		return nil
@@ -42,20 +44,12 @@ func (d *Daemon) sessionUsageReporter(agentName string, launchEnv map[string]str
 		env = make(map[string]string, len(launchEnv))
 	}
 	maps.Copy(env, launchEnv)
-	if usage.APIKeyOverride(agentName, env) != "" {
-		return nil
-	}
-	acctEnv := make(map[string]string, len(usage.AccountEnvKeys))
-	for _, k := range usage.AccountEnvKeys {
-		if v, ok := env[k]; ok {
-			acctEnv[k] = v
-		}
-	}
+	acct := usage.AccountOf(agentName, env)
 	return func(u *protocol.Usage) {
 		if u == nil || len(u.GetLimits()) == 0 {
 			return
 		}
-		d.usageCollector().RecordSessionLimits(agentName, acctEnv, u.GetLimits())
+		d.usageCollector().RecordSessionLimits(acct, u.GetLimits())
 	}
 }
 

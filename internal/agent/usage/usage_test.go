@@ -281,63 +281,6 @@ func TestCollectCodexUsageAndCredits(t *testing.T) {
 	}
 }
 
-// An agent its profile bills to an API key spends none of its signed-in
-// account's quota: that account is neither read nor asked for its usage.
-// A key the daemon merely inherits is not the agent's profile's: Claude Code
-// asks before it uses one, so the account is still read.
-func TestCollectAPIKeyProfilesSkipTheAccount(t *testing.T) {
-	var hits atomic.Int32
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		hits.Add(1)
-		w.WriteHeader(http.StatusUnauthorized)
-	}))
-	defer srv.Close()
-
-	codexHome := t.TempDir()
-	if err := os.WriteFile(filepath.Join(codexHome, "auth.json"), []byte(`{"tokens":{"access_token":"codex-tok"}}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	var keychainReads atomic.Int32
-	c := NewCollector()
-	c.ClaudeEndpoint, c.CodexEndpoint = srv.URL, srv.URL
-	c.ReadClaudeKeychain = func(context.Context, string, string) (string, error) {
-		keychainReads.Add(1)
-		return `{"claudeAiOauth":{"accessToken":"tok-secret"}}`, nil
-	}
-	t.Setenv("ANTHROPIC_BASE_URL", "")
-	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
-	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
-	t.Setenv("OPENAI_BASE_URL", "")
-
-	for _, tc := range []struct {
-		agent, key string
-		env        map[string]string
-	}{
-		{"claude", "ANTHROPIC_API_KEY", map[string]string{"ANTHROPIC_API_KEY": "sk-ant-test"}},
-		{"claude", "ANTHROPIC_AUTH_TOKEN", map[string]string{"ANTHROPIC_AUTH_TOKEN": "token"}},
-		{"codex", "OPENAI_API_KEY", map[string]string{"CODEX_HOME": codexHome, "OPENAI_API_KEY": "sk-test"}},
-		{"codex", "CODEX_API_KEY", map[string]string{"CODEX_HOME": codexHome, "CODEX_API_KEY": "sk-test"}},
-	} {
-		acc := c.Collect(t.Context(), []AgentSpec{{Name: tc.agent, Env: tc.env}}, true).GetAccounts()[0]
-		if acc.GetStatus() != "unavailable" || !strings.Contains(acc.GetDetail(), tc.key) {
-			t.Fatalf("%s with %s = %+v, want unavailable, naming the key", tc.agent, tc.key, acc)
-		}
-		if strings.Contains(acc.GetDetail(), tc.env[tc.key]) {
-			t.Fatalf("detail %q shows the key's value", acc.GetDetail())
-		}
-	}
-	if hits.Load() != 0 || keychainReads.Load() != 0 {
-		t.Fatalf("an API-key profile read its account: %d requests, %d keychain reads", hits.Load(), keychainReads.Load())
-	}
-
-	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-inherited")
-	c.Collect(t.Context(), []AgentSpec{{Name: "claude", Env: map[string]string{"ANTHROPIC_API_KEY": ""}}}, true)
-	c.Collect(t.Context(), []AgentSpec{{Name: "claude", Env: map[string]string{"USER": "someone-else"}}}, true)
-	if hits.Load() != 2 || keychainReads.Load() != 2 {
-		t.Fatalf("an inherited or unset key skipped the account: %d requests, %d keychain reads", hits.Load(), keychainReads.Load())
-	}
-}
-
 func TestDiskCachePersistsSnapshotsAndClaudeCooldown(t *testing.T) {
 	cachePath := filepath.Join(t.TempDir(), "account-usage.json")
 	now := time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC)
@@ -612,8 +555,8 @@ func TestRecordSessionLimitsOverlayFallbackAndIsolation(t *testing.T) {
 
 	// 2. Session on a different config dir or custom endpoint must NOT pollute defaultEnv.
 	now = now.Add(30 * time.Second)
-	c.RecordSessionLimits("claude", otherEnv, []*protocol.RateLimit{{Minutes: 300, Used: 99, Resets: 1796396400}})
-	c.RecordSessionLimits("claude", customEnv, []*protocol.RateLimit{{Minutes: 300, Used: 98, Resets: 1796396400}})
+	c.RecordSessionLimits(AccountOf("claude", otherEnv), []*protocol.RateLimit{{Minutes: 300, Used: 99, Resets: 1796396400}})
+	c.RecordSessionLimits(AccountOf("claude", customEnv), []*protocol.RateLimit{{Minutes: 300, Used: 98, Resets: 1796396400}})
 	resIsolated := c.Collect(t.Context(), spec, false)
 	if got := resIsolated.GetAccounts()[0].GetLimits()[0].GetUsed(); got != 20 {
 		t.Fatalf("isolated account polluted: 5h used = %v, want 20", got)
@@ -622,7 +565,7 @@ func TestRecordSessionLimitsOverlayFallbackAndIsolation(t *testing.T) {
 	// 3. Matching live session updates 5h/Weekly in real time, preserves Plan & Opus,
 	// and avoids extra upstream API calls past the 2m TTL (up to maxOverlayRefreshAge).
 	now = now.Add(3 * time.Minute) // past 2m API TTL
-	c.RecordSessionLimits("claude", defaultEnv, []*protocol.RateLimit{
+	c.RecordSessionLimits(AccountOf("claude", defaultEnv), []*protocol.RateLimit{
 		{Minutes: 300, Used: 67.5, Resets: 1796396400},
 		{Minutes: 10080, Used: 55.0, Resets: 1796860800},
 	})
@@ -644,7 +587,7 @@ func TestRecordSessionLimitsOverlayFallbackAndIsolation(t *testing.T) {
 	c2.Now = func() time.Time { return now }
 	c2.ClaudeEndpoint = srv.URL
 	c2.ReadClaudeKeychain = c.ReadClaudeKeychain
-	c2.RecordSessionLimits("claude", defaultEnv, []*protocol.RateLimit{
+	c2.RecordSessionLimits(AccountOf("claude", defaultEnv), []*protocol.RateLimit{
 		{Minutes: 300, Used: 72, Resets: 1796396400},
 	})
 	resSynth := c2.Collect(t.Context(), spec, false)

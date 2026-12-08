@@ -2,12 +2,15 @@ package usage
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
 
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -22,10 +25,9 @@ const (
 	sessionDiskSaveInterval = 30 * time.Second
 )
 
-// AccountEnvKeys lists the non-secret environment variables that identify
-// which account and endpoint an agent session targets. Callers can copy only
-// these keys when forwarding session rate limits to Collector.
-var AccountEnvKeys = []string{
+// accountEnvKeys lists the non-secret environment variables that identify
+// which account and endpoint an agent session targets.
+var accountEnvKeys = []string{
 	"HOME", "USERPROFILE", "USER",
 	"CLAUDE_CONFIG_DIR", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
 	"CODEX_HOME", "OPENAI_BASE_URL",
@@ -60,49 +62,109 @@ func usesCustomEndpoint(agentName string, env map[string]string) bool {
 	}
 }
 
-// apiKeyEnvKeys are, by agent, the variables that have it bill an API key
-// instead of the account it is signed in to.
+// apiKeyEnvKeys are, by agent, the variables of its environment that can
+// have it bill an API key instead of the account it is signed in to. Claude
+// Code uses one only once the user approves it, and remembers that answer
+// where mako does not read it, so a key there means "may", never "does".
+// Codex has none: its TUI and app-server load auth with
+// enable_codex_api_key_env off and never read OPENAI_API_KEY (codex-rs
+// login/src/auth/manager.rs, load_auth, rust-v0.174.0); what it uses is
+// its auth.json's mode (codexAPIKeyDetail).
 var apiKeyEnvKeys = map[string][]string{
 	"claude": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"},
-	"codex":  {"OPENAI_API_KEY", "CODEX_API_KEY"},
 }
 
-// APIKeyOverride returns which variable of env, the environment an agent's
-// configuration or profile gives it, has agentName bill an API key rather
-// than its signed-in account, or "" for none: the account's quota is then
-// not what the agent spends. The daemon's own environment is not read: an
-// agent inherits it, but Claude Code asks before it uses a key from there,
-// and mako's own text features read the same variables.
-func APIKeyOverride(agentName string, env map[string]string) string {
-	for _, k := range apiKeyEnvKeys[agentName] {
-		if strings.TrimSpace(env[k]) != "" {
-			return k
+// apiKeyEnv returns which of agentName's API key variables the agent is
+// launched with, or "": env, its configured or session overrides, over the
+// daemon's own environment as agent.BuildChildEnv builds the child's, so
+// an explicit empty override unsets an inherited key. Only the name is
+// ever kept, never the value.
+func apiKeyEnv(agentName string, env map[string]string) string {
+	if len(apiKeyEnvKeys[agentName]) == 0 {
+		return ""
+	}
+	return apiKeyEnvIn(agentName, agent.BuildChildEnv(os.Environ(), env), runtime.GOOS == "windows")
+}
+
+// apiKeyEnvIn is apiKeyEnv over a child environment, its names compared
+// without case where the system's are (Windows).
+func apiKeyEnvIn(agentName string, childEnv []string, foldCase bool) string {
+	for _, want := range apiKeyEnvKeys[agentName] {
+		for _, kv := range childEnv {
+			k, v, _ := strings.Cut(kv, "=")
+			if (k == want || foldCase && strings.EqualFold(k, want)) && strings.TrimSpace(v) != "" {
+				return want
+			}
 		}
 	}
 	return ""
 }
 
-// accountKeyHash returns a deterministic hash identifying the account (agent +
-// relevant home/config/endpoint env vars) independent of binary path or
+// apiKeyAuthDetail says why agentName, as env launches it, is confirmed to
+// bill an API key rather than its account, or "" when it is not known to.
+func apiKeyAuthDetail(agentName string, env map[string]string) string {
+	if agentName == "codex" {
+		return codexAPIKeyDetail(env)
+	}
+	return ""
+}
+
+// mayBillAPIKeyNote is the caveat on the usage of an account whose agent is
+// launched with an API key it may bill instead.
+func mayBillAPIKeyNote(key string) string {
+	return "May be billed to " + key + " instead of this account"
+}
+
+// Account identifies whose quota an agent's sessions spend: the agent, the
+// environment that picks its home and endpoint, and the API key variable,
+// if any, it may bill instead. Sessions of one account share their live
+// rate-limit observations, and no other's.
+type Account struct {
+	agent  string
+	env    map[string]string // accountEnvKeys only: no secrets
+	apiKey string            // apiKeyEnv's name, not the key
+}
+
+// AccountOf is the account agentName, launched with env (its configured or
+// session overrides), spends.
+func AccountOf(agentName string, env map[string]string) Account {
+	a := Account{agent: agentName, env: make(map[string]string, len(accountEnvKeys)), apiKey: apiKeyEnv(agentName, env)}
+	for _, k := range accountEnvKeys {
+		if v, ok := env[k]; ok {
+			a.env[k] = v
+		}
+	}
+	return a
+}
+
+// hash is a deterministic identity for a, independent of binary path or
 // diagnostic notes, so live session limits match AccountUsage specs safely.
-func accountKeyHash(agentName string, env map[string]string) string {
+// An account without an API key hashes as it did before keys were told
+// apart, so persisted caches stay valid.
+func (a Account) hash() string {
 	var b strings.Builder
-	b.WriteString(agentName)
-	for _, k := range AccountEnvKeys {
+	b.WriteString(a.agent)
+	for _, k := range accountEnvKeys {
 		b.WriteByte('\x00')
 		b.WriteString(k)
 		b.WriteByte('=')
-		b.WriteString(envLookup(env, k))
+		b.WriteString(envLookup(a.env, k))
+	}
+	if a.apiKey != "" {
+		b.WriteString("\x00api-key=")
+		b.WriteString(a.apiKey)
 	}
 	return sha256Hex(b.String())
 }
 
 // RecordSessionLimits ingests real-time rate-limit windows reported by a live
 // local agent session (e.g. Claude/Agy statusLine hooks or Codex app-server).
-// Observations are keyed by (agentName, account env) so custom endpoints,
-// alternate homes, or isolated profiles never pollute the default account.
-func (c *Collector) RecordSessionLimits(agentName string, env map[string]string, limits []*protocol.RateLimit) {
-	if !isSupportedUsageAgent(agentName) || len(limits) == 0 || usesCustomEndpoint(agentName, env) {
+// Observations are keyed by account so custom endpoints, alternate homes,
+// isolated profiles, or sessions that may bill an API key never pollute
+// another account; an account confirmed to bill an API key records none.
+func (c *Collector) RecordSessionLimits(acct Account, limits []*protocol.RateLimit) {
+	agentName, env := acct.agent, acct.env
+	if !isSupportedUsageAgent(agentName) || len(limits) == 0 || usesCustomEndpoint(agentName, env) || apiKeyAuthDetail(agentName, env) != "" {
 		return
 	}
 	valid := sanitizeSessionLimits(limits)
@@ -110,7 +172,7 @@ func (c *Collector) RecordSessionLimits(agentName string, env map[string]string,
 		return
 	}
 
-	acctHash := accountKeyHash(agentName, env)
+	acctHash := acct.hash()
 	now := c.now()
 	ttl := c.cacheTTL()
 

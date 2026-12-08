@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -31,13 +32,6 @@ func TestDaemonUsageCollectorDiskPathAndSessionReporter(t *testing.T) {
 	if fn := d.sessionUsageReporter("shell", nil, ""); fn != nil {
 		t.Fatal("expected nil usage reporter for shell session")
 	}
-	// A session its profile bills to an API key spends no account quota.
-	if fn := d.sessionUsageReporter("claude", map[string]string{"ANTHROPIC_API_KEY": "sk-ant-test"}, ""); fn != nil {
-		t.Fatal("expected nil usage reporter for a claude session billed to an API key")
-	}
-	if fn := d.sessionUsageReporter("codex", map[string]string{"OPENAI_API_KEY": "sk-test"}, ""); fn != nil {
-		t.Fatal("expected nil usage reporter for a codex session billed to an API key")
-	}
 
 	// Non-sandboxed session forwards live rate limits into the daemon's collector
 	// so ReadAccountUsage can fall back to active session quotas when offline.
@@ -46,6 +40,8 @@ func TestDaemonUsageCollectorDiskPathAndSessionReporter(t *testing.T) {
 	t.Setenv("ANTHROPIC_BASE_URL", "")
 	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
 	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+	t.Setenv("ANTHROPIC_API_KEY", "")
+	t.Setenv("ANTHROPIC_AUTH_TOKEN", "")
 	c.ReadClaudeKeychain = func(ctx context.Context, _, _ string) (string, error) { return "", nil }
 
 	reporter := d.sessionUsageReporter("claude", map[string]string{"CLAUDE_CONFIG_DIR": claudeDir}, "")
@@ -54,6 +50,15 @@ func TestDaemonUsageCollectorDiskPathAndSessionReporter(t *testing.T) {
 	}
 	reporter(&protocol.Usage{
 		Limits: []*protocol.RateLimit{{Minutes: protocol.FiveHours, Used: 41.5, Resets: 1796396400}},
+	})
+	// A session of the same home launched with an API key it may bill
+	// reports too, but to its own account, never over the plain one's.
+	keyed := d.sessionUsageReporter("claude", map[string]string{"CLAUDE_CONFIG_DIR": claudeDir, "ANTHROPIC_API_KEY": "sk-ant-test"}, "")
+	if keyed == nil {
+		t.Fatal("expected a usage reporter for a session that may bill an API key")
+	}
+	keyed(&protocol.Usage{
+		Limits: []*protocol.RateLimit{{Minutes: protocol.FiveHours, Used: 77, Resets: 1796396400}},
 	})
 
 	specs := buildAccountUsageSpecs(d.agents(), d.isolateHome())
@@ -70,5 +75,39 @@ func TestDaemonUsageCollectorDiskPathAndSessionReporter(t *testing.T) {
 	acc := res.GetAccounts()[0]
 	if acc.GetStatus() != "available" || len(acc.GetLimits()) != 1 || acc.GetLimits()[0].GetUsed() != 41.5 {
 		t.Fatalf("expected active-session fallback quota, got %+v", acc)
+	}
+}
+
+// The account usage of an agent is read for the environment a launch gives
+// it: a configured `ANTHROPIC_API_KEY=$VAR` is the key only when VAR is set.
+func TestAccountUsageSpecsExpandTheAgentsEnv(t *testing.T) {
+	for _, k := range []string{"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX"} {
+		t.Setenv(k, "")
+	}
+	claudeDir := t.TempDir()
+	configured := map[string]agentspec.Agent{"claude": {
+		Command: []string{"claude"},
+		Env:     map[string]string{"CLAUDE_CONFIG_DIR": claudeDir, "ANTHROPIC_API_KEY": "$MAKO_TEST_USAGE_KEY"},
+	}}
+	c := usage.NewCollector()
+	c.ReadClaudeKeychain = func(context.Context, string, string) (string, error) { return "", nil }
+	claudeUsage := func() *protocol.AgentAccountUsage {
+		t.Helper()
+		for _, s := range buildAccountUsageSpecs(configured, false) {
+			if s.Name == "claude" {
+				return c.Collect(t.Context(), []usage.AgentSpec{s}, true).GetAccounts()[0]
+			}
+		}
+		t.Fatal("no claude spec")
+		return nil
+	}
+
+	t.Setenv("MAKO_TEST_USAGE_KEY", "")
+	if acc := claudeUsage(); strings.Contains(acc.GetDetail(), "API_KEY") {
+		t.Fatalf("an empty $MAKO_TEST_USAGE_KEY read as a key: %q", acc.GetDetail())
+	}
+	t.Setenv("MAKO_TEST_USAGE_KEY", "sk-ant-test")
+	if acc := claudeUsage(); !strings.Contains(acc.GetDetail(), "May be billed to ANTHROPIC_API_KEY") {
+		t.Fatalf("a set $MAKO_TEST_USAGE_KEY was not read as a key: %q", acc.GetDetail())
 	}
 }

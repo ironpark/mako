@@ -256,13 +256,15 @@ func ApplyIsolatedHome(name string, l *Launch) error {
 	return nil
 }
 
-// IsolatedHomeEnvForAgent returns the environment overrides for agent name when
-// global isolate is enabled (without clobbering explicit overrides in a.Env).
+// IsolatedHomeEnvForAgent returns the environment overrides agent name is
+// launched with, without a profile: its configured env, expanded as a launch
+// expands it, and its isolated home when global isolate is enabled (without
+// clobbering explicit overrides in a.Env).
 func IsolatedHomeEnvForAgent(name string, isolate bool, agents map[string]Agent) map[string]string {
 	a, ok := Lookup(name, agents)
 	var out map[string]string
 	if ok {
-		out = maps.Clone(a.Env)
+		out = expandEnv(a.Env)
 	}
 	if !isolate {
 		return out

@@ -140,8 +140,29 @@ func (c *Collector) collectOne(ctx context.Context, spec AgentSpec, refresh bool
 	if !isSupportedUsageAgent(spec.Name) {
 		return nil
 	}
-	keyHash := sha256Hex(cacheKeyForSpec(spec))
-	acctHash := accountKeyHash(spec.Name, spec.Env)
+	// An agent confirmed to bill an API key spends no account quota: no
+	// cached snapshot or live session of the account stands in for that.
+	if detail := apiKeyAuthDetail(spec.Name, spec.Env); detail != "" {
+		return &protocol.AgentAccountUsage{Agent: spec.Name, Status: "unavailable", Detail: detail, FetchedAt: c.now().Unix()}
+	}
+	acct := AccountOf(spec.Name, spec.Env)
+	res := c.collectAccount(ctx, spec, acct, refresh)
+	if res != nil && acct.apiKey != "" {
+		res.Detail = joinDetail(res.GetDetail(), mayBillAPIKeyNote(acct.apiKey))
+	}
+	return res
+}
+
+func joinDetail(a, b string) string {
+	if a == "" {
+		return b
+	}
+	return a + " · " + b
+}
+
+func (c *Collector) collectAccount(ctx context.Context, spec AgentSpec, acct Account, refresh bool) *protocol.AgentAccountUsage {
+	keyHash := sha256Hex(cacheKeyForSpec(spec, acct))
+	acctHash := acct.hash()
 	now := c.now()
 	ttl := c.cacheTTL()
 
@@ -380,7 +401,7 @@ func formatSessionFallbackDetail(errDetail string) string {
 	return fmt.Sprintf("From active session (%s)", errDetail)
 }
 
-func cacheKeyForSpec(spec AgentSpec) string {
+func cacheKeyForSpec(spec AgentSpec, acct Account) string {
 	var b strings.Builder
 	b.WriteString(spec.Name)
 	b.WriteByte('\x00')
@@ -399,10 +420,12 @@ func cacheKeyForSpec(spec AgentSpec) string {
 		b.WriteByte('=')
 		b.WriteString(envLookup(spec.Env, k))
 	}
-	// Which key, never its value: the snapshot of an agent billed to one
-	// is not its account's.
-	b.WriteString("\x00api-key=")
-	b.WriteString(APIKeyOverride(spec.Name, spec.Env))
+	// Which key, never its value, and only when there is one, so the keys of
+	// caches persisted before keys were told apart still match.
+	if acct.apiKey != "" {
+		b.WriteString("\x00api-key=")
+		b.WriteString(acct.apiKey)
+	}
 	return b.String()
 }
 
