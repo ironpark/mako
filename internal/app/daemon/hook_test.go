@@ -748,11 +748,7 @@ func TestAgyEarlySubagentSessionStartAndStatusLinePinning(t *testing.T) {
 			defer close(done)
 			d.serveHook(t.Context(), server)
 		}()
-		data, err := json.Marshal(hookMessage{Kind: kind, Session: s.ID(), Token: d.hookToken(s.ID()), Seq: seq, Input: json.RawMessage(payload)})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := client.Write(data); err != nil {
+		if err := json.NewEncoder(client).Encode(hookMessage{Kind: kind, Session: s.ID(), Token: d.hookToken(s.ID()), Seq: seq, Input: json.RawMessage(payload)}); err != nil {
 			t.Fatal(err)
 		}
 		_, _ = io.Copy(io.Discard, client)
@@ -1348,5 +1344,32 @@ func TestAgyGenuineNewBeforeTranscriptAndFooterReconcilesTurnAndCheckpoint(t *te
 	}
 	if cps := listCP(); len(cps) != 2 {
 		t.Fatalf("expected 2nd reconciled turn checkpoint after footer confirm, got %d", len(cps))
+	}
+}
+
+// A hook client writes its message and the newline in one write. The daemon
+// must read through the newline at every size: net.Pipe, like a full socket
+// buffer, completes the write only once the daemon reads it all, and a
+// newline left unread reads as a hang-up to the approval's disconnect watch.
+func TestReadHookMessageConsumesWholeFrame(t *testing.T) {
+	for n := range 2100 {
+		want := hookMessage{Session: "s", Agent: strings.Repeat("a", n)}
+		client, server := net.Pipe()
+		got := make(chan hookMessage, 1)
+		go func() {
+			defer server.Close()
+			msg, err := readHookMessage(server)
+			if err != nil {
+				t.Errorf("agent of %d bytes: read: %v", n, err)
+			}
+			got <- msg
+		}()
+		if err := json.NewEncoder(client).Encode(want); err != nil {
+			t.Fatalf("agent of %d bytes: daemon closed before reading the whole frame: %v", n, err)
+		}
+		_ = client.Close()
+		if msg := <-got; msg.Session != want.Session || msg.Agent != want.Agent {
+			t.Fatalf("agent of %d bytes: got %+v", n, msg)
+		}
 	}
 }
