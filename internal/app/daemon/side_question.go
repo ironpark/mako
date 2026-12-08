@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
@@ -12,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -33,6 +35,10 @@ var (
 	// sideQuestionExpandGap is how long the keys that unfold a cut answer
 	// are given to take before they are sent again.
 	sideQuestionExpandGap = time.Second
+	// sideQuestionDiscardWait is how long a side question given up on
+	// waits for the prompt it pasted into to take keys again, to take
+	// the paste back out.
+	sideQuestionDiscardWait = 2 * time.Minute
 )
 
 const (
@@ -348,6 +354,14 @@ func (d *Daemon) askSideQuestionNative(ctx context.Context, s *session.Session, 
 	if err := s.Paste(cmd); err != nil {
 		return "", err
 	}
+	// Until Enter submits it, the command sits in the user's prompt: a side
+	// question given up on takes it back out.
+	submitted := false
+	defer func() {
+		if !submitted {
+			d.discardSideQuestionPaste(s, sq, cmd)
+		}
+	}()
 	gapTimer := time.NewTimer(s.PasteGap(len(cmd)))
 	select {
 	case <-gapTimer.C:
@@ -366,6 +380,7 @@ func (d *Daemon) askSideQuestionNative(ctx context.Context, s *session.Session, 
 	if _, err := s.Write([]byte{'\r'}); err != nil {
 		return "", err
 	}
+	submitted = true
 
 	var seenOverlay bool
 	dismissIfOpen := func() {
@@ -472,6 +487,51 @@ func (d *Daemon) askSideQuestionNative(ctx context.Context, s *session.Session, 
 			}
 		}
 	}
+}
+
+// discardSideQuestionPaste takes cmd, pasted into the session's prompt but
+// never submitted, back out of it. What stopped the side question, an
+// approval or a dialog, may hold the keyboard a while, and keys sent to it
+// would answer it: so it waits, in the background, until the prompt takes
+// keys again (verifySideQuestionSubmitSafe, the check Enter waits on) and
+// then deletes the command, a Backspace a character, if the prompt holds
+// exactly that. A prompt the user has edited since is theirs and left
+// alone. The session's side-question guard is held meanwhile, so no other
+// side question pastes into the prompt first.
+func (d *Daemon) discardSideQuestionPaste(s *session.Session, sq agent.SideQuestion, cmd string) {
+	parent := d.ctx
+	if parent == nil {
+		parent = context.Background()
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(parent, sideQuestionDiscardWait)
+		defer cancel()
+		release, err := d.sideQuestions.acquireWait(ctx, s.ID())
+		if err != nil {
+			return
+		}
+		defer release()
+		tick := time.NewTicker(sideQuestionPoll)
+		defer tick.Stop()
+		for {
+			if s.Info().GetState() != protocol.StateRunning {
+				return
+			}
+			if d.verifySideQuestionSubmitSafe(s, sq, cmd) == nil {
+				if screen, _, ok := s.ScreenState(); ok && composerHoldsOnly(screen, cmd) {
+					_, _ = s.Write(bytes.Repeat([]byte{0x7f}, utf8.RuneCountInString(cmd)))
+				}
+				return
+			}
+			select {
+			case <-tick.C:
+			case <-ctx.Done():
+				return
+			case <-s.Done():
+				return
+			}
+		}
+	}()
 }
 
 // verifySideQuestionSubmitSafe re-checks that no approval, dialog, form, modal
@@ -663,19 +723,53 @@ func composerLineEnd(line string) int {
 // prompt glyph (❯/›/>) inside the bottom composer region (without crossing any
 // border, blank line, or new prompt), it fails closed and masks nothing.
 func maskVerifiedComposerEchoLower(screen, submittedCmd string) string {
-	lowerScreen := strings.ToLower(screen)
-	target := strings.ToLower(strings.TrimSpace(submittedCmd))
-	if target == "" {
-		return lowerScreen
+	lines := strings.Split(strings.ToLower(screen), "\n")
+	spans, _ := findComposerEcho(lines, strings.ToLower(strings.TrimSpace(submittedCmd)))
+	for _, sp := range spans {
+		lines[sp.line] = lines[sp.line][:sp.start] + strings.Repeat(" ", sp.end-sp.start) + lines[sp.line][sp.end:]
 	}
-	lines := strings.Split(lowerScreen, "\n")
-	regionStart := max(len(lines)-12, 0)
+	return strings.Join(lines, "\n")
+}
 
-	type span struct {
-		lineIdx int
-		start   int
-		end     int
+// composerHoldsOnly reports whether the agent's prompt at the bottom of
+// screen holds cmd and nothing else: its verified echo starts the prompt,
+// on the composer's first line, and nothing follows it. A prompt glyph on a
+// line below another one of text may be that text wrapped, and fails closed.
+func composerHoldsOnly(screen, cmd string) bool {
+	lines := strings.Split(strings.ToLower(screen), "\n")
+	spans, whole := findComposerEcho(lines, strings.ToLower(strings.TrimSpace(cmd)))
+	if len(spans) == 0 || !whole {
+		return false
 	}
+	first := spans[0].line
+	return first == 0 || agent.IsHorizontalBorder(lines[first-1]) || strings.TrimSpace(lines[first-1]) == ""
+}
+
+// composerEndsAt reports whether the prompt's text ends on lines[i]: a
+// box-drawn border or a blank line follows it. Any other line, even one
+// that looks like a prompt or a rule of dashes, may be the prompt's text
+// wrapped, and fails closed.
+func composerEndsAt(lines []string, i int) bool {
+	if i+1 >= len(lines) || agent.IsHorizontalBorder(lines[i+1]) {
+		return true
+	}
+	start, end := composerContinuationInner(lines[i+1])
+	return start == end
+}
+
+// composerSpan is the bytes [start, end) of lines[line] an echo takes.
+type composerSpan struct{ line, start, end int }
+
+// findComposerEcho finds the complete echo of target in the bottom composer
+// region of lines: from an agent prompt glyph (❯/›/>), contiguous over the
+// prompt's continuation lines, without crossing a border, a blank line or
+// another prompt. No spans is an echo not verified; whole reports that
+// nothing follows the echo, on its last line or wrapped onto the next.
+func findComposerEcho(lines []string, target string) (spans []composerSpan, whole bool) {
+	if target == "" {
+		return nil, false
+	}
+	regionStart := max(len(lines)-12, 0)
 
 	// Search bottom-up in the bottom composer region for the active prompt line
 	// whose contiguous composer lines contain the complete submitted command.
@@ -693,8 +787,7 @@ func maskVerifiedComposerEchoLower(screen, submittedCmd string) string {
 		if strings.HasPrefix(seg, target) {
 			rest := seg[len(target):]
 			if rest == "" || rest[0] == ' ' || rest[0] == '\t' {
-				lines[i] = lines[i][:colStart] + strings.Repeat(" ", len(target)) + lines[i][colStart+len(target):]
-				return strings.Join(lines, "\n")
+				return []composerSpan{{line: i, start: colStart, end: colStart + len(target)}}, rest == "" && composerEndsAt(lines, i)
 			}
 			continue
 		}
@@ -703,9 +796,8 @@ func maskVerifiedComposerEchoLower(screen, submittedCmd string) string {
 		if !strings.HasPrefix(target, seg) {
 			continue
 		}
-		spans := []span{{lineIdx: i, start: colStart, end: colStart + len(seg)}}
+		spans := []composerSpan{{line: i, start: colStart, end: colStart + len(seg)}}
 		pos := len(seg)
-		matched := false
 		for j := i + 1; j < len(lines); j++ {
 			if isComposerBorderLine(lines[j]) {
 				break
@@ -728,28 +820,21 @@ func maskVerifiedComposerEchoLower(screen, submittedCmd string) string {
 			if strings.HasPrefix(cont, rem) {
 				after := cont[len(rem):]
 				if after == "" || after[0] == ' ' || after[0] == '\t' {
-					spans = append(spans, span{lineIdx: j, start: cStart, end: cStart + len(rem)})
-					matched = true
+					return append(spans, composerSpan{line: j, start: cStart, end: cStart + len(rem)}), after == "" && composerEndsAt(lines, j)
 				}
 				break
 			}
 			if strings.HasPrefix(rem, cont) {
-				spans = append(spans, span{lineIdx: j, start: cStart, end: cStart + len(cont)})
+				spans = append(spans, composerSpan{line: j, start: cStart, end: cStart + len(cont)})
 				pos += len(cont)
 				continue
 			}
 			break
 		}
-		if matched {
-			for _, sp := range spans {
-				lines[sp.lineIdx] = lines[sp.lineIdx][:sp.start] + strings.Repeat(" ", sp.end-sp.start) + lines[sp.lineIdx][sp.end:]
-			}
-			return strings.Join(lines, "\n")
-		}
 	}
 
-	// Fail closed: complete composer-bounded echo was not verified; mask nothing.
-	return lowerScreen
+	// Fail closed: complete composer-bounded echo was not verified.
+	return nil, false
 }
 
 func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, info *protocol.SessionInfo, s *session.Session, hasLive bool, saved savedSession, hasSaved bool, history []*protocol.SideChatTurn, question string, ompACP bool) (string, error) {

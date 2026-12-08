@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
@@ -940,6 +941,101 @@ od -An -tx1 >> "$KEY_LOG"
 		if tok == "0d" {
 			t.Fatalf("Enter (0x0d) was sent after permission dialog appeared during pasteGap:\n%s", string(raw))
 		}
+	}
+}
+
+// A side question stopped by a dialog after its command was pasted takes the
+// command back out of the user's prompt once the dialog is gone, and only
+// if the prompt still holds exactly the command.
+func TestAskSideQuestionNativeAbortDiscardsPaste(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PTY shell script test is POSIX-only")
+	}
+	origPoll := sideQuestionPoll
+	sideQuestionPoll = 20 * time.Millisecond
+	t.Cleanup(func() { sideQuestionPoll = origPoll })
+
+	const cmd = "/btw what is running? 지금"
+	for _, tc := range []struct {
+		name     string
+		composer string // what the prompt shows once the dialog is gone
+		want     string // the keys the prompt is sent then, in hex
+	}{
+		{"untouched_paste_is_deleted", cmd, strings.TrimSpace(strings.Repeat("7f ", utf8.RuneCountInString(cmd)))},
+		{"edited_prompt_is_left_alone", cmd + " and more", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d, cli := startTestDaemonForGoal(t)
+			keyLog := filepath.Join(t.TempDir(), "keys.hex")
+
+			// Claude at an empty working prompt draws a permission dialog
+			// as the paste arrives, takes the paste in, closes the dialog
+			// with the prompt holding $COMPOSER, and logs the keys it is
+			// sent then until two quiet seconds.
+			script := `
+stty -echo -icanon min 1 time 0 2>/dev/null || true
+printf '✻ Pondering… (5s · esc to interrupt)\n'
+printf '────────────────────────────────────────────────\n'
+printf '❯ \n'
+printf '────────────────────────────────────────────────\n'
+printf '  ? for shortcuts\n'
+dd bs=1 count=1 >/dev/null 2>&1
+printf '\033[2J\033[H'
+printf '⏺ Bash(rm -rf /tmp/x)\n'
+printf '────────────────────────────────────────────────\n'
+printf ' Bash command\n\n   rm -rf /tmp/x\n\n'
+printf ' Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n'
+printf ' Esc to cancel · Tab to amend\n'
+stty min 0 time 5 2>/dev/null
+cat >/dev/null
+printf '\033[2J\033[H'
+printf '✻ Pondering… (9s · esc to interrupt)\n'
+printf '────────────────────────────────────────────────\n'
+printf '❯ %s\n' "$COMPOSER"
+printf '────────────────────────────────────────────────\n'
+printf '  ? for shortcuts\n'
+stty min 0 time 20 2>/dev/null
+od -An -tx1 > "$KEY_LOG.tmp"
+mv "$KEY_LOG.tmp" "$KEY_LOG"
+sleep 30
+`
+			s, err := session.Start(session.Spec{
+				ID:       "claude-pastegap-discard",
+				NodeID:   d.config().NodeID,
+				Agent:    "claude",
+				Project:  t.TempDir(),
+				Command:  []string{"/bin/sh", "-c", script},
+				Env:      map[string]string{"KEY_LOG": keyLog, "COMPOSER": tc.composer},
+				Cols:     100,
+				Rows:     30,
+				OnChange: d.pokeStatus,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = s.Close() })
+			d.sessions.add(s)
+			waitForWithin(t, 3*time.Second, "the empty working prompt", func() bool {
+				screen, _, ok := s.ScreenState()
+				return ok && strings.Contains(screen, "❯") && strings.Contains(screen, "Pondering")
+			})
+
+			if _, err := cli.AskSideQuestion(t.Context(), &protocol.AskSideQuestion{
+				NodeId:    d.config().NodeID,
+				SessionId: s.ID(),
+				Question:  strings.TrimPrefix(cmd, "/btw "),
+			}); err == nil {
+				t.Fatal("the side question went on with a dialog over the prompt")
+			}
+			var raw []byte
+			waitForWithin(t, 10*time.Second, "the keys sent once the dialog closed", func() bool {
+				raw, err = os.ReadFile(keyLog)
+				return err == nil
+			})
+			if got := strings.Join(strings.Fields(string(raw)), " "); got != tc.want {
+				t.Fatalf("keys sent to the prompt = %q, want %q", got, tc.want)
+			}
+		})
 	}
 }
 
