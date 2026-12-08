@@ -1001,7 +1001,7 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 		}
 		defer client.Close()
 
-		res, err := appserver.RewindThread(t.Context(), client, appserver.RewindThreadOptions{
+		res, err := client.RewindThread(t.Context(), appserver.RewindThreadOptions{
 			ThreadID:      "th-orig",
 			UserTurnIndex: 1,
 			Cwd:           "/tmp/proj",
@@ -1048,7 +1048,7 @@ func TestCodexRewindThreadPaginatedAndLegacy(t *testing.T) {
 		}
 		defer client.Close()
 
-		res, err := appserver.RewindThread(t.Context(), client, appserver.RewindThreadOptions{
+		res, err := client.RewindThread(t.Context(), appserver.RewindThreadOptions{
 			ThreadID:        "th-leg",
 			UserTurnIndex:   1,
 			ServerUserAgent: "codex/0.150.0",
