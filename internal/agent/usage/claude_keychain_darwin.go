@@ -4,31 +4,19 @@ package usage
 
 import (
 	"context"
-	"os/exec"
-	"strings"
-	"time"
 
-	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/sys/keychain"
 )
 
-const claudeKeychainTimeout = 2 * time.Second
-
+// readClaudeKeychainPlatform reads Claude Code's credentials as it keeps
+// them on macOS: the login keychain's item of service under the user's
+// account, and no other item of the service. It goes through mako's
+// keychain, so MAKO_KEYCHAIN=file keeps it off the system's, and macOS asks
+// the user before mako reads another program's secret.
 func readClaudeKeychainPlatform(ctx context.Context, service, account string) (string, error) {
-	lookups := [][]string{
-		{"find-generic-password", "-a", account, "-w", "-s", service},
-		{"find-generic-password", "-w", "-s", service},
+	kc, err := keychain.SystemContext(ctx)
+	if err != nil {
+		return "", err
 	}
-	for _, args := range lookups {
-		tctx, cancel := context.WithTimeout(ctx, claudeKeychainTimeout)
-		cmd := exec.CommandContext(tctx, "security", args...)
-		out, err := safeexec.Output(cmd)
-		cancel()
-		if err != nil {
-			continue
-		}
-		if raw := strings.TrimSpace(string(out)); raw != "" {
-			return raw, nil
-		}
-	}
-	return "", nil
+	return keychain.GetContext(ctx, kc, service, account)
 }

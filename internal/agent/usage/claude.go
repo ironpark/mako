@@ -124,6 +124,14 @@ func (c *Collector) collectClaude(ctx context.Context, spec AgentSpec) *protocol
 			FetchedAt: nowUnix,
 		}
 	}
+	if k := APIKeyOverride("claude", spec.Env); k != "" {
+		return &protocol.AgentAccountUsage{
+			Agent:     "claude",
+			Status:    "unavailable",
+			Detail:    "Billed to an API key (" + k + "), not the signed-in account",
+			FetchedAt: nowUnix,
+		}
+	}
 
 	creds := c.loadClaudeCredentials(ctx, spec.Env)
 	if creds == nil || strings.TrimSpace(creds.AccessToken) == "" {

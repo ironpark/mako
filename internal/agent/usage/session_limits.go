@@ -60,6 +60,28 @@ func usesCustomEndpoint(agentName string, env map[string]string) bool {
 	}
 }
 
+// apiKeyEnvKeys are, by agent, the variables that have it bill an API key
+// instead of the account it is signed in to.
+var apiKeyEnvKeys = map[string][]string{
+	"claude": {"ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"},
+	"codex":  {"OPENAI_API_KEY", "CODEX_API_KEY"},
+}
+
+// APIKeyOverride returns which variable of env, the environment an agent's
+// configuration or profile gives it, has agentName bill an API key rather
+// than its signed-in account, or "" for none: the account's quota is then
+// not what the agent spends. The daemon's own environment is not read: an
+// agent inherits it, but Claude Code asks before it uses a key from there,
+// and mako's own text features read the same variables.
+func APIKeyOverride(agentName string, env map[string]string) string {
+	for _, k := range apiKeyEnvKeys[agentName] {
+		if strings.TrimSpace(env[k]) != "" {
+			return k
+		}
+	}
+	return ""
+}
+
 // accountKeyHash returns a deterministic hash identifying the account (agent +
 // relevant home/config/endpoint env vars) independent of binary path or
 // diagnostic notes, so live session limits match AccountUsage specs safely.

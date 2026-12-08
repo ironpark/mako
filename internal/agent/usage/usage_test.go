@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -239,6 +240,9 @@ func TestCollectCodexUsageAndCredits(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 			return
 		}
+		if ua := r.Header.Get("User-Agent"); ua != "mako/"+config.Version {
+			t.Errorf("User-Agent = %q, want mako's own", ua)
+		}
 		_, _ = w.Write([]byte(`{
 			"plan_type": "pro",
 			"rate_limit": {
@@ -274,6 +278,63 @@ func TestCollectCodexUsageAndCredits(t *testing.T) {
 	}
 	if acc.GetLimits()[2].GetGroup() != "Code review" || acc.GetLimits()[2].GetUsed() != 5 {
 		t.Fatalf("code review limit = %+v", acc.GetLimits()[2])
+	}
+}
+
+// An agent its profile bills to an API key spends none of its signed-in
+// account's quota: that account is neither read nor asked for its usage.
+// A key the daemon merely inherits is not the agent's profile's: Claude Code
+// asks before it uses one, so the account is still read.
+func TestCollectAPIKeyProfilesSkipTheAccount(t *testing.T) {
+	var hits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits.Add(1)
+		w.WriteHeader(http.StatusUnauthorized)
+	}))
+	defer srv.Close()
+
+	codexHome := t.TempDir()
+	if err := os.WriteFile(filepath.Join(codexHome, "auth.json"), []byte(`{"tokens":{"access_token":"codex-tok"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var keychainReads atomic.Int32
+	c := NewCollector()
+	c.ClaudeEndpoint, c.CodexEndpoint = srv.URL, srv.URL
+	c.ReadClaudeKeychain = func(context.Context, string, string) (string, error) {
+		keychainReads.Add(1)
+		return `{"claudeAiOauth":{"accessToken":"tok-secret"}}`, nil
+	}
+	t.Setenv("ANTHROPIC_BASE_URL", "")
+	t.Setenv("CLAUDE_CODE_USE_BEDROCK", "")
+	t.Setenv("CLAUDE_CODE_USE_VERTEX", "")
+	t.Setenv("OPENAI_BASE_URL", "")
+
+	for _, tc := range []struct {
+		agent, key string
+		env        map[string]string
+	}{
+		{"claude", "ANTHROPIC_API_KEY", map[string]string{"ANTHROPIC_API_KEY": "sk-ant-test"}},
+		{"claude", "ANTHROPIC_AUTH_TOKEN", map[string]string{"ANTHROPIC_AUTH_TOKEN": "token"}},
+		{"codex", "OPENAI_API_KEY", map[string]string{"CODEX_HOME": codexHome, "OPENAI_API_KEY": "sk-test"}},
+		{"codex", "CODEX_API_KEY", map[string]string{"CODEX_HOME": codexHome, "CODEX_API_KEY": "sk-test"}},
+	} {
+		acc := c.Collect(t.Context(), []AgentSpec{{Name: tc.agent, Env: tc.env}}, true).GetAccounts()[0]
+		if acc.GetStatus() != "unavailable" || !strings.Contains(acc.GetDetail(), tc.key) {
+			t.Fatalf("%s with %s = %+v, want unavailable, naming the key", tc.agent, tc.key, acc)
+		}
+		if strings.Contains(acc.GetDetail(), tc.env[tc.key]) {
+			t.Fatalf("detail %q shows the key's value", acc.GetDetail())
+		}
+	}
+	if hits.Load() != 0 || keychainReads.Load() != 0 {
+		t.Fatalf("an API-key profile read its account: %d requests, %d keychain reads", hits.Load(), keychainReads.Load())
+	}
+
+	t.Setenv("ANTHROPIC_API_KEY", "sk-ant-inherited")
+	c.Collect(t.Context(), []AgentSpec{{Name: "claude", Env: map[string]string{"ANTHROPIC_API_KEY": ""}}}, true)
+	c.Collect(t.Context(), []AgentSpec{{Name: "claude", Env: map[string]string{"USER": "someone-else"}}}, true)
+	if hits.Load() != 2 || keychainReads.Load() != 2 {
+		t.Fatalf("an inherited or unset key skipped the account: %d requests, %d keychain reads", hits.Load(), keychainReads.Load())
 	}
 }
 

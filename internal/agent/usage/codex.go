@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -60,6 +61,14 @@ func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec) *protocol.
 			FetchedAt: nowUnix,
 		}
 	}
+	if k := APIKeyOverride("codex", spec.Env); k != "" {
+		return &protocol.AgentAccountUsage{
+			Agent:     "codex",
+			Status:    "unavailable",
+			Detail:    "Billed to an API key (" + k + "), not the signed-in account",
+			FetchedAt: nowUnix,
+		}
+	}
 
 	token, accountID := loadCodexAuth(spec.Env)
 	if token == "" {
@@ -81,7 +90,7 @@ func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec) *protocol.
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)")
+	req.Header.Set("User-Agent", "mako/"+config.Version)
 	if accountID != "" {
 		req.Header.Set("ChatGPT-Account-Id", accountID)
 	}

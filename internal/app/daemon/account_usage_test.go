@@ -31,6 +31,13 @@ func TestDaemonUsageCollectorDiskPathAndSessionReporter(t *testing.T) {
 	if fn := d.sessionUsageReporter("shell", nil, ""); fn != nil {
 		t.Fatal("expected nil usage reporter for shell session")
 	}
+	// A session its profile bills to an API key spends no account quota.
+	if fn := d.sessionUsageReporter("claude", map[string]string{"ANTHROPIC_API_KEY": "sk-ant-test"}, ""); fn != nil {
+		t.Fatal("expected nil usage reporter for a claude session billed to an API key")
+	}
+	if fn := d.sessionUsageReporter("codex", map[string]string{"OPENAI_API_KEY": "sk-test"}, ""); fn != nil {
+		t.Fatal("expected nil usage reporter for a codex session billed to an API key")
+	}
 
 	// Non-sandboxed session forwards live rate limits into the daemon's collector
 	// so ReadAccountUsage can fall back to active session quotas when offline.

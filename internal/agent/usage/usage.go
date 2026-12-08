@@ -399,6 +399,10 @@ func cacheKeyForSpec(spec AgentSpec) string {
 		b.WriteByte('=')
 		b.WriteString(envLookup(spec.Env, k))
 	}
+	// Which key, never its value: the snapshot of an agent billed to one
+	// is not its account's.
+	b.WriteString("\x00api-key=")
+	b.WriteString(APIKeyOverride(spec.Name, spec.Env))
 	return b.String()
 }
 

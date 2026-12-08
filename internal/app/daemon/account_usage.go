@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"maps"
 	"path/filepath"
 	"slices"
 
@@ -30,18 +31,23 @@ func (d *Daemon) usageCollector() *usage.Collector {
 
 // sessionUsageReporter returns an OnUsageReport callback that forwards live
 // session rate-limit observations into the daemon's account-usage collector.
-// Sandboxed and non-quota agents return nil so their sessions never pollute
-// host account quotas.
+// Sandboxed and non-quota agents, and sessions billed to an API key, return
+// nil so their sessions never pollute host account quotas.
 func (d *Daemon) sessionUsageReporter(agentName string, launchEnv map[string]string, sandboxMode string) func(*protocol.Usage) {
 	if sandboxMode != "" || !slices.Contains(accountUsageAgents, agentName) {
 		return nil
 	}
-	base := agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
+	env := agentspec.IsolatedHomeEnvForAgent(agentName, d.isolateHome(), d.agents())
+	if env == nil {
+		env = make(map[string]string, len(launchEnv))
+	}
+	maps.Copy(env, launchEnv)
+	if usage.APIKeyOverride(agentName, env) != "" {
+		return nil
+	}
 	acctEnv := make(map[string]string, len(usage.AccountEnvKeys))
 	for _, k := range usage.AccountEnvKeys {
-		if v, ok := launchEnv[k]; ok {
-			acctEnv[k] = v
-		} else if v, ok := base[k]; ok {
+		if v, ok := env[k]; ok {
 			acctEnv[k] = v
 		}
 	}

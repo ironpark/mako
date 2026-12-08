@@ -86,6 +86,17 @@ func (a storeAdapter) GetContext(ctx context.Context, service, account string) (
 	return a.store.Get(ctx, service, account)
 }
 
+// GetContext reads the secret of service and account from kc, with ctx
+// when kc reads with one.
+func GetContext(ctx context.Context, kc Keychain, service, account string) (string, error) {
+	if cg, ok := kc.(interface {
+		GetContext(context.Context, string, string) (string, error)
+	}); ok {
+		return cg.GetContext(ctx, service, account)
+	}
+	return kc.Get(service, account)
+}
+
 func (a storeAdapter) Set(service, account, value string) error {
 	return a.store.Set(context.Background(), service, account, value)
 }
