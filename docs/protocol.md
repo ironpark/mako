@@ -1764,7 +1764,8 @@ kind the reader does not know. A size, `grow`, collapsing and a stack's
 `active` mean nothing on a page. A document a window would not draw has
 the default's pages, as the window draws the default (`internal/wire/layoutdoc`,
 `Pages`). The app shows those it can draw, plugins' blocks, and after
-them the agents' blocks of the same node (`list_agent_blocks`): it has
+them the agents' blocks of the same node (`list_panels` from revision 35,
+`list_agent_blocks` before): it has
 screens of its own for the window's other blocks. The desktop window lists the
 pages of the document of the space it shows in Settings ▸ Spaces, *On a
 phone*, as the phone lists them, and lets the user move a page, hide one

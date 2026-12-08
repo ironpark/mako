@@ -73,7 +73,7 @@ take it out before you commit.
 │   └── mako-gui/             the desktop front-end
 ├── proto/mako/
 │   ├── v2/                   the protocol's protobuf schema
-│   └── plugin/v1/            plugin Host API schema (generates dispatcher, bindings and WIT)
+│   └── plugin/v2/            plugin Host API schema (generates dispatcher, bindings and WIT)
 ├── examples/plugins/         plugins to try and to copy (ci-status, kanban, okf, ui-workbench, wasm-inspector)
 ├── app/
 │   ├── mobile/               Go mobile node built with gomobile
@@ -294,8 +294,8 @@ without a refresh, as Ghostty's do.
 
 The screen rules (`internal/agent/detect`, a driver's `ScreenRules`) follow
 herdr's agent detection. Claude's, Codex's and agy's are written; agy,
-whose hooks say nothing of its approvals, questions or interruptions,
-depends on them most. A driver's rules are checked against its agent's
+whose hooks say nothing of its approvals or questions (its status line
+says only that a tool confirmation waits), depends on them most. A driver's rules are checked against its agent's
 real screens, kept in its `testdata`.
 
 The daemon follows subagents independently of chat readers, scanning task
@@ -527,10 +527,11 @@ the window (`internal/app/gui/preview_metaprompt.go`).
 the nodes and sessions, with a slow poll as a check.
 
 The desktop app is a client of a standalone `makod` process
-(`internal/app/gui/daemonlink.go`), as Settings ▸ Daemon chooses: **Auto** connects
-to a `makod` already running and otherwise spawns a detached `makod` on demand
-(so sessions survive when the desktop app quits), and **External** only talks
-to a `makod` started separately. Legacy `gui.json` files with `"embedded"`
+(`internal/app/gui/daemonlink.go`), as Settings ▸ Daemon chooses: **Auto**
+connects to a `makod` already running and otherwise, on the default local
+socket only, spawns a detached `makod` on demand (so sessions survive when
+the desktop app quits); with a custom socket it only connects. **External**
+only talks to a `makod` started separately. Legacy `gui.json` files with `"embedded"`
 normalize to `"auto"`; actual in-process daemon embedding lives in the mobile
 bridge (`app/mobile/mobile.go`).
 
@@ -545,9 +546,11 @@ notification service over D-Bus, and Windows toasts.
 
 Opened from the Finder or a desktop's menu, without `TERM`, the app (and
 `makod`, under launchd or systemd) takes the login shell's environment
-before anything else (`internal/sys/shellenv`): it runs `$SHELL -l -i` once,
-with `MAKO_SHELL_ENV=1` set for a profile that wants to tell, so it finds
-the agents on the user's `PATH`.
+before anything else (`internal/sys/shellenv`): on Unix it runs
+`$SHELL -l -i` once, with `MAKO_SHELL_ENV=1` set for a profile that wants
+to tell, so it finds the agents on the user's `PATH`. On Windows it takes
+the `PATH` up again from the registry instead, for what an installer added
+since the user signed in.
 
 The window does not poll the files it shows. It has each node follow,
 with `watch_files`, the folders it lists, in the Files tab and the file
@@ -611,7 +614,7 @@ would. Two need Zed extensions downloaded first, and are skipped otherwise:
 
 | Variable | |
 |---|---|
-| `MAKO_ZED_EXTENSIONS` | A folder of installed Zed extensions with context servers, for `internal/dev/mcp` and `internal/dev/zedhost` |
+| `MAKO_ZED_EXTENSIONS` | A folder of installed Zed extensions with context servers, for `internal/dev/mcp/resolver` and `internal/dev/zedhost` |
 
 Tests set `MAKO_HOME` to a temporary folder, so they never touch your own
 configuration.

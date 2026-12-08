@@ -1272,7 +1272,7 @@ requests to a test's server, for end-to-end runs; the daemon logs that it
 does. `MAKO_PLUGIN_REGISTRY_TEST=1` lets registries and packages be on
 loopback by http, and leaves the default registry out, so that a test
 reaches no registry on the internet. Both are read only by a build with
-the `makotest` tag (`internal/testhooks`); any other build ignores them.
+the `makotest` tag (`internal/sys/testhooks`); any other build ignores them.
 The daemon's own HTTP for plugins and registries reaches public addresses
 alone: none that IANA's special-purpose registries do not mark global, and
 no IPv6 form of an IPv4 address (mapped, compatible, SIIT, NAT64, 6to4)
