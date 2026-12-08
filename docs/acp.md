@@ -1,6 +1,6 @@
 # Generic ACP (Agent Client Protocol) Driver
 
-Mako supports driving any CLI agent that speaks the [Agent Client Protocol (ACP)](https://agentclientprotocol.com) over stdio JSON-RPC—without requiring a dedicated built-in Go driver for each agent.
+Mako supports driving any CLI agent that speaks the [Agent Client Protocol (ACP)](https://agentclientprotocol.com)—over stdio JSON-RPC by default, or at an HTTP, WebSocket or Unix socket endpoint—without requiring a dedicated built-in Go driver for each agent.
 
 Examples include GitHub Copilot CLI (`copilot --acp`), GLM Agent, DeepSeek Harness, and custom or in-house ACP agents.
 
@@ -15,10 +15,10 @@ When an agent in `config.json` sets `"protocol": "acp"`:
 3. **Full Mako platform integration**:
    - **Live streaming** of assistant text, thinking lines, tool calls, diffs, and prompt suggestions.
    - **Cross-agent permission policies** (`policies.json` and `.mako/policy.toml`) evaluated before surfacing interactive approval cards in Mako.
-   - **Built-in Mako MCP & external MCP servers** passed in `session/new` / `session/resume` (using Mako's stdio MCP bridge with `0600` per-session token files).
+   - **Built-in Mako MCP & external MCP servers** passed in `session/new` and on resume (`session/resume`, or v1 `session/load`), filtered by the agent's MCP capabilities: v1 always takes stdio servers and takes HTTP ones only when it advertises `http`; v2 takes each transport only when it advertises it (using Mako's stdio MCP bridge with `0600` per-session token files).
    - **Dynamic controls, pre-launch model catalog & slash commands** discovered from ACP `session/modes`, `configOptions` (`model`, `mode`, `thought_level`), and `available_commands_update`. Discovered models and effort levels are cached per binary/command in `~/.mako/acp-catalog.json` and probed on demand from **Settings ▸ Agents** (or via `ListAgentModels`) even before a session starts.
    - **Multimodal attachments**: files and pasted/dropped images referenced in composer prompts are resolved safely against workspace roots and Mako's staged/clipboard directories and forwarded as ACP `image`, embedded text `resource`, or baseline `resource_link` content blocks according to the agent's advertised `promptCapabilities`. Inline images returned by ACP agents are persisted locally and rendered in the chat transcript.
-   - **Session lifecycle**: Sleep/Attach resume (`session/resume` or v1 `session/load`), Rewind (`session/fork` when advertised), one-shot execution (`RunAgentPrompt` / prompt templates), and multi-agent spawning (`spawn_agent` / inter-agent messaging).
+   - **Session lifecycle**: Sleep/Attach resume (`session/resume`; a v1 agent uses `session/resume` or `session/load`, whichever it advertises), Rewind (`session/fork` when advertised), one-shot execution (`RunAgentPrompt`, as meta prompts use it), and multi-agent spawning (`spawn_agent` / inter-agent messaging). An ACP session can itself spawn and message agents through the built-in Mako MCP server.
    - **Workspace Sandbox** (`sandbox: "workspace"` / `"workspace-ssh"`) wrapping the ACP subprocess and any opted-in client terminal commands with isolated XDG homes under `~/.mako/sandbox/acp-<name>/`.
 
 ---
@@ -54,8 +54,10 @@ Configure ACP agents in `~/.mako/config.json` under `"agents"`, or through **Set
 
 | Field | Default | Description |
 |---|---|---|
-| `protocol` | `""` (PTY) | Set to `"acp"` to drive the agent over ACP stdio JSON-RPC. |
-| `command` | required | Executable and required ACP subcommand/flags (e.g. `["copilot", "--acp"]`). |
+| `protocol` | `""` (PTY) | Set to `"acp"` to drive the agent over ACP. |
+| `command` | required for `stdio` | Executable and required ACP subcommand/flags (e.g. `["copilot", "--acp"]`). With another `acp.transport`, Mako starts it, when given, and connects to `acp.endpoint`; leave it out to connect to an agent already running there. Such an endpoint-only agent still gets MCP servers and runs one-shots (`RunAgentPrompt`, meta prompts) and model-catalog probes; its sessions need `mako-core`, and it can't run in a sandbox (see [Endpoint-only agents](#security-model)). |
+| `acp.transport` | `"stdio"` | `"stdio"`, `"http"` (Streamable HTTP), `"ws"` (WebSocket), `"unix"` (NDJSON over a Unix socket) or `"unix-http"` (HTTP over a Unix socket). |
+| `acp.endpoint` | `""` | The URL, or Unix socket path, to connect to when `acp.transport` is not `"stdio"`. |
 | `acp.version` | `"auto"` | `"auto"` negotiates v2 with fallback to v1; `"v2"` or `"v1"` pins a single version. |
 | `acp.allow_fs` | `false` | Opt-in for ACP v1 `fs/read_text_file` and `fs/write_text_file` callbacks. Strictly confined to workspace roots and checked by Mako policies. |
 | `acp.allow_terminal` | `false` | Opt-in for ACP v1 `terminal/*` callbacks. Runs inside the session's workspace sandbox (if enabled) and is checked by Mako policies. |
@@ -128,7 +130,7 @@ Configure ACP agents in `~/.mako/config.json` under `"agents"`, or through **Set
 ## Security Model
 
 - **Workspace Sandbox (`sandbox: "workspace"`)**: The ACP child process runs inside Mako's OS sandbox with isolated XDG directories (`~/.mako/sandbox/acp-<name>/`). `~/.mako` (including daemon-owned transcripts under `~/.mako/acp-logs/`), `~/.ssh`, and other agents' homes are hidden from the child process.
-- **Endpoint-only agents**: An agent with `acp.endpoint` (`acp.transport` `http`, `ws`, `unix` or `unix-http`) and no `command` is reached, not started, so Mako has no process to confine. It runs interactive sessions (which need `mako-core`, as every daemon but an embedded one has), one-shot prompts and model-catalog probes (of the agent itself, not a profile), and `spawn_agent` can start it. A `sandbox` on such an agent, or on the profile used, is an error when a session opens rather than being ignored: remove `sandbox` or give the agent a `command`. A sandboxed session can't spawn, open, fork or ask one either, and a session of one saved as sandboxed is not reconnected after a restart. `spawn_agent` with `folder`, `worktree` or `branch` works only when the endpoint is on this machine (a Unix socket, or `http`/`ws` to a literal loopback address such as `127.0.0.1` or `[::1]`, which Mako dials with no proxy and no redirects; a host name, `localhost` included, does not count), since an agent elsewhere can't see those folders.
+- **Endpoint-only agents**: An agent with `acp.endpoint` (`acp.transport` `http`, `ws`, `unix` or `unix-http`) and no `command` is reached, not started, so Mako has no process to confine. It runs interactive sessions (which need `mako-core`, as every daemon but an embedded one has), one-shot prompts and model-catalog probes (an ACP catalog is the agent's base configuration's: one asked for a profile is refused), and `spawn_agent` can start it in place. A `sandbox` on such an agent, or on the profile used, is an error when a session opens rather than being ignored: remove `sandbox` or give the agent a `command`. A sandboxed session can't spawn, open, fork or ask one either, and a session of one saved as sandboxed is not reconnected after a restart. `spawn_agent` with `folder`, `worktree` or `branch` works only when the endpoint is on this machine (a Unix socket, or `http`/`ws` to a literal loopback address such as `127.0.0.1` or `[::1]`, which Mako dials with no proxy and no redirects; a host name, `localhost` included, does not count), since an agent elsewhere can't see those folders.
 - **Permission Policies**: Every ACP `session/request_permission` call is normalized to Mako's canonical tool kinds (`read`, `edit`, `write`, `search`, `shell`, `fetch`, `web_search`) and evaluated against `policies.json` and `.mako/policy.toml` before surfacing an approval card or honoring `permission: "yolo"`. An explicit `deny` rule can never be bypassed by YOLO mode.
 - **Safe-by-default v1 client callbacks**: Both `acp.allow_fs` and `acp.allow_terminal` default to `false` (not advertised in `clientCapabilities`). When enabled:
   - `fs/*` paths are symlink-resolved, verified against the session's workspace roots, opened via `os.Root` to eliminate symlink TOCTOU races, blocked from touching `.git/hooks`, `.git/config`, `.git/modules`, `~/.mako`, or `~/.ssh`, and evaluated against Mako deny policies.

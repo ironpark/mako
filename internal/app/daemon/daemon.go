@@ -79,6 +79,9 @@ type Daemon struct {
 	// recoveryErrs are why boot left sessions as saved, unresolved: each
 	// one's opening fails saying so. Guarded by sessionMu.
 	recoveryErrs map[string]error
+	// confinement confines sandboxed launches; nil is the system's
+	// workspace sandbox (see workspaceSandbox).
+	confinement confinement
 	// sandboxedWorktrees remembers canonical paths of worktrees that hosted a
 	// sandboxed session even after closeSession removes it from saved, so
 	// removeWorktreeLocal and session_close_cmd never run unsandboxed hooks in

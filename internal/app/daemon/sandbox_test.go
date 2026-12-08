@@ -94,6 +94,19 @@ func sandboxResult(t *testing.T, project, id string) map[string]string {
 	return out
 }
 
+// unconfinedSandbox confines nothing, so that a test's session starts
+// sandboxed where the system cannot confine it (Linux, or sandbox-exec
+// inside another sandbox). It refuses the specs the system's refuses.
+type unconfinedSandbox struct{}
+
+func (unconfinedSandbox) Supported() error { return nil }
+func (unconfinedSandbox) Command(spec sandbox.Spec, argv []string) ([]string, error) {
+	if err := sandbox.Check(spec); err != nil {
+		return nil, err
+	}
+	return argv, nil
+}
+
 func TestSandboxedSessionsKeepToTheirWorkspace(t *testing.T) {
 	if err := sandbox.Supported(); err != nil {
 		t.Skip(err)
@@ -370,12 +383,13 @@ func TestARefusedSandboxMakesNoHome(t *testing.T) {
 }
 
 func TestARestartedCodexTUIStaysInTheSandbox(t *testing.T) {
+	d := &Daemon{}
 	tui := []string{"codex", "--remote", "unix:///tmp/x.sock", "resume", "t1"}
-	if got, err := sandboxedTUI(nil, tui); err != nil || !slices.Equal(got, tui) {
+	if got, err := d.sandboxedTUI(nil, tui); err != nil || !slices.Equal(got, tui) {
 		t.Fatalf("an unsandboxed TUI = %q, %v", got, err)
 	}
 	box := &sandbox.Spec{Roots: []string{t.TempDir()}, UserHome: t.TempDir()}
-	got, err := sandboxedTUI(box, tui)
+	got, err := d.sandboxedTUI(box, tui)
 	if sandbox.Supported() != nil {
 		if got != nil || !errors.Is(err, sandbox.ErrUnsupported) {
 			t.Fatalf("a sandboxed TUI where there is no sandbox = %q, %v", got, err)
@@ -1112,11 +1126,16 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	if err := os.WriteFile(fakeClaude, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	// Its sessions start sandboxed, as the agent's configuration says, on
+	// any unix system this file builds for, whether or not it has a
+	// sandbox: confined by nothing, but with all else the daemon does for a
+	// sandboxed session from its start.
 	cfg := &config.Config{NodeID: "node", Agents: map[string]agentspec.Agent{
-		"claude": {Command: []string{fakeClaude}},
+		"claude": {Command: []string{fakeClaude}, Sandbox: agentspec.SandboxWorkspace},
 	}}
 	d := New(cfg, slog.New(slog.DiscardHandler))
 	d.dir, d.ctx, d.mcp, d.hookBinary = makoHome, t.Context(), nil, "/bin/makod"
+	d.confinement = unconfinedSandbox{}
 	d.repoTrust = repotrust.Open(d.dir)
 	if err := d.loadSessions(d.dir); err != nil {
 		t.Fatal(err)
@@ -1166,12 +1185,9 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Mark boxedSess as sandboxed (works on any platform regardless of nested sandbox-exec).
-	d.sessionMu.Lock()
-	saved := d.saved[boxedSess.ID()]
-	saved.Sandbox = agentspec.SandboxWorkspace
-	d.saved[boxedSess.ID()] = saved
-	d.sessionMu.Unlock()
+	if !d.sandboxed(boxedSess.ID()) {
+		t.Fatal("boxed session did not start sandboxed")
+	}
 
 	// 1. Sandboxed spawn_agent(worktree=true) and spawn_agent(branch=...) are refused.
 	boxedPeer := d.projectAgents.peer(boxedSess.ID())
@@ -1185,8 +1201,9 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 		t.Fatalf("spawn_agent(branch=...) err = %v, want %v", err, errSandboxWorktree)
 	}
 
-	// 2. Sandboxed session skips all unsandboxed lifecycle hooks.
-	_ = os.Remove(hookMarker)
+	// 2. Sandboxed session skips all unsandboxed lifecycle hooks: neither its
+	// start queued any (hookMarker is kept from then on, so a hook that ran
+	// for it at open fails the check below) nor do they run when fired.
 	d.sessionStartHooks(boxedSess)
 	d.turnDoneHooks(boxedSess)
 	d.sessionEndHooks(boxedSess)
@@ -1228,11 +1245,9 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	subSaved := d.saved[subSess.ID()]
-	subSaved.Sandbox = agentspec.SandboxWorkspace
-	d.saved[subSess.ID()] = subSaved
-	d.sessionMu.Unlock()
+	if !d.sandboxed(subSess.ID()) {
+		t.Fatal("boxed-sub session did not start sandboxed")
+	}
 	if err := d.closeSession(subSess.ID()); err != nil {
 		t.Fatal(err)
 	}
@@ -1596,4 +1611,63 @@ func TestSandboxedSubprocessCoreIsolationAndUpgrade(t *testing.T) {
 		}
 		runCase(t, makoHome, true)
 	})
+}
+
+// A session's sandbox is saved before anything of it runs: its agent, and
+// what it starts, find it sandboxed from the moment it can call back, as
+// it initializes. A start that fails takes the saved entry back.
+func TestASessionIsSavedSandboxedBeforeItsAgentRuns(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	project := t.TempDir()
+	gated := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Command:  []string{os.Args[0]},
+		Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
+		ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
+	}
+	d, _ := newACPTestDaemon(t, map[string]agentspec.Agent{"gated": gated})
+	d.confinement = unconfinedSandbox{} // sandboxed on any unix, confined or not
+	d.sessionMu.Lock()
+	d.saved["boxparent"] = savedSession{Info: &protocol.SessionInfo{Id: "boxparent"}, Sandbox: agentspec.SandboxWorkspace}
+	d.sessionMu.Unlock()
+
+	start := func(ctx context.Context, n int) (string, string, <-chan error) {
+		ready, release := filepath.Join(project, "ready"+string(rune('0'+n))), filepath.Join(project, "release"+string(rune('0'+n)))
+		req := &protocol.OpenSession{Agent: "gated", Project: project, Env: map[string]string{"MAKO_TEST_ACP_INIT_READY": ready, "MAKO_TEST_ACP_INIT_RELEASE": release}}
+		id := newSessionID()
+		done := make(chan error, 1)
+		go func() {
+			_, err := d.startSessionAs(ctx, id, req, "boxparent")
+			done <- err
+		}()
+		waitForWithin(t, 20*time.Second, "the agent to initialize", func() bool {
+			_, err := os.Stat(ready)
+			return err == nil
+		})
+		return id, release, done
+	}
+
+	id, release, done := start(t.Context(), 1)
+	if _, ok := d.sessions.get(id); !ok {
+		t.Fatal("the session is not registered as its agent initializes")
+	}
+	if !d.sandboxed(id) {
+		t.Fatal("the session is not saved sandboxed as its agent initializes")
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("start: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	id, _, done = start(ctx, 2)
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a cancelled start succeeded")
+	}
+	if entry, ok := d.savedEntry(id); ok {
+		t.Fatalf("a failed start left its saved entry: %+v", entry)
+	}
 }

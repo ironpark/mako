@@ -957,7 +957,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		return nil, err
 	}
 	if launch.Sandbox != "" {
-		if err := sandbox.Supported(); err != nil {
+		if err := d.workspaceSandbox().Supported(); err != nil {
 			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(req.GetAgent(), req.GetProfile()), err)
 		}
 	}
@@ -1354,7 +1354,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	}
 	resumeWorkDir, appliedHint := d.applyResumeHint(ctx, id, req, &launch, previous, existed, launchHasSecrets, box, sandboxRoots(req.GetProject(), extraDirs))
 	if box != nil {
-		wrapped, err := sandbox.Command(*box, launch.Command)
+		wrapped, err := d.workspaceSandbox().Command(*box, launch.Command)
 		if err != nil {
 			cleanup()
 			return nil, err

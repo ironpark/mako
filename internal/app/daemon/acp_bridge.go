@@ -589,7 +589,7 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 		// Fail closed: there is no process of an endpoint to confine.
 		return nil, "", fmt.Errorf("acp agent %q: %w", b.agentName, agentspec.ErrSandboxEndpoint)
 	case b.box != nil:
-		wrapped, err := sandbox.Command(*b.box, argv)
+		wrapped, err := b.d.workspaceSandbox().Command(*b.box, argv)
 		if err != nil {
 			return nil, "", fmt.Errorf("acp sandbox: %w", err)
 		}
