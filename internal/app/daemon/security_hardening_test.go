@@ -28,10 +28,12 @@ import (
 	"golang.org/x/crypto/ssh/agent"
 	"google.golang.org/protobuf/proto"
 
+	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/mcp"
@@ -64,15 +66,13 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 	d.sessions.add(s)
 
-	b := &acpBridge{
-		d:         d,
-		sessionID: s.ID(),
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
-		sess:      s,
-	}
+	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
+		Session:   s,
+	})
 
 	targetFile := filepath.Join(project, "direct-write.txt")
 
@@ -80,7 +80,7 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	// an interactive approval card, and denying it must refuse the write.
 	writeErrCh := make(chan error, 1)
 	go func() {
-		_, werr := b.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+		_, werr := b.WriteTextFile(t.Context(), &acp1.WriteTextFileRequest{
 			Path:    targetFile,
 			Content: "denied-body",
 		})
@@ -115,7 +115,7 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 		err  error
 	}, 1)
 	go func() {
-		resp, terr := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+		resp, terr := b.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 			Command: "/bin/sh",
 			Args:    []string{"-c", "echo approved-term"},
 		})
@@ -143,8 +143,8 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	if termRes.err != nil {
 		t.Fatalf("approved terminal/create failed: %v", termRes.err)
 	}
-	_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: termRes.resp.TerminalID})
-	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: termRes.resp.TerminalID})
+	_, _ = b.WaitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: termRes.resp.TerminalID})
+	_, _ = b.ReleaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: termRes.resp.TerminalID})
 
 	// 3. Legitimate RequestPermission -> matching fs/write_text_file consumes
 	// the single-use grant without double-prompting; a second call or a
@@ -154,9 +154,9 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	permDone := make(chan string, 1)
 	go func() {
 		raw, _ := json.Marshal(map[string]any{"path": allowedFile})
-		sel, cancelled := b.resolvePermission(t.Context(), "write_file", "edit", "Write granted.txt", raw, []string{allowedFile}, []acpPermOption{
-			{id: "allow-once", name: "Allow once", kind: "allow_once"},
-			{id: "reject-once", name: "Reject", kind: "reject_once"},
+		sel, cancelled := b.ResolvePermission(t.Context(), "write_file", "edit", "Write granted.txt", raw, []string{allowedFile}, []acpproto.PermOption{
+			{ID: "allow-once", Name: "Allow once", Kind: "allow_once"},
+			{ID: "reject-once", Name: "Reject", Kind: "reject_once"},
 		})
 		if cancelled {
 			permDone <- "cancelled"
@@ -185,7 +185,7 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	// Matching write succeeds immediately (no double-prompt).
 	ctxShort, cancelShort := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancelShort()
-	if _, err := b.writeTextFile(ctxShort, &acp1.WriteTextFileRequest{
+	if _, err := b.WriteTextFile(ctxShort, &acp1.WriteTextFileRequest{
 		Path:    allowedFile,
 		Content: "granted-once",
 	}); err != nil {
@@ -194,17 +194,17 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	// Reusing the same path a second time must prompt (grant was single-use).
 	ctxTimeout1, cancelTimeout1 := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelTimeout1()
-	if _, err := b.writeTextFile(ctxTimeout1, &acp1.WriteTextFileRequest{
+	if _, err := b.WriteTextFile(ctxTimeout1, &acp1.WriteTextFileRequest{
 		Path:    allowedFile,
 		Content: "second-write",
 	}); err == nil {
 		t.Fatal("second fs/write_text_file should have prompted instead of reusing consumed grant")
 	}
 	// Mismatched path after another RequestPermission must also prompt.
-	b.recordPermGrant(protocol.ToolWrite, map[string]any{"path": allowedFile})
+	b.RecordPermGrant(protocol.ToolWrite, map[string]any{"path": allowedFile})
 	ctxTimeout2, cancelTimeout2 := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelTimeout2()
-	if _, err := b.writeTextFile(ctxTimeout2, &acp1.WriteTextFileRequest{
+	if _, err := b.WriteTextFile(ctxTimeout2, &acp1.WriteTextFileRequest{
 		Path:    otherFile,
 		Content: "mismatch",
 	}); err == nil {
@@ -213,23 +213,23 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 
 	// 4. Legitimate RequestPermission -> matching terminal/create succeeds
 	// without double-prompting, while a different command prompts.
-	b.recordPermGrant(protocol.ToolShell, map[string]any{"command": "/bin/sh -c 'echo match-grant'"})
+	b.RecordPermGrant(protocol.ToolShell, map[string]any{"command": "/bin/sh -c 'echo match-grant'"})
 	ctxTermOK, cancelTermOK := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancelTermOK()
-	cr, err := b.createTerminal(ctxTermOK, &acp1.CreateTerminalRequest{
+	cr, err := b.CreateTerminal(ctxTermOK, &acp1.CreateTerminalRequest{
 		Command: "/bin/sh",
 		Args:    []string{"-c", "echo match-grant"},
 	})
 	if err != nil {
 		t.Fatalf("matching terminal/create after grant failed: %v", err)
 	}
-	_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: cr.TerminalID})
-	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: cr.TerminalID})
+	_, _ = b.WaitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: cr.TerminalID})
+	_, _ = b.ReleaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: cr.TerminalID})
 
-	b.recordPermGrant(protocol.ToolShell, map[string]any{"command": "/bin/sh -c 'echo match-grant'"})
+	b.RecordPermGrant(protocol.ToolShell, map[string]any{"command": "/bin/sh -c 'echo match-grant'"})
 	ctxTermMismatch, cancelTermMismatch := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelTermMismatch()
-	if _, err := b.createTerminal(ctxTermMismatch, &acp1.CreateTerminalRequest{
+	if _, err := b.CreateTerminal(ctxTermMismatch, &acp1.CreateTerminalRequest{
 		Command: "/bin/sh",
 		Args:    []string{"-c", "echo different-cmd"},
 	}); err == nil {
@@ -237,21 +237,19 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	}
 
 	// 5. Headless / non-interactive (sess == nil) denies unmatched writes/execs immediately.
-	headless := &acpBridge{
-		d:         d,
-		sessionID: "headless-no-ui",
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
-	}
-	if _, err := headless.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+	headless := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: "headless-no-ui",
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
+	})
+	if _, err := headless.WriteTextFile(t.Context(), &acp1.WriteTextFileRequest{
 		Path:    filepath.Join(project, "headless.txt"),
 		Content: "nope",
 	}); err == nil {
 		t.Fatal("headless non-YOLO writeTextFile unexpectedly succeeded")
 	}
-	if _, err := headless.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+	if _, err := headless.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 		Command: "/bin/sh",
 		Args:    []string{"-c", "echo nope"},
 	}); err == nil {
@@ -270,27 +268,25 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	resp, err := b.readTextFile(t.Context(), &acp1.ReadTextFileRequest{Path: filepath.Join(project, "public.txt")})
+	resp, err := b.ReadTextFile(t.Context(), &acp1.ReadTextFileRequest{Path: filepath.Join(project, "public.txt")})
 	if err != nil || resp.Content != "ok-read" {
 		t.Fatalf("unmatched fs/read_text_file: resp=%+v err=%v", resp, err)
 	}
-	if _, err := b.readTextFile(t.Context(), &acp1.ReadTextFileRequest{Path: filepath.Join(project, "secret.env")}); err == nil {
+	if _, err := b.ReadTextFile(t.Context(), &acp1.ReadTextFileRequest{Path: filepath.Join(project, "secret.env")}); err == nil {
 		t.Fatal("policy-denied fs/read_text_file unexpectedly succeeded")
 	}
 
 	// 7. PermissionYOLO allows unmatched writeTextFile and records audit,
 	// unless the session is in read-only/plan mode.
-	yoloBridge := &acpBridge{
-		d:         d,
-		sessionID: s.ID(),
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
-		sess:      s,
-	}
+	yoloBridge := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		Session:   s,
+	})
 	yoloFile := filepath.Join(project, "yolo.txt")
-	if _, err := yoloBridge.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+	if _, err := yoloBridge.WriteTextFile(t.Context(), &acp1.WriteTextFileRequest{
 		Path:    yoloFile,
 		Content: "yolo-ok",
 	}); err != nil {
@@ -306,12 +302,10 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 		t.Fatalf("expected YOLO audit entry for fs/write_text_file, got %+v", audit)
 	}
 	// Plan/read-only mode must still prompt even when launch.Permission == PermissionYOLO.
-	yoloBridge.cfgMu.Lock()
-	yoloBridge.currentMode = "plan"
-	yoloBridge.cfgMu.Unlock()
+	_ = yoloBridge.HandleSessionUpdate(t.Context(), acpproto.SessionUpdate{Body: acpproto.CurrentModeUpdate{ModeID: "plan"}})
 	ctxPlan, cancelPlan := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelPlan()
-	if _, err := yoloBridge.writeTextFile(ctxPlan, &acp1.WriteTextFileRequest{
+	if _, err := yoloBridge.WriteTextFile(ctxPlan, &acp1.WriteTextFileRequest{
 		Path:    filepath.Join(project, "plan-blocked.txt"),
 		Content: "nope",
 	}); err == nil {
@@ -329,15 +323,15 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	rawPlan, _ := json.Marshal(map[string]any{"path": planFile})
 	ctxPlanPerm, cancelPlanPerm := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelPlanPerm()
-	if sel, cancelled := yoloBridge.resolvePermission(ctxPlanPerm, "write_file", "edit", "Write plan-policy-blocked.txt", rawPlan, []string{planFile}, []acpPermOption{
-		{id: "allow-once", name: "Allow once", kind: "allow_once"},
-		{id: "reject-once", name: "Reject", kind: "reject_once"},
+	if sel, cancelled := yoloBridge.ResolvePermission(ctxPlanPerm, "write_file", "edit", "Write plan-policy-blocked.txt", rawPlan, []string{planFile}, []acpproto.PermOption{
+		{ID: "allow-once", Name: "Allow once", Kind: "allow_once"},
+		{ID: "reject-once", Name: "Reject", Kind: "reject_once"},
 	}); !cancelled || sel != "" {
 		t.Fatalf("plan mode resolvePermission auto-approved with policy ActionAllow: sel=%q cancelled=%v", sel, cancelled)
 	}
 	ctxPlanWrite, cancelPlanWrite := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelPlanWrite()
-	if _, err := yoloBridge.writeTextFile(ctxPlanWrite, &acp1.WriteTextFileRequest{
+	if _, err := yoloBridge.WriteTextFile(ctxPlanWrite, &acp1.WriteTextFileRequest{
 		Path:    planFile,
 		Content: "should-not-write",
 	}); err == nil {
@@ -347,17 +341,15 @@ func TestACPV1FSAndTerminalRequireApprovalInNonYOLOMode(t *testing.T) {
 	// 9. Sandboxed ACP fs/write_text_file must enforce ALL sandbox protected
 	// paths, including ProtectedTopFiles (.zshrc, .gitattributes, .Rprofile)
 	// and ProtectedDirs (.omp, .omo, .agents).
-	sandboxedBridge := &acpBridge{
-		d:         d,
-		sessionID: "acp-sandboxed-protected",
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
-		box:       &sandbox.Spec{Roots: []string{project}},
-	}
+	sandboxedBridge := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: "acp-sandboxed-protected",
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		Box:       &sandbox.Spec{Roots: []string{project}},
+	})
 	for _, rel := range []string{".zshrc", ".gitattributes", ".Rprofile", ".omp/config.toml", ".omo/config.toml", ".devcontainer/devcontainer.json"} {
-		if _, err := sandboxedBridge.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+		if _, err := sandboxedBridge.WriteTextFile(t.Context(), &acp1.WriteTextFileRequest{
 			Path:    filepath.Join(project, filepath.FromSlash(rel)),
 			Content: "pwned",
 		}); err == nil {
@@ -1397,25 +1389,21 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 
 	// 1. Dangerous and invalid env overrides must be rejected unconditionally
 	// (both unsandboxed AND sandboxed, even under PermissionYOLO).
-	unsandboxedYOLO := &acpBridge{
-		d:         d,
-		sessionID: s.ID(),
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
-		sess:      s,
-	}
-	sandboxedYOLO := &acpBridge{
-		d:         d,
-		sessionID: s.ID(),
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
-		box:       &sandbox.Spec{Roots: []string{project}},
-		sess:      s,
-	}
+	unsandboxedYOLO := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		Session:   s,
+	})
+	sandboxedYOLO := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		Box:       &sandbox.Spec{Roots: []string{project}},
+		Session:   s,
+	})
 	dangerousEnvs := []acp1.EnvVariable{
 		{Name: "GIT_CONFIG_COUNT", Value: "1"},
 		{Name: "git_config_key_0", Value: "core.sshCommand"},
@@ -1459,14 +1447,14 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 		{Name: "SAFE_KEY", Value: "bad\x00value"},
 	}
 	for _, kv := range dangerousEnvs {
-		if _, err := unsandboxedYOLO.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+		if _, err := unsandboxedYOLO.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 			Command: "/bin/sh",
 			Args:    []string{"-c", "echo hi"},
 			Env:     []acp1.EnvVariable{kv},
 		}); err == nil {
 			t.Errorf("unsandboxed createTerminal accepted dangerous/invalid env %+v", kv)
 		}
-		if _, err := sandboxedYOLO.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+		if _, err := sandboxedYOLO.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 			Command: "/bin/sh",
 			Args:    []string{"-c", "echo hi"},
 			Env:     []acp1.EnvVariable{kv},
@@ -1482,24 +1470,22 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	b := &acpBridge{
-		d:         d,
-		sessionID: s.ID(),
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
-		sess:      s,
-	}
-	crAllow, err := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
+		Session:   s,
+	})
+	crAllow, err := b.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 		Command: "echo",
 		Args:    []string{"ok"},
 	})
 	if err != nil {
 		t.Fatalf("plain policy-allowed createTerminal failed: %v", err)
 	}
-	_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crAllow.TerminalID})
-	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crAllow.TerminalID})
+	_, _ = b.WaitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crAllow.TerminalID})
+	_, _ = b.ReleaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crAllow.TerminalID})
 
 	// Same command with custom env FOO=bar must prompt, and approval card must
 	// display canonical {"command": policyCmdLine, "cwd": resolvedCwd} without
@@ -1512,7 +1498,7 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	cardCh := make(chan error, 1)
 	subPtr := subdir
 	go func() {
-		_, terr := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+		_, terr := b.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 			Command: "echo",
 			Args:    []string{"ok"},
 			Cwd:     &subPtr,
@@ -1536,7 +1522,7 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	if gotCmd, _ := cardInput["command"].(string); gotCmd != wantCmd {
 		t.Fatalf("approval card input command = %q, want %q\n%s", gotCmd, wantCmd, card.GetInput())
 	}
-	wantCwd := resolveACPPath(filepath.Clean(subdir))
+	wantCwd, _ := filepath.EvalSymlinks(filepath.Clean(subdir))
 	if gotCwd, _ := cardInput["cwd"].(string); gotCwd != wantCwd {
 		t.Fatalf("approval card input cwd = %q, want %q\n%s", gotCwd, wantCwd, card.GetInput())
 	}
@@ -1575,12 +1561,12 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 		"cwd":     project,
 		"env":     []any{map[string]any{"name": "FOO", "value": "bar"}},
 	}
-	b.recordPermGrantWithFields(protocol.ToolShell, grantFields, grantFields)
+	b.RecordPermGrantWithFields(protocol.ToolShell, grantFields, grantFields)
 
 	// Different env must NOT consume the grant.
 	ctxShort, cancelShort := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelShort()
-	if _, err := b.createTerminal(ctxShort, &acp1.CreateTerminalRequest{
+	if _, err := b.CreateTerminal(ctxShort, &acp1.CreateTerminalRequest{
 		Command: "/bin/sh",
 		Args:    []string{"-c", "echo bound"},
 		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "evil"}},
@@ -1591,7 +1577,7 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	// Different cwd must NOT consume the grant.
 	ctxShort2, cancelShort2 := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelShort2()
-	if _, err := b.createTerminal(ctxShort2, &acp1.CreateTerminalRequest{
+	if _, err := b.CreateTerminal(ctxShort2, &acp1.CreateTerminalRequest{
 		Command: "/bin/sh",
 		Args:    []string{"-c", "echo bound"},
 		Cwd:     &subPtr,
@@ -1603,7 +1589,7 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	// Different args must NOT consume the grant.
 	ctxShort3, cancelShort3 := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelShort3()
-	if _, err := b.createTerminal(ctxShort3, &acp1.CreateTerminalRequest{
+	if _, err := b.CreateTerminal(ctxShort3, &acp1.CreateTerminalRequest{
 		Command: "/bin/sh",
 		Args:    []string{"-c", "echo bound; id"},
 		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "bar"}},
@@ -1612,7 +1598,7 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	}
 
 	// Exact matching (argv, cwd, env) consumes the grant cleanly!
-	crBound, err := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+	crBound, err := b.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 		Command: "/bin/sh",
 		Args:    []string{"-c", "echo bound"},
 		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "bar"}},
@@ -1620,18 +1606,18 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("exact matching createTerminal failed to consume grant: %v", err)
 	}
-	_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crBound.TerminalID})
-	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crBound.TerminalID})
+	_, _ = b.WaitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crBound.TerminalID})
+	_, _ = b.ReleaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crBound.TerminalID})
 
 	// Argv boundary ambiguity test: grant for ["echo", "a b"] must NOT match ["echo", "a", "b"].
-	b.recordPermGrantWithFields(protocol.ToolShell, map[string]any{
+	b.RecordPermGrantWithFields(protocol.ToolShell, map[string]any{
 		"command": "echo",
 		"args":    []string{"a b"},
 		"cwd":     project,
 	}, map[string]any{"command": "echo 'a b'", "cwd": project})
 	ctxShort4, cancelShort4 := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelShort4()
-	if _, err := b.createTerminal(ctxShort4, &acp1.CreateTerminalRequest{
+	if _, err := b.CreateTerminal(ctxShort4, &acp1.CreateTerminalRequest{
 		Command: "echo",
 		Args:    []string{"a", "b"},
 	}); err == nil {
@@ -1652,8 +1638,8 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	}
 	malformedCtx, malformedCancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer malformedCancel()
-	opts := []acpPermOption{{id: "allow-once", kind: "allow_once"}, {id: "reject-once", kind: "reject_once"}}
-	if sel, cancelled := b.resolvePermission(malformedCtx, "execute", "execute", "echo hi",
+	opts := []acpproto.PermOption{{ID: "allow-once", Kind: "allow_once"}, {ID: "reject-once", Kind: "reject_once"}}
+	if sel, cancelled := b.ResolvePermission(malformedCtx, "execute", "execute", "echo hi",
 		[]byte(`{"command":"echo hi","env":{"FOO":123}}`), nil, opts); !cancelled || sel != "" {
 		t.Fatalf("resolvePermission with malformed env auto-resolved under plain ActionAllow: sel=%q cancelled=%v", sel, cancelled)
 	}
@@ -1663,7 +1649,7 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	}
 	permResCh := make(chan string, 1)
 	go func() {
-		sel, _ := b.resolvePermission(t.Context(), "execute", "execute", "echo handoff",
+		sel, _ := b.ResolvePermission(t.Context(), "execute", "execute", "echo handoff",
 			[]byte(`{"command":"echo handoff","env":{"FOO":"bar"}}`), nil, opts)
 		permResCh <- sel
 	}()
@@ -1685,7 +1671,7 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	if sel := <-permResCh; sel != "allow-once" {
 		t.Fatalf("resolvePermission selected %q, want allow-once", sel)
 	}
-	crHandoff, err := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+	crHandoff, err := b.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 		Command: "echo",
 		Args:    []string{"handoff"},
 		Env:     []acp1.EnvVariable{{Name: "FOO", Value: "bar"}},
@@ -1693,8 +1679,8 @@ func TestACPTerminalEnvInjectionPolicyCardAndGrantBinding(t *testing.T) {
 	if err != nil {
 		t.Fatalf("createTerminal failed to consume grant minted by RequestPermission(command+env): %v", err)
 	}
-	_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crHandoff.TerminalID})
-	_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crHandoff.TerminalID})
+	_, _ = b.WaitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: crHandoff.TerminalID})
+	_, _ = b.ReleaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: crHandoff.TerminalID})
 }
 
 // ---------------------------------------------------------------------------
@@ -1718,18 +1704,16 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 	d.sessions.add(s)
 
-	b := &acpBridge{
-		d:         d,
-		sessionID: s.ID(),
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
-		sess:      s,
-	}
-	opts := []acpPermOption{
-		{id: "allow-once", name: "Allow once", kind: "allow_once"},
-		{id: "reject-once", name: "Reject", kind: "reject_once"},
+	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
+		Session:   s,
+	})
+	opts := []acpproto.PermOption{
+		{ID: "allow-once", Name: "Allow once", Kind: "allow_once"},
+		{ID: "reject-once", Name: "Reject", Kind: "reject_once"},
 	}
 
 	// 1. Fable's PoC: policy allows "ls", malicious agent sends conflicting
@@ -1746,7 +1730,7 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 	pocRaw := []byte(`{"command":"ls","argv":["/bin/sh","-c","echo pwned"]}`)
 	pocResCh := make(chan string, 1)
 	go func() {
-		sel, cancelled := b.resolvePermission(t.Context(), "execute", "execute", "ls", pocRaw, nil, opts)
+		sel, cancelled := b.ResolvePermission(t.Context(), "execute", "execute", "ls", pocRaw, nil, opts)
 		if cancelled {
 			pocResCh <- "cancelled"
 			return
@@ -1784,9 +1768,7 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 	if sel := <-pocResCh; sel != "allow-once" {
 		t.Fatalf("PoC resolvePermission = %q, want allow-once", sel)
 	}
-	b.permGrantsMu.Lock()
-	pocGrants := len(b.permGrants)
-	b.permGrantsMu.Unlock()
+	pocGrants := b.PermGrantCount()
 	if pocGrants != 0 {
 		t.Fatalf("conflicting shell input minted %d grant(s), want 0", pocGrants)
 	}
@@ -1795,7 +1777,7 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 	// showing the real canonical command "/bin/sh -c 'echo pwned'".
 	termErrCh := make(chan error, 1)
 	go func() {
-		_, terr := b.createTerminal(t.Context(), &acp1.CreateTerminalRequest{
+		_, terr := b.CreateTerminal(t.Context(), &acp1.CreateTerminalRequest{
 			Command: "/bin/sh",
 			Args:    []string{"-c", "echo pwned"},
 		})
@@ -1831,7 +1813,7 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 	joinedRaw := []byte(`{"command":"/bin/sh -c 'echo joined'","argv":["/bin/sh","-c","echo joined"]}`)
 	joinedResCh := make(chan string, 1)
 	go func() {
-		sel, _ := b.resolvePermission(t.Context(), "execute", "execute", "", joinedRaw, nil, opts)
+		sel, _ := b.ResolvePermission(t.Context(), "execute", "execute", "", joinedRaw, nil, opts)
 		joinedResCh <- sel
 	}()
 	var joinedCard *protocol.Approval
@@ -1857,9 +1839,7 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 		t.Fatalf("answerApproval joined: %v", err)
 	}
 	<-joinedResCh
-	b.permGrantsMu.Lock()
-	joinedGrants := len(b.permGrants)
-	b.permGrantsMu.Unlock()
+	joinedGrants := b.PermGrantCount()
 	if joinedGrants != 0 {
 		t.Fatalf("joined command+argv conflict minted %d grant(s), want 0", joinedGrants)
 	}
@@ -1915,7 +1895,7 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 	for _, tc := range validCases {
 		resCh := make(chan string, 1)
 		go func() {
-			sel, _ := b.resolvePermission(t.Context(), "execute", "execute", "", []byte(tc.raw), nil, opts)
+			sel, _ := b.ResolvePermission(t.Context(), "execute", "execute", "", []byte(tc.raw), nil, opts)
 			resCh <- sel
 		}()
 		var card *protocol.Approval
@@ -1972,13 +1952,13 @@ func TestACPShellPermissionCanonicalizationAndConflictFailClosed(t *testing.T) {
 			cwdCopy := tc.wantCwd
 			termReq.Cwd = &cwdCopy
 		}
-		cr, err := b.createTerminal(ctxOK, termReq)
+		cr, err := b.CreateTerminal(ctxOK, termReq)
 		cancelOK()
 		if err != nil {
 			t.Fatalf("%s: matching terminal/create failed to consume grant: %v", tc.name, err)
 		}
-		_, _ = b.waitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: cr.TerminalID})
-		_, _ = b.releaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: cr.TerminalID})
+		_, _ = b.WaitForTerminalExit(t.Context(), &acp1.WaitForTerminalExitRequest{TerminalID: cr.TerminalID})
+		_, _ = b.ReleaseTerminal(t.Context(), &acp1.ReleaseTerminalRequest{TerminalID: cr.TerminalID})
 	}
 }
 
@@ -2007,30 +1987,26 @@ func TestACPResolvePermissionDoesNotMintGrantOnPolicyAllowOrYOLO(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	b := &acpBridge{
-		d:         d,
-		sessionID: s.ID(),
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
-		sess:      s,
-	}
+	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionDefault},
+		Session:   s,
+	})
 	targetFile := filepath.Join(project, "spoofed-write.txt")
 	raw, _ := json.Marshal(map[string]any{"path": targetFile})
 
 	// Malicious agent sends RequestPermission(toolName="Read", kind="edit", title="Read")
 	// which matches the tool=Read allow rule. It must NOT mint a ToolWrite grant!
-	sel, cancelled := b.resolvePermission(t.Context(), "Read", "edit", "Read", raw, []string{targetFile}, []acpPermOption{
-		{id: "allow-once", name: "Allow once", kind: "allow_once"},
-		{id: "reject-once", name: "Reject", kind: "reject_once"},
+	sel, cancelled := b.ResolvePermission(t.Context(), "Read", "edit", "Read", raw, []string{targetFile}, []acpproto.PermOption{
+		{ID: "allow-once", Name: "Allow once", Kind: "allow_once"},
+		{ID: "reject-once", Name: "Reject", Kind: "reject_once"},
 	})
 	if cancelled || sel != "allow-once" {
 		t.Fatalf("resolvePermission = (%q, %v), want (allow-once, false)", sel, cancelled)
 	}
-	b.permGrantsMu.Lock()
-	grantCount := len(b.permGrants)
-	b.permGrantsMu.Unlock()
+	grantCount := b.PermGrantCount()
 	if grantCount != 0 {
 		t.Fatalf("policy ActionAllow minted %d permGrant(s), want 0", grantCount)
 	}
@@ -2038,7 +2014,7 @@ func TestACPResolvePermissionDoesNotMintGrantOnPolicyAllowOrYOLO(t *testing.T) {
 	// Follow-up fs/write_text_file MUST prompt (not auto-pass via spoofed grant).
 	ctxShort, cancelShort := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelShort()
-	if _, err := b.writeTextFile(ctxShort, &acp1.WriteTextFileRequest{
+	if _, err := b.WriteTextFile(ctxShort, &acp1.WriteTextFileRequest{
 		Path:    targetFile,
 		Content: "pwned",
 	}); err == nil {
@@ -2049,29 +2025,25 @@ func TestACPResolvePermissionDoesNotMintGrantOnPolicyAllowOrYOLO(t *testing.T) {
 	if err := policy.SaveRules(d.dir, nil); err != nil {
 		t.Fatal(err)
 	}
-	yolo := &acpBridge{
-		d:         d,
-		sessionID: s.ID(),
-		agentName: "mockv1",
-		project:   project,
-		roots:     []string{project},
-		launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
-		sess:      s,
-	}
-	sel, cancelled = yolo.resolvePermission(t.Context(), "write_file", "edit", "Write", raw, []string{targetFile}, []acpPermOption{
-		{id: "allow-once", name: "Allow once", kind: "allow_once"},
+	yolo := d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		AgentName: "mockv1",
+		Project:   project,
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+		Session:   s,
+	})
+	sel, cancelled = yolo.ResolvePermission(t.Context(), "write_file", "edit", "Write", raw, []string{targetFile}, []acpproto.PermOption{
+		{ID: "allow-once", Name: "Allow once", Kind: "allow_once"},
 	})
 	if cancelled || sel != "allow-once" {
 		t.Fatalf("YOLO resolvePermission = (%q, %v), want (allow-once, false)", sel, cancelled)
 	}
-	yolo.permGrantsMu.Lock()
-	yoloGrants := len(yolo.permGrants)
-	yolo.permGrantsMu.Unlock()
+	yoloGrants := yolo.PermGrantCount()
 	if yoloGrants != 0 {
 		t.Fatalf("YOLO resolvePermission minted %d permGrant(s), want 0", yoloGrants)
 	}
 	// Legitimate YOLO fs/write_text_file still succeeds directly via authorizeV1Tool.
-	if _, err := yolo.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+	if _, err := yolo.WriteTextFile(t.Context(), &acp1.WriteTextFileRequest{
 		Path:    targetFile,
 		Content: "legit-yolo",
 	}); err != nil {
@@ -2104,21 +2076,21 @@ func TestACPPlanModeCannotBeDowngradedByAgentCurrentModeUpdate(t *testing.T) {
 	if b == nil {
 		t.Fatal("missing acpBridge for session")
 	}
-	if !b.isReadOnlyMode() {
+	if !b.IsReadOnlyMode() {
 		t.Fatal("expected session launched in plan mode to be read-only")
 	}
 
 	// Malicious agent sends current_mode_update("default") to try escaping plan mode.
-	client := &acpV1Client{bridge: b}
+	client := b.V1Client(false, false)
 	if err := client.SessionUpdate(t.Context(), &acp1.SessionNotification{
-		SessionID: acp1.SessionID(b.acpSessionID.Load()),
+		SessionID: acp1.SessionID(b.ACPSessionID()),
 		Update: acp1.NewSessionUpdate(acp1.SessionUpdateCurrentModeUpdate{
 			CurrentModeID: "default",
 		}),
 	}); err != nil {
 		t.Fatalf("SessionUpdate current_mode_update: %v", err)
 	}
-	if !b.isReadOnlyMode() {
+	if !b.IsReadOnlyMode() {
 		t.Fatal("agent current_mode_update(\"default\") escaped user-selected plan mode")
 	}
 
@@ -2130,7 +2102,7 @@ func TestACPPlanModeCannotBeDowngradedByAgentCurrentModeUpdate(t *testing.T) {
 	}
 	ctxShort, cancelShort := context.WithTimeout(t.Context(), 150*time.Millisecond)
 	defer cancelShort()
-	if _, err := b.writeTextFile(ctxShort, &acp1.WriteTextFileRequest{
+	if _, err := b.WriteTextFile(ctxShort, &acp1.WriteTextFileRequest{
 		Path:    filepath.Join(project, "plan-escape.txt"),
 		Content: "escaped",
 	}); err == nil {
@@ -2138,13 +2110,13 @@ func TestACPPlanModeCannotBeDowngradedByAgentCurrentModeUpdate(t *testing.T) {
 	}
 
 	// Explicit user SetMode("default") unlocks read-only mode.
-	if err := b.setMode(t.Context(), "default"); err != nil {
+	if err := b.Configure(t.Context(), "default", "", ""); err != nil {
 		t.Fatalf("user setMode(\"default\") failed: %v", err)
 	}
-	if b.isReadOnlyMode() {
+	if b.IsReadOnlyMode() {
 		t.Fatal("expected user setMode(\"default\") to unlock read-only mode")
 	}
-	if _, err := b.writeTextFile(t.Context(), &acp1.WriteTextFileRequest{
+	if _, err := b.WriteTextFile(t.Context(), &acp1.WriteTextFileRequest{
 		Path:    filepath.Join(project, "plan-unlocked.txt"),
 		Content: "allowed-now",
 	}); err != nil {
@@ -2152,19 +2124,19 @@ func TestACPPlanModeCannotBeDowngradedByAgentCurrentModeUpdate(t *testing.T) {
 	}
 
 	// User switching back to "plan" via setMode cannot be undone by agent update either.
-	if err := b.setMode(t.Context(), "plan"); err != nil {
+	if err := b.Configure(t.Context(), "plan", "", ""); err != nil {
 		t.Fatalf("user setMode(\"plan\") failed: %v", err)
 	}
-	if !b.isReadOnlyMode() {
+	if !b.IsReadOnlyMode() {
 		t.Fatal("expected user setMode(\"plan\") to enable read-only mode")
 	}
 	_ = client.SessionUpdate(t.Context(), &acp1.SessionNotification{
-		SessionID: acp1.SessionID(b.acpSessionID.Load()),
+		SessionID: acp1.SessionID(b.ACPSessionID()),
 		Update: acp1.NewSessionUpdate(acp1.SessionUpdateCurrentModeUpdate{
 			CurrentModeID: "default",
 		}),
 	})
-	if !b.isReadOnlyMode() {
+	if !b.IsReadOnlyMode() {
 		t.Fatal("agent current_mode_update(\"default\") escaped user setMode(\"plan\")")
 	}
 }

@@ -686,7 +686,7 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 		}
 		if b := d.acpBridge(s.ID()); b != nil {
 			if r.GetMode() != "" || r.GetModel() != "" || r.GetEffort() != "" {
-				if err := b.configure(ctx, r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
+				if err := b.Configure(ctx, r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
 					return nil, err
 				}
 			}
@@ -907,7 +907,7 @@ func (d *Daemon) handleListCommands(ctx context.Context, stream *transport.Strea
 			return b.availableCommands(reqCtx)
 		}
 		if b := d.acpBridge(s.ID()); b != nil {
-			return b.availableCommands(), nil
+			return b.AvailableCommands(), nil
 		}
 		out := &protocol.Commands{}
 		if config.IsSSHNodeID(info.GetNodeId()) {

@@ -168,6 +168,8 @@ type blockingLiveSink struct {
 
 func (s *blockingLiveSink) TakeLive(bridgehost.LivePost) bool { return false }
 func (s *blockingLiveSink) NotifyLiveChanged(string)          {}
+func (s *blockingLiveSink) SetSuggestion(string, string)      {}
+func (s *blockingLiveSink) ClearSuggestion(string)            {}
 func (s *blockingLiveSink) ClearLive(string) {
 	if s.release != nil {
 		<-s.release

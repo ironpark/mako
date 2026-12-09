@@ -51,7 +51,7 @@ func TestACPCatalogNoWriteAfterCloseAndWait(t *testing.T) {
 		return err == nil
 	})
 
-	d.acpCatalog.closeAndWait()
+	d.acpMgr().CloseCatalog()
 
 	if err := os.Remove(catalogPath); err != nil {
 		t.Fatalf("remove catalog after closeAndWait: %v", err)

@@ -158,20 +158,20 @@ func TestACPCoreEndpointReattach(t *testing.T) {
 			restored := next.acpBridge(id)
 			defer next.closeAllACPBridges()
 			defer next.sessions.closeAll()
-			if restored.acpSessionID.Load() != old.acpSessionID.Load() || restored.agentPID != old.agentPID {
+			if restored.ACPSessionID() != old.ACPSessionID() || restored.AgentPID() != old.AgentPID() {
 				t.Fatal("changed server or session identity across reattach")
 			}
-			if transport == "remote" && restored.coreMeta.ConnectionID != old.coreMeta.ConnectionID {
+			if transport == "remote" && restored.CoreMeta().ConnectionID != old.CoreMeta().ConnectionID {
 				t.Fatal("lost retained HTTP connection")
 			}
-			if restored.protoVersion == "v1" {
-				if restored.v1Sess == nil {
+			if restored.ProtoVersion() == "v1" {
+				if !restored.HasV1Session() {
 					t.Fatal("missing v1 session")
 				}
-				if err := restored.setMode(t.Context(), "plan"); err != nil {
+				if err := restored.Configure(t.Context(), "plan", "", ""); err != nil {
 					t.Fatal(err)
 				}
-			} else if err := restored.setMode(t.Context(), "code"); err != nil {
+			} else if err := restored.Configure(t.Context(), "code", "", ""); err != nil {
 				t.Fatal(err)
 			}
 			if _, err := os.Stat(deleteLog); !os.IsNotExist(err) {
@@ -182,7 +182,7 @@ func TestACPCoreEndpointReattach(t *testing.T) {
 			}
 			if transport == "http" || transport == "unix-http" || transport == "remote" {
 				raw, err := os.ReadFile(deleteLog)
-				if err != nil || strings.TrimSpace(string(raw)) != restored.coreMeta.ConnectionID {
+				if err != nil || strings.TrimSpace(string(raw)) != restored.CoreMeta().ConnectionID {
 					t.Fatalf("explicit close DELETE %q: %v", raw, err)
 				}
 			}
@@ -267,7 +267,7 @@ func TestACPRemoteReattachPastStaleStreams(t *testing.T) {
 	waitForWithin(t, 5*time.Second, "initial connection and session streams open", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return taken[""] >= 1 && taken[old.acpSessionID.Load()] >= 1
+		return taken[""] >= 1 && taken[old.ACPSessionID()] >= 1
 	})
 	d.detachAllACPBridges()
 	d.sessions.detachAll()
@@ -285,15 +285,15 @@ func TestACPRemoteReattachPastStaleStreams(t *testing.T) {
 	restored := next.acpBridge(id)
 	defer next.closeAllACPBridges()
 	defer next.sessions.closeAll()
-	if restored.coreMeta.ConnectionID != old.coreMeta.ConnectionID {
-		t.Fatalf("connection ID changed across reattach: got %q, want %q", restored.coreMeta.ConnectionID, old.coreMeta.ConnectionID)
+	if restored.CoreMeta().ConnectionID != old.CoreMeta().ConnectionID {
+		t.Fatalf("connection ID changed across reattach: got %q, want %q", restored.CoreMeta().ConnectionID, old.CoreMeta().ConnectionID)
 	}
-	if restored.acpSessionID.Load() != old.acpSessionID.Load() {
-		t.Fatalf("session ID changed across reattach: got %q, want %q", restored.acpSessionID.Load(), old.acpSessionID.Load())
+	if restored.ACPSessionID() != old.ACPSessionID() {
+		t.Fatalf("session ID changed across reattach: got %q, want %q", restored.ACPSessionID(), old.ACPSessionID())
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	if err := restored.setMode(ctx, "code"); err != nil {
+	if err := restored.Configure(ctx, "code", "", ""); err != nil {
 		t.Fatalf("set mode on the reattached session: %v", err)
 	}
 }
@@ -343,7 +343,7 @@ func TestACPCoreRestorePendingPermission(t *testing.T) {
 		t.Fatalf("permission recovery: %v %v %v", live, deferred, err)
 	}
 	b := next.acpBridge(id)
-	s = b.session()
+	s = b.Session()
 	defer func() { _ = s.Close(); next.waitSessionCleanup(s) }()
 	waitForWithin(t, 5*time.Second, "restored permission", func() bool { return s.Info().GetApproval() != nil })
 	if err = next.approvals.answer(id, &protocol.AnswerApproval{ApprovalId: s.Info().GetApproval().GetId(), Decision: protocol.DecisionAllow}); err != nil {

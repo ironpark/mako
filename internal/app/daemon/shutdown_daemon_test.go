@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -57,7 +58,10 @@ func TestShutdownDaemonLocal(t *testing.T) {
 			codexClosed := make(chan struct{})
 			d.codexMgr().Register(s.ID(), codexbridge.NewBridge(t.Context(), s.ID(), nil, nil, nil, func() { close(codexClosed) }))
 			acpClosed := make(chan struct{})
-			d.setACPBridge("bridge-only", &acpBridge{d: d, sessionID: "bridge-only", cancel: func() { close(acpClosed) }})
+			d.setACPBridge("bridge-only", d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+				SessionID: "bridge-only",
+				Cancel:    func() { close(acpClosed) },
+			}))
 
 			stream, _, err := transport.Dial(ctx, d.Socket(), &protocol.Hello{})
 			if err != nil {

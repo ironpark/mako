@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"bytes"
@@ -30,7 +30,8 @@ func retainACPInitRaw(agent *router.Agent, raw json.RawMessage) {
 	agent.Connection = &acpInitializedConnection{Connection: conn, raw: bytes.Clone(raw)}
 }
 
-func (b *acpBridge) checkpointInitRaw() (json.RawMessage, error) {
+// CheckpointInitRaw returns a clone of the retained initialize response JSON.
+func (b *Bridge) CheckpointInitRaw() (json.RawMessage, error) {
 	if b.agent == nil {
 		return nil, errors.New("ACP bridge has no initialize result")
 	}
@@ -90,9 +91,11 @@ type acpCheckpointCommandInput struct {
 	Hint string `json:"hint"`
 }
 
-func (b *acpBridge) checkpointControlsLocked() acpCheckpointControls[acpCheckpointOption, acpCheckpointCommand] {
+func (b *Bridge) checkpointControlsLocked() acpCheckpointControls[acpCheckpointOption, acpCheckpointCommand] {
 	c := acpCheckpointControls[acpCheckpointOption, acpCheckpointCommand]{
-		CurrentMode: b.currentMode, UserMode: b.userMode, LastUsageModel: b.lastUsageModel, LastUsageEffort: b.lastUsageEffort, LastUsageMode: b.lastUsageMode,
+		acpCheckpointSelections: acpCheckpointSelections{
+			CurrentMode: b.currentMode, UserMode: b.userMode, LastUsageModel: b.lastUsageModel, LastUsageEffort: b.lastUsageEffort, LastUsageMode: b.lastUsageMode,
+		},
 	}
 	if b.protoVersion == "v1" && b.legacyModes != nil {
 		c.Modes = &acp1.SessionModeState{CurrentModeID: acp1.SessionModeID(b.currentMode)}
@@ -157,7 +160,7 @@ type acpCheckpointTurn struct {
 	TerminalOrder                      []string
 }
 
-func (b *acpBridge) checkpointTurnLocked() acpCheckpointTurn {
+func (b *Bridge) checkpointTurnLocked() acpCheckpointTurn {
 	t := acpCheckpointTurn{
 		Seq: b.seq, StepNum: b.stepNum, Step: b.curStep, MessageID: b.curMsgID,
 		Text: b.curText.String(), Thought: b.curThought.String(), Images: b.curImages,
@@ -179,25 +182,23 @@ func (b *acpBridge) checkpointTurnLocked() acpCheckpointTurn {
 // seq is the last RPC reflected in the bridge, independent of transport ACKs.
 // A bridge that cannot produce a complete snapshot returns the zero payload.
 // Use buildACPCheckpoint to propagate the cause when sending a checkpoint.
-func (b *acpBridge) captureACPCheckpoint(seq uint64) corewire.ACPCheckpointPayload {
+func (b *Bridge) captureACPCheckpoint(seq uint64) corewire.ACPCheckpointPayload {
 	p, _ := b.buildACPCheckpoint(seq)
 	return p
 }
 
 // The transport should use the checked form when sending the final checkpoint.
-func (b *acpBridge) buildACPCheckpoint(seq uint64) (corewire.ACPCheckpointPayload, error) {
+func (b *Bridge) buildACPCheckpoint(seq uint64) (corewire.ACPCheckpointPayload, error) {
 	p := corewire.ACPCheckpointPayload{Seq: seq, ProtocolVer: b.protoVersion, AgentSessID: b.acpSessionID.Load()}
 	if p.AgentSessID == "" {
 		return corewire.ACPCheckpointPayload{}, errors.New("ACP checkpoint missing agent session ID")
 	}
 	var err error
-	if p.InitRaw, err = b.checkpointInitRaw(); err != nil {
+	if p.InitRaw, err = b.CheckpointInitRaw(); err != nil {
 		return corewire.ACPCheckpointPayload{}, err
 	}
-	b.cfgMu.RLock()
-	defer b.cfgMu.RUnlock()
-	b.stateMu.Lock()
-	defer b.stateMu.Unlock()
+	b.mu.RLock()
+	defer b.mu.RUnlock()
 	if p.ControlState, err = json.Marshal(b.checkpointControlsLocked()); err != nil {
 		return corewire.ACPCheckpointPayload{}, err
 	}
@@ -210,7 +211,7 @@ func (b *acpBridge) buildACPCheckpoint(seq uint64) (corewire.ACPCheckpointPayloa
 // Restore into a newly constructed bridge before admitting replay or attaching
 // its session. Decode in isolation so malformed checkpoints cannot leave the
 // destination partially initialized or produce duplicate transcript records.
-func (b *acpBridge) restoreACPCheckpoint(p corewire.ACPCheckpointPayload) error {
+func (b *Bridge) restoreACPCheckpoint(p corewire.ACPCheckpointPayload) error {
 	if p.AgentSessID == "" {
 		return errors.New("ACP checkpoint missing agent session ID")
 	}
@@ -221,7 +222,7 @@ func (b *acpBridge) restoreACPCheckpoint(p corewire.ACPCheckpointPayload) error 
 		}
 	}
 	var selections acpCheckpointSelections
-	staged := &acpBridge{}
+	staged := &Bridge{}
 	agent := b.agent
 	if agent == nil {
 		agent = &router.Agent{}
@@ -277,10 +278,8 @@ func (b *acpBridge) restoreACPCheckpoint(p corewire.ACPCheckpointPayload) error 
 	retainACPInitRaw(agent, p.InitRaw)
 	b.agent, b.protoVersion = agent, p.ProtocolVer
 	b.acpSessionID.Store(p.AgentSessID)
-	b.cfgMu.Lock()
-	defer b.cfgMu.Unlock()
-	b.stateMu.Lock()
-	defer b.stateMu.Unlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	b.legacyModes, b.currentMode = staged.legacyModes, staged.currentMode
 	if selections.CurrentMode != "" {
 		b.currentMode = selections.CurrentMode

@@ -1,6 +1,6 @@
 //go:build unix
 
-package daemon
+package bridgehost
 
 import (
 	"os/exec"
@@ -8,10 +8,10 @@ import (
 	"time"
 )
 
-// prepareACPCommand puts an ACP child process (or opt-in ACP terminal command)
+// PrepareProcessGroup puts an ACP child process (or opt-in ACP terminal command)
 // into its own process group so teardown can terminate the entire process tree
 // without leaving orphaned grandchildren behind.
-func prepareACPCommand(cmd *exec.Cmd) {
+func PrepareProcessGroup(cmd *exec.Cmd) {
 	if cmd == nil {
 		return
 	}
@@ -21,11 +21,11 @@ func prepareACPCommand(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setpgid = true
 }
 
-// killACPProcessGroup terminates the process group led by pid. If exited is
+// KillProcessGroup terminates the process group led by pid. If exited is
 // non-nil, it returns immediately if the process has already exited (avoiding
 // signaling a reused PID), otherwise sends SIGTERM first and escalates to
 // SIGKILL only if the process does not exit within grace.
-func killACPProcessGroup(pid int, exited <-chan struct{}, grace time.Duration) {
+func KillProcessGroup(pid int, exited <-chan struct{}, grace time.Duration) {
 	if pid <= 0 {
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -151,7 +152,7 @@ func (b *ompRPCBridge) updateLiveMessage(live *ompRPCLiveMessage, ev omprpc.Mess
 		}
 		tail := truncateUTF8Tail(live.thinking[event.ContentIndex]+event.Delta, 480)
 		live.thinking[event.ContentIndex] = tail
-		if snippet := lastNonEmptyLine(tail); snippet != "" {
+		if snippet := bridgehost.LastNonEmptyLine(tail); snippet != "" {
 			b.postLive(live, livePiece{Kind: "thinking", Index: int32(event.ContentIndex), Text: snippet})
 		}
 	case omprpc.AssistantToolCallEndEvent:

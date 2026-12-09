@@ -8,7 +8,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -25,6 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -355,170 +355,6 @@ func TestLoopbackACPEndpointFollowsNoRedirectOrProxy(t *testing.T) {
 		t.Fatalf("the HTTP client followed the redirect %d times", n)
 	}
 
-	// WebSocket loopback redirect refusal.
-	wsRedirect := "ws" + strings.TrimPrefix(redirecting.URL, "http")
-	if _, err := dialACPEndpoint(t.Context(), corewire.ACPMeta{Transport: "acpws", Endpoint: wsRedirect}); err == nil {
-		t.Fatal("dialing a redirecting loopback WebSocket endpoint succeeded")
-	}
-	if n := elsewhere.Load(); n != 0 {
-		t.Fatalf("the WebSocket client followed the redirect %d times", n)
-	}
-
-	// Proxy bypass on loopback HTTP and WebSocket endpoints.
-	var proxyHits atomic.Int64
-	trapProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		proxyHits.Add(1)
-		http.Error(w, "proxy should never be used", http.StatusTeapot)
-	}))
-	t.Cleanup(trapProxy.Close)
-	t.Setenv("HTTP_PROXY", trapProxy.URL)
-	t.Setenv("http_proxy", trapProxy.URL)
-	t.Setenv("NO_PROXY", "")
-	t.Setenv("no_proxy", "")
-
-	wsEndpoint := serveFakeACPEndpoint(t, agentspec.ACPTransportWS, "v2")
-	tr, err := dialACPEndpoint(t.Context(), corewire.ACPMeta{Transport: "acpws", Endpoint: wsEndpoint.endpoint})
-	if err != nil {
-		t.Fatalf("dial loopback WS with HTTP_PROXY set: %v", err)
-	}
-	_ = tr.Close()
-	if n := proxyHits.Load(); n != 0 {
-		t.Fatalf("loopback WS dial hit HTTP_PROXY %d times", n)
-	}
-
-	for _, endpoint := range []string{"http://127.0.0.1:9/acp", "ws://[::1]:9/acp"} {
-		c := acpEndpointClient(endpoint)
-		if c == nil || c.CheckRedirect == nil {
-			t.Fatalf("%s: client %+v follows redirects", endpoint, c)
-		}
-		if tr, ok := c.Transport.(*http.Transport); !ok || tr.Proxy != nil {
-			t.Fatalf("%s: client transport %+v may use a proxy", endpoint, c.Transport)
-		}
-	}
-	if c := acpEndpointClient("https://agents.example/acp"); c != nil {
-		t.Fatalf("an endpoint elsewhere got the loopback client: %+v", c)
-	}
-}
-
-// Hardening #1 (§6.2): local --mode exec endpoints enforce a no-proxy,
-// no-redirect, loopback-verified HTTP/WS client even when "localhost" is
-// advertised, and normalize "localhost" to the verified literal loopback IP.
-func TestLocalExecACPEndpointLoopbackHardening(t *testing.T) {
-	var proxyHits, redirectHits atomic.Int64
-	trapProxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		proxyHits.Add(1)
-		http.Error(w, "proxy trap", http.StatusTeapot)
-	}))
-	t.Cleanup(trapProxy.Close)
-	away := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		redirectHits.Add(1)
-		http.Error(w, "redirect trap", http.StatusTeapot)
-	}))
-	t.Cleanup(away.Close)
-	redirecting := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, away.URL+r.URL.Path, http.StatusTemporaryRedirect)
-	}))
-	t.Cleanup(redirecting.Close)
-
-	t.Setenv("HTTP_PROXY", trapProxy.URL)
-	t.Setenv("http_proxy", trapProxy.URL)
-	t.Setenv("NO_PROXY", "")
-	t.Setenv("no_proxy", "")
-
-	// 1. Local HTTP endpoint advertised as "localhost": bypasses proxy,
-	// normalizes m.Endpoint to a literal loopback IP, and refuses redirects.
-	httpSrv := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
-	httpLocalhost := strings.Replace(httpSrv.endpoint, "127.0.0.1", "localhost", 1)
-	httpMeta := corewire.ACPMeta{Transport: "acphttp", Endpoint: httpLocalhost}
-	tr, err := dialLocalACPEndpoint(t.Context(), &httpMeta, nil)
-	if err != nil {
-		t.Fatalf("dialLocalACPEndpoint(http localhost): %v", err)
-	}
-	_ = tr.Close()
-	if !agentspec.LoopbackURL(httpMeta.Endpoint) {
-		t.Fatalf("http localhost endpoint was not normalized to literal loopback IP: %q", httpMeta.Endpoint)
-	}
-	if proxyHits.Load() != 0 {
-		t.Fatalf("local HTTP dial hit HTTP_PROXY %d times", proxyHits.Load())
-	}
-
-	// Local HTTP endpoint responding with 307 redirect must fail and never hit away.
-	redirLocalhost := strings.Replace(redirecting.URL, "127.0.0.1", "localhost", 1)
-	redirMeta := corewire.ACPMeta{Transport: "acphttp", Endpoint: redirLocalhost}
-	rtr, err := dialLocalACPEndpoint(t.Context(), &redirMeta, nil)
-	if err != nil {
-		t.Fatalf("dialLocalACPEndpoint(redirecting http): %v", err)
-	}
-	defer rtr.Close()
-	if err := rtr.WriteMessage(t.Context(), []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`)); err == nil {
-		t.Fatal("local HTTP transport followed 307 redirect")
-	}
-	if redirectHits.Load() != 0 {
-		t.Fatalf("local HTTP transport hit redirect target %d times", redirectHits.Load())
-	}
-
-	// 2. Local WebSocket endpoint advertised as "localhost": bypasses proxy,
-	// normalizes m.Endpoint to a literal loopback IP, and rejects 3xx upgrade.
-	wsSrv := serveFakeACPEndpoint(t, agentspec.ACPTransportWS, "v2")
-	wsLocalhost := strings.Replace(wsSrv.endpoint, "127.0.0.1", "localhost", 1)
-	wsMeta := corewire.ACPMeta{Transport: "acpws", Endpoint: wsLocalhost}
-	wstr, err := dialLocalACPEndpoint(t.Context(), &wsMeta, nil)
-	if err != nil {
-		t.Fatalf("dialLocalACPEndpoint(ws localhost): %v", err)
-	}
-	_ = wstr.Close()
-	if !agentspec.LoopbackURL(wsMeta.Endpoint) {
-		t.Fatalf("ws localhost endpoint was not normalized to literal loopback IP: %q", wsMeta.Endpoint)
-	}
-	if proxyHits.Load() != 0 {
-		t.Fatalf("local WS dial hit HTTP_PROXY %d times", proxyHits.Load())
-	}
-
-	wsRedirLocalhost := "ws" + strings.TrimPrefix(redirLocalhost, "http")
-	wsRedirMeta := corewire.ACPMeta{Transport: "acpws", Endpoint: wsRedirLocalhost}
-	if _, err := dialLocalACPEndpoint(t.Context(), &wsRedirMeta, nil); err == nil {
-		t.Fatal("local WS dial followed 307 upgrade redirect")
-	}
-	if redirectHits.Load() != 0 {
-		t.Fatalf("local WS dial hit redirect target %d times", redirectHits.Load())
-	}
-
-	// 3. loopbackDialControl rejects non-loopback remote IPs before connect.
-	for _, bad := range []string{"192.0.2.1:80", "10.0.0.1:8080", "0.0.0.0:80", "[2001:db8::1]:80", "not-an-addr"} {
-		if err := loopbackDialControl("tcp", bad, nil); !errors.Is(err, errACPNonLoopback) {
-			t.Errorf("loopbackDialControl(%q) = %v, want errACPNonLoopback", bad, err)
-		}
-	}
-	for _, good := range []string{"127.0.0.1:8080", "127.8.9.10:443", "[::1]:8080", "[::ffff:127.0.0.1]:8080"} {
-		if err := loopbackDialControl("tcp", good, nil); err != nil {
-			t.Errorf("loopbackDialControl(%q) = %v, want nil", good, err)
-		}
-	}
-
-	// 4. advertisedACPEndpoint accepts normalized literal loopback IP when
-	// configured with localhost:0 (for reattach validation) and preserves
-	// literal loopback IP when configured with 127.0.0.1:0.
-	cfgLocalhost, _ := url.Parse("http://localhost:0/acp")
-	if got := advertisedACPEndpoint("http://127.0.0.1:4321/acp", "acphttp", cfgLocalhost); got != "http://127.0.0.1:4321/acp" {
-		t.Fatalf("advertisedACPEndpoint(127.0.0.1 vs localhost:0) = %q", got)
-	}
-	cfgIP, _ := url.Parse("http://127.0.0.1:0/acp")
-	if got := advertisedACPEndpoint("http://localhost:4321/acp", "acphttp", cfgIP); got != "http://127.0.0.1:4321/acp" {
-		t.Fatalf("advertisedACPEndpoint(localhost vs 127.0.0.1:0) = %q", got)
-	}
-
-	// 5. Relative unix / unix-http endpoints are rejected fail-closed by dialers too.
-	for _, transport := range []string{"unix", "unix-http"} {
-		for _, bad := range []string{"../acp.sock", "rel.sock", "unix://../acp.sock"} {
-			if _, err := dialACPEndpoint(t.Context(), corewire.ACPMeta{Transport: transport, Endpoint: bad}); err == nil {
-				t.Errorf("dialACPEndpoint(%s %q) = nil, want error", transport, bad)
-			}
-			m := corewire.ACPMeta{Transport: transport, Endpoint: bad}
-			if _, err := dialLocalACPEndpoint(t.Context(), &m, nil); err == nil {
-				t.Errorf("dialLocalACPEndpoint(%s %q) = nil, want error", transport, bad)
-			}
-		}
-	}
 }
 
 // Refreshing an endpoint-only agent's models probes its endpoint, and the
@@ -563,7 +399,7 @@ func TestEndpointACPAgentModelCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	firstKey := acpCatalogCacheKey(firstLaunch, d.isolateHome())
+	firstKey := acpbridge.CatalogCacheKey(firstLaunch, d.isolateHome())
 	if _, ok := acp.LoadCatalog(d.dir, "remote", firstKey, time.Hour); !ok {
 		t.Fatal("the probe's catalog is not on disk under the endpoint's key")
 	}
@@ -601,7 +437,7 @@ func repointAgent(d *Daemon, name string, a agentspec.Agent) {
 func TestACPCatalogKeyOfAStdioAgentIsUnchanged(t *testing.T) {
 	l := agentspec.Launch{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{Version: agentspec.ACPVersion2}}
 	l.Command = []string{"/nonexistent/acp-agent", "--acp"}
-	if got, want := acpCatalogCacheKey(l, false), "/nonexistent/acp-agent\x00--acp\x00ver=v2\x00auth=\x00iso=0\x00sb=\x00env="; got != want {
+	if got, want := acpbridge.CatalogCacheKey(l, false), "/nonexistent/acp-agent\x00--acp\x00ver=v2\x00auth=\x00iso=0\x00sb=\x00env="; got != want {
 		t.Fatalf("stdio catalog key = %q, want %q", got, want)
 	}
 }
@@ -687,8 +523,8 @@ func TestEndpointACPAgentRefusesSandbox(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			b := &acpBridge{d: d, agentName: "remote", launch: launch, box: &sandbox.Spec{}, stderr: newACPStderrTail(acpMaxStderrTailSize, nil)}
-			if _, _, err := b.spawnAndInitialize(t.Context(), agentspec.ACPVersionAuto, false, false); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
+			b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{AgentName: "remote", Launch: launch, Box: &sandbox.Spec{}})
+			if _, _, err := b.SpawnAndInitialize(t.Context(), agentspec.ACPVersionAuto, false, false); !errors.Is(err, agentspec.ErrSandboxEndpoint) {
 				t.Fatalf("spawnAndInitialize with a sandbox: %v, want ErrSandboxEndpoint", err)
 			}
 			if n := e.accepts.Load(); n != 0 {
@@ -968,14 +804,14 @@ func TestRestoredEndpointSessionKeepsItsEndpoint(t *testing.T) {
 	restored := next.acpBridge(id)
 	defer next.closeAllACPBridges()
 	defer next.sessions.closeAll()
-	if got := restored.launch.ACP.Endpoint; got != first.endpoint {
+	if got := restored.Launch().ACP.Endpoint; got != first.endpoint {
 		t.Fatalf("the restored bridge speaks for %s, want the endpoint it reconnected to, %s", got, first.endpoint)
 	}
 	configured, err := agentspec.Resolve("remote", "", nil, nil, next.agents())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if acpCatalogCacheKey(restored.launch, next.isolateHome()) == acpCatalogCacheKey(configured, next.isolateHome()) {
+	if acpbridge.CatalogCacheKey(restored.Launch(), next.isolateHome()) == acpbridge.CatalogCacheKey(configured, next.isolateHome()) {
 		t.Fatal("the restored session's catalog would pass for the moved endpoint's")
 	}
 	if n := moved.accepts.Load(); n != 0 {

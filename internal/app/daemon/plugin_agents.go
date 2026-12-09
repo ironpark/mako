@@ -185,7 +185,7 @@ func (a pluginAgents) SessionSecurity(sessionID string) (yolo bool, sandbox stri
 			yolo = true
 		}
 	}
-	if b := d.acpBridge(sessionID); b != nil && b.launch.Permission == agentspec.PermissionYOLO {
+	if b := d.acpBridge(sessionID); b != nil && b.Launch().Permission == agentspec.PermissionYOLO {
 		yolo = true
 	}
 	return yolo, sandbox

@@ -1,6 +1,6 @@
 //go:build !unix
 
-package daemon
+package bridgehost
 
 import (
 	"os"
@@ -10,11 +10,11 @@ import (
 	"github.com/ironpark/mako/internal/sys/safeexec"
 )
 
-func prepareACPCommand(cmd *exec.Cmd) {
+func PrepareProcessGroup(cmd *exec.Cmd) {
 	safeexec.HideConsole(cmd)
 }
 
-func killACPProcessGroup(pid int, _ <-chan struct{}, _ time.Duration) {
+func KillProcessGroup(pid int, _ <-chan struct{}, _ time.Duration) {
 	if pid <= 0 {
 		return
 	}

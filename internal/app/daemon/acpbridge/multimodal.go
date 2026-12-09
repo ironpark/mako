@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"bytes"
@@ -46,7 +46,7 @@ type acpPromptAttachment struct {
 	text     string
 }
 
-func (b *acpBridge) promptCapabilities() (supportsImage, supportsEmbedded bool) {
+func (b *Bridge) promptCapabilities() (supportsImage, supportsEmbedded bool) {
 	if b.agent == nil {
 		return false, false
 	}
@@ -72,7 +72,7 @@ func (b *acpBridge) promptCapabilities() (supportsImage, supportsEmbedded bool) 
 // file path references inside allowed roots are attached as structured ACP
 // ContentBlockImage / ContentBlockResource / ContentBlockResourceLink blocks
 // respecting the agent's advertised PromptCapabilities.
-func (b *acpBridge) buildV1PromptBlocks(text string, resolveAttachments bool) ([]acp1.ContentBlock, []string) {
+func (b *Bridge) buildV1PromptBlocks(text string, resolveAttachments bool) ([]acp1.ContentBlock, []string) {
 	blocks := []acp1.ContentBlock{acp1.TextBlock(text)}
 	if !resolveAttachments {
 		return blocks, nil
@@ -129,7 +129,7 @@ func (b *acpBridge) buildV1PromptBlocks(text string, resolveAttachments bool) ([
 	return blocks, userImages
 }
 
-func (b *acpBridge) buildV2PromptBlocks(text string, resolveAttachments bool) ([]acp2.ContentBlock, []string) {
+func (b *Bridge) buildV2PromptBlocks(text string, resolveAttachments bool) ([]acp2.ContentBlock, []string) {
 	blocks := []acp2.ContentBlock{acp2.TextBlock(text)}
 	if !resolveAttachments {
 		return blocks, nil
@@ -190,22 +190,22 @@ func (b *acpBridge) buildV2PromptBlocks(text string, resolveAttachments bool) ([
 	return blocks, userImages
 }
 
-func (b *acpBridge) resolvePromptAttachments(text string, wantImageData, wantEmbeddedText bool) []acpPromptAttachment {
+func (b *Bridge) resolvePromptAttachments(text string, wantImageData, wantEmbeddedText bool) []acpPromptAttachment {
 	tokens := extractPromptPathCandidates(text)
 	if len(tokens) == 0 {
 		return nil
 	}
 
-	makoDir, err := b.d.configDir()
+	makoDir, err := b.runtime().GetConfigDir()
 	if err != nil || makoDir == "" {
 		return nil
 	}
 	denied := []string{makoDir}
 	var stageDir string
-	if sr, serr := b.d.stageRoot(); serr == nil && sr != "" {
+	if sr, serr := b.runtime().GetStageRoot(); serr == nil && sr != "" {
 		stageDir = resolveACPPath(filepath.Clean(sr))
 	}
-	if runDir, rerr := b.d.runDir(); rerr == nil && runDir != "" {
+	if runDir, rerr := b.runtime().GetRunDir(); rerr == nil && runDir != "" {
 		denied = append(denied, runDir)
 	}
 	if sbBase, serr := homefs.SandboxBase(); serr == nil && sbBase != "" {
@@ -251,7 +251,7 @@ func (b *acpBridge) resolvePromptAttachments(text string, wantImageData, wantEmb
 	return out
 }
 
-func (b *acpBridge) inspectPromptAttachment(
+func (b *Bridge) inspectPromptAttachment(
 	rawTok string,
 	workspaceRoots []string,
 	stageDir, clipDir, imgDir string,
@@ -647,7 +647,7 @@ func acpFileURI(absPath string) string {
 
 // appendAssistantImage keeps an inline base64 image from an ACP assistant
 // update as a local file and attaches it to the active assistant message.
-func (b *acpBridge) appendAssistantImage(msgID, mimeType, base64Data string) {
+func (b *Bridge) appendAssistantImage(msgID, mimeType, base64Data string) {
 	if base64Data == "" || b.replaying.Load() {
 		return
 	}
@@ -656,7 +656,7 @@ func (b *acpBridge) appendAssistantImage(msgID, mimeType, base64Data string) {
 		return
 	}
 	var flushed *acp.Record
-	b.stateMu.Lock()
+	b.mu.Lock()
 	if msgID != "" && b.curMsgID != "" && msgID != b.curMsgID && (b.curText.Len() > 0 || len(b.curImages) > 0) {
 		flushed = &acp.Record{
 			Type:   "assistant",
@@ -675,7 +675,7 @@ func (b *acpBridge) appendAssistantImage(msgID, mimeType, base64Data string) {
 	if !slices.Contains(b.curImages, path) {
 		b.curImages = append(b.curImages, path)
 	}
-	b.stateMu.Unlock()
+	b.mu.Unlock()
 	if flushed != nil {
 		b.appendRecord(*flushed)
 	}

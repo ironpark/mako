@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
@@ -346,9 +347,10 @@ func TestSessionSecurityDetectsACPYOLO(t *testing.T) {
 		t.Fatal("baseline session unexpectedly reported yolo=true")
 	}
 
-	d.setACPBridge(s.ID(), &acpBridge{
-		launch: agentspec.Launch{Permission: agentspec.PermissionYOLO},
-	})
+	d.setACPBridge(s.ID(), d.acpMgr().NewBridge(acpbridge.BridgeOptions{
+		SessionID: s.ID(),
+		Launch:    agentspec.Launch{Permission: agentspec.PermissionYOLO},
+	}))
 	defer d.removeACPBridge(s.ID(), nil)
 
 	if yolo, _ := a.SessionSecurity(s.ID()); !yolo {

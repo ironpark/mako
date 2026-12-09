@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/acp-go/schema/optional"
 
 	"github.com/ironpark/mako/internal/agent/acp"
+	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -783,7 +784,7 @@ func newACPTestDaemon(t *testing.T, agentsCfg map[string]agentspec.Agent) (*Daem
 	t.Cleanup(func() {
 		d.sessions.closeAll()
 		d.closeAllACPBridges()
-		d.acpCatalog.closeAndWait()
+		d.acpMgr().CloseCatalog()
 	})
 	return d, project
 }
@@ -798,7 +799,7 @@ func restartACPTestDaemon(t *testing.T, d *Daemon) *Daemon {
 	if err := next.loadSessions(d.dir); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(next.acpCatalog.closeAndWait)
+	t.Cleanup(next.acpMgr().CloseCatalog)
 	return next
 }
 
@@ -920,10 +921,10 @@ func TestACPV2FullLifecycle(t *testing.T) {
 		t.Fatal("ACP session should be headless")
 	}
 	b := d.acpBridge(s.ID())
-	if b == nil || b.protoVersion != "v2" {
+	if b == nil || b.ProtoVersion() != "v2" {
 		t.Fatalf("bridge = %v, want v2", b)
 	}
-	origACPID := b.acpSessionID.Load()
+	origACPID := b.ACPSessionID()
 	if origACPID == "" {
 		t.Fatal("empty ACP session ID")
 	}
@@ -933,13 +934,13 @@ func TestACPV2FullLifecycle(t *testing.T) {
 	if len(controls.GetModels()) != 2 || len(controls.GetModes()) != 2 {
 		t.Fatalf("unexpected controls: %+v", controls)
 	}
-	cmds := b.availableCommands()
+	cmds := b.AvailableCommands()
 	if len(cmds.GetCommands()) != 1 || cmds.GetCommands()[0].GetName() != "review" {
 		t.Fatalf("unexpected commands: %+v", cmds.GetCommands())
 	}
 
 	// Configure model & mode dynamically via ACP.
-	if err := b.configure(t.Context(), "code", "model-beta", ""); err != nil {
+	if err := b.Configure(t.Context(), "code", "model-beta", ""); err != nil {
 		t.Fatalf("configure: %v", err)
 	}
 	if rep := s.Reported(); rep.GetModel() != "model-beta" || rep.GetPermissionMode() != "code" {
@@ -997,7 +998,7 @@ func TestACPV2FullLifecycle(t *testing.T) {
 		t.Fatalf("rewindSession(fork_tip): %v", err)
 	}
 	forkedBridge := d.acpBridge(forkedInfo.GetId())
-	if forkedBridge == nil || !strings.Contains(forkedBridge.acpSessionID.Load(), "v2-fork-") {
+	if forkedBridge == nil || !strings.Contains(forkedBridge.ACPSessionID(), "v2-fork-") {
 		t.Fatalf("forked bridge = %+v", forkedBridge)
 	}
 	waitForChatReply(t, d, forkedInfo.GetId(), "Hello from ACP v2: build feature")
@@ -1016,8 +1017,8 @@ func TestACPV2FullLifecycle(t *testing.T) {
 		t.Fatalf("attachSession: %v", err)
 	}
 	resumedBridge := d.acpBridge(resumed.ID())
-	if resumedBridge == nil || resumedBridge.acpSessionID.Load() != origACPID {
-		t.Fatalf("resumed ACP session ID = %q, want %q", resumedBridge.acpSessionID.Load(), origACPID)
+	if resumedBridge == nil || resumedBridge.ACPSessionID() != origACPID {
+		t.Fatalf("resumed ACP session ID = %q, want %q", resumedBridge.ACPSessionID(), origACPID)
 	}
 }
 
@@ -1130,7 +1131,7 @@ exec cat
 	}
 	info := s.Info()
 	bridge := d.acpBridge(s.ID())
-	if info.GetAgent() != "omp" || !info.GetHeadless() || bridge == nil || bridge.protoVersion != "v1" {
+	if info.GetAgent() != "omp" || !info.GetHeadless() || bridge == nil || bridge.ProtoVersion() != "v1" {
 		t.Fatalf("configured OMP ACP did not start a v1 headless session: %v", info)
 	}
 	catalog := info.GetControls().GetModelCatalog()
@@ -1162,7 +1163,7 @@ exec cat
 	if info := resumed.Info(); !info.GetHeadless() || info.GetId() != s.ID() || info.GetConversationId() != conversation {
 		t.Fatalf("resume changed the launch mode or conversation: %v", info)
 	}
-	if reopened := d.acpBridge(s.ID()); reopened == nil || reopened.acpSessionID.Load() != bridge.acpSessionID.Load() {
+	if reopened := d.acpBridge(s.ID()); reopened == nil || reopened.ACPSessionID() != bridge.ACPSessionID() {
 		t.Fatal("resume did not retain the ACP session ID")
 	}
 	rewound, err := d.rewindSession(t.Context(), &protocol.RewindSession{SessionId: s.ID()})
@@ -1223,12 +1224,12 @@ func TestOMPACPStartupModel(t *testing.T) {
 
 func TestACPV1AutoFallbackAndVersionCache(t *testing.T) {
 	// Different subcommands sharing the same wrapper binary must not collide in the version cache.
-	if k1, k2 := acpBinaryCacheKey([]string{os.Args[0], "agent-a"}), acpBinaryCacheKey([]string{os.Args[0], "agent-b"}); k1 == k2 {
+	if k1, k2 := acpproto.BinaryCacheKey([]string{os.Args[0], "agent-a"}), acpproto.BinaryCacheKey([]string{os.Args[0], "agent-b"}); k1 == k2 {
 		t.Fatalf("expected distinct cache keys for distinct args, both = %q", k1)
 	}
 	// Clear any cached entry for os.Args[0] first so we test the v2->v1 fallback path.
-	if key := acpBinaryCacheKey([]string{os.Args[0]}); key != "" {
-		acpVersionCache.Delete(key)
+	if key := acpproto.BinaryCacheKey([]string{os.Args[0]}); key != "" {
+		acpproto.DefaultVersionCache.Delete(key)
 	}
 	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{
 		"mockv1": {
@@ -1246,16 +1247,16 @@ func TestACPV1AutoFallbackAndVersionCache(t *testing.T) {
 		t.Fatalf("openSession v1 fallback: %v", err)
 	}
 	b := d.acpBridge(s.ID())
-	if b == nil || b.protoVersion != "v1" {
-		t.Fatalf("bridge version = %q, want v1", b.protoVersion)
+	if b == nil || b.ProtoVersion() != "v1" {
+		t.Fatalf("bridge version = %q, want v1", b.ProtoVersion())
 	}
-	if key := acpBinaryCacheKey([]string{os.Args[0]}); key != "" {
-		if v, ok := acpVersionCache.Load(key); !ok || v != "v1" {
+	if key := acpproto.BinaryCacheKey([]string{os.Args[0]}); key != "" {
+		if v, ok := acpproto.DefaultVersionCache.Load(key); !ok || v != "v1" {
 			t.Fatalf("expected version cache entry v1, got %v (ok=%v)", v, ok)
 		}
 	}
 
-	if err := b.configure(t.Context(), "plan", "", ""); err != nil {
+	if err := b.Configure(t.Context(), "plan", "", ""); err != nil {
 		t.Fatalf("v1 configure mode: %v", err)
 	}
 	chat := sendAndWaitTurn(t, d, s, "hello v1", "Hello from ACP v1: hello v1")

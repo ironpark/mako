@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"bytes"
@@ -17,17 +17,35 @@ import (
 func TestACPCheckpointRoundTrip(t *testing.T) {
 	for _, version := range []string{"v1", "v2"} {
 		t.Run(version, func(t *testing.T) {
-			b := &acpBridge{protoVersion: version, agent: &router.Agent{}}
+			b := &Bridge{protoVersion: version, agent: &router.Agent{}}
 			b.acpSessionID.Store("session-17")
 			b.supportsRes, b.supportsFork = true, true
 			if version == "v1" {
-				a := &fakeACPV1Agent{sessions: make(map[acp1.SessionID]bool)}
-				b.agent.V1Init, _ = a.Initialize(t.Context(), nil)
-				b.agent.V1Init.AgentCapabilities.SessionCapabilities.Delete = &acp1.SessionDeleteCapabilities{}
+				b.agent.V1Init = &acp1.InitializeResponse{
+					ProtocolVersion: acp1.ProtocolVersion,
+					AgentInfo:       &acp1.Implementation{Name: "fake-acp-v1", Version: "1.0.0"},
+					AgentCapabilities: &acp1.AgentCapabilities{
+						LoadSession: new(true),
+						SessionCapabilities: &acp1.SessionCapabilities{
+							Resume: &acp1.SessionResumeCapabilities{},
+							Fork:   &acp1.SessionForkCapabilities{},
+							Delete: &acp1.SessionDeleteCapabilities{},
+						},
+					},
+				}
 				b.supportsDel = true
-				s, _ := a.NewSession(t.Context(), &acp1.NewSessionRequest{})
-				b.applyV1Modes(s.Modes)
-				b.applyV1ConfigOptions(s.ConfigOptions)
+				b.applyV1Modes(&acp1.SessionModeState{
+					CurrentModeID: "code",
+					AvailableModes: []acp1.SessionMode{
+						{ID: "ask", Name: "Ask"},
+						{ID: "code", Name: "Code"},
+					},
+				})
+				var v1Opts []acp1.SessionConfigOption
+				if err := jsonv2.Unmarshal([]byte(`[{"type":"select","id":"model","category":"model","currentValue":"model-alpha","options":[{"value":"model-alpha","name":"Model Alpha"},{"value":"model-beta","name":"Model Beta"}]}]`), &v1Opts); err != nil {
+					t.Fatal(err)
+				}
+				b.applyV1ConfigOptions(v1Opts)
 				var effort []acp1.SessionConfigOption
 				if err := jsonv2.Unmarshal([]byte(`[{"type":"select","id":"deliberation","category":"thought_level","currentValue":"high","options":[{"group":"g","name":"Group","options":[{"value":"high","name":"High"}]}]}]`), &effort); err != nil {
 					t.Fatal(err)
@@ -35,19 +53,51 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 				b.applyV1ConfigOptions(effort)
 				b.applyV1Commands([]acp1.AvailableCommand{{Name: "/review", Description: "Review changes", Input: &acp1.AvailableCommandInput{Hint: "file"}}})
 			} else {
-				a := &fakeACPV2Agent{sessions: make(map[acp2.SessionID]bool)}
-				b.agent.V2Init, _ = a.Initialize(t.Context(), nil)
+				b.agent.V2Init = &acp2.InitializeResponse{
+					ProtocolVersion: acp2.ProtocolVersion,
+					Info:            acp2.Implementation{Name: "fake-acp-v2", Version: "1.0.0"},
+					Capabilities: &acp2.AgentCapabilities{
+						Session: &acp2.SessionCapabilities{
+							Fork: &acp2.SessionForkCapabilities{},
+						},
+					},
+				}
 				b.supportsCls = true
-				s, _ := a.NewSession(t.Context(), &acp2.NewSessionRequest{})
-				b.applyV2ConfigOptions(s.ConfigOptions)
-				s.AvailableCommands = append(s.AvailableCommands, acp2.NewAvailableCommand(acp2.AvailableCommandCommand{
-					Name: "explain", Description: "Explain a file", Input: acp2.NewAvailableCommandInput(acp2.AvailableCommandInputText{Hint: "file"}),
-				}))
-				b.applyV2Commands(s.AvailableCommands)
+				modelOpts, _ := acp2.NewSessionConfigSelectOptions([]acp2.SessionConfigSelectOption{
+					{Value: "model-alpha", Name: "Model Alpha"},
+					{Value: "model-beta", Name: "Model Beta"},
+				})
+				modeOpts, _ := acp2.NewSessionConfigSelectOptions([]acp2.SessionConfigSelectOption{
+					{Value: "ask", Name: "Ask"},
+					{Value: "code", Name: "Code"},
+				})
+				effortOpts, _ := acp2.NewSessionConfigSelectOptions([]acp2.SessionConfigSelectOption{
+					{Value: "low", Name: "Low"},
+					{Value: "high", Name: "High"},
+				})
+				catModel := acp2.SessionConfigOptionCategoryModel
+				catMode := acp2.SessionConfigOptionCategoryMode
+				catThought := acp2.SessionConfigOptionCategoryThoughtLevel
+				b.applyV2ConfigOptions([]acp2.SessionConfigOption{
+					acp2.NewSessionConfigOption(acp2.SessionConfigOptionSelect{
+						ConfigID: "model", Name: "Model", Category: &catModel, CurrentValue: "model-alpha", Options: modelOpts,
+					}),
+					acp2.NewSessionConfigOption(acp2.SessionConfigOptionSelect{
+						ConfigID: "mode", Name: "Mode", Category: &catMode, CurrentValue: "ask", Options: modeOpts,
+					}),
+					acp2.NewSessionConfigOption(acp2.SessionConfigOptionSelect{
+						ConfigID: "effort", Name: "Effort", Category: &catThought, CurrentValue: "high", Options: effortOpts,
+					}),
+				})
+				b.applyV2Commands([]acp2.AvailableCommand{
+					acp2.NewAvailableCommand(acp2.AvailableCommandCommand{
+						Name: "explain", Description: "Explain a file", Input: acp2.NewAvailableCommandInput(acp2.AvailableCommandInputText{Hint: "file"}),
+					}),
+				})
 			}
 			// Supply the exact initialize result, including extensions that the
 			// linked SDK cannot represent in its generated response structs.
-			raw, err := b.checkpointInitRaw()
+			raw, err := b.CheckpointInitRaw()
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -83,7 +133,7 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 			if err := json.Unmarshal(wire, &decoded); err != nil {
 				t.Fatal(err)
 			}
-			got := &acpBridge{}
+			got := &Bridge{}
 			if err := got.restoreACPCheckpoint(decoded); err != nil {
 				t.Fatal(err)
 			}
@@ -95,7 +145,7 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 			if !reflect.DeepEqual(got.legacyModes, b.legacyModes) || got.currentMode != b.currentMode || got.userMode != b.userMode ||
 				!reflect.DeepEqual(got.modeOpt, b.modeOpt) || !reflect.DeepEqual(got.modelOpt, b.modelOpt) || !reflect.DeepEqual(got.effortOpt, b.effortOpt) ||
 				!reflect.DeepEqual(got.discoveredModels(), b.discoveredModels()) ||
-				!reflect.DeepEqual(got.availableCommands(), b.availableCommands()) {
+				!reflect.DeepEqual(got.AvailableCommands(), b.AvailableCommands()) {
 				t.Fatal("restored controls differ")
 			}
 			if got.agent.V1Init != nil && len(got.agent.V1Init.AuthMethods) != 1 || got.agent.V2Init != nil && len(got.agent.V2Init.AuthMethods) != 1 {
@@ -119,7 +169,7 @@ func TestACPCheckpointRoundTrip(t *testing.T) {
 }
 
 func TestACPCheckpointRejectsDamagedSnapshot(t *testing.T) {
-	b := &acpBridge{}
+	b := &Bridge{}
 	b.acpSessionID.Store("prior")
 	base := corewire.ACPCheckpointPayload{ProtocolVer: "v1", AgentSessID: "replacement", InitRaw: json.RawMessage(`{"protocolVersion":1}`), ControlState: json.RawMessage(`{}`)}
 	for _, corrupt := range []func(*corewire.ACPCheckpointPayload){

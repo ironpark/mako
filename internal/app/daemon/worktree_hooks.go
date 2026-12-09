@@ -633,7 +633,7 @@ func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, n
 		return true
 	}
 	if b := d.acpBridge(id); b != nil {
-		st, err := b.dispatchPromptStatus(ctx, notice, false)
+		st, err := b.DeliverPrompt(ctx, notice)
 		if st == DeliveryAccepted || st == DeliveryUncertain {
 			if st == DeliveryUncertain {
 				d.log.Warn("session notice: acp delivery uncertain; settling to avoid replay", "session", id, "err", err)

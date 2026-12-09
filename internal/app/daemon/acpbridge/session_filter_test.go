@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"context"
@@ -13,9 +13,9 @@ import (
 )
 
 // commandNames is the names of the commands the bridge last took.
-func commandNames(b *acpBridge) []string {
-	b.stateMu.Lock()
-	defer b.stateMu.Unlock()
+func commandNames(b *Bridge) []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
 	var names []string
 	for _, c := range b.commands {
 		names = append(names, c.GetName())
@@ -47,16 +47,16 @@ func v2Commands(sid, name string) *acp2.UpdateSessionNotification {
 func TestACPSessionUpdateFiltersBySessionID(t *testing.T) {
 	type client struct {
 		name     string
-		commands func(b *acpBridge, sid, name string)
-		text     func(b *acpBridge, sid, text string)
+		commands func(b *Bridge, sid, name string)
+		text     func(b *Bridge, sid, text string)
 	}
 	clients := []client{
 		{
 			name: "v1",
-			commands: func(b *acpBridge, sid, name string) {
+			commands: func(b *Bridge, sid, name string) {
 				_ = (&acpV1Client{bridge: b}).SessionUpdate(t.Context(), v1Commands(sid, name))
 			},
-			text: func(b *acpBridge, sid, text string) {
+			text: func(b *Bridge, sid, text string) {
 				_ = (&acpV1Client{bridge: b}).SessionUpdate(t.Context(), &acp1.SessionNotification{
 					SessionID: acp1.SessionID(sid),
 					Update:    acp1.NewSessionUpdate(acp1.SessionUpdateAgentMessageChunk{Content: acp1.TextBlock(text)}),
@@ -65,10 +65,10 @@ func TestACPSessionUpdateFiltersBySessionID(t *testing.T) {
 		},
 		{
 			name: "v2",
-			commands: func(b *acpBridge, sid, name string) {
+			commands: func(b *Bridge, sid, name string) {
 				_ = (&acpV2Client{bridge: b}).SessionUpdate(t.Context(), v2Commands(sid, name))
 			},
-			text: func(b *acpBridge, sid, text string) {
+			text: func(b *Bridge, sid, text string) {
 				_ = (&acpV2Client{bridge: b}).SessionUpdate(t.Context(), &acp2.UpdateSessionNotification{
 					SessionID: acp2.SessionID(sid),
 					Update:    acp2.NewSessionUpdate(acp2.SessionUpdateAgentMessageChunk{MessageID: "m1", Content: acp2.TextBlock(text)}),
@@ -78,7 +78,7 @@ func TestACPSessionUpdateFiltersBySessionID(t *testing.T) {
 	}
 	for _, c := range clients {
 		t.Run(c.name, func(t *testing.T) {
-			b := &acpBridge{d: &Daemon{}}
+			b := &Bridge{}
 			c.commands(b, "before-new", "early")
 			if got := commandNames(b); !slices.Equal(got, []string{"early"}) {
 				t.Fatalf("an update before the session is known was dropped: %v", got)
@@ -96,9 +96,9 @@ func TestACPSessionUpdateFiltersBySessionID(t *testing.T) {
 
 			c.text(b, "child", "child says")
 			c.text(b, "parent", "parent says")
-			b.stateMu.Lock()
+			b.mu.Lock()
 			text := b.curText.String()
-			b.stateMu.Unlock()
+			b.mu.Unlock()
 			if text != "parent says" {
 				t.Fatalf("assistant text %q, want only the parent's", text)
 			}
@@ -126,8 +126,22 @@ func pipeTransports(t *testing.T) (client, agent acpgo.Transport) {
 // replayV1Agent replays a session's history on session/load and
 // session/resume, before it answers, and a subagent's update after.
 type replayV1Agent struct {
-	*fakeACPV1Agent
+	conn *acp1.AgentSideConnection
 }
+
+func (a *replayV1Agent) Initialize(context.Context, *acp1.InitializeRequest) (*acp1.InitializeResponse, error) {
+	return &acp1.InitializeResponse{ProtocolVersion: acp1.ProtocolVersion}, nil
+}
+func (a *replayV1Agent) Authenticate(context.Context, *acp1.AuthenticateRequest) (*acp1.AuthenticateResponse, error) {
+	return &acp1.AuthenticateResponse{}, nil
+}
+func (a *replayV1Agent) NewSession(context.Context, *acp1.NewSessionRequest) (*acp1.NewSessionResponse, error) {
+	return &acp1.NewSessionResponse{SessionID: "new"}, nil
+}
+func (a *replayV1Agent) Prompt(context.Context, *acp1.PromptRequest) (*acp1.PromptResponse, error) {
+	return &acp1.PromptResponse{StopReason: acp1.StopReasonEndTurn}, nil
+}
+func (a *replayV1Agent) CancelSession(context.Context, *acp1.CancelNotification) error { return nil }
 
 func (a *replayV1Agent) replay(ctx context.Context, sid acp1.SessionID) {
 	_ = a.conn.SessionUpdate(ctx, v1Commands(string(sid), "replayed"))
@@ -145,7 +159,26 @@ func (a *replayV1Agent) LoadSession(ctx context.Context, params *acp1.LoadSessio
 }
 
 type replayV2Agent struct {
-	*fakeACPV2Agent
+	conn *acp2.AgentSideConnection
+}
+
+func (a *replayV2Agent) Initialize(context.Context, *acp2.InitializeRequest) (*acp2.InitializeResponse, error) {
+	return &acp2.InitializeResponse{ProtocolVersion: acp2.ProtocolVersion}, nil
+}
+func (a *replayV2Agent) NewSession(context.Context, *acp2.NewSessionRequest) (*acp2.NewSessionResponse, error) {
+	return &acp2.NewSessionResponse{SessionID: "new"}, nil
+}
+func (a *replayV2Agent) Prompt(context.Context, *acp2.PromptRequest) (*acp2.PromptResponse, error) {
+	return &acp2.PromptResponse{}, nil
+}
+func (a *replayV2Agent) CancelSession(context.Context, *acp2.CancelSessionNotification) error {
+	return nil
+}
+func (a *replayV2Agent) ListSessions(context.Context, *acp2.ListSessionsRequest) (*acp2.ListSessionsResponse, error) {
+	return &acp2.ListSessionsResponse{}, nil
+}
+func (a *replayV2Agent) CloseSession(context.Context, *acp2.CloseSessionRequest) (*acp2.CloseSessionResponse, error) {
+	return &acp2.CloseSessionResponse{}, nil
 }
 
 // ResumeSession replays the session's model, as a config option update:
@@ -153,14 +186,24 @@ type replayV2Agent struct {
 // replayed command list.
 func (a *replayV2Agent) ResumeSession(ctx context.Context, params *acp2.ResumeSessionRequest) (*acp2.ResumeSessionResponse, error) {
 	// The subagent's last, to win were it taken.
+	catModel := acp2.SessionConfigOptionCategoryModel
+	selectOpts, _ := acp2.NewSessionConfigSelectOptions([]acp2.SessionConfigSelectOption{
+		{Value: "replayed", Name: "replayed"},
+		{Value: "foreign", Name: "foreign"},
+	})
 	for _, u := range [][2]string{{string(params.SessionID), "replayed"}, {"subagent", "foreign"}} {
 		sid, model := u[0], u[1]
-		a.mu.Lock()
-		a.curModel = model
-		a.mu.Unlock()
+		opts := []acp2.SessionConfigOption{
+			acp2.NewSessionConfigOption(acp2.SessionConfigOptionSelect{
+				ConfigID:     "model",
+				Category:     &catModel,
+				CurrentValue: acp2.SessionConfigValueID(model),
+				Options:      selectOpts,
+			}),
+		}
 		_ = a.conn.SessionUpdate(ctx, &acp2.UpdateSessionNotification{
 			SessionID: acp2.SessionID(sid),
-			Update:    acp2.NewSessionUpdate(acp2.SessionUpdateConfigOptionUpdate{ConfigOptions: a.configOptions()}),
+			Update:    acp2.NewSessionUpdate(acp2.SessionUpdateConfigOptionUpdate{ConfigOptions: opts}),
 		})
 	}
 	return &acp2.ResumeSessionResponse{}, nil
@@ -177,10 +220,10 @@ func TestACPResumeReplayKeepsOnlyTheResumedSession(t *testing.T) {
 		for _, load := range []bool{false, true} {
 			name := map[bool]string{false: "resume", true: "load"}[load]
 			t.Run(name, func(t *testing.T) {
-				b := &acpBridge{d: &Daemon{}, project: t.TempDir()}
+				b := &Bridge{project: t.TempDir()}
 				clientTr, agentTr := pipeTransports(t)
 				agentConn := acp1.NewAgentSideConnection(func(c *acp1.AgentSideConnection) acp1.Agent {
-					return &replayV1Agent{&fakeACPV1Agent{conn: c, sessions: map[acp1.SessionID]bool{}}}
+					return &replayV1Agent{conn: c}
 				}, agentTr)
 				go func() { _ = agentConn.Start(ctx) }()
 				remote := acp1.ConnectAgent(ctx, clientTr, func(*acp1.ClientSideConnection) acp1.Client { return &acpV1Client{bridge: b} })
@@ -204,10 +247,10 @@ func TestACPResumeReplayKeepsOnlyTheResumedSession(t *testing.T) {
 		}
 	})
 	t.Run("v2", func(t *testing.T) {
-		b := &acpBridge{d: &Daemon{}, project: t.TempDir()}
+		b := &Bridge{project: t.TempDir()}
 		clientTr, agentTr := pipeTransports(t)
 		agentConn := acp2.NewAgentSideConnection(func(c *acp2.AgentSideConnection) acp2.Agent {
-			return &replayV2Agent{&fakeACPV2Agent{conn: c, sessions: map[acp2.SessionID]bool{}}}
+			return &replayV2Agent{conn: c}
 		}, agentTr)
 		go func() { _ = agentConn.Start(ctx) }()
 		remote := acp2.ConnectAgent(ctx, clientTr, func(*acp2.ClientSideConnection) acp2.Client { return &acpV2Client{bridge: b} })
@@ -219,9 +262,9 @@ func TestACPResumeReplayKeepsOnlyTheResumedSession(t *testing.T) {
 		if err := b.openOrResumeSession(ctx, nil, "saved", true); err != nil {
 			t.Fatal(err)
 		}
-		b.cfgMu.RLock()
+		b.mu.RLock()
 		model := b.modelOpt.current
-		b.cfgMu.RUnlock()
+		b.mu.RUnlock()
 		if model != "replayed" {
 			t.Fatalf("model after resume: %q, want the replayed session's", model)
 		}

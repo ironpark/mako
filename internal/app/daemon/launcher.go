@@ -26,6 +26,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
@@ -1068,7 +1069,7 @@ type acpLauncher struct {
 	resumeACPID    string
 	requireResume  bool
 	mcpServers     []agent.Server
-	bridge         *acpBridge
+	bridge         *acpbridge.Bridge
 	startupModel   string
 	peer           *agentPeer
 }
@@ -1188,7 +1189,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	id := st.id
 	req := st.req
 
-	var bridgeRef atomic.Pointer[acpBridge]
+	var bridgeRef atomic.Pointer[acpbridge.Bridge]
 	s, err := session.StartHeadless(session.Spec{
 		ID:                   id,
 		NodeID:               d.config().NodeID,
@@ -1256,7 +1257,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 
 	startupModel, err := validateACPStartupModel(ctx, req, st.checked.Launch().Model, st.existed, l.resumeACPID, bridge)
 	if err != nil {
-		bridge.deleteEphemeralSession()
+		bridge.DeleteEphemeralSession()
 		d.sessions.remove(id)
 		_ = s.Close()
 		return nil, err
@@ -1265,12 +1266,12 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 
 	finalExec := run.Exec()
 	if d.coreBinary != "" {
-		cm := bridge.coreMeta
-		finalExec.RunID = bridge.runID
-		finalExec.AgentPID = bridge.agentPID
+		cm := bridge.CoreMeta()
+		finalExec.RunID = bridge.RunID()
+		finalExec.AgentPID = bridge.AgentPID()
 		finalExec.ACP = &cm
-		if bridge.coreMeta.ConnectionID != "" {
-			finalExec.ACPInit, _ = bridge.checkpointInitRaw()
+		if cm.ConnectionID != "" {
+			finalExec.ACPInit, _ = bridge.CheckpointInitRaw()
 		}
 	}
 
@@ -1279,18 +1280,18 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		sessionPreAdded: true,
 		preserveTitles:  true,
 		conv: sessionstore.Conversation{
-			ConversationID: bridge.conversationID,
-			TranscriptPath: bridge.transcriptPath,
-			ACPSessionID:   bridge.acpSessionID.Load(),
+			ConversationID: bridge.ConversationID(),
+			TranscriptPath: bridge.TranscriptPath(),
+			ACPSessionID:   bridge.ACPSessionID(),
 		},
 		finalExec: finalExec,
 		postCommit: func(_ *sessionstore.Record) {
 			d.setACPBridge(id, bridge)
 		},
 		afterWire: func(_ *sessionstore.Record) {
-			bridge.attach(s)
+			bridge.Attach(s)
 			// Apply startup model/effort/mode RPCs strictly outside store locks.
-			bridge.applyStartupConfig(ctx, startupModel)
+			bridge.ApplyStartupConfig(ctx, startupModel)
 			if peer != nil {
 				go d.deliverAgentMessages(peer)
 			}
@@ -1299,7 +1300,7 @@ func (l *acpLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 				d.reportProjectAgent(s, st.parent)
 				go d.followProjectAgent(s, st.parent)
 			}
-			d.log.Info("acp session started", "id", id, "agent", req.GetAgent(), "protocol", bridge.protoVersion, "project", req.GetProject())
+			d.log.Info("acp session started", "id", id, "agent", req.GetAgent(), "protocol", bridge.ProtoVersion(), "project", req.GetProject())
 		},
 	}, nil
 }

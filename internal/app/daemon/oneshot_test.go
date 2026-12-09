@@ -58,7 +58,7 @@ printf '%s\n' "$@"
 		t.Fatal("expected a live ACP bridge")
 	}
 	sendAndWaitTurn(t, d, s, "main thread context", "Hello from ACP v2: main thread context")
-	if err := b.setConfigChoice(t.Context(), "model", "model-beta"); err != nil {
+	if err := b.Configure(t.Context(), "", "model-beta", ""); err != nil {
 		t.Fatal(err)
 	}
 	logPath := s.TranscriptPath()

@@ -1,4 +1,4 @@
-package daemon
+package acpbridge
 
 import (
 	"bufio"
@@ -71,8 +71,8 @@ func TestACPTransportHTTP(t *testing.T) {
 			if err := capture.retainInitializeResult(agent); err != nil {
 				t.Fatal(err)
 			}
-			b := &acpBridge{agent: agent}
-			raw, err := b.checkpointInitRaw()
+			b := &Bridge{agent: agent}
+			raw, err := b.CheckpointInitRaw()
 			if err != nil || string(raw) != `{"protocolVersion":1}` {
 				t.Fatalf("retained initialize result %s: %v", raw, err)
 			}
@@ -312,7 +312,7 @@ func TestACPTransportUnix(t *testing.T) {
 }
 
 func TestACPTerminalLostAcrossRestart(t *testing.T) {
-	b := &acpBridge{}
+	b := &Bridge{}
 	c := &acpV1ClientTerm{acpV1Client: &acpV1Client{bridge: b}}
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	defer cancel()
@@ -333,15 +333,15 @@ func TestACPTerminalReleaseRetry(t *testing.T) {
 	close(exited)
 	mt := &acpManagedTerminal{exited: exited, out: newACPTailBuffer(128)}
 	mt.out.Write([]byte("finished"))
-	b := &acpBridge{terms: map[acp1.TerminalID]*acpManagedTerminal{"term-local": mt}}
+	b := &Bridge{terms: map[acp1.TerminalID]*acpManagedTerminal{"term-local": mt}}
 	req := &acp1.ReleaseTerminalRequest{TerminalID: "term-local"}
-	if _, err := b.releaseTerminal(t.Context(), req); err != nil {
+	if _, err := b.ReleaseTerminal(t.Context(), req); err != nil {
 		t.Fatal(err)
 	}
 	if out, _ := b.terminalSnapshot(req.TerminalID); out != "finished" {
 		t.Fatalf("released output = %q", out)
 	}
-	if _, err := b.releaseTerminal(t.Context(), req); err != nil {
+	if _, err := b.ReleaseTerminal(t.Context(), req); err != nil {
 		t.Fatalf("release retry: %v", err)
 	}
 }

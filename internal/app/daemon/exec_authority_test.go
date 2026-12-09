@@ -13,8 +13,10 @@ import (
 	"testing/synctest"
 	"time"
 
+	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt"
+	"github.com/ironpark/mako/internal/app/daemon/acpbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -215,7 +217,7 @@ func TestExecD2ACPNegotiationProbeAndFallback(t *testing.T) {
 	})
 
 	// Clear any cached version for the test binary so auto-negotiation probes v2 then falls back to v1.
-	acpVersionCache.Delete(acpBinaryCacheKey([]string{os.Args[0], "-test.run=^$"}))
+	acpproto.DefaultVersionCache.Delete(acpproto.BinaryCacheKey([]string{os.Args[0], "-test.run=^$"}))
 
 	// 1. Real direct ACP v2->v1 fallback session starts cleanly and commits at ScopeLive.
 	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "v1only", Project: project})
@@ -269,11 +271,10 @@ func TestExecD2ACPNegotiationProbeAndFallback(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	b := d.newACPBridge(nil, sid, "v1only", "", project, nil, agentspec.Launch{}, nil, "", "")
-	b.run = run
+	b := d.acpMgr().NewBridge(acpbridge.BridgeOptions{Run: run, SessionID: sid, AgentName: "v1only", Project: project})
 
 	// Attempt 1: v2 probe (ScopeProbe).
-	execV2, err := b.beginProbeExec("core-v2-probe")
+	execV2, err := b.BeginProbeExec("core-v2-probe")
 	if err != nil {
 		t.Fatalf("beginProbeExec(v2): %v", err)
 	}
@@ -301,9 +302,7 @@ func TestExecD2ACPNegotiationProbeAndFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BeginExecWithCommit(v1): %v", err)
 	}
-	b.procMu.Lock()
-	b.exec = execV1
-	b.procMu.Unlock()
+	b.SetCurrentExec(execV1)
 
 	if !execV2.Ended() {
 		t.Fatal("D2 violation: rejected v2 probe *Exec was not retired on v1 fallback")
@@ -317,7 +316,7 @@ func TestExecD2ACPNegotiationProbeAndFallback(t *testing.T) {
 
 	// Promote selected v1 transport to ScopeBootstrap: allows RunBindConversation,
 	// still rejects external LiveExecRef / meta prompt host.
-	b.promoteBootstrapExec()
+	b.PromoteBootstrapExec()
 	if execV1.Scope() != sessionstore.ScopeBootstrap {
 		t.Fatalf("scope after promoteBootstrapExec = %s, want bootstrap", execV1.Scope())
 	}
