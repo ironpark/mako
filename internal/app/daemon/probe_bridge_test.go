@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -404,7 +405,7 @@ case "$1" in
 esac
 `, t0)
 
-	checkBin := func(env map[string]string) CheckedLaunch {
+	checkBin := func(env map[string]string) launchgate.CheckedLaunch {
 		return mustCheckTestLaunch(t, d, "codex", dir, agentspec.Launch{Command: []string{bin}, Env: env})
 	}
 	if d.supportsCodexAppServer(t.Context(), checkBin(nil), bin) {

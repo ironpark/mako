@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -195,9 +196,9 @@ type codexServerLaunchConfig struct {
 	BuildHash       string
 	CodexRunID      string
 	WriteAheadRunID func(codexRunID string) error
-	// checked is the validated CheckedLaunch used by buildCodexServerCommand
+	// checked is the validated launchgate.CheckedLaunch used by buildCodexServerCommand
 	// (Invariant I9, #184-5).
-	checked CheckedLaunch
+	checked launchgate.CheckedLaunch
 	// sandbox is the workspace sandbox the app-server runs in, which runs
 	// the session's tools; nil for none.
 	sandbox *sandbox.Spec

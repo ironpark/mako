@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -410,7 +411,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 		}
 		explicitFolder = true
 		if d.sandboxed(peer.id) {
-			allowed := sandboxRoots(projectDir, d.projectDirs(projectDir))
+			allowed := launchgate.Roots(projectDir, d.projectDirs(projectDir))
 			if worktree != nil {
 				// A sandboxed session in a worktree cannot widen a child out of
 				// that worktree (e.g. back into the main repository).
@@ -419,7 +420,7 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 			if !withinAnySandboxRoot(folder, allowed) {
 				return agentSummary{}, errors.New("a sandboxed session cannot spawn an agent outside its workspace roots")
 			}
-			for _, childRoot := range sandboxRoots(folder, d.projectDirs(folder)) {
+			for _, childRoot := range launchgate.Roots(folder, d.projectDirs(folder)) {
 				if !withinAnySandboxRoot(childRoot, allowed) {
 					return agentSummary{}, errors.New("a sandboxed session cannot spawn an agent with wider workspace roots")
 				}

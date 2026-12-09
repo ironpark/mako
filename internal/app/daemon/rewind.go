@@ -17,6 +17,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -177,7 +178,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		id := newSessionID()
 		startCtx := ctx
 		if savedSandbox != "" {
-			startCtx = withSandboxOrigin(startCtx, SandboxOrigin{Prior: savedSandbox})
+			startCtx = launchgate.WithOrigin(startCtx, launchgate.SandboxOrigin{Prior: savedSandbox})
 		}
 		s, err := d.startSessionAs(startCtx, id, nextReq, "")
 		if err != nil {
@@ -274,7 +275,7 @@ func (d *Daemon) rewindCodexSession(
 	}
 	// The thread is in the home of the sandbox the session ran in, or of
 	// none, whatever its agent's settings say now.
-	origin := SandboxOrigin{}
+	origin := launchgate.SandboxOrigin{}
 	if saved != nil {
 		origin.Prior = saved.Def.Sandbox
 		origin.PriorPreserved = true

@@ -18,6 +18,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
@@ -171,9 +172,9 @@ func (d *Daemon) synthesizeStoppedInfo(rec *sessionstore.Record, configured map[
 }
 
 // selectSessionLauncher chooses the concrete Launcher for a validated local
-// CheckedLaunch. Kept in allowlisted saved_sessions.go so launcher.go remains
+// launchgate.CheckedLaunch. Kept in allowlisted saved_sessions.go so launcher.go remains
 // free of provider string literals (TestRuntimeProviderSwitchAllowlist).
-func (d *Daemon) selectSessionLauncher(cl CheckedLaunch) sessionLauncher {
+func (d *Daemon) selectSessionLauncher(cl launchgate.CheckedLaunch) sessionLauncher {
 	switch {
 	case cl.IsACP():
 		return &acpLauncher{}
@@ -200,7 +201,7 @@ func stripWorktreeLaunchFlags(agentName string, command []string) []string {
 	}
 }
 
-func isExternalRemoteCodexLaunch(cl CheckedLaunch) bool {
+func isExternalRemoteCodexLaunch(cl launchgate.CheckedLaunch) bool {
 	return !cl.IsACP() && cl.Agent() == "codex" && appserver.HasExternalRemoteFlag(cl.Command())
 }
 
@@ -478,7 +479,7 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 	prompt := rawPrompt
 	req = proto.CloneOf(req)
 	req.ParentSessionId, req.Name, req.Prompt = "", "", ""
-	origin := mergeSandboxOrigin(sandboxOriginOf(ctx), SandboxOrigin{ParentFloor: sandboxFloorOf(ctx)})
+	origin := launchgate.Merge(launchgate.OriginOf(ctx), launchgate.SandboxOrigin{ParentFloor: sandboxFloorOf(ctx)})
 	if parent != "" {
 		if _, ok := d.sessions.get(parent); !ok {
 			return nil, fmt.Errorf("unknown session %q", parent)
@@ -487,7 +488,7 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		if !pknown {
 			return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parent)
 		}
-		origin.ParentFloor = joinFloorStrings(origin.ParentFloor, pmode)
+		origin.ParentFloor = launchgate.JoinFloors(origin.ParentFloor, pmode)
 		if d.supportsAgentMCP(req.GetAgent(), req.GetProfile(), d.agents()) {
 			prompt = projectTaskPrompt(parent, prompt)
 		} else if prompt != "" {
@@ -501,7 +502,7 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		return nil, err
 	}
 	d.maybeGenerateBranchSlug(ctx, req, rawPrompt)
-	s, err := d.startSessionAs(withSandboxOrigin(ctx, origin), newSessionID(), req, parent)
+	s, err := d.startSessionAs(launchgate.WithOrigin(ctx, origin), newSessionID(), req, parent)
 	if err != nil {
 		return nil, err
 	}
@@ -520,10 +521,10 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 }
 
 func (d *Daemon) preflightLaunch(ctx context.Context, req *protocol.OpenSession, inherited string) error {
-	return d.preflightLaunchOrigin(ctx, req, SandboxOrigin{ParentFloor: inherited})
+	return d.preflightLaunchOrigin(ctx, req, launchgate.SandboxOrigin{ParentFloor: inherited})
 }
 
-func (d *Daemon) preflightLaunchOrigin(ctx context.Context, req *protocol.OpenSession, origin SandboxOrigin) error {
+func (d *Daemon) preflightLaunchOrigin(ctx context.Context, req *protocol.OpenSession, origin launchgate.SandboxOrigin) error {
 	launch, err := recordResolveLaunch(nil, req, req.GetEnv(), d.agents())
 	if err != nil {
 		return err
@@ -540,7 +541,7 @@ func (d *Daemon) preflightLaunchOrigin(ctx context.Context, req *protocol.OpenSe
 	}
 	// Preflight checks launch eligibility + sandbox confinement without
 	// requiring dir to exist when Project is omitted.
-	launch.Sandbox = sandboxFor(origin, launch.Sandbox)
+	launch.Sandbox = launchgate.For(origin, launch.Sandbox)
 	if err := d.checkLaunch(ctx, agentspec.Target(req.GetAgent(), req.GetProfile()), launch); err != nil {
 		return err
 	}

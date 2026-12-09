@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/dev/zed"
@@ -37,28 +38,11 @@ import (
 // and MCP servers run, and Mako's sockets but its hooks and agent tools
 // are out of reach.
 
-// confinement is what confines a sandboxed launch to its sandbox.Spec:
-// whether this system can, and the command that runs argv confined.
-// Everything else the daemon does for a sandboxed session, from its
-// saved sandbox mode and home to the hooks it skips, does not depend on it.
-type confinement interface {
-	Supported() error
-	Command(spec sandbox.Spec, argv []string) ([]string, error)
-}
-
-// systemSandbox is the system's workspace sandbox, package sandbox's.
-type systemSandbox struct{}
-
-func (systemSandbox) Supported() error { return sandbox.Supported() }
-func (systemSandbox) Command(spec sandbox.Spec, argv []string) ([]string, error) {
-	return sandbox.Command(spec, argv)
-}
-
 // workspaceSandbox is the confinement d's sandboxed launches run in: the
 // system's unless d was given another.
-func (d *Daemon) workspaceSandbox() confinement {
+func (d *Daemon) workspaceSandbox() launchgate.Confinement {
 	if d.confinement == nil {
-		return systemSandbox{}
+		return launchgate.SystemSandbox{}
 	}
 	return d.confinement
 }
@@ -560,19 +544,6 @@ func (d *Daemon) newSandbox(id, agentName, mode string, roots []string, home str
 		l.SetEnv("SSH_AUTH_SOCK", "")
 	}
 	return spec, cleanup, nil
-}
-
-// sandboxRoots are the folders a session in project, with its project's
-// other folders dirs, may write to: the project, and those of the others
-// that are there.
-func sandboxRoots(project string, dirs []string) []string {
-	roots := []string{project}
-	for _, dir := range dirs {
-		if dirExists(dir) && !slices.Contains(roots, dir) {
-			roots = append(roots, dir)
-		}
-	}
-	return roots
 }
 
 // withinAnySandboxRoot reports whether dir (both as named and with symlinks

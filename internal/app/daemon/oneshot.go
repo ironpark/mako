@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -95,7 +96,7 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 }
 
 // A oneShot is a one-shot run of an agent, its launch resolved once from
-// one configuration and validated via checkLaunchAndSandbox (CheckedLaunch):
+// one configuration and validated via checkLaunchAndSandbox (launchgate.CheckedLaunch):
 // what is done for the run before it (a checkout made, to run in) is done for
 // the launch that runs.
 type oneShot struct {
@@ -104,11 +105,11 @@ type oneShot struct {
 	agentName, format string
 	workDir           string
 	configured        map[string]agentspec.Agent
-	checked           CheckedLaunch
+	checked           launchgate.CheckedLaunch
 }
 
 // in has the one-shot run in dir, in place of the folder it was asked in,
-// which its sandbox is checked in again via CheckedLaunch.RelocateDir.
+// which its sandbox is checked in again via launchgate.CheckedLaunch.RelocateDir.
 func (o *oneShot) in(d *Daemon, dir string) error {
 	o.workDir = dir
 	relocated, err := o.checked.RelocateDir(d, "oneshot-"+newSessionID(), dir, o.extraDirs(d))
@@ -219,7 +220,7 @@ func (d *Daemon) planOneShot(req *protocol.RunAgentPrompt, opts oneShotOptions) 
 			return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parentID)
 		}
 	}
-	origin := SandboxOrigin{
+	origin := launchgate.SandboxOrigin{
 		Parent:      opts.parentRef,
 		ParentFloor: parentSandbox,
 		PluginFloor: opts.minSandbox,
@@ -267,7 +268,7 @@ func (o *oneShot) extraDirs(d *Daemon) []string {
 	return d.projectDirs(o.workDir)
 }
 
-// runOneShot runs o via its validated CheckedLaunch (Invariant I9).
+// runOneShot runs o via its validated launchgate.CheckedLaunch (Invariant I9).
 func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPromptResult, error) {
 	req, opts, agentName, format, workDir, configured := o.req, o.opts, o.agentName, o.format, o.workDir, o.configured
 	cl := o.checked

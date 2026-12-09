@@ -63,10 +63,10 @@ func TestPR173SemanticMutationGate(t *testing.T) {
 		{
 			name:       "3_dropped_sandbox_floor_on_parent_close",
 			invariant:  "I8 / #187-3 (immutable ExecRef parent sandbox floor must survive parent close)",
-			relFile:    "internal/app/daemon/checked_launch.go",
+			relFile:    "internal/app/daemon/launchgate/origin.go",
 			target:     `if !o.Parent.IsZero() {`,
 			mutated:    `if !o.Parent.IsZero() && o.Parent.Active() {`,
-			pkg:        "./internal/app/daemon",
+			pkg:        "./internal/app/daemon/launchgate",
 			testRegexp: "^FuzzSandboxForLattice$",
 		},
 		{

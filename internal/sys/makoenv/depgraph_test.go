@@ -618,6 +618,85 @@ func TestRuntimeProviderSwitchAllowlist(t *testing.T) {
 	}
 }
 
+// TestLaunchgateIssuerSealed enforces Invariant I9 statically: the daemon's
+// validation gate (internal/app/daemon/checked_launch.go) is the only code
+// that may claim launchgate's single Issuer, so no bridge or other package can
+// mint a CheckedLaunch. launchgate.NewIssuer also panics on a second claim.
+func TestLaunchgateIssuerSealed(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/ironpark/mako").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -m: %v\n%s", err, out)
+	}
+	repoRoot := strings.TrimSpace(string(out))
+	const (
+		gatePkg  = "github.com/ironpark/mako/internal/app/daemon/launchgate"
+		gateDir  = "internal/app/daemon/launchgate/"
+		gateFile = "internal/app/daemon/checked_launch.go"
+	)
+
+	fset := token.NewFileSet()
+	err = filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "vendor":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") {
+			return nil
+		}
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == gateFile || strings.HasPrefix(rel, gateDir) {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		if err != nil {
+			return nil
+		}
+		alias := ""
+		for _, imp := range file.Imports {
+			if p, _ := strconv.Unquote(imp.Path.Value); p == gatePkg {
+				alias = "launchgate"
+				if imp.Name != nil {
+					alias = imp.Name.Name
+				}
+			}
+		}
+		if alias == "" {
+			return nil
+		}
+		file, err = parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Errorf("parse %s: %v", rel, err)
+			return nil
+		}
+		ast.Inspect(file, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "NewIssuer" {
+				return true
+			}
+			if x, ok := sel.X.(*ast.Ident); ok && x.Name == alias {
+				t.Errorf("%s:%d: only %s may call launchgate.NewIssuer (Invariant I9)", rel, fset.Position(sel.Pos()).Line, gateFile)
+			}
+			return true
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk repo: %v", err)
+	}
+}
+
 // TestCoreMinimalTCB enforces Invariant I8: lightweight core, helper,
 // procscope, and wire/agentcli packages must never transitively pull in heavy
 // app, plugin, registry, terminal, ACP, git, or P2P dependencies.

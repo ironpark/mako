@@ -20,6 +20,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -36,7 +37,7 @@ type transcriptSegment = sessionstore.TranscriptSegment
 // tighten sandboxing ("" -> workspace-ssh -> workspace) but never relax an
 // already-sandboxed session.
 func ratchetSwitchSandbox(prior, target string) string {
-	return sandboxFor(SandboxOrigin{Prior: prior, PriorSwitch: true}, target)
+	return launchgate.For(launchgate.SandboxOrigin{Prior: prior, PriorSwitch: true}, target)
 }
 
 // segmentSandbox returns the sandbox mode under which seg ran, distinguishing
@@ -750,7 +751,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	}
 	startCtx := switching(ctx)
 	if savedSandbox != "" {
-		startCtx = withSandboxOrigin(startCtx, SandboxOrigin{Prior: savedSandbox, PriorSwitch: true})
+		startCtx = launchgate.WithOrigin(startCtx, launchgate.SandboxOrigin{Prior: savedSandbox, PriorSwitch: true})
 	}
 
 	nextSession, err := d.startSessionWithLease(startCtx, branchLease, nextReq, "", "", "")

@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/core"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/safeexec"
@@ -86,10 +87,10 @@ func drainCoreExecEvents(c *core.Client, exited chan struct{}, tail *stderrTail,
 }
 
 // supportsCodexAppServer probes whether Codex supports managed app-server mode.
-// Requires a validated CheckedLaunch (Invariant I9). When cl is sandboxed,
+// Requires a validated launchgate.CheckedLaunch (Invariant I9). When cl is sandboxed,
 // every probe subprocess is strictly wrapped inside cl's sandbox.Spec via
-// CheckedLaunch.Aux — an unconfined host probe is NEVER executed (#184-3).
-func (d *Daemon) supportsCodexAppServer(ctx context.Context, cl CheckedLaunch, program string) bool {
+// launchgate.CheckedLaunch.Aux — an unconfined host probe is NEVER executed (#184-3).
+func (d *Daemon) supportsCodexAppServer(ctx context.Context, cl launchgate.CheckedLaunch, program string) bool {
 	if !cl.Valid() || program == "" {
 		return false
 	}
@@ -138,9 +139,9 @@ func (d *Daemon) supportsCodexAppServer(ctx context.Context, cl CheckedLaunch, p
 // across normal start, crash-reattach restart, and offline Codex rewind
 // (Invariant I9, #184-5). It preserves split.ServerArgs (including profile -c
 // flags), inherits cl's isolated/sandbox home env, wraps the command via
-// CheckedLaunch.Aux when confined, and refuses ExternalRemote launches.
+// launchgate.CheckedLaunch.Aux when confined, and refuses ExternalRemote launches.
 func buildCodexServerCommand(
-	cl CheckedLaunch,
+	cl launchgate.CheckedLaunch,
 	split appserver.RemoteLaunchSplit,
 	listenArg string,
 	extraServerArgs []string,
@@ -612,26 +613,26 @@ type codexCoreOptions struct {
 
 // prepareCodexAppServer starts a per-session `codex app-server` for native Codex
 // sessions when supported by the installed CLI, establishes Mako's JSON-RPC client,
-// pre-creates or resumes the thread, and rewrites CheckedLaunch's command to
+// pre-creates or resumes the thread, and rewrites launchgate.CheckedLaunch's command to
 // `codex --remote`. If unsupported or startup fails, cl is left untouched so
-// Mako falls back cleanly to direct PTY execution. Requires CheckedLaunch (I9).
+// Mako falls back cleanly to direct PTY execution. Requires launchgate.CheckedLaunch (I9).
 func (d *Daemon) prepareCodexAppServer(
 	ctx context.Context,
 	sessionID string,
-	cl CheckedLaunch,
+	cl launchgate.CheckedLaunch,
 	conversationID, transcriptPath *string,
-) (CheckedLaunch, *codexBridge, func()) {
+) (launchgate.CheckedLaunch, *codexBridge, func()) {
 	return d.prepareCodexAppServerWithCore(ctx, sessionID, cl, nil, conversationID, transcriptPath, codexCoreOptions{})
 }
 
 func (d *Daemon) prepareCodexAppServerWithCore(
 	ctx context.Context,
 	sessionID string,
-	cl CheckedLaunch,
+	cl launchgate.CheckedLaunch,
 	run *sessionstore.Run,
 	conversationID, transcriptPath *string,
 	coreOpts codexCoreOptions,
-) (CheckedLaunch, *codexBridge, func()) {
+) (launchgate.CheckedLaunch, *codexBridge, func()) {
 	noop := func() {}
 	if !cl.Valid() {
 		return cl, nil, noop
@@ -700,7 +701,7 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	bridge.coreClient = started.coreClient
 	bridge.launchCfg = &cfg
 	bridge.serverUserAgent = started.initRes.UserAgent
-	fail := func(msg string, err error) (CheckedLaunch, *codexBridge, func()) {
+	fail := func(msg string, err error) (launchgate.CheckedLaunch, *codexBridge, func()) {
 		d.log.Warn("codex app-server: "+msg+"; falling back to direct PTY", "session", sessionID, "err", err)
 		bridge.Close()
 		return cl, nil, noop

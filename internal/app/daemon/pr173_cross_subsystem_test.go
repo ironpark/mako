@@ -27,7 +27,7 @@ import (
 
 // TestPR173CrossSubsystemLifecycleEndToEnd verifies PR-1..PR-5 operating together
 // in a single daemon lifecycle:
-//   - PR-5 CheckedLaunch + sandboxFor lattice + PR-3 sessionstore v2 + PR-4 ScopeLive ExecRef
+//   - PR-5 launchgate.CheckedLaunch + sandboxFor lattice + PR-3 sessionstore v2 + PR-4 ScopeLive ExecRef
 //   - PR-1 fail-closed endpoint-only ACP refusal with 0 network dials under sandboxed parent ExecRef
 //   - PR-4 D3 & #187-3: closing the sandboxed session revokes ExecRef while preserving immutable Origin floor
 //   - PR-2 PromotionLedger + real Git repo + .gitignore'd .env survival across crash & reload
@@ -111,7 +111,7 @@ func TestPR173CrossSubsystemLifecycleEndToEnd(t *testing.T) {
 		t.Fatalf("boxed LiveExecRef = (scope=%s, floor=%q), want (live, workspace)", boxedRef.Scope(), boxedRef.Origin().SandboxFloor)
 	}
 	if len(conf.recordedCalls()) == 0 {
-		t.Fatal("expected sandboxed launch to pass through CheckedLaunch confinement")
+		t.Fatal("expected sandboxed launch to pass through launchgate.CheckedLaunch confinement")
 	}
 
 	// Sandboxed parent meta-prompt host MUST refuse endpoint-only ACP with 0 network dials (PR-1 + PR-4 + PR-5).

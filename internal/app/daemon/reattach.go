@@ -31,6 +31,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -840,7 +841,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 		Profile:   r.GetProfile(),
 		Dir:       cfg.project,
 		ExtraDirs: extra,
-		Origin:    SandboxOrigin{Prior: rec.Def.Sandbox, PriorPreserved: true},
+		Origin:    launchgate.SandboxOrigin{Prior: rec.Def.Sandbox, PriorPreserved: true},
 	})
 	if err != nil {
 		return nil, err
@@ -868,7 +869,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 	}
 	if rec.Def.Sandbox != "" {
 		var box *sandbox.Spec
-		box, err = d.sandboxSpec(id, "codex", rec.Def.Sandbox, sandboxRoots(cfg.project, extra), cl.SandboxHome())
+		box, err = d.sandboxSpec(id, "codex", rec.Def.Sandbox, launchgate.Roots(cfg.project, extra), cl.SandboxHome())
 		if err != nil {
 			return nil, err
 		}
@@ -958,7 +959,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionsto
 		if err != nil {
 			return false, err
 		}
-		box, err = d.sandboxSpec(id, info.GetAgent(), baseDef.Sandbox, sandboxRoots(info.GetProject(), dirs), home)
+		box, err = d.sandboxSpec(id, info.GetAgent(), baseDef.Sandbox, launchgate.Roots(info.GetProject(), dirs), home)
 		if err != nil {
 			return false, err
 		}

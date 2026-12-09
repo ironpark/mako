@@ -29,6 +29,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/agent/usage"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
@@ -75,7 +76,7 @@ type Daemon struct {
 	recoveryErrs map[string]error
 	// confinement confines sandboxed launches; nil is the system's
 	// workspace sandbox (see workspaceSandbox).
-	confinement confinement
+	confinement launchgate.Confinement
 	// sandboxedWorktrees remembers canonical paths of worktrees that hosted a
 	// sandboxed session even after closeSession removes it from saved, so
 	// removeWorktreeLocal and session_close_cmd never run unsandboxed hooks in
