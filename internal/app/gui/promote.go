@@ -31,6 +31,11 @@ type promoteWorktreeState struct {
 	KeepMainLocked *ggui.StateValue[bool]
 	Promoting      *ggui.StateValue[bool]
 	Err            *ggui.StateValue[string]
+
+	Leftovers     *ggui.StateValue[[]*protocol.WorktreeLeftover]
+	LeftoversBusy *ggui.StateValue[string]
+	LeftoversErr  *ggui.StateValue[string]
+	RetireConfirm *ggui.StateValue[*protocol.ResolveWorktreeLeftoverResult]
 }
 
 func newPromoteWorktreeState() *promoteWorktreeState {
@@ -43,6 +48,11 @@ func newPromoteWorktreeState() *promoteWorktreeState {
 		KeepMainLocked: ggui.State(false),
 		Promoting:      ggui.State(false),
 		Err:            ggui.State(""),
+
+		Leftovers:     ggui.State(([]*protocol.WorktreeLeftover)(nil)),
+		LeftoversBusy: ggui.State(""),
+		LeftoversErr:  ggui.State(""),
+		RetireConfirm: ggui.State((*protocol.ResolveWorktreeLeftoverResult)(nil)),
 	}
 }
 
@@ -193,6 +203,7 @@ func (m *model) submitPromoteWorktree() {
 		st.Promoting.Set(false)
 		if err != nil {
 			st.Err.Set(nodeErr(err))
+			m.refreshWorktreeLeftovers(s.GetNodeId(), cmp.Or(s.GetRepo(), s.GetProject()))
 			return
 		}
 		st.Open.Set(false)
@@ -316,4 +327,197 @@ func promoteWorktreeDialogIn(m *model, windowID string) ggui.Widget {
 		widget.Text(T("Move to worktree")).Size(16).Weight(ggui.WeightSemibold),
 		body,
 	).Gap(12).Stretch()).Width(440).Name(T("Move to worktree"))
+}
+
+// refreshWorktreeLeftovers fetches orphaned worktree promotion leftovers for
+// root's node/repository when the node supports RevisionWorktreeLeftovers.
+func (m *model) refreshWorktreeLeftovers(nodeID, repo string) {
+	if repo == "" || m.link == nil {
+		return
+	}
+	conn := ggui.Peek(m.Conn)
+	nodes := ggui.Peek(m.Nodes)
+	if !nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionWorktreeLeftovers) {
+		m.PromoteWorktree.Leftovers.Set(nil)
+		return
+	}
+	req := &protocol.ListWorktreeLeftovers{
+		NodeId: m.remoteID(nodeID),
+		Repo:   repo,
+	}
+	ggui.Async(func() (*protocol.WorktreeLeftovers, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		c, err := m.link.client(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return c.ListWorktreeLeftovers(ctx, req)
+	}, func(res *protocol.WorktreeLeftovers, err error) {
+		if err != nil {
+			return
+		}
+		m.PromoteWorktree.Leftovers.Set(res.GetLeftovers())
+	})
+}
+
+func (m *model) resolveWorktreeLeftover(item *protocol.WorktreeLeftover, action string, allowMod, allowUntracked, allowIgnored, delBranch bool) {
+	if item == nil || item.GetToken() == "" || m.link == nil {
+		return
+	}
+	st := m.PromoteWorktree
+	if ggui.Peek(st.LeftoversBusy) != "" {
+		return
+	}
+	token := item.GetToken()
+	st.LeftoversBusy.Set(token)
+	st.LeftoversErr.Set("")
+	req := &protocol.ResolveWorktreeLeftover{
+		NodeId:         m.remoteID(item.GetNodeId()),
+		Token:          token,
+		Action:         action,
+		AllowModified:  allowMod,
+		AllowUntracked: allowUntracked,
+		AllowIgnored:   allowIgnored,
+		DeleteBranch:   delBranch,
+	}
+	ggui.Async(func() (*protocol.ResolveWorktreeLeftoverResult, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), gitops.RemoveWorktreeTimeout+15*time.Second)
+		defer cancel()
+		c, err := m.link.client(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return c.ResolveWorktreeLeftover(ctx, req)
+	}, func(res *protocol.ResolveWorktreeLeftoverResult, err error) {
+		st.LeftoversBusy.Set("")
+		if err != nil {
+			st.LeftoversErr.Set(nodeErr(err))
+			return
+		}
+		if !res.GetResolved() {
+			st.RetireConfirm.Set(res)
+			return
+		}
+		st.RetireConfirm.Set(nil)
+		cur := ggui.Peek(st.Leftovers)
+		next := make([]*protocol.WorktreeLeftover, 0, len(cur))
+		for _, it := range cur {
+			if it.GetToken() != token {
+				next = append(next, it)
+			}
+		}
+		st.Leftovers.Set(next)
+		if sess := res.GetSession(); sess != nil {
+			m.applyPromoteWorktreeResult(sess.GetId(), "", &protocol.PromoteToWorktreeResult{
+				Session:  sess,
+				Warnings: res.GetWarnings(),
+			})
+		} else if msg := strings.TrimSpace(res.GetMessage()); msg != "" {
+			m.toast(ui.Toast(T("Worktree leftover resolved"), protocol.Printable(msg)))
+		}
+	})
+}
+
+func leftoverFilesSummary(mod, untracked, ignored []string) string {
+	var parts []string
+	if n := len(mod); n > 0 {
+		parts = append(parts, Tf("%d modified", n))
+	}
+	if n := len(untracked); n > 0 {
+		parts = append(parts, Tf("%d untracked", n))
+	}
+	if n := len(ignored); n > 0 {
+		parts = append(parts, Tf("%d ignored", n))
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return strings.Join(parts, ", ")
+}
+
+// worktreeLeftoversBanner renders a compact non-intrusive banner at the top of
+// the Source Control panel when interrupted/orphaned promotion worktrees exist
+// for the active repository.
+func worktreeLeftoversBanner(m *model) ggui.Widget {
+	return ggui.Component(func() ggui.Widget {
+		ggui.Effect(func() ggui.Cleanup {
+			root := m.repoFolder()
+			if root.Path == "" {
+				m.PromoteWorktree.Leftovers.Set(nil)
+				return nil
+			}
+			m.refreshWorktreeLeftovers(root.Node, root.Path)
+			return nil
+		})
+		return ggui.Reactive(func() ggui.Widget {
+			st := m.PromoteWorktree
+			items := st.Leftovers.Get()
+			if len(items) == 0 {
+				return widget.Box()
+			}
+			busyTok := st.LeftoversBusy.Get()
+			errText := st.LeftoversErr.Get()
+			confirm := st.RetireConfirm.Get()
+
+			cards := make([]ggui.Widget, 0, len(items)+1)
+			for _, it := range items {
+				item := it
+				tok := item.GetToken()
+				busy := busyTok != ""
+				title := Tf("Preserved worktree on %s", cmp.Or(item.GetBranch(), tok))
+				sub := protocol.Printable(cmp.Or(item.GetOrphanReason(), item.GetWorktreePath()))
+				summary := leftoverFilesSummary(item.GetModifiedFiles(), item.GetUntrackedFiles(), item.GetIgnoredFiles())
+
+				col := []ggui.Widget{
+					widget.Row(
+						icon("git-fork").Size(13).Color(skin.DotWaiting),
+						widget.Expanded(widget.Text(title).Size(12).Weight(ggui.WeightSemibold).NoWrap().Ellipsis()),
+					).Gap(6).Align(widget.AlignCenter),
+					muted(widget.Text(sub).Size(11.5).NoWrap().Ellipsis()),
+				}
+				if summary != "" {
+					col = append(col, muted(widget.Text(summary).Size(11)))
+				}
+				if confirm != nil && confirm.GetToken() == tok {
+					files := append(append([]string{}, confirm.GetModifiedFiles()...), confirm.GetUntrackedFiles()...)
+					files = append(files, confirm.GetIgnoredFiles()...)
+					shown := files[:min(len(files), 5)]
+					col = append(col, widget.Text(Tf("Contains unapproved files: %s", strings.Join(shown, ", "))).Size(11.5).Color(skin.DotDown))
+					col = append(col, widget.Row(
+						ui.Button(T("Retire anyway"), func() {
+							m.resolveWorktreeLeftover(
+								item,
+								protocol.LeftoverActionRetire,
+								len(confirm.GetModifiedFiles()) > 0,
+								len(confirm.GetUntrackedFiles()) > 0,
+								len(confirm.GetIgnoredFiles()) > 0,
+								false,
+							)
+						}).Destructive().Disabled(busy),
+						ui.Button(T("Cancel"), func() { st.RetireConfirm.Set(nil) }).Ghost().Disabled(busy),
+					).Gap(6))
+				} else {
+					actions := []ggui.Widget{
+						ui.Button(T("Resume move"), func() {
+							m.resolveWorktreeLeftover(item, protocol.LeftoverActionResumeMove, false, false, false, false)
+						}).Ghost().Disabled(busy),
+						ui.Button(T("Keep"), func() {
+							m.resolveWorktreeLeftover(item, protocol.LeftoverActionKeep, false, false, false, false)
+						}).Ghost().Disabled(busy),
+						ui.Button(T("Retire…"), func() {
+							m.resolveWorktreeLeftover(item, protocol.LeftoverActionRetire, false, false, false, false)
+						}).Ghost().Disabled(busy),
+					}
+					col = append(col, widget.Row(actions...).Gap(6))
+				}
+				cards = append(cards, widget.Box(widget.Column(col...).Gap(4).Stretch()).
+					Pad(8, 10).Radius(6).Fill(skin.Surface2))
+			}
+			if errText != "" {
+				cards = append(cards, widget.Text(errText).Size(11.5).Color(skin.DotDown))
+			}
+			return widget.Box(widget.Column(cards...).Gap(6).Stretch()).Pad(6, 8)
+		})
+	})
 }

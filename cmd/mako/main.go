@@ -48,6 +48,8 @@ Usage:
                                      restart an exited or stopped session in place
   mako worktree promote <session-id> [-branch <name>] [-base <branch>] [-keep-main] [-setup-sync]
                                      move a session from main checkout into a new worktree
+  mako worktree leftovers [list | adopt <token> | keep <token> | retire <token> [--allow-ignored] [--delete-branch]]
+                                     inspect or resolve interrupted worktree promotion leftovers
   mako kill <session-id>            terminate a session
   mako rename <session-id> [name]   name a session (no name clears it)
   mako goal <session-id> [set <objective...>|clear]

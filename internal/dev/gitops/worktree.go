@@ -116,6 +116,39 @@ type MadeWorktree struct {
 	// PendingSetup is set when setup_cmd was deferred for asynchronous
 	// execution (setup_async = true).
 	PendingSetup *PendingSetup
+	// Token is the 128-bit ownership token written into the worktree's Git
+	// administrative directory and branch creation reflog.
+	Token string
+	// BaseOID is the commit hash at which Branch was created.
+	BaseOID string
+	// BootstrapFiles records slash-separated relPaths created by bootstrapPaths
+	// mapped to their canonical digest ("sha256:<hex>" or "symlink:<target>").
+	BootstrapFiles map[string]string
+}
+
+// WorktreePreservedError is returned by AddWorktree when bootstrap or setup_cmd
+// failed AFTER creating the worktree and Move-Then-Verify Retire refused to
+// delete the worktree (for example because setup_cmd created a .gitignore'd
+// file such as .env). Callers can inspect Made to record a PromoOrphaned
+// leftover entry.
+type WorktreePreservedError struct {
+	Made      MadeWorktree
+	Err       error
+	RetireErr error
+}
+
+func (e *WorktreePreservedError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *WorktreePreservedError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
 }
 
 // AddWorktree makes a worktree on a new branch in the repository dir is
@@ -169,43 +202,81 @@ func AddWorktree(ctx context.Context, dir string, w NewWorktree) (MadeWorktree, 
 	if _, err := os.Lstat(path); err == nil {
 		return MadeWorktree{}, fmt.Errorf("%s already exists", path)
 	}
-	args := []string{"worktree", "add", "-b", branch, "--", path}
-	if base != "" {
-		args = append(args, base)
+	startRef := cmp.Or(base, "HEAD")
+	oidOut, err := gitOut(ctx, dir, nil, "rev-parse", "--verify", startRef+"^{commit}")
+	if err != nil {
+		return MadeWorktree{}, err
+	}
+	startOID := strings.TrimSpace(string(oidOut))
+	if err := checkHash(startOID); err != nil {
+		return MadeWorktree{}, fmt.Errorf("resolve start commit %q: %w", startRef, err)
+	}
+	token, err := NewPromotionToken()
+	if err != nil {
+		return MadeWorktree{}, err
+	}
+	// Create the branch create-only with a single token-tagged reflog entry.
+	if _, err := run(ctx, repo, nil, "update-ref", "--create-reflog", "-m", promotionReflog(token), "refs/heads/"+branch, startOID, ""); err != nil {
+		return MadeWorktree{}, err
 	}
 	// From dir, so that without a start the worktree starts at dir's HEAD,
 	// the branch it records as its base, even when dir is a worktree.
-	if _, err := run(ctx, dir, nil, args...); err != nil {
+	if _, err := run(ctx, dir, nil, "worktree", "add", "--", path, branch); err != nil {
 		return MadeWorktree{}, err
+	}
+	if err := markPromotionWorktree(ctx, path, token); err != nil {
+		made := MadeWorktree{Repo: repo, Path: path, Branch: branch, Start: base, Token: token, BaseOID: startOID}
+		return made, &WorktreePreservedError{Made: made, Err: fmt.Errorf("mark worktree token: %w", err)}
 	}
 	// The base the setup_cmd is told of is the one the worktree records,
 	// which its teardown_cmd is told of in turn.
 	from := cmp.Or(w.Base, localBranch(ctx, repo, base), localBranch(ctx, dir, "HEAD"))
-	pending, skipped, err := applyWorktreeBootstrap(ctx, repo, path, branch, from, cfg, w.Trusted, w.SetupAsync)
+	bootstrapFiles, pending, skipped, err := applyWorktreeBootstrap(ctx, repo, path, branch, from, cfg, w.Trusted, w.SetupAsync)
 	if err != nil {
-		rollbackWorktreeLocked(ctx, repo, path, branch)
+		// Same-call cleanup of a freshly created worktree uses Move-Then-Verify
+		// Retire with zero dirty-file allowance: if setup_cmd created any file
+		// (including .gitignore'd files like .env), Retire refuses and leaves
+		// the worktree intact rather than destroying user/setup data.
+		rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
+		defer cancel()
+		_, retireErr := retireLocked(rctx, RetireTarget{
+			Repo:           repo,
+			WorktreePath:   path,
+			Branch:         branch,
+			BaseOID:        startOID,
+			Token:          token,
+			BootstrapFiles: bootstrapFiles,
+		}, RetireAllow{Branch: true})
+		if retireErr != nil {
+			made := MadeWorktree{
+				Repo:           repo,
+				Path:           path,
+				Branch:         branch,
+				Start:          base,
+				Base:           from,
+				Token:          token,
+				BaseOID:        startOID,
+				BootstrapFiles: bootstrapFiles,
+			}
+			return made, &WorktreePreservedError{Made: made, Err: err, RetireErr: retireErr}
+		}
 		return MadeWorktree{}, err
 	}
-	made := MadeWorktree{Repo: repo, Path: path, Branch: branch, Start: base, Base: from, PendingSetup: pending}
+	made := MadeWorktree{
+		Repo:           repo,
+		Path:           path,
+		Branch:         branch,
+		Start:          base,
+		Base:           from,
+		PendingSetup:   pending,
+		Token:          token,
+		BaseOID:        startOID,
+		BootstrapFiles: bootstrapFiles,
+	}
 	if skipped {
 		made.SkippedHooks = filepath.Join(repo, filepath.FromSlash(WorktreeConfigFile))
 	}
 	return made, nil
-}
-
-// rollbackWorktreeLocked removes a freshly created worktree and its branch
-// while the caller already holds lockRepo(repo). It uses an uncanceled
-// bounded timeout so context cancellation during setup does not leave an
-// orphaned broken worktree behind.
-func rollbackWorktreeLocked(ctx context.Context, repo, wtPath, branch string) {
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
-	defer cancel()
-	if wtPath != "" {
-		_, _ = run(rctx, repo, nil, "worktree", "remove", "--force", "--", wtPath)
-	}
-	if branch != "" {
-		_, _ = run(rctx, repo, nil, "branch", "-D", "--", branch)
-	}
 }
 
 // localBranch is the local branch name ref is, or follows on a remote:
@@ -464,31 +535,26 @@ func PreflightRemoveWorktree(ctx context.Context, w *protocol.Worktree, force bo
 	if err != nil {
 		cfg = WorktreeConfig{}
 	}
-	_, changed, err := bootstrapLeft(ctx, repo, path, cfg)
+	_, files, err := inspectWorktreeWithMade(ctx, repo, path, cfg, nil)
 	if err != nil {
 		return err
 	}
-	if len(changed) > 0 {
-		shown := changed[:min(len(changed), 5)]
-		more := ""
-		if len(changed) > len(shown) {
-			more = fmt.Sprintf(" and %d more", len(changed)-len(shown))
+	if !files.Empty() {
+		return &RetireRefusedError{
+			WorktreePath: path,
+			Files:        files,
+			Reason:       formatRetireRefusedReason(path, files, RetireAllow{}),
 		}
-		return fmt.Errorf("%s has changes not committed or not tracked, %s%s: commit or remove them first", path, strings.Join(shown, ", "), more)
 	}
 	return nil
 }
 
-// RemoveWorktree removes a session's worktree, which must have no changes
-// left unless opts.Force, and its branch once merged, or with Force at
-// all. The worktree must be one git has of the repository w names, and
-// its branch a branch's name. It refuses a worktree with changes before
-// anything else, so one it refuses is left as it was. Then the
-// repository's teardown_cmd runs if opts.Trusted says so, in time of its
-// own that leaves git removeReserve of ctx's, and what the bootstrap made
-// is taken out for git to remove the worktree; it is put back if git
-// does not. The output ends saying so when the teardown_cmd did not run
-// or failed, which does not stop the removal.
+// RemoveWorktree removes a session's worktree, which must have no modified,
+// untracked, or ignored non-bootstrap files left unless opts.Force, and its
+// branch once merged, or with Force at all. It routes removal through the
+// Move-Then-Verify Retire engine so `.gitignore` files (such as `.env`) are
+// surfaced rather than silently deleted and external checkout replacements
+// cannot be removed via path TOCTOU.
 func RemoveWorktree(ctx context.Context, w *protocol.Worktree, opts RemoveWorktreeOptions) (string, error) {
 	repo, path, branch := w.GetRepo(), w.GetPath(), w.GetBranch()
 	if path == "" || repo == "" {
@@ -512,33 +578,28 @@ func RemoveWorktree(ctx context.Context, w *protocol.Worktree, opts RemoveWorktr
 	if err != nil {
 		cfg = WorktreeConfig{}
 	}
-	made, changed, err := bootstrapLeft(ctx, repo, path, cfg)
+	_, files, err := inspectWorktreeWithMade(ctx, repo, path, cfg, nil)
 	if err != nil {
 		return "", err
 	}
-	if len(changed) > 0 && !opts.Force {
-		shown := changed[:min(len(changed), 5)]
-		more := ""
-		if len(changed) > len(shown) {
-			more = fmt.Sprintf(" and %d more", len(changed)-len(shown))
+	if !files.Empty() && !opts.Force {
+		return "", &RetireRefusedError{
+			WorktreePath: path,
+			Files:        files,
+			Reason:       formatRetireRefusedReason(path, files, RetireAllow{}),
 		}
-		return "", fmt.Errorf("%s has changes not committed or not tracked, %s%s: commit or remove them first", path, strings.Join(shown, ", "), more)
 	}
 	notice := teardownWorktree(ctx, repo, path, branch, w.GetBase(), cfg, opts.Trusted)
-	if err := removeMade(path, made); err != nil {
-		_ = bootstrapPaths(repo, path, cfg)
+	allow := RetireAllow{
+		Modified:  opts.Force,
+		Untracked: opts.Force,
+		Ignored:   opts.Force,
+		Branch:    false, // User-requested branch deletion uses git branch -d/-D below.
+	}
+	if _, err := retireLocked(ctx, RetireTarget{Repo: repo, WorktreePath: path}, allow); err != nil {
 		return "", err
 	}
-	args := []string{"worktree", "remove"}
-	if opts.Force {
-		args = append(args, "--force")
-	}
-	out, err := run(ctx, repo, nil, append(args, "--", path)...)
-	if err != nil {
-		// Still there, with what its bootstrap made back as it was.
-		_ = bootstrapPaths(repo, path, cfg)
-		return out, err
-	}
+	out := ""
 	if branch != "" {
 		// Without Force, a branch with work not merged anywhere stays: -d
 		// refuses it.

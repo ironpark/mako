@@ -209,6 +209,10 @@ public  final class Envelope extends
     META_PROMPT_EVENT(226),
     MIGRATE_META_PROMPTS(227),
     META_PROMPT_MIGRATION_RESULT(228),
+    LIST_WORKTREE_LEFTOVERS(229),
+    WORKTREE_LEFTOVERS(230),
+    RESOLVE_WORKTREE_LEFTOVER(231),
+    RESOLVE_WORKTREE_LEFTOVER_RESULT(232),
     BODY_NOT_SET(0);
     private final int value;
     private BodyCase(int value) {
@@ -407,6 +411,10 @@ public  final class Envelope extends
         case 226: return META_PROMPT_EVENT;
         case 227: return MIGRATE_META_PROMPTS;
         case 228: return META_PROMPT_MIGRATION_RESULT;
+        case 229: return LIST_WORKTREE_LEFTOVERS;
+        case 230: return WORKTREE_LEFTOVERS;
+        case 231: return RESOLVE_WORKTREE_LEFTOVER;
+        case 232: return RESOLVE_WORKTREE_LEFTOVER_RESULT;
         case 0: return BODY_NOT_SET;
         default: return null;
       }
@@ -10445,6 +10453,226 @@ public  final class Envelope extends
     }
   }
 
+  public static final int LIST_WORKTREE_LEFTOVERS_FIELD_NUMBER = 229;
+  /**
+   * <pre>
+   * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+   * </pre>
+   *
+   * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+   */
+  @java.lang.Override
+  public boolean hasListWorktreeLeftovers() {
+    return bodyCase_ == 229;
+  }
+  /**
+   * <pre>
+   * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+   * </pre>
+   *
+   * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ListWorktreeLeftovers getListWorktreeLeftovers() {
+    if (bodyCase_ == 229) {
+       return (dev.ironpark.mako.v2.ListWorktreeLeftovers) body_;
+    }
+    return dev.ironpark.mako.v2.ListWorktreeLeftovers.getDefaultInstance();
+  }
+  /**
+   * <pre>
+   * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+   * </pre>
+   *
+   * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+   */
+  private void setListWorktreeLeftovers(dev.ironpark.mako.v2.ListWorktreeLeftovers value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 229;
+  }
+  /**
+   * <pre>
+   * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+   * </pre>
+   *
+   * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+   */
+  private void mergeListWorktreeLeftovers(dev.ironpark.mako.v2.ListWorktreeLeftovers value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 229 &&
+        body_ != dev.ironpark.mako.v2.ListWorktreeLeftovers.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ListWorktreeLeftovers.newBuilder((dev.ironpark.mako.v2.ListWorktreeLeftovers) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 229;
+  }
+  /**
+   * <pre>
+   * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+   * </pre>
+   *
+   * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+   */
+  private void clearListWorktreeLeftovers() {
+    if (bodyCase_ == 229) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int WORKTREE_LEFTOVERS_FIELD_NUMBER = 230;
+  /**
+   * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+   */
+  @java.lang.Override
+  public boolean hasWorktreeLeftovers() {
+    return bodyCase_ == 230;
+  }
+  /**
+   * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.WorktreeLeftovers getWorktreeLeftovers() {
+    if (bodyCase_ == 230) {
+       return (dev.ironpark.mako.v2.WorktreeLeftovers) body_;
+    }
+    return dev.ironpark.mako.v2.WorktreeLeftovers.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+   */
+  private void setWorktreeLeftovers(dev.ironpark.mako.v2.WorktreeLeftovers value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 230;
+  }
+  /**
+   * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+   */
+  private void mergeWorktreeLeftovers(dev.ironpark.mako.v2.WorktreeLeftovers value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 230 &&
+        body_ != dev.ironpark.mako.v2.WorktreeLeftovers.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.WorktreeLeftovers.newBuilder((dev.ironpark.mako.v2.WorktreeLeftovers) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 230;
+  }
+  /**
+   * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+   */
+  private void clearWorktreeLeftovers() {
+    if (bodyCase_ == 230) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int RESOLVE_WORKTREE_LEFTOVER_FIELD_NUMBER = 231;
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+   */
+  @java.lang.Override
+  public boolean hasResolveWorktreeLeftover() {
+    return bodyCase_ == 231;
+  }
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ResolveWorktreeLeftover getResolveWorktreeLeftover() {
+    if (bodyCase_ == 231) {
+       return (dev.ironpark.mako.v2.ResolveWorktreeLeftover) body_;
+    }
+    return dev.ironpark.mako.v2.ResolveWorktreeLeftover.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+   */
+  private void setResolveWorktreeLeftover(dev.ironpark.mako.v2.ResolveWorktreeLeftover value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 231;
+  }
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+   */
+  private void mergeResolveWorktreeLeftover(dev.ironpark.mako.v2.ResolveWorktreeLeftover value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 231 &&
+        body_ != dev.ironpark.mako.v2.ResolveWorktreeLeftover.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ResolveWorktreeLeftover.newBuilder((dev.ironpark.mako.v2.ResolveWorktreeLeftover) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 231;
+  }
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+   */
+  private void clearResolveWorktreeLeftover() {
+    if (bodyCase_ == 231) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
+  public static final int RESOLVE_WORKTREE_LEFTOVER_RESULT_FIELD_NUMBER = 232;
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+   */
+  @java.lang.Override
+  public boolean hasResolveWorktreeLeftoverResult() {
+    return bodyCase_ == 232;
+  }
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+   */
+  @java.lang.Override
+  public dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult getResolveWorktreeLeftoverResult() {
+    if (bodyCase_ == 232) {
+       return (dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult) body_;
+    }
+    return dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult.getDefaultInstance();
+  }
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+   */
+  private void setResolveWorktreeLeftoverResult(dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult value) {
+    java.util.Objects.requireNonNull(value);
+    body_ = value;
+    bodyCase_ = 232;
+  }
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+   */
+  private void mergeResolveWorktreeLeftoverResult(dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult value) {
+    java.util.Objects.requireNonNull(value);
+    if (bodyCase_ == 232 &&
+        body_ != dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult.getDefaultInstance()) {
+      body_ = dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult.newBuilder((dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult) body_)
+          .mergeFrom(value).buildPartial();
+    } else {
+      body_ = value;
+    }
+    bodyCase_ = 232;
+  }
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+   */
+  private void clearResolveWorktreeLeftoverResult() {
+    if (bodyCase_ == 232) {
+      bodyCase_ = 0;
+      body_ = null;
+    }
+  }
+
   public static dev.ironpark.mako.v2.Envelope parseFrom(
       java.nio.ByteBuffer data)
       throws com.google.protobuf.InvalidProtocolBufferException {
@@ -20364,6 +20592,222 @@ public  final class Envelope extends
       return this;
     }
 
+    /**
+     * <pre>
+     * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+     * </pre>
+     *
+     * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+     */
+    @java.lang.Override
+    public boolean hasListWorktreeLeftovers() {
+      return instance.hasListWorktreeLeftovers();
+    }
+    /**
+     * <pre>
+     * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+     * </pre>
+     *
+     * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ListWorktreeLeftovers getListWorktreeLeftovers() {
+      return instance.getListWorktreeLeftovers();
+    }
+    /**
+     * <pre>
+     * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+     * </pre>
+     *
+     * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+     */
+    public Builder setListWorktreeLeftovers(dev.ironpark.mako.v2.ListWorktreeLeftovers value) {
+      copyOnWrite();
+      instance.setListWorktreeLeftovers(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+     * </pre>
+     *
+     * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+     */
+    public Builder setListWorktreeLeftovers(
+        dev.ironpark.mako.v2.ListWorktreeLeftovers.Builder builderForValue) {
+      copyOnWrite();
+      instance.setListWorktreeLeftovers(builderForValue.build());
+      return this;
+    }
+    /**
+     * <pre>
+     * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+     * </pre>
+     *
+     * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+     */
+    public Builder mergeListWorktreeLeftovers(dev.ironpark.mako.v2.ListWorktreeLeftovers value) {
+      copyOnWrite();
+      instance.mergeListWorktreeLeftovers(value);
+      return this;
+    }
+    /**
+     * <pre>
+     * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+     * </pre>
+     *
+     * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+     */
+    public Builder clearListWorktreeLeftovers() {
+      copyOnWrite();
+      instance.clearListWorktreeLeftovers();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+     */
+    @java.lang.Override
+    public boolean hasWorktreeLeftovers() {
+      return instance.hasWorktreeLeftovers();
+    }
+    /**
+     * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.WorktreeLeftovers getWorktreeLeftovers() {
+      return instance.getWorktreeLeftovers();
+    }
+    /**
+     * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+     */
+    public Builder setWorktreeLeftovers(dev.ironpark.mako.v2.WorktreeLeftovers value) {
+      copyOnWrite();
+      instance.setWorktreeLeftovers(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+     */
+    public Builder setWorktreeLeftovers(
+        dev.ironpark.mako.v2.WorktreeLeftovers.Builder builderForValue) {
+      copyOnWrite();
+      instance.setWorktreeLeftovers(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+     */
+    public Builder mergeWorktreeLeftovers(dev.ironpark.mako.v2.WorktreeLeftovers value) {
+      copyOnWrite();
+      instance.mergeWorktreeLeftovers(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+     */
+    public Builder clearWorktreeLeftovers() {
+      copyOnWrite();
+      instance.clearWorktreeLeftovers();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+     */
+    @java.lang.Override
+    public boolean hasResolveWorktreeLeftover() {
+      return instance.hasResolveWorktreeLeftover();
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ResolveWorktreeLeftover getResolveWorktreeLeftover() {
+      return instance.getResolveWorktreeLeftover();
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+     */
+    public Builder setResolveWorktreeLeftover(dev.ironpark.mako.v2.ResolveWorktreeLeftover value) {
+      copyOnWrite();
+      instance.setResolveWorktreeLeftover(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+     */
+    public Builder setResolveWorktreeLeftover(
+        dev.ironpark.mako.v2.ResolveWorktreeLeftover.Builder builderForValue) {
+      copyOnWrite();
+      instance.setResolveWorktreeLeftover(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+     */
+    public Builder mergeResolveWorktreeLeftover(dev.ironpark.mako.v2.ResolveWorktreeLeftover value) {
+      copyOnWrite();
+      instance.mergeResolveWorktreeLeftover(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+     */
+    public Builder clearResolveWorktreeLeftover() {
+      copyOnWrite();
+      instance.clearResolveWorktreeLeftover();
+      return this;
+    }
+
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+     */
+    @java.lang.Override
+    public boolean hasResolveWorktreeLeftoverResult() {
+      return instance.hasResolveWorktreeLeftoverResult();
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+     */
+    @java.lang.Override
+    public dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult getResolveWorktreeLeftoverResult() {
+      return instance.getResolveWorktreeLeftoverResult();
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+     */
+    public Builder setResolveWorktreeLeftoverResult(dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult value) {
+      copyOnWrite();
+      instance.setResolveWorktreeLeftoverResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+     */
+    public Builder setResolveWorktreeLeftoverResult(
+        dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult.Builder builderForValue) {
+      copyOnWrite();
+      instance.setResolveWorktreeLeftoverResult(builderForValue.build());
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+     */
+    public Builder mergeResolveWorktreeLeftoverResult(dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult value) {
+      copyOnWrite();
+      instance.mergeResolveWorktreeLeftoverResult(value);
+      return this;
+    }
+    /**
+     * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+     */
+    public Builder clearResolveWorktreeLeftoverResult() {
+      copyOnWrite();
+      instance.clearResolveWorktreeLeftoverResult();
+      return this;
+    }
+
     // @@protoc_insertion_point(builder_scope:mako.v2.Envelope)
   }
   @java.lang.Override
@@ -20567,9 +21011,13 @@ public  final class Envelope extends
             dev.ironpark.mako.v2.MetaPromptEvent.class,
             dev.ironpark.mako.v2.MigrateMetaPrompts.class,
             dev.ironpark.mako.v2.MetaPromptMigrationResult.class,
+            dev.ironpark.mako.v2.ListWorktreeLeftovers.class,
+            dev.ironpark.mako.v2.WorktreeLeftovers.class,
+            dev.ironpark.mako.v2.ResolveWorktreeLeftover.class,
+            dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult.class,
           };
           java.lang.String info =
-              "\u0000\u00b9\u0001\u0000\u0001\u00e4\u00b9\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
+              "\u0000\u00bd\u0001\u0000\u0001\u00e8\u00bd\u0000\u0000\u0000\u0001\u0208\u0002\u000b" +
               "\n<\u0000\u000b<\u0000\f<\u0000\u0014<\u0000\u0015<\u0000\u0017<\u0000\u0018<\u0000" +
               "\u0019<\u0000\u001a<\u0000\u001b<\u0000\u001c<\u0000\u001e<\u0000\u001f<\u0000 <" +
               "\u0000!<\u0000\"<\u0000#<\u0000$<\u0000%<\u0000&<\u0000\'<\u0000(<\u0000)<\u0000" +
@@ -20594,7 +21042,7 @@ public  final class Envelope extends
               "\u00d1<\u0000\u00d2<\u0000\u00d3<\u0000\u00d4<\u0000\u00d5<\u0000\u00d6<\u0000\u00d7" +
               "<\u0000\u00d8<\u0000\u00d9<\u0000\u00da<\u0000\u00db<\u0000\u00dc<\u0000\u00dd<\u0000" +
               "\u00de<\u0000\u00df<\u0000\u00e0<\u0000\u00e1<\u0000\u00e2<\u0000\u00e3<\u0000\u00e4" +
-              "<\u0000";
+              "<\u0000\u00e5<\u0000\u00e6<\u0000\u00e7<\u0000\u00e8<\u0000";
           return newMessageInfo(DEFAULT_INSTANCE, info, objects);
       }
       case GET_DEFAULT_INSTANCE: {

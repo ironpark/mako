@@ -75,9 +75,6 @@ type savedSession struct {
 	// ForceFresh suppresses legacy transcript.Recover on the next start of a
 	// stopped session that was eagerly converted to handoff during promotion.
 	ForceFresh bool
-	// PendingPromotion records an in-flight mid-session worktree promotion so
-	// a daemon crash mid-promotion can be swept cleanly on the next startup.
-	PendingPromotion *pendingPromotion
 	// TurnCheckpoint persists the latest turn checkpoint capture outcome
 	// (including failures/no-worktree) so daemon restarts never fall back to an
 	// older turn's checkpoint ref.
@@ -110,14 +107,15 @@ func (e savedSession) dialsEndpoint() bool {
 	return e.ACP != nil && e.RunID == "" && e.ACP.Transport != "stdio"
 }
 
-// pendingPromotion tracks an in-progress mid-session worktree promotion across
-// daemon restarts.
-type pendingPromotion struct {
+// legacyPendingPromotion decodes the deprecated sessions.json pending_promotion
+// field during load so it can be lifted non-destructively into promotions.json.
+// New writes never emit pending_promotion into sessions.json.
+type legacyPendingPromotion struct {
 	Repo           string `json:"repo"`
 	WorktreePath   string `json:"worktree_path"`
 	Branch         string `json:"branch"`
 	SnapshotPrefix string `json:"snapshot_prefix,omitempty"`
-	Phase          string `json:"phase"` // "preparing", "persisted"
+	Phase          string `json:"phase"`
 }
 
 type savedTurnCheckpoint struct {
@@ -137,26 +135,26 @@ type savedJSON struct {
 	Intent     string `json:"intent,omitempty"`
 	AgentPID   int    `json:"agent_pid,omitempty"`
 
-	Info             json.RawMessage      `json:"info"`
-	Request          json.RawMessage      `json:"request"`
-	TranscriptPath   string               `json:"transcript_path,omitempty"`
-	ACPSessionID     string               `json:"acp_session_id,omitempty"`
-	ACP              *corewire.ACPMeta    `json:"acp,omitempty"`
-	ACPInit          json.RawMessage      `json:"acp_init,omitempty"`
-	ParentID         string               `json:"parent_session,omitempty"`
-	ParentNodeID     string               `json:"parent_node,omitempty"`
-	PluginID         string               `json:"plugin_id,omitempty"`
-	PluginInstallID  uint64               `json:"plugin_install_id,omitempty"`
-	PinnedRepo       *string              `json:"pinned_repo,omitempty"`
-	PinnedRemote     *string              `json:"pinned_remote,omitempty"`
-	Sandbox          string               `json:"sandbox,omitempty"`
-	Segments         []transcriptSegment  `json:"segments,omitempty"`
-	PendingHandoff   string               `json:"pending_handoff,omitempty"`
-	ForceFresh       bool                 `json:"force_fresh,omitempty"`
-	PendingPromotion *pendingPromotion    `json:"pending_promotion,omitempty"`
-	TurnCheckpoint   *savedTurnCheckpoint `json:"turn_checkpoint,omitempty"`
-	ResumeHint       *resume.Hint         `json:"resume_hint,omitempty"`
-	WasRunning       bool                 `json:"was_running,omitempty"`
+	Info             json.RawMessage         `json:"info"`
+	Request          json.RawMessage         `json:"request"`
+	TranscriptPath   string                  `json:"transcript_path,omitempty"`
+	ACPSessionID     string                  `json:"acp_session_id,omitempty"`
+	ACP              *corewire.ACPMeta       `json:"acp,omitempty"`
+	ACPInit          json.RawMessage         `json:"acp_init,omitempty"`
+	ParentID         string                  `json:"parent_session,omitempty"`
+	ParentNodeID     string                  `json:"parent_node,omitempty"`
+	PluginID         string                  `json:"plugin_id,omitempty"`
+	PluginInstallID  uint64                  `json:"plugin_install_id,omitempty"`
+	PinnedRepo       *string                 `json:"pinned_repo,omitempty"`
+	PinnedRemote     *string                 `json:"pinned_remote,omitempty"`
+	Sandbox          string                  `json:"sandbox,omitempty"`
+	Segments         []transcriptSegment     `json:"segments,omitempty"`
+	PendingHandoff   string                  `json:"pending_handoff,omitempty"`
+	ForceFresh       bool                    `json:"force_fresh,omitempty"`
+	PendingPromotion *legacyPendingPromotion `json:"pending_promotion,omitempty"`
+	TurnCheckpoint   *savedTurnCheckpoint    `json:"turn_checkpoint,omitempty"`
+	ResumeHint       *resume.Hint            `json:"resume_hint,omitempty"`
+	WasRunning       bool                    `json:"was_running,omitempty"`
 
 	OMPTranscriptExpected bool  `json:"omp_transcript_expected,omitempty"`
 	ExternalRemote        bool  `json:"external_remote,omitempty"`
@@ -184,7 +182,7 @@ func (e savedSession) MarshalJSON() ([]byte, error) {
 		ParentID:              e.ParentID, ParentNodeID: e.ParentNodeID, PluginID: e.PluginID, PluginInstallID: e.PluginInstallID,
 		PinnedRepo: e.PinnedRepo, PinnedRemote: e.PinnedRemote,
 		Sandbox: e.Sandbox, Segments: e.Segments,
-		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh, PendingPromotion: e.PendingPromotion,
+		PendingHandoff: e.PendingHandoff, ForceFresh: e.ForceFresh,
 		TurnCheckpoint: e.TurnCheckpoint,
 		ResumeHint:     e.ResumeHint, WasRunning: e.WasRunning, ExternalRemote: e.ExternalRemote,
 		ExemptADBPorts: normalizeExemptADBPorts(e.ExemptADBPorts),
@@ -209,7 +207,6 @@ func (e *savedSession) UnmarshalJSON(data []byte) error {
 	e.Segments = raw.Segments
 	e.PendingHandoff = raw.PendingHandoff
 	e.ForceFresh = raw.ForceFresh
-	e.PendingPromotion = raw.PendingPromotion
 	e.TurnCheckpoint = raw.TurnCheckpoint
 	e.ResumeHint = raw.ResumeHint
 	e.WasRunning = raw.WasRunning
@@ -398,21 +395,41 @@ type sessionFile struct {
 }
 
 // loadSessions restores metadata only. No agent process is started here.
+// It also loads promotions.json and non-destructively lifts any legacy
+// pending_promotion records from sessions.json into promotions.json.
 func (d *Daemon) loadSessions(dir string) error {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
+	nodeID := d.config().NodeID
+	if d.promotions == nil {
+		d.promotions = newPromotionLedger()
+	}
+	if err := d.promotions.Load(filepath.Join(dir, "promotions.json"), nodeID); err != nil {
+		return err
+	}
+
 	path := filepath.Join(dir, "sessions.json")
 	data, err := os.ReadFile(path)
 	if err != nil && !os.IsNotExist(err) {
 		return err
 	}
-	nodeID := d.config().NodeID
+
+	var legacyFile struct {
+		Sessions map[string]struct {
+			PendingPromotion *legacyPendingPromotion `json:"pending_promotion,omitempty"`
+		} `json:"sessions"`
+	}
+	if err == nil && len(data) > 0 {
+		_ = json.Unmarshal(data, &legacyFile)
+	}
+
+	d.sessionMu.Lock()
 	saved := sessionFile{NodeID: nodeID}
 	if err == nil {
 		if err := json.Unmarshal(data, &saved); err != nil {
+			d.sessionMu.Unlock()
 			return fmt.Errorf("read saved sessions: %w", err)
 		}
 		if saved.NodeID != nodeID {
+			d.sessionMu.Unlock()
 			return fmt.Errorf("saved sessions belong to node %q", saved.NodeID)
 		}
 	}
@@ -457,6 +474,88 @@ func (d *Daemon) loadSessions(dir string) error {
 		saved.Sessions[id] = entry
 	}
 	d.saved, d.sessionPath = saved.Sessions, path
+
+	type legacyLift struct {
+		sessionID     string
+		sourceProject string
+		sessionWTPath string
+		pp            legacyPendingPromotion
+	}
+	var toLift []legacyLift
+	for id, raw := range legacyFile.Sessions {
+		if raw.PendingPromotion == nil {
+			continue
+		}
+		entry := saved.Sessions[id]
+		toLift = append(toLift, legacyLift{
+			sessionID:     id,
+			sourceProject: entry.Info.GetProject(),
+			sessionWTPath: entry.Info.GetWorktree().GetPath(),
+			pp:            *raw.PendingPromotion,
+		})
+	}
+	d.sessionMu.Unlock()
+
+	if len(toLift) > 0 {
+		liftedAny := false
+		for _, item := range toLift {
+			tok := ""
+			if item.pp.WorktreePath != "" {
+				if existingTok, rerr := gitops.ReadPromotionToken(context.Background(), item.pp.WorktreePath); rerr == nil && existingTok != "" {
+					tok = existingTok
+				}
+			}
+			if tok == "" {
+				var gerr error
+				tok, gerr = gitops.NewPromotionToken()
+				if gerr != nil {
+					return gerr
+				}
+			}
+			phase := PromoOrphaned
+			reason := "migrated legacy interrupted promotion"
+			if item.sessionWTPath != "" && item.pp.WorktreePath != "" &&
+				canonicalWorktreePath(item.sessionWTPath) == canonicalWorktreePath(item.pp.WorktreePath) {
+				phase = PromoMoved
+				reason = ""
+			}
+			now := time.Now().UTC()
+			if cerr := d.promotions.Commit(func(entries map[string]PromotionEntry) error {
+				for _, existing := range entries {
+					if existing.Token == tok ||
+						(existing.SessionID == item.sessionID &&
+							canonicalWorktreePath(existing.WorktreePath) == canonicalWorktreePath(item.pp.WorktreePath)) {
+						return nil
+					}
+				}
+				entries[tok] = PromotionEntry{
+					Token:          tok,
+					SessionID:      item.sessionID,
+					Repo:           item.pp.Repo,
+					SourceProject:  item.sourceProject,
+					WorktreePath:   item.pp.WorktreePath,
+					DestProject:    item.pp.WorktreePath,
+					Branch:         item.pp.Branch,
+					SnapshotPrefix: item.pp.SnapshotPrefix,
+					Phase:          phase,
+					OrphanReason:   reason,
+					CreatedAt:      now,
+					UpdatedAt:      now,
+				}
+				return nil
+			}); cerr != nil {
+				return fmt.Errorf("migrate legacy pending promotion for %s: %w", item.sessionID, cerr)
+			}
+			liftedAny = true
+		}
+		if liftedAny {
+			// Rewrite sessions.json without the deprecated pending_promotion field
+			// ONLY after promotions.json has durably persisted every lifted entry.
+			d.sessionMu.Lock()
+			_ = d.saveSessionsLocked()
+			d.sessionMu.Unlock()
+		}
+	}
 	return nil
 }
 
@@ -1074,6 +1173,28 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		})
 		cancel()
 		if err != nil {
+			var preserved *gitops.WorktreePreservedError
+			if errors.As(err, &preserved) && preserved.Made.Path != "" && d.promotions != nil {
+				tok := preserved.Made.Token
+				if tok == "" {
+					tok, _ = gitops.NewPromotionToken()
+				}
+				if tok != "" {
+					_ = d.promotions.Put(PromotionEntry{
+						Token:          tok,
+						SessionID:      id,
+						Repo:           preserved.Made.Repo,
+						SourceProject:  project,
+						WorktreePath:   preserved.Made.Path,
+						DestProject:    preserved.Made.Path,
+						Branch:         preserved.Made.Branch,
+						BaseOID:        preserved.Made.BaseOID,
+						BootstrapFiles: preserved.Made.BootstrapFiles,
+						Phase:          PromoOrphaned,
+						OrphanReason:   fmt.Sprintf("worktree bootstrap failed; preserved (%v)", err),
+					})
+				}
+			}
 			return nil, err
 		}
 		w.Repo, w.Path, w.Branch, w.SkippedHooks = made.Repo, made.Path, made.Branch, made.SkippedHooks
@@ -1085,20 +1206,46 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		launch.Dir = req.Project
 		pendingSetup = made.PendingSetup
 		createdWorktree = proto.CloneOf(w)
+		createdMade := made
 		defer func() {
 			if !startedOK && createdWorktree != nil {
-				// Cancel any queued/running async hooks first, then roll back
-				// the worktree; never run unsandboxed teardown_cmd for a
-				// sandboxed session.
+				// Same-call fresh-start worktree creation failure: drain hooks
+				// first, then try Move-Then-Verify Retire with RetireAllow{}
+				// (all false). Any leftover file (including .env from setup_cmd)
+				// refuses deletion and safely records an orphaned ledger entry.
 				rmCtx, rmCancel := context.WithTimeout(context.Background(), gitops.RemoveWorktreeTimeout)
 				defer rmCancel()
 				_ = d.worktreeHooks.cancelAndWait(rmCtx, createdWorktree.GetPath())
-				var trusted gitops.HookTrust
-				if launch.Sandbox == "" && d.repoTrust != nil {
-					trusted = d.repoTrust.Trusted
-				}
-				if _, rmErr := gitops.RemoveWorktree(rmCtx, createdWorktree, gitops.RemoveWorktreeOptions{Trusted: trusted}); rmErr != nil {
-					d.log.Warn("failed to roll back worktree after session start error", "path", createdWorktree.GetPath(), "err", rmErr)
+				_, rmErr := gitops.Retire(rmCtx, gitops.RetireTarget{
+					Repo:           createdMade.Repo,
+					WorktreePath:   createdMade.Path,
+					Branch:         createdMade.Branch,
+					BaseOID:        createdMade.BaseOID,
+					Token:          createdMade.Token,
+					BootstrapFiles: createdMade.BootstrapFiles,
+				}, gitops.RetireAllow{})
+				if rmErr != nil {
+					d.log.Warn("retaining freshly created worktree as orphaned after session start error",
+						"path", createdWorktree.GetPath(), "err", rmErr)
+					tok := createdMade.Token
+					if tok == "" {
+						tok, _ = gitops.NewPromotionToken()
+					}
+					if tok != "" && d.promotions != nil {
+						_ = d.promotions.Put(PromotionEntry{
+							Token:          tok,
+							SessionID:      id,
+							Repo:           createdMade.Repo,
+							SourceProject:  project,
+							WorktreePath:   createdMade.Path,
+							DestProject:    createdWorktree.GetPath(),
+							Branch:         createdMade.Branch,
+							BaseOID:        createdMade.BaseOID,
+							BootstrapFiles: createdMade.BootstrapFiles,
+							Phase:          PromoOrphaned,
+							OrphanReason:   fmt.Sprintf("session start failed; worktree preserved (%v)", rmErr),
+						})
+					}
 				} else {
 					d.worktreeHooks.forgetStatus(createdWorktree.GetPath())
 				}

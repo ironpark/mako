@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -301,7 +302,6 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	markStoppedAfterFailure := func() {
 		d.sessionMu.Lock()
 		if cur, ok := d.saved[sessionID]; ok {
-			cur.PendingPromotion = nil
 			if cur.Info != nil {
 				cur.Info = proto.CloneOf(cur.Info)
 				cur.Info.State = protocol.StateStopped
@@ -318,42 +318,66 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		d.pokeStatus()
 	}
 
-	// Step 3-8: Create snapshot refs (I and W), worktree, transfer files,
-	// bootstrapPaths, relSubdir, and sync setup_cmd (or PendingSetup if async).
-	// Journal intended PendingPromotion BEFORE git creates any resources.
+	// Step 3-8: Create token-isolated snapshot refs (I and W), branch with
+	// creation reflog token, worktree with admin token, transfer files,
+	// bootstrapPaths (with recorded hashes), relSubdir, and sync/async setup.
+	// Durably record PromoIntended in promotions.json BEFORE Git creates any
+	// resources (Invariants I4, I5, I6).
+	promoToken, err := gitops.NewPromotionToken()
+	if err != nil {
+		if hasLive {
+			markStoppedAfterFailure()
+		}
+		return nil, fmt.Errorf("promote to worktree: %w", err)
+	}
+	if d.promotions == nil {
+		d.promotions = newPromotionLedger()
+	}
+
 	wtCtx, wtCancel := context.WithTimeout(ctx, gitops.WorktreeTimeout)
 	var trusted gitops.HookTrust
 	if d.repoTrust != nil {
 		trusted = d.repoTrust.Trusted
 	}
 	var releasePromo func()
+	intendedWritten := false
 	prep, err := gitops.PreparePromotion(wtCtx, gitops.PromoteOptions{
 		SessionID:  sessionID,
+		Token:      promoToken,
 		Project:    oldProject,
 		Branch:     strings.TrimSpace(req.GetBranch()),
 		Base:       strings.TrimSpace(req.GetBase()),
 		Trusted:    trusted,
 		SetupAsync: req.SetupAsync,
-		OnBeforeCreate: func(repo, wtPath, branch, snapPrefix string) error {
-			releasePromo = d.worktreeHooks.reservePromotion(wtPath)
-			d.sessionMu.Lock()
-			defer d.sessionMu.Unlock()
-			cur, ok := d.saved[sessionID]
-			if !ok {
-				if !hasSaved {
-					return nil
+		OnBeforeCreate: func(mark gitops.PromotionMark) error {
+			if hasSaved {
+				d.sessionMu.Lock()
+				_, ok := d.saved[sessionID]
+				d.sessionMu.Unlock()
+				if !ok {
+					return fmt.Errorf("session %q was removed during promotion", sessionID)
 				}
-				return fmt.Errorf("session %q was removed during promotion", sessionID)
 			}
-			cur.PendingPromotion = &pendingPromotion{
-				Repo:           repo,
-				WorktreePath:   wtPath,
-				Branch:         branch,
-				SnapshotPrefix: snapPrefix,
-				Phase:          "preparing",
+			now := time.Now().UTC()
+			if putErr := d.promotions.Put(PromotionEntry{
+				Token:          mark.Token,
+				SessionID:      sessionID,
+				Repo:           mark.Repo,
+				SourceProject:  oldProject,
+				WorktreePath:   mark.WorktreePath,
+				DestProject:    mark.DestProject,
+				Branch:         mark.Branch,
+				BaseOID:        mark.BaseOID,
+				SnapshotPrefix: mark.SnapshotPrefix,
+				Phase:          PromoIntended,
+				CreatedAt:      now,
+				UpdatedAt:      now,
+			}); putErr != nil {
+				return putErr
 			}
-			d.saved[sessionID] = cur
-			return d.saveSessionsLocked()
+			intendedWritten = true
+			releasePromo = d.worktreeHooks.reservePromotion(mark.WorktreePath)
+			return nil
 		},
 	})
 	wtCancel()
@@ -361,14 +385,49 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		defer releasePromo()
 	}
 	if err != nil {
+		var prepErr *gitops.PreparePromotionError
+		if errors.As(err, &prepErr) && (prepErr.WorktreeCreated || prepErr.BranchCreated) {
+			// Invariant I5: NEVER delete worktree or branch on failure; retain
+			// as PromoOrphaned so the user can inspect, adopt, keep, or retire.
+			_ = d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+				e.Phase = PromoOrphaned
+				e.OrphanReason = err.Error()
+				if len(prepErr.BootstrapFiles) > 0 {
+					e.BootstrapFiles = prepErr.BootstrapFiles
+				}
+				return nil
+			})
+			if entry, ok := d.promotions.Get(promoToken); ok {
+				d.notifyOrphanedPromotion(sessionID, entry)
+			}
+		} else if intendedWritten {
+			_ = d.promotions.Delete(promoToken)
+		}
 		if hasLive {
 			markStoppedAfterFailure()
-		} else {
-			d.clearPendingPromotion(sessionID)
 		}
 		return nil, fmt.Errorf("promote to worktree: %w", err)
 	}
 	warnings = append(warnings, prep.Warnings...)
+
+	// Transition ledger entry to PromoMade with exact bootstrap file hashes.
+	if err := d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+		e.Phase = PromoMade
+		e.DestProject = prep.NewProject
+		e.BootstrapFiles = prep.BootstrapFiles
+		return nil
+	}); err != nil {
+		_ = gitops.CleanupPromotionRef(ctx, prep.Made.Repo, prep.SnapshotPrefix)
+		_ = d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+			e.Phase = PromoOrphaned
+			e.OrphanReason = fmt.Sprintf("persist promotion ledger: %v", err)
+			return nil
+		})
+		if hasLive {
+			markStoppedAfterFailure()
+		}
+		return nil, fmt.Errorf("promote to worktree: persist promotion ledger: %w", err)
+	}
 
 	wtProto := &protocol.Worktree{
 		Repo:         prep.Made.Repo,
@@ -469,12 +528,18 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	prevSaved, hadPrev := d.saved[sessionID]
 	if hadPrev && prevSaved.Info != nil && prevSaved.Info.GetProject() != oldProject {
 		d.sessionMu.Unlock()
-		_ = gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotPrefix)
+		_ = gitops.CleanupPromotionRef(ctx, prep.Made.Repo, prep.SnapshotPrefix)
+		_ = d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+			e.Phase = PromoOrphaned
+			e.OrphanReason = "session changed concurrently during promotion"
+			return nil
+		})
+		if entry, ok := d.promotions.Get(promoToken); ok {
+			d.notifyOrphanedPromotion(sessionID, entry)
+		}
 		return nil, errors.New("promote to worktree: session changed concurrently during promotion")
 	}
-	// Restore prevSaved without PendingPromotion for clean rollback on error.
 	rollbackBase := prevSaved
-	rollbackBase.PendingPromotion = nil
 	parentID := prevSaved.ParentID
 	parentNodeID := prevSaved.ParentNodeID
 	promotedSaved := prevSaved
@@ -500,13 +565,6 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	promotedSaved.Request = proto.CloneOf(nextReq)
 	promotedSaved.Segments = nextSegments
 	promotedSaved.ExemptADBPorts = nil
-	promotedSaved.PendingPromotion = &pendingPromotion{
-		Repo:           prep.Made.Repo,
-		WorktreePath:   prep.Made.Path,
-		Branch:         prep.Made.Branch,
-		SnapshotPrefix: prep.SnapshotPrefix,
-		Phase:          "persisted",
-	}
 	switch continuity {
 	case protocol.PromoteModeNative:
 		promotedSaved.Info.ConversationId = fromConvID
@@ -534,11 +592,25 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		d.restoreSavedSessionLocked(sessionID, rollbackBase, hadPrev)
 		d.sessionMu.Unlock()
 		d.invalidatePriorSegments(sessionID)
-		_ = gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotPrefix)
+		// Invariant I5: NEVER delete worktree or branch on save failure;
+		// clean up only internal snapshot refs and retain as PromoOrphaned.
+		_ = gitops.CleanupPromotionRef(ctx, prep.Made.Repo, prep.SnapshotPrefix)
+		_ = d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+			e.Phase = PromoOrphaned
+			e.OrphanReason = fmt.Sprintf("save session failed: %v", err)
+			return nil
+		})
+		if entry, ok := d.promotions.Get(promoToken); ok {
+			d.notifyOrphanedPromotion(sessionID, entry)
+		}
 		d.pokeStatus()
 		return nil, fmt.Errorf("promote to worktree: save session: %w", err)
 	}
 	d.sessionMu.Unlock()
+	_ = d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+		e.Phase = PromoMoved
+		return nil
+	})
 	d.invalidatePriorSegments(sessionID)
 	d.heads.invalidate(oldProject, prep.Made.Repo, prep.NewProject, prep.Made.Path)
 
@@ -556,15 +628,30 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 			_ = d.worktreeHooks.cancelAndWait(rmCtx, prep.Made.Path)
 			rmCancel()
 			if rbErr := d.rollbackSavedSession(sessionID, rollbackBase, hadPrev); rbErr != nil {
-				// Disk metadata may still reference the new worktree; do NOT
-				// delete it so the user's session remains recoverable.
+				// Disk metadata may still reference the new worktree; keep it
+				// and record PromoOrphaned so the user can inspect/resolve it.
 				d.log.Error("promote to worktree: rollback failed to restore sessions.json; keeping destination worktree",
 					"session", sessionID, "worktree", prep.Made.Path, "err", rbErr)
+				_ = gitops.CleanupPromotionRef(ctx, prep.Made.Repo, prep.SnapshotPrefix)
+				_ = d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+					e.Phase = PromoOrphaned
+					e.OrphanReason = fmt.Sprintf("restart %s failed (%v); rollback save failed (%v)", fromAgent, startErr, rbErr)
+					return nil
+				})
 				d.pokeStatus()
 				return nil, fmt.Errorf("promote to worktree: restart %s (%v); rollback save failed: %w", fromAgent, startErr, rbErr)
 			}
-			_ = gitops.RollbackPromotionWorktree(ctx, prep.Made.Repo, prep.Made.Path, prep.Made.Branch, prep.SnapshotPrefix)
-			d.worktreeHooks.forgetStatus(prep.Made.Path)
+			// Invariant I5: NEVER delete worktree or branch when restart fails;
+			// clean up only internal snapshot refs and retain as PromoOrphaned.
+			_ = gitops.CleanupPromotionRef(ctx, prep.Made.Repo, prep.SnapshotPrefix)
+			_ = d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+				e.Phase = PromoOrphaned
+				e.OrphanReason = fmt.Sprintf("restart %s failed: %v", fromAgent, startErr)
+				return nil
+			})
+			if entry, ok := d.promotions.Get(promoToken); ok {
+				d.notifyOrphanedPromotion(sessionID, entry)
+			}
 			d.heads.invalidate(oldProject, prep.Made.Repo, prep.NewProject, prep.Made.Path)
 			d.pokeStatus()
 			return nil, fmt.Errorf("promote to worktree: restart %s: %w", fromAgent, startErr)
@@ -609,6 +696,11 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 					warnings = append(warnings, fmt.Sprintf("Worktree created, but main checkout could not be cleaned: %v", cleanErr))
 				} else if warn != "" {
 					warnings = append(warnings, warn)
+				} else {
+					_ = d.promotions.Update(promoToken, func(e *PromotionEntry) error {
+						e.MainCleaned = true
+						return nil
+					})
 				}
 			}
 		}
@@ -617,8 +709,8 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 		_ = gitops.CleanupPromotionRef(ctx, prep.Made.Repo, prep.SnapshotPrefix)
 	}
 
-	// Clear PendingPromotion now that promotion completed durably.
-	d.clearPendingPromotion(sessionID)
+	// Remove completed entry from promotions.json now that promotion finished.
+	_ = d.promotions.Delete(promoToken)
 	d.heads.invalidate(oldProject, prep.Made.Repo, prep.NewProject, prep.Made.Path)
 	d.pokeStatus()
 
@@ -642,85 +734,176 @@ func (d *Daemon) promoteSessionToWorktree(ctx context.Context, req *protocol.Pro
 	}, nil
 }
 
-func (d *Daemon) clearPendingPromotion(sessionID string) {
-	d.sessionMu.Lock()
-	if cur, ok := d.saved[sessionID]; ok && cur.PendingPromotion != nil {
-		cur.PendingPromotion = nil
-		d.saved[sessionID] = cur
-		d.journalSessionsLocked()
+// notifyOrphanedPromotion posts a non-intrusive notice to the session (when
+// currently live) surfacing the retained orphaned worktree so users never miss
+// leftovers.
+func (d *Daemon) notifyOrphanedPromotion(sessionID string, entry PromotionEntry) {
+	if sessionID == "" {
+		return
 	}
+	d.sessionMu.Lock()
+	live, ok := d.sessions.get(sessionID)
 	d.sessionMu.Unlock()
+	if !ok || live == nil {
+		return
+	}
+	reason := strings.TrimSpace(entry.OrphanReason)
+	if reason == "" {
+		reason = "promotion did not finish"
+	}
+	live.PostNotice("Worktree promotion left behind",
+		fmt.Sprintf("Preserved worktree %s on branch %s (%s). Resolve via Source Control or `mako worktree leftovers`.",
+			entry.WorktreePath, entry.Branch, reason))
 }
 
-// sweepPendingPromotions reconciles any leftover PendingPromotion journal
-// recorded before a daemon crash, without replaying destructive main cleanup,
-// and only clears each marker once cleanup/rollback succeeds durably.
-func (d *Daemon) sweepPendingPromotions(ctx context.Context) {
-	type sweepItem struct {
-		id         string
-		pp         pendingPromotion
-		wasApplied bool
-	}
-	var items []sweepItem
-	d.sessionMu.Lock()
-	var occupied []string
-	// A quarantined session can still be writing into its checkout.
-	for _, e := range d.saved {
-		if e.Intent != "" {
-			occupied = append(occupied, e.Info.GetProject(), e.Info.GetWorktree().GetPath())
-		}
-	}
-	for id, entry := range d.saved {
-		if entry.PendingPromotion == nil {
-			continue
-		}
-		target := canonicalWorktreePath(entry.PendingPromotion.WorktreePath)
-		if slices.ContainsFunc(occupied, func(p string) bool { return pathMatchesWorktree(p, target) }) {
-			continue
-		}
-		applied := entry.Info.GetWorktree().GetPath() != "" &&
-			canonicalWorktreePath(entry.Info.GetWorktree().GetPath()) == canonicalWorktreePath(entry.PendingPromotion.WorktreePath)
-		items = append(items, sweepItem{
-			id:         id,
-			pp:         *entry.PendingPromotion,
-			wasApplied: applied,
-		})
-	}
-	d.sessionMu.Unlock()
-	if len(items) == 0 {
+// reconcilePromotions reconciles all entries in promotions.json on daemon boot
+// using a strictly 100% non-destructive protocol (Invariant I5):
+//   - NEVER calls `git worktree remove`.
+//   - NEVER deletes or modifies `refs/heads/*`.
+//   - NEVER replays destructive main cleanup.
+//   - Cleans up only internal `refs/mako/promote/<token>/*` snapshot refs and
+//     transitions any unapplied worktrees to PromoOrphaned so they are surfaced
+//     to the user via RPC, CLI, session notices, and GUI banner.
+func (d *Daemon) reconcilePromotions(ctx context.Context) {
+	if d.promotions == nil {
 		return
 	}
-	succeeded := map[string]bool{}
-	for _, it := range items {
-		var err error
-		if !it.wasApplied {
-			err = gitops.RollbackPromotionWorktree(ctx, it.pp.Repo, it.pp.WorktreePath, it.pp.Branch, it.pp.SnapshotPrefix)
-		} else {
-			err = gitops.CleanupPromotionRef(ctx, it.pp.Repo, it.pp.SnapshotPrefix)
-		}
-		if err != nil {
-			d.log.Warn("sweep pending promotion failed; retaining journal marker",
-				"session", it.id, "worktree", it.pp.WorktreePath, "phase", it.pp.Phase, "err", err)
-			continue
-		}
-		succeeded[it.id] = true
-	}
-	if len(succeeded) == 0 {
+	entries := d.promotions.List()
+	if len(entries) == 0 {
 		return
 	}
-	d.sessionMu.Lock()
-	dirty := false
-	for id := range succeeded {
-		if entry, ok := d.saved[id]; ok && entry.PendingPromotion != nil {
-			entry.PendingPromotion = nil
-			d.saved[id] = entry
-			dirty = true
+	for _, entry := range entries {
+		d.sessionMu.Lock()
+		saved, hasSaved := d.saved[entry.SessionID]
+		d.sessionMu.Unlock()
+
+		movedInSession := hasSaved &&
+			saved.Info.GetWorktree().GetPath() != "" &&
+			entry.WorktreePath != "" &&
+			canonicalWorktreePath(saved.Info.GetWorktree().GetPath()) == canonicalWorktreePath(entry.WorktreePath)
+
+		switch entry.Phase {
+		case PromoMoved:
+			if !movedInSession {
+				// Daemon crashed after rolling sessions.json back to main but
+				// before updating promotions.json to PromoOrphaned: preserve
+				// the worktree as PromoOrphaned instead of dropping the entry.
+				_ = gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix)
+				_ = d.promotions.Update(entry.Token, func(e *PromotionEntry) error {
+					e.Phase = PromoOrphaned
+					if e.OrphanReason == "" {
+						e.OrphanReason = "daemon restarted after promotion rollback"
+					}
+					return nil
+				})
+				if updated, ok := d.promotions.Get(entry.Token); ok {
+					d.notifyOrphanedPromotion(entry.SessionID, updated)
+				}
+				continue
+			}
+			if err := gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix); err != nil {
+				d.log.Warn("reconcile promotions: ref cleanup failed; retaining ledger entry",
+					"token", entry.Token, "session", entry.SessionID, "err", err)
+				continue
+			}
+			_ = d.promotions.Delete(entry.Token)
+
+		case PromoMade:
+			if movedInSession {
+				// Session already moved durably: roll forward and prune only
+				// internal snapshot refs (never replay main cleanup).
+				_ = d.promotions.Update(entry.Token, func(e *PromotionEntry) error {
+					e.Phase = PromoMoved
+					return nil
+				})
+				if err := gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix); err != nil {
+					d.log.Warn("reconcile promotions: ref cleanup failed; retaining ledger entry",
+						"token", entry.Token, "session", entry.SessionID, "err", err)
+					continue
+				}
+				_ = d.promotions.Delete(entry.Token)
+				continue
+			}
+			// Session did NOT move before crash: never auto-move or delete.
+			_ = gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix)
+			_ = d.promotions.Update(entry.Token, func(e *PromotionEntry) error {
+				e.Phase = PromoOrphaned
+				if e.OrphanReason == "" {
+					e.OrphanReason = "daemon restarted before session moved to worktree"
+				}
+				return nil
+			})
+			if updated, ok := d.promotions.Get(entry.Token); ok {
+				d.notifyOrphanedPromotion(entry.SessionID, updated)
+			}
+
+		case PromoIntended:
+			if movedInSession {
+				if err := gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix); err != nil {
+					d.log.Warn("reconcile promotions: ref cleanup failed; retaining ledger entry",
+						"token", entry.Token, "session", entry.SessionID, "err", err)
+					continue
+				}
+				_ = d.promotions.Delete(entry.Token)
+				continue
+			}
+			// Inspect read-only whether any worktree or branch was created.
+			// Read/permission errors retain the entry as PromoOrphaned (B4).
+			wtExists := false
+			wtCheckErr := false
+			if entry.WorktreePath != "" {
+				if matched, err := gitops.WorktreeMatchesToken(ctx, entry.WorktreePath, entry.Token); err == nil {
+					wtExists = matched
+				} else if !errors.Is(err, os.ErrNotExist) {
+					if _, serr := os.Stat(entry.WorktreePath); serr == nil || !errors.Is(serr, os.ErrNotExist) {
+						wtCheckErr = true
+					}
+				}
+				if !wtExists && !wtCheckErr {
+					if _, serr := os.Stat(entry.WorktreePath); serr == nil {
+						wtExists = true
+					}
+				}
+			}
+			branchExists := false
+			if entry.Repo != "" && entry.Branch != "" {
+				if exists, err := gitops.BranchExists(ctx, entry.Repo, entry.Branch); err != nil {
+					wtCheckErr = true
+				} else {
+					branchExists = exists
+				}
+			}
+			if wtExists || branchExists || wtCheckErr {
+				_ = gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix)
+				_ = d.promotions.Update(entry.Token, func(e *PromotionEntry) error {
+					e.Phase = PromoOrphaned
+					if e.OrphanReason == "" {
+						e.OrphanReason = "daemon restarted during promotion preparation"
+					}
+					return nil
+				})
+				if updated, ok := d.promotions.Get(entry.Token); ok {
+					d.notifyOrphanedPromotion(entry.SessionID, updated)
+				}
+				continue
+			}
+			// Neither worktree nor branch exists: clean up internal snapshot
+			// refs only, then delete the ledger entry.
+			if err := gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix); err != nil {
+				d.log.Warn("reconcile promotions: ref cleanup failed; retaining ledger entry",
+					"token", entry.Token, "session", entry.SessionID, "err", err)
+				continue
+			}
+			_ = d.promotions.Delete(entry.Token)
+
+		case PromoOrphaned:
+			// Always retain orphaned entries until the user explicitly resolves
+			// them; clean up any stale internal snapshot refs best-effort and
+			// notify if the session is currently live.
+			_ = gitops.CleanupPromotionRef(ctx, entry.Repo, entry.SnapshotPrefix)
+			d.notifyOrphanedPromotion(entry.SessionID, entry)
 		}
 	}
-	if dirty {
-		d.journalSessionsLocked()
-	}
-	d.sessionMu.Unlock()
 }
 
 // classifyPromotionContinuity decides how conversation continuity is handled

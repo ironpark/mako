@@ -305,6 +305,12 @@ message Envelope {
     MetaPromptEvent meta_prompt_event = 226;
     MigrateMetaPrompts migrate_meta_prompts = 227;
     MetaPromptMigrationResult meta_prompt_migration_result = 228;
+
+    // Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+    ListWorktreeLeftovers list_worktree_leftovers = 229;
+    WorktreeLeftovers worktree_leftovers = 230;
+    ResolveWorktreeLeftover resolve_worktree_leftover = 231;
+    ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232;
   }
 }
 

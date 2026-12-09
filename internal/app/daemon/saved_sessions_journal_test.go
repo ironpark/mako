@@ -318,10 +318,9 @@ func TestASavedSessionCloneSharesNothing(t *testing.T) {
 		PinnedRepo: &repo, PinnedRemote: &remote, Sandbox: "workspace",
 		Segments:       []transcriptSegment{{Agent: "claude", ConversationID: "c"}},
 		PendingHandoff: "h", ForceFresh: true,
-		PendingPromotion: &pendingPromotion{Repo: "r", Phase: "preparing"},
-		TurnCheckpoint:   &savedTurnCheckpoint{Commit: "c"},
-		ResumeHint:       &resume.Hint{Argv: []string{"vim", "f"}, CWD: "/w"},
-		WasRunning:       true, Restored: true, WorkDir: "/w", ExternalRemote: true,
+		TurnCheckpoint: &savedTurnCheckpoint{Commit: "c"},
+		ResumeHint:     &resume.Hint{Argv: []string{"vim", "f"}, CWD: "/w"},
+		WasRunning:     true, Restored: true, WorkDir: "/w", ExternalRemote: true,
 		ExemptADBPorts: []int{25038},
 	}
 	v := reflect.ValueOf(orig)

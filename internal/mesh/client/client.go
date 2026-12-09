@@ -708,6 +708,18 @@ func (c *Client) PromoteToWorktree(ctx context.Context, req *protocol.PromoteToW
 	return request[*protocol.PromoteToWorktreeResult](ctx, c, protocol.TypePromoteToWorktree, req)
 }
 
+// ListWorktreeLeftovers returns orphaned or interrupted promotion worktrees
+// recorded in the target node's promotion ledger.
+func (c *Client) ListWorktreeLeftovers(ctx context.Context, req *protocol.ListWorktreeLeftovers) (*protocol.WorktreeLeftovers, error) {
+	return request[*protocol.WorktreeLeftovers](ctx, c, protocol.TypeListWorktreeLeftovers, req)
+}
+
+// ResolveWorktreeLeftover resolves a leftover promotion worktree by token
+// ("resume_move", "keep", or "retire").
+func (c *Client) ResolveWorktreeLeftover(ctx context.Context, req *protocol.ResolveWorktreeLeftover) (*protocol.ResolveWorktreeLeftoverResult, error) {
+	return request[*protocol.ResolveWorktreeLeftoverResult](ctx, c, protocol.TypeResolveWorktreeLeftover, req)
+}
+
 // Sleep stops the program of a session whose agent rests, to resume it
 // when it is next attached, and returns the session as it is now.
 func (c *Client) Sleep(ctx context.Context, req *protocol.SleepSession) (*protocol.SessionInfo, error) {

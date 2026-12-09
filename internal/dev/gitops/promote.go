@@ -13,20 +13,47 @@ import (
 	"strings"
 )
 
-const promoteRefs = makoRefs + "promote/" // refs/mako/promote/<sessionID>/{work,index}
+const promoteRefs = makoRefs + "promote/" // refs/mako/promote/<token>/{work,index}
 
 // PromoteOptions configures PreparePromotion.
 type PromoteOptions struct {
 	SessionID  string
+	Token      string // optional 128-bit promotion token ("prm_<hex>"); generated when empty
 	Project    string
 	Branch     string
 	Base       string
 	Trusted    HookTrust
 	SetupAsync *bool
-	// OnBeforeCreate, if set, is called right after resolving branch, wtPath,
-	// and snapshotPrefix and BEFORE creating any git refs, branches, or
-	// worktrees so the caller can durably journal the intended promotion.
-	OnBeforeCreate func(repo, wtPath, branch, snapshotPrefix string) error
+	// OnBeforeCreate, if set, is called with the resolved PromotionMark BEFORE
+	// creating any git refs, branches, or worktrees so the caller can durably
+	// record the intended promotion in promotions.json.
+	OnBeforeCreate func(PromotionMark) error
+}
+
+// PreparePromotionError wraps a failure that occurred during PreparePromotion
+// after OnBeforeCreate ran, reporting whether a Git worktree or branch was
+// created so the caller can transition the ledger entry to orphaned without
+// ever invoking destructive Git cleanup.
+type PreparePromotionError struct {
+	Mark            PromotionMark
+	WorktreeCreated bool
+	BranchCreated   bool
+	BootstrapFiles  map[string]string
+	Err             error
+}
+
+func (e *PreparePromotionError) Error() string {
+	if e == nil || e.Err == nil {
+		return ""
+	}
+	return e.Err.Error()
+}
+
+func (e *PreparePromotionError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.Err
 }
 
 // PreparedPromotion is the worktree and snapshot state created by
@@ -34,9 +61,11 @@ type PromoteOptions struct {
 // the main checkout.
 type PreparedPromotion struct {
 	Made           MadeWorktree
+	Mark           PromotionMark
 	NewProject     string // worktree root or preserved relSubdir inside it
 	RelSubdir      string // relative path from repo root to project ("." if root)
-	SnapshotPrefix string // refs/mako/promote/<sessionID>
+	SnapshotPrefix string // refs/mako/promote/<token>
+	BootstrapFiles map[string]string
 	HeadSHA        string
 	HeadSymRef     string // symbolic ref (e.g. refs/heads/main) or "" when detached
 	HeadTree       string
@@ -323,14 +352,24 @@ func promoteRefNames(prefix string) (workRef, indexRef string) {
 
 // PreparePromotion creates a new worktree from project's main checkout,
 // atomically transfers the main checkout's staged, unstaged, and untracked
-// changes via durable snapshot commits pinned under
-// refs/mako/promote/<sid>/{work,index}, verifies transfer integrity, runs
+// changes via durable snapshot commits pinned under token-isolated
+// refs/mako/promote/<token>/{work,index}, verifies transfer integrity, runs
 // bootstrapPaths and relSubdir creation, and runs or defers setup_cmd. Main
-// checkout is NOT modified here.
+// checkout is NOT modified here, and failures NEVER call `git worktree remove`
+// or delete `refs/heads/*` (Invariant I5).
 func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromotion, error) {
-	sid := sessionRefPart(opts.SessionID)
-	if sid == "" {
+	if strings.TrimSpace(opts.SessionID) == "" {
 		return PreparedPromotion{}, errors.New("promote: invalid session ID")
+	}
+	token := strings.TrimSpace(opts.Token)
+	if token == "" {
+		var err error
+		token, err = NewPromotionToken()
+		if err != nil {
+			return PreparedPromotion{}, err
+		}
+	} else if !validPromotionToken(token) {
+		return PreparedPromotion{}, fmt.Errorf("promote: invalid promotion token %q", token)
 	}
 	repo, mainGitDir, err := resolveMainCheckout(ctx, opts.Project)
 	if err != nil {
@@ -400,107 +439,11 @@ func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromoti
 		}
 	}
 	wtPath := filepath.Join(parent, strings.ReplaceAll(branch, "/", "-"))
-	if _, err := os.Stat(wtPath); err == nil {
+	if _, err := os.Lstat(wtPath); err == nil {
 		return PreparedPromotion{}, fmt.Errorf("%s already exists", wtPath)
 	}
 
-	snapPrefix := promoteRefs + sid
-	workRef, indexRef := promoteRefNames(snapPrefix)
-
-	// Journal intended promotion identity BEFORE creating git refs, branch, or
-	// worktree so any crash during creation/transfer/setup is recoverable.
-	if opts.OnBeforeCreate != nil {
-		if err := opts.OnBeforeCreate(repo, wtPath, branch, snapPrefix); err != nil {
-			return PreparedPromotion{}, fmt.Errorf("journal promotion: %w", err)
-		}
-	}
-
-	// Capture index tree I and working-tree commit W before touching anything.
-	idxOut, err := gitOut(ctx, repo, nil, "write-tree")
-	if err != nil {
-		return PreparedPromotion{}, fmt.Errorf("capture index tree: %w", err)
-	}
-	indexTree := strings.TrimSpace(string(idxOut))
-	if err := checkHash(indexTree); err != nil {
-		return PreparedPromotion{}, fmt.Errorf("capture index tree: %w", err)
-	}
-	indexCommitOut, err := gitEnvOut(ctx, repo, checkpointEnv(""), nil, "commit-tree", "--no-gpg-sign", indexTree, "-p", headSHA, "-m", "mako promote index")
-	if err != nil {
-		return PreparedPromotion{}, fmt.Errorf("commit index snapshot: %w", err)
-	}
-	indexCommit := strings.TrimSpace(string(indexCommitOut))
-
-	workEntry, err := captureCommit(ctx, repo, mainGitDir, Checkpoint{Kind: CheckpointPreRestore})
-	if err != nil {
-		return PreparedPromotion{}, fmt.Errorf("capture working tree snapshot: %w", err)
-	}
-	wTreeOut, err := gitOut(ctx, repo, nil, "rev-parse", "--verify", workEntry.Commit+"^{tree}")
-	if err != nil {
-		return PreparedPromotion{}, fmt.Errorf("resolve snapshot tree: %w", err)
-	}
-	workTree := strings.TrimSpace(string(wTreeOut))
-
-	// Pin both W and I under refs/mako/promote/<sid>/{work,index}.
-	if _, err := gitOut(ctx, repo, nil, "update-ref", workRef, workEntry.Commit); err != nil {
-		return PreparedPromotion{}, fmt.Errorf("pin worktree snapshot: %w", err)
-	}
-	if _, err := gitOut(ctx, repo, nil, "update-ref", indexRef, indexCommit); err != nil {
-		_, _ = gitOut(ctx, repo, nil, "update-ref", "-d", workRef)
-		return PreparedPromotion{}, fmt.Errorf("pin index snapshot: %w", err)
-	}
-
-	rollback := func(rbPath, rbBranch string) {
-		rollbackWorktreeLocked(ctx, repo, rbPath, rbBranch)
-		_ = cleanupPromotionRefsLocked(ctx, repo, snapPrefix)
-	}
-
-	if _, err := run(ctx, repo, nil, "worktree", "add", "-b", branch, "--", wtPath, headSHA); err != nil {
-		// Pass wtPath and branch so any partially created branch or worktree is
-		// cleaned up even when git worktree add fails partway through.
-		rollback(wtPath, branch)
-		return PreparedPromotion{}, err
-	}
-
-	hasChanges := headTree != workTree || headTree != indexTree
-	movedFiles := 0
-	if hasChanges {
-		movedFiles = countTreeDiffFiles(ctx, repo, headTree, workTree, indexTree)
-		if _, err := gitOut(ctx, wtPath, nil, "read-tree", "-u", "--reset", workTree); err != nil {
-			rollback(wtPath, branch)
-			return PreparedPromotion{}, fmt.Errorf("transfer working tree to worktree: %w", err)
-		}
-		if _, err := gitOut(ctx, wtPath, nil, "read-tree", indexTree); err != nil {
-			rollback(wtPath, branch)
-			return PreparedPromotion{}, fmt.Errorf("transfer staged index to worktree: %w", err)
-		}
-		// Refresh index stat cache; exit code 1 is expected when unstaged
-		// changes exist between index I and working tree W.
-		_, _ = gitOut(ctx, wtPath, nil, "update-index", "-q", "--refresh")
-
-		wtGitDir, err := worktreeGitDir(ctx, wtPath)
-		if err != nil {
-			rollback(wtPath, branch)
-			return PreparedPromotion{}, fmt.Errorf("verify transferred worktree: %w", err)
-		}
-		gotTree, err := captureWorkTreeSHA(ctx, wtPath, wtGitDir)
-		if err != nil {
-			rollback(wtPath, branch)
-			return PreparedPromotion{}, fmt.Errorf("verify transferred worktree: %w", err)
-		}
-		if gotTree != workTree {
-			rollback(wtPath, branch)
-			return PreparedPromotion{}, fmt.Errorf("promotion transfer verification failed: tree %s != %s", short(gotTree), short(workTree))
-		}
-	}
-
-	// Run bootstrapPaths AFTER transfer so the user's dirty/untracked files
-	// win over shared_paths/copy_paths collisions automatically.
-	if err := bootstrapPaths(repo, wtPath, cfg); err != nil {
-		rollback(wtPath, branch)
-		return PreparedPromotion{}, err
-	}
-
-	// Preserve relative subdirectory inside the new worktree.
+	// Compute destination subdirectory path up front so PromotionMark records it.
 	realRepo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
 		realRepo = repo
@@ -515,41 +458,173 @@ func PreparePromotion(ctx context.Context, opts PromoteOptions) (PreparedPromoti
 	}
 	newProject := wtPath
 	if relSubdir != "." && relSubdir != "" {
+		newProject = filepath.Join(wtPath, relSubdir)
+	}
+
+	snapPrefix := promoteRefs + token
+	workRef, indexRef := promoteRefNames(snapPrefix)
+	mark := PromotionMark{
+		Token:          token,
+		Repo:           repo,
+		SourceProject:  opts.Project,
+		WorktreePath:   wtPath,
+		DestProject:    newProject,
+		Branch:         branch,
+		BaseOID:        headSHA,
+		SnapshotPrefix: snapPrefix,
+	}
+
+	// Journal intended promotion identity BEFORE creating any git refs, branch,
+	// or worktree so any disk write failure leaves zero Git mutations and any
+	// crash during creation/transfer/setup is reconciled non-destructively.
+	if opts.OnBeforeCreate != nil {
+		if err := opts.OnBeforeCreate(mark); err != nil {
+			return PreparedPromotion{}, fmt.Errorf("journal promotion: %w", err)
+		}
+	}
+
+	var (
+		branchCreated   bool
+		worktreeCreated bool
+		bootstrapFiles  map[string]string
+	)
+	failNonDestructive := func(cause error) (PreparedPromotion, error) {
+		// Invariant I5: NEVER delete worktrees or refs/heads/* on failure;
+		// clean up ONLY internal refs/mako/promote/<token>/* snapshot refs.
+		_ = cleanupPromotionRefsLocked(ctx, repo, snapPrefix)
+		return PreparedPromotion{}, &PreparePromotionError{
+			Mark:            mark,
+			WorktreeCreated: worktreeCreated,
+			BranchCreated:   branchCreated,
+			BootstrapFiles:  bootstrapFiles,
+			Err:             cause,
+		}
+	}
+
+	// Capture index tree I and working-tree commit W before touching anything.
+	idxOut, err := gitOut(ctx, repo, nil, "write-tree")
+	if err != nil {
+		return failNonDestructive(fmt.Errorf("capture index tree: %w", err))
+	}
+	indexTree := strings.TrimSpace(string(idxOut))
+	if err := checkHash(indexTree); err != nil {
+		return failNonDestructive(fmt.Errorf("capture index tree: %w", err))
+	}
+	indexCommitOut, err := gitEnvOut(ctx, repo, checkpointEnv(""), nil, "commit-tree", "--no-gpg-sign", indexTree, "-p", headSHA, "-m", "mako promote index")
+	if err != nil {
+		return failNonDestructive(fmt.Errorf("commit index snapshot: %w", err))
+	}
+	indexCommit := strings.TrimSpace(string(indexCommitOut))
+
+	workEntry, err := captureCommit(ctx, repo, mainGitDir, Checkpoint{Kind: CheckpointPreRestore})
+	if err != nil {
+		return failNonDestructive(fmt.Errorf("capture working tree snapshot: %w", err))
+	}
+	wTreeOut, err := gitOut(ctx, repo, nil, "rev-parse", "--verify", workEntry.Commit+"^{tree}")
+	if err != nil {
+		return failNonDestructive(fmt.Errorf("resolve snapshot tree: %w", err))
+	}
+	workTree := strings.TrimSpace(string(wTreeOut))
+
+	// Pin both W and I under token-isolated refs/mako/promote/<token>/{work,index}.
+	if _, err := gitOut(ctx, repo, nil, "update-ref", workRef, workEntry.Commit); err != nil {
+		return failNonDestructive(fmt.Errorf("pin worktree snapshot: %w", err))
+	}
+	if _, err := gitOut(ctx, repo, nil, "update-ref", indexRef, indexCommit); err != nil {
+		return failNonDestructive(fmt.Errorf("pin index snapshot: %w", err))
+	}
+
+	// Create branch create-only with single token-tagged reflog entry.
+	if _, err := run(ctx, repo, nil, "update-ref", "--create-reflog", "-m", promotionReflog(token), "refs/heads/"+branch, headSHA, ""); err != nil {
+		return failNonDestructive(fmt.Errorf("create branch %s: %w", branch, err))
+	}
+	branchCreated = true
+
+	if _, err := run(ctx, repo, nil, "worktree", "add", "--", wtPath, branch); err != nil {
+		if _, statErr := os.Lstat(wtPath); statErr == nil {
+			worktreeCreated = true
+		}
+		return failNonDestructive(err)
+	}
+	worktreeCreated = true
+
+	if err := markPromotionWorktree(ctx, wtPath, token); err != nil {
+		return failNonDestructive(fmt.Errorf("mark promotion worktree: %w", err))
+	}
+
+	hasChanges := headTree != workTree || headTree != indexTree
+	movedFiles := 0
+	if hasChanges {
+		movedFiles = countTreeDiffFiles(ctx, repo, headTree, workTree, indexTree)
+		if _, err := gitOut(ctx, wtPath, nil, "read-tree", "-u", "--reset", workTree); err != nil {
+			return failNonDestructive(fmt.Errorf("transfer working tree to worktree: %w", err))
+		}
+		if _, err := gitOut(ctx, wtPath, nil, "read-tree", indexTree); err != nil {
+			return failNonDestructive(fmt.Errorf("transfer staged index to worktree: %w", err))
+		}
+		// Refresh index stat cache; exit code 1 is expected when unstaged
+		// changes exist between index I and working tree W.
+		_, _ = gitOut(ctx, wtPath, nil, "update-index", "-q", "--refresh")
+
+		wtGitDir, err := worktreeGitDir(ctx, wtPath)
+		if err != nil {
+			return failNonDestructive(fmt.Errorf("verify transferred worktree: %w", err))
+		}
+		gotTree, err := captureWorkTreeSHA(ctx, wtPath, wtGitDir)
+		if err != nil {
+			return failNonDestructive(fmt.Errorf("verify transferred worktree: %w", err))
+		}
+		if gotTree != workTree {
+			return failNonDestructive(fmt.Errorf("promotion transfer verification failed: tree %s != %s", short(gotTree), short(workTree)))
+		}
+	}
+
+	// Run bootstrapPaths AFTER transfer so the user's dirty/untracked files
+	// win over shared_paths/copy_paths collisions automatically, and record
+	// exact digests of every file/symlink Mako creates.
+	bootstrapFiles, err = bootstrapPathsRecorded(repo, wtPath, cfg)
+	if err != nil {
+		return failNonDestructive(err)
+	}
+
+	// Preserve relative subdirectory inside the new worktree.
+	if relSubdir != "." && relSubdir != "" {
 		wtRoot, err := os.OpenRoot(wtPath)
 		if err != nil {
-			rollback(wtPath, branch)
-			return PreparedPromotion{}, err
+			return failNonDestructive(err)
 		}
 		mkErr := wtRoot.MkdirAll(relSubdir, 0o755)
 		_ = wtRoot.Close()
 		if mkErr != nil {
-			rollback(wtPath, branch)
-			return PreparedPromotion{}, fmt.Errorf("create subdirectory %s in worktree: %w", relSubdir, mkErr)
+			return failNonDestructive(fmt.Errorf("create subdirectory %s in worktree: %w", relSubdir, mkErr))
 		}
-		newProject = filepath.Join(wtPath, relSubdir)
 	}
 
 	pending, skipped, err := runOrDeferSetup(ctx, repo, wtPath, branch, fromBase, cfg, opts.Trusted, opts.SetupAsync)
 	if err != nil {
-		rollback(wtPath, branch)
-		return PreparedPromotion{}, err
+		return failNonDestructive(err)
 	}
 
 	made := MadeWorktree{
-		Repo:         repo,
-		Path:         wtPath,
-		Branch:       branch,
-		Base:         fromBase,
-		PendingSetup: pending,
+		Repo:           repo,
+		Path:           wtPath,
+		Branch:         branch,
+		Base:           fromBase,
+		PendingSetup:   pending,
+		Token:          token,
+		BaseOID:        headSHA,
+		BootstrapFiles: bootstrapFiles,
 	}
 	if skipped {
 		made.SkippedHooks = filepath.Join(repo, filepath.FromSlash(WorktreeConfigFile))
 	}
 	return PreparedPromotion{
 		Made:           made,
+		Mark:           mark,
 		NewProject:     newProject,
 		RelSubdir:      relSubdir,
 		SnapshotPrefix: snapPrefix,
+		BootstrapFiles: bootstrapFiles,
 		HeadSHA:        headSHA,
 		HeadSymRef:     headSymRef,
 		HeadTree:       headTree,
@@ -858,45 +933,12 @@ func cleanupPromotionRefsLocked(ctx context.Context, repo, snapPrefix string) er
 	return firstErr
 }
 
-// CleanupPromotionRef removes a promotion's snapshot refs from repo.
+// CleanupPromotionRef removes a promotion's internal snapshot refs
+// (refs/mako/promote/<token>/*) from repo. It never removes worktrees or
+// refs/heads/* branches.
 func CleanupPromotionRef(ctx context.Context, repo, snapPrefix string) error {
 	if repo == "" || snapPrefix == "" {
 		return nil
 	}
 	return cleanupPromotionRefsLocked(ctx, repo, snapPrefix)
-}
-
-// RollbackPromotionWorktree removes a worktree and branch created during a
-// failed promotion along with its snapshot refs. Returns an error if cleanup
-// could not complete durably.
-func RollbackPromotionWorktree(ctx context.Context, repo, wtPath, branch, snapPrefix string) error {
-	if repo == "" {
-		return nil
-	}
-	rctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), rollbackTimeout)
-	defer cancel()
-	unlock, err := lockRepo(rctx, repo)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	var firstErr error
-	if wtPath != "" {
-		if _, statErr := os.Stat(wtPath); statErr == nil {
-			if _, err := run(rctx, repo, nil, "worktree", "remove", "--force", "--", wtPath); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-	}
-	if branch != "" {
-		if _, err := gitOut(rctx, repo, nil, "show-ref", "--verify", "--quiet", "refs/heads/"+branch); err == nil {
-			if _, err := run(rctx, repo, nil, "branch", "-D", "--", branch); err != nil && firstErr == nil {
-				firstErr = err
-			}
-		}
-	}
-	if err := cleanupPromotionRefsLocked(rctx, repo, snapPrefix); err != nil && firstErr == nil {
-		firstErr = err
-	}
-	return firstErr
 }

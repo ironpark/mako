@@ -484,8 +484,8 @@ func TestPromoteSessionToWorktreeUnitAndEndToEnd(t *testing.T) {
 		if !strings.Contains(saved.PendingHandoff, "Mako worktree promotion") {
 			t.Fatalf("expected universal promotion notice in PendingHandoff, got %q", saved.PendingHandoff)
 		}
-		if saved.PendingPromotion != nil {
-			t.Fatalf("PendingPromotion not cleared: %+v", saved.PendingPromotion)
+		if entries := d.promotions.List(); len(entries) != 0 {
+			t.Fatalf("promotion ledger not cleared after completion: %+v", entries)
 		}
 		// Main checkout was cleaned, .env bootstrap source preserved, worktree has dirty app.txt.
 		if got, _ := os.ReadFile(filepath.Join(repo, "app.txt")); string(got) != "v1\n" {
@@ -870,8 +870,10 @@ setup_cmd = "printf 'overwritten\n' > \"$MAKO_WORKTREE_PATH/app.txt\""
 	}
 }
 
-// Regression test for #6: crash recovery sweep rolls back unapplied "preparing"
-// promotions and prunes snapshot refs for applied "persisted" promotions.
+// Non-destructive crash recovery reconciliation (Invariant I5): unapplied
+// intended/made promotions are NEVER deleted; their snapshot refs are cleaned
+// and they transition to PromoOrphaned so users can adopt, keep, or retire.
+// Applied promotions clear only internal snapshot refs and their ledger entry.
 func TestPendingPromotionCrashRecoverySweep(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX git test")
@@ -907,13 +909,6 @@ func TestPendingPromotionCrashRecoverySweep(t *testing.T) {
 	d.saved["s-crash-prep"] = savedSession{
 		Info:    &protocol.SessionInfo{Id: "s-crash-prep", Agent: "shell", Project: repo, State: protocol.StateStopped},
 		Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-		PendingPromotion: &pendingPromotion{
-			Repo:           prep1.Made.Repo,
-			WorktreePath:   prep1.Made.Path,
-			Branch:         prep1.Made.Branch,
-			SnapshotPrefix: prep1.SnapshotPrefix,
-			Phase:          "preparing",
-		},
 	}
 	d.saved["s-crash-persisted"] = savedSession{
 		Info: &protocol.SessionInfo{
@@ -924,34 +919,67 @@ func TestPendingPromotionCrashRecoverySweep(t *testing.T) {
 			State:    protocol.StateStopped,
 		},
 		Request: &protocol.OpenSession{Agent: "shell", Project: prep2.NewProject},
-		PendingPromotion: &pendingPromotion{
-			Repo:           prep2.Made.Repo,
-			WorktreePath:   prep2.Made.Path,
-			Branch:         prep2.Made.Branch,
-			SnapshotPrefix: prep2.SnapshotPrefix,
-			Phase:          "persisted",
-		},
 	}
 	d.sessionMu.Unlock()
 
-	d.sweepPendingPromotions(t.Context())
-
-	// Unapplied "preparing" worktree must be removed and marker cleared.
-	if _, err := os.Stat(prep1.Made.Path); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("unapplied worktree %s was not rolled back: err=%v", prep1.Made.Path, err)
+	if err := d.promotions.Put(PromotionEntry{
+		Token:          prep1.Mark.Token,
+		SessionID:      "s-crash-prep",
+		Repo:           prep1.Made.Repo,
+		SourceProject:  repo,
+		WorktreePath:   prep1.Made.Path,
+		DestProject:    prep1.NewProject,
+		Branch:         prep1.Made.Branch,
+		BaseOID:        prep1.Mark.BaseOID,
+		SnapshotPrefix: prep1.SnapshotPrefix,
+		BootstrapFiles: prep1.BootstrapFiles,
+		Phase:          PromoMade,
+	}); err != nil {
+		t.Fatal(err)
 	}
-	s1, _ := d.savedSession("s-crash-prep")
-	if s1.PendingPromotion != nil {
-		t.Fatalf("s-crash-prep PendingPromotion not cleared: %+v", s1.PendingPromotion)
+	if err := d.promotions.Put(PromotionEntry{
+		Token:          prep2.Mark.Token,
+		SessionID:      "s-crash-persisted",
+		Repo:           prep2.Made.Repo,
+		SourceProject:  repo,
+		WorktreePath:   prep2.Made.Path,
+		DestProject:    prep2.NewProject,
+		Branch:         prep2.Made.Branch,
+		BaseOID:        prep2.Mark.BaseOID,
+		SnapshotPrefix: prep2.SnapshotPrefix,
+		BootstrapFiles: prep2.BootstrapFiles,
+		Phase:          PromoMoved,
+	}); err != nil {
+		t.Fatal(err)
 	}
 
-	// Applied "persisted" worktree must remain on disk while refs and marker are cleared.
+	var destructive []string
+	recCtx := gitops.WithGitCommandObserver(t.Context(), func(_ string, args []string) {
+		if gitops.IsDestructiveGitCommand(args) {
+			destructive = append(destructive, strings.Join(args, " "))
+		}
+	})
+	d.reconcilePromotions(recCtx)
+
+	if len(destructive) > 0 {
+		t.Fatalf("reconcilePromotions invoked destructive git commands: %v", destructive)
+	}
+
+	// Unapplied worktree MUST remain intact on disk and transition to PromoOrphaned.
+	if _, err := os.Stat(prep1.Made.Path); err != nil {
+		t.Fatalf("unapplied worktree %s was unexpectedly removed: err=%v", prep1.Made.Path, err)
+	}
+	e1, ok := d.promotions.Get(prep1.Mark.Token)
+	if !ok || e1.Phase != PromoOrphaned {
+		t.Fatalf("s-crash-prep ledger entry = %+v (ok=%v), want PromoOrphaned", e1, ok)
+	}
+
+	// Applied worktree must remain on disk while snapshot refs and ledger entry are cleared.
 	if _, err := os.Stat(prep2.Made.Path); err != nil {
 		t.Fatalf("applied worktree %s was unexpectedly removed: %v", prep2.Made.Path, err)
 	}
-	s2, _ := d.savedSession("s-crash-persisted")
-	if s2.PendingPromotion != nil {
-		t.Fatalf("s-crash-persisted PendingPromotion not cleared: %+v", s2.PendingPromotion)
+	if e2, ok := d.promotions.Get(prep2.Mark.Token); ok {
+		t.Fatalf("s-crash-persisted ledger entry not cleared: %+v", e2)
 	}
 }
 

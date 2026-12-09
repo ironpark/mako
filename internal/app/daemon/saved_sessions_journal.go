@@ -203,10 +203,6 @@ func (e savedSession) clone() savedSession {
 	e.PinnedRepo = cloneStringPtr(e.PinnedRepo)
 	e.PinnedRemote = cloneStringPtr(e.PinnedRemote)
 	e.Segments = slices.Clone(e.Segments)
-	if e.PendingPromotion != nil {
-		p := *e.PendingPromotion
-		e.PendingPromotion = &p
-	}
 	if e.TurnCheckpoint != nil {
 		c := *e.TurnCheckpoint
 		e.TurnCheckpoint = &c

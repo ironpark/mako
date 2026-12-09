@@ -5375,6 +5375,515 @@ func (x *BranchSessionResult) GetDraftPrompt() string {
 	return ""
 }
 
+// WorktreeLeftover describes an orphaned or interrupted worktree promotion
+// entry retained non-destructively in the daemon's promotion ledger
+// (revision 80).
+type WorktreeLeftover struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Token          string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	NodeId         string                 `protobuf:"bytes,2,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	SessionId      string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Repo           string                 `protobuf:"bytes,4,opt,name=repo,proto3" json:"repo,omitempty"`
+	SourceProject  string                 `protobuf:"bytes,5,opt,name=source_project,json=sourceProject,proto3" json:"source_project,omitempty"`
+	WorktreePath   string                 `protobuf:"bytes,6,opt,name=worktree_path,json=worktreePath,proto3" json:"worktree_path,omitempty"`
+	DestProject    string                 `protobuf:"bytes,7,opt,name=dest_project,json=destProject,proto3" json:"dest_project,omitempty"`
+	Branch         string                 `protobuf:"bytes,8,opt,name=branch,proto3" json:"branch,omitempty"`
+	BaseOid        string                 `protobuf:"bytes,9,opt,name=base_oid,json=baseOid,proto3" json:"base_oid,omitempty"`
+	Phase          string                 `protobuf:"bytes,10,opt,name=phase,proto3" json:"phase,omitempty"`
+	OrphanReason   string                 `protobuf:"bytes,11,opt,name=orphan_reason,json=orphanReason,proto3" json:"orphan_reason,omitempty"`
+	WorktreeExists bool                   `protobuf:"varint,12,opt,name=worktree_exists,json=worktreeExists,proto3" json:"worktree_exists,omitempty"`
+	BranchExists   bool                   `protobuf:"varint,13,opt,name=branch_exists,json=branchExists,proto3" json:"branch_exists,omitempty"`
+	ModifiedFiles  []string               `protobuf:"bytes,14,rep,name=modified_files,json=modifiedFiles,proto3" json:"modified_files,omitempty"`
+	UntrackedFiles []string               `protobuf:"bytes,15,rep,name=untracked_files,json=untrackedFiles,proto3" json:"untracked_files,omitempty"`
+	IgnoredFiles   []string               `protobuf:"bytes,16,rep,name=ignored_files,json=ignoredFiles,proto3" json:"ignored_files,omitempty"`
+	InspectError   string                 `protobuf:"bytes,17,opt,name=inspect_error,json=inspectError,proto3" json:"inspect_error,omitempty"`
+	CreatedAt      *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt      *timestamppb.Timestamp `protobuf:"bytes,19,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *WorktreeLeftover) Reset() {
+	*x = WorktreeLeftover{}
+	mi := &file_mako_v2_session_proto_msgTypes[62]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorktreeLeftover) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorktreeLeftover) ProtoMessage() {}
+
+func (x *WorktreeLeftover) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[62]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorktreeLeftover.ProtoReflect.Descriptor instead.
+func (*WorktreeLeftover) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{62}
+}
+
+func (x *WorktreeLeftover) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetRepo() string {
+	if x != nil {
+		return x.Repo
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetSourceProject() string {
+	if x != nil {
+		return x.SourceProject
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetWorktreePath() string {
+	if x != nil {
+		return x.WorktreePath
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetDestProject() string {
+	if x != nil {
+		return x.DestProject
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetBranch() string {
+	if x != nil {
+		return x.Branch
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetBaseOid() string {
+	if x != nil {
+		return x.BaseOid
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetPhase() string {
+	if x != nil {
+		return x.Phase
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetOrphanReason() string {
+	if x != nil {
+		return x.OrphanReason
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetWorktreeExists() bool {
+	if x != nil {
+		return x.WorktreeExists
+	}
+	return false
+}
+
+func (x *WorktreeLeftover) GetBranchExists() bool {
+	if x != nil {
+		return x.BranchExists
+	}
+	return false
+}
+
+func (x *WorktreeLeftover) GetModifiedFiles() []string {
+	if x != nil {
+		return x.ModifiedFiles
+	}
+	return nil
+}
+
+func (x *WorktreeLeftover) GetUntrackedFiles() []string {
+	if x != nil {
+		return x.UntrackedFiles
+	}
+	return nil
+}
+
+func (x *WorktreeLeftover) GetIgnoredFiles() []string {
+	if x != nil {
+		return x.IgnoredFiles
+	}
+	return nil
+}
+
+func (x *WorktreeLeftover) GetInspectError() string {
+	if x != nil {
+		return x.InspectError
+	}
+	return ""
+}
+
+func (x *WorktreeLeftover) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *WorktreeLeftover) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+// ListWorktreeLeftovers queries non-destructively retained worktree leftovers
+// on a node (revision 80). Optional repo and session_id filters narrow results.
+type ListWorktreeLeftovers struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	NodeId        string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Repo          string                 `protobuf:"bytes,2,opt,name=repo,proto3" json:"repo,omitempty"`
+	SessionId     string                 `protobuf:"bytes,3,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListWorktreeLeftovers) Reset() {
+	*x = ListWorktreeLeftovers{}
+	mi := &file_mako_v2_session_proto_msgTypes[63]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListWorktreeLeftovers) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListWorktreeLeftovers) ProtoMessage() {}
+
+func (x *ListWorktreeLeftovers) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[63]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListWorktreeLeftovers.ProtoReflect.Descriptor instead.
+func (*ListWorktreeLeftovers) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{63}
+}
+
+func (x *ListWorktreeLeftovers) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *ListWorktreeLeftovers) GetRepo() string {
+	if x != nil {
+		return x.Repo
+	}
+	return ""
+}
+
+func (x *ListWorktreeLeftovers) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+// WorktreeLeftovers answers ListWorktreeLeftovers (revision 80).
+type WorktreeLeftovers struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Leftovers     []*WorktreeLeftover    `protobuf:"bytes,1,rep,name=leftovers,proto3" json:"leftovers,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WorktreeLeftovers) Reset() {
+	*x = WorktreeLeftovers{}
+	mi := &file_mako_v2_session_proto_msgTypes[64]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WorktreeLeftovers) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WorktreeLeftovers) ProtoMessage() {}
+
+func (x *WorktreeLeftovers) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[64]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WorktreeLeftovers.ProtoReflect.Descriptor instead.
+func (*WorktreeLeftovers) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{64}
+}
+
+func (x *WorktreeLeftovers) GetLeftovers() []*WorktreeLeftover {
+	if x != nil {
+		return x.Leftovers
+	}
+	return nil
+}
+
+// ResolveWorktreeLeftover resolves a leftover worktree entry by token
+// (revision 80). action is one of: "resume_move", "keep", "retire".
+type ResolveWorktreeLeftover struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	NodeId         string                 `protobuf:"bytes,1,opt,name=node_id,json=nodeId,proto3" json:"node_id,omitempty"`
+	Token          string                 `protobuf:"bytes,2,opt,name=token,proto3" json:"token,omitempty"`
+	Action         string                 `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	AllowModified  bool                   `protobuf:"varint,4,opt,name=allow_modified,json=allowModified,proto3" json:"allow_modified,omitempty"`
+	AllowUntracked bool                   `protobuf:"varint,5,opt,name=allow_untracked,json=allowUntracked,proto3" json:"allow_untracked,omitempty"`
+	AllowIgnored   bool                   `protobuf:"varint,6,opt,name=allow_ignored,json=allowIgnored,proto3" json:"allow_ignored,omitempty"`
+	DeleteBranch   bool                   `protobuf:"varint,7,opt,name=delete_branch,json=deleteBranch,proto3" json:"delete_branch,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ResolveWorktreeLeftover) Reset() {
+	*x = ResolveWorktreeLeftover{}
+	mi := &file_mako_v2_session_proto_msgTypes[65]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveWorktreeLeftover) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveWorktreeLeftover) ProtoMessage() {}
+
+func (x *ResolveWorktreeLeftover) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[65]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveWorktreeLeftover.ProtoReflect.Descriptor instead.
+func (*ResolveWorktreeLeftover) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{65}
+}
+
+func (x *ResolveWorktreeLeftover) GetNodeId() string {
+	if x != nil {
+		return x.NodeId
+	}
+	return ""
+}
+
+func (x *ResolveWorktreeLeftover) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *ResolveWorktreeLeftover) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ResolveWorktreeLeftover) GetAllowModified() bool {
+	if x != nil {
+		return x.AllowModified
+	}
+	return false
+}
+
+func (x *ResolveWorktreeLeftover) GetAllowUntracked() bool {
+	if x != nil {
+		return x.AllowUntracked
+	}
+	return false
+}
+
+func (x *ResolveWorktreeLeftover) GetAllowIgnored() bool {
+	if x != nil {
+		return x.AllowIgnored
+	}
+	return false
+}
+
+func (x *ResolveWorktreeLeftover) GetDeleteBranch() bool {
+	if x != nil {
+		return x.DeleteBranch
+	}
+	return false
+}
+
+// ResolveWorktreeLeftoverResult answers ResolveWorktreeLeftover (revision 80).
+type ResolveWorktreeLeftoverResult struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Token          string                 `protobuf:"bytes,1,opt,name=token,proto3" json:"token,omitempty"`
+	Action         string                 `protobuf:"bytes,2,opt,name=action,proto3" json:"action,omitempty"`
+	Resolved       bool                   `protobuf:"varint,3,opt,name=resolved,proto3" json:"resolved,omitempty"`
+	BranchDeleted  bool                   `protobuf:"varint,4,opt,name=branch_deleted,json=branchDeleted,proto3" json:"branch_deleted,omitempty"`
+	Session        *SessionInfo           `protobuf:"bytes,5,opt,name=session,proto3" json:"session,omitempty"`
+	ModifiedFiles  []string               `protobuf:"bytes,6,rep,name=modified_files,json=modifiedFiles,proto3" json:"modified_files,omitempty"`
+	UntrackedFiles []string               `protobuf:"bytes,7,rep,name=untracked_files,json=untrackedFiles,proto3" json:"untracked_files,omitempty"`
+	IgnoredFiles   []string               `protobuf:"bytes,8,rep,name=ignored_files,json=ignoredFiles,proto3" json:"ignored_files,omitempty"`
+	Message        string                 `protobuf:"bytes,9,opt,name=message,proto3" json:"message,omitempty"`
+	Warnings       []string               `protobuf:"bytes,10,rep,name=warnings,proto3" json:"warnings,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ResolveWorktreeLeftoverResult) Reset() {
+	*x = ResolveWorktreeLeftoverResult{}
+	mi := &file_mako_v2_session_proto_msgTypes[66]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveWorktreeLeftoverResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveWorktreeLeftoverResult) ProtoMessage() {}
+
+func (x *ResolveWorktreeLeftoverResult) ProtoReflect() protoreflect.Message {
+	mi := &file_mako_v2_session_proto_msgTypes[66]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveWorktreeLeftoverResult.ProtoReflect.Descriptor instead.
+func (*ResolveWorktreeLeftoverResult) Descriptor() ([]byte, []int) {
+	return file_mako_v2_session_proto_rawDescGZIP(), []int{66}
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetToken() string {
+	if x != nil {
+		return x.Token
+	}
+	return ""
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetResolved() bool {
+	if x != nil {
+		return x.Resolved
+	}
+	return false
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetBranchDeleted() bool {
+	if x != nil {
+		return x.BranchDeleted
+	}
+	return false
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetSession() *SessionInfo {
+	if x != nil {
+		return x.Session
+	}
+	return nil
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetModifiedFiles() []string {
+	if x != nil {
+		return x.ModifiedFiles
+	}
+	return nil
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetUntrackedFiles() []string {
+	if x != nil {
+		return x.UntrackedFiles
+	}
+	return nil
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetIgnoredFiles() []string {
+	if x != nil {
+		return x.IgnoredFiles
+	}
+	return nil
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetMessage() string {
+	if x != nil {
+		return x.Message
+	}
+	return ""
+}
+
+func (x *ResolveWorktreeLeftoverResult) GetWarnings() []string {
+	if x != nil {
+		return x.Warnings
+	}
+	return nil
+}
+
 var File_mako_v2_session_proto protoreflect.FileDescriptor
 
 const file_mako_v2_session_proto_rawDesc = "" +
@@ -5869,7 +6378,58 @@ const file_mako_v2_session_proto_rawDesc = "" +
 	"\x13BranchSessionResult\x12.\n" +
 	"\asession\x18\x01 \x01(\v2\x14.mako.v2.SessionInfoR\asession\x121\n" +
 	"\ahandoff\x18\x02 \x01(\v2\x17.mako.v2.HandoffSummaryR\ahandoff\x12!\n" +
-	"\fdraft_prompt\x18\x03 \x01(\tR\vdraftPromptB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
+	"\fdraft_prompt\x18\x03 \x01(\tR\vdraftPrompt\"\xaf\x05\n" +
+	"\x10WorktreeLeftover\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x17\n" +
+	"\anode_id\x18\x02 \x01(\tR\x06nodeId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\x12\x12\n" +
+	"\x04repo\x18\x04 \x01(\tR\x04repo\x12%\n" +
+	"\x0esource_project\x18\x05 \x01(\tR\rsourceProject\x12#\n" +
+	"\rworktree_path\x18\x06 \x01(\tR\fworktreePath\x12!\n" +
+	"\fdest_project\x18\a \x01(\tR\vdestProject\x12\x16\n" +
+	"\x06branch\x18\b \x01(\tR\x06branch\x12\x19\n" +
+	"\bbase_oid\x18\t \x01(\tR\abaseOid\x12\x14\n" +
+	"\x05phase\x18\n" +
+	" \x01(\tR\x05phase\x12#\n" +
+	"\rorphan_reason\x18\v \x01(\tR\forphanReason\x12'\n" +
+	"\x0fworktree_exists\x18\f \x01(\bR\x0eworktreeExists\x12#\n" +
+	"\rbranch_exists\x18\r \x01(\bR\fbranchExists\x12%\n" +
+	"\x0emodified_files\x18\x0e \x03(\tR\rmodifiedFiles\x12'\n" +
+	"\x0funtracked_files\x18\x0f \x03(\tR\x0euntrackedFiles\x12#\n" +
+	"\rignored_files\x18\x10 \x03(\tR\fignoredFiles\x12#\n" +
+	"\rinspect_error\x18\x11 \x01(\tR\finspectError\x129\n" +
+	"\n" +
+	"created_at\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\x13 \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"c\n" +
+	"\x15ListWorktreeLeftovers\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x12\n" +
+	"\x04repo\x18\x02 \x01(\tR\x04repo\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x03 \x01(\tR\tsessionId\"L\n" +
+	"\x11WorktreeLeftovers\x127\n" +
+	"\tleftovers\x18\x01 \x03(\v2\x19.mako.v2.WorktreeLeftoverR\tleftovers\"\xfa\x01\n" +
+	"\x17ResolveWorktreeLeftover\x12\x17\n" +
+	"\anode_id\x18\x01 \x01(\tR\x06nodeId\x12\x14\n" +
+	"\x05token\x18\x02 \x01(\tR\x05token\x12\x16\n" +
+	"\x06action\x18\x03 \x01(\tR\x06action\x12%\n" +
+	"\x0eallow_modified\x18\x04 \x01(\bR\rallowModified\x12'\n" +
+	"\x0fallow_untracked\x18\x05 \x01(\bR\x0eallowUntracked\x12#\n" +
+	"\rallow_ignored\x18\x06 \x01(\bR\fallowIgnored\x12#\n" +
+	"\rdelete_branch\x18\a \x01(\bR\fdeleteBranch\"\xeb\x02\n" +
+	"\x1dResolveWorktreeLeftoverResult\x12\x14\n" +
+	"\x05token\x18\x01 \x01(\tR\x05token\x12\x16\n" +
+	"\x06action\x18\x02 \x01(\tR\x06action\x12\x1a\n" +
+	"\bresolved\x18\x03 \x01(\bR\bresolved\x12%\n" +
+	"\x0ebranch_deleted\x18\x04 \x01(\bR\rbranchDeleted\x12.\n" +
+	"\asession\x18\x05 \x01(\v2\x14.mako.v2.SessionInfoR\asession\x12%\n" +
+	"\x0emodified_files\x18\x06 \x03(\tR\rmodifiedFiles\x12'\n" +
+	"\x0funtracked_files\x18\a \x03(\tR\x0euntrackedFiles\x12#\n" +
+	"\rignored_files\x18\b \x03(\tR\fignoredFiles\x12\x18\n" +
+	"\amessage\x18\t \x01(\tR\amessage\x12\x1a\n" +
+	"\bwarnings\x18\n" +
+	" \x03(\tR\bwarningsB1Z/github.com/ironpark/mako/internal/wire/protocolb\x06proto3"
 
 var (
 	file_mako_v2_session_proto_rawDescOnce sync.Once
@@ -5883,84 +6443,89 @@ func file_mako_v2_session_proto_rawDescGZIP() []byte {
 	return file_mako_v2_session_proto_rawDescData
 }
 
-var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 63)
+var file_mako_v2_session_proto_msgTypes = make([]protoimpl.MessageInfo, 68)
 var file_mako_v2_session_proto_goTypes = []any{
-	(*ListSessions)(nil),             // 0: mako.v2.ListSessions
-	(*Sessions)(nil),                 // 1: mako.v2.Sessions
-	(*OpenSession)(nil),              // 2: mako.v2.OpenSession
-	(*Worktree)(nil),                 // 3: mako.v2.Worktree
-	(*SessionInfo)(nil),              // 4: mako.v2.SessionInfo
-	(*WorktreeSetupStatus)(nil),      // 5: mako.v2.WorktreeSetupStatus
-	(*ProgramStatus)(nil),            // 6: mako.v2.ProgramStatus
-	(*AuthError)(nil),                // 7: mako.v2.AuthError
-	(*GoalStatus)(nil),               // 8: mako.v2.GoalStatus
-	(*GoalAction)(nil),               // 9: mako.v2.GoalAction
-	(*AgentControls)(nil),            // 10: mako.v2.AgentControls
-	(*ConfigureAgent)(nil),           // 11: mako.v2.ConfigureAgent
-	(*ScreenDialog)(nil),             // 12: mako.v2.ScreenDialog
-	(*AnswerDialog)(nil),             // 13: mako.v2.AnswerDialog
-	(*Notice)(nil),                   // 14: mako.v2.Notice
-	(*BackgroundTask)(nil),           // 15: mako.v2.BackgroundTask
-	(*Approval)(nil),                 // 16: mako.v2.Approval
-	(*ApprovalOption)(nil),           // 17: mako.v2.ApprovalOption
-	(*Question)(nil),                 // 18: mako.v2.Question
-	(*QuestionOption)(nil),           // 19: mako.v2.QuestionOption
-	(*QuestionAnswer)(nil),           // 20: mako.v2.QuestionAnswer
-	(*CloseSession)(nil),             // 21: mako.v2.CloseSession
-	(*RenameSession)(nil),            // 22: mako.v2.RenameSession
-	(*SleepSession)(nil),             // 23: mako.v2.SleepSession
-	(*ResumeSession)(nil),            // 24: mako.v2.ResumeSession
-	(*SeeSession)(nil),               // 25: mako.v2.SeeSession
-	(*AnswerApproval)(nil),           // 26: mako.v2.AnswerApproval
-	(*AnswerQuestion)(nil),           // 27: mako.v2.AnswerQuestion
-	(*Send)(nil),                     // 28: mako.v2.Send
-	(*CaptureSession)(nil),           // 29: mako.v2.CaptureSession
-	(*CapturedScreen)(nil),           // 30: mako.v2.CapturedScreen
-	(*WaitSession)(nil),              // 31: mako.v2.WaitSession
-	(*Attach)(nil),                   // 32: mako.v2.Attach
-	(*Input)(nil),                    // 33: mako.v2.Input
-	(*Output)(nil),                   // 34: mako.v2.Output
-	(*Resize)(nil),                   // 35: mako.v2.Resize
-	(*TerminalColors)(nil),           // 36: mako.v2.TerminalColors
-	(*ProgressReport)(nil),           // 37: mako.v2.ProgressReport
-	(*Snapshot)(nil),                 // 38: mako.v2.Snapshot
-	(*Exited)(nil),                   // 39: mako.v2.Exited
-	(*ListCommands)(nil),             // 40: mako.v2.ListCommands
-	(*Commands)(nil),                 // 41: mako.v2.Commands
-	(*Command)(nil),                  // 42: mako.v2.Command
-	(*ListAgentModels)(nil),          // 43: mako.v2.ListAgentModels
-	(*AgentModel)(nil),               // 44: mako.v2.AgentModel
-	(*AgentModels)(nil),              // 45: mako.v2.AgentModels
-	(*InspectAgentHome)(nil),         // 46: mako.v2.InspectAgentHome
-	(*AgentHomeInfo)(nil),            // 47: mako.v2.AgentHomeInfo
-	(*MigrateAgentHome)(nil),         // 48: mako.v2.MigrateAgentHome
-	(*AgentHomeMigrated)(nil),        // 49: mako.v2.AgentHomeMigrated
-	(*RunAgentPrompt)(nil),           // 50: mako.v2.RunAgentPrompt
-	(*AgentPromptResult)(nil),        // 51: mako.v2.AgentPromptResult
-	(*SwitchSessionAgent)(nil),       // 52: mako.v2.SwitchSessionAgent
-	(*SwitchSessionAgentResult)(nil), // 53: mako.v2.SwitchSessionAgentResult
-	(*HandoffSummary)(nil),           // 54: mako.v2.HandoffSummary
-	(*ListMCPExtensionConfigs)(nil),  // 55: mako.v2.ListMCPExtensionConfigs
-	(*MCPExtensionConfig)(nil),       // 56: mako.v2.MCPExtensionConfig
-	(*MCPExtensionConfigs)(nil),      // 57: mako.v2.MCPExtensionConfigs
-	(*PromoteToWorktree)(nil),        // 58: mako.v2.PromoteToWorktree
-	(*PromoteToWorktreeResult)(nil),  // 59: mako.v2.PromoteToWorktreeResult
-	(*BranchSessionFromTurn)(nil),    // 60: mako.v2.BranchSessionFromTurn
-	(*BranchSessionResult)(nil),      // 61: mako.v2.BranchSessionResult
-	nil,                              // 62: mako.v2.OpenSession.EnvEntry
-	(*timestamppb.Timestamp)(nil),    // 63: google.protobuf.Timestamp
-	(*OMPForm)(nil),                  // 64: mako.v2.OMPForm
+	(*ListSessions)(nil),                  // 0: mako.v2.ListSessions
+	(*Sessions)(nil),                      // 1: mako.v2.Sessions
+	(*OpenSession)(nil),                   // 2: mako.v2.OpenSession
+	(*Worktree)(nil),                      // 3: mako.v2.Worktree
+	(*SessionInfo)(nil),                   // 4: mako.v2.SessionInfo
+	(*WorktreeSetupStatus)(nil),           // 5: mako.v2.WorktreeSetupStatus
+	(*ProgramStatus)(nil),                 // 6: mako.v2.ProgramStatus
+	(*AuthError)(nil),                     // 7: mako.v2.AuthError
+	(*GoalStatus)(nil),                    // 8: mako.v2.GoalStatus
+	(*GoalAction)(nil),                    // 9: mako.v2.GoalAction
+	(*AgentControls)(nil),                 // 10: mako.v2.AgentControls
+	(*ConfigureAgent)(nil),                // 11: mako.v2.ConfigureAgent
+	(*ScreenDialog)(nil),                  // 12: mako.v2.ScreenDialog
+	(*AnswerDialog)(nil),                  // 13: mako.v2.AnswerDialog
+	(*Notice)(nil),                        // 14: mako.v2.Notice
+	(*BackgroundTask)(nil),                // 15: mako.v2.BackgroundTask
+	(*Approval)(nil),                      // 16: mako.v2.Approval
+	(*ApprovalOption)(nil),                // 17: mako.v2.ApprovalOption
+	(*Question)(nil),                      // 18: mako.v2.Question
+	(*QuestionOption)(nil),                // 19: mako.v2.QuestionOption
+	(*QuestionAnswer)(nil),                // 20: mako.v2.QuestionAnswer
+	(*CloseSession)(nil),                  // 21: mako.v2.CloseSession
+	(*RenameSession)(nil),                 // 22: mako.v2.RenameSession
+	(*SleepSession)(nil),                  // 23: mako.v2.SleepSession
+	(*ResumeSession)(nil),                 // 24: mako.v2.ResumeSession
+	(*SeeSession)(nil),                    // 25: mako.v2.SeeSession
+	(*AnswerApproval)(nil),                // 26: mako.v2.AnswerApproval
+	(*AnswerQuestion)(nil),                // 27: mako.v2.AnswerQuestion
+	(*Send)(nil),                          // 28: mako.v2.Send
+	(*CaptureSession)(nil),                // 29: mako.v2.CaptureSession
+	(*CapturedScreen)(nil),                // 30: mako.v2.CapturedScreen
+	(*WaitSession)(nil),                   // 31: mako.v2.WaitSession
+	(*Attach)(nil),                        // 32: mako.v2.Attach
+	(*Input)(nil),                         // 33: mako.v2.Input
+	(*Output)(nil),                        // 34: mako.v2.Output
+	(*Resize)(nil),                        // 35: mako.v2.Resize
+	(*TerminalColors)(nil),                // 36: mako.v2.TerminalColors
+	(*ProgressReport)(nil),                // 37: mako.v2.ProgressReport
+	(*Snapshot)(nil),                      // 38: mako.v2.Snapshot
+	(*Exited)(nil),                        // 39: mako.v2.Exited
+	(*ListCommands)(nil),                  // 40: mako.v2.ListCommands
+	(*Commands)(nil),                      // 41: mako.v2.Commands
+	(*Command)(nil),                       // 42: mako.v2.Command
+	(*ListAgentModels)(nil),               // 43: mako.v2.ListAgentModels
+	(*AgentModel)(nil),                    // 44: mako.v2.AgentModel
+	(*AgentModels)(nil),                   // 45: mako.v2.AgentModels
+	(*InspectAgentHome)(nil),              // 46: mako.v2.InspectAgentHome
+	(*AgentHomeInfo)(nil),                 // 47: mako.v2.AgentHomeInfo
+	(*MigrateAgentHome)(nil),              // 48: mako.v2.MigrateAgentHome
+	(*AgentHomeMigrated)(nil),             // 49: mako.v2.AgentHomeMigrated
+	(*RunAgentPrompt)(nil),                // 50: mako.v2.RunAgentPrompt
+	(*AgentPromptResult)(nil),             // 51: mako.v2.AgentPromptResult
+	(*SwitchSessionAgent)(nil),            // 52: mako.v2.SwitchSessionAgent
+	(*SwitchSessionAgentResult)(nil),      // 53: mako.v2.SwitchSessionAgentResult
+	(*HandoffSummary)(nil),                // 54: mako.v2.HandoffSummary
+	(*ListMCPExtensionConfigs)(nil),       // 55: mako.v2.ListMCPExtensionConfigs
+	(*MCPExtensionConfig)(nil),            // 56: mako.v2.MCPExtensionConfig
+	(*MCPExtensionConfigs)(nil),           // 57: mako.v2.MCPExtensionConfigs
+	(*PromoteToWorktree)(nil),             // 58: mako.v2.PromoteToWorktree
+	(*PromoteToWorktreeResult)(nil),       // 59: mako.v2.PromoteToWorktreeResult
+	(*BranchSessionFromTurn)(nil),         // 60: mako.v2.BranchSessionFromTurn
+	(*BranchSessionResult)(nil),           // 61: mako.v2.BranchSessionResult
+	(*WorktreeLeftover)(nil),              // 62: mako.v2.WorktreeLeftover
+	(*ListWorktreeLeftovers)(nil),         // 63: mako.v2.ListWorktreeLeftovers
+	(*WorktreeLeftovers)(nil),             // 64: mako.v2.WorktreeLeftovers
+	(*ResolveWorktreeLeftover)(nil),       // 65: mako.v2.ResolveWorktreeLeftover
+	(*ResolveWorktreeLeftoverResult)(nil), // 66: mako.v2.ResolveWorktreeLeftoverResult
+	nil,                                   // 67: mako.v2.OpenSession.EnvEntry
+	(*timestamppb.Timestamp)(nil),         // 68: google.protobuf.Timestamp
+	(*OMPForm)(nil),                       // 69: mako.v2.OMPForm
 }
 var file_mako_v2_session_proto_depIdxs = []int32{
 	4,  // 0: mako.v2.Sessions.sessions:type_name -> mako.v2.SessionInfo
-	62, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
+	67, // 1: mako.v2.OpenSession.env:type_name -> mako.v2.OpenSession.EnvEntry
 	3,  // 2: mako.v2.OpenSession.worktree:type_name -> mako.v2.Worktree
-	63, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
-	63, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
-	63, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
+	68, // 3: mako.v2.SessionInfo.started_at:type_name -> google.protobuf.Timestamp
+	68, // 4: mako.v2.SessionInfo.status_at:type_name -> google.protobuf.Timestamp
+	68, // 5: mako.v2.SessionInfo.last_output:type_name -> google.protobuf.Timestamp
 	16, // 6: mako.v2.SessionInfo.approval:type_name -> mako.v2.Approval
 	3,  // 7: mako.v2.SessionInfo.worktree:type_name -> mako.v2.Worktree
-	63, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
+	68, // 8: mako.v2.SessionInfo.last_message:type_name -> google.protobuf.Timestamp
 	15, // 9: mako.v2.SessionInfo.tasks:type_name -> mako.v2.BackgroundTask
 	14, // 10: mako.v2.SessionInfo.notice:type_name -> mako.v2.Notice
 	12, // 11: mako.v2.SessionInfo.dialog:type_name -> mako.v2.ScreenDialog
@@ -5969,14 +6534,14 @@ var file_mako_v2_session_proto_depIdxs = []int32{
 	8,  // 14: mako.v2.SessionInfo.goal:type_name -> mako.v2.GoalStatus
 	5,  // 15: mako.v2.SessionInfo.worktree_setup:type_name -> mako.v2.WorktreeSetupStatus
 	6,  // 16: mako.v2.SessionInfo.program_status:type_name -> mako.v2.ProgramStatus
-	63, // 17: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
-	63, // 18: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
-	63, // 19: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
+	68, // 17: mako.v2.ProgramStatus.updated_at:type_name -> google.protobuf.Timestamp
+	68, // 18: mako.v2.AuthError.detected_at:type_name -> google.protobuf.Timestamp
+	68, // 19: mako.v2.GoalStatus.observed_at:type_name -> google.protobuf.Timestamp
 	44, // 20: mako.v2.AgentControls.model_catalog:type_name -> mako.v2.AgentModel
-	63, // 21: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
+	68, // 21: mako.v2.Approval.since:type_name -> google.protobuf.Timestamp
 	18, // 22: mako.v2.Approval.questions:type_name -> mako.v2.Question
 	17, // 23: mako.v2.Approval.options:type_name -> mako.v2.ApprovalOption
-	64, // 24: mako.v2.Approval.omp_form:type_name -> mako.v2.OMPForm
+	69, // 24: mako.v2.Approval.omp_form:type_name -> mako.v2.OMPForm
 	19, // 25: mako.v2.Question.options:type_name -> mako.v2.QuestionOption
 	20, // 26: mako.v2.AnswerApproval.answers:type_name -> mako.v2.QuestionAnswer
 	18, // 27: mako.v2.AnswerQuestion.questions:type_name -> mako.v2.Question
@@ -5992,11 +6557,15 @@ var file_mako_v2_session_proto_depIdxs = []int32{
 	4,  // 37: mako.v2.PromoteToWorktreeResult.session:type_name -> mako.v2.SessionInfo
 	4,  // 38: mako.v2.BranchSessionResult.session:type_name -> mako.v2.SessionInfo
 	54, // 39: mako.v2.BranchSessionResult.handoff:type_name -> mako.v2.HandoffSummary
-	40, // [40:40] is the sub-list for method output_type
-	40, // [40:40] is the sub-list for method input_type
-	40, // [40:40] is the sub-list for extension type_name
-	40, // [40:40] is the sub-list for extension extendee
-	0,  // [0:40] is the sub-list for field type_name
+	68, // 40: mako.v2.WorktreeLeftover.created_at:type_name -> google.protobuf.Timestamp
+	68, // 41: mako.v2.WorktreeLeftover.updated_at:type_name -> google.protobuf.Timestamp
+	62, // 42: mako.v2.WorktreeLeftovers.leftovers:type_name -> mako.v2.WorktreeLeftover
+	4,  // 43: mako.v2.ResolveWorktreeLeftoverResult.session:type_name -> mako.v2.SessionInfo
+	44, // [44:44] is the sub-list for method output_type
+	44, // [44:44] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_mako_v2_session_proto_init() }
@@ -6020,7 +6589,7 @@ func file_mako_v2_session_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mako_v2_session_proto_rawDesc), len(file_mako_v2_session_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   63,
+			NumMessages:   68,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
