@@ -163,8 +163,8 @@ func pluginSyncCard(m *model) ggui.Widget {
 	return card(row(
 		T("Sync plugins across nodes"),
 		T("Share plugin registries, store-installed plugins, non-secret settings and enabled states with mutually trusted nodes. Permissions and secrets stay on each node."),
-		ui.Switch(ggui.Bind(m.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins across nodes")).
-			BindDisabled(ggui.Not(m.WorkspaceSync)),
+		ui.Switch(ggui.Bind(m.settings.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins across nodes")).
+			BindDisabled(ggui.Not(m.settings.WorkspaceSync)),
 	))
 }
 

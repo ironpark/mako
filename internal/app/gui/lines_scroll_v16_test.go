@@ -15,8 +15,8 @@ import (
 func TestSettingsDaemonLogLinesVirtualizesAndFollowsEnd(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
-	m.Section.Set("daemon")
+	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
+	m.settings.Section.Set("daemon")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Scroll(daemonSettings(m))
@@ -38,7 +38,7 @@ func TestSettingsDaemonLogLinesVirtualizesAndFollowsEnd(t *testing.T) {
 		}
 		lines[i] = fmt.Sprintf("daemon log entry %03d", i)
 	}
-	m.DaemonLog.Set(lines)
+	m.settings.DaemonLog.Set(lines)
 	p.Settle(time.Second)
 
 	sem := p.Semantics().String()
@@ -60,7 +60,7 @@ func TestSettingsDaemonLogLinesVirtualizesAndFollowsEnd(t *testing.T) {
 		"daemon log entry 403",
 		"daemon log entry 404",
 	)
-	m.DaemonLog.Set(slid)
+	m.settings.DaemonLog.Set(slid)
 	p.Settle(time.Second)
 
 	sem = p.Semantics().String()

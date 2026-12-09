@@ -75,7 +75,7 @@ func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func
 		waitFor("the meta prompt saved", saved), signal("saved"),
 		draft("//"), frames(30), shot("84-metaprompt-list-after"),
 		draft(""),
-		do(func() { m.Page.Set("settings"); m.Section.Set("metaprompts") }), frames(30), shot("85-metaprompt-settings"),
+		do(func() { m.settings.Page.Set("settings"); m.settings.Section.Set("metaprompts") }), frames(30), shot("85-metaprompt-settings"),
 		do(func() { p().Tap(Tf("%s meta prompt", spec.MetaName)) }), frames(30), shot("86-metaprompt-builtin"),
 		signal("done"),
 	}

@@ -10,15 +10,12 @@ import (
 	"slices"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/skin"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -97,48 +94,19 @@ type model struct {
 	FontsGen   *ggui.StateValue[uint64]
 	fontLoader *fontLoader
 	// Reactive chrome dimensions scaled by Prefs.UIScale.
-	uiScale  *ggui.DerivedValue[float64]
-	headerH  *ggui.DerivedValue[float64]
-	tabBarH  *ggui.DerivedValue[float64]
-	footerH  *ggui.DerivedValue[float64]
-	Page     *ggui.StateValue[string] // "workspace" or "settings"
-	Section  *ggui.StateValue[string] // the settings page shown
-	Host     *ggui.StateValue[hostDraft]
-	formBase hostFormBase
-	// WorkspaceSync, PluginSync, and AgentSync control whether this node
-	// shares workspace, plugin config, and agent config with mutually trusted
-	// peers (config.Workspace), editable in Settings.
-	WorkspaceSync       *ggui.StateValue[bool]
-	PluginSync          *ggui.StateValue[bool]
-	AgentSync           *ggui.StateValue[bool]
-	IsolateHome         *ggui.StateValue[bool]
-	HandoffBudget       *ggui.StateValue[int]
-	SwitchAgent         *switchAgentState
-	PromoteWorktree     *promoteWorktreeState
-	ProjectDirs         *ggui.StateValue[[]string]
-	SSHHosts            *ggui.StateValue[[]config.SSHHost]
-	SSH                 *sshHostAsk
-	AgentDraft          *ggui.StateValue[[]agentDraft]
-	AgentCatalogs       *ggui.StateValue[map[string][]*protocol.AgentModel]
-	AgentCatalogLoading *ggui.StateValue[map[string]bool]
-	catalogAsked        map[string]bool // UI goroutine only
-	HomeMigrate         *homeMigrateState
-	HostNote            *ggui.StateValue[string]
-	// HostSaves counts each time the configuration Settings compares and
-	// shows was saved or read again by a sync: a signal for what reads it,
-	// which is none, as the note and the drafts may be left as they were.
-	HostSaves *ggui.StateValue[int]
-	// meshEditsOverABreak is set when a sync read a mesh that no longer
-	// reads while the page held edits of one that did: they are not to
-	// be saved over it until a revert shows what the file holds.
-	meshEditsOverABreak bool
-	// meshHeld is the page's mesh fields as the sync that set
-	// meshEditsOverABreak left them: edits made since, over the mesh then
-	// shown, are the user's to save.
-	meshHeld hostDraft
-	// meshHeldFrom is the mesh fields the sync read: a field of meshHeld
-	// that differs from it is held.
-	meshHeldFrom         hostDraft
+	uiScale *ggui.DerivedValue[float64]
+	headerH *ggui.DerivedValue[float64]
+	tabBarH *ggui.DerivedValue[float64]
+	footerH *ggui.DerivedValue[float64]
+	// settings is the Settings page's: navigation, drafts, configuration
+	// mirrors, catalogs, daemon control and access; see settings_state.go.
+	// UI goroutine only.
+	settings *settingsState
+	// daemonLog is the daemon log tail shared with the poll goroutine; see
+	// daemon_log_state.go.
+	daemonLog            daemonLogState
+	SwitchAgent          *switchAgentState
+	PromoteWorktree      *promoteWorktreeState
 	RenameOpen           *ggui.StateValue[bool]
 	RenameText           *ggui.StateValue[string]
 	RenameErr            *ggui.StateValue[string]
@@ -173,21 +141,6 @@ type model struct {
 	Search      *ggui.StateValue[searchView]
 	searchFocus ggui.FocusRef
 
-	DaemonState      *ggui.StateValue[daemonState]
-	DaemonLog        *ggui.StateValue[[]string]
-	daemonLogViewers atomic.Int32 // active Settings ▸ Daemon log views; atomic across UI and poll goroutines
-	lastTailedLogMu  sync.Mutex   // serializes background tailing and guards lastTailedInit and lastTailedLog
-	lastTailedInit   bool
-	lastTailedLog    []string
-	daemonGen        int  // UI goroutine only; see startAutoDaemon
-	daemonProbing    bool // a probe of the daemon is under way; see recoverLocalDaemon
-
-	// Access is who the daemon lets in and the requests waiting; nil while
-	// unknown, or with the mesh off.
-	Access          *ggui.StateValue[*protocol.AccessInfo]
-	AccessNote      *ggui.StateValue[string]     // the last access change's outcome
-	AccessKey       *ggui.StateValue[string]     // a key being let in, as typed
-	asked           map[string]ui.ToastID        // requests told of, by their toasts; UI goroutine only
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
 	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
 	ws              *wsState                     // how the workspace is kept and written down; see wsstate.go
@@ -302,27 +255,9 @@ func newModel(cfg *config.Config, addr string) *model {
 		Fonts:                ggui.State(fontCatalog{}),
 		FontsGen:             ggui.State(uint64(0)),
 		fontLoader:           newFontLoader(),
-		Page:                 ggui.State("workspace"),
-		Section:              ggui.State("general"),
-		Host:                 ggui.State(draftFrom(cfg)),
-		formBase:             newHostFormBase(cfg, nil),
-		WorkspaceSync:        ggui.State(workspaceSyncs(cfg)),
-		PluginSync:           ggui.State(cfg.Workspace.PluginsEnabled()),
-		AgentSync:            ggui.State(cfg.Workspace.AgentsEnabled()),
-		IsolateHome:          ggui.State(cfg.IsolateHome),
-		HandoffBudget:        ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
+		settings:             newSettingsState(cfg),
 		SwitchAgent:          newSwitchAgentState(),
 		PromoteWorktree:      newPromoteWorktreeState(),
-		ProjectDirs:          ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
-		SSHHosts:             ggui.State(config.NormalizeSSHHosts(cfg.SSHHosts)).WithEqual(equalSSHHosts),
-		SSH:                  newSSHHostAsk(),
-		AgentDraft:           ggui.State(draftAgents(cfg.Agents)).WithEqual(slices.Equal),
-		AgentCatalogs:        ggui.State(map[string][]*protocol.AgentModel{}).WithEqual(equalCatalogMaps),
-		AgentCatalogLoading:  ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		catalogAsked:         map[string]bool{},
-		HomeMigrate:          newHomeMigrateState(),
-		HostNote:             ggui.State(""),
-		HostSaves:            ggui.State(0),
 		RenameOpen:           ggui.State(false),
 		RenameText:           ggui.State(""),
 		RenameErr:            ggui.State(""),
@@ -351,14 +286,8 @@ func newModel(cfg *config.Config, addr string) *model {
 		prefsWriter:          &fileWriter{what: "settings"},
 		titleCache:           loadTitleCache(time.Now()),
 		hl:                   newHighlighter(),
-		DaemonState:          ggui.State(daemonState{}),
-		DaemonLog:            ggui.State([]string(nil)).WithEqual(slices.Equal),
 		toaster:              ui.NewToaster(),
-		Access:               ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
 		Devices:              ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
-		AccessNote:           ggui.State(""),
-		AccessKey:            ggui.State(""),
-		asked:                map[string]ui.ToastID{},
 		AccountUsage:         newAccountUsageState(),
 		Races:                newRaceState(),
 		diffChanges:          newDiffChangesState(),
@@ -1006,28 +935,20 @@ func (m *model) stepUIScale(delta int) {
 	})
 }
 
-// openSettings shows the settings page, at a section when one is named.
+// openSettings shows the settings page, at a section when one is named,
+// its drafts read again from config.json.
 func (m *model) openSettings(section string) {
-	if section != "" {
-		m.Section.Set(canonicalSettingsSection(section))
-	}
 	if path, err := config.Path(); err == nil {
 		if doc, rerr := config.ReadDocument(path); rerr == nil && doc.Exists {
 			m.applyLoadedDocument(doc)
 		} else {
-			m.formBase = newHostFormBase(m.cfg, nil)
+			m.settings.readBase(m.cfg, nil)
 		}
 	} else {
-		m.formBase = newHostFormBase(m.cfg, nil)
+		m.settings.readBase(m.cfg, nil)
 	}
-	m.Host.Set(draftFrom(&m.formBase.Config))
-	m.AgentDraft.Set(draftAgents(m.formBase.Config.Agents))
-	// The draft is put back to what the window holds: no mesh edits are
-	// held over a break any more, the page showing the mesh as read.
-	m.meshEditsOverABreak = false
-	m.HostNote.Set("")
 	m.reloadThemes()
-	m.Page.Set("settings")
+	m.settings.enter(section)
 }
 
 // shutdown detaches every terminal, flushes state, and closes windows while

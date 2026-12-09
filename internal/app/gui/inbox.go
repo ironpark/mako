@@ -143,7 +143,7 @@ func (m *model) openInbox() {
 }
 
 func (m *model) toggleInbox() {
-	if m.SidebarPage != nil && ggui.Peek(m.SidebarPage) == sidebarPageInbox && ggui.Peek(m.Page) == "workspace" {
+	if m.SidebarPage != nil && ggui.Peek(m.SidebarPage) == sidebarPageInbox && m.settings.onWorkspace() {
 		m.clearSidebarPage()
 		return
 	}
@@ -503,8 +503,8 @@ func inboxSidebarRow(m *model, sw *spaceWindowState) ggui.Widget {
 			if ggui.Peek(active) == sidebarPageInbox {
 				active.Set("")
 			} else {
-				if sw == nil && m.Page != nil && ggui.Peek(m.Page) != "workspace" {
-					m.Page.Set("workspace")
+				if sw == nil {
+					m.settings.leaveSettings()
 				}
 				active.Set(sidebarPageInbox)
 			}

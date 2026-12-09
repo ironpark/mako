@@ -189,7 +189,7 @@ func TestNameDialogKeyboardNav(t *testing.T) {
 func TestHomeMigrateDialogKeyboardNav(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	h := m.HomeMigrate
+	h := m.settings.HomeMigrate
 	h.TargetIsolate.Set(true)
 	h.Info.Set(&protocol.AgentHomeInfo{
 		Supported:     true,
@@ -239,7 +239,7 @@ func TestHomeMigrateDialogKeyboardNav(t *testing.T) {
 	if ggui.Peek(h.Open) {
 		t.Fatal("activating Switch without migrating did not close homeMigrateDialog")
 	}
-	if !ggui.Peek(m.IsolateHome) {
+	if !ggui.Peek(m.settings.IsolateHome) {
 		t.Fatal("Switch without migrating did not persist IsolateHome=true")
 	}
 

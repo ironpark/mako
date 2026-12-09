@@ -45,7 +45,7 @@ func newHomeMigrateState() *homeMigrateState {
 func isolateHomeCard(m *model) ggui.Widget {
 	base, _ := agentspec.IsolatedHomeBase()
 	on := ggui.Bind(func() bool {
-		return m.IsolateHome.Get()
+		return m.settings.IsolateHome.Get()
 	}, func(v bool) {
 		m.requestIsolateHome(v)
 	})
@@ -98,7 +98,7 @@ func (m *model) requestIsolateHome(isolate bool) {
 			return
 		}
 		if info.GetSavedSessions() > 0 || info.GetHasConfig() {
-			h := m.HomeMigrate
+			h := m.settings.HomeMigrate
 			h.TargetIsolate.Set(isolate)
 			h.Info.Set(info)
 			h.CopyConfig.Set(info.GetHasConfig())
@@ -113,7 +113,7 @@ func (m *model) requestIsolateHome(isolate bool) {
 }
 
 func (m *model) applyHomeMigration(migrate bool) {
-	h := m.HomeMigrate
+	h := m.settings.HomeMigrate
 	if ggui.Peek(h.Busy) {
 		return
 	}
@@ -172,21 +172,21 @@ func (m *model) persistIsolateHome(isolate bool) {
 		return config.MergeReport{}, nil
 	})
 	if err != nil {
-		m.HostNote.Set(Tf("Could not save: %v", err))
+		m.settings.HostNote.Set(Tf("Could not save: %v", err))
 		return
 	}
 	m.applyImmediateSave(res)
 	if res.Changed && m.link != nil {
 		m.link.pollNow()
 	}
-	for agentName := range ggui.Peek(m.AgentCatalogs) {
+	for agentName := range ggui.Peek(m.settings.AgentCatalogs) {
 		m.loadAgentCatalog(agentName, true)
 	}
-	m.HostNote.Set(T("Saved. Sessions started from now on use it."))
+	m.settings.HostNote.Set(T("Saved. Sessions started from now on use it."))
 }
 
 func homeMigrateDialog(m *model) ggui.Widget {
-	h := m.HomeMigrate
+	h := m.settings.HomeMigrate
 	hasErr := ggui.Map(h.Err, func(s string) bool { return s != "" })
 	body := ggui.Reactive(func() ggui.Widget {
 		info := h.Info.Get()

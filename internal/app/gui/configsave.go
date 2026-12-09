@@ -15,7 +15,6 @@ import (
 	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/pkg/fsutil"
@@ -221,9 +220,9 @@ func mergedStructFields[T any](draft, base, disk T) T {
 }
 
 func (m *model) saveHostMerged() {
-	baseCfg := m.formBase.Config.Clone()
+	baseCfg := m.settings.base().Clone()
 	read := draftFrom(baseCfg)
-	rawPage := ggui.Peek(m.Host)
+	rawPage := ggui.Peek(m.settings.Host)
 	page := hostAsRead(rawPage, read)
 
 	nameEdited := page.Name != read.Name
@@ -236,12 +235,12 @@ func (m *model) saveHostMerged() {
 
 	// Validate edited Host/P2P/Shell inputs before touching disk.
 	if strings.TrimSpace(page.Name) == "" {
-		m.HostNote.Set(T("the node needs a name"))
+		m.settings.HostNote.Set(T("the node needs a name"))
 		return
 	}
 	if p2pEdited {
 		if _, _, err := (config.P2P{Listen: strings.TrimSpace(page.Listen)}).HostPort(); err != nil {
-			m.HostNote.Set(Tf("the listen address is a host and a port, such as :%d", config.DefaultP2PPort))
+			m.settings.HostNote.Set(Tf("the listen address is a host and a port, such as :%d", config.DefaultP2PPort))
 			return
 		}
 	}
@@ -249,20 +248,20 @@ func (m *model) saveHostMerged() {
 	if shellEdited {
 		var err error
 		if oursShell.Command, err = agentspec.SplitArgs(page.ShellCommand); err != nil {
-			m.HostNote.Set(Tf("the shell's program: %v", err))
+			m.settings.HostNote.Set(Tf("the shell's program: %v", err))
 			return
 		}
 		if oursShell.Args, err = agentspec.SplitArgs(page.ShellArgs); err != nil {
-			m.HostNote.Set(Tf("the shell's flags: %v", err))
+			m.settings.HostNote.Set(Tf("the shell's flags: %v", err))
 			return
 		}
 		if oursShell.Env, err = parseEnvLocalized(page.ShellEnv); err != nil {
-			m.HostNote.Set(Tf("the shell's environment: %v", err))
+			m.settings.HostNote.Set(Tf("the shell's environment: %v", err))
 			return
 		}
 	}
 
-	agentRows := ggui.Peek(m.AgentDraft)
+	agentRows := ggui.Peek(m.settings.AgentDraft)
 	baseAgentRows := draftAgents(baseCfg.Agents)
 	agentsEdited := !sameAgentsAgainstBase(agentRows, baseAgentRows)
 	var (
@@ -273,7 +272,7 @@ func (m *model) saveHostMerged() {
 		var err error
 		oursAgents, agentOpts, err = applyAgentsWithRenames(agentRows)
 		if err != nil {
-			m.HostNote.Set(err.Error())
+			m.settings.HostNote.Set(err.Error())
 			return
 		}
 	}
@@ -315,7 +314,7 @@ func (m *model) saveHostMerged() {
 			diskP2P := doc.Config.P2P
 			leaving := netIDEdited(page, read) && strings.TrimSpace(page.MeshNetID) == ""
 			brokenSinceRead := diskP2P.Mesh.DecodeError() != nil && !sameMeshWritten(diskP2P.Mesh, baseCfg.P2P.Mesh)
-			heldOverABreak := m.meshEditsOverABreak && stillHeld(hostAsRead(rawPage, m.meshHeldFrom).meshPart(), m.meshHeld, m.meshHeldFrom)
+			heldOverABreak := m.settings.meshHeldOverABreak(rawPage)
 			if meshEdited && !leaving && diskP2P.Mesh.DecodeError() != nil && (brokenSinceRead || heldOverABreak) {
 				return rep, &userSaveError{msg: T("p2p.mesh in config.json no longer reads since Settings read it: revert to see it, then edit it again")}
 			}
@@ -375,10 +374,10 @@ func (m *model) saveHostMerged() {
 	})
 	if err != nil {
 		if uerr, ok := errors.AsType[*userSaveError](err); ok {
-			m.HostNote.Set(uerr.msg)
+			m.settings.HostNote.Set(uerr.msg)
 			return
 		}
-		m.HostNote.Set(Tf("Could not save: %v", err))
+		m.settings.HostNote.Set(Tf("Could not save: %v", err))
 		return
 	}
 
@@ -391,16 +390,8 @@ func (m *model) saveHostMerged() {
 	nextCfg := m.cfg.Clone()
 	copyReadableFromSaved(nextCfg, res.Saved, res.SectionErrors)
 	*m.cfg = *nextCfg
-	m.formBase = hostFormBase{
-		Config:     *nextCfg.Clone(),
-		SectionErr: maps.Clone(res.SectionErrors),
-	}
-	clear(m.catalogAsked)
-	m.meshEditsOverABreak = false
-	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
-	m.Host.Set(draftFrom(m.cfg))
+	m.settings.commitSaved(m.cfg, res.SectionErrors)
 	m.sessions.setAgents(agentspec.Targets(m.cfg.Agents))
-	m.AgentDraft.Set(draftAgents(m.cfg.Agents))
 	m.syncNonFormSignalsFromCfg(m.cfg)
 	if res.Changed && m.link != nil {
 		m.link.pollNow()
@@ -410,7 +401,7 @@ func (m *model) saveHostMerged() {
 	if agentsOnly {
 		baseNote = T("Saved. Sessions started from now on use it.")
 	}
-	m.HostNote.Set(formatMergeNote(baseNote, res.Report))
+	m.settings.HostNote.Set(formatMergeNote(baseNote, res.Report))
 }
 
 func recordP2POverrides(page, read, disk hostDraft, rep *config.MergeReport) {
@@ -471,17 +462,15 @@ func (m *model) revertHostFromDisk() {
 				}
 			}
 		} else {
-			m.formBase = newHostFormBase(m.cfg, nil)
+			m.settings.readBase(m.cfg, nil)
 		}
 	}
-	m.meshEditsOverABreak = false
-	m.Host.Set(draftFrom(&m.formBase.Config))
-	m.AgentDraft.Set(draftAgents(m.formBase.Config.Agents))
-	m.HostNote.Set("")
+	m.settings.resetDraftsToBase()
+	m.settings.HostNote.Set("")
 	if readErr != nil {
-		m.HostNote.Set(Tf("Could not read config.json: %v", readErr))
+		m.settings.HostNote.Set(Tf("Could not read config.json: %v", readErr))
 	}
-	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
+	m.settings.bumpSaves()
 }
 
 // applyLoadedDocument updates m.cfg, m.formBase, and auxiliary signals from a
@@ -491,7 +480,7 @@ func (m *model) applyLoadedDocument(doc *config.Document) {
 	merged := m.cfg.Clone()
 	copyReadableSections(merged, doc)
 	*m.cfg = *merged
-	m.formBase = newHostFormBase(merged, doc)
+	m.settings.readBase(merged, doc)
 	m.syncNonFormSignalsFromCfg(merged)
 	m.sessions.setAgents(agentspec.Targets(merged.Agents))
 }
@@ -573,13 +562,7 @@ func copyReadableFromSaved(dst, src *config.Config, secErr map[string]error) {
 }
 
 func (m *model) syncNonFormSignalsFromCfg(cfg *config.Config) {
-	m.WorkspaceSync.Set(workspaceSyncs(cfg))
-	m.PluginSync.Set(cfg.Workspace.PluginsEnabled())
-	m.AgentSync.Set(cfg.Workspace.AgentsEnabled())
-	m.IsolateHome.Set(cfg.IsolateHome)
-	m.HandoffBudget.Set(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens))
-	m.ProjectDirs.Set(config.NormalizeProjectDirs(cfg.ProjectDirs))
-	m.SSHHosts.Set(config.NormalizeSSHHosts(cfg.SSHHosts))
+	m.settings.syncFromConfig(cfg)
 	if m.ext != nil {
 		m.ext.MCPServers.Set(maps.Clone(cfg.ContextServers))
 	}
@@ -600,14 +583,14 @@ func (m *model) rebaseFromDisk() {
 	nextLive := m.cfg.Clone()
 	copyReadableSections(nextLive, doc)
 
-	oldBase := m.formBase.Config.Clone()
+	oldBase := m.settings.base().Clone()
 	newBase := nextLive.Clone()
 	// Keep previous base values for sections that failed to decode on disk.
 	for sec := range doc.SectionErrors() {
 		restoreSectionFromBase(newBase, oldBase, sec)
 	}
 
-	rawDraft := ggui.Peek(m.Host)
+	rawDraft := ggui.Peek(m.settings.Host)
 	was := draftFrom(oldBase)
 	now := draftFrom(newBase)
 	normDraft := hostAsRead(rawDraft, was)
@@ -618,34 +601,27 @@ func (m *model) rebaseFromDisk() {
 		mergedP2PDraft := hostAsRead(normDraft.withP2P(mergedStructFields(normDraft, was, now)), now)
 		switch {
 		case newBase.P2P.Mesh.DecodeError() == nil:
-			m.meshEditsOverABreak = false
+			m.settings.releaseMeshHold()
 		case sameMeshWritten(newBase.P2P.Mesh, oldBase.P2P.Mesh):
 			// Same break read again: leave held state as is.
 		case hostWasDirty && mergedP2PDraft.meshPart() != now.meshPart():
-			m.meshEditsOverABreak, m.meshHeld, m.meshHeldFrom = true, mergedP2PDraft.meshPart(), now.meshPart()
+			m.settings.holdMeshEdits(mergedP2PDraft.meshPart(), now.meshPart())
 		default:
-			m.meshEditsOverABreak = false
+			m.settings.releaseMeshHold()
 		}
 	}
 
 	var rebaseRep config.MergeReport
 	rebasedHost := rebaseHostDraftFields(rawDraft, oldBase, newBase, doc, &rebaseRep)
-	rebasedAgents := rebaseAgentDraftRows(ggui.Peek(m.AgentDraft), oldBase, newBase, doc, &rebaseRep)
+	rebasedAgents := rebaseAgentDraftRows(ggui.Peek(m.settings.AgentDraft), oldBase, newBase, doc, &rebaseRep)
 
 	*m.cfg = *nextLive
-	m.formBase = hostFormBase{
-		Config:     *newBase,
-		SectionErr: doc.SectionErrors(),
-	}
-
-	m.Host.Set(rebasedHost)
-	m.AgentDraft.Set(rebasedAgents)
-	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
+	m.settings.rebaseOnto(hostFormBase{Config: *newBase, SectionErr: doc.SectionErrors()}, rebasedHost, rebasedAgents)
 	m.sessions.setAgents(agentspec.Targets(nextLive.Agents))
 	m.syncNonFormSignalsFromCfg(nextLive)
 	m.rebaseMCPTexts(nextLive.ContextServers)
 	if !rebaseRep.Empty() {
-		m.HostNote.Set(formatMergeNote("", rebaseRep))
+		m.settings.HostNote.Set(formatMergeNote("", rebaseRep))
 	}
 	m.invalidateSessionMetaPrompts()
 }

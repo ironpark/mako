@@ -3,12 +3,10 @@ package gui
 import (
 	"context"
 	"errors"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/daemonctl"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -419,41 +417,32 @@ func (m *model) setLink(embedAddr string) {
 // Settings ▸ Daemon is showing the log view, posting to the UI only when the
 // tailed lines actually change (or need clearing for a non-default socket).
 func (m *model) tailDaemonLog() {
-	if m.daemonLogViewers.Load() <= 0 {
+	if !m.daemonLog.watched() {
 		return
 	}
 	post := m.post
 	if post == nil {
 		return
 	}
-	m.lastTailedLogMu.Lock()
-	defer m.lastTailedLogMu.Unlock()
-	if m.daemonLogViewers.Load() <= 0 {
-		return
-	}
-	var logs []string
-	if isDefaultDaemonSocket(m.link.externalAddr()) {
-		if logPath, err := daemonctl.LogPath(""); err == nil {
-			logs, _ = daemonctl.TailLog(logPath, 400)
+	m.daemonLog.tail(func() []string {
+		if !isDefaultDaemonSocket(m.link.externalAddr()) {
+			return nil
 		}
-	}
-	if m.lastTailedInit && slices.Equal(m.lastTailedLog, logs) {
-		return
-	}
-	if !m.lastTailedInit && len(logs) == 0 {
-		m.lastTailedInit = true
-		m.lastTailedLog = nil
-		return
-	}
-	m.lastTailedInit = true
-	m.lastTailedLog = logs
-	post(func() { m.DaemonLog.Set(logs) })
+		logPath, err := daemonctl.LogPath("")
+		if err != nil {
+			return nil
+		}
+		logs, _ := daemonctl.TailLog(logPath, 400)
+		return logs
+	}, func(logs []string) {
+		post(func() { m.settings.DaemonLog.Set(logs) })
+	})
 }
 
 // tailDaemonLogAsync triggers an immediate off-thread log tail when a Settings
 // log view mounts.
 func (m *model) tailDaemonLogAsync() {
-	if m.post == nil || m.daemonLogViewers.Load() <= 0 {
+	if m.post == nil || !m.daemonLog.watched() {
 		return
 	}
 	go m.tailDaemonLog()
@@ -461,7 +450,7 @@ func (m *model) tailDaemonLogAsync() {
 
 // poll fetches the mesh view on a worker and publishes it on the UI thread.
 func (m *model) poll(ctx context.Context) {
-	if m.daemonLogViewers.Load() > 0 {
+	if m.daemonLog.watched() {
 		m.tailDaemonLog()
 	}
 	if !m.link.isLinked() {
@@ -571,7 +560,7 @@ func (m *model) poll(ctx context.Context) {
 		noteAgents(nodes)
 		m.sessions.Nodes.Set(nodes)
 		if fetchAccess {
-			m.Access.Set(access)
+			m.settings.Access.Set(access)
 			m.noteRequests(access)
 		}
 		if devices != nil {
@@ -614,7 +603,7 @@ func (m *model) poll(ctx context.Context) {
 		}
 		if plugins != nil && m.link.generation() == gen {
 			m.setPluginList(plugins)
-			if ggui.Peek(m.Page) == "settings" && canonicalSettingsSection(ggui.Peek(m.Section)) == pluginsSection.id {
+			if m.settings.showingSection(pluginsSection.id) {
 				m.loadRegistries()
 			}
 		}

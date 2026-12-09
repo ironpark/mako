@@ -533,7 +533,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.showTab("s-work")
-	m.Page.Set("settings") // main window is in Settings
+	m.settings.Page.Set("settings") // main window is in Settings
 
 	sw := m.openSpaceWindow("sp-oss")
 	if sw == nil {
@@ -557,7 +557,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	if got := ggui.Peek(sw.sidebarPage); got != sidebarPageInbox {
 		t.Fatalf("sw.sidebarPage = %q, want %q", got, sidebarPageInbox)
 	}
-	if got := ggui.Peek(m.Page); got != "settings" {
+	if got := ggui.Peek(m.settings.Page); got != "settings" {
 		t.Fatalf("main window m.Page mutated to %q from Space window click, want settings", got)
 	}
 

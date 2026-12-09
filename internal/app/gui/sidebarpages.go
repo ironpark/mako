@@ -193,9 +193,7 @@ func activeSidebarPageDerived(m *model, active *ggui.StateValue[string]) *ggui.D
 // openSidebarPage activates blockName in the central content area ("" returns
 // to the workspace panes) and exits Settings if open.
 func (m *model) openSidebarPage(blockName string) {
-	if m.Page != nil && ggui.Peek(m.Page) != "workspace" {
-		m.Page.Set("workspace")
-	}
+	m.settings.leaveSettings()
 	if m.SidebarPage != nil {
 		m.SidebarPage.Set(blockName)
 	}
@@ -244,8 +242,8 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 				if ggui.Peek(active) == p.Block {
 					active.Set("")
 				} else {
-					if sw == nil && m.Page != nil && ggui.Peek(m.Page) != "workspace" {
-						m.Page.Set("workspace")
+					if sw == nil {
+						m.settings.leaveSettings()
 					}
 					active.Set(p.Block)
 				}

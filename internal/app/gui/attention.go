@@ -77,7 +77,7 @@ func (m *model) inView(id string) bool {
 	}
 	for _, g := range m.layout.peekTree().groups() {
 		if g.Active == id {
-			return ggui.Peek(m.Page) == "workspace"
+			return m.settings.onWorkspace()
 		}
 	}
 	return false
@@ -398,7 +398,7 @@ func (m *model) reveal(target string) {
 	} else if run, ok := strings.CutPrefix(target, "forge:"); ok {
 		m.revealForge(run)
 	} else if id, ok := strings.CutPrefix(target, "session:"); ok {
-		m.Page.Set("workspace")
+		m.settings.Page.Set("workspace")
 		m.selectSession(id)
 	}
 }
@@ -409,7 +409,7 @@ func followAttention(m *model) {
 	ggui.Effect(func() ggui.Cleanup {
 		m.layout.activeTab()
 		m.layout.tree()
-		m.Page.Get()
+		m.settings.Page.Get()
 		if m.SidebarPage != nil {
 			m.SidebarPage.Get()
 		}

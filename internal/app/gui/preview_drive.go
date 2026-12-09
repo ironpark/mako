@@ -77,7 +77,7 @@ func drivePreview(m *model, p func() *ggui.Probe, sig string, do func(func()) pr
 		case "settings":
 			pending = []previewStep{do(func() { m.openSettings(arg) }), frames(20), ack(cmd)}
 		case "workspace":
-			pending = []previewStep{do(func() { m.Page.Set("workspace") }), frames(10), ack(cmd)}
+			pending = []previewStep{do(func() { m.settings.Page.Set("workspace") }), frames(10), ack(cmd)}
 		case "wait":
 			waiting, since = arg, time.Now()
 		case "install":

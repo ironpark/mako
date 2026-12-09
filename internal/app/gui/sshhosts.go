@@ -101,7 +101,7 @@ func (m *model) openAddSSHHost(onSaved func(nodeID string)) {
 }
 
 func (m *model) openAddSSHHostIn(owner string, onSaved func(nodeID string)) {
-	a := m.SSH
+	a := m.settings.SSH
 	a.onSaved = onSaved
 	a.onClose = nil
 	a.baseHost = nil
@@ -134,7 +134,7 @@ func (m *model) openAddSSHHostIn(owner string, onSaved func(nodeID string)) {
 // ConfigHosts, for the import chips and for a connection name that names
 // one of its Host aliases.
 func (m *model) scanSSHConfig() {
-	a := m.SSH
+	a := m.settings.SSH
 	post := m.post
 	go func() {
 		found := sshremote.DiscoverConfigHosts()
@@ -152,7 +152,7 @@ func (m *model) openEditSSHHost(h config.SSHHost) {
 }
 
 func (m *model) openEditSSHHostIn(owner string, h config.SSHHost) {
-	a := m.SSH
+	a := m.settings.SSH
 	a.onSaved = nil
 	a.onClose = nil
 	baseCopy := h.Clone()
@@ -198,7 +198,7 @@ func (m *model) openAddSSHHostOverIn(owner string, hide, restore func(), onSaved
 		hide()
 	}
 	m.openAddSSHHostIn(owner, onSaved)
-	m.SSH.onClose = restore
+	m.settings.SSH.onClose = restore
 }
 
 // openEditSSHHostOverIn opens the Edit SSH host modal in the window matching
@@ -208,8 +208,8 @@ func (m *model) openEditSSHHostOverIn(owner string, hide, restore func(), h conf
 		hide()
 	}
 	m.openEditSSHHostIn(owner, h)
-	m.SSH.onSaved = onSaved
-	m.SSH.onClose = restore
+	m.settings.SSH.onSaved = onSaved
+	m.settings.SSH.onClose = restore
 }
 
 // sshTarget is the SSH target the dialog connects to: the Host field, or,
@@ -310,7 +310,7 @@ func sshHostToProto(h config.SSHHost) *protocol.SSHHostSpec {
 }
 
 func (m *model) testSSHHostDraft() {
-	a := m.SSH
+	a := m.settings.SSH
 	if ggui.Peek(a.Testing) {
 		return
 	}
@@ -388,7 +388,7 @@ func (m *model) testSSHHostDraft() {
 // installSSHHostMakod builds or uploads makod to the host configured in the
 // SSH host dialog and verifies it remotely.
 func (m *model) installSSHHostMakod() {
-	a := m.SSH
+	a := m.settings.SSH
 	if ggui.Peek(a.Installing) || ggui.Peek(a.Testing) {
 		return
 	}
@@ -468,7 +468,7 @@ func (m *model) installSSHHostMakod() {
 }
 
 func (m *model) submitSSHHost() {
-	a := m.SSH
+	a := m.settings.SSH
 	h, err := a.buildHost()
 	if err != nil {
 		a.Err.Set(err.Error())
@@ -480,7 +480,7 @@ func (m *model) submitSSHHost() {
 		cfgIDs[ch.ID] = true
 	}
 	var inMemoryExtra []config.SSHHost
-	for _, mh := range ggui.Peek(m.SSHHosts) {
+	for _, mh := range ggui.Peek(m.settings.SSHHosts) {
 		if !cfgIDs[mh.ID] && mh.ID != editing {
 			inMemoryExtra = append(inMemoryExtra, mh.Clone())
 		}
@@ -561,7 +561,7 @@ func (m *model) submitSSHHost() {
 func (m *model) setSSHHostDisabled(id string, disabled bool) {
 	var baseHost config.SSHHost
 	hadBase := false
-	for _, h := range ggui.Peek(m.SSHHosts) {
+	for _, h := range ggui.Peek(m.settings.SSHHosts) {
 		if h.ID == id {
 			baseHost = h.Clone()
 			hadBase = true
@@ -650,7 +650,7 @@ func (m *model) sshHostFor(nodeID string) (config.SSHHost, bool) {
 	if !config.IsSSHNodeID(nodeID) {
 		return config.SSHHost{}, false
 	}
-	for _, h := range ggui.Peek(m.SSHHosts) {
+	for _, h := range ggui.Peek(m.settings.SSHHosts) {
 		if h.NodeID() == nodeID {
 			return h, true
 		}
@@ -666,7 +666,7 @@ func sshHostDialog(m *model) ggui.Widget {
 // sshHostDialogFor renders the Add / Edit SSH Host modal only in the window
 // matching owner ("" for the main window, or sw.spaceID for a Space window).
 func sshHostDialogFor(m *model, owner string) ggui.Widget {
-	a := m.SSH
+	a := m.settings.SSH
 	open := ggui.Bind(func() bool {
 		return a.Open.Get() && a.Owner.Get() == owner
 	}, func(v bool) {
@@ -697,7 +697,7 @@ func sshHostDialogFor(m *model, owner string) ggui.Widget {
 }
 
 func sshHostForm(m *model, submitLabel string) ggui.Widget {
-	a := m.SSH
+	a := m.settings.SSH
 	mono := ggui.TextStyle{Font: ggui.DefaultMonoFont()}
 
 	// Quick import chips from ~/.ssh/config when adding a new host.
@@ -710,7 +710,7 @@ func sshHostForm(m *model, submitLabel string) ggui.Widget {
 			return widget.Box()
 		}
 		existing := map[string]bool{}
-		for _, h := range m.SSHHosts.Get() {
+		for _, h := range m.settings.SSHHosts.Get() {
 			existing[h.Host] = true
 		}
 		chips := make([]ggui.Widget, 0, min(len(hosts), 12))
@@ -939,7 +939,7 @@ func sshHostsSection(m *model) ggui.Widget {
 	).Align(widget.AlignCenter)
 
 	list := ggui.Reactive(func() ggui.Widget {
-		hosts := m.SSHHosts.Get()
+		hosts := m.settings.SSHHosts.Get()
 		nodes := m.sessions.nodes()
 		if len(hosts) == 0 {
 			return card(row(

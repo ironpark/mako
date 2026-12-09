@@ -194,7 +194,7 @@ func (m *model) askSwitchAgentIn(windowID, id, preselectTarget, note string) {
 	if ag, _ := agentspec.SplitTarget(chosen); ag != "" && m.post != nil {
 		m.ensureAgentCatalog(ag)
 	}
-	budget := transcript.NormalizeHandoffBudget(ggui.Peek(m.HandoffBudget))
+	budget := transcript.NormalizeHandoffBudget(ggui.Peek(m.settings.HandoffBudget))
 	st := m.SwitchAgent
 	st.WindowID.Set(windowID)
 	st.SessionID.Set(id)
@@ -227,7 +227,7 @@ func (m *model) submitSwitchAgent() {
 	toModel := strings.TrimSpace(ggui.Peek(st.Model))
 	budget, _ := strconv.Atoi(strings.TrimSpace(ggui.Peek(st.Budget)))
 	if budget <= 0 {
-		budget = transcript.NormalizeHandoffBudget(ggui.Peek(m.HandoffBudget))
+		budget = transcript.NormalizeHandoffBudget(ggui.Peek(m.settings.HandoffBudget))
 	}
 	note := strings.TrimSpace(ggui.Peek(st.Note))
 	windowID := ggui.Peek(st.WindowID)
@@ -438,7 +438,7 @@ func switchAgentDialogIn(m *model, windowID string) ggui.Widget {
 		curLabel := sessionLabel(s)
 
 		targetAgent, _ := agentspec.SplitTarget(selectedTarget)
-		catalog := m.AgentCatalogs.Get()[targetAgent]
+		catalog := m.settings.AgentCatalogs.Get()[targetAgent]
 		modelOpts := []string{""}
 		modelLabels := map[string]string{"": T("Agent default")}
 		for _, cm := range catalog {
@@ -590,7 +590,7 @@ func handoffDivider(msg *protocol.ChatMessage) ggui.Widget {
 // default token budget for mid-session agent handoffs.
 func handoffBudgetCard(m *model) ggui.Widget {
 	binding := ggui.Bind(func() string {
-		return strconv.Itoa(transcript.NormalizeHandoffBudget(m.HandoffBudget.Get()))
+		return strconv.Itoa(transcript.NormalizeHandoffBudget(m.settings.HandoffBudget.Get()))
 	}, func(v string) {
 		n, err := strconv.Atoi(strings.TrimSpace(v))
 		if err != nil {

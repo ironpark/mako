@@ -47,7 +47,7 @@ func (m *model) applyDaemonMode() {
 	default: // auto
 		addr := m.externalAddr()
 		m.link.setPending()
-		m.setDaemonState(func(s *daemonState) { s.Mode, s.Stopped, s.Err = "", false, "" })
+		m.settings.setDaemonState(func(s *daemonState) { s.Mode, s.Stopped, s.Err = "", false, "" })
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
 			defer cancel()
@@ -71,7 +71,7 @@ func (m *model) applyDaemonMode() {
 
 func (m *model) useExternal() {
 	addr := m.externalAddr()
-	m.setDaemonState(func(s *daemonState) { *s = daemonState{Mode: "external", Addr: addr, Since: time.Now()} })
+	m.settings.setDaemonState(func(s *daemonState) { *s = daemonState{Mode: "external", Addr: addr, Since: time.Now()} })
 	m.setLink("")
 }
 
@@ -83,12 +83,11 @@ func (m *model) startAutoDaemon(addr string) {
 		return
 	}
 	m.link.setPending()
-	m.setDaemonState(func(s *daemonState) {
+	m.settings.setDaemonState(func(s *daemonState) {
 		*s = daemonState{Mode: "external", Starting: true, Addr: addr}
 	})
 	m.link.hangUp()
-	m.daemonGen++
-	gen := m.daemonGen
+	gen := m.settings.nextDaemonGen()
 	post := m.post
 	spawner := getDetachedDaemonSpawner()
 	go func() {
@@ -96,14 +95,14 @@ func (m *model) startAutoDaemon(addr string) {
 		defer cancel()
 		err := startDetachedDaemonWith(ctx, addr, spawner)
 		post(func() {
-			if m.daemonGen != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
+			if m.settings.daemonGenNow() != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
 				return
 			}
 			if err == nil {
 				m.useExternal()
 				return
 			}
-			m.setDaemonState(func(s *daemonState) {
+			m.settings.setDaemonState(func(s *daemonState) {
 				*s = daemonState{Mode: "external", Stopped: true, Addr: addr, Err: err.Error()}
 			})
 			m.sessions.setConnError(err.Error())
@@ -120,7 +119,7 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 		show()
 		return
 	}
-	s := ggui.Peek(m.DaemonState)
+	s := ggui.Peek(m.settings.DaemonState)
 	if s.Mode != "external" || s.Starting || s.Stopped {
 		show()
 		return
@@ -130,12 +129,11 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 		show()
 		return
 	}
-	if m.daemonProbing {
+	if !m.settings.beginDaemonProbe() {
 		return // the probe under way says what this one would
 	}
-	m.daemonProbing = true
 	addr := m.externalAddr()
-	gen := m.daemonGen
+	gen := m.settings.daemonGenNow()
 	post := m.post
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
@@ -145,8 +143,8 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 			_ = c.Close()
 		}
 		post(func() {
-			m.daemonProbing = false
-			if m.daemonGen != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
+			m.settings.endDaemonProbe()
+			if m.settings.daemonGenNow() != gen || ggui.Peek(m.Prefs).DaemonMode != "auto" {
 				return // the daemon in use changed while probing
 			}
 			if !client.Unreachable(dialErr) {
@@ -174,12 +172,11 @@ func (m *model) stopExternal(killSessions bool) {
 		return
 	}
 	m.link.setPending()
-	m.setDaemonState(func(s *daemonState) {
+	m.settings.setDaemonState(func(s *daemonState) {
 		*s = daemonState{Mode: "external", Starting: true, Addr: addr}
 	})
 	m.link.hangUp()
-	m.daemonGen++
-	gen := m.daemonGen
+	gen := m.settings.nextDaemonGen()
 	post := m.post
 	stopper := getDetachedDaemonStopper()
 	go func() {
@@ -187,11 +184,11 @@ func (m *model) stopExternal(killSessions bool) {
 		defer cancel()
 		err := stopDetachedDaemonWith(ctx, addr, killSessions, stopper)
 		post(func() {
-			if m.daemonGen != gen {
+			if m.settings.daemonGenNow() != gen {
 				return
 			}
 			if err != nil {
-				m.setDaemonState(func(s *daemonState) {
+				m.settings.setDaemonState(func(s *daemonState) {
 					s.Starting = false
 					s.Err = err.Error()
 				})
@@ -199,7 +196,7 @@ func (m *model) stopExternal(killSessions bool) {
 				return
 			}
 			m.unlink(T("The daemon is stopped."))
-			m.setDaemonState(func(s *daemonState) {
+			m.settings.setDaemonState(func(s *daemonState) {
 				*s = daemonState{Mode: "external", Stopped: true, Addr: addr}
 			})
 		})
@@ -214,12 +211,11 @@ func (m *model) startExternal() {
 		return
 	}
 	m.link.setPending()
-	m.setDaemonState(func(s *daemonState) {
+	m.settings.setDaemonState(func(s *daemonState) {
 		*s = daemonState{Mode: "external", Starting: true, Addr: addr}
 	})
 	m.link.hangUp()
-	m.daemonGen++
-	gen := m.daemonGen
+	gen := m.settings.nextDaemonGen()
 	post := m.post
 	spawner := getDetachedDaemonSpawner()
 	go func() {
@@ -227,11 +223,11 @@ func (m *model) startExternal() {
 		defer cancel()
 		err := startDetachedDaemonWith(ctx, addr, spawner)
 		post(func() {
-			if m.daemonGen != gen {
+			if m.settings.daemonGenNow() != gen {
 				return
 			}
 			if err != nil {
-				m.setDaemonState(func(s *daemonState) {
+				m.settings.setDaemonState(func(s *daemonState) {
 					*s = daemonState{Mode: "external", Stopped: true, Addr: addr, Err: err.Error()}
 				})
 				return
@@ -249,12 +245,11 @@ func (m *model) restartExternal() {
 		return
 	}
 	m.link.setPending()
-	m.setDaemonState(func(s *daemonState) {
+	m.settings.setDaemonState(func(s *daemonState) {
 		*s = daemonState{Mode: "external", Starting: true, Addr: addr}
 	})
 	m.link.hangUp()
-	m.daemonGen++
-	gen := m.daemonGen
+	gen := m.settings.nextDaemonGen()
 	post := m.post
 	spawner := getDetachedDaemonSpawner()
 	stopper := getDetachedDaemonStopper()
@@ -263,10 +258,10 @@ func (m *model) restartExternal() {
 		defer cancel()
 		if err := stopDetachedDaemonWith(ctx, addr, false, stopper); err != nil {
 			post(func() {
-				if m.daemonGen != gen {
+				if m.settings.daemonGenNow() != gen {
 					return
 				}
-				m.setDaemonState(func(s *daemonState) {
+				m.settings.setDaemonState(func(s *daemonState) {
 					s.Starting = false
 					s.Err = err.Error()
 				})
@@ -276,11 +271,11 @@ func (m *model) restartExternal() {
 		}
 		err := startDetachedDaemonWith(ctx, addr, spawner)
 		post(func() {
-			if m.daemonGen != gen {
+			if m.settings.daemonGenNow() != gen {
 				return
 			}
 			if err != nil {
-				m.setDaemonState(func(s *daemonState) {
+				m.settings.setDaemonState(func(s *daemonState) {
 					*s = daemonState{Mode: "external", Stopped: true, Addr: addr, Err: err.Error()}
 				})
 				return
@@ -296,7 +291,7 @@ func (m *model) restartLocalDaemon() {
 
 // localRunningSessions counts running and starting sessions on the local daemon.
 func (m *model) localRunningSessions() int {
-	s := ggui.Peek(m.DaemonState)
+	s := ggui.Peek(m.settings.DaemonState)
 	if !canControlExternal(s) || !m.sessions.peekConn().OK {
 		return 0
 	}
@@ -328,10 +323,4 @@ func (m *model) guardStop() {
 
 func (m *model) setDaemonMode(mode string) {
 	m.Prefs.Update(func(p prefs) prefs { p.DaemonMode = mode; return p })
-}
-
-func (m *model) setDaemonState(fn func(*daemonState)) {
-	s := ggui.Peek(m.DaemonState)
-	fn(&s)
-	m.DaemonState.Set(s)
 }

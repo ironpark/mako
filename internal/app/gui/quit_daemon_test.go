@@ -135,7 +135,7 @@ func TestShutdownStopsLocalDaemonAccordingToPrefs(t *testing.T) {
 				p.DaemonOnQuit = tc.mode
 				return p
 			})
-			m.DaemonState.Set(daemonState{
+			m.settings.DaemonState.Set(daemonState{
 				Mode:    "external",
 				Addr:    addr,
 				Stopped: tc.alreadyStopped,
@@ -184,7 +184,7 @@ func TestCloseToTrayNeverTriggersQuitDaemonPrompt(t *testing.T) {
 		p.DaemonOnQuit = daemonOnQuitAsk
 		return p
 	})
-	m.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
+	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
 	m.sessions.Conn.Set(connState{OK: true})
 
 	// Closing the window in tray mode hides it without prompting or quitting.
@@ -234,7 +234,7 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 	t.Cleanup(func() { SetDetachedDaemonStopper(prev) })
 
 	m := newModel(config.Default(), sock)
-	m.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
+	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
 	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node", Name: "local"}})
 
 	// With no active local sessions, quitAndStopDaemon proceeds directly with quitDaemonStopOnly.
@@ -287,8 +287,8 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 func TestDaemonSettingsRendersQuitBehaviorControl(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Page.Set("settings")
-	m.Section.Set("daemon")
+	m.settings.Page.Set("settings")
+	m.settings.Section.Set("daemon")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1200, 800))
 	defer p.Close()

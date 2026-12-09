@@ -220,8 +220,8 @@ func TestNotificationsOpenTheirSession(t *testing.T) {
 		t.Fatalf("notifications %+v", shown)
 	}
 	p.ClickNotification(sessionTarget("s"), "")
-	if ggui.Peek(m.Page) != "workspace" || m.layout.peekActiveTab() != "s" {
-		t.Fatalf("a click opened %q, %q", ggui.Peek(m.Page), m.layout.peekActiveTab())
+	if ggui.Peek(m.settings.Page) != "workspace" || m.layout.peekActiveTab() != "s" {
+		t.Fatalf("a click opened %q, %q", ggui.Peek(m.settings.Page), m.layout.peekActiveTab())
 	}
 }
 

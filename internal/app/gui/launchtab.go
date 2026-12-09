@@ -326,7 +326,7 @@ func folderMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui
 func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.Widget {
 	ids := reachableNodeIDs(m)
 	return ggui.Reactive(func() ggui.Widget {
-		ids, f, nodes, sshHosts := ids.Get(), where.Get(), m.sessions.nodes(), m.SSHHosts.Get()
+		ids, f, nodes, sshHosts := ids.Get(), where.Get(), m.sessions.nodes(), m.settings.SSHHosts.Get()
 		selectNode := func(id string) {
 			f := ggui.Peek(l.Form)
 			if f.NodeID != id {

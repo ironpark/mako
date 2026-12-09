@@ -489,11 +489,11 @@ func TestDocFindClearsStateOnTabClose(t *testing.T) {
 	}
 
 	// Escape must work normally afterwards (e.g. leaving Settings returns to workspace).
-	m.Page.Set("settings")
+	m.settings.Page.Set("settings")
 	p.Frame()
 	p.Key("escape")
 	p.Frame()
-	if got := ggui.Peek(m.Page); got != "workspace" {
+	if got := ggui.Peek(m.settings.Page); got != "workspace" {
 		t.Fatalf("Escape after closing doc tab left Page=%q, want %q", got, "workspace")
 	}
 

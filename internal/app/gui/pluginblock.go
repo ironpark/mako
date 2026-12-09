@@ -1585,9 +1585,7 @@ func (h guiBlockHost) leavePluginSidebarPage() {
 		return
 	}
 	h.m.clearSidebarPage()
-	if h.m.Page != nil && ggui.Peek(h.m.Page) != "workspace" {
-		h.m.Page.Set("workspace")
-	}
+	h.m.settings.leaveSettings()
 }
 
 func (h guiBlockHost) OpenSession(sessionID string) {

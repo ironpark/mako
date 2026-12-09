@@ -50,7 +50,7 @@ func TestProfileDescriptionEditor(t *testing.T) {
 		"claude": {Profiles: []agentspec.Profile{{Name: "reviewer", Description: "Reviews Go code."}}},
 	}}, "")
 	var profile agentDraft
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" && r.IsProfile {
 			profile = r
 		}
@@ -68,7 +68,7 @@ func TestProfileDescriptionEditor(t *testing.T) {
 	p.Type(ggui.Mods{Meta: runtime.GOOS == "darwin", Ctrl: runtime.GOOS != "darwin"}, ggui.KeyA)
 	p.Text("취소 처리 검토\n경쟁 상태도 확인합니다.")
 	p.Frame()
-	got, err := applyAgents(ggui.Peek(m.AgentDraft))
+	got, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,13 +210,13 @@ func TestProfileCardShowsDynamicModelsAndEfforts(t *testing.T) {
 			m := newModel(&config.Config{Agents: map[string]agentspec.Agent{
 				tc.agent: {Profiles: []agentspec.Profile{{Name: "p", Model: tc.model, Effort: tc.effort}}},
 			}}, "")
-			m.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+			m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
 				tc.agent: {
 					{Id: tc.model, Name: tc.model, Efforts: []string{"low", tc.effort}},
 				},
 			})
 			var profile agentDraft
-			for _, r := range ggui.Peek(m.AgentDraft) {
+			for _, r := range ggui.Peek(m.settings.AgentDraft) {
 				if r.Agent == tc.agent && r.IsProfile {
 					profile = r
 				}
@@ -262,15 +262,15 @@ func TestProfileCardShowsDynamicModelsAndEfforts(t *testing.T) {
 func TestHomeMigrateDialogRenders(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.HomeMigrate.TargetIsolate.Set(true)
-	m.HomeMigrate.Info.Set(&protocol.AgentHomeInfo{
+	m.settings.HomeMigrate.TargetIsolate.Set(true)
+	m.settings.HomeMigrate.Info.Set(&protocol.AgentHomeInfo{
 		Supported:     true,
 		FromDir:       "/Users/me",
 		ToDir:         "/Users/me/.mako/home",
 		SavedSessions: 2,
 		HasConfig:     true,
 	})
-	m.HomeMigrate.Open.Set(true)
+	m.settings.HomeMigrate.Open.Set(true)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return homeMigrateDialog(m) }, ggui.Sz(800, 600))
 	defer p.Close()
@@ -335,12 +335,12 @@ func TestAgentEditorShowsUnifiedPermissionAndSeparatedCards(t *testing.T) {
 			},
 		},
 	}}, "")
-	m.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+	m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
 		"claude": {{Id: "claude-sonnet-4-6", Name: "Sonnet 4.6", Efforts: []string{"low", "medium", "high"}}},
 	})
 	var claudeDraft agentDraft
 	var profiles []agentDraft
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" {
 			if r.IsProfile {
 				profiles = append(profiles, r)
@@ -406,7 +406,7 @@ func TestAdvancedOptionsCollapsedByDefaultAndFlagsOverwriteToggle(t *testing.T) 
 		},
 	}}, "")
 	var profile agentDraft
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" && r.IsProfile {
 			profile = r
 		}
@@ -445,7 +445,7 @@ func TestAdvancedOptionsCollapsedByDefaultAndFlagsOverwriteToggle(t *testing.T) 
 	p.Click(overwriteBtn.Center())
 	p.Frame()
 
-	got, err := applyAgents(ggui.Peek(m.AgentDraft))
+	got, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -584,7 +584,7 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 		"claude": {Profiles: []agentspec.Profile{{Name: "reviewer"}}},
 	}}, "")
 	var agentRow, profile agentDraft
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" && !r.IsProfile {
 			agentRow = r
 		}
@@ -610,7 +610,7 @@ func TestProfileExecutionSwitchesRoundTripAndToggle(t *testing.T) {
 		p.Frame()
 	}
 
-	after, err := applyAgents(ggui.Peek(m.AgentDraft))
+	after, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -666,7 +666,7 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 		"codex":  {Profiles: []agentspec.Profile{{Name: "fast"}}},
 	}}, "")
 	var claudeRow, claudeProfile, codexRow, codexProfile agentDraft
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		switch {
 		case r.Agent == "claude" && !r.IsProfile:
 			claudeRow = r
@@ -715,7 +715,7 @@ func TestClaudeCommitSignatureSettings(t *testing.T) {
 		}
 	}
 
-	after, err := applyAgents(ggui.Peek(m.AgentDraft))
+	after, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -798,7 +798,7 @@ func TestFastModeAgentAndProfileSettings(t *testing.T) {
 		"agy":    {Profiles: []agentspec.Profile{{Name: "p"}}},
 	}}, "")
 	findRow := func(agentName string, isProfile bool) agentDraft {
-		for _, r := range ggui.Peek(m.AgentDraft) {
+		for _, r := range ggui.Peek(m.settings.AgentDraft) {
 			if r.Agent == agentName && r.IsProfile == isProfile {
 				return r
 			}
@@ -858,7 +858,7 @@ func TestAgentSandboxSettings(t *testing.T) {
 		"claude": {Fast: &on, Profiles: []agentspec.Profile{{Name: "work"}}},
 	}}, "")
 	var row, profile agentDraft
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" {
 			if r.IsProfile {
 				profile = r
@@ -880,7 +880,7 @@ func TestAgentSandboxSettings(t *testing.T) {
 		}
 		p.PerformAction(sel.ID, ggui.Action{Kind: ggui.ActionSelect, Text: choice})
 	}
-	after, err := applyAgents(ggui.Peek(m.AgentDraft))
+	after, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -941,7 +941,7 @@ func TestACPAgentSettingsRoundTripAndUI(t *testing.T) {
 		"my-acp": {Command: []string{"my-acp", "--stdio"}},
 	}}, "")
 	var row agentDraft
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		if r.Agent == "my-acp" && !r.IsProfile {
 			row = r
 		}
@@ -978,7 +978,7 @@ func TestACPAgentSettingsRoundTripAndUI(t *testing.T) {
 	p.Click(fsSw.Center())
 	p.Frame()
 
-	after, err := applyAgents(ggui.Peek(m.AgentDraft))
+	after, err := applyAgents(ggui.Peek(m.settings.AgentDraft))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1046,7 +1046,7 @@ func TestEnsureAgentCatalogTriggersForACPAgents(t *testing.T) {
 		},
 	}, "")
 	var base agentDraft
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		if r.Agent == "copilot" && !r.IsProfile {
 			base = r
 		}

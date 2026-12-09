@@ -44,7 +44,7 @@ func storePreview(m *model, id string, semantics func() string, sig string, do f
 	shows := func(text string) func() bool { return func() bool { return strings.Contains(semantics(), text) } }
 	theme := func(t string) func() { return func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = t; return p }) } }
 	settings := do(func() { m.openSettings(pluginsSection.id) })
-	workspace := do(func() { m.Page.Set("workspace") })
+	workspace := do(func() { m.settings.Page.Set("workspace") })
 	listed := func() bool {
 		for _, l := range ggui.Peek(m.store.Results).Listings {
 			if l.GetId() == id {

@@ -434,24 +434,24 @@ func (m *model) handleEscape(host ggui.Host) {
 			if escapeCapturedByPopup(sem) {
 				return
 			}
-			if ggui.Peek(m.Page) == "workspace" && m.closeFindIn("") {
+			if m.settings.onWorkspace() && m.closeFindIn("") {
 				return
 			}
 			if escapeCapturedInSemantics(sem) {
 				return
 			}
 		}
-	} else if ggui.Peek(m.Page) == "workspace" && m.closeFindIn("") {
+	} else if m.settings.onWorkspace() && m.closeFindIn("") {
 		return
 	}
-	if ggui.Peek(m.Page) == "settings" {
-		m.Page.Set("workspace")
+	if ggui.Peek(m.settings.Page) == "settings" {
+		m.settings.Page.Set("workspace")
 		return
 	}
-	if ggui.Peek(m.Page) == "workspace" && m.handleSideQuestionEscape(m.chatTarget()) {
+	if m.settings.onWorkspace() && m.handleSideQuestionEscape(m.chatTarget()) {
 		return
 	}
-	if ggui.Peek(m.Page) == "workspace" && m.SidebarPage != nil && ggui.Peek(m.SidebarPage) != "" {
+	if m.settings.onWorkspace() && m.SidebarPage != nil && ggui.Peek(m.SidebarPage) != "" {
 		m.clearSidebarPage()
 	}
 }

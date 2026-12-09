@@ -93,7 +93,7 @@ func (m *model) openCloneProjectIn(spaceID string) {
 	cl.Folder.Set("")
 	cl.Err.Set("")
 	if m.onThisMachine(node) {
-		if dirs := ggui.Peek(m.ProjectDirs); len(dirs) > 0 {
+		if dirs := ggui.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
 			cl.BaseDir.Set(dirs[0])
 		} else {
 			cl.BaseDir.Set(ggui.Peek(m.Prefs).DefaultProject)
@@ -289,7 +289,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 		cl.Node.Set(id)
 		cl.Err.Set("")
 		if m.onThisMachine(id) {
-			if dirs := ggui.Peek(m.ProjectDirs); len(dirs) > 0 {
+			if dirs := ggui.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
 				cl.BaseDir.Set(dirs[0])
 			} else {
 				cl.BaseDir.Set(ggui.Peek(m.Prefs).DefaultProject)
@@ -321,7 +321,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 		if !local.Get() {
 			return widget.Box()
 		}
-		dirs := m.ProjectDirs.Get()
+		dirs := m.settings.ProjectDirs.Get()
 		cur := strings.TrimSpace(cl.BaseDir.Get())
 		if len(dirs) == 0 {
 			return widget.Row(
@@ -455,7 +455,7 @@ func projectDirQuickPicks(m *model, local ggui.Readable[bool], current ggui.Read
 		if !local.Get() {
 			return widget.Box()
 		}
-		dirs := m.ProjectDirs.Get()
+		dirs := m.settings.ProjectDirs.Get()
 		if len(dirs) == 0 {
 			return widget.Box()
 		}

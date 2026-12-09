@@ -198,9 +198,9 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if !ggui.Peek(m.SSH.Open) || ggui.Peek(m.SSH.Owner) != "sp-lab" {
+	if !ggui.Peek(m.settings.SSH.Open) || ggui.Peek(m.settings.SSH.Owner) != "sp-lab" {
 		t.Fatalf("SSH dialog state = (open=%v, owner=%q), want (true, sp-lab)",
-			ggui.Peek(m.SSH.Open), ggui.Peek(m.SSH.Owner))
+			ggui.Peek(m.settings.SSH.Open), ggui.Peek(m.settings.SSH.Owner))
 	}
 	if _, ok := spaceProbe.Semantics().Find(ggui.RoleButton, T("Add host")); !ok {
 		t.Fatalf("space window did not display SSH host dialog:\n%s", spaceProbe.Semantics().String())
@@ -210,9 +210,9 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	}
 
 	// Save the SSH host; Add folder dialog returns inside the space window.
-	m.SSH.Name.Set("GPU Box")
-	m.SSH.Host.Set("gpu.local")
-	m.SSH.DefaultDir.Set("/srv/ml")
+	m.settings.SSH.Name.Set("GPU Box")
+	m.settings.SSH.Host.Set("gpu.local")
+	m.settings.SSH.DefaultDir.Set("/srv/ml")
 	m.submitSSHHost()
 	spaceProbe.Frame()
 	mainProbe.Frame()
@@ -221,7 +221,7 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 		t.Fatalf("after saving SSH host: addOpen=%v addOwner=%q, want (true, sp-lab)",
 			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.Proj.AddOwner))
 	}
-	wantNode := ggui.Peek(m.SSHHosts)[0].NodeID()
+	wantNode := ggui.Peek(m.settings.SSHHosts)[0].NodeID()
 
 	// Bring the SSH host online so Browse… opens the remote folder picker in the space window.
 	m.sessions.Nodes.Set([]*protocol.Node{
@@ -329,7 +329,7 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 		}
 		m.sessions.Conn.Set(connState{OK: true, Self: self})
 		m.sessions.Nodes.Set([]*protocol.Node{self, remote})
-		m.SSHHosts.Set([]config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local"}})
+		m.settings.SSHHosts.Set([]config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local"}})
 		m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-1", Name: "Work"}, {ID: "sp-2", Name: "Lab"}}})
 		p := ggui.ProbeBuilder(func() ggui.Widget { return addFolderDialog(m) }, ggui.Sz(800, 600))
 		t.Cleanup(p.Close)
@@ -569,7 +569,7 @@ func TestTrimFolderPathAndWindowsDriveRoots(t *testing.T) {
 	winNode := &protocol.Node{Id: "ssh:win1", Name: "WinBox", Source: "ssh", TrustsUs: true, Link: protocol.LinkUp}
 	m.sessions.Conn.Set(connState{OK: true, Self: self})
 	m.sessions.Nodes.Set([]*protocol.Node{self, winNode})
-	m.SSHHosts.Set([]config.SSHHost{{ID: "win1", Name: "WinBox", Host: "win.local"}})
+	m.settings.SSHHosts.Set([]config.SSHHost{{ID: "win1", Name: "WinBox", Host: "win.local"}})
 
 	for _, driveRoot := range []string{`C:\`, "C:/"} {
 		m.openAddProjectFolder("")
@@ -616,7 +616,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self"}
 	m.sessions.Conn.Set(connState{OK: true, Self: self})
 	m.sessions.Nodes.Set([]*protocol.Node{self})
-	m.SSHHosts.Set([]config.SSHHost{
+	m.settings.SSHHosts.Set([]config.SSHHost{
 		{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "/srv/ml", Disabled: true},
 	})
 
@@ -673,7 +673,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	assertSelectAndBrowse("connected", "GPU Box (SSH)", false)
 
 	// 4. Edit SSH host rename (even before m.Nodes polls the new name) -> dropdown updates immediately.
-	m.SSHHosts.Set([]config.SSHHost{
+	m.settings.SSHHosts.Set([]config.SSHHost{
 		{ID: "gpu1", Name: "H100 Cluster", Host: "gpu.local", DefaultDir: "/srv/ml"},
 	})
 	assertSelectAndBrowse("renamed", "H100 Cluster (SSH)", false)
@@ -686,7 +686,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	assertSelectAndBrowse("offline", "H100 Cluster (SSH · offline)", true)
 
 	// 6. Delete SSH host -> falls back to self and removes deleted host from options.
-	m.SSHHosts.Set(nil)
+	m.settings.SSHHosts.Set(nil)
 	m.sessions.Nodes.Set([]*protocol.Node{self})
 	p.Settle(time.Second)
 
@@ -893,7 +893,7 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	}
 	m.sessions.Conn.Set(connState{OK: true, Self: self})
 	m.sessions.Nodes.Set([]*protocol.Node{self, gpuNode})
-	m.SSHHosts.Set([]config.SSHHost{
+	m.settings.SSHHosts.Set([]config.SSHHost{
 		{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "/srv/ml"},
 	})
 	m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-lab", Name: "Lab"}}})
@@ -920,8 +920,8 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	}
 	spaceProbe.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
 	spaceProbe.Frame()
-	if !ggui.Peek(m.SSH.Open) || ggui.Peek(m.SSH.Owner) != "sp-lab" {
-		t.Fatalf("expected Add SSH host in sp-lab, open=%v owner=%q", ggui.Peek(m.SSH.Open), ggui.Peek(m.SSH.Owner))
+	if !ggui.Peek(m.settings.SSH.Open) || ggui.Peek(m.settings.SSH.Owner) != "sp-lab" {
+		t.Fatalf("expected Add SSH host in sp-lab, open=%v owner=%q", ggui.Peek(m.settings.SSH.Open), ggui.Peek(m.settings.SSH.Owner))
 	}
 
 	// Main window preempts Add folder.
@@ -931,15 +931,15 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	mainProbe.Frame()
 
 	// Space window saves a new SSH host; main window's Add folder must stay untouched.
-	m.SSH.Name.Set("New Box")
-	m.SSH.Host.Set("new.local")
-	m.SSH.DefaultDir.Set("/srv/new")
+	m.settings.SSH.Name.Set("New Box")
+	m.settings.SSH.Host.Set("new.local")
+	m.settings.SSH.DefaultDir.Set("/srv/new")
 	m.submitSSHHost()
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if len(ggui.Peek(m.SSHHosts)) != 2 {
-		t.Fatalf("expected new SSH host to be saved, got %d hosts", len(ggui.Peek(m.SSHHosts)))
+	if len(ggui.Peek(m.settings.SSHHosts)) != 2 {
+		t.Fatalf("expected new SSH host to be saved, got %d hosts", len(ggui.Peek(m.settings.SSHHosts)))
 	}
 	if !ggui.Peek(m.Proj.AddOpen) || ggui.Peek(m.Proj.AddOwner) != "" ||
 		ggui.Peek(m.Proj.AddNode) != "local-mac" || ggui.Peek(m.Proj.AddPath) != "/local/work" {
@@ -965,7 +965,7 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 	mainProbe.Frame()
 	spaceProbe.Frame()
 
-	m.SSH.Open.Set(false)
+	m.settings.SSH.Open.Set(false)
 	spaceProbe.Frame()
 	mainProbe.Frame()
 	if ggui.Peek(m.Proj.AddOpen) {

@@ -1,0 +1,284 @@
+package gui
+
+import (
+	"maps"
+	"slices"
+
+	"github.com/ironpark/ggui"
+	"github.com/ironpark/ggui/ui"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// settingsState owns the UI-goroutine-only Settings page: which page and
+// section show, the host and agent drafts over the configuration they were
+// read from, the mesh edits held over a broken p2p.mesh, the configuration
+// mirrors Settings edits outside the drafts, the agents' model catalogs,
+// the local daemon's control state and log lines, and the daemon's access
+// list with the requests the window has toasted.
+//
+// Thread ownership: every field and method on settingsState MUST be accessed
+// on the UI goroutine only. Workers capture what they need before they start
+// and hand results back through model.post / fetch / ggui.Async. The log
+// tail shared with the poll goroutine lives in daemonLogState
+// (daemon_log_state.go), so no mutex-guarded state is mixed in here.
+type settingsState struct {
+	// Page navigation.
+	Page    *ggui.StateValue[string] // "workspace" or "settings"
+	Section *ggui.StateValue[string] // the settings page shown
+
+	// Host and agent drafts, over formBase, the configuration they were read
+	// from; HostNote is the last save's or read's outcome, and HostSaves
+	// counts each time the configuration was saved or read again by a sync.
+	Host       *ggui.StateValue[hostDraft]
+	AgentDraft *ggui.StateValue[[]agentDraft]
+	formBase   hostFormBase
+	HostNote   *ggui.StateValue[string]
+	HostSaves  *ggui.StateValue[int]
+
+	// meshEditsOverABreak is set when a sync read a mesh that no longer
+	// reads while the page held edits of one that did: they are not to be
+	// saved over it until a revert shows what the file holds. meshHeld is the
+	// page's mesh fields as that sync left them, meshHeldFrom the mesh fields
+	// it read: a field of meshHeld that differs from it is held.
+	meshEditsOverABreak bool
+	meshHeld            hostDraft
+	meshHeldFrom        hostDraft
+
+	// Configuration mirrors edited outside the drafts. WorkspaceSync,
+	// PluginSync, and AgentSync control whether this node shares workspace,
+	// plugin config, and agent config with mutually trusted peers.
+	WorkspaceSync *ggui.StateValue[bool]
+	PluginSync    *ggui.StateValue[bool]
+	AgentSync     *ggui.StateValue[bool]
+	IsolateHome   *ggui.StateValue[bool]
+	HandoffBudget *ggui.StateValue[int]
+	ProjectDirs   *ggui.StateValue[[]string]
+	SSHHosts      *ggui.StateValue[[]config.SSHHost]
+	SSH           *sshHostAsk       // the SSH host dialog; see sshhosts.go
+	HomeMigrate   *homeMigrateState // moving agents' homes; see home_migrate.go
+
+	// Agents' model catalogs, those loading, and those asked for since the
+	// configuration was last saved.
+	AgentCatalogs       *ggui.StateValue[map[string][]*protocol.AgentModel]
+	AgentCatalogLoading *ggui.StateValue[map[string]bool]
+	catalogAsked        map[string]bool
+
+	// The local daemon's control: its state, the log lines shown, the
+	// generation that discards answers of a daemon left, and whether a probe
+	// of it is under way (see daemonlink.go).
+	DaemonState   *ggui.StateValue[daemonState]
+	DaemonLog     *ggui.StateValue[[]string]
+	daemonGen     int
+	daemonProbing bool
+
+	// Access is who the daemon lets in and the requests waiting; nil while
+	// unknown, or with the mesh off. AccessNote is the last access change's
+	// outcome, AccessKey a key being let in, as typed, and asked the requests
+	// told of, by their toasts.
+	Access     *ggui.StateValue[*protocol.AccessInfo]
+	AccessNote *ggui.StateValue[string]
+	AccessKey  *ggui.StateValue[string]
+	asked      map[string]ui.ToastID
+}
+
+func newSettingsState(cfg *config.Config) *settingsState {
+	return &settingsState{
+		Page:                ggui.State("workspace"),
+		Section:             ggui.State("general"),
+		Host:                ggui.State(draftFrom(cfg)),
+		AgentDraft:          ggui.State(draftAgents(cfg.Agents)).WithEqual(slices.Equal),
+		formBase:            newHostFormBase(cfg, nil),
+		HostNote:            ggui.State(""),
+		HostSaves:           ggui.State(0),
+		WorkspaceSync:       ggui.State(workspaceSyncs(cfg)),
+		PluginSync:          ggui.State(cfg.Workspace.PluginsEnabled()),
+		AgentSync:           ggui.State(cfg.Workspace.AgentsEnabled()),
+		IsolateHome:         ggui.State(cfg.IsolateHome),
+		HandoffBudget:       ggui.State(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens)),
+		ProjectDirs:         ggui.State(config.NormalizeProjectDirs(cfg.ProjectDirs)).WithEqual(slices.Equal),
+		SSHHosts:            ggui.State(config.NormalizeSSHHosts(cfg.SSHHosts)).WithEqual(equalSSHHosts),
+		SSH:                 newSSHHostAsk(),
+		HomeMigrate:         newHomeMigrateState(),
+		AgentCatalogs:       ggui.State(map[string][]*protocol.AgentModel{}).WithEqual(equalCatalogMaps),
+		AgentCatalogLoading: ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		catalogAsked:        map[string]bool{},
+		DaemonState:         ggui.State(daemonState{}),
+		DaemonLog:           ggui.State([]string(nil)).WithEqual(slices.Equal),
+		Access:              ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
+		AccessNote:          ggui.State(""),
+		AccessKey:           ggui.State(""),
+		asked:               map[string]ui.ToastID{},
+	}
+}
+
+// Page navigation ------------------------------------------------------------
+
+// enter shows the settings page, at section when one is named, its drafts
+// put back to the configuration they were read from and its note cleared.
+func (s *settingsState) enter(section string) {
+	if section != "" {
+		s.Section.Set(canonicalSettingsSection(section))
+	}
+	s.resetDraftsToBase()
+	s.HostNote.Set("")
+	s.Page.Set("settings")
+}
+
+// leaveSettings shows the workspace page when another page shows.
+func (s *settingsState) leaveSettings() {
+	if ggui.Peek(s.Page) != "workspace" {
+		s.Page.Set("workspace")
+	}
+}
+
+// onWorkspace reports, without subscribing, whether the workspace page shows.
+func (s *settingsState) onWorkspace() bool { return ggui.Peek(s.Page) == "workspace" }
+
+// showingSection reports, without subscribing, whether the settings page
+// shows the section id.
+func (s *settingsState) showingSection(id string) bool {
+	return ggui.Peek(s.Page) == "settings" && canonicalSettingsSection(ggui.Peek(s.Section)) == id
+}
+
+// Configuration base and drafts ----------------------------------------------
+
+// base is the configuration the drafts were read from.
+func (s *settingsState) base() *config.Config { return &s.formBase.Config }
+
+// readBase takes cfg, with the sections doc could not read marked, as the
+// configuration the drafts are read from; doc may be nil.
+func (s *settingsState) readBase(cfg *config.Config, doc *config.Document) {
+	s.formBase = newHostFormBase(cfg, doc)
+}
+
+// resetDraftsToBase puts the drafts back to the configuration they were
+// read from: no mesh edits are held over a break any more, the page showing
+// the mesh as read.
+func (s *settingsState) resetDraftsToBase() {
+	s.Host.Set(draftFrom(&s.formBase.Config))
+	s.AgentDraft.Set(draftAgents(s.formBase.Config.Agents))
+	s.releaseMeshHold()
+}
+
+// commitSaved takes cfg, just saved with the sections sectionErr names
+// unreadable on disk, as the drafts' base and the drafts themselves. The
+// catalogs are asked for again, as the agents may have changed.
+func (s *settingsState) commitSaved(cfg *config.Config, sectionErr map[string]error) {
+	s.formBase = hostFormBase{Config: *cfg.Clone(), SectionErr: maps.Clone(sectionErr)}
+	clear(s.catalogAsked)
+	s.releaseMeshHold()
+	s.bumpSaves()
+	s.Host.Set(draftFrom(cfg))
+	s.AgentDraft.Set(draftAgents(cfg.Agents))
+}
+
+// rebaseOnto takes base, read again by a sync, as the drafts' base, with the
+// drafts rebased onto it.
+func (s *settingsState) rebaseOnto(base hostFormBase, host hostDraft, agents []agentDraft) {
+	s.formBase = base
+	s.Host.Set(host)
+	s.AgentDraft.Set(agents)
+	s.bumpSaves()
+}
+
+// bumpSaves counts a save of the configuration, or a read of it again.
+func (s *settingsState) bumpSaves() { s.HostSaves.Set(ggui.Peek(s.HostSaves) + 1) }
+
+// dirty reports whether the drafts hold anything to save, or revert.
+func (s *settingsState) dirty(host hostDraft, agents []agentDraft) bool {
+	read := draftFrom(&s.formBase.Config)
+	return hostAsRead(host, read) != read || !sameAgentsAgainstBase(agents, draftAgents(s.formBase.Config.Agents))
+}
+
+// syncFromConfig sets the mirrors Settings edits outside the drafts to cfg.
+func (s *settingsState) syncFromConfig(cfg *config.Config) {
+	s.WorkspaceSync.Set(workspaceSyncs(cfg))
+	s.PluginSync.Set(cfg.Workspace.PluginsEnabled())
+	s.AgentSync.Set(cfg.Workspace.AgentsEnabled())
+	s.IsolateHome.Set(cfg.IsolateHome)
+	s.HandoffBudget.Set(transcript.NormalizeHandoffBudget(cfg.Handoff.BudgetTokens))
+	s.ProjectDirs.Set(config.NormalizeProjectDirs(cfg.ProjectDirs))
+	s.SSHHosts.Set(config.NormalizeSSHHosts(cfg.SSHHosts))
+}
+
+// Mesh edits held over a break ----------------------------------------------
+
+// holdMeshEdits holds the page's mesh fields held, edited over from, the
+// mesh a sync read before p2p.mesh broke.
+func (s *settingsState) holdMeshEdits(held, from hostDraft) {
+	s.meshEditsOverABreak, s.meshHeld, s.meshHeldFrom = true, held, from
+}
+
+// releaseMeshHold lets go of any mesh edits held over a break.
+func (s *settingsState) releaseMeshHold() { s.meshEditsOverABreak = false }
+
+// meshHeldOverABreak reports whether page, the drafted host, still holds the
+// mesh edits held over a break.
+func (s *settingsState) meshHeldOverABreak(page hostDraft) bool {
+	return s.meshEditsOverABreak && stillHeld(hostAsRead(page, s.meshHeldFrom).meshPart(), s.meshHeld, s.meshHeldFrom)
+}
+
+// Model catalogs -------------------------------------------------------------
+
+// catalogAskedFor reports whether agent's model catalog was asked for since
+// the configuration was last saved.
+func (s *settingsState) catalogAskedFor(agent string) bool { return s.catalogAsked[agent] }
+
+// markCatalogAsked notes that agent's model catalog was asked for.
+func (s *settingsState) markCatalogAsked(agent string) { s.catalogAsked[agent] = true }
+
+// Local daemon control -------------------------------------------------------
+
+// setDaemonState changes the daemon's control state through fn, on a copy.
+func (s *settingsState) setDaemonState(fn func(*daemonState)) {
+	st := ggui.Peek(s.DaemonState)
+	fn(&st)
+	s.DaemonState.Set(st)
+}
+
+// nextDaemonGen starts a new daemon generation, which discards the answers
+// of the work begun for an earlier one, and returns it.
+func (s *settingsState) nextDaemonGen() int {
+	s.daemonGen++
+	return s.daemonGen
+}
+
+// daemonGenNow is the current daemon generation.
+func (s *settingsState) daemonGenNow() int { return s.daemonGen }
+
+// beginDaemonProbe reports whether a probe of the daemon may start, noting
+// that one is under way if so.
+func (s *settingsState) beginDaemonProbe() bool {
+	if s.daemonProbing {
+		return false
+	}
+	s.daemonProbing = true
+	return true
+}
+
+// endDaemonProbe notes that the probe under way is done.
+func (s *settingsState) endDaemonProbe() { s.daemonProbing = false }
+
+// Access requests ------------------------------------------------------------
+
+// askedToast is the toast that told of access request id, if one does.
+func (s *settingsState) askedToast(id string) (ui.ToastID, bool) {
+	toast, ok := s.asked[id]
+	return toast, ok
+}
+
+// replaceAskedToasts keeps waiting as the toasts of the requests told of,
+// returning those of the requests no longer waiting, for dismissal.
+func (s *settingsState) replaceAskedToasts(waiting map[string]ui.ToastID) (stale []ui.ToastID) {
+	for id, toast := range s.asked {
+		if _, ok := waiting[id]; !ok {
+			stale = append(stale, toast)
+		}
+	}
+	s.asked = waiting
+	return stale
+}

@@ -464,13 +464,13 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() { m.DetailTab.Set(agentsTab) }), frames(2), shot("03-details"),
 				do(func() { m.DetailTab.Set(filesTab); m.openNew("", "") }), frames(2), shot("04-new-session"),
 				do(func() { m.closeLaunch(m.layout.peekActiveTab()); m.openSettings("general") }), frames(2), shot("05-settings-general"),
-				do(func() { m.Section.Set("appearance") }), frames(2), shot("06-settings-appearance"),
-				do(func() { m.Section.Set("daemon") }), frames(2), shot("08-settings-daemon"),
-				do(func() { m.Section.Set("agents") }), frames(2), shot("08-settings-agents"),
-				do(func() { m.Section.Set("shortcuts") }), frames(2), shot("09-settings-shortcuts"),
-				do(func() { m.Section.Set("extensions") }), frames(5), shot("09-settings-extensions"),
+				do(func() { m.settings.Section.Set("appearance") }), frames(2), shot("06-settings-appearance"),
+				do(func() { m.settings.Section.Set("daemon") }), frames(2), shot("08-settings-daemon"),
+				do(func() { m.settings.Section.Set("agents") }), frames(2), shot("08-settings-agents"),
+				do(func() { m.settings.Section.Set("shortcuts") }), frames(2), shot("09-settings-shortcuts"),
+				do(func() { m.settings.Section.Set("extensions") }), frames(5), shot("09-settings-extensions"),
 				do(setTheme("light")), frames(2), shot("10-light-settings"),
-				do(func() { m.Page.Set("workspace") }), frames(10), shot("11-light-session"),
+				do(func() { m.settings.Page.Set("workspace") }), frames(10), shot("11-light-session"),
 				// Background images under the window and the sessions,
 				// then a theme of the user's in its editor, both kept in
 				// memory: the themes folder is not touched.
@@ -492,8 +492,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 						p.Theme, p.WindowBackdrop, p.SessionBackdrop = "Preview", backdrop{}, backdrop{}
 						return p
 					})
-					m.Page.Set("settings")
-					m.Section.Set("appearance")
+					m.settings.Page.Set("settings")
+					m.settings.Section.Set("appearance")
 				}), frames(10), shot("13-theme-editor"),
 				do(func() {
 					m.Prefs.Update(func(p prefs) prefs {
@@ -602,7 +602,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					steps = append(steps, do(func() { p.Resize(ggui.Sz(float64(w), float64(height))); img = ggfx.NewImage(w, height) }))
 					for _, g := range settingsNav {
 						for _, s := range g.sections {
-							steps = append(steps, do(func() { m.Section.Set(s.id) }), frames(3), shot(fmt.Sprintf("settings-%d-%s", w, s.id)))
+							steps = append(steps, do(func() { m.settings.Section.Set(s.id) }), frames(3), shot(fmt.Sprintf("settings-%d-%s", w, s.id)))
 						}
 					}
 				}

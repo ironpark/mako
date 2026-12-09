@@ -260,7 +260,7 @@ func (m *model) revealForge(target string) {
 	node, path, _ := strings.Cut(rest, "\x00")
 	var n int64
 	fmt.Sscan(num, &n)
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.openSourceControl(fileRoot{Node: node, Path: path}, fmt.Sprintf("run:%d", n))
 }
 
