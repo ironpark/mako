@@ -788,7 +788,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	branched := false
 	defer func() {
 		if !branched {
-			d.unseedSessionDraft(newID)
+			d.unseedSessionDraft(newID, draftPrompt)
 		}
 	}()
 
@@ -1036,6 +1036,16 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}
 	defer a.abort()
+	// What was read of the session is of the generation it is under the
+	// claim, which no start of it can now change, or of none: one started
+	// in between (a boot's restore) is not the one read, nor stopped as
+	// it.
+	d.sessionMu.Lock()
+	now, nowLive := d.sessions.get(sessionID)
+	d.sessionMu.Unlock()
+	if nowLive != hasLive || now != live {
+		return nil, fmt.Errorf("switch agent: session %q changed as the switch began; try again", sessionID)
+	}
 	configured := outgoing.launchAgents(a.req, a.configured)
 	resolved := a.launch
 
@@ -1179,8 +1189,11 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 // notifications or firing session_close_cmd. The caller must defer the returned
 // cleanup function until the transition finishes.
 func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Session) (func(), error) {
+	// Stopped deliberately, from its first durable record of stopping on:
+	// no image of it a boot could find has a restore start it again.
 	d.sessionMu.Lock()
 	if entry, ok := d.saved[sessionID]; ok && entry.RunID != "" {
+		entry, _ = entry.clearRestoreState()
 		entry.Intent = "stopping"
 		if err := d.storeSessionLocked(sessionID, entry); err != nil {
 			d.sessionMu.Unlock()
@@ -1209,7 +1222,7 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 	// Stopped, core or none, as its record says, and stopped deliberately,
 	// for no restore to start again (its exit, the session removed, leaves
 	// it as it is): what a start replacing it leaves it as, should that
-	// start fail.
+	// start fail. A core's was so as it was durably stopping, above.
 	d.sessionMu.Lock()
 	if entry, ok := d.saved[sessionID]; ok {
 		next, changed := entry.clearRestoreState()

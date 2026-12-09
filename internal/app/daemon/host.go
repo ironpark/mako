@@ -182,13 +182,7 @@ func (d *Daemon) seedSessionDraft(sessionID, text string) {
 	if sessionID == "" || strings.TrimSpace(text) == "" {
 		return
 	}
-	if len(text) > hostDraftMax {
-		n := hostDraftMax
-		for n > 0 && !utf8.RuneStart(text[n]) {
-			n--
-		}
-		text = text[:n]
-	}
+	text = seedDraftText(text)
 	hub := &d.hosts
 	hub.mu.Lock()
 	if hub.stopped || hub.closed[sessionID] {
@@ -214,21 +208,38 @@ func (d *Daemon) seedSessionDraft(sessionID, text string) {
 	h.seedInitialDraft(&protocol.HostOrigin{ClientId: "branch"}, text)
 }
 
-// unseedSessionDraft removes a pre-seeded draft for sessionID if no host was
-// ever started for it (for example when a branched session fails to launch).
-func (d *Daemon) unseedSessionDraft(sessionID string) {
-	if sessionID == "" {
+// seedDraftText is text as seedSessionDraft seeds it: cut to a draft's
+// most, at a rune.
+func seedDraftText(text string) string {
+	if len(text) <= hostDraftMax {
+		return text
+	}
+	n := hostDraftMax
+	for n > 0 && !utf8.RuneStart(text[n]) {
+		n--
+	}
+	return text[:n]
+}
+
+// unseedSessionDraft takes back the draft seedSessionDraft seeded sessionID
+// with, text (for example when a branched session fails to launch): from
+// the drafts kept, and from the session's host, should a front-end hold
+// one, but for a draft written since.
+func (d *Daemon) unseedSessionDraft(sessionID, text string) {
+	if sessionID == "" || strings.TrimSpace(text) == "" {
 		return
 	}
+	text = seedDraftText(text)
 	hub := &d.hosts
 	hub.mu.Lock()
-	defer hub.mu.Unlock()
-	if hub.hosts[sessionID] != nil {
-		return
-	}
-	if _, ok := hub.drafts[sessionID]; ok {
+	if hub.drafts[sessionID].GetText() == text {
 		delete(hub.drafts, sessionID)
 		hub.saveSoonLocked(func(err error) { d.log.Warn("session host: drafts not saved", "err", err) })
+	}
+	h := hub.hosts[sessionID]
+	hub.mu.Unlock()
+	if h != nil {
+		h.unseedDraft(text)
 	}
 }
 
@@ -1288,6 +1299,17 @@ func (h *sessionHost) seedInitialDraft(origin *protocol.HostOrigin, text string)
 		return
 	}
 	h.draftLocked(origin, text)
+}
+
+// unseedDraft empties the draft of h, if it is still the one seeded,
+// text.
+func (h *sessionHost) unseedDraft(text string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.shut || h.state.GetDraft().GetText() != text {
+		return
+	}
+	h.draftLocked(&protocol.HostOrigin{ClientId: "branch"}, "")
 }
 
 func (h *sessionHost) draftLocked(origin *protocol.HostOrigin, text string) uint64 {

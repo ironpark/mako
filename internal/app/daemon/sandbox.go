@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/sys/homefs"
@@ -108,12 +109,38 @@ func (d *Daemon) sandboxed(id string) bool {
 	return d.sandboxedLocked(id)
 }
 
-// catalogModeFor is how far a model catalog asked for, or by, session id
-// goes: as far as mode, but no further than its cache for a sandboxed
-// session, an agent the catalog ran for which would run outside the
-// sandbox.
-func (d *Daemon) catalogModeFor(id string, mode agent.CatalogMode) agent.CatalogMode {
-	if d.sandboxed(id) {
+// A catalogLimit is how far the model catalogs asked for, or by, one
+// session may go, decided once for all of them: a later lookup by its ID
+// could find another generation of it, or none.
+type catalogLimit struct{ cacheOnly bool }
+
+// catalogLimitFor is the limit of session id's catalogs: none for no
+// session (""), and no further than their caches for a sandboxed one, an
+// agent a catalog ran for which would run outside the sandbox, or for one
+// no longer saved, whose sandbox is unknown.
+func (d *Daemon) catalogLimitFor(id string) catalogLimit {
+	if id == "" {
+		return catalogLimit{}
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	e, ok := d.saved[id]
+	return catalogLimit{cacheOnly: !ok || e.Sandbox != ""}
+}
+
+// catalogLimitOf is catalogLimitFor of s, the generation of its session
+// registered: no further than caches for one not (any longer) registered.
+func (d *Daemon) catalogLimitOf(s *session.Session) catalogLimit {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	registered, _ := d.sessions.get(s.ID())
+	e, ok := d.saved[s.ID()]
+	return catalogLimit{cacheOnly: registered != s || !ok || e.Sandbox != ""}
+}
+
+// mode is mode as far as l lets it go.
+func (l catalogLimit) mode(mode agent.CatalogMode) agent.CatalogMode {
+	if l.cacheOnly {
 		return agent.CatalogCacheOnly
 	}
 	return mode

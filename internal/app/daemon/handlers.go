@@ -750,7 +750,7 @@ func (d *Daemon) seedDynamicModels(s *session.Session) <-chan struct{} {
 		close(done)
 		return done
 	}
-	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), d.catalogModeFor(s.ID(), agent.CatalogCached))
+	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), d.catalogLimitOf(s).mode(agent.CatalogCached))
 	parentCtx := d.ctx
 	if parentCtx == nil {
 		parentCtx = context.Background()
@@ -779,10 +779,13 @@ func (d *Daemon) ensureDynamicModelsForConfigure(ctx context.Context, s *session
 	if !ok {
 		return nil
 	}
-	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), d.catalogModeFor(s.ID(), agent.CatalogCached))
+	// How far both lookups may go is decided once, of this session: the
+	// first may outlast it.
+	limit := d.catalogLimitOf(s)
+	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), limit.mode(agent.CatalogCached))
 	models, err := cat.Catalog(ctx, req)
 	if err != nil || !catalogContainsModel(models, wantModel) {
-		req.Mode = d.catalogModeFor(s.ID(), agent.CatalogRefresh)
+		req.Mode = limit.mode(agent.CatalogRefresh)
 		if refreshed, rerr := cat.Catalog(ctx, req); rerr == nil && len(refreshed) > 0 {
 			models, err = refreshed, nil
 		} else if err == nil && rerr != nil && len(models) == 0 {

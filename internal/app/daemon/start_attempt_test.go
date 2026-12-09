@@ -4,6 +4,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -961,6 +963,8 @@ func TestASandboxedSessionsControlsRunNoAgentForACatalog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s.Close()
+	d.sessions.add(s)
+	defer d.sessions.remove(id)
 	save := func(box string) {
 		d.sessionMu.Lock()
 		d.saved[id] = savedSession{Info: s.Info(), Sandbox: box}
@@ -1125,5 +1129,273 @@ func TestABranchLeftByAPanicLeavesNoDraft(t *testing.T) {
 	d.hosts.mu.Unlock()
 	if drafts != 0 {
 		t.Fatalf("left %d drafts", drafts)
+	}
+}
+
+// reconfigure changes d's configuration, as followed from then on.
+func reconfigure(d *Daemon, fn func(*config.Config)) {
+	d.updateConfig(fn)
+	d.agentFile.mu.Lock()
+	d.agentFile.read = false
+	d.agentFile.mu.Unlock()
+}
+
+// savedStopped saves a stopped session of agent name, of no sandbox
+// unless named "boxed", as running before a restart if running.
+func savedStopped(d *Daemon, project, name string, running bool) string {
+	id := newSessionID()
+	box := ""
+	if name == "boxed" {
+		box = agentspec.SandboxWorkspace
+	}
+	d.sessionMu.Lock()
+	d.journalSessionLocked(id, savedSession{Info: &protocol.SessionInfo{Id: id, Project: project, Agent: name, Name: "before", State: protocol.StateStopped}, Request: &protocol.OpenSession{Agent: name, Project: project}, Sandbox: box, WasRunning: running})
+	d.sessionMu.Unlock()
+	return id
+}
+
+// wrapGate is a sandbox that runs pre as an ACP start makes its sandbox,
+// before the start saves its session, and at as it wraps its agent's
+// command, once the session is saved and registered, which it refuses.
+type wrapGate struct {
+	unconfinedSandbox
+	pre, at func()
+}
+
+func (g wrapGate) Supported() error {
+	buf := make([]byte, 1<<16)
+	if g.pre != nil && strings.Contains(string(buf[:runtime.Stack(buf, false)]), "startACPSession") {
+		g.pre()
+	}
+	return nil
+}
+
+func (g wrapGate) Command(sandbox.Spec, []string) ([]string, error) {
+	if g.at != nil {
+		g.at()
+	}
+	return nil, errors.New("the sandbox refused")
+}
+
+// The models a session's configure is offered are as far as the session
+// it was asked of may go, decided of it: of a session gone (closed,
+// another generation of it registered), whose sandbox is no longer known,
+// they are only what is cached, the retry for a model not among them too.
+func TestAConfigureOfASessionGoneRunsNoAgentForACatalog(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	bin, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte("#!/bin/sh\ntouch '"+ran+"'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"agy": {Command: []string{filepath.Join(bin, "agy")}, Env: map[string]string{"HOME": t.TempDir()}}})
+	s, err := session.StartHeadless(session.Spec{ID: newSessionID(), NodeID: "node", Project: project, Agent: "agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.sessions.add(s)
+	d.sessionMu.Lock()
+	d.journalSessionLocked(s.ID(), savedSession{Info: s.Info(), Sandbox: agentspec.SandboxWorkspace})
+	d.sessionMu.Unlock()
+	if err := d.closeSession(s.ID()); err != nil {
+		t.Fatal(err)
+	}
+	_ = d.ensureDynamicModelsForConfigure(t.Context(), s, "missing")
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("a closed sandboxed session's configure ran its agent for a catalog")
+	}
+}
+
+// A refused resume keeps the name the user gave the session last, though
+// renames, before and after the resume saved it, came back to the name it
+// read.
+func TestARefusedResumeKeepsTheLastNameThoughItCameBack(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	a, _, _ := gatedACP(t.TempDir())
+	a.Sandbox = agentspec.SandboxWorkspace
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"boxed": a})
+	id := savedStopped(d, project, "boxed", false)
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(os.TempDir(), "mako-sandbox-"+id)) })
+	rename := func(names ...string) func() {
+		return func() {
+			for _, name := range names {
+				if _, err := d.renameSession(id, name); err != nil {
+					t.Error(err)
+				}
+			}
+		}
+	}
+	d.confinement = wrapGate{pre: rename("first rename"), at: rename("second rename", "before")}
+	if _, err := d.resumeSession(t.Context(), id); err == nil {
+		t.Fatal("the resume was not refused")
+	}
+	if err := d.flushSessions(); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := restartACPTestDaemon(t, d).savedEntry(id); e.Info.GetName() != "before" {
+		t.Fatalf("saved %q, want the last name given, %q", e.Info.GetName(), "before")
+	}
+}
+
+// A refused resume, captured as running by a shutdown as it started,
+// leaves a stopped session as stopped: not to restore.
+func TestARefusedResumeCapturedByAShutdownIsNotRestored(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	a, _, _ := gatedACP(t.TempDir())
+	a.Sandbox = agentspec.SandboxWorkspace
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"boxed": a})
+	id := savedStopped(d, project, "boxed", false)
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(os.TempDir(), "mako-sandbox-"+id)) })
+	d.confinement = wrapGate{at: d.captureSessionsForShutdown}
+	if _, err := d.resumeSession(t.Context(), id); err == nil {
+		t.Fatal("the resume was not refused")
+	}
+	if err := d.flushSessions(); err != nil {
+		t.Fatal(err)
+	}
+	if e, _ := restartACPTestDaemon(t, d).savedEntry(id); e.WasRunning {
+		t.Fatalf("saved %s, to restore", e.Info.GetState())
+	}
+}
+
+// A session stopped for a switch is never on disk stopped yet still to
+// restore: a boot from any image of the switch does not start it again.
+func TestNoImageOfASwitchsStopRestoresItsSource(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	a, _, _ := gatedACP(t.TempDir())
+	failing := a
+	failing.Command = []string{"/usr/bin/false"}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"source": a, "target": failing})
+	d.coreBinary = testCoreBinary(t)
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "source", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reconfigure(d, func(c *config.Config) {
+		c.Restore = config.Restore{Enabled: true, Rules: []config.RestoreRule{{Program: os.Args[0]}}}
+	})
+	var mu sync.Mutex
+	var restorable []string // the images of the source, stopped, to restore
+	j := &d.sessionMu.journal
+	j.writeMu.Lock()
+	j.write = func(path string, data []byte) error {
+		var f sessionFile
+		if err := json.Unmarshal(data, &f); err != nil {
+			return err
+		}
+		if e := f.Sessions[s.ID()]; e.Info.GetAgent() == "source" && e.Info.GetState() == protocol.StateStopped && e.WasRunning {
+			mu.Lock()
+			restorable = append(restorable, e.Intent)
+			mu.Unlock()
+		}
+		return fsutil.Write(path, data)
+	}
+	j.writeMu.Unlock()
+	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "target"}); err == nil {
+		t.Fatal("the switch to an agent that fails succeeded")
+	}
+	if err := d.flushSessions(); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(restorable) > 0 {
+		t.Fatalf("wrote the source stopped, to restore, %d times (intents %q)", len(restorable), restorable)
+	}
+}
+
+// switchGate runs gate once, as a switch asks its context whether it is a
+// peer's: between its read of the session and its claim of it.
+type switchGate struct {
+	context.Context
+	gate func()
+	once sync.Once
+}
+
+func (c *switchGate) Value(k any) any {
+	if _, ok := k.(fromPeerKey); ok {
+		c.once.Do(c.gate)
+	}
+	return c.Context.Value(k)
+}
+
+// A switch of a session a restore started between the switch's read of it
+// and its claim is refused, as of another generation, leaving the one
+// started running.
+func TestASwitchOfASessionRestoredAsItBeganIsRefused(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	a, _, _ := gatedACP(t.TempDir())
+	target := a
+	target.Command = []string{"/usr/bin/false"}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"source": a, "target": target})
+	id := savedStopped(d, project, "source", true)
+	reconfigure(d, func(c *config.Config) {
+		c.Restore = config.Restore{Enabled: true, Rules: []config.RestoreRule{{Program: os.Args[0]}}}
+	})
+	var restored *session.Session
+	ctx := &switchGate{Context: t.Context(), gate: func() {
+		d.autoRestoreSessions(t.Context())
+		restored, _ = d.sessions.get(id)
+	}}
+	_, err := d.switchSessionAgent(ctx, &protocol.SwitchSessionAgent{SessionId: id, Agent: "target"})
+	if restored == nil {
+		t.Fatal("the restore did not start the session")
+	}
+	defer func() { _ = restored.Close(); d.waitSessionCleanup(restored) }()
+	if err == nil {
+		t.Fatal("the switch succeeded")
+	}
+	if live, _ := d.sessions.get(id); live != restored || restored.Info().GetState() != protocol.StateRunning {
+		t.Fatalf("the restored session is registered %v, %s", live == restored, restored.Info().GetState())
+	}
+	if e, _ := d.savedEntry(id); e.Info.GetAgent() != "source" || e.Info.GetState() != protocol.StateRunning {
+		t.Fatalf("saved %s %s, want the restored session running", e.Info.GetAgent(), e.Info.GetState())
+	}
+}
+
+// A branch left by a panic leaves no draft of it, though a front-end held
+// its session's host as it started.
+func TestABranchLeftByAPanicLeavesNoDraftThoughHosted(t *testing.T) {
+	d, branch := boxedBranchSource(t)
+	a, _, _ := gatedACP(t.TempDir())
+	repointAgent(d, "hosted", a)
+	branch.TargetAgent = "hosted"
+	var id string
+	d.confinement = wrapGate{at: func() {
+		for _, s := range d.sessions.all() {
+			if s.ID() != branch.GetSourceSessionId() {
+				id = s.ID()
+				_, let, err := d.host(t.Context(), s)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer let()
+			}
+		}
+		panic("injected: wrap")
+	}}
+	func() {
+		defer func() {
+			if recover() != "injected: wrap" {
+				t.Fatal("the branch did not panic as its agent's command was wrapped")
+			}
+		}()
+		_, _ = d.branchSessionFromTurn(t.Context(), branch)
+	}()
+	if id == "" {
+		t.Fatal("no branch was registered")
+	}
+	d.hosts.mu.Lock()
+	draft := d.hosts.drafts[id].GetText()
+	h := d.hosts.hosts[id]
+	d.hosts.mu.Unlock()
+	if h != nil {
+		h.mu.Lock()
+		if text := h.state.GetDraft().GetText(); text != "" {
+			draft = text
+		}
+		h.mu.Unlock()
+	}
+	if draft != "" {
+		t.Fatalf("left the draft %q", draft)
 	}
 }

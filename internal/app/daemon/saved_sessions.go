@@ -2266,19 +2266,28 @@ func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish f
 		d.saved = make(map[string]savedSession)
 	}
 	base, existed := d.saved[id]
+	if existed {
+		// The user's fields are theirs, as they are now, not as the start
+		// read them (start_undo.go).
+		info := proto.CloneOf(entry.Info)
+		if info == nil {
+			info = &protocol.SessionInfo{}
+		}
+		userOwned(info, base.Info)
+		entry.Info = info
+	}
 	entry.Intent, entry.StartID = "starting", newSessionID()
 	d.journalSessionLocked(id, *entry)
-	published := *entry
-	published.Info, published.Request = proto.CloneOf(entry.Info), proto.CloneOf(entry.Request)
+	start := entry.StartID
 	return func() {
 		d.sessionMu.Lock()
 		defer d.sessionMu.Unlock()
 		cur, ok := d.saved[id]
-		if !ok || cur.StartID != published.StartID {
+		if !ok || cur.StartID != start {
 			return
 		}
 		if existed {
-			d.saved[id] = published.undoStart(base, cur)
+			d.saved[id] = undoStart(base, cur)
 		} else {
 			delete(d.saved, id)
 		}
