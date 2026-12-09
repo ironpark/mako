@@ -599,6 +599,10 @@ jobs:
           pattern: dist-*
           path: dist
           merge-multiple: true
+      - name: Set up pinned Go toolchain for release notes
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
       - name: Verify assembled artifacts, checksums, and release notes
         env:
           TAG: ${{ needs.prepare.outputs.tag }}
@@ -641,30 +645,7 @@ jobs:
           test -s SHA256SUMS
           cat SHA256SUMS
 
-          case "$TAG" in
-            *-*)
-              prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
-              ;;
-            *)
-              prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | grep -v -- '-' | head -n 1 || true)"
-              ;;
-          esac
-          echo "prev_tag=${prev_tag:-<none>}"
-          if [ -n "$prev_tag" ]; then
-            {
-              echo "## What's Changed"
-              echo ""
-              git log --no-merges --pretty=format:'* %s (%h)' "${prev_tag}..HEAD"
-              echo ""
-            } > notes.md
-          else
-            {
-              echo "## What's Changed"
-              echo ""
-              git log -n 20 --no-merges --pretty=format:'* %s (%h)' HEAD
-              echo ""
-            } > notes.md
-          fi
+          go run ./release/notes -repo "$GITHUB_REPOSITORY" -to "$TAG" > notes.md
           test -s notes.md
           cat notes.md
 
@@ -780,56 +761,22 @@ jobs:
               --deny-self-hosted-runners
           done < meta/SHA256SUMS
           cp "$BUNDLE" "meta/mako-${TAG}.sigstore.json"
+      - name: Set up pinned Go toolchain for release notes and appcast
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: ${{ needs.prepare.outputs.go_version }}
       - name: Generate release notes
         env:
-          GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}
-          COMMIT_SHA: ${{ needs.prepare.outputs.commit_sha }}
           ATTESTATION_URL: ${{ steps.attest.outputs.attestation-url }}
         run: |
           set -eu
-          case "$TAG" in
-            *-*)
-              prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | head -n 1 || true)"
-              ;;
-            *)
-              prev_tag="$(git -c versionsort.suffix=- tag --merged HEAD --list 'v*' --sort=-v:refname | grep -Fxv "$TAG" | grep -v -- '-' | head -n 1 || true)"
-              ;;
-          esac
-
-          api_args=(-f "tag_name=${TAG}" -f "target_commitish=${COMMIT_SHA}")
-          if [ -n "$prev_tag" ]; then
-            api_args+=(-f "previous_tag_name=${prev_tag}")
-          fi
-
-          if ! gh api "repos/${GITHUB_REPOSITORY}/releases/generate-notes" "${api_args[@]}" --jq '.body' > notes.md 2>/dev/null || [ ! -s notes.md ]; then
-            if [ -n "$prev_tag" ]; then
-              {
-                echo "## What's Changed"
-                echo ""
-                git log --no-merges --pretty=format:'* %s (%h)' "${prev_tag}..HEAD"
-                echo ""
-              } > notes.md
-            else
-              {
-                echo "## What's Changed"
-                echo ""
-                git log -n 20 --no-merges --pretty=format:'* %s (%h)' HEAD
-                echo ""
-              } > notes.md
-            fi
-          fi
-
+          go run ./release/notes -repo "$GITHUB_REPOSITORY" -to "$TAG" > notes.md
           if [ -n "${ATTESTATION_URL:-}" ]; then
             printf '\nSLSA v1.0 L2 build provenance: [GitHub Attestation](%s)\n' "$ATTESTATION_URL" >> notes.md
           fi
           test -s notes.md
           cat notes.md
-      - name: Set up pinned Go toolchain for appcast
-        if: env.HAS_UPDATE_KEY == 'true'
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: ${{ needs.prepare.outputs.go_version }}
       - name: Generate signed Sparkle 2 appcast.xml
         if: env.HAS_UPDATE_KEY == 'true'
         env:
