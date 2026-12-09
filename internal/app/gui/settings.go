@@ -3,6 +3,7 @@ package gui
 import (
 	"math"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -83,10 +84,20 @@ func canonicalSettingsSection(id string) string {
 
 // The choices of the settings' toggles, by value, in English for T.
 var (
-	themeLabels      = map[string]string{"system": "System", "light": "Light", "dark": "Dark"}
-	cursorLabels     = map[string]string{"block": "Block", "bar": "Bar", "underline": "Underline"}
-	daemonModeLabels = map[string]string{"auto": "Auto", "external": "External"}
-	openViewLabels   = map[string]string{openTerminal: "Terminal", openChat: "Chat"}
+	themeLabels        = map[string]string{"system": "System", "light": "Light", "dark": "Dark"}
+	cursorLabels       = map[string]string{"block": "Block", "bar": "Bar", "underline": "Underline"}
+	daemonModeLabels   = map[string]string{"auto": "Auto", "external": "External"}
+	daemonOnQuitLabels = map[string]string{
+		daemonOnQuitKeep:    "Keep running",
+		daemonOnQuitAsk:     "Ask when quitting",
+		daemonOnQuitStop:    "Stop daemon (keep sessions)",
+		daemonOnQuitStopAll: "Stop daemon and sessions",
+	}
+	updateChannelLabels = map[string]string{
+		updateChannelStable: "Stable",
+		updateChannelBeta:   "Beta",
+	}
+	openViewLabels = map[string]string{openTerminal: "Terminal", openChat: "Chat"}
 )
 
 func settingsPage(m *model) ggui.Widget {
@@ -332,36 +343,46 @@ func generalSettings(m *model) ggui.Widget {
 	)
 	projectsSection := projectDirsSection(m)
 	defaultAgents := ggui.Map(m.Agents, sessionAgentTargets).WithEqual(slices.Equal)
-	sessionsSection := section(T("Sessions"),
-		card(
-			row(T("Default agent"), T("Chosen first in the new-session dialog."),
-				widget.Box(ui.Select(agent).BindOptions(defaultAgents).Format(targetLabel).Name(T("Default agent"))).Width(200)),
-			row(T("Open agents in"), T("What a session's tab shows until you switch it. Chat is for agents whose conversation mako reads; the others open in their terminals."),
-				ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenView })).Options([]string{openTerminal, openChat}).
-					Format(func(s string) string { return T(openViewLabels[s]) }).Name(T("Open agents in"))),
-			stackedRow(T("Default working directory"), T("Where a new session starts unless you pick another."),
-				widget.Row(widget.Expanded(ui.TextField(project).Name(T("Default working directory"))), browse).Gap(8)),
-			row(T("Follow other nodes"), T("Share the spaces, projects, pins, tabs and panes with the nodes this one trusts both ways. Off, this node keeps its own."),
-				ui.Switch(ggui.Bind(m.WorkspaceSync.Get, m.setWorkspaceSync), "").Name(T("Follow other nodes"))),
-			row(T("Sync plugins"), T("Share plugin registries, store-installed plugins, non-secret settings and enabled states with mutually trusted nodes. Permissions and secrets stay on each node."),
-				ui.Switch(ggui.Bind(m.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins")).
-					BindDisabled(ggui.Not(m.WorkspaceSync))),
-			row(T("Sync agents"), T("Share agent profiles, MCP servers, customized skills and meta prompts with mutually trusted nodes. Environment variables stay on each node."),
-				ui.Switch(ggui.Bind(m.AgentSync.Get, m.setAgentSync), "").Name(T("Sync agents")).
-					BindDisabled(ggui.Not(m.WorkspaceSync))),
-			row(T("Confirm before killing"), T("Ask before a session is stopped from the window."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.ConfirmKill }), "").Name(T("Confirm before killing"))),
-			row(T("Approve in the window"), T("While the window is open, agents that ask through mako ask for approvals here, in Chat and over the terminal, and for the secrets they need, typed in Chat and sealed for the agent's node. Otherwise they ask in their terminals, and cannot ask for secrets."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.ApproveInApp }), "").Name(T("Approve in the window"))),
-			row(T("Notifications"), T("Tell the desktop when an agent you are not looking at finishes or asks for you."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.Notify }), "").Name(T("Notifications"))),
-			row(T("Keep in the menu bar"), T("Closing the window hides it to an icon in the menu bar, and the sessions and the app's daemon carry on. Quit from the icon or with ⌘Q."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.Tray }), "").Name(T("Keep in the menu bar"))),
-			row(T("Hide from the Dock"), T("While the window is hidden in the menu bar, the app leaves the Dock and ⌘-Tab. It comes back with the window."),
-				ui.Switch(prefField(m, func(p *prefs) *bool { return &p.HideDock }), "").Name(T("Hide from the Dock")).
-					BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return !p.Tray }))),
-		),
-	)
+	sessionRows := []ggui.Widget{
+		row(T("Default agent"), T("Chosen first in the new-session dialog."),
+			widget.Box(ui.Select(agent).BindOptions(defaultAgents).Format(targetLabel).Name(T("Default agent"))).Width(200)),
+		row(T("Open agents in"), T("What a session's tab shows until you switch it. Chat is for agents whose conversation mako reads; the others open in their terminals."),
+			ui.ToggleGroup(prefField(m, func(p *prefs) *string { return &p.OpenView })).Options([]string{openTerminal, openChat}).
+				Format(func(s string) string { return T(openViewLabels[s]) }).Name(T("Open agents in"))),
+		stackedRow(T("Default working directory"), T("Where a new session starts unless you pick another."),
+			widget.Row(widget.Expanded(ui.TextField(project).Name(T("Default working directory"))), browse).Gap(8)),
+		row(T("Follow other nodes"), T("Share the spaces, projects, pins, tabs and panes with the nodes this one trusts both ways. Off, this node keeps its own."),
+			ui.Switch(ggui.Bind(m.WorkspaceSync.Get, m.setWorkspaceSync), "").Name(T("Follow other nodes"))),
+		row(T("Sync plugins"), T("Share plugin registries, store-installed plugins, non-secret settings and enabled states with mutually trusted nodes. Permissions and secrets stay on each node."),
+			ui.Switch(ggui.Bind(m.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins")).
+				BindDisabled(ggui.Not(m.WorkspaceSync))),
+		row(T("Sync agents"), T("Share agent profiles, MCP servers, customized skills and meta prompts with mutually trusted nodes. Environment variables stay on each node."),
+			ui.Switch(ggui.Bind(m.AgentSync.Get, m.setAgentSync), "").Name(T("Sync agents")).
+				BindDisabled(ggui.Not(m.WorkspaceSync))),
+		row(T("Confirm before killing"), T("Ask before a session is stopped from the window."),
+			ui.Switch(prefField(m, func(p *prefs) *bool { return &p.ConfirmKill }), "").Name(T("Confirm before killing"))),
+		row(T("Approve in the window"), T("While the window is open, agents that ask through mako ask for approvals here, in Chat and over the terminal, and for the secrets they need, typed in Chat and sealed for the agent's node. Otherwise they ask in their terminals, and cannot ask for secrets."),
+			ui.Switch(prefField(m, func(p *prefs) *bool { return &p.ApproveInApp }), "").Name(T("Approve in the window"))),
+		row(T("Notifications"), T("Tell the desktop when an agent you are not looking at finishes or asks for you."),
+			ui.Switch(prefField(m, func(p *prefs) *bool { return &p.Notify }), "").Name(T("Notifications"))),
+	}
+	if m.traySupportedNow() {
+		if runtime.GOOS == "darwin" {
+			sessionRows = append(sessionRows,
+				row(T("Keep in the menu bar"), T("Closing the window hides it to an icon in the menu bar, and the sessions and the app's daemon carry on. Quit from the icon or with ⌘Q."),
+					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.Tray }), "").Name(T("Keep in the menu bar"))),
+				row(T("Hide from the Dock"), T("While the window is hidden in the menu bar, the app leaves the Dock and ⌘-Tab. It comes back with the window."),
+					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.HideDock }), "").Name(T("Hide from the Dock")).
+						BindDisabled(ggui.Map(m.Prefs, func(p prefs) bool { return !p.Tray }))),
+			)
+		} else {
+			sessionRows = append(sessionRows,
+				row(T("Keep in the system tray"), T("Closing the window hides it to an icon in the system tray, and the sessions and the app's daemon carry on. Quit from the tray icon."),
+					ui.Switch(prefField(m, func(p *prefs) *bool { return &p.Tray }), "").Name(T("Keep in the system tray"))),
+			)
+		}
+	}
+	sessionsSection := section(T("Sessions"), card(sessionRows...))
 	idleSection := section(T("Idle agents"),
 		card(
 			row(T("Put idle agents to sleep"), T("Stop the program of an agent out of view once it has rested at its prompt, with no subagent, background task or session of its own at work and nothing asked of you, to free its memory. It picks its conversation up again when you open it."),
@@ -500,6 +521,11 @@ func daemonSettings(m *model) ggui.Widget {
 	)).Options([]string{"auto", "external"}).
 		Format(func(s string) string { return T(daemonModeLabels[s]) }).Name(T("Daemon mode"))
 
+	daemonOnQuit := ui.Select(prefField(m, func(p *prefs) *string { return &p.DaemonOnQuit })).
+		Options([]string{daemonOnQuitKeep, daemonOnQuitAsk, daemonOnQuitStop, daemonOnQuitStopAll}).
+		Format(func(s string) string { return T(daemonOnQuitLabels[s]) }).
+		Name(T("When quitting the app"))
+
 	status := ggui.Reactive(func() ggui.Widget {
 		s := m.DaemonState.Get()
 		conn := m.Conn.Get()
@@ -634,6 +660,8 @@ func daemonSettings(m *model) ggui.Widget {
 			section(T("Mode"),
 				card(
 					row(T("Run the daemon"), T("Auto uses a daemon that is already running and otherwise starts one in the background, which keeps its sessions running after the app quits."), mode),
+					row(T("When quitting the app"), T("What to do with the local background daemon when mako quits. Hiding the window to the menu bar keeps the daemon running."),
+						widget.Box(daemonOnQuit).Width(220)),
 				),
 			),
 			section(T("Status"), card(status)),
@@ -751,6 +779,7 @@ func aboutSettings(m *model) ggui.Widget {
 				row(T("App settings"), "", widget.Text(filepath.Join(dir, "gui.json")).Size(12).Color(skin.Muted).Selectable()),
 			),
 		),
+		updatesSection(m),
 	)
 }
 

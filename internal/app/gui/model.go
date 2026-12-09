@@ -67,6 +67,7 @@ type model struct {
 	// Optional platform test hooks (nil in production).
 	setBadgeHook            func(string)
 	setProgressHook         func(ggui.ProgressState, float64)
+	traySupported           func() bool
 	globalShortcutSupported func() bool
 	globalShortcutRegister  func(chord string, fn func()) (func(), error)
 	// transfers tracks active file uploads/downloads for Window.SetProgress.
@@ -157,8 +158,10 @@ type model struct {
 	findStepGen          uint64
 	quitting             bool
 	quitAsked            bool                     // a quit, not the close button, is closing the window; see tray.go
+	quitDaemon           quitDaemonAction         // local daemon action chosen for this quit; see tray.go
 	windowHidden         bool                     // main window is hidden into the tray
-	tray                 *ggui.Tray               // the menu bar's icon, in tray mode
+	hiddenWins           []*ggui.Window           // windows hidden into the tray while keeping the macOS Dock icon
+	tray                 *ggui.Tray               // the menu bar / system tray icon, in tray mode
 	badge                string                   // the count of sessions waiting, as the Dock's badge shows it
 	GlobalToggleShortcut *ggui.StateValue[string] // optional OS-wide toggle-window shortcut; "" disables it
 
@@ -413,6 +416,9 @@ type model struct {
 
 	// recorder keeps the terminal streams the developer option records.
 	recorder *streamRecorder
+
+	// updater drives in-app Sparkle 2 updates via ggui/ship/updater.
+	updater *updaterState
 }
 
 func newModel(cfg *config.Config, addr string) *model {
@@ -574,6 +580,7 @@ func newModel(cfg *config.Config, addr string) *model {
 		secWins:         map[*ggui.Window]struct{}{},
 		inboxDeny:       map[string]*ggui.StateValue[string]{},
 		inboxReply:      map[string]*ggui.StateValue[string]{},
+		updater:         newUpdaterState(),
 	}
 	m.transfers = newTransferTracker(m)
 	m.winStates = m.builtinNodeStates()
@@ -1319,6 +1326,7 @@ func (m *model) openSettings(section string) {
 // shutdown detaches every terminal, flushes state, and closes windows while
 // leaving the standalone daemon and its sessions running undisturbed.
 func (m *model) shutdown() {
+	m.stopUpdaterBackground()
 	m.unbindTransferTracker()
 	m.clearSecretDrafts()
 	m.closeAllSecondaryWindows()
@@ -1344,4 +1352,5 @@ func (m *model) shutdown() {
 	m.closeTunnels()
 	m.dropConns()
 	m.link.hangUp()
+	m.stopDaemonOnShutdown()
 }

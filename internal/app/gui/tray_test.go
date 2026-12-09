@@ -12,6 +12,7 @@ import (
 func TestTheCloseButtonHidesToTheTrayAndAQuitQuits(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
+	m.traySupported = func() bool { return true }
 	if m.closeToTray() {
 		t.Fatal("out of tray mode, the close button kept the window")
 	}
@@ -25,6 +26,40 @@ func TestTheCloseButtonHidesToTheTrayAndAQuitQuits(t *testing.T) {
 	}
 	if !m.closeToTray() {
 		t.Fatal("after a quit was asked and refused, the close button closed the window")
+	}
+	// On platforms without system tray support, close must never hide the window.
+	m.traySupported = func() bool { return false }
+	if m.closeToTray() {
+		t.Fatal("on unsupported platform, closeToTray hid the window with no tray icon")
+	}
+}
+
+func TestTrayIconAndTooltip(t *testing.T) {
+	img := trayIcon()
+	if img == nil {
+		t.Fatal("trayIcon returned nil")
+	}
+	b := img.Bounds()
+	if b.Dx() != trayIconSize || b.Dy() != trayIconSize {
+		t.Fatalf("trayIcon bounds = %v, want %dx%d", b, trayIconSize, trayIconSize)
+	}
+	nonZeroAlpha := 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			_, _, _, a := img.At(x, y).RGBA()
+			if a > 0 {
+				nonZeroAlpha++
+			}
+		}
+	}
+	if nonZeroAlpha == 0 {
+		t.Fatal("trayIcon has no visible pixels")
+	}
+	if got := trayTooltip(""); got != "mako" {
+		t.Fatalf("trayTooltip(\"\") = %q, want %q", got, "mako")
+	}
+	if got := trayTooltip("3"); got != "mako (3)" {
+		t.Fatalf("trayTooltip(\"3\") = %q, want %q", got, "mako (3)")
 	}
 }
 
