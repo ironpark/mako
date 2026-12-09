@@ -64,12 +64,15 @@ func (s *homeMigrateStore) RunningCount(agent string) int {
 		}
 	}
 	for id := range s.d.starting {
-		if l, live := s.d.sessions.get(id); live && l.Info().GetState() == protocol.StateRunning {
-			continue // counted
+		if s.d.saved[id].Info.GetAgent() != agent {
+			continue
 		}
-		if s.d.saved[id].Info.GetAgent() == agent {
-			n++
+		// Counted already, as the run of it registered, if of agent too:
+		// a start of another agent than its session's last run's is not.
+		if l, live := s.d.sessions.get(id); live && l.Info().GetState() == protocol.StateRunning && l.Info().GetAgent() == agent {
+			continue
 		}
+		n++
 	}
 	return n
 }

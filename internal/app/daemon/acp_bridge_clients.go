@@ -923,16 +923,19 @@ func (d *Daemon) startACPSession(
 		return nil, err
 	}
 	s.SetConversation(conversationID, transcriptPath)
-	if existed {
-		// Listed by them as it starts, registered: the names saved, which
-		// the user's renames meanwhile change of it too.
-		d.sessionMu.Lock()
-		names := d.saved[id].Info
-		d.sessionMu.Unlock()
-		s.SetName(names.GetName())
-		s.SetAutoTitle(names.GetAutoTitle())
-		s.SetTitle(names.GetTitle())
+	// Listed by its names as it starts, registered: of a session saved, the
+	// names saved, which the user's renames meanwhile change of it too; of
+	// a new one, the names its start gives it (a branch's, a fork's, its
+	// prior's).
+	names := previous.Info
+	d.sessionMu.Lock()
+	if cur, ok := d.saved[id]; ok {
+		names = cur.Info
 	}
+	d.sessionMu.Unlock()
+	s.SetName(names.GetName())
+	s.SetAutoTitle(names.GetAutoTitle())
+	s.SetTitle(names.GetTitle())
 
 	entry := previous
 	entry.ForceFresh = false
@@ -1019,16 +1022,21 @@ func (d *Daemon) startACPSession(
 	}
 	// The entry as the start left it, with what changed while it ran: a
 	// name given, a core's run journaled.
-	entry = curPrev
-	entry.StartID, entry.Intent = "", ""
-	entry.Info, entry.TranscriptPath, entry.ACPSessionID = s.Info(), transcriptPath, bridge.acpSessionID.Load()
-	entry.Info.Command = nil
-	entry.WasRunning = true
+	// It commits only its own fields, of its run, onto the entry as it
+	// is, and the title its agent gave the session as it started.
+	commit := startFieldsOf(curPrev).ofRun(s.Info())
+	commit.startID, commit.intent = "", ""
+	commit.transcriptPath, commit.acpSessionID = transcriptPath, bridge.acpSessionID.Load()
+	commit.committed.wasRunning = true
 	if d.coreBinary != "" {
-		entry.RunID, entry.AgentPID, entry.Intent, entry.ACP = bridge.runID, bridge.agentPID, "live", &bridge.coreMeta
+		commit.runID, commit.agentPID, commit.intent, commit.acp = bridge.runID, bridge.agentPID, "live", &bridge.coreMeta
 		if bridge.coreMeta.ConnectionID != "" {
-			entry.ACPInit, _ = bridge.checkpointInitRaw()
+			commit.acpInit, _ = bridge.checkpointInitRaw()
 		}
+	}
+	entry = commit.onto(curPrev)
+	if bridge.startTitle != "" {
+		entry.Info.AutoTitle = bridge.startTitle
 	}
 	d.journalSessionLocked(id, entry)
 	started = true

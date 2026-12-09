@@ -72,6 +72,7 @@ type Daemon struct {
 	// starting are the sessions whose launch is being made ready, each
 	// closed as its start ends; guarded by sessionMu.
 	starting map[string]chan struct{}
+	runs     uint64 // the runs numbered (savedSession.Run), guarded by sessionMu
 	// recoveryErrs are why boot left sessions as saved, unresolved: each
 	// one's opening fails saying so. Guarded by sessionMu.
 	recoveryErrs map[string]error

@@ -181,8 +181,10 @@ func (h *daemonMetaPromptHost) targetAgentInfos() []*protocol.AgentInfo {
 	return nil
 }
 
-// actsFor refuses a meta prompt whose session is no longer the generation
-// of it the host was made for (replaced, a start of it undone, stopped):
+// actsFor refuses a meta prompt whose session is no longer the run of it
+// the host was made for (sessionGen: replaced, a start of it undone, its
+// process exited, stopped, slept, closed), and admits one of the run it
+// was made for, from its start published on, through its commit:
 // the agents it starts would be the session's children, in what the
 // session's saved entry says it runs in, which is no longer what the
 // meta prompt's caller ran in.

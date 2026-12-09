@@ -128,19 +128,24 @@ func (d *Daemon) catalogLimitFor(id string) catalogLimit {
 	return catalogLimit{cacheOnly: !ok || e.Sandbox != ""}
 }
 
-// A sessionGen is a generation of a session, as one acting for it found
-// it: the start of it under way (its saved StartID), and the run of it
-// registered. A start's commit, or undo, a stop, a replacement, each makes
-// another.
+// A sessionGen is a run of a session, as one acting for it found it: its
+// saved entry's run (savedSession.Run), which a start publishes before
+// anything of it runs, and its commit keeps; its undo, the run's end (its
+// process's exit, a stop, a sleep), a replacement's start, each makes
+// another, as its close deletes the entry. Of a session not saved, it is
+// the live session registered, or none.
 type sessionGen struct {
-	start string
-	live  *session.Session
+	run  uint64
+	live *session.Session
 }
 
-// sessionGenLocked is session id's generation. The caller holds sessionMu.
+// sessionGenLocked is session id's run. The caller holds sessionMu.
 func (d *Daemon) sessionGenLocked(id string) sessionGen {
+	if e, ok := d.saved[id]; ok {
+		return sessionGen{run: e.Run}
+	}
 	live, _ := d.sessions.get(id)
-	return sessionGen{start: d.saved[id].StartID, live: live}
+	return sessionGen{live: live}
 }
 
 // sessionGenOf is sessionGenLocked for a caller without sessionMu.
@@ -148,6 +153,13 @@ func (d *Daemon) sessionGenOf(id string) sessionGen {
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
 	return d.sessionGenLocked(id)
+}
+
+// newRunLocked numbers another run (savedSession.Run). The caller holds
+// sessionMu.
+func (d *Daemon) newRunLocked() uint64 {
+	d.runs++
+	return d.runs
 }
 
 // catalogLimitAt is catalogLimitFor of session id's generation gen: no

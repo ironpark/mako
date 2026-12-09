@@ -176,20 +176,23 @@ func (hub *hostHub) setDraft(h *sessionHost, dr *protocol.HostDraft, log func(er
 }
 
 // putDraftLocked keeps dr as session id's draft (none, for an empty one),
-// and returns the number of the write.
+// and returns the number of the write. Of none, no number is kept: no
+// write is to be taken back of no draft (unseedSessionDraft), and a
+// session's that never ran, a failed branch's, leaves nothing behind.
 func (hub *hostHub) putDraftLocked(id string, dr *protocol.HostDraft) uint64 {
+	hub.writes++
 	if dr.GetText() == "" {
 		delete(hub.drafts, id)
-	} else {
-		if hub.drafts == nil {
-			hub.drafts = map[string]*protocol.HostDraft{}
-		}
-		hub.drafts[id] = dr
+		delete(hub.wrote, id)
+		return hub.writes
 	}
+	if hub.drafts == nil {
+		hub.drafts = map[string]*protocol.HostDraft{}
+	}
+	hub.drafts[id] = dr
 	if hub.wrote == nil {
 		hub.wrote = map[string]uint64{}
 	}
-	hub.writes++
 	hub.wrote[id] = hub.writes
 	return hub.writes
 }

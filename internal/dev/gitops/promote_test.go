@@ -665,7 +665,8 @@ func TestPromotionValidationEdgeCases(t *testing.T) {
 			SessionID: "sess-journal",
 			Project:   root,
 			Branch:    "feat/journal",
-			OnBeforeCreate: func(repo, wtPath, branch, snapPrefix string) error {
+			OnBeforeCreate: func(m PromotionMark) error {
+				repo, wtPath, snapPrefix := m.Repo, m.WorktreePath, m.SnapshotPrefix
 				beforeCalled = true
 				gotPrefix = snapPrefix
 				// Refs and worktree must NOT exist yet!

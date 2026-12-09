@@ -1372,11 +1372,10 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 	}
 	runID := newSessionID()
 	if b.session() != nil {
-		var previous savedSession
 		wrote := false
 		b.d.sessionMu.Lock()
-		e, existed := b.d.saved[b.sessionID]
-		previous = e
+		e := b.d.saved[b.sessionID]
+		previous := e
 		if e.Intent != "starting" {
 			err = errors.New("missing ACP start intent")
 		} else if b.runID == "" && e.RunID != "" {
@@ -1393,7 +1392,7 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 		if wrote {
 			if err := b.d.flushSessions(); err != nil {
 				b.d.sessionMu.Lock()
-				b.d.unjournalLocked(b.sessionID, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == runID }, previous, existed)
+				b.d.unjournalRunLocked(b.sessionID, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == runID }, runIDsOf(previous))
 				b.d.sessionMu.Unlock()
 				return nil, err
 			}

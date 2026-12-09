@@ -1206,6 +1206,10 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 				return nil, err
 			}
 		}
+		// Its run is over, for all that acted for it.
+		next = d.saved[sessionID]
+		next.Run = d.newRunLocked()
+		d.saved[sessionID] = next
 	}
 	d.sessions.remove(sessionID)
 	d.sessionMu.Unlock()
@@ -1233,33 +1237,6 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 	}
 	d.sessionMu.Unlock()
 	return endSwitchClose, nil
-}
-
-// restoreSavedSessionLocked restores prevSaved (in StateStopped) or deletes
-// sessionID from d.saved. Caller holds d.sessionMu.
-func (d *Daemon) restoreSavedSessionLocked(sessionID string, prevSaved savedSession, hadPrev bool) {
-	if hadPrev {
-		prevSaved.Info = proto.CloneOf(prevSaved.Info)
-		if prevSaved.Info != nil {
-			prevSaved.Info.State = protocol.StateStopped
-		}
-		d.saved[sessionID] = prevSaved
-	} else {
-		delete(d.saved, sessionID)
-	}
-}
-
-// rollbackSavedSession restores prevSaved on disk and invalidates cached prior
-// transcript segments after an in-place transition fails. Returns any disk
-// persistence error so callers do not destroy resources still referenced on
-// disk.
-func (d *Daemon) rollbackSavedSession(sessionID string, prevSaved savedSession, hadPrev bool) error {
-	d.sessionMu.Lock()
-	d.restoreSavedSessionLocked(sessionID, prevSaved, hadPrev)
-	err := d.saveSessionsLocked()
-	d.sessionMu.Unlock()
-	d.invalidatePriorSegments(sessionID)
-	return err
 }
 
 func (d *Daemon) sessionCurrentModel(info *protocol.SessionInfo, live *session.Session, hasLive bool, saved savedSession) string {

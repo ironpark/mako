@@ -49,6 +49,12 @@ type savedSession struct {
 	// the entry (a rename, a core's run). It is this process's, unsaved: a
 	// start boot finds was left by a daemon that is gone.
 	StartID string `json:"-"`
+	// Run is the run of the session this entry is of, as one acting for
+	// the run binds to it (a meta prompt's host): a new one with each
+	// start published, each start undone, and each end of a run (its
+	// process's exit, a stop, a sleep); a start's commit keeps its own.
+	// This process's, unsaved: no run a daemon gone made goes on.
+	Run uint64 `json:"-"`
 
 	Info           *protocol.SessionInfo
 	Request        *protocol.OpenSession
@@ -123,6 +129,20 @@ type pendingPromotion struct {
 	Branch         string `json:"branch"`
 	SnapshotPrefix string `json:"snapshot_prefix,omitempty"`
 	Phase          string `json:"phase"` // "preparing", "persisted"
+	// Base and Token know what the promotion made from what reuses its
+	// names since (gitops.PromotionMark).
+	Base  string `json:"base,omitempty"`
+	Token string `json:"token,omitempty"`
+}
+
+// mark is the promotion p journals, as gitops rolls it back.
+func (p pendingPromotion) mark() gitops.PromotionMark {
+	return gitops.PromotionMark{Repo: p.Repo, WorktreePath: p.WorktreePath, Branch: p.Branch, SnapshotPrefix: p.SnapshotPrefix, Base: p.Base, Token: p.Token}
+}
+
+// pendingPromotionOf is the record of a promotion of mark m, in phase.
+func pendingPromotionOf(m gitops.PromotionMark, phase string) *pendingPromotion {
+	return &pendingPromotion{Repo: m.Repo, WorktreePath: m.WorktreePath, Branch: m.Branch, SnapshotPrefix: m.SnapshotPrefix, Phase: phase, Base: m.Base, Token: m.Token}
 }
 
 type savedTurnCheckpoint struct {
@@ -1518,27 +1538,33 @@ func (d *Daemon) startPinned(ctx context.Context, a *startAttempt) (_ *session.S
 		cleanup()
 		return nil, fmt.Errorf("session %q changed during spawn", id)
 	}
-	entry = cur
-	entry.StartID, entry.Intent = "", ""
+	// The live session is named as the session is now; an OMP RPC agent's
+	// own title, given as it started, is its start's, which it commits.
+	agentTitle := ""
+	if rpcBridge != nil {
+		agentTitle = s.AutoTitle()
+	}
+	s.SetName(cur.Info.GetName())
+	s.SetAutoTitle(cmp.Or(agentTitle, cur.Info.GetAutoTitle()))
+	if rpcBridge == nil || s.Info().GetTitle() == "" {
+		s.SetTitle(cur.Info.GetTitle())
+	}
+	// It commits only its own fields, of its run, onto the entry as it is.
+	commit := startFieldsOf(cur).ofRun(s.Info())
+	commit.startID, commit.intent, commit.transcriptPath = "", "", transcriptPath
 	if spec.RunID != "" {
-		entry.Intent, entry.AgentPID = "live", s.PID()
+		commit.intent, commit.agentPID = "live", s.PID()
 	}
 	if isOMPRPC {
-		entry.OMPTranscriptExpected = ompTranscriptExpected
+		commit.ompTranscriptExpected = ompTranscriptExpected
 	}
-	s.SetName(entry.Info.GetName())
-	if rpcBridge == nil || s.AutoTitle() == "" {
-		s.SetAutoTitle(entry.Info.GetAutoTitle())
+	commit.committed.wasRunning = true
+	commit.committed.hint, commit.committed.restored = appliedHint.Clone(), appliedHint != nil
+	commit.committed.workDir = resumeWorkDir
+	entry = commit.onto(cur)
+	if agentTitle != "" {
+		entry.Info.AutoTitle = agentTitle
 	}
-	if rpcBridge == nil || s.Info().GetTitle() == "" {
-		s.SetTitle(entry.Info.GetTitle())
-	}
-	entry.Info, entry.TranscriptPath = s.Info(), transcriptPath
-	entry.Info.Command = nil
-	entry.WasRunning = true
-	entry.ResumeHint = appliedHint.Clone()
-	entry.Restored = appliedHint != nil
-	entry.WorkDir = resumeWorkDir
 	// Should its write fail, the "starting" record on disk has recovery
 	// find the session's core.
 	d.journalSessionLocked(id, entry)
@@ -1617,6 +1643,7 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 			removed := d.sessions.removeIf(id, s)
 			if current, ok := d.saved[id]; removed && ok {
 				current.endedOnTransportLoss = true
+				current.Run = d.newRunLocked() // its run is over here, for all that acted for it
 				d.saved[id] = current
 			}
 			d.sessionMu.Unlock()
@@ -1635,6 +1662,9 @@ func (d *Daemon) postWireLiveSession(s *session.Session, entry savedSession, cle
 		d.sessionMu.Lock()
 		if registered, _ := d.sessions.get(id); registered == s {
 			if current, ok := d.saved[id]; ok {
+				// Its run is over, for all that acted for it.
+				current.Run = d.newRunLocked()
+				d.saved[id] = current
 				changed := false
 				if !d.exitingForShutdown.Load() {
 					var cleared bool
@@ -1941,7 +1971,7 @@ func (d *Daemon) closeSession(id string) error {
 		// finishes it.
 		if err := d.flushSessions(); err != nil {
 			d.sessionMu.Lock()
-			d.unjournalLocked(id, func(cur savedSession) bool { return cur.Intent == "closing" }, entry, true)
+			d.unjournalRunLocked(id, func(cur savedSession) bool { return cur.Intent == "closing" }, runIDsOf(entry))
 			d.sessionMu.Unlock()
 			return err
 		}
@@ -2070,6 +2100,7 @@ func (d *Daemon) sleepSession(id string) (*protocol.SessionInfo, error) {
 	next.Info.Caps = (next.Info.GetCaps() &^ session.DynamicSessionCapMask) |
 		d.computeDynamicSessionCaps(next.Info, next, false, configured)
 	next, _ = next.clearRestoreState()
+	next.Run = d.newRunLocked()
 	d.saved[id] = next
 	if err := d.saveSessionsLocked(); err != nil {
 		d.saved[id] = entry
@@ -2275,9 +2306,10 @@ func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish f
 	if existed {
 		undo = startFieldsOf(base)
 		next := startFieldsOf(*entry)
-		next.restore = undo.restore
+		next.committed = undo.committed
 		*entry = next.onto(base)
 	}
+	entry.Run = d.newRunLocked()
 	d.journalSessionLocked(id, *entry)
 	start := entry.StartID
 	return func() {
@@ -2288,7 +2320,9 @@ func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish f
 			return
 		}
 		if existed {
-			d.saved[id] = undo.onto(cur)
+			next := undo.onto(cur)
+			next.Run = d.newRunLocked()
+			d.saved[id] = next
 		} else {
 			delete(d.saved, id)
 		}
@@ -2300,22 +2334,6 @@ func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish f
 // sessionMu is released (journalSessionsLocked).
 func (d *Daemon) journalSessionLocked(id string, entry savedSession) {
 	d.saved[id] = entry
-	d.journalSessionsLocked()
-}
-
-// unjournalLocked undoes a journaled change to session id whose write
-// failed, if id's entry is still the one changed says, and stages the
-// journal again. The caller holds sessionMu.
-func (d *Daemon) unjournalLocked(id string, changed func(savedSession) bool, previous savedSession, existed bool) {
-	cur, ok := d.saved[id]
-	if !ok || !changed(cur) {
-		return
-	}
-	if existed {
-		d.saved[id] = previous
-	} else {
-		delete(d.saved, id)
-	}
 	d.journalSessionsLocked()
 }
 
@@ -2362,7 +2380,7 @@ func (d *Daemon) codexWriteAhead(id string) func(string) error {
 		d.sessionMu.Unlock()
 		if err := d.flushSessions(); err != nil {
 			d.sessionMu.Lock()
-			d.unjournalLocked(id, func(cur savedSession) bool { return cur.Intent == "starting" && cur.CodexRunID == runID }, previous, true)
+			d.unjournalRunLocked(id, func(cur savedSession) bool { return cur.Intent == "starting" && cur.CodexRunID == runID }, runIDsOf(previous))
 			d.sessionMu.Unlock()
 			return err
 		}
@@ -2412,7 +2430,7 @@ func (j journaledSpawn[P]) Spawn(ctx context.Context, req session.SpawnRequest) 
 		// The next generation's run ID is on disk before its process exists.
 		if err := d.flushSessions(); err != nil {
 			d.sessionMu.Lock()
-			d.unjournalLocked(req.SessionID, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == req.RunID }, previous, true)
+			d.unjournalRunLocked(req.SessionID, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == req.RunID }, runIDsOf(previous))
 			d.sessionMu.Unlock()
 			return zero, err
 		}

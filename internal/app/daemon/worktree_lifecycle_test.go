@@ -907,15 +907,9 @@ func TestPendingPromotionCrashRecoverySweep(t *testing.T) {
 	}
 	d.sessionMu.Lock()
 	d.saved["s-crash-prep"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-crash-prep", Agent: "shell", Project: repo, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-		PendingPromotion: &pendingPromotion{
-			Repo:           prep1.Made.Repo,
-			WorktreePath:   prep1.Made.Path,
-			Branch:         prep1.Made.Branch,
-			SnapshotPrefix: prep1.SnapshotPrefix,
-			Phase:          "preparing",
-		},
+		Info:             &protocol.SessionInfo{Id: "s-crash-prep", Agent: "shell", Project: repo, State: protocol.StateStopped},
+		Request:          &protocol.OpenSession{Agent: "shell", Project: repo},
+		PendingPromotion: pendingPromotionOf(prep1.Mark, "preparing"),
 	}
 	d.saved["s-crash-persisted"] = savedSession{
 		Info: &protocol.SessionInfo{
@@ -925,14 +919,8 @@ func TestPendingPromotionCrashRecoverySweep(t *testing.T) {
 			Worktree: &protocol.Worktree{Repo: prep2.Made.Repo, Path: prep2.Made.Path, Branch: prep2.Made.Branch},
 			State:    protocol.StateStopped,
 		},
-		Request: &protocol.OpenSession{Agent: "shell", Project: prep2.NewProject},
-		PendingPromotion: &pendingPromotion{
-			Repo:           prep2.Made.Repo,
-			WorktreePath:   prep2.Made.Path,
-			Branch:         prep2.Made.Branch,
-			SnapshotPrefix: prep2.SnapshotPrefix,
-			Phase:          "persisted",
-		},
+		Request:          &protocol.OpenSession{Agent: "shell", Project: prep2.NewProject},
+		PendingPromotion: pendingPromotionOf(prep2.Mark, "persisted"),
 	}
 	d.sessionMu.Unlock()
 
