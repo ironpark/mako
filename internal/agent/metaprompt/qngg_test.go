@@ -236,3 +236,53 @@ args:
 		}
 	})
 }
+
+func TestMetaPromptAOTHotLoopAndRegex(t *testing.T) {
+	prevLeak := jsLeakCheck
+	prevHook := onJSCloseErr
+	var closeErrs []error
+	var mu sync.Mutex
+	jsLeakCheck = true
+	onJSCloseErr = func(err error) {
+		mu.Lock()
+		closeErrs = append(closeErrs, err)
+		mu.Unlock()
+	}
+	t.Cleanup(func() {
+		jsLeakCheck = prevLeak
+		onJSCloseErr = prevHook
+	})
+
+	dir := t.TempDir()
+	prevDir := getCacheDir()
+	SetCacheDir(dir)
+	t.Cleanup(func() { SetCacheDir(prevDir) })
+
+	src := "```js\n" +
+		"function calc(x) { let s = 0; for (let i = 0; i < 8; i++) s += x + i; return s; }\n" +
+		"let sum = 0;\n" +
+		"for (let i = 0; i < 350; i++) sum += calc(i);\n" +
+		"const re = /^k-[0-9]+$/;\n" +
+		"let matched = 0;\n" +
+		"for (let i = 0; i < 20; i++) if (re.test('k-' + i)) matched++;\n" +
+		"return sum + ':' + matched;\n" +
+		"```\n"
+	m, err := Parse("aot-hot", []byte(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	got, err := m.Fill(context.Background(), nil, nil)
+	if err != nil {
+		t.Fatalf("Fill: %v", err)
+	}
+	// sum_{i=0..349} (8*i + 28) = 8*(349*350/2) + 350*28 = 488600 + 9800 = 498400
+	if got != "498400:20" {
+		t.Fatalf("got %q, want %q", got, "498400:20")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(closeErrs) > 0 {
+		t.Fatalf("metaprompt AOT runtime close reported value leaks/errors: %v", closeErrs)
+	}
+}

@@ -2,13 +2,17 @@ package metaprompt
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/ironpark/qngg"
+	"github.com/ironpark/qngg/aot"
 	"github.com/ironpark/qngg/typescript"
 
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
@@ -53,6 +57,32 @@ func getCacheDir() string {
 	return dir
 }
 
+func loadOrCreateCacheHMACKey(dir string) []byte {
+	const keyLen = 32
+	keyPath := filepath.Join(dir, ".hmac-key")
+	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
+		return b
+	}
+	key := make([]byte, keyLen)
+	_, _ = rand.Read(key)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return key
+	}
+	f, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, werr := f.Write(key)
+		cerr := f.Close()
+		if werr == nil && cerr == nil {
+			return key
+		}
+		_ = os.Remove(keyPath)
+	}
+	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
+		return b
+	}
+	return key
+}
+
 func getJSCache() (qngg.Cache, error) {
 	cacheDirMu.RLock()
 	dir, c := jsCacheDir, jsCache
@@ -68,7 +98,7 @@ func getJSCache() (qngg.Cache, error) {
 	if jsCache != nil {
 		return jsCache, nil
 	}
-	dc, err := qngg.NewDirCache(jsCacheDir)
+	dc, err := qngg.NewDirCache(jsCacheDir, qngg.WithHMACKey(loadOrCreateCacheHMACKey(jsCacheDir)))
 	if err != nil {
 		return nil, err
 	}
@@ -76,7 +106,7 @@ func getJSCache() (qngg.Cache, error) {
 	return dc, nil
 }
 
-func newJSRuntime() (*qngg.Runtime, error) {
+func newJSRuntime(withAOT bool) (*qngg.Runtime, error) {
 	opts := []qngg.Option{
 		qngg.WithMemoryLimit(scriptMemory),
 	}
@@ -90,6 +120,9 @@ func newJSRuntime() (*qngg.Runtime, error) {
 	}
 	if jsLeakCheck {
 		opts = append(opts, qngg.WithLeakCheck())
+	}
+	if withAOT {
+		opts = append(opts, aot.WithAOT())
 	}
 	return qngg.New(opts...)
 }
@@ -196,7 +229,7 @@ func (m *MetaPrompt) prepare() ([]*spec.Node, *spec.Compiled, *qngg.Program, err
 			return rt, nil
 		}
 		var rerr error
-		rt, rerr = newJSRuntime()
+		rt, rerr = newJSRuntime(false)
 		if rerr != nil {
 			return nil, fmt.Errorf("JavaScript: %w", rerr)
 		}

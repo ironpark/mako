@@ -2,17 +2,20 @@ package plugin
 
 import (
 	"context"
+	"crypto/rand"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
 
 	"github.com/ironpark/qngg"
+	"github.com/ironpark/qngg/aot"
 	"github.com/ironpark/qngg/typescript"
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -99,6 +102,32 @@ func jsCacheDir(cacheDir string) string {
 	return filepath.Join(filepath.Dir(cacheDir), "_qngg")
 }
 
+func loadOrCreateCacheHMACKey(dir string) []byte {
+	const keyLen = 32
+	keyPath := filepath.Join(dir, ".hmac-key")
+	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
+		return b
+	}
+	key := make([]byte, keyLen)
+	_, _ = rand.Read(key)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return key
+	}
+	f, err := os.OpenFile(keyPath, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err == nil {
+		_, werr := f.Write(key)
+		cerr := f.Close()
+		if werr == nil && cerr == nil {
+			return key
+		}
+		_ = os.Remove(keyPath)
+	}
+	if b, err := os.ReadFile(keyPath); err == nil && len(b) == keyLen {
+		return b
+	}
+	return key
+}
+
 func sharedJSCache(dir string) (qngg.Cache, error) {
 	if dir == "" {
 		return nil, nil
@@ -108,7 +137,7 @@ func sharedJSCache(dir string) (qngg.Cache, error) {
 	if c, ok := sharedJSCaches[dir]; ok {
 		return c, nil
 	}
-	c, err := qngg.NewDirCache(dir)
+	c, err := qngg.NewDirCache(dir, qngg.WithHMACKey(loadOrCreateCacheHMACKey(dir)))
 	if err != nil {
 		return nil, err
 	}
@@ -189,6 +218,7 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 	if jsLeakCheck {
 		opts = append(opts, qngg.WithLeakCheck())
 	}
+	opts = append(opts, aot.WithAOT())
 	rt, err := qngg.New(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("JavaScript: %w", err)

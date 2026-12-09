@@ -414,3 +414,180 @@ func TestCloseRuntimeFencesDetachedLocalDiskWrites(t *testing.T) {
 		t.Fatalf("late async write recreated %s (stat err=%v)", pluginData, statErr)
 	}
 }
+
+func TestJSRuntimeAOTTierUpAndLimits(t *testing.T) {
+	prevLeak := jsLeakCheck
+	prevHook := onJSCloseErr
+	var closeErrs []error
+	var mu sync.Mutex
+	jsLeakCheck = true
+	onJSCloseErr = func(err error) {
+		mu.Lock()
+		closeErrs = append(closeErrs, err)
+		mu.Unlock()
+	}
+	t.Cleanup(func() {
+		jsLeakCheck = prevLeak
+		onJSCloseErr = prevHook
+	})
+
+	base := t.TempDir()
+	pluginCacheDir := filepath.Join(base, ".compiled", "aot-plugin")
+	sharedCacheDir := jsCacheDir(pluginCacheDir)
+
+	// Hot numeric function (>300 calls triggers Tier 1 + Tier 1.5 speculation)
+	// and hot RegExp (>10 matches triggers RegExp Wasm JIT), plus a hot
+	// runaway loop and hot runaway recursion to confirm interrupt & stack
+	// limits stay enforced inside AOT-compiled code.
+	v := &version{
+		man: &Manifest{
+			ID:      "aot-plugin",
+			Version: "0.1.0",
+			API:     APIVersion,
+			Entry:   "main.js",
+			Blocks:  []BlockDecl{{ID: "ui", Title: "UI", Slots: []string{"tab"}}},
+		},
+		src: map[string]string{
+			"main.js": `
+function step(x) {
+  let acc = 0;
+  for (let i = 0; i < 16; i++) acc += (x + i) * 3;
+  return acc;
+}
+function matchCount(n) {
+  const re = /^[a-z]+-[0-9]+$/;
+  let hits = 0;
+  for (let i = 0; i < n; i++) {
+    if (re.test("item-" + i)) hits++;
+  }
+  return hits;
+}
+function hotSpin(limit) {
+  let s = 0;
+  for (let i = 0; i < limit; i++) s += i;
+  return s;
+}
+function hotRecurse(n) {
+  if (n === 0) return 0;
+  return hotRecurse(n - 1) + 1;
+}
+export default {
+  activate(mako) {
+    mako.blocks.register("ui", {
+      state: { text: "" },
+      load(s) {
+        let total = 0;
+        for (let i = 0; i < 400; i++) total += step(i);
+        const hits = matchCount(32);
+        s.text = total + ":" + hits;
+      },
+      on: {
+        spin() {
+          for (let i = 0; i < 80; i++) hotSpin(10);
+          hotSpin(1e12);
+        },
+        recurse() {
+          for (let i = 0; i < 80; i++) hotRecurse(4);
+          hotRecurse(1e9);
+        },
+      },
+      render: (s, ui) => ui.text(s.text),
+    });
+  },
+};`,
+		},
+		order: []string{"main.js"},
+	}
+
+	b := newBudget(context.Background(), 5*time.Second, 10*time.Second)
+	defer b.release()
+
+	rt, err := startJSRuntime(b, v, testLimits, pluginCacheDir, false, func(context.Context, string, []byte, string) ([]byte, error) {
+		return []byte(`{}`), nil
+	})
+	if err != nil {
+		t.Fatalf("startJSRuntime: %v", err)
+	}
+	if _, err := rt.invoke(b, "activate"); err != nil {
+		rt.close()
+		t.Fatalf("activate: %v", err)
+	}
+	if _, err := rt.invoke(b, "load", "ui", "", "{}"); err != nil {
+		rt.close()
+		t.Fatalf("load: %v", err)
+	}
+	out, err := rt.invoke(b, "render", "ui", "", "{}")
+	if err != nil {
+		rt.close()
+		t.Fatalf("render: %v", err)
+	}
+	// sum_{i=0..399} sum_{j=0..15} 3*(i+j) = 3 * (16*399*400/2 + 400*15*16/2) = 3 * (1276800 + 48000) = 3974400
+	if !strings.Contains(out, "3974400:32") {
+		rt.close()
+		t.Fatalf("unexpected AOT render output: %s", out)
+	}
+	rt.close()
+
+	// Verify HMAC key and authenticated .qcache artifacts were persisted.
+	if _, err := os.Stat(filepath.Join(sharedCacheDir, ".hmac-key")); err != nil {
+		t.Fatalf("expected persisted HMAC key in %s: %v", sharedCacheDir, err)
+	}
+	entries, err := os.ReadDir(sharedCacheDir)
+	if err != nil {
+		t.Fatalf("ReadDir(%s): %v", sharedCacheDir, err)
+	}
+	hasQCache := false
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), ".qcache") {
+			hasQCache = true
+			break
+		}
+	}
+	if !hasQCache {
+		t.Fatalf("expected .qcache artifacts in %s", sharedCacheDir)
+	}
+
+	// Confirm AOT-compiled infinite loop still respects CPU budget interruption.
+	spinBudget := newBudget(context.Background(), 150*time.Millisecond, 2*time.Second)
+	defer spinBudget.release()
+	spinRT, err := startJSRuntime(spinBudget, v, testLimits, pluginCacheDir, false, func(context.Context, string, []byte, string) ([]byte, error) {
+		return []byte(`{}`), nil
+	})
+	if err != nil {
+		t.Fatalf("startJSRuntime(spin): %v", err)
+	}
+	if _, err := spinRT.invoke(spinBudget, "activate"); err != nil {
+		spinRT.close()
+		t.Fatalf("activate(spin): %v", err)
+	}
+	_, spinErr := spinRT.invoke(spinBudget, "event", "ui", "", "{}", "spin", "[]", "{}")
+	spinRT.close()
+	if classified := classify(spinBudget, spinErr); classified == nil || !strings.Contains(classified.Error(), "ran longer") {
+		t.Fatalf("AOT spin error = %v (classified=%v), want CPU limit", spinErr, classified)
+	}
+
+	// Confirm AOT-compiled deep recursion still trips stack limit.
+	recBudget := newBudget(context.Background(), 5*time.Second, 10*time.Second)
+	defer recBudget.release()
+	recRT, err := startJSRuntime(recBudget, v, testLimits, pluginCacheDir, false, func(context.Context, string, []byte, string) ([]byte, error) {
+		return []byte(`{}`), nil
+	})
+	if err != nil {
+		t.Fatalf("startJSRuntime(recurse): %v", err)
+	}
+	if _, err := recRT.invoke(recBudget, "activate"); err != nil {
+		recRT.close()
+		t.Fatalf("activate(recurse): %v", err)
+	}
+	_, recErr := recRT.invoke(recBudget, "event", "ui", "", "{}", "recurse", "[]", "{}")
+	recRT.close()
+	if classified := classify(recBudget, recErr); classified == nil || !strings.Contains(classified.Error(), "went deeper") {
+		t.Fatalf("AOT recurse error = %v (classified=%v), want stack limit", recErr, classified)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(closeErrs) > 0 {
+		t.Fatalf("AOT runtime close reported value leaks/errors: %v", closeErrs)
+	}
+}

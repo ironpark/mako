@@ -1034,7 +1034,7 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, prog *qngg
 	}
 	defer resume()
 
-	rt, err := newJSRuntime()
+	rt, err := newJSRuntime(true)
 	if err != nil {
 		return "", fmt.Errorf("JavaScript: %w", err)
 	}
