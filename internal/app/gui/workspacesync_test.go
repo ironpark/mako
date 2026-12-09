@@ -454,7 +454,7 @@ func TestAWindowNotFollowingStillHasItsDaemon(t *testing.T) {
 	m.setWorkspaceSync(false)
 	m.persist.sync() // written off the UI goroutine
 	cfg, err := config.Load()
-	if err != nil || cfg.Workspace.Sync == nil || *cfg.Workspace.Sync || ggui.Peek(m.WorkspaceSync) {
+	if err != nil || cfg.Workspace.Sync == nil || *cfg.Workspace.Sync || ggui.Peek(m.settings.WorkspaceSync) {
 		t.Fatalf("config %+v, %v", cfg.Workspace, err)
 	}
 	m.newSpace("mine")

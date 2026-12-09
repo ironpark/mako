@@ -404,7 +404,7 @@ func (m *model) submitAddFolder() {
 	}
 	a.AddErr.Set("")
 	node := ggui.Peek(a.AddNode)
-	if addFolderDeletedSSHNode(m.sessions.peekNodes(), ggui.Peek(m.SSHHosts), node) {
+	if addFolderDeletedSSHNode(m.sessions.peekNodes(), ggui.Peek(m.settings.SSHHosts), node) {
 		node = addFolderSelfNodeID(m.sessions.peekConn(), m.sessions.peekNodes())
 		a.AddNode.Set(node)
 	}
@@ -684,7 +684,7 @@ func addFolderDialogFor(m *model, owner string) ggui.Widget {
 func addFolderForm(m *model) ggui.Widget {
 	a := m.Proj
 	deletedCur := ggui.Derived(func() bool {
-		return addFolderDeletedSSHNode(m.sessions.nodes(), m.SSHHosts.Get(), a.AddNode.Get())
+		return addFolderDeletedSSHNode(m.sessions.nodes(), m.settings.SSHHosts.Get(), a.AddNode.Get())
 	})
 	ggui.Watch(deletedCur, func(deleted bool) {
 		if !deleted {
@@ -699,7 +699,7 @@ func addFolderForm(m *model) ggui.Widget {
 	})
 	effectiveNode := ggui.Derived(func() string {
 		cur := a.AddNode.Get()
-		if addFolderDeletedSSHNode(m.sessions.nodes(), m.SSHHosts.Get(), cur) {
+		if addFolderDeletedSSHNode(m.sessions.nodes(), m.settings.SSHHosts.Get(), cur) {
 			return addFolderSelfNodeID(m.sessions.conn(), m.sessions.nodes())
 		}
 		return cur
@@ -720,7 +720,7 @@ func addFolderForm(m *model) ggui.Widget {
 	// SSH host renames rebuild the popup items immediately, while plain
 	// selection changes leave the widget and its focus untouched.
 	nodeSelectSig := ggui.Derived(func() string {
-		ids, labels := addFolderNodeOptions(m.sessions.nodes(), m.SSHHosts.Get(), m.sessions.conn(), effectiveNode.Get())
+		ids, labels := addFolderNodeOptions(m.sessions.nodes(), m.settings.SSHHosts.Get(), m.sessions.conn(), effectiveNode.Get())
 		var b strings.Builder
 		for i, id := range ids {
 			if i > 0 {
@@ -735,7 +735,7 @@ func addFolderForm(m *model) ggui.Widget {
 	nodeSelect := ggui.Keyed(nodeSelectSig, func(string) ggui.Widget {
 		ids, labels := addFolderNodeOptions(
 			m.sessions.peekNodes(),
-			ggui.Peek(m.SSHHosts),
+			ggui.Peek(m.settings.SSHHosts),
 			m.sessions.peekConn(),
 			ggui.Untrack(effectiveNode.Get),
 		)
@@ -743,7 +743,7 @@ func addFolderForm(m *model) ggui.Widget {
 			if l, ok := labels[id]; ok {
 				return l
 			}
-			return addFolderNodeLabel(m.sessions.peekNodes(), ggui.Peek(m.SSHHosts), id)
+			return addFolderNodeLabel(m.sessions.peekNodes(), ggui.Peek(m.settings.SSHHosts), id)
 		}).BindDisabled(a.AddBusy).Name(T("Node"))
 	})
 	browse := browseButton(a.AddPath, func(d platform.Dialogs) (string, error) {
@@ -755,7 +755,7 @@ func addFolderForm(m *model) ggui.Widget {
 		}
 		node := effectiveNode.Get()
 		nodes := m.sessions.nodes()
-		for _, h := range m.SSHHosts.Get() {
+		for _, h := range m.settings.SSHHosts.Get() {
 			if h.NodeID() == node {
 				if h.Disabled {
 					return true
@@ -822,7 +822,7 @@ func addFolderForm(m *model) ggui.Widget {
 	).Outline().BindDisabled(a.AddBusy).Name(T("Add SSH host…"))
 	editSSHBtn := ggui.Reactive(func() ggui.Widget {
 		node := effectiveNode.Get()
-		for _, h := range m.SSHHosts.Get() {
+		for _, h := range m.settings.SSHHosts.Get() {
 			if h.NodeID() == node {
 				host := h
 				btn := ui.ButtonWith(icon("pencil"), func() {
@@ -846,7 +846,7 @@ func addFolderForm(m *model) ggui.Widget {
 		node := effectiveNode.Get()
 		var host config.SSHHost
 		found := false
-		for _, h := range m.SSHHosts.Get() {
+		for _, h := range m.settings.SSHHosts.Get() {
 			if h.NodeID() == node {
 				host = h
 				found = true

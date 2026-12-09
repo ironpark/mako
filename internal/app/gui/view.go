@@ -45,7 +45,7 @@ func build(m *model) ggui.Widget {
 }
 
 func window(m *model) ggui.Widget {
-	inSettings := ggui.Map(m.Page, func(p string) bool { return p == "settings" })
+	inSettings := ggui.Map(m.settings.Page, func(p string) bool { return p == "settings" })
 	// The selected project's forge is followed whatever the document
 	// places: the Git tab shows its branch too.
 	watchForge(m)
@@ -391,7 +391,7 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 
 func sidebarFooter(m *model) ggui.Widget {
 	host := ggui.Reactive(func() ggui.Widget {
-		c, d := m.sessions.conn(), m.DaemonState.Get()
+		c, d := m.sessions.conn(), m.settings.DaemonState.Get()
 		name := c.Self.GetName()
 		switch {
 		case d.Starting:

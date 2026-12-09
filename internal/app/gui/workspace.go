@@ -900,7 +900,7 @@ func workspaceSyncs(cfg *config.Config) bool {
 // daemon its edits and takes its workspace either way. The switch shows
 // the change at once; the file is written on the persister.
 func (m *model) setWorkspaceSync(on bool) {
-	m.WorkspaceSync.Set(on)
+	m.settings.WorkspaceSync.Set(on)
 	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.Workspace.Sync = &on
 		doc.MarkSection("workspace")
@@ -910,7 +910,7 @@ func (m *model) setWorkspaceSync(on bool) {
 
 // setPluginSync toggles peer-to-peer plugin config sync in config.json.
 func (m *model) setPluginSync(on bool) {
-	m.PluginSync.Set(on)
+	m.settings.PluginSync.Set(on)
 	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.Workspace.SyncPlugins = &on
 		doc.MarkSection("workspace")
@@ -920,7 +920,7 @@ func (m *model) setPluginSync(on bool) {
 
 // setAgentSync toggles peer-to-peer agent config sync in config.json.
 func (m *model) setAgentSync(on bool) {
-	m.AgentSync.Set(on)
+	m.settings.AgentSync.Set(on)
 	m.editConfig("workspace", func(doc *config.Document) (config.MergeReport, error) {
 		doc.Config.Workspace.SyncAgents = &on
 		doc.MarkSection("workspace")

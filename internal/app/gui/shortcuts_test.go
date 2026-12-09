@@ -147,8 +147,8 @@ func TestShortcutsRebindAndImmediateDispatch(t *testing.T) {
 
 func TestShortcutsRecorderUI(t *testing.T) {
 	m := newShortcutsTestModel(t)
-	m.Page.Set("settings")
-	m.Section.Set("shortcuts")
+	m.settings.Page.Set("settings")
+	m.settings.Section.Set("shortcuts")
 	p := newShortcutsProbe(t, m)
 
 	// Start recording Toggle sidebar shortcut.
@@ -171,8 +171,8 @@ func TestShortcutsRecorderUI(t *testing.T) {
 	if m.isRecordingShortcut() {
 		t.Fatal("Escape did not cancel recording")
 	}
-	if ggui.Peek(m.Page) != "settings" {
-		t.Fatalf("Escape while recording left settings: page = %q", ggui.Peek(m.Page))
+	if ggui.Peek(m.settings.Page) != "settings" {
+		t.Fatalf("Escape while recording left settings: page = %q", ggui.Peek(m.settings.Page))
 	}
 
 	// Record a new chord that collides with Save file (cmd+s): should capture
@@ -230,31 +230,31 @@ func TestShortcutsRecorderUI(t *testing.T) {
 func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 	t.Run("returns to workspace on settings page", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.Page.Set("settings")
-		m.Section.Set("general")
+		m.settings.Page.Set("settings")
+		m.settings.Section.Set("general")
 		p := newShortcutsProbe(t, m)
 
 		p.Key("escape")
-		if got := ggui.Peek(m.Page); got != "workspace" {
+		if got := ggui.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("page = %q, want workspace", got)
 		}
 	})
 
 	t.Run("does nothing on workspace page", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.Page.Set("workspace")
+		m.settings.Page.Set("workspace")
 		p := newShortcutsProbe(t, m)
 
 		p.Key("escape")
-		if got := ggui.Peek(m.Page); got != "workspace" {
+		if got := ggui.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("page = %q, want workspace", got)
 		}
 	})
 
 	t.Run("modal dialog captures Escape first", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.Page.Set("settings")
-		m.Section.Set("general")
+		m.settings.Page.Set("settings")
+		m.settings.Section.Set("general")
 		p := newShortcutsProbe(t, m)
 
 		m.openPalette()
@@ -267,20 +267,20 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		if ggui.Peek(m.pickers.PaletteOpen) {
 			t.Fatal("first Escape did not close palette dialog")
 		}
-		if got := ggui.Peek(m.Page); got != "settings" {
+		if got := ggui.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("first Escape left settings while dialog was open: page = %q", got)
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.Page); got != "workspace" {
+		if got := ggui.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("second Escape did not return to workspace: page = %q", got)
 		}
 	})
 
 	t.Run("focused text input keeps Escape from leaving settings", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.Page.Set("settings")
-		m.Section.Set("general")
+		m.settings.Page.Set("settings")
+		m.settings.Section.Set("general")
 		p := newShortcutsProbe(t, m)
 
 		field, ok := p.FindRole(ggui.RoleTextField, T("Default working directory"))
@@ -290,15 +290,15 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		p.Click(field.Center())
 
 		p.Key("escape")
-		if got := ggui.Peek(m.Page); got != "settings" {
+		if got := ggui.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("Escape while text field focused left settings: page = %q", got)
 		}
 	})
 
 	t.Run("open dropdown captures first Escape then second returns to workspace", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.Page.Set("settings")
-		m.Section.Set("general")
+		m.settings.Page.Set("settings")
+		m.settings.Section.Set("general")
 		p := newShortcutsProbe(t, m)
 
 		sel, ok := p.FindRole(ggui.RoleSelect, T("Language"))
@@ -313,7 +313,7 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.Page); got != "settings" {
+		if got := ggui.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("first Escape left settings while dropdown was open: page = %q", got)
 		}
 		if node, ok := p.Semantics().Find(ggui.RoleSelect, T("Language")); ok && node.Expanded.Open() {
@@ -321,15 +321,15 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.Page); got != "workspace" {
+		if got := ggui.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("second Escape did not return to workspace: page = %q", got)
 		}
 	})
 
 	t.Run("shortcut recorder captures first Escape then second returns to workspace", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
-		m.Page.Set("settings")
-		m.Section.Set("shortcuts")
+		m.settings.Page.Set("settings")
+		m.settings.Section.Set("shortcuts")
 		p := newShortcutsProbe(t, m)
 
 		p.Tap(Tf("Shortcut for %s", T("Toggle sidebar")))
@@ -341,12 +341,12 @@ func TestSettingsEscapeReturnsToWorkspace(t *testing.T) {
 		if m.isRecordingShortcut() {
 			t.Fatal("first Escape did not stop recording")
 		}
-		if got := ggui.Peek(m.Page); got != "settings" {
+		if got := ggui.Peek(m.settings.Page); got != "settings" {
 			t.Fatalf("first Escape left settings while recording: page = %q", got)
 		}
 
 		p.Key("escape")
-		if got := ggui.Peek(m.Page); got != "workspace" {
+		if got := ggui.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("second Escape did not return to workspace: page = %q", got)
 		}
 	})
@@ -356,7 +356,7 @@ func TestSidebarPageEscapeReturnsToWorkspace(t *testing.T) {
 	t.Run("escape clears active sidebar plugin page on workspace", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
 		m.setPlugins([]*protocol.PluginInfo{sidebarAndTabPlugin(protocol.PluginRunning)})
-		m.Page.Set("workspace")
+		m.settings.Page.Set("workspace")
 		m.openSidebarPage("plugin:acme-tools/explorer")
 		p := newShortcutsProbe(t, m)
 
@@ -364,7 +364,7 @@ func TestSidebarPageEscapeReturnsToWorkspace(t *testing.T) {
 		if got := ggui.Peek(m.SidebarPage); got != "" {
 			t.Fatalf("SidebarPage = %q, want empty after Escape", got)
 		}
-		if got := ggui.Peek(m.Page); got != "workspace" {
+		if got := ggui.Peek(m.settings.Page); got != "workspace" {
 			t.Fatalf("Page = %q, want workspace", got)
 		}
 	})
@@ -372,7 +372,7 @@ func TestSidebarPageEscapeReturnsToWorkspace(t *testing.T) {
 	t.Run("modal dialog captures Escape before clearing sidebar plugin page", func(t *testing.T) {
 		m := newShortcutsTestModel(t)
 		m.setPlugins([]*protocol.PluginInfo{sidebarAndTabPlugin(protocol.PluginRunning)})
-		m.Page.Set("workspace")
+		m.settings.Page.Set("workspace")
 		m.openSidebarPage("plugin:acme-tools/explorer")
 		p := newShortcutsProbe(t, m)
 

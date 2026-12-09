@@ -221,9 +221,7 @@ func (m *model) dispatchPluginOpenIn(sw *spaceWindowState, o *protocol.PluginOpe
 			return
 		}
 		m.clearSidebarPage()
-		if m.Page != nil && ggui.Peek(m.Page) != "workspace" {
-			m.Page.Set("workspace")
-		}
+		m.settings.leaveSettings()
 		m.selectSession(sid)
 	}
 }

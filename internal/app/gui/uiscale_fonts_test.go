@@ -267,8 +267,8 @@ func TestSystemFontDiscoveryLoadingAndAppearanceControls(t *testing.T) {
 	m := newShortcutsTestModel(t)
 	m.Fonts.Set(cat)
 	m.FontsGen.Set(1)
-	m.Page.Set("settings")
-	m.Section.Set("appearance")
+	m.settings.Page.Set("settings")
+	m.settings.Section.Set("appearance")
 
 	p, env := newSpyProbe(t, m)
 

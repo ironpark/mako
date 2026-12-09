@@ -72,8 +72,8 @@ func TestAutoPrefersARunningDaemon(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "a decision", func() bool { return ggui.Peek(m.DaemonState).Mode != "" })
-	if s := ggui.Peek(m.DaemonState); s.Mode != "external" || spawns.Load() != 0 {
+	probeUntil(t, p, "a decision", func() bool { return ggui.Peek(m.settings.DaemonState).Mode != "" })
+	if s := ggui.Peek(m.settings.DaemonState); s.Mode != "external" || spawns.Load() != 0 {
 		t.Fatalf("state %+v spawns=%d: want the running daemon used, none started", s, spawns.Load())
 	}
 	probeUntil(t, p, "the window to reach it", func() bool { return ggui.Peek(m.sessions.Conn).OK })
@@ -157,7 +157,7 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 	})
 
 	probeUntil(t, p1, "detached daemon link", func() bool {
-		s := ggui.Peek(m1.DaemonState)
+		s := ggui.Peek(m1.settings.DaemonState)
 		return s.Mode == "external" && !s.Starting && ggui.Peek(m1.sessions.Conn).OK
 	})
 
@@ -206,7 +206,7 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 		if n := spawns.Load(); n != 1 {
 			t.Fatalf("after %v: the daemon was spawned %d times, want 1", reqErr, n)
 		}
-		if s := ggui.Peek(m1.DaemonState); s.Mode != "external" || s.Starting {
+		if s := ggui.Peek(m1.settings.DaemonState); s.Mode != "external" || s.Starting {
 			t.Fatalf("after %v: daemon state = %+v, want the external daemon still in use", reqErr, s)
 		}
 		if m1.sessions.conns[sess.GetId()] != attached || attached == nil {
@@ -278,7 +278,7 @@ func TestAutoRespawnsDetachedDaemonThatIsGone(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 	linked := func() bool {
-		s := ggui.Peek(m.DaemonState)
+		s := ggui.Peek(m.settings.DaemonState)
 		return s.Mode == "external" && !s.Starting && ggui.Peek(m.sessions.Conn).OK
 	}
 	probeUntil(t, p, "detached daemon link", linked)
@@ -353,23 +353,23 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 	defer m.shutdown()
 
 	probeUntil(t, p, "detached daemon connected", func() bool {
-		s := ggui.Peek(m.DaemonState)
+		s := ggui.Peek(m.settings.DaemonState)
 		return s.Mode == "external" && !s.Starting && ggui.Peek(m.sessions.Conn).OK
 	})
-	if logs := ggui.Peek(m.DaemonLog); len(logs) != 0 {
+	if logs := ggui.Peek(m.settings.DaemonLog); len(logs) != 0 {
 		t.Fatalf("daemon log tailed while on workspace: %v", logs)
 	}
 
 	m.openSettings("daemon")
 	p.Frame()
 	probeUntil(t, p, "daemon log loaded in Settings", func() bool {
-		logs := ggui.Peek(m.DaemonLog)
+		logs := ggui.Peek(m.settings.DaemonLog)
 		return len(logs) > 0 && strings.Contains(logs[len(logs)-1], "detached booted")
 	})
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	p.Settle(time.Second)
-	if got := m.daemonLogViewers.Load(); got != 0 {
-		t.Fatalf("daemonLogViewers = %d after returning to workspace, want 0", got)
+	if got := m.daemonLog.viewers.Load(); got != 0 {
+		t.Fatalf("daemonLog viewers = %d after returning to workspace, want 0", got)
 	}
 
 	// Start a session so guardStop asks confirmation before stopping the detached daemon.
@@ -385,21 +385,21 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 	answerConfirm(m)
 
 	probeUntil(t, p, "detached daemon stopped", func() bool {
-		s := ggui.Peek(m.DaemonState)
+		s := ggui.Peek(m.settings.DaemonState)
 		return s.Mode == "external" && s.Stopped && !s.Starting && !ggui.Peek(m.sessions.Conn).OK && stops.Load() == 1
 	})
 
 	// Explicit start brings the detached daemon back and reconnects.
 	m.startExternal()
 	probeUntil(t, p, "detached daemon restarted via Start", func() bool {
-		s := ggui.Peek(m.DaemonState)
+		s := ggui.Peek(m.settings.DaemonState)
 		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.sessions.Conn).OK && spawns.Load() == 2
 	})
 
 	// Restart stops and starts again cleanly.
 	m.restartLocalDaemon()
 	probeUntil(t, p, "detached daemon restarted via Restart", func() bool {
-		s := ggui.Peek(m.DaemonState)
+		s := ggui.Peek(m.settings.DaemonState)
 		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.sessions.Conn).OK && stops.Load() == 2 && spawns.Load() == 3
 	})
 }
@@ -420,7 +420,7 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 			t.Setenv("MAKO_HOME", t.TempDir())
 			m := newModel(config.Default(), "")
 			addr := m.externalAddr()
-			m.DaemonState.Set(daemonState{Mode: "external", Addr: addr})
+			m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: addr})
 			m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local"}})
 			node := "peer"
 			if tc.live {
@@ -460,7 +460,7 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 				if c := ggui.Peek(m.Confirmation); c.Title != T("Stop the daemon?") || c.Safe {
 					t.Fatalf("expected destructive stop confirmation, got %q (safe=%t)", c.Title, c.Safe)
 				}
-				if ggui.Peek(m.DaemonState).Starting || stops.Load() != 0 {
+				if ggui.Peek(m.settings.DaemonState).Starting || stops.Load() != 0 {
 					t.Fatal("daemon operation started before confirmation")
 				}
 				click(tc.choice)
@@ -469,13 +469,13 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 				t.Fatalf("unexpected open confirmation %q", got)
 			}
 			if tc.choice == "Cancel" {
-				if ggui.Peek(m.DaemonState).Starting || stops.Load() != 0 {
+				if ggui.Peek(m.settings.DaemonState).Starting || stops.Load() != 0 {
 					t.Fatal("cancel started a daemon operation")
 				}
 				return
 			}
 			probeUntil(t, p, "daemon operation", func() bool {
-				return stops.Load() > 0 && !ggui.Peek(m.DaemonState).Starting
+				return stops.Load() > 0 && !ggui.Peek(m.settings.DaemonState).Starting
 			})
 			if stops.Load() != 1 || kill.Load() != tc.kill {
 				t.Errorf("stop calls=%d killSessions=%t, want 1 and %t", stops.Load(), kill.Load(), tc.kill)
@@ -484,8 +484,8 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 			if tc.restart {
 				wantStarts = 1
 			}
-			if starts.Load() != wantStarts || ggui.Peek(m.DaemonState).Stopped == tc.restart {
-				t.Errorf("starts=%d stopped=%t, want restart=%t", starts.Load(), ggui.Peek(m.DaemonState).Stopped, tc.restart)
+			if starts.Load() != wantStarts || ggui.Peek(m.settings.DaemonState).Stopped == tc.restart {
+				t.Errorf("starts=%d stopped=%t, want restart=%t", starts.Load(), ggui.Peek(m.settings.DaemonState).Stopped, tc.restart)
 			}
 		})
 	}
@@ -517,7 +517,7 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 
 	cfg := config.Default()
 	m := newModel(cfg, "")
-	m.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
+	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
 
 	var posts atomic.Int32
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
@@ -542,26 +542,26 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	}
 
 	// While on workspace, poll must not read makod.log or post DaemonLog updates.
-	if got := m.daemonLogViewers.Load(); got != 0 {
-		t.Fatalf("daemonLogViewers on workspace = %d, want 0", got)
+	if got := m.daemonLog.viewers.Load(); got != 0 {
+		t.Fatalf("daemonLog viewers on workspace = %d, want 0", got)
 	}
 	pollBG()
 	p.Frame()
 	if posts.Load() != 0 {
 		t.Fatalf("poll on workspace posted %d updates, want 0", posts.Load())
 	}
-	if logs := ggui.Peek(m.DaemonLog); len(logs) != 0 {
+	if logs := ggui.Peek(m.settings.DaemonLog); len(logs) != 0 {
 		t.Fatalf("DaemonLog on workspace = %v, want empty", logs)
 	}
 
 	// Opening Settings ▸ Daemon immediately tails makod.log.
 	m.openSettings("daemon")
 	p.Frame()
-	if got := m.daemonLogViewers.Load(); got != 1 {
-		t.Fatalf("daemonLogViewers in Settings ▸ Daemon = %d, want 1", got)
+	if got := m.daemonLog.viewers.Load(); got != 1 {
+		t.Fatalf("daemonLog viewers in Settings ▸ Daemon = %d, want 1", got)
 	}
 	probeUntil(t, p, "initial daemon log tail", func() bool {
-		return slices.Equal(ggui.Peek(m.DaemonLog), []string{"first line"})
+		return slices.Equal(ggui.Peek(m.settings.DaemonLog), []string{"first line"})
 	})
 	afterFirst := posts.Load()
 
@@ -578,17 +578,17 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	}
 	pollBG()
 	probeUntil(t, p, "updated daemon log tail", func() bool {
-		return slices.Equal(ggui.Peek(m.DaemonLog), []string{"first line", "second line"})
+		return slices.Equal(ggui.Peek(m.settings.DaemonLog), []string{"first line", "second line"})
 	})
 	if got := posts.Load(); got != afterFirst+1 {
 		t.Fatalf("posts after log change = %d, want %d", got, afterFirst+1)
 	}
 
 	// Returning to workspace unmounts the log viewer and stops tailing.
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	p.Settle(time.Second)
-	if got := m.daemonLogViewers.Load(); got != 0 {
-		t.Fatalf("daemonLogViewers after leaving settings = %d, want 0", got)
+	if got := m.daemonLog.viewers.Load(); got != 0 {
+		t.Fatalf("daemonLog viewers after leaving settings = %d, want 0", got)
 	}
 	beforeHidden := posts.Load()
 	if err := os.WriteFile(logPath, []byte("first line\nsecond line\nthird line\n"), 0o600); err != nil {
@@ -599,7 +599,7 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	if got := posts.Load(); got != beforeHidden {
 		t.Fatalf("poll after leaving settings posted %d updates, want 0", got-beforeHidden)
 	}
-	if logs := ggui.Peek(m.DaemonLog); slices.Contains(logs, "third line") {
+	if logs := ggui.Peek(m.settings.DaemonLog); slices.Contains(logs, "third line") {
 		t.Fatalf("DaemonLog updated while hidden: %v", logs)
 	}
 
@@ -607,12 +607,12 @@ func TestDaemonLogTailsOnlyWhileSettingsShownAndSkipsUnchanged(t *testing.T) {
 	m.openSettings("daemon")
 	p.Frame()
 	probeUntil(t, p, "reopened daemon log tail", func() bool {
-		return slices.Equal(ggui.Peek(m.DaemonLog), []string{"first line", "second line", "third line"})
+		return slices.Equal(ggui.Peek(m.settings.DaemonLog), []string{"first line", "second line", "third line"})
 	})
 	m.link.setDaemon(filepath.Join(home, "custom.sock"))
 	pollBG()
 	probeUntil(t, p, "cleared daemon log for non-default socket", func() bool {
-		return len(ggui.Peek(m.DaemonLog)) == 0
+		return len(ggui.Peek(m.settings.DaemonLog)) == 0
 	})
 	afterClear := posts.Load()
 	pollBG()
@@ -641,7 +641,7 @@ func TestDaemonLogInitialEmptyAndNonDefaultSocketSkipPost(t *testing.T) {
 				}
 			}
 			m := newModel(config.Default(), addr)
-			m.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
+			m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: m.externalAddr()})
 			var posts atomic.Int32
 			p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
 			p.Setup(func() {

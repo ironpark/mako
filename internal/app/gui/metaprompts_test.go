@@ -767,7 +767,7 @@ func TestPickMigrationAgentRespectsMigrateAgentsFilter(t *testing.T) {
 	toaster := ui.NewToaster()
 	m.toaster = toaster
 	m.sessions.Agents.Set([]string{"custom-unsupported"})
-	m.Page.Set("settings")
+	m.settings.Page.Set("settings")
 	probe := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
 	defer probe.Close()
 	m.post = probe.Post
@@ -775,7 +775,7 @@ func TestPickMigrationAgentRespectsMigrateAgentsFilter(t *testing.T) {
 
 	m.startMigrationWithAgent("plugin", "legacy-plug")
 	probe.Frame()
-	if got := ggui.Peek(m.Page); got != "settings" {
+	if got := ggui.Peek(m.settings.Page); got != "settings" {
 		t.Fatalf("Page switched to %q when no compatible agent exists", got)
 	}
 	if sem := probe.Semantics().String(); !strings.Contains(sem, T("No compatible agent available")) {
@@ -868,10 +868,10 @@ func TestStartMigrationWithAgentUsesBuiltinSourceAndNeverFallsBackToLiteral(t *t
 	p.Frame()
 
 	// 1. Offline/unlinked daemon: must toast error and NEVER launch literal "//migrate ...".
-	m.Page.Set("settings")
+	m.settings.Page.Set("settings")
 	m.startMigrationWithAgent("plugin", "old-plug")
 	p.Frame()
-	if got := ggui.Peek(m.Page); got != "settings" {
+	if got := ggui.Peek(m.settings.Page); got != "settings" {
 		t.Fatalf("offline migration switched page to %q", got)
 	}
 	if sem := p.Semantics().String(); !strings.Contains(sem, T("Could not start migration")) {
@@ -938,7 +938,7 @@ func TestStartMigrationWithAgentUsesBuiltinSourceAndNeverFallsBackToLiteral(t *t
 			return false
 		}
 	})
-	if got := ggui.Peek(m.Page); got != "workspace" {
+	if got := ggui.Peek(m.settings.Page); got != "workspace" {
 		t.Fatalf("Page = %q, want workspace", got)
 	}
 

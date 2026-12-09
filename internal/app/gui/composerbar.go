@@ -45,7 +45,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		controls                                            *protocol.AgentControls
 		catalog                                             []*protocol.AgentModel
 	}
-	now := ggui.Distinct(ggui.Combine4(m.sessions.Sessions, usage, m.AgentCatalogs, m.sessions.Conn, func(sessions []*protocol.SessionInfo, u *protocol.Usage, catalogs map[string][]*protocol.AgentModel, conn connState) running {
+	now := ggui.Distinct(ggui.Combine4(m.sessions.Sessions, usage, m.settings.AgentCatalogs, m.sessions.Conn, func(sessions []*protocol.SessionInfo, u *protocol.Usage, catalogs map[string][]*protocol.AgentModel, conn connState) running {
 		s, _ := sessionIn(sessions, id)
 		agentName := s.GetAgent()
 		fastMode := s.GetFastMode()

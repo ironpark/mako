@@ -21,8 +21,8 @@ func TestSkillSettingsViewEditSaveAndReset(t *testing.T) {
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.post = func(func()) {} // syntax highlighting wakes via m.post
-	m.Page.Set("settings")
-	m.Section.Set("skills")
+	m.settings.Page.Set("settings")
+	m.settings.Section.Set("skills")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return skillSettings(m) }, ggui.Sz(1100, 760))
 	defer p.Close()

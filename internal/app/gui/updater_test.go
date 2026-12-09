@@ -152,7 +152,7 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 	}
 
 	m := newModel(config.Default(), sock)
-	m.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
+	m.settings.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
 	m.sessions.Conn.Set(connState{OK: true})
 	m.updater.selfExeHook = func() string { return "/Applications/mako.app/Contents/MacOS/mako-gui" }
 	m.updater.configHook = func(channel string) (updater.Config, bool) {
@@ -336,8 +336,8 @@ func TestUpdaterUnconfiguredBuildOpensAboutAndRenders(t *testing.T) {
 
 	m.checkForUpdates()
 	p.Frame()
-	if ggui.Peek(m.Page) != "settings" || ggui.Peek(m.Section) != "about" {
-		t.Fatalf("page=%q section=%q, want settings/about", ggui.Peek(m.Page), ggui.Peek(m.Section))
+	if ggui.Peek(m.settings.Page) != "settings" || ggui.Peek(m.settings.Section) != "about" {
+		t.Fatalf("page=%q section=%q, want settings/about", ggui.Peek(m.settings.Page), ggui.Peek(m.settings.Section))
 	}
 	if m.toaster.Len() == 0 {
 		t.Fatal("expected notice toast when updates are unconfigured in build")

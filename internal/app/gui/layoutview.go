@@ -623,7 +623,7 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		case !p.Ready:
 			// Without a daemon there is nothing to attach to; say why.
 			return ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
-				if !c.OK && c.Err != "" && !ggui.Peek(m.DaemonState).Starting {
+				if !c.OK && c.Err != "" && !ggui.Peek(m.settings.DaemonState).Starting {
 					return widget.Center(widget.Column(
 						icon("server").Size(28).Color(skin.ExtraMuted),
 						muted(widget.Text(c.Err).Size(13)),

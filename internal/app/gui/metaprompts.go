@@ -1640,7 +1640,7 @@ func (m *model) startMigrationWithAgent(kind, target string) {
 	}
 	project := strings.TrimSpace(ggui.Peek(m.Prefs).DefaultProject)
 	if project == "" {
-		if dirs := ggui.Peek(m.ProjectDirs); len(dirs) > 0 {
+		if dirs := ggui.Peek(m.settings.ProjectDirs); len(dirs) > 0 {
 			project = dirs[0]
 		}
 	}
@@ -1672,7 +1672,7 @@ func (m *model) startMigrationWithAgent(kind, target string) {
 		if !strings.HasPrefix(prompt, "/") {
 			prompt = metaPromptMark(spec.MigrateName) + "\n" + prompt
 		}
-		m.Page.Set("workspace")
+		m.settings.Page.Set("workspace")
 		m.startSession("", newSession{
 			NodeID:  m.sessions.selfID(),
 			Agent:   agentTarget,

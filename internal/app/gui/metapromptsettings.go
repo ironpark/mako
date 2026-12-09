@@ -914,7 +914,7 @@ func metaPromptEditor(m *model, pg *metaPromptPage, d metaPromptDraft) ggui.Widg
 			badges = append(badges, pill(T("Script"), skin.DotDone))
 		}
 		if strings.Contains(cur.Body, "mako.") && m != nil {
-			badges = append(badges, ui.Button(T("API keys…"), func() { m.Section.Set("apikeys") }).Ghost().Pad(4, 8).Name(T("Open API keys settings")))
+			badges = append(badges, ui.Button(T("API keys…"), func() { m.settings.Section.Set("apikeys") }).Ghost().Pad(4, 8).Name(T("Open API keys settings")))
 		}
 		badges = append(badges, iconButton("book-open", T("Language reference"), func() { pg.help.Set(true) }))
 		return widget.Box(widget.Row(badges...).Gap(8).Align(widget.AlignCenter)).

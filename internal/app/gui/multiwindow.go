@@ -1212,11 +1212,11 @@ func (m *model) closeSpaceWindowDialogs(spaceID string) {
 		m.cancelAddFolder()
 		m.Proj.AddOwner.Set("")
 	}
-	if ggui.Peek(m.SSH.Owner) == spaceID {
-		m.SSH.onSaved = nil
-		m.SSH.onClose = nil
-		m.SSH.Open.Set(false)
-		m.SSH.Owner.Set("")
+	if ggui.Peek(m.settings.SSH.Owner) == spaceID {
+		m.settings.SSH.onSaved = nil
+		m.settings.SSH.onClose = nil
+		m.settings.SSH.Open.Set(false)
+		m.settings.SSH.Owner.Set("")
 	}
 	if ggui.Peek(m.Pick.Owner) == spaceID {
 		m.Pick.pickGen++
@@ -2082,7 +2082,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 			return launchView(m, p.ID)
 		case !p.Ready:
 			return ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
-				if !c.OK && c.Err != "" && !ggui.Peek(m.DaemonState).Starting {
+				if !c.OK && c.Err != "" && !ggui.Peek(m.settings.DaemonState).Starting {
 					return widget.Center(widget.Column(
 						icon("server").Size(28).Color(skin.ExtraMuted),
 						muted(widget.Text(c.Err).Size(13)),

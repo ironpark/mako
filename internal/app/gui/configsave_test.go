@@ -51,11 +51,11 @@ func TestAllSettingsSavesMergeWithDiskAndRespectSyncTimingInvariance(t *testing.
 			// - Profile work renamed -> ops + Effort changed to high
 			// - Profile keep-on-disk-edit deleted on page
 			// - Profile revive-on-page-edit edited on page (Effort=medium)
-			hd := ggui.Peek(m.Host)
+			hd := ggui.Peek(m.settings.Host)
 			hd.ShellEnv = `LOCAL="quoted"`
-			m.Host.Set(hd)
+			m.settings.Host.Set(hd)
 
-			rows := slices.Clone(ggui.Peek(m.AgentDraft))
+			rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
 			var editedRows []agentDraft
 			for _, r := range rows {
 				if r.Agent == "claude" && r.IsProfile {
@@ -71,7 +71,7 @@ func TestAllSettingsSavesMergeWithDiskAndRespectSyncTimingInvariance(t *testing.
 				}
 				editedRows = append(editedRows, r)
 			}
-			m.AgentDraft.Set(editedRows)
+			m.settings.AgentDraft.Set(editedRows)
 
 			// Concurrent external/synced changes written directly to config.json:
 			// - New MCP server "linear" added + "gh" gains Command and updated timeout
@@ -123,7 +123,7 @@ func TestAllSettingsSavesMergeWithDiskAndRespectSyncTimingInvariance(t *testing.
 
 			// Edit SSH host h1's Name via dialog from an earlier snapshot.
 			m.openEditSSHHost(initCfg.SSHHosts[0])
-			m.SSH.Name.Set("Primary GPU")
+			m.settings.SSH.Name.Set("Primary GPU")
 			m.submitSSHHost()
 
 			// Finally save the shared Host + Agents form.
@@ -196,35 +196,35 @@ func TestCosmeticNonEditsAndSyncConvergenceAcrossAllSections(t *testing.T) {
 	m := newModel(onDisk(t, cfg), "")
 
 	// Apply purely cosmetic variations to Shell and Agent drafts.
-	hd := ggui.Peek(m.Host)
+	hd := ggui.Peek(m.settings.Host)
 	hd.Name = "  mbp  "
 	hd.ShellArgs = `--login "hello world"`
 	hd.ShellEnv = "# comment\nB = 'two'\nA = \"1\"\n"
-	m.Host.Set(hd)
+	m.settings.Host.Set(hd)
 
-	rows := slices.Clone(ggui.Peek(m.AgentDraft))
+	rows := slices.Clone(ggui.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if rows[i].Agent == "claude" && !rows[i].IsProfile {
 			rows[i].Protocol = "  ACP "
 			rows[i].Env = `K = "val"`
 		}
 	}
-	m.AgentDraft.Set(rows)
+	m.settings.AgentDraft.Set(rows)
 
-	if m.hostDirty(ggui.Peek(m.Host), ggui.Peek(m.AgentDraft)) {
+	if m.settings.dirty(ggui.Peek(m.settings.Host), ggui.Peek(m.settings.AgentDraft)) {
 		t.Fatal("cosmetic differences in quotes/case/spacing marked hostDirty=true")
 	}
 
 	// Now make a real edit on page (Model = "opus"), then sync brings "opus",
 	// then a second sync brings "haiku": page must converge and follow to "haiku".
-	rows = slices.Clone(ggui.Peek(m.AgentDraft))
+	rows = slices.Clone(ggui.Peek(m.settings.AgentDraft))
 	for i := range rows {
 		if rows[i].Agent == "claude" && !rows[i].IsProfile {
 			rows[i].Model = "  opus  "
 		}
 	}
-	m.AgentDraft.Set(rows)
-	if !m.hostDirty(ggui.Peek(m.Host), ggui.Peek(m.AgentDraft)) {
+	m.settings.AgentDraft.Set(rows)
+	if !m.settings.dirty(ggui.Peek(m.settings.Host), ggui.Peek(m.settings.AgentDraft)) {
 		t.Fatal("real edit to Model did not mark hostDirty=true")
 	}
 
@@ -242,13 +242,13 @@ func TestCosmeticNonEditsAndSyncConvergenceAcrossAllSections(t *testing.T) {
 	}
 	writeModel("opus")
 	m.reloadSyncedConfig()
-	if m.hostDirty(ggui.Peek(m.Host), ggui.Peek(m.AgentDraft)) {
+	if m.settings.dirty(ggui.Peek(m.settings.Host), ggui.Peek(m.settings.AgentDraft)) {
 		t.Fatal("sync agreeing with edited Model left hostDirty=true")
 	}
 
 	writeModel("haiku")
 	m.reloadSyncedConfig()
-	for _, r := range ggui.Peek(m.AgentDraft) {
+	for _, r := range ggui.Peek(m.settings.AgentDraft) {
 		if r.Agent == "claude" && !r.IsProfile && r.Model != "haiku" {
 			t.Fatalf("after convergence, second sync was not followed: Model=%q, want haiku", r.Model)
 		}
@@ -265,9 +265,9 @@ func TestIncompleteInputBasePinningAcrossSync(t *testing.T) {
 	m := newModel(onDisk(t, cfg), "")
 
 	// User is mid-typing a second line without '=' yet.
-	hd := ggui.Peek(m.Host)
+	hd := ggui.Peek(m.settings.Host)
 	hd.ShellEnv = "INIT=0\nHALF_TYPED"
-	m.Host.Set(hd)
+	m.settings.Host.Set(hd)
 
 	// Meanwhile a sync adds SYNCED=1 on disk.
 	disk := cfg.Clone()
@@ -278,14 +278,14 @@ func TestIncompleteInputBasePinningAcrossSync(t *testing.T) {
 	m.reloadSyncedConfig()
 
 	// User's incomplete text must not be wiped out while typing.
-	if got := ggui.Peek(m.Host).ShellEnv; got != "INIT=0\nHALF_TYPED" {
+	if got := ggui.Peek(m.settings.Host).ShellEnv; got != "INIT=0\nHALF_TYPED" {
 		t.Fatalf("in-progress ShellEnv wiped by sync: %q", got)
 	}
 
 	// User completes the line and clicks Save.
-	hd = ggui.Peek(m.Host)
+	hd = ggui.Peek(m.settings.Host)
 	hd.ShellEnv = "INIT=0\nHALF_TYPED=\"done\""
-	m.Host.Set(hd)
+	m.settings.Host.Set(hd)
 	m.saveHost()
 
 	got, err := config.Load()
@@ -331,26 +331,26 @@ func TestMultipleWindowsSequentialSavesAndBrokenSectionPreservation(t *testing.T
 	}
 
 	// Window 1 edits Shell.
-	d1 := ggui.Peek(w1.Host)
+	d1 := ggui.Peek(w1.settings.Host)
 	d1.ShellArgs = "-l"
-	w1.Host.Set(d1)
+	w1.settings.Host.Set(d1)
 	w1.saveHost()
 
 	// Window 2 edits claude's Model.
-	rows2 := slices.Clone(ggui.Peek(w2.AgentDraft))
+	rows2 := slices.Clone(ggui.Peek(w2.settings.AgentDraft))
 	for i := range rows2 {
 		if rows2[i].Agent == "claude" && !rows2[i].IsProfile {
 			rows2[i].Model = "opus"
 		}
 	}
-	w2.AgentDraft.Set(rows2)
+	w2.settings.AgentDraft.Set(rows2)
 	w2.saveHost()
 
 	// Window 3 adds a ProjectDir and updates Name.
 	w3.addProjectDir("~/Code")
-	d3 := ggui.Peek(w3.Host)
+	d3 := ggui.Peek(w3.settings.Host)
 	d3.Name = "node-final"
-	w3.Host.Set(d3)
+	w3.settings.Host.Set(d3)
 	w3.saveHost()
 
 	finalBytes, err := os.ReadFile(path)

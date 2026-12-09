@@ -101,7 +101,7 @@ var (
 )
 
 func settingsPage(m *model) ggui.Widget {
-	content := ggui.Keyed(m.Section, func(id string) ggui.Widget {
+	content := ggui.Keyed(m.settings.Section, func(id string) ggui.Widget {
 		return widget.Scroll(widget.Align(widget.Box(widget.Padding(settingsContent(m, id), 32, 40)).MaxWidth(settingsMaxWidth)).Top()).
 			Bar(skin.Surface3)
 	})
@@ -114,7 +114,7 @@ func settingsPage(m *model) ggui.Widget {
 
 func settingsSidebar(m *model) ggui.Widget {
 	back := ui.ButtonWith(widget.Row(icon("arrow-left").Size(16), widget.Text(T("Back to sessions")).Size(13)).Gap(10),
-		func() { m.Page.Set("workspace") }).Ghost().Pad(7, 10).Radius(7).Name(T("Back to sessions"))
+		func() { m.settings.Page.Set("workspace") }).Ghost().Pad(7, 10).Radius(7).Name(T("Back to sessions"))
 	header := titlebar(m, widget.Box(widget.Row(titlebarGap(m.titlebarRoom(), 8), back)).Pad(8, 8, 8, 0).BindHeight(m.headerHeightVal()))
 
 	// Plugins is listed while the daemon has one, or registries to
@@ -151,7 +151,7 @@ func settingsSidebar(m *model) ggui.Widget {
 
 // settingsNavList is the settings' sections, the one shown marked.
 func settingsNavList(m *model, groups []settingsGroup) ggui.Widget {
-	return ggui.View(m.Section, func(current string) ggui.Widget {
+	return ggui.View(m.settings.Section, func(current string) ggui.Widget {
 		current = canonicalSettingsSection(current)
 		var rows []ggui.Widget
 		for _, g := range groups {
@@ -167,7 +167,7 @@ func settingsNavList(m *model, groups []settingsGroup) ggui.Widget {
 // settingsNavFooter is the settings sections pinned at the bottom of the
 // sidebar, separated from the scrollable groups above.
 func settingsNavFooter(m *model, sections []settingsSection) ggui.Widget {
-	return ggui.View(m.Section, func(current string) ggui.Widget {
+	return ggui.View(m.settings.Section, func(current string) ggui.Widget {
 		current = canonicalSettingsSection(current)
 		rows := make([]ggui.Widget, 0, len(sections))
 		for _, s := range sections {
@@ -188,7 +188,7 @@ func settingsNavItem(m *model, s settingsSection, current string) ggui.Widget {
 	item := ui.ButtonWith(widget.Row(
 		iconColored(s.icon, fg).Size(15),
 		widget.Text(T(s.label)).Size(13).Color(fg),
-	).Gap(10), func() { m.Section.Set(id) }).Ghost().Start().Pad(7, 10).Radius(7).Name(T(s.label))
+	).Gap(10), func() { m.settings.Section.Set(id) }).Ghost().Start().Pad(7, 10).Radius(7).Name(T(s.label))
 	if id == current {
 		return widget.Box(item).Fill(skin.SidebarSel).Radius(7)
 	}
@@ -352,13 +352,13 @@ func generalSettings(m *model) ggui.Widget {
 		stackedRow(T("Default working directory"), T("Where a new session starts unless you pick another."),
 			widget.Row(widget.Expanded(ui.TextField(project).Name(T("Default working directory"))), browse).Gap(8)),
 		row(T("Follow other nodes"), T("Share the spaces, projects, pins, tabs and panes with the nodes this one trusts both ways. Off, this node keeps its own."),
-			ui.Switch(ggui.Bind(m.WorkspaceSync.Get, m.setWorkspaceSync), "").Name(T("Follow other nodes"))),
+			ui.Switch(ggui.Bind(m.settings.WorkspaceSync.Get, m.setWorkspaceSync), "").Name(T("Follow other nodes"))),
 		row(T("Sync plugins"), T("Share plugin registries, store-installed plugins, non-secret settings and enabled states with mutually trusted nodes. Permissions and secrets stay on each node."),
-			ui.Switch(ggui.Bind(m.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins")).
-				BindDisabled(ggui.Not(m.WorkspaceSync))),
+			ui.Switch(ggui.Bind(m.settings.PluginSync.Get, m.setPluginSync), "").Name(T("Sync plugins")).
+				BindDisabled(ggui.Not(m.settings.WorkspaceSync))),
 		row(T("Sync agents"), T("Share agent profiles, MCP servers, customized skills and meta prompts with mutually trusted nodes. Environment variables stay on each node."),
-			ui.Switch(ggui.Bind(m.AgentSync.Get, m.setAgentSync), "").Name(T("Sync agents")).
-				BindDisabled(ggui.Not(m.WorkspaceSync))),
+			ui.Switch(ggui.Bind(m.settings.AgentSync.Get, m.setAgentSync), "").Name(T("Sync agents")).
+				BindDisabled(ggui.Not(m.settings.WorkspaceSync))),
 		row(T("Confirm before killing"), T("Ask before a session is stopped from the window."),
 			ui.Switch(prefField(m, func(p *prefs) *bool { return &p.ConfirmKill }), "").Name(T("Confirm before killing"))),
 		row(T("Approve in the window"), T("While the window is open, agents that ask through mako ask for approvals here, in Chat and over the terminal, and for the secrets they need, typed in Chat and sealed for the agent's node. Otherwise they ask in their terminals, and cannot ask for secrets."),
@@ -425,7 +425,7 @@ func projectDirsSection(m *model) ggui.Widget {
 	}
 	browseAdd := ui.Button(T("Browse…"), func() {
 		start := ""
-		if cur := ggui.Peek(m.ProjectDirs); len(cur) > 0 {
+		if cur := ggui.Peek(m.settings.ProjectDirs); len(cur) > 0 {
 			start = cur[0]
 		}
 		browseInto(addPath, func(d platform.Dialogs) (string, error) {
@@ -433,7 +433,7 @@ func projectDirsSection(m *model) ggui.Widget {
 		})
 	}).Outline()
 
-	listView := ggui.View(m.ProjectDirs, func(dirs []string) ggui.Widget {
+	listView := ggui.View(m.settings.ProjectDirs, func(dirs []string) ggui.Widget {
 		if len(dirs) == 0 {
 			return muted(widget.Text(T("No default project locations configured yet.")).Size(12))
 		}
@@ -480,25 +480,27 @@ func projectDirsSection(m *model) ggui.Widget {
 
 // Node & mesh -----------------------------------------------------------------
 
-func hostField(m *model, f func(*hostDraft) *string) ggui.Binding[string] { return m.Host.Field(f) }
+func hostField(m *model, f func(*hostDraft) *string) ggui.Binding[string] {
+	return m.settings.Host.Field(f)
+}
 
 // saveBar is the foot of a page that edits the daemon's configuration.
 func saveBar(m *model) ggui.Widget {
 	// The saved configuration is no signal; reading the note, which every
 	// save and revert writes, keeps the comparison current.
 	dirty := ggui.Derived(func() bool {
-		_ = m.HostNote.Get()
-		_ = m.HostSaves.Get()
-		return m.hostDirty(m.Host.Get(), m.AgentDraft.Get())
+		_ = m.settings.HostNote.Get()
+		_ = m.settings.HostSaves.Get()
+		return m.settings.dirty(m.settings.Host.Get(), m.settings.AgentDraft.Get())
 	})
-	note := ggui.View(m.HostNote, func(s string) ggui.Widget {
+	note := ggui.View(m.settings.HostNote, func(s string) ggui.Widget {
 		if s == "" {
 			return muted(widget.Text(T("Saved to config.json. The daemon reads agents as they change and the rest when it starts.")).Size(12))
 		}
 		return widget.Text(s).Size(12).Color(skin.AccentBright)
 	})
 	canRestart := ggui.Derived(func() bool {
-		s := m.DaemonState.Get()
+		s := m.settings.DaemonState.Get()
 		return canControlExternal(s) && m.sessions.conn().OK
 	})
 	return widget.Row(
@@ -527,7 +529,7 @@ func daemonSettings(m *model) ggui.Widget {
 		Name(T("When quitting the app"))
 
 	status := ggui.Reactive(func() ggui.Widget {
-		s := m.DaemonState.Get()
+		s := m.settings.DaemonState.Get()
 		conn := m.sessions.conn()
 		localExt := canControlExternal(s)
 		var title, hint string
@@ -581,13 +583,13 @@ func daemonSettings(m *model) ggui.Widget {
 		),
 	)
 	participationBinding := ggui.Bind(
-		func() float64 { return float64(m.Host.Get().Participation) },
+		func() float64 { return float64(m.settings.Host.Get().Participation) },
 		func(v float64) {
 			idx := int(math.Round(v))
 			idx = max(0, min(len(participationLevels)-1, idx))
-			d := ggui.Peek(m.Host)
+			d := ggui.Peek(m.settings.Host)
 			d.Participation = idx
-			m.Host.Set(d)
+			m.settings.Host.Set(d)
 		},
 	)
 	participationLabel := func(idx int) string {
@@ -605,20 +607,20 @@ func daemonSettings(m *model) ggui.Widget {
 	ivnpSection := section(T("P2P Network (IVNP)"),
 		card(
 			row(T("Link over IVNP"), T("Daemons link to each other over IVNP (LAN direct, IVNP overlay, optional I2P fallback, and an optional dedicated mesh) and let in those whose keys they have (Settings ▸ Access). Off, this node has no peers."),
-				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.P2P }), "").Name(T("Link over IVNP"))),
+				ui.Switch(m.settings.Host.Field(func(d *hostDraft) *bool { return &d.P2P }), "").Name(T("Link over IVNP"))),
 			row(T("Network participation"), T("How much this node contributes to the IVNP overlay: Off (no transit), Light (bounded transit), Warm (transit), or Contributor (transit and floodfill)."),
 				widget.Row(
 					widget.Box(ui.Slider(participationBinding, 0, 3).Step(1).Name(T("Network participation"))).Width(150),
-					widget.Box(ggui.View(m.Host, func(d hostDraft) ggui.Widget {
+					widget.Box(ggui.View(m.settings.Host, func(d hostDraft) ggui.Widget {
 						return muted(widget.Text(participationLabel(d.Participation)).Size(12.5))
 					})).Width(84),
 				).Gap(10)),
 			row(T("Local LAN direct mode"), T("Connect directly to peers on the same local network or Tailscale without leaving the LAN."),
-				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.LAN }), "").Name(T("Local LAN direct mode"))),
+				ui.Switch(m.settings.Host.Field(func(d *hostDraft) *bool { return &d.LAN }), "").Name(T("Local LAN direct mode"))),
 			row(T("Public I2P fallback"), T("Use the public I2P network as an automatic fallback when LAN and IVNP overlay paths are unavailable."),
-				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.I2PFallback }), "").Name(T("Public I2P fallback"))),
+				ui.Switch(m.settings.Host.Field(func(d *hostDraft) *bool { return &d.I2PFallback }), "").Name(T("Public I2P fallback"))),
 			row(T("Relayed-only mode"), T("Always route overlay traffic through 1-hop IVNP tunnels and disable direct 0-hop paths and LAN roaming."),
-				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.RelayedOnly }), "").Name(T("Relayed-only mode"))),
+				ui.Switch(m.settings.Host.Field(func(d *hostDraft) *bool { return &d.RelayedOnly }), "").Name(T("Relayed-only mode"))),
 			stackedRow(T("This node's addresses"), T("Share the .b32.i2p address or local host:port to add this node as a peer."),
 				ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
 					if addrs := c.Self.DialAddrs(); len(addrs) > 0 {
@@ -635,8 +637,8 @@ func daemonSettings(m *model) ggui.Widget {
 		),
 	)
 
-	mdns := m.Host.Field(func(d *hostDraft) *bool { return &d.MDNS })
-	tailscale := m.Host.Field(func(d *hostDraft) *bool { return &d.Tailscale })
+	mdns := m.settings.Host.Field(func(d *hostDraft) *bool { return &d.MDNS })
+	tailscale := m.settings.Host.Field(func(d *hostDraft) *bool { return &d.Tailscale })
 	discovery := section(T("Discovery"),
 		responsiveGrid(settingsTwoCol, 2, settingsColumnGap, sectionGap,
 			card(
@@ -652,7 +654,7 @@ func daemonSettings(m *model) ggui.Widget {
 		),
 	)
 
-	showLog := ggui.Map(m.DaemonState, func(s daemonState) bool { return canControlExternal(s) })
+	showLog := ggui.Map(m.settings.DaemonState, func(s daemonState) bool { return canControlExternal(s) })
 	logPath, _ := daemonctl.LogPath("")
 
 	return widePage(T("Daemon"), T("Where this node's daemon runs, how it is identified on the mesh, and how it finds other nodes."),
@@ -675,13 +677,13 @@ func daemonSettings(m *model) ggui.Widget {
 		saveBar(m),
 		ggui.If(showLog, func() ggui.Widget {
 			ggui.Effect(func() ggui.Cleanup {
-				if m.daemonLogViewers.Add(1) == 1 {
+				if m.daemonLog.watch() {
 					m.tailDaemonLogAsync()
 				}
-				return func() { m.daemonLogViewers.Add(-1) }
+				return m.daemonLog.unwatch
 			})
-			hasLogs := ggui.Map(m.DaemonLog, func(lines []string) bool { return len(lines) > 0 })
-			logLines := keyedDaemonLog(m.DaemonLog)
+			hasLogs := ggui.Map(m.settings.DaemonLog, func(lines []string) bool { return len(lines) > 0 })
+			logLines := keyedDaemonLog(m.settings.DaemonLog)
 			mono := ggui.TextStyle{Font: ggui.DefaultMonoFont(), Size: 11.5, Color: skin.Muted}
 			logs := ggui.If(hasLogs, func() ggui.Widget {
 				return widget.LinesKeyed(logLines, func(l daemonLogLine) int { return l.seq }, func(l daemonLogLine) []widget.TextSpan {
@@ -781,10 +783,4 @@ func aboutSettings(m *model) ggui.Widget {
 		),
 		updatesSection(m),
 	)
-}
-
-// hostDirty reports whether the drafts hold anything to save, or revert.
-func (m *model) hostDirty(host hostDraft, agents []agentDraft) bool {
-	read := draftFrom(&m.formBase.Config)
-	return hostAsRead(host, read) != read || !sameAgentsAgainstBase(agents, draftAgents(m.formBase.Config.Agents))
 }

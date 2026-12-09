@@ -83,10 +83,10 @@ func TestSidebarPluginPagesLifecycle(t *testing.T) {
 	}
 
 	// Opening the sidebar view from Settings exits Settings and sets SidebarPage.
-	m.Page.Set("settings")
+	m.settings.Page.Set("settings")
 	m.openSidebarPage("plugin:acme-tools/explorer")
-	if ggui.Peek(m.Page) != "workspace" || ggui.Peek(m.SidebarPage) != "plugin:acme-tools/explorer" {
-		t.Fatalf("openSidebarPage state: page=%q sidebarPage=%q", ggui.Peek(m.Page), ggui.Peek(m.SidebarPage))
+	if ggui.Peek(m.settings.Page) != "workspace" || ggui.Peek(m.SidebarPage) != "plugin:acme-tools/explorer" {
+		t.Fatalf("openSidebarPage state: page=%q sidebarPage=%q", ggui.Peek(m.settings.Page), ggui.Peek(m.SidebarPage))
 	}
 
 	// Render the central header bar + mainPluginPageView and verify provenance & back button.

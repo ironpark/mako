@@ -267,7 +267,7 @@ func bindGlobalToggleShortcut(app *ggui.App, m *model) {
 // trayMenuItems builds the tray icon's menu entries.
 func (m *model) trayMenuItems() []ggui.MenuItem {
 	canStop := ggui.Derived(func() bool {
-		s := m.DaemonState.Get()
+		s := m.settings.DaemonState.Get()
 		return canControlExternal(s) && !s.Stopped && m.sessions.conn().OK
 	})
 	updateLabel := T("Check for updates…")
@@ -298,10 +298,10 @@ func (m *model) trayMenuItems() []ggui.MenuItem {
 // canStopLocalDaemon reports whether this window is talking to a running local
 // standalone daemon on the default MAKO_HOME socket that can be stopped.
 func (m *model) canStopLocalDaemon() bool {
-	if m == nil || m.DaemonState == nil || m.sessions.Conn == nil {
+	if m == nil || m.settings.DaemonState == nil || m.sessions.Conn == nil {
 		return false
 	}
-	s := ggui.Peek(m.DaemonState)
+	s := ggui.Peek(m.settings.DaemonState)
 	return canControlExternal(s) && !s.Stopped && m.sessions.peekConn().OK
 }
 
@@ -462,7 +462,7 @@ func (m *model) stopDaemonOnShutdown() {
 	if !shouldStop {
 		return
 	}
-	s := ggui.Peek(m.DaemonState)
+	s := ggui.Peek(m.settings.DaemonState)
 	if !canControlExternal(s) || s.Stopped {
 		return
 	}

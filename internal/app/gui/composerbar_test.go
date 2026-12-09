@@ -836,7 +836,7 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 		m := newModel(config.Default(), "")
 		m.link.setDaemon(sock)
 		m.link.setLinked(true)
-		m.AgentCatalogs.Set(map[string][]*protocol.AgentModel{"agy": cat})
+		m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{"agy": cat})
 		m.sessions.Attached.Set([]string{"s"})
 		m.sessions.Sessions.Set([]*protocol.SessionInfo{sess})
 		state := m.chatState("s")
@@ -944,7 +944,7 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 	t.Run("codex with populated AgentCatalogs keeps effort chip read-only", func(t *testing.T) {
 		m := newModel(config.Default(), "")
 		m.sessions.Attached.Set([]string{"s"})
-		m.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
 			"codex": {
 				{Id: "gpt-5.4", Name: "gpt-5.4", Efforts: []string{"low", "medium", "high", "xhigh"}},
 			},
@@ -990,7 +990,7 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 	t.Run("catalog effort scoping intersects with session Controls.Efforts", func(t *testing.T) {
 		m := newModel(config.Default(), "")
 		m.sessions.Attached.Set([]string{"s"})
-		m.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
+		m.settings.AgentCatalogs.Set(map[string][]*protocol.AgentModel{
 			"agy": {
 				{Id: "gemini-4-neon", Name: "Gemini 4 Neon", Efforts: []string{"low", "medium", "high", "xhigh", "max"}},
 			},

@@ -194,12 +194,12 @@ func setup(m *model) {
 			m.initUpdater()
 		}
 	})
-	ggui.Watch(m.Page, func(page string) {
+	ggui.Watch(m.settings.Page, func(page string) {
 		if page != "settings" {
 			m.stopRecordingShortcut()
 		}
 	})
-	ggui.Watch(m.Section, func(section string) {
+	ggui.Watch(m.settings.Section, func(section string) {
 		if section != "shortcuts" {
 			m.stopRecordingShortcut()
 		}
@@ -378,7 +378,7 @@ func (m *model) applyDeepLink(dl deepLink) bool {
 		if _, ok := m.session(dl.id); !ok {
 			return false
 		}
-		m.Page.Set("workspace")
+		m.settings.Page.Set("workspace")
 		m.clearSidebarPage()
 		m.selectSession(dl.id)
 		return true
@@ -387,7 +387,7 @@ func (m *model) applyDeepLink(dl deepLink) bool {
 		if !ok {
 			return false
 		}
-		m.Page.Set("workspace")
+		m.settings.Page.Set("workspace")
 		m.setScope(scopeKey{Section: section})
 		return true
 	default:

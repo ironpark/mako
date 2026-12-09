@@ -345,10 +345,10 @@ func (m *model) beforeUpdateInstall(_ *updater.Release, proceed func()) {
 			proceed()
 			return
 		}
-		s := ggui.Peek(m.DaemonState)
+		s := ggui.Peek(m.settings.DaemonState)
 		addr := s.Addr
 		m.link.hangUp()
-		m.setDaemonState(func(ds *daemonState) {
+		m.settings.setDaemonState(func(ds *daemonState) {
 			ds.Stopped = true
 		})
 		stopper := getDetachedDaemonStopper()

@@ -252,7 +252,7 @@ func TestSideQuestionGatingEscapeAndTabCloseCancel(t *testing.T) {
 	// 2. Escape closes an open side chat panel via handleEscape.
 	m.setChatMode("s-new", true)
 	m.layout.Selected.Set("s-new")
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	sq := m.chatState("s-new").side
 	sq.open.Set(true)
 	sq.question.Set("q")

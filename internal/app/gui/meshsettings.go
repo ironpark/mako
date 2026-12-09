@@ -27,13 +27,13 @@ func meshSection(m *model) ggui.Widget {
 			stackedRow(T("Reseed certificates"), T("Paths to the certificates that sign the reseed servers' bundles, one per line."),
 				ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.MeshReseedCerts })).Multiline().Lines(2).Style(mono).Name(T("Reseed certificates"))),
 			row(T("Allowlist only"), T("Let only the routers below and the floodfills open sessions on the mesh. Off, any router that has the network ID may."),
-				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.MeshAllowlist }), "").Name(T("Allowlist only"))),
+				ui.Switch(m.settings.Host.Field(func(d *hostDraft) *bool { return &d.MeshAllowlist }), "").Name(T("Allowlist only"))),
 			stackedRow(T("Allowed routers"), T("Router hashes, one per line: the router_hash of each node's mesh-router.json."),
 				ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.MeshAllowed })).Multiline().Lines(3).Style(mono).Name(T("Allowed routers"))),
 			row(T("Advertised address"), T("The IP address and port the other nodes reach this one at, for a floodfill behind NAT; it needs a listen address with a fixed port. Empty uses the listen address when it names one IP, and otherwise what UPnP or NAT-PMP finds."),
 				widget.Box(ui.TextField(hostField(m, func(d *hostDraft) *string { return &d.MeshAdvertise })).Placeholder("203.0.113.7:4243").Name(T("Advertised address"))).Width(200)),
 			row(T("Mesh only"), T("With a network ID set, leave the public IVNP and I2P overlays off, whatever Public I2P fallback says, so this node reaches its peers only over the mesh and the LAN."),
-				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.MeshExclusive }), "").Name(T("Mesh only"))),
+				ui.Switch(m.settings.Host.Field(func(d *hostDraft) *bool { return &d.MeshExclusive }), "").Name(T("Mesh only"))),
 			stackedRow(T("This node's mesh router"), T("Give the other nodes this router hash for their allowlists, and a floodfill's RouterInfo, in mesh-router.json, for their floodfills."),
 				ggui.View(meshRouterSignal(m), func(text string) ggui.Widget {
 					return widget.Text(text).Size(12).Color(skin.Muted).Selectable()
@@ -49,7 +49,7 @@ func meshRouterSignal(m *model) *ggui.DerivedValue[string] {
 	return ggui.Derived(func() string {
 		// Minute too, so a record the daemon writes again while the page
 		// is open shows within a minute.
-		_, _, _ = m.sessions.conn(), m.HostSaves.Get(), m.sessions.minute()
+		_, _, _ = m.sessions.conn(), m.settings.HostSaves.Get(), m.sessions.minute()
 		return meshRouterText(m.cfg.P2P)
 	})
 }

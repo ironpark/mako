@@ -351,7 +351,7 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 
 	// Cold-start session link before first poll is deferred and applied once
 	// the session appears in Sessions.
-	m.Page.Set("settings")
+	m.settings.Page.Set("settings")
 	if !m.openDeepLink("mako://session/s-cold") {
 		t.Fatal("cold-start deep link was not accepted")
 	}
@@ -374,17 +374,17 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 	if m.pendingDeepLink != nil {
 		t.Fatalf("pendingDeepLink not cleared after resolution: %+v", m.pendingDeepLink)
 	}
-	if ggui.Peek(m.Page) != "workspace" || m.layout.peekActiveTab() != "s-cold" {
-		t.Fatalf("after cold-start resolve: Page=%q Selected=%q, want workspace/s-cold", ggui.Peek(m.Page), m.layout.peekActiveTab())
+	if ggui.Peek(m.settings.Page) != "workspace" || m.layout.peekActiveTab() != "s-cold" {
+		t.Fatalf("after cold-start resolve: Page=%q Selected=%q, want workspace/s-cold", ggui.Peek(m.settings.Page), m.layout.peekActiveTab())
 	}
 
 	// Project deep link switches scope & workspace layout to proj-b.
-	m.Page.Set("settings")
+	m.settings.Page.Set("settings")
 	if !m.openDeepLink("mako://project/proj-b") {
 		t.Fatal("project deep link failed")
 	}
-	if ggui.Peek(m.Page) != "workspace" || ggui.Peek(m.Scope).Section != "proj-b" {
-		t.Fatalf("after project link: Page=%q Scope=%+v", ggui.Peek(m.Page), ggui.Peek(m.Scope))
+	if ggui.Peek(m.settings.Page) != "workspace" || ggui.Peek(m.Scope).Section != "proj-b" {
+		t.Fatalf("after project link: Page=%q Scope=%+v", ggui.Peek(m.settings.Page), ggui.Peek(m.Scope))
 	}
 
 	// Unknown session after initial poll must not create a ghost tab.

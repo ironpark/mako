@@ -26,7 +26,7 @@ func (m *model) changeAccess(req *protocol.Access, done string) {
 // answerAccess is changeAccess, telling failed of an error as well, for
 // an answer given away from the Access page.
 func (m *model) answerAccess(req *protocol.Access, done string, failed func(error)) {
-	m.AccessNote.Set("")
+	m.settings.AccessNote.Set("")
 	ggui.Async(func() (*protocol.AccessInfo, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
@@ -37,14 +37,14 @@ func (m *model) answerAccess(req *protocol.Access, done string, failed func(erro
 		return c.Access(ctx, req)
 	}, func(info *protocol.AccessInfo, err error) {
 		if err != nil {
-			m.AccessNote.Set(err.Error())
+			m.settings.AccessNote.Set(err.Error())
 			if failed != nil {
 				failed(err)
 			}
 			return
 		}
-		m.Access.Set(info)
-		m.AccessNote.Set(done)
+		m.settings.Access.Set(info)
+		m.settings.AccessNote.Set(done)
 	})
 }
 
@@ -56,7 +56,7 @@ func (m *model) noteRequests(info *protocol.AccessInfo) {
 	waiting := map[string]ui.ToastID{}
 	for _, r := range info.GetRequests() {
 		id := r.GetNode().GetId() + " " + r.GetKey().GetFingerprint()
-		if toast, ok := m.asked[id]; ok {
+		if toast, ok := m.settings.askedToast(id); ok {
 			waiting[id] = toast
 			continue
 		}
@@ -72,23 +72,20 @@ func (m *model) noteRequests(info *protocol.AccessInfo) {
 			m.notify(T("Access requested"), body, settingsTarget("access"))
 		}
 	}
-	for id, toast := range m.asked {
-		if _, ok := waiting[id]; !ok {
-			m.toaster.Dismiss(toast)
-		}
+	for _, toast := range m.settings.replaceAskedToasts(waiting) {
+		m.toaster.Dismiss(toast)
 	}
-	m.asked = waiting
 }
 
 func accessSettings(m *model) ggui.Widget {
 	return page(T("Access"), T("Who this node lets in. A node it lets in can start programs and read and write files here; trust runs one way, so that node must let this one in for the reverse."),
-		ggui.View(m.AccessNote, func(s string) ggui.Widget {
+		ggui.View(m.settings.AccessNote, func(s string) ggui.Widget {
 			if s == "" {
 				return widget.Box()
 			}
 			return widget.Text(s).Size(12.5).Color(skin.AccentBright)
 		}),
-		ggui.View(m.Access, func(info *protocol.AccessInfo) ggui.Widget {
+		ggui.View(m.settings.Access, func(info *protocol.AccessInfo) ggui.Widget {
 			if info == nil {
 				return muted(widget.Text(T("The daemon is not on IVNP, or cannot be reached.")).Size(13))
 			}
@@ -189,12 +186,12 @@ func keyList(m *model, keys []*protocol.AccessKey) ggui.Widget {
 	}
 	add := stackedRow(T("Let a key in"), T("A public key as authorized_keys has it: another node's key, which it shows under Settings ▸ Access, or an SSH key."),
 		widget.Row(
-			widget.Expanded(ui.TextField(m.AccessKey).Placeholder("ssh-ed25519 AAAA… name").Name(T("Let a key in"))),
+			widget.Expanded(ui.TextField(m.settings.AccessKey).Placeholder("ssh-ed25519 AAAA… name").Name(T("Let a key in"))),
 			ui.Button(T("Add"), func() {
-				line := ggui.Peek(m.AccessKey)
-				m.AccessKey.Set("")
+				line := ggui.Peek(m.settings.AccessKey)
+				m.settings.AccessKey.Set("")
 				m.changeAccess(&protocol.Access{Op: "add", Key: line}, T("The key is let in."))
-			}).BindDisabled(ggui.Map(m.AccessKey, func(s string) bool { return s == "" })),
+			}).BindDisabled(ggui.Map(m.settings.AccessKey, func(s string) bool { return s == "" })),
 		).Gap(8))
 	return card(append(rows, add)...)
 }

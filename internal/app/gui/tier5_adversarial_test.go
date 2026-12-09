@@ -17,7 +17,7 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.SidebarPage.Set("plugin:agent-map/map")
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: "n1", Agent: "claude", State: protocol.StateRunning}})
 
@@ -102,7 +102,7 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", State: protocol.StateRunning},
@@ -451,7 +451,7 @@ func TestTier5PluginTabInSpaceWindowRoutesSessionToSpaceWindow(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.Spaces.Set(spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
@@ -577,7 +577,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.Spaces.Set(spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
@@ -800,7 +800,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.Spaces.Set(spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
@@ -1037,7 +1037,7 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.Spaces.Set(spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue", Owners: []string{"github.com/acme"}},
@@ -1157,7 +1157,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 	i18n.Set("en")
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.Spaces.Set(spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work", Color: "blue"},
@@ -1262,7 +1262,7 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.Prefs.Update(func(p prefs) prefs { p.Language = "en"; return p })
-	m.Page.Set("workspace")
+	m.settings.Page.Set("workspace")
 	m.Spaces.Set(spaceList{
 		Spaces: []space{{ID: "sp-work", Name: "Work", Color: "blue"}},
 		Projects: []project{

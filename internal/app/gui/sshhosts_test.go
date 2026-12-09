@@ -28,7 +28,7 @@ func TestLaunchTabEnvironmentPickerShowsAddSSHHost(t *testing.T) {
 	}
 	m.sessions.Conn.Set(connState{OK: true, Self: self})
 	m.sessions.Nodes.Set([]*protocol.Node{self, sshNode})
-	m.SSHHosts.Set([]config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "~/work"}})
+	m.settings.SSHHosts.Set([]config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "~/work"}})
 	m.sessions.Agents.Set([]string{"claude"})
 
 	l := m.openNew("studio", "/work/a")
@@ -76,20 +76,20 @@ func TestSSHHostDialogFillAndSave(t *testing.T) {
 	m.post = func(func()) {}
 	var savedNodeID string
 	m.openAddSSHHost(func(id string) { savedNodeID = id })
-	m.SSH.ConfigHosts.Set([]sshremote.ConfigHost{
+	m.settings.SSH.ConfigHosts.Set([]sshremote.ConfigHost{
 		{Alias: "dev-gpu", HostName: "10.0.0.9", User: "ubuntu", Port: 2222, IdentityFile: "~/.ssh/gpu"},
 	})
-	m.SSH.fillFromConfig(ggui.Peek(m.SSH.ConfigHosts)[0])
-	m.SSH.DefaultDir.Set("~/ml")
+	m.settings.SSH.fillFromConfig(ggui.Peek(m.settings.SSH.ConfigHosts)[0])
+	m.settings.SSH.DefaultDir.Set("~/ml")
 	m.submitSSHHost()
 
-	if ggui.Peek(m.SSH.Open) {
-		t.Fatalf("dialog remained open with err=%q", ggui.Peek(m.SSH.Err))
+	if ggui.Peek(m.settings.SSH.Open) {
+		t.Fatalf("dialog remained open with err=%q", ggui.Peek(m.settings.SSH.Err))
 	}
 	if !config.IsSSHNodeID(savedNodeID) {
 		t.Fatalf("savedNodeID = %q, want ssh:<id>", savedNodeID)
 	}
-	hosts := ggui.Peek(m.SSHHosts)
+	hosts := ggui.Peek(m.settings.SSHHosts)
 	if len(hosts) != 1 || hosts[0].Name != "dev-gpu" || hosts[0].Port != 2222 || hosts[0].DefaultDir != "~/ml" {
 		t.Fatalf("saved hosts = %+v", hosts)
 	}
@@ -149,7 +149,7 @@ func TestSSHHostDialogNameOnlyUsesConfigAlias(t *testing.T) {
 	// found, which the probe runs on its frames.
 	m.post = p.Post
 	m.openAddSSHHost(nil)
-	probeUntil(t, p, "the ~/.ssh/config scan", func() bool { return len(ggui.Peek(m.SSH.ConfigHosts)) == 1 })
+	probeUntil(t, p, "the ~/.ssh/config scan", func() bool { return len(ggui.Peek(m.settings.SSH.ConfigHosts)) == 1 })
 	addEnabled := func() bool {
 		p.Frame()
 		n, ok := p.Semantics().Find(ggui.RoleButton, T("Add host"))
@@ -159,19 +159,19 @@ func TestSSHHostDialogNameOnlyUsesConfigAlias(t *testing.T) {
 		return !n.Disabled
 	}
 
-	m.SSH.Name.Set("not-in-config")
+	m.settings.SSH.Name.Set("not-in-config")
 	if addEnabled() {
 		t.Fatal("Add host is enabled for a name that ~/.ssh/config does not declare and no Host")
 	}
-	m.SSH.Name.Set("dev-gpu")
+	m.settings.SSH.Name.Set("dev-gpu")
 	if !addEnabled() {
 		t.Fatal("Add host is disabled for a ~/.ssh/config alias as the connection name")
 	}
 	m.submitSSHHost()
-	if ggui.Peek(m.SSH.Open) {
-		t.Fatalf("dialog remained open with err=%q", ggui.Peek(m.SSH.Err))
+	if ggui.Peek(m.settings.SSH.Open) {
+		t.Fatalf("dialog remained open with err=%q", ggui.Peek(m.settings.SSH.Err))
 	}
-	hosts := ggui.Peek(m.SSHHosts)
+	hosts := ggui.Peek(m.settings.SSHHosts)
 	if len(hosts) != 1 || hosts[0].Name != "dev-gpu" || hosts[0].Host != "dev-gpu" || hosts[0].User != "" {
 		t.Fatalf("saved hosts = %+v, want one with Name and Host dev-gpu and no User", hosts)
 	}
@@ -234,13 +234,13 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	p.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
 	p.Frame()
 
-	if ggui.Peek(m.Proj.AddOpen) || !ggui.Peek(m.SSH.Open) {
+	if ggui.Peek(m.Proj.AddOpen) || !ggui.Peek(m.settings.SSH.Open) {
 		t.Fatalf("expected SSH host dialog open over Add folder dialog, got addOpen=%v sshOpen=%v",
-			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.SSH.Open))
+			ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.settings.SSH.Open))
 	}
 
 	// Cancelling SSH host dialog restores the Add folder dialog.
-	m.SSH.Open.Set(false)
+	m.settings.SSH.Open.Set(false)
 	p.Frame()
 	if !ggui.Peek(m.Proj.AddOpen) {
 		t.Fatal("closing SSH host dialog did not restore Add folder dialog")
@@ -254,17 +254,17 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	p.Click(addSSHBtn.Rect.Origin.Add(ggui.Pt(addSSHBtn.Rect.Size.W/2, addSSHBtn.Rect.Size.H/2)))
 	p.Frame()
 
-	m.SSH.Name.Set("GPU Box")
-	m.SSH.Host.Set("gpu.local")
-	m.SSH.DefaultDir.Set("/srv/ml")
+	m.settings.SSH.Name.Set("GPU Box")
+	m.settings.SSH.Host.Set("gpu.local")
+	m.settings.SSH.DefaultDir.Set("/srv/ml")
 	m.submitSSHHost()
 	p.Frame()
 
-	if ggui.Peek(m.SSH.Open) || !ggui.Peek(m.Proj.AddOpen) {
+	if ggui.Peek(m.settings.SSH.Open) || !ggui.Peek(m.Proj.AddOpen) {
 		t.Fatalf("after saving SSH host: sshOpen=%v addOpen=%v err=%q",
-			ggui.Peek(m.SSH.Open), ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.SSH.Err))
+			ggui.Peek(m.settings.SSH.Open), ggui.Peek(m.Proj.AddOpen), ggui.Peek(m.settings.SSH.Err))
 	}
-	hosts := ggui.Peek(m.SSHHosts)
+	hosts := ggui.Peek(m.settings.SSHHosts)
 	if len(hosts) != 1 {
 		t.Fatalf("saved SSHHosts = %+v, want 1", hosts)
 	}
