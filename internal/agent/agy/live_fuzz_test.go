@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -27,8 +28,10 @@ import (
 // The logged prompt the screen is read against (ForPrompt) varies as the
 // daemon may have it: the prompt itself; the prompt, answered, as when the
 // turn on screen is a newer one's not logged yet; its first lines only, a
-// stale shorter prompt; or another prompt. Read against the first two the
-// live text is the reply or nothing; against a shorter one, nothing.
+// stale shorter prompt (with answered=true at blank-line boundaries where the
+// shorter prompt is otherwise indistinguishable from an active turn); or
+// another prompt. Read against the first, the live text is the reply; against
+// any of the others, nothing.
 func FuzzExtractLivePromptEchoAndReply(f *testing.F) {
 	f.Add("FIX THE BUILD\nTHEN RUN THE TESTS", "here is the fix\n│ note, careful\n│ │ nested quote\n● alpha\n✓ beta\n✗ gamma\n> literal quote\n- list item", uint8(3))
 	f.Add("ONE LINE PROMPT", "a short reply", uint8(0))
@@ -128,22 +131,18 @@ func FuzzExtractLivePromptEchoAndReply(f *testing.F) {
 		case anchor == 1:
 			nothing("against the logged prompt, answered", a.ForPrompt(strings.Join(echo, "\n"), true))
 		case anchor == 2 && len(echo) > 1:
-			// A blank line after the shorter prompt's lines reads as the
-			// end of its echo; that turn's own prompt is not logged, which
-			// answered says.
+			// A blank line after the shorter prompt's lines is indistinguishable
+			// from the end of that prompt's echo unless answered marks it as a
+			// completed prior turn.
 			k := 1 + int(layout>>5)%(len(echo)-1)
 			for echo[k-1] == "" { // the logged prompt's edges hold no blank line
 				k--
 			}
-			if echo[k] != "" {
-				nothing("against a shorter logged prompt", a.ForPrompt(strings.Join(echo[:k], "\n"), false))
-			}
+			nothing("against a shorter logged prompt", a.ForPrompt(strings.Join(echo[:k], "\n"), echo[k] == ""))
 		case anchor == 3:
-			// Not the echo's prompt: the screen is read by layout.
-			if !slices.Contains(echo, "") {
-				view := a.ForPrompt("zz another prompt", false)
-				check("against another logged prompt", view, view.(agent.ScreenLiveTurn))
-			}
+			// Any other logged prompt fails closed so an unlogged prompt's
+			// later paragraphs can never leak as the reply.
+			nothing("against another logged prompt", a.ForPrompt("zz another prompt", false))
 		}
 		if slices.Contains(echo, "") {
 			// The echo's blank line ends it, by layout, and the rest of the
@@ -254,4 +253,133 @@ func fuzzReplyLines(s string) []replyLine {
 		}
 	}
 	return out
+}
+
+// FuzzExtractLivePastePlaceholder fuzzes agy prompt echoes containing inline
+// "[Pasted text #N +M lines]" / "[Pasted text #N M chars]" placeholders with
+// optional prefix/suffix/follow-up user paragraphs, verifying that anchored
+// replies stream without leaking prompt text and unrelated/answered anchors
+// fail closed.
+func FuzzExtractLivePastePlaceholder(f *testing.F) {
+	f.Add("LINE ONE\nLINE TWO\n\nLINE THREE", "FIX THIS", "AFTER PASTE", "reply text", uint8(0))
+	f.Add("SINGLE LINE LONG PASTE", "INTRO", "FOLLOW UP", "answer here", uint8(1|2|4))
+	f.Add("A\n\nB\n\nC", "", "SECOND PARA", "done", uint8(4))
+
+	rule := strings.Repeat("─", 90)
+	divider := strings.Repeat("─", 60)
+	a := New()
+	f.Fuzz(func(t *testing.T, pasted, prefix, followUp, reply string, mode uint8) {
+		if !utf8.ValidString(pasted) || !utf8.ValidString(prefix) || !utf8.ValidString(followUp) || !utf8.ValidString(reply) {
+			return
+		}
+		pasteLines := fuzzPromptLines(pasted)
+		replyLines := fuzzReplyLines(reply)
+		if len(pasteLines) == 0 || len(replyLines) == 0 {
+			return
+		}
+		var prefixText string
+		if mode&2 != 0 {
+			if p := fuzzLines(prefix, isPromptRune, 1, 20); len(p) > 0 {
+				prefixText = p[0]
+			}
+		}
+		var followLines []string
+		if mode&4 != 0 {
+			followLines = fuzzPromptLines(followUp)
+		}
+
+		// Build placeholder token matching the pasted content shape.
+		useChars := mode&1 != 0 && len(pasteLines) == 1
+		var placeholder string
+		if useChars {
+			placeholder = fmt.Sprintf("[Pasted text #1 %d chars]", utf8.RuneCountInString(pasteLines[0]))
+		} else {
+			if len(pasteLines) < 2 {
+				pasteLines = append(pasteLines, "SECOND LINE")
+			}
+			placeholder = fmt.Sprintf("[Pasted text #1 +%d lines]", len(pasteLines)-1)
+		}
+
+		// Construct the expanded logged prompt and the collapsed screen echo.
+		var promptBuf strings.Builder
+		if prefixText != "" {
+			promptBuf.WriteString(prefixText + " ")
+		}
+		promptBuf.WriteString(strings.Join(pasteLines, "\n"))
+		if len(followLines) > 0 {
+			promptBuf.WriteString("\n\n")
+			promptBuf.WriteString(strings.Join(followLines, "\n"))
+		}
+		loggedPrompt := promptBuf.String()
+
+		var screenBuf strings.Builder
+		screenBuf.WriteString(divider + "\n> ")
+		if prefixText != "" {
+			screenBuf.WriteString(prefixText + " ")
+		}
+		screenBuf.WriteString(placeholder + "\n")
+		if len(followLines) > 0 {
+			screenBuf.WriteString("\n")
+			for _, fl := range followLines {
+				if fl == "" {
+					screenBuf.WriteString("\n")
+				} else {
+					screenBuf.WriteString("  " + fl + "\n")
+				}
+			}
+		}
+		screenBuf.WriteString("\n")
+		var words []string
+		for _, l := range replyLines {
+			screenBuf.WriteString("  " + l.marker + l.text + "\n")
+			words = append(words, strings.Fields(l.text)...)
+		}
+		screenBuf.WriteString("⣽  Working...\n" + rule + "\n>\n" + rule + "\n" +
+			"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n")
+		screen := screenBuf.String()
+
+		// 1. Anchored against logged prompt: reply streams cleanly, zero prompt leak.
+		got := a.ForPrompt(loggedPrompt, false).ExtractLive(screen, "")
+		if strings.ContainsFunc(got, isPromptRune) {
+			t.Fatalf("anchored paste leaked prompt text: %q\nscreen:\n%s", got, screen)
+		}
+		var gotWords []string
+		for w := range strings.FieldsSeq(got) {
+			switch w {
+			case ">", "-", "●", "✓", "✗":
+				continue
+			}
+			gotWords = append(gotWords, w)
+		}
+		if strings.Join(gotWords, " ") != strings.Join(words, " ") {
+			t.Fatalf("anchored paste reply mismatch:\ngot  %q\nwant %q\nscreen:\n%s", gotWords, words, screen)
+		}
+
+		// 2. Answered prompt always fails closed.
+		if got := a.ForPrompt(loggedPrompt, true).ExtractLive(screen, ""); got != "" {
+			t.Fatalf("answered paste extracted %q, want empty", got)
+		}
+
+		// 3. Unrelated prompts with mismatched line/char counts fail closed
+		//    (covering both "+M lines" and "M chars" placeholders with no skip).
+		pasteRunes := utf8.RuneCountInString(pasteLines[0])
+		tooLongChars := "zz " + strings.Repeat("z", pasteRunes+32)
+		if got := a.ForPrompt(tooLongChars, false).ExtractLive(screen, ""); got != "" {
+			t.Fatalf("unrelated long single-line prompt matched paste: %q\nscreen:\n%s", got, screen)
+		}
+		tooManyLines := strings.Repeat("zz unrelated line\n", len(pasteLines)+len(followLines)+5) + "zz end"
+		if got := a.ForPrompt(tooManyLines, false).ExtractLive(screen, ""); got != "" {
+			t.Fatalf("unrelated many-line prompt matched paste: %q\nscreen:\n%s", got, screen)
+		}
+		if len(pasteLines) >= 4 {
+			if got := a.ForPrompt("zz one\nzz two", false).ExtractLive(screen, ""); got != "" {
+				t.Fatalf("unrelated short 2-line prompt matched %d-line paste: %q\nscreen:\n%s", len(pasteLines), got, screen)
+			}
+		}
+		if useChars && pasteRunes >= 7 {
+			if got := a.ForPrompt("zz old", false).ExtractLive(screen, ""); got != "" {
+				t.Fatalf("unrelated short prompt matched %d-char paste: %q\nscreen:\n%s", pasteRunes, got, screen)
+			}
+		}
+	})
 }

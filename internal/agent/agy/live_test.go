@@ -1153,9 +1153,10 @@ func TestExtractAgainstTheLoggedPromptKeepsItsParagraphs(t *testing.T) {
 			if turns != 1 || last != header+" "+body {
 				t.Errorf("ExtractTurn() = (%d, %q), want the whole prompt", turns, last)
 			}
-			// Another prompt's anchor leaves the screen to agy's layout.
-			if got := New().ForPrompt("something else", false).ExtractLive(screen, ""); got != New().ExtractLive(screen, "") {
-				t.Errorf("an unmatched anchor changed the extraction: %q", got)
+			// Another prompt's anchor fails closed so an unlogged multi-paragraph
+			// prompt can never leak its later paragraphs as the reply.
+			if got := New().ForPrompt("something else", false).ExtractLive(screen, ""); got != "" {
+				t.Errorf("an unmatched anchor extracted %q, want empty", got)
 			}
 		})
 	}
@@ -1181,10 +1182,216 @@ func TestExtractNothingBelowAnEchoOfUnknownEnd(t *testing.T) {
 		{"answered", newer, "Reply with the single word READY.\nThen stop.", true, ""},
 		{"partly painted", divider + "\n> HEADER\n\n  FIRST PARAGRAPH\n" + working, "HEADER\n\nFIRST PARAGRAPH\n\nSECOND PARAGRAPH", false, ""},
 		{"painted whole", divider + "\n> HEADER\n\n  FIRST PARAGRAPH\n\n  SECOND PARAGRAPH\n\n  done\n" + working, "HEADER\n\nFIRST PARAGRAPH\n\nSECOND PARAGRAPH", false, "done"},
+		{"unrelated logged prompt fails closed", divider + "\n> completely different question\n\n  NEW USER PARAGRAPH\n\n  reply\n" + working, "old topic", false, ""},
 	} {
 		if got := New().ForPrompt(tc.prompt, tc.answered).ExtractLive(tc.screen, ""); got != tc.want {
 			t.Errorf("%s: ExtractLive() = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+func TestExtractWithPastePlaceholders(t *testing.T) {
+	divider := strings.Repeat("─", 60)
+	rule := strings.Repeat("─", 90)
+	working := "⣾  Generating...\n" + rule + "\n>\n" + rule + "\n" +
+		"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n"
+
+	var lines43 []string
+	for i := range 43 {
+		if i == 10 || i == 25 {
+			lines43 = append(lines43, "")
+			continue
+		}
+		lines43 = append(lines43, fmt.Sprintf("pasted line %d content", i+1))
+	}
+	pasted43 := strings.Join(lines43, "\n")
+	pasted3500 := strings.Repeat("x", 3500)
+	// Whitespace-heavy YAML/JSON (>65% spaces) whose raw rune count is 3500.
+	yamlUnit := "        k: v        " // 20 chars, 16 spaces (80% whitespace)
+	pastedYAML3500 := strings.Repeat(yamlUnit, 175)
+	// TrimSpace on promptAnchor strips outer spaces, so surround with non-space anchors.
+	pastedYAML3500 = "{" + pastedYAML3500[1:len(pastedYAML3500)-1] + "}"
+	// CJK + astral emoji paste (runes != UTF-16 != UTF-8 bytes).
+	pastedCJK := strings.Repeat("한글😀", 400) // 1200 runes, 1600 UTF-16 units, 4000 bytes
+	pasted51 := strings.Repeat("line\n", 50) + "end"
+
+	for _, tc := range []struct {
+		name     string
+		screen   string
+		prompt   string
+		answered bool
+		want     string
+	}{
+		{
+			name:   "collapsed_lines_placeholder_streams_reply",
+			screen: divider + "\n> [Pasted text #1 +42 lines]\n\n  Here is the analysis.\n" + working,
+			prompt: pasted43,
+			want:   "Here is the analysis.",
+		},
+		{
+			name:   "collapsed_chars_placeholder_streams_reply",
+			screen: divider + "\n> [Pasted text #1 3500 chars]\n\n  Summary ready.\n" + working,
+			prompt: pasted3500,
+			want:   "Summary ready.",
+		},
+		{
+			name:   "whitespace_heavy_yaml_chars_paste_matches_raw_count",
+			screen: divider + "\n> [Pasted text #1 3500 chars]\n\n  YAML parsed.\n" + working,
+			prompt: pastedYAML3500,
+			want:   "YAML parsed.",
+		},
+		{
+			name:   "cjk_and_emoji_chars_paste_matches_runes",
+			screen: divider + "\n> [Pasted text #1 1200 chars]\n\n  CJK runes ok.\n" + working,
+			prompt: pastedCJK,
+			want:   "CJK runes ok.",
+		},
+		{
+			name:   "cjk_and_emoji_chars_paste_matches_utf16",
+			screen: divider + "\n> [Pasted text #1 1600 chars]\n\n  CJK utf16 ok.\n" + working,
+			prompt: pastedCJK,
+			want:   "CJK utf16 ok.",
+		},
+		{
+			name:   "cjk_and_emoji_chars_paste_matches_utf8_bytes",
+			screen: divider + "\n> [Pasted text #1 4000 chars]\n\n  CJK bytes ok.\n" + working,
+			prompt: pastedCJK,
+			want:   "CJK bytes ok.",
+		},
+		{
+			name:   "edge_trimmed_trailing_whitespace_still_matches",
+			screen: divider + "\n> [Pasted text #1 3500 chars]\n\n  Edge trim ok.\n" + working,
+			prompt: strings.Repeat("a", 3496),
+			want:   "Edge trim ok.",
+		},
+		{
+			name:   "interior_char_count_mismatch_fails_closed",
+			screen: divider + "\n> prefix [Pasted text #1 3500 chars] suffix\n\n  reply\n" + working,
+			prompt: "prefix " + strings.Repeat("a", 3496) + " suffix",
+			want:   "",
+		},
+		{
+			name:   "inline_paste_with_prefix_and_suffix",
+			screen: divider + "\n> Explain this trace: [Pasted text #1 +3 lines] briefly\n\n  Nil pointer dereference.\n" + working,
+			prompt: "Explain this trace: goroutine 1\npanic: runtime error\nmain.go:42\nmain.go:10 briefly",
+			want:   "Nil pointer dereference.",
+		},
+		{
+			name:   "wrapped_paste_placeholder_across_screen_lines",
+			screen: divider + "\n> Review this snippet [Pasted text #1\n  +2 lines] and fix\n  the bug\n\n  Fixed.\n" + working,
+			prompt: "Review this snippet func a() {\n  return\n} and fix the bug",
+			want:   "Fixed.",
+		},
+		{
+			name:   "multiple_pastes_in_same_paragraph",
+			screen: divider + "\n> Compare [Pasted text #1 +2 lines] with [Pasted text #2 +2 lines] now\n\n  They differ on line 2.\n" + working,
+			prompt: "Compare alpha\nbeta\ngamma with one\ntwo\nthree now",
+			want:   "They differ on line 2.",
+		},
+		{
+			name:   "multiple_pastes_with_separator_word_inside_first_paste",
+			screen: divider + "\n> Compare [Pasted text #1 +2 lines] with [Pasted text #2 +2 lines] now\n\n  Handled interior separator.\n" + working,
+			prompt: "Compare alpha\nbeta with extra\ngamma with one with bonus\ntwo\nthree now",
+			want:   "Handled interior separator.",
+		},
+		{
+			name:   "adjacent_pastes_without_separator_literal",
+			screen: divider + "\n> [Pasted text #1 +2 lines][Pasted text #2 +2 lines]\n\n  Both blocks matched.\n" + working,
+			prompt: "a1\na2\na3b1\nb2\nb3",
+			want:   "Both blocks matched.",
+		},
+		{
+			name:   "paste_followed_by_user_paragraph_does_not_leak_user_paragraph",
+			screen: divider + "\n> [Pasted text #1 +2 lines]\n\n  Fix the bug above.\n\n  Here is the fix.\n" + working,
+			prompt: "line 1\nline 2\nline 3\n\nFix the bug above.",
+			want:   "Here is the fix.",
+		},
+		{
+			name:   "preceding_paragraph_then_paste",
+			screen: divider + "\n> Context header\n\n  [Pasted text #1 +2 lines]\n\n  Understood.\n" + working,
+			prompt: "Context header\n\npart 1\npart 2\npart 3",
+			want:   "Understood.",
+		},
+		{
+			name:   "paste_ending_with_reply_text_disambiguated_by_line_count",
+			screen: divider + "\n> [Pasted text #1 +3 lines]\n\n  repeat me\n" + working,
+			prompt: "line 1\nline 2\n\nrepeat me",
+			want:   "repeat me",
+		},
+		{
+			name:   "single_line_unrelated_prompt_rejected_for_multiline_paste",
+			screen: divider + "\n> [Pasted text #1 +42 lines]\n\n  NEW USER PARAGRAPH\n\n  reply\n" + working,
+			prompt: "old topic",
+			want:   "",
+		},
+		{
+			name:   "unrelated_short_prompt_rejected_for_chars_paste",
+			screen: divider + "\n> [Pasted text #1 3500 chars]\n\n  NEW USER PARAGRAPH\n\n  reply\n" + working,
+			prompt: "old topic",
+			want:   "",
+		},
+		{
+			name:   "unrelated_two_line_prompt_rejected_for_42_line_paste",
+			screen: divider + "\n> [Pasted text #1 +42 lines]\n\n  NEW USER PARAGRAPH\n\n  reply\n" + working,
+			prompt: "old topic\nsecond line",
+			want:   "",
+		},
+		{
+			name:   "unrelated_51_line_prompt_rejected_for_2_line_paste",
+			screen: divider + "\n> [Pasted text #1 +2 lines]\n\n  NEW USER PARAGRAPH\n\n  reply\n" + working,
+			prompt: pasted51,
+			want:   "",
+		},
+		{
+			name:     "answered_paste_prompt_fails_closed",
+			screen:   divider + "\n> [Pasted text #1 +42 lines]\n\n  reply\n" + working,
+			prompt:   pasted43,
+			answered: true,
+			want:     "",
+		},
+		{
+			name:   "unlogged_continuation_line_after_paste_fails_closed",
+			screen: divider + "\n> [Pasted text #1 +2 lines]\n  unlogged extra line\n\n  reply\n" + working,
+			prompt: "line 1\nline 2\nline 3",
+			want:   "",
+		},
+		{
+			name:   "literal_placeholder_text_matches_via_exact_path",
+			screen: divider + "\n> Why does agy show [Pasted text #1 +42 lines]?\n\n  To keep the viewport compact.\n" + working,
+			prompt: "Why does agy show [Pasted text #1 +42 lines]?",
+			want:   "To keep the viewport compact.",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := New().ForPrompt(tc.prompt, tc.answered).ExtractLive(tc.screen, "")
+			if got != tc.want {
+				t.Errorf("ExtractLive() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A large pasted log with hundreds of blank lines must match in linear
+// allocation overhead (building anchorIndex once rather than rebuilding compact
+// strings per blank-line boundary).
+func TestAnchoredPasteEchoLargeLogPerformance(t *testing.T) {
+	var promptLines []string
+	for i := range 600 {
+		promptLines = append(promptLines, fmt.Sprintf("2026-12-10T00:00:00Z INFO request=%04d payload=%s", i, strings.Repeat("a", 60)))
+		promptLines = append(promptLines, "")
+	}
+	promptLines = append(promptLines, "Fix the error above.")
+	prompt := strings.Join(promptLines, "\n")
+
+	divider := strings.Repeat("─", 60)
+	rule := strings.Repeat("─", 90)
+	working := "⣾  Generating...\n" + rule + "\n>\n" + rule + "\n" +
+		"esc to cancel                                                 auto · Gemini 4 Neon · xhigh\n"
+	// 600 entries + 599 internal blank lines = 1199 lines (+1198 lines), followed by blank line + "Fix the error above."
+	screen := divider + "\n> [Pasted text #1 +1198 lines]\n\n  Fix the error above.\n\n  Found the timeout.\n" + working
+
+	if got := New().ForPrompt(prompt, false).ExtractLive(screen, ""); got != "Found the timeout." {
+		t.Fatalf("ExtractLive() = %q, want %q", got, "Found the timeout.")
 	}
 }
 

@@ -135,6 +135,56 @@ type step struct {
 
 func (a *Agent) NewDecoder() agent.Decoder { return &decoder{tools: a} }
 
+var _ agent.TurnStateDecoder = (*Agent)(nil)
+
+// NewTurnStateScanner tracks the latest user turn and raw-record completion
+// state from agy transcript lines. Complete is true only when the latest
+// meaningful record after the latest USER_INPUT is a tool-less PLANNER_RESPONSE
+// with status "DONE" and no subsequent SYSTEM_MESSAGE, ERROR_MESSAGE, GENERIC,
+// or PLANNER_RESPONSE follows it.
+func (*Agent) NewTurnStateScanner() agent.TurnStateScanner {
+	return &turnStateScanner{state: agent.TurnState{LastUserAt: -1}}
+}
+
+type turnStateScanner struct {
+	state    agent.TurnState
+	seenUser bool
+}
+
+func (ts *turnStateScanner) State() agent.TurnState {
+	return ts.state
+}
+
+func (ts *turnStateScanner) Line(line []byte, offset int64) {
+	var s struct {
+		Type      string            `json:"type"`
+		Status    string            `json:"status"`
+		Content   string            `json:"content"`
+		ToolCalls []json.RawMessage `json:"tool_calls"`
+	}
+	if json.Unmarshal(line, &s) != nil {
+		return
+	}
+	switch s.Type {
+	case "USER_INPUT":
+		if text := userText(s.Content); text != "" {
+			ts.seenUser = true
+			ts.state.LastUser = text
+			ts.state.LastUserAt = offset
+			ts.state.AwaitingReply = true
+			ts.state.Complete = false
+		}
+	case "PLANNER_RESPONSE":
+		if text := strings.TrimSpace(s.Content); text != "" {
+			ts.state.LastAssistant = text
+			ts.state.AwaitingReply = false
+		}
+		ts.state.Complete = ts.seenUser && s.Status == "DONE" && len(s.ToolCalls) == 0
+	case "SYSTEM_MESSAGE", "ERROR_MESSAGE", "GENERIC":
+		ts.state.Complete = false
+	}
+}
+
 // decoder reads the steps. A tool's result is a step of its own, after the
 // model's step that called it, in the order of the calls.
 type decoder struct {
