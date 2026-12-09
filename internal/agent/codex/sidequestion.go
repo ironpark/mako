@@ -214,3 +214,160 @@ func (a *Agent) SideQuestionDismiss(screen string) []byte {
 	}
 	return nil
 }
+
+var _ agent.SideQuestionComposer = (*Agent)(nil)
+
+var codexSlashPopupRow = regexp.MustCompile(`^\s*(?:›[\s\x{00a0}]+)?/[a-zA-Z][a-zA-Z0-9_-]*(?:\s{2,}\S|\s*$)`)
+
+// InspectComposer structurally identifies Codex's single active bottom composer
+// (starting at the lowest › prompt line with no subsequent reply block and
+// containing cursorY), verifies no dialog, overlay, slash menu, compaction, or
+// Vim non-insert mode is active, and returns the exact composer text and
+// cursor-at-end state.
+func (a *Agent) InspectComposer(screen, title string, cursorX, cursorY, cols, rows int) agent.ComposerState {
+	if cols <= 0 || rows <= 0 || cursorX < 0 || cursorX > cols || cursorY < 0 || cursorY >= rows {
+		return agent.ComposerState{}
+	}
+	trimmed := strings.TrimRight(screen, " \t\r\n")
+	if trimmed == "" {
+		return agent.ComposerState{}
+	}
+	if _, st := a.SideQuestionParse(trimmed); st != agent.SideQuestionNone {
+		return agent.ComposerState{}
+	}
+	for _, in := range []detect.Input{
+		{Screen: trimmed},
+		{Screen: trimmed, Title: title},
+	} {
+		r := screenRules.Detect(in)
+		if r.ID == "side_overlay" || r.State == detect.Blocked || r.Hold {
+			return agent.ComposerState{}
+		}
+	}
+
+	lines := strings.Split(screen, "\n")
+	if cursorY >= len(lines) {
+		return agent.ComposerState{}
+	}
+
+	promptIdx, ok := codexActivePromptRow(lines)
+	if !ok {
+		return agent.ComposerState{}
+	}
+
+	composerEnd := codexComposerEnd(lines, promptIdx)
+	if cursorY < promptIdx || cursorY >= composerEnd {
+		return agent.ComposerState{}
+	}
+
+	below := lines[composerEnd:]
+	if agent.HasVimNonInsertIndicator(below) || agent.HasSlashMenuBelow(below) {
+		return agent.ComposerState{}
+	}
+	for _, line := range below {
+		if codexHasDialogCue(line) {
+			return agent.ComposerState{}
+		}
+	}
+	// Guard against borderless dialogs, Vim badges, or slash popups drawn
+	// directly below › inside the trailing region.
+	for i := promptIdx + 1; i < composerEnd; i++ {
+		if codexHasDialogCue(lines[i]) || agent.HasVimNonInsertIndicator([]string{lines[i]}) || codexSlashPopupRow.MatchString(lines[i]) {
+			return agent.ComposerState{}
+		}
+	}
+	// Check an optional top border immediately above promptIdx for Vim mode badges.
+	if promptIdx > 0 && agent.IsHorizontalBorder(lines[promptIdx-1]) && agent.HasVimNonInsertIndicator([]string{lines[promptIdx-1]}) {
+		return agent.ComposerState{}
+	}
+
+	if agent.ScreenShowsCompacting(agent.BlankLineRange(lines, promptIdx, composerEnd)) {
+		return agent.ComposerState{}
+	}
+
+	return agent.ExtractComposerBox(lines[promptIdx:composerEnd], "›", cursorX, cursorY, promptIdx, cols, isCodexPlaceholder)
+}
+
+// ClearComposerKeys returns lock-free encoded Ctrl+U to clear a verified single
+// logical line in Codex's Ratatui composer. Never emits Esc, Ctrl+C, Ctrl+E,
+// or Ctrl+Z.
+func (*Agent) ClearComposerKeys(pastedCmd string, encode func(names []string) []byte) []byte {
+	return agent.ClearSingleLineComposerKeys(pastedCmd, encode)
+}
+
+func codexPromptRowMatch(line string) bool {
+	s := strings.TrimRight(line, "\r")
+	s = strings.TrimLeft(s, " ")
+	for _, prefix := range []string{"│", "┃"} {
+		if after, ok := strings.CutPrefix(s, prefix); ok {
+			s = strings.TrimLeft(after, " ")
+			break
+		}
+	}
+	return s == "›" || strings.HasPrefix(s, "› ") || strings.HasPrefix(s, "›\u00a0")
+}
+
+func codexActivePromptRow(lines []string) (int, bool) {
+	for i := len(lines) - 1; i >= 0; i-- {
+		if codexPromptRowMatch(lines[i]) {
+			for j := i + 1; j < len(lines); j++ {
+				if blockLine(strings.TrimSpace(lines[j])) {
+					return 0, false
+				}
+			}
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+func codexComposerEnd(lines []string, promptIdx int) int {
+	// If Codex drew a horizontal border below the prompt, stop at that border.
+	for i := promptIdx + 1; i < len(lines); i++ {
+		if agent.IsHorizontalBorder(lines[i]) {
+			return i
+		}
+	}
+	// Otherwise walk upward from the bottom past trailing blank lines and
+	// explicit Codex footer rows.
+	end := len(lines)
+	for end > promptIdx+1 {
+		s := strings.TrimSpace(strings.Trim(lines[end-1], "\u00a0"))
+		if s == "" || isCodexFooterLine(s) {
+			end--
+			continue
+		}
+		break
+	}
+	return end
+}
+
+func isCodexFooterLine(trimmed string) bool {
+	low := strings.ToLower(trimmed)
+	return strings.Contains(low, "% context left") ||
+		strings.HasPrefix(low, "? for shortcuts") ||
+		strings.Contains(low, "tab to queue") ||
+		strings.Contains(low, "esc to interrupt") ||
+		strings.Contains(low, "shift+tab")
+}
+
+func codexHasDialogCue(line string) bool {
+	low := strings.ToLower(line)
+	for _, blocked := range []string{
+		"enter to confirm",
+		"esc to cancel",
+		"enter to submit",
+		"enter to select",
+		"allow command?",
+		"tab to complete",
+		"tab complete",
+		"↑/↓ to navigate",
+		"do you want to proceed?",
+		"waiting for permission",
+	} {
+		if strings.Contains(low, blocked) {
+			return true
+		}
+	}
+	return false
+}

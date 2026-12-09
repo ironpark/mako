@@ -95,7 +95,7 @@ func (s *Session) AnswerDialog(id string, option int) error {
 		}
 		at := int(d.GetSelected())
 		if at == option {
-			return s.Type([]agent.Keystroke{{Keys: []input.Key{input.KeyEnter}}})
+			return s.TypeDialogAnswer([]agent.Keystroke{{Keys: []input.Key{input.KeyEnter}}})
 		}
 		key, n := input.KeyArrowDown, option-at
 		if n < 0 {
@@ -105,7 +105,7 @@ func (s *Session) AnswerDialog(id string, option int) error {
 		for i := range keys {
 			keys[i] = key
 		}
-		if err := s.Type([]agent.Keystroke{{Keys: keys}}); err != nil {
+		if err := s.TypeDialogAnswer([]agent.Keystroke{{Keys: keys}}); err != nil {
 			return err
 		}
 		if !s.awaitFoot(screen, seen) {
