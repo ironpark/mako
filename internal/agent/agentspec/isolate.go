@@ -205,6 +205,50 @@ func EnsureAgyIsolatedHome(isolatedDir string) error {
 	return nil
 }
 
+// linkUserKeychains points isolatedDir's Library/Keychains at realHome's.
+// macOS finds a user's keychains under HOME, so agy run in an isolated HOME
+// finds none: its sign-in token store fails and macOS asks the user, again
+// and again, to create a keychain to store "antigravity" in. The isolated
+// home is the same user's, unsandboxed, so the link opens nothing that
+// process could not already reach; keychain items keep their own access
+// control. A sandbox home is never linked: what may leave a sandbox is the
+// sandbox profile's to say.
+//
+// An existing link to the right place is kept, any other link is replaced,
+// and an empty directory (one macOS made when the lookup failed) gives way;
+// a directory holding keychains is left alone, as it is someone's.
+func linkUserKeychains(isolatedDir, realHome string) error {
+	src := filepath.Join(realHome, "Library", "Keychains")
+	if info, err := os.Stat(src); err != nil || !info.IsDir() {
+		return nil
+	}
+	dst := filepath.Join(isolatedDir, "Library", "Keychains")
+	if info, err := homefs.Lstat(dst); err == nil {
+		switch {
+		case info.Mode()&os.ModeSymlink != 0:
+			if target, err := homefs.Readlink(dst); err == nil && filepath.Clean(target) == filepath.Clean(src) {
+				return nil
+			}
+		case info.IsDir():
+			if entries, err := homefs.ReadDir(dst); err != nil || len(entries) > 0 {
+				return nil
+			}
+		default:
+			return nil
+		}
+		if err := homefs.Remove(dst); err != nil {
+			return err
+		}
+	}
+	if err := homefs.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	if err := homefs.Symlink(src, dst); err != nil && !os.IsExist(err) {
+		return err
+	}
+	return nil
+}
+
 // IsolatedHomeEnv returns the environment variable overrides needed to isolate
 // agent name's home directory, unless the relevant variable is already set in
 // existing. It also ensures the target directory structure exists.
@@ -224,6 +268,15 @@ func IsolatedHomeEnv(name string, existing map[string]string) (map[string]string
 		}
 		if err := EnsureAgyIsolatedHome(iso); err != nil {
 			return nil, err
+		}
+		if runtime.GOOS == "darwin" {
+			realHome, err := os.UserHomeDir()
+			if err != nil {
+				return nil, err
+			}
+			if err := linkUserKeychains(iso, realHome); err != nil {
+				return nil, err
+			}
 		}
 		return map[string]string{"HOME": iso}, nil
 	}

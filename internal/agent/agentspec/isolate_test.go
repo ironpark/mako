@@ -343,3 +343,105 @@ func TestIsolatedHomeEnvForAgentExpandsAsLaunch(t *testing.T) {
 		}
 	}
 }
+
+func TestLinkUserKeychains(t *testing.T) {
+	realHome, iso := t.TempDir(), t.TempDir()
+	src := filepath.Join(realHome, "Library", "Keychains")
+	dst := filepath.Join(iso, "Library", "Keychains")
+	target := func() string {
+		t.Helper()
+		got, err := os.Readlink(dst)
+		if err != nil {
+			t.Fatalf("Keychains is not a link: %v", err)
+		}
+		return got
+	}
+
+	// No keychains to point at: nothing is made.
+	if err := linkUserKeychains(iso, realHome); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
+		t.Fatalf("linked keychains the user does not have: %v", err)
+	}
+
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 { // and again, leaving the link as it is
+		if err := linkUserKeychains(iso, realHome); err != nil {
+			t.Fatal(err)
+		}
+		if got := target(); got != src {
+			t.Fatalf("Keychains -> %q, want %q", got, src)
+		}
+	}
+
+	// A link elsewhere, and the empty directory macOS leaves after a failed
+	// lookup, give way.
+	for _, stale := range []func() error{
+		func() error { return os.Symlink(t.TempDir(), dst) },
+		func() error { return os.Mkdir(dst, 0o700) },
+	} {
+		if err := os.Remove(dst); err != nil {
+			t.Fatal(err)
+		}
+		if err := stale(); err != nil {
+			t.Fatal(err)
+		}
+		if err := linkUserKeychains(iso, realHome); err != nil {
+			t.Fatal(err)
+		}
+		if got := target(); got != src {
+			t.Fatalf("Keychains -> %q after a stale entry, want %q", got, src)
+		}
+	}
+
+	// A directory with a keychain in it is someone's, and stays.
+	if err := os.Remove(dst); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(dst, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	kept := filepath.Join(dst, "made-here.keychain-db")
+	if err := os.WriteFile(kept, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := linkUserKeychains(iso, realHome); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(kept); err != nil {
+		t.Fatalf("a keychain made in the isolated home was removed: %v", err)
+	}
+}
+
+func TestAgyIsolatedHomeFindsTheUsersKeychainsButASandboxHomeDoesNot(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("keychains live under HOME on macOS only")
+	}
+	realHome, makoHome := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", realHome)
+	t.Setenv("MAKO_HOME", makoHome)
+	src := filepath.Join(realHome, "Library", "Keychains")
+	if err := os.MkdirAll(src, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	env, err := IsolatedHomeEnv("agy", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.Readlink(filepath.Join(env["HOME"], "Library", "Keychains")); err != nil || got != src {
+		t.Fatalf("isolated agy HOME Keychains -> %q, %v; want %q", got, err, src)
+	}
+
+	var l Launch
+	home, err := ApplySandboxHome("agy", &l)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(filepath.Join(home, "Library", "Keychains")); !os.IsNotExist(err) {
+		t.Fatalf("a sandbox home reaches the user's keychains: %v", err)
+	}
+}

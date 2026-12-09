@@ -201,7 +201,8 @@ Mako는 `agy.Agent.IsSubAgent(parentID, parentLog, childID, childLog)`로 3단�
 
 ### 7.4 격리 홈 (`EnsureAgyIsolatedHome`)
 - `agy`는 `CLAUDE_CONFIG_DIR` 같은 전용 루트 환경변수가 없으므로, Unix에서 `isolate_home` 활성화 시 `HOME=~/.mako/home/agy`로 실행합니다(`internal/agent/agentspec/isolate.go`).
-- `.gemini/antigravity-cli`와 `.gemini/config`는 독립 디렉터리로 생성하고, `.gemini`와 `.mako`를 제외한 실제 `$HOME`의 모든 항목(`.gitconfig`, `.ssh`, `.aws`, `.kube` 등)을 심볼릭 링크하며 깨진(dangling) 심볼릭 링크를 자동 정리합니다.
+- `.gemini/antigravity-cli`와 `.gemini/config`는 독립 디렉터리로 생성하고, 실제 `$HOME`에서는 비밀이 아닌 최소 허용 목록(`.gitconfig`, `.gitignore_global`, `.gitignore`, `.editorconfig`)만 심볼릭 링크합니다. `.ssh`, `.aws`, `.kube`, `.config` 같은 자격 증명·설정 디렉터리는 링크하지 않으며, 허용 목록 밖이거나 대상이 바뀐 최상위 심볼릭 링크는 정리합니다.
+- macOS에서는 사용자 키체인을 `HOME` 아래에서 찾기 때문에, 격리 홈에 `Library/Keychains` → 실제 `~/Library/Keychains` 링크를 둡니다. 이 링크가 없으면 agy의 로그인 토큰 저장소가 키체인을 찾지 못해 macOS가 "antigravity"를 저장할 키체인을 찾을 수 없다는 대화상자를 반복해서 띄웁니다. 같은 사용자의 sandbox 밖 프로세스이므로 새로 열리는 접근은 없고, 키체인 항목은 자체 접근 제어를 그대로 따릅니다. sandbox 홈(`~/.mako/sandbox/agy`)에는 이 링크를 만들지 않습니다.
 
 ### 7.5 모델 카탈로그 & OneShot (`catalog.go`, `oneshot.go`)
 - **`Catalog`**: `agy models`의 탭 구분 출력을 파싱해 `HOME`별로 5분(`catalogCacheTTL`) 캐시합니다. 동일 베이스 모델에 2개 이상의 effort 티어(`low`, `medium`, `high`, `xhigh`, `max`)가 있으면 하나의 모델 항목과 `Efforts` 목록으로 묶어 보여주고, 단일 고정 변형(예: `gpt-oss-120b-medium`)은 그대로 유지합니다.
