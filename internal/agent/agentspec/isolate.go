@@ -214,39 +214,59 @@ func EnsureAgyIsolatedHome(isolatedDir string) error {
 // control. A sandbox home is never linked: what may leave a sandbox is the
 // sandbox profile's to say.
 //
-// An existing link to the right place is kept, any other link is replaced,
-// and an empty directory (one macOS made when the lookup failed) gives way;
-// a directory holding keychains is left alone, as it is someone's.
-func linkUserKeychains(isolatedDir, realHome string) error {
+// It is best effort and reports nothing: a home it cannot link launches
+// as it did before, with no keychain. An existing link to the right place
+// is kept, any other link is replaced, and an empty directory (one macOS
+// made when the lookup failed) gives way; a directory holding anything is
+// left alone, as is a home that is the user's own. Launches that race here
+// settle on the same link.
+func linkUserKeychains(isolatedDir, realHome string) {
+	realHome, err := filepath.Abs(realHome)
+	if err != nil {
+		return
+	}
+	isolatedDir, err = filepath.Abs(isolatedDir)
+	if err != nil || sameDir(isolatedDir, realHome) {
+		return
+	}
 	src := filepath.Join(realHome, "Library", "Keychains")
 	if info, err := os.Stat(src); err != nil || !info.IsDir() {
-		return nil
+		return
 	}
 	dst := filepath.Join(isolatedDir, "Library", "Keychains")
 	if info, err := homefs.Lstat(dst); err == nil {
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
-			if target, err := homefs.Readlink(dst); err == nil && filepath.Clean(target) == filepath.Clean(src) {
-				return nil
+			if target, err := homefs.Readlink(dst); err == nil && filepath.Clean(target) == src {
+				return
 			}
 		case info.IsDir():
 			if entries, err := homefs.ReadDir(dst); err != nil || len(entries) > 0 {
-				return nil
+				return
 			}
 		default:
-			return nil
+			return
 		}
-		if err := homefs.Remove(dst); err != nil {
-			return err
+		// Another launch may have removed it first; one that filled the
+		// directory meanwhile keeps it, as the link then cannot be made.
+		if err := homefs.Remove(dst); err != nil && !os.IsNotExist(err) {
+			return
 		}
 	}
-	if err := homefs.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
-		return err
+	if homefs.MkdirAll(filepath.Dir(dst), 0o700) != nil {
+		return
 	}
-	if err := homefs.Symlink(src, dst); err != nil && !os.IsExist(err) {
-		return err
+	_ = homefs.Symlink(src, dst)
+}
+
+// sameDir reports whether a and b name one directory, through any link.
+func sameDir(a, b string) bool {
+	if filepath.Clean(a) == filepath.Clean(b) {
+		return true
 	}
-	return nil
+	ra, errA := filepath.EvalSymlinks(a)
+	rb, errB := filepath.EvalSymlinks(b)
+	return errA == nil && errB == nil && filepath.Clean(ra) == filepath.Clean(rb)
 }
 
 // IsolatedHomeEnv returns the environment variable overrides needed to isolate
@@ -270,12 +290,8 @@ func IsolatedHomeEnv(name string, existing map[string]string) (map[string]string
 			return nil, err
 		}
 		if runtime.GOOS == "darwin" {
-			realHome, err := os.UserHomeDir()
-			if err != nil {
-				return nil, err
-			}
-			if err := linkUserKeychains(iso, realHome); err != nil {
-				return nil, err
+			if realHome, err := os.UserHomeDir(); err == nil {
+				linkUserKeychains(iso, realHome)
 			}
 		}
 		return map[string]string{"HOME": iso}, nil

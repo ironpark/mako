@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"testing"
 )
 
@@ -345,22 +346,23 @@ func TestIsolatedHomeEnvForAgentExpandsAsLaunch(t *testing.T) {
 }
 
 func TestLinkUserKeychains(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory symlinks need privileges on Windows, where nothing is linked")
+	}
 	realHome, iso := t.TempDir(), t.TempDir()
 	src := filepath.Join(realHome, "Library", "Keychains")
 	dst := filepath.Join(iso, "Library", "Keychains")
-	target := func() string {
+	resolves := func() {
 		t.Helper()
-		got, err := os.Readlink(dst)
-		if err != nil {
-			t.Fatalf("Keychains is not a link: %v", err)
+		got, err := filepath.EvalSymlinks(dst)
+		want, _ := filepath.EvalSymlinks(src)
+		if err != nil || got != want {
+			t.Fatalf("Keychains resolves to %q (%v), want %q", got, err, want)
 		}
-		return got
 	}
 
 	// No keychains to point at: nothing is made.
-	if err := linkUserKeychains(iso, realHome); err != nil {
-		t.Fatal(err)
-	}
+	linkUserKeychains(iso, realHome)
 	if _, err := os.Lstat(dst); !os.IsNotExist(err) {
 		t.Fatalf("linked keychains the user does not have: %v", err)
 	}
@@ -368,13 +370,15 @@ func TestLinkUserKeychains(t *testing.T) {
 	if err := os.MkdirAll(src, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	for range 2 { // and again, leaving the link as it is
-		if err := linkUserKeychains(iso, realHome); err != nil {
-			t.Fatal(err)
-		}
-		if got := target(); got != src {
-			t.Fatalf("Keychains -> %q, want %q", got, src)
-		}
+	linkUserKeychains(iso, realHome)
+	resolves()
+	before, err := os.Lstat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	linkUserKeychains(iso, realHome)
+	if after, err := os.Lstat(dst); err != nil || !os.SameFile(before, after) {
+		t.Fatalf("a right link was remade: %v", err)
 	}
 
 	// A link elsewhere, and the empty directory macOS leaves after a failed
@@ -389,12 +393,24 @@ func TestLinkUserKeychains(t *testing.T) {
 		if err := stale(); err != nil {
 			t.Fatal(err)
 		}
-		if err := linkUserKeychains(iso, realHome); err != nil {
+		linkUserKeychains(iso, realHome)
+		resolves()
+	}
+
+	// Launches racing to repair a stale link all settle on the right one.
+	for range 32 {
+		if err := os.Remove(dst); err != nil {
 			t.Fatal(err)
 		}
-		if got := target(); got != src {
-			t.Fatalf("Keychains -> %q after a stale entry, want %q", got, src)
+		if err := os.Symlink(t.TempDir(), dst); err != nil {
+			t.Fatal(err)
 		}
+		var wg sync.WaitGroup
+		for range 4 {
+			wg.Go(func() { linkUserKeychains(iso, realHome) })
+		}
+		wg.Wait()
+		resolves()
 	}
 
 	// A directory with a keychain in it is someone's, and stays.
@@ -408,17 +424,44 @@ func TestLinkUserKeychains(t *testing.T) {
 	if err := os.WriteFile(kept, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := linkUserKeychains(iso, realHome); err != nil {
-		t.Fatal(err)
-	}
+	linkUserKeychains(iso, realHome)
 	if _, err := os.Stat(kept); err != nil {
 		t.Fatalf("a keychain made in the isolated home was removed: %v", err)
 	}
+
+	// A relative HOME still links to the absolute keychains.
+	t.Chdir(filepath.Dir(realHome))
+	relIso := t.TempDir()
+	linkUserKeychains(relIso, filepath.Base(realHome))
+	if got, err := os.Readlink(filepath.Join(relIso, "Library", "Keychains")); err != nil || got != src {
+		t.Fatalf("relative HOME linked %q (%v), want %q", got, err, src)
+	}
 }
 
-func TestAgyIsolatedHomeFindsTheUsersKeychainsButASandboxHomeDoesNot(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("keychains live under HOME on macOS only")
+func TestLinkUserKeychainsLeavesTheUsersOwnHomeAlone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory symlinks need privileges on Windows, where nothing is linked")
+	}
+	home := t.TempDir()
+	keychains := filepath.Join(home, "Library", "Keychains")
+	if err := os.MkdirAll(keychains, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(t.TempDir(), "alias")
+	if err := os.Symlink(home, alias); err != nil {
+		t.Fatal(err)
+	}
+	for _, iso := range []string{home, alias} {
+		linkUserKeychains(iso, home)
+		if info, err := os.Lstat(keychains); err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
+			t.Fatalf("the user's own Keychains (as %s) was replaced: %v %v", iso, info, err)
+		}
+	}
+}
+
+func TestAgyIsolatedHomeFindsTheUsersKeychainsOnMacOSOnly(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory symlinks need privileges on Windows")
 	}
 	realHome, makoHome := t.TempDir(), t.TempDir()
 	t.Setenv("HOME", realHome)
@@ -432,7 +475,14 @@ func TestAgyIsolatedHomeFindsTheUsersKeychainsButASandboxHomeDoesNot(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got, err := os.Readlink(filepath.Join(env["HOME"], "Library", "Keychains")); err != nil || got != src {
+	got, err := os.Readlink(filepath.Join(env["HOME"], "Library", "Keychains"))
+	if runtime.GOOS != "darwin" {
+		if err == nil {
+			t.Fatalf("linked keychains on %s: %q", runtime.GOOS, got)
+		}
+		return
+	}
+	if err != nil || got != src {
 		t.Fatalf("isolated agy HOME Keychains -> %q, %v; want %q", got, err, src)
 	}
 
@@ -441,7 +491,49 @@ func TestAgyIsolatedHomeFindsTheUsersKeychainsButASandboxHomeDoesNot(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
+	if l.Env["HOME"] != home {
+		t.Fatalf("sandboxed agy HOME = %q, want its sandbox home %q", l.Env["HOME"], home)
+	}
 	if _, err := os.Lstat(filepath.Join(home, "Library", "Keychains")); !os.IsNotExist(err) {
 		t.Fatalf("a sandbox home reaches the user's keychains: %v", err)
+	}
+}
+
+func TestAgyIsolatedHomeLaunchesWhenItsKeychainsCannotBeLinked(t *testing.T) {
+	if runtime.GOOS != "darwin" {
+		t.Skip("keychains are linked on macOS only")
+	}
+	realHome, makoHome := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", realHome)
+	t.Setenv("MAKO_HOME", makoHome)
+	if err := os.MkdirAll(filepath.Join(realHome, "Library", "Keychains"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	iso, err := IsolatedHomeDir("agy")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, block := range map[string]func(lib string) error{
+		"read-only Library": func(lib string) error {
+			if err := os.MkdirAll(lib, 0o700); err != nil {
+				return err
+			}
+			t.Cleanup(func() { _ = os.Chmod(lib, 0o700) })
+			return os.Chmod(lib, 0o500)
+		},
+		"a file at Library": func(lib string) error { return os.WriteFile(lib, nil, 0o600) },
+	} {
+		lib := filepath.Join(iso, "Library")
+		_ = os.Chmod(lib, 0o700)
+		if err := os.RemoveAll(lib); err != nil {
+			t.Fatal(err)
+		}
+		if err := block(lib); err != nil {
+			t.Fatal(err)
+		}
+		env, err := IsolatedHomeEnv("agy", nil)
+		if err != nil || env["HOME"] != iso {
+			t.Fatalf("%s: agy env = %v, %v; want HOME %q as before", name, env, err, iso)
+		}
 	}
 }
