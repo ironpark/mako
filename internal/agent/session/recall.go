@@ -107,6 +107,18 @@ const stepGap = 150 * time.Millisecond
 // Type types steps into the agent's terminal as they are, wherever its
 // screen is, each's keys as its program asked for keys, a while apart.
 func (s *Session) Type(steps []agent.Keystroke) error {
+	return s.typeSteps(steps, true)
+}
+
+// TypeDialogAnswer types structured dialog/question response keystrokes into
+// the agent's terminal. Unlike Type, it advances writeGen (fencing pending
+// side-question submission) without advancing userGen, so an aborted paste
+// can still be cleaned up once the dialog closes.
+func (s *Session) TypeDialogAnswer(steps []agent.Keystroke) error {
+	return s.typeSteps(steps, false)
+}
+
+func (s *Session) typeSteps(steps []agent.Keystroke, bumpUser bool) error {
 	for i, step := range steps {
 		if i > 0 {
 			time.Sleep(stepGap)
@@ -115,7 +127,7 @@ func (s *Session) Type(steps []agent.Keystroke) error {
 		if err != nil {
 			return err
 		}
-		if err := s.send(step.Text, keys); err != nil {
+		if err := s.sendWithGen(step.Text, keys, bumpUser); err != nil {
 			return err
 		}
 	}

@@ -263,3 +263,155 @@ func (a *Agent) SideQuestionDismiss(screen string) []byte {
 	}
 	return nil
 }
+
+var _ agent.SideQuestionComposer = (*Agent)(nil)
+
+// InspectComposer structurally identifies Claude Code's single active bottom
+// prompt box (bounded by horizontal rules and containing cursorY), verifies no
+// dialog, overlay, slash menu, compaction, or Vim non-insert mode is active,
+// and returns the exact composer text and cursor-at-end state.
+func (a *Agent) InspectComposer(screen, title string, cursorX, cursorY, cols, rows int) agent.ComposerState {
+	if cols <= 0 || rows <= 0 || cursorX < 0 || cursorX > cols || cursorY < 0 || cursorY >= rows {
+		return agent.ComposerState{}
+	}
+	trimmed := strings.TrimRight(screen, " \t\r\n")
+	if trimmed == "" {
+		return agent.ComposerState{}
+	}
+	if _, st := a.SideQuestionParse(trimmed); st != agent.SideQuestionNone {
+		return agent.ComposerState{}
+	}
+	for _, in := range []detect.Input{
+		{Screen: trimmed},
+		{Screen: trimmed, Title: title},
+	} {
+		r := screenRules.Detect(in)
+		if r.ID == "btw_overlay" || r.State == detect.Blocked || r.Hold {
+			return agent.ComposerState{}
+		}
+	}
+	if a.Recall(trimmed) != nil {
+		return agent.ComposerState{}
+	}
+
+	lines := strings.Split(screen, "\n")
+	if cursorY >= len(lines) {
+		return agent.ComposerState{}
+	}
+
+	topRule, botRule, ok := claudeActiveComposerBounds(lines)
+	if !ok || cursorY <= topRule || cursorY >= botRule {
+		return agent.ComposerState{}
+	}
+
+	// Check borders and everything below the active composer box for dialogs,
+	// pickers, slash menus, subsequent prompts/output, or Vim non-insert mode.
+	if agent.HasVimNonInsertIndicator([]string{lines[topRule], lines[botRule]}) {
+		return agent.ComposerState{}
+	}
+	below := lines[botRule+1:]
+	if agent.HasVimNonInsertIndicator(below) || agent.HasSlashMenuBelow(below) {
+		return agent.ComposerState{}
+	}
+	for _, line := range below {
+		if claudePromptRow.MatchString(line) || strings.HasPrefix(strings.TrimSpace(line), "⏺") {
+			return agent.ComposerState{}
+		}
+		low := strings.ToLower(line)
+		for _, blocked := range []string{
+			"enter to select",
+			"enter to confirm",
+			"esc to cancel",
+			"tab/arrow keys",
+			"arrow keys to navigate",
+			"↑/↓ to navigate",
+			"↑↓ to navigate",
+			"do you want to proceed?",
+			"waiting for permission",
+			"do you want to allow this connection?",
+			"tab to amend",
+			"ctrl+e to explain",
+			"select model",
+			"allow command?",
+			"tab complete",
+			"tab to complete",
+		} {
+			if strings.Contains(low, blocked) {
+				return agent.ComposerState{}
+			}
+		}
+	}
+
+	if agent.ScreenShowsCompacting(agent.BlankLineRange(lines, topRule+1, botRule)) {
+		return agent.ComposerState{}
+	}
+
+	return agent.ExtractComposerBox(lines[topRule+1:botRule], "❯", cursorX, cursorY, topRule+1, cols, nil)
+}
+
+// ClearComposerKeys returns lock-free encoded Ctrl+U to clear a verified single
+// logical line in Claude Code's Ink composer. Never emits Esc, Ctrl+C, Ctrl+E,
+// or Ctrl+Z.
+func (*Agent) ClearComposerKeys(pastedCmd string, encode func(names []string) []byte) []byte {
+	return agent.ClearSingleLineComposerKeys(pastedCmd, encode)
+}
+
+func isClaudeHorizontalRule(line string) bool {
+	s := strings.TrimSpace(line)
+	if s == "" {
+		return false
+	}
+	if agent.IsHorizontalBorder(s) {
+		n := 0
+		for _, r := range s {
+			if r == '─' || r == '━' || r == '═' {
+				n++
+			}
+		}
+		return n >= 4
+	}
+	n := 0
+	for _, r := range s {
+		if r == '─' || r == '━' || r == '═' {
+			n++
+		} else {
+			break
+		}
+	}
+	return n >= 3
+}
+
+func claudeLineHasPrompt(line string) bool {
+	s := strings.TrimSpace(line)
+	for _, prefix := range []string{"│", "┃"} {
+		if after, ok := strings.CutPrefix(s, prefix); ok {
+			s = strings.TrimSpace(after)
+			break
+		}
+	}
+	return claudePromptRow.MatchString(s)
+}
+
+// claudeActiveComposerBounds locates the lowest horizontal-rule-bounded box
+// containing a Claude prompt glyph (❯). It never falls back to older boxes
+// above an active composer.
+func claudeActiveComposerBounds(lines []string) (topRule, botRule int, ok bool) {
+	var rules []int
+	for i, line := range lines {
+		if isClaudeHorizontalRule(line) {
+			rules = append(rules, i)
+		}
+	}
+	for k := len(rules) - 1; k >= 1; k-- {
+		top, bot := rules[k-1], rules[k]
+		if bot-top < 2 {
+			continue
+		}
+		for i := top + 1; i < bot; i++ {
+			if claudeLineHasPrompt(lines[i]) {
+				return top, bot, true
+			}
+		}
+	}
+	return 0, 0, false
+}

@@ -628,7 +628,7 @@ func (d *Daemon) handleAnswerQuestion(ctx context.Context, stream *transport.Str
 		if !s.Shows(keyed.Asking) {
 			return nil, errors.New("the agent is not asking now")
 		}
-		if err := s.Type(keyed.AnswerKeys(r.GetQuestions(), r.GetAnswers())); err != nil {
+		if err := s.TypeDialogAnswer(keyed.AnswerKeys(r.GetQuestions(), r.GetAnswers())); err != nil {
 			return nil, err
 		}
 		return s.Info(), nil

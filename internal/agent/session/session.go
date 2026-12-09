@@ -176,6 +176,10 @@ type Session struct {
 	restarting            bool            // true while pump is executing runRestart; guarded by mu
 	reattachedNoColorSync bool            // suppresses Mode 2031 reply on first SetColors after AttachCore; guarded by mu
 
+	writeMu  sync.Mutex    // serializes all PTY writes; lock order: ALWAYS writeMu -> mu
+	writeGen atomic.Uint64 // incremented on all PTY writes (incl. structured dialogs) and Restart; excludes writeReplies
+	userGen  atomic.Uint64 // incremented on user/prompt writes and Restart; excludes writeReplies and structured dialogs
+
 	mu       sync.Mutex
 	term     *gostty.Session
 	state    protocol.SessionState
@@ -1275,15 +1279,7 @@ func (s *Session) PostNotice(title, body string) {
 
 // Write sends input to the agent.
 func (s *Session) Write(p []byte) (int, error) {
-	if s.headless {
-		return 0, errors.New("session: headless protocol session does not accept raw terminal input")
-	}
-	s.lastInput.Store(time.Now().UnixNano())
-	proc := s.currentProc()
-	if proc == nil {
-		return 0, errors.New("session: process restarting")
-	}
-	return proc.Write(p)
+	return s.write(p, true)
 }
 
 // LastInput is when anything was last written to the agent; zero before.
@@ -1380,8 +1376,12 @@ func (*Session) PasteGap(n int) time.Duration { return pasteGap(n) }
 
 // send is Send as typed, wherever the screen is.
 func (s *Session) send(text string, keys []byte) error {
+	return s.sendWithGen(text, keys, true)
+}
+
+func (s *Session) sendWithGen(text string, keys []byte, bumpUser bool) error {
 	if text != "" {
-		if err := s.Paste(text); err != nil {
+		if _, _, err := s.paste(text, bumpUser); err != nil {
 			return err
 		}
 	}
@@ -1391,7 +1391,7 @@ func (s *Session) send(text string, keys []byte) error {
 	if text != "" {
 		time.Sleep(pasteGap(len(text)))
 	}
-	_, err := s.Write(keys)
+	_, err := s.write(keys, bumpUser)
 	return err
 }
 
@@ -1400,21 +1400,7 @@ func (s *Session) send(text string, keys []byte) error {
 // paste's own end marker, which would let the rest run as if typed, is
 // refused.
 func (s *Session) Paste(text string) error {
-	if strings.Contains(text, "\x1b[201~") {
-		return errors.New("session: the text ends a paste")
-	}
-	var buf bytes.Buffer
-	s.mu.Lock()
-	if s.state == protocol.StateExited {
-		s.mu.Unlock()
-		return errors.New("session: exited")
-	}
-	err := input.EncodePaste(&buf, s.term.Terminal(), []byte(text))
-	s.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	_, err = s.Write(buf.Bytes())
+	_, _, err := s.paste(text, true)
 	return err
 }
 
@@ -1706,6 +1692,8 @@ func (s *Session) Restart(prepare func(ctx context.Context) (argv []string, envO
 		return errors.New("session: restart already in progress")
 	}
 	s.pendingRestart = req
+	s.writeGen.Add(1)
+	s.userGen.Add(1)
 	p := s.proc
 	onDown := s.spec.OnProcessDown
 	s.mu.Unlock()
@@ -2078,6 +2066,8 @@ func (s *Session) runRestart(req *restartRequest) error {
 		return errors.New("session: closed")
 	}
 	s.proc = newProc
+	s.writeGen.Add(1)
+	s.userGen.Add(1)
 	s.appliedSeq = 0
 	if newRunID != "" {
 		s.spec.RunID = newRunID
@@ -2419,9 +2409,7 @@ func (s *Session) writeReplies() {
 	for {
 		select {
 		case b := <-s.replies:
-			if p := s.currentProc(); p != nil {
-				_, _ = p.Write(b)
-			}
+			_, _ = s.writeRawNoGen(b)
 		case <-s.done:
 			return
 		}
