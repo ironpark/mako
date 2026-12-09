@@ -1,0 +1,543 @@
+package proto
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	acpgo "github.com/ironpark/acp-go"
+	"github.com/ironpark/acp-go/acp1"
+	"github.com/ironpark/acp-go/acp2"
+	"github.com/ironpark/acp-go/router"
+)
+
+func TestVersionCacheAndNegotiate(t *testing.T) {
+	t.Parallel()
+
+	if BinaryCacheKey(nil) != "" || BinaryCacheKey([]string{""}) != "" {
+		t.Fatal("empty command should yield empty cache key")
+	}
+	k1 := BinaryCacheKey([]string{os.Args[0], "agent-a"})
+	k2 := BinaryCacheKey([]string{os.Args[0], "agent-b"})
+	if k1 == "" || k2 == "" || k1 == k2 {
+		t.Fatalf("expected distinct non-empty cache keys, got %q and %q", k1, k2)
+	}
+
+	cache := &VersionCache{}
+	cmd := []string{os.Args[0], "wrapper-test"}
+
+	// 1. Cold auto negotiation caches v1.
+	var seenModes []string
+	raV1 := &router.Agent{V1: &acp1.RemoteAgent{}}
+	raV2 := &router.Agent{V2: &acp2.RemoteAgent{}}
+	ra, ver, err := cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+		seenModes = append(seenModes, mode)
+		return raV1, nil
+	})
+	if err != nil || ra != raV1 || ver != Version1 {
+		t.Fatalf("cold negotiate = (%v, %q, %v)", ra, ver, err)
+	}
+	if !slices.Equal(seenModes, []string{VersionAuto}) {
+		t.Fatalf("seenModes = %v, want [auto]", seenModes)
+	}
+
+	// 2. Warm auto negotiation skips v2 probe by passing cached "v1".
+	seenModes = nil
+	_, ver, err = cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+		seenModes = append(seenModes, mode)
+		return raV1, nil
+	})
+	if err != nil || ver != Version1 || !slices.Equal(seenModes, []string{Version1}) {
+		t.Fatalf("warm negotiate = (ver=%q, err=%v, modes=%v)", ver, err, seenModes)
+	}
+
+	// 3. Cached version failure invalidates cache and retries full auto -> upgrades to v2.
+	seenModes = nil
+	_, ver, err = cache.Negotiate(VersionAuto, cmd, func(mode string) (*router.Agent, error) {
+		seenModes = append(seenModes, mode)
+		if mode == Version1 {
+			return nil, errors.New("v1 rejected after upgrade")
+		}
+		return raV2, nil
+	})
+	if err != nil || ver != Version2 || !slices.Equal(seenModes, []string{Version1, VersionAuto}) {
+		t.Fatalf("stale cache recovery = (ver=%q, err=%v, modes=%v)", ver, err, seenModes)
+	}
+	if cached, ok := cache.Load(BinaryCacheKey(cmd)); !ok || cached != Version2 {
+		t.Fatalf("cache after upgrade = (%q, %v), want (v2, true)", cached, ok)
+	}
+
+	// 4. Explicit Version1 bypasses cache.
+	seenModes = nil
+	_, ver, err = cache.Negotiate(Version1, cmd, func(mode string) (*router.Agent, error) {
+		seenModes = append(seenModes, mode)
+		return raV1, nil
+	})
+	if err != nil || ver != Version1 || !slices.Equal(seenModes, []string{Version1}) {
+		t.Fatalf("explicit v1 = (ver=%q, err=%v, modes=%v)", ver, err, seenModes)
+	}
+
+	// 5. Auth error detection.
+	authErr := fmt.Errorf("wrapped: %w", acpgo.AuthRequired("sign in"))
+	if msg, ok := IsAuthRequiredError(authErr); !ok || !strings.Contains(msg, "sign in") {
+		t.Fatalf("IsAuthRequiredError = (%q, %v), want sign in / true", msg, ok)
+	}
+	if _, ok := IsAuthRequiredError(errors.New("plain")); ok {
+		t.Fatal("IsAuthRequiredError(plain) should be false")
+	}
+
+	// 6. Init requests.
+	init1 := BuildV1InitRequest("mako", "1.0", true, true)
+	if init1.ClientInfo.Name != "mako" || init1.ClientCapabilities.FS == nil || init1.ClientCapabilities.Terminal == nil {
+		t.Fatalf("BuildV1InitRequest(true,true) = %#v", init1)
+	}
+	init1Off := BuildV1InitRequest("", "", false, false)
+	if init1Off.ClientInfo.Name != "mako" || init1Off.ClientInfo.Version != "dev" || init1Off.ClientCapabilities.FS != nil || init1Off.ClientCapabilities.Terminal != nil {
+		t.Fatalf("BuildV1InitRequest(false,false) = %#v", init1Off)
+	}
+	init2 := BuildV2InitRequest("mako", "2.0")
+	if init2.Info.Name != "mako" || init2.Info.Version != "2.0" || init2.Capabilities.Session.PromptSuggestions == nil {
+		t.Fatalf("BuildV2InitRequest = %#v", init2)
+	}
+}
+
+func pipeTransports(t *testing.T) (client, srv acpgo.Transport) {
+	t.Helper()
+	toClient, fromAgent := io.Pipe()
+	toAgent, fromClient := io.Pipe()
+	t.Cleanup(func() {
+		_ = toClient.Close()
+		_ = toAgent.Close()
+	})
+	return acpgo.NewStdioTransport(toClient, fromClient), acpgo.NewStdioTransport(toAgent, fromAgent)
+}
+
+type stubV1Agent struct {
+	conn       *acp1.AgentSideConnection
+	mu         sync.Mutex
+	nextID     int
+	resumeErr  error
+	usedLoad   bool
+	usedResume bool
+	deleted    []string
+	closed     []string
+	modeSet    string
+	authMethod string
+}
+
+func (a *stubV1Agent) Initialize(context.Context, *acp1.InitializeRequest) (*acp1.InitializeResponse, error) {
+	return &acp1.InitializeResponse{
+		ProtocolVersion: acp1.ProtocolVersion,
+		AuthMethods:     []acp1.AuthMethod{acp1.NewAuthMethod(acp1.AuthMethodAgent{ID: "token", Name: "Token"})},
+		AgentCapabilities: &acp1.AgentCapabilities{
+			LoadSession: ptr(true),
+			SessionCapabilities: &acp1.SessionCapabilities{
+				Resume:  &acp1.SessionResumeCapabilities{},
+				Fork:    &acp1.SessionForkCapabilities{},
+				Close:   &acp1.SessionCloseCapabilities{},
+				Delete:  &acp1.SessionDeleteCapabilities{},
+				Options: &acp1.SessionOptionsCapabilities{},
+			},
+		},
+	}, nil
+}
+
+func (a *stubV1Agent) Authenticate(_ context.Context, p *acp1.AuthenticateRequest) (*acp1.AuthenticateResponse, error) {
+	a.mu.Lock()
+	a.authMethod = string(p.MethodID)
+	a.mu.Unlock()
+	return &acp1.AuthenticateResponse{}, nil
+}
+
+func (a *stubV1Agent) NewSession(context.Context, *acp1.NewSessionRequest) (*acp1.NewSessionResponse, error) {
+	a.mu.Lock()
+	a.nextID++
+	id := acp1.SessionID(fmt.Sprintf("v1-%d", a.nextID))
+	a.mu.Unlock()
+	return &acp1.NewSessionResponse{
+		SessionID: id,
+		Modes: &acp1.SessionModeState{
+			CurrentModeID:  "default",
+			AvailableModes: []acp1.SessionMode{{ID: "default"}, {ID: "plan"}},
+		},
+	}, nil
+}
+
+func (a *stubV1Agent) ResumeSession(_ context.Context, p *acp1.ResumeSessionRequest) (*acp1.ResumeSessionResponse, error) {
+	a.mu.Lock()
+	a.usedResume = true
+	err := a.resumeErr
+	a.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return &acp1.ResumeSessionResponse{
+		Modes: &acp1.SessionModeState{CurrentModeID: "plan", AvailableModes: []acp1.SessionMode{{ID: "plan"}}},
+	}, nil
+}
+
+func (a *stubV1Agent) LoadSession(_ context.Context, p *acp1.LoadSessionRequest) (*acp1.LoadSessionResponse, error) {
+	a.mu.Lock()
+	a.usedLoad = true
+	err := a.resumeErr
+	a.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return &acp1.LoadSessionResponse{
+		Modes: &acp1.SessionModeState{CurrentModeID: "plan", AvailableModes: []acp1.SessionMode{{ID: "plan"}}},
+	}, nil
+}
+
+func (a *stubV1Agent) Prompt(ctx context.Context, p *acp1.PromptRequest) (*acp1.PromptResponse, error) {
+	_ = a.conn.SessionUpdate(ctx, &acp1.SessionNotification{
+		SessionID: p.SessionID,
+		Update:    acp1.NewSessionUpdate(acp1.SessionUpdateAgentMessageChunk{Content: acp1.TextBlock("v1 reply")}),
+	})
+	return &acp1.PromptResponse{StopReason: acp1.StopReasonEndTurn}, nil
+}
+
+func (a *stubV1Agent) CancelSession(context.Context, *acp1.CancelNotification) error { return nil }
+
+func (a *stubV1Agent) SetSessionConfigOption(_ context.Context, p *acp1.SetSessionConfigOptionRequest) (*acp1.SetSessionConfigOptionResponse, error) {
+	opts, err := acp1.NewSessionConfigSelectOptions([]acp1.SessionConfigSelectOption{{Value: "m2", Name: "Model 2"}})
+	if err != nil {
+		return nil, err
+	}
+	cat := acp1.SessionConfigOptionCategoryModel
+	return &acp1.SetSessionConfigOptionResponse{
+		ConfigOptions: []acp1.SessionConfigOption{
+			acp1.NewSessionConfigOption(acp1.SessionConfigOptionSelect{
+				ID:           "model",
+				Category:     &cat,
+				CurrentValue: "m2",
+				Options:      opts,
+			}),
+		},
+	}, nil
+}
+
+func (a *stubV1Agent) SetSessionMode(_ context.Context, p *acp1.SetSessionModeRequest) (*acp1.SetSessionModeResponse, error) {
+	a.mu.Lock()
+	a.modeSet = string(p.ModeID)
+	a.mu.Unlock()
+	return &acp1.SetSessionModeResponse{}, nil
+}
+
+func (a *stubV1Agent) ForkSession(context.Context, *acp1.ForkSessionRequest) (*acp1.ForkSessionResponse, error) {
+	return &acp1.ForkSessionResponse{SessionID: "v1-forked"}, nil
+}
+
+func (a *stubV1Agent) CloseSession(_ context.Context, p *acp1.CloseSessionRequest) (*acp1.CloseSessionResponse, error) {
+	a.mu.Lock()
+	a.closed = append(a.closed, string(p.SessionID))
+	a.mu.Unlock()
+	return &acp1.CloseSessionResponse{}, nil
+}
+
+func (a *stubV1Agent) DeleteSession(_ context.Context, p *acp1.DeleteSessionRequest) (*acp1.DeleteSessionResponse, error) {
+	a.mu.Lock()
+	a.deleted = append(a.deleted, string(p.SessionID))
+	a.mu.Unlock()
+	return &acp1.DeleteSessionResponse{}, nil
+}
+
+func (a *stubV1Agent) GetSessionOptions(context.Context, *acp1.SessionOptionsRequest) (*acp1.SessionOptionsResponse, error) {
+	return &acp1.SessionOptionsResponse{
+		Modes: &acp1.SessionModeState{CurrentModeID: "default", AvailableModes: []acp1.SessionMode{{ID: "default"}}},
+	}, nil
+}
+
+type stubV2Agent struct {
+	conn       *acp2.AgentSideConnection
+	mu         sync.Mutex
+	nextID     int
+	resumeErr  error
+	deleted    []string
+	closed     []string
+	authMethod string
+}
+
+func (a *stubV2Agent) Initialize(context.Context, *acp2.InitializeRequest) (*acp2.InitializeResponse, error) {
+	return &acp2.InitializeResponse{
+		ProtocolVersion: acp2.ProtocolVersion,
+		Info:            acp2.Implementation{Name: "stub-v2", Version: "1.0"},
+		AuthMethods:     []acp2.AuthMethod{acp2.NewAuthMethod(acp2.AuthMethodAgent{MethodID: "token", Name: "Token"})},
+		Capabilities: &acp2.AgentCapabilities{
+			Session: &acp2.SessionCapabilities{
+				Fork:    &acp2.SessionForkCapabilities{},
+				Delete:  &acp2.SessionDeleteCapabilities{},
+				Options: &acp2.SessionOptionsCapabilities{},
+			},
+		},
+	}, nil
+}
+
+func (a *stubV2Agent) Login(_ context.Context, p *acp2.LoginAuthRequest) (*acp2.LoginAuthResponse, error) {
+	a.mu.Lock()
+	a.authMethod = string(p.MethodID)
+	a.mu.Unlock()
+	return &acp2.LoginAuthResponse{}, nil
+}
+
+func (a *stubV2Agent) Logout(context.Context, *acp2.LogoutAuthRequest) (*acp2.LogoutAuthResponse, error) {
+	return &acp2.LogoutAuthResponse{}, nil
+}
+
+func (a *stubV2Agent) NewSession(context.Context, *acp2.NewSessionRequest) (*acp2.NewSessionResponse, error) {
+	a.mu.Lock()
+	a.nextID++
+	id := acp2.SessionID(fmt.Sprintf("v2-%d", a.nextID))
+	a.mu.Unlock()
+	return &acp2.NewSessionResponse{
+		SessionID: id,
+		AvailableCommands: []acp2.AvailableCommand{
+			acp2.NewAvailableCommand(acp2.AvailableCommandCommand{Name: "/check", Description: "Check"}),
+		},
+	}, nil
+}
+
+func (a *stubV2Agent) ListSessions(context.Context, *acp2.ListSessionsRequest) (*acp2.ListSessionsResponse, error) {
+	return &acp2.ListSessionsResponse{}, nil
+}
+
+func (a *stubV2Agent) ResumeSession(context.Context, *acp2.ResumeSessionRequest) (*acp2.ResumeSessionResponse, error) {
+	a.mu.Lock()
+	err := a.resumeErr
+	a.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return &acp2.ResumeSessionResponse{}, nil
+}
+
+func (a *stubV2Agent) Prompt(_ context.Context, p *acp2.PromptRequest) (*acp2.PromptResponse, error) {
+	go func() {
+		bg := context.Background()
+		_ = a.conn.SessionUpdate(bg, &acp2.UpdateSessionNotification{
+			SessionID: p.SessionID,
+			Update:    acp2.NewSessionUpdate(acp2.SessionUpdateAgentMessageChunk{MessageID: "m1", Content: acp2.TextBlock("v2 reply")}),
+		})
+		_ = a.conn.SessionUpdate(bg, &acp2.UpdateSessionNotification{
+			SessionID: p.SessionID,
+			Update: acp2.NewSessionUpdate(acp2.SessionUpdateStateUpdate{
+				Value: acp2.NewStateUpdate(acp2.StateUpdateIdle{Value: acp2.NewIdleStateUpdate(acp2.IdleStateUpdateEndTurn{})}),
+			}),
+		})
+	}()
+	return &acp2.PromptResponse{}, nil
+}
+
+func (a *stubV2Agent) CancelSession(context.Context, *acp2.CancelSessionNotification) error {
+	return nil
+}
+
+func (a *stubV2Agent) ForkSession(context.Context, *acp2.ForkSessionRequest) (*acp2.ForkSessionResponse, error) {
+	return &acp2.ForkSessionResponse{SessionID: "v2-forked"}, nil
+}
+
+func (a *stubV2Agent) CloseSession(_ context.Context, p *acp2.CloseSessionRequest) (*acp2.CloseSessionResponse, error) {
+	a.mu.Lock()
+	a.closed = append(a.closed, string(p.SessionID))
+	a.mu.Unlock()
+	return &acp2.CloseSessionResponse{}, nil
+}
+
+func (a *stubV2Agent) DeleteSession(_ context.Context, p *acp2.DeleteSessionRequest) (*acp2.DeleteSessionResponse, error) {
+	a.mu.Lock()
+	a.deleted = append(a.deleted, string(p.SessionID))
+	a.mu.Unlock()
+	return &acp2.DeleteSessionResponse{}, nil
+}
+
+func (a *stubV2Agent) GetSessionOptions(context.Context, *acp2.SessionOptionsRequest) (*acp2.SessionOptionsResponse, error) {
+	return &acp2.SessionOptionsResponse{}, nil
+}
+
+func (a *stubV2Agent) SetSessionConfigOption(_ context.Context, p *acp2.SetSessionConfigOptionRequest) (*acp2.SetSessionConfigOptionResponse, error) {
+	opts, err := acp2.NewSessionConfigSelectOptions([]acp2.SessionConfigSelectOption{{Value: "m2", Name: "Model 2"}})
+	if err != nil {
+		return nil, err
+	}
+	cat := acp2.SessionConfigOptionCategoryModel
+	return &acp2.SetSessionConfigOptionResponse{
+		ConfigOptions: []acp2.SessionConfigOption{
+			acp2.NewSessionConfigOption(acp2.SessionConfigOptionSelect{
+				ConfigID:     "model",
+				Category:     &cat,
+				CurrentValue: "m2",
+				Options:      opts,
+			}),
+		},
+	}, nil
+}
+
+func TestSessionLifecycleV1AndV2(t *testing.T) {
+	t.Parallel()
+
+	t.Run("v1", func(t *testing.T) {
+		ctx := t.Context()
+		clientTr, srvTr := pipeTransports(t)
+		var srv *stubV1Agent
+		agentConn := acp1.NewAgentSideConnection(func(c *acp1.AgentSideConnection) acp1.Agent {
+			srv = &stubV1Agent{conn: c}
+			return srv
+		}, srvTr)
+		go func() { _ = agentConn.Start(ctx) }()
+
+		h := &recordingHandler{}
+		conn := NewConnector(Version1, func(*acp1.ClientSideConnection) acp1.Client { return NewV1Client(h) }, BuildV1InitRequest("mako", "test", false, false), nil, nil)
+		ra, err := conn.Connect(ctx, func(context.Context) (acpgo.Transport, error) { return clientTr, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ra.Close() })
+
+		if VersionOf(ra) != Version1 {
+			t.Fatalf("VersionOf = %q, want v1", VersionOf(ra))
+		}
+		if err := Authenticate(ctx, ra, "token"); err != nil || srv.authMethod != "token" {
+			t.Fatalf("Authenticate: err=%v method=%q", err, srv.authMethod)
+		}
+
+		// Probe options.
+		supported, optRes, err := ProbeSessionOptions(ctx, ra, t.TempDir())
+		if err != nil || !supported || !optRes.HasLegacyModes || optRes.CurrentMode != "default" {
+			t.Fatalf("ProbeSessionOptions = (%v, %#v, %v)", supported, optRes, err)
+		}
+
+		// PreferLoad picks LoadSession over ResumeSession.
+		resLoad, err := OpenOrResume(ctx, ra, OpenRequest{
+			AgentName:       "mockv1",
+			Cwd:             t.TempDir(),
+			ResumeSessionID: "saved-1",
+			PreferLoad:      true,
+		})
+		if err != nil || !srv.usedLoad || srv.usedResume || resLoad.SessionID != "saved-1" {
+			t.Fatalf("PreferLoad OpenOrResume = (%#v, %v) usedLoad=%v usedResume=%v", resLoad, err, srv.usedLoad, srv.usedResume)
+		}
+
+		// RequireResume failure preserves exact error format.
+		srv.mu.Lock()
+		srv.resumeErr = errors.New("gone")
+		srv.mu.Unlock()
+		if _, err := OpenOrResume(ctx, ra, OpenRequest{
+			AgentName:       "mockv1",
+			Cwd:             t.TempDir(),
+			ResumeSessionID: "saved-2",
+			RequireResume:   true,
+		}); err == nil || !strings.Contains(err.Error(), `acp v1 resume session "saved-2"`) {
+			t.Fatalf("RequireResume err = %v", err)
+		}
+
+		// Fallback to fresh session when RequireResume is false.
+		resNew, err := OpenOrResume(ctx, ra, OpenRequest{
+			AgentName:       "mockv1",
+			Cwd:             t.TempDir(),
+			ResumeSessionID: "saved-2",
+		})
+		if err != nil || !resNew.ResumedFallback || resNew.ResumeErr == nil || resNew.SessionID != "v1-1" {
+			t.Fatalf("Fallback OpenOrResume = (%#v, %v)", resNew, err)
+		}
+
+		if err := SetLegacyMode(ctx, ra, resNew.SessionID, "plan"); err != nil || srv.modeSet != "plan" {
+			t.Fatalf("SetLegacyMode: err=%v mode=%q", err, srv.modeSet)
+		}
+		if updated, err := SetConfigOption(ctx, ra, resNew.SessionID, "model", "m2"); err != nil || len(updated) != 1 || updated[0].Current != "m2" {
+			t.Fatalf("SetConfigOption v1 = (%#v, %v)", updated, err)
+		}
+		reply, err := RunOneShotPrompt(ctx, ra, ra.V1.Session(acp1.SessionID(resNew.SessionID)), resNew.SessionID, "hi")
+		if err != nil || reply != "v1 reply" {
+			t.Fatalf("RunOneShotPrompt = (%q, %v)", reply, err)
+		}
+		forked, err := ForkSession(ctx, ra, resNew.SessionID, t.TempDir(), true, time.Second)
+		if err != nil || forked != "v1-forked" {
+			t.Fatalf("ForkSession = (%q, %v)", forked, err)
+		}
+		if err := DeleteSession(ctx, ra, resNew.SessionID); err != nil {
+			t.Fatal(err)
+		}
+		if err := CloseSession(ctx, ra, nil, resNew.SessionID); err != nil {
+			t.Fatal(err)
+		}
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		if !slices.Contains(srv.closed, "v1-forked") || !slices.Contains(srv.deleted, resNew.SessionID) {
+			t.Fatalf("closed=%v deleted=%v", srv.closed, srv.deleted)
+		}
+	})
+
+	t.Run("v2", func(t *testing.T) {
+		ctx := t.Context()
+		clientTr, srvTr := pipeTransports(t)
+		var srv *stubV2Agent
+		agentConn := acp2.NewAgentSideConnection(func(c *acp2.AgentSideConnection) acp2.Agent {
+			srv = &stubV2Agent{conn: c}
+			return srv
+		}, srvTr)
+		go func() { _ = agentConn.Start(ctx) }()
+
+		h := &recordingHandler{}
+		conn := NewConnector(Version2, nil, nil, func(*acp2.ClientSideConnection) acp2.Client { return NewV2Client(h) }, BuildV2InitRequest("mako", "test"))
+		ra, err := conn.Connect(ctx, func(context.Context) (acpgo.Transport, error) { return clientTr, nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = ra.Close() })
+
+		if VersionOf(ra) != Version2 {
+			t.Fatalf("VersionOf = %q, want v2", VersionOf(ra))
+		}
+		if err := Authenticate(ctx, ra, "token"); err != nil || srv.authMethod != "token" {
+			t.Fatalf("Authenticate: err=%v method=%q", err, srv.authMethod)
+		}
+
+		supported, _, err := ProbeSessionOptions(ctx, ra, t.TempDir())
+		if err != nil || !supported {
+			t.Fatalf("ProbeSessionOptions = (%v, %v)", supported, err)
+		}
+
+		// Resume fallback to fresh session.
+		srv.mu.Lock()
+		srv.resumeErr = errors.New("expired")
+		srv.mu.Unlock()
+		resNew, err := OpenOrResume(ctx, ra, OpenRequest{
+			AgentName:       "mockv2",
+			Cwd:             t.TempDir(),
+			ResumeSessionID: "saved-v2",
+		})
+		if err != nil || !resNew.ResumedFallback || !resNew.HasCommands || len(resNew.Commands) != 1 || resNew.Commands[0].Name != "check" {
+			t.Fatalf("OpenOrResume v2 = (%#v, %v)", resNew, err)
+		}
+
+		if updated, err := SetConfigOption(ctx, ra, resNew.SessionID, "model", "m2"); err != nil || len(updated) != 1 || updated[0].Current != "m2" {
+			t.Fatalf("SetConfigOption v2 = (%#v, %v)", updated, err)
+		}
+		reply, err := RunOneShotPrompt(ctx, ra, nil, resNew.SessionID, "hi")
+		if err != nil || reply != "v2 reply" {
+			t.Fatalf("RunOneShotPrompt v2 = (%q, %v)", reply, err)
+		}
+		forked, err := ForkSession(ctx, ra, resNew.SessionID, t.TempDir(), true, time.Second)
+		if err != nil || forked != "v2-forked" {
+			t.Fatalf("ForkSession v2 = (%q, %v)", forked, err)
+		}
+		if err := DeleteSession(ctx, ra, resNew.SessionID); err != nil {
+			t.Fatal(err)
+		}
+		if err := CancelSession(ctx, ra, nil, resNew.SessionID); err != nil {
+			t.Fatal(err)
+		}
+		srv.mu.Lock()
+		defer srv.mu.Unlock()
+		if !slices.Contains(srv.closed, "v2-forked") || !slices.Contains(srv.deleted, resNew.SessionID) {
+			t.Fatalf("closed=%v deleted=%v", srv.closed, srv.deleted)
+		}
+	})
+}

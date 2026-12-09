@@ -10,12 +10,12 @@ import (
 	"strings"
 	"sync/atomic"
 
-	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
+	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -376,15 +376,13 @@ drained:
 	cancelCtx, cancel := context.WithTimeout(ctx, acpCancelTimeout)
 	defer cancel()
 	if b.agent != nil && b.agent.V2 != nil {
-		_ = b.agent.V2.CancelSession(cancelCtx, &acp2.CancelSessionNotification{
-			SessionID: acp2.SessionID(b.acpSessionID.Load()),
-		})
+		_ = acpproto.CancelSession(cancelCtx, b.agent, nil, b.acpSessionID.Load())
 	} else if tc != nil {
 		// Cancelling turnCtx triggers acp1.ClientSession's AfterFunc which sends
 		// session/cancel once (avoiding duplicate session/cancel notifications).
 		tc()
 	} else if b.v1Sess != nil {
-		_ = b.v1Sess.Cancel(cancelCtx)
+		_ = acpproto.CancelSession(cancelCtx, b.agent, b.v1Sess, b.acpSessionID.Load())
 	}
 	// Release the restored v1 turn gate only AFTER draining v1Queue and sending
 	// session/cancel so runV1TurnQueue cannot race ahead with a stale prompt.
@@ -416,12 +414,11 @@ func (b *acpBridge) handlePromptError(err error) {
 	if s == nil {
 		return
 	}
-	var reqErr *acpgo.RequestError
-	if errors.As(err, &reqErr) && int(reqErr.Code) == int(acp1.ErrorCodeAuthenticationRequired) {
+	if msg, ok := acpproto.IsAuthRequiredError(err); ok {
 		s.ReportAuthError(&protocol.AuthError{
 			Kind:     "auth",
 			Summary:  fmt.Sprintf("%s requires authentication", b.agentName),
-			Guidance: cmp.Or(reqErr.Message, "Authenticate the ACP agent and retry."),
+			Guidance: cmp.Or(msg, "Authenticate the ACP agent and retry."),
 		}, seq)
 	} else {
 		s.PostNotice(fmt.Sprintf("%s error", b.agentName), err.Error())
@@ -491,10 +488,7 @@ func (b *acpBridge) setMode(ctx context.Context, mode string) error {
 		return nil
 	}
 	if b.agent.V1 != nil && hasLegacy {
-		if _, err := b.agent.V1.SetSessionMode(ctx, &acp1.SetSessionModeRequest{
-			SessionID: acp1.SessionID(b.acpSessionID.Load()),
-			ModeID:    acp1.SessionModeID(mode),
-		}); err != nil {
+		if err := acpproto.SetLegacyMode(ctx, b.agent, b.acpSessionID.Load(), mode); err != nil {
 			return err
 		}
 		b.cfgMu.Lock()
@@ -523,94 +517,58 @@ func (b *acpBridge) setConfigChoice(ctx context.Context, which, value string) er
 }
 
 func (b *acpBridge) sendSetConfigOption(ctx context.Context, configID, value string) error {
-	if b.agent.V2 != nil {
-		req := acp2.NewSetSessionConfigOptionRequest(acp2.SetSessionConfigOptionRequestID{
-			SessionID: acp2.SessionID(b.acpSessionID.Load()),
-			ConfigID:  acp2.SessionConfigID(configID),
-			Value:     acp2.SessionConfigValueID(value),
-		})
-		resp, err := b.agent.V2.SetSessionConfigOption(ctx, &req)
-		if err != nil {
-			return err
-		}
-		if resp != nil {
-			b.applyV2ConfigOptions(resp.ConfigOptions)
-		}
-		return nil
-	}
-	req := acp1.NewSetSessionConfigOptionRequest(acp1.SetSessionConfigOptionRequestUntagged{
-		SessionID: acp1.SessionID(b.acpSessionID.Load()),
-		ConfigID:  acp1.SessionConfigID(configID),
-		Value:     acp1.SessionConfigValueID(value),
-	})
-	resp, err := b.agent.V1.SetSessionConfigOption(ctx, &req)
+	opts, err := acpproto.SetConfigOption(ctx, b.agent, b.acpSessionID.Load(), configID, value)
 	if err != nil {
 		return err
 	}
-	if resp != nil {
-		b.applyV1ConfigOptions(resp.ConfigOptions)
-	}
+	b.applyConfigOptions(opts)
 	return nil
 }
 
-func (b *acpBridge) applyV1Modes(modes *acp1.SessionModeState) {
-	if modes == nil {
-		return
-	}
-	ids := make([]string, 0, len(modes.AvailableModes))
-	for _, m := range modes.AvailableModes {
-		if id := string(m.ID); id != "" {
-			ids = append(ids, id)
+func toProtoChoice(c acpConfigChoice) acpproto.ConfigChoice {
+	var items []acpproto.SelectItem
+	if len(c.items) > 0 {
+		items = make([]acpproto.SelectItem, len(c.items))
+		for i, it := range c.items {
+			items[i] = acpproto.SelectItem{Value: it.value, Name: it.name}
 		}
 	}
+	return acpproto.ConfigChoice{
+		ConfigID: c.configID,
+		Current:  c.current,
+		Items:    items,
+		Values:   c.values,
+	}
+}
+
+func fromProtoChoice(c acpproto.ConfigChoice) acpConfigChoice {
+	var items []acpSelectItem
+	if len(c.Items) > 0 {
+		items = make([]acpSelectItem, len(c.Items))
+		for i, it := range c.Items {
+			items[i] = acpSelectItem{value: it.Value, name: it.Name}
+		}
+	}
+	return acpConfigChoice{
+		configID: c.ConfigID,
+		current:  c.Current,
+		items:    items,
+		values:   c.Values,
+	}
+}
+
+func (b *acpBridge) applyLegacyModes(ids []string, current string) {
 	b.cfgMu.Lock()
 	b.legacyModes = ids
-	b.currentMode = string(modes.CurrentModeID)
+	b.currentMode = current
 	b.cfgMu.Unlock()
 	b.syncSessionControls()
 }
 
-func extractSelectItems(raw []byte) ([]acpSelectItem, []string) {
-	if len(raw) == 0 {
-		return nil, nil
+func (b *acpBridge) applyV1Modes(modes *acp1.SessionModeState) {
+	if ids, cur, ok := acpproto.NormalizeV1Modes(modes); ok {
+		b.applyLegacyModes(ids, cur)
 	}
-	var flat []struct {
-		Value string `json:"value"`
-		Name  string `json:"name"`
-	}
-	if json.Unmarshal(raw, &flat) == nil {
-		var items []acpSelectItem
-		var vals []string
-		for _, item := range flat {
-			if item.Value != "" {
-				items = append(items, acpSelectItem{value: item.Value, name: item.Name})
-				vals = append(vals, item.Value)
-			}
-		}
-		if len(vals) > 0 {
-			return items, vals
-		}
-	}
-	var grouped []struct {
-		Options []struct {
-			Value string `json:"value"`
-			Name  string `json:"name"`
-		} `json:"options"`
-	}
-	if json.Unmarshal(raw, &grouped) == nil {
-		var items []acpSelectItem
-		var vals []string
-		for _, g := range grouped {
-			for _, item := range g.Options {
-				if item.Value != "" {
-					items = append(items, acpSelectItem{value: item.Value, name: item.Name})
-					vals = append(vals, item.Value)
-				}
-			}
-		}
-		return items, vals
-	}
-	return nil, nil
 }
 
 func (b *acpBridge) discoveredModels() []agent.ModelInfo {
@@ -620,90 +578,31 @@ func (b *acpBridge) discoveredModels() []agent.ModelInfo {
 	return models
 }
 
-func (b *acpBridge) applyV1ConfigOptions(opts []acp1.SessionConfigOption) {
+func (b *acpBridge) applyConfigOptions(opts []acpproto.ConfigOption) {
 	if len(opts) == 0 {
 		return
 	}
 	b.cfgMu.Lock()
-	for _, opt := range opts {
-		sel, ok := opt.Variant().(acp1.SessionConfigOptionSelect)
-		if !ok {
-			continue
-		}
-		items, vals := extractSelectItems(sel.Options.RawJSON())
-		choice := acpConfigChoice{
-			configID: string(sel.ID),
-			current:  string(sel.CurrentValue),
-			items:    items,
-			values:   vals,
-		}
-		switch sel.GetCategory() {
-		case acp1.SessionConfigOptionCategoryMode:
-			b.modeOpt = choice
-			b.currentMode = choice.current
-		case acp1.SessionConfigOptionCategoryModel:
-			b.modelOpt = choice
-		case acp1.SessionConfigOptionCategoryThoughtLevel:
-			b.effortOpt = choice
-		default:
-			lowerID := strings.ToLower(string(sel.ID))
-			switch {
-			case lowerID == "mode" && b.modeOpt.configID == "":
-				b.modeOpt = choice
-				b.currentMode = choice.current
-			case lowerID == "model" && b.modelOpt.configID == "":
-				b.modelOpt = choice
-			case (lowerID == "effort" || lowerID == "thought_level" || lowerID == "reasoning_effort") && b.effortOpt.configID == "":
-				b.effortOpt = choice
-			}
-		}
-	}
+	modeOpt := toProtoChoice(b.modeOpt)
+	modelOpt := toProtoChoice(b.modelOpt)
+	effortOpt := toProtoChoice(b.effortOpt)
+	curMode := b.currentMode
+	acpproto.ApplyConfigOptions(opts, &modeOpt, &modelOpt, &effortOpt, &curMode)
+	b.modeOpt = fromProtoChoice(modeOpt)
+	b.modelOpt = fromProtoChoice(modelOpt)
+	b.effortOpt = fromProtoChoice(effortOpt)
+	b.currentMode = curMode
 	b.cfgMu.Unlock()
 	b.recordConfiguredModelCatalog()
 	b.syncSessionControls()
 }
 
+func (b *acpBridge) applyV1ConfigOptions(opts []acp1.SessionConfigOption) {
+	b.applyConfigOptions(acpproto.NormalizeV1ConfigOptions(opts))
+}
+
 func (b *acpBridge) applyV2ConfigOptions(opts []acp2.SessionConfigOption) {
-	if len(opts) == 0 {
-		return
-	}
-	b.cfgMu.Lock()
-	for _, opt := range opts {
-		sel, ok := opt.Variant().(acp2.SessionConfigOptionSelect)
-		if !ok {
-			continue
-		}
-		items, vals := extractSelectItems(sel.Options.RawJSON())
-		choice := acpConfigChoice{
-			configID: string(sel.ConfigID),
-			current:  string(sel.CurrentValue),
-			items:    items,
-			values:   vals,
-		}
-		switch sel.GetCategory() {
-		case acp2.SessionConfigOptionCategoryMode:
-			b.modeOpt = choice
-			b.currentMode = choice.current
-		case acp2.SessionConfigOptionCategoryModel:
-			b.modelOpt = choice
-		case acp2.SessionConfigOptionCategoryThoughtLevel:
-			b.effortOpt = choice
-		default:
-			lowerID := strings.ToLower(string(sel.ConfigID))
-			switch {
-			case lowerID == "mode" && b.modeOpt.configID == "":
-				b.modeOpt = choice
-				b.currentMode = choice.current
-			case lowerID == "model" && b.modelOpt.configID == "":
-				b.modelOpt = choice
-			case (lowerID == "effort" || lowerID == "thought_level" || lowerID == "reasoning_effort") && b.effortOpt.configID == "":
-				b.effortOpt = choice
-			}
-		}
-	}
-	b.cfgMu.Unlock()
-	b.recordConfiguredModelCatalog()
-	b.syncSessionControls()
+	b.applyConfigOptions(acpproto.NormalizeV2ConfigOptions(opts))
 }
 
 func (b *acpBridge) recordConfiguredModelCatalog() {
@@ -776,51 +675,20 @@ func (b *acpBridge) syncSessionControls() {
 	}
 }
 
-func (b *acpBridge) applyV1Commands(cmds []acp1.AvailableCommand) {
-	out := make([]*protocol.Command, 0, len(cmds))
-	for _, c := range cmds {
-		if c.Name == "" {
-			continue
-		}
-		args := ""
-		if in := c.GetInput(); in != nil {
-			args = in.Hint
-		}
-		out = append(out, &protocol.Command{
-			Name:        strings.TrimPrefix(c.Name, "/"),
-			Description: c.Description,
-			Args:        args,
-			Source:      "acp",
-		})
-	}
+func (b *acpBridge) applyCommands(cmds []acpproto.Command) {
+	out := acpproto.ToProtocolCommands(cmds)
 	b.stateMu.Lock()
 	b.commands = out
 	b.stateMu.Unlock()
 	b.requestCheckpoint()
 }
 
+func (b *acpBridge) applyV1Commands(cmds []acp1.AvailableCommand) {
+	b.applyCommands(acpproto.NormalizeV1Commands(cmds))
+}
+
 func (b *acpBridge) applyV2Commands(cmds []acp2.AvailableCommand) {
-	out := make([]*protocol.Command, 0, len(cmds))
-	for _, c := range cmds {
-		cmd, ok := c.Variant().(acp2.AvailableCommandCommand)
-		if !ok || cmd.Name == "" {
-			continue
-		}
-		args := ""
-		if in, ok := cmd.Input.Variant().(acp2.AvailableCommandInputText); ok {
-			args = in.Hint
-		}
-		out = append(out, &protocol.Command{
-			Name:        strings.TrimPrefix(cmd.Name, "/"),
-			Description: cmd.Description,
-			Args:        args,
-			Source:      "acp",
-		})
-	}
-	b.stateMu.Lock()
-	b.commands = out
-	b.stateMu.Unlock()
-	b.requestCheckpoint()
+	b.applyCommands(acpproto.NormalizeV2Commands(cmds))
 }
 
 func (b *acpBridge) availableCommands() *protocol.Commands {

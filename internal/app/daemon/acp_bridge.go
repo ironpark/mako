@@ -4,11 +4,9 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
 	"io"
-	"maps"
 	"net"
 	"net/http"
 	"net/netip"
@@ -33,6 +31,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
+	acpproto "github.com/ironpark/mako/internal/agent/acp/proto"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
@@ -56,29 +55,10 @@ const (
 // per resolved executable path, modification time, and command arguments so
 // v1-only agents skip the v2 probe double-start without colliding across shared
 // wrapper binaries such as npx, node, uvx, or python3.
-var acpVersionCache sync.Map // key: resolvedBin + "\x00" + mtime + "\x00" + args -> "v1"|"v2"
+var acpVersionCache = acpproto.DefaultVersionCache
 
 func acpBinaryCacheKey(command []string) string {
-	if len(command) == 0 || command[0] == "" {
-		return ""
-	}
-	resolved, err := exec.LookPath(command[0])
-	if err != nil {
-		return ""
-	}
-	fi, err := os.Stat(resolved)
-	if err != nil {
-		return ""
-	}
-	var b strings.Builder
-	b.WriteString(resolved)
-	b.WriteByte(0)
-	b.WriteString(fi.ModTime().UTC().Format(time.RFC3339Nano))
-	for _, arg := range command[1:] {
-		b.WriteByte(0)
-		b.WriteString(arg)
-	}
-	return b.String()
+	return acpproto.BinaryCacheKey(command)
 }
 
 // truncateUTF8 trims s to at most maxBytes without splitting a multi-byte
@@ -194,6 +174,32 @@ func (b *acpBridge) ownsUpdate(id string) bool {
 // translates ACP session updates into Mako's liveHub, Session status/controls,
 // and daemon-owned JSONL transcript, and enforces Mako policies & sandbox
 // boundaries on permission requests and opt-in client callbacks.
+//
+// Lock domains and strict acquisition order:
+//
+//  1. Blocking serialization locks (outermost; held across RPC/UI I/O and never
+//     acquired while holding any inner lock):
+//     - v2PromptMu: serializes v2 session/prompt submissions (may acquire applyMu).
+//     - permMu: serializes interactive approval dialogs (may acquire permGrantsMu).
+//  2. Wire-order & checkpoint serialization lock:
+//     - applyMu: serializes stdio notification application, turn commits, v1 turn
+//     completion, and checkpoint snapshots (may acquire transcriptMu, cfgMu,
+//     stateMu, procMu, termsMu).
+//  3. Transcript serialization lock:
+//     - transcriptMu: guards replayRecords and serializes logWriter appends and
+//     fork boundary stat (leaf; never acquires applyMu or state locks).
+//  4. Short-held in-memory state locks (never held across blocking I/O; nested
+//     strictly cfgMu -> stateMu during checkpoint capture/restore; remaining
+//     cross-file state locks collapse into a single lock in PR-D4 once acp_fs.go,
+//     acp_checkpoint.go, acp_multimodal.go, reattach.go, and side_question.go
+//     migrate to internal/app/daemon/acpbridge):
+//     - procMu: process & session attachment lifecycle (exec, activePID, sess,
+//     hasExited, exitedCode; absorbed sessMu).
+//     - cfgMu (RWMutex): dynamic controls & capability flags.
+//     - stateMu: open turn streaming buffers, tools, v2 terminal buffers, commands.
+//     - turnMu: v1 turn cancellation handle & cancelGen.
+//     - permGrantsMu: short-lived single-use v1 permission grants.
+//     - termsMu: opt-in v1 client-hosted terminal registry & closed flag.
 type acpBridge struct {
 	d              *Daemon
 	run            *sessionstore.Run
@@ -217,12 +223,15 @@ type acpBridge struct {
 	logWriter atomic.Pointer[acp.Writer]
 	stderr    *acpStderrTail
 
-	// Lifecycle & process group tracking.
+	// Lifecycle, process group, and session attachment tracking (guarded by procMu).
 	ctx          context.Context
 	cancel       context.CancelFunc
 	procMu       sync.Mutex
-	exec         *sessionstore.Exec // current process/transport generation (guarded by procMu)
+	exec         *sessionstore.Exec // current process/transport generation
 	activePID    int
+	sess         *session.Session
+	hasExited    bool
+	exitedCode   int64
 	procExited   chan struct{}
 	watchStarted atomic.Bool
 	closeOnce    sync.Once
@@ -247,12 +256,6 @@ type acpBridge struct {
 	transcriptMu sync.Mutex
 
 	replayRecords []acp.Record
-
-	// Session attachment & early-exit coordination.
-	sessMu     sync.Mutex
-	sess       *session.Session
-	hasExited  bool
-	exitedCode int64
 
 	// Streaming & transcript state.
 	stateMu      sync.Mutex
@@ -649,22 +652,10 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 
 	v1Init := b.buildV1InitRequest(allowFS, allowTerm)
 	v2Init := b.buildV2InitRequest()
-	cacheKey := ""
-	if verPref == agentspec.ACPVersionAuto && len(b.launch.Command) > 0 {
-		cacheKey = acpBinaryCacheKey(b.launch.Command)
-	}
 
 	newV1 := func(_ *acp1.ClientSideConnection) acp1.Client { return b.v1Client(allowFS, allowTerm) }
 	spawnWith := func(mode string) (*router.Agent, error) {
-		conn := router.NewClient()
-		switch mode {
-		case agentspec.ACPVersion1:
-			conn = conn.WithV1(newV1, v1Init)
-		case agentspec.ACPVersion2:
-			conn = conn.WithV2(b.newV2Client, v2Init)
-		default:
-			conn = conn.WithV2(b.newV2Client, v2Init).WithV1(newV1, v1Init)
-		}
+		conn := acpproto.NewConnector(mode, newV1, v1Init, b.newV2Client, v2Init)
 		// An endpoint-only agent is dialed (startTransport), with or
 		// without a core: there is no process for one to own. A session of
 		// one needs a core all the same (Daemon.checkLaunch).
@@ -696,21 +687,7 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 		return conn.Spawn(ctx, newCmd, acpgo.WithShutdownTimeout(acpCloseGrace))
 	}
 
-	mode := verPref
-	usedCache := false
-	if cacheKey != "" {
-		if cached, ok := acpVersionCache.Load(cacheKey); ok {
-			mode = cached.(string)
-			usedCache = true
-		}
-	}
-
-	ra, err := spawnWith(mode)
-	if err != nil && usedCache {
-		// Cached version failed (e.g. wrapper target changed); invalidate and fall back to full negotiation.
-		acpVersionCache.Delete(cacheKey)
-		ra, err = spawnWith(agentspec.ACPVersionAuto)
-	}
+	ra, protoVer, err := acpVersionCache.Negotiate(verPref, b.launch.Command, spawnWith)
 	if err != nil {
 		b.endCurrentExec(err)
 		cmdMu.Lock()
@@ -736,13 +713,6 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 	}
 	cmdMu.Unlock()
 
-	protoVer := "v1"
-	if ra.V2 != nil {
-		protoVer = "v2"
-	}
-	if cacheKey != "" {
-		acpVersionCache.Store(cacheKey, protoVer)
-	}
 	return ra, protoVer, nil
 }
 
@@ -767,338 +737,89 @@ func (b *acpBridge) newV2Client(_ *acp2.ClientSideConnection) acp2.Client {
 }
 
 func (b *acpBridge) buildV1InitRequest(allowFS, allowTerm bool) *acp1.InitializeRequest {
-	caps := &acp1.ClientCapabilities{
-		Session: &acp1.ClientSessionCapabilities{
-			Compaction:        &acp1.CompactionCapabilities{},
-			Notices:           &acp1.NoticeCapabilities{},
-			PromptSuggestions: &acp1.PromptSuggestionsCapabilities{},
-		},
-		Subagents: &acp1.SubagentCapabilities{},
-		Plan:      &acp1.PlanCapabilities{},
-	}
-	if allowFS {
-		t := true
-		caps.FS = &acp1.FileSystemCapabilities{
-			ReadTextFile:  &t,
-			WriteTextFile: &t,
-		}
-	}
-	if allowTerm {
-		t := true
-		caps.Terminal = &t
-	}
-	return &acp1.InitializeRequest{
-		ProtocolVersion:    acp1.ProtocolVersion,
-		ClientCapabilities: caps,
-		ClientInfo: &acp1.Implementation{
-			Name:    "mako",
-			Version: cmp.Or(config.Version, "dev"),
-		},
-	}
+	return acpproto.BuildV1InitRequest("mako", config.Version, allowFS, allowTerm)
 }
 
 func (b *acpBridge) buildV2InitRequest() *acp2.InitializeRequest {
-	return &acp2.InitializeRequest{
-		ProtocolVersion: acp2.ProtocolVersion,
-		Info: acp2.Implementation{
-			Name:    "mako",
-			Version: cmp.Or(config.Version, "dev"),
-		},
-		Capabilities: &acp2.ClientCapabilities{
-			Session: &acp2.ClientSessionCapabilities{
-				PromptSuggestions: &acp2.PromptSuggestionsCapabilities{},
-			},
-		},
-	}
+	return acpproto.BuildV2InitRequest("mako", config.Version)
 }
 
 func (b *acpBridge) authenticate(ctx context.Context, methodID string) error {
-	if b.agent.V2 != nil {
-		if len(b.agent.V2Init.AuthMethods) == 0 {
-			return nil
-		}
-		_, err := b.agent.V2.Login(ctx, &acp2.LoginAuthRequest{
-			MethodID: acp2.AuthMethodID(methodID),
-		})
+	return acpproto.Authenticate(ctx, b.agent, methodID)
+}
+
+// openOrResumeSession opens or resumes the ACP session via the version-neutral
+// proto layer. Note: for v2 we deliberately do NOT call b.agent.V2.Session(id)
+// on interactive bridges because ClientSession registers an unbounded internal
+// update queue that would grow indefinitely when updates arrive on acpV2Client.
+func (b *acpBridge) openOrResumeSession(ctx context.Context, servers []agent.Server, resumeID string, requireResume bool) error {
+	var prevSessionID string
+	res, err := acpproto.OpenOrResume(ctx, b.agent, acpproto.OpenRequest{
+		AgentName:       b.agentName,
+		Cwd:             b.project,
+		ExtraDirs:       b.extraDirs,
+		MCPServers:      servers,
+		ResumeSessionID: resumeID,
+		RequireResume:   requireResume,
+		PreferLoad:      b.coreMeta.AgentSessionID != "",
+		OnCapabilities: func(caps acpproto.Capabilities) {
+			b.cfgMu.Lock()
+			b.supportsRes = caps.SupportsResume
+			b.supportsFork = caps.SupportsFork
+			b.supportsCls = caps.SupportsClose
+			b.supportsDel = caps.SupportsDelete
+			b.cfgMu.Unlock()
+		},
+		OnBeforeResume: func(id string) {
+			// The session's history is replayed before the reply.
+			prevSessionID = b.acpSessionID.Load()
+			b.acpSessionID.Store(id)
+			b.replaying.Store(true)
+		},
+		OnAfterResume: func(resumeErr error) {
+			b.replaying.Store(false)
+			if resumeErr != nil {
+				b.acpSessionID.Store(prevSessionID)
+			}
+		},
+		OnBeforeNew: func() {
+			// Whatever the new session says before session/new answers is its.
+			b.acpSessionID.Store("")
+		},
+	})
+	if err != nil {
 		return err
 	}
-	if len(b.agent.V1Init.AuthMethods) == 0 {
-		return nil
-	}
-	_, err := b.agent.V1.Authenticate(ctx, &acp1.AuthenticateRequest{
-		MethodID: acp1.AuthMethodID(methodID),
-	})
-	return err
-}
-
-func (b *acpBridge) openOrResumeSession(ctx context.Context, servers []agent.Server, resumeID string, requireResume bool) error {
-	if b.agent.V2 != nil {
-		return b.openOrResumeV2(ctx, servers, resumeID, requireResume)
-	}
-	return b.openOrResumeV1(ctx, servers, resumeID, requireResume)
-}
-
-func (b *acpBridge) openOrResumeV1(ctx context.Context, servers []agent.Server, resumeID string, requireResume bool) error {
-	caps := b.agent.V1Init.GetAgentCapabilities()
-	sessCaps := caps.GetSessionCapabilities()
-	canResume := sessCaps.GetResume() != nil
-	canLoad := caps.GetLoadSession()
-	b.cfgMu.Lock()
-	b.supportsRes = canResume || canLoad
-	b.supportsFork = sessCaps.GetFork() != nil
-	b.supportsCls = sessCaps.GetClose() != nil
-	b.supportsDel = sessCaps.GetDelete() != nil
-	b.cfgMu.Unlock()
-
-	var addDirs []string
-	if sessCaps.GetAdditionalDirectories() != nil && len(b.extraDirs) > 0 {
-		addDirs = slices.Clone(b.extraDirs)
-	}
-	mcpList := buildV1MCPServers(servers, caps.GetMCPCapabilities())
-
-	if resumeID != "" {
-		if canResume || canLoad {
-			// The session's history is replayed before the reply.
-			prev := b.acpSessionID.Load()
-			b.acpSessionID.Store(resumeID)
-			b.replaying.Store(true)
-			var (
-				modes *acp1.SessionModeState
-				opts  []acp1.SessionConfigOption
-				err   error
-			)
-			if canResume && !(canLoad && b.coreMeta.AgentSessionID != "") {
-				var resp *acp1.ResumeSessionResponse
-				resp, err = b.agent.V1.ResumeSession(ctx, &acp1.ResumeSessionRequest{
-					SessionID:             acp1.SessionID(resumeID),
-					Cwd:                   b.project,
-					AdditionalDirectories: addDirs,
-					MCPServers:            mcpList,
-				})
-				if err == nil && resp != nil {
-					modes = resp.Modes
-					opts = resp.ConfigOptions
-				}
-			} else {
-				var resp *acp1.LoadSessionResponse
-				resp, err = b.agent.V1.LoadSession(ctx, &acp1.LoadSessionRequest{
-					SessionID:             acp1.SessionID(resumeID),
-					Cwd:                   b.project,
-					AdditionalDirectories: addDirs,
-					MCPServers:            mcpList,
-				})
-				if err == nil && resp != nil {
-					modes = resp.Modes
-					opts = resp.ConfigOptions
-				}
-			}
-			b.replaying.Store(false)
-			if err == nil {
-				b.v1Sess = b.agent.V1.Session(acp1.SessionID(resumeID))
-				b.applyV1Modes(modes)
-				b.applyV1ConfigOptions(opts)
-				return nil
-			}
-			b.acpSessionID.Store(prev)
-			if requireResume {
-				return fmt.Errorf("acp v1 resume session %q: %w", resumeID, err)
-			}
-			b.d.log.Warn("acp v1 resume failed; starting fresh session", "agent", b.agentName, "acp_session", resumeID, "err", err)
-		} else if requireResume {
-			return fmt.Errorf("acp v1 agent %q does not support session/resume or session/load", b.agentName)
+	if res.ResumedFallback {
+		if res.ResumeErr != nil && b.d != nil && b.d.log != nil {
+			b.d.log.Warn("acp "+acpproto.VersionOf(b.agent)+" resume failed; starting fresh session", "agent", b.agentName, "acp_session", resumeID, "err", res.ResumeErr)
 		}
 		b.resumedFallback = true
 	}
-
-	// Whatever the new session says before session/new answers is its.
-	b.acpSessionID.Store("")
-	resp, err := b.agent.V1.NewSession(ctx, &acp1.NewSessionRequest{
-		Cwd:                   b.project,
-		AdditionalDirectories: addDirs,
-		MCPServers:            mcpList,
-	})
-	if err != nil {
-		return fmt.Errorf("acp v1 session/new: %w", err)
+	b.acpSessionID.Store(res.SessionID)
+	if b.agent.V1 != nil {
+		b.v1Sess = b.agent.V1.Session(acp1.SessionID(res.SessionID))
 	}
-	b.acpSessionID.Store(string(resp.SessionID))
-	b.v1Sess = b.agent.V1.Session(resp.SessionID)
-	b.applyV1Modes(resp.Modes)
-	b.applyV1ConfigOptions(resp.ConfigOptions)
+	if res.HasLegacyModes {
+		b.applyLegacyModes(res.LegacyModes, res.CurrentMode)
+	}
+	if len(res.ConfigOptions) > 0 {
+		b.applyConfigOptions(res.ConfigOptions)
+	}
+	if res.HasCommands {
+		b.applyCommands(res.Commands)
+	}
 	return nil
-}
-
-func (b *acpBridge) openOrResumeV2(ctx context.Context, servers []agent.Server, resumeID string, requireResume bool) error {
-	caps := b.agent.V2Init.GetCapabilities()
-	sessCaps := caps.GetSession()
-	// In ACP v2, session/resume and session/close are baseline whenever capabilities.session != nil.
-	hasSession := sessCaps != nil
-	b.cfgMu.Lock()
-	b.supportsRes = hasSession
-	b.supportsFork = sessCaps.GetFork() != nil
-	b.supportsCls = hasSession
-	b.supportsDel = sessCaps.GetDelete() != nil
-	b.cfgMu.Unlock()
-
-	var addDirs []acp2.AbsolutePath
-	if sessCaps.GetAdditionalDirectories() != nil && len(b.extraDirs) > 0 {
-		for _, dir := range b.extraDirs {
-			if filepath.IsAbs(dir) {
-				addDirs = append(addDirs, acp2.AbsolutePath(dir))
-			}
-		}
-	}
-	mcpList := buildV2MCPServers(servers, sessCaps.GetMCP())
-
-	// NOTE: Do NOT call b.agent.V2.Session(id) for interactive bridges because
-	// ClientSession registers an unbounded internal update queue that would
-	// grow indefinitely when updates are handled via acpV2Client.SessionUpdate.
-	if resumeID != "" {
-		if hasSession {
-			// The session's history is replayed before the reply.
-			prev := b.acpSessionID.Load()
-			b.acpSessionID.Store(resumeID)
-			b.replaying.Store(true)
-			resp, err := b.agent.V2.ResumeSession(ctx, &acp2.ResumeSessionRequest{
-				SessionID:             acp2.SessionID(resumeID),
-				Cwd:                   acp2.AbsolutePath(b.project),
-				AdditionalDirectories: addDirs,
-				MCPServers:            mcpList,
-			})
-			b.replaying.Store(false)
-			if err == nil {
-				if resp != nil {
-					b.applyV2ConfigOptions(resp.ConfigOptions)
-					b.applyV2Commands(resp.AvailableCommands)
-				}
-				return nil
-			}
-			b.acpSessionID.Store(prev)
-			if requireResume {
-				return fmt.Errorf("acp v2 resume session %q: %w", resumeID, err)
-			}
-			b.d.log.Warn("acp v2 resume failed; starting fresh session", "agent", b.agentName, "acp_session", resumeID, "err", err)
-		} else if requireResume {
-			return fmt.Errorf("acp v2 agent %q does not support session/resume", b.agentName)
-		}
-		b.resumedFallback = true
-	}
-
-	// Whatever the new session says before session/new answers is its.
-	b.acpSessionID.Store("")
-	resp, err := b.agent.V2.NewSession(ctx, &acp2.NewSessionRequest{
-		Cwd:                   acp2.AbsolutePath(b.project),
-		AdditionalDirectories: addDirs,
-		MCPServers:            mcpList,
-	})
-	if err != nil {
-		return fmt.Errorf("acp v2 session/new: %w", err)
-	}
-	b.acpSessionID.Store(string(resp.SessionID))
-	b.applyV2ConfigOptions(resp.ConfigOptions)
-	b.applyV2Commands(resp.AvailableCommands)
-	return nil
-}
-
-func buildV1MCPServers(servers []agent.Server, caps *acp1.MCPCapabilities) []acp1.MCPServer {
-	if len(servers) == 0 {
-		return nil
-	}
-	allowHTTP := caps.GetHTTP()
-	out := make([]acp1.MCPServer, 0, len(servers))
-	seen := map[string]bool{}
-	for _, srv := range servers {
-		if srv.ID == "" || seen[srv.ID] {
-			continue
-		}
-		seen[srv.ID] = true
-		if srv.Command != "" {
-			cmdPath := srv.Command
-			if !filepath.IsAbs(cmdPath) {
-				if resolved, err := exec.LookPath(cmdPath); err == nil {
-					cmdPath = resolved
-				}
-			}
-			env := make([]acp1.EnvVariable, 0, len(srv.Env))
-			for _, k := range slices.Sorted(maps.Keys(srv.Env)) {
-				env = append(env, acp1.EnvVariable{Name: k, Value: srv.Env[k]})
-			}
-			out = append(out, acp1.NewMCPServer(acp1.MCPServerStdio{
-				Name:    srv.ID,
-				Command: cmdPath,
-				Args:    srv.ArgList(),
-				Env:     env,
-			}))
-		} else if srv.URL != "" && allowHTTP {
-			var headers []acp1.HTTPHeader
-			if srv.BearerToken != "" {
-				headers = append(headers, acp1.HTTPHeader{Name: "Authorization", Value: "Bearer " + srv.BearerToken})
-			}
-			out = append(out, acp1.NewMCPServer(acp1.MCPServerHTTP{
-				Name:    srv.ID,
-				URL:     srv.URL,
-				Headers: headers,
-			}))
-		}
-	}
-	return out
-}
-
-func buildV2MCPServers(servers []agent.Server, caps *acp2.MCPCapabilities) []acp2.MCPServer {
-	if len(servers) == 0 || caps == nil {
-		return nil
-	}
-	allowStdio := caps.GetStdio() != nil
-	allowHTTP := caps.GetHTTP() != nil
-	out := make([]acp2.MCPServer, 0, len(servers))
-	seen := map[string]bool{}
-	for _, srv := range servers {
-		if srv.ID == "" || seen[srv.ID] {
-			continue
-		}
-		seen[srv.ID] = true
-		if srv.Command != "" && allowStdio {
-			cmdPath := srv.Command
-			if !filepath.IsAbs(cmdPath) {
-				if resolved, err := exec.LookPath(cmdPath); err == nil {
-					cmdPath = resolved
-				}
-			}
-			if !filepath.IsAbs(cmdPath) {
-				continue // ACP v2 rejects relative stdio commands with -32602
-			}
-			env := make([]acp2.EnvVariable, 0, len(srv.Env))
-			for _, k := range slices.Sorted(maps.Keys(srv.Env)) {
-				env = append(env, acp2.EnvVariable{Name: k, Value: srv.Env[k]})
-			}
-			out = append(out, acp2.NewMCPServer(acp2.MCPServerStdio{
-				Name:    srv.ID,
-				Command: acp2.AbsolutePath(cmdPath),
-				Args:    srv.ArgList(),
-				Env:     env,
-			}))
-		} else if srv.URL != "" && allowHTTP {
-			var headers []acp2.HTTPHeader
-			if srv.BearerToken != "" {
-				headers = append(headers, acp2.HTTPHeader{Name: "Authorization", Value: "Bearer " + srv.BearerToken})
-			}
-			out = append(out, acp2.NewMCPServer(acp2.MCPServerHTTP{
-				Name:    srv.ID,
-				URL:     srv.URL,
-				Headers: headers,
-			}))
-		}
-	}
-	return out
 }
 
 // attach binds the live session.Session to the bridge and pushes discovered
 // dynamic controls (models/modes/efforts) without performing blocking RPCs.
 func (b *acpBridge) attach(s *session.Session) {
-	b.sessMu.Lock()
+	b.procMu.Lock()
 	b.sess = s
 	alreadyExited := b.hasExited
 	code := b.exitedCode
-	b.sessMu.Unlock()
+	b.procMu.Unlock()
 
 	if alreadyExited {
 		s.ExitHeadless(code)
@@ -1154,8 +875,8 @@ func (b *acpBridge) applyStartupConfig(ctx context.Context, model string) {
 }
 
 func (b *acpBridge) session() *session.Session {
-	b.sessMu.Lock()
-	defer b.sessMu.Unlock()
+	b.procMu.Lock()
+	defer b.procMu.Unlock()
 	return b.sess
 }
 
@@ -1233,11 +954,11 @@ func (b *acpBridge) watchProcess() {
 	}
 	b.flushOpenMessage()
 	b.d.live.clear(b.sessionID)
-	b.sessMu.Lock()
+	b.procMu.Lock()
 	b.hasExited = true
 	b.exitedCode = code
 	s := b.sess
-	b.sessMu.Unlock()
+	b.procMu.Unlock()
 	if s != nil {
 		if b.d != nil {
 			b.d.refreshSessionDynamicCaps(s)
@@ -1284,15 +1005,8 @@ func (b *acpBridge) deleteEphemeralSession() {
 	}
 	delCtx, cancel := context.WithTimeout(context.Background(), acpCloseGrace)
 	defer cancel()
-	if b.agent.V2 != nil {
-		_, _ = b.agent.V2.DeleteSession(delCtx, &acp2.DeleteSessionRequest{
-			SessionID: acp2.SessionID(id),
-		})
-		b.acpSessionID.Store("")
-	} else if b.agent.V1 != nil {
-		_, _ = b.agent.V1.DeleteSession(delCtx, &acp1.DeleteSessionRequest{
-			SessionID: acp1.SessionID(id),
-		})
+	if b.agent.V2 != nil || b.agent.V1 != nil {
+		_ = acpproto.DeleteSession(delCtx, b.agent, id)
 		b.acpSessionID.Store("")
 	}
 }
@@ -1318,12 +1032,8 @@ func (b *acpBridge) Close() error {
 		b.cfgMu.RUnlock()
 		if supportsCls && b.agent != nil && b.acpSessionID.Load() != "" {
 			closeCtx, cancel := context.WithTimeout(context.Background(), acpCloseGrace)
-			if b.agent.V2 != nil {
-				_, _ = b.agent.V2.CloseSession(closeCtx, &acp2.CloseSessionRequest{
-					SessionID: acp2.SessionID(b.acpSessionID.Load()),
-				})
-			} else if b.v1Sess != nil {
-				_ = b.v1Sess.Close(closeCtx)
+			if b.agent.V2 != nil || b.v1Sess != nil {
+				_ = acpproto.CloseSession(closeCtx, b.agent, b.v1Sess, b.acpSessionID.Load())
 			}
 			cancel()
 		}
@@ -1366,9 +1076,9 @@ func (b *acpBridge) canFork() bool {
 	if b == nil || (b.ctx != nil && b.ctx.Err() != nil) {
 		return false
 	}
-	b.sessMu.Lock()
+	b.procMu.Lock()
 	exited := b.hasExited
-	b.sessMu.Unlock()
+	b.procMu.Unlock()
 	if exited {
 		return false
 	}
@@ -1384,34 +1094,7 @@ func (b *acpBridge) forkSession(ctx context.Context) (string, error) {
 	b.cfgMu.RLock()
 	supportsCls := b.supportsCls
 	b.cfgMu.RUnlock()
-	if b.agent.V2 != nil {
-		resp, err := b.agent.V2.ForkSession(ctx, &acp2.ForkSessionRequest{
-			SessionID: acp2.SessionID(b.acpSessionID.Load()),
-			Cwd:       acp2.AbsolutePath(b.project),
-		})
-		if err != nil {
-			return "", err
-		}
-		if supportsCls && resp.SessionID != "" {
-			closeCtx, cancel := context.WithTimeout(ctx, acpCloseGrace)
-			_, _ = b.agent.V2.CloseSession(closeCtx, &acp2.CloseSessionRequest{SessionID: resp.SessionID})
-			cancel()
-		}
-		return string(resp.SessionID), nil
-	}
-	resp, err := b.agent.V1.ForkSession(ctx, &acp1.ForkSessionRequest{
-		SessionID: acp1.SessionID(b.acpSessionID.Load()),
-		Cwd:       b.project,
-	})
-	if err != nil {
-		return "", err
-	}
-	if supportsCls && resp.SessionID != "" {
-		closeCtx, cancel := context.WithTimeout(ctx, acpCloseGrace)
-		_, _ = b.agent.V1.CloseSession(closeCtx, &acp1.CloseSessionRequest{SessionID: resp.SessionID})
-		cancel()
-	}
-	return string(resp.SessionID), nil
+	return acpproto.ForkSession(ctx, b.agent, b.acpSessionID.Load(), b.project, supportsCls, acpCloseGrace)
 }
 
 // startTransport is invoked once per protocol probe. router closes the previous
@@ -1648,20 +1331,12 @@ func (b *acpBridge) observeStdio(ev core.StdioEvent) (bool, error) {
 		if ev.Seq <= b.applied {
 			return false, nil
 		}
-		if b.protoVersion == "v1" {
-			var n acp1.SessionNotification
-			if err := jsonv2.Unmarshal(msg.Params, &n); err != nil {
-				return false, err
-			}
-			if err := (&acpV1Client{bridge: b}).SessionUpdate(b.ctx, &n); err != nil {
-				return false, err
-			}
-		} else {
-			var n acp2.UpdateSessionNotification
-			if err := jsonv2.Unmarshal(msg.Params, &n); err != nil {
-				return false, err
-			}
-			if err := (&acpV2Client{bridge: b}).SessionUpdate(b.ctx, &n); err != nil {
+		upd, ok, err := acpproto.DecodeUpdateJSON(b.protoVersion, msg.Params)
+		if err != nil {
+			return false, err
+		}
+		if ok {
+			if err := b.handleSessionUpdate(b.ctx, upd); err != nil {
 				return false, err
 			}
 		}
