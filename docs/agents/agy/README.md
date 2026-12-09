@@ -203,6 +203,10 @@ Mako는 `agy.Agent.IsSubAgent(parentID, parentLog, childID, childLog)`로 3단�
 - `agy`는 `CLAUDE_CONFIG_DIR` 같은 전용 루트 환경변수가 없으므로, Unix에서 `isolate_home` 활성화 시 `HOME=~/.mako/home/agy`로 실행합니다(`internal/agent/agentspec/isolate.go`).
 - `.gemini/antigravity-cli`와 `.gemini/config`는 독립 디렉터리로 생성하고, 실제 `$HOME`에서는 비밀이 아닌 최소 허용 목록(`.gitconfig`, `.gitignore_global`, `.gitignore`, `.editorconfig`)만 심볼릭 링크합니다. `.ssh`, `.aws`, `.kube`, `.config` 같은 자격 증명·설정 디렉터리는 링크하지 않으며, 허용 목록 밖이거나 대상이 바뀐 최상위 심볼릭 링크는 정리합니다.
 - macOS에서는 사용자 키체인을 `HOME` 아래에서 찾기 때문에, 격리 홈에 `Library/Keychains` → 실제 `~/Library/Keychains` 링크를 둡니다. 이 링크가 없으면 agy의 로그인 토큰 저장소가 키체인을 찾지 못해 macOS가 "antigravity"를 저장할 키체인을 찾을 수 없다는 대화상자를 반복해서 띄웁니다. 같은 사용자의 sandbox 밖 프로세스이므로 새로 열리는 접근은 없고, 키체인 항목은 자체 접근 제어를 그대로 따릅니다. 링크는 최선 노력(best effort)으로만 만들어서, 만들 수 없으면(읽기 전용 `Library`, 내용이 있는 기존 `Keychains` 디렉터리, 격리 홈이 실제 홈과 같은 경우 등) 이전처럼 기존 키체인 설정 그대로 실행합니다. 이미 사용자 키체인을 가리키는 경로(대소문자만 다른 별칭, 링크로 공유된 `Library` 등)는 파일시스템 identity로 판정해 건드리지 않습니다. sandbox 홈(`~/.mako/sandbox/agy`)에는 이 링크를 만들지 않습니다.
+- **명령에는 사용자 홈**: agy는 데이터 경로를 옮기는 변수가 없어 `HOME`을 바꿔야 하지만, 그 `HOME`을 agy가 실행하는 명령까지 물려받으면 Go 모듈 캐시, npm, `gh`/`ssh` 로그인 등이 격리 홈에 따로 생기거나 동작하지 않습니다. agy는 명령을 `SHELL`과 무관하게 `zsh -c`로 실행하므로, 격리 실행 시 `ZDOTDIR`과 `BASH_ENV`를 Mako가 관리하는 `$MAKO_HOME/home/.agy-shell/`의 시작 파일(`.zshenv`, `bashenv`)로 지정하고, 실제 홈과 사용자의 원래 `ZDOTDIR`/`BASH_ENV`를 `MAKO_USER_HOME`/`MAKO_USER_ZDOTDIR`/`MAKO_USER_BASH_ENV`로 넘깁니다(`agyCommandEnv`). 이 시작 파일이 `HOME`·`ZDOTDIR`·`BASH_ENV`를 되돌리고 `MAKO_USER_*`를 지운 뒤 사용자의 `.zshenv`(또는 `BASH_ENV`)를 이어서 읽습니다. agy 자신은 격리 홈을 그대로 씁니다.
+  - 셸(`zsh -c`, `bash -c`)을 거치는 명령에만 적용됩니다. agy가 셸 없이 직접 실행하는 MCP 서버나 내부 git 작업은 격리 홈을 봅니다.
+  - 시작 파일은 agy가 쓰는 격리 홈 밖, sandbox 세션에서 숨겨지는 `$MAKO_HOME/home` 아래에 둡니다. sandbox 세션의 agy에는 적용하지 않아 명령도 sandbox 홈을 씁니다.
+  - 이 변경 전에 격리 홈에 생긴 `go/`, `.npm`, `.cache` 등은 자동으로 정리하지 않습니다.
 
 ### 7.5 모델 카탈로그 & OneShot (`catalog.go`, `oneshot.go`)
 - **`Catalog`**: `agy models`의 탭 구분 출력을 파싱해 `HOME`별로 5분(`catalogCacheTTL`) 캐시합니다. 동일 베이스 모델에 2개 이상의 effort 티어(`low`, `medium`, `high`, `xhigh`, `max`)가 있으면 하나의 모델 항목과 `Efforts` 목록으로 묶어 보여주고, 단일 고정 변형(예: `gpt-oss-120b-medium`)은 그대로 유지합니다.

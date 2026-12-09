@@ -268,6 +268,103 @@ func sameFile(a, b string) bool {
 	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
+// The variables an isolated agy launch carries the user's HOME, ZDOTDIR
+// and BASH_ENV in, for the startup files agyCommandEnv writes to put back.
+const (
+	userHomeVar    = "MAKO_USER_HOME"
+	userZdotdirVar = "MAKO_USER_ZDOTDIR"
+	userBashEnvVar = "MAKO_USER_BASH_ENV"
+)
+
+const agyZshenv = `# Written by mako, which puts it back when it differs; do not edit.
+# agy runs in its isolated home; the commands it runs get the user's.
+if [[ -n ${MAKO_USER_HOME-} ]]; then
+  export HOME="$MAKO_USER_HOME"
+  if [[ -n ${MAKO_USER_ZDOTDIR-} ]]; then export ZDOTDIR="$MAKO_USER_ZDOTDIR"; else unset ZDOTDIR; fi
+  if [[ -n ${MAKO_USER_BASH_ENV-} ]]; then export BASH_ENV="$MAKO_USER_BASH_ENV"; else unset BASH_ENV; fi
+  unset MAKO_USER_HOME MAKO_USER_ZDOTDIR MAKO_USER_BASH_ENV
+  if [[ -r ${ZDOTDIR:-$HOME}/.zshenv ]]; then source "${ZDOTDIR:-$HOME}/.zshenv"; fi
+fi
+`
+
+const agyBashenv = `# Written by mako, which puts it back when it differs; do not edit.
+# agy runs in its isolated home; the commands it runs get the user's.
+if [ -n "${MAKO_USER_HOME-}" ]; then
+  export HOME="$MAKO_USER_HOME"
+  if [ -n "${MAKO_USER_ZDOTDIR-}" ]; then export ZDOTDIR="$MAKO_USER_ZDOTDIR"; else unset ZDOTDIR; fi
+  if [ -n "${MAKO_USER_BASH_ENV-}" ]; then export BASH_ENV="$MAKO_USER_BASH_ENV"; else unset BASH_ENV; fi
+  unset MAKO_USER_HOME MAKO_USER_ZDOTDIR MAKO_USER_BASH_ENV
+  if [ -n "${BASH_ENV-}" ] && [ -r "$BASH_ENV" ]; then . "$BASH_ENV"; fi
+fi
+`
+
+// agyCommandEnv writes the shell startup files that give the commands an
+// isolated agy runs the user's home, and returns the environment that makes
+// agy's shells read them. agy has no variable that moves its data, so it
+// runs with HOME set to its isolated home, and every command it runs would
+// inherit that HOME: Go, npm, gh, ssh and the rest would keep their caches
+// and sign-ins there instead of in the user's home. agy runs a command as
+// `zsh -c` (it ignores SHELL), and zsh reads $ZDOTDIR/.zshenv before
+// anything else, as bash -c reads $BASH_ENV. The files put back the user's
+// HOME, ZDOTDIR and BASH_ENV, then read the user's own file. agy itself
+// keeps its home. Only commands run through one of these shells get the
+// user's home; what agy starts without a shell, such as an MCP server,
+// still sees agy's.
+//
+// The files live beside the isolated homes, not in agy's, so nothing agy
+// writes in its own home runs as one, and a sandboxed session, from which
+// the isolated homes are hidden, can neither change them nor read them. A
+// sandboxed agy is not given them: its commands keep its sandbox home.
+func agyCommandEnv(existing map[string]string, realHome string) (map[string]string, error) {
+	base, err := IsolatedHomeBase()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(base, ".agy-shell")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("agy shell startup files: %w", err)
+	}
+	bashenv := filepath.Join(dir, "bashenv")
+	for path, content := range map[string]string{filepath.Join(dir, ".zshenv"): agyZshenv, bashenv: agyBashenv} {
+		if err := writeFileIfChanged(path, content); err != nil {
+			return nil, fmt.Errorf("agy shell startup files: %w", err)
+		}
+	}
+	env := map[string]string{userHomeVar: realHome, "ZDOTDIR": dir, "BASH_ENV": bashenv}
+	// The launch's own value, or else the one agy inherits, is the user's.
+	for key, saved := range map[string]string{"ZDOTDIR": userZdotdirVar, "BASH_ENV": userBashEnvVar} {
+		v, ok := existing[key]
+		if !ok {
+			v = os.Getenv(key)
+		}
+		if v != "" {
+			env[saved] = v
+		}
+	}
+	return env, nil
+}
+
+// writeFileIfChanged replaces path with content unless it already holds it,
+// through a rename, so a shell reading it meanwhile sees one or the other.
+func writeFileIfChanged(path, content string) error {
+	if got, err := os.ReadFile(path); err == nil && string(got) == content {
+		return nil
+	}
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.WriteString(content); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
 // IsolatedHomeEnv returns the environment variable overrides needed to isolate
 // agent name's home directory, unless the relevant variable is already set in
 // existing. It also ensures the target directory structure exists.
@@ -288,12 +385,19 @@ func IsolatedHomeEnv(name string, existing map[string]string) (map[string]string
 		if err := EnsureAgyIsolatedHome(iso); err != nil {
 			return nil, err
 		}
-		if runtime.GOOS == "darwin" {
-			if realHome, err := os.UserHomeDir(); err == nil {
-				linkUserKeychains(iso, realHome)
-			}
+		realHome, err := os.UserHomeDir()
+		if err != nil {
+			return nil, err
 		}
-		return map[string]string{"HOME": iso}, nil
+		if runtime.GOOS == "darwin" {
+			linkUserKeychains(iso, realHome)
+		}
+		env, err := agyCommandEnv(existing, realHome)
+		if err != nil {
+			return nil, err
+		}
+		env["HOME"] = iso
+		return env, nil
 	}
 	key := place.RootEnv
 	if key == "" || existing[key] != "" {

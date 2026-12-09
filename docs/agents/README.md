@@ -155,7 +155,7 @@ flowchart LR
 
 - **격리 홈 (`internal/agent/agentspec/isolate.go`)**: 전역 `isolate_home` 옵션이 켜지면 각 에이전트의 설정·대화 데이터를 `$MAKO_HOME/home/<agent>`(기본 `~/.mako/home/<agent>`)로 분리합니다.
   - `Place().RootEnv`가 있는 에이전트(`claude`=`CLAUDE_CONFIG_DIR`, `codex`=`CODEX_HOME`, `pi`/`omp`=`PI_CODING_AGENT_DIR`, `omo`=`OMO_CODING_AGENT_DIR`, `opencode`=`XDG_DATA_HOME`)는 해당 환경변수만 격리 디렉터리로 지정합니다.
-  - 전용 루트 환경변수가 없는 `agy`(Unix)는 `HOME` 자체를 격리 디렉터리로 바꾸되 `.gemini`와 `.mako`를 제외한 실제 홈의 모든 최상위 항목을 심볼릭 링크해 `git`/`ssh`/클라우드 CLI가 정상 동작하게 유지합니다.
+  - 전용 루트 환경변수가 없는 `agy`(Unix)는 `HOME` 자체를 격리 디렉터리로 바꿉니다. 대신 agy가 실행하는 셸 명령에는 실제 `HOME`을 돌려줘서 `go`/`npm`/`gh`/`ssh` 등이 사용자 홈의 캐시와 로그인을 그대로 씁니다([agy 문서 7.4](agy/README.md#74-격리-홈-ensureagyisolatedhome)).
 - **내장 스킬 자동 동기화 (`internal/agent/skills/skills.go`)**: 데몬 시작, 격리 홈 초기화, 세션 시작 시 통합 `mako` 스킬(`internal/agent/skills/builtin/mako`: CLI, 메타 프롬프트, 플러그인)을 각 에이전트의 스킬 디렉터리에 원자적으로 설치/갱신하고, 이전의 관리형 `mako-template`·`mako-plugin` 사본은 정리합니다. 파일 내 `<!-- mako-managed-skill -->` 마커가 없는 사용자 수정 파일은 절대 덮어쓰지 않습니다.
 
 ---
