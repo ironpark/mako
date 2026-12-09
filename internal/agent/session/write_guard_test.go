@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -229,16 +230,18 @@ func TestWriteRepliesAndWriteIfGenNoInterleaving(t *testing.T) {
 	defer term.Close()
 
 	var (
-		mu   sync.Mutex
-		seqs []string
+		active atomic.Int32
+		mu     sync.Mutex
+		seqs   []string
 	)
 	fp := &fakeWriteProc{
 		onWrite: func(b []byte) (int, error) {
 			// Verify no concurrent caller enters proc.Write simultaneously.
-			if !mu.TryLock() {
+			if active.Add(1) != 1 {
 				t.Error("concurrent proc.Write detected — writeMu failed to serialize writes")
-				mu.Lock()
 			}
+			defer active.Add(-1)
+			mu.Lock()
 			seqs = append(seqs, string(b))
 			mu.Unlock()
 			return len(b), nil
