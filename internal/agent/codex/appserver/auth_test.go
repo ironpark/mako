@@ -516,3 +516,66 @@ func TestQueryAuthStdioEndToEnd(t *testing.T) {
 		t.Fatalf("QueryAuthStdio(gcp) = %+v", gotGCP)
 	}
 }
+
+func TestReadHomeConfigAuthAndEffectiveCredentialsStore(t *testing.T) {
+	dir := t.TempDir()
+	env := map[string]string{"CODEX_HOME": dir}
+
+	// Missing config.toml is valid and empty.
+	if mp, cs, ok := ReadHomeConfigAuth(env); !ok || mp != "" || cs != "" {
+		t.Fatalf("missing config.toml: (%q, %q, %v), want (\"\", \"\", true)", mp, cs, ok)
+	}
+
+	// Top-level model_provider and cli_auth_credentials_store.
+	cfgPath := filepath.Join(dir, "config.toml")
+	if err := os.WriteFile(cfgPath, []byte("model_provider = \"gcp\"\ncli_auth_credentials_store = \"keyring\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if mp, cs, ok := ReadHomeConfigAuth(env); !ok || mp != "gcp" || cs != "keyring" {
+		t.Fatalf("top-level config.toml: (%q, %q, %v), want (gcp, keyring, true)", mp, cs, ok)
+	}
+
+	// Precedence: CLI -c > -p profile > config.toml.
+	if got := EffectiveCredentialsStore([]string{"codex"}, nil, env); got != "keyring" {
+		t.Fatalf("EffectiveCredentialsStore(config.toml) = %q, want keyring", got)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "work.config.toml"), []byte("cli_auth_credentials_store = \"ephemeral\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := EffectiveCredentialsStore([]string{"codex"}, []string{"-p", "work"}, env); got != "ephemeral" {
+		t.Fatalf("EffectiveCredentialsStore(-p work) = %q, want ephemeral", got)
+	}
+	if got := EffectiveCredentialsStore([]string{"codex"}, []string{"-p", "work", "-c", "cli_auth_credentials_store=file"}, env); got != "file" {
+		t.Fatalf("EffectiveCredentialsStore(-c file override) = %q, want file", got)
+	}
+
+	// Inline active [profiles.<name>] overrides top-level config.toml.
+	if err := os.WriteFile(cfgPath, []byte("profile = \"alt\"\nmodel_provider = \"openai\"\n[profiles.alt]\nmodel_provider = \"ollama\"\ncli_auth_credentials_store = \"ephemeral\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if mp, cs, ok := ReadHomeConfigAuth(env); !ok || mp != "ollama" || cs != "ephemeral" {
+		t.Fatalf("inline profile config.toml: (%q, %q, %v), want (ollama, ephemeral, true)", mp, cs, ok)
+	}
+
+	// Unparseable config.toml fails closed (ok=false).
+	if err := os.WriteFile(cfgPath, []byte("model_provider = [unterminated"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := ReadHomeConfigAuth(env); ok {
+		t.Fatal("invalid TOML config.toml returned ok=true, want false")
+	}
+
+	// Non-string model_provider fails closed (ok=false).
+	if err := os.WriteFile(cfgPath, []byte("model_provider = 123\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, ok := ReadHomeConfigAuth(env); ok {
+		t.Fatal("non-string model_provider returned ok=true, want false")
+	}
+
+	// BuildProbeArgv sets StrictConfig=true when --strict-config is passed.
+	plan := BuildProbeArgv([]string{"codex"}, []string{"--strict-config"}, env, ProbeAppServerStdio)
+	if !plan.StrictConfig {
+		t.Fatal("BuildProbeArgv(--strict-config) StrictConfig=false, want true")
+	}
+}

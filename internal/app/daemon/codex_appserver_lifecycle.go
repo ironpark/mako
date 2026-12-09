@@ -1476,6 +1476,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	// or late notifications from the previous generation are ignored.
 	b.epoch++
 	targetEpoch := b.epoch
+	reporter := b.usageReporter
 	oldTaskEpoch := b.taskEpoch
 	oldSess := b.session
 	b.taskEpoch = 0
@@ -1517,6 +1518,14 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		serviceTier: desiredServiceTier,
 	}
 	b.mu.Unlock()
+
+	var restartSeq uint64
+	if reporter != nil {
+		// Immediately advance the usage reporter onto targetEpoch, canceling
+		// any in-flight prior-epoch async account/updated probe and clearing
+		// old resolved/pending state before tearing down the old generation.
+		restartSeq, _ = reporter.BeginResolve(targetEpoch, true)
+	}
 
 	if s != nil {
 		d.live.clear(s.ID())
@@ -1594,10 +1603,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		if outcome == nil || outcome.client == nil {
 			return nil, nil, errors.New("codex app-server: restart returned nil client")
 		}
-
-		b.mu.Lock()
-		if b.closed || b.ctx.Err() != nil {
-			b.mu.Unlock()
+		cleanupOutcome := func() {
 			_ = outcome.client.Close()
 			if outcome.coreClient != nil {
 				_ = outcome.coreClient.Close(2 * time.Second)
@@ -1607,6 +1613,28 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 			if outcome.cleanupFiles != nil {
 				outcome.cleanupFiles()
 			}
+		}
+
+		// Resolve usage attribution on targetEpoch BEFORE acquiring b.mu and
+		// calling b.signalSwapLocked(), so notifications emitted by the new
+		// client immediately after swap (and outcome.initUsage / session
+		// restart spec) already see the new generation's effective auth.
+		b.mu.Lock()
+		staleBeforeResolve := b.closed || b.ctx.Err() != nil || b.epoch != targetEpoch
+		curReporter := b.usageReporter
+		b.mu.Unlock()
+		if staleBeforeResolve {
+			cleanupOutcome()
+			return nil, nil, context.Canceled
+		}
+		if curReporter != nil {
+			curReporter.ResolveBoot(targetEpoch, restartSeq, outcome.bootAuth)
+		}
+
+		b.mu.Lock()
+		if b.closed || b.ctx.Err() != nil || b.epoch != targetEpoch {
+			b.mu.Unlock()
+			cleanupOutcome()
 			return nil, nil, context.Canceled
 		}
 		b.client = outcome.client
@@ -1630,7 +1658,6 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		b.abandoned = map[string]bool{}
 		b.bootAuth = outcome.bootAuth
 		b.modelProvider = outcome.modelProvider
-		reporter := b.usageReporter
 		b.fastMode = outcome.initFastMode
 		b.initFastMode = outcome.initFastMode
 		if len(outcome.initModels) > 0 {
@@ -1686,9 +1713,6 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 
 		if exited != nil {
 			b.watchProcessExit(exited, gen)
-		}
-		if reporter != nil {
-			reporter.ResetAndResolve(gen, outcome.bootAuth)
 		}
 		if s != nil {
 			b.publishControls(s)

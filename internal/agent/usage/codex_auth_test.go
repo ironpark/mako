@@ -118,13 +118,13 @@ func TestCollectCodexProviderVsLoginPrioritizesAppServerOverLoginStatus(t *testi
 		}
 		return "", "API key configured - sk-test-***1234\nAuthentication is checked when you send a request.\n", nil
 	}
-	specWithStrict := AgentSpec{
+	specLegacy := AgentSpec{
 		Name:    "codex",
 		Program: "/usr/local/bin/codex",
-		Args:    []string{"--strict-config"},
+		Args:    []string{"--enable", "foo", "-c", "model_reasoning_effort=\"high\""},
 		Env:     map[string]string{"CODEX_HOME": codexHome},
 	}
-	acc2 := c2.Collect(t.Context(), []AgentSpec{specWithStrict}, true).GetAccounts()[0]
+	acc2 := c2.Collect(t.Context(), []AgentSpec{specLegacy}, true).GetAccounts()[0]
 	if apiHits.Load() != 0 {
 		t.Fatalf("apiHits = %d, want 0 for API key fallback", apiHits.Load())
 	}
@@ -524,4 +524,225 @@ func TestAccountUsageSynthesizePreservesPlanOnCodexKeyringAuth(t *testing.T) {
 	if acc.GetStatus() != "available" || acc.GetPlan() != "Plus" || len(acc.GetLimits()) != 1 || acc.GetLimits()[0].GetUsed() != 33 {
 		t.Fatalf("keyring Codex synthesis = %+v, want available Plus 33%%", acc)
 	}
+}
+
+func TestCollectCodexSkipsAuthJSONForNonFileCredentialSources(t *testing.T) {
+	noInheritedKeys(t)
+
+	// Populate $CODEX_HOME/auth.json for Account A (both valid 200 and expired 401 modes).
+	var serverStatus atomic.Int32
+	serverStatus.Store(http.StatusOK)
+	var apiHits atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		apiHits.Add(1)
+		if st := int(serverStatus.Load()); st != http.StatusOK {
+			w.WriteHeader(st)
+			return
+		}
+		_, _ = w.Write([]byte(`{
+			"plan_type": "plus",
+			"rate_limit": {"primary_window": {"used_percent": 11, "limit_window_seconds": 18000, "reset_at": 1796396400}}
+		}`))
+	}))
+	defer srv.Close()
+
+	writeAuthJSON := func(dir, tok, acctID string) {
+		t.Helper()
+		data := `{"tokens":{"access_token":"` + tok + `","account_id":"` + acctID + `"}}`
+		if err := os.WriteFile(filepath.Join(dir, "auth.json"), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	codexHome := t.TempDir()
+	writeAuthJSON(codexHome, "tok-account-a", "acct-A")
+
+	cases := []struct {
+		name string
+		spec AgentSpec
+		auth appserver.EffectiveAuth
+	}{
+		{
+			name: "CODEX_ACCESS_TOKEN with empty ChatGPTAccountID and valid auth.json",
+			spec: AgentSpec{
+				Name:    "codex",
+				Program: "/bin/codex",
+				Env:     map[string]string{"CODEX_HOME": codexHome, "CODEX_ACCESS_TOKEN": "pat-secret-B"},
+			},
+			auth: appserver.EffectiveAuth{Kind: appserver.CodexAuthChatGPT, AuthMethod: "personalAccessToken", PlanType: "pro"},
+		},
+		{
+			name: "personalAccessToken authMethod without env var",
+			spec: AgentSpec{
+				Name:    "codex",
+				Program: "/bin/codex",
+				Env:     map[string]string{"CODEX_HOME": codexHome},
+			},
+			auth: appserver.EffectiveAuth{Kind: appserver.CodexAuthChatGPT, AuthMethod: "personalAccessToken", PlanType: "pro"},
+		},
+		{
+			name: "agentIdentity authMethod",
+			spec: AgentSpec{
+				Name:    "codex",
+				Program: "/bin/codex",
+				Env:     map[string]string{"CODEX_HOME": codexHome},
+			},
+			auth: appserver.EffectiveAuth{Kind: appserver.CodexAuthChatGPT, AuthMethod: "agentIdentity", PlanType: "enterprise"},
+		},
+		{
+			name: "chatgptAuthTokens authMethod",
+			spec: AgentSpec{
+				Name:    "codex",
+				Program: "/bin/codex",
+				Env:     map[string]string{"CODEX_HOME": codexHome},
+			},
+			auth: appserver.EffectiveAuth{Kind: appserver.CodexAuthChatGPT, AuthMethod: "chatgptAuthTokens", PlanType: "team"},
+		},
+		{
+			name: "CLI -c cli_auth_credentials_store=keyring",
+			spec: AgentSpec{
+				Name:    "codex",
+				Program: "/bin/codex",
+				Args:    []string{"-c", "cli_auth_credentials_store=keyring"},
+				Env:     map[string]string{"CODEX_HOME": codexHome},
+			},
+			auth: appserver.EffectiveAuth{Kind: appserver.CodexAuthChatGPT, AuthMethod: "chatgpt", PlanType: "plus"},
+		},
+		{
+			name: "CLI -c cli_auth_credentials_store=ephemeral",
+			spec: AgentSpec{
+				Name:    "codex",
+				Program: "/bin/codex",
+				Args:    []string{"-c", "cli_auth_credentials_store=\"ephemeral\""},
+				Env:     map[string]string{"CODEX_HOME": codexHome},
+			},
+			auth: appserver.EffectiveAuth{Kind: appserver.CodexAuthChatGPT, AuthMethod: "chatgpt", PlanType: "plus"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, httpCode := range []int32{http.StatusOK, http.StatusUnauthorized} {
+				serverStatus.Store(httpCode)
+				c := NewCollector()
+				c.CodexEndpoint = srv.URL
+				c.ProbeCodexAuth = func(context.Context, []string, []string, map[string]string) appserver.EffectiveAuth {
+					return tc.auth
+				}
+				beforeHits := apiHits.Load()
+
+				// Without live session: must NOT call wham/usage or leak Account A's 11%.
+				acc0 := c.Collect(t.Context(), []AgentSpec{tc.spec}, true).GetAccounts()[0]
+				if apiHits.Load() != beforeHits {
+					t.Fatalf("http=%d: wham/usage called with unused auth.json!", httpCode)
+				}
+				if acc0.GetStatus() != "unavailable" || len(acc0.GetLimits()) != 0 {
+					t.Fatalf("http=%d: leaked auth.json usage = %+v", httpCode, acc0)
+				}
+
+				// With live session matching this spec's account: synthesizes cleanly (never blocked by 401 auth.json!).
+				c.RecordSessionLimits(c.AccountOfSpec(tc.spec), fiveHour(63))
+				acc1 := c.Collect(t.Context(), []AgentSpec{tc.spec}, true).GetAccounts()[0]
+				if apiHits.Load() != beforeHits {
+					t.Fatalf("http=%d: wham/usage called during live synthesis!", httpCode)
+				}
+				if acc1.GetStatus() != "available" || len(acc1.GetLimits()) != 1 || acc1.GetLimits()[0].GetUsed() != 63 {
+					t.Fatalf("http=%d: live synthesis failed: %+v", httpCode, acc1)
+				}
+			}
+		})
+	}
+
+	// config.toml cli_auth_credentials_store = "keyring" skips auth.json, while
+	// explicit CLI -c cli_auth_credentials_store=file overrides config.toml.
+	cfgHome := t.TempDir()
+	writeAuthJSON(cfgHome, "tok-cfg", "acct-cfg")
+	if err := os.WriteFile(filepath.Join(cfgHome, "config.toml"), []byte("cli_auth_credentials_store = \"keyring\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	serverStatus.Store(http.StatusOK)
+	cCfg := NewCollector()
+	cCfg.CodexEndpoint = srv.URL
+	cCfg.ProbeCodexAuth = func(context.Context, []string, []string, map[string]string) appserver.EffectiveAuth {
+		return appserver.EffectiveAuth{Kind: appserver.CodexAuthChatGPT, AuthMethod: "chatgpt", ChatGPTAccountID: "acct-cfg"}
+	}
+	before := apiHits.Load()
+	specKeyring := AgentSpec{Name: "codex", Program: "/bin/codex", Env: map[string]string{"CODEX_HOME": cfgHome}}
+	accKeyring := cCfg.Collect(t.Context(), []AgentSpec{specKeyring}, true).GetAccounts()[0]
+	if apiHits.Load() != before || accKeyring.GetStatus() != "unavailable" {
+		t.Fatalf("config.toml keyring still read auth.json: hits=%d->%d acc=%+v", before, apiHits.Load(), accKeyring)
+	}
+	specFileOverride := AgentSpec{
+		Name:    "codex",
+		Program: "/bin/codex",
+		Args:    []string{"-c", "cli_auth_credentials_store=file"},
+		Env:     map[string]string{"CODEX_HOME": cfgHome},
+	}
+	accFile := cCfg.Collect(t.Context(), []AgentSpec{specFileOverride}, true).GetAccounts()[0]
+	if apiHits.Load() != before+1 || accFile.GetStatus() != "available" || accFile.GetLimits()[0].GetUsed() != 11 {
+		t.Fatalf("CLI file override failed to read auth.json: hits=%d->%d acc=%+v", before, apiHits.Load(), accFile)
+	}
+}
+
+func TestLegacyLoginStatusFallbackStrictConfigAndHomeConfigModelProvider(t *testing.T) {
+	noInheritedKeys(t)
+
+	// 1. --strict-config: if app-server --stdio --strict-config fails, NEVER
+	// fall back to `codex login status` (which strips --strict-config).
+	t.Run("strict-config fails closed without login status fallback", func(t *testing.T) {
+		var loginStatusCalls atomic.Int32
+		c := NewCollector()
+		c.QueryCodexAuthStdio = func(context.Context, []string, map[string]string, string) (appserver.EffectiveAuth, error) {
+			return appserver.EffectiveAuth{}, errors.New("strict config invalid")
+		}
+		c.RunCodexLoginStatus = func(context.Context, []string, map[string]string) (string, string, error) {
+			loginStatusCalls.Add(1)
+			return "Logged in using ChatGPT\n", "", nil
+		}
+		got := c.ProbeCodexAuthUncached(t.Context(), []string{"/bin/codex"}, []string{"--strict-config"}, map[string]string{"CODEX_HOME": t.TempDir()})
+		if got.Kind != appserver.CodexAuthUnknown {
+			t.Fatalf("--strict-config fallback got %+v, want CodexAuthUnknown", got)
+		}
+		if loginStatusCalls.Load() != 0 {
+			t.Fatalf("legacy login status was invoked %d times despite --strict-config", loginStatusCalls.Load())
+		}
+	})
+
+	// 2. Legacy `codex login status` fallback inspects <CODEX_HOME>/config.toml
+	// top-level model_provider when CLI/profile ProviderHint is empty.
+	t.Run("config.toml model_provider overrides legacy login status ChatGPT", func(t *testing.T) {
+		codexHome := t.TempDir()
+		if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("model_provider = \"gcp\"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		env := map[string]string{"CODEX_HOME": codexHome}
+		c := NewCollector()
+		c.QueryCodexAuthStdio = func(context.Context, []string, map[string]string, string) (appserver.EffectiveAuth, error) {
+			return appserver.EffectiveAuth{}, errors.New("legacy codex without app-server")
+		}
+		c.RunCodexLoginStatus = func(context.Context, []string, map[string]string) (string, string, error) {
+			return "Logged in using ChatGPT\n", "", nil
+		}
+
+		// Without CLI override, config.toml model_provider = "gcp" -> CodexAuthExternalProv.
+		got := c.ProbeCodexAuthUncached(t.Context(), []string{"/bin/codex"}, nil, env)
+		if got.Kind != appserver.CodexAuthExternalProv || got.Provider != "gcp" {
+			t.Fatalf("legacy fallback with config.toml gcp = %+v, want ExternalProv(gcp)", got)
+		}
+
+		// Explicit CLI -c model_provider="openai" overrides config.toml.
+		gotOpenAI := c.ProbeCodexAuthUncached(t.Context(), []string{"/bin/codex"}, []string{"-c", "model_provider=\"openai\""}, env)
+		if gotOpenAI.Kind != appserver.CodexAuthChatGPT {
+			t.Fatalf("legacy fallback with CLI -c model_provider=openai = %+v, want ChatGPT", gotOpenAI)
+		}
+
+		// Unparseable config.toml fails closed as CodexAuthUnknown.
+		if err := os.WriteFile(filepath.Join(codexHome, "config.toml"), []byte("model_provider = [bad"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		gotBad := c.ProbeCodexAuthUncached(t.Context(), []string{"/bin/codex"}, nil, env)
+		if gotBad.Kind != appserver.CodexAuthUnknown {
+			t.Fatalf("legacy fallback with invalid config.toml = %+v, want CodexAuthUnknown", gotBad)
+		}
+	})
 }

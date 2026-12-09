@@ -500,7 +500,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		}
 		u := &protocol.Usage{}
 		applyRateLimits(u, p.RateLimits)
-		if !u.IsZero() {
+		if !u.IsZero() && b.isCurrentEpoch(epoch) {
 			s.Report(u)
 		}
 

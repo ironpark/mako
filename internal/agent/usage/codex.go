@@ -84,18 +84,23 @@ func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec, refresh bo
 
 	planHint := formatCodexPlan(auth.PlanType)
 	probeAccountID := auth.ChatGPTAccountID
-	token, fileAccountID := loadCodexAuth(spec.Env)
-	// Cross-account guard: if auth.json on disk belongs to a different ChatGPT
-	// account than Codex's effective auth, never use that stale file's token.
-	if providerAccountMismatch(probeAccountID, fileAccountID) {
-		token = ""
-		fileAccountID = ""
+	var token, fileAccountID string
+	if !shouldSkipCodexAuthFile(spec, auth) {
+		token, fileAccountID = loadCodexAuth(spec.Env)
+		// Cross-account guard: if auth.json on disk belongs to a different ChatGPT
+		// account than Codex's effective auth, never use that stale file's token.
+		if providerAccountMismatch(probeAccountID, fileAccountID) {
+			token = ""
+			fileAccountID = ""
+		}
 	}
 	accountID := cmp.Or(probeAccountID, fileAccountID)
 	if token == "" {
-		// Codex vouched for ChatGPT (e.g. keyring or CODEX_ACCESS_TOKEN),
-		// so explicitUnavailable is false: a live session matching both
-		// acctHash and providerAccountID may safely synthesize active usage.
+		// Codex vouched for ChatGPT via a non-file store (e.g. keyring,
+		// ephemeral store, chatgptAuthTokens, or CODEX_ACCESS_TOKEN) or
+		// auth.json is absent/mismatched, so explicitUnavailable is false:
+		// a live session matching both acctHash and providerAccountID may
+		// safely synthesize active usage.
 		return collectResult{
 			usage: &protocol.AgentAccountUsage{
 				Agent:     "codex",

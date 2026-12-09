@@ -258,6 +258,11 @@ func (c *Collector) probeCodexAuthDirect(ctx context.Context, command, args []st
 		// Transient timeout or caller cancellation: fail closed and do not cache.
 		return appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown}, false
 	}
+	if asPlan.StrictConfig {
+		// Legacy `codex login status` does not accept --strict-config; never
+		// strip --strict-config and trust a looser fallback after strict failure.
+		return appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown}, false
+	}
 
 	// Legacy fallback: `codex login status` for older Codex builds lacking app-server.
 	lsPlan := appserver.BuildProbeArgv(command, args, env, appserver.ProbeLoginStatus)
@@ -283,15 +288,42 @@ func (c *Collector) probeCodexAuthDirect(ctx context.Context, command, args []st
 	}
 
 	// Even if legacy `login status` prints "Logged in using ChatGPT", an explicit
-	// non-OpenAI `model_provider` override controls billing (Requirement #2).
-	if lsPlan.ProviderHint != "" && !strings.EqualFold(lsPlan.ProviderHint, "openai") {
+	// non-OpenAI `model_provider` override (from CLI, profile, or <CODEX_HOME>/config.toml)
+	// controls billing (Requirement #2).
+	effProvider := lsPlan.ProviderHint
+	if effProvider == "" {
+		cfgProvider, _, ok := appserver.ReadHomeConfigAuth(env)
+		if !ok {
+			// <CODEX_HOME>/config.toml exists but is unreadable, oversized, or unparseable.
+			return appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown}, false
+		}
+		effProvider = cfgProvider
+	}
+	if effProvider != "" && !strings.EqualFold(effProvider, "openai") {
 		return appserver.EffectiveAuth{
 			Kind:     appserver.CodexAuthExternalProv,
-			Provider: lsPlan.ProviderHint,
-			Via:      appserver.ExternalProviderLabel(lsPlan.ProviderHint),
+			Provider: effProvider,
+			Via:      appserver.ExternalProviderLabel(effProvider),
 		}, true
 	}
 
 	parsed := parseCodexLoginStatusStreams(stdout, stderr)
 	return parsed, parsed.Kind != appserver.CodexAuthUnknown
+}
+
+// shouldSkipCodexAuthFile reports whether Codex is authenticating via a non-file
+// credential source so $CODEX_HOME/auth.json must NOT be read or sent to wham/usage.
+func shouldSkipCodexAuthFile(spec AgentSpec, auth appserver.EffectiveAuth) bool {
+	if envLookup(spec.Env, "CODEX_ACCESS_TOKEN") != "" {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(auth.AuthMethod)) {
+	case "personalaccesstoken", "agentidentity", "chatgptauthtokens":
+		return true
+	}
+	switch strings.ToLower(appserver.EffectiveCredentialsStore(specCommand(spec), spec.Args, spec.Env)) {
+	case "keyring", "ephemeral":
+		return true
+	}
+	return false
 }

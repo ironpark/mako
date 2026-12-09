@@ -132,21 +132,36 @@ func (r *codexUsageReporter) BeginResolve(epoch uint64, clearPending bool) (uint
 		return 0, false
 	}
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if r.closed || epoch == 0 || epoch < r.epoch {
+		r.mu.Unlock()
 		return 0, false
 	}
+	wasResolved := r.resolved
+	epochAdvanced := epoch > r.epoch
 	r.cancelProbeLocked()
-	if epoch > r.epoch {
+	if epochAdvanced {
 		r.epoch = epoch
 		r.clearPendingLocked()
-	} else if clearPending || r.resolved {
+	} else if clearPending || wasResolved {
 		r.clearPendingLocked()
 	}
 	r.seq++
+	seq := r.seq
 	r.resolved = false
 	r.acct = nil
-	return r.seq, true
+	var (
+		onAcct  func(string)
+		encoded string
+	)
+	if (wasResolved || epochAdvanced) && r.onAccount != nil {
+		onAcct = r.onAccount
+		encoded = r.encodedLocked()
+	}
+	r.mu.Unlock()
+	if onAcct != nil {
+		onAcct(encoded)
+	}
+	return seq, true
 }
 
 // StartAsyncResolve begins an asynchronous auth check bound to (epoch, seq) and
@@ -168,11 +183,13 @@ func (r *codexUsageReporter) StartAsyncResolve(
 		r.mu.Unlock()
 		return
 	}
+	wasResolved := r.resolved
+	epochAdvanced := epoch > r.epoch
 	r.cancelProbeLocked()
-	if epoch > r.epoch {
+	if epochAdvanced {
 		r.epoch = epoch
 		r.clearPendingLocked()
-	} else if clearPending || r.resolved {
+	} else if clearPending || wasResolved {
 		r.clearPendingLocked()
 	}
 	r.seq++
@@ -181,7 +198,19 @@ func (r *codexUsageReporter) StartAsyncResolve(
 	r.acct = nil
 	pctx, pcancel := context.WithTimeout(parentCtx, codexAsyncAuthTimeout)
 	r.probeCancel = pcancel
+	var (
+		onAcct  func(string)
+		encoded string
+	)
+	if (wasResolved || epochAdvanced) && r.onAccount != nil {
+		onAcct = r.onAccount
+		encoded = r.encodedLocked()
+	}
 	r.mu.Unlock()
+
+	if onAcct != nil {
+		onAcct(encoded)
+	}
 
 	go func() {
 		defer pcancel()
@@ -253,21 +282,27 @@ func (r *codexUsageReporter) EnsureBootResolved(epoch uint64, auth appserver.Eff
 	return r.applyAuthUnlock(auth)
 }
 
-// ResetAndResolve advances to a strictly newer epoch (for example during
-// forceRestartCodexBridge), clears all pre-restart pending state, cancels any
-// prior probe, and resolves with the new process's boot auth.
-func (r *codexUsageReporter) ResetAndResolve(newEpoch uint64, auth appserver.EffectiveAuth) bool {
+// ResolveBoot clears any pre-swap pending observations, cancels any prior
+// probe, advances seq, and binds boot auth for (epoch, seq) when not
+// superseded by a newer epoch or sequence. Used by forceRestartCodexBridge
+// after BeginResolve(targetEpoch, true) and BEFORE exposing the new app-server
+// client to runCodexBridge.
+func (r *codexUsageReporter) ResolveBoot(epoch, seq uint64, auth appserver.EffectiveAuth) bool {
 	if r == nil {
 		return false
 	}
 	r.mu.Lock()
-	if r.closed || newEpoch <= r.epoch {
+	if r.closed || epoch == 0 || epoch < r.epoch {
+		r.mu.Unlock()
+		return false
+	}
+	if epoch == r.epoch && seq < r.seq {
 		r.mu.Unlock()
 		return false
 	}
 	r.cancelProbeLocked()
-	r.epoch = newEpoch
-	r.seq++
+	r.epoch = epoch
+	r.seq = max(r.seq, seq) + 1
 	r.clearPendingLocked()
 	return r.applyAuthUnlock(auth)
 }

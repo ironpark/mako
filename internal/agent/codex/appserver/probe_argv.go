@@ -41,6 +41,12 @@ type ProbePlan struct {
 	// ProviderHint is the effective model_provider hint observed in CLI/profile overrides.
 	ProviderHint string
 
+	// CredStoreHint is the effective cli_auth_credentials_store hint observed in CLI/profile overrides.
+	CredStoreHint string
+
+	// StrictConfig reports whether --strict-config was present on the CLI.
+	StrictConfig bool
+
 	// EffectiveFlagsKey is a deterministic string encoding auth/provider-affecting
 	// CLI flags (empty when none are present).
 	EffectiveFlagsKey string
@@ -175,8 +181,9 @@ type parsedProbeFlags struct {
 	profileInvalid bool
 	externalRemote bool
 
-	providerHint string
-	authFlagsKey string
+	providerHint  string
+	credStoreHint string
+	authFlagsKey  string
 }
 
 func parseProbeCLIArgs(args []string) parsedProbeFlags {
@@ -273,6 +280,9 @@ func (p *parsedProbeFlags) recordConfigOverride(kv string, authKeyParts *[]strin
 	p.configOverrides = append(p.configOverrides, kv)
 	if mp, ok := parseStringConfig(kv, "model_provider"); ok {
 		p.providerHint = mp
+	}
+	if cs, ok := parseStringConfig(kv, "cli_auth_credentials_store"); ok {
+		p.credStoreHint = cs
 	}
 	if isAuthAffectingConfigKey(kv) {
 		*authKeyParts = append(*authKeyParts, "-c:"+strings.TrimSpace(kv))
@@ -404,6 +414,8 @@ func BuildProbeArgv(command, args []string, env map[string]string, subcmd ProbeS
 	plan := ProbePlan{
 		Profile:           parsed.profile,
 		ProviderHint:      parsed.providerHint,
+		CredStoreHint:     parsed.credStoreHint,
+		StrictConfig:      parsed.strictConfig,
 		EffectiveFlagsKey: parsed.authFlagsKey,
 	}
 
@@ -437,6 +449,9 @@ func BuildProbeArgv(command, args []string, env map[string]string, subcmd ProbeS
 		if plan.ProviderHint == "" && prof.modelProvider != "" {
 			plan.ProviderHint = prof.modelProvider
 		}
+		if plan.CredStoreHint == "" && prof.credStore != "" {
+			plan.CredStoreHint = prof.credStore
+		}
 	}
 
 	if len(prefix) == 0 || strings.TrimSpace(prefix[0]) == "" {
@@ -468,6 +483,107 @@ func BuildProbeArgv(command, args []string, env map[string]string, subcmd ProbeS
 	}
 	plan.Argv = argv
 	return plan
+}
+
+// ReadHomeConfigAuth inspects `<CODEX_HOME>/config.toml` (bounded to 1 MiB)
+// for top-level `model_provider` and `cli_auth_credentials_store` (plus an
+// active `[profiles.<name>]` table when top-level `profile` is set in
+// `config.toml`).
+//
+// Missing `config.toml` returns ("", "", true). An existing file that is
+// unreadable, oversized, unparseable TOML, or has non-string auth fields
+// returns ("", "", false) so callers can fail closed.
+func ReadHomeConfigAuth(env map[string]string) (modelProvider, credStore string, ok bool) {
+	homeDir := codexHomeFromEnv(env)
+	if homeDir == "" {
+		return "", "", true
+	}
+	path := filepath.Join(homeDir, "config.toml")
+	info, err := os.Stat(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return "", "", true
+		}
+		return "", "", false
+	}
+	if info.IsDir() || info.Size() > maxProfileConfigBytes {
+		return "", "", false
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return "", "", false
+	}
+	var doc map[string]any
+	if _, err := toml.Decode(string(raw), &doc); err != nil {
+		return "", "", false
+	}
+	if v, exists := doc["model_provider"]; exists {
+		s, isStr := v.(string)
+		if !isStr {
+			return "", "", false
+		}
+		modelProvider = strings.TrimSpace(s)
+	}
+	if v, exists := doc["cli_auth_credentials_store"]; exists {
+		s, isStr := v.(string)
+		if !isStr {
+			return "", "", false
+		}
+		credStore = strings.TrimSpace(s)
+	}
+	if v, exists := doc["profile"]; exists {
+		profName, isStr := v.(string)
+		if !isStr {
+			return "", "", false
+		}
+		if profName = strings.TrimSpace(profName); profName != "" {
+			if profiles, hasProfiles := doc["profiles"].(map[string]any); hasProfiles {
+				if sub, hasSub := profiles[profName].(map[string]any); hasSub {
+					if pv, exists := sub["model_provider"]; exists {
+						s, isStr := pv.(string)
+						if !isStr {
+							return "", "", false
+						}
+						if s = strings.TrimSpace(s); s != "" {
+							modelProvider = s
+						}
+					}
+					if pv, exists := sub["cli_auth_credentials_store"]; exists {
+						s, isStr := pv.(string)
+						if !isStr {
+							return "", "", false
+						}
+						if s = strings.TrimSpace(s); s != "" {
+							credStore = s
+						}
+					}
+				}
+			}
+		}
+	}
+	return modelProvider, credStore, true
+}
+
+// EffectiveCredentialsStore resolves the effective `cli_auth_credentials_store`
+// setting from CLI `-c` flags (highest precedence), `-p`/`--profile` config,
+// and `<CODEX_HOME>/config.toml` (lowest precedence).
+func EffectiveCredentialsStore(command, args []string, env map[string]string) string {
+	_, inlineArgs := SplitCommandPrefix(command)
+	allArgs := slices.Concat(inlineArgs, args)
+	parsed := parseProbeCLIArgs(allArgs)
+	if parsed.credStoreHint != "" {
+		return parsed.credStoreHint
+	}
+	if parsed.profile != "" && !parsed.profileInvalid {
+		if prof, ok := readProfileAuthOverrides(parsed.profile, env); ok && prof.credStore != "" {
+			return prof.credStore
+		}
+	}
+	_, cfgStore, ok := ReadHomeConfigAuth(env)
+	if ok {
+		return cfgStore
+	}
+	return ""
 }
 
 // EffectiveAuthFlagsKey returns a canonical string capturing auth/provider-affecting
