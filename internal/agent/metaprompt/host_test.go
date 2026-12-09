@@ -395,7 +395,7 @@ func TestHostWallTimeoutAndCancelCause(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	_, comp, err := m.prepare()
+	_, comp, prog, err := m.prepare()
 	if err != nil {
 		t.Fatalf("prepare: %v", err)
 	}
@@ -411,7 +411,7 @@ func TestHostWallTimeoutAndCancelCause(t *testing.T) {
 
 	b := newBudget(context.Background(), 50*time.Millisecond, 90*time.Millisecond)
 	defer b.release()
-	_, err = evalMetaPromptJS(b, m, comp.Program, nil, nil, nil, host)
+	_, err = evalMetaPromptJS(b, m, comp.Program, prog, nil, nil, nil, host)
 	if !sawDeadline {
 		t.Fatal("host.Ask ctx did not carry a deadline")
 	}

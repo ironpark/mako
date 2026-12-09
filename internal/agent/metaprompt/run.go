@@ -27,6 +27,7 @@ const maxConcurrentHostCalls = 16
 var (
 	cacheDirMu sync.RWMutex
 	jsCacheDir string
+	jsCache    qngg.Cache
 
 	// Test hooks for QuickJS value leak checks and on-disk cache verification.
 	jsLeakCheck         bool
@@ -38,7 +39,10 @@ var (
 // QuickJS WebAssembly module used by meta prompt runtimes.
 func SetCacheDir(dir string) {
 	cacheDirMu.Lock()
-	jsCacheDir = dir
+	if jsCacheDir != dir {
+		jsCacheDir = dir
+		jsCache = nil
+	}
 	cacheDirMu.Unlock()
 }
 
@@ -49,13 +53,49 @@ func getCacheDir() string {
 	return dir
 }
 
+func getJSCache() (qngg.Cache, error) {
+	cacheDirMu.RLock()
+	dir, c := jsCacheDir, jsCache
+	cacheDirMu.RUnlock()
+	if dir == "" || c != nil {
+		return c, nil
+	}
+	cacheDirMu.Lock()
+	defer cacheDirMu.Unlock()
+	if jsCacheDir == "" {
+		return nil, nil
+	}
+	if jsCache != nil {
+		return jsCache, nil
+	}
+	dc, err := qngg.NewDirCache(jsCacheDir)
+	if err != nil {
+		return nil, err
+	}
+	jsCache = dc
+	return dc, nil
+}
+
 func newJSRuntime() (*qngg.Runtime, error) {
-	return qngg.New(qngg.Config{
-		MemoryLimit:       scriptMemory,
-		CacheDir:          getCacheDir(),
-		DisableBuildCache: jsDisableBuildCache,
-		LeakCheck:         jsLeakCheck,
-	})
+	opts := []qngg.Option{
+		qngg.WithMemoryLimit(scriptMemory),
+	}
+	if cache, err := getJSCache(); err != nil {
+		return nil, err
+	} else if cache != nil {
+		opts = append(opts, qngg.WithCache(cache))
+	}
+	if jsDisableBuildCache {
+		opts = append(opts, qngg.WithDisableBuildCache())
+	}
+	if jsLeakCheck {
+		opts = append(opts, qngg.WithLeakCheck())
+	}
+	return qngg.New(opts...)
+}
+
+func wrapMetaPromptProgram(program string) string {
+	return "try {\n" + program + "\n} catch (__makoUncaught) {\n__makoReportErr(__makoUncaught);\nthrow __makoUncaught;\n} finally {\n__makoFinish();\n}\n"
 }
 
 func transpileTSBlock(code string) (string, error) {
@@ -138,40 +178,58 @@ func (m *MetaPrompt) read() ([]*spec.Node, error) {
 	if m.nodes != nil {
 		return m.nodes, nil
 	}
-	nodes, _, err := m.prepare()
+	nodes, _, _, err := m.prepare()
 	return nodes, err
 }
 
-func (m *MetaPrompt) prepare() ([]*spec.Node, *spec.Compiled, error) {
+func (m *MetaPrompt) prepare() ([]*spec.Node, *spec.Compiled, *qngg.Program, error) {
 	nodes, err := spec.ParseBody(m.Body)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	if err := transpileTSScripts(nodes); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
-	if exprHoles(nodes) {
-		rt, err := newJSRuntime()
-		if err != nil {
-			return nil, nil, fmt.Errorf("JavaScript: %w", err)
+	var rt *qngg.Runtime
+	ensureRT := func() (*qngg.Runtime, error) {
+		if rt != nil {
+			return rt, nil
 		}
-		demote(rt, nodes)
-		closeQuietly(rt)
+		var rerr error
+		rt, rerr = newJSRuntime()
+		if rerr != nil {
+			return nil, fmt.Errorf("JavaScript: %w", rerr)
+		}
+		return rt, nil
+	}
+	defer func() {
+		if rt != nil {
+			closeQuietly(rt)
+		}
+	}()
+	if exprHoles(nodes) {
+		r, err := ensureRT()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		demote(r, nodes)
 	}
 	comp, err := m.MetaPrompt.Compile(nodes)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
+	var prog *qngg.Program
 	if !spec.Plain(nodes, &m.MetaPrompt) {
-		if err := checkJS(comp); err != nil {
-			return nil, nil, err
+		prog, err = checkJS(ensureRT, m.Name, comp)
+		if err != nil {
+			return nil, nil, nil, err
 		}
 	}
 	if nodes == nil {
 		// Keep a non-nil slice so an empty parsed body retains its immutable snapshot.
 		nodes = []*spec.Node{}
 	}
-	return nodes, comp, nil
+	return nodes, comp, prog, nil
 }
 
 func exprHoles(nodes []*spec.Node) bool {
@@ -185,7 +243,7 @@ func exprHoles(nodes []*spec.Node) bool {
 func demote(rt *qngg.Runtime, nodes []*spec.Node) {
 	spec.WalkNodes(nodes, func(n *spec.Node) {
 		if n.Kind == "hole" && !n.Name {
-			if _, err := rt.Compile("hole", "("+n.Text+")", qngg.TopLevelAwait()); err != nil {
+			if _, err := rt.Compile("("+n.Text+")", qngg.WithFilename("hole"), qngg.WithTopLevelAwait()); err != nil {
 				n.Kind, n.Text = "text", n.Raw
 			}
 		}
@@ -205,9 +263,9 @@ func (m *MetaPrompt) FillWith(ctx context.Context, values map[string]any, builti
 	if err != nil {
 		return "", err
 	}
-	nodes, comp := m.nodes, m.comp
+	nodes, comp, prog := m.nodes, m.comp, m.prog
 	if nodes == nil {
-		if nodes, comp, err = m.prepare(); err != nil {
+		if nodes, comp, prog, err = m.prepare(); err != nil {
 			return "", err
 		}
 	}
@@ -219,7 +277,7 @@ func (m *MetaPrompt) FillWith(ctx context.Context, values map[string]any, builti
 		return m.MetaPrompt.FillPlainNodes(nodes, raw, builtins), nil
 	}
 	if comp == nil {
-		if _, comp, err = m.prepare(); err != nil {
+		if _, comp, prog, err = m.prepare(); err != nil {
 			return "", err
 		}
 	}
@@ -229,7 +287,7 @@ func (m *MetaPrompt) FillWith(ctx context.Context, values map[string]any, builti
 	}
 	budget := newBudget(ctx, scriptTimeout, wallTimeout)
 	defer budget.release()
-	return evalMetaPromptJS(budget, m, comp.Program, raw, typed, builtins, host)
+	return evalMetaPromptJS(budget, m, comp.Program, prog, raw, typed, builtins, host)
 }
 
 func scriptError(err error) error {
@@ -237,34 +295,40 @@ func scriptError(err error) error {
 	switch {
 	case errors.Is(err, qngg.ErrInterrupted):
 		return fmt.Errorf("its JavaScript ran too long")
+	case errors.Is(err, qngg.ErrWasmTrap):
+		return fmt.Errorf("its JavaScript calls went deeper than they may")
 	case errors.As(err, &jsErr):
 		return fmt.Errorf("%s: %s", jsErr.Name, jsErr.Message)
 	}
 	return err
 }
 
-func checkJS(comp *spec.Compiled) error {
+func checkJS(ensureRT func() (*qngg.Runtime, error), name string, comp *spec.Compiled) (*qngg.Program, error) {
 	if comp == nil || (len(comp.Checks) == 0 && comp.Program == "") {
-		return nil
+		return nil, nil
 	}
-	rt, err := newJSRuntime()
+	rt, err := ensureRT()
 	if err != nil {
-		return fmt.Errorf("JavaScript: %w", err)
+		return nil, err
 	}
-	defer closeQuietly(rt)
 	for _, ch := range comp.Checks {
-		var opts []qngg.EvalOption
+		opts := []qngg.EvalOption{qngg.WithFilename(ch.What)}
 		if ch.Await {
-			opts = append(opts, qngg.TopLevelAwait())
+			opts = append(opts, qngg.WithTopLevelAwait())
 		}
-		if _, err := rt.Compile(ch.What, ch.Code, opts...); err != nil {
-			return fmt.Errorf("%s: %w", ch.What, scriptError(err))
+		if _, err := rt.Compile(ch.Code, opts...); err != nil {
+			return nil, fmt.Errorf("%s: %w", ch.What, scriptError(err))
 		}
 	}
 	if comp.Program != "" {
-		if _, err := rt.Compile("meta-prompt", comp.Program, qngg.TopLevelAwait()); err != nil {
-			return fmt.Errorf("the meta prompt: %w", scriptError(err))
+		if _, err := rt.Compile(comp.Program, qngg.WithFilename("meta-prompt"), qngg.WithTopLevelAwait()); err != nil {
+			return nil, fmt.Errorf("the meta prompt: %w", scriptError(err))
 		}
+		prog, err := rt.Compile(wrapMetaPromptProgram(comp.Program), qngg.WithFilename(name+".md"), qngg.WithTopLevelAwait())
+		if err != nil {
+			return nil, fmt.Errorf("the meta prompt: %w", scriptError(err))
+		}
+		return prog, nil
 	}
-	return nil
+	return nil, nil
 }

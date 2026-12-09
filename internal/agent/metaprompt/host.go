@@ -1021,7 +1021,7 @@ const makoPreludeJS = `const [mako, __makoReportErr, __makoFinish] = (() => {
 })();
 `
 
-func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[string]string, typed map[string]any, builtins map[string]string, host Host) (_ string, err error) {
+func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, prog *qngg.Program, raw map[string]string, typed map[string]any, builtins map[string]string, host Host) (_ string, err error) {
 	defer trappedScript(&err)
 
 	b.pauseSync()
@@ -1197,16 +1197,20 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 		return "", err
 	}
 
-	if initV, err := rt.Eval(b, "mako-prelude.js", makoPreludeJS); err != nil {
+	if err := rt.WithScope(func(_ *qngg.Scope) error {
+		_, err := rt.Eval(b, makoPreludeJS, qngg.WithFilename("mako-prelude.js"))
+		return err
+	}); err != nil {
 		return "", scriptErrorWithBudget(b, err)
-	} else {
-		initV.Free()
 	}
 
-	wrappedProgram := "try {\n" + program + "\n} catch (__makoUncaught) {\n__makoReportErr(__makoUncaught);\nthrow __makoUncaught;\n} finally {\n__makoFinish();\n}\n"
-
 	resume()
-	v, err := rt.Eval(b, m.Name+".md", wrappedProgram, qngg.TopLevelAwait())
+	var v *qngg.Value
+	if prog != nil {
+		v, err = rt.Run(b, prog)
+	} else {
+		v, err = rt.Eval(b, wrapMetaPromptProgram(program), qngg.WithFilename(m.Name+".md"), qngg.WithTopLevelAwait())
+	}
 	stopHostCalls()
 	if err != nil {
 		baseErr := scriptErrorWithBudget(b, err)

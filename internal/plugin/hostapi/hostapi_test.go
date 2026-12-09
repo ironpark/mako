@@ -70,7 +70,7 @@ func (testHandler) FilesReadFile(context.Context, *ReadFileRequest) (*ReadFileRe
 // Run the generated SDK against the same dispatcher as the compiled component,
 // including protojson's enum names and flattened oneof fields.
 func TestV2QuickJSBindings(t *testing.T) {
-	rt, err := qngg.New(qngg.Config{})
+	rt, err := qngg.New()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ const event = decodePluginEvent({id:"e", jobCompleted:{
 assert(event.topic === "job.completed" && event.payload.result.value.runId === runId &&
        !("jobCompleted" in event), "wrong event discriminator");
 `
-	v, err := rt.Eval(ctx, "v2.mjs", script, qngg.AsModule())
+	v, err := rt.Eval(ctx, script, qngg.WithFilename("v2.mjs"), qngg.WithModule())
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -51,9 +51,9 @@ func resolveMakoGitModule(name string) (actualName string, code string, err erro
 
 func newMakoGitTestRuntime(t *testing.T) *qngg.Runtime {
 	t.Helper()
-	rt, err := qngg.New(qngg.Config{
-		Transform: typescript.Transform,
-		ModuleLoader: func(_ context.Context, name string) (string, error) {
+	rt, err := qngg.New(
+		qngg.WithTransform(typescript.Transform),
+		qngg.WithModuleLoader(func(_ context.Context, name string) (string, error) {
 			actualName, code, err := resolveMakoGitModule(name)
 			if err != nil {
 				return "", err
@@ -62,8 +62,8 @@ func newMakoGitTestRuntime(t *testing.T) *qngg.Runtime {
 				return typescript.Transform(actualName, code)
 			}
 			return code, nil
-		},
-	})
+		}),
+	)
 	if err != nil {
 		t.Fatalf("qngg.New: %v", err)
 	}
@@ -75,7 +75,7 @@ func evalMakoGit(t *testing.T, name, script string) string {
 	t.Helper()
 	rt := newMakoGitTestRuntime(t)
 	ctx := t.Context()
-	val, err := rt.Eval(ctx, name, script, qngg.AsModule())
+	val, err := rt.Eval(ctx, script, qngg.WithFilename(name), qngg.WithModule())
 	if err != nil {
 		t.Fatalf("%s: %v", name, err)
 	}

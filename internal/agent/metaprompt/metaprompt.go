@@ -6,6 +6,8 @@ package metaprompt
 import (
 	"context"
 
+	"github.com/ironpark/qngg"
+
 	"github.com/ironpark/mako/internal/agent/metaprompt/spec"
 )
 
@@ -135,6 +137,7 @@ type MetaPrompt struct {
 	spec.MetaPrompt
 	nodes []*spec.Node
 	comp  *spec.Compiled
+	prog  *qngg.Program
 }
 
 func Complete(before string) (Completion, bool) { return spec.Complete(before) }
@@ -192,11 +195,11 @@ func Parse(name string, content []byte) (*MetaPrompt, error) {
 		return nil, err
 	}
 	m := &MetaPrompt{MetaPrompt: *sm}
-	nodes, comp, err := m.prepare()
+	nodes, comp, prog, err := m.prepare()
 	if err != nil {
 		return nil, err
 	}
-	m.nodes, m.comp = nodes, comp
+	m.nodes, m.comp, m.prog = nodes, comp, prog
 	m.MetaPrompt.SetParsedNodes(nodes)
 	return m, nil
 }

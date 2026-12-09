@@ -2,6 +2,7 @@ package metaprompt
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -150,6 +151,43 @@ func TestMetaPromptCacheDir(t *testing.T) {
 	}
 	if len(entries) == 0 {
 		t.Fatalf("expected cached QuickJS module files in %s", dir)
+	}
+}
+
+func TestMetaPromptPrecompiledProgramConcurrentReuse(t *testing.T) {
+	src := `---
+args:
+  - name: n
+    type: integer
+---
+Literal {{.NotJS}} and val={{n * 3}}`
+	m, err := Parse("precompiled", []byte(src))
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if m.prog == nil {
+		t.Fatal("expected Parse to retain precompiled *qngg.Program")
+	}
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	for i := range 8 {
+		wg.Go(func() {
+			got, err := m.Fill(context.Background(), map[string]any{"n": i + 1}, nil)
+			if err != nil {
+				errs <- err
+				return
+			}
+			want := fmt.Sprintf("Literal {{.NotJS}} and val=%d", (i+1)*3)
+			if got != want {
+				errs <- fmt.Errorf("n=%d: got %q, want %q", i+1, got, want)
+			}
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatalf("concurrent Fill with precompiled Program: %v", err)
 	}
 }
 

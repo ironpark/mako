@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/ironpark/qngg"
 	"github.com/ironpark/qngg/typescript"
@@ -82,6 +83,13 @@ func startPluginRuntime(ctx context.Context, v *version, lim Limits, cacheDir st
 	return startJSRuntime(ctx, v, lim, cacheDir, bundled, h.bridge)
 }
 
+// sharedJSCaches caches qngg.NewDirCache handles per on-disk directory so all
+// JS plugin runtimes share one qngg.Cache instance.
+var (
+	sharedJSCachesMu sync.Mutex
+	sharedJSCaches   = map[string]qngg.Cache{}
+)
+
 // jsCacheDir returns the shared on-disk cache directory for QuickJS's compiled
 // WebAssembly binary, derived from a plugin's per-ID cacheDir.
 func jsCacheDir(cacheDir string) string {
@@ -89,6 +97,23 @@ func jsCacheDir(cacheDir string) string {
 		return ""
 	}
 	return filepath.Join(filepath.Dir(cacheDir), "_qngg")
+}
+
+func sharedJSCache(dir string) (qngg.Cache, error) {
+	if dir == "" {
+		return nil, nil
+	}
+	sharedJSCachesMu.Lock()
+	defer sharedJSCachesMu.Unlock()
+	if c, ok := sharedJSCaches[dir]; ok {
+		return c, nil
+	}
+	c, err := qngg.NewDirCache(dir)
+	if err != nil {
+		return nil, err
+	}
+	sharedJSCaches[dir] = c
+	return c, nil
 }
 
 // jsRuntime is a plugin's runtime: one version of its code, started. It
@@ -133,27 +158,38 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 	if hostDelay != nil {
 		hostDelay()
 	}
-	rt, err := qngg.New(qngg.Config{
-		MemoryLimit:       lim.Memory,
-		MaxStackSize:      lim.Stack,
-		CacheDir:          jsCacheDir(cacheDir),
-		DisableBuildCache: jsDisableBuildCache,
-		LeakCheck:         jsLeakCheck,
-		Transform:         typescript.Transform,
-		ModuleLoader: func(_ context.Context, name string) (string, error) {
+	opts := []qngg.Option{
+		qngg.WithMemoryLimit(lim.Memory),
+		qngg.WithMaxStackSize(lim.Stack),
+		qngg.WithTransform(typescript.Transform),
+		qngg.WithModuleLoader(func(_ context.Context, name string) (string, error) {
 			actualName, code, ok := resolvePluginModule(v.src, name)
 			if !ok {
 				return "", fmt.Errorf("could not load module %q: %w", name, fs.ErrNotExist)
 			}
-			// qngg passes the imported specifier (name) to Config.Transform, so
+			// qngg passes the imported specifier (name) to WithTransform, so
 			// when "./helper.js" or "./helper" resolves to "helper.ts", transpile
 			// it here before returning it to QuickJS.
 			if typescript.IsTypeScript(actualName) && !typescript.IsTypeScript(name) {
 				return typescript.Transform(actualName, code)
 			}
 			return code, nil
-		},
-	})
+		}),
+	}
+	if sharedDir := jsCacheDir(cacheDir); sharedDir != "" {
+		cache, cerr := sharedJSCache(sharedDir)
+		if cerr != nil {
+			return nil, fmt.Errorf("JavaScript: %w", cerr)
+		}
+		opts = append(opts, qngg.WithCache(cache))
+	}
+	if jsDisableBuildCache {
+		opts = append(opts, qngg.WithDisableBuildCache())
+	}
+	if jsLeakCheck {
+		opts = append(opts, qngg.WithLeakCheck())
+	}
+	rt, err := qngg.New(opts...)
 	if err != nil {
 		return nil, fmt.Errorf("JavaScript: %w", err)
 	}
@@ -227,9 +263,10 @@ func startJSRuntime(ctx context.Context, v *version, lim Limits, cacheDir string
 		}
 	}
 	entry, _ := json.Marshal(v.man.Entry)
-	r, err := rt.Eval(ctx, "@mako/boot.js",
+	r, err := rt.Eval(ctx,
 		fmt.Sprintf("import R from %q;\nimport plugin from %s;\nexport default R.boot(plugin);\n", preludeModule, entry),
-		qngg.AsModule())
+		qngg.WithFilename("@mako/boot.js"),
+		qngg.WithModule())
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", v.man.Entry, jsError(err))
 	}
@@ -267,6 +304,12 @@ func trapped(err *error) {
 	}
 }
 
+// closeScopeQuietly closes a scope on a runtime that may have trapped.
+func closeScopeQuietly(s *qngg.Scope) {
+	defer func() { _ = recover() }()
+	s.Close()
+}
+
 // freeQuietly frees a value on a runtime that may have trapped.
 func freeQuietly(v *qngg.Value) {
 	defer func() { _ = recover() }()
@@ -298,17 +341,17 @@ func (j *jsRuntime) invoke(ctx context.Context, method string, args ...any) (_ s
 	if hasEnvelope(method) {
 		args = append([]any{guestToken(ctx)}, args...)
 	}
+	scope := j.rt.Scope()
+	defer closeScopeQuietly(scope)
 	v, err := j.r.Invoke(ctx, method, args...)
 	if err != nil {
 		return "", err
 	}
-	defer v.Free()
 	if v.IsPromise() {
 		done, err := v.Await(ctx)
 		if err != nil {
 			return "", err
 		}
-		defer done.Free()
 		v = done
 	}
 	if v.IsString() {
