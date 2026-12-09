@@ -785,9 +785,11 @@ func (r refusingSandbox) Supported() error {
 	return errors.New("no sandbox backend here")
 }
 
-// A branch whose session would be refused is refused before anything is
-// saved for it.
-func TestABranchIsRefusedBeforeItIsSaved(t *testing.T) {
+// boxedBranchSource is a daemon running an agy session in the sandbox,
+// and a branch of it from its first turn, whose draft is that turn's
+// prompt.
+func boxedBranchSource(t *testing.T) (*Daemon, *protocol.BranchSessionFromTurn) {
+	t.Helper()
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	project := t.TempDir()
@@ -809,17 +811,25 @@ func TestABranchIsRefusedBeforeItIsSaved(t *testing.T) {
 	d.sessions.add(src)
 	d.sessionMu.Lock()
 	d.saved[src.ID()] = savedSession{Info: src.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}, TranscriptPath: logPath, Sandbox: agentspec.SandboxWorkspace}
-	before := int32(len(d.saved))
 	d.sessionMu.Unlock()
-	var most atomic.Int32
-	d.confinement = refusingSandbox{d: d, most: &most}
-	_, err = d.branchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
+	return d, &protocol.BranchSessionFromTurn{
 		SourceSessionId:        src.ID(),
 		ExpectedConversationId: convID,
 		SegmentUserTurn:        proto.Uint32(0),
 		PromptSha256:           protocol.PromptSHA256("boxed prompt"),
-	})
-	if err == nil || !strings.Contains(err.Error(), "no sandbox backend here") {
+	}
+}
+
+// A branch whose session would be refused is refused before anything is
+// saved for it.
+func TestABranchIsRefusedBeforeItIsSaved(t *testing.T) {
+	d, branch := boxedBranchSource(t)
+	d.sessionMu.Lock()
+	before := int32(len(d.saved))
+	d.sessionMu.Unlock()
+	var most atomic.Int32
+	d.confinement = refusingSandbox{d: d, most: &most}
+	if _, err := d.branchSessionFromTurn(t.Context(), branch); err == nil || !strings.Contains(err.Error(), "no sandbox backend here") {
 		t.Fatalf("branch: %v, want the platform's refusal", err)
 	}
 	if most.Load() != before {
@@ -930,5 +940,190 @@ func TestAnAttachAfterAFailedStartFindsNoSession(t *testing.T) {
 	}
 	if _, ok := d.sessions.get(id); ok {
 		t.Fatal("the attach started a session")
+	}
+}
+
+// A sandboxed session's controls are offered the models of its agent's
+// catalog only as cached, as it starts and as it is configured (a model
+// not among them retried): asking the agent would run it outside the
+// sandbox. An unsandboxed session's ask it.
+func TestASandboxedSessionsControlsRunNoAgentForACatalog(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	bin, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	script := "#!/bin/sh\ntouch '" + ran + "'\nprintf 'gemini-4-neon-high\\tGemini 4 Neon (High)\\n'\n"
+	if err := os.WriteFile(filepath.Join(bin, "agy"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"agy": {Command: []string{filepath.Join(bin, "agy")}, Env: map[string]string{"HOME": t.TempDir()}}})
+	id := newSessionID()
+	s, err := session.StartHeadless(session.Spec{ID: id, NodeID: "node", Project: project, Agent: "agy"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	save := func(box string) {
+		d.sessionMu.Lock()
+		d.saved[id] = savedSession{Info: s.Info(), Sandbox: box}
+		d.sessionMu.Unlock()
+	}
+	save(agentspec.SandboxWorkspace)
+	<-d.seedDynamicModels(s)
+	_ = d.ensureDynamicModelsForConfigure(t.Context(), s, "unavailable")
+	if _, err := os.Stat(ran); err == nil {
+		t.Fatal("a sandboxed session's controls ran its agent for a catalog")
+	}
+	save("")
+	_ = d.ensureDynamicModelsForConfigure(t.Context(), s, "unavailable")
+	if _, err := os.Stat(ran); err != nil {
+		t.Fatal("an unsandboxed session's controls did not ask its agent")
+	}
+}
+
+// renamingSandbox renames a session as its ACP start makes its sandbox,
+// once the start has read the session, before it saves it, and refuses
+// the agent's command.
+type renamingSandbox struct {
+	unconfinedSandbox
+	rename func()
+}
+
+func (r renamingSandbox) Supported() error {
+	buf := make([]byte, 1<<16)
+	if strings.Contains(string(buf[:runtime.Stack(buf, false)]), "startACPSession") {
+		r.rename()
+	}
+	return nil
+}
+
+func (renamingSandbox) Command(sandbox.Spec, []string) ([]string, error) {
+	return nil, errors.New("the sandbox refused")
+}
+
+// A resume refused once saved keeps a name given the session before it
+// was saved, after the resume read the session: what it undoes is only
+// what it changed.
+func TestARefusedResumeKeepsANameGivenBeforeItSaved(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"boxed": {Protocol: agentspec.ProtocolACP, Command: []string{os.Args[0]}, Sandbox: agentspec.SandboxWorkspace}})
+	id := newSessionID()
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(os.TempDir(), "mako-sandbox-"+id)) })
+	d.sessionMu.Lock()
+	d.saved[id] = savedSession{Info: &protocol.SessionInfo{Id: id, Agent: "boxed", Project: project, Name: "original", State: protocol.StateStopped}, Request: &protocol.OpenSession{Agent: "boxed", Project: project}, Sandbox: agentspec.SandboxWorkspace}
+	d.sessionMu.Unlock()
+	renamed := 0
+	d.confinement = renamingSandbox{rename: func() {
+		renamed++
+		if _, err := d.renameSession(id, "renamed"); err != nil {
+			t.Error(err)
+		}
+	}}
+	if _, err := d.resumeSession(t.Context(), id); err == nil || renamed != 1 {
+		t.Fatalf("resume: %v, renamed %d times, want it refused once renamed", err, renamed)
+	}
+	if e, _ := d.savedEntry(id); e.Info.GetName() != "renamed" || e.Info.GetState() != protocol.StateStopped || e.Intent != "" || e.StartID != "" {
+		t.Fatalf("saved %q %s (intent %q), want the stopped session as renamed", e.Info.GetName(), e.Info.GetState(), e.Intent)
+	}
+}
+
+// A session stopped for a switch that failed is saved stopped, as by the
+// user: a restart does not start it again.
+func TestAFailedSwitchsSourceIsNotRestored(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	source := agentspec.Agent{Protocol: agentspec.ProtocolACP, Command: []string{os.Args[0]}, Env: map[string]string{"MAKO_TEST_ACP_SERVER": "v2"}, ACP: &agentspec.ACPSettings{Version: agentspec.ACPVersion2}}
+	failing := source
+	failing.Env = map[string]string{"MAKO_TEST_ACP_SERVER": "exit"}
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"source": source, "failing": failing})
+	s, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "source", Project: project})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "failing"}); err == nil {
+		t.Fatal("the switch to an agent that exits succeeded")
+	}
+	if err := d.flushSessions(); err != nil {
+		t.Fatal(err)
+	}
+	e, ok := restartACPTestDaemon(t, d).savedEntry(s.ID())
+	if !ok || e.Info.GetAgent() != "source" || e.Info.GetState() != protocol.StateStopped || e.WasRunning {
+		t.Fatalf("saved %v: %s %s, to restore %v; want the source stopped, not to restore", ok, e.Info.GetAgent(), e.Info.GetState(), e.WasRunning)
+	}
+}
+
+// A switch of a session waits for its start under way, and is refused, as
+// of no session, if that start fails.
+func TestASwitchOfASessionWhoseStartFailsIsRefused(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	source, env, ready := gatedACP(t.TempDir())
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"source": source, "target": source})
+	id := newSessionID()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	started, switched := make(chan error, 1), make(chan error, 1)
+	go func() {
+		_, err := d.startSession(ctx, id, &protocol.OpenSession{Agent: "source", Project: project, Env: env})
+		started <- err
+	}()
+	waitForWithin(t, 20*time.Second, "the agent to initialize", func() bool { _, err := os.Stat(ready); return err == nil })
+	go func() {
+		_, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: id, Agent: "target"})
+		switched <- err
+	}()
+	waitForWithin(t, 20*time.Second, "the switch to wait for the start", func() bool {
+		return blockedIn("switchSessionAgent", "lockAfterStart") || blockedIn("switchSessionAgent", "claimStart")
+	})
+	cancel()
+	if err := <-started; err == nil {
+		t.Fatal("a cancelled start succeeded")
+	}
+	if err := <-switched; err == nil || !strings.Contains(err.Error(), "unknown session") {
+		t.Fatalf("switch: %v, want the session unknown", err)
+	}
+	if _, ok := d.sessions.get(id); ok {
+		t.Fatal("the switch started a session")
+	}
+}
+
+// An ACP start left by a panic once its session is registered (as its
+// agent's command is wrapped in its sandbox) leaves it registered nowhere,
+// nor saved.
+func TestAnACPStartLeftByAPanicLeavesNoSession(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	d, project := newACPTestDaemon(t, map[string]agentspec.Agent{"boxed": {Protocol: agentspec.ProtocolACP, Command: []string{os.Args[0]}, Sandbox: agentspec.SandboxWorkspace}})
+	d.confinement = panickingSandbox{supported: true}
+	id := newSessionID()
+	t.Cleanup(func() { _ = os.RemoveAll(filepath.Join(os.TempDir(), "mako-sandbox-"+id)) })
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the start did not panic")
+			}
+		}()
+		_, _ = d.startSession(t.Context(), id, &protocol.OpenSession{Agent: "boxed", Project: project})
+	}()
+	if s, ok := d.sessions.get(id); ok {
+		t.Fatalf("left registered, %s", s.Info().GetState())
+	}
+	if _, ok := d.savedEntry(id); ok {
+		t.Fatal("left saved")
+	}
+}
+
+// A branch left by a panic as its session starts leaves no draft of it.
+func TestABranchLeftByAPanicLeavesNoDraft(t *testing.T) {
+	d, branch := boxedBranchSource(t)
+	d.confinement = panickingSandbox{supported: true}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Fatal("the branch did not panic")
+			}
+		}()
+		_, _ = d.branchSessionFromTurn(t.Context(), branch)
+	}()
+	d.hosts.mu.Lock()
+	drafts := len(d.hosts.drafts)
+	d.hosts.mu.Unlock()
+	if drafts != 0 {
+		t.Fatalf("left %d drafts", drafts)
 	}
 }

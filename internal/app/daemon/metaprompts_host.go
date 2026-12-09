@@ -181,11 +181,9 @@ func (h *daemonMetaPromptHost) Agents(ctx context.Context, agentName string, ref
 	// of it), here or on another node, outside the sandbox of a sandboxed
 	// caller: one is given the catalogs only as cached here, and none of
 	// another node's, which a request cannot keep from running its agents.
-	mode := agent.CatalogModeOf(refresh)
-	sandboxed := h.d.sandboxed(strings.TrimSpace(h.sessionID))
-	if sandboxed {
-		mode = agent.CatalogCacheOnly
-	}
+	caller := strings.TrimSpace(h.sessionID)
+	mode := h.d.catalogModeFor(caller, agent.CatalogModeOf(refresh))
+	sandboxed := h.d.sandboxed(caller)
 	infos := h.targetAgentInfos()
 	configured := h.d.agents()
 

@@ -783,6 +783,14 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		branchName = origName + " (branch)"
 	}
 	d.seedSessionDraft(newID, draftPrompt)
+	// However the start is left (an error, a panic), the draft of a
+	// session it did not start is no session's.
+	branched := false
+	defer func() {
+		if !branched {
+			d.unseedSessionDraft(newID)
+		}
+	}()
 
 	// The session the start resumes, saved by the start alone.
 	seed := savedSession{
@@ -799,9 +807,9 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 
 	nextSession, err := a.start(startCtx)
 	if err != nil {
-		d.unseedSessionDraft(newID)
 		return nil, fmt.Errorf("branch: start %s: %w", targetAgent, err)
 	}
+	branched = true
 
 	// Deliver prior-turn handoff context (if any) into the new session.
 	d.deliverHandoffPrompt(nextSession, resolved, slice.Prompt)
@@ -966,7 +974,11 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	}
 	defer release()
 
-	d.sessionMu.Lock()
+	// The session as a start of it under way leaves it: a session still
+	// starting is not yet one to switch, and may be none once it fails.
+	if err := d.lockAfterStart(ctx, sessionID); err != nil {
+		return nil, err
+	}
 	live, hasLive := d.sessions.get(sessionID)
 	saved, hasSaved := d.saved[sessionID]
 	d.sessionMu.Unlock()
@@ -1194,11 +1206,19 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 		endSwitchClose()
 		return nil, err
 	}
-	// Stopped, core or none, as its record says: what a start replacing
-	// it leaves it as, should that start fail.
+	// Stopped, core or none, as its record says, and stopped deliberately,
+	// for no restore to start again (its exit, the session removed, leaves
+	// it as it is): what a start replacing it leaves it as, should that
+	// start fail.
 	d.sessionMu.Lock()
-	if entry, ok := d.saved[sessionID]; ok && entry.Info.GetState() != protocol.StateStopped {
-		d.journalSessionLocked(sessionID, entry.stopped(nil))
+	if entry, ok := d.saved[sessionID]; ok {
+		next, changed := entry.clearRestoreState()
+		if next.Info.GetState() != protocol.StateStopped {
+			next, changed = next.stopped(nil), true
+		}
+		if changed {
+			d.journalSessionLocked(sessionID, next)
+		}
 	}
 	d.sessionMu.Unlock()
 	return endSwitchClose, nil

@@ -965,6 +965,12 @@ func (d *Daemon) beginStart(ctx context.Context, id string, req *protocol.OpenSe
 		}
 		req = prior.Request
 	}
+	if _, live := d.sessions.get(id); from.replacing && !live && !resumed {
+		// The session replaced is gone (a start of it, waited for, failed):
+		// what the caller read of it is of no session.
+		d.sessionMu.Unlock()
+		return nil, nil, fmt.Errorf("unknown session %q", id)
+	}
 	if from.prior != nil {
 		prior, resumed = *from.prior, true
 	}
@@ -2262,36 +2268,22 @@ func (d *Daemon) publishStartLocked(id string, entry *savedSession) (unpublish f
 	base, existed := d.saved[id]
 	entry.Intent, entry.StartID = "starting", newSessionID()
 	d.journalSessionLocked(id, *entry)
-	start := entry.StartID
+	published := *entry
+	published.Info, published.Request = proto.CloneOf(entry.Info), proto.CloneOf(entry.Request)
 	return func() {
 		d.sessionMu.Lock()
 		defer d.sessionMu.Unlock()
 		cur, ok := d.saved[id]
-		if !ok || cur.StartID != start {
+		if !ok || cur.StartID != published.StartID {
 			return
 		}
 		if existed {
-			d.saved[id] = cur.undoStart(base)
+			d.saved[id] = published.undoStart(base, cur)
 		} else {
 			delete(d.saved, id)
 		}
 		d.journalSessionsLocked()
 	}
-}
-
-// undoStart is e, the entry a start that failed saved over base, as base
-// was, but for what changed of it meanwhile: a start saves the whole entry
-// of its session (its launch, conversation, run, and state; a switch's
-// segments, a rewind's fork), but for the session's names, which a rename
-// or titling gives it as it starts.
-func (e savedSession) undoStart(base savedSession) savedSession {
-	undone := base
-	undone.Info = proto.CloneOf(base.Info)
-	if undone.Info == nil {
-		undone.Info = &protocol.SessionInfo{}
-	}
-	undone.Info.Name, undone.Info.AutoTitle, undone.Info.Title = e.Info.GetName(), e.Info.GetAutoTitle(), e.Info.GetTitle()
-	return undone
 }
 
 // journalSessionLocked changes memory, and has the journal written once

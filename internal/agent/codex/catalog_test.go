@@ -116,4 +116,10 @@ func TestCatalogRefreshUsesAppServerAndFallsBackToCache(t *testing.T) {
 	if err != nil || len(got) != 1 || got[0].ID != "cached-model" || calls != 3 {
 		t.Fatalf("cache-only got=%+v err=%v calls=%d", got, err, calls)
 	}
+
+	// A request that names no mode is cache-only.
+	got, err = a.Catalog(t.Context(), agent.CatalogRequest{Program: "codex", Env: map[string]string{"HOME": t.TempDir()}})
+	if err != nil || len(got) != 0 || calls != 3 {
+		t.Fatalf("zero request, missing cache got=%+v err=%v calls=%d", got, err, calls)
+	}
 }

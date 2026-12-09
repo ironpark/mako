@@ -738,20 +738,23 @@ func (d *Daemon) applyDynamicModels(s *session.Session, models []agent.ModelInfo
 // models come from a dynamic ModelCatalog (such as agy). When the catalog
 // cache is warm it finishes synchronously before openSession returns; when
 // cold it continues in the background without blocking session startup.
-func (d *Daemon) seedDynamicModels(s *session.Session) {
+// The returned channel is closed once it is done.
+func (d *Daemon) seedDynamicModels(s *session.Session) <-chan struct{} {
+	done := make(chan struct{})
 	if s == nil {
-		return
+		close(done)
+		return done
 	}
 	cat, ok := d.dynamicModelCatalog(s.Agent())
 	if !ok {
-		return
+		close(done)
+		return done
 	}
-	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), agent.CatalogCached)
+	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), d.catalogModeFor(s.ID(), agent.CatalogCached))
 	parentCtx := d.ctx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
@@ -766,6 +769,7 @@ func (d *Daemon) seedDynamicModels(s *session.Session) {
 	case <-done:
 	case <-time.After(25 * time.Millisecond):
 	}
+	return done
 }
 
 // ensureDynamicModelsForConfigure loads (and refreshes if needed) the dynamic
@@ -775,10 +779,10 @@ func (d *Daemon) ensureDynamicModelsForConfigure(ctx context.Context, s *session
 	if !ok {
 		return nil
 	}
-	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), agent.CatalogCached)
+	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), d.catalogModeFor(s.ID(), agent.CatalogCached))
 	models, err := cat.Catalog(ctx, req)
 	if err != nil || !catalogContainsModel(models, wantModel) {
-		req.Mode = agent.CatalogRefresh
+		req.Mode = d.catalogModeFor(s.ID(), agent.CatalogRefresh)
 		if refreshed, rerr := cat.Catalog(ctx, req); rerr == nil && len(refreshed) > 0 {
 			models, err = refreshed, nil
 		} else if err == nil && rerr != nil && len(models) == 0 {

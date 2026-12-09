@@ -32,6 +32,10 @@ func TestACacheOnlyCatalogRunsNoAgy(t *testing.T) {
 	if err != nil || len(got) != 0 || ran() != 0 {
 		t.Fatalf("cache-only, cold: %v, %v; agy ran %d times", got, err, ran())
 	}
+	// A request that names no mode is cache-only.
+	if got, err = a.Catalog(t.Context(), agent.CatalogRequest{Program: program, Env: env}); err != nil || len(got) != 0 || ran() != 0 {
+		t.Fatalf("zero request, cold: %v, %v; agy ran %d times", got, err, ran())
+	}
 	if got, err = a.Catalog(t.Context(), agent.CatalogRequest{Program: program, Env: env, Mode: agent.CatalogCached}); err != nil || len(got) != 1 || ran() != 1 {
 		t.Fatalf("cached, cold: %v, %v; agy ran %d times", got, err, ran())
 	}

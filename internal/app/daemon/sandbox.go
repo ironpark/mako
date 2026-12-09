@@ -108,6 +108,17 @@ func (d *Daemon) sandboxed(id string) bool {
 	return d.sandboxedLocked(id)
 }
 
+// catalogModeFor is how far a model catalog asked for, or by, session id
+// goes: as far as mode, but no further than its cache for a sandboxed
+// session, an agent the catalog ran for which would run outside the
+// sandbox.
+func (d *Daemon) catalogModeFor(id string, mode agent.CatalogMode) agent.CatalogMode {
+	if d.sandboxed(id) {
+		return agent.CatalogCacheOnly
+	}
+	return mode
+}
+
 // sandboxSpec is the sandbox a run named id, of agent agentName in mode,
 // in the project folders roots, works in, with home its agent home ("" for
 // none), but for its temporary folder, which newSandbox makes. It makes

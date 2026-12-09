@@ -955,16 +955,22 @@ func (d *Daemon) startACPSession(
 	d.sessionMu.Lock()
 	unpublish := d.publishStartLocked(id, &entry)
 	d.sessionMu.Unlock()
-	started := false
+	// However the start is left (an error, a panic), a session it did not
+	// start is undone: unregistered, closed, and its saved entry undone.
+	started, registered := false, false
 	defer func() {
-		if !started {
-			unpublish()
+		if started {
+			return
 		}
+		if registered {
+			d.sessions.remove(id)
+		}
+		_ = s.Close()
+		cleanup()
+		unpublish()
 	}()
 	if d.coreBinary != "" {
 		if err := d.flushSessions(); err != nil {
-			_ = s.Close()
-			cleanup()
 			return nil, err
 		}
 	}
@@ -973,18 +979,13 @@ func (d *Daemon) startACPSession(
 	// ACP agents that initialize MCP servers synchronously during session/new
 	// can complete the handshake immediately.
 	d.sessions.add(s)
+	registered = true
 	peer := d.projectAgents.activate(s)
-	rollbackSession := func() {
-		d.sessions.remove(id)
-		_ = s.Close()
-		cleanup()
-	}
 	bridge, err := d.startACPBridge(
 		ctx, s, id, req.GetAgent(), req.GetProfile(), req.GetProject(), extraDirs, *launch, box,
 		mcpServers, conversationID, transcriptPath, resumeACPID, requireResume,
 	)
 	if err != nil {
-		rollbackSession()
 		return nil, err
 	}
 	bridgeRef.Store(bridge)
@@ -994,7 +995,6 @@ func (d *Daemon) startACPSession(
 	} else if !existed && req.GetAgent() == "omp" && req.GetModel() != "" {
 		if err := bridge.requireStartupModel(ctx, startupModel); err != nil {
 			bridge.deleteEphemeralSession()
-			rollbackSession()
 			return nil, err
 		}
 		startupModel = ""
@@ -1006,7 +1006,6 @@ func (d *Daemon) startACPSession(
 	if !ok || curPrev.StartID != entry.StartID {
 		d.sessionMu.Unlock()
 		_ = bridge.Close()
-		rollbackSession()
 		return nil, fmt.Errorf("session %q changed while it was starting", id)
 	}
 	if existed {
