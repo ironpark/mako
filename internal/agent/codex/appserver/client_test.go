@@ -223,8 +223,8 @@ func TestClientCorrelatesOutOfOrderResponses(t *testing.T) {
 		// Responses nobody waits for must not disturb correlation.
 		p.send(t, map[string]any{"id": 999, "result": map[string]any{"echo": "stray"}})
 		p.send(t, map[string]any{"id": "not-a-number", "result": map[string]any{"echo": "stray"}})
-		for i := len(reqs) - 1; i >= 0; i-- {
-			p.send(t, map[string]any{"jsonrpc": "2.0", "id": reqs[i].ID, "result": map[string]any{"echo": reqs[i].Method}})
+		for _, req := range slices.Backward(reqs) {
+			p.send(t, map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": map[string]any{"echo": req.Method}})
 		}
 		for _, call := range calls {
 			res := await(t, call)

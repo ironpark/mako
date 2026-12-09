@@ -105,8 +105,7 @@ func TestKillProcessGroup(t *testing.T) {
 
 	t.Run("kills non-Setpgid child process directly", func(t *testing.T) {
 		t.Setenv(WorkerEnv, "1")
-		ctx, cancel := context.WithCancel(context.Background())
-		defer cancel()
+		ctx := t.Context()
 
 		cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "exec sleep 30")
 		configureProcessGroup(cmd)
@@ -327,13 +326,11 @@ func TestRunIsolatedKillsGrandchildProcessesOnCancelWhenWorkerStopped(t *testing
 		t.Fatal(err)
 	}
 	ext := zed.Extension{
-		Dir: extDir,
-		Manifest: zed.Manifest{
-			ID:             "sigstop-worker-grandchild",
-			Name:           "sigstop-worker-grandchild",
-			Version:        "1.0.0",
-			ContextServers: map[string]struct{}{"srv": {}},
-		},
+		Dir:            extDir,
+		ID:             "sigstop-worker-grandchild",
+		Name:           "sigstop-worker-grandchild",
+		Version:        "1.0.0",
+		ContextServers: map[string]struct{}{"srv": {}},
 	}
 	ext.Lib.Version = "0.7.0"
 

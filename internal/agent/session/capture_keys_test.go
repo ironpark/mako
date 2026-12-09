@@ -900,14 +900,12 @@ func TestCaptureExitedConcurrentReplayNoDeadlockOrRace(t *testing.T) {
 			}
 		}(i)
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for range 50 {
 			_ = s.Info()
 			_, _ = s.Snapshot(false)
 			_, _ = s.Snapshot(true)
 		}
-	}()
+	})
 	wg.Wait()
 }

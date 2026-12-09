@@ -36,7 +36,7 @@ func TestOMPLoginReplyCannotCrossFlowsOrChallenges(t *testing.T) {
 		FlowID: "current", Phase: ompview.LoginWaiting,
 		Challenge: &ompview.LoginPrompt{ID: "callback", Kind: ompview.LoginCallback},
 	}}
-	reply := ompview.LoginReply{LoginFlow: ompview.LoginFlow{FlowID: "earlier"}, ChallengeID: "callback", Callback: "oauth-code"}
+	reply := ompview.LoginReply{FlowID: "earlier", ChallengeID: "callback", Callback: "oauth-code"}
 	if _, err := s.takeLoginReply(reply); err == nil {
 		t.Fatal("accepted the previous flow's reply")
 	}

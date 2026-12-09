@@ -969,8 +969,7 @@ func TestStructuredHostErrorPreservationAcrossQuickJS(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "other") {
 			t.Fatalf("expected 'other' error, got %v", err)
 		}
-		var got *testTypedHostError
-		if errors.As(err, &got) {
+		if got, ok := errors.AsType[*testTypedHostError](err); ok {
 			t.Fatalf("swallowed host error leaked into errors.As: %+v (err=%v)", got, err)
 		}
 	})

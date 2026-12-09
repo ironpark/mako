@@ -179,7 +179,7 @@ func primTestShouldIgnoreParityRel(rel string) bool {
 	case "mako-signature.json":
 		return true
 	}
-	for _, seg := range strings.Split(slash, "/") {
+	for seg := range strings.SplitSeq(slash, "/") {
 		if strings.HasPrefix(seg, ".") || seg == "node_modules" {
 			return true
 		}

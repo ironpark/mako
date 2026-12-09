@@ -1148,8 +1148,8 @@ func detectCheckpointDivergence(ctx context.Context, root, fromCommit string, cr
 					} else if !hasRL && createdAtMs > 0 {
 						cutoffSec := createdAtMs / 1000
 						startIdx = len(lines)
-						for i := len(lines) - 1; i >= 0; i-- {
-							_, ts, _, ok := parseReflogLine(lines[i])
+						for i, line := range slices.Backward(lines) {
+							_, ts, _, ok := parseReflogLine(line)
 							if !ok || ts < cutoffSec {
 								break
 							}

@@ -173,8 +173,8 @@ func (a *Agent) WithFast(l *agent.Launch, enabled bool) {
 func (a *Agent) InitialFastMode(l agent.Launch) (bool, bool) {
 	if len(l.Command) > 1 {
 		spans := a.scanSettingsSpans(l.Command[1:])
-		for i := len(spans) - 1; i >= 0; i-- {
-			if doc, ok := loadSettingsJSON(spans[i].raw, l.Env, l.Dir); ok {
+		for _, span := range slices.Backward(spans) {
+			if doc, ok := loadSettingsJSON(span.raw, l.Env, l.Dir); ok {
 				if v, ok := doc["fastMode"].(bool); ok {
 					return v, true
 				}

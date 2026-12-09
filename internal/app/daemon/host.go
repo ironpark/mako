@@ -1610,8 +1610,7 @@ func (d *Daemon) handleSessionAction(ctx context.Context, stream *transport.Stre
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionActionResult, func(r *protocol.SessionAction) (*protocol.SessionActionResult, error) {
 		res, err := d.sessionAction(ctx, r, fromPeer)
 		if err != nil {
-			var coded *protocol.CodedError
-			if errors.As(err, &coded) {
+			if coded, ok := errors.AsType[*protocol.CodedError](err); ok {
 				return nil, coded
 			}
 			if errors.Is(err, errDeliveryTransient) {

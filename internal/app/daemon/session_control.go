@@ -106,8 +106,7 @@ func classifyACPPromptError(err error) DeliveryStatus {
 	if err == nil {
 		return DeliveryAccepted
 	}
-	var reqErr *acpgo.RequestError
-	if errors.As(err, &reqErr) {
+	if _, ok := errors.AsType[*acpgo.RequestError](err); ok {
 		return DeliveryUnsentError
 	}
 	if errors.Is(err, acpgo.ErrTurnInProgress) {
@@ -157,8 +156,7 @@ func (b *ompRPCBridge) promptStatus(ctx context.Context, text string) (DeliveryS
 	if err == nil {
 		return DeliveryAccepted, nil
 	}
-	var cmdErr *omprpc.CommandError
-	if errors.As(err, &cmdErr) {
+	if _, ok := errors.AsType[*omprpc.CommandError](err); ok {
 		return DeliveryUnsentError, err
 	}
 	return DeliveryUncertain, err

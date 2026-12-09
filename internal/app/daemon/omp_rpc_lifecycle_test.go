@@ -216,7 +216,7 @@ func TestOMPReadFramesNotesTranscriptOnMessageEndAgentEndAndExit(t *testing.T) {
 				sendOMPFrame(t, serverOutW, omprpc.MessageEndEvent{
 					Message: omprpc.AgentMessage{
 						Value: omprpc.UserMessage{
-							Content:   omprpc.MessageContent{String: omprpc.Ptr("hello")},
+							Content:   omprpc.MessageContent{String: new("hello")},
 							Timestamp: 1,
 						},
 					},
@@ -228,8 +228,8 @@ func TestOMPReadFramesNotesTranscriptOnMessageEndAgentEndAndExit(t *testing.T) {
 			emit: func(t *testing.T, _ *ompRPCBridge, serverOutW io.WriteCloser) {
 				sendOMPFrame(t, serverOutW, omprpc.AgentEndEvent{
 					Messages:   []omprpc.AgentMessage{},
-					Yielded:    omprpc.Ptr(false),
-					IsTerminal: omprpc.Ptr(false),
+					Yielded:    new(false),
+					IsTerminal: new(false),
 				})
 			},
 		},

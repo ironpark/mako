@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -81,8 +82,8 @@ func pageBack(t *testing.T, path string, records int) []int {
 		pages = append(pages, prompts(w.messages))
 	}
 	var all []int
-	for i := len(pages) - 1; i >= 0; i-- {
-		all = append(all, pages[i]...)
+	for _, page := range slices.Backward(pages) {
+		all = append(all, page...)
 	}
 	return all
 }
@@ -98,12 +99,7 @@ func seq(from, to int, skip ...int) []int {
 }
 
 func containsInt(s []int, v int) bool {
-	for _, x := range s {
-		if x == v {
-			return true
-		}
-	}
-	return false
+	return slices.Contains(s, v)
 }
 
 func equalInts(a, b []int) bool {

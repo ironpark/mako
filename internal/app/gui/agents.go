@@ -350,8 +350,7 @@ func parseEnvLocalized(s string) (map[string]string, error) {
 	if err == nil {
 		return env, nil
 	}
-	var perr *agentspec.EnvParseError
-	if errors.As(err, &perr) {
+	if perr, ok := errors.AsType[*agentspec.EnvParseError](err); ok {
 		if perr.Unclosed != 0 {
 			return nil, fmt.Errorf(T("line %d: unterminated %c quote"), perr.Line, perr.Unclosed)
 		}

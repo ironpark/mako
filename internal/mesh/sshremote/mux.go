@@ -658,9 +658,7 @@ func ServeSocketMux(in io.Reader, out io.Writer, sockPath string) error {
 					closeStream(streamID, st)
 					return
 				}
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
+				wg.Go(func() {
 					for chunk := range st.writeCh {
 						if chunk == nil {
 							if cw, ok := conn.(interface{ CloseWrite() error }); ok {
@@ -685,7 +683,7 @@ func ServeSocketMux(in io.Reader, out io.Writer, sockPath string) error {
 							_ = send(muxOpWindow, streamID, uint32(ack), nil)
 						}
 					}
-				}()
+				})
 				buf := make([]byte, muxMaxPayload)
 				for {
 					st.mu.Lock()

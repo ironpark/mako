@@ -622,11 +622,11 @@ func ParseHunkRange(hdr string) (oldStart int64, oldCount int, newStart int64, n
 	if !found {
 		return 0, 0, 0, 0, false
 	}
-	end := strings.Index(rest, " @@")
-	if end < 0 {
+	before, _, ok := strings.Cut(rest, " @@")
+	if !ok {
 		return 0, 0, 0, 0, false
 	}
-	fields := strings.Fields(rest[:end])
+	fields := strings.Fields(before)
 	if len(fields) < 2 || !strings.HasPrefix(fields[0], "-") || !strings.HasPrefix(fields[1], "+") {
 		return 0, 0, 0, 0, false
 	}
@@ -667,9 +667,9 @@ func parseDiffGitHeader(line string) (aPath, bPath string) {
 			return strings.TrimPrefix(aTok, "a/"), strings.TrimPrefix(bTok, "b/")
 		}
 	}
-	if idx := strings.Index(rest, " b/"); idx >= 0 {
-		a := strings.TrimPrefix(rest[:idx], "a/")
-		b := rest[idx+3:]
+	if before, after, ok := strings.Cut(rest, " b/"); ok {
+		a := strings.TrimPrefix(before, "a/")
+		b := after
 		return a, b
 	}
 	return "", ""

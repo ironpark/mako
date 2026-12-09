@@ -16,7 +16,7 @@ func TestOMPBTWSnapshotStreamsOnlyCurrentTurn(t *testing.T) {
 	snapshot := func(cursor ompview.BTWCursor) ompview.BTWSnapshot {
 		t.Helper()
 		input, err := json.Marshal(ompview.BTWSnapshotRequest{
-			BTWSession: ompview.BTWSession{ConversationID: b.sessionID}, Cursor: cursor,
+			ConversationID: b.sessionID, Cursor: cursor,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -47,7 +47,7 @@ func TestOMPBTWSnapshotStreamsOnlyCurrentTurn(t *testing.T) {
 
 	record.FollowUps[0].Answer = "Final answer.\n<inject>Fix the build first.</inject>"
 	record.FollowUps[0].Status = omprpc.BtwStatusComplete
-	emit(omprpc.BtwRecordEvent{Record: record, Inject: omprpc.Ptr("Fix the build first.")})
+	emit(omprpc.BtwRecordEvent{Record: record, Inject: new("Fix the build first.")})
 	emit(omprpc.BtwDeltaEvent{RecordID: "topic", Delta: "Stale delta"})
 	final := snapshot(live.Cursor).Change
 	if final == nil || final.Turn.Status != ompview.BTWComplete || final.Turn.Answer != "Final answer." ||

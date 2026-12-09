@@ -527,9 +527,7 @@ func (m *sshManager) spawnWatchLegacy(ctx context.Context, e *sshEntry, host con
 			"host", host.DisplayName(), "home", home, "stop", sshremote.LegacyDaemonStopCommand(home))
 	}
 	interval := sshLegacyDaemonPollInterval
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		ticker := time.NewTicker(interval)
 		defer ticker.Stop()
 		for {
@@ -562,17 +560,15 @@ func (m *sshManager) spawnWatchLegacy(ctx context.Context, e *sshEntry, host con
 				return
 			}
 		}
-	}()
+	})
 }
 
 // spawnCheckOutdated checks whether the makod tun reaches is out of date once
 // its installed version is read.
 func (m *sshManager) spawnCheckOutdated(ctx context.Context, e *sshEntry, host config.SSHHost, ctrl, makodPath string, tun *sshremote.DaemonTunnel) {
-	m.wg.Add(1)
-	go func() {
-		defer m.wg.Done()
+	m.wg.Go(func() {
 		m.checkOutdated(ctx, e, host, ctrl, makodPath, tun)
-	}()
+	})
 }
 
 // checkOutdated finds whether the makod tun reaches is older than the one

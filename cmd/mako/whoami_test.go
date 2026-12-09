@@ -68,9 +68,7 @@ func startMockWhoamiDaemon(t *testing.T, m mockWhoamiDaemon) string {
 		wg.Wait()
 	})
 
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
+	wg.Go(func() {
 		for {
 			conn, err := ln.Accept()
 			if err != nil {
@@ -133,7 +131,7 @@ func startMockWhoamiDaemon(t *testing.T, m mockWhoamiDaemon) string {
 				}
 			}(conn)
 		}
-	}()
+	})
 	return sock
 }
 
@@ -641,7 +639,7 @@ func TestWhoamiTextEscapesControlCharacters(t *testing.T) {
 			Name:     "box\r\n\x1b[32m\u202eevil",
 			Resolved: true,
 			Platform: "linux/amd64",
-			Remote:   boolPtr(true),
+			Remote:   new(true),
 		},
 		LocalNode: &whoamiNode{
 			Ref:      "ref\x1b[33m\nline",
@@ -649,7 +647,7 @@ func TestWhoamiTextEscapesControlCharacters(t *testing.T) {
 		},
 		Session: &whoamiSession{
 			ID:      "sess\x1b[1m\n1",
-			Live:    boolPtr(true),
+			Live:    new(true),
 			State:   protocol.StateRunning,
 			Name:    "my\nsess\r\x1b[31m",
 			Branch:  "feat/\x1b[34mbranch\tbad",
@@ -660,7 +658,7 @@ func TestWhoamiTextEscapesControlCharacters(t *testing.T) {
 			Path:       "/srv/\x1b[31mpath\nforged:\t2",
 			Name:       "proj\x1b[35m\r\nfake:\t3\u202e",
 			Source:     "flag",
-			Registered: boolPtr(true),
+			Registered: new(true),
 		},
 		Warnings: []string{"warn\x1b[31m\nforged:\t4\r"},
 	}
@@ -681,7 +679,7 @@ func TestWhoamiTextEscapesControlCharacters(t *testing.T) {
 		}
 	}
 	// Ensure no injected newline created a forged key row.
-	for _, line := range strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSuffix(out.String(), "\n"), "\n") {
 		if strings.HasPrefix(strings.TrimSpace(line), "fake:") || strings.HasPrefix(strings.TrimSpace(line), "forged:") {
 			t.Errorf("newline injection forged output row: %q", line)
 		}
@@ -985,7 +983,7 @@ func TestRemoteWorkspaceLexicalMatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlanProjectAdd: %v", err)
 	}
-	remoteTarget := &whoamiNode{ID: "remote-1", Resolved: true, Remote: boolPtr(true)}
+	remoteTarget := &whoamiNode{ID: "remote-1", Resolved: true, Remote: new(true)}
 	proj := whoamiProject{Path: linkDir}
 	matchWorkspaceProject(&proj, plan.Delta, remoteTarget, nil)
 	if proj.Registered == nil || *proj.Registered {
@@ -1001,7 +999,7 @@ func TestRemoteWorkspaceLexicalMatching(t *testing.T) {
 	if err != nil {
 		t.Fatalf("PlanProjectAdd windows: %v", err)
 	}
-	winTarget := &whoamiNode{ID: "win-remote", Resolved: true, Remote: boolPtr(true)}
+	winTarget := &whoamiNode{ID: "win-remote", Resolved: true, Remote: new(true)}
 	winProj := whoamiProject{Path: `C:\Work\WinRepo\cmd`}
 	matchWorkspaceProject(&winProj, winPlan.Delta, winTarget, nil)
 	if winProj.Registered == nil || !*winProj.Registered || winProj.Name != "WinRepo" {
@@ -1066,7 +1064,7 @@ func FuzzResolveNodeRef(f *testing.F) {
 		if localID != "" {
 			validIDs[localID] = true
 		}
-		for _, line := range strings.Split(rawNodes, "\n") {
+		for line := range strings.SplitSeq(rawNodes, "\n") {
 			id, name, _ := strings.Cut(line, "|")
 			nodes = append(nodes, &protocol.Node{Id: id, Name: name})
 			if id != "" {

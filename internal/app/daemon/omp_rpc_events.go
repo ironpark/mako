@@ -500,9 +500,7 @@ func (b *ompRPCBridge) runDialog(id string, timeout *int64, approval *protocol.A
 	}
 	b.uiRequests[id] = cancel
 	b.uiMu.Unlock()
-	b.uiWG.Add(1)
-	go func() {
-		defer b.uiWG.Done()
+	b.uiWG.Go(func() {
 		defer cancel()
 		defer func() {
 			b.uiMu.Lock()
@@ -518,15 +516,13 @@ func (b *ompRPCBridge) runDialog(id string, timeout *int64, approval *protocol.A
 			result = omprpc.CancelUiResponse{ID: id}
 		}
 		b.sendDialog(result)
-	}()
+	})
 }
 
 func (b *ompRPCBridge) rejectDialog(id string) {
-	b.uiWG.Add(1)
-	go func() {
-		defer b.uiWG.Done()
+	b.uiWG.Go(func() {
 		b.sendDialog(omprpc.CancelUiResponse{ID: id})
-	}()
+	})
 }
 
 func (b *ompRPCBridge) sendDialog(response omprpc.RpcInboundVariant) {

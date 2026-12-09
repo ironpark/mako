@@ -82,6 +82,9 @@ func Run(cfg *config.Config, addr string) error {
 		m.post = app.Post
 		go m.loadSystemFonts(false)
 		setup(m)
+		m.initUpdater()
+		m.startUpdaterBackground(ctx)
+		appMenu(app, m)
 		trayMode(app, m)
 		m.start(ctx, app.Post)
 	})
@@ -90,18 +93,9 @@ func Run(cfg *config.Config, addr string) error {
 	app.OnOpenURL(func(rawURL string) { m.openDeepLink(rawURL) })
 	app.OnOpenFiles(m.openOSFiles)
 	app.OnPowerEvent(m.handlePowerEvent)
-	// In tray mode the window hides; otherwise files with unsaved changes
-	// ask before it goes.
-	app.OnCloseRequest(func() bool {
-		if m.closeToTray() {
-			return false
-		}
-		if len(m.dirtyDocs()) == 0 || m.quitting {
-			return true
-		}
-		m.askQuit()
-		return false
-	})
+	// In tray mode the window hides; otherwise unsaved files or the
+	// daemon-on-quit prompt may ask before closing.
+	app.OnCloseRequest(m.handleCloseRequest)
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sigs)
@@ -133,6 +127,7 @@ func setup(m *model) {
 	followFiles(m)
 	followDiffChanges(m)
 	followWindowFocus(m)
+	followUpdater(m)
 	setupWorkspace(m)
 	ggui.Effect(func() ggui.Cleanup {
 		reduced := ggui.SystemReducedMotion().Get()
@@ -194,6 +189,9 @@ func setup(m *model) {
 		}
 		if !maps.Equal(p.Shortcuts, prev.Shortcuts) {
 			m.syncShortcuts()
+		}
+		if p.UpdateChannel != prev.UpdateChannel {
+			m.initUpdater()
 		}
 	})
 	ggui.Watch(m.Page, func(page string) {

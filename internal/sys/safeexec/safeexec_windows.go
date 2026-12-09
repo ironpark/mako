@@ -16,8 +16,7 @@ func checkDirAccess(string) error {
 func checkExecutable(path, _ string, _ int) error {
 	fi, err := os.Stat(path)
 	if err != nil {
-		var pe *os.PathError
-		if errors.As(err, &pe) {
+		if pe, ok := errors.AsType[*os.PathError](err); ok {
 			return &os.PathError{Op: "fork/exec", Path: path, Err: pe.Err}
 		}
 		return &os.PathError{Op: "fork/exec", Path: path, Err: err}

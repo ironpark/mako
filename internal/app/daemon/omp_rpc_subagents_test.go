@@ -98,14 +98,14 @@ func TestOMPSubagentArchiveIsScopedToItsBridge(t *testing.T) {
 		ID:          "Worker",
 		Agent:       "scout",
 		Status:      omprpc.SubagentLifecycleStatusStarted,
-		SessionFile: omprpc.Ptr("first/Worker.jsonl"),
+		SessionFile: new("first/Worker.jsonl"),
 	}
 	event := func(b *ompRPCBridge, p omprpc.SubagentLifecyclePayload) {
 		b.ompSubagentsEvent(omprpc.RpcServerFrame{Value: omprpc.SubagentLifecycleEvent{Payload: p}})
 	}
 	event(first, start)
 	other := start
-	other.SessionFile = omprpc.Ptr("second/Worker.jsonl")
+	other.SessionFile = new("second/Worker.jsonl")
 	event(second, other)
 	ref := first.subagents.list()[0].SubagentRef
 	finished := start
@@ -144,7 +144,7 @@ func TestOMPSubagentRerunWithNewSessionFileClearsArchive(t *testing.T) {
 		Agent:       "scout",
 		Index:       0,
 		Status:      omprpc.SubagentLifecycleStatusStarted,
-		SessionFile: omprpc.Ptr("run1/Worker.jsonl"),
+		SessionFile: new("run1/Worker.jsonl"),
 	})
 	firstRun := b.subagents.list()[0].Run
 	sendLifecycle(omprpc.SubagentLifecyclePayload{
@@ -152,7 +152,7 @@ func TestOMPSubagentRerunWithNewSessionFileClearsArchive(t *testing.T) {
 		Agent:       "scout",
 		Index:       0,
 		Status:      omprpc.SubagentLifecycleStatusCompleted,
-		SessionFile: omprpc.Ptr("run1/Worker.jsonl"),
+		SessionFile: new("run1/Worker.jsonl"),
 	})
 	assertOMPSubagentArchiveInvariant(t, &b.subagents)
 
@@ -160,7 +160,7 @@ func TestOMPSubagentRerunWithNewSessionFileClearsArchive(t *testing.T) {
 	sendProgress(omprpc.SubagentProgressPayload{
 		Index:       1,
 		Agent:       "scout",
-		SessionFile: omprpc.Ptr("run2/Worker.jsonl"),
+		SessionFile: new("run2/Worker.jsonl"),
 		Progress: makeSubagentProgress(map[string]any{
 			"id":          "Worker",
 			"status":      "running",
@@ -189,14 +189,14 @@ func TestOMPSubagentRerunWithNewSessionFileClearsArchive(t *testing.T) {
 			Agent:       "scout",
 			Index:       int64(i + 2),
 			Status:      omprpc.SubagentLifecycleStatusStarted,
-			SessionFile: omprpc.Ptr(file),
+			SessionFile: new(file),
 		})
 		sendLifecycle(omprpc.SubagentLifecyclePayload{
 			ID:          id,
 			Agent:       "scout",
 			Index:       int64(i + 2),
 			Status:      omprpc.SubagentLifecycleStatusCompleted,
-			SessionFile: omprpc.Ptr(file),
+			SessionFile: new(file),
 		})
 	}
 	assertOMPSubagentArchiveInvariant(t, &b.subagents)
@@ -215,7 +215,7 @@ func TestOMPSubagentRerunWithNewSessionFileClearsArchive(t *testing.T) {
 		Agent:       "scout",
 		Index:       1,
 		Status:      omprpc.SubagentLifecycleStatusCompleted,
-		SessionFile: omprpc.Ptr("run2/Worker.jsonl"),
+		SessionFile: new("run2/Worker.jsonl"),
 	})
 	assertOMPSubagentArchiveInvariant(t, &b.subagents)
 
@@ -224,7 +224,7 @@ func TestOMPSubagentRerunWithNewSessionFileClearsArchive(t *testing.T) {
 		Agent:       "scout",
 		Index:       2,
 		Status:      omprpc.SubagentLifecycleStatusStarted,
-		Description: omprpc.Ptr("third execution"),
+		Description: new("third execution"),
 	})
 	assertOMPSubagentArchiveInvariant(t, &b.subagents)
 	rows = b.subagents.list()
@@ -246,11 +246,11 @@ func TestOMPSubagentLateProgressForArchivedRowIsIgnored(t *testing.T) {
 		ID:          "Worker",
 		Agent:       "scout",
 		Status:      omprpc.SubagentLifecycleStatusStarted,
-		SessionFile: omprpc.Ptr("run1/Worker.jsonl"),
+		SessionFile: new("run1/Worker.jsonl"),
 	})
 	sendProgress(omprpc.SubagentProgressPayload{
 		Agent:       "scout",
-		SessionFile: omprpc.Ptr("run1/Worker.jsonl"),
+		SessionFile: new("run1/Worker.jsonl"),
 		Progress: makeSubagentProgress(map[string]any{
 			"id":          "Worker",
 			"status":      "running",
@@ -262,8 +262,8 @@ func TestOMPSubagentLateProgressForArchivedRowIsIgnored(t *testing.T) {
 		ID:          "Worker",
 		Agent:       "scout",
 		Status:      omprpc.SubagentLifecycleStatusCompleted,
-		Description: omprpc.Ptr("completed cleanly"),
-		SessionFile: omprpc.Ptr("run1/Worker.jsonl"),
+		Description: new("completed cleanly"),
+		SessionFile: new("run1/Worker.jsonl"),
 	})
 	assertOMPSubagentArchiveInvariant(t, &b.subagents)
 	want := b.subagents.list()[0]
@@ -271,7 +271,7 @@ func TestOMPSubagentLateProgressForArchivedRowIsIgnored(t *testing.T) {
 	// Late progress with the SAME SessionFile must be ignored.
 	sendProgress(omprpc.SubagentProgressPayload{
 		Agent:       "scout",
-		SessionFile: omprpc.Ptr("run1/Worker.jsonl"),
+		SessionFile: new("run1/Worker.jsonl"),
 		Progress: makeSubagentProgress(map[string]any{
 			"id":          "Worker",
 			"status":      "running",
@@ -303,7 +303,7 @@ func TestOMPSubagentLateProgressForArchivedRowIsIgnored(t *testing.T) {
 	// A row archived via a terminal progress event must also ignore subsequent late progress.
 	sendProgress(omprpc.SubagentProgressPayload{
 		Agent:       "scout",
-		SessionFile: omprpc.Ptr("run1/Worker2.jsonl"),
+		SessionFile: new("run1/Worker2.jsonl"),
 		Progress: makeSubagentProgress(map[string]any{
 			"id":     "Worker2",
 			"status": "failed",
@@ -312,7 +312,7 @@ func TestOMPSubagentLateProgressForArchivedRowIsIgnored(t *testing.T) {
 	assertOMPSubagentArchiveInvariant(t, &b.subagents)
 	sendProgress(omprpc.SubagentProgressPayload{
 		Agent:       "scout",
-		SessionFile: omprpc.Ptr("run1/Worker2.jsonl"),
+		SessionFile: new("run1/Worker2.jsonl"),
 		Progress: makeSubagentProgress(map[string]any{
 			"id":     "Worker2",
 			"status": "running",
@@ -359,7 +359,7 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 				AgentSource: omprpc.AgentSourceBundled,
 				Status:      omprpc.SubagentStatusCompleted,
 				LastUpdate:  200,
-				SessionFile: omprpc.Ptr("done-mid.jsonl"),
+				SessionFile: new("done-mid.jsonl"),
 				Progress: makeSubagentProgress(map[string]any{
 					"id":          "done-mid",
 					"status":      "running", // stale progress status must not override completed snapshot
@@ -374,7 +374,7 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 				AgentSource: omprpc.AgentSourceBundled,
 				Status:      omprpc.SubagentStatusRunning,
 				LastUpdate:  500,
-				SessionFile: omprpc.Ptr("active-b.jsonl"),
+				SessionFile: new("active-b.jsonl"),
 			},
 			{
 				ID:          "done-old",
@@ -383,7 +383,7 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 				AgentSource: omprpc.AgentSourceBundled,
 				Status:      omprpc.SubagentStatusFailed,
 				LastUpdate:  100,
-				SessionFile: omprpc.Ptr("done-old.jsonl"),
+				SessionFile: new("done-old.jsonl"),
 			},
 			{
 				ID:          "done-new",
@@ -392,7 +392,7 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 				AgentSource: omprpc.AgentSourceBundled,
 				Status:      omprpc.SubagentStatusAborted,
 				LastUpdate:  300,
-				SessionFile: omprpc.Ptr("done-new.jsonl"),
+				SessionFile: new("done-new.jsonl"),
 			},
 			{
 				ID:          "active-a",
@@ -401,7 +401,7 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 				AgentSource: omprpc.AgentSourceBundled,
 				Status:      omprpc.SubagentStatusPending,
 				LastUpdate:  50,
-				SessionFile: omprpc.Ptr("active-a.jsonl"),
+				SessionFile: new("active-a.jsonl"),
 			},
 		})
 		if err := b.loadOMPSubagents(t.Context()); err != nil {
@@ -438,7 +438,7 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 			AgentSource: omprpc.AgentSourceBundled,
 			Status:      omprpc.SubagentStatusRunning,
 			LastUpdate:  1,
-			SessionFile: omprpc.Ptr("snap-active.jsonl"),
+			SessionFile: new("snap-active.jsonl"),
 		})
 		// Emit inactive snapshots in reverse LastUpdate order to verify sorting before capping.
 		for i := ompSubagentArchiveLimit + extra - 1; i >= 0; i-- {
@@ -449,7 +449,7 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 				AgentSource: omprpc.AgentSourceBundled,
 				Status:      omprpc.SubagentStatusCompleted,
 				LastUpdate:  int64(1000 + i),
-				SessionFile: omprpc.Ptr(fmt.Sprintf("snap-%03d.jsonl", i)),
+				SessionFile: new(fmt.Sprintf("snap-%03d.jsonl", i)),
 			})
 		}
 		snapshots = append(snapshots, omprpc.SubagentSnapshot{
@@ -459,7 +459,7 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 			AgentSource: omprpc.AgentSourceBundled,
 			Status:      omprpc.SubagentStatusRunning, // stale compared to observed live completion
 			LastUpdate:  9999,
-			SessionFile: omprpc.Ptr("live-done.jsonl"),
+			SessionFile: new("live-done.jsonl"),
 		})
 
 		b := newBridge(snapshots)
@@ -468,8 +468,8 @@ func TestOMPSubagentLoadArchivesInactiveRowsByLastUpdate(t *testing.T) {
 			ID:          "live-done",
 			Agent:       "scout",
 			Status:      omprpc.SubagentLifecycleStatusCompleted,
-			Description: omprpc.Ptr("authoritative live event"),
-			SessionFile: omprpc.Ptr("live-done.jsonl"),
+			Description: new("authoritative live event"),
+			SessionFile: new("live-done.jsonl"),
 		}}})
 
 		if err := b.loadOMPSubagents(t.Context()); err != nil {
@@ -516,11 +516,11 @@ func TestOMPSubagentStateTransitionInvariant(t *testing.T) {
 		switch rng.IntN(3) {
 		case 0:
 			// Reuse current session file.
-			file = omprpc.Ptr(fmt.Sprintf("%s-run-%d.jsonl", id, fileGen[id]))
+			file = new(fmt.Sprintf("%s-run-%d.jsonl", id, fileGen[id]))
 		case 1:
 			// New session file (re-execution).
 			fileGen[id]++
-			file = omprpc.Ptr(fmt.Sprintf("%s-run-%d.jsonl", id, fileGen[id]))
+			file = new(fmt.Sprintf("%s-run-%d.jsonl", id, fileGen[id]))
 		case 2:
 			// Omitted session file.
 			file = nil

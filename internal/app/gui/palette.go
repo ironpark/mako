@@ -196,6 +196,10 @@ func (m *model) commands() []command {
 		command{ID: "Remote SSH hosts", Category: "Remote", Keys: []string{"ssh", "remote", "nodes", "servers", "hosts"},
 			Run: func() { m.openSettings("nodes") }},
 		command{ID: "Settings", Category: "App", Keys: []string{"preferences"}, Shortcut: m.shortcutChord("open_settings"), Run: func() { m.openSettings("") }},
+		command{ID: "Check for updates…", Category: "App", Keys: []string{"update", "upgrade", "version", "release", "appcast"}, Run: m.checkForUpdates},
+		command{ID: "Quit mako", Category: "App", Keys: []string{"exit", "close", "quit"}, Run: m.quitFromTray},
+		command{ID: "Quit and stop daemon", Category: "App", Keys: []string{"exit", "close", "quit", "daemon", "stop", "shutdown"},
+			Disabled: !m.canStopLocalDaemon(), Run: m.quitAndStopDaemon},
 	)
 	cmds = append(cmds,
 		command{ID: "Add project folder…", Category: "Sidebar", Keys: []string{"project", "folder", "add"}, Run: m.addProjectFolder},

@@ -712,9 +712,9 @@ func LexJSWithErrors(src string) ([]JSToken, error) {
 			} else if top := stack[len(stack)-1]; top.kind != wantKind {
 				setErr(fmt.Errorf("mismatched %q: expected %q", tokText, top.kind.closeChar()))
 				// Pop matching entry if present deeper to keep scanning sanely.
-				for k := len(stack) - 1; k >= 0; k-- {
-					if stack[k].kind == wantKind {
-						top = stack[k]
+				for k, s := range slices.Backward(stack) {
+					if s.kind == wantKind {
+						top = s
 						stack = stack[:k]
 						break
 					}
@@ -791,8 +791,8 @@ func isDeclHeaderBeforeOpenBrace(tokens []JSToken) bool {
 func isClassHeaderBeforeOpenBrace(tokens []JSToken) bool {
 	// Walk backward on the current header looking for statement-position `class`.
 	depth := 0
-	for k := len(tokens) - 1; k >= 0; k-- {
-		t := tokens[k]
+	for k, t := range slices.Backward(tokens) {
+
 		if t.Kind == JSTokPunct {
 			switch t.Text {
 			case ")", "]", "}", ">":
@@ -1016,7 +1016,7 @@ func classifyBracesMode(toks []JSToken, exprContext bool) []BraceKind {
 		}
 	}
 
-	for i := 0; i < len(toks); i++ {
+	for i := range toks {
 		t := toks[i]
 
 		// Track property-value vs member-header state in enclosing object/class.
@@ -1808,7 +1808,7 @@ func ExtractJSDecls(toks []JSToken) []JSDecl {
 		return true
 	}
 
-	for i := 0; i < len(toks); i++ {
+	for i := range toks {
 		t := toks[i]
 
 		if t.Kind == JSTokIdent &&
@@ -2025,8 +2025,8 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 	braces := classifyBracesMode(toks, true)
 	var scopes []map[string]bool
 	inLocal := func(name string) bool {
-		for k := len(scopes) - 1; k >= 0; k-- {
-			if scopes[k][name] {
+		for _, scope := range slices.Backward(scopes) {
+			if scope[name] {
 				return true
 			}
 		}
@@ -2062,7 +2062,7 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 		return names
 	}
 
-	for i := 0; i < len(toks); i++ {
+	for i := range toks {
 		t := toks[i]
 
 		// Single-param arrow: `ident => ...`
@@ -2157,7 +2157,7 @@ func FreeJSIdentifiers(toks []JSToken) []string {
 		}
 	}
 
-	for i := 0; i < len(toks); i++ {
+	for i := range toks {
 		t := toks[i]
 
 		// Pop expression-body arrow scopes when a delimiter at their base depth closes them.

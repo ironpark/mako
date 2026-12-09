@@ -353,12 +353,10 @@ func (m *model) saveHostMerged() {
 			} else {
 				mergedAgents, merr := config.MergeAgents(baseCfg.Agents, oursAgents, doc.Config.Agents, agentOpts, &rep)
 				if merr != nil {
-					var profConflict *config.ProfileRenameConflictError
-					if errors.As(merr, &profConflict) {
+					if profConflict, ok := errors.AsType[*config.ProfileRenameConflictError](merr); ok {
 						return rep, &userSaveError{msg: Tf("Cannot rename %s:%s to %s: %s:%s already exists in config.json", profConflict.Agent, profConflict.From, profConflict.To, profConflict.Agent, profConflict.To)}
 					}
-					var agentConflict *config.AgentRenameConflictError
-					if errors.As(merr, &agentConflict) {
+					if agentConflict, ok := errors.AsType[*config.AgentRenameConflictError](merr); ok {
 						return rep, &userSaveError{msg: Tf("Cannot rename agent %s to %s: %s already exists in config.json", agentConflict.From, agentConflict.To, agentConflict.To)}
 					}
 					return rep, merr
@@ -376,8 +374,7 @@ func (m *model) saveHostMerged() {
 		return rep, nil
 	})
 	if err != nil {
-		var uerr *userSaveError
-		if errors.As(err, &uerr) {
+		if uerr, ok := errors.AsType[*userSaveError](err); ok {
 			m.HostNote.Set(uerr.msg)
 			return
 		}

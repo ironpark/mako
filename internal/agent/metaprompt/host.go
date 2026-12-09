@@ -1116,9 +1116,7 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 			return promise, nil
 		}
 		b.beginHostCall()
-		hostWG.Add(1)
-		go func() {
-			defer hostWG.Done()
+		hostWG.Go(func() {
 			var (
 				out     []byte
 				callErr error
@@ -1154,7 +1152,7 @@ func evalMetaPromptJS(b *scriptBudget, m *MetaPrompt, program string, raw map[st
 			}
 			defer func() { <-sem }()
 			out, callErr = dispatchHostCall(hostCtx, host, op, []byte(payload))
-		}()
+		})
 		return promise, nil
 	}); err != nil {
 		return "", err
@@ -1478,10 +1476,8 @@ func validateGitPath(op, p string) error {
 	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\") || filepath.IsAbs(p) || filepath.VolumeName(p) != "" {
 		return fmt.Errorf("%s: path %q must be relative to project root", op, p)
 	}
-	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return fmt.Errorf("%s: path %q must not traverse parent directories", op, p)
-		}
+	if slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }), "..") {
+		return fmt.Errorf("%s: path %q must not traverse parent directories", op, p)
 	}
 	clean := filepath.Clean(filepath.FromSlash(p))
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {

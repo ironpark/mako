@@ -72,10 +72,14 @@ type prefs struct {
 	SleepAfter int    `json:"sleep_after"`
 	// Tray keeps the app in the menu bar when its window is closed, and
 	// HideDock takes it out of the Dock meanwhile; see tray.go.
-	Tray       bool   `json:"tray"`
-	HideDock   bool   `json:"hide_dock"`
-	Daemon     string `json:"daemon"`      // socket of an external daemon; empty is the local one
-	DaemonMode string `json:"daemon_mode"` // auto, embedded or external; see daemonlink.go
+	Tray         bool   `json:"tray"`
+	HideDock     bool   `json:"hide_dock"`
+	Daemon       string `json:"daemon"`                   // socket of an external daemon; empty is the local one
+	DaemonMode   string `json:"daemon_mode"`              // auto, embedded or external; see daemonlink.go
+	DaemonOnQuit string `json:"daemon_on_quit,omitempty"` // keep, ask, stop, or stop_all; see tray.go
+
+	// Updates
+	UpdateChannel string `json:"update_channel,omitempty"` // stable or beta; see updater.go
 
 	// Files
 	ShowHidden bool `json:"show_hidden"` // list dotfiles in the Files tab
@@ -182,10 +186,22 @@ func defaultPrefs() prefs {
 		SleepAfter:      5,
 		OpenView:        openTerminal,
 		DaemonMode:      "auto",
+		DaemonOnQuit:    daemonOnQuitKeep,
+		UpdateChannel:   updateChannelStable,
 		AgentGroup:      agentGroupFolder,
 		AgentSort:       agentSortRecent,
 	}
 }
+
+const (
+	daemonOnQuitKeep    = "keep"
+	daemonOnQuitAsk     = "ask"
+	daemonOnQuitStop    = "stop"
+	daemonOnQuitStopAll = "stop_all"
+
+	updateChannelStable = "stable"
+	updateChannelBeta   = "beta"
+)
 
 // Bounds the settings page offers, also applied to a hand-edited file.
 const (
@@ -228,6 +244,16 @@ func (p prefs) normalized() prefs {
 		// Legacy "embedded" (and empty/unknown values) normalize to "auto",
 		// which connects to or spawns a standalone background makod.
 		p.DaemonMode = d.DaemonMode
+	}
+	switch p.DaemonOnQuit {
+	case daemonOnQuitKeep, daemonOnQuitAsk, daemonOnQuitStop, daemonOnQuitStopAll:
+	default:
+		p.DaemonOnQuit = d.DaemonOnQuit
+	}
+	switch p.UpdateChannel {
+	case updateChannelStable, updateChannelBeta:
+	default:
+		p.UpdateChannel = d.UpdateChannel
 	}
 	if !slices.Contains(agentGroups, p.AgentGroup) {
 		p.AgentGroup = d.AgentGroup

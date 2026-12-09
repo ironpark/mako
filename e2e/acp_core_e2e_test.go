@@ -242,7 +242,7 @@ func TestACPCoreSurvival(t *testing.T) {
 			f.send(t, "/review")
 			f.completed(t, "review mode=code model=model-beta effort=high")
 			var pids []int
-			for _, line := range strings.Split(strings.TrimSpace(readFile(t, f.log)), "\n") {
+			for line := range strings.SplitSeq(strings.TrimSpace(readFile(t, f.log)), "\n") {
 				var msg struct {
 					Method string
 					PID    int

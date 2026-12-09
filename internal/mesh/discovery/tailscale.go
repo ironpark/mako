@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os/exec"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -128,13 +129,7 @@ func (t *Tailscale) scan(ctx context.Context, out chan<- Found) {
 			multiaddrs := addrs
 			if res.RemoteIP.IsValid() && p2p.IsPermittedLocalIP(res.RemoteIP.AsSlice()) {
 				ipAddr := net.JoinHostPort(res.RemoteIP.String(), fmt.Sprint(t.port()))
-				seen := false
-				for _, a := range multiaddrs {
-					if a == ipAddr {
-						seen = true
-						break
-					}
-				}
+				seen := slices.Contains(multiaddrs, ipAddr)
 				if !seen {
 					multiaddrs = append([]string{ipAddr}, multiaddrs...)
 				}

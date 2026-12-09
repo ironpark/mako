@@ -531,7 +531,7 @@ func (p *ompAccountsPanel) startLogin(provider string) {
 	p.statusEpoch++
 	p.busy.Set(true)
 	p.notice.Set("")
-	ompAction(p.m, p.id, "models.login_start", ompview.LoginStart{AccountProvider: ompview.AccountProvider{Provider: provider}, Confirmed: true}, func(status ompview.LoginStatus, err error) {
+	ompAction(p.m, p.id, "models.login_start", ompview.LoginStart{Provider: provider, Confirmed: true}, func(status ompview.LoginStatus, err error) {
 		if !p.alive {
 			return
 		}
@@ -548,7 +548,7 @@ func (p *ompAccountsPanel) startLogin(provider string) {
 func (p *ompAccountsPanel) logout(provider string, id int64) {
 	p.busy.Set(true)
 	p.notice.Set("")
-	request := ompview.LogoutAccountRequest{AccountProvider: ompview.AccountProvider{Provider: provider}, ID: id, Confirmed: true}
+	request := ompview.LogoutAccountRequest{Provider: provider, ID: id, Confirmed: true}
 	ompAction(p.m, p.id, "models.logout", request, func(result ompview.LogoutAccountResult, err error) {
 		if !p.alive {
 			return

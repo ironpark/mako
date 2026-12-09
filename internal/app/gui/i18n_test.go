@@ -64,11 +64,14 @@ func TestEveryStringIsTranslated(t *testing.T) {
 	for _, b := range layoutdoc.Builtin() {
 		want[b.Title] = "layoutdoc.Builtin"
 	}
-	for _, labels := range []map[string]string{themeLabels, cursorLabels, daemonModeLabels, openViewLabels, usageCornerLabels, metaPromptTypeLabels, metaPromptModeLabels, backdropFitLabels, backdropPositionLabels,
+	for _, labels := range []map[string]string{themeLabels, cursorLabels, daemonModeLabels, daemonOnQuitLabels, updateChannelLabels, openViewLabels, usageCornerLabels, metaPromptTypeLabels, metaPromptModeLabels, backdropFitLabels, backdropPositionLabels,
 		agentGroupLabels, agentGroupCommands, builtinLabels, agentSortLabels, agentSortButtons, agentFilterLabels, sshModeLabels, routineTriggerLabels} {
 		for _, l := range labels {
 			want[l] = "settings labels"
 		}
+	}
+	for _, s := range updaterI18nStrings {
+		want[s] = "updaterI18nStrings"
 	}
 	for _, l := range agentStatusLabels {
 		want[l] = "agentStatusLabels"

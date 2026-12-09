@@ -108,7 +108,7 @@ func TestRunawayPluginsAreStopped(t *testing.T) {
 	r = newRig(t, testLimits, nil)
 	run(r, map[string]runaway{
 		"memory":    {`const a = []; for (;;) a.push("x".repeat(1 << 20))`, `ui.text("x")`, "more memory"},
-		"recursion": {`const f = (n) => f(n + 1) + 1; f(0)`, `ui.text("x")`, "nested too deep"},
+		"recursion": {`const f = (n) => f(n + 1) + 1; f(0)`, `ui.text("x")`, "went deeper"},
 	})
 	healthy(t, r)
 	// A bomb that tries to catch out-of-memory errors cannot escape the

@@ -509,10 +509,8 @@ func validateHostGitPath(op, p string) error {
 	if strings.HasPrefix(p, "/") || strings.HasPrefix(p, "\\") || filepath.IsAbs(p) || filepath.VolumeName(p) != "" {
 		return fmt.Errorf("%s: path %q must be relative to project root", op, p)
 	}
-	for _, seg := range strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return fmt.Errorf("%s: path %q must not traverse parent directories", op, p)
-		}
+	if slices.Contains(strings.FieldsFunc(p, func(r rune) bool { return r == '/' || r == '\\' }), "..") {
+		return fmt.Errorf("%s: path %q must not traverse parent directories", op, p)
 	}
 	clean := filepath.Clean(filepath.FromSlash(p))
 	if clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
@@ -691,7 +689,7 @@ func (h *daemonMetaPromptHost) GitLog(ctx context.Context, req metaprompt.GitLog
 	}
 
 	commits := []metaprompt.GitCommit{}
-	for _, rec := range bytes.Split(out, []byte{0x1e}) {
+	for rec := range bytes.SplitSeq(out, []byte{0x1e}) {
 		rec = bytes.TrimLeft(rec, "\r\n")
 		if len(rec) == 0 {
 			continue

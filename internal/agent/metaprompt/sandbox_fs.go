@@ -212,10 +212,8 @@ func validateRelativePath(rel string) (string, error) {
 		return "", fmt.Errorf("path %q must be relative to project root", rel)
 	}
 	// Reject any explicit parent traversal segment before cleaning.
-	for _, seg := range strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if seg == ".." {
-			return "", fmt.Errorf("path %q escapes sandbox root", rel)
-		}
+	if slices.Contains(strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' }), "..") {
+		return "", fmt.Errorf("path %q escapes sandbox root", rel)
 	}
 	clean := filepath.Clean(filepath.FromSlash(rel))
 	if clean == "." || clean == ".." || strings.HasPrefix(clean, ".."+string(filepath.Separator)) {
@@ -285,24 +283,17 @@ func isGitSegment(seg string) bool {
 }
 
 func isGitPath(rel string) bool {
-	for _, seg := range strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' }) {
-		if isGitSegment(seg) {
-			return true
-		}
-	}
-	return false
+	return slices.ContainsFunc(strings.FieldsFunc(rel, func(r rune) bool { return r == '/' || r == '\\' }), isGitSegment)
 }
 
 func sanitizePathError(displayPath string, err error) error {
 	if err == nil {
 		return nil
 	}
-	var pathErr *os.PathError
-	if errors.As(err, &pathErr) {
+	if pathErr, ok := errors.AsType[*os.PathError](err); ok {
 		return &os.PathError{Op: pathErr.Op, Path: displayPath, Err: pathErr.Err}
 	}
-	var linkErr *os.LinkError
-	if errors.As(err, &linkErr) {
+	if linkErr, ok := errors.AsType[*os.LinkError](err); ok {
 		return &os.PathError{Op: linkErr.Op, Path: displayPath, Err: linkErr.Err}
 	}
 	return fmt.Errorf("path %q: %w", displayPath, err)

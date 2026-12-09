@@ -84,8 +84,8 @@ func canonicalConfigPath(path string) string {
 			}
 			parts := make([]string, 0, 1+len(tail))
 			parts = append(parts, real)
-			for i := len(tail) - 1; i >= 0; i-- {
-				parts = append(parts, tail[i])
+			for _, t := range slices.Backward(tail) {
+				parts = append(parts, t)
 			}
 			return filepath.Join(parts...)
 		}
@@ -476,9 +476,7 @@ func (m *sharedMCPLeaseManager) refreshGroup(driver agent.LeasedMCPConfig, runDi
 		m.leases[item.u.SessionID] = next
 	}
 	rollback := func() {
-		for sid, prev := range prevSnap {
-			m.leases[sid] = prev
-		}
+		maps.Copy(m.leases, prevSnap)
 		_ = m.saveLocked(runDir)
 	}
 	if err := m.saveLocked(runDir); err != nil {

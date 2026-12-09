@@ -44,7 +44,7 @@ func TestRunHook_RetryTruePreservesSeq(t *testing.T) {
 	var received []agentcli.HookMessage
 
 	go func() {
-		for i := 0; i < 3; i++ {
+		for i := range 3 {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
@@ -112,7 +112,7 @@ func TestRunHook_PermissionRequestRetriesAfterLongWaitExceedingMaxTotal(t *testi
 	var attempts int
 	var mu sync.Mutex
 	go func() {
-		for i := 0; i < 2; i++ {
+		for i := range 2 {
 			conn, err := ln.Accept()
 			if err != nil {
 				return
@@ -362,7 +362,7 @@ func TestRunHook_ReplyMonotonicDeadlineAndFailClosedFallbacks(t *testing.T) {
 		}
 		defer ln.Close()
 		go func() {
-			for i := 0; i < 4; i++ {
+			for i := range 4 {
 				conn, err := ln.Accept()
 				if err != nil {
 					return

@@ -3,6 +3,7 @@ package gitops
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -114,10 +115,8 @@ func ResolveBaseBranch(ctx context.Context, root, worktreeBase string) BaseResol
 		if c == "" || strings.HasPrefix(c, "-") {
 			return
 		}
-		for _, existing := range candidates {
-			if existing == c {
-				return
-			}
+		if slices.Contains(candidates, c) {
+			return
 		}
 		candidates = append(candidates, c)
 	}

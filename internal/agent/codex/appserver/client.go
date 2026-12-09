@@ -364,8 +364,7 @@ func (c *AppServerClient) Call(ctx context.Context, method string, params, out a
 	select {
 	case resp := <-ch:
 		if resp.err != nil {
-			var rpcErr *RPCError
-			if errors.As(resp.err, &rpcErr) {
+			if _, ok := errors.AsType[*RPCError](resp.err); ok {
 				return resp.err
 			}
 			return &callStageError{stage: ErrResponseUncertain, cause: resp.err}

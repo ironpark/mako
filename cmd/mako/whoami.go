@@ -115,8 +115,6 @@ type whoamiReport struct {
 	Warnings       []string       `json:"warnings,omitempty"`
 }
 
-func boolPtr(v bool) *bool { return &v }
-
 func whoamiCmd(ctx context.Context, opts whoamiOptions, args []string, stdout, stderr io.Writer) error {
 	for _, a := range args {
 		if a == "-h" || a == "--help" || a == "help" {
@@ -271,7 +269,7 @@ func inspectWhoami(ctx context.Context, opts whoamiOptions) (whoamiReport, error
 			if matched != nil {
 				enrichWhoamiSession(report.Session, matched)
 			} else {
-				report.Session.Live = boolPtr(false)
+				report.Session.Live = new(false)
 			}
 		}
 	}
@@ -326,7 +324,7 @@ func fillOfflineWhoami(report *whoamiReport, opts whoamiOptions, defaultSocket b
 				ShortID:      short(nodeID),
 				Name:         name,
 				Resolved:     true,
-				Remote:       boolPtr(false),
+				Remote:       new(false),
 				TargetSource: "config",
 			}
 		}
@@ -432,7 +430,7 @@ func nodeToWhoami(n *protocol.Node, remote bool, targetSource string) *whoamiNod
 		Link:         n.GetLink(),
 		Via:          n.GetVia(),
 		Hops:         n.GetHops(),
-		Remote:       boolPtr(remote),
+		Remote:       new(remote),
 		TargetSource: targetSource,
 	}
 }
@@ -478,7 +476,7 @@ func matchWorkspaceProject(dst *whoamiProject, st *protocol.WorkspaceState, targ
 	if dst.Path == "" {
 		return
 	}
-	dst.Registered = boolPtr(false)
+	dst.Registered = new(false)
 	if st == nil {
 		return
 	}
@@ -533,7 +531,7 @@ func matchWorkspaceProject(dst *whoamiProject, st *protocol.WorkspaceState, targ
 						name = filepath.Base(locPath)
 					}
 				}
-				dst.Registered = boolPtr(true)
+				dst.Registered = new(true)
 				dst.ID = p.GetId()
 				dst.Name = name
 				dst.Root = locPath

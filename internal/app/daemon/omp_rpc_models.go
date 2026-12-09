@@ -115,7 +115,7 @@ func (b *ompRPCBridge) ompModelsAction(ctx context.Context, op string, input jso
 }
 
 func (b *ompRPCBridge) ompModelsPicker(ctx context.Context, query string) (ompview.ModelPickerResult, error) {
-	native, err := b.commands.GetModelPicker(ctx, omprpc.GetModelPickerCommand{Query: &query, Limit: omprpc.Ptr(ompModelsPickerLimit)})
+	native, err := b.commands.GetModelPicker(ctx, omprpc.GetModelPickerCommand{Query: &query, Limit: new(ompModelsPickerLimit)})
 	if err != nil {
 		return ompview.ModelPickerResult{}, err
 	}

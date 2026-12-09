@@ -228,8 +228,8 @@ func (s *ompRPCSubagentsState) list() []ompview.Subagent {
 	for _, row := range active {
 		rows = append(rows, row.view)
 	}
-	for i := len(s.archives) - 1; i >= 0; i-- {
-		rows = append(rows, s.rows[s.archives[i]].view)
+	for _, v := range slices.Backward(s.archives) {
+		rows = append(rows, s.rows[v].view)
 	}
 	return rows
 }

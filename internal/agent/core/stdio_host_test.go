@@ -144,7 +144,7 @@ func TestStdioOfflineCoalesce(t *testing.T) {
 		stdioOK(t, c.Detach())
 		const n = 5500
 		var stream, expected strings.Builder
-		for i := 0; i < n; i++ {
+		for i := range n {
 			delta := strconv.Itoa(i) + strings.Repeat("q", 768)
 			fmt.Fprintf(&stream, deltaFormat+"\n", delta)
 			expected.WriteString(delta)
@@ -280,7 +280,7 @@ func TestStdioReverseReqReconnect(t *testing.T) {
 	stdioWait(t, h, func() bool { return len(h.recv.records) == 0 })
 	c = stdioDial(t, h) // live takeover, including acknowledged requests
 	stdioOK(t, c.Attach(0, true))
-	for i := 0; i < 2; i++ {
+	for i := range 2 {
 		e := stdioNext(t, c, corewire.FrameRPCRecv)
 		var msg rpcEnvelope
 		stdioOK(t, json.Unmarshal(e.Line, &msg))
@@ -297,7 +297,7 @@ func TestStdioReverseReqReconnect(t *testing.T) {
 	data, err := os.ReadFile(filepath.Join(h.cfg.Dir, "responses"))
 	stdioOK(t, err)
 	got := map[string]string{}
-	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte{'\n'}) {
+	for line := range bytes.SplitSeq(bytes.TrimSpace(data), []byte{'\n'}) {
 		var msg rpcEnvelope
 		stdioOK(t, json.Unmarshal(line, &msg))
 		got[rpcID(msg.ID)] = string(msg.Result) + string(msg.Error)

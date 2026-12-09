@@ -1907,7 +1907,7 @@ func advertisedACPEndpoint(line, transport string, configured *url.URL) string {
 	if (transport != "acphttp" && transport != "acpws") || (configured.Host != "" && configured.Port() != "0") {
 		return ""
 	}
-	for _, word := range strings.Fields(line) {
+	for word := range strings.FieldsSeq(line) {
 		u, err := url.Parse(strings.Trim(word, "\"'(),"))
 		if err != nil || u.Port() == "" || u.Port() == "0" || u.User != nil {
 			continue

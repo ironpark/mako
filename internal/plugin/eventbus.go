@@ -658,8 +658,7 @@ func (p *plugin) invokeMailboxHandler(method string, args ...any) (string, error
 		p.lastUsed = time.Now()
 	}
 	err = classify(b, err)
-	var over *limitError
-	if errors.As(err, &over) {
+	if over, ok := errors.AsType[*limitError](err); ok {
 		p.kill(over.msg)
 	}
 	return out, err

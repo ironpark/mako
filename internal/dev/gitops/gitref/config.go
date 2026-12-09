@@ -56,9 +56,9 @@ func FetchURLBytes(data []byte) string {
 }
 
 func parseSectionHeader(hdr string) (section, subsection string) {
-	if q := strings.IndexByte(hdr, '"'); q >= 0 {
-		section = strings.TrimSpace(hdr[:q])
-		rest := hdr[q+1:]
+	if before, after, ok := strings.Cut(hdr, "\""); ok {
+		section = strings.TrimSpace(before)
+		rest := after
 		var b strings.Builder
 		for i := 0; i < len(rest); i++ {
 			if rest[i] == '\\' && i+1 < len(rest) {
@@ -73,8 +73,8 @@ func parseSectionHeader(hdr string) (section, subsection string) {
 		}
 		return section, b.String()
 	}
-	if dot := strings.IndexByte(hdr, '.'); dot >= 0 {
-		return strings.TrimSpace(hdr[:dot]), strings.TrimSpace(hdr[dot+1:])
+	if before, after, ok := strings.Cut(hdr, "."); ok {
+		return strings.TrimSpace(before), strings.TrimSpace(after)
 	}
 	return hdr, ""
 }

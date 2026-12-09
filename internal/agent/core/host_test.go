@@ -414,8 +414,8 @@ func TestCloseSweepSyncDescendants(t *testing.T) {
 		t.Fatal(err)
 	}
 	out := waitOutputContaining(t, c.Events(), "GPID=")
-	idx := strings.Index(out, "GPID=")
-	rest := out[idx+len("GPID="):]
+	_, after, _ := strings.Cut(out, "GPID=")
+	rest := after
 	end := strings.IndexAny(rest, "\r\n ")
 	if end >= 0 {
 		rest = rest[:end]

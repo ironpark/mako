@@ -339,7 +339,7 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	}
 
 	launch := Launch{ContextServers: p.ContextServers,
-		Launch:     agent.Launch{Command: command, Env: merged, Dir: opts.WorkDir},
+		Command: command, Env: merged, Dir: opts.WorkDir,
 		Sandbox:    effectiveSandbox,
 		Protocol:   protocol,
 		ACP:        a.ACP.Clone(),

@@ -361,6 +361,12 @@ package)
 	}
 
 	ldflags="-buildid= -X github.com/ironpark/mako/internal/wire/config.Version=$version"
+	if [ -n "${MAKO_UPDATE_FEED_URL:-}" ]; then
+		ldflags="$ldflags -X github.com/ironpark/mako/internal/wire/config.UpdateFeedURL=$MAKO_UPDATE_FEED_URL"
+	fi
+	if [ -n "${MAKO_UPDATE_PUBLIC_KEY:-}" ]; then
+		ldflags="$ldflags -X github.com/ironpark/mako/internal/wire/config.UpdatePublicKey=$MAKO_UPDATE_PUBLIC_KEY"
+	fi
 
 	case "$target" in
 	macos)

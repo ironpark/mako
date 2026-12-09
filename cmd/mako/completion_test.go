@@ -1274,7 +1274,7 @@ run_case "pack_key_files" 5 mako plugins pack -key ""
 func parseE2EOutput(t *testing.T, out string) map[string][]string {
 	t.Helper()
 	res := map[string][]string{}
-	for _, line := range strings.Split(strings.TrimSpace(out), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(out), "\n") {
 		if line == "" {
 			continue
 		}

@@ -39,3 +39,7 @@ homepage = "https://github.com/ironpark/mako"
 
 [i18n]
 funcs = ["gui.T", "gui.Tf", "blockview.T", "blockview.Tf", "i18n.T", "i18n.Tf", "i18n.N"]
+
+[release.appcast]
+merge_from = "https://github.com/ironpark/mako/releases/latest/download/appcast.xml"
+max_items = 20

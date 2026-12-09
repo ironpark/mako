@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"image/color"
+	"maps"
 	"path"
 	"slices"
 	"strings"
@@ -419,9 +420,7 @@ func (m *model) readMetaPromptFiles(id string, state *chatState, relDir string) 
 			return
 		}
 		next := make(map[string][]fileCandidate, len(ggui.Peek(menu.files))+1)
-		for k, v := range ggui.Peek(menu.files) {
-			next[k] = v
-		}
+		maps.Copy(next, ggui.Peek(menu.files))
 		next[relDir] = list
 		menu.files.Set(next)
 	}
@@ -719,10 +718,7 @@ func unquoteArgWord(raw string) string {
 
 func analyzeMetaPromptCall(mp *spec.MetaPrompt, draft string, call spec.Call) callAnalysis {
 	out := callAnalysis{bound: map[string]string{}}
-	prefixLen := len(draft) - len(call.Args)
-	if prefixLen < 0 {
-		prefixLen = 0
-	}
+	prefixLen := max(len(draft)-len(call.Args), 0)
 	completed, curRaw, curStart, _ := scanArgTokens(call.Args)
 	headEnd := min(prefixLen+curStart, len(draft))
 	out.headPrefix = draft[:headEnd]

@@ -66,7 +66,7 @@ func TestRPCLineMalformed(t *testing.T) {
 			}
 		})
 	}
-	for n := 0; n < 8; n++ {
+	for n := range 8 {
 		if _, _, err := DecodeRPCRecv(make([]byte, n)); err == nil {
 			t.Errorf("DecodeRPCRecv accepted %d-byte prefix", n)
 		}

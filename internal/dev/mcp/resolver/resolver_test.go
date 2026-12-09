@@ -300,11 +300,9 @@ func TestResolveSkipsSecretReferencesInSettings(t *testing.T) {
 func TestAllowExtensionExecGatesHostPolicy(t *testing.T) {
 	r := &Resolver{Extensions: t.TempDir(), Work: t.TempDir()}
 	ext := zed.Extension{
-		Manifest: zed.Manifest{
-			ID:             "ext",
-			Version:        "1.0.0",
-			ContextServers: map[string]struct{}{"srv": {}},
-		},
+		ID:             "ext",
+		Version:        "1.0.0",
+		ContextServers: map[string]struct{}{"srv": {}},
 	}
 
 	// Default mcp.Server leaves AllowExtensionExec false -> AllowExec false, AllowInstall true.

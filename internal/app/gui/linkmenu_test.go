@@ -56,8 +56,8 @@ func stubZedEditor(t *testing.T) (argsFile string) {
 		}
 	}
 	zedList := []editor{{
-		editorKind: editorKind{Name: "Zed", Programs: []string{"zed"}, At: atColon()},
-		path:       script,
+		Name: "Zed", Programs: []string{"zed"}, At: atColon(),
+		path: script,
 	}}
 	prev := found.Swap(&zedList)
 	t.Cleanup(func() { found.Store(prev) })
@@ -652,7 +652,7 @@ func TestPluginPageLinkMenu(t *testing.T) {
 	}
 
 	// Without onLink: web links still get Open in browser + Copy link, while file links are refused.
-	noCallback := pluginPage{pageHost: pageHost{m: newModel(config.Default(), "")}}
+	noCallback := pluginPage{m: newModel(config.Default(), "")}
 	if got := noCallback.LinkMenu("file:///etc/passwd"); got != nil {
 		t.Fatalf("pluginPage without onLink unexpectedly returned file menu: %v", got)
 	}

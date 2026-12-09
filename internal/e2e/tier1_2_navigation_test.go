@@ -113,11 +113,11 @@ func navTestFocusGraph(t *testing.T, p *ggui.Probe, caption string) ggui.Found {
 // navTestExtractSelected parses "Selected:<id>" from the semantics output.
 func navTestExtractSelected(sem string) string {
 	const prefix = "Selected:"
-	idx := strings.Index(sem, prefix)
-	if idx < 0 {
+	_, after, ok := strings.Cut(sem, prefix)
+	if !ok {
 		return ""
 	}
-	rest := sem[idx+len(prefix):]
+	rest := after
 	for i := 0; i < len(rest); i++ {
 		c := rest[i]
 		if c == '\n' || c == '\r' || c == '"' || c == ' ' || c == '\t' {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -25,6 +26,15 @@ import (
 
 // Version is the build version, overridable at link time.
 var Version = "0.1.0-dev"
+
+// UpdateFeedURL is the Sparkle 2 appcast.xml URL for desktop auto-updates,
+// overridable at link time.
+var UpdateFeedURL = "https://github.com/ironpark/mako/releases/latest/download/appcast.xml"
+
+// UpdatePublicKey is the base64-encoded 32-byte Ed25519 public key
+// (SUPublicEDKey) used to verify signed update archives, injected at link time
+// for release builds. Empty leaves auto-updates unconfigured.
+var UpdatePublicKey = ""
 
 // ServiceType is the Bonjour/mDNS service advertised by every daemon.
 const ServiceType = "_mako._udp"
@@ -782,9 +792,7 @@ func saveConfig(cfg *Config, preserveDaemonOwned bool) error {
 func cloneDecisionValue(d Decision) Decision {
 	if len(d.Models) > 0 {
 		m := make(map[string]string, len(d.Models))
-		for k, v := range d.Models {
-			m[k] = v
-		}
+		maps.Copy(m, d.Models)
 		d.Models = m
 	}
 	return d

@@ -539,7 +539,7 @@ func TestDaemonServeHookPreToolKnownPolicyOracleAllCallerModes(t *testing.T) {
 	beforeInfo := env.s.Info()
 	beforeCP, beforeHasCP := env.d.turns.latest(env.s.ID())
 
-	for callerMode := uint8(0); callerMode < 4; callerMode++ {
+	for callerMode := range uint8(4) {
 		env.assertCanonicalPolicyOracle(t, callerMode)
 	}
 

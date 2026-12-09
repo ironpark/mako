@@ -17,8 +17,7 @@ func execMCPServer(spec *agentcli.MCPExecSpec, _ io.Writer) error {
 	cmd.Env = mcpServerEnv(spec)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	err := safeexec.Run(cmd)
-	var exit *exec.ExitError
-	if errors.As(err, &exit) {
+	if exit, ok := errors.AsType[*exec.ExitError](err); ok {
 		os.Exit(exit.ExitCode())
 	}
 	if err != nil {
