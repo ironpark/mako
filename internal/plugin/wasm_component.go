@@ -494,7 +494,7 @@ func classifyWasmErr(ctx context.Context, err error) error {
 	case strings.Contains(low, "epoch") || strings.Contains(low, "interrupt"):
 		return &limitError{msg: errCPU.Error()}
 	case strings.Contains(low, "call stack exhausted") || strings.Contains(low, "stack overflow"):
-		return &limitError{msg: "the plugin's calls went deeper than they may"}
+		return &limitError{msg: errStack.Error()}
 	case strings.Contains(low, "out of memory") || strings.Contains(low, "memory minimum") || strings.Contains(low, "exceeds memory limit") || strings.Contains(low, "failed to grow memory"):
 		return &limitError{msg: "the plugin used more memory than it may"}
 	}

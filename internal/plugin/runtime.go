@@ -251,10 +251,14 @@ func (j *jsRuntime) close() {
 	}
 }
 
-// QuickJS built for WASI does not check its native stack, so JavaScript
-// recursing deep enough exhausts the wasm stack, and the trap comes back
-// as a panic of qngg's. It is taken as the plugin going over a limit: the
-// runtime is closed, and the daemon goes on.
+// qngg fits QuickJS's stack limit to the wasm stack, so JavaScript recursing
+// too deep throws a RangeError, and what still exhausts the wasm stack comes
+// back as qngg.ErrWasmTrap; classify takes both as the plugin going over a
+// limit. A panic of qngg's is the last resort: the runtime is closed, and the
+// daemon goes on.
+
+// errStack is the limit a plugin's calls nesting too deep goes over.
+var errStack = errors.New("the plugin's calls went deeper than they may")
 
 // trapped turns a panic of the runtime into a limitError.
 func trapped(err *error) {
@@ -328,13 +332,17 @@ func classify(b *budget, err error) error {
 		}
 		return &limitError{msg: over.Error()}
 	}
+	if errors.Is(err, qngg.ErrWasmTrap) {
+		return &limitError{msg: errStack.Error()}
+	}
 	if jsErr, ok := errors.AsType[*qngg.Error](err); ok {
 		msg := jsErr.Message
 		if jsErr.Name == "InternalError" && strings.Contains(msg, "out of memory") {
 			return &limitError{msg: "the plugin used more memory than it may"}
 		}
-		if (jsErr.Name == "InternalError" || jsErr.Name == "RangeError") && strings.Contains(msg, "stack overflow") {
-			return &limitError{msg: "the plugin's calls went deeper than they may"}
+		if (jsErr.Name == "InternalError" || jsErr.Name == "RangeError") &&
+			(strings.Contains(msg, "stack overflow") || strings.Contains(msg, "Maximum call stack size exceeded")) {
+			return &limitError{msg: errStack.Error()}
 		}
 	}
 	return jsError(err)

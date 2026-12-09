@@ -93,8 +93,8 @@ github.com/ironpark/gostty v0.1.0 h1:n+5CqQcCJ/QqWFMADZeNbESvv65C0FVlYkB0wraPbOw
 github.com/ironpark/gostty v0.1.0/go.mod h1:YqbXLZjWWzx5yGHHff9Cwp1IXHMnTy4Ef2Pu+IO6hpo=
 github.com/ironpark/keychain v0.1.1 h1:F1IU+HLq0b+6o0U9EiGr1PvA5d/AtJwDCAdginDWc9Y=
 github.com/ironpark/keychain v0.1.1/go.mod h1:f7mYzCXx4n0MFuzvUpBRNT0iIdNpdsCW/ivhjfBJlbE=
-github.com/ironpark/qngg v0.2.0 h1:HhrNumE1+KhXOLE1zFBOolr4krDYA22nKeQbeZKSVSc=
-github.com/ironpark/qngg v0.2.0/go.mod h1:McKceDTK7cg7/CCMPcxcdrrqj0QDxgR7vkv8NEPpgnU=
+github.com/ironpark/qngg v0.3.0 h1:D+VVrDvDZa7DfZzAu0TicAqRKJpU4eh8T386aRNMYu4=
+github.com/ironpark/qngg v0.3.0/go.mod h1:McKceDTK7cg7/CCMPcxcdrrqj0QDxgR7vkv8NEPpgnU=
 github.com/ironpark/svgx v0.1.1 h1:bFy3tw84Mq4Gd30clBjyc96a2fF7O5wmRBjwywmWqlU=
 github.com/ironpark/svgx v0.1.1/go.mod h1:aGDLtE/dpl1HOmxvedxxSGkPjDHezooram4MwJcyDg4=
 github.com/ironpark/wasmtime-pure-go v0.51.1 h1:4HDPJUtaq/lA+dksxy4h9zbMonxJNWbfPfYHc9OBT0E=
