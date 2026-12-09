@@ -382,18 +382,27 @@ func (d *Daemon) acpSessionResumable(id string) bool {
 // automatic fallback to v1), starts or resumes an ACP session, and opens the
 // daemon-owned JSONL transcript writer. When sess is non-nil it is bound
 // before spawning so early notifications and unexpected exits are never lost.
+// Requires a validated CheckedLaunch (Invariant I9).
 func (d *Daemon) startACPBridge(
 	ctx context.Context,
 	sess *session.Session,
 	run *sessionstore.Run,
-	sessionID, agentName, profile, project string,
-	extraDirs []string,
-	launch agentspec.Launch,
-	box *sandbox.Spec,
+	sessionID string,
+	cl CheckedLaunch,
 	mcpServers []agent.Server,
 	conversationID, transcriptPath, resumeACPSessionID string,
 	requireResume bool,
 ) (*acpBridge, error) {
+	if !cl.Valid() {
+		return nil, errors.New("acp: unchecked launch")
+	}
+	launch := cl.Launch()
+	agentName := cl.Agent()
+	profile := cl.Profile()
+	project := cl.Dir()
+	extraDirs := cl.ExtraDirs()
+	box := cl.Box()
+
 	transport, err := launch.ACP.EffectiveTransport()
 	if err != nil {
 		return nil, err

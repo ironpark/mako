@@ -431,18 +431,23 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 		info *protocol.SessionInfo
 		err  error
 	)
+	spawnCtx := withSandboxOrigin(withSandboxFloor(opCtx, floor), SandboxOrigin{Parent: h.ref, ParentFloor: floor})
 	switch {
 	case h.remoteNode == "":
 		var s *session.Session
-		s, err = h.d.openSession(withSandboxFloor(opCtx, floor), openReq)
+		s, err = h.d.openSession(spawnCtx, openReq)
 		if err == nil {
 			info = h.d.withHead(s.Info())
 		}
 	case h.d.isDirectSSH(h.remoteNode):
 		var s *session.Session
-		s, err = h.d.openDirectSSHSession(opCtx, openReq)
+		s, err = h.d.openDirectSSHSession(spawnCtx, openReq)
 		if errors.Is(err, errSSHDirectModeEnded) {
-			info, err = forward[*protocol.SessionInfo](opCtx, h.d, protocol.TypeOpenSession, openReq)
+			if floor != "" {
+				err = errSandboxRemote
+			} else if err = h.d.refuseRemoteFromSandbox(h.sessionID); err == nil {
+				info, err = forward[*protocol.SessionInfo](opCtx, h.d, protocol.TypeOpenSession, openReq)
+			}
 		} else if err == nil {
 			info = h.d.withHead(s.Info())
 		}
@@ -510,7 +515,7 @@ func (h *daemonMetaPromptHost) Ask(ctx context.Context, req metaprompt.AskReques
 
 	var res *protocol.AgentPromptResult
 	if h.remoteNode == "" {
-		res, err = h.d.runAgentPromptWith(opCtx, askReq, oneShotOptions{minSandbox: floor})
+		res, err = h.d.runAgentPromptWith(opCtx, askReq, oneShotOptions{parentRef: h.ref, minSandbox: floor})
 	} else if floor != "" {
 		err = errSandboxRemote
 	} else if err = h.d.refuseRemoteFromSandbox(h.sessionID); err == nil {

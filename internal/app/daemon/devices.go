@@ -245,8 +245,22 @@ func leaseADBPort(l *lease) int {
 	return 0
 }
 
+// startHolder is the temporary device lease holder for a start attempt of
+// session id until CommitRun transfers ownership to id via transferLeases.
+func startHolder(id string) string { return "start " + id + " " + newSessionID() }
+
+// leaseHolderBelongsTo reports whether holder is sessionID itself or an active
+// startHolder temporary lease for sessionID.
+func leaseHolderBelongsTo(holder, sessionID string) bool {
+	if sessionID == "" {
+		return false
+	}
+	return holder == sessionID || strings.HasPrefix(holder, "start "+sessionID+" ")
+}
+
 // sessionBorrowedADBPorts returns the local loopback TCP port(s) of active
-// borrowed ADB device leases explicitly owned by sessionID.
+// borrowed ADB device leases explicitly owned by sessionID (or its in-flight
+// start attempt temp holder).
 func (d *Daemon) sessionBorrowedADBPorts(sessionID string) []int {
 	if sessionID == "" {
 		return nil
@@ -255,7 +269,9 @@ func (d *Daemon) sessionBorrowedADBPorts(sessionID string) []int {
 	defer d.leases.mu.Unlock()
 	var ports []int
 	for _, l := range d.leases.by {
-		if l.info == nil || !slices.Contains(l.info.GetSessions(), sessionID) {
+		if l.info == nil || !slices.ContainsFunc(l.info.GetSessions(), func(h string) bool {
+			return leaseHolderBelongsTo(h, sessionID)
+		}) {
 			continue
 		}
 		if p := leaseADBPort(l); p != 0 && !slices.Contains(ports, p) {
@@ -823,7 +839,7 @@ func (ls *leases) update(l *lease, dev *protocol.Device) {
 
 func (d *Daemon) handleBorrow(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
 	return serve(d, ctx, stream, env, protocol.TypeLease, func(r *protocol.Borrow) (*protocol.Lease, error) {
-		return d.borrow(ctx, r, "")
+		return d.borrow(ctx, r, "", "")
 	})
 }
 
@@ -882,9 +898,10 @@ func (d *Daemon) resolveDevice(ctx context.Context, r *protocol.Borrow) (node, k
 	return dev.GetNodeId(), dev.GetKind(), dev.GetSerial(), nil
 }
 
-// borrow borrows a device for this node's programs, held by session, or
-// with "" by hand; a device it borrows already is held by them too.
-func (d *Daemon) borrow(ctx context.Context, r *protocol.Borrow, session string) (*protocol.Lease, error) {
+// borrow borrows a device for this node's programs, held by holder (for
+// session's reserved ADB port preference), or with "" by hand; a device it
+// borrows already is held by holder too.
+func (d *Daemon) borrow(ctx context.Context, r *protocol.Borrow, session, holder string) (*protocol.Lease, error) {
 	devNode, kind, serial, err := d.resolveDevice(ctx, r)
 	if err != nil {
 		return nil, err
@@ -894,7 +911,7 @@ func (d *Daemon) borrow(ctx context.Context, r *protocol.Borrow, session string)
 		return nil, err
 	}
 	ref := protocol.DeviceRef(devNode, kind, serial)
-	if info := d.leases.hold(ref, session); info != nil {
+	if info := d.leases.hold(ref, holder); info != nil {
 		d.changes.fireDevices()
 		return info, nil
 	}
@@ -939,14 +956,14 @@ func (d *Daemon) borrow(ctx context.Context, r *protocol.Borrow, session string)
 		},
 		claim: req, stream: stream, ln: ln, cancel: cancel,
 	}
-	addHolder(l.info, session)
+	addHolder(l.info, holder)
 	d.leases.mu.Lock()
 	if d.leases.byRef(ref) != nil { // borrowed at once twice
 		d.leases.mu.Unlock()
 		cancel()
 		ln.Close()
 		undo()
-		return d.leases.hold(ref, session), nil
+		return d.leases.hold(ref, holder), nil
 	}
 	if d.leases.by == nil {
 		d.leases.by = map[string]*lease{}
@@ -1186,14 +1203,43 @@ func (d *Daemon) endIdleLocked(l *lease) *protocol.Lease {
 	return proto.CloneOf(l.info)
 }
 
+// transferLeases atomically transfers device leases held by from (e.g. a start
+// attempt temp holder) to to (the committed session ID) without ever dropping
+// the lease to zero holders.
+func (d *Daemon) transferLeases(from, to string) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	d.leases.mu.Lock()
+	var changed bool
+	for _, l := range d.leases.by {
+		if i := slices.Index(l.info.GetSessions(), from); i >= 0 {
+			l.info.Sessions = slices.Delete(l.info.Sessions, i, i+1)
+			addHolder(l.info, to)
+			changed = true
+		}
+	}
+	d.leases.mu.Unlock()
+	if changed {
+		d.changes.fireDevices()
+	}
+}
+
 // deviceEnv borrows a session's devices, held by the session, and is the
 // environment that lends them to its programs. Two that would set one
 // variable apart are refused.
 func (d *Daemon) deviceEnv(ctx context.Context, session string, names []string) (map[string]string, error) {
+	return d.deviceEnvForHolder(ctx, session, session, names)
+}
+
+// deviceEnvForHolder borrows session's devices under a distinct lease holder
+// (e.g. startHolder(session)) so a failed or refused start attempt releases
+// only its own temporary holds without disturbing any existing session.
+func (d *Daemon) deviceEnvForHolder(ctx context.Context, session, holder string, names []string) (map[string]string, error) {
 	env := map[string]string{}
 	setBy := map[string]string{} // the device that set each variable
 	for _, name := range names {
-		l, err := d.borrow(ctx, &protocol.Borrow{Device: name}, session)
+		l, err := d.borrow(ctx, &protocol.Borrow{Device: name}, session, holder)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}

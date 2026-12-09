@@ -4,8 +4,21 @@ import (
 	"context"
 	"testing"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 )
+
+func mustCheckTestLaunch(t testing.TB, d *Daemon, agentName, dir string, raw agentspec.Launch) CheckedLaunch {
+	t.Helper()
+	cl, err := d.checkLaunchAndSandbox(context.Background(), raw, checkLaunchOpts{
+		AgentName: agentName,
+		Dir:       dir,
+	})
+	if err != nil {
+		t.Fatalf("checkLaunchAndSandbox(%s): %v", agentName, err)
+	}
+	return cl
+}
 
 // seedTestRecord inserts or replaces rec in d.storeSessions() via SeedRecord.
 func seedTestRecord(t testing.TB, d *Daemon, rec sessionstore.Record) *sessionstore.Record {

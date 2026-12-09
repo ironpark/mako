@@ -175,12 +175,12 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		// at least, which its parent may have given it and its agent's
 		// settings no longer do.
 		id := newSessionID()
+		startCtx := ctx
 		if savedSandbox != "" {
-			d.setSandboxSeed(id, savedSandbox)
+			startCtx = withSandboxOrigin(startCtx, SandboxOrigin{Prior: savedSandbox})
 		}
-		s, err := d.startSessionAs(ctx, id, nextReq, "")
+		s, err := d.startSessionAs(startCtx, id, nextReq, "")
 		if err != nil {
-			d.clearSandboxSeed(id)
 			return nil, err
 		}
 		if forkedName != "" {
@@ -263,7 +263,7 @@ func (d *Daemon) rewindCodexSession(
 		return "", "", true, nil
 	}
 
-	launch, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
+	rawLaunch, err := agentspec.ResolveWith(nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetArgs(), nextReq.GetEnv(), agentspec.ResolveOptions{
 		Model:   nextReq.GetModel(),
 		Effort:  nextReq.GetEffort(),
 		Yolo:    nextReq.Yolo,
@@ -274,41 +274,49 @@ func (d *Daemon) rewindCodexSession(
 	}
 	// The thread is in the home of the sandbox the session ran in, or of
 	// none, whatever its agent's settings say now.
+	origin := SandboxOrigin{}
 	if saved != nil {
-		launch.Sandbox = saved.Def.Sandbox
+		origin.Prior = saved.Def.Sandbox
+		origin.PriorPreserved = true
 	}
-	roots := sandboxRoots(info.GetProject(), d.projectDirs(info.GetProject()))
 	runID := "rewind-" + newSessionID()
-	if launch.Sandbox != "" {
-		if err := d.checkSandbox(runID, agentName, &launch, roots); err != nil {
-			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, err)
-		}
+	cl, err := d.checkLaunchAndSandbox(ctx, rawLaunch, checkLaunchOpts{
+		RunID:     runID,
+		AgentName: agentName,
+		Profile:   nextReq.GetProfile(),
+		Dir:       info.GetProject(),
+		ExtraDirs: d.projectDirs(info.GetProject()),
+		Origin:    origin,
+		OneShot:   true,
+	})
+	if err != nil {
+		return "", "", false, fmt.Errorf("%s rewind: %w", agentName, err)
 	}
-	sandboxHome, err := d.withSandboxHome(agentName, &launch)
+	cl, err = cl.MaterializeHome(d)
 	if err != nil {
 		return "", "", false, fmt.Errorf("%s rewind: agent home: %w", agentName, err)
 	}
-	if len(launch.Command) == 0 {
+	cmdLine := cl.Command()
+	if len(cmdLine) == 0 {
 		return "", "", false, fmt.Errorf("%s rewind: missing command", agentName)
 	}
-	if _, native := agentreg.Native(agentName, launch.Command[0]); !native {
+	if _, native := agentreg.Native(agentName, cmdLine[0]); !native {
 		return "", "", false, fmt.Errorf("%s rewind: requires native CLI", agentName)
 	}
 	// The app-server a rewind starts reads the session's configuration,
 	// which a sandboxed session wrote: it runs in the sandbox too.
-	var wrap func([]string) ([]string, error)
-	if launch.Sandbox != "" {
-		box, removeTemp, err := d.newSandbox(runID, agentName, launch.Sandbox, roots, sandboxHome, &launch.Launch)
+	if cl.Sandbox() != "" {
+		var removeTemp func()
+		cl, removeTemp, err = cl.MaterializeSandbox(d, runID)
 		if err != nil {
 			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, err)
 		}
 		defer removeTemp()
-		launch.Command = appserver.WithoutOwnSandbox(launch.Command)
-		wrap = func(argv []string) ([]string, error) {
-			return d.workspaceSandbox().Command(*box, appserver.WithoutOwnSandbox(argv))
-		}
+		cl = cl.MutateLaunch(func(dst *agentspec.Launch) {
+			dst.Command = appserver.WithoutOwnSandbox(dst.Command)
+		})
 	}
-	split := appserver.SplitRemoteLaunch(launch.Command)
+	split := appserver.SplitRemoteLaunch(cl.Command())
 	if split.ExternalRemote {
 		return "", "", false, fmt.Errorf("%s rewind: external --remote sessions are not supported", agentName)
 	}
@@ -332,6 +340,7 @@ func (d *Daemon) rewindCodexSession(
 		Model:          split.Model,
 		ApprovalPolicy: split.ApprovalPolicy,
 		Sandbox:        split.Sandbox,
+		ServerArgs:     split.ServerArgs,
 	}
 
 	var res appserver.RewindThreadResult
@@ -341,10 +350,16 @@ func (d *Daemon) rewindCodexSession(
 	} else {
 		// The app-server is a process of this node's the agent's
 		// configuration starts: it reads its secret references.
+		launch := cl.Launch()
 		if err := d.resolveLaunchSecrets(ctx, nextReq.GetAgent(), nextReq.GetProfile(), nextReq.GetEnv(), &launch); err != nil {
-			return "", "", false, fmt.Errorf("codex rewind: %w", err)
+			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, err)
 		}
-		res, err = appserver.RewindThreadStdio(ctx, split.Program, launch.Env, opts, wrap)
+		cl = cl.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
+		argv, serverEnv, berr := buildCodexServerCommand(cl, split, "", nil, nil)
+		if berr != nil {
+			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, berr)
+		}
+		res, err = appserver.RewindThreadCommand(ctx, argv, serverEnv, opts)
 	}
 	if err != nil {
 		return "", "", false, err

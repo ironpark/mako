@@ -14,7 +14,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync/atomic"
 
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
@@ -24,9 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/policy"
-	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
-	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -816,289 +813,29 @@ func (d *Daemon) resolveACPMCPServers(ctx context.Context, launch *agentspec.Lau
 	return servers, release
 }
 
-// startACPSession starts a headless session backed by an ACP bridge.
-//
-// The headless Session and its MCP peer are registered BEFORE calling
-// startACPBridge (and rolled back on failure) so ACP agents that connect to
-// Mako's built-in MCP server during session/new complete the MCP handshake
-// without deadlocking on peer.ready, and so early crash/update events always
-// observe a live Session.
-func (d *Daemon) startACPSession(
-	ctx context.Context,
-	lease *sessionstore.Lease,
-	launchDef sessionstore.Definition,
-	launchPlace sessionstore.Place,
-	req *protocol.OpenSession,
-	launch *agentspec.Launch,
-	previous *sessionstore.Record,
-	existed bool,
-	extraDirs []string,
-	sandboxHome string,
-) (*session.Session, error) {
-	id := lease.SessionID()
-	parent, parentNode := launchDef.ParentID, launchDef.ParentNodeID
-
-	if launch.Shown == nil {
-		launch.Shown = slices.Clone(launch.Command)
-	}
-	mcpServers, cleanup := d.resolveACPMCPServers(ctx, launch, id, parent)
-	if parentNode != "" {
-		d.projectAgents.setParentNode(id, parentNode)
-	}
-	if err := ctx.Err(); err != nil {
-		cleanup()
-		return nil, err
-	}
-
-	var box *sandbox.Spec
-	if launch.Sandbox != "" {
-		spec, removeTemp, err := d.newSandbox(id, req.GetAgent(), launch.Sandbox, sandboxRoots(req.GetProject(), extraDirs), sandboxHome, &launch.Launch)
-		if err != nil {
-			cleanup()
-			return nil, err
-		}
-		box = spec
-		prevCleanup := cleanup
-		cleanup = func() {
-			prevCleanup()
-			removeTemp()
-		}
-	}
-
-	makoDir, err := d.configDir()
-	if err != nil {
-		cleanup()
-		return nil, err
-	}
-	conversationID := ""
-	prevTranscript := ""
-	prevACPID := ""
-	prevForceFresh := false
-	if existed && previous != nil {
-		conversationID = previous.Conv.ConversationID
-		prevTranscript = previous.Conv.TranscriptPath
-		prevACPID = previous.Conv.ACPSessionID
-		prevForceFresh = previous.Outbox.ForceFresh
-	}
-	if conversationID == "" {
-		conversationID = conversationUUID()
-	}
-	transcriptPath := ""
-	if acp.IsLogPath(prevTranscript) {
-		transcriptPath = prevTranscript
-	} else {
-		transcriptPath = acp.LogPath(makoDir, conversationID)
-	}
-	resumeACPID := ""
-	if existed && !prevForceFresh {
-		resumeACPID = prevACPID
-	}
-	rewound, _ := ctx.Value(rewindStart{}).(bool)
-	omp := req.GetAgent() == "omp"
+// validateACPLaunchResume enforces provider-specific ACP resume requirements
+// (kept in allowlisted acp_bridge_clients.go for TestRuntimeProviderSwitchAllowlist).
+func validateACPLaunchResume(agentName string, existed, prevForceFresh bool, resumeACPID string, rewound bool) (bool, error) {
+	omp := agentName == "omp"
 	if omp && existed && !prevForceFresh && resumeACPID == "" {
-		cleanup()
-		return nil, errors.New("cannot resume OMP ACP: missing saved ACP session ID")
+		return false, errors.New("cannot resume OMP ACP: missing saved ACP session ID")
 	}
-	requireResume := resumeACPID != "" && (omp || rewound)
+	return resumeACPID != "" && (omp || rewound), nil
+}
 
-	var bridgeRef atomic.Pointer[acpBridge]
-	var runRef atomic.Pointer[sessionstore.Run]
-	s, err := session.StartHeadless(session.Spec{
-		ID:                   id,
-		NodeID:               d.config().NodeID,
-		Agent:                req.GetAgent(),
-		Profile:              req.GetProfile(),
-		Project:              req.GetProject(),
-		Command:              launch.Command,
-		Shown:                launch.Shown,
-		Env:                  launch.Env,
-		Cols:                 uint16(req.GetCols()),
-		Rows:                 uint16(req.GetRows()),
-		Worktree:             req.GetWorktree(),
-		OnChange:             d.pokeStatus,
-		LifecycleEventWanted: d.pluginLifecycleWanted,
-		OnLifecycleEvent:     d.pluginLifecycleEvent,
-		Caps:                 acp.Caps,
-		OnProcessDown: func() {
-			if r := runRef.Load(); r != nil {
-				d.storeSessions().EndRunExec(r, sessionstore.ErrExecEnded)
-			}
-		},
-		OnDetach: func() error {
-			if b := bridgeRef.Load(); b != nil {
-				return b.Detach()
-			}
-			return nil
-		},
-		OnClose: func() error {
-			if b := bridgeRef.Load(); b != nil {
-				return b.Close()
-			}
-			return nil
-		},
-	})
-	if err != nil {
-		cleanup()
-		return nil, err
-	}
-	s.SetConversation(conversationID, transcriptPath)
-	if existed && previous != nil {
-		s.SetName(previous.Meta.Name)
-		s.SetAutoTitle(previous.Meta.AutoTitle)
-		s.SetTitle(previous.Meta.Title)
-	}
-
-	var initialExec sessionstore.ExecState
-	if launch.Sandbox != "" {
-		initialExec.ExemptADBPorts = normalizeExemptADBPorts(d.sessionBorrowedADBPorts(id))
-	}
-	if d.coreBinary != "" && len(launch.Command) > 0 {
-		initialExec.RunID = newSessionID()
-	}
-
-	// Invariant I1: BeginRun writes ONLY runs[id] (PhaseStarting) without
-	// mutating Record. AbortRun cleanly deletes runs[id] on any failure.
-	var run *sessionstore.Run
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		var berr error
-		run, berr = tx.BeginRun(lease, launchDef, launchPlace, initialExec)
-		return berr
-	}); err != nil {
-		_ = s.Close()
-		cleanup()
-		return nil, err
-	}
-	runRef.Store(run)
-	committed := false
-	defer func() {
-		if !committed && run != nil {
-			_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-				return tx.AbortRun(lease, run)
-			})
-		}
-	}()
-
-	d.sessions.add(s)
-	peer := d.projectAgents.activate(s)
-	rollbackSession := func() {
-		d.sessions.remove(id)
-		_ = s.Close()
-		cleanup()
-	}
-
-	bridge, err := d.startACPBridge(
-		ctx, s, run, id, req.GetAgent(), req.GetProfile(), req.GetProject(), extraDirs, *launch, box,
-		mcpServers, conversationID, transcriptPath, resumeACPID, requireResume,
-	)
-	if err != nil {
-		rollbackSession()
-		return nil, err
-	}
-	bridgeRef.Store(bridge)
-	startupModel := launch.Model
+// validateACPStartupModel resolves and validates the startup model to apply
+// after ACP bridge initialization (kept in allowlisted acp_bridge_clients.go).
+func validateACPStartupModel(ctx context.Context, req *protocol.OpenSession, startupModel string, existed bool, resumeACPID string, bridge *acpBridge) (string, error) {
 	if req.GetAgent() == "omp" && resumeACPID != "" {
-		startupModel = ""
-	} else if !existed && req.GetAgent() == "omp" && req.GetModel() != "" {
+		return "", nil
+	}
+	if !existed && req.GetAgent() == "omp" && req.GetModel() != "" {
 		if err := bridge.requireStartupModel(ctx, startupModel); err != nil {
-			bridge.deleteEphemeralSession()
-			rollbackSession()
-			return nil, err
+			return "", err
 		}
-		startupModel = ""
+		return "", nil
 	}
-	conversationID = bridge.conversationID
-	transcriptPath = bridge.transcriptPath
-
-	// Re-apply latest concurrent Meta (e.g. user rename during ACP init).
-	if latestRec, ok := d.storeSessions().Get(id); ok {
-		if latestRec.Meta.Name != "" {
-			s.SetName(latestRec.Meta.Name)
-		}
-		if latestRec.Meta.AutoTitle != "" && s.AutoTitle() == "" {
-			s.SetAutoTitle(latestRec.Meta.AutoTitle)
-		}
-		if latestRec.Meta.Title != "" && s.Info().GetTitle() == "" {
-			s.SetTitle(latestRec.Meta.Title)
-		}
-	}
-
-	liveInfo := s.Info()
-	finalExec := run.Exec()
-	if d.coreBinary != "" {
-		cm := bridge.coreMeta
-		finalExec.RunID = bridge.runID
-		finalExec.AgentPID = bridge.agentPID
-		finalExec.ACP = &cm
-		if bridge.coreMeta.ConnectionID != "" {
-			finalExec.ACPInit, _ = bridge.checkpointInitRaw()
-		}
-	}
-
-	var committedRec *sessionstore.Record
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		var cerr error
-		committedRec, cerr = tx.CommitRun(lease, run, sessionstore.CommitRunOpts{
-			Def: launchDef,
-			InitialMeta: sessionstore.Meta{
-				Name:      liveInfo.GetName(),
-				AutoTitle: liveInfo.GetAutoTitle(),
-				Title:     liveInfo.GetTitle(),
-			},
-			Place: launchPlace,
-			Conv: sessionstore.Conversation{
-				ConversationID: conversationID,
-				TranscriptPath: transcriptPath,
-				ACPSessionID:   bridge.acpSessionID.Load(),
-			},
-			Provider: sessionstore.ProviderState{
-				Controls: liveInfo.GetControls(),
-				Goal:     liveInfo.GetGoal(),
-				FastMode: liveInfo.GetFastMode(),
-				Cols:     liveInfo.GetCols(),
-				Rows:     liveInfo.GetRows(),
-			},
-			Exec:            finalExec,
-			Session:         s,
-			ClearForceFresh: true,
-		})
-		return cerr
-	}); err != nil {
-		_ = bridge.Close()
-		rollbackSession()
-		return nil, err
-	}
-	committed = true
-	if committedRec != nil && committedRec.Meta.Name != s.Info().GetName() {
-		s.SetName(committedRec.Meta.Name)
-	}
-
-	d.setACPBridge(id, bridge)
-	cleanupDone := d.registerSessionCleanup(s)
-	d.pluginSessionStarted(s)
-	bridge.attach(s)
-
-	// Apply startup model/effort/mode RPCs strictly outside store locks.
-	bridge.applyStartupConfig(ctx, startupModel)
-
-	if peer != nil {
-		go d.deliverAgentMessages(peer)
-	}
-	d.trackConversation(s)
-	if parent != "" && parentNode == "" {
-		d.reportProjectAgent(s, parent)
-		go d.followProjectAgent(s, parent)
-	}
-	d.log.Info("acp session started", "id", id, "agent", req.GetAgent(), "protocol", bridge.protoVersion, "project", req.GetProject())
-
-	if startsSession(ctx, existed) && launch.Sandbox == "" {
-		d.sessionStartHooks(s)
-	}
-	d.postWireLiveSession(s, committedRec, run, func() {
-		_ = bridge.Close()
-		d.removeACPBridge(id, bridge)
-		cleanup()
-	}, cleanupDone)
-	return s, nil
+	return startupModel, nil
 }
 
 // One-shot ACP execution (RunAgentPrompt / mako.ask) -------------------------
@@ -1106,12 +843,14 @@ func (d *Daemon) startACPSession(
 func (d *Daemon) runACPOneShot(
 	ctx context.Context,
 	req *protocol.RunAgentPrompt,
-	agentName, format string,
-	launch *agentspec.Launch,
-	workDir string,
-	extraDirs []string,
-	runID, sandboxHome string,
+	format string,
+	cl CheckedLaunch,
+	runID string,
 ) (*protocol.AgentPromptResult, error) {
+	if !cl.Valid() {
+		return nil, errors.New("acp one-shot: unchecked launch")
+	}
+	agentName := cl.Agent()
 	runCtx := ctx
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
 		var cancel context.CancelFunc
@@ -1119,14 +858,14 @@ func (d *Daemon) runACPOneShot(
 		defer cancel()
 	}
 
-	var box *sandbox.Spec
-	if launch.Sandbox != "" {
-		spec, removeTemp, err := d.newSandbox(runID, agentName, launch.Sandbox, sandboxRoots(workDir, extraDirs), sandboxHome, &launch.Launch)
+	if cl.Sandbox() != "" {
+		var removeTemp func()
+		var err error
+		cl, removeTemp, err = cl.MaterializeSandbox(d, runID)
 		if err != nil {
 			return nil, err
 		}
 		defer removeTemp()
-		box = spec
 	}
 
 	tempDir, err := os.MkdirTemp("", "mako-acp-oneshot-*")
@@ -1141,7 +880,7 @@ func (d *Daemon) runACPOneShot(
 	// YOLO is honored unless stripped, and any unapproved interactive prompt is
 	// rejected immediately so the call never blocks indefinitely.
 	bridge, err := d.startACPBridge(
-		runCtx, nil, nil, runID, agentName, "", workDir, extraDirs, *launch, box,
+		runCtx, nil, nil, runID, cl,
 		nil, convID, logPath, "", false,
 	)
 	if err != nil {

@@ -195,9 +195,21 @@ type codexServerLaunchConfig struct {
 	BuildHash       string
 	CodexRunID      string
 	WriteAheadRunID func(codexRunID string) error
+	// checked is the validated CheckedLaunch used by buildCodexServerCommand
+	// (Invariant I9, #184-5).
+	checked CheckedLaunch
 	// sandbox is the workspace sandbox the app-server runs in, which runs
 	// the session's tools; nil for none.
 	sandbox *sandbox.Spec
+	// sandboxed is the authoritative sandbox flag derived from Record.Def.Sandbox
+	// / Run.Persist().Launch.Sandbox so reattached sessions never fall back to
+	// unsandboxed controls when sandbox == nil (#184-4).
+	sandboxed bool
+	// savedOverrides carries persisted RunPersist.Exec.CodexOverrides across
+	// daemon restart reattachment (#184-4).
+	savedOverrides json.RawMessage
+	// run attaches the active sessionstore.Run before attachCodexBridge runs.
+	run *sessionstore.Run
 }
 
 type codexStartedServer struct {
@@ -270,6 +282,7 @@ type codexBridge struct {
 
 	launchCfg     *codexServerLaunchConfig
 	restartServer func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error)
+	sandboxed     bool // authoritative sandbox state derived from Record/Run (#184-4)
 
 	mu                        sync.Mutex
 	closed                    bool
@@ -1160,6 +1173,8 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 	b.serviceTierDirty = dirty
 	b.mu.Unlock()
 
+	b.persistOverrides()
+
 	if s != nil {
 		s.ReportFastMode(enabled)
 		s.Report(&protocol.Usage{FastMode: new(enabled)})
@@ -1233,6 +1248,7 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 				b.noteTurnStartedLocked(res.Turn.ID)
 			}
 			b.mu.Unlock()
+			b.persistOverrides()
 			return DeliveryAccepted, nil
 		}
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {
@@ -1271,6 +1287,7 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 				b.noteTurnStartedLocked(res.Turn.ID)
 			}
 			b.mu.Unlock()
+			b.persistOverrides()
 			return DeliveryAccepted, nil
 		}
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {

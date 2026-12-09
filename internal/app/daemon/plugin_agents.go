@@ -94,27 +94,12 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 		open.Yolo = new(false)
 	}
 	sid := newSessionID()
-	inherited := d.folderSandbox(req.Root)
-	if minSB := req.MinSandbox; minSB != "" {
-		if minSB != agentspec.SandboxWorkspaceSSH {
-			minSB = agentspec.SandboxWorkspace
-		}
-		if inherited == "" {
-			inherited = minSB
-		} else {
-			inherited = agentspec.InheritedSandbox(inherited, minSB)
-		}
+	origin := SandboxOrigin{
+		FolderTaint: d.folderSandbox(req.Root),
+		PluginFloor: req.MinSandbox,
 	}
-	if inherited != "" {
-		// If this folder or worktree hosted a sandboxed session (even after it
-		// closed or across a daemon restart via background.json's persisted
-		// min_sandbox floor), enforce workspace sandbox inheritance so
-		// background or plugin fallback spawns cannot break out of the sandbox
-		// or fire unsandboxed lifecycle hooks.
-		d.setSandboxSeed(sid, inherited)
-		defer d.clearSandboxSeed(sid)
-	}
-	child, err := d.startSessionWithOwner(ctx, sid, open, parent, "", plugin.ParentOfInstall(id, installID))
+	startCtx := withSandboxOrigin(ctx, origin)
+	child, err := d.startSessionWithOwner(startCtx, sid, open, parent, "", plugin.ParentOfInstall(id, installID))
 	if err != nil {
 		return "", err
 	}

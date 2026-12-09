@@ -740,11 +740,12 @@ func TestCodexLiveAppServerSmoke(t *testing.T) {
 		Env: map[string]string{"CODEX_HOME": tmpHome},
 	}
 	var convID, transcriptPath string
-	b, stop := d.prepareCodexAppServer(t.Context(), "smoke-1", projDir, &launch, nil, &convID, &transcriptPath)
+	cl, b, stop := d.prepareCodexAppServer(t.Context(), "smoke-1", mustCheckTestLaunch(t, d, "codex", projDir, launch), &convID, &transcriptPath)
 	if b == nil {
 		t.Fatal("prepareCodexAppServer returned nil bridge (unexpected fallback)")
 	}
 	defer stop()
+	launch = cl.Launch()
 
 	// Brand-new session must NOT pre-create an unmaterialized thread or pass `resume <id>`
 	// (Codex TUI's `thread/resume` bootstrap fails with -32600 when no rollout exists on disk yet).

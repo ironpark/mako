@@ -404,7 +404,10 @@ case "$1" in
 esac
 `, t0)
 
-	if d.supportsCodexAppServer(t.Context(), bin, nil) {
+	checkBin := func(env map[string]string) CheckedLaunch {
+		return mustCheckTestLaunch(t, d, "codex", dir, agentspec.Launch{Command: []string{bin}, Env: env})
+	}
+	if d.supportsCodexAppServer(t.Context(), checkBin(nil), bin) {
 		t.Fatal("old codex unexpectedly reported app-server support")
 	}
 	if d.probeHookSupport(t.Context(), []string{bin}, nil, entry.Driver).Status.Supported() {
@@ -436,21 +439,21 @@ case "$1" in
 esac
 `, t0.Add(time.Second))
 
-	if d.supportsCodexAppServer(t.Context(), bin, nil) {
+	if d.supportsCodexAppServer(t.Context(), checkBin(nil), bin) {
 		t.Fatal("upgraded codex without forwarded env unexpectedly reported app-server support")
 	}
-	if !d.supportsCodexAppServer(t.Context(), bin, map[string]string{
+	if !d.supportsCodexAppServer(t.Context(), checkBin(map[string]string{
 		"MAKO_PROBE_ENV_CHECK":  "ok",
 		"AGENT_MAKO_SESSION":    "sess-1",
 		"MAKO_MCP_TOKEN_CANARY": "secret-token-1",
-	}) {
+	}), bin) {
 		t.Fatal("upgraded codex with forwarded launch.Env failed supportsCodexAppServer probe")
 	}
-	if !d.supportsCodexAppServer(t.Context(), bin, map[string]string{
+	if !d.supportsCodexAppServer(t.Context(), checkBin(map[string]string{
 		"MAKO_PROBE_ENV_CHECK":  "ok",
 		"AGENT_MAKO_SESSION":    "sess-2",
 		"MAKO_MCP_TOKEN_CANARY": "secret-token-2",
-	}) {
+	}), bin) {
 		t.Fatal("upgraded codex second session failed supportsCodexAppServer probe")
 	}
 	if rawHits, err := os.ReadFile(appServerHits); err != nil {

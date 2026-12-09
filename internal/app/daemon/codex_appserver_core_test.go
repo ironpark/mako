@@ -533,8 +533,9 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 		},
 	}
 	var convID, transcriptPath string
-	b1, stop1 := d1.prepareCodexAppServerWithCore(
-		t.Context(), sessionID, projDir, &launch, nil, &convID, &transcriptPath,
+	cl1 := mustCheckTestLaunch(t, d1, "codex", projDir, launch)
+	cl1, b1, stop1 := d1.prepareCodexAppServerWithCore(
+		t.Context(), sessionID, cl1, nil, &convID, &transcriptPath,
 		codexCoreOptions{
 			CoreBinary: coreBin,
 			BuildHash:  buildHash,
@@ -549,8 +550,8 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 	if b1.coreClient == nil {
 		t.Fatal("expected non-nil coreClient on spawned codexBridge")
 	}
-	if !strings.Contains(strings.Join(launch.Command, " "), "--remote ") {
-		t.Fatalf("launch.Command not rewritten to --remote: %q", launch.Command)
+	if !strings.Contains(strings.Join(cl1.Command(), " "), "--remote ") {
+		t.Fatalf("launch.Command not rewritten to --remote: %q", cl1.Command())
 	}
 
 	metaPath, err := corewire.MetadataPath(actualRunDir, sessionID, runID)
@@ -726,8 +727,8 @@ func TestCodexReattachThreadResumeErrorGracefulFallback(t *testing.T) {
 		},
 	}
 	var convID, transcriptPath string
-	b1, stop1 := d1.prepareCodexAppServerWithCore(
-		t.Context(), sessionID, t.TempDir(), &launch, nil, &convID, &transcriptPath,
+	_, b1, stop1 := d1.prepareCodexAppServerWithCore(
+		t.Context(), sessionID, mustCheckTestLaunch(t, d1, "codex", t.TempDir(), launch), nil, &convID, &transcriptPath,
 		codexCoreOptions{CoreBinary: coreBin, BuildHash: buildHash, CodexRunID: runID},
 	)
 	if b1 == nil {
@@ -819,8 +820,8 @@ func TestCodexForceRestartWriteAheadHook(t *testing.T) {
 		},
 	}
 	var convID, transcriptPath string
-	b, stop := d.prepareCodexAppServerWithCore(
-		t.Context(), sessionID, projDir, &launch, nil, &convID, &transcriptPath,
+	_, b, stop := d.prepareCodexAppServerWithCore(
+		t.Context(), sessionID, mustCheckTestLaunch(t, d, "codex", projDir, launch), nil, &convID, &transcriptPath,
 		codexCoreOptions{
 			CoreBinary:      coreBin,
 			BuildHash:       buildHash,
@@ -917,8 +918,8 @@ func TestCodexBridgeSessionDetachDoesNotCloseCore(t *testing.T) {
 	runID := "2222222222222222"
 	launch := agentspec.Launch{Command: []string{fakeCodex}}
 	var convID, transcriptPath string
-	b, stop := d.prepareCodexAppServerWithCore(
-		t.Context(), sessionID, t.TempDir(), &launch, nil, &convID, &transcriptPath,
+	_, b, stop := d.prepareCodexAppServerWithCore(
+		t.Context(), sessionID, mustCheckTestLaunch(t, d, "codex", t.TempDir(), launch), nil, &convID, &transcriptPath,
 		codexCoreOptions{CoreBinary: coreBin, BuildHash: buildHash, CodexRunID: runID},
 	)
 	if b == nil {

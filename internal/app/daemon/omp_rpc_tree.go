@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"google.golang.org/protobuf/proto"
 )
 
 const ompTreeTimeout = 165 * time.Second
@@ -245,44 +246,33 @@ func (b *ompRPCBridge) ompTreeFork(ctx context.Context, entryID string) (ompview
 		return out, fmt.Errorf("cannot branch from OMP entry %q: select a message", entryID)
 	}
 
-	// --fork reads the source journal, but acquires a lease only for its new ID.
-	// The entry-specific RPC fork may then switch the sidecar, never the source.
-	stage, err := os.MkdirTemp(filepath.Dir(file), "mako-tree-")
+	// #184-2: Acquire target newID's Lease, CheckedLaunch (inheriting source's
+	// sandbox floor via SandboxOrigin), and homeGate.RLock inside runStartAttempt
+	// BEFORE executing the OMP fork sidecar in ompRPCLauncher.prepare.
+	req := proto.CloneOf(source.Def.Request)
+	req.NodeId, req.Name, req.ParentSessionId, req.Prompt = "", "", "", ""
+	req.Devices = nil // The source keeps its device leases.
+	req.Project = source.Place.Project
+	newID := newSessionID()
+	launcher := &ompRPCLauncher{
+		fork: &ompTreeForkPlan{
+			bridge:     b,
+			source:     source,
+			entryID:    entryID,
+			treeLeaf:   tree.Leaf,
+			stamp:      stamp,
+			sourceFile: file,
+		},
+	}
+	s, err := b.d.runStartAttempt(ctx, startAttempt{
+		id:       newID,
+		req:      req,
+		origin:   SandboxOrigin{Prior: source.Def.Sandbox},
+		launcher: launcher,
+	})
 	if err != nil {
 		return out, err
 	}
-	keep := false
-	defer func() {
-		if !keep {
-			_ = os.RemoveAll(stage)
-		}
-	}()
-	forked, cloneFile, err := b.d.ompTreeForkSidecar(ctx, source, stage, entryID)
-	if err != nil {
-		return out, err
-	}
-	after, afterStamp, err := b.ompTreeForkSource(ctx)
-	if err != nil {
-		return out, err
-	}
-	if tree.Leaf != after.Leaf || !os.SameFile(stamp, afterStamp) || stamp.Size() != afterStamp.Size() || !stamp.ModTime().Equal(afterStamp.ModTime()) {
-		return out, errors.New("OMP source changed while branching; refresh the tree and try again")
-	}
-	forkFile := ompRPCValue(forked.SessionFile)
-	if err := ompTreeVerifyArtifacts(ctx, file, forkFile); err != nil {
-		return out, fmt.Errorf("verify forked OMP artifacts: %w", err)
-	}
-	if err := os.Remove(cloneFile); err != nil {
-		return out, err
-	}
-	if err := os.RemoveAll(strings.TrimSuffix(cloneFile, ".jsonl")); err != nil {
-		return out, err
-	}
-	s, err := b.d.openOMPTreeFork(ctx, source, forked.SessionID, forkFile)
-	if err != nil {
-		return out, err
-	}
-	keep = true
 	out.Session = b.d.withHead(s.Info())
 	return out, nil
 }
@@ -320,46 +310,42 @@ func (b *ompRPCBridge) ompTreeForkSource(ctx context.Context) (ompTreeSnapshot, 
 	return tree, stamp, err
 }
 
-func (d *Daemon) ompTreeForkSidecar(ctx context.Context, source *sessionstore.Record, stage, entryID string) (forked omprpc.SessionState, cloneFile string, err error) {
-	req := source.Def.Request
-	configured := d.agents()
-	launch, err := recordResolveLaunch(source, req, req.GetEnv(), configured)
-	if err != nil {
-		return forked, "", err
+func (d *Daemon) ompTreeForkSidecar(ctx context.Context, cl CheckedLaunch, source *sessionstore.Record, stage, entryID string) (forked omprpc.SessionState, cloneFile string, err error) {
+	if !cl.Valid() {
+		return forked, "", errors.New("OMP fork sidecar: unchecked launch")
 	}
-	if len(launch.Command) == 0 || !isNative("omp", launch.Command[0]) {
+	cmdLine := cl.Command()
+	if len(cmdLine) == 0 || !isNative(cl.Agent(), cmdLine[0]) {
 		return forked, "", errors.New("OMP tree branching requires a native omp command")
 	}
-	launch.Sandbox = source.Def.Sandbox
 	id := conversationUUID()
-	dir := source.Place.Project
-	if source.Restore.WorkDir != "" {
-		dir = source.Restore.WorkDir
+	dir := cl.Dir()
+	if dir == "" {
+		dir = source.Place.Project
+		if source.Restore.WorkDir != "" {
+			dir = source.Restore.WorkDir
+		}
 	}
-	home, err := d.withSandboxHome("omp", &launch)
+	sidecarCL := cl
+	if sidecarCL.Sandbox() != "" && sidecarCL.Box() == nil {
+		var removeTemp func()
+		sidecarCL, removeTemp, err = sidecarCL.MaterializeSandbox(d, id)
+		if err != nil {
+			return forked, "", err
+		}
+		defer removeTemp()
+	}
+	rawArgv := ompTreeSidecarArgs(cmdLine)
+	rawArgv = append(rawArgv, "--mode", "rpc", "--no-ui", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp",
+		"--session-dir", stage, "--session-id", id, "--fork", source.Conv.TranscriptPath)
+	aux := sidecarCL.Aux(rawArgv)
+	argv, err := aux.CommandArgv()
 	if err != nil {
 		return forked, "", err
-	}
-	if err := d.resolveLaunchSecretsWith(ctx, "omp", req.GetProfile(), req.GetEnv(), configured, &launch); err != nil {
-		return forked, "", err
-	}
-	argv := ompTreeSidecarArgs(launch.Command)
-	argv = append(argv, "--mode", "rpc", "--no-ui", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp",
-		"--session-dir", stage, "--session-id", id, "--fork", source.Conv.TranscriptPath)
-	if launch.Sandbox != "" {
-		box, cleanup, err := d.newSandbox(id, "omp", launch.Sandbox, sandboxRoots(dir, d.projectDirs(dir)), home, &launch.Launch)
-		if err != nil {
-			return forked, "", err
-		}
-		defer cleanup()
-		argv, err = d.workspaceSandbox().Command(*box, argv)
-		if err != nil {
-			return forked, "", err
-		}
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = dir
-	for name, value := range transcript.Env(agent.SanitizeEnv(os.Environ()), launch.Env) {
+	for name, value := range transcript.Env(agent.SanitizeEnv(os.Environ()), aux.Env()) {
 		cmd.Env = append(cmd.Env, name+"="+value)
 	}
 	if err := safeexec.Preflight(cmd); err != nil {

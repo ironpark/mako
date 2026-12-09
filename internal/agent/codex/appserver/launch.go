@@ -434,3 +434,67 @@ func WithoutOwnSandboxTopLevel(command []string) []string {
 	}
 	return slices.Insert(out, 1, "-s", FullAccess)
 }
+
+// BuildServerArgv constructs the canonical `codex app-server` argv shared
+// across normal managed starts, reattach restarts, and offline rewind
+// (`--stdio` when listenArg is empty, `--listen <listenArg>` otherwise).
+// It preserves split.ServerArgs (profile -c flags, --enable/--disable,
+// --strict-config, writable_roots), strips Codex's own nested sandbox when
+// withoutOwnSandbox is true, and refuses ExternalRemote launches.
+func BuildServerArgv(split RemoteLaunchSplit, listenArg string, extraServerArgs []string, withoutOwnSandbox bool) ([]string, error) {
+	if split.ExternalRemote {
+		return nil, fmt.Errorf("codex app-server: external --remote sessions are not supported")
+	}
+	if split.Program == "" {
+		return nil, fmt.Errorf("codex app-server: empty program")
+	}
+	serverArgs := slices.Clone(split.ServerArgs)
+	if withoutOwnSandbox {
+		full := "sandbox_mode=" + tomlString(FullAccess)
+		rewritten := make([]string, 0, len(serverArgs)+2)
+		hasSandboxOverride := false
+		for i := 0; i < len(serverArgs); i++ {
+			arg := serverArgs[i]
+			name, value, hasEq := strings.Cut(arg, "=")
+			hasNextVal := !hasEq && i+1 < len(serverArgs) && serverArgs[i+1] != "--"
+			switch {
+			case (name == "-c" || name == "--config") && hasEq:
+				if isSandboxMode(value) {
+					arg = name + "=" + full
+					hasSandboxOverride = true
+				}
+				rewritten = append(rewritten, arg)
+			case (name == "-c" || name == "--config") && hasNextVal:
+				v := serverArgs[i+1]
+				if isSandboxMode(v) {
+					v = full
+					hasSandboxOverride = true
+				}
+				rewritten = append(rewritten, arg, v)
+				i++
+			case !strings.HasPrefix(arg, "--") && len(arg) > 2 && strings.HasPrefix(arg, "-c"):
+				if isSandboxMode(arg[2:]) {
+					arg = "-c" + full
+					hasSandboxOverride = true
+				}
+				rewritten = append(rewritten, arg)
+			default:
+				rewritten = append(rewritten, arg)
+			}
+		}
+		if !hasSandboxOverride {
+			rewritten = append([]string{"-c", full}, rewritten...)
+		}
+		serverArgs = rewritten
+	}
+	argv := make([]string, 0, 4+len(extraServerArgs)+len(serverArgs))
+	argv = append(argv, split.Program, "app-server")
+	if listenArg != "" {
+		argv = append(argv, "--listen", listenArg)
+	} else {
+		argv = append(argv, "--stdio")
+	}
+	argv = append(argv, extraServerArgs...)
+	argv = append(argv, serverArgs...)
+	return argv, nil
+}

@@ -471,6 +471,9 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 			runDir: run, sessionID: id, project: spec.Project,
 			CoreBinary: d.coreBinary, BuildHash: d.coreBuildHash,
 			CodexRunID: rp.Exec.CodexRunID, WriteAheadRunID: d.codexWriteAhead(activeRun),
+			sandboxed:      baseDef.Sandbox != "",
+			savedOverrides: rp.Exec.CodexOverrides,
+			run:            activeRun,
 		}
 		bridge, err = d.reattachCodexBridge(ctx, s, info, server.meta, server.client, &cfg)
 		if err != nil {
@@ -795,25 +798,36 @@ func validCodexEndpoint(run, id, sandboxMode string, endpoint *corewire.CodexMet
 func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Record, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID string, overrides codexRestartOverrides) (*codexRestartOutcome, error) {
 	r := rec.Def.Request
 	configured := d.agents()
-	launch, err := resolveOpenLaunch(r, r.GetEnv(), configured)
+	rawLaunch, err := resolveOpenLaunch(r, r.GetEnv(), configured)
 	if err != nil {
 		return nil, err
 	}
-	if len(launch.Command) == 0 || !isNative("codex", launch.Command[0]) {
+	if len(rawLaunch.Command) == 0 || !isNative("codex", rawLaunch.Command[0]) {
 		return nil, fmt.Errorf("native Codex launch unavailable")
 	}
-	launch.Sandbox = rec.Def.Sandbox
-	home, err := d.withSandboxHome("codex", &launch)
+	id := cfg.sessionID
+	extra := d.projectDirs(cfg.project)
+	cl, err := d.checkLaunchAndSandbox(ctx, rawLaunch, checkLaunchOpts{
+		RunID:     id,
+		AgentName: "codex",
+		Profile:   r.GetProfile(),
+		Dir:       cfg.project,
+		ExtraDirs: extra,
+		Origin:    SandboxOrigin{Prior: rec.Def.Sandbox, PriorPreserved: true},
+	})
 	if err != nil {
 		return nil, err
 	}
+	cl, err = cl.MaterializeHome(d)
+	if err != nil {
+		return nil, err
+	}
+	launch := cl.Launch()
 	if err = d.resolveLaunchSecretsWith(ctx, "codex", r.GetProfile(), r.GetEnv(), configured, &launch); err != nil {
 		return nil, err
 	}
-	id := cfg.sessionID
 	launch.SetEnv("MAKO_SESSION", id)
 	d.setSessionEnv(id, rec.Def.ParentID, rec.Def.ParentNodeID, r, &launch)
-	extra := d.projectDirs(cfg.project)
 	launch.Command = withProjectDirs("codex", launch.Command, extra)
 	servers := d.resolveExternalServers(ctx, launch.ContextServers)
 	if d.sessionAgentMCPEnabled(sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)) && d.projectAgents.peer(id) != nil {
@@ -827,7 +841,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 	}
 	if rec.Def.Sandbox != "" {
 		var box *sandbox.Spec
-		box, err = d.sandboxSpec(id, "codex", rec.Def.Sandbox, sandboxRoots(cfg.project, extra), home)
+		box, err = d.sandboxSpec(id, "codex", rec.Def.Sandbox, sandboxRoots(cfg.project, extra), cl.SandboxHome())
 		if err != nil {
 			return nil, err
 		}
@@ -839,13 +853,17 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Re
 		}
 		launch.Command = appserver.WithoutOwnSandboxTopLevel(launch.Command)
 		cfg.sandbox = box
+		cl = cl.WithSandboxSpec(box)
 	}
-	cfg.serverEnv = launch.Env
-	cfg.split = appserver.SplitRemoteLaunch(launch.Command)
-	cfg.stateDirKey = codexStateDirKey(launch.Env)
+	cl = cl.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
+	cfg.checked = cl
+	cfg.sandboxed = rec.Def.Sandbox != ""
+	cfg.serverEnv = cl.Env()
+	cfg.split = appserver.SplitRemoteLaunch(cl.Command())
+	cfg.stateDirKey = codexStateDirKey(cfg.serverEnv)
 	out, err := d.restartManagedCodexServer(ctx, cfg, threadID, overrides)
 	if err == nil {
-		env := maps.Clone(launch.Env)
+		env := maps.Clone(cfg.serverEnv)
 		maps.Copy(env, out.tuiEnv)
 		out.tuiEnv = env
 	}

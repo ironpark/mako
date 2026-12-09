@@ -85,8 +85,12 @@ func drainCoreExecEvents(c *core.Client, exited chan struct{}, tail *stderrTail,
 	}
 }
 
-func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string, env map[string]string) bool {
-	if program == "" {
+// supportsCodexAppServer probes whether Codex supports managed app-server mode.
+// Requires a validated CheckedLaunch (Invariant I9). When cl is sandboxed,
+// every probe subprocess is strictly wrapped inside cl's sandbox.Spec via
+// CheckedLaunch.Aux — an unconfined host probe is NEVER executed (#184-3).
+func (d *Daemon) supportsCodexAppServer(ctx context.Context, cl CheckedLaunch, program string) bool {
+	if !cl.Valid() || program == "" {
 		return false
 	}
 	entry, ok := agentreg.ByProgram(program)
@@ -96,14 +100,75 @@ func (d *Daemon) supportsCodexAppServer(ctx context.Context, program string, env
 	if !ok {
 		return false
 	}
-	res := d.probes.ProbeDriver(ctx, entry.Driver, agent.ProbeAppServer, agent.ProbeRequest{
+	req := agent.ProbeRequest{
 		Program: program,
-		Env:     agent.SanitizeEnvMap(env),
-	})
+		Env:     agent.SanitizeEnvMap(cl.Env()),
+	}
+	var res agent.ProbeResult
+	if cl.Sandbox() != "" {
+		runner := agent.ProbeRunnerFunc(func(pctx context.Context, prog string, args []string, timeout time.Duration, env map[string]string) agent.ProbeOutput {
+			probeArgv := make([]string, 0, 1+len(args))
+			probeArgv = append(probeArgv, prog)
+			probeArgv = append(probeArgv, args...)
+			aux := cl.Aux(probeArgv)
+			wrapped, err := aux.CommandArgv()
+			if err != nil {
+				return agent.ProbeOutput{ExitCode: -1, Err: err}
+			}
+			mergedEnv := aux.Env()
+			if mergedEnv == nil {
+				mergedEnv = map[string]string{}
+			}
+			for k, v := range env {
+				mergedEnv[k] = v
+			}
+			return d.probes.RunCommand(pctx, wrapped[0], wrapped[1:], timeout, mergedEnv)
+		})
+		res = d.probes.ProbeDriverWithRunner(ctx, entry.Driver, agent.ProbeAppServer, req, runner, "sandbox:"+cl.Sandbox())
+	} else {
+		res = d.probes.ProbeDriver(ctx, entry.Driver, agent.ProbeAppServer, req)
+	}
 	if res.Status == agent.SupportedUnknown {
 		d.log.Warn("codex: app-server capability probe inconclusive", "program", program, "detail", res.Detail)
 	}
 	return res.Status.Supported()
+}
+
+// buildCodexServerCommand is the single shared command builder for `codex app-server`
+// across normal start, crash-reattach restart, and offline Codex rewind
+// (Invariant I9, #184-5). It preserves split.ServerArgs (including profile -c
+// flags), inherits cl's isolated/sandbox home env, wraps the command via
+// CheckedLaunch.Aux when confined, and refuses ExternalRemote launches.
+func buildCodexServerCommand(
+	cl CheckedLaunch,
+	split appserver.RemoteLaunchSplit,
+	listenArg string,
+	extraServerArgs []string,
+	envOverride map[string]string,
+) ([]string, map[string]string, error) {
+	if !cl.Valid() {
+		return nil, nil, errors.New("codex app-server: unchecked launch")
+	}
+	if split.ExternalRemote || appserver.HasExternalRemoteFlag(cl.Command()) {
+		return nil, nil, errors.New("codex app-server: external --remote sessions are not supported")
+	}
+	rawArgv, err := appserver.BuildServerArgv(split, listenArg, extraServerArgs, cl.Sandbox() != "")
+	if err != nil {
+		return nil, nil, err
+	}
+	aux := cl.Aux(rawArgv)
+	argv, err := aux.CommandArgv()
+	if err != nil {
+		return nil, nil, err
+	}
+	env := aux.Env()
+	if len(envOverride) > 0 {
+		if env == nil {
+			env = make(map[string]string, len(envOverride))
+		}
+		maps.Copy(env, envOverride)
+	}
+	return argv, env, nil
 }
 
 func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServerLaunchConfig) (*codexStartedServer, error) {
@@ -135,17 +200,14 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 			return nil, attemptErr
 		}
 
-		serverArgs := make([]string, 0, 3+len(tr.extraServerArgs)+len(cfg.split.ServerArgs))
-		serverArgs = append(serverArgs, "app-server", "--listen", tr.listenArg)
-		serverArgs = append(serverArgs, tr.extraServerArgs...)
-		serverArgs = append(serverArgs, cfg.split.ServerArgs...)
-
-		argv := append([]string{cfg.split.Program}, serverArgs...)
-		if cfg.sandbox != nil {
-			if argv, attemptErr = d.workspaceSandbox().Command(*cfg.sandbox, argv); attemptErr != nil {
-				tr.cleanupFiles()
-				return nil, attemptErr
-			}
+		var (
+			argv      []string
+			serverEnv map[string]string
+		)
+		argv, serverEnv, attemptErr = buildCodexServerCommand(cfg.checked, cfg.split, tr.listenArg, tr.extraServerArgs, cfg.serverEnv)
+		if attemptErr != nil {
+			tr.cleanupFiles()
+			return nil, attemptErr
 		}
 
 		tail := &stderrTail{}
@@ -184,7 +246,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 				BuildHash:    buildHash,
 				Argv:         argv,
 				Dir:          cfg.project,
-				Env:          mergeEnvSlice(os.Environ(), cfg.serverEnv),
+				Env:          mergeEnvSlice(os.Environ(), serverEnv),
 				Scope:        scope,
 				CleanupPaths: tr.coreCleanupPaths(),
 				Codex:        tr.initialCodexMeta(),
@@ -225,7 +287,7 @@ func (d *Daemon) startCodexAppServerProcess(ctx context.Context, cfg codexServer
 				tr.cleanupFiles()
 				return nil, pipeErr
 			}
-			cmd.Env = mergeEnvSlice(os.Environ(), cfg.serverEnv)
+			cmd.Env = mergeEnvSlice(os.Environ(), serverEnv)
 			configureCodexServerCmd(cmd)
 
 			if startErr := safeexec.Start(cmd); startErr != nil {
@@ -522,50 +584,54 @@ type codexCoreOptions struct {
 
 // prepareCodexAppServer starts a per-session `codex app-server` for native Codex
 // sessions when supported by the installed CLI, establishes Mako's JSON-RPC client,
-// pre-creates or resumes the thread, and rewrites launch.Command to `codex --remote`.
-// If unsupported or startup fails, launch is left untouched so Mako falls back cleanly
-// to direct PTY execution. A sandboxed session's app-server runs in box,
-// as it is what runs the session's tools.
+// pre-creates or resumes the thread, and rewrites CheckedLaunch's command to
+// `codex --remote`. If unsupported or startup fails, cl is left untouched so
+// Mako falls back cleanly to direct PTY execution. Requires CheckedLaunch (I9).
 func (d *Daemon) prepareCodexAppServer(
 	ctx context.Context,
-	sessionID, project string,
-	launch *agentspec.Launch,
-	box *sandbox.Spec,
+	sessionID string,
+	cl CheckedLaunch,
 	conversationID, transcriptPath *string,
-) (*codexBridge, func()) {
-	return d.prepareCodexAppServerWithCore(ctx, sessionID, project, launch, box, conversationID, transcriptPath, codexCoreOptions{})
+) (CheckedLaunch, *codexBridge, func()) {
+	return d.prepareCodexAppServerWithCore(ctx, sessionID, cl, nil, conversationID, transcriptPath, codexCoreOptions{})
 }
 
 func (d *Daemon) prepareCodexAppServerWithCore(
 	ctx context.Context,
-	sessionID, project string,
-	launch *agentspec.Launch,
-	box *sandbox.Spec,
+	sessionID string,
+	cl CheckedLaunch,
+	run *sessionstore.Run,
 	conversationID, transcriptPath *string,
 	coreOpts codexCoreOptions,
-) (*codexBridge, func()) {
+) (CheckedLaunch, *codexBridge, func()) {
 	noop := func() {}
-	if len(launch.Command) == 0 {
-		return nil, noop
+	if !cl.Valid() {
+		return cl, nil, noop
 	}
-	if _, native := agentreg.Native("codex", launch.Command[0]); !native {
-		return nil, noop
+	cmdLine := cl.Command()
+	if len(cmdLine) == 0 {
+		return cl, nil, noop
 	}
-	split := appserver.SplitRemoteLaunch(launch.Command)
-	if split.SkipRemote {
-		return nil, noop
+	if _, native := agentreg.Native("codex", cmdLine[0]); !native {
+		return cl, nil, noop
 	}
-	if !d.supportsCodexAppServer(ctx, split.Program, launch.Env) {
-		return nil, noop
+	split := appserver.SplitRemoteLaunch(cmdLine)
+	if split.SkipRemote || split.ExternalRemote {
+		return cl, nil, noop
+	}
+	if !d.supportsCodexAppServer(ctx, cl, split.Program) {
+		return cl, nil, noop
 	}
 
 	runDir, err := d.runDir()
 	if err != nil {
 		d.log.Warn("codex app-server: no run dir; falling back to direct PTY", "session", sessionID, "err", err)
-		return nil, noop
+		return cl, nil, noop
 	}
 
-	serverEnv := maps.Clone(launch.Env)
+	project := cl.Dir()
+	box := cl.Box()
+	serverEnv := cl.Env()
 	if serverEnv == nil {
 		serverEnv = map[string]string{}
 	}
@@ -584,26 +650,32 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 		BuildHash:       coreOpts.BuildHash,
 		CodexRunID:      coreOpts.CodexRunID,
 		WriteAheadRunID: coreOpts.WriteAheadRunID,
+		checked:         cl,
 		sandbox:         box,
+		sandboxed:       cl.Sandbox() != "",
+		run:             run,
 	}
 
 	started, err := d.startCodexAppServerProcess(ctx, cfg)
 	if err != nil {
 		d.log.Warn("codex app-server: startup failed; falling back to direct PTY", "session", sessionID, "err", err)
-		return nil, noop
+		return cl, nil, noop
 	}
 	if started.codexRunID != "" {
 		cfg.CodexRunID = started.codexRunID
 	}
 
 	bridge := newCodexBridge(d.ctx, sessionID, started.client, started.cmd, started.exited, started.tr.cleanupFiles)
+	bridge.d = d
+	bridge.run = run
+	bridge.sandboxed = cl.Sandbox() != ""
 	bridge.coreClient = started.coreClient
 	bridge.launchCfg = &cfg
 	bridge.serverUserAgent = started.initRes.UserAgent
-	fail := func(msg string, err error) (*codexBridge, func()) {
+	fail := func(msg string, err error) (CheckedLaunch, *codexBridge, func()) {
 		d.log.Warn("codex app-server: "+msg+"; falling back to direct PTY", "session", sessionID, "err", err)
 		bridge.Close()
-		return nil, noop
+		return cl, nil, noop
 	}
 
 	bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
@@ -697,16 +769,19 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	}
 
 	tuiCmd, tuiEnv := buildCodexRemoteTUICommand(split, started.tr, started.remoteAddr, threadID, true)
-	launch.Command = tuiCmd
-	for k, v := range tuiEnv {
-		launch.SetEnv(k, v)
-	}
-	if agent.IsLoopbackURL(started.remoteAddr) {
-		agent.EnsureLocalProxyBypass(&launch.Launch)
-	}
+	cl = cl.MutateLaunch(func(dst *agentspec.Launch) {
+		dst.Command = tuiCmd
+		for k, v := range tuiEnv {
+			dst.SetEnv(k, v)
+		}
+		if agent.IsLoopbackURL(started.remoteAddr) {
+			agent.EnsureLocalProxyBypass(&dst.Launch)
+		}
+	})
+	bridge.persistOverrides()
 
 	d.log.Info("codex app-server ready", "session", sessionID, "thread", threadID, "remote", started.remoteAddr)
-	return bridge, bridge.Close
+	return cl, bridge, bridge.Close
 }
 
 func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
@@ -1021,6 +1096,7 @@ func (d *Daemon) reattachCodexBridge(
 
 	bridgeParent := cmp.Or(d.ctx, context.Background())
 	bridge := newCodexBridge(bridgeParent, s.ID(), client, nil, exited, cleanupFiles)
+	bridge.d = d
 	bridge.coreClient = coreClient
 	bridge.serverUserAgent = initRes.UserAgent
 	if cfg != nil {
@@ -1029,6 +1105,10 @@ func (d *Daemon) reattachCodexBridge(
 			cfgCopy.CodexRunID = meta.RunID
 		}
 		bridge.launchCfg = &cfgCopy
+		bridge.sandboxed = cfgCopy.sandboxed || cfgCopy.sandbox != nil
+		if cfgCopy.run != nil {
+			bridge.run = cfgCopy.run
+		}
 	}
 
 	bridge.mu.Lock()
@@ -1047,6 +1127,9 @@ func (d *Daemon) reattachCodexBridge(
 	bridge.permissionMode = snap.permMode
 	if snap.fastMode {
 		bridge.serviceTierOverride = appserver.ServiceTierForFastMode(true)
+	}
+	if cfg != nil && len(cfg.savedOverrides) > 0 {
+		bridge.applyPersistedOverridesLocked(cfg.savedOverrides, &snap)
 	}
 	if !snap.usage.IsZero() {
 		bridge.initUsage = snap.usage
@@ -1552,6 +1635,8 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		gen := b.epoch
 		exited := outcome.exited
 		b.mu.Unlock()
+
+		b.persistOverrides()
 
 		if exited != nil {
 			b.watchProcessExit(exited, gen)

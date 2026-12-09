@@ -15,8 +15,8 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/safeexec"
-	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -73,6 +73,7 @@ type oneShotOptions struct {
 	stripYolo        bool
 	noTools          bool
 	skipTemplateGate bool
+	parentRef        sessionstore.ExecRef
 	minSandbox       string
 	ompSide          *ompSideLaunch
 }
@@ -94,22 +95,28 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 }
 
 // A oneShot is a one-shot run of an agent, its launch resolved once from
-// one configuration and checked (checkRunnable): what is done for the run
-// before it (a checkout made, to run in) is done for the launch that runs.
+// one configuration and validated via checkLaunchAndSandbox (CheckedLaunch):
+// what is done for the run before it (a checkout made, to run in) is done for
+// the launch that runs.
 type oneShot struct {
 	req               *protocol.RunAgentPrompt
 	opts              oneShotOptions
 	agentName, format string
 	workDir           string
 	configured        map[string]agentspec.Agent
-	launch            agentspec.Launch
+	checked           CheckedLaunch
 }
 
 // in has the one-shot run in dir, in place of the folder it was asked in,
-// which its sandbox is checked in again.
+// which its sandbox is checked in again via CheckedLaunch.RelocateDir.
 func (o *oneShot) in(d *Daemon, dir string) error {
-	o.workDir, o.launch.Dir = dir, dir
-	return o.checkSandbox(d)
+	o.workDir = dir
+	relocated, err := o.checked.RelocateDir(d, "oneshot-"+newSessionID(), dir, o.extraDirs(d))
+	if err != nil {
+		return err
+	}
+	o.checked = relocated
+	return nil
 }
 
 // planOneShot resolves and checks the one-shot run req asks for.
@@ -202,31 +209,45 @@ func (d *Daemon) planOneShot(req *protocol.RunAgentPrompt, opts oneShotOptions) 
 		}
 	}
 	// What a session in the sandbox asks runs in it too. Fail closed if a
-	// non-empty parent session ID is unknown.
+	// non-empty parent session ID is unknown and no ExecRef was provided.
 	parentID := strings.TrimSpace(req.GetParentSessionId())
-	parentSandbox, known := d.storeSessions().Sandbox(parentID)
-	if !known {
-		return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parentID)
+	var parentSandbox string
+	if opts.parentRef.IsZero() {
+		var known bool
+		parentSandbox, known = d.storeSessions().Sandbox(parentID)
+		if !known {
+			return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parentID)
+		}
 	}
-	if opts.minSandbox != "" {
-		parentSandbox = agentspec.InheritedSandbox(opts.minSandbox, parentSandbox)
+	origin := SandboxOrigin{
+		Parent:      opts.parentRef,
+		ParentFloor: parentSandbox,
+		PluginFloor: opts.minSandbox,
+		NoTools:     opts.noTools,
 	}
-	launch.Sandbox = agentspec.InheritedSandbox(parentSandbox, launch.Sandbox)
-	if opts.noTools && launch.Sandbox == agentspec.SandboxWorkspaceSSH {
-		launch.Sandbox = agentspec.SandboxWorkspace
+	var extraDirs []string
+	if !opts.noTools {
+		extraDirs = d.projectDirs(workDir)
 	}
-	if err := d.checkRunnable(agentspec.Target(agentName, req.GetProfile()), launch); err != nil {
+	checked, err := d.checkLaunchAndSandbox(context.Background(), launch, checkLaunchOpts{
+		RunID:     "oneshot-" + newSessionID(),
+		AgentName: agentName,
+		Profile:   req.GetProfile(),
+		Dir:       workDir,
+		ExtraDirs: extraDirs,
+		Origin:    origin,
+		OneShot:   true,
+	})
+	if err != nil {
 		return nil, err
 	}
-	o := &oneShot{req: req, opts: opts, agentName: agentName, format: format, workDir: workDir, configured: configured, launch: launch}
-	if err := o.checkSandbox(d); err != nil {
-		return nil, err
-	}
-	if !launch.IsACP() || opts.ompSide != nil {
-		if len(launch.Command) == 0 {
+	o := &oneShot{req: req, opts: opts, agentName: agentName, format: format, workDir: workDir, configured: configured, checked: checked}
+	if !checked.IsACP() || opts.ompSide != nil {
+		cmd := checked.Command()
+		if len(cmd) == 0 {
 			return nil, fmt.Errorf("agent %q has an empty command", agentName)
 		}
-		entry, ok := agentreg.Native(agentName, launch.Command[0])
+		entry, ok := agentreg.Native(agentName, cmd[0])
 		if !ok {
 			return nil, fmt.Errorf("agent %q cannot run one-shot prompts through a custom wrapper", agentName)
 		}
@@ -246,19 +267,14 @@ func (o *oneShot) extraDirs(d *Daemon) []string {
 	return d.projectDirs(o.workDir)
 }
 
-// checkSandbox refuses a sandboxed o that its sandbox, in the folders it
-// runs in, could not run.
-func (o *oneShot) checkSandbox(d *Daemon) error {
-	if o.launch.Sandbox == "" {
-		return nil
-	}
-	launch := o.launch
-	return d.checkSandbox("oneshot-"+newSessionID(), o.agentName, &launch, sandboxRoots(o.workDir, o.extraDirs(d)))
-}
-
-// runOneShot runs o.
+// runOneShot runs o via its validated CheckedLaunch (Invariant I9).
 func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPromptResult, error) {
-	req, opts, agentName, format, workDir, configured, launch := o.req, o.opts, o.agentName, o.format, o.workDir, o.configured, o.launch
+	req, opts, agentName, format, workDir, configured := o.req, o.opts, o.agentName, o.format, o.workDir, o.configured
+	cl := o.checked
+	if !cl.Valid() {
+		return nil, errors.New("one-shot: unchecked launch")
+	}
+	launch := cl.Launch()
 	if err := d.resolveLaunchSecretsWith(ctx, agentName, req.GetProfile(), nil, configured, &launch); err != nil {
 		return nil, err
 	}
@@ -279,16 +295,19 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 	if !opts.noTools && !launch.IsACP() {
 		launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
 	}
+	cl = cl.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
 	runID := "oneshot-" + newSessionID()
-	sandboxHome, err := d.withSandboxHome(agentName, &launch)
+	var err error
+	cl, err = cl.MaterializeHome(d)
 	if err != nil {
 		return nil, err
 	}
 
-	if launch.IsACP() && opts.ompSide == nil {
-		return d.runACPOneShot(ctx, req, agentName, format, &launch, workDir, extraDirs, runID, sandboxHome)
+	if cl.IsACP() && opts.ompSide == nil {
+		return d.runACPOneShot(ctx, req, format, cl, runID)
 	}
 
+	launch = cl.Launch()
 	entry, _ := agentreg.Native(agentName, launch.Command[0]) // planOneShot checked it
 	osDriver := entry.Driver.(agent.OneShot)
 
@@ -316,18 +335,21 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 			}
 		}
 	}
+	cl = cl.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
 
-	var box *sandbox.Spec
 	var tempDir string
-	if launch.Sandbox != "" {
-		spec, removeTemp, err := d.newSandbox(runID, agentName, launch.Sandbox, sandboxRoots(workDir, extraDirs), sandboxHome, &launch.Launch)
+	if cl.Sandbox() != "" {
+		var removeTemp func()
+		cl, removeTemp, err = cl.MaterializeSandbox(d, runID)
 		if err != nil {
 			return nil, err
 		}
 		defer removeTemp()
-		box, tempDir = spec, spec.Temp
+		tempDir = cl.Box().Temp
 		if cleaner, ok := agentreg.As[agent.SandboxArgCleaner](agentName); ok {
-			launch.Command = cleaner.WithoutOwnSandboxTopLevel(launch.Command)
+			cl = cl.MutateLaunch(func(dst *agentspec.Launch) {
+				dst.Command = cleaner.WithoutOwnSandboxTopLevel(dst.Command)
+			})
 		}
 	} else {
 		runDir, err := d.runDir()
@@ -341,6 +363,7 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 		defer os.RemoveAll(tempDir)
 	}
 
+	launch = cl.Launch()
 	var prep agent.OneShotPrepared
 	if opts.ompSide != nil {
 		sideDriver, ok := entry.Driver.(agent.SideQuestionOneShot)
@@ -365,10 +388,10 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 	if prep.Cleanup != nil {
 		defer prep.Cleanup()
 	}
-	if box != nil {
-		if launch.Command, err = d.workspaceSandbox().Command(*box, launch.Command); err != nil {
-			return nil, err
-		}
+	cl = cl.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
+	argv, err := cl.Aux(launch.Command).CommandArgv()
+	if err != nil {
+		return nil, err
 	}
 
 	runCtx := ctx
@@ -378,9 +401,9 @@ func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPro
 		defer cancel()
 	}
 
-	cmd := exec.CommandContext(runCtx, launch.Command[0], launch.Command[1:]...)
+	cmd := exec.CommandContext(runCtx, argv[0], argv[1:]...)
 	cmd.Dir = workDir
-	cmd.Env = agent.BuildChildEnv(os.Environ(), launch.Env)
+	cmd.Env = agent.BuildChildEnv(os.Environ(), cl.Env())
 	if prep.Stdin != "" {
 		cmd.Stdin = strings.NewReader(prep.Stdin)
 	}

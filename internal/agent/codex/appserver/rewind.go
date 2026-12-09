@@ -19,6 +19,7 @@ type RewindThreadOptions struct {
 	Model           string
 	ApprovalPolicy  string
 	Sandbox         string
+	ServerArgs      []string
 }
 
 // RewindThreadResult describes the forked thread created by RewindThread.
@@ -157,12 +158,27 @@ func RewindThreadStdio(ctx context.Context, program string, env map[string]strin
 	if program == "" {
 		return RewindThreadResult{}, errors.New("codex rewind: empty program")
 	}
-	argv := []string{program, "app-server", "--stdio"}
+	argv, err := BuildServerArgv(RemoteLaunchSplit{
+		Program:    program,
+		ServerArgs: opts.ServerArgs,
+	}, "", nil, false)
+	if err != nil {
+		return RewindThreadResult{}, err
+	}
 	if wrap != nil {
-		var err error
 		if argv, err = wrap(argv); err != nil {
 			return RewindThreadResult{}, err
 		}
+	}
+	return RewindThreadCommand(ctx, argv, env, opts)
+}
+
+// RewindThreadCommand runs a pre-built (and sandbox-wrapped when confined)
+// `codex app-server --stdio` argv constructed by the daemon's single
+// buildCodexServerCommand gate (Invariant I9, #184-5).
+func RewindThreadCommand(ctx context.Context, argv []string, env map[string]string, opts RewindThreadOptions) (RewindThreadResult, error) {
+	if zero, err := opts.check(); err != nil || zero {
+		return RewindThreadResult{ZeroTurns: zero}, err
 	}
 	c, err := spawnStdio(ctx, argv, env)
 	if err != nil {

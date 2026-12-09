@@ -32,25 +32,11 @@ import (
 type transcriptSegment = sessionstore.TranscriptSegment
 
 // ratchetSwitchSandbox monotonically ratchets a session's sandbox mode across a
-// mid-session agent switch so switching can tighten sandboxing ("" ->
-// workspace-ssh -> workspace) but never relax an already-sandboxed session.
+// mid-session agent switch via the unified sandboxFor lattice so switching can
+// tighten sandboxing ("" -> workspace-ssh -> workspace) but never relax an
+// already-sandboxed session.
 func ratchetSwitchSandbox(prior, target string) string {
-	switch prior {
-	case "":
-		return target
-	case agentspec.SandboxWorkspace:
-		return agentspec.SandboxWorkspace
-	case agentspec.SandboxWorkspaceSSH:
-		if target == agentspec.SandboxWorkspace {
-			return agentspec.SandboxWorkspace
-		}
-		return agentspec.SandboxWorkspaceSSH
-	default:
-		if target == agentspec.SandboxWorkspace {
-			return agentspec.SandboxWorkspace
-		}
-		return prior
-	}
+	return sandboxFor(SandboxOrigin{Prior: prior, PriorSwitch: true}, target)
 }
 
 // segmentSandbox returns the sandbox mode under which seg ran, distinguishing
@@ -762,13 +748,13 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		d.unseedSessionDraft(newID)
 		return nil, fmt.Errorf("branch: save seed: %w", err)
 	}
+	startCtx := switching(ctx)
 	if savedSandbox != "" {
-		d.setSandboxSeed(newID, savedSandbox)
+		startCtx = withSandboxOrigin(startCtx, SandboxOrigin{Prior: savedSandbox, PriorSwitch: true})
 	}
 
-	nextSession, err := d.startSessionWithLease(switching(ctx), branchLease, nextReq, "", "", "")
+	nextSession, err := d.startSessionWithLease(startCtx, branchLease, nextReq, "", "", "")
 	if err != nil {
-		d.clearSandboxSeed(newID)
 		_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
 			return tx.DeleteSession(branchLease)
 		})

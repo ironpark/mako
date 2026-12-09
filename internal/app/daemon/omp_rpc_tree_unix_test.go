@@ -69,7 +69,12 @@ done
 		},
 	}
 
-	_, _, err := d.ompTreeForkSidecar(t.Context(), source, stage, "a")
+	rawLaunch, rerr := recordResolveLaunch(source, source.Def.Request, source.Def.Request.GetEnv(), d.agents())
+	if rerr != nil {
+		t.Fatalf("recordResolveLaunch: %v", rerr)
+	}
+	cl := mustCheckTestLaunch(t, d, "omp", project, rawLaunch)
+	_, _, err := d.ompTreeForkSidecar(t.Context(), cl, source, stage, "a")
 	if err == nil || !strings.Contains(err.Error(), "forced sidecar failure") {
 		t.Fatalf("ompTreeForkSidecar err = %v, want forced sidecar failure", err)
 	}

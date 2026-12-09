@@ -64,16 +64,12 @@ type Daemon struct {
 
 	storeInitOnce      sync.Once
 	sessionStore       *sessionstore.Store
-	auxMu              sync.Mutex  // guards daemon-side auxiliary maps (sandboxSeeds, recoveryErrs, sandboxedWorktrees, ompRPCBridges)
+	auxMu              sync.Mutex  // guards daemon-side auxiliary maps (recoveryErrs, sandboxedWorktrees, ompRPCBridges)
 	hosts              hostHub     // the sessions' hosts, for their subscribers
 	exitingForShutdown atomic.Bool // set on graceful shutdown before closing sessions so WasRunning is preserved
 	hintSaveMu         sync.Mutex
 	hintSaveTimer      *time.Timer
 	hintSaveDirty      bool
-	// sandboxSeeds are the sandboxes sessions about to start for the
-	// first time run in, at least: a rewind's of the session it rewinds.
-	// Guarded by auxMu; a start takes its own.
-	sandboxSeeds map[string]string
 	// recoveryErrs are why boot left sessions as saved, unresolved: each
 	// one's opening fails saying so. Guarded by auxMu.
 	recoveryErrs map[string]error

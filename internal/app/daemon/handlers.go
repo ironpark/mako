@@ -103,6 +103,11 @@ func (d *Daemon) handleOpenSession(ctx context.Context, stream *transport.Stream
 		if d.isDirectSSH(r.GetNodeId()) {
 			s, err = d.openDirectSSHSession(ctx, r)
 			if errors.Is(err, errSSHDirectModeEnded) {
+				if pid := strings.TrimSpace(r.GetParentSessionId()); pid != "" && !d.remoteOwnsSession(r.GetNodeId(), pid) {
+					if rerr := d.refuseRemoteFromSandbox(pid); rerr != nil {
+						return nil, rerr
+					}
+				}
 				return forward[*protocol.SessionInfo](ctx, d, protocol.TypeOpenSession, r)
 			}
 		} else {

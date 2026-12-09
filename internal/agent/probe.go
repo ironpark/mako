@@ -427,6 +427,7 @@ func probeEnvDigest(effectiveEnv []string, overrides map[string]string) [32]byte
 type probeCacheKey struct {
 	driver   string
 	probeID  string
+	scopeKey string
 	resolved string
 	modNano  int64
 	size     int64
@@ -467,10 +468,37 @@ func NewProbeCacheWithRunner(runner ProbeRunner) *ProbeCache {
 }
 
 func (c *ProbeCache) getRunner() ProbeRunner {
-	if c != nil && c.runner != nil {
-		return c.runner
+	if c == nil {
+		return defaultProbeRunner{}
+	}
+	c.mu.Lock()
+	r := c.runner
+	c.mu.Unlock()
+	if r != nil {
+		return r
 	}
 	return defaultProbeRunner{}
+}
+
+// SetRunner installs runner as c's subprocess executor and clears cached
+// entries. Intended for deterministic tests embedding ProbeCache by value.
+func (c *ProbeCache) SetRunner(runner ProbeRunner) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.runner = runner
+	c.gen++
+	clear(c.entries)
+	clear(c.inflight)
+	c.mu.Unlock()
+}
+
+// RunCommand executes a single probe command through c's configured ProbeRunner
+// (or defaultProbeRunner when c is nil or has no custom runner). Callers that
+// wrap probe argv inside a sandbox can delegate subprocess execution here.
+func (c *ProbeCache) RunCommand(ctx context.Context, program string, args []string, timeout time.Duration, env map[string]string) ProbeOutput {
+	return c.getRunner().Run(ctx, program, args, timeout, env)
 }
 
 // Clear drops all cached probe entries and detaches any in-flight probes so
@@ -582,6 +610,14 @@ func (c *ProbeCache) runSingleflight(
 // identity, effective environment digest, probe ID, request args, and any
 // spec-defined cache key. SupportedUnknown is never cached.
 func (c *ProbeCache) ProbeDriver(ctx context.Context, driver Driver, probeID string, req ProbeRequest) ProbeResult {
+	return c.ProbeDriverWithRunner(ctx, driver, probeID, req, nil, "")
+}
+
+// ProbeDriverWithRunner behaves like ProbeDriver, but executes subprocesses
+// through runner (when non-nil) and isolates cache entries under scopeKey
+// (for example, a workspace sandbox mode). This guarantees sandboxed capability
+// probes never run unconfined on the host or cross-contaminate cache entries.
+func (c *ProbeCache) ProbeDriverWithRunner(ctx context.Context, driver Driver, probeID string, req ProbeRequest, runner ProbeRunner, scopeKey string) ProbeResult {
 	if driver == nil {
 		return ProbeResult{ID: probeID, Status: SupportedUnknown, Detail: "nil driver"}
 	}
@@ -623,8 +659,12 @@ func (c *ProbeCache) ProbeDriver(ctx context.Context, driver Driver, probeID str
 	}
 	cacheable := c != nil && (spec.Static || bin.Known)
 
+	innerRunner := runner
+	if innerRunner == nil {
+		innerRunner = c.getRunner()
+	}
 	runProbe := func(runCtx context.Context) (ProbeResult, bool) {
-		tr := &transientTrackingRunner{inner: c.getRunner()}
+		tr := &transientTrackingRunner{inner: innerRunner}
 		res := spec.Run(runCtx, tr, req)
 		res.ID = spec.ID
 		if res.Binary == "" && !spec.Static {
@@ -646,6 +686,7 @@ func (c *ProbeCache) ProbeDriver(ctx context.Context, driver Driver, probeID str
 	key := probeCacheKey{
 		driver:   info.Name,
 		probeID:  spec.ID,
+		scopeKey: scopeKey,
 		resolved: bin.Resolved,
 		modNano:  bin.ModTime,
 		size:     bin.Size,

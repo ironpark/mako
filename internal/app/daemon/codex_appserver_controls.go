@@ -262,8 +262,149 @@ func codexCachedCatalog(ctx context.Context, env map[string]string) []agent.Mode
 	return models
 }
 
+// persistedCodexOverrides is the durable JSON representation stored in
+// RunPersist.Exec.CodexOverrides so runtime Codex control overrides survive
+// daemon restart reattachment (#184-4).
+type persistedCodexOverrides struct {
+	Model            string `json:"model,omitempty"`
+	ModelDirty       bool   `json:"model_dirty,omitempty"`
+	Effort           string `json:"effort,omitempty"`
+	EffortDirty      bool   `json:"effort_dirty,omitempty"`
+	Mode             string `json:"mode,omitempty"`
+	ModeDirty        bool   `json:"mode_dirty,omitempty"`
+	Approval         string `json:"approval,omitempty"`
+	Sandbox          string `json:"sandbox,omitempty"`
+	ServiceTier      string `json:"service_tier,omitempty"`
+	ServiceTierDirty bool   `json:"service_tier_dirty,omitempty"`
+}
+
+func (p persistedCodexOverrides) isZero() bool {
+	return p == (persistedCodexOverrides{})
+}
+
 func (b *codexBridge) isSandboxedLocked() bool {
-	return b.launchCfg != nil && b.launchCfg.sandbox != nil
+	if b.sandboxed {
+		return true
+	}
+	if b.launchCfg != nil && (b.launchCfg.sandboxed || b.launchCfg.sandbox != nil) {
+		return true
+	}
+	if b.run != nil && b.run.Persist().Launch.Sandbox != "" {
+		return true
+	}
+	if b.d != nil && b.sessionID != "" {
+		if mode, known := b.d.storeSessions().Sandbox(b.sessionID); known && mode != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func (b *codexBridge) snapshotPersistedOverridesLocked() persistedCodexOverrides {
+	return persistedCodexOverrides{
+		Model:            b.modelOverride,
+		ModelDirty:       b.modelDirty,
+		Effort:           b.effortOverride,
+		EffortDirty:      b.effortDirty,
+		Mode:             b.modeOverride,
+		ModeDirty:        b.modeDirty,
+		Approval:         b.approvalPolicy,
+		Sandbox:          b.sandboxMode,
+		ServiceTier:      b.serviceTierOverride,
+		ServiceTierDirty: b.serviceTierDirty,
+	}
+}
+
+func (b *codexBridge) persistOverrides() {
+	if b == nil || b.d == nil || b.run == nil {
+		return
+	}
+	b.mu.Lock()
+	snap := b.snapshotPersistedOverridesLocked()
+	b.mu.Unlock()
+
+	var raw json.RawMessage
+	if !snap.isZero() {
+		if encoded, err := json.Marshal(snap); err == nil {
+			raw = encoded
+		}
+	}
+	_, _ = b.d.storeSessions().RunSetExec(b.run, func(ex *sessionstore.ExecState) {
+		ex.CodexOverrides = raw
+	})
+}
+
+// applyPersistedOverridesLocked restores runtime Codex control overrides from
+// RunPersist.Exec.CodexOverrides during crash reattachment (#184-4). Any mode
+// disallowed under Mako's workspace sandbox is rejected so reattached sandboxed
+// sessions never inherit relaxed nested-sandbox modes.
+func (b *codexBridge) applyPersistedOverridesLocked(raw json.RawMessage, snap *codexBootSnapshot) {
+	if len(raw) == 0 {
+		return
+	}
+	var ov persistedCodexOverrides
+	if err := json.Unmarshal(raw, &ov); err != nil || ov.isZero() {
+		return
+	}
+	sandboxed := b.isSandboxedLocked()
+	if ov.Model != "" {
+		b.modelOverride = ov.Model
+		b.modelDirty = ov.ModelDirty
+		b.model = ov.Model
+		if snap != nil {
+			snap.model = ov.Model
+			snap.usage.Model = ov.Model
+		}
+	}
+	if ov.Effort != "" {
+		b.effortOverride = ov.Effort
+		b.effortDirty = ov.EffortDirty
+		b.effort = ov.Effort
+		if snap != nil {
+			snap.effort = ov.Effort
+			snap.usage.Effort = ov.Effort
+		}
+	}
+	if ov.Mode != "" && slices.Contains(codexAllowedModes(sandboxed), ov.Mode) {
+		b.modeOverride = ov.Mode
+		b.modeDirty = ov.ModeDirty
+		b.permissionMode = ov.Mode
+		if ov.Mode == "plan" {
+			b.collabMode = "plan"
+		} else {
+			b.collabMode = "default"
+		}
+		if snap != nil {
+			snap.permMode = ov.Mode
+			snap.collabMode = b.collabMode
+			snap.usage.PermissionMode = ov.Mode
+		}
+	}
+	if ov.Approval != "" {
+		b.approvalPolicy = ov.Approval
+		if snap != nil {
+			snap.approval = ov.Approval
+		}
+	}
+	if ov.Sandbox != "" {
+		normSB := normalizeCodexSandboxString(ov.Sandbox)
+		if !sandboxed || normSB == appserver.FullAccess {
+			b.sandboxMode = normSB
+			if snap != nil {
+				snap.sandbox = normSB
+			}
+		}
+	}
+	if ov.ServiceTier != "" {
+		b.serviceTierOverride = ov.ServiceTier
+		b.serviceTierDirty = ov.ServiceTierDirty
+		b.fastMode = appserver.IsFastServiceTier(ov.ServiceTier)
+		b.initFastMode = b.fastMode
+		if snap != nil {
+			snap.fastMode = b.fastMode
+			snap.usage.FastMode = new(b.fastMode)
+		}
+	}
 }
 
 func (b *codexBridge) writableRootsLocked() []string {
@@ -620,6 +761,8 @@ func (b *codexBridge) configure(ctx context.Context, s *session.Session, mode, m
 	}
 	b.mu.Unlock()
 
+	b.persistOverrides()
+
 	if s != nil {
 		u := &protocol.Usage{}
 		if model != "" {
@@ -712,5 +855,6 @@ func (b *codexBridge) flushPendingSettings(s *session.Session, epoch uint64) {
 		b.clearSentOverridesLocked(model, effort, mode, "")
 	}
 	b.mu.Unlock()
+	b.persistOverrides()
 	_ = s
 }

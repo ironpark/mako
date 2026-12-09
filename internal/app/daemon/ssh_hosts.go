@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -1258,209 +1257,36 @@ func (d *Daemon) openDirectSSHSession(ctx context.Context, req *protocol.OpenSes
 	return s, nil
 }
 
-func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *protocol.OpenSession, parent string) (*session.Session, error) {
-	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseStart)
-	if err != nil {
-		return nil, err
-	}
-	defer lease.Release()
-	return d.startDirectSSHSessionWithLease(ctx, lease, req, parent)
-}
-
-func (d *Daemon) startDirectSSHSessionWithLease(ctx context.Context, lease *sessionstore.Lease, req *protocol.OpenSession, parent string) (*session.Session, error) {
-	id := lease.SessionID()
-	if req.GetOmpAcp() {
-		return nil, &protocol.CodedError{
-			Code:    protocol.CodeUnsupported,
-			Message: "OMP ACP requires a remote makod daemon and cannot run over direct SSH",
-		}
-	}
-	localAgents := d.agents()
-	if saved, ok := d.savedRecord(id); ok {
+// directSSHLocalAgents returns the local agent configuration normalized for
+// direct-SSH PTY execution (always falling back to PTY for OMP). Kept in
+// allowlisted ssh_hosts.go so launcher.go remains provider-literal-free.
+func (d *Daemon) directSSHLocalAgents(saved *sessionstore.Record, req *protocol.OpenSession, configured map[string]agentspec.Agent) map[string]agentspec.Agent {
+	localAgents := configured
+	if saved != nil {
 		localAgents = recordLaunchAgents(saved, req, localAgents)
 	}
 	if req.GetAgent() == "omp" {
 		localAgents = ompLaunchAgents(localAgents, agentspec.ProtocolPTY)
 	}
-	// The workspace sandbox is this computer's: what runs on an SSH host
-	// runs outside it.
-	if parent != "" {
-		if pmode, known := d.storeSessions().Sandbox(parent); !known || pmode != "" {
-			return nil, errSandboxRemote
-		}
-	}
-	if mode, err := d.configuredSandbox(req.GetAgent(), req.GetProfile()); err != nil || mode != "" {
-		return nil, cmp.Or(err, fmt.Errorf("agent %q runs in the workspace sandbox, which cannot run sessions on SSH hosts", agentspec.Target(req.GetAgent(), req.GetProfile())))
-	}
-	req = proto.CloneOf(req)
-	nodeID := req.GetNodeId()
-	if d.ssh == nil {
-		return nil, errors.New("SSH hosts are not active")
-	}
-	if live, ok := d.sessions.get(id); ok {
-		return live, nil
-	}
-	host, ctrl, remoteHome, remoteShell, releaseDirect, err := d.ssh.beginDirectSession(ctx, nodeID)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseDirect()
-	project := strings.TrimSpace(req.GetProject())
-	if project == "" {
-		project = strings.TrimSpace(host.DefaultDir)
-	}
-	project = sshremote.ExpandRemotePath(project, remoteHome)
-	if project == "" {
-		project = remoteHome
-	}
-	req.Project = project
+	return localAgents
+}
 
-	// Refuse direct-SSH sessions with secret references before creating a
-	// remote git worktree so a refused launch does not leak one.
-	if err := sshdirect.RefuseSecretRefs(sshdirect.SessionLaunch{
-		Agent:       req.GetAgent(),
-		Profile:     req.GetProfile(),
-		Env:         req.GetEnv(),
-		LocalAgents: localAgents,
-	}); err != nil {
-		return nil, err
-	}
-
-	if req.GetWorktree() != nil && req.GetWorktree().GetPath() == "" {
-		wtCtx, cancel := context.WithTimeout(ctx, time.Minute)
-		err := sshdirect.EnsureWorktree(wtCtx, host, ctrl, req)
-		cancel()
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	argv, shown, err := sshdirect.BuildSessionCommand(sshdirect.SessionLaunch{
-		Host:        host,
-		ControlPath: ctrl,
-		RemoteHome:  remoteHome,
-		RemoteShell: remoteShell,
-		Agent:       req.GetAgent(),
-		Profile:     req.GetProfile(),
-		Project:     req.GetProject(),
-		Args:        req.GetArgs(),
-		Env:         req.GetEnv(),
-		Model:       req.GetModel(),
-		Effort:      req.GetEffort(),
-		Yolo:        req.Yolo,
-		LocalAgents: localAgents,
+func (d *Daemon) startDirectSSHSession(ctx context.Context, id string, req *protocol.OpenSession, parent string) (*session.Session, error) {
+	return d.runStartAttempt(ctx, startAttempt{
+		id:     id,
+		req:    req,
+		parent: parent,
+		remote: true,
 	})
-	if err != nil {
-		return nil, err
-	}
+}
 
-	launchDef := sessionstore.Definition{
-		NodeID:   nodeID,
-		Agent:    req.GetAgent(),
-		Profile:  req.GetProfile(),
-		Request:  proto.CloneOf(req),
-		ParentID: parent,
-	}
-	launchPlace := sessionstore.Place{
-		Project:  req.GetProject(),
-		Worktree: proto.CloneOf(req.GetWorktree()),
-	}
-	var run *sessionstore.Run
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		var berr error
-		run, berr = tx.BeginRun(lease, launchDef, launchPlace, sessionstore.ExecState{})
-		return berr
-	}); err != nil {
-		return nil, err
-	}
-	committed := false
-	defer func() {
-		if !committed && run != nil {
-			_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-				return tx.AbortRun(lease, run)
-			})
-		}
-	}()
-
-	spec := session.Spec{
-		ID:                   id,
-		NodeID:               nodeID,
-		Agent:                req.GetAgent(),
-		Profile:              req.GetProfile(),
-		Project:              req.GetProject(),
-		Command:              argv,
-		Shown:                shown,
-		Cols:                 uint16(req.GetCols()),
-		Rows:                 uint16(req.GetRows()),
-		Worktree:             req.GetWorktree(),
-		Remote:               true,
-		OnChange:             d.pokeStatus,
-		LifecycleEventWanted: d.pluginLifecycleWanted,
-		OnLifecycleEvent:     d.pluginLifecycleEvent,
-	}
-	d.bindProcessHooks(&spec, run)
-	s, err := session.Start(spec)
-	if err != nil {
-		return nil, err
-	}
-	if prev, existed := d.savedRecord(id); existed {
-		if prev.Meta.Name != "" {
-			s.SetName(prev.Meta.Name)
-		}
-		if prev.Meta.AutoTitle != "" {
-			s.SetAutoTitle(prev.Meta.AutoTitle)
-		}
-		if prev.Meta.Title != "" {
-			s.SetTitle(prev.Meta.Title)
-		}
-	}
-	info := s.Info()
-	info.NodeId = nodeID
-	now := time.Now().UTC()
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		_, cerr := tx.CommitRun(lease, run, sessionstore.CommitRunOpts{
-			Def:   launchDef,
-			Place: launchPlace,
-			Provider: sessionstore.ProviderState{
-				Cols: info.GetCols(),
-				Rows: info.GetRows(),
-			},
-			StartedAt: &now,
-			Session:   s,
-		})
-		return cerr
-	}); err != nil {
-		d.log.Warn("save ssh session failed", "id", id, "err", err)
-		_ = s.Close()
-		return nil, err
-	}
-	committed = true
-	if latest, ok := d.savedRecord(id); ok {
-		if latest.Meta.Name != "" && latest.Meta.Name != s.Info().GetName() {
-			s.SetName(latest.Meta.Name)
-		}
-	}
-	d.sessions.add(s)
-	done := d.registerSessionCleanup(s)
-	d.pluginSessionStarted(s)
-	go func() {
-		defer d.finishSessionCleanup(s, done)
-		<-s.Done()
-		// D3: Synchronously EndRun BEFORE plugin lifecycle listeners observe exit.
-		if registered, _ := d.sessions.get(id); registered == s {
-			now := time.Now().UTC()
-			_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-				return tx.EndRun(id, run, nil, sessionstore.EndRunOpts{
-					ExitCode: s.Info().ExitCode,
-					EndedAt:  &now,
-				})
-			})
-		}
-		if !s.Detached() && !s.TransportLost() {
-			d.pluginSessionExited(s)
-		}
-	}()
-	return s, nil
+func (d *Daemon) startDirectSSHSessionWithLease(ctx context.Context, lease *sessionstore.Lease, req *protocol.OpenSession, parent string) (*session.Session, error) {
+	return d.runStartAttempt(ctx, startAttempt{
+		lease:  lease,
+		req:    req,
+		parent: parent,
+		remote: true,
+	})
 }
 
 // handleDirectSSHTunnel serves a Tunnel request targeting a direct SSH node via

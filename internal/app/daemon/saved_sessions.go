@@ -3,12 +3,9 @@ package daemon
 import (
 	"cmp"
 	"context"
-	"errors"
 	"fmt"
-	"maps"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -19,18 +16,14 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
-	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
-	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/transcript"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
-	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"github.com/ironpark/mako/pkg/fsutil"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -177,58 +170,38 @@ func (d *Daemon) synthesizeStoppedInfo(rec *sessionstore.Record, configured map[
 	return info
 }
 
-// openOMPTreeFork resumes a native fork whose sidecar has already released its lease.
-func (d *Daemon) openOMPTreeFork(ctx context.Context, source *sessionstore.Record, conversationID, file string) (*session.Session, error) {
-	req := proto.CloneOf(source.Def.Request)
-	req.NodeId, req.Name, req.ParentSessionId, req.Prompt = "", "", "", ""
-	req.Devices = nil // The source keeps its device leases.
-	req.Project = source.Place.Project
-	id := newSessionID()
-	seed := sessionstore.Record{
-		ID: id,
-		Def: sessionstore.Definition{
-			Request:      req,
-			NodeID:       d.config().NodeID,
-			Agent:        req.GetAgent(),
-			Profile:      req.GetProfile(),
-			Protocol:     agentspec.ProtocolOMPRPC,
-			Headless:     true,
-			Sandbox:      source.Def.Sandbox,
-			PinnedRepo:   cloneStringPtr(source.Def.PinnedRepo),
-			PinnedRemote: cloneStringPtr(source.Def.PinnedRemote),
-		},
-		Place: sessionstore.Place{
-			Project: req.GetProject(),
-		},
-		Conv: sessionstore.Conversation{
-			ConversationID:        conversationID,
-			TranscriptPath:        file,
-			OMPTranscriptExpected: true,
-		},
+// selectSessionLauncher chooses the concrete Launcher for a validated local
+// CheckedLaunch. Kept in allowlisted saved_sessions.go so launcher.go remains
+// free of provider string literals (TestRuntimeProviderSwitchAllowlist).
+func (d *Daemon) selectSessionLauncher(cl CheckedLaunch) sessionLauncher {
+	switch {
+	case cl.IsACP():
+		return &acpLauncher{}
+	case cl.Protocol() == agentspec.ProtocolOMPRPC:
+		return &ompRPCLauncher{}
+	case cl.Agent() == "codex":
+		return newCodexLauncher()
+	default:
+		return &ptyLauncher{}
 	}
-	verifyInfo := sessionstore.SynthesizeStoppedInfo(&seed, d.config().NodeID)
-	if err := transcript.Verify(verifyInfo, file); err != nil {
-		return nil, fmt.Errorf("verify forked OMP conversation: %w", err)
+}
+
+func stripWorktreeLaunchFlags(agentName string, command []string) []string {
+	if len(command) <= 1 {
+		return command
 	}
-	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseStart)
-	if err != nil {
-		return nil, err
+	switch agentName {
+	case "codex":
+		return append([]string{command[0]}, stripFlagWithValue(command[1:], "-C", "--cd")...)
+	case "pi", "omp":
+		return append([]string{command[0]}, stripFlagWithValue(command[1:], "--cwd", "-C")...)
+	default:
+		return command
 	}
-	defer lease.Release()
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		_, err := tx.SeedRecord(lease, seed)
-		return err
-	}); err != nil {
-		return nil, err
-	}
-	s, err := d.startSessionWithLease(ctx, lease, req, "", "", "")
-	if err != nil {
-		_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-			return tx.DeleteSession(lease)
-		})
-		return nil, err
-	}
-	return s, nil
+}
+
+func isExternalRemoteCodexLaunch(cl CheckedLaunch) bool {
+	return !cl.IsACP() && cl.Agent() == "codex" && appserver.HasExternalRemoteFlag(cl.Command())
 }
 
 // pinnedGit returns the git repository root and remote pinned when session id
@@ -500,38 +473,12 @@ func sandboxFloorOf(ctx context.Context) string {
 	return v
 }
 
-func (d *Daemon) setSandboxSeed(id, mode string) {
-	if id == "" || mode == "" {
-		return
-	}
-	d.auxMu.Lock()
-	if d.sandboxSeeds == nil {
-		d.sandboxSeeds = map[string]string{}
-	}
-	d.sandboxSeeds[id] = mode
-	d.auxMu.Unlock()
-}
-
-func (d *Daemon) takeSandboxSeed(id string) string {
-	d.auxMu.Lock()
-	seed := d.sandboxSeeds[id]
-	delete(d.sandboxSeeds, id)
-	d.auxMu.Unlock()
-	return seed
-}
-
-func (d *Daemon) clearSandboxSeed(id string) {
-	d.auxMu.Lock()
-	delete(d.sandboxSeeds, id)
-	d.auxMu.Unlock()
-}
-
 func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*session.Session, error) {
 	parent, name, rawPrompt := req.GetParentSessionId(), req.GetName(), req.GetPrompt()
 	prompt := rawPrompt
 	req = proto.CloneOf(req)
 	req.ParentSessionId, req.Name, req.Prompt = "", "", ""
-	parentSandbox := sandboxFloorOf(ctx)
+	origin := mergeSandboxOrigin(sandboxOriginOf(ctx), SandboxOrigin{ParentFloor: sandboxFloorOf(ctx)})
 	if parent != "" {
 		if _, ok := d.sessions.get(parent); !ok {
 			return nil, fmt.Errorf("unknown session %q", parent)
@@ -540,7 +487,7 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		if !pknown {
 			return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parent)
 		}
-		parentSandbox = agentspec.InheritedSandbox(parentSandbox, pmode)
+		origin.ParentFloor = joinFloorStrings(origin.ParentFloor, pmode)
 		if d.supportsAgentMCP(req.GetAgent(), req.GetProfile(), d.agents()) {
 			prompt = projectTaskPrompt(parent, prompt)
 		} else if prompt != "" {
@@ -550,11 +497,11 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 	if (len(req.GetArgs()) > 0 || req.Yolo != nil || req.GetModel() != "" || req.GetEffort() != "" || req.GetOmpAcp()) && (hopsOf(ctx) > 0 || peerOf(ctx) != "") {
 		ctx = withPeerLaunchArgs(ctx)
 	}
-	if err := d.preflightLaunch(ctx, req, parentSandbox); err != nil {
+	if err := d.preflightLaunchOrigin(ctx, req, origin); err != nil {
 		return nil, err
 	}
 	d.maybeGenerateBranchSlug(ctx, req, rawPrompt)
-	s, err := d.startSessionAs(ctx, newSessionID(), req, parent)
+	s, err := d.startSessionAs(withSandboxOrigin(ctx, origin), newSessionID(), req, parent)
 	if err != nil {
 		return nil, err
 	}
@@ -573,12 +520,41 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 }
 
 func (d *Daemon) preflightLaunch(ctx context.Context, req *protocol.OpenSession, inherited string) error {
+	return d.preflightLaunchOrigin(ctx, req, SandboxOrigin{ParentFloor: inherited})
+}
+
+func (d *Daemon) preflightLaunchOrigin(ctx context.Context, req *protocol.OpenSession, origin SandboxOrigin) error {
 	launch, err := recordResolveLaunch(nil, req, req.GetEnv(), d.agents())
 	if err != nil {
 		return err
 	}
-	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
-	return d.checkLaunch(ctx, agentspec.Target(req.GetAgent(), req.GetProfile()), launch)
+	dir := strings.TrimSpace(req.GetProject())
+	if dir != "" {
+		if abs, aerr := normalizeLocalProjectPath(dir); aerr == nil {
+			dir = abs
+		}
+	}
+	var extraDirs []string
+	if dir != "" {
+		extraDirs = d.projectDirs(dir)
+	}
+	// Preflight checks launch eligibility + sandbox confinement without
+	// requiring dir to exist when Project is omitted.
+	launch.Sandbox = sandboxFor(origin, launch.Sandbox)
+	if err := d.checkLaunch(ctx, agentspec.Target(req.GetAgent(), req.GetProfile()), launch); err != nil {
+		return err
+	}
+	if dir != "" && launch.Sandbox != "" {
+		_, err = d.checkLaunchAndSandbox(ctx, launch, checkLaunchOpts{
+			AgentName: req.GetAgent(),
+			Profile:   req.GetProfile(),
+			Dir:       dir,
+			ExtraDirs: extraDirs,
+			Origin:    origin,
+		})
+		return err
+	}
+	return nil
 }
 
 func (d *Daemon) sendInitialPrompt(s *session.Session, parent, prompt string) error {
@@ -747,689 +723,17 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	return d.startSessionWithLease(ctx, lease, req, parent, parentNode, owner)
 }
 
-// startSessionWithLease executes a serialized session launch under lease.
+// startSessionWithLease executes a serialized session launch under lease
+// through the unified runStartAttempt pipeline.
 // Lock order: Lease -> homeGate -> commitMu -> Store.mu.
-func (d *Daemon) startSessionWithLease(ctx context.Context, lease *sessionstore.Lease, req *protocol.OpenSession, parent, parentNode, owner string) (_ *session.Session, err error) {
-	id := lease.SessionID()
-	if s, err := d.waitSessionCleanupByID(ctx, id); s != nil || err != nil {
-		return s, err
-	}
-	// If boot recovery left an unresolved core-backed Run for id, refuse
-	// starting a duplicate process. Coreless Runs from a prior daemon instance
-	// cannot outlive daemon exit, so clear them cleanly before starting.
-	if rp, hasRun := d.storeSessions().RunPersist(id); hasRun {
-		if live, ok := d.sessions.get(id); ok {
-			return live, nil
-		}
-		if rp.Exec.RunID != "" || rp.Exec.CodexRunID != "" || rp.Exec.DialsEndpoint() {
-			return nil, d.unresolvedIntentError(id, string(rp.Phase))
-		}
-		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-			return tx.EndRun(id, nil, lease, sessionstore.EndRunOpts{})
-		}); err != nil {
-			return nil, err
-		}
-	}
-
-	req = proto.CloneOf(req)
-	env := req.GetEnv()
-	project := strings.TrimSpace(req.GetProject())
-	if project == "" {
-		project, err = os.UserHomeDir()
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		project = fsutil.ExpandHome(project)
-		if !filepath.IsAbs(project) {
-			if home, herr := os.UserHomeDir(); herr == nil && home != "" {
-				project = filepath.Join(home, project)
-			}
-		}
-		project, err = filepath.Abs(project)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if real, err := filepath.EvalSymlinks(project); runtime.GOOS == "windows" && err == nil && strings.EqualFold(real, project) {
-		project = real
-	}
-	req.Project = project
-	configured := d.agents()
-
-	prior, resumed := d.storeSessions().Get(id)
-	inherited := sandboxFloorOf(ctx)
-	priorParentID := ""
-	priorParentNodeID := ""
-	if resumed {
-		priorParentID = prior.Def.ParentID
-		priorParentNodeID = prior.Def.ParentNodeID
-	}
-	if parentID := cmp.Or(priorParentID, parent); parentID != "" {
-		pluginParent := (owner != "" || resumed) && strings.HasPrefix(parentID, plugin.ParentOf(""))
-		localParent := !pluginParent && parentNode == "" && (!resumed || priorParentNodeID == "")
-		if localParent {
-			pmode, pknown := d.storeSessions().Sandbox(parentID)
-			if !pknown {
-				if !resumed {
-					d.clearSandboxSeed(id)
-					return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parentID)
-				}
-			} else {
-				inherited = agentspec.InheritedSandbox(inherited, pmode)
-			}
-		}
-	}
-	if seed := d.takeSandboxSeed(id); seed != "" {
-		inherited = agentspec.InheritedSandbox(inherited, seed)
-	}
-	if isAutoRestoring(ctx) && !resumed {
-		return nil, fmt.Errorf("session %q was removed before auto-restore", id)
-	}
-
-	launch, err := recordResolveLaunch(prior, req, env, configured)
-	if err != nil {
-		return nil, err
-	}
-	if resumed {
-		if isSwitching(ctx) {
-			launch.Sandbox = ratchetSwitchSandbox(prior.Def.Sandbox, launch.Sandbox)
-		} else {
-			launch.Sandbox = prior.Def.Sandbox
-		}
-	}
-	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
-
-	if err := d.checkLaunch(ctx, agentspec.Target(req.GetAgent(), req.GetProfile()), launch); err != nil {
-		return nil, err
-	}
-	if launch.Sandbox != "" {
-		if err := d.checkSandbox(id, req.GetAgent(), &launch, sandboxRoots(project, d.projectDirs(project))); err != nil {
-			return nil, err
-		}
-	}
-
-	// Acquire per-agent homeGate.RLock from target resolution through start
-	// completion (released before Lease.Release; closes #187-2).
-	homeGate, err := d.storeSessions().AcquireHomeRead(ctx, req.GetAgent(), id)
-	if err != nil {
-		return nil, err
-	}
-	defer homeGate.Release()
-
-	if len(req.GetDevices()) > 0 {
-		defer func() {
-			if err != nil {
-				d.releaseSession(id)
-			}
-		}()
-		lent, err := d.deviceEnv(ctx, id, req.GetDevices())
-		if err != nil {
-			return nil, err
-		}
-		env = maps.Clone(env)
-		if env == nil {
-			env = map[string]string{}
-		}
-		maps.Copy(env, lent)
-		for k, v := range lent {
-			launch.SetEnv(k, v)
-		}
-	}
-	sandboxHome, err := d.withSandboxHome(req.GetAgent(), &launch)
-	if err != nil {
-		return nil, err
-	}
-
-	var createdWorktree *protocol.Worktree
-	var pendingSetup *gitops.PendingSetup
-	startedOK := false
-	if w := req.GetWorktree(); w != nil && w.GetPath() == "" {
-		wtCtx, cancel := context.WithTimeout(ctx, gitops.WorktreeTimeout)
-		var trusted gitops.HookTrust
-		if launch.Sandbox == "" && d.repoTrust != nil {
-			trusted = d.repoTrust.Trusted
-		}
-		made, err := gitops.AddWorktree(wtCtx, project, gitops.NewWorktree{
-			Branch:     w.GetBranch(),
-			Suggest:    w.GetSuggest(),
-			Start:      cmp.Or(w.GetStart(), w.GetBase()),
-			Base:       w.GetBase(),
-			Trusted:    trusted,
-			SetupAsync: w.SetupAsync,
-		})
-		cancel()
-		if err != nil {
-			var preserved *gitops.WorktreePreservedError
-			if errors.As(err, &preserved) && preserved.Made.Path != "" && d.promotions != nil {
-				tok := preserved.Made.Token
-				if tok == "" {
-					tok, _ = gitops.NewPromotionToken()
-				}
-				if tok != "" {
-					_ = d.promotions.Put(PromotionEntry{
-						Token:          tok,
-						SessionID:      id,
-						Repo:           preserved.Made.Repo,
-						SourceProject:  project,
-						WorktreePath:   preserved.Made.Path,
-						DestProject:    preserved.Made.Path,
-						Branch:         preserved.Made.Branch,
-						BaseOID:        preserved.Made.BaseOID,
-						BootstrapFiles: preserved.Made.BootstrapFiles,
-						Phase:          PromoOrphaned,
-						OrphanReason:   fmt.Sprintf("worktree bootstrap failed; preserved (%v)", err),
-					})
-				}
-			}
-			return nil, err
-		}
-		w.Repo, w.Path, w.Branch, w.SkippedHooks = made.Repo, made.Path, made.Branch, made.SkippedHooks
-		w.Base = made.Base
-		if w.GetStart() == "" && made.Start != w.GetBase() {
-			w.Start = made.Start
-		}
-		req.Project = w.GetPath()
-		launch.Dir = req.Project
-		pendingSetup = made.PendingSetup
-		createdWorktree = proto.CloneOf(w)
-		createdMade := made
-		defer func() {
-			if !startedOK && createdWorktree != nil {
-				rmCtx, rmCancel := context.WithTimeout(context.Background(), gitops.RemoveWorktreeTimeout)
-				defer rmCancel()
-				_ = d.worktreeHooks.cancelAndWait(rmCtx, createdWorktree.GetPath())
-				_, rmErr := gitops.Retire(rmCtx, gitops.RetireTarget{
-					Repo:           createdMade.Repo,
-					WorktreePath:   createdMade.Path,
-					Branch:         createdMade.Branch,
-					BaseOID:        createdMade.BaseOID,
-					Token:          createdMade.Token,
-					BootstrapFiles: createdMade.BootstrapFiles,
-				}, gitops.RetireAllow{})
-				if rmErr != nil {
-					d.log.Warn("retaining freshly created worktree as orphaned after session start error",
-						"path", createdWorktree.GetPath(), "err", rmErr)
-					tok := createdMade.Token
-					if tok == "" {
-						tok, _ = gitops.NewPromotionToken()
-					}
-					if tok != "" && d.promotions != nil {
-						_ = d.promotions.Put(PromotionEntry{
-							Token:          tok,
-							SessionID:      id,
-							Repo:           createdMade.Repo,
-							SourceProject:  project,
-							WorktreePath:   createdMade.Path,
-							DestProject:    createdWorktree.GetPath(),
-							Branch:         createdMade.Branch,
-							BaseOID:        createdMade.BaseOID,
-							BootstrapFiles: createdMade.BootstrapFiles,
-							Phase:          PromoOrphaned,
-							OrphanReason:   fmt.Sprintf("session start failed; worktree preserved (%v)", rmErr),
-						})
-					}
-				} else {
-					d.worktreeHooks.forgetStatus(createdWorktree.GetPath())
-				}
-			}
-		}()
-	}
-
-	if launch.Sandbox != "" {
-		if err := d.persistSandboxedCheckout(req.GetWorktree().GetPath(), req.GetProject()); err != nil {
-			return nil, err
-		}
-		if wtRoot := cmp.Or(req.GetWorktree().GetPath(), linkedWorktreeForPath(req.GetProject()).GetPath()); wtRoot != "" {
-			if err := d.worktreeHooks.cancelAndWait(ctx, wtRoot); err != nil {
-				return nil, fmt.Errorf("waiting for worktree hooks before sandboxed launch: %w", err)
-			}
-		}
-	}
-
-	if req.GetWorktree().GetPath() != "" && len(launch.Command) > 1 {
-		switch req.GetAgent() {
-		case "codex":
-			launch.Command = append([]string{launch.Command[0]}, stripFlagWithValue(launch.Command[1:], "-C", "--cd")...)
-		case "pi", "omp":
-			launch.Command = append([]string{launch.Command[0]}, stripFlagWithValue(launch.Command[1:], "--cwd", "-C")...)
-		}
-	}
-
-	extraDirs := d.projectDirs(req.GetProject())
-	if !launch.IsACP() {
-		launch.Command = withProjectDirs(req.GetAgent(), launch.Command, extraDirs)
-	}
-
-	previous, existed := d.storeSessions().Get(id)
-	pluginID, installID, _ := plugin.ParseParentInstall(owner)
-	var pinnedRepo, pinnedRemote *string
-	var parentProject string
-	var parentPinnedRepo, parentPinnedRemote *string
-	if existed {
-		parent = previous.Def.ParentID
-		parentNode = previous.Def.ParentNodeID
-		pluginID, installID = previous.Def.PluginID, previous.Def.PluginInstallID
-		pinnedRepo = cloneStringPtr(previous.Def.PinnedRepo)
-		pinnedRemote = cloneStringPtr(previous.Def.PinnedRemote)
-	} else if parent != "" && parentNode == "" {
-		if parentRec, ok := d.storeSessions().Get(parent); ok && parentRec.Def.PinnedRemote != nil {
-			parentProject = parentRec.Place.Project
-			parentPinnedRepo = cloneStringPtr(parentRec.Def.PinnedRepo)
-			parentPinnedRemote = cloneStringPtr(parentRec.Def.PinnedRemote)
-		}
-	}
-	var claimed map[string]bool
-	if existed && previous.Conv.ConversationID == "" {
-		claimed = d.storeSessions().ClaimedConversations(id)
-	}
-
-	if pinnedRemote == nil && parentPinnedRemote != nil && parentProject != "" && cleanPath(parentProject) == cleanPath(req.GetProject()) {
-		pinnedRepo = parentPinnedRepo
-		pinnedRemote = parentPinnedRemote
-	}
-	if pinnedRepo == nil || pinnedRemote == nil {
-		_, repo, _, remote := gitops.Head(req.GetProject())
-		if pinnedRepo == nil {
-			pinnedRepo = &repo
-		}
-		if pinnedRemote == nil {
-			pinnedRemote = &remote
-		}
-	}
-
-	launchHasSecrets := hasConfiguredSecretRefs(req.GetAgent(), req.GetProfile(), env, configured)
-	if err := d.resolveLaunchSecretsWith(ctx, req.GetAgent(), req.GetProfile(), env, configured, &launch); err != nil {
-		return nil, err
-	}
-
-	d.setSessionEnv(id, parent, parentNode, req, &launch)
-	if d.hookCommand != "" {
-		if err := d.giveHookToken(id); err != nil {
-			if _, isPreTool := agentreg.As[agent.PreToolHooks](req.GetAgent()); isPreTool {
-				if gateErr := d.checkPreToolGateFailure(req.GetAgent(), req.GetProject(), fmt.Sprintf("failed to write hook token (%v)", err)); gateErr != nil {
-					return nil, gateErr
-				}
-			}
-			d.log.Warn("hooks: no token for the session", "id", id, "err", err)
-		}
-	}
-
-	if existed && previous.Outbox.ForceFresh {
-		ctx = switching(ctx)
-	}
-	if err := d.filterAutoRestoreAgentLaunch(ctx, id, req, &launch, previous); err != nil {
-		return nil, err
-	}
-
-	// Build Launch Definition and Place for BeginRun.
-	isOMPRPC := launch.Protocol == agentspec.ProtocolOMPRPC
-	launchProto := launch.Protocol
-	if launch.IsACP() {
-		launchProto = agentspec.ProtocolACP
-	}
-	externalRemote := false
-	if !launch.IsACP() && req.GetAgent() == "codex" {
-		externalRemote = appserver.HasExternalRemoteFlag(launch.Command)
-	}
-	launchDef := sessionstore.Definition{
-		Request:         proto.CloneOf(req),
-		NodeID:          d.config().NodeID,
-		Agent:           req.GetAgent(),
-		Profile:         req.GetProfile(),
-		Protocol:        launchProto,
-		Headless:        launch.IsACP() || isOMPRPC,
-		Sandbox:         launch.Sandbox,
-		ParentID:        parent,
-		ParentNodeID:    parentNode,
-		PluginID:        pluginID,
-		PluginInstallID: installID,
-		PinnedRepo:      pinnedRepo,
-		PinnedRemote:    pinnedRemote,
-		ExternalRemote:  externalRemote,
-	}
-	launchPlace := sessionstore.Place{
-		Project:  req.GetProject(),
-		Worktree: proto.CloneOf(req.GetWorktree()),
-	}
-	if existed && previous.Place.PromotionToken != "" &&
-		previous.Place.Worktree.GetPath() != "" &&
-		previous.Place.Worktree.GetPath() == launchPlace.Worktree.GetPath() {
-		launchPlace.PromotionToken = previous.Place.PromotionToken
-	}
-
-	if launch.IsACP() {
-		s, err := d.startACPSession(ctx, lease, launchDef, launchPlace, req, &launch, previous, existed, extraDirs, sandboxHome)
-		if err != nil {
-			return nil, err
-		}
-		startedOK = true
-		if pendingSetup != nil && launch.Sandbox == "" {
-			d.worktreeHooks.startSetup(d, *pendingSetup)
-		}
-		if existed && previous.Outbox.PendingHandoff != "" {
-			if d.deliverSessionNotice(d.ctx, s, previous.Outbox.PendingHandoff) {
-				d.clearPendingHandoff(id, previous.Outbox.PendingHandoff)
-			}
-		}
-		return s, nil
-	}
-
-	var conversationID, transcriptPath string
-	var rpcTarget ompRPCResumeTarget
-	if isOMPRPC {
-		fresh := isSwitching(ctx)
-		rpcTarget, err = prepareOMPRPCLaunch(&launch, previous, existed && !fresh, fresh)
-	} else {
-		conversationID, transcriptPath, err = d.conversationFor(ctx, req, &launch, previous, existed, claimed)
-	}
-	if err != nil {
-		return nil, err
-	}
-
-	if launch.Shown == nil {
-		launch.Shown = slices.Clone(launch.Command)
-	}
-
-	var initialExec sessionstore.ExecState
-	if launch.Sandbox != "" {
-		initialExec.ExemptADBPorts = normalizeExemptADBPorts(d.sessionBorrowedADBPorts(id))
-	}
-	var opts codexCoreOptions
-	if !isOMPRPC && d.coreBinary != "" {
-		initialExec.RunID = newSessionID()
-		if req.GetAgent() == "codex" {
-			initialExec.CodexRunID = newSessionID()
-		}
-	}
-
-	// Invariant I1: BeginRun publishes ONLY runs[id] (PhaseStarting) without
-	// mutating Record. Reader.Sandbox(id) immediately sees launchDef.Sandbox.
-	var run *sessionstore.Run
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		var berr error
-		run, berr = tx.BeginRun(lease, launchDef, launchPlace, initialExec)
-		return berr
-	}); err != nil {
-		return nil, fmt.Errorf("journal launch of session %q: %w", id, err)
-	}
-	committed := false
-	defer func() {
-		if !committed && run != nil {
-			_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-				return tx.AbortRun(lease, run)
-			})
-		}
-	}()
-
-	var cleanup func()
-	var rpcMCPDir string
-	if isOMPRPC {
-		rpcMCPDir, cleanup, err = d.withOMPRPCMCP(ctx, &launch, id, parent)
-		if err != nil {
-			return nil, fmt.Errorf("prepare OMP RPC MCP: %w", err)
-		}
-	} else {
-		cleanup, err = d.withContextServers(ctx, &launch, id, parent)
-		if err != nil {
-			return nil, err
-		}
-	}
-	if parentNode != "" {
-		d.projectAgents.setParentNode(id, parentNode)
-	}
-	if err := ctx.Err(); err != nil {
-		cleanup()
-		return nil, err
-	}
-	d.withLive(ctx, &launch.Launch, req.GetAgent(), id)
-
-	if err := skills.EnsureAgentSkills(req.GetAgent(), launch.Env); err != nil {
-		d.log.Warn("failed to sync mako built-in skills", "agent", req.GetAgent(), "err", err)
-	}
-	d.trustLaunchDirs(req.GetAgent(), req.GetProject(), extraDirs, &launch.Launch)
-
-	var box *sandbox.Spec
-	if launch.Sandbox != "" {
-		spec, removeTemp, err := d.newSandbox(id, req.GetAgent(), launch.Sandbox, sandboxRoots(req.GetProject(), extraDirs), sandboxHome, &launch.Launch)
-		if err != nil {
-			cleanup()
-			return nil, err
-		}
-		box = spec
-		if rpcMCPDir != "" {
-			box.Readable = append(box.Readable, rpcMCPDir)
-		}
-		prevCleanup := cleanup
-		cleanup = func() {
-			prevCleanup()
-			removeTemp()
-		}
-		if req.GetAgent() == "codex" && len(launch.Command) > 0 && isNative("codex", launch.Command[0]) {
-			launch.Command = appserver.WithoutOwnSandboxTopLevel(launch.Command)
-			removeCodexSock, err := d.withCodexSocket(box)
-			if err != nil {
-				cleanup()
-				return nil, err
-			}
-			prevCleanup := cleanup
-			cleanup = func() {
-				prevCleanup()
-				removeCodexSock()
-			}
-		}
-	}
-
-	spec := session.Spec{
-		ID: id, NodeID: d.config().NodeID, Agent: req.GetAgent(), Profile: req.GetProfile(),
-		Project: req.GetProject(), Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()),
-		Worktree: req.GetWorktree(), OnChange: d.pokeStatus,
-	}
-	if isOMPRPC {
-		spec.AgentProtocol, spec.Caps = agentspec.ProtocolOMPRPC, ompRPCCaps
-	} else if initialExec.RunID != "" {
-		spec.RunID = initialExec.RunID
-		if initialExec.CodexRunID != "" {
-			opts = codexCoreOptions{
-				CoreBinary:      d.coreBinary,
-				BuildHash:       d.coreBuildHash,
-				CodexRunID:      initialExec.CodexRunID,
-				WriteAheadRunID: d.codexWriteAhead(run),
-			}
-		}
-		runDir, err := d.runDir()
-		if err != nil {
-			cleanup()
-			return nil, err
-		}
-		spec.Spawner = d.sessionSpawner(run, runDir)
-	}
-
-	var codexBridge *codexBridge
-	if req.GetAgent() == "codex" {
-		var stopCodex func()
-		codexBridge, stopCodex = d.prepareCodexAppServerWithCore(ctx, id, req.GetProject(), &launch, box, &conversationID, &transcriptPath, opts)
-		prevCleanup := cleanup
-		cleanup = func() {
-			stopCodex()
-			prevCleanup()
-		}
-		if codexBridge != nil {
-			codexBridge.run = run
-		}
-		if spec.RunID != "" && codexBridge == nil {
-			initialExec.CodexRunID = ""
-			if _, err = d.storeSessions().RunSetExec(run, func(ex *sessionstore.ExecState) {
-				ex.CodexRunID = ""
-			}); err != nil {
-				cleanup()
-				return nil, err
-			}
-		}
-		if conversationID != "" || transcriptPath != "" {
-			_, _ = d.storeSessions().RunBindConversation(run, sessionstore.ConversationUpdate{
-				ConversationID: &conversationID,
-				TranscriptPath: &transcriptPath,
-			})
-		}
-	}
-
-	resumeWorkDir, appliedHint := d.applyResumeHint(ctx, id, req, &launch, previous, existed, launchHasSecrets, box, sandboxRoots(req.GetProject(), extraDirs))
-	if box != nil {
-		wrapped, err := d.workspaceSandbox().Command(*box, launch.Command)
-		if err != nil {
-			cleanup()
-			return nil, err
-		}
-		launch.Command = wrapped
-	}
-
-	spec.Command, spec.Shown, spec.Env = launch.Command, launch.Shown, launch.Env
-	spec.WorkDir = resumeWorkDir
-	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(run, h) }
-	spec.LifecycleEventWanted, spec.OnLifecycleEvent = d.pluginLifecycleWanted, d.pluginLifecycleEvent
-	spec.UsageAccount, spec.OnUsageReport = d.sessionUsage(req.GetAgent(), launch.Env, launch.Sandbox)
-	spec.InitialResumeHint = appliedHint.Clone()
-	spec.Restored = appliedHint != nil
-	d.bindProcessHooks(&spec, run)
-
-	var s *session.Session
-	var rpcBridge *ompRPCBridge
-	var rpcPeer *agentPeer
-	ompTranscriptExpected := false
-	if isOMPRPC {
-		if exec, berr := d.storeSessions().BeginExec(run, sessionstore.ScopeBootstrap, "", d.execOriginForRun(run)); berr == nil {
-			d.bindSessionTokensToExec(id, exec.Ref())
-		}
-		s, rpcBridge, rpcPeer, err = d.startOMPRPCSession(ctx, spec, rpcTarget)
-		if err == nil {
-			rpcBridge.run = run
-			conversationID, transcriptPath = rpcBridge.sessionID, rpcBridge.sessionFile
-			ompTranscriptExpected = rpcTarget.file != ""
-			if stat, err := os.Stat(transcriptPath); err == nil && stat.Mode().IsRegular() && stat.Size() > 0 {
-				ompTranscriptExpected = true
-			}
-			prevCleanup := cleanup
-			cleanup = func() {
-				d.removeOMPRPCBridge(id, rpcBridge)
-				_ = rpcBridge.Close()
-				prevCleanup()
-			}
-		}
-	} else {
-		s, err = session.Start(spec)
-	}
-	if err != nil {
-		cleanup()
-		return nil, err
-	}
-	s.SetConversation(conversationID, transcriptPath)
-
-	// Re-apply latest independent Meta (e.g. a concurrent rename during start).
-	if latestRec, ok := d.storeSessions().Get(id); ok {
-		if latestRec.Meta.Name != "" {
-			s.SetName(latestRec.Meta.Name)
-		}
-		if (rpcBridge == nil || s.AutoTitle() == "") && latestRec.Meta.AutoTitle != "" {
-			s.SetAutoTitle(latestRec.Meta.AutoTitle)
-		}
-		if (rpcBridge == nil || s.Info().GetTitle() == "") && latestRec.Meta.Title != "" {
-			s.SetTitle(latestRec.Meta.Title)
-		}
-	}
-
-	// Capture non-bridge initial fast mode before CommitRun so Provider is durable.
-	if rpcBridge == nil && codexBridge == nil {
-		if fmr, ok := agentreg.As[agent.FastModeReader](req.GetAgent()); ok {
-			if fast, ok := fmr.InitialFastMode(launch.Launch); ok {
-				s.ReportFastMode(fast)
-				s.Report(&protocol.Usage{FastMode: new(fast)})
-			}
-		}
-	}
-
-	liveInfo := s.Info()
-	finalExec := run.Exec()
-	if spec.RunID != "" {
-		finalExec.AgentPID = s.PID()
-	}
-	providerSnap := sessionstore.ProviderState{
-		Controls: proto.CloneOf(liveInfo.GetControls()),
-		Goal:     proto.CloneOf(liveInfo.GetGoal()),
-		FastMode: liveInfo.GetFastMode(),
-		Cols:     liveInfo.GetCols(),
-		Rows:     liveInfo.GetRows(),
-	}
-
-	var committedRec *sessionstore.Record
-	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
-		var cerr error
-		committedRec, cerr = tx.CommitRun(lease, run, sessionstore.CommitRunOpts{
-			Def: launchDef,
-			InitialMeta: sessionstore.Meta{
-				Name:      liveInfo.GetName(),
-				AutoTitle: liveInfo.GetAutoTitle(),
-				Title:     liveInfo.GetTitle(),
-			},
-			Place: launchPlace,
-			Conv: sessionstore.Conversation{
-				ConversationID:        conversationID,
-				TranscriptPath:        transcriptPath,
-				OMPTranscriptExpected: ompTranscriptExpected,
-			},
-			Provider:        providerSnap,
-			AppliedHint:     appliedHint,
-			Restored:        appliedHint != nil,
-			WorkDir:         resumeWorkDir,
-			Exec:            finalExec,
-			Session:         s,
-			ClearForceFresh: true,
-		})
-		return cerr
-	}); err != nil {
-		_ = s.Close()
-		cleanup()
-		return nil, err
-	}
-	committed = true
-	startedOK = true
-
-	// Re-sync any concurrent rename that landed between liveInfo read and CommitRun.
-	if committedRec != nil && committedRec.Meta.Name != s.Info().GetName() {
-		s.SetName(committedRec.Meta.Name)
-	}
-
-	if rpcBridge != nil {
-		d.auxMu.Lock()
-		if d.ompRPCBridges == nil {
-			d.ompRPCBridges = make(map[string]*ompRPCBridge)
-		}
-		d.ompRPCBridges[id] = rpcBridge
-		d.auxMu.Unlock()
-	} else if codexBridge != nil {
-		d.attachCodexBridge(s, codexBridge)
-	}
-
-	cleanupDone := d.wireLiveSession(s, committedRec)
-
-	d.pluginSessionStarted(s)
-	d.log.Info("session started", "id", id, "agent", req.GetAgent(), "project", req.GetProject())
-	d.postWireLiveSession(s, committedRec, run, cleanup, cleanupDone)
-	if rpcPeer != nil {
-		go d.deliverAgentMessages(rpcPeer)
-	}
-	if pendingSetup != nil && launch.Sandbox == "" {
-		d.worktreeHooks.startSetup(d, *pendingSetup)
-	}
-	if committedRec != nil && committedRec.Outbox.PendingHandoff != "" {
-		if d.deliverSessionNotice(d.ctx, s, committedRec.Outbox.PendingHandoff) {
-			d.storeSessions().RunAckHandoff(run, committedRec.Outbox.PendingHandoff)
-		}
-	}
-	if startsSession(ctx, existed) && launch.Sandbox == "" {
-		d.sessionStartHooks(s)
-	}
-	return s, nil
+func (d *Daemon) startSessionWithLease(ctx context.Context, lease *sessionstore.Lease, req *protocol.OpenSession, parent, parentNode, owner string) (*session.Session, error) {
+	return d.runStartAttempt(ctx, startAttempt{
+		lease:      lease,
+		req:        req,
+		parent:     parent,
+		parentNode: parentNode,
+		owner:      owner,
+	})
 }
 
 func (d *Daemon) wireLiveSession(s *session.Session, rec *sessionstore.Record) chan struct{} {
@@ -1532,12 +836,6 @@ func (d *Daemon) setSessionEnv(id, parent, parentNode string, req *protocol.Open
 	}
 	if !launch.IsACP() && d.clipTools != "" {
 		launch.SetEnv("PATH", d.clipTools+string(os.PathListSeparator)+cmp.Or(launch.Env["PATH"], os.Getenv("PATH")))
-	}
-}
-
-func (d *Daemon) clearPendingHandoff(id, expected string) {
-	if run, ok := d.storeSessions().Run(id); ok {
-		d.storeSessions().RunAckHandoff(run, expected)
 	}
 }
 
