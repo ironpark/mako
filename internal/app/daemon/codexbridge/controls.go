@@ -337,10 +337,15 @@ func (b *Bridge) snapshotPersistedOverridesLocked() persistedCodexOverrides {
 }
 
 func (b *Bridge) persistOverrides() {
-	if b == nil || b.store == nil || b.run == nil {
+	if b == nil {
 		return
 	}
 	b.mu.Lock()
+	store, run := b.store, b.run
+	if store == nil || run == nil {
+		b.mu.Unlock()
+		return
+	}
 	snap := b.snapshotPersistedOverridesLocked()
 	b.mu.Unlock()
 
@@ -350,7 +355,7 @@ func (b *Bridge) persistOverrides() {
 			raw = encoded
 		}
 	}
-	_, _ = b.store.RunSetExec(b.run, func(ex *sessionstore.ExecState) {
+	_, _ = store.RunSetExec(run, func(ex *sessionstore.ExecState) {
 		ex.CodexOverrides = raw
 	})
 }
@@ -461,13 +466,14 @@ func (b *Bridge) publishControls(s *session.Session) {
 	}
 	b.mu.Lock()
 	modes, modelIDs, efforts, protoCatalog, ok := b.controlsSnapshotLocked()
+	store, run := b.store, b.run
 	b.mu.Unlock()
 	if !ok {
 		return
 	}
 	s.SetDynamicControls(modes, modelIDs, efforts, protoCatalog)
-	if b.store != nil && b.run != nil {
-		b.store.RunReportProvider(b.run, sessionstore.ProviderUpdate{
+	if store != nil && run != nil {
+		store.RunReportProvider(run, sessionstore.ProviderUpdate{
 			Controls:    s.Info().GetControls(),
 			SetControls: true,
 		})

@@ -817,6 +817,7 @@ func (m *Manager) Attach(s *session.Session, b *Bridge) {
 			b.run = curRun
 		}
 	}
+	store, run := b.store, b.run
 	b.session = s
 	b.onTaskRelease = func() { m.hooks.RefreshActivity(s) }
 	unsupported := b.bgUnsupported
@@ -861,7 +862,7 @@ func (m *Manager) Attach(s *session.Session, b *Bridge) {
 	if initGoal != nil {
 		s.ReportBridgeGoal(initGoal)
 	}
-	if b.run != nil && m.store != nil {
+	if run != nil && store != nil {
 		upd := sessionstore.ProviderUpdate{
 			FastMode:    &initFastMode,
 			Controls:    s.Info().GetControls(),
@@ -871,7 +872,7 @@ func (m *Manager) Attach(s *session.Session, b *Bridge) {
 			upd.Goal = initGoal
 			upd.SetGoal = true
 		}
-		m.store.RunReportProvider(b.run, upd)
+		store.RunReportProvider(run, upd)
 	}
 	go m.runBridge(s, b)
 	if b.ThreadID() != "" {
@@ -1121,6 +1122,7 @@ func (m *Manager) Reattach(
 		}
 		bridge.bound = s.Info().GetConversationId() == threadID && s.TranscriptPath() != ""
 	}
+	bound := bridge.bound
 	bridge.mu.Unlock()
 
 	if threadStatus.Type != "" {
@@ -1142,7 +1144,7 @@ func (m *Manager) Reattach(
 
 	m.Attach(s, bridge)
 	m.hooks.RefreshDynamicCaps(s)
-	if threadID != "" && !bridge.bound && threadPath != "" {
+	if threadID != "" && !bound && threadPath != "" {
 		m.maybeBindThread(s, bridge, 1)
 	}
 	return bridge, nil
@@ -1632,6 +1634,7 @@ func (m *Manager) ForceRestart(s *session.Session, b *Bridge) (bool, error) {
 		b.signalSwapLocked()
 		gen := b.epoch
 		exited := outcome.Exited
+		store, run := b.store, b.run
 		b.mu.Unlock()
 
 		b.persistOverrides()
@@ -1659,7 +1662,7 @@ func (m *Manager) ForceRestart(s *session.Session, b *Bridge) (bool, error) {
 			} else {
 				s.ClearGoal()
 			}
-			if b.run != nil && m.store != nil {
+			if run != nil && store != nil {
 				fast := outcome.InitFastMode
 				upd := sessionstore.ProviderUpdate{
 					FastMode:    &fast,
@@ -1668,7 +1671,7 @@ func (m *Manager) ForceRestart(s *session.Session, b *Bridge) (bool, error) {
 					Goal:        s.Info().GetGoal(),
 					SetGoal:     true,
 				}
-				m.store.RunReportProvider(b.run, upd)
+				store.RunReportProvider(run, upd)
 			}
 		}
 		return outcome.TUICmd, outcome.TUIEnv, nil

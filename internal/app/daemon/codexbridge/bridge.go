@@ -1451,6 +1451,7 @@ func (b *Bridge) SetFastMode(ctx context.Context, s *session.Session, enabled bo
 	b.fastMode = enabled
 	b.serviceTierOverride = tier
 	b.serviceTierDirty = dirty
+	store, run := b.store, b.run
 	b.mu.Unlock()
 
 	b.persistOverrides()
@@ -1459,8 +1460,8 @@ func (b *Bridge) SetFastMode(ctx context.Context, s *session.Session, enabled bo
 		s.ReportFastMode(enabled)
 		s.Report(&protocol.Usage{FastMode: new(enabled)})
 	}
-	if b.store != nil && b.run != nil {
-		b.store.RunReportProvider(b.run, sessionstore.ProviderUpdate{
+	if store != nil && run != nil {
+		store.RunReportProvider(run, sessionstore.ProviderUpdate{
 			FastMode: &enabled,
 		})
 	}

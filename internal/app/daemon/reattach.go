@@ -506,7 +506,6 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 			_ = s.Detach()
 			return false, err
 		}
-		bridge.SetRun(activeRun)
 		if !server.stopTimeout() {
 			bridge.Detach()
 			_ = s.Detach()
