@@ -243,7 +243,8 @@ func fetchCodexModelCatalog(ctx context.Context, client *appserver.AppServerClie
 
 // codexCachedCatalog asks the registered Codex driver's model catalog, which
 // reads Codex's local models cache, through the capability interface rather
-// than the concrete driver package.
+// than the concrete driver package. It is cache-only: it runs no codex, the
+// session's own app-server (in its sandbox) being the one that is asked.
 func codexCachedCatalog(ctx context.Context, env map[string]string) []agent.ModelInfo {
 	entry, ok := agentreg.Lookup("codex")
 	if !ok {
@@ -253,7 +254,7 @@ func codexCachedCatalog(ctx context.Context, env map[string]string) []agent.Mode
 	if !ok {
 		return nil
 	}
-	models, err := catalog.Catalog(ctx, agent.CatalogRequest{Env: env})
+	models, err := catalog.Catalog(ctx, agent.CatalogRequest{Env: env, Mode: agent.CatalogCacheOnly})
 	if err != nil {
 		return nil
 	}

@@ -477,6 +477,21 @@ func TestASandboxedMetaPromptRunsNoAgentForACatalog(t *testing.T) {
 	}
 }
 
+// A Codex session's catalog, its app-server not answering, falls back to
+// Codex's cache: of a cold one, none, with no codex run outside the
+// session's sandbox to ask.
+func TestACodexSessionsCatalogFallsBackToTheCacheOnly(t *testing.T) {
+	bin, ran := t.TempDir(), filepath.Join(t.TempDir(), "ran")
+	if err := os.WriteFile(filepath.Join(bin, "codex"), []byte("#!/bin/sh\ntouch '"+ran+"'\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	_, models, _, _ := fetchCodexModelCatalog(t.Context(), nil, map[string]string{"HOME": t.TempDir()})
+	if _, err := os.Stat(ran); err == nil || len(models) > 0 {
+		t.Fatalf("the fallback ran codex (models %v)", models)
+	}
+}
+
 // An endpoint at a Unix socket follows no redirect, as a loopback one
 // does not: one could take the connection to another agent.
 func TestAUnixHTTPEndpointFollowsNoRedirect(t *testing.T) {

@@ -43,7 +43,7 @@ func TestEffortArgsAndCatalog(t *testing.T) {
 	}
 
 	// Falls back to HOME's ~/.codex when CODEX_HOME is empty.
-	got, err := a.Catalog(t.Context(), agent.CatalogRequest{Env: map[string]string{"HOME": home, "CODEX_HOME": t.TempDir()}})
+	got, err := a.Catalog(t.Context(), agent.CatalogRequest{Env: map[string]string{"HOME": home, "CODEX_HOME": t.TempDir()}, Mode: agent.CatalogCached})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestCatalogRefreshUsesAppServerAndFallsBackToCache(t *testing.T) {
 	env := map[string]string{"HOME": home}
 
 	// Fast path: refresh=false uses cache without invoking app-server.
-	got, err := a.Catalog(t.Context(), agent.CatalogRequest{Env: env})
+	got, err := a.Catalog(t.Context(), agent.CatalogRequest{Env: env, Mode: agent.CatalogCached})
 	if err != nil || len(got) != 1 || got[0].ID != "cached-model" || calls != 0 {
 		t.Fatalf("fast path got=%+v err=%v calls=%d", got, err, calls)
 	}
@@ -102,7 +102,7 @@ func TestCatalogRefreshUsesAppServerAndFallsBackToCache(t *testing.T) {
 
 	// Missing cache with refresh=false queries app-server.
 	retModels, retErr = []agent.ModelInfo{{ID: "fresh-model", Name: "Fresh"}}, nil
-	got, err = a.Catalog(t.Context(), agent.CatalogRequest{Env: map[string]string{"HOME": t.TempDir()}})
+	got, err = a.Catalog(t.Context(), agent.CatalogRequest{Env: map[string]string{"HOME": t.TempDir()}, Mode: agent.CatalogCached})
 	if err != nil || len(got) != 1 || got[0].ID != "fresh-model" || calls != 3 {
 		t.Fatalf("missing cache live got=%+v err=%v calls=%d", got, err, calls)
 	}

@@ -569,8 +569,8 @@ type CatalogRequest struct {
 	// Env points the agent at its settings (e.g. CLAUDE_CONFIG_DIR,
 	// CODEX_HOME, HOME).
 	Env map[string]string
-	// Mode is how far the catalog goes for the models: as far as its cache,
-	// or running the agent.
+	// Mode is how far the catalog goes for the models: as far as its cache
+	// (the zero Mode), or running the agent.
 	Mode CatalogMode
 }
 
@@ -580,19 +580,20 @@ type ModelCatalog interface {
 	Catalog(ctx context.Context, req CatalogRequest) ([]ModelInfo, error)
 }
 
-// A CatalogMode is how far a model catalog goes for an agent's models.
+// A CatalogMode is how far a model catalog goes for an agent's models. The
+// zero Mode runs nothing: a request has the agent run only by asking.
 type CatalogMode uint8
 
 const (
-	// CatalogCached lists the models the catalog knows, and asks the agent
-	// (running it) when it knows none.
-	CatalogCached CatalogMode = iota
-	// CatalogRefresh asks the agent afresh.
-	CatalogRefresh
 	// CatalogCacheOnly lists the models the catalog knows, and runs
 	// nothing: none, when it knows none. A caller in a sandbox has it, an
 	// agent run for which would run outside the sandbox.
-	CatalogCacheOnly
+	CatalogCacheOnly CatalogMode = iota
+	// CatalogCached lists the models the catalog knows, and asks the agent
+	// (running it) when it knows none.
+	CatalogCached
+	// CatalogRefresh asks the agent afresh.
+	CatalogRefresh
 )
 
 // CatalogModeOf is the mode of a request that does, or does not, refresh.

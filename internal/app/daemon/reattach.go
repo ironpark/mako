@@ -712,7 +712,9 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 
 func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID string, overrides codexRestartOverrides) (*codexRestartOutcome, error) {
 	r := e.Request
-	configured := d.agents()
+	// One configuration, read once, the launch is resolved and homed in.
+	f := d.followed()
+	configured := agentspec.WithShell(f.agents, f.shell)
 	launch, err := resolveOpenLaunch(r, r.GetEnv(), configured)
 	if err != nil {
 		return nil, err
@@ -721,7 +723,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 		return nil, fmt.Errorf("native Codex launch unavailable")
 	}
 	launch.Sandbox = e.Sandbox
-	home, err := d.withSandboxHome("codex", &launch, d.isolateHome())
+	home, err := d.withSandboxHome("codex", &launch, f.isolateHome)
 	if err != nil {
 		return nil, err
 	}
