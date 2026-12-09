@@ -137,7 +137,7 @@ func TestDraftReviewFollowsTheProjectsAgents(t *testing.T) {
 		t.Fatalf("no disabled send without agents:\n%s", p.Semantics().String())
 	}
 	s := &protocol.SessionInfo{Id: "s1", Agent: "claude", NodeId: root.Node, Project: root.Path, Caps: protocol.CapChat}
-	m.Sessions.Set([]*protocol.SessionInfo{s})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
 	want := Tf("Send review (%d) to %s", 1, sessionTitle(s, ""))
 	if _, ok := p.Find(want); !ok {
 		t.Fatalf("no %q once an agent runs", want)

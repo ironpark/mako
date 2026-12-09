@@ -26,7 +26,7 @@ func TestBrowserListsTheNodesProjects(t *testing.T) {
 		t.Fatal("a project listed before there is one")
 	}
 	m.Spaces.Set(spaceList{Projects: []project{product()}})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "else0000", NodeId: "mac", Project: "/w/else", State: protocol.StateRunning},
 		{Id: "away0000", NodeId: "pc", Project: "/x/away", State: protocol.StateRunning},
 	})

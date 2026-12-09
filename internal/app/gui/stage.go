@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
 
 	"github.com/ironpark/mako/internal/mesh/client"
@@ -29,9 +28,7 @@ const stageTimeout = 5 * time.Minute
 // onThisMachine reports whether node runs on the machine the window does,
 // and so reads the same disk: the window's own daemon, whose socket is
 // here.
-func (m *model) onThisMachine(node string) bool {
-	return node == "" || node == ggui.Peek(m.Conn).Self.GetId()
-}
+func (m *model) onThisMachine(node string) bool { return m.sessions.onThisMachine(node) }
 
 // handOver gives session id the files at paths on this machine: the paths
 // themselves for a session here, or for one on another node, the paths of
@@ -47,7 +44,7 @@ func (m *model) handOver(id string, paths []string, done func([]string)) {
 		done(paths)
 		return
 	}
-	where := nodeName(ggui.Peek(m.Nodes), node)
+	where := nodeName(m.sessions.peekNodes(), node)
 	sending := m.toaster.Push(ui.Toast(Tf("Sending to %s…", where), filesLabel(paths)).Duration(0))
 	go func() {
 		var sent []string

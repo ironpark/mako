@@ -18,7 +18,7 @@ func TestGoalBannerDisplaysAndOpensEditDialog(t *testing.T) {
 	t.Cleanup(func() { i18n.Set(old) })
 
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:    "s1",
 		State: protocol.StateRunning,
 		Agent: "codex",
@@ -69,7 +69,7 @@ func TestGoalBannerDisplaysAndOpensEditDialog(t *testing.T) {
 
 	// Inactive goal hides the banner.
 	m.GoalOpen.Set(false)
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:    "s1",
 		State: protocol.StateRunning,
 		Agent: "codex",
@@ -92,7 +92,7 @@ func TestGoalBannerReactsToConnAndNodesUpdates(t *testing.T) {
 	t.Cleanup(func() { i18n.Set(old) })
 
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:            "s-omp",
 		NodeId:        "peer-1",
 		State:         protocol.StateRunning,
@@ -125,8 +125,8 @@ func TestGoalBannerReactsToConnAndNodesUpdates(t *testing.T) {
 	}
 
 	// Updating Conn and Nodes while the goal is displayed must reactively show Pause & Drop.
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
-	m.Nodes.Set([]*protocol.Node{{Id: "peer-1", Revision: protocol.RevisionProviderParity}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "peer-1", Revision: protocol.RevisionProviderParity}})
 	p.Frame()
 
 	if _, ok := p.Semantics().Find(ggui.RoleButton, "Pause goal"); !ok {

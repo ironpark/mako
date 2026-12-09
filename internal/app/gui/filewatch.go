@@ -54,8 +54,8 @@ func followFiles(m *model) {
 			}
 			return r
 		}
-		m.Nodes.Get()
-		m.Conn.Get()
+		m.sessions.nodes()
+		m.sessions.conn()
 		for key := range m.files.Dirs.Get() {
 			if node, p := splitKey(key); p != "" {
 				if r := add(node); r != nil {
@@ -254,10 +254,10 @@ func parentPath(p string) string {
 // nodeAt reports whether node runs revision or later: this window's own
 // daemon, or another node it knows.
 func (m *model) nodeAt(node string, revision int64) bool {
-	if self := m.Conn.Get().Self; self.GetId() == node || node == "" {
+	if self := m.sessions.conn().Self; self.GetId() == node || node == "" {
 		return self.GetRevision() >= revision
 	}
-	for _, n := range m.Nodes.Get() {
+	for _, n := range m.sessions.nodes() {
 		if n.GetId() == node {
 			return n.GetRevision() >= revision
 		}

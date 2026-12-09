@@ -137,7 +137,7 @@ func setup(m *model) {
 		return nil
 	})
 	ggui.Effect(func() ggui.Cleanup {
-		m.Sessions.Get()
+		m.sessions.list()
 		m.Spaces.Get()
 		ggui.UntrackDo(func() { m.flushPendingDeepLink() })
 		return nil
@@ -234,7 +234,7 @@ func (m *model) handlePowerEvent(ev ggui.PowerEvent) {
 	if m == nil || ev.Kind != ggui.PowerResume {
 		return
 	}
-	clear(m.redials)
+	m.sessions.clearRedials()
 	if m.link == nil {
 		return
 	}
@@ -246,7 +246,7 @@ func (m *model) handlePowerEvent(ev ggui.PowerEvent) {
 		(*end)()
 	}
 	m.link.pollNow()
-	if m.Conn != nil && ggui.Peek(m.Conn).OK {
+	if m.sessions.Conn != nil && m.sessions.peekConn().OK {
 		m.attachVisible()
 		if ggui.Peek(m.Prefs).AccountUsageAutoRefresh {
 			m.loadAccountUsage(false)
@@ -400,7 +400,7 @@ func (m *model) resolveProjectSection(id string) (string, bool) {
 	if projectByID(projects, id) >= 0 {
 		return id, true
 	}
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		if sectionID(projects, s) == id {
 			return id, true
 		}

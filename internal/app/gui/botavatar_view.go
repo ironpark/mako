@@ -117,7 +117,7 @@ func (m *model) sessionAvatarState(s *protocol.SessionInfo) botavatar.State {
 		return botavatar.StateWorking
 	case s.GetStatus() == protocol.AgentWaiting:
 		return botavatar.StateWaiting
-	case s.GetStatus() == protocol.AgentDone || ggui.Peek(m.Unread)[id]:
+	case s.GetStatus() == protocol.AgentDone || m.sessions.peekUnread()[id]:
 		return botavatar.StateDone
 	default:
 		return botavatar.StateIdle
@@ -237,7 +237,7 @@ func sessionProfileAvatar(m *model, s *protocol.SessionInfo, compact bool) ggui.
 		if !cfg.Enabled {
 			return fallback()
 		}
-		m.Unread.Get()
+		m.sessions.unread()
 		def, col, mood := resolveBotAvatar(cfg, agent)
 		st := m.sessionAvatarState(s)
 		opts := botavatar.Options{
@@ -280,10 +280,10 @@ func launchAvatar(m *model, agent string) ggui.Widget {
 func avatarBlockPanel(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		cfg := m.Prefs.Get().BotAvatar
-		m.Unread.Get()
+		m.sessions.unread()
 		sel := m.layout.activeTab()
-		sessions := m.Sessions.Get()
-		titles := m.Titles.Get()
+		sessions := m.sessions.list()
+		titles := m.sessions.titles()
 
 		s, hasSession := sessionIn(sessions, sel)
 		agent := ""

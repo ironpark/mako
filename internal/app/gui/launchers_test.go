@@ -59,7 +59,7 @@ func launcherApp(t *testing.T, pr prefs) (*model, *ggui.Probe) {
 		p.Close()
 		cancel()
 	})
-	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
+	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
 	return m, p
 }
 
@@ -164,7 +164,7 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 	// At its prompt, drawn: a shell still starting is idle too, and a
 	// command typed then may be lost.
 	prompt := func() bool {
-		conn := m.conns[m.layout.peekActiveTab()]
+		conn := m.sessions.conns[m.layout.peekActiveTab()]
 		if conn == nil {
 			return false
 		}
@@ -172,9 +172,9 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 		return strings.TrimSpace(text) != "" && idle(true)()
 	}
 	m.launch("shell", "", "")
-	probeUntil(t, p, "the session", func() bool { return len(m.layout.peekTabs()) == 1 && m.conns[m.layout.peekActiveTab()] != nil })
+	probeUntil(t, p, "the session", func() bool { return len(m.layout.peekTabs()) == 1 && m.sessions.conns[m.layout.peekActiveTab()] != nil })
 	probeUntil(t, p, "its prompt", prompt)
-	m.conns[m.layout.peekActiveTab()].SendText("sleep 30")
+	m.sessions.conns[m.layout.peekActiveTab()].SendText("sleep 30")
 	probeUntil(t, p, "the command", idle(false))
 	// The tab goes by the title the shell gives its terminal, where its
 	// rc file sets one, as bash's on Ubuntu does.
@@ -185,7 +185,7 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 	var x ggui.Found
 	probeUntil(t, p, "a close button on the tab", func() bool {
 		s, _ := m.session(id)
-		label := sessionTitle(s, ggui.Peek(m.Titles)[id])
+		label := sessionTitle(s, ggui.Peek(m.sessions.Titles)[id])
 		// The sidebar names the session too; the tab is one of those.
 		for _, f := range p.FindAll("") {
 			if f.Label != label {
@@ -203,7 +203,7 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 	probeUntil(t, p, "the question", func() bool { return ggui.Peek(m.Confirmation).Title != "" })
 	answerConfirm(m) // as the dialog's button does
 	probeUntil(t, p, "the session to end", func() bool {
-		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.Sessions)) == 0
+		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.sessions.Sessions)) == 0
 	})
 
 	m.launch("shell", "", "")
@@ -211,7 +211,7 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 	probeUntil(t, p, "its prompt", prompt)
 	m.askKill(m.layout.peekActiveTab())
 	probeUntil(t, p, "the idle shell to end", func() bool {
-		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.Sessions)) == 0
+		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.sessions.Sessions)) == 0
 	})
 	if ggui.Peek(m.Confirmation).Title != "" {
 		t.Fatal("asked before closing a shell at its prompt")
@@ -226,7 +226,7 @@ func TestUsageDetailOverTheTerminalOpensOnHoverAlone(t *testing.T) {
 	probeUntil(t, p, "the session", func() bool {
 		id := m.layout.peekActiveTab()
 		_, listed := m.session(id)
-		return listed && m.conns[id] != nil
+		return listed && m.sessions.conns[id] != nil
 	})
 	state := m.usageState(m.layout.peekActiveTab())
 	state.loading = true
@@ -240,7 +240,7 @@ func TestUsageDetailOverTheTerminalOpensOnHoverAlone(t *testing.T) {
 		t.Fatal("no usage card over the terminal")
 	}
 	detail := func() bool {
-		_, ok := p.Semantics().Find(ggui.RoleText, usageDetail(u, ggui.Peek(m.Minute)))
+		_, ok := p.Semantics().Find(ggui.RoleText, usageDetail(u, ggui.Peek(m.sessions.Minute)))
 		return ok
 	}
 	if detail() {

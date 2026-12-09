@@ -100,7 +100,7 @@ func (m *model) scopeKeyLocation(cur scopeKey, p spaceSet) (node, dir string, ok
 	if cur.Section == "" {
 		return "", "", false
 	}
-	nodes := m.Nodes.Get()
+	nodes := m.sessions.nodes()
 	if i := projectByID(p.Projects, cur.Section); i >= 0 {
 		g := projectGroup(p.Projects[i], nodes)
 		if cur.Root != "" {
@@ -112,7 +112,7 @@ func (m *model) scopeKeyLocation(cur scopeKey, p spaceSet) (node, dir string, ok
 		node, dir = m.groupLocation(g)
 		return node, dir, node != "" || dir != ""
 	}
-	groups := groupProjects(m.Sessions.Get(), nodes, m.Prefs.Get().Projects, p.Projects, p.Names)
+	groups := groupProjects(m.sessions.list(), nodes, m.Prefs.Get().Projects, p.Projects, p.Names)
 	if i := slices.IndexFunc(groups, func(g sessionGroup) bool { return g.Key == cur.Section }); i >= 0 {
 		node, dir = m.groupLocation(groups[i])
 		return node, dir, node != "" || dir != ""
@@ -187,7 +187,7 @@ func (m *model) activateScopedSession(k scopeKey) {
 		}
 	}
 	// 2. Look for any existing session of k.
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		if k.holds(sessionScope(defs, s)) {
 			m.showTab(s.GetId())
 			return
@@ -241,7 +241,7 @@ func (m *model) tabScopeInGroups(id string, defs []project, groups []sessionGrou
 	}
 	switch {
 	case isLaunchTab(id):
-		l := m.launches[id]
+		l := m.sessions.peekLaunch(id)
 		if l == nil {
 			return scopeKey{}, false
 		}
@@ -282,7 +282,7 @@ func (m *model) tabScope(id string, spaceIdx int) (scopeKey, bool) {
 		return scopeKey{}, false
 	}
 	p := m.spacesNow()
-	groups := p.spaceGroups(spaceIdx, groupProjects(ggui.Peek(m.Sessions), ggui.Peek(m.Nodes), ggui.Peek(m.Prefs).Projects, p.Projects, p.Names))
+	groups := p.spaceGroups(spaceIdx, groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), ggui.Peek(m.Prefs).Projects, p.Projects, p.Names))
 	return m.tabScopeInGroups(id, p.Projects, groups)
 }
 
@@ -328,7 +328,7 @@ func (m *model) togglePinScope(k scopeKey) {
 // spaceSections are the project sections of space i, by name.
 func (m *model) spaceSections(st sidebarState, i int) []sessionGroup {
 	p := m.spaces()
-	return p.spaceGroups(i, groupProjects(m.Sessions.Get(), m.Nodes.Get(), st.kept.Get(), p.Projects, p.Names))
+	return p.spaceGroups(i, groupProjects(m.sessions.list(), m.sessions.nodes(), st.kept.Get(), p.Projects, p.Names))
 }
 
 // setProjectMachine sets the machine filter for the sidebar's project list
@@ -439,7 +439,7 @@ func projectMachines(groups []sessionGroup, nodes []*protocol.Node, selected str
 // scrollable project tree.
 func projectsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	head := ggui.Reactive(func() ggui.Widget {
-		return projectMachineBar(m, m.spaceSections(st, i), m.Nodes.Get(), st.projectMachine.Get())
+		return projectMachineBar(m, m.spaceSections(st, i), m.sessions.nodes(), st.projectMachine.Get())
 	})
 	tree := widget.Scroll(widget.Padding(projectTree(m, st, i), 6, 0, 10, 8)).Bar(skin.Surface3).Gutter().Key(projectTreeScrollKey{i})
 	return widget.Column(head, widget.Expanded(tree)).Stretch()
@@ -514,7 +514,7 @@ func projectMachineBar(m *model, allGroups []sessionGroup, nodes []*protocol.Nod
 func projectTree(m *model, st sidebarState, i int) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		allGroups := m.spaceSections(st, i)
-		nodes := m.Nodes.Get()
+		nodes := m.sessions.nodes()
 		machine := st.projectMachine.Get()
 		groups := filterGroupsByMachine(allGroups, machine)
 		scope := m.scopeIn(i)
@@ -796,7 +796,7 @@ func (t treeRows) selectedRow(row ggui.Widget, selected bool) ggui.Widget {
 func projectRowMenu(m *model, g sessionGroup, name string, key scopeKey) []ggui.Widget {
 	items := []ggui.Widget{ui.MenuItem(T("New session here"), func() { m.openNew(m.groupLocation(g)) })}
 	if len(g.Roots) > 1 {
-		items = append(items, ui.MenuSub(T("New session in…"), startItems(m, g, ggui.Peek(m.Nodes))...))
+		items = append(items, ui.MenuSub(T("New session in…"), startItems(m, g, m.sessions.peekNodes())...))
 	}
 	if item := projectLocationItem(m, g); item != nil {
 		items = append(items, item)
@@ -811,7 +811,7 @@ func folderRowMenu(m *model, g sessionGroup, j int, r projectRoot) []ggui.Widget
 	key := scopeKey{Section: g.Key, Root: rootKey(r)}
 	items := []ggui.Widget{pinItem(m, key)}
 	for _, l := range r.Locations {
-		items = append(items, ui.MenuItem(Tf("New session on %s", nodeName(ggui.Peek(m.Nodes), l.Node)), func() { m.openNew(l.Node, l.Path) }))
+		items = append(items, ui.MenuItem(Tf("New session on %s", nodeName(m.sessions.peekNodes(), l.Node)), func() { m.openNew(l.Node, l.Path) }))
 	}
 	if node, path := m.rootLocation(g, r); path != "" {
 		items = append(items, openLocationItem(m, node, path))
@@ -857,7 +857,7 @@ func openLocationItem(m *model, node, path string) ggui.Widget {
 	if m.onThisMachine(node) {
 		return ui.MenuItem(fileManagerLabel(), func() { openURLAsync(path) })
 	}
-	return ui.MenuItem(Tf("Show in %s's files", nodeName(ggui.Peek(m.Nodes), node)), func() {
+	return ui.MenuItem(Tf("Show in %s's files", nodeName(m.sessions.peekNodes(), node)), func() {
 		m.openBrowser(node, path, "")
 	})
 }
@@ -875,7 +875,7 @@ func projectLocationItem(m *model, g sessionGroup) ggui.Widget {
 			if m.onThisMachine(node) {
 				sub = append(sub, ui.MenuItem(r.label(), func() { openURLAsync(path) }))
 			} else {
-				sub = append(sub, ui.MenuItem(Tf("%s on %s", r.label(), nodeName(ggui.Peek(m.Nodes), node)), func() {
+				sub = append(sub, ui.MenuItem(Tf("%s on %s", r.label(), nodeName(m.sessions.peekNodes(), node)), func() {
 					m.openBrowser(node, path, "")
 				}))
 			}

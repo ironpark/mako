@@ -80,8 +80,8 @@ func (m *model) canPromoteToWorktree(id string) (ok bool, reason string) {
 	if m.sessionConfiguredSandboxed(s) {
 		return false, T("Moving to a worktree is not supported for sandboxed sessions.")
 	}
-	conn := ggui.Peek(m.Conn)
-	nodes := ggui.Peek(m.Nodes)
+	conn := m.sessions.peekConn()
+	nodes := m.sessions.peekNodes()
 	if s.GetNodeId() != "" && (conn.Self != nil || len(nodes) > 0) &&
 		!nodeSupportsRevision(conn, nodes, s.GetNodeId(), protocol.RevisionWorktreeLifecycle) {
 		return false, T("Update this node's daemon to move sessions to a worktree.")
@@ -122,7 +122,7 @@ func (m *model) otherLiveSessionInMain(id string) bool {
 		return false
 	}
 	repo := s.GetRepo()
-	for _, o := range ggui.Peek(m.Sessions) {
+	for _, o := range m.sessions.peekList() {
 		if o.GetId() == id || o.GetNodeId() != s.GetNodeId() {
 			continue
 		}
@@ -233,7 +233,7 @@ func (m *model) applyPromoteWorktreeResult(id, windowID string, res *protocol.Pr
 	if nextInfo == nil || nextInfo.GetState() == protocol.StateRunning {
 		m.reattachSession(id)
 	}
-	if state := m.chats[id]; state != nil {
+	if state := m.sessions.chatOf(id); state != nil {
 		state.whole = true
 		state.older.Set(chatPages{})
 		state.pending.Set(nil)
@@ -335,8 +335,8 @@ func (m *model) refreshWorktreeLeftovers(nodeID, repo string) {
 	if repo == "" || m.link == nil {
 		return
 	}
-	conn := ggui.Peek(m.Conn)
-	nodes := ggui.Peek(m.Nodes)
+	conn := m.sessions.peekConn()
+	nodes := m.sessions.peekNodes()
 	if !nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionWorktreeLeftovers) {
 		m.PromoteWorktree.Leftovers.Set(nil)
 		return

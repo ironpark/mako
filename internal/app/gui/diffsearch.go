@@ -215,12 +215,12 @@ func (s *diffSearchState) cancelPending() {
 // nodeID's target daemon advertise at least RevisionDiffScopes, using the
 // shared nodeSupportsRevision helper from resume.go.
 func (m *model) supportsDiffScopes(nodeID string) bool {
-	conn := ggui.Peek(m.Conn)
+	conn := m.sessions.peekConn()
 	target := nodeID
 	if target == "" {
 		target = conn.Self.GetId()
 	}
-	return nodeSupportsRevision(conn, ggui.Peek(m.Nodes), target, protocol.RevisionDiffScopes)
+	return nodeSupportsRevision(conn, m.sessions.peekNodes(), target, protocol.RevisionDiffScopes)
 }
 
 // openDiffSearchForTab opens the workspace-level diff search bar scoped to the

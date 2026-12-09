@@ -26,10 +26,10 @@ func TestLaunchTabEnvironmentPickerShowsAddSSHHost(t *testing.T) {
 		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect},
 		Agents:   []*protocol.AgentInfo{{Name: "claude"}, {Name: "shell"}},
 	}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self, sshNode})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self, sshNode})
 	m.SSHHosts.Set([]config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "~/work"}})
-	m.Agents.Set([]string{"claude"})
+	m.sessions.Agents.Set([]string{"claude"})
 
 	l := m.openNew("studio", "/work/a")
 	tabID := m.layout.peekActiveTab()
@@ -104,7 +104,7 @@ func TestSSHHostDialogFillAndSave(t *testing.T) {
 	}
 
 	// Verify Settings ▸ Nodes renders SSH hosts section cleanly.
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Nodes.Set([]*protocol.Node{
 		{Id: "local", Name: "Mac", Source: "self"},
 		{Id: hosts[0].NodeID(), Name: "dev-gpu", Source: "ssh", TrustsUs: true, Link: protocol.LinkUp, Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}},
 	})
@@ -186,8 +186,8 @@ func TestSpaceAddFolderAllowsSSHHostConfigAndSelection(t *testing.T) {
 	m := newModel(cfg, "")
 	m.post = func(func()) {}
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self"}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
 	m.Spaces.Set(spaceList{
 		Spaces: []space{{ID: "sp-1", Name: "Work"}, {ID: "sp-2", Name: "Lab"}},
 	})

@@ -36,7 +36,7 @@ func (m *model) handlePluginDoneIn(sw *spaceWindowState, done *protocol.PluginDo
 // node ID) into the GUI's fileRoot.Node representation.
 func (m *model) pluginIntentNode(node string) string {
 	if node == "" || node == protocol.LocalScopeNode {
-		return ggui.Peek(m.Conn).Self.GetId()
+		return m.sessions.selfID()
 	}
 	return node
 }

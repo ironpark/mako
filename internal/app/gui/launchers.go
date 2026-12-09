@@ -72,7 +72,7 @@ func quickLaunchers(m *model, nodeID, project string, targets []string, before f
 		case l.Agent == "shell":
 			label = T("New terminal")
 		case l.Agent == "omp":
-			switch ompTargetProtocol(m.Conn.Get(), m.Nodes.Get(), nodeID, l.Agent) {
+			switch ompTargetProtocol(m.sessions.conn(), m.sessions.nodes(), nodeID, l.Agent) {
 			case agentspec.ProtocolACP:
 				label = Tf("New %s session (ACP)", l.Agent)
 			case agentspec.ProtocolOMPRPC:
@@ -227,10 +227,10 @@ func (f *launchFan) Paint(dst *ggui.Canvas, r ggui.Rect) {
 }
 
 func (m *model) launchSelf() string {
-	if id := m.Conn.Get().Self.GetId(); id != "" {
+	if id := m.sessions.conn().Self.GetId(); id != "" {
 		return id
 	}
-	return selfNode(m.Nodes.Get())
+	return selfNode(m.sessions.nodes())
 }
 
 // launchLocation fills in the defaults after the caller has chosen a scope.

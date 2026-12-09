@@ -117,14 +117,14 @@ func (m *model) panelRoots() panelRoots {
 	// The selected session places the folder only when the folder is its:
 	// a scope's folder, or a tab's, is placed by where it is, or it would
 	// take the session's root and show twice.
-	if s, ok := sessionIn(m.Sessions.Get(), m.layout.activeTab()); ok && s.GetNodeId() == own.Node &&
+	if s, ok := sessionIn(m.sessions.list(), m.layout.activeTab()); ok && s.GetNodeId() == own.Node &&
 		(s.GetProject() == own.Path || m.sessionRoot(s) == own.Path) {
 		pl = placeSession(defs, s) // its repository places a worktree
 		keepOwn = s.GetWorktree().GetPath() != "" && sameRealOrClean(own.Path, s.GetWorktree().GetPath(), local)
 	} else {
 		pl = placeIn(defs, own.Node, own.Path, "", "")
 	}
-	nodes := m.Nodes.Get()
+	nodes := m.sessions.nodes()
 	return projectRootsAt(defs, nodes, own, pl, func(id string) bool {
 		n, ok := nodeIn(nodes, id)
 		return ok && reachable(n)

@@ -59,7 +59,7 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
+	probeUntil(t, p, "the window to reach the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
 	m.launch("claude", "", project)
 	probeUntil(t, p, "the session", func() bool { return m.layout.peekActiveTab() != "" })
 	session := m.layout.peekActiveTab()
@@ -85,7 +85,7 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 	p.Click(f.Center())
 	// A text file opens in a tab, whole, to edit and save.
 	path := filepath.Join(project, "src", "main.go")
-	id := docTabID(ggui.Peek(m.Conn).Self.GetId(), path)
+	id := docTabID(ggui.Peek(m.sessions.Conn).Self.GetId(), path)
 	probeUntil(t, p, "the file's tab", func() bool { d, ok := m.doc(id); return ok && !d.Loading })
 	if m.layout.peekActiveTab() != id || ggui.Peek(m.layout.docs[id].text) != "package main\n" {
 		t.Fatalf("tab %q shows %q", m.layout.peekActiveTab(), ggui.Peek(m.layout.docs[id].text))
@@ -163,8 +163,8 @@ func TestFilesTabBrowsesTheProject(t *testing.T) {
 // project shown, of folders open, and of a node browsed are kept.
 func TestPruneDirsKeepsWhatShows(t *testing.T) {
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Project: "/p"}})
-	m.dialing["s"] = true // no daemon to attach through
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Project: "/p"}})
+	m.sessions.dialing["s"] = true // no daemon to attach through
 	m.showTab("s")
 	m.files.Open.Set(map[string]bool{dirKey("n", "/open"): true})
 	m.files.browsing["b"] = 1

@@ -293,7 +293,7 @@ func (m *model) answerSecretApproval(id string, a *protocol.Approval) {
 	}
 	if ah := m.secretAuthHost(); ah != nil {
 		if auth := ah.Authenticator(); auth != nil && auth.CanAuthenticate() {
-			reason := secretAuthReason(a, info, ggui.Peek(m.Nodes))
+			reason := secretAuthReason(a, info, m.sessions.peekNodes())
 			d.err.Set("")
 			d.authenticating.Set(true)
 			ah.Authenticate(context.Background(), reason, func(err error) {
@@ -427,7 +427,7 @@ func secretRefusal(err error, typed string) string {
 // a field the secret is typed in, hidden; and the answers.
 func secretApprovalCard(m *model, id string, a *protocol.Approval) ggui.Widget {
 	info, _ := m.session(id)
-	r := readSecretRequestFor(a, info, m.Nodes.Get())
+	r := readSecretRequestFor(a, info, m.sessions.nodes())
 	d := m.secretDraftOf(id, a)
 	busy := ggui.Derived(func() bool { return d.authenticating.Get() || d.sending.Get() })
 	head := widget.Row(

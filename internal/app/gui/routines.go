@@ -50,7 +50,7 @@ func routineSettings(m *model) ggui.Widget {
 	runsErr := ggui.State("")
 
 	name := ggui.State("")
-	project := ggui.State(m.launchProject(ggui.Peek(m.Conn).Self.GetId()))
+	project := ggui.State(m.launchProject(m.sessions.selfID()))
 	agentTarget := ggui.State(cmp.Or(ggui.Peek(m.Prefs).DefaultAgent, "claude"))
 	trigger := ggui.State(string(routines.TriggerCron))
 	schedule := ggui.State("0 9 * * 1-5")
@@ -62,7 +62,7 @@ func routineSettings(m *model) ggui.Widget {
 	cooldown := ggui.State("10m")
 
 	targets := ggui.Derived(func() []string {
-		return sessionAgentTargets(nodeTargets(m.Nodes.Get(), m.Conn.Get().Self.GetId(), m.Agents.Get()))
+		return sessionAgentTargets(nodeTargets(m.sessions.nodes(), m.sessions.conn().Self.GetId(), m.sessions.agents()))
 	}).WithEqual(slices.Equal)
 
 	show := func(res *protocol.Routines) {

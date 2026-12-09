@@ -16,8 +16,8 @@ import (
 func TestTheCommandMenuTakesKeys(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.chatState("s")
 	state.menu.read = time.Now()
 	state.menu.commands.Set([]*protocol.Command{

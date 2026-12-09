@@ -97,7 +97,7 @@ func drivePreview(m *model, p func() *ggui.Probe, sig string, do func(func()) pr
 	}
 	return []previewStep{
 		do(func() { m.Prefs.Update(func(pr prefs) prefs { pr.Theme = "dark"; return pr }) }),
-		func() (bool, error) { return ggui.Peek(m.Conn).OK, nil },
+		func() (bool, error) { return m.sessions.peekConn().OK, nil },
 		ack("ready"),
 		step,
 	}

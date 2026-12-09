@@ -1,10 +1,6 @@
 package gui
 
-import (
-	"slices"
-
-	"github.com/ironpark/ggui"
-)
+import "slices"
 
 // The workspace is a tree of panes. Each pane is a group of tabs showing
 // one of them; a split puts two subtrees beside or above each other. A tab
@@ -323,7 +319,7 @@ func (m *model) showTab(id string) {
 		g := root.groupOf(id)
 		if g == nil {
 			var at int
-			g, at = indexSessions(ggui.Peek(m.Sessions)).familyPlace(root, id)
+			g, at = indexSessions(m.sessions.peekList()).familyPlace(root, id)
 			if g == nil {
 				g = root.group(m.layout.peekFocusGroup())
 				if g == nil {

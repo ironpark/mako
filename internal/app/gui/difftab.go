@@ -59,7 +59,7 @@ func (m *model) bringBack(id string) bool {
 		_, open := m.layout.pluginTabInfo(id)
 		return open
 	case isLaunchTab(id):
-		return m.launches[id] != nil
+		return m.sessions.peekLaunch(id) != nil
 	case isDocTab(id):
 		node, path := splitKey(strings.TrimPrefix(id, docPrefix))
 		m.ensureDoc(fileItem{Node: node, Path: path, Name: baseName(path)}, fileRoot{Node: node, Path: parentDir(path)})
@@ -662,7 +662,7 @@ func diffTools(m *model, id string, d diffTab, mode diffMode) ggui.Widget {
 // diffHeaderBar is the workspace header over a diff tab: the file, where
 // it is, and in a commit, which.
 func diffHeaderBar(m *model, id string, d diffTab) ggui.Widget {
-	host := nodeName(ggui.Peek(m.Nodes), d.Root.Node)
+	host := nodeName(m.sessions.peekNodes(), d.Root.Node)
 	what := T("Changes")
 	switch {
 	case d.effectiveScope() == protocol.DiffScopeLatestTurn:

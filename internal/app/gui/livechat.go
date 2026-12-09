@@ -362,7 +362,7 @@ func liveActivityItems(blocks []*protocol.LiveBlock, running []*protocol.SubAgen
 // prompt is idle). Nothing shows when none are active or the session stopped.
 func liveActivityCard(m *model, id string, state *chatState) ggui.Widget {
 	items := ggui.Derived(func() []liveActivityItem {
-		if s, ok := sessionIn(m.Sessions.Get(), id); !ok || s.GetState() != protocol.StateRunning {
+		if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
 			return nil
 		}
 		return liveActivityItems(state.live.Get(), state.result.Get().Chat.GetAgents())

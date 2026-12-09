@@ -28,83 +28,22 @@ func (m *model) loadProjectAgents(root fileRoot) {
 	if root.Path == "" {
 		return
 	}
-	v := ggui.Peek(m.ProjectAgents)
-	if (m.projectAgentsBusy && m.projectAgentsBusyRoot == root) || (v.Root == root && v.Loading) {
+	if m.sessions.isProjectAgentsBusy(root) {
 		return
 	}
-	self := ggui.Peek(m.Conn).Self
-	var node *protocol.Node
-	if root.Node == "" || root.Node == self.GetId() {
-		node = self
-	} else {
-		for _, n := range ggui.Peek(m.Nodes) {
-			if n.GetId() == root.Node {
-				node = n
-				break
-			}
-		}
-	}
-	if node != nil && node.GetRevision() < protocol.RevisionProjectAgents {
-		wantErr := T("Update this node's daemon to monitor project agents.")
-		needsUpdate := !v.Loaded || v.Root != root || v.Loading || v.Err != wantErr
-		if m.projectAgentsBusy || needsUpdate {
-			m.projectAgentsGen++
-			m.projectAgentsBusy = false
-			m.projectAgentsBusyRoot = fileRoot{}
-		}
-		if needsUpdate {
-			m.ProjectAgents.Set(projectAgentsView{Root: root, Err: wantErr, Loaded: true})
-		}
+	if node := m.sessions.nodeAtOrSelf(root.Node); node != nil && node.GetRevision() < protocol.RevisionProjectAgents {
+		m.sessions.failProjectAgents(root, T("Update this node's daemon to monitor project agents."))
 		return
 	}
 	if m.post == nil {
 		return
 	}
-	m.projectAgentsGen++
-	gen := m.projectAgentsGen
-	m.projectAgentsBusy = true
-	m.projectAgentsBusyRoot = root
-	if v.Root != root || !v.Loaded {
-		m.ProjectAgents.Set(projectAgentsView{Root: root, Loading: true})
-	}
+	gen := m.sessions.beginProjectAgents(root)
 	req := &protocol.ReadProjectAgents{NodeId: m.remoteID(root.Node), Path: root.Path}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.ProjectAgents, error) {
 		return c.ProjectAgents(ctx, req)
 	}, func(data *protocol.ProjectAgents, err error) {
-		if gen != m.projectAgentsGen {
-			return
-		}
-		m.projectAgentsBusy = false
-		m.projectAgentsBusyRoot = fileRoot{}
-		cur := ggui.Peek(m.ProjectAgents)
-		if cur.Root != root && cur.Root != (fileRoot{}) {
-			return
-		}
-		if err != nil {
-			next := projectAgentsView{
-				Root:    root,
-				Data:    cur.Data,
-				Updated: cur.Updated,
-				Loading: false,
-				Loaded:  true,
-				Err:     err.Error(),
-			}
-			if !cur.Loaded || cur.Loading || cur.Root != root || cur.Err != next.Err {
-				m.ProjectAgents.Set(next)
-			}
-			return
-		}
-		if cur.Root == root && cur.Loaded && !cur.Loading && cur.Err == "" && protocol.Same(cur.Data, data) {
-			return
-		}
-		m.ProjectAgents.Set(projectAgentsView{
-			Root:    root,
-			Data:    data,
-			Loaded:  true,
-			Loading: false,
-			Err:     "",
-			Updated: time.Now(),
-		})
+		m.sessions.finishProjectAgents(gen, root, data, err, time.Now())
 	})
 }
 
@@ -120,7 +59,7 @@ func projectAgentsPanelView(m *model, at blockPlace) blockView {
 		if r.Path == "" {
 			return widget.Box()
 		}
-		v := m.ProjectAgents.Get()
+		v := m.sessions.projectAgents()
 		meta := T("Loading agents…")
 		if !v.Updated.IsZero() {
 			meta = Tf("Updated %s", v.Updated.Local().Format("15:04:05"))
@@ -163,7 +102,7 @@ func projectAgentsPanelBody(m *model, withHeader bool) ggui.Widget {
 func sessionCard(m *model) ggui.Widget {
 	more := ggui.State(false)
 	return ggui.Reactive(func() ggui.Widget {
-		s, ok := sessionIn(m.Sessions.Get(), m.layout.activeTab())
+		s, ok := sessionIn(m.sessions.list(), m.layout.activeTab())
 		if !ok {
 			return widget.Box(muted(widget.Text(T("No session selected.")).Size(12.5))).Pad(10, 12)
 		}
@@ -185,7 +124,7 @@ func sessionCard(m *model) ggui.Widget {
 			where = Tf("%s, from %s, of %s", w.GetBranch(), cmp.Or(w.GetBase(), "HEAD"), prettyPath(w.GetRepo()))
 		}
 		props := []ggui.Widget{
-			pair(prop(T("Agent"), sessionLabel(s)), prop(T("Node"), nodeName(m.Nodes.Get(), s.GetNodeId()))),
+			pair(prop(T("Agent"), sessionLabel(s)), prop(T("Node"), nodeName(m.sessions.nodes(), s.GetNodeId()))),
 			prop(pick(s.GetWorktree() != nil, T("Worktree"), T("Project")), where),
 		}
 		if open {
@@ -218,14 +157,14 @@ func projectAgentsBody(m *model, root fileRoot) ggui.Widget {
 func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.Widget {
 	filter := ggui.State("")
 	expanded := ggui.State(uint64(0))
-	data := ggui.Distinct(ggui.Map(m.ProjectAgents, func(v projectAgentsView) *protocol.ProjectAgents {
+	data := ggui.Distinct(ggui.Map(m.sessions.ProjectAgents, func(v projectAgentsView) *protocol.ProjectAgents {
 		if v.Root != root {
 			return nil
 		}
 		return v.Data
 	}), protocol.Same)
 	header := ggui.Reactive(func() ggui.Widget {
-		v := m.ProjectAgents.Get()
+		v := m.sessions.projectAgents()
 		meta := T("Loading agents…")
 		if !v.Updated.IsZero() {
 			meta = Tf("Updated %s", v.Updated.Local().Format("15:04:05"))
@@ -237,7 +176,7 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 		).Gap(7).Align(widget.AlignCenter)).Pad(4, 6, 4, 12)
 	})
 	status := ggui.Reactive(func() ggui.Widget {
-		v := m.ProjectAgents.Get()
+		v := m.sessions.projectAgents()
 		if v.Root != root || v.Err == "" {
 			return widget.Box()
 		}
@@ -246,7 +185,7 @@ func projectAgentsBodyWithHeader(m *model, root fileRoot, withHeader bool) ggui.
 	agents := ggui.Reactive(func() ggui.Widget {
 		snapshot := data.Get()
 		if snapshot == nil {
-			v := m.ProjectAgents.Get()
+			v := m.sessions.projectAgents()
 			if !v.Loaded && v.Err == "" {
 				return widget.Box(muted(widget.Text(T("Loading agents…")).Size(12))).Pad(12)
 			}
@@ -458,11 +397,7 @@ func projectAgentRow(m *model, a *protocol.ProjectAgent, depth int, selected str
 }
 
 func (m *model) openProjectAgent(s *protocol.SessionInfo) {
-	if _, ok := m.session(s.GetId()); !ok {
-		m.Sessions.Update(func(all []*protocol.SessionInfo) []*protocol.SessionInfo {
-			return append(append([]*protocol.SessionInfo(nil), all...), s)
-		})
-	}
+	m.sessions.appendIfMissing(s)
 	m.selectSession(s.GetId())
 }
 

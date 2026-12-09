@@ -147,7 +147,7 @@ const (
 // own to the right, as the user's turns go, and the rest to the left.
 func markedTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, marks []chatMark) ggui.Widget {
 	state := m.chatState(id)
-	sessions := ggui.Peek(m.Sessions)
+	sessions := m.sessions.peekList()
 	var host mdview.Host = mdview.Base{}
 	var promptHost pageHost
 	if m != nil && info != nil {

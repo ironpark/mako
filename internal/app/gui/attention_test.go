@@ -21,7 +21,7 @@ func TestStatusOutOfViewIsUnread(t *testing.T) {
 	at := time.Now()
 	shown := &protocol.SessionInfo{Id: "a", State: protocol.StateRunning, Status: protocol.AgentWorking, StatusAt: timestamppb.New(at)}
 	hidden := &protocol.SessionInfo{Id: "b", State: protocol.StateRunning, Status: protocol.AgentWorking, StatusAt: timestamppb.New(at)}
-	m.Sessions.Set([]*protocol.SessionInfo{shown, hidden})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{shown, hidden})
 	// show puts a tab in view without a daemon to attach it to.
 	show := func(id string) {
 		m.editLayout(func(root *layoutNode) int {
@@ -41,8 +41,8 @@ func TestStatusOutOfViewIsUnread(t *testing.T) {
 	hidden.Status, hidden.StatusAt = protocol.AgentDone, timestamppb.New(at.Add(time.Second))
 	next := []*protocol.SessionInfo{shown, hidden}
 	m.noteStatus(next)
-	m.Sessions.Set(next)
-	if u := ggui.Peek(m.Unread); u["a"] || !u["b"] {
+	m.sessions.Sessions.Set(next)
+	if u := ggui.Peek(m.sessions.Unread); u["a"] || !u["b"] {
 		t.Fatalf("unread %v", u)
 	}
 	if m.dotOf(hidden) != dotDone || m.dotOf(shown) != dotRest {
@@ -56,14 +56,14 @@ func TestStatusOutOfViewIsUnread(t *testing.T) {
 	// Looking at it clears the mark.
 	show("b")
 	m.seen()
-	if ggui.Peek(m.Unread)["b"] {
+	if ggui.Peek(m.sessions.Unread)["b"] {
 		t.Fatal("seen session still unread")
 	}
 	// A session gone takes its mark with it.
-	m.Unread.Set(map[string]bool{"gone": true})
+	m.sessions.Unread.Set(map[string]bool{"gone": true})
 	m.noteStatus(next)
-	if len(ggui.Peek(m.Unread)) != 0 {
-		t.Fatalf("unread %v", ggui.Peek(m.Unread))
+	if len(ggui.Peek(m.sessions.Unread)) != 0 {
+		t.Fatalf("unread %v", ggui.Peek(m.sessions.Unread))
 	}
 }
 
@@ -76,28 +76,28 @@ func TestNumberedAttentionIsTheDaemons(t *testing.T) {
 	m.Prefs.Update(func(p prefs) prefs { p.Notify = false; return p })
 	started := timestamppb.Now()
 	s := &protocol.SessionInfo{Id: "b", State: protocol.StateRunning, Status: protocol.AgentWorking, StartedAt: started, StateSeq: 1}
-	m.Sessions.Set([]*protocol.SessionInfo{s})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
 	// Done and at work again between two polls: the work is all the poll
 	// shows, and the turn done unread all the same.
 	next := proto.CloneOf(s)
 	next.StateSeq, next.AttentionSeq = 3, 2
 	m.noteStatus([]*protocol.SessionInfo{next})
-	m.Sessions.Set([]*protocol.SessionInfo{next})
-	if !ggui.Peek(m.Unread)["b"] {
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{next})
+	if !ggui.Peek(m.sessions.Unread)["b"] {
 		t.Fatal("a turn done between polls was missed")
 	}
 	// Seen in another window.
 	seen := proto.CloneOf(next)
 	seen.SeenSeq = 2
 	m.noteStatus([]*protocol.SessionInfo{seen})
-	m.Sessions.Set([]*protocol.SessionInfo{seen})
-	if ggui.Peek(m.Unread)["b"] {
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{seen})
+	if ggui.Peek(m.sessions.Unread)["b"] {
 		t.Fatal("seen elsewhere, still unread here")
 	}
 	// A window opened after sees what the daemon says is unread.
 	fresh := newModel(config.Default(), "")
 	fresh.noteStatus([]*protocol.SessionInfo{next})
-	if !ggui.Peek(fresh.Unread)["b"] {
+	if !ggui.Peek(fresh.sessions.Unread)["b"] {
 		t.Fatal("a new window lost what is unread")
 	}
 }
@@ -106,12 +106,12 @@ func TestCompletedSessionIgnoresOldTerminalProgress(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	s := &protocol.SessionInfo{Id: "s", State: protocol.StateRunning, Status: protocol.AgentDone, Busy: true}
-	m.Sessions.Set([]*protocol.SessionInfo{s})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
 	if m.dotOf(s) != dotRest {
 		t.Fatal("a completed session stayed active because of old terminal progress")
 	}
 	s.Status = protocol.AgentWorking
-	m.Unread.Set(map[string]bool{"s": true})
+	m.sessions.Unread.Set(map[string]bool{"s": true})
 	if m.dotOf(s) != dotWorking {
 		t.Fatal("an old completion mark hid the session's new work")
 	}
@@ -183,21 +183,21 @@ func TestAProgramsOwnNotificationIsUnread(t *testing.T) {
 	shell := &protocol.SessionInfo{Id: "sh", State: protocol.StateRunning}
 	agent := &protocol.SessionInfo{Id: "ag", State: protocol.StateRunning, Caps: protocol.CapHooks}
 	rang := &protocol.SessionInfo{Id: "bell", State: protocol.StateRunning}
-	m.Sessions.Set([]*protocol.SessionInfo{shell, agent, rang})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{shell, agent, rang})
 
 	notice := &protocol.Notice{Title: "Build", Body: "done", Seq: 1}
 	shell, agent, rang = proto.CloneOf(shell), proto.CloneOf(agent), proto.CloneOf(rang)
 	shell.Notice, agent.Notice, rang.Bells = notice, notice, 1
 	next := []*protocol.SessionInfo{shell, agent, rang}
 	m.noteStatus(next)
-	m.Sessions.Set(next)
-	if u := ggui.Peek(m.Unread); !u["sh"] || u["ag"] || u["bell"] {
+	m.sessions.Sessions.Set(next)
+	if u := ggui.Peek(m.sessions.Unread); !u["sh"] || u["ag"] || u["bell"] {
 		t.Fatalf("unread %v", u)
 	}
 	// The same notification polled again is not new.
-	m.Unread.Set(nil)
+	m.sessions.Unread.Set(nil)
 	m.noteStatus(next)
-	if u := ggui.Peek(m.Unread); len(u) != 0 {
+	if u := ggui.Peek(m.sessions.Unread); len(u) != 0 {
 		t.Fatalf("unread %v", u)
 	}
 }
@@ -248,11 +248,11 @@ func TestFreshWindowSurfacesBackgroundAutoFixNoticeInInboxAndToast(t *testing.T)
 		},
 	}
 	m.noteStatus([]*protocol.SessionInfo{s})
-	m.Sessions.Set([]*protocol.SessionInfo{s})
-	if !ggui.Peek(m.Unread)["bg-fix-1"] {
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
+	if !ggui.Peek(m.sessions.Unread)["bg-fix-1"] {
 		t.Fatal("background Auto-fix session was not marked unread on fresh window open")
 	}
-	items := collectInboxItems(ggui.Peek(m.Sessions), ggui.Peek(m.Unread))
+	items := collectInboxItems(ggui.Peek(m.sessions.Sessions), ggui.Peek(m.sessions.Unread))
 	if len(items) != 1 || items[0].Session.GetId() != "bg-fix-1" || items[0].Kind != inboxUnread {
 		t.Fatalf("Needs You items = %+v; want 1 unread item for bg-fix-1", items)
 	}
@@ -310,8 +310,8 @@ func TestAnnounceUsesNoticeOnAgentDoneAndToastedNoticesResetAndPrune(t *testing.
 		Notice:       &protocol.Notice{Title: "mako-git", Body: "first run", Seq: 1},
 	}
 	m.noteStatus([]*protocol.SessionInfo{run1})
-	m.Sessions.Set([]*protocol.SessionInfo{run1})
-	got, ok := m.toastedNotices["restart-me"]
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{run1})
+	got, ok := m.sessions.toastedNotices["restart-me"]
 	if !ok || !got.startedAt.Equal(t1) || got.seq != 1 {
 		t.Fatalf("toastedNotices after run1 = %+v (ok=%v)", got, ok)
 	}
@@ -325,8 +325,8 @@ func TestAnnounceUsesNoticeOnAgentDoneAndToastedNoticesResetAndPrune(t *testing.
 	run2.SeenSeq = 0
 	run2.Notice = &protocol.Notice{Title: "mako-git", Body: "second run", Seq: 1}
 	m.noteStatus([]*protocol.SessionInfo{run2})
-	m.Sessions.Set([]*protocol.SessionInfo{run2})
-	got, ok = m.toastedNotices["restart-me"]
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{run2})
+	got, ok = m.sessions.toastedNotices["restart-me"]
 	if !ok || !got.startedAt.Equal(t2) || got.seq != 1 {
 		t.Fatalf("toastedNotices did not update on StartedAt change: %+v (ok=%v)", got, ok)
 	}
@@ -335,7 +335,7 @@ func TestAnnounceUsesNoticeOnAgentDoneAndToastedNoticesResetAndPrune(t *testing.
 	exited := proto.CloneOf(run2)
 	exited.State = protocol.StateExited
 	m.noteStatus([]*protocol.SessionInfo{exited})
-	if _, ok := m.toastedNotices["restart-me"]; ok {
+	if _, ok := m.sessions.toastedNotices["restart-me"]; ok {
 		t.Fatal("exited session was not pruned from toastedNotices")
 	}
 }
@@ -356,13 +356,13 @@ func TestAttentionBadgeHookAndFallbackSafety(t *testing.T) {
 	p.Frame()
 
 	s := &protocol.SessionInfo{Id: "s-attn", State: protocol.StateRunning, Status: protocol.AgentError}
-	m.Sessions.Set([]*protocol.SessionInfo{s})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
 	p.Frame()
 	if len(got) == 0 || got[len(got)-1] != "1" {
 		t.Fatalf("badge hook = %v, want last \"1\"", got)
 	}
 
-	m.Sessions.Set(nil)
+	m.sessions.Sessions.Set(nil)
 	p.Frame()
 	if got[len(got)-1] != "" {
 		t.Fatalf("badge hook after clear = %v, want last \"\"", got)

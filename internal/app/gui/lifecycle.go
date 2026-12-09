@@ -1,7 +1,6 @@
 package gui
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"time"
@@ -122,14 +121,14 @@ func (m *model) killThen(id string, then func()) {
 	if !ok {
 		// A tab left over from a session that is gone has nothing to
 		// kill, but still has to leave.
-		delete(m.opened, id)
+		m.sessions.clearOpened(id)
 		m.closeTab(id)
 		if then != nil {
 			then()
 		}
 		return
 	}
-	delete(m.opened, id)
+	m.sessions.clearOpened(id)
 	m.closeTab(id)
 	ggui.Async(func() (struct{}, error) {
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -141,8 +140,7 @@ func (m *model) killThen(id string, then func()) {
 		return struct{}{}, c.Kill(ctx, &protocol.CloseSession{SessionId: id, NodeId: info.GetNodeId()})
 	}, func(_ struct{}, err error) {
 		if err == nil {
-			m.killed[id] = time.Now()
-			m.Sessions.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(m.Sessions)), func(s *protocol.SessionInfo) bool { return s.GetId() == id }))
+			m.sessions.markKilled(id, time.Now())
 		}
 		if then != nil {
 			then()
@@ -165,18 +163,14 @@ type openedSession struct {
 }
 
 // noteOpenedSession records a newly opened session so an in-flight stale poll
-// cannot temporarily drop it from m.Sessions (which would lose its project
-// group, icon, or context) before the next poll lists it. UI goroutine.
+// cannot temporarily drop it from m.sessions.Sessions (which would lose its
+// project group, icon, or context) before the next poll lists it. UI goroutine.
 func (m *model) noteOpenedSession(info *protocol.SessionInfo) {
 	if info == nil || info.GetId() == "" {
 		return
 	}
 	id := info.GetId()
-	if m.opened == nil {
-		m.opened = map[string]openedSession{}
-	}
-	m.opened[id] = openedSession{info: info, at: time.Now()}
-	delete(m.killed, id)
+	m.sessions.noteOpened(info, time.Now())
 	if nodeID := info.GetNodeId(); nodeID != "" {
 		m.layout.tabNodes[id] = nodeID
 	}
@@ -192,53 +186,9 @@ func (m *model) keepOpened(sessions []*protocol.SessionInfo, now time.Time) []*p
 }
 
 // keepOpenedAt preserves recently opened sessions against an older in-flight
-// poll. For sessions on the local daemon (selfID), a poll that started after
-// entry.at is authoritative and immediately drops missing entries so
-// fast-exiting local sessions are never resurrected for openedLinger. Remote
-// sessions (or polls with zero pollStart) keep the openedLinger grace window.
-// Extras are appended in deterministic (openedAt, id) order. UI goroutine.
+// poll. UI goroutine.
 func (m *model) keepOpenedAt(sessions []*protocol.SessionInfo, pollStart, now time.Time, selfID string) []*protocol.SessionInfo {
-	if len(m.opened) == 0 {
-		return sessions
-	}
-	listed := make(map[string]bool, len(sessions))
-	for _, s := range sessions {
-		listed[s.GetId()] = true
-	}
-	type openedExtra struct {
-		id    string
-		entry openedSession
-	}
-	var extras []openedExtra
-	for id, entry := range m.opened {
-		if listed[id] || now.Sub(entry.at) > openedLinger {
-			delete(m.opened, id)
-			continue
-		}
-		if _, killed := m.killed[id]; killed {
-			delete(m.opened, id)
-			continue
-		}
-		if !pollStart.IsZero() && selfID != "" && entry.info.GetNodeId() == selfID && !pollStart.Before(entry.at) {
-			delete(m.opened, id)
-			continue
-		}
-		extras = append(extras, openedExtra{id: id, entry: entry})
-	}
-	if len(extras) == 0 {
-		return sessions
-	}
-	slices.SortFunc(extras, func(a, b openedExtra) int {
-		if c := a.entry.at.Compare(b.entry.at); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.id, b.id)
-	})
-	out := slices.Grow(sessions, len(extras))
-	for _, e := range extras {
-		out = append(out, e.entry.info)
-	}
-	return out
+	return m.sessions.keepOpenedAt(sessions, pollStart, now, selfID)
 }
 
 // dropKilled leaves the sessions killed here out of sessions, a poll's,
@@ -246,19 +196,7 @@ func (m *model) keepOpenedAt(sessions []*protocol.SessionInfo, pollStart, now ti
 // passed: a poll that began before a kill went through would otherwise
 // bring the session back until the next, and the list blinks.
 func (m *model) dropKilled(sessions []*protocol.SessionInfo, now time.Time) []*protocol.SessionInfo {
-	if len(m.killed) == 0 {
-		return sessions
-	}
-	listed := make(map[string]bool, len(sessions))
-	for _, s := range sessions {
-		listed[s.GetId()] = true
-	}
-	for id, at := range m.killed {
-		if !listed[id] || now.Sub(at) > killedLinger {
-			delete(m.killed, id)
-		}
-	}
-	return slices.DeleteFunc(sessions, func(s *protocol.SessionInfo) bool { _, gone := m.killed[s.GetId()]; return gone })
+	return m.sessions.dropKilled(sessions, now)
 }
 
 // tidyable tells whether closing a tab loses nothing, as the sessions'
@@ -277,7 +215,7 @@ func tidyable(id string, sessions []*protocol.SessionInfo, docs map[string]docIn
 
 // anyTidyable tells whether any open tab is tidyable.
 func (m *model) anyTidyable() bool {
-	sessions, docs := ggui.Peek(m.Sessions), ggui.Peek(m.layout.Docs)
+	sessions, docs := m.sessions.peekList(), ggui.Peek(m.layout.Docs)
 	return slices.ContainsFunc(m.layout.peekTabs(), func(id string) bool { return tidyable(id, sessions, docs) })
 }
 

@@ -57,7 +57,7 @@ func agentUIPreview(m *model, p func() *ggui.Probe, sig string, do func(func()) 
 	}
 	return []previewStep{
 		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
-		waitFor("the daemon", func() bool { return ggui.Peek(m.Conn).OK }),
+		waitFor("the daemon", func() bool { return m.sessions.peekConn().OK }),
 		waitFor("the agent's form", shows("Which size should I order?")),
 		frames(30), shot("90-agent-form"),
 		click("Your name"), frames(3), do(func() { p().Text("Ada") }), frames(3),

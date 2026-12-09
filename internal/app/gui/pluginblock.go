@@ -431,7 +431,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 			scopedHere = curScope.Section != ""
 		}
 		docs, diffs := m.layout.Docs.Get(), m.layout.Diffs.Get()
-		sessions := m.Sessions.Get()
+		sessions := m.sessions.list()
 
 		if d, ok := docs[tabID]; ok && d.Root.Path != "" {
 			if pl := placeIn(p.Projects, d.Root.Node, d.Root.Path, "", ""); pl.At >= 0 {
@@ -477,7 +477,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 		if sw != nil {
 			tabID = m.spaceWindowActiveTab(sw)
 		}
-		sessions := m.Sessions.Get()
+		sessions := m.sessions.list()
 		if isSessionTab(tabID) {
 			if _, ok := sessionIn(sessions, tabID); ok {
 				return protocol.ScopeSession + ":" + tabID
@@ -507,7 +507,7 @@ func (m *model) resolveActiveScopeIn(sw *spaceWindowState, blockScope string) st
 					}
 				}
 			}
-			if cur, ok := sessionIn(m.Sessions.Get(), tabID); ok {
+			if cur, ok := sessionIn(m.sessions.list(), tabID); ok {
 				if dir := m.sessionRoot(cur); dir != "" {
 					return protocol.FolderScope(m.remoteID(cur.GetNodeId()), dir)
 				}
@@ -551,8 +551,8 @@ func (m *model) scopeOptions(kind string) []scopeOption {
 			}
 		}
 	case protocol.ScopeSession:
-		sessions := m.Sessions.Get()
-		titles := m.Titles.Get()
+		sessions := m.sessions.list()
+		titles := m.sessions.titles()
 		for _, s := range sessions {
 			if id := s.GetId(); id != "" {
 				out = append(out, scopeOption{
@@ -624,8 +624,8 @@ func (m *model) scopeLabel(scopeKey string) string {
 			return projectLabel(p.Projects, id)
 		}
 	case protocol.ScopeSession:
-		sessions := m.Sessions.Get()
-		titles := m.Titles.Get()
+		sessions := m.sessions.list()
+		titles := m.sessions.titles()
 		if s, ok := sessionIn(sessions, id); ok {
 			return sessionTitle(s, titles[id])
 		}
@@ -1028,7 +1028,7 @@ func (m *model) gitViewerSessionParams(sw *spaceWindowState, scopeKey string) st
 	if !isSessionTab(tabID) {
 		return ""
 	}
-	s, ok := sessionIn(m.Sessions.Get(), tabID)
+	s, ok := sessionIn(m.sessions.list(), tabID)
 	if !ok {
 		return ""
 	}

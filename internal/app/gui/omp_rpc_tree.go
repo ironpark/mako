@@ -172,9 +172,7 @@ func (m *model) ompTreePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 					m.noteRepoHooks(newInfo)
 					m.noteOpenedSession(newInfo)
 					newID := newInfo.GetId()
-					if _, exists := m.session(newID); !exists {
-						m.Sessions.Set(append(slices.Clone(ggui.Peek(m.Sessions)), newInfo))
-					}
+					m.sessions.appendIfMissing(newInfo)
 					open.Set(false)
 					m.setChatMode(newID, true)
 					m.selectSession(newID)

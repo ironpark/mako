@@ -70,7 +70,7 @@ func rewindModel(t *testing.T) (*model, *protocol.SessionInfo) {
 	t.Helper()
 	m := newModel(config.Default(), "")
 	info := &protocol.SessionInfo{Id: "s1", Agent: "claude", ConversationId: "c1", NodeId: "self", Project: "/repo", Branch: "main"}
-	m.Sessions.Set([]*protocol.SessionInfo{info})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{info})
 	m.chatState("s1").result.Set(chatResult{Chat: &protocol.Chat{Messages: userMsgs("one", "two")}, Loaded: true})
 	return m, info
 }
@@ -126,16 +126,16 @@ func TestRewindOfCodeNeedsMakodOverSSH(t *testing.T) {
 		t.Fatalf("local code rewind: %v %q", code, why)
 	}
 	ssh := &protocol.SessionInfo{Id: "s2", Agent: "opencode", NodeId: "ssh:box", Project: "/srv/repo", Branch: "main"}
-	m.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
 	code, why := m.codeRewind(ssh)
 	if code || why == "" {
 		t.Fatalf("direct SSH code rewind: %v %q", code, why)
 	}
 	msg := &protocol.ChatMessage{Role: "user", Text: "x"}
-	if canRewindTurnAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), ssh, msg, 0, true, code) {
+	if canRewindTurnAt(ggui.Peek(m.sessions.Conn), ggui.Peek(m.sessions.Nodes), ssh, msg, 0, true, code) {
 		t.Fatal("rewind offered with nothing to rewind")
 	}
-	m.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
 	if code, _ := m.codeRewind(ssh); !code {
 		t.Fatal("makod over SSH rewinds code")
 	}
@@ -165,11 +165,11 @@ func TestRewindPassesTheHistoryItKnows(t *testing.T) {
 func TestCodeRewindRequiresNewerPeerRevision(t *testing.T) {
 	m, _ := rewindModel(t)
 	remote := &protocol.SessionInfo{Id: "s2", Agent: "claude", NodeId: "peer-old", Project: "/srv/repo", Branch: "main"}
-	m.Nodes.Set([]*protocol.Node{{Id: "peer-old", Revision: protocol.RevisionCodeCheckpoints - 1}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "peer-old", Revision: protocol.RevisionCodeCheckpoints - 1}})
 	if code, why := m.codeRewind(remote); code || why == "" {
 		t.Fatalf("old peer codeRewind = %v, %q; want gated with upgrade note", code, why)
 	}
-	m.Nodes.Set([]*protocol.Node{{Id: "peer-old", Revision: protocol.RevisionCodeCheckpoints}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "peer-old", Revision: protocol.RevisionCodeCheckpoints}})
 	if code, why := m.codeRewind(remote); !code || why != "" {
 		t.Fatalf("updated peer codeRewind = %v, %q; want allowed", code, why)
 	}
@@ -319,8 +319,8 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 	}()
 
 	m, _ := rewindModel(t)
-	m.Conn.Set(connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
-	m.Nodes.Set([]*protocol.Node{{Id: "self", Revision: protocol.RevisionProviderParity}})
+	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "self", Revision: protocol.RevisionProviderParity}})
 	m.link = newDaemonLink(sock, "")
 	m.link.setLinked(true)
 	m.toaster = ui.NewToaster()
@@ -446,8 +446,8 @@ func TestPartialHistoryRewindTurnIndexGatedByParityRevision(t *testing.T) {
 	}()
 
 	m, _ := rewindModel(t)
-	m.Conn.Set(connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "self", Revision: protocol.RevisionProviderParity}})
+	m.sessions.Nodes.Set([]*protocol.Node{
 		{Id: "self", Revision: protocol.RevisionProviderParity},
 		{Id: "peer-old", Revision: protocol.RevisionProviderParity - 1},
 	})

@@ -46,7 +46,7 @@ func daemonApp(t *testing.T) (*model, *ggui.Probe) {
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
+	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
 	return m, p
 }
 
@@ -178,7 +178,7 @@ func TestThePickerChoosesAFolderOnTheNode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	self := ggui.Peek(m.Conn).Self.GetId()
+	self := ggui.Peek(m.sessions.Conn).Self.GetId()
 	m.Prefs.Update(func(pr prefs) prefs {
 		pr.Projects = append(pr.Projects, keptProject{Node: self, Path: dir})
 		return pr

@@ -112,9 +112,7 @@ func (m *model) startTeam(parent string, team agentTeam, task string) {
 			}
 			m.noteRepoHooks(info)
 			m.noteOpenedSession(info)
-			if _, known := m.session(info.GetId()); !known {
-				m.Sessions.Set(append(slices.Clone(ggui.Peek(m.Sessions)), info))
-			}
+			m.sessions.appendIfMissing(info)
 			m.noteSkippedHooks(info)
 		})
 	}
@@ -217,7 +215,7 @@ func teamShape(teams []agentTeam) []int {
 func teamSettings(m *model) ggui.Widget {
 	shape := ggui.Map(m.Prefs, func(p prefs) []int { return teamShape(p.Teams) }).WithEqual(slices.Equal)
 	targets := ggui.Derived(func() []string {
-		return nodeTargets(m.Nodes.Get(), m.Conn.Get().Self.GetId(), m.Agents.Get())
+		return nodeTargets(m.sessions.nodes(), m.sessions.conn().Self.GetId(), m.sessions.agents())
 	}).WithEqual(slices.Equal)
 	list := ggui.View(shape, func(shape []int) ggui.Widget {
 		sections := make([]ggui.Widget, 0, len(shape)+1)

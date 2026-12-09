@@ -127,11 +127,11 @@ func browserPlaces(b *browser) ggui.Widget {
 	kept := ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }).WithEqual(slices.Equal)
 	projects := ggui.Derived(func() []browserPlace {
 		l := m.Spaces.Get()
-		nodes := m.Nodes.Get()
-		groups := groupProjects(m.Sessions.Get(), nodes, kept.Get(), l.Projects, l.Names)
+		nodes := m.sessions.nodes()
+		groups := groupProjects(m.sessions.list(), nodes, kept.Get(), l.Projects, l.Names)
 		// The node is "" for the one the window talks through, as a
 		// request names it.
-		self := m.Conn.Get().Self.GetId()
+		self := m.sessions.conn().Self.GetId()
 		node := cmp.Or(b.node, self)
 		return projectPlaces(groups, nodes, l.Looks, func(n string) bool { return cmp.Or(n, self) == node })
 	}).WithEqual(slices.Equal)
@@ -143,7 +143,7 @@ func browserPlaces(b *browser) ggui.Widget {
 			places = append(places, browserPlace{Name: T("Home"), Path: home, Icon: "house"})
 		}
 		root := rootOf(cmp.Or(home, cur))
-		places = append(places, browserPlace{Name: cmp.Or(nodeName(m.Nodes.Get(), b.node), root), Path: root, Icon: "hard-drive"})
+		places = append(places, browserPlace{Name: cmp.Or(nodeName(m.sessions.nodes(), b.node), root), Path: root, Icon: "hard-drive"})
 		rows := []ggui.Widget{placesHeading(T("Places"))}
 		for _, p := range places {
 			rows = append(rows, placeRow(b, p, cur))

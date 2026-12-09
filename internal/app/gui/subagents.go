@@ -121,18 +121,4 @@ func agentLink(m *model, id string, a *protocol.SubAgent, w ggui.Widget) ggui.Wi
 
 // nodeHas reports whether the node session id runs on is of revision or
 // later: this window's own daemon, or a peer as it says.
-func (m *model) nodeHas(id string, revision int64) bool {
-	info, ok := m.session(id)
-	if !ok {
-		return false
-	}
-	if self := ggui.Peek(m.Conn).Self; self.GetId() == info.GetNodeId() {
-		return self.GetRevision() >= revision
-	}
-	for _, n := range ggui.Peek(m.Nodes) {
-		if n.GetId() == info.GetNodeId() {
-			return n.GetRevision() >= revision
-		}
-	}
-	return false
-}
+func (m *model) nodeHas(id string, revision int64) bool { return m.sessions.nodeHas(id, revision) }

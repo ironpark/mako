@@ -16,9 +16,9 @@ import (
 )
 
 func (m *model) ompRPCControls(id string) bool {
-	s, _ := sessionIn(m.Sessions.Get(), id)
+	s, _ := sessionIn(m.sessions.list(), id)
 	return isOMPRPCSession(s) && s.GetState() == protocol.StateRunning &&
-		nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), s.GetNodeId(), protocol.RevisionOMPRPCControls)
+		nodeSupportsRevision(m.sessions.conn(), m.sessions.nodes(), s.GetNodeId(), protocol.RevisionOMPRPCControls)
 }
 
 func callOMPAction[R any](ctx context.Context, c *client.Client, nodeID, id, command string, input any) (R, error) {

@@ -191,7 +191,7 @@ func newBrowser(m *model, node, path string) *browser {
 
 // title is the window's title at path: the folder, and the node.
 func (b *browser) title(path string) string {
-	return baseName(path) + " — " + nodeName(ggui.Peek(b.m.Nodes), b.node)
+	return baseName(path) + " — " + nodeName(b.m.sessions.peekNodes(), b.node)
 }
 
 func (b *browser) goHome() {
@@ -575,7 +575,7 @@ func browserToolbar(b *browser) ggui.Widget {
 	crumbs := ggui.View(b.Path, func(p string) ggui.Widget { return pathCrumbs(p, b.goTo) })
 	hidden := hiddenFilesToggle(m)
 	where := widget.Row(icon("hard-drive").Size(14).Color(skin.Muted),
-		muted(widget.Text(nodeName(ggui.Peek(m.Nodes), b.node)).Size(12.5).NoWrap())).Gap(6)
+		muted(widget.Text(nodeName(m.sessions.peekNodes(), b.node)).Size(12.5).NoWrap())).Gap(6)
 	return widget.Box(widget.Row(
 		nav,
 		iconButton("house", T("Home"), b.goHome),

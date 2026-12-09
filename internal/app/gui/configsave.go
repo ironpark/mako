@@ -399,7 +399,7 @@ func (m *model) saveHostMerged() {
 	m.meshEditsOverABreak = false
 	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
 	m.Host.Set(draftFrom(m.cfg))
-	m.Agents.Set(agentspec.Targets(m.cfg.Agents))
+	m.sessions.setAgents(agentspec.Targets(m.cfg.Agents))
 	m.AgentDraft.Set(draftAgents(m.cfg.Agents))
 	m.syncNonFormSignalsFromCfg(m.cfg)
 	if res.Changed && m.link != nil {
@@ -493,7 +493,7 @@ func (m *model) applyLoadedDocument(doc *config.Document) {
 	*m.cfg = *merged
 	m.formBase = newHostFormBase(merged, doc)
 	m.syncNonFormSignalsFromCfg(merged)
-	m.Agents.Set(agentspec.Targets(merged.Agents))
+	m.sessions.setAgents(agentspec.Targets(merged.Agents))
 }
 
 func copyReadableSections(dst *config.Config, doc *config.Document) {
@@ -641,7 +641,7 @@ func (m *model) rebaseFromDisk() {
 	m.Host.Set(rebasedHost)
 	m.AgentDraft.Set(rebasedAgents)
 	m.HostSaves.Set(ggui.Peek(m.HostSaves) + 1)
-	m.Agents.Set(agentspec.Targets(nextLive.Agents))
+	m.sessions.setAgents(agentspec.Targets(nextLive.Agents))
 	m.syncNonFormSignalsFromCfg(nextLive)
 	m.rebaseMCPTexts(nextLive.ContextServers)
 	if !rebaseRep.Empty() {

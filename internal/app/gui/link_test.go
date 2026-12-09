@@ -78,18 +78,18 @@ func TestAttachVisibleRedialsAFailedTerminal(t *testing.T) {
 		for !conn.Failed() {
 			time.Sleep(time.Millisecond)
 		}
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", State: state}})
-		m.dialing["s"] = true // showTab's own attach
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", State: state}})
+		m.sessions.dialing["s"] = true // showTab's own attach
 		m.showTab("s")
-		delete(m.dialing, "s")
-		m.conns["s"] = conn
+		delete(m.sessions.dialing, "s")
+		m.sessions.conns["s"] = conn
 		m.attachVisible()
-		if redialed := m.dialing["s"] && m.conns["s"] == nil; redialed != (state == protocol.StateRunning) {
+		if redialed := m.sessions.dialing["s"] && m.sessions.conns["s"] == nil; redialed != (state == protocol.StateRunning) {
 			t.Fatalf("%s: redialed=%v", state, redialed)
 		}
 		conn.Close()
-		delete(m.conns, "s")
-		delete(m.dialing, "s")
+		delete(m.sessions.conns, "s")
+		delete(m.sessions.dialing, "s")
 	}
 }
 
@@ -114,7 +114,7 @@ func TestAskAgainTellsAnswersFromFailures(t *testing.T) {
 // A terminal dialed of itself again and again waits longer each time, up
 // to redialMax, and starts over once one has held that long.
 func TestRedialsBackOff(t *testing.T) {
-	m := &model{redials: map[string]redial{}}
+	m := &model{sessions: &sessionViewState{redials: map[string]redial{}}}
 	if !m.redialDue("s") {
 		t.Fatal("a first dial waited")
 	}
@@ -123,20 +123,20 @@ func TestRedialsBackOff(t *testing.T) {
 	}
 	var waits []time.Duration
 	for range 8 {
-		r := m.redials["s"]
+		r := m.sessions.redials["s"]
 		r.next = time.Now().Add(-time.Millisecond)
-		m.redials["s"] = r
+		m.sessions.redials["s"] = r
 		m.redialDue("s")
-		waits = append(waits, m.redials["s"].delay)
+		waits = append(waits, m.sessions.redials["s"].delay)
 	}
 	if waits[0] != 2*redialMin || waits[len(waits)-1] != redialMax {
 		t.Fatalf("waits %v", waits)
 	}
-	r := m.redials["s"]
+	r := m.sessions.redials["s"]
 	r.next = time.Now().Add(-redialMax)
-	m.redials["s"] = r
+	m.sessions.redials["s"] = r
 	m.heldUp("s")
-	if _, ok := m.redials["s"]; ok {
+	if _, ok := m.sessions.redials["s"]; ok {
 		t.Fatal("a terminal that held kept its wait")
 	}
 }

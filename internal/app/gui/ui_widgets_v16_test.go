@@ -77,8 +77,8 @@ func TestUIWidgetsShrinkableWorkspaceHeaderAndPanelHead(t *testing.T) {
 		Project: "/Users/dev/org/very-long-repository-name-that-must-shrink-gracefully/subdir",
 		State:   protocol.StateRunning,
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{sess})
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "workstation.local"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{sess})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "workstation.local"}})
 	m.layout.Selected.Set("s-narrow")
 
 	// Narrow header: Session actions menu and Toggle details stay inside 360px bounds.
@@ -133,7 +133,7 @@ func TestUIWidgetsShrinkableWorkspaceHeaderAndPanelHead(t *testing.T) {
 			Id: id, Agent: "claude", Name: "Long Session Title " + id, State: protocol.StateRunning,
 		})
 	}
-	m.Sessions.Set(sessions)
+	m.sessions.Sessions.Set(sessions)
 	m.editLayout(func(r *layoutNode) int {
 		g := r.groups()[0]
 		g.Tabs = ids

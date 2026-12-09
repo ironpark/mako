@@ -151,7 +151,7 @@ func (m *model) commands() []command {
 	d, onDoc := docs[selected]
 	cmds := []command{
 		{ID: "New session…", Category: "Session", Keys: []string{"terminal", "agent"}, Shortcut: m.shortcutChord("new_session"), Run: func() { m.openNew("", "") }},
-		{ID: "Resume session", Category: "Session", Keys: []string{"restart", "recover", "exited"}, Disabled: !m.canResume(selected) || ggui.Peek(m.Resuming)[selected], Run: func() { m.resumeSession(selected) }},
+		{ID: "Resume session", Category: "Session", Keys: []string{"restart", "recover", "exited"}, Disabled: !m.canResume(selected) || m.sessions.peekResuming(selected), Run: func() { m.resumeSession(selected) }},
 		{ID: "Rename session…", Category: "Session", Keys: []string{"name", "title"}, Disabled: !isSessionTab(selected), Run: func() { m.askRename(selected) }},
 		{ID: "Fork conversation", Category: "Session", Keys: []string{"clone", "branch", "tip", "duplicate"}, Disabled: !m.canForkConversationTip(selected), Run: func() { m.forkConversationTip(selected) }},
 		{ID: "Move to worktree…", Category: "Session", Keys: []string{"worktree", "promote", "branch", "isolate"}, Disabled: func() bool { ok, _ := m.canPromoteToWorktree(selected); return !ok }(), Run: func() { m.askPromoteWorktree(selected) }},
@@ -233,9 +233,9 @@ func (m *model) commands() []command {
 // tabRows are the open tabs, then the sessions not in one, each with
 // where it is.
 func (m *model) tabRows() []pickRow {
-	titles := ggui.Peek(m.Titles)
+	titles := m.sessions.peekTitles()
 	docs := ggui.Peek(m.layout.Docs)
-	nodes := ggui.Peek(m.Nodes)
+	nodes := m.sessions.peekNodes()
 	open := map[string]bool{}
 	var rows []pickRow
 	for _, id := range m.layout.peekTabs() {
@@ -251,7 +251,7 @@ func (m *model) tabRows() []pickRow {
 		r.Run = func() { m.showTab(id) }
 		rows = append(rows, r)
 	}
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		if open[s.GetId()] {
 			continue
 		}

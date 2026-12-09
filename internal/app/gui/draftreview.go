@@ -206,8 +206,8 @@ func draftReviewBar(m *model, root fileRoot) ggui.Widget {
 		open := expanded.Get()
 		// The agents to send to come and go with the sessions, named by
 		// their titles.
-		m.Sessions.Get()
-		titles := m.Titles.Get()
+		m.sessions.list()
+		titles := m.sessions.titles()
 		agents := m.agentsFor(root)
 		sendBatch := func(sessionID string) func() {
 			return func() {

@@ -127,9 +127,9 @@ func TestComposerDaemonBackedMetaPromptsAndBadges(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { close(link.in); conn.Close() }()
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
 	state := m.chatState("s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
 	defer p.Close()
@@ -269,9 +269,9 @@ args:
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
-	m.Nodes.Set([]*protocol.Node{d.Self()})
-	m.Agents.Set([]string{"claude", "claude:reviewer", "codex"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	m.sessions.Nodes.Set([]*protocol.Node{d.Self()})
+	m.sessions.Agents.Set([]string{"claude", "claude:reviewer", "codex"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
 	state := m.chatState("s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
 	defer p.Close()
@@ -416,9 +416,9 @@ func TestUntrustedProjectMetaPromptTrustAndRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { close(link.in); conn.Close() }()
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Branch: "main"}})
 	state := m.chatState("s")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
@@ -480,9 +480,9 @@ func TestWorkflowModeClearsDraftAndToastsWithoutSendingChatTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { close(link.in); conn.Close() }()
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: t.TempDir()}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: t.TempDir()}})
 	state := m.chatState("s")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return widgetStack(composer(m, "s", state), toaster) }, ggui.Sz(700, 500))
@@ -584,9 +584,9 @@ func TestStreamingMetaPromptProgressAndEscapeCancel(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { close(link.in); conn.Close() }()
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
 	state := m.chatState("s")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(700, 480))
@@ -625,7 +625,7 @@ func TestStreamingMetaPromptProgressAndEscapeCancel(t *testing.T) {
 func TestMetaPromptHintRespectsAgentAndProfile(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-claude-rev", Agent: "claude", Profile: "reviewer", Project: "/tmp/p"},
 		{Id: "s-claude-writer", Agent: "claude", Profile: "writer", Project: "/tmp/p"},
 		{Id: "s-codex", Agent: "codex", Project: "/tmp/p"},
@@ -693,8 +693,8 @@ func TestMetaPromptHostDoesNotCloseSharedDaemonClient(t *testing.T) {
 		t.Fatalf("initial Nodes: %v", err)
 	}
 
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: home}})
-	m.Nodes.Set([]*protocol.Node{d.Self()})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: home}})
+	m.sessions.Nodes.Set([]*protocol.Node{d.Self()})
 
 	// Explicit sessionless meta prompt succeeds without closing the shared client.
 	res, err := shared.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
@@ -738,17 +738,17 @@ func TestPickMigrationAgentRespectsMigrateAgentsFilter(t *testing.T) {
 	cfg := config.Default()
 	cfg.NodeID = "local"
 	m := newModel(cfg, "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local"}})
 
 	// Only incompatible custom agent + shell -> must return "".
-	m.Agents.Set([]string{"shell", "custom-unsupported"})
+	m.sessions.Agents.Set([]string{"shell", "custom-unsupported"})
 	if got := m.pickMigrationAgent(); got != "" {
 		t.Fatalf("pickMigrationAgent() with only incompatible agent = %q, want empty", got)
 	}
 
 	// Incompatible default agent should be skipped in favor of a compatible one.
-	m.Agents.Set([]string{"custom-unsupported", "codex", "claude:reviewer"})
+	m.sessions.Agents.Set([]string{"custom-unsupported", "codex", "claude:reviewer"})
 	p := ggui.Peek(m.Prefs)
 	p.DefaultAgent = "custom-unsupported"
 	m.Prefs.Set(p)
@@ -766,7 +766,7 @@ func TestPickMigrationAgentRespectsMigrateAgentsFilter(t *testing.T) {
 	// startMigrationWithAgent surfaces an error toast when no compatible agent exists.
 	toaster := ui.NewToaster()
 	m.toaster = toaster
-	m.Agents.Set([]string{"custom-unsupported"})
+	m.sessions.Agents.Set([]string{"custom-unsupported"})
 	m.Page.Set("settings")
 	probe := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))
 	defer probe.Close()
@@ -855,9 +855,9 @@ func TestStartMigrationWithAgentUsesBuiltinSourceAndNeverFallsBackToLiteral(t *t
 	m := newModel(cfg, sock)
 	toaster := ui.NewToaster()
 	m.toaster = toaster
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local"}})
-	m.Agents.Set([]string{"claude"})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local"}})
+	m.sessions.Agents.Set([]string{"claude"})
 	prefs := ggui.Peek(m.Prefs)
 	prefs.DefaultProject = "/tmp/untrusted-repo"
 	m.Prefs.Set(prefs)
@@ -1082,8 +1082,8 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	m.link.setEmbedded(sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
 	state := m.chatState("s")
 
 	// Start run #1 (blocks on server).
@@ -1220,7 +1220,7 @@ func TestCompleteMetaPromptRunSilentWorkflowAndEmptyPrompt(t *testing.T) {
 	m := newModel(cfg, "")
 	toaster := ui.NewToaster()
 	m.toaster = toaster
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp/p"}})
 	state := m.chatState("s")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return toaster }, ggui.Sz(600, 300))

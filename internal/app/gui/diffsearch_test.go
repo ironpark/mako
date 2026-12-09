@@ -182,12 +182,12 @@ func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) 
 	if m.supportsDiffScopes("") {
 		t.Fatal("supportsDiffScopes should return false when Conn.Self is nil")
 	}
-	m.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes - 1}})
+	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes - 1}})
 	if m.supportsDiffScopes("") {
 		t.Fatal("supportsDiffScopes should return false when local daemon predates RevisionDiffScopes")
 	}
-	m.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes}})
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "local", Revision: protocol.RevisionDiffScopes}})
+	m.sessions.Nodes.Set([]*protocol.Node{
 		{Id: "peer-old", Revision: protocol.RevisionDiffScopes - 1},
 		{Id: "peer-new", Revision: protocol.RevisionDiffScopes},
 	})

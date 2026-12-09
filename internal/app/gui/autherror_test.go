@@ -30,7 +30,7 @@ func TestAuthErrorStatusAndAttention(t *testing.T) {
 		Status:    protocol.AgentIdle,
 		AuthError: ae,
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{s})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
 
 	if got := m.dotOf(s); got != dotError {
 		t.Fatalf("dotOf = %v, want dotError", got)
@@ -68,7 +68,7 @@ func TestAuthErrorCardAndBarRenderAndCopyCommand(t *testing.T) {
 		Guidance: "Run `claude auth login` on the host machine.",
 		Command:  "claude auth login",
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:        "s1",
 		Agent:     "claude",
 		State:     protocol.StateRunning,
@@ -98,7 +98,7 @@ func TestAuthErrorCardAndBarRenderAndCopyCommand(t *testing.T) {
 
 	// Clearing AuthError collapses the card cleanly.
 	p.Post(func() {
-		m.Sessions.Set([]*protocol.SessionInfo{{
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 			Id:     "s1",
 			Agent:  "claude",
 			State:  protocol.StateRunning,
@@ -111,7 +111,7 @@ func TestAuthErrorCardAndBarRenderAndCopyCommand(t *testing.T) {
 	}
 
 	// authErrorBar renders cleanly when active.
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:        "s1",
 		Agent:     "claude",
 		State:     protocol.StateRunning,

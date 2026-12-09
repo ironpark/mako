@@ -411,7 +411,7 @@ func TestScopedBlockEmptyPlaceholder(t *testing.T) {
 			{ID: "alpha", Name: "Alpha", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/src/alpha"}}}}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", Project: "/src/alpha", NodeId: "n1"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", Project: "/src/alpha", NodeId: "n1"}})
 
 	cases := []struct {
 		scope    string
@@ -480,7 +480,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	}
 
 	// Focus a session belonging to project Alpha -> Follow mode resolves to project:alpha.
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-alpha", Agent: "claude", NodeId: "n1", Project: "/src/alpha"},
 		{Id: "s-beta", Agent: "claude", NodeId: "n1", Project: "/src/beta"},
 	})
@@ -1395,7 +1395,7 @@ func TestPluginLocaleResolution(t *testing.T) {
 func TestPluginIntentsAndPermissions(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{Self: &protocol.Node{Id: "node-self"}})
+	m.sessions.Conn.Set(connState{Self: &protocol.Node{Id: "node-self"}})
 
 	clipProbe := ggui.ProbeBuilder(func() ggui.Widget { return widget.Text("") }, ggui.Sz(100, 100))
 	defer clipProbe.Close()
@@ -1488,7 +1488,7 @@ func TestMissingPluginBlockValidatesPrefixAndParts(t *testing.T) {
 	for _, name := range []string{"foo/bar", "agent:s1/b", "plugin:/b", "plugin:a/", "plugin:a"} {
 		m := newModel(config.Default(), "")
 		m.post = func(func()) {}
-		m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
+		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
 
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			return missingPluginBlock(m, name)
@@ -1507,7 +1507,7 @@ func TestMissingPluginBlockValidatesPrefixAndParts(t *testing.T) {
 
 	m := newModel(config.Default(), "")
 	m.post = func(func()) {}
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionPluginStore}})
 	m.store.Known.Set(map[string][]*protocol.PluginListing{
 		"ci-status": {{
 			Id:          "ci-status",

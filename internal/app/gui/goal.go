@@ -29,11 +29,11 @@ func sameGoalBannerState(a, b goalBannerState) bool {
 // goalBanner shows the running session's goal and the actions its provider supports.
 func goalBanner(m *model, id string) ggui.Widget {
 	banner := ggui.Derived(func() goalBannerState {
-		s, ok := sessionIn(m.Sessions.Get(), id)
+		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok || s.GetState() != protocol.StateRunning || !s.GetGoal().Active() {
 			return goalBannerState{}
 		}
-		conn, nodes := m.Conn.Get(), m.Nodes.Get()
+		conn, nodes := m.sessions.conn(), m.sessions.nodes()
 		nodeID := s.GetNodeId()
 		supportsParity := nodeSupportsRevision(conn, nodes, nodeID, protocol.RevisionProviderParity)
 		legacyOMP := !supportsParity && isOMPRPCSession(s) &&
@@ -183,7 +183,7 @@ func (m *model) submitGoal() {
 // clearGoal clears the active goal of session id.
 func (m *model) clearGoal(id string) {
 	rev := ""
-	if s, ok := m.session(id); ok && nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s.GetNodeId(), protocol.RevisionProviderParity) {
+	if s, ok := m.session(id); ok && nodeSupportsRevision(m.sessions.peekConn(), m.sessions.peekNodes(), s.GetNodeId(), protocol.RevisionProviderParity) {
 		rev = s.GetGoal().GetSourceRevision()
 	}
 	m.runGoalAction(id, protocol.GoalActionClear, rev)

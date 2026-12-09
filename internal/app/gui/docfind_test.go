@@ -331,8 +331,8 @@ func TestDocTabMenuFindOpensFindBarAndWorksWithLinkMenu(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	webDest := "https://example.com/guide"
 	mdPath := "/work/proj/README.md"

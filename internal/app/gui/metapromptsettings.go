@@ -1454,7 +1454,7 @@ func metaPromptAgents(m *model, agents ggui.Binding[string]) ggui.Widget {
 		})),
 		icon("chevron-down").Size(14).Color(skin.Muted),
 	).Gap(8).Align(widget.AlignCenter)
-	return ggui.View(m.Agents, func(targets []string) ggui.Widget {
+	return ggui.View(m.sessions.Agents, func(targets []string) ggui.Widget {
 		targets = slices.Clone(targets)
 		for _, a := range picked() {
 			if !slices.Contains(targets, a) {

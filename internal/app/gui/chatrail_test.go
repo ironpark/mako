@@ -48,7 +48,7 @@ func TestPlainPreviewTakesTheMarksOut(t *testing.T) {
 func TestTheRailFollowsTheReaderAndGoesToAPrompt(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.chatState("s")
 	var messages []*protocol.ChatMessage
 	for i := range 40 {

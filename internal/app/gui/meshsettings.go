@@ -49,7 +49,7 @@ func meshRouterSignal(m *model) *ggui.DerivedValue[string] {
 	return ggui.Derived(func() string {
 		// Minute too, so a record the daemon writes again while the page
 		// is open shows within a minute.
-		_, _, _ = m.Conn.Get(), m.HostSaves.Get(), m.Minute.Get()
+		_, _, _ = m.sessions.conn(), m.HostSaves.Get(), m.sessions.minute()
 		return meshRouterText(m.cfg.P2P)
 	})
 }

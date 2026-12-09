@@ -200,7 +200,7 @@ func TestSidebarShowsAProject(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.Spaces.Set(spaceList{Projects: []project{product()}})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "api00000", NodeId: "mac", Project: "/w/server", Repo: "/w/server", State: protocol.StateRunning},
 		{Id: "ui000000", NodeId: "mac", Project: "/w/web", State: protocol.StateRunning},
 		{Id: "else0000", NodeId: "mac", Project: "/w/else", State: protocol.StateRunning},

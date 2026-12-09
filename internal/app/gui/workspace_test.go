@@ -121,7 +121,7 @@ func TestTheWorkspaceLeavesOutDiffs(t *testing.T) {
 // session picked, or the project picked in the sidebar.
 func TestTabsKeptByProject(t *testing.T) {
 	m, p := workspaceModel(t)
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "a1", NodeId: "n", Project: "/w/a"},
 		{Id: "a2", NodeId: "n", Project: "/w/a/sub", Repo: "/w/a"},
 		{Id: "b1", NodeId: "n", Project: "/w/b"},
@@ -166,7 +166,7 @@ func TestOldLayoutsAreTheWholeSpaces(t *testing.T) {
 // and spaces the settings kept before are moved into the workspace.
 func TestContextsAndOldSpacesCarryOver(t *testing.T) {
 	m, p := workspaceModel(t)
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "b1", NodeId: "n", Project: "/w/b"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "b1", NodeId: "n", Project: "/w/b"}})
 	p.Frame()
 	m.selectSession("b1")
 	m.writeWorkspace()

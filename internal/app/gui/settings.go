@@ -120,7 +120,7 @@ func settingsSidebar(m *model) ggui.Widget {
 	// Plugins is listed while the daemon has one, or registries to
 	// install one from.
 	hasPlugins := ggui.Derived(func() bool {
-		return len(m.plugins.List.Get()) > 0 || m.Conn.Get().Self.GetRevision() >= protocol.RevisionPluginStore
+		return len(m.plugins.List.Get()) > 0 || m.sessions.conn().Self.GetRevision() >= protocol.RevisionPluginStore
 	})
 	nav := ggui.View(hasPlugins, func(plugins bool) ggui.Widget {
 		var main []settingsGroup
@@ -309,7 +309,7 @@ func generalSettings(m *model) ggui.Widget {
 		return d.PickFolder(platform.FileDialog{Title: T("Default working directory"), Directory: ggui.Peek(project)})
 	})
 	daemon := prefField(m, func(p *prefs) *string { return &p.Daemon })
-	status := ggui.View(m.Conn, func(c connState) ggui.Widget {
+	status := ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
 		if !c.OK {
 			msg := T("Not connected")
 			if c.Err != "" {
@@ -342,7 +342,7 @@ func generalSettings(m *model) ggui.Widget {
 		),
 	)
 	projectsSection := projectDirsSection(m)
-	defaultAgents := ggui.Map(m.Agents, sessionAgentTargets).WithEqual(slices.Equal)
+	defaultAgents := ggui.Map(m.sessions.Agents, sessionAgentTargets).WithEqual(slices.Equal)
 	sessionRows := []ggui.Widget{
 		row(T("Default agent"), T("Chosen first in the new-session dialog."),
 			widget.Box(ui.Select(agent).BindOptions(defaultAgents).Format(targetLabel).Name(T("Default agent"))).Width(200)),
@@ -499,7 +499,7 @@ func saveBar(m *model) ggui.Widget {
 	})
 	canRestart := ggui.Derived(func() bool {
 		s := m.DaemonState.Get()
-		return canControlExternal(s) && m.Conn.Get().OK
+		return canControlExternal(s) && m.sessions.conn().OK
 	})
 	return widget.Row(
 		widget.Expanded(note),
@@ -528,7 +528,7 @@ func daemonSettings(m *model) ggui.Widget {
 
 	status := ggui.Reactive(func() ggui.Widget {
 		s := m.DaemonState.Get()
-		conn := m.Conn.Get()
+		conn := m.sessions.conn()
 		localExt := canControlExternal(s)
 		var title, hint string
 		ok := true
@@ -620,7 +620,7 @@ func daemonSettings(m *model) ggui.Widget {
 			row(T("Relayed-only mode"), T("Always route overlay traffic through 1-hop IVNP tunnels and disable direct 0-hop paths and LAN roaming."),
 				ui.Switch(m.Host.Field(func(d *hostDraft) *bool { return &d.RelayedOnly }), "").Name(T("Relayed-only mode"))),
 			stackedRow(T("This node's addresses"), T("Share the .b32.i2p address or local host:port to add this node as a peer."),
-				ggui.View(m.Conn, func(c connState) ggui.Widget {
+				ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
 					if addrs := c.Self.DialAddrs(); len(addrs) > 0 {
 						return widget.Text(strings.Join(addrs, "\n")).Size(12).Color(skin.Muted).Selectable()
 					}
@@ -754,7 +754,7 @@ func keyedDaemonLog(src ggui.Readable[[]string]) ggui.Readable[[]daemonLogLine] 
 // Mesh ------------------------------------------------------------------------
 
 func nodeSettings(m *model) ggui.Widget {
-	nodes := ggui.View(m.Nodes, func(nodes []*protocol.Node) ggui.Widget {
+	nodes := ggui.View(m.sessions.Nodes, func(nodes []*protocol.Node) ggui.Widget {
 		mesh := make([]*protocol.Node, 0, len(nodes))
 		for _, n := range nodes {
 			if n.GetSource() != "ssh" {

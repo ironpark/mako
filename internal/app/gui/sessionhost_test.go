@@ -33,8 +33,8 @@ func newHostTest(t *testing.T) *hostTest {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	ht := &hostTest{t: t, m: newModel(config.Default(), ""), ui: make(chan func(), 64), seq: 100}
 	m := ht.m
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.Revision}})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n", Revision: protocol.Revision}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
 	m.post = func(fn func()) { ht.ui <- fn }
 	m.hostDial = func(context.Context) (hostActor, error) { return ht, nil }
 	ht.state = m.chatState("s")

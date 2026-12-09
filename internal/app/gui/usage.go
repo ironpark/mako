@@ -63,7 +63,7 @@ func usageDetail(u *protocol.Usage, now time.Time) string {
 // usageTip shows the usage's detail under the pointer over w, written as
 // it opens, so its waits are never stale.
 func usageTip(m *model, u *protocol.Usage, w ggui.Widget) ggui.Widget {
-	return ui.TooltipText(w, func() string { return usageDetail(u, ggui.Peek(m.Minute)) })
+	return ui.TooltipText(w, func() string { return usageDetail(u, m.sessions.peekMinute()) })
 }
 
 // usageCornerLabels are the corners the usage overlay can sit in, by value,
@@ -89,15 +89,7 @@ type usageState struct {
 	loading bool
 }
 
-func (m *model) usageState(id string) *usageState {
-	if state := m.usages[id]; state != nil {
-		return state
-	}
-	state := &usageState{usage: ggui.State(&protocol.Usage{}).WithEqual(protocol.Same)}
-	m.usages[id] = state
-	m.UsagesRev.Update(func(n int) int { return n + 1 })
-	return state
-}
+func (m *model) usageState(id string) *usageState { return m.sessions.ensureUsage(id) }
 
 // loadUsage asks for a session's usage alone, without its messages.
 func (m *model) loadUsage(id string, state *usageState) { m.loadUsageThen(id, state, nil) }
@@ -112,7 +104,7 @@ func (m *model) loadUsageThen(id string, state *usageState, done func()) {
 			done()
 		}
 	}
-	if state.loading || m.usages[id] != state || m.post == nil {
+	if state.loading || !m.sessions.isCurrentUsage(id, state) || m.post == nil {
 		finish()
 		return
 	}
@@ -127,7 +119,7 @@ func (m *model) loadUsageThen(id string, state *usageState, done func()) {
 		return readChat(ctx, c, req)
 	}, func(chat *protocol.Chat, err error) {
 		defer finish()
-		if m.usages[id] != state {
+		if !m.sessions.isCurrentUsage(id, state) {
 			return
 		}
 		state.loading = false
@@ -149,8 +141,8 @@ func usageOverlay(m *model, id string, src ggui.Readable[*protocol.Usage], topRi
 		if !m.Prefs.Get().UsageOverlay {
 			return false
 		}
-		s, ok := sessionIn(m.Sessions.Get(), id)
-		return ok && sessionChatCapable(m.Nodes.Get(), s)
+		s, ok := sessionIn(m.sessions.list(), id)
+		return ok && sessionChatCapable(m.sessions.nodes(), s)
 	})
 	chip := func() ggui.Widget {
 		return ggui.If(shown, func() ggui.Widget {
@@ -233,7 +225,7 @@ func usageCard(m *model, u *protocol.Usage) ggui.Widget {
 	}
 	// Only the limits age, as their resets come nearer.
 	display := ggui.Map(m.Prefs, func(p prefs) string { return p.UsageDisplay })
-	return ggui.View(m.Minute, func(now time.Time) ggui.Widget {
+	return ggui.View(m.sessions.Minute, func(now time.Time) ggui.Widget {
 		return ggui.View(display, func(mode string) ggui.Widget {
 			items := slices.Clone(head)
 			for _, l := range u.GetLimits() {

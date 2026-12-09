@@ -143,7 +143,7 @@ func (m *model) forward(node string, port int, done func(tunnelInfo)) {
 		done(tunnelInfo{node, port, open.local})
 		return
 	}
-	where := nodeName(ggui.Peek(m.Nodes), node)
+	where := nodeName(m.sessions.peekNodes(), node)
 	if err := m.canTransfer(node); err != nil {
 		m.toaster.Push(ui.Toast(Tf("Could not reach port %d on %s", port, where), nodeErr(err)).Destructive())
 		return
@@ -291,7 +291,7 @@ func tunnelsMenu(m *model) ggui.Widget {
 		if len(list) == 0 {
 			return widget.Box()
 		}
-		nodes := ggui.Peek(m.Nodes)
+		nodes := m.sessions.peekNodes()
 		var items []ggui.Widget
 		for i, t := range list {
 			if i > 0 {

@@ -352,7 +352,7 @@ func (m *model) askAddFolder(g sessionGroup) {
 	a.addSpaceID = ""
 	a.AddOwner.Set("")
 	a.AddStandalone.Set(false)
-	a.AddNode.Set(cmp.Or(g.NodeID, ggui.Peek(m.Conn).Self.GetId()))
+	a.AddNode.Set(cmp.Or(g.NodeID, m.sessions.selfID()))
 	a.AddPath.Set("")
 	a.AddErr.Set("")
 	a.AddOpen.Set(true)
@@ -369,9 +369,9 @@ func (m *model) openAddProjectFolder(spaceID string) {
 	a.addSpaceID = spaceID
 	a.AddOwner.Set(m.dialogOwnerForSpace(spaceID))
 	a.AddStandalone.Set(true)
-	node := ggui.Peek(m.Conn).Self.GetId()
+	node := m.sessions.selfID()
 	if filtered := ggui.Peek(m.Prefs).ProjectMachine; filtered != "" {
-		if n, ok := nodeIn(ggui.Peek(m.Nodes), filtered); ok && reachable(n) {
+		if n, ok := nodeIn(m.sessions.peekNodes(), filtered); ok && reachable(n) {
 			node = filtered
 		} else if _, ok := m.sshHostFor(filtered); ok {
 			node = filtered
@@ -404,8 +404,8 @@ func (m *model) submitAddFolder() {
 	}
 	a.AddErr.Set("")
 	node := ggui.Peek(a.AddNode)
-	if addFolderDeletedSSHNode(ggui.Peek(m.Nodes), ggui.Peek(m.SSHHosts), node) {
-		node = addFolderSelfNodeID(ggui.Peek(m.Conn), ggui.Peek(m.Nodes))
+	if addFolderDeletedSSHNode(m.sessions.peekNodes(), ggui.Peek(m.SSHHosts), node) {
+		node = addFolderSelfNodeID(m.sessions.peekConn(), m.sessions.peekNodes())
 		a.AddNode.Set(node)
 	}
 	standalone := ggui.Peek(a.AddStandalone)
@@ -478,7 +478,7 @@ func (m *model) submitAddFolder() {
 // sections are every project section there is, whatever space shows it.
 func (m *model) sections() []sessionGroup {
 	l := ggui.Peek(m.Spaces)
-	return groupProjects(ggui.Peek(m.Sessions), ggui.Peek(m.Nodes), ggui.Peek(m.Prefs).Projects, l.Projects, l.Names)
+	return groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), ggui.Peek(m.Prefs).Projects, l.Projects, l.Names)
 }
 
 // askMerge opens the picker of the section to merge section g into.
@@ -497,7 +497,7 @@ func (m *model) askMerge(g sessionGroup) {
 // one but itself, whatever space shows them, matching what is typed.
 func (m *model) mergeRows(q string) []pickRow {
 	from := m.Proj.section
-	nodes := ggui.Peek(m.Nodes)
+	nodes := m.sessions.peekNodes()
 	q = strings.ToLower(strings.TrimSpace(q))
 	var rows []pickRow
 	for _, g := range m.Proj.targets {
@@ -684,13 +684,13 @@ func addFolderDialogFor(m *model, owner string) ggui.Widget {
 func addFolderForm(m *model) ggui.Widget {
 	a := m.Proj
 	deletedCur := ggui.Derived(func() bool {
-		return addFolderDeletedSSHNode(m.Nodes.Get(), m.SSHHosts.Get(), a.AddNode.Get())
+		return addFolderDeletedSSHNode(m.sessions.nodes(), m.SSHHosts.Get(), a.AddNode.Get())
 	})
 	ggui.Watch(deletedCur, func(deleted bool) {
 		if !deleted {
 			return
 		}
-		self := addFolderSelfNodeID(ggui.Peek(m.Conn), ggui.Peek(m.Nodes))
+		self := addFolderSelfNodeID(m.sessions.peekConn(), m.sessions.peekNodes())
 		if ggui.Peek(a.AddNode) != self {
 			a.AddNode.Set(self)
 			a.AddPath.Set("")
@@ -699,8 +699,8 @@ func addFolderForm(m *model) ggui.Widget {
 	})
 	effectiveNode := ggui.Derived(func() string {
 		cur := a.AddNode.Get()
-		if addFolderDeletedSSHNode(m.Nodes.Get(), m.SSHHosts.Get(), cur) {
-			return addFolderSelfNodeID(m.Conn.Get(), m.Nodes.Get())
+		if addFolderDeletedSSHNode(m.sessions.nodes(), m.SSHHosts.Get(), cur) {
+			return addFolderSelfNodeID(m.sessions.conn(), m.sessions.nodes())
 		}
 		return cur
 	})
@@ -720,7 +720,7 @@ func addFolderForm(m *model) ggui.Widget {
 	// SSH host renames rebuild the popup items immediately, while plain
 	// selection changes leave the widget and its focus untouched.
 	nodeSelectSig := ggui.Derived(func() string {
-		ids, labels := addFolderNodeOptions(m.Nodes.Get(), m.SSHHosts.Get(), m.Conn.Get(), effectiveNode.Get())
+		ids, labels := addFolderNodeOptions(m.sessions.nodes(), m.SSHHosts.Get(), m.sessions.conn(), effectiveNode.Get())
 		var b strings.Builder
 		for i, id := range ids {
 			if i > 0 {
@@ -734,16 +734,16 @@ func addFolderForm(m *model) ggui.Widget {
 	})
 	nodeSelect := ggui.Keyed(nodeSelectSig, func(string) ggui.Widget {
 		ids, labels := addFolderNodeOptions(
-			ggui.Peek(m.Nodes),
+			m.sessions.peekNodes(),
 			ggui.Peek(m.SSHHosts),
-			ggui.Peek(m.Conn),
+			m.sessions.peekConn(),
 			ggui.Untrack(effectiveNode.Get),
 		)
 		return ui.Select(nodeBind).Options(ids).Format(func(id string) string {
 			if l, ok := labels[id]; ok {
 				return l
 			}
-			return addFolderNodeLabel(ggui.Peek(m.Nodes), ggui.Peek(m.SSHHosts), id)
+			return addFolderNodeLabel(m.sessions.peekNodes(), ggui.Peek(m.SSHHosts), id)
 		}).BindDisabled(a.AddBusy).Name(T("Node"))
 	})
 	browse := browseButton(a.AddPath, func(d platform.Dialogs) (string, error) {
@@ -754,7 +754,7 @@ func addFolderForm(m *model) ggui.Widget {
 			return true
 		}
 		node := effectiveNode.Get()
-		nodes := m.Nodes.Get()
+		nodes := m.sessions.nodes()
 		for _, h := range m.SSHHosts.Get() {
 			if h.NodeID() == node {
 				if h.Disabled {
@@ -856,7 +856,7 @@ func addFolderForm(m *model) ggui.Widget {
 		if !found {
 			return widget.Box()
 		}
-		live, hasLive := nodeIn(m.Nodes.Get(), node)
+		live, hasLive := nodeIn(m.sessions.nodes(), node)
 		if !host.Disabled && hasLive && reachable(live) {
 			return widget.Box()
 		}
@@ -881,7 +881,7 @@ func addFolderForm(m *model) ggui.Widget {
 		}
 		return widget.Row(parts...).Gap(8).Align(widget.AlignCenter)
 	})
-	local := ggui.Derived(func() bool { return effectiveNode.Get() == addFolderSelfNodeID(m.Conn.Get(), m.Nodes.Get()) })
+	local := ggui.Derived(func() bool { return effectiveNode.Get() == addFolderSelfNodeID(m.sessions.conn(), m.sessions.nodes()) })
 	hasErr := ggui.Map(a.AddErr, func(s string) bool { return s != "" })
 	intro := ggui.View(a.AddStandalone, func(standalone bool) ggui.Widget {
 		if standalone {
@@ -966,7 +966,7 @@ func projectSettingsDialog(m *model) ggui.Widget {
 	})
 	folders := ggui.View(shape, func(string) ggui.Widget {
 		p := ggui.Peek(a.Draft)
-		nodes := ggui.Peek(m.Nodes)
+		nodes := m.sessions.peekNodes()
 		var rows []ggui.Widget
 		for i, r := range p.Roots {
 			rows = append(rows, rootSettingsRow(a, i, r, len(p.Roots), nodes))
@@ -1093,7 +1093,7 @@ func projectDragged(m *model, head ggui.Widget, g sessionGroup) ggui.Widget {
 // reachableNodeIDs are the nodes a session can start on, or a folder be
 // picked on: those this one reaches.
 func reachableNodeIDs(m *model) ggui.Readable[[]string] {
-	return ggui.Map(m.Nodes, func(nodes []*protocol.Node) []string {
+	return ggui.Map(m.sessions.Nodes, func(nodes []*protocol.Node) []string {
 		var ids []string
 		for _, n := range nodes {
 			if reachable(n) {

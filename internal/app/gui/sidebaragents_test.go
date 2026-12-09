@@ -29,11 +29,11 @@ func listed(l agentList) [][]string {
 func TestAgentsListedByScopeStatusAndGroup(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Nodes.Set([]*protocol.Node{{Id: "here", Name: "studio", Source: "self"}, {Id: "box", Name: "box"}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "here", Name: "studio", Source: "self"}, {Id: "box", Name: "box"}})
 	run := func(id, node, dir, status string) *protocol.SessionInfo {
 		return &protocol.SessionInfo{Id: id, NodeId: node, Project: dir, Agent: "claude", State: protocol.StateRunning, Status: status}
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		run("a1", "box", "/w/a", protocol.AgentWorking),
 		run("a2", "here", "/w/a", protocol.AgentWaiting),
 		run("a3", "here", "/w/a", ""),

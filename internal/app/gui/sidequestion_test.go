@@ -48,9 +48,9 @@ func TestSideQuestionPreservesDraftAndHistory(t *testing.T) {
 	}
 	defer func() { close(link.in); conn.Close() }()
 
-	m.conns["s1"] = conn
-	m.Attached.Set([]string{"s1"})
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.conns["s1"] = conn
+	m.sessions.Attached.Set([]string{"s1"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:      "s1",
 		NodeId:  "n1",
 		Agent:   "claude",
@@ -187,7 +187,7 @@ func TestSideQuestionWorksInSpaceWindowAndHidesForUnsupported(t *testing.T) {
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{
 			Id: "s-oss", NodeId: "n1", Agent: "claude", Project: "/oss/mako", Owner: "github.com/oss",
 			State: protocol.StateRunning, Status: protocol.AgentWorking,
@@ -198,7 +198,7 @@ func TestSideQuestionWorksInSpaceWindowAndHidesForUnsupported(t *testing.T) {
 			State: protocol.StateRunning, Caps: 0,
 		},
 	})
-	m.Attached.Set([]string{"s-oss", "s-shell"})
+	m.sessions.Attached.Set([]string{"s-oss", "s-shell"})
 	m.setChatMode("s-oss", true)
 	m.chatState("s-oss").side.open.Set(true)
 	m.chatState("s-oss").side.question.Set("why is it slow?")
@@ -230,11 +230,11 @@ func TestSideQuestionGatingEscapeAndTabCloseCancel(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Nodes.Set([]*protocol.Node{
 		{Id: "n-old", Revision: protocol.RevisionSideQuestion - 1},
 		{Id: "n-new", Revision: protocol.RevisionSideQuestion},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-old", NodeId: "n-old", Agent: "claude", Project: "/work", State: protocol.StateRunning, Caps: protocol.CapChat | protocol.CapSideQuestion},
 		{Id: "s-new", NodeId: "n-new", Agent: "claude", Project: "/work", State: protocol.StateRunning, Caps: protocol.CapChat | protocol.CapSideQuestion},
 	})
@@ -300,7 +300,7 @@ func TestSideQuestionPanelClampsWidthInNarrowPane(t *testing.T) {
 	// verify the side chat panel clamps cleanly without overflowing or crushing
 	// the main chat pane.
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:      "s1",
 		NodeId:  "n1",
 		Agent:   "claude",
@@ -308,7 +308,7 @@ func TestSideQuestionPanelClampsWidthInNarrowPane(t *testing.T) {
 		State:   protocol.StateRunning,
 		Caps:    protocol.CapChat | protocol.CapSideQuestion,
 	}})
-	m.Attached.Set([]string{"s1"})
+	m.sessions.Attached.Set([]string{"s1"})
 	state := m.chatState("s1")
 	state.side.open.Set(true)
 	state.side.panelWidth.Set(420)

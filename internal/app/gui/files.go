@@ -136,12 +136,7 @@ func fetch[T any](m *model, timeout time.Duration, call func(context.Context, *c
 
 // remoteID is the node a request names: "" for the daemon the window talks
 // through, which serves its own node.
-func (m *model) remoteID(node string) string {
-	if node == ggui.Peek(m.Conn).Self.GetId() {
-		return ""
-	}
-	return node
-}
+func (m *model) remoteID(node string) string { return m.sessions.remoteID(node) }
 
 func sameRealOrClean(a, b string, local bool) bool {
 	if filepath.Clean(a) == filepath.Clean(b) {
@@ -227,7 +222,7 @@ func (m *model) filesRoot() fileRoot {
 	}
 	curScope := m.Scope.Get()
 	defs := m.Spaces.Get().Projects
-	if s, ok := sessionIn(m.Sessions.Get(), sel); ok {
+	if s, ok := sessionIn(m.sessions.list(), sel); ok {
 		if curScope.Section == "" || curScope.holds(sessionScope(defs, s)) {
 			return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 		}
@@ -235,7 +230,7 @@ func (m *model) filesRoot() fileRoot {
 	if node, dir, ok := m.scopeLocation(); ok && dir != "" {
 		return fileRoot{Node: node, Path: dir}
 	}
-	if s, ok := sessionIn(m.Sessions.Get(), sel); ok {
+	if s, ok := sessionIn(m.sessions.list(), sel); ok {
 		return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 	}
 	return fileRoot{}

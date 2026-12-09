@@ -37,10 +37,10 @@ func TestSessionAvatarStateMapping(t *testing.T) {
 func TestBotAvatarBlockAndSettingsRender(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "claude", Project: "/work/mako", State: protocol.StateRunning, Status: protocol.AgentWorking},
 	})
-	m.Titles.Set(map[string]string{"s1": "Build feature"})
+	m.sessions.Titles.Set(map[string]string{"s1": "Build feature"})
 	m.showTab("s1")
 
 	// Render the built-in mako.avatar block.

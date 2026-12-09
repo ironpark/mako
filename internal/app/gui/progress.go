@@ -62,7 +62,7 @@ func planStanding(steps []any) (done int, current string) {
 // has steps left; nothing once all are done, or the session has ended.
 func planProgress(m *model, id string, state *chatState) ggui.Widget {
 	steps := ggui.Derived(func() []any {
-		if s, ok := sessionIn(m.Sessions.Get(), id); !ok || s.GetState() != protocol.StateRunning {
+		if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
 			return nil
 		}
 		steps := planSteps(state.result.Get().Chat.GetMessages())

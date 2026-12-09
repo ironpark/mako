@@ -40,7 +40,7 @@ func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func
 	}
 	var id string
 	agent := func() bool {
-		for _, s := range ggui.Peek(m.Sessions) {
+		for _, s := range m.sessions.peekList() {
 			if s.GetAgent() != "" && !isShellTarget(s.GetAgent()) && s.GetState() == protocol.StateRunning {
 				id = s.GetId()
 				return true
@@ -59,10 +59,10 @@ func metaPromptPreview(m *model, p func() *ggui.Probe, sig, call string, do func
 	}
 	return []previewStep{
 		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
-		waitFor("the daemon", func() bool { return ggui.Peek(m.Conn).OK }),
+		waitFor("the daemon", func() bool { return m.sessions.peekConn().OK }),
 		waitFor("the agent's session", agent),
 		do(func() { m.selectSession(id); m.setChatMode(id, true) }),
-		waitFor("the session attached", func() bool { return m.conns[id] != nil }),
+		waitFor("the session attached", func() bool { return m.sessions.connOf(id) != nil }),
 		draft("//"), frames(30), shot("80-metaprompt-list"),
 		draft("//" + spec.MetaName + " " + call), frames(20), shot("81-metaprompt-call"),
 		do(func() { m.sendComposer(id) }),

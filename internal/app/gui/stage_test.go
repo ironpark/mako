@@ -15,7 +15,7 @@ import (
 func TestDroppedFilesReachTheSessionsNode(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
 	m, _, _, _ := docApp(t, "x")
-	self := ggui.Peek(m.Conn).Self.GetId()
+	self := ggui.Peek(m.sessions.Conn).Self.GetId()
 	if !m.onThisMachine(self) || m.onThisMachine("another-node") {
 		t.Fatal("which node is this machine is wrong")
 	}

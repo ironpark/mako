@@ -140,7 +140,7 @@ func TestShutdownStopsLocalDaemonAccordingToPrefs(t *testing.T) {
 				Addr:    addr,
 				Stopped: tc.alreadyStopped,
 			})
-			m.Conn.Set(connState{OK: !tc.alreadyStopped})
+			m.sessions.Conn.Set(connState{OK: !tc.alreadyStopped})
 			m.quitDaemon = tc.quitAction
 
 			m.shutdown()
@@ -185,7 +185,7 @@ func TestCloseToTrayNeverTriggersQuitDaemonPrompt(t *testing.T) {
 		return p
 	})
 	m.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
-	m.Conn.Set(connState{OK: true})
+	m.sessions.Conn.Set(connState{OK: true})
 
 	// Closing the window in tray mode hides it without prompting or quitting.
 	if m.handleCloseRequest() {
@@ -235,7 +235,7 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 
 	m := newModel(config.Default(), sock)
 	m.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node", Name: "local"}})
 
 	// With no active local sessions, quitAndStopDaemon proceeds directly with quitDaemonStopOnly.
 	m.quitAndStopDaemon()
@@ -250,7 +250,7 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 	m.quitting = false
 	m.quitAsked = false
 	m.quitDaemon = quitDaemonAuto
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "local-node", Agent: "claude", State: protocol.StateRunning},
 	})
 	m.quitAndStopDaemon()

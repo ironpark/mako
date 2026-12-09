@@ -23,7 +23,7 @@ func TestAdoptExternalSessionsLiveDiscoveryPreservesFocus(t *testing.T) {
 		State:     protocol.StateRunning,
 		StartedAt: timestamppb.New(time.Unix(1000, 0)),
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{s1})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s1})
 	key := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), s1)))
 	m.ws.layoutKey = key
 	m.showTab("s1")
@@ -40,7 +40,7 @@ func TestAdoptExternalSessionsLiveDiscoveryPreservesFocus(t *testing.T) {
 		State:     protocol.StateRunning,
 		StartedAt: timestamppb.New(time.Unix(2000, 0)),
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{s1, s2})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s1, s2})
 	m.adoptExternalSessions([]*protocol.SessionInfo{s1, s2}, live)
 
 	if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s1", "s2"}) {
@@ -70,7 +70,7 @@ func TestAdoptExternalSessionsActivatesEmptyPaneAndBackgroundProject(t *testing.
 
 	sA := &protocol.SessionInfo{Id: "sA", NodeId: "n1", Agent: "claude", Project: projA, State: protocol.StateRunning}
 	sB := &protocol.SessionInfo{Id: "sB", NodeId: "n1", Agent: "claude", Project: projB, State: protocol.StateStarting}
-	m.Sessions.Set([]*protocol.SessionInfo{sA, sB})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{sA, sB})
 	m.adoptExternalSessions([]*protocol.SessionInfo{sA, sB}, live)
 
 	// Current project pane was empty, so sA becomes active.
@@ -101,7 +101,7 @@ func TestAdoptExternalSessionsRespectsDetachSubagentsAndInactiveStates(t *testin
 	m := newModel(config.Default(), "")
 	proj := "/work/app"
 	s1 := &protocol.SessionInfo{Id: "s1", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateRunning}
-	m.Sessions.Set([]*protocol.SessionInfo{s1})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s1})
 	m.ws.layoutKey = layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), s1)))
 	m.showTab("s1")
 
@@ -119,7 +119,7 @@ func TestAdoptExternalSessionsRespectsDetachSubagentsAndInactiveStates(t *testin
 	stopped := &protocol.SessionInfo{Id: "stop1", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateStopped}
 	exited := &protocol.SessionInfo{Id: "exit1", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateExited}
 	all := []*protocol.SessionInfo{s1, sub, stopped, exited}
-	m.Sessions.Set(all)
+	m.sessions.Sessions.Set(all)
 	m.adoptExternalSessions(all, live)
 
 	if got := m.layout.peekTabs(); len(got) != 0 {
@@ -176,7 +176,7 @@ func TestAdoptExternalSessionsStartupUsesLayoutClock(t *testing.T) {
 		StartedAt: timestamppb.New(time.Unix(6000, 0)), // started after layout was edited
 	}
 
-	m.Sessions.Set([]*protocol.SessionInfo{kept, oldDetached, startedWhileClosed})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{kept, oldDetached, startedWhileClosed})
 	m.showTab("kept")
 
 	// First poll after GUI launch (sessionsPolled == false, wsAdopted == false).
@@ -229,7 +229,7 @@ func TestAdoptExternalSessionsReconnectOfflineNodeDoesNotReopenOldDetached(t *te
 		State:     protocol.StateRunning,
 		StartedAt: timestamppb.New(time.Unix(6000, 0)),
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{oldSess, newSess})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{oldSess, newSess})
 	m.adoptExternalSessions([]*protocol.SessionInfo{oldSess, newSess}, map[string]bool{"n1": true, "n2": true})
 
 	root := m.ws.layouts[key]
@@ -253,7 +253,7 @@ func TestAdoptExternalSessionsDoesNotDuplicateAcrossLayouts(t *testing.T) {
 
 	live := map[string]bool{"n1": true}
 	m.adoptExternalSessions(nil, live)
-	m.Sessions.Set([]*protocol.SessionInfo{s1})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s1})
 	m.adoptExternalSessions([]*protocol.SessionInfo{s1}, live)
 
 	allKey := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), s1)))
@@ -281,7 +281,7 @@ func TestAdoptExternalSessionsRoutesNamedSpacesAndResetsOnLeaveWorkspace(t *test
 	m.adoptExternalSessions(nil, live)
 
 	sHome := &protocol.SessionInfo{Id: "s-home", NodeId: "n1", Agent: "agy", Project: "/home/notes", State: protocol.StateRunning}
-	m.Sessions.Set([]*protocol.SessionInfo{sHome})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{sHome})
 	m.adoptExternalSessions([]*protocol.SessionInfo{sHome}, live)
 
 	homeKey := layoutKey("sp-home", projectContext(secHome))
@@ -412,7 +412,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		sNew := &protocol.SessionInfo{Id: "s-new", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateRunning}
 		key := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), s0)))
 		m.ws.layoutKey = key
-		m.Sessions.Set([]*protocol.SessionInfo{s0})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{s0})
 
 		launchTab := launchPrefix + "1"
 		m.launchOf(launchTab)
@@ -427,7 +427,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		m.adoptExternalSessions([]*protocol.SessionInfo{s0}, live)
 
 		// Race: Watch/poll adopts s-new before c.Open's showStarted callback runs.
-		m.Sessions.Set([]*protocol.SessionInfo{s0, sNew})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{s0, sNew})
 		m.adoptExternalSessions([]*protocol.SessionInfo{s0, sNew}, live)
 		if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s0", launchTab, "s-new"}) {
 			t.Fatalf("precondition Tabs = %v, want [s0 %s s-new]", got, launchTab)
@@ -441,7 +441,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		if got := m.layout.peekActiveTab(); got != "s-new" {
 			t.Fatalf("Selected = %q, want s-new", got)
 		}
-		if _, exists := m.launches[launchTab]; exists {
+		if _, exists := m.sessions.launches[launchTab]; exists {
 			t.Fatalf("launch state for %q was not cleaned up", launchTab)
 		}
 	})
@@ -454,7 +454,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		sNew := &protocol.SessionInfo{Id: "s-new", NodeId: "n1", Agent: "agy", Project: proj, State: protocol.StateRunning}
 		key := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), sNew)))
 		m.ws.layoutKey = key
-		m.Sessions.Set([]*protocol.SessionInfo{s0, sNew})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{s0, sNew})
 
 		launchTab := launchPrefix + "1"
 		m.launchOf(launchTab)
@@ -525,7 +525,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 				mainKey := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), sMain)))
 				otherKey := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), s0)))
 				m.ws.layoutKey = mainKey
-				m.Sessions.Set([]*protocol.SessionInfo{sMain, s0})
+				m.sessions.Sessions.Set([]*protocol.SessionInfo{sMain, s0})
 				m.showTab("s-main")
 
 				launchTab := launchPrefix + "1"
@@ -536,7 +536,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 				m.adoptExternalSessions([]*protocol.SessionInfo{sMain, s0}, live)
 
 				// Simulate adoption racing before showStarted when s-new is not yet in otherKey.
-				m.Sessions.Set([]*protocol.SessionInfo{sMain, s0, sNew})
+				m.sessions.Sessions.Set([]*protocol.SessionInfo{sMain, s0, sNew})
 				m.adoptExternalSessions([]*protocol.SessionInfo{sMain, s0, sNew}, live)
 
 				m.showStarted(launchTab, sNew)
@@ -557,7 +557,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 				if got := m.layout.peekTabs(); !slices.Equal(got, []string{"s-main"}) {
 					t.Fatalf("main Tabs changed unexpectedly: %v", got)
 				}
-				if _, exists := m.launches[launchTab]; exists {
+				if _, exists := m.sessions.launches[launchTab]; exists {
 					t.Fatalf("launch state for %q was not cleaned up", launchTab)
 				}
 			})
@@ -574,7 +574,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		keyA := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), sA)))
 		keyB := layoutKey(allSpaceID, projectContext(sectionID(m.projectsNow(), sB)))
 		m.ws.layoutKey = keyA
-		m.Sessions.Set([]*protocol.SessionInfo{sA})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{sA})
 
 		launchTab := launchPrefix + "1"
 		m.launchOf(launchTab)
@@ -589,7 +589,7 @@ func TestShowStartedDeduplicatesAfterAdoptExternal(t *testing.T) {
 		m.adoptExternalSessions([]*protocol.SessionInfo{sA}, live)
 
 		// Race: adoptExternalSessions places sB into background layout keyB before showStarted runs.
-		m.Sessions.Set([]*protocol.SessionInfo{sA, sB})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{sA, sB})
 		m.adoptExternalSessions([]*protocol.SessionInfo{sA, sB}, live)
 
 		m.showStarted(launchTab, sB)

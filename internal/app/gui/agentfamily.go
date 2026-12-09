@@ -256,13 +256,13 @@ const laneHeight = 36
 func agentLane(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		g := group.Get()
-		titles := m.Titles.Get()
+		titles := m.sessions.titles()
 		m.Prefs.Get() // the teams
 		if !isSessionTab(g.Active) {
 			return widget.Box()
 		}
-		x := indexSessions(m.Sessions.Get())
-		host := cmp.Or(x.hostInWithParents(g.Tabs, g.Active, m.subagentParents), g.Active)
+		x := indexSessions(m.sessions.list())
+		host := cmp.Or(m.sessions.hostIn(x, g.Tabs, g.Active), g.Active)
 		agents := x.family(host)
 		// Only a tab of agents spawned has the lane: a session alone is
 		// drawn as ever, whatever teams there are to add to it, which its

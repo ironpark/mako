@@ -186,8 +186,8 @@ func (m *model) watchOMPBTW(id string, state *chatState) {
 		connected    bool
 	}
 	from := ggui.Derived(func() source {
-		info, _ := sessionIn(m.Sessions.Get(), id)
-		self := m.Conn.Get()
+		info, _ := sessionIn(m.sessions.list(), id)
+		self := m.sessions.conn()
 		return source{
 			conversation: info.GetConversationId(),
 			running:      m.ompRPCControls(id),
@@ -346,7 +346,7 @@ func (m *model) cancelOMPBTW(id string, sq *sideQuestionState, p *ompBTWPanelSta
 }
 
 func (m *model) currentBTWSession(id string, sq *sideQuestionState, p *ompBTWPanelState) bool {
-	state := m.chats[id]
+	state := m.sessions.chatOf(id)
 	info, _ := m.session(id)
 	return sq.btw == p && state != nil && state.side == sq && info.GetConversationId() == p.session.ConversationID
 }

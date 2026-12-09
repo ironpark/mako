@@ -193,5 +193,5 @@ func (m *model) lookUpPlugin(id string) {
 
 // storeOpen says this window's daemon has registries to install from.
 func (m *model) storeOpen() bool {
-	return ggui.Peek(m.Conn).Self.GetRevision() >= protocol.RevisionPluginStore
+	return m.sessions.peekConn().Self.GetRevision() >= protocol.RevisionPluginStore
 }

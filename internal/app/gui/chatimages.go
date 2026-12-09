@@ -195,12 +195,7 @@ func newImageCache() *imageCache {
 // cachedImage is the image kept under key, or one read through read,
 // which hands done the image back on the window's goroutine.
 func (m *model) cachedImage(key string, read func(done func(decodedImage, error))) *ggui.StateValue[mdview.Image] {
-	if img, ok := m.chatImages.get(key); ok {
-		return img
-	}
-	img := m.chatImages.add(key)
-	read(func(d decodedImage, err error) { m.chatImages.set(key, img, asMDImage(d, err)) })
-	return img
+	return m.sessions.cachedImage(key, read)
 }
 
 // get is the image under key, kept again if it was let go of while

@@ -50,10 +50,10 @@ func pendingQuestionCall(messages []*protocol.ChatMessage) *protocol.ChatMessage
 // selection, free text and multi-question submission semantics.
 func chatInput(m *model, id string, state *chatState) ggui.Widget {
 	prompt := ggui.Derived(func() string {
-		if !slices.Contains(m.Attached.Get(), id) {
+		if !slices.Contains(m.sessions.attached(), id) {
 			return ""
 		}
-		s, _ := sessionIn(m.Sessions.Get(), id)
+		s, _ := sessionIn(m.sessions.list(), id)
 		messages := state.result.Get().Chat.GetMessages()
 		request := questionPrompt(s, messages)
 		// Questions its terminal's dialog takes typed answers to are
@@ -77,12 +77,12 @@ func chatInput(m *model, id string, state *chatState) ggui.Widget {
 		// A dialog its card answers needs no terminal opened under it.
 		dialog, _ := m.session(id)
 		open := ggui.State(request != "" && dialog.GetDialog() == nil)
-		disabled := ggui.Derived(func() bool { return !slices.Contains(m.Attached.Get(), id) })
+		disabled := ggui.Derived(func() bool { return !slices.Contains(m.sessions.attached(), id) })
 		// The composer's bar opens the terminal; the terminal's own heading
 		// goes back.
 		state.inTerminal = func() { open.Set(true) }
 		return ggui.View(open, func(show bool) ggui.Widget {
-			if !show || m.conns[id] == nil {
+			if !show || m.sessions.connOf(id) == nil {
 				return composer(m, id, state)
 			}
 			header := &lane{child: widget.Row(widget.Spacer(),
@@ -99,7 +99,7 @@ const keyedPrefix = "form:"
 // answerTerminal is session id's terminal in Chat, to answer the agent in,
 // under header.
 func answerTerminal(m *model, id string, header ggui.Widget) ggui.Widget {
-	term := newTerminalView(m.conns[id], func() prefs { return ggui.Peek(m.Prefs) }, false).
+	term := newTerminalView(m.sessions.connOf(id), func() prefs { return ggui.Peek(m.Prefs) }, false).
 		OnRiskyPaste(m.confirmPaste).
 		OnLink(func(target, cwd string) { m.followLink(id, target, cwd) })
 	// A second view of the session's terminal, smaller than its pane's:
@@ -122,7 +122,7 @@ func keyedQuestions(m *model, id string, questions []*protocol.Question) ggui.Wi
 		m.answerQuestion(id, questions, answers, func() { sent.Set(false) })
 	})
 	return ggui.View(inTerminal, func(terminal bool) ggui.Widget {
-		if terminal && m.conns[id] != nil {
+		if terminal && m.sessions.connOf(id) != nil {
 			return answerTerminal(m, id, &lane{child: widget.Row(widget.Spacer(),
 				ui.Button(T("Answer here"), func() { inTerminal.Set(false) }).Ghost(),
 			).Gap(8)})

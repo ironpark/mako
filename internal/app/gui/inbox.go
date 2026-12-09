@@ -152,12 +152,7 @@ func (m *model) toggleInbox() {
 
 // markSessionSeen clears the unread badge of session id without switching tabs.
 func (m *model) markSessionSeen(id string) {
-	unread := ggui.Peek(m.Unread)
-	if unread[id] {
-		next := maps.Clone(unread)
-		delete(next, id)
-		m.Unread.Set(next)
-	}
+	m.sessions.clearUnread(id)
 	if s, ok := m.session(id); ok && numbered(s) {
 		m.see(s)
 	}
@@ -165,8 +160,8 @@ func (m *model) markSessionSeen(id string) {
 
 // markAllUnreadSeen clears all unread-only items in the inbox.
 func (m *model) markAllUnreadSeen() {
-	items := collectInboxItems(ggui.Peek(m.Sessions), ggui.Peek(m.Unread))
-	unread := maps.Clone(ggui.Peek(m.Unread))
+	items := collectInboxItems(m.sessions.peekList(), m.sessions.peekUnread())
+	unread := maps.Clone(m.sessions.peekUnread())
 	changed := false
 	for _, it := range items {
 		if it.Kind != inboxUnread {
@@ -182,7 +177,7 @@ func (m *model) markAllUnreadSeen() {
 		}
 	}
 	if changed {
-		m.Unread.Set(unread)
+		m.sessions.setUnread(unread)
 	}
 }
 
@@ -282,7 +277,7 @@ func (m *model) sendInboxQuickReply(id, txt string) {
 	if !ok {
 		return
 	}
-	conn := m.conns[id]
+	conn := m.sessions.connOf(id)
 	var enter []byte
 	if conn != nil {
 		enter = conn.Enter()
@@ -370,7 +365,7 @@ func (m *model) openInboxSession(sw *spaceWindowState, id string, chat bool) {
 		if o := s.GetOwner(); o != "" {
 			owners = append(owners, o)
 		}
-		for _, other := range ggui.Peek(m.Sessions) {
+		for _, other := range m.sessions.peekList() {
 			if o := other.GetOwner(); o != "" && sectionID(set.Projects, other) == sec && !slices.Contains(owners, o) {
 				owners = append(owners, o)
 			}
@@ -420,7 +415,7 @@ func (m *model) askBatchApproveAll(items []inboxItem, sw *spaceWindowState) {
 		approvalID string
 	}
 	snapshots := make([]batchTarget, 0, len(targets))
-	titles := ggui.Peek(m.Titles)
+	titles := m.sessions.peekTitles()
 	var lines []string
 	for i, it := range targets {
 		a := it.Session.GetApproval()
@@ -477,7 +472,7 @@ func inboxSidebarRow(m *model, sw *spaceWindowState) ggui.Widget {
 		active = sw.sidebarPage
 	}
 	return ggui.Reactive(func() ggui.Widget {
-		items := collectInboxItems(m.Sessions.Get(), m.Unread.Get())
+		items := collectInboxItems(m.sessions.list(), m.sessions.unread())
 		urgent := 0
 		for _, it := range items {
 			if it.Kind != inboxUnread {
@@ -523,7 +518,7 @@ func inboxSidebarRow(m *model, sw *spaceWindowState) ggui.Widget {
 
 func inboxHeaderBar(m *model, onClose func()) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		items := collectInboxItems(m.Sessions.Get(), m.Unread.Get())
+		items := collectInboxItems(m.sessions.list(), m.sessions.unread())
 		urgent := 0
 		for _, it := range items {
 			if it.Kind != inboxUnread {
@@ -546,7 +541,7 @@ func inboxHeaderBar(m *model, onClose func()) ggui.Widget {
 func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 	filter := ggui.State(inboxFilterAll)
 	return ggui.Reactive(func() ggui.Widget {
-		allItems := collectInboxItems(m.Sessions.Get(), m.Unread.Get())
+		allItems := collectInboxItems(m.sessions.list(), m.sessions.unread())
 		curFilter := filter.Get()
 		shown := filterInboxItems(allItems, curFilter)
 		batchable := batchApprovableItems(allItems)
@@ -610,8 +605,8 @@ func inboxView(m *model, sw *spaceWindowState) ggui.Widget {
 				widget.Text(msg).Size(14).Weight(ggui.WeightMedium).Color(skin.Muted),
 			).Gap(10).Align(widget.AlignCenter))
 		} else {
-			nodes := m.Nodes.Get()
-			titles := m.Titles.Get()
+			nodes := m.sessions.nodes()
+			titles := m.sessions.titles()
 			cards := make([]ggui.Widget, 0, len(shown))
 			for _, it := range shown {
 				cards = append(cards, inboxCard(m, sw, it, nodes, titles))

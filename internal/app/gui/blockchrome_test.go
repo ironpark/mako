@@ -345,7 +345,7 @@ func TestLiftToolbarInSoloVsTabbedChromeAndWatchBlockStandalone(t *testing.T) {
 		{"id":"details","stack":["mako.git"],"size":400}]}}`
 	m, p := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
 		m.layout.Selected.Set("s1")
 		withLayout(t, soloLayout)(m)
 	})
@@ -395,7 +395,7 @@ func TestLiftToolbarInSoloVsTabbedChromeAndWatchBlockStandalone(t *testing.T) {
 		{"id":"details","stack":["mako.files","mako.git"],"active":1,"size":400}]}}`
 	m2, p2 := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
 		m.layout.Selected.Set("s1")
 		withLayout(t, tabbedLayout)(m)
 	})
@@ -429,8 +429,8 @@ func TestFolderScopeGUIResolutionOptionsAndLabels(t *testing.T) {
 	i18n.Set("en")
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node"}})
-	m.Nodes.Set([]*protocol.Node{{Id: "local-node", Name: "Mac", Source: "self"}, {Id: "peer-1", Name: "Linux", Trusted: true, TrustsUs: true}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local-node"}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local-node", Name: "Mac", Source: "self"}, {Id: "peer-1", Name: "Linux", Trusted: true, TrustsUs: true}})
 	m.Spaces.Set(spaceList{
 		Projects: []project{{
 			ID: "mono", Name: "Mono",
@@ -440,7 +440,7 @@ func TestFolderScopeGUIResolutionOptionsAndLabels(t *testing.T) {
 			},
 		}},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "local-node", Project: "/src/web"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "local-node", Project: "/src/web"}})
 
 	// No session selected -> empty active folder scope.
 	if got := m.resolveActiveScope(protocol.ScopeFolder); got != "" {
@@ -640,7 +640,7 @@ func TestTreeBlockViewPreservesFeedAndDraftAcrossSoloTabbedTransition(t *testing
 		{"id":"details","stack":["mako.git"],"size":400}]}}`
 	m, p := windowProbe(t, windowView, func(m *model) {
 		m.post = enqueuePost
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", NodeId: "n1", Project: "/repo/app"}})
 		m.layout.Selected.Set("s1")
 		withLayout(t, soloLayout)(m)
 	})

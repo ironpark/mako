@@ -109,7 +109,7 @@ func ownerMenu(m *model, o ownerSection, name string) []ggui.Widget {
 // as many as a dialog has room for.
 func sessionList(m *model, ids []string) string {
 	const most = 12
-	nodes, titles := ggui.Peek(m.Nodes), ggui.Peek(m.Titles)
+	nodes, titles := m.sessions.peekNodes(), m.sessions.peekTitles()
 	var lines []string
 	for _, id := range ids[:min(len(ids), most)] {
 		s, ok := m.session(id)

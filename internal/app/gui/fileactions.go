@@ -355,7 +355,7 @@ func (m *model) pathExternalMenuItems(node, path string, isDir bool, rootPath st
 		dir = path
 	}
 	return []ggui.Widget{
-		ui.MenuItem(Tf("Show in %s's files", nodeName(ggui.Peek(m.Nodes), node)), func() {
+		ui.MenuItem(Tf("Show in %s's files", nodeName(m.sessions.peekNodes(), node)), func() {
 			m.openBrowser(node, dir, sel)
 		}),
 	}

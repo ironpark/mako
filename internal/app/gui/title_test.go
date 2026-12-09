@@ -19,8 +19,8 @@ func TestTitlesUpdateWithoutPollingOrPainting(t *testing.T) {
 	defer conn.Close()
 	defer close(link.in)
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "shell", Title: "stale"}, {Id: "unattached", Title: "daemon title"}})
-	m.conns["s"] = conn
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "shell", Title: "stale"}, {Id: "unattached", Title: "daemon title"}})
+	m.sessions.conns["s"] = conn
 	update := func(want string) {
 		t.Helper()
 		select {
@@ -29,10 +29,10 @@ func TestTitlesUpdateWithoutPollingOrPainting(t *testing.T) {
 			t.Fatal("title notification missing")
 		}
 		m.syncTitles()
-		if got := ggui.Peek(m.Titles)["s"]; got != want {
+		if got := ggui.Peek(m.sessions.Titles)["s"]; got != want {
 			t.Fatalf("title=%q, want %q", got, want)
 		}
-		if got := ggui.Peek(m.Titles)["unattached"]; got != "daemon title" {
+		if got := ggui.Peek(m.sessions.Titles)["unattached"]; got != "daemon title" {
 			t.Fatalf("unattached title=%q", got)
 		}
 	}

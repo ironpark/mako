@@ -147,7 +147,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			if agentsOnly {
 				i18n.Set(i18n.Resolve(saved.Language))
 				m.DetailTab.Set(agentsTab)
-				m.ProjectAgents.Set(projectAgentsView{Root: agentsRoot, Data: projectAgentsPreviewData(agentsRoot), Loaded: true, Updated: time.Now()})
+				m.sessions.ProjectAgents.Set(projectAgentsView{Root: agentsRoot, Data: projectAgentsPreviewData(agentsRoot), Loaded: true, Updated: time.Now()})
 			}
 			window, session := filepath.Join(dir, "backdrop-window.png"), filepath.Join(dir, "backdrop-session.png")
 			// MAKO_PREVIEW_BROWSER names a folder of this machine, which a
@@ -203,23 +203,23 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			img = ggfx.NewImage(width, height)
 			steps = []previewStep{
 				do(setTheme("dark")),
-				until("the daemon", func() bool { return ggui.Peek(m.Conn).OK || ggui.Peek(m.Conn).Err != "" }),
+				until("the daemon", func() bool { return m.sessions.peekConn().OK || m.sessions.peekConn().Err != "" }),
 				frames(2),
 				shot("01-empty"),
 				do(func() {
-					if len(ggui.Peek(m.Sessions)) == 0 { // a fresh daemon, as the app's own is
+					if len(m.sessions.peekList()) == 0 { // a fresh daemon, as the app's own is
 						home, _ := os.UserHomeDir()
 						m.launch("shell", "", home)
 					}
 				}),
-				until("a session", func() bool { return len(ggui.Peek(m.Sessions)) > 0 }),
+				until("a session", func() bool { return len(m.sessions.peekList()) > 0 }),
 				do(func() {
-					sessions := ggui.Peek(m.Sessions)
+					sessions := m.sessions.peekList()
 					for _, session := range slices.Backward(sessions) {
 						m.selectSession(session.GetId())
 					}
 				}),
-				until("a terminal", func() bool { return slices.Contains(ggui.Peek(m.Attached), m.layout.peekActiveTab()) }),
+				until("a terminal", func() bool { return slices.Contains(m.sessions.peekAttached(), m.layout.peekActiveTab()) }),
 				frames(30), // the resize reaches the program and its redraw comes back
 				shot("02-session"),
 				// A fixed transcript makes chat layout review independent of
@@ -267,12 +267,12 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 					usage := m.usageState(id)
 					usage.loading = true
 					usage.usage.Set(v.Chat.GetUsage())
-					m.Sessions.Set(previewStatus(ggui.Peek(m.Sessions), id))
+					m.sessions.Sessions.Set(previewStatus(m.sessions.peekList(), id))
 					unread := map[string]bool{}
-					for _, s := range ggui.Peek(m.Sessions) {
+					for _, s := range m.sessions.peekList() {
 						unread[s.GetId()] = s.GetStatus() == protocol.AgentDone
 					}
-					m.Unread.Set(unread)
+					m.sessions.setUnread(unread)
 				}),
 				frames(5), shot("02-chat-approval"),
 				// An edit, as a diff, and a plan put to the user.
@@ -312,12 +312,12 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() {
 					id := m.layout.peekActiveTab()
 					m.setChatMode(id, false)
-					m.Sessions.Set(previewStatus(ggui.Peek(m.Sessions), id))
+					m.sessions.Sessions.Set(previewStatus(m.sessions.peekList(), id))
 				}),
 				frames(5), shot("02-terminal-approval"),
 				do(func() {
 					id := m.layout.peekActiveTab()
-					delete(m.chats, id)
+					m.sessions.deleteChat(id)
 				}),
 				// A second session, dragged to the right of the first.
 				do(func() {
@@ -326,7 +326,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				}),
 				until("a second tab", func() bool { return len(m.layout.peekTabs()) > 1 }),
 				do(func() { m.splitTab(m.layout.peekActiveTab(), m.layout.peekFocusGroup(), dropRight) }),
-				until("its terminal", func() bool { return slices.Contains(ggui.Peek(m.Attached), m.layout.peekActiveTab()) }),
+				until("its terminal", func() bool { return slices.Contains(m.sessions.peekAttached(), m.layout.peekActiveTab()) }),
 				frames(30), shot("03-split"),
 				// The pane in hand marked, as the settings may ask.
 				do(func() { m.Prefs.Update(func(p prefs) prefs { p.PaneGlow = true; return p }) }), frames(4), shot("03-split-outline"),
@@ -368,8 +368,8 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				do(func() { m.ext.Open.Set(false); m.setAgentView(func(p *prefs) { p.AgentGroup = agentGroupMachine }) }), frames(10), shot("03-sidebar-machine"),
 				do(func() { m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentCompact = agentGroupNone, true }) }), frames(4), shot("03-sidebar-compact"),
 				do(func() { m.setAgentView(func(p *prefs) { p.AgentGroup, p.AgentCompact = agentGroupFolder, false }) }), frames(2),
-				do(func() { m.togglePin(ggui.Peek(m.Sessions)[0].GetId()) }), frames(4), shot("03-sidebar-pinned"),
-				do(func() { m.togglePin(ggui.Peek(m.Sessions)[0].GetId()) }), frames(2),
+				do(func() { m.togglePin(m.sessions.peekList()[0].GetId()) }), frames(4), shot("03-sidebar-pinned"),
+				do(func() { m.togglePin(m.sessions.peekList()[0].GetId()) }), frames(2),
 				// The right pane's tab dragged over the bottom of the left
 				// pane, then let go where nothing takes it.
 				do(func() {
@@ -393,12 +393,12 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 				// another on the mesh may predate.
 				do(func() {
 					wd, _ := os.Getwd()
-					m.launch("shell", ggui.Peek(m.Conn).Self.GetId(), wd)
+					m.launch("shell", m.sessions.selfID(), wd)
 					m.DetailTab.Set(gitTab)
 				}),
 				until("its session", func() bool {
 					s, ok := m.session(m.layout.peekActiveTab())
-					return ok && s.GetNodeId() == ggui.Peek(m.Conn).Self.GetId()
+					return ok && s.GetNodeId() == m.sessions.selfID()
 				}),
 				until("the history", func() bool {
 					dag := findUiNodeSuffix(m.blockTreeFor(gitPluginBlock), "history-dag")
@@ -566,7 +566,7 @@ func Preview(cfg *config.Config, addr, dir string, width, height int) error {
 			if dir := os.Getenv("MAKO_PREVIEW_PICK"); dir != "" {
 				steps = []previewStep{
 					do(setTheme("dark")),
-					until("the daemon", func() bool { return ggui.Peek(m.Conn).OK }),
+					until("the daemon", func() bool { return m.sessions.peekConn().OK }),
 					do(func() { m.openNew("", dir) }), frames(20), shot("40-new-session"),
 					do(func() { m.pickFolder(m.launchShown()) }), until("the picker", func() bool { return ggui.Peek(m.Pick.On) }), frames(20), shot("41-pick-folder"),
 				}
@@ -664,7 +664,7 @@ func layoutPreview(m *model, shown bool, do func(func()) previewStep, frames fun
 	}
 	return []previewStep{
 		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
-		waitFor("the daemon", func() bool { return ggui.Peek(m.Conn).OK }),
+		waitFor("the daemon", func() bool { return m.sessions.peekConn().OK }),
 		frames(20), shot("70-layout-before"),
 		waitFor("a change to allow", phase(protocol.LayoutApprove)), frames(20), shot("71-layout-approve"),
 		waitFor("a change to keep", phase(protocol.LayoutKeep)), frames(20), shot("72-layout-keep"),
@@ -678,15 +678,15 @@ func layoutPreview(m *model, shown bool, do func(func()) previewStep, frames fun
 // block, which reads the forge as it pleases: each view is given time.
 func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()) previewStep, until func(string, func() bool) previewStep,
 	frames func(int) previewStep, shot func(string) previewStep) []previewStep {
-	root := func() fileRoot { return fileRoot{Node: ggui.Peek(m.Conn).Self.GetId(), Path: dir} }
+	root := func() fileRoot { return fileRoot{Node: m.sessions.selfID(), Path: dir} }
 	view := func(what, name string) []previewStep {
 		return []previewStep{do(func() { m.openSourceControl(root(), what) }), frames(240), shot(name)}
 	}
 	steps := []previewStep{
 		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
-		until("the daemon", func() bool { return ggui.Peek(m.Conn).OK || ggui.Peek(m.Conn).Err != "" }),
+		until("the daemon", func() bool { return m.sessions.peekConn().OK || m.sessions.peekConn().Err != "" }),
 		do(func() {
-			m.launch("shell", ggui.Peek(m.Conn).Self.GetId(), dir)
+			m.launch("shell", m.sessions.selfID(), dir)
 			// MAKO_PREVIEW_FORGE_WIDTH is how wide the tab's panel is.
 			width := 420.0
 			if w, err := strconv.ParseFloat(os.Getenv("MAKO_PREVIEW_FORGE_WIDTH"), 64); err == nil && w >= 280 && w <= 1200 {
@@ -701,7 +701,7 @@ func forgePreview(m *model, probe func() *ggui.Probe, dir string, do func(func()
 	// list separator, of a project the repository is one folder of.
 	if more := filepath.SplitList(os.Getenv("MAKO_PREVIEW_FORGE_FOLDERS")); len(more) > 0 {
 		steps = append(steps[:2:2], append([]previewStep{do(func() {
-			self := ggui.Peek(m.Conn).Self.GetId()
+			self := m.sessions.selfID()
 			p := project{ID: "preview-forge", Name: "forge"}
 			for _, d := range append([]string{dir}, more...) {
 				p.Roots = append(p.Roots, projectRoot{Locations: []fileRoot{{Node: self, Path: d}}})
@@ -760,9 +760,9 @@ func tabsPreview(m *model, p func() *ggui.Probe, dirs []string, do func(func()) 
 	frames func(int) previewStep, shot func(string) previewStep) []previewStep {
 	steps := []previewStep{
 		do(func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = "dark"; return p }) }),
-		until("the daemon", func() bool { return ggui.Peek(m.Conn).OK || ggui.Peek(m.Conn).Err != "" }),
+		until("the daemon", func() bool { return m.sessions.peekConn().OK || m.sessions.peekConn().Err != "" }),
 		do(func() {
-			self := ggui.Peek(m.Conn).Self.GetId()
+			self := m.sessions.selfID()
 			p := project{ID: "preview-merged", Name: "merged"}
 			for _, dir := range dirs {
 				p.Roots = append(p.Roots, projectRoot{Locations: []fileRoot{{Node: self, Path: dir}}})
@@ -772,7 +772,7 @@ func tabsPreview(m *model, p func() *ggui.Probe, dirs []string, do func(func()) 
 	}
 	launch := func(dir string, n int) []previewStep {
 		return []previewStep{
-			do(func() { m.launch("shell", ggui.Peek(m.Conn).Self.GetId(), dir) }),
+			do(func() { m.launch("shell", m.sessions.selfID(), dir) }),
 			until("its session", func() bool { return len(m.layout.peekTabs()) >= n }),
 			frames(10),
 		}
@@ -782,7 +782,7 @@ func tabsPreview(m *model, p func() *ggui.Probe, dirs []string, do func(func()) 
 	}
 	steps = append(steps, launch(dirs[0], len(dirs)+1)...)
 	file := func(dir, name string) fileItem {
-		self := ggui.Peek(m.Conn).Self.GetId()
+		self := m.sessions.selfID()
 		path := joinPath(dir, name)
 		return fileItem{Key: dirKey(self, path), Node: self, Path: path, Name: name}
 	}
@@ -939,7 +939,7 @@ func projectAgentsPreviewData(root fileRoot) *protocol.ProjectAgents {
 // railPreview is a long conversation's feed with its turn rail, for
 // MAKO_PREVIEW_RAIL.
 func railPreview(m *model) (ggui.Widget, *turnRail) {
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "preview", Agent: "claude", Project: "/workspace/mako"}})
 	state := m.chatState("preview")
 	var messages []*protocol.ChatMessage
 	for i := range 30 {
@@ -967,8 +967,8 @@ func sidebarPreview(m *model) {
 		{Id: "box", Name: "build-box", Os: "linux", Source: "mesh"},
 		{Id: "desk", Name: "desktop", Os: "windows", Source: "mesh"},
 	}
-	m.Nodes.Set(nodes)
-	m.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set(nodes)
+	m.sessions.setConnected(self)
 	root := func(name string) projectRoot {
 		return projectRoot{Remote: "github.com/xxgg/" + name, Owner: "github.com/xxgg", Locations: []fileRoot{{Node: "studio", Path: "/w/" + name}}}
 	}
@@ -1006,9 +1006,9 @@ func sidebarPreview(m *model) {
 		titles[r.id+"00000000"] = r.title
 		printed[r.id+"00000000"] = now.Add(-time.Duration(i*i*17) * time.Minute)
 	}
-	m.Sessions.Set(sessions)
-	m.Titles.Set(titles)
-	m.Printed.Set(printed)
+	m.sessions.Sessions.Set(sessions)
+	m.sessions.Titles.Set(titles)
+	m.sessions.Printed.Set(printed)
 	m.Spaces.Update(func(l spaceList) spaceList {
 		l.Pinned = []string{"9593a6cb00000000"}
 		l.PinnedProjects = []scopeKey{{Section: "xxgg", Root: "github.com/xxgg/ggui"}}

@@ -45,7 +45,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 		controls                                            *protocol.AgentControls
 		catalog                                             []*protocol.AgentModel
 	}
-	now := ggui.Distinct(ggui.Combine4(m.Sessions, usage, m.AgentCatalogs, m.Conn, func(sessions []*protocol.SessionInfo, u *protocol.Usage, catalogs map[string][]*protocol.AgentModel, conn connState) running {
+	now := ggui.Distinct(ggui.Combine4(m.sessions.Sessions, usage, m.AgentCatalogs, m.sessions.Conn, func(sessions []*protocol.SessionInfo, u *protocol.Usage, catalogs map[string][]*protocol.AgentModel, conn connState) running {
 		s, _ := sessionIn(sessions, id)
 		agentName := s.GetAgent()
 		fastMode := s.GetFastMode()
@@ -162,7 +162,7 @@ func composerBar(m *model, id string, state *chatState, input *widget.TextInputW
 	leftScroll := widget.Scroll(leftControls).Horizontal().Shrink().Bar(nil).FadeEdges(12)
 	// The agent at work on a turn, with nothing to send, can be stopped.
 	stoppable := ggui.Derived(func() bool {
-		s, ok := sessionIn(m.Sessions.Get(), id)
+		s, ok := sessionIn(m.sessions.list(), id)
 		return ok && s.GetStatus() == protocol.AgentWorking && !state.sendable()
 	})
 	button := ggui.View(stoppable, func(stop bool) ggui.Widget {
@@ -236,7 +236,7 @@ func (m *model) stopTurn(id string) {
 	}
 	known, _ := registry.Lookup(s.GetAgent())
 	keys := agent.Interrupt(known.Driver)
-	conn := m.conns[id]
+	conn := m.sessions.connOf(id)
 	if !ok || !m.link.isLinked() {
 		if conn != nil {
 			conn.Send(keys)
@@ -642,7 +642,7 @@ func (m *model) configureAgent(id string, req *protocol.ConfigureAgent) {
 			})
 			if sessionScopedControls(updated) &&
 				(req.GetModel() != "" || req.GetEffort() != "" || req.GetMode() != "") {
-				if state := m.chats[id]; state != nil {
+				if state := m.sessions.chatOf(id); state != nil {
 					state.reread = state.loading
 					m.loadChat(id, state)
 				}

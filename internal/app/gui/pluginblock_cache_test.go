@@ -75,7 +75,7 @@ func TestPluginBlockScopeSwitchKeepsEachScopesForm(t *testing.T) {
 			{ID: "beta", Name: "Beta", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/src/beta"}}}}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-alpha", Agent: "claude", NodeId: "n1", Project: "/src/alpha"},
 		{Id: "s-beta", Agent: "claude", NodeId: "n1", Project: "/src/beta"},
 	})

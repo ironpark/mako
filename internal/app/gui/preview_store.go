@@ -55,7 +55,7 @@ func storePreview(m *model, id string, semantics func() string, sig string, do f
 	}
 	return []previewStep{
 		do(theme("dark")),
-		waitFor("the daemon", func() bool { return ggui.Peek(m.Conn).OK && m.storeOpen() }),
+		waitFor("the daemon", func() bool { return m.sessions.peekConn().OK && m.storeOpen() }),
 		waitFor("the offer to install", func() bool { return len(ggui.Peek(m.store.Known)[id]) > 0 }),
 		frames(30), shot("89-store-missing-offer"),
 		settings, waitFor("the listing", listed), frames(30), shot("90-store"),

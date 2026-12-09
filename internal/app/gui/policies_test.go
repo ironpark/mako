@@ -64,7 +64,7 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 	if _, ok := p.Semantics().Find(ggui.RoleText, T("Connect to this node's daemon to manage its policies.")); !ok {
 		t.Fatalf("the page does not wait for the daemon:\n%s", p.Semantics().String())
 	}
-	m.Conn.Set(connState{OK: true, Self: d.Self()})
+	m.sessions.Conn.Set(connState{OK: true, Self: d.Self()})
 	probeUntil(t, p, "the daemon's policies", func() bool { return ggui.Peek(m.policies.Info) != nil })
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, "claude · Bash ls -la"); !ok {
@@ -115,7 +115,7 @@ func TestPolicySettingsGoThroughTheDaemon(t *testing.T) {
 
 	// Told it talks to another node, the page drops this one's rules, and
 	// asks no daemon but that node's for them.
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "elsewhere", Revision: protocol.Revision}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "elsewhere", Revision: protocol.Revision}})
 	p.Frame()
 	if ggui.Peek(m.policies.Info) != nil {
 		t.Fatal("another node's page shows this one's rules")

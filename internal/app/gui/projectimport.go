@@ -121,9 +121,9 @@ func (m *model) openImportProjectsIn(spaceID string) {
 	imp := m.Proj.Import
 	imp.stopScan()
 	imp.targetSpace = spaceID
-	node := ggui.Peek(m.Conn).Self.GetId()
+	node := m.sessions.selfID()
 	if filtered := ggui.Peek(m.Prefs).ProjectMachine; filtered != "" {
-		if n, ok := nodeIn(ggui.Peek(m.Nodes), filtered); ok && reachable(n) {
+		if n, ok := nodeIn(m.sessions.peekNodes(), filtered); ok && reachable(n) {
 			node = filtered
 		}
 	}
@@ -242,7 +242,7 @@ func (m *model) markExistingRepos(node string, repos []discoveredRepo) []discove
 			}
 		}
 	}
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		if s.GetNodeId() == node {
 			existing[projectOf(s)] = true
 		}
@@ -298,8 +298,8 @@ type importPlanContext struct {
 
 func (m *model) newImportPlanContext(beforePrefs []keptProject, targetSpaceID string) importPlanContext {
 	set := m.spacesNow()
-	sessions := ggui.Peek(m.Sessions)
-	nodes := ggui.Peek(m.Nodes)
+	sessions := m.sessions.peekList()
+	nodes := m.sessions.peekNodes()
 
 	targetIdx := set.Space
 	if targetSpaceID != "" {
@@ -851,7 +851,7 @@ func importProjectsDialog(m *model) ggui.Widget {
 func importProjectsForm(m *model) ggui.Widget {
 	imp := m.Proj.Import
 	nodeIDs := reachableNodeIDs(m)
-	local := ggui.Derived(func() bool { return imp.Node.Get() == m.Conn.Get().Self.GetId() })
+	local := ggui.Derived(func() bool { return imp.Node.Get() == m.sessions.conn().Self.GetId() })
 	multiNode := ggui.Map(nodeIDs, func(ids []string) bool { return len(ids) > 1 })
 
 	nodeBind := ggui.Bind(imp.Node.Get, func(id string) {
@@ -1075,7 +1075,7 @@ func importProjectsForm(m *model) ggui.Widget {
 		muted(widget.Text(T("Scan a folder for git repositories and add them to the sidebar. Existing repositories are skipped.")).Size(12)),
 		ggui.If(multiNode, func() ggui.Widget {
 			return ui.Field(T("Node"), ui.Select(nodeBind).BindOptions(nodeIDs).Format(func(id string) string {
-				return nodeName(ggui.Peek(m.Nodes), id)
+				return nodeName(m.sessions.peekNodes(), id)
 			}).Name(T("Node")))
 		}),
 		ui.Field(T("Folder"), widget.Column(folderRow, quickPicks).Gap(6).Stretch()),

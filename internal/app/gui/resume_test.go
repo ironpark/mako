@@ -38,8 +38,8 @@ func TestShouldDropConnOnTransition(t *testing.T) {
 func TestExitedCardAndBarRenderAndRespectRevision(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:             "s1",
 		NodeId:         "n1",
 		Agent:          "agy",
@@ -69,7 +69,7 @@ func TestExitedCardAndBarRenderAndRespectRevision(t *testing.T) {
 
 	// Without a conversation ID, the button offers Restart session.
 	p.Post(func() {
-		m.Sessions.Set([]*protocol.SessionInfo{{
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 			Id:     "s1",
 			NodeId: "n1",
 			Agent:  "shell",
@@ -83,7 +83,7 @@ func TestExitedCardAndBarRenderAndRespectRevision(t *testing.T) {
 
 	// An older daemon hides the Resume button while still showing the exited note.
 	p.Post(func() {
-		m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession - 1}})
+		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession - 1}})
 	})
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleButton, T("Restart session")); ok {
@@ -92,8 +92,8 @@ func TestExitedCardAndBarRenderAndRespectRevision(t *testing.T) {
 
 	// Returning to StateRunning collapses the card cleanly.
 	p.Post(func() {
-		m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
-		m.Sessions.Set([]*protocol.SessionInfo{{
+		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 			Id:     "s1",
 			NodeId: "n1",
 			Agent:  "agy",
@@ -123,24 +123,24 @@ func TestApplyResumedSessionDropsExitedConnAndRedials(t *testing.T) {
 	}
 	defer conn.Close()
 
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", State: protocol.StateExited}})
-	m.dialing["s1"] = true
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", State: protocol.StateExited}})
+	m.sessions.dialing["s1"] = true
 	m.showTab("s1")
-	delete(m.dialing, "s1")
-	m.conns["s1"] = conn
-	m.Attached.Set([]string{"s1"})
-	m.redials["s1"] = redial{next: time.Now().Add(time.Minute), delay: time.Minute}
+	delete(m.sessions.dialing, "s1")
+	m.sessions.conns["s1"] = conn
+	m.sessions.Attached.Set([]string{"s1"})
+	m.sessions.redials["s1"] = redial{next: time.Now().Add(time.Minute), delay: time.Minute}
 
 	m.applyResumedSession(&protocol.SessionInfo{Id: "s1", State: protocol.StateRunning})
 
-	if m.conns["s1"] != nil {
+	if m.sessions.conns["s1"] != nil {
 		t.Fatal("stale exited terminal connection was not dropped")
 	}
-	if !m.dialing["s1"] {
+	if !m.sessions.dialing["s1"] {
 		t.Fatal("resumed visible tab did not start re-attaching immediately")
 	}
-	if _, hasBackoff := m.redials["s1"]; hasBackoff && m.redials["s1"].delay >= time.Minute {
-		t.Fatalf("old redial backoff was not cleared: %+v", m.redials["s1"])
+	if _, hasBackoff := m.sessions.redials["s1"]; hasBackoff && m.sessions.redials["s1"].delay >= time.Minute {
+		t.Fatalf("old redial backoff was not cleared: %+v", m.sessions.redials["s1"])
 	}
 	if s, ok := m.session("s1"); !ok || s.GetState() != protocol.StateRunning {
 		t.Fatalf("session state = %+v, want running", s)
@@ -215,13 +215,13 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:     "s-remote",
 		NodeId: "peer",
 		Agent:  "agy",
 		State:  protocol.StateExited,
 	}})
-	m.Nodes.Set([]*protocol.Node{{Id: "peer", Revision: rev}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "peer", Revision: rev}})
 	m.layout.Selected.Set("s-remote")
 
 	findResumeCmd := func() command {
@@ -235,7 +235,7 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 	}
 
 	// Local daemon too old to forward ResumeSession even though remote peer supports it.
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: rev - 1}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: rev - 1}})
 	if m.canResume("s-remote") {
 		t.Fatal("canResume = true when local daemon revision < RevisionResumeSession")
 	}
@@ -244,7 +244,7 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 	}
 
 	// Both local daemon and remote peer support ResumeSession.
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: rev}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: rev}})
 	if !m.canResume("s-remote") {
 		t.Fatal("canResume = false when both local and peer support RevisionResumeSession")
 	}
@@ -262,8 +262,8 @@ func TestExitedCardRevisionRequiresLocalAndPeer(t *testing.T) {
 func TestExitedCardTransientStoppedWhileResuming(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Revision: protocol.RevisionResumeSession}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:             "s1",
 		NodeId:         "n1",
 		Agent:          "agy",
@@ -278,7 +278,7 @@ func TestExitedCardTransientStoppedWhileResuming(t *testing.T) {
 	// While resuming, a transient StateStopped poll must keep showing "Resuming…".
 	p.Post(func() {
 		m.setResuming("s1", true)
-		m.Sessions.Set([]*protocol.SessionInfo{{
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 			Id:             "s1",
 			NodeId:         "n1",
 			Agent:          "agy",
@@ -307,13 +307,13 @@ func TestApplyResumedAttachVisibleSkipsWhileResuming(t *testing.T) {
 	m.post = func(func()) {}
 	m.link.setDaemon(filepath.Join(t.TempDir(), "none"))
 
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", State: protocol.StateStopped},
 		{Id: "s2", NodeId: "n1", State: protocol.StateStopped},
 	})
-	m.dialing["s1"] = true
+	m.sessions.dialing["s1"] = true
 	m.showTab("s1")
-	delete(m.dialing, "s1")
+	delete(m.sessions.dialing, "s1")
 
 	otherKey := layoutKey(allSpaceID, "project:/work/other")
 	m.ws.layouts[otherKey] = &layoutNode{
@@ -326,27 +326,27 @@ func TestApplyResumedAttachVisibleSkipsWhileResuming(t *testing.T) {
 	m.setResuming("s2", true)
 	m.attachVisible()
 
-	if m.dialing["s1"] {
+	if m.sessions.dialing["s1"] {
 		t.Fatal("attachVisible dialed main-window tab s1 while ResumeSession was in flight")
 	}
-	if m.dialing["s2"] {
+	if m.sessions.dialing["s2"] {
 		t.Fatal("attachVisibleMultiWindow dialed detached pane tab s2 while ResumeSession was in flight")
 	}
-	if _, has := m.redials["s1"]; has {
-		t.Fatalf("attachVisible consumed redial backoff for resuming tab s1: %+v", m.redials["s1"])
+	if _, has := m.sessions.redials["s1"]; has {
+		t.Fatalf("attachVisible consumed redial backoff for resuming tab s1: %+v", m.sessions.redials["s1"])
 	}
-	if _, has := m.redials["s2"]; has {
-		t.Fatalf("attachVisibleMultiWindow consumed redial backoff for resuming tab s2: %+v", m.redials["s2"])
+	if _, has := m.sessions.redials["s2"]; has {
+		t.Fatalf("attachVisibleMultiWindow consumed redial backoff for resuming tab s2: %+v", m.sessions.redials["s2"])
 	}
 
 	// Once ResumeSession finishes, attachVisible dials both tabs.
 	m.setResuming("s1", false)
 	m.setResuming("s2", false)
 	m.attachVisible()
-	if !m.dialing["s1"] {
+	if !m.sessions.dialing["s1"] {
 		t.Fatal("attachVisible did not dial s1 after resuming finished")
 	}
-	if !m.dialing["s2"] {
+	if !m.sessions.dialing["s2"] {
 		t.Fatal("attachVisibleMultiWindow did not dial s2 after resuming finished")
 	}
 }

@@ -15,7 +15,7 @@ func TestKilledSessionStaysGoneFromStalePolls(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	at := time.Now()
-	m.killed["a"] = at
+	m.sessions.killed["a"] = at
 	list := func(ids ...string) []*protocol.SessionInfo {
 		var out []*protocol.SessionInfo
 		for _, id := range ids {
@@ -34,11 +34,11 @@ func TestKilledSessionStaysGoneFromStalePolls(t *testing.T) {
 	}
 	// The daemon has let it go: forgotten, so an ID used again shows.
 	m.dropKilled(list("b"), at.Add(2*time.Second))
-	if _, ok := m.killed["a"]; ok {
+	if _, ok := m.sessions.killed["a"]; ok {
 		t.Fatal("a session the daemon no longer lists is still remembered")
 	}
 	// One the kill did not end shows again once killedLinger has passed.
-	m.killed["c"] = at
+	m.sessions.killed["c"] = at
 	if got := ids(m.dropKilled(list("c"), at.Add(killedLinger+time.Second))); len(got) != 1 {
 		t.Fatalf("a session that outlived its kill stays hidden: %v", got)
 	}

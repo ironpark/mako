@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -183,60 +182,28 @@ type model struct {
 	daemonGen        int  // UI goroutine only; see startAutoDaemon
 	daemonProbing    bool // a probe of the daemon is under way; see recoverLocalDaemon
 
-	Conn  *ggui.StateValue[connState]
-	Nodes *ggui.StateValue[[]*protocol.Node]
 	// Access is who the daemon lets in and the requests waiting; nil while
 	// unknown, or with the mesh off.
 	Access          *ggui.StateValue[*protocol.AccessInfo]
 	AccessNote      *ggui.StateValue[string]     // the last access change's outcome
 	AccessKey       *ggui.StateValue[string]     // a key being let in, as typed
 	asked           map[string]ui.ToastID        // requests told of, by their toasts; UI goroutine only
-	hooksNoted      map[string]time.Time         // command files told of as skipped, when; see worktreehooks.go
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
 	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
 	ws              *wsState                     // how the workspace is kept and written down; see wsstate.go
 	layout          *layoutState                 // UI-goroutine-only tab, pane, drag, multi-window, and doc state; see layout_state.go
 	windows         *windowRegistry              // cross-goroutine thread-safe secondary window registry; see window_registry.go
+	sessions        *sessionViewState            // UI-goroutine-only mesh/node/session/attach/unread/launch state; see session_view_state.go
 	prefsWriter     *fileWriter                  // writes gui.json
 	persist         *persister                   // writes config.json and themes; see editConfig
 	titleCache      *titleCache                  // titles.json; see titlecache.go
 	// Devices are the mesh's devices, and those the daemon borrows;
 	// devicesAt is when the poll last asked for them, on its goroutine.
-	Devices   *ggui.StateValue[deviceList]
-	devicesAt time.Time
-	Sessions  *ggui.StateValue[[]*protocol.SessionInfo]
-	Agents    *ggui.StateValue[[]string] // what this node can launch, as agent:profile targets
-
-	Attached *ggui.StateValue[[]string]        // tabs whose terminal is connected
-	Resuming *ggui.StateValue[map[string]bool] // sessions with a ResumeSession RPC in flight
-	Titles   *ggui.StateValue[map[string]string]
-	// Unread are the sessions that finished or asked out of view; see
-	// attention.go.
-	Unread *ggui.StateValue[map[string]bool]
-	// seeing is the attention, by session, the window last told a daemon
-	// the user saw, so it tells each once; UI goroutine only.
-	seeing map[string]uint64
-	// toastedNotices tracks the latest session Notice (by session start time
-	// and seq) already surfaced as a toast in this window; UI goroutine only.
-	toastedNotices map[string]toastedNotice
-	// Printed is when each session last said something, its conversation's
-	// last message or else its last print, to the minute, kept apart
-	// from Sessions so a busy program does not redraw every list of them;
-	// Minute moves on each minute, so the times shown age.
-	Printed   *ggui.StateValue[map[string]time.Time]
-	Minute    *ggui.StateValue[time.Time]
-	window    *ggui.Window                      // nil under a probe
-	ChatModes *ggui.StateValue[map[string]bool] // true shows chat; terminal stays attached
-	chats     map[string]*chatState
-	// chatImages are the images Chat and pages show, read once, by node
-	// and path or by address, the latest used of them; see imageCache.
-	chatImages   *imageCache
-	usages       map[string]*usageState // for the usage overlay
-	AccountUsage *accountUsageState     // session-independent global account quotas; see accountusage.go
-	Races        *raceState             // multi-agent A/B comparison races; see race.go
-	// UsagesRev counts the entries put in usages, which is no signal: a
-	// view listing them reads it to see the ones added since it was built.
-	UsagesRev *ggui.StateValue[int]
+	Devices      *ggui.StateValue[deviceList]
+	devicesAt    time.Time
+	window       *ggui.Window       // nil under a probe
+	AccountUsage *accountUsageState // session-independent global account quotas; see accountusage.go
+	Races        *raceState         // multi-agent A/B comparison races; see race.go
 
 	files *filesState // the Files tab's; see filesstate.go
 
@@ -273,12 +240,6 @@ type model struct {
 	RepoTrust   *ggui.StateValue[repoTrustAsk]
 	AgentsSplit *ggui.StateValue[float64] // the agents panel's agents over its messages
 
-	// repoHooksNoted are the repositories' hooks files the node answered
-	// for, by node and file, when; repoHooksAsking those it is asked of
-	// now. See repohooks.go. UI goroutine only.
-	repoHooksNoted  map[string]time.Time
-	repoHooksAsking map[string]bool
-
 	SidebarOpen *ggui.StateValue[bool]
 	SidebarPage *ggui.StateValue[string] // "" for Projects/Agents, or "plugin:<id>/<block>" for a sidebar plugin page
 	DetailsOpen *ggui.StateValue[bool]
@@ -296,42 +257,12 @@ type model struct {
 	// DetailTab is the block the right panel, the details stack, shows:
 	// one of filesTab, agentsTab and gitTab, the source control tab, in the default
 	// layout.
-	DetailTab             *ggui.StateValue[string]
-	ProjectAgents         *ggui.StateValue[projectAgentsView]
-	projectAgentsGen      uint64
-	projectAgentsBusy     bool                                // UI goroutine only: RPC in flight for projectAgentsBusyRoot
-	projectAgentsBusyRoot fileRoot                            // UI goroutine only
-	Forge                 forgeState                          // the GitHub tab, and the watch on the branch
-	Tunnels               *tunnelState                        // ports of other nodes forwarded here
-	Pick                  *folderPick                         // the New session dialog's folder picker
-	Proj                  *projectAsk                         // the project dialogs; see projectmenu.go
-	projectsSent          map[string][]*protocol.ProjectScope // by node, the projects its daemon was last told; UI goroutine only
-	Shell                 *shellView                          // a background command shown in full; see tasks.go
-	// launches are the new sessions' tabs' states, by tab; launchSeq
-	// numbers the next, and lastAgent is the agent the last one started.
-	// UI goroutine only.
-	launches  map[string]*launchState
-	launchSeq int
-	lastAgent string
-
-	conns map[string]*termConn // UI goroutine only
-	// killed are the sessions killed here, by when, which a poll begun
-	// before the kill still lists; they stay out of the list until the
-	// daemon's leaves them out too. UI goroutine only.
-	killed map[string]time.Time
-	// opened are sessions just started here whose initial c.Open response
-	// arrived before a poll that began earlier finished; keepOpened preserves
-	// them until the daemon's ListSessions includes them or openedLinger elapses.
-	// UI goroutine only.
-	opened map[string]openedSession
-	// subagentParents remembers parent link and node metadata for spawned
-	// subagent sessions so offline or exiting subagents stay grouped with
-	// their parent and clean up without flashing as bare shell tabs.
-	// UI goroutine only.
-	subagentParents map[string]subagentParent
-	dialing         map[string]bool
-	redials         map[string]redial // see redialDue
-	sleeps          sleeps            // see sleepIdle
+	DetailTab *ggui.StateValue[string]
+	Forge     forgeState   // the GitHub tab, and the watch on the branch
+	Tunnels   *tunnelState // ports of other nodes forwarded here
+	Pick      *folderPick  // the New session dialog's folder picker
+	Proj      *projectAsk  // the project dialogs; see projectmenu.go
+	Shell     *shellView   // a background command shown in full; see tasks.go
 
 	// Persistent drafts for the Needs You inbox so background polls never wipe
 	// in-progress deny reasons or quick replies.
@@ -416,32 +347,18 @@ func newModel(cfg *config.Config, addr string) *model {
 		ws:                   newWsState(),
 		layout:               newLayoutState(doc, blocks, prefsSig),
 		windows:              newWindowRegistry(),
+		sessions:             newSessionViewState(cfg),
 		prefsWriter:          &fileWriter{what: "settings"},
 		titleCache:           loadTitleCache(time.Now()),
 		hl:                   newHighlighter(),
 		DaemonState:          ggui.State(daemonState{}),
 		DaemonLog:            ggui.State([]string(nil)).WithEqual(slices.Equal),
 		toaster:              ui.NewToaster(),
-		Conn:                 ggui.State(connState{}).WithEqual(deepEqual),
-		Nodes:                ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
 		Access:               ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
 		Devices:              ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
 		AccessNote:           ggui.State(""),
 		AccessKey:            ggui.State(""),
 		asked:                map[string]ui.ToastID{},
-		Sessions:             ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
-		Agents:               ggui.State(agentspec.Targets(cfg.Agents)).WithEqual(slices.Equal),
-		Attached:             ggui.State([]string(nil)).WithEqual(slices.Equal),
-		Resuming:             ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		Titles:               ggui.State(map[string]string{}).WithEqual(func(a, b map[string]string) bool { return reflect.DeepEqual(a, b) }),
-		Unread:               ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		Printed:              ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
-		Minute:               ggui.State(time.Now().Truncate(time.Minute)),
-		ChatModes:            ggui.State(map[string]bool{}).WithEqual(maps.Equal),
-		chats:                map[string]*chatState{},
-		chatImages:           newImageCache(),
-		usages:               map[string]*usageState{},
-		UsagesRev:            ggui.State(0),
 		AccountUsage:         newAccountUsageState(),
 		Races:                newRaceState(),
 		diffChanges:          newDiffChangesState(),
@@ -452,32 +369,24 @@ func newModel(cfg *config.Config, addr string) *model {
 		Branch:               newBranchDialogState(),
 		RepoPick:             ggui.State(repoPick{}),
 		// Its functions do not compare: each asking is new.
-		Confirmation:    ggui.State(confirmation{}).WithEqual(func(a, b confirmation) bool { return false }),
-		RepoTrust:       ggui.State(repoTrustAsk{}),
-		AgentsSplit:     ggui.State(0.4),
-		SidebarOpen:     ggui.State(true),
-		SidebarPage:     ggui.State(""),
-		DetailsOpen:     ggui.State(true),
-		DetailsWidth:    ggui.State(float64(detailsWidth)), // as the document and the settings say, below
-		SidebarWidth:    ggui.State(float64(sidebarWidth)),
-		SidebarSplit:    ggui.State(p.SidebarSplit),
-		Scope:           ggui.State(sidebarScope{}),
-		revealedScope:   map[int]scopeKey{},
-		DetailTab:       ggui.State(""),
-		ProjectAgents:   ggui.State(projectAgentsView{}).WithEqual(deepEqual),
-		Forge:           newForgeState(),
-		Tunnels:         newTunnelState(),
-		Shell:           newShellView(),
-		launches:        map[string]*launchState{},
-		conns:           map[string]*termConn{},
-		killed:          map[string]time.Time{},
-		opened:          map[string]openedSession{},
-		subagentParents: map[string]subagentParent{},
-		dialing:         map[string]bool{},
-		redials:         map[string]redial{},
-		inboxDeny:       map[string]*ggui.StateValue[string]{},
-		inboxReply:      map[string]*ggui.StateValue[string]{},
-		updater:         newUpdaterState(),
+		Confirmation:  ggui.State(confirmation{}).WithEqual(func(a, b confirmation) bool { return false }),
+		RepoTrust:     ggui.State(repoTrustAsk{}),
+		AgentsSplit:   ggui.State(0.4),
+		SidebarOpen:   ggui.State(true),
+		SidebarPage:   ggui.State(""),
+		DetailsOpen:   ggui.State(true),
+		DetailsWidth:  ggui.State(float64(detailsWidth)), // as the document and the settings say, below
+		SidebarWidth:  ggui.State(float64(sidebarWidth)),
+		SidebarSplit:  ggui.State(p.SidebarSplit),
+		Scope:         ggui.State(sidebarScope{}),
+		revealedScope: map[int]scopeKey{},
+		DetailTab:     ggui.State(""),
+		Forge:         newForgeState(),
+		Tunnels:       newTunnelState(),
+		Shell:         newShellView(),
+		inboxDeny:     map[string]*ggui.StateValue[string]{},
+		inboxReply:    map[string]*ggui.StateValue[string]{},
+		updater:       newUpdaterState(),
 	}
 	m.transfers = newTransferTracker(m)
 	m.layout.initNodeStates(m.builtinNodeStates())
@@ -496,7 +405,6 @@ func newModel(cfg *config.Config, addr string) *model {
 		WithEqual(func(a, b spaceSet) bool { return reflect.DeepEqual(a, b) })
 	m.Pick = newFolderPick(m)
 	m.Proj = newProjectAsk()
-	m.projectsSent = map[string][]*protocol.ProjectScope{}
 	m.persist = newPersister(func() func(func()) { return m.post })
 	return m
 }
@@ -534,24 +442,9 @@ func swapSidebars(d *layoutdoc.Doc) *layoutdoc.Doc {
 // busy reports whether a session's program says it is at work: from its
 // terminal here, which hears a report at once, or from its daemon, which
 // heard any it sent before the terminal here attached.
-func (m *model) busy(id string) bool {
-	if conn := m.conns[id]; conn != nil {
-		if busy, known := conn.BusyState(); known {
-			return busy
-		}
-	}
-	s, ok := m.session(id)
-	return ok && s.GetBusy() && s.GetState() != protocol.StateExited
-}
+func (m *model) busy(id string) bool { return m.sessions.busy(id) }
 
-func (m *model) session(id string) (*protocol.SessionInfo, bool) {
-	for _, s := range ggui.Peek(m.Sessions) {
-		if s.GetId() == id {
-			return s, true
-		}
-	}
-	return &protocol.SessionInfo{}, false
-}
+func (m *model) session(id string) (*protocol.SessionInfo, bool) { return m.sessions.find(id) }
 
 func nodeName(nodes []*protocol.Node, id string) string {
 	if n, ok := nodeIn(nodes, id); ok {
@@ -620,13 +513,12 @@ func (m *model) selectSession(id string) {
 // every stream, and those tabs would otherwise stay disconnected until
 // each is clicked.
 func (m *model) attachVisible() {
-	resuming := ggui.Peek(m.Resuming)
 	for _, group := range m.layout.peekTree().groups() {
 		id := group.Active
-		if id == "" || resuming[id] {
+		if id == "" || m.sessions.peekResuming(id) {
 			continue
 		}
-		conn := m.conns[id]
+		conn := m.sessions.connOf(id)
 		switch {
 		case conn != nil && !conn.Failed():
 			m.heldUp(id)
@@ -659,49 +551,32 @@ type redial struct {
 
 // redialDue reports whether tab id may be dialed again now, noting the try
 // if it may.
-func (m *model) redialDue(id string) bool {
-	r, now := m.redials[id], time.Now()
-	if now.Before(r.next) {
-		return false
-	}
-	r.delay = min(max(2*r.delay, redialMin), redialMax)
-	r.next = now.Add(r.delay)
-	m.redials[id] = r
-	return true
-}
+func (m *model) redialDue(id string) bool { return m.sessions.redialDue(id, time.Now()) }
 
 // heldUp notes that tab id's terminal holds, starting its waits over once
 // it has for redialMax past the last.
-func (m *model) heldUp(id string) {
-	if r, ok := m.redials[id]; ok && time.Since(r.next) >= redialMax {
-		delete(m.redials, id)
-	}
-}
+func (m *model) heldUp(id string) { m.sessions.heldUp(id, time.Now()) }
 
 // sessionLive reports whether the session of tab id is known and has not
 // exited.
-func (m *model) sessionLive(id string) bool {
-	s, ok := m.session(id)
-	return ok && s.GetState() != protocol.StateExited
-}
+func (m *model) sessionLive(id string) bool { return m.sessions.isLive(id) }
 
 // attach dials a session's terminal on a worker.
 func (m *model) attach(id string) {
-	if m.post == nil || m.dialing[id] || !isSessionTab(id) {
+	if m.post == nil || m.sessions.isDialing(id) || !isSessionTab(id) {
 		return
 	}
-	if conn := m.conns[id]; conn != nil {
+	if conn := m.sessions.connOf(id); conn != nil {
 		if !conn.Failed() {
 			return
 		}
-		m.dropConn(id)
-		m.Attached.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(m.Attached)), func(tab string) bool { return tab == id }))
+		m.sessions.detachConn(id)
 	}
 	info, ok := m.session(id)
 	if !ok {
 		return
 	}
-	m.dialing[id] = true
+	m.sessions.setDialing(id, true)
 	post, wake := m.post, m.wake
 	n, _ := m.nodeInfo(info.GetNodeId())
 	goos := n.GetOs()
@@ -715,7 +590,7 @@ func (m *model) attach(id string) {
 			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) })
 		}
 		post(func() {
-			delete(m.dialing, id)
+			m.sessions.setDialing(id, false)
 			if err != nil {
 				m.connErr(err)
 				return
@@ -724,9 +599,9 @@ func (m *model) attach(id string) {
 				conn.Close() // the tab closed while dialing
 				return
 			}
-			m.conns[id] = conn
+			m.sessions.setConn(id, conn)
 			m.syncTitles()
-			m.Attached.Set(append(slices.Clone(ggui.Peek(m.Attached)), id))
+			m.sessions.markAttached(id)
 		})
 	}()
 }
@@ -796,47 +671,20 @@ func (m *model) forgetTabs(gone func(id string) bool) {
 	if ft := ggui.Peek(m.FindTab); ft != "" && gone(ft) {
 		m.clearFindForTab(ft)
 	}
-	for id := range m.conns {
-		if gone(id) {
-			m.dropConn(id)
-		}
-	}
-	maps.DeleteFunc(m.chats, func(id string, st *chatState) bool {
-		if !gone(id) {
-			return false
-		}
-		if st != nil && st.side != nil {
-			st.side.close()
-		}
-		return true
-	})
-	maps.DeleteFunc(m.launches, func(id string, _ *launchState) bool { return gone(id) })
-	maps.DeleteFunc(m.usages, func(id string, _ *usageState) bool { return gone(id) })
-	maps.DeleteFunc(m.redials, func(id string, _ redial) bool { return gone(id) })
-	for id := range ggui.Peek(m.ChatModes) {
-		if gone(id) {
-			modes := maps.Clone(ggui.Peek(m.ChatModes))
-			maps.DeleteFunc(modes, func(id string, _ bool) bool { return gone(id) })
-			m.ChatModes.Set(modes)
-			break
-		}
-	}
-	if attached := ggui.Peek(m.Attached); slices.ContainsFunc(attached, gone) {
-		m.Attached.Set(slices.DeleteFunc(slices.Clone(attached), gone))
-	}
+	m.sessions.forgetTabs(gone)
 }
 
 // defaultSessionAgent chooses the initial non-shell agent for a new-session
 // tab on nodeID: the last agent launched, else the configured default agent,
 // else the first non-shell agent available on nodeID.
 func (m *model) defaultSessionAgent(nodeID string) string {
-	if m.lastAgent != "" && !isShellTarget(m.lastAgent) {
-		return m.lastAgent
+	if last := m.sessions.lastLaunchedAgent(); last != "" && !isShellTarget(last) {
+		return last
 	}
 	if def := ggui.Peek(m.Prefs).DefaultAgent; def != "" && !isShellTarget(def) {
 		return def
 	}
-	if targets := sessionAgentTargets(nodeTargets(ggui.Peek(m.Nodes), nodeID, ggui.Peek(m.Agents))); len(targets) > 0 {
+	if targets := sessionAgentTargets(nodeTargets(m.sessions.peekNodes(), nodeID, m.sessions.peekAgents())); len(targets) > 0 {
 		return targets[0]
 	}
 	return "claude"
@@ -875,7 +723,7 @@ func (m *model) openSubagentIn(sw *spaceWindowState, parentID string) *launchSta
 	}
 	nodeID, project := s.GetNodeId(), s.GetProject()
 	if nodeID == "" {
-		nodeID = ggui.Peek(m.Conn).Self.GetId()
+		nodeID = m.sessions.selfID()
 	}
 	f := newSession{
 		Agent:           m.defaultSessionAgent(nodeID),
@@ -892,10 +740,7 @@ func (m *model) openSubagentIn(sw *spaceWindowState, parentID string) *launchSta
 			sw.context.Set(ctx)
 			m.ws.contexts[sw.spaceID] = ctx
 		}
-		m.launchSeq++
-		id := launchPrefix + strconv.Itoa(m.launchSeq)
-		l := m.launchOf(id)
-		l.Form.Set(f)
+		id, l := m.sessions.nextLaunch(f)
 		focus := m.activateTabInKey(sw.peekLayoutKey(), ggui.Peek(sw.focusGroup), id)
 		if sw.focusGroup != nil {
 			sw.focusGroup.Set(focus)
@@ -939,7 +784,7 @@ func (m *model) submitLaunch(id string) {
 // one started from none.
 func (m *model) startSession(tab string, f newSession) {
 	fail := func(why string) {
-		if tab == "" || m.launches[tab] == nil {
+		if tab == "" || m.sessions.peekLaunch(tab) == nil {
 			tab, _ = m.newLaunch(f)
 		}
 		l := m.launchOf(tab)
@@ -980,15 +825,10 @@ func (m *model) startSession(tab string, f newSession) {
 			fail(err.Error())
 			return
 		}
-		if !isShellTarget(f.Agent) {
-			m.lastAgent = f.Agent
-		}
+		m.sessions.noteLastAgent(f.Agent)
 		m.noteRepoHooks(info)
 		m.noteOpenedSession(info)
-		if _, exists := m.session(info.GetId()); !exists {
-			sessions := slices.Clone(ggui.Peek(m.Sessions))
-			m.Sessions.Set(append(sessions, info))
-		}
+		m.sessions.appendIfMissing(info)
 		m.noteSkippedHooks(info)
 		if isOMPStructuredSession(info) || (agent != "shell" && req.GetPrompt() != "") {
 			m.setChatMode(info.GetId(), true)
@@ -1014,7 +854,7 @@ func (m *model) showStarted(tab string, info *protocol.SessionInfo) {
 		m.editLayoutForKey(otherKey, func(root *layoutNode) int {
 			return root.replace(tab, info.GetId())
 		})
-		delete(m.launches, tab)
+		m.sessions.deleteLaunch(tab)
 		m.attach(info.GetId())
 		return
 	}
@@ -1026,36 +866,12 @@ func (m *model) showStarted(tab string, info *protocol.SessionInfo) {
 			m.closeTab(tab)
 		}
 	}
-	delete(m.launches, tab)
+	m.sessions.deleteLaunch(tab)
 	m.selectSession(info.GetId())
 }
 
 // syncTitles publishes the titles programs set on their terminals.
-func (m *model) syncTitles() {
-	titles := map[string]string{}
-	sessions := ggui.Peek(m.Sessions)
-	ids := make([]string, len(sessions))
-	for i, info := range sessions {
-		ids[i] = info.GetId()
-		if title := protocol.BareTitle(info.GetTitle()); title != "" {
-			titles[info.GetId()] = title
-		}
-	}
-	live := map[string]bool{}
-	for id, conn := range m.conns {
-		if title, known := conn.WindowTitle(); known {
-			title = protocol.BareTitle(title)
-			live[id] = true
-			// Even an empty live title overrides an older polling result.
-			if title == "" {
-				delete(titles, id)
-			} else {
-				titles[id] = title
-			}
-		}
-	}
-	m.Titles.Set(m.titleCache.merge(titles, live, ids, time.Now()))
-}
+func (m *model) syncTitles() { m.sessions.syncTitles(m.titleCache, time.Now()) }
 
 // themePalette is the palette the theme preference picks; it subscribes
 // the caller.
@@ -1232,11 +1048,7 @@ func (m *model) shutdown() {
 	m.ws.writer.wait()
 	m.prefsWriter.wait()
 	m.persist.wait()
-	for _, chat := range m.chats {
-		if chat.side.history != nil {
-			chat.side.history.writer.wait()
-		}
-	}
+	m.sessions.waitChatSideHistories()
 	m.titleCache.flush(time.Now())
 	m.titleCache.writer.wait()
 	m.hl.close()

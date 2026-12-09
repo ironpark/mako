@@ -41,7 +41,7 @@ func TestSwitchAgentCommandGatingAndHandoffDivider(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Nodes.Set([]*protocol.Node{
 		{
 			Id:       "n1",
 			Revision: protocol.RevisionAgentHandoff,
@@ -55,7 +55,7 @@ func TestSwitchAgentCommandGatingAndHandoffDivider(t *testing.T) {
 			Revision: protocol.RevisionAgentHandoff - 1,
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Caps: protocol.CapChat},
 		{Id: "s-old", NodeId: "n-old", Agent: "claude", Project: "/work/app", State: protocol.StateRunning, Caps: protocol.CapChat},
 		{Id: "s-shell", NodeId: "n1", Agent: "shell", Project: "/work/app", State: protocol.StateRunning},
@@ -202,7 +202,7 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.Prefs.Update(func(p prefs) prefs { p.Language = "en"; return p })
-	m.Nodes.Set([]*protocol.Node{{
+	m.sessions.Nodes.Set([]*protocol.Node{{
 		Id:       "n1",
 		Revision: protocol.RevisionAgentHandoff,
 		Agents: []*protocol.AgentInfo{
@@ -215,7 +215,7 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:      "s-oss",
 		NodeId:  "n1",
 		Agent:   "claude",
@@ -224,7 +224,7 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 		State:   protocol.StateRunning,
 		Caps:    protocol.CapChat,
 	}})
-	m.Attached.Set([]string{"s-oss"})
+	m.sessions.Attached.Set([]string{"s-oss"})
 	m.setChatMode("s-oss", true)
 
 	sw := m.openSpaceWindow("sp-oss")
@@ -278,7 +278,7 @@ func TestSwitchAgentApplyResultResetsUIState(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:             "s1",
 		NodeId:         "n1",
 		Agent:          "claude",
@@ -291,7 +291,7 @@ func TestSwitchAgentApplyResultResetsUIState(t *testing.T) {
 		AuthError:      &protocol.AuthError{Kind: "oauth_expired"},
 		Tasks:          []*protocol.BackgroundTask{{Id: "t1", Command: "go test"}},
 	}})
-	m.Attached.Set([]string{"s0", "s1", "s2"})
+	m.sessions.Attached.Set([]string{"s0", "s1", "s2"})
 
 	state := m.chatState("s1")
 	state.agent.Set("subagent-1")
@@ -337,7 +337,7 @@ func TestSwitchAgentApplyResultResetsUIState(t *testing.T) {
 	if !state.whole || !state.reread {
 		t.Fatalf("expected whole=true reread=true when loading in flight, got whole=%v reread=%v", state.whole, state.reread)
 	}
-	if got := ggui.Peek(m.Attached); !slices.Equal(got, []string{"s0", "s1", "s2"}) {
+	if got := ggui.Peek(m.sessions.Attached); !slices.Equal(got, []string{"s0", "s1", "s2"}) {
 		t.Fatalf("m.Attached reordered to %v, want [s0 s1 s2]", got)
 	}
 }

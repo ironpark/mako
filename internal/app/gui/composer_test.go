@@ -31,9 +31,9 @@ func TestComposerSendsSeveralLinesOnEnter(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { close(link.in); conn.Close() }()
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	link.output(t, "\x1b[?2004h") // the agent takes bracketed pastes
 	waitFor(t, conn.BracketedPasteEnabled)
 
@@ -151,7 +151,7 @@ func TestToolsAtWorkAreTold(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	session := func(state, status string) {
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: state, Status: status}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: state, Status: status}})
 	}
 	open := &protocol.ChatMessage{Role: "tool", Id: "t", Tool: "Bash", Pending: true}
 	done := &protocol.ChatMessage{Role: "tool", Id: "d", Tool: "Agent"}
@@ -182,7 +182,7 @@ func TestToolsAtWorkAreTold(t *testing.T) {
 func TestRunningSubagentsShowOverTheComposer(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning}})
 	state := m.chatState("s")
 	agent := &protocol.SubAgent{Id: "a", CallId: "c", Kind: "Explore", Description: "Find the tests", Running: true, ToolCalls: 3, Tool: "Bash", Detail: "go test ./..."}
 	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Agents: []*protocol.SubAgent{agent}}})
@@ -208,8 +208,8 @@ func TestComposerPastesAnImageAsAFile(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	t.Setenv("TMPDIR", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	draft, attached := m.chatState("s").draft, m.chatState("s").attached
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", m.chatState("s")) }, ggui.Sz(600, 300))
 	defer p.Close()
@@ -282,11 +282,11 @@ func TestATerminalTakesPastesOfSeveralLines(t *testing.T) {
 func TestADraftImageIsAThumbnail(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}})
 	img := ggfx.NewImage(100, 50)
-	shot := m.chatImages.add("n\x00/tmp/shot.png")
-	m.chatImages.set("n\x00/tmp/shot.png", shot, mdview.Image{Img: img, Size: ggui.Sz(100, 50)})
+	shot := m.sessions.chatImages.add("n\x00/tmp/shot.png")
+	m.sessions.chatImages.set("n\x00/tmp/shot.png", shot, mdview.Image{Img: img, Size: ggui.Sz(100, 50)})
 	m.setComposerDraft("s", "look")
 	m.attachTo("s", []string{"/tmp/shot.png"})
 	p := ggui.ProbeBuilder(func() ggui.Widget {
@@ -419,8 +419,8 @@ func TestComposerScrollsPastMaxHeight(t *testing.T) {
 
 	t.Run("chat composer", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.Attached.Set([]string{"s"})
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+		m.sessions.Attached.Set([]string{"s"})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 		st := m.chatState("s")
 		verifyScroll(t, func() ggui.Widget { return composer(m, "s", st) }, T("Message"), st.draft)
 	})
@@ -445,8 +445,8 @@ func TestComposerCmdDeleteLine(t *testing.T) {
 
 	t.Run("chat composer", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.Attached.Set([]string{"s"})
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+		m.sessions.Attached.Set([]string{"s"})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 		st := m.chatState("s")
 		p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", st) }, ggui.Sz(600, 400))
 		focusField(t, p, T("Message"))
@@ -514,8 +514,8 @@ func TestComposerCmdDeleteLine(t *testing.T) {
 
 	t.Run("soft-wrapped visual line", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.Attached.Set([]string{"s"})
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+		m.sessions.Attached.Set([]string{"s"})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 		st := m.chatState("s")
 		p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", st) }, ggui.Sz(280, 400))
 		defer p.Close()
@@ -568,9 +568,9 @@ func TestComposerRefusesSendOnClosedFallbackConn(t *testing.T) {
 	close(link.in)
 	conn.Close()
 
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.chatState("s")
 	m.setComposerDraft("s", "do not lose me")
 
@@ -594,8 +594,8 @@ func TestComposerSubmitsViaHostWhenTermConnClosedOrNil(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	m.link.setLinked(true)
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost}})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/tmp"}})
 
 	sentCh := make(chan *protocol.SessionAction, 2)
 	m.hostDial = func(context.Context) (hostActor, error) {
@@ -630,7 +630,7 @@ func TestComposerSubmitsViaHostWhenTermConnClosedOrNil(t *testing.T) {
 	}
 	close(link.in)
 	conn.Close()
-	m.conns["s"] = conn
+	m.sessions.conns["s"] = conn
 
 	m.setComposerDraft("s", "second via host")
 	m.sendComposer("s")
@@ -705,10 +705,10 @@ func TestSubmitDeliveryUncertainNeverFallsBackToPTYOrRestoresDraft(t *testing.T)
 	}()
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost - 1}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Revision: protocol.RevisionSessionHost - 1}})
 	m.link = newDaemonLink(sock, "")
 	m.link.setLinked(true)
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-codex", NodeId: "local", Agent: "codex", Project: "/tmp"},
 		{Id: "s-acp", NodeId: "local", Agent: "omp", Headless: true, Caps: protocol.CapChat | protocol.CapACP, Project: "/tmp"},
 	})
@@ -720,7 +720,7 @@ func TestSubmitDeliveryUncertainNeverFallsBackToPTYOrRestoresDraft(t *testing.T)
 		t.Fatal(err)
 	}
 	defer func() { close(link.in); conn.Close() }()
-	m.conns["s-codex"] = conn
+	m.sessions.conns["s-codex"] = conn
 
 	pCodex := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s-codex", m.chatState("s-codex")) }, ggui.Sz(400, 200))
 	defer pCodex.Close()

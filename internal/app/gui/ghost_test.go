@@ -80,8 +80,8 @@ func ghostComposer(t *testing.T, suggestion string) (*model, *chatState, *ggui.P
 	t.Helper()
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentIdle}})
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentIdle}})
 	state := m.chatState("s")
 	state.suggestion.Set(suggestion)
 	p := ggui.ProbeBuilder(func() ggui.Widget { return composer(m, "s", state) }, ggui.Sz(600, 300))
@@ -174,12 +174,12 @@ func TestGhostEscDismisses(t *testing.T) {
 // menu lists commands.
 func TestGhostYieldsToWorkAndTheCommandMenu(t *testing.T) {
 	m, state, p := ghostComposer(t, "/compact the conversation")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentWorking}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentWorking}})
 	p.Frame()
 	if acceptChipShown(p) {
 		t.Fatal("the Accept chip shows while the agent works")
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentDone}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentDone}})
 	p.Frame()
 	if !acceptChipShown(p) {
 		t.Fatal("no Accept chip once the agent is done")
@@ -201,7 +201,7 @@ func TestGhostOnlyWhileTheAgentRestsAtItsPrompt(t *testing.T) {
 	idle := func(edit func(s *protocol.SessionInfo)) {
 		s := &protocol.SessionInfo{Id: "s", Agent: "claude", Project: "/tmp", State: protocol.StateRunning, Status: protocol.AgentIdle}
 		edit(s)
-		m.Sessions.Set([]*protocol.SessionInfo{s})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
 		p.Frame()
 	}
 	for _, tc := range []struct {
@@ -227,7 +227,7 @@ func TestGhostOnlyWhileTheAgentRestsAtItsPrompt(t *testing.T) {
 			t.Fatalf("no Accept chip once the agent rests again after %s", tc.name)
 		}
 	}
-	m.Attached.Set(nil)
+	m.sessions.Attached.Set(nil)
 	p.Frame()
 	if acceptChipShown(p) {
 		t.Fatal("the Accept chip shows for a detached session")

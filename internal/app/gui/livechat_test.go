@@ -154,7 +154,7 @@ func TestLiveActivitySplittingAndCard(t *testing.T) {
 	// Render liveActivityCard over the composer and confirm Swarm, Agent, and Task rows appear.
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentDone}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentDone}})
 	state := m.chatState("s")
 	state.live.Set([]*protocol.LiveBlock{{Index: 0, Kind: "thinking", Text: raw}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return liveActivityCard(m, "s", state) }, ggui.Sz(800, 200))

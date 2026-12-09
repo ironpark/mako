@@ -47,8 +47,8 @@ func docAppNamed(t *testing.T, name, body string) (*model, *ggui.Probe, string, 
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
-	self := ggui.Peek(m.Conn).Self.GetId()
+	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	self := ggui.Peek(m.sessions.Conn).Self.GetId()
 	m.openFile(fileItem{Key: dirKey(self, path), Node: self, Path: path, Name: name})
 	id := docTabID(self, path)
 	probeUntil(t, p, "the file", func() bool { d, ok := m.doc(id); return ok && !d.Loading })
@@ -148,7 +148,7 @@ func TestStatusRowLeavesOutWhatDoesNotFit(t *testing.T) {
 // chosen takes, until it is chosen again or edited.
 func TestPreviewTabTakesTheNextFile(t *testing.T) {
 	m, p, kept, path := docApp(t, "one\n")
-	self := ggui.Peek(m.Conn).Self.GetId()
+	self := ggui.Peek(m.sessions.Conn).Self.GetId()
 	dir := filepath.Dir(path)
 	file := func(name string) fileItem {
 		f := filepath.Join(dir, name)

@@ -127,14 +127,7 @@ type chatState struct {
 	host hostShare
 }
 
-func (m *model) chatState(id string) *chatState {
-	if state := m.chats[id]; state != nil {
-		return state
-	}
-	state := newChatState()
-	m.chats[id] = state
-	return state
-}
+func (m *model) chatState(id string) *chatState { return m.sessions.ensureChat(id) }
 
 func newChatState() *chatState {
 	return &chatState{
@@ -183,7 +176,7 @@ func (m *model) setChatMode(id string, chat bool) {
 	if !isSessionTab(id) {
 		return
 	}
-	m.ChatModes.Update(func(v map[string]bool) map[string]bool { v = maps.Clone(v); v[id] = chat; return v })
+	m.sessions.setChatMode(id, chat)
 }
 
 func (m *model) toggleChat() { m.toggleChatOf(m.layout.peekActiveTab()) }
@@ -211,26 +204,26 @@ func sessionChatOnly(s *protocol.SessionInfo) bool {
 // chatOn keeps headless structured sessions in chat view and non-chat sessions
 // in terminal view. Other sessions follow their last selected view or default.
 func (m *model) chatOn(id string) bool {
-	s, ok := sessionIn(m.Sessions.Get(), id)
+	s, ok := sessionIn(m.sessions.list(), id)
 	if ok {
-		if !sessionChatCapable(m.Nodes.Get(), s) {
+		if !sessionChatCapable(m.sessions.nodes(), s) {
 			return false
 		}
 		if sessionChatOnly(s) {
 			return true
 		}
 	}
-	if chat, ok := m.ChatModes.Get()[id]; ok {
+	if chat, ok := m.sessions.chatMode(id); ok {
 		return chat
 	}
 	return isSessionTab(id) && m.openChat.Get()
 }
 
 func (m *model) loadChat(id string, state *chatState) {
-	if m.chats[id] != state {
+	if !m.sessions.isCurrentChat(id, state) {
 		return
 	}
-	m.readChat(id, "", state, func() bool { return m.chats[id] == state })
+	m.readChat(id, "", state, func() bool { return m.sessions.isCurrentChat(id, state) })
 }
 
 // readChat reads a session's conversation and upgrades replies from daemons
@@ -360,7 +353,7 @@ func (m *model) readOlder(id string, state *chatState, span transcript.Span) {
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Chat, error) {
 		return readChat(ctx, c, req)
 	}, func(chat *protocol.Chat, err error) {
-		if m.chats[id] != state {
+		if !m.sessions.isCurrentChat(id, state) {
 			return
 		}
 		state.paging = false
@@ -440,7 +433,7 @@ func sessionChatCapable(nodes []*protocol.Node, s *protocol.SessionInfo) bool {
 // show. A plain shell or direct-SSH session has none, so it keeps its terminal.
 func (m *model) chatCapable(id string) bool {
 	s, ok := m.session(id)
-	return ok && sessionChatCapable(ggui.Peek(m.Nodes), s)
+	return ok && sessionChatCapable(m.sessions.peekNodes(), s)
 }
 
 func (m *model) canSwitchSessionView(id string) bool {
@@ -451,7 +444,7 @@ func (m *model) canSwitchSessionView(id string) bool {
 	if sessionChatOnly(s) {
 		return false
 	}
-	return sessionChatCapable(ggui.Peek(m.Nodes), s)
+	return sessionChatCapable(m.sessions.peekNodes(), s)
 }
 
 // hasCap reports whether mako follows what c says of s's agent: as the
@@ -475,7 +468,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 			return chatView(m, id, group)
 		}
 		focus := m.layout.peekGroupFocused(group)
-		term := newTerminalView(m.conns[id], func() prefs { return ggui.Peek(m.Prefs) }, focus).
+		term := newTerminalView(m.sessions.connOf(id), func() prefs { return ggui.Peek(m.Prefs) }, focus).
 			OnDrop(func(paths []string, typed func([]string)) { m.handOver(id, paths, typed) }).
 			OnPasteImage(func(png []byte, typed func([]string)) { m.pasteImage(id, png, typed) }).
 			OnRiskyPaste(m.confirmPaste).
@@ -484,7 +477,7 @@ func sessionView(m *model, id string, group int) ggui.Widget {
 		// once this view goes, that one takes the terminal's size.
 		ggui.OnCleanup(term.Release)
 		body := widget.DropZone(term, func(d widget.Dropped[pathDrag]) { term.SetDropOver(false); term.TypePaths([]string{d.Value.Path}) }).OnHover(term.SetDropOver)
-		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.conns[id]))).Expand())).Stretch()
+		return widget.Column(exitedBar(m, id), authErrorBar(m, id), approvalBar(m, id), widget.Expanded(widget.Stack(body, usageOverlay(m, id, nil, viewChip(m, id, group)), findBar(m, id, terminalFinder(m.sessions.connOf(id)))).Expand())).Stretch()
 	})
 	// The image is softened under the terminal alone: chat keeps it sharp.
 	blur := ggui.Map(m.Prefs, func(p prefs) bool { return p.TerminalBackgroundBlur })
@@ -539,11 +532,11 @@ func viewChip(m *model, id string, group int) ggui.Widget {
 // session advertises CapForkTip (revision 77).
 func forkTipChip(m *model, id string) ggui.Widget {
 	shown := ggui.Derived(func() bool {
-		s, ok := sessionIn(m.Sessions.Get(), id)
+		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok {
 			return false
 		}
-		return canForkConversationTipAt(m.Conn.Get(), m.Nodes.Get(), s)
+		return canForkConversationTipAt(m.sessions.conn(), m.sessions.nodes(), s)
 	})
 	return ggui.If(shown, func() ggui.Widget {
 		btn := ui.ButtonWith(icon("git-branch").Size(14).Color(skin.Muted), func() {
@@ -783,11 +776,11 @@ const (
 // corner.
 func hostBadge(m *model, id string) ggui.Widget {
 	name := ggui.Derived(func() string {
-		s, ok := sessionIn(m.Sessions.Get(), id)
+		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok {
 			return ""
 		}
-		return nodeName(m.Nodes.Get(), s.GetNodeId())
+		return nodeName(m.sessions.nodes(), s.GetNodeId())
 	})
 	return ggui.View(name, func(n string) ggui.Widget {
 		if n == "" {
@@ -1211,7 +1204,7 @@ func canForkConversationTipAt(conn connState, nodes []*protocol.Node, info *prot
 
 func (m *model) canForkConversationTip(id string) bool {
 	s, ok := m.session(id)
-	return ok && canForkConversationTipAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s)
+	return ok && canForkConversationTipAt(m.sessions.peekConn(), m.sessions.peekNodes(), s)
 }
 
 // canRewindTurnAt reports whether a user message can be rewound from: its
@@ -1256,20 +1249,20 @@ func chatTurn(m *model, id string, info *protocol.SessionInfo, msg *protocol.Cha
 		if rewind != nil {
 			at := *rewind
 			canRewind := ggui.Derived(func() bool {
-				liveInfo, ok := sessionIn(m.Sessions.Get(), id)
+				liveInfo, ok := sessionIn(m.sessions.list(), id)
 				if !ok {
 					return false
 				}
-				nodes := m.Nodes.Get()
+				nodes := m.sessions.nodes()
 				code, _ := m.codeRewindIn(nodes, liveInfo)
-				return canRewindTurnAt(m.Conn.Get(), nodes, liveInfo, msg, at.UserTurnIndex, at.FullHistory, code)
+				return canRewindTurnAt(m.sessions.conn(), nodes, liveInfo, msg, at.UserTurnIndex, at.FullHistory, code)
 			})
 			canBranch := ggui.Derived(func() bool {
-				liveInfo, ok := sessionIn(m.Sessions.Get(), id)
+				liveInfo, ok := sessionIn(m.sessions.list(), id)
 				if !ok {
 					return false
 				}
-				return canBranchTurnAt(m.Conn.Get(), m.Nodes.Get(), liveInfo, msg, at.branchUserTurnIndex())
+				return canBranchTurnAt(m.sessions.conn(), m.sessions.nodes(), liveInfo, msg, at.branchUserTurnIndex())
 			})
 			actions = widget.Row(
 				ggui.If(canBranch, func() ggui.Widget {
@@ -1425,7 +1418,7 @@ func rewindButton(m *model, id string, msg *protocol.ChatMessage, at turnRewind)
 // askRewindSession opens the rewind dialog for a user message, which can
 // rewind the conversation only as far as at says it is known.
 func (m *model) askRewindSession(id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, at turnRewind) {
-	canConv := canRewindConversationAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), info, msg, at.UserTurnIndex, at.FullHistory)
+	canConv := canRewindConversationAt(m.sessions.peekConn(), m.sessions.peekNodes(), info, msg, at.UserTurnIndex, at.FullHistory)
 	m.openRewindDialogAt(id, info, msg, at, canConv)
 }
 
@@ -1440,7 +1433,7 @@ func (m *model) rewindSessionThen(id string, info *protocol.SessionInfo, message
 		MessageId:     messageID,
 		UserTurnIndex: int32(userTurnIndex),
 	}
-	if nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), info.GetNodeId(), protocol.RevisionProviderParity) {
+	if nodeSupportsRevision(m.sessions.peekConn(), m.sessions.peekNodes(), info.GetNodeId(), protocol.RevisionProviderParity) {
 		req.ExpectedConversationId = info.GetConversationId()
 	}
 	fetch(m, 35*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
@@ -1490,8 +1483,7 @@ func (m *model) openRewoundSession(newInfo *protocol.SessionInfo, promptText str
 	m.noteRepoHooks(newInfo)
 	m.noteOpenedSession(newInfo)
 	if _, exists := m.session(newID); !exists {
-		sessions := slices.Clone(ggui.Peek(m.Sessions))
-		m.Sessions.Set(append(sessions, newInfo))
+		m.sessions.appendIfMissing(newInfo)
 	}
 	m.setChatMode(newID, true)
 	if strings.TrimSpace(promptText) != "" {
@@ -1575,7 +1567,7 @@ func toolRow(m *model, id string, state *chatState, msg *protocol.ChatMessage, a
 // running, or no answer yet while its session's agent works. A call left
 // unanswered by an agent stopped under it is not.
 func toolLive(m *model, id string, msg *protocol.ChatMessage, agent *protocol.SubAgent) bool {
-	s, ok := sessionIn(m.Sessions.Get(), id)
+	s, ok := sessionIn(m.sessions.list(), id)
 	switch {
 	case !ok || s.GetState() != protocol.StateRunning:
 		return false
@@ -1622,7 +1614,7 @@ func agentProgress(a *protocol.SubAgent) ggui.Widget {
 // compacting its conversation, while it does.
 func compactingRow(m *model, id string) ggui.Widget {
 	compacting := ggui.Derived(func() bool {
-		s, ok := sessionIn(m.Sessions.Get(), id)
+		s, ok := sessionIn(m.sessions.list(), id)
 		return ok && s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentCompacting
 	})
 	return reveal(compacting, func() ggui.Widget {
@@ -1639,7 +1631,7 @@ func compactingRow(m *model, id string) ggui.Widget {
 // the session has ended.
 func runningAgents(m *model, id string, state *chatState) ggui.Widget {
 	running := ggui.Derived(func() []*protocol.SubAgent {
-		if s, ok := sessionIn(m.Sessions.Get(), id); !ok || s.GetState() != protocol.StateRunning {
+		if s, ok := sessionIn(m.sessions.list(), id); !ok || s.GetState() != protocol.StateRunning {
 			return nil
 		}
 		var out []*protocol.SubAgent
@@ -1661,7 +1653,7 @@ func runningAgents(m *model, id string, state *chatState) ggui.Widget {
 				ui.Spinner().Size(13),
 				widget.Text(title).Size(12.5).Weight(ggui.WeightMedium).NoWrap(),
 				widget.Expanded(agentProgress(a)),
-				ggui.View(m.Minute, func(now time.Time) ggui.Widget {
+				ggui.View(m.sessions.Minute, func(now time.Time) ggui.Widget {
 					if a.GetStarted() == 0 {
 						return widget.Box()
 					}

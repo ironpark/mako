@@ -59,8 +59,8 @@ func TestAListedFolderFollowsItsNode(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(800, 600))
 	p.Setup(func() { setup(m); m.start(ctx, p.Post) })
 	t.Cleanup(func() { cancel(); m.shutdown(); p.Close() })
-	probeUntil(t, p, "daemon", func() bool { return ggui.Peek(m.Conn).OK })
-	node := ggui.Peek(m.Conn).Self.GetId()
+	probeUntil(t, p, "daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	node := ggui.Peek(m.sessions.Conn).Self.GetId()
 	m.loadDir(node, project, false)
 	key := dirKey(node, project)
 	probeUntil(t, p, "the folder listed and followed", func() bool {

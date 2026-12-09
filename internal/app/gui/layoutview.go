@@ -179,8 +179,8 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 				liftedCount++
 			}
 		}
-		sessions := m.Sessions.Get()
-		titles := m.Titles.Get()
+		sessions := m.sessions.list()
+		titles := m.sessions.titles()
 		focused := m.layout.isGroupFocused(id)
 		docs, diffs, ptabs := m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get()
 		// The launchers start in the project of the tab shown, or without
@@ -188,7 +188,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		// the sidebar's selected scope, else the default place on this node.
 		scope := m.Scope.Get()
 		spaces := m.spaces()
-		nodes := m.Nodes.Get()
+		nodes := m.sessions.nodes()
 		kept := m.Prefs.Get().Projects
 		self := m.launchSelf()
 		scopedHere := scope.Section != "" && scope.Space == spaces.spaceID(spaces.Space)
@@ -223,7 +223,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			nodeID, project, _ = m.scopeLocation()
 		}
 		nodeID, project = m.launchLocation(nodeID, project)
-		targets := nodeTargets(nodes, nodeID, m.Agents.Get())
+		targets := nodeTargets(nodes, nodeID, m.sessions.agents())
 		focus := func() { m.focusGroup(id) }
 		newSession := func() { focus(); m.openNewAt(nodeID, project) }
 		// The tabs scroll sideways rather than squeeze when the pane is
@@ -292,7 +292,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		// The tabs of agents another spawned show in its tab, which is
 		// the one shown while any of them is.
 		index := indexSessions(sessions)
-		hosts := index.tabHostsWithParents(g.Tabs, m.subagentParents)
+		hosts := m.sessions.tabHosts(index, g.Tabs)
 		active := cmp.Or(hosts[g.Active], g.Active)
 		// What the bar draws, and the agents each session's tab shows.
 		var shown []string
@@ -603,7 +603,7 @@ func (h *paintHook) Paint(dst *ggui.Canvas, r ggui.Rect) {
 func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 	current := ggui.Derived(func() pane {
 		tab := group.Get().Active
-		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(m.Attached.Get(), tab)}
+		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(m.sessions.attached(), tab)}
 	})
 	content := ggui.Keyed(current, func(p pane) ggui.Widget {
 		switch {
@@ -622,7 +622,7 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			return launchView(m, p.ID)
 		case !p.Ready:
 			// Without a daemon there is nothing to attach to; say why.
-			return ggui.View(m.Conn, func(c connState) ggui.Widget {
+			return ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
 				if !c.OK && c.Err != "" && !ggui.Peek(m.DaemonState).Starting {
 					return widget.Center(widget.Column(
 						icon("server").Size(28).Color(skin.ExtraMuted),

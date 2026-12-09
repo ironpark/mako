@@ -34,7 +34,7 @@ type pathDrag struct {
 // dropFolder opens the files dropped where nothing else takes them, each
 // in a tab, or the New session dialog on the first folder dropped.
 func (m *model) dropFolder(ev ggui.DropEvent) {
-	self := ggui.Peek(m.Conn).Self.GetId()
+	self := m.sessions.selfID()
 	for _, f := range ev.Files {
 		if f.Path == "" {
 			continue

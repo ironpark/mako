@@ -71,7 +71,7 @@ func TestSidebarProjectHoverNewSession(t *testing.T) {
 	p.Click(center(plus.Rect))
 	p.Frame()
 	tab := m.layout.peekActiveTab()
-	if !isLaunchTab(tab) || m.launches[tab] == nil || ggui.Peek(m.launches[tab].Form).Project != "/w/acp-go" {
+	if !isLaunchTab(tab) || m.sessions.launches[tab] == nil || ggui.Peek(m.sessions.launches[tab].Form).Project != "/w/acp-go" {
 		t.Fatalf("expected launch tab in /w/acp-go, got tab=%q", tab)
 	}
 
@@ -88,7 +88,7 @@ func TestSidebarProjectHoverNewSession(t *testing.T) {
 	p.Click(center(subPlus.Rect))
 	p.Frame()
 	tab = m.layout.peekActiveTab()
-	if !isLaunchTab(tab) || m.launches[tab] == nil || ggui.Peek(m.launches[tab].Form).Project != "/w/mako" {
+	if !isLaunchTab(tab) || m.sessions.launches[tab] == nil || ggui.Peek(m.sessions.launches[tab].Form).Project != "/w/mako" {
 		t.Fatalf("expected launch tab in /w/mako, got tab=%q", tab)
 	}
 }
@@ -137,7 +137,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 
 	// Remove all sessions from /w/ggui so it is an empty sub-project while
 	// /w/mako still has sessions.
-	sessions := ggui.Peek(m.Sessions)
+	sessions := ggui.Peek(m.sessions.Sessions)
 	var kept []*protocol.SessionInfo
 	var makoSession string
 	for _, s := range sessions {
@@ -149,7 +149,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 		}
 		kept = append(kept, s)
 	}
-	m.Sessions.Set(kept)
+	m.sessions.Sessions.Set(kept)
 	if makoSession == "" {
 		t.Fatal("expected a session in /w/mako")
 	}
@@ -200,10 +200,10 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 	p.Click(plus.Rect.Origin.Add(ggui.Pt(plus.Rect.Size.W/2, plus.Rect.Size.H/2)))
 	p.Frame()
 	tab := m.layout.peekActiveTab()
-	if !isLaunchTab(tab) || m.launches[tab] == nil {
+	if !isLaunchTab(tab) || m.sessions.launches[tab] == nil {
 		t.Fatalf("expected launch tab, got %q", tab)
 	}
-	if got := ggui.Peek(m.launches[tab].Form); got.NodeID != "studio" || got.Project != "/w/ggui" {
+	if got := ggui.Peek(m.sessions.launches[tab].Form); got.NodeID != "studio" || got.Project != "/w/ggui" {
 		t.Fatalf("pane + button got (%q, %q), want (\"studio\", \"/w/ggui\")", got.NodeID, got.Project)
 	}
 }
@@ -215,7 +215,7 @@ func TestPickScopePopulatesFilesRootWithoutSession(t *testing.T) {
 	m := newModel(config.Default(), "")
 	sidebarPreview(m)
 	// Clear all sessions
-	m.Sessions.Set(nil)
+	m.sessions.Sessions.Set(nil)
 	m.setLayout(newLayout())
 
 	// Scope to empty #ggui
@@ -242,7 +242,7 @@ func TestPickSubProjectSwitchesActiveTab(t *testing.T) {
 	sidebarPreview(m)
 
 	var makoSession, gguiSession string
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range ggui.Peek(m.sessions.Sessions) {
 		if s.GetProject() == "/w/mako" && makoSession == "" {
 			makoSession = s.GetId()
 		}
@@ -377,8 +377,8 @@ func TestProjectsPanelMachineFilterUI(t *testing.T) {
 
 	// Agents list remains unfiltered by ProjectMachine.
 	agents := m.listAgents(st, 0, agentView{Group: agentGroupNone})
-	if agents.shown() != len(ggui.Peek(m.Sessions)) {
-		t.Fatalf("agents list affected by project machine filter: got %d, want %d", agents.shown(), len(ggui.Peek(m.Sessions)))
+	if agents.shown() != len(ggui.Peek(m.sessions.Sessions)) {
+		t.Fatalf("agents list affected by project machine filter: got %d, want %d", agents.shown(), len(ggui.Peek(m.sessions.Sessions)))
 	}
 
 	// Filtering to a machine with no projects shows the reset button, and clicking it clears the filter.
@@ -405,8 +405,8 @@ func TestProjectsPanelMachineFilterUI(t *testing.T) {
 	}
 
 	// Single-machine setup hides the machine filter dropdown.
-	m.Nodes.Set([]*protocol.Node{{Id: "studio", Name: "MacStudio.local", Os: "darwin", Source: "self"}})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: "studio", Project: "/w/acp-go", Agent: "claude", State: protocol.StateRunning}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "studio", Name: "MacStudio.local", Os: "darwin", Source: "self"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: "studio", Project: "/w/acp-go", Agent: "claude", State: protocol.StateRunning}})
 	m.Spaces.Set(spaceList{})
 	for range 3 {
 		p.Frame()
@@ -422,7 +422,7 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	sidebarPreview(m)
 
 	var makoSession, gguiSession, acpSession string
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range ggui.Peek(m.sessions.Sessions) {
 		switch s.GetProject() {
 		case "/w/mako":
 			if makoSession == "" {
