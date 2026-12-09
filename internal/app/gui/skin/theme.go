@@ -128,6 +128,17 @@ var Key = ggui.NewEnvKey[Palette]("mako palette")
 // Theme maps a palette onto ggui's semantic tokens, so the stock
 // controls (buttons, selects, dialogs, fields) match the custom chrome.
 func Theme(p Palette) *uitheme.Theme {
+	return ThemeScaled(p, 1)
+}
+
+// ThemeScaled maps a palette onto ggui's semantic tokens and scales control
+// geometry (padding, gaps, radii, control and icon sizes) by scale. Text sizes
+// remain unscaled here because ggui.TextScaleKey multiplies every resolved
+// TextStyle.Size in Env.ResolveText.
+func ThemeScaled(p Palette, scale float64) *uitheme.Theme {
+	if !(scale > 0) {
+		scale = 1
+	}
 	t := uitheme.Default()
 	if p.Dark {
 		t = uitheme.Dark()
@@ -153,7 +164,25 @@ func Theme(p Palette) *uitheme.Theme {
 	t.Sidebar, t.SidebarFg = p.Sidebar, p.Fg
 	t.SidebarAccent, t.SidebarAccentFg = p.SidebarHover, p.Fg
 	t.SidebarBorder = p.Border
-	t.Radius = 8
+	t.Radius = 8 * scale
+	if scale != 1 {
+		t.Space *= scale
+		t.ControlSize *= scale
+		t.ControlGap *= scale
+		t.IconSize *= scale
+		t.MenuWidth *= scale
+		t.ButtonPad = scaleInsets(t.ButtonPad, scale)
+		t.FieldPad = scaleInsets(t.FieldPad, scale)
+		t.ItemPad = scaleInsets(t.ItemPad, scale)
+		t.CardPad = scaleInsets(t.CardPad, scale)
+		t.PanelPad = scaleInsets(t.PanelPad, scale)
+		t.TabPad = scaleInsets(t.TabPad, scale)
+		t.Chat.BubblePadding = scaleInsets(t.Chat.BubblePadding, scale)
+		t.Chat.QuestionChoicePadding = scaleInsets(t.Chat.QuestionChoicePadding, scale)
+		t.Chat.QuestionGap *= scale
+		t.Chat.QuestionChoiceGap *= scale
+		t.Chat.QuestionTextGap *= scale
+	}
 	// A tip waits for the cursor to rest, as macOS's do, rather than
 	// opening under every pass over the chrome.
 	t.TooltipDelay = 700 * time.Millisecond
@@ -176,6 +205,15 @@ func Theme(p Palette) *uitheme.Theme {
 		SetColor(DiffAddedBg, p.DiffAddedBg).
 		SetColor(DiffRemovedBg, p.DiffRemovedBg)
 	return t.Set(Key, p)
+}
+
+func scaleInsets(in ggui.EdgeInsets, scale float64) ggui.EdgeInsets {
+	return ggui.EdgeInsets{
+		Top:    in.Top * scale,
+		Right:  in.Right * scale,
+		Bottom: in.Bottom * scale,
+		Left:   in.Left * scale,
+	}
 }
 
 // HighContrast returns a copy of p with stronger foreground, muted-text,

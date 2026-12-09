@@ -748,3 +748,183 @@ func TestAppServerClientConfigReadAndServiceTierRPCs(t *testing.T) {
 		t.Fatal("timed out waiting for thread/settings/updated notification")
 	}
 }
+
+func TestSandboxPolicyMarshalJSON(t *testing.T) {
+	b, err := json.Marshal(SandboxDangerFullAccess())
+	if err != nil || string(b) != `{"type":"dangerFullAccess"}` {
+		t.Fatalf("SandboxDangerFullAccess = %s, err=%v", b, err)
+	}
+	b, err = json.Marshal(SandboxReadOnly())
+	if err != nil || string(b) != `{"type":"readOnly","networkAccess":false}` {
+		t.Fatalf("SandboxReadOnly = %s, err=%v", b, err)
+	}
+	b, err = json.Marshal(SandboxWorkspaceWrite(nil))
+	if err != nil || string(b) != `{"type":"workspaceWrite","writableRoots":[],"networkAccess":false,"excludeTmpdirEnvVar":false,"excludeSlashTmp":false}` {
+		t.Fatalf("SandboxWorkspaceWrite(nil) = %s, err=%v", b, err)
+	}
+	b, err = json.Marshal(SandboxWorkspaceWrite([]string{"/extra/a", "/extra/b"}))
+	if err != nil || !strings.Contains(string(b), `"writableRoots":["/extra/a","/extra/b"]`) {
+		t.Fatalf("SandboxWorkspaceWrite(roots) = %s, err=%v", b, err)
+	}
+}
+
+func TestSplitRemoteLaunchParsesEffortModelAndWritableRoots(t *testing.T) {
+	split := SplitRemoteLaunch([]string{
+		"codex",
+		"-c", `model_reasoning_effort="xhigh"`,
+		"-c", `model="gpt-6.2-sol"`,
+		"--add-dir", "/repo/a",
+		"--add-dir=/repo/b",
+		"-cmodel_reasoning_effort=ultra",
+	})
+	if split.Model != "gpt-6.2-sol" {
+		t.Fatalf("Model = %q, want gpt-6.2-sol", split.Model)
+	}
+	if split.Effort != "ultra" {
+		t.Fatalf("Effort = %q, want ultra", split.Effort)
+	}
+	if !slices.Equal(split.WritableRoots, []string{"/repo/a", "/repo/b"}) {
+		t.Fatalf("WritableRoots = %v, want [/repo/a /repo/b]", split.WritableRoots)
+	}
+}
+
+func TestAppServerClientListAllModelsAndSettingsUpdate(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	var mu sync.Mutex
+	var gotUpdate map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			_, data, err := conn.ReadMessage()
+			if err != nil {
+				return
+			}
+			var msg struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params json.RawMessage `json:"params"`
+			}
+			if json.Unmarshal(data, &msg) != nil {
+				continue
+			}
+			switch msg.Method {
+			case "model/list":
+				var p ModelListParams
+				_ = json.Unmarshal(msg.Params, &p)
+				if p.Cursor == nil {
+					next := "page-2"
+					_ = conn.WriteJSON(map[string]any{
+						"id": msg.ID,
+						"result": map[string]any{
+							"data": []map[string]any{
+								{
+									"id":                     "gpt-6.2-sol",
+									"displayName":            "GPT-6.2-Sol",
+									"isDefault":              true,
+									"defaultReasoningEffort": "medium",
+									"supportedReasoningEfforts": []map[string]any{
+										{"reasoningEffort": "low"},
+										{"reasoningEffort": "medium"},
+										{"reasoningEffort": "ultra"},
+									},
+								},
+								{
+									"id":          "gpt-hidden",
+									"displayName": "Hidden",
+									"hidden":      true,
+								},
+							},
+							"nextCursor": next,
+						},
+					})
+					continue
+				}
+				_ = conn.WriteJSON(map[string]any{
+					"id": msg.ID,
+					"result": map[string]any{
+						"data": []map[string]any{
+							{
+								"id":          "gpt-6.2-sol", // duplicate across pages
+								"displayName": "GPT-6.2-Sol",
+							},
+							{
+								"id":                     "gpt-5.5",
+								"displayName":            "GPT-5.5",
+								"defaultReasoningEffort": "medium",
+								"supportedReasoningEfforts": []map[string]any{
+									{"reasoningEffort": "low"},
+									{"reasoningEffort": "high"},
+								},
+							},
+						},
+					},
+				})
+			case "thread/settings/update":
+				var p map[string]any
+				_ = json.Unmarshal(msg.Params, &p)
+				mu.Lock()
+				gotUpdate = p
+				mu.Unlock()
+				_ = conn.WriteJSON(map[string]any{"id": msg.ID, "result": map[string]any{}})
+			}
+		}
+	}))
+	defer srv.Close()
+
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http")
+	client, err := DialAppServerWS(t.Context(), wsURL, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+
+	entries, err := client.ListAllModels(t.Context())
+	if err != nil {
+		t.Fatalf("ListAllModels: %v", err)
+	}
+	models, defModel, defEffort := ModelEntriesToInfos(entries)
+	if len(models) != 2 || models[0].ID != "gpt-6.2-sol" || models[1].ID != "gpt-5.5" {
+		t.Fatalf("models = %+v", models)
+	}
+	if defModel != "gpt-6.2-sol" || defEffort != "medium" {
+		t.Fatalf("default = (%q, %q), want (gpt-6.2-sol, medium)", defModel, defEffort)
+	}
+	if !slices.Equal(models[0].Efforts, []string{"low", "medium", "ultra"}) {
+		t.Fatalf("models[0].Efforts = %v", models[0].Efforts)
+	}
+
+	effort := "ultra"
+	if err := client.ThreadSettingsUpdate(t.Context(), ThreadSettingsUpdateParams{
+		ThreadID:       "th-1",
+		Model:          new("gpt-6.2-sol"),
+		Effort:         new(effort),
+		ApprovalPolicy: new("on-request"),
+		SandboxPolicy:  SandboxWorkspaceWrite([]string{"/extra"}),
+		CollaborationMode: &CollaborationMode{
+			Mode: "plan",
+			Settings: CollaborationSettings{
+				Model:           "gpt-6.2-sol",
+				ReasoningEffort: &effort,
+			},
+		},
+	}); err != nil {
+		t.Fatalf("ThreadSettingsUpdate: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if gotUpdate["threadId"] != "th-1" || gotUpdate["model"] != "gpt-6.2-sol" || gotUpdate["effort"] != "ultra" || gotUpdate["approvalPolicy"] != "on-request" {
+		t.Fatalf("unexpected thread/settings/update payload: %#v", gotUpdate)
+	}
+	sb, _ := gotUpdate["sandboxPolicy"].(map[string]any)
+	if sb["type"] != "workspaceWrite" {
+		t.Fatalf("sandboxPolicy = %#v, want workspaceWrite", sb)
+	}
+	cm, _ := gotUpdate["collaborationMode"].(map[string]any)
+	if cm["mode"] != "plan" {
+		t.Fatalf("collaborationMode = %#v, want plan", cm)
+	}
+}

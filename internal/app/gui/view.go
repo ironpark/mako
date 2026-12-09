@@ -181,7 +181,7 @@ func underTitlebarRoom(m *model, room ggui.Readable[float64], child ggui.Widget)
 			return widget.Box()
 		}
 		return widget.Column(
-			titlebar(m, widget.Box().Height(headerHeight).Fill(skin.Surface0)),
+			titlebar(m, widget.Box().BindHeight(m.headerHeightVal()).Fill(skin.Surface0)),
 			hline(),
 		).Stretch()
 	})
@@ -214,7 +214,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 		widget.Expanded(widget.Align(spaceSwitcher(m)).Left().ShrinkHeight()),
 		waitingPill(m),
 		addProjectMenu(m),
-	).Gap(6).Align(widget.AlignCenter)).Pad(0, 8, 0, 0).Height(headerHeight))
+	).Gap(6).Align(widget.AlignCenter)).Pad(0, 8, 0, 0).BindHeight(m.headerHeightVal()))
 
 	st := newSidebarState(m)
 	// Two fingers across anywhere on it move the sidebar to the space
@@ -422,7 +422,7 @@ func sidebarFooter(m *model) ggui.Widget {
 		raceFooterButton(m),
 		accountUsageButton(m),
 		iconButton("settings", T("Settings"), func() { m.openSettings("") }),
-	).Gap(4)).Pad(8, 10, 8, 16).Height(52)
+	).Gap(4)).Pad(8, 10, 8, 16).BindHeight(m.footerHeightVal())
 }
 
 // Workspace ------------------------------------------------------------------
@@ -504,7 +504,7 @@ func workspaceHeader(m *model) ggui.Widget {
 		toggle(false),
 		widget.Expanded(title),
 		toggle(true),
-	).Gap(8)).Pad(0, 10, 0, 0).Height(headerHeight))
+	).Gap(8)).Pad(0, 10, 0, 0).BindHeight(m.headerHeightVal()))
 }
 
 // whereCrumb is where a session runs, short: its node on a chip, and the

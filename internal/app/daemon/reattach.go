@@ -448,9 +448,15 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 			cfg := cfg
 			cfg.CodexRunID = cur.CodexRunID
 			bridge.mu.Lock()
-			tier := bridge.serviceTierOverride
+			overrides := codexRestartOverrides{
+				model:       cmp.Or(bridge.modelOverride, bridge.model),
+				effort:      cmp.Or(bridge.effortOverride, bridge.effort),
+				approval:    bridge.approvalPolicy,
+				sandbox:     bridge.sandboxMode,
+				serviceTier: bridge.serviceTierOverride,
+			}
 			bridge.mu.Unlock()
-			return d.restartRecoveredCodex(ctx, cur, endpoint, cfg, threadID, tier)
+			return d.restartRecoveredCodex(ctx, cur, endpoint, cfg, threadID, overrides)
 		}
 		bridge.mu.Unlock()
 	} else {
@@ -704,7 +710,7 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 	return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700 && dirOwnedByCurrentUser(st)
 }
 
-func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID, tier string) (*codexRestartOutcome, error) {
+func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID string, overrides codexRestartOverrides) (*codexRestartOutcome, error) {
 	r := e.Request
 	configured := d.agents()
 	launch, err := resolveOpenLaunch(r, r.GetEnv(), configured)
@@ -755,7 +761,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 	cfg.serverEnv = launch.Env
 	cfg.split = appserver.SplitRemoteLaunch(launch.Command)
 	cfg.stateDirKey = codexStateDirKey(launch.Env)
-	out, err := d.restartManagedCodexServer(ctx, cfg, threadID, tier)
+	out, err := d.restartManagedCodexServer(ctx, cfg, threadID, overrides)
 	if err == nil {
 		env := maps.Clone(launch.Env)
 		maps.Copy(env, out.tuiEnv)

@@ -321,3 +321,74 @@ func TestConfigureRejectsNonModelAgentWithoutPanic(t *testing.T) {
 		})
 	}
 }
+
+func TestSetDynamicControlsAndAtomicCodexDemotion(t *testing.T) {
+	pokes := 0
+	codexSess := &Session{
+		state: protocol.StateRunning,
+		spec:  Spec{ID: "codex-dyn", Agent: "codex", OnChange: func() { pokes++ }},
+	}
+	closed := func(ch <-chan struct{}) bool {
+		select {
+		case <-ch:
+			return true
+		default:
+			return false
+		}
+	}
+
+	catalog := []*protocol.AgentModel{
+		{Id: "gpt-6.2-sol", Name: "GPT-6.2-Sol", Efforts: []string{"low", "medium", "high", "ultra"}},
+	}
+	ch := codexSess.Changed()
+	codexSess.SetDynamicControls(
+		[]string{"default", "readOnly", "acceptEdits", "plan", "bypassPermissions"},
+		[]string{"gpt-6.2-sol"},
+		[]string{"low", "medium", "high", "ultra"},
+		catalog,
+	)
+	if !closed(ch) || pokes != 1 {
+		t.Fatalf("SetDynamicControls wakeup: closed=%v pokes=%d, want true / 1", closed(ch), pokes)
+	}
+	ctrl := codexSess.Info().GetControls()
+	if len(ctrl.GetModes()) != 5 || len(ctrl.GetModels()) != 1 || len(ctrl.GetEfforts()) != 4 || len(ctrl.GetModelCatalog()) != 1 {
+		t.Fatalf("Controls after SetDynamicControls = %+v", ctrl)
+	}
+
+	// Duplicate SetDynamicControls is a no-op.
+	ch = codexSess.Changed()
+	codexSess.SetDynamicControls(
+		[]string{"default", "readOnly", "acceptEdits", "plan", "bypassPermissions"},
+		[]string{"gpt-6.2-sol"},
+		[]string{"low", "medium", "high", "ultra"},
+		catalog,
+	)
+	if closed(ch) || pokes != 1 {
+		t.Fatalf("duplicate SetDynamicControls announced spuriously: closed=%v pokes=%d", closed(ch), pokes)
+	}
+
+	// Atomic Codex demotion clears CapGoal, FastMode, and dynamic controls in ONE wakeup.
+	wantTrue, wantFalse := true, false
+	codexSess.SetDynamicCapsAndFastMode(protocol.CapGoal, &wantTrue)
+	pokes = 0
+	ch = codexSess.Changed()
+	codexSess.SetDynamicCapsAndFastMode(0, &wantFalse)
+	if !closed(ch) || pokes != 1 {
+		t.Fatalf("atomic demotion wakeup: closed=%v pokes=%d, want true / 1", closed(ch), pokes)
+	}
+	info := codexSess.Info()
+	if info.GetCaps()&protocol.CapGoal != 0 || info.GetControls() != nil {
+		t.Fatalf("after Codex demotion: caps=%#x controls=%+v, want 0 / nil", info.GetCaps(), info.GetControls())
+	}
+
+	// Non-Codex (agy) dynamic models must NOT be cleared by fastSupported=false.
+	agySess := &Session{
+		state: protocol.StateRunning,
+		spec:  Spec{ID: "agy-dyn", Agent: "agy"},
+	}
+	agySess.SetDynamicModels([]string{"gemini-4-neon"})
+	agySess.SetDynamicCapsAndFastMode(0, &wantFalse)
+	if got := agySess.Info().GetControls().GetModels(); len(got) != 1 || got[0] != "gemini-4-neon" {
+		t.Fatalf("agy dynamic models clobbered on fastSupported=false: %v", got)
+	}
+}

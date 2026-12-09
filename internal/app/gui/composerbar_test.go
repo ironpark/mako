@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/ggui/widget"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/iconset"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -443,6 +444,8 @@ func startFakeConfigureDaemon(t *testing.T, base *protocol.SessionInfo) (sock st
 	if state == nil {
 		state = &protocol.SessionInfo{Agent: "codex", State: protocol.StateRunning, Controls: &protocol.AgentControls{FastMode: true}}
 	}
+	usage := &protocol.Usage{}
+	var digest uint64 = 1
 	go func() {
 		for {
 			conn, err := ln.Accept()
@@ -471,10 +474,32 @@ func startFakeConfigureDaemon(t *testing.T, base *protocol.SessionInfo) (sock st
 						cur.Id = req.GetSessionId()
 						if req.FastMode != nil {
 							cur.FastMode = req.GetFastMode()
+							usage.FastMode = new(req.GetFastMode())
 						}
+						if req.GetModel() != "" {
+							usage.Model = req.GetModel()
+						}
+						if req.GetEffort() != "" {
+							usage.Effort = req.GetEffort()
+						}
+						if req.GetMode() != "" {
+							usage.PermissionMode = req.GetMode()
+						}
+						digest++
 						state = cur
 						mu.Unlock()
 						if reply, err := protocol.Encode(protocol.TypeSessionInfo, env.GetId(), cur); err == nil {
+							_ = protocol.WriteFrame(c, reply, false)
+						}
+					case protocol.TypeReadChat:
+						mu.Lock()
+						chat := &protocol.Chat{
+							Supported: true,
+							Usage:     proto.CloneOf(usage),
+							Digest:    digest,
+						}
+						mu.Unlock()
+						if reply, err := protocol.Encode(protocol.TypeChat, env.GetId(), chat); err == nil {
 							_ = protocol.WriteFrame(c, reply, false)
 						}
 					}
@@ -1022,6 +1047,7 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 		real := []*protocol.AgentModel{
 			{Id: "gemini-4-neon", Name: "Gemini 4 Neon"},
 			{Id: "claude-opus-5-5", Name: "Claude Opus 5.5"},
+			{Id: "gpt-6.2-sol", Name: "GPT-6.2-Sol"},
 		}
 		if got := modelOptionLabel("opus", fallback); got != "Opus" {
 			t.Fatalf("fallback opus label = %q, want %q", got, "Opus")
@@ -1034,6 +1060,9 @@ func TestComposerBarAgyModelPickerAndPerModelEfforts(t *testing.T) {
 		}
 		if got := modelOptionLabel("claude-opus-5-5", real); got != "Claude Opus 5.5" {
 			t.Fatalf("real claude label = %q, want %q", got, "Claude Opus 5.5")
+		}
+		if got := modelOptionLabel("gpt-6.2-sol", real); got != "GPT-6.2-Sol" {
+			t.Fatalf("real codex label = %q, want %q", got, "GPT-6.2-Sol")
 		}
 	})
 }
@@ -1267,5 +1296,171 @@ func TestComposerBarNarrowAndWideLayout(t *testing.T) {
 			t.Fatalf("width %.0f: Attach files button invalid: ok=%v rect=%v", width, ok, attachBtn.Rect)
 		}
 		p.Close()
+	}
+}
+
+func TestComposerBarCodexControls(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("unix socket fake daemon test runs on unix")
+	}
+	t.Setenv("MAKO_HOME", t.TempDir())
+	useEnglish(t)
+
+	codexCatalog := []*protocol.AgentModel{
+		{Id: "gpt-6.2-sol", Name: "GPT-6.2-Sol", Efforts: []string{"low", "medium", "high", "xhigh", "max", "ultra"}},
+		{Id: "gpt-5.5", Name: "GPT-5.5", Efforts: []string{"low", "medium", "high", "xhigh"}},
+	}
+	sess := &protocol.SessionInfo{
+		Id:      "s-codex",
+		Agent:   "codex",
+		Project: "/tmp",
+		State:   protocol.StateRunning,
+		Controls: &protocol.AgentControls{
+			Modes:        []string{"default", "readOnly", "acceptEdits", "plan", "bypassPermissions"},
+			Models:       []string{"gpt-6.2-sol", "gpt-5.5"},
+			Efforts:      []string{"low", "medium", "high", "xhigh", "max", "ultra"},
+			FastMode:     true,
+			ModelCatalog: codexCatalog,
+		},
+	}
+	sock, gotReqs := startFakeConfigureDaemon(t, sess)
+
+	m := newModel(config.Default(), "")
+	m.link.setDaemon(sock)
+	m.link.setLinked(true)
+	m.Attached.Set([]string{"s-codex"})
+	m.Sessions.Set([]*protocol.SessionInfo{sess})
+	state := m.chatState("s-codex")
+	state.inTerminal = func() {}
+	state.result.Set(chatResult{
+		Loaded: true,
+		Chat: &protocol.Chat{
+			Supported: true,
+			Usage: &protocol.Usage{
+				Model:          "gpt-6.2-sol",
+				Effort:         "medium",
+				PermissionMode: "acceptEdits",
+			},
+		},
+	})
+
+	p := ggui.ProbeBuilder(func() ggui.Widget {
+		return widget.Column(widget.Spacer(), composer(m, "s-codex", state)).Stretch()
+	}, ggui.Sz(960, 460))
+	defer p.Close()
+	m.post = p.Post
+	p.Frame()
+
+	// 1. Model menu shows formatted display names + session-scoped note and sends ConfigureAgent{Model}.
+	modelBtn, ok := p.Semantics().Find(ggui.RoleMenu, "Model")
+	if !ok {
+		t.Fatalf("missing Codex Model menu:\n%s", p.Semantics().String())
+	}
+	p.Click(modelBtn.Rect.Center())
+	p.Frame()
+	sem := p.Semantics()
+	solItem, ok := sem.Find(ggui.RoleMenuItem, "GPT-6.2-Sol")
+	if !ok || solItem.Checked != ggui.Tri(true) {
+		t.Fatalf("expected checked GPT-6.2-Sol item, ok=%v checked=%v:\n%s", ok, solItem.Checked, sem.String())
+	}
+	if _, ok := sem.Find(ggui.RoleMenuItem, "Applies to this session only"); !ok {
+		t.Fatalf("expected session-scoped note in Codex model menu:\n%s", sem.String())
+	}
+	if _, ok := sem.Find(ggui.RoleMenuItem, "The agent keeps these as your default"); ok {
+		t.Fatalf("Codex model menu must not claim global default:\n%s", sem.String())
+	}
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Frame()
+
+	// 2. Effort slider popover shows all 6 tiers (Low..Ultra) for gpt-6.2-sol + session-scoped note.
+	effortBtn, ok := p.Semantics().Find(ggui.RoleButton, "Effort")
+	if !ok {
+		t.Fatalf("missing Codex Effort button:\n%s", p.Semantics().String())
+	}
+	p.Click(effortBtn.Rect.Center())
+	p.Frame()
+	sem = p.Semantics()
+	if sl, ok := sem.Find(ggui.RoleSlider, "Reasoning effort"); !ok || sl.Max != 5 {
+		t.Fatalf("expected 6-tier slider (Max=5) for gpt-6.2-sol, got ok=%v sl=%+v:\n%s", ok, sl, sem.String())
+	}
+	if _, ok := sem.Find(ggui.RoleText, "Applies to this session only"); !ok {
+		t.Fatalf("expected session-scoped note in Codex effort popover:\n%s", sem.String())
+	}
+	ultraBtn, ok := sem.Find(ggui.RoleButton, "Ultra")
+	if !ok {
+		t.Fatalf("missing Ultra effort tick:\n%s", sem.String())
+	}
+	p.Click(ultraBtn.Rect.Center())
+	if !p.WaitFor(func() bool {
+		return len(gotReqs()) >= 1 && state.result.Get().Chat.GetUsage().GetEffort() == "ultra"
+	}, 3*time.Second) {
+		t.Fatalf("timed out waiting for effort=ultra refresh; reqs=%v usage=%+v", gotReqs(), state.result.Get().Chat.GetUsage())
+	}
+	if got := gotReqs()[0].GetEffort(); got != "ultra" {
+		t.Fatalf("first ConfigureAgent effort = %q, want ultra", got)
+	}
+	p.Type(ggui.Mods{}, ggui.KeyEscape)
+	p.Frame()
+
+	// 3. Permission mode menu offers Plan mode and sends ConfigureAgent{Mode: "plan"}.
+	modeBtn, ok := p.Semantics().Find(ggui.RoleMenu, "Permission mode")
+	if !ok {
+		t.Fatalf("missing Codex Permission mode menu:\n%s", p.Semantics().String())
+	}
+	p.Click(modeBtn.Rect.Center())
+	p.Frame()
+	planItem, ok := p.Semantics().Find(ggui.RoleMenuItem, "Plan mode")
+	if !ok {
+		t.Fatalf("missing Plan mode item:\n%s", p.Semantics().String())
+	}
+	p.Click(planItem.Rect.Center())
+	if !p.WaitFor(func() bool {
+		return len(gotReqs()) >= 2 && state.result.Get().Chat.GetUsage().GetPermissionMode() == "plan"
+	}, 3*time.Second) {
+		t.Fatalf("timed out waiting for mode=plan refresh; reqs=%v usage=%+v", gotReqs(), state.result.Get().Chat.GetUsage())
+	}
+	if got := gotReqs()[1].GetMode(); got != "plan" {
+		t.Fatalf("second ConfigureAgent mode = %q, want plan", got)
+	}
+
+	// 4. Selecting gpt-5.5 sends ConfigureAgent{Model: "gpt-5.5"} and narrows Effort slider to 4 tiers (Max=3).
+	modelBtn, _ = p.Semantics().Find(ggui.RoleMenu, "Model")
+	p.Click(modelBtn.Rect.Center())
+	p.Frame()
+	gpt55Item, ok := p.Semantics().Find(ggui.RoleMenuItem, "GPT-5.5")
+	if !ok {
+		t.Fatalf("missing GPT-5.5 item:\n%s", p.Semantics().String())
+	}
+	p.Click(gpt55Item.Rect.Center())
+	if !p.WaitFor(func() bool {
+		return len(gotReqs()) >= 3 && state.result.Get().Chat.GetUsage().GetModel() == "gpt-5.5"
+	}, 3*time.Second) {
+		t.Fatalf("timed out waiting for model=gpt-5.5 refresh; reqs=%v usage=%+v", gotReqs(), state.result.Get().Chat.GetUsage())
+	}
+	p.Frame()
+	effortBtn, _ = p.Semantics().Find(ggui.RoleButton, "Effort")
+	p.Click(effortBtn.Rect.Center())
+	p.Frame()
+	if sl, ok := p.Semantics().Find(ggui.RoleSlider, "Reasoning effort"); !ok || sl.Max != 3 {
+		t.Fatalf("expected 4-tier slider (Max=3) after switching to gpt-5.5, got ok=%v sl=%+v:\n%s", ok, sl, p.Semantics().String())
+	}
+}
+
+func TestSessionScopedControlsRereadsOnlySessionAppliedChanges(t *testing.T) {
+	catalog := &protocol.AgentControls{ModelCatalog: []*protocol.AgentModel{{Id: "gpt-5"}}}
+	for _, tc := range []struct {
+		name string
+		s    *protocol.SessionInfo
+		want bool
+	}{
+		{"codex app-server reports its catalog", &protocol.SessionInfo{Agent: "codex", Controls: catalog}, true},
+		{"codex without a session catalog", &protocol.SessionInfo{Agent: "codex"}, false},
+		{"acp", &protocol.SessionInfo{Agent: "my-acp", Caps: protocol.CapACP}, true},
+		{"omp rpc", &protocol.SessionInfo{Agent: "omp", AgentProtocol: agentspec.ProtocolOMPRPC}, true},
+		{"claude terminal", &protocol.SessionInfo{Agent: "claude", Controls: &protocol.AgentControls{Models: []string{"opus"}}}, false},
+	} {
+		if got := sessionScopedControls(tc.s); got != tc.want {
+			t.Errorf("%s: sessionScopedControls = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

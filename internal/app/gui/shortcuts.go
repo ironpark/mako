@@ -48,11 +48,32 @@ var shortcutList = []shortcutSpec{
 	{ID: "prev_diff", Chord: "alt+cmd+up", Action: "Previous changed file"},
 	{ID: "open_inbox", Chord: "cmd+shift+i", Action: "Open Needs You inbox"},
 	{ID: "side_question", Chord: "cmd+/", Action: "Ask a side question"},
+	{ID: "zoom_in", Chord: "cmd+=", Action: "Zoom in"},
+	{ID: "zoom_out", Chord: "cmd+-", Action: "Zoom out"},
+	{ID: "zoom_reset", Chord: "cmd+0", Action: "Reset zoom"},
 }
 
 // secondaryPaletteChord keeps Cmd+Shift+P opening the command palette unless
 // the user customized the palette shortcut or bound Cmd+Shift+P elsewhere.
 const secondaryPaletteChord = "cmd+shift+p"
+
+type secondaryShortcut struct {
+	key        string
+	forID      string
+	chord      string
+	defaultRef string
+}
+
+// secondaryShortcuts are extra chords bound alongside an uncustomized primary
+// shortcut unless another action claims the chord (e.g. Cmd+Shift+= and numpad
+// +/-/0 for zoom, and Cmd+Shift+P for the command palette).
+var secondaryShortcuts = []secondaryShortcut{
+	{key: "command_palette_alt", forID: "command_palette", chord: secondaryPaletteChord, defaultRef: "cmd+k"},
+	{key: "zoom_in_shift", forID: "zoom_in", chord: "cmd+shift+=", defaultRef: "cmd+="},
+	{key: "zoom_in_numpad", forID: "zoom_in", chord: "cmd+numpadadd", defaultRef: "cmd+="},
+	{key: "zoom_out_numpad", forID: "zoom_out", chord: "cmd+numpadsubtract", defaultRef: "cmd+-"},
+	{key: "zoom_reset_numpad", forID: "zoom_reset", chord: "cmd+numpad0", defaultRef: "cmd+0"},
+}
 
 type shortcutState struct {
 	host         ggui.Host
@@ -241,17 +262,22 @@ func (m *model) syncShortcuts() {
 		return
 	}
 	p := ggui.Peek(m.Prefs)
-	target := make(map[string]string, len(shortcutList)+1)
-	secondaryTaken := false
+	target := make(map[string]string, len(shortcutList)+len(secondaryShortcuts))
 	for _, spec := range shortcutList {
-		chord := shortcutChordOf(p, spec.ID)
-		target[spec.ID] = chord
-		if sameShortcutChord(chord, secondaryPaletteChord) {
-			secondaryTaken = true
-		}
+		target[spec.ID] = shortcutChordOf(p, spec.ID)
 	}
-	if !secondaryTaken && sameShortcutChord(target["command_palette"], "cmd+k") {
-		target["command_palette_alt"] = secondaryPaletteChord
+	chordClaimed := func(chord string) bool {
+		for _, spec := range shortcutList {
+			if sameShortcutChord(target[spec.ID], chord) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, sec := range secondaryShortcuts {
+		if !chordClaimed(sec.chord) && sameShortcutChord(target[sec.forID], sec.defaultRef) {
+			target[sec.key] = sec.chord
+		}
 	}
 	if maps.Equal(st.registered, target) {
 		return
@@ -277,12 +303,24 @@ func (m *model) syncShortcuts() {
 			fn()
 		}))
 	}
-	if alt, ok := target["command_palette_alt"]; ok {
+	for _, sec := range secondaryShortcuts {
+		alt, ok := target[sec.key]
+		if !ok {
+			continue
+		}
+		action := m.shortcutAction(sec.forID)
+		if action == nil {
+			continue
+		}
+		if _, err := ggui.ParseChord(alt); err != nil {
+			continue
+		}
+		fn := action
 		st.handles = append(st.handles, st.host.Shortcut(alt, func() {
 			if m.isRecordingShortcut() {
 				return
 			}
-			m.openPalette()
+			fn()
 		}))
 	}
 	st.registered = target
@@ -340,6 +378,12 @@ func (m *model) shortcutAction(id string) func() {
 				m.openSideQuestion(id)
 			}
 		}
+	case "zoom_in":
+		return m.zoomIn
+	case "zoom_out":
+		return m.zoomOut
+	case "zoom_reset":
+		return m.zoomReset
 	default:
 		return nil
 	}

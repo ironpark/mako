@@ -158,7 +158,7 @@ func asideView(m *model, aside sidebarPageDef, sw *spaceWindowState) ggui.Widget
 	head := widget.Box(widget.Row(
 		pluginIcon(aside.Icon).Size(14).Color(skin.Muted),
 		widget.Text(aside.Title).Size(13).Weight(ggui.WeightMedium).Color(skin.Fg).NoWrap().Ellipsis(),
-	).Gap(6).Align(widget.AlignCenter)).Height(headerHeight).Pad(0, 12)
+	).Gap(6).Align(widget.AlignCenter)).BindHeight(m.headerHeightVal()).Pad(0, 12)
 	return widget.Box(widget.Column(
 		head,
 		hline(),

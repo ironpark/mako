@@ -316,7 +316,92 @@ func buildCodexRemoteTUICommand(
 	return tuiCmd, extraEnv
 }
 
-func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerLaunchConfig, prevThreadID, serviceTier string) (*codexRestartOutcome, error) {
+type codexRestartOverrides struct {
+	model       string
+	effort      string
+	approval    string
+	sandbox     string
+	serviceTier string
+}
+
+type codexBootSnapshot struct {
+	usage      *protocol.Usage
+	fastMode   bool
+	models     []agent.ModelInfo
+	entries    []appserver.ModelListEntry
+	model      string
+	effort     string
+	approval   string
+	sandbox    string
+	collabMode string
+	permMode   string
+}
+
+func readCodexBootSnapshot(ctx context.Context, client *appserver.AppServerClient, env map[string]string, split appserver.RemoteLaunchSplit) codexBootSnapshot {
+	snap := codexBootSnapshot{usage: &protocol.Usage{}}
+	if rl, err := client.RateLimitsRead(ctx); err == nil {
+		applyRateLimits(snap.usage, rl.RateLimits)
+	}
+	var cfgRes appserver.ConfigReadResult
+	if res, err := client.ConfigRead(ctx); err == nil {
+		cfgRes = res
+	}
+	entries, models, defaultModel, defaultEffort := fetchCodexModelCatalog(ctx, client, env)
+	snap.entries = entries
+	snap.models = models
+
+	snap.model = cmp.Or(split.Model, cfgRes.Config.Model, defaultModel)
+	snap.effort = cmp.Or(split.Effort, cfgRes.Config.ModelReasoningEffort, defaultEffort)
+	snap.approval = cmp.Or(split.ApprovalPolicy, parseCodexApproval(cfgRes.Config.ApprovalPolicy))
+	snap.sandbox = cmp.Or(normalizeCodexSandboxString(split.Sandbox), normalizeCodexSandboxString(cfgRes.Config.SandboxMode))
+	snap.permMode = codexPermissionMode(snap.approval, snap.sandbox, "")
+
+	if snap.model != "" {
+		snap.usage.Model = snap.model
+	}
+	if snap.effort != "" {
+		snap.usage.Effort = snap.effort
+	}
+	if snap.permMode != "" {
+		snap.usage.PermissionMode = snap.permMode
+	}
+	if tier := cmp.Or(split.ServiceTier, cfgRes.Config.ServiceTier); tier != "" {
+		snap.fastMode = appserver.IsFastServiceTier(tier)
+		snap.usage.FastMode = new(snap.fastMode)
+	}
+	return snap
+}
+
+func (s *codexBootSnapshot) applyResumeResult(res appserver.ThreadResumeResult, fallbackTier string) {
+	applyThreadMetadata(s.usage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox, res.CollaborationMode)
+	if s.usage.GetModel() != "" {
+		s.model = s.usage.GetModel()
+	}
+	if s.usage.GetEffort() != "" {
+		s.effort = s.usage.GetEffort()
+	}
+	if a := parseCodexApproval(res.ApprovalPolicy); a != "" {
+		s.approval = a
+	}
+	if sb := normalizeCodexSandbox(res.Sandbox); sb != "" {
+		s.sandbox = sb
+	}
+	if res.CollaborationMode != nil && res.CollaborationMode.Mode != "" {
+		s.collabMode = strings.TrimSpace(res.CollaborationMode.Mode)
+	}
+	if s.usage.GetPermissionMode() != "" {
+		s.permMode = s.usage.GetPermissionMode()
+	}
+	if res.ServiceTier != "" {
+		s.fastMode = appserver.IsFastServiceTier(res.ServiceTier)
+		s.usage.FastMode = new(s.fastMode)
+	} else if fallbackTier != "" {
+		s.fastMode = appserver.IsFastServiceTier(fallbackTier)
+		s.usage.FastMode = new(s.fastMode)
+	}
+}
+
+func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerLaunchConfig, prevThreadID string, overrides codexRestartOverrides) (*codexRestartOutcome, error) {
 	started, err := d.startCodexAppServerProcess(ctx, cfg)
 	if err != nil {
 		return nil, err
@@ -325,17 +410,7 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
 	defer bootCancel()
 
-	initUsage := &protocol.Usage{}
-	if rl, err := started.client.RateLimitsRead(bootCtx); err == nil {
-		applyRateLimits(initUsage, rl.RateLimits)
-	}
-	var initFastMode bool
-	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
-		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
-		if cfgRes.Config.ServiceTier != "" {
-			initUsage.FastMode = new(initFastMode)
-		}
-	}
+	snap := readCodexBootSnapshot(bootCtx, started.client, cfg.serverEnv, cfg.split)
 
 	var (
 		threadID      string
@@ -345,15 +420,19 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 	)
 	if prevThreadID != "" {
 		cwd := cmp.Or(cfg.split.Cwd, cfg.project)
-		res, err := resumeCodexThread(bootCtx, started.client, appserver.ThreadResumeParams{
+		resumeParams := appserver.ThreadResumeParams{
 			ThreadID:       prevThreadID,
 			ExcludeTurns:   true,
 			Cwd:            cwd,
-			Model:          cfg.split.Model,
-			ServiceTier:    serviceTier,
-			ApprovalPolicy: cfg.split.ApprovalPolicy,
-			Sandbox:        cfg.split.Sandbox,
-		})
+			Model:          cmp.Or(overrides.model, cfg.split.Model),
+			ServiceTier:    overrides.serviceTier,
+			ApprovalPolicy: cmp.Or(overrides.approval, cfg.split.ApprovalPolicy),
+			Sandbox:        cmp.Or(overrides.sandbox, cfg.split.Sandbox),
+		}
+		if effort := cmp.Or(overrides.effort, cfg.split.Effort); effort != "" {
+			resumeParams.Config = map[string]any{"model_reasoning_effort": effort}
+		}
+		res, err := resumeCodexThread(bootCtx, started.client, resumeParams)
 		if err != nil {
 			d.log.Warn("codex app-server: failed to resume thread after force restart",
 				"session", cfg.sessionID, "thread", prevThreadID, "err", err)
@@ -361,14 +440,7 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 			threadID = cmp.Or(res.Thread.ID, prevThreadID)
 			threadPath = res.Thread.Path
 			resumedThread = threadID != ""
-			applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
-			if res.ServiceTier != "" {
-				initFastMode = appserver.IsFastServiceTier(res.ServiceTier)
-				initUsage.FastMode = new(initFastMode)
-			} else if serviceTier != "" {
-				initFastMode = appserver.IsFastServiceTier(serviceTier)
-				initUsage.FastMode = new(initFastMode)
-			}
+			snap.applyResumeResult(res, overrides.serviceTier)
 			if res.Thread.Goal != nil && threadID != "" {
 				initGoal = appserver.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
 			}
@@ -399,6 +471,7 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 		agent.EnsureLocalProxyBypass(&tmp)
 		tuiEnv = tmp.Env
 	}
+	initUsage := snap.usage
 	if initUsage.IsZero() {
 		initUsage = nil
 	}
@@ -412,7 +485,15 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 		userAgent:     started.initRes.UserAgent,
 		initUsage:     initUsage,
 		initGoal:      initGoal,
-		initFastMode:  initFastMode,
+		initFastMode:  snap.fastMode,
+		initModels:    snap.models,
+		initEntries:   snap.entries,
+		initModel:     snap.model,
+		initEffort:    snap.effort,
+		initMode:      snap.permMode,
+		initCollab:    snap.collabMode,
+		initApproval:  snap.approval,
+		initSandbox:   snap.sandbox,
 		threadID:      threadID,
 		threadPath:    threadPath,
 		resumedThread: resumedThread,
@@ -527,27 +608,13 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 	bootCtx, bootCancel := context.WithTimeout(ctx, codexServerBootTimeout)
 	defer bootCancel()
 
-	initUsage := &protocol.Usage{}
-	if rl, err := started.client.RateLimitsRead(bootCtx); err == nil {
-		applyRateLimits(initUsage, rl.RateLimits)
-	}
-	var initFastMode bool
-	if cfgRes, err := started.client.ConfigRead(bootCtx); err == nil {
-		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
-		if cfgRes.Config.ServiceTier != "" {
-			initUsage.FastMode = new(initFastMode)
-		}
-	}
-	if split.ServiceTier != "" {
-		initFastMode = appserver.IsFastServiceTier(split.ServiceTier)
-		initUsage.FastMode = new(initFastMode)
-	}
+	snap := readCodexBootSnapshot(bootCtx, started.client, serverEnv, split)
 
 	cwd := cmp.Or(split.Cwd, project)
 	targetID := cmp.Or(*conversationID, split.ResumeID)
 	var threadID, threadPath string
 	if targetID != "" {
-		res, err := resumeCodexThread(bootCtx, started.client, appserver.ThreadResumeParams{
+		resumeParams := appserver.ThreadResumeParams{
 			ThreadID:       targetID,
 			ExcludeTurns:   true,
 			Cwd:            cwd,
@@ -555,7 +622,11 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 			ServiceTier:    split.ServiceTier,
 			ApprovalPolicy: split.ApprovalPolicy,
 			Sandbox:        split.Sandbox,
-		})
+		}
+		if split.Effort != "" {
+			resumeParams.Config = map[string]any{"model_reasoning_effort": split.Effort}
+		}
+		res, err := resumeCodexThread(bootCtx, started.client, resumeParams)
 		if err != nil {
 			return fail("thread/resume failed", err)
 		}
@@ -564,23 +635,27 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 			return fail("empty thread id", errors.New("server returned empty thread id"))
 		}
 		threadPath = res.Thread.Path
-		applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
-		if res.ServiceTier != "" {
-			initFastMode = appserver.IsFastServiceTier(res.ServiceTier)
-			initUsage.FastMode = new(initFastMode)
-		}
+		snap.applyResumeResult(res, "")
 
 		bridge.mu.Lock()
 		bridge.tid = threadID
 		bridge.pendingPath = threadPath
 		bridge.subscribed = true
-		bridge.initFastMode = initFastMode
-		bridge.fastMode = initFastMode
+		bridge.initFastMode = snap.fastMode
+		bridge.fastMode = snap.fastMode
+		bridge.modelCatalog = snap.models
+		bridge.modelEntries = snap.entries
+		bridge.model = snap.model
+		bridge.effort = snap.effort
+		bridge.approvalPolicy = snap.approval
+		bridge.sandboxMode = snap.sandbox
+		bridge.collabMode = snap.collabMode
+		bridge.permissionMode = snap.permMode
 		if split.ServiceTier != "" {
 			bridge.serviceTierOverride = split.ServiceTier
 		}
-		if !initUsage.IsZero() {
-			bridge.initUsage = initUsage
+		if !snap.usage.IsZero() {
+			bridge.initUsage = snap.usage
 		}
 		if res.Thread.Goal != nil {
 			bridge.initGoal = appserver.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
@@ -601,13 +676,21 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 		// The bridge receives `thread/started` as soon as the TUI creates the thread
 		// and subscribes via `thread/resume` once the rollout materializes.
 		bridge.mu.Lock()
-		bridge.initFastMode = initFastMode
-		bridge.fastMode = initFastMode
+		bridge.initFastMode = snap.fastMode
+		bridge.fastMode = snap.fastMode
+		bridge.modelCatalog = snap.models
+		bridge.modelEntries = snap.entries
+		bridge.model = snap.model
+		bridge.effort = snap.effort
+		bridge.approvalPolicy = snap.approval
+		bridge.sandboxMode = snap.sandbox
+		bridge.collabMode = snap.collabMode
+		bridge.permissionMode = snap.permMode
 		if split.ServiceTier != "" {
 			bridge.serviceTierOverride = split.ServiceTier
 		}
-		if !initUsage.IsZero() {
-			bridge.initUsage = initUsage
+		if !snap.usage.IsZero() {
+			bridge.initUsage = snap.usage
 		}
 		bridge.mu.Unlock()
 	}
@@ -642,6 +725,7 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 	b.session = s
 	b.onTaskRelease = func() { d.refreshActivity(s) }
 	unsupported := b.bgUnsupported
+	modes, modelIDs, efforts, protoCatalog, hasControls := b.controlsSnapshotLocked()
 	b.mu.Unlock()
 
 	if !unsupported {
@@ -666,6 +750,9 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 		d.codexBridges = map[string]*codexBridge{}
 	}
 	d.codexBridges[s.ID()] = b
+	if hasControls {
+		s.SetDynamicControls(modes, modelIDs, efforts, protoCatalog)
+	}
 	s.SetFastModeSupported(true)
 	d.codexMu.Unlock()
 
@@ -813,17 +900,13 @@ func (d *Daemon) reattachCodexBridge(
 		return nil, err
 	}
 
-	initUsage := &protocol.Usage{}
-	if rl, err := client.RateLimitsRead(bootCtx); err == nil {
-		applyRateLimits(initUsage, rl.RateLimits)
+	var split appserver.RemoteLaunchSplit
+	var serverEnv map[string]string
+	if cfg != nil {
+		split = cfg.split
+		serverEnv = cfg.serverEnv
 	}
-	var initFastMode bool
-	if cfgRes, err := client.ConfigRead(bootCtx); err == nil {
-		initFastMode = appserver.IsFastServiceTier(cfgRes.Config.ServiceTier)
-		if cfgRes.Config.ServiceTier != "" {
-			initUsage.FastMode = new(initFastMode)
-		}
-	}
+	snap := readCodexBootSnapshot(bootCtx, client, serverEnv, split)
 
 	threadID := ""
 	if info != nil {
@@ -856,10 +939,16 @@ func (d *Daemon) reattachCodexBridge(
 				}
 				threadPath = readRes.Thread.Path
 				threadStatus = readRes.Thread.Status
-				applyThreadMetadata(initUsage, readRes.Thread.Model, readRes.Thread.ReasoningEffort, nil, nil)
+				applyThreadMetadata(snap.usage, readRes.Thread.Model, readRes.Thread.ReasoningEffort, nil, nil, nil)
+				if readRes.Thread.Model != "" {
+					snap.model = readRes.Thread.Model
+				}
+				if readRes.Thread.ReasoningEffort != "" {
+					snap.effort = readRes.Thread.ReasoningEffort
+				}
 				if readRes.ServiceTier != "" {
-					initFastMode = appserver.IsFastServiceTier(readRes.ServiceTier)
-					initUsage.FastMode = new(initFastMode)
+					snap.fastMode = appserver.IsFastServiceTier(readRes.ServiceTier)
+					snap.usage.FastMode = new(snap.fastMode)
 				}
 				if readRes.Thread.Goal != nil {
 					initGoal = appserver.MapThreadGoal(readRes.Thread.Goal, threadID, true, true, time.Now())
@@ -893,11 +982,7 @@ func (d *Daemon) reattachCodexBridge(
 			if !readOK && res.Thread.Status.Type != "" {
 				threadStatus = res.Thread.Status
 			}
-			applyThreadMetadata(initUsage, res.Model, res.ReasoningEffort, res.ApprovalPolicy, res.Sandbox)
-			if res.ServiceTier != "" {
-				initFastMode = appserver.IsFastServiceTier(res.ServiceTier)
-				initUsage.FastMode = new(initFastMode)
-			}
+			snap.applyResumeResult(res, "")
 			if res.Thread.Goal != nil {
 				initGoal = appserver.MapThreadGoal(res.Thread.Goal, threadID, true, true, time.Now())
 			}
@@ -931,13 +1016,21 @@ func (d *Daemon) reattachCodexBridge(
 	bridge.tid = threadID
 	bridge.pendingPath = threadPath
 	bridge.subscribed = subscribed
-	bridge.initFastMode = initFastMode
-	bridge.fastMode = initFastMode
-	if initFastMode {
+	bridge.initFastMode = snap.fastMode
+	bridge.fastMode = snap.fastMode
+	bridge.modelCatalog = snap.models
+	bridge.modelEntries = snap.entries
+	bridge.model = snap.model
+	bridge.effort = snap.effort
+	bridge.approvalPolicy = snap.approval
+	bridge.sandboxMode = snap.sandbox
+	bridge.collabMode = snap.collabMode
+	bridge.permissionMode = snap.permMode
+	if snap.fastMode {
 		bridge.serviceTierOverride = appserver.ServiceTierForFastMode(true)
 	}
-	if !initUsage.IsZero() {
-		bridge.initUsage = initUsage
+	if !snap.usage.IsZero() {
+		bridge.initUsage = snap.usage
 	}
 	bridge.initGoal = initGoal
 	switch threadStatus.Type {
@@ -1271,6 +1364,13 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 	if desiredServiceTier == "" && b.fastMode {
 		desiredServiceTier = appserver.ServiceTierForFastMode(true)
 	}
+	restartOverrides := codexRestartOverrides{
+		model:       cmp.Or(b.modelOverride, b.model),
+		effort:      cmp.Or(b.effortOverride, b.effort),
+		approval:    b.approvalPolicy,
+		sandbox:     b.sandboxMode,
+		serviceTier: desiredServiceTier,
+	}
 	b.mu.Unlock()
 
 	if s != nil {
@@ -1339,7 +1439,7 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		case restartFn != nil:
 			outcome, err = restartFn(ctx, prevThreadID)
 		case launchCfg != nil:
-			outcome, err = d.restartManagedCodexServer(ctx, *launchCfg, prevThreadID, desiredServiceTier)
+			outcome, err = d.restartManagedCodexServer(ctx, *launchCfg, prevThreadID, restartOverrides)
 		default:
 			err = errors.New("codex app-server: restart unavailable")
 		}
@@ -1385,12 +1485,37 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		b.abandoned = map[string]bool{}
 		b.fastMode = outcome.initFastMode
 		b.initFastMode = outcome.initFastMode
+		if len(outcome.initModels) > 0 {
+			b.modelCatalog = outcome.initModels
+			b.modelEntries = outcome.initEntries
+		}
+		if outcome.initModel != "" {
+			b.model = outcome.initModel
+		}
+		if outcome.initEffort != "" {
+			b.effort = outcome.initEffort
+		}
+		if outcome.initMode != "" {
+			b.permissionMode = outcome.initMode
+		}
+		if outcome.initCollab != "" {
+			b.collabMode = outcome.initCollab
+		}
+		if outcome.initApproval != "" {
+			b.approvalPolicy = outcome.initApproval
+		}
+		if outcome.initSandbox != "" {
+			b.sandboxMode = outcome.initSandbox
+		}
 		if outcome.resumedThread && outcome.threadID != "" {
 			b.serviceTierOverride = appserver.ServiceTierForFastMode(outcome.initFastMode)
 		} else {
 			b.serviceTierOverride = ""
 		}
 		b.serviceTierDirty = false
+		b.modelDirty = false
+		b.effortDirty = false
+		b.modeDirty = false
 		if outcome.resumedThread && outcome.threadID != "" {
 			b.tid = outcome.threadID
 			b.subscribed = true
@@ -1413,9 +1538,11 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 			b.watchProcessExit(exited, gen)
 		}
 		if s != nil {
+			b.publishControls(s)
 			s.ReportFastMode(outcome.initFastMode)
 			if outcome.initUsage != nil && !outcome.initUsage.IsZero() {
 				s.Report(outcome.initUsage)
+				d.live.notifyChanged(s.ID())
 			}
 			if outcome.resumedThread && outcome.threadID != "" {
 				if outcome.initGoal != nil {

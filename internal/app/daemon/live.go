@@ -338,6 +338,21 @@ func (c *liveChat) tell(l *protocol.ChatLive) {
 	}
 }
 
+// notifyChanged tells WatchChat followers of sessionID to re-read chat metadata
+// (e.g. after thread/settings/updated or ConfigureAgent updates model, effort,
+// or permission mode).
+func (h *liveHub) notifyChanged(sessionID string) {
+	if h == nil || sessionID == "" {
+		return
+	}
+	key := liveKey(sessionID, "")
+	h.mu.Lock()
+	if c := h.chats[key]; c != nil && len(c.subs) > 0 {
+		c.tell(c.live(true))
+	}
+	h.mu.Unlock()
+}
+
 // follow is what the conversation key's followers hear, the first at
 // once, until stop; size says how large its log is now. The first
 // follower starts its look-out, and the last stops it.

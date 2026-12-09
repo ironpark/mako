@@ -701,7 +701,7 @@ func filesView(m *model, p panelRoots, withHeader bool) ggui.Widget {
 		return widget.Column(note, widget.Expanded(content)).Stretch()
 	}
 	header := widget.Column(
-		widget.Box(filesHeaderRow(m, p, true)).Height(tabBarHeight).Pad(0, 6, 0, 12),
+		widget.Box(filesHeaderRow(m, p, true)).BindHeight(m.tabBarHeightVal()).Pad(0, 6, 0, 12),
 		note,
 	).Stretch()
 	return treeOverPane(header, list,
