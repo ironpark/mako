@@ -77,7 +77,7 @@ func TestDetachedPaneViewAndReturn(t *testing.T) {
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
-	m.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta", "s3": "gamma"})
+	m.sessions.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta", "s3": "gamma"})
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
 	m.moveTab("s3", m.layout.peekTree().groups()[1].ID, 1)
@@ -163,11 +163,11 @@ func TestSpaceWindowIndependentFromMainWindow(t *testing.T) {
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-work", NodeId: "n1", Agent: "claude", Project: "/work/app", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-oss", NodeId: "n1", Agent: "codex", Project: "/oss/mako", Owner: "github.com/oss", State: protocol.StateRunning},
 	})
-	m.Titles.Set(map[string]string{"s-work": "Work agent", "s-oss": "OSS agent"})
+	m.sessions.Titles.Set(map[string]string{"s-work": "Work agent", "s-oss": "OSS agent"})
 	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.showTab("s-work")
@@ -230,7 +230,7 @@ func TestMultiWindowConfirmationOpensWhereAsked(t *testing.T) {
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
-	m.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta"})
+	m.sessions.Titles.Set(map[string]string{"s1": "alpha", "s2": "beta"})
 	m.showTab("s1")
 	m.splitTab("s2", 1, dropRight)
 	pane := paneRef{Key: m.ws.layoutKey, GroupID: m.layout.peekTree().groups()[1].ID}

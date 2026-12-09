@@ -1,0 +1,1144 @@
+package gui
+
+import (
+	"cmp"
+	"maps"
+	"reflect"
+	"slices"
+	"strconv"
+	"time"
+
+	"github.com/ironpark/ggui"
+	"google.golang.org/protobuf/proto"
+
+	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/mdview"
+	"github.com/ironpark/mako/internal/wire/config"
+	"github.com/ironpark/mako/internal/wire/protocol"
+)
+
+// sessionViewState owns the UI-goroutine-only mesh connection, node/session
+// list, terminal attachment, unread/notification, launch-tab, per-session chat
+// and usage overlay, hook dedup, and project-agent view state.
+//
+// Thread ownership: every field and method on sessionViewState MUST be accessed
+// on the UI goroutine only. Workers hand results back via model.post / fetch /
+// ggui.Async. Cross-goroutine state (daemonLink, windowRegistry, daemonLog,
+// devicesAt, notifyFailed) stays completely separate from this struct.
+type sessionViewState struct {
+	// Mesh connection, nodes, sessions, and launchable agent targets.
+	Conn     *ggui.StateValue[connState]
+	Nodes    *ggui.StateValue[[]*protocol.Node]
+	Sessions *ggui.StateValue[[]*protocol.SessionInfo]
+	Agents   *ggui.StateValue[[]string] // what this node can launch, as agent:profile targets
+
+	// Attachment, in-place resume, titles, unread attention, notices, and times.
+	Attached *ggui.StateValue[[]string]        // tabs whose terminal is connected
+	Resuming *ggui.StateValue[map[string]bool] // sessions with a ResumeSession RPC in flight
+	Titles   *ggui.StateValue[map[string]string]
+	// Unread are the sessions that finished or asked out of view; see attention.go.
+	Unread *ggui.StateValue[map[string]bool]
+	// seeing is the attention, by session, the window last told a daemon the
+	// user saw, so it tells each once.
+	seeing map[string]uint64
+	// toastedNotices tracks the latest session Notice (by session start time
+	// and seq) already surfaced as a toast in this window.
+	toastedNotices map[string]toastedNotice
+	// Printed is when each session last said something, to the minute, kept
+	// apart from Sessions so a busy program does not redraw every list of them;
+	// Minute moves on each minute, so the times shown age.
+	Printed *ggui.StateValue[map[string]time.Time]
+	Minute  *ggui.StateValue[time.Time]
+
+	// Per-session chat views, image cache, and usage overlays.
+	ChatModes  *ggui.StateValue[map[string]bool] // true shows chat; terminal stays attached
+	chats      map[string]*chatState
+	chatImages *imageCache
+	usages     map[string]*usageState // for the usage overlay
+	// UsagesRev counts the entries put in usages, which is no signal: a view
+	// listing them reads it to see the ones added since it was built.
+	UsagesRev *ggui.StateValue[int]
+
+	// Session worktree/repo hook notification deduplication.
+	hooksNoted      map[string]time.Time // command files told of as skipped/failed, when; see worktreehooks.go
+	repoHooksNoted  map[string]time.Time // repositories' hooks files answered for, by node and file, when; see repohooks.go
+	repoHooksAsking map[string]bool      // repositories' hooks files currently being asked about
+
+	// Project agents panel view and per-node project scope push tracking.
+	ProjectAgents         *ggui.StateValue[projectAgentsView]
+	projectAgentsGen      uint64
+	projectAgentsBusy     bool
+	projectAgentsBusyRoot fileRoot
+	projectsSent          map[string][]*protocol.ProjectScope // by node, the projects its daemon was last told
+
+	// New-session launch tabs and last launched agent.
+	launches  map[string]*launchState
+	launchSeq int
+	lastAgent string
+
+	// Terminal connections, recent open/kill reconciliation, subagent parent
+	// memory, dial/redial tracking, and idle sleep state.
+	conns           map[string]*termConn
+	killed          map[string]time.Time      // sessions killed here, kept out of stale polls until killedLinger
+	opened          map[string]openedSession  // sessions just opened here, kept across stale polls until openedLinger
+	subagentParents map[string]subagentParent // remembered parent link & node metadata for spawned subagents
+	dialing         map[string]bool
+	redials         map[string]redial // see redialDue
+	sleeps          sleeps            // see sleepIdle
+}
+
+func newSessionViewState(cfg *config.Config) *sessionViewState {
+	var targets []string
+	if cfg != nil {
+		targets = agentspec.Targets(cfg.Agents)
+	}
+	return &sessionViewState{
+		Conn:            ggui.State(connState{}).WithEqual(deepEqual),
+		Nodes:           ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
+		Sessions:        ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
+		Agents:          ggui.State(targets).WithEqual(slices.Equal),
+		Attached:        ggui.State([]string(nil)).WithEqual(slices.Equal),
+		Resuming:        ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		Titles:          ggui.State(map[string]string{}).WithEqual(func(a, b map[string]string) bool { return reflect.DeepEqual(a, b) }),
+		Unread:          ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		seeing:          map[string]uint64{},
+		toastedNotices:  map[string]toastedNotice{},
+		Printed:         ggui.State(map[string]time.Time{}).WithEqual(func(a, b map[string]time.Time) bool { return reflect.DeepEqual(a, b) }),
+		Minute:          ggui.State(time.Now().Truncate(time.Minute)),
+		ChatModes:       ggui.State(map[string]bool{}).WithEqual(maps.Equal),
+		chats:           map[string]*chatState{},
+		chatImages:      newImageCache(),
+		usages:          map[string]*usageState{},
+		UsagesRev:       ggui.State(0),
+		hooksNoted:      map[string]time.Time{},
+		repoHooksNoted:  map[string]time.Time{},
+		repoHooksAsking: map[string]bool{},
+		ProjectAgents:   ggui.State(projectAgentsView{}).WithEqual(deepEqual),
+		projectsSent:    map[string][]*protocol.ProjectScope{},
+		launches:        map[string]*launchState{},
+		conns:           map[string]*termConn{},
+		killed:          map[string]time.Time{},
+		opened:          map[string]openedSession{},
+		subagentParents: map[string]subagentParent{},
+		dialing:         map[string]bool{},
+		redials:         map[string]redial{},
+	}
+}
+
+// Connection & mesh nodes ----------------------------------------------------
+
+// conn returns the daemon connection state reactively.
+func (s *sessionViewState) conn() connState { return s.Conn.Get() }
+
+// peekConn returns the daemon connection state without subscribing.
+func (s *sessionViewState) peekConn() connState { return ggui.Peek(s.Conn) }
+
+// selfID returns the connected daemon's node ID without subscribing.
+func (s *sessionViewState) selfID() string { return ggui.Peek(s.Conn).Self.GetId() }
+
+// onThisMachine reports whether node runs on the local daemon's machine.
+func (s *sessionViewState) onThisMachine(node string) bool {
+	return node == "" || node == s.selfID()
+}
+
+// remoteID returns "" for the local daemon's own node, else node.
+func (s *sessionViewState) remoteID(node string) string {
+	if node == s.selfID() {
+		return ""
+	}
+	return node
+}
+
+// setConnError records a disconnected state with reason.
+func (s *sessionViewState) setConnError(reason string) {
+	s.Conn.Set(connState{Err: reason})
+}
+
+// noteConnError records an error while preserving existing OK/Self state.
+func (s *sessionViewState) noteConnError(reason string) {
+	c := ggui.Peek(s.Conn)
+	s.Conn.Set(connState{OK: c.OK, Self: c.Self, Err: reason})
+}
+
+// resetConn clears Conn back to its zero state.
+func (s *sessionViewState) resetConn() { s.Conn.Set(connState{}) }
+
+// clearConnError clears any transient connection error while keeping OK/Self.
+func (s *sessionViewState) clearConnError() {
+	c := ggui.Peek(s.Conn)
+	if c.Err != "" {
+		s.Conn.Set(connState{OK: c.OK, Self: c.Self})
+	}
+}
+
+// setConnected records a healthy daemon connection for self.
+func (s *sessionViewState) setConnected(self *protocol.Node) {
+	s.Conn.Set(connState{OK: true, Self: self})
+}
+
+// nodes returns the known mesh nodes reactively.
+func (s *sessionViewState) nodes() []*protocol.Node { return s.Nodes.Get() }
+
+// peekNodes returns the known mesh nodes without subscribing.
+func (s *sessionViewState) peekNodes() []*protocol.Node { return ggui.Peek(s.Nodes) }
+
+// nodeInfo returns node's record: this daemon's own for this machine, else as
+// the mesh lists it; ok is false for one not listed.
+func (s *sessionViewState) nodeInfo(node string) (*protocol.Node, bool) {
+	if s.onThisMachine(node) {
+		return ggui.Peek(s.Conn).Self, true
+	}
+	return nodeIn(ggui.Peek(s.Nodes), node)
+}
+
+// nodeAtOrSelf returns the local node when nodeID is empty or matches self,
+// otherwise the matching mesh peer node (or nil if unknown).
+func (s *sessionViewState) nodeAtOrSelf(nodeID string) *protocol.Node {
+	self := ggui.Peek(s.Conn).Self
+	if nodeID == "" || nodeID == self.GetId() {
+		return self
+	}
+	for _, n := range ggui.Peek(s.Nodes) {
+		if n.GetId() == nodeID {
+			return n
+		}
+	}
+	return nil
+}
+
+// nodeHas reports whether the node running session id advertises at least
+// revision.
+func (s *sessionViewState) nodeHas(id string, revision int64) bool {
+	info, ok := s.find(id)
+	if !ok {
+		return false
+	}
+	if self := ggui.Peek(s.Conn).Self; self.GetId() == info.GetNodeId() {
+		return self.GetRevision() >= revision
+	}
+	for _, n := range ggui.Peek(s.Nodes) {
+		if n.GetId() == info.GetNodeId() {
+			return n.GetRevision() >= revision
+		}
+	}
+	return false
+}
+
+// Sessions & launchable agents -----------------------------------------------
+
+// list returns the known sessions reactively.
+func (s *sessionViewState) list() []*protocol.SessionInfo { return s.Sessions.Get() }
+
+// peekList returns the known sessions without subscribing.
+func (s *sessionViewState) peekList() []*protocol.SessionInfo { return ggui.Peek(s.Sessions) }
+
+// find returns the session with id without subscribing.
+func (s *sessionViewState) find(id string) (*protocol.SessionInfo, bool) {
+	for _, info := range ggui.Peek(s.Sessions) {
+		if info.GetId() == id {
+			return info, true
+		}
+	}
+	return &protocol.SessionInfo{}, false
+}
+
+// isLive reports whether session id is known and has not exited.
+func (s *sessionViewState) isLive(id string) bool {
+	info, ok := s.find(id)
+	return ok && info.GetState() != protocol.StateExited
+}
+
+// appendIfMissing appends info to Sessions if no session with its ID exists yet.
+func (s *sessionViewState) appendIfMissing(info *protocol.SessionInfo) {
+	if info == nil || info.GetId() == "" {
+		return
+	}
+	if _, exists := s.find(info.GetId()); exists {
+		return
+	}
+	next := slices.Clone(ggui.Peek(s.Sessions))
+	s.Sessions.Set(append(next, info))
+}
+
+// upsert replaces the existing session matching info's ID, or appends it.
+func (s *sessionViewState) upsert(info *protocol.SessionInfo) {
+	id := info.GetId()
+	if id == "" {
+		return
+	}
+	sessions := slices.Clone(ggui.Peek(s.Sessions))
+	for i, cur := range sessions {
+		if cur.GetId() == id {
+			sessions[i] = info
+			s.Sessions.Set(sessions)
+			return
+		}
+	}
+	s.Sessions.Set(append(sessions, info))
+}
+
+// removeSession deletes session id from Sessions.
+func (s *sessionViewState) removeSession(id string) {
+	s.Sessions.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(s.Sessions)), func(info *protocol.SessionInfo) bool {
+		return info.GetId() == id
+	}))
+}
+
+// editSession updates the listed session id on a cloned SessionInfo copy.
+func (s *sessionViewState) editSession(id string, edit func(*protocol.SessionInfo)) {
+	sessions := slices.Clone(ggui.Peek(s.Sessions))
+	for i, info := range sessions {
+		if info.GetId() == id {
+			sessions[i] = proto.CloneOf(info)
+			edit(sessions[i])
+		}
+	}
+	s.Sessions.Set(sessions)
+}
+
+// agents returns the launchable agent targets reactively.
+func (s *sessionViewState) agents() []string { return s.Agents.Get() }
+
+// peekAgents returns the launchable agent targets without subscribing.
+func (s *sessionViewState) peekAgents() []string { return ggui.Peek(s.Agents) }
+
+// setAgents updates the launchable agent targets.
+func (s *sessionViewState) setAgents(targets []string) { s.Agents.Set(targets) }
+
+// Terminal connections, attachment, dialing, redials & resume ----------------
+
+// connOf returns the attached terminal connection for id, or nil.
+func (s *sessionViewState) connOf(id string) *termConn { return s.conns[id] }
+
+// setConn registers conn as the attached terminal for id.
+func (s *sessionViewState) setConn(id string, conn *termConn) {
+	if s.conns == nil {
+		s.conns = map[string]*termConn{}
+	}
+	s.conns[id] = conn
+}
+
+// dropConn closes and removes the terminal attached to id, reporting whether
+// one was present.
+func (s *sessionViewState) dropConn(id string) bool {
+	conn := s.conns[id]
+	if conn == nil {
+		return false
+	}
+	conn.Close()
+	delete(s.conns, id)
+	return true
+}
+
+// dropAllConns closes and removes every attached terminal.
+func (s *sessionViewState) dropAllConns() {
+	for id := range s.conns {
+		s.dropConn(id)
+	}
+}
+
+// detachConn closes id's terminal connection and removes id from Attached if a
+// connection was dropped, reporting whether one was present.
+func (s *sessionViewState) detachConn(id string) bool {
+	if !s.dropConn(id) {
+		return false
+	}
+	s.unmarkAttached(id)
+	return true
+}
+
+// busy reports whether session id's program is currently busy: preferring its
+// live terminal report when attached, else the daemon's polled busy state.
+func (s *sessionViewState) busy(id string) bool {
+	if conn := s.conns[id]; conn != nil {
+		if busy, known := conn.BusyState(); known {
+			return busy
+		}
+	}
+	info, ok := s.find(id)
+	return ok && info.GetBusy() && info.GetState() != protocol.StateExited
+}
+
+// attached returns the attached session tab IDs reactively.
+func (s *sessionViewState) attached() []string { return s.Attached.Get() }
+
+// peekAttached returns the attached session tab IDs without subscribing.
+func (s *sessionViewState) peekAttached() []string { return ggui.Peek(s.Attached) }
+
+// markAttached adds id to Attached.
+func (s *sessionViewState) markAttached(id string) {
+	s.Attached.Set(append(slices.Clone(ggui.Peek(s.Attached)), id))
+}
+
+// unmarkAttached removes id from Attached.
+func (s *sessionViewState) unmarkAttached(id string) {
+	s.Attached.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(s.Attached)), func(tab string) bool { return tab == id }))
+}
+
+// restoreAttachedAt places id back into Attached at prevIdx when valid, or
+// appends it, without duplicating id.
+func (s *sessionViewState) restoreAttachedAt(id string, prevIdx int) {
+	cur := slices.DeleteFunc(slices.Clone(ggui.Peek(s.Attached)), func(tab string) bool { return tab == id })
+	if prevIdx >= 0 && prevIdx <= len(cur) {
+		cur = slices.Insert(cur, prevIdx, id)
+	} else {
+		cur = append(cur, id)
+	}
+	s.Attached.Set(cur)
+}
+
+// clearAttached resets Attached to nil.
+func (s *sessionViewState) clearAttached() { s.Attached.Set(nil) }
+
+// isDialing reports whether a terminal dial for id is in flight.
+func (s *sessionViewState) isDialing(id string) bool { return s.dialing[id] }
+
+// setDialing marks or clears an in-flight terminal dial for id.
+func (s *sessionViewState) setDialing(id string, active bool) {
+	if active {
+		if s.dialing == nil {
+			s.dialing = map[string]bool{}
+		}
+		s.dialing[id] = true
+		return
+	}
+	delete(s.dialing, id)
+}
+
+// redialDue reports whether tab id may be dialed again at now, recording the
+// doubled backoff delay if so.
+func (s *sessionViewState) redialDue(id string, now time.Time) bool {
+	if s.redials == nil {
+		s.redials = map[string]redial{}
+	}
+	r := s.redials[id]
+	if now.Before(r.next) {
+		return false
+	}
+	r.delay = min(max(2*r.delay, redialMin), redialMax)
+	r.next = now.Add(r.delay)
+	s.redials[id] = r
+	return true
+}
+
+// heldUp resets id's redial backoff once its connection has held for redialMax
+// past the last redial window.
+func (s *sessionViewState) heldUp(id string, now time.Time) {
+	if r, ok := s.redials[id]; ok && now.Sub(r.next) >= redialMax {
+		delete(s.redials, id)
+	}
+}
+
+// clearRedial clears backoff state for id.
+func (s *sessionViewState) clearRedial(id string) { delete(s.redials, id) }
+
+// clearRedials clears backoff state for every tab.
+func (s *sessionViewState) clearRedials() { clear(s.redials) }
+
+// canResumeSession reports whether info is exited and both the local daemon and
+// info's host daemon advertise RevisionResumeSession.
+func (s *sessionViewState) canResumeSession(info *protocol.SessionInfo) bool {
+	return info != nil && info.GetState() == protocol.StateExited &&
+		nodeSupportsRevision(ggui.Peek(s.Conn), ggui.Peek(s.Nodes), info.GetNodeId(), protocol.RevisionResumeSession)
+}
+
+// isResuming reports whether session id has a ResumeSession RPC in flight (reactive).
+func (s *sessionViewState) isResuming(id string) bool { return s.Resuming.Get()[id] }
+
+// peekResuming reports whether session id has a ResumeSession RPC in flight (non-reactive).
+func (s *sessionViewState) peekResuming(id string) bool { return ggui.Peek(s.Resuming)[id] }
+
+// setResuming marks or clears an in-flight ResumeSession RPC for id.
+func (s *sessionViewState) setResuming(id string, active bool) {
+	s.Resuming.Update(func(v map[string]bool) map[string]bool {
+		v = maps.Clone(v)
+		if v == nil {
+			v = map[string]bool{}
+		}
+		if active {
+			v[id] = true
+		} else {
+			delete(v, id)
+		}
+		return v
+	})
+}
+
+// Titles, unread attention, notices, printed & minute ------------------------
+
+// titles returns the published session title map reactively.
+func (s *sessionViewState) titles() map[string]string { return s.Titles.Get() }
+
+// peekTitles returns the published session title map without subscribing.
+func (s *sessionViewState) peekTitles() map[string]string { return ggui.Peek(s.Titles) }
+
+// titleOf returns id's cached/live title without subscribing.
+func (s *sessionViewState) titleOf(id string) string { return ggui.Peek(s.Titles)[id] }
+
+// syncTitles merges polled session titles and live attached terminal titles
+// through cache and publishes the result to Titles.
+func (s *sessionViewState) syncTitles(cache *titleCache, now time.Time) {
+	titles := map[string]string{}
+	sessions := ggui.Peek(s.Sessions)
+	ids := make([]string, len(sessions))
+	for i, info := range sessions {
+		ids[i] = info.GetId()
+		if title := protocol.BareTitle(info.GetTitle()); title != "" {
+			titles[info.GetId()] = title
+		}
+	}
+	live := map[string]bool{}
+	for id, conn := range s.conns {
+		if title, known := conn.WindowTitle(); known {
+			title = protocol.BareTitle(title)
+			live[id] = true
+			// Even an empty live title overrides an older polling result.
+			if title == "" {
+				delete(titles, id)
+			} else {
+				titles[id] = title
+			}
+		}
+	}
+	s.Titles.Set(cache.merge(titles, live, ids, now))
+}
+
+// unread returns the unread session map reactively.
+func (s *sessionViewState) unread() map[string]bool { return s.Unread.Get() }
+
+// isUnread reports whether session id is marked unread (reactive).
+func (s *sessionViewState) isUnread(id string) bool { return s.Unread.Get()[id] }
+
+// peekUnread returns the unread session map without subscribing.
+func (s *sessionViewState) peekUnread() map[string]bool { return ggui.Peek(s.Unread) }
+
+// setUnread publishes a replacement unread session map.
+func (s *sessionViewState) setUnread(v map[string]bool) { s.Unread.Set(v) }
+
+// clearUnread removes id from Unread if present.
+func (s *sessionViewState) clearUnread(id string) {
+	unread := ggui.Peek(s.Unread)
+	if !unread[id] {
+		return
+	}
+	next := maps.Clone(unread)
+	delete(next, id)
+	s.Unread.Set(next)
+}
+
+// shouldToastNotice records (startedAt, seq) for session id and reports whether
+// this notice has not yet been surfaced as a toast.
+func (s *sessionViewState) shouldToastNotice(id string, startedAt time.Time, seq uint64) bool {
+	if s.toastedNotices == nil {
+		s.toastedNotices = map[string]toastedNotice{}
+	}
+	if prev, ok := s.toastedNotices[id]; ok && prev.startedAt.Equal(startedAt) && prev.seq >= seq {
+		return false
+	}
+	s.toastedNotices[id] = toastedNotice{startedAt: startedAt, seq: seq}
+	return true
+}
+
+// pruneToastedNotices drops notice dedup entries for sessions no longer present
+// or already exited.
+func (s *sessionViewState) pruneToastedNotices(next []*protocol.SessionInfo) {
+	for id := range s.toastedNotices {
+		if info, ok := sessionIn(next, id); !ok || info.GetState() == protocol.StateExited {
+			delete(s.toastedNotices, id)
+		}
+	}
+}
+
+// beginSeeing records that SeeSession(seq) is being sent for id, returning
+// false if seq (or newer) was already reported.
+func (s *sessionViewState) beginSeeing(id string, seq uint64) bool {
+	if s.seeing[id] >= seq {
+		return false
+	}
+	if s.seeing == nil {
+		s.seeing = map[string]uint64{}
+	}
+	s.seeing[id] = seq
+	return true
+}
+
+// cancelSeeing clears id's in-flight seeing record when the RPC failed and no
+// newer seq superseded it.
+func (s *sessionViewState) cancelSeeing(id string, seq uint64) {
+	if s.seeing[id] == seq {
+		delete(s.seeing, id)
+	}
+}
+
+// printed returns the last-message/print minute map reactively.
+func (s *sessionViewState) printed() map[string]time.Time { return s.Printed.Get() }
+
+// minute returns the current minute clock reactively.
+func (s *sessionViewState) minute() time.Time { return s.Minute.Get() }
+
+// peekMinute returns the current minute clock without subscribing.
+func (s *sessionViewState) peekMinute() time.Time { return ggui.Peek(s.Minute) }
+
+// advanceMinute updates Minute when now truncated to the minute has moved.
+func (s *sessionViewState) advanceMinute(now time.Time) {
+	t := now.Truncate(time.Minute)
+	if !t.Equal(ggui.Peek(s.Minute)) {
+		s.Minute.Set(t)
+	}
+}
+
+// Session lifecycle (opened, killed, subagents, idle sleep) ------------------
+
+// noteOpened records a newly opened session so older in-flight polls cannot
+// drop it before it appears in ListSessions.
+func (s *sessionViewState) noteOpened(info *protocol.SessionInfo, now time.Time) {
+	if info == nil || info.GetId() == "" {
+		return
+	}
+	id := info.GetId()
+	if s.opened == nil {
+		s.opened = map[string]openedSession{}
+	}
+	s.opened[id] = openedSession{info: info, at: now}
+	delete(s.killed, id)
+}
+
+// clearOpened forgets any pending opened-session linger record for id.
+func (s *sessionViewState) clearOpened(id string) { delete(s.opened, id) }
+
+// keepOpenedAt preserves recently opened sessions against an older in-flight
+// poll. For sessions on the local daemon (selfID), a poll that started after
+// entry.at is authoritative and immediately drops missing entries so
+// fast-exiting local sessions are never resurrected for openedLinger. Remote
+// sessions (or polls with zero pollStart) keep the openedLinger grace window.
+// Extras are appended in deterministic (openedAt, id) order.
+func (s *sessionViewState) keepOpenedAt(sessions []*protocol.SessionInfo, pollStart, now time.Time, selfID string) []*protocol.SessionInfo {
+	if len(s.opened) == 0 {
+		return sessions
+	}
+	listed := make(map[string]bool, len(sessions))
+	for _, info := range sessions {
+		listed[info.GetId()] = true
+	}
+	type openedExtra struct {
+		id    string
+		entry openedSession
+	}
+	var extras []openedExtra
+	for id, entry := range s.opened {
+		if listed[id] || now.Sub(entry.at) > openedLinger {
+			delete(s.opened, id)
+			continue
+		}
+		if _, killed := s.killed[id]; killed {
+			delete(s.opened, id)
+			continue
+		}
+		if !pollStart.IsZero() && selfID != "" && entry.info.GetNodeId() == selfID && !pollStart.Before(entry.at) {
+			delete(s.opened, id)
+			continue
+		}
+		extras = append(extras, openedExtra{id: id, entry: entry})
+	}
+	if len(extras) == 0 {
+		return sessions
+	}
+	slices.SortFunc(extras, func(a, b openedExtra) int {
+		if c := a.entry.at.Compare(b.entry.at); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	out := slices.Grow(sessions, len(extras))
+	for _, e := range extras {
+		out = append(out, e.entry.info)
+	}
+	return out
+}
+
+// markKilled records id as killed at now and removes it from Sessions.
+func (s *sessionViewState) markKilled(id string, now time.Time) {
+	if s.killed == nil {
+		s.killed = map[string]time.Time{}
+	}
+	s.killed[id] = now
+	s.removeSession(id)
+}
+
+// dropKilled removes sessions recently killed here from a polled snapshot and
+// forgets each once the daemon omits it or killedLinger has elapsed.
+func (s *sessionViewState) dropKilled(sessions []*protocol.SessionInfo, now time.Time) []*protocol.SessionInfo {
+	if len(s.killed) == 0 {
+		return sessions
+	}
+	listed := make(map[string]bool, len(sessions))
+	for _, info := range sessions {
+		listed[info.GetId()] = true
+	}
+	for id, at := range s.killed {
+		if !listed[id] || now.Sub(at) > killedLinger {
+			delete(s.killed, id)
+		}
+	}
+	return slices.DeleteFunc(sessions, func(info *protocol.SessionInfo) bool {
+		_, gone := s.killed[info.GetId()]
+		return gone
+	})
+}
+
+// subagentParentID returns the remembered parent session ID for id, or "".
+func (s *sessionViewState) subagentParentID(id string) string {
+	return s.subagentParents[id].parentID
+}
+
+// subagentMeta returns the remembered parent/node metadata for subagent id.
+func (s *sessionViewState) subagentMeta(id string) (subagentParent, bool) {
+	meta, ok := s.subagentParents[id]
+	return meta, ok
+}
+
+// noteSubagentParent remembers parent and node metadata for a single subagent.
+func (s *sessionViewState) noteSubagentParent(info *protocol.SessionInfo) {
+	if info == nil || info.GetId() == "" || info.GetParentSessionId() == "" {
+		return
+	}
+	if s.subagentParents == nil {
+		s.subagentParents = map[string]subagentParent{}
+	}
+	s.subagentParents[info.GetId()] = subagentParent{
+		parentID:     info.GetParentSessionId(),
+		parentNodeID: cmp.Or(info.GetParentNodeId(), info.GetNodeId()),
+		nodeID:       info.GetNodeId(),
+	}
+}
+
+// noteSubagentParents remembers parent-child links for every subagent in sessions.
+func (s *sessionViewState) noteSubagentParents(sessions []*protocol.SessionInfo) {
+	if s.subagentParents == nil {
+		s.subagentParents = map[string]subagentParent{}
+	}
+	for _, info := range sessions {
+		s.noteSubagentParent(info)
+	}
+}
+
+// pruneSubagentParents keeps every remembered parent entry reachable along
+// subagentParents chains from any session currently present or in open
+// non-gone tabs, preserving multi-hop chains like lead -> mid -> leaf.
+func (s *sessionViewState) pruneSubagentParents(sessions []*protocol.SessionInfo, tabs []string, gone map[string]bool) {
+	if len(s.subagentParents) == 0 {
+		return
+	}
+	keep := map[string]bool{}
+	markChain := func(id string) {
+		for cur := id; cur != "" && !keep[cur]; {
+			keep[cur] = true
+			meta, ok := s.subagentParents[cur]
+			if !ok {
+				break
+			}
+			cur = meta.parentID
+		}
+	}
+	for _, info := range sessions {
+		if id := info.GetId(); id != "" {
+			markChain(id)
+		}
+	}
+	for _, id := range tabs {
+		if !gone[id] {
+			markChain(id)
+		}
+	}
+	maps.DeleteFunc(s.subagentParents, func(id string, _ subagentParent) bool {
+		return !keep[id]
+	})
+}
+
+// hostIn returns the tab hosting active inside tabs using remembered subagent
+// parent links.
+func (s *sessionViewState) hostIn(x sessionIndex, tabs []string, active string) string {
+	return x.hostInWithParents(tabs, active, s.subagentParents)
+}
+
+// tabHosts resolves each tab in tabs to its host tab using remembered subagent
+// parent links.
+func (s *sessionViewState) tabHosts(x sessionIndex, tabs []string) map[string]string {
+	return x.tabHostsWithParents(tabs, s.subagentParents)
+}
+
+// clearTransientLifecycle drops daemon-specific opened and subagent-parent
+// caches when switching daemons/workspaces.
+func (s *sessionViewState) clearTransientLifecycle() {
+	clear(s.opened)
+	clear(s.subagentParents)
+}
+
+// readyForSleepCheck reports whether sleepCheck has elapsed since the last
+// idle-sleep sweep, advancing the sweep clock and initializing maps if so.
+func (s *sessionViewState) readyForSleepCheck(now time.Time) bool {
+	if now.Sub(s.sleeps.checked) < sleepCheck {
+		return false
+	}
+	s.sleeps.checked = now
+	if s.sleeps.asking == nil {
+		s.sleeps.asking, s.sleeps.retry = map[string]bool{}, map[string]time.Time{}
+	}
+	return true
+}
+
+// canSleepAsk reports whether id is neither currently being put to sleep nor in
+// its post-refusal retry backoff at now.
+func (s *sessionViewState) canSleepAsk(id string, now time.Time) bool {
+	return !s.sleeps.asking[id] && !now.Before(s.sleeps.retry[id])
+}
+
+// beginSleepAsk marks an in-flight SleepSession RPC for id.
+func (s *sessionViewState) beginSleepAsk(id string) {
+	if s.sleeps.asking == nil {
+		s.sleeps.asking = map[string]bool{}
+	}
+	s.sleeps.asking[id] = true
+}
+
+// finishSleepAsk completes an in-flight SleepSession RPC, setting retry backoff
+// on error.
+func (s *sessionViewState) finishSleepAsk(id string, err error, now time.Time) {
+	delete(s.sleeps.asking, id)
+	if err != nil {
+		if s.sleeps.retry == nil {
+			s.sleeps.retry = map[string]time.Time{}
+		}
+		s.sleeps.retry[id] = now.Add(sleepRetry)
+	}
+}
+
+// New-session launch tabs ----------------------------------------------------
+
+// launchOf returns the launchState for tab id, creating one if absent.
+func (s *sessionViewState) launchOf(id string) *launchState {
+	if s.launches == nil {
+		s.launches = map[string]*launchState{}
+	}
+	l := s.launches[id]
+	if l == nil {
+		l = &launchState{
+			Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false),
+			Models: newLaunchModelState(), Skills: newLaunchSkillState(),
+		}
+		s.launches[id] = l
+	}
+	return l
+}
+
+// peekLaunch returns the launchState for tab id without creating one.
+func (s *sessionViewState) peekLaunch(id string) *launchState { return s.launches[id] }
+
+// nextLaunch allocates a fresh launch tab ID and initializes its form to f.
+func (s *sessionViewState) nextLaunch(f newSession) (string, *launchState) {
+	s.launchSeq++
+	id := launchPrefix + strconv.Itoa(s.launchSeq)
+	l := s.launchOf(id)
+	l.Form.Set(f)
+	return id, l
+}
+
+// deleteLaunch removes launch state for tab id.
+func (s *sessionViewState) deleteLaunch(id string) { delete(s.launches, id) }
+
+// noteLastAgent remembers agent as the last launched agent if it is not a shell.
+func (s *sessionViewState) noteLastAgent(agent string) {
+	if !isShellTarget(agent) {
+		s.lastAgent = agent
+	}
+}
+
+// clearLastAgent resets the remembered last launched agent.
+func (s *sessionViewState) clearLastAgent() { s.lastAgent = "" }
+
+// lastLaunchedAgent returns the last non-shell agent launched, or "".
+func (s *sessionViewState) lastLaunchedAgent() string { return s.lastAgent }
+
+// Per-session chat, chat modes, image cache & usage overlays -----------------
+
+// chatOf returns the existing chatState for session id, or nil.
+func (s *sessionViewState) chatOf(id string) *chatState { return s.chats[id] }
+
+// ensureChat returns the chatState for session id, creating one if absent.
+func (s *sessionViewState) ensureChat(id string) *chatState {
+	if state := s.chats[id]; state != nil {
+		return state
+	}
+	if s.chats == nil {
+		s.chats = map[string]*chatState{}
+	}
+	state := newChatState()
+	s.chats[id] = state
+	return state
+}
+
+// isCurrentChat reports whether state is still the active chatState for id.
+func (s *sessionViewState) isCurrentChat(id string, state *chatState) bool {
+	return s.chats[id] == state
+}
+
+// deleteChat removes session id's chatState entry.
+func (s *sessionViewState) deleteChat(id string) { delete(s.chats, id) }
+
+// forEachChat calls fn for each active chatState.
+func (s *sessionViewState) forEachChat(fn func(*chatState)) {
+	for _, state := range s.chats {
+		fn(state)
+	}
+}
+
+// waitChatSideHistories flushes/waits for every chat's side-question history
+// writer during shutdown.
+func (s *sessionViewState) waitChatSideHistories() {
+	for _, chat := range s.chats {
+		if chat.side.history != nil {
+			chat.side.history.writer.wait()
+		}
+	}
+}
+
+// chatMode reports session id's explicit chat-mode override reactively.
+func (s *sessionViewState) chatMode(id string) (bool, bool) {
+	chat, ok := s.ChatModes.Get()[id]
+	return chat, ok
+}
+
+// setChatMode records an explicit chat-vs-terminal preference for session id.
+func (s *sessionViewState) setChatMode(id string, chat bool) {
+	s.ChatModes.Update(func(v map[string]bool) map[string]bool {
+		v = maps.Clone(v)
+		if v == nil {
+			v = map[string]bool{}
+		}
+		v[id] = chat
+		return v
+	})
+}
+
+// cachedImage returns the cached image state for key, or starts read once.
+func (s *sessionViewState) cachedImage(key string, read func(done func(decodedImage, error))) *ggui.StateValue[mdview.Image] {
+	if img, ok := s.chatImages.get(key); ok {
+		return img
+	}
+	img := s.chatImages.add(key)
+	read(func(d decodedImage, err error) { s.chatImages.set(key, img, asMDImage(d, err)) })
+	return img
+}
+
+// usageOf returns the existing usageState for session id, or nil.
+func (s *sessionViewState) usageOf(id string) *usageState { return s.usages[id] }
+
+// ensureUsage returns the usageState for session id, creating one and bumping
+// UsagesRev if absent.
+func (s *sessionViewState) ensureUsage(id string) *usageState {
+	if state := s.usages[id]; state != nil {
+		return state
+	}
+	if s.usages == nil {
+		s.usages = map[string]*usageState{}
+	}
+	state := &usageState{usage: ggui.State(&protocol.Usage{}).WithEqual(protocol.Same)}
+	s.usages[id] = state
+	s.UsagesRev.Update(func(n int) int { return n + 1 })
+	return state
+}
+
+// isCurrentUsage reports whether state is still the active usageState for id.
+func (s *sessionViewState) isCurrentUsage(id string, state *usageState) bool {
+	return s.usages[id] == state
+}
+
+// usagesRev reads UsagesRev reactively so aggregate views track newly created
+// usageState entries.
+func (s *sessionViewState) usagesRev() int { return s.UsagesRev.Get() }
+
+// Hooks, project agents & node project scope pushes --------------------------
+
+// claimHookNotice reports whether key is outside its cooldown window at now,
+// recording now if so.
+func (s *sessionViewState) claimHookNotice(key string, now time.Time, cooldown time.Duration) bool {
+	if at, ok := s.hooksNoted[key]; ok && now.Sub(at) < cooldown {
+		return false
+	}
+	if s.hooksNoted == nil {
+		s.hooksNoted = map[string]time.Time{}
+	}
+	s.hooksNoted[key] = now
+	return true
+}
+
+// claimHookOnce reports whether key has never been noted, recording now if so.
+func (s *sessionViewState) claimHookOnce(key string, now time.Time) bool {
+	if _, seen := s.hooksNoted[key]; seen {
+		return false
+	}
+	if s.hooksNoted == nil {
+		s.hooksNoted = map[string]time.Time{}
+	}
+	s.hooksNoted[key] = now
+	return true
+}
+
+// beginRepoHookCheck reports whether key may issue a RepoTrust check at now
+// (not within cooldown and not already asking), marking it in-flight if so.
+func (s *sessionViewState) beginRepoHookCheck(key string, now time.Time, cooldown time.Duration) bool {
+	if at, ok := s.repoHooksNoted[key]; ok && now.Sub(at) < cooldown {
+		return false
+	}
+	if s.repoHooksAsking[key] {
+		return false
+	}
+	if s.repoHooksAsking == nil {
+		s.repoHooksAsking = map[string]bool{}
+	}
+	s.repoHooksAsking[key] = true
+	return true
+}
+
+// finishRepoHookCheck clears key's in-flight flag and, on success, records the
+// cooldown timestamp.
+func (s *sessionViewState) finishRepoHookCheck(key string, err error, now time.Time) {
+	delete(s.repoHooksAsking, key)
+	if err != nil {
+		return
+	}
+	if s.repoHooksNoted == nil {
+		s.repoHooksNoted = map[string]time.Time{}
+	}
+	s.repoHooksNoted[key] = now
+}
+
+// projectAgents returns the project-agents panel view reactively.
+func (s *sessionViewState) projectAgents() projectAgentsView { return s.ProjectAgents.Get() }
+
+// isProjectAgentsBusy reports whether a ProjectAgents load for root is already
+// active or showing its loading state.
+func (s *sessionViewState) isProjectAgentsBusy(root fileRoot) bool {
+	v := ggui.Peek(s.ProjectAgents)
+	return (s.projectAgentsBusy && s.projectAgentsBusyRoot == root) || (v.Root == root && v.Loading)
+}
+
+// failProjectAgents cancels any in-flight ProjectAgents fetch and publishes an
+// immediate loaded error state for root when it differs from the current view.
+func (s *sessionViewState) failProjectAgents(root fileRoot, wantErr string) {
+	v := ggui.Peek(s.ProjectAgents)
+	needsUpdate := !v.Loaded || v.Root != root || v.Loading || v.Err != wantErr
+	if s.projectAgentsBusy || needsUpdate {
+		s.projectAgentsGen++
+		s.projectAgentsBusy = false
+		s.projectAgentsBusyRoot = fileRoot{}
+	}
+	if needsUpdate {
+		s.ProjectAgents.Set(projectAgentsView{Root: root, Err: wantErr, Loaded: true})
+	}
+}
+
+// beginProjectAgents advances the request generation, marks root as busy, sets
+// the loading state when appropriate, and returns the generation token.
+func (s *sessionViewState) beginProjectAgents(root fileRoot) uint64 {
+	v := ggui.Peek(s.ProjectAgents)
+	s.projectAgentsGen++
+	gen := s.projectAgentsGen
+	s.projectAgentsBusy = true
+	s.projectAgentsBusyRoot = root
+	if v.Root != root || !v.Loaded {
+		s.ProjectAgents.Set(projectAgentsView{Root: root, Loading: true})
+	}
+	return gen
+}
+
+// finishProjectAgents applies the ProjectAgents RPC reply if gen is still
+// current and the view still targets root.
+func (s *sessionViewState) finishProjectAgents(gen uint64, root fileRoot, data *protocol.ProjectAgents, err error, now time.Time) {
+	if gen != s.projectAgentsGen {
+		return
+	}
+	s.projectAgentsBusy = false
+	s.projectAgentsBusyRoot = fileRoot{}
+	cur := ggui.Peek(s.ProjectAgents)
+	if cur.Root != root && cur.Root != (fileRoot{}) {
+		return
+	}
+	if err != nil {
+		next := projectAgentsView{
+			Root:    root,
+			Data:    cur.Data,
+			Updated: cur.Updated,
+			Loading: false,
+			Loaded:  true,
+			Err:     err.Error(),
+		}
+		if !cur.Loaded || cur.Loading || cur.Root != root || cur.Err != next.Err {
+			s.ProjectAgents.Set(next)
+		}
+		return
+	}
+	if cur.Root == root && cur.Loaded && !cur.Loading && cur.Err == "" && protocol.Same(cur.Data, data) {
+		return
+	}
+	s.ProjectAgents.Set(projectAgentsView{
+		Root:    root,
+		Data:    data,
+		Loaded:  true,
+		Loading: false,
+		Err:     "",
+		Updated: now,
+	})
+}
+
+// claimProjectsPush reports whether scopes differ from what node was last sent,
+// recording scopes as sent when so.
+func (s *sessionViewState) claimProjectsPush(node string, scopes []*protocol.ProjectScope) bool {
+	if sent, ok := s.projectsSent[node]; ok && slices.EqualFunc(sent, scopes, func(a, b *protocol.ProjectScope) bool { return proto.Equal(a, b) }) {
+		return false
+	}
+	if s.projectsSent == nil {
+		s.projectsSent = map[string][]*protocol.ProjectScope{}
+	}
+	s.projectsSent[node] = scopes
+	return true
+}
+
+// clearProjectsPush clears node's last-sent project scopes so the next poll retries.
+func (s *sessionViewState) clearProjectsPush(node string) { delete(s.projectsSent, node) }
+
+// Unified tab teardown -------------------------------------------------------
+
+// forgetTabs releases every per-tab terminal, chat (closing side panels),
+// launch form, usage overlay, redial timer, chat-mode override, and attachment
+// entry matching gone.
+func (s *sessionViewState) forgetTabs(gone func(id string) bool) {
+	for id := range s.conns {
+		if gone(id) {
+			s.dropConn(id)
+		}
+	}
+	maps.DeleteFunc(s.chats, func(id string, st *chatState) bool {
+		if !gone(id) {
+			return false
+		}
+		if st != nil && st.side != nil {
+			st.side.close()
+		}
+		return true
+	})
+	maps.DeleteFunc(s.launches, func(id string, _ *launchState) bool { return gone(id) })
+	maps.DeleteFunc(s.usages, func(id string, _ *usageState) bool { return gone(id) })
+	maps.DeleteFunc(s.redials, func(id string, _ redial) bool { return gone(id) })
+	for id := range ggui.Peek(s.ChatModes) {
+		if gone(id) {
+			modes := maps.Clone(ggui.Peek(s.ChatModes))
+			maps.DeleteFunc(modes, func(id string, _ bool) bool { return gone(id) })
+			s.ChatModes.Set(modes)
+			break
+		}
+	}
+	if attached := ggui.Peek(s.Attached); slices.ContainsFunc(attached, gone) {
+		s.Attached.Set(slices.DeleteFunc(slices.Clone(attached), gone))
+	}
+}

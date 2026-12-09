@@ -23,9 +23,9 @@ func newDaemonBackedModel(t *testing.T) (*model, string) {
 	m := newModel(cfg, d.Socket())
 	m.link.setEmbedded(d.Socket())
 	m.link.setLinked(true)
-	m.Conn.Set(connState{OK: true, Self: d.Self()})
-	m.Nodes.Set([]*protocol.Node{d.Self()})
-	m.Agents.Set([]string{"claude", "claude:reviewer", "codex"})
+	m.sessions.Conn.Set(connState{OK: true, Self: d.Self()})
+	m.sessions.Nodes.Set([]*protocol.Node{d.Self()})
+	m.sessions.Agents.Set([]string{"claude", "claude:reviewer", "codex"})
 	t.Cleanup(func() { m.link.hangUp() })
 	dir, _ := config.MetaPromptsDir()
 	return m, dir
@@ -162,7 +162,7 @@ func TestMetaPromptSettingsBesideTheList(t *testing.T) {
 func TestMetaPromptAgentsPicker(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Agents.Set([]string{"claude", "claude:work", "codex"})
+	m.sessions.Agents.Set([]string{"claude", "claude:work", "codex"})
 	agents := ggui.State("elsewhere")
 	p := ggui.NewProbe(ggui.Provide(ggui.ReducedMotionKey, true, widget.Row(metaPromptAgents(m, agents))), ggui.Sz(400, 500))
 	defer p.Close()
@@ -361,7 +361,7 @@ func TestMetaPromptSettingsDryRunPreviewNeverStuckOnSaveOrToggle(t *testing.T) {
 	m := newModel(cfg, sock)
 	m.link.setEmbedded(sock)
 	m.link.setLinked(true)
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	t.Cleanup(func() { m.link.hangUp() })
 
 	pg := newMetaPromptPage(m)
@@ -468,9 +468,9 @@ func TestMigrateWithAgentBannersInMetaPromptsAndPlugins(t *testing.T) {
 	m := newModel(cfg, d.Socket())
 	m.link.setEmbedded(d.Socket())
 	m.link.setLinked(true)
-	m.Conn.Set(connState{OK: true, Self: d.Self()})
-	m.Nodes.Set([]*protocol.Node{d.Self()})
-	m.Agents.Set([]string{"claude"})
+	m.sessions.Conn.Set(connState{OK: true, Self: d.Self()})
+	m.sessions.Nodes.Set([]*protocol.Node{d.Self()})
+	m.sessions.Agents.Set([]string{"claude"})
 	t.Cleanup(func() { m.link.hangUp() })
 
 	// 1. Settings ▸ Meta Prompts renders migration banner + diagnostics + Migrate with Agent button.

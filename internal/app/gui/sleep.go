@@ -38,39 +38,31 @@ type sleeps struct {
 // long as the settings say, once each sleepCheck.
 func (m *model) sleepIdle(now time.Time) {
 	p := ggui.Peek(m.Prefs)
-	if !p.SleepIdle || now.Sub(m.sleeps.checked) < sleepCheck {
+	if !p.SleepIdle || !m.sessions.readyForSleepCheck(now) {
 		return
-	}
-	m.sleeps.checked = now
-	if m.sleeps.asking == nil {
-		m.sleeps.asking, m.sleeps.retry = map[string]bool{}, map[string]time.Time{}
 	}
 	shown := map[string]bool{}
 	for _, g := range m.layout.peekTree().groups() {
 		shown[g.Active] = true
 	}
 	after := time.Duration(p.SleepAfter) * time.Minute
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		id := s.GetId()
-		if shown[id] || m.sleeps.asking[id] || now.Before(m.sleeps.retry[id]) || !restedFor(s, now, after) || !m.nodeHas(id, protocol.RevisionSleep) {
+		if shown[id] || !m.sessions.canSleepAsk(id, now) || !restedFor(s, now, after) || !m.nodeHas(id, protocol.RevisionSleep) {
 			continue
 		}
 		// The node refuses a session attached to, so the window lets go
 		// of the terminal of a tab out of view first, and asks the next
 		// time; showing the tab dials it again.
-		if m.dropConn(id) {
-			m.Attached.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(m.Attached)), func(t string) bool { return t == id }))
+		if m.sessions.detachConn(id) {
 			continue
 		}
-		m.sleeps.asking[id] = true
+		m.sessions.beginSleepAsk(id)
 		req := &protocol.SleepSession{SessionId: id, NodeId: m.remoteID(s.GetNodeId())}
 		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 			return c.Sleep(ctx, req)
 		}, func(_ *protocol.SessionInfo, err error) {
-			delete(m.sleeps.asking, id)
-			if err != nil {
-				m.sleeps.retry[id] = time.Now().Add(sleepRetry)
-			}
+			m.sessions.finishSleepAsk(id, err, time.Now())
 		})
 	}
 }

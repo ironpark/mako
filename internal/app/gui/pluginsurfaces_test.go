@@ -126,7 +126,7 @@ func TestSidebarPluginPagesLifecycle(t *testing.T) {
 	}
 
 	// Session open intent from a plugin clears SidebarPage and activates the session.
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s-live", Agent: "claude", Project: "/repo/app", State: protocol.StateRunning}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s-live", Agent: "claude", Project: "/repo/app", State: protocol.StateRunning}})
 	m.openSidebarPage("plugin:acme-tools/explorer")
 	m.dispatchPluginOpen(&protocol.PluginOpen{Kind: "session", Key: "s-live"})
 	if got := ggui.Peek(m.SidebarPage); got != "" {

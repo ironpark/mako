@@ -297,10 +297,10 @@ func TestLinkMenuRemoteNodeLinks(t *testing.T) {
 
 	m := newModel(config.Default(), "")
 	m.post = func(fn func()) { fn() }
-	conn := ggui.Peek(m.Conn)
+	conn := ggui.Peek(m.sessions.Conn)
 	conn.Self = &protocol.Node{Id: "local-node", Name: "Local"}
-	m.Conn.Set(conn)
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Conn.Set(conn)
+	m.sessions.Nodes.Set([]*protocol.Node{
 		{Id: "local-node", Name: "Local"},
 		{Id: "remote-node", Name: "BuildBox"},
 	})
@@ -583,8 +583,8 @@ func TestChatImageContextMenu(t *testing.T) {
 	m.post = func(fn func()) { fn() }
 
 	key := "\x00" + imgPath
-	state := m.chatImages.add(key)
-	m.chatImages.set(key, state, mdview.Image{Img: ggfx.NewImage(120, 80), Size: ggui.Sz(120, 80)})
+	state := m.sessions.chatImages.add(key)
+	m.sessions.chatImages.set(key, state, mdview.Image{Img: ggfx.NewImage(120, 80), Size: ggui.Sz(120, 80)})
 
 	p := ggui.NewProbe(chatImage(m, "", imgPath, false), ggui.Sz(300, 200))
 	defer p.Close()

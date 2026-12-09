@@ -113,7 +113,7 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1100, 760))
 	p.Setup(func() { setup(m); m.start(ctx, p.Post) })
 	t.Cleanup(func() { cancel(); m.shutdown(); p.Close() })
-	probeUntil(t, p, "daemon", func() bool { return ggui.Peek(m.Conn).OK })
+	probeUntil(t, p, "daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
 	m.launch("shell", "", project)
 	probeUntil(t, p, "session", func() bool { return ggui.Untrack(m.filesRoot).Path != "" })
 

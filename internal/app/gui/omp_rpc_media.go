@@ -135,7 +135,7 @@ func (m *model) ompMediaSendImages(id string, state *chatState, draft, prompt st
 		return callOMPAction[struct{}](ctx, c, node, id, "media.prompt", ompview.MediaPrompt{Text: text, Images: data})
 	}, func(_ struct{}, err error) {
 		state.ompSteering.Set(false)
-		if m.chats[id] != state {
+		if !m.sessions.isCurrentChat(id, state) {
 			return
 		}
 		if err != nil {
@@ -220,7 +220,7 @@ func (m *model) ompMediaPredict(id string, state *chatState, input *widget.TextI
 	node, serial, post := m.remoteID(info.GetNodeId()), p.serial, m.post
 	p.timer = time.AfterFunc(140*time.Millisecond, func() {
 		post(func() {
-			if p.serial != serial || m.chats[id] != state {
+			if p.serial != serial || !m.sessions.isCurrentChat(id, state) {
 				return
 			}
 			p.timer = nil
@@ -228,7 +228,7 @@ func (m *model) ompMediaPredict(id string, state *chatState, input *widget.TextI
 				return callOMPAction[ompview.MediaPrediction](ctx, c, node, id, "media.predict", key)
 			}, func(result ompview.MediaPrediction, err error) {
 				s, ok := ompPredictionCaret(input)
-				if err == nil && p.serial == serial && m.chats[id] == state && ok &&
+				if err == nil && p.serial == serial && m.sessions.isCurrentChat(id, state) && ok &&
 					s.Text == key.Text && s.Caret == p.at && ggui.Peek(state.draft) == key.Text &&
 					len(result.Suffix) <= 4096 && !strings.ContainsAny(result.Suffix, "\r\n") {
 					p.suffix.Set(result.Suffix)
@@ -311,7 +311,7 @@ func (m *model) ompMediaWatchAudio(id string, state *chatState, c *ompComposerCa
 			if state.media.capture != c {
 				return
 			}
-			if m.chats[id] != state || !m.chatOn(id) {
+			if !m.sessions.isCurrentChat(id, state) || !m.chatOn(id) {
 				c.stopWanted = true
 				m.ompMediaStopAudio(id, state)
 			}
@@ -356,7 +356,7 @@ func (m *model) ompMediaApplyAudio(id string, state *chatState, c *ompComposerCa
 	c.known = true
 	if s.Phase == "ended" {
 		state.media.capture = nil
-		if c.kind == "dictation" && m.chats[id] == state {
+		if c.kind == "dictation" && m.sessions.isCurrentChat(id, state) {
 			if text := strings.TrimSpace(s.Text); text != "" {
 				draft := ggui.Peek(state.draft)
 				last, _ := utf8.DecodeLastRuneInString(draft)
@@ -431,7 +431,7 @@ func (m *model) ompMediaPanel(id string, open ggui.Binding[bool]) ggui.Widget {
 	return ggui.If(open, func() ggui.Widget {
 		state := m.chatState(id)
 		body := ggui.Reactive(func() ggui.Widget {
-			s, _ := sessionIn(m.Sessions.Get(), id)
+			s, _ := sessionIn(m.sessions.list(), id)
 			if !m.onThisMachine(s.GetNodeId()) {
 				return muted(widget.Text(T("Voice and dictation require a session on this machine.")))
 			}

@@ -2,8 +2,6 @@ package gui
 
 import (
 	"context"
-	"maps"
-	"slices"
 	"time"
 
 	"github.com/ironpark/ggui"
@@ -45,8 +43,7 @@ func nodeSupportsRevision(conn connState, nodes []*protocol.Node, nodeID string,
 }
 
 func (m *model) canResumeSession(s *protocol.SessionInfo) bool {
-	return s != nil && s.GetState() == protocol.StateExited &&
-		nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s.GetNodeId(), protocol.RevisionResumeSession)
+	return m.sessions.canResumeSession(s)
 }
 
 // canResume reports whether session id is exited and both the local daemon and
@@ -56,20 +53,7 @@ func (m *model) canResume(id string) bool {
 	return ok && m.canResumeSession(s)
 }
 
-func (m *model) setResuming(id string, active bool) {
-	m.Resuming.Update(func(v map[string]bool) map[string]bool {
-		v = maps.Clone(v)
-		if v == nil {
-			v = map[string]bool{}
-		}
-		if active {
-			v[id] = true
-		} else {
-			delete(v, id)
-		}
-		return v
-	})
-}
+func (m *model) setResuming(id string, active bool) { m.sessions.setResuming(id, active) }
 
 // resumeSession restarts an exited session in place via ResumeSession, keeping
 // its session ID, tab, worktree, sandbox, and native conversation when available.
@@ -78,7 +62,7 @@ func (m *model) resumeSession(id string) {
 	if !ok || !m.canResumeSession(s) {
 		return
 	}
-	if ggui.Peek(m.Resuming)[id] {
+	if m.sessions.peekResuming(id) {
 		return
 	}
 	m.setResuming(id, true)
@@ -106,26 +90,12 @@ func (m *model) applyResumedSession(info *protocol.SessionInfo) {
 	if id == "" {
 		return
 	}
-	if m.dropConn(id) {
-		m.Attached.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(m.Attached)), func(tab string) bool { return tab == id }))
-	}
-	delete(m.redials, id)
+	m.sessions.detachConn(id)
+	m.sessions.clearRedial(id)
 	next := proto.CloneOf(info)
 	next.LastOutput, next.LastMessage = nil, nil
 	next.Title = protocol.BareTitle(next.GetTitle())
-	sessions := slices.Clone(ggui.Peek(m.Sessions))
-	replaced := false
-	for i, s := range sessions {
-		if s.GetId() == id {
-			sessions[i] = next
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		sessions = append(sessions, next)
-	}
-	m.Sessions.Set(sessions)
+	m.sessions.upsert(next)
 	m.attachVisible()
 }
 
@@ -154,11 +124,11 @@ type exitedViewState struct {
 
 func (m *model) exitedViewOfSession(id string) ggui.Readable[exitedViewState] {
 	return ggui.Derived(func() exitedViewState {
-		s, ok := sessionIn(m.Sessions.Get(), id)
+		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok {
 			return exitedViewState{}
 		}
-		resuming := m.Resuming.Get()[id]
+		resuming := m.sessions.isResuming(id)
 		st := s.GetState()
 		if st != protocol.StateExited && !(resuming && st == protocol.StateStopped) {
 			return exitedViewState{}
@@ -168,7 +138,7 @@ func (m *model) exitedViewOfSession(id string) ggui.Readable[exitedViewState] {
 			hasExitCode: s.ExitCode != nil,
 			exitCode:    s.GetExitCode(),
 			hasConv:     s.GetConversationId() != "",
-			canResume:   nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), s.GetNodeId(), protocol.RevisionResumeSession),
+			canResume:   nodeSupportsRevision(m.sessions.conn(), m.sessions.nodes(), s.GetNodeId(), protocol.RevisionResumeSession),
 			resuming:    resuming,
 		}
 	})

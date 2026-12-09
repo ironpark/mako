@@ -196,7 +196,7 @@ func followDiffChanges(m *model) {
 		if len(groups) == 0 {
 			return nil
 		}
-		sessions := m.Sessions.Get()
+		sessions := m.sessions.list()
 		out := make(map[diffGroup]string, len(groups))
 		for _, g := range groups {
 			out[g] = repoStamp(sessions, g.Root, g.Repo)

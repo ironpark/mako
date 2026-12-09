@@ -21,7 +21,7 @@ import (
 // terminal.
 func (m *model) dialogOfSession(id string) ggui.Readable[*protocol.ScreenDialog] {
 	return ggui.Derived(func() *protocol.ScreenDialog {
-		s, _ := sessionIn(m.Sessions.Get(), id)
+		s, _ := sessionIn(m.sessions.list(), id)
 		if s.GetApproval() != nil {
 			return nil
 		}

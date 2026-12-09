@@ -608,7 +608,7 @@ func agentNote(path string, lines []*protocol.DiffLine, note string) string {
 // in, the one shown last first.
 func (m *model) agentsFor(root fileRoot) []*protocol.SessionInfo {
 	var out []*protocol.SessionInfo
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		if s.GetNodeId() != root.Node || !(pathscope.Within(s.GetProject(), root.Path) || pathscope.Within(root.Path, s.GetProject())) || !m.chatCapable(s.GetId()) {
 			continue
 		}
@@ -660,11 +660,11 @@ func selectionBar(m *model, root fileRoot, path string, lines []*protocol.DiffLi
 	case 0:
 		target = ui.Button(T("Ask agent"), func() {}).Disabled(true).Name(T("No agent runs in this project"))
 	case 1:
-		target = ui.Button(Tf("Ask %s", sessionTitle(agents[0], ggui.Peek(m.Titles)[agents[0].GetId()])), send(agents[0].GetId()))
+		target = ui.Button(Tf("Ask %s", sessionTitle(agents[0], m.sessions.peekTitles()[agents[0].GetId()])), send(agents[0].GetId()))
 	default:
 		items := make([]ggui.Widget, len(agents))
 		for i, s := range agents {
-			items[i] = ui.MenuItem(sessionTitle(s, ggui.Peek(m.Titles)[s.GetId()]), send(s.GetId()))
+			items[i] = ui.MenuItem(sessionTitle(s, m.sessions.peekTitles()[s.GetId()]), send(s.GetId()))
 		}
 		target = ui.MenuWith(widget.Text(T("Ask agent")), items...).Width(240).Name(T("Ask agent"))
 	}

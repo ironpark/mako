@@ -179,7 +179,7 @@ func policyRules(p *protocol.Policies) []policy.Rule {
 
 func policySettings(m *model) ggui.Widget {
 	ggui.Effect(func() ggui.Cleanup {
-		m.followPolicies(m.Conn.Get())
+		m.followPolicies(m.sessions.conn())
 		return nil
 	})
 
@@ -233,7 +233,7 @@ func policySettings(m *model) ggui.Widget {
 			return card(widget.Box(warnLine("circle-slash", skin.DiffRemoved, T("The mako on this node is older and cannot do this. Update it there."))).Pad(14, 16))
 		}
 		if info == nil {
-			connected := m.Conn.Get().OK
+			connected := m.sessions.conn().OK
 			loading := m.policies.Loading.Get()
 			msg := T("Loading policies…")
 			if !connected {

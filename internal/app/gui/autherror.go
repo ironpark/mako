@@ -15,7 +15,7 @@ import (
 // session id, if any.
 func (m *model) authErrorOfSession(id string) ggui.Readable[*protocol.AuthError] {
 	return ggui.Derived(func() *protocol.AuthError {
-		s, _ := sessionIn(m.Sessions.Get(), id)
+		s, _ := sessionIn(m.sessions.list(), id)
 		return s.GetAuthError()
 	}).WithEqual(protocol.Same)
 }

@@ -111,7 +111,7 @@ func (h *hostShare) setDraftNote(note string) {
 // hostable reports whether session id's host can be followed: its node,
 // and this window's own, which passes the stream on, know it.
 func (m *model) hostable(id string) bool {
-	self := ggui.Peek(m.Conn).Self
+	self := m.sessions.peekConn().Self
 	return self.GetRevision() >= protocol.RevisionSessionHost && m.nodeHas(id, protocol.RevisionSessionHost)
 }
 

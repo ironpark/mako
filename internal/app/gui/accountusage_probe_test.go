@@ -30,7 +30,7 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 	useEnglish(t)
 	fd := startFakeRaceDaemon(t)
 	m := newModel(&config.Config{NodeID: "local"}, "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -40,7 +40,7 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 		sessions = append(sessions, &protocol.SessionInfo{Id: id, NodeId: "local", Agent: "claude", Project: fmt.Sprintf("/work/proj-%d", i), State: protocol.StateRunning, Caps: protocol.CapChat})
 		fd.usage[id] = &protocol.Usage{Input: int64(10-i) * 1000, CostUsd: float64(10 - i)}
 	}
-	m.Sessions.Set(sessions)
+	m.sessions.Sessions.Set(sessions)
 	m.AccountUsage.Data.Set(&protocol.AccountUsage{})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return accountUsageDialog(m) }, ggui.Sz(640, 480))
@@ -99,12 +99,12 @@ func TestAccountAnalyticsFollowsChatsRefreshAndScrolls(t *testing.T) {
 func TestUsageRefreshEndsWithoutAWindow(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", Caps: protocol.CapChat}, {Id: "s2", Agent: "codex", Caps: protocol.CapChat}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", Agent: "claude", Caps: protocol.CapChat}, {Id: "s2", Agent: "codex", Caps: protocol.CapChat}})
 	m.refreshSessionUsages()
 	if r := ggui.Peek(m.AccountUsage.Sessions); r.running() || r.Total != 2 {
 		t.Fatalf("refresh = %+v, want two sessions and done", r)
 	}
-	if m.usages["s1"].loading {
+	if m.sessions.usages["s1"].loading {
 		t.Fatal("a usage read left loading with nothing asked")
 	}
 }
@@ -112,7 +112,7 @@ func TestUsageRefreshEndsWithoutAWindow(t *testing.T) {
 func TestSetDefaultAgentGoesAheadOfTheLastOne(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.lastAgent = "codex"
+	m.sessions.lastAgent = "codex"
 	if got := m.defaultSessionAgent(""); got != "codex" {
 		t.Fatalf("before: %q", got)
 	}
@@ -143,7 +143,7 @@ func TestAccountUsageAutoRefreshToggle(t *testing.T) {
 		t.Fatal("default AccountUsageAutoRefresh should be false")
 	}
 	m.AccountUsage.refreshInterval = 35 * time.Millisecond
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })

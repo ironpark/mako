@@ -117,7 +117,7 @@ func launchSkillPicker(m *model, id string, l *launchState, target ggui.Readable
 		fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Commands, error) {
 			return c.Commands(ctx, req)
 		}, func(cmds *protocol.Commands, err error) {
-			if m.launches[id] != l || ggui.Peek(target) != key || ggui.Peek(state.catalog) != pending {
+			if m.sessions.peekLaunch(id) != l || ggui.Peek(target) != key || ggui.Peek(state.catalog) != pending {
 				return
 			}
 			state.catalog.Set(&launchSkillCatalog{target: key, commands: cmds.GetCommands(), load: commandLoad{err: err}})

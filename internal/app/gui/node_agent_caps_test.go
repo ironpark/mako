@@ -145,8 +145,8 @@ func TestDraftAgentLaunchCapsHidesNativeTogglesForUnsavedWrapper(t *testing.T) {
 	}
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: selfNode})
-	m.Nodes.Set([]*protocol.Node{selfNode})
+	m.sessions.Conn.Set(connState{OK: true, Self: selfNode})
+	m.sessions.Nodes.Set([]*protocol.Node{selfNode})
 	m.AgentDraft.Set([]agentDraft{
 		{ID: 1, Agent: "claude", Command: ""},
 	})

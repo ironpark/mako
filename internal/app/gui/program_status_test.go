@@ -47,7 +47,7 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 			Seq:      1,
 		},
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{base})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{base})
 	if m.dotOf(base) != dotWorking {
 		t.Fatalf("dotOf(working) = %v, want dotWorking", m.dotOf(base))
 	}
@@ -66,18 +66,18 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 		Seq:      2,
 	}
 	m.noteStatus([]*protocol.SessionInfo{blocked})
-	m.Sessions.Set([]*protocol.SessionInfo{blocked})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{blocked})
 
 	if m.dotOf(blocked) != dotWaiting {
 		t.Fatalf("dotOf(blocked) = %v, want dotWaiting", m.dotOf(blocked))
 	}
-	if !ggui.Peek(m.Unread)["shell-1"] {
+	if !ggui.Peek(m.sessions.Unread)["shell-1"] {
 		t.Fatal("blocked shell session not marked unread")
 	}
 	if len(host.notices) != 1 || !strings.Contains(host.notices[0].Body, "terraform: Apply 3 to add?") {
 		t.Fatalf("blocked notifications = %+v", host.notices)
 	}
-	items := collectInboxItems([]*protocol.SessionInfo{blocked}, ggui.Peek(m.Unread))
+	items := collectInboxItems([]*protocol.SessionInfo{blocked}, ggui.Peek(m.sessions.Unread))
 	if len(items) != 1 || items[0].Kind != inboxWaiting {
 		t.Fatalf("blocked inbox items = %+v, want 1 inboxWaiting", items)
 	}
@@ -101,7 +101,7 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 		Seq:      3,
 	}
 	m.noteStatus([]*protocol.SessionInfo{errored})
-	m.Sessions.Set([]*protocol.SessionInfo{errored})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{errored})
 
 	if m.dotOf(errored) != dotError {
 		t.Fatalf("dotOf(error) = %v, want dotError", m.dotOf(errored))
@@ -109,7 +109,7 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 	if len(host.notices) != 2 || !strings.Contains(host.notices[1].Body, "terraform: State lock failed") {
 		t.Fatalf("error notifications = %+v", host.notices)
 	}
-	items = collectInboxItems([]*protocol.SessionInfo{errored}, ggui.Peek(m.Unread))
+	items = collectInboxItems([]*protocol.SessionInfo{errored}, ggui.Peek(m.sessions.Unread))
 	if len(items) != 1 || items[0].Kind != inboxProgramError {
 		t.Fatalf("error inbox items = %+v, want 1 inboxProgramError", items)
 	}
@@ -127,8 +127,8 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 	seenErr := proto.CloneOf(errored)
 	seenErr.SeenSeq = 3
 	m.noteStatus([]*protocol.SessionInfo{seenErr})
-	m.Sessions.Set([]*protocol.SessionInfo{seenErr})
-	if items := collectInboxItems([]*protocol.SessionInfo{seenErr}, ggui.Peek(m.Unread)); len(items) != 0 {
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{seenErr})
+	if items := collectInboxItems([]*protocol.SessionInfo{seenErr}, ggui.Peek(m.sessions.Unread)); len(items) != 0 {
 		t.Fatalf("seen error still in inbox: %+v", items)
 	}
 	if asksNow(seenErr) || m.waitingCount() != 0 {
@@ -148,7 +148,7 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 		Seq:      4,
 	}
 	m.noteStatus([]*protocol.SessionInfo{done})
-	m.Sessions.Set([]*protocol.SessionInfo{done})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{done})
 
 	if m.dotOf(done) != dotDone {
 		t.Fatalf("dotOf(done) = %v, want dotDone", m.dotOf(done))
@@ -156,7 +156,7 @@ func TestProgramStatusRoutingToInboxAndDesktopNotifications(t *testing.T) {
 	if len(host.notices) != 3 || !strings.Contains(host.notices[2].Body, "cargo: Build succeeded") {
 		t.Fatalf("done notifications = %+v", host.notices)
 	}
-	items = collectInboxItems([]*protocol.SessionInfo{done}, ggui.Peek(m.Unread))
+	items = collectInboxItems([]*protocol.SessionInfo{done}, ggui.Peek(m.sessions.Unread))
 	if len(items) != 1 || items[0].Kind != inboxUnread {
 		t.Fatalf("done inbox items = %+v, want 1 inboxUnread", items)
 	}

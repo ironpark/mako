@@ -21,7 +21,7 @@ func (m *model) ompQueueInline(id string, open ggui.Binding[bool]) ggui.Widget {
 		if !m.ompRPCControls(id) {
 			return 0
 		}
-		s, _ := sessionIn(m.Sessions.Get(), id)
+		s, _ := sessionIn(m.sessions.list(), id)
 		return s.GetOmpQueueCount()
 	})
 	return ggui.View(count, func(count uint32) ggui.Widget {
@@ -37,7 +37,7 @@ func (m *model) ompQueueInline(id string, open ggui.Binding[bool]) ggui.Widget {
 
 func (m *model) ompSteerButton(id string, state *chatState, disabled ggui.Readable[bool]) ggui.Widget {
 	visible := ggui.Derived(func() bool {
-		s, _ := sessionIn(m.Sessions.Get(), id)
+		s, _ := sessionIn(m.sessions.list(), id)
 		return m.ompRPCControls(id) && s.GetStatus() == protocol.AgentWorking && state.sendable()
 	})
 	blocked := ggui.Derived(func() bool { return disabled.Get() || state.ompSteering.Get() })
@@ -91,7 +91,7 @@ func (m *model) steerOMPQueue(id string, state *chatState) {
 			return callOMPAction[struct{}](ctx, c, node, id, "queue.steer", ompview.QueueSteerRequest{Message: message, Images: images})
 		}, func(_ struct{}, err error) {
 			state.ompSteering.Set(false)
-			if m.chats[id] != state {
+			if !m.sessions.isCurrentChat(id, state) {
 				return
 			}
 			if err != nil {
@@ -185,7 +185,7 @@ func (m *model) ompQueuePanel(id string, open ggui.Binding[bool]) ggui.Widget {
 		view := ggui.State(ompview.QueueView{})
 		note := ggui.State("")
 		busy := ggui.State(false)
-		revision := ggui.Distinct(ggui.Map(m.Sessions, func(sessions []*protocol.SessionInfo) uint64 {
+		revision := ggui.Distinct(ggui.Map(m.sessions.Sessions, func(sessions []*protocol.SessionInfo) uint64 {
 			s, _ := sessionIn(sessions, id)
 			return s.GetOmpQueueRevision()
 		}), func(a, b uint64) bool { return a == b })

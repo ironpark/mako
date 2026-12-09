@@ -19,12 +19,12 @@ func TestCanPromoteToWorktreeGating(t *testing.T) {
 	}
 	m := newModel(cfg, "")
 	self := &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionWorktreeLifecycle}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{
 		self,
 		{Id: "n-old", Revision: protocol.RevisionDaemonTools},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-ok", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo", State: protocol.StateRunning},
 		{Id: "s-wt", NodeId: "n1", Agent: "codex", Project: "/repo.worktrees/b", Repo: "/repo", Worktree: &protocol.Worktree{Repo: "/repo", Path: "/repo.worktrees/b"}},
 		{Id: "s-nogit", NodeId: "n1", Agent: "codex", Project: "/tmp"},
@@ -58,8 +58,8 @@ func TestCanPromoteToWorktreeGating(t *testing.T) {
 
 	// Even when m.Nodes is empty, an outdated local Conn.Self must refuse promotion.
 	m2 := newModel(cfg, "")
-	m2.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionDaemonTools}})
-	m2.Sessions.Set([]*protocol.SessionInfo{
+	m2.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionDaemonTools}})
+	m2.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-local-old", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo"},
 	})
 	if ok, reason := m2.canPromoteToWorktree("s-local-old"); ok || reason == "" {
@@ -72,9 +72,9 @@ func TestAskPromoteWorktreeLocksKeepMainWhenShared(t *testing.T) {
 	cfg.NodeID = "n1"
 	m := newModel(cfg, "")
 	self := &protocol.Node{Id: "n1", Source: "self", Revision: protocol.RevisionWorktreeLifecycle}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "codex", Project: "/repo", Repo: "/repo", State: protocol.StateRunning},
 		{Id: "s2", NodeId: "n1", Agent: "shell", Project: "/repo/sub", Repo: "/repo", State: protocol.StateRunning},
 	})
@@ -146,8 +146,8 @@ func TestWorktreeSetupChipAndFailureToast(t *testing.T) {
 	}
 	m.noteWorktreeSetupStatuses([]*protocol.SessionInfo{s})
 	m.noteWorktreeSetupStatuses([]*protocol.SessionInfo{s}) // deduplicated
-	if len(m.hooksNoted) != 1 {
-		t.Fatalf("hooksNoted len = %d, want 1", len(m.hooksNoted))
+	if len(m.sessions.hooksNoted) != 1 {
+		t.Fatalf("hooksNoted len = %d, want 1", len(m.sessions.hooksNoted))
 	}
 }
 

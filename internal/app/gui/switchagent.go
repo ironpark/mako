@@ -83,7 +83,7 @@ func (m *model) canSwitchAgent(id string) (ok bool, reason string) {
 	if config.IsSSHNodeID(s.GetNodeId()) {
 		return false, T("Agent switching is not supported for direct SSH sessions.")
 	}
-	if s.GetNodeId() != "" && len(ggui.Peek(m.Nodes)) > 0 && !m.nodeHas(id, protocol.RevisionAgentHandoff) {
+	if s.GetNodeId() != "" && len(m.sessions.peekNodes()) > 0 && !m.nodeHas(id, protocol.RevisionAgentHandoff) {
 		return false, T("Update this node's daemon to switch agents mid-session.")
 	}
 	return true, ""
@@ -96,7 +96,7 @@ func (m *model) switchTargets(id string) []string {
 	if !ok {
 		return nil
 	}
-	raw := nodeTargets(m.Nodes.Get(), s.GetNodeId(), m.Agents.Get())
+	raw := nodeTargets(m.sessions.nodes(), s.GetNodeId(), m.sessions.agents())
 	out := make([]string, 0, len(raw))
 	for _, t := range raw {
 		ag, _ := agentspec.SplitTarget(t)
@@ -285,7 +285,7 @@ func (m *model) applySwitchAgentResult(id, windowID, toAgent, toProfile string, 
 	// agent PTY without reordering m.Attached, and force a fresh chat load
 	// so the handoff divider appears cleanly.
 	m.reattachSession(id)
-	if state := m.chats[id]; state != nil {
+	if state := m.sessions.chatOf(id); state != nil {
 		state.whole = true
 		state.agent.Set("")
 		state.older.Set(chatPages{})
@@ -316,25 +316,24 @@ func (m *model) applySwitchAgentResult(id, windowID, toAgent, toProfile string, 
 }
 
 // reattachSession drops session id's current terminal connection and dials the
-// replacement PTY while preserving id's index in m.Attached.
+// replacement PTY while preserving id's index in Attached.
 func (m *model) reattachSession(id string) {
 	if !isSessionTab(id) {
 		return
 	}
-	prevAttached := ggui.Peek(m.Attached)
-	prevIdx := slices.Index(prevAttached, id)
+	prevIdx := slices.Index(m.sessions.peekAttached(), id)
 	m.dropConn(id)
-	if m.post == nil || m.dialing[id] {
+	if m.post == nil || m.sessions.isDialing(id) {
 		return
 	}
 	if prevIdx >= 0 {
-		m.Attached.Set(slices.DeleteFunc(slices.Clone(prevAttached), func(tab string) bool { return tab == id }))
+		m.sessions.unmarkAttached(id)
 	}
 	info, ok := m.session(id)
 	if !ok {
 		return
 	}
-	m.dialing[id] = true
+	m.sessions.setDialing(id, true)
 	post, wake := m.post, m.wake
 	n, _ := m.nodeInfo(info.GetNodeId())
 	goos := n.GetOs()
@@ -348,7 +347,7 @@ func (m *model) reattachSession(id string) {
 			conn, err = dialTerm(context.Background(), c, info, goos, tap, wake, func() { post(m.syncTitles) })
 		}
 		post(func() {
-			delete(m.dialing, id)
+			m.sessions.setDialing(id, false)
 			if err != nil {
 				m.connErr(err)
 				return
@@ -357,15 +356,9 @@ func (m *model) reattachSession(id string) {
 				conn.Close()
 				return
 			}
-			m.conns[id] = conn
+			m.sessions.setConn(id, conn)
 			m.syncTitles()
-			cur := slices.DeleteFunc(slices.Clone(ggui.Peek(m.Attached)), func(tab string) bool { return tab == id })
-			if prevIdx >= 0 && prevIdx <= len(cur) {
-				cur = slices.Insert(cur, prevIdx, id)
-			} else {
-				cur = append(cur, id)
-			}
-			m.Attached.Set(cur)
+			m.sessions.restoreAttachedAt(id, prevIdx)
 		})
 	}()
 }

@@ -124,7 +124,7 @@ func (m *model) ompWorkControls(id string, open ggui.Binding[bool]) ggui.Widget 
 		if !ok {
 			return
 		}
-		if !nodeSupportsRevision(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s.GetNodeId(), protocol.RevisionProviderParity) {
+		if !nodeSupportsRevision(m.sessions.peekConn(), m.sessions.peekNodes(), s.GetNodeId(), protocol.RevisionProviderParity) {
 			legacyOp := "drop_goal"
 			switch action {
 			case protocol.GoalActionPause:

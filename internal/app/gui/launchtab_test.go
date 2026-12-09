@@ -28,7 +28,7 @@ func TestEachNewSessionOpensItsOwnTab(t *testing.T) {
 		t.Fatalf("the second tab took the first's: %+v", ggui.Peek(b.Form))
 	}
 	m.closeLaunch(tabs[1])
-	if m.launches[tabs[1]] != nil || m.launches[tabs[0]] != a || ggui.Peek(a.Form).Prompt != "first" {
+	if m.sessions.launches[tabs[1]] != nil || m.sessions.launches[tabs[0]] != a || ggui.Peek(a.Form).Prompt != "first" {
 		t.Fatal("closing one new session's tab lost the other's")
 	}
 }
@@ -41,8 +41,8 @@ func TestNewSessionPrefersLocalWhenAvailable(t *testing.T) {
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "studio", Name: "MacStudio", Os: "darwin", Source: "self"}
 	box := &protocol.Node{Id: "box", Name: "build-box", Os: "linux", Source: "mesh"}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self, box})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self, box})
 
 	// Defined project: root 0 exists on both box and studio; root 1 only on box.
 	// A second multi-root project has root 0 only on box and root 1 on studio.
@@ -81,7 +81,7 @@ func TestNewSessionPrefersLocalWhenAvailable(t *testing.T) {
 		}
 		return p
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-shared-box", NodeId: "box", Project: "/srv/shared/cmd", Repo: "/srv/shared", Remote: "github.com/acme/shared"},
 		{Id: "s-linux-only", NodeId: "box", Project: "/srv/linux-only", Repo: "/srv/linux-only", Remote: "github.com/acme/linux-only"},
 		{Id: "s-auto-box", NodeId: "box", Project: "/srv/auto-repo", Repo: "/srv/auto-repo", Remote: "github.com/acme/auto"},
@@ -106,10 +106,10 @@ func TestNewSessionPrefersLocalWhenAvailable(t *testing.T) {
 		p.Click(plus.Rect.Origin.Add(ggui.Pt(plus.Rect.Size.W/2, plus.Rect.Size.H/2)))
 		p.Frame()
 		tab := m.layout.peekActiveTab()
-		if !isLaunchTab(tab) || m.launches[tab] == nil {
+		if !isLaunchTab(tab) || m.sessions.launches[tab] == nil {
 			t.Fatalf("expected launch tab, got %q", tab)
 		}
-		return ggui.Peek(m.launches[tab].Form)
+		return ggui.Peek(m.sessions.launches[tab].Form)
 	}
 
 	// 1) Active remote session in a defined project root that also exists locally -> studio.
@@ -168,12 +168,12 @@ func TestNewSessionExcludesShellOption(t *testing.T) {
 			{Name: "codex"},
 		},
 	}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self})
-	m.Agents.Set([]string{"shell", "claude", "claude:opus", "codex"})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Agents.Set([]string{"shell", "claude", "claude:opus", "codex"})
 
 	// Even if prefs or lastAgent held "shell", openNew chooses a non-shell agent.
-	m.lastAgent = "shell"
+	m.sessions.lastAgent = "shell"
 	m.Prefs.Update(func(p prefs) prefs { p.DefaultAgent = "shell"; return p })
 	l := m.openNew("studio", "/work/a")
 	if agent := ggui.Peek(l.Form).Agent; agent == "shell" || agent == "" {

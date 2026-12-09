@@ -10,7 +10,6 @@ import (
 	"github.com/ironpark/ggui/ui"
 	uitheme "github.com/ironpark/ggui/ui/theme"
 	"github.com/ironpark/ggui/widget"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/app/gui/skin"
@@ -392,7 +391,7 @@ func (m *model) keepProjectFolder(node, dir, targetSpaceID string) {
 
 func sidebarFooter(m *model) ggui.Widget {
 	host := ggui.Reactive(func() ggui.Widget {
-		c, d := m.Conn.Get(), m.DaemonState.Get()
+		c, d := m.sessions.conn(), m.DaemonState.Get()
 		name := c.Self.GetName()
 		switch {
 		case d.Starting:
@@ -443,11 +442,11 @@ func workspaceHeader(m *model) ggui.Widget {
 		case isPluginTab(sel):
 			return pluginTabHeaderBar(m, sel, m.layout.PluginTabs.Get()[sel])
 		}
-		s, ok := sessionIn(m.Sessions.Get(), sel)
+		s, ok := sessionIn(m.sessions.list(), sel)
 		if !ok {
 			return widget.Text("mako").Size(14).Weight(ggui.WeightMedium)
 		}
-		host, path := nodeName(m.Nodes.Get(), s.GetNodeId()), prettyPath(s.GetProject())
+		host, path := nodeName(m.sessions.nodes(), s.GetNodeId()), prettyPath(s.GetProject())
 		id := s.GetId()
 		row := []ggui.Widget{
 			widget.Shrinkable(ui.OverflowTooltip(widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
@@ -460,8 +459,8 @@ func workspaceHeader(m *model) ggui.Widget {
 			row = append(row, tasks)
 		}
 		var menuEntries []ggui.Widget
-		if s.GetState() == protocol.StateExited && nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), s.GetNodeId(), protocol.RevisionResumeSession) {
-			resuming := m.Resuming.Get()[id]
+		if s.GetState() == protocol.StateExited && nodeSupportsRevision(m.sessions.conn(), m.sessions.nodes(), s.GetNodeId(), protocol.RevisionResumeSession) {
+			resuming := m.sessions.isResuming(id)
 			menuEntries = append(menuEntries, ui.MenuItem(resumeActionLabel(s, resuming), func() { m.resumeSession(id) }).Disabled(resuming))
 		}
 		menuEntries = append(menuEntries,
@@ -535,14 +534,7 @@ func sessionIn(sessions []*protocol.SessionInfo, id string) (*protocol.SessionIn
 // editSession changes the listed session id through edit, on a copy: the
 // listing held is shared, and must not change under it.
 func (m *model) editSession(id string, edit func(*protocol.SessionInfo)) {
-	sessions := slices.Clone(ggui.Peek(m.Sessions))
-	for i, s := range sessions {
-		if s.GetId() == id {
-			sessions[i] = proto.CloneOf(s)
-			edit(sessions[i])
-		}
-	}
-	m.Sessions.Set(sessions)
+	m.sessions.editSession(id, edit)
 }
 
 // tab is one of a pane's tabs: the session's program and its title, in
@@ -625,7 +617,7 @@ func emptyState(m *model) ggui.Widget {
 // the terminal itself takes the keys, as ovis does.
 func composer(m *model, id string, state *chatState) ggui.Widget {
 	draft := state.draft
-	disabled := ggui.Map(m.Attached, func(attached []string) bool { return !slices.Contains(attached, id) })
+	disabled := ggui.Map(m.sessions.Attached, func(attached []string) bool { return !slices.Contains(attached, id) })
 	// Files dropped, attached or an image pasted go with the message, shown
 	// over its text, and are sent by their paths after it.
 	insert := func(paths []string) { m.attachTo(id, paths) }

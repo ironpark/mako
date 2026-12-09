@@ -127,7 +127,7 @@ func (m *model) sendComposer(id string) {
 			return
 		}
 	}
-	conn := m.conns[id]
+	conn := m.sessions.connOf(id)
 	if conn == nil && (!ok || !m.link.isLinked()) {
 		return
 	}
@@ -146,7 +146,7 @@ func (s *chatState) openModelPicker() {
 // attached to the draft; and clears the composer, unless it has been
 // written in since, as it may while a template's scripts run.
 func (m *model) sendPrompt(id string, state *chatState, draft, prompt string) {
-	conn := m.conns[id]
+	conn := m.sessions.connOf(id)
 	s, ok := m.session(id)
 	if conn == nil && (!ok || !m.link.isLinked()) {
 		return

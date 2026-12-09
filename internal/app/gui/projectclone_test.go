@@ -91,7 +91,7 @@ func TestCloneProjectDialogClonesBareRepoIntoDefaultProjectDir(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.Conn).OK && m.link.isLinked() })
+	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.sessions.Conn).OK && m.link.isLinked() })
 
 	opened := false
 	p.Post(func() {
@@ -204,7 +204,7 @@ func TestCloneProjectDialogHTTPSAuthAutoExpandAndClear(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.Conn).OK && m.link.isLinked() })
+	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.sessions.Conn).OK && m.link.isLinked() })
 
 	opened := false
 	p.Post(func() {
@@ -311,7 +311,7 @@ func TestCloneProjectDialogUsesDaemonRPCWhenLinked(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.Conn).OK && m.link.isLinked() })
+	probeUntil(t, p, "daemon connected", func() bool { return ggui.Peek(m.sessions.Conn).OK && m.link.isLinked() })
 
 	started := false
 	p.Post(func() {

@@ -18,7 +18,7 @@ func TestShellsOpenToTheirDetails(t *testing.T) {
 	m := newModel(config.Default(), "")
 	started := time.Now().Add(-5 * time.Minute).Unix()
 	exit := int32(1)
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "a", State: protocol.StateRunning, Tasks: []*protocol.BackgroundTask{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "a", State: protocol.StateRunning, Tasks: []*protocol.BackgroundTask{
 		{Id: "b1", Command: "make check\n  && echo done", Running: false, Status: protocol.TaskFailed, ExitCode: &exit, Started: started, Ended: started + 60},
 		{Id: "b2", Command: "zig build check", Description: "Run the check suite", Running: true, Started: started},
 		{Id: "b3", Command: "sleep 100", Running: true, Started: started + 30},

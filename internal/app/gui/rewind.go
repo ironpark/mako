@@ -135,7 +135,7 @@ func directSSHIn(nodes []*protocol.Node, node string) bool {
 // directSSH reports whether node is an SSH host reached without makod,
 // whose git operations are a few the daemon runs over SSH.
 func (m *model) directSSH(node string) bool {
-	return directSSHIn(ggui.Peek(m.Nodes), node)
+	return directSSHIn(m.sessions.peekNodes(), node)
 }
 
 // codeRewindIn says whether a session's code can be rewound given nodes, and
@@ -156,7 +156,7 @@ func (m *model) codeRewindIn(nodes []*protocol.Node, info *protocol.SessionInfo)
 // codeRewind says whether a session's code can be rewound, and when it is
 // in a repository and cannot, why.
 func (m *model) codeRewind(info *protocol.SessionInfo) (bool, string) {
-	return m.codeRewindIn(ggui.Peek(m.Nodes), info)
+	return m.codeRewindIn(m.sessions.peekNodes(), info)
 }
 
 func (m *model) openRewindDialog(id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, userTurnIndex int, canConv bool) {
@@ -408,7 +408,7 @@ func rewindDialog(m *model) ggui.Widget {
 
 		hasCP := selected.Commit != "" && !restoring
 		info, sid, msgID, turnIdx, fullHistory, prompt := st.Info, st.SessionID, st.MessageID, st.UserTurnIndex, st.FullHistory, st.PromptText
-		supportsParity := nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), info.GetNodeId(), protocol.RevisionProviderParity)
+		supportsParity := nodeSupportsRevision(m.sessions.conn(), m.sessions.nodes(), info.GetNodeId(), protocol.RevisionProviderParity)
 		convTurnIdx := rewindConversationTurnIndex(turnIdx, fullHistory, msgID, supportsParity)
 		var buttons []ggui.Widget
 		if st.CanConv && hasCP {

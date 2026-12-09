@@ -134,13 +134,13 @@ func secretModel(t *testing.T, fd *fakeSecretDaemon, a *protocol.Approval) *mode
 	t.Setenv("MAKO_HOME", t.TempDir())
 	useEnglish(t)
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
 	if fd != nil {
 		m.link.setDaemon(fd.sock)
 		m.link.setLinked(true)
 		t.Cleanup(func() { m.link.hangUp() })
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning, Approval: a}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning, Approval: a}})
 	return m
 }
 
@@ -197,7 +197,7 @@ func TestASecretIsNeverAllowedWithoutOne(t *testing.T) {
 	m.post = p.Post
 	p.Frame()
 
-	m.askBatchApproveAll(collectInboxItems(ggui.Peek(m.Sessions), nil), nil)
+	m.askBatchApproveAll(collectInboxItems(ggui.Peek(m.sessions.Sessions), nil), nil)
 	if c := ggui.Peek(m.Confirmation); c.Title != "" {
 		t.Fatalf("a batch allow was offered: %q", c.Title)
 	}
@@ -223,7 +223,7 @@ func TestASecretIsNeverAllowedWithoutOne(t *testing.T) {
 func TestTheSecretCard(t *testing.T) {
 	key, _ := secretseal.NewKey()
 	m := secretModel(t, nil, secretApproval(t, "a1", key))
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "studio"}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "studio"}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
 	defer p.Close()
 	p.Frame()
@@ -273,7 +273,7 @@ func TestTheSecretCard(t *testing.T) {
 	}
 
 	// A request without a key can only be declined.
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", State: protocol.StateRunning, Approval: secretApproval(t, "a2", nil)}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", State: protocol.StateRunning, Approval: secretApproval(t, "a2", nil)}})
 	p.Frame()
 	sem = p.Semantics()
 	if _, ok := sem.Find(ggui.RoleTextField, "Secret"); ok || !strings.Contains(sem.String(), "no key to seal") {
@@ -510,7 +510,7 @@ func TestSecretApprovalAuthenticatesBeforeSending(t *testing.T) {
 	key, _ := secretseal.NewKey()
 	fd := startFakeSecretDaemon(t, func(*protocol.AnswerApproval) error { return nil })
 	m := secretModel(t, fd, secretApproval(t, "a1", key))
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "studio"}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "studio"}})
 
 	stub := &platform.StubAuthenticator{Available: true}
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 700))
@@ -643,8 +643,8 @@ func TestSecretApprovalAuthInFlightBlocksResendAndWithdrawnApproval(t *testing.T
 	}
 
 	// If the approval is withdrawn before auth completes, succeeding auth must not send.
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning}})
-	m.retainSecretDrafts(ggui.Peek(m.Sessions))
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: "local", Agent: "claude", Project: "/src/mako", State: protocol.StateRunning}})
+	m.retainSecretDrafts(ggui.Peek(m.sessions.Sessions))
 	blocker.release <- nil
 	frameUntil(t, p, func() bool { return !d.authenticating.Get() })
 	p.Frame()

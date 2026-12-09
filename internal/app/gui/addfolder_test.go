@@ -135,15 +135,15 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	t.Cleanup(func() { m.link.hangUp() })
 
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self", Revision: protocol.Revision}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
 	m.Spaces.Set(spaceList{
 		Spaces: []space{
 			{ID: "sp-work", Name: "Work"},
 			{ID: "sp-lab", Name: "Lab"},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-work", NodeId: "local-mac", Agent: "claude", Project: "/work/app", State: protocol.StateRunning},
 	})
 	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
@@ -224,7 +224,7 @@ func TestSpaceWindowAddFolderDialogsAndScope(t *testing.T) {
 	wantNode := ggui.Peek(m.SSHHosts)[0].NodeID()
 
 	// Bring the SSH host online so Browse… opens the remote folder picker in the space window.
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Nodes.Set([]*protocol.Node{
 		self,
 		{
 			Id: wantNode, Name: "GPU Box", Source: "ssh",
@@ -327,8 +327,8 @@ func TestSubmitAddFolderAsyncResolveHomeRaceAndCanTransfer(t *testing.T) {
 			TrustsUs: true, Link: protocol.LinkUp, Revision: remoteRev,
 			Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
 		}
-		m.Conn.Set(connState{OK: true, Self: self})
-		m.Nodes.Set([]*protocol.Node{self, remote})
+		m.sessions.Conn.Set(connState{OK: true, Self: self})
+		m.sessions.Nodes.Set([]*protocol.Node{self, remote})
 		m.SSHHosts.Set([]config.SSHHost{{ID: "gpu1", Name: "GPU Box", Host: "gpu.local"}})
 		m.Spaces.Set(spaceList{Spaces: []space{{ID: "sp-1", Name: "Work"}, {ID: "sp-2", Name: "Lab"}}})
 		p := ggui.ProbeBuilder(func() ggui.Widget { return addFolderDialog(m) }, ggui.Sz(800, 600))
@@ -567,8 +567,8 @@ func TestTrimFolderPathAndWindowsDriveRoots(t *testing.T) {
 	m.post = func(func()) { t.Fatal("Windows drive root should not trigger remote resolveHome") }
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self"}
 	winNode := &protocol.Node{Id: "ssh:win1", Name: "WinBox", Source: "ssh", TrustsUs: true, Link: protocol.LinkUp}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self, winNode})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self, winNode})
 	m.SSHHosts.Set([]config.SSHHost{{ID: "win1", Name: "WinBox", Host: "win.local"}})
 
 	for _, driveRoot := range []string{`C:\`, "C:/"} {
@@ -614,8 +614,8 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	m := newModel(cfg, "")
 	m.post = func(func()) {}
 	self := &protocol.Node{Id: "local-mac", Name: "Mac", Source: "self"}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
 	m.SSHHosts.Set([]config.SSHHost{
 		{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "/srv/ml", Disabled: true},
 	})
@@ -659,14 +659,14 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 
 	// 2. Inline Connect -> host re-enabled and linking: label refreshes, Browse… still disabled.
 	m.setSSHHostDisabled("gpu1", false)
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Nodes.Set([]*protocol.Node{
 		self,
 		{Id: "ssh:gpu1", Name: "GPU Box", Source: "ssh", Link: protocol.LinkLinking},
 	})
 	assertSelectAndBrowse("connecting", "GPU Box (SSH · connecting…)", true)
 
 	// 3. Connected -> label drops status suffix, Browse… becomes enabled.
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Nodes.Set([]*protocol.Node{
 		self,
 		{Id: "ssh:gpu1", Name: "GPU Box", Source: "ssh", TrustsUs: true, Link: protocol.LinkUp},
 	})
@@ -679,7 +679,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 	assertSelectAndBrowse("renamed", "H100 Cluster (SSH)", false)
 
 	// 5. Offline -> label shows offline, Browse… disabled again.
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Nodes.Set([]*protocol.Node{
 		self,
 		{Id: "ssh:gpu1", Name: "H100 Cluster", Source: "ssh", Link: protocol.LinkDown},
 	})
@@ -687,7 +687,7 @@ func TestAddFolderNodeSelectRefreshesLabelsAndFallsBackOnDelete(t *testing.T) {
 
 	// 6. Delete SSH host -> falls back to self and removes deleted host from options.
 	m.SSHHosts.Set(nil)
-	m.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
 	p.Settle(time.Second)
 
 	if got := ggui.Peek(m.Proj.AddNode); got != "local-mac" {
@@ -755,8 +755,8 @@ func TestPickFolderCrossWindowPreemption(t *testing.T) {
 		Id: "ssh:old", Name: "Old Box", Source: "ssh",
 		TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.RevisionTransfers - 1,
 	}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self, nodeA, nodeOld})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self, nodeA, nodeOld})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return folderPickerDialogFor(m, "sp-lab") }, ggui.Sz(800, 600))
 	defer p.Close()
@@ -891,8 +891,8 @@ func TestAddFolderCrossWindowNestedModalIsolation(t *testing.T) {
 		TrustsUs: true, Link: protocol.LinkUp, Revision: protocol.Revision,
 		Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon},
 	}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self, gpuNode})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self, gpuNode})
 	m.SSHHosts.Set([]config.SSHHost{
 		{ID: "gpu1", Name: "GPU Box", Host: "gpu.local", DefaultDir: "/srv/ml"},
 	})

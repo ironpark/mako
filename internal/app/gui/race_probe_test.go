@@ -167,7 +167,7 @@ func raceRig(t *testing.T) (*model, *fakeRaceDaemon) {
 	useEnglish(t)
 	fd := startFakeRaceDaemon(t)
 	m := newModel(&config.Config{NodeID: "local"}, "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -185,7 +185,7 @@ func raceRig(t *testing.T) (*model, *fakeRaceDaemon) {
 		fd.setStatus(wt.GetPath())
 	}
 	fd.setStatus("/repo-s1", &protocol.GitFile{Path: "a.go", Status: protocol.GitModified, Added: 3, Removed: 1})
-	m.Sessions.Set(sessions)
+	m.sessions.Sessions.Set(sessions)
 	m.Races.Groups.Set([]raceGroup{{ID: "race-1", Prompt: "Fix the login bug", Project: "/repo", NodeID: "local", Entries: entries}})
 	return m, fd
 }

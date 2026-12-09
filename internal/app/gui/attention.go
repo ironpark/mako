@@ -37,7 +37,7 @@ import (
 // dotOf is what a session's dot shows.
 func (m *model) dotOf(s *protocol.SessionInfo) dotState {
 	switch {
-	case s.GetState() == protocol.StateStopped && m.Unread.Get()[s.GetId()]:
+	case s.GetState() == protocol.StateStopped && m.sessions.isUnread(s.GetId()):
 		return dotDone // put to sleep before it was looked at
 	case s.GetState() == protocol.StateExited || s.GetState() == protocol.StateStopped:
 		return dotRest
@@ -49,7 +49,7 @@ func (m *model) dotOf(s *protocol.SessionInfo) dotState {
 	// window's own terminal did, which a window without it would not show.
 	case protocol.AtWork(s.GetStatus()) || ((s.GetStatus() == "" || s.GetStatus() == protocol.AgentIdle) && s.GetBusy()):
 		return dotWorking
-	case m.Unread.Get()[s.GetId()]:
+	case m.sessions.isUnread(s.GetId()):
 		return dotDone
 	}
 	return dotRest
@@ -86,8 +86,8 @@ func (m *model) inView(id string) bool {
 // noteStatus marks what the next poll's sessions did out of view: run
 // before they replace the last, which it compares them with.
 func (m *model) noteStatus(next []*protocol.SessionInfo) {
-	prev := ggui.Peek(m.Sessions)
-	unread := ggui.Peek(m.Unread)
+	prev := m.sessions.peekList()
+	unread := m.sessions.peekUnread()
 	changed := false
 	// set marks id unread or not, on a copy of the marks taken once.
 	set := func(id string, on bool) {
@@ -128,14 +128,10 @@ func (m *model) noteStatus(next []*protocol.SessionInfo) {
 			set(id, false)
 		}
 	}
-	for id := range m.toastedNotices {
-		if s, ok := sessionIn(next, id); !ok || s.GetState() == protocol.StateExited {
-			delete(m.toastedNotices, id)
-		}
-	}
+	m.sessions.pruneToastedNotices(next)
 	m.pruneInboxDrafts(next)
 	if changed {
-		m.Unread.Set(unread)
+		m.sessions.setUnread(unread)
 	}
 }
 
@@ -199,16 +195,11 @@ func (m *model) toastSessionNotice(s *protocol.SessionInfo) {
 	if title == "" && body == "" {
 		return
 	}
-	if m.toastedNotices == nil {
-		m.toastedNotices = map[string]toastedNotice{}
-	}
-	startedAt := s.GetStartedAt().AsTime()
-	if prev, ok := m.toastedNotices[s.GetId()]; ok && prev.startedAt.Equal(startedAt) && prev.seq >= n.GetSeq() {
+	if !m.sessions.shouldToastNotice(s.GetId(), s.GetStartedAt().AsTime(), n.GetSeq()) {
 		return
 	}
-	m.toastedNotices[s.GetId()] = toastedNotice{startedAt: startedAt, seq: n.GetSeq()}
 	if title == "" {
-		title = sessionTitle(s, ggui.Peek(m.Titles)[s.GetId()])
+		title = sessionTitle(s, m.sessions.titleOf(s.GetId()))
 	}
 	m.toaster.Push(ui.Toast(title, body))
 }
@@ -217,20 +208,19 @@ func (m *model) toastSessionNotice(s *protocol.SessionInfo) {
 // attention, once for each.
 func (m *model) see(s *protocol.SessionInfo) {
 	seq := s.GetAttentionSeq()
-	if m.post == nil || seq <= s.GetSeenSeq() || m.seeing[s.GetId()] >= seq {
+	if m.post == nil || seq <= s.GetSeenSeq() {
 		return
 	}
-	if m.seeing == nil {
-		m.seeing = map[string]uint64{}
-	}
 	id := s.GetId()
-	m.seeing[id] = seq
+	if !m.sessions.beginSeeing(id, seq) {
+		return
+	}
 	req := &protocol.SeeSession{NodeId: m.remoteID(s.GetNodeId()), SessionId: id, Seq: seq}
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.SessionInfo, error) {
 		return c.SeeSession(ctx, req)
 	}, func(_ *protocol.SessionInfo, err error) {
-		if err != nil && m.seeing[id] == seq {
-			delete(m.seeing, id) // asked again when next seen
+		if err != nil {
+			m.sessions.cancelSeeing(id, seq) // asked again when next seen
 		}
 	})
 }
@@ -242,7 +232,7 @@ func attends(s *protocol.SessionInfo) bool {
 
 // seen clears the marks of the sessions in view.
 func (m *model) seen() {
-	unread := ggui.Peek(m.Unread)
+	unread := m.sessions.peekUnread()
 	var drop []string
 	for id := range unread {
 		if m.inView(id) {
@@ -259,7 +249,7 @@ func (m *model) seen() {
 			m.see(s)
 		}
 	}
-	m.Unread.Set(unread)
+	m.sessions.setUnread(unread)
 }
 
 // announce tells the desktop what a session out of view did.
@@ -270,7 +260,7 @@ func (m *model) announce(s *protocol.SessionInfo) {
 	if !ggui.Peek(m.Prefs).Notify {
 		return
 	}
-	title := sessionTitle(s, ggui.Peek(m.Titles)[s.GetId()])
+	title := sessionTitle(s, m.sessions.titleOf(s.GetId()))
 	var body string
 	switch {
 	case s.GetAuthError() != nil:
@@ -388,7 +378,7 @@ func (m *model) noteProgram(old, s *protocol.SessionInfo) bool {
 	}
 	if ggui.Peek(m.Prefs).Notify {
 		n := s.GetNotice()
-		title := cmp.Or(n.GetTitle(), sessionTitle(s, ggui.Peek(m.Titles)[s.GetId()]))
+		title := cmp.Or(n.GetTitle(), sessionTitle(s, m.sessions.titleOf(s.GetId())))
 		m.notify(title, projectName(s.GetProject())+" · "+n.GetBody(), sessionTarget(s.GetId()))
 	}
 	return true
@@ -431,8 +421,8 @@ func followAttention(m *model) {
 	})
 	ggui.Effect(func() ggui.Cleanup {
 		n := 0
-		for _, s := range m.Sessions.Get() {
-			if m.Unread.Get()[s.GetId()] || s.GetApproval() != nil || s.GetAuthError() != nil || (s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentError && (!numbered(s) || s.GetAttentionSeq() > s.GetSeenSeq())) {
+		for _, s := range m.sessions.list() {
+			if m.sessions.isUnread(s.GetId()) || s.GetApproval() != nil || s.GetAuthError() != nil || (s.GetState() == protocol.StateRunning && s.GetStatus() == protocol.AgentError && (!numbered(s) || s.GetAttentionSeq() > s.GetSeenSeq())) {
 				n++
 			}
 		}
@@ -470,7 +460,7 @@ func asksNow(s *protocol.SessionInfo) bool {
 // waitingCount is how many sessions wait on the user.
 func (m *model) waitingCount() int {
 	n := 0
-	for _, s := range m.Sessions.Get() {
+	for _, s := range m.sessions.list() {
 		if asksNow(s) {
 			n++
 		}
@@ -482,7 +472,7 @@ func (m *model) waitingCount() int {
 // selected, round to the first: answered one after another, each brings the
 // next.
 func (m *model) nextWaiting() {
-	sessions := ggui.Peek(m.Sessions)
+	sessions := m.sessions.peekList()
 	sel := m.layout.peekActiveTab()
 	at := slices.IndexFunc(sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == sel })
 	for i := 1; i <= len(sessions); i++ {

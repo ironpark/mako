@@ -6,8 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/ironpark/ggui"
-
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -54,37 +52,18 @@ func (m *model) allTabs() []string {
 }
 
 // subagentParentID returns the remembered parent session ID for id, or "".
-func (m *model) subagentParentID(id string) string {
-	return m.subagentParents[id].parentID
-}
+func (m *model) subagentParentID(id string) string { return m.sessions.subagentParentID(id) }
 
 // noteSubagentParent remembers parent and node metadata for a single subagent
 // session. UI goroutine.
-func (m *model) noteSubagentParent(s *protocol.SessionInfo) {
-	if s == nil || s.GetId() == "" || s.GetParentSessionId() == "" {
-		return
-	}
-	if m.subagentParents == nil {
-		m.subagentParents = map[string]subagentParent{}
-	}
-	m.subagentParents[s.GetId()] = subagentParent{
-		parentID:     s.GetParentSessionId(),
-		parentNodeID: cmp.Or(s.GetParentNodeId(), s.GetNodeId()),
-		nodeID:       s.GetNodeId(),
-	}
-}
+func (m *model) noteSubagentParent(s *protocol.SessionInfo) { m.sessions.noteSubagentParent(s) }
 
 // noteSubagentParents remembers parent-child links for subagent sessions so
 // that when a subagent exits or its node goes offline it stays grouped with
 // its parent (without surfacing as a bare shell tab) and focus returns to its
 // parent tab if it was active. UI goroutine.
 func (m *model) noteSubagentParents(sessions []*protocol.SessionInfo) {
-	if m.subagentParents == nil {
-		m.subagentParents = map[string]subagentParent{}
-	}
-	for _, s := range sessions {
-		m.noteSubagentParent(s)
-	}
+	m.sessions.noteSubagentParents(sessions)
 }
 
 // pruneSubagentParents keeps every remembered parent entry reachable along
@@ -92,33 +71,7 @@ func (m *model) noteSubagentParents(sessions []*protocol.SessionInfo) {
 // non-gone tabs, preserving multi-hop chains like lead -> mid -> leaf even
 // when intermediate sessions are not open as tabs.
 func (m *model) pruneSubagentParents(sessions []*protocol.SessionInfo, tabs []string, gone map[string]bool) {
-	if len(m.subagentParents) == 0 {
-		return
-	}
-	keep := map[string]bool{}
-	markChain := func(id string) {
-		for cur := id; cur != "" && !keep[cur]; {
-			keep[cur] = true
-			meta, ok := m.subagentParents[cur]
-			if !ok {
-				break
-			}
-			cur = meta.parentID
-		}
-	}
-	for _, s := range sessions {
-		if id := s.GetId(); id != "" {
-			markChain(id)
-		}
-	}
-	for _, id := range tabs {
-		if !gone[id] {
-			markChain(id)
-		}
-	}
-	maps.DeleteFunc(m.subagentParents, func(id string, _ subagentParent) bool {
-		return !keep[id]
-	})
+	m.sessions.pruneSubagentParents(sessions, tabs, gone)
 }
 
 // dropLeftoverTabs notes the node of each session tab the list has, and
@@ -135,7 +88,7 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 	if m.cfg != nil {
 		cfgNodeID = m.cfg.NodeID
 	}
-	selfID := cmp.Or(ggui.Peek(m.Conn).Self.GetId(), cfgNodeID)
+	selfID := cmp.Or(m.sessions.selfID(), cfgNodeID)
 	gone := map[string]bool{}
 	for _, id := range tabs {
 		if s, ok := sessionIn(sessions, id); ok {
@@ -148,7 +101,7 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 		}
 		node, known := m.layout.tabNodes[id]
 		if !known {
-			if meta, ok := m.subagentParents[id]; ok && meta.nodeID != "" {
+			if meta, ok := m.sessions.subagentMeta(id); ok && meta.nodeID != "" {
 				node, known = meta.nodeID, true
 			}
 		}
@@ -156,7 +109,7 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 			delete(m.layout.missing, id) // out of reach, not gone
 			continue
 		}
-		if _, isSubagent := m.subagentParents[id]; isSubagent && known && selfID != "" && node == selfID {
+		if _, isSubagent := m.sessions.subagentMeta(id); isSubagent && known && selfID != "" && node == selfID {
 			gone[id] = true
 			continue
 		}
@@ -175,7 +128,7 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 	}
 	if slices.ContainsFunc(m.layout.peekTabs(), func(id string) bool { return gone[id] }) {
 		m.editLayout(func(root *layoutNode) int {
-			removeGoneTabs(root, gone, m.subagentParents)
+			removeGoneTabs(root, gone, m.sessions.subagentParents)
 			return 0
 		})
 	}
@@ -195,7 +148,7 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 			continue
 		}
 		next := root.clone()
-		removeGoneTabs(next, gone, m.subagentParents)
+		removeGoneTabs(next, gone, m.sessions.subagentParents)
 		m.ws.layouts[key] = next.prune()
 		bgChanged = true
 	}

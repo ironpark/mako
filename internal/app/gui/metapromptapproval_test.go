@@ -35,13 +35,13 @@ func metaPromptOfflineModel(t *testing.T) (*model, *chatState, string) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	dir, _ := config.MetaPromptsDir()
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp/p"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp/p"}})
 	return m, m.chatState("s"), dir
 }
 
 func TestWindowApprovesMetaPromptWithoutLocalWrite(t *testing.T) {
 	m, _, dir := metaPromptOfflineModel(t)
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: metaPromptApproval("lint", agentMetaPrompt, false)}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: metaPromptApproval("lint", agentMetaPrompt, false)}})
 	a := ggui.Peek(m.approvalOfSession("s"))
 	if ans := m.answerMetaPrompt(a); ans.GetDecision() != protocol.DecisionAllow || ans.GetOption() != "" {
 		t.Fatalf("a valid approval is answered %v", ans)
@@ -76,7 +76,7 @@ func TestV2WorkflowMetaPromptApproval(t *testing.T) {
 		t.Fatalf("answerMetaPrompt = %v, want allow", ans)
 	}
 
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 900))
 	t.Cleanup(p.Close)
 	p.Frame()
@@ -120,7 +120,7 @@ func TestMetaPromptApprovalRemoteAwareDiffFromDaemon(t *testing.T) {
 	t.Cleanup(func() { m.link.hangUp() })
 
 	a := metaPromptApprovalScoped("lint", string(spec.ScopeProject), newBody, true)
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Approval: a}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: repo, Approval: a}})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 900))
 	t.Cleanup(p.Close)
@@ -160,7 +160,7 @@ func TestProjectScopeApprovalAndCmdEnter(t *testing.T) {
 	}
 
 	m.layout.Selected.Set("s")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
 	m.answerSelected(protocol.DecisionAllow)
 	if ggui.Peek(m.approvalOfSession("s")) != nil {
 		t.Fatal("answerSelected(DecisionAllow) did not approve project-scope meta prompt")

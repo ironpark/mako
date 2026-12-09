@@ -202,7 +202,7 @@ func TestSwipeMovesWhenTheFingersLift(t *testing.T) {
 func TestSidebarAndSettingsWithSpaces(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "1", NodeId: "a", Project: "/w/x", Owner: "github.com/acme"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "1", NodeId: "a", Project: "/w/x", Owner: "github.com/acme"}})
 	m.newSpace("work", "github.com/acme")
 	for _, w := range []ggui.Widget{sidebar(m), spacesSettings(m)} {
 		p := ggui.NewProbe(w, ggui.Size{W: 700, H: 700})
@@ -255,7 +255,7 @@ func TestDeletingAndReorderingSpaces(t *testing.T) {
 func TestSpaceSettingsDragProjectsAndSpaces(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "1", NodeId: "a", Project: "/w/api", Owner: "github.com/acme", Remote: "github.com/acme/api"},
 		{Id: "2", NodeId: "a", Project: "/w/toy"},
 	})

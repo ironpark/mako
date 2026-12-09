@@ -60,7 +60,7 @@ func TestTheLaneIsOnlyOfSpawnedAgents(t *testing.T) {
 		p.Teams = []agentTeam{{Name: "crew", Members: []teamMember{{Name: "Builder", Agent: "claude"}}}}
 		return p
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "lead", NodeId: "n", Agent: "claude", Name: "Lead", State: protocol.StateRunning},
 		{Id: "kid", NodeId: "n", Agent: "codex", Name: "Kid", ParentSessionId: "lead", State: protocol.StateRunning},
 		{Id: "solo", NodeId: "n", Agent: "claude", Name: "Solo", State: protocol.StateRunning},
@@ -143,7 +143,7 @@ func TestTheLaneStaysVisibleForOfflineRemoteSubagent(t *testing.T) {
 
 	// Remember parent links while rkid is online, then take n2 offline.
 	m.noteSubagentParents([]*protocol.SessionInfo{lead, kid, rkid})
-	m.Sessions.Set([]*protocol.SessionInfo{lead, kid})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{lead, kid})
 
 	root := newLayout()
 	root.Group.Tabs, root.Group.Active = []string{"lead", "kid", "rkid"}, "rkid"

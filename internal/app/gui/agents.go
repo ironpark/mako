@@ -919,7 +919,7 @@ func agentBaseBody(m *model, a agentDraft, mono ggui.TextStyle, showCommand bool
 	var children []ggui.Widget
 	agentName := a.Agent
 	signInNote := ggui.Derived(func() string {
-		for _, ag := range m.Conn.Get().Self.GetAgents() {
+		for _, ag := range m.sessions.conn().Self.GetAgents() {
 			if ag.GetName() == agentName {
 				return ag.GetSignInNote()
 			}
@@ -1196,7 +1196,7 @@ func advancedOptionsSection(m *model, rowDraft agentDraft, target string, mono g
 
 func fastModeSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		caps := draftAgentLaunchCaps(m.Conn.Get(), m.Nodes.Get(), m.AgentDraft.Get(), agentName)
+		caps := draftAgentLaunchCaps(m.sessions.conn(), m.sessions.nodes(), m.AgentDraft.Get(), agentName)
 		if caps&protocol.CapLaunchFastFlag == 0 {
 			return widget.Box()
 		}
@@ -1237,7 +1237,7 @@ func claudeOverrideOptionLabel(mode string) string {
 
 func claudeSettingsSection(m *model, id int, agentName, target string, isProfile bool) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		caps := draftAgentLaunchCaps(m.Conn.Get(), m.Nodes.Get(), m.AgentDraft.Get(), agentName)
+		caps := draftAgentLaunchCaps(m.sessions.conn(), m.sessions.nodes(), m.AgentDraft.Get(), agentName)
 		hasCommitSig := caps&protocol.CapCommitSignature != 0
 		hasAgentsMD := caps&protocol.CapAgentsMDFallback != 0
 		hasAutoMemory := caps&protocol.CapAutoMemory != 0

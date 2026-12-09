@@ -216,7 +216,7 @@ func tasksMenu(m *model, s *protocol.SessionInfo) ggui.Widget {
 // first, each to open its details. Nothing shows while none runs.
 func runningTasks(m *model, id string) ggui.Widget {
 	tasks := ggui.Derived(func() []*protocol.BackgroundTask {
-		s, ok := sessionIn(m.Sessions.Get(), id)
+		s, ok := sessionIn(m.sessions.list(), id)
 		if !ok || s.RunningTasks() == 0 {
 			return nil
 		}
@@ -261,7 +261,7 @@ func taskRow(m *model, session string, t *protocol.BackgroundTask) ggui.Widget {
 	row := widget.Row(
 		dot(taskColor(t)),
 		widget.Expanded(widget.Text(taskTitle(t)).Size(12.5).NoWrap().Ellipsis()),
-		ggui.View(m.Minute, func(now time.Time) ggui.Widget {
+		ggui.View(m.sessions.Minute, func(now time.Time) ggui.Widget {
 			return muted(widget.Text(taskState(t, now)).Size(11.5).NoWrap())
 		}),
 	).Gap(8).Align(widget.AlignCenter)
@@ -362,7 +362,7 @@ func shellDialog(m *model) ggui.Widget {
 	// The command as its session last said, and its node.
 	task := ggui.Derived(func() shellTask {
 		at := v.At.Get()
-		s, ok := sessionIn(m.Sessions.Get(), at.Session)
+		s, ok := sessionIn(m.sessions.list(), at.Session)
 		if !ok {
 			return shellTask{}
 		}

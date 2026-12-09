@@ -410,7 +410,7 @@ func (m *model) activateTabInKey(key string, groupID int, tabID string) int {
 		g := root.groupOf(tabID)
 		if g == nil {
 			var at int
-			g, at = indexSessions(ggui.Peek(m.Sessions)).familyPlace(root, tabID)
+			g, at = indexSessions(m.sessions.peekList()).familyPlace(root, tabID)
 			if g == nil {
 				g = root.group(groupID)
 				if g == nil {
@@ -449,7 +449,7 @@ func (m *model) closeTabInKey(key, tabID string) {
 		r.remove(tabID)
 		return 0
 	})
-	delete(m.launches, tabID)
+	m.sessions.deleteLaunch(tabID)
 	m.forgetClosedTabs()
 }
 
@@ -573,10 +573,7 @@ func (m *model) openNewInKey(key string, groupID int, nodeID, project string) *l
 	}
 	nodeID, project = m.launchLocation(nodeID, project)
 	f := newSession{Agent: m.defaultSessionAgent(nodeID), NodeID: nodeID, Project: project}
-	m.launchSeq++
-	id := launchPrefix + strconv.Itoa(m.launchSeq)
-	l := m.launchOf(id)
-	l.Form.Set(f)
+	id, l := m.sessions.nextLaunch(f)
 	m.activateTabInKey(key, groupID, id)
 	return l
 }
@@ -834,7 +831,7 @@ func (m *model) dockOwnedPanes(sw *spaceWindowState) {
 func (m *model) paneWindowTitle(ref paneRef) string {
 	g := m.peekLayoutForKey(ref.Key).group(ref.GroupID)
 	if g != nil && g.Active != "" {
-		label := tabLabel(g.Active, ggui.Peek(m.Sessions), ggui.Peek(m.Titles), ggui.Peek(m.layout.Docs), ggui.Peek(m.layout.Diffs), ggui.Peek(m.layout.PluginTabs))
+		label := tabLabel(g.Active, m.sessions.peekList(), m.sessions.peekTitles(), ggui.Peek(m.layout.Docs), ggui.Peek(m.layout.Diffs), ggui.Peek(m.layout.PluginTabs))
 		if label != "" {
 			return label + " — mako"
 		}
@@ -845,7 +842,7 @@ func (m *model) paneWindowTitle(ref paneRef) string {
 func (m *model) paneWindowTitleReactive(ref paneRef) string {
 	g := m.layoutForKey(ref.Key).group(ref.GroupID)
 	if g != nil && g.Active != "" {
-		label := tabLabel(g.Active, m.Sessions.Get(), m.Titles.Get(), m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get())
+		label := tabLabel(g.Active, m.sessions.list(), m.sessions.titles(), m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get())
 		if label != "" {
 			return label + " — mako"
 		}
@@ -903,7 +900,7 @@ func detachedPanesPlaceholder(m *model, key string) ggui.Widget {
 		root := m.layoutForKey(key)
 		detached := m.layout.DetachedPanes.Get()
 		refs := detachedRefsInLayout(root, detached, key)
-		sessions, titles := m.Sessions.Get(), m.Titles.Get()
+		sessions, titles := m.sessions.list(), m.sessions.titles()
 		docs, diffs, ptabs := m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get()
 
 		rows := []ggui.Widget{
@@ -1296,7 +1293,7 @@ func (m *model) spaceWindowActivateScopedSession(sw *spaceWindowState, k scopeKe
 			}
 		}
 	}
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		if k.holds(sessionScope(defs, s)) {
 			sw.focusGroup.Set(m.activateTabInKey(key, fg, s.GetId()))
 			return
@@ -1507,7 +1504,7 @@ func spaceWindowProjectsPanel(m *model, st sidebarState, sw *spaceWindowState) g
 		if !ok {
 			return widget.Box().Height(4)
 		}
-		return projectMachineBar(m, m.spaceSections(st, idx), m.Nodes.Get(), st.projectMachine.Get())
+		return projectMachineBar(m, m.spaceSections(st, idx), m.sessions.nodes(), st.projectMachine.Get())
 	})
 	tree := widget.Scroll(widget.Padding(spaceWindowProjectTree(m, st, sw), 6, 8, 10, 8)).Bar(skin.Surface3)
 	return widget.Column(head, widget.Expanded(tree)).Stretch()
@@ -1521,7 +1518,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 			return widget.Box()
 		}
 		allGroups := m.spaceSections(st, idx)
-		nodes := m.Nodes.Get()
+		nodes := m.sessions.nodes()
 		machine := st.projectMachine.Get()
 		groups := filterGroupsByMachine(allGroups, machine)
 		scope := sw.scope.Get()
@@ -1620,7 +1617,7 @@ func spaceWindowProjectTree(m *model, st sidebarState, sw *spaceWindowState) ggu
 
 func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		m.Unread.Get()
+		m.sessions.unread()
 		set := m.spaces()
 		idx, _, ok := spaceIndexInSet(set, sw.spaceID)
 		if !ok {
@@ -1642,7 +1639,7 @@ func spaceWindowAgentsPanel(m *model, st sidebarState, sw *spaceWindowState) ggu
 		}
 		v := st.view.Get()
 		m.sortAgents(sessions, v.Sort)
-		nodes, titles := m.Nodes.Get(), m.Titles.Get()
+		nodes, titles := m.sessions.nodes(), m.sessions.titles()
 		activeTab := m.spaceWindowActiveTab(sw)
 
 		head := widget.Box(widget.Row(
@@ -1737,8 +1734,8 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 				return ui.OverflowTooltip(widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
 		}
-		if s, ok := sessionIn(m.Sessions.Get(), id); ok {
-			host, path := nodeName(m.Nodes.Get(), s.GetNodeId()), prettyPath(s.GetProject())
+		if s, ok := sessionIn(m.sessions.list(), id); ok {
+			host, path := nodeName(m.sessions.nodes(), s.GetNodeId()), prettyPath(s.GetProject())
 			sid := s.GetId()
 			row := []ggui.Widget{
 				widget.Shrinkable(ui.OverflowTooltip(widget.Text(projectName(s.GetProject())).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())),
@@ -1855,12 +1852,12 @@ func keyedPaneViewIn(m *model, key string, id int, focusGroup *ggui.StateValue[i
 func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup], detached bool, onDock func(), focusGroup *ggui.StateValue[int], sw *spaceWindowState) ggui.Widget {
 	tabs := ggui.Reactive(func() ggui.Widget {
 		g := group.Get()
-		sessions := m.Sessions.Get()
-		titles := m.Titles.Get()
+		sessions := m.sessions.list()
+		titles := m.sessions.titles()
 		docs, diffs, ptabs := m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get()
 		focused := detached || focusGroup == nil || focusGroup.Get() == id
 		index := indexSessions(sessions)
-		hosts := index.tabHostsWithParents(g.Tabs, m.subagentParents)
+		hosts := m.sessions.tabHosts(index, g.Tabs)
 		active := cmp.Or(hosts[g.Active], g.Active)
 
 		self := m.launchSelf()
@@ -2005,12 +2002,12 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 func keyedAgentLane(m *model, key string, id int, group ggui.Readable[tabGroup], focusGroup *ggui.StateValue[int]) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		g := group.Get()
-		titles := m.Titles.Get()
+		titles := m.sessions.titles()
 		if !isSessionTab(g.Active) {
 			return widget.Box()
 		}
-		x := indexSessions(m.Sessions.Get())
-		host := cmp.Or(x.hostInWithParents(g.Tabs, g.Active, m.subagentParents), g.Active)
+		x := indexSessions(m.sessions.list())
+		host := cmp.Or(m.sessions.hostIn(x, g.Tabs, g.Active), g.Active)
 		agents := x.family(host)
 		if len(agents) < 2 {
 			return widget.Box()
@@ -2052,7 +2049,7 @@ func keyedAgentLane(m *model, key string, id int, group ggui.Readable[tabGroup],
 }
 
 func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup], focusGroup *ggui.StateValue[int], sw *spaceWindowState) ggui.Widget {
-	current := ggui.Combine(group, m.Attached, func(g tabGroup, attached []string) pane {
+	current := ggui.Combine(group, m.sessions.Attached, func(g tabGroup, attached []string) pane {
 		tab := g.Active
 		return pane{ID: tab, Ready: !isSessionTab(tab) || slices.Contains(attached, tab)}
 	})
@@ -2084,7 +2081,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 		case isLaunchTab(p.ID):
 			return launchView(m, p.ID)
 		case !p.Ready:
-			return ggui.View(m.Conn, func(c connState) ggui.Widget {
+			return ggui.View(m.sessions.Conn, func(c connState) ggui.Widget {
 				if !c.OK && c.Err != "" && !ggui.Peek(m.DaemonState).Starting {
 					return widget.Center(widget.Column(
 						icon("server").Size(28).Color(skin.ExtraMuted),
@@ -2151,12 +2148,11 @@ func newKeyedDropZones(m *model, key string, group int) *dropZones {
 // attachVisibleMultiWindow attaches active session tabs across all detached
 // pane windows and open Space windows.
 func (m *model) attachVisibleMultiWindow() {
-	resuming := ggui.Peek(m.Resuming)
 	attachActive := func(id string) {
-		if id == "" || resuming[id] {
+		if id == "" || m.sessions.peekResuming(id) {
 			return
 		}
-		conn := m.conns[id]
+		conn := m.sessions.connOf(id)
 		switch {
 		case conn != nil && !conn.Failed():
 			m.heldUp(id)

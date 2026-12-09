@@ -33,9 +33,9 @@ func newIdleTestModel(t *testing.T, sessions []*protocol.SessionInfo, unread map
 		p.CursorBlink = true
 		return p
 	})
-	m.Sessions.Set(sessions)
+	m.sessions.Sessions.Set(sessions)
 	if len(unread) > 0 {
-		m.Unread.Set(unread)
+		m.sessions.Unread.Set(unread)
 	}
 	return m
 }

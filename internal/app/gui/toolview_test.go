@@ -290,7 +290,7 @@ func TestApprovalCardShellFallbackShowsDetailAndArguments(t *testing.T) {
 		if body := approvalBody(m, sessID, a); body != nil {
 			t.Fatal("approvalBody returned non-nil for conflicting ToolShell input")
 		}
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: sessID, Approval: a}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: sessID, Approval: a}})
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			return approvalCard(m, sessID)
 		}, ggui.Sz(700, 400))
@@ -316,7 +316,7 @@ func TestApprovalCardShellFallbackShowsDetailAndArguments(t *testing.T) {
 		if body := approvalBody(m, sessID, a); body == nil {
 			t.Fatal("approvalBody returned nil for valid command+args ToolShell input")
 		}
-		m.Sessions.Set([]*protocol.SessionInfo{{Id: sessID, Approval: a}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: sessID, Approval: a}})
 		p := ggui.ProbeBuilder(func() ggui.Widget {
 			return approvalCard(m, sessID)
 		}, ggui.Sz(700, 400))

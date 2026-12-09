@@ -201,7 +201,7 @@ func (m *model) places(p *folderPick) (favorites, recent, locations []place) {
 	if len(p.Home) >= 3 && p.Home[1] == ':' {
 		root = p.Home[:3]
 	}
-	locations = []place{{"hard-drive", nodeName(m.Nodes.Get(), p.Node), root}}
+	locations = []place{{"hard-drive", nodeName(m.sessions.nodes(), p.Node), root}}
 	return favorites, recent, locations
 }
 
@@ -232,7 +232,7 @@ func folderPickerDialogFor(m *model, owner string) ggui.Widget {
 	})
 	return ggui.If(open, func() ggui.Widget {
 		return keyedDialog(open, folderPicker(m)).
-			Title(Tf("Choose a folder on %s", nodeName(ggui.Peek(m.Nodes), p.Node))).Width(760)
+			Title(Tf("Choose a folder on %s", nodeName(m.sessions.peekNodes(), p.Node))).Width(760)
 	})
 }
 

@@ -22,7 +22,7 @@ import (
 // approvalOfSession follows the approval a session's agent waits for.
 func (m *model) approvalOfSession(id string) ggui.Readable[*protocol.Approval] {
 	return ggui.Derived(func() *protocol.Approval {
-		s, _ := sessionIn(m.Sessions.Get(), id)
+		s, _ := sessionIn(m.sessions.list(), id)
 		return s.GetApproval()
 	}).WithEqual(func(a, b *protocol.Approval) bool { return a.GetId() == b.GetId() })
 }
@@ -69,8 +69,7 @@ func (m *model) connErr(err error) {
 		if s.Starting || s.Mode == "" {
 			return
 		}
-		c := ggui.Peek(m.Conn)
-		m.Conn.Set(connState{OK: c.OK, Self: c.Self, Err: err.Error()})
+		m.sessions.noteConnError(err.Error())
 	})
 }
 

@@ -106,7 +106,7 @@ func (m *model) startAutoDaemon(addr string) {
 			m.setDaemonState(func(s *daemonState) {
 				*s = daemonState{Mode: "external", Stopped: true, Addr: addr, Err: err.Error()}
 			})
-			m.Conn.Set(connState{Err: err.Error()})
+			m.sessions.setConnError(err.Error())
 		})
 	}()
 }
@@ -153,7 +153,7 @@ func (m *model) recoverLocalDaemon(err error, show func()) {
 				show()
 				return
 			}
-			m.Conn.Set(connState{})
+			m.sessions.resetConn()
 			m.startAutoDaemon(addr)
 		})
 	}()
@@ -297,12 +297,12 @@ func (m *model) restartLocalDaemon() {
 // localRunningSessions counts running and starting sessions on the local daemon.
 func (m *model) localRunningSessions() int {
 	s := ggui.Peek(m.DaemonState)
-	if !canControlExternal(s) || !ggui.Peek(m.Conn).OK {
+	if !canControlExternal(s) || !m.sessions.peekConn().OK {
 		return 0
 	}
-	self := ggui.Peek(m.Conn).Self.GetId()
+	self := m.sessions.selfID()
 	n := 0
-	for _, sess := range ggui.Peek(m.Sessions) {
+	for _, sess := range m.sessions.peekList() {
 		if sess.GetNodeId() == self && (sess.GetState() == protocol.StateRunning || sess.GetState() == protocol.StateStarting) {
 			n++
 		}

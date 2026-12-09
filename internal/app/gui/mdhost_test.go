@@ -258,8 +258,8 @@ func TestChatFileLinkLineJumpAndMarkdownPreviewSwitch(t *testing.T) {
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
-	self := ggui.Peek(m.Conn).Self.GetId()
+	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	self := ggui.Peek(m.sessions.Conn).Self.GetId()
 
 	host := pageHost{
 		m:   m,
@@ -340,13 +340,13 @@ func TestRemoteMarkdownHomeLinkEditSaveAndDirectoryBrowser(t *testing.T) {
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
+	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
 
 	// Present a different local machine ID so GUI treats remoteNode as a remote peer,
 	// while the local test daemon still serves NodeId == remoteNode directly.
-	conn := ggui.Peek(m.Conn)
+	conn := ggui.Peek(m.sessions.Conn)
 	conn.Self = &protocol.Node{Id: "local-gui", Name: "Local"}
-	m.Conn.Set(conn)
+	m.sessions.Conn.Set(conn)
 	if m.onThisMachine(remoteNode) {
 		t.Fatal("expected remoteNode to be treated as remote")
 	}
@@ -457,12 +457,12 @@ func TestRemoteExitPlanModeAndContextlessMarkdownLinks(t *testing.T) {
 		m.shutdown()
 		p.Close()
 	})
-	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.Conn).OK })
+	probeUntil(t, p, "the app's daemon", func() bool { return ggui.Peek(m.sessions.Conn).OK })
 
-	conn := ggui.Peek(m.Conn)
+	conn := ggui.Peek(m.sessions.Conn)
 	conn.Self = &protocol.Node{Id: "local-gui", Name: "Local"}
-	m.Conn.Set(conn)
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Conn.Set(conn)
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:      remoteSessionID,
 		NodeId:  remoteNode,
 		Project: remoteProject,

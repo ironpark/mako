@@ -161,13 +161,13 @@ const (
 )
 
 func (m *model) invalidateSessionMetaPrompts() {
-	for _, state := range m.chats {
+	m.sessions.forEachChat(func(state *chatState) {
 		if state != nil && state.metaPrompts != nil {
 			state.metaPrompts.read = time.Time{}
 			state.metaPrompts.loaded = false
 			state.metaPrompts.gen++
 		}
-	}
+	})
 }
 
 func (m *model) metaPromptCacheKey(id string, s *protocol.SessionInfo) (nodeID, projectDir, key string) {
@@ -511,7 +511,7 @@ func metaPromptScopeBadge(scope spec.Scope) menuBadge {
 // Reactive.
 func (m *model) metaPromptItems(id string, state *chatState, draft string) []menuItem {
 	call, _ := spec.ParseDraft(draft)
-	s, _ := sessionIn(m.Sessions.Get(), id)
+	s, _ := sessionIn(m.sessions.list(), id)
 	var ours []metaPromptEntry
 	for _, e := range state.metaPrompts.entries.Get() {
 		if e.mp != nil && e.mp.For(s.GetAgent(), s.GetProfile()) {
@@ -867,7 +867,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 	_, bindErr := mp.BindArgs(call.Args)
 	callValid := bindErr == nil
 
-	s, _ := sessionIn(m.Sessions.Get(), id)
+	s, _ := sessionIn(m.sessions.list(), id)
 	var items []menuItem
 
 	if an.active != nil {
@@ -900,7 +900,7 @@ func (m *model) metaPromptArgItems(id string, state *chatState, mp *spec.MetaPro
 			}
 
 		case spec.Agent:
-			targets := sessionAgentTargets(nodeTargetsFor(m.Conn.Get(), m.Nodes.Get(), s.GetNodeId(), m.Agents.Get()))
+			targets := sessionAgentTargets(nodeTargetsFor(m.sessions.conn(), m.sessions.nodes(), s.GetNodeId(), m.sessions.agents()))
 			matched := matchByName(targets, strings.ToLower(an.typedVal), func(s string) string { return s })
 			for _, opt := range matched {
 				token := formatArgWord(opt)
@@ -1248,7 +1248,7 @@ func (m *model) runMetaPromptOnDaemon(id string, state *chatState, draft string,
 	menu := state.metaPrompts
 	fail := func(why string) { menu.failed.Set(metaPromptFailure{draft, why}) }
 	s, _ := m.session(id)
-	conn := ggui.Peek(m.Conn)
+	conn := m.sessions.peekConn()
 	nodeID := cmp.Or(m.remoteID(s.GetNodeId()), conn.Self.GetId())
 	req := &protocol.RunMetaPrompt{
 		NodeId:     m.remoteID(s.GetNodeId()),
@@ -1332,9 +1332,7 @@ func (m *model) completeMetaPromptRun(id string, state *chatState, draft, name, 
 	for _, info := range spawned {
 		m.noteRepoHooks(info)
 		m.noteOpenedSession(info)
-		if _, known := m.session(info.GetId()); !known {
-			m.Sessions.Set(append(slices.Clone(ggui.Peek(m.Sessions)), info))
-		}
+		m.sessions.appendIfMissing(info)
 	}
 	if mode == string(spec.ModeWorkflow) {
 		// Workflow meta prompts orchestrate via mako.* without sending an empty
@@ -1497,7 +1495,7 @@ func (m *model) metaPromptHint(id string, state *chatState) ggui.Widget {
 	if !ok || !strings.ContainsAny(draft, " \t\n") {
 		return nil
 	}
-	s, _ := sessionIn(m.Sessions.Get(), id)
+	s, _ := sessionIn(m.sessions.list(), id)
 	entries := state.metaPrompts.entries.Get()
 	i := slices.IndexFunc(entries, func(e metaPromptEntry) bool {
 		return e.mp != nil && e.mp.Name == call.Name && e.mp.For(s.GetAgent(), s.GetProfile())
@@ -1588,7 +1586,7 @@ func metaPromptArgPill(a *spec.Arg, boundVal string, isBound, isActive bool) ggu
 // node that supports the built-in //migrate meta prompt. Returns "" when no
 // compatible agent is enabled.
 func (m *model) pickMigrationAgent() string {
-	targets := sessionAgentTargets(nodeTargets(ggui.Peek(m.Nodes), ggui.Peek(m.Conn).Self.GetId(), ggui.Peek(m.Agents)))
+	targets := sessionAgentTargets(nodeTargets(m.sessions.peekNodes(), m.sessions.selfID(), m.sessions.peekAgents()))
 	if len(targets) == 0 {
 		return ""
 	}
@@ -1600,7 +1598,7 @@ func (m *model) pickMigrationAgent() string {
 		ag, prof := agentspec.SplitTarget(target)
 		return migrateMP.For(ag, prof)
 	}
-	for _, pref := range []string{ggui.Peek(m.Prefs).DefaultAgent, m.lastAgent} {
+	for _, pref := range []string{ggui.Peek(m.Prefs).DefaultAgent, m.sessions.lastLaunchedAgent()} {
 		if pref != "" && slices.Contains(targets, pref) && allowed(pref) {
 			return pref
 		}
@@ -1623,7 +1621,7 @@ func (m *model) startMigrationWithAgent(kind, target string) {
 	}
 	agentTarget := m.pickMigrationAgent()
 	if agentTarget == "" {
-		targets := sessionAgentTargets(nodeTargets(ggui.Peek(m.Nodes), ggui.Peek(m.Conn).Self.GetId(), ggui.Peek(m.Agents)))
+		targets := sessionAgentTargets(nodeTargets(m.sessions.peekNodes(), m.sessions.selfID(), m.sessions.peekAgents()))
 		if len(targets) > 0 {
 			m.toast(ui.Toast(T("No compatible agent available"), T("Enable an agent supported by //migrate in Settings ▸ Agents before running migration.")).Destructive())
 		} else {
@@ -1676,7 +1674,7 @@ func (m *model) startMigrationWithAgent(kind, target string) {
 		}
 		m.Page.Set("workspace")
 		m.startSession("", newSession{
-			NodeID:  ggui.Peek(m.Conn).Self.GetId(),
+			NodeID:  m.sessions.selfID(),
 			Agent:   agentTarget,
 			Project: project,
 			Prompt:  prompt,

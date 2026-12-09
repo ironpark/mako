@@ -76,8 +76,8 @@ func TestAutoPrefersARunningDaemon(t *testing.T) {
 	if s := ggui.Peek(m.DaemonState); s.Mode != "external" || spawns.Load() != 0 {
 		t.Fatalf("state %+v spawns=%d: want the running daemon used, none started", s, spawns.Load())
 	}
-	probeUntil(t, p, "the window to reach it", func() bool { return ggui.Peek(m.Conn).OK })
-	if got := ggui.Peek(m.Conn).Self.GetName(); got != "outside" {
+	probeUntil(t, p, "the window to reach it", func() bool { return ggui.Peek(m.sessions.Conn).OK })
+	if got := ggui.Peek(m.sessions.Conn).Self.GetName(); got != "outside" {
 		t.Fatalf("connected to %q", got)
 	}
 }
@@ -97,12 +97,12 @@ func TestRestartResumesOnlyVisibleSession(t *testing.T) {
 	defer p.Close()
 	defer m.shutdown()
 
-	probeUntil(t, p, "connection", func() bool { return ggui.Peek(m.Conn).OK })
+	probeUntil(t, p, "connection", func() bool { return ggui.Peek(m.sessions.Conn).OK })
 	m.launch("shell", "", t.TempDir())
-	probeUntil(t, p, "first session", func() bool { return len(ggui.Peek(m.Sessions)) == 1 })
-	first := ggui.Peek(m.Sessions)[0].GetId()
+	probeUntil(t, p, "first session", func() bool { return len(ggui.Peek(m.sessions.Sessions)) == 1 })
+	first := ggui.Peek(m.sessions.Sessions)[0].GetId()
 	m.launch("shell", "", t.TempDir())
-	probeUntil(t, p, "second session", func() bool { return len(ggui.Peek(m.Sessions)) == 2 })
+	probeUntil(t, p, "second session", func() bool { return len(ggui.Peek(m.sessions.Sessions)) == 2 })
 	second := m.layout.peekActiveTab()
 	if second == first {
 		t.Fatal("second tab was not selected")
@@ -111,9 +111,9 @@ func TestRestartResumesOnlyVisibleSession(t *testing.T) {
 	probeUntil(t, p, "restored visible session", func() bool {
 		a, okA := m.session(first)
 		b, okB := m.session(second)
-		return ggui.Peek(m.Conn).OK && okA && okB && a.GetState() == protocol.StateStopped && b.GetState() == protocol.StateRunning
+		return ggui.Peek(m.sessions.Conn).OK && okA && okB && a.GetState() == protocol.StateStopped && b.GetState() == protocol.StateRunning
 	})
-	if m.conns[first] != nil {
+	if m.sessions.conns[first] != nil {
 		t.Fatal("hidden tab reattached on restart")
 	}
 	m.selectSession(first)
@@ -158,7 +158,7 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 
 	probeUntil(t, p1, "detached daemon link", func() bool {
 		s := ggui.Peek(m1.DaemonState)
-		return s.Mode == "external" && !s.Starting && ggui.Peek(m1.Conn).OK
+		return s.Mode == "external" && !s.Starting && ggui.Peek(m1.sessions.Conn).OK
 	})
 
 	work := t.TempDir()
@@ -182,13 +182,13 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 	m1.selectSession(sess.GetId())
 	probeUntil(t, p1, "session attached and ready", func() bool {
 		b, _ := os.ReadFile(marker)
-		return strings.Contains(string(b), "READY") && m1.conns[sess.GetId()] != nil
+		return strings.Contains(string(b), "READY") && m1.sessions.conns[sess.GetId()] != nil
 	})
 
 	// A request the healthy daemon fails, whether it answered with the error
 	// or the request timed out, is said in the window: it must not start
 	// another daemon, nor drop the terminals attached to this one.
-	attached := m1.conns[sess.GetId()]
+	attached := m1.sessions.conns[sess.GetId()]
 	for _, reqErr := range []error{
 		&protocol.CodedError{Code: protocol.CodeUnsupported, Message: "remote: not supported"},
 		context.DeadlineExceeded,
@@ -209,7 +209,7 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 		if s := ggui.Peek(m1.DaemonState); s.Mode != "external" || s.Starting {
 			t.Fatalf("after %v: daemon state = %+v, want the external daemon still in use", reqErr, s)
 		}
-		if m1.conns[sess.GetId()] != attached || attached == nil {
+		if m1.sessions.conns[sess.GetId()] != attached || attached == nil {
 			t.Fatalf("after %v: the attached terminal was dropped", reqErr)
 		}
 	}
@@ -244,7 +244,7 @@ func TestAutoShutdownKeepsDetachedDaemonAndSessionsUninterrupted(t *testing.T) {
 
 	probeUntil(t, p2, "window 2 sees uninterrupted running session", func() bool {
 		s, ok := m2.session(sess.GetId())
-		return ggui.Peek(m2.Conn).OK && ok && s.GetState() == protocol.StateRunning
+		return ggui.Peek(m2.sessions.Conn).OK && ok && s.GetState() == protocol.StateRunning
 	})
 }
 
@@ -279,7 +279,7 @@ func TestAutoRespawnsDetachedDaemonThatIsGone(t *testing.T) {
 	defer m.shutdown()
 	linked := func() bool {
 		s := ggui.Peek(m.DaemonState)
-		return s.Mode == "external" && !s.Starting && ggui.Peek(m.Conn).OK
+		return s.Mode == "external" && !s.Starting && ggui.Peek(m.sessions.Conn).OK
 	}
 	probeUntil(t, p, "detached daemon link", linked)
 
@@ -354,7 +354,7 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 
 	probeUntil(t, p, "detached daemon connected", func() bool {
 		s := ggui.Peek(m.DaemonState)
-		return s.Mode == "external" && !s.Starting && ggui.Peek(m.Conn).OK
+		return s.Mode == "external" && !s.Starting && ggui.Peek(m.sessions.Conn).OK
 	})
 	if logs := ggui.Peek(m.DaemonLog); len(logs) != 0 {
 		t.Fatalf("daemon log tailed while on workspace: %v", logs)
@@ -375,7 +375,7 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 	// Start a session so guardStop asks confirmation before stopping the detached daemon.
 	m.launch("shell", "", t.TempDir())
 	probeUntil(t, p, "session running", func() bool {
-		return len(ggui.Peek(m.Sessions)) == 1 && ggui.Peek(m.Sessions)[0].GetState() == protocol.StateRunning
+		return len(ggui.Peek(m.sessions.Sessions)) == 1 && ggui.Peek(m.sessions.Sessions)[0].GetState() == protocol.StateRunning
 	})
 
 	m.guardStop()
@@ -386,21 +386,21 @@ func TestDetachedDaemonControlsAndLogsInSettings(t *testing.T) {
 
 	probeUntil(t, p, "detached daemon stopped", func() bool {
 		s := ggui.Peek(m.DaemonState)
-		return s.Mode == "external" && s.Stopped && !s.Starting && !ggui.Peek(m.Conn).OK && stops.Load() == 1
+		return s.Mode == "external" && s.Stopped && !s.Starting && !ggui.Peek(m.sessions.Conn).OK && stops.Load() == 1
 	})
 
 	// Explicit start brings the detached daemon back and reconnects.
 	m.startExternal()
 	probeUntil(t, p, "detached daemon restarted via Start", func() bool {
 		s := ggui.Peek(m.DaemonState)
-		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.Conn).OK && spawns.Load() == 2
+		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.sessions.Conn).OK && spawns.Load() == 2
 	})
 
 	// Restart stops and starts again cleanly.
 	m.restartLocalDaemon()
 	probeUntil(t, p, "detached daemon restarted via Restart", func() bool {
 		s := ggui.Peek(m.DaemonState)
-		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.Conn).OK && stops.Load() == 2 && spawns.Load() == 3
+		return s.Mode == "external" && !s.Stopped && !s.Starting && ggui.Peek(m.sessions.Conn).OK && stops.Load() == 2 && spawns.Load() == 3
 	})
 }
 
@@ -421,12 +421,12 @@ func TestDaemonSettingsSessionChoices(t *testing.T) {
 			m := newModel(config.Default(), "")
 			addr := m.externalAddr()
 			m.DaemonState.Set(daemonState{Mode: "external", Addr: addr})
-			m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local"}})
+			m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local"}})
 			node := "peer"
 			if tc.live {
 				node = "local"
 			}
-			m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: node, State: protocol.StateRunning}})
+			m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: node, State: protocol.StateRunning}})
 
 			var stops, starts atomic.Int32
 			var kill atomic.Bool

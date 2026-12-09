@@ -65,7 +65,7 @@ func TestUntrustedRepoHooksToastOpensTheTrustDialog(t *testing.T) {
 	if _, err := repotrust.Open(home).Trust(repo, ".mako/hooks.toml", repotrust.Hash([]byte(content))); err != nil {
 		t.Fatal(err)
 	}
-	m.repoHooksNoted = nil
+	m.sessions.repoHooksNoted = nil
 	m.noteRepoHooks(info)
 	runPosted(t, posted)
 	if n := m.toaster.Len(); n != answered {
@@ -94,7 +94,7 @@ func TestUntrustedRepoHooksToastOpensTheTrustDialog(t *testing.T) {
 	}
 	// A shell's session runs no hooks, and is not asked about.
 	m.noteRepoHooks(&protocol.SessionInfo{Id: "sh", Agent: "shell", Repo: other, Project: other})
-	if len(m.repoHooksAsking) != 0 {
+	if len(m.sessions.repoHooksAsking) != 0 {
 		t.Fatal("a shell's session was asked about")
 	}
 	m.noteRepoHooks(&protocol.SessionInfo{Id: "s3", Agent: "claude", Repo: other, Project: other})

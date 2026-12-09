@@ -88,7 +88,7 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	// No sessions are listed, so nothing dials a daemon; the tabs are
 	// named by their titles.
-	m.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
+	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
 	m.showTab("s1")
@@ -134,7 +134,7 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 // after that tab by the half it is over, and the gap closes with the drop.
 func TestDraggingATabOpensItsDropGap(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
+	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
 	m.showTab("s1")
@@ -222,7 +222,7 @@ func TestTidyable(t *testing.T) {
 // click on it then closes.
 func TestTabCloseIsThereAndClosesTheTab(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
+	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
 	m.showTab("s1")
@@ -251,11 +251,11 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.Prefs.Update(func(p prefs) prefs { p.ConfirmKill = true; p.Language = "en"; return p })
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "n1", Agent: "claude", Project: "/tmp", State: protocol.StateRunning},
 		{Id: "s2", NodeId: "n1", Agent: "claude", Project: "/tmp", State: protocol.StateRunning},
 	})
-	m.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
+	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
 	docID := docTabID("n1", "/tmp/dirty.go")
 	m.layout.Docs.Set(map[string]docInfo{
 		docID: {Node: "n1", Path: "/tmp/dirty.go", Root: fileRoot{Node: "n1", Path: "/tmp"}, Dirty: true},
@@ -345,7 +345,7 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 func TestSplitAndMoveTabsPreserveActiveAndGuardSelfSplit(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "a1", NodeId: "n1", Agent: "claude", Project: "/w/api"},
 		{Id: "a2", NodeId: "n1", Agent: "claude", Project: "/w/api"},
 		{Id: "w1", NodeId: "n1", Agent: "codex", Project: "/w/web"},
@@ -391,12 +391,12 @@ func TestDraggingProjectChipMovesSubprojectTabsAndPreservesClickToFold(t *testin
 			},
 		}},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "a1", NodeId: "n1", Agent: "claude", Project: "/w/mono/api", State: protocol.StateRunning},
 		{Id: "a2", NodeId: "n1", Agent: "claude", Project: "/w/mono/api", State: protocol.StateRunning},
 		{Id: "w1", NodeId: "n1", Agent: "codex", Project: "/w/mono/web", State: protocol.StateRunning},
 	})
-	m.Titles.Set(map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
+	m.sessions.Titles.Set(map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
 	for _, id := range []string{"a1", "a2", "w1"} {
@@ -448,7 +448,7 @@ func TestDraggingProjectChipMovesSubprojectTabsAndPreservesClickToFold(t *testin
 func TestDraggedTabIsRemovedFromTabBarDuringDrag(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third"})
+	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third"})
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
 	for _, id := range []string{"s1", "s2", "s3"} {
@@ -508,12 +508,12 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 			},
 		}},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "a1", NodeId: "n1", Agent: "claude", Project: "/w/mono/api", State: protocol.StateRunning},
 		{Id: "a2", NodeId: "n1", Agent: "claude", Project: "/w/mono/api", State: protocol.StateRunning},
 		{Id: "w1", NodeId: "n1", Agent: "codex", Project: "/w/mono/web", State: protocol.StateRunning},
 	})
-	m.Titles.Set(map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
+	m.sessions.Titles.Set(map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
 	for _, id := range []string{"a1", "a2", "w1"} {

@@ -82,9 +82,9 @@ func (m *model) openCloneProjectIn(spaceID string) {
 	cl.stop()
 	cl.clearAuth()
 	cl.targetSpace = spaceID
-	node := ggui.Peek(m.Conn).Self.GetId()
+	node := m.sessions.selfID()
 	if filtered := ggui.Peek(m.Prefs).ProjectMachine; filtered != "" {
-		if n, ok := nodeIn(ggui.Peek(m.Nodes), filtered); ok && reachable(n) {
+		if n, ok := nodeIn(m.sessions.peekNodes(), filtered); ok && reachable(n) {
 			node = filtered
 		}
 	}
@@ -279,7 +279,7 @@ func cloneProjectDialog(m *model) ggui.Widget {
 func cloneProjectForm(m *model) ggui.Widget {
 	cl := m.Proj.Clone
 	nodeIDs := reachableNodeIDs(m)
-	local := ggui.Derived(func() bool { return cl.Node.Get() == m.Conn.Get().Self.GetId() })
+	local := ggui.Derived(func() bool { return cl.Node.Get() == m.sessions.conn().Self.GetId() })
 	multiNode := ggui.Map(nodeIDs, func(ids []string) bool { return len(ids) > 1 })
 
 	nodeBind := ggui.Bind(cl.Node.Get, func(id string) {
@@ -435,7 +435,7 @@ func cloneProjectForm(m *model) ggui.Widget {
 		muted(widget.Text(T("Clone a Git repository into a local folder and add it to the sidebar.")).Size(12)),
 		ggui.If(multiNode, func() ggui.Widget {
 			return ui.Field(T("Node"), ui.Select(nodeBind).BindOptions(nodeIDs).Format(func(id string) string {
-				return nodeName(ggui.Peek(m.Nodes), id)
+				return nodeName(m.sessions.peekNodes(), id)
 			}).Name(T("Node")))
 		}),
 		ui.Field(T("Git URL"), ui.TextField(cl.URL).Placeholder("https://github.com/owner/repo.git").Name(T("Git URL")).

@@ -135,7 +135,7 @@ func (m *model) menuItems(id string, state *chatState) []menuItem {
 	if !ok {
 		return nil
 	}
-	session, _ := sessionIn(m.Sessions.Get(), id)
+	session, _ := sessionIn(m.sessions.list(), id)
 	structuredOMP := isOMPStructuredSession(session)
 	ompRunning := isRunningOMPStructuredSession(session)
 	side, _ := m.sideQuestionCapable(id)
@@ -398,7 +398,7 @@ func composerMenu(m *model, id string, state *chatState) ggui.Widget {
 		}
 	})
 	refresh := ggui.Derived(func() bool {
-		s, _ := sessionIn(m.Sessions.Get(), id)
+		s, _ := sessionIn(m.sessions.list(), id)
 		draft := state.draft.Get()
 		_, querying := commandQuery(draft)
 		return isOMPStructuredSession(s) && querying && !state.skillPicker.open.Get() && draft != state.menu.closed.Get()

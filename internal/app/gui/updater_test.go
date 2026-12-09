@@ -153,7 +153,7 @@ func TestUpdaterEndToEndCheckDownloadBeforeInstallAndChannelSwitch(t *testing.T)
 
 	m := newModel(config.Default(), sock)
 	m.DaemonState.Set(daemonState{Mode: "external", Addr: sock})
-	m.Conn.Set(connState{OK: true})
+	m.sessions.Conn.Set(connState{OK: true})
 	m.updater.selfExeHook = func() string { return "/Applications/mako.app/Contents/MacOS/mako-gui" }
 	m.updater.configHook = func(channel string) (updater.Config, bool) {
 		stateDir := filepath.Join(home, "updater")

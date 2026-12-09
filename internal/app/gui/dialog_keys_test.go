@@ -263,8 +263,8 @@ func TestHomeMigrateDialogKeyboardNav(t *testing.T) {
 func TestAddFolderDialogSelectAndKeys(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Name: "local", Source: "self"}})
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "n1", Name: "local", Source: "self"}})
+	m.sessions.Nodes.Set([]*protocol.Node{
 		{Id: "n1", Name: "local", Source: "self"},
 		{Id: "n2", Name: "remote", Source: "lan"},
 	})
@@ -312,7 +312,7 @@ func TestFileDeleteDialogKeyboardNav(t *testing.T) {
 func TestShellDialogKeyboardNav(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id:    "s1",
 		State: protocol.StateRunning,
 		Tasks: []*protocol.BackgroundTask{{
@@ -337,7 +337,7 @@ func TestShellDialogKeyboardNav(t *testing.T) {
 func TestFolderPickerInlineNamingEscape(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Nodes.Set([]*protocol.Node{{Id: "n1", Name: "box", Source: "lan"}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "n1", Name: "box", Source: "lan"}})
 	m.Pick.Node = "n1"
 	m.Pick.Home = "/home/me"
 
@@ -376,7 +376,7 @@ func TestFolderPickerInlineNamingEscape(t *testing.T) {
 func TestProjectSettingsDialogKeyboardNav(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Nodes.Set([]*protocol.Node{{Id: "n1", Name: "local", Source: "self"}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "n1", Name: "local", Source: "self"}})
 	g := sessionGroup{
 		Key:     "n1\x00/tmp/demo",
 		NodeID:  "n1",

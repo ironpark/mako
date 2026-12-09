@@ -19,7 +19,7 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.Page.Set("workspace")
 	m.SidebarPage.Set("plugin:agent-map/map")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: "n1", Agent: "claude", State: protocol.StateRunning}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: "n1", Agent: "claude", State: protocol.StateRunning}})
 
 	form := newBlockForm()
 	ver := ggui.State(0)
@@ -103,7 +103,7 @@ func TestTier5GraphSpaceWindowSessionRouting(t *testing.T) {
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.Page.Set("workspace")
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", State: protocol.StateRunning},
 	})
@@ -458,7 +458,7 @@ func TestTier5PluginTabInSpaceWindowRoutesSessionToSpaceWindow(t *testing.T) {
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", Owner: "github.com/oss", State: protocol.StateRunning},
 	})
@@ -584,7 +584,7 @@ func TestTier5SpaceWindowGraphContextActionsAndPluginTabIntents(t *testing.T) {
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", Owner: "github.com/oss", State: protocol.StateRunning},
 	})
@@ -811,7 +811,7 @@ func TestTier5DetachedPaneSpaceWindowPluginTabAndTabBarCloseCleanup(t *testing.T
 			{ID: "p-oss", Name: "Proj OSS", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/b"}}}}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-work", Name: "Work", NodeId: "n1", Agent: "claude", Project: "/work/a", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-oss", Name: "OSS", NodeId: "n1", Agent: "codex", Project: "/work/b", Owner: "github.com/oss", State: protocol.StateRunning},
 	})
@@ -1048,7 +1048,7 @@ func TestTier5DetachedPaneSameSpaceContextCollision(t *testing.T) {
 			{ID: "p-c", Name: "Proj C", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/c"}}}}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-a", Name: "Session A", NodeId: "n1", Agent: "claude", Project: "/work/a", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-b", Name: "Session B", NodeId: "n1", Agent: "codex", Project: "/work/b", Owner: "github.com/acme", State: protocol.StateRunning},
 		{Id: "s-c", Name: "Session C", NodeId: "n1", Agent: "claude", Project: "/work/c", Owner: "github.com/acme", State: protocol.StateRunning},
@@ -1168,7 +1168,7 @@ func TestTier5DetachedPaneTabBarIsolationMainNavigationAndGraphPopupRebuild(t *t
 			{ID: "p-c", Name: "Proj C", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/c"}}}}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-a1", Name: "Sess A1", NodeId: "n1", Agent: "claude", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-a2", Name: "Sess A2", NodeId: "n1", Agent: "codex", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-b", Name: "Sess B", NodeId: "n1", Agent: "codex", Project: "/work/b", State: protocol.StateRunning},
@@ -1271,7 +1271,7 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 			{ID: "p-c", Name: "Proj C", Roots: []projectRoot{{Locations: []fileRoot{{Node: "n1", Path: "/work/c"}}}}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-a", Name: "Sess A", NodeId: "n1", Agent: "claude", Project: "/work/a", State: protocol.StateRunning},
 		{Id: "s-b", Name: "Sess B", NodeId: "n1", Agent: "codex", Project: "/work/b", State: protocol.StateRunning},
 		{Id: "s-c", Name: "Sess C", NodeId: "n1", Agent: "codex", Project: "/work/c", State: protocol.StateRunning},

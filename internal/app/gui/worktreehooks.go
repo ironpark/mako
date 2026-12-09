@@ -25,13 +25,9 @@ func (m *model) noteSkippedHooks(s *protocol.SessionInfo) {
 	}
 	node := m.remoteID(s.GetNodeId())
 	key := node + "\x00" + f
-	if at, ok := m.hooksNoted[key]; ok && time.Since(at) < time.Minute {
+	if !m.sessions.claimHookNotice(key, time.Now(), time.Minute) {
 		return
 	}
-	if m.hooksNoted == nil {
-		m.hooksNoted = map[string]time.Time{}
-	}
-	m.hooksNoted[key] = time.Now()
 	note := T("Mako made the worktree but did not run the setup_cmd this file gives, since you have not trusted the file as it reads. Once you trust it, it runs for the worktrees made after.")
 	m.toast(ui.Toast(T("Worktree setup skipped"), Tf("%s is not trusted, so its setup_cmd did not run.", protocol.Printable(f))).
 		Duration(0).Action(T("Review…"), func() { m.askRepoTrust(node, f, note) }))
@@ -47,13 +43,9 @@ func (m *model) noteWorktreeSetupStatuses(sessions []*protocol.SessionInfo) {
 		}
 		wtPath := cmp.Or(s.GetWorktree().GetPath(), s.GetProject())
 		key := m.remoteID(s.GetNodeId()) + "\x00setup-failed\x00" + wtPath + "\x00" + ws.GetError()
-		if _, seen := m.hooksNoted[key]; seen {
+		if !m.sessions.claimHookOnce(key, time.Now()) {
 			continue
 		}
-		if m.hooksNoted == nil {
-			m.hooksNoted = map[string]time.Time{}
-		}
-		m.hooksNoted[key] = time.Now()
 		detail := cmp.Or(protocol.Printable(ws.GetError()), T("Check daemon logs for details."))
 		m.toast(ui.Toast(T("Worktree setup failed"), detail).Destructive())
 	}

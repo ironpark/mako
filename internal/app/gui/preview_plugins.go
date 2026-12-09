@@ -7,8 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/ironpark/ggui"
-
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -45,7 +43,7 @@ func pluginsPreview(m *model, id string, semantics func() string, sig string, do
 	theme := func(t string) func() { return func() { m.Prefs.Update(func(p prefs) prefs { p.Theme = t; return p }) } }
 	return []previewStep{
 		do(theme("dark")),
-		waitFor("the daemon", func() bool { return ggui.Peek(m.Conn).OK }),
+		waitFor("the daemon", func() bool { return m.sessions.peekConn().OK }),
 		waitFor("the plugin to ask", state(protocol.PluginWaiting)),
 		frames(30), shot("80-plugin-asks"),
 		signal("asked"),

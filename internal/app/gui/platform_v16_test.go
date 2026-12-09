@@ -38,8 +38,8 @@ func TestPlatformV16BadgeFollowsAttention(t *testing.T) {
 
 	s1 := &protocol.SessionInfo{Id: "s1", State: protocol.StateRunning, Status: protocol.AgentDone}
 	s2 := &protocol.SessionInfo{Id: "s2", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a1", Tool: "Bash"}}
-	m.Sessions.Set([]*protocol.SessionInfo{s1, s2})
-	m.Unread.Set(map[string]bool{"s1": true})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s1, s2})
+	m.sessions.Unread.Set(map[string]bool{"s1": true})
 	p.Frame()
 
 	if len(badges) == 0 || badges[len(badges)-1] != "2" {
@@ -50,14 +50,14 @@ func TestPlatformV16BadgeFollowsAttention(t *testing.T) {
 	}
 
 	// Clearing unread leaves only the approval.
-	m.Unread.Set(map[string]bool{})
+	m.sessions.Unread.Set(map[string]bool{})
 	p.Frame()
 	if badges[len(badges)-1] != "1" {
 		t.Fatalf("badges after 1 attending session = %v, want last \"1\"", badges)
 	}
 
 	// Clearing all attention clears the badge to "".
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", State: protocol.StateRunning, Status: protocol.AgentIdle}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", State: protocol.StateRunning, Status: protocol.AgentIdle}})
 	p.Frame()
 	if badges[len(badges)-1] != "" {
 		t.Fatalf("badges after clearing attention = %v, want last \"\"", badges)
@@ -179,19 +179,19 @@ func TestPlatformV16PowerResumeRecovery(t *testing.T) {
 	var watchCanceled atomic.Bool
 	cancelWatch := context.CancelFunc(func() { watchCanceled.Store(true) })
 	m.link.endWatch.Store(&cancelWatch)
-	m.redials["s1"] = redial{next: time.Now().Add(time.Minute), delay: time.Minute}
+	m.sessions.redials["s1"] = redial{next: time.Now().Add(time.Minute), delay: time.Minute}
 
 	// Non-resume events must not disturb state.
 	m.handlePowerEvent(ggui.PowerEvent{Kind: ggui.PowerSuspend})
 	m.handlePowerEvent(ggui.PowerEvent{Kind: ggui.PowerLockScreen})
-	if len(m.redials) != 1 || watchCanceled.Load() {
+	if len(m.sessions.redials) != 1 || watchCanceled.Load() {
 		t.Fatal("non-resume power event unexpectedly triggered wake recovery")
 	}
 
 	// PowerResume triggers recovery cleanly.
 	m.handlePowerEvent(ggui.PowerEvent{Kind: ggui.PowerResume})
-	if len(m.redials) != 0 {
-		t.Fatalf("redials after resume = %v, want empty", m.redials)
+	if len(m.sessions.redials) != 0 {
+		t.Fatalf("redials after resume = %v, want empty", m.sessions.redials)
 	}
 	if !watchCanceled.Load() {
 		t.Fatal("watch stream was not restarted on PowerResume")
@@ -365,7 +365,7 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 			{ID: "proj-b", Name: "Beta", Roots: []projectRoot{{Locations: []fileRoot{{Path: "/tmp/beta"}}}}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-cold", State: protocol.StateRunning, Project: "/tmp/alpha"},
 	})
 	m.layout.sessionsPolled = true
@@ -431,7 +431,7 @@ func TestPlatformV16OpenOSFilesAndInstanceID(t *testing.T) {
 		t.Fatal("openOSFiles on directory did not open a launch tab")
 	}
 	foundDir := false
-	for _, l := range m.launches {
+	for _, l := range m.sessions.launches {
 		if ggui.Peek(l.Form).Project == dir {
 			foundDir = true
 		}

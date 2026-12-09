@@ -143,8 +143,8 @@ func TestRelativePathForMenuFallback(t *testing.T) {
 	useEnglish(t)
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id: "s1", NodeId: "local", Agent: "claude", Project: "/work/proj", State: protocol.StateRunning,
 	}})
 	m.layout.Selected.Set("s1")
@@ -192,8 +192,8 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 	})
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	rootPath := "/work/proj"
 	filePath := "/work/proj/docs/README.md"
@@ -384,8 +384,8 @@ func TestTabMenuDocTabRemote(t *testing.T) {
 	mockEditorsForTest(t)
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.Nodes.Set([]*protocol.Node{
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Nodes.Set([]*protocol.Node{
 		{Id: "local", Name: "local", Revision: protocol.Revision},
 		{Id: "remote-1", Name: "buildbox", Revision: protocol.Revision},
 	})
@@ -453,8 +453,8 @@ func TestTabMenuDiffTab(t *testing.T) {
 	t.Cleanup(func() { setRevealHook(prevReveal) })
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	repo := "/work/repo"
 	rel := "pkg/foo.go"
@@ -575,8 +575,8 @@ func TestTabMenuDocHeaderParity(t *testing.T) {
 	_, getEditorCalls, _ := mockEditorsForTest(t)
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	rootPath := "/work/proj"
 	filePath := "/work/proj/notes/guide.md"
@@ -644,8 +644,8 @@ func TestTabMenuSecondaryWindowTabBar(t *testing.T) {
 	mockEditorsForTest(t)
 
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "local", Name: "local", Revision: protocol.Revision}})
 
 	docPath := "/work/proj/app.go"
 	docID := docTabID("local", docPath)

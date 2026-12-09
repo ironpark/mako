@@ -100,7 +100,7 @@ func watchForge(m *model) {
 	}
 	// The stamp of the repository, which moves with its history: a
 	// commit, a push, a fetch.
-	stamp := ggui.Derived(func() stamped { r := root.Get(); return stamped{r, repoStamp(m.Sessions.Get(), r, "")} })
+	stamp := ggui.Derived(func() stamped { r := root.Get(); return stamped{r, repoStamp(m.sessions.list(), r, "")} })
 	var moved time.Time
 	last := ggui.Peek(stamp)
 	ggui.Watch(stamp, func(now stamped) {

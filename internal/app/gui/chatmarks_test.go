@@ -52,7 +52,7 @@ func TestMarkedAgentMessageRendersMarkdownAndClampsWithExpandAndCollapse(t *test
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	info := &protocol.SessionInfo{Id: "s", NodeId: "n", Agent: "claude", Project: "/tmp"}
-	m.Sessions.Set([]*protocol.SessionInfo{info})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{info})
 
 	// Short message: renders Markdown with no "Show more" button.
 	shortMsg := &protocol.ChatMessage{

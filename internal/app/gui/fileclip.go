@@ -45,7 +45,7 @@ func pasteItems(m *model, dir fileItem) []ggui.Widget {
 	}
 	label := Tf("Paste %s", baseName(clip.Path))
 	if clip.Node != dir.Node {
-		label = Tf("Paste %s from %s", baseName(clip.Path), nodeName(ggui.Peek(m.Nodes), clip.Node))
+		label = Tf("Paste %s from %s", baseName(clip.Path), nodeName(m.sessions.peekNodes(), clip.Node))
 	}
 	return []ggui.Widget{ui.MenuItem(label, func() { m.pasteInto(dir) })}
 }
@@ -118,12 +118,7 @@ func (m *model) placeFile(src pathDrag, dir fileItem) {
 
 // nodeInfo is node's record: this daemon's own for this machine, else as
 // the mesh lists it; ok is false for one not listed.
-func (m *model) nodeInfo(node string) (*protocol.Node, bool) {
-	if m.onThisMachine(node) {
-		return ggui.Peek(m.Conn).Self, true
-	}
-	return nodeIn(ggui.Peek(m.Nodes), node)
-}
+func (m *model) nodeInfo(node string) (*protocol.Node, bool) { return m.sessions.nodeInfo(node) }
 
 // copyAcross copies the file or folder at from on the node fromNode to the
 // new path to on toNode, a piece at a time through the daemons.

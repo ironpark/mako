@@ -97,7 +97,7 @@ func launchModelPicker(m *model, id string, l *launchState, target ggui.Readable
 			}
 			return res, err
 		}, func(res *protocol.AgentModels, err error) {
-			if m.launches[id] != l || ggui.Peek(target) != key || ggui.Peek(state.catalog) != pending {
+			if m.sessions.peekLaunch(id) != l || ggui.Peek(target) != key || ggui.Peek(state.catalog) != pending {
 				return
 			}
 			state.catalog.Set(&launchModelCatalog{target: key, models: res.GetModels(), err: err})

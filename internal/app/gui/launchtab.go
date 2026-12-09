@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"path"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/ironpark/ggui"
@@ -62,25 +61,12 @@ type launchState struct {
 
 // launchOf is the state of new session's tab id, made for one it has none
 // of yet.
-func (m *model) launchOf(id string) *launchState {
-	l := m.launches[id]
-	if l == nil {
-		l = &launchState{
-			Form: ggui.State(newSession{}), Err: ggui.State(""), Starting: ggui.State(false),
-			Models: newLaunchModelState(), Skills: newLaunchSkillState(),
-		}
-		m.launches[id] = l
-	}
-	return l
-}
+func (m *model) launchOf(id string) *launchState { return m.sessions.launchOf(id) }
 
 // newLaunch opens a new session's tab for f, in the current pane, and
 // shows it.
 func (m *model) newLaunch(f newSession) (string, *launchState) {
-	m.launchSeq++
-	id := launchPrefix + strconv.Itoa(m.launchSeq)
-	l := m.launchOf(id)
-	l.Form.Set(f)
+	id, l := m.sessions.nextLaunch(f)
 	m.showTab(id)
 	return id, l
 }
@@ -117,7 +103,7 @@ func (l *launchState) setAgent(target string) {
 // closeLaunch closes new session's tab id, forgetting what it held.
 func (m *model) closeLaunch(id string) {
 	m.closeTab(id)
-	delete(m.launches, id)
+	m.sessions.deleteLaunch(id)
 }
 
 // launchView is what new session's tab id shows: a greeting, and under it
@@ -135,7 +121,7 @@ func launchView(m *model, id string) ggui.Widget {
 			if where == "" {
 				where = T("The node's home folder")
 			}
-			return muted(widget.Text(nodeName(m.Nodes.Get(), f.NodeID) + " · " + where).Size(12.5).NoWrap().Ellipsis())
+			return muted(widget.Text(nodeName(m.sessions.nodes(), f.NodeID) + " · " + where).Size(12.5).NoWrap().Ellipsis())
 		}),
 	).Gap(12).Align(widget.AlignCenter))
 	return widget.Column(widget.Expanded(greeting), launchBox(m, id, l)).Stretch()
@@ -154,9 +140,9 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	}).WithEqual(func(a, b launchWhere) bool { return a == b })
 	shell := ggui.Map(where, func(w launchWhere) bool { return w.Agent == "shell" })
 	modelTarget := ggui.Derived(func() launchModelTarget {
-		w, conn := where.Get(), m.Conn.Get()
+		w, conn := where.Get(), m.sessions.conn()
 		nodeID := cmp.Or(w.NodeID, conn.Self.GetId())
-		mode := ompTargetProtocol(conn, m.Nodes.Get(), nodeID, w.Agent)
+		mode := ompTargetProtocol(conn, m.sessions.nodes(), nodeID, w.Agent)
 		if mode == "" {
 			return launchModelTarget{}
 		}
@@ -167,7 +153,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 		return target
 	}).WithEqual(func(a, b launchModelTarget) bool { return a == b })
 	targets := ggui.Derived(func() []string {
-		return sessionAgentTargets(nodeTargets(m.Nodes.Get(), where.Get().NodeID, m.Agents.Get()))
+		return sessionAgentTargets(nodeTargets(m.sessions.nodes(), where.Get().NodeID, m.sessions.agents()))
 	}).WithEqual(slices.Equal)
 	// The agents picked to compare with, followed apart from the prompt.
 	picked := ggui.Derived(func() []string { return l.Form.Get().RaceTargets }).WithEqual(slices.Equal)
@@ -183,7 +169,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	}).WithEqual(func(a, b bool) bool { return a == b })
 	skillTarget := ggui.Derived(func() launchSkillTarget {
 		target := pickerTarget.Get()
-		if target.nodeID == "" || !nodeSupportsRevision(m.Conn.Get(), m.Nodes.Get(), target.nodeID, protocol.RevisionOMPPrelaunchSkills) {
+		if target.nodeID == "" || !nodeSupportsRevision(m.sessions.conn(), m.sessions.nodes(), target.nodeID, protocol.RevisionOMPPrelaunchSkills) {
 			return launchSkillTarget{}
 		}
 		return launchSkillTarget{launchModelTarget: target, project: where.Get().Project}
@@ -248,7 +234,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	})
 	// The accounts' quotas are read as the tab opens, and again once the
 	// window connects, so the warning below needs no visit to Account usage.
-	connected := ggui.Map(m.Conn, func(c connState) bool { return c.OK })
+	connected := ggui.Map(m.sessions.Conn, func(c connState) bool { return c.OK })
 	autoRefresh := ggui.Map(m.Prefs, func(p prefs) bool { return p.AccountUsageAutoRefresh })
 	ggui.Effect(func() ggui.Cleanup {
 		if connected.Get() && autoRefresh.Get() {
@@ -283,7 +269,7 @@ func launchBox(m *model, id string, l *launchState) ggui.Widget {
 	// rebuild it.
 	quotaWarn := ggui.Reactive(func() ggui.Widget {
 		agent := where.Get().Agent
-		high, fallback := suggestFallbackAgent(m.AccountUsage.Data.Get(), agent, targets.Get(), m.Minute.Get())
+		high, fallback := suggestFallbackAgent(m.AccountUsage.Data.Get(), agent, targets.Get(), m.sessions.minute())
 		if !high {
 			return widget.Box()
 		}
@@ -340,7 +326,7 @@ func folderMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui
 func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.Widget {
 	ids := reachableNodeIDs(m)
 	return ggui.Reactive(func() ggui.Widget {
-		ids, f, nodes, sshHosts := ids.Get(), where.Get(), m.Nodes.Get(), m.SSHHosts.Get()
+		ids, f, nodes, sshHosts := ids.Get(), where.Get(), m.sessions.nodes(), m.SSHHosts.Get()
 		selectNode := func(id string) {
 			f := ggui.Peek(l.Form)
 			if f.NodeID != id {
@@ -395,7 +381,7 @@ func nodeMenu(m *model, l *launchState, where ggui.Readable[launchWhere]) ggui.W
 			ui.MenuItem(T("Add SSH host…"), func() {
 				m.openAddSSHHost(func(nodeID string) {
 					// Pre-select the newly added SSH host once it comes online or in the picker.
-					if n, ok := nodeIn(ggui.Peek(m.Nodes), nodeID); ok && reachable(n) {
+					if n, ok := nodeIn(m.sessions.peekNodes(), nodeID); ok && reachable(n) {
 						selectNode(nodeID)
 					}
 				})
@@ -434,7 +420,7 @@ func (l *launchState) setProject(dir string) {
 // own dialog for its folders, and through the daemons for another node's.
 func (m *model) browseLaunchFolder(l *launchState) {
 	f := ggui.Peek(l.Form)
-	if f.NodeID != ggui.Peek(m.Conn).Self.GetId() {
+	if f.NodeID != m.sessions.selfID() {
 		m.pickFolder(l)
 		return
 	}

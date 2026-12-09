@@ -30,29 +30,18 @@ func (m *model) noteRepoHooks(s *protocol.SessionInfo) {
 	node := m.remoteID(s.GetNodeId())
 	file := lifecycle.ProjectFileIn(repo)
 	key := node + "\x00" + file
-	if at, ok := m.repoHooksNoted[key]; ok && time.Since(at) < time.Minute {
+	if !m.sessions.beginRepoHookCheck(key, time.Now(), time.Minute) {
 		return
 	}
-	if m.repoHooksAsking[key] {
-		return // another session's asks already
-	}
-	if m.repoHooksAsking == nil {
-		m.repoHooksAsking = map[string]bool{}
-	}
-	m.repoHooksAsking[key] = true
 	fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.RepoTrustInfo, error) {
 		return c.RepoTrust(ctx, &protocol.RepoTrust{NodeId: node, Path: file})
 	}, func(info *protocol.RepoTrustInfo, err error) {
-		delete(m.repoHooksAsking, key)
+		m.sessions.finishRepoHookCheck(key, err, time.Now())
 		// No file, one the node cannot read, a node older than trust or
 		// one not reached: nothing to tell, and the minute not begun.
 		if err != nil {
 			return
 		}
-		if m.repoHooksNoted == nil {
-			m.repoHooksNoted = map[string]time.Time{}
-		}
-		m.repoHooksNoted[key] = time.Now()
 		if len(info.GetFiles()) != 1 || info.GetFiles()[0].GetTrusted() {
 			return
 		}

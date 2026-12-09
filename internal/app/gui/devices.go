@@ -137,8 +137,8 @@ func leaseState(l *protocol.Lease) string {
 // while any node lends one, or this one borrows one.
 func devicesMenu(m *model) ggui.Widget {
 	return ggui.View(m.Devices, func(list deviceList) ggui.Widget {
-		self := ggui.Peek(m.Conn).Self.GetId()
-		nodes := ggui.Peek(m.Nodes)
+		self := m.sessions.selfID()
+		nodes := m.sessions.peekNodes()
 		borrowed := map[string]bool{}
 		var items []ggui.Widget
 		for _, l := range list.Leases {

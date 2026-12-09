@@ -182,7 +182,7 @@ func (m *model) openEditSSHHostIn(owner string, h config.SSHHost) {
 	a.InstallOK.Set(false)
 	a.InstallMsg.Set("")
 	hasMakod := false
-	if live, ok := nodeIn(ggui.Peek(m.Nodes), h.NodeID()); ok && live.HasFeature(sshremote.FeatureSSHDaemon) {
+	if live, ok := nodeIn(m.sessions.peekNodes(), h.NodeID()); ok && live.HasFeature(sshremote.FeatureSSHDaemon) {
 		hasMakod = true
 	}
 	a.HasMakod.Set(hasMakod)
@@ -454,7 +454,7 @@ func (m *model) installSSHHostMakod() {
 			// If editing an already-saved host, immediately reconnect so it
 			// upgrades from direct SSH to remote makod daemon mode.
 			if editingID != "" {
-				if live, ok := nodeIn(ggui.Peek(m.Nodes), h.NodeID()); ok {
+				if live, ok := nodeIn(m.sessions.peekNodes(), h.NodeID()); ok {
 					m.relink(live)
 				}
 			}
@@ -600,7 +600,7 @@ func (m *model) removeSSHHost(h config.SSHHost) {
 	nodeID := h.NodeID()
 	snapshot := h.Clone()
 	var active []string
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		if s.GetNodeId() == nodeID {
 			active = append(active, s.GetId())
 		}
@@ -940,7 +940,7 @@ func sshHostsSection(m *model) ggui.Widget {
 
 	list := ggui.Reactive(func() ggui.Widget {
 		hosts := m.SSHHosts.Get()
-		nodes := m.Nodes.Get()
+		nodes := m.sessions.nodes()
 		if len(hosts) == 0 {
 			return card(row(
 				T("No SSH hosts configured yet."),

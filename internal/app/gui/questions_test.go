@@ -43,9 +43,9 @@ func TestChatQuestionInputReachesSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWaiting}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentWaiting}})
 	state := m.chatState("s")
 	state.draft.Set("keep this draft")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return chatInput(m, "s", state) }, ggui.Sz(800, 450))
@@ -61,7 +61,7 @@ func TestChatQuestionInputReachesSession(t *testing.T) {
 	if got := link.typed(); got != "\x1b[Banswer\r" {
 		t.Fatalf("input %q", got)
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentDone}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", State: protocol.StateRunning, Status: protocol.AgentDone}})
 	p.Frame()
 	if _, ok := p.Find(T("Message")); !ok {
 		t.Fatal("composer did not return")
@@ -134,9 +134,9 @@ func TestKeyedQuestionsShowAForm(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "codex", State: protocol.StateRunning, Status: protocol.AgentWaiting, Caps: protocol.CapAnswerKeys}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "codex", State: protocol.StateRunning, Status: protocol.AgentWaiting, Caps: protocol.CapAnswerKeys}})
 	state := m.chatState("s")
 	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: []*protocol.ChatMessage{
 		{Role: "tool", Kind: protocol.ToolQuestion, Pending: true, Questions: []*protocol.Question{
@@ -164,9 +164,9 @@ func TestAgyMultiQuestionShowsAllSteps(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.conns["s"] = conn
-	m.Attached.Set([]string{"s"})
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentWaiting, Caps: protocol.CapAnswerKeys}})
+	m.sessions.conns["s"] = conn
+	m.sessions.Attached.Set([]string{"s"})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "agy", State: protocol.StateRunning, Status: protocol.AgentWaiting, Caps: protocol.CapAnswerKeys}})
 	state := m.chatState("s")
 	state.result.Set(chatResult{Loaded: true, Chat: &protocol.Chat{Supported: true, Conversation: "c", Messages: []*protocol.ChatMessage{
 		{Role: "tool", Id: "1.0", Tool: "ask_question", Kind: protocol.ToolQuestion, Pending: true, Questions: []*protocol.Question{

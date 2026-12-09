@@ -18,8 +18,8 @@ func TestKeepOpenedAtDropsFastExitingLocalSession(t *testing.T) {
 	openedAt := time.Unix(5000, 0)
 	m.noteOpenedSession(localNew)
 	m.noteOpenedSession(remoteNew)
-	m.opened["s-local"] = openedSession{info: localNew, at: openedAt}
-	m.opened["s-remote"] = openedSession{info: remoteNew, at: openedAt}
+	m.sessions.opened["s-local"] = openedSession{info: localNew, at: openedAt}
+	m.sessions.opened["s-remote"] = openedSession{info: remoteNew, at: openedAt}
 
 	// Poll that started BEFORE openedAt must preserve both local and remote sessions.
 	got := m.keepOpenedAt([]*protocol.SessionInfo{existing}, openedAt.Add(-time.Second), openedAt.Add(time.Second), "n1")
@@ -37,7 +37,7 @@ func TestKeepOpenedAtDropsFastExitingLocalSession(t *testing.T) {
 	if _, ok := sessionIn(got, "s-local"); ok {
 		t.Fatalf("authoritative local poll resurrected fast-exiting s-local: %v", got)
 	}
-	if _, tracked := m.opened["s-local"]; tracked {
+	if _, tracked := m.sessions.opened["s-local"]; tracked {
 		t.Fatal("s-local should be deleted from m.opened after authoritative local poll omitted it")
 	}
 	if _, ok := sessionIn(got, "s-remote"); !ok {
@@ -49,8 +49,8 @@ func TestKeepOpenedAtDropsFastExitingLocalSession(t *testing.T) {
 	if _, ok := sessionIn(got, "s-remote"); ok {
 		t.Fatalf("remote session s-remote lingered past openedLinger: %v", got)
 	}
-	if len(m.opened) != 0 {
-		t.Fatalf("m.opened not empty after linger elapsed: %+v", m.opened)
+	if len(m.sessions.opened) != 0 {
+		t.Fatalf("m.opened not empty after linger elapsed: %+v", m.sessions.opened)
 	}
 }
 
@@ -72,7 +72,7 @@ func TestKeepOpenedAtDeterministicOrder(t *testing.T) {
 		m := newModel(&config.Config{NodeID: "n1"}, "")
 		for _, e := range entries {
 			info := &protocol.SessionInfo{Id: e.id, NodeId: "n1", Agent: "codex", State: protocol.StateRunning}
-			m.opened[e.id] = openedSession{info: info, at: e.at}
+			m.sessions.opened[e.id] = openedSession{info: info, at: e.at}
 		}
 		got := m.keepOpenedAt([]*protocol.SessionInfo{existing}, base.Add(-time.Second), base.Add(3*time.Second), "n1")
 		ids := make([]string, len(got))

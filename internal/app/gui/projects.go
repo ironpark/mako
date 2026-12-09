@@ -11,7 +11,6 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/ggui/ui"
-	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -691,7 +690,7 @@ func (m *model) joinClones(sessions []*protocol.SessionInfo) {
 	if m.toaster == nil {
 		return
 	}
-	nodes := ggui.Peek(m.Nodes)
+	nodes := m.sessions.peekNodes()
 	for _, j := range joins {
 		body := Tf("%s on %s joined %s, as a clone of its repository.", projectName(j.at.Path), nodeName(nodes, j.at.Node), j.into)
 		m.toaster.Push(ui.Toast(T("A new place for a project's folder"), body).Action(T("Take out"), func() { apply(j.undo) }))
@@ -771,16 +770,15 @@ func (m *model) pushProjects(nodes []*protocol.Node) {
 		}
 		node := n.GetId()
 		scopes := nodeScopes(defs, node)
-		if sent, ok := m.projectsSent[node]; ok && slices.EqualFunc(sent, scopes, func(a, b *protocol.ProjectScope) bool { return proto.Equal(a, b) }) {
+		if !m.sessions.claimProjectsPush(node, scopes) {
 			continue
 		}
-		m.projectsSent[node] = scopes
 		req := &protocol.SetProjects{NodeId: m.remoteID(node), Projects: scopes}
 		fetch(m, 10*time.Second, func(ctx context.Context, c *client.Client) (*protocol.Projects, error) {
 			return c.SetProjects(ctx, req)
 		}, func(_ *protocol.Projects, err error) {
 			if err != nil {
-				delete(m.projectsSent, node) // told again at the next poll
+				m.sessions.clearProjectsPush(node) // told again at the next poll
 			}
 		})
 	}

@@ -218,10 +218,10 @@ func TestChatTurnsWithSegmentsAndArchivedBranchRequest(t *testing.T) {
 	// Verify askBranchSession + buildBranchSessionRequest proto3 optional fields for archived vs current vs non-contiguous.
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "self", Revision: protocol.RevisionBranchSession}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
 	info := &protocol.SessionInfo{Id: "s1", NodeId: "self", Agent: "claude", ConversationId: "conv-cur", Caps: protocol.CapChat}
-	m.Sessions.Set([]*protocol.SessionInfo{info})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{info})
 
 	// 1. Archived contiguous turn -> both SegmentIndex and SegmentUserTurn set; ExpectedConversationId is conv-0.
 	m.askBranchSession("s1", info, s0u1.Messages[0], turnRewind{UserTurnIndex: s0u1.UserTurnIndex, FullHistory: s0u1.FullHistory, Branch: s0u1.Branch})
@@ -293,8 +293,8 @@ func TestOpenBranchedSessionDraftSyncRaceFree(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "self", Revision: protocol.RevisionBranchSession}
-	m.Conn.Set(connState{OK: true, Self: self})
-	m.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
 
 	// 1. Seeded draft recorded as host base so a subsequent remote edit or clear
 	// from another front-end wins during mergeHost instead of being clobbered.
@@ -319,7 +319,7 @@ func TestOpenBranchedSessionDraftSyncRaceFree(t *testing.T) {
 
 	// 2. Existing host snapshot or user edit on an already-open tab is never clobbered by openBranchedSession.
 	branched2 := &protocol.SessionInfo{Id: "s-branch-2", NodeId: "self", Agent: "claude", Caps: protocol.CapChat}
-	m.Sessions.Set(append(ggui.Peek(m.Sessions), branched2))
+	m.sessions.Sessions.Set(append(ggui.Peek(m.sessions.Sessions), branched2))
 	m.selectSession("s-branch-2")
 	st2 := m.chatState("s-branch-2")
 	st2.draft.Set("user already edited")

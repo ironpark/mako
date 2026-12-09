@@ -585,12 +585,12 @@ func ownerSpaceItems(m *model, o ownerSection, name string) []ggui.Widget {
 // places new projects by, and the projects in each, dragged from one to
 // another.
 func spacesSettings(m *model) ggui.Widget {
-	owners := ggui.Map(m.Sessions, func(s []*protocol.SessionInfo) []string {
+	owners := ggui.Map(m.sessions.Sessions, func(s []*protocol.SessionInfo) []string {
 		return knownOwners(s, ggui.Peek(m.Prefs).Projects)
 	}).WithEqual(slices.Equal)
 	sections := ggui.Derived(func() []spaceSection {
 		l := m.Spaces.Get()
-		return sectionsOf(groupProjects(m.Sessions.Get(), m.Nodes.Get(), m.Prefs.Get().Projects, l.Projects, l.Names), l)
+		return sectionsOf(groupProjects(m.sessions.list(), m.sessions.nodes(), m.Prefs.Get().Projects, l.Projects, l.Names), l)
 	}).WithEqual(deepEqual)
 	add := ui.Button(T("Add space"), func() { m.newSpace("") }).Outline()
 	showAll := ggui.Bind(func() bool { return !m.Spaces.Get().NoAll }, func(on bool) {
@@ -930,7 +930,7 @@ func spaceField(m *model, id string, field func(*space) *string) ggui.Binding[st
 // copySpacesMenu lists the nodes whose spaces can be copied: those of the
 // mesh new enough to be asked for them.
 func copySpacesMenu(m *model) ggui.Widget {
-	return ggui.View(m.Nodes, func(nodes []*protocol.Node) ggui.Widget {
+	return ggui.View(m.sessions.Nodes, func(nodes []*protocol.Node) ggui.Widget {
 		var items []ggui.Widget
 		for _, n := range nodes {
 			if n.GetSource() == "self" || n.GetRevision() < protocol.RevisionWorkspaceCRDT {

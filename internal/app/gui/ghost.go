@@ -89,10 +89,10 @@ func nextGhostWord(suffix string) string {
 // suggestion the user dismissed, or while the slash command or template menu
 // lists anything. It reads reactively, for the chrome that follows it.
 func (m *model) ghostFor(id string, state *chatState) string {
-	if !slices.Contains(m.Attached.Get(), id) {
+	if !slices.Contains(m.sessions.attached(), id) {
 		return ""
 	}
-	if s, ok := sessionIn(m.Sessions.Get(), id); !ok || !restsAtPrompt(s) {
+	if s, ok := sessionIn(m.sessions.list(), id); !ok || !restsAtPrompt(s) {
 		return ""
 	}
 	suggestion := state.suggestion.Get()

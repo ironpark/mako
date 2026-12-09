@@ -73,7 +73,7 @@ func TestIsolatedTeamStartsInTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{lead})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{lead})
 	team := agentTeam{Name: "t", IsolateWorktrees: true, Members: []teamMember{{Name: "A", Agent: "shell"}, {Name: "B", Agent: "shell"}}}
 	m.startTeam(lead.GetId(), team, "")
 	first := waitPosted(t, posted)
@@ -86,7 +86,7 @@ func TestIsolatedTeamStartsInTurn(t *testing.T) {
 	if n := made(); n != 2 {
 		t.Fatalf("%d worktrees, want 2", n)
 	}
-	if n := len(ggui.Peek(m.Sessions)); n != 3 {
+	if n := len(ggui.Peek(m.sessions.Sessions)); n != 3 {
 		t.Fatalf("%d sessions, want the leader and two agents", n)
 	}
 }

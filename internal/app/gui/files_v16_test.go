@@ -108,7 +108,7 @@ func TestFileDeleteLocalMovesToTrashAndRemoteUsesDaemonRPC(t *testing.T) {
 
 	fd := startFakeFileOpsDaemon(t)
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -237,12 +237,12 @@ func TestFilesTreeContextMenuDeleteLabelLocalVsRemote(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			m := newModel(config.Default(), "")
-			m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-			m.Nodes.Set([]*protocol.Node{
+			m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+			m.sessions.Nodes.Set([]*protocol.Node{
 				{Id: "local", Name: "local", Revision: protocol.Revision},
 				{Id: "remote-1", Name: "remote-1", Revision: protocol.Revision},
 			})
-			m.Sessions.Set([]*protocol.SessionInfo{{
+			m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 				Id: "s1", NodeId: tc.node, Agent: "claude", Project: project, State: protocol.StateRunning,
 			}})
 			m.layout.Selected.Set("s1")
@@ -285,8 +285,8 @@ func TestFilesTreeOutboundFileDrag(t *testing.T) {
 
 	t.Run("local rows promote to outbound FileDrag past threshold", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-		m.Sessions.Set([]*protocol.SessionInfo{{
+		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 			Id: "s1", NodeId: "local", Agent: "claude", Project: project, State: protocol.StateRunning,
 		}})
 		m.layout.Selected.Set("s1")
@@ -342,8 +342,8 @@ func TestFilesTreeOutboundFileDrag(t *testing.T) {
 
 	t.Run("remote rows keep in-app drag and do not start local OS file drag", func(t *testing.T) {
 		m := newModel(config.Default(), "")
-		m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
-		m.Sessions.Set([]*protocol.SessionInfo{{
+		m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local", Revision: protocol.Revision}})
+		m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 			Id: "s1", NodeId: "remote-1", Agent: "claude", Project: "/srv/remote-proj", State: protocol.StateRunning,
 		}})
 		m.layout.Selected.Set("s1")

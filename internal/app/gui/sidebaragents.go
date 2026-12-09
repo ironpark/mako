@@ -248,7 +248,7 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 	// The folders in the project's order, then any in none of them; the
 	// projects by name; the machines this one first, then by name; the
 	// statuses waiting first.
-	nodes := m.Nodes.Get()
+	nodes := m.sessions.nodes()
 	rank := func(g agentGroup) (int, string) {
 		switch l.by {
 		case agentGroupFolder:
@@ -279,7 +279,7 @@ func (m *model) listAgents(st sidebarState, i int, v agentView) agentList {
 
 // sortAgents sorts sessions as the sort called by has them.
 func (m *model) sortAgents(sessions []*protocol.SessionInfo, by string) {
-	printed, titles := m.Printed.Get(), m.Titles.Get()
+	printed, titles := m.sessions.printed(), m.sessions.titles()
 	recent := func(a, b *protocol.SessionInfo) int { return printed[b.GetId()].Compare(printed[a.GetId()]) }
 	name := func(a, b *protocol.SessionInfo) int {
 		return cmp.Compare(strings.ToLower(sessionTitle(a, titles[a.GetId()])), strings.ToLower(sessionTitle(b, titles[b.GetId()])))
@@ -299,7 +299,7 @@ func (m *model) sortAgents(sessions []*protocol.SessionInfo, by string) {
 // and the list, which fades out at its foot under the dots of the spaces.
 func agentsPanel(m *model, st sidebarState, i int) ggui.Widget {
 	list := ggui.Derived(func() agentList {
-		m.Unread.Get() // the statuses follow what is unread
+		m.sessions.unread() // the statuses follow what is unread
 		return m.listAgents(st, i, st.view.Get())
 	}).WithEqual(func(a, b agentList) bool { return false })
 	head := ggui.Reactive(func() ggui.Widget { return agentsHeading(m, st.view.Get(), list.Get()) })
@@ -407,7 +407,7 @@ func agentRows(m *model, v agentView, l agentList) ggui.Widget {
 	if l.shown() == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
-	nodes, titles, selected := m.Nodes.Get(), m.Titles.Get(), m.layout.activeTab()
+	nodes, titles, selected := m.sessions.nodes(), m.sessions.titles(), m.layout.activeTab()
 	looks := m.spaces().Looks
 	var rows []ggui.Widget
 	for _, g := range l.groups {
@@ -542,8 +542,8 @@ func agentRow(m *model, s *protocol.SessionInfo, selected bool, title string, ta
 		}
 	}
 	head = append(head, ggui.Reactive(func() ggui.Widget {
-		m.Minute.Get()
-		t := m.Printed.Get()[id]
+		m.sessions.minute()
+		t := m.sessions.printed()[id]
 		if t.IsZero() || s.GetState() != protocol.StateRunning {
 			return widget.Box()
 		}

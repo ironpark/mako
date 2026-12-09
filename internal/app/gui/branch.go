@@ -77,7 +77,7 @@ func (m *model) askBranchSession(id string, info *protocol.SessionInfo, msg *pro
 	if info == nil || msg == nil {
 		return
 	}
-	if !canBranchTurnAt(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), info, msg, at.branchUserTurnIndex()) {
+	if !canBranchTurnAt(m.sessions.peekConn(), m.sessions.peekNodes(), info, msg, at.branchUserTurnIndex()) {
 		return
 	}
 	windowID := m.dialogOwnerForSpace(m.windowOwnerForSession(id))
@@ -147,10 +147,7 @@ func (m *model) openBranchedSession(newInfo *protocol.SessionInfo, seededDraft, 
 	}
 	m.noteRepoHooks(newInfo)
 	m.noteOpenedSession(newInfo)
-	if _, exists := m.session(newID); !exists {
-		sessions := slices.Clone(ggui.Peek(m.Sessions))
-		m.Sessions.Set(append(sessions, newInfo))
-	}
+	m.sessions.appendIfMissing(newInfo)
 	// Select the session first so showContext/showLayout inserts newID into the
 	// active layout before we populate ChatModes and chatState (otherwise
 	// forgetClosedTabs during a project-context switch would discard them).

@@ -15,7 +15,7 @@ import (
 // one opened grows in, pushing them along.
 func TestTabsEaseInAndOutOfTheirBar(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
-	m.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third", "s4": "fourth"})
+	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third", "s4": "fourth"})
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
 	for _, id := range []string{"s1", "s2", "s3"} {
@@ -114,7 +114,7 @@ func TestTabBarKeepsItsScrollAsItsTabsChange(t *testing.T) {
 		ids = append(ids, id)
 		titles[id] = "tab " + id
 	}
-	m.Titles.Set(titles)
+	m.sessions.Titles.Set(titles)
 	var posted []func()
 	m.post = func(f func()) { posted = append(posted, f) } // the hidden tabs' count
 	m.SidebarOpen.Set(false)
@@ -154,7 +154,7 @@ func TestReplaceTabKeepsFullWidthWithoutDisappearing(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
-	m.Titles.Set(map[string]string{"s1": "existing", "s-new": "fresh-agent"})
+	m.sessions.Titles.Set(map[string]string{"s1": "existing", "s-new": "fresh-agent"})
 	m.showTab("s1")
 	launchID, _ := m.newLaunch(newSession{Agent: "claude", NodeID: "n1", Project: "/work/app"})
 
@@ -216,7 +216,7 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
-	m.Titles.Set(map[string]string{"a1": "alpha-one", "a2": "alpha-two", "b1": "beta-one"})
+	m.sessions.Titles.Set(map[string]string{"a1": "alpha-one", "a2": "alpha-two", "b1": "beta-one"})
 
 	keyA := layoutKey(allSpaceID, projectContext("pA"))
 	keyB := layoutKey(allSpaceID, projectContext("pB"))
@@ -273,7 +273,7 @@ func TestTabEasePrunedWhenSplitPaneCloses(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.SidebarOpen.Set(false)
 	m.DetailsOpen.Set(false)
-	m.Titles.Set(map[string]string{"s1": "pane-one", "s2": "pane-two"})
+	m.sessions.Titles.Set(map[string]string{"s1": "pane-one", "s2": "pane-two"})
 	m.ws.layoutKey = layoutKey(allSpaceID, "")
 	m.showTab("s1")
 	m.showTab("s2")
@@ -354,7 +354,7 @@ func TestKeepOpenedProtectsNewSessionFromStalePoll(t *testing.T) {
 	if _, ok := sessionIn(got, "s-new"); !ok {
 		t.Fatalf("stale poll dropped newly opened session s-new: %v", got)
 	}
-	if _, stillTracked := m.opened["s-new"]; !stillTracked {
+	if _, stillTracked := m.sessions.opened["s-new"]; !stillTracked {
 		t.Fatal("s-new should stay tracked until a poll includes it")
 	}
 
@@ -363,7 +363,7 @@ func TestKeepOpenedProtectsNewSessionFromStalePoll(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("got %d sessions, want 2", len(got))
 	}
-	if _, stillTracked := m.opened["s-new"]; stillTracked {
+	if _, stillTracked := m.sessions.opened["s-new"]; stillTracked {
 		t.Fatal("s-new should be removed from m.opened once listed by poll")
 	}
 }

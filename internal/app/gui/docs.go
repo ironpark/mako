@@ -676,7 +676,7 @@ func docBanner(msg string, actions ...ggui.Widget) ggui.Widget {
 // docHeader is the workspace header over a file: its name and where it
 // is, and its actions.
 func docHeader(m *model, id string, d docInfo) ggui.Widget {
-	host, path := nodeName(ggui.Peek(m.Nodes), d.Node), prettyPath(d.Path)
+	host, path := nodeName(m.sessions.peekNodes(), d.Node), prettyPath(d.Path)
 	state := ""
 	switch {
 	case d.Saving:

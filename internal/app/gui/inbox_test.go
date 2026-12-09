@@ -189,7 +189,7 @@ func TestInboxCardRenderingFilteringAndAuthCommand(t *testing.T) {
 	m := newModel(config.Default(), "")
 	now := time.Now()
 	longTitle := "Extremely long session title that should ellipsize cleanly without overflowing badges or open session buttons"
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{
 			Id: "s-app", Agent: "claude", Project: "/repo/app", State: protocol.StateRunning,
 			Approval: &protocol.Approval{Id: "ap-1", Tool: "Bash", Detail: "go test ./..."},
@@ -215,8 +215,8 @@ func TestInboxCardRenderingFilteringAndAuthCommand(t *testing.T) {
 			StatusAt: timestamppb.New(now.Add(-3 * time.Minute)),
 		},
 	})
-	m.Titles.Set(map[string]string{"s-app": longTitle, "s-auth": "Auth session", "s-wait": "Waiting session", "s-unread": "Unread session"})
-	m.Unread.Set(map[string]bool{"s-unread": true})
+	m.sessions.Titles.Set(map[string]string{"s-app": longTitle, "s-auth": "Auth session", "s-wait": "Waiting session", "s-unread": "Unread session"})
+	m.sessions.Unread.Set(map[string]bool{"s-unread": true})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(820, 760))
 	defer p.Close()
@@ -277,7 +277,7 @@ func TestInboxDraftsPersistAcrossSessionPolls(t *testing.T) {
 			},
 		}
 	}
-	m.Sessions.Set(baseSessions(0))
+	m.sessions.Sessions.Set(baseSessions(0))
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(820, 700))
 	defer p.Close()
@@ -292,7 +292,7 @@ func TestInboxDraftsPersistAcrossSessionPolls(t *testing.T) {
 	for i := 1; i <= 3; i++ {
 		next := baseSessions(time.Duration(i) * time.Second)
 		m.noteStatus(next)
-		m.Sessions.Set(next)
+		m.sessions.Sessions.Set(next)
 		p.Frame()
 	}
 
@@ -317,13 +317,13 @@ func TestInboxQuickReplyPreservesComposerAndWorksUnattached(t *testing.T) {
 
 	fd := startFakeInboxDaemon(t)
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
 	// Unattached session (m.conns["s-wait"] is nil) with an unsaved composer draft & attachment!
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id: "s-wait", NodeId: "peer-9", Agent: "claude", Project: "/repo/wait",
 		State: protocol.StateRunning, Status: protocol.AgentWaiting,
 	}})
@@ -372,12 +372,12 @@ func TestInboxScreenDialogRendersAndAnswers(t *testing.T) {
 
 	fd := startFakeInboxDaemon(t)
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
 
-	m.Sessions.Set([]*protocol.SessionInfo{{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{
 		Id: "s-dlg", NodeId: "local", Agent: "claude", Project: "/repo/trust",
 		State:  protocol.StateRunning,
 		Status: protocol.AgentWaiting,
@@ -425,7 +425,7 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 
 	fd := startFakeInboxDaemon(t)
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: &protocol.Node{Id: "local", Name: "local"}})
 	m.link.setDaemon(fd.sock)
 	m.link.setLinked(true)
 	t.Cleanup(func() { m.link.hangUp() })
@@ -433,14 +433,14 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 	s1 := &protocol.SessionInfo{Id: "s1", NodeId: "local", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a1", Tool: "Bash", Detail: "go test"}}
 	s2 := &protocol.SessionInfo{Id: "s2", NodeId: "local", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a2", Tool: "Edit", Detail: "main.go"}}
 	s3 := &protocol.SessionInfo{Id: "s3", NodeId: "local", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a3", Tool: "Write", Detail: "out.txt"}}
-	m.Sessions.Set([]*protocol.SessionInfo{s1, s2, s3})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s1, s2, s3})
 
 	p := ggui.ProbeBuilder(func() ggui.Widget { return inboxView(m, nil) }, ggui.Sz(820, 600))
 	defer p.Close()
 	m.post = p.Post
 	p.Frame()
 
-	m.askBatchApproveAll(collectInboxItems(ggui.Peek(m.Sessions), nil), nil)
+	m.askBatchApproveAll(collectInboxItems(ggui.Peek(m.sessions.Sessions), nil), nil)
 	c := ggui.Peek(m.Confirmation)
 	if c.Title == "" {
 		t.Fatal("expected confirmation to be queued")
@@ -451,7 +451,7 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 
 	// Before the user confirms: s1 is already answered (nil), s2 changed to a new approval ID,
 	// and only s3 still matches its snapshot (a3).
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "local", State: protocol.StateRunning},
 		{Id: "s2", NodeId: "local", State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a2-new", Tool: "Bash", Detail: "rm -rf /"}},
 		s3,
@@ -474,7 +474,7 @@ func TestInViewFalseWhenCoveredByInbox(t *testing.T) {
 
 	at := time.Now()
 	s := &protocol.SessionInfo{Id: "s1", State: protocol.StateRunning, Status: protocol.AgentWorking, StatusAt: timestamppb.New(at)}
-	m.Sessions.Set([]*protocol.SessionInfo{s})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{s})
 	m.editLayout(func(root *layoutNode) int {
 		g := root.groups()[0]
 		g.insert("s1", 0)
@@ -495,8 +495,8 @@ func TestInViewFalseWhenCoveredByInbox(t *testing.T) {
 	done := proto.CloneOf(s)
 	done.Status, done.StatusAt = protocol.AgentDone, timestamppb.New(at.Add(time.Second))
 	m.noteStatus([]*protocol.SessionInfo{done})
-	m.Sessions.Set([]*protocol.SessionInfo{done})
-	if !ggui.Peek(m.Unread)["s1"] {
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{done})
+	if !ggui.Peek(m.sessions.Unread)["s1"] {
 		t.Fatal("covered active session was auto-marked seen instead of unread while on builtin:inbox")
 	}
 
@@ -518,7 +518,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 			{ID: "sp-oss", Name: "OSS", Color: "teal", Owners: []string{"github.com/oss"}},
 		},
 	})
-	m.Sessions.Set([]*protocol.SessionInfo{
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{
 			Id: "s-work", NodeId: "n1", Agent: "claude", Project: "/work/app", Owner: "github.com/acme",
 			State: protocol.StateRunning, Approval: &protocol.Approval{Id: "a-work", Tool: "Bash", Detail: "make build"},
@@ -528,8 +528,8 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 			State: protocol.StateRunning, Status: protocol.AgentDone,
 		},
 	})
-	m.Titles.Set(map[string]string{"s-work": "Work agent", "s-oss": "OSS agent"})
-	m.Unread.Set(map[string]bool{"s-oss": true})
+	m.sessions.Titles.Set(map[string]string{"s-work": "Work agent", "s-oss": "OSS agent"})
+	m.sessions.Unread.Set(map[string]bool{"s-oss": true})
 	m.Prefs.Update(func(p prefs) prefs { p.ShownSpace = "sp-work"; return p })
 	m.ws.layoutKey = layoutKey("sp-work", "")
 	m.showTab("s-work")

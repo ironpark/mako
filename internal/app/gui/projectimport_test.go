@@ -99,8 +99,8 @@ func TestImportGitReposRespectsExistingSpacesAndOwnerRules(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "studio", Name: "studio", Os: "darwin", Source: "self"}
-	m.Nodes.Set([]*protocol.Node{self, {Id: "box", Name: "box", Os: "linux", Source: "mesh"}})
-	m.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self, {Id: "box", Name: "box", Os: "linux", Source: "mesh"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
 	m.Spaces.Set(spaceList{
 		Default: "side",
 		Spaces: []space{
@@ -166,8 +166,8 @@ func TestImportProjectsDialogFlow(t *testing.T) {
 
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "studio", Name: "studio", Os: "darwin", Source: "self"}
-	m.Nodes.Set([]*protocol.Node{self})
-	m.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
 	m.Prefs.Update(func(p prefs) prefs {
 		p.Projects = []keptProject{{Node: "studio", Path: existingPath}}
 		return p
@@ -219,8 +219,8 @@ func TestImportGitReposKeepsProjectsInOtherSpaces(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
 	self := &protocol.Node{Id: "studio", Name: "studio", Os: "darwin", Source: "self"}
-	m.Nodes.Set([]*protocol.Node{self, {Id: "box", Name: "box", Os: "linux", Source: "mesh"}})
-	m.Conn.Set(connState{OK: true, Self: self})
+	m.sessions.Nodes.Set([]*protocol.Node{self, {Id: "box", Name: "box", Os: "linux", Source: "mesh"}})
+	m.sessions.Conn.Set(connState{OK: true, Self: self})
 
 	// Space 1 ("work", Default) holds:
 	// - owner rule "github.com/acme" (lowercase)

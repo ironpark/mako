@@ -136,7 +136,7 @@ func TestActiveRace(t *testing.T) {
 }
 
 func TestSetAgentDropsTheComparison(t *testing.T) {
-	m := model{launches: map[string]*launchState{}}
+	m := model{sessions: &sessionViewState{launches: map[string]*launchState{}}}
 	l := m.launchOf(launchPrefix + "1")
 	l.Form.Set(newSession{Agent: "claude", RaceTargets: []string{"codex", "agy"}})
 	l.setAgent("claude")
@@ -202,7 +202,7 @@ func TestRaceFilesKeyFollowsEveryFile(t *testing.T) {
 func TestDismissRaceForgetsOnlyTheComparison(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s1"}, {Id: "s2"}, {Id: "s3"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1"}, {Id: "s2"}, {Id: "s3"}})
 	m.Races.Groups.Set([]raceGroup{
 		{ID: "race-2", Entries: []raceEntry{{SessionID: "s3"}}, Starting: 1},
 		{ID: "race-1", Entries: []raceEntry{{SessionID: "s1"}, {SessionID: "s2"}}},
@@ -234,7 +234,7 @@ func TestDismissRaceForgetsOnlyTheComparison(t *testing.T) {
 	if len(ggui.Peek(m.Races.Errs)) != 0 {
 		t.Fatalf("errors left = %v", ggui.Peek(m.Races.Errs))
 	}
-	if len(ggui.Peek(m.Sessions)) != 3 {
+	if len(ggui.Peek(m.sessions.Sessions)) != 3 {
 		t.Fatal("dismissing a race stopped its sessions")
 	}
 }
@@ -243,7 +243,7 @@ func TestNoRaceStartsOnAnSSHHostWithoutMakod(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	useEnglish(t)
 	m := newModel(config.Default(), "")
-	m.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDirect}}})
 	f := newSession{NodeID: "ssh:box", Project: "~/repo", Agent: "claude", RaceTargets: []string{"codex"}, Prompt: "Fix it", Worktree: true}
 	tab, l := m.newLaunch(f)
 	m.startRace(tab, f)
@@ -255,7 +255,7 @@ func TestNoRaceStartsOnAnSSHHostWithoutMakod(t *testing.T) {
 	}
 
 	// With makod on the host, the same race is let start.
-	m.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
+	m.sessions.Nodes.Set([]*protocol.Node{{Id: "ssh:box", Name: "box", Features: []string{sshremote.FeatureSSH, sshremote.FeatureSSHDaemon}}})
 	if m.directSSH("ssh:box") {
 		t.Fatal("a host with makod taken for one without")
 	}

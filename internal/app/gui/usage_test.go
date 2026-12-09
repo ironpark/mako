@@ -16,7 +16,7 @@ import (
 func TestUsageOverlayFollowsItsSetting(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.usageState("s")
 	state.loading = true
 	state.usage.Set(&protocol.Usage{Input: 1000, CachedInput: 2000, Output: 500, Context: 50000, Window: 200000})
@@ -54,7 +54,7 @@ func TestUsageOverlayFollowsItsSetting(t *testing.T) {
 func TestViewSwitchFloatsTopRightBesideTheUsage(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.usageState("s")
 	state.loading = true
 	state.usage.Set(&protocol.Usage{Context: 50000, Window: 200000})
@@ -84,9 +84,9 @@ func TestViewSwitchFloatsTopRightBesideTheUsage(t *testing.T) {
 func TestShellHasNoUsageOverlay(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "shell", Project: "/tmp"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "shell", Project: "/tmp"}})
 	usageOverlay(m, "s", nil, nil)
-	if m.usages["s"] != nil {
+	if m.sessions.usages["s"] != nil {
 		t.Fatal("a shell polls for usage")
 	}
 }
@@ -96,9 +96,9 @@ func TestShellHasNoUsageOverlay(t *testing.T) {
 func TestUsageOverlayShowsTheAccountsLimits(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	now := time.Unix(1_800_000_000, 0)
-	m.Minute.Set(now)
+	m.sessions.Minute.Set(now)
 	state := m.usageState("s")
 	state.loading = true
 	state.usage.Set(&protocol.Usage{Input: 1000, Output: 500, Context: 50000, Window: 1000000,
@@ -125,7 +125,7 @@ func TestUsageOverlayShowsTheAccountsLimits(t *testing.T) {
 		}
 	}
 	// Past its reset, a window has started over.
-	m.Minute.Set(now.Add(3 * time.Hour))
+	m.sessions.Minute.Set(now.Add(3 * time.Hour))
 	p.Frame()
 	if _, ok := p.Semantics().Find(ggui.RoleText, Tf("%d%%", 0)); !ok {
 		t.Errorf("five hours past their reset:\n%s", p.Semantics().String())
@@ -137,7 +137,7 @@ func TestUsageOverlayShowsTheAccountsLimits(t *testing.T) {
 func TestUsageDetailOpensOnHoverAlone(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Project: "/tmp"}})
 	state := m.usageState("s")
 	state.loading = true
 	u := &protocol.Usage{Input: 1000, Output: 500, Context: 50000, Window: 200000}
@@ -150,7 +150,7 @@ func TestUsageDetailOpensOnHoverAlone(t *testing.T) {
 	p.Frame()
 	p.Advance(time.Second)
 	detail := func() bool {
-		_, ok := p.Semantics().Find(ggui.RoleText, usageDetail(u, ggui.Peek(m.Minute)))
+		_, ok := p.Semantics().Find(ggui.RoleText, usageDetail(u, ggui.Peek(m.sessions.Minute)))
 		return ok
 	}
 	if detail() {
@@ -171,9 +171,9 @@ func TestUsageDetailOpensOnHoverAlone(t *testing.T) {
 func TestUsageOverlayAgyRemainingQuota(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "a", Agent: "agy", Project: "/tmp"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "a", Agent: "agy", Project: "/tmp"}})
 	now := time.Unix(1_800_000_000, 0)
-	m.Minute.Set(now)
+	m.sessions.Minute.Set(now)
 	state := m.usageState("a")
 	state.loading = true
 	state.usage.Set(&protocol.Usage{

@@ -181,7 +181,7 @@ func tabsByProject(tabs []string, key func(string) string) []string {
 // them now.
 func (m *model) tabKeys(tabs []string) func(string) string {
 	l := ggui.Peek(m.Spaces)
-	groups := groupProjects(ggui.Peek(m.Sessions), ggui.Peek(m.Nodes), ggui.Peek(m.Prefs).Projects, l.Projects, l.Names)
+	groups := groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), ggui.Peek(m.Prefs).Projects, l.Projects, l.Names)
 	docs, diffs, ptabs := ggui.Peek(m.layout.Docs), ggui.Peek(m.layout.Diffs), ggui.Peek(m.layout.PluginTabs)
 	keys := make(map[string]string, len(tabs))
 	for idx, id := range tabs {
@@ -203,8 +203,8 @@ func paneProjects(m *model, group ggui.Readable[tabGroup]) ggui.Readable[map[str
 	kept := ggui.Distinct(ggui.Map(m.Prefs, func(p prefs) []keptProject { return p.Projects }), slices.Equal)
 	return ggui.Distinct(ggui.Derived(func() map[string]tabProject {
 		l := m.Spaces.Get()
-		nodes := m.Nodes.Get()
-		groups := groupProjects(m.Sessions.Get(), nodes, kept.Get(), l.Projects, l.Names)
+		nodes := m.sessions.nodes()
+		groups := groupProjects(m.sessions.list(), nodes, kept.Get(), l.Projects, l.Names)
 		return tabProjects(group.Get().Tabs, groups, nodes, l.Looks, m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get())
 	}), maps.Equal)
 }

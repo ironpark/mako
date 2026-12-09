@@ -15,7 +15,7 @@ import (
 // program is; one that is not there says so.
 func TestFollowedPathsOpenOnTheSessionsNode(t *testing.T) {
 	m, p, _, _ := docApp(t, "x")
-	self := ggui.Peek(m.Conn).Self.GetId()
+	self := ggui.Peek(m.sessions.Conn).Self.GetId()
 	dir := t.TempDir()
 	shot := filepath.Join(dir, "shot.png")
 	if err := os.WriteFile(shot, []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
@@ -24,7 +24,7 @@ func TestFollowedPathsOpenOnTheSessionsNode(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "main.go"), []byte("package main\n\nfunc main() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: self, Agent: "claude", Project: "/elsewhere"}})
+	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: self, Agent: "claude", Project: "/elsewhere"}})
 
 	m.DetailsOpen.Set(false)
 	m.followLink("s", "file://"+shot, "")

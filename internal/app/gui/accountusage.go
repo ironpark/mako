@@ -170,9 +170,9 @@ func (m *model) refreshSessionUsages() {
 	if ggui.Peek(st.Sessions).running() {
 		return
 	}
-	nodes := ggui.Peek(m.Nodes)
+	nodes := m.sessions.peekNodes()
 	var ids []string
-	for _, s := range ggui.Peek(m.Sessions) {
+	for _, s := range m.sessions.peekList() {
 		if sessionChatCapable(nodes, s) {
 			ids = append(ids, s.GetId())
 		}
@@ -200,7 +200,7 @@ func (m *model) refreshSessionUsages() {
 // of the one the last session started with.
 func (m *model) setDefaultAgent(target string) {
 	m.Prefs.Update(func(p prefs) prefs { p.DefaultAgent = target; return p })
-	m.lastAgent = ""
+	m.sessions.clearLastAgent()
 	m.toaster.Push(ui.Toast(T("Default agent updated"), targetLabel(target)))
 }
 
@@ -254,7 +254,7 @@ func (m *model) loadAccountUsage(refresh bool) {
 func accountUsageButton(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		data := m.AccountUsage.Data.Get()
-		now := m.Minute.Get()
+		now := m.sessions.minute()
 		peak := peakAccountUsageShare(data, now)
 		c := shareColor(peak, skin.Muted)
 		tip := T("Account usage & quotas")
@@ -339,7 +339,7 @@ func accountUsageDialog(m *model) ggui.Widget {
 		data := st.Data.Get()
 		loading := st.Loading.Get()
 		errText := st.Err.Get()
-		now := m.Minute.Get()
+		now := m.sessions.minute()
 		prefsVal := m.Prefs.Get()
 		mode := prefsVal.UsageDisplay
 		curTab := tab.Get()
@@ -376,7 +376,7 @@ func accountUsageDialog(m *model) ggui.Widget {
 
 		rows := []ggui.Widget{tabBar, topBar}
 
-		availTargets := sessionAgentTargets(nodeTargets(m.Nodes.Get(), m.Conn.Get().Self.GetId(), m.Agents.Get()))
+		availTargets := sessionAgentTargets(nodeTargets(m.sessions.nodes(), m.sessions.conn().Self.GetId(), m.sessions.agents()))
 		if high, fallback := suggestFallbackAgent(data, defaultAgent, availTargets, now); high {
 			warnItems := []ggui.Widget{
 				icon("shield-alert").Size(14).Color(skin.DotWaiting),
@@ -435,12 +435,12 @@ const accountUsageMaxHeight = 560.0
 // usage a refresh or a chat reads for the first time shows once it is in.
 func accountAnalyticsView(m *model) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		sessions := m.Sessions.Get()
-		m.UsagesRev.Get()
+		sessions := m.sessions.list()
+		m.sessions.usagesRev()
 		refresh := m.AccountUsage.Sessions.Get()
 		usageBySession := map[string]*protocol.Usage{}
 		for _, s := range sessions {
-			if us := m.usages[s.GetId()]; us != nil {
+			if us := m.sessions.usageOf(s.GetId()); us != nil {
 				if u := us.usage.Get(); u != nil {
 					usageBySession[s.GetId()] = u
 				}
@@ -471,7 +471,7 @@ func accountAnalyticsView(m *model) ggui.Widget {
 			rows = append(rows, muted(widget.Text(T("No session token usage loaded yet. Click Refresh or open a session's Chat to populate usage metrics.")).Size(12.5)))
 			return widget.Column(rows...).Gap(10).Stretch()
 		}
-		allNodes := m.Nodes.Get()
+		allNodes := m.sessions.nodes()
 		for _, p := range projects[:min(len(projects), 10)] {
 			costStr := "-"
 			if p.CostUSD > 0 {

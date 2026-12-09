@@ -174,7 +174,7 @@ func (m *model) sideQuestionCapable(id string) (ok bool, reason string) {
 	if !found {
 		return false, ""
 	}
-	return canAskSideQuestion(ggui.Peek(m.Conn), ggui.Peek(m.Nodes), s, ggui.Peek(m.Agents))
+	return canAskSideQuestion(m.sessions.peekConn(), m.sessions.peekNodes(), s, m.sessions.peekAgents())
 }
 
 // parseSideQuestionCommand checks whether draft starts with `/side` or `/btw`
@@ -235,8 +235,8 @@ func (m *model) handleSideQuestionEscape(id string) bool {
 	if id == "" {
 		return false
 	}
-	state, ok := m.chats[id]
-	if !ok || state == nil || state.side == nil || !ggui.Peek(state.side.open) {
+	state := m.sessions.chatOf(id)
+	if state == nil || state.side == nil || !ggui.Peek(state.side.open) {
 		return false
 	}
 	m.dismissSideQuestion(id)
@@ -246,8 +246,8 @@ func (m *model) handleSideQuestionEscape(id string) bool {
 // Hiding native BTW stops watching the panel, not the question. Legacy side
 // chats still cancel their blocking request on dismiss.
 func (m *model) dismissSideQuestion(id string) {
-	state, ok := m.chats[id]
-	if !ok || state == nil || state.side == nil {
+	state := m.sessions.chatOf(id)
+	if state == nil || state.side == nil {
 		return
 	}
 	sq := state.side
@@ -275,8 +275,8 @@ func (m *model) dismissSideQuestion(id string) {
 // Start a fresh native topic without deleting history; clear the legacy
 // thread and cancel its blocking request.
 func (m *model) clearSideChat(id string) {
-	state, ok := m.chats[id]
-	if !ok || state == nil || state.side == nil {
+	state := m.sessions.chatOf(id)
+	if state == nil || state.side == nil {
 		return
 	}
 	sq := state.side
@@ -416,7 +416,7 @@ func (m *model) askSideQuestion(id, question string) {
 		}
 		return c.AskSideQuestion(ctx, req)
 	}, func(res *protocol.SideQuestionAnswer, err error) {
-		if m.chats[id] != state || sq.gen != gen {
+		if !m.sessions.isCurrentChat(id, state) || sq.gen != gen {
 			return
 		}
 		sq.cancel = nil
@@ -479,9 +479,9 @@ func (m *model) sendSideAnswerToComposer(id, answer string) {
 // panel without disturbing the main composer's draft.
 func sideQuestionButton(m *model, id string, state *chatState, disabled ggui.Readable[bool]) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
-		info, _ := sessionIn(m.Sessions.Get(), id)
+		info, _ := sessionIn(m.sessions.list(), id)
 		command := sideChatCommand(info)
-		capable, reason := canAskSideQuestion(m.Conn.Get(), m.Nodes.Get(), info, m.Agents.Get())
+		capable, reason := canAskSideQuestion(m.sessions.conn(), m.sessions.nodes(), info, m.sessions.agents())
 		if !capable {
 			if reason == "" {
 				return widget.Box()
@@ -556,7 +556,7 @@ func sideChatPanel(m *model, id string, state *chatState) ggui.Widget {
 		if !sq.open.Get() {
 			return widget.Box()
 		}
-		info, _ := sessionIn(m.Sessions.Get(), id)
+		info, _ := sessionIn(m.sessions.list(), id)
 		var p *ompBTWPanelState
 		var activeQuestion ompview.BTWCancel
 		var entries []sideChatEntry

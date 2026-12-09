@@ -161,13 +161,13 @@ func setupWorkspace(m *model) {
 		m.showLayout(m.shownKey())
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
-	ggui.Watch(m.Sessions, func([]*protocol.SessionInfo) {
+	ggui.Watch(m.sessions.Sessions, func([]*protocol.SessionInfo) {
 		m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	})
 	ggui.Watch(m.Spaces, func(spaceList) { m.workspaceChanged() })
 	// The daemons hear of the projects as they change, not at the next poll.
 	projects := ggui.Distinct(ggui.Map(m.Spaces, func(l spaceList) []project { return l.Projects }), slicesEqual)
-	ggui.Watch(projects, func([]project) { m.pushProjects(ggui.Peek(m.Nodes)) })
+	ggui.Watch(projects, func([]project) { m.pushProjects(m.sessions.peekNodes()) })
 	ggui.Watch(m.layout.Layout, func(*layoutNode) { m.workspaceChanged() })
 	followWindowLayout(m)
 }
@@ -396,7 +396,7 @@ func (m *model) giveEdit() {
 // the UI goroutine. A daemon from before the workspace was a CRDT takes
 // nothing.
 func (m *model) giveDaemon(ws *protocol.Workspace, done func(*protocol.Workspace, error)) {
-	if ggui.Peek(m.Conn).Self.GetRevision() < protocol.RevisionWorkspaceCRDT {
+	if m.sessions.peekConn().Self.GetRevision() < protocol.RevisionWorkspaceCRDT {
 		done(nil, errors.New("the daemon is too old to keep the workspace"))
 		return
 	}
@@ -487,8 +487,7 @@ func (m *model) takeWorkspace(ws *protocol.Workspace) {
 func (m *model) leaveWorkspace() {
 	m.clearSecretDrafts()
 	m.resetExternalTabAdoption()
-	clear(m.opened)
-	clear(m.subagentParents)
+	m.sessions.clearTransientLifecycle()
 	m.clearTabEases()
 	if m.ws.state == nil && !m.ws.giving {
 		return
@@ -733,7 +732,7 @@ func preserveActiveTabs(dst, prev *layoutNode, prevFocus int, parentOf func(stri
 func (m *model) isOpenTransient(id string) bool {
 	switch {
 	case isLaunchTab(id):
-		return m.launches[id] != nil
+		return m.sessions.peekLaunch(id) != nil
 	case isDiffTab(id):
 		_, open := m.layout.diffInfo(id)
 		return open
@@ -851,7 +850,7 @@ func sameLayout(a, b *layoutNode) bool {
 func (m *model) followSections() {
 	l := ggui.Peek(m.Spaces)
 	kept := ggui.Peek(m.Prefs).Projects
-	groups := groupProjects(ggui.Peek(m.Sessions), ggui.Peek(m.Nodes), kept, l.Projects, l.Names)
+	groups := groupProjects(m.sessions.peekList(), m.sessions.peekNodes(), kept, l.Projects, l.Names)
 	for space, ctx := range m.ws.contexts {
 		section, ok := strings.CutPrefix(ctx, "project:")
 		if !ok {

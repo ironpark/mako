@@ -196,7 +196,7 @@ func (m *model) startRace(tab string, f newSession) {
 		return
 	}
 	if m.directSSH(f.NodeID) {
-		if tab == "" || m.launches[tab] == nil {
+		if tab == "" || m.sessions.peekLaunch(tab) == nil {
 			tab, _ = m.newLaunch(f)
 		}
 		l := m.launchOf(tab)
@@ -254,9 +254,7 @@ func (m *model) startRace(tab string, f newSession) {
 			} else {
 				started++
 				m.noteOpenedSession(info)
-				if _, exists := m.session(info.GetId()); !exists {
-					m.Sessions.Set(append(slices.Clone(ggui.Peek(m.Sessions)), info))
-				}
+				m.sessions.appendIfMissing(info)
 				m.noteSkippedHooks(info)
 				m.noteRepoHooks(info)
 				entry = &raceEntry{
@@ -295,7 +293,7 @@ func (m *model) startRace(tab string, f newSession) {
 			// Nothing started: the race goes, and the tab, opened again if
 			// it was closed meanwhile, says why.
 			m.forgetRace(raceID)
-			if tab == "" || m.launches[tab] == nil {
+			if tab == "" || m.sessions.peekLaunch(tab) == nil {
 				tab, _ = m.newLaunch(f)
 			}
 			l := m.launchOf(tab)
@@ -792,7 +790,7 @@ func launchCompareMenu(m *model, l *launchState, where ggui.Readable[launchWhere
 		if len(candidates) == 0 {
 			return widget.Box()
 		}
-		m.Nodes.Get() // a host's makod, coming or going, changes what it can do
+		m.sessions.nodes() // a host's makod, coming or going, changes what it can do
 		if m.directSSH(w.NodeID) {
 			chip := widget.Row(icon("columns-2").Size(14).Color(skin.ExtraMuted),
 				widget.Text(T("Compare")).Size(13).Color(skin.ExtraMuted).NoWrap()).Gap(6).Align(widget.AlignCenter)
@@ -886,7 +884,7 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 		if !ok {
 			return ""
 		}
-		sessions := m.Sessions.Get()
+		sessions := m.sessions.list()
 		var key strings.Builder
 		key.WriteString(g.ID)
 		for _, e := range g.Entries {
@@ -916,7 +914,7 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 		}
 		changes := st.Changes.Get()
 		errs := st.Errs.Get()
-		sessions := m.Sessions.Get()
+		sessions := m.sessions.list()
 		busy := st.Busy.Get()
 
 		raceID := cur.ID

@@ -394,8 +394,8 @@ func (m *model) unlink(reason string) {
 	m.link.setUnlinked()
 	m.link.setEmbedded("")
 	m.dropConns()
-	m.Attached.Set(nil)
-	m.Conn.Set(connState{Err: reason})
+	m.sessions.clearAttached()
+	m.sessions.setConnError(reason)
 }
 
 // setLink points the window at the app's own daemon, or with "" back at the
@@ -404,17 +404,14 @@ func (m *model) setLink(embedAddr string) {
 	m.leaveWorkspace()
 	m.link.setEmbedded(embedAddr)
 	m.link.setLinked(true)
-	c := ggui.Peek(m.Conn)
-	if c.Err != "" {
-		m.Conn.Set(connState{OK: c.OK, Self: c.Self})
-	}
-	clear(m.redials)
+	m.sessions.clearConnError()
+	m.sessions.clearRedials()
 	m.link.pollNow()
 	// Terminals attached through the old link went with it.
 	for _, id := range m.layout.peekTabs() {
 		m.dropConn(id)
 	}
-	m.Attached.Set(nil)
+	m.sessions.clearAttached()
 	m.attachVisible()
 }
 
@@ -472,7 +469,7 @@ func (m *model) poll(ctx context.Context) {
 	}
 	fail := func(err error) {
 		m.post(func() {
-			m.recoverLocalDaemon(err, func() { m.Conn.Set(connState{Err: err.Error()}) })
+			m.recoverLocalDaemon(err, func() { m.sessions.setConnError(err.Error()) })
 		})
 	}
 	gen := m.link.generation()
@@ -482,7 +479,7 @@ func (m *model) poll(ctx context.Context) {
 			if m.link.generation() != gen {
 				return
 			}
-			m.recoverLocalDaemon(err, func() { m.Conn.Set(connState{Err: err.Error()}) })
+			m.recoverLocalDaemon(err, func() { m.sessions.setConnError(err.Error()) })
 		})
 		return
 	}
@@ -570,9 +567,9 @@ func (m *model) poll(ctx context.Context) {
 		sessions[i].Title = protocol.BareTitle(sessions[i].GetTitle())
 	}
 	m.post(func() {
-		m.Conn.Set(connState{OK: true, Self: self})
+		m.sessions.setConnected(self)
 		noteAgents(nodes)
-		m.Nodes.Set(nodes)
+		m.sessions.Nodes.Set(nodes)
 		if fetchAccess {
 			m.Access.Set(access)
 			m.noteRequests(access)
@@ -592,10 +589,8 @@ func (m *model) poll(ctx context.Context) {
 		for _, info := range sessions {
 			previous, known := m.session(info.GetId())
 			if known && shouldDropConnOnTransition(previous.GetState(), info.GetState()) {
-				if m.dropConn(info.GetId()) {
-					m.Attached.Set(slices.DeleteFunc(slices.Clone(ggui.Peek(m.Attached)), func(id string) bool { return id == info.GetId() }))
-				}
-				delete(m.redials, info.GetId())
+				m.sessions.detachConn(info.GetId())
+				m.sessions.clearRedial(info.GetId())
 			}
 		}
 		pollNow := time.Now()
@@ -603,13 +598,11 @@ func (m *model) poll(ctx context.Context) {
 		sessions = m.keepOpenedAt(sessions, pollStart, pollNow, self.GetId())
 		m.noteStatus(sessions)
 		m.noteWorktreeSetupStatuses(sessions)
-		m.Sessions.Set(sessions)
+		m.sessions.Sessions.Set(sessions)
 		m.retainSecretDrafts(sessions)
 		m.dropLeftoverTabs(sessions, live, now)
-		m.Printed.Set(printed)
-		if now := time.Now().Truncate(time.Minute); !now.Equal(ggui.Peek(m.Minute)) {
-			m.Minute.Set(now)
-		}
+		m.sessions.Printed.Set(printed)
+		m.sessions.advanceMinute(time.Now())
 		m.attachVisible()
 		m.sleepIdle(time.Now())
 		m.syncTitles()
@@ -650,19 +643,7 @@ func askAgain(stale *atomic.Bool, was bool, err error) bool {
 
 // dropConn closes the terminal attached to the tab id, reporting whether
 // there was one.
-func (m *model) dropConn(id string) bool {
-	conn := m.conns[id]
-	if conn == nil {
-		return false
-	}
-	conn.Close()
-	delete(m.conns, id)
-	return true
-}
+func (m *model) dropConn(id string) bool { return m.sessions.dropConn(id) }
 
 // dropConns closes every terminal attached.
-func (m *model) dropConns() {
-	for id := range m.conns {
-		m.dropConn(id)
-	}
-}
+func (m *model) dropConns() { m.sessions.dropAllConns() }

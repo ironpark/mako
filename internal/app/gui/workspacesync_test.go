@@ -593,7 +593,7 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	if len(da.given) != givenBefore {
 		t.Fatalf("opening a launch tab sent a spurious workspace edit (%d -> %d)", givenBefore, len(da.given))
 	}
-	if got := m.layout.peekActiveTab(); got != launchID || m.launches[launchID] != l {
+	if got := m.layout.peekActiveTab(); got != launchID || m.sessions.launches[launchID] != l {
 		t.Fatalf("launch tab lost after idle save: selected=%q tabs=%v", got, m.layout.peekTabs())
 	}
 
@@ -610,8 +610,8 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	if got := m.layout.peekActiveTab(); got != launchID2 || !slices.Contains(m.layout.peekTabs(), launchID2) {
 		t.Fatalf("launch tab lost when prior edit flushed: selected=%q tabs=%v", got, m.layout.peekTabs())
 	}
-	if m.launches[launchID2] != l2 || ggui.Peek(l2.Form).Prompt != "draft" {
-		t.Fatalf("launch state lost after saveWorkspace: %+v", m.launches[launchID2])
+	if m.sessions.launches[launchID2] != l2 || ggui.Peek(l2.Form).Prompt != "draft" {
+		t.Fatalf("launch state lost after saveWorkspace: %+v", m.sessions.launches[launchID2])
 	}
 
 	// 3. A remote peer syncing a new tab into the same layout (and adding a
@@ -641,10 +641,10 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	if tabs := m.layout.peekTabs(); !slices.Contains(tabs, "s4") || !slices.Contains(tabs, launchID2) {
 		t.Fatalf("tabs after remote sync = %v, want both s4 and %q", tabs, launchID2)
 	}
-	if m.launches[launchID2] != l2 || ggui.Peek(l2.Form).Prompt != "draft" {
+	if m.sessions.launches[launchID2] != l2 || ggui.Peek(l2.Form).Prompt != "draft" {
 		t.Fatal("launch state lost on remote sync")
 	}
-	if got := m.ws.layouts[otherKey]; got == nil || !slices.Contains(got.groups()[0].Tabs, bgID) || m.launches[bgID] != bgLaunch {
+	if got := m.ws.layouts[otherKey]; got == nil || !slices.Contains(got.groups()[0].Tabs, bgID) || m.sessions.launches[bgID] != bgLaunch {
 		t.Fatalf("background launch tab lost on remote sync: layout=%v", got)
 	}
 }
@@ -740,7 +740,7 @@ func TestTabsLeavingHiddenLayoutsOnActiveOnlySync(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { conn.Close(); close(link.in) })
-		conns[id], wa.conns[id] = conn, conn
+		conns[id], wa.sessions.conns[id] = conn, conn
 	}
 	closed := func(id string) bool {
 		return conns[id].Closed()
@@ -762,10 +762,10 @@ func TestTabsLeavingHiddenLayoutsOnActiveOnlySync(t *testing.T) {
 	if got := wa.layout.peekActiveTab(); got != "s1" {
 		t.Fatalf("Selected = %q, want s1", got)
 	}
-	if wa.conns["bg2"] != nil || !closed("bg2") {
+	if wa.sessions.conns["bg2"] != nil || !closed("bg2") {
 		t.Fatal("closed background tab bg2 leaked its terminal connection on active-only sync")
 	}
-	if wa.conns["bg1"] == nil || wa.conns["s1"] == nil {
+	if wa.sessions.conns["bg1"] == nil || wa.sessions.conns["s1"] == nil {
 		t.Fatal("still-open tabs lost their terminal connections")
 	}
 
@@ -780,10 +780,10 @@ func TestTabsLeavingHiddenLayoutsOnActiveOnlySync(t *testing.T) {
 	wa.takeWorkspace(da.get())
 	pa.Frame()
 
-	if wa.conns["bg1"] != nil || !closed("bg1") {
+	if wa.sessions.conns["bg1"] != nil || !closed("bg1") {
 		t.Fatal("closed background tab bg1 leaked its terminal connection when background layout was removed")
 	}
-	if wa.conns["s1"] == nil {
+	if wa.sessions.conns["s1"] == nil {
 		t.Fatal("shown tab s1 lost its terminal connection")
 	}
 }
@@ -797,7 +797,7 @@ func TestRemoteSyncTabAddSubagentRemovalReturnsToParent(t *testing.T) {
 	wa.showTab("lead")
 	wa.showTab("other")
 	wa.showTab("sub")
-	wa.subagentParents["sub"] = subagentParent{parentID: "lead"}
+	wa.sessions.subagentParents["sub"] = subagentParent{parentID: "lead"}
 	pa.Frame()
 	wa.saveWorkspace()
 

@@ -2367,7 +2367,7 @@ func TestSaveHostKeepsFloodfillsEditedOverAChangeOnDisk(t *testing.T) {
 func TestDaemonSettingsShowsIVNPStartupFailure(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	m.Conn.Set(connState{
+	m.sessions.Conn.Set(connState{
 		OK: true,
 		Self: &protocol.Node{
 			Id:       "local",
