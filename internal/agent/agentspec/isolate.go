@@ -132,13 +132,8 @@ func EnsureAgyIsolatedHome(isolatedDir string) error {
 	}
 	realHome = filepath.Clean(realHome)
 	cleanIso := filepath.Clean(isolatedDir)
-	if cleanIso == realHome {
+	if cleanIso == realHome || sameFile(cleanIso, realHome) {
 		return nil
-	}
-	if resolvedIso, err1 := filepath.EvalSymlinks(cleanIso); err1 == nil {
-		if resolvedHome, err2 := filepath.EvalSymlinks(realHome); err2 == nil && filepath.Clean(resolvedIso) == filepath.Clean(resolvedHome) {
-			return nil
-		}
 	}
 
 	// Purge any top-level symlink in isolatedDir whose name is not in the
@@ -215,18 +210,18 @@ func EnsureAgyIsolatedHome(isolatedDir string) error {
 // sandbox profile's to say.
 //
 // It is best effort and reports nothing: a home it cannot link launches
-// as it did before, with no keychain. An existing link to the right place
-// is kept, any other link is replaced, and an empty directory (one macOS
+// as it did before, with whatever keychain setup it already has. Whatever
+// already reaches the user's keychains is kept, as is a home that is the
+// user's own; any other link is replaced, and an empty directory (one macOS
 // made when the lookup failed) gives way; a directory holding anything is
-// left alone, as is a home that is the user's own. Launches that race here
-// settle on the same link.
+// left alone. Launches that race here settle on the same link.
 func linkUserKeychains(isolatedDir, realHome string) {
 	realHome, err := filepath.Abs(realHome)
 	if err != nil {
 		return
 	}
 	isolatedDir, err = filepath.Abs(isolatedDir)
-	if err != nil || sameDir(isolatedDir, realHome) {
+	if err != nil || sameFile(isolatedDir, realHome) {
 		return
 	}
 	src := filepath.Join(realHome, "Library", "Keychains")
@@ -234,6 +229,11 @@ func linkUserKeychains(isolatedDir, realHome string) {
 		return
 	}
 	dst := filepath.Join(isolatedDir, "Library", "Keychains")
+	// Whatever already reaches the user's keychains, by any name or link
+	// (a case-insensitive alias, a Library shared through a link), stays.
+	if sameFile(dst, src) {
+		return
+	}
 	if info, err := homefs.Lstat(dst); err == nil {
 		switch {
 		case info.Mode()&os.ModeSymlink != 0:
@@ -259,14 +259,13 @@ func linkUserKeychains(isolatedDir, realHome string) {
 	_ = homefs.Symlink(src, dst)
 }
 
-// sameDir reports whether a and b name one directory, through any link.
-func sameDir(a, b string) bool {
-	if filepath.Clean(a) == filepath.Clean(b) {
-		return true
-	}
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	return errA == nil && errB == nil && filepath.Clean(ra) == filepath.Clean(rb)
+// sameFile reports whether a and b are one file or directory, following
+// links: the file system's identity, not the spelling, decides, so a
+// case-insensitive alias or a link anywhere along either path counts.
+func sameFile(a, b string) bool {
+	ia, errA := os.Stat(a)
+	ib, errB := os.Stat(b)
+	return errA == nil && errB == nil && os.SameFile(ia, ib)
 }
 
 // IsolatedHomeEnv returns the environment variable overrides needed to isolate

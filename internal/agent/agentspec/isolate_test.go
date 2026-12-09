@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"testing"
 )
@@ -503,37 +504,71 @@ func TestAgyIsolatedHomeLaunchesWhenItsKeychainsCannotBeLinked(t *testing.T) {
 	if runtime.GOOS != "darwin" {
 		t.Skip("keychains are linked on macOS only")
 	}
-	realHome, makoHome := t.TempDir(), t.TempDir()
-	t.Setenv("HOME", realHome)
-	t.Setenv("MAKO_HOME", makoHome)
-	if err := os.MkdirAll(filepath.Join(realHome, "Library", "Keychains"), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	iso, err := IsolatedHomeDir("agy")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, block := range map[string]func(lib string) error{
-		"read-only Library": func(lib string) error {
-			if err := os.MkdirAll(lib, 0o700); err != nil {
+	for _, c := range []struct {
+		name  string
+		block func(t *testing.T, lib string) error
+	}{
+		{"read-only Library", func(t *testing.T, lib string) error {
+			if err := os.Mkdir(lib, 0o700); err != nil {
 				return err
 			}
 			t.Cleanup(func() { _ = os.Chmod(lib, 0o700) })
 			return os.Chmod(lib, 0o500)
-		},
-		"a file at Library": func(lib string) error { return os.WriteFile(lib, nil, 0o600) },
+		}},
+		{"a file at Library", func(_ *testing.T, lib string) error { return os.WriteFile(lib, nil, 0o600) }},
 	} {
-		lib := filepath.Join(iso, "Library")
-		_ = os.Chmod(lib, 0o700)
-		if err := os.RemoveAll(lib); err != nil {
-			t.Fatal(err)
-		}
-		if err := block(lib); err != nil {
-			t.Fatal(err)
-		}
-		env, err := IsolatedHomeEnv("agy", nil)
-		if err != nil || env["HOME"] != iso {
-			t.Fatalf("%s: agy env = %v, %v; want HOME %q as before", name, env, err, iso)
-		}
+		t.Run(c.name, func(t *testing.T) {
+			realHome, makoHome := t.TempDir(), t.TempDir()
+			t.Setenv("HOME", realHome)
+			t.Setenv("MAKO_HOME", makoHome)
+			if err := os.MkdirAll(filepath.Join(realHome, "Library", "Keychains"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			iso, err := IsolatedHomeDir("agy")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(iso, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := c.block(t, filepath.Join(iso, "Library")); err != nil {
+				t.Fatal(err)
+			}
+			env, err := IsolatedHomeEnv("agy", nil)
+			if err != nil || env["HOME"] != iso {
+				t.Fatalf("agy env = %v, %v; want HOME %q as before", env, err, iso)
+			}
+		})
+	}
+}
+
+func TestLinkUserKeychainsKeepsWhatAlreadyReachesThem(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory symlinks need privileges on Windows, where nothing is linked")
+	}
+	keychainsOf := func(home string) string { return filepath.Join(home, "Library", "Keychains") }
+
+	// A home whose Library is the user's, through a link.
+	realHome, iso := filepath.Join(t.TempDir(), "home"), t.TempDir()
+	if err := os.MkdirAll(keychainsOf(realHome), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(realHome, "Library"), filepath.Join(iso, "Library")); err != nil {
+		t.Fatal(err)
+	}
+	linkUserKeychains(iso, realHome)
+	if info, err := os.Lstat(keychainsOf(realHome)); err != nil || !info.IsDir() {
+		t.Fatalf("the user's Keychains, reached through a shared Library, was replaced: %v %v", info, err)
+	}
+
+	// The same home spelled in another case, where the file system ignores case.
+	upper := filepath.Join(filepath.Dir(realHome), strings.ToUpper(filepath.Base(realHome)))
+	if upper == realHome || !sameFile(upper, realHome) {
+		t.Log("file system is case-sensitive; skipping the case alias")
+		return
+	}
+	linkUserKeychains(upper, realHome)
+	if info, err := os.Lstat(keychainsOf(realHome)); err != nil || !info.IsDir() {
+		t.Fatalf("the user's Keychains, named in another case, was replaced: %v %v", info, err)
 	}
 }
