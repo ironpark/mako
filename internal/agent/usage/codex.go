@@ -1,6 +1,7 @@
 package usage
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,25 +51,66 @@ type codexUsageResponse struct {
 	} `json:"credits"`
 }
 
-func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec) *protocol.AgentAccountUsage {
+func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec, refresh bool) collectResult {
 	nowUnix := c.now().Unix()
 
 	if envLookup(spec.Env, "OPENAI_BASE_URL") != "" {
-		return &protocol.AgentAccountUsage{
-			Agent:     "codex",
-			Status:    "unavailable",
-			Detail:    "Using custom OpenAI endpoint",
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "codex",
+				Status:    "unavailable",
+				Detail:    "Using custom OpenAI endpoint",
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: true,
 		}
 	}
 
-	token, accountID := loadCodexAuth(spec.Env)
+	// Ask Codex itself how it signs in (1st-priority one-shot app-server --stdio
+	// 2-stage pipeline; legacy fallback to exact-string `codex login status`).
+	// If Codex does not vouch for ChatGPT, NEVER read auth.json or call wham/usage.
+	auth := c.probeCodexAuthForUI(ctx, spec, refresh)
+	if !auth.IsChatGPT() {
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "codex",
+				Status:    "unavailable",
+				Detail:    auth.Detail(),
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: true,
+		}
+	}
+
+	planHint := formatCodexPlan(auth.PlanType)
+	probeAccountID := auth.ChatGPTAccountID
+	var token, fileAccountID string
+	if !shouldSkipCodexAuthFile(spec, auth) {
+		token, fileAccountID = loadCodexAuth(spec.Env)
+		// Cross-account guard: if auth.json on disk belongs to a different ChatGPT
+		// account than Codex's effective auth, never use that stale file's token.
+		if providerAccountMismatch(probeAccountID, fileAccountID) {
+			token = ""
+			fileAccountID = ""
+		}
+	}
+	accountID := cmp.Or(probeAccountID, fileAccountID)
 	if token == "" {
-		return &protocol.AgentAccountUsage{
-			Agent:     "codex",
-			Status:    "unavailable",
-			Detail:    "Not signed in to Codex",
-			FetchedAt: nowUnix,
+		// Codex vouched for ChatGPT via a non-file store (e.g. keyring,
+		// ephemeral store, chatgptAuthTokens, or CODEX_ACCESS_TOKEN) or
+		// auth.json is absent/mismatched, so explicitUnavailable is false:
+		// a live session matching both acctHash and providerAccountID may
+		// safely synthesize active usage.
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "codex",
+				Status:    "unavailable",
+				Plan:      planHint,
+				Detail:    "Codex credentials unavailable in auth.json",
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: false,
+			providerAccountID:   accountID,
 		}
 	}
 
@@ -78,7 +120,10 @@ func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec) *protocol.
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return &protocol.AgentAccountUsage{Agent: "codex", Status: "error", Detail: err.Error(), FetchedAt: nowUnix}
+		return collectResult{
+			usage:             &protocol.AgentAccountUsage{Agent: "codex", Status: "error", Plan: planHint, Detail: err.Error(), FetchedAt: nowUnix},
+			providerAccountID: accountID,
+		}
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
@@ -89,44 +134,66 @@ func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec) *protocol.
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return &protocol.AgentAccountUsage{
-			Agent:     "codex",
-			Status:    "error",
-			Detail:    fmt.Sprintf("Codex usage request failed: %v", err),
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "codex",
+				Status:    "error",
+				Plan:      planHint,
+				Detail:    fmt.Sprintf("Codex usage request failed: %v", err),
+				FetchedAt: nowUnix,
+			},
+			providerAccountID: accountID,
 		}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return &protocol.AgentAccountUsage{
-			Agent:     "codex",
-			Status:    "unavailable",
-			Detail:    fmt.Sprintf("Codex session rejected (HTTP %d); sign in again", resp.StatusCode),
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "codex",
+				Status:    "unavailable",
+				Plan:      planHint,
+				Detail:    fmt.Sprintf("Codex session rejected (HTTP %d); sign in again", resp.StatusCode),
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: true,
+			providerAccountID:   accountID,
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &protocol.AgentAccountUsage{
-			Agent:     "codex",
-			Status:    "error",
-			Detail:    fmt.Sprintf("Codex usage API returned HTTP %d", resp.StatusCode),
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "codex",
+				Status:    "error",
+				Plan:      planHint,
+				Detail:    fmt.Sprintf("Codex usage API returned HTTP %d", resp.StatusCode),
+				FetchedAt: nowUnix,
+			},
+			providerAccountID: accountID,
 		}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return &protocol.AgentAccountUsage{Agent: "codex", Status: "error", Detail: err.Error(), FetchedAt: nowUnix}
+		return collectResult{
+			usage:             &protocol.AgentAccountUsage{Agent: "codex", Status: "error", Plan: planHint, Detail: err.Error(), FetchedAt: nowUnix},
+			providerAccountID: accountID,
+		}
 	}
 	trimmed := strings.TrimSpace(string(body))
 	if strings.HasPrefix(trimmed, "<") {
-		return &protocol.AgentAccountUsage{Agent: "codex", Status: "error", Detail: "Codex usage API returned HTML", FetchedAt: nowUnix}
+		return collectResult{
+			usage:             &protocol.AgentAccountUsage{Agent: "codex", Status: "error", Plan: planHint, Detail: "Codex usage API returned HTML", FetchedAt: nowUnix},
+			providerAccountID: accountID,
+		}
 	}
 
 	var parsed codexUsageResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return &protocol.AgentAccountUsage{Agent: "codex", Status: "error", Detail: "Invalid Codex usage JSON", FetchedAt: nowUnix}
+		return collectResult{
+			usage:             &protocol.AgentAccountUsage{Agent: "codex", Status: "error", Plan: planHint, Detail: "Invalid Codex usage JSON", FetchedAt: nowUnix},
+			providerAccountID: accountID,
+		}
 	}
 
 	var limits []*protocol.AccountLimit
@@ -153,46 +220,57 @@ func (c *Collector) collectCodex(ctx context.Context, spec AgentSpec) *protocol.
 		credits = &v
 	}
 
-	plan := formatCodexPlan(parsed.PlanType)
+	plan := cmp.Or(formatCodexPlan(parsed.PlanType), planHint)
 	if len(limits) == 0 && credits == nil {
-		return &protocol.AgentAccountUsage{
-			Agent:     "codex",
-			Status:    "unavailable",
-			Plan:      plan,
-			Detail:    "No usage windows reported",
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "codex",
+				Status:    "unavailable",
+				Plan:      plan,
+				Detail:    "No usage windows reported",
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: false,
+			providerAccountID:   accountID,
 		}
 	}
-	return &protocol.AgentAccountUsage{
-		Agent:     "codex",
-		Status:    "available",
-		Plan:      plan,
-		Limits:    limits,
-		Credits:   credits,
-		FetchedAt: nowUnix,
+	return collectResult{
+		usage: &protocol.AgentAccountUsage{
+			Agent:     "codex",
+			Status:    "available",
+			Plan:      plan,
+			Limits:    limits,
+			Credits:   credits,
+			FetchedAt: nowUnix,
+		},
+		providerAccountID: accountID,
 	}
 }
 
-func loadCodexAuth(env map[string]string) (token, accountID string) {
-	var paths []string
+// codexHome returns Codex's effective home directory: CODEX_HOME when set,
+// otherwise $HOME/.codex — never falling back from CODEX_HOME to ~/.codex.
+func codexHome(env map[string]string) string {
 	if dir := envLookup(env, "CODEX_HOME"); dir != "" {
-		paths = append(paths, filepath.Join(dir, "auth.json"))
+		return dir
 	}
 	if home := userHome(env); home != "" {
-		p := filepath.Join(home, ".codex", "auth.json")
-		if len(paths) == 0 || paths[0] != p {
-			paths = append(paths, p)
-		}
+		return filepath.Join(home, ".codex")
 	}
-	for _, p := range paths {
-		data, err := os.ReadFile(p)
-		if err != nil {
-			continue
-		}
-		var f codexAuthFile
-		if json.Unmarshal(data, &f) == nil && f.Tokens != nil && strings.TrimSpace(f.Tokens.AccessToken) != "" {
-			return strings.TrimSpace(f.Tokens.AccessToken), strings.TrimSpace(f.Tokens.AccountID)
-		}
+	return ""
+}
+
+func loadCodexAuth(env map[string]string) (token, accountID string) {
+	dir := codexHome(env)
+	if dir == "" {
+		return "", ""
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "auth.json"))
+	if err != nil {
+		return "", ""
+	}
+	var f codexAuthFile
+	if json.Unmarshal(data, &f) == nil && f.Tokens != nil && strings.TrimSpace(f.Tokens.AccessToken) != "" {
+		return strings.TrimSpace(f.Tokens.AccessToken), strings.TrimSpace(f.Tokens.AccountID)
 	}
 	return "", ""
 }

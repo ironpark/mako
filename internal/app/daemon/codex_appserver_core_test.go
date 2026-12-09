@@ -267,6 +267,27 @@ func serveConn(conn net.Conn, expectedTok string) {
 					"platformFamily": "unix",
 				},
 			})
+		case "getAuthStatus":
+			authMode := os.Getenv("MAKO_FAKE_CODEX_AUTH_MODE")
+			if authMode == "" {
+				_ = sendJSON(map[string]any{"id": msg.ID, "result": map[string]any{}})
+				continue
+			}
+			if authMode == "none" {
+				_ = sendJSON(map[string]any{"id": msg.ID, "result": map[string]any{"authMethod": nil, "requiresOpenaiAuth": true}})
+				continue
+			}
+			_ = sendJSON(map[string]any{"id": msg.ID, "result": map[string]any{"authMethod": authMode, "requiresOpenaiAuth": true}})
+		case "account/read":
+			acctID := os.Getenv("MAKO_FAKE_CODEX_ACCOUNT_ID")
+			res := map[string]any{
+				"account":            map[string]any{"type": "chatgpt", "planType": "pro"},
+				"requiresOpenaiAuth": true,
+			}
+			if acctID != "" {
+				res["workspaceRouting"] = map[string]any{"chatgptAccountId": acctID}
+			}
+			_ = sendJSON(map[string]any{"id": msg.ID, "result": res})
 		case "account/rateLimits/read":
 			_ = sendJSON(map[string]any{
 				"id": msg.ID,

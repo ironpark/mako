@@ -3,13 +3,13 @@
 package usage
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net/http"
 	"os"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
@@ -17,7 +17,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/sys/safeexec"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -32,17 +32,26 @@ const (
 type AgentSpec struct {
 	Name       string            // "claude", "codex", "agy"
 	Program    string            // resolved binary path (empty if not found)
+	Command    []string          // resolved program + wrapper Command[1:] (takes precedence over Program)
+	Args       []string          // agent CLI arguments (e.g. -c cli_auth_credentials_store=ephemeral)
 	Env        map[string]string // effective environment overrides for the agent
 	SignInNote string            // optional diagnostic explaining where sign-in credentials live
 }
 
+type collectResult struct {
+	usage               *protocol.AgentAccountUsage
+	explicitUnavailable bool   // true => never synthesize from sessionLimits when Status == "unavailable"
+	providerAccountID   string // non-secret provider account ID (e.g. Codex chatgptAccountId)
+}
+
 type cacheEntry struct {
-	accountKeyHash string
-	usage          *protocol.AgentAccountUsage
-	expiresAt      time.Time
-	lastGood       *protocol.AgentAccountUsage // last clean "available" snapshot
-	lastGoodAt     time.Time
-	apiFetchedAt   time.Time // last time an upstream API/CLI call returned "available"
+	accountKeyHash    string
+	providerAccountID string
+	usage             *protocol.AgentAccountUsage
+	expiresAt         time.Time
+	lastGood          *protocol.AgentAccountUsage // last clean "available" snapshot
+	lastGoodAt        time.Time
+	apiFetchedAt      time.Time // last time an upstream API/CLI call returned "available"
 }
 
 type inflightCall struct {
@@ -54,23 +63,34 @@ type inflightCall struct {
 
 // Collector queries and caches account-level usage across agents.
 type Collector struct {
-	HTTPClient         *http.Client
-	CacheTTL           time.Duration
-	MaxStaleAge        time.Duration
-	CachePath          string // optional path for 0600 disk-persisted cache
-	Now                func() time.Time
-	RunCommand         func(ctx context.Context, bin string, args []string, env map[string]string) ([]byte, error)
-	ReadClaudeKeychain func(ctx context.Context, service, account string) (string, error)
-	ClaudeEndpoint     string
-	CodexEndpoint      string
+	HTTPClient          *http.Client
+	CacheTTL            time.Duration
+	MaxStaleAge         time.Duration
+	CachePath           string // optional path for 0600 disk-persisted cache
+	HMACKeyPath         string // optional path for 0600 32-byte daemon-local HMAC key
+	Now                 func() time.Time
+	RunCommand          func(ctx context.Context, bin string, args []string, env map[string]string) ([]byte, error)
+	ReadClaudeKeychain  func(ctx context.Context, service, account string) (string, error)
+	ProbeCodexAuth      func(ctx context.Context, command, args []string, env map[string]string) appserver.EffectiveAuth
+	QueryCodexAuthStdio func(ctx context.Context, argv []string, env map[string]string, providerHint string) (appserver.EffectiveAuth, error)
+	RunCodexLoginStatus func(ctx context.Context, argv []string, env map[string]string) (stdout, stderr string, err error)
+	ClaudeEndpoint      string
+	CodexEndpoint       string
 
-	mu                 sync.Mutex
-	diskLoaded         bool
-	lastDiskSave       time.Time
-	cache              map[string]cacheEntry
-	claudeLimitedUntil map[string]time.Time
-	sessionLimits      map[string]sessionLimitObs
-	inflight           map[string]*inflightCall
+	mu                  sync.Mutex
+	diskLoaded          bool
+	lastDiskSave        time.Time
+	cache               map[string]cacheEntry
+	claudeLimitedUntil  map[string]time.Time
+	sessionLimits       map[string]sessionLimitObs
+	sessionLimitsByProv map[string]map[string]sessionLimitObs
+	inflight            map[string]*inflightCall
+	// codexUIAuthCache is strictly isolated to Collector.Collect (UI panel).
+	// Session attribution MUST NEVER read or write this cache.
+	codexUIAuthCache map[string]codexUIAuthEntry
+
+	hmacMu  sync.Mutex
+	hmacKey []byte
 
 	saveMu sync.Mutex // serializes disk writes outside mu
 }
@@ -110,9 +130,11 @@ func (c *Collector) runCommand(ctx context.Context, bin string, args []string, e
 	if c.RunCommand != nil {
 		return c.RunCommand(ctx, bin, args, env)
 	}
-	cmd := exec.CommandContext(ctx, bin, args...)
-	cmd.Env = agent.BuildChildEnv(os.Environ(), env)
-	return safeexec.Output(cmd)
+	out := runBoundedCommand(ctx, bin, args, env)
+	if out.Err != nil {
+		return []byte(out.Stdout), out.Err
+	}
+	return []byte(out.Stdout), nil
 }
 
 // Collect queries all specified agents concurrently and returns their snapshots
@@ -140,7 +162,7 @@ func (c *Collector) collectOne(ctx context.Context, spec AgentSpec, refresh bool
 	if !isSupportedUsageAgent(spec.Name) {
 		return nil
 	}
-	acct := AccountOf(spec.Name, spec.Env)
+	acct := c.AccountOfSpec(spec)
 	res := c.collectAccount(ctx, spec, acct, refresh)
 	if res != nil && acct.APIKey != "" {
 		res.Detail = joinDetail(res.GetDetail(), mayBillAPIKeyNote(acct.APIKey))
@@ -156,7 +178,7 @@ func joinDetail(a, b string) string {
 }
 
 func (c *Collector) collectAccount(ctx context.Context, spec AgentSpec, acct Account, refresh bool) *protocol.AgentAccountUsage {
-	keyHash := sha256Hex(cacheKeyForSpec(spec, acct))
+	keyHash := sha256Hex(c.cacheKeyForSpec(spec, acct))
 	acctHash := acct.Hash
 	now := c.now()
 	ttl := c.cacheTTL()
@@ -169,7 +191,7 @@ func (c *Collector) collectAccount(ctx context.Context, spec AgentSpec, acct Acc
 		if ok && entry.usage != nil && now.Before(entry.expiresAt) {
 			res := proto.CloneOf(entry.usage)
 			if res.GetStatus() == "available" {
-				if obs, hasObs := c.sessionLimits[acctHash]; hasObs {
+				if obs, hasObs := c.sessionLimitObsLocked(acctHash, entry.providerAccountID); hasObs {
 					overlaySessionLimits(res, obs)
 				}
 			}
@@ -180,7 +202,7 @@ func (c *Collector) collectAccount(ctx context.Context, spec AgentSpec, acct Acc
 		// buckets) and a live session reported fresher limits within CacheTTL,
 		// overlay them without making another upstream API/CLI call.
 		if ok && entry.lastGood != nil && (entry.apiFetchedAt.IsZero() || now.Sub(entry.apiFetchedAt) < maxOverlayRefreshAge) {
-			if obs, hasObs := c.sessionLimits[acctHash]; hasObs && now.Sub(obs.observedAt) < ttl {
+			if obs, hasObs := c.sessionLimitObsLocked(acctHash, entry.providerAccountID); hasObs && now.Sub(obs.observedAt) < ttl {
 				merged := proto.CloneOf(entry.lastGood)
 				if overlaySessionLimits(merged, obs) {
 					entry.lastGood = proto.CloneOf(merged)
@@ -220,7 +242,7 @@ func (c *Collector) collectAccount(ctx context.Context, spec AgentSpec, acct Acc
 	c.inflight[keyHash] = call
 	c.mu.Unlock()
 
-	go c.runInflight(fctx, call, spec, keyHash, acctHash)
+	go c.runInflight(fctx, call, spec, keyHash, acctHash, refresh)
 	return c.waitInflight(ctx, call)
 }
 
@@ -240,17 +262,17 @@ func (c *Collector) waitInflight(ctx context.Context, call *inflightCall) *proto
 	}
 }
 
-func (c *Collector) runInflight(fctx context.Context, call *inflightCall, spec AgentSpec, keyHash, acctHash string) {
+func (c *Collector) runInflight(fctx context.Context, call *inflightCall, spec AgentSpec, keyHash, acctHash string, refresh bool) {
 	defer call.cancel()
 
-	var raw *protocol.AgentAccountUsage
+	var rawRes collectResult
 	switch spec.Name {
 	case "claude":
-		raw = c.collectClaude(fctx, spec)
+		rawRes = c.collectClaude(fctx, spec)
 	case "codex":
-		raw = c.collectCodex(fctx, spec)
+		rawRes = c.collectCodex(fctx, spec, refresh)
 	case "agy":
-		raw = c.collectAgy(fctx, spec)
+		rawRes = c.collectAgy(fctx, spec)
 	}
 
 	var diskBytes []byte
@@ -258,8 +280,8 @@ func (c *Collector) runInflight(fctx context.Context, call *inflightCall, spec A
 
 	c.mu.Lock()
 	abandoned := fctx.Err() != nil && call.waiters == 0
-	if !abandoned && raw != nil {
-		res, save := c.finalizeResultLocked(spec, keyHash, acctHash, raw)
+	if !abandoned && rawRes.usage != nil {
+		res, save := c.finalizeResultLocked(spec, keyHash, acctHash, rawRes)
 		call.res = res
 		if save {
 			diskBytes, shouldSave = c.snapshotDiskLocked(c.now())
@@ -278,7 +300,8 @@ func (c *Collector) runInflight(fctx context.Context, call *inflightCall, spec A
 
 // finalizeResultLocked updates cache, lastGood, live-session overlays, and
 // stale-on-error fallback for a completed upstream fetch. Caller holds c.mu.
-func (c *Collector) finalizeResultLocked(spec AgentSpec, keyHash, acctHash string, raw *protocol.AgentAccountUsage) (*protocol.AgentAccountUsage, bool) {
+func (c *Collector) finalizeResultLocked(spec AgentSpec, keyHash, acctHash string, rawRes collectResult) (*protocol.AgentAccountUsage, bool) {
+	raw := rawRes.usage
 	now := c.now()
 	if raw.FetchedAt == 0 {
 		raw.FetchedAt = now.Unix()
@@ -292,21 +315,20 @@ func (c *Collector) finalizeResultLocked(spec AgentSpec, keyHash, acctHash strin
 	}
 	prev := c.cache[keyHash]
 	entry := cacheEntry{
-		accountKeyHash: acctHash,
-		lastGood:       prev.lastGood,
-		lastGoodAt:     prev.lastGoodAt,
-		apiFetchedAt:   prev.apiFetchedAt,
+		accountKeyHash:    acctHash,
+		providerAccountID: prev.providerAccountID,
+		lastGood:          prev.lastGood,
+		lastGoodAt:        prev.lastGoodAt,
+		apiFetchedAt:      prev.apiFetchedAt,
 	}
 
-	obs, hasObs := c.sessionLimits[acctHash]
-	freshObs := hasObs && now.Sub(obs.observedAt) < ttl
-	usableObs := hasObs && now.Sub(obs.observedAt) <= maxStale
 	usableLastGood := entry.lastGood != nil && (entry.lastGoodAt.IsZero() || now.Sub(entry.lastGoodAt) <= maxStale)
 
 	switch raw.GetStatus() {
 	case "available":
 		clean := proto.CloneOf(raw)
-		if hasObs {
+		entry.providerAccountID = rawRes.providerAccountID
+		if obs, hasObs := c.sessionLimitObsLocked(acctHash, rawRes.providerAccountID); hasObs {
 			overlaySessionLimits(clean, obs)
 		}
 		entry.lastGood = proto.CloneOf(clean)
@@ -318,16 +340,29 @@ func (c *Collector) finalizeResultLocked(spec AgentSpec, keyHash, acctHash strin
 		return clean, true
 
 	case "error":
+		effProviderID := cmp.Or(rawRes.providerAccountID, prev.providerAccountID)
+		if rawRes.providerAccountID != "" && providerAccountMismatch(prev.providerAccountID, rawRes.providerAccountID) {
+			// Fresh provider account ID contradicts cached lastGood: do not reuse stale snapshot.
+			usableLastGood = false
+			entry.lastGood = nil
+			entry.lastGoodAt = time.Time{}
+			entry.apiFetchedAt = time.Time{}
+			entry.providerAccountID = rawRes.providerAccountID
+		} else if rawRes.providerAccountID != "" {
+			entry.providerAccountID = rawRes.providerAccountID
+		}
+		obs, hasObs := c.sessionLimitObsLocked(acctHash, effProviderID)
+		obsAllowed := hasObs && now.Sub(obs.observedAt) <= maxStale
 		var out *protocol.AgentAccountUsage
 		switch {
 		case usableLastGood:
 			out = proto.CloneOf(entry.lastGood)
-			if usableObs {
+			if obsAllowed {
 				overlaySessionLimits(out, obs)
 			}
 			out.Status = "available"
 			out.Detail = formatStaleDetail(out.GetDetail(), raw.GetDetail())
-		case usableObs && !usesCustomEndpoint(spec.Name, spec.Env):
+		case obsAllowed && !usesCustomEndpoint(spec.Name, spec.Env):
 			out = synthesizeFromSessionLimits(spec.Name, obs, formatSessionFallbackDetail(raw.GetDetail()))
 		default:
 			out = proto.CloneOf(raw)
@@ -340,37 +375,34 @@ func (c *Collector) finalizeResultLocked(spec AgentSpec, keyHash, acctHash strin
 	default: // "unavailable"
 		// If a live session for this exact non-custom account is actively
 		// reporting limits right now, prefer it over missing local credentials
-		// (for example locked keychain or headless credential storage), unless
-		// the upstream explicitly rejected auth or uses a custom endpoint.
-		if freshObs && !usesCustomEndpoint(spec.Name, spec.Env) && !isExplicitAuthOrEndpointUnavailable(raw.GetDetail()) {
+		// (for example locked keychain or non-auth.json Codex credential store),
+		// unless the fetch was explicitly unavailable (signed out, external
+		// provider, API key, rejected 401/403, expired token, CLI missing) or
+		// the session's providerAccountID contradicts the probed account.
+		obs, hasObs := c.sessionLimitObsLocked(acctHash, rawRes.providerAccountID)
+		freshObs := hasObs && now.Sub(obs.observedAt) < ttl
+		if freshObs && !usesCustomEndpoint(spec.Name, spec.Env) && !rawRes.explicitUnavailable {
 			out := synthesizeFromSessionLimits(spec.Name, obs, "From active session")
+			if raw.GetPlan() != "" && out.GetPlan() == "" {
+				out.Plan = raw.GetPlan()
+			}
+			entry.providerAccountID = cmp.Or(rawRes.providerAccountID, obs.providerAccountID)
 			entry.usage = proto.CloneOf(out)
 			entry.expiresAt = now.Add(errTTL)
 			c.cache[keyHash] = entry
 			return out, true
 		}
-		// Signed out, rejected (401/403), expired token, or custom endpoint:
-		// clear lastGood so stale data from a prior sign-in is never shown.
+		// Signed out, external provider, API key, rejected (401/403), expired token,
+		// or custom endpoint: clear lastGood so stale data from a prior sign-in is never shown.
 		entry.lastGood = nil
 		entry.lastGoodAt = time.Time{}
 		entry.apiFetchedAt = time.Time{}
+		entry.providerAccountID = ""
 		entry.usage = proto.CloneOf(raw)
 		entry.expiresAt = now.Add(ttl)
 		c.cache[keyHash] = entry
 		return proto.CloneOf(raw), true
 	}
-}
-
-func isExplicitAuthOrEndpointUnavailable(detail string) bool {
-	d := strings.ToLower(strings.TrimSpace(detail))
-	for _, marker := range []string{
-		"custom", "bedrock", "vertex", "rejected", "expired", "not installed",
-	} {
-		if strings.Contains(d, marker) {
-			return true
-		}
-	}
-	return false
 }
 
 func formatStaleDetail(baseDetail, errDetail string) string {
@@ -396,11 +428,23 @@ func formatSessionFallbackDetail(errDetail string) string {
 	return fmt.Sprintf("From active session (%s)", errDetail)
 }
 
+func (c *Collector) cacheKeyForSpec(spec AgentSpec, acct Account) string {
+	return cacheKeyForSpecWithKey(spec, acct, c.getHMACKey())
+}
+
 func cacheKeyForSpec(spec AgentSpec, acct Account) string {
+	return cacheKeyForSpecWithKey(spec, acct, processEphemeralHMACKey())
+}
+
+func cacheKeyForSpecWithKey(spec AgentSpec, acct Account, hmacKey []byte) string {
 	var b strings.Builder
 	b.WriteString(spec.Name)
 	b.WriteByte('\x00')
-	b.WriteString(spec.Program)
+	prog := spec.Program
+	if prog == "" && len(spec.Command) > 0 {
+		prog = spec.Command[0]
+	}
+	b.WriteString(prog)
 	b.WriteByte('\x00')
 	b.WriteString(strings.TrimSpace(spec.SignInNote))
 	keys := []string{
@@ -420,6 +464,20 @@ func cacheKeyForSpec(spec AgentSpec, acct Account) string {
 	if acct.APIKey != "" {
 		b.WriteString("\x00api-key=")
 		b.WriteString(acct.APIKey)
+	}
+	if spec.Name == "codex" {
+		if tok := envLookup(spec.Env, "CODEX_ACCESS_TOKEN"); tok != "" {
+			b.WriteString("\x00codex-access-token=")
+			b.WriteString(codexAccessTokenHMAC(hmacKey, tok))
+		}
+		if len(spec.Command) > 1 {
+			b.WriteString("\x00cmd=")
+			b.WriteString(strings.Join(spec.Command, "\x00"))
+		}
+		if flagsKey := appserver.EffectiveAuthFlagsKey(specCommand(spec), spec.Args, spec.Env); flagsKey != "" {
+			b.WriteString("\x00codex-flags=")
+			b.WriteString(flagsKey)
+		}
 	}
 	return b.String()
 }

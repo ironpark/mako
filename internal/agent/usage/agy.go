@@ -42,11 +42,14 @@ type agyUsageResponse struct {
 	} `json:"command"`
 }
 
-func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.AgentAccountUsage {
+func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) collectResult {
 	now := c.now().Unix()
 	diag := strings.TrimSpace(spec.SignInNote)
 
 	bin := spec.Program
+	if bin == "" && len(spec.Command) > 0 {
+		bin = spec.Command[0]
+	}
 	if bin == "" && c.RunCommand == nil {
 		if found, err := safeexec.FindBinary("agy"); err == nil {
 			bin = found
@@ -54,11 +57,14 @@ func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.Ag
 	}
 	if bin == "" {
 		if c.RunCommand == nil {
-			return &protocol.AgentAccountUsage{
-				Agent:     "agy",
-				Status:    "unavailable",
-				Detail:    "agy CLI not installed",
-				FetchedAt: now,
+			return collectResult{
+				usage: &protocol.AgentAccountUsage{
+					Agent:     "agy",
+					Status:    "unavailable",
+					Detail:    "agy CLI not installed",
+					FetchedAt: now,
+				},
+				explicitUnavailable: true,
 			}
 		}
 		bin = "agy"
@@ -68,21 +74,25 @@ func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.Ag
 	defer cancel()
 	out, err := c.runCommand(tctx, bin, []string{"-p", "/usage", "--output-format", "json"}, spec.Env)
 	if err != nil {
-		return &protocol.AgentAccountUsage{
-			Agent:     "agy",
-			Status:    "error",
-			Detail:    appendSignInDiag("agy usage failed (check sign-in)", diag, ". "),
-			FetchedAt: now,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "agy",
+				Status:    "error",
+				Detail:    appendSignInDiag("agy usage failed (check sign-in)", diag, ". "),
+				FetchedAt: now,
+			},
 		}
 	}
 
 	var resp agyUsageResponse
 	if err := json.Unmarshal(out, &resp); err != nil {
-		return &protocol.AgentAccountUsage{
-			Agent:     "agy",
-			Status:    "error",
-			Detail:    appendSignInDiag("Invalid agy usage JSON", diag, ". "),
-			FetchedAt: now,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "agy",
+				Status:    "error",
+				Detail:    appendSignInDiag("Invalid agy usage JSON", diag, ". "),
+				FetchedAt: now,
+			},
 		}
 	}
 	if resp.Status != "SUCCESS" {
@@ -97,19 +107,24 @@ func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.Ag
 		if diag != "" {
 			detail = fmt.Sprintf("%s (%s)", msg, diag)
 		}
-		return &protocol.AgentAccountUsage{
-			Agent:     "agy",
-			Status:    "error",
-			Detail:    detail,
-			FetchedAt: now,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "agy",
+				Status:    "error",
+				Detail:    detail,
+				FetchedAt: now,
+			},
 		}
 	}
 	if resp.Command == nil || resp.Command.Name != "usage" {
-		return &protocol.AgentAccountUsage{
-			Agent:     "agy",
-			Status:    "unavailable",
-			Detail:    "No usage quota reported by agy",
-			FetchedAt: now,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "agy",
+				Status:    "unavailable",
+				Detail:    "No usage quota reported by agy",
+				FetchedAt: now,
+			},
+			explicitUnavailable: false,
 		}
 	}
 
@@ -144,19 +159,24 @@ func (c *Collector) collectAgy(ctx context.Context, spec AgentSpec) *protocol.Ag
 		}
 	}
 	if len(limits) == 0 {
-		return &protocol.AgentAccountUsage{
-			Agent:     "agy",
-			Status:    "unavailable",
-			Detail:    "No usage quota reported by agy",
-			FetchedAt: now,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "agy",
+				Status:    "unavailable",
+				Detail:    "No usage quota reported by agy",
+				FetchedAt: now,
+			},
+			explicitUnavailable: false,
 		}
 	}
-	return &protocol.AgentAccountUsage{
-		Agent:     "agy",
-		Status:    "available",
-		Detail:    diag,
-		Limits:    limits,
-		FetchedAt: now,
+	return collectResult{
+		usage: &protocol.AgentAccountUsage{
+			Agent:     "agy",
+			Status:    "available",
+			Detail:    diag,
+			Limits:    limits,
+			FetchedAt: now,
+		},
 	}
 }
 

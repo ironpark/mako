@@ -25,12 +25,13 @@ type diskCacheFile struct {
 }
 
 type diskCacheEntry struct {
-	AccountKeyHash string          `json:"account_key_hash,omitempty"`
-	Usage          json.RawMessage `json:"usage,omitempty"`
-	ExpiresAt      int64           `json:"expires_at,omitempty"`
-	LastGood       json.RawMessage `json:"last_good,omitempty"`
-	LastGoodAt     int64           `json:"last_good_at,omitempty"`
-	APIFetchedAt   int64           `json:"api_fetched_at,omitempty"`
+	AccountKeyHash    string          `json:"account_key_hash,omitempty"`
+	ProviderAccountID string          `json:"provider_account_id,omitempty"`
+	Usage             json.RawMessage `json:"usage,omitempty"`
+	ExpiresAt         int64           `json:"expires_at,omitempty"`
+	LastGood          json.RawMessage `json:"last_good,omitempty"`
+	LastGoodAt        int64           `json:"last_good_at,omitempty"`
+	APIFetchedAt      int64           `json:"api_fetched_at,omitempty"`
 }
 
 var (
@@ -82,6 +83,7 @@ func (c *Collector) ensureLoadedLocked() {
 			}
 			var entry cacheEntry
 			entry.accountKeyHash = de.AccountKeyHash
+			entry.providerAccountID = de.ProviderAccountID
 			if de.ExpiresAt > 0 {
 				entry.expiresAt = time.Unix(de.ExpiresAt, 0)
 			}
@@ -151,6 +153,7 @@ func (c *Collector) snapshotDiskLocked(now time.Time) ([]byte, bool) {
 	for keyHash, e := range c.cache {
 		var de diskCacheEntry
 		de.AccountKeyHash = e.accountKeyHash
+		de.ProviderAccountID = e.providerAccountID
 		if e.usage != nil && now.Before(e.expiresAt) {
 			if b, err := diskProtoMarshal.Marshal(e.usage); err == nil {
 				de.Usage = b

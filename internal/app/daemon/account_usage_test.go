@@ -32,14 +32,16 @@ func TestDaemonUsageCollectorDiskPathAndSessionReporter(t *testing.T) {
 	if acct, fn := d.sessionUsage("shell", nil, ""); fn != nil || acct != "" {
 		t.Fatal("expected nil usage reporter for shell session")
 	}
-	// Only an agent that may bill an API key keeps its launch account with
-	// its core; a Codex session reattached reports to the account its
-	// launch environment picks then, kept or not.
-	if acct, fn := d.sessionUsage("codex", nil, ""); fn == nil || acct != "" {
-		t.Fatalf("codex session usage = %q, %v; want a reporter and no kept account", acct, fn != nil)
+	// Codex keeps its launch account with its core (KeepsLaunchAccount("codex") == true),
+	// and legacy cores with an empty saved account fail closed on reattach.
+	if !usage.KeepsLaunchAccount("codex") {
+		t.Fatal("expected KeepsLaunchAccount(\"codex\") == true")
 	}
-	if _, fn := d.reattachedSessionUsage("codex", "", nil, ""); fn == nil {
-		t.Fatal("a reattached codex session got no usage reporter")
+	if acct, fn := d.sessionUsage("codex", nil, ""); fn == nil || acct == "" {
+		t.Fatalf("codex session usage = %q, %v; want a reporter and kept launch account", acct, fn != nil)
+	}
+	if acct, fn := d.reattachedSessionUsage("codex", "", nil, ""); fn != nil || acct != "" {
+		t.Fatalf("legacy codex core with empty saved account must fail closed, got %q, %v", acct, fn != nil)
 	}
 	reporter := func(env map[string]string) func(*protocol.Usage) {
 		t.Helper()

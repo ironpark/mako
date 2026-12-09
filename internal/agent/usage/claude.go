@@ -104,34 +104,43 @@ type claudeScopedLimit struct {
 	resetsAt  int64
 }
 
-func (c *Collector) collectClaude(ctx context.Context, spec AgentSpec) *protocol.AgentAccountUsage {
+func (c *Collector) collectClaude(ctx context.Context, spec AgentSpec) collectResult {
 	now := c.now()
 	nowUnix := now.Unix()
 
 	if base := strings.TrimRight(envLookup(spec.Env, "ANTHROPIC_BASE_URL"), "/"); base != "" && base != "https://api.anthropic.com" {
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "unavailable",
-			Detail:    "Using custom Anthropic endpoint",
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "unavailable",
+				Detail:    "Using custom Anthropic endpoint",
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: true,
 		}
 	}
 	if envEnabled(envLookup(spec.Env, "CLAUDE_CODE_USE_BEDROCK")) || envEnabled(envLookup(spec.Env, "CLAUDE_CODE_USE_VERTEX")) {
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "unavailable",
-			Detail:    "Using Bedrock/Vertex backend",
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "unavailable",
+				Detail:    "Using Bedrock/Vertex backend",
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: true,
 		}
 	}
 
 	creds := c.loadClaudeCredentials(ctx, spec.Env)
 	if creds == nil || strings.TrimSpace(creds.AccessToken) == "" {
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "unavailable",
-			Detail:    "Not signed in to Claude",
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "unavailable",
+				Detail:    "Not signed in to Claude",
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: false,
 		}
 	}
 
@@ -142,12 +151,15 @@ func (c *Collector) collectClaude(ctx context.Context, spec AgentSpec) *protocol
 			exp /= 1000.0
 		}
 		if int64(exp) <= nowUnix {
-			return &protocol.AgentAccountUsage{
-				Agent:     "claude",
-				Status:    "unavailable",
-				Plan:      plan,
-				Detail:    "Claude OAuth token expired; sign in again",
-				FetchedAt: nowUnix,
+			return collectResult{
+				usage: &protocol.AgentAccountUsage{
+					Agent:     "claude",
+					Status:    "unavailable",
+					Plan:      plan,
+					Detail:    "Claude OAuth token expired; sign in again",
+					FetchedAt: nowUnix,
+				},
+				explicitUnavailable: true,
 			}
 		}
 	}
@@ -163,12 +175,14 @@ func (c *Collector) collectClaude(ctx context.Context, spec AgentSpec) *protocol
 	c.mu.Unlock()
 	if now.Before(limitedUntil) {
 		wait := limitedUntil.Sub(now).Round(time.Second)
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "error",
-			Plan:      plan,
-			Detail:    fmt.Sprintf("Rate limited; retry in %s", wait),
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "error",
+				Plan:      plan,
+				Detail:    fmt.Sprintf("Rate limited; retry in %s", wait),
+				FetchedAt: nowUnix,
+			},
 		}
 	}
 
@@ -178,7 +192,7 @@ func (c *Collector) collectClaude(ctx context.Context, spec AgentSpec) *protocol
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
-		return &protocol.AgentAccountUsage{Agent: "claude", Status: "error", Plan: plan, Detail: err.Error(), FetchedAt: nowUnix}
+		return collectResult{usage: &protocol.AgentAccountUsage{Agent: "claude", Status: "error", Plan: plan, Detail: err.Error(), FetchedAt: nowUnix}}
 	}
 	req.Header.Set("Authorization", "Bearer "+creds.AccessToken)
 	req.Header.Set("Accept", "application/json")
@@ -186,23 +200,28 @@ func (c *Collector) collectClaude(ctx context.Context, spec AgentSpec) *protocol
 
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "error",
-			Plan:      plan,
-			Detail:    fmt.Sprintf("Claude usage request failed: %v", err),
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "error",
+				Plan:      plan,
+				Detail:    fmt.Sprintf("Claude usage request failed: %v", err),
+				FetchedAt: nowUnix,
+			},
 		}
 	}
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "unavailable",
-			Plan:      plan,
-			Detail:    fmt.Sprintf("Claude session rejected (HTTP %d); sign in again", resp.StatusCode),
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "unavailable",
+				Plan:      plan,
+				Detail:    fmt.Sprintf("Claude session rejected (HTTP %d); sign in again", resp.StatusCode),
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: true,
 		}
 	}
 	if resp.StatusCode == http.StatusTooManyRequests {
@@ -213,49 +232,58 @@ func (c *Collector) collectClaude(ctx context.Context, spec AgentSpec) *protocol
 		}
 		c.claudeLimitedUntil[tokenKey] = now.Add(retryAfter)
 		c.mu.Unlock()
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "error",
-			Plan:      plan,
-			Detail:    fmt.Sprintf("Rate limited (HTTP 429); retry in %s", retryAfter.Round(time.Second)),
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "error",
+				Plan:      plan,
+				Detail:    fmt.Sprintf("Rate limited (HTTP 429); retry in %s", retryAfter.Round(time.Second)),
+				FetchedAt: nowUnix,
+			},
 		}
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "error",
-			Plan:      plan,
-			Detail:    fmt.Sprintf("Claude usage API returned HTTP %d", resp.StatusCode),
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "error",
+				Plan:      plan,
+				Detail:    fmt.Sprintf("Claude usage API returned HTTP %d", resp.StatusCode),
+				FetchedAt: nowUnix,
+			},
 		}
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
-		return &protocol.AgentAccountUsage{Agent: "claude", Status: "error", Plan: plan, Detail: err.Error(), FetchedAt: nowUnix}
+		return collectResult{usage: &protocol.AgentAccountUsage{Agent: "claude", Status: "error", Plan: plan, Detail: err.Error(), FetchedAt: nowUnix}}
 	}
 	var parsed claudeUsageResponse
 	if err := json.Unmarshal(body, &parsed); err != nil {
-		return &protocol.AgentAccountUsage{Agent: "claude", Status: "error", Plan: plan, Detail: "Invalid Claude usage JSON", FetchedAt: nowUnix}
+		return collectResult{usage: &protocol.AgentAccountUsage{Agent: "claude", Status: "error", Plan: plan, Detail: "Invalid Claude usage JSON", FetchedAt: nowUnix}}
 	}
 
 	limits := buildClaudeLimits(&parsed)
 	if len(limits) == 0 {
-		return &protocol.AgentAccountUsage{
-			Agent:     "claude",
-			Status:    "unavailable",
-			Plan:      plan,
-			Detail:    "No usage windows reported",
-			FetchedAt: nowUnix,
+		return collectResult{
+			usage: &protocol.AgentAccountUsage{
+				Agent:     "claude",
+				Status:    "unavailable",
+				Plan:      plan,
+				Detail:    "No usage windows reported",
+				FetchedAt: nowUnix,
+			},
+			explicitUnavailable: false,
 		}
 	}
-	return &protocol.AgentAccountUsage{
-		Agent:     "claude",
-		Status:    "available",
-		Plan:      plan,
-		Limits:    limits,
-		FetchedAt: nowUnix,
+	return collectResult{
+		usage: &protocol.AgentAccountUsage{
+			Agent:     "claude",
+			Status:    "available",
+			Plan:      plan,
+			Limits:    limits,
+			FetchedAt: nowUnix,
+		},
 	}
 }
 

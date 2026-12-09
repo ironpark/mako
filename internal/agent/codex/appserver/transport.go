@@ -38,6 +38,9 @@ const wsMaxFrameBytes = 16 << 20
 // stdioMaxFrameBytes bounds one NDJSON line from `codex app-server --stdio`.
 const stdioMaxFrameBytes = 8 << 20
 
+// stdioAuthMaxFrameBytes bounds one NDJSON line during one-shot auth probes (1 MiB).
+const stdioAuthMaxFrameBytes = 1 << 20
+
 // wsTransport frames one JSON-RPC message per WebSocket text message.
 type wsTransport struct{ conn *websocket.Conn }
 
@@ -144,10 +147,16 @@ func DialAppServerWS(ctx context.Context, wsURL, bearerToken string) (*AppServer
 // runs no copy goroutines and Wait never waits on descendants that inherited
 // one of them. Every pipe end is closed on every path.
 func spawnStdio(ctx context.Context, argv []string, env map[string]string) (*AppServerClient, error) {
+	return spawnStdioWithLimit(ctx, argv, env, stdioMaxFrameBytes)
+}
+
+func spawnStdioWithLimit(ctx context.Context, argv []string, env map[string]string, maxFrame int) (*AppServerClient, error) {
 	if len(argv) == 0 {
 		return nil, errors.New("codex app-server: empty command")
 	}
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.WaitDelay = 250 * time.Millisecond
+	configureStdioCmd(cmd)
 	cmd.Env = mergeProcessEnv(os.Environ(), env)
 	if err := safeexec.Preflight(cmd); err != nil {
 		return nil, err
@@ -173,9 +182,9 @@ func spawnStdio(ctx context.Context, argv []string, env map[string]string) (*App
 		_ = outR.Close()
 		return nil, err
 	}
-	return newClient(newNDJSONTransport(outR, inW, stdioMaxFrameBytes, func() error {
+	return newClient(newNDJSONTransport(outR, inW, maxFrame, func() error {
 		_ = inW.Close()
-		_ = cmd.Process.Kill()
+		killStdioCmd(cmd)
 		_ = cmd.Wait()
 		// Unblocks the read loop even if a descendant still holds stdout.
 		return outR.Close()

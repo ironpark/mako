@@ -448,6 +448,23 @@ func TestCodexBridgeControlsConfigureAndLiveSync(t *testing.T) {
 			switch method {
 			case "account/rateLimits/read":
 				reply(map[string]any{"id": id, "result": map[string]any{}})
+			case "getAuthStatus":
+				reply(map[string]any{
+					"id": id,
+					"result": map[string]any{
+						"authMethod":         "chatgpt",
+						"authToken":          nil,
+						"requiresOpenaiAuth": true,
+					},
+				})
+			case "account/read":
+				reply(map[string]any{
+					"id": id,
+					"result": map[string]any{
+						"account":            map[string]any{"type": "chatgpt", "planType": "pro"},
+						"requiresOpenaiAuth": true,
+					},
+				})
 			case "config/read":
 				reply(map[string]any{
 					"id": id,

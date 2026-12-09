@@ -486,6 +486,13 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 			s.Report(u)
 		}
 
+	case "account/updated":
+		var p appserver.AccountUpdatedNotification
+		if json.Unmarshal(n.Params, &p) != nil {
+			return
+		}
+		d.handleCodexAccountUpdated(b, p, epoch)
+
 	case "account/rateLimits/updated":
 		var p appserver.AccountRateLimitsUpdatedNotification
 		if json.Unmarshal(n.Params, &p) != nil {
@@ -493,7 +500,7 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 		}
 		u := &protocol.Usage{}
 		applyRateLimits(u, p.RateLimits)
-		if !u.IsZero() {
+		if !u.IsZero() && b.isCurrentEpoch(epoch) {
 			s.Report(u)
 		}
 
@@ -652,6 +659,81 @@ func (d *Daemon) handleCodexNotification(s *session.Session, b *codexBridge, n a
 				d.completeCodexTurn(s, b, epoch, turnID, false, n.EmittedAtMs)
 			}
 		}
+	}
+}
+
+func (d *Daemon) handleCodexAccountUpdated(b *codexBridge, p appserver.AccountUpdatedNotification, epoch uint64) {
+	if b == nil || !b.isCurrentEpoch(epoch) {
+		return
+	}
+	reporter := b.getUsageReporter()
+	if reporter == nil {
+		return
+	}
+	split, serverEnv := b.getLaunchSplitAndEnv()
+	if split.ExternalRemote {
+		reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown})
+		return
+	}
+	if split.OSS || split.LocalProvider != "" {
+		prov := cmp.Or(split.LocalProvider, "oss")
+		reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{
+			Kind:     appserver.CodexAuthExternalProv,
+			Provider: prov,
+			Via:      appserver.ExternalProviderLabel(prov),
+		})
+		return
+	}
+
+	mode := p.Mode()
+	switch mode {
+	case "":
+		reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{Kind: appserver.CodexAuthNotLoggedIn})
+	case "apikey":
+		reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{
+			Kind:        appserver.CodexAuthAPIKey,
+			AuthMethod:  mode,
+			AccountType: "apiKey",
+			Via:         "an API key",
+		})
+	case "bedrockApiKey", "bedrockAccessKeys":
+		reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{
+			Kind:        appserver.CodexAuthExternalProv,
+			AuthMethod:  mode,
+			AccountType: "amazonBedrock",
+			Provider:    "bedrock",
+			Via:         "Amazon Bedrock",
+		})
+	case "headers":
+		reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{
+			Kind:       appserver.CodexAuthUnsupported,
+			AuthMethod: mode,
+			Via:        "request headers",
+		})
+	case "chatgpt", "chatgptAuthTokens", "personalAccessToken", "agentIdentity":
+		if profAuth := appserver.InspectProfileAuth(split.Profile, split.ProfileInvalid, split.ServerArgs, serverEnv); profAuth != nil {
+			reporter.ResolveImmediate(epoch, *profAuth)
+			return
+		}
+		client := b.currentClient()
+		if client == nil {
+			reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown})
+			return
+		}
+		modelProvider := b.getModelProvider()
+		reporter.StartAsyncResolve(b.ctx, epoch, true, func(ctx context.Context) appserver.EffectiveAuth {
+			auth, err := appserver.ResolveEffectiveAuth(ctx, client, modelProvider)
+			if err != nil {
+				return appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown}
+			}
+			return auth
+		})
+	default:
+		reporter.ResolveImmediate(epoch, appserver.EffectiveAuth{
+			Kind:       appserver.CodexAuthUnsupported,
+			AuthMethod: mode,
+			Via:        mode,
+		})
 	}
 }
 

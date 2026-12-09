@@ -122,8 +122,12 @@ type RemoteLaunchSplit struct {
 	ResumeID       string   // thread ID from `resume <id>` if present
 	Prompt         string   // optional positional prompt
 	HasPrompt      bool
-	SkipRemote     bool // true for non-TUI subcommands, interactive pickers, or explicit --remote
-	ExternalRemote bool // true specifically when the user's pre-rewrite command targeted an external --remote server
+	OSS            bool   // true when --oss or --local-provider was passed
+	LocalProvider  string // --local-provider value if explicitly supplied
+	Profile        string // -p / --profile name if explicitly supplied
+	ProfileInvalid bool   // true when -p / --profile had no value
+	SkipRemote     bool   // true for non-TUI subcommands, interactive pickers, or explicit --remote
+	ExternalRemote bool   // true specifically when the user's pre-rewrite command targeted an external --remote server
 }
 
 // nonRemoteSubcommands are Codex subcommands that are not interactive TUI sessions.
@@ -251,7 +255,26 @@ func SplitRemoteLaunch(command []string) RemoteLaunchSplit {
 			out.ApprovalPolicy = "never"
 			out.Sandbox = "danger-full-access"
 			approvalsReviewer = ""
-		case "-p", "--profile", "--local-provider", "-i", "--image":
+		case "-p", "--profile":
+			if v, ok := nextVal(); ok {
+				out.Profile = v
+				out.ProfileInvalid = false
+				out.TUIArgs = append(out.TUIArgs, name, v)
+			} else {
+				out.ProfileInvalid = true
+			}
+		case "--local-provider":
+			out.OSS = true
+			if v, ok := nextVal(); ok {
+				out.LocalProvider = v
+				out.TUIArgs = append(out.TUIArgs, name, v)
+			} else {
+				out.TUIArgs = append(out.TUIArgs, arg)
+			}
+		case "--oss":
+			out.OSS = true
+			out.TUIArgs = append(out.TUIArgs, arg)
+		case "-i", "--image":
 			if v, ok := nextVal(); ok {
 				out.TUIArgs = append(out.TUIArgs, name, v)
 			}
@@ -270,6 +293,9 @@ func SplitRemoteLaunch(command []string) RemoteLaunchSplit {
 					out.ServerArgs = append(out.ServerArgs, "-c", v)
 					out.observeConfigOverride(v)
 					continue
+				case "-p":
+					out.Profile = arg[2:]
+					out.ProfileInvalid = false
 				}
 			}
 			out.TUIArgs = append(out.TUIArgs, arg)
