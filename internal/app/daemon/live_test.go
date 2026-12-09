@@ -1478,6 +1478,22 @@ func agyReplyRecord(step int, text string) string {
 	return fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":%s}`, step, content) + "\n"
 }
 
+func agyToolCallRecord(step int, text, toolName string) string {
+	content, _ := json.Marshal(text)
+	tool, _ := json.Marshal(toolName)
+	return fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","content":%s,"tool_calls":[{"name":%s,"args":{}}]}`, step, content, tool) + "\n"
+}
+
+func agyGenericRecord(step int, text string) string {
+	content, _ := json.Marshal(text)
+	return fmt.Sprintf(`{"step_index":%d,"source":"MODEL","type":"GENERIC","status":"DONE","content":%s}`, step, content) + "\n"
+}
+
+func agySystemMessageRecord(step int, text string) string {
+	content, _ := json.Marshal(text)
+	return fmt.Sprintf(`{"step_index":%d,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":%s}`, step, content) + "\n"
+}
+
 // agyScreens is a fake agy session painting screens, its transcript, and a
 // screen poller of it the test ticks itself: each tick falls where the
 // test means it to, as the look-out's ticks fall where they will, before
@@ -1704,16 +1720,172 @@ func TestAgyScreenLiveReadsAPromptOnceLoggedBelowItsEcho(t *testing.T) {
 	}
 }
 
-// Before agy logs it, the prompt on screen is read by layout alone, as
-// before prompts were read against the log, and its second paragraph,
-// indented as a reply is, streams as the reply.
+// Before agy logs the new prompt, the poller fails closed rather than falling
+// back to plain-text layout, so an unlogged multi-paragraph prompt's later
+// paragraphs never leak as the assistant's reply. Once logged, the reply
+// streams immediately (covered by TestAgyScreenLiveReadsAPromptOnceLoggedBelowItsEcho).
 func TestAgyScreenLiveKeepsAnUnloggedPromptOutOfTheReply(t *testing.T) {
-	t.Skip("an unlogged prompt's later paragraphs stream as agy's reply: #180")
 	for _, tc := range unloggedPromptTurns {
 		t.Run(tc.name, func(t *testing.T) {
 			a := tc.start(t)
 			a.tick()
-			a.wantLive("reply")
+			a.wantLive("")
 		})
 	}
+}
+
+// Collapsed agy paste placeholders ("[Pasted text #N +M lines]" and
+// "[Pasted text #N M chars]") match the expanded USER_INPUT prompt in the log
+// without blacking out live streaming (including on a first/mid-turn attach
+// without an idle baseline and when followed by another user paragraph).
+func TestAgyScreenLiveStreamsWithPastePlaceholders(t *testing.T) {
+	var lines43 []string
+	for i := range 43 {
+		if i == 15 {
+			lines43 = append(lines43, "")
+			continue
+		}
+		lines43 = append(lines43, fmt.Sprintf("pasted line %d", i+1))
+	}
+	pasted43 := strings.Join(lines43, "\n")
+	pasted3500 := strings.Repeat("a", 3500)
+
+	t.Run("multiline_paste_mid_turn", func(t *testing.T) {
+		a := startAgyScreens(t, agyUserRecord(0, pasted43), protocol.AgentWorking, map[string]string{
+			"work": agyTestDivider + "\n> [Pasted text #1 +42 lines]\n\n  Here is the fix.\n" + agyTestWorking,
+		})
+		a.show("work", "Here is the fix.")
+		a.tick()
+		a.wantLive("Here is the fix.")
+	})
+
+	t.Run("chars_paste_mid_turn", func(t *testing.T) {
+		a := startAgyScreens(t, agyUserRecord(0, pasted3500), protocol.AgentWorking, map[string]string{
+			"work": agyTestDivider + "\n> [Pasted text #1 3500 chars]\n\n  Summary ready.\n" + agyTestWorking,
+		})
+		a.show("work", "Summary ready.")
+		a.tick()
+		a.wantLive("Summary ready.")
+	})
+
+	t.Run("paste_plus_followup_user_paragraph", func(t *testing.T) {
+		prompt := "line 1\nline 2\nline 3\nline 4\n\nExplain the panic."
+		a := startAgyScreens(t, agyUserRecord(0, prompt), protocol.AgentWorking, map[string]string{
+			"work": agyTestDivider + "\n> [Pasted text #1 +3 lines]\n\n  Explain the panic.\n\n  Found the nil deref.\n" + agyTestWorking,
+		})
+		a.show("work", "Found the nil deref.")
+		a.tick()
+		a.wantLive("Found the nil deref.")
+	})
+}
+
+// A reactive wakeup (SYSTEM_MESSAGE after a tool-less PLANNER_RESPONSE with
+// status "DONE") continues under the same USER_INPUT prompt echo; turnComplete
+// returns to false so the wakeup response streams live even after an idle tick,
+// and once the wakeup completes a subsequent unlogged turn still fails closed.
+func TestAgyScreenLiveReactiveWakeupAfterSystemMessage(t *testing.T) {
+	const prompt = "Run the background build and report back."
+	initialLog := agyUserRecord(0, prompt) +
+		agyToolCallRecord(1, "Starting background build.", "run_command") +
+		agyGenericRecord(2, "started task bg-1") +
+		agyReplyRecord(3, "Waiting for background build.")
+
+	a := startAgyScreens(t, initialLog, protocol.AgentDone, map[string]string{
+		"idle": agyTestDivider + "\n> " + prompt + "\n\n● Ran (go build) (ctrl+o to expand)\n  ⎿  started task bg-1\n\n  Waiting for background build.\n\n" + agyTestIdle,
+		"wake": agyTestDivider + "\n> " + prompt + "\n\n● Ran (go build) (ctrl+o to expand)\n  ⎿  started task bg-1\n\n  Waiting for background build.\n\n▸ Thought for 1s, 42 tokens\n\n  Build succeeded cleanly!\n" + agyTestWorking,
+		"next": agyTestDivider + "\n> " + prompt + "\n\n  Build succeeded cleanly!\n\n" + agyUnloggedTurn,
+	})
+	a.show("idle", "? for shortcuts")
+	a.tick() // idle baseline captured while turnComplete == true
+
+	// Background task completes: SYSTEM_MESSAGE logged under the same USER_INPUT.
+	a.log(agySystemMessageRecord(4, "[Message] sender=bg-1 build exited 0"))
+	a.show("wake", "Build succeeded cleanly!")
+	a.s.SetStatus(protocol.AgentWorking)
+	a.tick()
+	a.wantLive("Build succeeded cleanly!")
+
+	// Once the wakeup finishes with a final tool-less PLANNER_RESPONSE(DONE),
+	// a newer unlogged multi-paragraph turn fails closed.
+	a.log(agyReplyRecord(5, "Build succeeded cleanly!"))
+	a.show("next", "NEW USER PARAGRAPH")
+	a.tick()
+	a.wantLive("")
+}
+
+// Multi-step tool turns keep turnComplete=false across PLANNER_RESPONSE(tool_calls)
+// and GENERIC records (even if the session briefly reads non-working during tool
+// confirmation), so the subsequent assistant prose streams live.
+func TestAgyScreenLiveMultiStepToolTurnStreams(t *testing.T) {
+	const prompt = "Run the tests and fix failures."
+	log := agyUserRecord(0, prompt) +
+		agyToolCallRecord(1, "Running tests first.", "run_command") +
+		agyGenericRecord(2, "FAIL: TestFoo")
+
+	a := startAgyScreens(t, log, protocol.AgentWaiting, map[string]string{
+		"wait": agyTestDivider + "\n> " + prompt + "\n\n  Running tests first.\n\n● Ran (go test ./...) (ctrl+o to expand)\n  ⎿  FAIL: TestFoo\n\n" + agyTestIdle,
+		"work": agyTestDivider + "\n> " + prompt + "\n\n  Running tests first.\n\n● Ran (go test ./...) (ctrl+o to expand)\n  ⎿  FAIL: TestFoo\n\n  Fixing TestFoo now.\n" + agyTestWorking,
+	})
+	a.show("wait", "FAIL: TestFoo")
+	a.tick() // non-working tick mid-turn must NOT mark the turn complete
+
+	a.show("work", "Fixing TestFoo now.")
+	a.s.SetStatus(protocol.AgentWorking)
+	a.tick()
+	a.wantLive("Fixing TestFoo now.")
+}
+
+// Even when the latest logged turn is definitively complete (turnComplete=true),
+// idle ticks must keep answered=false so ExtractBaseline captures the completed
+// reply and Gate B continues suppressing stale pre-turn screen text on submit
+// or wakeup (even when Gate A is inactive because awaitingReply==false and
+// matchesLogged does not match due to markdown/table rendering differences).
+func TestAgyScreenLiveIdleBaselineAndGateBSurviveCompletedTurn(t *testing.T) {
+	const prompt = "continue"
+	log := agyUserRecord(0, prompt) +
+		agyReplyRecord(1, "Summary:\n\n| Col | Val |\n| --- | --- |\n| A | first<br>second |")
+
+	t.Run("gate_b_suppresses_shifted_baseline_without_gate_a", func(t *testing.T) {
+		a := startAgyScreens(t, log, protocol.AgentDone, map[string]string{
+			"idle":  agyTestDivider + "\n> " + prompt + "\n\n  ┌─────┬──────────────┐\n  │ Col │ Val          │\n  ├─────┼──────────────┤\n  │ A   │ first second │\n  └─────┴──────────────┘\n\n" + agyTestRule + "\n> draft line 1\n> draft line 2\n" + agyTestRule + "\n? for shortcuts                        auto · Gemini 4 Neon · high",
+			"shift": agyTestDivider + "\n> " + prompt + "\n\n  Summary:\n\n  ┌─────┬──────────────┐\n  │ Col │ Val          │\n  ├─────┼──────────────┤\n  │ A   │ first second │\n  └─────┴──────────────┘\n" + agyTestWorking,
+			"reply": agyTestDivider + "\n> " + prompt + "\n\n  Summary:\n\n  ┌─────┬──────────────┐\n  │ Col │ Val          │\n  ├─────┼──────────────┤\n  │ A   │ first second │\n  └─────┴──────────────┘\n\n▸ Thought for 1s, 10 tokens\n\n  Fresh wakeup reply.\n" + agyTestWorking,
+		})
+		a.show("idle", "? for shortcuts")
+		a.tick() // must capture idleText via ExtractBaseline with answered=false
+
+		// SYSTEM_MESSAGE reopens the turn (turnComplete=false, awaitingReply=false),
+		// so Gate A is inactive; only Gate B (idleText) suppresses the shifted
+		// pre-turn screen text whose markdown differs from lastLogged.
+		a.log(agySystemMessageRecord(2, "[Message] sender=bg-1 done"))
+		a.show("shift", "Summary:")
+		a.s.SetStatus(protocol.AgentWorking)
+		a.tick()
+		a.wantLive("")
+
+		a.show("reply", "Fresh wakeup reply.")
+		a.tick()
+		a.wantLive("Fresh wakeup reply.")
+	})
+
+	t.Run("same_prompt_turn2_suppresses_until_painted", func(t *testing.T) {
+		a := startAgyScreens(t, log, protocol.AgentDone, map[string]string{
+			"idle": agyTestDivider + "\n> " + prompt + "\n\n  ┌─────┬──────────────┐\n  │ Col │ Val          │\n  ├─────┼──────────────┤\n  │ A   │ first second │\n  └─────┴──────────────┘\n\n" + agyTestRule + "\n> draft line 1\n> draft line 2\n" + agyTestRule + "\n? for shortcuts                        auto · Gemini 4 Neon · high",
+			"race": agyTestDivider + "\n> " + prompt + "\n\n  Summary:\n\n  ┌─────┬──────────────┐\n  │ Col │ Val          │\n  ├─────┼──────────────┤\n  │ A   │ first second │\n  └─────┴──────────────┘\n" + agyTestWorking,
+			"turn2": agyTestDivider + "\n> " + prompt + "\n\n  Summary:\n\n  ┌─────┬──────────────┐\n  │ Col │ Val          │\n  ├─────┼──────────────┤\n  │ A   │ first second │\n  └─────┴──────────────┘\n\n" +
+				agyTestDivider + "\n> " + prompt + "\n\n  Fresh Turn 2 reply.\n" + agyTestWorking,
+		})
+		a.show("idle", "? for shortcuts")
+		a.tick()
+
+		a.log(agyUserRecord(2, prompt))
+		a.show("race", "Summary:")
+		a.s.SetStatus(protocol.AgentWorking)
+		a.tick()
+		a.wantLive("")
+
+		a.show("turn2", "Fresh Turn 2 reply.")
+		a.tick()
+		a.wantLive("Fresh Turn 2 reply.")
+	})
 }
