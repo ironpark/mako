@@ -1771,7 +1771,7 @@ func localAgentCatalog(ctx context.Context, agentName string, isolate bool, conf
 	}
 	if !testing.Testing() {
 		if cat, ok := entry.Driver.(agent.ModelCatalog); ok {
-			got, err := cat.Catalog(ctx, agentspec.CatalogRequestForAgent(agentName, isolate, configured, refresh))
+			got, err := cat.Catalog(ctx, agentspec.CatalogRequestForAgent(agentName, isolate, configured, agent.CatalogModeOf(refresh)))
 			if err != nil {
 				return nil, err
 			}

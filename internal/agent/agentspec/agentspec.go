@@ -70,6 +70,18 @@ var Builtin = spec.Builtin
 // BuiltinYoloFlags holds the known standalone YOLO CLI flags for each built-in agent.
 var BuiltinYoloFlags = spec.BuiltinYoloFlags
 
+// LoopbackURL reports whether endpoint is a URL whose host is a literal
+// loopback IP address (spec.LoopbackURL).
+func LoopbackURL(endpoint string) bool { return spec.LoopbackURL(endpoint) }
+
+// UnixEndpointPath validates and extracts the absolute filesystem path of a
+// unix or unix-http ACP endpoint (spec.UnixEndpointPath).
+func UnixEndpointPath(endpoint string) (string, error) { return spec.UnixEndpointPath(endpoint) }
+
+// ErrSandboxEndpoint is why an agent mako only reaches at its ACP endpoint
+// cannot run in a sandbox.
+var ErrSandboxEndpoint = spec.ErrSandboxEndpoint
+
 // InheritedSandbox is the sandbox a session runs in that a session in the
 // sandbox parent starts, or that is the rewind of one, when its own agent
 // would run it in own.
@@ -151,6 +163,19 @@ func (l Launch) IsACP() bool {
 	return strings.EqualFold(strings.TrimSpace(l.Protocol), ProtocolACP)
 }
 
+// agent is the part of an Agent that l carries, for the predicates both share.
+func (l Launch) agent() Agent {
+	return Agent{Command: l.Command, Protocol: l.Protocol, ACP: l.ACP}
+}
+
+// IsRemoteACP reports whether l reaches an ACP agent at its endpoint rather
+// than starting a process: Agent.IsRemoteACP of what it was resolved from.
+func (l Launch) IsRemoteACP() bool { return l.agent().IsRemoteACP() }
+
+// Launchable reports whether mako can start or reach what l launches:
+// Agent.Launchable of what it was resolved from.
+func (l Launch) Launchable() bool { return l.agent().Launchable() }
+
 // ResolveOptions supplies per-launch overrides and the working directory for
 // drivers that need to resolve project-relative settings.
 type ResolveOptions struct {
@@ -203,10 +228,10 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 		a.ACP = &ACPSettings{Version: ACPVersion1}
 		protocol = ProtocolACP
 	}
-	remoteACP := a.IsRemoteACP()
-	if len(a.Command) == 0 && !remoteACP {
+	if !a.Launchable() {
 		return Launch{}, fmt.Errorf("agent %q has an empty command", name)
 	}
+	remoteACP := a.IsRemoteACP()
 	var p Profile
 	if profile != "" {
 		if p, ok = a.Profile(profile); !ok {
@@ -281,6 +306,9 @@ func ResolveWith(name, profile string, args []string, env map[string]string, opt
 	}
 	if err != nil {
 		return Launch{}, fmt.Errorf("agent %q: %w", Target(name, profile), err)
+	}
+	if !a.Confinable(profile) {
+		return Launch{}, fmt.Errorf("agent %q: %w", Target(name, profile), ErrSandboxEndpoint)
 	}
 	if opts.Yolo != nil {
 		if *opts.Yolo {

@@ -73,7 +73,21 @@ func acpCatalogCacheKey(launch agentspec.Launch, isolateHome bool) string {
 		iso = "1"
 	}
 	envHash := hashACPConfigEnv(launch.Env)
-	return binKey + "\x00ver=" + ver + "\x00auth=" + auth + "\x00iso=" + iso + "\x00sb=" + launch.Sandbox + "\x00env=" + envHash
+	key := binKey + "\x00ver=" + ver + "\x00auth=" + auth + "\x00iso=" + iso + "\x00sb=" + launch.Sandbox + "\x00env=" + envHash
+	// An endpoint-only agent has no command to tell it apart, so its
+	// transport and endpoint do. Stdio keys stay as they were, so their
+	// cached catalogs on disk remain valid.
+	if t, err := launch.ACP.EffectiveTransport(); err == nil && t != agentspec.ACPTransportStdio {
+		key += "\x00transport=" + t + "\x00endpoint=" + hashACPEndpoint(launch.ACP.Endpoint)
+	}
+	return key
+}
+
+// hashACPEndpoint hashes an ACP endpoint for a catalog key, so credentials
+// or tokens in its URL never reach the disk cache file.
+func hashACPEndpoint(endpoint string) string {
+	sum := sha256.Sum256([]byte(endpoint))
+	return hex.EncodeToString(sum[:8])
 }
 
 // hashACPConfigEnv hashes sorted non-session-scoped environment variables so
@@ -121,7 +135,7 @@ func (c *acpCatalogCache) get(agentName, key string) ([]agent.ModelInfo, bool, b
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	e, ok := c.entries[agentName]
-	if !ok || (key != "" && e.key != key) {
+	if !ok || e.key != key {
 		return nil, false, false
 	}
 	if e.failed {
@@ -310,19 +324,11 @@ func (d *Daemon) listACPModelsLocal(
 	refresh bool,
 ) (*protocol.AgentModels, error) {
 	isolateHome := d.isolateHome()
+	// A catalog is the one of the launch the configuration resolves to now,
+	// by its key: of none, when it resolves to none, and never another's
+	// (the endpoint it was moved from).
 	launch, err := agentspec.ResolveWith(name, "", nil, nil, agentspec.ResolveOptions{}, configured)
 	if err != nil {
-		if !refresh {
-			if models, ok, failed := d.acpCatalog.get(name, ""); ok && !failed {
-				return &protocol.AgentModels{Models: toProtoModels(models)}, nil
-			}
-			if makoDir, cerr := d.configDir(); cerr == nil && makoDir != "" {
-				if models, ok := acp.LoadCatalogWithEmptyTTL(makoDir, name, "", acpCatalogCacheTTL, acpCatalogEmptyCacheTTL); ok {
-					return &protocol.AgentModels{Models: toProtoModels(models)}, nil
-				}
-			}
-			return &protocol.AgentModels{}, nil
-		}
 		return nil, err
 	}
 	if !launch.IsACP() {
@@ -416,20 +422,18 @@ func (d *Daemon) listACPModelsLocal(
 	}
 }
 
-// probeACPModelCatalog starts a short-lived, read-only ACP subprocess in an
-// empty temporary directory (with no MCP servers, no fs/*, and no terminal/*
-// callbacks), prefers session/options when advertised (falling back to
-// session/new + session/delete/close), waits for the child process to exit,
-// and returns the discovered model/effort options.
+// probeACPModelCatalog starts a short-lived, read-only ACP subprocess (or,
+// for an endpoint-only agent, connects to its endpoint) in an empty temporary
+// directory (with no MCP servers, no fs/*, and no terminal/* callbacks),
+// prefers session/options when advertised (falling back to session/new +
+// session/delete/close), waits for the child process to exit, and returns
+// the discovered model/effort options.
 func (d *Daemon) probeACPModelCatalog(
 	probeCtx context.Context,
 	agentName string,
 	launch agentspec.Launch,
 	configured map[string]agentspec.Agent,
 ) ([]agent.ModelInfo, error) {
-	if len(launch.Command) == 0 {
-		return nil, fmt.Errorf("acp agent %q has an empty command", agentName)
-	}
 	verPref, err := launch.ACP.EffectiveVersion()
 	if err != nil {
 		return nil, err

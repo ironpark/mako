@@ -509,7 +509,9 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 				info.Caps |= agent.LaunchCaps(nativeDrv)
 			}
 		}
-		info.Spawnable = len(a.Command) > 0 && hasServers && hasPrompter && d.agentMCPEnabled(nil) && allowAgent
+		canSpawn := a.Launchable() && hasServers && hasPrompter
+		// Never one whose session this daemon refuses (sessionlessReason).
+		info.Spawnable = canSpawn && d.sessionlessReason(a, "") == "" && d.agentMCPEnabled(nil) && allowAgent
 		if len(a.Profiles) > 0 {
 			details := make([]*protocol.AgentProfileInfo, len(a.Profiles))
 			for j, p := range a.Profiles {
@@ -522,7 +524,7 @@ func (d *Daemon) agentInfo() []*protocol.AgentInfo {
 					Model:           cmp.Or(p.Model, a.Model),
 					Effort:          cmp.Or(p.Effort, a.Effort),
 					Yolo:            yolo,
-					Spawnable:       hasServers && hasPrompter && d.agentMCPEnabled(p.ContextServers) && allowAgent,
+					Spawnable:       canSpawn && d.sessionlessReason(a, p.Name) == "" && d.agentMCPEnabled(p.ContextServers) && allowAgent,
 					AllowAgent:      &allowAgent,
 					AllowMetaPrompt: &allowMetaPrompt,
 				}
@@ -546,7 +548,7 @@ func profileContextServers(a agentspec.Agent, profileName string) *[]string {
 
 func (d *Daemon) supportsAgentMCP(agentName, profileName string, configured map[string]agentspec.Agent) bool {
 	a, ok := agentspec.Lookup(agentName, configured)
-	if !ok || len(a.Command) == 0 {
+	if !ok || !a.Launchable() {
 		return false
 	}
 	if a.IsACP() || (agentName == "omp" && strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC)) {

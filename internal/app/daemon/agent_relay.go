@@ -13,9 +13,7 @@ import (
 
 	"google.golang.org/protobuf/proto"
 
-	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
-	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -448,23 +446,16 @@ func (d *Daemon) takeRelayedSpawn(ctx context.Context, req *protocol.RelaySpawnA
 		return nil, errors.New("agent is required; use list_agent_profiles(node=...) for available choices")
 	}
 	configured, ok := agentspec.Lookup(agentName, d.agents())
-	if !ok || len(configured.Command) == 0 {
+	if !ok || !configured.Launchable() {
 		return nil, fmt.Errorf("unknown agent %q on %s; use list_agent_profiles(node=...) for available agents", agentName, d.nodeName(d.config().NodeID))
 	}
+	prompter, err := spawnPrompter(configured)
+	if err != nil {
+		return nil, err
+	}
 	protocolPrompt := usesProtocolPrompt(configured)
-	var prompter agent.Prompter
-	if !protocolPrompt {
-		driver, ok := agentreg.ByProgram(configured.Command[0])
-		if !ok {
-			return nil, errors.New("this agent cannot receive Mako MCP tools")
-		}
-		if _, ok := driver.Driver.(agent.Servers); !ok {
-			return nil, errors.New("this agent cannot receive Mako MCP tools")
-		}
-		prompter, ok = driver.Driver.(agent.Prompter)
-		if !ok {
-			return nil, errors.New("this agent has no interactive startup prompt")
-		}
+	if strings.TrimSpace(req.GetFolder()) != "" {
+		ctx = pickingFolder(ctx) // checked on the launch the start resolves
 	}
 	var picks *[]string
 	profileName := req.GetProfile()

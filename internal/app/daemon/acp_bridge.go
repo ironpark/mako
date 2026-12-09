@@ -10,6 +10,8 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -26,6 +28,7 @@ import (
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acp1"
 	"github.com/ironpark/acp-go/acp2"
+	"github.com/ironpark/acp-go/acphttp"
 	"github.com/ironpark/acp-go/router"
 
 	"github.com/ironpark/mako/internal/agent"
@@ -391,9 +394,6 @@ func (d *Daemon) startACPBridge(
 	if err != nil {
 		return nil, err
 	}
-	if len(launch.Command) == 0 && (transport == "stdio" || d.coreBinary == "") {
-		return nil, fmt.Errorf("acp agent %q has an empty command", agentName)
-	}
 	verPref, err := launch.ACP.EffectiveVersion()
 	if err != nil {
 		return nil, err
@@ -578,9 +578,19 @@ func (b *acpBridge) appendRecord(rec acp.Record) {
 	}
 }
 
+// spawnAndInitialize starts the agent's command, or dials its endpoint when
+// it is an endpoint-only agent (no command), and negotiates the protocol.
+// Interactive sessions, one-shot runs and catalog probes all connect here.
 func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allowFS, allowTerm bool) (*router.Agent, string, error) {
+	if !b.launch.Launchable() {
+		return nil, "", fmt.Errorf("acp agent %q has an empty command", b.agentName)
+	}
 	argv := slices.Clone(b.launch.Command)
-	if b.box != nil && len(argv) > 0 {
+	switch {
+	case len(argv) == 0 && b.box != nil:
+		// Fail closed: there is no process of an endpoint to confine.
+		return nil, "", fmt.Errorf("acp agent %q: %w", b.agentName, agentspec.ErrSandboxEndpoint)
+	case b.box != nil:
 		wrapped, err := b.d.workspaceSandbox().Command(*b.box, argv)
 		if err != nil {
 			return nil, "", fmt.Errorf("acp sandbox: %w", err)
@@ -627,7 +637,10 @@ func (b *acpBridge) spawnAndInitialize(ctx context.Context, verPref string, allo
 		default:
 			conn = conn.WithV2(b.newV2Client, v2Init).WithV1(newV1, v1Init)
 		}
-		if b.d.coreBinary != "" {
+		// An endpoint-only agent is dialed (startTransport), with or
+		// without a core: there is no process for one to own. A session of
+		// one needs a core all the same (Daemon.checkLaunch).
+		if b.d.coreBinary != "" || len(argv) == 0 {
 			var init *acpInitializingTransport
 			ra, err := conn.Connect(ctx, func(ctx context.Context) (acpgo.Transport, error) {
 				t, err := b.startTransport(ctx, argv, childEnv)
@@ -1412,7 +1425,7 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 		_ = client.Close(acpCloseGrace)
 		return nil, err
 	}
-	return dialLocalACPEndpoint(ctx, b.coreMeta, client)
+	return dialLocalACPEndpoint(ctx, &b.coreMeta, client)
 }
 
 func (b *acpBridge) attachExec(ctx context.Context, client *core.Client) error {
@@ -1748,50 +1761,135 @@ func (b *acpBridge) Detach() error {
 }
 
 func dialACPEndpoint(ctx context.Context, m corewire.ACPMeta) (detachableTransport, error) {
+	return dialACPEndpointWithClient(ctx, m, acpEndpointClient(m.Endpoint))
+}
+
+func dialACPEndpointWithClient(ctx context.Context, m corewire.ACPMeta, client *http.Client) (detachableTransport, error) {
 	switch m.Transport {
 	case "acphttp", "http":
-		return newACPHTTPTransport(m.Endpoint, nil), nil
+		return newACPHTTPTransport(m.Endpoint, client), nil
 	case "acpws", "ws":
+		if client != nil {
+			return dialACPWebSocket(ctx, m.Endpoint, acphttp.WithHTTPClient(client))
+		}
 		return dialACPWebSocket(ctx, m.Endpoint)
 	case "unix":
-		return dialACPUnixNDJSON(ctx, strings.TrimPrefix(m.Endpoint, "unix://"))
+		path, err := agentspec.UnixEndpointPath(m.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		return dialACPUnixNDJSON(ctx, path)
 	case "unix-http":
-		return newACPUnixHTTPTransport(strings.TrimPrefix(m.Endpoint, "unix://"), "http://localhost/acp"), nil
+		path, err := agentspec.UnixEndpointPath(m.Endpoint)
+		if err != nil {
+			return nil, err
+		}
+		return newACPUnixHTTPTransport(path, "http://localhost/acp"), nil
 	}
 	return nil, fmt.Errorf("unsupported ACP transport %q", m.Transport)
 }
 
-func dialLocalACPEndpoint(ctx context.Context, m corewire.ACPMeta, peer *core.Client) (detachableTransport, error) {
+func normalizeLoopbackEndpoint(u *url.URL, remote net.Addr) (string, error) {
+	tcpAddr, ok := remote.(*net.TCPAddr)
+	if !ok {
+		return "", errACPNonLoopback
+	}
+	ip, ok := netip.AddrFromSlice(tcpAddr.IP)
+	if !ok {
+		return "", errACPNonLoopback
+	}
+	ip = ip.Unmap()
+	if !ip.IsLoopback() {
+		return "", errACPNonLoopback
+	}
+	if !agentspec.LoopbackURL(u.String()) {
+		norm := *u
+		port := u.Port()
+		if port != "" {
+			norm.Host = net.JoinHostPort(ip.String(), port)
+		} else if ip.Is6() {
+			norm.Host = "[" + ip.String() + "]"
+		} else {
+			norm.Host = ip.String()
+		}
+		return norm.String(), nil
+	}
+	return u.String(), nil
+}
+
+func dialLocalACPEndpoint(ctx context.Context, m *corewire.ACPMeta, peer *core.Client) (detachableTransport, error) {
 	// HTTP's transport is lazy. Wait for the server's listening socket before
 	// submitting initialize. Never retry an RPC which reached the server.
+	// Local --mode exec endpoints always enforce a no-proxy, no-redirect
+	// loopback HTTP/WS client and normalize advertised "localhost" to the
+	// verified literal loopback IP (127.0.0.1 / [::1]).
 	for {
 		var err error
 		switch m.Transport {
-		case "acphttp", "http", "unix-http":
-			network, addr := "unix", strings.TrimPrefix(m.Endpoint, "unix://")
-			if m.Transport != "unix-http" {
-				u, e := url.Parse(m.Endpoint)
-				if e != nil {
-					return nil, e
+		case "acphttp", "http":
+			u, e := url.Parse(m.Endpoint)
+			if e != nil {
+				return nil, e
+			}
+			port := u.Port()
+			if port == "" {
+				port = u.Scheme
+			}
+			addr := net.JoinHostPort(u.Hostname(), port)
+			var c net.Conn
+			c, err = (&net.Dialer{Control: loopbackDialControl}).DialContext(ctx, "tcp", addr)
+			if err == nil {
+				remote := c.RemoteAddr()
+				_ = c.Close()
+				verified, normErr := normalizeLoopbackEndpoint(u, remote)
+				if normErr != nil {
+					return nil, normErr
 				}
-				port := u.Port()
-				if port == "" {
-					port = u.Scheme
+				m.Endpoint = verified
+				return dialACPEndpointWithClient(ctx, *m, newACPLoopbackHTTPClient())
+			}
+		case "acpws", "ws":
+			u, e := url.Parse(m.Endpoint)
+			if e != nil {
+				return nil, e
+			}
+			var connected atomic.Pointer[net.Addr]
+			var t detachableTransport
+			t, err = dialACPEndpointWithClient(ctx, *m, newACPLoopbackHTTPClientWithPeer(&connected))
+			if err == nil {
+				if remotePtr := connected.Load(); remotePtr != nil {
+					verified, normErr := normalizeLoopbackEndpoint(u, *remotePtr)
+					if normErr != nil {
+						_ = t.Close()
+						return nil, normErr
+					}
+					m.Endpoint = verified
 				}
-				network, addr = "tcp", net.JoinHostPort(u.Hostname(), port)
+				return t, nil
+			}
+		case "unix-http":
+			path, e := agentspec.UnixEndpointPath(m.Endpoint)
+			if e != nil {
+				return nil, e
 			}
 			var c net.Conn
-			c, err = (&net.Dialer{}).DialContext(ctx, network, addr)
+			c, err = (&net.Dialer{}).DialContext(ctx, "unix", path)
 			if err == nil {
 				_ = c.Close()
-				return dialACPEndpoint(ctx, m)
+				return dialACPEndpoint(ctx, *m)
 			}
-		default:
+		case "unix":
+			path, e := agentspec.UnixEndpointPath(m.Endpoint)
+			if e != nil {
+				return nil, e
+			}
 			var t detachableTransport
-			t, err = dialACPEndpoint(ctx, m)
+			t, err = dialACPUnixNDJSON(ctx, path)
 			if err == nil {
 				return t, nil
 			}
+		default:
+			return nil, fmt.Errorf("unsupported ACP transport %q", m.Transport)
 		}
 		if !errors.Is(err, os.ErrNotExist) && !errors.Is(err, syscall.ECONNREFUSED) {
 			return nil, err
@@ -1871,8 +1969,22 @@ func acpMetaTransport(transport string) string {
 	}
 }
 
+// acpSpecTransport is the configured transport whose core metadata name
+// acpMetaTransport gives.
+func acpSpecTransport(meta string) string {
+	switch meta {
+	case "acphttp":
+		return agentspec.ACPTransportHTTP
+	case "acpws":
+		return agentspec.ACPTransportWS
+	default:
+		return meta
+	}
+}
+
 // A local exec child can advertise a loopback listener. If the configured
-// endpoint specified port zero, only substitute its port.
+// endpoint specified port zero, only substitute its port (preserving a literal
+// loopback IP when configured or when reattaching after normalization).
 func advertisedACPEndpoint(line, transport string, configured *url.URL) string {
 	if (transport != "acphttp" && transport != "acpws") || (configured.Host != "" && configured.Port() != "0") {
 		return ""
@@ -1882,19 +1994,37 @@ func advertisedACPEndpoint(line, transport string, configured *url.URL) string {
 		if err != nil || u.Port() == "" || u.Port() == "0" || u.User != nil {
 			continue
 		}
-		if u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() {
+		host := u.Hostname()
+		hostIsLocalhost := strings.EqualFold(host, "localhost")
+		hostIP, ipErr := netip.ParseAddr(host)
+		hostIsLoopbackIP := ipErr == nil && hostIP.Unmap().IsLoopback()
+		if !hostIsLocalhost && !hostIsLoopbackIP {
 			continue
 		}
 		if transport == "acphttp" && u.Scheme != "http" && u.Scheme != "https" || transport == "acpws" && u.Scheme != "ws" && u.Scheme != "wss" {
 			continue
 		}
 		if configured.Host != "" {
-			if configured.Scheme != u.Scheme || configured.Hostname() != u.Hostname() {
+			if configured.Scheme != u.Scheme {
 				continue
 			}
-			target := *configured
-			target.Host = net.JoinHostPort(target.Hostname(), u.Port())
-			return target.String()
+			cfgHost := configured.Hostname()
+			switch {
+			case strings.EqualFold(cfgHost, host):
+				target := *configured
+				target.Host = net.JoinHostPort(cfgHost, u.Port())
+				return target.String()
+			case strings.EqualFold(cfgHost, "localhost") && hostIsLoopbackIP:
+				target := *configured
+				target.Host = net.JoinHostPort(hostIP.Unmap().String(), u.Port())
+				return target.String()
+			case hostIsLocalhost && agentspec.LoopbackURL(configured.String()):
+				target := *configured
+				target.Host = net.JoinHostPort(cfgHost, u.Port())
+				return target.String()
+			default:
+				continue
+			}
 		}
 		return u.String()
 	}

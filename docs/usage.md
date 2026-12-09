@@ -351,8 +351,9 @@ their inboxes.
 program that speaks the [Agent Client Protocol](https://agentclientprotocol.com):
 over stdio by default, such as `copilot --acp`, or at an `acp.endpoint`
 with `acp.transport` `http`, `ws`, `unix` or `unix-http`, where an entry
-with no command connects to an agent already running, for interactive
-sessions only. mako drives it over
+with no command connects to an agent already running: it can be
+spawned, run one-shots and list its models, its sessions need mako-core,
+and it can't be sandboxed (see [ACP agents](acp.md#security-model)). mako drives it over
 ACP instead of a terminal and keeps its conversation itself. See
 [ACP agents](acp.md).
 

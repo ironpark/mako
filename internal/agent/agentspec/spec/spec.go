@@ -5,10 +5,14 @@ package spec
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -116,6 +120,53 @@ func (s *ACPSettings) EffectiveVersion() (string, error) {
 	default:
 		return "", fmt.Errorf("unknown acp.version %q (want %q, %q or %q)", s.Version, ACPVersionAuto, ACPVersion1, ACPVersion2)
 	}
+}
+
+// UnixEndpointPath validates and extracts the filesystem path of a unix or
+// unix-http ACP endpoint, failing closed on empty or relative paths.
+func UnixEndpointPath(endpoint string) (string, error) {
+	raw := strings.TrimSpace(endpoint)
+	if raw == "" {
+		return "", errors.New("acp.endpoint is empty")
+	}
+	path := strings.TrimPrefix(raw, "unix://")
+	if !filepath.IsAbs(path) {
+		return "", fmt.Errorf("acp.endpoint %q must be an absolute path", endpoint)
+	}
+	return path, nil
+}
+
+// LocalEndpoint reports whether the agent behind s's endpoint runs on this
+// machine and so sees its filesystem: an absolute Unix socket, or HTTP or
+// WebSocket to a literal loopback address (LoopbackURL). It is false for
+// stdio, which has no endpoint.
+func (s *ACPSettings) LocalEndpoint() bool {
+	t, err := s.EffectiveTransport()
+	if err != nil {
+		return false
+	}
+	switch t {
+	case ACPTransportUnix, ACPTransportUnixHTTP:
+		_, err := UnixEndpointPath(s.Endpoint)
+		return err == nil
+	case ACPTransportHTTP, ACPTransportWS:
+		return LoopbackURL(s.Endpoint)
+	}
+	return false
+}
+
+// LoopbackURL reports whether endpoint is a URL whose host is a literal
+// loopback IP address, such as 127.0.0.1 or [::1]. A name, localhost among
+// them, is not: what it resolves to, or which proxy it goes through, is not
+// this machine's to promise. A client dialing such an endpoint must use no
+// proxy and follow no redirect, so that it reaches only that address.
+func LoopbackURL(endpoint string) bool {
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return false
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	return err == nil && ip.Unmap().IsLoopback()
 }
 
 // Clone returns a shallow copy of s, or nil when s is nil.
@@ -266,6 +317,33 @@ func (a Agent) IsRemoteACP() bool {
 	return err == nil && t != ACPTransportStdio
 }
 
+// Launchable reports whether mako can start or reach a: it has a command to
+// run, or it is an ACP agent reached at its endpoint (IsRemoteACP). Every
+// path that starts, spawns, asks or probes an agent asks this rather than
+// whether it has a command.
+func (a Agent) Launchable() bool {
+	return len(a.Command) > 0 || a.IsRemoteACP()
+}
+
+// Confinable reports whether the sandbox a's profile ("" for none, else one
+// of a's) runs its sessions in can be applied. Only an endpoint-only ACP
+// agent's cannot, as there is no process of it to confine: one of those is
+// confinable only while it, or the profile, sets no sandbox.
+func (a Agent) Confinable(profile string) bool {
+	if !a.IsRemoteACP() {
+		return true
+	}
+	sandbox, err := a.EffectiveSandbox()
+	if p, ok := a.Profile(profile); ok && profile != "" {
+		sandbox, err = p.EffectiveSandbox(a)
+	}
+	return err == nil && sandbox == ""
+}
+
+// ErrSandboxEndpoint is why an agent mako only reaches at its ACP endpoint
+// cannot run in a sandbox: mako starts no process of it to confine.
+var ErrSandboxEndpoint = errors.New("a sandbox can't confine an ACP agent mako doesn't start (one configured with only acp.endpoint); remove sandbox or give it a command")
+
 // ValidateProtocol checks that Protocol and ACP settings are valid.
 func (a Agent) ValidateProtocol() error {
 	switch strings.ToLower(strings.TrimSpace(a.Protocol)) {
@@ -275,8 +353,16 @@ func (a Agent) ValidateProtocol() error {
 		if _, err := a.ACP.EffectiveVersion(); err != nil {
 			return err
 		}
-		_, err := a.ACP.EffectiveTransport()
-		return err
+		t, err := a.ACP.EffectiveTransport()
+		if err != nil {
+			return err
+		}
+		if (t == ACPTransportUnix || t == ACPTransportUnixHTTP) && a.ACP != nil && strings.TrimSpace(a.ACP.Endpoint) != "" {
+			if _, err := UnixEndpointPath(a.ACP.Endpoint); err != nil {
+				return err
+			}
+		}
+		return nil
 	default:
 		return fmt.Errorf("unknown protocol %q (want %q, %q, or %q)", a.Protocol, ProtocolPTY, ProtocolACP, ProtocolOMPRPC)
 	}
@@ -602,7 +688,7 @@ func Defaults() map[string]Agent {
 // so a node can give claude flags or profiles without restating it.
 func Lookup(name string, agents map[string]Agent) (Agent, bool) {
 	if a, ok := agents[name]; ok {
-		if len(a.Command) == 0 && !a.IsRemoteACP() {
+		if !a.Launchable() {
 			a.Command = slices.Clone(Builtin[name])
 		}
 		return a, true

@@ -113,7 +113,14 @@ func (a *guideAsks) Choices() []plugin.AgentChoice {
 	return []plugin.AgentChoice{{Agent: "claude", Installed: true, Askable: true}}
 }
 
-func (a *guideAsks) Ask(_ context.Context, _ string, q plugin.AgentQuestion) (string, error) {
+func (a *guideAsks) Prepare(_ string, q plugin.AgentQuestion) (plugin.Asker, error) {
+	return func(ctx context.Context, root string) (string, error) {
+		q.Root = root
+		return a.ask(ctx, q)
+	}, nil
+}
+
+func (a *guideAsks) ask(_ context.Context, q plugin.AgentQuestion) (string, error) {
 	entries, _ := os.ReadDir(q.Root)
 	var names []string
 	for _, e := range entries {

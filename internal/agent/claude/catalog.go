@@ -13,7 +13,8 @@ import (
 
 // Catalog discovers Claude Code's available models and effort levels from its
 // model-catalog cache under CLAUDE_CONFIG_DIR / ~/.claude, falling back to
-// its built-in aliases when no cache is present.
+// its built-in aliases when no cache is present: it runs nothing, whatever
+// the mode.
 func (a *Agent) Catalog(_ context.Context, req agent.CatalogRequest) ([]agent.ModelInfo, error) {
 	env := req.Env
 	roots := []string{place.Root(env)}

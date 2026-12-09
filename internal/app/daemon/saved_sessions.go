@@ -104,6 +104,12 @@ type savedSession struct {
 	ExemptADBPorts []int
 }
 
+// dialsEndpoint reports whether the session reaches its agent at an ACP
+// endpoint it dials with no core of its own: an agent mako did not start.
+func (e savedSession) dialsEndpoint() bool {
+	return e.ACP != nil && e.RunID == "" && e.ACP.Transport != "stdio"
+}
+
 // pendingPromotion tracks an in-progress mid-session worktree promotion across
 // daemon restarts.
 type pendingPromotion struct {
@@ -635,15 +641,57 @@ func (h *heads) invalidate(projects ...string) {
 	h.mu.Unlock()
 }
 
+type sandboxFloorKey struct{}
+
+// withSandboxFloor attaches a caller-snapshotted sandbox floor to ctx so
+// session starts cannot drop the floor if the parent session is later closed
+// or replaced.
+func withSandboxFloor(ctx context.Context, floor string) context.Context {
+	if floor == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, sandboxFloorKey{}, floor)
+}
+
+func sandboxFloorOf(ctx context.Context) string {
+	v, _ := ctx.Value(sandboxFloorKey{}).(string)
+	return v
+}
+
+// setStartingSandbox records session id's resolved sandbox mode in the
+// lightweight read-overlay (without mutating d.saved) and returns a cleanup
+// func to remove it when the start finishes.
+func (d *Daemon) setStartingSandbox(id, mode string) func() {
+	d.sessionMu.Lock()
+	if d.startingSandbox == nil {
+		d.startingSandbox = map[string]string{}
+	}
+	d.startingSandbox[id] = mode
+	d.sessionMu.Unlock()
+	return func() {
+		d.sessionMu.Lock()
+		delete(d.startingSandbox, id)
+		d.sessionMu.Unlock()
+	}
+}
+
 func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*session.Session, error) {
 	parent, name, rawPrompt := req.GetParentSessionId(), req.GetName(), req.GetPrompt()
 	prompt := rawPrompt
 	req = proto.CloneOf(req)
 	req.ParentSessionId, req.Name, req.Prompt = "", "", ""
+	parentSandbox := sandboxFloorOf(ctx)
 	if parent != "" {
 		if _, ok := d.sessions.get(parent); !ok {
 			return nil, fmt.Errorf("unknown session %q", parent)
 		}
+		d.sessionMu.Lock()
+		pmode, pknown := d.sandboxModeLocked(parent)
+		d.sessionMu.Unlock()
+		if !pknown {
+			return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parent)
+		}
+		parentSandbox = agentspec.InheritedSandbox(parentSandbox, pmode)
 		if d.supportsAgentMCP(req.GetAgent(), req.GetProfile(), d.agents()) {
 			// Told of its parent as an agent spawn_agent starts is.
 			prompt = projectTaskPrompt(parent, prompt)
@@ -655,6 +703,11 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		// Another node's arguments or flag-injecting overrides, which the
 		// grant of the configured command does not cover (resolveLaunchSecrets).
 		ctx = withPeerLaunchArgs(ctx)
+	}
+	// A launch the start would refuse is refused before the text model is
+	// asked for its branch's name.
+	if err := d.preflightLaunch(ctx, req, parentSandbox); err != nil {
+		return nil, err
 	}
 	// Generate optional worktree branch slug outside lockRepo and outside
 	// WorktreeTimeout so slow/cold text models never block gitops.
@@ -675,6 +728,18 @@ func (d *Daemon) openSession(ctx context.Context, req *protocol.OpenSession) (*s
 		}
 	}
 	return s, nil
+}
+
+// preflightLaunch is checkLaunch of the launch a new session of req, in the
+// sandbox inherited at least, resolves to: what its start refuses first, for
+// a caller to refuse before it does anything for the start.
+func (d *Daemon) preflightLaunch(ctx context.Context, req *protocol.OpenSession, inherited string) error {
+	launch, err := savedSession{}.resolveLaunch(req, req.GetEnv(), d.agents())
+	if err != nil {
+		return err
+	}
+	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
+	return d.checkLaunch(ctx, agentspec.Target(req.GetAgent(), req.GetProfile()), launch)
 }
 
 func (d *Daemon) sendInitialPrompt(s *session.Session, parent, prompt string) error {
@@ -862,23 +927,6 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	// The request may be a saved entry's, which this must not change.
 	req = proto.CloneOf(req)
 	env := req.GetEnv()
-	if len(req.GetDevices()) > 0 {
-		// The session holds its devices until it ends, or fails to start.
-		defer func() {
-			if err != nil {
-				d.releaseSession(id)
-			}
-		}()
-		lent, err := d.deviceEnv(ctx, id, req.GetDevices())
-		if err != nil {
-			return nil, err
-		}
-		env = maps.Clone(env)
-		if env == nil {
-			env = map[string]string{}
-		}
-		maps.Copy(env, lent)
-	}
 	project := strings.TrimSpace(req.GetProject())
 	if project == "" {
 		project, err = os.UserHomeDir()
@@ -910,7 +958,23 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 	// sandbox starts, or that rewinds one, runs in it too.
 	d.sessionMu.Lock()
 	prior, resumed := d.saved[id]
-	inherited := d.saved[cmp.Or(prior.ParentID, parent)].Sandbox
+	inherited := sandboxFloorOf(ctx)
+	if parentID := cmp.Or(prior.ParentID, parent); parentID != "" {
+		pluginParent := (owner != "" || resumed) && strings.HasPrefix(parentID, plugin.ParentOf(""))
+		localParent := !pluginParent && parentNode == "" && (!resumed || prior.ParentNodeID == "")
+		if localParent {
+			pmode, pknown := d.sandboxModeLocked(parentID)
+			if !pknown {
+				if !resumed {
+					delete(d.sandboxSeeds, id)
+					d.sessionMu.Unlock()
+					return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parentID)
+				}
+			} else {
+				inherited = agentspec.InheritedSandbox(inherited, pmode)
+			}
+		}
+	}
 	if seed := d.sandboxSeeds[id]; seed != "" {
 		inherited = agentspec.InheritedSandbox(inherited, seed)
 	}
@@ -930,7 +994,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 			return live, nil
 		}
 		if prior.Intent != "" {
-			return nil, fmt.Errorf("session %q has unresolved core intent %q", id, prior.Intent)
+			return nil, d.unresolvedIntentError(id, prior.Intent)
 		}
 	}
 	launch, err := prior.resolveLaunch(req, env, configured)
@@ -945,16 +1009,36 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		}
 	}
 	launch.Sandbox = agentspec.InheritedSandbox(inherited, launch.Sandbox)
-	if launch.Sandbox != "" {
-		if err := d.workspaceSandbox().Supported(); err != nil {
-			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(req.GetAgent(), req.GetProfile()), err)
-		}
+	// What is refused for the launch this start makes is refused before
+	// anything is done for it: devices lent, a home or worktree made.
+	if err := d.checkLaunch(ctx, agentspec.Target(req.GetAgent(), req.GetProfile()), launch); err != nil {
+		return nil, err
 	}
 	// A sandbox that would be refused is refused before its home, or a
 	// worktree, is made for it.
 	if launch.Sandbox != "" {
 		if err := d.checkSandbox(id, req.GetAgent(), &launch, sandboxRoots(project, d.projectDirs(project))); err != nil {
 			return nil, err
+		}
+	}
+	if len(req.GetDevices()) > 0 {
+		// The session holds its devices until it ends, or fails to start.
+		defer func() {
+			if err != nil {
+				d.releaseSession(id)
+			}
+		}()
+		lent, err := d.deviceEnv(ctx, id, req.GetDevices())
+		if err != nil {
+			return nil, err
+		}
+		env = maps.Clone(env)
+		if env == nil {
+			env = map[string]string{}
+		}
+		maps.Copy(env, lent)
+		for k, v := range lent {
+			launch.SetEnv(k, v) // the request's environment's last word, as resolving it gives
 		}
 	}
 	sandboxHome, err := d.withSandboxHome(req.GetAgent(), &launch)
@@ -1167,6 +1251,7 @@ func (d *Daemon) startSessionWithOwner(ctx context.Context, id string, req *prot
 		return s, err
 	}
 	defer d.endStart(id)
+	defer d.setStartingSandbox(id, launch.Sandbox)()
 	if launch.Shown == nil {
 		launch.Shown = slices.Clone(launch.Command)
 	}

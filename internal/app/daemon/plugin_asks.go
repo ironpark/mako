@@ -31,7 +31,7 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 		}
 		installed := ag.Installed()
 		oneShot := false
-		if len(ag.Command) > 0 {
+		if ag.Launchable() {
 			if ag.IsACP() {
 				oneShot = true
 			} else if e, ok := agentreg.Native(name, ag.Command[0]); ok {
@@ -39,6 +39,7 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 			}
 		}
 		makeChoice := func(profile, desc, model, effort string, metaAllowed bool) plugin.AgentChoice {
+			unconfinable := unconfinableReason(ag, profile)
 			ch := plugin.AgentChoice{
 				Agent:       name,
 				Profile:     profile,
@@ -54,6 +55,8 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 				ch.Reason = "takes no one-shot prompts"
 			case !metaAllowed:
 				ch.Reason = "not allowed for automation (allow_meta_prompt is off)"
+			case unconfinable != "":
+				ch.Reason = unconfinable
 			default:
 				ch.Askable = true
 			}
@@ -67,7 +70,10 @@ func (a pluginAsks) Choices() []plugin.AgentChoice {
 	return out
 }
 
-func (a pluginAsks) Ask(ctx context.Context, id string, q plugin.AgentQuestion) (string, error) {
+// Prepare plans the one-shot run of q (implements plugin.AskHost), with
+// every refusal of it (planOneShot): what the plugin then makes for it (a
+// checkout to run in) is made for the launch that runs.
+func (a pluginAsks) Prepare(id string, q plugin.AgentQuestion) (plugin.Asker, error) {
 	no := false
 	req := &protocol.RunAgentPrompt{
 		Agent:      q.Agent,
@@ -78,15 +84,23 @@ func (a pluginAsks) Ask(ctx context.Context, id string, q plugin.AgentQuestion) 
 		Format:     q.Format,
 		JsonSchema: q.JSONSchema,
 	}
-	runCtx := ctx
-	if q.Timeout > 0 {
-		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(ctx, q.Timeout)
-		defer cancel()
-	}
-	res, err := a.d.runAgentPromptWith(runCtx, req, oneShotOptions{stripYolo: true})
+	o, err := a.d.planOneShot(req, oneShotOptions{stripYolo: true, minSandbox: q.MinSandbox})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
-	return res.GetOutput(), nil
+	return func(ctx context.Context, root string) (string, error) {
+		if q.Timeout > 0 {
+			var cancel context.CancelFunc
+			ctx, cancel = context.WithTimeout(ctx, q.Timeout)
+			defer cancel()
+		}
+		if err := o.in(a.d, root); err != nil {
+			return "", err
+		}
+		res, err := a.d.runOneShot(ctx, o)
+		if err != nil {
+			return "", err
+		}
+		return res.GetOutput(), nil
+	}, nil
 }

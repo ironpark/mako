@@ -85,7 +85,7 @@ printf 'yolo=%s|prompt=%s' "$yolo" "$prompt"
 
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	out, err := host.Ask(ctx, "okf", plugin.AgentQuestion{
+	runAsk, err := host.Prepare("okf", plugin.AgentQuestion{
 		Agent:   "claude",
 		Profile: "explorer",
 		Root:    workDir,
@@ -93,6 +93,10 @@ printf 'yolo=%s|prompt=%s' "$yolo" "$prompt"
 		Format:  "text",
 		Timeout: 10 * time.Second,
 	})
+	if err != nil {
+		t.Fatalf("pluginAsks.Prepare: %v", err)
+	}
+	out, err := runAsk(ctx, workDir)
 	if err != nil {
 		t.Fatalf("pluginAsks.Ask: %v", err)
 	}

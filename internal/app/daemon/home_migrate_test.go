@@ -338,6 +338,12 @@ func TestAgyDynamicModelsSeedAndConfigureAgent(t *testing.T) {
 	}
 	defer s.Close()
 	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[s.ID()] = savedSession{Info: s.Info()}
+	d.sessionMu.Unlock()
 
 	// 1. seedDynamicModels populates Controls.Models asynchronously/immediately.
 	d.seedDynamicModels(s)

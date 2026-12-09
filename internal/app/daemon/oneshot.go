@@ -59,7 +59,7 @@ func (d *Daemon) handleRunAgentPrompt(ctx context.Context, stream *transport.Str
 	var reply *protocol.AgentPromptResult
 	if d.local(req.GetNodeId()) {
 		reply, err = d.runAgentPrompt(reqCtx, req)
-	} else {
+	} else if err = d.refuseRemoteFromSandbox(req.GetParentSessionId()); err == nil {
 		reply, err = forward[*protocol.AgentPromptResult](reqCtx, d, env.Type(), req)
 	}
 	stop()
@@ -86,6 +86,34 @@ func (d *Daemon) runAgentPrompt(ctx context.Context, req *protocol.RunAgentPromp
 }
 
 func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentPrompt, opts oneShotOptions) (*protocol.AgentPromptResult, error) {
+	o, err := d.planOneShot(req, opts)
+	if err != nil {
+		return nil, err
+	}
+	return d.runOneShot(ctx, o)
+}
+
+// A oneShot is a one-shot run of an agent, its launch resolved once from
+// one configuration and checked (checkRunnable): what is done for the run
+// before it (a checkout made, to run in) is done for the launch that runs.
+type oneShot struct {
+	req               *protocol.RunAgentPrompt
+	opts              oneShotOptions
+	agentName, format string
+	workDir           string
+	configured        map[string]agentspec.Agent
+	launch            agentspec.Launch
+}
+
+// in has the one-shot run in dir, in place of the folder it was asked in,
+// which its sandbox is checked in again.
+func (o *oneShot) in(d *Daemon, dir string) error {
+	o.workDir, o.launch.Dir = dir, dir
+	return o.checkSandbox(d)
+}
+
+// planOneShot resolves and checks the one-shot run req asks for.
+func (d *Daemon) planOneShot(req *protocol.RunAgentPrompt, opts oneShotOptions) (*oneShot, error) {
 	if strings.TrimSpace(req.GetPrompt()) == "" {
 		return nil, errors.New("prompt is required")
 	}
@@ -173,10 +201,15 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 			launch.Command = append(launch.Command[:1:1], rest...)
 		}
 	}
-	// What a session in the sandbox asks runs in it too.
+	// What a session in the sandbox asks runs in it too. Fail closed if a
+	// non-empty parent session ID is unknown.
+	parentID := strings.TrimSpace(req.GetParentSessionId())
 	d.sessionMu.Lock()
-	parentSandbox := d.saved[strings.TrimSpace(req.GetParentSessionId())].Sandbox
+	parentSandbox, known := d.sandboxModeLocked(parentID)
 	d.sessionMu.Unlock()
+	if !known {
+		return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parentID)
+	}
 	if opts.minSandbox != "" {
 		parentSandbox = agentspec.InheritedSandbox(opts.minSandbox, parentSandbox)
 	}
@@ -184,11 +217,50 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if opts.noTools && launch.Sandbox == agentspec.SandboxWorkspaceSSH {
 		launch.Sandbox = agentspec.SandboxWorkspace
 	}
-	if launch.Sandbox != "" {
-		if err := d.workspaceSandbox().Supported(); err != nil {
-			return nil, fmt.Errorf("agent %q runs in the workspace sandbox: %w", agentspec.Target(agentName, req.GetProfile()), err)
+	if err := d.checkRunnable(agentspec.Target(agentName, req.GetProfile()), launch); err != nil {
+		return nil, err
+	}
+	o := &oneShot{req: req, opts: opts, agentName: agentName, format: format, workDir: workDir, configured: configured, launch: launch}
+	if err := o.checkSandbox(d); err != nil {
+		return nil, err
+	}
+	if !launch.IsACP() || opts.ompSide != nil {
+		if len(launch.Command) == 0 {
+			return nil, fmt.Errorf("agent %q has an empty command", agentName)
+		}
+		entry, ok := agentreg.Native(agentName, launch.Command[0])
+		if !ok {
+			return nil, fmt.Errorf("agent %q cannot run one-shot prompts through a custom wrapper", agentName)
+		}
+		if _, ok := entry.Driver.(agent.OneShot); !ok {
+			return nil, fmt.Errorf("agent %q does not support one-shot prompts", agentName)
 		}
 	}
+	return o, nil
+}
+
+// extraDirs are the folders, besides its own, that o runs in: its
+// project's, unless it runs without tools.
+func (o *oneShot) extraDirs(d *Daemon) []string {
+	if o.opts.noTools {
+		return nil
+	}
+	return d.projectDirs(o.workDir)
+}
+
+// checkSandbox refuses a sandboxed o that its sandbox, in the folders it
+// runs in, could not run.
+func (o *oneShot) checkSandbox(d *Daemon) error {
+	if o.launch.Sandbox == "" {
+		return nil
+	}
+	launch := o.launch
+	return d.checkSandbox("oneshot-"+newSessionID(), o.agentName, &launch, sandboxRoots(o.workDir, o.extraDirs(d)))
+}
+
+// runOneShot runs o.
+func (d *Daemon) runOneShot(ctx context.Context, o *oneShot) (*protocol.AgentPromptResult, error) {
+	req, opts, agentName, format, workDir, configured, launch := o.req, o.opts, o.agentName, o.format, o.workDir, o.configured, o.launch
 	if err := d.resolveLaunchSecretsWith(ctx, agentName, req.GetProfile(), nil, configured, &launch); err != nil {
 		return nil, err
 	}
@@ -203,19 +275,13 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 	if parentID := strings.TrimSpace(req.GetParentSessionId()); parentID != "" {
 		launch.SetEnv("AGENT_MAKO_PARENT", parentID)
 	}
-	var extraDirs []string
-	if !opts.noTools {
-		extraDirs = d.projectDirs(workDir)
-		if !launch.IsACP() {
-			launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
-		}
+	// Its sandbox, in these folders, was checked as it was planned (or
+	// moved: in).
+	extraDirs := o.extraDirs(d)
+	if !opts.noTools && !launch.IsACP() {
+		launch.Command = withProjectDirs(agentName, launch.Command, extraDirs)
 	}
 	runID := "oneshot-" + newSessionID()
-	if launch.Sandbox != "" {
-		if err := d.checkSandbox(runID, agentName, &launch, sandboxRoots(workDir, extraDirs)); err != nil {
-			return nil, err
-		}
-	}
 	sandboxHome, err := d.withSandboxHome(agentName, &launch)
 	if err != nil {
 		return nil, err
@@ -225,17 +291,8 @@ func (d *Daemon) runAgentPromptWith(ctx context.Context, req *protocol.RunAgentP
 		return d.runACPOneShot(ctx, req, agentName, format, &launch, workDir, extraDirs, runID, sandboxHome)
 	}
 
-	if len(launch.Command) == 0 {
-		return nil, fmt.Errorf("agent %q has an empty command", agentName)
-	}
-	entry, ok := agentreg.Native(agentName, launch.Command[0])
-	if !ok {
-		return nil, fmt.Errorf("agent %q cannot run one-shot prompts through a custom wrapper", agentName)
-	}
-	osDriver, ok := entry.Driver.(agent.OneShot)
-	if !ok {
-		return nil, fmt.Errorf("agent %q does not support one-shot prompts", agentName)
-	}
+	entry, _ := agentreg.Native(agentName, launch.Command[0]) // planOneShot checked it
+	osDriver := entry.Driver.(agent.OneShot)
 
 	if !opts.noTools {
 		if _, isPreTool := entry.Driver.(agent.PreToolHooks); isPreTool {

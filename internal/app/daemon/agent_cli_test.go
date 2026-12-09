@@ -328,6 +328,12 @@ func TestAgySidecarNativeDelivery(t *testing.T) {
 	s.SetConversation("conv-agy-42", "")
 	s.SetStatus(protocol.AgentWorking) // even mid-turn, native push delivers immediately
 	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[s.ID()] = savedSession{Info: s.Info()}
+	d.sessionMu.Unlock()
 
 	_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
 	defer release()

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/dev/zed"
 	"github.com/ironpark/mako/internal/sys/homefs"
@@ -94,10 +96,33 @@ func (d *Daemon) configuredSandbox(name, profile string) (string, error) {
 	return p.EffectiveSandbox(a)
 }
 
+// sandboxModeLocked returns session id's sandbox mode and whether id is
+// known. An empty id represents no session ("", true). While a start is in
+// flight, startingSandbox overlays d.saved without mutating it. Any non-empty
+// id absent from both maps returns ("", false) so callers fail closed.
+// The caller holds sessionMu.
+func (d *Daemon) sandboxModeLocked(id string) (mode string, known bool) {
+	if id == "" {
+		return "", true
+	}
+	if mode, ok := d.startingSandbox[id]; ok {
+		return mode, true
+	}
+	if e, ok := d.saved[id]; ok {
+		return e.Sandbox, true
+	}
+	return "", false
+}
+
 // sandboxedLocked reports whether session id runs, or ran, in the
-// sandbox. The caller holds sessionMu.
+// sandbox. Unknown non-empty session IDs fail closed (true).
+// The caller holds sessionMu.
 func (d *Daemon) sandboxedLocked(id string) bool {
-	return id != "" && d.saved[id].Sandbox != ""
+	if id == "" {
+		return false
+	}
+	mode, known := d.sandboxModeLocked(id)
+	return !known || mode != ""
 }
 
 // sandboxed is sandboxedLocked for a caller without sessionMu.
@@ -105,6 +130,43 @@ func (d *Daemon) sandboxed(id string) bool {
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
 	return d.sandboxedLocked(id)
+}
+
+// A catalogLimit is how far the model catalogs asked for, or by, one
+// session may go, decided once for all of them: a later lookup by its ID
+// could find another generation of it, or none.
+type catalogLimit struct{ cacheOnly bool }
+
+// catalogLimitFor is the limit of session id's catalogs: none for no
+// session (""), and no further than their caches for a sandboxed one, an
+// agent a catalog ran for which would run outside the sandbox, or for one
+// whose sandbox is unknown (fail-closed).
+func (d *Daemon) catalogLimitFor(id string) catalogLimit {
+	if id == "" {
+		return catalogLimit{}
+	}
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	mode, known := d.sandboxModeLocked(id)
+	return catalogLimit{cacheOnly: !known || mode != ""}
+}
+
+// catalogLimitOf is catalogLimitFor of s, the generation of its session
+// registered: no further than caches for one not (any longer) registered.
+func (d *Daemon) catalogLimitOf(s *session.Session) catalogLimit {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	registered, _ := d.sessions.get(s.ID())
+	mode, known := d.sandboxModeLocked(s.ID())
+	return catalogLimit{cacheOnly: registered != s || !known || mode != ""}
+}
+
+// mode is mode as far as l lets it go.
+func (l catalogLimit) mode(mode agent.CatalogMode) agent.CatalogMode {
+	if l.cacheOnly {
+		return agent.CatalogCacheOnly
+	}
+	return mode
 }
 
 // sandboxSpec is the sandbox a run named id, of agent agentName in mode,
@@ -571,6 +633,11 @@ func isNative(name, program string) bool {
 // withSandboxHome gives a sandboxed launch of agentName its sandbox home,
 // and an unsandboxed one the isolated home when the node isolates them.
 func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (string, error) {
+	if launch.IsRemoteACP() {
+		// Mako starts no process of an agent it only dials, so makes none
+		// a home (or its skills); nor can it sandbox one.
+		return "", checkConfinable(agentName, *launch)
+	}
 	if launch.Sandbox == "" {
 		if d.isolateHome() {
 			return "", agentspec.ApplyIsolatedHome(agentName, launch)
@@ -584,7 +651,75 @@ func (d *Daemon) withSandboxHome(agentName string, launch *agentspec.Launch) (st
 }
 
 // errSandboxRemote is why a sandboxed session cannot start one elsewhere.
-var errSandboxRemote = errors.New("a sandboxed session cannot start sessions on other nodes, which would run outside its sandbox")
+var errSandboxRemote = errors.New("a sandboxed session cannot start sessions, or run agents, on other nodes, which would run outside its sandbox")
+
+// refuseRemoteFromSandbox fails when session id, in the sandbox (or unknown,
+// fail-closed), would have another node start a session or run an agent for
+// it: no request carries its sandbox there, so it would run outside it.
+func (d *Daemon) refuseRemoteFromSandbox(id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil
+	}
+	d.sessionMu.Lock()
+	mode, known := d.sandboxModeLocked(id)
+	d.sessionMu.Unlock()
+	if !known || mode != "" {
+		return errSandboxRemote
+	}
+	return nil
+}
+
+// errSandboxEndpoint is why a launch that must run in a sandbox it did not
+// configure (its parent's, or the one its saved session ran in) cannot be
+// an ACP agent mako only reaches at its endpoint. Resolve refuses one that
+// configures a sandbox itself (agentspec.ErrSandboxEndpoint).
+var errSandboxEndpoint = errors.New("a sandboxed session cannot start an ACP agent mako only reaches at its endpoint: the sandbox can't confine a process mako doesn't start")
+
+// checkConfinable fails closed when launch must run in a sandbox but is an
+// ACP agent mako only dials, before anything is made for that sandbox.
+func checkConfinable(target string, launch agentspec.Launch) error {
+	if launch.Sandbox != "" && launch.IsRemoteACP() {
+		return fmt.Errorf("agent %q: %w", target, errSandboxEndpoint)
+	}
+	return nil
+}
+
+// errEndpointSessionCore is why a daemon without mako-core starts no
+// session of an endpoint-only ACP agent.
+var errEndpointSessionCore = errors.New("a session of an ACP agent reached at its endpoint needs mako-core, which keeps its connection across daemon restarts; this daemon runs without it")
+
+// checkRunnable is what any run of an agent's launch refuses, session or
+// one-shot, before anything is done for it: a sandbox it can't confine
+// (checkConfinable), or one this platform has no backend for.
+func (d *Daemon) checkRunnable(target string, launch agentspec.Launch) error {
+	if err := checkConfinable(target, launch); err != nil {
+		return err
+	}
+	if launch.Sandbox != "" {
+		if err := d.workspaceSandbox().Supported(); err != nil {
+			return fmt.Errorf("agent %q runs in the workspace sandbox: %w", target, err)
+		}
+	}
+	return nil
+}
+
+// checkLaunch is what a session's start refuses of the launch it settled
+// (its sandbox included), before anything is done for it: what no run of
+// it can do (checkRunnable), a folder it was picked that it can't see
+// (checkSpawnFolder), or an endpoint without a core to hold its connection.
+func (d *Daemon) checkLaunch(ctx context.Context, target string, launch agentspec.Launch) error {
+	if err := d.checkRunnable(target, launch); err != nil {
+		return err
+	}
+	if err := checkSpawnFolder(ctx, launch); err != nil {
+		return err
+	}
+	if launch.IsRemoteACP() && d.coreBinary == "" {
+		return fmt.Errorf("agent %q: %w", target, errEndpointSessionCore)
+	}
+	return nil
+}
 
 // errSandboxWorktree is why a sandboxed session cannot ask the daemon to
 // create a new git worktree (which leaves its workspace roots and may run
@@ -859,6 +994,9 @@ func (d *Daemon) folderSandbox(dir string) string {
 	}
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
+	if d.sandboxedWorktreesBroken {
+		return agentspec.SandboxWorkspace
+	}
 	mode := ""
 	take := func(m string) {
 		if m == "" {
@@ -882,11 +1020,13 @@ func (d *Daemon) folderSandbox(dir string) string {
 		}
 	}
 	for _, info := range d.sessions.list() {
-		if !d.sandboxedLocked(info.GetId()) {
+		if !overlaps(info.GetWorktree().GetPath()) && !overlaps(info.GetProject()) {
 			continue
 		}
-		if overlaps(info.GetWorktree().GetPath()) || overlaps(info.GetProject()) {
-			take(d.saved[info.GetId()].Sandbox)
+		if m, known := d.sandboxModeLocked(info.GetId()); !known {
+			take(agentspec.SandboxWorkspace)
+		} else if m != "" {
+			take(m)
 		}
 	}
 	return mode
@@ -922,14 +1062,21 @@ func sandboxTier(mode string) int {
 func (d *Daemon) sandboxReach(from, to string, message bool) error {
 	d.sessionMu.Lock()
 	defer d.sessionMu.Unlock()
-	src := d.saved[from]
-	switch {
-	case src.Sandbox == "":
+	srcMode, srcKnown := d.sandboxModeLocked(from)
+	if !srcKnown {
+		return errSandboxReach
+	}
+	if srcMode == "" {
 		return nil
-	case message && to != "" && to == src.ParentID:
+	}
+	if message && to != "" && to == d.saved[from].ParentID {
 		return nil
-	case to != "" && d.sandboxedLocked(to) && sandboxTier(d.saved[to].Sandbox) <= sandboxTier(src.Sandbox):
-		return nil
+	}
+	if to != "" {
+		dstMode, dstKnown := d.sandboxModeLocked(to)
+		if dstKnown && dstMode != "" && sandboxTier(dstMode) <= sandboxTier(srcMode) {
+			return nil
+		}
 	}
 	return errSandboxReach
 }

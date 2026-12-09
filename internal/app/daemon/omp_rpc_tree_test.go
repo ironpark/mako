@@ -533,6 +533,12 @@ func TestReadAgentOMPRPCActiveBranchOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.sessions.add(caller)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[caller.ID()] = savedSession{Info: caller.Info()}
+	d.sessionMu.Unlock()
 	unreg := d.projectAgents.registerPeer(t.Context(), caller.ID(), "", "", "test-token")
 	t.Cleanup(unreg)
 	peer := d.projectAgents.activate(caller)

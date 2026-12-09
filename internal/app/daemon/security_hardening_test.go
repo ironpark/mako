@@ -1267,6 +1267,12 @@ scope = "global"
 			t.Fatal(err)
 		}
 		d.sessions.add(s)
+		d.sessionMu.Lock()
+		if d.saved == nil {
+			d.saved = map[string]savedSession{}
+		}
+		d.saved[id] = savedSession{Info: s.Info()}
+		d.sessionMu.Unlock()
 		_, release := d.projectAgents.server(ctx, "", id, "")
 		if allowSpec != "" {
 			d.projectAgents.setPluginAllow(id, allowSpec)

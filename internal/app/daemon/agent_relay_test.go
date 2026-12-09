@@ -145,6 +145,12 @@ func cloneSession(t *testing.T, d *Daemon, id, remote string) *agentPeer {
 	}
 	t.Cleanup(func() { s.Close() })
 	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[id] = savedSession{Info: s.Info()}
+	d.sessionMu.Unlock()
 	_, stop := d.projectAgents.server(t.Context(), "", id, "")
 	t.Cleanup(stop)
 	return d.projectAgents.activate(s)
@@ -511,4 +517,60 @@ func TestSpawnAndCommunicateAcrossNodesInRepoClones(t *testing.T) {
 	if _, err := a.stopProjectAgent(ctx, parentPeer, childSummary.ID); err != nil {
 		t.Fatalf("stop remote repo child failed: %v", err)
 	}
+}
+
+// Another node of the project lists an endpoint-only ACP agent of this one
+// among its spawnable presets and spawns it here; one behind an endpoint off
+// this machine can't be spawned into a folder of it (#170).
+func TestSpawnEndpointACPAgentAcrossNodes(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	e := serveFakeACPEndpoint(t, agentspec.ACPTransportHTTP, "v2")
+	faraway := agentspec.Agent{Protocol: agentspec.ProtocolACP, ACP: &agentspec.ACPSettings{
+		Transport: agentspec.ACPTransportHTTP, Endpoint: "http://192.0.2.1:9/acp", // TEST-NET-1: never dialed
+	}}
+	a := spawnableMeshDaemon(t, "endpoint-a", nil)
+	command, root := fakeAgent(t, "claude")
+	b := meshDaemonPrepared(t, "endpoint-b", func(cfg *config.Config) {
+		cfg.Workspace.SyncAgents = new(false)
+		cfg.Agents = map[string]agentspec.Agent{
+			"claude":  {Command: []string{command}, Env: map[string]string{"MAKO_FAKE_AGENT": "claude", "MAKO_FAKE_ROOT": root, "CLAUDE_CONFIG_DIR": root}},
+			"remote":  e.agent(),
+			"faraway": faraway,
+		}
+	}, withEndpointCore, p2pAddr(a))
+	letIn(t, b, a)
+	letIn(t, a, b)
+
+	dirA, dirB := t.TempDir(), t.TempDir()
+	a.projects.set([]*protocol.ProjectScope{{Id: "product", Name: "Product", Paths: []string{dirA}}})
+	b.projects.set([]*protocol.ProjectScope{{Id: "product", Name: "Product", Paths: []string{dirB}}})
+	a.pokeStatus()
+	b.pokeStatus()
+	parent, err := a.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: dirA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	parentPeer := a.projectAgents.peer(parent.ID())
+	waitFor(t, "endpoint-b's endpoint-only agent listed as spawnable", func() bool {
+		// endpoint-b takes a spawn only from a session it sees messaging.
+		if !b.remoteAgent("project:product", parent.ID()).GetAgentMessaging() {
+			return false
+		}
+		listed, err := a.listAgentProfiles(parentPeer, listAgentProfilesArgs{Node: "endpoint-b"})
+		return err == nil && slices.ContainsFunc(listed.Presets, func(p spawnablePreset) bool { return p.Target == "remote" })
+	})
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	if _, err := a.spawnProjectAgent(ctx, parentPeer, spawnAgentArgs{Node: "endpoint-b", Folder: dirB, Agent: "faraway", Prompt: "p"}); err == nil || !strings.Contains(err.Error(), errSpawnFolderEndpoint.Error()) {
+		t.Fatalf("spawned an agent off endpoint-b into a folder of it: %v", err)
+	}
+	child, err := a.spawnProjectAgent(ctx, parentPeer, spawnAgentArgs{Node: "endpoint-b", Folder: dirB, Agent: "remote", Prompt: "Run the remote suite"})
+	if err != nil {
+		t.Fatalf("remote spawn of the endpoint-only agent: %v", err)
+	}
+	if child.Node != "endpoint-b" || child.Agent != "remote" || child.ParentID != parent.ID() {
+		t.Fatalf("unexpected child: %+v", child)
+	}
+	waitForChatReply(t, b, child.ID, "Run the remote suite")
 }

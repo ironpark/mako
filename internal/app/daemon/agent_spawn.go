@@ -22,6 +22,82 @@ func usesProtocolPrompt(a agentspec.Agent) bool {
 	return a.IsACP() || strings.EqualFold(strings.TrimSpace(a.Protocol), agentspec.ProtocolOMPRPC)
 }
 
+// spawnPrompter is how a spawned session of a, which must be Launchable,
+// gets its task: nil for one prompted over its protocol once its session
+// opens, else its driver's startup prompt flags. It fails for an agent that
+// can't take Mako's MCP tools or a startup prompt.
+func spawnPrompter(a agentspec.Agent) (agent.Prompter, error) {
+	if usesProtocolPrompt(a) {
+		return nil, nil
+	}
+	driver, ok := agentreg.ByProgram(a.Command[0])
+	if !ok {
+		return nil, errors.New("this agent cannot receive Mako MCP tools")
+	}
+	if _, ok := driver.Driver.(agent.Servers); !ok {
+		return nil, errors.New("this agent cannot receive Mako MCP tools")
+	}
+	prompter, ok := driver.Driver.(agent.Prompter)
+	if !ok {
+		return nil, errors.New("this agent has no interactive startup prompt")
+	}
+	return prompter, nil
+}
+
+// spawnable reports whether sessions of a can be spawned for another agent.
+func spawnable(a agentspec.Agent) bool {
+	if !a.Launchable() {
+		return false
+	}
+	_, err := spawnPrompter(a)
+	return err == nil
+}
+
+// unconfinableReason is why no session of a's profile ("" for none) can be
+// started, whatever starts it (agentspec.Agent.Confinable), or "".
+func unconfinableReason(a agentspec.Agent, profile string) string {
+	if a.Confinable(profile) {
+		return ""
+	}
+	return agentspec.ErrSandboxEndpoint.Error()
+}
+
+// sessionlessReason is why no session of a's profile ("" for none) can be
+// started on this daemon, as checkLaunch refuses one, or "": one that
+// can't be confined, or one reached at its endpoint without a core here.
+func (d *Daemon) sessionlessReason(a agentspec.Agent, profile string) string {
+	if reason := unconfinableReason(a, profile); reason != "" {
+		return reason
+	}
+	if a.IsRemoteACP() && d.coreBinary == "" {
+		return errEndpointSessionCore.Error()
+	}
+	return ""
+}
+
+// errSpawnFolderEndpoint is why an agent reached at an ACP endpoint off this
+// machine cannot be spawned into a folder or worktree: it can't see them.
+var errSpawnFolderEndpoint = errors.New("this agent is reached at an ACP endpoint that does not share this machine's filesystem (only a Unix socket or a literal loopback address such as 127.0.0.1 does), so it cannot work in a folder or worktree of it; spawn it without folder, worktree or branch")
+
+type pickedFolderKey struct{}
+
+// pickingFolder marks a start whose requester picked its working folder: an
+// explicit folder, or a new worktree (spawn_agent's folder, worktree or
+// branch). Such a start is refused for an agent that can't see the folder.
+func pickingFolder(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pickedFolderKey{}, true)
+}
+
+// checkSpawnFolder fails when a start of launch picks a working folder of
+// this machine (pickingFolder) for an agent that can't see it. Starting a
+// session checks it on the launch it starts, before any worktree is made.
+func checkSpawnFolder(ctx context.Context, launch agentspec.Launch) error {
+	if picked, _ := ctx.Value(pickedFolderKey{}).(bool); picked && launch.IsRemoteACP() && !launch.ACP.LocalEndpoint() {
+		return errSpawnFolderEndpoint
+	}
+	return nil
+}
+
 func (d *Daemon) requireACPBridge(id string) (*acpBridge, error) {
 	b := d.acpBridge(id)
 	if b == nil {
@@ -54,25 +130,15 @@ func (d *Daemon) availableAgents() []availableAgent {
 	// What an agent may spawn: those this node offers, installed or on.
 	for _, name := range agentspec.Offered(configured) {
 		a, _ := agentspec.Lookup(name, configured)
-		if len(a.Command) == 0 {
+		if !spawnable(a) {
 			continue
 		}
-		if !usesProtocolPrompt(a) {
-			driver, ok := agentreg.ByProgram(a.Command[0])
-			if !ok {
-				continue
-			}
-			if _, ok := driver.Driver.(agent.Servers); !ok {
-				continue
-			}
-			if _, ok := driver.Driver.(agent.Prompter); !ok {
-				continue
-			}
-		}
-		available := availableAgent{Name: name, Spawnable: a.AgentAllowed() && d.agentMCPEnabled(nil), Profiles: []availableProfile{}}
+		reason := d.sessionlessReason(a, "")
+		available := availableAgent{Name: name, Spawnable: reason == "" && a.AgentAllowed() && d.agentMCPEnabled(nil), Reason: reason, Profiles: []availableProfile{}}
 		for _, p := range a.Profiles {
+			reason := d.sessionlessReason(a, p.Name)
 			available.Profiles = append(available.Profiles, availableProfile{
-				Name: p.Name, Description: p.Description, Spawnable: p.AgentAllowed() && d.agentMCPEnabled(p.ContextServers),
+				Name: p.Name, Description: p.Description, Spawnable: reason == "" && p.AgentAllowed() && d.agentMCPEnabled(p.ContextServers), Reason: reason,
 			})
 		}
 		out = append(out, available)
@@ -85,22 +151,10 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 	out := []spawnablePreset{}
 	for _, name := range agentspec.Offered(configured) {
 		a, _ := agentspec.Lookup(name, configured)
-		if len(a.Command) == 0 {
+		if !spawnable(a) {
 			continue
 		}
-		if !usesProtocolPrompt(a) {
-			driver, ok := agentreg.ByProgram(a.Command[0])
-			if !ok {
-				continue
-			}
-			if _, ok := driver.Driver.(agent.Servers); !ok {
-				continue
-			}
-			if _, ok := driver.Driver.(agent.Prompter); !ok {
-				continue
-			}
-		}
-		if a.AgentAllowed() && d.agentMCPEnabled(nil) {
+		if d.sessionlessReason(a, "") == "" && a.AgentAllowed() && d.agentMCPEnabled(nil) {
 			out = append(out, spawnablePreset{
 				Agent:  name,
 				Target: agentspec.Target(name, ""),
@@ -110,7 +164,7 @@ func (d *Daemon) spawnablePresets() []spawnablePreset {
 			})
 		}
 		for _, p := range a.Profiles {
-			if !p.AgentAllowed() || !d.agentMCPEnabled(p.ContextServers) {
+			if d.sessionlessReason(a, p.Name) != "" || !p.AgentAllowed() || !d.agentMCPEnabled(p.ContextServers) {
 				continue
 			}
 			out = append(out, spawnablePreset{
@@ -397,23 +451,16 @@ func (d *Daemon) spawnProjectAgent(ctx context.Context, peer *agentPeer, in spaw
 		in.Agent = info.GetAgent()
 	}
 	configured, ok := agentspec.Lookup(in.Agent, d.agents())
-	if !ok || len(configured.Command) == 0 {
+	if !ok || !configured.Launchable() {
 		return agentSummary{}, errors.New("unknown agent; use list_agents for available agents")
 	}
+	prompter, err := spawnPrompter(configured)
+	if err != nil {
+		return agentSummary{}, err
+	}
 	protocolPrompt := usesProtocolPrompt(configured)
-	var prompter agent.Prompter
-	if !protocolPrompt {
-		driver, ok := agentreg.ByProgram(configured.Command[0])
-		if !ok {
-			return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
-		}
-		if _, ok := driver.Driver.(agent.Servers); !ok {
-			return agentSummary{}, errors.New("this agent cannot receive Mako MCP tools")
-		}
-		prompter, ok = driver.Driver.(agent.Prompter)
-		if !ok {
-			return agentSummary{}, errors.New("this agent has no interactive startup prompt")
-		}
+	if explicitFolder || in.Worktree || strings.TrimSpace(in.Branch) != "" {
+		ctx = pickingFolder(ctx) // checked on the launch the start resolves
 	}
 	var picks *[]string
 	if in.Profile != "" {

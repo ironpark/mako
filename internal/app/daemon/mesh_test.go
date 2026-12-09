@@ -43,6 +43,13 @@ func meshDaemon(t *testing.T, name string, peers ...string) *Daemon {
 // before it starts.
 func meshDaemonWith(t *testing.T, name string, configure func(*config.Config), peers ...string) *Daemon {
 	t.Helper()
+	return meshDaemonPrepared(t, name, configure, nil, peers...)
+}
+
+// meshDaemonPrepared is meshDaemonWith with prepare run on the daemon
+// before it runs.
+func meshDaemonPrepared(t *testing.T, name string, configure func(*config.Config), prepare func(*Daemon), peers ...string) *Daemon {
+	t.Helper()
 	cfg := config.Default()
 	cfg.Name = name
 	cfg.P2P.Listen = "127.0.0.1:0"
@@ -55,6 +62,9 @@ func meshDaemonWith(t *testing.T, name string, configure func(*config.Config), p
 	d.dir = t.TempDir()
 	d.hookBinary = ""
 	d.lanOnly = true
+	if prepare != nil {
+		prepare(d)
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() { done <- d.Run(ctx) }()
@@ -109,6 +119,12 @@ func addSessionOf(t *testing.T, d *Daemon, id, agent string) {
 	}
 	t.Cleanup(func() { s.Close() })
 	d.sessions.add(s)
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved[id] = savedSession{Info: s.Info()}
+	d.sessionMu.Unlock()
 }
 
 func dialDaemon(t *testing.T, d *Daemon) *client.Client {

@@ -824,6 +824,12 @@ func TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted(t *testing.T) {
 	defer s.ExitHeadless(0)
 	s.SetConversation("conv-loop-1", "")
 	d2.sessions.add(s)
+	d2.sessionMu.Lock()
+	if d2.saved == nil {
+		d2.saved = map[string]savedSession{}
+	}
+	d2.saved[s.ID()] = savedSession{Info: s.Info()}
+	d2.sessionMu.Unlock()
 
 	serverConn, clientConn := net.Pipe()
 	go func() {

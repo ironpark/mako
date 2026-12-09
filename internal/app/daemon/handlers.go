@@ -57,7 +57,45 @@ func (d *Daemon) handleListSessions(ctx context.Context, stream *transport.Strea
 	return stream.Send(protocol.TypeSessions, env.GetId(), &protocol.Sessions{Sessions: sessions})
 }
 
+// remoteOwnsSession reports whether sessionID is known to live on remote
+// node targetNode (and not locally on this daemon).
+func (d *Daemon) remoteOwnsSession(targetNode, sessionID string) bool {
+	targetNode = strings.TrimSpace(targetNode)
+	sessionID = strings.TrimSpace(sessionID)
+	if targetNode == "" || sessionID == "" || d.local(targetNode) {
+		return false
+	}
+	d.sessionMu.Lock()
+	_, localKnown := d.sandboxModeLocked(sessionID)
+	d.sessionMu.Unlock()
+	if localKnown {
+		return false
+	}
+	for _, info := range d.meshSessions(d.routing()) {
+		if info.GetId() == sessionID && info.GetNodeId() == targetNode {
+			return true
+		}
+	}
+	if d.ssh != nil {
+		for _, info := range d.ssh.daemonSessions() {
+			if info.GetId() == sessionID && info.GetNodeId() == targetNode {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (d *Daemon) handleOpenSession(ctx context.Context, stream *transport.Stream, env *protocol.Envelope) error {
+	if req, err := protocol.Body[*protocol.OpenSession](env); err == nil {
+		if !d.local(req.GetNodeId()) && !d.isDirectSSH(req.GetNodeId()) {
+			if pid := strings.TrimSpace(req.GetParentSessionId()); pid != "" && !d.remoteOwnsSession(req.GetNodeId(), pid) {
+				if rerr := d.refuseRemoteFromSandbox(pid); rerr != nil {
+					return rerr
+				}
+			}
+		}
+	}
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.OpenSession) (*protocol.SessionInfo, error) {
 		var (
 			s   *session.Session
@@ -738,20 +776,23 @@ func (d *Daemon) applyDynamicModels(s *session.Session, models []agent.ModelInfo
 // models come from a dynamic ModelCatalog (such as agy). When the catalog
 // cache is warm it finishes synchronously before openSession returns; when
 // cold it continues in the background without blocking session startup.
-func (d *Daemon) seedDynamicModels(s *session.Session) {
+// The returned channel is closed once it is done.
+func (d *Daemon) seedDynamicModels(s *session.Session) <-chan struct{} {
+	done := make(chan struct{})
 	if s == nil {
-		return
+		close(done)
+		return done
 	}
 	cat, ok := d.dynamicModelCatalog(s.Agent())
 	if !ok {
-		return
+		close(done)
+		return done
 	}
-	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), false)
+	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), d.catalogLimitOf(s).mode(agent.CatalogCached))
 	parentCtx := d.ctx
 	if parentCtx == nil {
 		parentCtx = context.Background()
 	}
-	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		ctx, cancel := context.WithTimeout(parentCtx, 12*time.Second)
@@ -766,6 +807,7 @@ func (d *Daemon) seedDynamicModels(s *session.Session) {
 	case <-done:
 	case <-time.After(25 * time.Millisecond):
 	}
+	return done
 }
 
 // ensureDynamicModelsForConfigure loads (and refreshes if needed) the dynamic
@@ -775,10 +817,13 @@ func (d *Daemon) ensureDynamicModelsForConfigure(ctx context.Context, s *session
 	if !ok {
 		return nil
 	}
-	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), false)
+	// How far both lookups may go is decided once, of this session: the
+	// first may outlast it.
+	limit := d.catalogLimitOf(s)
+	req := agentspec.CatalogRequestForAgent(s.Agent(), d.isolateHome(), d.agents(), limit.mode(agent.CatalogCached))
 	models, err := cat.Catalog(ctx, req)
 	if err != nil || !catalogContainsModel(models, wantModel) {
-		req.Refresh = true
+		req.Mode = limit.mode(agent.CatalogRefresh)
 		if refreshed, rerr := cat.Catalog(ctx, req); rerr == nil && len(refreshed) > 0 {
 			models, err = refreshed, nil
 		} else if err == nil && rerr != nil && len(models) == 0 {

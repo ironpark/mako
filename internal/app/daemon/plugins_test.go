@@ -775,6 +775,12 @@ scope = "global"
 		}
 		t.Cleanup(func() { s.Close() })
 		d.sessions.add(s)
+		d.sessionMu.Lock()
+		if d.saved == nil {
+			d.saved = map[string]savedSession{}
+		}
+		d.saved[id] = savedSession{Info: s.Info()}
+		d.sessionMu.Unlock()
 		peer := d.projectAgents.activate(s)
 		if peer == nil {
 			t.Fatalf("failed to activate agent peer %s", id)

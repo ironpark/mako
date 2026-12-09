@@ -1612,3 +1612,90 @@ func TestSandboxedSubprocessCoreIsolationAndUpgrade(t *testing.T) {
 		runCase(t, makoHome, true)
 	})
 }
+
+// A session's sandbox is visible via startingSandbox before anything of it
+// runs (without mutating d.saved): its agent, and what it starts, find it
+// sandboxed from the moment it can call back, as it initializes. A start that
+// fails clears startingSandbox and leaves no saved entry behind.
+func TestASessionIsSavedSandboxedBeforeItsAgentRuns(t *testing.T) {
+	t.Setenv("MAKO_HOME", t.TempDir())
+	project := t.TempDir()
+	gated := agentspec.Agent{
+		Protocol: agentspec.ProtocolACP,
+		Command:  []string{os.Args[0]},
+		Env:      map[string]string{"MAKO_TEST_ACP_SERVER": "v2"},
+		ACP:      &agentspec.ACPSettings{Version: agentspec.ACPVersion2},
+	}
+	d, _ := newACPTestDaemon(t, map[string]agentspec.Agent{"gated": gated})
+	d.confinement = unconfinedSandbox{} // sandboxed on any unix, confined or not
+	d.sessionMu.Lock()
+	d.saved["boxparent"] = savedSession{Info: &protocol.SessionInfo{Id: "boxparent"}, Sandbox: agentspec.SandboxWorkspace}
+	d.saved["openparent"] = savedSession{Info: &protocol.SessionInfo{Id: "openparent"}}
+	d.sessionMu.Unlock()
+
+	start := func(ctx context.Context, parent string, n int) (string, string, <-chan error) {
+		ready, release := filepath.Join(project, "ready"+string(rune('0'+n))), filepath.Join(project, "release"+string(rune('0'+n)))
+		req := &protocol.OpenSession{Agent: "gated", Project: project, Env: map[string]string{"MAKO_TEST_ACP_INIT_READY": ready, "MAKO_TEST_ACP_INIT_RELEASE": release}}
+		id := newSessionID()
+		done := make(chan error, 1)
+		go func() {
+			_, err := d.startSessionAs(ctx, id, req, parent)
+			done <- err
+		}()
+		waitForWithin(t, 20*time.Second, "the agent to initialize", func() bool {
+			_, err := os.Stat(ready)
+			return err == nil
+		})
+		return id, release, done
+	}
+
+	// Sandboxed child: visible as sandboxed during init without mutating d.saved.
+	id, release, done := start(t.Context(), "boxparent", 1)
+	if _, ok := d.sessions.get(id); !ok {
+		t.Fatal("the session is not registered as its agent initializes")
+	}
+	if !d.sandboxed(id) {
+		t.Fatal("the session is not seen sandboxed as its agent initializes")
+	}
+	if _, ok := d.savedEntry(id); ok {
+		t.Fatal("coreless start speculatively mutated d.saved before commit")
+	}
+	if err := os.WriteFile(release, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	if !d.sandboxed(id) {
+		t.Fatal("the session lost its sandbox after commit")
+	}
+
+	// Unsandboxed child: explicitly known as unsandboxed during init via startingSandbox.
+	openID, openRelease, openDone := start(t.Context(), "openparent", 2)
+	if d.sandboxed(openID) {
+		t.Fatal("unsandboxed starting session was treated as sandboxed")
+	}
+	if err := os.WriteFile(openRelease, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := <-openDone; err != nil {
+		t.Fatalf("unsandboxed start: %v", err)
+	}
+
+	// Cancelled start: leaves no saved entry and removes startingSandbox overlay.
+	ctx, cancel := context.WithCancel(t.Context())
+	id, _, done = start(ctx, "boxparent", 3)
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("a cancelled start succeeded")
+	}
+	if entry, ok := d.savedEntry(id); ok {
+		t.Fatalf("a failed start left its saved entry: %+v", entry)
+	}
+	d.sessionMu.Lock()
+	_, stillOverlay := d.startingSandbox[id]
+	d.sessionMu.Unlock()
+	if stillOverlay {
+		t.Fatal("a failed start leaked its startingSandbox overlay")
+	}
+}

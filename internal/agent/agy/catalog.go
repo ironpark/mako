@@ -65,7 +65,8 @@ var (
 
 // Catalog discovers agy's available models by running `<program> models`,
 // cached for catalogCacheTTL per (program, HOME, SSH sign-in mode) unless
-// Refresh is true.
+// refreshing. Cache-only, it runs nothing, and lists what it last listed,
+// however old, or none.
 func (a *Agent) Catalog(ctx context.Context, req agent.CatalogRequest) ([]agent.ModelInfo, error) {
 	env := req.Env
 	bin := cmp.Or(req.Program, "agy")
@@ -74,11 +75,11 @@ func (a *Agent) Catalog(ctx context.Context, req agent.CatalogRequest) ([]agent.
 	if isSSH && sshVar == "" {
 		key += "ssh"
 	}
-	if !req.Refresh {
+	if req.Mode != agent.CatalogRefresh {
 		catalogMu.Lock()
 		entry, ok := catalogCache[key]
 		catalogMu.Unlock()
-		if ok && time.Since(entry.at) < catalogCacheTTL {
+		if req.Mode == agent.CatalogCacheOnly || (ok && time.Since(entry.at) < catalogCacheTTL) {
 			return slices.Clone(entry.models), nil
 		}
 	}

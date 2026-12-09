@@ -72,10 +72,17 @@ type Daemon struct {
 	// starting are the sessions whose launch is being made ready, each
 	// closed as its start ends; guarded by sessionMu.
 	starting map[string]chan struct{}
+	// startingSandbox is a lightweight read-overlay holding each in-flight
+	// start's resolved sandbox mode from launch check through start
+	// completion (without mutating d.saved); guarded by sessionMu.
+	startingSandbox map[string]string
 	// sandboxSeeds are the sandboxes sessions about to start for the
 	// first time run in, at least: a rewind's of the session it rewinds.
 	// Guarded by sessionMu; a start takes its own.
 	sandboxSeeds map[string]string
+	// recoveryErrs are why boot left sessions as saved, unresolved: each
+	// one's opening fails saying so. Guarded by sessionMu.
+	recoveryErrs map[string]error
 	// confinement confines sandboxed launches; nil is the system's
 	// workspace sandbox (see workspaceSandbox).
 	confinement confinement

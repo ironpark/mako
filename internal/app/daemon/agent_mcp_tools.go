@@ -68,12 +68,14 @@ type remoteNodeInfo struct {
 type availableAgent struct {
 	Name      string             `json:"name"`
 	Spawnable bool               `json:"spawnable" jsonschema:"Whether this agent can be spawned without a profile."`
+	Reason    string             `json:"reason,omitempty" jsonschema:"Why its configuration can't be spawned, when that is why it can't."`
 	Profiles  []availableProfile `json:"profiles"`
 }
 type availableProfile struct {
 	Name        string `json:"name"`
 	Description string `json:"description" jsonschema:"Specialties and guidance on when to choose this profile."`
 	Spawnable   bool   `json:"spawnable" jsonschema:"Whether this profile enables the Mako MCP tools required for spawning."`
+	Reason      string `json:"reason,omitempty" jsonschema:"Why its configuration can't be spawned, when that is why it can't."`
 }
 type spawnablePreset struct {
 	Agent       string `json:"agent" jsonschema:"Agent name to pass to spawn_agent."`

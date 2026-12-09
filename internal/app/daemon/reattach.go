@@ -125,8 +125,9 @@ func (d *Daemon) reattachCoresWithLegacy(ctx context.Context, run, legacyRun str
 			defer mu.Unlock()
 			if err != nil {
 				d.log.Warn("core recovery deferred", "session", id, "err", err)
+				d.noteRecoveryErr(id, err)
 				quarantine = append(quarantine, metas...)
-				if len(metas) == 0 && e.ACP != nil && e.RunID == "" && e.Intent == "live" {
+				if len(metas) == 0 && e.dialsEndpoint() && (e.Intent == "live" || errors.Is(err, errSandboxEndpoint) || errors.Is(err, errEndpointSessionCore)) {
 					// An offline remote server has no local core metadata. Protect
 					// its token files and continue booting the other sessions.
 					quarantine = append(quarantine, corewire.Metadata{SessionID: id, ACP: e.ACP})
@@ -189,6 +190,30 @@ func (d *Daemon) reattachCoresWithLegacy(ctx context.Context, run, legacyRun str
 		}
 	}
 	return liveIDs, live, quarantine, errors.Join(journalErr, ctx.Err())
+}
+
+// noteRecoveryErr records why boot could not recover session id, for its
+// opening to say.
+func (d *Daemon) noteRecoveryErr(id string, err error) {
+	d.sessionMu.Lock()
+	defer d.sessionMu.Unlock()
+	if d.recoveryErrs == nil {
+		d.recoveryErrs = map[string]error{}
+	}
+	d.recoveryErrs[id] = err
+}
+
+// unresolvedIntentError is why session id, left by a core operation (intent)
+// that boot did not resolve, cannot be started: with why boot couldn't,
+// when it said.
+func (d *Daemon) unresolvedIntentError(id, intent string) error {
+	d.sessionMu.Lock()
+	why := d.recoveryErrs[id]
+	d.sessionMu.Unlock()
+	if why != nil {
+		return fmt.Errorf("session %q has unresolved core intent %q: boot could not recover it: %w", id, intent, why)
+	}
+	return fmt.Errorf("session %q has unresolved core intent %q", id, intent)
 }
 
 type bootController struct {
@@ -264,7 +289,7 @@ func (d *Daemon) recoverCoreSession(ctx context.Context, run string, metaRun map
 	}
 	switch e.Intent {
 	case "live", "starting":
-		if exitCode == nil && (acpPeer != nil || (e.ACP != nil && e.RunID == "" && e.ACP.Transport != "stdio")) {
+		if exitCode == nil && (acpPeer != nil || e.dialsEndpoint()) {
 			if acpPeer == nil || acpPeer.meta.ACP != nil && ((acpPeer.meta.Mode == corewire.ModeStdio && acpPeer.client.Hello().HasCheckpoint) || (acpPeer.meta.Mode == corewire.ModeExec && acpPeer.meta.ACP.AgentSessionID != "")) {
 				return d.restoreACP(ctx, run, e, acpPeer)
 			}
@@ -747,12 +772,37 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, peer *bootController) (bool, error) {
 	info := e.Info
 	id := info.GetId()
+	if peer == nil && e.Sandbox != "" {
+		// Without a core of its own, the session dials an agent mako did
+		// not start, which its sandbox can't confine: one saved before
+		// sandboxes were refused for those. It stays as saved, refused
+		// before anything is done for it, until it is closed.
+		return false, fmt.Errorf("agent %q: %w", info.GetAgent(), errSandboxEndpoint)
+	}
+	if peer == nil && d.coreBinary == "" {
+		// Its connection is a core's to keep (errEndpointSessionCore): one
+		// this daemon, without one, neither has nor makes.
+		return false, fmt.Errorf("agent %q: %w", info.GetAgent(), errEndpointSessionCore)
+	}
 	launch, err := e.resolveLaunch(e.Request, e.Request.GetEnv(), d.agents())
 	if err != nil {
 		return false, err
 	}
 	if !launch.IsACP() {
 		return false, fmt.Errorf("saved agent %q no longer uses ACP", info.GetAgent())
+	}
+	if peer == nil && e.ACP != nil {
+		// The bridge speaks for the endpoint it reconnects to, which the
+		// configuration may since have moved: the model catalog it records,
+		// for one, is that endpoint's.
+		// Its other settings are the configuration's, or none: one its
+		// agent no longer has (as a stdio agent's, with no acp block).
+		var acp agentspec.ACPSettings
+		if launch.ACP != nil {
+			acp = *launch.ACP
+		}
+		acp.Transport, acp.Endpoint = acpSpecTransport(e.ACP.Transport), e.ACP.Endpoint
+		launch.ACP, launch.Command = &acp, nil
 	}
 	launch.Sandbox = e.Sandbox
 	dirs := d.projectDirs(info.GetProject())
@@ -1040,8 +1090,14 @@ func (b *acpBridge) restoreStdio(ctx context.Context, c *core.Client) error {
 }
 
 func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage) error {
+	dial := func() (detachableTransport, error) {
+		if b.execCore != nil {
+			return dialACPEndpointWithClient(ctx, b.coreMeta, newACPLoopbackHTTPClient())
+		}
+		return dialACPEndpoint(ctx, b.coreMeta)
+	}
 	if b.protoVersion == "v2" && b.coreMeta.ConnectionID != "" && len(initRaw) > 0 {
-		t, err := dialACPEndpoint(ctx, b.coreMeta)
+		t, err := dial()
 		if err != nil {
 			return err
 		}
@@ -1066,7 +1122,7 @@ func (b *acpBridge) restoreEndpoint(ctx context.Context, initRaw json.RawMessage
 		}
 	}
 
-	t, err := dialACPEndpoint(ctx, b.coreMeta)
+	t, err := dial()
 	if err != nil {
 		return err
 	}

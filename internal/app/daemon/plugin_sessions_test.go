@@ -160,6 +160,12 @@ wake = true
 	if err := a.Stop("ci", start("")); err != nil {
 		t.Fatal(err)
 	}
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved["parent-session"] = savedSession{Info: &protocol.SessionInfo{Id: "parent-session"}}
+	d.sessionMu.Unlock()
 	child := start("parent-session")
 	if err := m.Disown("ci"); err != nil {
 		t.Fatal(err)

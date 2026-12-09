@@ -10,13 +10,16 @@ import (
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/netip"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	acpgo "github.com/ironpark/acp-go"
 	"github.com/ironpark/acp-go/acphttp"
 	"github.com/ironpark/acp-go/router"
+	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/wire/corewire"
 )
@@ -296,8 +299,82 @@ func acpUnixDialContext(path string) func(context.Context, string, string) (net.
 	}
 }
 
+// errACPLoopbackRedirect is why the client of an ACP endpoint on this
+// machine (a Unix socket, or a literal loopback address) follows no
+// redirect: one could take it to an agent elsewhere, which the session
+// would take for one on this machine.
+var errACPLoopbackRedirect = errors.New("an ACP endpoint on this machine may not redirect elsewhere")
+
+// errACPNonLoopback is returned when a local/loopback ACP dial resolves to
+// a non-loopback address.
+var errACPNonLoopback = errors.New("an ACP loopback endpoint must connect to a loopback IP address")
+
+func refuseACPRedirect(*http.Request, []*http.Request) error { return errACPLoopbackRedirect }
+
+// loopbackDialControl verifies before connect(2) that the resolved remote
+// socket address is a loopback IP.
+func loopbackDialControl(_, address string, _ syscall.RawConn) error {
+	host, _, err := net.SplitHostPort(address)
+	if err != nil {
+		return errACPNonLoopback
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil || !ip.Unmap().IsLoopback() {
+		return errACPNonLoopback
+	}
+	return nil
+}
+
+// newACPLoopbackHTTPClientWithPeer returns an HTTP client for dialing a
+// loopback or local --mode exec ACP endpoint: it never uses a proxy, never
+// follows redirects, verifies in net.Dialer.Control that every dialed socket
+// connects to a loopback IP, and optionally records the connected peer addr.
+func newACPLoopbackHTTPClientWithPeer(peer *atomic.Pointer[net.Addr]) *http.Client {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.Proxy = nil
+	dialer := &net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   loopbackDialControl,
+	}
+	t.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := dialer.DialContext(ctx, network, addr)
+		if err == nil && peer != nil {
+			remote := conn.RemoteAddr()
+			peer.Store(&remote)
+		}
+		return conn, err
+	}
+	return &http.Client{
+		Transport:     t,
+		CheckRedirect: refuseACPRedirect,
+	}
+}
+
+func newACPLoopbackHTTPClient() *http.Client {
+	return newACPLoopbackHTTPClientWithPeer(nil)
+}
+
+// acpEndpointClient is the HTTP client for dialing an HTTP or WebSocket ACP
+// endpoint: for one at a literal loopback address (spec.LoopbackURL), which
+// mako treats as on this machine, one that uses no proxy, follows no
+// redirect, and verifies loopback in Dialer.Control so it reaches that
+// address and nothing else; nil, the default, for any other.
+func acpEndpointClient(endpoint string) *http.Client {
+	if !agentspec.LoopbackURL(endpoint) {
+		return nil
+	}
+	return newACPLoopbackHTTPClient()
+}
+
+// newACPUnixHTTPTransport is the transport of an HTTP ACP endpoint at the
+// Unix socket path, which, like a loopback one (acpEndpointClient), uses no
+// proxy and follows no redirect.
 func newACPUnixHTTPTransport(path, endpoint string, opts ...acphttp.ClientOption) *acpHTTPTransport {
-	client := &http.Client{Transport: &http.Transport{DialContext: acpUnixDialContext(path)}}
+	client := &http.Client{
+		Transport:     &http.Transport{DialContext: acpUnixDialContext(path)},
+		CheckRedirect: refuseACPRedirect,
+	}
 	return newACPHTTPTransport(endpoint, client, opts...)
 }
 

@@ -28,7 +28,7 @@ func TestCatalogRunsConfiguredProgram(t *testing.T) {
 	}
 	env := map[string]string{"HOME": t.TempDir()}
 	for _, model := range []string{"first-model", "second-model"} {
-		got, err := New().Catalog(t.Context(), agent.CatalogRequest{Program: writeAgy(model), Env: env})
+		got, err := New().Catalog(t.Context(), agent.CatalogRequest{Program: writeAgy(model), Env: env, Mode: agent.CatalogCached})
 		if err != nil {
 			t.Fatal(err)
 		}

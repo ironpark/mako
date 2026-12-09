@@ -257,6 +257,15 @@ printf 'proj=%s;mode=%s;node=%s;prof=%s;parent=%s' "$AGENT_MAKO_PROJECT" "$AGENT
 		t.Fatalf("expected meta prompt restriction error, got %v", err)
 	}
 
+	// Register an unsandboxed parent session so fail-closed parent sandbox
+	// lookup recognizes it.
+	d.sessionMu.Lock()
+	if d.saved == nil {
+		d.saved = map[string]savedSession{}
+	}
+	d.saved["sess-parent-1"] = savedSession{Info: &protocol.SessionInfo{Id: "sess-parent-1"}}
+	d.sessionMu.Unlock()
+
 	// Allowed profile runs with full AGENT_MAKO_* env vars including parent & profile.
 	res, err := c.RunAgentPrompt(ctx, &protocol.RunAgentPrompt{
 		Agent: "claude", Profile: "tmpl-ok", Project: workDir, Prompt: "hi", ParentSessionId: "sess-parent-1",
