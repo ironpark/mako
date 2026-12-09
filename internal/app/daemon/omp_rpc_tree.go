@@ -18,6 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/ompview"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -228,12 +229,12 @@ func (b *ompRPCBridge) ompTreeFork(ctx context.Context, entryID string) (ompview
 	ctx, cancel := context.WithTimeout(ctx, ompTreeTimeout)
 	defer cancel()
 	var out ompview.TreeFork
-	source, ok := b.d.savedSession(b.session.ID())
-	if !ok || source.Request == nil || !source.isOMPRPC() || source.TranscriptPath != b.sessionFile || source.Info.GetConversationId() != b.sessionID {
+	source, ok := b.d.savedRecord(b.session.ID())
+	if !ok || source.Def.Request == nil || !recordIsOMPRPC(source) || source.Conv.TranscriptPath != b.sessionFile || source.Conv.ConversationID != b.sessionID {
 		return out, errors.New("OMP source conversation no longer belongs to this session")
 	}
 	file := b.sessionFile
-	if err := transcript.Verify(source.Info, file); err != nil {
+	if err := transcript.Verify(sessionstore.SynthesizeStoppedInfo(source, b.d.config().NodeID), file); err != nil {
 		return out, fmt.Errorf("verify OMP source conversation: %w", err)
 	}
 	tree, stamp, err := b.ompTreeForkSource(ctx)
@@ -319,21 +320,21 @@ func (b *ompRPCBridge) ompTreeForkSource(ctx context.Context) (ompTreeSnapshot, 
 	return tree, stamp, err
 }
 
-func (d *Daemon) ompTreeForkSidecar(ctx context.Context, source savedSession, stage, entryID string) (forked omprpc.SessionState, cloneFile string, err error) {
-	req := source.Request
+func (d *Daemon) ompTreeForkSidecar(ctx context.Context, source *sessionstore.Record, stage, entryID string) (forked omprpc.SessionState, cloneFile string, err error) {
+	req := source.Def.Request
 	configured := d.agents()
-	launch, err := source.resolveLaunch(req, req.GetEnv(), configured)
+	launch, err := recordResolveLaunch(source, req, req.GetEnv(), configured)
 	if err != nil {
 		return forked, "", err
 	}
 	if len(launch.Command) == 0 || !isNative("omp", launch.Command[0]) {
 		return forked, "", errors.New("OMP tree branching requires a native omp command")
 	}
-	launch.Sandbox = source.Sandbox
+	launch.Sandbox = source.Def.Sandbox
 	id := conversationUUID()
-	dir := source.Info.GetProject()
-	if source.WorkDir != "" {
-		dir = source.WorkDir
+	dir := source.Place.Project
+	if source.Restore.WorkDir != "" {
+		dir = source.Restore.WorkDir
 	}
 	home, err := d.withSandboxHome("omp", &launch)
 	if err != nil {
@@ -344,7 +345,7 @@ func (d *Daemon) ompTreeForkSidecar(ctx context.Context, source savedSession, st
 	}
 	argv := ompTreeSidecarArgs(launch.Command)
 	argv = append(argv, "--mode", "rpc", "--no-ui", "--no-skills", "--no-rules", "--no-context-files", "--no-lsp",
-		"--session-dir", stage, "--session-id", id, "--fork", source.TranscriptPath)
+		"--session-dir", stage, "--session-id", id, "--fork", source.Conv.TranscriptPath)
 	if launch.Sandbox != "" {
 		box, cleanup, err := d.newSandbox(id, "omp", launch.Sandbox, sandboxRoots(dir, d.projectDirs(dir)), home, &launch.Launch)
 		if err != nil {

@@ -20,6 +20,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -179,22 +180,33 @@ func registerFakeLiveOMPRPCSession(t *testing.T, d *Daemon, id, project, convID,
 	s.SetStatus(protocol.AgentIdle)
 	bridge = newFakeOMPRPCBridge(t, d, s, st)
 
-	d.sessionMu.Lock()
+	info := s.Info()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID: id,
+		Def: sessionstore.Definition{
+			Request:  &protocol.OpenSession{Agent: "omp", Project: project},
+			NodeID:   info.GetNodeId(),
+			Agent:    info.GetAgent(),
+			Protocol: info.GetAgentProtocol(),
+			Headless: info.GetHeadless(),
+		},
+		Place: sessionstore.Place{Project: project},
+		Conv: sessionstore.Conversation{
+			ConversationID:        convID,
+			TranscriptPath:        transcriptPath,
+			OMPTranscriptExpected: true,
+		},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
+	bridge.run = run
+
 	d.sessions.add(s)
+	d.auxMu.Lock()
 	if d.ompRPCBridges == nil {
 		d.ompRPCBridges = make(map[string]*ompRPCBridge)
 	}
 	d.ompRPCBridges[id] = bridge
-	if d.saved == nil {
-		d.saved = make(map[string]savedSession)
-	}
-	d.saved[id] = savedSession{
-		Info:                  s.Info(),
-		Request:               &protocol.OpenSession{Agent: "omp", Project: project},
-		TranscriptPath:        transcriptPath,
-		OMPTranscriptExpected: true,
-	}
-	d.sessionMu.Unlock()
+	d.auxMu.Unlock()
 	t.Cleanup(func() {
 		d.removeOMPRPCBridge(id, bridge)
 		_ = s.Close()
@@ -334,9 +346,9 @@ func TestSleepSessionBlocksUnsettledOMPRPC(t *testing.T) {
 	}
 
 	// 6. Settled bridge allows sleep.
-	d.sessionMu.Lock()
+	d.auxMu.Lock()
 	d.ompRPCBridges[s.ID()] = b
-	d.sessionMu.Unlock()
+	d.auxMu.Unlock()
 	st.set(func(f *fakeOMPRPCState) { f.stateErr = ""; f.isSettled = true })
 	info, err := d.sleepSession(s.ID())
 	if err != nil {
@@ -394,9 +406,9 @@ func TestHandoffOMPRPCActiveBranchAndUnsettled(t *testing.T) {
 	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{SessionId: s.ID(), Agent: "claude"}); err == nil || !strings.Contains(err.Error(), "unavailable") {
 		t.Fatalf("switchSessionAgent with missing bridge = %v, want unavailable error", err)
 	}
-	d.sessionMu.Lock()
+	d.auxMu.Lock()
 	d.ompRPCBridges[s.ID()] = b
-	d.sessionMu.Unlock()
+	d.auxMu.Unlock()
 
 	// 3. Settled OMP RPC session queries get_tree (leaf "b"), switches, and archives OMPLeaf="b".
 	st.set(func(f *fakeOMPRPCState) { f.hasPendingAsyncWork = false; f.isSettled = true; f.leafID = "b" })
@@ -407,17 +419,17 @@ func TestHandoffOMPRPCActiveBranchAndUnsettled(t *testing.T) {
 	if res.GetHandoff().GetTotalTurns() != 1 {
 		t.Fatalf("handoff TotalTurns = %d, want 1 (active branch only)", res.GetHandoff().GetTotalTurns())
 	}
-	saved, ok := d.savedSession(s.ID())
-	if !ok || len(saved.Segments) != 1 {
-		t.Fatalf("saved segments = %+v, want 1", saved.Segments)
+	saved, ok := d.savedRecord(s.ID())
+	if !ok || len(saved.Conv.Segments) != 1 {
+		t.Fatalf("saved segments = %+v, want 1", saved)
 	}
-	seg := saved.Segments[0]
+	seg := saved.Conv.Segments[0]
 	if seg.AgentProtocol != agentspec.ProtocolOMPRPC || seg.OMPLeaf != "b" || !seg.OMPLeafKnown {
 		t.Fatalf("archived OMP segment = %+v, want protocol=omp-rpc leaf=b known=true", seg)
 	}
 
 	// 4. readSegmentMessages reads ONLY branch "b" (not disk active "c" or off-branch "d").
-	msgs, _ := d.readSegmentMessages(t.Context(), project, seg, saved.Sandbox)
+	msgs, _ := d.readSegmentMessages(t.Context(), project, seg, saved.Def.Sandbox)
 	var texts []string
 	for _, m := range msgs {
 		texts = append(texts, m.GetText())
@@ -484,12 +496,14 @@ func TestPromoteOMPRPCActiveBranchAndUnsettled(t *testing.T) {
 	}
 
 	// 3. Stopped OMP RPC session promotes with active-branch-only handoff (disk active leaf "c").
-	d.sessionMu.Lock()
 	d.sessions.remove(s.ID())
-	entry := d.saved[s.ID()]
-	entry.Info.State = protocol.StateStopped
-	d.saved[s.ID()] = entry
-	d.sessionMu.Unlock()
+	if run, ok := d.storeSessions().Run(s.ID()); ok {
+		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			return tx.EndRun(s.ID(), run, nil, sessionstore.EndRunOpts{})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	res, err := d.promoteSessionToWorktree(t.Context(), &protocol.PromoteToWorktree{SessionId: s.ID(), Branch: "wt-omp-branch"})
 	if err != nil {
@@ -498,18 +512,18 @@ func TestPromoteOMPRPCActiveBranchAndUnsettled(t *testing.T) {
 	if res.GetMode() != protocol.PromoteModeStopped {
 		t.Fatalf("promote mode = %q, want %q", res.GetMode(), protocol.PromoteModeStopped)
 	}
-	saved, ok := d.savedSession(s.ID())
-	if !ok || len(saved.Segments) != 1 {
-		t.Fatalf("promoted segments = %+v, want 1", saved.Segments)
+	saved, ok := d.savedRecord(s.ID())
+	if !ok || len(saved.Conv.Segments) != 1 {
+		t.Fatalf("promoted segments = %+v, want 1", saved)
 	}
-	if saved.Segments[0].AgentProtocol != agentspec.ProtocolOMPRPC {
-		t.Fatalf("segment AgentProtocol = %q, want %q", saved.Segments[0].AgentProtocol, agentspec.ProtocolOMPRPC)
+	if saved.Conv.Segments[0].AgentProtocol != agentspec.ProtocolOMPRPC {
+		t.Fatalf("segment AgentProtocol = %q, want %q", saved.Conv.Segments[0].AgentProtocol, agentspec.ProtocolOMPRPC)
 	}
-	if !strings.Contains(saved.PendingHandoff, "disk active branch answer") {
-		t.Fatalf("PendingHandoff missing active branch reply: %s", saved.PendingHandoff)
+	if !strings.Contains(saved.Outbox.PendingHandoff, "disk active branch answer") {
+		t.Fatalf("PendingHandoff missing active branch reply: %s", saved.Outbox.PendingHandoff)
 	}
-	if strings.Contains(saved.PendingHandoff, "navigated branch answer") || strings.Contains(saved.PendingHandoff, "off branch detour") {
-		t.Fatalf("PendingHandoff leaked off-branch messages: %s", saved.PendingHandoff)
+	if strings.Contains(saved.Outbox.PendingHandoff, "navigated branch answer") || strings.Contains(saved.Outbox.PendingHandoff, "off branch detour") {
+		t.Fatalf("PendingHandoff leaked off-branch messages: %s", saved.Outbox.PendingHandoff)
 	}
 }
 
@@ -533,12 +547,12 @@ func TestReadAgentOMPRPCActiveBranchOnly(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.sessions.add(caller)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[caller.ID()] = savedSession{Info: caller.Info()}
-	d.sessionMu.Unlock()
+	callerInfo := caller.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    caller.ID(),
+		Def:   sessionstore.Definition{NodeID: callerInfo.GetNodeId(), Agent: callerInfo.GetAgent(), Headless: callerInfo.GetHeadless()},
+		Place: sessionstore.Place{Project: callerInfo.GetProject()},
+	})
 	unreg := d.projectAgents.registerPeer(t.Context(), caller.ID(), "", "", "test-token")
 	t.Cleanup(unreg)
 	peer := d.projectAgents.activate(caller)
@@ -574,20 +588,12 @@ func TestReadAgentOMPRPCActiveBranchOnly(t *testing.T) {
 
 	// 3. Stopped OMP RPC session reads disk active branch ("c") only.
 	stoppedPath := writeBranchingOMPTranscript(t, t.TempDir(), "conv-omp-stopped")
-	d.sessionMu.Lock()
-	d.saved["stopped-omp"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:             "stopped-omp",
-			NodeId:         d.config().NodeID,
-			Agent:          "omp",
-			AgentProtocol:  agentspec.ProtocolOMPRPC,
-			Project:        project,
-			State:          protocol.StateStopped,
-			ConversationId: "conv-omp-stopped",
-		},
-		TranscriptPath: stoppedPath,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "stopped-omp",
+		Def:   sessionstore.Definition{NodeID: d.config().NodeID, Agent: "omp", Protocol: agentspec.ProtocolOMPRPC, Headless: true},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: "conv-omp-stopped", TranscriptPath: stoppedPath},
+	})
 	got, err = d.readProjectAgent(t.Context(), peer, readAgentArgs{SessionID: "stopped-omp"})
 	if err != nil {
 		t.Fatalf("readProjectAgent stopped OMP RPC: %v", err)
@@ -598,27 +604,23 @@ func TestReadAgentOMPRPCActiveBranchOnly(t *testing.T) {
 	}
 
 	// 4. Archived OMP RPC segment with OMPLeaf="b" returns only branch "b" when inspected by turn range.
-	d.sessionMu.Lock()
-	d.saved["archived-omp"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      "archived-omp",
-			NodeId:  d.config().NodeID,
-			Agent:   "claude",
-			Project: project,
-			State:   protocol.StateStopped,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "archived-omp",
+		Def:   sessionstore.Definition{NodeID: d.config().NodeID, Agent: "claude"},
+		Place: sessionstore.Place{Project: project},
+		Conv: sessionstore.Conversation{
+			Segments: []sessionstore.TranscriptSegment{{
+				Agent:          "omp",
+				AgentProtocol:  agentspec.ProtocolOMPRPC,
+				Project:        project,
+				ConversationID: "conv-omp-stopped",
+				TranscriptPath: stoppedPath,
+				OMPLeaf:        "b",
+				OMPLeafKnown:   true,
+				SandboxKnown:   true,
+			}},
 		},
-		Segments: []transcriptSegment{{
-			Agent:          "omp",
-			AgentProtocol:  agentspec.ProtocolOMPRPC,
-			Project:        project,
-			ConversationID: "conv-omp-stopped",
-			TranscriptPath: stoppedPath,
-			OMPLeaf:        "b",
-			OMPLeafKnown:   true,
-			SandboxKnown:   true,
-		}},
-	}
-	d.sessionMu.Unlock()
+	})
 	one := 1
 	got, err = d.readProjectAgent(t.Context(), peer, readAgentArgs{SessionID: "archived-omp", FromTurn: &one, ToTurn: &one})
 	if err != nil {

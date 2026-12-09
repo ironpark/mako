@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/repotrust"
@@ -110,17 +111,8 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 		// min_sandbox floor), enforce workspace sandbox inheritance so
 		// background or plugin fallback spawns cannot break out of the sandbox
 		// or fire unsandboxed lifecycle hooks.
-		d.sessionMu.Lock()
-		if d.sandboxSeeds == nil {
-			d.sandboxSeeds = map[string]string{}
-		}
-		d.sandboxSeeds[sid] = inherited
-		d.sessionMu.Unlock()
-		defer func() {
-			d.sessionMu.Lock()
-			delete(d.sandboxSeeds, sid)
-			d.sessionMu.Unlock()
-		}()
+		d.setSandboxSeed(sid, inherited)
+		defer d.clearSandboxSeed(sid)
 	}
 	child, err := d.startSessionWithOwner(ctx, sid, open, parent, "", plugin.ParentOfInstall(id, installID))
 	if err != nil {
@@ -174,12 +166,10 @@ func (a pluginAgents) FolderSandbox(root string) string {
 // workspace sandbox mode (implements plugin.SessionInspector).
 func (a pluginAgents) SessionSecurity(sessionID string) (yolo bool, sandbox string) {
 	d := a.d
-	d.sessionMu.Lock()
-	saved, hasSaved := d.saved[sessionID]
-	d.sessionMu.Unlock()
+	saved, hasSaved := d.storeSessions().Get(sessionID)
 	if hasSaved {
-		sandbox = saved.Sandbox
-		if req := saved.Request; req != nil {
+		sandbox = saved.Def.Sandbox
+		if req := saved.Def.Request; req != nil {
 			if req.Yolo != nil {
 				yolo = *req.Yolo
 			} else if configured, ok := agentspec.Lookup(req.GetAgent(), d.agents()); ok {
@@ -215,10 +205,13 @@ func (a pluginAgents) SessionSecurity(sessionID string) (yolo bool, sandbox stri
 	return yolo, sandbox
 }
 
-func isPluginOwned(saved savedSession, pluginID string, installID uint64) bool {
-	parent, parentInstall, _ := plugin.ParseParentInstall(saved.ParentID)
-	owner := cmp.Or(saved.PluginID, parent)
-	generation := saved.PluginInstallID
+func isPluginOwned(saved *sessionstore.Record, pluginID string, installID uint64) bool {
+	if saved == nil {
+		return false
+	}
+	parent, parentInstall, _ := plugin.ParseParentInstall(saved.Def.ParentID)
+	owner := cmp.Or(saved.Def.PluginID, parent)
+	generation := saved.Def.PluginInstallID
 	if generation == 0 && parent == owner {
 		generation = parentInstall
 	}
@@ -227,9 +220,7 @@ func isPluginOwned(saved savedSession, pluginID string, installID uint64) bool {
 
 func (a pluginAgents) Stop(id, sessionID string) error {
 	d := a.d
-	d.sessionMu.Lock()
-	saved, ok := d.saved[sessionID]
-	d.sessionMu.Unlock()
+	saved, ok := d.storeSessions().Get(sessionID)
 	if !ok {
 		if _, live := d.sessions.get(sessionID); !live {
 			return &plugin.HostError{Code: plugin.ErrNotFound, Message: fmt.Sprintf("no session %q runs on this node", sessionID)}
@@ -248,14 +239,12 @@ func (a pluginAgents) RollbackStart(sessionID string) error { return a.d.closeSe
 func (a pluginAgents) Running(id string) int {
 	d := a.d
 	installID := d.plugins.CurrentInstallID(id)
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	n := 0
-	for sid, saved := range d.saved {
+	for _, saved := range d.storeSessions().AllRecords() {
 		if !isPluginOwned(saved, id, installID) {
 			continue
 		}
-		if s, ok := d.sessions.get(sid); ok && s.Info().GetState() != protocol.StateExited {
+		if s, ok := d.sessions.get(saved.ID); ok && s.Info().GetState() != protocol.StateExited {
 			n++
 		}
 	}

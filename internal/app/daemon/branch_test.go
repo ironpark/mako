@@ -24,6 +24,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -163,13 +164,13 @@ func TestBranchSessionFromTurnCutoffAnchorsGoalAndDraft(t *testing.T) {
 		SourceRevision:  "live-future-rev",
 	})
 	d.sessions.add(src)
-	d.sessionMu.Lock()
-	d.saved[src.ID()] = savedSession{
-		Info:           src.Info(),
-		Request:        &protocol.OpenSession{Agent: "agy", Project: project},
-		TranscriptPath: logPath,
-	}
-	d.sessionMu.Unlock()
+	srcInfo := src.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    src.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "agy", Project: project}, NodeID: srcInfo.GetNodeId(), Agent: srcInfo.GetAgent()},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: convID, TranscriptPath: logPath},
+	})
 
 	// 1. Stale expected_conversation_id must be rejected with CodeChanged.
 	_, err = cli.BranchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
@@ -321,17 +322,15 @@ func TestBranchSessionFromTurnCutoffAnchorsGoalAndDraft(t *testing.T) {
 	), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	entry := d.saved[src.ID()]
-	entry.Segments = []transcriptSegment{{
+	entry := mustTestRecord(t, d, src.ID())
+	entry.Conv.Segments = []sessionstore.TranscriptSegment{{
 		Agent:          "agy",
 		Project:        project,
 		ConversationID: priorConvID,
 		TranscriptPath: priorLogPath,
 		TurnCount:      1,
 	}}
-	d.saved[src.ID()] = entry
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, *entry)
 
 	// Branch at current segment (latest, SegmentIndex == nil) Turn 1 ("/goal early active goal EARLY_GOAL"):
 	// priorTurns should include Segment 0's 1 turn + Segment 1's Turn 0 = 2 total turns!
@@ -464,17 +463,21 @@ func TestBranchSessionFromTurnResumeIsolation(t *testing.T) {
 	t.Cleanup(func() { _ = src.Close() })
 	src.SetConversation(srcUUID, logPath)
 	d.sessions.add(src)
-	d.sessionMu.Lock()
-	d.saved[src.ID()] = savedSession{
-		Info: src.Info(),
-		Request: &protocol.OpenSession{
-			Agent:   "claude",
-			Project: project,
-			Args:    []string{"--resume", srcUUID, "--model", "claude-sonnet-4-20250514", "old positional prompt"},
+	srcInfo := src.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: src.ID(),
+		Def: sessionstore.Definition{
+			Request: &protocol.OpenSession{
+				Agent:   "claude",
+				Project: project,
+				Args:    []string{"--resume", srcUUID, "--model", "claude-sonnet-4-20250514", "old positional prompt"},
+			},
+			NodeID: srcInfo.GetNodeId(),
+			Agent:  srcInfo.GetAgent(),
 		},
-		TranscriptPath: logPath,
-	}
-	d.sessionMu.Unlock()
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: srcUUID, TranscriptPath: logPath},
+	})
 
 	readArgs := func() []string {
 		t.Helper()
@@ -534,12 +537,12 @@ func TestBranchSessionFromTurnResumeIsolation(t *testing.T) {
 			}
 
 			// Verify persisted Request.Args is also stripped of --resume / srcUUID / positional args.
-			savedBranch, ok := d.savedSession(branchID)
+			savedBranch, ok := d.savedRecord(branchID)
 			if !ok {
-				t.Fatalf("branched session %q missing from d.saved", branchID)
+				t.Fatalf("branched session %q missing from sessionstore", branchID)
 			}
-			if slices.Contains(savedBranch.Request.GetArgs(), "--resume") || slices.Contains(savedBranch.Request.GetArgs(), srcUUID) {
-				t.Fatalf("saved branched Request.Args still contains source resume: %v", savedBranch.Request.GetArgs())
+			if slices.Contains(savedBranch.Def.Request.GetArgs(), "--resume") || slices.Contains(savedBranch.Def.Request.GetArgs(), srcUUID) {
+				t.Fatalf("saved branched Request.Args still contains source resume: %v", savedBranch.Def.Request.GetArgs())
 			}
 
 			// Wait for branch transcript to be written, stop/sleep the branch, then resume it:
@@ -551,15 +554,18 @@ func TestBranchSessionFromTurnResumeIsolation(t *testing.T) {
 			waitConversation(t, branchLive)
 			_ = branchLive.Close()
 			d.waitSessionCleanup(branchLive)
-			d.sessionMu.Lock()
 			d.sessions.remove(branchID)
-			ent := d.saved[branchID]
-			ent.Info = proto.CloneOf(ent.Info)
-			ent.Info.State = protocol.StateStopped
-			ent.Info.ConversationId = branchConvID
-			ent.TranscriptPath = branchLive.TranscriptPath()
-			d.saved[branchID] = ent
-			d.sessionMu.Unlock()
+			if run, ok := d.storeSessions().Run(branchID); ok {
+				if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+					return tx.EndRun(branchID, run, nil, sessionstore.EndRunOpts{})
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			ent := mustTestRecord(t, d, branchID)
+			ent.Conv.ConversationID = branchConvID
+			ent.Conv.TranscriptPath = branchLive.TranscriptPath()
+			seedTestRecord(t, d, *ent)
 
 			_ = os.Remove(filepath.Join(claudeRoot, "args.json"))
 			resumed, err := d.resumeSession(t.Context(), branchID)
@@ -694,13 +700,13 @@ func TestBranchSessionFromTurnPostCutoffToolResultAndModelExclusion(t *testing.T
 	// Report post-cutoff model on live session to prove branch does NOT use live model!
 	src.Report(&protocol.Usage{Model: lateModel})
 	d.sessions.add(src)
-	d.sessionMu.Lock()
-	d.saved[src.ID()] = savedSession{
-		Info:           src.Info(),
-		Request:        &protocol.OpenSession{Agent: "claude", Project: project},
-		TranscriptPath: logPath,
-	}
-	d.sessionMu.Unlock()
+	srcInfo := src.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    src.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "claude", Project: project}, NodeID: srcInfo.GetNodeId(), Agent: srcInfo.GetAgent()},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: convID, TranscriptPath: logPath},
+	})
 
 	res, err := cli.BranchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
 		SourceSessionId:        src.ID(),
@@ -781,14 +787,19 @@ func TestBranchSessionFromTurnSandboxInheritance(t *testing.T) {
 	t.Cleanup(func() { _ = src.Close() })
 	src.SetConversation(convID, logPath)
 	d.sessions.add(src)
-	d.sessionMu.Lock()
-	d.saved[src.ID()] = savedSession{
-		Info:           src.Info(),
-		Request:        &protocol.OpenSession{Agent: "agy", Project: project},
-		TranscriptPath: logPath,
-		Sandbox:        agentspec.SandboxWorkspace,
-	}
-	d.sessionMu.Unlock()
+	srcInfo := src.Info()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID: src.ID(),
+		Def: sessionstore.Definition{
+			Request: &protocol.OpenSession{Agent: "agy", Project: project},
+			NodeID:  srcInfo.GetNodeId(),
+			Agent:   srcInfo.GetAgent(),
+			Sandbox: agentspec.SandboxWorkspace,
+		},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: convID, TranscriptPath: logPath},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, src)
 
 	res, err := cli.BranchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
 		SourceSessionId:        src.ID(),
@@ -802,12 +813,12 @@ func TestBranchSessionFromTurnSandboxInheritance(t *testing.T) {
 	branchID := res.GetSession().GetId()
 	t.Cleanup(func() { _ = d.closeSession(branchID) })
 
-	savedBranch, ok := d.savedSession(branchID)
+	savedBranch, ok := d.savedRecord(branchID)
 	if !ok {
-		t.Fatalf("branched session %q missing from d.saved", branchID)
+		t.Fatalf("branched session %q missing from sessionstore", branchID)
 	}
-	if savedBranch.Sandbox != agentspec.SandboxWorkspace {
-		t.Fatalf("branched Sandbox = %q, want %q", savedBranch.Sandbox, agentspec.SandboxWorkspace)
+	if savedBranch.Def.Sandbox != agentspec.SandboxWorkspace {
+		t.Fatalf("branched Sandbox = %q, want %q", savedBranch.Def.Sandbox, agentspec.SandboxWorkspace)
 	}
 }
 
@@ -954,18 +965,28 @@ func TestBranchSessionFromTurnOMPRPCAndConcurrentChanges(t *testing.T) {
 		return "a1"
 	})
 
-	d.sessionMu.Lock()
+	srcInfo := src.Info()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID: src.ID(),
+		Def: sessionstore.Definition{
+			Request:  &protocol.OpenSession{Agent: "omp", Project: project},
+			NodeID:   srcInfo.GetNodeId(),
+			Agent:    srcInfo.GetAgent(),
+			Protocol: srcInfo.GetAgentProtocol(),
+			Headless: srcInfo.GetHeadless(),
+		},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: convID, TranscriptPath: logPath},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, src)
+	bridge.run = run
 	d.sessions.add(src)
+	d.auxMu.Lock()
 	if d.ompRPCBridges == nil {
 		d.ompRPCBridges = map[string]*ompRPCBridge{}
 	}
 	d.ompRPCBridges[src.ID()] = bridge
-	d.saved[src.ID()] = savedSession{
-		Info:           src.Info(),
-		Request:        &protocol.OpenSession{Agent: "omp", Project: project},
-		TranscriptPath: logPath,
-	}
-	d.sessionMu.Unlock()
+	d.auxMu.Unlock()
 
 	// (g) Empty expected_conversation_id must be rejected with CodeChanged when active convID is non-empty!
 	_, err = cli.BranchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
@@ -1061,17 +1082,15 @@ func TestBranchSessionFromTurnOMPRPCAndConcurrentChanges(t *testing.T) {
 
 	// Restore convID and verify empty expected_conversation_id on an archived segment is also rejected!
 	src.SetConversation(convID, logPath)
-	d.sessionMu.Lock()
-	ent := d.saved[src.ID()]
-	ent.Segments = []transcriptSegment{{
+	ent := mustTestRecord(t, d, src.ID())
+	ent.Conv.Segments = []sessionstore.TranscriptSegment{{
 		Agent:          "omp",
 		AgentProtocol:  agentspec.ProtocolOMPRPC,
 		Project:        project,
 		ConversationID: "archived-conv-id",
 		TranscriptPath: logPath,
 	}}
-	d.saved[src.ID()] = ent
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, *ent)
 	_, err = cli.BranchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
 		SourceSessionId: src.ID(),
 		SegmentIndex:    proto.Uint32(0),
@@ -1164,13 +1183,13 @@ func TestBranchSessionFromTurnLargeTranscriptAndRawPromptOver32KiB(t *testing.T)
 	t.Cleanup(func() { _ = src.Close() })
 	src.SetConversation(convID, logPath)
 	d.sessions.add(src)
-	d.sessionMu.Lock()
-	d.saved[src.ID()] = savedSession{
-		Info:           src.Info(),
-		Request:        &protocol.OpenSession{Agent: "claude", Project: project},
-		TranscriptPath: logPath,
-	}
-	d.sessionMu.Unlock()
+	srcInfo := src.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    src.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "claude", Project: project}, NodeID: srcInfo.GetNodeId(), Agent: srcInfo.GetAgent()},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: convID, TranscriptPath: logPath},
+	})
 
 	res, err := cli.BranchSessionFromTurn(t.Context(), &protocol.BranchSessionFromTurn{
 		SourceSessionId:        src.ID(),
@@ -1249,10 +1268,12 @@ func TestArchivedSegmentDividerJSONMetadata(t *testing.T) {
 	d := New(&config.Config{NodeID: "node-div"}, slog.New(slog.DiscardHandler))
 	sid := "sess-dividers"
 	now := time.Now().UTC()
-	d.saved = map[string]savedSession{
-		sid: {
-			Info: &protocol.SessionInfo{Id: sid, Agent: "codex", Project: project},
-			Segments: []transcriptSegment{
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    sid,
+		Def:   sessionstore.Definition{Agent: "codex"},
+		Place: sessionstore.Place{Project: project},
+		Conv: sessionstore.Conversation{
+			Segments: []sessionstore.TranscriptSegment{
 				{
 					Agent:          "claude",
 					SandboxKnown:   true,
@@ -1275,7 +1296,7 @@ func TestArchivedSegmentDividerJSONMetadata(t *testing.T) {
 				},
 			},
 		},
-	}
+	})
 
 	merged := d.withPriorSegments(t.Context(), sid, &protocol.Chat{
 		Supported:    true,

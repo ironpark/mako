@@ -508,9 +508,7 @@ func (m *worktreeHookManager) startSessionClose(
 			if !m.isCloseJobValid(wtPath, occGen, gen) {
 				return false
 			}
-			d.sessionMu.Lock()
-			defer d.sessionMu.Unlock()
-			return !d.hasSessionInWorktreeLocked(wtPath) && !d.worktreeSandboxedLocked(wtPath)
+			return !d.hasSessionInWorktree(wtPath) && !d.worktreeSandboxed(wtPath)
 		}
 		out, err := gitops.RunSessionCloseHook(jobCtx, wtCopy, sessionID, trusted, onBeforeRun)
 		if err != nil && !errors.Is(jobCtx.Err(), context.Canceled) {
@@ -575,7 +573,6 @@ func (d *Daemon) notifyWorktreeAgents(ctx context.Context, wtPath, notice string
 		return
 	}
 	var targets []*session.Session
-	d.sessionMu.Lock()
 	for _, info := range d.sessions.list() {
 		if info.GetState() != protocol.StateRunning {
 			continue
@@ -589,7 +586,6 @@ func (d *Daemon) notifyWorktreeAgents(ctx context.Context, wtPath, notice string
 			}
 		}
 	}
-	d.sessionMu.Unlock()
 	for _, s := range targets {
 		if ctx != nil && ctx.Err() != nil {
 			return
@@ -601,7 +597,7 @@ func (d *Daemon) notifyWorktreeAgents(ctx context.Context, wtPath, notice string
 // deliverSessionNotice delivers a concise system notice to a live agent
 // session using its native channel (OMP RPC, ACP, Codex or the MCP inbox)
 // or typing into the terminal otherwise. Must NEVER be called
-// while holding d.sessionMu (MCP inbox notes synchronously notify plugins which
+// while holding store locks (MCP inbox notes synchronously notify plugins which
 // call d.listSessions).
 func (d *Daemon) deliverSessionNotice(ctx context.Context, s *session.Session, notice string) bool {
 	if s == nil || strings.TrimSpace(notice) == "" {
@@ -670,18 +666,24 @@ func pathMatchesWorktree(p, canonicalWT string) bool {
 	return c != "" && (c == canonicalWT || homefs.Within(c, canonicalWT))
 }
 
-// hasSessionInWorktreeLocked reports whether any saved or live session currently
-// occupies wtPath (either via Worktree.Path or via Project inside wtPath).
-// Caller holds sessionMu.
-func (d *Daemon) hasSessionInWorktreeLocked(wtPath string) bool {
+// hasSessionInWorktree reports whether any saved, starting, or live session
+// currently occupies wtPath (either via Worktree.Path or via Project inside wtPath).
+func (d *Daemon) hasSessionInWorktree(wtPath string) bool {
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
 		return false
 	}
-	for _, entry := range d.saved {
-		if pathMatchesWorktree(entry.Info.GetWorktree().GetPath(), key) ||
-			pathMatchesWorktree(entry.Request.GetWorktree().GetPath(), key) ||
-			pathMatchesWorktree(entry.Info.GetProject(), key) {
+	for _, rec := range d.storeSessions().AllRecords() {
+		if pathMatchesWorktree(rec.Place.Worktree.GetPath(), key) ||
+			pathMatchesWorktree(rec.Def.Request.GetWorktree().GetPath(), key) ||
+			pathMatchesWorktree(rec.Place.Project, key) {
+			return true
+		}
+	}
+	for _, rp := range d.storeSessions().AllRuns() {
+		if pathMatchesWorktree(rp.Place.Worktree.GetPath(), key) ||
+			pathMatchesWorktree(rp.Launch.Request.GetWorktree().GetPath(), key) ||
+			pathMatchesWorktree(rp.Place.Project, key) {
 			return true
 		}
 	}

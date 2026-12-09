@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -271,9 +272,12 @@ func TestCodexBridgeGoalSurvivesConversationBindingAndThreadSwitch(t *testing.T)
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	d.saved[s.ID()] = savedSession{Info: s.Info()}
-	d.sessionMu.Unlock()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{NodeID: s.Info().GetNodeId(), Agent: "codex"},
+		Place: sessionstore.Place{Project: project},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 
 	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
 	if err != nil {
@@ -664,7 +668,7 @@ func TestCapGoalAndGoalActionBackendEnforcement(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		info       *protocol.SessionInfo
-		saved      savedSession
+		saved      *sessionstore.Record
 		configured map[string]agentspec.Agent
 		wantCap    bool
 	}{
@@ -689,7 +693,7 @@ func TestCapGoalAndGoalActionBackendEnforcement(t *testing.T) {
 		{
 			name:       "acp_agy_headless_running",
 			info:       &protocol.SessionInfo{Id: "a-acp", NodeId: nodeID, Agent: "agy", Headless: true, Caps: protocol.CapACP, State: protocol.StateRunning},
-			saved:      savedSession{ACPSessionID: "acp-1"},
+			saved:      &sessionstore.Record{Conv: sessionstore.Conversation{ACPSessionID: "acp-1"}},
 			configured: acpAgents,
 			wantCap:    false,
 		},
@@ -758,7 +762,7 @@ func TestCapGoalAndGoalActionBackendEnforcement(t *testing.T) {
 
 	// Once Codex bridge marks goals unsupported, CapGoal must turn off immediately.
 	cb.markGoalUnsupported(codexSess)
-	if got := d.computeDynamicSessionCaps(codexSess.Info(), savedSession{}, false, defaultAgents) & protocol.CapGoal; got != 0 {
+	if got := d.computeDynamicSessionCaps(codexSess.Info(), nil, false, defaultAgents) & protocol.CapGoal; got != 0 {
 		t.Fatalf("CapGoal stayed set after Codex markGoalUnsupported: %#x", got)
 	}
 

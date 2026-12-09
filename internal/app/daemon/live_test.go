@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -224,10 +225,13 @@ func TestLiveSocketDuringRecovery(t *testing.T) {
 	for _, path := range paths {
 		check(path, "missing", http.StatusServiceUnavailable)
 	}
-	d.sessionMu.Lock()
-	d.starting = map[string]chan struct{}{"starting": make(chan struct{})}
-	d.saved = map[string]savedSession{"unattached": {Intent: "live"}, "stopped": {}}
-	d.sessionMu.Unlock()
+	lease, err := d.storeSessions().AcquireLease(t.Context(), "starting", sessionstore.LeaseStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
+	seedTestRecordWithRun(t, d, sessionstore.Record{ID: "unattached"}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	seedTestRecord(t, d, sessionstore.Record{ID: "stopped"})
 	close(d.ready)
 	for _, path := range paths {
 		check(path, "missing", http.StatusNotFound)
@@ -363,12 +367,10 @@ func TestLiveModMessagesPollAndAck(t *testing.T) {
 	t.Cleanup(func() { _ = childSess.Close() })
 	d.sessions.add(childSess)
 	childSess.SetStatus(protocol.AgentWorking)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved["claude-child"] = savedSession{ParentID: "claude-main"}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:  "claude-child",
+		Def: sessionstore.Definition{ParentID: "claude-main"},
+	})
 
 	statusResp := post("/mako/status", liveMakoStatusReq{Session: "claude-main", Token: token})
 	defer statusResp.Body.Close()

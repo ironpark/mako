@@ -140,8 +140,8 @@ func (d *Daemon) resolveMetaPromptProjectDir(projectDir, sessionID string, built
 				}
 			}
 		}
-		if saved, ok := d.savedSession(sid); ok && saved.Info != nil {
-			if p := strings.TrimSpace(saved.Info.GetProject()); p != "" {
+		if saved, ok := d.savedRecord(sid); ok {
+			if p := strings.TrimSpace(saved.Place.Project); p != "" {
 				return p
 			}
 		}

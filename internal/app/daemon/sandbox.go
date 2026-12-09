@@ -96,40 +96,14 @@ func (d *Daemon) configuredSandbox(name, profile string) (string, error) {
 	return p.EffectiveSandbox(a)
 }
 
-// sandboxModeLocked returns session id's sandbox mode and whether id is
-// known. An empty id represents no session ("", true). While a start is in
-// flight, startingSandbox overlays d.saved without mutating it. Any non-empty
-// id absent from both maps returns ("", false) so callers fail closed.
-// The caller holds sessionMu.
-func (d *Daemon) sandboxModeLocked(id string) (mode string, known bool) {
-	if id == "" {
-		return "", true
-	}
-	if mode, ok := d.startingSandbox[id]; ok {
-		return mode, true
-	}
-	if e, ok := d.saved[id]; ok {
-		return e.Sandbox, true
-	}
-	return "", false
-}
-
-// sandboxedLocked reports whether session id runs, or ran, in the
-// sandbox. Unknown non-empty session IDs fail closed (true).
-// The caller holds sessionMu.
-func (d *Daemon) sandboxedLocked(id string) bool {
+// sandboxed reports whether session id runs, or ran, in the sandbox.
+// Unknown non-empty session IDs fail closed (true).
+func (d *Daemon) sandboxed(id string) bool {
 	if id == "" {
 		return false
 	}
-	mode, known := d.sandboxModeLocked(id)
+	mode, known := d.storeSessions().Sandbox(id)
 	return !known || mode != ""
-}
-
-// sandboxed is sandboxedLocked for a caller without sessionMu.
-func (d *Daemon) sandboxed(id string) bool {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	return d.sandboxedLocked(id)
 }
 
 // A catalogLimit is how far the model catalogs asked for, or by, one
@@ -145,19 +119,15 @@ func (d *Daemon) catalogLimitFor(id string) catalogLimit {
 	if id == "" {
 		return catalogLimit{}
 	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	mode, known := d.sandboxModeLocked(id)
+	mode, known := d.storeSessions().Sandbox(id)
 	return catalogLimit{cacheOnly: !known || mode != ""}
 }
 
 // catalogLimitOf is catalogLimitFor of s, the generation of its session
 // registered: no further than caches for one not (any longer) registered.
 func (d *Daemon) catalogLimitOf(s *session.Session) catalogLimit {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	registered, _ := d.sessions.get(s.ID())
-	mode, known := d.sandboxModeLocked(s.ID())
+	mode, known := d.storeSessions().Sandbox(s.ID())
 	return catalogLimit{cacheOnly: registered != s || !known || mode != ""}
 }
 
@@ -661,9 +631,7 @@ func (d *Daemon) refuseRemoteFromSandbox(id string) error {
 	if id == "" {
 		return nil
 	}
-	d.sessionMu.Lock()
-	mode, known := d.sandboxModeLocked(id)
-	d.sessionMu.Unlock()
+	mode, known := d.storeSessions().Sandbox(id)
 	if !known || mode != "" {
 		return errSandboxRemote
 	}
@@ -750,13 +718,14 @@ type sandboxedWorktreesDisk struct {
 
 // loadSandboxedWorktrees restores persisted sandboxed worktree paths from
 // <dir>/sandboxed-worktrees.json and seeds any sandboxed worktrees already in
-// d.saved so daemon restarts never lose the sandbox taint flag for
+// sessionStore so daemon restarts never lose the sandbox taint flag for
 // teardown_cmd, session_close_cmd, or promotion. If an existing ledger file
 // cannot be read or parsed, sandboxedWorktreesBroken is set so all unconfined
 // hooks fail closed.
 func (d *Daemon) loadSandboxedWorktrees(dir string) {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
+	records := d.storeSessions().AllRecords()
+	d.auxMu.Lock()
+	defer d.auxMu.Unlock()
 	d.sandboxedWorktreesBroken = false
 	if dir != "" {
 		d.sandboxedWorktreesPath = filepath.Join(dir, sandboxedWorktreesFile)
@@ -791,11 +760,11 @@ func (d *Daemon) loadSandboxedWorktrees(dir string) {
 		}
 	}
 	added := false
-	for _, entry := range d.saved {
-		if entry.Sandbox == "" {
+	for _, rec := range records {
+		if rec.Def.Sandbox == "" {
 			continue
 		}
-		wt := cmp.Or(entry.Info.GetWorktree().GetPath(), entry.Request.GetWorktree().GetPath(), entry.Info.GetProject())
+		wt := cmp.Or(rec.Place.Worktree.GetPath(), rec.Def.Request.GetWorktree().GetPath(), rec.Place.Project)
 		if key := canonicalWorktreePath(wt); key != "" && !d.sandboxedWorktreesPersisted[key] {
 			d.sandboxedWorktrees[key] = true
 			added = true
@@ -842,7 +811,7 @@ func (d *Daemon) saveSandboxedWorktreesLocked() error {
 // session so removeWorktreeLocal, session_close_cmd, and promotion will never
 // run unconfined operations in it even after closeSession deletes the saved
 // entry or the daemon restarts. Propagates persistence errors and retries on
-// subsequent calls if an earlier write failed. Caller holds sessionMu.
+// subsequent calls if an earlier write failed. Caller holds auxMu.
 func (d *Daemon) noteSandboxedWorktreeLocked(wtPath string) error {
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
@@ -875,8 +844,8 @@ func (d *Daemon) persistSandboxedCheckout(wtPath, project string) error {
 	if len(paths) == 0 {
 		return nil
 	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
+	d.auxMu.Lock()
+	defer d.auxMu.Unlock()
 	for _, p := range paths {
 		if err := d.noteSandboxedWorktreeLocked(p); err != nil {
 			return fmt.Errorf("persist sandbox taint for %s: %w", p, err)
@@ -892,8 +861,8 @@ func (d *Daemon) forgetSandboxedWorktree(wtPath string) {
 	if key == "" {
 		return
 	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
+	d.auxMu.Lock()
+	defer d.auxMu.Unlock()
 	if d.sandboxedWorktreesBroken {
 		return
 	}
@@ -918,15 +887,6 @@ func (d *Daemon) forgetSandboxedWorktree(wtPath string) {
 // (fail closed), so unsandboxed teardown_cmd, session_close_cmd, or promotion
 // must not run there.
 func (d *Daemon) worktreeSandboxed(wtPath string) bool {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	return d.worktreeSandboxedLocked(wtPath)
-}
-
-func (d *Daemon) worktreeSandboxedLocked(wtPath string) bool {
-	if d.sandboxedWorktreesBroken {
-		return true
-	}
 	key := canonicalWorktreePath(wtPath)
 	if key == "" {
 		return false
@@ -935,23 +895,42 @@ func (d *Daemon) worktreeSandboxedLocked(wtPath string) bool {
 		c := canonicalWorktreePath(p)
 		return c != "" && (c == key || homefs.Within(c, key) || homefs.Within(key, c))
 	}
-	for p := range d.sandboxedWorktrees {
-		if matches(p) {
+	d.auxMu.Lock()
+	broken := d.sandboxedWorktreesBroken
+	if !broken {
+		for p := range d.sandboxedWorktrees {
+			if matches(p) {
+				d.auxMu.Unlock()
+				return true
+			}
+		}
+	}
+	d.auxMu.Unlock()
+	if broken {
+		return true
+	}
+	for _, rec := range d.storeSessions().AllRecords() {
+		if rec.Def.Sandbox == "" {
+			continue
+		}
+		if matches(rec.Place.Worktree.GetPath()) ||
+			matches(rec.Def.Request.GetWorktree().GetPath()) ||
+			matches(rec.Place.Project) {
 			return true
 		}
 	}
-	for _, entry := range d.saved {
-		if entry.Sandbox == "" {
+	for _, rp := range d.storeSessions().AllRuns() {
+		if rp.Launch.Sandbox == "" {
 			continue
 		}
-		if matches(entry.Info.GetWorktree().GetPath()) ||
-			matches(entry.Request.GetWorktree().GetPath()) ||
-			matches(entry.Info.GetProject()) {
+		if matches(rp.Place.Worktree.GetPath()) ||
+			matches(rp.Launch.Request.GetWorktree().GetPath()) ||
+			matches(rp.Place.Project) {
 			return true
 		}
 	}
 	for _, info := range d.sessions.list() {
-		if !d.sandboxedLocked(info.GetId()) {
+		if !d.sandboxed(info.GetId()) {
 			continue
 		}
 		if matches(info.GetWorktree().GetPath()) || matches(info.GetProject()) {
@@ -992,11 +971,6 @@ func (d *Daemon) folderSandbox(dir string) string {
 		}
 		return false
 	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	if d.sandboxedWorktreesBroken {
-		return agentspec.SandboxWorkspace
-	}
 	mode := ""
 	take := func(m string) {
 		if m == "" {
@@ -1004,26 +978,44 @@ func (d *Daemon) folderSandbox(dir string) string {
 		}
 		mode = agentspec.InheritedSandbox(mode, m)
 	}
-	for p := range d.sandboxedWorktrees {
-		if overlaps(p) {
-			take(agentspec.SandboxWorkspace)
+	d.auxMu.Lock()
+	broken := d.sandboxedWorktreesBroken
+	if !broken {
+		for p := range d.sandboxedWorktrees {
+			if overlaps(p) {
+				take(agentspec.SandboxWorkspace)
+			}
 		}
 	}
-	for _, entry := range d.saved {
-		if entry.Sandbox == "" {
+	d.auxMu.Unlock()
+	if broken {
+		return agentspec.SandboxWorkspace
+	}
+	for _, rec := range d.storeSessions().AllRecords() {
+		if rec.Def.Sandbox == "" {
 			continue
 		}
-		if overlaps(entry.Info.GetWorktree().GetPath()) ||
-			overlaps(entry.Request.GetWorktree().GetPath()) ||
-			overlaps(entry.Info.GetProject()) {
-			take(entry.Sandbox)
+		if overlaps(rec.Place.Worktree.GetPath()) ||
+			overlaps(rec.Def.Request.GetWorktree().GetPath()) ||
+			overlaps(rec.Place.Project) {
+			take(rec.Def.Sandbox)
+		}
+	}
+	for _, rp := range d.storeSessions().AllRuns() {
+		if rp.Launch.Sandbox == "" {
+			continue
+		}
+		if overlaps(rp.Place.Worktree.GetPath()) ||
+			overlaps(rp.Launch.Request.GetWorktree().GetPath()) ||
+			overlaps(rp.Place.Project) {
+			take(rp.Launch.Sandbox)
 		}
 	}
 	for _, info := range d.sessions.list() {
 		if !overlaps(info.GetWorktree().GetPath()) && !overlaps(info.GetProject()) {
 			continue
 		}
-		if m, known := d.sandboxModeLocked(info.GetId()); !known {
+		if m, known := d.storeSessions().Sandbox(info.GetId()); !known {
 			take(agentspec.SandboxWorkspace)
 		} else if m != "" {
 			take(m)
@@ -1060,20 +1052,26 @@ func sandboxTier(mode string) int {
 // started it to report back, and reach any sandboxed session of the same or
 // narrower tier; a session of another node is outside it.
 func (d *Daemon) sandboxReach(from, to string, message bool) error {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	srcMode, srcKnown := d.sandboxModeLocked(from)
+	srcMode, srcKnown := d.storeSessions().Sandbox(from)
 	if !srcKnown {
 		return errSandboxReach
 	}
 	if srcMode == "" {
 		return nil
 	}
-	if message && to != "" && to == d.saved[from].ParentID {
-		return nil
+	if message && to != "" {
+		parentID := ""
+		if rec, ok := d.storeSessions().Get(from); ok {
+			parentID = rec.Def.ParentID
+		} else if rp, ok := d.storeSessions().RunPersist(from); ok {
+			parentID = rp.Launch.ParentID
+		}
+		if to == parentID {
+			return nil
+		}
 	}
 	if to != "" {
-		dstMode, dstKnown := d.sandboxModeLocked(to)
+		dstMode, dstKnown := d.storeSessions().Sandbox(to)
 		if dstKnown && dstMode != "" && sandboxTier(dstMode) <= sandboxTier(srcMode) {
 			return nil
 		}

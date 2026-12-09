@@ -16,7 +16,7 @@ type fakeHost struct {
 	saves   int
 }
 
-func (f *fakeHost) WithSessionLock(fn func(SessionStore) error) error {
+func (f *fakeHost) WithHomeLock(_ []string, _ bool, fn func(SessionStore) error) error {
 	prev := maps.Clone(f.saved)
 	store := &fakeStore{host: f}
 	if err := fn(store); err != nil {

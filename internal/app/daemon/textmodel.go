@@ -6,11 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/textgen"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/providervault"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -349,14 +348,12 @@ func (d *Daemon) maybeGenerateBranchSlug(ctx context.Context, req *protocol.Open
 // needsSessionAutoTitle reports whether session id still exists and has neither
 // a user-assigned Name nor an existing AutoTitle.
 func (d *Daemon) needsSessionAutoTitle(id string) bool {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	entry, ok := d.saved[id]
+	rec, ok := d.storeSessions().Get(id)
 	s, live := d.sessions.get(id)
 	if !ok && !live {
 		return false
 	}
-	if ok && (entry.Info.GetName() != "" || entry.Info.GetAutoTitle() != "") {
+	if ok && (rec.Meta.Name != "" || rec.Meta.AutoTitle != "") {
 		return false
 	}
 	if live && (s.Info().GetName() != "" || s.AutoTitle() != "") {
@@ -430,6 +427,33 @@ func (d *Daemon) maybeGenerateSessionTitle(ctx context.Context, s *session.Sessi
 	}()
 }
 
+// setSessionAutoTitleForRun sets a session's auto_title unconditionally from a
+// run-scoped ACP SessionInfoUpdate callback (routing through RunSetAgentTitle
+// so pre-commit callbacks stage onto run instead of mutating Record).
+func (d *Daemon) setSessionAutoTitleForRun(run *sessionstore.Run, id, title string) {
+	title = strings.TrimSpace(title)
+	if id == "" || title == "" {
+		return
+	}
+	if run == nil {
+		d.setSessionAutoTitle(id, title)
+		return
+	}
+	applied := d.storeSessions().RunSetAgentTitle(run, title, "")
+	if !applied {
+		return
+	}
+	liveChanged := false
+	if s, live := d.sessions.get(id); live && s.AutoTitle() != title {
+		s.SetAutoTitle(title)
+		liveChanged = true
+	}
+	if liveChanged || applied {
+		d.changes.fire(true, false)
+		d.pokeStatus()
+	}
+}
+
 // setSessionAutoTitle sets a session's auto_title unconditionally (used when
 // an ACP agent reports a title via SessionInfoUpdate, which supersedes any
 // prior LLM-generated auto_title).
@@ -438,11 +462,9 @@ func (d *Daemon) setSessionAutoTitle(id, title string) {
 	if id == "" || title == "" {
 		return
 	}
-	d.sessionMu.Lock()
-	entry, ok := d.saved[id]
+	_, ok := d.storeSessions().Get(id)
 	s, live := d.sessions.get(id)
 	if !ok && !live {
-		d.sessionMu.Unlock()
 		return
 	}
 	liveChanged := false
@@ -451,54 +473,57 @@ func (d *Daemon) setSessionAutoTitle(id, title string) {
 		liveChanged = true
 	}
 	savedChanged := false
-	if ok && entry.Info.GetAutoTitle() != title {
-		entry.Info = proto.CloneOf(entry.Info)
-		entry.Info.AutoTitle = title
-		d.journalSessionLocked(id, entry)
-		savedChanged = true
+	if ok {
+		savedChanged = d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
+			if m.AutoTitle == title {
+				return false
+			}
+			m.AutoTitle = title
+			return true
+		})
 	}
-	d.sessionMu.Unlock()
 	if liveChanged || savedChanged {
 		d.changes.fire(true, false)
 		d.pokeStatus()
 	}
 }
 
-// setSessionAutoTitleIfEmpty atomically sets a session's auto_title under
-// sessionMu only if the session still exists and has neither a user-assigned
-// Name nor an existing AutoTitle (e.g. from ACP SessionInfoUpdate).
+// setSessionAutoTitleIfEmpty atomically sets a session's auto_title only if the
+// session still exists and has neither a user-assigned Name nor an existing
+// AutoTitle (e.g. from ACP SessionInfoUpdate).
 func (d *Daemon) setSessionAutoTitleIfEmpty(id, title string) bool {
 	title = strings.TrimSpace(title)
 	if id == "" || title == "" {
 		return false
 	}
-	d.sessionMu.Lock()
-	entry, ok := d.saved[id]
+	rec, ok := d.storeSessions().Get(id)
 	s, live := d.sessions.get(id)
 	if !ok && !live {
-		d.sessionMu.Unlock()
 		return false
 	}
-	if ok && (entry.Info.GetName() != "" || entry.Info.GetAutoTitle() != "") {
-		d.sessionMu.Unlock()
+	if ok && (rec.Meta.Name != "" || rec.Meta.AutoTitle != "") {
 		return false
 	}
 	if live && (s.Info().GetName() != "" || s.AutoTitle() != "") {
-		d.sessionMu.Unlock()
 		return false
 	}
 	if live {
 		if !s.SetAutoTitleIfEmpty(title) {
-			d.sessionMu.Unlock()
 			return false
 		}
 	}
 	if ok {
-		entry.Info = proto.CloneOf(entry.Info)
-		entry.Info.AutoTitle = title
-		d.journalSessionLocked(id, entry)
+		changed := d.storeSessions().SetTitles(id, func(m *sessionstore.Meta) bool {
+			if m.Name != "" || m.AutoTitle != "" {
+				return false
+			}
+			m.AutoTitle = title
+			return true
+		})
+		if !changed && !live {
+			return false
+		}
 	}
-	d.sessionMu.Unlock()
 	d.changes.fire(true, false)
 	d.pokeStatus()
 	return true

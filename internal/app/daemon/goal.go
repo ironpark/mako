@@ -174,7 +174,7 @@ func (d *Daemon) codexGoalAction(ctx context.Context, s *session.Session, b *cod
 }
 
 func (d *Daemon) commandGoalAction(ctx context.Context, s *session.Session, info *protocol.SessionInfo, action, objective string) (*protocol.SessionInfo, error) {
-	saved, _ := d.savedEntry(s.ID())
+	saved, _ := d.savedRecord(s.ID())
 	if d.acpBridge(s.ID()) != nil {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,

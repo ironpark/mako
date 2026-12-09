@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -83,22 +84,31 @@ func newTestOMPRPCBridge(t *testing.T, sessionID, convID, transcriptPath string)
 	close(b.initialized)
 	close(b.workDone)
 
-	d.sessionMu.Lock()
+	info := s.Info()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID: sessionID,
+		Def: sessionstore.Definition{
+			NodeID:   info.GetNodeId(),
+			Agent:    info.GetAgent(),
+			Protocol: info.GetAgentProtocol(),
+			Headless: info.GetHeadless(),
+		},
+		Place: sessionstore.Place{Project: info.GetProject()},
+		Conv: sessionstore.Conversation{
+			ConversationID: convID,
+			TranscriptPath: transcriptPath,
+		},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
+	b.run = run
+
+	d.auxMu.Lock()
 	if d.ompRPCBridges == nil {
 		d.ompRPCBridges = make(map[string]*ompRPCBridge)
 	}
 	d.ompRPCBridges[sessionID] = b
+	d.auxMu.Unlock()
 	d.sessions.add(s)
-	entry := savedSession{
-		Intent:         "live",
-		Info:           s.Info(),
-		TranscriptPath: transcriptPath,
-	}
-	if err := d.storeSessionLocked(sessionID, entry); err != nil {
-		d.sessionMu.Unlock()
-		t.Fatal(err)
-	}
-	d.sessionMu.Unlock()
 
 	t.Cleanup(func() {
 		cancel()

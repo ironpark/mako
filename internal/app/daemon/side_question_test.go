@@ -20,6 +20,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/detect"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -743,17 +744,14 @@ func TestAskSideQuestionFallbackSecurityAndDrivers(t *testing.T) {
 	// against a remote project path, saying why: not CodeUnsupported, which
 	// front-ends read as a daemon too old to know the request.
 	d, _ := startTestDaemonForGoal(t)
-	d.sessionMu.Lock()
-	d.saved["ssh-stopped"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      "ssh-stopped",
-			NodeId:  "ssh:remote-box",
-			Agent:   "opencode",
-			Project: "/srv/remote/repo",
-			State:   protocol.StateExited,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "ssh-stopped",
+		Def: sessionstore.Definition{
+			NodeID: "ssh:remote-box",
+			Agent:  "opencode",
 		},
-	}
-	d.sessionMu.Unlock()
+		Place: sessionstore.Place{Project: "/srv/remote/repo"},
+	})
 
 	_, err := d.askSideQuestion(t.Context(), &protocol.AskSideQuestion{
 		NodeId:    "ssh:remote-box",
@@ -782,17 +780,14 @@ func TestAskSideQuestionFallbackSecurityAndDrivers(t *testing.T) {
 
 	// A node with no zero-tool fallback agent says so, and not with
 	// CodeUnsupported: the daemon knows the request.
-	dNoClaude.sessionMu.Lock()
-	dNoClaude.saved["opencode-stopped"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      "opencode-stopped",
-			NodeId:  dNoClaude.config().NodeID,
-			Agent:   "opencode",
-			Project: t.TempDir(),
-			State:   protocol.StateExited,
+	seedTestRecord(t, dNoClaude, sessionstore.Record{
+		ID: "opencode-stopped",
+		Def: sessionstore.Definition{
+			NodeID: dNoClaude.config().NodeID,
+			Agent:  "opencode",
 		},
-	}
-	dNoClaude.sessionMu.Unlock()
+		Place: sessionstore.Place{Project: t.TempDir()},
+	})
 	_, err = dNoClaude.askSideQuestion(t.Context(), &protocol.AskSideQuestion{
 		NodeId:    dNoClaude.config().NodeID,
 		SessionId: "opencode-stopped",
@@ -823,19 +818,16 @@ printf 'PWD=%s\nPARENT=%s\nARGS=%s\n' "$(pwd)" "$AGENT_MAKO_PARENT" "$*"
 				},
 			}
 		})
-		dSand.sessionMu.Lock()
-		dSand.saved["boxed-opencode"] = savedSession{
-			Sandbox: agentspec.SandboxWorkspace,
-			Info: &protocol.SessionInfo{
-				Id:      "boxed-opencode",
-				NodeId:  dSand.config().NodeID,
+		seedTestRecord(t, dSand, sessionstore.Record{
+			ID: "boxed-opencode",
+			Def: sessionstore.Definition{
+				NodeID:  dSand.config().NodeID,
 				Agent:   "opencode",
 				Profile: "foreign-profile",
-				Project: projectDir,
-				State:   protocol.StateExited,
+				Sandbox: agentspec.SandboxWorkspace,
 			},
-		}
-		dSand.sessionMu.Unlock()
+			Place: sessionstore.Place{Project: projectDir},
+		})
 
 		res, err := dSand.askSideQuestion(t.Context(), &protocol.AskSideQuestion{
 			NodeId:    dSand.config().NodeID,
@@ -1657,16 +1649,15 @@ func TestCodexBridgeLateServerRequestDeniedDuringCleanup(t *testing.T) {
 func TestAskSideQuestionMultiTurnHistoryAndEscaping(t *testing.T) {
 	d, cli := startTestDaemonForGoal(t)
 	project := t.TempDir()
-	d.saved["side-multi"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      "side-multi",
-			NodeId:  d.config().NodeID,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "side-multi",
+		Def: sessionstore.Definition{
+			NodeID:  d.config().NodeID,
 			Agent:   "claude",
-			Project: project,
-			State:   protocol.StateStopped,
+			Request: &protocol.OpenSession{Agent: "claude", Project: project},
 		},
-		Request: &protocol.OpenSession{Agent: "claude", Project: project},
-	}
+		Place: sessionstore.Place{Project: project},
+	})
 
 	var capturedPrompt string
 	origRunner := testSideFallbackRunner
@@ -1707,16 +1698,15 @@ func TestAskSideQuestionMultiTurnHistoryAndEscaping(t *testing.T) {
 func TestAskSideQuestionClientDisconnectCancelsAndAllowsImmediateRetry(t *testing.T) {
 	d, cli := startTestDaemonForGoal(t)
 	project := t.TempDir()
-	d.saved["side-cancel"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      "side-cancel",
-			NodeId:  d.config().NodeID,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "side-cancel",
+		Def: sessionstore.Definition{
+			NodeID:  d.config().NodeID,
 			Agent:   "opencode",
-			Project: project,
-			State:   protocol.StateStopped,
+			Request: &protocol.OpenSession{Agent: "opencode", Project: project},
 		},
-		Request: &protocol.OpenSession{Agent: "opencode", Project: project},
-	}
+		Place: sessionstore.Place{Project: project},
+	})
 
 	started := make(chan struct{}, 2)
 	cancelled := make(chan struct{}, 2)

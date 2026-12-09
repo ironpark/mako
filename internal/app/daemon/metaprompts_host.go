@@ -16,8 +16,6 @@ import (
 	"sync"
 	"time"
 
-	"google.golang.org/protobuf/proto"
-
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt"
@@ -100,9 +98,7 @@ func (d *Daemon) newMetaPromptHost(req *protocol.RunMetaPrompt, projectDir, repo
 	}
 	var sandboxFloor string
 	if sessionID != "" {
-		d.sessionMu.Lock()
-		mode, known := d.sandboxModeLocked(sessionID)
-		d.sessionMu.Unlock()
+		mode, known := d.storeSessions().Sandbox(sessionID)
 		if !known {
 			// Fail closed if the caller session is unknown at host creation time.
 			sandboxFloor = agentspec.SandboxWorkspace
@@ -138,8 +134,8 @@ func (d *Daemon) metaPromptSessionModel(sessionID string) string {
 			}
 		}
 	}
-	if saved, ok := d.savedSession(sessionID); ok && saved.Request != nil {
-		return saved.Request.GetModel()
+	if saved, ok := d.savedRecord(sessionID); ok && saved.Def.Request != nil {
+		return saved.Def.Request.GetModel()
 	}
 	return ""
 }
@@ -153,8 +149,8 @@ func (d *Daemon) metaPromptSessionInfo(sessionID string) *protocol.SessionInfo {
 			return d.withHead(s.Info())
 		}
 	}
-	if saved, ok := d.savedSession(sessionID); ok && saved.Info != nil {
-		return d.withHead(proto.CloneOf(saved.Info))
+	if info, ok := d.storeSessions().Info(sessionID, nil); ok && info != nil {
+		return d.withHead(info)
 	}
 	return nil
 }

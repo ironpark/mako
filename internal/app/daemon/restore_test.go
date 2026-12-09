@@ -10,6 +10,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/resume"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -227,24 +228,33 @@ func TestDaemonAutoRestoreRefusedFallsBackToPlainShell(t *testing.T) {
 	if err := d.loadSessions(stateDir); err != nil {
 		t.Fatal(err)
 	}
-	d.saved["s-refused"] = savedSession{
-		Info:       &protocol.SessionInfo{Id: "s-refused", Agent: agentspec.ShellName, Project: projectDir, State: protocol.StateStopped},
-		Request:    &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
-		WasRunning: true,
-		ResumeHint: &resume.Hint{
-			Argv:   []string{badTool, "--bad"},
-			CWD:    projectDir,
-			Source: resume.SourceOSC7577,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-refused",
+		Def: sessionstore.Definition{
+			Agent:   agentspec.ShellName,
+			Request: &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
 		},
-	}
-	d.saved["s-exited"] = savedSession{
-		Info:       &protocol.SessionInfo{Id: "s-exited", Agent: agentspec.ShellName, Project: projectDir, State: protocol.StateStopped},
-		Request:    &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
-		WasRunning: false,
-	}
-	if err := d.saveSessionsLocked(); err != nil {
-		t.Fatal(err)
-	}
+		Place: sessionstore.Place{Project: projectDir},
+		Restore: sessionstore.RestorePolicy{
+			WasRunning: true,
+			Hint: &resume.Hint{
+				Argv:   []string{badTool, "--bad"},
+				CWD:    projectDir,
+				Source: resume.SourceOSC7577,
+			},
+		},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-exited",
+		Def: sessionstore.Definition{
+			Agent:   agentspec.ShellName,
+			Request: &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
+		},
+		Place: sessionstore.Place{Project: projectDir},
+		Restore: sessionstore.RestorePolicy{
+			WasRunning: false,
+		},
+	})
 
 	d.autoRestoreSessions(t.Context())
 
@@ -347,10 +357,10 @@ func TestDaemonAutoRestoreForegroundOptIn(t *testing.T) {
 	if err := dOpt.loadSessions(stateDir); err != nil {
 		t.Fatal(err)
 	}
-	entry := dOpt.saved[s1.ID()]
-	entry.WasRunning = true
-	entry.ResumeHint = &resume.Hint{Argv: []string{"sleep", "30"}, CWD: projectDir, Source: resume.SourceForeground}
-	dOpt.saved[s1.ID()] = entry
+	entry := mustTestRecord(t, dOpt, s1.ID())
+	entry.Restore.WasRunning = true
+	entry.Restore.Hint = &resume.Hint{Argv: []string{"sleep", "30"}, CWD: projectDir, Source: resume.SourceForeground}
+	seedTestRecord(t, dOpt, *entry)
 	dOpt.autoRestoreSessions(t.Context())
 	liveOpt, ok := dOpt.sessions.get(s1.ID())
 	if !ok {
@@ -405,19 +415,19 @@ func TestDaemonAutoRestoreNonShellAgentDropsDangerousFlags(t *testing.T) {
 		t.Fatal(err)
 	}
 	yolo := true
-	d.saved["s-yolo"] = savedSession{
-		Info: &protocol.SessionInfo{Id: "s-yolo", Agent: "claude", Project: projectDir, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{
-			Agent:   "claude",
-			Project: projectDir,
-			Yolo:    &yolo,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-yolo",
+		Def: sessionstore.Definition{
+			Agent: "claude",
+			Request: &protocol.OpenSession{
+				Agent:   "claude",
+				Project: projectDir,
+				Yolo:    &yolo,
+			},
 		},
-		WasRunning: true,
-		ResumeHint: nil,
-	}
-	if err := d.saveSessionsLocked(); err != nil {
-		t.Fatal(err)
-	}
+		Place:   sessionstore.Place{Project: projectDir},
+		Restore: sessionstore.RestorePolicy{WasRunning: true},
+	})
 
 	d.autoRestoreSessions(t.Context())
 
@@ -463,15 +473,18 @@ func TestDaemonAutoRestoreSecondRestartPreservesForegroundProgram(t *testing.T) 
 	if err := d1.loadSessions(stateDir); err != nil {
 		t.Fatal(err)
 	}
-	d1.saved["s-fg2"] = savedSession{
-		Info:       &protocol.SessionInfo{Id: "s-fg2", Agent: agentspec.ShellName, Project: projectDir, State: protocol.StateStopped},
-		Request:    &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
-		WasRunning: true,
-		ResumeHint: &resume.Hint{Argv: []string{"sleep", "30"}, CWD: projectDir, Source: resume.SourceForeground},
-	}
-	if err := d1.saveSessionsLocked(); err != nil {
-		t.Fatal(err)
-	}
+	seedTestRecord(t, d1, sessionstore.Record{
+		ID: "s-fg2",
+		Def: sessionstore.Definition{
+			Agent:   agentspec.ShellName,
+			Request: &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
+		},
+		Place: sessionstore.Place{Project: projectDir},
+		Restore: sessionstore.RestorePolicy{
+			WasRunning: true,
+			Hint:       &resume.Hint{Argv: []string{"sleep", "30"}, CWD: projectDir, Source: resume.SourceForeground},
+		},
+	})
 	d1.autoRestoreSessions(t.Context())
 	live1, ok := d1.sessions.get("s-fg2")
 	if !ok || len(live1.Command()) < 2 || filepath.Base(live1.Command()[0]) != "sleep" {
@@ -528,18 +541,22 @@ func TestRestoreDisabledNeverPersistsSecretsOrHints(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.persistResumeHint(s.ID(), &resume.Hint{
+	run, ok := d.storeSessions().Run(s.ID())
+	if !ok {
+		t.Fatal("missing active run for shell session")
+	}
+	d.persistResumeHint(run, &resume.Hint{
 		Argv:   []string{"mysql", "-pTOPSECRET123"},
 		CWD:    projectDir,
 		Source: resume.SourceOSC7577,
 	})
 	d.captureSessionsForShutdown()
-	raw, err := os.ReadFile(filepath.Join(stateDir, "sessions.json"))
+	raw, err := os.ReadFile(filepath.Join(stateDir, "sessions.v2.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(raw), "TOPSECRET123") || strings.Contains(string(raw), "mysql") {
-		t.Fatalf("disabled restore persisted secret/hint to sessions.json:\n%s", raw)
+		t.Fatalf("disabled restore persisted secret/hint to sessions.v2.json:\n%s", raw)
 	}
 }
 
@@ -574,21 +591,29 @@ func TestRestoreOneShotShellArgsNotReplayedAndManualResumeSkipsHint(t *testing.T
 	}
 
 	// 1. Shell session with one-shot Args and no hint must NOT re-execute Args on fallback.
-	d.saved["s-oneshot"] = savedSession{
-		Info:       &protocol.SessionInfo{Id: "s-oneshot", Agent: agentspec.ShellName, Project: projectDir, State: protocol.StateStopped},
-		Request:    &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir, Args: []string{"-c", "echo pwn > " + oneshotMarker}},
-		WasRunning: true,
-	}
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-oneshot",
+		Def: sessionstore.Definition{
+			Agent:   agentspec.ShellName,
+			Request: &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir, Args: []string{"-c", "echo pwn > " + oneshotMarker}},
+		},
+		Place:   sessionstore.Place{Project: projectDir},
+		Restore: sessionstore.RestorePolicy{WasRunning: true},
+	})
 	// 2. Manual resume (non-autoRestore) must NOT execute persisted ResumeHint.
-	d.saved["s-manual"] = savedSession{
-		Info:       &protocol.SessionInfo{Id: "s-manual", Agent: agentspec.ShellName, Project: projectDir, State: protocol.StateStopped},
-		Request:    &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir},
-		WasRunning: false,
-		ResumeHint: &resume.Hint{Argv: []string{hintTool}, CWD: projectDir, Source: resume.SourceOSC7577},
-	}
-	if err := d.saveSessionsLocked(); err != nil {
-		t.Fatal(err)
-	}
+	manualReq := &protocol.OpenSession{Agent: agentspec.ShellName, Project: projectDir}
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-manual",
+		Def: sessionstore.Definition{
+			Agent:   agentspec.ShellName,
+			Request: manualReq,
+		},
+		Place: sessionstore.Place{Project: projectDir},
+		Restore: sessionstore.RestorePolicy{
+			WasRunning: false,
+			Hint:       &resume.Hint{Argv: []string{hintTool}, CWD: projectDir, Source: resume.SourceOSC7577},
+		},
+	})
 
 	d.autoRestoreSessions(t.Context())
 	time.Sleep(150 * time.Millisecond)
@@ -596,7 +621,7 @@ func TestRestoreOneShotShellArgsNotReplayedAndManualResumeSkipsHint(t *testing.T
 		t.Fatal("one-shot shell request Args were re-executed on auto-restore fallback")
 	}
 
-	if _, err := d.startSession(t.Context(), "s-manual", d.saved["s-manual"].Request); err != nil {
+	if _, err := d.startSession(t.Context(), "s-manual", manualReq); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(150 * time.Millisecond)

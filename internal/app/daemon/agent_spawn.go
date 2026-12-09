@@ -354,12 +354,10 @@ func (d *Daemon) listProjectAgents(peer *agentPeer) (listAgentsResult, error) {
 	if s, _ := d.projectForSession(info); s != nil {
 		out.ProjectName = cmp.Or(s.GetName(), s.GetId())
 	}
-	d.sessionMu.Lock()
 	parents := map[string]string{}
-	for id, saved := range d.saved {
-		parents[id] = saved.ParentID
+	for _, saved := range d.storeSessions().AllRecords() {
+		parents[saved.ID] = saved.Def.ParentID
 	}
-	d.sessionMu.Unlock()
 	for _, other := range d.listSessions() {
 		if d.inProject(self, other) {
 			out.Agents = append(out.Agents, summarizeAgent(other, parents[other.GetId()], d.takesMessages(other)))

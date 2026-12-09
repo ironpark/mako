@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -322,10 +323,10 @@ func (e sessionRewindEligibility) err() error {
 
 // evaluateSessionRewindEligibility is the single source of truth shared by
 // computeDynamicSessionCaps and rewindSession. Pure state only — does not
-// acquire d.sessionMu or bridge locks.
+// acquire store or bridge locks.
 func (d *Daemon) evaluateSessionRewindEligibility(
 	info *protocol.SessionInfo,
-	saved savedSession,
+	saved *sessionstore.Record,
 	hasLiveACPForkTip bool,
 	liveThreadID string,
 	configured map[string]agentspec.Agent,
@@ -339,12 +340,12 @@ func (d *Daemon) evaluateSessionRewindEligibility(
 			reason: "rewind requires a remote makod daemon on SSH hosts",
 		}
 	}
-	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC() {
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(saved) {
 		return sessionRewindEligibility{
 			reason: "conversation rewind is not supported for OMP RPC sessions",
 		}
 	}
-	if saved.isACPFor(info, configured) {
+	if recordIsACPFor(saved, info, configured) {
 		caps := protocol.CapRewindFresh
 		if hasLiveACPForkTip && info.GetConversationId() != "" {
 			caps |= protocol.CapForkTip
@@ -367,7 +368,7 @@ func (d *Daemon) evaluateSessionRewindEligibility(
 		}
 	}
 	if tr, ok := agentreg.As[agent.ThreadRewinder](agentName); ok && tr.SupportsThreadRewind() {
-		if saved.ExternalRemote || (saved.Request != nil && appserver.HasExternalRemoteFlag(saved.Request.GetArgs())) {
+		if saved != nil && (saved.Def.ExternalRemote || (saved.Def.Request != nil && appserver.HasExternalRemoteFlag(saved.Def.Request.GetArgs()))) {
 			return sessionRewindEligibility{
 				reason: fmt.Sprintf("%s rewind: external --remote sessions are not supported", agentName),
 			}
@@ -401,7 +402,7 @@ func (d *Daemon) evaluateSessionRewindEligibility(
 // the agent's native executable (never a custom wrapper).
 func (d *Daemon) nativeSessionDriver(
 	info *protocol.SessionInfo,
-	saved savedSession,
+	saved *sessionstore.Record,
 	configured map[string]agentspec.Agent,
 ) (agent.Driver, bool) {
 	if info == nil {
@@ -410,10 +411,10 @@ func (d *Daemon) nativeSessionDriver(
 	if config.IsSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0 {
 		return nil, false
 	}
-	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC() {
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(saved) {
 		return nil, false
 	}
-	if saved.isACPFor(info, configured) {
+	if recordIsACPFor(saved, info, configured) {
 		return nil, false
 	}
 	a, ok := agentspec.Lookup(info.GetAgent(), configured)
@@ -429,7 +430,7 @@ func (d *Daemon) nativeSessionDriver(
 // (never direct-SSH, ACP, custom wrappers, or unbridged Codex).
 func (d *Daemon) computeSessionGoalCap(
 	info *protocol.SessionInfo,
-	saved savedSession,
+	saved *sessionstore.Record,
 	hasLiveCodexGoal bool,
 	configured map[string]agentspec.Agent,
 ) uint32 {
@@ -439,7 +440,7 @@ func (d *Daemon) computeSessionGoalCap(
 	if config.IsSSHNodeID(info.GetNodeId()) || info.GetCaps()&protocol.CapDirectSSH != 0 {
 		return 0
 	}
-	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC() {
+	if info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(saved) {
 		return protocol.CapGoal
 	}
 	if hasLiveCodexGoal {
@@ -454,10 +455,10 @@ func (d *Daemon) computeSessionGoalCap(
 }
 
 // computeDynamicSessionCaps computes the dynamic capability bits (bits 8..11
-// and bit 17 / CapGoal) for a session without acquiring d.sessionMu.
+// and bit 17 / CapGoal) for a session without acquiring store locks.
 func (d *Daemon) computeDynamicSessionCaps(
 	info *protocol.SessionInfo,
-	saved savedSession,
+	saved *sessionstore.Record,
 	hasLiveACPForkTip bool,
 	configured map[string]agentspec.Agent,
 ) uint32 {
@@ -513,7 +514,7 @@ func (d *Daemon) hasNativeAgentCLI(agentName string, configured map[string]agent
 // disturbing OMP RPC's independently managed fast-mode capability. Serialized
 // via d.dynCapsMu so an older concurrent refresh cannot overwrite a newer
 // bindConversation or bridge transition. Must be called WITHOUT holding
-// d.sessionMu, d.acpMu, d.codexMu, or s locks.
+// store, d.acpMu, d.codexMu, or s locks.
 func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 	if d == nil || s == nil {
 		return
@@ -522,7 +523,7 @@ func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 	defer d.dynCapsMu.Unlock()
 	for {
 		info := s.Info()
-		saved, _ := d.savedEntry(s.ID())
+		saved, _ := d.savedRecord(s.ID())
 		b := d.acpBridge(s.ID())
 		hasLiveACPForkTip := b != nil && b.canFork() && info.GetState() == protocol.StateRunning
 		cb := d.codexBridge(s.ID())
@@ -539,8 +540,8 @@ func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 		dyn := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, configured).dynamicCaps |
 			d.computeSessionGoalCap(info, saved, hasLiveCodexGoal, configured)
 		var fastSupported *bool
-		isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || saved.isOMPRPC()
-		if !isOMPRPC && !saved.isACPFor(info, configured) {
+		isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(saved)
+		if !isOMPRPC && !recordIsACPFor(saved, info, configured) {
 			live := cb != nil && info.GetState() == protocol.StateRunning
 			fastSupported = &live
 		}

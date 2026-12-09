@@ -12,12 +12,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -38,16 +38,11 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	}
 
 	target := req.GetNodeId()
-	d.sessionMu.Lock()
 	live, hasLive := d.sessions.get(sessionID)
 	if hasLive && !d.sessionMatchesTarget(target, live.Info().GetNodeId()) {
 		live, hasLive = nil, false
 	}
-	saved, hasSaved := d.saved[sessionID]
-	if hasSaved && (saved.Info == nil || !d.sessionMatchesTarget(target, saved.Info.GetNodeId())) {
-		saved, hasSaved = savedSession{}, false
-	}
-	d.sessionMu.Unlock()
+	saved, hasSaved := d.scopedSavedRecord(target, sessionID)
 	if !hasLive && !hasSaved {
 		return nil, fmt.Errorf("unknown session %q", sessionID)
 	}
@@ -61,8 +56,8 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		info = live.Info()
 		transcriptPath = live.TranscriptPath()
 	} else {
-		info = proto.CloneOf(saved.Info)
-		transcriptPath = saved.TranscriptPath
+		info, _ = d.storeSessions().Info(sessionID, nil)
+		transcriptPath = saved.Conv.TranscriptPath
 	}
 	if err := d.denyPeerSession(ctx, target, sessionID, info); err != nil {
 		return nil, err
@@ -81,10 +76,10 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	}
 
 	if transcriptPath == "" && hasSaved {
-		transcriptPath = saved.TranscriptPath
+		transcriptPath = saved.Conv.TranscriptPath
 	}
-	if hasSaved && saved.Request != nil {
-		baseReq = proto.CloneOf(saved.Request)
+	if hasSaved && saved.Def.Request != nil {
+		baseReq = proto.CloneOf(saved.Def.Request)
 	} else {
 		baseReq = &protocol.OpenSession{
 			Agent:   info.GetAgent(),
@@ -119,10 +114,17 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	if nextReq.Agent == "" {
 		nextReq.Agent = agentName
 	}
+	savedSandbox := ""
+	var pinnedRepo, pinnedRemote *string
+	if hasSaved {
+		savedSandbox = saved.Def.Sandbox
+		pinnedRepo = saved.Def.PinnedRepo
+		pinnedRemote = saved.Def.PinnedRemote
+	}
 	// The session the rewind or fork starts runs in the sandbox this one ran
 	// in, at least: one its launch can't run in is refused before the agent
 	// forks the conversation, or its transcript is copied.
-	if err := d.preflightLaunch(ctx, nextReq, saved.Sandbox); err != nil {
+	if err := d.preflightLaunch(ctx, nextReq, savedSandbox); err != nil {
 		return nil, err
 	}
 
@@ -159,7 +161,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	case rewindBackendACP:
 		forkedID, forkedPath, forkedACPSessionID, zeroTurns, err = d.rewindACPSession(tctx, sessionID, info, saved, userTurnIdx, forkTip, expectedConvID)
 	case rewindBackendTranscript:
-		forkedID, forkedPath, zeroTurns, err = d.rewindTranscriptSession(tctx, info, saved.Sandbox, transcriptPath, req.GetMessageId(), userTurnIdx)
+		forkedID, forkedPath, zeroTurns, err = d.rewindTranscriptSession(tctx, info, savedSandbox, transcriptPath, req.GetMessageId(), userTurnIdx)
 	case rewindBackendThread:
 		forkedID, forkedPath, zeroTurns, err = d.rewindCodexSession(tctx, sessionID, info, nextReq, saved, userTurnIdx, expectedConvID)
 	}
@@ -167,25 +169,18 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		return nil, err
 	}
 
-	freshOMPACP := zeroTurns && saved.isOMPACPFor(info)
+	freshOMPACP := zeroTurns && recordIsOMPACPFor(saved, info)
 	if zeroTurns && !freshOMPACP {
 		// A conversation of its own, in the sandbox the session ran in
 		// at least, which its parent may have given it and its agent's
 		// settings no longer do.
 		id := newSessionID()
-		if saved.Sandbox != "" {
-			d.sessionMu.Lock()
-			if d.sandboxSeeds == nil {
-				d.sandboxSeeds = map[string]string{}
-			}
-			d.sandboxSeeds[id] = saved.Sandbox
-			d.sessionMu.Unlock()
+		if savedSandbox != "" {
+			d.setSandboxSeed(id, savedSandbox)
 		}
 		s, err := d.startSessionAs(ctx, id, nextReq, "")
 		if err != nil {
-			d.sessionMu.Lock()
-			delete(d.sandboxSeeds, id)
-			d.sessionMu.Unlock()
+			d.clearSandboxSeed(id)
 			return nil, err
 		}
 		if forkedName != "" {
@@ -198,7 +193,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 
 	// The forked conversation is in the sandbox home of a sandboxed
 	// session, where only a session in the sandbox finds it.
-	s, err := d.openForkedSession(ctx, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, saved.Sandbox, saved.PinnedRepo, saved.PinnedRemote, freshOMPACP)
+	s, err := d.openForkedSession(ctx, nextReq, forkedName, forkedID, forkedPath, forkedACPSessionID, savedSandbox, pinnedRepo, pinnedRemote, freshOMPACP)
 	if err != nil {
 		return nil, err
 	}
@@ -256,12 +251,12 @@ func (d *Daemon) rewindCodexSession(
 	sessionID string,
 	info *protocol.SessionInfo,
 	nextReq *protocol.OpenSession,
-	saved savedSession,
+	saved *sessionstore.Record,
 	userTurnIndex int,
 	expectedConvID string,
 ) (forkedID, forkedPath string, zeroTurns bool, err error) {
 	agentName := info.GetAgent()
-	if saved.ExternalRemote || (saved.Request != nil && appserver.HasExternalRemoteFlag(saved.Request.GetArgs())) {
+	if saved != nil && (saved.Def.ExternalRemote || (saved.Def.Request != nil && appserver.HasExternalRemoteFlag(saved.Def.Request.GetArgs()))) {
 		return "", "", false, fmt.Errorf("%s rewind: external --remote sessions are not supported", agentName)
 	}
 	if userTurnIndex == 0 {
@@ -279,7 +274,9 @@ func (d *Daemon) rewindCodexSession(
 	}
 	// The thread is in the home of the sandbox the session ran in, or of
 	// none, whatever its agent's settings say now.
-	launch.Sandbox = saved.Sandbox
+	if saved != nil {
+		launch.Sandbox = saved.Def.Sandbox
+	}
 	roots := sandboxRoots(info.GetProject(), d.projectDirs(info.GetProject()))
 	runID := "rewind-" + newSessionID()
 	if launch.Sandbox != "" {
@@ -370,44 +367,52 @@ func (d *Daemon) openForkedSession(
 	}
 	id := newSessionID()
 	nodeID := d.config().NodeID
-	caps := agentreg.Caps(req.GetAgent())
-	if freshOMPACP || acpSessionID != "" || req.GetOmpAcp() || agentspec.IsACP(req.GetAgent(), d.agents()) {
-		caps |= acp.Caps
-	}
-	seed := savedSession{
-		Info: &protocol.SessionInfo{
-			Id:             id,
-			NodeId:         nodeID,
-			Agent:          req.GetAgent(),
-			Profile:        req.GetProfile(),
-			Project:        req.GetProject(),
-			ConversationId: conversationID,
-			Name:           name,
-			State:          protocol.StateStopped,
-			Caps:           caps,
-			Headless:       freshOMPACP,
+	seed := sessionstore.Record{
+		ID: id,
+		Def: sessionstore.Definition{
+			NodeID:       nodeID,
+			Agent:        req.GetAgent(),
+			Profile:      req.GetProfile(),
+			Request:      proto.CloneOf(req),
+			Sandbox:      sandboxOf,
+			Headless:     freshOMPACP,
+			PinnedRepo:   cloneStringPtr(pinnedRepo),
+			PinnedRemote: cloneStringPtr(pinnedRemote),
 		},
-		Request:        proto.CloneOf(req),
-		TranscriptPath: transcriptPath,
-		ACPSessionID:   acpSessionID,
-		ForceFresh:     freshOMPACP,
-		Sandbox:        sandboxOf,
-		PinnedRepo:     cloneStringPtr(pinnedRepo),
-		PinnedRemote:   cloneStringPtr(pinnedRemote),
+		Meta: sessionstore.Meta{
+			Name: name,
+		},
+		Place: sessionstore.Place{
+			Project:  req.GetProject(),
+			Worktree: proto.CloneOf(req.GetWorktree()),
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: conversationID,
+			TranscriptPath: transcriptPath,
+			ACPSessionID:   acpSessionID,
+		},
+		Outbox: sessionstore.Outbox{
+			ForceFresh: freshOMPACP,
+		},
 	}
 
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[id] = seed
-	d.sessionMu.Unlock()
-
-	s, err := d.startSession(ctx, id, req)
+	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseStart)
 	if err != nil {
-		d.sessionMu.Lock()
-		delete(d.saved, id)
-		d.sessionMu.Unlock()
+		return nil, err
+	}
+	defer lease.Release()
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		_, serr := tx.SeedRecord(lease, seed)
+		return serr
+	}); err != nil {
+		return nil, err
+	}
+
+	s, err := d.startSessionWithLease(ctx, lease, req, "", "", "")
+	if err != nil {
+		_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			return tx.DeleteSession(lease)
+		})
 		return nil, err
 	}
 	return s, nil

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -53,16 +54,19 @@ done
 			},
 		},
 	}, nil)
-	source := savedSession{
-		Info: &protocol.SessionInfo{
-			Id:             "sess-fork-src",
-			Agent:          "omp",
-			AgentProtocol:  agentspec.ProtocolOMPRPC,
-			Project:        project,
-			ConversationId: "conv-fork-src",
+	source := &sessionstore.Record{
+		ID: "sess-fork-src",
+		Def: sessionstore.Definition{
+			Request:  &protocol.OpenSession{Agent: "omp", Project: project},
+			Agent:    "omp",
+			Protocol: agentspec.ProtocolOMPRPC,
+			Headless: true,
 		},
-		Request:        &protocol.OpenSession{Agent: "omp", Project: project},
-		TranscriptPath: sourcePath,
+		Place: sessionstore.Place{Project: project},
+		Conv: sessionstore.Conversation{
+			ConversationID: "conv-fork-src",
+			TranscriptPath: sourcePath,
+		},
 	}
 
 	_, _, err := d.ompTreeForkSidecar(t.Context(), source, stage, "a")

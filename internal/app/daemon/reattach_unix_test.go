@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/wire/corewire"
-	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
 type fakeOwnedFileInfo struct {
@@ -70,9 +69,8 @@ func TestDirOwnedByCurrentUserAndValidCodexEndpoint(t *testing.T) {
 	}
 
 	sock := filepath.Join(privDir, "s.sock")
-	saved := savedSession{Info: &protocol.SessionInfo{Id: "codex-uid-sess"}}
 	meta := &corewire.CodexMeta{Transport: "unix", Addr: "unix://" + sock}
-	if !validCodexEndpoint("/nonexistent/run", saved, meta) {
+	if !validCodexEndpoint("/nonexistent/run", "codex-uid-sess", "", meta) {
 		t.Fatalf("validCodexEndpoint rejected owned 0700 dir %s", sock)
 	}
 
@@ -80,7 +78,7 @@ func TestDirOwnedByCurrentUserAndValidCodexEndpoint(t *testing.T) {
 	if err := os.Chmod(privDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if validCodexEndpoint("/nonexistent/run", saved, meta) {
+	if validCodexEndpoint("/nonexistent/run", "codex-uid-sess", "", meta) {
 		t.Fatalf("validCodexEndpoint accepted 0755 dir %s", sock)
 	}
 
@@ -95,7 +93,7 @@ func TestDirOwnedByCurrentUserAndValidCodexEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	symMeta := &corewire.CodexMeta{Transport: "unix", Addr: "unix://" + filepath.Join(symDir, "s.sock")}
-	if validCodexEndpoint("/nonexistent/run", saved, symMeta) {
+	if validCodexEndpoint("/nonexistent/run", "codex-uid-sess", "", symMeta) {
 		t.Fatalf("validCodexEndpoint accepted symlink dir %s", symDir)
 	}
 }

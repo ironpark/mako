@@ -16,6 +16,7 @@ import (
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -24,6 +25,7 @@ const ompRPCStartupTimeout = 20 * time.Second
 
 type ompRPCBridge struct {
 	d        *Daemon
+	run      *sessionstore.Run
 	session  *session.Session
 	client   *omprpc.Client
 	commands omprpc.Commands

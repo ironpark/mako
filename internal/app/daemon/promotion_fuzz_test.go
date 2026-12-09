@@ -17,6 +17,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -41,13 +42,15 @@ func TestPromotionLedgerC1DiskFailureNoPhantom(t *testing.T) {
 	if err := d.loadSessions(cfgDir); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	d.saved["s-c1"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-c1", NodeId: "n1", Agent: "shell", Project: repo, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-	}
-	_ = d.saveSessionsLocked()
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-c1",
+		Def: sessionstore.Definition{
+			NodeID:  "n1",
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+		},
+		Place: sessionstore.Place{Project: repo},
+	})
 
 	// Inject disk failure on promotions.json COW write.
 	d.promotions.write = func(path string, data []byte) error {
@@ -84,25 +87,19 @@ func TestPromotionLedgerC1DiskFailureNoPhantom(t *testing.T) {
 		t.Fatalf("worktree was created despite OnBeforeCreate disk failure: %v", statErr)
 	}
 
-	// Restore disk writes and rename the session: sessions.json must have NO
+	// Restore disk writes and rename the session: sessions.v2.json must have NO
 	// pending_promotion and promotions.json must still have NO phantom entries.
 	d.promotions.write = nil
-	d.sessionMu.Lock()
-	s := d.saved["s-c1"]
-	s.Info.Name = "Renamed Session"
-	d.saved["s-c1"] = s
-	if err := d.saveSessionsLocked(); err != nil {
-		d.sessionMu.Unlock()
+	if _, err := d.storeSessions().SetName("s-c1", "Renamed Session"); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Unlock()
 
-	rawSessions, err := os.ReadFile(filepath.Join(cfgDir, "sessions.json"))
+	rawSessions, err := os.ReadFile(filepath.Join(cfgDir, "sessions.v2.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(rawSessions), "pending_promotion") {
-		t.Fatalf("sessions.json still contains deprecated pending_promotion: %s", rawSessions)
+		t.Fatalf("sessions.v2.json still contains deprecated pending_promotion: %s", rawSessions)
 	}
 	if got := d.promotions.List(); len(got) != 0 {
 		t.Fatalf("promotions ledger gained phantom entry after rename: %+v", got)
@@ -143,13 +140,15 @@ func TestPromotionLedgerC2BackToBackAndLockedWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	d.sessionMu.Lock()
-	d.saved["s-c2"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-c2", NodeId: "n1", Agent: "shell", Project: repo, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-	}
-	_ = d.saveSessionsLocked()
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-c2",
+		Def: sessionstore.Definition{
+			NodeID:  "n1",
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+		},
+		Place: sessionstore.Place{Project: repo},
+	})
 
 	var destructive []string
 	ctx := gitops.WithGitCommandObserver(t.Context(), func(_ string, args []string) {
@@ -300,13 +299,14 @@ func TestLegacyPendingPromotionLiftedNonDestructively(t *testing.T) {
 	if got, rerr := os.ReadFile(filepath.Join(prepUnapplied.Made.Path, ".env")); rerr != nil || string(got) != "LEGACY=1\n" {
 		t.Fatalf("legacy unapplied .env = %q, err=%v", got, rerr)
 	}
-	// Rewritten sessions.json MUST NOT contain pending_promotion anymore.
-	rewritten, err := os.ReadFile(filepath.Join(cfgDir, "sessions.json"))
+	// Migrated sessions.v2.json MUST NOT contain pending_promotion anymore
+	// (while legacy sessions.json is left untouched as backup).
+	rewritten, err := os.ReadFile(filepath.Join(cfgDir, "sessions.v2.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(string(rewritten), "pending_promotion") {
-		t.Fatalf("sessions.json still contains pending_promotion after lift: %s", rewritten)
+		t.Fatalf("sessions.v2.json still contains pending_promotion after lift: %s", rewritten)
 	}
 	// promotions.json should hold ONLY the orphaned unapplied entry (moved entry cleaned up).
 	entries := d.promotions.List()
@@ -367,13 +367,15 @@ func TestLeftoverRPCsListAdoptKeepRetireAndPostNotice(t *testing.T) {
 		if err := d.promotions.Put(entry); err != nil {
 			t.Fatal(err)
 		}
-		d.sessionMu.Lock()
-		d.saved[sessID] = savedSession{
-			Info:    &protocol.SessionInfo{Id: sessID, NodeId: "n1", Agent: "shell", Project: repo, State: protocol.StateStopped},
-			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-		}
-		_ = d.saveSessionsLocked()
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: sessID,
+			Def: sessionstore.Definition{
+				NodeID:  "n1",
+				Agent:   "shell",
+				Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+			},
+			Place: sessionstore.Place{Project: repo},
+		})
 		return entry
 	}
 
@@ -590,28 +592,37 @@ func TestVerifierFindingsLeftoverGuardsReconcileMovedAndAddWorktreePreserved(t *
 		}); err != nil {
 			t.Fatal(err)
 		}
-		d.sessionMu.Lock()
-		d.saved["s-occupant"] = savedSession{
-			Info: &protocol.SessionInfo{
-				Id:       "s-occupant",
-				NodeId:   "n1",
-				Agent:    "shell",
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-occupant",
+			Def: sessionstore.Definition{
+				NodeID:  "n1",
+				Agent:   "shell",
+				Request: &protocol.OpenSession{Agent: "shell", Project: prepActive.Made.Path},
+			},
+			Place: sessionstore.Place{
 				Project:  prepActive.Made.Path,
 				Worktree: &protocol.Worktree{Repo: repo, Path: prepActive.Made.Path, Branch: prepActive.Made.Branch},
-				State:    protocol.StateStopped,
 			},
-			Request: &protocol.OpenSession{Agent: "shell", Project: prepActive.Made.Path},
-		}
-		d.saved["s-sandboxed"] = savedSession{
-			Info:    &protocol.SessionInfo{Id: "s-sandboxed", NodeId: "n1", Agent: "shell", Project: repo, State: protocol.StateStopped},
-			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-			Sandbox: agentspec.SandboxWorkspace,
-		}
-		d.saved["s-ssh"] = savedSession{
-			Info:    &protocol.SessionInfo{Id: "s-ssh", NodeId: "ssh:prod", Agent: "shell", Project: repo, State: protocol.StateStopped},
-			Request: &protocol.OpenSession{NodeId: "ssh:prod", Agent: "shell", Project: repo},
-		}
-		d.sessionMu.Unlock()
+		})
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-sandboxed",
+			Def: sessionstore.Definition{
+				NodeID:  "n1",
+				Agent:   "shell",
+				Sandbox: agentspec.SandboxWorkspace,
+				Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+			},
+			Place: sessionstore.Place{Project: repo},
+		})
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-ssh",
+			Def: sessionstore.Definition{
+				NodeID:  "ssh:prod",
+				Agent:   "shell",
+				Request: &protocol.OpenSession{NodeId: "ssh:prod", Agent: "shell", Project: repo},
+			},
+			Place: sessionstore.Place{Project: repo},
+		})
 
 		if _, err := d.resolveWorktreeLeftover(t.Context(), &protocol.ResolveWorktreeLeftover{
 			Token:  prepActive.Mark.Token,
@@ -675,12 +686,15 @@ func TestVerifierFindingsLeftoverGuardsReconcileMovedAndAddWorktreePreserved(t *
 			t.Fatal(err)
 		}
 		// Session was rolled back to main checkout, while promotions.json still had PromoMoved.
-		d.sessionMu.Lock()
-		d.saved["s-moved-rb"] = savedSession{
-			Info:    &protocol.SessionInfo{Id: "s-moved-rb", NodeId: "n1", Agent: "shell", Project: repo, State: protocol.StateStopped},
-			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-		}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-moved-rb",
+			Def: sessionstore.Definition{
+				NodeID:  "n1",
+				Agent:   "shell",
+				Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+			},
+			Place: sessionstore.Place{Project: repo},
+		})
 		if err := d.promotions.Put(PromotionEntry{
 			Token:          prep.Mark.Token,
 			SessionID:      "s-moved-rb",
@@ -857,13 +871,15 @@ func FuzzPromotionMachine(f *testing.F) {
 		if err := d.loadSessions(cfgDir); err != nil {
 			t.Fatal(err)
 		}
-		d.sessionMu.Lock()
-		d.saved["s-fuzz"] = savedSession{
-			Info:    &protocol.SessionInfo{Id: "s-fuzz", NodeId: "fuzz-node", Agent: "shell", Project: repo, State: protocol.StateStopped},
-			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-		}
-		_ = d.saveSessionsLocked()
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-fuzz",
+			Def: sessionstore.Definition{
+				NodeID:  "fuzz-node",
+				Agent:   "shell",
+				Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+			},
+			Place: sessionstore.Place{Project: repo},
+		})
 
 		var (
 			recMu       sync.Mutex

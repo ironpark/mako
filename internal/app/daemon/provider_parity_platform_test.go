@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -83,12 +84,16 @@ func TestPlatformSandboxSupportAndDeliveryContract(t *testing.T) {
 		}
 		s.SetConversation("conv-platform-"+mode, "")
 		d.sessions.add(s)
-		d.sessionMu.Lock()
-		if d.saved == nil {
-			d.saved = map[string]savedSession{}
-		}
-		d.saved[s.ID()] = savedSession{Info: s.Info(), Sandbox: mode}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: s.ID(),
+			Def: sessionstore.Definition{
+				NodeID:  cfg.NodeID,
+				Agent:   "agy",
+				Sandbox: mode,
+			},
+			Place: sessionstore.Place{Project: project},
+			Conv:  sessionstore.Conversation{ConversationID: "conv-platform-" + mode},
+		})
 
 		if !d.sandboxed(s.ID()) {
 			s.ExitHeadless(0)
@@ -142,9 +147,7 @@ func TestPlatformSandboxSupportAndDeliveryContract(t *testing.T) {
 			if !errors.Is(err, sandbox.ErrUnsupported) {
 				t.Fatalf("openSession(profile=%q) on %s = %v, want sandbox.ErrUnsupported", profile, runtime.GOOS, err)
 			}
-			dOpen.sessionMu.Lock()
-			savedCount := len(dOpen.saved)
-			dOpen.sessionMu.Unlock()
+			savedCount := dOpen.storeSessions().RecordCount()
 			if savedCount != 0 {
 				t.Fatalf("openSession(profile=%q) on %s leaked %d saved sessions on unsupported sandbox", profile, runtime.GOOS, savedCount)
 			}

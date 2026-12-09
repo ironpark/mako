@@ -14,6 +14,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -303,6 +304,12 @@ func (b *codexBridge) publishControls(s *session.Session) {
 		return
 	}
 	s.SetDynamicControls(modes, modelIDs, efforts, protoCatalog)
+	if b.d != nil && b.run != nil {
+		b.d.storeSessions().RunReportProvider(b.run, sessionstore.ProviderUpdate{
+			Controls:    s.Info().GetControls(),
+			SetControls: true,
+		})
+	}
 }
 
 func (b *codexBridge) hasPendingSettingsLocked() bool {

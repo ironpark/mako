@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -157,10 +158,7 @@ func (d *Daemon) resolveLeftoverKeep(ctx context.Context, entry PromotionEntry) 
 
 func (d *Daemon) resolveLeftoverRetire(ctx context.Context, entry PromotionEntry, req *protocol.ResolveWorktreeLeftover) (*protocol.ResolveWorktreeLeftoverResult, error) {
 	if entry.WorktreePath != "" {
-		d.sessionMu.Lock()
-		occupied := d.hasSessionInWorktreeLocked(entry.WorktreePath)
-		d.sessionMu.Unlock()
-		if occupied {
+		if d.hasSessionInWorktree(entry.WorktreePath) {
 			return nil, fmt.Errorf("retire worktree %s: worktree is currently occupied by a session", entry.WorktreePath)
 		}
 	}
@@ -255,19 +253,17 @@ func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionE
 	if entry.SessionID == "" {
 		return nil, errors.New("resume move: leftover entry has no associated session")
 	}
-	release, ok := d.switchGuard.acquire(entry.SessionID)
-	if !ok {
-		return nil, errors.New("a session transition is already in progress for this session")
+	lease, err := d.storeSessions().AcquireLease(ctx, entry.SessionID, sessionstore.LeasePromote)
+	if err != nil {
+		return nil, err
 	}
-	defer release()
+	defer lease.Release()
 
-	d.sessionMu.Lock()
 	live, hasLive := d.sessions.get(entry.SessionID)
-	saved, hasSaved := d.saved[entry.SessionID]
-	childAtWork := d.childAtWorkLocked(entry.SessionID)
-	occupied := d.hasSessionInWorktreeLocked(entry.WorktreePath)
-	d.sessionMu.Unlock()
-	if !hasLive && (!hasSaved || saved.Info == nil) {
+	saved, hasSaved := d.storeSessions().Get(entry.SessionID)
+	childAtWork := d.childAtWork(entry.SessionID)
+	occupied := d.hasSessionInWorktree(entry.WorktreePath)
+	if !hasLive && !hasSaved {
 		return nil, fmt.Errorf("resume move: unknown session %q", entry.SessionID)
 	}
 	if occupied {
@@ -278,13 +274,12 @@ func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionE
 	if hasLive {
 		info = live.Info()
 	} else {
-		info = proto.CloneOf(saved.Info)
+		info = d.synthesizeStoppedInfo(saved, d.agents())
 	}
 	if err := d.denyPeerSession(ctx, req.GetNodeId(), entry.SessionID, info); err != nil {
 		return nil, err
 	}
 
-	// Refuse direct SSH sessions.
 	directSSH := d.isDirectSSH(req.GetNodeId()) ||
 		d.isDirectSSH(info.GetNodeId()) ||
 		(config.IsSSHNodeID(info.GetNodeId()) && !d.local(info.GetNodeId()))
@@ -295,10 +290,9 @@ func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionE
 		}
 	}
 
-	// Refuse sandboxed sessions and sandbox-tainted checkouts/worktrees.
 	curProject := strings.TrimSpace(info.GetProject())
 	_, mainRepo := gitops.WorkTree(curProject)
-	if saved.Sandbox != "" || d.sandboxed(entry.SessionID) ||
+	if (hasSaved && saved.Def.Sandbox != "") || d.sandboxed(entry.SessionID) ||
 		d.worktreeSandboxed(curProject) ||
 		d.worktreeSandboxed(entry.WorktreePath) ||
 		(mainRepo != "" && d.worktreeSandboxed(mainRepo)) ||
@@ -318,7 +312,7 @@ func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionE
 
 	wasRunning := hasLive && info.GetState() != protocol.StateExited
 	if hasLive {
-		endSwitchClose, err := d.stopLiveSessionForTransition(entry.SessionID, live)
+		endSwitchClose, err := d.stopLiveSessionForTransition(lease, live)
 		if err != nil {
 			return nil, err
 		}
@@ -332,65 +326,80 @@ func (d *Daemon) resolveLeftoverResumeMove(ctx context.Context, entry PromotionE
 		Branch: entry.Branch,
 	}
 
-	d.sessionMu.Lock()
-	prevSaved, hadPrev := d.saved[entry.SessionID]
-	adopted := prevSaved
-	if adopted.Info == nil {
-		adopted.Info = proto.CloneOf(info)
+	var nextReq *protocol.OpenSession
+	var oldProject string
+	if hasSaved && saved.Def.Request != nil {
+		nextReq = proto.CloneOf(saved.Def.Request)
+		oldProject = saved.Place.Project
 	} else {
-		adopted.Info = proto.CloneOf(adopted.Info)
-	}
-	if adopted.Request == nil {
-		adopted.Request = &protocol.OpenSession{
-			Agent:   adopted.Info.GetAgent(),
-			Profile: adopted.Info.GetProfile(),
-			Cols:    adopted.Info.GetCols(),
-			Rows:    adopted.Info.GetRows(),
+		oldProject = info.GetProject()
+		nextReq = &protocol.OpenSession{
+			Agent:   info.GetAgent(),
+			Profile: info.GetProfile(),
+			Cols:    info.GetCols(),
+			Rows:    info.GetRows(),
 		}
-	} else {
-		adopted.Request = proto.CloneOf(adopted.Request)
 	}
-	oldProject := adopted.Info.GetProject()
-	adopted.Info.Project = destProject
-	adopted.Info.Worktree = proto.CloneOf(wtProto)
-	adopted.Info.State = protocol.StateStopped
-	adopted.Info.Status = ""
-	adopted.Info.Approval = nil
-	adopted.Info.Dialog = nil
-	adopted.Info.AuthError = nil
-	adopted.Request.Project = destProject
-	adopted.Request.Worktree = proto.CloneOf(wtProto)
-	adopted.Request.NodeId = ""
-	adopted.Request.Prompt = ""
-	adopted.Request.ParentSessionId = ""
-	adopted.Request.Name = ""
-	parentID := adopted.ParentID
-	parentNodeID := adopted.ParentNodeID
-	nextReq := proto.CloneOf(adopted.Request)
+	nextReq.Project = destProject
+	nextReq.Worktree = proto.CloneOf(wtProto)
+	nextReq.NodeId = ""
+	nextReq.Prompt = ""
+	nextReq.ParentSessionId = ""
+	nextReq.Name = ""
 
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
+	var seedIfMissing *sessionstore.Record
+	if !hasSaved {
+		seedIfMissing = &sessionstore.Record{
+			ID: entry.SessionID,
+			Def: sessionstore.Definition{
+				Request:  proto.CloneOf(nextReq),
+				NodeID:   cmp.Or(info.GetNodeId(), d.config().NodeID),
+				Agent:    info.GetAgent(),
+				Profile:  info.GetProfile(),
+				Protocol: info.GetAgentProtocol(),
+				Headless: info.GetHeadless(),
+			},
+			Meta: sessionstore.Meta{
+				Name:      info.GetName(),
+				AutoTitle: info.GetAutoTitle(),
+				Title:     info.GetTitle(),
+			},
+		}
 	}
-	d.saved[entry.SessionID] = adopted
-	if err := d.saveSessionsLocked(); err != nil {
-		d.restoreSavedSessionLocked(entry.SessionID, prevSaved, hadPrev)
-		d.sessionMu.Unlock()
+
+	var adoptedRec *sessionstore.Record
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		var merr error
+		adoptedRec, merr = tx.Move(lease, sessionstore.MoveOpts{
+			Place: sessionstore.Place{
+				Project:        destProject,
+				Worktree:       proto.CloneOf(wtProto),
+				PromotionToken: entry.Token,
+			},
+			Request:       proto.CloneOf(nextReq),
+			SeedIfMissing: seedIfMissing,
+		})
+		return merr
+	}); err != nil {
 		return nil, fmt.Errorf("resume move: save session: %w", err)
 	}
-	d.sessionMu.Unlock()
 
 	var resultInfo *protocol.SessionInfo
 	var warnings []string
 	if wasRunning {
-		nextSession, startErr := d.startSessionWithParent(ctx, entry.SessionID, nextReq, parentID, parentNodeID)
+		var parentID, parentNodeID string
+		if adoptedRec != nil {
+			parentID, parentNodeID = adoptedRec.Def.ParentID, adoptedRec.Def.ParentNodeID
+		}
+		nextSession, startErr := d.startSessionWithLease(ctx, lease, nextReq, parentID, parentNodeID, "")
 		if startErr != nil {
 			warnings = append(warnings, fmt.Sprintf("Session moved to %s, but restart failed (%v); resume the session manually.", destProject, startErr))
-			resultInfo = d.withHead(proto.CloneOf(adopted.Info))
+			resultInfo = d.withHead(d.synthesizeStoppedInfo(adoptedRec, d.agents()))
 		} else {
 			resultInfo = d.withHead(nextSession.Info())
 		}
 	} else {
-		resultInfo = d.withHead(proto.CloneOf(adopted.Info))
+		resultInfo = d.withHead(d.synthesizeStoppedInfo(adoptedRec, d.agents()))
 	}
 
 	if entry.SnapshotPrefix != "" && entry.Repo != "" {

@@ -31,11 +31,11 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/resume"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
-	"google.golang.org/protobuf/proto"
 )
 
 // reattachCores groups the two Codex controllers under one durable owner.
@@ -45,9 +45,11 @@ func (d *Daemon) reattachCores(ctx context.Context, run string) (map[string]bool
 }
 
 func (d *Daemon) reattachCoresWithLegacy(ctx context.Context, run, legacyRun string) (map[string]bool, []corewire.Metadata, []corewire.Metadata, error) {
-	d.sessionMu.Lock()
-	entries := maps.Clone(d.saved)
-	d.sessionMu.Unlock()
+	allRuns := d.storeSessions().AllRuns()
+	runsByID := make(map[string]sessionstore.RunPersist, len(allRuns))
+	for _, rp := range allRuns {
+		runsByID[rp.SessionID] = rp
+	}
 	if _, err := makoenv.EnsureCoreSocketDir(run); err != nil {
 		return nil, nil, nil, err
 	}
@@ -94,8 +96,7 @@ func (d *Daemon) reattachCoresWithLegacy(ctx context.Context, run, legacyRun str
 				continue
 			}
 			metaRun[mk] = scanRun
-			e := entries[m.SessionID]
-			if e.Intent != "" && (m.RunID == e.RunID || m.RunID == e.CodexRunID) {
+			if rp, ok := runsByID[m.SessionID]; ok && (m.RunID == rp.Exec.RunID || m.RunID == rp.Exec.CodexRunID) {
 				owned[m.SessionID] = append(owned[m.SessionID], m)
 			} else {
 				orphans = append(orphans, m)
@@ -116,41 +117,34 @@ func (d *Daemon) reattachCoresWithLegacy(ctx context.Context, run, legacyRun str
 	var wg sync.WaitGroup
 	var journalErr error
 	var finished []string
-	probe := func(id string, e savedSession, metas []corewire.Metadata) {
+	probe := func(id string, rp sessionstore.RunPersist, hasRun bool, metas []corewire.Metadata) {
 		wg.Go(func() {
 			probeCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			defer cancel()
-			running, err := d.recoverCoreSession(probeCtx, run, metaRun, id, e, metas)
+			rec, _ := d.storeSessions().Get(id)
+			running, err := d.recoverCoreSession(probeCtx, run, metaRun, id, rec, rp, hasRun, metas)
 			mu.Lock()
 			defer mu.Unlock()
 			if err != nil {
 				d.log.Warn("core recovery deferred", "session", id, "err", err)
 				d.noteRecoveryErr(id, err)
 				quarantine = append(quarantine, metas...)
-				if len(metas) == 0 && e.dialsEndpoint() && (e.Intent == "live" || errors.Is(err, errSandboxEndpoint) || errors.Is(err, errEndpointSessionCore)) {
-					// An offline remote server has no local core metadata. Protect
-					// its token files and continue booting the other sessions.
-					quarantine = append(quarantine, corewire.Metadata{SessionID: id, ACP: e.ACP})
+				if len(metas) == 0 && hasRun && rp.Exec.DialsEndpoint() && (rp.Phase == sessionstore.PhaseLive || errors.Is(err, errSandboxEndpoint) || errors.Is(err, errEndpointSessionCore)) {
+					quarantine = append(quarantine, corewire.Metadata{SessionID: id, ACP: rp.Exec.ACP})
 				} else if len(metas) == 0 {
 					journalErr = errors.Join(journalErr, err)
 				}
 			} else if running {
 				liveIDs[id] = true
 				live = append(live, metas...)
-			} else if e.Intent != "" {
+			} else if hasRun {
 				finished = append(finished, id)
 			}
 		})
 	}
-	for id, e := range entries {
-		if e.Intent == "" {
-			continue
-		}
-		// If any journaled run's metadata file is corrupt, quarantine the whole
-		// session so neither its socket/tokens nor a healthy paired core is GC'd
-		// or closed while all other sessions continue booting normally.
+	for id, rp := range runsByID {
 		var corruptErr error
-		for _, runID := range []string{e.RunID, e.CodexRunID} {
+		for _, runID := range []string{rp.Exec.RunID, rp.Exec.CodexRunID} {
 			if runID == "" {
 				continue
 			}
@@ -163,53 +157,48 @@ func (d *Daemon) reattachCoresWithLegacy(ctx context.Context, run, legacyRun str
 		if corruptErr != nil {
 			d.log.Warn("core metadata corrupt; quarantining session", "session", id, "err", corruptErr)
 			quarantine = append(quarantine, owned[id]...)
-			for _, runID := range []string{e.RunID, e.CodexRunID} {
+			for _, runID := range []string{rp.Exec.RunID, rp.Exec.CodexRunID} {
 				if runID != "" {
-					quarantine = append(quarantine, corewire.Metadata{SessionID: id, RunID: runID, ACP: e.ACP})
+					quarantine = append(quarantine, corewire.Metadata{SessionID: id, RunID: runID, ACP: rp.Exec.ACP})
 				}
 			}
 			continue
 		}
-		probe(id, e, owned[id])
+		probe(id, rp, true, owned[id])
 	}
 	for _, m := range orphans {
-		probe(m.SessionID, savedSession{}, []corewire.Metadata{m})
+		probe(m.SessionID, sessionstore.RunPersist{}, false, []corewire.Metadata{m})
 	}
 	wg.Wait()
-	// Resolve ownership across every generation before removing shared paths.
+
 	protected := maps.Clone(liveIDs)
 	for _, m := range quarantine {
 		protected[m.SessionID] = true
 	}
 	for _, id := range finished {
 		if !protected[id] {
-			journalErr = errors.Join(journalErr, cleanupRecoveredFiles(run, id, entries[id], owned[id]))
+			journalErr = errors.Join(journalErr, cleanupRecoveredFiles(run, id, runsByID[id], owned[id]))
 			if legacyRun != "" && legacyRun != run {
-				journalErr = errors.Join(journalErr, cleanupRecoveredFiles(legacyRun, id, entries[id], owned[id]))
+				journalErr = errors.Join(journalErr, cleanupRecoveredFiles(legacyRun, id, runsByID[id], owned[id]))
 			}
 		}
 	}
 	return liveIDs, live, quarantine, errors.Join(journalErr, ctx.Err())
 }
 
-// noteRecoveryErr records why boot could not recover session id, for its
-// opening to say.
 func (d *Daemon) noteRecoveryErr(id string, err error) {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
+	d.auxMu.Lock()
+	defer d.auxMu.Unlock()
 	if d.recoveryErrs == nil {
 		d.recoveryErrs = map[string]error{}
 	}
 	d.recoveryErrs[id] = err
 }
 
-// unresolvedIntentError is why session id, left by a core operation (intent)
-// that boot did not resolve, cannot be started: with why boot couldn't,
-// when it said.
 func (d *Daemon) unresolvedIntentError(id, intent string) error {
-	d.sessionMu.Lock()
+	d.auxMu.Lock()
 	why := d.recoveryErrs[id]
-	d.sessionMu.Unlock()
+	d.auxMu.Unlock()
 	if why != nil {
 		return fmt.Errorf("session %q has unresolved core intent %q: boot could not recover it: %w", id, intent, why)
 	}
@@ -230,7 +219,7 @@ func (b *bootController) release() {
 	}
 }
 
-func (d *Daemon) recoverCoreSession(ctx context.Context, run string, metaRun map[string]string, id string, e savedSession, metas []corewire.Metadata) (bool, error) {
+func (d *Daemon) recoverCoreSession(ctx context.Context, run string, metaRun map[string]string, id string, rec *sessionstore.Record, rp sessionstore.RunPersist, hasRun bool, metas []corewire.Metadata) (bool, error) {
 	var pty, server, acpPeer *bootController
 	var controllers []*bootController
 	defer func() {
@@ -267,52 +256,53 @@ func (d *Daemon) recoverCoreSession(ctx context.Context, run string, metaRun map
 		if h.ProtoVersion != corewire.ProtoVersion || h.Mode != m.Mode {
 			return false, fmt.Errorf("core HELLO does not match metadata")
 		}
-		if e.Intent == "" {
+		if !hasRun {
 			continue
 		}
 		switch {
-		case m.RunID == e.RunID && m.Role == "acp" && (m.Mode == corewire.ModeStdio || m.Mode == corewire.ModeExec):
+		case m.RunID == rp.Exec.RunID && m.Role == "acp" && (m.Mode == corewire.ModeStdio || m.Mode == corewire.ModeExec):
 			acpPeer = b
 			if h.Exited {
 				exitCode = new(h.ExitCode)
 			}
-		case m.RunID == e.RunID && m.Mode == corewire.ModePTY:
+		case m.RunID == rp.Exec.RunID && m.Mode == corewire.ModePTY:
 			pty = b
 			if h.Exited {
 				exitCode = new(h.ExitCode)
 			}
-		case m.RunID == e.CodexRunID && m.Mode == corewire.ModeExec && m.Role == "codex-server":
+		case m.RunID == rp.Exec.CodexRunID && m.Mode == corewire.ModeExec && m.Role == "codex-server":
 			server = b
 		default:
 			return false, fmt.Errorf("unexpected mode for run %s", m.RunID)
 		}
 	}
-	switch e.Intent {
-	case "live", "starting":
-		if exitCode == nil && (acpPeer != nil || e.dialsEndpoint()) {
+	phase := sessionstore.RunPhase("")
+	if hasRun {
+		phase = rp.Phase
+	}
+	switch phase {
+	case sessionstore.PhaseLive, sessionstore.PhaseStarting:
+		if exitCode == nil && (acpPeer != nil || rp.Exec.DialsEndpoint()) {
 			if acpPeer == nil || acpPeer.meta.ACP != nil && ((acpPeer.meta.Mode == corewire.ModeStdio && acpPeer.client.Hello().HasCheckpoint) || (acpPeer.meta.Mode == corewire.ModeExec && acpPeer.meta.ACP.AgentSessionID != "")) {
-				return d.restoreACP(ctx, run, e, acpPeer)
+				return d.restoreACP(ctx, run, id, rec, rp, acpPeer)
 			}
-			if e.Intent == "live" {
+			if phase == sessionstore.PhaseLive {
 				return false, errors.New("missing ACP metadata")
 			}
 		}
-		if pty != nil && exitCode == nil && ((server == nil && e.CodexRunID == "") || (server != nil && !server.client.Hello().Exited)) {
-			return d.restorePTY(ctx, run, e, pty, server)
+		if pty != nil && exitCode == nil && ((server == nil && rp.Exec.CodexRunID == "") || (server != nil && !server.client.Hello().Exited)) {
+			return d.restorePTY(ctx, run, id, rec, rp, pty, server)
 		}
-	case "stopping", "closing", "": // Finish the destructive operation or close the orphan.
+	case sessionstore.PhaseStopping, sessionstore.PhaseClosing, "":
 	default:
-		return false, fmt.Errorf("unknown saved intent %q", e.Intent)
+		return false, fmt.Errorf("unknown saved intent %q", phase)
 	}
 
 	// Persist the child's final result before REAP makes it unrecoverable.
-	if exitCode != nil && e.Intent != "" {
-		d.sessionMu.Lock()
-		e.Info = proto.CloneOf(e.Info)
-		e.Info.ExitCode = exitCode
-		err := d.storeSessionLocked(id, e)
-		d.sessionMu.Unlock()
-		if err != nil {
+	if exitCode != nil && hasRun {
+		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			return tx.RunSetExitCode(id, *exitCode)
+		}); err != nil {
 			return false, err
 		}
 	}
@@ -337,51 +327,90 @@ func (d *Daemon) recoverCoreSession(ctx context.Context, run string, metaRun map
 			return false, err
 		}
 	}
-	if e.Intent == "" {
+	if !hasRun {
 		return false, nil
 	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	if e.Intent == "closing" {
-		delete(d.saved, id)
-		if err := d.saveSessionsLocked(); err != nil {
-			d.saved[id] = e
-			return false, err
-		}
-		return false, nil
+	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseReattach)
+	if err != nil {
+		return false, err
 	}
-	stopped := e.stopped(e.Info.ExitCode)
+	defer lease.Release()
+	if phase == sessionstore.PhaseClosing {
+		return false, d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			return tx.DeleteSession(lease)
+		})
+	}
+	var endOpts sessionstore.EndRunOpts
 	if exitCode != nil {
-		// Confirmed natural exit while daemon was away: never auto-restore.
-		stopped.WasRunning = false
-		stopped.ResumeHint = nil
-		stopped.Restored = false
-	} else if e.Intent == "live" {
-		// Core vanished without confirmed exit (e.g. host reboot or crash):
-		// preserve WasRunning and any sanitized ResumeHint so boot restore can
-		// evaluate policy.
-		stopped.WasRunning = true
+		endOpts.ExitCode = exitCode
+		endOpts.ClearRestore = true
+	} else if phase == sessionstore.PhaseLive {
+		wasRunning := true
+		endOpts.SetWasRunning = &wasRunning
 	} else {
-		stopped.WasRunning = false
-		stopped.ResumeHint = nil
-		stopped.Restored = false
+		endOpts.ClearRestore = true
 	}
-	return false, d.storeSessionLocked(id, stopped)
+	return false, d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		return tx.EndRun(id, nil, lease, endOpts)
+	})
 }
 
-func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty, server *bootController) (bool, error) {
-	id := pty.meta.SessionID
-	info := e.Info
-	spec := session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(), Project: info.GetProject(), WorkDir: e.WorkDir, Worktree: info.GetWorktree(),
-		Env: pty.meta.TranscriptEnv, RunID: e.RunID, OnChange: d.pokeStatus,
+func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionstore.Record, rp sessionstore.RunPersist, pty, server *bootController) (bool, error) {
+	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseReattach)
+	if err != nil {
+		return false, err
+	}
+	defer lease.Release()
+
+	baseDef := rp.Launch
+	basePlace := rp.Place
+	if rec != nil {
+		if baseDef.Agent == "" {
+			baseDef = rec.Def.Clone()
+		}
+		if basePlace.Project == "" {
+			basePlace = rec.Place.Clone()
+		}
+	}
+	info := sessionstore.SynthesizeStoppedInfo(&sessionstore.Record{
+		ID:    id,
+		Def:   baseDef,
+		Place: basePlace,
+	}, d.config().NodeID)
+	if rec != nil {
+		info = sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)
+	}
+	var workDir string
+	var initialHint *resume.Hint
+	var restoredFlag bool
+	var convID, transcriptPath string
+	if rec != nil {
+		workDir = rec.Restore.WorkDir
+		initialHint = rec.Restore.Hint.Clone()
+		restoredFlag = rec.Restore.Restored
+		convID = rec.Conv.ConversationID
+		transcriptPath = rec.Conv.TranscriptPath
+	}
+
+	activeRun, _ := d.storeSessions().Run(id)
+	if activeRun == nil {
+		activeRun = d.storeSessions().ReattachRun(id, rp, nil)
+	}
+
+	spec := session.Spec{
+		ID: id, NodeID: info.GetNodeId(), Agent: info.GetAgent(), Profile: info.GetProfile(),
+		Project: info.GetProject(), WorkDir: workDir, Worktree: info.GetWorktree(),
+		Env: pty.meta.TranscriptEnv, RunID: rp.Exec.RunID, OnChange: d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
 		OnLifecycleEvent:     d.pluginLifecycleEvent,
-		OnResumeHint:         func(h *resume.Hint) { d.persistResumeHint(id, h) }, InitialResumeHint: e.ResumeHint.Clone(), Restored: e.Restored}
-	if d.coreBinary != "" {
-		spec.Spawner = d.sessionSpawner(run)
+		OnResumeHint:         func(h *resume.Hint) { d.persistResumeHint(activeRun, h) },
+		InitialResumeHint:    initialHint,
+		Restored:             restoredFlag,
 	}
-	// The launch command may have held secrets, so it is never journaled.
-	launch, launchErr := e.resolveLaunch(e.Request, e.Request.GetEnv(), d.agents())
+	if d.coreBinary != "" {
+		spec.Spawner = d.sessionSpawner(activeRun, run)
+	}
+	launch, launchErr := recordResolveLaunch(rec, baseDef.Request, baseDef.Request.GetEnv(), d.agents())
 	if launchErr == nil && len(launch.Command) > 0 {
 		spec.Shown = launch.Command[:1]
 	}
@@ -396,15 +425,17 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 			}
 		}
 	}
-	spec.UsageAccount, spec.OnUsageReport = d.reattachedSessionUsage(info.GetAgent(), pty.meta.UsageAccount, usageEnv, e.Sandbox)
+	spec.UsageAccount, spec.OnUsageReport = d.reattachedSessionUsage(info.GetAgent(), pty.meta.UsageAccount, usageEnv, baseDef.Sandbox)
 	ptyRun := pty.runDir
 	if ptyRun == "" {
 		ptyRun = run
 	}
 	coreAddr, _ := corewire.SocketAddr(ptyRun, id, pty.meta.RunID)
-	s, err := session.AttachCoreClientWithSpec(session.AttachSpec{Spec: spec, Scope: pty.meta.Scope, StartedAt: protocol.TimeOf(info.GetStartedAt()),
-		ConversationID: info.GetConversationId(), TranscriptPath: e.TranscriptPath, Name: info.GetName(), AutoTitle: info.GetAutoTitle(),
-		CoreAddr: coreAddr, CoreToken: pty.meta.Token}, pty.client)
+	s, err := session.AttachCoreClientWithSpec(session.AttachSpec{
+		Spec: spec, Scope: pty.meta.Scope, StartedAt: protocol.TimeOf(info.GetStartedAt()),
+		ConversationID: convID, TranscriptPath: transcriptPath, Name: info.GetName(), AutoTitle: info.GetAutoTitle(),
+		CoreAddr: coreAddr, CoreToken: pty.meta.Token,
+	}, pty.client)
 	if err != nil {
 		return false, err
 	}
@@ -412,40 +443,45 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 		_ = s.Detach()
 		return false, ctx.Err()
 	}
-	pty.client = nil // the Session owns the connection now
+	pty.client = nil
 	var bridge *codexBridge
+	nextExec := rp.Exec.Clone()
 	if server != nil {
 		serverRun := server.runDir
 		if serverRun == "" {
 			serverRun = run
 		}
-		if !validCodexEndpoint(serverRun, e, server.meta.Codex) {
+		if !validCodexEndpoint(serverRun, id, baseDef.Sandbox, server.meta.Codex) {
 			_ = s.Detach()
 			return false, fmt.Errorf("invalid saved Codex endpoint")
 		}
-		cfg := codexServerLaunchConfig{runDir: run, sessionID: id, project: spec.Project, CoreBinary: d.coreBinary, BuildHash: d.coreBuildHash, CodexRunID: e.CodexRunID, WriteAheadRunID: d.codexWriteAhead(id)}
+		cfg := codexServerLaunchConfig{
+			runDir: run, sessionID: id, project: spec.Project,
+			CoreBinary: d.coreBinary, BuildHash: d.coreBuildHash,
+			CodexRunID: rp.Exec.CodexRunID, WriteAheadRunID: d.codexWriteAhead(activeRun),
+		}
 		bridge, err = d.reattachCodexBridge(ctx, s, info, server.meta, server.client, &cfg)
 		if err != nil {
 			_ = s.Detach()
 			return false, err
 		}
+		bridge.run = activeRun
 		if !server.stopTimeout() {
 			bridge.Detach()
 			_ = s.Detach()
 			return false, ctx.Err()
 		}
 		server.client = nil
-		// Re-resolve the launch only when a force-restart is requested. No
-		// resolved secret or executable argv needs to survive on disk.
 		endpoint := *server.meta.Codex
 		bridge.mu.Lock()
 		bridge.restartServer = func(ctx context.Context, threadID string) (*codexRestartOutcome, error) {
-			cur, ok := d.savedEntry(id)
-			if !ok || cur.Intent != "starting" {
+			curRec, ok := d.savedRecord(id)
+			curRP, hasCurRun := d.storeSessions().RunPersist(id)
+			if !ok || !hasCurRun || curRP.Exec.CodexRunID == "" {
 				return nil, fmt.Errorf("missing Codex restart journal")
 			}
 			cfg := cfg
-			cfg.CodexRunID = cur.CodexRunID
+			cfg.CodexRunID = curRP.Exec.CodexRunID
 			bridge.mu.Lock()
 			overrides := codexRestartOverrides{
 				model:       cmp.Or(bridge.modelOverride, bridge.model),
@@ -455,37 +491,74 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 				serviceTier: bridge.serviceTierOverride,
 			}
 			bridge.mu.Unlock()
-			return d.restartRecoveredCodex(ctx, cur, endpoint, cfg, threadID, overrides)
+			return d.restartRecoveredCodex(ctx, curRec, endpoint, cfg, threadID, overrides)
 		}
 		bridge.mu.Unlock()
 	} else {
-		e.CodexRunID = ""
+		nextExec.CodexRunID = ""
 	}
 	if s.Info().GetTitle() == "" {
 		s.SetTitle(info.GetTitle())
 	}
-	e.Intent, e.AgentPID = "live", s.PID()
-	if e.Sandbox != "" {
-		e.ExemptADBPorts = normalizeExemptADBPorts(append(slices.Clone(e.ExemptADBPorts), extractExemptADBPortsFromEnv(pty.meta.TranscriptEnv)...))
+	nextExec.AgentPID = s.PID()
+	if baseDef.Sandbox != "" {
+		nextExec.ExemptADBPorts = normalizeExemptADBPorts(append(slices.Clone(nextExec.ExemptADBPorts), extractExemptADBPortsFromEnv(pty.meta.TranscriptEnv)...))
 	} else {
-		e.ExemptADBPorts = nil
+		nextExec.ExemptADBPorts = nil
 	}
-	e.Info = s.Info()
-	e.Info.Command = nil
-	d.sessionMu.Lock()
-	if err := d.storeSessionLocked(id, e); err != nil {
-		d.sessionMu.Unlock()
-		if bridge != nil {
-			bridge.Detach()
+
+	liveInfo := s.Info()
+	var committedRec *sessionstore.Record
+	if rp.Phase == sessionstore.PhaseStarting {
+		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			var cerr error
+			committedRec, cerr = tx.CommitRun(lease, activeRun, sessionstore.CommitRunOpts{
+				Def:   baseDef,
+				Place: basePlace,
+				Conv: sessionstore.Conversation{
+					ConversationID: convID,
+					TranscriptPath: transcriptPath,
+				},
+				Provider: sessionstore.ProviderState{
+					Controls: liveInfo.GetControls(),
+					Goal:     liveInfo.GetGoal(),
+					FastMode: liveInfo.GetFastMode(),
+					Cols:     liveInfo.GetCols(),
+					Rows:     liveInfo.GetRows(),
+				},
+				AppliedHint: initialHint,
+				Restored:    restoredFlag,
+				WorkDir:     workDir,
+				Exec:        nextExec,
+				Session:     s,
+			})
+			return cerr
+		}); err != nil {
+			if bridge != nil {
+				bridge.Detach()
+			}
+			_ = s.Detach()
+			return false, err
 		}
-		_ = s.Detach()
-		return false, err
+	} else {
+		if _, err := d.storeSessions().RunSetExec(activeRun, func(ex *sessionstore.ExecState) {
+			*ex = nextExec.Clone()
+		}); err != nil {
+			if bridge != nil {
+				bridge.Detach()
+			}
+			_ = s.Detach()
+			return false, err
+		}
+		d.storeSessions().RunAttachSession(activeRun, s)
+		committedRec, _ = d.storeSessions().Get(id)
 	}
-	release := d.restoreSessionTokens(run, e, launch, pty.meta)
-	done := d.wireLiveSessionLocked(s, e)
-	d.sessionMu.Unlock()
+
+	release := d.restoreSessionTokens(run, baseDef, launch, pty.meta)
+	done := d.wireLiveSession(s, committedRec)
 	d.pluginSessionStarted(s)
-	d.postWireLiveSession(s, e, func() {
+	finalRP := activeRun.Persist()
+	d.postWireLiveSession(s, committedRec, activeRun, func() {
 		if bridge != nil {
 			bridge.Close()
 		}
@@ -494,7 +567,7 @@ func (d *Daemon) restorePTY(ctx context.Context, run string, e savedSession, pty
 		if server != nil {
 			metas = append(metas, server.meta)
 		}
-		if err := cleanupRecoveredFiles(run, id, e, metas); err != nil {
+		if err := cleanupRecoveredFiles(run, id, finalRP, metas); err != nil {
 			d.log.Warn("clean recovered session files", "id", id, "err", err)
 		}
 	}, done)
@@ -514,7 +587,7 @@ func (tokens *sessionTokens) restore(id, path string) {
 	tokens.tokens[id] = string(raw)
 }
 
-func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentspec.Launch, m corewire.Metadata) func() {
+func (d *Daemon) restoreSessionTokens(run string, def sessionstore.Definition, launch agentspec.Launch, m corewire.Metadata) func() {
 	id := m.SessionID
 	d.hookTokens.restore(id, hookTokenFile(run, id))
 	d.liveTokens.restore(id, liveTokenFile(run, id))
@@ -523,7 +596,7 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 	if err != nil || len(raw) == 0 {
 		return releaseLease
 	}
-	release := d.projectAgents.registerPeer(d.ctx, id, e.ParentID, e.ParentNodeID, string(raw))
+	release := d.projectAgents.registerPeer(d.ctx, id, def.ParentID, def.ParentNodeID, string(raw))
 	d.projectAgents.setPluginAllowFromEnv(id, launch.Env)
 	both := func() { release(); releaseLease() }
 	if len(launch.Command) == 0 {
@@ -582,16 +655,14 @@ func (d *Daemon) restoreSessionTokens(run string, e savedSession, launch agentsp
 	return both
 }
 
-// closeUnattachedCores retries a quarantined session on an explicit close.
-// Each socket is derived from the durable identity. Keep "closing" on failure.
-func (d *Daemon) closeUnattachedCores(id string, e savedSession) error {
+func (d *Daemon) closeUnattachedCores(id string, rp sessionstore.RunPersist) error {
 	run, err := d.runDir()
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(d.ctx, 3*time.Second)
 	defer cancel()
-	for _, runID := range []string{e.RunID, e.CodexRunID} {
+	for _, runID := range []string{rp.Exec.RunID, rp.Exec.CodexRunID} {
 		if runID == "" {
 			continue
 		}
@@ -613,16 +684,14 @@ func (d *Daemon) closeUnattachedCores(id string, e savedSession) error {
 		if m.SessionID != id || m.RunID != runID {
 			return fmt.Errorf("core identity mismatch: %s", path)
 		}
-		if _, err = d.recoverCoreSession(ctx, run, nil, id, savedSession{}, []corewire.Metadata{m}); err != nil {
+		if _, err = d.recoverCoreSession(ctx, run, nil, id, nil, sessionstore.RunPersist{}, false, []corewire.Metadata{m}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// Remove only paths derived from an owned generation. An orphan can share
-// its session ID (and helper filenames) with the current generation.
-func cleanupRecoveredFiles(run, id string, e savedSession, metas []corewire.Metadata) error {
+func cleanupRecoveredFiles(run, id string, rp sessionstore.RunPersist, metas []corewire.Metadata) error {
 	if !corewire.ValidSessionID(id) {
 		return nil
 	}
@@ -636,7 +705,7 @@ func cleanupRecoveredFiles(run, id string, e savedSession, metas []corewire.Meta
 		remove(filepath.Join(run, name))
 	}
 	for _, m := range metas {
-		if m.RunID != e.CodexRunID || m.Codex == nil || m.Codex.Transport != "unix" || !validCodexEndpoint(run, e, m.Codex) {
+		if m.RunID != rp.Exec.CodexRunID || m.Codex == nil || m.Codex.Transport != "unix" || !validCodexEndpoint(run, id, rp.Launch.Sandbox, m.Codex) {
 			continue
 		}
 		sock := strings.TrimPrefix(m.Codex.Addr, "unix://")
@@ -645,7 +714,7 @@ func cleanupRecoveredFiles(run, id string, e savedSession, metas []corewire.Meta
 			remove(filepath.Dir(sock))
 		}
 	}
-	if e.Sandbox != "" {
+	if rp.Launch.Sandbox != "" {
 		errs = append(errs, os.RemoveAll(filepath.Join(os.TempDir(), "mako-sandbox-"+id)))
 	}
 	return errors.Join(errs...)
@@ -674,11 +743,10 @@ func isPrivateCodexSocketDir(sockPath, prefix string) bool {
 	return false
 }
 
-func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta) bool {
+func validCodexEndpoint(run, id, sandboxMode string, endpoint *corewire.CodexMeta) bool {
 	if endpoint == nil {
 		return false
 	}
-	id := e.Info.GetId()
 	if runtime.GOOS == "windows" {
 		u, err := url.Parse(endpoint.Addr)
 		return err == nil && endpoint.Transport == "ws" && u.Scheme == "ws" && net.ParseIP(u.Hostname()).IsLoopback() && endpoint.TokenFile == filepath.Join(run, "codex-"+id+".tok")
@@ -687,7 +755,7 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 	if !ok || endpoint.Transport != "unix" || endpoint.TokenFile != "" || filepath.Clean(path) != path {
 		return false
 	}
-	if e.Sandbox == "" {
+	if sandboxMode == "" {
 		if path == filepath.Join(run, "codex-"+id+".sock") {
 			return true
 		}
@@ -709,8 +777,8 @@ func validCodexEndpoint(run string, e savedSession, endpoint *corewire.CodexMeta
 	return err == nil && st.IsDir() && st.Mode()&os.ModeSymlink == 0 && st.Mode().Perm() == 0o700 && dirOwnedByCurrentUser(st)
 }
 
-func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID string, overrides codexRestartOverrides) (*codexRestartOutcome, error) {
-	r := e.Request
+func (d *Daemon) restartRecoveredCodex(ctx context.Context, rec *sessionstore.Record, endpoint corewire.CodexMeta, cfg codexServerLaunchConfig, threadID string, overrides codexRestartOverrides) (*codexRestartOutcome, error) {
+	r := rec.Def.Request
 	configured := d.agents()
 	launch, err := resolveOpenLaunch(r, r.GetEnv(), configured)
 	if err != nil {
@@ -719,7 +787,7 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 	if len(launch.Command) == 0 || !isNative("codex", launch.Command[0]) {
 		return nil, fmt.Errorf("native Codex launch unavailable")
 	}
-	launch.Sandbox = e.Sandbox
+	launch.Sandbox = rec.Def.Sandbox
 	home, err := d.withSandboxHome("codex", &launch)
 	if err != nil {
 		return nil, err
@@ -729,11 +797,11 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 	}
 	id := cfg.sessionID
 	launch.SetEnv("MAKO_SESSION", id)
-	d.setSessionEnv(id, e.ParentID, e.ParentNodeID, r, &launch)
+	d.setSessionEnv(id, rec.Def.ParentID, rec.Def.ParentNodeID, r, &launch)
 	extra := d.projectDirs(cfg.project)
 	launch.Command = withProjectDirs("codex", launch.Command, extra)
 	servers := d.resolveExternalServers(ctx, launch.ContextServers)
-	if d.sessionAgentMCPEnabled(e.Info) && d.projectAgents.peer(id) != nil {
+	if d.sessionAgentMCPEnabled(sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)) && d.projectAgents.peer(id) != nil {
 		servers = append(servers, agent.Server{ID: agentMCPName, Command: d.hookBinary, Args: []string{agentMCPArg, filepath.Join(cfg.runDir, "agents.sock")}, Env: map[string]string{"MAKO_SESSION": id}})
 		launch.SetEnv("AGENT_MAKO_SOCKET", filepath.Join(cfg.runDir, agentCLISock))
 	}
@@ -742,9 +810,9 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 			return nil, err
 		}
 	}
-	if e.Sandbox != "" {
+	if rec.Def.Sandbox != "" {
 		var box *sandbox.Spec
-		box, err = d.sandboxSpec(id, "codex", e.Sandbox, sandboxRoots(cfg.project, extra), home)
+		box, err = d.sandboxSpec(id, "codex", rec.Def.Sandbox, sandboxRoots(cfg.project, extra), home)
 		if err != nil {
 			return nil, err
 		}
@@ -769,65 +837,88 @@ func (d *Daemon) restartRecoveredCodex(ctx context.Context, e savedSession, endp
 	return out, err
 }
 
-func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, peer *bootController) (bool, error) {
-	info := e.Info
-	id := info.GetId()
-	if peer == nil && e.Sandbox != "" {
-		// Without a core of its own, the session dials an agent mako did
-		// not start, which its sandbox can't confine: one saved before
-		// sandboxes were refused for those. It stays as saved, refused
-		// before anything is done for it, until it is closed.
+func (d *Daemon) restoreACP(ctx context.Context, run, id string, rec *sessionstore.Record, rp sessionstore.RunPersist, peer *bootController) (bool, error) {
+	lease, err := d.storeSessions().AcquireLease(ctx, id, sessionstore.LeaseReattach)
+	if err != nil {
+		return false, err
+	}
+	defer lease.Release()
+
+	baseDef := rp.Launch
+	basePlace := rp.Place
+	if rec != nil {
+		if baseDef.Agent == "" {
+			baseDef = rec.Def.Clone()
+		}
+		if basePlace.Project == "" {
+			basePlace = rec.Place.Clone()
+		}
+	}
+	info := sessionstore.SynthesizeStoppedInfo(&sessionstore.Record{
+		ID:    id,
+		Def:   baseDef,
+		Place: basePlace,
+	}, d.config().NodeID)
+	if rec != nil {
+		info = sessionstore.SynthesizeStoppedInfo(rec, d.config().NodeID)
+	}
+	var convID, transcriptPath, savedACPID string
+	if rec != nil {
+		convID = rec.Conv.ConversationID
+		transcriptPath = rec.Conv.TranscriptPath
+		savedACPID = rec.Conv.ACPSessionID
+	}
+
+	if peer == nil && baseDef.Sandbox != "" {
 		return false, fmt.Errorf("agent %q: %w", info.GetAgent(), errSandboxEndpoint)
 	}
 	if peer == nil && d.coreBinary == "" {
-		// Its connection is a core's to keep (errEndpointSessionCore): one
-		// this daemon, without one, neither has nor makes.
 		return false, fmt.Errorf("agent %q: %w", info.GetAgent(), errEndpointSessionCore)
 	}
-	launch, err := e.resolveLaunch(e.Request, e.Request.GetEnv(), d.agents())
+	launch, err := recordResolveLaunch(rec, baseDef.Request, baseDef.Request.GetEnv(), d.agents())
 	if err != nil {
 		return false, err
 	}
 	if !launch.IsACP() {
 		return false, fmt.Errorf("saved agent %q no longer uses ACP", info.GetAgent())
 	}
-	if peer == nil && e.ACP != nil {
-		// The bridge speaks for the endpoint it reconnects to, which the
-		// configuration may since have moved: the model catalog it records,
-		// for one, is that endpoint's.
-		// Its other settings are the configuration's, or none: one its
-		// agent no longer has (as a stdio agent's, with no acp block).
+	if peer == nil && rp.Exec.ACP != nil {
 		var acp agentspec.ACPSettings
 		if launch.ACP != nil {
 			acp = *launch.ACP
 		}
-		acp.Transport, acp.Endpoint = acpSpecTransport(e.ACP.Transport), e.ACP.Endpoint
+		acp.Transport, acp.Endpoint = acpSpecTransport(rp.Exec.ACP.Transport), rp.Exec.ACP.Endpoint
 		launch.ACP, launch.Command = &acp, nil
 	}
-	launch.Sandbox = e.Sandbox
+	launch.Sandbox = baseDef.Sandbox
 	dirs := d.projectDirs(info.GetProject())
 	var box *sandbox.Spec
-	if e.Sandbox != "" {
+	if baseDef.Sandbox != "" {
 		home, err := d.withSandboxHome(info.GetAgent(), &launch)
 		if err != nil {
 			return false, err
 		}
-		box, err = d.sandboxSpec(id, info.GetAgent(), e.Sandbox, sandboxRoots(info.GetProject(), dirs), home)
+		box, err = d.sandboxSpec(id, info.GetAgent(), baseDef.Sandbox, sandboxRoots(info.GetProject(), dirs), home)
 		if err != nil {
 			return false, err
 		}
 		box.Temp = filepath.Join(os.TempDir(), "mako-sandbox-"+id)
 	}
-	b := d.newACPBridge(nil, id, info.GetAgent(), info.GetProfile(), info.GetProject(), dirs, launch, box, info.GetConversationId(), e.TranscriptPath)
-	b.runID = e.RunID
+	activeRun, _ := d.storeSessions().Run(id)
+	if activeRun == nil {
+		activeRun = d.storeSessions().ReattachRun(id, rp, nil)
+	}
+	b := d.newACPBridge(nil, id, info.GetAgent(), info.GetProfile(), info.GetProject(), dirs, launch, box, convID, transcriptPath)
+	b.run = activeRun
+	b.runID = rp.Exec.RunID
 	m := corewire.Metadata{SessionID: id}
 	if peer != nil {
 		m = peer.meta
-		if e.ACP != nil && (m.ACP.Endpoint != e.ACP.Endpoint || m.ACP.Transport != e.ACP.Transport) {
+		if rp.Exec.ACP != nil && (m.ACP.Endpoint != rp.Exec.ACP.Endpoint || m.ACP.Transport != rp.Exec.ACP.Transport) {
 			b.cancel()
 			return false, errors.New("core ACP endpoint differs from saved session")
 		}
-		if e.ACP == nil && m.Mode == corewire.ModeExec {
+		if rp.Exec.ACP == nil && m.Mode == corewire.ModeExec {
 			expected, err := launch.ACP.EffectiveTransport()
 			if err != nil || launch.ACP == nil || acpMetaTransport(expected) != m.ACP.Transport {
 				b.cancel()
@@ -846,24 +937,27 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		b.coreMeta = *m.ACP
 		b.agentPID = m.AgentPID
 	} else {
-		b.coreMeta = *e.ACP
+		b.coreMeta = *rp.Exec.ACP
 	}
 	b.protoVersion = b.coreMeta.ProtocolVersion
 	b.acpSessionID.Store(b.coreMeta.AgentSessionID)
 	if info.GetAgent() == "omp" {
-		if e.ACPSessionID != "" && b.acpSessionID.Load() != "" && b.acpSessionID.Load() != e.ACPSessionID {
+		if savedACPID != "" && b.acpSessionID.Load() != "" && b.acpSessionID.Load() != savedACPID {
 			b.cancel()
 			return false, errors.New("core ACP session ID differs from saved OMP session")
 		}
-		b.acpSessionID.Store(cmp.Or(e.ACPSessionID, b.acpSessionID.Load()))
+		b.acpSessionID.Store(cmp.Or(savedACPID, b.acpSessionID.Load()))
 		if b.acpSessionID.Load() == "" && b.coreMeta.Transport != "stdio" {
 			b.cancel()
 			return false, errors.New("missing saved OMP ACP session ID")
 		}
 	}
-	s, err := session.StartHeadless(session.Spec{ID: id, NodeID: info.GetNodeId(), Agent: b.agentName, Profile: b.profile, Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
+	s, err := session.StartHeadless(session.Spec{
+		ID: id, NodeID: info.GetNodeId(), Agent: b.agentName, Profile: b.profile,
+		Project: b.project, Worktree: info.GetWorktree(), Caps: acp.Caps, OnChange: d.pokeStatus,
 		LifecycleEventWanted: d.pluginLifecycleWanted,
-		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach})
+		OnLifecycleEvent:     d.pluginLifecycleEvent, OnClose: b.Close, OnDetach: b.Detach,
+	})
 	if err != nil {
 		b.cancel()
 		return false, err
@@ -905,7 +999,7 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 				return false, err
 			}
 		}
-		if err := b.restoreEndpoint(ctx, e.ACPInit); err != nil {
+		if err := b.restoreEndpoint(ctx, rp.Exec.ACPInit); err != nil {
 			return false, err
 		}
 	}
@@ -916,35 +1010,77 @@ func (d *Daemon) restoreACP(ctx context.Context, run string, e savedSession, pee
 		peer.client = nil
 	}
 	b.attach(s)
-	e.ACPSessionID, e.Info, e.Intent, e.AgentPID, e.ACP = b.acpSessionID.Load(), s.Info(), "live", b.agentPID, &b.coreMeta
-	if e.Sandbox != "" {
+
+	nextExec := rp.Exec.Clone()
+	nextExec.AgentPID = b.agentPID
+	cm := b.coreMeta
+	nextExec.ACP = &cm
+	if baseDef.Sandbox != "" {
 		if peer != nil {
-			e.ExemptADBPorts = normalizeExemptADBPorts(append(slices.Clone(e.ExemptADBPorts), extractExemptADBPortsFromEnv(peer.meta.TranscriptEnv)...))
+			nextExec.ExemptADBPorts = normalizeExemptADBPorts(append(slices.Clone(nextExec.ExemptADBPorts), extractExemptADBPortsFromEnv(peer.meta.TranscriptEnv)...))
 		} else {
-			e.ExemptADBPorts = normalizeExemptADBPorts(e.ExemptADBPorts)
+			nextExec.ExemptADBPorts = normalizeExemptADBPorts(nextExec.ExemptADBPorts)
 		}
 	} else {
-		e.ExemptADBPorts = nil
+		nextExec.ExemptADBPorts = nil
 	}
-	e.Info.Command = nil
 	if b.coreMeta.ConnectionID != "" {
-		e.ACPInit, _ = b.checkpointInitRaw()
+		nextExec.ACPInit, _ = b.checkpointInitRaw()
 	}
-	d.sessionMu.Lock()
-	if err := d.storeSessionLocked(id, e); err != nil {
-		d.sessionMu.Unlock()
-		return false, err
+
+	liveInfo := s.Info()
+	acpSessID := b.acpSessionID.Load()
+	var committedRec *sessionstore.Record
+	if rp.Phase == sessionstore.PhaseStarting {
+		if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			var cerr error
+			committedRec, cerr = tx.CommitRun(lease, activeRun, sessionstore.CommitRunOpts{
+				Def:   baseDef,
+				Place: basePlace,
+				Conv: sessionstore.Conversation{
+					ConversationID: b.conversationID,
+					TranscriptPath: b.transcriptPath,
+					ACPSessionID:   acpSessID,
+				},
+				Provider: sessionstore.ProviderState{
+					Controls: liveInfo.GetControls(),
+					Goal:     liveInfo.GetGoal(),
+					FastMode: liveInfo.GetFastMode(),
+					Cols:     liveInfo.GetCols(),
+					Rows:     liveInfo.GetRows(),
+				},
+				Exec:    nextExec,
+				Session: s,
+			})
+			return cerr
+		}); err != nil {
+			return false, err
+		}
+	} else {
+		if _, err := d.storeSessions().RunSetExec(activeRun, func(ex *sessionstore.ExecState) {
+			*ex = nextExec.Clone()
+		}); err != nil {
+			return false, err
+		}
+		if acpSessID != savedACPID {
+			_, _ = d.storeSessions().RunBindConversation(activeRun, sessionstore.ConversationUpdate{
+				ACPSessionID: &acpSessID,
+			})
+		}
+		d.storeSessions().RunAttachSession(activeRun, s)
+		committedRec, _ = d.storeSessions().Get(id)
 	}
-	release := d.restoreSessionTokens(run, e, launch, m)
+
+	release := d.restoreSessionTokens(run, baseDef, launch, m)
 	d.setACPBridge(id, b)
-	done := d.wireLiveSessionLocked(s, e)
-	d.sessionMu.Unlock()
+	done := d.wireLiveSession(s, committedRec)
 	d.pluginSessionStarted(s)
-	d.postWireLiveSession(s, e, func() {
+	finalRP := activeRun.Persist()
+	d.postWireLiveSession(s, committedRec, activeRun, func() {
 		_ = b.Close()
 		d.removeACPBridge(id, b)
 		release()
-		if err := cleanupRecoveredFiles(run, id, e, nil); err != nil {
+		if err := cleanupRecoveredFiles(run, id, finalRP, nil); err != nil {
 			d.log.Warn("clean recovered ACP files", "session", id, "err", err)
 		}
 	}, done)

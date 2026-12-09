@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -37,22 +38,21 @@ func TestShutdownDaemonLocal(t *testing.T) {
 				t.Fatal(ctx.Err())
 			}
 
-			intentAtClose := make(chan string, 1)
+			intentAtClose := make(chan sessionstore.RunPhase, 1)
 			s, err := session.StartHeadless(session.Spec{ID: "attached", OnClose: func() error {
-				e, _ := d.savedEntry("attached")
-				intentAtClose <- e.Intent
+				rp, _ := d.storeSessions().RunPersist("attached")
+				intentAtClose <- rp.Phase
 				return nil
 			}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			d.sessionMu.Lock()
-			d.saved[s.ID()] = savedSession{Info: s.Info(), Intent: "live"}
+			_, attachedRun := seedTestRecordWithRun(t, d, sessionstore.Record{ID: s.ID()}, sessionstore.PhaseLive, sessionstore.ExecState{})
+			d.storeSessions().RunAttachSession(attachedRun, s)
 			d.sessions.add(s)
-			d.saved["unattached"] = savedSession{Info: &protocol.SessionInfo{Id: "unattached"}, Intent: "live"}
-			d.saved["saved-running"] = savedSession{Info: &protocol.SessionInfo{Id: "saved-running", State: protocol.StateRunning}}
-			d.saved["stopped"] = savedSession{Info: &protocol.SessionInfo{Id: "stopped", State: protocol.StateStopped}}
-			d.sessionMu.Unlock()
+			seedTestRecordWithRun(t, d, sessionstore.Record{ID: "unattached"}, sessionstore.PhaseLive, sessionstore.ExecState{})
+			seedTestRecordWithRun(t, d, sessionstore.Record{ID: "saved-running"}, sessionstore.PhaseStarting, sessionstore.ExecState{})
+			seedTestRecord(t, d, sessionstore.Record{ID: "stopped"})
 			codexClosed := make(chan struct{})
 			d.codexMu.Lock()
 			d.codexBridges = map[string]*codexBridge{s.ID(): {cancel: func() {}, cleanupFiles: func() { close(codexClosed) }}}
@@ -90,8 +90,8 @@ func TestShutdownDaemonLocal(t *testing.T) {
 				}
 				select {
 				case intent := <-intentAtClose:
-					if intent != "closing" {
-						t.Fatalf("intent at Close = %q", intent)
+					if intent != sessionstore.PhaseClosing {
+						t.Fatalf("phase at Close = %q, want %q", intent, sessionstore.PhaseClosing)
 					}
 				default:
 					t.Fatal("missing Close")
@@ -107,11 +107,11 @@ func TestShutdownDaemonLocal(t *testing.T) {
 				t.Fatalf("closed = %d, detached = %t", reply.GetClosedSessions(), s.Detached())
 			}
 			for _, id := range []string{"attached", "unattached", "saved-running"} {
-				if _, ok := d.savedEntry(id); ok != !kill {
+				if _, ok := d.savedRecord(id); ok != !kill {
 					t.Fatalf("saved %s after %s = %t", id, mode, ok)
 				}
 			}
-			if _, ok := d.savedEntry("stopped"); !ok {
+			if _, ok := d.savedRecord("stopped"); !ok {
 				t.Fatal("shutdown removed a stopped session")
 			}
 		})

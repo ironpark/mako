@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -65,9 +66,7 @@ func (d *Daemon) remoteOwnsSession(targetNode, sessionID string) bool {
 	if targetNode == "" || sessionID == "" || d.local(targetNode) {
 		return false
 	}
-	d.sessionMu.Lock()
-	_, localKnown := d.sandboxModeLocked(sessionID)
-	d.sessionMu.Unlock()
+	_, localKnown := d.storeSessions().Sandbox(sessionID)
 	if localKnown {
 		return false
 	}
@@ -252,7 +251,7 @@ func (d *Daemon) handleSend(ctx context.Context, stream *transport.Stream, env *
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeSessionInfo, func(r *protocol.Send) (*protocol.SessionInfo, error) {
 		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
-			if _, saved := d.scopedSavedSession(r.GetNodeId(), r.GetSessionId()); saved {
+			if _, saved := d.scopedSavedRecord(r.GetNodeId(), r.GetSessionId()); saved {
 				return nil, fmt.Errorf("session %q is stopped", r.GetSessionId())
 			}
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
@@ -268,7 +267,7 @@ func (d *Daemon) handleCaptureSession(ctx context.Context, stream *transport.Str
 	return serveWithDirect(d, ctx, stream, env, protocol.TypeCapturedScreen, func(r *protocol.CaptureSession) (*protocol.CapturedScreen, error) {
 		s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 		if !ok {
-			if _, saved := d.scopedSavedSession(r.GetNodeId(), r.GetSessionId()); saved {
+			if _, saved := d.scopedSavedRecord(r.GetNodeId(), r.GetSessionId()); saved {
 				return nil, fmt.Errorf("session %q is stopped", r.GetSessionId())
 			}
 			return nil, fmt.Errorf("unknown session %q", r.GetSessionId())
@@ -325,14 +324,15 @@ func (d *Daemon) handleWaitSession(ctx context.Context, stream *transport.Stream
 			return reqCtx.Err()
 		}
 	}
-	if saved, ok := d.scopedSavedSession(req.GetNodeId(), req.GetSessionId()); ok {
-		if isLocalOnlyAHP(ctx) && !d.local(saved.Info.GetNodeId()) {
-			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", saved.Info.GetNodeId())
+	if saved, ok := d.scopedSavedRecord(req.GetNodeId(), req.GetSessionId()); ok {
+		savedNodeID := cmp.Or(saved.Def.NodeID, d.config().NodeID)
+		if isLocalOnlyAHP(ctx) && !d.local(savedNodeID) {
+			return fmt.Errorf("ahp scope is local; remote node %q is not allowed", savedNodeID)
 		}
-		if saved.Info.ExitCode != nil {
+		if saved.Last.ExitCode != nil {
 			return stream.Send(protocol.TypeExited, env.GetId(), &protocol.Exited{
-				SessionId: saved.Info.GetId(),
-				ExitCode:  saved.Info.GetExitCode(),
+				SessionId: saved.ID,
+				ExitCode:  *saved.Last.ExitCode,
 			})
 		}
 		return fmt.Errorf("session %q is stopped and has no exit status", req.GetSessionId())
@@ -874,9 +874,9 @@ func (d *Daemon) handleResumeSession(ctx context.Context, stream *transport.Stre
 			return nil, err
 		}
 		info := s.Info()
-		if saved, ok := d.savedEntry(s.ID()); ok {
-			info.ParentSessionId = saved.ParentID
-			info.ParentNodeId = saved.ParentNodeID
+		if saved, ok := d.savedRecord(s.ID()); ok {
+			info.ParentSessionId = saved.Def.ParentID
+			info.ParentNodeId = saved.Def.ParentNodeID
 		}
 		return d.withHead(info), nil
 	})

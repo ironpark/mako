@@ -15,12 +15,12 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
-	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -29,27 +29,7 @@ import (
 // transcriptSegment records a prior agent's conversation inside a session
 // before a mid-session agent switch so Chat history and MCP on-demand turn
 // inspection stay continuous across switches.
-type transcriptSegment struct {
-	Agent            string    `json:"agent"`
-	AgentProtocol    string    `json:"agent_protocol,omitempty"`
-	Profile          string    `json:"profile,omitempty"`
-	Model            string    `json:"model,omitempty"`
-	Project          string    `json:"project,omitempty"`
-	Sandbox          string    `json:"sandbox,omitempty"`
-	SandboxKnown     bool      `json:"sandbox_known,omitempty"`
-	ConversationID   string    `json:"conversation_id,omitempty"`
-	TranscriptPath   string    `json:"transcript_path,omitempty"`
-	ACPSessionID     string    `json:"acp_session_id,omitempty"`
-	OMPLeaf          string    `json:"omp_leaf,omitempty"`
-	OMPLeafKnown     bool      `json:"omp_leaf_known,omitempty"`
-	SwitchedAt       time.Time `json:"switched_at"`
-	TurnCount        int       `json:"turn_count,omitempty"`
-	HandoffTokens    int       `json:"handoff_tokens,omitempty"`
-	HandoffBudget    int       `json:"handoff_budget,omitempty"`
-	HandoffToAgent   string    `json:"handoff_to_agent,omitempty"`
-	HandoffToProfile string    `json:"handoff_to_profile,omitempty"`
-	HandoffToModel   string    `json:"handoff_to_model,omitempty"`
-}
+type transcriptSegment = sessionstore.TranscriptSegment
 
 // ratchetSwitchSandbox monotonically ratchets a session's sandbox mode across a
 // mid-session agent switch so switching can tighten sandboxing ("" ->
@@ -350,51 +330,40 @@ func buildTransitionOpenRequest(
 	return nextReq
 }
 
-// applyTransitionLaunchSeed stamps preflight-resolved protocol, capabilities,
-// external-remote provenance, ForceFresh, and durable PendingHandoff onto dst
-// so startup launches the exact backend verified during preflight and never
-// silently drops handoff context on OMP RPC or ACP.
-func applyTransitionLaunchSeed(dst *savedSession, req *protocol.OpenSession, resolved agentspec.Launch, pendingHandoff string) {
+// buildTransitionLaunchDef computes the Definition and Outbox for a switched or
+// branched session from preflight-resolved launch inputs.
+func buildTransitionLaunchDef(req *protocol.OpenSession, resolved agentspec.Launch, nodeID, sandboxMode, pendingHandoff string) (sessionstore.Definition, sessionstore.Outbox) {
 	targetAgent := req.GetAgent()
 	targetProfile := req.GetProfile()
 	nextOMPRPC := resolved.Protocol == agentspec.ProtocolOMPRPC
 	if resolved.IsACP() && targetAgent == "omp" {
 		req.OmpAcp = true
 	}
-	dst.Info.Agent = targetAgent
-	dst.Info.Profile = targetProfile
-	dst.Info.ConversationId = ""
-	dst.Info.Command = nil
-	dst.Info.Headless = resolved.IsACP() || nextOMPRPC
-	dst.Info.AgentProtocol = ""
-	var targetCaps uint32
+	var protoMode, outboxPrompt string
 	switch {
 	case nextOMPRPC:
-		dst.Info.AgentProtocol = agentspec.ProtocolOMPRPC
-		targetCaps = agentreg.Caps(targetAgent) | ompRPCCaps
-		dst.PendingHandoff = pendingHandoff
+		protoMode = agentspec.ProtocolOMPRPC
+		outboxPrompt = pendingHandoff
 	case resolved.IsACP():
-		dst.Info.AgentProtocol = agentspec.ProtocolACP
-		targetCaps = acp.Caps
-		dst.PendingHandoff = pendingHandoff
-	default:
-		targetCaps = agentreg.Caps(targetAgent)
-		dst.PendingHandoff = ""
+		protoMode = agentspec.ProtocolACP
+		outboxPrompt = pendingHandoff
 	}
-	dst.Info.Caps = targetCaps &^ session.DynamicSessionCapMask
-	dst.ExternalRemote = appserver.SplitRemoteLaunch(resolved.Command).ExternalRemote ||
-		(req != nil && appserver.HasExternalRemoteFlag(req.GetArgs()))
-	dst.Info.State = protocol.StateStopped
-	dst.Info.Status = ""
-	dst.Info.Approval = nil
-	dst.Info.Dialog = nil
-	dst.Info.AuthError = nil
-	dst.Request = proto.CloneOf(req)
-	dst.TranscriptPath = ""
-	dst.ACPSessionID = ""
-	dst.OMPTranscriptExpected = false
-	dst.ExemptADBPorts = nil
-	dst.ForceFresh = true
+	def := sessionstore.Definition{
+		Request:  proto.CloneOf(req),
+		NodeID:   nodeID,
+		Agent:    targetAgent,
+		Profile:  targetProfile,
+		Protocol: protoMode,
+		Headless: resolved.IsACP() || nextOMPRPC,
+		Sandbox:  sandboxMode,
+		ExternalRemote: appserver.SplitRemoteLaunch(resolved.Command).ExternalRemote ||
+			(req != nil && appserver.HasExternalRemoteFlag(req.GetArgs())),
+	}
+	outbox := sessionstore.Outbox{
+		PendingHandoff: outboxPrompt,
+		ForceFresh:     true,
+	}
+	return def, outbox
 }
 
 // deliverHandoffPrompt delivers handoff context to a freshly started switched
@@ -469,16 +438,14 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	}
 
 	target := req.GetNodeId()
-	d.sessionMu.Lock()
 	live, hasLive := d.sessions.get(sourceID)
 	if hasLive && !d.sessionMatchesTarget(target, live.Info().GetNodeId()) {
 		live, hasLive = nil, false
 	}
-	saved, hasSaved := d.saved[sourceID]
-	if hasSaved && (saved.Info == nil || !d.sessionMatchesTarget(target, saved.Info.GetNodeId())) {
-		saved, hasSaved = savedSession{}, false
+	saved, hasSaved := d.storeSessions().Get(sourceID)
+	if hasSaved && !d.sessionMatchesTarget(target, cmp.Or(saved.Def.NodeID, d.config().NodeID)) {
+		saved, hasSaved = nil, false
 	}
-	d.sessionMu.Unlock()
 	if !hasLive && !hasSaved {
 		return nil, fmt.Errorf("unknown session %q", sourceID)
 	}
@@ -487,7 +454,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	if hasLive {
 		info = live.Info()
 	} else {
-		info = proto.CloneOf(saved.Info)
+		info = d.synthesizeStoppedInfo(saved, d.agents())
 	}
 	if err := d.denyPeerSession(ctx, target, sourceID, info); err != nil {
 		return nil, err
@@ -528,25 +495,26 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		return nil, errors.New("branch: message_id or prompt_sha256 anchor is required")
 	}
 
-	// Build and validate the new session's OpenSession request before scanning,
-	// stripping any stale resume/session-id/positional prompt flags.
 	var baseReq *protocol.OpenSession
-	if hasSaved && saved.Request != nil {
-		baseReq = saved.Request
+	if hasSaved && saved.Def.Request != nil {
+		baseReq = saved.Def.Request
 	}
 	nextReq := buildTransitionOpenRequest(baseReq, info, targetAgent, targetProfile, "", "", true, true)
 
-	outgoing := saved
-	outgoing.Info = info
-	configured := outgoing.launchAgents(nextReq, d.agents())
+	configured := recordLaunchAgents(saved, nextReq, d.agents())
 	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
 	if err != nil {
 		return nil, fmt.Errorf("branch: %w", err)
 	}
 
-	// Resolve target segment index (defaulting to latest segment when unspecified).
-	totalSegments := len(saved.Segments) + 1
-	targetSegIdx := len(saved.Segments)
+	var savedSegments []transcriptSegment
+	var savedSandbox string
+	if hasSaved {
+		savedSegments = saved.Conv.Segments
+		savedSandbox = saved.Def.Sandbox
+	}
+	totalSegments := len(savedSegments) + 1
+	targetSegIdx := len(savedSegments)
 	if req.SegmentIndex != nil {
 		targetSegIdx = int(req.GetSegmentIndex())
 		if targetSegIdx < 0 || targetSegIdx >= totalSegments {
@@ -557,12 +525,9 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		}
 	}
 
-	// Verify expected_conversation_id against the target segment. Whenever the
-	// target segment has a known conversation ID, expected_conversation_id is
-	// mandatory and must match exactly.
 	var actualConvID string
-	if targetSegIdx < len(saved.Segments) {
-		actualConvID = saved.Segments[targetSegIdx].ConversationID
+	if targetSegIdx < len(savedSegments) {
+		actualConvID = savedSegments[targetSegIdx].ConversationID
 	} else {
 		actualConvID = info.GetConversationId()
 	}
@@ -581,16 +546,13 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		PromptSHA256: wantSHA,
 	}
 
-	// Stream target segment sequentially from byte 0 (NEVER head+tail elided),
-	// stopping folding of messages, tool results, goals, and model usage
-	// strictly BEFORE user turn T's record.
 	var (
 		targetSeg           transcript.SequentialSegment
 		scannedOMPLeaf      string
 		scannedOMPLeafKnown bool
 	)
-	if targetSegIdx < len(saved.Segments) {
-		targetSeg, err = d.readSegmentSequential(ctx, info.GetProject(), saved.Segments[targetSegIdx], saved.Sandbox, anchor)
+	if targetSegIdx < len(savedSegments) {
+		targetSeg, err = d.readSegmentSequential(ctx, info.GetProject(), savedSegments[targetSegIdx], savedSandbox, anchor)
 	} else {
 		targetSeg, scannedOMPLeaf, scannedOMPLeafKnown, err = d.readCurrentSequential(ctx, sourceID, info, live, hasLive, saved, hasSaved, anchor)
 	}
@@ -612,10 +574,6 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	resolvedTurn := targetSeg.ResolvedTurn
 	draftPrompt := targetSeg.DraftPrompt
 
-	// Collect ONLY turns strictly before (targetSegIdx, resolvedTurn):
-	// prior segments 0..targetSegIdx-1 in full + targetSeg.Messages (already
-	// cut strictly before user turn T's record). Goal state and model metadata
-	// are folded strictly over 0..T-1 (never live post-cutoff SessionInfo).
 	var (
 		priorTurns []transcript.Turn
 		priorGoal  transcript.GoalAtCutoff
@@ -625,8 +583,8 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		seg := saved.Segments[segIdx]
-		segData, segErr := d.readSegmentSequential(ctx, info.GetProject(), seg, saved.Sandbox, nil)
+		seg := savedSegments[segIdx]
+		segData, segErr := d.readSegmentSequential(ctx, info.GetProject(), seg, savedSandbox, nil)
 		if segErr != nil {
 			if errors.Is(segErr, context.Canceled) || errors.Is(segErr, context.DeadlineExceeded) {
 				return nil, segErr
@@ -647,8 +605,8 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	}
 
 	var targetMeta transcript.TurnMeta
-	if targetSegIdx < len(saved.Segments) {
-		seg := saved.Segments[targetSegIdx]
+	if targetSegIdx < len(savedSegments) {
+		seg := savedSegments[targetSegIdx]
 		targetMeta = transcript.TurnMeta{
 			Segment: targetSegIdx,
 			Agent:   seg.Agent,
@@ -657,8 +615,8 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		}
 	} else {
 		var initialModel string
-		if hasSaved && saved.Request != nil {
-			initialModel = saved.Request.GetModel()
+		if hasSaved && saved.Def.Request != nil {
+			initialModel = saved.Def.Request.GetModel()
 		}
 		targetMeta = transcript.TurnMeta{
 			Segment: targetSegIdx,
@@ -712,31 +670,33 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	d.sessionMu.Lock()
 	curLive, curHasLive := d.sessions.get(sourceID)
 	if curHasLive && !d.sessionMatchesTarget(target, curLive.Info().GetNodeId()) {
 		curLive, curHasLive = nil, false
 	}
-	curSaved, curHasSaved := d.saved[sourceID]
-	if curHasSaved && (curSaved.Info == nil || !d.sessionMatchesTarget(target, curSaved.Info.GetNodeId())) {
-		curSaved, curHasSaved = savedSession{}, false
+	curSaved, curHasSaved := d.storeSessions().Get(sourceID)
+	if curHasSaved && !d.sessionMatchesTarget(target, cmp.Or(curSaved.Def.NodeID, d.config().NodeID)) {
+		curSaved, curHasSaved = nil, false
 	}
-	d.sessionMu.Unlock()
 	if !curHasLive && !curHasSaved {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeChanged,
 			Message: "branch: source session was closed during scan",
 		}
 	}
-	if len(curSaved.Segments) != len(saved.Segments) {
+	var curSegments []transcriptSegment
+	if curHasSaved {
+		curSegments = curSaved.Conv.Segments
+	}
+	if len(curSegments) != len(savedSegments) {
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeChanged,
 			Message: "branch: source session switched segments during scan",
 		}
 	}
-	if targetSegIdx < len(curSaved.Segments) {
-		curSeg := curSaved.Segments[targetSegIdx]
-		origSeg := saved.Segments[targetSegIdx]
+	if targetSegIdx < len(curSegments) {
+		curSeg := curSegments[targetSegIdx]
+		origSeg := savedSegments[targetSegIdx]
 		if curSeg.ConversationID != actualConvID || curSeg.OMPLeaf != origSeg.OMPLeaf || curSeg.OMPLeafKnown != origSeg.OMPLeafKnown {
 			return nil, &protocol.CodedError{
 				Code:    protocol.CodeChanged,
@@ -748,7 +708,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		if curHasLive {
 			curInfo = curLive.Info()
 		} else {
-			curInfo = curSaved.Info
+			curInfo = d.synthesizeStoppedInfo(curSaved, d.agents())
 		}
 		if curInfo.GetConversationId() != actualConvID || curInfo.GetAgent() != info.GetAgent() {
 			return nil, &protocol.CodedError{
@@ -756,7 +716,7 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 				Message: fmt.Sprintf("branch: conversation changed during scan (expected %q, active %q)", actualConvID, curInfo.GetConversationId()),
 			}
 		}
-		curIsOMPRPC := curInfo.GetAgentProtocol() == agentspec.ProtocolOMPRPC || (curHasSaved && curSaved.isOMPRPC())
+		curIsOMPRPC := curInfo.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(curSaved)
 		if curIsOMPRPC && curHasLive && curInfo.GetState() == protocol.StateRunning {
 			curLeaf, curLeafKnown, leafErr := d.liveOMPRPCLeaf(ctx, sourceID)
 			if leafErr != nil || curLeafKnown != scannedOMPLeafKnown || curLeaf != scannedOMPLeaf {
@@ -768,10 +728,6 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 		}
 	}
 
-	// Pre-seed the new session's shared composer draft and preflight-resolved
-	// launch state BEFORE publishing nextSession so subscribers never race with
-	// an empty draft or an unnamed/wrong-protocol session, and OMP RPC / ACP
-	// handoff context is durably backed by PendingHandoff.
 	newID := newSessionID()
 	branchName := ""
 	if origName := strings.TrimSpace(info.GetName()); origName != "" {
@@ -779,37 +735,43 @@ func (d *Daemon) branchSessionFromTurn(ctx context.Context, req *protocol.Branch
 	}
 	d.seedSessionDraft(newID, draftPrompt)
 
-	seed := savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      newID,
-			NodeId:  d.config().NodeID,
-			Project: nextReq.GetProject(),
-			Name:    branchName,
+	seedDef, seedOutbox := buildTransitionLaunchDef(nextReq, resolved, d.config().NodeID, savedSandbox, slice.Prompt)
+	seedRec := sessionstore.Record{
+		ID:  newID,
+		Def: seedDef,
+		Meta: sessionstore.Meta{
+			Name: branchName,
 		},
-		Sandbox: saved.Sandbox,
+		Place: sessionstore.Place{
+			Project: nextReq.GetProject(),
+		},
+		Outbox: seedOutbox,
 	}
-	applyTransitionLaunchSeed(&seed, nextReq, resolved, slice.Prompt)
 
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[newID] = seed
-	if saved.Sandbox != "" {
-		if d.sandboxSeeds == nil {
-			d.sandboxSeeds = map[string]string{}
-		}
-		d.sandboxSeeds[newID] = saved.Sandbox
-	}
-	d.sessionMu.Unlock()
-
-	nextSession, err := d.startSessionAs(switching(ctx), newID, nextReq, "")
+	branchLease, err := d.storeSessions().AcquireLease(ctx, newID, sessionstore.LeaseStart)
 	if err != nil {
-		d.sessionMu.Lock()
-		delete(d.sandboxSeeds, newID)
-		delete(d.saved, newID)
-		d.journalSessionsLocked()
-		d.sessionMu.Unlock()
+		d.unseedSessionDraft(newID)
+		return nil, err
+	}
+	defer branchLease.Release()
+
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		_, err := tx.SeedRecord(branchLease, seedRec)
+		return err
+	}); err != nil {
+		d.unseedSessionDraft(newID)
+		return nil, fmt.Errorf("branch: save seed: %w", err)
+	}
+	if savedSandbox != "" {
+		d.setSandboxSeed(newID, savedSandbox)
+	}
+
+	nextSession, err := d.startSessionWithLease(switching(ctx), branchLease, nextReq, "", "", "")
+	if err != nil {
+		d.clearSandboxSeed(newID)
+		_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			return tx.DeleteSession(branchLease)
+		})
 		d.unseedSessionDraft(newID)
 		return nil, fmt.Errorf("branch: start %s: %w", targetAgent, err)
 	}
@@ -875,12 +837,20 @@ func (d *Daemon) readSegmentSequential(ctx context.Context, project string, seg 
 		}
 	}
 	if seg.ConversationID != "" {
-		env := d.savedTranscriptEnv(savedSession{
-			Info:           segInfo,
-			Request:        &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
-			TranscriptPath: seg.TranscriptPath,
-			ACPSessionID:   seg.ACPSessionID,
-			Sandbox:        sandboxMode,
+		env := d.savedTranscriptEnv(&sessionstore.Record{
+			Def: sessionstore.Definition{
+				Request:  &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
+				Agent:    seg.Agent,
+				Profile:  seg.Profile,
+				Protocol: seg.AgentProtocol,
+				Sandbox:  sandboxMode,
+			},
+			Place: sessionstore.Place{Project: segProject},
+			Conv: sessionstore.Conversation{
+				ConversationID: seg.ConversationID,
+				TranscriptPath: seg.TranscriptPath,
+				ACPSessionID:   seg.ACPSessionID,
+			},
 		})
 		path, err := transcript.Locate(ctx, segInfo, env)
 		if err != nil {
@@ -899,14 +869,14 @@ func (d *Daemon) readCurrentSequential(
 	info *protocol.SessionInfo,
 	live *session.Session,
 	hasLive bool,
-	saved savedSession,
+	saved *sessionstore.Record,
 	hasSaved bool,
 	anchor *transcript.BranchAnchor,
 ) (transcript.SequentialSegment, string, bool, error) {
 	if err := ctx.Err(); err != nil {
 		return transcript.SequentialSegment{}, "", false, err
 	}
-	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || (hasSaved && saved.isOMPRPC())
+	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(saved)
 	var (
 		ompLeaf      string
 		ompLeafKnown bool
@@ -931,7 +901,7 @@ func (d *Daemon) readCurrentSequential(
 		path = live.TranscriptPath()
 	}
 	if path == "" && hasSaved {
-		path = saved.TranscriptPath
+		path = saved.Conv.TranscriptPath
 	}
 	if path == "" && info.GetConversationId() != "" {
 		var env map[string]string
@@ -971,17 +941,15 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		return nil, errors.New("switch agent: cannot hand off to a plain shell session")
 	}
 
-	release, ok := d.switchGuard.acquire(sessionID)
-	if !ok {
-		return nil, errors.New("an agent switch is already in progress for this session")
+	lease, err := d.storeSessions().AcquireLease(ctx, sessionID, sessionstore.LeaseSwitch)
+	if err != nil {
+		return nil, err
 	}
-	defer release()
+	defer lease.Release()
 
-	d.sessionMu.Lock()
 	live, hasLive := d.sessions.get(sessionID)
-	saved, hasSaved := d.saved[sessionID]
-	d.sessionMu.Unlock()
-	if !hasLive && (!hasSaved || saved.Info == nil) {
+	saved, hasSaved := d.storeSessions().Get(sessionID)
+	if !hasLive && !hasSaved {
 		return nil, fmt.Errorf("unknown session %q", sessionID)
 	}
 
@@ -989,7 +957,7 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 	if hasLive {
 		info = live.Info()
 	} else {
-		info = proto.CloneOf(saved.Info)
+		info = d.synthesizeStoppedInfo(saved, d.agents())
 	}
 	if err := d.denyPeerSession(ctx, req.GetNodeId(), sessionID, info); err != nil {
 		return nil, err
@@ -1014,25 +982,18 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		}
 	}
 
-	// Build the replacement OpenSession request and validate it BEFORE stopping
-	// the running session so an invalid target agent/profile/model never kills
-	// the user's active agent.
 	var baseReq *protocol.OpenSession
-	if hasSaved && saved.Request != nil {
-		baseReq = saved.Request
+	if hasSaved && saved.Def.Request != nil {
+		baseReq = saved.Def.Request
 	}
 	nextReq := buildTransitionOpenRequest(baseReq, info, targetAgent, targetProfile, targetModel, targetEffort, false, false)
 
-	outgoing := saved
-	outgoing.Info = info
-	configured := outgoing.launchAgents(nextReq, d.agents())
+	configured := recordLaunchAgents(saved, nextReq, d.agents())
 	resolved, err := resolveOpenLaunch(nextReq, nextReq.GetEnv(), configured)
 	if err != nil {
 		return nil, fmt.Errorf("switch agent: %w", err)
 	}
 
-	// Snapshot outgoing session metadata and full conversation turns across all
-	// prior segments + current segment BEFORE closing the old process.
 	fromAgent := info.GetAgent()
 	fromProfile := info.GetProfile()
 	fromModel := d.sessionCurrentModel(info, live, hasLive, saved)
@@ -1042,9 +1003,9 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		fromTranscriptPath = live.TranscriptPath()
 	}
 	if fromTranscriptPath == "" && hasSaved {
-		fromTranscriptPath = saved.TranscriptPath
+		fromTranscriptPath = saved.Conv.TranscriptPath
 	}
-	if fromOMPRPC && saved.OMPTranscriptExpected {
+	if fromOMPRPC && hasSaved && saved.Conv.OMPTranscriptExpected {
 		if err := transcript.Verify(info, fromTranscriptPath); err != nil {
 			return nil, fmt.Errorf("switch agent: cannot verify OMP RPC transcript: %w", err)
 		}
@@ -1088,7 +1049,13 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		ExtraNote:    req.GetNote(),
 	})
 
-	nextSegments := slices.Clone(saved.Segments)
+	var nextSegments []transcriptSegment
+	var savedSandbox, savedACPID string
+	if hasSaved {
+		nextSegments = slices.Clone(saved.Conv.Segments)
+		savedSandbox = saved.Def.Sandbox
+		savedACPID = saved.Conv.ACPSessionID
+	}
 	if fromAgent != "" && (fromConvID != "" || fromTranscriptPath != "" || curSegTurns > 0) {
 		nextSegments = append(nextSegments, transcriptSegment{
 			Agent:            fromAgent,
@@ -1096,11 +1063,11 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 			Profile:          fromProfile,
 			Model:            fromModel,
 			Project:          info.GetProject(),
-			Sandbox:          saved.Sandbox,
+			Sandbox:          savedSandbox,
 			SandboxKnown:     true,
 			ConversationID:   fromConvID,
 			TranscriptPath:   fromTranscriptPath,
-			ACPSessionID:     saved.ACPSessionID,
+			ACPSessionID:     savedACPID,
 			OMPLeaf:          fromOMPLeaf,
 			OMPLeafKnown:     fromOMPLeafKnown,
 			SwitchedAt:       time.Now().UTC(),
@@ -1113,49 +1080,69 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 		})
 	}
 
-	// Stop the old process cleanly and wait for its teardown goroutine to
-	// release MCP peers, token files, and bridges before reusing sessionID.
 	if hasLive {
-		endSwitchClose, err := d.stopLiveSessionForTransition(sessionID, live)
+		endSwitchClose, err := d.stopLiveSessionForTransition(lease, live)
 		if err != nil {
 			return nil, err
 		}
 		defer endSwitchClose()
 	}
 
-	// Update d.saved[sessionID] with cleared native conversation bindings and
-	// the archived segment before starting the replacement agent. Keep a copy
-	// of prevSaved so we can roll back if launching the new agent fails.
-	d.sessionMu.Lock()
-	prevSaved, hadPrev := d.saved[sessionID]
-	parentID := prevSaved.ParentID
-	parentNodeID := prevSaved.ParentNodeID
-	switchedSaved := prevSaved
-	if switchedSaved.Info == nil {
-		switchedSaved.Info = proto.CloneOf(info)
-	} else {
-		switchedSaved.Info = proto.CloneOf(switchedSaved.Info)
+	prevRec, hadPrev := d.storeSessions().Get(sessionID)
+	switchDef, switchOutbox := buildTransitionLaunchDef(nextReq, resolved, cmp.Or(info.GetNodeId(), d.config().NodeID), savedSandbox, slice.Prompt)
+	var seedIfMissing *sessionstore.Record
+	if !hadPrev {
+		seedIfMissing = &sessionstore.Record{
+			ID:  sessionID,
+			Def: switchDef,
+			Meta: sessionstore.Meta{
+				Name:      info.GetName(),
+				AutoTitle: info.GetAutoTitle(),
+				Title:     info.GetTitle(),
+			},
+			Place: sessionstore.Place{
+				Project:  info.GetProject(),
+				Worktree: proto.CloneOf(info.GetWorktree()),
+			},
+		}
 	}
-	applyTransitionLaunchSeed(&switchedSaved, nextReq, resolved, slice.Prompt)
-	switchedSaved.Segments = nextSegments
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[sessionID] = switchedSaved
-	if err := d.saveSessionsLocked(); err != nil {
-		d.restoreSavedSessionLocked(sessionID, prevSaved, hadPrev)
-		d.sessionMu.Unlock()
+
+	var switchedRec *sessionstore.Record
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		var serr error
+		switchedRec, serr = tx.CommitSwitch(lease, sessionstore.SwitchOpts{
+			Def:           switchDef,
+			Conv:          sessionstore.Conversation{Segments: nextSegments},
+			Outbox:        switchOutbox,
+			SeedIfMissing: seedIfMissing,
+		})
+		return serr
+	}); err != nil {
 		d.invalidatePriorSegments(sessionID)
 		return nil, fmt.Errorf("switch agent: save session: %w", err)
 	}
-	d.sessionMu.Unlock()
 	d.invalidatePriorSegments(sessionID)
 
-	nextSession, err := d.startSessionWithParent(switching(ctx), sessionID, nextReq, parentID, parentNodeID)
+	var parentID, parentNodeID string
+	if switchedRec != nil {
+		parentID, parentNodeID = switchedRec.Def.ParentID, switchedRec.Def.ParentNodeID
+	}
+	nextSession, err := d.startSessionWithLease(switching(ctx), lease, nextReq, parentID, parentNodeID, "")
 	if err != nil {
-		// Restore previous saved metadata on launch failure so the prior
-		// conversation remains resumable.
-		d.rollbackSavedSession(sessionID, prevSaved, hadPrev)
+		// Forward-commit back to previous agent definition so the prior
+		// conversation remains resumable without clobbering concurrent Meta/Checkpoint.
+		_ = d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+			if !hadPrev {
+				return tx.DeleteSession(lease)
+			}
+			_, err := tx.CommitSwitch(lease, sessionstore.SwitchOpts{
+				Def:    prevRec.Def.Clone(),
+				Conv:   prevRec.Conv.Clone(),
+				Outbox: prevRec.Outbox,
+			})
+			return err
+		})
+		d.invalidatePriorSegments(sessionID)
 		return nil, fmt.Errorf("switch agent: start %s: %w", targetAgent, err)
 	}
 
@@ -1181,19 +1168,14 @@ func (d *Daemon) switchSessionAgent(ctx context.Context, req *protocol.SwitchSes
 }
 
 // stopLiveSessionForTransition quiesces and closes an active session in place
-// during an agent switch or worktree promotion without emitting spurious exit
-// notifications or firing session_close_cmd. The caller must defer the returned
-// cleanup function until the transition finishes.
-func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Session) (func(), error) {
-	d.sessionMu.Lock()
-	if entry, ok := d.saved[sessionID]; ok && entry.RunID != "" {
-		entry.Intent = "stopping"
-		if err := d.storeSessionLocked(sessionID, entry); err != nil {
-			d.sessionMu.Unlock()
-			return nil, err
-		}
+// under lease during an agent switch or worktree promotion.
+func (d *Daemon) stopLiveSessionForTransition(lease *sessionstore.Lease, live *session.Session) (func(), error) {
+	sessionID := lease.SessionID()
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		return tx.MarkStopping(lease, false)
+	}); err != nil {
+		return nil, err
 	}
-	d.sessionMu.Unlock()
 	var liveStartedAt int64
 	if ts := live.Info().GetStartedAt(); ts != nil && ts.IsValid() {
 		liveStartedAt = ts.AsTime().UnixNano()
@@ -1201,48 +1183,21 @@ func (d *Daemon) stopLiveSessionForTransition(sessionID string, live *session.Se
 	endSwitchClose := d.beginSwitchClose(sessionID, liveStartedAt)
 	d.approvals.cancelSession(sessionID)
 	d.endSessionSecrets(sessionID)
-	d.sessionMu.Lock()
 	d.sessions.remove(sessionID)
-	d.sessionMu.Unlock()
 	_ = live.Close()
 	d.waitSessionCleanup(live)
 	d.live.forget(sessionID)
 	d.sideForks.forget(sessionID)
-	if err := d.finishStopping(sessionID); err != nil {
+	if err := d.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		return tx.EndRun(sessionID, nil, lease, sessionstore.EndRunOpts{})
+	}); err != nil {
 		endSwitchClose()
 		return nil, err
 	}
 	return endSwitchClose, nil
 }
 
-// restoreSavedSessionLocked restores prevSaved (in StateStopped) or deletes
-// sessionID from d.saved. Caller holds d.sessionMu.
-func (d *Daemon) restoreSavedSessionLocked(sessionID string, prevSaved savedSession, hadPrev bool) {
-	if hadPrev {
-		prevSaved.Info = proto.CloneOf(prevSaved.Info)
-		if prevSaved.Info != nil {
-			prevSaved.Info.State = protocol.StateStopped
-		}
-		d.saved[sessionID] = prevSaved
-	} else {
-		delete(d.saved, sessionID)
-	}
-}
-
-// rollbackSavedSession restores prevSaved on disk and invalidates cached prior
-// transcript segments after an in-place transition fails. Returns any disk
-// persistence error so callers do not destroy resources still referenced on
-// disk.
-func (d *Daemon) rollbackSavedSession(sessionID string, prevSaved savedSession, hadPrev bool) error {
-	d.sessionMu.Lock()
-	d.restoreSavedSessionLocked(sessionID, prevSaved, hadPrev)
-	err := d.saveSessionsLocked()
-	d.sessionMu.Unlock()
-	d.invalidatePriorSegments(sessionID)
-	return err
-}
-
-func (d *Daemon) sessionCurrentModel(info *protocol.SessionInfo, live *session.Session, hasLive bool, saved savedSession) string {
+func (d *Daemon) sessionCurrentModel(info *protocol.SessionInfo, live *session.Session, hasLive bool, saved *sessionstore.Record) string {
 	if hasLive {
 		if u := live.Reported(); u != nil && u.GetModel() != "" {
 			return u.GetModel()
@@ -1251,30 +1206,32 @@ func (d *Daemon) sessionCurrentModel(info *protocol.SessionInfo, live *session.S
 			return u.GetModel()
 		}
 	}
-	if saved.Request != nil && saved.Request.GetModel() != "" {
-		return saved.Request.GetModel()
+	if saved != nil && saved.Def.Request != nil && saved.Def.Request.GetModel() != "" {
+		return saved.Def.Request.GetModel()
 	}
 	return ""
 }
 
-// sessionAllTurns loads every turn across a session's archived handoff segments
-// followed by its current active conversation, numbered 1..N. It also returns
-// how many turns belong to the current (latest) segment and whether any segment
-// was truncated on disk.
 func (d *Daemon) sessionAllTurns(
 	ctx context.Context,
 	sessionID string,
 	info *protocol.SessionInfo,
 	live *session.Session,
 	hasLive bool,
-	saved savedSession,
+	saved *sessionstore.Record,
 	hasSaved bool,
 	ompLeaf string,
 	ompLeafKnown bool,
 ) (all []transcript.Turn, currentSegTurns int, truncated bool) {
 	nextIdx := 1
-	for segIdx, seg := range saved.Segments {
-		msgs, trunc := d.readSegmentMessages(ctx, info.GetProject(), seg, saved.Sandbox)
+	var segs []transcriptSegment
+	var sbMode string
+	if hasSaved && saved != nil {
+		segs = saved.Conv.Segments
+		sbMode = saved.Def.Sandbox
+	}
+	for segIdx, seg := range segs {
+		msgs, trunc := d.readSegmentMessages(ctx, info.GetProject(), seg, sbMode)
 		if trunc {
 			truncated = true
 		}
@@ -1293,7 +1250,7 @@ func (d *Daemon) sessionAllTurns(
 		truncated = true
 	}
 	curTurns := transcript.GroupTurns(curMsgs, transcript.TurnMeta{
-		Segment: len(saved.Segments),
+		Segment: len(segs),
 		Agent:   info.GetAgent(),
 		Profile: info.GetProfile(),
 		Model:   d.sessionCurrentModel(info, live, hasLive, saved),
@@ -1369,12 +1326,20 @@ func (d *Daemon) readSegmentMessages(ctx context.Context, project string, seg tr
 		}
 	}
 	if seg.ConversationID != "" {
-		env := d.savedTranscriptEnv(savedSession{
-			Info:           segInfo,
-			Request:        &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
-			TranscriptPath: seg.TranscriptPath,
-			ACPSessionID:   seg.ACPSessionID,
-			Sandbox:        sandboxMode,
+		env := d.savedTranscriptEnv(&sessionstore.Record{
+			Def: sessionstore.Definition{
+				Request:  &protocol.OpenSession{Agent: seg.Agent, Profile: seg.Profile, Project: segProject},
+				Agent:    seg.Agent,
+				Profile:  seg.Profile,
+				Protocol: seg.AgentProtocol,
+				Sandbox:  sandboxMode,
+			},
+			Place: sessionstore.Place{Project: segProject},
+			Conv: sessionstore.Conversation{
+				ConversationID: seg.ConversationID,
+				TranscriptPath: seg.TranscriptPath,
+				ACPSessionID:   seg.ACPSessionID,
+			},
 		})
 		if path, err := transcript.Locate(ctx, segInfo, env); err == nil && path != "" {
 			if msgs, trunc, err := readPath(path); err == nil {
@@ -1396,12 +1361,12 @@ func (d *Daemon) readCurrentAllMessages(
 	info *protocol.SessionInfo,
 	live *session.Session,
 	hasLive bool,
-	saved savedSession,
+	saved *sessionstore.Record,
 	hasSaved bool,
 	ompLeaf string,
 	ompLeafKnown bool,
 ) ([]*protocol.ChatMessage, bool) {
-	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || (hasSaved && saved.isOMPRPC())
+	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || recordIsOMPRPC(saved)
 	if isOMPRPC && !ompLeafKnown && hasLive && info.GetState() == protocol.StateRunning {
 		if leaf, ok, err := d.liveOMPRPCLeaf(ctx, cmp.Or(sessionID, info.GetId())); err == nil && ok {
 			ompLeaf, ompLeafKnown = leaf, true
@@ -1414,8 +1379,8 @@ func (d *Daemon) readCurrentAllMessages(
 	if hasLive {
 		path = live.TranscriptPath()
 	}
-	if path == "" && hasSaved {
-		path = saved.TranscriptPath
+	if path == "" && hasSaved && saved != nil {
+		path = saved.Conv.TranscriptPath
 	}
 	if path != "" && info.GetConversationId() != "" {
 		var (
@@ -1479,10 +1444,10 @@ type priorSegmentsCache struct {
 
 var priorChatCache priorSegmentsCache
 
-func priorSegmentsKeyFor(saved savedSession) priorSegmentsKey {
-	last := saved.Segments[len(saved.Segments)-1]
+func priorSegmentsKeyFor(saved *sessionstore.Record) priorSegmentsKey {
+	last := saved.Conv.Segments[len(saved.Conv.Segments)-1]
 	return priorSegmentsKey{
-		count:            len(saved.Segments),
+		count:            len(saved.Conv.Segments),
 		lastSwitch:       last.SwitchedAt.UnixNano(),
 		lastAgent:        last.Agent,
 		lastProtocol:     last.AgentProtocol,
@@ -1493,8 +1458,8 @@ func priorSegmentsKeyFor(saved savedSession) priorSegmentsKey {
 		lastOMPLeafKnown: last.OMPLeafKnown,
 		lastSandbox:      last.Sandbox,
 		lastSandboxKnown: last.SandboxKnown,
-		project:          saved.Info.GetProject(),
-		sandbox:          saved.Sandbox,
+		project:          saved.Place.Project,
+		sandbox:          saved.Def.Sandbox,
 	}
 }
 
@@ -1537,8 +1502,8 @@ func mergePriorSegments(sessionID string, chat *protocol.Chat, prefix []*protoco
 // of the current segment (Start == 0). This keeps the Chat feed continuous
 // across mid-session agent switches without altering native log files.
 func (d *Daemon) withPriorSegments(ctx context.Context, sessionID string, chat *protocol.Chat, span transcript.Span) *protocol.Chat {
-	saved, ok := d.savedSession(sessionID)
-	if !ok || len(saved.Segments) == 0 {
+	saved, ok := d.savedRecord(sessionID)
+	if !ok || len(saved.Conv.Segments) == 0 {
 		return chat
 	}
 	// Only prepend prior segments when the current read reaches byte 0 of the
@@ -1574,11 +1539,11 @@ func (d *Daemon) withPriorSegments(ctx context.Context, sessionID string, chat *
 	}
 	priorChatCache.mu.Unlock()
 
-	project := saved.Info.GetProject()
+	project := saved.Place.Project
 	var prefix []*protocol.ChatMessage
 	prefixTruncated := false
-	for i, seg := range saved.Segments {
-		segMsgs, trunc := d.readSegmentMessages(ctx, project, seg, saved.Sandbox)
+	for i, seg := range saved.Conv.Segments {
+		segMsgs, trunc := d.readSegmentMessages(ctx, project, seg, saved.Def.Sandbox)
 		if trunc {
 			prefixTruncated = true
 		}

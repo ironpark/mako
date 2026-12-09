@@ -35,12 +35,10 @@ func (d *Daemon) readProjectAgents(ctx context.Context, req *protocol.ReadProjec
 			break
 		}
 	}
-	d.sessionMu.Lock()
 	parents := map[string]string{}
-	for id, saved := range d.saved {
-		parents[id] = saved.ParentID
+	for _, saved := range d.storeSessions().AllRecords() {
+		parents[saved.ID] = saved.Def.ParentID
 	}
-	d.sessionMu.Unlock()
 	out := &protocol.ProjectAgents{Project: scope}
 	members := map[string]bool{}
 	for i, info := range all {

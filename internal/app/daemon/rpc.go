@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -64,10 +65,8 @@ func (d *Daemon) isLocalSSHSession(id string) bool {
 			return true
 		}
 	}
-	d.sessionMu.Lock()
-	saved, kept := d.saved[id]
-	d.sessionMu.Unlock()
-	return kept && isSSHNodeID(saved.Info.GetNodeId())
+	rec, kept := d.storeSessions().Get(id)
+	return kept && isSSHNodeID(rec.Def.NodeID)
 }
 
 // denyPeerSSHTarget rejects requests from mesh peers targeting any SSH host
@@ -109,14 +108,12 @@ func (d *Daemon) ownsLocalSSHSession(nodeID, id string) bool {
 	if d == nil || id == "" || !isSSHNodeID(nodeID) {
 		return false
 	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	if d.sessions != nil {
 		if s, ok := d.sessions.get(id); ok && s.Info().GetNodeId() == nodeID {
 			return true
 		}
 	}
-	if saved, kept := d.saved[id]; kept && saved.Info.GetNodeId() == nodeID {
+	if rec, kept := d.storeSessions().Get(id); kept && rec.Def.NodeID == nodeID {
 		return true
 	}
 	return false
@@ -152,17 +149,21 @@ func (d *Daemon) scopedSession(targetNodeID, id string) (*session.Session, bool)
 	return s, true
 }
 
-// scopedSavedSession looks up a saved session by id and verifies it matches
-// targetNodeID.
-func (d *Daemon) scopedSavedSession(targetNodeID, id string) (savedSession, bool) {
-	saved, ok := d.savedSession(id)
-	if !ok || saved.Info == nil {
-		return savedSession{}, false
+// scopedSavedRecord looks up a committed session record by id and verifies it
+// matches targetNodeID.
+func (d *Daemon) scopedSavedRecord(targetNodeID, id string) (*sessionstore.Record, bool) {
+	rec, ok := d.storeSessions().Get(id)
+	if !ok || rec == nil {
+		return nil, false
 	}
-	if !d.sessionMatchesTarget(targetNodeID, saved.Info.GetNodeId()) {
-		return savedSession{}, false
+	nodeID := rec.Def.NodeID
+	if nodeID == "" {
+		nodeID = d.config().NodeID
 	}
-	return saved, true
+	if !d.sessionMatchesTarget(targetNodeID, nodeID) {
+		return nil, false
+	}
+	return rec, true
 }
 
 // onDirectSSH runs work with the connection of nodeID, a host reached over

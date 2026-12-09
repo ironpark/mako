@@ -20,9 +20,9 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
-	"google.golang.org/protobuf/proto"
 )
 
 var (
@@ -81,40 +81,6 @@ func (g *sideQuestionGuard) acquire(sessionID string) (func(), bool) {
 	}, true
 }
 
-// acquireWait waits until any in-flight transition for sessionID completes,
-// then acquires exclusive ownership of sessionID (or returns ctx.Err()).
-func (g *sideQuestionGuard) acquireWait(ctx context.Context, sessionID string) (func(), error) {
-	for {
-		g.mu.Lock()
-		if g.inFlight == nil {
-			g.inFlight = map[string]chan struct{}{}
-		}
-		done, busy := g.inFlight[sessionID]
-		if !busy {
-			ch := make(chan struct{})
-			g.inFlight[sessionID] = ch
-			g.mu.Unlock()
-			var once sync.Once
-			return func() {
-				once.Do(func() {
-					g.mu.Lock()
-					if g.inFlight[sessionID] == ch {
-						delete(g.inFlight, sessionID)
-					}
-					g.mu.Unlock()
-					close(ch)
-				})
-			}, nil
-		}
-		g.mu.Unlock()
-		select {
-		case <-done:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-}
-
 // errCodexSideToolAttempt signals that a Codex app-server side-question thread
 // attempted a tool call or approval request and was denied/interrupted. Callers
 // must return this error directly without falling back to the live PTY.
@@ -159,8 +125,8 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	defer release()
 
 	s, hasLive := d.scopedSession(req.GetNodeId(), sessionID)
-	saved, hasSaved := d.scopedSavedSession(req.GetNodeId(), sessionID)
-	if !hasLive && (!hasSaved || saved.Info == nil) {
+	saved, hasSaved := d.scopedSavedRecord(req.GetNodeId(), sessionID)
+	if !hasLive && !hasSaved {
 		return nil, fmt.Errorf("unknown session %q", sessionID)
 	}
 
@@ -168,7 +134,10 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 	if hasLive {
 		info = s.Info()
 	} else {
-		info = proto.CloneOf(saved.Info)
+		info, _ = d.storeSessions().Info(sessionID, nil)
+		if info == nil {
+			return nil, fmt.Errorf("unknown session %q", sessionID)
+		}
 	}
 	if err := d.denyPeerSession(ctx, req.GetNodeId(), sessionID, info); err != nil {
 		return nil, err
@@ -202,7 +171,7 @@ func (d *Daemon) askSideQuestion(ctx context.Context, req *protocol.AskSideQuest
 			RecordId: recordID,
 		}, nil
 	}
-	ompACP := saved.isOMPACPFor(info)
+	ompACP := recordIsOMPACPFor(saved, info)
 	history := trimSideHistory(req.GetHistory())
 
 	// 1. Managed app-server sessions (Codex): use an ephemeral forked thread so
@@ -751,8 +720,11 @@ func maskVerifiedComposerEchoLower(screen, submittedCmd string) string {
 	return lowerScreen
 }
 
-func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, info *protocol.SessionInfo, s *session.Session, hasLive bool, saved savedSession, hasSaved bool, history []*protocol.SideChatTurn, question string, ompACP bool) (string, error) {
-	parentSandbox := saved.Sandbox
+func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, info *protocol.SessionInfo, s *session.Session, hasLive bool, saved *sessionstore.Record, hasSaved bool, history []*protocol.SideChatTurn, question string, ompACP bool) (string, error) {
+	parentSandbox := ""
+	if saved != nil {
+		parentSandbox = saved.Def.Sandbox
+	}
 	if parentSandbox == "" && !hasSaved {
 		cfgBox, err := d.configuredSandbox(info.GetAgent(), info.GetProfile())
 		if err != nil {
@@ -821,7 +793,7 @@ func (d *Daemon) askSideQuestionFallback(ctx context.Context, sessionID string, 
 			b.cfgMu.RLock()
 			model, effort = b.modelOpt.current, b.effortOpt.current
 			b.cfgMu.RUnlock()
-		} else if saved.ACP != nil && saved.ACP.Transport != agentspec.ACPTransportStdio {
+		} else if rp, ok := d.storeSessions().RunPersist(sessionID); ok && rp.Exec.ACP != nil && rp.Exec.ACP.Transport != agentspec.ACPTransportStdio {
 			return "", errors.New("side questions require a local OMP ACP executable")
 		}
 		req.Agent, req.Profile = info.GetAgent(), info.GetProfile()

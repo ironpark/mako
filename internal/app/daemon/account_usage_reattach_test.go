@@ -67,8 +67,8 @@ func TestReattachedSessionReportsToTheAccountItWasLaunchedWith(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := s1.ID()
-	saved, _ := d1.savedEntry(id)
-	metaPath, _ := corewire.MetadataPath(runDir, id, saved.RunID)
+	rp, _ := d1.storeSessions().RunPersist(id)
+	metaPath, _ := corewire.MetadataPath(runDir, id, rp.Exec.RunID)
 	meta, err := os.ReadFile(metaPath)
 	if err != nil {
 		t.Fatal(err)

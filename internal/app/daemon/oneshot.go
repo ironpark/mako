@@ -204,9 +204,7 @@ func (d *Daemon) planOneShot(req *protocol.RunAgentPrompt, opts oneShotOptions) 
 	// What a session in the sandbox asks runs in it too. Fail closed if a
 	// non-empty parent session ID is unknown.
 	parentID := strings.TrimSpace(req.GetParentSessionId())
-	d.sessionMu.Lock()
-	parentSandbox, known := d.sandboxModeLocked(parentID)
-	d.sessionMu.Unlock()
+	parentSandbox, known := d.storeSessions().Sandbox(parentID)
 	if !known {
 		return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parentID)
 	}

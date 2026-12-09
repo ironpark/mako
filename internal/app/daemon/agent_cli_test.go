@@ -20,6 +20,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -328,12 +329,13 @@ func TestAgySidecarNativeDelivery(t *testing.T) {
 	s.SetConversation("conv-agy-42", "")
 	s.SetStatus(protocol.AgentWorking) // even mid-turn, native push delivers immediately
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info()}
-	d.sessionMu.Unlock()
+	info := s.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{NodeID: info.GetNodeId(), Agent: info.GetAgent()},
+		Place: sessionstore.Place{Project: info.GetProject()},
+		Conv:  sessionstore.Conversation{ConversationID: info.GetConversationId()},
+	})
 
 	_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
 	defer release()
@@ -526,11 +528,22 @@ body = { type = "string", description = "Body text" }
 	// 6. A sandboxed session has no plugin tools: they run in the daemon,
 	// outside its sandbox.
 	t.Setenv("AGENT_MAKO_PLUGINS", "echo:combine")
-	d.sessionMu.Lock()
-	entry := d.saved[peer.id]
-	entry.Sandbox = agentspec.SandboxWorkspace
-	d.saved[peer.id] = entry
-	d.sessionMu.Unlock()
+	if run, ok := d.storeSessions().Run(peer.id); ok {
+		rp := run.Persist()
+		rp.Launch.Sandbox = agentspec.SandboxWorkspace
+		d.storeSessions().ReattachRun(peer.id, rp, run.Session())
+	}
+	d.storeSessions().Update(func(records map[string]*sessionstore.Record) bool {
+		rec := records[peer.id]
+		if rec == nil {
+			rec = &sessionstore.Record{ID: peer.id}
+		} else {
+			rec = rec.Clone()
+		}
+		rec.Def.Sandbox = agentspec.SandboxWorkspace
+		records[peer.id] = rec
+		return true
+	})
 	code, out, stderr = runPluginCLI("", "list")
 	if code != 0 || strings.Contains(out, "combine") {
 		t.Fatalf("a sandboxed session listed plugin tools: code=%d out=%q stderr=%q", code, out, stderr)

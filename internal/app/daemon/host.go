@@ -979,8 +979,8 @@ func (h *sessionHost) infoNeedsChat(s *session.Session) bool {
 // conversation may have: it is another, or a turn ended.
 func (h *sessionHost) refreshInfo(s *session.Session) (chat bool) {
 	info := s.Info()
-	if entry, ok := h.d.savedEntry(h.id); ok {
-		info.ParentSessionId, info.ParentNodeId = entry.ParentID, entry.ParentNodeID
+	if entry, ok := h.d.savedRecord(h.id); ok {
+		info.ParentSessionId, info.ParentNodeId = entry.Def.ParentID, entry.Def.ParentNodeID
 	}
 	h.d.withHead(info)
 	// The last output moves with every byte: it is sent with the rest,

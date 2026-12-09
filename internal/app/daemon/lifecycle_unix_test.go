@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/repotrust"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -224,12 +225,12 @@ func TestCodexTurnDoneRunsOnceWithItsStopHookOrWithout(t *testing.T) {
 	}
 	defer s.Close()
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info()}
-	d.sessionMu.Unlock()
+	info := s.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{NodeID: info.GetNodeId(), Agent: info.GetAgent()},
+		Place: sessionstore.Place{Project: info.GetProject()},
+	})
 	b := &codexBridge{
 		ctx: t.Context(), epoch: 1, tid: "thr-1", bound: true,
 		itemIndices: map[string]int32{}, thinkingSeen: map[string]bool{}, fgItems: map[string]bool{},
@@ -342,12 +343,11 @@ func TestRepositoryHooksRunOnlyWhileTrusted(t *testing.T) {
 	writeHooks(t, d.dir, lifecycle.Hook{Event: lifecycle.TurnDone, Command: "echo x >> " + sh(global)})
 
 	ev := lifecycle.Event{Name: lifecycle.TurnDone, SessionID: "s1", Agent: "claude", Project: sub}
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved["s1"] = savedSession{Info: &protocol.SessionInfo{Id: "s1", Agent: "claude", Project: sub}}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "s1",
+		Def:   sessionstore.Definition{Agent: "claude"},
+		Place: sessionstore.Place{Project: sub},
+	})
 	ranIn := func() string {
 		data, _ := os.ReadFile(marker)
 		return strings.TrimSpace(string(data))
@@ -393,9 +393,11 @@ func TestRepositoryHooksRunOnlyWhileTrusted(t *testing.T) {
 	if err := os.Remove(marker); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	d.saved["s2"] = savedSession{Info: &protocol.SessionInfo{Id: "s2", Agent: "claude", Project: wt}}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "s2",
+		Def:   sessionstore.Definition{Agent: "claude"},
+		Place: sessionstore.Place{Project: wt},
+	})
 	d.runLifecycle(t.Context(), lifecycle.Event{Name: lifecycle.TurnDone, SessionID: "s2", Agent: "claude", Project: wt})
 	if got := ranIn(); got != wt {
 		t.Fatalf("a worktree's session ran its repository's hook in %q, want %q", got, wt)

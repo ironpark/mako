@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -264,16 +265,12 @@ func TestDaemonCheckpointProvenanceResetPersistenceAndCacheGen(t *testing.T) {
 
 	// P1 #4: Persist capture failure across daemon restart so older ref is NOT resurrected.
 	stateDir := t.TempDir()
-	d.sessionMu.Lock()
-	d.sessionPath = filepath.Join(stateDir, "sessions.json")
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved["sess-a"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "sess-a", Project: repo},
-		Request: &protocol.OpenSession{},
-	}
-	d.sessionMu.Unlock()
+	d.storeSessions().BindPath(filepath.Join(stateDir, sessionstore.V2Filename), d.config().NodeID)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "sess-a",
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{}},
+		Place: sessionstore.Place{Project: repo},
+	})
 	rec := d.turns.recordOutcome("sess-a", gitops.CheckpointEntry{}, false, "No checkpoint was captured for the current turn.")
 	d.persistTurnCheckpoint("sess-a", rec)
 
@@ -311,15 +308,11 @@ func TestDaemonCheckpointProvenanceResetPersistenceAndCacheGen(t *testing.T) {
 	// Register only subDir as an allowed project scope on a fresh daemon (not repo top).
 	d3 := meshDaemon(t, "subonly")
 	d3Node := d3.config().NodeID
-	d3.sessionMu.Lock()
-	if d3.saved == nil {
-		d3.saved = map[string]savedSession{}
-	}
-	d3.saved["sub-only"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "sub-only", NodeId: d3Node, Project: subDir},
-		Request: &protocol.OpenSession{},
-	}
-	d3.sessionMu.Unlock()
+	seedTestRecord(t, d3, sessionstore.Record{
+		ID:    "sub-only",
+		Def:   sessionstore.Definition{NodeID: d3Node, Request: &protocol.OpenSession{}},
+		Place: sessionstore.Place{Project: subDir},
+	})
 	gh := daemonGitHost{d: d3}
 	subScoped, err := gh.ScopedChanges(ctx, plugin.GitTarget{Node: d3Node, Path: subDir}, &protocol.GitScopedChanges{
 		DiffScope: protocol.DiffScopeBranch,

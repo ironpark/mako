@@ -19,6 +19,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/agent/textgen"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -62,8 +63,6 @@ func (d *Daemon) canonicalGitNode(node string) string {
 // localSessionSnapshots returns the daemon's live sessions followed by its
 // saved (non-live) sessions without performing disk git HEAD reads.
 func (d *Daemon) localSessionSnapshots() []*protocol.SessionInfo {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
 	var out []*protocol.SessionInfo
 	live := map[string]bool{}
 	if d.sessions != nil {
@@ -72,9 +71,10 @@ func (d *Daemon) localSessionSnapshots() []*protocol.SessionInfo {
 			live[info.GetId()] = true
 		}
 	}
-	for id, entry := range d.saved {
-		if !live[id] && entry.Info != nil {
-			out = append(out, proto.CloneOf(entry.Info))
+	defaultNodeID := d.config().NodeID
+	for _, rec := range d.storeSessions().AllRecords() {
+		if !live[rec.ID] {
+			out = append(out, sessionstore.SynthesizeStoppedInfo(rec, defaultNodeID))
 		}
 	}
 	return out

@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/sys/pathscope"
@@ -143,9 +144,8 @@ func TestSandboxedSessionsKeepToTheirWorkspace(t *testing.T) {
 	if got := sandboxResult(t, project, child.ID()); got["config-write"] != "no" || got["control-write"] != "no" {
 		t.Fatalf("the child of a sandboxed session ran outside the sandbox: %v", got)
 	}
-	d.sessionMu.Lock()
-	parentBox, childBox := d.saved[parent.ID()].Sandbox, d.saved[child.ID()].Sandbox
-	d.sessionMu.Unlock()
+	parentBox := mustTestRecord(t, d, parent.ID()).Def.Sandbox
+	childBox := mustTestRecord(t, d, child.ID()).Def.Sandbox
 	if parentBox != agentspec.SandboxWorkspace || childBox != agentspec.SandboxWorkspace {
 		t.Fatalf("saved sandboxes = %q, %q", parentBox, childBox)
 	}
@@ -169,9 +169,7 @@ func TestSandboxedSessionsRefuseWhereTheSandboxIsNotSafe(t *testing.T) {
 	if !errors.Is(err, sandbox.ErrUnsupported) {
 		t.Fatalf("openSession = %v, want the sandbox's refusal", err)
 	}
-	d.sessionMu.Lock()
-	n := len(d.saved)
-	d.sessionMu.Unlock()
+	n := d.storeSessions().RecordCount()
 	if n != 0 {
 		t.Fatalf("a refused session was saved")
 	}
@@ -179,18 +177,24 @@ func TestSandboxedSessionsRefuseWhereTheSandboxIsNotSafe(t *testing.T) {
 
 func TestASandboxedSessionStaysInItsSandbox(t *testing.T) {
 	d, project := sandboxDaemon(t)
-	d.sessionMu.Lock()
-	d.saved["boxed"] = savedSession{Info: &protocol.SessionInfo{Id: "boxed", Agent: "claude"}, Request: &protocol.OpenSession{Agent: "claude", Project: project}, Sandbox: agentspec.SandboxWorkspace}
-	d.sessionMu.Unlock()
+	seeded := seedTestRecord(t, d, sessionstore.Record{
+		ID: "boxed",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude", Project: project},
+			Sandbox: agentspec.SandboxWorkspace,
+		},
+		Place: sessionstore.Place{Project: project},
+	})
 
-	// It keeps its sandbox in sessions.json.
-	raw, err := json.Marshal(d.saved["boxed"])
+	// It keeps its sandbox in sessions.v2.json.
+	raw, err := json.Marshal(seeded)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var back savedSession
-	if err := json.Unmarshal(raw, &back); err != nil || back.Sandbox != agentspec.SandboxWorkspace {
-		t.Fatalf("saved sandbox = %q, %v, from %s", back.Sandbox, err, raw)
+	var back sessionstore.Record
+	if err := json.Unmarshal(raw, &back); err != nil || back.Def.Sandbox != agentspec.SandboxWorkspace {
+		t.Fatalf("saved sandbox = %q, %v, from %s", back.Def.Sandbox, err, raw)
 	}
 
 	// It reaches no other node.
@@ -216,17 +220,17 @@ func TestTheSandboxHidesTheConfigurationFolderRunUses(t *testing.T) {
 
 func TestASandboxedSessionReachesOnlyTheSandbox(t *testing.T) {
 	d := New(&config.Config{NodeID: "node"}, slog.New(slog.DiscardHandler))
-	d.sessionMu.Lock()
-	d.saved = map[string]savedSession{
-		"parent":     {Info: &protocol.SessionInfo{Id: "parent"}},
-		"peer":       {Info: &protocol.SessionInfo{Id: "peer"}},
-		"boxed":      {Info: &protocol.SessionInfo{Id: "boxed"}, ParentID: "parent", Sandbox: agentspec.SandboxWorkspace},
-		"sibling":    {Info: &protocol.SessionInfo{Id: "sibling"}, ParentID: "parent", Sandbox: agentspec.SandboxWorkspace},
-		"ssh-peer":   {Info: &protocol.SessionInfo{Id: "ssh-peer"}, Sandbox: agentspec.SandboxWorkspaceSSH},
-		"ssh-parent": {Info: &protocol.SessionInfo{Id: "ssh-parent"}, Sandbox: agentspec.SandboxWorkspaceSSH},
-		"ssh-child":  {Info: &protocol.SessionInfo{Id: "ssh-child"}, ParentID: "ssh-parent", Sandbox: agentspec.SandboxWorkspace},
+	for _, rec := range []sessionstore.Record{
+		{ID: "parent"},
+		{ID: "peer"},
+		{ID: "boxed", Def: sessionstore.Definition{ParentID: "parent", Sandbox: agentspec.SandboxWorkspace}},
+		{ID: "sibling", Def: sessionstore.Definition{ParentID: "parent", Sandbox: agentspec.SandboxWorkspace}},
+		{ID: "ssh-peer", Def: sessionstore.Definition{Sandbox: agentspec.SandboxWorkspaceSSH}},
+		{ID: "ssh-parent", Def: sessionstore.Definition{Sandbox: agentspec.SandboxWorkspaceSSH}},
+		{ID: "ssh-child", Def: sessionstore.Definition{ParentID: "ssh-parent", Sandbox: agentspec.SandboxWorkspace}},
+	} {
+		seedTestRecord(t, d, rec)
 	}
-	d.sessionMu.Unlock()
 	for _, c := range []struct {
 		from, to string
 		message  bool
@@ -317,9 +321,14 @@ func TestAResumedSessionKeepsTheSandboxItStartedIn(t *testing.T) {
 	d, project := sandboxDaemon(t)
 	// One that started before its agent ran in the sandbox: its
 	// conversation is in the home outside it.
-	d.sessionMu.Lock()
-	d.saved["old"] = savedSession{Info: &protocol.SessionInfo{Id: "old", Agent: "claude", Project: project}, Request: &protocol.OpenSession{Agent: "claude", Project: project}}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "old",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude", Project: project},
+		},
+		Place: sessionstore.Place{Project: project},
+	})
 	s, err := d.startSession(t.Context(), "old", &protocol.OpenSession{Agent: "claude", Project: project})
 	if err != nil {
 		t.Fatal(err)
@@ -327,9 +336,7 @@ func TestAResumedSessionKeepsTheSandboxItStartedIn(t *testing.T) {
 	if got := sandboxResult(t, project, s.ID()); got["control-write"] != "yes" || strings.Contains(got["home"], filepath.Join("sandbox", "claude")) {
 		t.Fatalf("a session that started outside the sandbox moved into it: %v", got)
 	}
-	d.sessionMu.Lock()
-	box := d.saved["old"].Sandbox
-	d.sessionMu.Unlock()
+	box := mustTestRecord(t, d, "old").Def.Sandbox
 	if box != "" {
 		t.Fatalf("saved sandbox = %q", box)
 	}
@@ -339,13 +346,17 @@ func TestARewindKeepsTheSandboxOfTheSession(t *testing.T) {
 	d, project := sandboxDaemon(t)
 	// A sandboxed session of the open profile, as a sandboxed parent's
 	// child is; rewound to before its first turn, it starts anew.
-	d.sessionMu.Lock()
-	d.saved["boxed"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "boxed", Agent: "claude", Profile: "open", Project: project, ConversationId: "conv-boxed"},
-		Request: &protocol.OpenSession{Agent: "claude", Profile: "open", Project: project},
-		Sandbox: agentspec.SandboxWorkspace,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "boxed",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Profile: "open",
+			Request: &protocol.OpenSession{Agent: "claude", Profile: "open", Project: project},
+			Sandbox: agentspec.SandboxWorkspace,
+		},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: "conv-boxed"},
+	})
 	info, err := d.rewindSession(t.Context(), &protocol.RewindSession{SessionId: "boxed"})
 	if runtime.GOOS != "darwin" {
 		if !errors.Is(err, sandbox.ErrUnsupported) {
@@ -362,9 +373,7 @@ func TestARewindKeepsTheSandboxOfTheSession(t *testing.T) {
 	if got := sandboxResult(t, project, info.GetId()); got["control-write"] != "no" {
 		t.Fatalf("the rewound session ran outside the sandbox: %v", got)
 	}
-	d.sessionMu.Lock()
-	box := d.saved[info.GetId()].Sandbox
-	d.sessionMu.Unlock()
+	box := mustTestRecord(t, d, info.GetId()).Def.Sandbox
 	if box != agentspec.SandboxWorkspace {
 		t.Fatalf("saved sandbox = %q", box)
 	}
@@ -862,13 +871,15 @@ func TestSandboxedSessionCannotExfiltrateHiddenFileViaSymlinkedTranscriptReadAge
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	saved := d.saved[s.ID()]
-	saved.Sandbox = agentspec.SandboxWorkspace
-	saved.TranscriptPath = symlinkLog
-	saved.Info.ConversationId = convID
-	d.saved[s.ID()] = saved
-	d.sessionMu.Unlock()
+	saved := mustTestRecord(t, d, s.ID())
+	saved.Def.Sandbox = agentspec.SandboxWorkspace
+	saved.Conv.TranscriptPath = symlinkLog
+	saved.Conv.ConversationID = convID
+	seedTestRecord(t, d, *saved)
+	if rp, ok := d.storeSessions().RunPersist(s.ID()); ok {
+		rp.Launch.Sandbox = agentspec.SandboxWorkspace
+		d.storeSessions().ReattachRun(s.ID(), rp, s)
+	}
 	s.SetConversation(convID, symlinkLog)
 
 	// reportConversation must reject the symlinked transcript path.
@@ -976,11 +987,13 @@ func TestSandboxedSpawnAgentCannotWidenWorkspaceRoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	wtSaved := d.saved[wtSess.ID()]
-	wtSaved.Sandbox = agentspec.SandboxWorkspace
-	d.saved[wtSess.ID()] = wtSaved
-	d.sessionMu.Unlock()
+	wtSaved := mustTestRecord(t, d, wtSess.ID())
+	wtSaved.Def.Sandbox = agentspec.SandboxWorkspace
+	seedTestRecord(t, d, *wtSaved)
+	if rp, ok := d.storeSessions().RunPersist(wtSess.ID()); ok {
+		rp.Launch.Sandbox = agentspec.SandboxWorkspace
+		d.storeSessions().ReattachRun(wtSess.ID(), rp, wtSess)
+	}
 
 	wtPeer := d.projectAgents.peer(wtSess.ID())
 	if _, err := d.spawnProjectAgent(t.Context(), wtPeer, spawnAgentArgs{Prompt: "escape to repo", Folder: repo}); err == nil || !strings.Contains(err.Error(), "workspace roots") {
@@ -995,11 +1008,13 @@ func TestSandboxedSpawnAgentCannotWidenWorkspaceRoots(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	subSaved := d.saved[subSess.ID()]
-	subSaved.Sandbox = agentspec.SandboxWorkspace
-	d.saved[subSess.ID()] = subSaved
-	d.sessionMu.Unlock()
+	subSaved := mustTestRecord(t, d, subSess.ID())
+	subSaved.Def.Sandbox = agentspec.SandboxWorkspace
+	seedTestRecord(t, d, *subSaved)
+	if rp, ok := d.storeSessions().RunPersist(subSess.ID()); ok {
+		rp.Launch.Sandbox = agentspec.SandboxWorkspace
+		d.storeSessions().ReattachRun(subSess.ID(), rp, subSess)
+	}
 
 	subPeer := d.projectAgents.peer(subSess.ID())
 	if _, err := d.spawnProjectAgent(t.Context(), subPeer, spawnAgentArgs{Prompt: "widen to parent", Folder: repo}); err == nil || !strings.Contains(err.Error(), "workspace roots") {
@@ -1262,9 +1277,9 @@ func TestCrossPRSandboxGuardsWorktreeAndLifecycleHooks(t *testing.T) {
 	if data, err := os.ReadFile(teardownMarker); err == nil && strings.Contains(string(data), "feat/boxed-sub") {
 		t.Fatalf("teardown_cmd ran for worktree with closed sandboxed subdir session:\n%s", data)
 	}
-	d.sessionMu.Lock()
+	d.auxMu.Lock()
 	leftTracked := len(d.sandboxedWorktrees)
-	d.sessionMu.Unlock()
+	d.auxMu.Unlock()
 	if leftTracked != 0 {
 		t.Fatalf("sandboxedWorktrees not pruned after removals: %d left", leftTracked)
 	}
@@ -1628,10 +1643,8 @@ func TestASessionIsSavedSandboxedBeforeItsAgentRuns(t *testing.T) {
 	}
 	d, _ := newACPTestDaemon(t, map[string]agentspec.Agent{"gated": gated})
 	d.confinement = unconfinedSandbox{} // sandboxed on any unix, confined or not
-	d.sessionMu.Lock()
-	d.saved["boxparent"] = savedSession{Info: &protocol.SessionInfo{Id: "boxparent"}, Sandbox: agentspec.SandboxWorkspace}
-	d.saved["openparent"] = savedSession{Info: &protocol.SessionInfo{Id: "openparent"}}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{ID: "boxparent", Def: sessionstore.Definition{Sandbox: agentspec.SandboxWorkspace}})
+	seedTestRecord(t, d, sessionstore.Record{ID: "openparent"})
 
 	start := func(ctx context.Context, parent string, n int) (string, string, <-chan error) {
 		ready, release := filepath.Join(project, "ready"+string(rune('0'+n))), filepath.Join(project, "release"+string(rune('0'+n)))
@@ -1649,7 +1662,7 @@ func TestASessionIsSavedSandboxedBeforeItsAgentRuns(t *testing.T) {
 		return id, release, done
 	}
 
-	// Sandboxed child: visible as sandboxed during init without mutating d.saved.
+	// Sandboxed child: visible as sandboxed during init via Run.Launch without mutating Record.
 	id, release, done := start(t.Context(), "boxparent", 1)
 	if _, ok := d.sessions.get(id); !ok {
 		t.Fatal("the session is not registered as its agent initializes")
@@ -1657,8 +1670,8 @@ func TestASessionIsSavedSandboxedBeforeItsAgentRuns(t *testing.T) {
 	if !d.sandboxed(id) {
 		t.Fatal("the session is not seen sandboxed as its agent initializes")
 	}
-	if _, ok := d.savedEntry(id); ok {
-		t.Fatal("coreless start speculatively mutated d.saved before commit")
+	if _, ok := d.savedRecord(id); ok {
+		t.Fatal("coreless start speculatively committed a Record before CommitRun")
 	}
 	if err := os.WriteFile(release, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -1670,7 +1683,7 @@ func TestASessionIsSavedSandboxedBeforeItsAgentRuns(t *testing.T) {
 		t.Fatal("the session lost its sandbox after commit")
 	}
 
-	// Unsandboxed child: explicitly known as unsandboxed during init via startingSandbox.
+	// Unsandboxed child: explicitly known as unsandboxed during init via Run.Launch.
 	openID, openRelease, openDone := start(t.Context(), "openparent", 2)
 	if d.sandboxed(openID) {
 		t.Fatal("unsandboxed starting session was treated as sandboxed")
@@ -1682,20 +1695,17 @@ func TestASessionIsSavedSandboxedBeforeItsAgentRuns(t *testing.T) {
 		t.Fatalf("unsandboxed start: %v", err)
 	}
 
-	// Cancelled start: leaves no saved entry and removes startingSandbox overlay.
+	// Cancelled start: leaves no Record and removes the active Run.
 	ctx, cancel := context.WithCancel(t.Context())
 	id, _, done = start(ctx, "boxparent", 3)
 	cancel()
 	if err := <-done; err == nil {
 		t.Fatal("a cancelled start succeeded")
 	}
-	if entry, ok := d.savedEntry(id); ok {
-		t.Fatalf("a failed start left its saved entry: %+v", entry)
+	if entry, ok := d.savedRecord(id); ok {
+		t.Fatalf("a failed start left its committed record: %+v", entry)
 	}
-	d.sessionMu.Lock()
-	_, stillOverlay := d.startingSandbox[id]
-	d.sessionMu.Unlock()
-	if stillOverlay {
-		t.Fatal("a failed start leaked its startingSandbox overlay")
+	if d.storeSessions().HasRun(id) {
+		t.Fatal("a failed start leaked its active Run")
 	}
 }

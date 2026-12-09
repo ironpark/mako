@@ -32,6 +32,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	"github.com/ironpark/mako/internal/agent/policy"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	"github.com/ironpark/mako/internal/dev/zedhost"
 	"github.com/ironpark/mako/internal/mesh/device"
@@ -1167,7 +1168,7 @@ func TestUnsandboxedCodexSocketUsesPrivate0700DirWhenPathLong(t *testing.T) {
 		cleanup()
 		t.Fatalf("private dir %s mode = %v, want 0700 dir", dir, st.Mode())
 	}
-	if !validCodexEndpoint(longRun, savedSession{Info: &protocol.SessionInfo{Id: "sess-long-id"}}, &corewire.CodexMeta{
+	if !validCodexEndpoint(longRun, "sess-long-id", "", &corewire.CodexMeta{
 		Transport: "unix",
 		Addr:      "unix://" + sockPath,
 	}) {
@@ -1267,12 +1268,14 @@ scope = "global"
 			t.Fatal(err)
 		}
 		d.sessions.add(s)
-		d.sessionMu.Lock()
-		if d.saved == nil {
-			d.saved = map[string]savedSession{}
-		}
-		d.saved[id] = savedSession{Info: s.Info()}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: id,
+			Def: sessionstore.Definition{
+				NodeID: d.config().NodeID,
+				Agent:  "claude",
+			},
+			Place: sessionstore.Place{Project: s.Info().GetProject()},
+		})
 		_, release := d.projectAgents.server(ctx, "", id, "")
 		if allowSpec != "" {
 			d.projectAgents.setPluginAllow(id, allowSpec)
@@ -2591,50 +2594,43 @@ func TestADBLeasePersistsExemptPortsAcrossRestartAndReattach(t *testing.T) {
 	// 2. Persist a sandboxed live session s1 with ExemptADBPorts: [25038] on d1.
 	d1 := New(cfg, slog.New(slog.DiscardHandler))
 	d1.dir = dir
-	d1.sessionPath = filepath.Join(dir, "sessions.json")
-	d1.sessionMu.Lock()
-	d1.saved = map[string]savedSession{
-		"s1": {
-			Intent:  "live",
-			RunID:   "run-1",
+	d1.storeSessions().BindPath(filepath.Join(dir, "sessions.v2.json"), cfg.NodeID)
+	s1Project := t.TempDir()
+	seedTestRecordWithRun(t, d1, sessionstore.Record{
+		ID: "s1",
+		Def: sessionstore.Definition{
+			NodeID:  cfg.NodeID,
+			Agent:   "claude",
 			Sandbox: agentspec.SandboxWorkspace,
-			Info: &protocol.SessionInfo{
-				Id:      "s1",
-				NodeId:  cfg.NodeID,
-				Agent:   "claude",
-				Project: t.TempDir(),
-				State:   protocol.StateRunning,
-			},
 			Request: &protocol.OpenSession{
 				Agent:   "claude",
-				Project: t.TempDir(),
+				Project: s1Project,
 				Devices: []string{"phone"},
 			},
-			ExemptADBPorts: []int{25038},
 		},
-	}
-	if err := d1.saveSessionsLocked(); err != nil {
-		d1.sessionMu.Unlock()
-		t.Fatalf("saveSessionsLocked: %v", err)
-	}
-	d1.sessionMu.Unlock()
+		Place: sessionstore.Place{Project: s1Project},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{
+		RunID:          "run-1",
+		ExemptADBPorts: []int{25038},
+	})
 
 	// 3. Simulate daemon restart into fresh d2 (d2.leases starts empty!) and
-	// load sessions.json + reattach s1 as a live running session.
+	// load sessions.v2.json + reattach s1 as a live running session.
 	d2 := New(cfg, slog.New(slog.DiscardHandler))
 	d2.dir = dir
 	if err := d2.loadSessions(dir); err != nil {
 		t.Fatalf("loadSessions: %v", err)
 	}
-	s1Saved, ok := d2.savedEntry("s1")
-	if !ok || !slices.Equal(s1Saved.ExemptADBPorts, []int{25038}) {
-		t.Fatalf("loaded s1 ExemptADBPorts = %v (ok=%v), want [25038]", s1Saved.ExemptADBPorts, ok)
+	s1Saved, ok := d2.savedRecord("s1")
+	s1Ports := d2.storeSessions().ExemptADBPortsFor("s1")
+	if !ok || !slices.Equal(s1Ports, []int{25038}) {
+		t.Fatalf("loaded s1 ExemptADBPorts = %v (ok=%v), want [25038]", s1Ports, ok)
 	}
 	s1Live, err := session.StartHeadless(session.Spec{
 		ID:      "s1",
 		NodeID:  cfg.NodeID,
 		Agent:   "claude",
-		Project: s1Saved.Info.GetProject(),
+		Project: s1Saved.Place.Project,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -2686,10 +2682,18 @@ func TestADBLeasePersistsExemptPortsAcrossRestartAndReattach(t *testing.T) {
 	// allocatable again for s2.
 	_ = s1Live.Close()
 	d2.sessions.remove("s1")
-	d2.sessionMu.Lock()
-	d2.saved["s1"] = d2.saved["s1"].stopped(nil)
-	d2.sessionMu.Unlock()
-	if got := d2.saved["s1"].ExemptADBPorts; len(got) != 0 {
+	lease, err := d2.storeSessions().AcquireLease(t.Context(), "s1", sessionstore.LeaseSleep)
+	if err != nil {
+		t.Fatalf("AcquireLease(s1): %v", err)
+	}
+	if err := d2.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		return tx.EndRun("s1", nil, lease, sessionstore.EndRunOpts{})
+	}); err != nil {
+		lease.Release()
+		t.Fatalf("EndRun(s1): %v", err)
+	}
+	lease.Release()
+	if got := d2.storeSessions().ExemptADBPortsFor("s1"); len(got) != 0 {
 		t.Fatalf("stopped s1 still has ExemptADBPorts = %v, want empty", got)
 	}
 

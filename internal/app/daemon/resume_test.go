@@ -453,17 +453,14 @@ func TestResumeStatusPokeDeferredUntilOutcome(t *testing.T) {
 		t.Fatalf("session %s did not transition to %q while paused in resume", id, protocol.StateStopped)
 	}
 
-	holdStart := func(t *testing.T, d *Daemon, id string) func() {
+	holdStart := func(t *testing.T, d *Daemon, _ string) func() {
 		t.Helper()
-		ch := make(chan struct{})
-		d.sessionMu.Lock()
-		if d.starting == nil {
-			d.starting = map[string]chan struct{}{}
+		gate, active := d.storeSessions().TryAcquireHomeExclusive("plain")
+		if gate == nil {
+			t.Fatalf("failed to acquire exclusive home gate for plain: active=%d", active)
 		}
-		d.starting[id] = ch
-		d.sessionMu.Unlock()
 		var once sync.Once
-		release := func() { once.Do(func() { d.endStart(id) }) }
+		release := func() { once.Do(func() { gate.Release() }) }
 		t.Cleanup(release)
 		return release
 	}

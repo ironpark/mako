@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -135,39 +136,29 @@ func TestCodexExternalRemoteProvenanceAndNodeLaunchCaps(t *testing.T) {
 	}
 
 	// Persist two stopped Codex sessions: one local (ExternalRemote=false) and one external --remote (ExternalRemote=true).
-	d.sessionPath = filepath.Join(dir, "sessions.json")
-	d.saved = map[string]savedSession{
-		"codex-local": {
-			Info: &protocol.SessionInfo{
-				Id:             "codex-local",
-				NodeId:         cfg.NodeID,
-				Agent:          "codex",
-				Project:        dir,
-				ConversationId: "0194f123-0000-7000-8000-000000000001",
-				State:          protocol.StateStopped,
-			},
+	d.storeSessions().BindPath(filepath.Join(dir, "sessions.v2.json"), cfg.NodeID)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "codex-local",
+		Def: sessionstore.Definition{
+			NodeID:         cfg.NodeID,
+			Agent:          "codex",
 			Request:        &protocol.OpenSession{Agent: "codex", Project: dir},
 			ExternalRemote: false,
 		},
-		"codex-ext-remote": {
-			Info: &protocol.SessionInfo{
-				Id:             "codex-ext-remote",
-				NodeId:         cfg.NodeID,
-				Agent:          "codex",
-				Project:        dir,
-				ConversationId: "0194f123-0000-7000-8000-000000000002",
-				State:          protocol.StateStopped,
-			},
+		Place: sessionstore.Place{Project: dir},
+		Conv:  sessionstore.Conversation{ConversationID: "0194f123-0000-7000-8000-000000000001"},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "codex-ext-remote",
+		Def: sessionstore.Definition{
+			NodeID:         cfg.NodeID,
+			Agent:          "codex",
 			Request:        &protocol.OpenSession{Agent: "codex", Project: dir, Args: []string{"--remote", "ws://10.0.0.5:8765"}},
 			ExternalRemote: true,
 		},
-	}
-	d.sessionMu.Lock()
-	if err := d.saveSessionsLocked(); err != nil {
-		d.sessionMu.Unlock()
-		t.Fatalf("saveSessionsLocked: %v", err)
-	}
-	d.sessionMu.Unlock()
+		Place: sessionstore.Place{Project: dir},
+		Conv:  sessionstore.Conversation{ConversationID: "0194f123-0000-7000-8000-000000000002"},
+	})
 
 	// Reload into a fresh daemon instance.
 	reloaded := New(cfg, slog.New(slog.DiscardHandler))
@@ -175,10 +166,10 @@ func TestCodexExternalRemoteProvenanceAndNodeLaunchCaps(t *testing.T) {
 	if err := reloaded.loadSessions(dir); err != nil {
 		t.Fatalf("loadSessions: %v", err)
 	}
-	if reloaded.saved["codex-local"].ExternalRemote {
+	if mustTestRecord(t, reloaded, "codex-local").Def.ExternalRemote {
 		t.Fatal("codex-local ExternalRemote should remain false after reload")
 	}
-	if !reloaded.saved["codex-ext-remote"].ExternalRemote {
+	if !mustTestRecord(t, reloaded, "codex-ext-remote").Def.ExternalRemote {
 		t.Fatal("codex-ext-remote ExternalRemote should persist true across reload")
 	}
 
@@ -546,19 +537,31 @@ func TestAgentDeliveryUncertainSidecarDoesNotFallbackToPTY(t *testing.T) {
 	d.projectAgents.mu.Unlock()
 
 	// Verify sandboxed check sits strictly before sidecar delivery.
-	d.sessionMu.Lock()
-	d.saved = map[string]savedSession{
-		s.ID(): {Info: s.Info(), Sandbox: agentspec.SandboxWorkspace},
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: s.ID(),
+		Def: sessionstore.Definition{
+			NodeID:  s.Info().GetNodeId(),
+			Agent:   "agy",
+			Sandbox: agentspec.SandboxWorkspace,
+		},
+		Place: sessionstore.Place{Project: s.Info().GetProject()},
+		Conv:  sessionstore.Conversation{ConversationID: "conv-agy-1"},
+	})
 	if st, err := d.deliverNativeAgentMessages(peer, []agentMessage{{ID: 1, From: "other", Text: "blocked by sandbox"}}); st != DeliveryUnsupported || err != nil {
 		t.Fatalf("sandboxed deliverNativeAgentMessages = (%v, %v), want (DeliveryUnsupported, nil)", st, err)
 	}
 
 	// Unsandbox and test uncertain sidecar delivery.
-	d.sessionMu.Lock()
-	d.saved[s.ID()] = savedSession{Info: s.Info(), Sandbox: ""}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: s.ID(),
+		Def: sessionstore.Definition{
+			NodeID:  s.Info().GetNodeId(),
+			Agent:   "agy",
+			Sandbox: "",
+		},
+		Place: sessionstore.Place{Project: s.Info().GetProject()},
+		Conv:  sessionstore.Conversation{ConversationID: "conv-agy-1"},
+	})
 
 	st, err := d.deliverNativeAgentMessages(peer, []agentMessage{{ID: 7, From: "other", Text: "hello via sidecar"}})
 	if st != DeliveryUncertain || err == nil {
@@ -738,40 +741,34 @@ func TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted(t *testing.T) {
 	}
 	d := New(cfg, slog.New(slog.DiscardHandler))
 	d.ctx = t.Context()
-	d.sessionPath = filepath.Join(dir, "sessions.json")
-	d.saved = map[string]savedSession{
-		"agy-pty-old": {
-			Info: &protocol.SessionInfo{
-				Id:             "agy-pty-old",
-				NodeId:         cfg.NodeID,
-				Agent:          "agy",
-				Project:        dir,
-				ConversationId: "conv-pty-1",
-				Headless:       false,
-				State:          protocol.StateStopped,
-			},
-			Request:        &protocol.OpenSession{Agent: "agy", Project: dir},
+	d.storeSessions().BindPath(filepath.Join(dir, "sessions.v2.json"), cfg.NodeID)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "agy-pty-old",
+		Def: sessionstore.Definition{
+			NodeID:   cfg.NodeID,
+			Agent:    "agy",
+			Headless: false,
+			Request:  &protocol.OpenSession{Agent: "agy", Project: dir},
+		},
+		Place: sessionstore.Place{Project: dir},
+		Conv: sessionstore.Conversation{
+			ConversationID: "conv-pty-1",
 			TranscriptPath: filepath.Join(dir, "conv-pty-1.pb"),
 		},
-	}
-	d.sessionMu.Lock()
-	if err := d.saveSessionsLocked(); err != nil {
-		d.sessionMu.Unlock()
-		t.Fatal(err)
-	}
-	d.sessionMu.Unlock()
+	})
 
 	reloaded := New(cfg, slog.New(slog.DiscardHandler))
 	reloaded.ctx = t.Context()
 	if err := reloaded.loadSessions(dir); err != nil {
 		t.Fatal(err)
 	}
-	saved := reloaded.saved["agy-pty-old"]
-	if saved.isACPFor(saved.Info, reloaded.agents()) {
+	saved := mustTestRecord(t, reloaded, "agy-pty-old")
+	savedInfo, _ := reloaded.storeSessions().Info("agy-pty-old", nil)
+	if recordIsACPFor(saved, savedInfo, reloaded.agents()) {
 		t.Fatal("existing saved PTY agy session was reclassified into ACP after default protocol changed")
 	}
-	if saved.Info.GetCaps()&protocol.CapACP != 0 || saved.Info.GetCaps()&session.DynamicSessionCapMask != 0 {
-		t.Fatalf("saved PTY agy caps = %#x, want no CapACP or ACP dynamic rewind caps", saved.Info.GetCaps())
+	if savedInfo.GetCaps()&protocol.CapACP != 0 || savedInfo.GetCaps()&session.DynamicSessionCapMask != 0 {
+		t.Fatalf("saved PTY agy caps = %#x, want no CapACP or ACP dynamic rewind caps", savedInfo.GetCaps())
 	}
 
 	// 2. Codex JSON-RPC decode error after successful response -> DeliveryAccepted, no retry.
@@ -824,12 +821,15 @@ func TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted(t *testing.T) {
 	defer s.ExitHeadless(0)
 	s.SetConversation("conv-loop-1", "")
 	d2.sessions.add(s)
-	d2.sessionMu.Lock()
-	if d2.saved == nil {
-		d2.saved = map[string]savedSession{}
-	}
-	d2.saved[s.ID()] = savedSession{Info: s.Info()}
-	d2.sessionMu.Unlock()
+	seedTestRecord(t, d2, sessionstore.Record{
+		ID: s.ID(),
+		Def: sessionstore.Definition{
+			NodeID: "node-1",
+			Agent:  "agy",
+		},
+		Place: sessionstore.Place{Project: msgDir},
+		Conv:  sessionstore.Conversation{ConversationID: "conv-loop-1"},
+	})
 
 	serverConn, clientConn := net.Pipe()
 	go func() {

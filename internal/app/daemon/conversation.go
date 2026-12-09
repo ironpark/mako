@@ -16,6 +16,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -519,7 +520,7 @@ func (d *Daemon) refreshActivity(s *session.Session) {
 		if activity.Goal != nil {
 			goal := proto.CloneOf(activity.Goal)
 			if goal.GetStatus() == protocol.GoalActive {
-				saved, _ := d.savedEntry(s.ID())
+				saved, _ := d.savedRecord(s.ID())
 				if d.acpBridge(s.ID()) == nil {
 					if drv, ok := d.nativeSessionDriver(info, saved, d.agents()); ok {
 						_, goal.CanEdit = drv.(agent.GoalEditor)
@@ -697,29 +698,27 @@ func (d *Daemon) checkReported(s *session.Session) {
 }
 
 func (d *Daemon) bindConversation(s *session.Session, id, path string) error {
-	d.sessionMu.Lock()
 	live, ok := d.sessions.get(s.ID())
 	if !ok || live != s {
-		d.sessionMu.Unlock()
 		return nil
 	}
-	previous, ok := d.saved[s.ID()]
-	if !ok {
-		d.sessionMu.Unlock()
+	run, ok := d.storeSessions().Run(s.ID())
+	if !ok || run == nil || run.Session() != s {
 		return nil
 	}
-	next := previous
-	next.Info = proto.CloneOf(previous.Info)
-	next.Info.ConversationId = id
-	next.TranscriptPath = path
-	d.saved[s.ID()] = next
-	if err := d.saveSessionsLocked(); err != nil {
-		d.saved[s.ID()] = previous
-		d.sessionMu.Unlock()
+	convID := id
+	transcriptPath := path
+	applied, err := d.storeSessions().RunBindConversation(run, sessionstore.ConversationUpdate{
+		ConversationID: &convID,
+		TranscriptPath: &transcriptPath,
+	})
+	if err != nil {
 		return err
 	}
+	if !applied {
+		return nil
+	}
 	s.SetConversation(id, path)
-	d.sessionMu.Unlock()
 	d.refreshSessionDynamicCaps(s)
 	return nil
 }
@@ -754,20 +753,26 @@ func (d *Daemon) chatForSession(ctx context.Context, s *session.Session, span tr
 }
 
 // chatForSaved reads span of a stopped or asleep saved session's conversation.
-func (d *Daemon) chatForSaved(ctx context.Context, info *protocol.SessionInfo, saved savedSession, span transcript.Span) (*protocol.Chat, error) {
-	if !transcript.SupportedFor(info.GetAgent(), saved.TranscriptPath) || config.IsSSHNodeID(info.GetNodeId()) {
+func (d *Daemon) chatForSaved(ctx context.Context, info *protocol.SessionInfo, saved *sessionstore.Record, span transcript.Span) (*protocol.Chat, error) {
+	transcriptPath := ""
+	ompTranscriptExpected := false
+	if saved != nil {
+		transcriptPath = saved.Conv.TranscriptPath
+		ompTranscriptExpected = saved.Conv.OMPTranscriptExpected
+	}
+	if !transcript.SupportedFor(info.GetAgent(), transcriptPath) || config.IsSSHNodeID(info.GetNodeId()) {
 		return &protocol.Chat{Supported: false}, nil
 	}
-	if saved.TranscriptPath != "" {
+	if transcriptPath != "" {
 		var chat *protocol.Chat
 		var err error
-		if saved.isOMPRPC() {
+		if recordIsOMPRPC(saved) {
 			var cache transcript.Cache
-			chat, err = cache.ReadOMPTree(info, saved.TranscriptPath, span)
+			chat, err = cache.ReadOMPTree(info, transcriptPath, span)
 		} else {
-			chat, err = transcript.ReadBound(info, saved.TranscriptPath, span)
+			chat, err = transcript.ReadBound(info, transcriptPath, span)
 		}
-		if err != nil && !saved.OMPTranscriptExpected && unwrittenOMPRPCTranscript(info, saved.TranscriptPath) {
+		if err != nil && !ompTranscriptExpected && unwrittenOMPRPCTranscript(info, transcriptPath) {
 			err = nil
 		}
 		return chat, err
@@ -783,17 +788,17 @@ func unwrittenOMPRPCTranscript(info *protocol.SessionInfo, path string) bool {
 	return os.IsNotExist(err) || err == nil && stat.Mode().IsRegular() && stat.Size() == 0
 }
 
-func (d *Daemon) savedTranscriptEnv(saved savedSession) map[string]string {
-	req := saved.Request
-	if req == nil {
+func (d *Daemon) savedTranscriptEnv(saved *sessionstore.Record) map[string]string {
+	if saved == nil || saved.Def.Request == nil {
 		return transcript.Env(os.Environ(), nil)
 	}
-	launch, err := saved.resolveLaunch(req, req.GetEnv(), d.agents())
+	req := saved.Def.Request
+	launch, err := recordResolveLaunch(saved, req, req.GetEnv(), d.agents())
 	if err != nil {
 		return transcript.Env(os.Environ(), req.GetEnv())
 	}
 	switch {
-	case saved.Sandbox != "":
+	case saved.Def.Sandbox != "":
 		// Its conversation is in its sandbox home.
 		if env, _, err := agentspec.SandboxHomeEnv(req.GetAgent()); err == nil && env != nil {
 			if launch.Env == nil {
@@ -824,15 +829,4 @@ func (d *Daemon) usageForSession(s *session.Session) (*protocol.Usage, error) {
 		return nil, nil
 	}
 	return usage, err
-}
-
-// claimedLocked is the conversations saved sessions other than id hold.
-func (d *Daemon) claimedLocked(id string) map[string]bool {
-	claimed := map[string]bool{}
-	for other, entry := range d.saved {
-		if other != id && entry.Info.GetConversationId() != "" {
-			claimed[entry.Info.GetConversationId()] = true
-		}
-	}
-	return claimed
 }

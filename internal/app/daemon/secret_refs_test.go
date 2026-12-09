@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/sys/keychain"
@@ -539,10 +540,10 @@ func TestSecretConsumerBinaryIdentity(t *testing.T) {
 				// A saved PTY omp session falls back to Builtin["omp"] when omp
 				// is currently configured as a manual ACP adapter without an
 				// "acp" subcommand.
-				prior := savedSession{
-					Info: &protocol.SessionInfo{Agent: "omp", AgentProtocol: agentspec.ProtocolPTY},
+				prior := &sessionstore.Record{
+					Def: sessionstore.Definition{Agent: "omp", Protocol: agentspec.ProtocolPTY},
 				}
-				launch, err := prior.resolveLaunch(&protocol.OpenSession{Agent: "omp"}, nil, configured)
+				launch, err := recordResolveLaunch(prior, &protocol.OpenSession{Agent: "omp"}, nil, configured)
 				if err != nil {
 					t.Fatal(err)
 				}

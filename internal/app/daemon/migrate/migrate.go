@@ -27,12 +27,13 @@ type SessionStore interface {
 	Save() error
 }
 
-// Host abstracts the daemon's session locking and rollback boundary.
+// Host abstracts the daemon's per-agent homeGate exclusion and persistence boundary.
 type Host interface {
-	// WithSessionLock runs fn while holding the daemon's session lock.
-	// If fn returns a non-nil error, any transcript path updates applied via
-	// SessionStore must be rolled back before releasing the lock.
-	WithSessionLock(fn func(SessionStore) error) error
+	// WithHomeLock runs fn for agents. When exclusive is true (migration), the
+	// host acquires exclusive per-agent homeGate locks preventing concurrent
+	// session starts/runs for those agents for the full duration of fn. When
+	// exclusive is false (inspection), read-only access is used.
+	WithHomeLock(agents []string, exclusive bool, fn func(SessionStore) error) error
 }
 
 // Options configures a single-agent or global home migration.
@@ -62,7 +63,7 @@ func Inspect(host Host, agentName string, isolate bool) (*protocol.AgentHomeInfo
 		return nil, err
 	}
 	var running, saved int
-	if err := host.WithSessionLock(func(store SessionStore) error {
+	if err := host.WithHomeLock([]string{agentName}, false, func(store SessionStore) error {
 		running = store.RunningCount(agentName)
 		saved = len(store.SavedSessions(agentName))
 		return nil
@@ -94,7 +95,7 @@ func inspectGlobal(host Host, isolate bool) (*protocol.AgentHomeInfo, error) {
 	}
 	targets := agentspec.IsolatableAgents()
 	var running, saved int
-	if err := host.WithSessionLock(func(store SessionStore) error {
+	if err := host.WithHomeLock(targets, false, func(store SessionStore) error {
 		for _, name := range targets {
 			running += store.RunningCount(name)
 			saved += len(store.SavedSessions(name))
@@ -133,7 +134,7 @@ func Run(host Host, opts Options) (*protocol.AgentHomeMigrated, error) {
 		return nil, fmt.Errorf("agent %q does not support home isolation", name)
 	}
 	var res *protocol.AgentHomeMigrated
-	err := host.WithSessionLock(func(store SessionStore) error {
+	err := host.WithHomeLock([]string{name}, true, func(store SessionStore) error {
 		if running := store.RunningCount(name); running > 0 {
 			return fmt.Errorf("stop %d running %s session(s) before changing its home directory", running, name)
 		}
@@ -163,7 +164,7 @@ func Run(host Host, opts Options) (*protocol.AgentHomeMigrated, error) {
 func runGlobal(host Host, opts Options) (*protocol.AgentHomeMigrated, error) {
 	targets := agentspec.IsolatableAgents()
 	var res *protocol.AgentHomeMigrated
-	err := host.WithSessionLock(func(store SessionStore) error {
+	err := host.WithHomeLock(targets, true, func(store SessionStore) error {
 		running := 0
 		for _, name := range targets {
 			running += store.RunningCount(name)

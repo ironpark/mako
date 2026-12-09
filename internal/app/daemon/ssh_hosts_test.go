@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
 	"github.com/ironpark/mako/internal/plugin"
@@ -1153,15 +1154,14 @@ exit 0
 	// Keep an exited direct-SSH session record in localD: exited sessions must
 	// not block auto-recovery, and closing them after switching to daemon mode
 	// must still route to localD rather than failing on remoteD.
-	localD.sessionMu.Lock()
-	if localD.saved == nil {
-		localD.saved = map[string]savedSession{}
-	}
-	localD.saved["exited-direct-1"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "exited-direct-1", NodeId: nodeID, Agent: "shell", State: protocol.StateStopped},
-		Request: &protocol.OpenSession{NodeId: nodeID, Agent: "shell"},
-	}
-	localD.sessionMu.Unlock()
+	seedTestRecord(t, localD, sessionstore.Record{
+		ID: "exited-direct-1",
+		Def: sessionstore.Definition{
+			NodeID:  nodeID,
+			Agent:   "shell",
+			Request: &protocol.OpenSession{NodeId: nodeID, Agent: "shell"},
+		},
+	})
 
 	if err := os.WriteFile(up, nil, 0o600); err != nil {
 		t.Fatal(err)
@@ -1524,21 +1524,14 @@ func TestDirectSSHSessionChatAndCommandRPCsDoNotFallBackToIVNP(t *testing.T) {
 
 	// A saved/stopped direct-SSH session must still route locally via
 	// ownsLocalSSHSession even after the SSH host switches out of direct mode.
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved["saved-direct-1"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:     "saved-direct-1",
-			NodeId: nodeID,
-			Agent:  "claude",
-			Caps:   protocol.CapDirectSSH,
-			State:  protocol.StateStopped,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "saved-direct-1",
+		Def: sessionstore.Definition{
+			NodeID:  nodeID,
+			Agent:   "claude",
+			Request: &protocol.OpenSession{NodeId: nodeID, Agent: "claude"},
 		},
-		Request: &protocol.OpenSession{NodeId: nodeID, Agent: "claude"},
-	}
-	d.sessionMu.Unlock()
+	})
 
 	if e, ok := d.ssh.entry(nodeID); ok {
 		e.mu.Lock()

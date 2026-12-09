@@ -15,40 +15,39 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 const ompRPCCaps = protocol.CapOMPRPC | protocol.CapChat | protocol.CapSideQuestion
 
-func (e savedSession) isOMPRPC() bool {
-	return e.Info.GetAgentProtocol() == agentspec.ProtocolOMPRPC
-}
-
 func (d *Daemon) ompRPCBridge(id string) *ompRPCBridge {
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
+	d.auxMu.Lock()
+	defer d.auxMu.Unlock()
 	return d.ompRPCBridges[id]
 }
 
 func (d *Daemon) removeOMPRPCBridge(id string, b *ompRPCBridge) {
 	d.noteOMPRPCTranscript(b)
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
+	d.auxMu.Lock()
+	defer d.auxMu.Unlock()
 	if d.ompRPCBridges[id] == b {
 		delete(d.ompRPCBridges, id)
 	}
 }
 
 // Verify that this bridge still owns a running, non-closing OMP RPC session
-// before admitting a prompt. OMPTranscriptExpected is persisted only once a
-// non-empty transcript file is actually observed on disk.
+// before admitting a prompt.
 func (d *Daemon) admitOMPRPCPrompt(b *ompRPCBridge) error {
 	id := b.session.ID()
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	entry := d.saved[id]
-	if d.ompRPCBridges[id] != b || entry.Intent == "closing" || entry.Intent == "stopping" {
+	d.auxMu.Lock()
+	owned := d.ompRPCBridges[id] == b
+	d.auxMu.Unlock()
+	if !owned {
+		return fmt.Errorf("OMP RPC session %q is not running", id)
+	}
+	if rp, ok := d.storeSessions().RunPersist(id); ok && (rp.Phase == sessionstore.PhaseClosing || rp.Phase == sessionstore.PhaseStopping) {
 		return fmt.Errorf("OMP RPC session %q is not running", id)
 	}
 	return nil
@@ -78,28 +77,33 @@ func (d *Daemon) noteOMPRPCTranscript(b *ompRPCBridge) {
 		return
 	}
 	id := b.session.ID()
-	d.sessionMu.Lock()
-	entry, ok := d.saved[id]
-	if !ok || d.ompRPCBridges[id] != b || entry.Intent == "closing" || entry.OMPTranscriptExpected ||
-		(entry.TranscriptPath != "" && cleanPath(entry.TranscriptPath) != cleanPath(path)) {
-		d.sessionMu.Unlock()
+	d.auxMu.Lock()
+	owned := d.ompRPCBridges[id] == b
+	d.auxMu.Unlock()
+	if !owned {
 		return
 	}
-	d.sessionMu.Unlock()
-
+	rec, ok := d.storeSessions().Get(id)
+	if !ok || rec.Conv.OMPTranscriptExpected ||
+		(rec.Conv.TranscriptPath != "" && cleanPath(rec.Conv.TranscriptPath) != cleanPath(path)) {
+		return
+	}
+	if rp, hasRun := d.storeSessions().RunPersist(id); hasRun && rp.Phase == sessionstore.PhaseClosing {
+		return
+	}
 	if !ompRPCTranscriptWritten(path) {
 		return
 	}
-
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
-	entry, ok = d.saved[id]
-	if !ok || d.ompRPCBridges[id] != b || entry.Intent == "closing" || entry.OMPTranscriptExpected ||
-		(entry.TranscriptPath != "" && cleanPath(entry.TranscriptPath) != cleanPath(path)) {
-		return
+	run := b.run
+	if run == nil {
+		run, _ = d.storeSessions().Run(id)
 	}
-	entry.OMPTranscriptExpected = true
-	d.journalSessionLocked(id, entry)
+	if run != nil {
+		expected := true
+		_, _ = d.storeSessions().RunBindConversation(run, sessionstore.ConversationUpdate{
+			OMPTranscriptExpected: &expected,
+		})
+	}
 }
 
 type ompRPCResumeTarget struct {
@@ -107,7 +111,7 @@ type ompRPCResumeTarget struct {
 	file string // empty for a named startup of an unwritten conversation
 }
 
-func prepareOMPRPCLaunch(launch *agentspec.Launch, saved savedSession, resumeSaved, forceFresh bool) (ompRPCResumeTarget, error) {
+func prepareOMPRPCLaunch(launch *agentspec.Launch, saved *sessionstore.Record, resumeSaved, forceFresh bool) (ompRPCResumeTarget, error) {
 	command := launch.Command
 	if i := slices.Index(command, "--"); i >= 0 {
 		// OMP ignores positional startup messages in RPC mode. Discard this
@@ -148,14 +152,15 @@ func prepareOMPRPCLaunch(launch *agentspec.Launch, saved savedSession, resumeSav
 		return ompRPCResumeTarget{id: id}, nil
 	}
 
-	id, file := saved.Info.GetConversationId(), saved.TranscriptPath
+	if saved == nil {
+		return ompRPCResumeTarget{}, errors.New("cannot resume OMP RPC without a saved conversation ID and transcript path")
+	}
+	id, file := saved.Conv.ConversationID, saved.Conv.TranscriptPath
 	if id == "" || !filepath.IsAbs(file) {
 		return ompRPCResumeTarget{}, errors.New("cannot resume OMP RPC without a saved conversation ID and transcript path")
 	}
 	stat, err := os.Stat(file)
-	if !saved.OMPTranscriptExpected && (errors.Is(err, os.ErrNotExist) || err == nil && stat.Mode().IsRegular() && stat.Size() == 0) {
-		// OMP only creates its file once there is state worth keeping.
-		// The named startup retains its UUID and storage directory.
+	if !saved.Conv.OMPTranscriptExpected && (errors.Is(err, os.ErrNotExist) || err == nil && stat.Mode().IsRegular() && stat.Size() == 0) {
 		launch.Command = append(out, "--session-dir", filepath.Dir(file), "--session-id", id)
 		return ompRPCResumeTarget{id: id}, nil
 	}
@@ -165,7 +170,7 @@ func prepareOMPRPCLaunch(launch *agentspec.Launch, saved savedSession, resumeSav
 	if !stat.Mode().IsRegular() {
 		return ompRPCResumeTarget{}, fmt.Errorf("cannot resume saved OMP RPC conversation %s: transcript is not a regular file", id)
 	}
-	if err := transcript.Verify(saved.Info, file); err != nil {
+	if err := transcript.Verify(sessionstore.SynthesizeStoppedInfo(saved, ""), file); err != nil {
 		return ompRPCResumeTarget{}, fmt.Errorf("cannot resume saved OMP RPC conversation %s: %w", id, err)
 	}
 	// OMP replays its last model and thinking level from the saved session.

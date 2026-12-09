@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -259,12 +260,7 @@ printf 'proj=%s;mode=%s;node=%s;prof=%s;parent=%s' "$AGENT_MAKO_PROJECT" "$AGENT
 
 	// Register an unsandboxed parent session so fail-closed parent sandbox
 	// lookup recognizes it.
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved["sess-parent-1"] = savedSession{Info: &protocol.SessionInfo{Id: "sess-parent-1"}}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{ID: "sess-parent-1"})
 
 	// Allowed profile runs with full AGENT_MAKO_* env vars including parent & profile.
 	res, err := c.RunAgentPrompt(ctx, &protocol.RunAgentPrompt{

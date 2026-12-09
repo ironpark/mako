@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/acp-go/acp2"
 	"github.com/ironpark/acp-go/acphttp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -130,13 +131,13 @@ func TestACPCoreEndpointReattach(t *testing.T) {
 				t.Fatal(err)
 			}
 			id := s.ID()
-			entry, _ := d.savedEntry(id)
+			rp, ok := d.storeSessions().RunPersist(id)
 			old := d.acpBridge(id)
-			if old == nil || entry.Intent != "live" || (entry.RunID == "") != (transport == "remote") {
-				t.Fatalf("missing durable endpoint owner: %+v", entry)
+			if old == nil || !ok || rp.Phase != sessionstore.PhaseLive || (rp.Exec.RunID == "") != (transport == "remote") {
+				t.Fatalf("missing durable endpoint owner: %+v", rp)
 			}
 			if transport == "http" || transport == "unix-http" || transport == "remote" {
-				if entry.ACP.ConnectionID == "" {
+				if rp.Exec.ACP == nil || rp.Exec.ACP.ConnectionID == "" {
 					t.Fatal("missing HTTP connection ID")
 				}
 			}

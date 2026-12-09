@@ -29,6 +29,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/agent/usage"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
 	"github.com/ironpark/mako/internal/mesh/p2p"
@@ -61,27 +62,20 @@ type Daemon struct {
 	liveTokens     sessionTokens  // per-session 256-bit random tokens for live socket auth
 	liveRun        string         // the folder of the live socket and live token files; "" before it listens
 
-	sessionMu          sessionMutex // protects saved launches and activation; journals them as it is released
-	saved              map[string]savedSession
-	sessionPath        string
+	storeInitOnce      sync.Once
+	sessionStore       *sessionstore.Store
+	auxMu              sync.Mutex  // guards daemon-side auxiliary maps (sandboxSeeds, recoveryErrs, sandboxedWorktrees, ompRPCBridges)
 	hosts              hostHub     // the sessions' hosts, for their subscribers
 	exitingForShutdown atomic.Bool // set on graceful shutdown before closing sessions so WasRunning is preserved
 	hintSaveMu         sync.Mutex
 	hintSaveTimer      *time.Timer
 	hintSaveDirty      bool
-	// starting are the sessions whose launch is being made ready, each
-	// closed as its start ends; guarded by sessionMu.
-	starting map[string]chan struct{}
-	// startingSandbox is a lightweight read-overlay holding each in-flight
-	// start's resolved sandbox mode from launch check through start
-	// completion (without mutating d.saved); guarded by sessionMu.
-	startingSandbox map[string]string
 	// sandboxSeeds are the sandboxes sessions about to start for the
 	// first time run in, at least: a rewind's of the session it rewinds.
-	// Guarded by sessionMu; a start takes its own.
+	// Guarded by auxMu; a start takes its own.
 	sandboxSeeds map[string]string
 	// recoveryErrs are why boot left sessions as saved, unresolved: each
-	// one's opening fails saying so. Guarded by sessionMu.
+	// one's opening fails saying so. Guarded by auxMu.
 	recoveryErrs map[string]error
 	// confinement confines sandboxed launches; nil is the system's
 	// workspace sandbox (see workspaceSandbox).
@@ -89,7 +83,7 @@ type Daemon struct {
 	// sandboxedWorktrees remembers canonical paths of worktrees that hosted a
 	// sandboxed session even after closeSession removes it from saved, so
 	// removeWorktreeLocal and session_close_cmd never run unsandboxed hooks in
-	// them. Persisted to sandboxed-worktrees.json. Guarded by sessionMu.
+	// them. Persisted to sandboxed-worktrees.json. Guarded by auxMu.
 	sandboxedWorktrees          map[string]bool
 	sandboxedWorktreesPersisted map[string]bool
 	sandboxedWorktreesPath      string
@@ -103,10 +97,9 @@ type Daemon struct {
 	acpMu           sync.Mutex
 	acpBridges      map[string]*acpBridge
 	acpCatalog      acpCatalogCache
-	ompRPCBridges   map[string]*ompRPCBridge // guarded by sessionMu
+	ompRPCBridges   map[string]*ompRPCBridge // guarded by auxMu
 	goalActions     goalActionGuard
 	sideQuestions   sideQuestionGuard
-	switchGuard     sideQuestionGuard
 	cleanupMu       sync.Mutex
 	cleanups        map[*session.Session]chan struct{}
 	conversations   conversations
@@ -210,7 +203,6 @@ type Daemon struct {
 	coreBuildHash     string
 	coreSearch        core.BinarySearch
 	reuseSidecarToken bool
-	shuttingDown      bool   // guarded by sessionMu; blocks new starts during --kill-sessions shutdown
 	hookBinary        string // the program agents run as their hook; see HookMain
 	hookCommand       string // the shell command agents run as their hook; "" for none
 	// hookTokens holds each session's 256-bit random hook token; see hookToken.
@@ -272,6 +264,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 	snap := cloneConfig(cfg)
 	d := &Daemon{
 		log:          log,
+		sessionStore: sessionstore.New(snap.NodeID, log),
 		sessions:     newRegistry(),
 		peers:        newPeerTable(),
 		promotions:   newPromotionLedger(),
@@ -290,7 +283,6 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 
 		hookBinary: hookProgram,
 	}
-	d.sessionMu.journal.log = log
 	d.cfgSnap.Store(snap)
 	d.kinds = deviceKinds(snap, d.sandboxDenyLoopbackPort)
 	d.sessions.afterClose = d.waitAllSessionCleanups
@@ -435,7 +427,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}()
 	d.loadSandboxedWorktrees(dir)
 	d.worktreeHooks.load(dir)
-	if err := d.hosts.load(dir, func(id string) bool { _, ok := d.savedEntry(id); return ok }); err != nil {
+	if err := d.hosts.load(dir, func(id string) bool { return d.storeSessions().HasRecord(id) }); err != nil {
 		return err
 	}
 	defer func() {
@@ -693,13 +685,23 @@ func (d *Daemon) shutdownDaemon(stream *transport.Stream, env *protocol.Envelope
 	return stream.Send(protocol.TypeShutdownDaemonResult, env.GetId(), &protocol.ShutdownDaemonResult{ClosedSessions: closed})
 }
 
+func (d *Daemon) storeSessions() *sessionstore.Store {
+	d.storeInitOnce.Do(func() {
+		if d.sessionStore == nil {
+			d.sessionStore = sessionstore.New(d.config().NodeID, d.log)
+		}
+	})
+	return d.sessionStore
+}
+
+func (d *Daemon) flushSessions() error {
+	return d.storeSessions().Flush()
+}
+
 func (d *Daemon) closeShutdownSessions() (uint32, error) {
-	// Reject any new session starts under sessionMu before waiting out already
-	// claimed starts, so no late OpenSession survives --kill-sessions.
-	d.sessionMu.Lock()
-	d.shuttingDown = true
-	starts := slices.Collect(maps.Values(d.starting))
-	d.sessionMu.Unlock()
+	// Reject any new non-close Leases before waiting out already active starts,
+	// so no late OpenSession survives --kill-sessions.
+	starts := d.storeSessions().BeginShutdown()
 	for _, started := range starts {
 		select {
 		case <-started:
@@ -720,18 +722,17 @@ func (d *Daemon) closeShutdownSessions() (uint32, error) {
 		ids[id] = false
 	}
 	d.acpMu.Unlock()
-	d.sessionMu.Lock()
+	d.auxMu.Lock()
 	for id := range d.ompRPCBridges {
 		ids[id] = true
 	}
-	for id, e := range d.saved {
-		if _, bridged := ids[id]; bridged || e.Intent != "" {
-			ids[id] = true
-		} else if e.Info.GetState() == protocol.StateRunning {
-			// A registered session has fresher state than its saved launch.
-			if _, registered := d.sessions.get(id); !registered {
-				ids[id] = true
-			}
+	d.auxMu.Unlock()
+	for _, rp := range d.storeSessions().AllRuns() {
+		ids[rp.SessionID] = true
+	}
+	for _, rec := range d.storeSessions().AllRecords() {
+		if _, bridged := ids[rec.ID]; bridged {
+			ids[rec.ID] = true
 		}
 	}
 	for _, info := range d.sessions.list() {
@@ -739,17 +740,16 @@ func (d *Daemon) closeShutdownSessions() (uint32, error) {
 			ids[info.GetId()] = true
 		}
 	}
-	d.sessionMu.Unlock()
 
 	var closed uint32
 	var errs error
 	for id, owned := range ids {
 		if owned {
-			// closeSession waits for an in-flight launch and journals "closing"
+			// closeSession acquires LeaseClose and persists PhaseClosing
 			// before issuing CLOSE, including for an unattached core.
 			if err := d.closeSession(id); err != nil {
 				// A concurrent close or a failed start may have removed it.
-				_, saved := d.savedEntry(id)
+				saved := d.storeSessions().HasRecord(id) || d.storeSessions().HasRun(id)
 				_, live := d.sessions.get(id)
 				if saved || live {
 					errs = errors.Join(errs, fmt.Errorf("close session %s: %w", id, err))

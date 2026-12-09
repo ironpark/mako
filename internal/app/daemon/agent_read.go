@@ -8,12 +8,12 @@ import (
 	"strings"
 	"time"
 
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -230,7 +230,7 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	var info *protocol.SessionInfo
 	var liveSess *session.Session
 	var hasLive bool
-	var savedEntry savedSession
+	var savedRec *sessionstore.Record
 	var hasSaved bool
 	var read func(context.Context) (*protocol.Chat, error)
 	if s, ok := d.sessions.get(id); ok {
@@ -239,13 +239,13 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 		}
 		liveSess, hasLive = s, true
 		info = d.withHead(s.Info())
-		if saved, ok := d.savedSession(id); ok {
-			savedEntry, hasSaved = saved, true
+		if saved, ok := d.savedRecord(id); ok {
+			savedRec, hasSaved = saved, true
 			if info.GetParentSessionId() == "" {
-				info.ParentSessionId = saved.ParentID
+				info.ParentSessionId = saved.Def.ParentID
 			}
 			if info.GetParentNodeId() == "" {
-				info.ParentNodeId = saved.ParentNodeID
+				info.ParentNodeId = saved.Def.ParentNodeID
 			}
 		}
 		info.AgentMessaging = d.takesMessages(info)
@@ -258,11 +258,12 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 			reply.Usage = withReported(chat.GetUsage(), s.Reported())
 			return reply, nil
 		}
-	} else if saved, ok := d.savedSession(id); ok && saved.Info != nil {
-		savedEntry, hasSaved = saved, true
-		savedInfo := proto.CloneOf(saved.Info)
-		savedInfo.ParentSessionId = saved.ParentID
-		savedInfo.ParentNodeId = saved.ParentNodeID
+	} else if saved, ok := d.savedRecord(id); ok {
+		savedRec, hasSaved = saved, true
+		savedInfo, _ := d.storeSessions().Info(id, nil)
+		if savedInfo == nil {
+			return readAgentResult{}, errors.New("session is not an agent of this project")
+		}
 		if !d.inProject(scope, savedInfo) {
 			return readAgentResult{}, errors.New("session is not an agent of this project")
 		}
@@ -287,9 +288,13 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	}
 
 	out := readAgentResult{Session: d.agentSessionViewOf(info), Turns: []agentTurn{}}
-	if len(savedEntry.Segments) > 0 {
-		out.HandoffHistory = make([]handoffRecord, 0, len(savedEntry.Segments))
-		for _, seg := range savedEntry.Segments {
+	var segments []sessionstore.TranscriptSegment
+	if hasSaved && savedRec != nil {
+		segments = savedRec.Conv.Segments
+	}
+	if len(segments) > 0 {
+		out.HandoffHistory = make([]handoffRecord, 0, len(segments))
+		for _, seg := range segments {
 			rec := handoffRecord{
 				Agent:         seg.Agent,
 				Profile:       seg.Profile,
@@ -308,12 +313,12 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 	}
 
 	active := info.GetState() == protocol.StateRunning && atWorkOrWaiting(info.GetStatus())
-	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || (hasSaved && savedEntry.isOMPRPC())
+	isOMPRPC := info.GetAgentProtocol() == agentspec.ProtocolOMPRPC || (hasSaved && recordIsOMPRPC(savedRec))
 	// When a turn range is requested, the session has prior handoff segments
 	// on this node, or it is an OMP RPC session (which must read only its
 	// active tree branch), read across all archived segments + full current log
 	// so turns remain directly addressable by 1-based turn index.
-	if (hasLive || hasSaved) && (rangeRequested || len(savedEntry.Segments) > 0 || isOMPRPC) {
+	if (hasLive || hasSaved) && (rangeRequested || len(segments) > 0 || isOMPRPC) {
 		var ompLeaf string
 		var ompLeafKnown bool
 		if isOMPRPC && hasLive && info.GetState() == protocol.StateRunning {
@@ -325,12 +330,12 @@ func (d *Daemon) readProjectAgent(ctx context.Context, peer *agentPeer, in readA
 			out.Session.Usage = agentUsageOf(chat.GetUsage())
 			out.Session.Subagents = agentSubagentsOf(chat.GetAgents())
 		}
-		rawTurns, _, trunc := d.sessionAllTurns(ctx, id, info, liveSess, hasLive, savedEntry, hasSaved, ompLeaf, ompLeafKnown)
-		if len(rawTurns) == 0 && len(savedEntry.Segments) == 0 && !(isOMPRPC && ompLeafKnown && ompLeaf == "") {
+		rawTurns, _, trunc := d.sessionAllTurns(ctx, id, info, liveSess, hasLive, savedRec, hasSaved, ompLeaf, ompLeafKnown)
+		if len(rawTurns) == 0 && len(segments) == 0 && !(isOMPRPC && ompLeafKnown && ompLeaf == "") {
 			// Fall back to standard read_agent unavailable reporting when there
 			// are no handoff segments and no turns yet.
 		} else {
-			all := agentTurnsFromTranscript(rawTurns, active, len(savedEntry.Segments) > 0)
+			all := agentTurnsFromTranscript(rawTurns, active, len(segments) > 0)
 			out.TotalTurns = len(all)
 			out.Truncated = trunc
 			var selected []agentTurn

@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -145,12 +146,12 @@ func cloneSession(t *testing.T, d *Daemon, id, remote string) *agentPeer {
 	}
 	t.Cleanup(func() { s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[id] = savedSession{Info: s.Info()}
-	d.sessionMu.Unlock()
+	info := s.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    id,
+		Def:   sessionstore.Definition{NodeID: info.GetNodeId(), Agent: info.GetAgent()},
+		Place: sessionstore.Place{Project: info.GetProject()},
+	})
 	_, stop := d.projectAgents.server(t.Context(), "", id, "")
 	t.Cleanup(stop)
 	return d.projectAgents.activate(s)
@@ -334,11 +335,9 @@ func TestSpawnAndCommunicateAcrossNodesInSharedProject(t *testing.T) {
 	if childPeer == nil {
 		t.Fatal("remote child has no MCP peer on node b")
 	}
-	b.sessionMu.Lock()
-	saved := b.saved[child.ID()]
-	b.sessionMu.Unlock()
-	if saved.ParentID != parent.ID() || saved.ParentNodeID != a.config().NodeID {
-		t.Fatalf("saved parent metadata mismatch: %+v", saved)
+	rec := mustTestRecord(t, b, child.ID())
+	if rec.Def.ParentID != parent.ID() || rec.Def.ParentNodeID != a.config().NodeID {
+		t.Fatalf("saved parent metadata mismatch: %+v", rec)
 	}
 	if childPeer.parent != parent.ID() || childPeer.parentNode != a.config().NodeID {
 		t.Fatalf("remote child peer missing parent metadata: parent=%q parentNode=%q", childPeer.parent, childPeer.parentNode)

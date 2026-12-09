@@ -25,6 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -323,9 +324,12 @@ func TestCodexBridgeLiveStreamingQuotaStatusAndCleanup(t *testing.T) {
 
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
-	d.saved = map[string]savedSession{
-		s.ID(): {Info: s.Info(), Request: &protocol.OpenSession{Agent: "codex"}},
-	}
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "codex"}, NodeID: s.Info().GetNodeId(), Agent: "codex"},
+		Place: sessionstore.Place{Project: projDir},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 
 	tmpSock := filepath.Join(t.TempDir(), "fake.sock")
 	if err := os.WriteFile(tmpSock, []byte("x"), 0o600); err != nil {
@@ -469,9 +473,12 @@ func TestCodexBridgeDefersConversationBindUntilRolloutExists(t *testing.T) {
 
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
-	d.saved = map[string]savedSession{
-		s.ID(): {Info: s.Info(), Request: &protocol.OpenSession{Agent: "codex"}},
-	}
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "codex"}, NodeID: s.Info().GetNodeId(), Agent: "codex"},
+		Place: sessionstore.Place{Project: projDir},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 
 	b := newCodexBridge(t.Context(), s.ID(), client, nil, nil, nil)
 	b.mu.Lock()
@@ -552,9 +559,13 @@ func TestCodexBridgeIgnoresSubagentEphemeralAndAbandonedThreads(t *testing.T) {
 
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.sessions.add(s)
-	d.saved = map[string]savedSession{
-		s.ID(): {Info: s.Info(), Request: &protocol.OpenSession{Agent: "codex"}, TranscriptPath: th1Path},
-	}
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "codex"}, NodeID: s.Info().GetNodeId(), Agent: "codex"},
+		Place: sessionstore.Place{Project: projDir},
+		Conv:  sessionstore.Conversation{ConversationID: "th-1", TranscriptPath: th1Path},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 
 	b := newCodexBridge(t.Context(), s.ID(), client, nil, nil, nil)
 	b.setThread("th-1", true)

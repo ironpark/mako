@@ -77,12 +77,7 @@ func (d *Daemon) publishPluginSession(topic string, snapshot func() *protocol.Se
 }
 
 func (d *Daemon) pluginSessionStarted(s *session.Session) {
-	d.sessionMu.Lock()
-	if e, ok := d.saved[s.ID()]; ok && e.endedOnTransportLoss {
-		e.endedOnTransportLoss = false
-		d.saved[s.ID()] = e
-	}
-	d.sessionMu.Unlock()
+	d.storeSessions().ClearTransportLost(s.ID())
 	d.publishPluginSession(plugin.TopicSessionStarted, func() *protocol.SessionInfo {
 		info := s.Info()
 		// A short-lived child can exit before registration finishes.

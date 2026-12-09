@@ -13,6 +13,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/app/daemon/migrate"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -66,21 +67,24 @@ func TestMigrateAgentHomeClaudeAndReverse(t *testing.T) {
 	}
 
 	d := meshDaemon(t, "migrate")
-	d.sessionPath = filepath.Join(t.TempDir(), "sessions.json")
+	d.storeSessions().BindPath(filepath.Join(t.TempDir(), "sessions.v2.json"), d.config().NodeID)
 
 	// Add one running claude session and one stopped saved session.
 	liveSess, err := d.openSession(t.Context(), &protocol.OpenSession{Agent: "claude", Project: t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	d.saved["saved-1"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "saved-1", Agent: "claude", ConversationId: "conv-mako", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "claude"},
-		TranscriptPath: makoTranscript,
-	}
-	_ = d.saveSessionsLocked()
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "saved-1",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "conv-mako",
+			TranscriptPath: makoTranscript,
+		},
+	})
 
 	c := dialDaemon(t, d)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -140,9 +144,7 @@ func TestMigrateAgentHomeClaudeAndReverse(t *testing.T) {
 		t.Fatalf("external transcript should NOT be moved: %v", err)
 	}
 
-	d.sessionMu.Lock()
-	updatedPath := d.saved["saved-1"].TranscriptPath
-	d.sessionMu.Unlock()
+	updatedPath := mustTestRecord(t, d, "saved-1").Conv.TranscriptPath
 	if updatedPath != wantMovedTranscript {
 		t.Fatalf("saved TranscriptPath = %q, want %q", updatedPath, wantMovedTranscript)
 	}
@@ -160,9 +162,7 @@ func TestMigrateAgentHomeClaudeAndReverse(t *testing.T) {
 	if _, err := os.Stat(makoTranscript); err != nil {
 		t.Fatalf("transcript should be back at %s: %v", makoTranscript, err)
 	}
-	d.sessionMu.Lock()
-	restoredPath := d.saved["saved-1"].TranscriptPath
-	d.sessionMu.Unlock()
+	restoredPath := mustTestRecord(t, d, "saved-1").Conv.TranscriptPath
 	if restoredPath != makoTranscript {
 		t.Fatalf("restored TranscriptPath = %q, want %q", restoredPath, makoTranscript)
 	}
@@ -208,15 +208,18 @@ func TestMigrateAgentHomeAgyHistoryAndSymlinks(t *testing.T) {
 	}
 
 	d := meshDaemon(t, "agy-mig")
-	d.sessionPath = filepath.Join(t.TempDir(), "sessions.json")
-	d.sessionMu.Lock()
-	d.saved["s-agy"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s-agy", Agent: "agy", ConversationId: "conv-1", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "agy"},
-		TranscriptPath: makoLog,
-	}
-	_ = d.saveSessionsLocked()
-	d.sessionMu.Unlock()
+	d.storeSessions().BindPath(filepath.Join(t.TempDir(), "sessions.v2.json"), d.config().NodeID)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-agy",
+		Def: sessionstore.Definition{
+			Agent:   "agy",
+			Request: &protocol.OpenSession{Agent: "agy"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "conv-1",
+			TranscriptPath: makoLog,
+		},
+	})
 
 	c := dialDaemon(t, d)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -338,12 +341,14 @@ func TestAgyDynamicModelsSeedAndConfigureAgent(t *testing.T) {
 	}
 	defer s.Close()
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info()}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: s.ID(),
+		Def: sessionstore.Definition{
+			NodeID: d.config().NodeID,
+			Agent:  "agy",
+		},
+		Place: sessionstore.Place{Project: projDir},
+	})
 
 	// 1. seedDynamicModels populates Controls.Models asynchronously/immediately.
 	d.seedDynamicModels(s)
@@ -433,20 +438,29 @@ func TestMigrateGlobalHomeMigratesAllAgentsTogether(t *testing.T) {
 	_ = os.WriteFile(codexLog, []byte("{}\n"), 0o644)
 
 	d := meshDaemon(t, "global-mig")
-	d.sessionPath = filepath.Join(t.TempDir(), "sessions.json")
-	d.sessionMu.Lock()
-	d.saved["s1"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s1", Agent: "claude", ConversationId: "c-1", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "claude"},
-		TranscriptPath: claudeLog,
-	}
-	d.saved["s2"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s2", Agent: "codex", ConversationId: "c-2", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "codex"},
-		TranscriptPath: codexLog,
-	}
-	_ = d.saveSessionsLocked()
-	d.sessionMu.Unlock()
+	d.storeSessions().BindPath(filepath.Join(t.TempDir(), "sessions.v2.json"), d.config().NodeID)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s1",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "c-1",
+			TranscriptPath: claudeLog,
+		},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s2",
+		Def: sessionstore.Definition{
+			Agent:   "codex",
+			Request: &protocol.OpenSession{Agent: "codex"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "c-2",
+			TranscriptPath: codexLog,
+		},
+	})
 
 	c := dialDaemon(t, d)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
@@ -504,12 +518,11 @@ func TestMigrateRollbackOnSaveSessionsFailure(t *testing.T) {
 	}
 
 	d := meshDaemon(t, "rb-save")
-	// Point sessionPath inside a regular file so saveSessionsLocked() fails deterministically.
+	// Point sessionstore inside a regular file so Commit fails deterministically.
 	blocker := filepath.Join(t.TempDir(), "not-a-dir")
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionPath = filepath.Join(blocker, "sessions.json")
 
 	liveSess, err := session.Start(session.Spec{
 		ID: "s-claude", NodeID: d.config().NodeID, Agent: "claude", Project: t.TempDir(),
@@ -521,21 +534,32 @@ func TestMigrateRollbackOnSaveSessionsFailure(t *testing.T) {
 	t.Cleanup(func() { _ = liveSess.Close() })
 	liveSess.SetConversation("c-rb2", claudeLog)
 
-	d.sessionMu.Lock()
-	d.saved["s-agy"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s-agy", Agent: "agy", ConversationId: "conv-rb1", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "agy"},
-		TranscriptPath: agyLog,
-	}
-	d.saved["s-claude"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s-claude", Agent: "claude", ConversationId: "c-rb2", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "claude"},
-		TranscriptPath: claudeLog,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-agy",
+		Def: sessionstore.Definition{
+			Agent:   "agy",
+			Request: &protocol.OpenSession{Agent: "agy"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "conv-rb1",
+			TranscriptPath: agyLog,
+		},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-claude",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "c-rb2",
+			TranscriptPath: claudeLog,
+		},
+	})
+	d.storeSessions().BindPath(filepath.Join(blocker, "sessions.v2.json"), d.config().NodeID)
 
 	if _, err := migrate.Run(homeMigrateHost{d}, migrate.Options{Isolate: true, MoveSessions: true}); err == nil {
-		t.Fatal("expected migrate.Run to fail when saveSessionsLocked fails")
+		t.Fatal("expected migrate.Run to fail when sessionstore commit fails")
 	}
 
 	// Verify all files and history.jsonl rolled back to their original paths and contents.
@@ -557,10 +581,8 @@ func TestMigrateRollbackOnSaveSessionsFailure(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(makoHome, "home", "agy", ".gemini", "antigravity-cli", "history.jsonl")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected destination history.jsonl after rollback: %v", err)
 	}
-	d.sessionMu.Lock()
-	agySaved := d.saved["s-agy"].TranscriptPath
-	claudeSaved := d.saved["s-claude"].TranscriptPath
-	d.sessionMu.Unlock()
+	agySaved := mustTestRecord(t, d, "s-agy").Conv.TranscriptPath
+	claudeSaved := mustTestRecord(t, d, "s-claude").Conv.TranscriptPath
 	if agySaved != agyLog || claudeSaved != claudeLog {
 		t.Fatalf("saved transcript paths not rolled back: agy=%q claude=%q", agySaved, claudeSaved)
 	}
@@ -604,20 +626,29 @@ func TestMigrateGlobalHomeRollbackAcrossAgents(t *testing.T) {
 	}
 
 	d := meshDaemon(t, "rb-cross")
-	d.sessionPath = filepath.Join(t.TempDir(), "sessions.json")
-	d.sessionMu.Lock()
-	d.saved["s-agy"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s-agy", Agent: "agy", ConversationId: "conv-x1", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "agy"},
-		TranscriptPath: agyLog,
-	}
-	d.saved["s-claude"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s-claude", Agent: "claude", ConversationId: "c-x2", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "claude"},
-		TranscriptPath: claudeLog,
-	}
-	_ = d.saveSessionsLocked()
-	d.sessionMu.Unlock()
+	d.storeSessions().BindPath(filepath.Join(t.TempDir(), "sessions.v2.json"), d.config().NodeID)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-agy",
+		Def: sessionstore.Definition{
+			Agent:   "agy",
+			Request: &protocol.OpenSession{Agent: "agy"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "conv-x1",
+			TranscriptPath: agyLog,
+		},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-claude",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "c-x2",
+			TranscriptPath: claudeLog,
+		},
+	})
 
 	if _, err := migrate.Run(homeMigrateHost{d}, migrate.Options{Isolate: true, MoveSessions: true}); err == nil {
 		t.Fatal("expected migrate.Run to fail on claude subagents conflict")
@@ -698,20 +729,29 @@ func TestMigrateGlobalHomeRollbackPreservesPreExistingDstAndCleansCopiedConfig(t
 	}
 
 	d := meshDaemon(t, "rb-probe1")
-	d.sessionPath = filepath.Join(t.TempDir(), "sessions.json")
-	d.sessionMu.Lock()
-	d.saved["s-agy"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s-agy", Agent: "agy", ConversationId: "conv-1", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "agy"},
-		TranscriptPath: agyLog,
-	}
-	d.saved["s-claude"] = savedSession{
-		Info:           &protocol.SessionInfo{Id: "s-claude", Agent: "claude", ConversationId: "c-2", State: protocol.StateStopped},
-		Request:        &protocol.OpenSession{Agent: "claude"},
-		TranscriptPath: claudeLog,
-	}
-	_ = d.saveSessionsLocked()
-	d.sessionMu.Unlock()
+	d.storeSessions().BindPath(filepath.Join(t.TempDir(), "sessions.v2.json"), d.config().NodeID)
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-agy",
+		Def: sessionstore.Definition{
+			Agent:   "agy",
+			Request: &protocol.OpenSession{Agent: "agy"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "conv-1",
+			TranscriptPath: agyLog,
+		},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-claude",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude"},
+		},
+		Conv: sessionstore.Conversation{
+			ConversationID: "c-2",
+			TranscriptPath: claudeLog,
+		},
+	})
 
 	c := dialDaemon(t, d)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)

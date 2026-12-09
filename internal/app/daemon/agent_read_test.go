@@ -16,6 +16,7 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -352,10 +353,12 @@ func TestGitRemoteSpoofingCannotJoinAnotherRepoScope(t *testing.T) {
 	if err := restored.loadSessions(d.dir); err != nil {
 		t.Fatal(err)
 	}
-	if got := restored.projectScope(restored.saved[attacker.ID()].Info); got != repoScopePrefix+"github.com/acme/attacker" {
+	attackerInfo, _ := restored.storeSessions().Info(attacker.ID(), nil)
+	if got := restored.projectScope(attackerInfo); got != repoScopePrefix+"github.com/acme/attacker" {
 		t.Fatalf("restored attacker scope = %q", got)
 	}
-	if got := restored.projectScope(restored.saved[plain.ID()].Info); got != folderScope(restored.saved[plain.ID()].Info) {
+	plainInfo, _ := restored.storeSessions().Info(plain.ID(), nil)
+	if got := restored.projectScope(plainInfo); got != folderScope(plainInfo) {
 		t.Fatalf("restored plain scope = %q", got)
 	}
 }
@@ -449,19 +452,12 @@ func TestProjectMCPReadAgentBranchStoppedZeroTurnsAndTruncated(t *testing.T) {
 	if err := os.WriteFile(zeroLog, []byte(metaLine), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	d.saved[zeroID] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:             zeroID,
-			NodeId:         d.config().NodeID,
-			Agent:          "claude",
-			Project:        repoDir,
-			State:          protocol.StateStopped,
-			ConversationId: zeroConv,
-		},
-		TranscriptPath: zeroLog,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    zeroID,
+		Def:   sessionstore.Definition{NodeID: d.config().NodeID, Agent: "claude"},
+		Place: sessionstore.Place{Project: repoDir},
+		Conv:  sessionstore.Conversation{ConversationID: zeroConv, TranscriptPath: zeroLog},
+	})
 	zeroRes, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: "read_agent", Arguments: readAgentArgs{SessionID: zeroID}})
 	if err != nil || zeroRes.IsError {
 		t.Fatalf("zero-turn read_agent failed: %+v, %v", zeroRes, err)
@@ -484,17 +480,11 @@ func TestProjectMCPReadAgentBranchStoppedZeroTurnsAndTruncated(t *testing.T) {
 		t.Fatalf("unsupported agent: %+v", unsupportedRead)
 	}
 	noConvID := "no-conv-saved"
-	d.sessionMu.Lock()
-	d.saved[noConvID] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      noConvID,
-			NodeId:  d.config().NodeID,
-			Agent:   "claude",
-			Project: repoDir,
-			State:   protocol.StateStopped,
-		},
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    noConvID,
+		Def:   sessionstore.Definition{NodeID: d.config().NodeID, Agent: "claude"},
+		Place: sessionstore.Place{Project: repoDir},
+	})
 	noConvRead := callProjectTool[readAgentResult](t, client, "read_agent", readAgentArgs{SessionID: noConvID})
 	if noConvRead.ChatUnavailable != "the agent has saved no conversation yet" || len(noConvRead.Turns) != 0 {
 		t.Fatalf("no conversation saved: %+v", noConvRead)
@@ -524,19 +514,12 @@ func TestProjectMCPReadAgentBranchStoppedZeroTurnsAndTruncated(t *testing.T) {
 	if err := os.WriteFile(truncLog, []byte(sb.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	d.saved[truncID] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:             truncID,
-			NodeId:         d.config().NodeID,
-			Agent:          "claude",
-			Project:        repoDir,
-			State:          protocol.StateStopped,
-			ConversationId: truncConv,
-		},
-		TranscriptPath: truncLog,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    truncID,
+		Def:   sessionstore.Definition{NodeID: d.config().NodeID, Agent: "claude"},
+		Place: sessionstore.Place{Project: repoDir},
+		Conv:  sessionstore.Conversation{ConversationID: truncConv, TranscriptPath: truncLog},
+	})
 	truncRead := callProjectTool[readAgentResult](t, client, "read_agent", readAgentArgs{SessionID: truncID})
 	if !truncRead.Truncated || len(truncRead.Turns) != readAgentTurns || truncRead.EarlierTurns == 0 {
 		t.Fatalf("truncated read: truncated=%v turns=%d earlier=%d (%+v)", truncRead.Truncated, len(truncRead.Turns), truncRead.EarlierTurns, truncRead)

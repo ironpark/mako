@@ -1,9 +1,11 @@
 package daemon
 
 import (
+	"encoding/json"
 	"log/slog"
 	"testing"
 
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -26,14 +28,12 @@ func TestPluginAgentsParentSessionAndOwnership(t *testing.T) {
 		t.Fatalf("Start subagent: %v", err)
 	}
 
-	d.sessionMu.Lock()
-	saved := d.saved[child]
-	d.sessionMu.Unlock()
-	if saved.ParentID != parent.ID() {
-		t.Fatalf("saved.ParentID = %q, want %q", saved.ParentID, parent.ID())
+	saved := mustTestRecord(t, d, child)
+	if saved.Def.ParentID != parent.ID() {
+		t.Fatalf("saved.Def.ParentID = %q, want %q", saved.Def.ParentID, parent.ID())
 	}
-	if saved.PluginID != "agent-map" {
-		t.Fatalf("saved.PluginID = %q, want %q", saved.PluginID, "agent-map")
+	if saved.Def.PluginID != "agent-map" {
+		t.Fatalf("saved.Def.PluginID = %q, want %q", saved.Def.PluginID, "agent-map")
 	}
 
 	// Verify listSessions() exposes the parent session ID on SessionInfo.
@@ -60,15 +60,15 @@ func TestPluginAgentsParentSessionAndOwnership(t *testing.T) {
 	}
 
 	// JSON round-trip preserves PluginID & ParentID.
-	raw, err := saved.MarshalJSON()
+	raw, err := json.Marshal(saved)
 	if err != nil {
-		t.Fatalf("MarshalJSON: %v", err)
+		t.Fatalf("json.Marshal: %v", err)
 	}
-	var roundTrip savedSession
-	if err := roundTrip.UnmarshalJSON(raw); err != nil {
-		t.Fatalf("UnmarshalJSON: %v", err)
+	var roundTrip sessionstore.Record
+	if err := json.Unmarshal(raw, &roundTrip); err != nil {
+		t.Fatalf("json.Unmarshal: %v", err)
 	}
-	if roundTrip.PluginID != "agent-map" || roundTrip.ParentID != parent.ID() {
+	if roundTrip.Def.PluginID != "agent-map" || roundTrip.Def.ParentID != parent.ID() {
 		t.Fatalf("roundTrip = %+v, want PluginID=agent-map ParentID=%s", roundTrip, parent.ID())
 	}
 
@@ -135,14 +135,12 @@ func TestPluginAgentsOwnershipPreservedOnAttach(t *testing.T) {
 		t.Fatalf("attachSession(%q): %v", childID, err)
 	}
 
-	d2.sessionMu.Lock()
-	afterAttach := d2.saved[childID]
-	d2.sessionMu.Unlock()
-	if afterAttach.PluginID != "agent-map" {
-		t.Fatalf("after attach saved.PluginID = %q, want %q", afterAttach.PluginID, "agent-map")
+	afterAttach := mustTestRecord(t, d2, childID)
+	if afterAttach.Def.PluginID != "agent-map" {
+		t.Fatalf("after attach saved.Def.PluginID = %q, want %q", afterAttach.Def.PluginID, "agent-map")
 	}
-	if afterAttach.ParentID != parent.ID() {
-		t.Fatalf("after attach saved.ParentID = %q, want %q", afterAttach.ParentID, parent.ID())
+	if afterAttach.Def.ParentID != parent.ID() {
+		t.Fatalf("after attach saved.Def.ParentID = %q, want %q", afterAttach.Def.ParentID, parent.ID())
 	}
 
 	a2 := pluginAgents{d2}

@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -127,10 +128,8 @@ func TestHookReportsFollowTheConversation(t *testing.T) {
 	if s.TranscriptPath() != path || s.Info().GetConversationId() != cleared {
 		t.Fatalf("bound %s %s", s.Info().GetConversationId(), s.TranscriptPath())
 	}
-	d.sessionMu.Lock()
-	saved := d.saved[s.ID()]
-	d.sessionMu.Unlock()
-	if saved.Info.GetConversationId() != cleared || saved.TranscriptPath != path {
+	saved := mustTestRecord(t, d, s.ID())
+	if saved.Conv.ConversationID != cleared || saved.Conv.TranscriptPath != path {
 		t.Fatalf("saved %+v", saved)
 	}
 }
@@ -619,12 +618,12 @@ func TestAgySubagentHooksDoNotHijackParentConversation(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
-	d.sessionMu.Unlock()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "agy", Project: project}, NodeID: s.Info().GetNodeId(), Agent: "agy"},
+		Place: sessionstore.Place{Project: project},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 	d.trackConversation(s)
 
 	send := func(seq int64, payload string) {
@@ -732,12 +731,12 @@ func TestAgyEarlySubagentSessionStartAndStatusLinePinning(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
-	d.sessionMu.Unlock()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "agy", Project: project}, NodeID: s.Info().GetNodeId(), Agent: "agy"},
+		Place: sessionstore.Place{Project: project},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 	d.trackConversation(s)
 
 	send := func(kind string, seq int64, payload string) {
@@ -822,13 +821,11 @@ func TestServeHookDoesNotStallWhenSessionMuHeld(t *testing.T) {
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
 
-	d.sessionMu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			d.sessionMu.Unlock()
-		}
-	}()
+	lease, err := d.storeSessions().AcquireLease(t.Context(), s.ID(), sessionstore.LeaseStart)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lease.Release()
 
 	client, server := net.Pipe()
 	done := make(chan struct{})
@@ -849,10 +846,9 @@ func TestServeHookDoesNotStallWhenSessionMuHeld(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(500 * time.Millisecond):
-		t.Fatal("serveHook stalled while d.sessionMu was held")
+		t.Fatal("serveHook stalled while session lease was held")
 	}
-	locked = false
-	d.sessionMu.Unlock()
+	lease.Release()
 
 	if got := s.Info().GetStatus(); got != protocol.AgentWorking {
 		t.Fatalf("session status = %s, want %s", got, protocol.AgentWorking)
@@ -974,12 +970,12 @@ func TestAgyUnclassifiedWorkerCannotBecomeParent(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
-	d.sessionMu.Unlock()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "agy", Project: project}, NodeID: s.Info().GetNodeId(), Agent: "agy"},
+		Place: sessionstore.Place{Project: project},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 	d.trackConversation(s)
 
 	send := func(kind string, seq int64, payload string) {
@@ -1078,12 +1074,12 @@ func TestAgyStatusLineWatermarkMarkedChildAndInvalidPath(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
-	d.sessionMu.Unlock()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "agy", Project: project}, NodeID: s.Info().GetNodeId(), Agent: "agy"},
+		Place: sessionstore.Place{Project: project},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 	d.trackConversation(s)
 
 	send := func(kind string, seq int64, payload string) {
@@ -1187,12 +1183,12 @@ func TestDeferredSwitchSeqZeroAndOlderReportPreservation(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
-	d.sessionMu.Unlock()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "agy", Project: project}, NodeID: s.Info().GetNodeId(), Agent: "agy"},
+		Place: sessionstore.Place{Project: project},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 	d.trackConversation(s)
 
 	// 1. Bind parent via polling (conv.seq stays 0).
@@ -1261,12 +1257,12 @@ func TestAgyGenuineNewBeforeTranscriptAndFooterReconcilesTurnAndCheckpoint(t *te
 	}
 	t.Cleanup(func() { _ = s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[s.ID()] = savedSession{Info: s.Info(), Request: &protocol.OpenSession{Agent: "agy", Project: project}}
-	d.sessionMu.Unlock()
+	_, run := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:    s.ID(),
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Agent: "agy", Project: project}, NodeID: s.Info().GetNodeId(), Agent: "agy"},
+		Place: sessionstore.Place{Project: project},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(run, s)
 	d.trackConversation(s)
 
 	send := func(kind string, seq int64, payload string) {

@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -259,6 +260,8 @@ type codexRestartOutcome struct {
 // codexBridge owns a session's managed `codex app-server` subprocess and its
 // WebSocket JSON-RPC observer/controller connection.
 type codexBridge struct {
+	d         *Daemon
+	run       *sessionstore.Run
 	sessionID string
 
 	ctx       context.Context
@@ -1160,6 +1163,11 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 	if s != nil {
 		s.ReportFastMode(enabled)
 		s.Report(&protocol.Usage{FastMode: new(enabled)})
+	}
+	if b.d != nil && b.run != nil {
+		b.d.storeSessions().RunReportProvider(b.run, sessionstore.ProviderUpdate{
+			FastMode: &enabled,
+		})
 	}
 	return nil
 }

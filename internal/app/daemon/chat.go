@@ -52,19 +52,22 @@ func (d *Daemon) handleReadChat(ctx context.Context, stream *transport.Stream, e
 func (d *Daemon) readChatLocal(ctx context.Context, r *protocol.ReadChat) (*protocol.Chat, error) {
 	s, ok := d.scopedSession(r.GetNodeId(), r.GetSessionId())
 	if !ok {
-		saved, hasSaved := d.scopedSavedSession(r.GetNodeId(), r.GetSessionId())
-		if !hasSaved || saved.Info == nil {
+		saved, hasSaved := d.scopedSavedRecord(r.GetNodeId(), r.GetSessionId())
+		if !hasSaved {
 			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
 		}
-		info := proto.CloneOf(saved.Info)
+		info, _ := d.storeSessions().Info(r.GetSessionId(), nil)
+		if info == nil {
+			return nil, fmt.Errorf("unknown session %s", r.GetSessionId())
+		}
 		if r.GetUsageOnly() {
-			if saved.TranscriptPath == "" || config.IsSSHNodeID(info.GetNodeId()) {
+			if saved.Conv.TranscriptPath == "" || config.IsSSHNodeID(info.GetNodeId()) {
 				return &protocol.Chat{}, nil
 			}
 			var once transcript.Cache
-			u, err := once.ReadUsage(info, saved.TranscriptPath)
+			u, err := once.ReadUsage(info, saved.Conv.TranscriptPath)
 			if err != nil {
-				if !saved.OMPTranscriptExpected && unwrittenOMPRPCTranscript(info, saved.TranscriptPath) {
+				if !saved.Conv.OMPTranscriptExpected && unwrittenOMPRPCTranscript(info, saved.Conv.TranscriptPath) {
 					return &protocol.Chat{}, nil
 				}
 				return nil, err

@@ -393,11 +393,9 @@ func (d *Daemon) resolvePluginScope(scopeKey string) plugin.ScopeContext {
 			}
 		}
 		if info == nil {
-			d.sessionMu.Lock()
-			if saved, ok := d.saved[id]; ok {
-				info = saved.Info
+			if synth, ok := d.storeSessions().Info(id, nil); ok {
+				info = synth
 			}
-			d.sessionMu.Unlock()
 		}
 		return d.sessionScopeContext(id, info)
 	case protocol.ScopeFolder:

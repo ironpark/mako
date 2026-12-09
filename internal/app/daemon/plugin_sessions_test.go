@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -140,32 +141,27 @@ wake = true
 		if err != nil {
 			t.Fatal(err)
 		}
-		entry, ok := d.savedEntry(sid)
+		entry, ok := d.savedRecord(sid)
 		b, err := json.Marshal(entry)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var saved savedSession
+		var saved sessionstore.Record
 		if err := json.Unmarshal(b, &saved); err != nil {
 			t.Fatal(err)
 		}
 		if parent == "" {
 			parent = plugin.ParentOf("ci")
 		}
-		if !ok || saved.PluginID != "ci" || saved.PluginInstallID != id || saved.ParentID != parent {
-			t.Fatalf("saved owner (%q, %d), parent %q", saved.PluginID, saved.PluginInstallID, saved.ParentID)
+		if !ok || saved.Def.PluginID != "ci" || saved.Def.PluginInstallID != id || saved.Def.ParentID != parent {
+			t.Fatalf("saved owner (%q, %d), parent %q", saved.Def.PluginID, saved.Def.PluginInstallID, saved.Def.ParentID)
 		}
 		return sid
 	}
 	if err := a.Stop("ci", start("")); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved["parent-session"] = savedSession{Info: &protocol.SessionInfo{Id: "parent-session"}}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{ID: "parent-session"})
 	child := start("parent-session")
 	if err := m.Disown("ci"); err != nil {
 		t.Fatal(err)
@@ -182,7 +178,7 @@ wake = true
 	if err := a.RollbackStart(child); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := d.savedEntry(child); ok {
+	if _, ok := d.savedRecord(child); ok {
 		t.Fatal("unclaimed child survived rollback")
 	}
 }
@@ -270,16 +266,16 @@ func TestPluginParentInstallParsing(t *testing.T) {
 			}
 		}
 	}
-	for _, saved := range []savedSession{
-		{ParentID: plugin.ParentOf("ci"), PluginInstallID: 7},
-		{ParentID: plugin.ParentOfInstall("ci", 7), PluginID: "ci"},
+	for _, saved := range []*sessionstore.Record{
+		{Def: sessionstore.Definition{ParentID: plugin.ParentOf("ci"), PluginInstallID: 7}},
+		{Def: sessionstore.Definition{ParentID: plugin.ParentOfInstall("ci", 7), PluginID: "ci"}},
 	} {
 		if !isPluginOwned(saved, "ci", 7) || isPluginOwned(saved, "ci", 8) {
-			t.Fatalf("lost recorded generation for parent %q", saved.ParentID)
+			t.Fatalf("lost recorded generation for parent %q", saved.Def.ParentID)
 		}
 	}
 	for _, parent := range []string{"session", "ci@5", "plugin:", "plugin:ci@", "plugin:ci@0", "plugin:ci@-1", "plugin:ci@1@2", "plugin:ci@18446744073709551616"} {
-		if isPluginOwned(savedSession{ParentID: parent}, "ci", 1) {
+		if isPluginOwned(&sessionstore.Record{Def: sessionstore.Definition{ParentID: parent}}, "ci", 1) {
 			t.Errorf("malformed parent %q conferred ownership", parent)
 		}
 	}
@@ -290,7 +286,7 @@ func TestPluginLifecycleCloseSleepingSession(t *testing.T) {
 	d := pluginChildDaemon(t, m)
 	ends := make(chan *protocol.SessionInfo, 2)
 	t.Cleanup(m.RegisterSessionLifecycleSink([]string{plugin.TopicSessionEnded}, func(ev plugin.SessionLifecycleEvent) {
-		if _, saved := d.savedEntry(ev.Session.GetId()); saved {
+		if _, saved := d.savedRecord(ev.Session.GetId()); saved {
 			t.Error("close reported before saved record removal")
 		}
 		ends <- ev.Session
@@ -325,8 +321,8 @@ func TestPluginACPStartSeesCommittedSession(t *testing.T) {
 	var starts []string
 	t.Cleanup(d.plugins.RegisterSessionLifecycleSink([]string{plugin.TopicSessionStarted}, func(ev plugin.SessionLifecycleEvent) {
 		id := ev.Session.GetId()
-		entry, saved := d.savedEntry(id)
-		if _, live := d.sessions.get(id); !live || !saved || entry.ACPSessionID == "" || !entry.WasRunning {
+		entry, saved := d.savedRecord(id)
+		if _, live := d.sessions.get(id); !live || !saved || entry.Conv.ACPSessionID == "" || !entry.Restore.WasRunning {
 			t.Error("ACP start observed before live and saved registration")
 		}
 		starts = append(starts, id)
@@ -400,14 +396,15 @@ func TestPluginLifecycleTransportLost(t *testing.T) {
 	}
 	m := plugin.New(plugin.Config{})
 	d := pluginChildDaemon(t, m)
-	entry := savedSession{Info: s.Info(), Request: &protocol.OpenSession{}, Intent: "live"}
-	d.sessionMu.Lock()
-	d.saved[id] = entry
-	done := d.wireLiveSessionLocked(s, entry)
-	d.sessionMu.Unlock()
+	rec, activeRun := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:  id,
+		Def: sessionstore.Definition{Request: &protocol.OpenSession{}},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{})
+	d.storeSessions().RunAttachSession(activeRun, s)
+	done := d.wireLiveSession(s, rec)
 	ends := make(chan plugin.SessionLifecycleEvent, 2)
 	t.Cleanup(m.RegisterSessionLifecycleSink([]string{plugin.TopicSessionEnded}, func(ev plugin.SessionLifecycleEvent) { ends <- ev }))
-	d.postWireLiveSession(s, entry, func() {}, done)
+	d.postWireLiveSession(s, rec, activeRun, func() {}, done)
 	disconnect()
 	select {
 	case <-done:
@@ -417,8 +414,8 @@ func TestPluginLifecycleTransportLost(t *testing.T) {
 	if !s.TransportLost() {
 		t.Fatal("expected transport loss without an exit frame")
 	}
-	if e, ok := d.savedEntry(id); !ok || e.Intent != "live" {
-		t.Fatal("transport loss removed the live journal intent")
+	if rp, ok := d.storeSessions().RunPersist(id); !ok || rp.Phase != sessionstore.PhaseLive {
+		t.Fatal("transport loss removed the live journal phase")
 	}
 	if err := d.closeSession(id); err != nil {
 		t.Fatal(err)

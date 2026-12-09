@@ -9,6 +9,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"google.golang.org/protobuf/proto"
@@ -47,7 +48,7 @@ func TestSavedSessionsResumeOnlyOnAttach(t *testing.T) {
 	if len(restored.sessions.list()) != 0 {
 		t.Fatal("restoration started a process")
 	}
-	if restored.saved[s.ID()].Request.GetEnv()["EXAMPLE"] != "value" {
+	if mustTestRecord(t, restored, s.ID()).Def.Request.GetEnv()["EXAMPLE"] != "value" {
 		t.Fatal("lost launch inputs")
 	}
 	// Two clients viewing the same saved session share a single process.
@@ -81,7 +82,7 @@ func TestSavedSessionsResumeOnlyOnAttach(t *testing.T) {
 	if got := newDaemon().listSessions(); len(got) != 0 {
 		t.Fatalf("deleted session restored: %+v", got)
 	}
-	stat, err := os.Stat(filepath.Join(dir, "sessions.json"))
+	stat, err := os.Stat(filepath.Join(dir, "sessions.v2.json"))
 	if err != nil || stat.Mode().Perm() != 0600 {
 		t.Fatalf("private session file: %v, %v", stat, err)
 	}
@@ -93,10 +94,14 @@ func TestSavedSessionFailureRetainsEntry(t *testing.T) {
 	if err := d.loadSessions(dir); err != nil {
 		t.Fatal(err)
 	}
-	d.saved["missing"] = savedSession{Info: &protocol.SessionInfo{Id: "missing", State: protocol.StateStopped}, Request: &protocol.OpenSession{Agent: "shell", Project: filepath.Join(dir, "missing")}}
-	if err := d.saveSessionsLocked(); err != nil {
-		t.Fatal(err)
-	}
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "missing",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: filepath.Join(dir, "missing")},
+		},
+		Place: sessionstore.Place{Project: filepath.Join(dir, "missing")},
+	})
 	if _, err := d.attachSession(t.Context(), "missing"); err == nil {
 		t.Fatal("missing directory started")
 	}
@@ -124,22 +129,28 @@ func TestSavedSessionFailureRetainsEntry(t *testing.T) {
 func TestSavedSessionsDiscardRuntimeActivity(t *testing.T) {
 	dir := t.TempDir()
 	cfg := &config.Config{NodeID: "node"}
-	d := New(cfg, nil)
-	if err := d.loadSessions(dir); err != nil {
-		t.Fatal(err)
-	}
-	d.saved["s"] = savedSession{Info: &protocol.SessionInfo{
-		Id: "s", State: protocol.StateRunning, Busy: true, Status: protocol.AgentWaiting,
-		StatusAt: protocol.Time(time.Now()), Approval: &protocol.Approval{Id: "old"},
-	}}
-	if err := d.saveSessionsLocked(); err != nil {
+	legacy := `{
+  "node_id": "node",
+  "sessions": {
+    "s": {
+      "info": {
+        "id": "s", "state": "running", "busy": true, "status": "waiting",
+        "status_at": "2026-10-26T21:04:31Z", "approval": {"id": "old"}
+      }
+    }
+  }
+}`
+	if err := os.WriteFile(filepath.Join(dir, "sessions.json"), []byte(legacy), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	restored := New(cfg, nil)
 	if err := restored.loadSessions(dir); err != nil {
 		t.Fatal(err)
 	}
-	info := restored.saved["s"].Info
+	info, ok := restored.storeSessions().Info("s", nil)
+	if !ok {
+		t.Fatal("missing migrated session s")
+	}
 	if info.GetState() != protocol.StateStopped || info.GetBusy() || info.GetStatus() != "" || info.GetStatusAt() != nil || info.GetApproval() != nil {
 		t.Fatalf("restored stale runtime activity: %+v", info)
 	}
@@ -191,55 +202,62 @@ func TestSavedSessionsOfTheJSONEraLoad(t *testing.T) {
 	if err := d.loadSessions(dir); err != nil {
 		t.Fatal(err)
 	}
-	e := d.saved["9274aec8b08527fe"]
+	e := mustTestRecord(t, d, "9274aec8b08527fe")
+	eInfo, _ := d.storeSessions().Info("9274aec8b08527fe", nil)
 	started, _ := time.Parse(time.RFC3339Nano, "2026-10-26T21:04:31.807642+09:00")
-	if e.Info.GetConversationId() != "b609d53c" || e.Info.GetName() != "API" || e.Info.GetCols() != 120 ||
-		!protocol.TimeOf(e.Info.GetStartedAt()).Equal(started) || e.Info.GetWorktree().GetBranch() != "agent/x" ||
-		e.Info.GetState() != protocol.StateStopped || e.TranscriptPath != "/logs/b609d53c.jsonl" {
-		t.Fatalf("info %v, path %q", e.Info, e.TranscriptPath)
+	if eInfo.GetConversationId() != "b609d53c" || eInfo.GetName() != "API" || eInfo.GetCols() != 120 ||
+		!protocol.TimeOf(eInfo.GetStartedAt()).Equal(started) || eInfo.GetWorktree().GetBranch() != "agent/x" ||
+		eInfo.GetState() != protocol.StateStopped || e.Conv.TranscriptPath != "/logs/b609d53c.jsonl" {
+		t.Fatalf("info %v, path %q", eInfo, e.Conv.TranscriptPath)
 	}
-	if e.Request.GetProject() != "/src/api" || e.Request.GetEnv()["A"] != "1" {
-		t.Fatalf("request %v", e.Request)
+	if e.Def.Request.GetProject() != "/src/api" || e.Def.Request.GetEnv()["A"] != "1" {
+		t.Fatalf("request %v", e.Def.Request)
 	}
 	// Saved again and read back, it is the same.
-	if err := d.saveSessionsLocked(); err != nil {
+	if err := d.storeSessions().Flush(); err != nil {
 		t.Fatal(err)
 	}
 	again := New(&config.Config{NodeID: "node"}, nil)
 	if err := again.loadSessions(dir); err != nil {
 		t.Fatal(err)
 	}
-	if a := again.saved["9274aec8b08527fe"]; !proto.Equal(a.Info, e.Info) || !proto.Equal(a.Request, e.Request) {
-		t.Fatalf("round trip %v %v", a.Info, a.Request)
+	a := mustTestRecord(t, again, "9274aec8b08527fe")
+	aInfo, _ := again.storeSessions().Info("9274aec8b08527fe", nil)
+	if !proto.Equal(aInfo, eInfo) || !proto.Equal(a.Def.Request, e.Def.Request) {
+		t.Fatalf("round trip %v %v", aInfo, a.Def.Request)
 	}
 }
 
 // A start under way holds off another start of its session, but not the
-// session lock, which listings and other starts wait on.
+// store lock, which listings and other starts read concurrently.
 func TestAStartUnderWayHoldsOffOnlyItsOwnSession(t *testing.T) {
 	d := New(&config.Config{NodeID: "node"}, nil)
-	if s, err := d.claimStart(t.Context(), "a"); s != nil || err != nil {
-		t.Fatalf("claim: %v, %v", s, err)
+	leaseA, err := d.storeSessions().AcquireLease(t.Context(), "a", sessionstore.LeaseStart)
+	if err != nil {
+		t.Fatalf("acquire lease a: %v", err)
 	}
 	locked := make(chan struct{})
 	go func() {
-		d.sessionMu.Lock()
-		_ = d.starting["a"]
-		d.sessionMu.Unlock()
+		_ = d.storeSessions().HasLease("a")
 		close(locked)
 	}()
 	select {
 	case <-locked:
 	case <-time.After(time.Second):
-		t.Fatal("the session lock is held while a start is under way")
+		t.Fatal("the store lock is held while a start lease is active")
 	}
-	if s, err := d.claimStart(t.Context(), "b"); s != nil || err != nil {
-		t.Fatalf("another session's claim: %v, %v", s, err)
+	leaseB, err := d.storeSessions().AcquireLease(t.Context(), "b", sessionstore.LeaseStart)
+	if err != nil {
+		t.Fatalf("another session's lease: %v", err)
 	}
+	leaseB.Release()
 	second := make(chan struct{})
 	go func() {
-		if _, err := d.claimStart(t.Context(), "a"); err != nil {
+		l2, err := d.storeSessions().AcquireLease(t.Context(), "a", sessionstore.LeaseStart)
+		if err != nil {
 			t.Error(err)
+		} else {
+			l2.Release()
 		}
 		close(second)
 	}()
@@ -248,7 +266,7 @@ func TestAStartUnderWayHoldsOffOnlyItsOwnSession(t *testing.T) {
 		t.Fatal("a second start went on while the first was under way")
 	case <-time.After(50 * time.Millisecond):
 	}
-	d.endStart("a")
+	leaseA.Release()
 	select {
 	case <-second:
 	case <-time.After(time.Second):

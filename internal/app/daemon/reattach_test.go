@@ -11,6 +11,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/makoenv"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
@@ -20,7 +21,6 @@ import (
 func TestReattachReplayDeadlineAndVersionQuarantine(t *testing.T) {
 	run := t.TempDir()
 	d := New(&config.Config{NodeID: "node"}, nil)
-	d.saved = map[string]savedSession{}
 	if _, err := makoenv.EnsureCoreSocketDir(run); err != nil {
 		t.Fatal(err)
 	}
@@ -40,7 +40,10 @@ func TestReattachReplayDeadlineAndVersionQuarantine(t *testing.T) {
 		if err := corewire.WriteMetadataAtomic(path, m); err != nil {
 			t.Fatal(err)
 		}
-		d.saved[id] = savedSession{RunID: runID, Intent: "live", Info: &protocol.SessionInfo{Id: id}, Request: &protocol.OpenSession{}}
+		seedTestRecordWithRun(t, d, sessionstore.Record{
+			ID:  id,
+			Def: sessionstore.Definition{Request: &protocol.OpenSession{}},
+		}, sessionstore.PhaseLive, sessionstore.ExecState{RunID: runID})
 		if id == "future" {
 			continue
 		}
@@ -74,10 +77,11 @@ func TestReattachReplayDeadlineAndVersionQuarantine(t *testing.T) {
 	if err := newCoreGCPlan("new", nil, live, q).run(run); err != nil {
 		t.Fatal(err)
 	}
-	for id, e := range d.saved {
+	for _, id := range []string{"hung1", "hung2", "future"} {
 		path, _ := corewire.MetadataPath(run, id, runID)
-		if e.Intent != "live" {
-			t.Fatalf("lost journal for %s", id)
+		rp, ok := d.storeSessions().RunPersist(id)
+		if !ok || rp.Phase != sessionstore.PhaseLive {
+			t.Fatalf("lost journal for %s: ok=%v rp=%+v", id, ok, rp)
 		}
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
@@ -131,21 +135,24 @@ func TestReattachOrphanClose(t *testing.T) {
 func TestCoreRestartWriteAhead(t *testing.T) {
 	run := t.TempDir()
 	d := New(&config.Config{NodeID: "test"}, nil)
-	d.sessionPath = filepath.Join(run, "sessions.json")
-	d.saved = map[string]savedSession{"s": {Intent: "live", RunID: "old", Info: &protocol.SessionInfo{Id: "s"}, Request: &protocol.OpenSession{}}}
+	d.storeSessions().BindPath(filepath.Join(run, "sessions.v2.json"), d.config().NodeID)
+	_, activeRun := seedTestRecordWithRun(t, d, sessionstore.Record{
+		ID:  "s",
+		Def: sessionstore.Definition{Request: &protocol.OpenSession{}},
+	}, sessionstore.PhaseLive, sessionstore.ExecState{RunID: "old"})
 	const next = "0011223344556677"
-	j := journalSpawn(d, func(ctx context.Context, req session.SpawnRequest) (*os.File, error) {
+	j := journalSpawn(d, activeRun, func(ctx context.Context, req session.SpawnRequest) (*os.File, error) {
 		reloaded := New(d.config(), nil)
 		if err := reloaded.loadSessions(run); err != nil {
 			t.Fatal(err)
 		}
-		if e := reloaded.saved["s"]; e.Intent != "starting" || e.RunID != next {
-			t.Fatalf("spawn observed journal %+v", e)
+		if rp, ok := reloaded.storeSessions().RunPersist("s"); !ok || rp.Phase != sessionstore.PhaseStarting || rp.Exec.RunID != next {
+			t.Fatalf("spawn observed journal ok=%v %+v", ok, rp)
 		}
-		if !d.sessionMu.TryLock() {
-			t.Fatal("spawn holds sessionMu")
+		// Concurrent reads must not block during spawn.
+		if _, ok := d.storeSessions().Get("s"); !ok {
+			t.Fatal("store reader blocked or missing record during spawn")
 		}
-		d.sessionMu.Unlock()
 		return os.Open(os.DevNull)
 	})
 	f, err := j.Spawn(t.Context(), session.SpawnRequest{SessionID: "s", RunID: next})
@@ -153,8 +160,8 @@ func TestCoreRestartWriteAhead(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if e := d.saved["s"]; e.Intent != "live" || e.RunID != next {
-		t.Fatalf("restart not committed: %+v", e)
+	if rp, ok := d.storeSessions().RunPersist("s"); !ok || rp.Phase != sessionstore.PhaseLive || rp.Exec.RunID != next {
+		t.Fatalf("restart not committed: ok=%v %+v", ok, rp)
 	}
 }
 
@@ -180,9 +187,9 @@ func TestReattachCodexPairAndRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := s.ID()
-	initial, _ := d.savedEntry(id)
+	initial, _ := d.storeSessions().RunPersist(id)
 	pid := s.PID()
-	if initial.CodexRunID == "" || initial.Intent != "live" || d.codexBridge(id) == nil {
+	if initial.Exec.CodexRunID == "" || initial.Phase != sessionstore.PhaseLive || d.codexBridge(id) == nil {
 		t.Fatal("expected journaled Codex pair")
 	}
 	d.detachAllCodexBridges()
@@ -204,11 +211,11 @@ func TestReattachCodexPairAndRestart(t *testing.T) {
 	if _, err := recovered.forceRestartCodexBridge(s, bridge); err != nil {
 		t.Fatal(err)
 	}
-	next, _ := recovered.savedEntry(id)
-	if next.Intent != "live" || next.RunID == initial.RunID || next.CodexRunID == initial.CodexRunID || s.PID() == pid || next.AgentPID != s.PID() {
+	next, _ := recovered.storeSessions().RunPersist(id)
+	if next.Phase != sessionstore.PhaseLive || next.Exec.RunID == initial.Exec.RunID || next.Exec.CodexRunID == initial.Exec.CodexRunID || s.PID() == pid || next.Exec.AgentPID != s.PID() {
 		t.Fatalf("replacement pair failed: %+v", next)
 	}
-	for _, idRun := range []string{next.RunID, next.CodexRunID} {
+	for _, idRun := range []string{next.Exec.RunID, next.Exec.CodexRunID} {
 		path, _ := corewire.MetadataPath(run, id, idRun)
 		if _, err := os.Stat(path); err != nil {
 			t.Fatal(err)
@@ -249,19 +256,12 @@ func TestReattachCoresWithLegacyRunDir(t *testing.T) {
 	id := "0123456789abcdef"
 	runID := "aabbccddeeff0011"
 	project := t.TempDir()
-	d1.sessionMu.Lock()
-	d1.saved[id] = savedSession{
-		Info:    &protocol.SessionInfo{Id: id, Project: project},
-		Request: &protocol.OpenSession{Project: project},
-		Intent:  "starting",
-		RunID:   runID,
-	}
-	if err := d1.saveSessionsLocked(); err != nil {
-		d1.sessionMu.Unlock()
-		t.Fatal(err)
-	}
-	d1.sessionMu.Unlock()
-	spawner := d1.sessionSpawner(legacyRun)
+	_, activeRun := seedTestRecordWithRun(t, d1, sessionstore.Record{
+		ID:    id,
+		Def:   sessionstore.Definition{Request: &protocol.OpenSession{Project: project}},
+		Place: sessionstore.Place{Project: project},
+	}, sessionstore.PhaseStarting, sessionstore.ExecState{RunID: runID})
+	spawner := d1.sessionSpawner(activeRun, legacyRun)
 	s, err := session.Start(session.Spec{
 		ID:      id,
 		Project: project,
@@ -272,16 +272,23 @@ func TestReattachCoresWithLegacyRunDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d1.sessionMu.Lock()
-	entry1 := d1.saved[id]
-	entry1.Info = s.Info()
-	entry1.Intent = "live"
-	d1.saved[id] = entry1
-	if err := d1.saveSessionsLocked(); err != nil {
-		d1.sessionMu.Unlock()
+	lease, err := d1.storeSessions().AcquireLease(t.Context(), id, sessionstore.LeaseStart)
+	if err != nil {
 		t.Fatal(err)
 	}
-	d1.sessionMu.Unlock()
+	if err := d1.storeSessions().Commit(func(tx *sessionstore.Tx) error {
+		_, cerr := tx.CommitRun(lease, activeRun, sessionstore.CommitRunOpts{
+			Def:     sessionstore.Definition{Request: &protocol.OpenSession{Project: project}},
+			Place:   sessionstore.Place{Project: project},
+			Exec:    sessionstore.ExecState{RunID: runID},
+			Session: s,
+		})
+		return cerr
+	}); err != nil {
+		lease.Release()
+		t.Fatal(err)
+	}
+	lease.Release()
 	if err := s.Detach(); err != nil {
 		t.Fatal(err)
 	}
@@ -304,8 +311,8 @@ func TestReattachCoresWithLegacyRunDir(t *testing.T) {
 		_ = recovered.Close()
 		d2.waitSessionCleanup(recovered)
 	}()
-	entry, ok := d2.savedEntry(id)
-	if !ok || entry.RunID != runID || entry.Intent != "live" {
-		t.Fatalf("saved entry lost RunID or Intent: %+v", entry)
+	rp, ok := d2.storeSessions().RunPersist(id)
+	if !ok || rp.Exec.RunID != runID || rp.Phase != sessionstore.PhaseLive {
+		t.Fatalf("saved run lost RunID or Phase: ok=%v %+v", ok, rp)
 	}
 }

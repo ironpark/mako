@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -578,16 +579,16 @@ func (d *Daemon) liveSession(w http.ResponseWriter, id string) *session.Session 
 	if !d.liveReady(w) {
 		return nil
 	}
-	// Take the same lock as the start that moves this ID into the registry.
-	d.sessionMu.Lock()
-	s, ok := d.sessions.get(id)
-	intent := d.saved[id].Intent
-	starting := d.starting[id] != nil
-	d.sessionMu.Unlock()
-	if ok {
+	// Check both the live registry and sessionstore run/lease state.
+	if s, ok := d.sessions.get(id); ok {
 		return s
 	}
-	if starting || intent == "starting" || intent == "live" {
+	rp, hasRun := d.storeSessions().RunPersist(id)
+	starting := d.storeSessions().HasLease(id)
+	if s, ok := d.sessions.get(id); ok {
+		return s
+	}
+	if starting || (hasRun && (rp.Phase == sessionstore.PhaseStarting || rp.Phase == sessionstore.PhaseLive)) {
 		http.Error(w, "session recovering", http.StatusServiceUnavailable)
 	} else {
 		http.Error(w, "no such session", http.StatusNotFound)
@@ -716,14 +717,12 @@ func (d *Daemon) serveLiveMessagesPoll(w http.ResponseWriter, r *http.Request) {
 }
 
 func (d *Daemon) childStatusSummary(parentID string) string {
-	d.sessionMu.Lock()
 	var childIDs []string
-	for id, saved := range d.saved {
-		if saved.ParentID == parentID {
-			childIDs = append(childIDs, id)
+	for _, rec := range d.storeSessions().AllRecords() {
+		if rec.Def.ParentID == parentID {
+			childIDs = append(childIDs, rec.ID)
 		}
 	}
-	d.sessionMu.Unlock()
 	if len(childIDs) == 0 {
 		return ""
 	}
@@ -772,12 +771,10 @@ func (d *Daemon) serveLiveMakoStatus(w http.ResponseWriter, r *http.Request) {
 	}
 	info := s.Info()
 	scope := d.projectScope(info)
-	d.sessionMu.Lock()
 	parents := map[string]string{}
-	for id, saved := range d.saved {
-		parents[id] = saved.ParentID
+	for _, rec := range d.storeSessions().AllRecords() {
+		parents[rec.ID] = rec.Def.ParentID
 	}
-	d.sessionMu.Unlock()
 
 	var b strings.Builder
 	inbox, _ := d.projectAgents.messages.pending(req.Session)

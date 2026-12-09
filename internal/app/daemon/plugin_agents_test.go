@@ -14,6 +14,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/plugin/builtin"
@@ -53,9 +54,7 @@ func TestPluginAgentsGoThroughTheAgentsPaths(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	parent := d.saved[child].ParentID
-	d.sessionMu.Unlock()
+	parent := mustTestRecord(t, d, child).Def.ParentID
 	if parent != "plugin:ci" {
 		t.Fatalf("the agent's parent is %q", parent)
 	}
@@ -232,9 +231,9 @@ func TestPluginAgentsInheritsSandboxedFolderOnFallbackSpawn(t *testing.T) {
 	}
 
 	// Simulate a worktree that previously hosted a sandboxed session (now closed).
-	d.sessionMu.Lock()
+	d.auxMu.Lock()
 	d.noteSandboxedWorktreeLocked(wtDir)
-	d.sessionMu.Unlock()
+	d.auxMu.Unlock()
 
 	if got := d.folderSandbox(wtDir); got != agentspec.SandboxWorkspace {
 		t.Fatalf("folderSandbox(wtDir) = %q, want %q", got, agentspec.SandboxWorkspace)
@@ -296,12 +295,11 @@ func TestFolderSandboxExternalLinkedWorktreeAndSeedPrecedence(t *testing.T) {
 	gitCmd(mainRepo, "worktree", "add", "-b", "feat/ext", extWT)
 
 	// Record a saved sandboxed session running in the main repository.
-	d.sessionMu.Lock()
-	d.saved["main-boxed"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "main-boxed", Project: mainRepo},
-		Sandbox: agentspec.SandboxWorkspace,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "main-boxed",
+		Def:   sessionstore.Definition{Sandbox: agentspec.SandboxWorkspace},
+		Place: sessionstore.Place{Project: mainRepo},
+	})
 
 	// folderSandbox on the external linked worktree MUST inherit the main repository's sandbox!
 	if got := d.folderSandbox(extWT); got != agentspec.SandboxWorkspace {
@@ -313,12 +311,11 @@ func TestFolderSandboxExternalLinkedWorktreeAndSeedPrecedence(t *testing.T) {
 	if err := sandbox.Supported(); err != nil {
 		t.Skipf("workspace sandbox unsupported on this host: %v", err)
 	}
-	d.sessionMu.Lock()
-	d.saved["parent-ssh"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "parent-ssh", Project: mainRepo},
-		Sandbox: agentspec.SandboxWorkspaceSSH,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "parent-ssh",
+		Def:   sessionstore.Definition{Sandbox: agentspec.SandboxWorkspaceSSH},
+		Place: sessionstore.Place{Project: mainRepo},
+	})
 
 	// Make claude profile default to workspace-ssh so without seed precedence it would stay workspace-ssh.
 	d.agentFile.mu.Lock()

@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/repotrust"
@@ -116,12 +117,12 @@ session_close_cmd = "touch \"$MAKO_WORKTREE_REPO/close.marker\""
 		t.Fatal(err)
 	}
 	d1.loadSandboxedWorktrees(cfgDir)
-	d1.sessionMu.Lock()
-	if err := d1.noteSandboxedWorktreeLocked(made.Path); err != nil {
-		d1.sessionMu.Unlock()
+	d1.auxMu.Lock()
+	err = d1.noteSandboxedWorktreeLocked(made.Path)
+	d1.auxMu.Unlock()
+	if err != nil {
 		t.Fatal(err)
 	}
-	d1.sessionMu.Unlock()
 
 	if _, err := os.Stat(filepath.Join(cfgDir, sandboxedWorktreesFile)); err != nil {
 		t.Fatalf("sandboxed-worktrees.json not written: %v", err)
@@ -263,12 +264,14 @@ setup_cmd = "touch \"$MAKO_WORKTREE_PATH/setup.started\"; sleep 30; touch \"$MAK
 
 	// Register a saved session in the worktree and permanently close it:
 	// closeSession must NOT cancel the worktree's setup_cmd.
-	d.sessionMu.Lock()
-	d.saved["s-close"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-close", Project: made.Path, Worktree: wtProto, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: made.Path, Worktree: wtProto},
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-close",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: made.Path, Worktree: wtProto},
+		},
+		Place: sessionstore.Place{Project: made.Path, Worktree: wtProto},
+	})
 	if err := d.closeSession("s-close"); err != nil {
 		t.Fatalf("closeSession: %v", err)
 	}
@@ -320,16 +323,22 @@ session_close_cmd = "printf '%s' \"$MAKO_SESSION_ID\" > \"$MAKO_WORKTREE_REPO/se
 	t.Cleanup(d.worktreeHooks.closeAndWait)
 
 	// Two sessions share the worktree (second one only via Project inside wtPath, Worktree == nil).
-	d.sessionMu.Lock()
-	d.saved["s1"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s1", Project: made.Path, Worktree: wtProto, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: made.Path, Worktree: wtProto},
-	}
-	d.saved["s2"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s2", Project: filepath.Join(made.Path, "sub"), State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: filepath.Join(made.Path, "sub")},
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s1",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: made.Path, Worktree: wtProto},
+		},
+		Place: sessionstore.Place{Project: made.Path, Worktree: wtProto},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s2",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: filepath.Join(made.Path, "sub")},
+		},
+		Place: sessionstore.Place{Project: filepath.Join(made.Path, "sub")},
+	})
 
 	// Closing s1 (explicit worktree owner) leaves s2 (project-only sibling)
 	// in the worktree -> session_close_cmd must NOT fire yet.
@@ -419,24 +428,35 @@ func TestPromoteSessionToWorktreeUnitAndEndToEnd(t *testing.T) {
 		}
 
 		// 1. Sandboxed session MUST be refused with CodeUnsupported.
-		d.sessionMu.Lock()
-		d.saved["s-box"] = savedSession{
-			Info:    &protocol.SessionInfo{Id: "s-box", Agent: "claude", Project: repo, State: protocol.StateStopped},
-			Request: &protocol.OpenSession{Agent: "claude", Project: repo},
-			Sandbox: agentspec.SandboxWorkspace,
-		}
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-box",
+			Def: sessionstore.Definition{
+				Agent:   "claude",
+				Request: &protocol.OpenSession{Agent: "claude", Project: repo},
+				Sandbox: agentspec.SandboxWorkspace,
+			},
+			Place: sessionstore.Place{Project: repo},
+		})
 		// 2. Stopped cwd-keyed session (claude) with existing conversation ID.
-		d.saved["s-claude"] = savedSession{
-			Info:    &protocol.SessionInfo{Id: "s-claude", Agent: "claude", Project: repo, ConversationId: "conv-old-1", State: protocol.StateStopped},
-			Request: &protocol.OpenSession{Agent: "claude", Project: repo},
-		}
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-claude",
+			Def: sessionstore.Definition{
+				Agent:   "claude",
+				Request: &protocol.OpenSession{Agent: "claude", Project: repo},
+			},
+			Place: sessionstore.Place{Project: repo},
+			Conv:  sessionstore.Conversation{ConversationID: "conv-old-1"},
+		})
 		// 3. Child session remaining in main triggers warning.
-		d.saved["s-child"] = savedSession{
-			Info:     &protocol.SessionInfo{Id: "s-child", Agent: "shell", Project: repo, State: protocol.StateStopped},
-			Request:  &protocol.OpenSession{Agent: "shell", Project: repo},
-			ParentID: "s-claude",
-		}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-child",
+			Def: sessionstore.Definition{
+				Agent:    "shell",
+				Request:  &protocol.OpenSession{Agent: "shell", Project: repo},
+				ParentID: "s-claude",
+			},
+			Place: sessionstore.Place{Project: repo},
+		})
 
 		_, err := d.promoteSessionToWorktree(t.Context(), &protocol.PromoteToWorktree{SessionId: "s-box"})
 		if !protocol.HasCode(err, protocol.CodeUnsupported) {
@@ -444,9 +464,7 @@ func TestPromoteSessionToWorktreeUnitAndEndToEnd(t *testing.T) {
 		}
 
 		// Clear s-box so main is no longer sandbox-tainted for s-claude's promotion.
-		d.sessionMu.Lock()
-		delete(d.saved, "s-box")
-		d.sessionMu.Unlock()
+		deleteTestRecord(t, d, "s-box")
 
 		res, err := d.promoteSessionToWorktree(t.Context(), &protocol.PromoteToWorktree{
 			SessionId: "s-claude",
@@ -468,21 +486,21 @@ func TestPromoteSessionToWorktreeUnitAndEndToEnd(t *testing.T) {
 			t.Fatalf("expected child session warning, got %v", res.GetWarnings())
 		}
 
-		saved, ok := d.savedSession("s-claude")
+		saved, ok := d.savedRecord("s-claude")
 		if !ok {
 			t.Fatal("s-claude missing from saved")
 		}
-		if saved.Info.GetConversationId() != "" {
-			t.Fatalf("stopped cwd-keyed session should have ConversationId cleared eagerly, got %q", saved.Info.GetConversationId())
+		if saved.Conv.ConversationID != "" {
+			t.Fatalf("stopped cwd-keyed session should have ConversationId cleared eagerly, got %q", saved.Conv.ConversationID)
 		}
-		if !saved.ForceFresh {
+		if !saved.Outbox.ForceFresh {
 			t.Fatal("expected ForceFresh=true on stopped cwd-keyed promoted session")
 		}
-		if len(saved.Segments) != 1 || saved.Segments[0].ConversationID != "conv-old-1" || saved.Segments[0].Project != repo {
-			t.Fatalf("archived segment = %+v", saved.Segments)
+		if len(saved.Conv.Segments) != 1 || saved.Conv.Segments[0].ConversationID != "conv-old-1" || saved.Conv.Segments[0].Project != repo {
+			t.Fatalf("archived segment = %+v", saved.Conv.Segments)
 		}
-		if !strings.Contains(saved.PendingHandoff, "Mako worktree promotion") {
-			t.Fatalf("expected universal promotion notice in PendingHandoff, got %q", saved.PendingHandoff)
+		if !strings.Contains(saved.Outbox.PendingHandoff, "Mako worktree promotion") {
+			t.Fatalf("expected universal promotion notice in PendingHandoff, got %q", saved.Outbox.PendingHandoff)
 		}
 		if entries := d.promotions.List(); len(entries) != 0 {
 			t.Fatalf("promotion ledger not cleared after completion: %+v", entries)
@@ -494,7 +512,7 @@ func TestPromoteSessionToWorktreeUnitAndEndToEnd(t *testing.T) {
 		if got, _ := os.ReadFile(filepath.Join(repo, ".env")); string(got) != "KEEP=1\n" {
 			t.Fatalf("main .env = %q, want KEEP=1", got)
 		}
-		if got, _ := os.ReadFile(filepath.Join(saved.Info.GetWorktree().GetPath(), "app.txt")); string(got) != "dirty\n" {
+		if got, _ := os.ReadFile(filepath.Join(saved.Place.Worktree.GetPath(), "app.txt")); string(got) != "dirty\n" {
 			t.Fatalf("worktree app.txt = %q, want dirty", got)
 		}
 	})
@@ -617,28 +635,23 @@ printf '%s\n' "$@" > '`+argsFile+`'; trap 'exit 0' TERM INT; while true; do slee
 	}
 
 	// Seed a stopped claude session with PendingHandoff and ForceFresh.
-	d.sessionMu.Lock()
-	d.saved["s-mcp-resume"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      "s-mcp-resume",
-			Agent:   "claude",
-			Project: repo,
-			State:   protocol.StateStopped,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-mcp-resume",
+		Def: sessionstore.Definition{
+			Agent: "claude",
+			Request: &protocol.OpenSession{
+				Agent:   "claude",
+				Project: repo,
+				Cols:    80,
+				Rows:    24,
+			},
 		},
-		Request: &protocol.OpenSession{
-			Agent:   "claude",
-			Project: repo,
-			Cols:    80,
-			Rows:    24,
+		Place: sessionstore.Place{Project: repo},
+		Outbox: sessionstore.Outbox{
+			PendingHandoff: "Mako worktree promotion notice for resumed MCP agent.",
+			ForceFresh:     true,
 		},
-		PendingHandoff: "Mako worktree promotion notice for resumed MCP agent.",
-		ForceFresh:     true,
-	}
-	if err := d.saveSessionsLocked(); err != nil {
-		d.sessionMu.Unlock()
-		t.Fatal(err)
-	}
-	d.sessionMu.Unlock()
+	})
 
 	c, err := client.Dial(t.Context(), d.Socket())
 	if err != nil {
@@ -647,7 +660,7 @@ printf '%s\n' "$@" > '`+argsFile+`'; trap 'exit 0' TERM INT; while true; do slee
 	defer c.Close()
 
 	// Run resumeSession and concurrent ListSessions with a tight deadline to
-	// prove zero sessionMu deadlock.
+	// prove zero store lock deadlock.
 	ctx, callCancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer callCancel()
 
@@ -679,11 +692,11 @@ printf '%s\n' "$@" > '`+argsFile+`'; trap 'exit 0' TERM INT; while true; do slee
 	if len(inbox) == 0 || !strings.Contains(inbox[0].Text, "Mako worktree promotion") {
 		t.Fatalf("expected promotion notice in MCP inbox, got %+v", inbox)
 	}
-	saved, ok := d.savedSession("s-mcp-resume")
-	if !ok || saved.PendingHandoff != "" {
-		t.Fatalf("PendingHandoff was not cleared after delivery: %q", saved.PendingHandoff)
+	saved, ok := d.savedRecord("s-mcp-resume")
+	if !ok || saved.Outbox.PendingHandoff != "" {
+		t.Fatalf("PendingHandoff was not cleared after delivery: %q", saved.Outbox.PendingHandoff)
 	}
-	if saved.ForceFresh {
+	if saved.Outbox.ForceFresh {
 		t.Fatal("ForceFresh should be cleared after successful fresh start")
 	}
 }
@@ -848,12 +861,14 @@ setup_cmd = "printf 'overwritten\n' > \"$MAKO_WORKTREE_PATH/app.txt\""
 	}
 
 	// 2. setup_cmd mutating promoted file keeps main intact + warns + preserves refs.
-	d.sessionMu.Lock()
-	d.saved["s-mut"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-mut", Agent: "shell", Project: repo, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-mut",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+		},
+		Place: sessionstore.Place{Project: repo},
+	})
 
 	res, err := d.promoteSessionToWorktree(t.Context(), &protocol.PromoteToWorktree{
 		SessionId: "s-mut",
@@ -905,22 +920,26 @@ func TestPendingPromotionCrashRecoverySweep(t *testing.T) {
 	if err := d.loadSessions(cfgDir); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	d.saved["s-crash-prep"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-crash-prep", Agent: "shell", Project: repo, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-	}
-	d.saved["s-crash-persisted"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:       "s-crash-persisted",
-			Agent:    "shell",
-			Project:  prep2.NewProject,
-			Worktree: &protocol.Worktree{Repo: prep2.Made.Repo, Path: prep2.Made.Path, Branch: prep2.Made.Branch},
-			State:    protocol.StateStopped,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-crash-prep",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
 		},
-		Request: &protocol.OpenSession{Agent: "shell", Project: prep2.NewProject},
-	}
-	d.sessionMu.Unlock()
+		Place: sessionstore.Place{Project: repo},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-crash-persisted",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: prep2.NewProject},
+		},
+		Place: sessionstore.Place{
+			Project:        prep2.NewProject,
+			Worktree:       &protocol.Worktree{Repo: prep2.Made.Repo, Path: prep2.Made.Path, Branch: prep2.Made.Branch},
+			PromotionToken: prep2.Mark.Token,
+		},
+	})
 
 	if err := d.promotions.Put(PromotionEntry{
 		Token:          prep1.Mark.Token,
@@ -984,13 +1003,14 @@ func TestPendingPromotionCrashRecoverySweep(t *testing.T) {
 }
 
 // Regression test for #7: attach, resume, close, and sleep serialize with an
-// in-flight promotion via switchGuard.
+// in-flight promotion via sessionstore.Lease.
 func TestPromotionSerializesConcurrentAttachResumeClose(t *testing.T) {
 	d := New(&config.Config{NodeID: "n1"}, nil)
-	release, ok := d.switchGuard.acquire("s-busy-guard")
-	if !ok {
-		t.Fatal("failed to acquire switchGuard")
+	lease, ok, err := d.storeSessions().TryAcquireLease("s-busy-guard", sessionstore.LeasePromote)
+	if err != nil || !ok {
+		t.Fatalf("failed to acquire promote lease: ok=%v err=%v", ok, err)
 	}
+	release := lease.Release
 	defer release()
 
 	shortCtx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
@@ -1089,12 +1109,14 @@ setup_cmd = "touch '` + enterFile + `'; while [ ! -f '` + releaseFile + `' ]; do
 	// 2. Start promotion of a stopped session; while setup_cmd is paused on the
 	// barrier, open a new live shell in main; release barrier -> main must stay
 	// intact with a copy-only warning!
-	d.sessionMu.Lock()
-	d.saved["s-recheck"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-recheck", Agent: "shell", Project: repo, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-recheck",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+		},
+		Place: sessionstore.Place{Project: repo},
+	})
 
 	type promoRes struct {
 		res *protocol.PromoteToWorktreeResult
@@ -1148,17 +1170,23 @@ func TestPromotionRefusesSandboxTaintedMain(t *testing.T) {
 	d.loadSandboxedWorktrees(cfgDir)
 
 	// Case 1: Active/saved sandboxed sibling in the same main checkout.
-	d.sessionMu.Lock()
-	d.saved["s-clean"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-clean", Agent: "shell", Project: repo, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "shell", Project: repo},
-	}
-	d.saved["s-boxed-sibling"] = savedSession{
-		Info:    &protocol.SessionInfo{Id: "s-boxed-sibling", Agent: "claude", Project: repo, State: protocol.StateStopped},
-		Request: &protocol.OpenSession{Agent: "claude", Project: repo},
-		Sandbox: agentspec.SandboxWorkspace,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-clean",
+		Def: sessionstore.Definition{
+			Agent:   "shell",
+			Request: &protocol.OpenSession{Agent: "shell", Project: repo},
+		},
+		Place: sessionstore.Place{Project: repo},
+	})
+	seedTestRecord(t, d, sessionstore.Record{
+		ID: "s-boxed-sibling",
+		Def: sessionstore.Definition{
+			Agent:   "claude",
+			Request: &protocol.OpenSession{Agent: "claude", Project: repo},
+			Sandbox: agentspec.SandboxWorkspace,
+		},
+		Place: sessionstore.Place{Project: repo},
+	})
 
 	if _, err := d.promoteSessionToWorktree(t.Context(), &protocol.PromoteToWorktree{SessionId: "s-clean"}); !protocol.HasCode(err, protocol.CodeUnsupported) {
 		t.Fatalf("active sandboxed sibling err = %v, want CodeUnsupported", err)
@@ -1210,13 +1238,15 @@ func TestSandboxedWorktreesFailClosedAndProjectOnlyTaint(t *testing.T) {
 			t.Fatal(err)
 		}
 		d.loadSandboxedWorktrees(cfgDir)
-		d.sessionMu.Lock()
-		d.saved["s-proj-box"] = savedSession{
-			Info:    &protocol.SessionInfo{Id: "s-proj-box", Agent: "claude", Project: proj, State: protocol.StateStopped},
-			Request: &protocol.OpenSession{Agent: "claude", Project: proj},
-			Sandbox: agentspec.SandboxWorkspace,
-		}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: "s-proj-box",
+			Def: sessionstore.Definition{
+				Agent:   "claude",
+				Request: &protocol.OpenSession{Agent: "claude", Project: proj},
+				Sandbox: agentspec.SandboxWorkspace,
+			},
+			Place: sessionstore.Place{Project: proj},
+		})
 		if err := d.closeSession("s-proj-box"); err != nil {
 			t.Fatal(err)
 		}

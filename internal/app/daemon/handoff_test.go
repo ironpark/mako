@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -17,10 +18,12 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
+	"github.com/ironpark/mako/pkg/fsutil"
 )
 
 func TestSwitchSessionAgentHandoffAndMCPTurnLookup(t *testing.T) {
@@ -171,16 +174,16 @@ func TestSwitchSessionAgentHandoffAndMCPTurnLookup(t *testing.T) {
 		t.Fatalf("estimated tokens %d > budget %d", handoff.GetEstimatedTokens(), handoff.GetBudgetTokens())
 	}
 
-	// Verify sessions.json persisted the archived claude segment.
-	saved, ok := d.savedSession(info.GetId())
-	if !ok || len(saved.Segments) != 1 {
-		t.Fatalf("expected 1 archived segment in saved session, got %+v", saved.Segments)
+	// Verify sessions.v2.json persisted the archived claude segment.
+	saved, ok := d.savedRecord(info.GetId())
+	if !ok || len(saved.Conv.Segments) != 1 {
+		t.Fatalf("expected 1 archived segment in saved session, got %+v", saved)
 	}
-	if saved.Segments[0].Agent != "claude" || saved.Segments[0].HandoffToAgent != "codex" {
-		t.Fatalf("unexpected segment metadata: %+v", saved.Segments[0])
+	if saved.Conv.Segments[0].Agent != "claude" || saved.Conv.Segments[0].HandoffToAgent != "codex" {
+		t.Fatalf("unexpected segment metadata: %+v", saved.Conv.Segments[0])
 	}
-	if !saved.Segments[0].SandboxKnown || saved.Segments[0].Sandbox != "" {
-		t.Fatalf("expected SandboxKnown=true and Sandbox=\"\" on segment, got %+v", saved.Segments[0])
+	if !saved.Conv.Segments[0].SandboxKnown || saved.Conv.Segments[0].Sandbox != "" {
+		t.Fatalf("expected SandboxKnown=true and Sandbox=\"\" on segment, got %+v", saved.Conv.Segments[0])
 	}
 
 	// Verify ReadChat returns prior claude messages + a "handoff" divider message
@@ -199,8 +202,8 @@ func TestSwitchSessionAgentHandoffAndMCPTurnLookup(t *testing.T) {
 			if err := json.Unmarshal([]byte(m.GetResult()), &meta); err != nil {
 				t.Fatalf("handoff divider Result is not valid JSON (%q): %v", m.GetResult(), err)
 			}
-			if meta.Turns != saved.Segments[0].TurnCount || meta.Tokens != saved.Segments[0].HandoffTokens {
-				t.Fatalf("handoff divider meta = %+v, want turns=%d tokens=%d", meta, saved.Segments[0].TurnCount, saved.Segments[0].HandoffTokens)
+			if meta.Turns != saved.Conv.Segments[0].TurnCount || meta.Tokens != saved.Conv.Segments[0].HandoffTokens {
+				t.Fatalf("handoff divider meta = %+v, want turns=%d tokens=%d", meta, saved.Conv.Segments[0].TurnCount, saved.Conv.Segments[0].HandoffTokens)
 			}
 			sawHandoffDivider = true
 			break
@@ -392,12 +395,12 @@ func TestSwitchSessionAgentSandboxRatchetAndSegmentRead(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("switch unsandboxed -> workspace-ssh: %v", err)
 	}
-	saved, _ := d2.savedSession(s.ID())
-	if saved.Sandbox != agentspec.SandboxWorkspaceSSH {
-		t.Fatalf("sandbox after switch to ssh = %q, want %q", saved.Sandbox, agentspec.SandboxWorkspaceSSH)
+	saved, _ := d2.savedRecord(s.ID())
+	if saved.Def.Sandbox != agentspec.SandboxWorkspaceSSH {
+		t.Fatalf("sandbox after switch to ssh = %q, want %q", saved.Def.Sandbox, agentspec.SandboxWorkspaceSSH)
 	}
-	if len(saved.Segments) != 1 || !saved.Segments[0].SandboxKnown || saved.Segments[0].Sandbox != "" {
-		t.Fatalf("segment 0 sandbox metadata = %+v", saved.Segments)
+	if len(saved.Conv.Segments) != 1 || !saved.Conv.Segments[0].SandboxKnown || saved.Conv.Segments[0].Sandbox != "" {
+		t.Fatalf("segment 0 sandbox metadata = %+v", saved.Conv.Segments)
 	}
 
 	// workspace-ssh -> unsandboxed codex stays workspace-ssh (never relaxes to "").
@@ -406,9 +409,9 @@ func TestSwitchSessionAgentSandboxRatchetAndSegmentRead(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("switch workspace-ssh -> unsandboxed: %v", err)
 	}
-	saved, _ = d2.savedSession(s.ID())
-	if saved.Sandbox != agentspec.SandboxWorkspaceSSH {
-		t.Fatalf("sandbox relaxed from workspace-ssh to %q", saved.Sandbox)
+	saved, _ = d2.savedRecord(s.ID())
+	if saved.Def.Sandbox != agentspec.SandboxWorkspaceSSH {
+		t.Fatalf("sandbox relaxed from workspace-ssh to %q", saved.Def.Sandbox)
 	}
 
 	// workspace-ssh -> workspace tightens to workspace.
@@ -417,9 +420,9 @@ func TestSwitchSessionAgentSandboxRatchetAndSegmentRead(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("switch workspace-ssh -> workspace: %v", err)
 	}
-	saved, _ = d2.savedSession(s.ID())
-	if saved.Sandbox != agentspec.SandboxWorkspace {
-		t.Fatalf("sandbox after tightening = %q, want %q", saved.Sandbox, agentspec.SandboxWorkspace)
+	saved, _ = d2.savedRecord(s.ID())
+	if saved.Def.Sandbox != agentspec.SandboxWorkspace {
+		t.Fatalf("sandbox after tightening = %q, want %q", saved.Def.Sandbox, agentspec.SandboxWorkspace)
 	}
 
 	// workspace -> workspace-ssh stays workspace (never relaxes).
@@ -428,9 +431,9 @@ func TestSwitchSessionAgentSandboxRatchetAndSegmentRead(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("switch workspace -> workspace-ssh: %v", err)
 	}
-	saved, _ = d2.savedSession(s.ID())
-	if saved.Sandbox != agentspec.SandboxWorkspace {
-		t.Fatalf("sandbox relaxed from workspace to %q", saved.Sandbox)
+	saved, _ = d2.savedRecord(s.ID())
+	if saved.Def.Sandbox != agentspec.SandboxWorkspace {
+		t.Fatalf("sandbox relaxed from workspace to %q", saved.Def.Sandbox)
 	}
 }
 
@@ -467,10 +470,12 @@ func TestSwitchSessionAgentPriorSegmentsCacheAndTruncated(t *testing.T) {
 	d := New(&config.Config{NodeID: "node-cache"}, slog.New(slog.DiscardHandler))
 	sid := "sess-cache"
 	switchedAt := time.Now().UTC()
-	d.saved = map[string]savedSession{
-		sid: {
-			Info: &protocol.SessionInfo{Id: sid, Agent: "codex", Project: project},
-			Segments: []transcriptSegment{{
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    sid,
+		Def:   sessionstore.Definition{Agent: "codex"},
+		Place: sessionstore.Place{Project: project},
+		Conv: sessionstore.Conversation{
+			Segments: []sessionstore.TranscriptSegment{{
 				Agent:          "claude",
 				SandboxKnown:   true,
 				ConversationID: convID,
@@ -481,7 +486,7 @@ func TestSwitchSessionAgentPriorSegmentsCacheAndTruncated(t *testing.T) {
 				HandoffToAgent: "codex",
 			}},
 		},
-	}
+	})
 
 	baseChat := &protocol.Chat{
 		Supported:    true,
@@ -530,9 +535,8 @@ func TestSwitchSessionAgentPriorSegmentsCacheAndTruncated(t *testing.T) {
 	// Invalidation drops the cache (and a >maxPriorChatMessages prefix sets Truncated=true).
 	longPath := filepath.Join(dir, "long-"+convID+".jsonl")
 	writeLog(longPath, maxPriorChatMessages+15)
-	d.sessionMu.Lock()
-	entry := d.saved[sid]
-	entry.Segments = []transcriptSegment{{
+	rec := mustTestRecord(t, d, sid)
+	rec.Conv.Segments = []sessionstore.TranscriptSegment{{
 		Agent:          "claude",
 		SandboxKnown:   true,
 		ConversationID: convID,
@@ -542,8 +546,7 @@ func TestSwitchSessionAgentPriorSegmentsCacheAndTruncated(t *testing.T) {
 		HandoffTokens:  9000,
 		HandoffToAgent: "codex",
 	}}
-	d.saved[sid] = entry
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, *rec)
 	d.invalidatePriorSegments(sid)
 
 	trimmed := d.withPriorSegments(t.Context(), sid, baseChat, transcript.Span{})
@@ -663,22 +666,23 @@ func TestSwitchSessionAgentCancelsApprovalsAndSaveRollback(t *testing.T) {
 	d.approvals.pending["appr-switch"] = p
 	d.approvals.mu.Unlock()
 
-	// Make saveSessionsLocked fail so we also exercise the save rollback path.
-	origPath := d.sessionPath
-	d.sessionMu.Lock()
-	d.sessionPath = filepath.Join(t.TempDir(), "nonexistent-dir", "sessions.json")
-	d.sessionMu.Unlock()
+	// Make CommitSwitch fail so we also exercise the save rollback path after
+	// stopLiveSessionForTransition cancels pending approvals and ends the run.
+	d.storeSessions().SetWriteFunc(func(path string, data []byte) error {
+		if _, live := d.sessions.get(s.ID()); !live && !d.storeSessions().HasRun(s.ID()) {
+			return errors.New("injected switch commit write failure")
+		}
+		return fsutil.Write(path, data)
+	})
 	t.Cleanup(func() {
-		d.sessionMu.Lock()
-		d.sessionPath = origPath
-		d.sessionMu.Unlock()
+		d.storeSessions().SetWriteFunc(nil)
 	})
 
 	if _, err := d.switchSessionAgent(t.Context(), &protocol.SwitchSessionAgent{
 		SessionId: s.ID(),
 		Agent:     "claude",
 	}); err == nil {
-		t.Fatal("expected saveSessionsLocked failure during switch")
+		t.Fatal("expected CommitSwitch failure during switch")
 	}
 
 	select {
@@ -690,9 +694,9 @@ func TestSwitchSessionAgentCancelsApprovalsAndSaveRollback(t *testing.T) {
 		t.Fatal("pending approval was not cancelled before closing live session during switch")
 	}
 
-	saved, ok := d.savedSession(s.ID())
-	if !ok || saved.Info.GetState() != protocol.StateStopped {
-		t.Fatalf("expected rolled-back saved session state %q, got %+v", protocol.StateStopped, saved.Info)
+	savedInfo, ok := d.storeSessions().Info(s.ID(), nil)
+	if !ok || savedInfo.GetState() != protocol.StateStopped {
+		t.Fatalf("expected rolled-back saved session state %q, got %+v", protocol.StateStopped, savedInfo)
 	}
 }
 
@@ -725,19 +729,12 @@ func TestProjectMCPReadAgentTruncatedTailWindow(t *testing.T) {
 	if err := os.WriteFile(truncLog, []byte(sb.String()), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	d.sessionMu.Lock()
-	d.saved[truncID] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:             truncID,
-			NodeId:         d.config().NodeID,
-			Agent:          "claude",
-			Project:        project,
-			State:          protocol.StateStopped,
-			ConversationId: truncConv,
-		},
-		TranscriptPath: truncLog,
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    truncID,
+		Def:   sessionstore.Definition{NodeID: d.config().NodeID, Agent: "claude"},
+		Place: sessionstore.Place{Project: project},
+		Conv:  sessionstore.Conversation{ConversationID: truncConv, TranscriptPath: truncLog},
+	})
 
 	// Default read_agent on a Start > 0 tail window must NOT fabricate 1-based Turn indices.
 	got := callProjectTool[readAgentResult](t, mcpClient, "read_agent", readAgentArgs{SessionID: truncID})

@@ -36,6 +36,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
@@ -195,6 +196,7 @@ func (b *acpBridge) ownsUpdate(id string) bool {
 // boundaries on permission requests and opt-in client callbacks.
 type acpBridge struct {
 	d              *Daemon
+	run            *sessionstore.Run
 	sessionID      string
 	agentName      string
 	profile        string
@@ -382,6 +384,7 @@ func (d *Daemon) acpSessionResumable(id string) bool {
 func (d *Daemon) startACPBridge(
 	ctx context.Context,
 	sess *session.Session,
+	run *sessionstore.Run,
 	sessionID, agentName, profile, project string,
 	extraDirs []string,
 	launch agentspec.Launch,
@@ -400,6 +403,7 @@ func (d *Daemon) startACPBridge(
 	}
 
 	b := d.newACPBridge(sess, sessionID, agentName, profile, project, extraDirs, launch, box, conversationID, transcriptPath)
+	b.run = run
 	b.coreMeta.Transport = acpMetaTransport(transport)
 	if launch.ACP != nil {
 		b.coreMeta.Endpoint = launch.ACP.Endpoint
@@ -461,6 +465,14 @@ func (d *Daemon) startACPBridge(
 				sess.SetConversation(conversationID, transcriptPath)
 			}
 		}
+	}
+	if b.run != nil {
+		acpID := b.acpSessionID.Load()
+		_, _ = d.storeSessions().RunBindConversation(b.run, sessionstore.ConversationUpdate{
+			ConversationID: &conversationID,
+			TranscriptPath: &transcriptPath,
+			ACPSessionID:   &acpID,
+		})
 	}
 
 	// Open Mako-owned JSONL transcript and publish atomically.
@@ -1108,7 +1120,7 @@ func (b *acpBridge) requireStartupModel(ctx context.Context, model string) error
 }
 
 // applyStartupConfig sends any configured startup model, effort, or mode to
-// the ACP agent. Must be called without holding d.sessionMu.
+// the ACP agent. Must be called without holding store locks.
 func (b *acpBridge) applyStartupConfig(ctx context.Context, model string) {
 	wantMode := ""
 	if p := strings.TrimSpace(b.launch.Permission); p != "" && p != agentspec.PermissionYOLO && p != agentspec.PermissionDefault {
@@ -1369,31 +1381,22 @@ func (b *acpBridge) startTransport(ctx context.Context, argv, env []string) (det
 		return nil, err
 	}
 	runID := newSessionID()
-	if b.session() != nil {
-		var previous savedSession
-		wrote := false
-		b.d.sessionMu.Lock()
-		e, existed := b.d.saved[b.sessionID]
-		previous = e
-		if e.Intent != "starting" {
-			err = errors.New("missing ACP start intent")
-		} else if b.runID == "" && e.RunID != "" {
-			runID = e.RunID
+	if b.session() != nil && b.run != nil {
+		rp := b.run.Persist()
+		if rp.Phase != sessionstore.PhaseStarting {
+			return nil, errors.New("missing ACP start intent")
+		}
+		if b.runID == "" && rp.Exec.RunID != "" {
+			runID = rp.Exec.RunID
 		} else {
-			e.RunID = runID
-			b.d.journalSessionLocked(b.sessionID, e)
-			wrote = true
-		}
-		b.d.sessionMu.Unlock()
-		if err != nil {
-			return nil, err
-		}
-		if wrote {
-			if err := b.d.flushSessions(); err != nil {
-				b.d.sessionMu.Lock()
-				b.d.unjournalLocked(b.sessionID, func(cur savedSession) bool { return cur.Intent == "starting" && cur.RunID == runID }, previous, existed)
-				b.d.sessionMu.Unlock()
+			accepted, err := b.d.storeSessions().RunSetExec(b.run, func(ex *sessionstore.ExecState) {
+				ex.RunID = runID
+			})
+			if err != nil {
 				return nil, err
+			}
+			if !accepted {
+				return nil, errors.New("missing ACP start intent")
 			}
 		}
 	}

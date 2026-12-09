@@ -99,32 +99,17 @@ func (d *Daemon) reservedByOtherLiveSessions(forSessionID string) map[int]bool {
 	if d == nil {
 		return nil
 	}
-	d.sessionMu.Lock()
-	defer d.sessionMu.Unlock()
+	raw := d.storeSessions().ReservedADBPorts(forSessionID)
+	if len(raw) == 0 {
+		return nil
+	}
 	var reserved map[int]bool
-	for id, entry := range d.saved {
-		if id == forSessionID || len(entry.ExemptADBPorts) == 0 {
-			continue
-		}
-		live := false
-		if d.sessions != nil {
-			if s, ok := d.sessions.get(id); ok && s.Info().GetState() != protocol.StateExited {
-				live = true
+	for p := range raw {
+		if p >= adbLeasePortMin && p <= adbLeasePortMax {
+			if reserved == nil {
+				reserved = map[int]bool{}
 			}
-		}
-		if !live && entry.Intent != "" {
-			live = true
-		}
-		if !live {
-			continue
-		}
-		for _, p := range entry.ExemptADBPorts {
-			if p >= adbLeasePortMin && p <= adbLeasePortMax {
-				if reserved == nil {
-					reserved = map[int]bool{}
-				}
-				reserved[p] = true
-			}
+			reserved[p] = true
 		}
 	}
 	return reserved
@@ -136,10 +121,7 @@ func (d *Daemon) preferredExemptADBPorts(forSessionID string) []int {
 	if d == nil || forSessionID == "" {
 		return nil
 	}
-	d.sessionMu.Lock()
-	ports := d.saved[forSessionID].ExemptADBPorts
-	d.sessionMu.Unlock()
-	return normalizeExemptADBPorts(ports)
+	return normalizeExemptADBPorts(d.storeSessions().ExemptADBPortsFor(forSessionID))
 }
 
 // listenADBLeaseLoopback binds a loopback TCP listener inside the reserved

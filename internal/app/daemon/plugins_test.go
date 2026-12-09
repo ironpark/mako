@@ -15,6 +15,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/layoutdoc"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -775,12 +776,14 @@ scope = "global"
 		}
 		t.Cleanup(func() { s.Close() })
 		d.sessions.add(s)
-		d.sessionMu.Lock()
-		if d.saved == nil {
-			d.saved = map[string]savedSession{}
-		}
-		d.saved[id] = savedSession{Info: s.Info()}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: id,
+			Def: sessionstore.Definition{
+				NodeID: d.config().NodeID,
+				Agent:  "claude",
+			},
+			Place: sessionstore.Place{Project: dir},
+		})
 		peer := d.projectAgents.activate(s)
 		if peer == nil {
 			t.Fatalf("failed to activate agent peer %s", id)

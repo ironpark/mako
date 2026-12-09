@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/core"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -722,6 +723,12 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 	initGoal := b.initGoal
 	initFastMode := b.initFastMode || b.fastMode
 	b.fastMode = initFastMode
+	b.d = d
+	if b.run == nil {
+		if curRun, ok := d.storeSessions().Run(s.ID()); ok {
+			b.run = curRun
+		}
+	}
 	b.session = s
 	b.onTaskRelease = func() { d.refreshActivity(s) }
 	unsupported := b.bgUnsupported
@@ -762,6 +769,18 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 	}
 	if initGoal != nil {
 		s.ReportBridgeGoal(initGoal)
+	}
+	if b.run != nil {
+		upd := sessionstore.ProviderUpdate{
+			FastMode:    &initFastMode,
+			Controls:    s.Info().GetControls(),
+			SetControls: hasControls,
+		}
+		if initGoal != nil {
+			upd.Goal = initGoal
+			upd.SetGoal = true
+		}
+		d.storeSessions().RunReportProvider(b.run, upd)
 	}
 	go d.runCodexBridge(s, b)
 	if b.threadID() != "" {
@@ -1556,6 +1575,17 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 				}
 			} else {
 				s.ClearGoal()
+			}
+			if b.run != nil {
+				fast := outcome.initFastMode
+				upd := sessionstore.ProviderUpdate{
+					FastMode:    &fast,
+					Controls:    s.Info().GetControls(),
+					SetControls: true,
+					Goal:        s.Info().GetGoal(),
+					SetGoal:     true,
+				}
+				d.storeSessions().RunReportProvider(b.run, upd)
 			}
 		}
 		return outcome.tuiCmd, outcome.tuiEnv, nil

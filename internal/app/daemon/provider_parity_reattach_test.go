@@ -27,6 +27,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/policy"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/sys/sandbox"
@@ -693,11 +694,16 @@ func TestProviderParitySandboxDeliveryIsolation(t *testing.T) {
 			d := New(config.Default(), slog.New(slog.DiscardHandler))
 			d.ctx = t.Context()
 			d.sessions.add(s)
-			d.sessionMu.Lock()
-			d.saved = map[string]savedSession{
-				s.ID(): {Info: s.Info(), Sandbox: tc.sandbox},
-			}
-			d.sessionMu.Unlock()
+			seedTestRecord(t, d, sessionstore.Record{
+				ID: s.ID(),
+				Def: sessionstore.Definition{
+					NodeID:  s.Info().GetNodeId(),
+					Agent:   "agy",
+					Sandbox: tc.sandbox,
+				},
+				Place: sessionstore.Place{Project: workDir},
+				Conv:  sessionstore.Conversation{ConversationID: "conv-sb-" + tc.name},
+			})
 
 			// Attach a spy host agy sidecar that records any push frame.
 			var sidecarHits atomic.Int32
@@ -779,11 +785,16 @@ func TestProviderParitySandboxDeliveryIsolation(t *testing.T) {
 		d := New(config.Default(), slog.New(slog.DiscardHandler))
 		d.ctx = t.Context()
 		d.sessions.add(s)
-		d.sessionMu.Lock()
-		d.saved = map[string]savedSession{
-			s.ID(): {Info: s.Info(), Sandbox: ""},
-		}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: s.ID(),
+			Def: sessionstore.Definition{
+				NodeID:  s.Info().GetNodeId(),
+				Agent:   "agy",
+				Sandbox: "",
+			},
+			Place: sessionstore.Place{Project: workDir},
+			Conv:  sessionstore.Conversation{ConversationID: "conv-unsandboxed-1"},
+		})
 
 		var sidecarHits atomic.Int32
 		srvConn, cliConn := net.Pipe()
@@ -858,11 +869,16 @@ func TestProviderParitySandboxDeliveryIsolation(t *testing.T) {
 		d := New(config.Default(), slog.New(slog.DiscardHandler))
 		d.ctx = t.Context()
 		d.sessions.add(s)
-		d.sessionMu.Lock()
-		d.saved = map[string]savedSession{
-			s.ID(): {Info: s.Info(), Sandbox: ""},
-		}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID: s.ID(),
+			Def: sessionstore.Definition{
+				NodeID:  s.Info().GetNodeId(),
+				Agent:   "agy",
+				Sandbox: "",
+			},
+			Place: sessionstore.Place{Project: workDir},
+			Conv:  sessionstore.Conversation{ConversationID: "conv-unsandboxed-agentapi"},
+		})
 
 		_, release := d.projectAgents.server(t.Context(), "", s.ID(), "")
 		defer release()
@@ -2088,16 +2104,19 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		ptyPID := ptySess.PID()
 		ptySess.SetConversation("claude-conv-1", filepath.Join(t.TempDir(), "claude-conv-1.jsonl"))
 		d1.refreshSessionDynamicCaps(ptySess)
-		// Persist the updated conversation ID into sessions.json so d2 sees it on reload.
-		d1.sessionMu.Lock()
-		pe := d1.saved[ptyID]
-		pe.Info = ptySess.Info()
-		pe.TranscriptPath = ptySess.TranscriptPath()
-		if err := d1.storeSessionLocked(ptyID, pe); err != nil {
-			d1.sessionMu.Unlock()
+		// Persist the updated conversation ID into sessions.v2.json so d2 sees it on reload.
+		ptyConvID := "claude-conv-1"
+		ptyTranscript := ptySess.TranscriptPath()
+		ptyRun, ok := d1.storeSessions().Run(ptyID)
+		if !ok {
+			t.Fatalf("missing active run for %s", ptyID)
+		}
+		if _, err := d1.storeSessions().RunBindConversation(ptyRun, sessionstore.ConversationUpdate{
+			ConversationID: &ptyConvID,
+			TranscriptPath: &ptyTranscript,
+		}); err != nil {
 			t.Fatal(err)
 		}
-		d1.sessionMu.Unlock()
 
 		// 3. Start process-coupled OMP native RPC session (cannot detach; dies on daemon restart).
 		ompSess, err := d1.openSession(d1Ctx, &protocol.OpenSession{Agent: "omp", Project: project})

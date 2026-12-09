@@ -25,6 +25,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/p2p"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -119,12 +120,12 @@ func addSessionOf(t *testing.T, d *Daemon, id, agent string) {
 	}
 	t.Cleanup(func() { s.Close() })
 	d.sessions.add(s)
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved[id] = savedSession{Info: s.Info()}
-	d.sessionMu.Unlock()
+	info := s.Info()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    id,
+		Def:   sessionstore.Definition{NodeID: info.GetNodeId(), Agent: info.GetAgent()},
+		Place: sessionstore.Place{Project: info.GetProject()},
+	})
 }
 
 func dialDaemon(t *testing.T, d *Daemon) *client.Client {

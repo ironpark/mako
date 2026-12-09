@@ -62,12 +62,12 @@ func (d *Daemon) sessionPluginAllowByID(sessionID string) func(pluginID, toolID 
 		return makoenv.ParsePluginAllowFilter(spec, true)
 	}
 	if sessionID != "" {
-		if saved, ok := d.savedSession(sessionID); ok {
-			if spec, found := pluginAllowSpecFromEnv(saved.Request.GetEnv()); found {
+		if saved, ok := d.savedRecord(sessionID); ok {
+			if spec, found := pluginAllowSpecFromEnv(saved.Def.Request.GetEnv()); found {
 				return makoenv.ParsePluginAllowFilter(spec, true)
 			}
-			agentName := saved.Info.GetAgent()
-			profileName := saved.Info.GetProfile()
+			agentName := saved.Def.Agent
+			profileName := saved.Def.Profile
 			if a, ok := agentspec.Lookup(agentName, d.agents()); ok {
 				if profileName != "" {
 					if p, ok := a.Profile(profileName); ok {
@@ -597,13 +597,11 @@ func (d *Daemon) cliWait(ctx context.Context, peer *agentPeer, req agentCLIReque
 	scope := d.projectScope(caller.Info())
 	if req.WatchChildren {
 		var childIDs []string
-		d.sessionMu.Lock()
-		for id, saved := range d.saved {
-			if saved.ParentID == peer.id && saved.ParentNodeID == "" && !slices.Contains(watchIDs, id) {
-				childIDs = append(childIDs, id)
+		for _, saved := range d.storeSessions().AllRecords() {
+			if saved.Def.ParentID == peer.id && saved.Def.ParentNodeID == "" && !slices.Contains(watchIDs, saved.ID) {
+				childIDs = append(childIDs, saved.ID)
 			}
 		}
-		d.sessionMu.Unlock()
 		for _, id := range childIDs {
 			if s, ok := d.sessions.get(id); ok && s.Info().GetState() == protocol.StateRunning && d.inProject(scope, s.Info()) {
 				watchIDs = append(watchIDs, id)

@@ -16,6 +16,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -136,7 +137,6 @@ func TestHandleCaptureSessionAndSendNamedKeys(t *testing.T) {
 
 func TestHandleWaitSession(t *testing.T) {
 	d := New(&config.Config{NodeID: "wait-node", Name: "wait-box"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	d.saved = map[string]savedSession{}
 
 	callWait := func(req *protocol.WaitSession) (*protocol.Exited, error) {
 		st, done := ask(t, func(srv *transport.Stream, env *protocol.Envelope) error {
@@ -204,16 +204,11 @@ func TestHandleWaitSession(t *testing.T) {
 
 	t.Run("saved exited session returns immediately", func(t *testing.T) {
 		code := int64(9)
-		d.sessionMu.Lock()
-		d.saved["saved-exited"] = savedSession{
-			Info: &protocol.SessionInfo{
-				Id:       "saved-exited",
-				NodeId:   "wait-node",
-				State:    protocol.StateExited,
-				ExitCode: &code,
-			},
-		}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID:   "saved-exited",
+			Def:  sessionstore.Definition{NodeID: "wait-node"},
+			Last: sessionstore.LastRun{ExitCode: &code},
+		})
 
 		ex, err := callWait(&protocol.WaitSession{SessionId: "saved-exited"})
 		if err != nil {
@@ -225,15 +220,10 @@ func TestHandleWaitSession(t *testing.T) {
 	})
 
 	t.Run("saved stopped session without exit status returns error", func(t *testing.T) {
-		d.sessionMu.Lock()
-		d.saved["saved-stopped"] = savedSession{
-			Info: &protocol.SessionInfo{
-				Id:     "saved-stopped",
-				NodeId: "wait-node",
-				State:  protocol.StateStopped,
-			},
-		}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID:  "saved-stopped",
+			Def: sessionstore.Definition{NodeID: "wait-node"},
+		})
 
 		_, err := callWait(&protocol.WaitSession{SessionId: "saved-stopped"})
 		if err == nil || !strings.Contains(err.Error(), "stopped") || !strings.Contains(err.Error(), "no exit status") {
@@ -464,12 +454,13 @@ func TestHandleSendHeadlessOMPRPCSemantics(t *testing.T) {
 			}
 		})},
 	}
-	d.sessionMu.Lock()
-	d.saved = map[string]savedSession{
-		s.ID(): {OMPTranscriptExpected: true},
-	}
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:   s.ID(),
+		Conv: sessionstore.Conversation{OMPTranscriptExpected: true},
+	})
+	d.auxMu.Lock()
 	d.ompRPCBridges = map[string]*ompRPCBridge{s.ID(): b}
-	d.sessionMu.Unlock()
+	d.auxMu.Unlock()
 
 	send := func(req *protocol.Send) error {
 		req.SessionId = s.ID()
@@ -641,15 +632,10 @@ func TestHandleSendHeadlessOMPRPCSemantics(t *testing.T) {
 
 func TestStoppedSessionErrorsInSendAndCapture(t *testing.T) {
 	d := New(&config.Config{NodeID: "stop-node", Name: "stop-box"}, slog.New(slog.NewTextHandler(io.Discard, nil)))
-	d.saved = map[string]savedSession{
-		"stopped-1": {
-			Info: &protocol.SessionInfo{
-				Id:     "stopped-1",
-				NodeId: "stop-node",
-				State:  protocol.StateStopped,
-			},
-		},
-	}
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:  "stopped-1",
+		Def: sessionstore.Definition{NodeID: "stop-node"},
+	})
 
 	callSend := func(sid string) error {
 		st, done := ask(t, func(srv *transport.Stream, env *protocol.Envelope) error {

@@ -129,10 +129,8 @@ func TestProjectMCPSpawnMessageAndStop(t *testing.T) {
 	if !ok || child.Info().GetProject() != parent.Info().GetProject() {
 		t.Fatal("child left its parent's project")
 	}
-	d.sessionMu.Lock()
-	saved := d.saved[child.ID()]
-	d.sessionMu.Unlock()
-	if !strings.Contains(strings.Join(saved.Request.GetArgs(), " "), "Review the tests") || saved.ParentID != parent.ID() {
+	rec := mustTestRecord(t, d, child.ID())
+	if !strings.Contains(strings.Join(rec.Def.Request.GetArgs(), " "), "Review the tests") || rec.Def.ParentID != parent.ID() {
 		t.Fatal("task or parent was not saved")
 	}
 	childClient := projectMCPClient(t, d, child)
@@ -249,11 +247,9 @@ func TestProjectMCPDiscoverAndSpawnDescribedProfile(t *testing.T) {
 	if child.TranscriptEnv()["CODEX_HOME"] != profileLogs {
 		t.Fatal("profile environment was not applied")
 	}
-	d.sessionMu.Lock()
-	saved := d.saved[childInfo.ID]
-	d.sessionMu.Unlock()
-	if saved.Request.GetProfile() != "reviewer" || saved.ParentID != lead.ID() {
-		t.Fatalf("profile not saved for restore: %+v", saved)
+	rec := mustTestRecord(t, d, childInfo.ID)
+	if rec.Def.Request.GetProfile() != "reviewer" || rec.Def.ParentID != lead.ID() {
+		t.Fatalf("profile not saved for restore: %+v", rec)
 	}
 	result, err := client.CallTool(t.Context(), &sdk.CallToolParams{Name: "spawn_agent", Arguments: spawnAgentArgs{
 		Agent: choice.Name, Profile: "isolated", Prompt: "Cannot communicate",
@@ -314,7 +310,7 @@ func TestProjectMCPRejectsForgedCredentialsAndRevokesExitedSessions(t *testing.T
 	}
 	client := projectMCPClient(t, d, s)
 	peer := d.projectAgents.peer(s.ID())
-	data, err := os.ReadFile(d.sessionPath)
+	data, err := os.ReadFile(d.storeSessions().Path())
 	if err != nil || strings.Contains(string(data), peer.token) {
 		t.Fatal("session credentials were saved with launch history")
 	}
@@ -420,7 +416,7 @@ func TestProjectAgentParentSurvivesRestore(t *testing.T) {
 	if err := restored.loadSessions(d.dir); err != nil {
 		t.Fatal(err)
 	}
-	if restored.saved[child.ID].ParentID != s.ID() {
+	if mustTestRecord(t, restored, child.ID).Def.ParentID != s.ID() {
 		t.Fatal("parent was not persisted")
 	}
 }

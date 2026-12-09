@@ -17,6 +17,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -751,6 +752,12 @@ func (b *acpBridge) syncSessionControls() {
 	}
 	if len(efforts) > 0 {
 		s.SetDynamicEfforts(efforts)
+	}
+	if b.run != nil && b.d != nil {
+		b.d.storeSessions().RunReportProvider(b.run, sessionstore.ProviderUpdate{
+			Controls:    s.Info().GetControls(),
+			SetControls: true,
+		})
 	}
 	if curModel != "" || curEffort != "" || curMode != "" {
 		s.Report(&protocol.Usage{

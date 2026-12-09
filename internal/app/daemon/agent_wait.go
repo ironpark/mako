@@ -302,9 +302,7 @@ func (d *Daemon) noteExit(info *protocol.SessionInfo, parentID string, turnBegan
 	if d.isSwitchClosing(info) {
 		return
 	}
-	d.sessionMu.Lock()
-	_, kept := d.saved[info.GetId()]
-	d.sessionMu.Unlock()
+	kept := d.storeSessions().HasRecord(info.GetId())
 	if !kept || d.projectAgents.waitedOn(info.GetId()) || d.projectAgents.messages.sentSince(info.GetId(), parentID, turnBegan) {
 		return
 	}

@@ -531,10 +531,9 @@ func (d *Daemon) takeRelayedStop(req *protocol.RelayStopAgent) (*protocol.Exited
 	if parentID == "" || parentNodeID == "" || parentNodeID == d.config().NodeID {
 		return nil, errors.New("only agents you spawned can be stopped")
 	}
-	d.sessionMu.Lock()
-	saved, exists := d.saved[req.GetSessionId()]
-	d.sessionMu.Unlock()
-	owned := exists && saved.ParentID == parentID && saved.ParentNodeID == parentNodeID && d.projectScope(saved.Info) == scope
+	saved, exists := d.storeSessions().Get(req.GetSessionId())
+	info, _ := d.storeSessions().Info(req.GetSessionId(), nil)
+	owned := exists && saved.Def.ParentID == parentID && saved.Def.ParentNodeID == parentNodeID && d.projectScope(info) == scope
 	if !owned {
 		return nil, errors.New("only agents you spawned can be stopped")
 	}
@@ -551,12 +550,11 @@ func (d *Daemon) stopProjectAgent(ctx context.Context, peer *agentPeer, sessionI
 		return stopAgentResult{}, err
 	}
 	scope := d.projectScope(caller.Info())
-	d.sessionMu.Lock()
-	saved, exists := d.saved[sessionID]
-	d.sessionMu.Unlock()
+	saved, exists := d.storeSessions().Get(sessionID)
 	// Scoping reads the folders, off the lock.
 	if exists {
-		owned := saved.ParentID == peer.id && saved.ParentNodeID == "" && d.projectScope(saved.Info) == scope
+		info, _ := d.storeSessions().Info(sessionID, nil)
+		owned := saved.Def.ParentID == peer.id && saved.Def.ParentNodeID == "" && d.projectScope(info) == scope
 		if !owned {
 			return stopAgentResult{}, errors.New("only agents you spawned can be stopped")
 		}

@@ -25,6 +25,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/acp"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/metaprompt"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -161,11 +162,22 @@ func newEndpointTestDaemon(t *testing.T, agentsCfg map[string]agentspec.Agent) (
 // sandboxSession marks session id as one that runs in the sandbox, as a
 // session started in it is, whether or not this platform has one.
 func sandboxSession(d *Daemon, id string) {
-	d.sessionMu.Lock()
-	saved := d.saved[id]
-	saved.Sandbox = agentspec.SandboxWorkspace
-	d.saved[id] = saved
-	d.sessionMu.Unlock()
+	if run, ok := d.storeSessions().Run(id); ok {
+		rp := run.Persist()
+		rp.Launch.Sandbox = agentspec.SandboxWorkspace
+		d.storeSessions().ReattachRun(id, rp, run.Session())
+	}
+	d.storeSessions().Update(func(records map[string]*sessionstore.Record) bool {
+		rec := records[id]
+		if rec == nil {
+			rec = &sessionstore.Record{ID: id}
+		} else {
+			rec = rec.Clone()
+		}
+		rec.Def.Sandbox = agentspec.SandboxWorkspace
+		records[id] = rec
+		return true
+	})
 }
 
 // noHomesFor fails t if a sandbox home, or an isolated home, was made for
@@ -776,11 +788,21 @@ func TestMetaPromptHostSnapshotsSandboxFloor(t *testing.T) {
 	}
 
 	// Replace parent's saved record with an UNSANDBOXED entry (same ID).
-	d.sessionMu.Lock()
-	entry := d.saved[parent.ID()]
-	entry.Sandbox = ""
-	d.saved[parent.ID()] = entry
-	d.sessionMu.Unlock()
+	if run, ok := d.storeSessions().Run(parent.ID()); ok {
+		rp := run.Persist()
+		rp.Launch.Sandbox = ""
+		d.storeSessions().ReattachRun(parent.ID(), rp, run.Session())
+	}
+	d.storeSessions().Update(func(records map[string]*sessionstore.Record) bool {
+		rec := records[parent.ID()]
+		if rec == nil {
+			return false
+		}
+		cp := rec.Clone()
+		cp.Def.Sandbox = ""
+		records[parent.ID()] = cp
+		return true
+	})
 
 	// Both Spawn and Ask MUST still honor the snapshotted floor and refuse
 	// the unconfinable endpoint-only agent with 0 dials!
@@ -881,10 +903,7 @@ func TestRestoredEndpointSessionRefusesASandbox(t *testing.T) {
 	d.detachAllACPBridges()
 	d.sessions.detachAll()
 	sandboxSession(d, id)
-	d.sessionMu.Lock()
-	d.journalSessionsLocked()
-	d.sessionMu.Unlock()
-	if err := d.flushSessions(); err != nil {
+	if err := d.storeSessions().Flush(); err != nil {
 		t.Fatal(err)
 	}
 	dialed := e.accepts.Load()
@@ -903,11 +922,12 @@ func TestRestoredEndpointSessionRefusesASandbox(t *testing.T) {
 		t.Fatalf("restoring the sandboxed session dialed its endpoint %d times", n)
 	}
 	noHomesFor(t, "remote")
-	entry, ok := next.savedEntry(id)
-	if !ok || entry.Intent != "live" {
-		t.Fatalf("the session was not kept as saved: %+v", entry)
+	rec, ok := next.savedRecord(id)
+	rp, hasRun := next.storeSessions().RunPersist(id)
+	if !ok || !hasRun || rp.Phase != sessionstore.PhaseLive {
+		t.Fatalf("the session was not kept as saved: rec=%+v run=%+v", rec, rp)
 	}
-	_, err = next.startSession(t.Context(), id, entry.Request)
+	_, err = next.startSession(t.Context(), id, rec.Def.Request)
 	if !errors.Is(err, errSandboxEndpoint) || !strings.Contains(err.Error(), "boot could not recover it") {
 		t.Fatalf("open the unrecovered session: %v, want why it was not recovered", err)
 	}

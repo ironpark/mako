@@ -12,16 +12,17 @@ import (
 	omprpc "github.com/can1357/oh-my-pi/sdk/go/omp-rpc"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 )
 
-func reloadSavedSession(t *testing.T, dir, id string) savedSession {
+func reloadSavedRecord(t *testing.T, dir, id string) *sessionstore.Record {
 	t.Helper()
 	reloaded := New(&config.Config{NodeID: "test-node"}, slog.New(slog.DiscardHandler))
 	if err := reloaded.loadSessions(dir); err != nil {
 		t.Fatal(err)
 	}
-	entry, ok := reloaded.saved[id]
+	entry, ok := reloaded.savedRecord(id)
 	if !ok {
 		t.Fatalf("saved session %q missing on disk", id)
 	}
@@ -41,7 +42,7 @@ func writeValidOMPTranscript(t *testing.T, path, convID string) {
 
 func TestOMPAdmitPromptChecksStateWithoutSettingTranscriptExpected(t *testing.T) {
 	d, b, _, _ := newTestOMPRPCBridge(t, "sess-admit", "conv-admit", "")
-	sessionsPath := filepath.Join(d.dir, "sessions.json")
+	sessionsPath := d.storeSessions().Path()
 	past := time.Now().Add(-10 * time.Second).Truncate(time.Second)
 	if err := os.Chtimes(sessionsPath, past, past); err != nil {
 		t.Fatal(err)
@@ -50,9 +51,7 @@ func TestOMPAdmitPromptChecksStateWithoutSettingTranscriptExpected(t *testing.T)
 	if err := d.admitOMPRPCPrompt(b); err != nil {
 		t.Fatalf("admitOMPRPCPrompt(active) = %v; want nil", err)
 	}
-	d.sessionMu.Lock()
-	expected := d.saved[b.session.ID()].OMPTranscriptExpected
-	d.sessionMu.Unlock()
+	expected := mustTestRecord(t, d, b.session.ID()).Conv.OMPTranscriptExpected
 	if expected {
 		t.Fatal("admitOMPRPCPrompt unexpectedly set OMPTranscriptExpected = true")
 	}
@@ -61,7 +60,7 @@ func TestOMPAdmitPromptChecksStateWithoutSettingTranscriptExpected(t *testing.T)
 		t.Fatal(err)
 	}
 	if !stat.ModTime().Equal(past) {
-		t.Fatalf("admitOMPRPCPrompt rewrote sessions.json (mtime %v -> %v)", past, stat.ModTime())
+		t.Fatalf("admitOMPRPCPrompt rewrote sessions.v2.json (mtime %v -> %v)", past, stat.ModTime())
 	}
 
 	// Stale bridge must be rejected.
@@ -70,15 +69,13 @@ func TestOMPAdmitPromptChecksStateWithoutSettingTranscriptExpected(t *testing.T)
 		t.Fatal("admitOMPRPCPrompt accepted a stale bridge")
 	}
 
-	// Stopping and closing intents must be rejected.
-	for _, intent := range []string{"stopping", "closing"} {
-		d.sessionMu.Lock()
-		entry := d.saved[b.session.ID()]
-		entry.Intent = intent
-		d.saved[b.session.ID()] = entry
-		d.sessionMu.Unlock()
+	// Stopping and closing phases must be rejected.
+	for _, phase := range []sessionstore.RunPhase{sessionstore.PhaseStopping, sessionstore.PhaseClosing} {
+		rp, _ := d.storeSessions().RunPersist(b.session.ID())
+		rp.Phase = phase
+		d.storeSessions().ReattachRun(b.session.ID(), rp, b.session)
 		if err := d.admitOMPRPCPrompt(b); err == nil {
-			t.Fatalf("admitOMPRPCPrompt accepted intent %q", intent)
+			t.Fatalf("admitOMPRPCPrompt accepted phase %q", phase)
 		}
 	}
 }
@@ -101,13 +98,11 @@ func TestOMPFailedPromptWithoutTranscriptAllowsResume(t *testing.T) {
 	<-b.readDone
 	d.removeOMPRPCBridge(b.session.ID(), b)
 
-	d.sessionMu.Lock()
-	saved := d.saved[b.session.ID()]
-	d.sessionMu.Unlock()
-	if saved.OMPTranscriptExpected {
+	saved := mustTestRecord(t, d, b.session.ID())
+	if saved.Conv.OMPTranscriptExpected {
 		t.Fatal("OMPTranscriptExpected became true after failed prompt with no transcript file")
 	}
-	if onDisk := reloadSavedSession(t, d.dir, b.session.ID()); onDisk.OMPTranscriptExpected {
+	if onDisk := reloadSavedRecord(t, d.dir, b.session.ID()); onDisk.Conv.OMPTranscriptExpected {
 		t.Fatal("persisted OMPTranscriptExpected became true with no transcript file")
 	}
 
@@ -132,7 +127,7 @@ func TestOMPNoteTranscriptEvidenceAndRefusesDeletedResume(t *testing.T) {
 
 	// 1. Missing file does not mark expected.
 	d.noteOMPRPCTranscript(b)
-	if d.saved[b.session.ID()].OMPTranscriptExpected {
+	if mustTestRecord(t, d, b.session.ID()).Conv.OMPTranscriptExpected {
 		t.Fatal("missing transcript file marked OMPTranscriptExpected = true")
 	}
 
@@ -141,7 +136,7 @@ func TestOMPNoteTranscriptEvidenceAndRefusesDeletedResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.noteOMPRPCTranscript(b)
-	if d.saved[b.session.ID()].OMPTranscriptExpected {
+	if mustTestRecord(t, d, b.session.ID()).Conv.OMPTranscriptExpected {
 		t.Fatal("directory at transcript path marked OMPTranscriptExpected = true")
 	}
 	if err := os.Remove(transcriptPath); err != nil {
@@ -153,25 +148,23 @@ func TestOMPNoteTranscriptEvidenceAndRefusesDeletedResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.noteOMPRPCTranscript(b)
-	if d.saved[b.session.ID()].OMPTranscriptExpected {
+	if mustTestRecord(t, d, b.session.ID()).Conv.OMPTranscriptExpected {
 		t.Fatal("empty transcript file marked OMPTranscriptExpected = true")
 	}
 
 	// 4. Non-empty regular file marks expected and persists once.
 	writeValidOMPTranscript(t, transcriptPath, "conv-evidence")
 	d.noteOMPRPCTranscript(b)
-	d.sessionMu.Lock()
-	saved := d.saved[b.session.ID()]
-	d.sessionMu.Unlock()
-	if !saved.OMPTranscriptExpected {
+	saved := mustTestRecord(t, d, b.session.ID())
+	if !saved.Conv.OMPTranscriptExpected {
 		t.Fatal("non-empty regular transcript file did not set OMPTranscriptExpected = true")
 	}
-	if onDisk := reloadSavedSession(t, d.dir, b.session.ID()); !onDisk.OMPTranscriptExpected {
-		t.Fatal("OMPTranscriptExpected was not persisted to sessions.json")
+	if onDisk := reloadSavedRecord(t, d.dir, b.session.ID()); !onDisk.Conv.OMPTranscriptExpected {
+		t.Fatal("OMPTranscriptExpected was not persisted to sessions.v2.json")
 	}
 
 	// Calling noteOMPRPCTranscript again must be a no-op without rewriting disk.
-	sessionsPath := filepath.Join(d.dir, "sessions.json")
+	sessionsPath := d.storeSessions().Path()
 	past := time.Now().Add(-10 * time.Second).Truncate(time.Second)
 	if err := os.Chtimes(sessionsPath, past, past); err != nil {
 		t.Fatal(err)
@@ -182,7 +175,7 @@ func TestOMPNoteTranscriptEvidenceAndRefusesDeletedResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !stat.ModTime().Equal(past) {
-		t.Fatalf("second noteOMPRPCTranscript rewrote sessions.json (mtime %v -> %v)", past, stat.ModTime())
+		t.Fatalf("second noteOMPRPCTranscript rewrote sessions.v2.json (mtime %v -> %v)", past, stat.ModTime())
 	}
 
 	// While the transcript file exists, resume succeeds with --resume <file>.
@@ -257,14 +250,11 @@ func TestOMPReadFramesNotesTranscriptOnMessageEndAgentEndAndExit(t *testing.T) {
 			tc.emit(t, b, serverOutW)
 
 			waitForWithin(t, 2*time.Second, "OMPTranscriptExpected marked true", func() bool {
-				d.sessionMu.Lock()
-				defer d.sessionMu.Unlock()
-				return d.saved[b.session.ID()].OMPTranscriptExpected
+				rec, ok := d.savedRecord(b.session.ID())
+				return ok && rec.Conv.OMPTranscriptExpected
 			})
 
-			d.sessionMu.Lock()
-			saved := d.saved[b.session.ID()]
-			d.sessionMu.Unlock()
+			saved := mustTestRecord(t, d, b.session.ID())
 			if err := os.Remove(transcriptPath); err != nil {
 				t.Fatal(err)
 			}

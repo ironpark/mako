@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -98,14 +99,10 @@ func TestDaemonGitHostAllowed(t *testing.T) {
 	t.Cleanup(func() { s.Close() })
 	d.sessions.add(s)
 
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved["saved-wt"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      "saved-wt",
-			NodeId:  d.config().NodeID,
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:  "saved-wt",
+		Def: sessionstore.Definition{NodeID: d.config().NodeID},
+		Place: sessionstore.Place{
 			Project: dirSaved,
 			Worktree: &protocol.Worktree{
 				Repo:   dirWTRepo,
@@ -114,8 +111,7 @@ func TestDaemonGitHostAllowed(t *testing.T) {
 				Base:   "main",
 			},
 		},
-	}
-	d.sessionMu.Unlock()
+	})
 
 	allowedCases := []plugin.GitTarget{
 		{Node: "", Path: dirProj},
@@ -188,19 +184,11 @@ func TestDaemonGitHostLocalStatusLogShowRunAndWorktree(t *testing.T) {
 		Base:   "main",
 		Start:  "main",
 	}
-	d.sessionMu.Lock()
-	if d.saved == nil {
-		d.saved = map[string]savedSession{}
-	}
-	d.saved["wt-sess"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:       "wt-sess",
-			NodeId:   d.config().NodeID,
-			Project:  wtPath,
-			Worktree: wtMeta,
-		},
-	}
-	d.sessionMu.Unlock()
+	seedTestRecord(t, d, sessionstore.Record{
+		ID:    "wt-sess",
+		Def:   sessionstore.Definition{NodeID: d.config().NodeID},
+		Place: sessionstore.Place{Project: wtPath, Worktree: wtMeta},
+	})
 
 	if err := os.WriteFile(filepath.Join(repo, "notes.txt"), []byte("one\n"), 0o644); err != nil {
 		t.Fatal(err)
@@ -310,14 +298,10 @@ func TestDaemonGitHostRemoteForwardingAndWatch(t *testing.T) {
 	wtPath := filepath.Join(t.TempDir(), "remote-wt")
 	runGit(repo, "worktree", "add", "-q", "-b", "feat/remote", wtPath, "main")
 
-	p.server.sessionMu.Lock()
-	if p.server.saved == nil {
-		p.server.saved = map[string]savedSession{}
-	}
-	p.server.saved["srv-wt"] = savedSession{
-		Info: &protocol.SessionInfo{
-			Id:      "srv-wt",
-			NodeId:  p.server.config().NodeID,
+	seedTestRecord(t, p.server, sessionstore.Record{
+		ID:  "srv-wt",
+		Def: sessionstore.Definition{NodeID: p.server.config().NodeID},
+		Place: sessionstore.Place{
 			Project: wtPath,
 			Worktree: &protocol.Worktree{
 				Repo:   repo,
@@ -326,8 +310,7 @@ func TestDaemonGitHostRemoteForwardingAndWatch(t *testing.T) {
 				Base:   "main",
 			},
 		},
-	}
-	p.server.sessionMu.Unlock()
+	})
 
 	remoteID := p.server.config().NodeID
 	gh := p.phone.pluginGitHost()
@@ -504,18 +487,11 @@ func TestDaemonGitHostWatchLocalFSFallbackAndSessionStamp(t *testing.T) {
 		wtPath := filepath.Join(t.TempDir(), "stamp-wt")
 		runGit(repo, "worktree", "add", "-q", "-b", "feat/stamp", wtPath, "main")
 
-		d.sessionMu.Lock()
-		if d.saved == nil {
-			d.saved = map[string]savedSession{}
-		}
-		d.saved["s-wt"] = savedSession{
-			Info: &protocol.SessionInfo{
-				Id:      "s-wt",
-				NodeId:  d.config().NodeID,
-				Project: wtPath,
-			},
-		}
-		d.sessionMu.Unlock()
+		seedTestRecord(t, d, sessionstore.Record{
+			ID:    "s-wt",
+			Def:   sessionstore.Definition{NodeID: d.config().NodeID},
+			Place: sessionstore.Place{Project: wtPath},
+		})
 
 		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		defer cancel()
@@ -709,9 +685,10 @@ func TestDaemonGitHostSubfolderPaths(t *testing.T) {
 			if scope == "sub" {
 				base = sub
 			}
-			d.sessionMu.Lock()
-			d.saved = map[string]savedSession{"s": {Info: &protocol.SessionInfo{Project: base}}}
-			d.sessionMu.Unlock()
+			seedTestRecord(t, d, sessionstore.Record{
+				ID:    "s",
+				Place: sessionstore.Place{Project: base},
+			})
 			host := d.pluginGitHost()
 			run := func(op string, paths ...string) error {
 				_, err := host.Run(t.Context(), plugin.GitTarget{Path: sub}, &protocol.GitRun{Op: op, Message: "selected", Paths: paths}, false)
