@@ -307,7 +307,7 @@ func TestARestartIsJournaledBeforeItSpawns(t *testing.T) {
 func TestASavedSessionCloneSharesNothing(t *testing.T) {
 	repo, remote := "repo", "remote"
 	orig := savedSession{
-		RunID: "run", CodexRunID: "codex", Intent: "live", AgentPID: 7, StartID: "start",
+		RunID: "run", CodexRunID: "codex", Intent: "live", AgentPID: 7, StartID: "start", Run: 4,
 		Info: &protocol.SessionInfo{Id: "s", Name: "n", Worktree: &protocol.Worktree{Path: "/w", Branch: "b"}},
 		Request: &protocol.OpenSession{Project: "/p", Args: []string{"-x"}, Env: map[string]string{"K": "V"},
 			Worktree: &protocol.Worktree{Path: "/w"}},
@@ -318,7 +318,7 @@ func TestASavedSessionCloneSharesNothing(t *testing.T) {
 		PinnedRepo: &repo, PinnedRemote: &remote, Sandbox: "workspace",
 		Segments:       []transcriptSegment{{Agent: "claude", ConversationID: "c"}},
 		PendingHandoff: "h", ForceFresh: true,
-		PendingPromotion: &pendingPromotion{Repo: "r", Phase: "preparing"},
+		PendingPromotion: &pendingPromotion{Repo: "r", Phase: "preparing", Base: "b", Token: "t"},
 		TurnCheckpoint:   &savedTurnCheckpoint{Commit: "c"},
 		ResumeHint:       &resume.Hint{Argv: []string{"vim", "f"}, CWD: "/w"},
 		WasRunning:       true, Restored: true, WorkDir: "/w", ExternalRemote: true,
