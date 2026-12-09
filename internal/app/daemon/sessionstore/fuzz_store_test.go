@@ -37,6 +37,7 @@ const (
 	opMove
 	opCommitSwitch
 	opRelocateHome
+	opCaptureShutdown
 	opFailNextDiskWrite
 	opSimulateCrashAndReload
 	opKindCount
@@ -152,6 +153,17 @@ func executeStoreOps(t testing.TB, nodeID string, ops []storeOp, checkFaults boo
 	nextAttempt := 0
 	failNextWrite := false
 	errDisk := errors.New("fuzz injected disk failure")
+	maxSandboxRank := map[string]int{}
+	sandboxRank := func(m string) int {
+		switch m {
+		case "":
+			return 0
+		case "workspace-ssh":
+			return 1
+		default:
+			return 2
+		}
+	}
 
 	defer func() {
 		for _, l := range leases {
@@ -626,6 +638,32 @@ func executeStoreOps(t testing.TB, nodeID string, ops []storeOp, checkFaults boo
 			gate.Release()
 			st.failedWrite = failed
 
+		case opCaptureShutdown:
+			var hint *resume.Hint
+			if op.arg2%2 == 0 {
+				hint = &resume.Hint{
+					Argv:      []string{"shutdown-cmd", fmt.Sprintf("s-%d", op.stepIdx)},
+					CWD:       fmt.Sprintf("/p/%s", sid),
+					Source:    resume.SourceOSC7577,
+					UpdatedAt: ts,
+				}
+			}
+			beforeRec, hadBefore := store.Get(sid)
+			store.CaptureShutdown([]ShutdownSnapshot{{
+				SessionID:  sid,
+				IsShell:    true,
+				Restored:   op.arg2&4 != 0,
+				Hint:       hint,
+				RestoreCfg: true,
+			}})
+			if r := activeRuns[sid]; r == nil || r.Phase() != PhaseLive {
+				afterRec, hadAfter := store.Get(sid)
+				if hadBefore != hadAfter || (hadBefore && !reflect.DeepEqual(beforeRec.Restore, afterRec.Restore)) {
+					t.Fatalf("step %d: CaptureShutdown mutated non-PhaseLive session %s: before=%+v after=%+v",
+						op.stepIdx, sid, beforeRec.Restore, afterRec.Restore)
+				}
+			}
+
 		case opFailNextDiskWrite:
 			if checkFaults {
 				failNextWrite = true
@@ -693,6 +731,15 @@ func executeStoreOps(t testing.TB, nodeID string, ops []storeOp, checkFaults boo
 		}
 
 		trace = append(trace, st)
+
+		// Verify Sandbox monotonicity across every committed Record (Invariant I8).
+		for _, rec := range store.AllRecords() {
+			r := sandboxRank(rec.Def.Sandbox)
+			if prev, ok := maxSandboxRank[rec.ID]; ok && r < prev {
+				t.Fatalf("step %d: Record %s Sandbox weakened from rank %d to %d (%q)", op.stepIdx, rec.ID, prev, r, rec.Def.Sandbox)
+			}
+			maxSandboxRank[rec.ID] = r
+		}
 	}
 
 	if err := store.Flush(); err != nil {
@@ -808,6 +855,64 @@ func FuzzStoreOps(f *testing.F) {
 		[3]byte{byte(opCommitSwitch), 1, 2},
 		[3]byte{byte(opEndRun), 1, 1},
 		[3]byte{byte(opRelocateHome), 1, 0},
+	))
+
+	// Seed 5: Empty & short inputs (R9 edge case).
+	f.Add([]byte{})
+	f.Add([]byte{0, 1})
+
+	// Seed 6: ABA on Name + Checkpoint seq regression/advance + SetTitles during aborted Run (R9).
+	f.Add(encodeOps(
+		[3]byte{byte(opBeginRun), 0, 2},
+		[3]byte{byte(opCommitRun), 0, 0},
+		[3]byte{byte(opEndRun), 0, 1},
+		[3]byte{byte(opSetName), 0, 1},
+		[3]byte{byte(opSetCheckpoint), 0, 10},
+		[3]byte{byte(opBeginRun), 0, 0}, // attempts weaker sandbox (ratcheted) + later aborted
+		[3]byte{byte(opSetName), 0, 2},
+		[3]byte{byte(opSetName), 0, 1},
+		[3]byte{byte(opSetTitles), 0, 3},
+		[3]byte{byte(opSetCheckpoint), 0, 4},  // regression rejected
+		[3]byte{byte(opSetCheckpoint), 0, 12}, // advance accepted
+		[3]byte{byte(opAbortRun), 0, 0},
+		[3]byte{byte(opSimulateCrashAndReload), 0, 0},
+	))
+
+	// Seed 7: Early OSC 7577 explicit nil hint clear overriding AppliedHint on CommitRun (R9 note 1).
+	f.Add(encodeOps(
+		[3]byte{byte(opBeginRun), 0, 1},
+		[3]byte{byte(opRunSetHint), 0, 0}, // set non-nil hint
+		[3]byte{byte(opRunSetHint), 0, 1}, // explicit nil clear
+		[3]byte{byte(opCommitRun), 0, 0},  // arg2%2==0 supplies non-nil AppliedHint
+		[3]byte{byte(opSimulateCrashAndReload), 0, 0},
+	))
+
+	// Seed 8: Failed disk write on BeginRun/Move followed by independent SetName + reload (C1/I4).
+	f.Add(encodeOps(
+		[3]byte{byte(opBeginRun), 0, 1},
+		[3]byte{byte(opCommitRun), 0, 0},
+		[3]byte{byte(opEndRun), 0, 0},
+		[3]byte{byte(opFailNextDiskWrite), 0, 0},
+		[3]byte{byte(opBeginRun), 0, 2}, // fails write -> zero phantom Run
+		[3]byte{byte(opFailNextDiskWrite), 0, 0},
+		[3]byte{byte(opMove), 0, 1}, // fails write -> zero phantom Move
+		[3]byte{byte(opSetName), 0, 3},
+		[3]byte{byte(opSimulateCrashAndReload), 0, 0},
+	))
+
+	// Seed 9: CaptureShutdown during PhaseStarting + AbortRun (must not mutate Record) vs PhaseLive (R9 #1).
+	f.Add(encodeOps(
+		[3]byte{byte(opBeginRun), 0, 1},
+		[3]byte{byte(opCommitRun), 0, 0},
+		[3]byte{byte(opEndRun), 0, 1}, // ClearRestore=true (WasRunning=false, Hint=nil)
+		[3]byte{byte(opBeginRun), 0, 1},
+		[3]byte{byte(opCaptureShutdown), 0, 0}, // PhaseStarting -> MUST be no-op!
+		[3]byte{byte(opAbortRun), 0, 0},
+		[3]byte{byte(opCaptureShutdown), 0, 0}, // At-rest stopped -> MUST be no-op!
+		[3]byte{byte(opBeginRun), 0, 1},
+		[3]byte{byte(opCommitRun), 0, 0},
+		[3]byte{byte(opCaptureShutdown), 0, 0}, // PhaseLive -> updates Restore!
+		[3]byte{byte(opSimulateCrashAndReload), 0, 0},
 	))
 
 	f.Fuzz(func(t *testing.T, data []byte) {

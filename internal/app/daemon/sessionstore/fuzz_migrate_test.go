@@ -128,6 +128,36 @@ func FuzzMigrateV1(f *testing.F) {
 		}
 	}`), "node-1")
 
+	// Additional R9 migration seed: empty non-nil pinned_repo, starting/stopping intents,
+	// moved/orphaned promotions, and sandboxed SSH session.
+	f.Add([]byte(`{
+		"version": 1,
+		"node_id": "node-1",
+		"sessions": {
+			"s-start": {
+				"intent": "starting",
+				"run_id": "aaaa1111bbbb2222",
+				"sandbox": "workspace-ssh",
+				"pinned_repo": "",
+				"pinned_remote": "",
+				"was_running": false,
+				"info": {"id": "s-start", "agent": "codex", "name": "StartMidCrash", "state": "starting"}
+			},
+			"s-stop": {
+				"intent": "stopping",
+				"sandbox": "workspace",
+				"parent_session": "s-parent",
+				"parent_node": "node-1",
+				"plugin_id": "plug-1",
+				"plugin_install_id": 7,
+				"pending_handoff": "handoff-body",
+				"force_fresh": true,
+				"info": {"id": "s-stop", "agent": "omp", "project": "/repo/wt-moved", "worktree": {"repo": "/repo", "path": "/repo/wt-moved", "branch": "feat/m"}},
+				"pending_promotion": {"repo": "/repo", "worktree_path": "/repo/wt-moved", "branch": "feat/m", "phase": "moved"}
+			}
+		}
+	}`), "node-1")
+
 	f.Fuzz(func(t *testing.T, data []byte, nodeID string) {
 		res, err := MigrateV1(data, nodeID)
 
@@ -249,6 +279,19 @@ func FuzzMigrateV1(f *testing.F) {
 			}
 			if rec.Def.ExternalRemote != e.ExternalRemote {
 				t.Fatalf("session %q: ExternalRemote = %v, want %v", id, rec.Def.ExternalRemote, e.ExternalRemote)
+			}
+			if rec.Def.ParentID != e.ParentID || rec.Def.ParentNodeID != e.ParentNodeID ||
+				rec.Def.PluginID != e.PluginID || rec.Def.PluginInstallID != e.PluginInstallID {
+				t.Fatalf("session %q: lineage mismatch: got=%+v", id, rec.Def)
+			}
+			if rec.Outbox.PendingHandoff != e.PendingHandoff || rec.Outbox.ForceFresh != e.ForceFresh {
+				t.Fatalf("session %q: Outbox mismatch: got=%+v", id, rec.Outbox)
+			}
+			if rec.Restore.WasRunning != e.WasRunning {
+				t.Fatalf("session %q: WasRunning = %v, want %v", id, rec.Restore.WasRunning, e.WasRunning)
+			}
+			if (rec.Checkpoint == nil) != (e.TurnCheckpoint == nil) {
+				t.Fatalf("session %q: Checkpoint presence mismatch", id)
 			}
 			if rec.Meta.Name != info.GetName() || rec.Meta.AutoTitle != info.GetAutoTitle() || rec.Meta.Title != info.GetTitle() {
 				t.Fatalf("session %q: Meta mismatch: got=%+v", id, rec.Meta)

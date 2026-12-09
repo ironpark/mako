@@ -11,7 +11,7 @@ export CGO_ENABLED
 # EXE is the binaries' suffix: .exe on Windows.
 EXE := $(if $(filter Windows_NT,$(OS)),.exe,)
 
-.PHONY: build app dev test fmt vet hooks proto i18n-check gui-doctor clean
+.PHONY: build app dev test mutation-gate fmt vet hooks proto i18n-check gui-doctor clean
 
 build:
 	go build -ldflags "$(LDFLAGS)" -o bin/mako$(EXE) ./cmd/mako
@@ -43,6 +43,9 @@ dev:
 test:
 	go test ./...
 	go test -count=1 ./internal/sys/makoenv
+
+mutation-gate:
+	go test -v -count=1 -run '^TestPR173SemanticMutationGate$$' ./internal/app/daemon
 
 fmt:
 	gofmt -l -w .

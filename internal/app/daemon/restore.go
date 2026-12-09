@@ -164,6 +164,9 @@ func (d *Daemon) captureSessionsForShutdown() {
 	}
 	snaps := make([]sessionstore.ShutdownSnapshot, 0, len(live))
 	for _, s := range live {
+		if rp, ok := d.storeSessions().RunPersist(s.ID()); !ok || rp.Phase != sessionstore.PhaseLive {
+			continue
+		}
 		info := s.Info()
 		if info.GetState() != protocol.StateRunning {
 			continue

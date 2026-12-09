@@ -197,6 +197,12 @@ func FuzzSandboxForLattice(f *testing.F) {
 	f.Add(uint8(0), uint8(0), uint8(1), uint8(0), uint8(0), uint8(2), uint8(0), true, false, false)
 	f.Add(uint8(0), uint8(1), uint8(0), uint8(1), uint8(1), uint8(1), uint8(0), false, false, true)
 	f.Add(uint8(3), uint8(0), uint8(0), uint8(0), uint8(3), uint8(0), uint8(0), false, false, false)
+	// Additional R9 seeds: ended parent ExecRef preserving floor (#187-3), single-source floors
+	// triggering zero-side-effect endpoint refusal.
+	f.Add(uint8(2), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint8(3), false, false, false)
+	f.Add(uint8(1), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint8(3), false, false, false)
+	f.Add(uint8(0), uint8(0), uint8(0), uint8(2), uint8(0), uint8(0), uint8(1), false, false, false)
+	f.Add(uint8(0), uint8(0), uint8(0), uint8(0), uint8(2), uint8(0), uint8(1), false, false, false)
 
 	modes := []string{"", agentspec.SandboxWorkspaceSSH, agentspec.SandboxWorkspace, "unknown-mode"}
 	pick := func(b uint8) string { return modes[int(b)%len(modes)] }
@@ -213,7 +219,8 @@ func FuzzSandboxForLattice(f *testing.F) {
 
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.coreBinary = "/fake/mako-core"
-	d.confinement = &recordingConfinement{}
+	conf := &recordingConfinement{}
+	d.confinement = conf
 
 	f.Fuzz(func(t *testing.T, parentExecB, parentFloorB, priorB, folderB, pluginB, cfgB, endpointB uint8, priorPreserved, priorSwitch, noTools bool) {
 		if priorPreserved && priorSwitch {
@@ -247,6 +254,12 @@ func FuzzSandboxForLattice(f *testing.F) {
 				t.Fatal(err)
 			}
 			parentRef = ex.Ref()
+			// Half the time, retire and delete the parent session (#187-3):
+			// immutable ExecRef.Origin.SandboxFloor MUST still enforce the floor.
+			if endpointB&2 != 0 {
+				st.EndExec(ex, sessionstore.ErrExecEnded)
+				_ = st.Commit(func(tx *sessionstore.Tx) error { return tx.DeleteSession(lease) })
+			}
 			lease.Release()
 		}
 
@@ -289,8 +302,10 @@ func FuzzSandboxForLattice(f *testing.F) {
 			t.Fatalf("workspace-ssh truth table violated: external floor with unconfined base returned %q, want workspace", got)
 		}
 
-		// Endpoint-only ACP with non-empty sandboxFor MUST fail closed in checkLaunchAndSandbox.
+		// Endpoint-only ACP with non-empty sandboxFor MUST fail closed in checkLaunchAndSandbox
+		// with ZERO confinement or filesystem side effects (I8, I9).
 		if endpointB%2 == 1 && got != "" {
+			beforeCalls := len(conf.recordedCalls())
 			raw := agentspec.Launch{
 				Protocol: agentspec.ProtocolACP,
 				ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:9999/acp"},
@@ -303,6 +318,9 @@ func FuzzSandboxForLattice(f *testing.F) {
 			})
 			if !errors.Is(err, errSandboxEndpoint) {
 				t.Fatalf("endpoint-only ACP with final sandbox %q: err = %v, want errSandboxEndpoint", got, err)
+			}
+			if afterCalls := len(conf.recordedCalls()); afterCalls != beforeCalls {
+				t.Fatalf("endpoint refusal triggered %d confinement side-effect calls, want 0", afterCalls-beforeCalls)
 			}
 		}
 	})

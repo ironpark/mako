@@ -469,12 +469,13 @@ at-most-once: it is dropped on daemon shutdown or worktree removal and is
 never retried. In addition to the four worktree environment variables
 below, `session_close_cmd` receives `MAKO_SESSION_ID`.
 
-When you remove a worktree, Mako first refuses it if it has changes,
-cancels any queued or running `setup_cmd` or `session_close_cmd` for that
-worktree, runs `teardown_cmd`, and takes out the links and unchanged
-copies that it made. If `teardown_cmd` fails, Mako removes the worktree
-anyway and shows the failure. Mako removes only a worktree that git lists
-for the repository.
+When you remove a worktree, Mako moves it into quarantine first and refuses
+removal if modified, untracked, or `.gitignore`d files (such as `.env`) remain
+unless explicitly allowed. It then cancels any queued or running `setup_cmd`
+or `session_close_cmd` for that worktree, runs `teardown_cmd`, and takes out
+the links and unchanged copies that it made. If `teardown_cmd` fails, Mako
+removes the worktree anyway and shows the failure. Mako removes only a worktree
+that git lists for the repository.
 
 Mako gives the commands the worktree only in environment variables:
 `MAKO_WORKTREE_PATH`, `MAKO_WORKTREE_REPO`, `MAKO_WORKTREE_BRANCH`, and
@@ -521,17 +522,30 @@ palette) or from the CLI:
 mako worktree promote <session-id> [-branch <name>] [-base <branch>] [-keep-main] [-setup-sync]
 ```
 
-Mako quiesces the running agent first, snapshots the staged index and
-working tree under `refs/mako/promote/<session-id>`, creates the worktree
-and transfers all staged, unstaged, and untracked changes before running
-`shared_paths`/`copy_paths` and `setup_cmd`, re-roots and restarts the
-session in place (resuming natively for `codex` and `agy`, using a
-budgeted transcript handoff for cwd-keyed and ACP drivers, and injecting
-a promotion notice on every agent), and cleans the main checkout last
-only if it did not change concurrently (preserving `shared_paths` and
-`copy_paths` sources). When another live session is active in the main
-checkout, uncommitted changes are copied instead of cleared from main.
-Sandboxed and direct-SSH sessions cannot be promoted.
+Mako quiesces the running agent first, records the attempt under a unique
+token in `~/.mako/promotions.json`, snapshots the staged index and working
+tree under `refs/mako/promote/<token>`, creates the worktree and transfers all
+staged, unstaged, and untracked changes before running `shared_paths`/`copy_paths`
+and `setup_cmd`, re-roots and restarts the session in place (resuming natively
+for `codex` and `agy`, using a budgeted transcript handoff for cwd-keyed and
+ACP drivers, and injecting a promotion notice on every agent), and cleans the
+main checkout last only if it did not change concurrently (preserving
+`shared_paths` and `copy_paths` sources). When another live session is active
+in the main checkout, uncommitted changes are copied instead of cleared from
+main. Sandboxed and direct-SSH sessions cannot be promoted.
+
+If a promotion is interrupted or fails after creating a worktree, Mako never
+automatically deletes the worktree or branch (preserving `.gitignore`d files
+such as `.env` and any external Git edits). Instead it marks the entry
+orphaned and surfaces it in the app and CLI so you can inspect and resolve it
+explicitly:
+
+```sh
+mako worktree leftovers [list] [-repo <path>] [-session <id>]
+mako worktree leftovers adopt <token>
+mako worktree leftovers keep <token>
+mako worktree leftovers retire <token> [--allow-modified] [--allow-untracked] [--allow-ignored] [--delete-branch]
+```
 
 **Networking.** The CLI and the app talk to their daemon on a Unix socket
 in the configuration folder. Daemons communicate over an embedded IVNP

@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -819,6 +820,17 @@ func FuzzPromotionMachine(f *testing.F) {
 	// Regression seed: ref-lock held on branch while authorized Retire cleans
 	// approved modified files without touching refs/heads/* (read-tree vs reset).
 	f.Add([]byte{1, 0, 2, 5, 0, 7, 7})
+	// R9 edge-case seeds:
+	// - Empty input
+	f.Add([]byte{})
+	// - Locked worktree + second promotion + reload/reconcile (C2)
+	f.Add([]byte{0, 2, 3, 0, 2, 6})
+	// - .gitignore-only .env worktree + reload + unapproved Retire refused (B1)
+	f.Add([]byte{0, 2, 6, 2, 6})
+	// - Advanced branch (new external commit) + authorized Retire with DeleteBranch=true (B3: branch & commit preserved!)
+	f.Add([]byte{0, 2, 9, 27})
+	// - Externally recreated branch at same baseOID + authorized Retire with DeleteBranch=true (B3: branch preserved!)
+	f.Add([]byte{0, 2, 4, 27})
 
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		if runtime.GOOS == "windows" {
@@ -894,9 +906,11 @@ func FuzzPromotionMachine(f *testing.F) {
 		})
 
 		// Track expected hash trees for every worktree that has NOT been
-		// explicitly retired with user authorization.
+		// explicitly retired with user authorization, plus externally advanced
+		// or recreated branches whose commits/refs MUST never be deleted.
 		protectedTrees := map[string]map[string]string{}
 		protectedTokens := map[string]bool{}
+		protectedBranches := map[string]string{} // branch -> expected commit OID (empty = any existing ref)
 		var lockedPaths []string
 		var refLocks []string
 		t.Cleanup(func() {
@@ -907,6 +921,12 @@ func FuzzPromotionMachine(f *testing.F) {
 				_ = os.Remove(lf)
 			}
 		})
+
+		gitOutput := func(dir string, args ...string) (string, error) {
+			cmd := exec.Command("git", append([]string{"-C", dir}, args...)...)
+			out, err := cmd.CombinedOutput()
+			return strings.TrimSpace(string(out)), err
+		}
 
 		verifyOracles := func(step int, op byte) {
 			t.Helper()
@@ -939,10 +959,20 @@ func FuzzPromotionMachine(f *testing.F) {
 					t.Fatalf("step %d (op=%d): protected orphaned token %s disappeared from ledger", step, op, tok)
 				}
 			}
+			// Oracle (c): Every externally advanced or recreated branch remains intact and reachable (B3).
+			for br, wantOID := range protectedBranches {
+				gotOID, err := gitOutput(repo, "rev-parse", "--verify", "refs/heads/"+br)
+				if err != nil {
+					t.Fatalf("step %d (op=%d): externally modified branch %s was deleted! (%v)", step, op, br, err)
+				}
+				if wantOID != "" && gotOID != wantOID {
+					t.Fatalf("step %d (op=%d): externally advanced branch %s OID drifted: got=%s want=%s", step, op, br, gotOID, wantOID)
+				}
+			}
 		}
 
 		for step, rawOp := range ops {
-			op := rawOp % 9
+			op := rawOp % 10
 			switch op {
 			case 0: // Prepare a promotion that crashes at PromoMade (unapplied), add .env to worktree!
 				tok, err := gitops.NewPromotionToken()
@@ -1031,7 +1061,9 @@ func FuzzPromotionMachine(f *testing.F) {
 				for _, e := range d.promotions.List() {
 					if e.Branch != "" && e.BaseOID != "" {
 						_ = runGit(repo, "update-ref", "-d", "refs/heads/"+e.Branch)
-						_ = runGit(repo, "update-ref", "--create-reflog", "-m", "branch: recreated externally", "refs/heads/"+e.Branch, e.BaseOID, "")
+						if runGit(repo, "update-ref", "--create-reflog", "-m", "branch: recreated externally", "refs/heads/"+e.Branch, e.BaseOID, "") == nil {
+							protectedBranches[e.Branch] = e.BaseOID
+						}
 						break
 					}
 				}
@@ -1062,7 +1094,7 @@ func FuzzPromotionMachine(f *testing.F) {
 					break
 				}
 
-			case 7: // Explicit authorized Retire (Modified+Untracked+Ignored) on one unlocked orphaned entry.
+			case 7: // Explicit authorized Retire (Modified+Untracked+Ignored; DeleteBranch when rawOp>=20) on one unlocked orphaned entry.
 				for _, e := range d.promotions.List() {
 					if e.Phase != PromoOrphaned || slices.Contains(lockedPaths, e.WorktreePath) {
 						continue
@@ -1073,7 +1105,7 @@ func FuzzPromotionMachine(f *testing.F) {
 						AllowModified:  true,
 						AllowUntracked: true,
 						AllowIgnored:   true,
-						DeleteBranch:   false,
+						DeleteBranch:   rawOp >= 20,
 					})
 					if err == nil && res.GetResolved() {
 						delete(protectedTrees, e.WorktreePath)
@@ -1093,6 +1125,28 @@ func FuzzPromotionMachine(f *testing.F) {
 					})
 					if err == nil && res.GetResolved() {
 						delete(protectedTokens, e.Token)
+					}
+					break
+				}
+
+			case 9: // External Git: commit on an orphaned worktree to advance its branch past baseOID (B3).
+				for _, e := range d.promotions.List() {
+					if e.Phase != PromoOrphaned || e.Branch == "" {
+						continue
+					}
+					if _, serr := os.Stat(e.WorktreePath); serr != nil {
+						continue
+					}
+					commitFile := filepath.Join(e.WorktreePath, fmt.Sprintf("user-work-%d.txt", step))
+					if os.WriteFile(commitFile, []byte("important commit\n"), 0o600) == nil &&
+						runGit(e.WorktreePath, "add", filepath.Base(commitFile)) == nil &&
+						runGit(e.WorktreePath, "commit", "-q", "-m", "user work") == nil {
+						if oid, oerr := gitOutput(repo, "rev-parse", "--verify", "refs/heads/"+e.Branch); oerr == nil && oid != "" {
+							protectedBranches[e.Branch] = oid
+						}
+						if _, tracked := protectedTrees[e.WorktreePath]; tracked {
+							protectedTrees[e.WorktreePath] = snapshotDirHashes(e.WorktreePath)
+						}
 					}
 					break
 				}

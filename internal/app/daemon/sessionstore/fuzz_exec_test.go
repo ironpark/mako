@@ -26,6 +26,12 @@ func FuzzExecAuthority(f *testing.F) {
 	f.Add([]byte{0, 2, 1, 1, 4, 0, 8, 0, 10, 0, 9})
 	// Seed 5: AbortRun / MarkStopping / MarkTransportLost interleaving.
 	f.Add([]byte{0, 1, 1, 1, 7, 0, 9, 0, 1, 1, 2, 4, 0, 8, 0, 11, 0, 9, 12, 0, 9})
+	// Seed 6: Empty input (edge case).
+	f.Add([]byte{})
+	// Seed 7: ScopeProbe rejected across all Run* sinks and NOT promoted by CommitRun (I8).
+	f.Add([]byte{0, 2, 1, 0, 3, 0, 3, 1, 3, 2, 3, 3, 3, 4, 4, 0, 8, 0, 9})
+	// Seed 8: Core write-ahead BeginExecWithCommit probe -> fallback -> bootstrap -> commit -> live (D2).
+	f.Add([]byte{0, 1, 13, 0, 3, 0, 13, 1, 3, 2, 4, 0, 8, 0, 9})
 
 	f.Fuzz(func(t *testing.T, ops []byte) {
 		s := New("fuzz-node", nil)
@@ -214,20 +220,51 @@ func FuzzExecAuthority(f *testing.F) {
 					t.Fatalf("step %d scope=%s, want %s", i, me.exec.Scope(), me.scope)
 				}
 
-			case 3: // Run* sink check (ScopeProbe must be rejected; ScopeBootstrap/Live accepted)
+			case 3: // Run* sink check across ALL sinks (ScopeProbe must be rejected; ScopeBootstrap/Live accepted)
 				r := activeRun[sid]
 				if r == nil {
 					continue
 				}
 				me := curExec[sid]
-				accepted, _ := s.RunSetHint(r, &resume.Hint{Argv: []string{fmt.Sprintf("p-%d", i)}})
 				wantAccepted := (runPhase[sid] == PhaseStarting || runPhase[sid] == PhaseLive) &&
 					(me == nil || (!me.ended && me.scope >= ScopeBootstrap))
 				if runPhase[sid] == PhaseLive && !s.HasRecord(sid) {
 					wantAccepted = false
 				}
-				if accepted != wantAccepted {
-					t.Fatalf("step %d RunSetHint=%v, want %v (phase=%s, exec=%v)", i, accepted, wantAccepted, runPhase[sid], me)
+				switch arg % 5 {
+				case 0:
+					accepted, _ := s.RunSetHint(r, &resume.Hint{Argv: []string{fmt.Sprintf("p-%d", i)}})
+					if accepted != wantAccepted {
+						t.Fatalf("step %d RunSetHint=%v, want %v (phase=%s, exec=%v)", i, accepted, wantAccepted, runPhase[sid], me)
+					}
+				case 1:
+					fast := true
+					accepted := s.RunReportProvider(r, ProviderUpdate{FastMode: &fast})
+					if accepted != wantAccepted {
+						t.Fatalf("step %d RunReportProvider=%v, want %v (phase=%s, exec=%v)", i, accepted, wantAccepted, runPhase[sid], me)
+					}
+				case 2:
+					cid := fmt.Sprintf("conv-%d", i)
+					accepted, err := s.RunBindConversation(r, ConversationUpdate{ConversationID: &cid})
+					if err != nil {
+						t.Fatalf("step %d RunBindConversation err=%v", i, err)
+					}
+					if accepted != wantAccepted {
+						t.Fatalf("step %d RunBindConversation=%v, want %v (phase=%s, exec=%v)", i, accepted, wantAccepted, runPhase[sid], me)
+					}
+				case 3:
+					accepted := s.RunSetAgentTitle(r, fmt.Sprintf("auto-%d", i), fmt.Sprintf("title-%d", i))
+					if accepted != wantAccepted {
+						t.Fatalf("step %d RunSetAgentTitle=%v, want %v (phase=%s, exec=%v)", i, accepted, wantAccepted, runPhase[sid], me)
+					}
+				case 4:
+					// RunAckHandoff is ONLY accepted during PhaseLive (with a Record and >= ScopeBootstrap).
+					wantAck := runPhase[sid] == PhaseLive && s.HasRecord(sid) &&
+						(me == nil || (!me.ended && me.scope >= ScopeBootstrap))
+					accepted := s.RunAckHandoff(r, "")
+					if accepted != wantAck {
+						t.Fatalf("step %d RunAckHandoff=%v, want %v (phase=%s, exec=%v)", i, accepted, wantAck, runPhase[sid], me)
+					}
 				}
 
 			case 4: // CommitRun

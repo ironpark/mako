@@ -1415,20 +1415,50 @@ func TestReaderQueriesAndCaptureShutdown(t *testing.T) {
 		t.Fatalf("ReservedADBPorts(s2) should exclude s2 itself")
 	}
 
-	// CaptureShutdown updates shell hint while not shutting down, and is a no-op after BeginShutdown.
+	// CaptureShutdown MUST skip stopped (no Run) and PhaseStarting sessions (Invariant I1),
+	// update PhaseLive sessions while not shutting down, and be a no-op after BeginShutdown.
 	h := &resume.Hint{Argv: []string{"shell-cmd"}, Source: resume.SourceOSC7577}
+	// s1 has no active Run (stopped): CaptureShutdown must skip it.
 	s.CaptureShutdown([]ShutdownSnapshot{
 		{SessionID: "s1", IsShell: true, RestoreCfg: true, Hint: h},
 	})
-	if rec, _ := s.Get("s1"); !rec.Restore.Hint.Equal(h) {
-		t.Fatalf("CaptureShutdown did not save hint: %+v", rec.Restore)
+	if rec, _ := s.Get("s1"); rec.Restore.Hint != nil {
+		t.Fatalf("CaptureShutdown mutated stopped session s1 without PhaseLive run: %+v", rec.Restore)
+	}
+	// s1 with a PhaseStarting Run: CaptureShutdown must still skip it (I1).
+	l1Start, _ := s.AcquireLease(context.Background(), "s1", LeaseStart)
+	var r1Start *Run
+	if err := s.Commit(func(tx *Tx) error {
+		var err error
+		r1Start, err = tx.BeginRun(l1Start, Definition{NodeID: "node-1", Agent: "shell"}, Place{Project: "/p"}, ExecState{})
+		return err
+	}); err != nil {
+		t.Fatalf("BeginRun(s1): %v", err)
+	}
+	s.CaptureShutdown([]ShutdownSnapshot{
+		{SessionID: "s1", IsShell: true, RestoreCfg: true, Hint: h},
+	})
+	if rec, _ := s.Get("s1"); rec.Restore.Hint != nil {
+		t.Fatalf("CaptureShutdown mutated PhaseStarting session s1: %+v", rec.Restore)
+	}
+	if err := s.Commit(func(tx *Tx) error { return tx.AbortRun(l1Start, r1Start) }); err != nil {
+		t.Fatalf("AbortRun(s1): %v", err)
+	}
+	l1Start.Release()
+
+	// s2 is PhaseLive: CaptureShutdown updates its shell hint while not shutting down.
+	s.CaptureShutdown([]ShutdownSnapshot{
+		{SessionID: "s2", IsShell: true, RestoreCfg: true, Hint: h},
+	})
+	if rec, _ := s.Get("s2"); !rec.Restore.Hint.Equal(h) {
+		t.Fatalf("CaptureShutdown did not save hint for PhaseLive s2: %+v", rec.Restore)
 	}
 
 	s.BeginShutdown()
 	s.CaptureShutdown([]ShutdownSnapshot{
-		{SessionID: "s1", IsShell: true, RestoreCfg: true, Hint: &resume.Hint{Argv: []string{"ignored"}}},
+		{SessionID: "s2", IsShell: true, RestoreCfg: true, Hint: &resume.Hint{Argv: []string{"ignored"}}},
 	})
-	if rec, _ := s.Get("s1"); !rec.Restore.Hint.Equal(h) {
+	if rec, _ := s.Get("s2"); !rec.Restore.Hint.Equal(h) {
 		t.Fatalf("CaptureShutdown mutated hint after BeginShutdown: %+v", rec.Restore)
 	}
 

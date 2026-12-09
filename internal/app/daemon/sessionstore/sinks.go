@@ -290,7 +290,7 @@ func (s *Store) RunAckHandoff(r *Run, expected string) bool {
 	}
 	var flushGen uint64
 	s.mu.Lock()
-	if s.runs[r.sessionID] != r || r.persist.Phase != PhaseLive {
+	if s.runs[r.sessionID] != r || r.persist.Phase != PhaseLive || !execAllowsBootstrapLocked(r) {
 		s.mu.Unlock()
 		return false
 	}
@@ -384,6 +384,10 @@ type ShutdownSnapshot struct {
 
 // CaptureShutdown updates Record.Restore for live sessions during graceful
 // daemon shutdown (when not in --kill-sessions mode) via coalesced Update.
+//
+// Invariant I1: sessions without an active PhaseLive Run (including stopped
+// sessions and in-flight PhaseStarting attempts) are skipped so shutdown
+// capture can never mutate an uncommitted or at-rest Record.
 func (s *Store) CaptureShutdown(snaps []ShutdownSnapshot) {
 	if len(snaps) == 0 {
 		return
@@ -394,6 +398,10 @@ func (s *Store) CaptureShutdown(snaps []ShutdownSnapshot) {
 		}
 		anyChanged := false
 		for _, snap := range snaps {
+			r := s.runs[snap.SessionID]
+			if r == nil || r.persist.Phase != PhaseLive {
+				continue
+			}
 			cur, ok := records[snap.SessionID]
 			if !ok {
 				continue

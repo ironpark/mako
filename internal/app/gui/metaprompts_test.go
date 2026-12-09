@@ -696,17 +696,27 @@ func TestMetaPromptHostDoesNotCloseSharedDaemonClient(t *testing.T) {
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", NodeId: cfg.NodeID, Agent: "claude", Project: home}})
 	m.Nodes.Set([]*protocol.Node{d.Self()})
 
+	// Explicit sessionless meta prompt succeeds without closing the shared client.
 	res, err := shared.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
-		Name:      "agents",
-		Source:    []byte("```js\nconst cat = await mako.agents();\nreturn cat.nodeId;\n```\n"),
-		SessionId: "s",
-		NodeId:    cfg.NodeID,
+		Name:   "agents",
+		Source: []byte("```js\nconst cat = await mako.agents();\nreturn cat.nodeId;\n```\n"),
+		NodeId: cfg.NodeID,
 	}, nil)
 	if err != nil {
 		t.Fatalf("RunMetaPrompt agents: %v", err)
 	}
 	if res.GetOutput() != cfg.NodeID {
 		t.Fatalf("RunMetaPrompt output = %q, want %q", res.GetOutput(), cfg.NodeID)
+	}
+
+	// Non-existent SessionId fails closed (I7/I8) and still leaves the shared client open.
+	if _, err := shared.RunMetaPrompt(ctx, &protocol.RunMetaPrompt{
+		Name:      "agents",
+		Source:    []byte("```js\nconst cat = await mako.agents();\nreturn cat.nodeId;\n```\n"),
+		SessionId: "s",
+		NodeId:    cfg.NodeID,
+	}, nil); err == nil {
+		t.Fatal("RunMetaPrompt with non-existent SessionId unexpectedly succeeded")
 	}
 
 	after, err := m.link.client(ctx)
