@@ -57,9 +57,8 @@ func (d *Daemon) agentModels(ctx context.Context, r *protocol.ListAgentModels, m
 	if !driverOK {
 		return &protocol.AgentModels{}, nil
 	}
-	callEnv := agentspec.IsolatedHomeEnvForAgent(name, d.isolateHome(), configured)
 	if catalog, ok := entry.Driver.(agent.ModelCatalog); ok {
-		models, err := catalog.Catalog(ctx, callEnv, mode)
+		models, err := catalog.Catalog(ctx, agentspec.CatalogRequestForAgent(name, d.isolateHome(), configured, mode))
 		if err != nil {
 			return nil, err
 		}

@@ -898,6 +898,10 @@ func (h *sessionHost) run(ctx context.Context) {
 
 // follow sends what changes of s until it ends or ctx does.
 func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
+	// changed is taken before each read of s and renewed only once it fired:
+	// a change while the loop serves another case then still wakes it,
+	// rather than waiting for the next tick.
+	changed := s.Changed()
 	h.refreshInfo(s)
 	h.refreshChat(ctx, s)
 	size := func() int64 {
@@ -913,7 +917,6 @@ func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
 	tick := time.NewTicker(hostTick)
 	defer tick.Stop()
 	for {
-		changed := s.Changed()
 		select {
 		case <-ctx.Done():
 			return
@@ -924,6 +927,7 @@ func (h *sessionHost) follow(ctx context.Context, s *session.Session) {
 			h.refreshInfo(s)
 			return
 		case <-changed:
+			changed = s.Changed()
 			h.refreshOnChange(ctx, s)
 		case l := <-feed:
 			if l.GetLogged() {

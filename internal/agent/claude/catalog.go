@@ -15,7 +15,8 @@ import (
 // model-catalog cache under CLAUDE_CONFIG_DIR / ~/.claude, falling back to
 // its built-in aliases when no cache is present: it runs nothing, whatever
 // the mode.
-func (a *Agent) Catalog(_ context.Context, env map[string]string, _ agent.CatalogMode) ([]agent.ModelInfo, error) {
+func (a *Agent) Catalog(_ context.Context, req agent.CatalogRequest) ([]agent.ModelInfo, error) {
+	env := req.Env
 	roots := []string{place.Root(env)}
 	defaultRoot := place.Root(map[string]string{"HOME": env["HOME"]})
 	if defaultRoot != roots[0] {

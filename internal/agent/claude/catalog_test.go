@@ -15,7 +15,7 @@ func TestCatalogReadsNewestCCFileAndFallsBack(t *testing.T) {
 	a := New()
 
 	// Without cache, falls back to built-in aliases.
-	got, err := a.Catalog(t.Context(), map[string]string{"HOME": home}, agent.CatalogCached)
+	got, err := a.Catalog(t.Context(), agent.CatalogRequest{Env: map[string]string{"HOME": home}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,7 +54,7 @@ func TestCatalogReadsNewestCCFileAndFallsBack(t *testing.T) {
 
 	// Isolated CLAUDE_CONFIG_DIR without cache yet falls back to HOME's cache.
 	iso := t.TempDir()
-	got, err = a.Catalog(t.Context(), map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": iso}, agent.CatalogCached)
+	got, err = a.Catalog(t.Context(), agent.CatalogRequest{Env: map[string]string{"HOME": home, "CLAUDE_CONFIG_DIR": iso}})
 	if err != nil {
 		t.Fatal(err)
 	}

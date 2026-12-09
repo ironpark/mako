@@ -1,6 +1,7 @@
 package agy
 
 import (
+	"cmp"
 	"context"
 	"maps"
 	"os"
@@ -62,25 +63,27 @@ var (
 	catalogCache = map[string]catalogEntry{}
 )
 
-// Catalog discovers agy's available models by running `agy models`, cached for
-// catalogCacheTTL per (HOME, SSH sign-in mode) unless refreshing. Cache-only,
-// it runs nothing, and lists what it last listed, however old, or none.
-func (a *Agent) Catalog(ctx context.Context, env map[string]string, mode agent.CatalogMode) ([]agent.ModelInfo, error) {
+// Catalog discovers agy's available models by running `<program> models`,
+// cached for catalogCacheTTL per (program, HOME, SSH sign-in mode) unless
+// refreshing. Cache-only, it runs nothing, and lists what it last listed,
+// however old, or none.
+func (a *Agent) Catalog(ctx context.Context, req agent.CatalogRequest) ([]agent.ModelInfo, error) {
+	env := req.Env
+	bin := cmp.Or(req.Program, "agy")
 	sshVar, isSSH := DetectSSHSession(env)
-	key := env["HOME"] + "\x00" + sshVar
+	key := bin + "\x00" + env["HOME"] + "\x00" + sshVar
 	if isSSH && sshVar == "" {
 		key += "ssh"
 	}
-	if mode != agent.CatalogRefresh {
+	if req.Mode != agent.CatalogRefresh {
 		catalogMu.Lock()
 		entry, ok := catalogCache[key]
 		catalogMu.Unlock()
-		if mode == agent.CatalogCacheOnly || (ok && time.Since(entry.at) < catalogCacheTTL) {
+		if req.Mode == agent.CatalogCacheOnly || (ok && time.Since(entry.at) < catalogCacheTTL) {
 			return slices.Clone(entry.models), nil
 		}
 	}
 
-	bin := "agy"
 	if p, err := agent.Find(bin); err == nil {
 		bin = p
 	}

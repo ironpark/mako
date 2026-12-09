@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"cmp"
 	"context"
@@ -9,6 +10,7 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -84,6 +86,20 @@ func HookMain() bool {
 
 // hookLimit bounds what one hook may send.
 const hookLimit = 1 << 20
+
+// readHookMessage reads the one newline-terminated JSON message a hook client
+// sends, newline included. A json.Decoder stops at the closing brace: a
+// newline left unread is taken for the client's hang-up by the approval's
+// disconnect watch, or is cut off by closing the connection while the client
+// is still writing it.
+func readHookMessage(r io.Reader) (hookMessage, error) {
+	var msg hookMessage
+	line, err := bufio.NewReader(io.LimitReader(r, hookLimit+4096)).ReadBytes('\n')
+	if err != nil && (!errors.Is(err, io.EOF) || len(line) == 0) {
+		return msg, err
+	}
+	return msg, json.Unmarshal(line, &msg)
+}
 
 // hookTokenDir is the folder, beside the hook socket, of the files that
 // give each session its hook token, which the hooks, status lines and
@@ -397,8 +413,8 @@ func listenUnix(dir, name string) (net.Listener, string, error) {
 func (d *Daemon) serveHook(ctx context.Context, conn net.Conn) {
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(2 * time.Second))
-	var msg hookMessage
-	if err := json.NewDecoder(io.LimitReader(conn, hookLimit+4096)).Decode(&msg); err != nil {
+	msg, err := readHookMessage(conn)
+	if err != nil {
 		return
 	}
 	writePreToolReply := func(reply hookReply) {

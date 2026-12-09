@@ -14,24 +14,25 @@ import (
 
 const catalogQueryTimeout = 5 * time.Second
 
-// queryCatalogModels queries live models via `codex app-server --stdio`;
+// queryCatalogModels queries live models via `<program> app-server --stdio`;
 // overridden in tests.
-var queryCatalogModels = func(ctx context.Context, env map[string]string) ([]agent.ModelInfo, error) {
-	program, err := agent.Find("codex", New().Info().Dirs...)
+var queryCatalogModels = func(ctx context.Context, req agent.CatalogRequest) ([]agent.ModelInfo, error) {
+	program, err := agent.Find(cmp.Or(req.Program, "codex"), New().Info().Dirs...)
 	if err != nil {
 		return nil, err
 	}
-	return appserver.QueryModelsStdio(ctx, program, env)
+	return appserver.QueryModelsStdio(ctx, program, req.Env)
 }
 
 // Catalog discovers Codex's available models and reasoning effort levels.
 // Unless refreshing, models_cache.json under CODEX_HOME / ~/.codex is used
 // as a fast path. On a refresh, or when the cache is missing/empty, Catalog
-// queries a short-lived `codex app-server --stdio` via `model/list`, falling
-// back to models_cache.json if the live query fails; cache-only, it never does.
-func (*Agent) Catalog(ctx context.Context, env map[string]string, mode agent.CatalogMode) ([]agent.ModelInfo, error) {
-	cached := readCatalogCache(env)
-	if mode == agent.CatalogCacheOnly || (mode == agent.CatalogCached && len(cached) > 0) {
+// queries a short-lived `<program> app-server --stdio` via `model/list`,
+// falling back to models_cache.json if the live query fails; cache-only, it
+// never does.
+func (*Agent) Catalog(ctx context.Context, req agent.CatalogRequest) ([]agent.ModelInfo, error) {
+	cached := readCatalogCache(req.Env)
+	if req.Mode == agent.CatalogCacheOnly || (req.Mode == agent.CatalogCached && len(cached) > 0) {
 		return cached, nil
 	}
 	if ctx == nil {
@@ -39,7 +40,7 @@ func (*Agent) Catalog(ctx context.Context, env map[string]string, mode agent.Cat
 	}
 	qctx, cancel := context.WithTimeout(ctx, catalogQueryTimeout)
 	defer cancel()
-	if live, err := queryCatalogModels(qctx, env); err == nil && len(live) > 0 {
+	if live, err := queryCatalogModels(qctx, req); err == nil && len(live) > 0 {
 		return live, nil
 	}
 	return cached, nil

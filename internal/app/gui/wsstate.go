@@ -38,6 +38,9 @@ type wsState struct {
 	// the UI goroutine: the window's daemon (giveDaemon), or a test's.
 	give  func(ws *protocol.Workspace, done func(*protocol.Workspace, error))
 	timer *time.Timer
+	// path is the workspace.json the window read as it started, and so
+	// the one it writes, whatever MAKO_HOME says by then; "" for none.
+	path string
 	// writer writes workspace.json.
 	writer fileWriter
 }

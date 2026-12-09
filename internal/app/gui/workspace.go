@@ -128,6 +128,7 @@ const workspaceSave = 400 * time.Millisecond
 func setupWorkspace(m *model) {
 	var f workspaceFile
 	if path, err := configFile("workspace.json"); err == nil {
+		m.ws.path = path
 		if body, err := os.ReadFile(path); err == nil && json.Unmarshal(body, &f) == nil {
 			m.ws.layouts = keyedLayouts(f.Doc.Layouts)
 			maps.Copy(m.tabNodes, f.Doc.TabNodes)
@@ -419,10 +420,8 @@ func (m *model) writeWorkspace() {
 	if err != nil {
 		return
 	}
-	// The file is found now, not in the goroutine writing it: MAKO_HOME
-	// may have changed by then, as it does when a test ends.
-	if path, err := configFile("workspace.json"); err == nil {
-		m.ws.writer.write(path, body)
+	if m.ws.path != "" {
+		m.ws.writer.write(m.ws.path, body)
 	}
 }
 

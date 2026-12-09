@@ -331,10 +331,19 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 	}
 	cp := gitops.CheckpointEntry{Key: "cp1", Kind: gitops.CheckpointTurn, Commit: "deadbeef"}
 
-	posts := make(chan struct{}, 8)
-	m.post = func(fn func()) {
-		fn()
-		posts <- struct{}{}
+	// Posted callbacks run one at a time on the test goroutine, as they do on
+	// the window's. A successful rewind also opens the forked session, whose
+	// own requests post callbacks in any order with the code restore's.
+	posts := make(chan func(), 16)
+	m.post = func(fn func()) { posts <- fn }
+	runPost := func(what string) {
+		t.Helper()
+		select {
+		case fn := <-posts:
+			fn()
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", what)
+		}
 	}
 
 	// 1. RewindSession fails -> Restoring reserved then released, GitRun NEVER called.
@@ -342,11 +351,7 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 	if !ggui.Peek(m.Rewind.Restoring) {
 		t.Fatal("startCombinedRewind did not reserve Restoring immediately")
 	}
-	select {
-	case <-posts:
-	case <-time.After(5 * time.Second):
-		t.Fatal("timed out waiting for failed combined rewind callback")
-	}
+	runPost("failed combined rewind callback")
 	if ggui.Peek(m.Rewind.Restoring) {
 		t.Fatal("Restoring was not released after RewindSession failed")
 	}
@@ -365,15 +370,8 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 
 	// 2. RewindSession succeeds -> GitRun restore executes next and releases Restoring.
 	m.startCombinedRewind("s1", info, "m1", 1, "retry me", cp)
-	for i := range 2 {
-		select {
-		case <-posts:
-		case <-time.After(5 * time.Second):
-			t.Fatalf("timed out waiting for combined rewind callback %d", i+1)
-		}
-	}
-	if ggui.Peek(m.Rewind.Restoring) {
-		t.Fatal("Restoring was not released after combined rewind completed")
+	for ggui.Peek(m.Rewind.Restoring) {
+		runPost("combined rewind to release Restoring")
 	}
 	mu.Lock()
 	gotCalls = append([]string(nil), calls...)
