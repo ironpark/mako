@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/detect"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -33,6 +34,7 @@ type screenLivePoller struct {
 	activity agent.ScreenLiveActivity
 	ghost    agent.ScreenGhost
 	logs     agent.Logs
+	rules    *detect.Rules // the agent's screen rules, nil for none
 	gen      uint64
 
 	lastOutputs   uint64
@@ -49,8 +51,14 @@ type screenLivePoller struct {
 	// prompt answered when the session was last seen idle (answeredAt -1
 	// for none): while it is still the latest logged, the turn on screen
 	// is a newer prompt's, not logged yet.
-	answeredPath    string
-	answeredAt      int64
+	answeredPath string
+	answeredAt   int64
+	// turnBegun is whether a prompt newer than the one answered at the
+	// last idle read is logged, unanswered, while the session still reads
+	// idle: an agent logs a prompt as it is sent, and its status reads
+	// working only once its hooks or screen tell, so the screen is the
+	// next turn's by then, of which no idle baseline may be taken.
+	turnBegun       bool
 	lastEmitted     string
 	lastStatus      string
 	lastGhost       string
@@ -88,6 +96,10 @@ func screenPollerFactory(hub *liveHub, s *session.Session) (func(gen uint64) fun
 		activity, _ = driver.(agent.ScreenLiveActivity)
 	}
 	logs, _ := agentreg.As[agent.Logs](s.Agent())
+	var rules *detect.Rules
+	if scr, ok := agentreg.As[agent.Screen](s.Agent()); ok {
+		rules = scr.ScreenRules()
+	}
 	return func(gen uint64) func(size func() int64) (bool, int64) {
 		p := &screenLivePoller{
 			hub:      hub,
@@ -99,6 +111,7 @@ func screenPollerFactory(hub *liveHub, s *session.Session) (func(gen uint64) fun
 			activity: activity,
 			ghost:    ghost,
 			logs:     logs,
+			rules:    rules,
 			gen:      gen,
 
 			lastUserAt: -1,
@@ -134,6 +147,9 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 		outputs := p.s.Outputs()
 		wasWorking := p.wasWorking
 		p.wasWorking = false
+		if wasWorking {
+			p.turnBegun = false
+		}
 		p.lastOutputs = 0
 		p.hadLog = false
 		// A suggestion is read only while the agent rests at its prompt:
@@ -168,12 +184,17 @@ func (p *screenLivePoller) tick(size func() int64) (checked bool, logSize int64)
 			}
 			return false, 0
 		}
-		_, baseline, turn := p.extractors()
-		if baseline != nil {
-			p.idleText = baseline.ExtractBaseline(screen)
-		}
-		if turn != nil {
-			p.idleTurns, p.idlePrompt = turn.ExtractTurn(screen)
+		// The baseline is of the answered turn at rest: the one taken stands
+		// once the next has begun, as the log or the screen tells before
+		// the status does.
+		if !p.turnBegun && !p.screenAtWork(screen) {
+			_, baseline, turn := p.extractors()
+			if baseline != nil {
+				p.idleText = baseline.ExtractBaseline(screen)
+			}
+			if turn != nil {
+				p.idleTurns, p.idlePrompt = turn.ExtractTurn(screen)
+			}
 		}
 		p.idleOutputs = outputs
 		p.hasIdleBaseline = true
@@ -384,8 +405,10 @@ func (p *screenLivePoller) readLog(path string, size int64) {
 // working one is, and notes the prompt answered by then: one the next
 // turn's screen may not be read against until its own prompt is logged.
 // A reply logged after the last idle read leaves its prompt unknown as
-// answered, and the next turn read by layout (#180). It reports whether it
-// read the transcript.
+// answered, and the next turn read by layout (#180). A newer prompt logged
+// since the one answered, before the session reads working, begins its
+// turn (turnBegun) until it is answered or the session works. It reports
+// whether it read the transcript.
 func (p *screenLivePoller) readIdleLog(size func() int64) bool {
 	path := p.s.TranscriptPath()
 	var n int64
@@ -396,12 +419,21 @@ func (p *screenLivePoller) readIdleLog(size func() int64) bool {
 		return false
 	}
 	p.idleLogPath, p.idleLogSize = path, n
+	answeredPath, answeredAt := p.answeredPath, p.answeredAt
 	p.readLog(path, n)
+	p.turnBegun = p.awaitingReply && (p.turnBegun ||
+		answeredAt >= 0 && path == answeredPath && p.lastUserAt != answeredAt)
 	p.answeredPath, p.answeredAt = path, -1
 	if p.lastUser != "" && !p.awaitingReply {
 		p.answeredAt = p.lastUserAt
 	}
 	return true
+}
+
+// screenAtWork reports whether screen shows the agent at work, by its
+// screen rules.
+func (p *screenLivePoller) screenAtWork(screen string) bool {
+	return p.rules != nil && p.rules.Detect(detect.Input{Screen: screen}).State == detect.Working
 }
 
 // extractors are the poller's reply, baseline and turn extractors for the
