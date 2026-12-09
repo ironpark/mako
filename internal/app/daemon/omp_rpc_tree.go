@@ -18,6 +18,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/safeexec"
 	"github.com/ironpark/mako/internal/wire/ompview"
@@ -246,8 +247,8 @@ func (b *ompRPCBridge) ompTreeFork(ctx context.Context, entryID string) (ompview
 		return out, fmt.Errorf("cannot branch from OMP entry %q: select a message", entryID)
 	}
 
-	// #184-2: Acquire target newID's Lease, CheckedLaunch (inheriting source's
-	// sandbox floor via SandboxOrigin), and homeGate.RLock inside runStartAttempt
+	// #184-2: Acquire target newID's Lease, launchgate.CheckedLaunch (inheriting source's
+	// sandbox floor via launchgate.SandboxOrigin), and homeGate.RLock inside runStartAttempt
 	// BEFORE executing the OMP fork sidecar in ompRPCLauncher.prepare.
 	req := proto.CloneOf(source.Def.Request)
 	req.NodeId, req.Name, req.ParentSessionId, req.Prompt = "", "", "", ""
@@ -267,7 +268,7 @@ func (b *ompRPCBridge) ompTreeFork(ctx context.Context, entryID string) (ompview
 	s, err := b.d.runStartAttempt(ctx, startAttempt{
 		id:       newID,
 		req:      req,
-		origin:   SandboxOrigin{Prior: source.Def.Sandbox},
+		origin:   launchgate.SandboxOrigin{Prior: source.Def.Sandbox},
 		launcher: launcher,
 	})
 	if err != nil {
@@ -310,7 +311,7 @@ func (b *ompRPCBridge) ompTreeForkSource(ctx context.Context) (ompTreeSnapshot, 
 	return tree, stamp, err
 }
 
-func (d *Daemon) ompTreeForkSidecar(ctx context.Context, cl CheckedLaunch, source *sessionstore.Record, stage, entryID string) (forked omprpc.SessionState, cloneFile string, err error) {
+func (d *Daemon) ompTreeForkSidecar(ctx context.Context, cl launchgate.CheckedLaunch, source *sessionstore.Record, stage, entryID string) (forked omprpc.SessionState, cloneFile string, err error) {
 	if !cl.Valid() {
 		return forked, "", errors.New("OMP fork sidecar: unchecked launch")
 	}

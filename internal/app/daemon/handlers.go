@@ -694,12 +694,12 @@ func (d *Daemon) handleConfigureAgent(ctx context.Context, stream *transport.Str
 		}
 		if b := d.codexBridge(s.ID()); b != nil {
 			if r.FastMode != nil {
-				if err := b.setFastMode(ctx, s, r.GetFastMode()); err != nil {
+				if err := b.SetFastMode(ctx, s, r.GetFastMode()); err != nil {
 					return nil, err
 				}
 			}
 			if r.GetMode() != "" || r.GetModel() != "" || r.GetEffort() != "" {
-				if err := b.configure(ctx, s, r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
+				if err := b.Configure(ctx, s, r.GetMode(), r.GetModel(), r.GetEffort()); err != nil {
 					return nil, err
 				}
 			}

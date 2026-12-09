@@ -1,6 +1,7 @@
 package makoenv_test
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -616,6 +617,170 @@ func TestRuntimeProviderSwitchAllowlist(t *testing.T) {
 			t.Fatalf("walk %s: %v", relRoot, err)
 		}
 	}
+}
+
+// TestLaunchgateIssuerSealed enforces Invariant I9 statically: the daemon's
+// validation gate (internal/app/daemon/checked_launch.go) is the only code
+// that may claim launchgate's single Issuer, so no bridge or other package can
+// mint a CheckedLaunch. launchgate.NewIssuer also panics on a second claim.
+func TestLaunchgateIssuerSealed(t *testing.T) {
+	t.Parallel()
+
+	out, err := exec.Command("go", "list", "-m", "-f", "{{.Dir}}", "github.com/ironpark/mako").CombinedOutput()
+	if err != nil {
+		t.Fatalf("go list -m: %v\n%s", err, out)
+	}
+	repoRoot := strings.TrimSpace(string(out))
+	const (
+		gatePkg  = "github.com/ironpark/mako/internal/app/daemon/launchgate"
+		gateDir  = "internal/app/daemon/launchgate/"
+		gateFile = "internal/app/daemon/checked_launch.go"
+	)
+
+	fset := token.NewFileSet()
+	err = filepath.WalkDir(repoRoot, func(path string, d fs.DirEntry, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "vendor":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".go") {
+			return nil
+		}
+		rel, err := filepath.Rel(repoRoot, path)
+		if err != nil {
+			return err
+		}
+		rel = filepath.ToSlash(rel)
+		if rel == gateFile || strings.HasPrefix(rel, gateDir) {
+			return nil
+		}
+		file, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		if err != nil {
+			return nil
+		}
+		if !importsPkg(file, gatePkg) {
+			return nil
+		}
+		file, err = parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			t.Errorf("parse %s: %v", rel, err)
+			return nil
+		}
+		for _, violation := range checkLaunchgateIssuerSealedAST(fset, rel, file, gatePkg, gateFile) {
+			t.Error(violation)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("walk repo: %v", err)
+	}
+
+	// Self-test against AST bypass patterns (multi-import shadowing + dot-import).
+	t.Run("bypass_patterns_caught", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			src     string
+			wantHit bool
+		}{
+			{
+				name: "direct_call",
+				src: `package p
+import "github.com/ironpark/mako/internal/app/daemon/launchgate"
+var _ = launchgate.NewIssuer()`,
+				wantHit: true,
+			},
+			{
+				name: "multi_import_blank_shadow",
+				src: `package p
+import lg "github.com/ironpark/mako/internal/app/daemon/launchgate"
+import _ "github.com/ironpark/mako/internal/app/daemon/launchgate"
+var _ = lg.NewIssuer()`,
+				wantHit: true,
+			},
+			{
+				name: "dot_import",
+				src: `package p
+import . "github.com/ironpark/mako/internal/app/daemon/launchgate"
+var _ = NewIssuer()`,
+				wantHit: true,
+			},
+			{
+				name: "clean_alias_usage",
+				src: `package p
+import lg "github.com/ironpark/mako/internal/app/daemon/launchgate"
+var _ = lg.OriginExplicit`,
+				wantHit: false,
+			},
+		}
+		for _, tc := range cases {
+			fset := token.NewFileSet()
+			f, err := parser.ParseFile(fset, tc.name+".go", tc.src, 0)
+			if err != nil {
+				t.Fatalf("%s: parse: %v", tc.name, err)
+			}
+			hits := checkLaunchgateIssuerSealedAST(fset, tc.name+".go", f, gatePkg, gateFile)
+			if (len(hits) > 0) != tc.wantHit {
+				t.Errorf("%s: violations=%v, wantHit=%v", tc.name, hits, tc.wantHit)
+			}
+		}
+	})
+}
+
+func importsPkg(file *ast.File, target string) bool {
+	for _, imp := range file.Imports {
+		if p, _ := strconv.Unquote(imp.Path.Value); p == target {
+			return true
+		}
+	}
+	return false
+}
+
+func checkLaunchgateIssuerSealedAST(fset *token.FileSet, rel string, file *ast.File, gatePkg, gateFile string) []string {
+	var violations []string
+	aliases := map[string]bool{}
+	dotImported := false
+	for _, imp := range file.Imports {
+		if p, _ := strconv.Unquote(imp.Path.Value); p != gatePkg {
+			continue
+		}
+		if imp.Name == nil {
+			aliases["launchgate"] = true
+			continue
+		}
+		switch imp.Name.Name {
+		case "_":
+		case ".":
+			dotImported = true
+			violations = append(violations, fmt.Sprintf("%s:%d: dot-importing %s is forbidden (Invariant I9)", rel, fset.Position(imp.Pos()).Line, gatePkg))
+		default:
+			aliases[imp.Name.Name] = true
+		}
+	}
+	if len(aliases) == 0 && !dotImported {
+		return violations
+	}
+	ast.Inspect(file, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.SelectorExpr:
+			if node.Sel.Name == "NewIssuer" {
+				if x, ok := node.X.(*ast.Ident); ok && aliases[x.Name] {
+					violations = append(violations, fmt.Sprintf("%s:%d: only %s may call launchgate.NewIssuer (Invariant I9)", rel, fset.Position(node.Pos()).Line, gateFile))
+				}
+			}
+		case *ast.Ident:
+			if dotImported && node.Name == "NewIssuer" {
+				violations = append(violations, fmt.Sprintf("%s:%d: only %s may call launchgate.NewIssuer (Invariant I9)", rel, fset.Position(node.Pos()).Line, gateFile))
+			}
+		}
+		return true
+	})
+	return violations
 }
 
 // TestCoreMinimalTCB enforces Invariant I8: lightweight core, helper,

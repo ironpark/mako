@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -76,24 +77,12 @@ func readLiveToken(socket, session string) string {
 	return strings.TrimSpace(string(b))
 }
 
-// livePost is what the mod sends: pieces of a step of the turn of the
-// session's agent, or of its subagent agent, named turn:index, the first
-// post of a step with none, and end with the last.
-type livePost struct {
-	Session string      `json:"session"`
-	Token   string      `json:"token"`
-	Agent   string      `json:"agent"`
-	Step    string      `json:"step"`
-	End     bool        `json:"end"`
-	Pieces  []livePiece `json:"pieces"`
-}
+// livePost is bridgehost.LivePost: what the mod (or a bridge) sends: pieces
+// of a step of the turn of the session's agent, or of its subagent agent,
+// named turn:index, the first post of a step with none, and end with the last.
+type livePost = bridgehost.LivePost
 
-type livePiece struct {
-	Kind  string `json:"k"` // text, thinking, tool, or input: a tool's arguments
-	Index int32  `json:"i"`
-	Text  string `json:"t"`
-	Tool  string `json:"n"`
-}
+type livePiece = bridgehost.LivePiece
 
 // liveHub keeps each conversation's reply streaming: a session's, and
 // each of its subagents', by liveKey.

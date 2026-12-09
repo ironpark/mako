@@ -1,11 +1,10 @@
 //go:build unix
 
-package daemon
+package codexbridge
 
 import (
 	"context"
 	"encoding/json"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -13,6 +12,7 @@ import (
 
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -27,22 +27,19 @@ func TestCodexBridgeTaskEpochInterleavingAndFallback(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Default()
 	cfg.NodeID = "node-task-epoch"
-	d := New(cfg, slog.New(slog.DiscardHandler))
-	d.ctx = t.Context()
+	m := NewManager(ManagerConfig{StaticRuntime: bridgehost.RuntimeConfig{Lifetime: t.Context()}})
 
 	s, err := session.StartHeadless(session.Spec{
-		ID:       "codex-bg-epoch",
-		NodeID:   cfg.NodeID,
-		Agent:    "codex",
-		Project:  dir,
-		OnChange: d.pokeStatus,
+		ID:      "codex-bg-epoch",
+		NodeID:  cfg.NodeID,
+		Agent:   "codex",
+		Project: dir,
 	})
 	if err != nil {
 		t.Fatalf("StartHeadless: %v", err)
 	}
 	defer s.ExitHeadless(0)
 	s.SetConversation("th-1", "")
-	d.sessions.add(s)
 
 	// 1. Paused RPC on bridge 1 while bridge 1 is closed and authority returns to log.
 	rpcStarted := make(chan struct{}, 1)
@@ -71,9 +68,9 @@ func TestCodexBridgeTaskEpochInterleavingAndFallback(t *testing.T) {
 	}
 	defer c1.Close()
 
-	b1 := newCodexBridge(t.Context(), s.ID(), c1, nil, nil, nil)
-	b1.setThread("th-1", true)
-	d.attachCodexBridge(s, b1)
+	b1 := NewBridge(t.Context(), s.ID(), c1, nil, nil, nil)
+	b1.SetThread("th-1", true)
+	m.Attach(s, b1)
 
 	select {
 	case <-rpcStarted:
@@ -121,12 +118,12 @@ func TestCodexBridgeTaskEpochInterleavingAndFallback(t *testing.T) {
 	}
 	defer c2.Close()
 
-	b2 := newCodexBridge(t.Context(), s.ID(), c2, nil, nil, nil)
-	b2.setThread("th-1", true)
-	d.attachCodexBridge(s, b2)
+	b2 := NewBridge(t.Context(), s.ID(), c2, nil, nil, nil)
+	b2.SetThread("th-1", true)
+	m.Attach(s, b2)
 	defer b2.Close()
 
-	waitFor(t, "bridge 2 bgUnsupported releases authority to log", func() bool {
+	waitForWithin(t, 5*time.Second, "bridge 2 bgUnsupported releases authority to log", func() bool {
 		b2.mu.Lock()
 		unsupported := b2.bgUnsupported && b2.taskEpoch == 0
 		b2.mu.Unlock()
@@ -164,9 +161,9 @@ func TestCodexBridgeTaskEpochInterleavingAndFallback(t *testing.T) {
 	defer c3.Close()
 
 	changed := s.Changed()
-	b3 := newCodexBridge(context.Background(), s.ID(), c3, nil, nil, nil)
-	b3.setThread("th-1", true)
-	d.attachCodexBridge(s, b3)
+	b3 := NewBridge(context.Background(), s.ID(), c3, nil, nil, nil)
+	b3.SetThread("th-1", true)
+	m.Attach(s, b3)
 	defer b3.Close()
 
 	select {
@@ -174,7 +171,7 @@ func TestCodexBridgeTaskEpochInterleavingAndFallback(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("Session.Changed() did not wake when bridge 3 bound/reported tasks")
 	}
-	waitFor(t, "bridge 3 live task committed", func() bool {
+	waitForWithin(t, 5*time.Second, "bridge 3 live task committed", func() bool {
 		tasks := s.Info().GetTasks()
 		return len(tasks) == 1 && tasks[0].GetId() == "live-bg-3"
 	})
@@ -189,22 +186,19 @@ func TestCodexBridgeTaskRefreshNotLostOnThreadSwitch(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Default()
 	cfg.NodeID = "node-task-switch"
-	d := New(cfg, slog.New(slog.DiscardHandler))
-	d.ctx = t.Context()
+	m := NewManager(ManagerConfig{StaticRuntime: bridgehost.RuntimeConfig{Lifetime: t.Context()}})
 
 	s, err := session.StartHeadless(session.Spec{
-		ID:       "codex-bg-thread-switch",
-		NodeID:   cfg.NodeID,
-		Agent:    "codex",
-		Project:  dir,
-		OnChange: d.pokeStatus,
+		ID:      "codex-bg-thread-switch",
+		NodeID:  cfg.NodeID,
+		Agent:   "codex",
+		Project: dir,
 	})
 	if err != nil {
 		t.Fatalf("StartHeadless: %v", err)
 	}
 	defer s.ExitHeadless(0)
 	s.SetConversation("th-1", "")
-	d.sessions.add(s)
 
 	th1Started := make(chan struct{}, 1)
 	releaseTh1 := make(chan struct{})
@@ -252,9 +246,9 @@ func TestCodexBridgeTaskRefreshNotLostOnThreadSwitch(t *testing.T) {
 	}
 	defer c.Close()
 
-	b := newCodexBridge(t.Context(), s.ID(), c, nil, nil, nil)
-	b.setThread("th-1", true)
-	d.attachCodexBridge(s, b)
+	b := NewBridge(t.Context(), s.ID(), c, nil, nil, nil)
+	b.SetThread("th-1", true)
+	m.Attach(s, b)
 	defer b.Close()
 
 	select {
@@ -268,9 +262,9 @@ func TestCodexBridgeTaskRefreshNotLostOnThreadSwitch(t *testing.T) {
 	b.tid = "th-2"
 	epoch := b.epoch
 	b.mu.Unlock()
-	b.rebindTaskBridge(s, epoch)
+	b.RebindTaskBridge(s, epoch)
 	s.SetConversation("th-2", "")
-	b.scheduleBackgroundRefresh(s)
+	b.ScheduleBackgroundRefresh(s)
 
 	b.mu.Lock()
 	inFlight := b.bgInFlight
@@ -282,7 +276,7 @@ func TestCodexBridgeTaskRefreshNotLostOnThreadSwitch(t *testing.T) {
 
 	// Unblock paused th-1 RPC: stale th-1 result must be discarded and th-2 refresh must run & commit.
 	close(releaseTh1)
-	waitFor(t, "th-2 background task committed after thread switch", func() bool {
+	waitForWithin(t, 5*time.Second, "th-2 background task committed after thread switch", func() bool {
 		tasks := s.Info().GetTasks()
 		return len(tasks) == 1 && tasks[0].GetId() == "live-th2-bg"
 	})
@@ -299,8 +293,7 @@ func TestCodexBridgeSameEpochRefreshSerialization(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Default()
 	cfg.NodeID = "node-task-serial"
-	d := New(cfg, slog.New(slog.DiscardHandler))
-	d.ctx = t.Context()
+	m := NewManager(ManagerConfig{StaticRuntime: bridgehost.RuntimeConfig{Lifetime: t.Context()}})
 
 	commit1Entered := make(chan struct{}, 1)
 	allowCommit1 := make(chan struct{})
@@ -319,7 +312,6 @@ func TestCodexBridgeSameEpochRefreshSerialization(t *testing.T) {
 					<-allowCommit1
 				})
 			}
-			d.pokeStatus()
 		},
 	})
 	if err != nil {
@@ -327,7 +319,6 @@ func TestCodexBridgeSameEpochRefreshSerialization(t *testing.T) {
 	}
 	defer s.ExitHeadless(0)
 	s.SetConversation("th-serial", "")
-	d.sessions.add(s)
 
 	var listCalls atomic.Int32
 	var activeRPCs atomic.Int32
@@ -368,9 +359,9 @@ func TestCodexBridgeSameEpochRefreshSerialization(t *testing.T) {
 	}
 	defer c.Close()
 
-	b := newCodexBridge(t.Context(), s.ID(), c, nil, nil, nil)
-	b.setThread("th-serial", true)
-	d.attachCodexBridge(s, b)
+	b := NewBridge(t.Context(), s.ID(), c, nil, nil, nil)
+	b.SetThread("th-serial", true)
+	m.Attach(s, b)
 	defer b.Close()
 
 	// Wait until worker 1 is mid-commit inside s.ReportBridgeTasks for snap-1.
@@ -383,7 +374,7 @@ func TestCodexBridgeSameEpochRefreshSerialization(t *testing.T) {
 	// Trigger a second refresh while snap-1 is still committing. Because bgInFlight
 	// remains true until after ReportBridgeTasks returns, this must only set bgDirty
 	// and must NOT spawn a concurrent second worker/RPC.
-	b.scheduleBackgroundRefresh(s)
+	b.ScheduleBackgroundRefresh(s)
 
 	b.mu.Lock()
 	inFlight := b.bgInFlight
@@ -400,7 +391,7 @@ func TestCodexBridgeSameEpochRefreshSerialization(t *testing.T) {
 
 	// Release snap-1 commit; worker 1 must then loop and commit snap-2 in order.
 	close(allowCommit1)
-	waitFor(t, "snap-2 committed after snap-1", func() bool {
+	waitForWithin(t, 5*time.Second, "snap-2 committed after snap-1", func() bool {
 		tasks := s.Info().GetTasks()
 		return len(tasks) == 1 && tasks[0].GetId() == "snap-2"
 	})
@@ -419,15 +410,12 @@ func TestCodexBridgeRebindTaskBridgeStaleEpochGuard(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Default()
 	cfg.NodeID = "node-task-rebind"
-	d := New(cfg, slog.New(slog.DiscardHandler))
-	d.ctx = t.Context()
 
 	s, err := session.StartHeadless(session.Spec{
-		ID:       "codex-bg-rebind-guard",
-		NodeID:   cfg.NodeID,
-		Agent:    "codex",
-		Project:  dir,
-		OnChange: d.pokeStatus,
+		ID:      "codex-bg-rebind-guard",
+		NodeID:  cfg.NodeID,
+		Agent:   "codex",
+		Project: dir,
 	})
 	if err != nil {
 		t.Fatalf("StartHeadless: %v", err)
@@ -435,11 +423,11 @@ func TestCodexBridgeRebindTaskBridgeStaleEpochGuard(t *testing.T) {
 	defer s.ExitHeadless(0)
 	s.SetConversation("th-1", "")
 
-	b := newCodexBridge(t.Context(), s.ID(), nil, nil, nil, nil)
+	b := NewBridge(t.Context(), s.ID(), nil, nil, nil, nil)
 	defer b.Close()
 
 	// Bind epoch 1 and then advance bridge to epoch 2 with a fresh taskEpoch.
-	b.rebindTaskBridge(s, 1)
+	b.RebindTaskBridge(s, 1)
 	b.mu.Lock()
 	epoch1Task := b.taskEpoch
 	b.epoch = 2
@@ -448,7 +436,7 @@ func TestCodexBridgeRebindTaskBridgeStaleEpochGuard(t *testing.T) {
 		t.Fatal("rebindTaskBridge(epoch 1) did not allocate taskEpoch")
 	}
 
-	b.rebindTaskBridge(s, 2)
+	b.RebindTaskBridge(s, 2)
 	b.mu.Lock()
 	epoch2Task := b.taskEpoch
 	b.mu.Unlock()
@@ -462,7 +450,7 @@ func TestCodexBridgeRebindTaskBridgeStaleEpochGuard(t *testing.T) {
 	}
 
 	// Delayed rebind from stale epoch 1 must be a complete no-op on both b and s.
-	b.rebindTaskBridge(s, 1)
+	b.RebindTaskBridge(s, 1)
 	b.mu.Lock()
 	afterStaleTaskEpoch := b.taskEpoch
 	b.mu.Unlock()
@@ -489,10 +477,9 @@ func TestCodexBridgeAttachConcurrentBgUnsupportedStillRegistersBridge(t *testing
 	dir := t.TempDir()
 	cfg := config.Default()
 	cfg.NodeID = "node-attach-unsup"
-	d := New(cfg, slog.New(slog.DiscardHandler))
-	d.ctx = t.Context()
+	m := NewManager(ManagerConfig{StaticRuntime: bridgehost.RuntimeConfig{Lifetime: t.Context()}})
 
-	var b *codexBridge
+	var b *Bridge
 	var flipUnsupportedOnce sync.Once
 	var armFlip atomic.Bool
 
@@ -509,7 +496,6 @@ func TestCodexBridgeAttachConcurrentBgUnsupportedStillRegistersBridge(t *testing
 					b.mu.Unlock()
 				})
 			}
-			d.pokeStatus()
 		},
 	})
 	if err != nil {
@@ -517,7 +503,6 @@ func TestCodexBridgeAttachConcurrentBgUnsupportedStillRegistersBridge(t *testing
 	}
 	defer s.ExitHeadless(0)
 	s.SetConversation("th-attach", "")
-	d.sessions.add(s)
 
 	// Seed a log task so s.BindTaskBridge() clears it and fires OnChange mid-attach.
 	s.ReportTasks("th-attach", []*protocol.BackgroundTask{{
@@ -534,14 +519,14 @@ func TestCodexBridgeAttachConcurrentBgUnsupportedStillRegistersBridge(t *testing
 	}
 	defer c.Close()
 
-	b = newCodexBridge(t.Context(), s.ID(), c, nil, nil, nil)
-	b.setThread("th-attach", true)
+	b = NewBridge(t.Context(), s.ID(), c, nil, nil, nil)
+	b.SetThread("th-attach", true)
 	armFlip.Store(true)
-	d.attachCodexBridge(s, b)
+	m.Attach(s, b)
 	defer b.Close()
 
-	if got := d.codexBridge(s.ID()); got != b {
-		t.Fatalf("d.codexBridge(%q) = %v, want %v (bridge must still be registered when bgUnsupported flips concurrently)", s.ID(), got, b)
+	if got := m.Get(s.ID()); got != b {
+		t.Fatalf("m.Get(%q) = %v, want %v (bridge must still be registered when bgUnsupported flips concurrently)", s.ID(), got, b)
 	}
 	b.mu.Lock()
 	gotTaskEpoch := b.taskEpoch
@@ -573,10 +558,10 @@ func TestCodexBridgeAttachConcurrentBgUnsupportedStillRegistersBridge(t *testing
 		t.Fatalf("StartHeadless closed: %v", err)
 	}
 	defer sClosed.ExitHeadless(0)
-	bClosed := newCodexBridge(t.Context(), sClosed.ID(), nil, nil, nil, nil)
+	bClosed := NewBridge(t.Context(), sClosed.ID(), nil, nil, nil, nil)
 	bClosed.Close()
-	d.attachCodexBridge(sClosed, bClosed)
-	if got := d.codexBridge(sClosed.ID()); got != nil {
+	m.Attach(sClosed, bClosed)
+	if got := m.Get(sClosed.ID()); got != nil {
 		t.Fatalf("closed bridge was unexpectedly registered: %v", got)
 	}
 }
@@ -588,25 +573,22 @@ func TestCodexBridgeForceRestartResetsBgUnsupported(t *testing.T) {
 	dir := t.TempDir()
 	cfg := config.Default()
 	cfg.NodeID = "node-restart-unsup"
-	d := New(cfg, slog.New(slog.DiscardHandler))
-	d.ctx = t.Context()
+	m := NewManager(ManagerConfig{StaticRuntime: bridgehost.RuntimeConfig{Lifetime: t.Context()}})
 
 	s, err := session.Start(session.Spec{
-		ID:       "codex-restart-unsup",
-		NodeID:   cfg.NodeID,
-		Agent:    "codex",
-		Project:  dir,
-		Command:  testSleepCommand(),
-		Cols:     80,
-		Rows:     24,
-		OnChange: d.pokeStatus,
+		ID:      "codex-restart-unsup",
+		NodeID:  cfg.NodeID,
+		Agent:   "codex",
+		Project: dir,
+		Command: testSleepCommand(),
+		Cols:    80,
+		Rows:    24,
 	})
 	if err != nil {
 		t.Fatalf("session.Start: %v", err)
 	}
 	defer s.Close()
 	s.SetConversation("th-upgrade", "")
-	d.sessions.add(s)
 
 	srv1 := startMockCodexWSServer(t, func(id json.RawMessage, method string, _ json.RawMessage, reply func(any)) {
 		if method == "thread/backgroundTerminals/list" {
@@ -637,35 +619,35 @@ func TestCodexBridgeForceRestartResetsBgUnsupported(t *testing.T) {
 		}
 	})
 
-	b := newCodexBridge(t.Context(), s.ID(), c1, nil, nil, nil)
-	b.setThread("th-upgrade", true)
-	b.restartServer = func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error) {
+	b := NewBridge(t.Context(), s.ID(), c1, nil, nil, nil)
+	b.SetThread("th-upgrade", true)
+	b.SetRestartServer(func(ctx context.Context, prevThreadID string, _ RestartOverrides) (*RestartOutcome, error) {
 		c2, err := appserver.DialAppServerWS(ctx, srv2.wsURL(), "")
 		if err != nil {
 			return nil, err
 		}
-		return &codexRestartOutcome{
-			client:        c2,
-			threadID:      prevThreadID,
-			resumedThread: true,
-			tuiCmd:        testSleepCommand(),
+		return &RestartOutcome{
+			Client:        c2,
+			ThreadID:      prevThreadID,
+			ResumedThread: true,
+			TUICmd:        testSleepCommand(),
 		}, nil
-	}
-	d.attachCodexBridge(s, b)
+	})
+	m.Attach(s, b)
 	defer b.Close()
 
-	waitFor(t, "initial server marked bgUnsupported", func() bool {
+	waitForWithin(t, 5*time.Second, "initial server marked bgUnsupported", func() bool {
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		return b.bgUnsupported && b.taskEpoch == 0
 	})
 
-	resumed, err := d.forceRestartCodexBridge(s, b)
+	resumed, err := m.ForceRestart(s, b)
 	if err != nil || !resumed {
 		t.Fatalf("forceRestartCodexBridge = (resumed=%v, err=%v), want (true, nil)", resumed, err)
 	}
 
-	waitFor(t, "replacement server re-probed and committed background tasks", func() bool {
+	waitForWithin(t, 5*time.Second, "replacement server re-probed and committed background tasks", func() bool {
 		tasks := s.Info().GetTasks()
 		return len(tasks) == 1 && tasks[0].GetId() == "upgraded-bg-1"
 	})

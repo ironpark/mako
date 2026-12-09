@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -54,9 +55,7 @@ func TestShutdownDaemonLocal(t *testing.T) {
 			seedTestRecordWithRun(t, d, sessionstore.Record{ID: "saved-running"}, sessionstore.PhaseStarting, sessionstore.ExecState{})
 			seedTestRecord(t, d, sessionstore.Record{ID: "stopped"})
 			codexClosed := make(chan struct{})
-			d.codexMu.Lock()
-			d.codexBridges = map[string]*codexBridge{s.ID(): {cancel: func() {}, cleanupFiles: func() { close(codexClosed) }}}
-			d.codexMu.Unlock()
+			d.codexMgr().Register(s.ID(), codexbridge.NewBridge(t.Context(), s.ID(), nil, nil, nil, func() { close(codexClosed) }))
 			acpClosed := make(chan struct{})
 			d.setACPBridge("bridge-only", &acpBridge{d: d, sessionID: "bridge-only", cancel: func() { close(acpClosed) }})
 

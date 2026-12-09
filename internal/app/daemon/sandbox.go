@@ -17,6 +17,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/dev/zed"
@@ -37,28 +39,11 @@ import (
 // and MCP servers run, and Mako's sockets but its hooks and agent tools
 // are out of reach.
 
-// confinement is what confines a sandboxed launch to its sandbox.Spec:
-// whether this system can, and the command that runs argv confined.
-// Everything else the daemon does for a sandboxed session, from its
-// saved sandbox mode and home to the hooks it skips, does not depend on it.
-type confinement interface {
-	Supported() error
-	Command(spec sandbox.Spec, argv []string) ([]string, error)
-}
-
-// systemSandbox is the system's workspace sandbox, package sandbox's.
-type systemSandbox struct{}
-
-func (systemSandbox) Supported() error { return sandbox.Supported() }
-func (systemSandbox) Command(spec sandbox.Spec, argv []string) ([]string, error) {
-	return sandbox.Command(spec, argv)
-}
-
 // workspaceSandbox is the confinement d's sandboxed launches run in: the
 // system's unless d was given another.
-func (d *Daemon) workspaceSandbox() confinement {
+func (d *Daemon) workspaceSandbox() launchgate.Confinement {
 	if d.confinement == nil {
-		return systemSandbox{}
+		return launchgate.SystemSandbox{}
 	}
 	return d.confinement
 }
@@ -562,19 +547,6 @@ func (d *Daemon) newSandbox(id, agentName, mode string, roots []string, home str
 	return spec, cleanup, nil
 }
 
-// sandboxRoots are the folders a session in project, with its project's
-// other folders dirs, may write to: the project, and those of the others
-// that are there.
-func sandboxRoots(project string, dirs []string) []string {
-	roots := []string{project}
-	for _, dir := range dirs {
-		if dirExists(dir) && !slices.Contains(roots, dir) {
-			roots = append(roots, dir)
-		}
-	}
-	return roots
-}
-
 // withinAnySandboxRoot reports whether dir (both as named and with symlinks
 // resolved) stays within at least one root in roots.
 func withinAnySandboxRoot(dir string, roots []string) bool {
@@ -596,7 +568,7 @@ func withinAnySandboxRoot(dir string, roots []string) bool {
 // outside box.Temp, it is granted as a literal writable path and socket target
 // and the returned cleanup removes its private directory.
 func (d *Daemon) withCodexSocket(box *sandbox.Spec) (func(), error) {
-	sock, cleanup, err := codexSandboxSocketPath(box.Temp)
+	sock, cleanup, err := codexbridge.SandboxSocketPath(box.Temp)
 	if err != nil {
 		return nil, fmt.Errorf("workspace sandbox: codex socket: %w", err)
 	}
@@ -605,23 +577,6 @@ func (d *Daemon) withCodexSocket(box *sandbox.Spec) (func(), error) {
 		box.Sockets = append(box.Sockets, sock)
 	}
 	return cleanup, nil
-}
-
-// codexSandboxSockForSpec returns the socket path reserved for a sandboxed
-// Codex session in box, or "" for unsandboxed sessions.
-func codexSandboxSockForSpec(box *sandbox.Spec) string {
-	if box == nil {
-		return ""
-	}
-	for _, w := range box.Writable {
-		if strings.HasSuffix(w, ".sock") {
-			return w
-		}
-	}
-	if box.Temp != "" {
-		return filepath.Join(box.Temp, "codex.sock")
-	}
-	return ""
 }
 
 // isNative reports whether program runs agent name's own CLI.

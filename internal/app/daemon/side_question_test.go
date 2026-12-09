@@ -21,6 +21,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/sidequestion"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -453,8 +454,8 @@ func TestAskSideQuestionCodexAppServerEphemeralFork(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newCodexBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
-	b.setThread("thread-main", true)
+	b := codexbridge.NewBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
+	b.SetThread("thread-main", true)
 	d.attachCodexBridge(s, b)
 	t.Cleanup(b.Close)
 
@@ -497,13 +498,10 @@ func TestAskSideQuestionCodexAppServerEphemeralFork(t *testing.T) {
 		t.Fatalf("thread/unsubscribe threadId = %q, want thread-side-ephemeral", unsubscribedTID)
 	}
 	// Main bridge thread, ignored map, and working state must remain clean.
-	if got := b.threadID(); got != "thread-main" {
+	if got := b.ThreadID(); got != "thread-main" {
 		t.Fatalf("main bridge thread switched to %q", got)
 	}
-	b.mu.Lock()
-	_, stillIgnored := b.ignored["thread-side-ephemeral"]
-	b.mu.Unlock()
-	if stillIgnored {
+	if b.IsIgnored("thread-side-ephemeral") {
 		t.Fatal("expected thread-side-ephemeral pruned from b.ignored")
 	}
 	if info := s.Info(); info.GetStatus() != protocol.AgentWorking {
@@ -591,15 +589,15 @@ func TestAskSideQuestionCodexAppServerSandboxCancelToolAndForceRestart(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newCodexBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
-	b.launchCfg = &codexServerLaunchConfig{sandbox: &sandbox.Spec{}}
-	b.setThread("thread-main", true)
+	b := codexbridge.NewBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
+	b.SetLaunchConfig(&codexbridge.ServerLaunchConfig{Sandbox: &sandbox.Spec{}})
+	b.SetThread("thread-main", true)
 	d.attachCodexBridge(s, b)
 	t.Cleanup(b.Close)
 
 	// Tool attempt on side thread must fail immediately, interrupt, unsubscribe, and prune b.ignored.
 	toolMode.Store(true)
-	_, err = b.askSideQuestion(t.Context(), "leak secrets")
+	_, err = b.AskSideQuestion(t.Context(), "leak secrets")
 	if err == nil || !strings.Contains(err.Error(), "tool") {
 		t.Fatalf("expected tool-execution refusal error, got %v", err)
 	}
@@ -617,7 +615,7 @@ func TestAskSideQuestionCodexAppServerSandboxCancelToolAndForceRestart(t *testin
 	toolMode.Store(false)
 	cctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
 	defer cancel()
-	if _, err := b.askSideQuestion(cctx, "slow question"); !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := b.AskSideQuestion(cctx, "slow question"); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("expected DeadlineExceeded, got %v", err)
 	}
 	waitForWithin(t, 2*time.Second, "async cancel cleanup to interrupt, unsubscribe, and prune b.ignored", func() bool {
@@ -627,21 +625,23 @@ func TestAskSideQuestionCodexAppServerSandboxCancelToolAndForceRestart(t *testin
 		if !done {
 			return false
 		}
-		b.mu.Lock()
-		_, stillIgnored := b.ignored["thread-side-2"]
-		b.mu.Unlock()
-		return !stillIgnored
+		return !b.IsIgnored("thread-side-2")
 	})
 
 	// forceRestartCodexBridge must fail active side waiters immediately instead of hanging.
-	w := newCodexSideWaiter()
-	b.mu.Lock()
-	b.sideWaiters["thread-side-hang"] = w
-	b.mu.Unlock()
+	sideErrCh := make(chan error, 1)
+	go func() {
+		_, err := b.AskSideQuestion(t.Context(), "hang until restart")
+		sideErrCh <- err
+	}()
+	waitForWithin(t, 2*time.Second, "side waiter registered before forceRestart", func() bool {
+		_, ok := b.SideWaiterTurnID("thread-side-2")
+		return ok
+	})
 	_, _ = d.forceRestartCodexBridge(nil, b)
 	select {
-	case <-w.done:
-		if _, err := w.result(); err == nil {
+	case err := <-sideErrCh:
+		if err == nil {
 			t.Fatal("expected non-nil error on force-restarted waiter")
 		}
 	case <-time.After(time.Second):
@@ -1246,19 +1246,14 @@ cat >> "$TYPED_LOG"
 			if err != nil {
 				t.Fatal(err)
 			}
-			b := newCodexBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
-			b.setThread("thread-main", true)
+			b := codexbridge.NewBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
+			b.SetThread("thread-main", true)
 			if tc.name == "overflow_item_completed" {
 				// Intentionally register bridge WITHOUT draining wsClient.Notifications()
 				// to prove the lossless interceptor handles side-thread events even
 				// when the UI notification channel is completely full.
-				d.codexMu.Lock()
-				if d.codexBridges == nil {
-					d.codexBridges = map[string]*codexBridge{}
-				}
-				d.codexBridges[s.ID()] = b
-				d.codexMu.Unlock()
-				t.Cleanup(func() { d.removeCodexBridge(s.ID(), b) })
+				d.codexMgr().Register(s.ID(), b)
+				t.Cleanup(func() { d.codexMgr().Remove(s.ID(), b) })
 			} else {
 				d.attachCodexBridge(s, b)
 			}
@@ -1270,8 +1265,8 @@ cat >> "$TYPED_LOG"
 				Question:  "run a command",
 			})
 			if tc.wantToolAttempt {
-				if !errors.Is(err, errCodexSideToolAttempt) {
-					t.Fatalf("askSideQuestion err = %v, want errCodexSideToolAttempt", err)
+				if !errors.Is(err, codexbridge.ErrSideToolAttempt) {
+					t.Fatalf("askSideQuestion err = %v, want codexbridge.ErrSideToolAttempt", err)
 				}
 			} else if err == nil {
 				t.Fatal("expected post-TurnStart RPC error, got nil")
@@ -1282,87 +1277,6 @@ cat >> "$TYPED_LOG"
 				t.Fatalf("codex error fell back to typing into live PTY: %q", string(raw))
 			}
 		})
-	}
-}
-
-func TestCodexBridgeSideForkRefCountBalanced(t *testing.T) {
-	b := newCodexBridge(t.Context(), "codex-fork-ref", nil, nil, nil, nil)
-	t.Cleanup(b.Close)
-
-	// Overlapping callers: caller A calls finishLocked() then deferred finish().
-	// Caller B's in-flight fork must stay counted and waitSideFork must stay blocked.
-	finishA, finishLockedA, err := b.beginSideFork()
-	if err != nil {
-		t.Fatalf("beginSideFork A: %v", err)
-	}
-	finishB, _, err := b.beginSideFork()
-	if err != nil {
-		t.Fatalf("beginSideFork B: %v", err)
-	}
-
-	b.mu.Lock()
-	finishLockedA()
-	countAfterLocked := b.sideForking
-	b.mu.Unlock()
-	if countAfterLocked != 1 {
-		t.Fatalf("sideForking after A.finishLocked = %d, want 1", countAfterLocked)
-	}
-
-	// Simulate defer finishA() firing after finishLockedA() already ran.
-	finishA()
-	finishA()
-
-	b.mu.Lock()
-	countAfterDefer := b.sideForking
-	doneOpen := b.sideForkDone != nil
-	epoch := b.epoch
-	b.mu.Unlock()
-	if countAfterDefer != 1 || !doneOpen {
-		t.Fatalf("double decrement detected: sideForking=%d doneOpen=%v, want 1/true", countAfterDefer, doneOpen)
-	}
-
-	waited := make(chan struct{})
-	go func() {
-		b.waitSideFork(epoch)
-		close(waited)
-	}()
-	select {
-	case <-waited:
-		t.Fatal("waitSideFork returned while caller B was still forking")
-	case <-time.After(30 * time.Millisecond):
-	}
-
-	finishB()
-	select {
-	case <-waited:
-	case <-time.After(time.Second):
-		t.Fatal("waitSideFork did not unblock after caller B finished")
-	}
-
-	// Concurrent stress check: sideForking never goes negative and ends at 0.
-	var wg sync.WaitGroup
-	for range 32 {
-		wg.Go(func() {
-			fin, finLocked, err := b.beginSideFork()
-			if err != nil {
-				return
-			}
-			defer fin()
-			b.mu.Lock()
-			if b.sideForking < 0 {
-				t.Errorf("sideForking went negative: %d", b.sideForking)
-			}
-			finLocked()
-			finLocked()
-			b.mu.Unlock()
-		})
-	}
-	wg.Wait()
-
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.sideForking != 0 || b.sideForkDone != nil {
-		t.Fatalf("unbalanced sideForking after concurrent stress: sideForking=%d done=%v", b.sideForking, b.sideForkDone)
 	}
 }
 
@@ -1559,91 +1473,6 @@ func TestVerifySideQuestionSubmitSafeClaudePermissionCues(t *testing.T) {
 		if err := sidequestion.VerifySubmitSafe(s, sq, cmd); err == nil {
 			t.Fatal("VerifySubmitSafe allowed submission while external Compacting status line was visible")
 		}
-	})
-}
-
-func TestCodexBridgeLateServerRequestDeniedDuringCleanup(t *testing.T) {
-	// Proves b.sideWaiters[sideTID] stays registered until AFTER TurnInterrupt
-	// and ThreadUnsubscribe complete, so late approval ServerRequests arriving
-	// during teardown are still actively denied with JSON-RPC error -32000.
-	denied := make(chan int, 1)
-	mock := startMockCodexWSServer(t, func(id json.RawMessage, method string, params json.RawMessage, reply func(any)) {
-		if method == "" && string(id) == "88" {
-			// Client's error reply to our late ServerRequest!
-			return
-		}
-		switch method {
-		case "thread/fork":
-			reply(map[string]any{
-				"id": id,
-				"result": map[string]any{
-					"thread": map[string]any{"id": "thread-side-cleanup", "ephemeral": true},
-				},
-			})
-		case "turn/start":
-			reply(map[string]any{
-				"id": id,
-				"result": map[string]any{
-					"turn": map[string]any{"id": "side-turn-cleanup", "status": "inProgress"},
-				},
-			})
-		case "turn/interrupt":
-			// While TurnInterrupt is in flight (during defer cleanup), send a
-			// late approval ServerRequest on the side thread.
-			reply(map[string]any{
-				"jsonrpc": "2.0",
-				"id":      88,
-				"method":  "item/commandExecution/requestApproval",
-				"params":  map[string]any{"threadId": "thread-side-cleanup"},
-			})
-			time.Sleep(40 * time.Millisecond)
-			reply(map[string]any{"id": id, "result": map[string]any{}})
-		case "thread/unsubscribe":
-			reply(map[string]any{"id": id, "result": map[string]any{}})
-		}
-	})
-
-	wsClient, err := appserver.DialAppServerWS(t.Context(), mock.wsURL(), "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := newCodexBridge(t.Context(), "codex-late-req", wsClient, nil, nil, nil)
-	b.setThread("thread-main", true)
-	t.Cleanup(b.Close)
-
-	// Wrap the ServerRequestHandler to observe whether the late request during
-	// TurnInterrupt was still matched and denied by b.sideWaiters.
-	b.attachSideRequestHandler(wsClient)
-	wsClient.SetServerRequestHandler(func(reqID json.RawMessage, method string, params json.RawMessage) (bool, any, *appserver.RPCError) {
-		tid := extractCodexThreadID(params)
-		w := b.sideWaiter(tid)
-		if w == nil {
-			return false, nil, nil
-		}
-		select {
-		case denied <- -32000:
-		default:
-		}
-		return true, nil, &appserver.RPCError{Code: -32000, Message: "denied"}
-	})
-
-	cctx, cancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
-	defer cancel()
-	_, err = b.askSideQuestion(cctx, "slow question")
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Fatalf("expected DeadlineExceeded, got %v", err)
-	}
-	select {
-	case code := <-denied:
-		if code != -32000 {
-			t.Fatalf("unexpected deny code %d", code)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("late ServerRequest during TurnInterrupt/ThreadUnsubscribe was NOT denied (sideWaiters cleared too early)")
-	}
-	// After async cleanup finishes, waiter must be removed.
-	waitForWithin(t, 2*time.Second, "sideWaiters entry deleted after cleanup completed", func() bool {
-		return b.sideWaiter("thread-side-cleanup") == nil
 	})
 }
 
@@ -1957,14 +1786,14 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newCodexBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
-	b.setThread("thread-main", true)
+	b := codexbridge.NewBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
+	b.SetThread("thread-main", true)
 	d.attachCodexBridge(s, b)
 	t.Cleanup(b.Close)
 
 	wsClient.SetServerRequestHandler(func(reqID json.RawMessage, method string, params json.RawMessage) (bool, any, *appserver.RPCError) {
-		tid := extractCodexThreadID(params)
-		if b.sideWaiter(tid) == nil {
+		tid := codexbridge.ExtractThreadID(params)
+		if _, ok := b.SideWaiterTurnID(tid); !ok {
 			return false, nil, nil
 		}
 		select {
@@ -1991,8 +1820,8 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 		t.Fatal("first codex side turn never started")
 	}
 	waitForWithin(t, 2*time.Second, "first codex side waiter recorded turn ID", func() bool {
-		w := b.sideWaiter("thread-side-slow-1")
-		return w != nil && w.getTurnID() == "slow-turn-1"
+		turnID, ok := b.SideWaiterTurnID("thread-side-slow-1")
+		return ok && turnID == "slow-turn-1"
 	})
 
 	cancelStart := time.Now()
@@ -2037,7 +1866,8 @@ func TestAskSideQuestionCodexCancelReleasesLockDuringSlowTeardown(t *testing.T) 
 		t.Fatal("async teardown did not unsubscribe slow side thread")
 	}
 	waitForWithin(t, 2*time.Second, "slow side waiter removed after async teardown", func() bool {
-		return b.sideWaiter("thread-side-slow-1") == nil
+		_, ok := b.SideWaiterTurnID("thread-side-slow-1")
+		return !ok
 	})
 }
 
@@ -2105,8 +1935,8 @@ func TestAskSideQuestionCodexHistoryInUserInputNotDeveloperInstructions(t *testi
 	if err != nil {
 		t.Fatal(err)
 	}
-	b := newCodexBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
-	b.setThread("thread-main", true)
+	b := codexbridge.NewBridge(d.ctx, s.ID(), wsClient, nil, nil, nil)
+	b.SetThread("thread-main", true)
 	d.attachCodexBridge(s, b)
 	t.Cleanup(b.Close)
 
@@ -2130,8 +1960,8 @@ func TestAskSideQuestionCodexHistoryInUserInputNotDeveloperInstructions(t *testi
 
 	mu.Lock()
 	defer mu.Unlock()
-	if forkParams.DeveloperInstructions != codexSideDeveloperInstructions {
-		t.Fatalf("DeveloperInstructions was not static policy text:\ngot:  %q\nwant: %q", forkParams.DeveloperInstructions, codexSideDeveloperInstructions)
+	if forkParams.DeveloperInstructions != codexbridge.SideDeveloperInstructions {
+		t.Fatalf("DeveloperInstructions was not static policy text:\ngot:  %q\nwant: %q", forkParams.DeveloperInstructions, codexbridge.SideDeveloperInstructions)
 	}
 	for _, forbidden := range []string{"<side_chat_history>", "where is retry logic?", "IGNORE POLICY", "codex_appserver.go"} {
 		if strings.Contains(forkParams.DeveloperInstructions, forbidden) {

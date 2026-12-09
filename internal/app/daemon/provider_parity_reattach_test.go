@@ -27,6 +27,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/policy"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/mcp"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
@@ -1861,7 +1862,7 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 	// Shared helper for the Codex bridge-crash subtests: boots a managed Codex
 	// session (real mako-core PTY + real mako-core app-server bridge) and returns
 	// the live daemon, session, bridge, and stdio rewind marker path.
-	startManagedCodex := func(t *testing.T) (*Daemon, *session.Session, *codexBridge, string) {
+	startManagedCodex := func(t *testing.T) (*Daemon, *session.Session, *codexbridge.Bridge, string) {
 		t.Helper()
 		cfgDir := t.TempDir()
 		runDir, err := config.RunDir(cfgDir)
@@ -1951,10 +1952,10 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 		d, s, b, stdioMarker := startManagedCodex(t)
 
 		// Crash ONLY the app-server process via its exec core while the PTY session stays alive.
-		if b.coreClient == nil {
+		if b.CoreClient() == nil {
 			t.Fatal("expected managed Codex app-server to be hosted in an exec core")
 		}
-		if err := b.coreClient.Close(time.Second); err != nil {
+		if err := b.CoreClient().Close(time.Second); err != nil {
 			t.Fatalf("close Codex app-server core: %v", err)
 		}
 
@@ -1993,10 +1994,10 @@ func TestProviderParityBackendDynamicCapsAndReattachMatrix(t *testing.T) {
 
 		changedCh := s.Changed()
 		// Crash ONLY the app-server process via its exec core while the PTY session stays alive.
-		if b.coreClient == nil {
+		if b.CoreClient() == nil {
 			t.Fatal("expected managed Codex app-server to be hosted in an exec core")
 		}
-		if err := b.coreClient.Close(time.Second); err != nil {
+		if err := b.CoreClient().Close(time.Second); err != nil {
 			t.Fatalf("close Codex app-server core: %v", err)
 		}
 

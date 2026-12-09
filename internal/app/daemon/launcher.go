@@ -26,6 +26,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/sshdirect"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
@@ -45,7 +47,7 @@ type startAttempt struct {
 	parent     string
 	parentNode string
 	owner      string
-	origin     SandboxOrigin
+	origin     launchgate.SandboxOrigin
 	remote     bool // direct SSH
 	launcher   sessionLauncher
 }
@@ -66,9 +68,9 @@ type startState struct {
 	installID        uint64
 	prior            *sessionstore.Record
 	existed          bool
-	origin           SandboxOrigin
+	origin           launchgate.SandboxOrigin
 	holder           string // temporary device lease holder until CommitRun transferLeases
-	checked          CheckedLaunch
+	checked          launchgate.CheckedLaunch
 	createdWorktree  *protocol.Worktree
 	createdMade      gitops.MadeWorktree
 	worktreeSource   string
@@ -211,7 +213,7 @@ type launcherSpawnResult struct {
 type sessionLauncher interface {
 	name() string
 	needsHomeGate() bool
-	resolveLaunch(ctx context.Context, st *startState) (CheckedLaunch, error)
+	resolveLaunch(ctx context.Context, st *startState) (launchgate.CheckedLaunch, error)
 	prepareWorktree(ctx context.Context, st *startState) error
 	prepare(ctx context.Context, st *startState) (*launcherPrepResult, error)
 	spawn(ctx context.Context, st *startState, run *sessionstore.Run, prep *launcherPrepResult) (*launcherSpawnResult, error)
@@ -219,7 +221,7 @@ type sessionLauncher interface {
 
 // runStartAttempt executes the single unified session startup pipeline:
 //
-//	AcquireLease -> resolve & CheckedLaunch + device startHolder ->
+//	AcquireLease -> resolve & launchgate.CheckedLaunch + device startHolder ->
 //	homeGate.RLock -> MaterializeHome -> prepareWorktree -> prepare ->
 //	BeginRun -> spawn(*Exec) -> CommitRun (PromoteScope(ScopeLive)) +
 //	transferLeases -> wire live session / postCommit.
@@ -320,10 +322,10 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 		return nil, fmt.Errorf("session %q was removed before auto-restore", id)
 	}
 
-	// Build unified SandboxOrigin from attempt, context, parent session, and prior Record.
-	origin := mergeSandboxOrigin(attempt.origin, sandboxOriginOf(ctx))
+	// Build unified launchgate.SandboxOrigin from attempt, context, parent session, and prior Record.
+	origin := launchgate.Merge(attempt.origin, launchgate.OriginOf(ctx))
 	if ctxFloor := sandboxFloorOf(ctx); ctxFloor != "" {
-		origin.ParentFloor = joinFloorStrings(origin.ParentFloor, ctxFloor)
+		origin.ParentFloor = launchgate.JoinFloors(origin.ParentFloor, ctxFloor)
 	}
 	priorParentID, priorParentNodeID := "", ""
 	if existed {
@@ -343,7 +345,7 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 					return nil, fmt.Errorf("unknown parent session %q: cannot determine sandbox", parentID)
 				}
 			} else {
-				origin.ParentFloor = joinFloorStrings(origin.ParentFloor, pmode)
+				origin.ParentFloor = launchgate.JoinFloors(origin.ParentFloor, pmode)
 			}
 		}
 	}
@@ -384,7 +386,7 @@ func (d *Daemon) runStartAttempt(ctx context.Context, attempt startAttempt) (_ *
 		}
 	}
 
-	// Select launcher and run single CheckedLaunch validation gate (I9).
+	// Select launcher and run single launchgate.CheckedLaunch validation gate (I9).
 	launcher := attempt.launcher
 	switch {
 	case launcher != nil:
@@ -615,7 +617,7 @@ func normalizeLocalProjectPath(raw string) (string, error) {
 }
 
 // prepareLocalWorktree creates a new git worktree when requested, relocates
-// CheckedLaunch onto the new checkout, and persists sandbox taint before start.
+// launchgate.CheckedLaunch onto the new checkout, and persists sandbox taint before start.
 func prepareLocalWorktree(ctx context.Context, st *startState) error {
 	d := st.d
 	req := st.req
@@ -832,10 +834,10 @@ type ptyLauncher struct {
 func (l *ptyLauncher) name() string        { return "pty" }
 func (l *ptyLauncher) needsHomeGate() bool { return true }
 
-func (l *ptyLauncher) resolveLaunch(ctx context.Context, st *startState) (CheckedLaunch, error) {
+func (l *ptyLauncher) resolveLaunch(ctx context.Context, st *startState) (launchgate.CheckedLaunch, error) {
 	raw, err := recordResolveLaunch(st.prior, st.req, st.env, st.configured)
 	if err != nil {
-		return CheckedLaunch{}, err
+		return launchgate.CheckedLaunch{}, err
 	}
 	return st.d.checkLaunchAndSandbox(ctx, raw, checkLaunchOpts{
 		RunID:     st.id,
@@ -939,11 +941,11 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		Project: req.GetProject(), Cols: uint16(req.GetCols()), Rows: uint16(req.GetRows()),
 		Worktree: req.GetWorktree(), OnChange: d.pokeStatus,
 	}
-	var opts codexCoreOptions
+	var opts codexbridge.CoreOptions
 	if prep.initialExec.RunID != "" {
 		spec.RunID = prep.initialExec.RunID
 		if prep.initialExec.CodexRunID != "" {
-			opts = codexCoreOptions{
+			opts = codexbridge.CoreOptions{
 				CoreBinary:      d.coreBinary,
 				BuildHash:       d.coreBuildHash,
 				CodexRunID:      prep.initialExec.CodexRunID,
@@ -961,7 +963,7 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	// rewrites st.checked.Command to `codex --remote`.
 	origCmd := slices.Clone(st.checked.Command())
 	conversationID, transcriptPath := prep.conversationID, prep.transcriptPath
-	var codexBridge *codexBridge
+	var codexBridge *codexbridge.Bridge
 	if l.managedCodex {
 		var stopCodex func()
 		st.checked, codexBridge, stopCodex = d.prepareCodexAppServerWithCore(ctx, id, st.checked, run, &conversationID, &transcriptPath, opts)
@@ -1074,10 +1076,10 @@ type acpLauncher struct {
 func (l *acpLauncher) name() string        { return "acp" }
 func (l *acpLauncher) needsHomeGate() bool { return true }
 
-func (l *acpLauncher) resolveLaunch(ctx context.Context, st *startState) (CheckedLaunch, error) {
+func (l *acpLauncher) resolveLaunch(ctx context.Context, st *startState) (launchgate.CheckedLaunch, error) {
 	raw, err := recordResolveLaunch(st.prior, st.req, st.env, st.configured)
 	if err != nil {
-		return CheckedLaunch{}, err
+		return launchgate.CheckedLaunch{}, err
 	}
 	return st.d.checkLaunchAndSandbox(ctx, raw, checkLaunchOpts{
 		RunID:     st.id,
@@ -1325,18 +1327,18 @@ type ompRPCLauncher struct {
 func (l *ompRPCLauncher) name() string        { return "omp-rpc" }
 func (l *ompRPCLauncher) needsHomeGate() bool { return true }
 
-func (l *ompRPCLauncher) resolveLaunch(ctx context.Context, st *startState) (CheckedLaunch, error) {
+func (l *ompRPCLauncher) resolveLaunch(ctx context.Context, st *startState) (launchgate.CheckedLaunch, error) {
 	refRec := st.prior
 	if l.fork != nil && l.fork.source != nil {
 		refRec = l.fork.source
 	}
 	raw, err := recordResolveLaunch(refRec, st.req, st.env, st.configured)
 	if err != nil {
-		return CheckedLaunch{}, err
+		return launchgate.CheckedLaunch{}, err
 	}
 	if l.fork != nil {
 		if len(raw.Command) == 0 || !isNative(st.req.GetAgent(), raw.Command[0]) {
-			return CheckedLaunch{}, errors.New("OMP tree branching requires a native omp command")
+			return launchgate.CheckedLaunch{}, errors.New("OMP tree branching requires a native omp command")
 		}
 	}
 	dir := st.req.GetProject()
@@ -1375,7 +1377,7 @@ func (l *ompRPCLauncher) prepare(ctx context.Context, st *startState) (*launcher
 	forceFresh := isSwitching(ctx)
 
 	// #184-2: Execute the OMP tree fork sidecar strictly inside ompRPCLauncher.prepare,
-	// AFTER target newID's Lease, CheckedLaunch validation, homeGate.RLock, and
+	// AFTER target newID's Lease, launchgate.CheckedLaunch validation, homeGate.RLock, and
 	// MaterializeHome have all succeeded.
 	if l.fork != nil {
 		fp := l.fork
@@ -1582,11 +1584,11 @@ type sshDirectLauncher struct {
 func (l *sshDirectLauncher) name() string        { return "ssh-direct" }
 func (l *sshDirectLauncher) needsHomeGate() bool { return false }
 
-func (l *sshDirectLauncher) resolveLaunch(ctx context.Context, st *startState) (CheckedLaunch, error) {
+func (l *sshDirectLauncher) resolveLaunch(ctx context.Context, st *startState) (launchgate.CheckedLaunch, error) {
 	d := st.d
 	req := st.req
 	if req.GetOmpAcp() {
-		return CheckedLaunch{}, &protocol.CodedError{
+		return launchgate.CheckedLaunch{}, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
 			Message: "OMP ACP requires a remote makod daemon and cannot run over direct SSH",
 		}
@@ -1596,12 +1598,12 @@ func (l *sshDirectLauncher) resolveLaunch(ctx context.Context, st *startState) (
 	l.localAgents = localAgents
 
 	// Resolve local sandbox configuration (even for unknown/custom remote-only
-	// agent names) so checkLaunchAndSandbox enforces both SandboxOrigin floors
+	// agent names) so checkLaunchAndSandbox enforces both launchgate.SandboxOrigin floors
 	// (including parent sandbox across direct/daemon transitions) and local
 	// configured sandbox BEFORE beginDirectSession / EnsureWorktree.
 	mode, merr := d.configuredSandbox(req.GetAgent(), req.GetProfile())
 	if merr != nil {
-		return CheckedLaunch{}, merr
+		return launchgate.CheckedLaunch{}, merr
 	}
 	raw := agentspec.Launch{Sandbox: mode}
 	cl, err := d.checkLaunchAndSandbox(ctx, raw, checkLaunchOpts{
@@ -1613,7 +1615,7 @@ func (l *sshDirectLauncher) resolveLaunch(ctx context.Context, st *startState) (
 		Remote:    true,
 	})
 	if err != nil {
-		return CheckedLaunch{}, err
+		return launchgate.CheckedLaunch{}, err
 	}
 
 	// Refuse secret references BEFORE creating a remote git worktree.
@@ -1623,17 +1625,17 @@ func (l *sshDirectLauncher) resolveLaunch(ctx context.Context, st *startState) (
 		Env:         req.GetEnv(),
 		LocalAgents: localAgents,
 	}); err != nil {
-		return CheckedLaunch{}, err
+		return launchgate.CheckedLaunch{}, err
 	}
 
 	nodeID := req.GetNodeId()
 	l.nodeID = nodeID
 	if d.ssh == nil {
-		return CheckedLaunch{}, errors.New("SSH hosts are not active")
+		return launchgate.CheckedLaunch{}, errors.New("SSH hosts are not active")
 	}
 	host, ctrl, remoteHome, remoteShell, releaseDirect, err := d.ssh.beginDirectSession(ctx, nodeID)
 	if err != nil {
-		return CheckedLaunch{}, err
+		return launchgate.CheckedLaunch{}, err
 	}
 	st.addDeferCleanup(releaseDirect)
 	l.host = host

@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/plugin"
@@ -94,11 +95,11 @@ func (a pluginAgents) Start(ctx context.Context, id string, req plugin.AgentStar
 		open.Yolo = new(false)
 	}
 	sid := newSessionID()
-	origin := SandboxOrigin{
+	origin := launchgate.SandboxOrigin{
 		FolderTaint: d.folderSandbox(req.Root),
 		PluginFloor: req.MinSandbox,
 	}
-	startCtx := withSandboxOrigin(ctx, origin)
+	startCtx := launchgate.WithOrigin(ctx, origin)
 	child, err := d.startSessionWithOwner(startCtx, sid, open, parent, "", plugin.ParentOfInstall(id, installID))
 	if err != nil {
 		return "", err

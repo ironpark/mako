@@ -63,10 +63,10 @@ func TestPR173SemanticMutationGate(t *testing.T) {
 		{
 			name:       "3_dropped_sandbox_floor_on_parent_close",
 			invariant:  "I8 / #187-3 (immutable ExecRef parent sandbox floor must survive parent close)",
-			relFile:    "internal/app/daemon/checked_launch.go",
+			relFile:    "internal/app/daemon/launchgate/origin.go",
 			target:     `if !o.Parent.IsZero() {`,
 			mutated:    `if !o.Parent.IsZero() && o.Parent.Active() {`,
-			pkg:        "./internal/app/daemon",
+			pkg:        "./internal/app/daemon/launchgate",
 			testRegexp: "^FuzzSandboxForLattice$",
 		},
 		{
@@ -151,26 +151,26 @@ func TestPR173SemanticMutationGate(t *testing.T) {
 		{
 			name:      "7_reattached_codex_ignores_record_sandbox",
 			invariant: "I9 / #184-4 (reattached sandboxed Codex controls must honor Record.Def.Sandbox)",
-			relFile:   "internal/app/daemon/codex_appserver_controls.go",
-			target: `func (b *codexBridge) isSandboxedLocked() bool {
+			relFile:   "internal/app/daemon/codexbridge/controls.go",
+			target: `func (b *Bridge) isSandboxedLocked() bool {
 	if b.sandboxed {
 		return true
 	}
-	if b.launchCfg != nil && (b.launchCfg.sandboxed || b.launchCfg.sandbox != nil) {
+	if b.launchCfg != nil && (b.launchCfg.Sandboxed || b.launchCfg.Sandbox != nil) {
 		return true
 	}
 	if b.run != nil && b.run.Persist().Launch.Sandbox != "" {
 		return true
 	}
-	if b.d != nil && b.sessionID != "" {
-		if mode, known := b.d.storeSessions().Sandbox(b.sessionID); known && mode != "" {
+	if b.store != nil && b.sessionID != "" {
+		if mode, known := b.store.Sandbox(b.sessionID); known && mode != "" {
 			return true
 		}
 	}
 	return false
 }`,
-			mutated: `func (b *codexBridge) isSandboxedLocked() bool {
-	return b.launchCfg != nil && b.launchCfg.sandbox != nil
+			mutated: `func (b *Bridge) isSandboxedLocked() bool {
+	return b.launchCfg != nil && b.launchCfg.Sandbox != nil
 }`,
 			pkg:        "./internal/app/daemon",
 			testRegexp: "^TestReattachedSandboxedCodexControls184$",

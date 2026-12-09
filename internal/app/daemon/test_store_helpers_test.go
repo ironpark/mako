@@ -5,10 +5,11 @@ import (
 	"testing"
 
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 )
 
-func mustCheckTestLaunch(t testing.TB, d *Daemon, agentName, dir string, raw agentspec.Launch) CheckedLaunch {
+func mustCheckTestLaunch(t testing.TB, d *Daemon, agentName, dir string, raw agentspec.Launch) launchgate.CheckedLaunch {
 	t.Helper()
 	cl, err := d.checkLaunchAndSandbox(context.Background(), raw, checkLaunchOpts{
 		AgentName: agentName,

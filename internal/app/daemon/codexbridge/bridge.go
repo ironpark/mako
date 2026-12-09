@@ -1,4 +1,4 @@
-package daemon
+package codexbridge
 
 import (
 	"context"
@@ -15,6 +15,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/sandbox"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -31,8 +33,8 @@ const (
 )
 
 var (
-	codexBGPollInterval   = 5 * time.Second
-	codexAbortGracePeriod = 3 * time.Second
+	BGPollInterval   = 5 * time.Second
+	AbortGracePeriod = 3 * time.Second
 )
 
 // stderrTail retains the last codexStderrTailMaxBytes written to it so startup
@@ -102,7 +104,7 @@ func threadSettingsHasServiceTier(rawParams json.RawMessage) bool {
 	return ok
 }
 
-func codexStateDirKey(env map[string]string) string {
+func StateDirKey(env map[string]string) string {
 	if h := strings.TrimSpace(env["CODEX_HOME"]); h != "" {
 		return filepath.Clean(h)
 	}
@@ -119,14 +121,14 @@ func codexStateDirKey(env map[string]string) string {
 	return ".codex"
 }
 
-// codexStartupCoordinator serializes `codex app-server` startup per CODEX_HOME
+// StartupCoordinator serializes `codex app-server` startup per CODEX_HOME
 // so concurrent session boots do not race on Codex's shared SQLite state DB.
-type codexStartupCoordinator struct {
+type StartupCoordinator struct {
 	mu    sync.Mutex
 	tails map[string]chan struct{}
 }
 
-func (c *codexStartupCoordinator) acquire(ctx context.Context, key string) (func(), error) {
+func (c *StartupCoordinator) Acquire(ctx context.Context, key string) (func(), error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -170,10 +172,10 @@ func (c *codexStartupCoordinator) acquire(ctx context.Context, key string) (func
 	return release, nil
 }
 
-// resumeCodexThread calls thread/resume and, if Codex reports the thread is
+// ResumeThread calls thread/resume and, if Codex reports the thread is
 // archived, calls thread/unarchive (ignoring "no archived rollout found") and
 // retries thread/resume once.
-func resumeCodexThread(ctx context.Context, client *appserver.AppServerClient, params appserver.ThreadResumeParams) (appserver.ThreadResumeResult, error) {
+func ResumeThread(ctx context.Context, client *appserver.AppServerClient, params appserver.ThreadResumeParams) (appserver.ThreadResumeResult, error) {
 	res, err := client.ThreadResume(ctx, params)
 	if err == nil || !isCodexArchivedThreadError(err) {
 		return res, err
@@ -184,35 +186,35 @@ func resumeCodexThread(ctx context.Context, client *appserver.AppServerClient, p
 	return client.ThreadResume(ctx, params)
 }
 
-type codexServerLaunchConfig struct {
-	runDir          string
-	sessionID       string
-	project         string
-	split           appserver.RemoteLaunchSplit
-	serverEnv       map[string]string
-	stateDirKey     string
+type ServerLaunchConfig struct {
+	RunDir          string
+	SessionID       string
+	Project         string
+	Split           appserver.RemoteLaunchSplit
+	ServerEnv       map[string]string
+	StateDirKey     string
 	CoreBinary      string
 	BuildHash       string
 	CodexRunID      string
 	WriteAheadRunID func(codexRunID string) error
-	// checked is the validated CheckedLaunch used by buildCodexServerCommand
+	// Checked is the validated launchgate.CheckedLaunch used by BuildServerCommand
 	// (Invariant I9, #184-5).
-	checked CheckedLaunch
-	// sandbox is the workspace sandbox the app-server runs in, which runs
+	Checked launchgate.CheckedLaunch
+	// Sandbox is the workspace sandbox the app-server runs in, which runs
 	// the session's tools; nil for none.
-	sandbox *sandbox.Spec
-	// sandboxed is the authoritative sandbox flag derived from Record.Def.Sandbox
+	Sandbox *sandbox.Spec
+	// Sandboxed is the authoritative sandbox flag derived from Record.Def.Sandbox
 	// / Run.Persist().Launch.Sandbox so reattached sessions never fall back to
-	// unsandboxed controls when sandbox == nil (#184-4).
-	sandboxed bool
-	// savedOverrides carries persisted RunPersist.Exec.CodexOverrides across
+	// unsandboxed controls when Sandbox == nil (#184-4).
+	Sandboxed bool
+	// SavedOverrides carries persisted RunPersist.Exec.CodexOverrides across
 	// daemon restart reattachment (#184-4).
-	savedOverrides json.RawMessage
-	// run attaches the active sessionstore.Run before attachCodexBridge runs.
-	run *sessionstore.Run
-	// usageReporter shares the session's codexUsageReporter between restorePTY
-	// and reattachCodexBridge so boot auth binds before initUsage is reported.
-	usageReporter *codexUsageReporter
+	SavedOverrides json.RawMessage
+	// Run attaches the active sessionstore.Run before Manager.Attach runs.
+	Run *sessionstore.Run
+	// UsageReporter shares the session's UsageReporter between restorePTY
+	// and Manager.Reattach so boot auth binds before initUsage is reported.
+	UsageReporter *UsageReporter
 }
 
 type codexStartedServer struct {
@@ -226,12 +228,12 @@ type codexStartedServer struct {
 	initRes    appserver.InitializeResult
 }
 
-type codexAbortOptions struct {
+type AbortOptions struct {
 	GracePeriod           time.Duration
 	ForceRestartOnTimeout *bool // nil defaults to true
 }
 
-type codexAbortResult struct {
+type AbortResult struct {
 	HadActiveTurn bool
 	Aborted       bool
 	ForcedRestart bool
@@ -241,43 +243,43 @@ type codexAbortResult struct {
 
 type inFlightAbort struct {
 	done   chan struct{}
-	result codexAbortResult
+	result AbortResult
 }
 
-// codexRestartOutcome holds the newly started server and TUI launch spec
+// RestartOutcome holds the newly started server and TUI launch spec
 // produced during force-recovery restart.
-type codexRestartOutcome struct {
-	client        *appserver.AppServerClient
-	coreClient    *core.Client
-	codexRunID    string
-	cmd           *exec.Cmd
-	exited        chan struct{}
-	cleanupFiles  func()
-	userAgent     string
-	initUsage     *protocol.Usage
-	bootAuth      appserver.EffectiveAuth
-	modelProvider string
-	initGoal      *protocol.GoalStatus
-	initFastMode  bool
-	initModels    []agent.ModelInfo
-	initEntries   []appserver.ModelListEntry
-	initModel     string
-	initEffort    string
-	initMode      string
-	initCollab    string
-	initApproval  string
-	initSandbox   string
-	threadID      string
-	threadPath    string
-	resumedThread bool
-	tuiCmd        []string
-	tuiEnv        map[string]string
+type RestartOutcome struct {
+	Client        *appserver.AppServerClient
+	CoreClient    *core.Client
+	CodexRunID    string
+	Cmd           *exec.Cmd
+	Exited        chan struct{}
+	CleanupFiles  func()
+	UserAgent     string
+	InitUsage     *protocol.Usage
+	BootAuth      appserver.EffectiveAuth
+	ModelProvider string
+	InitGoal      *protocol.GoalStatus
+	InitFastMode  bool
+	InitModels    []agent.ModelInfo
+	InitEntries   []appserver.ModelListEntry
+	InitModel     string
+	InitEffort    string
+	InitMode      string
+	InitCollab    string
+	InitApproval  string
+	InitSandbox   string
+	ThreadID      string
+	ThreadPath    string
+	ResumedThread bool
+	TUICmd        []string
+	TUIEnv        map[string]string
 }
 
-// codexBridge owns a session's managed `codex app-server` subprocess and its
+// Bridge owns a session's managed `codex app-server` subprocess and its
 // WebSocket JSON-RPC observer/controller connection.
-type codexBridge struct {
-	d         *Daemon
+type Bridge struct {
+	store     *sessionstore.Store
 	run       *sessionstore.Run
 	sessionID string
 
@@ -285,8 +287,8 @@ type codexBridge struct {
 	cancel    context.CancelFunc
 	closeOnce sync.Once
 
-	launchCfg     *codexServerLaunchConfig
-	restartServer func(ctx context.Context, prevThreadID string) (*codexRestartOutcome, error)
+	launchCfg     *ServerLaunchConfig
+	restartServer func(ctx context.Context, prevThreadID string, overrides RestartOverrides) (*RestartOutcome, error)
 	sandboxed     bool // authoritative sandbox state derived from Record/Run (#184-4)
 
 	mu                        sync.Mutex
@@ -312,7 +314,7 @@ type codexBridge struct {
 	initUsage                 *protocol.Usage
 	bootAuth                  appserver.EffectiveAuth
 	modelProvider             string
-	usageReporter             *codexUsageReporter
+	usageReporter             *UsageReporter
 	initGoal                  *protocol.GoalStatus
 	goalUnsupported           bool
 	fastMode                  bool
@@ -433,12 +435,12 @@ func (w *codexSideWaiter) result() (string, error) {
 	return strings.TrimSpace(w.chunks.String()), nil
 }
 
-func newCodexBridge(parent context.Context, sessionID string, client *appserver.AppServerClient, cmd *exec.Cmd, exited chan struct{}, cleanupFiles func()) *codexBridge {
+func NewBridge(parent context.Context, sessionID string, client *appserver.AppServerClient, cmd *exec.Cmd, exited chan struct{}, cleanupFiles func()) *Bridge {
 	if parent == nil {
 		parent = context.Background()
 	}
 	ctx, cancel := context.WithCancel(parent)
-	b := &codexBridge{
+	b := &Bridge{
 		sessionID:      sessionID,
 		epoch:          1,
 		swapped:        make(chan struct{}),
@@ -461,11 +463,11 @@ func newCodexBridge(parent context.Context, sessionID string, client *appserver.
 	if exited != nil {
 		b.watchProcessExit(exited, 1)
 	}
-	b.attachSideRequestHandler(client)
+	b.AttachSideRequestHandler(client)
 	return b
 }
 
-func (b *codexBridge) setUsageReporter(r *codexUsageReporter) {
+func (b *Bridge) SetUsageReporter(r *UsageReporter) {
 	if b == nil {
 		return
 	}
@@ -474,7 +476,7 @@ func (b *codexBridge) setUsageReporter(r *codexUsageReporter) {
 	b.mu.Unlock()
 }
 
-func (b *codexBridge) getUsageReporter() *codexUsageReporter {
+func (b *Bridge) getUsageReporter() *UsageReporter {
 	if b == nil {
 		return nil
 	}
@@ -483,7 +485,7 @@ func (b *codexBridge) getUsageReporter() *codexUsageReporter {
 	return b.usageReporter
 }
 
-func (b *codexBridge) initialAuth() appserver.EffectiveAuth {
+func (b *Bridge) InitialAuth() appserver.EffectiveAuth {
 	if b == nil {
 		return appserver.EffectiveAuth{}
 	}
@@ -492,7 +494,229 @@ func (b *codexBridge) initialAuth() appserver.EffectiveAuth {
 	return b.bootAuth
 }
 
-func (b *codexBridge) getModelProvider() string {
+// SetBootState binds initial effective auth and optional initial usage snapshot
+// before Attach runs.
+func (b *Bridge) SetBootState(auth appserver.EffectiveAuth, initUsage *protocol.Usage) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.bootAuth = auth
+	b.initUsage = initUsage
+	b.mu.Unlock()
+}
+
+// ApplyBootSnapshot applies a BootSnapshot onto b.
+func (b *Bridge) ApplyBootSnapshot(snap BootSnapshot) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.applyBootSnapshotLocked(snap)
+	b.mu.Unlock()
+}
+
+func (b *Bridge) applyBootSnapshotLocked(snap BootSnapshot) {
+	b.bootAuth = snap.BootAuth
+	b.modelProvider = snap.ModelProvider
+	b.initFastMode = snap.FastMode
+	b.fastMode = snap.FastMode
+	b.modelCatalog = snap.Models
+	b.modelEntries = snap.Entries
+	b.model = snap.Model
+	b.effort = snap.Effort
+	b.approvalPolicy = snap.Approval
+	b.sandboxMode = snap.Sandbox
+	b.collabMode = snap.CollabMode
+	b.permissionMode = snap.PermMode
+	if snap.Usage != nil && !snap.Usage.IsZero() {
+		b.initUsage = snap.Usage
+	}
+}
+
+// SetStore attaches the daemon's sessionstore.Store directly to b.
+func (b *Bridge) SetStore(store *sessionstore.Store) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.store = store
+	b.mu.Unlock()
+}
+
+// SetRun binds the active sessionstore.Run to b.
+func (b *Bridge) SetRun(run *sessionstore.Run) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.run = run
+	b.mu.Unlock()
+}
+
+// SetLaunchConfig attaches cfg to b (used by reattach and tests).
+func (b *Bridge) SetLaunchConfig(cfg *ServerLaunchConfig) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.launchCfg = cfg
+	b.mu.Unlock()
+}
+
+// LaunchConfig returns the bridge's launch configuration, if set.
+func (b *Bridge) LaunchConfig() *ServerLaunchConfig {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.launchCfg
+}
+
+// Subscribed reports whether the bridge has subscribed to the current thread.
+func (b *Bridge) Subscribed() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.subscribed
+}
+
+// IsIgnored reports whether tid is currently tracked as an ignored side/subagent thread.
+func (b *Bridge) IsIgnored(tid string) bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, ok := b.ignored[tid]
+	return ok
+}
+
+// Exited returns the channel closed when the bridge's direct app-server
+// process exits, or nil if none is attached.
+func (b *Bridge) Exited() <-chan struct{} {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.exited
+}
+
+// SetRestartServer installs a custom restart hook used by ForceRestart
+// (for crash-reattach recovery and tests).
+func (b *Bridge) SetRestartServer(fn func(ctx context.Context, prevThreadID string, overrides RestartOverrides) (*RestartOutcome, error)) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.restartServer = fn
+	b.mu.Unlock()
+}
+
+// CoreClient returns the attached mako-core client hosting this Codex server,
+// or nil when running directly under the daemon.
+func (b *Bridge) CoreClient() *core.Client {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.coreClient
+}
+
+// Epoch returns b's current connection generation counter.
+func (b *Bridge) Epoch() uint64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.epoch
+}
+
+// SetSandboxed marks b as running under Mako's workspace sandbox.
+func (b *Bridge) SetSandboxed(v bool) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.sandboxed = v
+	b.mu.Unlock()
+}
+
+// SetModelCatalog sets b's model catalog (used by controls tests).
+func (b *Bridge) SetModelCatalog(models []agent.ModelInfo) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.modelCatalog = models
+	b.mu.Unlock()
+}
+
+// SettingsState returns b's current model, reasoning effort, permission mode,
+// and fast-mode state.
+func (b *Bridge) SettingsState() (model, effort, mode string, fast bool) {
+	if b == nil {
+		return "", "", "", false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.model, b.effort, b.permissionMode, b.fastMode
+}
+
+// CodexRunID returns the core RunID currently configured on b, if any.
+func (b *Bridge) CodexRunID() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.launchCfg == nil {
+		return ""
+	}
+	return b.launchCfg.CodexRunID
+}
+
+// ActiveTurn reports whether a Codex turn is currently active and its turn ID.
+func (b *Bridge) ActiveTurn() (active bool, turnID string) {
+	if b == nil {
+		return false, ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.turnActive, b.activeTurnID
+}
+
+// TaskEpoch returns the session task-bridge authority epoch currently bound to b.
+func (b *Bridge) TaskEpoch() uint64 {
+	if b == nil {
+		return 0
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.taskEpoch
+}
+
+// SetThreadState sets b's active thread ID, optional pending rollout path,
+// subscription flag, and conversation-bound flag.
+func (b *Bridge) SetThreadState(id, pendingPath string, subscribed, bound bool) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.tid = id
+	b.pendingPath = pendingPath
+	b.subscribed = subscribed
+	b.bound = bound
+	b.mu.Unlock()
+}
+
+func (b *Bridge) getModelProvider() string {
 	if b == nil {
 		return ""
 	}
@@ -501,7 +725,7 @@ func (b *codexBridge) getModelProvider() string {
 	return b.modelProvider
 }
 
-func (b *codexBridge) getLaunchSplitAndEnv() (appserver.RemoteLaunchSplit, map[string]string) {
+func (b *Bridge) getLaunchSplitAndEnv() (appserver.RemoteLaunchSplit, map[string]string) {
 	if b == nil {
 		return appserver.RemoteLaunchSplit{}, nil
 	}
@@ -510,10 +734,10 @@ func (b *codexBridge) getLaunchSplitAndEnv() (appserver.RemoteLaunchSplit, map[s
 	if b.launchCfg == nil {
 		return appserver.RemoteLaunchSplit{}, nil
 	}
-	return b.launchCfg.split, b.launchCfg.serverEnv
+	return b.launchCfg.Split, b.launchCfg.ServerEnv
 }
 
-func (b *codexBridge) ensureInitLocked() {
+func (b *Bridge) ensureInitLocked() {
 	if b.epoch == 0 {
 		b.epoch = 1
 	}
@@ -546,7 +770,7 @@ func (b *codexBridge) ensureInitLocked() {
 	}
 }
 
-func (b *codexBridge) watchProcessExit(done <-chan struct{}, gen uint64) {
+func (b *Bridge) watchProcessExit(done <-chan struct{}, gen uint64) {
 	go func() {
 		select {
 		case <-done:
@@ -559,7 +783,7 @@ func (b *codexBridge) watchProcessExit(done <-chan struct{}, gen uint64) {
 // onProcessExit handles a managed app-server process exiting. Exits belonging
 // to superseded epochs or occurring during an intentional restart are ignored
 // so stale process exits cannot corrupt a newly started generation.
-func (b *codexBridge) onProcessExit(gen uint64) {
+func (b *Bridge) onProcessExit(gen uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed || b.restarting || b.epoch != gen {
@@ -569,14 +793,14 @@ func (b *codexBridge) onProcessExit(gen uint64) {
 	b.failSideWaitersLocked(errors.New("codex app-server: exited"))
 }
 
-func (b *codexBridge) signalSwapLocked() {
+func (b *Bridge) signalSwapLocked() {
 	if b.swapped != nil {
 		close(b.swapped)
 	}
 	b.swapped = make(chan struct{})
 }
 
-func (b *codexBridge) currentClient() *appserver.AppServerClient {
+func (b *Bridge) CurrentClient() *appserver.AppServerClient {
 	if b == nil {
 		return nil
 	}
@@ -585,20 +809,20 @@ func (b *codexBridge) currentClient() *appserver.AppServerClient {
 	return b.client
 }
 
-func (b *codexBridge) activeStream() (*appserver.AppServerClient, uint64, <-chan struct{}, bool) {
+func (b *Bridge) activeStream() (*appserver.AppServerClient, uint64, <-chan struct{}, bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.ensureInitLocked()
 	return b.client, b.epoch, b.swapped, b.restarting
 }
 
-func (b *codexBridge) isCurrentEpoch(gen uint64) bool {
+func (b *Bridge) isCurrentEpoch(gen uint64) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return !b.closed && b.epoch == gen
 }
 
-func (b *codexBridge) shouldContinueAfterEOF(gen uint64) bool {
+func (b *Bridge) shouldContinueAfterEOF(gen uint64) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.closed || b.ctx.Err() != nil {
@@ -607,20 +831,20 @@ func (b *codexBridge) shouldContinueAfterEOF(gen uint64) bool {
 	return b.restarting || b.epoch != gen
 }
 
-func (b *codexBridge) threadID() string {
+func (b *Bridge) ThreadID() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.tid
 }
 
-func (b *codexBridge) setThread(id string, subscribed bool) {
+func (b *Bridge) SetThread(id string, subscribed bool) {
 	b.mu.Lock()
 	b.tid = id
 	b.subscribed = subscribed
 	b.mu.Unlock()
 }
 
-func (b *codexBridge) seqFor(emittedAtMs int64) int64 {
+func (b *Bridge) seqFor(emittedAtMs int64) int64 {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	ts := time.Now().UnixNano()
@@ -632,7 +856,7 @@ func (b *codexBridge) seqFor(emittedAtMs int64) int64 {
 	return seq
 }
 
-func (b *codexBridge) advanceSeq(watermark int64) {
+func (b *Bridge) advanceSeq(watermark int64) {
 	b.mu.Lock()
 	if watermark > b.lastSeq {
 		b.lastSeq = watermark
@@ -640,7 +864,7 @@ func (b *codexBridge) advanceSeq(watermark int64) {
 	b.mu.Unlock()
 }
 
-func (b *codexBridge) resetTurnLocked(turnID string) {
+func (b *Bridge) resetTurnLocked(turnID string) {
 	b.activeTurn = turnID
 	b.itemIndices = map[string]int32{}
 	b.nextBlock = 0
@@ -649,7 +873,7 @@ func (b *codexBridge) resetTurnLocked(turnID string) {
 	b.fgProcesses = map[string]bool{}
 }
 
-func (b *codexBridge) noteTurnStartedLocked(turnID string) {
+func (b *Bridge) noteTurnStartedLocked(turnID string) {
 	b.turnActive = true
 	if turnID != "" {
 		b.activeTurnID = turnID
@@ -660,7 +884,7 @@ func (b *codexBridge) noteTurnStartedLocked(turnID string) {
 	}
 }
 
-func (b *codexBridge) settleTurnLocked() {
+func (b *Bridge) settleTurnLocked() {
 	b.turnActive = false
 	b.activeTurnID = ""
 	if b.turnDone != nil {
@@ -669,11 +893,11 @@ func (b *codexBridge) settleTurnLocked() {
 	}
 }
 
-func (b *codexBridge) isStaleTurnLocked(turnID string) bool {
+func (b *Bridge) isStaleTurnLocked(turnID string) bool {
 	return b.turnActive && b.activeTurnID != "" && turnID != "" && b.activeTurnID != turnID
 }
 
-func (b *codexBridge) markTurnCompletedLocked(turnID string) bool {
+func (b *Bridge) markTurnCompletedLocked(turnID string) bool {
 	if turnID == "" {
 		return true
 	}
@@ -690,7 +914,7 @@ func (b *codexBridge) markTurnCompletedLocked(turnID string) bool {
 	return true
 }
 
-func (b *codexBridge) waitAbort(ctx context.Context) error {
+func (b *Bridge) waitAbort(ctx context.Context) error {
 	for {
 		b.mu.Lock()
 		inFlight := b.aborting
@@ -708,7 +932,7 @@ func (b *codexBridge) waitAbort(ctx context.Context) error {
 	}
 }
 
-func (b *codexBridge) blockIndexLocked(itemID string) int32 {
+func (b *Bridge) blockIndexLocked(itemID string) int32 {
 	if b.itemIndices == nil {
 		b.itemIndices = map[string]int32{}
 	}
@@ -721,13 +945,13 @@ func (b *codexBridge) blockIndexLocked(itemID string) int32 {
 	return idx
 }
 
-func (b *codexBridge) userAgent() string {
+func (b *Bridge) UserAgent() string {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	return b.serverUserAgent
 }
 
-func (b *codexBridge) hasCore() bool {
+func (b *Bridge) HasCore() bool {
 	if b == nil {
 		return false
 	}
@@ -736,7 +960,7 @@ func (b *codexBridge) hasCore() bool {
 	return b.coreClient != nil
 }
 
-func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func(), *session.Session, uint64) {
+func (b *Bridge) beginTeardownLocked() (*appserver.AppServerClient, *core.Client, *exec.Cmd, chan struct{}, func(), *session.Session, uint64) {
 	b.closed = true
 	b.epoch++
 	b.restarting = false
@@ -763,7 +987,7 @@ func (b *codexBridge) beginTeardownLocked() (*appserver.AppServerClient, *core.C
 	return client, coreClient, cmd, exited, cleanupFiles, sess, taskEpoch
 }
 
-func (b *codexBridge) releaseTaskBridge(fallback *session.Session) {
+func (b *Bridge) releaseTaskBridge(fallback *session.Session) {
 	if b == nil {
 		return
 	}
@@ -780,7 +1004,7 @@ func (b *codexBridge) releaseTaskBridge(fallback *session.Session) {
 	}
 }
 
-func (b *codexBridge) rebindTaskBridge(s *session.Session, epoch uint64) {
+func (b *Bridge) RebindTaskBridge(s *session.Session, epoch uint64) {
 	if b == nil || s == nil {
 		return
 	}
@@ -797,7 +1021,7 @@ func (b *codexBridge) rebindTaskBridge(s *session.Session, epoch uint64) {
 // Detach disconnects from the WebSocket client and core control socket without
 // terminating the managed app-server process or deleting its transport files.
 // Safe to call multiple times; once detached, a subsequent Close is a no-op.
-func (b *codexBridge) Detach() {
+func (b *Bridge) Detach() {
 	if b == nil {
 		return
 	}
@@ -830,7 +1054,7 @@ func (b *codexBridge) Detach() {
 // Close tears down the WebSocket client, terminates the managed app-server
 // process group (or closes its core), and removes socket/token files. Safe to
 // call multiple times.
-func (b *codexBridge) Close() {
+func (b *Bridge) Close() {
 	if b == nil {
 		return
 	}
@@ -856,7 +1080,7 @@ func (b *codexBridge) Close() {
 	})
 }
 
-func (b *codexBridge) scheduleBackgroundRefresh(s *session.Session) {
+func (b *Bridge) ScheduleBackgroundRefresh(s *session.Session) {
 	if b == nil || s == nil {
 		return
 	}
@@ -883,7 +1107,7 @@ func (b *codexBridge) scheduleBackgroundRefresh(s *session.Session) {
 	go b.runBackgroundRefresh(s, worker)
 }
 
-func (b *codexBridge) runBackgroundRefresh(s *session.Session, worker uint64) {
+func (b *Bridge) runBackgroundRefresh(s *session.Session, worker uint64) {
 	clearWorkerLocked := func() {
 		if b.bgWorker == worker {
 			b.bgInFlight = false
@@ -948,8 +1172,8 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session, worker uint64) {
 				if b.bgTimer != nil {
 					b.bgTimer.Stop()
 				}
-				b.bgTimer = time.AfterFunc(codexBGPollInterval, func() {
-					b.scheduleBackgroundRefresh(s)
+				b.bgTimer = time.AfterFunc(BGPollInterval, func() {
+					b.ScheduleBackgroundRefresh(s)
 				})
 			}
 			b.mu.Unlock()
@@ -1018,8 +1242,8 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session, worker uint64) {
 			if b.bgTimer != nil {
 				b.bgTimer.Stop()
 			}
-			b.bgTimer = time.AfterFunc(codexBGPollInterval, func() {
-				b.scheduleBackgroundRefresh(s)
+			b.bgTimer = time.AfterFunc(BGPollInterval, func() {
+				b.ScheduleBackgroundRefresh(s)
 			})
 		}
 		b.mu.Unlock()
@@ -1027,7 +1251,7 @@ func (b *codexBridge) runBackgroundRefresh(s *session.Session, worker uint64) {
 	}
 }
 
-func (b *codexBridge) listBackgroundTerminals(client *appserver.AppServerClient, tid string) ([]appserver.BackgroundTerminal, error) {
+func (b *Bridge) listBackgroundTerminals(client *appserver.AppServerClient, tid string) ([]appserver.BackgroundTerminal, error) {
 	if client == nil {
 		return nil, errors.New("codex app-server: disconnected")
 	}
@@ -1036,8 +1260,8 @@ func (b *codexBridge) listBackgroundTerminals(client *appserver.AppServerClient,
 	return client.ThreadBackgroundTerminalsList(tctx, tid)
 }
 
-func (b *codexBridge) resolveThreadID(ctx context.Context, client *appserver.AppServerClient) (string, error) {
-	tid := b.threadID()
+func (b *Bridge) resolveThreadID(ctx context.Context, client *appserver.AppServerClient) (string, error) {
+	tid := b.ThreadID()
 	if tid == "" && client != nil {
 		// On a brand-new session where the TUI creates the thread, ThreadLoadedList
 		// can discover the active thread even before the thread/started notification
@@ -1057,14 +1281,14 @@ func (b *codexBridge) resolveThreadID(ctx context.Context, client *appserver.App
 	return tid, nil
 }
 
-func (b *codexBridge) goalActionCapabilities() (canEdit, canClear bool) {
+func (b *Bridge) GoalActionCapabilities() (canEdit, canClear bool) {
 	b.mu.Lock()
 	supported := !b.goalUnsupported
 	b.mu.Unlock()
 	return supported, supported
 }
 
-func (b *codexBridge) markGoalUnsupported(s *session.Session) {
+func (b *Bridge) MarkGoalUnsupported(s *session.Session) {
 	b.mu.Lock()
 	b.goalUnsupported = true
 	b.mu.Unlock()
@@ -1090,7 +1314,7 @@ func isCodexGoalUnsupportedError(err error) bool {
 }
 
 // setGoal updates or sets the active Codex thread's goal via `thread/goal/set`.
-func (b *codexBridge) setGoal(ctx context.Context, s *session.Session, objective string) error {
+func (b *Bridge) SetGoal(ctx context.Context, s *session.Session, objective string) error {
 	if ctx == nil {
 		ctx = b.ctx
 	}
@@ -1100,11 +1324,11 @@ func (b *codexBridge) setGoal(ctx context.Context, s *session.Session, objective
 	if err := b.waitAbort(tctx); err != nil {
 		return err
 	}
-	client := b.currentClient()
+	client := b.CurrentClient()
 	if client == nil {
 		return errors.New("codex app-server: disconnected")
 	}
-	if canEdit, _ := b.goalActionCapabilities(); !canEdit {
+	if canEdit, _ := b.GoalActionCapabilities(); !canEdit {
 		return &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "this Codex version does not support thread goal RPCs"}
 	}
 	tid, err := b.resolveThreadID(tctx, client)
@@ -1117,13 +1341,13 @@ func (b *codexBridge) setGoal(ctx context.Context, s *session.Session, objective
 	})
 	if err != nil {
 		if isCodexGoalUnsupportedError(err) {
-			b.markGoalUnsupported(s)
+			b.MarkGoalUnsupported(s)
 			return &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "this Codex version does not support thread goal RPCs"}
 		}
 		return err
 	}
 	if s != nil && res.Goal != nil {
-		canEdit, canClear := b.goalActionCapabilities()
+		canEdit, canClear := b.GoalActionCapabilities()
 		if goal := appserver.MapThreadGoal(res.Goal, tid, canEdit, canClear, time.Now()); goal != nil {
 			s.ReportBridgeGoal(goal)
 		}
@@ -1132,7 +1356,7 @@ func (b *codexBridge) setGoal(ctx context.Context, s *session.Session, objective
 }
 
 // clearGoal clears the active Codex thread's goal via `thread/goal/clear`.
-func (b *codexBridge) clearGoal(ctx context.Context, s *session.Session) error {
+func (b *Bridge) ClearGoal(ctx context.Context, s *session.Session) error {
 	if ctx == nil {
 		ctx = b.ctx
 	}
@@ -1142,11 +1366,11 @@ func (b *codexBridge) clearGoal(ctx context.Context, s *session.Session) error {
 	if err := b.waitAbort(tctx); err != nil {
 		return err
 	}
-	client := b.currentClient()
+	client := b.CurrentClient()
 	if client == nil {
 		return errors.New("codex app-server: disconnected")
 	}
-	if _, canClear := b.goalActionCapabilities(); !canClear {
+	if _, canClear := b.GoalActionCapabilities(); !canClear {
 		return &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "this Codex version does not support thread goal RPCs"}
 	}
 	tid, err := b.resolveThreadID(tctx, client)
@@ -1156,7 +1380,7 @@ func (b *codexBridge) clearGoal(ctx context.Context, s *session.Session) error {
 	res, err := client.ThreadGoalClear(tctx, tid)
 	if err != nil {
 		if isCodexGoalUnsupportedError(err) {
-			b.markGoalUnsupported(s)
+			b.MarkGoalUnsupported(s)
 			return &protocol.CodedError{Code: protocol.CodeUnsupported, Message: "this Codex version does not support thread goal RPCs"}
 		}
 		return err
@@ -1173,7 +1397,7 @@ func (b *codexBridge) clearGoal(ctx context.Context, s *session.Session) error {
 // when idle on a materialized thread, or defers the serviceTier override to the
 // next turn/start when a turn is active, no thread is bound yet, or the thread
 // has no rollout yet (-32600). Global Codex config is never modified.
-func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabled bool) error {
+func (b *Bridge) SetFastMode(ctx context.Context, s *session.Session, enabled bool) error {
 	if ctx == nil {
 		ctx = b.ctx
 	}
@@ -1198,7 +1422,7 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 	tier := appserver.ServiceTierForFastMode(enabled)
 	dirty := true
 	if tid != "" && !turnActive {
-		_, err := resumeCodexThread(tctx, client, appserver.ThreadResumeParams{
+		_, err := ResumeThread(tctx, client, appserver.ThreadResumeParams{
 			ThreadID:     tid,
 			ExcludeTurns: true,
 			ServiceTier:  tier,
@@ -1227,6 +1451,7 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 	b.fastMode = enabled
 	b.serviceTierOverride = tier
 	b.serviceTierDirty = dirty
+	store, run := b.store, b.run
 	b.mu.Unlock()
 
 	b.persistOverrides()
@@ -1235,8 +1460,8 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 		s.ReportFastMode(enabled)
 		s.Report(&protocol.Usage{FastMode: new(enabled)})
 	}
-	if b.d != nil && b.run != nil {
-		b.d.storeSessions().RunReportProvider(b.run, sessionstore.ProviderUpdate{
+	if store != nil && run != nil {
+		store.RunReportProvider(run, sessionstore.ProviderUpdate{
 			FastMode: &enabled,
 		})
 	}
@@ -1249,12 +1474,12 @@ func (b *codexBridge) setFastMode(ctx context.Context, s *session.Session, enabl
 // or server without queue support). When a deferred serviceTier override is
 // pending and idle, `turn/start` is attempted first so the tier override takes
 // effect for this and subsequent turns.
-func (b *codexBridge) deliverMessage(ctx context.Context, text string) error {
-	_, err := b.deliverMessageStatus(ctx, text)
+func (b *Bridge) DeliverMessage(ctx context.Context, text string) error {
+	_, err := b.DeliverMessageStatus(ctx, text)
 	return err
 }
 
-func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (DeliveryStatus, error) {
+func (b *Bridge) DeliverMessageStatus(ctx context.Context, text string) (bridgehost.DeliveryStatus, error) {
 	if ctx == nil {
 		ctx = b.ctx
 	}
@@ -1264,17 +1489,17 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 	// Serialize behind any in-flight abort/restart so a stale interrupt cannot
 	// race past and abort the newly delivered turn.
 	if err := b.waitAbort(tctx); err != nil {
-		return DeliveryUnsentError, err
+		return bridgehost.DeliveryUnsentError, err
 	}
 
-	client := b.currentClient()
+	client := b.CurrentClient()
 	if client == nil {
-		return DeliveryUnsentError, errors.New("codex app-server: disconnected")
+		return bridgehost.DeliveryUnsentError, errors.New("codex app-server: disconnected")
 	}
 
 	tid, err := b.resolveThreadID(tctx, client)
 	if err != nil {
-		return DeliveryUnsentError, err
+		return bridgehost.DeliveryUnsentError, err
 	}
 
 	input := []appserver.UserInput{{Type: "text", Text: text}}
@@ -1305,27 +1530,27 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 			}
 			b.mu.Unlock()
 			b.persistOverrides()
-			return DeliveryAccepted, nil
+			return bridgehost.DeliveryAccepted, nil
 		}
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {
-			return DeliveryUncertain, startErr
+			return bridgehost.DeliveryUncertain, startErr
 		}
 		if !appserver.IsInvalidRequest(startErr) && !isCodexTurnBusyError(startErr) {
-			return DeliveryUnsentError, startErr
+			return bridgehost.DeliveryUnsentError, startErr
 		}
 		// Busy or -32600: fall back to thread/queue/add keeping pending overrides dirty.
 	}
 
 	_, err = client.ThreadQueueAdd(tctx, appserver.ThreadQueueAddParams{
 		ThreadID:            tid,
-		ClientUserMessageID: conversationUUID(),
+		ClientUserMessageID: bridgehost.NewUUID(),
 		Input:               input,
 	})
 	if err == nil || errors.Is(err, appserver.ErrResponseDecode) {
-		return DeliveryAccepted, nil
+		return bridgehost.DeliveryAccepted, nil
 	}
 	if errors.Is(err, appserver.ErrResponseUncertain) {
-		return DeliveryUncertain, err
+		return bridgehost.DeliveryUncertain, err
 	}
 	if appserver.IsInvalidRequest(err) && !triedTurnStart {
 		params := appserver.TurnStartParams{
@@ -1344,12 +1569,12 @@ func (b *codexBridge) deliverMessageStatus(ctx context.Context, text string) (De
 			}
 			b.mu.Unlock()
 			b.persistOverrides()
-			return DeliveryAccepted, nil
+			return bridgehost.DeliveryAccepted, nil
 		}
 		if errors.Is(startErr, appserver.ErrResponseUncertain) {
-			return DeliveryUncertain, startErr
+			return bridgehost.DeliveryUncertain, startErr
 		}
-		return DeliveryUnsentError, startErr
+		return bridgehost.DeliveryUnsentError, startErr
 	}
-	return DeliveryUnsentError, err
+	return bridgehost.DeliveryUnsentError, err
 }

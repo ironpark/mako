@@ -15,6 +15,7 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/usage"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -63,7 +64,7 @@ func (d *Daemon) sessionUsageForLaunch(
 	launchEnv map[string]string,
 	sandboxMode string,
 	origCmd []string,
-	bridge *codexBridge,
+	bridge *codexbridge.Bridge,
 ) (usageAccount string, onReport func(*protocol.Usage), bind func(*session.Session), teardown func()) {
 	env, ok := d.sessionUsageEnv(agentName, launchEnv, sandboxMode)
 	if !ok {
@@ -80,10 +81,10 @@ func (d *Daemon) sessionUsageForLaunch(
 
 	col := d.usageCollector()
 	baseAcct := col.AccountOfCommand(agentName, env, origCmd, nil)
-	reporter := newCodexUsageReporter(col, baseAcct)
+	reporter := codexbridge.NewUsageReporter(col, baseAcct)
 	if bridge != nil {
-		bridge.setUsageReporter(reporter)
-		reporter.ResolveImmediate(1, bridge.initialAuth())
+		bridge.SetUsageReporter(reporter)
+		reporter.ResolveImmediate(1, bridge.InitialAuth())
 		return reporter.EncodedAccount(), reporter.Report, func(s *session.Session) {
 			reporter.SetAccountSink(s.SetUsageAccount)
 		}, reporter.Close
@@ -133,7 +134,7 @@ func (d *Daemon) reattachedSessionUsageForRestore(
 	sandboxMode string,
 	launchCmd []string,
 	hasBridge bool,
-) (usageAccount string, onReport func(*protocol.Usage), reporter *codexUsageReporter, bind func(*session.Session), teardown func()) {
+) (usageAccount string, onReport func(*protocol.Usage), reporter *codexbridge.UsageReporter, bind func(*session.Session), teardown func()) {
 	if !usage.UsesSelfReportedAuth(agentName) {
 		acct, fn := d.reattachedSessionUsage(agentName, saved, launchEnv, sandboxMode)
 		return acct, fn, nil, nil, nil
@@ -149,7 +150,7 @@ func (d *Daemon) reattachedSessionUsageForRestore(
 	}
 
 	col := d.usageCollector()
-	rep := newCodexUsageReporter(col, acct)
+	rep := codexbridge.NewUsageReporter(col, acct)
 	if hasBridge {
 		// Wait for reattachCodexBridge to query live auth from the running
 		// codex app-server before resolving (preserving launch acct.Hash).

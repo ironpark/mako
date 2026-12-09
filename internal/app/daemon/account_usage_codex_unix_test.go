@@ -16,6 +16,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/usage"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -128,14 +129,14 @@ func TestCodexReattachRestoresSplitEnvSharesReporterAndFailsClosedOnLegacyCore(t
 	defer s2.Close()
 	bind(s2)
 
-	reattachCfg := &codexServerLaunchConfig{
-		runDir:        runDir,
-		sessionID:     s2.ID(),
-		project:       s2.Info().GetProject(),
-		split:         appserver.SplitRemoteLaunch(launchCmd),
-		serverEnv:     map[string]string{"CODEX_HOME": codexHome},
-		stateDirKey:   codexStateDirKey(map[string]string{"CODEX_HOME": codexHome}),
-		usageReporter: sharedRep,
+	reattachCfg := &codexbridge.ServerLaunchConfig{
+		RunDir:        runDir,
+		SessionID:     s2.ID(),
+		Project:       s2.Info().GetProject(),
+		Split:         appserver.SplitRemoteLaunch(launchCmd),
+		ServerEnv:     map[string]string{"CODEX_HOME": codexHome},
+		StateDirKey:   codexbridge.StateDirKey(map[string]string{"CODEX_HOME": codexHome}),
+		UsageReporter: sharedRep,
 	}
 	b2, err := d2.reattachCodexBridge(t.Context(), s2, s2.Info(), corewire.Metadata{
 		SessionID: s2.ID(),
@@ -147,12 +148,13 @@ func TestCodexReattachRestoresSplitEnvSharesReporterAndFailsClosedOnLegacyCore(t
 	}
 	defer b2.Close()
 
-	// Verify cfg.split and cfg.serverEnv survived on reattached bridge (Carbon P1 C-3).
-	if b2.launchCfg == nil || b2.launchCfg.split.Program != fakeCodex || b2.launchCfg.split.Effort != "high" {
-		t.Fatalf("reattached bridge missing split: %+v", b2.launchCfg)
+	// Verify cfg.Split and cfg.ServerEnv survived on reattached bridge (Carbon P1 C-3).
+	cfg2 := b2.LaunchConfig()
+	if cfg2 == nil || cfg2.Split.Program != fakeCodex || cfg2.Split.Effort != "high" {
+		t.Fatalf("reattached bridge missing split: %+v", cfg2)
 	}
-	if b2.launchCfg.serverEnv["CODEX_HOME"] != codexHome {
-		t.Fatalf("reattached bridge missing serverEnv: %+v", b2.launchCfg.serverEnv)
+	if cfg2.ServerEnv["CODEX_HOME"] != codexHome {
+		t.Fatalf("reattached bridge missing serverEnv: %+v", cfg2.ServerEnv)
 	}
 
 	// Verify reattached initUsage (61%) landed ONLY under launch token's HMAC account,
@@ -277,12 +279,12 @@ func TestCodexEndToEndOpenDetachAndRestorePTYAttribution(t *testing.T) {
 	if b2 == nil {
 		t.Fatal("reattached session missing codexBridge")
 	}
-	split2, env2 := b2.getLaunchSplitAndEnv()
-	if split2.Program != fakeCodex || split2.Effort != "high" {
-		t.Fatalf("restorePTY did not restore cfg.split: %+v", split2)
+	cfgRestored := b2.LaunchConfig()
+	if cfgRestored == nil || cfgRestored.Split.Program != fakeCodex || cfgRestored.Split.Effort != "high" {
+		t.Fatalf("restorePTY did not restore cfg.Split: %+v", cfgRestored)
 	}
-	if env2["CODEX_HOME"] != codexHome {
-		t.Fatalf("restorePTY did not restore cfg.serverEnv CODEX_HOME: %+v", env2)
+	if cfgRestored.ServerEnv["CODEX_HOME"] != codexHome {
+		t.Fatalf("restorePTY did not restore cfg.ServerEnv CODEX_HOME: %+v", cfgRestored.ServerEnv)
 	}
 
 	// Verify reattached initUsage (12%) landed under tokLaunch via shared reporter,

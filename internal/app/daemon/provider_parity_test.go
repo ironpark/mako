@@ -22,6 +22,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/wire/config"
@@ -360,15 +361,10 @@ func TestDeliveryUncertainPreventsPTYFallbackAndHostRetries(t *testing.T) {
 	d := New(config.Default(), slog.New(slog.DiscardHandler))
 	d.ctx = t.Context()
 	d.sessions.add(s)
-	bctx, bcancel := context.WithCancel(t.Context())
-	defer bcancel()
-	d.attachCodexBridge(s, &codexBridge{
-		sessionID: s.ID(),
-		client:    wsClient,
-		ctx:       bctx,
-		cancel:    bcancel,
-		tid:       "thread-uncertain",
-	})
+	b := codexbridge.NewBridge(t.Context(), s.ID(), wsClient, nil, nil, nil)
+	b.SetThread("thread-uncertain", false)
+	defer b.Close()
+	d.attachCodexBridge(s, b)
 
 	// 1. Direct sendToSession with tight timeout: request writes on wire, then times out -> DeliveryUncertain.
 	sendCtx, sendCancel := context.WithTimeout(t.Context(), 80*time.Millisecond)
@@ -787,16 +783,10 @@ func TestSavedPTYNotReclassifiedAsACPAndCodexDecodeAccepted(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer wsClient.Close()
-	bctx, bcancel := context.WithCancel(t.Context())
-	defer bcancel()
-	cb := &codexBridge{
-		sessionID: "codex-decode",
-		client:    wsClient,
-		ctx:       bctx,
-		cancel:    bcancel,
-		tid:       "th-decode",
-	}
-	st, err := cb.deliverMessageStatus(t.Context(), "do not type twice")
+	cb := codexbridge.NewBridge(t.Context(), "codex-decode", wsClient, nil, nil, nil)
+	cb.SetThread("th-decode", false)
+	defer cb.Close()
+	st, err := cb.DeliverMessageStatus(t.Context(), "do not type twice")
 	if st != DeliveryAccepted || err != nil {
 		t.Fatalf("deliverMessageStatus on result decode mismatch = (%v, %v), want (DeliveryAccepted, nil)", st, err)
 	}

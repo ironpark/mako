@@ -29,6 +29,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/skills"
 	"github.com/ironpark/mako/internal/agent/textgen"
 	"github.com/ironpark/mako/internal/agent/usage"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	mcpresolver "github.com/ironpark/mako/internal/dev/mcp/resolver"
 	"github.com/ironpark/mako/internal/mesh/device"
@@ -75,7 +77,7 @@ type Daemon struct {
 	recoveryErrs map[string]error
 	// confinement confines sandboxed launches; nil is the system's
 	// workspace sandbox (see workspaceSandbox).
-	confinement confinement
+	confinement launchgate.Confinement
 	// sandboxedWorktrees remembers canonical paths of worktrees that hosted a
 	// sandboxed session even after closeSession removes it from saved, so
 	// removeWorktreeLocal and session_close_cmd never run unsandboxed hooks in
@@ -87,9 +89,8 @@ type Daemon struct {
 	worktreeHooks               worktreeHookManager
 
 	sessions        *registry
-	codexMu         sync.Mutex
-	codexBridges    map[string]*codexBridge
-	codexStartup    codexStartupCoordinator
+	codexOnce       sync.Once
+	codex           *codexbridge.Manager
 	acpMu           sync.Mutex
 	acpBridges      map[string]*acpBridge
 	acpCatalog      acpCatalogCache
@@ -708,11 +709,9 @@ func (d *Daemon) closeShutdownSessions() (uint32, error) {
 	// A session can own both a PTY and a bridge. Count each ID once,
 	// including bridges whose session is no longer registered.
 	ids := map[string]bool{} // true when closeSession owns a session or journal entry
-	d.codexMu.Lock()
-	for id := range d.codexBridges {
+	for _, id := range d.codexMgr().SessionIDs() {
 		ids[id] = false
 	}
-	d.codexMu.Unlock()
 	d.acpMu.Lock()
 	for id := range d.acpBridges {
 		ids[id] = false

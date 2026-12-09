@@ -21,6 +21,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/metaprompt"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/plugin"
 	"github.com/ironpark/mako/internal/sys/safeexec"
@@ -431,7 +432,7 @@ func (h *daemonMetaPromptHost) Spawn(ctx context.Context, req metaprompt.SpawnRe
 		info *protocol.SessionInfo
 		err  error
 	)
-	spawnCtx := withSandboxOrigin(withSandboxFloor(opCtx, floor), SandboxOrigin{Parent: h.ref, ParentFloor: floor})
+	spawnCtx := launchgate.WithOrigin(withSandboxFloor(opCtx, floor), launchgate.SandboxOrigin{Parent: h.ref, ParentFloor: floor})
 	switch {
 	case h.remoteNode == "":
 		var s *session.Session

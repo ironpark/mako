@@ -15,6 +15,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/claude"
 	"github.com/ironpark/mako/internal/agent/codex"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -284,7 +285,7 @@ func TestMergeEnvSliceSanitizesAmbientForCodexAppServer(t *testing.T) {
 		"MAKO_SESSION=stale-session",
 		"MAKO_MCP_TOKEN_OLD=stale-token",
 	}
-	got := mergeEnvSlice(base, map[string]string{
+	got := codexbridge.MergeEnvSlice(base, map[string]string{
 		"MAKO_SESSION":        "fresh-session",
 		"MAKO_MCP_TOKEN_MAKO": "fresh-token",
 		"NO_PROXY":            "127.0.0.1,localhost,::1",

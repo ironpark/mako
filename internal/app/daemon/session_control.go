@@ -15,31 +15,22 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
-// DeliveryStatus classifies the outcome of a native prompt or inter-agent
-// message delivery attempt so callers know whether PTY fallback or retry is safe.
-type DeliveryStatus int
+// DeliveryStatus is bridgehost.DeliveryStatus: how a native prompt or
+// inter-agent message delivery attempt fared.
+type DeliveryStatus = bridgehost.DeliveryStatus
 
 const (
-	// DeliveryUnsupported means no native delivery path exists for this session;
-	// falling back to PTY typing is safe.
-	DeliveryUnsupported DeliveryStatus = iota
-	// DeliveryAccepted means the native backend confirmed receipt; do not fall
-	// back to PTY or retry.
-	DeliveryAccepted
-	// DeliveryUnsentError means delivery was rejected before request bytes were
-	// accepted by the backend (for example, bridge disconnected, queue full, or
-	// explicit RPC rejection). Headless sessions fail closed; PTY-backed sessions
-	// may fall back according to caller policy.
-	DeliveryUnsentError
-	// DeliveryUncertain means request bytes were already written to the native
-	// transport before the acknowledgment was lost or timed out. Callers MUST NOT
-	// fall back to PTY typing or automatically retry, to prevent duplicate submission.
-	DeliveryUncertain
+	DeliveryUnsupported = bridgehost.DeliveryUnsupported
+	DeliveryAccepted    = bridgehost.DeliveryAccepted
+	DeliveryUnsentError = bridgehost.DeliveryUnsentError
+	DeliveryUncertain   = bridgehost.DeliveryUncertain
 )
 
 // ErrDeliveryUncertain marks an error whose underlying request left on the wire
@@ -166,17 +157,17 @@ func (b *ompRPCBridge) promptStatus(ctx context.Context, text string) (DeliveryS
 type codexTurnControl struct {
 	d *Daemon
 	s *session.Session
-	b *codexBridge
+	b *codexbridge.Bridge
 }
 
 func (codexTurnControl) HeadlessLabel() string { return "" }
 
 func (c codexTurnControl) SubmitUserTurn(ctx context.Context, text string) (DeliveryStatus, error) {
-	return c.b.deliverMessageStatus(ctx, text)
+	return c.b.DeliverMessageStatus(ctx, text)
 }
 
 func (c codexTurnControl) InterruptTurn(ctx context.Context) (DeliveryStatus, error) {
-	res := c.d.abortCodexTurn(ctx, c.s, c.b, codexAbortOptions{})
+	res := c.d.abortCodexTurn(ctx, c.s, c.b, codexbridge.AbortOptions{})
 	if res.HadActiveTurn {
 		return DeliveryAccepted, nil
 	}
@@ -184,7 +175,7 @@ func (c codexTurnControl) InterruptTurn(ctx context.Context) (DeliveryStatus, er
 }
 
 func (c codexTurnControl) DeliverAgentMessages(ctx context.Context, _ *agentPeer, _ *session.Session, batch []agentMessage) (DeliveryStatus, error) {
-	return c.b.deliverMessageStatus(ctx, c.d.agentPrompt(batch))
+	return c.b.DeliverMessageStatus(ctx, c.d.agentPrompt(batch))
 }
 
 func (d *Daemon) turnSubmitterFor(s *session.Session) (turnSubmitter, error) {
@@ -465,7 +456,7 @@ func (d *Daemon) computeDynamicSessionCaps(
 	hasLiveCodexGoal := false
 	if d != nil && info != nil && info.GetId() != "" && info.GetState() == protocol.StateRunning {
 		if cb := d.codexBridge(info.GetId()); cb != nil {
-			canEdit, _ := cb.goalActionCapabilities()
+			canEdit, _ := cb.GoalActionCapabilities()
 			hasLiveCodexGoal = canEdit
 		}
 	}
@@ -530,9 +521,9 @@ func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 		liveThreadID := ""
 		hasLiveCodexGoal := false
 		if cb != nil {
-			liveThreadID = cb.threadID()
+			liveThreadID = cb.ThreadID()
 			if info.GetState() == protocol.StateRunning {
-				canEdit, _ := cb.goalActionCapabilities()
+				canEdit, _ := cb.GoalActionCapabilities()
 				hasLiveCodexGoal = canEdit
 			}
 		}
@@ -545,13 +536,11 @@ func (d *Daemon) refreshSessionDynamicCaps(s *session.Session) {
 			live := cb != nil && info.GetState() == protocol.StateRunning
 			fastSupported = &live
 		}
-		d.codexMu.Lock()
-		if d.codexBridges[s.ID()] != cb {
-			d.codexMu.Unlock()
+		if !d.codexMgr().RunIfCurrent(s.ID(), cb, func() {
+			s.SetDynamicCapsAndFastMode(dyn, fastSupported)
+		}) {
 			continue
 		}
-		s.SetDynamicCapsAndFastMode(dyn, fastSupported)
-		d.codexMu.Unlock()
 		return
 	}
 }

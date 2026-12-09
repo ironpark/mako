@@ -23,6 +23,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/lifecycle"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/dev/gitops"
 	"github.com/ironpark/mako/internal/sys/makoenv"
@@ -771,7 +772,7 @@ func TestCodexSandboxSocketLivesOutsideRunDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer cleanup()
-	sock := codexSandboxSockForSpec(box)
+	sock := codexbridge.SandboxSockForSpec(box)
 	if !pathscope.Within(sock, shortTemp) || pathscope.Within(sock, run) {
 		t.Fatalf("short temp codex socket = %q, want inside %q and outside %q", sock, shortTemp, run)
 	}
@@ -789,7 +790,7 @@ func TestCodexSandboxSocketLivesOutsideRunDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	longSock := codexSandboxSockForSpec(longBox)
+	longSock := codexbridge.SandboxSockForSpec(longBox)
 	if len(longSock) > 96 || pathscope.Within(longSock, run) {
 		t.Fatalf("long temp codex socket = %q (len %d), run=%q", longSock, len(longSock), run)
 	}

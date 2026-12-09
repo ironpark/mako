@@ -1,6 +1,6 @@
 //go:build windows
 
-package daemon
+package codexbridge
 
 import (
 	"bufio"
@@ -38,11 +38,11 @@ type codexAppServerTransport struct {
 	extraTUIEnv     map[string]string
 }
 
-// codexSocketPath is where session sessionID's codex app-server listens:
+// SocketPath is where session sessionID's codex app-server listens:
 // nowhere on Windows, where it listens on loopback.
-func codexSocketPath(_, _ string) (string, func(), error) { return "", func() {}, nil }
+func SocketPath(_, _ string) (string, func(), error) { return "", func() {}, nil }
 
-func codexSandboxSocketPath(string) (string, func(), error) { return "", func() {}, nil }
+func SandboxSocketPath(string) (string, func(), error) { return "", func() {}, nil }
 
 func newCodexAppServerTransport(runDir, _, sessionID string) (*codexAppServerTransport, error) {
 	if err := os.MkdirAll(runDir, 0o700); err != nil {
@@ -230,7 +230,7 @@ func (t *codexAppServerTransport) cleanupFiles() {
 	}
 }
 
-func configureCodexServerCmd(*exec.Cmd) {}
+func ConfigureServerCmd(*exec.Cmd) {}
 
 // codexServerJobs are the kill-on-close jobs of the app-servers the daemon
 // runs itself, by their commands, from their start to their stop.

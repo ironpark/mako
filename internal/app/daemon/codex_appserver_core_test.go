@@ -19,6 +19,7 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/corewire"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -557,7 +558,7 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 	cl1 := mustCheckTestLaunch(t, d1, "codex", projDir, launch)
 	cl1, b1, stop1 := d1.prepareCodexAppServerWithCore(
 		t.Context(), sessionID, cl1, nil, &convID, &transcriptPath,
-		codexCoreOptions{
+		codexbridge.CoreOptions{
 			CoreBinary: coreBin,
 			BuildHash:  buildHash,
 			CodexRunID: runID,
@@ -568,7 +569,7 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 	}
 	defer stop1()
 
-	if b1.coreClient == nil {
+	if b1.CoreClient() == nil {
 		t.Fatal("expected non-nil coreClient on spawned codexBridge")
 	}
 	if !strings.Contains(strings.Join(cl1.Command(), " "), "--remote ") {
@@ -645,14 +646,14 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 	d2.ctx = t.Context()
 	d2.sessions.add(s2)
 
-	b2, err := d2.reattachCodexBridge(t.Context(), s2, &protocol.SessionInfo{Id: sessionID}, meta2, coreClient2, b1.launchCfg)
+	b2, err := d2.reattachCodexBridge(t.Context(), s2, &protocol.SessionInfo{Id: sessionID}, meta2, coreClient2, b1.LaunchConfig())
 	if err != nil {
 		t.Fatalf("reattachCodexBridge: %v", err)
 	}
 	defer b2.Close()
 
-	if b2.threadID() != "th-core-1" {
-		t.Fatalf("reattached threadID = %q, want th-core-1", b2.threadID())
+	if b2.ThreadID() != "th-core-1" {
+		t.Fatalf("reattached threadID = %q, want th-core-1", b2.ThreadID())
 	}
 	if got := s2.Info().GetCaps() & (protocol.CapRewind | protocol.CapRewindFresh); got != (protocol.CapRewind | protocol.CapRewindFresh) {
 		t.Fatalf("reattached dynamic caps = %#x, want CapRewind|CapRewindFresh set after attachCodexBridge", got)
@@ -669,10 +670,8 @@ func TestCodexAppServerCoreSpawnDetachAndReattach(t *testing.T) {
 	if goal := s2.Info().GetGoal(); goal == nil || goal.GetText() != "ship phase 1" {
 		t.Fatalf("reattached Goal = %+v", goal)
 	}
-	b2.mu.Lock()
-	activeTurn := b2.activeTurnID
-	subscribed := b2.subscribed
-	b2.mu.Unlock()
+	_, activeTurn := b2.ActiveTurn()
+	subscribed := b2.Subscribed()
 	if activeTurn != "turn-live" || !subscribed {
 		t.Fatalf("reattached activeTurn=%q subscribed=%v, want turn-live / true", activeTurn, subscribed)
 	}
@@ -750,7 +749,7 @@ func TestCodexReattachThreadResumeErrorGracefulFallback(t *testing.T) {
 	var convID, transcriptPath string
 	_, b1, stop1 := d1.prepareCodexAppServerWithCore(
 		t.Context(), sessionID, mustCheckTestLaunch(t, d1, "codex", t.TempDir(), launch), nil, &convID, &transcriptPath,
-		codexCoreOptions{CoreBinary: coreBin, BuildHash: buildHash, CodexRunID: runID},
+		codexbridge.CoreOptions{CoreBinary: coreBin, BuildHash: buildHash, CodexRunID: runID},
 	)
 	if b1 == nil {
 		t.Fatal("prepareCodexAppServerWithCore returned nil bridge")
@@ -786,10 +785,8 @@ func TestCodexReattachThreadResumeErrorGracefulFallback(t *testing.T) {
 	}
 	defer b2.Close()
 
-	b2.mu.Lock()
-	subscribed := b2.subscribed
-	tid := b2.tid
-	b2.mu.Unlock()
+	subscribed := b2.Subscribed()
+	tid := b2.ThreadID()
 	if tid != "th-busy" || subscribed {
 		t.Fatalf("tid=%q subscribed=%v, want th-busy / false", tid, subscribed)
 	}
@@ -803,9 +800,9 @@ func TestCodexReattachThreadResumeErrorGracefulFallback(t *testing.T) {
 }
 
 func TestCodexForceRestartWriteAheadHook(t *testing.T) {
-	origGrace := codexAbortGracePeriod
-	codexAbortGracePeriod = 40 * time.Millisecond
-	t.Cleanup(func() { codexAbortGracePeriod = origGrace })
+	origGrace := codexbridge.AbortGracePeriod
+	codexbridge.AbortGracePeriod = 40 * time.Millisecond
+	t.Cleanup(func() { codexbridge.AbortGracePeriod = origGrace })
 
 	coreBin, buildHash, fakeCodex, cfgDir, runDir := buildTestMakoCoreAndFakeCodex(t)
 	defer corewire.CloseAllInDir(t.Context(), runDir, 500*time.Millisecond)
@@ -843,7 +840,7 @@ func TestCodexForceRestartWriteAheadHook(t *testing.T) {
 	var convID, transcriptPath string
 	_, b, stop := d.prepareCodexAppServerWithCore(
 		t.Context(), sessionID, mustCheckTestLaunch(t, d, "codex", projDir, launch), nil, &convID, &transcriptPath,
-		codexCoreOptions{
+		codexbridge.CoreOptions{
 			CoreBinary:      coreBin,
 			BuildHash:       buildHash,
 			CodexRunID:      oldRunID,
@@ -876,13 +873,14 @@ func TestCodexForceRestartWriteAheadHook(t *testing.T) {
 	}
 
 	// Simulate active turn and trigger forceRestartCodexBridge.
-	b.mu.Lock()
-	b.tid = "th-restart-1"
-	b.noteTurnStartedLocked("turn-stuck")
-	b.mu.Unlock()
+	b.SetThread("th-restart-1", false)
+	d.codexMgr().HandleNotification(s, b, appserver.Notification{
+		Method: "turn/started",
+		Params: json.RawMessage(`{"threadId":"th-restart-1","turn":{"id":"turn-stuck","status":"inProgress"}}`),
+	}, b.Epoch())
 	s.SetStatus(protocol.AgentWorking)
 
-	res := d.abortCodexTurn(t.Context(), s, b, codexAbortOptions{GracePeriod: 40 * time.Millisecond})
+	res := d.abortCodexTurn(t.Context(), s, b, codexbridge.AbortOptions{GracePeriod: 40 * time.Millisecond})
 	if !res.ForcedRestart || !res.ResumedThread || res.Err != nil {
 		t.Fatalf("abortCodexTurn result = %+v, want ForcedRestart=true ResumedThread=true Err=nil", res)
 	}
@@ -909,13 +907,8 @@ func TestCodexForceRestartWriteAheadHook(t *testing.T) {
 	if _, err := os.Stat(newMetaPath); err != nil {
 		t.Fatalf("new core metaPath missing after force restart: %v", err)
 	}
-	b.mu.Lock()
-	gotRunID := ""
-	if b.launchCfg != nil {
-		gotRunID = b.launchCfg.CodexRunID
-	}
-	hasNewCore := b.coreClient != nil
-	b.mu.Unlock()
+	gotRunID := b.CodexRunID()
+	hasNewCore := b.CoreClient() != nil
 	if !hasNewCore || gotRunID != newRunID {
 		t.Fatalf("bridge post-restart coreClient=%v CodexRunID=%q, want non-nil / %q", hasNewCore, gotRunID, newRunID)
 	}
@@ -941,7 +934,7 @@ func TestCodexBridgeSessionDetachDoesNotCloseCore(t *testing.T) {
 	var convID, transcriptPath string
 	_, b, stop := d.prepareCodexAppServerWithCore(
 		t.Context(), sessionID, mustCheckTestLaunch(t, d, "codex", t.TempDir(), launch), nil, &convID, &transcriptPath,
-		codexCoreOptions{CoreBinary: coreBin, BuildHash: buildHash, CodexRunID: runID},
+		codexbridge.CoreOptions{CoreBinary: coreBin, BuildHash: buildHash, CodexRunID: runID},
 	)
 	if b == nil {
 		t.Fatal("prepareCodexAppServerWithCore returned nil bridge")
@@ -1095,8 +1088,8 @@ func TestCodexReattachWSWithTokenFileAndCoreExitMonitoring(t *testing.T) {
 	}
 	defer b.Close()
 
-	if b.threadID() != "th-ws-1" || s.Info().GetStatus() != protocol.AgentWorking {
-		t.Fatalf("reattach WS threadID=%q status=%q, want th-ws-1 / working", b.threadID(), s.Info().GetStatus())
+	if b.ThreadID() != "th-ws-1" || s.Info().GetStatus() != protocol.AgentWorking {
+		t.Fatalf("reattach WS threadID=%q status=%q, want th-ws-1 / working", b.ThreadID(), s.Info().GetStatus())
 	}
 
 	// Simulate unexpected server core termination: monitor detects exit/EOF and settles active turn.
@@ -1104,8 +1097,7 @@ func TestCodexReattachWSWithTokenFileAndCoreExitMonitoring(t *testing.T) {
 		t.Fatalf("Signal(9): %v", err)
 	}
 	waitFor(t, "active turn not settled after core child exit", func() bool {
-		b.mu.Lock()
-		defer b.mu.Unlock()
-		return !b.turnActive
+		active, _ := b.ActiveTurn()
+		return !active
 	})
 }

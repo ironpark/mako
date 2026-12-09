@@ -895,22 +895,12 @@ func queryModels(ctx context.Context, c *AppServerClient) ([]agent.ModelInfo, er
 	return c.visibleModels(ctx)
 }
 
-// visibleModels paginates `model/list` (at most 20 pages) and converts every
-// non-hidden model; the first occurrence of an ID wins.
+// visibleModels lists every non-hidden model (ListAllModels) as ModelInfo;
+// the first occurrence of an ID wins.
 func (c *AppServerClient) visibleModels(ctx context.Context) ([]agent.ModelInfo, error) {
-	includeHidden := false
-	var cursor *string
-	var entries []ModelListEntry
-	for range 20 {
-		page, err := c.ModelList(ctx, ModelListParams{Cursor: cursor, IncludeHidden: &includeHidden})
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, page.Data...)
-		if page.NextCursor == nil || *page.NextCursor == "" {
-			break
-		}
-		cursor = page.NextCursor
+	entries, err := c.ListAllModels(ctx)
+	if err != nil {
+		return nil, err
 	}
 	models, _, _ := ModelEntriesToInfos(entries)
 	return models, nil

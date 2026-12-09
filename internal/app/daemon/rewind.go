@@ -17,6 +17,8 @@ import (
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
 	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/transcript"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/sys/homefs"
 	"github.com/ironpark/mako/internal/wire/protocol"
@@ -68,7 +70,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 	hasLiveACPForkTip := acpB != nil && acpB.canFork() && info.GetState() == protocol.StateRunning
 	liveThreadID := ""
 	if cb := d.codexBridge(sessionID); cb != nil {
-		liveThreadID = cb.threadID()
+		liveThreadID = cb.ThreadID()
 	}
 	elig := d.evaluateSessionRewindEligibility(info, saved, hasLiveACPForkTip, liveThreadID, configured)
 	if elig.backend == rewindBackendNone {
@@ -177,7 +179,7 @@ func (d *Daemon) rewindSession(ctx context.Context, req *protocol.RewindSession)
 		id := newSessionID()
 		startCtx := ctx
 		if savedSandbox != "" {
-			startCtx = withSandboxOrigin(startCtx, SandboxOrigin{Prior: savedSandbox})
+			startCtx = launchgate.WithOrigin(startCtx, launchgate.SandboxOrigin{Prior: savedSandbox})
 		}
 		s, err := d.startSessionAs(startCtx, id, nextReq, "")
 		if err != nil {
@@ -274,7 +276,7 @@ func (d *Daemon) rewindCodexSession(
 	}
 	// The thread is in the home of the sandbox the session ran in, or of
 	// none, whatever its agent's settings say now.
-	origin := SandboxOrigin{}
+	origin := launchgate.SandboxOrigin{}
 	if saved != nil {
 		origin.Prior = saved.Def.Sandbox
 		origin.PriorPreserved = true
@@ -323,11 +325,11 @@ func (d *Daemon) rewindCodexSession(
 
 	b := d.codexBridge(sessionID)
 	threadID := info.GetConversationId()
-	if b != nil && b.threadID() != "" {
-		if expectedConvID != "" && b.threadID() != expectedConvID {
-			return "", "", false, fmt.Errorf("%s rewind: conversation changed (expected %q, active %q)", agentName, expectedConvID, b.threadID())
+	if b != nil && b.ThreadID() != "" {
+		if expectedConvID != "" && b.ThreadID() != expectedConvID {
+			return "", "", false, fmt.Errorf("%s rewind: conversation changed (expected %q, active %q)", agentName, expectedConvID, b.ThreadID())
 		}
-		threadID = b.threadID()
+		threadID = b.ThreadID()
 	}
 	if threadID == "" {
 		return "", "", false, fmt.Errorf("%s rewind: session has no conversation to rewind", agentName)
@@ -344,8 +346,8 @@ func (d *Daemon) rewindCodexSession(
 	}
 
 	var res appserver.RewindThreadResult
-	if client := b.currentClient(); client != nil {
-		opts.ServerUserAgent = b.userAgent()
+	if client := b.CurrentClient(); client != nil {
+		opts.ServerUserAgent = b.UserAgent()
 		res, err = client.RewindThread(ctx, opts)
 	} else {
 		// The app-server is a process of this node's the agent's
@@ -355,7 +357,7 @@ func (d *Daemon) rewindCodexSession(
 			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, err)
 		}
 		cl = cl.MutateLaunch(func(dst *agentspec.Launch) { *dst = launch })
-		argv, serverEnv, berr := buildCodexServerCommand(cl, split, "", nil, nil)
+		argv, serverEnv, berr := codexbridge.BuildServerCommand(cl, split, "", nil, nil)
 		if berr != nil {
 			return "", "", false, fmt.Errorf("%s rewind: %w", agentName, berr)
 		}

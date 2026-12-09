@@ -21,6 +21,8 @@ import (
 	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/agent/core"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
+	"github.com/ironpark/mako/internal/app/daemon/launchgate"
 	"github.com/ironpark/mako/internal/app/daemon/sessionstore"
 	"github.com/ironpark/mako/internal/mesh/client"
 	"github.com/ironpark/mako/internal/mesh/sshremote"
@@ -70,9 +72,9 @@ func (r *recordingConfinement) recordedCalls() [][]string {
 	return out
 }
 
-// TestCheckedLaunchGatesAndAux verifies Invariant I9: zero-value CheckedLaunch
+// TestCheckedLaunchGatesAndAux verifies Invariant I9: zero-value launchgate.CheckedLaunch
 // fails closed at every execution entry point, MutateLaunch cannot weaken
-// Sandbox, and CheckedLaunch.Aux inherits the exact validated sandbox.Spec and
+// Sandbox, and launchgate.CheckedLaunch.Aux inherits the exact validated sandbox.Spec and
 // env without re-reading daemon config.
 func TestCheckedLaunchGatesAndAux(t *testing.T) {
 	dir := t.TempDir()
@@ -81,46 +83,46 @@ func TestCheckedLaunchGatesAndAux(t *testing.T) {
 	d.dir = dir
 	d.ctx = t.Context()
 
-	var zero CheckedLaunch
+	var zero launchgate.CheckedLaunch
 	if zero.Valid() {
-		t.Fatal("zero CheckedLaunch reported Valid() == true")
+		t.Fatal("zero launchgate.CheckedLaunch reported Valid() == true")
 	}
 	if _, err := zero.CommandArgv(); err == nil {
-		t.Fatal("zero CheckedLaunch.CommandArgv() succeeded, want error")
+		t.Fatal("zero launchgate.CheckedLaunch.CommandArgv() succeeded, want error")
 	}
 	if _, err := zero.WrapCommand([]string{"echo"}); err == nil {
-		t.Fatal("zero CheckedLaunch.WrapCommand() succeeded, want error")
+		t.Fatal("zero launchgate.CheckedLaunch.WrapCommand() succeeded, want error")
 	}
 	if _, err := zero.MaterializeHome(d); err == nil {
-		t.Fatal("zero CheckedLaunch.MaterializeHome() succeeded, want error")
+		t.Fatal("zero launchgate.CheckedLaunch.MaterializeHome() succeeded, want error")
 	}
 	if _, _, err := zero.MaterializeSandbox(d, "s1"); err == nil {
-		t.Fatal("zero CheckedLaunch.MaterializeSandbox() succeeded, want error")
+		t.Fatal("zero launchgate.CheckedLaunch.MaterializeSandbox() succeeded, want error")
 	}
 	if _, err := zero.RelocateDir(d, "s1", proj, nil); err == nil {
-		t.Fatal("zero CheckedLaunch.RelocateDir() succeeded, want error")
+		t.Fatal("zero launchgate.CheckedLaunch.RelocateDir() succeeded, want error")
 	}
 	if _, err := d.startACPBridge(t.Context(), nil, nil, "s1", zero, nil, "c1", filepath.Join(dir, "c1.acp.jsonl"), "", false); err == nil {
-		t.Fatal("startACPBridge accepted zero CheckedLaunch")
+		t.Fatal("startACPBridge accepted zero launchgate.CheckedLaunch")
 	}
 	if _, err := d.runACPOneShot(t.Context(), &protocol.RunAgentPrompt{Prompt: "hi"}, "text", zero, "os1"); err == nil {
-		t.Fatal("runACPOneShot accepted zero CheckedLaunch")
+		t.Fatal("runACPOneShot accepted zero launchgate.CheckedLaunch")
 	}
 	if d.supportsCodexAppServer(t.Context(), zero, "codex") {
-		t.Fatal("supportsCodexAppServer returned true for zero CheckedLaunch")
+		t.Fatal("supportsCodexAppServer returned true for zero launchgate.CheckedLaunch")
 	}
 	var cid, tp string
-	if _, b, _ := d.prepareCodexAppServerWithCore(t.Context(), "s1", zero, nil, &cid, &tp, codexCoreOptions{}); b != nil {
-		t.Fatal("prepareCodexAppServerWithCore returned non-nil bridge for zero CheckedLaunch")
+	if _, b, _ := d.prepareCodexAppServerWithCore(t.Context(), "s1", zero, nil, &cid, &tp, codexbridge.CoreOptions{}); b != nil {
+		t.Fatal("prepareCodexAppServerWithCore returned non-nil bridge for zero launchgate.CheckedLaunch")
 	}
-	if _, _, err := buildCodexServerCommand(zero, appserver.RemoteLaunchSplit{Program: "codex"}, "", nil, nil); err == nil {
-		t.Fatal("buildCodexServerCommand accepted zero CheckedLaunch")
+	if _, _, err := codexbridge.BuildServerCommand(zero, appserver.RemoteLaunchSplit{Program: "codex"}, "", nil, nil); err == nil {
+		t.Fatal("buildCodexServerCommand accepted zero launchgate.CheckedLaunch")
 	}
 	if _, _, err := d.ompTreeForkSidecar(t.Context(), zero, &sessionstore.Record{}, dir, "e1"); err == nil {
-		t.Fatal("ompTreeForkSidecar accepted zero CheckedLaunch")
+		t.Fatal("ompTreeForkSidecar accepted zero launchgate.CheckedLaunch")
 	}
 
-	// Validated sandboxed CheckedLaunch: WrapCommand fails closed until sandbox is materialized.
+	// Validated sandboxed launchgate.CheckedLaunch: WrapCommand fails closed until sandbox is materialized.
 	conf := &recordingConfinement{prefix: []string{"/usr/bin/fake-box", "--"}}
 	d.confinement = conf
 	cl, err := d.checkLaunchAndSandbox(t.Context(), agentspec.Launch{
@@ -136,7 +138,7 @@ func TestCheckedLaunchGatesAndAux(t *testing.T) {
 		t.Fatalf("checkLaunchAndSandbox: %v", err)
 	}
 	if _, err := cl.CommandArgv(); err == nil {
-		t.Fatal("sandboxed CheckedLaunch without materialized box must fail closed")
+		t.Fatal("sandboxed launchgate.CheckedLaunch without materialized box must fail closed")
 	}
 
 	// MutateLaunch must NEVER be able to clear or weaken Sandbox.
@@ -185,143 +187,61 @@ func TestCheckedLaunchGatesAndAux(t *testing.T) {
 	}
 }
 
-// FuzzSandboxForLattice fuzzes sandboxFor across all SandboxOrigin terms,
-// configured modes, and endpoint-only ACP rejection invariants (monotonicity +
-// exact workspace-ssh truth table preservation).
-func FuzzSandboxForLattice(f *testing.F) {
-	f.Add(uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), false, false, false)
-	f.Add(uint8(1), uint8(0), uint8(0), uint8(0), uint8(0), uint8(1), uint8(0), false, false, false)
-	f.Add(uint8(1), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), false, false, false)
-	f.Add(uint8(2), uint8(1), uint8(1), uint8(1), uint8(1), uint8(1), uint8(1), false, true, false)
-	f.Add(uint8(0), uint8(0), uint8(1), uint8(0), uint8(0), uint8(0), uint8(0), false, true, false)
-	f.Add(uint8(0), uint8(0), uint8(1), uint8(0), uint8(0), uint8(2), uint8(0), true, false, false)
-	f.Add(uint8(0), uint8(1), uint8(0), uint8(1), uint8(1), uint8(1), uint8(0), false, false, true)
-	f.Add(uint8(3), uint8(0), uint8(0), uint8(0), uint8(3), uint8(0), uint8(0), false, false, false)
-	// Additional R9 seeds: ended parent ExecRef preserving floor (#187-3), single-source floors
-	// triggering zero-side-effect endpoint refusal.
-	f.Add(uint8(2), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint8(3), false, false, false)
-	f.Add(uint8(1), uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), uint8(3), false, false, false)
-	f.Add(uint8(0), uint8(0), uint8(0), uint8(2), uint8(0), uint8(0), uint8(1), false, false, false)
-	f.Add(uint8(0), uint8(0), uint8(0), uint8(0), uint8(2), uint8(0), uint8(1), false, false, false)
+// FuzzCheckLaunchEndpointRefusal fuzzes checkLaunchAndSandbox over every
+// SandboxOrigin floor and configured mode: an endpoint-only ACP launch whose
+// final sandbox (launchgate.For) is non-empty must fail closed with
+// errSandboxEndpoint and ZERO confinement side effects (I8, I9). The lattice
+// itself is fuzzed by launchgate.FuzzSandboxForLattice.
+func FuzzCheckLaunchEndpointRefusal(f *testing.F) {
+	f.Add(uint8(0), uint8(0), uint8(0), uint8(0), uint8(0), false, false, false)
+	f.Add(uint8(1), uint8(1), uint8(1), uint8(1), uint8(1), false, true, false)
+	f.Add(uint8(0), uint8(1), uint8(0), uint8(0), uint8(2), true, false, false)
+	f.Add(uint8(1), uint8(0), uint8(1), uint8(1), uint8(1), false, false, true)
+	f.Add(uint8(3), uint8(0), uint8(0), uint8(3), uint8(0), false, false, false)
+	f.Add(uint8(0), uint8(0), uint8(2), uint8(0), uint8(0), false, false, false)
+	f.Add(uint8(0), uint8(0), uint8(0), uint8(2), uint8(0), false, false, false)
 
 	modes := []string{"", agentspec.SandboxWorkspaceSSH, agentspec.SandboxWorkspace, "unknown-mode"}
 	pick := func(b uint8) string { return modes[int(b)%len(modes)] }
-	strictness := func(m string) int {
-		switch normalizeSandboxFloor(m) {
-		case "":
-			return 0
-		case agentspec.SandboxWorkspaceSSH:
-			return 1
-		default:
-			return 2
-		}
-	}
 
 	d := New(config.Default(), slog.New(slog.NewTextHandler(io.Discard, nil)))
 	d.coreBinary = "/fake/mako-core"
 	conf := &recordingConfinement{}
 	d.confinement = conf
 
-	f.Fuzz(func(t *testing.T, parentExecB, parentFloorB, priorB, folderB, pluginB, cfgB, endpointB uint8, priorPreserved, priorSwitch, noTools bool) {
+	f.Fuzz(func(t *testing.T, parentFloorB, priorB, folderB, pluginB, cfgB uint8, priorPreserved, priorSwitch, noTools bool) {
 		if priorPreserved && priorSwitch {
 			priorSwitch = false
 		}
-		parentExecFloor := pick(parentExecB)
-		parentFloor := pick(parentFloorB)
-		prior := pick(priorB)
-		folder := pick(folderB)
-		pluginFloor := pick(pluginB)
 		configured := pick(cfgB)
-
-		// Build a real ExecRef when parentExecFloor != "" so SandboxOrigin.Parent is exercised.
-		var parentRef sessionstore.ExecRef
-		if parentExecFloor != "" {
-			st := sessionstore.New("", nil)
-			lease, err := st.AcquireLease(t.Context(), "p", sessionstore.LeaseStart)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var run *sessionstore.Run
-			if err := st.Commit(func(tx *sessionstore.Tx) error {
-				var berr error
-				run, berr = tx.BeginRun(lease, sessionstore.Definition{Sandbox: parentExecFloor}, sessionstore.Place{}, sessionstore.ExecState{})
-				return berr
-			}); err != nil {
-				t.Fatal(err)
-			}
-			ex, err := st.BeginExec(run, sessionstore.ScopeLive, "", sessionstore.ExecOrigin{SandboxFloor: parentExecFloor})
-			if err != nil {
-				t.Fatal(err)
-			}
-			parentRef = ex.Ref()
-			// Half the time, retire and delete the parent session (#187-3):
-			// immutable ExecRef.Origin.SandboxFloor MUST still enforce the floor.
-			if endpointB&2 != 0 {
-				st.EndExec(ex, sessionstore.ErrExecEnded)
-				_ = st.Commit(func(tx *sessionstore.Tx) error { return tx.DeleteSession(lease) })
-			}
-			lease.Release()
-		}
-
-		origin := SandboxOrigin{
-			Parent:         parentRef,
-			ParentFloor:    parentFloor,
-			Prior:          prior,
+		origin := launchgate.SandboxOrigin{
+			ParentFloor:    pick(parentFloorB),
+			Prior:          pick(priorB),
 			PriorPreserved: priorPreserved,
 			PriorSwitch:    priorSwitch,
-			FolderTaint:    folder,
-			PluginFloor:    pluginFloor,
+			FolderTaint:    pick(folderB),
+			PluginFloor:    pick(pluginB),
 			NoTools:        noTools,
 		}
-		got := sandboxFor(origin, configured)
-		gotRank := strictness(got)
-
-		// Monotonicity: result must be at least as strict as every floor source.
-		for name, term := range map[string]string{
-			"parentExec":  parentExecFloor,
-			"parentFloor": parentFloor,
-			"prior":       prior,
-			"folder":      folder,
-			"plugin":      pluginFloor,
-		} {
-			if gotRank < strictness(term) {
-				t.Fatalf("sandboxFor weakened %s=%q -> got=%q (origin=%+v cfg=%q)", name, term, got, origin, configured)
-			}
+		final := launchgate.For(origin, configured)
+		if final == "" {
+			return
 		}
-		if !priorPreserved && gotRank < strictness(configured) {
-			t.Fatalf("sandboxFor weakened configured=%q -> got=%q (origin=%+v)", configured, got, origin)
+		beforeCalls := len(conf.recordedCalls())
+		_, err := d.checkLaunchAndSandbox(t.Context(), agentspec.Launch{
+			Protocol: agentspec.ProtocolACP,
+			ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:9999/acp"},
+			Sandbox:  configured,
+		}, checkLaunchOpts{
+			AgentName: "remote-acp",
+			Dir:       t.TempDir(),
+			Origin:    origin,
+		})
+		if !errors.Is(err, errSandboxEndpoint) {
+			t.Fatalf("endpoint-only ACP with final sandbox %q: err = %v, want errSandboxEndpoint", final, err)
 		}
-		if noTools && got == agentspec.SandboxWorkspaceSSH {
-			t.Fatalf("sandboxFor with NoTools=true returned workspace-ssh")
-		}
-		// workspace-ssh truth table: whenever an external floor is non-empty and
-		// base target is unsandboxed (""), workspace-ssh must NEVER be granted.
-		anyExternalFloor := parentExecFloor != "" || parentFloor != "" || folder != "" || pluginFloor != ""
-		baseUnconfined := (!priorPreserved && !priorSwitch && prior == "" && configured == "") || (priorPreserved && prior == "")
-		if anyExternalFloor && baseUnconfined && got != agentspec.SandboxWorkspace {
-			t.Fatalf("workspace-ssh truth table violated: external floor with unconfined base returned %q, want workspace", got)
-		}
-
-		// Endpoint-only ACP with non-empty sandboxFor MUST fail closed in checkLaunchAndSandbox
-		// with ZERO confinement or filesystem side effects (I8, I9).
-		if endpointB%2 == 1 && got != "" {
-			beforeCalls := len(conf.recordedCalls())
-			raw := agentspec.Launch{
-				Protocol: agentspec.ProtocolACP,
-				ACP:      &agentspec.ACPSettings{Transport: agentspec.ACPTransportHTTP, Endpoint: "http://127.0.0.1:9999/acp"},
-				Sandbox:  configured,
-			}
-			_, err := d.checkLaunchAndSandbox(t.Context(), raw, checkLaunchOpts{
-				AgentName: "remote-acp",
-				Dir:       t.TempDir(),
-				Origin:    origin,
-			})
-			if !errors.Is(err, errSandboxEndpoint) {
-				t.Fatalf("endpoint-only ACP with final sandbox %q: err = %v, want errSandboxEndpoint", got, err)
-			}
-			if afterCalls := len(conf.recordedCalls()); afterCalls != beforeCalls {
-				t.Fatalf("endpoint refusal triggered %d confinement side-effect calls, want 0", afterCalls-beforeCalls)
-			}
+		if afterCalls := len(conf.recordedCalls()); afterCalls != beforeCalls {
+			t.Fatalf("endpoint refusal triggered %d confinement side-effect calls, want 0", afterCalls-beforeCalls)
 		}
 	})
 }
@@ -639,10 +559,10 @@ fi
 }
 
 // TestOMPTreeFork184PreSidecarRefusalAndSandboxConfinement verifies #184-2:
-// target Lease + CheckedLaunch + homeGate are acquired BEFORE ompTreeForkSidecar
+// target Lease + launchgate.CheckedLaunch + homeGate are acquired BEFORE ompTreeForkSidecar
 // runs, so a refused target launch/sandbox executes ZERO sidecar processes and
 // leaks ZERO stage directories, while a sandboxed sidecar runs wrapped via
-// CheckedLaunch.Aux.
+// launchgate.CheckedLaunch.Aux.
 func TestOMPTreeFork184PreSidecarRefusalAndSandboxConfinement(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX script test")
@@ -715,7 +635,7 @@ exit 1
 	_, err = d.runStartAttempt(t.Context(), startAttempt{
 		id:       "omp-fork-refused",
 		req:      &protocol.OpenSession{Agent: "omp", Project: project},
-		origin:   SandboxOrigin{Prior: sourceRec.Def.Sandbox},
+		origin:   launchgate.SandboxOrigin{Prior: sourceRec.Def.Sandbox},
 		launcher: launcher,
 	})
 	if err == nil || !strings.Contains(err.Error(), "sandbox unsupported") {
@@ -729,7 +649,7 @@ exit 1
 		t.Fatalf("leaked stage directories on pre-sidecar refusal: %v", entries)
 	}
 
-	// Now verify sandboxed ompTreeForkSidecar wraps argv through CheckedLaunch.Aux.
+	// Now verify sandboxed ompTreeForkSidecar wraps argv through launchgate.CheckedLaunch.Aux.
 	recConf := &recordingConfinement{}
 	d.confinement = recConf
 	rawLaunch, err := recordResolveLaunch(sourceRec, sourceRec.Def.Request, nil, d.agents())
@@ -740,7 +660,7 @@ exit 1
 		RunID:     "omp-fork-boxed",
 		AgentName: "omp",
 		Dir:       project,
-		Origin:    SandboxOrigin{Prior: sourceRec.Def.Sandbox},
+		Origin:    launchgate.SandboxOrigin{Prior: sourceRec.Def.Sandbox},
 	})
 	if err != nil {
 		t.Fatalf("checkLaunchAndSandbox: %v", err)
@@ -753,7 +673,7 @@ exit 1
 	_, _, _ = d.ompTreeForkSidecar(t.Context(), cl, sourceRec, stage, "msg-1")
 	calls := recConf.recordedCalls()
 	if len(calls) == 0 {
-		t.Fatal("expected sandboxed ompTreeForkSidecar to wrap command via CheckedLaunch.Aux")
+		t.Fatal("expected sandboxed ompTreeForkSidecar to wrap command via launchgate.CheckedLaunch.Aux")
 	}
 	if !slices.Contains(calls[0], "--fork") || !slices.Contains(calls[0], srcFile) {
 		t.Fatalf("wrapped sidecar argv = %v, want --fork %s", calls[0], srcFile)
@@ -762,8 +682,8 @@ exit 1
 
 // TestSandboxedCodexProbe184Confinement verifies #184-3:
 //   - Sandboxed Codex capability probes NEVER execute raw `codex` on the host;
-//     every invocation goes through CheckedLaunch.Aux wrapped inside sandbox.Spec.
-//   - A sandboxed CheckedLaunch with nil box fails closed with zero probe executions.
+//     every invocation goes through launchgate.CheckedLaunch.Aux wrapped inside sandbox.Spec.
+//   - A sandboxed launchgate.CheckedLaunch with nil box fails closed with zero probe executions.
 func TestSandboxedCodexProbe184Confinement(t *testing.T) {
 	dir := t.TempDir()
 	proj := t.TempDir()
@@ -848,7 +768,7 @@ func TestSandboxedCodexProbe184Confinement(t *testing.T) {
 	}
 	for _, call := range invoked {
 		if !strings.HasPrefix(call, "fake-sandbox-wrap -- "+bin+" ") {
-			t.Fatalf("probe call not wrapped by CheckedLaunch.Aux confinement: %q", call)
+			t.Fatalf("probe call not wrapped by launchgate.CheckedLaunch.Aux confinement: %q", call)
 		}
 	}
 }
@@ -932,22 +852,22 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DialAppServerWS: %v", err)
 	}
-	b1 := newCodexBridge(t.Context(), sid, c1, nil, nil, nil)
-	b1.d = d
-	b1.run = run
-	b1.sandboxed = true
-	b1.tid = "th-sb-1"
-	b1.modelCatalog = []agent.ModelInfo{{ID: "gpt-6.2-sol", Efforts: []string{"medium", "high"}}}
+	b1 := codexbridge.NewBridge(t.Context(), sid, c1, nil, nil, nil)
+	b1.SetStore(d.storeSessions())
+	b1.SetRun(run)
+	b1.SetSandboxed(true)
+	b1.SetThread("th-sb-1", false)
+	b1.SetModelCatalog([]agent.ModelInfo{{ID: "gpt-6.2-sol", Efforts: []string{"medium", "high"}}})
 	defer b1.Close()
 
-	if err := b1.configure(t.Context(), s, "plan", "gpt-6.2-sol", "high"); err != nil {
+	if err := b1.Configure(t.Context(), s, "plan", "gpt-6.2-sol", "high"); err != nil {
 		t.Fatalf("configure(plan/gpt-6.2-sol/high): %v", err)
 	}
-	if err := b1.setFastMode(t.Context(), s, true); err != nil {
+	if err := b1.SetFastMode(t.Context(), s, true); err != nil {
 		t.Fatalf("setFastMode(true): %v", err)
 	}
 	// Nested sandbox modes must be rejected on sandboxed session.
-	if err := b1.configure(t.Context(), s, "readOnly", "", ""); err == nil {
+	if err := b1.Configure(t.Context(), s, "readOnly", "", ""); err == nil {
 		t.Fatal("sandboxed Codex bridge unexpectedly allowed readOnly mode")
 	}
 
@@ -956,7 +876,7 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 		t.Fatalf("expected RunPersist.Exec.CodexOverrides to be persisted, got %+v", persistedRP.Exec)
 	}
 
-	// 2. Reattach into a fresh daemon/bridge with cfg.sandbox == nil (simulating crash reattach).
+	// 2. Reattach into a fresh daemon/bridge with cfg.Sandbox == nil (simulating crash reattach).
 	s2, err := session.StartHeadless(session.Spec{
 		ID: sid, NodeID: d.config().NodeID, Agent: "codex", Project: proj,
 	})
@@ -965,15 +885,15 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 	}
 	defer s2.Close()
 
-	cfg := &codexServerLaunchConfig{
-		runDir:         t.TempDir(),
-		sessionID:      sid,
-		project:        proj,
+	cfg := &codexbridge.ServerLaunchConfig{
+		RunDir:         t.TempDir(),
+		SessionID:      sid,
+		Project:        proj,
 		CodexRunID:     "run-codex-1",
-		sandbox:        nil, // deliberately nil as in reattach.go!
-		sandboxed:      rec.Def.Sandbox != "",
-		savedOverrides: persistedRP.Exec.CodexOverrides,
-		run:            run,
+		Sandbox:        nil, // deliberately nil as in reattach.go!
+		Sandboxed:      rec.Def.Sandbox != "",
+		SavedOverrides: persistedRP.Exec.CodexOverrides,
+		Run:            run,
 	}
 	meta := corewire.Metadata{
 		SessionID: sid,
@@ -986,11 +906,9 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 	}
 	defer b2.Close()
 
-	b2.mu.Lock()
-	sbLocked := b2.isSandboxedLocked()
-	modes, _, _, _, hasCtrls := b2.controlsSnapshotLocked()
-	gotModel, gotEffort, gotMode, gotFast := b2.model, b2.effort, b2.permissionMode, b2.fastMode
-	b2.mu.Unlock()
+	sbLocked := b2.IsSandboxed()
+	modes, _, _, _, hasCtrls := b2.ControlsSnapshot()
+	gotModel, gotEffort, gotMode, gotFast := b2.SettingsState()
 
 	if !sbLocked {
 		t.Fatal("reattached sandboxed Codex bridge reported isSandboxedLocked() == false")
@@ -1006,19 +924,19 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 		t.Fatalf("restored overrides = (model=%q effort=%q mode=%q fast=%v), want (gpt-6.2-sol, high, plan, true)",
 			gotModel, gotEffort, gotMode, gotFast)
 	}
-	if err := b2.configure(t.Context(), s2, "acceptEdits", "", ""); err == nil {
+	if err := b2.Configure(t.Context(), s2, "acceptEdits", "", ""); err == nil {
 		t.Fatal("reattached sandboxed Codex bridge allowed acceptEdits mode")
 	}
-	if err := b2.configure(t.Context(), s2, "readOnly", "", ""); err == nil {
+	if err := b2.Configure(t.Context(), s2, "readOnly", "", ""); err == nil {
 		t.Fatal("reattached sandboxed Codex bridge allowed readOnly mode")
 	}
 
-	// 3. Even if cfg.sandboxed were accidentally false and cfg.sandbox == nil,
+	// 3. Even if cfg.Sandboxed were accidentally false and cfg.Sandbox == nil,
 	// authoritative Record.Def.Sandbox / Run.Persist().Launch.Sandbox keeps it locked!
-	b3 := &codexBridge{d: d, run: run, sessionID: sid}
-	b3.mu.Lock()
-	authSB := b3.isSandboxedLocked()
-	b3.mu.Unlock()
+	b3 := codexbridge.NewBridge(t.Context(), sid, nil, nil, nil, nil)
+	b3.SetStore(d.storeSessions())
+	b3.SetRun(run)
+	authSB := b3.IsSandboxed()
 	if !authSB {
 		t.Fatal("isSandboxedLocked() failed to derive authoritative sandbox state from Record/Run")
 	}
@@ -1026,7 +944,7 @@ func TestReattachedSandboxedCodexControls184(t *testing.T) {
 
 // TestCodexRewindServerCommand184 verifies #184-5:
 //   - buildCodexServerCommand preserves split.ServerArgs, profile -c flags,
-//     isolated/sandbox CODEX_HOME, wraps through CheckedLaunch.Aux when confined,
+//     isolated/sandbox CODEX_HOME, wraps through launchgate.CheckedLaunch.Aux when confined,
 //     and refuses ExternalRemote launches.
 //   - Offline rewindCodexSession passes those exact flags and confinement wrapper
 //     to the spawned `codex app-server --stdio` subprocess.
@@ -1063,7 +981,7 @@ func TestCodexRewindServerCommand184(t *testing.T) {
 	defer removeTemp()
 
 	split := appserver.SplitRemoteLaunch(cl.Command())
-	argv, env, err := buildCodexServerCommand(cl, split, "", nil, nil)
+	argv, env, err := codexbridge.BuildServerCommand(cl, split, "", nil, nil)
 	if err != nil {
 		t.Fatalf("buildCodexServerCommand: %v", err)
 	}
@@ -1082,7 +1000,7 @@ func TestCodexRewindServerCommand184(t *testing.T) {
 
 	// ExternalRemote MUST be refused by buildCodexServerCommand.
 	extSplit := appserver.SplitRemoteLaunch([]string{"codex", "--remote", "ws://127.0.0.1:1234"})
-	if _, _, err := buildCodexServerCommand(cl, extSplit, "", nil, nil); err == nil {
+	if _, _, err := codexbridge.BuildServerCommand(cl, extSplit, "", nil, nil); err == nil {
 		t.Fatal("buildCodexServerCommand accepted ExternalRemote split")
 	}
 

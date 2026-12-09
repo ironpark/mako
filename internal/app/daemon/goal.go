@@ -13,6 +13,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	"github.com/ironpark/mako/internal/agent/session"
+	"github.com/ironpark/mako/internal/app/daemon/codexbridge"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -151,13 +152,13 @@ func (d *Daemon) ompRPCGoalAction(ctx context.Context, s *session.Session, info 
 	}
 }
 
-func (d *Daemon) codexGoalAction(ctx context.Context, s *session.Session, b *codexBridge, action, objective string) (*protocol.SessionInfo, error) {
+func (d *Daemon) codexGoalAction(ctx context.Context, s *session.Session, b *codexbridge.Bridge, action, objective string) (*protocol.SessionInfo, error) {
 	var err error
 	switch action {
 	case protocol.GoalActionClear:
-		err = b.clearGoal(ctx, s)
+		err = b.ClearGoal(ctx, s)
 	case protocol.GoalActionSet, protocol.GoalActionEdit:
-		err = b.setGoal(ctx, s, objective)
+		err = b.SetGoal(ctx, s, objective)
 	default:
 		return nil, &protocol.CodedError{
 			Code:    protocol.CodeUnsupported,
