@@ -89,8 +89,8 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 	// No sessions are listed, so nothing dials a daemon; the tabs are
 	// named by their titles.
 	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.showTab("s1")
 	m.showTab("s2")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
@@ -135,8 +135,8 @@ func TestDraggingATabArrangesThePanes(t *testing.T) {
 func TestDraggingATabOpensItsDropGap(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.showTab("s1")
 	m.showTab("s2")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
@@ -223,8 +223,8 @@ func TestTidyable(t *testing.T) {
 func TestTabCloseIsThereAndClosesTheTab(t *testing.T) {
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second"})
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.showTab("s1")
 	m.showTab("s2")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return build(m) }, ggui.Sz(1000, 700))
@@ -240,7 +240,7 @@ func TestTabCloseIsThereAndClosesTheTab(t *testing.T) {
 	}
 	p.Move(x.Center())
 	p.Click(x.Center())
-	if ggui.Peek(m.Confirmation).Title == "" && slices.Contains(m.layout.peekTabs(), "s1") {
+	if ggui.Peek(m.overlays.Confirmation).Title == "" && slices.Contains(m.layout.peekTabs(), "s1") {
 		t.Fatal("the close button did not close the tab, or ask to")
 	}
 }
@@ -261,8 +261,8 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 		docID: {Node: "n1", Path: "/tmp/dirty.go", Root: fileRoot{Node: "n1", Path: "/tmp"}, Dirty: true},
 	})
 	m.layout.docs[docID] = &document{text: ggui.State("edited"), saved: "orig", preview: ggui.State(false)}
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	m.selectSession("s1")
 	m.showTab("s2")
 	m.showTab(docID)
@@ -289,13 +289,13 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 
 	// Normal click on a running session tab asks for confirmation.
 	clickClose("first", Tf("Close %s", "first"), ggui.Mods{})
-	if ggui.Peek(m.Confirmation).Title == "" {
+	if ggui.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("normal click on running session tab did not open confirmation")
 	}
 	if !slices.Contains(m.layout.peekTabs(), "s1") {
 		t.Fatal("normal click closed s1 before confirmation")
 	}
-	m.Confirmation.Set(confirmation{})
+	m.overlays.Confirmation.Set(confirmation{})
 	p.Frame()
 
 	// Ctrl+click on the tab body (selecting it) followed by a normal click on
@@ -304,16 +304,16 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 	p.ClickWith(first.Center(), ggui.Mods{Ctrl: true})
 	p.Frame()
 	clickClose("first", Tf("Close %s", "first"), ggui.Mods{})
-	if ggui.Peek(m.Confirmation).Title == "" {
+	if ggui.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("normal close click after Ctrl+click on tab body skipped confirmation")
 	}
-	m.Confirmation.Set(confirmation{})
+	m.overlays.Confirmation.Set(confirmation{})
 	p.Frame()
 
 	// Ctrl+click on the session tab's close button closes it immediately
 	// without opening a confirmation dialog.
 	clickClose("first", Tf("Close %s", "first"), ggui.Mods{Ctrl: true})
-	if got := ggui.Peek(m.Confirmation).Title; got != "" {
+	if got := ggui.Peek(m.overlays.Confirmation).Title; got != "" {
 		t.Fatalf("Ctrl+click on session close button opened confirmation %q", got)
 	}
 	if slices.Contains(m.layout.peekTabs(), "s1") {
@@ -322,19 +322,19 @@ func TestCtrlClickTabCloseSkipsConfirmation(t *testing.T) {
 
 	// Normal click on a dirty file tab asks for confirmation.
 	clickClose("dirty.go", Tf("Close %s", "dirty.go"), ggui.Mods{})
-	if ggui.Peek(m.Confirmation).Title == "" {
+	if ggui.Peek(m.overlays.Confirmation).Title == "" {
 		t.Fatal("normal click on dirty doc tab did not open confirmation")
 	}
 	if !slices.Contains(m.layout.peekTabs(), docID) {
 		t.Fatal("normal click closed dirty doc tab before confirmation")
 	}
-	m.Confirmation.Set(confirmation{})
+	m.overlays.Confirmation.Set(confirmation{})
 	p.Frame()
 
 	// Ctrl+click on the dirty file tab's close button closes it immediately
 	// without opening a confirmation dialog.
 	clickClose("dirty.go", Tf("Close %s", "dirty.go"), ggui.Mods{Ctrl: true})
-	if got := ggui.Peek(m.Confirmation).Title; got != "" {
+	if got := ggui.Peek(m.overlays.Confirmation).Title; got != "" {
 		t.Fatalf("Ctrl+click on dirty doc close button opened confirmation %q", got)
 	}
 	if slices.Contains(m.layout.peekTabs(), docID) {
@@ -397,8 +397,8 @@ func TestDraggingProjectChipMovesSubprojectTabsAndPreservesClickToFold(t *testin
 		{Id: "w1", NodeId: "n1", Agent: "codex", Project: "/w/mono/web", State: protocol.StateRunning},
 	})
 	m.sessions.Titles.Set(map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	for _, id := range []string{"a1", "a2", "w1"} {
 		m.showTab(id)
 	}
@@ -449,8 +449,8 @@ func TestDraggedTabIsRemovedFromTabBarDuringDrag(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.sessions.Titles.Set(map[string]string{"s1": "first", "s2": "second", "s3": "third"})
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	for _, id := range []string{"s1", "s2", "s3"} {
 		m.showTab(id)
 	}
@@ -514,8 +514,8 @@ func TestProjectChipHoldHidesAllTabsAndDragLiftsWholeGroup(t *testing.T) {
 		{Id: "w1", NodeId: "n1", Agent: "codex", Project: "/w/mono/web", State: protocol.StateRunning},
 	})
 	m.sessions.Titles.Set(map[string]string{"a1": "api-1", "a2": "api-2", "w1": "web-1"})
-	m.SidebarOpen.Set(false)
-	m.DetailsOpen.Set(false)
+	m.chrome.SidebarOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	for _, id := range []string{"a1", "a2", "w1"} {
 		m.showTab(id)
 	}

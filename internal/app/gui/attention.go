@@ -72,7 +72,7 @@ func (m *model) inView(id string) bool {
 	if m.window != nil && !ggui.Peek(m.window.Focused()) {
 		return false
 	}
-	if m.SidebarPage != nil && ggui.Peek(m.SidebarPage) != "" {
+	if m.chrome.peekSidebarPage() != "" {
 		return false
 	}
 	for _, g := range m.layout.peekTree().groups() {
@@ -410,9 +410,7 @@ func followAttention(m *model) {
 		m.layout.activeTab()
 		m.layout.tree()
 		m.settings.Page.Get()
-		if m.SidebarPage != nil {
-			m.SidebarPage.Get()
-		}
+		m.chrome.sidebarPage()
 		if m.window != nil {
 			m.window.Focused().Get()
 		}

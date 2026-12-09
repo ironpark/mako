@@ -87,7 +87,7 @@ func approvalButtons(m *model, id string, a *protocol.Approval) []ggui.Widget {
 func approvalCard(m *model, id string) ggui.Widget {
 	return ggui.View(m.approvalOfSession(id), func(a *protocol.Approval) ggui.Widget {
 		if a == nil || a.GetKind() != protocol.ToolSecret {
-			m.pruneSecretDrafts(id, "")
+			m.overlays.pruneSecretDrafts(id, "")
 		}
 		switch {
 		case a == nil:

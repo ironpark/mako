@@ -30,7 +30,7 @@ func (m *model) openSourceControl(root fileRoot, what string) {
 	if root.Path == "" {
 		root = ggui.Untrack(m.repoFolder)
 	} else if ggui.Untrack(m.repoFolder) != root {
-		m.RepoPick.Set(repoPick{For: ggui.Peek(m.Roots).own(), At: root})
+		m.overlays.RepoPick.Set(repoPick{For: ggui.Peek(m.Roots).own(), At: root})
 	}
 	m.revealBlock(gitTab)
 	if root.Path == "" {

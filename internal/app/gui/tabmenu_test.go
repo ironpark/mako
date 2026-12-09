@@ -363,7 +363,7 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 	// Click "Find…" -> opens find.
 	openTabMenu()
 	clickMenuItem(t, p, "Find…")
-	if !ggui.Peek(m.FindOpen) {
+	if !ggui.Peek(m.overlays.FindOpen) {
 		t.Fatal("Find… did not set FindOpen")
 	}
 

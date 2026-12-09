@@ -143,7 +143,7 @@ func activeAside(m *model, active *ggui.StateValue[string]) string {
 // title over the block, as a panel's block is drawn, without the handle
 // that moves one, the aside being no node of the layout.
 func asidePanelView(m *model, name string) ggui.Widget {
-	pg, ok := activeSidebarPageDef(m, m.SidebarPage)
+	pg, ok := activeSidebarPageDef(m, m.chrome.SidebarPage)
 	if !ok {
 		return widget.Box().Fill(skin.Surface0)
 	}
@@ -194,15 +194,15 @@ func activeSidebarPageDerived(m *model, active *ggui.StateValue[string]) *ggui.D
 // to the workspace panes) and exits Settings if open.
 func (m *model) openSidebarPage(blockName string) {
 	m.settings.leaveSettings()
-	if m.SidebarPage != nil {
-		m.SidebarPage.Set(blockName)
+	if m.chrome.SidebarPage != nil {
+		m.chrome.SidebarPage.Set(blockName)
 	}
 }
 
 // clearSidebarPage returns the central content area to the workspace panes.
 func (m *model) clearSidebarPage() {
-	if m.SidebarPage != nil && ggui.Peek(m.SidebarPage) != "" {
-		m.SidebarPage.Set("")
+	if m.chrome.SidebarPage != nil && ggui.Peek(m.chrome.SidebarPage) != "" {
+		m.chrome.SidebarPage.Set("")
 	}
 }
 
@@ -268,7 +268,7 @@ func sidebarPluginMenuIn(m *model, active *ggui.StateValue[string], sw *spaceWin
 // workspaceCenterView renders either the active sidebar plugin page filling
 // the central workspace area or the normal workspace panes when none is active.
 func workspaceCenterView(m *model) ggui.Widget {
-	active := activeSidebarPageDerived(m, m.SidebarPage)
+	active := activeSidebarPageDerived(m, m.chrome.SidebarPage)
 	return crossfade(active, func(blockName string) ggui.Widget {
 		if blockName == "" {
 			return layoutView(m)

@@ -98,7 +98,7 @@ func backdropped(m *model, slot backdropSlot, child ggui.Widget, soft ggui.Reada
 	image := ggui.Map(m.Prefs, func(p prefs) string { return slot.of(&p).Image })
 	return &backdropView{
 		image: image,
-		seen:  &m.backdropSeen[slot],
+		seen:  m.chrome.backdropSeenPtr(slot),
 		layer: backdropLayer(m, slot, 1, soft),
 		scrim: backdropScrim(m, slot),
 		child: child,

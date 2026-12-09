@@ -45,8 +45,8 @@ func TestPlatformV16BadgeFollowsAttention(t *testing.T) {
 	if len(badges) == 0 || badges[len(badges)-1] != "2" {
 		t.Fatalf("badges after 2 attending sessions = %v, want last \"2\"", badges)
 	}
-	if m.badge != "2" {
-		t.Fatalf("m.badge = %q, want \"2\"", m.badge)
+	if m.chrome.badge != "2" {
+		t.Fatalf("m.badge = %q, want \"2\"", m.chrome.badge)
 	}
 
 	// Clearing unread leaves only the approval.
@@ -383,8 +383,8 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 	if !m.openDeepLink("mako://project/proj-b") {
 		t.Fatal("project deep link failed")
 	}
-	if ggui.Peek(m.settings.Page) != "workspace" || ggui.Peek(m.Scope).Section != "proj-b" {
-		t.Fatalf("after project link: Page=%q Scope=%+v", ggui.Peek(m.settings.Page), ggui.Peek(m.Scope))
+	if ggui.Peek(m.settings.Page) != "workspace" || ggui.Peek(m.chrome.Scope).Section != "proj-b" {
+		t.Fatalf("after project link: Page=%q Scope=%+v", ggui.Peek(m.settings.Page), ggui.Peek(m.chrome.Scope))
 	}
 
 	// Unknown session after initial poll must not create a ghost tab.

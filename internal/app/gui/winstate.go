@@ -33,10 +33,10 @@ const minPanelSize, maxPanelSize = 80, 1600
 // the model's own, whatever document places them.
 func (m *model) builtinNodeStates() map[string]*nodeState {
 	return map[string]*nodeState{
-		layoutdoc.SidebarNode: {open: m.SidebarOpen, size: m.SidebarWidth, active: ggui.State(""), lo: minSidebarWidth, hi: maxSidebarWidth,
+		layoutdoc.SidebarNode: {open: m.chrome.SidebarOpen, size: m.chrome.SidebarWidth, active: ggui.State(""), lo: minSidebarWidth, hi: maxSidebarWidth,
 			kept: func(p prefs) float64 { return p.SidebarWidth },
 			keep: func(p *prefs, w float64) { p.SidebarWidth = w }},
-		layoutdoc.DetailsNode: {open: m.DetailsOpen, size: m.DetailsWidth, active: m.DetailTab, lo: minDetailsWidth, hi: maxDetailsWidth,
+		layoutdoc.DetailsNode: {open: m.chrome.DetailsOpen, size: m.chrome.DetailsWidth, active: m.chrome.DetailTab, lo: minDetailsWidth, hi: maxDetailsWidth,
 			kept: func(p prefs) float64 { return p.DetailsWidth },
 			keep: func(p *prefs, w float64) { p.DetailsWidth = w }},
 	}
@@ -98,7 +98,7 @@ func (m *model) blockShown(name string) bool {
 			return false
 		}
 		// A sidebar page's aside stands in the right panel, over what it holds.
-		if n.ID == layoutdoc.DetailsNode && n.Sized() && activeAside(m, m.SidebarPage) != "" {
+		if n.ID == layoutdoc.DetailsNode && n.Sized() && activeAside(m, m.chrome.SidebarPage) != "" {
 			return false
 		}
 		if n.Kind == layoutdoc.KindStack && n.Children[layoutdoc.StackIndex(n, m.nodeState(n).active.Get())] != path[i+1] {

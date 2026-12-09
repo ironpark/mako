@@ -28,7 +28,7 @@ func (m *model) askConfirm(c confirmation) {
 	if !m.ownerOpen(c.Owner) {
 		c.Owner = ""
 	}
-	m.Confirmation.Set(c)
+	m.overlays.Confirmation.Set(c)
 }
 
 // confirmPaste asks before pasting text whose lines would run as typed,
@@ -59,14 +59,14 @@ func confirmDialog(m *model) ggui.Widget {
 // modals from duplicating across windows.
 func confirmDialogFor(m *model, owner string) ggui.Widget {
 	open := ggui.Bind(func() bool {
-		c := m.Confirmation.Get()
+		c := m.overlays.Confirmation.Get()
 		return c.Title != "" && c.Owner == owner
 	}, func(v bool) {
-		if !v && ggui.Peek(m.Confirmation).Owner == owner {
-			m.Confirmation.Set(confirmation{})
+		if !v && ggui.Peek(m.overlays.Confirmation).Owner == owner {
+			m.overlays.Confirmation.Set(confirmation{})
 		}
 	})
-	return ggui.View(m.Confirmation, func(c confirmation) ggui.Widget {
+	return ggui.View(m.overlays.Confirmation, func(c confirmation) ggui.Widget {
 		if c.Owner != owner {
 			return alertDialog(alertAsk{Open: open})
 		}

@@ -80,13 +80,13 @@ func TestProjectAgentMonitorPollsOnlyWhileShownAndChangesProjects(t *testing.T) 
 	m.launch("sleeper", "", t.TempDir())
 	probeUntil(t, p, "first session", func() bool { return len(ggui.Peek(m.sessions.Sessions)) == 1 })
 	first := m.layout.peekActiveTab()
-	m.DetailTab.Set(agentsTab)
+	m.chrome.DetailTab.Set(agentsTab)
 	probeUntil(t, p, "agent monitor", func() bool { return ggui.Peek(m.sessions.ProjectAgents).Loaded })
 	v := ggui.Peek(m.sessions.ProjectAgents)
 	if v.Err != "" || len(v.Data.GetAgents()) != 1 {
 		t.Fatalf("monitor: %+v", v)
 	}
-	m.DetailsOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	p.Frame()
 	before := m.sessions.projectAgentsGen
 	deadline := time.Now().Add(2200 * time.Millisecond)
@@ -99,7 +99,7 @@ func TestProjectAgentMonitorPollsOnlyWhileShownAndChangesProjects(t *testing.T) 
 	}
 	m.launch("sleeper", "", t.TempDir())
 	probeUntil(t, p, "second session", func() bool { return len(ggui.Peek(m.sessions.Sessions)) == 2 && m.layout.peekActiveTab() != first })
-	m.DetailsOpen.Set(true)
+	m.chrome.DetailsOpen.Set(true)
 	probeUntil(t, p, "second project monitor", func() bool {
 		v := ggui.Peek(m.sessions.ProjectAgents)
 		return v.Loaded && v.Root == m.filesRoot() && len(v.Data.GetAgents()) == 1 && v.Data.GetAgents()[0].GetSession().GetId() != first
@@ -156,7 +156,7 @@ func TestProjectMessagePreviewPreservesUnicode(t *testing.T) {
 
 func TestLoadProjectAgentsDeduplicatesUnchangedBackgroundRefreshes(t *testing.T) {
 	m, p := daemonApp(t)
-	m.DetailsOpen.Set(false)
+	m.chrome.DetailsOpen.Set(false)
 	p.Frame()
 
 	proj := t.TempDir()

@@ -28,8 +28,8 @@ func TestAgentBlocksAreOverlaid(t *testing.T) {
 	if len(path) < 2 || path[len(path)-2].ID != layoutdoc.DetailsNode {
 		t.Fatalf("placed at %v", path)
 	}
-	if ggui.Peek(m.DetailTab) != "agent:s1/form" {
-		t.Fatalf("the right panel shows %q", ggui.Peek(m.DetailTab))
+	if ggui.Peek(m.chrome.DetailTab) != "agent:s1/form" {
+		t.Fatalf("the right panel shows %q", ggui.Peek(m.chrome.DetailTab))
 	}
 	if m.layout.winBase.BlockPath("agent:s1/form") != nil || base.BlockPath("agent:s1/form") != nil {
 		t.Fatal("the document itself holds the block")

@@ -143,7 +143,7 @@ func TestTabsKeptByProject(t *testing.T) {
 	}
 	// A session of another project picked moves the scope to its project.
 	m.selectSession("a2")
-	if got := ggui.Peek(m.Scope).Section; got != dirKey("n", "/w/a") {
+	if got := ggui.Peek(m.chrome.Scope).Section; got != dirKey("n", "/w/a") {
 		t.Fatalf("the scope stayed at %q", got)
 	}
 	if got := len(m.workspaceDocNow().Layouts); got != 2 {

@@ -432,7 +432,7 @@ func TestUntrustedProjectMetaPromptTrustAndRun(t *testing.T) {
 	m.setComposerDraft("s", "//dyn")
 	m.sendComposer("s")
 	probeUntil(t, p, "untrusted project meta prompt modal shown", func() bool {
-		return ggui.Peek(m.RepoTrust).File != nil
+		return ggui.Peek(m.overlays.RepoTrust).File != nil
 	})
 	sem := p.Semantics().String()
 	for _, want := range []string{T("Trust this project meta prompt?"), T("Trust & Run"), T("Cancel"), ".mako/meta-prompts/dyn.md"} {
@@ -449,7 +449,7 @@ func TestUntrustedProjectMetaPromptTrustAndRun(t *testing.T) {
 	probeUntil(t, p, "trusted meta prompt auto-ran and sent output", func() bool {
 		return strings.Contains(link.typed(), "branch:main")
 	})
-	if ggui.Peek(m.RepoTrust).File != nil {
+	if ggui.Peek(m.overlays.RepoTrust).File != nil {
 		t.Fatal("trust modal stayed open after Trust & Run")
 	}
 }
@@ -999,7 +999,7 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	p.Frame()
 
 	activeFile := &protocol.TrustedFile{Path: "active.toml"}
-	m.RepoTrust.Set(repoTrustAsk{Busy: true, File: activeFile})
+	m.overlays.RepoTrust.Set(repoTrustAsk{Busy: true, File: activeFile})
 
 	called := false
 	ok := m.askMetaPromptTrust("", "dyn", &protocol.TrustedFile{Path: ".mako/meta-prompts/dyn.md"}, func() { called = true })
@@ -1010,7 +1010,7 @@ func TestAskMetaPromptTrustBusyFeedbackAndRunCancelLifecycle(t *testing.T) {
 	if called {
 		t.Fatal("onTrusted was called while dialog was Busy")
 	}
-	if ggui.Peek(m.RepoTrust).File != activeFile {
+	if ggui.Peek(m.overlays.RepoTrust).File != activeFile {
 		t.Fatal("busy trust dialog was overwritten")
 	}
 	if sem := p.Semantics().String(); !strings.Contains(sem, T("Trust dialog busy")) {

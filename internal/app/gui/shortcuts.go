@@ -353,9 +353,9 @@ func (m *model) shortcutAction(id string) func() {
 	case "deny_approval":
 		return func() { m.answerSelected("deny") }
 	case "toggle_sidebar":
-		return func() { ggui.Toggle(m.SidebarOpen) }
+		return func() { ggui.Toggle(m.chrome.SidebarOpen) }
 	case "toggle_details":
-		return func() { ggui.Toggle(m.DetailsOpen) }
+		return func() { ggui.Toggle(m.chrome.DetailsOpen) }
 	case "open_settings":
 		return func() { m.openSettings("") }
 	case "quick_open":
@@ -451,7 +451,7 @@ func (m *model) handleEscape(host ggui.Host) {
 	if m.settings.onWorkspace() && m.handleSideQuestionEscape(m.chatTarget()) {
 		return
 	}
-	if m.settings.onWorkspace() && m.SidebarPage != nil && ggui.Peek(m.SidebarPage) != "" {
+	if m.settings.onWorkspace() && m.chrome.SidebarPage != nil && ggui.Peek(m.chrome.SidebarPage) != "" {
 		m.clearSidebarPage()
 	}
 }

@@ -186,7 +186,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		// The launchers start in the project of the tab shown, or without
 		// one (or when scoped to a sub-project whose tab is not shown), in
 		// the sidebar's selected scope, else the default place on this node.
-		scope := m.Scope.Get()
+		scope := m.chrome.Scope.Get()
 		spaces := m.spaces()
 		nodes := m.sessions.nodes()
 		kept := m.Prefs.Get().Projects

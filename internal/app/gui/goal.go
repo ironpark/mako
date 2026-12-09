@@ -132,23 +132,20 @@ func (m *model) askEditGoal(id string) {
 	if !ok {
 		return
 	}
-	m.goalSession = id
-	m.GoalText.Set(s.GetGoal().GetText())
-	m.GoalErr.Set("")
-	m.GoalOpen.Set(true)
+	m.overlays.openGoal(id, s.GetGoal().GetText())
 }
 
-// submitGoal applies the edited goal objective to m.goalSession.
+// submitGoal applies the edited goal objective to the active goal dialog target.
 func (m *model) submitGoal() {
-	id := m.goalSession
+	id := m.overlays.goalTarget()
 	s, ok := m.session(id)
 	if !ok {
-		m.GoalOpen.Set(false)
+		m.overlays.closeGoal()
 		return
 	}
-	objective := strings.TrimSpace(ggui.Peek(m.GoalText))
+	objective := strings.TrimSpace(ggui.Peek(m.overlays.GoalText))
 	if objective == "" {
-		m.GoalErr.Set(T("Goal objective cannot be empty"))
+		m.overlays.GoalErr.Set(T("Goal objective cannot be empty"))
 		return
 	}
 	action := protocol.GoalActionSet
@@ -171,10 +168,10 @@ func (m *model) submitGoal() {
 		return c.GoalAction(ctx, req)
 	}, func(info *protocol.SessionInfo, err error) {
 		if err != nil {
-			m.GoalErr.Set(err.Error())
+			m.overlays.GoalErr.Set(err.Error())
 			return
 		}
-		m.GoalOpen.Set(false)
+		m.overlays.closeGoal()
 		m.editSession(id, func(cur *protocol.SessionInfo) { cur.Goal = info.GetGoal() })
 		m.link.pollNow()
 	})
@@ -225,7 +222,7 @@ func goalActionButton(m *model, id, action, targetRevision, glyph, label string)
 
 func goalDialog(m *model) ggui.Widget {
 	return nameDialog(nameAsk{
-		Open: m.GoalOpen, Text: m.GoalText, Err: m.GoalErr,
+		Open: m.overlays.GoalOpen, Text: m.overlays.GoalText, Err: m.overlays.GoalErr,
 		Title: T("Edit goal"), Label: T("Goal"), Field: T("Goal objective"), Action: T("Save"),
 		Placeholder: T("Describe the objective to work toward"), Submit: m.submitGoal,
 	})

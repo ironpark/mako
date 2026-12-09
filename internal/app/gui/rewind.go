@@ -164,7 +164,7 @@ func (m *model) openRewindDialog(id string, info *protocol.SessionInfo, msg *pro
 }
 
 func (m *model) openRewindDialogAt(id string, info *protocol.SessionInfo, msg *protocol.ChatMessage, at turnRewind, canConv bool) {
-	st := m.Rewind
+	st := m.overlays.Rewind
 	st.gen++
 	gen := st.gen
 	st.SessionID = id
@@ -212,7 +212,7 @@ func (m *model) openRewindDialogAt(id string, info *protocol.SessionInfo, msg *p
 // rewindListed takes the listing of the checkpoints the dialog's opening
 // gen asked for, choosing the message's own if there is one.
 func (m *model) rewindListed(gen int, res *protocol.GitResult, err error) {
-	st := m.Rewind
+	st := m.overlays.Rewind
 	if st.gen != gen || !ggui.Peek(st.Open) {
 		return // the dialog was closed, or opened for another message
 	}
@@ -236,18 +236,18 @@ func (m *model) rewindListed(gen int, res *protocol.GitResult, err error) {
 // closeRewindDialog closes the dialog, and leaves a listing still on its
 // way unheard.
 func (m *model) closeRewindDialog() {
-	m.Rewind.gen++
-	m.Rewind.Open.Set(false)
+	m.overlays.Rewind.gen++
+	m.overlays.Rewind.Open.Set(false)
 }
 
 // restoreCodeCheckpoint puts the session's files back as checkpoint cp has
 // them, reads the open diffs again, and runs after once it has.
 func (m *model) restoreCodeCheckpoint(info *protocol.SessionInfo, cp gitops.CheckpointEntry, after func()) {
-	if ggui.Peek(m.Rewind.Restoring) {
+	if ggui.Peek(m.overlays.Rewind.Restoring) {
 		m.toaster.Push(ui.Toast(T("Could not restore code checkpoint"), T("Another code restore is already in progress.")).Destructive())
 		return
 	}
-	m.Rewind.Restoring.Set(true)
+	m.overlays.Rewind.Restoring.Set(true)
 	m.restoreCodeCheckpointReserved(info, cp, after)
 }
 
@@ -261,7 +261,7 @@ func (m *model) restoreCodeCheckpointReserved(info *protocol.SessionInfo, cp git
 	fetch(m, 30*time.Second, func(ctx context.Context, c *client.Client) (*protocol.GitResult, error) {
 		return c.GitRun(ctx, req)
 	}, func(res *protocol.GitResult, err error) {
-		m.Rewind.Restoring.Set(false)
+		m.overlays.Rewind.Restoring.Set(false)
 		// A restore that fails part way has changed files too.
 		m.rereadDiffChanges(info.GetNodeId())
 		if err != nil {
@@ -284,15 +284,15 @@ func (m *model) restoreCodeCheckpointReserved(info *protocol.SessionInfo, cp git
 // so a concurrent code restore cannot cause the post-fork restore to be silently
 // skipped. If RewindSession fails, the reservation is released and no files change.
 func (m *model) startCombinedRewind(sid string, info *protocol.SessionInfo, msgID string, convTurnIdx int, prompt string, cp gitops.CheckpointEntry) {
-	if ggui.Peek(m.Rewind.Restoring) {
+	if ggui.Peek(m.overlays.Rewind.Restoring) {
 		m.toaster.Push(ui.Toast(T("Could not restore code checkpoint"), T("Another code restore is already in progress.")).Destructive())
 		return
 	}
-	m.Rewind.Restoring.Set(true)
+	m.overlays.Rewind.Restoring.Set(true)
 	m.rewindSessionThen(sid, info, msgID, convTurnIdx, prompt, func() {
 		m.restoreCodeCheckpointReserved(info, cp, nil)
 	}, func() {
-		m.Rewind.Restoring.Set(false)
+		m.overlays.Rewind.Restoring.Set(false)
 	})
 }
 
@@ -337,7 +337,7 @@ func rewindConversationTurnIndex(turnIdx int, fullHistory bool, messageID string
 }
 
 func rewindDialog(m *model) ggui.Widget {
-	st := m.Rewind
+	st := m.overlays.Rewind
 	body := ggui.Reactive(func() ggui.Widget {
 		if !st.Open.Get() || st.Info == nil {
 			return widget.Box()

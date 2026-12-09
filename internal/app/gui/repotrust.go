@@ -65,11 +65,11 @@ func (m *model) askRepoTrustIn(owner, node, path, note string) {
 			m.toastIn(owner, ui.Toast(T("Already trusted"), protocol.Printable(repoFilePath(f))))
 			return
 		}
-		if ggui.Peek(m.RepoTrust).Busy {
+		if ggui.Peek(m.overlays.RepoTrust).Busy {
 			return // another file's answer is awaited; asking again asks then
 		}
 		ask.File = f
-		m.RepoTrust.Set(ask)
+		m.overlays.RepoTrust.Set(ask)
 	})
 }
 
@@ -93,17 +93,17 @@ func (m *model) readRepoFile(a repoTrustAsk, done func(*protocol.TrustedFile, er
 
 // trustRepoFile trusts the file the dialog shows, as it showed it.
 func (m *model) trustRepoFile() {
-	a := ggui.Peek(m.RepoTrust)
+	a := ggui.Peek(m.overlays.RepoTrust)
 	if a.File == nil || a.Busy || a.Changed {
 		return
 	}
 	a.Busy, a.Err = true, ""
-	m.RepoTrust.Set(a)
+	m.overlays.RepoTrust.Set(a)
 	req := &protocol.RepoTrust{NodeId: a.Node, Op: protocol.RepoTrustAllow, Path: a.Path, Sha256: a.File.GetSha256()}
 	fetch(m, 15*time.Second, func(ctx context.Context, c *client.Client) (*protocol.RepoTrustInfo, error) {
 		return c.RepoTrust(ctx, req)
 	}, func(_ *protocol.RepoTrustInfo, err error) {
-		cur := ggui.Peek(m.RepoTrust)
+		cur := ggui.Peek(m.overlays.RepoTrust)
 		if cur.File != a.File {
 			return // another asked since
 		}
@@ -114,10 +114,10 @@ func (m *model) trustRepoFile() {
 			} else {
 				cur.Err = err.Error()
 			}
-			m.RepoTrust.Set(cur)
+			m.overlays.RepoTrust.Set(cur)
 			return
 		}
-		m.RepoTrust.Set(repoTrustAsk{})
+		m.overlays.RepoTrust.Set(repoTrustAsk{})
 		m.invalidateSessionMetaPrompts()
 		if cur.OnTrusted != nil {
 			cur.OnTrusted()
@@ -130,15 +130,15 @@ func (m *model) trustRepoFile() {
 // reloadRepoFile reads the file the dialog shows again, as it reads now,
 // in place of what it showed.
 func (m *model) reloadRepoFile() {
-	a := ggui.Peek(m.RepoTrust)
+	a := ggui.Peek(m.overlays.RepoTrust)
 	if a.File == nil || a.Busy {
 		return
 	}
 	shown := a.File
 	a.Busy, a.Err = true, ""
-	m.RepoTrust.Set(a)
+	m.overlays.RepoTrust.Set(a)
 	m.readRepoFile(a, func(f *protocol.TrustedFile, err error) {
-		cur := ggui.Peek(m.RepoTrust)
+		cur := ggui.Peek(m.overlays.RepoTrust)
 		if cur.File != shown {
 			return // another asked since
 		}
@@ -147,7 +147,7 @@ func (m *model) reloadRepoFile() {
 		case err != nil:
 			cur.Err = err.Error()
 		case f.GetTrusted(): // trusted as it reads now, from elsewhere
-			m.RepoTrust.Set(repoTrustAsk{})
+			m.overlays.RepoTrust.Set(repoTrustAsk{})
 			m.invalidateSessionMetaPrompts()
 			if cur.OnTrusted != nil {
 				cur.OnTrusted()
@@ -158,7 +158,7 @@ func (m *model) reloadRepoFile() {
 		default:
 			cur.File, cur.Changed = f, false
 		}
-		m.RepoTrust.Set(cur)
+		m.overlays.RepoTrust.Set(cur)
 	})
 }
 
@@ -166,16 +166,16 @@ func (m *model) reloadRepoFile() {
 // it asks about: one whose answer is awaited is asked about in the main
 // window, so the answer is not lost; any other is no longer asked.
 func (m *model) repoTrustClosed(spaceID string) {
-	a := ggui.Peek(m.RepoTrust)
+	a := ggui.Peek(m.overlays.RepoTrust)
 	if a.File == nil || a.Owner != spaceID {
 		return
 	}
 	if !a.Busy {
-		m.RepoTrust.Set(repoTrustAsk{})
+		m.overlays.RepoTrust.Set(repoTrustAsk{})
 		return
 	}
 	a.Owner = ""
-	m.RepoTrust.Set(a)
+	m.overlays.RepoTrust.Set(a)
 }
 
 // repoFilePath is where a command file a node showed is, joined as that
@@ -226,17 +226,17 @@ func repoTrustDialog(m *model) ggui.Widget { return repoTrustDialogFor(m, "") }
 // window has its own, and shows only what it asks.
 func repoTrustDialogFor(m *model, owner string) ggui.Widget {
 	open := ggui.Bind(func() bool {
-		a := m.RepoTrust.Get()
+		a := m.overlays.RepoTrust.Get()
 		return a.File != nil && a.Owner == owner
 	}, func(v bool) {
 		// Cancel, Escape and the scrim close it, but not while an answer
 		// is awaited.
-		if a := ggui.Peek(m.RepoTrust); !v && a.Owner == owner && !a.Busy {
-			m.RepoTrust.Set(repoTrustAsk{})
+		if a := ggui.Peek(m.overlays.RepoTrust); !v && a.Owner == owner && !a.Busy {
+			m.overlays.RepoTrust.Set(repoTrustAsk{})
 		}
 	})
 	var shown shownFile
-	return ggui.View(m.RepoTrust, func(a repoTrustAsk) ggui.Widget {
+	return ggui.View(m.overlays.RepoTrust, func(a repoTrustAsk) ggui.Widget {
 		if a.File == nil || a.Owner != owner {
 			return keyedDialog(open, widget.Box())
 		}

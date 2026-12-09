@@ -141,7 +141,7 @@ func TestShutdownStopsLocalDaemonAccordingToPrefs(t *testing.T) {
 				Stopped: tc.alreadyStopped,
 			})
 			m.sessions.Conn.Set(connState{OK: !tc.alreadyStopped})
-			m.quitDaemon = tc.quitAction
+			m.chrome.quitDaemon = tc.quitAction
 
 			m.shutdown()
 
@@ -191,30 +191,30 @@ func TestCloseToTrayNeverTriggersQuitDaemonPrompt(t *testing.T) {
 	if m.handleCloseRequest() {
 		t.Fatal("close button in tray mode closed window instead of hiding")
 	}
-	if !m.windowHidden {
+	if !m.chrome.windowHidden {
 		t.Fatal("window was not marked hidden")
 	}
-	if c := ggui.Peek(m.Confirmation); c.Title != "" {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Title != "" {
 		t.Fatalf("unexpected confirmation dialog on hide to tray: %+v", c)
 	}
 
 	// ⌘Q (quitAsked=true) bypasses tray hide and shows the ask-on-quit confirmation.
-	m.quitAsked = true
+	m.chrome.quitAsked = true
 	if m.handleCloseRequest() {
 		t.Fatal("ask-on-quit closed window without prompting")
 	}
-	if m.windowHidden {
+	if m.chrome.windowHidden {
 		t.Fatal("window stayed hidden when ask-on-quit dialog opened")
 	}
-	c := ggui.Peek(m.Confirmation)
+	c := ggui.Peek(m.overlays.Confirmation)
 	if c.Title != T("Quit mako?") || c.SecondaryAction != T("Quit (keep daemon)") || c.Action != T("Quit and stop daemon") {
 		t.Fatalf("unexpected ask-on-quit dialog: %+v", c)
 	}
 
 	// Choosing keep daemon sets quitDaemonKeep and quitting.
 	c.SecondaryRun()
-	if m.quitDaemon != quitDaemonKeep || !m.quitting {
-		t.Fatalf("after keep choice: quitDaemon=%v quitting=%v", m.quitDaemon, m.quitting)
+	if m.chrome.quitDaemon != quitDaemonKeep || !m.chrome.quitting {
+		t.Fatalf("after keep choice: quitDaemon=%v quitting=%v", m.chrome.quitDaemon, m.chrome.quitting)
 	}
 }
 
@@ -239,25 +239,25 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 
 	// With no active local sessions, quitAndStopDaemon proceeds directly with quitDaemonStopOnly.
 	m.quitAndStopDaemon()
-	if !m.quitting || m.quitDaemon != quitDaemonStopOnly {
-		t.Fatalf("with 0 sessions: quitting=%v quitDaemon=%v, want true/stopOnly", m.quitting, m.quitDaemon)
+	if !m.chrome.quitting || m.chrome.quitDaemon != quitDaemonStopOnly {
+		t.Fatalf("with 0 sessions: quitting=%v quitDaemon=%v, want true/stopOnly", m.chrome.quitting, m.chrome.quitDaemon)
 	}
-	if c := ggui.Peek(m.Confirmation); c.Title != "" {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Title != "" {
 		t.Fatalf("unexpected confirmation with 0 sessions: %+v", c)
 	}
 
 	// Reset and add a running local session: now quitAndStopDaemon must ask.
-	m.quitting = false
-	m.quitAsked = false
-	m.quitDaemon = quitDaemonAuto
+	m.chrome.quitting = false
+	m.chrome.quitAsked = false
+	m.chrome.quitDaemon = quitDaemonAuto
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s1", NodeId: "local-node", Agent: "claude", State: protocol.StateRunning},
 	})
 	m.quitAndStopDaemon()
-	if m.quitting {
+	if m.chrome.quitting {
 		t.Fatal("quitAndStopDaemon quit without asking while a local session is running")
 	}
-	c := ggui.Peek(m.Confirmation)
+	c := ggui.Peek(m.overlays.Confirmation)
 	if c.Title != T("Quit and stop the daemon?") {
 		t.Fatalf("confirmation title = %q, want %q", c.Title, T("Quit and stop the daemon?"))
 	}
@@ -267,16 +267,16 @@ func TestQuitAndStopDaemonPromptsForActiveLocalSessions(t *testing.T) {
 
 	// Choosing primary action stops daemon and closes sessions.
 	c.Run()
-	if !m.quitting || m.quitDaemon != quitDaemonStopAll {
-		t.Fatalf("after stop-all choice: quitting=%v quitDaemon=%v", m.quitting, m.quitDaemon)
+	if !m.chrome.quitting || m.chrome.quitDaemon != quitDaemonStopAll {
+		t.Fatalf("after stop-all choice: quitting=%v quitDaemon=%v", m.chrome.quitting, m.chrome.quitDaemon)
 	}
 
 	// Choosing secondary action stops daemon only (keeps sessions).
-	m.quitting = false
-	m.quitDaemon = quitDaemonAuto
+	m.chrome.quitting = false
+	m.chrome.quitDaemon = quitDaemonAuto
 	c.SecondaryRun()
-	if !m.quitting || m.quitDaemon != quitDaemonStopOnly {
-		t.Fatalf("after stop-only choice: quitting=%v quitDaemon=%v", m.quitting, m.quitDaemon)
+	if !m.chrome.quitting || m.chrome.quitDaemon != quitDaemonStopOnly {
+		t.Fatalf("after stop-only choice: quitting=%v quitDaemon=%v", m.chrome.quitting, m.chrome.quitDaemon)
 	}
 	m.shutdown()
 	if len(stops) != 1 || stops[0].Addr != sock || stops[0].KillSessions {

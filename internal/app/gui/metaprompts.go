@@ -1384,11 +1384,11 @@ func (m *model) askMetaPromptTrust(node, name string, tf *protocol.TrustedFile, 
 	if tf == nil {
 		return false
 	}
-	if ggui.Peek(m.RepoTrust).Busy {
+	if ggui.Peek(m.overlays.RepoTrust).Busy {
 		m.toast(ui.Toast(T("Trust dialog busy"), T("Finish the active repository trust request before running this meta prompt.")).Destructive())
 		return false
 	}
-	m.RepoTrust.Set(repoTrustAsk{
+	m.overlays.RepoTrust.Set(repoTrustAsk{
 		Owner:       m.focusedOwner(),
 		Node:        node,
 		Path:        repoFilePath(tf),

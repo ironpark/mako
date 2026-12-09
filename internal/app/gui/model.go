@@ -80,10 +80,6 @@ type model struct {
 	// one shown; see spaces.go.
 	Spaces   *ggui.StateValue[spaceList]
 	spaceSet *ggui.DerivedValue[spaceSet]
-	// backdropSeen is the size each background image was last laid out
-	// at, which the settings' preview of it takes the shape of; for the
-	// sessions', the pane laid out last.
-	backdropSeen [2]ggui.Size
 	// Themes are the user's themes, by name; ThemesRead counts their
 	// readings from disk, so the editor starts again on what was read.
 	Themes     *ggui.StateValue[map[string]skin.Palette]
@@ -93,53 +89,23 @@ type model struct {
 	Fonts      *ggui.StateValue[fontCatalog]
 	FontsGen   *ggui.StateValue[uint64]
 	fontLoader *fontLoader
-	// Reactive chrome dimensions scaled by Prefs.UIScale.
-	uiScale *ggui.DerivedValue[float64]
-	headerH *ggui.DerivedValue[float64]
-	tabBarH *ggui.DerivedValue[float64]
-	footerH *ggui.DerivedValue[float64]
 	// settings is the Settings page's: navigation, drafts, configuration
 	// mirrors, catalogs, daemon control and access; see settings_state.go.
 	// UI goroutine only.
 	settings *settingsState
 	// daemonLog is the daemon log tail shared with the poll goroutine; see
 	// daemon_log_state.go.
-	daemonLog            daemonLogState
-	SwitchAgent          *switchAgentState
-	PromoteWorktree      *promoteWorktreeState
-	RenameOpen           *ggui.StateValue[bool]
-	RenameText           *ggui.StateValue[string]
-	RenameErr            *ggui.StateValue[string]
-	renaming             string // the session RenameOpen names
-	GoalOpen             *ggui.StateValue[bool]
-	GoalText             *ggui.StateValue[string]
-	GoalErr              *ggui.StateValue[string]
-	goalSession          string                   // the session GoalOpen edits
-	FindOpen             *ggui.StateValue[bool]   // the find bar is over the active tab; see find.go
-	FindText             *ggui.StateValue[string] // the words it finds
-	FindOwner            *ggui.StateValue[string] // window owner ("", spaceID, or paneWindowOwner) showing find
-	FindTab              *ggui.StateValue[string] // tab ID showing find ("" falls back to Selected in main window)
-	findFocus            ggui.FocusRef            // focuses the find bar's field when opened in main window
-	secFindFocus         map[string]*ggui.FocusRef
-	findStep             func(dir int) // steps the currently mounted findBar (+1 next, -1 prev)
-	findStepGen          uint64
-	quitting             bool
-	quitAsked            bool                     // a quit, not the close button, is closing the window; see tray.go
-	quitDaemon           quitDaemonAction         // local daemon action chosen for this quit; see tray.go
-	windowHidden         bool                     // main window is hidden into the tray
-	hiddenWins           []*ggui.Window           // windows hidden into the tray while keeping the macOS Dock icon
-	tray                 *ggui.Tray               // the menu bar / system tray icon, in tray mode
-	badge                string                   // the count of sessions waiting, as the Dock's badge shows it
-	GlobalToggleShortcut *ggui.StateValue[string] // optional OS-wide toggle-window shortcut; "" disables it
+	daemonLog daemonLogState
+	// overlays owns transient dialogs, find/search bars, review drawer, and
+	// in-memory approval/inbox drafts; see overlay_state.go. UI goroutine only.
+	overlays *overlayState
+	// chrome owns sidebar/details panels, scope, scaled bar heights, backdrop
+	// sizes, tray/visibility, badge, global shortcut, and quit state; see
+	// chrome_state.go. UI goroutine only.
+	chrome *chromeState
 
 	pickers *pickerState      // the command palette and quick open; see pickers.go
 	toaster *ui.ToasterWidget // notices over the window, such as a dropped file sent
-	// The Search tab: what is typed, what was found, and whether its field
-	// is to take the keys when it next shows.
-	SearchQuery *ggui.StateValue[string]
-	SearchOpen  *ggui.StateValue[bool]
-	Search      *ggui.StateValue[searchView]
-	searchFocus ggui.FocusRef
 
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
 	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
@@ -170,14 +136,8 @@ type model struct {
 	// registries themselves; see pluginstore.go.
 	store *storeState
 
-	diffChanges     *diffChangesState // open diff tabs' change lists; see diffchanges.go
-	diffSearch      *diffSearchState  // workspace-level cross-file diff search; see diffsearch.go
-	DraftReview     *ggui.StateValue[[]draftReviewComment]
-	DraftReviewOpen *ggui.StateValue[bool] // the draft review's drawer, under every diff tab
-	draftReviewSeq  int
-	Rewind          *rewindDialogState
-	Branch          *branchDialogState
-	RepoPick        *ggui.StateValue[repoPick]
+	diffChanges *diffChangesState // open diff tabs' change lists; see diffchanges.go
+	diffSearch  *diffSearchState  // workspace-level cross-file diff search; see diffsearch.go
 	// Roots are the folders the Files, Git and forge tabs show; see
 	// panelRoots.
 	Roots *ggui.DerivedValue[panelRoots] // the project's folder the tab shows; see repoFolder
@@ -186,45 +146,12 @@ type model struct {
 	dark *ggui.DerivedValue[bool]
 	// openChat says the settings open an agent's tab in its chat.
 	openChat ggui.Readable[bool]
-	// An operation that loses work, asking to be sure; see confirm.go.
-	Confirmation *ggui.StateValue[confirmation]
-	// A repository's command file the user is asked to trust; see
-	// repotrust.go.
-	RepoTrust   *ggui.StateValue[repoTrustAsk]
-	AgentsSplit *ggui.StateValue[float64] // the agents panel's agents over its messages
 
-	SidebarOpen *ggui.StateValue[bool]
-	SidebarPage *ggui.StateValue[string] // "" for Projects/Agents, or "plugin:<id>/<block>" for a sidebar plugin page
-	DetailsOpen *ggui.StateValue[bool]
-	// DetailsWidth is the right panel's width, following a drag of its
-	// edge; the settings keep it when the drag ends.
-	DetailsWidth *ggui.StateValue[float64]
-	SidebarWidth *ggui.StateValue[float64] // the sidebar's, as DetailsWidth
-	SidebarSplit *ggui.StateValue[float64] // the sidebar's projects' height, as SidebarWidth
-	// Scope is the project, or folder of one, picked in the sidebar for
-	// the agents it lists; see sidebartree.go.
-	Scope         *ggui.StateValue[sidebarScope]
-	pickingScope  bool             // true inside setScope so syncing tabs to a sidebar pick doesn't bounce back
-	lastScopeSync scopeSync        // last (space, tab) synced to Scope
-	revealedScope map[int]scopeKey // last scope each space's project tree scrolled into view
-	// DetailTab is the block the right panel, the details stack, shows:
-	// one of filesTab, agentsTab and gitTab, the source control tab, in the default
-	// layout.
-	DetailTab *ggui.StateValue[string]
-	Forge     forgeState   // the GitHub tab, and the watch on the branch
-	Tunnels   *tunnelState // ports of other nodes forwarded here
-	Pick      *folderPick  // the New session dialog's folder picker
-	Proj      *projectAsk  // the project dialogs; see projectmenu.go
-	Shell     *shellView   // a background command shown in full; see tasks.go
-
-	// Persistent drafts for the Needs You inbox so background polls never wipe
-	// in-progress deny reasons or quick replies.
-	inboxDeny  map[string]*ggui.StateValue[string]
-	inboxReply map[string]*ggui.StateValue[string]
-
-	// secretDrafts are the secrets being typed for agents, by session and
-	// approval, kept in memory only (secretapproval.go).
-	secretDrafts map[string]*secretDraft
+	Forge   forgeState   // the GitHub tab, and the watch on the branch
+	Tunnels *tunnelState // ports of other nodes forwarded here
+	Pick    *folderPick  // the New session dialog's folder picker
+	Proj    *projectAsk  // the project dialogs; see projectmenu.go
+	Shell   *shellView   // a background command shown in full; see tasks.go
 
 	// recorder keeps the terminal streams the developer option records.
 	recorder *streamRecorder
@@ -246,76 +173,42 @@ func newModel(cfg *config.Config, addr string) *model {
 	blocks := builtinBlocks()
 	doc := layoutdoc.Default()
 	m := &model{
-		cfg:                  cfg,
-		link:                 newDaemonLink(addr, p.Daemon),
-		Prefs:                prefsSig,
-		Spaces:               ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
-		Themes:               ggui.State(loadThemes()).WithEqual(maps.Equal),
-		ThemesRead:           ggui.State(0),
-		Fonts:                ggui.State(fontCatalog{}),
-		FontsGen:             ggui.State(uint64(0)),
-		fontLoader:           newFontLoader(),
-		settings:             newSettingsState(cfg),
-		SwitchAgent:          newSwitchAgentState(),
-		PromoteWorktree:      newPromoteWorktreeState(),
-		RenameOpen:           ggui.State(false),
-		RenameText:           ggui.State(""),
-		RenameErr:            ggui.State(""),
-		GoalOpen:             ggui.State(false),
-		GoalText:             ggui.State(""),
-		GoalErr:              ggui.State(""),
-		FindOpen:             ggui.State(false),
-		FindText:             ggui.State(""),
-		FindOwner:            ggui.State(""),
-		FindTab:              ggui.State(""),
-		GlobalToggleShortcut: ggui.State(strings.TrimSpace(os.Getenv("MAKO_GLOBAL_SHORTCUT"))),
-		SearchQuery:          ggui.State(""),
-		SearchOpen:           ggui.State(false),
-		Search:               ggui.State(searchView{}).WithEqual(deepEqual),
-		pickers:              newPickerState(),
-		ext:                  newExtState(cfg),
-		plugins:              newPluginsState(),
-		providers:            newProvidersState(),
-		policies:             newPoliciesState(),
-		store:                newStoreState(),
-		files:                newFilesState(),
-		ws:                   newWsState(),
-		layout:               newLayoutState(doc, blocks, prefsSig),
-		windows:              newWindowRegistry(),
-		sessions:             newSessionViewState(cfg),
-		prefsWriter:          &fileWriter{what: "settings"},
-		titleCache:           loadTitleCache(time.Now()),
-		hl:                   newHighlighter(),
-		toaster:              ui.NewToaster(),
-		Devices:              ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
-		AccountUsage:         newAccountUsageState(),
-		Races:                newRaceState(),
-		diffChanges:          newDiffChangesState(),
-		diffSearch:           newDiffSearchState(),
-		DraftReview:          ggui.State([]draftReviewComment(nil)),
-		DraftReviewOpen:      ggui.State(false),
-		Rewind:               newRewindDialogState(),
-		Branch:               newBranchDialogState(),
-		RepoPick:             ggui.State(repoPick{}),
-		// Its functions do not compare: each asking is new.
-		Confirmation:  ggui.State(confirmation{}).WithEqual(func(a, b confirmation) bool { return false }),
-		RepoTrust:     ggui.State(repoTrustAsk{}),
-		AgentsSplit:   ggui.State(0.4),
-		SidebarOpen:   ggui.State(true),
-		SidebarPage:   ggui.State(""),
-		DetailsOpen:   ggui.State(true),
-		DetailsWidth:  ggui.State(float64(detailsWidth)), // as the document and the settings say, below
-		SidebarWidth:  ggui.State(float64(sidebarWidth)),
-		SidebarSplit:  ggui.State(p.SidebarSplit),
-		Scope:         ggui.State(sidebarScope{}),
-		revealedScope: map[int]scopeKey{},
-		DetailTab:     ggui.State(""),
-		Forge:         newForgeState(),
-		Tunnels:       newTunnelState(),
-		Shell:         newShellView(),
-		inboxDeny:     map[string]*ggui.StateValue[string]{},
-		inboxReply:    map[string]*ggui.StateValue[string]{},
-		updater:       newUpdaterState(),
+		cfg:          cfg,
+		link:         newDaemonLink(addr, p.Daemon),
+		Prefs:        prefsSig,
+		Spaces:       ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
+		Themes:       ggui.State(loadThemes()).WithEqual(maps.Equal),
+		ThemesRead:   ggui.State(0),
+		Fonts:        ggui.State(fontCatalog{}),
+		FontsGen:     ggui.State(uint64(0)),
+		fontLoader:   newFontLoader(),
+		settings:     newSettingsState(cfg),
+		overlays:     newOverlayState(),
+		chrome:       newChromeState(prefsSig, p.SidebarSplit),
+		pickers:      newPickerState(),
+		ext:          newExtState(cfg),
+		plugins:      newPluginsState(),
+		providers:    newProvidersState(),
+		policies:     newPoliciesState(),
+		store:        newStoreState(),
+		files:        newFilesState(),
+		ws:           newWsState(),
+		layout:       newLayoutState(doc, blocks, prefsSig),
+		windows:      newWindowRegistry(),
+		sessions:     newSessionViewState(cfg),
+		prefsWriter:  &fileWriter{what: "settings"},
+		titleCache:   loadTitleCache(time.Now()),
+		hl:           newHighlighter(),
+		toaster:      ui.NewToaster(),
+		Devices:      ggui.State(deviceList{}).WithEqual(deepEqual[deviceList]),
+		AccountUsage: newAccountUsageState(),
+		Races:        newRaceState(),
+		diffChanges:  newDiffChangesState(),
+		diffSearch:   newDiffSearchState(),
+		Forge:        newForgeState(),
+		Tunnels:      newTunnelState(),
+		Shell:        newShellView(),
+		updater:      newUpdaterState(),
 	}
 	m.transfers = newTransferTracker(m)
 	m.layout.initNodeStates(m.builtinNodeStates())
@@ -324,10 +217,6 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.recorder = newStreamRecorder(recordDir())
 	m.recorder.on.Store(p.RecordStreams)
 	m.Roots = ggui.Derived(m.panelRoots).WithEqual(deepEqual)
-	m.uiScale = ggui.Derived(func() float64 { return m.Prefs.Get().uiScaleFactor() })
-	m.headerH = ggui.Derived(func() float64 { return scaledHeaderHeight(m.uiScale.Get()) })
-	m.tabBarH = ggui.Derived(func() float64 { return scaledChromeHeight(tabBarHeight, m.uiScale.Get()) })
-	m.footerH = ggui.Derived(func() float64 { return scaledChromeHeight(52, m.uiScale.Get()) })
 	m.dark = ggui.Derived(func() bool { return m.themePalette().Dark })
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
@@ -597,7 +486,7 @@ func (m *model) forgetClosedTabs() {
 // forgetTabs forgets the tabs gone says are, setting the window's state
 // once for them all.
 func (m *model) forgetTabs(gone func(id string) bool) {
-	if ft := ggui.Peek(m.FindTab); ft != "" && gone(ft) {
+	if ft := ggui.Peek(m.overlays.FindTab); ft != "" && gone(ft) {
 		m.clearFindForTab(ft)
 	}
 	m.sessions.forgetTabs(gone)
@@ -837,24 +726,24 @@ func scaledHeaderHeight(scale float64) float64 {
 }
 
 func (m *model) headerHeightVal() ggui.Readable[float64] {
-	if m != nil && m.headerH != nil {
-		return m.headerH
+	if m == nil {
+		return ggui.Const(float64(headerHeight))
 	}
-	return ggui.Const(float64(headerHeight))
+	return m.chrome.headerHeightVal()
 }
 
 func (m *model) tabBarHeightVal() ggui.Readable[float64] {
-	if m != nil && m.tabBarH != nil {
-		return m.tabBarH
+	if m == nil {
+		return ggui.Const(float64(tabBarHeight))
 	}
-	return ggui.Const(float64(tabBarHeight))
+	return m.chrome.tabBarHeightVal()
 }
 
 func (m *model) footerHeightVal() ggui.Readable[float64] {
-	if m != nil && m.footerH != nil {
-		return m.footerH
+	if m == nil {
+		return ggui.Const(52.0)
 	}
-	return ggui.Const(52.0)
+	return m.chrome.footerHeightVal()
 }
 
 // reloadFonts rescans installed system fonts, running off the UI goroutine

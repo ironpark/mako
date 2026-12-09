@@ -216,7 +216,7 @@ func (v *layoutDraw) panel(n *layoutdoc.Node, vertical, trailing, leading bool) 
 		// is open (see asideOf). What the panel holds is built once and
 		// kept, so it comes back as it was left.
 		own := child
-		child = ggui.Keyed(activeAsideDerived(v.m, v.m.SidebarPage), func(name string) ggui.Widget {
+		child = ggui.Keyed(activeAsideDerived(v.m, v.m.chrome.SidebarPage), func(name string) ggui.Widget {
 			if name == "" {
 				return own
 			}

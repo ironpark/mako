@@ -172,82 +172,28 @@ func secretDraftKey(sessionID, approvalID string) string {
 // The drafts of the session's earlier requests go: one is answered, or
 // withdrawn, once another is shown.
 func (m *model) secretDraftOf(id string, a *protocol.Approval) *secretDraft {
-	m.pruneSecretDrafts(id, a.GetId())
-	k := secretDraftKey(id, a.GetId())
-	if d, ok := m.secretDrafts[k]; ok {
-		return d
-	}
-	if m.secretDrafts == nil {
-		m.secretDrafts = map[string]*secretDraft{}
-	}
-	d := &secretDraft{
-		text:           ggui.State(""),
-		multiline:      ggui.State(false),
-		authenticating: ggui.State(false),
-		sending:        ggui.State(false),
-		err:            ggui.State(""),
-	}
-	m.secretDrafts[k] = d
-	return d
-}
-
-// pruneSecretDrafts clears and forgets the drafts of session id's requests
-// but approval keep's ("" for none).
-func (m *model) pruneSecretDrafts(id, keep string) {
-	for k, d := range m.secretDrafts {
-		if sid, aid, _ := strings.Cut(k, "\x00"); sid == id && aid != keep {
-			d.text.Set("")
-			d.err.Set("")
-			delete(m.secretDrafts, k)
-		}
-	}
+	return m.overlays.secretDraftOf(id, a)
 }
 
 // retainSecretDrafts clears and forgets any secret draft not belonging to
 // a currently pending ToolSecret approval in sessions.
 func (m *model) retainSecretDrafts(sessions []*protocol.SessionInfo) {
-	if len(m.secretDrafts) == 0 {
-		return
-	}
-	live := make(map[string]bool, len(sessions))
-	for _, s := range sessions {
-		if a := s.GetApproval(); a != nil && a.GetKind() == protocol.ToolSecret {
-			live[secretDraftKey(s.GetId(), a.GetId())] = true
-		}
-	}
-	for k, d := range m.secretDrafts {
-		if !live[k] {
-			d.text.Set("")
-			d.err.Set("")
-			delete(m.secretDrafts, k)
-		}
-	}
+	m.overlays.retainSecretDrafts(sessions)
 }
 
 // clearSecretDrafts clears and forgets every secret draft held in memory.
-func (m *model) clearSecretDrafts() {
-	for k, d := range m.secretDrafts {
-		d.text.Set("")
-		d.err.Set("")
-		delete(m.secretDrafts, k)
-	}
-}
+func (m *model) clearSecretDrafts() { m.overlays.clearSecretDrafts() }
 
 // dropSecretDraft clears and forgets the draft of approval approvalID of
 // session id.
 func (m *model) dropSecretDraft(id, approvalID string) {
-	k := secretDraftKey(id, approvalID)
-	if d, ok := m.secretDrafts[k]; ok {
-		d.text.Set("")
-		d.err.Set("")
-		delete(m.secretDrafts, k)
-	}
+	m.overlays.dropSecretDraft(id, approvalID)
 }
 
 // declineSecret declines the secret approval a of session id, and forgets
 // what was typed for it. No-op while local authentication or sending is in flight.
 func (m *model) declineSecret(id string, a *protocol.Approval) {
-	if d, ok := m.secretDrafts[secretDraftKey(id, a.GetId())]; ok && (ggui.Peek(d.sending) || ggui.Peek(d.authenticating)) {
+	if m.overlays.isSecretBusy(id, a.GetId()) {
 		return
 	}
 	m.answerApproval(id, &protocol.AnswerApproval{ApprovalId: a.GetId(), Decision: protocol.DecisionDeny})
@@ -298,7 +244,7 @@ func (m *model) answerSecretApproval(id string, a *protocol.Approval) {
 			d.authenticating.Set(true)
 			ah.Authenticate(context.Background(), reason, func(err error) {
 				d.authenticating.Set(false)
-				if m.secretDrafts[secretDraftKey(id, a.GetId())] != d {
+				if !m.overlays.isCurrentSecretDraft(id, a.GetId(), d) {
 					return
 				}
 				if err != nil {

@@ -636,7 +636,7 @@ const statusHeight = 30
 func (m *model) togglePreview(id string) {
 	d, _ := m.doc(id)
 	if doc := m.layout.docModel(id); doc != nil && isMarkdown(d.Name()) {
-		owner := ggui.Peek(m.FindOwner)
+		owner := ggui.Peek(m.overlays.FindOwner)
 		keepFind := m.findActiveFor(owner, id)
 		if keepFind {
 			if ggui.Peek(doc.preview) {

@@ -18,7 +18,7 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 
 	m := newModel(&config.Config{NodeID: "n1"}, "")
 	m.settings.Page.Set("workspace")
-	m.SidebarPage.Set("plugin:agent-map/map")
+	m.chrome.SidebarPage.Set("plugin:agent-map/map")
 	m.sessions.Sessions.Set([]*protocol.SessionInfo{{Id: "s1", NodeId: "n1", Agent: "claude", State: protocol.StateRunning}})
 
 	form := newBlockForm()
@@ -68,8 +68,8 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 	m.saveCachedBlock("plugin:agent-map/map", "", blockFeed{}, form)
 	m.handleEscape(pr)
 	pr.Draw(img)
-	if ggui.Peek(m.SidebarPage) != "plugin:agent-map/map" {
-		t.Fatalf("handleEscape cleared SidebarPage=%q while ctxPopup was open", ggui.Peek(m.SidebarPage))
+	if ggui.Peek(m.chrome.SidebarPage) != "plugin:agent-map/map" {
+		t.Fatalf("handleEscape cleared SidebarPage=%q while ctxPopup was open", ggui.Peek(m.chrome.SidebarPage))
 	}
 	if cs := st.peekCtxState(nil); cs != nil && cs.popup != nil && cs.popup.IsOpen() {
 		t.Fatal("handleEscape did not close open ctxPopup")
@@ -77,8 +77,8 @@ func TestTier5GraphMidDragPreservesPinAndCameraAndPopupCapturesEscape(t *testing
 
 	// Second Escape (now that popup is closed) returns from sidebar plugin page to workspace.
 	m.handleEscape(pr)
-	if ggui.Peek(m.SidebarPage) != "" {
-		t.Fatalf("second handleEscape did not clear SidebarPage, got %q", ggui.Peek(m.SidebarPage))
+	if ggui.Peek(m.chrome.SidebarPage) != "" {
+		t.Fatalf("second handleEscape did not clear SidebarPage, got %q", ggui.Peek(m.chrome.SidebarPage))
 	}
 
 	// Mid-drag protection across "" -> "force" + HasPos true->false + Value="b" focusNode.
@@ -1300,7 +1300,7 @@ func TestTier5DualWindowGraphPopupIsolationAndSpaceWindowCloseDocksDetachedPanes
 	}
 
 	// 1. Simultaneous main + Space window mount of the same cached graph block must isolate ctxPopup.
-	m.SidebarPage.Set("plugin:demo/topo")
+	m.chrome.SidebarPage.Set("plugin:demo/topo")
 	sw1.sidebarPage.Set("plugin:demo/topo")
 	prMain := ggui.ProbeBuilder(func() ggui.Widget { return workspaceCenterView(m) }, ggui.Sz(800, 500))
 	defer prMain.Close()

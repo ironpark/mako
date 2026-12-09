@@ -114,8 +114,8 @@ func TestClosingAnEditedFileAsksFirst(t *testing.T) {
 	p.Frame()
 	m.askKill(id) // ⌘W
 	p.Frame()
-	if ggui.Peek(m.Confirmation).Title == "" || len(m.layout.peekTabs()) != 1 {
-		t.Fatalf("closed an edited file unasked: dialog %q, tabs %v", ggui.Peek(m.Confirmation).Title, m.layout.peekTabs())
+	if ggui.Peek(m.overlays.Confirmation).Title == "" || len(m.layout.peekTabs()) != 1 {
+		t.Fatalf("closed an edited file unasked: dialog %q, tabs %v", ggui.Peek(m.overlays.Confirmation).Title, m.layout.peekTabs())
 	}
 	answerConfirm(m)
 	p.Frame()
@@ -127,7 +127,7 @@ func TestClosingAnEditedFileAsksFirst(t *testing.T) {
 	m2, p2, id2, _ := docApp(t, "x")
 	m2.askKill(id2)
 	p2.Frame()
-	if ggui.Peek(m2.Confirmation).Title != "" || len(m2.layout.peekTabs()) != 0 {
+	if ggui.Peek(m2.overlays.Confirmation).Title != "" || len(m2.layout.peekTabs()) != 0 {
 		t.Fatal("a saved file asked before closing")
 	}
 }

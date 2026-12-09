@@ -80,12 +80,12 @@ func TestAskPromoteWorktreeLocksKeepMainWhenShared(t *testing.T) {
 	})
 
 	m.askPromoteWorktree("s1")
-	if !ggui.Peek(m.PromoteWorktree.Open) {
+	if !ggui.Peek(m.overlays.PromoteWorktree.Open) {
 		t.Fatal("expected PromoteWorktree modal to open")
 	}
-	if !ggui.Peek(m.PromoteWorktree.KeepMain) || !ggui.Peek(m.PromoteWorktree.KeepMainLocked) {
+	if !ggui.Peek(m.overlays.PromoteWorktree.KeepMain) || !ggui.Peek(m.overlays.PromoteWorktree.KeepMainLocked) {
 		t.Fatalf("expected KeepMain auto-checked & locked when another live session shares main: keep=%v locked=%v",
-			ggui.Peek(m.PromoteWorktree.KeepMain), ggui.Peek(m.PromoteWorktree.KeepMainLocked))
+			ggui.Peek(m.overlays.PromoteWorktree.KeepMain), ggui.Peek(m.overlays.PromoteWorktree.KeepMainLocked))
 	}
 
 	// Applying result updates session fields in place.
@@ -165,7 +165,7 @@ func TestWorktreeLeftoversBannerAndSummary(t *testing.T) {
 	}
 
 	m := newModel(config.Default(), "")
-	m.PromoteWorktree.Leftovers.Set([]*protocol.WorktreeLeftover{
+	m.overlays.PromoteWorktree.Leftovers.Set([]*protocol.WorktreeLeftover{
 		{
 			Token:        "prm_0123456789abcdef",
 			Branch:       "feat/orphaned",

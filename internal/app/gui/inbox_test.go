@@ -441,7 +441,7 @@ func TestInboxBatchApproveIsDestructiveAndSkipsStaleApprovals(t *testing.T) {
 	p.Frame()
 
 	m.askBatchApproveAll(collectInboxItems(ggui.Peek(m.sessions.Sessions), nil), nil)
-	c := ggui.Peek(m.Confirmation)
+	c := ggui.Peek(m.overlays.Confirmation)
 	if c.Title == "" {
 		t.Fatal("expected confirmation to be queued")
 	}
@@ -486,7 +486,7 @@ func TestInViewFalseWhenCoveredByInbox(t *testing.T) {
 		t.Fatal("s1 should be inView when workspace is uncovered")
 	}
 
-	m.SidebarPage.Set(sidebarPageInbox)
+	m.chrome.SidebarPage.Set(sidebarPageInbox)
 	if m.inView("s1") {
 		t.Fatal("s1 must NOT be inView while covered by builtin:inbox")
 	}
@@ -501,7 +501,7 @@ func TestInViewFalseWhenCoveredByInbox(t *testing.T) {
 	}
 
 	// Returning to workspace restores inView.
-	m.SidebarPage.Set("")
+	m.chrome.SidebarPage.Set("")
 	if !m.inView("s1") {
 		t.Fatal("s1 should be inView again after clearing SidebarPage")
 	}
@@ -570,7 +570,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	spaceProbe.Frame()
 	mainProbe.Frame()
 
-	if c := ggui.Peek(m.Confirmation); c.Owner != "sp-oss" || c.Safe {
+	if c := ggui.Peek(m.overlays.Confirmation); c.Owner != "sp-oss" || c.Safe {
 		t.Fatalf("Confirmation = %+v, want Owner=sp-oss Safe=false", c)
 	}
 	if _, ok := spaceProbe.Semantics().Find(ggui.RoleButton, "Allow all"); !ok {

@@ -88,7 +88,7 @@ func listing(t *testing.T, list ...gitops.CheckpointEntry) *protocol.GitResult {
 // one, and one that fails says why.
 func TestRewindDialogTakesItsOwnListing(t *testing.T) {
 	m, info := rewindModel(t)
-	st := m.Rewind
+	st := m.overlays.Rewind
 	msgs := ggui.Peek(m.chatState("s1").result).Chat.GetMessages()
 
 	m.openRewindDialog("s1", info, msgs[0], 0, true)
@@ -140,7 +140,7 @@ func TestRewindOfCodeNeedsMakodOverSSH(t *testing.T) {
 		t.Fatal("makod over SSH rewinds code")
 	}
 	m.openRewindDialog("s2", ssh, msg, 0, false)
-	if !m.Rewind.Code || !ggui.Peek(m.Rewind.Loading) {
+	if !m.overlays.Rewind.Code || !ggui.Peek(m.overlays.Rewind.Loading) {
 		t.Fatal("the dialog does not list a makod host's checkpoints")
 	}
 }
@@ -153,11 +153,11 @@ func TestRewindPassesTheHistoryItKnows(t *testing.T) {
 	codex := &protocol.SessionInfo{Id: "s1", Agent: "codex", ConversationId: "th", NodeId: "self", Project: "/repo", Branch: "main"}
 	msg := &protocol.ChatMessage{Role: "user", Text: "two"}
 	m.askRewindSession("s1", codex, msg, turnRewind{UserTurnIndex: 1, FullHistory: false})
-	if m.Rewind.CanConv {
+	if m.overlays.Rewind.CanConv {
 		t.Fatal("a partial Codex history rewinds its conversation")
 	}
 	m.askRewindSession("s1", codex, msg, turnRewind{UserTurnIndex: 1, FullHistory: true})
-	if !m.Rewind.CanConv {
+	if !m.overlays.Rewind.CanConv {
 		t.Fatal("a whole Codex history does not rewind its conversation")
 	}
 }
@@ -348,11 +348,11 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 
 	// 1. RewindSession fails -> Restoring reserved then released, GitRun NEVER called.
 	m.startCombinedRewind("s1", info, "m1", -1, "retry me", cp)
-	if !ggui.Peek(m.Rewind.Restoring) {
+	if !ggui.Peek(m.overlays.Rewind.Restoring) {
 		t.Fatal("startCombinedRewind did not reserve Restoring immediately")
 	}
 	runPost("failed combined rewind callback")
-	if ggui.Peek(m.Rewind.Restoring) {
+	if ggui.Peek(m.overlays.Rewind.Restoring) {
 		t.Fatal("Restoring was not released after RewindSession failed")
 	}
 
@@ -370,7 +370,7 @@ func TestCombinedRewindConversationFailsBeforeCodeRestore(t *testing.T) {
 
 	// 2. RewindSession succeeds -> GitRun restore executes next and releases Restoring.
 	m.startCombinedRewind("s1", info, "m1", 1, "retry me", cp)
-	for ggui.Peek(m.Rewind.Restoring) {
+	for ggui.Peek(m.overlays.Rewind.Restoring) {
 		runPost("combined rewind to release Restoring")
 	}
 	mu.Lock()

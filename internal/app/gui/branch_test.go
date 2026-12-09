@@ -225,10 +225,10 @@ func TestChatTurnsWithSegmentsAndArchivedBranchRequest(t *testing.T) {
 
 	// 1. Archived contiguous turn -> both SegmentIndex and SegmentUserTurn set; ExpectedConversationId is conv-0.
 	m.askBranchSession("s1", info, s0u1.Messages[0], turnRewind{UserTurnIndex: s0u1.UserTurnIndex, FullHistory: s0u1.FullHistory, Branch: s0u1.Branch})
-	if !ggui.Peek(m.Branch.Open) {
+	if !ggui.Peek(m.overlays.Branch.Open) {
 		t.Fatal("expected branch dialog to open for archived pre-handoff turn")
 	}
-	reqArchived := buildBranchSessionRequest("", "s1", m.Branch, "codex", "")
+	reqArchived := buildBranchSessionRequest("", "s1", m.overlays.Branch, "codex", "")
 	if reqArchived.SegmentIndex == nil || *reqArchived.SegmentIndex != 0 {
 		t.Fatalf("archived SegmentIndex = %v, want 0", reqArchived.SegmentIndex)
 	}
@@ -241,7 +241,7 @@ func TestChatTurnsWithSegmentsAndArchivedBranchRequest(t *testing.T) {
 
 	// 2. Archived truncated turn -> SegmentIndex set, SegmentUserTurn MUST be nil.
 	m.askBranchSession("s1", info, s1u0.Messages[0], turnRewind{UserTurnIndex: s1u0.UserTurnIndex, FullHistory: s1u0.FullHistory, Branch: s1u0.Branch})
-	reqTrunc := buildBranchSessionRequest("", "s1", m.Branch, "claude", "")
+	reqTrunc := buildBranchSessionRequest("", "s1", m.overlays.Branch, "claude", "")
 	if reqTrunc.SegmentIndex == nil || *reqTrunc.SegmentIndex != 1 {
 		t.Fatalf("truncated archived SegmentIndex = %v, want 1", reqTrunc.SegmentIndex)
 	}
@@ -254,7 +254,7 @@ func TestChatTurnsWithSegmentsAndArchivedBranchRequest(t *testing.T) {
 
 	// 3. Current segment turn -> SegmentIndex MUST be nil, SegmentUserTurn set when contiguous.
 	m.askBranchSession("s1", info, curU1.Messages[0], turnRewind{UserTurnIndex: curU1.UserTurnIndex, FullHistory: curU1.FullHistory, Branch: curU1.Branch})
-	reqCur := buildBranchSessionRequest("", "s1", m.Branch, "claude", "")
+	reqCur := buildBranchSessionRequest("", "s1", m.overlays.Branch, "claude", "")
 	if reqCur.SegmentIndex != nil {
 		t.Fatalf("current segment SegmentIndex = %v, want nil", *reqCur.SegmentIndex)
 	}

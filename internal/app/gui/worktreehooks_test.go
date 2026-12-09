@@ -51,7 +51,7 @@ func TestSkippedHooksToastOpensTheTrustDialog(t *testing.T) {
 	}
 	p.Tap("Review…")
 	runPosted(t, posted)
-	a := ggui.Peek(m.RepoTrust)
+	a := ggui.Peek(m.overlays.RepoTrust)
 	if a.File == nil || string(a.File.GetContent()) != "setup_cmd = \"npm ci\"\n" || !strings.Contains(a.Note, "did not run the setup_cmd") || a.Path != file {
 		t.Fatalf("asked = %+v", a)
 	}

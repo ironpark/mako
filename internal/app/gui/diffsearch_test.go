@@ -58,18 +58,18 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 	// 1. On a session tab, Cmd+F (openFind) opens session find, NOT diff search.
 	m.showTab("sess-1")
 	m.openFind()
-	if !ggui.Peek(m.FindOpen) || ggui.Peek(m.diffSearch.Open) {
-		t.Fatalf("on session tab: FindOpen=%v diffSearch.Open=%v, want true/false", ggui.Peek(m.FindOpen), ggui.Peek(m.diffSearch.Open))
+	if !ggui.Peek(m.overlays.FindOpen) || ggui.Peek(m.diffSearch.Open) {
+		t.Fatalf("on session tab: FindOpen=%v diffSearch.Open=%v, want true/false", ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.diffSearch.Open))
 	}
-	m.FindOpen.Set(false)
+	m.overlays.FindOpen.Set(false)
 
 	// 2. On a native diff tab, Cmd+F opens workspace-level diff search, NOT session find.
 	root := fileRoot{Node: "n1", Path: "/repo"}
 	f1 := &protocol.GitFile{Path: "a.go", Status: protocol.GitModified}
 	m.openDiffFrom(diffTab{Root: root, Repo: "/repo", Scope: protocol.DiffScopeUncommitted}, f1, true)
 	m.openFind()
-	if ggui.Peek(m.FindOpen) || !ggui.Peek(m.diffSearch.Open) {
-		t.Fatalf("on diff tab: FindOpen=%v diffSearch.Open=%v, want false/true", ggui.Peek(m.FindOpen), ggui.Peek(m.diffSearch.Open))
+	if ggui.Peek(m.overlays.FindOpen) || !ggui.Peek(m.diffSearch.Open) {
+		t.Fatalf("on diff tab: FindOpen=%v diffSearch.Open=%v, want false/true", ggui.Peek(m.overlays.FindOpen), ggui.Peek(m.diffSearch.Open))
 	}
 
 	// 3. Stepping across files reuses the preview diff tab without closing or resetting search state.

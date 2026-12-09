@@ -74,13 +74,13 @@ func TestSwitchAgentCommandGatingAndHandoffDivider(t *testing.T) {
 	// Typing `/switch codex implement it` opens the switch dialog with codex and note prefilled.
 	m.setComposerDraft("s1", "/switch codex implement it")
 	m.sendComposer("s1")
-	if !ggui.Peek(m.SwitchAgent.Open) {
+	if !ggui.Peek(m.overlays.SwitchAgent.Open) {
 		t.Fatal("expected /switch command to open switchAgentDialog")
 	}
-	if got := ggui.Peek(m.SwitchAgent.Target); got != "codex" {
+	if got := ggui.Peek(m.overlays.SwitchAgent.Target); got != "codex" {
 		t.Fatalf("target = %q, want codex", got)
 	}
-	if got := ggui.Peek(m.SwitchAgent.Note); got != "implement it" {
+	if got := ggui.Peek(m.overlays.SwitchAgent.Note); got != "implement it" {
 		t.Fatalf("note = %q, want 'implement it'", got)
 	}
 	if got := m.composerDraft("s1"); got != "" {
@@ -190,8 +190,8 @@ func TestRewindPostHandoffUsesPostHandoffTurnPrompt(t *testing.T) {
 	m, info := rewindModel(t)
 	m.chatState("s1").result.Set(chatResult{Chat: &protocol.Chat{Messages: msgs}, Loaded: true})
 	m.openRewindDialog("s1", info, msgs[5], 0, true)
-	m.rewindListed(m.Rewind.gen, listing(t, list...), nil)
-	if got := ggui.Peek(m.Rewind.Selected); got != "cp-post-0" {
+	m.rewindListed(m.overlays.Rewind.gen, listing(t, list...), nil)
+	if got := ggui.Peek(m.overlays.Rewind.Selected); got != "cp-post-0" {
 		t.Fatalf("openRewindDialog selected checkpoint %q, want cp-post-0", got)
 	}
 }
@@ -252,10 +252,10 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 	mainProbe.Frame()
 	spaceProbe.Frame()
 
-	if !ggui.Peek(m.SwitchAgent.Open) {
+	if !ggui.Peek(m.overlays.SwitchAgent.Open) {
 		t.Fatal("expected SwitchAgent dialog to open")
 	}
-	if got := ggui.Peek(m.SwitchAgent.WindowID); got != "sp-oss" {
+	if got := ggui.Peek(m.overlays.SwitchAgent.WindowID); got != "sp-oss" {
 		t.Fatalf("SwitchAgent.WindowID = %q, want sp-oss", got)
 	}
 	if !strings.Contains(spaceProbe.Semantics().String(), T("Switch agent mid-session")) {
@@ -267,9 +267,9 @@ func TestSwitchAgentDialogScopedToSpaceWindow(t *testing.T) {
 
 	// Closing the Space window closes its scoped dialog.
 	m.closeSpaceWindow("sp-oss")
-	if ggui.Peek(m.SwitchAgent.Open) || ggui.Peek(m.SwitchAgent.WindowID) != "" {
+	if ggui.Peek(m.overlays.SwitchAgent.Open) || ggui.Peek(m.overlays.SwitchAgent.WindowID) != "" {
 		t.Fatalf("closing space window left SwitchAgent open=%v windowID=%q",
-			ggui.Peek(m.SwitchAgent.Open), ggui.Peek(m.SwitchAgent.WindowID))
+			ggui.Peek(m.overlays.SwitchAgent.Open), ggui.Peek(m.overlays.SwitchAgent.WindowID))
 	}
 }
 

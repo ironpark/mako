@@ -2,7 +2,6 @@ package gui
 
 import (
 	"context"
-	"fmt"
 	"image"
 	"log"
 	"runtime"
@@ -56,7 +55,7 @@ func trayTooltip(badge string) string {
 // has the close button hide the window rather than close it. It runs under
 // the app's owner, on the UI thread.
 func trayMode(app *ggui.App, m *model) {
-	app.OnQuitRequest(func() { m.quitAsked = true })
+	app.OnQuitRequest(func() { m.chrome.markQuitAsked() })
 	app.OnReopen(m.showWindow)
 	bindGlobalToggleShortcut(app, m)
 	on := ggui.Map(m.Prefs, func(p prefs) bool { return p.Tray })
@@ -64,13 +63,14 @@ func trayMode(app *ggui.App, m *model) {
 		if !on.Get() || !m.traySupportedNow() {
 			return nil
 		}
-		m.tray = app.AddTray(ggui.TrayConfig{
+		badge := m.chrome.currentBadge()
+		m.chrome.setTray(app.AddTray(ggui.TrayConfig{
 			Icon:     trayIcon(),
 			Template: true,
-			Title:    m.badge,
-			Tooltip:  trayTooltip(m.badge),
+			Title:    badge,
+			Tooltip:  trayTooltip(badge),
 			Menu:     m.trayMenuItems(),
-		})
+		}))
 		first := true
 		ggui.Effect(func() ggui.Cleanup {
 			// Rebuild tray labels when language or update availability changes.
@@ -85,14 +85,14 @@ func trayMode(app *ggui.App, m *model) {
 				first = false
 				return nil
 			}
-			if m.tray != nil {
-				m.tray.SetMenu(m.trayMenuItems()...)
+			if tr := m.chrome.trayHandle(); tr != nil {
+				tr.SetMenu(m.trayMenuItems()...)
 			}
 			return nil
 		})
 		return func() {
-			m.tray.Remove()
-			m.tray = nil
+			m.chrome.trayHandle().Remove()
+			m.chrome.setTray(nil)
 			// Out of tray mode, a hidden window would have no way back;
 			// as the app closes, the window goes with it.
 			if !ggui.Peek(m.Prefs).Tray {
@@ -105,9 +105,7 @@ func trayMode(app *ggui.App, m *model) {
 // closeToTray decides a press of the window's close button in tray mode:
 // it hides the window and reports true, unless a quit asked for the close.
 func (m *model) closeToTray() bool {
-	quit := m.quitAsked
-	m.quitAsked = false
-	if quit || m.quitting || !ggui.Peek(m.Prefs).Tray || !m.traySupportedNow() {
+	if !m.chrome.consumeCloseToTray(ggui.Peek(m.Prefs).Tray, m.traySupportedNow()) {
 		return false
 	}
 	m.hideWindow()
@@ -117,10 +115,9 @@ func (m *model) closeToTray() bool {
 // hideWindow hides the app's windows into the tray, and takes the app out of
 // the macOS Dock when HideDock is enabled.
 func (m *model) hideWindow() {
-	m.windowHidden = true
 	if m.app != nil {
 		if runtime.GOOS != "darwin" || ggui.Peek(m.Prefs).HideDock {
-			m.hiddenWins = nil
+			m.chrome.markHidden(nil)
 			m.app.HideToTray()
 			return
 		}
@@ -131,9 +128,10 @@ func (m *model) hideWindow() {
 				w.Hide()
 			}
 		}
-		m.hiddenWins = hidden
+		m.chrome.markHidden(hidden)
 		return
 	}
+	m.chrome.markHidden(nil)
 	if m.window == nil {
 		return
 	}
@@ -147,12 +145,11 @@ func (m *model) hideWindow() {
 // from the tray, restoring minimized windows on Windows and returning the app
 // to the Dock on macOS.
 func (m *model) showWindow() {
-	m.windowHidden = false
+	hiddenWins := m.chrome.takeHiddenWindows()
 	if m.app != nil {
-		if len(m.hiddenWins) > 0 {
+		if len(hiddenWins) > 0 {
 			ggui.SetDockIcon(true)
-			wins := slices.DeleteFunc(m.hiddenWins, (*ggui.Window).Closed)
-			m.hiddenWins = nil
+			wins := slices.DeleteFunc(hiddenWins, (*ggui.Window).Closed)
 			for _, w := range wins {
 				if ggui.Peek(w.State()) == ggui.WindowMinimized {
 					w.Restore()
@@ -193,7 +190,7 @@ func (m *model) toggleWindow() {
 	if m == nil {
 		return
 	}
-	if m.windowHidden || (m.window != nil && !ggui.Peek(m.window.Focused())) {
+	if m.chrome.isWindowHidden() || (m.window != nil && !ggui.Peek(m.window.Focused())) {
 		m.showWindow()
 		return
 	}
@@ -214,20 +211,10 @@ func (m *model) globalShortcutSupportedNow() bool {
 // setGlobalToggleShortcut validates and configures an optional system-wide
 // shortcut chord that toggles the main window. Passing "" disables it.
 func (m *model) setGlobalToggleShortcut(chord string) error {
-	if m == nil || m.GlobalToggleShortcut == nil {
+	if m == nil {
 		return nil
 	}
-	chord = strings.TrimSpace(chord)
-	if chord == "" {
-		m.GlobalToggleShortcut.Set("")
-		return nil
-	}
-	canon, ok := canonicalShortcutChord(chord)
-	if !ok {
-		return fmt.Errorf("invalid global shortcut chord %q", chord)
-	}
-	m.GlobalToggleShortcut.Set(canon)
-	return nil
+	return m.chrome.setGlobalToggleShortcut(chord)
 }
 
 // bindGlobalToggleShortcut registers the configured OS-wide toggle-window
@@ -235,11 +222,11 @@ func (m *model) setGlobalToggleShortcut(chord string) error {
 // chord changes or the app shuts down. When unconfigured (""), no OS hotkey is
 // grabbed.
 func bindGlobalToggleShortcut(app *ggui.App, m *model) {
-	if m == nil || m.GlobalToggleShortcut == nil {
+	if m == nil || m.chrome == nil || m.chrome.GlobalToggleShortcut == nil {
 		return
 	}
 	ggui.Effect(func() ggui.Cleanup {
-		chord := strings.TrimSpace(m.GlobalToggleShortcut.Get())
+		chord := strings.TrimSpace(m.chrome.GlobalToggleShortcut.Get())
 		if chord == "" || !m.globalShortcutSupportedNow() {
 			return nil
 		}
@@ -311,7 +298,7 @@ func (m *model) handleCloseRequest() bool {
 	if m.closeToTray() {
 		return false
 	}
-	if m.quitting {
+	if m.chrome.isQuitting() {
 		return true
 	}
 	return m.confirmOrQuit(false)
@@ -332,10 +319,10 @@ func (m *model) confirmOrQuit(fromTray bool) bool {
 	dirty := len(m.dirtyDocs()) > 0
 	askDaemon := ggui.Peek(m.Prefs).DaemonOnQuit == daemonOnQuitAsk && m.canStopLocalDaemon()
 	if !dirty && !askDaemon {
-		m.quitDaemon = quitDaemonAuto
+		m.chrome.setQuitDaemon(quitDaemonAuto)
 		return true
 	}
-	if fromTray || m.windowHidden {
+	if fromTray || m.chrome.isWindowHidden() {
 		m.showWindow()
 	}
 	switch {
@@ -377,7 +364,7 @@ func (m *model) quitAndStopDaemon() {
 		m.quitWithDaemon(quitDaemonStopOnly)
 		return
 	}
-	if m.windowHidden {
+	if m.chrome.isWindowHidden() {
 		m.showWindow()
 	}
 	if running > 0 {
@@ -415,15 +402,14 @@ func (m *model) askQuit() {
 
 // quitWithDaemon records the chosen local daemon shutdown action and quits.
 func (m *model) quitWithDaemon(action quitDaemonAction) {
-	m.quitDaemon = action
+	m.chrome.setQuitDaemon(action)
 	m.quit()
 }
 
 // quit closes the app for good, past the tray, secondary windows, and the
 // question of unsaved files.
 func (m *model) quit() {
-	m.quitting = true
-	m.quitAsked = true
+	m.chrome.markQuitting()
 	if m.app != nil {
 		m.app.Quit()
 		return
@@ -436,23 +422,7 @@ func (m *model) quit() {
 // daemonStopPlan returns whether shutdown should stop the local standalone
 // daemon and whether it should also close local sessions.
 func (m *model) daemonStopPlan() (stop bool, killSessions bool) {
-	switch m.quitDaemon {
-	case quitDaemonKeep:
-		return false, false
-	case quitDaemonStopOnly:
-		return true, false
-	case quitDaemonStopAll:
-		return true, true
-	default:
-		switch ggui.Peek(m.Prefs).DaemonOnQuit {
-		case daemonOnQuitStop:
-			return true, false
-		case daemonOnQuitStopAll:
-			return true, true
-		default:
-			return false, false
-		}
-	}
+	return m.chrome.daemonStopPlan(ggui.Peek(m.Prefs).DaemonOnQuit)
 }
 
 // stopDaemonOnShutdown stops the local default-socket daemon during shutdown
@@ -475,13 +445,7 @@ func (m *model) stopDaemonOnShutdown() {
 
 // setTrayTitle shows label, the count of sessions waiting for the user,
 // beside the tray's icon on macOS and in its tooltip on Windows.
-func (m *model) setTrayTitle(label string) {
-	m.badge = label
-	if m.tray != nil {
-		m.tray.SetTitle(label)
-		m.tray.SetTooltip(trayTooltip(label))
-	}
-}
+func (m *model) setTrayTitle(label string) { m.chrome.setBadge(label) }
 
 // trayIcon is the tray's icon, a terminal, as a template macOS draws in
 // the menu bar's color.

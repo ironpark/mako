@@ -144,7 +144,7 @@ func (p panelRoots) own() fileRoot {
 // folder.
 func (m *model) repoFolder() fileRoot {
 	roots := m.Roots.Get()
-	pick := m.RepoPick.Get()
+	pick := m.overlays.RepoPick.Get()
 	if pick.For == roots.own() && slices.ContainsFunc(roots.Roots, func(r panelRoot) bool { return r.fileRoot == pick.At }) {
 		return pick.At
 	}
@@ -161,8 +161,8 @@ type repoPick struct{ For, At fileRoot }
 func (m *model) showRepoFolder(at fileRoot) {
 	own := ggui.Peek(m.Roots).own()
 	if at.Path == "" || at == own {
-		m.RepoPick.Set(repoPick{})
+		m.overlays.RepoPick.Set(repoPick{})
 		return
 	}
-	m.RepoPick.Set(repoPick{For: own, At: at})
+	m.overlays.RepoPick.Set(repoPick{For: own, At: at})
 }

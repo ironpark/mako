@@ -456,7 +456,7 @@ func TestFolderScopeGUIResolutionOptionsAndLabels(t *testing.T) {
 	}
 
 	// Switching RepoPick to the peer root updates resolveActiveScope(folder).
-	m.RepoPick.Set(repoPick{For: fileRoot{Node: "local-node", Path: "/src/web"}, At: fileRoot{Node: "peer-1", Path: "/srv/api"}})
+	m.overlays.RepoPick.Set(repoPick{For: fileRoot{Node: "local-node", Path: "/src/web"}, At: fileRoot{Node: "peer-1", Path: "/srv/api"}})
 	if got := m.resolveActiveScope(protocol.ScopeFolder); got != peerKey {
 		t.Fatalf("resolveActiveScope(folder) after RepoPick = %q, want %q", got, peerKey)
 	}

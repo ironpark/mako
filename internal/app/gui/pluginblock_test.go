@@ -506,7 +506,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	}
 
 	// Selecting project Beta in the sidebar updates Follow mode to project:beta.
-	m.Scope.Set(sidebarScope{Space: "sp1", Section: "beta"})
+	m.chrome.Scope.Set(sidebarScope{Space: "sp1", Section: "beta"})
 	if got := m.resolveActiveScope(protocol.ScopeProject); got != "project:beta" {
 		t.Fatalf("resolveActiveScope(project) with sidebar scope = %q, want project:beta", got)
 	}
@@ -1450,7 +1450,7 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 	}
 
 	for _, kind := range []string{"pr", "runs", "create_pr"} {
-		m.DetailTab.Set(filesTab)
+		m.chrome.DetailTab.Set(filesTab)
 		m.handlePluginDone(&protocol.PluginDone{
 			Open: []*protocol.PluginOpen{{
 				Kind:   kind,
@@ -1459,20 +1459,20 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 				Number: 17,
 			}},
 		})
-		if tab := ggui.Peek(m.DetailTab); tab != gitTab {
+		if tab := ggui.Peek(m.chrome.DetailTab); tab != gitTab {
 			t.Fatalf("%s: the details show %q, want the source control tab", kind, tab)
 		}
-		if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-b"}) {
+		if rp := ggui.Peek(m.overlays.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-b"}) {
 			t.Fatalf("%s: RepoPick = %+v, want /repo-b", kind, rp)
 		}
 	}
 
 	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local", Folder: "/repo-c"}}})
-	if rp := ggui.Peek(m.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-c"}) {
+	if rp := ggui.Peek(m.overlays.RepoPick); rp.At != (fileRoot{Node: "node-self", Path: "/repo-c"}) {
 		t.Fatalf("repo: RepoPick = %+v, want /repo-c", rp)
 	}
 	m.handlePluginDone(&protocol.PluginDone{Open: []*protocol.PluginOpen{{Kind: "repo", Node: "local"}}})
-	if rp := ggui.Peek(m.RepoPick); rp != (repoPick{}) {
+	if rp := ggui.Peek(m.overlays.RepoPick); rp != (repoPick{}) {
 		t.Fatalf("repo of no folder: RepoPick = %+v, want none", rp)
 	}
 
