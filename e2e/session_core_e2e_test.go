@@ -204,19 +204,27 @@ func TestSessionCoreJournalRecovery(t *testing.T) {
 		t.Run(intent, func(t *testing.T) {
 			f := newCoreFixture(t, "observer", observingAgent, "")
 			f.crash(t)
-			path := filepath.Join(f.env.makoHome, "sessions.json")
+			path := filepath.Join(f.env.makoHome, "sessions.v2.json")
 			var journal struct {
-				Node     string                                `json:"node_id"`
-				Sessions map[string]map[string]json.RawMessage `json:"sessions"`
+				Version int                                   `json:"version"`
+				Node    string                                `json:"node_id"`
+				Records map[string]json.RawMessage            `json:"records"`
+				Runs    map[string]map[string]json.RawMessage `json:"runs"`
 			}
 			if err := json.Unmarshal([]byte(readFile(t, path)), &journal); err != nil {
 				t.Fatal(err)
 			}
-			e := journal.Sessions[f.id]
-			if string(e["intent"]) != "\"live\"" || string(e["run_id"]) != strconv.Quote(f.meta.RunID) {
-				t.Fatal("missing live journal")
+			run := journal.Runs[f.id]
+			var execMeta struct {
+				RunID string `json:"run_id"`
 			}
-			e["intent"], _ = json.Marshal(intent)
+			if err := json.Unmarshal(run["exec"], &execMeta); err != nil {
+				t.Fatalf("unmarshal run.exec: %v", err)
+			}
+			if string(run["phase"]) != "\"live\"" || execMeta.RunID != f.meta.RunID {
+				t.Fatalf("missing live journal: phase=%s run_id=%q want=%q", run["phase"], execMeta.RunID, f.meta.RunID)
+			}
+			run["phase"], _ = json.Marshal(intent)
 			data, err := json.Marshal(journal)
 			if err != nil {
 				t.Fatal(err)

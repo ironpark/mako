@@ -664,17 +664,11 @@ func removeMade(wtPath string, made []string) error {
 	return nil
 }
 
-// bootstrapPaths links cfg's shared_paths and copies its copy_paths from
-// the repository at repo into the worktree at wtPath, leaving alone any
-// already there. It can run again over what it made.
-func bootstrapPaths(repo, wtPath string, cfg WorktreeConfig) error {
-	_, err := bootstrapPathsRecorded(repo, wtPath, cfg)
-	return err
-}
-
-// bootstrapPathsRecorded performs bootstrapPaths and returns a map of every
-// newly created file or symlink's slash-separated path to its canonical digest
-// ("sha256:<hex>" or "symlink:<target>") for Move-Then-Verify Retire.
+// bootstrapPathsRecorded links cfg's shared_paths and copies its copy_paths
+// from the repository at repo into the worktree at wtPath, leaving alone any
+// already there, and returns a map of every newly created file or symlink's
+// slash-separated path to its canonical digest ("sha256:<hex>" or
+// "symlink:<target>") for Move-Then-Verify Retire.
 func bootstrapPathsRecorded(repo, wtPath string, cfg WorktreeConfig) (map[string]string, error) {
 	recorded := map[string]string{}
 	if len(cfg.SharedPaths) == 0 && len(cfg.CopyPaths) == 0 {

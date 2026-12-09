@@ -102,8 +102,8 @@ func TestCopyRegularFileAPFSCloneAndFallback(t *testing.T) {
 		t.Cleanup(func() { fclonefileatFn = orig })
 
 		cfg := WorktreeConfig{CopyPaths: []string{"dir"}}
-		if err := bootstrapPaths(srcDir, dstDir, cfg); err != nil {
-			t.Fatalf("bootstrapPaths: %v", err)
+		if _, err := bootstrapPathsRecorded(srcDir, dstDir, cfg); err != nil {
+			t.Fatalf("bootstrapPathsRecorded: %v", err)
 		}
 		if calls.Load() != 1 {
 			t.Fatalf("fclonefileat calls = %d, want 1 (latched unsupported per bootstrap)", calls.Load())
