@@ -332,7 +332,7 @@ func (m *model) shortcutAction(id string) func() {
 		return func() { m.openNew("", "") }
 	case "close_tab":
 		return func() {
-			if id := ggui.Peek(m.Selected); id != "" {
+			if id := m.layout.peekActiveTab(); id != "" {
 				m.askKill(id)
 			}
 		}

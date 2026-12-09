@@ -110,7 +110,7 @@ func (m *model) setPluginList(pl *protocol.Plugins) {
 			defs = append(defs, def)
 		}
 	}
-	m.blocks.replaceOf("plugin:", defs)
+	m.layout.blocks.replaceOf("plugin:", defs)
 }
 
 // pluginOf is the plugin of the ID as listed, nil for none.
@@ -255,7 +255,7 @@ func permissionText(p string) string {
 // the palette: named for their plugin, so none passes for one of the window's.
 func (m *model) pluginCommands() []command {
 	var out []command
-	doc := ggui.Peek(m.WinDoc)
+	doc := m.layout.peekWinDoc()
 	for _, p := range ggui.Peek(m.plugins.List) {
 		usable := p.GetState() == protocol.PluginReady || p.GetState() == protocol.PluginRunning
 		for _, c := range p.GetCommands() {
@@ -349,7 +349,7 @@ func (m *model) activeLayoutDoc() (string, *layoutdoc.Doc) {
 		docName = sp.Layout
 	}
 	if raw := p.WindowLayouts[docName]; len(raw) > 0 {
-		if d, err := layoutdoc.Parse(raw, m.blocks); err == nil {
+		if d, err := layoutdoc.Parse(raw, m.layout.blocks); err == nil {
 			return docName, d
 		}
 	}
@@ -397,7 +397,7 @@ func (m *model) placePluginBlock(blockName, placement string) {
 			})
 		}
 	}
-	next, err := layoutdoc.Apply(doc, ops, m.blocks)
+	next, err := layoutdoc.Apply(doc, ops, m.layout.blocks)
 	if err != nil {
 		m.tellWindowDoc(err)
 		return
@@ -475,7 +475,7 @@ func (m *model) setPluginBlockScope(blockName, oldScope, newScope string) {
 		active := parent.Active
 		ops = append(ops, layoutdoc.Op{Op: "select", ID: parent.ID, Active: &active})
 	}
-	next, err := layoutdoc.Apply(doc, ops, m.blocks)
+	next, err := layoutdoc.Apply(doc, ops, m.layout.blocks)
 	if err != nil {
 		m.tellWindowDoc(err)
 		return

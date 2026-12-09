@@ -147,7 +147,7 @@ func TestRelativePathForMenuFallback(t *testing.T) {
 	m.Sessions.Set([]*protocol.SessionInfo{{
 		Id: "s1", NodeId: "local", Agent: "claude", Project: "/work/proj", State: protocol.StateRunning,
 	}})
-	m.Selected.Set("s1")
+	m.layout.Selected.Set("s1")
 
 	if got := m.relativePathForMenu("local", "/work/proj/src/a.go", "/work/proj"); got != "src/a.go" {
 		t.Fatalf("explicit rootPath: got %q, want src/a.go", got)
@@ -198,7 +198,7 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 	rootPath := "/work/proj"
 	filePath := "/work/proj/docs/README.md"
 	id := docTabID("local", filePath)
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		id: {
 			Node:    "local",
 			Path:    filePath,
@@ -212,7 +212,7 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 		saved:   "line1\nline2\nline3\nline4\n",
 		preview: ggui.State(false),
 	}
-	m.docs[id] = doc
+	m.layout.docs[id] = doc
 	m.showTab(id)
 	ed := m.docEditor(id)
 	ed.GoToLine(3)
@@ -220,7 +220,7 @@ func TestTabMenuDocTabLocal(t *testing.T) {
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Stack(
 			widget.Align(ggui.Reactive(func() ggui.Widget {
-				d, ok := m.Docs.Get()[id]
+				d, ok := m.layout.Docs.Get()[id]
 				if !ok {
 					return widget.Box()
 				}
@@ -392,19 +392,19 @@ func TestTabMenuDocTabRemote(t *testing.T) {
 
 	filePath := "/srv/repo/cmd/main.go"
 	id := docTabID("remote-1", filePath)
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		id: {
 			Node: "remote-1",
 			Path: filePath,
 			Root: fileRoot{Node: "remote-1", Path: "/srv/repo"},
 		},
 	})
-	m.docs[id] = &document{text: ggui.State("package main\n"), saved: "package main\n", preview: ggui.State(false)}
+	m.layout.docs[id] = &document{text: ggui.State("package main\n"), saved: "package main\n", preview: ggui.State(false)}
 	m.showTab(id)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Align(ggui.Reactive(func() ggui.Widget {
-			d := m.Docs.Get()[id]
+			d := m.layout.Docs.Get()[id]
 			return docTab(m, id, d, true, true)
 		})).At(0, 0)
 	}, ggui.Sz(800, 600))
@@ -472,12 +472,12 @@ func TestTabMenuDiffTab(t *testing.T) {
 		},
 	}
 	id := diffTabID("local", repo, dt.against(), rel)
-	m.Diffs.Set(map[string]diffTab{id: dt})
+	m.layout.Diffs.Set(map[string]diffTab{id: dt})
 	m.showTab(id)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Align(ggui.Reactive(func() ggui.Widget {
-			d, ok := m.Diffs.Get()[id]
+			d, ok := m.layout.Diffs.Get()[id]
 			if !ok {
 				return widget.Box()
 			}
@@ -563,7 +563,7 @@ func TestTabMenuDiffTab(t *testing.T) {
 
 	// Click "Close" -> removes diff tab.
 	clickMenuItem(t, p, "Close")
-	if _, ok := ggui.Peek(m.Diffs)[id]; ok {
+	if _, ok := ggui.Peek(m.layout.Diffs)[id]; ok {
 		t.Fatal("Close did not remove diff tab")
 	}
 }
@@ -581,7 +581,7 @@ func TestTabMenuDocHeaderParity(t *testing.T) {
 	rootPath := "/work/proj"
 	filePath := "/work/proj/notes/guide.md"
 	id := docTabID("local", filePath)
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		id: {
 			Node:  "local",
 			Path:  filePath,
@@ -589,12 +589,12 @@ func TestTabMenuDocHeaderParity(t *testing.T) {
 			Dirty: true,
 		},
 	})
-	m.docs[id] = &document{text: ggui.State("a\nb\nc\n"), saved: "a\n", preview: ggui.State(false)}
+	m.layout.docs[id] = &document{text: ggui.State("a\nb\nc\n"), saved: "a\n", preview: ggui.State(false)}
 	m.docEditor(id).GoToLine(2)
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
 		return widget.Align(ggui.Reactive(func() ggui.Widget {
-			return docHeader(m, id, m.Docs.Get()[id])
+			return docHeader(m, id, m.layout.Docs.Get()[id])
 		})).At(0, 0)
 	}, ggui.Sz(800, 600))
 	defer p.Close()
@@ -649,10 +649,10 @@ func TestTabMenuSecondaryWindowTabBar(t *testing.T) {
 
 	docPath := "/work/proj/app.go"
 	docID := docTabID("local", docPath)
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		docID: {Node: "local", Path: docPath, Root: fileRoot{Node: "local", Path: "/work/proj"}, Preview: true, Dirty: true},
 	})
-	m.docs[docID] = &document{text: ggui.State("package main\n"), saved: "", preview: ggui.State(false)}
+	m.layout.docs[docID] = &document{text: ggui.State("package main\n"), saved: "", preview: ggui.State(false)}
 
 	dt := diffTab{
 		Root:    fileRoot{Node: "local", Path: "/work/proj"},
@@ -661,7 +661,7 @@ func TestTabMenuSecondaryWindowTabBar(t *testing.T) {
 		File:    &protocol.GitFile{Path: "diff.go", Status: protocol.GitModified},
 	}
 	diffID := diffTabID("local", "/work/proj", dt.against(), "diff.go")
-	m.Diffs.Set(map[string]diffTab{diffID: dt})
+	m.layout.Diffs.Set(map[string]diffTab{diffID: dt})
 
 	m.showTab(docID)
 	m.showTab(diffID)
@@ -717,7 +717,7 @@ func TestTabMenuSecondaryWindowTabBar(t *testing.T) {
 	p.Frame()
 	p.Click(diffNode.Center())
 	p.Frame()
-	if d := ggui.Peek(m.Diffs)[diffID]; d.Preview {
+	if d := ggui.Peek(m.layout.Diffs)[diffID]; d.Preview {
 		t.Fatal("double-click in keyedPaneTabBar did not keep preview diff tab")
 	}
 }

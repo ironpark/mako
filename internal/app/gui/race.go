@@ -851,7 +851,7 @@ func raceButtonFor(m *model, owner string) ggui.Widget {
 // openRaceSession shows session id in the window the race dialog is in,
 // owner.
 func (m *model) openRaceSession(owner, id string) {
-	m.openInboxSession(m.spaceWindows[owner], id, false)
+	m.openInboxSession(m.layout.spaceWindow(owner), id, false)
 }
 
 // raceCardWidth is how wide a contestant's card is once a race has more
@@ -1009,7 +1009,7 @@ func raceDialogFor(m *model, owner string) ggui.Widget {
 						open.Set(false)
 						wt := cmp.Or(s.GetWorktree(), e.Worktree)
 						from := diffTab{Root: fileRoot{Node: s.GetNodeId(), Path: s.GetProject()}, Repo: s.GetProject(), Base: wt.GetBase()}
-						m.openDiffIn(m.spaceWindows[owner], from, file)
+						m.openDiffIn(m.layout.spaceWindow(owner), from, file)
 					}).Ghost().Pad(2, 4).Radius(4).Name(file.GetPath()))
 				}
 				if len(ch.GetFiles()) > 6 {

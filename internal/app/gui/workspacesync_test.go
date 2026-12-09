@@ -220,11 +220,11 @@ func TestATabMovedWhileASpaceIsAdded(t *testing.T) {
 	wa.saveWorkspace()
 	db.pull(da)
 	wb, pb := windowOn(t, db)
-	if tabs := ggui.Peek(wb.Tabs); !slices.Equal(tabs, []string{"s1", "s2", "s3"}) {
+	if tabs := wb.layout.peekTabs(); !slices.Equal(tabs, []string{"s1", "s2", "s3"}) {
 		t.Fatalf("b shows %v", tabs)
 	}
 
-	wa.moveTab("s3", ggui.Peek(wa.Layout).groups()[0].ID, 0)
+	wa.moveTab("s3", wa.layout.peekTree().groups()[0].ID, 0)
 	pa.Frame()
 	wa.saveWorkspace()
 	wb.newSpace("work")
@@ -242,7 +242,7 @@ func TestATabMovedWhileASpaceIsAdded(t *testing.T) {
 			t.Errorf("spaces %v", got)
 		}
 	}
-	if tabs := ggui.Peek(wa.Tabs); !slices.Equal(tabs, []string{"s3", "s1", "s2"}) {
+	if tabs := wa.layout.peekTabs(); !slices.Equal(tabs, []string{"s3", "s1", "s2"}) {
 		t.Errorf("a shows %v", tabs)
 	}
 	if tabs := wb.ws.layouts[layoutKey(allSpaceID, "")].groups()[0].Tabs; !slices.Equal(tabs, []string{"s3", "s1", "s2"}) {
@@ -400,7 +400,7 @@ func TestAnOldWorkspaceIsTakenIn(t *testing.T) {
 		t.Fatalf("the window shows\n%+v\nnot\n%+v", l, want)
 	}
 	// Without the space of every session, the first space shows.
-	if tabs := ggui.Peek(m.Tabs); !slices.Equal(tabs, []string{"s1"}) {
+	if tabs := m.layout.peekTabs(); !slices.Equal(tabs, []string{"s1"}) {
 		t.Fatalf("tabs %v", tabs)
 	}
 	if got := m.ws.layouts[layoutKey(allSpaceID, "")]; got == nil || !slices.Equal(got.groups()[0].Tabs, []string{"s2", "s1"}) {
@@ -584,7 +584,7 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	givenBefore := len(da.given)
 	l := m.openNew("n", "/work/a")
 	l.Form.Update(func(f newSession) newSession { f.Prompt = "keep me"; return f })
-	launchID := ggui.Peek(m.Selected)
+	launchID := m.layout.peekActiveTab()
 	if !isLaunchTab(launchID) {
 		t.Fatalf("expected launch tab selected, got %q", launchID)
 	}
@@ -593,8 +593,8 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	if len(da.given) != givenBefore {
 		t.Fatalf("opening a launch tab sent a spurious workspace edit (%d -> %d)", givenBefore, len(da.given))
 	}
-	if got := ggui.Peek(m.Selected); got != launchID || m.launches[launchID] != l {
-		t.Fatalf("launch tab lost after idle save: selected=%q tabs=%v", got, ggui.Peek(m.Tabs))
+	if got := m.layout.peekActiveTab(); got != launchID || m.launches[launchID] != l {
+		t.Fatalf("launch tab lost after idle save: selected=%q tabs=%v", got, m.layout.peekTabs())
 	}
 
 	// 2. A pending layout edit (switching/opening "s3") followed immediately by
@@ -604,11 +604,11 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	m.showTab("s3")
 	l2 := m.openNew("n", "/work/b")
 	l2.Form.Update(func(f newSession) newSession { f.Prompt = "draft"; return f })
-	launchID2 := ggui.Peek(m.Selected)
+	launchID2 := m.layout.peekActiveTab()
 	p.Frame()
 	m.saveWorkspace()
-	if got := ggui.Peek(m.Selected); got != launchID2 || !slices.Contains(ggui.Peek(m.Tabs), launchID2) {
-		t.Fatalf("launch tab lost when prior edit flushed: selected=%q tabs=%v", got, ggui.Peek(m.Tabs))
+	if got := m.layout.peekActiveTab(); got != launchID2 || !slices.Contains(m.layout.peekTabs(), launchID2) {
+		t.Fatalf("launch tab lost when prior edit flushed: selected=%q tabs=%v", got, m.layout.peekTabs())
 	}
 	if m.launches[launchID2] != l2 || ggui.Peek(l2.Form).Prompt != "draft" {
 		t.Fatalf("launch state lost after saveWorkspace: %+v", m.launches[launchID2])
@@ -635,10 +635,10 @@ func TestLaunchTabSurvivesWorkspaceSaveAndSync(t *testing.T) {
 	da.pull(db)
 	m.takeWorkspace(da.get())
 	p.Frame()
-	if got := ggui.Peek(m.Selected); got != launchID2 {
-		t.Fatalf("remote sync stole selection from launch tab: got %q, want %q (tabs=%v)", got, launchID2, ggui.Peek(m.Tabs))
+	if got := m.layout.peekActiveTab(); got != launchID2 {
+		t.Fatalf("remote sync stole selection from launch tab: got %q, want %q (tabs=%v)", got, launchID2, m.layout.peekTabs())
 	}
-	if tabs := ggui.Peek(m.Tabs); !slices.Contains(tabs, "s4") || !slices.Contains(tabs, launchID2) {
+	if tabs := m.layout.peekTabs(); !slices.Contains(tabs, "s4") || !slices.Contains(tabs, launchID2) {
 		t.Fatalf("tabs after remote sync = %v, want both s4 and %q", tabs, launchID2)
 	}
 	if m.launches[launchID2] != l2 || ggui.Peek(l2.Form).Prompt != "draft" {
@@ -681,10 +681,10 @@ func TestRemoteSyncTabAddPreservesFocusedTab(t *testing.T) {
 	pa.Frame()
 
 	// Node A receives s3 but stays focused on s1.
-	if tabs := ggui.Peek(wa.Tabs); !slices.Equal(tabs, []string{"s1", "s2", "s3"}) {
+	if tabs := wa.layout.peekTabs(); !slices.Equal(tabs, []string{"s1", "s2", "s3"}) {
 		t.Fatalf("tabs after remote add = %v, want [s1 s2 s3]", tabs)
 	}
-	if got := ggui.Peek(wa.Selected); got != "s1" {
+	if got := wa.layout.peekActiveTab(); got != "s1" {
 		t.Fatalf("remote tab add stole focus: Selected = %q, want s1", got)
 	}
 	// Background layout receives bg3 while keeping bg1 active.
@@ -708,7 +708,7 @@ func TestRemoteSyncTabAddPreservesFocusedTab(t *testing.T) {
 	da.pull(db)
 	wa.takeWorkspace(da.get())
 	pa.Frame()
-	if got := ggui.Peek(wa.Selected); got != "s1" {
+	if got := wa.layout.peekActiveTab(); got != "s1" {
 		t.Fatalf("remote active switch stole focus: Selected = %q, want s1", got)
 	}
 	wa.saveWorkspace()
@@ -759,7 +759,7 @@ func TestTabsLeavingHiddenLayoutsOnActiveOnlySync(t *testing.T) {
 	wa.takeWorkspace(da.get())
 	pa.Frame()
 
-	if got := ggui.Peek(wa.Selected); got != "s1" {
+	if got := wa.layout.peekActiveTab(); got != "s1" {
 		t.Fatalf("Selected = %q, want s1", got)
 	}
 	if wa.conns["bg2"] != nil || !closed("bg2") {
@@ -812,10 +812,10 @@ func TestRemoteSyncTabAddSubagentRemovalReturnsToParent(t *testing.T) {
 	wa.takeWorkspace(da.get())
 	pa.Frame()
 
-	if got := ggui.Peek(wa.Selected); got != "lead" {
+	if got := wa.layout.peekActiveTab(); got != "lead" {
 		t.Fatalf("Selected = %q after subagent removed remotely, want parent tab lead", got)
 	}
-	if tabs := ggui.Peek(wa.Tabs); !slices.Equal(tabs, []string{"lead", "other", "remote1"}) {
+	if tabs := wa.layout.peekTabs(); !slices.Equal(tabs, []string{"lead", "other", "remote1"}) {
 		t.Fatalf("Tabs = %v, want [lead other remote1]", tabs)
 	}
 

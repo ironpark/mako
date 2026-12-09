@@ -66,7 +66,7 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 			}
 			zone := widget.DropZone(marked, func(d widget.Dropped[stackTabDrag]) {
 				hoverSide.Set(0)
-				m.StackDragging.Set(false)
+				m.layout.setStackDragging(false)
 				target := idx
 				if d.Size.W > 0 && d.Pos.X >= d.Size.W/2 {
 					target = idx + 1
@@ -90,16 +90,16 @@ func stackTabs(m *model, n *layoutdoc.Node, chosen ggui.Readable[int], choose fu
 				Block:   child.Block,
 				Label:   label,
 			}).OnDragStart(func() {
-				m.StackDragging.Set(true)
+				m.layout.setStackDragging(true)
 			}).OnDragEnd(func(bool) {
-				m.StackDragging.Set(false)
+				m.layout.setStackDragging(false)
 			})
 			cells[i] = drag
 		}
 		strip := widget.Box(widget.Scroll(widget.Row(cells...)).Horizontal().Bar(color.Transparent)).Height(headerHeight).Pad(0, 4)
 		// Dropping onto empty space in the tab strip appends the dragged tab to this stack.
 		return widget.DropZone(strip, func(d widget.Dropped[stackTabDrag]) {
-			m.StackDragging.Set(false)
+			m.layout.setStackDragging(false)
 			m.moveStackBlock(d.Value.StackID, d.Value.BlockID, n.ID, len(n.Children))
 		}).Accept(func(d stackTabDrag) bool {
 			return d.BlockID != ""
@@ -155,7 +155,7 @@ func newStackDropZones(m *model, n *layoutdoc.Node) *stackDropZones {
 	for i, edge := range z.edges {
 		e := edge
 		z.zones[i] = widget.DropZone(widget.Box(), func(d widget.Dropped[stackTabDrag]) {
-			m.StackDragging.Set(false)
+			m.layout.setStackDragging(false)
 			switch e {
 			case dropTop:
 				m.splitStackBlock(d.Value.StackID, d.Value.BlockID, n.ID, true)
@@ -241,7 +241,7 @@ func (m *model) syncStackActives(doc *layoutdoc.Doc) {
 		if n.Kind != layoutdoc.KindStack {
 			return true
 		}
-		if st, ok := m.winStates[n.ID]; ok {
+		if st, ok := m.layout.winStates[n.ID]; ok {
 			if cur := ggui.Peek(st.active); cur != "" {
 				n.Active = layoutdoc.StackIndex(n, cur)
 			}
@@ -263,7 +263,7 @@ func uniqueLayoutNodeID(doc *layoutdoc.Doc, base string) string {
 }
 
 func (m *model) commitLayoutDoc(docName string, next *layoutdoc.Doc, revealBlock string) {
-	if err := next.Check(m.blocks); err != nil {
+	if err := next.Check(m.layout.blocks); err != nil {
 		m.tellWindowDoc(err)
 		return
 	}
@@ -273,7 +273,7 @@ func (m *model) commitLayoutDoc(docName string, next *layoutdoc.Doc, revealBlock
 	}
 	m.setWindowLayout(docName, body)
 	if m.spacesNow().shownLayoutName() == docName {
-		if st := ggui.Peek(m.LayoutStage); st == nil || st.GetDocument() != docName {
+		if st := m.layout.peekStage(); st == nil || st.GetDocument() != docName {
 			m.showWindowLayout(winSource{body: string(body)})
 		}
 	}

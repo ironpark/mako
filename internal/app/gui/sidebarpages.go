@@ -329,7 +329,7 @@ func mainPluginPageView(m *model, pg sidebarPageDef) ggui.Widget {
 func mainPluginPageViewIn(m *model, pg sidebarPageDef, sw *spaceWindowState) ggui.Widget {
 	page := pluginPageBody(m, pg, sw)
 	aside, ok := asideOf(ggui.Peek(m.plugins.List), pg)
-	if !ok || (sw == nil && hasDetailsPanel(ggui.Peek(m.WinDoc))) {
+	if !ok || (sw == nil && hasDetailsPanel(m.layout.peekWinDoc())) {
 		return page
 	}
 	return widget.Row(

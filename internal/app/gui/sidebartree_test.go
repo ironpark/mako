@@ -70,7 +70,7 @@ func TestSidebarProjectHoverNewSession(t *testing.T) {
 	}
 	p.Click(center(plus.Rect))
 	p.Frame()
-	tab := ggui.Peek(m.Selected)
+	tab := m.layout.peekActiveTab()
 	if !isLaunchTab(tab) || m.launches[tab] == nil || ggui.Peek(m.launches[tab].Form).Project != "/w/acp-go" {
 		t.Fatalf("expected launch tab in /w/acp-go, got tab=%q", tab)
 	}
@@ -87,7 +87,7 @@ func TestSidebarProjectHoverNewSession(t *testing.T) {
 	}
 	p.Click(center(subPlus.Rect))
 	p.Frame()
-	tab = ggui.Peek(m.Selected)
+	tab = m.layout.peekActiveTab()
 	if !isLaunchTab(tab) || m.launches[tab] == nil || ggui.Peek(m.launches[tab].Form).Project != "/w/mako" {
 		t.Fatalf("expected launch tab in /w/mako, got tab=%q", tab)
 	}
@@ -189,7 +189,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 		return g.ID
 	})
 	m.setScope(scopeKey{Section: "xxgg", Root: rootKey(gguiRoot)})
-	group := ggui.Derived(func() tabGroup { return *m.Layout.Get().groups()[0] })
+	group := ggui.Derived(func() tabGroup { return *m.layout.Layout.Get().groups()[0] })
 	p := ggui.ProbeBuilder(func() ggui.Widget { return paneTabBar(m, 1, group) }, ggui.Sz(800, 48))
 	defer p.Close()
 	p.Frame()
@@ -199,7 +199,7 @@ func TestNewSessionInEmptySubProject(t *testing.T) {
 	}
 	p.Click(plus.Rect.Origin.Add(ggui.Pt(plus.Rect.Size.W/2, plus.Rect.Size.H/2)))
 	p.Frame()
-	tab := ggui.Peek(m.Selected)
+	tab := m.layout.peekActiveTab()
 	if !isLaunchTab(tab) || m.launches[tab] == nil {
 		t.Fatalf("expected launch tab, got %q", tab)
 	}
@@ -274,10 +274,10 @@ func TestPickSubProjectSwitchesActiveTab(t *testing.T) {
 	m.setScope(k)
 
 	// Active tab in layout and Selected should switch to gguiSession
-	if got := ggui.Peek(m.Selected); got != gguiSession {
+	if got := m.layout.peekActiveTab(); got != gguiSession {
 		t.Fatalf("m.Selected = %q, want %q", got, gguiSession)
 	}
-	if got := m.Layout.Get().groups()[0].Active; got != gguiSession {
+	if got := m.layout.Layout.Get().groups()[0].Active; got != gguiSession {
 		t.Fatalf("active tab = %q, want %q", got, gguiSession)
 	}
 }
@@ -471,7 +471,7 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 
 	// Opening/selecting a doc tab from another project moves the sidebar active project there.
 	acpDoc := docTabID("studio", "/w/acp-go/main.go")
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		acpDoc: {Node: "studio", Path: "/w/acp-go/main.go", Root: fileRoot{Node: "studio", Path: "/w/acp-go"}},
 	})
 	m.showTab(acpDoc)
@@ -481,7 +481,7 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 
 	// Opening/selecting a diff tab moves the sidebar active project to its repo's sub-project.
 	makoDiff := diffPrefix + "mako-main"
-	m.Diffs.Set(map[string]diffTab{
+	m.layout.Diffs.Set(map[string]diffTab{
 		makoDiff: {Root: fileRoot{Node: "studio", Path: "/w/mako"}, Repo: "/w/mako", File: &protocol.GitFile{Path: "main.go"}},
 	})
 	m.showTab(makoDiff)
@@ -490,11 +490,11 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	}
 
 	// Focusing another split pane moves the sidebar active project to that pane's active tab.
-	m.splitTab(gguiSession, ggui.Peek(m.FocusGroup), dropRight)
+	m.splitTab(gguiSession, m.layout.peekFocusGroup(), dropRight)
 	if got := ggui.Peek(m.Scope).scopeKey; got != gguiScope {
 		t.Fatalf("after splitTab(ggui): scope = %+v, want %+v", got, gguiScope)
 	}
-	pane1 := ggui.Peek(m.Layout).groupOf(makoDiff).ID
+	pane1 := m.layout.peekTree().groupOf(makoDiff).ID
 	m.focusGroup(pane1)
 	if got := ggui.Peek(m.Scope).scopeKey; got != makoScope {
 		t.Fatalf("after focusGroup(pane1): scope = %+v, want %+v", got, makoScope)
@@ -514,7 +514,7 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	if got := ggui.Peek(m.Scope).scopeKey; got != parentScope {
 		t.Fatalf("after setScope(parent): scope = %+v, want %+v", got, parentScope)
 	}
-	m.syncScopeToTab(ggui.Peek(m.Selected), false)
+	m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	if got := ggui.Peek(m.Scope).scopeKey; got != parentScope {
 		t.Fatalf("background sync overrode explicit parent scope: got %+v, want %+v", got, parentScope)
 	}
@@ -524,7 +524,7 @@ func TestSidebarActiveProjectFollowsSelectedTab(t *testing.T) {
 	if got := ggui.Peek(m.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("after unscope pickScope: scope = %+v, want zero", got)
 	}
-	m.syncScopeToTab(ggui.Peek(m.Selected), false)
+	m.syncScopeToTab(m.layout.peekActiveTab(), false)
 	if got := ggui.Peek(m.Scope).scopeKey; got != (scopeKey{}) {
 		t.Fatalf("background sync overrode explicit unscope: got %+v, want zero", got)
 	}

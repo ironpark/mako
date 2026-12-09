@@ -409,7 +409,7 @@ func (h pageHost) Image(dest string) *ggui.StateValue[mdview.Image] {
 	case strings.HasPrefix(dest, "http://") || strings.HasPrefix(dest, "https://"):
 		return h.m.webImage(dest)
 	case isImage(dest) || isSVG(dest):
-		doc := h.m.docs[h.id]
+		doc := h.m.layout.docModel(h.id)
 		if doc == nil || h.doc.Path == "" {
 			return nil // nothing it is beside
 		}
@@ -441,7 +441,7 @@ func (h pageHost) Code(src, lang string) ggui.Widget {
 // Fold keeps a details open or folded with the file, so it stays as the
 // reader left it while the page is drawn again.
 func (h pageHost) Fold(n int, open bool) *ggui.StateValue[bool] {
-	doc := h.m.docs[h.id]
+	doc := h.m.layout.docModel(h.id)
 	if doc == nil {
 		return ggui.State(open)
 	}

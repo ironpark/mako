@@ -163,7 +163,7 @@ func (m *model) openTaskOutput(node string, t *protocol.BackgroundTask) {
 	if path == "" {
 		return
 	}
-	if doc := m.docs[docTabID(node, path)]; doc != nil && ggui.Peek(doc.text) == doc.saved {
+	if doc := m.layout.docModel(docTabID(node, path)); doc != nil && ggui.Peek(doc.text) == doc.saved {
 		m.rereadDoc(docTabID(node, path))
 	}
 	m.openFile(fileItem{Key: dirKey(node, path), Node: node, Path: path, Name: baseName(path)})

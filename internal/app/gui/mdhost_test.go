@@ -122,10 +122,10 @@ func TestChatFileLinkOpensInTabAndCmdClickOpensExternally(t *testing.T) {
 	p.Click(linkCenterOf(t, p, goURL))
 	p.Frame()
 	goTab := docTabID("", goFile)
-	if !slices.Contains(ggui.Peek(m.Tabs), goTab) {
-		t.Fatalf("plain click on %s did not open tab %q (tabs=%v)", goURL, goTab, ggui.Peek(m.Tabs))
+	if !slices.Contains(m.layout.peekTabs(), goTab) {
+		t.Fatalf("plain click on %s did not open tab %q (tabs=%v)", goURL, goTab, m.layout.peekTabs())
 	}
-	if doc := m.docs[goTab]; doc == nil || doc.line != 42 {
+	if doc := m.layout.docs[goTab]; doc == nil || doc.line != 42 {
 		t.Fatalf("expected target line 42 for %s, got doc=%+v", goURL, doc)
 	}
 	if len(external) != 0 {
@@ -136,8 +136,8 @@ func TestChatFileLinkOpensInTabAndCmdClickOpensExternally(t *testing.T) {
 	p.Click(linkCenterOf(t, p, mdURL))
 	p.Frame()
 	mdTab := docTabID("", mdFile)
-	if !slices.Contains(ggui.Peek(m.Tabs), mdTab) {
-		t.Fatalf("plain click on %s did not open tab %q (tabs=%v)", mdURL, mdTab, ggui.Peek(m.Tabs))
+	if !slices.Contains(m.layout.peekTabs(), mdTab) {
+		t.Fatalf("plain click on %s did not open tab %q (tabs=%v)", mdURL, mdTab, m.layout.peekTabs())
 	}
 	if len(external) != 0 {
 		t.Fatalf("plain click on markdown file triggered OS open: %v", external)
@@ -147,31 +147,31 @@ func TestChatFileLinkOpensInTabAndCmdClickOpensExternally(t *testing.T) {
 	//    %20 unescapes spaces, and %23 preserves literal '#'.
 	p.Click(linkCenterOf(t, p, relURL))
 	p.Frame()
-	if doc := m.docs[mdTab]; doc == nil || doc.line != 7 {
+	if doc := m.layout.docs[mdTab]; doc == nil || doc.line != 7 {
 		t.Fatalf("expected target line 7 for %s, got doc=%+v", relURL, doc)
 	}
 
 	p.Click(linkCenterOf(t, p, relHeadingURL))
 	p.Frame()
-	if !slices.Contains(ggui.Peek(m.Tabs), mdTab) {
+	if !slices.Contains(m.layout.peekTabs(), mdTab) {
 		t.Fatalf("heading fragment link %s did not resolve to %q", relHeadingURL, mdTab)
 	}
 
 	p.Click(linkCenterOf(t, p, relSpacedURL))
 	p.Frame()
 	spacedTab := docTabID("", spacedFile)
-	if !slices.Contains(ggui.Peek(m.Tabs), spacedTab) {
-		t.Fatalf("percent-escaped link %s did not open tab %q (tabs=%v)", relSpacedURL, spacedTab, ggui.Peek(m.Tabs))
+	if !slices.Contains(m.layout.peekTabs(), spacedTab) {
+		t.Fatalf("percent-escaped link %s did not open tab %q (tabs=%v)", relSpacedURL, spacedTab, m.layout.peekTabs())
 	}
-	if doc := m.docs[spacedTab]; doc == nil || doc.line != 7 {
+	if doc := m.layout.docs[spacedTab]; doc == nil || doc.line != 7 {
 		t.Fatalf("expected target line 7 for %s, got doc=%+v", relSpacedURL, doc)
 	}
 
 	p.Click(linkCenterOf(t, p, relHashURL))
 	p.Frame()
 	hashTab := docTabID("", hashFile)
-	if !slices.Contains(ggui.Peek(m.Tabs), hashTab) {
-		t.Fatalf("percent-escaped '#' link %s did not open tab %q (tabs=%v)", relHashURL, hashTab, ggui.Peek(m.Tabs))
+	if !slices.Contains(m.layout.peekTabs(), hashTab) {
+		t.Fatalf("percent-escaped '#' link %s did not open tab %q (tabs=%v)", relHashURL, hashTab, m.layout.peekTabs())
 	}
 
 	// 4. Cmd/Ctrl+click on file:// links preserves OS open behavior instead of opening a tab.
@@ -196,20 +196,20 @@ func TestChatFileLinkOpensInTabAndCmdClickOpensExternally(t *testing.T) {
 	if len(external) != 4 || external[3] != subDir {
 		t.Fatalf("dir link external opens = %v, want trailing %q", external, subDir)
 	}
-	if slices.Contains(ggui.Peek(m.Tabs), docTabID("", subDir)) {
+	if slices.Contains(m.layout.peekTabs(), docTabID("", subDir)) {
 		t.Fatal("directory link opened an editor tab instead of OS open")
 	}
 
 	// 7. Unsupported file:// host authority is rejected on both plain and modified clicks.
 	if runtime.GOOS != "windows" {
-		tabsBefore := len(ggui.Peek(m.Tabs))
+		tabsBefore := len(m.layout.peekTabs())
 		extBefore := len(external)
 		p.Click(linkCenterOf(t, p, badAuthURL))
 		p.Frame()
 		p.ClickWith(linkCenterOf(t, p, badAuthURL), cmdMods)
 		p.Frame()
-		if len(ggui.Peek(m.Tabs)) != tabsBefore || len(external) != extBefore {
-			t.Fatalf("unsupported authority %s was opened: tabs=%v external=%v", badAuthURL, ggui.Peek(m.Tabs), external)
+		if len(m.layout.peekTabs()) != tabsBefore || len(external) != extBefore {
+			t.Fatalf("unsupported authority %s was opened: tabs=%v external=%v", badAuthURL, m.layout.peekTabs(), external)
 		}
 	}
 }
@@ -272,7 +272,7 @@ func TestChatFileLinkLineJumpAndMarkdownPreviewSwitch(t *testing.T) {
 	goTab := docTabID(self, goFile)
 	probeUntil(t, p, "main.go loaded at line 42", func() bool {
 		d, ok := m.doc(goTab)
-		doc := m.docs[goTab]
+		doc := m.layout.docs[goTab]
 		return ok && !d.Loading && doc != nil && doc.editor != nil && ggui.Peek(doc.editor.Caret).Line == 42
 	})
 
@@ -281,17 +281,17 @@ func TestChatFileLinkLineJumpAndMarkdownPreviewSwitch(t *testing.T) {
 	mdTab := docTabID(self, mdFile)
 	probeUntil(t, p, "notes.md loaded", func() bool {
 		d, ok := m.doc(mdTab)
-		return ok && !d.Loading && m.docs[mdTab] != nil && m.docs[mdTab].editor != nil
+		return ok && !d.Loading && m.layout.docModel(mdTab) != nil && m.layout.docModel(mdTab).editor != nil
 	})
-	m.docs[mdTab].preview.Set(true)
+	m.layout.docs[mdTab].preview.Set(true)
 	p.Frame()
-	if !ggui.Peek(m.docs[mdTab].preview) {
+	if !ggui.Peek(m.layout.docs[mdTab].preview) {
 		t.Fatal("expected notes.md to be in preview mode before line jump")
 	}
 
 	host.Open("docs/notes.md#L7")
 	probeUntil(t, p, "notes.md switched to edit mode at line 7", func() bool {
-		doc := m.docs[mdTab]
+		doc := m.layout.docs[mdTab]
 		return doc != nil && !ggui.Peek(doc.preview) && doc.editor != nil && ggui.Peek(doc.editor.Caret).Line == 7
 	})
 }
@@ -367,7 +367,7 @@ func TestRemoteMarkdownHomeLinkEditSaveAndDirectoryBrowser(t *testing.T) {
 	if _, rawExists := m.doc(docTabID(remoteNode, "~/remote-notes.md")); rawExists {
 		t.Fatal("remote ~/ link created a tab with unexpanded ~ path")
 	}
-	m.docs[canonicalTab].text.Set("# Saved remotely\n")
+	m.layout.docs[canonicalTab].text.Set("# Saved remotely\n")
 	m.docEdited(canonicalTab, "# Saved remotely\n")
 	m.saveDoc(canonicalTab, false)
 	probeUntil(t, p, "remote home note saved", func() bool {
@@ -384,7 +384,7 @@ func TestRemoteMarkdownHomeLinkEditSaveAndDirectoryBrowser(t *testing.T) {
 	if browsed[0].node != remoteNode || browsed[0].path != remoteDocsDir {
 		t.Fatalf("openBrowser = %+v, want node=%q path=%q", browsed[0], remoteNode, remoteDocsDir)
 	}
-	if slices.Contains(ggui.Peek(m.Tabs), docTabID(remoteNode, remoteDocsDir)) {
+	if slices.Contains(m.layout.peekTabs(), docTabID(remoteNode, remoteDocsDir)) {
 		t.Fatal("remote directory opened a failed editor tab")
 	}
 
@@ -478,8 +478,8 @@ func TestRemoteExitPlanModeAndContextlessMarkdownLinks(t *testing.T) {
 		d, ok := m.doc(remoteTab)
 		return ok && !d.Loading && d.Node == remoteNode
 	})
-	if slices.Contains(ggui.Peek(m.Tabs), docTabID("", remoteTarget)) || slices.Contains(ggui.Peek(m.Tabs), docTabID("local-gui", remoteTarget)) {
-		t.Fatalf("remote ExitPlanMode link opened on local node: tabs=%v", ggui.Peek(m.Tabs))
+	if m.layout.hasTab(docTabID("", remoteTarget)) || m.layout.hasTab(docTabID("local-gui", remoteTarget)) {
+		t.Fatalf("remote ExitPlanMode link opened on local node: tabs=%v", m.layout.peekTabs())
 	}
 
 	// 2. Remote ExitPlanMode chat tool fold also resolves relative links on the session's remote node.
@@ -511,13 +511,13 @@ func TestRemoteExitPlanModeAndContextlessMarkdownLinks(t *testing.T) {
 	ctxProbe := ggui.NewProbe(markdownText(m, ctxLessMD), ggui.Sz(900, 200))
 	defer ctxProbe.Close()
 	ctxProbe.Frame()
-	tabsBefore := len(ggui.Peek(m.Tabs))
+	tabsBefore := len(m.layout.peekTabs())
 	ctxProbe.Click(linkCenterOf(t, ctxProbe, localLink))
 	ctxProbe.Click(linkCenterOf(t, ctxProbe, "~/notes.md"))
 	ctxProbe.Click(linkCenterOf(t, ctxProbe, "main.go"))
 	ctxProbe.Frame()
-	if len(ggui.Peek(m.Tabs)) != tabsBefore || len(external) != 0 {
-		t.Fatalf("context-less markdownText opened a file link: tabs=%v external=%v", ggui.Peek(m.Tabs), external)
+	if len(m.layout.peekTabs()) != tabsBefore || len(external) != 0 {
+		t.Fatalf("context-less markdownText opened a file link: tabs=%v external=%v", m.layout.peekTabs(), external)
 	}
 	ctxProbe.Click(linkCenterOf(t, ctxProbe, webLink))
 	ctxProbe.Frame()

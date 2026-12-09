@@ -53,7 +53,7 @@ func TestProjectAgentsPanelFiltersMessagesAndOpensSessions(t *testing.T) {
 		t.Fatal("clearing the filter did not restore messages")
 	}
 	p.Tap("Open session Reviewer")
-	if ggui.Peek(m.Selected) != "reviewer" {
+	if m.layout.peekActiveTab() != "reviewer" {
 		t.Fatal("opening the session did not select it")
 	}
 	if _, ok := m.session("reviewer"); !ok {
@@ -79,7 +79,7 @@ func TestProjectAgentMonitorPollsOnlyWhileShownAndChangesProjects(t *testing.T) 
 	m, p := daemonApp(t)
 	m.launch("sleeper", "", t.TempDir())
 	probeUntil(t, p, "first session", func() bool { return len(ggui.Peek(m.Sessions)) == 1 })
-	first := ggui.Peek(m.Selected)
+	first := m.layout.peekActiveTab()
 	m.DetailTab.Set(agentsTab)
 	probeUntil(t, p, "agent monitor", func() bool { return ggui.Peek(m.ProjectAgents).Loaded })
 	v := ggui.Peek(m.ProjectAgents)
@@ -98,7 +98,7 @@ func TestProjectAgentMonitorPollsOnlyWhileShownAndChangesProjects(t *testing.T) 
 		t.Fatal("hidden monitor kept polling")
 	}
 	m.launch("sleeper", "", t.TempDir())
-	probeUntil(t, p, "second session", func() bool { return len(ggui.Peek(m.Sessions)) == 2 && ggui.Peek(m.Selected) != first })
+	probeUntil(t, p, "second session", func() bool { return len(ggui.Peek(m.Sessions)) == 2 && m.layout.peekActiveTab() != first })
 	m.DetailsOpen.Set(true)
 	probeUntil(t, p, "second project monitor", func() bool {
 		v := ggui.Peek(m.ProjectAgents)

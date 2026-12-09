@@ -28,9 +28,9 @@ func layoutView(m *model) ggui.Widget {
 		Shape string
 	}
 	shape := ggui.Derived(func() visibleShape {
-		m.wsRev.Get()
+		m.layout.watchRev()
 		key := m.ws.layoutKey
-		vis := visibleLayoutNode(m.Layout.Get(), m.DetachedPanes.Get(), key)
+		vis := visibleLayoutNode(m.layout.tree(), m.layout.DetachedPanes.Get(), key)
 		if vis == nil {
 			return visibleShape{Key: key, Shape: ""}
 		}
@@ -41,7 +41,7 @@ func layoutView(m *model) ggui.Widget {
 			if s.Shape == "" {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
-			vis := visibleLayoutNode(ggui.Peek(m.Layout), ggui.Peek(m.DetachedPanes), s.Key)
+			vis := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), s.Key)
 			if vis == nil {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
@@ -70,7 +70,7 @@ func layoutNodeView(m *model, n *layoutNode) ggui.Widget {
 	}
 	id := n.ID
 	ratio := ggui.Bind(func() float64 {
-		if n := m.Layout.Get().node(id); n != nil {
+		if n := m.layout.tree().node(id); n != nil {
 			return n.Ratio
 		}
 		return 0.5
@@ -87,7 +87,7 @@ func layoutNodeView(m *model, n *layoutNode) ggui.Widget {
 // does.
 func paneGroup(m *model, id int) ggui.Readable[tabGroup] {
 	return ggui.Derived(func() tabGroup {
-		if g := m.Layout.Get().group(id); g != nil {
+		if g := m.layout.tree().group(id); g != nil {
 			return *g
 		}
 		return tabGroup{ID: id}
@@ -103,7 +103,7 @@ func paneView(m *model, id int) ggui.Widget {
 		hline(),
 		agentLane(m, id, group),
 		widget.Expanded(widget.Stack(paneBody(m, id, group), &paneGlow{on: func() bool {
-			return m.Prefs.Get().PaneGlow && m.FocusGroup.Get() == id
+			return m.Prefs.Get().PaneGlow && m.layout.isGroupFocused(id)
 		}}).Expand()),
 	).Stretch(), func() { m.focusGroup(id) })
 }
@@ -167,8 +167,8 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		g := group.Get()
 		projects := projectsOf.Get()
 		grouped := showProjectChips(g.Tabs, projects)
-		dragItem := m.DragItem.Get()
-		chipHeld := m.ChipHeld.Get()
+		dragItem := m.layout.DragItem.Get()
+		chipHeld := m.layout.ChipHeld.Get()
 		lifted := make(map[string]bool, len(dragItem.ids()))
 		for _, did := range dragItem.ids() {
 			lifted[did] = true
@@ -181,8 +181,8 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		}
 		sessions := m.Sessions.Get()
 		titles := m.Titles.Get()
-		focused := m.FocusGroup.Get() == id
-		docs, diffs, ptabs := m.Docs.Get(), m.Diffs.Get(), m.PluginTabs.Get()
+		focused := m.layout.isGroupFocused(id)
+		docs, diffs, ptabs := m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get()
 		// The launchers start in the project of the tab shown, or without
 		// one (or when scoped to a sub-project whose tab is not shown), in
 		// the sidebar's selected scope, else the default place on this node.
@@ -233,7 +233,7 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		var children, run []ggui.Widget
 		chips := 0.0
 		counter := &tabCounter{total: len(g.Tabs) - liftedCount, hidden: m.hiddenTabsOf(id), post: m.post}
-		folded := m.FoldedTabs.Get()
+		folded := m.layout.FoldedTabs.Get()
 		// Of tabs of several projects or sub-projects, each project's run goes
 		// under a label of its name, over a line of its colour; a run folded
 		// away keeps only the tab shown, while holding the chip hides all of
@@ -392,12 +392,12 @@ func paneTabBar(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 			}
 			var cell ggui.Widget = &paintHook{child: tabBarDrag(m, face, tabID), fn: func(dst *ggui.Canvas, r ggui.Rect) {
 				counter.saw(r, ease.settled(tabID))
-				if tabID == active && m.revealedTab[id] != tabID {
+				if tabID == active && !m.layout.isTabRevealed(id, tabID) {
 					dst.RequestReveal(ggui.Rct(ggui.Pt(r.Origin.X-clear, r.Origin.Y), ggui.Sz(r.Size.W+clear, r.Size.H)))
 					// Revealed again while it grows, the bar long enough
 					// for all of it only once it has.
 					if ease.settled(tabID) {
-						m.revealedTab[id] = tabID
+						m.layout.markTabRevealed(id, tabID)
 					}
 				}
 			}}
@@ -610,10 +610,10 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 		case p.ID == "":
 			return emptyState(m)
 		case isDocTab(p.ID):
-			if m.docs[p.ID] == nil {
+			if m.layout.docModel(p.ID) == nil {
 				return widget.Box()
 			}
-			return docView(m, p.ID, ggui.Peek(m.FocusGroup) == id)
+			return docView(m, p.ID, m.layout.peekGroupFocused(id))
 		case isDiffTab(p.ID):
 			return diffTabView(m, p.ID)
 		case isPluginTab(p.ID):
@@ -638,7 +638,7 @@ func paneBody(m *model, id int, group ggui.Readable[tabGroup]) ggui.Widget {
 	})
 	return widget.Stack(
 		content,
-		ggui.If(m.Dragging, func() ggui.Widget { return newDropZones(m, id) }),
+		ggui.If(m.layout.Dragging, func() ggui.Widget { return newDropZones(m, id) }),
 	).Expand()
 }
 
@@ -742,7 +742,7 @@ func (s *dropShade) Paint(dst *ggui.Canvas, r ggui.Rect) {
 // sessionDrag lets a sidebar row be dragged into a pane like a tab.
 func sessionDrag(m *model, w ggui.Widget, id string) ggui.Widget {
 	return widget.DragSource(w, tabDrag{ID: id}).
-		OnDragStart(func() { m.Dragging.Set(true) }).
+		OnDragStart(func() { m.layout.startSessionDrag() }).
 		OnDragEnd(func(bool) { m.endDrag() })
 }
 
@@ -789,7 +789,7 @@ type dragGhostOverlay struct {
 }
 
 func (o *dragGhostOverlay) Layout(c ggui.Constraints, env ggui.Env) ggui.Size {
-	g := o.m.DragGhost.Get()
+	g := o.m.layout.DragGhost.Get()
 	o.last = g
 	if g != nil && g.widget != nil {
 		if g.size.W > 0 && g.size.H > 0 {
@@ -887,15 +887,13 @@ func (c *chipPress) HandlePointer(ev ggui.PointerEvent) bool {
 	switch ev.Kind {
 	case ggui.PointerDown:
 		if ev.Button == ggui.MouseButtonLeft {
-			c.m.ChipHeld.Set(c.key)
+			c.m.layout.holdChip(c.key)
 			return true
 		}
 		return false
 	case ggui.PointerUp:
 		if ev.Button == ggui.MouseButtonLeft {
-			if ggui.Peek(c.m.ChipHeld) == c.key {
-				c.m.ChipHeld.Set("")
-			}
+			c.m.layout.releaseChip(c.key)
 			return true
 		}
 		return false
@@ -922,7 +920,7 @@ const slotWidth = 96
 // its last: closed, and opening while a dragged tab is over that place, so
 // the tabs ease aside where it would go.
 func dropSlot(m *model, group, i int) ggui.Widget {
-	width := ggui.Map(m.TabHint, func(h tabHint) float64 {
+	width := ggui.Map(m.layout.TabHint, func(h tabHint) float64 {
 		if h.Group == group && h.Index == i {
 			return slotWidth
 		}
@@ -950,29 +948,20 @@ func tabDrop(m *model, w ggui.Widget, group int, index func(widget.Dropped[tabDr
 		}
 		m.moveTab(d.Value.ID, group, idx)
 	}).Accept(func(d tabDrag) bool { return len(d.ids()) > 0 }).
-		OnOver(func(d widget.Dropped[tabDrag]) { m.TabHint.Set(tabHint{Group: group, Index: index(d)}) })
+		OnOver(func(d widget.Dropped[tabDrag]) { m.layout.setTabHint(group, index(d)) })
 }
 
 // leaveHint clears the gap a drag leaving a pane's bar had opened there.
 func (m *model) leaveHint(group int) {
-	if ggui.Peek(m.TabHint).Group == group {
-		m.TabHint.Set(tabHint{})
-	}
+	m.layout.clearTabHint(group)
 }
 
 // startTabDrag marks val as actively dragged from a tab bar and sets its ghost.
 func (m *model) startTabDrag(val tabDrag, ghost *dragGhost) {
-	m.ChipHeld.Set("")
-	m.DragItem.Set(val)
-	m.DragGhost.Set(ghost)
-	m.Dragging.Set(true)
+	m.layout.startTabDrag(val, ghost)
 }
 
 // endDrag clears what a tab drag showed.
 func (m *model) endDrag() {
-	m.Dragging.Set(false)
-	m.DragItem.Set(tabDrag{})
-	m.DragGhost.Set(nil)
-	m.ChipHeld.Set("")
-	m.TabHint.Set(tabHint{})
+	m.layout.endDrag()
 }

@@ -79,7 +79,7 @@ func TestUIWidgetsShrinkableWorkspaceHeaderAndPanelHead(t *testing.T) {
 	}
 	m.Sessions.Set([]*protocol.SessionInfo{sess})
 	m.Nodes.Set([]*protocol.Node{{Id: "local", Name: "workstation.local"}})
-	m.Selected.Set("s-narrow")
+	m.layout.Selected.Set("s-narrow")
 
 	// Narrow header: Session actions menu and Toggle details stay inside 360px bounds.
 	const headerW = 360.0
@@ -142,7 +142,7 @@ func TestUIWidgetsShrinkableWorkspaceHeaderAndPanelHead(t *testing.T) {
 	})
 	group := paneGroupForKey(m, m.ws.layoutKey, 1)
 	pBar := ggui.ProbeBuilder(func() ggui.Widget {
-		return ggui.Provide(ggui.ReducedMotionKey, true, keyedPaneTabBar(m, m.ws.layoutKey, 1, group, false, nil, m.FocusGroup, nil))
+		return ggui.Provide(ggui.ReducedMotionKey, true, keyedPaneTabBar(m, m.ws.layoutKey, 1, group, false, nil, m.layout.FocusGroup, nil))
 	}, ggui.Sz(barW, 80))
 	defer pBar.Close()
 	pBar.Settle(time.Second)
@@ -173,7 +173,7 @@ func TestUIWidgetsReactivityHelpers(t *testing.T) {
 	foldRuns := 0
 	groupRuns := 0
 	p := ggui.ProbeBuilder(func() ggui.Widget {
-		ggui.Watch(m.FoldedTabs, func(map[string]bool) { foldRuns++ })
+		ggui.Watch(m.layout.FoldedTabs, func(map[string]bool) { foldRuns++ })
 		grp := paneGroupForKey(m, m.ws.layoutKey, 1)
 		ggui.Watch(grp, func(tabGroup) { groupRuns++ })
 		return widget.Box()
@@ -192,13 +192,13 @@ func TestUIWidgetsReactivityHelpers(t *testing.T) {
 	}
 	m.toggleFold("1\x00proj")
 	p.Frame()
-	if !ggui.Peek(m.FoldedTabs)["1\x00proj"] || len(ggui.Peek(m.FoldedTabs)) != 1 || foldChanges() != 1 {
-		t.Fatalf("toggleFold on failed: map=%v changes=%d", ggui.Peek(m.FoldedTabs), foldChanges())
+	if !ggui.Peek(m.layout.FoldedTabs)["1\x00proj"] || len(ggui.Peek(m.layout.FoldedTabs)) != 1 || foldChanges() != 1 {
+		t.Fatalf("toggleFold on failed: map=%v changes=%d", ggui.Peek(m.layout.FoldedTabs), foldChanges())
 	}
 	m.toggleFold("1\x00proj")
 	p.Frame()
-	if len(ggui.Peek(m.FoldedTabs)) != 0 || foldChanges() != 2 {
-		t.Fatalf("toggleFold off failed: map=%v changes=%d", ggui.Peek(m.FoldedTabs), foldChanges())
+	if len(ggui.Peek(m.layout.FoldedTabs)) != 0 || foldChanges() != 2 {
+		t.Fatalf("toggleFold off failed: map=%v changes=%d", ggui.Peek(m.layout.FoldedTabs), foldChanges())
 	}
 	m.toggleFold("1\x00proj")
 	p.Frame()
@@ -206,36 +206,36 @@ func TestUIWidgetsReactivityHelpers(t *testing.T) {
 	p.Frame()
 	m.clearFold("1\x00proj")
 	p.Frame()
-	if len(ggui.Peek(m.FoldedTabs)) != 0 || foldChanges() != 4 {
-		t.Fatalf("clearFold duplicate notification check failed: map=%v changes=%d", ggui.Peek(m.FoldedTabs), foldChanges())
+	if len(ggui.Peek(m.layout.FoldedTabs)) != 0 || foldChanges() != 4 {
+		t.Fatalf("clearFold duplicate notification check failed: map=%v changes=%d", ggui.Peek(m.layout.FoldedTabs), foldChanges())
 	}
 
 	// SetKeys on DetachedPanes and SpaceWindows does not mutate earlier snapshots.
 	ref := paneRef{Key: m.ws.layoutKey, GroupID: 1}
-	beforeDetached := ggui.Peek(m.DetachedPanes)
+	beforeDetached := ggui.Peek(m.layout.DetachedPanes)
 	m.popoutPane(ref)
 	if beforeDetached[ref] {
 		t.Fatal("popoutPane mutated previous DetachedPanes map snapshot")
 	}
-	if !ggui.Peek(m.DetachedPanes)[ref] {
+	if !ggui.Peek(m.layout.DetachedPanes)[ref] {
 		t.Fatal("DetachedPanes missing popped-out pane")
 	}
 	m.returnPane(ref)
-	if len(ggui.Peek(m.DetachedPanes)) != 0 {
-		t.Fatalf("returnPane left key in DetachedPanes: %v", ggui.Peek(m.DetachedPanes))
+	if len(ggui.Peek(m.layout.DetachedPanes)) != 0 {
+		t.Fatalf("returnPane left key in DetachedPanes: %v", ggui.Peek(m.layout.DetachedPanes))
 	}
 
-	beforeSpaces := ggui.Peek(m.SpaceWindows)
+	beforeSpaces := ggui.Peek(m.layout.SpaceWindows)
 	sw := m.openSpaceWindow(allSpaceID)
-	if sw == nil || !ggui.Peek(m.SpaceWindows)[allSpaceID] {
-		t.Fatalf("openSpaceWindow failed: sw=%v map=%v", sw, ggui.Peek(m.SpaceWindows))
+	if sw == nil || !ggui.Peek(m.layout.SpaceWindows)[allSpaceID] {
+		t.Fatalf("openSpaceWindow failed: sw=%v map=%v", sw, ggui.Peek(m.layout.SpaceWindows))
 	}
 	if beforeSpaces[allSpaceID] {
 		t.Fatal("openSpaceWindow mutated previous SpaceWindows snapshot")
 	}
 	m.closeSpaceWindow(allSpaceID)
-	if len(ggui.Peek(m.SpaceWindows)) != 0 {
-		t.Fatalf("closeSpaceWindow left key in SpaceWindows: %v", ggui.Peek(m.SpaceWindows))
+	if len(ggui.Peek(m.layout.SpaceWindows)) != 0 {
+		t.Fatalf("closeSpaceWindow left key in SpaceWindows: %v", ggui.Peek(m.layout.SpaceWindows))
 	}
 
 	// Distinct on paneGroupForKey suppresses notifications when wsRev bumps without group changes.

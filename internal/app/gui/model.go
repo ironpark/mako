@@ -195,19 +195,11 @@ type model struct {
 	openExternalURL func(string) error           // optional override for platform.OpenURL in tests
 	openBrowserHook func(node, path, sel string) // optional override for openBrowser in headless tests
 	ws              *wsState                     // how the workspace is kept and written down; see wsstate.go
+	layout          *layoutState                 // UI-goroutine-only tab, pane, drag, multi-window, and doc state; see layout_state.go
+	windows         *windowRegistry              // cross-goroutine thread-safe secondary window registry; see window_registry.go
 	prefsWriter     *fileWriter                  // writes gui.json
 	persist         *persister                   // writes config.json and themes; see editConfig
 	titleCache      *titleCache                  // titles.json; see titlecache.go
-	// tabNodes are the nodes of session tabs, and missing when each tab's
-	// session went missing from the list; see leftover.go.
-	tabNodes map[string]string
-	missing  map[string]time.Time
-	// External session tab adoption state; see external_tabs.go. UI goroutine only.
-	seenSessions   map[string]bool
-	seenNodes      map[string]bool
-	detachedTabs   map[string]string // session ID -> node ID explicitly detached by the user
-	sessionsPolled bool
-	wsAdopted      bool
 	// Devices are the mesh's devices, and those the daemon borrows;
 	// devicesAt is when the poll last asked for them, on its goroutine.
 	Devices   *ggui.StateValue[deviceList]
@@ -215,19 +207,9 @@ type model struct {
 	Sessions  *ggui.StateValue[[]*protocol.SessionInfo]
 	Agents    *ggui.StateValue[[]string] // what this node can launch, as agent:profile targets
 
-	Selected      *ggui.StateValue[string]          // the tab the current pane shows
-	Tabs          *ggui.StateValue[[]string]        // every pane's tabs, in order
-	Layout        *ggui.StateValue[*layoutNode]     // the panes; see layout.go
-	FocusGroup    *ggui.StateValue[int]             // the current pane
-	Dragging      *ggui.StateValue[bool]            // a tab is being dragged
-	StackDragging *ggui.StateValue[bool]            // a right-panel / stack tab is being dragged
-	DragItem      *ggui.StateValue[tabDrag]         // tab or project chip currently dragged from a tab bar
-	DragGhost     *ggui.StateValue[*dragGhost]      // floating preview of the dragged tab or chip
-	ChipHeld      *ggui.StateValue[string]          // foldKey of a project chip currently held down
-	TabHint       *ggui.StateValue[tabHint]         // where in a tab bar it would drop
-	Attached      *ggui.StateValue[[]string]        // tabs whose terminal is connected
-	Resuming      *ggui.StateValue[map[string]bool] // sessions with a ResumeSession RPC in flight
-	Titles        *ggui.StateValue[map[string]string]
+	Attached *ggui.StateValue[[]string]        // tabs whose terminal is connected
+	Resuming *ggui.StateValue[map[string]bool] // sessions with a ResumeSession RPC in flight
+	Titles   *ggui.StateValue[map[string]string]
 	// Unread are the sessions that finished or asked out of view; see
 	// attention.go.
 	Unread *ggui.StateValue[map[string]bool]
@@ -258,14 +240,6 @@ type model struct {
 
 	files *filesState // the Files tab's; see filesstate.go
 
-	// The files open in tabs, by tab ID; see docs.go.
-	Docs *ggui.StateValue[map[string]docInfo]
-	// Diffs are the diffs open in tabs, by tab.
-	Diffs *ggui.StateValue[map[string]diffTab]
-	// PluginTabs are custom plugin blocks open as workspace tabs, by tab ID.
-	PluginTabs *ggui.StateValue[map[string]pluginTab]
-	docs       map[string]*document // UI goroutine only
-
 	hl  *highlighter // highlighting, which takes languages from ext; see highlight.go
 	ext *extState    // the extensions and MCP servers; see extstate.go
 	// plugins are the daemon's plugins; see plugins.go.
@@ -275,10 +249,6 @@ type model struct {
 	// store is the plugin store's: the registries' listings and the
 	// registries themselves; see pluginstore.go.
 	store *storeState
-	// AgentBlocks are the blocks the daemon's agents show, and winBase the
-	// document the window draws them over; see agentblocks.go.
-	AgentBlocks *ggui.StateValue[[]*protocol.AgentBlock]
-	winBase     *layoutdoc.Doc
 
 	diffChanges     *diffChangesState // open diff tabs' change lists; see diffchanges.go
 	diffSearch      *diffSearchState  // workspace-level cross-file diff search; see diffsearch.go
@@ -326,23 +296,7 @@ type model struct {
 	// DetailTab is the block the right panel, the details stack, shows:
 	// one of filesTab, agentsTab and gitTab, the source control tab, in the default
 	// layout.
-	DetailTab *ggui.StateValue[string]
-	// WinDoc is the window's layout document: the one the space shown
-	// uses, or a change of it an agent asked for, which the daemon holds
-	// staged, LayoutStage (winsync.go). blocks are what it can place, and
-	// winStates its nodes' state on this device, by ID (winstate.go). UI
-	// goroutine only. winDocBody is the JSON WinDoc was read from, and
-	// winDocBad that of the last that could not be read, told once.
-	WinDoc *ggui.StateValue[*layoutdoc.Doc]
-	// ShownDoc is WinDoc as the window draws it, with the sidebars swapped
-	// when the SwapSidebars setting is on. Layout edits always operate on
-	// WinDoc so saved documents keep their canonical order.
-	ShownDoc              ggui.Readable[*layoutdoc.Doc]
-	blocks                *blockRegistry
-	winStates             map[string]*nodeState
-	winDocBody            string
-	winDocBad             string
-	LayoutStage           *ggui.StateValue[*protocol.LayoutStage]
+	DetailTab             *ggui.StateValue[string]
 	ProjectAgents         *ggui.StateValue[projectAgentsView]
 	projectAgentsGen      uint64
 	projectAgentsBusy     bool                                // UI goroutine only: RPC in flight for projectAgentsBusyRoot
@@ -375,35 +329,9 @@ type model struct {
 	// their parent and clean up without flashing as bare shell tabs.
 	// UI goroutine only.
 	subagentParents map[string]subagentParent
-	// lastSession is the session tab shown last, which a note from a diff
-	// goes to first.
-	lastSession string
-	lastTap     tabTap // the last tap on a diff's or file's tab, which a second keeps
-	// revealedTab is the tab each pane last scrolled its tab bar to, so it
-	// does so once per tab it comes to show.
-	revealedTab map[int]string
-	// tabEases is each pane's tabs' widths, easing as they come and go, keyed
-	// by layout key and pane ID so switching layouts starts fresh.
-	tabEases map[paneRef]*tabEase
-	// FoldedTabs are the projects' runs of tabs folded away under their
-	// labels, by pane and project (foldKey); hiddenTabs how many of each
-	// pane's tabs are out of sight, scrolled or folded away.
-	FoldedTabs *ggui.StateValue[map[string]bool]
-	hiddenTabs map[int]*ggui.StateValue[int]
-	dialing    map[string]bool
-	redials    map[string]redial // see redialDue
-	sleeps     sleeps            // see sleepIdle
-
-	// Multi-window state: detached split panes (ephemeral view-only; never
-	// persisted into m.Layout or workspace.json) and independent Space windows.
-	DetachedPanes *ggui.StateValue[map[paneRef]bool]
-	SpaceWindows  *ggui.StateValue[map[string]bool]
-	paneWindows   map[paneRef]*paneWindow
-	paneOwners    map[paneRef]*spaceWindowState
-	spaceWindows  map[string]*spaceWindowState
-	wsRev         *ggui.StateValue[uint64]
-	secWinMu      sync.RWMutex
-	secWins       map[*ggui.Window]struct{}
+	dialing         map[string]bool
+	redials         map[string]redial // see redialDue
+	sleeps          sleeps            // see sleepIdle
 
 	// Persistent drafts for the Needs You inbox so background polls never wipe
 	// in-progress deny reasons or quick replies.
@@ -430,12 +358,13 @@ func newModel(cfg *config.Config, addr string) *model {
 		addr, _ = config.SocketPath("")
 	}
 	p := loadPrefs()
+	prefsSig := ggui.State(p)
 	blocks := builtinBlocks()
 	doc := layoutdoc.Default()
 	m := &model{
 		cfg:                  cfg,
 		link:                 newDaemonLink(addr, p.Daemon),
-		Prefs:                ggui.State(p),
+		Prefs:                prefsSig,
 		Spaces:               ggui.State(spaceList{}).WithEqual(func(a, b spaceList) bool { return reflect.DeepEqual(a, b) }),
 		Themes:               ggui.State(loadThemes()).WithEqual(maps.Equal),
 		ThemesRead:           ggui.State(0),
@@ -477,30 +406,22 @@ func newModel(cfg *config.Config, addr string) *model {
 		SearchQuery:          ggui.State(""),
 		SearchOpen:           ggui.State(false),
 		Search:               ggui.State(searchView{}).WithEqual(deepEqual),
-		Docs:                 ggui.State(map[string]docInfo{}).WithEqual(maps.Equal),
-		docs:                 map[string]*document{},
-		Diffs:                ggui.State(map[string]diffTab{}).WithEqual(deepEqual),
-		PluginTabs:           ggui.State(map[string]pluginTab{}).WithEqual(deepEqual),
 		pickers:              newPickerState(),
 		ext:                  newExtState(cfg),
 		plugins:              newPluginsState(),
 		providers:            newProvidersState(),
 		policies:             newPoliciesState(),
 		store:                newStoreState(),
-		AgentBlocks:          ggui.State([]*protocol.AgentBlock(nil)).WithEqual(protocol.Equal),
 		files:                newFilesState(),
 		ws:                   newWsState(),
+		layout:               newLayoutState(doc, blocks, prefsSig),
+		windows:              newWindowRegistry(),
 		prefsWriter:          &fileWriter{what: "settings"},
 		titleCache:           loadTitleCache(time.Now()),
 		hl:                   newHighlighter(),
 		DaemonState:          ggui.State(daemonState{}),
 		DaemonLog:            ggui.State([]string(nil)).WithEqual(slices.Equal),
 		toaster:              ui.NewToaster(),
-		tabNodes:             map[string]string{},
-		missing:              map[string]time.Time{},
-		seenSessions:         map[string]bool{},
-		seenNodes:            map[string]bool{},
-		detachedTabs:         map[string]string{},
 		Conn:                 ggui.State(connState{}).WithEqual(deepEqual),
 		Nodes:                ggui.State([]*protocol.Node(nil)).WithEqual(protocol.Equal),
 		Access:               ggui.State((*protocol.AccessInfo)(nil)).WithEqual(func(a, b *protocol.AccessInfo) bool { return proto.Equal(a, b) }),
@@ -510,16 +431,6 @@ func newModel(cfg *config.Config, addr string) *model {
 		asked:                map[string]ui.ToastID{},
 		Sessions:             ggui.State([]*protocol.SessionInfo(nil)).WithEqual(protocol.Equal),
 		Agents:               ggui.State(agentspec.Targets(cfg.Agents)).WithEqual(slices.Equal),
-		Selected:             ggui.State(""),
-		Tabs:                 ggui.State([]string(nil)).WithEqual(slices.Equal),
-		Layout:               ggui.State(newLayout()).WithEqual(func(a, b *layoutNode) bool { return reflect.DeepEqual(a, b) }),
-		FocusGroup:           ggui.State(1),
-		Dragging:             ggui.State(false),
-		StackDragging:        ggui.State(false),
-		DragItem:             ggui.State(tabDrag{}).WithEqual(tabDragEqual),
-		DragGhost:            ggui.State((*dragGhost)(nil)),
-		ChipHeld:             ggui.State(""),
-		TabHint:              ggui.State(tabHint{}),
 		Attached:             ggui.State([]string(nil)).WithEqual(slices.Equal),
 		Resuming:             ggui.State(map[string]bool{}).WithEqual(maps.Equal),
 		Titles:               ggui.State(map[string]string{}).WithEqual(func(a, b map[string]string) bool { return reflect.DeepEqual(a, b) }),
@@ -553,9 +464,6 @@ func newModel(cfg *config.Config, addr string) *model {
 		Scope:           ggui.State(sidebarScope{}),
 		revealedScope:   map[int]scopeKey{},
 		DetailTab:       ggui.State(""),
-		WinDoc:          ggui.State(doc),
-		blocks:          blocks,
-		LayoutStage:     ggui.State((*protocol.LayoutStage)(nil)).WithEqual(func(a, b *protocol.LayoutStage) bool { return proto.Equal(a, b) }),
 		ProjectAgents:   ggui.State(projectAgentsView{}).WithEqual(deepEqual),
 		Forge:           newForgeState(),
 		Tunnels:         newTunnelState(),
@@ -565,25 +473,14 @@ func newModel(cfg *config.Config, addr string) *model {
 		killed:          map[string]time.Time{},
 		opened:          map[string]openedSession{},
 		subagentParents: map[string]subagentParent{},
-		revealedTab:     map[int]string{},
-		tabEases:        map[paneRef]*tabEase{},
-		FoldedTabs:      ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
-		hiddenTabs:      map[int]*ggui.StateValue[int]{},
 		dialing:         map[string]bool{},
 		redials:         map[string]redial{},
-		DetachedPanes:   ggui.State(map[paneRef]bool{}).WithEqual(maps.Equal[map[paneRef]bool]),
-		SpaceWindows:    ggui.State(map[string]bool{}).WithEqual(maps.Equal[map[string]bool]),
-		paneWindows:     map[paneRef]*paneWindow{},
-		paneOwners:      map[paneRef]*spaceWindowState{},
-		spaceWindows:    map[string]*spaceWindowState{},
-		wsRev:           ggui.State(uint64(0)),
-		secWins:         map[*ggui.Window]struct{}{},
 		inboxDeny:       map[string]*ggui.StateValue[string]{},
 		inboxReply:      map[string]*ggui.StateValue[string]{},
 		updater:         newUpdaterState(),
 	}
 	m.transfers = newTransferTracker(m)
-	m.winStates = m.builtinNodeStates()
+	m.layout.initNodeStates(m.builtinNodeStates())
 	m.drawWindowDoc(doc)
 	m.link.setApproveInApp(p.ApproveInApp)
 	m.recorder = newStreamRecorder(recordDir())
@@ -595,12 +492,6 @@ func newModel(cfg *config.Config, addr string) *model {
 	m.footerH = ggui.Derived(func() float64 { return scaledChromeHeight(52, m.uiScale.Get()) })
 	m.dark = ggui.Derived(func() bool { return m.themePalette().Dark })
 	m.openChat = ggui.Map(m.Prefs, func(p prefs) bool { return p.OpenView == openChat })
-	m.ShownDoc = ggui.Combine(m.WinDoc, ggui.Map(m.Prefs, func(p prefs) bool { return p.SwapSidebars }), func(d *layoutdoc.Doc, swapped bool) *layoutdoc.Doc {
-		if !swapped {
-			return d
-		}
-		return swapSidebars(d)
-	})
 	m.spaceSet = ggui.Combine(m.Spaces, ggui.Map(m.Prefs, func(p prefs) string { return p.ShownSpace }), spaceSetOf).
 		WithEqual(func(a, b spaceSet) bool { return reflect.DeepEqual(a, b) })
 	m.Pick = newFolderPick(m)
@@ -730,7 +621,7 @@ func (m *model) selectSession(id string) {
 // each is clicked.
 func (m *model) attachVisible() {
 	resuming := ggui.Peek(m.Resuming)
-	for _, group := range ggui.Peek(m.Layout).groups() {
+	for _, group := range m.layout.peekTree().groups() {
 		id := group.Active
 		if id == "" || resuming[id] {
 			continue
@@ -844,12 +735,12 @@ func (m *model) attach(id string) {
 // there; the session keeps running.
 func (m *model) closeTab(id string) {
 	m.clearFindForTab(id)
-	if !slices.Contains(ggui.Peek(m.Tabs), id) {
+	if !m.layout.hasTab(id) {
 		return
 	}
 	if isSessionTab(id) {
 		if s, ok := m.session(id); ok {
-			m.markDetachedTab(id, s.GetNodeId())
+			m.layout.markDetachedTab(id, s.GetNodeId())
 		}
 	}
 	m.editLayout(func(root *layoutNode) int {
@@ -875,9 +766,9 @@ func (m *model) forgetClosedTabs() {
 		open[id] = true
 	}
 	m.forgetTabs(func(id string) bool { return !open[id] })
-	if m.PluginTabs != nil {
+	if m.layout.PluginTabs != nil {
 		var dropped []pluginTab
-		m.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
+		m.layout.PluginTabs.Update(func(v map[string]pluginTab) map[string]pluginTab {
 			var next map[string]pluginTab
 			for id, pt := range v {
 				if !open[id] {
@@ -1021,7 +912,7 @@ func (m *model) openSubagentIn(sw *spaceWindowState, parentID string) *launchSta
 }
 
 // launching reports whether a new session's tab is open.
-func (m *model) launching() bool { return slices.ContainsFunc(ggui.Peek(m.Tabs), isLaunchTab) }
+func (m *model) launching() bool { return slices.ContainsFunc(m.layout.peekTabs(), isLaunchTab) }
 
 // launch starts a session directly, as the tab bar's quick buttons do.
 func (m *model) launch(agent, nodeID, project string) {
@@ -1114,7 +1005,7 @@ func (m *model) startSession(tab string, f newSession) {
 // the tab is replaced where it is, without taking over the main window;
 // in the main window, or with no tab, the session is selected.
 func (m *model) showStarted(tab string, info *protocol.SessionInfo) {
-	inMain := slices.Contains(ggui.Peek(m.Tabs), tab)
+	inMain := m.layout.hasTab(tab)
 	otherKey := ""
 	if tab != "" && !inMain {
 		otherKey = m.findLayoutOfTab(tab)

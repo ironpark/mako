@@ -96,7 +96,7 @@ func otherStacksIn(doc *layoutdoc.Doc, excludeStackID string) []*layoutdoc.Node 
 func stackMenuLabel(m *model, st *layoutdoc.Node) string {
 	names := make([]string, 0, len(st.Children))
 	for _, c := range st.Children {
-		def, _ := m.blocks.lookup(c.Block)
+		def, _ := m.layout.blocks.lookup(c.Block)
 		names = append(names, blockLabel(m, def, c.Block))
 	}
 	if len(names) == 0 {
@@ -121,7 +121,7 @@ func closeBlockAction(m *model, child *layoutdoc.Node) {
 // collapseNearestCollapsible toggles the nearest collapsible ancestor (or self)
 // of blockID in the active layout document.
 func (m *model) collapseNearestCollapsible(blockID string) {
-	doc := ggui.Peek(m.WinDoc)
+	doc := m.layout.peekWinDoc()
 	if doc == nil {
 		return
 	}
@@ -213,15 +213,15 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 			Block:   child.Block,
 			Label:   label,
 		}).OnDragStart(func() {
-			m.StackDragging.Set(true)
+			m.layout.setStackDragging(true)
 		}).OnDragEnd(func(bool) {
-			m.StackDragging.Set(false)
+			m.layout.setStackDragging(false)
 		})
 	})
 
 	overflow := ggui.Reactive(func() ggui.Widget {
-		doc := m.WinDoc.Get()
-		m.blocks.rev.Get()
+		doc := m.layout.winDoc()
+		m.layout.blocks.rev.Get()
 		others := otherStacksIn(doc, stackID)
 		hasSibling := len(others) > 0
 		var siblingID string
@@ -293,7 +293,7 @@ func soloHeader(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv bl
 
 	return widget.DropZone(bar, func(d widget.Dropped[stackTabDrag]) {
 		dropOver.Set(false)
-		m.StackDragging.Set(false)
+		m.layout.setStackDragging(false)
 		m.moveStackBlock(d.Value.StackID, d.Value.BlockID, dropTargetID, -1)
 	}).Accept(func(d stackTabDrag) bool {
 		return d.BlockID != "" && !(d.StackID == stackID && d.BlockID == child.ID)
@@ -311,7 +311,7 @@ func soloPanel(m *model, stackNode, child *layoutdoc.Node, def *blockDef, bv blo
 	}
 	body := widget.Stack(
 		bv.Body,
-		ggui.If(m.StackDragging, func() ggui.Widget { return newStackDropZones(m, dropTarget) }),
+		ggui.If(m.layout.StackDragging, func() ggui.Widget { return newStackDropZones(m, dropTarget) }),
 	).Expand()
 	return widget.Box(widget.Column(
 		soloHeader(m, stackNode, child, def, bv),

@@ -34,7 +34,7 @@ func TestALayoutFileIsTakenInOnce(t *testing.T) {
 	m, path := setup(src)
 	m.importLayoutFile(&protocol.WorkspaceState{})
 	got := ggui.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
-	if d, err := layoutdoc.Parse(got, m.blocks); err != nil || d.Node("mako.git") == nil {
+	if d, err := layoutdoc.Parse(got, m.layout.blocks); err != nil || d.Node("mako.git") == nil {
 		t.Fatalf("taken in: %s, %v", got, err)
 	}
 	if _, err := os.Stat(path); err == nil {
@@ -78,22 +78,22 @@ func TestTheWindowDrawsTheStagedDocument(t *testing.T) {
 	// What is set from outside a frame is drawn in the one after next.
 	frames := func() { p.Frame(); p.Frame() }
 	frames()
-	has := func(id string) bool { return ggui.Peek(m.WinDoc).Node(id) != nil }
+	has := func(id string) bool { return m.layout.peekWinDoc().Node(id) != nil }
 	if !has("mine") {
 		t.Fatal("the document is not drawn")
 	}
 	staged, _ := json.Marshal(layoutdoc.Default())
-	m.LayoutStage.Set(&protocol.LayoutStage{Id: "s", Document: layoutdoc.DefaultName, Doc: staged, Phase: protocol.LayoutApprove})
+	m.layout.LayoutStage.Set(&protocol.LayoutStage{Id: "s", Document: layoutdoc.DefaultName, Doc: staged, Phase: protocol.LayoutApprove})
 	frames()
 	if !has(layoutdoc.SidebarNode) || has("mine") {
 		t.Fatal("the staged document is not drawn")
 	}
-	m.LayoutStage.Set(&protocol.LayoutStage{Id: "s", Document: "other", Doc: staged, Phase: protocol.LayoutApprove})
+	m.layout.LayoutStage.Set(&protocol.LayoutStage{Id: "s", Document: "other", Doc: staged, Phase: protocol.LayoutApprove})
 	frames()
 	if !has("mine") {
 		t.Fatal("a change of another document is drawn")
 	}
-	m.LayoutStage.Set(nil)
+	m.layout.LayoutStage.Set(nil)
 	frames()
 	if !has("mine") {
 		t.Fatal("the document is not drawn again")

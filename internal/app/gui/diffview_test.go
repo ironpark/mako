@@ -67,19 +67,19 @@ func TestPreviewDiffTabsGiveWayUntilKept(t *testing.T) {
 	a, b, c := &protocol.GitFile{Path: "a.go"}, &protocol.GitFile{Path: "b.go"}, &protocol.GitFile{Path: "c.go"}
 	m.openDiffTab(root, "/p", "", "", a, true)
 	m.openDiffTab(root, "/p", "", "", b, true)
-	tabs := ggui.Peek(m.Tabs)
-	if len(tabs) != 1 || !strings.HasSuffix(tabs[0], "b.go") || len(ggui.Peek(m.Diffs)) != 1 {
+	tabs := m.layout.peekTabs()
+	if len(tabs) != 1 || !strings.HasSuffix(tabs[0], "b.go") || len(ggui.Peek(m.layout.Diffs)) != 1 {
 		t.Fatalf("tabs %q", tabs)
 	}
 	m.keepDiff(tabs[0])
 	m.openDiffTab(root, "/p", "", "", c, true)
-	if tabs := ggui.Peek(m.Tabs); len(tabs) != 2 || !strings.HasSuffix(tabs[1], "c.go") {
+	if tabs := m.layout.peekTabs(); len(tabs) != 2 || !strings.HasSuffix(tabs[1], "c.go") {
 		t.Fatalf("a kept tab gave way: %q", tabs)
 	}
 	// Against a base, the same file is a diff of its own.
 	m.openDiffTab(root, "/p", "", "main", c, false)
-	if len(ggui.Peek(m.Tabs)) != 3 {
-		t.Fatalf("tabs %q", ggui.Peek(m.Tabs))
+	if len(m.layout.peekTabs()) != 3 {
+		t.Fatalf("tabs %q", m.layout.peekTabs())
 	}
 }
 
@@ -124,17 +124,17 @@ func TestDiffTabSiblingsAndFollowChanges(t *testing.T) {
 	m.diffChanges.Groups.Set(map[diffGroup]*protocol.GitChanges{
 		g: {Root: "/p", Files: []*protocol.GitFile{a, b}},
 	})
-	if sibs := m.siblings(ggui.Peek(m.Diffs)[ggui.Peek(m.Selected)]); len(sibs) != 2 || sibs[1].GetPath() != "b.go" {
+	if sibs := m.siblings(ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]); len(sibs) != 2 || sibs[1].GetPath() != "b.go" {
 		t.Fatalf("worktree siblings = %+v, want [a.go b.go]", sibs)
 	}
 	m.stepDiff(1)
-	if sel := ggui.Peek(m.Selected); !strings.HasSuffix(sel, "b.go") {
+	if sel := m.layout.peekActiveTab(); !strings.HasSuffix(sel, "b.go") {
 		t.Fatalf("stepDiff(1) selected %q, want b.go", sel)
 	}
 
 	// followChanges clears a diff whose file is no longer changed.
 	m.followChanges(g, &protocol.GitChanges{Root: "/p", Files: []*protocol.GitFile{a}})
-	cur := ggui.Peek(m.Diffs)[ggui.Peek(m.Selected)]
+	cur := ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]
 	if cur.Diff == nil || len(cur.Diff.GetLines()) != 0 || cur.Err != "" {
 		t.Fatalf("after followChanges cleared b.go: %+v", cur)
 	}
@@ -145,11 +145,11 @@ func TestDiffTabSiblingsAndFollowChanges(t *testing.T) {
 	m.openDiffTab(root, "/p", "abc1234", "", c1, true)
 	ck := diffCommitKey{Root: root, Repo: "/p", Commit: "abc1234"}
 	m.diffChanges.Commits.Set(map[diffCommitKey][]*protocol.GitFile{ck: {c1, c2}})
-	if sibs := m.siblings(ggui.Peek(m.Diffs)[ggui.Peek(m.Selected)]); len(sibs) != 2 || sibs[1].GetPath() != "y.go" {
+	if sibs := m.siblings(ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]); len(sibs) != 2 || sibs[1].GetPath() != "y.go" {
 		t.Fatalf("commit siblings = %+v, want [x.go y.go]", sibs)
 	}
 	m.stepDiff(1)
-	if sel := ggui.Peek(m.Selected); !strings.HasSuffix(sel, "y.go") {
+	if sel := m.layout.peekActiveTab(); !strings.HasSuffix(sel, "y.go") {
 		t.Fatalf("commit stepDiff(1) selected %q, want y.go", sel)
 	}
 }

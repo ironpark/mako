@@ -228,18 +228,18 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 	defer p.Close()
 	p.Settle(time.Second)
 
-	if m.tabEases[paneRef{Key: keyA, GroupID: 1}] == nil {
+	if m.layout.tabEases[paneRef{Key: keyA, GroupID: 1}] == nil {
 		t.Fatal("expected tabEase entry for keyA before switching")
 	}
 
 	// Switch to keyB: keyA's tabEase entry must be cleared immediately.
 	m.showLayout(keyB)
-	if m.tabEases[paneRef{Key: keyA, GroupID: 1}] != nil {
+	if m.layout.tabEases[paneRef{Key: keyA, GroupID: 1}] != nil {
 		t.Fatal("stale tabEase entry for keyA survived showLayout(keyB)")
 	}
 	m.showTab("b1")
 	p.Settle(time.Second)
-	if m.tabEases[paneRef{Key: keyB, GroupID: 1}] == nil {
+	if m.layout.tabEases[paneRef{Key: keyB, GroupID: 1}] == nil {
 		t.Fatal("expected tabEase entry for keyB after rendering")
 	}
 
@@ -249,7 +249,7 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 	// Switch back to keyA: keyB's entry must be cleared and old a2 must not
 	// reappear as a shrinking ghost tab.
 	m.showLayout(keyA)
-	if m.tabEases[paneRef{Key: keyB, GroupID: 1}] != nil {
+	if m.layout.tabEases[paneRef{Key: keyB, GroupID: 1}] != nil {
 		t.Fatal("stale tabEase entry for keyB survived showLayout(keyA)")
 	}
 	p.Frame()
@@ -262,8 +262,8 @@ func TestTabEaseClearedAcrossLayoutSwitch(t *testing.T) {
 	if !m.tabEaseOf(1).settled("a1") {
 		t.Fatal("a1 should be settled immediately upon returning to keyA")
 	}
-	if len(m.tabEases) != 1 || m.tabEases[paneRef{Key: keyA, GroupID: 1}] == nil {
-		t.Fatalf("unexpected tabEases after returning to keyA: %v", m.tabEases)
+	if len(m.layout.tabEases) != 1 || m.layout.tabEases[paneRef{Key: keyA, GroupID: 1}] == nil {
+		t.Fatalf("unexpected tabEases after returning to keyA: %v", m.layout.tabEases)
 	}
 }
 
@@ -278,9 +278,9 @@ func TestTabEasePrunedWhenSplitPaneCloses(t *testing.T) {
 	m.showTab("s1")
 	m.showTab("s2")
 
-	pane1 := ggui.Peek(m.Layout).groups()[0].ID
+	pane1 := m.layout.peekTree().groups()[0].ID
 	m.splitTab("s2", pane1, dropRight)
-	pane2 := ggui.Peek(m.Layout).groupOf("s2").ID
+	pane2 := m.layout.peekTree().groupOf("s2").ID
 	if pane2 == pane1 {
 		t.Fatalf("expected s2 in a distinct split pane, both in %d", pane1)
 	}
@@ -291,15 +291,15 @@ func TestTabEasePrunedWhenSplitPaneCloses(t *testing.T) {
 
 	ref1 := paneRef{Key: m.ws.layoutKey, GroupID: pane1}
 	ref2 := paneRef{Key: m.ws.layoutKey, GroupID: pane2}
-	if m.tabEases[ref1] == nil || m.tabEases[ref2] == nil {
-		t.Fatalf("expected tabEase entries for both panes before closing split: %v", m.tabEases)
+	if m.layout.tabEases[ref1] == nil || m.layout.tabEases[ref2] == nil {
+		t.Fatalf("expected tabEase entries for both panes before closing split: %v", m.layout.tabEases)
 	}
 
 	m.closeTab("s2")
-	if m.tabEases[ref2] != nil {
+	if m.layout.tabEases[ref2] != nil {
 		t.Fatalf("closed split pane %d leaked tabEase entry", pane2)
 	}
-	if m.tabEases[ref1] == nil {
+	if m.layout.tabEases[ref1] == nil {
 		t.Fatalf("remaining pane %d lost its tabEase entry", pane1)
 	}
 }
@@ -324,10 +324,10 @@ func TestTabEaseRekeyedInPlaceByRekeyContexts(t *testing.T) {
 	if m.ws.layoutKey != newKey {
 		t.Fatalf("layoutKey = %q, want %q", m.ws.layoutKey, newKey)
 	}
-	if m.tabEases[paneRef{Key: oldKey, GroupID: 1}] != nil {
+	if m.layout.tabEases[paneRef{Key: oldKey, GroupID: 1}] != nil {
 		t.Fatalf("old layout key %q still present in tabEases", oldKey)
 	}
-	if got := m.tabEases[paneRef{Key: newKey, GroupID: 1}]; got != e {
+	if got := m.layout.tabEases[paneRef{Key: newKey, GroupID: 1}]; got != e {
 		t.Fatalf("rekeyed tabEase = %p, want %p", got, e)
 	}
 	if !m.tabEaseOf(1).built {
@@ -344,8 +344,8 @@ func TestKeepOpenedProtectsNewSessionFromStalePoll(t *testing.T) {
 	sNew := &protocol.SessionInfo{Id: "s-new", NodeId: "n1", Agent: "codex", Project: "/work/newproj", State: protocol.StateRunning}
 
 	m.noteOpenedSession(sNew)
-	if m.tabNodes["s-new"] != "n1" {
-		t.Fatalf("tabNodes[s-new] = %q, want n1", m.tabNodes["s-new"])
+	if m.layout.tabNodes["s-new"] != "n1" {
+		t.Fatalf("tabNodes[s-new] = %q, want n1", m.layout.tabNodes["s-new"])
 	}
 
 	// Stale poll missing s-new must still keep s-new in sessions.

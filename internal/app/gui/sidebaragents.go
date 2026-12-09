@@ -407,7 +407,7 @@ func agentRows(m *model, v agentView, l agentList) ggui.Widget {
 	if l.shown() == 0 {
 		return widget.Box(widget.Center(muted(widget.Text(T("No agents here.")).Size(12.5)))).Pad(24, 12)
 	}
-	nodes, titles, selected := m.Nodes.Get(), m.Titles.Get(), m.Selected.Get()
+	nodes, titles, selected := m.Nodes.Get(), m.Titles.Get(), m.layout.activeTab()
 	looks := m.spaces().Looks
 	var rows []ggui.Widget
 	for _, g := range l.groups {

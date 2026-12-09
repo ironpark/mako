@@ -22,11 +22,11 @@ import (
 // the document drawn again with them, and a block new to the window
 // shown.
 func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
-	prev := ggui.Peek(m.AgentBlocks)
+	prev := ggui.Peek(m.layout.AgentBlocks)
 	if slices.EqualFunc(prev, list, func(a, b *protocol.AgentBlock) bool { return proto.Equal(a, b) }) {
 		return
 	}
-	m.AgentBlocks.Set(list)
+	m.layout.AgentBlocks.Set(list)
 	defs := make([]blockDef, 0, len(list))
 	for _, b := range list {
 		name, origin, title := b.GetName(), blockOrigin{session: b.GetSessionId(), agent: b.GetAgent()}, b.GetTitle()
@@ -36,11 +36,11 @@ func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
 				return treeBlockView(m, name, origin, title, "", nil, at)
 			}})
 	}
-	m.blocks.replaceOf("agent:", defs)
+	m.layout.blocks.replaceOf("agent:", defs)
 	// The window is laid out again only as a block comes, goes or moves:
 	// a new title is the registry's.
 	if !slices.EqualFunc(prev, list, samePlace) {
-		m.setWindowDoc(m.overlaid(m.winBase))
+		m.setWindowDoc(m.overlaid(m.layout.winBase))
 	}
 	for _, b := range list {
 		if !slices.ContainsFunc(prev, func(p *protocol.AgentBlock) bool { return p.GetName() == b.GetName() }) {
@@ -51,28 +51,14 @@ func (m *model) setAgentBlocks(list []*protocol.AgentBlock) {
 
 // drawWindowDoc draws d, with the agents' blocks over it.
 func (m *model) drawWindowDoc(d *layoutdoc.Doc) {
-	m.winBase = d
-	m.setWindowDoc(m.overlaid(d))
+	m.layout.drawWindowDoc(d, func() string { return m.spacesNow().shownLayoutName() }, ggui.Peek(m.Prefs))
 }
 
 // overlaid is d with the agents' blocks placed over it; d itself, with
 // none. A block d places already, as a change staged to place it does,
 // stays where d has it.
 func (m *model) overlaid(d *layoutdoc.Doc) *layoutdoc.Doc {
-	list := ggui.Peek(m.AgentBlocks)
-	if len(list) == 0 || d == nil {
-		return d
-	}
-	shown := m.spacesNow().shownLayoutName()
-	for _, b := range list {
-		if d.BlockPath(b.GetName()) != nil {
-			continue
-		}
-		if next, err := layoutdoc.Apply(d, []layoutdoc.Op{placeOp(d, b, shown)}, m.blocks); err == nil {
-			d = next
-		}
-	}
-	return d
+	return m.layout.overlayAgentBlocks(d, func() string { return m.spacesNow().shownLayoutName() })
 }
 
 // placeOp is where block b goes in d, the document named shown: where

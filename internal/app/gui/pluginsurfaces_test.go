@@ -132,7 +132,7 @@ func TestSidebarPluginPagesLifecycle(t *testing.T) {
 	if got := ggui.Peek(m.SidebarPage); got != "" {
 		t.Fatalf("session intent did not clear SidebarPage: %q", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "s-live" {
+	if got := m.layout.peekActiveTab(); got != "s-live" {
 		t.Fatalf("session intent selected = %q, want s-live", got)
 	}
 
@@ -248,8 +248,8 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 
 	id1 := pluginTabID("plugin:acme-tools/inspector", "item-1")
 	id2 := pluginTabID("plugin:acme-tools/inspector", "item-2")
-	tabs := ggui.Peek(m.Tabs)
-	ptabs := ggui.Peek(m.PluginTabs)
+	tabs := m.layout.peekTabs()
+	ptabs := ggui.Peek(m.layout.PluginTabs)
 	if len(tabs) != 2 || tabs[0] != id1 || tabs[1] != id2 {
 		t.Fatalf("tabs = %v, want [%s %s]", tabs, id1, id2)
 	}
@@ -289,7 +289,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		Preview: true,
 	})
 	idA := pluginTabID("plugin:acme-tools/inspector", "prev-a")
-	if !ggui.Peek(m.PluginTabs)[idA].Preview {
+	if !ggui.Peek(m.layout.PluginTabs)[idA].Preview {
 		t.Fatal("preview plugin tab should have Preview=true")
 	}
 	m.dispatchPluginOpen(&protocol.PluginOpen{
@@ -300,7 +300,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		Preview: true,
 	})
 	idB := pluginTabID("plugin:acme-tools/inspector", "prev-b")
-	ptabs = ggui.Peek(m.PluginTabs)
+	ptabs = ggui.Peek(m.layout.PluginTabs)
 	if _, stillA := ptabs[idA]; stillA {
 		t.Fatal("preview A was not replaced by preview B")
 	}
@@ -318,7 +318,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		Preview: true,
 	})
 	idC := pluginTabID("plugin:acme-tools/inspector", "prev-c")
-	ptabs = ggui.Peek(m.PluginTabs)
+	ptabs = ggui.Peek(m.layout.PluginTabs)
 	if _, hasB := ptabs[idB]; !hasB {
 		t.Fatal("kept tab B was replaced")
 	}
@@ -332,7 +332,7 @@ func TestCustomPluginTabLifecycleAndIntents(t *testing.T) {
 		Block: "plugin:acme-tools/inspector",
 		Key:   "item-1",
 	})
-	if _, still1 := ggui.Peek(m.PluginTabs)[id1]; still1 {
+	if _, still1 := ggui.Peek(m.layout.PluginTabs)[id1]; still1 {
 		t.Fatal("close_tab intent did not close item-1")
 	}
 }

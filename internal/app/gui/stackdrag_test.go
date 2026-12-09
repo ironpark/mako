@@ -16,7 +16,7 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 	t.Cleanup(dispose)
 
 	// Start with default details stack: [mako.files, mako.git, mako.agents].
-	doc := ggui.Peek(m.WinDoc)
+	doc := m.layout.peekWinDoc()
 	det := doc.Node(layoutdoc.DetailsNode)
 	if det == nil || det.Kind != layoutdoc.KindStack || len(det.Children) != 3 {
 		t.Fatalf("unexpected initial details node: %+v", det)
@@ -24,7 +24,7 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 
 	// 1. Reorder: drag mako.agents (index 2) before mako.files (index 0).
 	m.moveStackBlock(layoutdoc.DetailsNode, agentsTab, layoutdoc.DetailsNode, 0)
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	det = doc.Node(layoutdoc.DetailsNode)
 	if det.Kind != layoutdoc.KindStack || det.Children[0].Block != agentsTab || det.Children[1].Block != filesTab {
 		t.Fatalf("reorder failed: got %+v", det.Children)
@@ -35,7 +35,7 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 
 	// 2. Vertical split: drag mako.git to the bottom of details.
 	m.splitStackBlock(layoutdoc.DetailsNode, gitTab, layoutdoc.DetailsNode, false)
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	det = doc.Node(layoutdoc.DetailsNode)
 	if det == nil || det.Kind != layoutdoc.KindColumn || !det.Collapsible || det.Size != layoutdoc.DefaultDetailsSize {
 		t.Fatalf("expected details to become collapsible column, got %+v", det)
@@ -63,7 +63,7 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 
 	// 3. Cross-stack move: move mako.agents into the bottom stack.
 	m.moveStackBlock(top.ID, agentsTab, bottom.ID, 1)
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	det = doc.Node(layoutdoc.DetailsNode)
 	top, bottom = det.Children[0], det.Children[1]
 	if len(top.Children) != 1 || len(bottom.Children) != 2 || bottom.Children[1].Block != agentsTab {
@@ -72,12 +72,12 @@ func TestStackTabReorderAndVerticalSplitAndMerge(t *testing.T) {
 
 	// 4. Merging all tabs back collapses the split column back into a single details stack.
 	m.moveStackBlock(bottom.ID, gitTab, top.ID, -1)
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	det = doc.Node(layoutdoc.DetailsNode)
 	top, bottom = det.Children[0], det.Children[1]
 	m.moveStackBlock(bottom.ID, agentsTab, top.ID, -1)
 
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	det = doc.Node(layoutdoc.DetailsNode)
 	if det == nil || det.Kind != layoutdoc.KindStack || !det.Collapsible || len(det.Children) != 3 {
 		t.Fatalf("expected split column to collapse back to single details stack, got %+v", det)
@@ -92,7 +92,7 @@ func TestSplitTopAndPlacePluginBlockIntoSplitDetails(t *testing.T) {
 
 	// Split mako.agents to the top of details.
 	m.splitStackBlock(layoutdoc.DetailsNode, agentsTab, layoutdoc.DetailsNode, true)
-	doc := ggui.Peek(m.WinDoc)
+	doc := m.layout.peekWinDoc()
 	det := doc.Node(layoutdoc.DetailsNode)
 	if det == nil || det.Kind != layoutdoc.KindColumn || len(det.Children) != 2 {
 		t.Fatalf("expected split column, got %+v", det)
@@ -103,19 +103,19 @@ func TestSplitTopAndPlacePluginBlockIntoSplitDetails(t *testing.T) {
 
 	// Splitting a single-tab stack onto itself must be a no-op.
 	m.splitStackBlock(det.Children[0].ID, agentsTab, det.Children[0].ID, false)
-	if len(ggui.Peek(m.WinDoc).Node(layoutdoc.DetailsNode).Children) != 2 {
+	if len(m.layout.peekWinDoc().Node(layoutdoc.DetailsNode).Children) != 2 {
 		t.Fatal("splitting a 1-tab stack with itself should be a no-op")
 	}
 
 	// Placing a plugin block in "right-stack" still works when details is split,
 	// and removing it cleanly preserves or collapses the layout.
 	m.placePluginBlock("plugin:okf/vault", "right-stack")
-	doc = ggui.Peek(m.WinDoc)
+	doc = m.layout.peekWinDoc()
 	if doc.BlockPath("plugin:okf/vault") == nil {
 		t.Fatal("expected plugin:okf/vault placed inside split details")
 	}
 	m.removePluginBlock("plugin:okf/vault")
-	if ggui.Peek(m.WinDoc).BlockPath("plugin:okf/vault") != nil {
+	if m.layout.peekWinDoc().BlockPath("plugin:okf/vault") != nil {
 		t.Fatal("expected plugin:okf/vault removed")
 	}
 }

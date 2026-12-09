@@ -68,10 +68,10 @@ func (a *AppProbe) OpenSidebarPage(id string) {
 }
 
 func (a *AppProbe) SelectedSession() string {
-	if a.m == nil || a.m.Selected == nil {
+	if a.m == nil {
 		return ""
 	}
-	return ggui.Peek(a.m.Selected)
+	return a.m.layout.peekActiveTab()
 }
 
 func (a *AppProbe) Close() {

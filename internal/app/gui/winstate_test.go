@@ -33,7 +33,7 @@ func TestSizesKeptOnTheDeviceOverrideTheDocuments(t *testing.T) {
 		{"id":"sidebar","block":"mako.sidebar","size":600,"collapsible":true},
 		{"id":"workspace","column":[{"panes":"main","grow":1},{"id":"bottom","block":"mako.git","size":200}],"grow":1},
 		{"id":"details","stack":["mako.files"],"size":400}]}}`)(m)
-	doc := ggui.Peek(m.WinDoc)
+	doc := m.layout.peekWinDoc()
 	if ggui.Peek(m.SidebarWidth) != maxSidebarWidth {
 		t.Errorf("the sidebar is %v wide, not its widest for a document's 600", ggui.Peek(m.SidebarWidth))
 	}
@@ -100,15 +100,15 @@ func TestResettingTheLayoutShowsTheDefault(t *testing.T) {
 		return l
 	})
 	m.setSpace(1)
-	m.LayoutStage.Set(&protocol.LayoutStage{Id: "s", Document: "focus", Phase: protocol.LayoutKeep})
+	m.layout.LayoutStage.Set(&protocol.LayoutStage{Id: "s", Document: "focus", Phase: protocol.LayoutKeep})
 	m.resetWindowDoc()
 	l := ggui.Peek(m.Spaces)
-	if l.Spaces[0].Layout != "" || l.WindowLayouts[layoutdoc.DefaultName] == nil || ggui.Peek(m.LayoutStage) != nil {
-		t.Fatalf("reset in a space of a document of its own: %+v, stage %v", l, ggui.Peek(m.LayoutStage))
+	if l.Spaces[0].Layout != "" || l.WindowLayouts[layoutdoc.DefaultName] == nil || m.layout.peekStage() != nil {
+		t.Fatalf("reset in a space of a document of its own: %+v, stage %v", l, m.layout.peekStage())
 	}
 	m.resetWindowDoc()
 	m.showWindowLayout(winSource{body: string(ggui.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName])})
-	if l := ggui.Peek(m.Spaces); l.WindowLayouts[layoutdoc.DefaultName] != nil || l.WindowLayouts["focus"] == nil || !reflect.DeepEqual(ggui.Peek(m.WinDoc), layoutdoc.Default()) {
+	if l := ggui.Peek(m.Spaces); l.WindowLayouts[layoutdoc.DefaultName] != nil || l.WindowLayouts["focus"] == nil || !reflect.DeepEqual(m.layout.peekWinDoc(), layoutdoc.Default()) {
 		t.Fatalf("reset of the default: %v", l.WindowLayouts)
 	}
 }

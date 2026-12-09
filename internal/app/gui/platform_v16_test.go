@@ -368,14 +368,14 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 	m.Sessions.Set([]*protocol.SessionInfo{
 		{Id: "s-cold", State: protocol.StateRunning, Project: "/tmp/alpha"},
 	})
-	m.sessionsPolled = true
+	m.layout.sessionsPolled = true
 	p.Frame()
 
 	if m.pendingDeepLink != nil {
 		t.Fatalf("pendingDeepLink not cleared after resolution: %+v", m.pendingDeepLink)
 	}
-	if ggui.Peek(m.Page) != "workspace" || ggui.Peek(m.Selected) != "s-cold" {
-		t.Fatalf("after cold-start resolve: Page=%q Selected=%q, want workspace/s-cold", ggui.Peek(m.Page), ggui.Peek(m.Selected))
+	if ggui.Peek(m.Page) != "workspace" || m.layout.peekActiveTab() != "s-cold" {
+		t.Fatalf("after cold-start resolve: Page=%q Selected=%q, want workspace/s-cold", ggui.Peek(m.Page), m.layout.peekActiveTab())
 	}
 
 	// Project deep link switches scope & workspace layout to proj-b.
@@ -388,12 +388,12 @@ func TestPlatformV16DeepLinkRoutingAndColdStart(t *testing.T) {
 	}
 
 	// Unknown session after initial poll must not create a ghost tab.
-	beforeTabs := len(ggui.Peek(m.Tabs))
+	beforeTabs := len(m.layout.peekTabs())
 	if m.openDeepLink("mako://session/does-not-exist") {
 		t.Fatal("unknown session deep link unexpectedly succeeded after poll")
 	}
-	if len(ggui.Peek(m.Tabs)) != beforeTabs {
-		t.Fatalf("unknown session link created a ghost tab: %v", ggui.Peek(m.Tabs))
+	if len(m.layout.peekTabs()) != beforeTabs {
+		t.Fatalf("unknown session link created a ghost tab: %v", m.layout.peekTabs())
 	}
 }
 
@@ -420,7 +420,7 @@ func TestPlatformV16OpenOSFilesAndInstanceID(t *testing.T) {
 		}
 		defer ln.Close()
 		m.openOSFiles([]string{sockPath, filepath.Join(dir, "missing"), "bad\x00path"})
-		if m.launching() || len(ggui.Peek(m.Docs)) != 0 {
+		if m.launching() || len(ggui.Peek(m.layout.Docs)) != 0 {
 			t.Fatal("non-regular/missing paths unexpectedly opened a launch tab or doc")
 		}
 	}

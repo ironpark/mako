@@ -44,7 +44,7 @@ func liveNodes(self *protocol.Node, nodes []*protocol.Node, now time.Time) map[s
 // allTabs are the tabs of every layout, the one shown and those of the
 // spaces not shown.
 func (m *model) allTabs() []string {
-	tabs := slices.Clone(ggui.Peek(m.Tabs))
+	tabs := slices.Clone(m.layout.peekTabs())
 	for _, root := range m.ws.layouts {
 		for _, g := range root.groups() {
 			tabs = append(tabs, g.Tabs...)
@@ -130,7 +130,7 @@ func (m *model) pruneSubagentParents(sessions []*protocol.SessionInfo, tabs []st
 func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[string]bool, now time.Time) {
 	m.noteSubagentParents(sessions)
 	tabs := slices.DeleteFunc(m.allTabs(), func(id string) bool { return !isSessionTab(id) })
-	maps.DeleteFunc(m.missing, func(id string, _ time.Time) bool { return !slices.Contains(tabs, id) })
+	maps.DeleteFunc(m.layout.missing, func(id string, _ time.Time) bool { return !slices.Contains(tabs, id) })
 	var cfgNodeID string
 	if m.cfg != nil {
 		cfgNodeID = m.cfg.NodeID
@@ -139,30 +139,30 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 	gone := map[string]bool{}
 	for _, id := range tabs {
 		if s, ok := sessionIn(sessions, id); ok {
-			delete(m.missing, id)
-			if m.tabNodes[id] != s.GetNodeId() {
-				m.tabNodes[id] = s.GetNodeId()
+			delete(m.layout.missing, id)
+			if m.layout.tabNodes[id] != s.GetNodeId() {
+				m.layout.tabNodes[id] = s.GetNodeId()
 				m.workspaceChanged()
 			}
 			continue
 		}
-		node, known := m.tabNodes[id]
+		node, known := m.layout.tabNodes[id]
 		if !known {
 			if meta, ok := m.subagentParents[id]; ok && meta.nodeID != "" {
 				node, known = meta.nodeID, true
 			}
 		}
 		if known && !live[node] {
-			delete(m.missing, id) // out of reach, not gone
+			delete(m.layout.missing, id) // out of reach, not gone
 			continue
 		}
 		if _, isSubagent := m.subagentParents[id]; isSubagent && known && selfID != "" && node == selfID {
 			gone[id] = true
 			continue
 		}
-		since, ok := m.missing[id]
+		since, ok := m.layout.missing[id]
 		if !ok {
-			m.missing[id] = now
+			m.layout.missing[id] = now
 			continue
 		}
 		if now.Sub(since) >= leftoverAfter {
@@ -173,7 +173,7 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 		m.pruneSubagentParents(sessions, tabs, nil)
 		return
 	}
-	if slices.ContainsFunc(ggui.Peek(m.Tabs), func(id string) bool { return gone[id] }) {
+	if slices.ContainsFunc(m.layout.peekTabs(), func(id string) bool { return gone[id] }) {
 		m.editLayout(func(root *layoutNode) int {
 			removeGoneTabs(root, gone, m.subagentParents)
 			return 0
@@ -203,8 +203,8 @@ func (m *model) dropLeftoverTabs(sessions []*protocol.SessionInfo, live map[stri
 		m.bumpWorkspaceRev()
 	}
 	for id := range gone {
-		delete(m.missing, id)
-		delete(m.tabNodes, id)
+		delete(m.layout.missing, id)
+		delete(m.layout.tabNodes, id)
 	}
 	m.pruneSubagentParents(sessions, tabs, gone)
 	m.forgetClosedTabs()
@@ -243,18 +243,5 @@ func removeGoneTabs(root *layoutNode, gone map[string]bool, parents map[string]s
 // keptTabNodes are the nodes of the session tabs among layouts, as the
 // workspace writes them down.
 func (m *model) keptTabNodes(layouts map[string]*layoutNode) map[string]string {
-	kept := map[string]string{}
-	for _, root := range layouts {
-		for _, g := range root.groups() {
-			for _, id := range g.Tabs {
-				if node, ok := m.tabNodes[id]; ok {
-					kept[id] = node
-				}
-			}
-		}
-	}
-	if len(kept) == 0 {
-		return nil
-	}
-	return kept
+	return m.layout.keptTabNodes(layouts)
 }

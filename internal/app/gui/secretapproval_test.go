@@ -191,7 +191,7 @@ func TestASecretIsNeverAllowedWithoutOne(t *testing.T) {
 	fd := startFakeSecretDaemon(t, func(*protocol.AnswerApproval) error { return nil })
 	a := secretApproval(t, "a1", key)
 	m := secretModel(t, fd, a)
-	m.Selected.Set("s")
+	m.layout.Selected.Set("s")
 	p := ggui.ProbeBuilder(func() ggui.Widget { return approvalCard(m, "s") }, ggui.Sz(640, 600))
 	defer p.Close()
 	m.post = p.Post

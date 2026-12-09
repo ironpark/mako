@@ -80,7 +80,7 @@ func TestPluginBlockScopeSwitchKeepsEachScopesForm(t *testing.T) {
 		{Id: "s-beta", Agent: "claude", NodeId: "n1", Project: "/src/beta"},
 	})
 	// Focusing a session follows its project: the block's scope.
-	show := func(project string) { m.Selected.Set("s-" + project) }
+	show := func(project string) { m.layout.Selected.Set("s-" + project) }
 	show("alpha")
 
 	p := ggui.ProbeBuilder(func() ggui.Widget {
@@ -308,7 +308,7 @@ func TestPluginTabPinsCachedBlockWhileMounted(t *testing.T) {
 	const block = "plugin:demo/tab"
 	m := newModel(config.Default(), "")
 	tabID := pluginTabID(block, "k1")
-	m.PluginTabs.Set(map[string]pluginTab{
+	m.layout.PluginTabs.Set(map[string]pluginTab{
 		tabID: {Block: block, PluginID: "demo", Key: "k1", Scope: "project:p1", Title: "Demo"},
 	})
 	p := ggui.ProbeBuilder(func() ggui.Widget {

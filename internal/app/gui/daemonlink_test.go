@@ -103,7 +103,7 @@ func TestRestartResumesOnlyVisibleSession(t *testing.T) {
 	first := ggui.Peek(m.Sessions)[0].GetId()
 	m.launch("shell", "", t.TempDir())
 	probeUntil(t, p, "second session", func() bool { return len(ggui.Peek(m.Sessions)) == 2 })
-	second := ggui.Peek(m.Selected)
+	second := m.layout.peekActiveTab()
 	if second == first {
 		t.Fatal("second tab was not selected")
 	}

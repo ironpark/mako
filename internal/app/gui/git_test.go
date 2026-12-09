@@ -145,11 +145,11 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 	// Tap a changed file in the tree to verify opening a worktree diff tab via intent.
 	m.blockEvent(gitPluginBlock, gitScope(), changeRow(gitTree(), "main.go").GetId(), protocol.UiTap, "", nil)
 	probeUntil(t, p, "worktree diff", func() bool {
-		d, ok := ggui.Peek(m.Diffs)[ggui.Peek(m.Selected)]
+		d, ok := ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]
 		return ok && !d.Loading && len(d.Diff.GetLines()) > 0
 	})
-	wtDiff := ggui.Peek(m.Selected)
-	if l := ggui.Peek(m.Diffs)[wtDiff].Diff.GetLines()[0]; l.GetOp() != "@" {
+	wtDiff := m.layout.peekActiveTab()
+	if l := ggui.Peek(m.layout.Diffs)[wtDiff].Diff.GetLines()[0]; l.GetOp() != "@" {
 		t.Fatalf("worktree diff starts %+v, want hunk header", l)
 	}
 	m.askKill(wtDiff)
@@ -163,8 +163,8 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 		btn := findUiNodeSuffix(tr, "commit-btn")
 		return notes != nil && notes.GetCheck() == "off" && btn != nil && btn.GetText() == "Commit 2 files"
 	})
-	if len(ggui.Peek(m.Diffs)) != 0 {
-		t.Fatalf("toggling checkbox opened a diff: %v", ggui.Peek(m.Diffs))
+	if len(ggui.Peek(m.layout.Diffs)) != 0 {
+		t.Fatalf("toggling checkbox opened a diff: %v", ggui.Peek(m.layout.Diffs))
 	}
 
 	// Submit commit via blockEvent with the commit message form value.
@@ -215,11 +215,11 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 		m.blockEvent(gitPluginBlock, gitScope(), btn.GetId(), protocol.UiTap, "", nil)
 	}
 	probeUntil(t, p, "commit diff", func() bool {
-		d, ok := ggui.Peek(m.Diffs)[ggui.Peek(m.Selected)]
+		d, ok := ggui.Peek(m.layout.Diffs)[m.layout.peekActiveTab()]
 		return ok && !d.Loading
 	})
-	diff := ggui.Peek(m.Selected)
-	if d := ggui.Peek(m.Diffs)[diff]; d.Err != "" || len(d.Diff.GetLines()) == 0 || d.Commit != mergeRow.GetId() {
+	diff := m.layout.peekActiveTab()
+	if d := ggui.Peek(m.layout.Diffs)[diff]; d.Err != "" || len(d.Diff.GetLines()) == 0 || d.Commit != mergeRow.GetId() {
 		t.Fatalf("commit diff %+v", d)
 	}
 	// The project's panels stay on while the diff's tab shows.
@@ -227,7 +227,7 @@ func TestGitPanelsCommitAndShowHistory(t *testing.T) {
 		t.Fatalf("panels show %+v", r)
 	}
 	m.askKill(diff)
-	if _, ok := ggui.Peek(m.Diffs)[diff]; ok || slices.Contains(ggui.Peek(m.Tabs), diff) {
+	if _, ok := ggui.Peek(m.layout.Diffs)[diff]; ok || slices.Contains(m.layout.peekTabs(), diff) {
 		t.Fatal("the diff's tab stayed open")
 	}
 

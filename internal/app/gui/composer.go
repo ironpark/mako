@@ -19,10 +19,10 @@ func (m *model) setComposerDraft(id, text string) { m.chatState(id).draft.Set(te
 // chatTarget is the session a message would go to: the focused one while it
 // shows Chat, else a pane that does.
 func (m *model) chatTarget() string {
-	if id := m.Selected.Get(); m.chatOn(id) {
+	if id := m.layout.activeTab(); m.chatOn(id) {
 		return id
 	}
-	for _, g := range m.Layout.Get().groups() {
+	for _, g := range m.layout.tree().groups() {
 		if id := g.Active; m.chatOn(id) {
 			return id
 		}

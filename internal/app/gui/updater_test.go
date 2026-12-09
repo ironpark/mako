@@ -300,7 +300,7 @@ func TestUpdaterBeforeInstallAsksWhenDocsAreDirty(t *testing.T) {
 	m := newModel(config.Default(), "")
 	defer m.shutdown()
 
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		"doc:1": {Path: "/tmp/notes.md", Dirty: true},
 	})
 

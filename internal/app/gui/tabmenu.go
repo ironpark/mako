@@ -18,7 +18,7 @@ func docActionMenuItems(m *model, owner, id string, d docInfo, includeKeep bool,
 		items = append(items, ui.MenuItem(T("Save"), func() { m.saveDoc(id, false) }).
 			Shortcut(m.shortcutChord("save_file")).Disabled(!d.Dirty))
 	}
-	if doc := m.docs[id]; doc != nil && isMarkdown(d.Name()) {
+	if doc := m.layout.docModel(id); doc != nil && isMarkdown(d.Name()) {
 		label := T("Show Markdown preview")
 		if ggui.Peek(doc.preview) {
 			label = T("Edit Markdown source")
@@ -64,7 +64,7 @@ func docHeaderMenuItems(m *model, id string, d docInfo) []ggui.Widget {
 // diffTabMenu wraps an open diff tab with its right-click context menu.
 func diffTabMenu(m *model, w ggui.Widget, id string, closeFn func()) ggui.Widget {
 	cm := ui.ContextMenuFunc(w, func() []ggui.Widget {
-		d, ok := ggui.Peek(m.Diffs)[id]
+		d, ok := m.layout.diffInfo(id)
 		if !ok {
 			return nil
 		}
@@ -97,7 +97,7 @@ func diffTabMenu(m *model, w ggui.Widget, id string, closeFn func()) ggui.Widget
 		items = append(items, ui.MenuItem(T("Close"), closeFn))
 		return items
 	}).Key("diff-tab-menu:" + id)
-	if d, ok := ggui.Peek(m.Diffs)[id]; ok && d.Name() != "" {
+	if d, ok := m.layout.diffInfo(id); ok && d.Name() != "" {
 		cm.Name(Tf("%s actions", d.Name()))
 	}
 	return cm

@@ -23,7 +23,7 @@ import (
 // Multi-window support:
 //
 //  1. Detached split panes: any pane in a split layout can be popped out into
-//     its own OS window without mutating m.Layout, m.ws.layouts, workspace.json,
+//     its own OS window without mutating m.layout.Layout, m.ws.layouts, workspace.json,
 //     or CRDT state. While detached, visibleLayoutNode hides that pane from the
 //     parent window's rendered tree (collapsing splits in view-only rendering).
 //     Closing the OS window — or clicking Return — restores the pane to its
@@ -91,10 +91,8 @@ func paneOfOwner(owner string) (paneRef, bool) {
 // detached pane's window, a Space window's spaceID, or "" for the main
 // window, as when none has the focus.
 func (m *model) focusedWindow() string {
-	for ref, pw := range m.paneWindows {
-		if pw != nil && pw.win != nil && ggui.Peek(pw.win.Focused()) {
-			return paneWindowOwner(ref)
-		}
+	if owner := m.layout.focusedPaneWindowOwner(); owner != "" {
+		return owner
 	}
 	return m.focusedOwner()
 }
@@ -102,13 +100,7 @@ func (m *model) focusedWindow() string {
 // ownerOpen reports whether the window owner names is open: the main
 // window always is.
 func (m *model) ownerOpen(owner string) bool {
-	if owner == "" {
-		return true
-	}
-	if ref, ok := paneOfOwner(owner); ok {
-		return ggui.Peek(m.DetachedPanes)[ref]
-	}
-	return m.spaceWindows[owner] != nil
+	return m.layout.ownerOpen(owner)
 }
 
 func (sw *spaceWindowState) layoutKey() string {
@@ -117,42 +109,6 @@ func (sw *spaceWindowState) layoutKey() string {
 
 func (sw *spaceWindowState) peekLayoutKey() string {
 	return layoutKey(sw.spaceID, ggui.Peek(sw.context))
-}
-
-// Secondary window tracking & repaint ----------------------------------------
-
-func (m *model) registerSecondaryWindow(w *ggui.Window) {
-	if w == nil {
-		return
-	}
-	m.secWinMu.Lock()
-	m.secWins[w] = struct{}{}
-	m.secWinMu.Unlock()
-}
-
-func (m *model) unregisterSecondaryWindow(w *ggui.Window) {
-	if w == nil {
-		return
-	}
-	m.secWinMu.Lock()
-	delete(m.secWins, w)
-	m.secWinMu.Unlock()
-}
-
-func (m *model) repaintSecondaryWindows() {
-	m.secWinMu.RLock()
-	if len(m.secWins) == 0 {
-		m.secWinMu.RUnlock()
-		return
-	}
-	wins := make([]*ggui.Window, 0, len(m.secWins))
-	for w := range m.secWins {
-		wins = append(wins, w)
-	}
-	m.secWinMu.RUnlock()
-	for _, w := range wins {
-		w.Repaint()
-	}
 }
 
 // Secondary window shortcuts -------------------------------------------------
@@ -316,21 +272,21 @@ func (m *model) bindWindowShortcuts(w ggui.Host, owner string, sw *spaceWindowSt
 
 // closeAllSecondaryWindows closes every open detached pane and space window.
 func (m *model) closeAllSecondaryWindows() {
-	for ref, pw := range maps.Clone(m.paneWindows) {
-		delete(m.paneWindows, ref)
+	for ref, pw := range maps.Clone(m.layout.paneWindows) {
+		delete(m.layout.paneWindows, ref)
 		if pw != nil && pw.win != nil {
-			m.unregisterSecondaryWindow(pw.win)
+			m.windows.unregister(pw.win)
 			pw.win.Close()
 		}
 	}
-	clear(m.paneOwners)
+	clear(m.layout.paneOwners)
 	if _, ok := paneOfOwner(ggui.Peek(m.Confirmation).Owner); ok {
 		m.Confirmation.Set(confirmation{})
 	}
-	for id, sw := range maps.Clone(m.spaceWindows) {
-		delete(m.spaceWindows, id)
+	for id, sw := range maps.Clone(m.layout.spaceWindows) {
+		delete(m.layout.spaceWindows, id)
 		if sw != nil && sw.win != nil {
-			m.unregisterSecondaryWindow(sw.win)
+			m.windows.unregister(sw.win)
 			sw.win.Close()
 		}
 		if ggui.Peek(m.Races.Owner) == id {
@@ -350,26 +306,24 @@ func (m *model) closeAllSecondaryWindows() {
 			m.PromoteWorktree.WindowID.Set("")
 		}
 	}
-	if len(ggui.Peek(m.DetachedPanes)) > 0 {
-		m.DetachedPanes.Set(map[paneRef]bool{})
+	if m.layout.hasDetachedPanes() {
+		m.layout.DetachedPanes.Set(map[paneRef]bool{})
 	}
-	if len(ggui.Peek(m.SpaceWindows)) > 0 {
-		m.SpaceWindows.Set(map[string]bool{})
+	if len(ggui.Peek(m.layout.SpaceWindows)) > 0 {
+		m.layout.SpaceWindows.Set(map[string]bool{})
 	}
 }
 
 // Keyed layout accessors -----------------------------------------------------
 
 func (m *model) bumpWorkspaceRev() {
-	if m.wsRev != nil {
-		ggui.Add(m.wsRev, 1)
-	}
+	m.layout.bumpRev()
 }
 
 // peekLayoutForKey returns the layout tree for key without subscribing.
 func (m *model) peekLayoutForKey(key string) *layoutNode {
 	if key == m.ws.layoutKey {
-		return ggui.Peek(m.Layout)
+		return m.layout.peekTree()
 	}
 	if root := m.ws.layouts[key]; root != nil {
 		return root
@@ -379,11 +333,9 @@ func (m *model) peekLayoutForKey(key string) *layoutNode {
 
 // layoutForKey returns the layout tree for key reactively.
 func (m *model) layoutForKey(key string) *layoutNode {
-	if m.wsRev != nil {
-		m.wsRev.Get()
-	}
+	m.layout.watchRev()
 	if key == m.ws.layoutKey {
-		return m.Layout.Get()
+		return m.layout.tree()
 	}
 	if root := m.ws.layouts[key]; root != nil {
 		return root
@@ -398,7 +350,7 @@ func (m *model) layoutForKey(key string) *layoutNode {
 func (m *model) editLayoutForKey(key string, fn func(root *layoutNode) int) int {
 	if key == m.ws.layoutKey {
 		m.editLayout(fn)
-		return ggui.Peek(m.FocusGroup)
+		return m.layout.peekFocusGroup()
 	}
 	base := m.ws.layouts[key]
 	if base == nil {
@@ -453,7 +405,7 @@ func (m *model) activateTabInKey(key string, groupID int, tabID string) int {
 	if tabID == "" {
 		return groupID
 	}
-	delete(m.detachedTabs, tabID)
+	m.layout.clearDetachedTab(tabID)
 	focus := m.editLayoutForKey(key, func(root *layoutNode) int {
 		g := root.groupOf(tabID)
 		if g == nil {
@@ -471,9 +423,7 @@ func (m *model) activateTabInKey(key string, groupID int, tabID string) int {
 		g.Active = tabID
 		return g.ID
 	})
-	if isSessionTab(tabID) {
-		m.lastSession = tabID
-	}
+	m.layout.noteSessionTab(tabID)
 	m.attach(tabID)
 	return focus
 }
@@ -636,7 +586,7 @@ func (m *model) findLayoutOfTab(tabID string) string {
 	if tabID == "" {
 		return ""
 	}
-	if ggui.Peek(m.Layout).groupOf(tabID) != nil {
+	if m.layout.peekTree().groupOf(tabID) != nil {
 		return m.ws.layoutKey
 	}
 	for key, root := range m.ws.layouts {
@@ -703,14 +653,14 @@ func detachedRefsInLayout(root *layoutNode, detached map[paneRef]bool, key strin
 
 // isPaneDetached reports whether ref is currently popped out into its own window.
 func (m *model) isPaneDetached(ref paneRef) bool {
-	return ggui.Peek(m.DetachedPanes)[ref]
+	return m.layout.isPaneDetached(ref)
 }
 
 // popoutCurrentPane pops out the main window's currently focused split pane.
 func (m *model) popoutCurrentPane() {
-	id := ggui.Peek(m.FocusGroup)
+	id := m.layout.peekFocusGroup()
 	ref := paneRef{Key: m.ws.layoutKey, GroupID: id}
-	if g := ggui.Peek(m.Layout).group(id); g == nil || len(g.Tabs) == 0 {
+	if g := m.layout.peekTree().group(id); g == nil || len(g.Tabs) == 0 {
 		return
 	}
 	m.popoutPaneIn(nil, ref)
@@ -721,7 +671,7 @@ func (m *model) popoutCurrentPane() {
 // its original position.
 func (m *model) popoutPane(ref paneRef) {
 	var sw *spaceWindowState
-	if cand := m.spaceWindows[keySpace(ref.Key)]; cand != nil && cand.peekLayoutKey() == ref.Key && ref.Key != m.ws.layoutKey {
+	if cand := m.layout.spaceWindow(keySpace(ref.Key)); cand != nil && cand.peekLayoutKey() == ref.Key && ref.Key != m.ws.layoutKey {
 		sw = cand
 	}
 	m.popoutPaneIn(sw, ref)
@@ -733,17 +683,17 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 	if m.peekLayoutForKey(ref.Key).group(ref.GroupID) == nil {
 		return
 	}
-	if pw := m.paneWindows[ref]; pw != nil {
+	if pw := m.layout.paneWindow(ref); pw != nil {
 		if pw.win != nil {
 			pw.win.Focus()
 		}
 		return
 	}
-	if m.paneOwners == nil {
-		m.paneOwners = map[paneRef]*spaceWindowState{}
+	if m.layout.paneOwners == nil {
+		m.layout.paneOwners = map[paneRef]*spaceWindowState{}
 	}
-	m.paneOwners[ref] = sw
-	ggui.SetKeys(m.DetachedPanes, true, ref)
+	m.layout.paneOwners[ref] = sw
+	ggui.SetKeys(m.layout.DetachedPanes, true, ref)
 	m.attachVisible()
 	if m.window == nil {
 		return // headless probe/test has no OS window manager
@@ -751,14 +701,14 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 	var gone bool
 	var win *ggui.Window
 	pw := &paneWindow{toaster: ui.NewToaster()}
-	m.paneWindows[ref] = pw // before the window builds its root, which shows the toaster
+	m.layout.paneWindows[ref] = pw // before the window builds its root, which shows the toaster
 	closed := func() {
 		if gone {
 			return
 		}
 		gone = true
-		delete(m.paneWindows, ref)
-		m.unregisterSecondaryWindow(win)
+		delete(m.layout.paneWindows, ref)
+		m.windows.unregister(win)
 		pw.toaster.Close()
 		m.returnPane(ref)
 	}
@@ -772,7 +722,7 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 	}, func() ggui.Widget {
 		w := ggui.CurrentWindow()
 		win = w
-		m.registerSecondaryWindow(w)
+		m.windows.register(w)
 		title := ggui.Derived(func() string { return m.paneWindowTitleReactive(ref) })
 		ggui.Watch(title, func(t string) { w.SetTitle(t) })
 		exists := ggui.Derived(func() bool { return m.layoutForKey(ref.Key).group(ref.GroupID) != nil })
@@ -823,39 +773,39 @@ func (m *model) popoutPaneIn(sw *spaceWindowState, ref paneRef) {
 // returnPane restores a detached pane back into its parent layout view without
 // touching persisted layout data.
 func (m *model) returnPane(ref paneRef) {
-	delete(m.paneOwners, ref)
+	delete(m.layout.paneOwners, ref)
 	// A confirmation asked in the pane's window goes with it.
 	if ggui.Peek(m.Confirmation).Owner == paneWindowOwner(ref) {
 		m.Confirmation.Set(confirmation{})
 	}
-	if !ggui.Peek(m.DetachedPanes)[ref] {
+	if !m.layout.isPaneDetached(ref) {
 		return
 	}
-	ggui.SetKeys(m.DetachedPanes, false, ref)
+	ggui.SetKeys(m.layout.DetachedPanes, false, ref)
 	m.attachVisible()
 }
 
 // dockPane closes the detached pane's OS window (if open) and returns the pane
 // to its parent layout.
 func (m *model) dockPane(ref paneRef) {
-	if pw := m.paneWindows[ref]; pw != nil && pw.win != nil {
+	if pw := m.layout.paneWindow(ref); pw != nil && pw.win != nil {
 		pw.win.Close()
 		return
 	}
-	delete(m.paneOwners, ref)
+	delete(m.layout.paneOwners, ref)
 	m.returnPane(ref)
 }
 
 // focusPaneWindow brings the OS window for detached pane ref to the front.
 func (m *model) focusPaneWindow(ref paneRef) {
-	if pw := m.paneWindows[ref]; pw != nil && pw.win != nil {
+	if pw := m.layout.paneWindow(ref); pw != nil && pw.win != nil {
 		pw.win.Focus()
 	}
 }
 
 // returnAllPanes docks every detached pane belonging to layout key.
 func (m *model) returnAllPanes(key string) {
-	for ref := range maps.Clone(ggui.Peek(m.DetachedPanes)) {
+	for ref := range maps.Clone(ggui.Peek(m.layout.DetachedPanes)) {
 		if ref.Key == key {
 			m.dockPane(ref)
 		}
@@ -864,7 +814,7 @@ func (m *model) returnAllPanes(key string) {
 
 // returnAllDetachedPanes docks every detached pane across all layouts.
 func (m *model) returnAllDetachedPanes() {
-	for ref := range maps.Clone(ggui.Peek(m.DetachedPanes)) {
+	for ref := range maps.Clone(ggui.Peek(m.layout.DetachedPanes)) {
 		m.dockPane(ref)
 	}
 }
@@ -874,7 +824,7 @@ func (m *model) dockOwnedPanes(sw *spaceWindowState) {
 	if m == nil || sw == nil {
 		return
 	}
-	for ref, owner := range maps.Clone(m.paneOwners) {
+	for ref, owner := range maps.Clone(m.layout.paneOwners) {
 		if owner == sw {
 			m.dockPane(ref)
 		}
@@ -884,7 +834,7 @@ func (m *model) dockOwnedPanes(sw *spaceWindowState) {
 func (m *model) paneWindowTitle(ref paneRef) string {
 	g := m.peekLayoutForKey(ref.Key).group(ref.GroupID)
 	if g != nil && g.Active != "" {
-		label := tabLabel(g.Active, ggui.Peek(m.Sessions), ggui.Peek(m.Titles), ggui.Peek(m.Docs), ggui.Peek(m.Diffs), ggui.Peek(m.PluginTabs))
+		label := tabLabel(g.Active, ggui.Peek(m.Sessions), ggui.Peek(m.Titles), ggui.Peek(m.layout.Docs), ggui.Peek(m.layout.Diffs), ggui.Peek(m.layout.PluginTabs))
 		if label != "" {
 			return label + " — mako"
 		}
@@ -895,7 +845,7 @@ func (m *model) paneWindowTitle(ref paneRef) string {
 func (m *model) paneWindowTitleReactive(ref paneRef) string {
 	g := m.layoutForKey(ref.Key).group(ref.GroupID)
 	if g != nil && g.Active != "" {
-		label := tabLabel(g.Active, m.Sessions.Get(), m.Titles.Get(), m.Docs.Get(), m.Diffs.Get(), m.PluginTabs.Get())
+		label := tabLabel(g.Active, m.Sessions.Get(), m.Titles.Get(), m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get())
 		if label != "" {
 			return label + " — mako"
 		}
@@ -921,10 +871,10 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 	var sw *spaceWindowState
 	if m != nil {
 		var ok bool
-		sw, ok = m.paneOwners[ref]
+		sw, ok = m.layout.paneOwners[ref]
 		if !ok {
 			if sid := keySpace(ref.Key); sid != "" {
-				if cand := m.spaceWindows[sid]; cand != nil && cand.peekLayoutKey() == ref.Key && ref.Key != m.ws.layoutKey {
+				if cand := m.layout.spaceWindow(sid); cand != nil && cand.peekLayoutKey() == ref.Key && ref.Key != m.ws.layoutKey {
 					sw = cand
 				}
 			}
@@ -940,7 +890,7 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 		// What is asked in this window, as killing its session, opens here.
 		confirmDialogFor(m, paneWindowOwner(ref)),
 	}
-	if pw := m.paneWindows[ref]; pw != nil && pw.toaster != nil {
+	if pw := m.layout.paneWindow(ref); pw != nil && pw.toaster != nil {
 		layers = append(layers, pw.toaster)
 	}
 	return ggui.Provide(windowOwnerKey, paneWindowOwner(ref), widget.Stack(layers...).Expand())
@@ -951,10 +901,10 @@ func detachedPaneWindow(m *model, ref paneRef, dock func()) ggui.Widget {
 func detachedPanesPlaceholder(m *model, key string) ggui.Widget {
 	return ggui.Reactive(func() ggui.Widget {
 		root := m.layoutForKey(key)
-		detached := m.DetachedPanes.Get()
+		detached := m.layout.DetachedPanes.Get()
 		refs := detachedRefsInLayout(root, detached, key)
 		sessions, titles := m.Sessions.Get(), m.Titles.Get()
-		docs, diffs, ptabs := m.Docs.Get(), m.Diffs.Get(), m.PluginTabs.Get()
+		docs, diffs, ptabs := m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get()
 
 		rows := []ggui.Widget{
 			icon("external-link").Size(32).Color(skin.ExtraMuted),
@@ -977,7 +927,7 @@ func detachedPanesPlaceholder(m *model, key string) ggui.Widget {
 				}
 				meta := pick(tabCount == 1, T("1 tab"), Tf("%d tabs", tabCount))
 				actions := []ggui.Widget{}
-				if m.paneWindows[r] != nil {
+				if m.layout.paneWindow(r) != nil {
 					actions = append(actions, ui.Button(T("Focus window"), func() { m.focusPaneWindow(r) }).Outline())
 				}
 				actions = append(actions, ui.Button(T("Return here"), func() { m.dockPane(r) }).Outline())
@@ -1043,7 +993,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 	if _, _, ok := spaceIndexInSet(m.spacesNow(), spaceID); !ok {
 		return nil
 	}
-	if existing := m.spaceWindows[spaceID]; existing != nil {
+	if existing := m.layout.spaceWindow(spaceID); existing != nil {
 		if existing.win != nil {
 			existing.win.Focus()
 		}
@@ -1073,8 +1023,8 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 		sidebarSplit: ggui.State(ggui.Peek(m.Prefs).SidebarSplit),
 		toaster:      ui.NewToaster(),
 	}
-	m.spaceWindows[spaceID] = sw
-	ggui.SetKeys(m.SpaceWindows, true, spaceID)
+	m.layout.spaceWindows[spaceID] = sw
+	ggui.SetKeys(m.layout.SpaceWindows, true, spaceID)
 	m.attachVisible()
 	if m.window == nil {
 		return sw // headless probe/test
@@ -1085,10 +1035,10 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 			return
 		}
 		gone = true
-		delete(m.spaceWindows, spaceID)
-		m.unregisterSecondaryWindow(sw.win)
+		delete(m.layout.spaceWindows, spaceID)
+		m.windows.unregister(sw.win)
 		sw.win = nil
-		ggui.SetKeys(m.SpaceWindows, false, spaceID)
+		ggui.SetKeys(m.layout.SpaceWindows, false, spaceID)
 		m.closeSpaceWindowDialogs(spaceID)
 		sw.toaster.Close()
 		m.dockOwnedPanes(sw)
@@ -1103,7 +1053,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 	}, func() ggui.Widget {
 		w := ggui.CurrentWindow()
 		sw.win = w
-		m.registerSecondaryWindow(w)
+		m.windows.register(w)
 		hEsc := w.Shortcut("escape", func() {
 			if m.closeOpenGraphCtxPopupIn(sw) {
 				return
@@ -1162,7 +1112,7 @@ func (m *model) openSpaceWindow(spaceID string) *spaceWindowState {
 
 // closeSpaceWindow closes the OS window for spaceID if open.
 func (m *model) closeSpaceWindow(spaceID string) {
-	sw := m.spaceWindows[spaceID]
+	sw := m.layout.spaceWindow(spaceID)
 	if sw == nil {
 		return
 	}
@@ -1170,8 +1120,8 @@ func (m *model) closeSpaceWindow(spaceID string) {
 		sw.win.Close()
 		return
 	}
-	delete(m.spaceWindows, spaceID)
-	ggui.SetKeys(m.SpaceWindows, false, spaceID)
+	delete(m.layout.spaceWindows, spaceID)
+	ggui.SetKeys(m.layout.SpaceWindows, false, spaceID)
 	m.closeSpaceWindowDialogs(spaceID)
 	sw.toaster.Close()
 	m.dockOwnedPanes(sw)
@@ -1181,7 +1131,7 @@ func (m *model) closeSpaceWindow(spaceID string) {
 // spaceID: the detached Space window's spaceID when that window is open, or ""
 // for the main window.
 func (m *model) dialogOwnerForSpace(spaceID string) string {
-	if spaceID != "" && m.spaceWindows[spaceID] != nil {
+	if spaceID != "" && m.layout.spaceWindow(spaceID) != nil {
 		return spaceID
 	}
 	return ""
@@ -1190,7 +1140,7 @@ func (m *model) dialogOwnerForSpace(spaceID string) string {
 // windowOwnerForSession resolves which window currently owns session id: the
 // spaceID of an open Space window, or "" for the main window.
 func (m *model) windowOwnerForSession(id string) string {
-	if id == "" || len(m.spaceWindows) == 0 {
+	if id == "" || len(m.layout.spaceWindows) == 0 {
 		return ""
 	}
 	if owner := m.focusedOwner(); owner != "" {
@@ -1199,30 +1149,30 @@ func (m *model) windowOwnerForSession(id string) string {
 	if m.window != nil && ggui.Peek(m.window.Focused()) {
 		return ""
 	}
-	mainRoot := visibleLayoutNode(ggui.Peek(m.Layout), ggui.Peek(m.DetachedPanes), m.ws.layoutKey)
+	mainRoot := visibleLayoutNode(m.layout.peekTree(), ggui.Peek(m.layout.DetachedPanes), m.ws.layoutKey)
 	mainActive := layoutHasActiveTab(mainRoot, id)
 	mainHas := mainRoot != nil && mainRoot.groupOf(id) != nil
 
-	spaceIDs := make([]string, 0, len(m.spaceWindows))
-	for sid := range m.spaceWindows {
+	spaceIDs := make([]string, 0, len(m.layout.spaceWindows))
+	for sid := range m.layout.spaceWindows {
 		spaceIDs = append(spaceIDs, sid)
 	}
 	slices.Sort(spaceIDs)
 
 	for _, sid := range spaceIDs {
-		sw := m.spaceWindows[sid]
+		sw := m.layout.spaceWindow(sid)
 		if sw == nil {
 			continue
 		}
 		key := sw.peekLayoutKey()
-		vis := visibleLayoutNode(m.peekLayoutForKey(key), ggui.Peek(m.DetachedPanes), key)
+		vis := visibleLayoutNode(m.peekLayoutForKey(key), ggui.Peek(m.layout.DetachedPanes), key)
 		if layoutHasActiveTab(vis, id) && !mainActive {
 			return sid
 		}
 	}
 	if !mainHas {
 		for _, sid := range spaceIDs {
-			sw := m.spaceWindows[sid]
+			sw := m.layout.spaceWindow(sid)
 			if sw == nil {
 				continue
 			}
@@ -1231,8 +1181,8 @@ func (m *model) windowOwnerForSession(id string) string {
 			}
 		}
 	}
-	for ref, sw := range m.paneOwners {
-		if sw == nil || m.spaceWindows[sw.spaceID] == nil {
+	for ref, sw := range m.layout.paneOwners {
+		if sw == nil || m.layout.spaceWindow(sw.spaceID) == nil {
 			continue
 		}
 		if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil && g.Active == id {
@@ -1408,7 +1358,7 @@ func (m *model) peekSpaceWindowActiveTab(sw *spaceWindowState) string {
 	key := sw.peekLayoutKey()
 	var root *layoutNode
 	if key == m.ws.layoutKey {
-		root = ggui.Peek(m.Layout)
+		root = m.layout.peekTree()
 	} else if r := m.ws.layouts[key]; r != nil {
 		root = r
 	} else {
@@ -1773,17 +1723,17 @@ func spaceWindowHeader(m *model, sw *spaceWindowState) ggui.Widget {
 		}
 		id := m.spaceWindowActiveTab(sw)
 		if isDocTab(id) {
-			if d, ok := m.Docs.Get()[id]; ok {
+			if d, ok := m.layout.Docs.Get()[id]; ok {
 				return ui.OverflowTooltip(widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
 		}
 		if isDiffTab(id) {
-			if d, ok := m.Diffs.Get()[id]; ok {
+			if d, ok := m.layout.Diffs.Get()[id]; ok {
 				return ui.OverflowTooltip(widget.Text(d.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
 		}
 		if isPluginTab(id) {
-			if pt, ok := m.PluginTabs.Get()[id]; ok {
+			if pt, ok := m.layout.PluginTabs.Get()[id]; ok {
 				return ui.OverflowTooltip(widget.Text(pt.Name()).Size(13.5).Weight(ggui.WeightMedium).NoWrap().Ellipsis())
 			}
 		}
@@ -1841,7 +1791,7 @@ func keyedLayoutViewIn(m *model, keyFn func() string, focusGroup *ggui.StateValu
 	}
 	ks := ggui.Derived(func() layoutKeyShape {
 		key := keyFn()
-		vis := visibleLayoutNode(m.layoutForKey(key), m.DetachedPanes.Get(), key)
+		vis := visibleLayoutNode(m.layoutForKey(key), m.layout.DetachedPanes.Get(), key)
 		if vis == nil {
 			return layoutKeyShape{Key: key, Shape: ""}
 		}
@@ -1852,7 +1802,7 @@ func keyedLayoutViewIn(m *model, keyFn func() string, focusGroup *ggui.StateValu
 			if s.Shape == "" {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
-			vis := visibleLayoutNode(m.peekLayoutForKey(s.Key), ggui.Peek(m.DetachedPanes), s.Key)
+			vis := visibleLayoutNode(m.peekLayoutForKey(s.Key), ggui.Peek(m.layout.DetachedPanes), s.Key)
 			if vis == nil {
 				return detachedPanesPlaceholder(m, s.Key)
 			}
@@ -1907,7 +1857,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 		g := group.Get()
 		sessions := m.Sessions.Get()
 		titles := m.Titles.Get()
-		docs, diffs, ptabs := m.Docs.Get(), m.Diffs.Get(), m.PluginTabs.Get()
+		docs, diffs, ptabs := m.layout.Docs.Get(), m.layout.Diffs.Get(), m.layout.PluginTabs.Get()
 		focused := detached || focusGroup == nil || focusGroup.Get() == id
 		index := indexSessions(sessions)
 		hosts := index.tabHostsWithParents(g.Tabs, m.subagentParents)
@@ -1964,7 +1914,7 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 			}
 			t := ui.EditorTab(label, func() {
 				if isDocTab(tid) || isDiffTab(tid) || isPluginTab(tid) {
-					if last := m.lastTap; last.id == tid && time.Since(last.at) < doubleTap {
+					if m.layout.tapTab(tid, time.Now()) {
 						switch {
 						case isDocTab(tid):
 							m.keepDoc(tid)
@@ -1974,7 +1924,6 @@ func keyedPaneTabBar(m *model, key string, id int, group ggui.Readable[tabGroup]
 							m.keepPluginTab(tid)
 						}
 					}
-					m.lastTap = tabTap{tid, time.Now()}
 				}
 				f := m.activateTabInKey(key, id, tid)
 				if focusGroup != nil {
@@ -2118,7 +2067,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 				ui.Button(T("New session"), func() { m.openNewInKey(key, id, "", "") }),
 			).Gap(10).Align(widget.AlignCenter))
 		case isDocTab(p.ID):
-			if m.docs[p.ID] == nil {
+			if m.layout.docModel(p.ID) == nil {
 				return widget.Box()
 			}
 			owner := ""
@@ -2154,7 +2103,7 @@ func keyedPaneBodyIn(m *model, key string, id int, group ggui.Readable[tabGroup]
 	}
 	return widget.Stack(
 		content,
-		ggui.If(m.Dragging, func() ggui.Widget { return newKeyedDropZones(m, key, id) }),
+		ggui.If(m.layout.Dragging, func() ggui.Widget { return newKeyedDropZones(m, key, id) }),
 	).Expand()
 }
 
@@ -2218,12 +2167,12 @@ func (m *model) attachVisibleMultiWindow() {
 			}
 		}
 	}
-	for ref := range ggui.Peek(m.DetachedPanes) {
+	for ref := range ggui.Peek(m.layout.DetachedPanes) {
 		if g := m.peekLayoutForKey(ref.Key).group(ref.GroupID); g != nil {
 			attachActive(g.Active)
 		}
 	}
-	for _, sw := range m.spaceWindows {
+	for _, sw := range m.layout.spaceWindows {
 		if sw == nil {
 			continue
 		}
@@ -2235,7 +2184,7 @@ func (m *model) attachVisibleMultiWindow() {
 
 // openSpaceWindowMenu builds the "Open in new window" submenu items for spaces.
 func openSpaceWindowItems(m *model, p spaceSet) []ggui.Widget {
-	open := m.SpaceWindows.Get()
+	open := m.layout.SpaceWindows.Get()
 	items := make([]ggui.Widget, 0, len(p.Spaces)+1)
 	for i := p.firstSpace(); i <= len(p.Spaces); i++ {
 		id := p.spaceID(i)

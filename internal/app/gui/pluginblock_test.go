@@ -484,7 +484,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 		{Id: "s-alpha", Agent: "claude", NodeId: "n1", Project: "/src/alpha"},
 		{Id: "s-beta", Agent: "claude", NodeId: "n1", Project: "/src/beta"},
 	})
-	m.Selected.Set("s-alpha")
+	m.layout.Selected.Set("s-alpha")
 	for range 3 {
 		p.Frame()
 	}
@@ -520,7 +520,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	// Pinning the block to project:alpha persists props["scope"] via layoutdoc.Apply + setWindowLayout.
 	m.setPluginBlockScope("plugin:kanban/board", "", "project:alpha")
 	raw := ggui.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
-	doc, err := layoutdoc.Parse(raw, m.blocks)
+	doc, err := layoutdoc.Parse(raw, m.layout.blocks)
 	if err != nil {
 		t.Fatalf("pinned layout failed to parse: %v\n%s", err, string(raw))
 	}
@@ -541,7 +541,7 @@ func TestScopedBlockHeaderChipFollowAndPin(t *testing.T) {
 	// Unpinning clears props["scope"] so the block follows Beta again.
 	m.setPluginBlockScope("plugin:kanban/board", "project:alpha", "")
 	raw = ggui.Peek(m.Spaces).WindowLayouts[layoutdoc.DefaultName]
-	doc, err = layoutdoc.Parse(raw, m.blocks)
+	doc, err = layoutdoc.Parse(raw, m.layout.blocks)
 	if err != nil {
 		t.Fatalf("unpinned layout failed to parse: %v", err)
 	}
@@ -1422,7 +1422,7 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 			Preview: true,
 		}},
 	})
-	diffs := ggui.Peek(m.Diffs)
+	diffs := ggui.Peek(m.layout.Diffs)
 	if len(diffs) != 1 {
 		t.Fatalf("len(Diffs) = %d, want 1", len(diffs))
 	}
@@ -1442,10 +1442,10 @@ func TestPluginIntentsAndPermissions(t *testing.T) {
 		}},
 	})
 	id := docTabID("node-self", "/repo/main.go")
-	if _, ok := ggui.Peek(m.Docs)[id]; !ok {
-		t.Fatalf("expected doc %q in m.Docs: %+v", id, ggui.Peek(m.Docs))
+	if _, ok := ggui.Peek(m.layout.Docs)[id]; !ok {
+		t.Fatalf("expected doc %q in m.Docs: %+v", id, ggui.Peek(m.layout.Docs))
 	}
-	if doc := m.docs[id]; doc == nil || doc.line != 42 {
+	if doc := m.layout.docs[id]; doc == nil || doc.line != 42 {
 		t.Fatalf("doc line = %+v, want 42", doc)
 	}
 

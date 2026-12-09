@@ -226,7 +226,7 @@ func (m *model) supportsDiffScopes(nodeID string) bool {
 // openDiffSearchForTab opens the workspace-level diff search bar scoped to the
 // given open diff tab.
 func (m *model) openDiffSearchForTab(tabID string) {
-	d, ok := ggui.Peek(m.Diffs)[tabID]
+	d, ok := m.layout.diffInfo(tabID)
 	if !ok {
 		return
 	}
@@ -273,7 +273,7 @@ func (m *model) openDiffSearchTargetIn(sw *spaceWindowState, target diffSearchTa
 	}
 
 	ownerID := ""
-	activeTab := ggui.Peek(m.Selected)
+	activeTab := m.layout.peekActiveTab()
 	if sw != nil {
 		ownerID = sw.spaceID
 		activeTab = m.peekSpaceWindowActiveTab(sw)
@@ -679,7 +679,7 @@ func diffSearchOverlayIn(m *model, sw *spaceWindowState) ggui.Widget {
 			if m.Page.Get() == "settings" || m.FindOpen.Get() {
 				return false
 			}
-			sel := m.Selected.Get()
+			sel := m.layout.activeTab()
 			if sel != "" && !isDiffTab(sel) && sel != ds.openedOverTab {
 				return false
 			}

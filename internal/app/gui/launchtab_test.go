@@ -16,7 +16,7 @@ func TestEachNewSessionOpensItsOwnTab(t *testing.T) {
 	m := newModel(config.Default(), "")
 	a := m.openNew("n", "/work/a")
 	b := m.openNew("n", "/work/b")
-	tabs := slices.DeleteFunc(slices.Clone(ggui.Peek(m.Tabs)), func(id string) bool { return !isLaunchTab(id) })
+	tabs := slices.DeleteFunc(slices.Clone(m.layout.peekTabs()), func(id string) bool { return !isLaunchTab(id) })
 	if len(tabs) != 2 || a == b {
 		t.Fatalf("new sessions' tabs = %q", tabs)
 	}
@@ -95,7 +95,7 @@ func TestNewSessionPrefersLocalWhenAvailable(t *testing.T) {
 			g.Active = activeTab
 			return g.ID
 		})
-		group := ggui.Derived(func() tabGroup { return *m.Layout.Get().groups()[0] })
+		group := ggui.Derived(func() tabGroup { return *m.layout.Layout.Get().groups()[0] })
 		p := ggui.ProbeBuilder(func() ggui.Widget { return paneTabBar(m, 1, group) }, ggui.Sz(800, 48))
 		defer p.Close()
 		p.Frame()
@@ -105,7 +105,7 @@ func TestNewSessionPrefersLocalWhenAvailable(t *testing.T) {
 		}
 		p.Click(plus.Rect.Origin.Add(ggui.Pt(plus.Rect.Size.W/2, plus.Rect.Size.H/2)))
 		p.Frame()
-		tab := ggui.Peek(m.Selected)
+		tab := m.layout.peekActiveTab()
 		if !isLaunchTab(tab) || m.launches[tab] == nil {
 			t.Fatalf("expected launch tab, got %q", tab)
 		}
@@ -124,7 +124,7 @@ func TestNewSessionPrefersLocalWhenAvailable(t *testing.T) {
 
 	// 3) Active remote doc tab in a shared repo -> studio.
 	docID := docTabID("box", "/srv/shared/main.go")
-	m.Docs.Set(map[string]docInfo{
+	m.layout.Docs.Set(map[string]docInfo{
 		docID: {Node: "box", Path: "/srv/shared/main.go", Root: fileRoot{Node: "box", Path: "/srv/shared"}},
 	})
 	if got := clickPanePlus(docID); got.NodeID != "studio" || got.Project != "/w/shared" {
@@ -181,7 +181,7 @@ func TestNewSessionExcludesShellOption(t *testing.T) {
 	}
 
 	// The new-session tab's Agent selector omits shell while keeping AI agents.
-	tabID := ggui.Peek(m.Selected)
+	tabID := m.layout.peekActiveTab()
 	p := ggui.ProbeBuilder(func() ggui.Widget { return launchBox(m, tabID, l) }, ggui.Sz(720, 320))
 	defer p.Close()
 	p.Frame()

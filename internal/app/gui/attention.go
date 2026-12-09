@@ -75,7 +75,7 @@ func (m *model) inView(id string) bool {
 	if m.SidebarPage != nil && ggui.Peek(m.SidebarPage) != "" {
 		return false
 	}
-	for _, g := range ggui.Peek(m.Layout).groups() {
+	for _, g := range m.layout.peekTree().groups() {
 		if g.Active == id {
 			return ggui.Peek(m.Page) == "workspace"
 		}
@@ -417,8 +417,8 @@ func (m *model) reveal(target string) {
 // in view: it runs under the window's owner.
 func followAttention(m *model) {
 	ggui.Effect(func() ggui.Cleanup {
-		m.Selected.Get()
-		m.Layout.Get()
+		m.layout.activeTab()
+		m.layout.tree()
 		m.Page.Get()
 		if m.SidebarPage != nil {
 			m.SidebarPage.Get()
@@ -483,9 +483,10 @@ func (m *model) waitingCount() int {
 // next.
 func (m *model) nextWaiting() {
 	sessions := ggui.Peek(m.Sessions)
-	at := slices.IndexFunc(sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == ggui.Peek(m.Selected) })
+	sel := m.layout.peekActiveTab()
+	at := slices.IndexFunc(sessions, func(s *protocol.SessionInfo) bool { return s.GetId() == sel })
 	for i := 1; i <= len(sessions); i++ {
-		if s := sessions[(at+i+len(sessions))%len(sessions)]; asksNow(s) && s.GetId() != ggui.Peek(m.Selected) {
+		if s := sessions[(at+i+len(sessions))%len(sessions)]; asksNow(s) && s.GetId() != sel {
 			m.selectSession(s.GetId())
 			return
 		}
@@ -510,7 +511,7 @@ func waitingPill(m *model) ggui.Widget {
 // want reading, and are answered where they show; a secret is given only
 // by typing it in its card, and the keyboard only declines it.
 func (m *model) answerSelected(decision string) {
-	id := ggui.Peek(m.Selected)
+	id := m.layout.peekActiveTab()
 	s, ok := m.session(id)
 	a := s.GetApproval()
 	if !ok || a == nil || len(a.GetQuestions()) > 0 || a.GetOmpForm() != nil || a.GetKind() == protocol.ToolExitPlan {

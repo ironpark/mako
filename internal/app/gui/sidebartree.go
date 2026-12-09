@@ -156,7 +156,7 @@ func (m *model) setScope(k scopeKey) {
 	defer func() {
 		m.pickingScope = false
 		p := m.spacesNow()
-		m.lastScopeSync = scopeSync{space: p.spaceID(p.Space), tab: ggui.Peek(m.Selected)}
+		m.lastScopeSync = scopeSync{space: p.spaceID(p.Space), tab: m.layout.peekActiveTab()}
 	}()
 	p := m.spacesNow()
 	m.Scope.Set(sidebarScope{Space: p.spaceID(p.Space), scopeKey: k})
@@ -173,12 +173,12 @@ func (m *model) activateScopedSession(k scopeKey) {
 		return
 	}
 	defs := m.spacesNow().Projects
-	curTab := ggui.Peek(m.Selected)
+	curTab := m.layout.peekActiveTab()
 	if s, ok := m.session(curTab); ok && k.holds(sessionScope(defs, s)) {
 		return // already active in k
 	}
 	// 1. Look for a tab already in the layout that belongs to k.
-	for _, g := range ggui.Peek(m.Layout).groups() {
+	for _, g := range m.layout.peekTree().groups() {
 		for _, id := range g.Tabs {
 			if s, ok := m.session(id); ok && k.holds(sessionScope(defs, s)) {
 				m.showTab(id)
@@ -248,7 +248,7 @@ func (m *model) tabScopeInGroups(id string, defs []project, groups []sessionGrou
 		f := ggui.Peek(l.Form)
 		return locationScope(fileRoot{Node: f.NodeID, Path: f.Project}, groups)
 	case isDocTab(id), isDiffTab(id), isPluginTab(id):
-		docs, diffs, ptabs := ggui.Peek(m.Docs), ggui.Peek(m.Diffs), ggui.Peek(m.PluginTabs)
+		docs, diffs, ptabs := ggui.Peek(m.layout.Docs), ggui.Peek(m.layout.Diffs), ggui.Peek(m.layout.PluginTabs)
 		if sec, root := tabPlace(id, groups, docs, diffs, ptabs); sec >= 0 {
 			g := groups[sec]
 			k := scopeKey{Section: g.Key}

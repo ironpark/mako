@@ -68,7 +68,7 @@ func TestTheLaneIsOnlyOfSpawnedAgents(t *testing.T) {
 	show := func(active string) *ggui.Probe {
 		root := newLayout()
 		root.Group.Tabs, root.Group.Active = []string{"lead", "solo"}, active
-		m.Layout.Set(root)
+		m.layout.Layout.Set(root)
 		p := ggui.NewProbe(paneView(m, 1), ggui.Sz(900, 300))
 		for range 3 {
 			p.Frame()
@@ -147,7 +147,7 @@ func TestTheLaneStaysVisibleForOfflineRemoteSubagent(t *testing.T) {
 
 	root := newLayout()
 	root.Group.Tabs, root.Group.Active = []string{"lead", "kid", "rkid"}, "rkid"
-	m.Layout.Set(root)
+	m.layout.Layout.Set(root)
 
 	p := ggui.NewProbe(paneView(m, 1), ggui.Sz(900, 300))
 	defer p.Close()

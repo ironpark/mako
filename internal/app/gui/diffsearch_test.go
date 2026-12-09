@@ -94,11 +94,11 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 	if !ggui.Peek(m.diffSearch.Open) {
 		t.Fatal("diffSearch closed while stepping across files")
 	}
-	if sel := ggui.Peek(m.Selected); !strings.HasSuffix(sel, "b.go") {
+	if sel := m.layout.peekActiveTab(); !strings.HasSuffix(sel, "b.go") {
 		t.Fatalf("stepDiffSearch(1) selected %q, want b.go preview tab", sel)
 	}
-	if len(ggui.Peek(m.Tabs)) != 2 { // sess-1 + reused preview diff tab
-		t.Fatalf("expected preview tab reuse (2 tabs), got %q", ggui.Peek(m.Tabs))
+	if len(m.layout.peekTabs()) != 2 { // sess-1 + reused preview diff tab
+		t.Fatalf("expected preview tab reuse (2 tabs), got %q", m.layout.peekTabs())
 	}
 
 	// Stepping onto a drawer_only match advances ActiveIdx without replacing the open tab.
@@ -106,7 +106,7 @@ func TestCmdFRoutingAndWorkspaceDiffSearchNavigation(t *testing.T) {
 	if got := ggui.Peek(m.diffSearch.Result).ActiveIdx; got != 2 {
 		t.Fatalf("ActiveIdx = %d, want 2", got)
 	}
-	if sel := ggui.Peek(m.Selected); !strings.HasSuffix(sel, "b.go") {
+	if sel := m.layout.peekActiveTab(); !strings.HasSuffix(sel, "b.go") {
 		t.Fatalf("drawer_only match unexpectedly navigated away from b.go to %q", sel)
 	}
 
@@ -278,7 +278,7 @@ func TestDiffSearchRegressionsRevisionRetargetSpaceAndScrollPrune(t *testing.T) 
 	if ggui.Peek(m.diffSearch.Owner) != "space-42" || m.diffSearch.ownerSW != sw {
 		t.Fatalf("expected Space window ownership space-42, got %q", ggui.Peek(m.diffSearch.Owner))
 	}
-	m.Selected.Set("sess-1")
+	m.layout.Selected.Set("sess-1")
 	m.openFind()
 	if ggui.Peek(m.diffSearch.Open) {
 		t.Fatal("opening session Find should close diff search overlay")

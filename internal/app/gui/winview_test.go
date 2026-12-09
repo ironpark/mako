@@ -168,7 +168,7 @@ func TestABlockMovedUnderThePanesIsDrawnThere(t *testing.T) {
 	if !ggui.Untrack(func() bool { return m.blockShown(gitTab) }) || ggui.Untrack(func() bool { return m.blockShown(agentsTab) }) {
 		t.Fatal("the git block is not shown, or the agents' is")
 	}
-	bottom := m.nodeState(ggui.Peek(m.WinDoc).Node("bottom"))
+	bottom := m.nodeState(m.layout.peekWinDoc().Node("bottom"))
 	bottom.open.Set(false)
 	m.DetailsOpen.Set(false)
 	if ggui.Untrack(func() bool { return m.blockShown(gitTab) }) {
@@ -312,26 +312,26 @@ func TestSwapSidebars(t *testing.T) {
 	t.Run("ShownDoc stays stable on unrelated pref writes and preserves WinDoc", func(t *testing.T) {
 		t.Setenv("MAKO_HOME", t.TempDir())
 		m := newModel(config.Default(), "")
-		orig := ggui.Peek(m.WinDoc)
-		if got := ggui.Peek(m.ShownDoc); got != orig {
+		orig := m.layout.peekWinDoc()
+		if got := ggui.Peek(m.layout.ShownDoc); got != orig {
 			t.Fatal("unswapped ShownDoc should be the WinDoc pointer itself")
 		}
 		m.Prefs.Update(func(p prefs) prefs { p.SwapSidebars = true; return p })
-		swapped := ggui.Peek(m.ShownDoc)
+		swapped := ggui.Peek(m.layout.ShownDoc)
 		if swapped == orig {
 			t.Fatal("swapped ShownDoc should differ from WinDoc")
 		}
-		if ggui.Peek(m.WinDoc) != orig || orig.Root.Children[0].ID != layoutdoc.SidebarNode || orig.Root.Children[2].ID != layoutdoc.DetailsNode {
+		if m.layout.peekWinDoc() != orig || orig.Root.Children[0].ID != layoutdoc.SidebarNode || orig.Root.Children[2].ID != layoutdoc.DetailsNode {
 			t.Fatal("enabling SwapSidebars mutated WinDoc")
 		}
 		// Unrelated pref change must not remount windowView with a fresh Doc pointer.
 		m.Prefs.Update(func(p prefs) prefs { p.PaneGlow = !p.PaneGlow; return p })
-		if got := ggui.Peek(m.ShownDoc); got != swapped {
+		if got := ggui.Peek(m.layout.ShownDoc); got != swapped {
 			t.Fatal("unrelated pref change produced a new ShownDoc pointer")
 		}
 		// Toggling back off returns the exact WinDoc pointer.
 		m.Prefs.Update(func(p prefs) prefs { p.SwapSidebars = false; return p })
-		if got := ggui.Peek(m.ShownDoc); got != orig {
+		if got := ggui.Peek(m.layout.ShownDoc); got != orig {
 			t.Fatal("disabling SwapSidebars did not restore WinDoc pointer")
 		}
 	})
@@ -378,7 +378,7 @@ func TestSwappingTheSidebarsDrawsThemInEachOthersPlaces(t *testing.T) {
 		t.Fatalf("swapped header toggles did not swap: details=%v sidebar=%v", toggleDetailsSwapped, toggleSidebarSwapped)
 	}
 	// Canonical WinDoc order stays untouched.
-	win := ggui.Peek(m.WinDoc)
+	win := m.layout.peekWinDoc()
 	if win.Root.Children[0].ID != layoutdoc.SidebarNode || win.Root.Children[2].ID != layoutdoc.DetailsNode {
 		t.Fatalf("WinDoc order mutated while swapped: [%s, ..., %s]", win.Root.Children[0].ID, win.Root.Children[2].ID)
 	}

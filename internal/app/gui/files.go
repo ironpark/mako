@@ -214,19 +214,20 @@ func sessionProjectRootFor(s *protocol.SessionInfo, local bool) string {
 // session is from another project, it falls back to the sidebar's selected
 // project/sub-project.
 func (m *model) filesRoot() fileRoot {
-	switch id := m.Selected.Get(); {
-	case isDocTab(id):
-		return m.Docs.Get()[id].Root
-	case isDiffTab(id):
-		return m.Diffs.Get()[id].Root
-	case isPluginTab(id):
-		if r := m.PluginTabs.Get()[id].Root; r.Path != "" {
+	sel := m.layout.activeTab()
+	switch {
+	case isDocTab(sel):
+		return m.layout.Docs.Get()[sel].Root
+	case isDiffTab(sel):
+		return m.layout.Diffs.Get()[sel].Root
+	case isPluginTab(sel):
+		if r := m.layout.PluginTabs.Get()[sel].Root; r.Path != "" {
 			return r
 		}
 	}
 	curScope := m.Scope.Get()
 	defs := m.Spaces.Get().Projects
-	if s, ok := sessionIn(m.Sessions.Get(), m.Selected.Get()); ok {
+	if s, ok := sessionIn(m.Sessions.Get(), sel); ok {
 		if curScope.Section == "" || curScope.holds(sessionScope(defs, s)) {
 			return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 		}
@@ -234,7 +235,7 @@ func (m *model) filesRoot() fileRoot {
 	if node, dir, ok := m.scopeLocation(); ok && dir != "" {
 		return fileRoot{Node: node, Path: dir}
 	}
-	if s, ok := sessionIn(m.Sessions.Get(), m.Selected.Get()); ok {
+	if s, ok := sessionIn(m.Sessions.Get(), sel); ok {
 		return fileRoot{Node: s.GetNodeId(), Path: m.sessionRoot(s)}
 	}
 	return fileRoot{}

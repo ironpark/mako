@@ -188,7 +188,7 @@ func repoFilePath(f *protocol.TrustedFile) string {
 // focusedOwner is the window the user is in: the spaceID of the Space
 // window that has the focus, or "" for the main window, as when none has.
 func (m *model) focusedOwner() string {
-	for id, sw := range m.spaceWindows {
+	for id, sw := range m.layout.spaceWindows {
 		if sw != nil && sw.win != nil && ggui.Peek(sw.win.Focused()) {
 			return id
 		}
@@ -203,12 +203,12 @@ func (m *model) toast(t ui.ToastMessage) { m.toastIn(m.focusedWindow(), t) }
 // the main window once that Space or pane window is closed.
 func (m *model) toastIn(owner string, t ui.ToastMessage) {
 	if ref, ok := paneOfOwner(owner); ok {
-		if pw := m.paneWindows[ref]; pw != nil && pw.toaster != nil {
+		if pw := m.layout.paneWindow(ref); pw != nil && pw.toaster != nil {
 			pw.toaster.Push(t)
 			return
 		}
 	}
-	if sw := m.spaceWindows[owner]; owner != "" && sw != nil && sw.toaster != nil {
+	if sw := m.layout.spaceWindow(owner); owner != "" && sw != nil && sw.toaster != nil {
 		sw.toaster.Push(t)
 		return
 	}

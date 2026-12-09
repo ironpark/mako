@@ -597,7 +597,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	if !m.chatOn("s-oss") {
 		t.Fatal("Review in Chat did not enable chat mode for s-oss")
 	}
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("main window selection disturbed: got %q, want s-work", got)
 	}
 
@@ -608,7 +608,7 @@ func TestInboxInDetachedSpaceWindowNavigationAndConfirm(t *testing.T) {
 	if got := ggui.Peek(sw.sidebarPage); got != "" {
 		t.Fatalf("sw.sidebarPage stuck at %q after opening out-of-space session", got)
 	}
-	if got := ggui.Peek(m.Selected); got != "s-work" {
+	if got := m.layout.peekActiveTab(); got != "s-work" {
 		t.Fatalf("main window selection = %q, want s-work", got)
 	}
 }

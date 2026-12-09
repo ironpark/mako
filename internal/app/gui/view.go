@@ -205,7 +205,7 @@ func sidebarIn(m *model, tint ggui.Readable[color.NRGBA]) ggui.Widget {
 	// has no title bar of its own and the sidebar sits on its left edge.
 	titleRoom := m.titlebarRoom()
 	room := ggui.Derived(func() float64 {
-		if leadingNode(m.ShownDoc.Get()) != layoutdoc.SidebarNode {
+		if leadingNode(m.layout.ShownDoc.Get()) != layoutdoc.SidebarNode {
 			return 0
 		}
 		return titleRoom.Get()
@@ -341,7 +341,7 @@ func (m *model) selectProjectScope(targetSpaceID string, k scopeKey) {
 		m.setScope(k)
 		return
 	}
-	if sw := m.spaceWindows[targetSpaceID]; sw != nil {
+	if sw := m.layout.spaceWindow(targetSpaceID); sw != nil {
 		m.spaceWindowSetScope(sw, k)
 		return
 	}
@@ -434,15 +434,16 @@ func workspaceHeader(m *model) ggui.Widget {
 		if pg, ok := activeSidebarPageDef(m, m.SidebarPage); ok {
 			return pluginMainPageHeaderBar(m, pg, m.clearSidebarPage)
 		}
-		switch id := m.Selected.Get(); {
-		case isDocTab(id):
-			return docHeader(m, id, m.Docs.Get()[id])
-		case isDiffTab(id):
-			return diffHeaderBar(m, id, m.Diffs.Get()[id])
-		case isPluginTab(id):
-			return pluginTabHeaderBar(m, id, m.PluginTabs.Get()[id])
+		sel := m.layout.activeTab()
+		switch {
+		case isDocTab(sel):
+			return docHeader(m, sel, m.layout.Docs.Get()[sel])
+		case isDiffTab(sel):
+			return diffHeaderBar(m, sel, m.layout.Diffs.Get()[sel])
+		case isPluginTab(sel):
+			return pluginTabHeaderBar(m, sel, m.layout.PluginTabs.Get()[sel])
 		}
-		s, ok := sessionIn(m.Sessions.Get(), m.Selected.Get())
+		s, ok := sessionIn(m.Sessions.Get(), sel)
 		if !ok {
 			return widget.Text("mako").Size(14).Weight(ggui.WeightMedium)
 		}
@@ -484,10 +485,10 @@ func workspaceHeader(m *model) ggui.Widget {
 	})
 	// With no open panel ahead of the workspace, the header runs from the
 	// window's left edge and leaves the traffic lights their room.
-	swapped := ggui.Map(m.ShownDoc, sidebarsSwapped)
+	swapped := ggui.Map(m.layout.ShownDoc, sidebarsSwapped)
 	titleRoom := m.titlebarRoom()
 	room := ggui.Derived(func() float64 {
-		if m.leadingPanelOpen(m.ShownDoc.Get()) {
+		if m.leadingPanelOpen(m.layout.ShownDoc.Get()) {
 			return 0
 		}
 		return titleRoom.Get()

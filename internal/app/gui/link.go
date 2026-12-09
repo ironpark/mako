@@ -411,7 +411,7 @@ func (m *model) setLink(embedAddr string) {
 	clear(m.redials)
 	m.link.pollNow()
 	// Terminals attached through the old link went with it.
-	for _, id := range ggui.Peek(m.Tabs) {
+	for _, id := range m.layout.peekTabs() {
 		m.dropConn(id)
 	}
 	m.Attached.Set(nil)

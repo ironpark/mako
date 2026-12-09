@@ -159,7 +159,7 @@ func TestProjectScopeApprovalAndCmdEnter(t *testing.T) {
 		t.Fatalf("project scope answerMetaPrompt = %v, want allow even when user file exists", ans)
 	}
 
-	m.Selected.Set("s")
+	m.layout.Selected.Set("s")
 	m.Sessions.Set([]*protocol.SessionInfo{{Id: "s", Agent: "claude", Approval: a}})
 	m.answerSelected(protocol.DecisionAllow)
 	if ggui.Peek(m.approvalOfSession("s")) != nil {

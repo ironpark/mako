@@ -65,7 +65,7 @@ func TestSaveRefusesAFileChangedOnDisk(t *testing.T) {
 	if err := os.Chtimes(path, later, later); err != nil {
 		t.Fatal(err)
 	}
-	m.docs[id].text.Set("mine\n")
+	m.layout.docs[id].text.Set("mine\n")
 	m.docEdited(id, "mine\n")
 	m.saveDoc(id, false)
 	probeUntil(t, p, "the save to fail", func() bool { d, _ := m.doc(id); return !d.Saving })
@@ -94,40 +94,40 @@ func TestARereadKeepsEditsMadeMeanwhile(t *testing.T) {
 		t.Fatal(err)
 	}
 	m.rereadDoc(id)
-	m.docs[id].text.Set("mine\n")
+	m.layout.docs[id].text.Set("mine\n")
 	m.docEdited(id, "mine\n")
 	probeUntil(t, p, "the change told of", func() bool { d, _ := m.doc(id); return d.Stale })
-	if got := ggui.Peek(m.docs[id].text); got != "mine\n" {
+	if got := ggui.Peek(m.layout.docs[id].text); got != "mine\n" {
 		t.Fatalf("the edit was replaced with %q", got)
 	}
 	if d, _ := m.doc(id); !d.Dirty {
 		t.Fatalf("the edit is not marked: %+v", d)
 	}
 	m.readDoc(id)
-	probeUntil(t, p, "the reload", func() bool { return ggui.Peek(m.docs[id].text) == "theirs\n" })
+	probeUntil(t, p, "the reload", func() bool { return ggui.Peek(m.layout.docs[id].text) == "theirs\n" })
 }
 
 func TestClosingAnEditedFileAsksFirst(t *testing.T) {
 	m, p, id, _ := docApp(t, "one\n")
-	m.docs[id].text.Set("two\n")
+	m.layout.docs[id].text.Set("two\n")
 	m.docEdited(id, "two\n")
 	p.Frame()
 	m.askKill(id) // ⌘W
 	p.Frame()
-	if ggui.Peek(m.Confirmation).Title == "" || len(ggui.Peek(m.Tabs)) != 1 {
-		t.Fatalf("closed an edited file unasked: dialog %q, tabs %v", ggui.Peek(m.Confirmation).Title, ggui.Peek(m.Tabs))
+	if ggui.Peek(m.Confirmation).Title == "" || len(m.layout.peekTabs()) != 1 {
+		t.Fatalf("closed an edited file unasked: dialog %q, tabs %v", ggui.Peek(m.Confirmation).Title, m.layout.peekTabs())
 	}
 	answerConfirm(m)
 	p.Frame()
-	if _, ok := m.doc(id); ok || len(ggui.Peek(m.Tabs)) != 0 || m.docs[id] != nil {
-		t.Fatalf("still open: tabs %v", ggui.Peek(m.Tabs))
+	if _, ok := m.doc(id); ok || len(m.layout.peekTabs()) != 0 || m.layout.docs[id] != nil {
+		t.Fatalf("still open: tabs %v", m.layout.peekTabs())
 	}
 
 	// One saved closes at once.
 	m2, p2, id2, _ := docApp(t, "x")
 	m2.askKill(id2)
 	p2.Frame()
-	if ggui.Peek(m2.Confirmation).Title != "" || len(ggui.Peek(m2.Tabs)) != 0 {
+	if ggui.Peek(m2.Confirmation).Title != "" || len(m2.layout.peekTabs()) != 0 {
 		t.Fatal("a saved file asked before closing")
 	}
 }
@@ -165,10 +165,10 @@ func TestPreviewTabTakesTheNextFile(t *testing.T) {
 		t.Fatalf("a file chosen does not preview: %+v", d)
 	}
 	m.previewFile(b)
-	if _, ok := m.doc(idA); ok || slices.Contains(ggui.Peek(m.Tabs), idA) {
+	if _, ok := m.doc(idA); ok || slices.Contains(m.layout.peekTabs(), idA) {
 		t.Fatal("the next file did not take the preview's tab")
 	}
-	if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{kept, idB}) {
+	if got := m.layout.peekTabs(); !slices.Equal(got, []string{kept, idB}) {
 		t.Fatalf("tabs = %q, want the kept file and the preview", got)
 	}
 
@@ -178,19 +178,19 @@ func TestPreviewTabTakesTheNextFile(t *testing.T) {
 		t.Fatal("a preview chosen again is not kept")
 	}
 	m.previewFile(c)
-	if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{kept, idB, idC}) {
+	if got := m.layout.peekTabs(); !slices.Equal(got, []string{kept, idB, idC}) {
 		t.Fatalf("tabs = %q, want the kept files and the new preview", got)
 	}
 
 	// Edited, a preview is kept too.
 	probeUntil(t, p, "the preview", func() bool { d, _ := m.doc(idC); return !d.Loading })
-	m.docs[idC].text.Set("edited\n")
+	m.layout.docs[idC].text.Set("edited\n")
 	m.docEdited(idC, "edited\n")
 	if d, _ := m.doc(idC); d.Preview {
 		t.Fatal("an edited preview is not kept")
 	}
 	m.previewFile(a)
-	if got := ggui.Peek(m.Tabs); !slices.Equal(got, []string{kept, idB, idC, idA}) {
+	if got := m.layout.peekTabs(); !slices.Equal(got, []string{kept, idB, idC, idA}) {
 		t.Fatalf("tabs = %q, want the edited file kept", got)
 	}
 }

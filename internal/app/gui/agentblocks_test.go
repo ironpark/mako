@@ -18,12 +18,12 @@ import (
 func TestAgentBlocksAreOverlaid(t *testing.T) {
 	t.Setenv("MAKO_HOME", t.TempDir())
 	m := newModel(config.Default(), "")
-	base := ggui.Peek(m.WinDoc)
+	base := m.layout.peekWinDoc()
 	if m.overlaid(base) != base {
 		t.Fatal("no blocks changed the document")
 	}
 	m.setAgentBlocks([]*protocol.AgentBlock{{Name: "agent:s1/form", SessionId: "s1", Agent: "claude", Title: "Order"}})
-	d := ggui.Peek(m.WinDoc)
+	d := m.layout.peekWinDoc()
 	path := d.BlockPath("agent:s1/form")
 	if len(path) < 2 || path[len(path)-2].ID != layoutdoc.DetailsNode {
 		t.Fatalf("placed at %v", path)
@@ -31,17 +31,17 @@ func TestAgentBlocksAreOverlaid(t *testing.T) {
 	if ggui.Peek(m.DetailTab) != "agent:s1/form" {
 		t.Fatalf("the right panel shows %q", ggui.Peek(m.DetailTab))
 	}
-	if m.winBase.BlockPath("agent:s1/form") != nil || base.BlockPath("agent:s1/form") != nil {
+	if m.layout.winBase.BlockPath("agent:s1/form") != nil || base.BlockPath("agent:s1/form") != nil {
 		t.Fatal("the document itself holds the block")
 	}
-	if _, ok := m.blocks.lookup("agent:s1/form"); !ok {
+	if _, ok := m.layout.blocks.lookup("agent:s1/form"); !ok {
 		t.Fatal("the block is not registered")
 	}
 	m.setAgentBlocks([]*protocol.AgentBlock{
 		{Name: "agent:s1/form", SessionId: "s1"},
 		{Name: "agent:s1/board", SessionId: "s1", Document: "default", Parent: "workspace", Index: -1, Size: 180},
 	})
-	d = ggui.Peek(m.WinDoc)
+	d = m.layout.peekWinDoc()
 	if path := d.BlockPath("agent:s1/board"); len(path) < 2 || path[len(path)-2].ID != "workspace" || path[len(path)-1].Size != 180 {
 		t.Fatalf("placed at %v", path)
 	}
@@ -51,11 +51,11 @@ func TestAgentBlocksAreOverlaid(t *testing.T) {
 		t.Fatalf("%+v", op)
 	}
 	m.setAgentBlocks(nil)
-	d = ggui.Peek(m.WinDoc)
+	d = m.layout.peekWinDoc()
 	if d.BlockPath("agent:s1/form") != nil || d.BlockPath("agent:s1/board") != nil {
 		t.Fatal("closed blocks stayed")
 	}
-	if _, ok := m.blocks.lookup("agent:s1/form"); ok {
+	if _, ok := m.layout.blocks.lookup("agent:s1/form"); ok {
 		t.Fatal("a closed block stayed registered")
 	}
 }

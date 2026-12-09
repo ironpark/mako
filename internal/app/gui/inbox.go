@@ -386,7 +386,7 @@ func (m *model) openInboxSession(sw *spaceWindowState, id string, chat bool) {
 	}
 	if inThisSpace {
 		m.spaceWindowSelectSession(sw, id)
-	} else if other := m.spaceWindows[targetSpaceID]; other != nil && other != sw {
+	} else if other := m.layout.spaceWindow(targetSpaceID); other != nil && other != sw {
 		m.spaceWindowSelectSession(other, id)
 		if other.win != nil {
 			other.win.Focus()

@@ -90,8 +90,8 @@ func TestQuickLauncherStartsAProfileWithoutAsking(t *testing.T) {
 		t.Fatal("the launcher shows no menu of claude's profiles")
 	}
 	p.Click(item.Center())
-	probeUntil(t, p, "the session", func() bool { return ggui.Peek(m.Selected) != "" })
-	s, _ := m.session(ggui.Peek(m.Selected))
+	probeUntil(t, p, "the session", func() bool { return m.layout.peekActiveTab() != "" })
+	s, _ := m.session(m.layout.peekActiveTab())
 	if s.GetAgent() != "claude" || s.GetProfile() != "opus" || s.GetProject() != home {
 		t.Fatalf("started %s:%s in %q, want claude:opus in %q", s.GetAgent(), s.GetProfile(), s.GetProject(), home)
 	}
@@ -127,7 +127,7 @@ func TestPlusOpensTheDialogAndFoldsItsLaunchers(t *testing.T) {
 	}
 	p.Click(plus.Center())
 	p.Frame()
-	if !isLaunchTab(ggui.Peek(m.Selected)) {
+	if !isLaunchTab(m.layout.peekActiveTab()) {
 		t.Fatal("a click on the + did not show the new session's tab")
 	}
 }
@@ -138,8 +138,8 @@ func TestSessionWithoutADirectoryStartsAtHome(t *testing.T) {
 	t.Setenv("HOME", home)
 	m, p := launcherApp(t, prefs{})
 	m.launch("shell", "", "")
-	probeUntil(t, p, "the session", func() bool { return ggui.Peek(m.Selected) != "" })
-	if s, _ := m.session(ggui.Peek(m.Selected)); s.GetProject() != home {
+	probeUntil(t, p, "the session", func() bool { return m.layout.peekActiveTab() != "" })
+	if s, _ := m.session(m.layout.peekActiveTab()); s.GetProject() != home {
 		t.Fatalf("started in %q, want the home folder %q", s.GetProject(), home)
 	}
 }
@@ -157,14 +157,14 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 				return false
 			}
 			list, err := c.Sessions(ctx)
-			s, ok := sessionIn(list, ggui.Peek(m.Selected))
+			s, ok := sessionIn(list, m.layout.peekActiveTab())
 			return err == nil && ok && s.GetIdle() == want
 		}
 	}
 	// At its prompt, drawn: a shell still starting is idle too, and a
 	// command typed then may be lost.
 	prompt := func() bool {
-		conn := m.conns[ggui.Peek(m.Selected)]
+		conn := m.conns[m.layout.peekActiveTab()]
 		if conn == nil {
 			return false
 		}
@@ -172,16 +172,16 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 		return strings.TrimSpace(text) != "" && idle(true)()
 	}
 	m.launch("shell", "", "")
-	probeUntil(t, p, "the session", func() bool { return len(ggui.Peek(m.Tabs)) == 1 && m.conns[ggui.Peek(m.Selected)] != nil })
+	probeUntil(t, p, "the session", func() bool { return len(m.layout.peekTabs()) == 1 && m.conns[m.layout.peekActiveTab()] != nil })
 	probeUntil(t, p, "its prompt", prompt)
-	m.conns[ggui.Peek(m.Selected)].SendText("sleep 30")
+	m.conns[m.layout.peekActiveTab()].SendText("sleep 30")
 	probeUntil(t, p, "the command", idle(false))
 	// The tab goes by the title the shell gives its terminal, where its
 	// rc file sets one, as bash's on Ubuntu does.
 	// The title may come while the test looks, so it looks again, with a
 	// frame between, until the tab drawn goes by the title it has now.
 	// Its close button shows once the pointer is over the tab.
-	id := ggui.Peek(m.Selected)
+	id := m.layout.peekActiveTab()
 	var x ggui.Found
 	probeUntil(t, p, "a close button on the tab", func() bool {
 		s, _ := m.session(id)
@@ -203,15 +203,15 @@ func TestClosingATabEndsItsSession(t *testing.T) {
 	probeUntil(t, p, "the question", func() bool { return ggui.Peek(m.Confirmation).Title != "" })
 	answerConfirm(m) // as the dialog's button does
 	probeUntil(t, p, "the session to end", func() bool {
-		return len(ggui.Peek(m.Tabs)) == 0 && len(ggui.Peek(m.Sessions)) == 0
+		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.Sessions)) == 0
 	})
 
 	m.launch("shell", "", "")
-	probeUntil(t, p, "another session", func() bool { return len(ggui.Peek(m.Tabs)) == 1 })
+	probeUntil(t, p, "another session", func() bool { return len(m.layout.peekTabs()) == 1 })
 	probeUntil(t, p, "its prompt", prompt)
-	m.askKill(ggui.Peek(m.Selected))
+	m.askKill(m.layout.peekActiveTab())
 	probeUntil(t, p, "the idle shell to end", func() bool {
-		return len(ggui.Peek(m.Tabs)) == 0 && len(ggui.Peek(m.Sessions)) == 0
+		return len(m.layout.peekTabs()) == 0 && len(ggui.Peek(m.Sessions)) == 0
 	})
 	if ggui.Peek(m.Confirmation).Title != "" {
 		t.Fatal("asked before closing a shell at its prompt")
@@ -224,11 +224,11 @@ func TestUsageDetailOverTheTerminalOpensOnHoverAlone(t *testing.T) {
 	m, p := launcherApp(t, prefs{DefaultProject: t.TempDir(), UsageOverlay: true})
 	m.launch("claude", "", "")
 	probeUntil(t, p, "the session", func() bool {
-		id := ggui.Peek(m.Selected)
+		id := m.layout.peekActiveTab()
 		_, listed := m.session(id)
 		return listed && m.conns[id] != nil
 	})
-	state := m.usageState(ggui.Peek(m.Selected))
+	state := m.usageState(m.layout.peekActiveTab())
 	state.loading = true
 	u := &protocol.Usage{Input: 1000, Output: 500, Context: 50000, Window: 200000}
 	state.usage.Set(u)
