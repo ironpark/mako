@@ -11,6 +11,7 @@ import (
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/app/daemon/bridgehost"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
 )
@@ -100,14 +101,5 @@ func probeOMPRPCModels(ctx context.Context, cwd string, argv, env []string) (*pr
 }
 
 func toProtoModels(in []agent.ModelInfo) []*protocol.AgentModel {
-	out := make([]*protocol.AgentModel, len(in))
-	for i, m := range in {
-		out[i] = &protocol.AgentModel{
-			Id:       m.ID,
-			Name:     m.Name,
-			Efforts:  slices.Clone(m.Efforts),
-			Overflow: m.Overflow,
-		}
-	}
-	return out
+	return bridgehost.ToProtoModels(in)
 }
