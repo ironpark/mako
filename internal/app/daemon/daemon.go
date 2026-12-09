@@ -186,6 +186,9 @@ type Daemon struct {
 	// in the configuration directory; see repo_trust.go. nil before Run,
 	// which trusts nothing.
 	repoTrust *repotrust.Store
+	// promotions is the token-keyed COW durable ledger (<makoDir>/promotions.json)
+	// tracking in-flight and orphaned worktree promotions (Invariants I4, I5, I6).
+	promotions *PromotionLedger
 	// secretRefs reads the secret references of the configuration's
 	// environments; see secret_refs.go.
 	secretRefs secretref.Resolver
@@ -264,6 +267,7 @@ func New(cfg *config.Config, log *slog.Logger) *Daemon {
 		log:          log,
 		sessions:     newRegistry(),
 		peers:        newPeerTable(),
+		promotions:   newPromotionLedger(),
 		linking:      map[string]*linkTry{},
 		ctx:          context.Background(),
 		ready:        make(chan struct{}),
@@ -512,7 +516,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.log.Warn("legacy core artifact GC had errors", "err", err)
 		}
 	}
-	d.sweepPendingPromotions(ctx)
+	d.reconcilePromotions(ctx)
 
 	// Stage 5. Expose the recovered sessions to helpers and front-ends.
 	d.reuseSidecarToken = len(liveIDs) > 0
@@ -784,6 +788,7 @@ func peerAllowedMessageType(t protocol.Type) bool {
 		protocol.TypeListAgentModels, protocol.TypeReadAccountUsage, protocol.TypeRewindSession,
 		protocol.TypeGoalAction, protocol.TypeAskSideQuestion, protocol.TypeOMPAction,
 		protocol.TypeSwitchSessionAgent, protocol.TypeBranchSessionFromTurn, protocol.TypePromoteToWorktree,
+		protocol.TypeListWorktreeLeftovers, protocol.TypeResolveWorktreeLeftover,
 		protocol.TypeListRoutines, protocol.TypeRoutineAction,
 		protocol.TypeSubscribeSession, protocol.TypeSessionAction,
 		protocol.TypeRunAgentPrompt,
@@ -990,6 +995,10 @@ func (d *Daemon) dispatch(ctx context.Context, stream *transport.Stream, env *pr
 		return d.handleBranchSessionFromTurn(ctx, stream, env)
 	case protocol.TypePromoteToWorktree:
 		return d.handlePromoteToWorktree(ctx, stream, env)
+	case protocol.TypeListWorktreeLeftovers:
+		return d.handleListWorktreeLeftovers(ctx, stream, env)
+	case protocol.TypeResolveWorktreeLeftover:
+		return d.handleResolveWorktreeLeftover(ctx, stream, env)
 	case protocol.TypeListRoutines:
 		return d.handleListRoutines(ctx, stream, env)
 	case protocol.TypeRoutineAction:

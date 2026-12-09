@@ -219,11 +219,91 @@ func checkWorktreeLifecycleSupport(local *protocol.Node, nodes []*protocol.Node,
 	return checkRevisionSupport(local, nodes, targetNodeID, protocol.RevisionWorktreeLifecycle, "worktree promotion")
 }
 
-func worktreeCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout, stderr io.Writer) error {
-	if len(args) == 0 || args[0] != "promote" {
-		return fmt.Errorf("usage: mako worktree promote <session-id> [-branch <name>] [-base <branch>] [-keep-main] [-setup-sync]")
+type leftoversArgs struct {
+	sub            string // "list", "adopt", "keep", "retire"
+	token          string
+	repo           string
+	sessionID      string
+	allowModified  bool
+	allowUntracked bool
+	allowIgnored   bool
+	deleteBranch   bool
+}
+
+func parseWorktreeLeftoversArgs(args []string) (leftoversArgs, error) {
+	out := leftoversArgs{sub: "list"}
+	rest := args
+	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+		switch args[0] {
+		case "list", "adopt", "keep", "retire":
+			out.sub = args[0]
+			rest = args[1:]
+		default:
+			return leftoversArgs{}, fmt.Errorf("unknown leftovers subcommand %q (want list, adopt, keep, or retire)", args[0])
+		}
 	}
-	parsed, err := parseWorktreePromoteArgs(args[1:])
+	for i := 0; i < len(rest); i++ {
+		a := rest[i]
+		switch {
+		case a == "-allow-modified" || a == "--allow-modified":
+			out.allowModified = true
+		case a == "-allow-untracked" || a == "--allow-untracked":
+			out.allowUntracked = true
+		case a == "-allow-ignored" || a == "--allow-ignored":
+			out.allowIgnored = true
+		case a == "-delete-branch" || a == "--delete-branch":
+			out.deleteBranch = true
+		case a == "-repo" || a == "--repo":
+			if i+1 >= len(rest) {
+				return leftoversArgs{}, fmt.Errorf("%s requires a value", a)
+			}
+			i++
+			out.repo = strings.TrimSpace(rest[i])
+		case strings.HasPrefix(a, "-repo="):
+			out.repo = strings.TrimSpace(strings.TrimPrefix(a, "-repo="))
+		case strings.HasPrefix(a, "--repo="):
+			out.repo = strings.TrimSpace(strings.TrimPrefix(a, "--repo="))
+		case a == "-session" || a == "--session":
+			if i+1 >= len(rest) {
+				return leftoversArgs{}, fmt.Errorf("%s requires a value", a)
+			}
+			i++
+			out.sessionID = strings.TrimSpace(rest[i])
+		case strings.HasPrefix(a, "-session="):
+			out.sessionID = strings.TrimSpace(strings.TrimPrefix(a, "-session="))
+		case strings.HasPrefix(a, "--session="):
+			out.sessionID = strings.TrimSpace(strings.TrimPrefix(a, "--session="))
+		case strings.HasPrefix(a, "-"):
+			return leftoversArgs{}, fmt.Errorf("unknown flag %q", a)
+		case out.sub != "list" && out.token == "":
+			out.token = strings.TrimSpace(a)
+		default:
+			return leftoversArgs{}, fmt.Errorf("unexpected argument %q", a)
+		}
+	}
+	if out.sub != "list" && out.token == "" {
+		return leftoversArgs{}, fmt.Errorf("worktree leftovers %s needs a token", out.sub)
+	}
+	return out, nil
+}
+
+func worktreeCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout, stderr io.Writer) error {
+	const usage = "usage: mako worktree <promote|leftovers> [args]"
+	if len(args) == 0 {
+		return errors.New(usage)
+	}
+	switch args[0] {
+	case "promote":
+		return worktreePromoteCmd(ctx, c, nodeID, args[1:], stdout, stderr)
+	case "leftovers":
+		return worktreeLeftoversCmd(ctx, c, nodeID, args[1:], stdout, stderr)
+	default:
+		return errors.New(usage)
+	}
+}
+
+func worktreePromoteCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout, stderr io.Writer) error {
+	parsed, err := parseWorktreePromoteArgs(args)
 	if err != nil {
 		return err
 	}
@@ -256,6 +336,88 @@ func worktreeCmd(ctx context.Context, c *client.Client, nodeID string, args []st
 	if notice := skippedHooksNotice(nodeID, wt); notice != "" {
 		fmt.Fprint(stderr, notice)
 	}
+	for _, w := range res.GetWarnings() {
+		fmt.Fprintf(stderr, "warning: %s\n", protocol.Printable(w))
+	}
+	return nil
+}
+
+func worktreeLeftoversCmd(ctx context.Context, c *client.Client, nodeID string, args []string, stdout, stderr io.Writer) error {
+	parsed, err := parseWorktreeLeftoversArgs(args)
+	if err != nil {
+		return err
+	}
+	if err := ensureRevisionSupport(ctx, c, nodeID, protocol.RevisionWorktreeLeftovers, "worktree leftovers"); err != nil {
+		return err
+	}
+	callCtx, cancel := context.WithTimeout(ctx, worktreeOpenWait)
+	defer cancel()
+
+	if parsed.sub == "list" {
+		res, err := c.ListWorktreeLeftovers(callCtx, &protocol.ListWorktreeLeftovers{
+			NodeId:    nodeID,
+			Repo:      parsed.repo,
+			SessionId: parsed.sessionID,
+		})
+		if err != nil {
+			return err
+		}
+		items := res.GetLeftovers()
+		if len(items) == 0 {
+			fmt.Fprintln(stdout, "no worktree leftovers")
+			return nil
+		}
+		for _, it := range items {
+			fmt.Fprintf(stdout, "%s\tbranch=%s\tphase=%s\tsession=%s\tpath=%s\n",
+				it.GetToken(), it.GetBranch(), it.GetPhase(), it.GetSessionId(), it.GetWorktreePath())
+			if r := strings.TrimSpace(it.GetOrphanReason()); r != "" {
+				fmt.Fprintf(stdout, "  reason: %s\n", protocol.Printable(r))
+			}
+			if len(it.GetModifiedFiles()) > 0 {
+				fmt.Fprintf(stdout, "  modified (%d): %s\n", len(it.GetModifiedFiles()), strings.Join(it.GetModifiedFiles(), ", "))
+			}
+			if len(it.GetUntrackedFiles()) > 0 {
+				fmt.Fprintf(stdout, "  untracked (%d): %s\n", len(it.GetUntrackedFiles()), strings.Join(it.GetUntrackedFiles(), ", "))
+			}
+			if len(it.GetIgnoredFiles()) > 0 {
+				fmt.Fprintf(stdout, "  ignored (%d): %s\n", len(it.GetIgnoredFiles()), strings.Join(it.GetIgnoredFiles(), ", "))
+			}
+			if ie := strings.TrimSpace(it.GetInspectError()); ie != "" {
+				fmt.Fprintf(stdout, "  inspect error: %s\n", protocol.Printable(ie))
+			}
+		}
+		return nil
+	}
+
+	action := parsed.sub
+	if action == "adopt" {
+		action = protocol.LeftoverActionResumeMove
+	}
+	res, err := c.ResolveWorktreeLeftover(callCtx, &protocol.ResolveWorktreeLeftover{
+		NodeId:         nodeID,
+		Token:          parsed.token,
+		Action:         action,
+		AllowModified:  parsed.allowModified,
+		AllowUntracked: parsed.allowUntracked,
+		AllowIgnored:   parsed.allowIgnored,
+		DeleteBranch:   parsed.deleteBranch,
+	})
+	if err != nil {
+		return err
+	}
+	if !res.GetResolved() {
+		if len(res.GetModifiedFiles()) > 0 {
+			fmt.Fprintf(stderr, "modified files (%d): %s\n", len(res.GetModifiedFiles()), strings.Join(res.GetModifiedFiles(), ", "))
+		}
+		if len(res.GetUntrackedFiles()) > 0 {
+			fmt.Fprintf(stderr, "untracked files (%d): %s\n", len(res.GetUntrackedFiles()), strings.Join(res.GetUntrackedFiles(), ", "))
+		}
+		if len(res.GetIgnoredFiles()) > 0 {
+			fmt.Fprintf(stderr, "ignored files (%d): %s\n", len(res.GetIgnoredFiles()), strings.Join(res.GetIgnoredFiles(), ", "))
+		}
+		return fmt.Errorf("%s", protocol.Printable(res.GetMessage()))
+	}
+	fmt.Fprintln(stdout, protocol.Printable(res.GetMessage()))
 	for _, w := range res.GetWarnings() {
 		fmt.Fprintf(stderr, "warning: %s\n", protocol.Printable(w))
 	}

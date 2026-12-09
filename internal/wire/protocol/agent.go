@@ -33,7 +33,12 @@ func (n *Node) DialAddrs() []string {
 // Revision numbers what a daemon of this build understands. A front-end
 // that finds its daemon on an older one can say the daemon is out of date
 // rather than leave the newer parts blank.
-const Revision = RevisionMetaPrompts
+const Revision = RevisionWorktreeLeftovers
+
+// RevisionWorktreeLeftovers adds non-destructive worktree promotion leftover
+// listing and resolution (ListWorktreeLeftovers, WorktreeLeftovers,
+// ResolveWorktreeLeftover, ResolveWorktreeLeftoverResult, Envelope 229-232).
+const RevisionWorktreeLeftovers = 80
 
 // RevisionMetaPrompts replaces legacy prompt templates with Meta Prompts v2
 // (ListMetaPrompts, SaveMetaPrompt, DeleteMetaPrompt, streaming RunMetaPrompt,
@@ -817,6 +822,13 @@ const (
 	PromoteModeHandoff = "handoff"
 	PromoteModeFresh   = "fresh"
 	PromoteModeStopped = "stopped"
+)
+
+// ResolveWorktreeLeftover.Action values (revision 80).
+const (
+	LeftoverActionResumeMove = "resume_move"
+	LeftoverActionKeep       = "keep"
+	LeftoverActionRetire     = "retire"
 )
 
 // TrimPromptSpace trims only ASCII horizontal/vertical prompt boundary

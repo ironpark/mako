@@ -665,14 +665,14 @@ func TestPromotionValidationEdgeCases(t *testing.T) {
 			SessionID: "sess-journal",
 			Project:   root,
 			Branch:    "feat/journal",
-			OnBeforeCreate: func(repo, wtPath, branch, snapPrefix string) error {
+			OnBeforeCreate: func(mark PromotionMark) error {
 				beforeCalled = true
-				gotPrefix = snapPrefix
+				gotPrefix = mark.SnapshotPrefix
 				// Refs and worktree must NOT exist yet!
-				if _, err := os.Stat(wtPath); err == nil {
-					t.Errorf("worktree %s already existed in OnBeforeCreate", wtPath)
+				if _, err := os.Stat(mark.WorktreePath); err == nil {
+					t.Errorf("worktree %s already existed in OnBeforeCreate", mark.WorktreePath)
 				}
-				if _, err := gitOut(t.Context(), repo, nil, "show-ref", "--verify", "--quiet", snapPrefix+"/work"); err == nil {
+				if _, err := gitOut(t.Context(), mark.Repo, nil, "show-ref", "--verify", "--quiet", mark.SnapshotPrefix+"/work"); err == nil {
 					t.Errorf("work ref already existed in OnBeforeCreate")
 				}
 				return nil

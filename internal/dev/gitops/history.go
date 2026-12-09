@@ -70,9 +70,80 @@ func gitErr(err error, printed string) error {
 	return err
 }
 
+// GitCommandObserver receives every git subprocess invocation executed through
+// gitops when attached to a context via WithGitCommandObserver.
+type GitCommandObserver func(root string, args []string)
+
+type gitObserverKey struct{}
+
+// WithGitCommandObserver attaches obs to ctx so every git command executed by
+// gitops under ctx reports its working directory and arguments before running.
+func WithGitCommandObserver(ctx context.Context, obs GitCommandObserver) context.Context {
+	if obs == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, gitObserverKey{}, obs)
+}
+
+// IsDestructiveGitCommand reports whether args invokes a destructive git
+// operation forbidden on automatic paths (Invariant I5): removing a worktree
+// or deleting/mutating refs under refs/heads/*. Deleting internal
+// refs/mako/promote/* snapshot refs is NOT destructive.
+func IsDestructiveGitCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	// Skip leading global flags such as --no-optional-locks or -c k=v.
+	i := 0
+	for i < len(args) {
+		a := args[i]
+		if a == "-C" || a == "-c" || a == "--git-dir" || a == "--work-tree" {
+			i += 2
+			continue
+		}
+		if strings.HasPrefix(a, "-") {
+			i++
+			continue
+		}
+		break
+	}
+	if i >= len(args) {
+		return false
+	}
+	sub := args[i]
+	rest := args[i+1:]
+	switch sub {
+	case "worktree":
+		return len(rest) > 0 && rest[0] == "remove"
+	case "branch":
+		for _, a := range rest {
+			if a == "--" {
+				break
+			}
+			if a == "-d" || a == "-D" || a == "--delete" || a == "-f" || a == "--force" {
+				return true
+			}
+		}
+	case "update-ref":
+		del := false
+		for _, a := range rest {
+			if a == "-d" {
+				del = true
+			}
+			if del && strings.HasPrefix(a, "refs/heads/") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // gitCommand is git run in root. Remotes are never asked for a password,
 // nor an editor opened: there is no terminal to type in.
 func gitCommand(ctx context.Context, root string, stdin []byte, args []string) *exec.Cmd {
+	if obs, ok := ctx.Value(gitObserverKey{}).(GitCommandObserver); ok && obs != nil {
+		obs(root, slices.Clone(args))
+	}
 	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", root}, args...)...)
 	cmd.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never", "GIT_EDITOR=true")
 	if os.Getenv("GIT_SSH_COMMAND") == "" {

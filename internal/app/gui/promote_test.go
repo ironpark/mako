@@ -5,6 +5,7 @@ import (
 
 	"github.com/ironpark/ggui"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/app/gui/i18n"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -147,5 +148,33 @@ func TestWorktreeSetupChipAndFailureToast(t *testing.T) {
 	m.noteWorktreeSetupStatuses([]*protocol.SessionInfo{s}) // deduplicated
 	if len(m.hooksNoted) != 1 {
 		t.Fatalf("hooksNoted len = %d, want 1", len(m.hooksNoted))
+	}
+}
+
+func TestWorktreeLeftoversBannerAndSummary(t *testing.T) {
+	prevLang := i18n.Current()
+	i18n.Set("en")
+	t.Cleanup(func() { i18n.Set(prevLang) })
+
+	if got := leftoverFilesSummary(nil, nil, nil); got != "" {
+		t.Fatalf("empty summary = %q", got)
+	}
+	got := leftoverFilesSummary([]string{"a.go"}, []string{"b.txt", "c.txt"}, []string{".env"})
+	if got != "1 modified, 2 untracked, 1 ignored" {
+		t.Fatalf("summary = %q", got)
+	}
+
+	m := newModel(config.Default(), "")
+	m.PromoteWorktree.Leftovers.Set([]*protocol.WorktreeLeftover{
+		{
+			Token:        "prm_0123456789abcdef",
+			Branch:       "feat/orphaned",
+			WorktreePath: "/repo.worktrees/feat-orphaned",
+			OrphanReason: "daemon restarted before session moved to worktree",
+			IgnoredFiles: []string{".env"},
+		},
+	})
+	if w := worktreeLeftoversBanner(m); w == nil {
+		t.Fatal("expected non-nil worktreeLeftoversBanner widget")
 	}
 }

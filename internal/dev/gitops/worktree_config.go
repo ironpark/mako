@@ -342,11 +342,13 @@ func worktreeDest(wt *os.Root, rel, raw string) (exists bool, err error) {
 // What is linked or copied must be the repository's own files, and is
 // written only inside the worktree: os.Root keeps every write in it, and
 // a symlink the checkout has on the way to a path is refused.
-func applyWorktreeBootstrap(ctx context.Context, repo, wtPath, branch, base string, cfg WorktreeConfig, trusted HookTrust, setupAsync *bool) (pending *PendingSetup, skipped bool, err error) {
-	if err := bootstrapPaths(repo, wtPath, cfg); err != nil {
-		return nil, false, err
+func applyWorktreeBootstrap(ctx context.Context, repo, wtPath, branch, base string, cfg WorktreeConfig, trusted HookTrust, setupAsync *bool) (bootstrapFiles map[string]string, pending *PendingSetup, skipped bool, err error) {
+	bootstrapFiles, err = bootstrapPathsRecorded(repo, wtPath, cfg)
+	if err != nil {
+		return bootstrapFiles, nil, false, err
 	}
-	return runOrDeferSetup(ctx, repo, wtPath, branch, base, cfg, trusted, setupAsync)
+	pending, skipped, err = runOrDeferSetup(ctx, repo, wtPath, branch, base, cfg, trusted, setupAsync)
+	return bootstrapFiles, pending, skipped, err
 }
 
 func runOrDeferSetup(ctx context.Context, repo, wtPath, branch, base string, cfg WorktreeConfig, trusted HookTrust, setupAsync *bool) (pending *PendingSetup, skipped bool, err error) {
@@ -598,81 +600,6 @@ func teardownWorktree(ctx context.Context, repo, wtPath, branch, base string, cf
 	return fmt.Sprintf("%swarning: teardown_cmd failed (%v); the worktree was removed anyway", out, err)
 }
 
-// bootstrapLeft is what of the worktree at wtPath stands in the way of
-// removing it, and what of it the bootstrap made as it made it. made are
-// cfg's shared_paths linked to the repository at repo and the untracked
-// files of its copy_paths still the same as the repository's, which git
-// would refuse to remove the worktree over and can be made again; changed
-// are the changes to tracked files, and the untracked files that are not
-// made, which lose work if the worktree goes. Both are slash-separated
-// paths from the worktree's root.
-func bootstrapLeft(ctx context.Context, repo, wtPath string, cfg WorktreeConfig) (made, changed []string, err error) {
-	out, err := gitOut(ctx, wtPath, nil, "status", "--porcelain=v1", "-z", "--untracked-files=all")
-	if err != nil {
-		return nil, nil, err
-	}
-	var untracked []string
-	records := strings.Split(string(out), "\x00")
-	for i := 0; i < len(records); i++ {
-		r := records[i]
-		if len(r) < 4 {
-			continue
-		}
-		switch xy, p := r[:2], r[3:]; {
-		case xy == "??":
-			untracked = append(untracked, p)
-		case xy[0] == 'R' || xy[0] == 'C':
-			i++ // the path it was renamed or copied from
-			fallthrough
-		default:
-			changed = append(changed, p)
-		}
-	}
-	if len(cfg.SharedPaths) == 0 && len(cfg.CopyPaths) == 0 {
-		return nil, append(changed, untracked...), nil
-	}
-	wt, err := os.OpenRoot(wtPath)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer wt.Close()
-	src, err := os.OpenRoot(repo)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer src.Close()
-	for _, raw := range cfg.SharedPaths {
-		rel, err := cleanWorktreeRelPath(raw)
-		if err != nil {
-			continue
-		}
-		if checkNoIntermediateSymlink(wt, filepath.ToSlash(rel), raw) != nil {
-			continue
-		}
-		if target, err := wt.Readlink(rel); err == nil && filepath.Clean(target) == filepath.Join(repo, rel) {
-			made = append(made, filepath.ToSlash(rel))
-		}
-	}
-	var copies []string
-	for _, raw := range cfg.CopyPaths {
-		if rel, err := cleanWorktreeRelPath(raw); err == nil {
-			copies = append(copies, filepath.ToSlash(rel))
-		}
-	}
-	for _, p := range untracked {
-		if slices.Contains(made, p) {
-			continue
-		}
-		within := slices.ContainsFunc(copies, func(c string) bool { return p == c || strings.HasPrefix(p, c+"/") })
-		if within && checkNoIntermediateSymlink(wt, p, p) == nil && sameEntry(src, wt, filepath.FromSlash(p)) {
-			made = append(made, p)
-		} else {
-			changed = append(changed, p)
-		}
-	}
-	return made, changed, nil
-}
-
 // sameEntry reports whether name is the same in the repository open at
 // src as in the worktree open at wt: both regular files with the same
 // bytes, or both symlinks that read the same.
@@ -741,67 +668,78 @@ func removeMade(wtPath string, made []string) error {
 // the repository at repo into the worktree at wtPath, leaving alone any
 // already there. It can run again over what it made.
 func bootstrapPaths(repo, wtPath string, cfg WorktreeConfig) error {
+	_, err := bootstrapPathsRecorded(repo, wtPath, cfg)
+	return err
+}
+
+// bootstrapPathsRecorded performs bootstrapPaths and returns a map of every
+// newly created file or symlink's slash-separated path to its canonical digest
+// ("sha256:<hex>" or "symlink:<target>") for Move-Then-Verify Retire.
+func bootstrapPathsRecorded(repo, wtPath string, cfg WorktreeConfig) (map[string]string, error) {
+	recorded := map[string]string{}
 	if len(cfg.SharedPaths) == 0 && len(cfg.CopyPaths) == 0 {
-		return nil
+		return recorded, nil
 	}
 	realRepo, err := filepath.EvalSymlinks(repo)
 	if err != nil {
-		return err
+		return recorded, err
 	}
 	wt, err := os.OpenRoot(wtPath)
 	if err != nil {
-		return err
+		return recorded, err
 	}
 	defer wt.Close()
 	for _, raw := range cfg.SharedPaths {
 		rel, err := cleanWorktreeRelPath(raw)
 		if err != nil {
-			return err
+			return recorded, err
 		}
 		if _, ok, err := repoSource(realRepo, rel); err != nil {
-			return fmt.Errorf("shared path %s: %w", rel, err)
+			return recorded, fmt.Errorf("shared path %s: %w", rel, err)
 		} else if !ok {
 			continue
 		}
 		if exists, err := worktreeDest(wt, rel, raw); err != nil {
-			return fmt.Errorf("shared path %s: %w", rel, err)
+			return recorded, fmt.Errorf("shared path %s: %w", rel, err)
 		} else if exists {
 			continue
 		}
-		if err := wt.Symlink(filepath.Join(repo, rel), rel); err != nil {
-			return fmt.Errorf("symlink shared path %s: %w", rel, err)
+		target := filepath.Join(repo, rel)
+		if err := wt.Symlink(target, rel); err != nil {
+			return recorded, fmt.Errorf("symlink shared path %s: %w", rel, err)
 		}
+		recorded[filepath.ToSlash(rel)] = "symlink:" + target
 	}
 	if len(cfg.CopyPaths) == 0 {
-		return nil
+		return recorded, nil
 	}
 	src, err := os.OpenRoot(realRepo)
 	if err != nil {
-		return err
+		return recorded, err
 	}
 	defer src.Close()
 	cloneUnsupported := false
 	for _, raw := range cfg.CopyPaths {
 		rel, err := cleanWorktreeRelPath(raw)
 		if err != nil {
-			return err
+			return recorded, err
 		}
 		info, ok, err := repoSource(realRepo, rel)
 		if err != nil {
-			return fmt.Errorf("copy path %s: %w", rel, err)
+			return recorded, fmt.Errorf("copy path %s: %w", rel, err)
 		} else if !ok {
 			continue
 		}
 		if exists, err := worktreeDest(wt, rel, raw); err != nil {
-			return fmt.Errorf("copy path %s: %w", rel, err)
+			return recorded, fmt.Errorf("copy path %s: %w", rel, err)
 		} else if exists {
 			continue
 		}
-		if err := copyWorktreePath(src, wt, filepath.ToSlash(rel), info, &cloneUnsupported); err != nil {
-			return fmt.Errorf("copy path %s: %w", rel, err)
+		if err := copyWorktreePath(src, wt, filepath.ToSlash(rel), info, &cloneUnsupported, recorded); err != nil {
+			return recorded, fmt.Errorf("copy path %s: %w", rel, err)
 		}
 	}
-	return nil
+	return recorded, nil
 }
 
 // copyWorktreePath copies name, a slash-separated path, from the
@@ -811,9 +749,9 @@ func bootstrapPaths(repo, wtPath string, cfg WorktreeConfig) error {
 // repository's files are copied; a FIFO, a socket or a device is left
 // out, and so is a .git in it, as a repository checked out inside has,
 // whose config and hooks git would run in the worktree.
-func copyWorktreePath(src, wt *os.Root, name string, info fs.FileInfo, cloneUnsupported *bool) error {
+func copyWorktreePath(src, wt *os.Root, name string, info fs.FileInfo, cloneUnsupported *bool, recorded map[string]string) error {
 	if !info.IsDir() {
-		return copyWorktreeEntry(src, wt, name, info.Mode(), cloneUnsupported)
+		return copyWorktreeEntry(src, wt, name, info.Mode(), cloneUnsupported, recorded)
 	}
 	return fs.WalkDir(src.FS(), name, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -833,15 +771,18 @@ func copyWorktreePath(src, wt *os.Root, name string, info fs.FileInfo, cloneUnsu
 			if err := wt.Mkdir(filepath.FromSlash(p), fi.Mode().Perm()|0o700); err != nil && !errors.Is(err, fs.ErrExist) {
 				return err
 			}
+			if recorded != nil {
+				recorded[filepath.ToSlash(p)] = "dir"
+			}
 			return nil
 		}
-		return copyWorktreeEntry(src, wt, p, d.Type(), cloneUnsupported)
+		return copyWorktreeEntry(src, wt, p, d.Type(), cloneUnsupported, recorded)
 	})
 }
 
 // copyWorktreeEntry copies the file or symlink at name, of the type mode
 // gives, as copyWorktreePath does.
-func copyWorktreeEntry(src, wt *os.Root, name string, mode fs.FileMode, cloneUnsupported *bool) error {
+func copyWorktreeEntry(src, wt *os.Root, name string, mode fs.FileMode, cloneUnsupported *bool, recorded map[string]string) error {
 	native := filepath.FromSlash(name)
 	switch {
 	case mode&fs.ModeSymlink != 0:
@@ -870,9 +811,23 @@ func copyWorktreeEntry(src, wt *os.Root, name string, mode fs.FileMode, cloneUns
 		} else if !ok {
 			return nil
 		}
-		return wt.Symlink(target, native)
+		if err := wt.Symlink(target, native); err != nil {
+			return err
+		}
+		if recorded != nil {
+			recorded[name] = "symlink:" + target
+		}
+		return nil
 	case mode.IsRegular():
-		return copyRegularFile(src, wt, native, cloneUnsupported)
+		if err := copyRegularFile(src, wt, native, cloneUnsupported); err != nil {
+			return err
+		}
+		if recorded != nil {
+			if digest, derr := hashBootstrapEntry(wt, name); derr == nil {
+				recorded[name] = digest
+			}
+		}
+		return nil
 	}
 	return nil
 }

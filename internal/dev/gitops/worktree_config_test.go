@@ -73,8 +73,18 @@ teardown_cmd = "printf 'torn-down' > \"$MAKO_WORKTREE_REPO/teardown.marker\""
 		t.Fatalf("setup.marker = %q, err=%v", marker, err)
 	}
 
-	// The copy of config/local, not ignored, is taken out with the rest.
+	// Unforced RemoveWorktree refuses to silently delete the gitignored
+	// setup.marker created by setup_cmd (B1 protection).
 	w := &protocol.Worktree{Repo: repo, Path: path, Branch: made, Base: "main"}
+	if _, err := RemoveWorktree(ctx, w, RemoveWorktreeOptions{Trusted: trustAll}); err == nil || !strings.Contains(err.Error(), "setup.marker") {
+		t.Fatalf("expected unforced RemoveWorktree to surface ignored setup.marker, got err=%v", err)
+	}
+	// Once setup.marker is gone, the unmodified shared_paths symlink and
+	// copy_paths copies (both ignored .env and non-ignored config/local) are
+	// cleanly removed without Force.
+	if err := os.Remove(filepath.Join(path, "setup.marker")); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := RemoveWorktree(ctx, w, RemoveWorktreeOptions{Trusted: trustAll}); err != nil {
 		t.Fatalf("RemoveWorktree failed: %v", err)
 	}
@@ -196,7 +206,12 @@ func TestWorktreeHooksRunOnlyWhileTrusted(t *testing.T) {
 	}
 	trusted := check("feat/trusted", true, false)
 	w = &protocol.Worktree{Repo: trusted.Repo, Path: trusted.Path, Branch: trusted.Branch, Base: "main"}
-	if out, err := RemoveWorktree(ctx, w, RemoveWorktreeOptions{Trusted: store.Trusted}); err != nil || strings.Contains(out, "teardown_cmd") {
+	// setup_cmd created ignored setup.marker, so unforced RemoveWorktree
+	// surfaces it; forced removal removes it and runs trusted teardown_cmd.
+	if _, err := RemoveWorktree(ctx, w, RemoveWorktreeOptions{Trusted: store.Trusted}); err == nil || !strings.Contains(err.Error(), "setup.marker") {
+		t.Fatalf("expected unforced removal to refuse ignored setup.marker, got %v", err)
+	}
+	if out, err := RemoveWorktree(ctx, w, RemoveWorktreeOptions{Force: true, Trusted: store.Trusted}); err != nil || strings.Contains(out, "teardown_cmd") {
 		t.Fatalf("trusted removal = %q, %v", out, err)
 	}
 	if _, err := os.Stat(filepath.Join(root, "teardown.marker")); err != nil {

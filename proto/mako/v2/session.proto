@@ -890,3 +890,67 @@ message BranchSessionResult {
   // new session's shared composer draft.
   string draft_prompt = 3;
 }
+
+// WorktreeLeftover describes an orphaned or interrupted worktree promotion
+// entry retained non-destructively in the daemon's promotion ledger
+// (revision 80).
+message WorktreeLeftover {
+  string token = 1;
+  string node_id = 2;
+  string session_id = 3;
+  string repo = 4;
+  string source_project = 5;
+  string worktree_path = 6;
+  string dest_project = 7;
+  string branch = 8;
+  string base_oid = 9;
+  string phase = 10;
+  string orphan_reason = 11;
+  bool worktree_exists = 12;
+  bool branch_exists = 13;
+  repeated string modified_files = 14;
+  repeated string untracked_files = 15;
+  repeated string ignored_files = 16;
+  string inspect_error = 17;
+  google.protobuf.Timestamp created_at = 18;
+  google.protobuf.Timestamp updated_at = 19;
+}
+
+// ListWorktreeLeftovers queries non-destructively retained worktree leftovers
+// on a node (revision 80). Optional repo and session_id filters narrow results.
+message ListWorktreeLeftovers {
+  string node_id = 1;
+  string repo = 2;
+  string session_id = 3;
+}
+
+// WorktreeLeftovers answers ListWorktreeLeftovers (revision 80).
+message WorktreeLeftovers {
+  repeated WorktreeLeftover leftovers = 1;
+}
+
+// ResolveWorktreeLeftover resolves a leftover worktree entry by token
+// (revision 80). action is one of: "resume_move", "keep", "retire".
+message ResolveWorktreeLeftover {
+  string node_id = 1;
+  string token = 2;
+  string action = 3;
+  bool allow_modified = 4;
+  bool allow_untracked = 5;
+  bool allow_ignored = 6;
+  bool delete_branch = 7;
+}
+
+// ResolveWorktreeLeftoverResult answers ResolveWorktreeLeftover (revision 80).
+message ResolveWorktreeLeftoverResult {
+  string token = 1;
+  string action = 2;
+  bool resolved = 3;
+  bool branch_deleted = 4;
+  SessionInfo session = 5;
+  repeated string modified_files = 6;
+  repeated string untracked_files = 7;
+  repeated string ignored_files = 8;
+  string message = 9;
+  repeated string warnings = 10;
+}

@@ -2357,5 +2357,57 @@ public interface EnvelopeOrBuilder extends
    */
   dev.ironpark.mako.v2.MetaPromptMigrationResult getMetaPromptMigrationResult();
 
+  /**
+   * <pre>
+   * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+   * </pre>
+   *
+   * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+   * @return Whether the listWorktreeLeftovers field is set.
+   */
+  boolean hasListWorktreeLeftovers();
+  /**
+   * <pre>
+   * Non-destructive worktree promotion leftovers listing and resolution (revision 80).
+   * </pre>
+   *
+   * <code>.mako.v2.ListWorktreeLeftovers list_worktree_leftovers = 229 [json_name = "listWorktreeLeftovers"];</code>
+   * @return The listWorktreeLeftovers.
+   */
+  dev.ironpark.mako.v2.ListWorktreeLeftovers getListWorktreeLeftovers();
+
+  /**
+   * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+   * @return Whether the worktreeLeftovers field is set.
+   */
+  boolean hasWorktreeLeftovers();
+  /**
+   * <code>.mako.v2.WorktreeLeftovers worktree_leftovers = 230 [json_name = "worktreeLeftovers"];</code>
+   * @return The worktreeLeftovers.
+   */
+  dev.ironpark.mako.v2.WorktreeLeftovers getWorktreeLeftovers();
+
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+   * @return Whether the resolveWorktreeLeftover field is set.
+   */
+  boolean hasResolveWorktreeLeftover();
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftover resolve_worktree_leftover = 231 [json_name = "resolveWorktreeLeftover"];</code>
+   * @return The resolveWorktreeLeftover.
+   */
+  dev.ironpark.mako.v2.ResolveWorktreeLeftover getResolveWorktreeLeftover();
+
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+   * @return Whether the resolveWorktreeLeftoverResult field is set.
+   */
+  boolean hasResolveWorktreeLeftoverResult();
+  /**
+   * <code>.mako.v2.ResolveWorktreeLeftoverResult resolve_worktree_leftover_result = 232 [json_name = "resolveWorktreeLeftoverResult"];</code>
+   * @return The resolveWorktreeLeftoverResult.
+   */
+  dev.ironpark.mako.v2.ResolveWorktreeLeftoverResult getResolveWorktreeLeftoverResult();
+
   public dev.ironpark.mako.v2.Envelope.BodyCase getBodyCase();
 }

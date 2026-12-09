@@ -55,6 +55,35 @@ func TestParseWorktreePromoteArgs(t *testing.T) {
 	}
 }
 
+func TestParseWorktreeLeftoversArgs(t *testing.T) {
+	got, err := parseWorktreeLeftoversArgs(nil)
+	if err != nil || got.sub != "list" {
+		t.Fatalf("default leftovers = %+v, err=%v", got, err)
+	}
+	got, err = parseWorktreeLeftoversArgs([]string{"list", "--repo", "/repo", "--session=s1"})
+	if err != nil || got.sub != "list" || got.repo != "/repo" || got.sessionID != "s1" {
+		t.Fatalf("list leftovers = %+v, err=%v", got, err)
+	}
+	got, err = parseWorktreeLeftoversArgs([]string{"adopt", "prm_abc12345"})
+	if err != nil || got.sub != "adopt" || got.token != "prm_abc12345" {
+		t.Fatalf("adopt leftovers = %+v, err=%v", got, err)
+	}
+	got, err = parseWorktreeLeftoversArgs([]string{"keep", "prm_abc12345"})
+	if err != nil || got.sub != "keep" || got.token != "prm_abc12345" {
+		t.Fatalf("keep leftovers = %+v, err=%v", got, err)
+	}
+	got, err = parseWorktreeLeftoversArgs([]string{"retire", "prm_abc12345", "--allow-ignored", "--allow-untracked", "--allow-modified", "--delete-branch"})
+	if err != nil || got.sub != "retire" || got.token != "prm_abc12345" || !got.allowIgnored || !got.allowUntracked || !got.allowModified || !got.deleteBranch {
+		t.Fatalf("retire leftovers = %+v, err=%v", got, err)
+	}
+	if _, err := parseWorktreeLeftoversArgs([]string{"retire"}); err == nil {
+		t.Fatal("expected error when retire token missing")
+	}
+	if _, err := parseWorktreeLeftoversArgs([]string{"bogus"}); err == nil {
+		t.Fatal("expected error for unknown leftovers subcommand")
+	}
+}
+
 func TestParseRunCmdArgs(t *testing.T) {
 	got, err := parseRunCmdArgs([]string{"-worktree", "-branch", "feat/a", "-setup-sync", "--wait", "--timeout=30s", "claude:opus", "--", "--verbose"}, false, "", false, false)
 	if err != nil {
