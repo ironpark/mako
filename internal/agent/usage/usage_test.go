@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/wire/config"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
@@ -259,7 +260,16 @@ func TestCollectCodexUsageAndCredits(t *testing.T) {
 
 	c := NewCollector()
 	c.CodexEndpoint = srv.URL
-	res := c.Collect(t.Context(), []AgentSpec{{Name: "codex", Env: map[string]string{"CODEX_HOME": codexHome, "OPENAI_BASE_URL": ""}}}, true)
+	c.ProbeCodexAuth = func(context.Context, []string, []string, map[string]string) appserver.EffectiveAuth {
+		return appserver.EffectiveAuth{
+			Kind:             appserver.CodexAuthChatGPT,
+			AuthMethod:       "chatgpt",
+			AccountType:      "chatgpt",
+			PlanType:         "pro",
+			ChatGPTAccountID: "acct-42",
+		}
+	}
+	res := c.Collect(t.Context(), []AgentSpec{{Name: "codex", Program: "/bin/codex", Env: map[string]string{"CODEX_HOME": codexHome, "OPENAI_BASE_URL": ""}}}, true)
 	acc := res.GetAccounts()[0]
 	if acc.GetStatus() != "available" || acc.GetPlan() != "Pro" {
 		t.Fatalf("codex acc = %+v", acc)

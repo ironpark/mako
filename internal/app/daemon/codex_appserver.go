@@ -210,6 +210,9 @@ type codexServerLaunchConfig struct {
 	savedOverrides json.RawMessage
 	// run attaches the active sessionstore.Run before attachCodexBridge runs.
 	run *sessionstore.Run
+	// usageReporter shares the session's codexUsageReporter between restorePTY
+	// and reattachCodexBridge so boot auth binds before initUsage is reported.
+	usageReporter *codexUsageReporter
 }
 
 type codexStartedServer struct {
@@ -252,6 +255,8 @@ type codexRestartOutcome struct {
 	cleanupFiles  func()
 	userAgent     string
 	initUsage     *protocol.Usage
+	bootAuth      appserver.EffectiveAuth
+	modelProvider string
 	initGoal      *protocol.GoalStatus
 	initFastMode  bool
 	initModels    []agent.ModelInfo
@@ -305,6 +310,9 @@ type codexBridge struct {
 	ignored                   map[string]bool // ephemeral / subagent thread IDs to ignore
 	abandoned                 map[string]bool // previous top-level thread IDs switched away from
 	initUsage                 *protocol.Usage
+	bootAuth                  appserver.EffectiveAuth
+	modelProvider             string
+	usageReporter             *codexUsageReporter
 	initGoal                  *protocol.GoalStatus
 	goalUnsupported           bool
 	fastMode                  bool
@@ -455,6 +463,54 @@ func newCodexBridge(parent context.Context, sessionID string, client *appserver.
 	}
 	b.attachSideRequestHandler(client)
 	return b
+}
+
+func (b *codexBridge) setUsageReporter(r *codexUsageReporter) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.usageReporter = r
+	b.mu.Unlock()
+}
+
+func (b *codexBridge) getUsageReporter() *codexUsageReporter {
+	if b == nil {
+		return nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.usageReporter
+}
+
+func (b *codexBridge) initialAuth() appserver.EffectiveAuth {
+	if b == nil {
+		return appserver.EffectiveAuth{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.bootAuth
+}
+
+func (b *codexBridge) getModelProvider() string {
+	if b == nil {
+		return ""
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.modelProvider
+}
+
+func (b *codexBridge) getLaunchSplitAndEnv() (appserver.RemoteLaunchSplit, map[string]string) {
+	if b == nil {
+		return appserver.RemoteLaunchSplit{}, nil
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.launchCfg == nil {
+		return appserver.RemoteLaunchSplit{}, nil
+	}
+	return b.launchCfg.split, b.launchCfg.serverEnv
 }
 
 func (b *codexBridge) ensureInitLocked() {

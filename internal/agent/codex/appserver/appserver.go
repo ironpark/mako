@@ -464,6 +464,7 @@ type ThreadSettingsUpdateParams struct {
 type ConfigReadResult struct {
 	Config struct {
 		Model                string          `json:"model,omitempty"`
+		ModelProvider        string          `json:"model_provider,omitempty"`
 		ModelReasoningEffort string          `json:"model_reasoning_effort,omitempty"`
 		ApprovalPolicy       json.RawMessage `json:"approval_policy,omitempty"`
 		SandboxMode          string          `json:"sandbox_mode,omitempty"`

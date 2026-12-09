@@ -412,7 +412,9 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 		spec.Spawner = d.sessionSpawner(activeRun, run)
 	}
 	launch, launchErr := recordResolveLaunch(rec, baseDef.Request, baseDef.Request.GetEnv(), d.agents())
+	var launchCmd []string
 	if launchErr == nil && len(launch.Command) > 0 {
+		launchCmd = slices.Clone(launch.Command)
 		spec.Shown = launch.Command[:1]
 	}
 	usageEnv := maps.Clone(pty.meta.TranscriptEnv)
@@ -426,7 +428,18 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 			}
 		}
 	}
-	spec.UsageAccount, spec.OnUsageReport = d.reattachedSessionUsage(info.GetAgent(), pty.meta.UsageAccount, usageEnv, baseDef.Sandbox)
+	var codexUsageRep *codexUsageReporter
+	var bindUsage func(*session.Session)
+	var teardownUsage func()
+	spec.UsageAccount, spec.OnUsageReport, codexUsageRep, bindUsage, teardownUsage = d.reattachedSessionUsageForRestore(
+		info.GetAgent(), pty.meta.UsageAccount, usageEnv, baseDef.Sandbox, launchCmd, server != nil,
+	)
+	reattachOK := false
+	defer func() {
+		if !reattachOK && teardownUsage != nil {
+			teardownUsage()
+		}
+	}()
 	ptyRun := pty.runDir
 	if ptyRun == "" {
 		ptyRun = run
@@ -445,12 +458,14 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 		return false, ctx.Err()
 	}
 	pty.client = nil
+	if bindUsage != nil {
+		bindUsage(s)
+	}
 	reattachedExec, err := d.storeSessions().BeginExec(activeRun, sessionstore.ScopeBootstrap, rp.Exec.RunID, d.execOriginForRun(activeRun))
 	if err != nil {
 		_ = s.Detach()
 		return false, err
 	}
-	reattachOK := false
 	defer func() {
 		if !reattachOK {
 			d.storeSessions().EndExec(reattachedExec, sessionstore.ErrExecEnded)
@@ -467,13 +482,22 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 			_ = s.Detach()
 			return false, fmt.Errorf("invalid saved Codex endpoint")
 		}
+		var split appserver.RemoteLaunchSplit
+		if len(launchCmd) > 0 {
+			split = appserver.SplitRemoteLaunch(launchCmd)
+		}
+		serverEnv := maps.Clone(usageEnv)
 		cfg := codexServerLaunchConfig{
 			runDir: run, sessionID: id, project: spec.Project,
-			CoreBinary: d.coreBinary, BuildHash: d.coreBuildHash,
+			split:       split,
+			serverEnv:   serverEnv,
+			stateDirKey: codexStateDirKey(serverEnv),
+			CoreBinary:  d.coreBinary, BuildHash: d.coreBuildHash,
 			CodexRunID: rp.Exec.CodexRunID, WriteAheadRunID: d.codexWriteAhead(activeRun),
 			sandboxed:      baseDef.Sandbox != "",
 			savedOverrides: rp.Exec.CodexOverrides,
 			run:            activeRun,
+			usageReporter:  codexUsageRep,
 		}
 		bridge, err = d.reattachCodexBridge(ctx, s, info, server.meta, server.client, &cfg)
 		if err != nil {
@@ -579,6 +603,9 @@ func (d *Daemon) restorePTY(ctx context.Context, run, id string, rec *sessionsto
 	d.postWireLiveSession(s, committedRec, activeRun, func() {
 		if bridge != nil {
 			bridge.Close()
+		}
+		if teardownUsage != nil {
+			teardownUsage()
 		}
 		release()
 		var metas []corewire.Metadata

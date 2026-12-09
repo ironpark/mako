@@ -957,6 +957,9 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 		spec.Spawner = d.sessionSpawner(run, runDir)
 	}
 
+	// Capture pre-rewrite resolved command BEFORE prepareCodexAppServerWithCore
+	// rewrites st.checked.Command to `codex --remote`.
+	origCmd := slices.Clone(st.checked.Command())
 	conversationID, transcriptPath := prep.conversationID, prep.transcriptPath
 	var codexBridge *codexBridge
 	if l.managedCodex {
@@ -992,7 +995,10 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	spec.WorkDir = resumeWorkDir
 	spec.OnResumeHint = func(h *resume.Hint) { d.persistResumeHint(run, h) }
 	spec.LifecycleEventWanted, spec.OnLifecycleEvent = d.pluginLifecycleWanted, d.pluginLifecycleEvent
-	spec.UsageAccount, spec.OnUsageReport = d.sessionUsage(req.GetAgent(), spec.Env, st.checked.Sandbox())
+	var bindUsage func(*session.Session)
+	var teardownUsage func()
+	spec.UsageAccount, spec.OnUsageReport, bindUsage, teardownUsage = d.sessionUsageForLaunch(req.GetAgent(), spec.Env, st.checked.Sandbox(), origCmd, codexBridge)
+	st.addExitCleanup(teardownUsage)
 	spec.InitialResumeHint = appliedHint.Clone()
 	spec.Restored = appliedHint != nil
 	d.bindProcessHooks(&spec, run)
@@ -1000,6 +1006,9 @@ func (l *ptyLauncher) spawn(ctx context.Context, st *startState, run *sessionsto
 	s, err := session.Start(spec)
 	if err != nil {
 		return nil, err
+	}
+	if bindUsage != nil {
+		bindUsage(s)
 	}
 	s.SetConversation(conversationID, transcriptPath)
 

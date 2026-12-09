@@ -1,14 +1,19 @@
 package daemon
 
 import (
+	"cmp"
 	"context"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/ironpark/mako/internal/agent"
 	"github.com/ironpark/mako/internal/agent/agentspec"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	agentreg "github.com/ironpark/mako/internal/agent/registry"
+	"github.com/ironpark/mako/internal/agent/session"
 	"github.com/ironpark/mako/internal/agent/usage"
 	"github.com/ironpark/mako/internal/wire/protocol"
 	"github.com/ironpark/mako/internal/wire/transport"
@@ -23,6 +28,7 @@ func (d *Daemon) usageCollector() *usage.Collector {
 		c := usage.NewCollector()
 		if d.dir != "" {
 			c.CachePath = filepath.Join(d.dir, "account-usage.json")
+			c.HMACKeyPath = filepath.Join(d.dir, "usage-hmac.key")
 		}
 		d.usage = c
 	}
@@ -39,12 +45,60 @@ func (d *Daemon) sessionUsage(agentName string, launchEnv map[string]string, san
 	if !ok {
 		return "", nil
 	}
-	acct := usage.AccountOf(agentName, env)
+	acct := d.usageCollector().AccountOf(agentName, env)
 	var kept string
 	if usage.KeepsLaunchAccount(agentName) {
 		kept = acct.Encode()
 	}
 	return kept, d.sessionUsageReporter(acct)
+}
+
+// sessionUsageForLaunch wires per-session usage attribution for a freshly
+// launched session. Self-auth agents (Codex) receive a per-session
+// codexUsageReporter bound to the managed bridge's boot auth when bridge != nil,
+// or an uncached session-scoped auth probe using the pre-rewrite resolved
+// origCmd when falling back to direct PTY.
+func (d *Daemon) sessionUsageForLaunch(
+	agentName string,
+	launchEnv map[string]string,
+	sandboxMode string,
+	origCmd []string,
+	bridge *codexBridge,
+) (usageAccount string, onReport func(*protocol.Usage), bind func(*session.Session), teardown func()) {
+	env, ok := d.sessionUsageEnv(agentName, launchEnv, sandboxMode)
+	if !ok {
+		return "", nil, nil, nil
+	}
+	if !usage.UsesSelfReportedAuth(agentName) {
+		acct := d.usageCollector().AccountOf(agentName, env)
+		var kept string
+		if usage.KeepsLaunchAccount(agentName) {
+			kept = acct.Encode()
+		}
+		return kept, d.sessionUsageReporter(acct), nil, nil
+	}
+
+	col := d.usageCollector()
+	baseAcct := col.AccountOfCommand(agentName, env, origCmd, nil)
+	reporter := newCodexUsageReporter(col, baseAcct)
+	if bridge != nil {
+		bridge.setUsageReporter(reporter)
+		reporter.ResolveImmediate(1, bridge.initialAuth())
+		return reporter.EncodedAccount(), reporter.Report, func(s *session.Session) {
+			reporter.SetAccountSink(s.SetUsageAccount)
+		}, reporter.Close
+	}
+
+	// Direct-PTY fallback: run one session-scoped uncached probe using the
+	// pre-rewrite resolved command and launch environment.
+	cmdCopy := slices.Clone(origCmd)
+	envCopy := maps.Clone(env)
+	return reporter.EncodedAccount(), reporter.Report, func(s *session.Session) {
+		reporter.SetAccountSink(s.SetUsageAccount)
+		reporter.StartAsyncResolve(cmp.Or(d.ctx, context.Background()), 1, false, func(ctx context.Context) appserver.EffectiveAuth {
+			return col.ProbeCodexAuthUncached(ctx, cmdCopy, nil, envCopy)
+		})
+	}, reporter.Close
 }
 
 // reattachedSessionUsage is sessionUsage for a session this daemon
@@ -63,7 +117,78 @@ func (d *Daemon) reattachedSessionUsage(agentName, saved string, launchEnv map[s
 	if _, ok := d.sessionUsageEnv(agentName, launchEnv, sandboxMode); !ok {
 		return "", nil
 	}
+	if !acct.Attributable() {
+		return saved, nil
+	}
 	return saved, d.sessionUsageReporter(acct)
+}
+
+// reattachedSessionUsageForRestore wires usage attribution for a reattached PTY
+// core, sharing a single codexUsageReporter between restorePTY and
+// reattachCodexBridge for self-auth agents and failing closed on legacy cores
+// whose saved UsageAccount is empty.
+func (d *Daemon) reattachedSessionUsageForRestore(
+	agentName, saved string,
+	launchEnv map[string]string,
+	sandboxMode string,
+	launchCmd []string,
+	hasBridge bool,
+) (usageAccount string, onReport func(*protocol.Usage), reporter *codexUsageReporter, bind func(*session.Session), teardown func()) {
+	if !usage.UsesSelfReportedAuth(agentName) {
+		acct, fn := d.reattachedSessionUsage(agentName, saved, launchEnv, sandboxMode)
+		return acct, fn, nil, nil, nil
+	}
+	acct, ok := usage.ParseAccount(saved)
+	if !ok || acct.Agent != agentName {
+		// Fail closed on legacy cores with empty or mismatched UsageAccount.
+		return "", nil, nil, nil, nil
+	}
+	env, ok := d.sessionUsageEnv(agentName, launchEnv, sandboxMode)
+	if !ok {
+		return "", nil, nil, nil, nil
+	}
+
+	col := d.usageCollector()
+	rep := newCodexUsageReporter(col, acct)
+	if hasBridge {
+		// Wait for reattachCodexBridge to query live auth from the running
+		// codex app-server before resolving (preserving launch acct.Hash).
+		return saved, rep.Report, rep, func(s *session.Session) {
+			rep.SetAccountSink(s.SetUsageAccount)
+		}, rep.Close
+	}
+
+	// Direct-PTY core reattach (no managed codex-server bridge).
+	switch {
+	case acct.Custom || acct.NoAccount:
+		rep.ResolveImmediate(1, appserver.EffectiveAuth{Kind: appserver.CodexAuthUnsupported})
+		return rep.EncodedAccount(), rep.Report, rep, func(s *session.Session) {
+			rep.SetAccountSink(s.SetUsageAccount)
+		}, rep.Close
+	case acct.Pending:
+		if len(launchCmd) == 0 {
+			rep.ResolveImmediate(1, appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown})
+			return rep.EncodedAccount(), rep.Report, rep, func(s *session.Session) {
+				rep.SetAccountSink(s.SetUsageAccount)
+			}, rep.Close
+		}
+		cmdCopy := slices.Clone(launchCmd)
+		envCopy := maps.Clone(env)
+		return rep.EncodedAccount(), rep.Report, rep, func(s *session.Session) {
+			rep.SetAccountSink(s.SetUsageAccount)
+			rep.StartAsyncResolve(cmp.Or(d.ctx, context.Background()), 1, false, func(ctx context.Context) appserver.EffectiveAuth {
+				return col.ProbeCodexAuthUncached(ctx, cmdCopy, nil, envCopy)
+			})
+		}, rep.Close
+	default:
+		rep.ResolveImmediate(1, appserver.EffectiveAuth{
+			Kind:             appserver.CodexAuthChatGPT,
+			ChatGPTAccountID: acct.ProviderAccountID,
+		})
+		return rep.EncodedAccount(), rep.Report, rep, func(s *session.Session) {
+			rep.SetAccountSink(s.SetUsageAccount)
+		}, rep.Close
+	}
 }
 
 // sessionUsageEnv is the environment a session of agentName, launched with
@@ -106,26 +231,71 @@ func buildAccountUsageSpecs(configured map[string]agentspec.Agent, isolate bool)
 	for _, name := range accountUsageAgents {
 		callEnv := agentspec.IsolatedHomeEnvForAgent(name, isolate, configured)
 		program := ""
+		var command []string
+		var args []string
+		regEntry, hasReg := agentreg.Lookup(name)
 		if a, ok := agentspec.Lookup(name, configured); ok && len(a.Command) > 0 {
 			program = a.Command[0]
-		}
-		signInNote := ""
-		if e, ok := agentreg.Lookup(name); ok {
-			if program == "" && len(e.Info.Programs) > 0 {
-				if found, err := agent.Find(e.Info.Programs[0], e.Info.Dirs...); err == nil {
-					program = found
+			var dirs []string
+			if progEntry, ok := agentreg.ByProgram(program); ok {
+				dirs = progEntry.Info.Dirs
+			} else if hasReg {
+				dirs = regEntry.Info.Dirs
+			}
+			if found, err := agent.Find(program, dirs...); err == nil {
+				program = found
+			}
+			command = append([]string{program}, a.Command[1:]...)
+			if len(a.Args) > 0 {
+				args = make([]string, len(a.Args))
+				for i, arg := range a.Args {
+					args[i] = expandUsageArg(arg, callEnv)
 				}
 			}
-			if diag, ok := e.Driver.(agent.SignInDiagnoser); ok {
+		}
+		signInNote := ""
+		if hasReg {
+			if program == "" && len(regEntry.Info.Programs) > 0 {
+				if found, err := agent.Find(regEntry.Info.Programs[0], regEntry.Info.Dirs...); err == nil {
+					program = found
+					command = []string{found}
+				}
+			}
+			if diag, ok := regEntry.Driver.(agent.SignInDiagnoser); ok {
 				signInNote = diag.SignInDiagnostic(callEnv)
 			}
 		}
 		specs = append(specs, usage.AgentSpec{
 			Name:       name,
 			Program:    program,
+			Command:    command,
+			Args:       args,
 			Env:        callEnv,
 			SignInNote: signInNote,
 		})
 	}
 	return specs
+}
+
+func expandUsageArg(s string, env map[string]string) string {
+	if s == "~" || strings.HasPrefix(s, "~/") {
+		if home, err := os.UserHomeDir(); err == nil {
+			s = home + s[1:]
+		}
+	}
+	if !strings.Contains(s, "$") {
+		return s
+	}
+	const dollar = "\x00"
+	s = strings.ReplaceAll(s, "$$", dollar)
+	s = os.Expand(s, func(name string) string {
+		if v, ok := env[name]; ok {
+			return v
+		}
+		if agent.IsSessionScopedEnv(name) {
+			return ""
+		}
+		return os.Getenv(name)
+	})
+	return strings.ReplaceAll(s, dollar, "$")
 }

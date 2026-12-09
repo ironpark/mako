@@ -388,16 +388,40 @@ type codexRestartOverrides struct {
 }
 
 type codexBootSnapshot struct {
-	usage      *protocol.Usage
-	fastMode   bool
-	models     []agent.ModelInfo
-	entries    []appserver.ModelListEntry
-	model      string
-	effort     string
-	approval   string
-	sandbox    string
-	collabMode string
-	permMode   string
+	usage         *protocol.Usage
+	bootAuth      appserver.EffectiveAuth
+	modelProvider string
+	fastMode      bool
+	models        []agent.ModelInfo
+	entries       []appserver.ModelListEntry
+	model         string
+	effort        string
+	approval      string
+	sandbox       string
+	collabMode    string
+	permMode      string
+}
+
+func resolveCodexBootAuth(ctx context.Context, client *appserver.AppServerClient, env map[string]string, split appserver.RemoteLaunchSplit, modelProvider string) appserver.EffectiveAuth {
+	if split.ExternalRemote {
+		return appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown}
+	}
+	if split.OSS || split.LocalProvider != "" {
+		prov := cmp.Or(split.LocalProvider, "oss")
+		return appserver.EffectiveAuth{
+			Kind:     appserver.CodexAuthExternalProv,
+			Provider: prov,
+			Via:      appserver.ExternalProviderLabel(prov),
+		}
+	}
+	if profAuth := appserver.InspectProfileAuth(split.Profile, split.ProfileInvalid, split.ServerArgs, env); profAuth != nil {
+		return *profAuth
+	}
+	auth, err := appserver.ResolveEffectiveAuth(ctx, client, modelProvider)
+	if err != nil {
+		return appserver.EffectiveAuth{Kind: appserver.CodexAuthUnknown}
+	}
+	return auth
 }
 
 func readCodexBootSnapshot(ctx context.Context, client *appserver.AppServerClient, env map[string]string, split appserver.RemoteLaunchSplit) codexBootSnapshot {
@@ -409,6 +433,8 @@ func readCodexBootSnapshot(ctx context.Context, client *appserver.AppServerClien
 	if res, err := client.ConfigRead(ctx); err == nil {
 		cfgRes = res
 	}
+	snap.modelProvider = strings.TrimSpace(cfgRes.Config.ModelProvider)
+	snap.bootAuth = resolveCodexBootAuth(ctx, client, env, split, snap.modelProvider)
 	entries, models, defaultModel, defaultEffort := fetchCodexModelCatalog(ctx, client, env)
 	snap.entries = entries
 	snap.models = models
@@ -547,6 +573,8 @@ func (d *Daemon) restartManagedCodexServer(ctx context.Context, cfg codexServerL
 		cleanupFiles:  started.tr.cleanupFiles,
 		userAgent:     started.initRes.UserAgent,
 		initUsage:     initUsage,
+		bootAuth:      snap.bootAuth,
+		modelProvider: snap.modelProvider,
 		initGoal:      initGoal,
 		initFastMode:  snap.fastMode,
 		initModels:    snap.models,
@@ -714,6 +742,8 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 		bridge.tid = threadID
 		bridge.pendingPath = threadPath
 		bridge.subscribed = true
+		bridge.bootAuth = snap.bootAuth
+		bridge.modelProvider = snap.modelProvider
 		bridge.initFastMode = snap.fastMode
 		bridge.fastMode = snap.fastMode
 		bridge.modelCatalog = snap.models
@@ -749,6 +779,8 @@ func (d *Daemon) prepareCodexAppServerWithCore(
 		// The bridge receives `thread/started` as soon as the TUI creates the thread
 		// and subscribes via `thread/resume` once the rollout materializes.
 		bridge.mu.Lock()
+		bridge.bootAuth = snap.bootAuth
+		bridge.modelProvider = snap.modelProvider
 		bridge.initFastMode = snap.fastMode
 		bridge.fastMode = snap.fastMode
 		bridge.modelCatalog = snap.models
@@ -795,6 +827,9 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 	}
 	b.ensureInitLocked()
 	initUsage := b.initUsage
+	bootAuth := b.bootAuth
+	bootEpoch := b.epoch
+	reporter := b.usageReporter
 	initGoal := b.initGoal
 	initFastMode := b.initFastMode || b.fastMode
 	b.fastMode = initFastMode
@@ -839,6 +874,9 @@ func (d *Daemon) attachCodexBridge(s *session.Session, b *codexBridge) {
 	d.codexMu.Unlock()
 
 	s.ReportFastMode(initFastMode)
+	if reporter != nil {
+		reporter.EnsureBootResolved(bootEpoch, bootAuth)
+	}
 	if initUsage != nil && !initUsage.IsZero() {
 		s.Report(initUsage)
 	}
@@ -1109,12 +1147,17 @@ func (d *Daemon) reattachCodexBridge(
 		if cfgCopy.run != nil {
 			bridge.run = cfgCopy.run
 		}
+		if cfgCopy.usageReporter != nil {
+			bridge.usageReporter = cfgCopy.usageReporter
+		}
 	}
 
 	bridge.mu.Lock()
 	bridge.tid = threadID
 	bridge.pendingPath = threadPath
 	bridge.subscribed = subscribed
+	bridge.bootAuth = snap.bootAuth
+	bridge.modelProvider = snap.modelProvider
 	bridge.initFastMode = snap.fastMode
 	bridge.fastMode = snap.fastMode
 	bridge.modelCatalog = snap.models
@@ -1585,6 +1628,9 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 		b.restarting = false
 		b.ignored = map[string]bool{}
 		b.abandoned = map[string]bool{}
+		b.bootAuth = outcome.bootAuth
+		b.modelProvider = outcome.modelProvider
+		reporter := b.usageReporter
 		b.fastMode = outcome.initFastMode
 		b.initFastMode = outcome.initFastMode
 		if len(outcome.initModels) > 0 {
@@ -1640,6 +1686,9 @@ func (d *Daemon) forceRestartCodexBridge(s *session.Session, b *codexBridge) (bo
 
 		if exited != nil {
 			b.watchProcessExit(exited, gen)
+		}
+		if reporter != nil {
+			reporter.ResetAndResolve(gen, outcome.bootAuth)
 		}
 		if s != nil {
 			b.publishControls(s)

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	"github.com/ironpark/mako/internal/agent"
+	"github.com/ironpark/mako/internal/agent/codex/appserver"
 	"github.com/ironpark/mako/internal/wire/protocol"
 )
 
@@ -34,8 +35,17 @@ var accountEnvKeys = []string{
 }
 
 type sessionLimitObs struct {
-	limits     []*protocol.RateLimit
-	observedAt time.Time
+	limits            []*protocol.RateLimit
+	observedAt        time.Time
+	providerAccountID string
+}
+
+// providerAccountMismatch reports whether two non-empty provider account IDs
+// disagree, preventing cross-account rate-limit overlays on a shared home dir.
+func providerAccountMismatch(a, b string) bool {
+	a = strings.TrimSpace(a)
+	b = strings.TrimSpace(b)
+	return a != "" && b != "" && a != b
 }
 
 func isSupportedUsageAgent(name string) bool {
@@ -93,18 +103,76 @@ func mayBillAPIKeyNote(key string) string {
 // Account identifies whose quota an agent's sessions spend: the agent, the
 // environment that picks its home and endpoint, and the API key variable,
 // if any, it may bill instead. Sessions of one account share their live
-// rate-limit observations, and no other's. It holds nothing secret, a hash
-// of the environment, never its values, and a key's name, never the key.
+// rate-limit observations, and no other's. It holds nothing secret: a hash
+// (or daemon-keyed HMAC for CODEX_ACCESS_TOKEN), a key's name (never its
+// value), and an optional non-secret provider account ID.
 type Account struct {
-	Agent  string `json:"agent"`
-	Hash   string `json:"hash"`
-	Custom bool   `json:"custom,omitempty"`  // a custom endpoint: no account quota
-	APIKey string `json:"api_key,omitempty"` // apiKeyEnv's name, not the key
+	Agent             string `json:"agent"`
+	Hash              string `json:"hash"`
+	Custom            bool   `json:"custom,omitempty"`              // a custom endpoint: no account quota
+	APIKey            string `json:"api_key,omitempty"`             // apiKeyEnv's name, not the key
+	ProviderAccountID string `json:"provider_account_id,omitempty"` // non-secret e.g. Codex chatgptAccountId
+	NoAccount         bool   `json:"no_account,omitempty"`          // confirmed non-attributable (e.g. API key / external provider / signed out)
+	Pending           bool   `json:"pending,omitempty"`             // awaiting initial session auth verification
+}
+
+// Attributable reports whether live session rate limits for a may be recorded.
+func (a Account) Attributable() bool {
+	return isSupportedUsageAgent(a.Agent) && a.Hash != "" && !a.Custom && !a.NoAccount && !a.Pending
+}
+
+// WithCodexAuth returns a copy of a updated with Codex's resolved EffectiveAuth.
+func (a Account) WithCodexAuth(auth appserver.EffectiveAuth) Account {
+	if auth.IsChatGPT() && !a.Custom {
+		a.NoAccount = false
+		a.Pending = false
+		a.ProviderAccountID = strings.TrimSpace(auth.ChatGPTAccountID)
+		return a
+	}
+	return a.WithNoAccount()
+}
+
+// WithNoAccount marks a as confirmed non-attributable (e.g. API key, external provider, signed out).
+func (a Account) WithNoAccount() Account {
+	a.NoAccount = true
+	a.Pending = false
+	a.ProviderAccountID = ""
+	return a
+}
+
+// WithPending marks a as awaiting initial session-scoped auth resolution.
+func (a Account) WithPending() Account {
+	a.Pending = true
+	a.NoAccount = false
+	a.ProviderAccountID = ""
+	return a
 }
 
 // AccountOf is the account agentName, launched with env (its configured or
 // session overrides), spends, as the environment says it now.
+// Prefer (*Collector).AccountOf / AccountOfCommand / AccountOfSpec when a
+// Collector is available so CODEX_ACCESS_TOKEN uses the daemon's persisted HMAC key.
 func AccountOf(agentName string, env map[string]string) Account {
+	return accountOfWithKey(agentName, env, nil, nil, processEphemeralHMACKey())
+}
+
+// AccountOf returns the Account for agentName and env using c's daemon-local HMAC key.
+func (c *Collector) AccountOf(agentName string, env map[string]string) Account {
+	return accountOfWithKey(agentName, env, nil, nil, c.getHMACKey())
+}
+
+// AccountOfCommand returns the Account for agentName, env, and resolved CLI command/args
+// using c's daemon-local HMAC key.
+func (c *Collector) AccountOfCommand(agentName string, env map[string]string, command, args []string) Account {
+	return accountOfWithKey(agentName, env, command, args, c.getHMACKey())
+}
+
+// AccountOfSpec returns the Account for spec using c's daemon-local HMAC key.
+func (c *Collector) AccountOfSpec(spec AgentSpec) Account {
+	return accountOfWithKey(spec.Name, spec.Env, specCommand(spec), spec.Args, c.getHMACKey())
+}
+
+func accountOfWithKey(agentName string, env map[string]string, command, args []string, hmacKey []byte) Account {
 	a := Account{Agent: agentName, Custom: usesCustomEndpoint(agentName, env), APIKey: apiKeyEnv(agentName, env)}
 	var b strings.Builder
 	b.WriteString(agentName)
@@ -114,23 +182,38 @@ func AccountOf(agentName string, env map[string]string) Account {
 		b.WriteByte('=')
 		b.WriteString(envLookup(env, k))
 	}
-	// An account without an API key hashes as it did before keys were told
-	// apart, so persisted caches stay valid.
+	// An account without an API key, CODEX_ACCESS_TOKEN, or auth-affecting CLI
+	// flags hashes identically to c4598df3, so persisted caches stay valid.
 	if a.APIKey != "" {
 		b.WriteString("\x00api-key=")
 		b.WriteString(a.APIKey)
+	}
+	if agentName == "codex" {
+		if tok := envLookup(env, "CODEX_ACCESS_TOKEN"); tok != "" {
+			b.WriteString("\x00codex-access-token=")
+			b.WriteString(codexAccessTokenHMAC(hmacKey, tok))
+		}
+		if flagsKey := appserver.EffectiveAuthFlagsKey(command, args, env); flagsKey != "" {
+			b.WriteString("\x00codex-flags=")
+			b.WriteString(flagsKey)
+		}
 	}
 	a.Hash = sha256Hex(b.String())
 	return a
 }
 
-// KeepsLaunchAccount reports whether a session of agentName reports to the
-// account it was launched with after a daemon restart, rather than to one
-// rebuilt then: an agent that may bill an API key its launch environment
-// names, which a restarted daemon's own environment can say otherwise of.
-// Such a session keeps its account with its core (Encode).
+// UsesSelfReportedAuth reports whether agentName's usage attribution must come
+// from the agent process's own effective auth rather than mako's file heuristics.
+func UsesSelfReportedAuth(agentName string) bool {
+	return agentName == "codex"
+}
+
+// KeepsLaunchAccount reports whether a session of agentName keeps its launch
+// account with its core (Encode) so a restarted daemon attributes to the
+// session's launch account rather than rebuilding from the daemon's own env,
+// and fails closed when an older core kept none.
 func KeepsLaunchAccount(agentName string) bool {
-	return len(apiKeyEnvKeys[agentName]) > 0
+	return len(apiKeyEnvKeys[agentName]) > 0 || UsesSelfReportedAuth(agentName)
 }
 
 // Encode is a's persisted form.
@@ -153,7 +236,7 @@ func ParseAccount(s string) (a Account, ok bool) {
 // isolated profiles, or sessions that may bill an API key never pollute
 // another account.
 func (c *Collector) RecordSessionLimits(acct Account, limits []*protocol.RateLimit) {
-	if !isSupportedUsageAgent(acct.Agent) || len(limits) == 0 || acct.Custom {
+	if !acct.Attributable() || len(limits) == 0 {
 		return
 	}
 	valid := sanitizeSessionLimits(limits)
@@ -162,6 +245,7 @@ func (c *Collector) RecordSessionLimits(acct Account, limits []*protocol.RateLim
 	}
 
 	acctHash := acct.Hash
+	provID := strings.TrimSpace(acct.ProviderAccountID)
 	now := c.now()
 	ttl := c.cacheTTL()
 
@@ -170,15 +254,64 @@ func (c *Collector) RecordSessionLimits(acct Account, limits []*protocol.RateLim
 	if c.sessionLimits == nil {
 		c.sessionLimits = map[string]sessionLimitObs{}
 	}
-	merged := mergeRateLimits(c.sessionLimits[acctHash].limits, valid, now)
-	obs := sessionLimitObs{limits: merged, observedAt: now}
+	prev := c.sessionLimits[acctHash]
+	if provID != "" {
+		if byProv := c.sessionLimitsByProv[acctHash]; byProv != nil {
+			if pObs, ok := byProv[provID]; ok {
+				prev = pObs
+			}
+		}
+	}
+	var prevLimits []*protocol.RateLimit
+	effectiveProvID := provID
+	if !providerAccountMismatch(prev.providerAccountID, provID) {
+		prevLimits = prev.limits
+		if effectiveProvID == "" {
+			effectiveProvID = prev.providerAccountID
+		}
+	}
+	merged := mergeRateLimits(prevLimits, valid, now)
+	obs := sessionLimitObs{
+		limits:            merged,
+		observedAt:        now,
+		providerAccountID: effectiveProvID,
+	}
 	c.sessionLimits[acctHash] = obs
+	if provID != "" {
+		if c.sessionLimitsByProv == nil {
+			c.sessionLimitsByProv = map[string]map[string]sessionLimitObs{}
+		}
+		byProv := c.sessionLimitsByProv[acctHash]
+		if byProv == nil {
+			byProv = map[string]sessionLimitObs{}
+			c.sessionLimitsByProv[acctHash] = byProv
+		}
+		if len(byProv) >= 8 {
+			if _, exists := byProv[provID]; !exists {
+				var oldestKey string
+				var oldestTime time.Time
+				for k, v := range byProv {
+					if oldestKey == "" || v.observedAt.Before(oldestTime) {
+						oldestKey, oldestTime = k, v.observedAt
+					}
+				}
+				if oldestKey != "" {
+					delete(byProv, oldestKey)
+				}
+			}
+		}
+		byProv[provID] = obs
+	}
 
 	// Propagate fresher windows into any matching cached snapshots so active
-	// sessions keep AccountUsage real-time without extra upstream polling.
+	// sessions keep AccountUsage real-time without extra upstream polling,
+	// unless the cached entry belongs to a different ProviderAccountID.
 	updatedCache := false
 	for keyHash, entry := range c.cache {
 		if entry.accountKeyHash != acctHash || entry.lastGood == nil {
+			continue
+		}
+		if providerAccountMismatch(entry.providerAccountID, obs.providerAccountID) {
 			continue
 		}
 		if overlaySessionLimits(entry.lastGood, obs) {
@@ -206,6 +339,27 @@ func (c *Collector) RecordSessionLimits(acct Account, limits []*protocol.RateLim
 	if shouldSave {
 		c.writeDisk(diskBytes)
 	}
+}
+
+// sessionLimitObsLocked returns the latest live-session observation matching
+// acctHash and wantProviderID, consulting per-provider buckets first so a
+// stale session from a different ChatGPT account on the same CODEX_HOME can
+// neither pollute nor evict the active account's live observations.
+// Caller must hold c.mu.
+func (c *Collector) sessionLimitObsLocked(acctHash, wantProviderID string) (sessionLimitObs, bool) {
+	wantProviderID = strings.TrimSpace(wantProviderID)
+	if wantProviderID != "" {
+		if byProv := c.sessionLimitsByProv[acctHash]; byProv != nil {
+			if obs, ok := byProv[wantProviderID]; ok {
+				return obs, true
+			}
+		}
+	}
+	obs, ok := c.sessionLimits[acctHash]
+	if !ok || providerAccountMismatch(wantProviderID, obs.providerAccountID) {
+		return sessionLimitObs{}, false
+	}
+	return obs, true
 }
 
 func sanitizeSessionLimits(limits []*protocol.RateLimit) []*protocol.RateLimit {
